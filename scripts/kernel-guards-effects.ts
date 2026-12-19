@@ -16,6 +16,7 @@ import {
   isJustified,
   leanDeclarations,
   TokenKind,
+  typeScriptEnums,
   type KernelTree,
   type Source,
   type Token,
@@ -187,6 +188,38 @@ export function effectWriterFindings(tree: KernelTree): string[] {
   }
   if (declared.size === 0 || !callRules.some((rule) => declared.has(rule.name))) findings.push(emptyInputFinding(17, "effect primitives in state.ts"));
   if (!ownerWritesSummarized) findings.push("G17: no State or step module writes a summarized field, so the summarized-field rule read nothing");
+  return findings;
+}
+
+/**
+ * Variants no module builds until their producer is built (guard 17), as `unbuiltConstructors` in
+ * scripts/kernel-effects.lean: only the module defining the tag may write `tag: <Enum>.<Member>`, which its union type does.
+ */
+const unbuiltVariants = [
+  { enumName: "TokenTag", member: "Deferred", home: "state/token", label: "deferred actions are queued by none until one is built (R-15)" },
+] as const;
+
+/** Guard 17's unbuilt variants: a `tag: <Enum>.<Member>` outside the defining module builds one; a missing member fails. */
+export function unbuiltVariantFindings(tree: KernelTree): string[] {
+  const enums = typeScriptEnums(tree.typeScript);
+  const findings: string[] = [];
+  for (const variant of unbuiltVariants) {
+    if (enums.get(variant.enumName)?.members.has(variant.member) !== true) {
+      findings.push(`G17: ${variant.enumName}.${variant.member} is not declared, so its rule read nothing`);
+      continue;
+    }
+    for (const source of tree.typeScript) {
+      if (within(moduleOf(source), variant.home)) continue;
+      const { tokens } = source;
+      for (let i = 2; i < tokens.length; i += 1) {
+        const builds = tokens[i - 2]?.text === "tag" && tokens[i - 1]?.text === ":" && tokens[i]?.text === variant.enumName &&
+          tokens[i + 1]?.text === "." && tokens[i + 2]?.text === variant.member;
+        if (builds && !isJustified(source, tokens[i]?.line ?? 0, 17)) {
+          findings.push(finding(17, source, tokens[i]?.line ?? 0, `builds ${variant.enumName}.${variant.member} (${variant.label})`));
+        }
+      }
+    }
+  }
   return findings;
 }
 

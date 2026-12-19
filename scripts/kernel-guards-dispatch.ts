@@ -63,7 +63,7 @@ export const tsSiteBudget: Readonly<Record<string, number>> = {
   // method-argument readers switch over a `JVal` where Lean matches an `Option JVal`.
   JValTag: 23,
   // SCRIPT-SEMANTICS-SPEC "Host-evaluated values inside a transition", item 8 (decided 2026-12-08): `step.ts` owns the
-  // one site; none exists until the request loop lands, so Lean's budget list, which requires a site, has no entry yet.
+  // one site; one above Lean's 0, because none exists in either kernel until the request loop lands.
   HostRequestTag: 1,
   // owner decision 2026-12-09 (O-J-5): `Population.Command` guarded, its sites measured then: `population/contract.ts`
   // `commandId` and `population.ts` `route`; the run's population decoder builds commands through its `kindTable`.
@@ -114,7 +114,8 @@ export function guardedTypes(tree: KernelTree): { types: GuardedType[]; findings
 
 /**
  * The entries of `scripts/kernel-dispatch.lean`'s owners table, each a fully qualified type (`Kernel.Resume`) and its
- * owner modules; the one reader of that table, shared with the hub census so no second list of guarded types exists.
+ * owner modules; the TypeScript reader of that table, shared with the hub census so no second list of guarded types
+ * exists (`guardedTypes` in scripts/kernel-effects.lean is the Lean reader, for guard 18's budgets).
  */
 export function ownersTableEntries(text: string): { entries: Array<Readonly<{ type: string; leanOwners: string[] }>>; findings: string[] } {
   const table = /^def owners\b[\s\S]*?\]\)\]$/mu.exec(text)?.[0] ?? "";

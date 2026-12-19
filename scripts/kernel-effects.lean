@@ -8,8 +8,9 @@ visible after elaboration; guard 19, field liveness, is [its own scan](kernel-li
 effects: nine completers passed guards 1 and 2 (hence guard 17), so this scan reads calls and writes rather than
 matches.
 
-- One writer per effect (17): one writer per `Token` case, flow tokens emitted only by `Feature.Flow` and deferred begins
-  stacked only by `Feature.MultiInstance`; variables are written only by `Feature.Data`; occurrences and activations are created and removed only by `Step` and `State`; the completion pipeline's hooks are
+- One writer per effect (17): one writer per `Token` case, flow tokens emitted only by `Feature.Flow`, deferred begins
+  stacked only by `Feature.MultiInstance` and deferred actions (`Token.deferred`) built by no executable module but the
+  one defining `Token` until a producer is built (R-15, `unbuiltConstructors` below); variables are written only by `Feature.Data`; occurrences and activations are created and removed only by `Step` and `State`; the completion pipeline's hooks are
   called only by `Step`; a called instance's identifier is spelled only by the commit, publication and the readers of
   committed names (KD5). A rule that sees no permitted caller fails, so a renamed primitive cannot read as clean.
 - One writer owner per summarized field (DC29, K0.12's coherence-laws group): a content field an index summarizes is
@@ -17,7 +18,8 @@ matches.
   ones features change), so a feature inherits each index's coherence and adds no coherence proof. A structure update of
   `State`, `FeatureSlots` or `Compensations` writes a field it does not re-project; replacing a field that holds one of
   those structures by anything but an update of it writes every field below.
-- Fan-out (18): match sites per guarded type, codecs excluded, against `budgets` below; a new mechanism that needs
+- Fan-out (18): match sites per guarded type, codecs excluded, against `budgets` below; a guarded type, as the owners
+  table of [the dispatch guard](kernel-dispatch.lean) lists it, with no budget fails; a new mechanism that needs
   another site changes the seam, not the budget, and the budget moves only by owner decision. A site is one matcher
   that destructures the type, counted once per source declaration however many copies the compiler makes of it (#101);
   a derived instance's match is a site (the JUEL budgets count their derived `Repr`).
@@ -98,6 +100,12 @@ def pipelineHooks : List Name :=
    `Kernel.Hooks.handlerEnded, `Kernel.Hooks.completeScope,
    `Kernel.Hooks.completeCall, `Kernel.Hooks.completeBody, `Kernel.Hooks.cancelled, `Kernel.Hooks.written]
 
+/-- Constructors no executable module applies until their producer is built, each with its rule (guard 17): only the
+module defining the type may name one, where its derived instances do. A constructor missing from the environment fails,
+so a renamed one cannot leave its rule empty. -/
+def unbuiltConstructors : List (Name × String) :=
+  [(`Kernel.Token.deferred, "deferred actions are queued by none until one is built (R-15)")]
+
 /-- The structures whose fields a structure update is read for, `State` first: a written field is named by its
 structure, as `Kernel.FeatureSlots.parkedMap`. -/
 def ruledStructures : List Name := [`Kernel.State, `Kernel.FeatureSlots, `Kernel.Compensations]
@@ -128,7 +136,8 @@ def fieldWriters : List (Name × List Name) :=
    (`Kernel.State.offerRounds, lifecycle), (`Kernel.State.reporting, lifecycle)]
 
 /-- Maximum match sites per guarded type across the kernel, codecs excluded (guard 18). Values measured 2026-11-08 on
-the mid-rewrite tree; the owner sets them once the W0.1 shape lands, and only by owner decision after. -/
+the mid-rewrite tree; the owner sets them once the W0.1 shape lands, and only by owner decision after. Every guarded
+type of the dispatch guard's owners table has one (`guardedTypes`). -/
 def budgets : List (Name × Nat) := [
   (`Kernel.Element, 13), (`Kernel.EventRole, 7), (`Kernel.Input, 3), (`Kernel.Signal, 3),
   (`Kernel.Continuation, 4), (`Kernel.Raised, 9), (`Kernel.OpenKind, 2), (`Kernel.Trigger, 11),
@@ -148,6 +157,9 @@ def budgets : List (Name × Nat) := [
   (`Kernel.WriteSource, 2), -- root decision 2026-12-17: the sites measured when it became guarded
   (`Kernel.ScopeName, 2), -- root decision 2026-12-17: the sites measured when it became guarded
   (`Kernel.Halt, 3), -- root decision 2026-12-17: the sites measured when it became guarded
+  -- root decision 2026-12-19 (#388): no site outside the codecs when its missing budget was found; the host request
+  -- loop's site in `Step` (docs/PLAN.md, "Host-evaluated values inside a transition") moves it by owner decision.
+  (`Kernel.HostRequest, 0),
   (`Kernel.TakeOrder, 1), -- owner decision 2026-12-12: the sites measured when it became guarded
   (`Kernel.BranchSchedule, 35), -- owner decision 2026-12-12: the sites measured when it became guarded
   -- The JUEL types (M2), measured 2026-11-10; each is its TypeScript budget plus the derived `Repr` instance that
@@ -383,10 +395,14 @@ structure Config where
   /-- The module a declaration belongs to; the fixture maps by namespace, a real scan by the module table. -/
   moduleOf : Name → Option Name
   budgets : List (Name × Nat)
+  /-- The guarded types, each of which must have a budget. -/
+  guarded : List Name
   orderContracts : List OrderContract
+  unbuilt : List (Name × String) := unbuiltConstructors
   runLog : RunLogRule := runLogRule
   keyedMaps : KeyedMapRule := keyedMapRule
-  /-- A real scan requires each guarded type to have at least one site, so a renamed type empties no budget silently. -/
+  /-- A real scan requires each guarded type with a nonzero budget to have at least one site, and one with a zero budget
+  to exist, so a renamed type empties no budget silently. -/
   requireEveryGuardedType : Bool
 
 def allowedFor (config : Config) (module : Name) (writers : List Name) (primitive : Name) : Bool :=
@@ -466,6 +482,9 @@ def scan (config : Config) : MetaM Report := do
           sawCaller := sawCaller.insert rule.primitive
         else
           findings := findings.push s!"G17 {module} {declaration}: calls {rule.primitive} ({rule.label})"
+    for (constructor, label) in config.unbuilt do
+      if uses.constants.contains constructor && config.moduleOf constructor != some module then
+        findings := findings.push s!"G17 {module} {declaration}: applies {constructor} ({label})"
     for hook in pipelineHooks do
       if uses.constants.contains hook then
         if module == `Kernel.Step || module == `Kernel.Step.Begin then sawHookCaller := sawHookCaller.insert hook
@@ -488,12 +507,16 @@ def scan (config : Config) : MetaM Report := do
             pure types
         for type in types.eraseDups do
           let site := (type, sourceOf declaration, used)
-          if config.budgets.any (·.1 == type) && !(`Kernel.IL.Codec).isPrefixOf module && !sitesSeen.contains site then
+          if (config.budgets.any (·.1 == type) || config.guarded.contains type) && !(`Kernel.IL.Codec).isPrefixOf module &&
+              !sitesSeen.contains site then
             sitesSeen := sitesSeen.insert site
             siteCounts := siteCounts.insert type ((siteCounts.getD type 0) + 1)
   for rule in callRules do
     unless sawCaller.contains rule.primitive do
       findings := findings.push s!"G17: {rule.primitive} has no permitted caller, so its rule read nothing"
+  for (constructor, _) in config.unbuilt do
+    unless env.contains constructor do
+      findings := findings.push s!"G17: {constructor} is not in the environment, so its rule read nothing"
   for hook in pipelineHooks do
     unless sawHookCaller.contains hook do
       findings := findings.push s!"G17: {hook} is not called from Kernel.Step, so its rule read nothing"
@@ -539,10 +562,17 @@ def scan (config : Config) : MetaM Report := do
   for (type, budget) in config.budgets do
     let count := siteCounts.getD type 0
     sites := sites.push (type, count)
-    if config.requireEveryGuardedType && count == 0 then
+    -- A zero budget states that no site exists yet; only the type's presence shows that it read something.
+    if config.requireEveryGuardedType && count == 0 && budget == 0 && !env.contains type then
+      findings := findings.push s!"G18: {type} is not in the environment, so its zero budget read nothing"
+    if config.requireEveryGuardedType && count == 0 && budget != 0 then
       findings := findings.push s!"G18: {type} has no match site, so the budget read nothing"
     if count > budget then
       findings := findings.push s!"G18: {count} match sites on {type}, above its budget of {budget}"
+  for type in config.guarded do
+    unless config.budgets.any (·.1 == type) do
+      sites := sites.push (type, siteCounts.getD type 0)
+      findings := findings.push s!"G18: guarded {type} has no site budget; adding one is an owner decision"
   pure { findings, sites }
 
 /-- KD7's raw-flag rule (T4b D3): the flag a constructor's field carries, read only through its owners. -/
@@ -733,6 +763,12 @@ def rawFlagFindings (env : Environment) (moduleOf : Name → Option Name) (rule 
       findings := findings.push s!"{label}: {restated} restates the flag's reading with no theorem equating it with an owner's"
   return findings
 
+/-- The guarded types of [the dispatch guard](kernel-dispatch.lean)'s owners table, each entry's first name, read from its
+source text because a script cannot import another; empty where no table is found, which `main` fails. -/
+def guardedTypes (text : String) : List Name :=
+  let table := (((text.splitOn "\ndef owners").getD 1 "").splitOn "\ndef guarded").headD ""
+  ((table.splitOn "(`").drop 1).map fun entry => ((entry.splitOn ",").headD "").toName
+
 def run (env : Environment) (config : Config) : IO Report :=
   Prod.fst <$> (scan config).run'.toIO { fileName := "kernel-effects", fileMap := default } { env }
 
@@ -854,6 +890,18 @@ end Feature.Work
 inductive Element where
   | task
   | gateway
+inductive Token where
+  | flow (flow : Nat)
+  | deferred (action : Nat)
+def Token.idle : Token := .deferred 0
+namespace Step
+def runToken : Token → Nat
+  | .flow flow => flow
+  | .deferred action => action
+end Step
+namespace Feature.Work
+def seededDeferred (action : Nat) : Token := .deferred action
+end Feature.Work
 namespace Laws.State
 def lawWrite (state : State) : State := { state with batchTokens := [], occurrenceMap := [] }
 def lawLifecycle (state : State) : State := state.emit.beginOccurrence
@@ -972,6 +1020,8 @@ def expectedInFixture : List String := [
   "calls Kernel.InstanceName.textWith (a called instance's identifier is spelled only at commit",
   "Kernel.Feature.Work.seededProspective: calls Kernel.Ctx.nameText (a pending activation's number is read only",
   "3 match sites on Kernel.Element, above its budget of 1",
+  "G18: guarded Kernel.ScopeKind has no site budget",
+  "Kernel.Feature.Work.seededDeferred: applies Kernel.Token.deferred (deferred actions are queued by none",
   "Kernel.Spine.seededNode: builds a Kernel.Spine.node outside Kernel.Spine.push",
   "KD7 Kernel.Spine.seededPathFirst: reads [Kernel.Spine.path, Kernel.Spine.depth, Kernel.Spine.fingerprint]",
   "KD7 Kernel.Spine.seededCachedOnly: reads no variable-length component",
@@ -1011,8 +1061,8 @@ def selfTest : IO UInt32 := do
     IO.eprintln "the self-test fixture did not elaborate"
     return 1
   let config : Config :=
-    { moduleOf := fixtureModuleOf, budgets := [(`Kernel.Element, 1)], orderContracts := fixtureContracts
-      keyedMaps := fixtureKeyedMaps, requireEveryGuardedType := false }
+    { moduleOf := fixtureModuleOf, budgets := [(`Kernel.Element, 1)], guarded := [`Kernel.Element, `Kernel.ScopeKind],
+      orderContracts := fixtureContracts, keyedMaps := fixtureKeyedMaps, requireEveryGuardedType := false }
   let report ← run env config
   let joined := "\n".intercalate report.findings.toList
   let mut failed := false
@@ -1022,7 +1072,7 @@ def selfTest : IO UInt32 := do
       failed := true
   for clean in ["Kernel.Spine.same", "Kernel.instBEqKeyed", "Kernel.Spine.push", "Kernel.Spine.nodeDepth", "Kernel.Step.orderKey",
       "Kernel.Step.RunLog.record", "Kernel.Step.byRun", "Kernel.Step.keyFree", "Kernel.Step.otherKeyOrder",
-      "Kernel.Feature.MultiInstance.goodSlots"] do
+      "Kernel.Feature.MultiInstance.goodSlots", "Kernel.Token.idle", "Kernel.Step.runToken"] do
     if (joined.splitOn (clean ++ ":")).length > 1 then
       IO.eprintln s!"self-test: {clean}, which keeps the spine, run-log and writer rules, was reported"
       failed := true
@@ -1056,9 +1106,28 @@ def selfTest : IO UInt32 := do
   unless (rawFlagFindings base fixtureModuleOf).any (fun line => (line.splitOn "read nothing").length > 1) do
     IO.eprintln "self-test: a raw-flag scan of an environment with no kernel did not fail"
     failed := true
-  let empty ← run base { moduleOf := fixtureModuleOf, budgets := [], orderContracts, requireEveryGuardedType := false }
+  let empty ← run base
+    { moduleOf := fixtureModuleOf, budgets := [], guarded := [], orderContracts, requireEveryGuardedType := false }
   unless empty.findings.any (fun line => (line.splitOn "read nothing").length > 1 || (line.splitOn "read no ").length > 1) do
     IO.eprintln "self-test: a scan of an environment with no kernel did not fail"
+    failed := true
+  unless empty.findings.any (fun line => (line.splitOn "Kernel.Token.deferred is not in the environment").length > 1) do
+    IO.eprintln "self-test: an unbuilt constructor missing from the environment did not fail"
+    failed := true
+  let zeroBudgets : List (Name × Nat) :=
+    [(`Kernel.Element, 3), (`Kernel.Token, 0), (`Kernel.Missing, 0), (`Kernel.Compensations, 0)]
+  let zero ← run env { config with budgets := zeroBudgets, guarded := [], requireEveryGuardedType := true }
+  let zeroJoined := "\n".intercalate zero.findings.toList
+  for expected in ["1 match sites on Kernel.Token, above its budget of 0", "Kernel.Missing is not in the environment"] do
+    unless (zeroJoined.splitOn expected).length > 1 do
+      IO.eprintln s!"self-test: a zero budget was not held: {expected}"
+      failed := true
+  if (zeroJoined.splitOn "G18: Kernel.Compensations").length > 1 || (zeroJoined.splitOn "on Kernel.Element").length > 1 then
+    IO.eprintln "self-test: a zero budget on a present type with no site, or a budget the sites keep, was reported"
+    failed := true
+  unless guardedTypes "\ndef owners : List (Name × List Name) := [\n  (`Kernel.A, [`Kernel.Step]),\n  (`Kernel.B.C, [])]\n\ndef guarded" ==
+      [`Kernel.A, `Kernel.B.C] do
+    IO.eprintln "self-test: the owners table was misread"
     failed := true
   if failed then
     IO.eprintln joined
@@ -1079,7 +1148,11 @@ unsafe def main (arguments : List String) : IO UInt32 := do
     {} (loadExts := true)
   let moduleOf (declaration : Name) : Option Name :=
     (env.getModuleIdxFor? declaration).bind fun idx => env.header.moduleNames[idx.toNat]?
-  let report ← run env { moduleOf, budgets, orderContracts, requireEveryGuardedType := true }
+  let guarded := guardedTypes (← IO.FS.readFile "scripts/kernel-dispatch.lean")
+  if guarded.isEmpty then
+    IO.println "G18: scripts/kernel-dispatch.lean's owners table lists no guarded type, so the budget check read nothing"
+    return 1
+  let report ← run env { moduleOf, budgets, guarded, orderContracts, requireEveryGuardedType := true }
   for (type, count) in report.sites do IO.println s!"G18 sites {type}: {count}"
   let lines := (report.findings ++ rawFlagFindings env moduleOf).toList.eraseDups.toArray.qsort (· < ·)
   for line in lines do IO.println line

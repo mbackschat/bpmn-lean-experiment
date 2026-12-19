@@ -33,6 +33,7 @@ import {
   hookDefaultFindings,
   rawFlagFindings,
   runLogFindings,
+  unbuiltVariantFindings,
   unitKeyFindings,
 } from "./kernel-guards-effects.ts";
 import {
@@ -730,6 +731,18 @@ test("guard 17 gives each Token case one writer: deferred begins are stacked onl
   }, /deferBegins called outside its writer \(deferred begins are stacked only by MultiInstance\)/u);
 });
 
+test("guard 17 lets no module but the Token's own build a deferred action until one is built (R-15)", () => {
+  const token = "export enum TokenTag { Flow = \"flow\", Deferred = \"deferred\" }\n" +
+    "export type Token = { readonly tag: TokenTag.Flow } | { readonly tag: TokenTag.Deferred; readonly scope: number };\n";
+  const runs = "import { TokenTag } from \"./state.js\";\nexport function run(token) { switch (token.tag) { case TokenTag.Deferred: return 1; } }\n";
+  assert.deepEqual(unbuiltVariantFindings(fixture({ "packages/kernel/src/state/token.ts": token, "packages/kernel/src/step.ts": runs })), []);
+  seeded(unbuiltVariantFindings, {
+    "packages/kernel/src/state/token.ts": token,
+    "packages/kernel/src/feature/flow.ts": "import { TokenTag } from \"../state.js\";\nexport const later = (scope) => ({ tag: TokenTag.Deferred, scope });\n",
+  }, /feature\/flow\.ts:2: builds TokenTag\.Deferred \(deferred actions are queued by none until one is built \(R-15\)\)/u);
+  assert.match(unbuiltVariantFindings(fixture()).join("\n"), /TokenTag\.Deferred is not declared, so its rule read nothing/u);
+});
+
 test("guard 17 spells a called instance's identifier only at commit, in publication and in readers of committed names", () => seeded(
   effectWriterFindings, {
     "packages/kernel/src/state/key.ts": "export function instanceText(name) { return name; }\n",
@@ -1164,6 +1177,7 @@ for (const [name, guard] of [
   ["guard 15 (heartbeat cap)", heartbeatCapFindings],
   ["guard 15 (rebuild model)", rebuildFindings],
   ["guard 17", effectWriterFindings],
+  ["guard 17 (unbuilt variants)", unbuiltVariantFindings],
   ["the hook-defaults guard (KD7)", hookDefaultFindings],
   ["the unit-key guard (KD7)", unitKeyFindings],
   ["the run-log guard (KD7)", runLogFindings],
