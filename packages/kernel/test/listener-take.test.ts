@@ -19,8 +19,8 @@ import { decodeProgram, hostViewJson, step, stimulusFromJson, valuesOf } from ".
 import type { Program, State } from "@bpmn-lean/kernel";
 
 import {
-  activity, append, base, end, eventSubProcess, flow, juel, loop, mapping, scope, task, userWork, variable, wired,
-  withEventSubProcessStart, withFlows, withOptions,
+  activity, append, base, end, eventSubProcess, flow, gateway, juel, loop, mapping, model, scope, start, task, userWork, variable,
+  wired, withEventSubProcessStart, withFlows, withOptions,
 } from "./admission-refusal-support.ts";
 import type { Json } from "./admission-refusal-support.ts";
 import { driveFrom, instance } from "./compensation-support.ts";
@@ -105,6 +105,21 @@ test("a take listener's local operation acts on the token's scope occurrence whi
     completeT([takeAnswer("f2", 0, { kind: "ran", operations: [{ kind: "setLocal", name: "y", value: integer(5) }] })]));
   assert.ok(outcome.ok, JSON.stringify(outcome));
   assert.deepEqual(openOf(keyed, outcome.value).map((wait) => wait.userTask?.inputs), [[{ name: "seen", value: integer(5) }]]);
+});
+
+test("a take listener's local operation beside another live path of its scope occurrence ends unsupported", () => {
+  // CIB takes the flow on the path's concurrent execution, whose locals a join drops and the last path left merges
+  // (CIB-LIM-0099, `PvmExecutionImpl.java:1042-1051`, `:577-609`), so the kernel refuses where the scope's own would not hold it.
+  const forked = decoded(wired(withOptions(model([
+    start("S"), gateway("G", "parallel", { outgoing: ["g1", "g2"] }), activity("T", userWork()),
+    activity("N", userWork(), { inputs: [mapping("seen", variable("y"))] }), activity("W", userWork()), end("E"), end("WE"),
+  ], [flow("f1", "S", "G"), flow("g1", "G", "T"), flow("g2", "G", "W"), { ...flow("f2", "T", "N"), listeners: [take()] },
+    flow("f3", "N", "E"), flow("w1", "W", "WE")])(base()), cibOptions)));
+  const local = { kind: "ran", operations: [{ kind: "setLocal", name: "y", value: integer(5) }] };
+  assert.deepEqual(step(forked, started(forked), completeT([takeAnswer("f2", 0, local)])),
+    { ok: false, failure: { tag: "unsupported", code: "local-variable-beside-path" } });
+  const outward = step(forked, started(forked), completeT([takeAnswer("f2", 0, writes("y", integer(5)))]));
+  assert.ok(outward.ok, JSON.stringify(outward));
 });
 
 test("a take listener's raise ends the arrival: the target never begins and the uncaught error fails the instance", () => {

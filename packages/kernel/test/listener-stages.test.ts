@@ -429,6 +429,24 @@ test("a Terminate End that completes the instance runs the process's end listene
   assert.equal(outcome.value.status, "completed");
 });
 
+test("an end listener's local operation at a Task without a frame beside another live path ends unsupported", () => {
+  // CIB runs `Other` on its path's concurrent execution, whose locals a join drops and the last path left merges
+  // (CIB-LIM-0099, `PvmExecutionImpl.java:1042-1051`, `:577-609`); once `T`'s path has ended, `Other`'s path is the
+  // scope's own execution and the local lands at the root.
+  const keyed = forkedTo(end("Finish"));
+  const begun = answering(keyed, null, bare).outcome;
+  assert.ok(begun.ok, JSON.stringify(begun));
+  const completeOther: Json = { ...completing, occurrence: { processInstanceId: "I", elementId: "Other", activation: 1 } };
+  const local = (holder: string) => holder === "Other" ? [{ kind: "setLocal", name: "z", value: integer(1) }] : [];
+  assert.deepEqual(answering(keyed, begun.value, completeOther, local).outcome,
+    { ok: false, failure: { tag: "unsupported", code: "local-variable-beside-path" } });
+  const alone = answering(keyed, begun.value, completing).outcome;
+  assert.ok(alone.ok, JSON.stringify(alone));
+  const landed = answering(keyed, alone.value, completeOther, local).outcome;
+  assert.ok(landed.ok, JSON.stringify(landed));
+  assert.deepEqual(rootVariables(landed.value).get("z"), kernelInt(1));
+});
+
 /**
  * `S -> C -> E`, the Call `C` with an end listener and the interrupting Message boundary `B -> BE`; the called process
  * `CS -> CU -> CE` has `calledListeners`, an end listener unless given, and its User Task `CU` an end listener of its own
