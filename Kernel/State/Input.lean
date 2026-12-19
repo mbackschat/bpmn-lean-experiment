@@ -226,7 +226,11 @@ form but a current one until its stage (H3).
 `modify` is CIB's modification of a process instance (`RuntimeService#createProcessInstanceModification`), its
 instructions run in order, each to its waits; `Step.command` refuses it until they run (R-N1). `skipCustomListeners`
 and `skipIoMappings` are its execution's options (`ProcessInstanceModificationBuilder#execute`, `:174`), refused by
-their own codes until their stage (R-26).
+their own codes until their stage (R-26). `cancellationSourceExternal` is the builder's mark of an external
+cancellation (`:143`), which CIB passes as `externallyTerminated` into each cancelled scope's `clearScope` and
+`deleteCascade` (`ModifyProcessInstanceCmd.java:78`, `:89`): it fires the end listeners of an inactive scope execution
+too (`PvmExecutionImpl.java:364`) and marks the history it ends externally terminated; refused by its own code until R-18
+runs listeners.
 
 The job and incident operations of an operator (R-32) keep CIB's arguments and are refused by `Step.command`:
 `setJobDuedate` is `ManagementService#setJobDuedate`, `dueMs` its date, `none` CIB's `null`, and `cascade` whether a
@@ -248,6 +252,7 @@ inductive CommandAction where
   | suspend
   | activate
   | modify (instructions : List ModifyInstruction) (skipCustomListeners : Bool := false) (skipIoMappings : Bool := false)
+      (cancellationSourceExternal : Bool := false)
   | setJobDuedate (dueMs : Option Nat) (cascade : Bool)
   | recalculateJobDuedate (creationDateBased : Bool)
   | deleteJob
@@ -343,12 +348,18 @@ cancellation's stage fills it. `skipSubprocesses` is CIB's `deleteProcessInstanc
 instance to run on as a root (`PvmAtomicOperationDeleteCascade.java:57-59`); `Step` refuses it by its own code until the
 split of a called subtree into its own instance is designed (R-66). `skipCustomListeners` and `skipIoMappings` are the
 same call's options that skip the custom listeners and the input/output mappings of what the cancellation ends
-(`RuntimeService.java:940`); `Step` refuses each by its own code until their stage (R-26). -/
+(`RuntimeService.java:940`); `Step` refuses each by its own code until their stage (R-26). `externallyTerminated` is the
+same call's mark of an external cancellation, `false` in its overloads without it (`RuntimeServiceImpl.java:176-178`,
+`:246-248`), which CIB passes into the instance's `deleteCascade` and into the cancellation of a called instance's Call
+(`AbstractDeleteProcessInstanceCmd.java:87-89`, `:100-103`), where it fires the end listeners of an inactive scope
+execution too (`PvmExecutionImpl.java:364`), and records as the history's terminated state; `Step` refuses it by its own
+code until R-18 runs listeners. -/
 structure CancelInstanceInput where
   processInstanceId : String
   skipSubprocesses : Bool := false
   skipCustomListeners : Bool := false
   skipIoMappings : Bool := false
+  externallyTerminated : Bool := false
   /-- The input's logical time (`Input.atMs`). -/
   atMs : Option Nat := none
   /-- The input's ranking of competing Conditional items (`Input.conditionChoices`). -/

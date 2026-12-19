@@ -1164,6 +1164,10 @@
             "skipIoMappings": {
               "description": "CIB's `execute(..., skipIoMappings)`; refused as unsupported `instance-modification-skip-io-mappings` (R-26).",
               "type": "boolean"
+            },
+            "cancellationSourceExternal": {
+              "description": "CIB's `cancellationSourceExternal(true)`, whose cancellations end their executions as externally terminated and run their end listeners even where inactive (`PvmExecutionImpl.java:364`); refused as unsupported `instance-modification-cancellation-source-external` (R-18).",
+              "type": "boolean"
             }
           }
         },
@@ -1785,6 +1789,10 @@
         },
         "skipIoMappings": {
           "description": "CIB's skipIoMappings of the deletion; refused as unsupported `cancel-instance-skip-io-mappings` (R-26).",
+          "type": "boolean"
+        },
+        "externallyTerminated": {
+          "description": "CIB's externallyTerminated of the deletion, which ends its executions as externally terminated and runs their end listeners even where inactive (`PvmExecutionImpl.java:364`); refused as unsupported `cancel-instance-externally-terminated` (R-18).",
           "type": "boolean"
         },
         "at": {

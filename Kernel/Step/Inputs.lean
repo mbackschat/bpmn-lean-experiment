@@ -213,7 +213,7 @@ def command (hooks : Hooks) (ctx : Ctx) (input : CommandInput) (state : State) :
   -- dynamic-only(mechanism PLAN:H3): an input, which no admission sees; a User Task's raised Escalation is H3's
   | .raiseEscalation .. => userTask fun _ => .error (.unsupported "user-task-raise-escalation")
   | .suspend | .activate => suspension
-  | .modify _ skipCustomListeners skipIoMappings =>
+  | .modify _ skipCustomListeners skipIoMappings cancellationSourceExternal =>
     match input.subject with
     | .occurrence _ => .error (.rejected "command-subject-occurrence")
     | .processInstance _ =>
@@ -221,6 +221,8 @@ def command (hooks : Hooks) (ctx : Ctx) (input : CommandInput) (state : State) :
       if skipCustomListeners then .error (.unsupported "instance-modification-skip-custom-listeners")
       -- dynamic-only(mechanism PLAN:G): an input, which no admission sees; skipping input/output mappings is R-26's
       else if skipIoMappings then .error (.unsupported "instance-modification-skip-io-mappings")
+      -- dynamic-only(mechanism PLAN:G): an input, which no admission sees; an external cancellation's end listeners are R-18's
+      else if cancellationSourceExternal then .error (.unsupported "instance-modification-cancellation-source-external")
       -- dynamic-only(mechanism PLAN:G): an input, which no admission sees; its instructions run as deferred tokens (R-N1)
       else .error (.unsupported "instance-modification")
   | .setJobDuedate dueMs cascade => job fun item =>
@@ -271,7 +273,8 @@ def deliverEffectResult (hooks : Hooks) (ctx : Ctx) (input : EffectInput) (state
     else hooks.effectResult ctx item input.outcome state >>= offerBegun hooks ctx
 
 /-- A general cancellation of an instance, refused until its stage fills it (HD4); one that would detach the called
-instances first by its own code (R-66), then one that would skip custom listeners or input/output mappings (R-26). -/
+instances first by its own code (R-66), then one that would skip custom listeners or input/output mappings (R-26), then
+an external one, whose end listeners CIB runs on inactive scopes too (R-18). -/
 def cancelInstance (input : CancelInstanceInput) : Outcome :=
   -- dynamic-only(mechanism PLAN:H3): an input, which no admission sees; detaching called instances is R-66's, undesigned
   if input.skipSubprocesses then .error (.unsupported "cancel-instance-skip-subprocesses")
@@ -279,6 +282,8 @@ def cancelInstance (input : CancelInstanceInput) : Outcome :=
   else if input.skipCustomListeners then .error (.unsupported "cancel-instance-skip-custom-listeners")
   -- dynamic-only(mechanism PLAN:G): an input, which no admission sees; skipping input/output mappings is R-26's
   else if input.skipIoMappings then .error (.unsupported "cancel-instance-skip-io-mappings")
+  -- dynamic-only(mechanism PLAN:G): an input, which no admission sees; an external cancellation's end listeners are R-18's
+  else if input.externallyTerminated then .error (.unsupported "cancel-instance-externally-terminated")
   -- dynamic-only(mechanism PLAN:H3): an input, which no admission sees; general cancellation is HD4's, refused until its stage fills it
   else .error (.unsupported "cancel-instance")
 

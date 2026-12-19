@@ -64,3 +64,14 @@ test("a cancellation that would skip custom listeners or input/output mappings i
     [["committed", null], ["unsupported", "cancel-instance-skip-subprocesses"]]);
   assert.deepEqual(cancel({ skipCustomListeners: false, skipIoMappings: false }), [["committed", null], ["unsupported", "cancel-instance"]]);
 });
+
+test("an external cancellation is refused by its own code, after the skip options (R-18)", () => {
+  // CIB's `deleteProcessInstance(..., skipCustomListeners, externallyTerminated, ...)` (`RuntimeService.java:792`); its
+  // overloads without the flag pass `false` (`RuntimeServiceImpl.java:176-178`, `:246-248`).
+  const cancel = (flags: Json): unknown[] => outcomes(task(activity("T", serviceWork()))(base()),
+    { kind: "cancelInstance", commandId: "cancel", processInstanceId: "I", ...flags });
+  assert.deepEqual(cancel({ externallyTerminated: true }), [["committed", null], ["unsupported", "cancel-instance-externally-terminated"]]);
+  assert.deepEqual(cancel({ skipIoMappings: true, externallyTerminated: true }),
+    [["committed", null], ["unsupported", "cancel-instance-skip-io-mappings"]]);
+  assert.deepEqual(cancel({ externallyTerminated: false }), [["committed", null], ["unsupported", "cancel-instance"]]);
+});

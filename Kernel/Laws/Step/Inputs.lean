@@ -88,12 +88,13 @@ theorem command_eq {hooks : Hooks} {ctx : Ctx} {data : CommandInput} {state : St
       | .raiseError .. => userTask fun _ => .error (.unsupported "user-task-raise-error")
       | .raiseEscalation .. => userTask fun _ => .error (.unsupported "user-task-raise-escalation")
       | .suspend | .activate => suspension
-      | .modify _ skipCustomListeners skipIoMappings =>
+      | .modify _ skipCustomListeners skipIoMappings cancellationSourceExternal =>
         match data.subject with
         | .occurrence _ => .error (.rejected "command-subject-occurrence")
         | .processInstance _ =>
           if skipCustomListeners then .error (.unsupported "instance-modification-skip-custom-listeners")
           else if skipIoMappings then .error (.unsupported "instance-modification-skip-io-mappings")
+          else if cancellationSourceExternal then .error (.unsupported "instance-modification-cancellation-source-external")
           else .error (.unsupported "instance-modification")
       | .setJobDuedate dueMs cascade => job fun item =>
         if dueMs.isNone then .error (.unsupported "job-due-null")
@@ -415,7 +416,7 @@ theorem step_unknown {hooks : Hooks} {program : Program} {state : State} {input 
     | removeVariables names isLocal => simp [subject, occurrences]
     | raiseError code message variables => simp [subject, items]
     | raiseEscalation code variables => simp [subject, items]
-    | suspend | modify _ _ _ | migrate _ => simp [subject, items]
+    | suspend | modify _ _ _ _ | migrate _ => simp [subject, items]
     | activate => simp [subject, items]
     | setJobDuedate _ _ | recalculateJobDuedate _ | deleteJob => simp [subject, items]
     | createIncident _ _ _ => simp [subject, occurrences]
@@ -480,7 +481,7 @@ theorem command_ok {hooks : Hooks} {ctx : Ctx} {data : CommandInput} {state afte
     | completeUserTask _ | retryIncident _ _ _ | cancelIncidentProcess _ | removeVariables _ _ | raiseError _ _ _
     | raiseEscalation _ _ | suspend | activate | setJobDuedate _ _ | recalculateJobDuedate _ | deleteJob
     | createIncident _ _ _ | resolveIncident _ | updateUserTask _ | migrate _ => simp [subject, action] at ran
-    | modify _ _ _ =>
+    | modify _ _ _ _ =>
       simp only [subject, action] at ran
       (repeat' split at ran) <;> simp at ran
   | occurrence ref =>
@@ -534,7 +535,7 @@ theorem command_ok {hooks : Hooks} {ctx : Ctx} {data : CommandInput} {state afte
     | raiseEscalation code variables =>
       simp only [subject, action] at ran
       split at ran <;> simp at ran
-    | modify instructions skipCustomListeners skipIoMappings =>
+    | modify instructions skipCustomListeners skipIoMappings cancellationSourceExternal =>
       simp only [subject, action] at ran
       (repeat' split at ran) <;> simp at ran
     | setJobDuedate _ _ | recalculateJobDuedate _ | deleteJob | createIncident _ _ _ | resolveIncident _ =>

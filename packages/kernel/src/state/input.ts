@@ -306,7 +306,11 @@ export type ModifyInstruction =
  * `modify` is CIB's modification of a process instance (`RuntimeService#createProcessInstanceModification`), its
  * instructions run in order, each to its waits; `command` refuses it until they run (R-N1). `skipCustomListeners` and
  * `skipIoMappings` are its execution's options (`ProcessInstanceModificationBuilder#execute`, `:174`), refused by their
- * own codes until their stage (R-26).
+ * own codes until their stage (R-26). `cancellationSourceExternal` is the builder's mark of an external cancellation
+ * (`:143`), which CIB passes as `externallyTerminated` into each cancelled scope's `clearScope` and `deleteCascade`
+ * (`ModifyProcessInstanceCmd.java:78`, `:89`): it fires the end listeners of an inactive scope execution too
+ * (`PvmExecutionImpl.java:364`) and marks the history it ends externally terminated; refused by its own code until R-18
+ * runs listeners.
  */
 export type CommandAction =
   | { readonly tag: CommandActionTag.CompleteUserTask; readonly values: readonly Binding[] }
@@ -320,7 +324,7 @@ export type CommandAction =
   | { readonly tag: CommandActionTag.Activate }
   | {
     readonly tag: CommandActionTag.Modify; readonly instructions: readonly ModifyInstruction[];
-    readonly skipCustomListeners: boolean; readonly skipIoMappings: boolean;
+    readonly skipCustomListeners: boolean; readonly skipIoMappings: boolean; readonly cancellationSourceExternal: boolean;
   }
   | { readonly tag: CommandActionTag.SetJobDuedate; readonly dueMs: number | null; readonly cascade: boolean }
   | { readonly tag: CommandActionTag.RecalculateJobDuedate; readonly creationDateBased: boolean }
@@ -467,6 +471,14 @@ export interface CancelInstanceInput {
    */
   readonly skipCustomListeners: boolean;
   readonly skipIoMappings: boolean;
+  /**
+   * The same call's mark of an external cancellation, `false` in its overloads without it (`RuntimeServiceImpl.java:176-178`,
+   * `:246-248`), which CIB passes into the instance's `deleteCascade` and into the cancellation of a called instance's Call
+   * (`AbstractDeleteProcessInstanceCmd.java:87-89`, `:100-103`), where it fires the end listeners of an inactive scope
+   * execution too (`PvmExecutionImpl.java:364`), and records as the history's terminated state; `step.ts` refuses it by
+   * its own code until R-18 runs listeners.
+   */
+  readonly externallyTerminated: boolean;
   readonly atMs: number | null;
   readonly conditionChoices: readonly ConditionChoice[];
   /** The input's issuing user (`Input.issuer`). */

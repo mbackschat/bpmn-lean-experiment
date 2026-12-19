@@ -479,12 +479,13 @@ const commandActions = kindTable<CommandActionTag, (json: unknown) => CommandAct
     return { tag: CommandActionTag.Activate };
   },
   [CommandActionTag.Modify]: (json) => {
-    fields(json, ["kind", "instructions"], ["skipCustomListeners", "skipIoMappings"]);
+    fields(json, ["kind", "instructions"], ["skipCustomListeners", "skipIoMappings", "cancellationSourceExternal"]);
     const instructions = present(json, "instructions");
     if (!Array.isArray(instructions)) throw new Refusal("expected JSON array");
     return {
       tag: CommandActionTag.Modify, instructions: instructions.map(modifyInstructionFromJson),
       skipCustomListeners: optionalFlag(json, "skipCustomListeners"), skipIoMappings: optionalFlag(json, "skipIoMappings"),
+      cancellationSourceExternal: optionalFlag(json, "cancellationSourceExternal"),
     };
   },
   [CommandActionTag.SetJobDuedate]: (json) => {
@@ -1015,7 +1016,11 @@ const inputs = kindTable<InputTag, InputReader>({
     const skipSubprocesses = optionalFlag(json, "skipSubprocesses");
     const skipCustomListeners = optionalFlag(json, "skipCustomListeners");
     const skipIoMappings = optionalFlag(json, "skipIoMappings");
-    return [{ tag: InputTag.CancelInstance, payload: { processInstanceId, skipSubprocesses, skipCustomListeners, skipIoMappings, ...head } }, null];
+    const externallyTerminated = optionalFlag(json, "externallyTerminated");
+    return [{
+      tag: InputTag.CancelInstance,
+      payload: { processInstanceId, skipSubprocesses, skipCustomListeners, skipIoMappings, externallyTerminated, ...head },
+    }, null];
   },
 });
 
@@ -1039,7 +1044,8 @@ const stimulusForms = kindTable<InputTag, readonly [readonly string[], readonly 
   [InputTag.TimerFire]: [["occurrence", "logicalTimeMs"], ["at", "conditionChoices", "issuer", "answers"]],
   [InputTag.EffectResult]: [["occurrence", "outcome"], ["at", "conditionChoices", "issuer", "answers", "transients"]],
   [InputTag.CancelInstance]: [
-    ["processInstanceId"], ["skipSubprocesses", "skipCustomListeners", "skipIoMappings", "at", "conditionChoices", "issuer", "answers"],
+    ["processInstanceId"],
+    ["skipSubprocesses", "skipCustomListeners", "skipIoMappings", "externallyTerminated", "at", "conditionChoices", "issuer", "answers"],
   ],
 });
 

@@ -33,15 +33,15 @@ Every `gap`, `excluded` and refused `mapped` row of the [shape ledger](../shape-
 | Denominator | Rows | mapped | derived | excluded | gap |
 |---|---:|---:|---:|---:|---:|
 | d1 | 503 | 345 | 5 | 136 | 17 |
-| d2 | 589 | 124 | 142 | 275 | 48 |
+| d2 | 589 | 124 | 143 | 274 | 48 |
 | d3 | 247 | 125 | 11 | 94 | 17 |
-| d4 | 753 | 177 | 79 | 273 | 224 |
+| d4 | 753 | 178 | 79 | 273 | 223 |
 | d4q | 475 | 170 | 124 | 38 | 143 |
 | d4s | 57 | 3 | 14 | 0 | 40 |
 | d5 | 581 | 387 | 15 | 179 | 0 |
-| all | 3,205 | 1,331 | 390 | 995 | 489 |
+| all | 3,205 | 1,332 | 391 | 994 | 488 |
 
-Of the 489 `gap`, 995 `excluded` and 161 refused `mapped` rows, 480 resolve to Verdicts rows, 497 to Out rows, 0 to permanent classes, 464 to classes outside conformance and 204 to their stage; 0 resolve to none. Of the 399 admission codes, 165 resolve to Verdicts rows, 70 to Out rows and 164 to permanent classes; 0 resolve to none. A row or code reaching several Verdicts rows counts under each below; "other" counts the `mapped` and `derived` rows outside the denominator that cite the row.
+Of the 488 `gap`, 994 `excluded` and 162 refused `mapped` rows, 479 resolve to Verdicts rows, 497 to Out rows, 0 to permanent classes, 464 to classes outside conformance and 204 to their stage; 0 resolve to none. Of the 399 admission codes, 165 resolve to Verdicts rows, 70 to Out rows and 164 to permanent classes; 0 resolve to none. A row or code reaching several Verdicts rows counts under each below; "other" counts the `mapped` and `derived` rows outside the denominator that cite the row.
 
 | Disposition | gap | excluded | refused | codes | other |
 |---|---:|---:|---:|---:|---:|
@@ -73,9 +73,9 @@ Of the 489 `gap`, 995 `excluded` and 161 refused `mapped` rows, 480 resolve to V
 | Verdicts R-15 | 0 | 0 | 0 | 0 | 0 |
 | Verdicts R-16 | 0 | 0 | 0 | 2 | 0 |
 | Verdicts R-17 | 0 | 0 | 4 | 2 | 0 |
-| Verdicts R-18 | 11 | 0 | 10 | 10 | 15 |
+| Verdicts R-18 | 11 | 0 | 11 | 10 | 16 |
 | Verdicts R-19 | 0 | 0 | 4 | 9 | 0 |
-| Verdicts R-N1 | 7 | 0 | 0 | 0 | 55 |
+| Verdicts R-N1 | 6 | 0 | 0 | 0 | 55 |
 | Verdicts R-N5 | 18 | 0 | 0 | 0 | 0 |
 | Verdicts R-N4 | 13 | 0 | 0 | 1 | 32 |
 | Verdicts R-N2 | 47 | 0 | 0 | 2 | 25 |
@@ -94,7 +94,7 @@ Of the 489 `gap`, 995 `excluded` and 161 refused `mapped` rows, 480 resolve to V
 | Verdicts R-30 | 0 | 0 | 0 | 6 | 0 |
 | Verdicts R-31 | 57 | 0 | 0 | 0 | 0 |
 | Verdicts R-32 | 0 | 0 | 0 | 0 | 7 |
-| Verdicts R-33 | 11 | 103 | 0 | 0 | 16 |
+| Verdicts R-33 | 11 | 102 | 0 | 0 | 16 |
 | Verdicts R-34 | 0 | 0 | 0 | 1 | 0 |
 | Verdicts R-35 | 13 | 0 | 1 | 1 | 2 |
 | Verdicts R-36 | 0 | 0 | 0 | 1 | 1 |

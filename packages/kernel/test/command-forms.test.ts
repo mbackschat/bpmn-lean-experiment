@@ -104,6 +104,18 @@ test("a modification that would skip custom listeners or input/output mappings i
   assert.deepEqual(modify({ skipIoMappings: true }, { occurrence }), [["committed", null], ["rejected", "command-subject-occurrence"]]);
 });
 
+test("an external modification is refused by its own code, after the skip options (R-18)", () => {
+  // CIB's `ProcessInstanceModificationBuilder#cancellationSourceExternal(true)` (`:143`), passed as `externallyTerminated`.
+  const modify = (flags: Json, subject: Json = { processInstanceId: "I" }): unknown[] =>
+    outcomes(plainTask, command({ kind: "modify", instructions, ...flags }, subject));
+  assert.deepEqual(modify({ cancellationSourceExternal: true }),
+    [["committed", null], ["unsupported", "instance-modification-cancellation-source-external"]]);
+  assert.deepEqual(modify({ skipIoMappings: true, cancellationSourceExternal: true }),
+    [["committed", null], ["unsupported", "instance-modification-skip-io-mappings"]]);
+  assert.deepEqual(modify({ cancellationSourceExternal: false }), [["committed", null], ["unsupported", "instance-modification"]]);
+  assert.deepEqual(modify({ cancellationSourceExternal: true }, { occurrence }), [["committed", null], ["rejected", "command-subject-occurrence"]]);
+});
+
 test("modifying an instance is unsupported whatever its instructions; an occurrence is no subject of it", () => {
   for (const listed of [[], instructions]) {
     assert.deepEqual(outcomes(plainTask, command({ kind: "modify", instructions: listed }, { processInstanceId: "I" })),

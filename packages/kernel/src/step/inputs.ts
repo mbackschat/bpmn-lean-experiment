@@ -42,7 +42,8 @@ function occurrenceOfRef(ctx: Ctx, state: State, ref: OccurrenceRef): Occurrence
  * for, `jobSuspension`; a job no open item holds is `unknown-job`). A modification or a migration names a process instance
  * (`command-subject-occurrence`) and is refused whatever its instructions or plan (`instance-modification`,
  * `instance-migration`), a modification that skips custom listeners or input/output mappings by its own code first
- * (`instance-modification-skip-custom-listeners`, `instance-modification-skip-io-mappings`, R-26).
+ * (`instance-modification-skip-custom-listeners`, `instance-modification-skip-io-mappings`, R-26), then an external one
+ * (`instance-modification-cancellation-source-external`, R-18).
  *
  * An operator's job and incident operations (R-32) find their job, occurrence or incident first, so one that names none
  * is rejected as any other command is, and are then refused: a due date's forms that stay limits under every reading
@@ -148,6 +149,8 @@ export function command(hooks: Hooks, ctx: Ctx, input: CommandInput, state: Stat
       if (action.skipCustomListeners) return failed(FailureTag.Unsupported, "instance-modification-skip-custom-listeners");
       // dynamic-only(mechanism PLAN:G): an input, which no admission sees; skipping input/output mappings is R-26's
       if (action.skipIoMappings) return failed(FailureTag.Unsupported, "instance-modification-skip-io-mappings");
+      // dynamic-only(mechanism PLAN:G): an input, which no admission sees; an external cancellation's end listeners are R-18's
+      if (action.cancellationSourceExternal) return failed(FailureTag.Unsupported, "instance-modification-cancellation-source-external");
       // dynamic-only(mechanism PLAN:G): an input, which no admission sees; its instructions run as deferred tokens (R-N1)
       return failed(FailureTag.Unsupported, "instance-modification");
     case CommandActionTag.SetJobDuedate:
@@ -289,7 +292,7 @@ export function advanceClock(atMs: number | null, state: State): Outcome {
 /**
  * Lean's `cancelInstance`: a general cancellation of an instance, refused until its stage fills it (HD4); one that would
  * detach the called instances first by its own code (R-66), then one that would skip custom listeners or input/output
- * mappings (R-26).
+ * mappings (R-26), then an external one, whose end listeners CIB runs on inactive scopes too (R-18).
  */
 export function cancelInstance(input: CancelInstanceInput): Outcome {
   // dynamic-only(mechanism PLAN:H3): an input, which no admission sees; detaching called instances is R-66's, undesigned
@@ -298,6 +301,8 @@ export function cancelInstance(input: CancelInstanceInput): Outcome {
   if (input.skipCustomListeners) return failed(FailureTag.Unsupported, "cancel-instance-skip-custom-listeners");
   // dynamic-only(mechanism PLAN:G): an input, which no admission sees; skipping input/output mappings is R-26's
   if (input.skipIoMappings) return failed(FailureTag.Unsupported, "cancel-instance-skip-io-mappings");
+  // dynamic-only(mechanism PLAN:G): an input, which no admission sees; an external cancellation's end listeners are R-18's
+  if (input.externallyTerminated) return failed(FailureTag.Unsupported, "cancel-instance-externally-terminated");
   // dynamic-only(mechanism PLAN:H3): an input, which no admission sees; general cancellation is HD4's, refused until its stage fills it
   return failed(FailureTag.Unsupported, "cancel-instance");
 }
