@@ -325,6 +325,13 @@
     ]
   },
   {
+    "evidence": "scenarios/open-rows/call-binding-time/binding-message-start-only.cibseven-evidence.json",
+    "firstDifference": "trace[0].outcome",
+    "owners": [
+      "CIB-LIM-0199"
+    ]
+  },
+  {
     "evidence": "scenarios/open-rows/call-binding-time/binding-missing.cibseven-evidence.json",
     "firstDifference": "trace[0].outcome",
     "owners": [
@@ -3001,6 +3008,13 @@
     "firstDifference": "trace[3].outcome",
     "owners": [
       "CIB-LIM-0013"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/root-start-offers/called-start-inputs.cibseven-evidence.json",
+    "firstDifference": "trace[2].openWaits.length",
+    "owners": [
+      "CIB-INT-0100"
     ]
   },
   {

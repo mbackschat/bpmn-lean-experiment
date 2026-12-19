@@ -28,3 +28,5 @@ Answer-free witnesses for [PC-CONDITION-05](../../../docs/PRACTICAL-CIB7-COVERAG
 | [initiator](initiator.scenario.json) | initiator | The start's issuer `carol` is stored as `starter`: does the initiator count as a start write, two `Chase`. |
 | [order](order.scenario.json) | order | The start gives `a` and `b`: two `ReviewA` and two `ReviewB`, and in which order the handlers begin, the creates' order against the declaration order. |
 | [called-start-inputs](called-start-inputs.scenario.json) | called-start-inputs | The start gives `overdue` as true and `Check` passes it in: how often `Chase` stands in the called instance. The kernel fires it once. |
+
+The schedules carry no expected answer; the retained CIB evidence is the answer. The kernel agrees with every one but `called-start-inputs`, where CIB stands `Chase` twice in the called instance and the kernel once ([CIB-INT-0100](../../../docs/CIB-BPMN-RELATION-REGISTER.md#cib-int-0100--a-starting-instances-delayed-variable-events-are-offered-at-its-start-events-begin)'s boundary).
