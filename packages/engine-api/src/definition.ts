@@ -207,8 +207,15 @@ export const engineHostRefusalCodes: Readonly<Record<EngineHostCapability, strin
   calls: "host.calls",
 };
 
+/**
+ * The refusal of a program that can ask its host inside a transaction (`requests`, an execution listener): no deployment
+ * serves it, since the Temporal host runs no request loop until PLAN H3, so it is no capability an operator configures.
+ */
+export const engineRequestLoopCode = "host.requestLoop";
+
 /** The first requirement `served` lacks, as its refusal code; `null` when the deployment can host the program. */
 export function engineHostRefusal(requirements: EngineHostRequirements, served: EngineServedRequirements): string | null {
+  if (requirements.requests) return engineRequestLoopCode;
   const unserved = (Object.keys(engineHostRefusalCodes) as EngineHostCapability[])
     .find((capability) => requirements[capability] && !served[capability]);
   return unserved === undefined ? null : engineHostRefusalCodes[unserved];

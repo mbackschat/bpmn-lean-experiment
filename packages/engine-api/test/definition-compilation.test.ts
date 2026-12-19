@@ -9,6 +9,7 @@ import {
   EngineDefinitionCompilationStatus,
   compileBpmnDefinition,
   engineHostRefusal,
+  engineRequestLoopCode,
   type EngineTimerSchedule,
 } from "@bpmn-lean/engine-api";
 
@@ -193,4 +194,7 @@ test("the host refusal table names the first required capability a deployment do
   const served = { timers: true, messages: true, effects: false, userTasks: false, calls: true };
   assert.equal(engineHostRefusal(requirements, served), "host.effects");
   assert.equal(engineHostRefusal(requirements, { ...served, effects: true, userTasks: true }), null);
+  // No deployment serves the request loop, so a program that can ask is refused whatever the Workers serve.
+  const everything = { timers: true, messages: true, effects: true, userTasks: true, calls: true };
+  assert.equal(engineHostRefusal({ ...requirements, requests: true }, everything), engineRequestLoopCode);
 });

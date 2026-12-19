@@ -120,5 +120,6 @@ export const hostRestrictions: ReadonlyArray<HostRestriction> = Object.freeze([
   configuration("host.effects", "A start of a program that needs service work, on an engine whose Workers its operator configured not to serve service work; nothing starts. Configure the Workers to serve service work, or run the program where they do."),
   configuration("host.userTasks", "A start of a program that needs User Tasks, on an engine whose Workers its operator configured not to serve User Tasks; nothing starts. Configure the Workers to serve User Tasks, or run the program where they do."),
   configuration("host.calls", "A start of a program that needs Call Activities, on an engine whose Workers its operator configured not to serve Call Activities; nothing starts. Configure the Workers to serve Call Activities, or run the program where they do."),
+  restriction("host.requestLoop", "A start of a program that declares an execution listener: the hosted engine runs no loop that answers a listener inside its transaction yet, so nothing starts; the kernel runs it.", null, 221),
   restriction("host.call.crossDeployment", "A Call that only a process of another deployment answers: the host compiles each deployment's own document. A Call that no deployment answers keeps the kernel's work.call.calledProcessMissing.", null, 94),
 ]);
