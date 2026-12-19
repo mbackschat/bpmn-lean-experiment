@@ -647,4 +647,24 @@ theorem created_unsignalled {kind : OpenKind} (suspended : JobDefinitionRef → 
       · exact unsignalled
     | none => exact unsignalled
 
+/-- What `State.openItem` asks of a kind with no job holds of the kind a wait created under its definition's suspension
+takes (`OpenKind.created`, R-31), which changes at most a Timer's suspension. -/
+theorem created_unjobbed {program : Program} {kind : OpenKind} {element : ElementId} (suspended : JobDefinitionRef → Bool)
+    (sited : Sited program kind element) (unjobbed : kind.view.job = none) :
+    let made := kind.created suspended element
+    Sited program made element ∧ made.view.job = none ∧ (Subscribed made → Subscribed kind) ∧
+      (made.view.timer.isSome = true → kind.view.timer.isSome = true) := by
+  unfold OpenKind.created
+  rw [unjobbed]
+  cases armedFound : kind.view.timer with
+  | none => exact ⟨sited, unjobbed, id, fun timed => by rw [armedFound] at timed; exact timed⟩
+  | some armed =>
+    dsimp only
+    unfold OpenKind.createdTimer
+    split
+    · obtain ⟨reservable, repeating⟩ := sited.timer armedFound
+      obtain ⟨placed, none⟩ := timer_sited (program := program) { armed with suspension := .suspended } reservable repeating
+      exact ⟨placed, none, fun _ => .inr (.inr (.inl (by rw [armedFound]; rfl))), fun _ => rfl⟩
+    · exact ⟨sited, unjobbed, id, fun _ => rfl⟩
+
 end Kernel.Laws.State

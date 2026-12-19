@@ -183,13 +183,16 @@ theorem closure_units_commute {hooks : Hooks} {ctx : Ctx} (quiet : ∀ writes t,
   have inst : ∀ t : State, t.scopeMap = s.scopeMap → t.instanceId = s.instanceId →
       t.instanceOf request.scope = s.instanceOf request.scope :=
     fun t scopes named => instanceOf_congr scopes named request.scope
+  have suspended : ∀ t : State, t.scopeMap = s.scopeMap → t.slots.instances = s.slots.instances →
+      t.definitionSuspended = s.definitionSuspended :=
+    fun t scopes instances => definitionSuspended_congr scopes instances
   congr 1
   simp only [tokenRan, signalRan, journalDraft_eq, beginOccurrence_eq unreserved, openItem_eq, putItem_eq, emit_eq,
     signal_eq, setVariable_eq, queueBatch_grouped_eq, clean, signals, tokens, intents, List.nil_append, List.cons_append,
     List.zipIdx_nil, List.foldl_nil, List.isEmpty_nil, ite_true, busyPut_def, idlePut_def, keyOf_eq,
     freshOccurrence, freshItem, Option.toList_none,
     List.flatMap_nil, List.filterMap_nil, List.map_nil, busyUnmark_nil, idleReport_nil, reachUnmark_nil,
-    inst, key, occurrence_busy_def, refsErase_none, parentKey_in]
+    inst, suspended, key, occurrence_busy_def, refsErase_none, parentKey_in]
   congr 1
   case e_transitions => exact Keyed.insert_comm_ne _ _ _ distinct
   case e_offerRounds =>

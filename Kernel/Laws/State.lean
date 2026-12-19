@@ -432,6 +432,19 @@ theorem instanceOf_congr {s t : State} (scopes : t.scopeMap = s.scopeMap) (named
     | cons segment rest ih => simp [State.instanceRoot.go, called, State.stands, found, ih]
   simp [State.instanceOf, State.instanceRoot, go, found, named]
 
+/-- `State.definitionSuspended` reads the scope occurrences and the instance entries only. -/
+theorem definitionSuspended_congr {s t : State} (scopes : t.scopeMap = s.scopeMap)
+    (instances : t.slots.instances = s.slots.instances) : t.definitionSuspended = s.definitionSuspended := by
+  have found : t.scopeOf? = s.scopeOf? := by funext id; simp [State.scopeOf?, scopes]
+  have called : t.calledRoot = s.calledRoot := by funext id; simp [State.calledRoot, found]
+  have go : ∀ segments, State.instanceRoot.go t segments = State.instanceRoot.go s segments := by
+    intro segments
+    induction segments with
+    | nil => simp [State.instanceRoot.go]
+    | cons segment rest ih => simp [State.instanceRoot.go, called, State.stands, found, ih]
+  funext scope definition
+  simp [State.definitionSuspended, State.instanceRoot, go, instances]
+
 /-- `State.parentKey` reads the scope occurrences, the occurrences and the instance identifier only. -/
 theorem parentKey_congr {s t : State} (scopes : t.scopeMap = s.scopeMap) (occurrences : t.occurrenceMap = s.occurrenceMap)
     (named : t.instanceId = s.instanceId) (x : ScopeOccurrenceId) : t.parentKey x = s.parentKey x := by
@@ -820,16 +833,26 @@ theorem issuePosition_eq (state : State) : state.issuePosition =
   simp only [State.issuePosition, State.issue]
 
 /-- An item takes its position, the running unit's next issue, then its key, the issue after it (DC13, DC12), and is
-put under its key (`State.putItem`). -/
+put under its key (`State.putItem`), of the kind a job created in its occurrence's instance takes (R-31). -/
 theorem openItem_eq (state : State) (kind : OpenKind) (occurrence : Occurrence) : state.openItem kind occurrence =
     State.putItem { state with
         issueNext := state.issueNext + 2
         issued := (state.issued.insert (.fresh state.issuing state.issueNext) .position).insert
           (.fresh state.issuing (state.issueNext + 1)) (.item occurrence.id) }
       { id := ⟨occurrence.id, .wait, .fresh state.issuing (state.issueNext + 1)⟩,
-        position := .fresh state.issuing state.issueNext, kind, element := occurrence.element, scope := occurrence.scope }
+        position := .fresh state.issuing state.issueNext,
+        kind := kind.created (state.definitionSuspended occurrence.scope) occurrence.element, element := occurrence.element,
+        scope := occurrence.scope }
       occurrence := by
   simp only [State.openItem, State.openItemKey, State.issuePosition, State.issueItem, State.issue]
+
+/-- A wait's item is of the kind a job created in its occurrence's instance takes (R-31): an intermediate Timer catch's
+Timer under a suspended Timer job definition is suspended, as a subscription's is (`openSubscription_kind`). -/
+theorem openItemKey_kind (state : State) (kind : OpenKind) (occurrence : Occurrence) :
+    ((state.openItemKey kind occurrence).1.openItems[(state.openItemKey kind occurrence).2]?).map (·.kind) =
+      some (kind.created (state.definitionSuspended occurrence.scope) occurrence.element) := by
+  simp only [State.openItemKey, State.issuePosition, State.issueItem, State.issue, State.putItem,
+    Std.ExtTreeMap.getElem?_insert_self, Option.map_some]
 
 /-- `State.openItemKey`'s state is `State.openItem`'s. -/
 theorem openItemKey_fst (state : State) (kind : OpenKind) (occurrence : Occurrence) :

@@ -572,7 +572,8 @@ function openKindCreatedTimer(suspended: (definition: JobDefinitionRef) => boole
 /**
  * Lean's `OpenKind.created`: `kind` as a job created for `element` under a suspended job definition: its job or Timer
  * suspended, as CIB's `JobDeclaration.createJobInstance` takes the definition's suspension state
- * (`JobDeclaration.java:90-104`), each wait kind's change left to its own function. Any other kind is kept as it is.
+ * (`JobDeclaration.java:90-104`), each wait kind's change left to its own function. Any other kind is kept as it is: an
+ * effect, CIB's external task, names no job definition and is created active (`ExternalTaskEntity.java:568-587`).
  */
 export function openKindCreated(suspended: (definition: JobDefinitionRef) => boolean, element: ElementId, kind: OpenKind): OpenKind {
   const view = openKindView(kind);

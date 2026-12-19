@@ -266,6 +266,11 @@ theorem openItem_wellFormed {s : State} (formed : WellFormed program s) (kind : 
     (timed : kind.view.timer.isSome = true → Laws.IL.Reservable program occurrence.element := by simp) :
     WellFormed program (s.openItem kind occurrence) := by
   rw [openItem_eq]
+  -- The item's kind is the one a wait created under its definition's suspension takes, which keeps these premises.
+  obtain ⟨sited, unjobbed, subscribed, timer⟩ := created_unjobbed (s.definitionSuspended occurrence.scope) sited unjobbed
+  have fits := fun held => fits (subscribed held)
+  have timed := fun held => timed (timer held)
+  generalize kind.created (s.definitionSuspended occurrence.scope) occurrence.element = kind at sited unjobbed fits timed
   have positioned := issue_wellFormed formed .position nofun
   have counted := issue_wellFormed positioned (.item occurrence.id) nofun
   have next := nextItem_issued positioned occurrence.id .wait

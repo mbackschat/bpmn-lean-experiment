@@ -433,7 +433,8 @@ def OpenKind.createdTimer (suspended : JobDefinitionRef → Bool) (element : Ele
 /-- `kind` as a job created for `element` under a suspended job definition: its job or Timer suspended, as CIB's
 `JobDeclaration.createJobInstance` takes the definition's suspension state (`JobDeclaration.java:90-104`). It reads the
 kind through its view and leaves each wait kind's change to its own function (`createdJob`, `createdTimer`), so no
-claim about it relates two kinds (KD8). Any other kind is kept as it is. -/
+claim about it relates two kinds (KD8). Any other kind is kept as it is: an effect, CIB's external task, names no job
+definition and is created active (`ExternalTaskEntity.java:568-587`). -/
 def OpenKind.created (suspended : JobDefinitionRef → Bool) (element : ElementId) (kind : OpenKind) : OpenKind :=
   match kind.view.job, kind.view.timer with
   | some detail, _ => OpenKind.createdJob suspended element detail kind

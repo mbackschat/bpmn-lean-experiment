@@ -946,11 +946,16 @@ export function putItem(state: State, item: OpenItem, occurrence: Occurrence): S
   return { ...state, draft, openItems: insertItem(state.openItems, item), ...indexes, busyCount: busyUnmark(busyMark(state.busyCount, openItemBusy(item)), replaced), idled, reporting };
 }
 
-/** An item waiting for the begun `occurrence`, with its key, which a reader of the item just opened looks it up by. */
+/**
+ * An item waiting for the begun `occurrence`, with its key, which a reader of the item just opened looks it up by. Its kind
+ * is the one a job created in the occurrence's instance takes (R-31, `openKindCreated`), as every opener's is, so an
+ * intermediate Timer catch's Timer under a suspended Timer job definition opens suspended (`JobDeclaration.java:90-104`).
+ */
 export function openItemKey(state: State, kind: OpenKind, occurrence: Occurrence): readonly [State, ItemKey] {
+  const created = openKindCreated((definition) => definitionSuspended(state, occurrence.scope, definition), occurrence.element, kind);
   const [positioned, position] = issuePosition(state);
   const [issued, id] = issueItem(positioned, occurrence.id, ItemRole.Wait);
-  return [putItem(issued, { id, position, kind, element: occurrence.element, scope: occurrence.scope, site: waitSite }, occurrence), id];
+  return [putItem(issued, { id, position, kind: created, element: occurrence.element, scope: occurrence.scope, site: waitSite }, occurrence), id];
 }
 
 /** An item waiting for the begun `occurrence`. */

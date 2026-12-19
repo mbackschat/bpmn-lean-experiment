@@ -680,8 +680,12 @@ def putItem (state : State) (item : OpenItem) (occurrence : Occurrence) : State 
         ((item.elementReach ++ (state.openItems[item.id]?).toList.flatMap OpenItem.elementReach).map (·.1))
       idled := idleReport state.idled state.issuing ((state.openItems[item.id]?).toList.flatMap OpenItem.busy) }
 
-/-- An item waiting for the begun `occurrence`, with its key, which a reader of the item just opened looks it up by. -/
+/-- An item waiting for the begun `occurrence`, with its key, which a reader of the item just opened looks it up by. Its
+kind is the one a job created in the occurrence's instance takes (R-31, `OpenKind.created`), as every opener's is, so an
+intermediate Timer catch's Timer under a suspended Timer job definition opens suspended, as CIB creates it through its
+declaration (`TimerDeclarationImpl.java:166-182`), which takes the definition's state (`JobDeclaration.java:90-104`). -/
 def openItemKey (state : State) (kind : OpenKind) (occurrence : Occurrence) : State × ItemKey :=
+  let kind := kind.created (state.definitionSuspended occurrence.scope) occurrence.element
   let (state, position) := state.issuePosition
   let (state, id) := state.issueItem occurrence.id .wait
   (state.putItem { id, position, kind, element := occurrence.element, scope := occurrence.scope } occurrence, id)
