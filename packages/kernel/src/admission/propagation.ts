@@ -3,7 +3,7 @@ import {
   CompensationReferenceScope, DeploymentErrors, ExpressionTag, MappingDialect, MessageThrowForms, ImplementationKeys, Placement, SignalPayload, ThrowTag, UnlistedThrow, ValueSourceTag,
   allVariables, assertNever, copiedMappings,
   type ElementId, type EventEnvelope, type Expression,
-  type Mapping, type MessageThrow, type ProfileOptions, type QName, type SignalThrow, type Throw, type ValueSource,
+  type Mapping, type MessageThrow, type ProfileOptions, type QName, type SignalThrow, type Throw, type Value, type ValueSource,
 } from "../il/types.js";
 
 /**
@@ -35,13 +35,17 @@ export interface ThrowSite {
   readonly eventsExpression: (refusal: string, expression: Expression) => string | null;
   readonly mappings: (list: readonly Mapping[]) => string | null;
   readonly delegateRoot: (token: string | null) => string | null;
+  readonly literal: (value: Value) => string | null;
   readonly reference: (target: ElementId) => Reference;
   readonly envelope: EventEnvelope;
 }
 
-/** A CIB business key expression: a String literal, else read at the Events level. */
+/**
+ * A CIB business key expression: a literal inside the value domain (a non-String one is CIB's failed cast, which rolls
+ * back), else read at the Events level.
+ */
 function businessKey(site: ThrowSite, expression: Expression): string | null {
-  return expression.tag === ExpressionTag.Literal ? null : site.eventsExpression("throw.signal.businessKey", expression);
+  return expression.tag === ExpressionTag.Literal ? site.literal(expression.value) : site.eventsExpression("throw.signal.businessKey", expression);
 }
 
 /**

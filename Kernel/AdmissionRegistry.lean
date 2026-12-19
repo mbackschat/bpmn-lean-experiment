@@ -173,6 +173,7 @@ def throwSite (program : Program) (header : Header) (envelope : EventEnvelope) :
       Admission.Data.mappings program.options [(typed program header [] (site program (some header.id)), list)] <|>
         Admission.Data.copies program.options.deploymentErrors list
     delegateRoot := Admission.Work.delegateRoot program
+    literal := Admission.Data.literal
     reference := compensationTarget program header
     envelope }
 

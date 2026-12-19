@@ -210,6 +210,7 @@ function throwSite(program: Program, header: Header, envelope: EventEnvelope): P
     mappings: (list) => Data.mappings(program.options, [[typed(program, header, [], site(program, header.id)), list]]) ??
       Data.copies(program.options.deploymentErrors, list),
     delegateRoot: (token) => Work.delegateRoot(program, token),
+    literal: Data.literal,
     reference: (target) => compensationTarget(program, header, target),
     envelope,
   };
@@ -682,6 +683,7 @@ const neutralSite: Propagation.ThrowSite = {
   eventsExpression: () => null,
   mappings: () => null,
   delegateRoot: () => null,
+  literal: () => null,
   reference: () => ({ level: Propagation.ReferenceLevel.Elsewhere, activity: false }),
   envelope: {
     asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], inputs: [], outputs: [], priorities: noPriorities, listeners: [],

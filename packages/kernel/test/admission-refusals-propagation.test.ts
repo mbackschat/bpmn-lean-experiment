@@ -232,6 +232,18 @@ export const rows: readonly Row[] = [
     control: (program) => throwing(signalThrow({ businessKey: literalValue({ kind: "string", value: "K" }) }))(withOptions(program, carrying)),
   },
   {
+    code: "value.double",
+    description: "a Signal throw whose business key is a literal Double",
+    mutate: (program) => throwing(signalThrow({ businessKey: literalValue({ kind: "double", bits: "4607182418800017408" }) }))(withOptions(program, carrying)),
+    control: (program) => throwing(signalThrow({ businessKey: literalValue({ kind: "integer", value: 1 }) }))(withOptions(program, carrying)),
+  },
+  {
+    code: "value.opaque",
+    description: "a Signal throw whose business key is a literal List holding an opaque value",
+    mutate: (program) => throwing(signalThrow({ businessKey: literalValue({ kind: "list", value: [{ kind: "opaque", type: "json", digest: "d", size: 1 }] }) }))(withOptions(program, carrying)),
+    control: (program) => throwing(signalThrow({ businessKey: literalValue({ kind: "list", value: [{ kind: "string", value: "d" }] }) }))(withOptions(program, carrying)),
+  },
+  {
     code: "throw.signal.businessKey",
     description: "a Signal throw whose business key expression lies outside the Events level",
     mutate: (program) => throwing(signalThrow({ businessKey: variable("key") }))(withOptions(program, { signalPayload: "variables" })),

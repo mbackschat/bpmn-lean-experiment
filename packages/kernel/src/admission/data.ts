@@ -258,7 +258,7 @@ const juelLanguage = "urn:cibseven:expression-language:juel";
  * A literal value: a Double or a Date at any depth is refused until A3 gives the kernel their meaning, and an opaque value
  * at any depth always, whose content only its host holds (CIB-LIM-0196).
  */
-function literal(value: Value): string | null {
+export function literal(value: Value): string | null {
   switch (value.tag) {
     case ValueTag.Double:
       return "value.double";

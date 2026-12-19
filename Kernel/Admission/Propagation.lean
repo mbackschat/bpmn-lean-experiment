@@ -32,12 +32,14 @@ structure ThrowSite where
   eventsExpression : String → Expression → Option String := fun _ _ => none
   mappings : List Mapping → Option String := fun _ => none
   delegateRoot : Option String → Option String := fun _ => none
+  literal : Value → Option String := fun _ => none
   reference : ElementId → Reference := fun _ => { level := .elsewhere, activity := false }
   envelope : EventEnvelope := {}
 
-/-- A CIB business key expression: a String literal, else read at the Events level. -/
+/-- A CIB business key expression: a literal inside the value domain (a non-String one is CIB's failed cast, which rolls
+back), else read at the Events level. -/
 def businessKey (site : ThrowSite) : Expression → Option String
-  | .literal _ => none
+  | .literal value => site.literal value
   | other => site.eventsExpression "throw.signal.businessKey" other
 
 /-- A Signal throw (PC-SIGNAL-01). The `camunda:in` copies and business key are CIB's (CIB-EXT-0040), admitted with
