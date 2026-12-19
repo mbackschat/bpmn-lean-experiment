@@ -1480,7 +1480,7 @@
                 "followUpDate": null,
                 "priority": null,
                 "description": null,
-                "timeouts": [],
+                "taskListeners": [],
                 "properties": []
               }
             }
@@ -1586,7 +1586,7 @@
                 "followUpDate": null,
                 "priority": null,
                 "description": null,
-                "timeouts": [],
+                "taskListeners": [],
                 "properties": []
               }
             }
@@ -1824,7 +1824,7 @@
                 "followUpDate": null,
                 "priority": null,
                 "description": null,
-                "timeouts": [],
+                "taskListeners": [],
                 "properties": []
               }
             }
@@ -1968,7 +1968,7 @@
                 "followUpDate": null,
                 "priority": null,
                 "description": null,
-                "timeouts": [],
+                "taskListeners": [],
                 "properties": []
               }
             }

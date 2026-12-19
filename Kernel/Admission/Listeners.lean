@@ -5,8 +5,9 @@ public import Kernel.IL.Types
 /-! # Admission of CIB execution listeners. A refusal carries a stable code.
 
 The kernel runs no listener, so every one is refused under every profile. A site CIB treats apart from a plain element's
-start and end names its own code, so each can be admitted on its own. The standards profile refuses every listener
-permanently, since BPMN 2.0.2 has none.
+start and end names its own code, so each can be admitted on its own; a User Task's task listeners are refused with its
+work (`Kernel.Admission.Work.taskListenerRefusal`). The standards profile refuses every listener permanently, since BPMN
+2.0.2 has none.
 -/
 
 public section
@@ -28,11 +29,7 @@ structure Site where
   flowScopeInterrupted : Bool := false
 
 /-- Whether a `camunda:script` selects the listener's implementation. -/
-def runsScript (listener : ExecutionListener) : Bool :=
-  match listener.implementation with
-  | some (.script _) => true
-  | some (.handler _) => false
-  | none => false
+def runsScript (listener : ExecutionListener) : Bool := listener.implementation.any ListenerImplementation.scripted
 
 /-- The refusal of a handler listener's attribute, read as a Service Task's declared implementation is
 (`Admission.Work.declaredImplementation`): a blank text, which names no handler; one over `Bounds.textBytes`, which would

@@ -35,11 +35,68 @@ structure FormMetadata where
 def FormMetadata.declaresForm (form : FormMetadata) : Bool :=
   form.key.isSome || !form.fields.isEmpty || form.ref.isSome
 
-/-- A `camunda:taskListener` of event `timeout`: its mandatory identifier and Timer (`BpmnParse.java:3095-3110`). Its body is
-a listener's, which R-18 owns. -/
+/-- The CIB implementation family a Service Task-like element declares, in CIB's precedence
+(`BpmnParse#parseServiceTaskLike`, `:2271-2305`): `camunda:type="external"`, then `camunda:class`, `camunda:delegateExpression`
+and `camunda:expression`. -/
+inductive ImplementationFamily where
+  | externalTask
+  | javaClass
+  | delegateExpression
+  | expression
+  deriving DecidableEq
+
+/-- A CIB execution or task listener's handler attribute: its `family`, never `externalTask`, which no listener declares;
+the attribute's exact `text`, the key of the handler that answers for it, as `DeclaredImplementation.text` is a Service
+Task's; the `delegateRoot` of an expression, as `ServiceWork.delegateRoot`; and the `camunda:field` injections CIB reads
+beside a class or a delegate expression. -/
+structure ListenerHandler where
+  family : ImplementationFamily
+  text : String
+  delegateRoot : Option String
+  fields : List FieldInjection
+
+/-- What a CIB execution or task listener runs, the first its element declares of `camunda:class`, `camunda:expression`,
+`camunda:delegateExpression` and a `camunda:script` child: CIB reads both kinds by that precedence, the fields beside a
+class or a delegate expression alone (`BpmnParse#parseExecutionListener`, `BpmnParse.java:4488-4523`;
+`#parseTaskListener`, `:3066-3093`). -/
+inductive ListenerImplementation where
+  | handler (payload : ListenerHandler)
+  | script (payload : ParameterScript)
+
+/-- Whether a `camunda:script` is the implementation, which needs a script host (R-67). -/
+def ListenerImplementation.scripted : ListenerImplementation → Bool
+  | .script _ => true
+  | .handler _ => false
+
+/-- A CIB task listener (`camunda:taskListener`), which CIB reads on a User Task alone (`BpmnParse#parseTaskListeners`,
+called only by `parseTaskDefinition` for a `userTask`, `:2977`, `:1401`), each in document order. `event` is as
+written: CIB accepts `create`, `assignment`, `complete`, `update`, `delete` and `timeout` and refuses any other or none at
+deployment (`:3046-3061`). `implementation` is read as an execution listener's (`ListenerImplementation`), `none` where
+the listener declares none, which CIB refuses at deployment. A `timeout` listener's `id` and Timer CIB reads for that
+event alone (`parseTimeoutTaskListener`, `:3095-3113`); `timer` is `none` where it declares no `timerEventDefinition` or
+one without a time, and CIB refuses both, and a missing `id`, at deployment (`:3098-3104`, `:3594-3597`). Both stay
+`none` for every other event, whose `id` and Timer CIB ignores. Admission refuses every task listener
+(`Kernel.Admission.Work.taskListenerRefusal`). -/
+structure TaskListener where
+  event : Option String := none
+  id : Option String := none
+  implementation : Option ListenerImplementation := none
+  timer : Option TimerTrigger := none
+
+/-- A timeout listener's identifier and Timer, the view the kernel opens beside its task (R-N4): read from a `timeout`
+`TaskListener` that declares both (`UserWork.timeouts`), never carried in the IL, so the listener alone owns its shape.
+Its body is a listener's, which R-18 owns. -/
 structure TaskTimeout where
   id : String
   trigger : TimerTrigger
+
+/-- The timeout a task listener declares: its identifier and Timer, where it listens to `timeout` and declares both. -/
+def TaskListener.timeout? (listener : TaskListener) : Option TaskTimeout :=
+  if listener.event == some "timeout" then
+    match listener.id, listener.timer with
+    | some id, some trigger => some { id, trigger }
+    | _, _ => none
+  else none
 
 /-- The name, assignee, candidates, dates and priority are values CIB creates an expression from
 (`BpmnParse.java:2829-2831`, `:2946-2990`) and evaluates when the task opens (`TaskDecorator#decorate`): a literal is
@@ -57,10 +114,15 @@ structure UserWork where
   /-- The task's `documentation` as CIB joins it (`BpmnParse#parseDocumentation`: each text trimmed, a blank line
   between); what it means is the profile's `TaskDescription`. -/
   description : Option ValueSource := none
-  timeouts : List TaskTimeout := []
+  /-- The task's `camunda:taskListener`s in document order (`TaskListener`); a timeout listener's Timer is read through
+  `UserWork.timeouts`. -/
+  taskListeners : List TaskListener := []
   /-- The task's `bpmn:property` entries CIB reads, each an `ioParameter` mapping from its `camunda:src` or `srcExpr` to its
   `dst`, written once as the task begins (R-51; `VariableDeclaration.java:44-75`, `ExecutionEntity.java:394-398`). -/
   properties : List Mapping := []
+
+/-- The task's timeout listeners that declare an identifier and a Timer, in declaration order (`TaskListener.timeout?`). -/
+def UserWork.timeouts (task : UserWork) : List TaskTimeout := task.taskListeners.filterMap TaskListener.timeout?
 
 /-- `instantiate` marks a Receive Task that instantiates its Process (BPMN 2.0.2 §10.3.3, Table 10.10).
 `dataOutputs` are the Data Outputs of its `ioSpecification` and `outputSets` counts its OutputSets; a Receive Task
@@ -70,16 +132,6 @@ structure ReceiveWork where
   instantiate : Bool := false
   dataOutputs : List ItemDecl := []
   outputSets : Nat := 0
-
-/-- The CIB implementation family a Service Task-like element declares, in CIB's precedence
-(`BpmnParse#parseServiceTaskLike`, `:2271-2305`): `camunda:type="external"`, then `camunda:class`, `camunda:delegateExpression`
-and `camunda:expression`. -/
-inductive ImplementationFamily where
-  | externalTask
-  | javaClass
-  | delegateExpression
-  | expression
-  deriving DecidableEq
 
 /-- One `camunda:errorEventDefinition` of an external task (`BpmnParse#parseCamundaErrorEventDefinitions`,
 `BpmnParse.java:3365-3386`), which CIB evaluates when the task completes or fails and, on `true`, raises as a BPMN Error

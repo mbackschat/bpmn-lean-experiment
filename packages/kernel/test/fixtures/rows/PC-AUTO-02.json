@@ -1399,7 +1399,7 @@
                 "followUpDate": null,
                 "priority": null,
                 "description": null,
-                "timeouts": [],
+                "taskListeners": [],
                 "properties": []
               }
             }

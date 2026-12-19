@@ -1,4 +1,4 @@
-import { asElement, asElementArray, readNamespaceUriForPrefix } from "../moddle-graph.js";
+import { asElement, asElementArray, localNameOf, readNamespaceUriForPrefix } from "../moddle-graph.js";
 import type { ElementRecord } from "../moddle-graph.js";
 import { bpmnNamespace, camundaNamespace, compareIds } from "./wire.js";
 import type { DeploymentForm, KernelJson } from "./wire.js";
@@ -253,6 +253,12 @@ export type ReadContext = Readonly<{
   attribute: (element: ElementRecord, localName: string) => string | null;
   /** `attribute` without consuming it: a check of a value admission still classifies by the inert table (AD1). */
   peekAttribute: (element: ElementRecord, localName: string) => string | null;
+  /**
+   * The CIB attribute `localName` of an element inside an extension element, which the parser keeps generic, its
+   * attributes as plain keys: resolved and aliased as `attribute` resolves one, and never retained, since the extension
+   * element that holds it is read or retained whole.
+   */
+  genericAttribute: (element: ElementRecord, localName: string) => string | null;
   extensions: (element: ElementRecord, localName: string) => ReadonlyArray<ElementRecord>;
   /**
    * Records that a reading carried the standard property `property` of `element`, which the containment walk then does
@@ -315,9 +321,6 @@ export const namesElement = (name: QualifiedName | null, definitions: ElementRec
 const prefixOf = (qualifiedName: string): string =>
   qualifiedName.includes(":") ? qualifiedName.slice(0, qualifiedName.indexOf(":")) : "";
 
-const localNameOf = (qualifiedName: string): string =>
-  qualifiedName.includes(":") ? qualifiedName.slice(qualifiedName.indexOf(":") + 1) : qualifiedName;
-
 export const extensionLocalName = (element: ElementRecord): string => localNameOf(String(element.$type));
 
 /** The namespace an extension element's prefix is bound to, as `namespaceOf` resolves it. */
@@ -343,7 +346,7 @@ function aliased<T>(element: ElementRecord, localName: string, camunda: Readonly
  */
 export function createExtensionTracker(definitions: ElementRecord, namespaces: ReadonlySet<string | undefined>): Pick<
   ReadContext,
-  "attribute" | "peekAttribute" | "extensions"
+  "attribute" | "peekAttribute" | "genericAttribute" | "extensions"
 > & { consumedBy: (element: ElementRecord) => ReadonlySet<string> } {
   const consumed = new Map<ElementRecord, Set<string>>();
   const peek = (element: ElementRecord, localName: string): string | null => {
@@ -366,6 +369,13 @@ export function createExtensionTracker(definitions: ElementRecord, namespaces: R
       return value;
     },
     peekAttribute: peek,
+    genericAttribute: (element, localName) => {
+      const values = (namespace: string): ReadonlyArray<string> => !namespaces.has(namespace) ? [] : Object.entries(element)
+        .filter(([qualifiedName, value]) => qualifiedName.includes(":") && localNameOf(qualifiedName) === localName &&
+          typeof value === "string" && namespaceOf(element, definitions, prefixOf(qualifiedName)) === namespace)
+        .map(([, value]) => String(value));
+      return aliased(element, localName, values(camundaNamespace), values(activitiNamespace))[0] ?? null;
+    },
     extensions: (element, localName) => {
       const values = (namespace: string): ReadonlyArray<ElementRecord> => !namespaces.has(namespace) ? [] : extensionValues(element).filter((value) =>
         extensionLocalName(value) === localName && namespaceOf(value, definitions, prefixOf(String(value.$type))) === namespace);

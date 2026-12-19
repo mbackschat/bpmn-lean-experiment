@@ -4,9 +4,12 @@ import { eventEnvelope, fixed, headerOf } from "./build.js";
 import { formMetadata } from "./form.js";
 import { declaredImplementation, delegateRoot, effectBinding, extensionProperties, fieldInjections, keyed, operationOf } from "./binding.js";
 import {
-  connectorOf, eventCondition, eventInputs, eventOutputs, inputOutputParameters, itemDecl, itemReference, valueCopy, valueSource, variableCopies,
+  connectorOf, eventCondition, eventInputs, eventOutputs, inputOutputParameters, itemDecl, itemReference, javaTrim, valueCopy, valueSource,
+  variableCopies,
 } from "./data.js";
-import { FlowElementKind, ReadRefusal, ReadRefusalCode, list, optionalId, reference, requireId, targetNamespaceOf, text } from "./model.js";
+import {
+  FlowElementKind, ReadRefusal, ReadRefusalCode, extensionLocalName, list, optionalId, reference, requireId, targetNamespaceOf, text,
+} from "./model.js";
 import type { Built, ModelNode, ReadContext } from "./model.js";
 import { assertNever, ctor, foreign, subscription, variable } from "./wire.js";
 import type { KernelJson } from "./wire.js";
@@ -174,18 +177,56 @@ export function messageTrigger(ctx: ReadContext, owner: ElementRecord, event: El
   };
 }
 
+/** A cycle's `TimerSchedule`; CIB `CycleBusinessCalendar`: a cycle not starting with `R` is a cron expression. */
+const cycleSchedule = (body: string): KernelJson =>
+  ctor("cycle", { value: valueSource(body), dialect: body.startsWith("R") || /[#$]\{/u.test(body) ? "iso8601" : "cron" });
+
 function timerSchedule(definition: ElementRecord): KernelJson | null {
   const duration = asElement(definition.timeDuration);
   if (duration !== undefined) return ctor("duration", { value: valueSource(text(duration, "body") ?? "") });
   const date = asElement(definition.timeDate);
   if (date !== undefined) return ctor("date", { value: valueSource(text(date, "body") ?? "") });
   const cycle = asElement(definition.timeCycle);
-  if (cycle !== undefined) {
-    const body = text(cycle, "body") ?? "";
-    // CIB `CycleBusinessCalendar`: a cycle not starting with `R` is a cron expression.
-    return ctor("cycle", { value: valueSource(body), dialect: body.startsWith("R") || /[#$]\{/u.test(body) ? "iso8601" : "cron" });
-  }
+  if (cycle !== undefined) return cycleSchedule(text(cycle, "body") ?? "");
   return null;
+}
+
+/**
+ * The one child of a generic element named `localName` in any namespace, as CIB's `Element#element` finds it
+ * (`util/xml/Element.java:98-113`), `undefined` for none; CIB refuses deploying a second, which the reader refuses as a
+ * repeated singleton (`source.containmentCardinality`).
+ */
+function genericChild(owner: string | null, element: ElementRecord, localName: string): ElementRecord | undefined {
+  const found = (asElementArray(element.$children) ?? []).filter((child) => extensionLocalName(child) === localName);
+  if (found.length > 1) {
+    throw new ReadRefusal(ReadRefusalCode.SourceContainmentCardinality, owner, `${String(element.$type)}.${localName}: ${found.length} in source`);
+  }
+  return found[0];
+}
+
+/**
+ * The Timer of a `timeout` task listener, a `timerEventDefinition` inside the extension element, which the parser keeps
+ * generic, read as CIB's `parseTimer` reads it (`BpmnParse.java:3580-3613`): its date, else its cycle, else its duration,
+ * each text trimmed (`parseExpression`, `:3615-3622`), and its `camunda:exclusive` as a Timer Event Definition's. `null`
+ * where the listener has no definition or one without a time, which CIB refuses deploying (`:3101-3104`, `:3594-3597`).
+ */
+export function genericTimerTrigger(ctx: ReadContext, owner: string | null, listener: ElementRecord): KernelJson | null {
+  const definition = genericChild(owner, listener, "timerEventDefinition");
+  if (definition === undefined) return null;
+  const body = (localName: string): string | null => {
+    const child = genericChild(owner, definition, localName);
+    return child === undefined ? null : javaTrim(typeof child.$body === "string" ? child.$body : "");
+  };
+  const date = body("timeDate");
+  const cycle = date === null ? body("timeCycle") : null;
+  const duration = date === null && cycle === null ? body("timeDuration") : null;
+  const schedule = date !== null ? ctor("date", { value: valueSource(date) })
+    : cycle !== null ? cycleSchedule(cycle)
+    : duration !== null ? ctor("duration", { value: valueSource(duration) })
+    : null;
+  if (schedule === null) return null;
+  const exclusive = ctx.genericAttribute(definition, "exclusive");
+  return { schedule, exclusive: exclusive === null ? null : exclusive === "true" };
 }
 
 /** A Timer definition's `camunda:exclusive`, read as `BpmnParse.java:3602` reads it: exactly `true` is true. */

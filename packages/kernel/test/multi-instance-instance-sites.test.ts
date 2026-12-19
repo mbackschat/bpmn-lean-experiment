@@ -31,7 +31,7 @@ const loop = (mode: string, collection: string, item: string): Json => ({
 const read = (target: string, name: string): Json =>
   ({ target, source: { expression: { body: { juel: { nodes: [{ identifier: { name } }] } } } }, dialect: "ioParameter", sources: [], scopeLocal: false });
 const user = { user: { payload: { name: null, assignee: null, candidateUsers: [], candidateGroups: [], form: { key: null, fields: [], ref: null },
-  dueDate: null, followUpDate: null, priority: null, description: null, timeouts: [], properties: [] } } };
+  dueDate: null, followUpDate: null, priority: null, description: null, taskListeners: [], properties: [] } } };
 
 /** `<id>Start → inner → <id>End` inside the Scope `id`, which loops over `collection` with the item `item`. */
 function subProcess(id: string, parent: string | null, mode: string, collection: string, item: string, inner: Json[],

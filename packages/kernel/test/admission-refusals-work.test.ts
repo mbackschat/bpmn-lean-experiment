@@ -714,8 +714,10 @@ const rows: readonly Row[] = [
   {
     code: "work.user.timeoutListener",
     description: "a User Task with a timeout listener, whose body the kernel cannot run yet",
-    mutate: user({ timeouts: [{ id: "L", trigger: { schedule: { duration: { value: text("PT1H") } }, exclusive: null } }] }),
-    control: user({ timeouts: [] }),
+    mutate: user({ taskListeners: [{
+      event: "timeout", id: "L", implementation: null, timer: { schedule: { duration: { value: text("PT1H") } }, exclusive: null },
+    }] }),
+    control: user({ taskListeners: [] }),
   },
   {
     code: "work.user.property",

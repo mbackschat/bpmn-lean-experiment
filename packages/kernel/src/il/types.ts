@@ -29,7 +29,7 @@ import type { JobPriorityOverride } from "./types/jobs.js";
 import type { MultiInstance } from "./types/multi-instance.js";
 import { assertNever } from "./types/expression.js";
 import type { Connector, EffectBinding, ExtensionProperty, FieldInjection, ItemDecl, MessageTrigger, TimerTrigger } from "./types/message.js";
-import { type FormMetadata, type ImplementationFamily, type RuleWork, type Work, workIsService, workIsUser, workCall, workScopeInLoop, workStandsAsJob, workReader, workReceive } from "./types/work.js";
+import { type FormMetadata, type ListenerImplementation, type RuleWork, type Work, workIsService, workIsUser, workCall, workScopeInLoop, workStandsAsJob, workReader, workReceive } from "./types/work.js";
 export { candidateSplit, integerLexeme, isAscii, parseJavaInt, parseJavaLong, signedDigits, taskPriority, utcInstant, withinJavaInt } from "./types/lexical.js";
 export {
   type ComplexBehavior, type InstanceCount, InstanceCountTag, type MultiInstance, MultiInstanceBehavior, MultiInstanceMode,
@@ -65,8 +65,10 @@ export {
 } from "./types/jobs.js";
 export { durationExactMs, RecurrenceRuleTag, type Duration, type RecurrenceInterval, type RecurrenceRule, type TimerRecurrence } from "./types/recurrence.js";
 export {
-  DecisionResultMapping, type DeclaredImplementation, type FormMetadata, type FormRef, ImplementationFamily, type ReceiveWork, type RuleWork, type ScriptWork, type SendWork, type ServiceWork, type TaskTimeout, type UserWork, type Work,
-  WorkTag, formMetadataDeclaresForm, workCall, workIsService, workIsUser, workReceive, workScopeInLoop, workResults, workUser,
+  DecisionResultMapping, type DeclaredImplementation, type FormMetadata, type FormRef, ImplementationFamily, type ListenerHandler,
+  type ListenerImplementation, ListenerImplementationTag, listenerImplementationScripted, type ReceiveWork, type RuleWork, type ScriptWork, type SendWork, type ServiceWork,
+  type TaskListener, type TaskTimeout, type UserWork, type Work, WorkTag, formMetadataDeclaresForm, taskListenerTimeout,
+  userTimeouts, workCall, workIsService, workIsUser, workReceive, workScopeInLoop, workResults, workUser,
 } from "./types/work.js";
 
 export type ElementId = string;
@@ -255,31 +257,6 @@ export interface Priorities {
 
 /** The empty priorities, every element's and process's without either attribute. */
 export const noPriorities: Priorities = { job: null, task: null };
-
-/** Lean's `ListenerImplementation` tags. */
-export enum ListenerImplementationTag { Handler = "handler", Script = "script" }
-
-/**
- * Lean's `ListenerHandler`: a CIB execution listener's handler attribute: its `family`, never `externalTask`, which no
- * listener declares; the attribute's exact `text`, the key of the handler that answers for it, as
- * `DeclaredImplementation.text` is a Service Task's; the `delegateRoot` of an expression, as `ServiceWork.delegateRoot`;
- * and the `camunda:field` injections CIB reads beside a class or a delegate expression.
- */
-export interface ListenerHandler {
-  readonly family: ImplementationFamily;
-  readonly text: string;
-  readonly delegateRoot: string | null;
-  readonly fields: readonly FieldInjection[];
-}
-
-/**
- * Lean's `ListenerImplementation`: what a CIB execution listener runs, the first its element declares of `camunda:class`,
- * `camunda:expression`, `camunda:delegateExpression` and a `camunda:script` child (`BpmnParse#parseExecutionListener`,
- * `BpmnParse.java:4488-4523`).
- */
-export type ListenerImplementation =
-  | { readonly tag: ListenerImplementationTag.Handler; readonly payload: ListenerHandler }
-  | { readonly tag: ListenerImplementationTag.Script; readonly payload: ParameterScript };
 
 /**
  * Lean's `ExecutionListener`: a CIB execution listener (`camunda:executionListener`), each holder's in document order,

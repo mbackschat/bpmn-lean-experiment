@@ -4,6 +4,7 @@
  * an element's or a boundary Event's, a flow's from a Multi-Instance element, the end listener of a Sub-Process holding an Error Event Sub-Process, the end listener of an element with a
  * compensation handler, the end listener of an element whose outputs an Error path maps, and the end listener of an element an
  * End Event interrupting its flow scope can cancel. A handler's attribute is refused first, as a Service Task's declared implementation is.
+ * A User Task's task listeners are refused with its work: a timeout listener first, then a script listener, then every other.
  */
 import {
   activity, append, base, boundary, callWork, definitionRef, end, endAfter, errorTrigger, eventEnvelope, eventSubProcess, flow, gateway, loop, mapping, refusalTests,
@@ -19,6 +20,8 @@ const handlerWith = (changes: Json): Json =>
   ({ event: "end", implementation: { handler: { payload: {
     family: "delegateExpression", text: "${audit}", delegateRoot: "audit", fields: [], ...changes } } } });
 const script: Json = { event: "end", implementation: { script: { payload: { format: "javascript", source: "x", resource: null } } } };
+/** A User Task's task listener of `event`, running `implementation`, with no identifier or Timer. */
+const taskListener = (event: string | null, implementation: Json | null): Json => ({ event, id: null, implementation, timer: null });
 
 /** The program whose flow `f2` from the Task carries `listeners`. */
 const onFlow = (listeners: Json[]) => (program: Json): Json =>
@@ -240,6 +243,33 @@ const rows: Row[] = [
     description: "a handler listener whose delegate token a parameter target shadows",
     mutate: (program) => taskWith({ listeners: [handler("end")] })(
       append(program, activity("P", "manual", { incoming: [], outgoing: [], inputs: [mapping("audit", variable("y"))] }))),
+  },
+  {
+    code: "listener.task.profile",
+    description: "a User Task's create listener",
+    mutate: task(activity("T", userWork({ taskListeners: [taskListener("create", handler(null).implementation as Json)] }))),
+    control: task(activity("T", userWork())),
+  },
+  {
+    code: "listener.task.profile",
+    description: "a User Task's task listener of an event CIB refuses deploying, without an implementation",
+    mutate: task(activity("T", userWork({ taskListeners: [taskListener("closed", null)] }))),
+  },
+  {
+    code: "listener.task.script",
+    description: "a User Task's script task listener, before any other task listener",
+    mutate: task(activity("T", userWork({ taskListeners: [
+      taskListener("create", handler(null).implementation as Json), taskListener("assignment", script.implementation as Json),
+    ] }))),
+  },
+  {
+    // A timeout listener keeps the code that refused its Timer before the listener shape was carried.
+    code: "work.user.timeoutListener",
+    description: "a User Task's timeout listener, before a script task listener",
+    mutate: task(activity("T", userWork({ taskListeners: [
+      taskListener("assignment", script.implementation as Json),
+      { event: "timeout", id: "L", implementation: null, timer: { schedule: { duration: { value: text("PT1H") } }, exclusive: null } },
+    ] }))),
   },
 ];
 

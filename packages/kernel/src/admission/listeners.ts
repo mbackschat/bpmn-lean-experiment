@@ -3,11 +3,13 @@
  * code.
  *
  * The kernel runs no listener, so every one is refused under every profile. A site CIB treats apart from a plain
- * element's start and end names its own code, so each can be admitted on its own. The standards profile refuses every
- * listener permanently, since BPMN 2.0.2 has none.
+ * element's start and end names its own code, so each can be admitted on its own; a User Task's task listeners are
+ * refused with its work (`taskListenerRefusal` in `admission/work.ts`). The standards profile refuses every listener
+ * permanently, since BPMN 2.0.2 has none.
  */
 import {
-  ImplementationFamily, ListenerImplementationTag, assertNever, type Bounds, type ExecutionListener, type ListenerHandler, utf8ByteSize,
+  ImplementationFamily, ListenerImplementationTag, assertNever, type Bounds, type ExecutionListener, type ListenerHandler,
+  listenerImplementationScripted, utf8ByteSize,
 } from "../il/types.js";
 
 /**
@@ -34,13 +36,7 @@ export const plainSite: Site = { process: false, ownErrorHandler: false, compens
 
 /** Whether a `camunda:script` selects the listener's implementation. */
 export function runsScript(listener: ExecutionListener): boolean {
-  const implementation = listener.implementation;
-  if (implementation === null) return false;
-  switch (implementation.tag) {
-    case ListenerImplementationTag.Script: return true;
-    case ListenerImplementationTag.Handler: return false;
-  }
-  return assertNever(implementation);
+  return listener.implementation !== null && listenerImplementationScripted(listener.implementation);
 }
 
 /**

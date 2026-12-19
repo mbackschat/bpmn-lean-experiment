@@ -536,12 +536,23 @@ def startExtensions (options : ProfileOptions) (place : InitiatorPlace) (initial
   else if payload.form.declaresForm && options.startForm == .refused then some "start.form"
   else none
 
+/-- The refusal of a User Task's task listeners (`TaskListener`): a `timeout` listener first, whose Timer the kernel opens
+beside the task (R-N4) and whose body it cannot run (`work.user.timeoutListener`), then a script listener, which needs a
+script host (`listener.task.script`, R-67), then every other (`listener.task.profile`): the kernel runs no task listener
+until R-18 gives one a body. -/
+def taskListenerRefusal (listeners : List TaskListener) : Option String :=
+  if listeners.any (·.event == some "timeout") then some "work.user.timeoutListener"
+  else if listeners.any (·.implementation.any ListenerImplementation.scripted) then some "listener.task.script"
+  else if listeners.isEmpty then none
+  else some "listener.task.profile"
+
 /-- The User Task fields (PC-HUM-02), each a literal or, at the Task fields level, an expression (`taskField`); a
 literal date outside `utcInstant` and a literal priority outside `taskPriority?` stay refused. The name is one of them:
 pinned CIB evaluates it (`BpmnParse.java:2829-2831`), and so is the description under `TaskDescription.published`
 (CIB-EXT-0050), which is inert otherwise. A literal candidate entry CIB splits into an empty entry, one Java's `trim` left
 empty included, CIB publishes as a candidate with the empty ID, which the canonical result cannot hold (CIB-EXT-0011).
-A timeout listener is refused (`work.user.timeoutListener`): its Timer runs, but a listener has no body to run yet (R-18).
+Its task listeners are refused (`taskListenerRefusal`): a timeout listener's Timer runs, but no listener has a body to
+run yet (R-18).
 A property is refused (`work.user.property`) until the task's entry writes it (R-51). -/
 def userTask (options : ProfileOptions) (reading : Expression → Option String) (task : UserWork) : Option String :=
   let always (_ : String) : Bool := true
@@ -566,7 +577,7 @@ def userTask (options : ProfileOptions) (reading : Expression → Option String)
   else if priority.isSome then priority
   else if groups.isSome then groups
   else if description.isSome then description
-  else if !task.timeouts.isEmpty then some "work.user.timeoutListener"
+  else if let some code := taskListenerRefusal task.taskListeners then some code
   else if !task.properties.isEmpty then some "work.user.property"
   else field "work.user.name" always task.name
 

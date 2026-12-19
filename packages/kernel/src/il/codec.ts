@@ -135,6 +135,7 @@ import {
   type ExecutionListener,
   type ListenerHandler,
   type ListenerImplementation,
+  type TaskListener,
   ListenerImplementationTag,
   type Expression,
   type Flow,
@@ -371,19 +372,21 @@ const jobDefinitionKey = struct<JobDefinitionKey>("JobDefinitionKey", {
 
 const fieldInjection = struct<FieldInjection>("FieldInjection", { name: string, stringValue: option(string), expression: option(string) });
 
+const listenerImplementation = inductive<ListenerImplementation>("ListenerImplementation", {
+  [ListenerImplementationTag.Handler]: {
+    payload: struct<ListenerHandler>("ListenerHandler", {
+      family: members("ImplementationFamily", ImplementationFamily),
+      text: string,
+      delegateRoot: option(string),
+      fields: list(fieldInjection),
+    }),
+  },
+  [ListenerImplementationTag.Script]: { payload: parameterScript },
+});
+
 const executionListener = struct<ExecutionListener>("ExecutionListener", {
   event: option(string),
-  implementation: option(inductive<ListenerImplementation>("ListenerImplementation", {
-    [ListenerImplementationTag.Handler]: {
-      payload: struct<ListenerHandler>("ListenerHandler", {
-        family: members("ImplementationFamily", ImplementationFamily),
-        text: string,
-        delegateRoot: option(string),
-        fields: list(fieldInjection),
-      }),
-    },
-    [ListenerImplementationTag.Script]: { payload: parameterScript },
-  })),
+  implementation: option(listenerImplementation),
 });
 
 const eventEnvelope = struct<EventEnvelope>("EventEnvelope", {
@@ -477,7 +480,9 @@ const work = inductive<Work>("Work", {
       followUpDate: option(valueSource),
       priority: option(valueSource),
       description: option(valueSource),
-      timeouts: list(struct("TaskTimeout", { id: string, trigger: timerTrigger })),
+      taskListeners: list(struct<TaskListener>("TaskListener", {
+        event: option(string), id: option(string), implementation: option(listenerImplementation), timer: option(timerTrigger),
+      })),
       properties: list(mapping),
     }),
   },

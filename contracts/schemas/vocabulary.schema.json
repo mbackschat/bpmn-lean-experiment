@@ -771,6 +771,8 @@
         "listener.execution.process",
         "listener.execution.profile",
         "listener.execution.script",
+        "listener.task.profile",
+        "listener.task.script",
         "mapping.expression",
         "mapping.literalOutsideDomain",
         "mapping.local",

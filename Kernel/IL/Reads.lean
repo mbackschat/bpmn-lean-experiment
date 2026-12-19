@@ -132,13 +132,15 @@ def decisionInputs (program : Program) (caller : CallerRef) (work : RuleWork) : 
   requiredInputs resource.decisions (resource.decisions.length + 1) decision
 
 /-- What a User Task reads as it opens: every field it publishes (`Kernel.Feature.Work.userTaskDetail`), its
-description only where the profile publishes one (`TaskDescription.published`), the schedule of each timeout it opens
-(`Kernel.Feature.Work.openTimers`) and its properties' sources (R-51): its begin evaluates them all, and a timeout is no
-subscription for `armingReads`. -/
+description only where the profile publishes one (`TaskDescription.published`), the schedule of every task listener's
+Timer and its properties' sources (R-51): its begin evaluates them all, and a timeout is no subscription for
+`armingReads`. The Timers are those of the timeouts it opens (`Kernel.Feature.Work.openTimers`) on every model CIB
+deploys, where only a `timeout` listener carries one and must name an identifier (`BpmnParse.java:3098-3104`), and
+otherwise more. -/
 def userReads (options : ProfileOptions) (task : UserWork) : NameSet :=
   (valuesRead ([task.name, task.assignee, task.dueDate, task.followUpDate, task.priority,
     if options.taskDescription = .published then task.description else none].filterMap id ++
-      task.candidateUsers ++ task.candidateGroups ++ task.timeouts.map (·.trigger.schedule.value))).union
+      task.candidateUsers ++ task.candidateGroups ++ task.taskListeners.filterMap (·.timer.map (·.schedule.value)))).union
     (mappingReads task.properties)
 
 /-- What a Call reads as it starts its called instance: the copies it maps in, every name for a `variables="all"`

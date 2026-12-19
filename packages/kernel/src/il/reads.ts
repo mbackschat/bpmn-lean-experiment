@@ -199,14 +199,16 @@ function inputVariable(expression: InputExpression): string | null {
 
 /**
  * What a User Task reads as it opens: every field it publishes (`feature/work.ts#userTaskDetail`), its description only
- * where the profile publishes one (`TaskDescription.Published`), the schedule of each timeout it opens
- * (`feature/work.ts#openTimers`) and its properties' sources (R-51): its begin evaluates them all, and a timeout is no
- * subscription for `armingReads`.
+ * where the profile publishes one (`TaskDescription.Published`), the schedule of every task listener's Timer and its
+ * properties' sources (R-51): its begin evaluates them all, and a timeout is no subscription for `armingReads`. The Timers
+ * are those of the timeouts it opens (`feature/work.ts#openTimers`) on every model CIB deploys, where only a `timeout`
+ * listener carries one and must name an identifier (`BpmnParse.java:3098-3104`), and otherwise more.
  */
 const userReads = (options: ProfileOptions, task: UserWork): NameSet =>
   union(valuesRead([task.name, task.assignee, task.dueDate, task.followUpDate, task.priority,
     options.taskDescription === TaskDescription.Published ? task.description : null, ...task.candidateUsers, ...task.candidateGroups,
-    ...task.timeouts.map((timeout) => timeout.trigger.schedule.value)]), mappingReads(task.properties));
+    ...task.taskListeners.flatMap((listener) => listener.timer === null ? [] : [listener.timer.schedule.value])]),
+    mappingReads(task.properties));
 
 /**
  * What a Call reads as it starts its called instance: the copies it maps in, every name for a `variables="all"` entry,

@@ -17,12 +17,13 @@ import type { Json } from "./admission-refusal-support.ts";
 
 const str = (value: string): Json => ({ kind: "string", value });
 
-/** The timeout listener `id` on the Timer `trigger`. */
-const timeout = (id: string, trigger: Json): Json => ({ id, trigger: (trigger.timer as Json).payload });
+/** The timeout listener `id` on the Timer `trigger`, whose body the kernel never runs. */
+const timeout = (id: string, trigger: Json): Json =>
+  ({ event: "timeout", id, implementation: null, timer: (trigger.timer as Json).payload });
 
 /** `S -> T -> E`, `T` a User Task with `timeouts`. */
 function tasked(timeouts: Json[], env: Json = {}, options: Json = {}, more: Json[] = [], ...flows: Json[]): Program {
-  const json = withFlows(append(replace(base(), "T", activity("T", userWork({ timeouts }), env)), ...more), ...flows);
+  const json = withFlows(append(replace(base(), "T", activity("T", userWork({ taskListeners: timeouts }), env)), ...more), ...flows);
   const decoded = decodeProgram(wired(withOptions(json, options)));
   assert.ok(decoded.ok, decoded.ok ? "" : decoded.refusal);
   return decoded.value;
@@ -69,6 +70,15 @@ test("a User Task's timeout listeners each stand a Timer beside it, on its job c
   assert.deepEqual(waits(stood), ["T:timer@10000/soon", "T:timer@20000/late", "T:userTask"]);
   const numbered = committed(run(tasked([timeout("late", duration("PT20S")), timeout("soon", duration("PT10S"))]), begin(), fire(20000)));
   assert.deepEqual(waits(numbered), ["T:timer@10000/soon", "T:userTask"]);
+});
+
+test("only a timeout listener declaring an identifier and a Timer stands one; every other task listener stands none", () => {
+  // CIB refuses deploying a timeout listener without either (`BpmnParse.java:3098-3104`); admission refuses every task listener.
+  const create: Json = { event: "create", id: null, implementation: null, timer: null };
+  const unnamed: Json = { ...timeout("x", duration("PT5S")), id: null };
+  const untimed: Json = { ...timeout("y", duration("PT5S")), timer: null };
+  const stood = committed(run(tasked([create, unnamed, timeout("L", duration("PT10S")), untimed]), begin()));
+  assert.deepEqual(waits(stood), ["T:timer@10000/L", "T:userTask"]);
 });
 
 test("a fired timeout closes its Timer and leaves the task waiting, and the task completes as any other", () => {
@@ -126,7 +136,7 @@ test("a timeout takes its number on the task's job counter between its asyncBefo
 const interruptible = (timeouts: Json[], user: Json = {}): Program => {
   const hit = boundary("Hit", { condition: { payload: { condition: juel({ identifier: { name: "hit" } }), variableName: null, variableEvents: [] } } },
     { outgoing: ["b1"] });
-  const json = withFlows(append(replace(base(), "T", activity("T", userWork({ timeouts, ...user }), { boundaries: [hit] })),
+  const json = withFlows(append(replace(base(), "T", activity("T", userWork({ taskListeners: timeouts, ...user }), { boundaries: [hit] })),
     activity("BT", userWork())), flow("b1", "Hit", "BT"), flow("b2", "BT", "T"));
   const decoded = decodeProgram(wired(withOptions(json, { evaluator: "juel", conditionalRetrigger: "eachWrite", submission: "installsVariables" })));
   assert.ok(decoded.ok, decoded.ok ? "" : decoded.refusal);

@@ -49,7 +49,7 @@ import {
   workResults,
   programCaller,
 } from "../il/types.js";
-import { workReader, workService, type ExternalErrorDefinition } from "../il/types/work.js";
+import { userTimeouts, workReader, workService, type ExternalErrorDefinition } from "../il/types/work.js";
 import {
   EffectOutcomeTag,
   type ListenerEvent,
@@ -156,7 +156,8 @@ function openWork(kind: OpenKind, occurrence: Occurrence, state: State): State {
  */
 export function openTimers(hooks: WorkHooks, ctx: Ctx, payload: ActivityPayload, occurrence: Occurrence, state: State): Outcome {
   let opened = state;
-  for (const timeout of workUser(payload.work)?.timeouts ?? []) {
+  const task = workUser(payload.work);
+  for (const timeout of task === null ? [] : userTimeouts(task)) {
     const context = evalContext(opened, ctx.program, ownScope(opened, occurrence.id, occurrence.scope));
     const detail = hooks.timeoutDetail(ctx, context, occurrence.element, timeout.trigger);
     if (!detail.ok) return failedWith(detail.failure);

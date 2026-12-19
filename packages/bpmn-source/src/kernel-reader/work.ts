@@ -4,7 +4,7 @@ import { envelopeFor, headerOf } from "./build.js";
 import { formMetadata } from "./form.js";
 import {
   activityProtocol, declaredImplementation, declaredJson, delegateRoot, effectBinding, extensionProperties, fieldInjections, keyed, operation,
-  operationOf,
+  operationOf, taskListeners,
 } from "./binding.js";
 import {
   associationMapping, associationMappings, associationTargetId, associationTargetItem, connectorOf, inputOutputParameters, itemDecl, javaTrim,
@@ -110,9 +110,7 @@ function userWork(ctx: ReadContext, element: ElementRecord): KernelJson {
     followUpDate: optionalSource(ctx.attribute(element, "followUpDate")),
     priority: optionalSource(ctx.attribute(element, "priority")),
     description: description(element),
-    // None is read until a listener has a body to run (R-18): the source reader refuses a timeout listener's Timer
-    // (`source.containmentCardinality`), and admission any other task listener (`extension.retained`).
-    timeouts: [],
+    taskListeners: taskListeners(ctx, element),
     // None is read until the task's entry writes them (R-51): the reader refuses a `bpmn:property`
     // (`reader.unknownProperty`).
     properties: [],

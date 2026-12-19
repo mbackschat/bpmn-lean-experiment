@@ -479,16 +479,18 @@ theorem copied_whole {copies : List VariableCopy} {scopeLocal : Bool} (same : Sa
 /-! ## What a User Task and a subscription evaluate -/
 
 /-- `userReads` covers every field a User Task publishes, its description where the profile publishes one, and each
-timeout's schedule. -/
+task listener's Timer schedule. -/
 theorem userReads_field {options : ProfileOptions} {task : UserWork} (same : SameAt (userReads options task) left right)
     {source : ValueSource} (field : task.name = some source ∨ task.assignee = some source ∨ task.dueDate = some source ∨
       task.followUpDate = some source ∨ task.priority = some source ∨ source ∈ task.candidateUsers ∨ source ∈ task.candidateGroups ∨
         (options.taskDescription = .published ∧ task.description = some source) ∨
-        ∃ timeout ∈ task.timeouts, timeout.trigger.schedule.value = source) : SameAt (valueReads source) left right := by
+        ∃ listener ∈ task.taskListeners, listener.timer.map (·.schedule.value) = some source) :
+    SameAt (valueReads source) left right := by
   refine valuesRead_member (SameAt.left same) ?_
-  rcases field with field | field | field | field | field | field | field | ⟨published, field⟩ | ⟨timeout, inside, rfl⟩
+  rcases field with field | field | field | field | field | field | field | ⟨published, field⟩ | ⟨listener, inside, held⟩
   all_goals simp [*]
-  exact .inr (.inr (.inr ⟨timeout, inside, rfl⟩))
+  obtain ⟨timer, carried, rfl⟩ := Option.map_eq_some_iff.mp held
+  exact .inr (.inr (.inr ⟨listener, inside, ⟨timer, carried, rfl⟩⟩))
 
 theorem armingReads_timer {payload : TimerTrigger} (same : SameAt (armingReads (.timer payload)) left right) :
     SameAt (valueReads payload.schedule.value) left right := valuesRead_member same (by simp [triggerView_timer])

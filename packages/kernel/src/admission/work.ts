@@ -84,7 +84,7 @@ import {
   type ScriptWork,
   type ServiceWork,
   type StartPayload,
-  type UserWork,
+  type TaskListener, type UserWork, listenerImplementationScripted,
   type ValueSource,
   type Expression,
   type Work,
@@ -767,13 +767,28 @@ export function startExtensions(options: ProfileOptions, place: InitiatorPlace, 
 }
 
 /**
+ * Lean's `taskListenerRefusal`: the refusal of a User Task's task listeners (`TaskListener`): a `timeout` listener first,
+ * whose Timer the kernel opens beside the task (R-N4) and whose body it cannot run (`work.user.timeoutListener`), then a
+ * script listener, which needs a script host (`listener.task.script`, R-67), then every other (`listener.task.profile`):
+ * the kernel runs no task listener until R-18 gives one a body.
+ */
+function taskListenerRefusal(listeners: readonly TaskListener[]): string | null {
+  if (listeners.some((listener) => listener.event === "timeout")) return "work.user.timeoutListener";
+  if (listeners.some((listener) => listener.implementation !== null && listenerImplementationScripted(listener.implementation))) {
+    return "listener.task.script";
+  }
+  if (listeners.length === 0) return null;
+  return "listener.task.profile";
+}
+
+/**
  * The User Task fields (PC-HUM-02), each a literal or, at the Task fields level, an expression (`taskField`); a literal
  * date outside `utcInstant` and a literal priority outside `taskPriority` stay refused. The name is one of them: pinned
  * CIB evaluates it (`BpmnParse.java:2829-2831`), and so is the description under `TaskDescription.Published`
  * (CIB-EXT-0050), which is inert otherwise. A literal candidate entry CIB splits into an empty entry, one Java's `trim`
  * left empty included, CIB publishes as a candidate with the empty ID, which the canonical result cannot hold
- * (CIB-EXT-0011). A timeout listener is refused (`work.user.timeoutListener`): its Timer runs, but a listener has no body
- * to run yet (R-18). A property is refused (`work.user.property`) until the task's entry writes it (R-51).
+ * (CIB-EXT-0011). Its task listeners are refused (`taskListenerRefusal`): a timeout listener's Timer runs, but no listener
+ * has a body to run yet (R-18). A property is refused (`work.user.property`) until the task's entry writes it (R-51).
  */
 function userTask(options: ProfileOptions, reading: (expression: Expression) => string | null, task: UserWork): string | null {
   const always = (): boolean => true;
@@ -808,7 +823,8 @@ function userTask(options: ProfileOptions, reading: (expression: Expression) => 
   if (priority !== null) return priority;
   if (groups !== null) return groups;
   if (description !== null) return description;
-  if (task.timeouts.length > 0) return "work.user.timeoutListener";
+  const listeners = taskListenerRefusal(task.taskListeners);
+  if (listeners !== null) return listeners;
   if (task.properties.length > 0) return "work.user.property";
   return field("work.user.name", always, task.name);
 }

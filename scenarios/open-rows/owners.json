@@ -649,6 +649,9 @@
     "PC-CONDITION-04",
     "PC-ERROR-01"
   ],
+  "task-listener-events": [
+    "PC-HUM-01"
+  ],
   "terminate-called-child": [
     "PC-TERMINATE-02"
   ],

@@ -2,7 +2,7 @@
  * What an Activity does, one record per kind, and the IL's queries on it, transcribed from `Kernel/IL/Types/Work.lean`.
  * Part of `il/types.ts`, which re-exports it.
  */
-import { assertNever, type Expression, type Mapping, type ValueSource } from "./expression.js";
+import { assertNever, type Expression, type Mapping, type ParameterScript, type ValueSource } from "./expression.js";
 import type { Connector, CorrelationCriterion, EffectBinding, ExtensionProperty, FieldInjection, ItemDecl, MessageTrigger, TimerTrigger } from "./message.js";
 import type { CallBinding, CallWork } from "./reference.js";
 
@@ -29,10 +29,82 @@ export interface FormMetadata {
 export const formMetadataDeclaresForm = (form: FormMetadata): boolean => form.key !== null || form.fields.length > 0 || form.ref !== null;
 
 /**
- * A `camunda:taskListener` of event `timeout`: its mandatory identifier and Timer (`BpmnParse.java:3095-3110`). Its body is
- * a listener's, which R-18 owns.
+ * The CIB implementation family a Service Task-like element declares, in CIB's precedence
+ * (`BpmnParse#parseServiceTaskLike`, `:2271-2305`): `camunda:type="external"`, then `camunda:class`,
+ * `camunda:delegateExpression` and `camunda:expression`.
+ */
+export enum ImplementationFamily {
+  ExternalTask = "externalTask",
+  JavaClass = "javaClass",
+  DelegateExpression = "delegateExpression",
+  Expression = "expression",
+}
+
+/** Lean's `ListenerImplementation` tags. */
+export enum ListenerImplementationTag { Handler = "handler", Script = "script" }
+
+/**
+ * Lean's `ListenerHandler`: a CIB execution or task listener's handler attribute: its `family`, never `externalTask`,
+ * which no listener declares; the attribute's exact `text`, the key of the handler that answers for it, as
+ * `DeclaredImplementation.text` is a Service Task's; the `delegateRoot` of an expression, as `ServiceWork.delegateRoot`;
+ * and the `camunda:field` injections CIB reads beside a class or a delegate expression.
+ */
+export interface ListenerHandler {
+  readonly family: ImplementationFamily;
+  readonly text: string;
+  readonly delegateRoot: string | null;
+  readonly fields: readonly FieldInjection[];
+}
+
+/**
+ * Lean's `ListenerImplementation`: what a CIB execution or task listener runs, the first its element declares of
+ * `camunda:class`, `camunda:expression`, `camunda:delegateExpression` and a `camunda:script` child: CIB reads both kinds by
+ * that precedence, the fields beside a class or a delegate expression alone (`BpmnParse#parseExecutionListener`,
+ * `BpmnParse.java:4488-4523`; `#parseTaskListener`, `:3066-3093`).
+ */
+export type ListenerImplementation =
+  | { readonly tag: ListenerImplementationTag.Handler; readonly payload: ListenerHandler }
+  | { readonly tag: ListenerImplementationTag.Script; readonly payload: ParameterScript };
+
+/** Lean's `ListenerImplementation.scripted`: whether a `camunda:script` is the implementation, which needs a script host (R-67). */
+export function listenerImplementationScripted(implementation: ListenerImplementation): boolean {
+  switch (implementation.tag) {
+    case ListenerImplementationTag.Script: return true;
+    case ListenerImplementationTag.Handler: return false;
+  }
+  return assertNever(implementation);
+}
+
+/**
+ * Lean's `TaskListener`: a CIB task listener (`camunda:taskListener`), which CIB reads on a User Task alone
+ * (`BpmnParse#parseTaskListeners`, called only by `parseTaskDefinition` for a `userTask`, `:2977`, `:1401`), each in
+ * document order. `event` is as written: CIB accepts `create`, `assignment`, `complete`, `update`, `delete` and `timeout`
+ * and refuses any other or none at deployment (`:3046-3061`). `implementation` is read as an execution listener's
+ * (`ListenerImplementation`), `null` where the listener declares none, which CIB refuses at deployment. A `timeout`
+ * listener's `id` and Timer CIB reads for that event alone (`parseTimeoutTaskListener`, `:3095-3113`); `timer` is `null`
+ * where it declares no `timerEventDefinition` or one without a time, and CIB refuses both, and a missing `id`, at
+ * deployment (`:3098-3104`, `:3594-3597`). Both stay `null` for every other event, whose `id` and Timer CIB ignores.
+ * Admission refuses every task listener (`admission/work.ts#taskListenerRefusal`).
+ */
+export interface TaskListener {
+  readonly event: string | null;
+  readonly id: string | null;
+  readonly implementation: ListenerImplementation | null;
+  readonly timer: TimerTrigger | null;
+}
+
+/**
+ * Lean's `TaskTimeout`: a timeout listener's identifier and Timer, the view the kernel opens beside its task (R-N4): read
+ * from a `timeout` `TaskListener` that declares both (`userTimeouts`), never carried in the IL, so the listener alone owns
+ * its shape. Its body is a listener's, which R-18 owns.
  */
 export interface TaskTimeout { readonly id: string; readonly trigger: TimerTrigger; }
+
+/** Lean's `TaskListener.timeout?`: the timeout a task listener declares, where it listens to `timeout` and declares both. */
+export function taskListenerTimeout(listener: TaskListener): TaskTimeout | null {
+  if (listener.event !== "timeout" || listener.id === null || listener.timer === null) return null;
+  return { id: listener.id, trigger: listener.timer };
+}
 
 /**
  * The name, assignee, candidates, dates and priority are values CIB creates an expression from
@@ -54,12 +126,21 @@ export interface UserWork {
    * what it means is the profile's `TaskDescription`.
    */
   readonly description: ValueSource | null;
-  readonly timeouts: readonly TaskTimeout[];
+  /**
+   * The task's `camunda:taskListener`s in document order (`TaskListener`); a timeout listener's Timer is read through
+   * `userTimeouts`.
+   */
+  readonly taskListeners: readonly TaskListener[];
   /**
    * The task's `bpmn:property` entries CIB reads, each an `ioParameter` mapping from its `camunda:src` or `srcExpr` to its
    * `dst`, written once as the task begins (R-51; `VariableDeclaration.java:44-75`, `ExecutionEntity.java:394-398`).
    */
   readonly properties: readonly Mapping[];
+}
+
+/** Lean's `UserWork.timeouts`: the task's timeout listeners that declare an identifier and a Timer, in declaration order. */
+export function userTimeouts(task: UserWork): readonly TaskTimeout[] {
+  return task.taskListeners.flatMap((listener) => taskListenerTimeout(listener) ?? []);
 }
 
 /**
@@ -72,18 +153,6 @@ export interface ReceiveWork {
   readonly instantiate: boolean;
   readonly dataOutputs: readonly ItemDecl[];
   readonly outputSets: number;
-}
-
-/**
- * The CIB implementation family a Service Task-like element declares, in CIB's precedence
- * (`BpmnParse#parseServiceTaskLike`, `:2271-2305`): `camunda:type="external"`, then `camunda:class`,
- * `camunda:delegateExpression` and `camunda:expression`.
- */
-export enum ImplementationFamily {
-  ExternalTask = "externalTask",
-  JavaClass = "javaClass",
-  DelegateExpression = "delegateExpression",
-  Expression = "expression",
 }
 
 /**
@@ -362,5 +431,5 @@ export function workStandsAsJob(work: Work): boolean {
 export function workScopeInLoop(work: Work): boolean {
   const user = workUser(work);
   return (workReader(work)?.rule ?? null) !== null || workService(work)?.declared?.family === ImplementationFamily.ExternalTask ||
-    (workReceive(work)?.message.messageRef ?? null) !== null || (user !== null && (user.timeouts.length > 0 || user.properties.length > 0));
+    (workReceive(work)?.message.messageRef ?? null) !== null || (user !== null && (userTimeouts(user).length > 0 || user.properties.length > 0));
 }

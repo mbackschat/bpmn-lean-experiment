@@ -1,7 +1,7 @@
 import metamodelManifest from "./bpmn-2.0.2-semantic-process-metamodel.json" with {
   type: "json",
 };
-import { asElement } from "./moddle-graph.js";
+import { asElement, asElementArray, localNameOf } from "./moddle-graph.js";
 import type { ElementRecord } from "./moddle-graph.js";
 
 type ContainmentCardinalityMismatch = Readonly<{
@@ -39,6 +39,7 @@ export function firstContainmentCardinalityMismatch(
   exactCardinalities: ReadonlyArray<ExactContainmentCardinality> = [],
 ): ContainmentCardinalityMismatch | undefined {
   const searchableXml = removeOpaqueXmlRegions(xml);
+  const generic = genericDescendants(elements);
   for (const property of metamodelManifest.properties) {
     if (!property.containment || property.upper !== 1) {
       continue;
@@ -59,7 +60,7 @@ export function firstContainmentCardinalityMismatch(
       (element) =>
         (spec.ownerType === null || element.$type === spec.ownerType) &&
         asElement(element[spec.property]) !== undefined,
-    ).length;
+    ).length + generic.filter((element) => spec.xmlLocalNames.includes(localNameOf(String(element.$type)))).length;
     if (sourceOccurrences !== projectedOccurrences) {
       return {
         property: `${property.owner}.${property.name}`,
@@ -123,6 +124,26 @@ function singletonContainmentSpec(
     default:
       return undefined;
   }
+}
+
+/**
+ * The elements the parser keeps generic inside an extension element, every child of each kept with it: a BPMN element
+ * there, such as a timeout task listener's `timerEventDefinition` (`BpmnParse.java:3101`), is retained whole, never
+ * dropped, so each of its occurrences counts as projected.
+ */
+function genericDescendants(elements: ReadonlyMap<ElementRecord, unknown>): ReadonlyArray<ElementRecord> {
+  const found = new Set<ElementRecord>();
+  const walk = (element: ElementRecord): void => {
+    for (const child of asElementArray(element.$children) ?? []) {
+      if (found.has(child)) continue;
+      found.add(child);
+      walk(child);
+    }
+  };
+  for (const element of elements.keys()) {
+    for (const value of asElementArray(asElement(element.extensionElements)?.values) ?? []) walk(value);
+  }
+  return [...found];
 }
 
 function countOpeningElements(xml: string, localName: string): number {

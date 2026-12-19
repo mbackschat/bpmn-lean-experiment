@@ -124,22 +124,6 @@ structure Priorities where
   job : Option ValueSource := none
   task : Option ValueSource := none
 
-/-- A CIB execution listener's handler attribute: its `family`, never `externalTask`, which no listener declares; the
-attribute's exact `text`, the key of the handler that answers for it, as `DeclaredImplementation.text` is a Service Task's;
-the `delegateRoot` of an expression, as `ServiceWork.delegateRoot`; and the `camunda:field` injections CIB reads beside a
-class or a delegate expression. -/
-structure ListenerHandler where
-  family : ImplementationFamily
-  text : String
-  delegateRoot : Option String
-  fields : List FieldInjection
-
-/-- What a CIB execution listener runs, the first its element declares of `camunda:class`, `camunda:expression`,
-`camunda:delegateExpression` and a `camunda:script` child (`BpmnParse#parseExecutionListener`, `BpmnParse.java:4488-4523`). -/
-inductive ListenerImplementation where
-  | handler (payload : ListenerHandler)
-  | script (payload : ParameterScript)
-
 /-- A CIB execution listener (`camunda:executionListener`), each holder's in document order, which is the order CIB runs
 them in. `event` is as written: CIB requires `start` or `end` on a flow node and a process and refuses any other at
 deployment (`BpmnParse.java:4454-4464`), and ignores it on a Sequence Flow, whose listeners all run on `take`
