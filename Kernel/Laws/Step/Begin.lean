@@ -241,13 +241,24 @@ theorem activityEntry_ok {hooks : Hooks} {ctx : Ctx} {header : Header} {payload 
   cases ran
   exact ⟨inputs, entry, rfl⟩
 
-/-- An entered Scope's behaviour: its start's job where the start stands one (R-37), else its start's begin. -/
+/-- An entered Scope's behaviour: the triggered scope's values installed, then its start's job where the start stands
+one (R-37), else its start's begin. -/
 theorem scopeBehave_eq {hooks : Hooks} {ctx : Ctx} {header : Header} {payload : ScopePayload} {entry : ScopeEntry}
-    {scope : ScopeOccurrenceId} : scopeBehave hooks ctx header payload entry scope =
-      match ctx.program.standingScopeStart? header.id with
-      | some start => hooks.standBefore ctx start none scope
-      | none => hooks.behaveSubProcess ctx header payload entry scope := by
+    {scope : ScopeOccurrenceId} {state : State} : scopeBehave hooks ctx header payload entry scope state =
+      (installLocals hooks ctx scope entry.locals state >>= fun installed =>
+        match ctx.program.standingScopeStart? header.id with
+        | some start => hooks.standBefore ctx start none scope installed
+        | none => hooks.behaveSubProcess ctx header payload entry scope installed) := by
   unfold scopeBehave; rfl
+
+/-- The triggered scope's values are none, or written as the entered scope occurrence's own. -/
+theorem installLocals_ok {hooks : Hooks} {ctx : Ctx} {scope : ScopeOccurrenceId} {locals : List (String × Value)}
+    {state after : State} (ran : installLocals hooks ctx scope locals state = .ok after) : after = state ∨
+      hooks.writeOutputs ctx scope locals { rule := .own, source := state.scopeSource scope } state = .ok after := by
+  unfold installLocals at ran
+  split at ran
+  · exact .inl (Except.ok.inj ran).symm
+  · exact .inr ran
 
 /-- What a committed `scopeEntry` ran: the entry hook, then the start values, kept with the held occurrence where it
 held (`State.holdWrites`) and written otherwise. -/
@@ -324,7 +335,8 @@ theorem begin_ok {hooks : Hooks} {ctx : Ctx} {request : BeginRequest} {state nex
     (ran : begin hooks ctx request state = .ok next) :
     ∃ sourceType begun occurrence, ctx.program.sourceType? request.element = some sourceType ∧
       state.beginOccurrence request (roleOf ctx.program request) sourceType = (begun, occurrence) ∧
-      dispatch hooks ctx occurrence { inner := request.inner, handled := request.handled } request.writes begun = .ok next := by
+      dispatch hooks ctx occurrence { inner := request.inner, handled := request.handled, locals := request.locals }
+        request.writes begun = .ok next := by
   unfold begin at ran
   split at ran
   · rename_i sourceType known

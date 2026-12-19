@@ -271,8 +271,8 @@ theorem fired_complete {state : State} (formed : Laws.State.WellFormed program s
 `WellFormed`. -/
 theorem fired_begin {state : State} (formed : Laws.State.WellFormed program state) {item : OpenItem}
     (fired : Laws.State.Fired program state item) (site : item.site = .start) (start : ((program.element? item.element).bind (·.start?)).isSome = true)
-    (element : ElementId) (writes : List (String × Value)) : Laws.State.WellFormed program
-      (state.signal (.begin { element, scope := item.scope, writes, inner := some item.id.occurrence })) :=
+    (element : ElementId) (writes : List (String × Value)) {locals : List (String × Value)} : Laws.State.WellFormed program
+      (state.signal (.begin { element, scope := item.scope, writes, inner := some item.id.occurrence, locals })) :=
   have ⟨beginnable, unclaimed, placed⟩ := fired.2.2.2.2.1 site start
   Laws.State.signal_named_wellFormed formed fired.1 (by simp [Laws.State.names])
     (fun id named => by

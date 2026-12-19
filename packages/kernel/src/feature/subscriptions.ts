@@ -661,6 +661,21 @@ function afterFiring(state: State, item: OpenItem): readonly [State, OccurrenceI
 }
 
 /**
+ * Lean's `firedTargets`: the variables a firing sets on its receiver's own scope and on the scope it triggers
+ * (CIB-EXT-0025); only a Message delivery carries them (`MessageCorrelationBuilder#setVariablesLocal`,
+ * `#setVariablesToTriggeredScope`).
+ */
+function firedTargets(fired: Fired): readonly [readonly Binding[], readonly Binding[]] {
+  switch (fired.tag) {
+    case FiredTag.Message: return [fired.delivery.localVariables, fired.delivery.triggeredScopeVariables];
+    case FiredTag.Timer: return [[], []];
+    case FiredTag.Signal: return [[], []];
+    case FiredTag.Condition: return [[], []];
+  }
+  return assertNever(fired);
+}
+
+/**
  * A boundary fired on its `host` (`ItemSiteTag.Boundary`): an interrupting one cancels its host, a non-interrupting one leaves
  * it running; either way the boundary's occurrence begins and leaves on its flows in the host's scope (BPMN 2.0.2
  * §13.5.3, §10.5.6).
@@ -758,7 +773,8 @@ function standFired(
  * receiver of the same stimulus finds them gone; a non-interrupting one continues as `afterFiring` says. The scopes
  * feature starts the occurrence, which begins the start Event with the reservation, if any; the values the firing
  * admitted are written outward from the new occurrence once it is entered (`step.ts#writeStart`), never installed as
- * its locals. A start that stands its `asyncBefore` as a job (`programStandingScopeStart`, R-37) hands the Event
+ * its locals; a Message delivery's triggered-scope values ride the begin (`BeginRequest.locals`) and are installed as the
+ * new occurrence's own (`step/begin.ts#installLocals`). A start that stands its `asyncBefore` as a job (`programStandingScopeStart`, R-37) hands the Event
  * Sub-Process no reservation: an interrupting one's goes with the scope occurrence it clears; a closed Timer's is cancelled.
  * One that stands its own `asyncBefore` (`programStandsParent`, R-06) fires through `standFired`.
  */
@@ -772,23 +788,24 @@ function fireEventStart(hooks: SubscriptionsHooks, ctx: Ctx, eventSubProcess: El
   if (!admitted.ok) return failedWith(admitted.failure);
   const [current, values] = admitted.value;
   const standing = programStandingScopeStart(ctx.program, eventSubProcess) === item.element;
+  const locals = firedTargets(fired)[1];
   if (programStandsParent(ctx.program, eventSubProcess)) return standFired(hooks, ctx, eventSubProcess, interrupting, item, values, current);
   if (interrupting) {
     const cleared = withdrawHeld(withdrawInside(withdrawHost(closeItem(current, item.id), item.scope), item.scope), item.scope);
     return committed(signal(cleared, {
       tag: SignalTag.Begin,
-      request: beginRequest({ element: eventSubProcess, scope: item.scope, writes: values, inner: standing ? null : item.id.occurrence }),
+      request: beginRequest({ element: eventSubProcess, scope: item.scope, writes: values, locals, inner: standing ? null : item.id.occurrence }),
     }));
   }
   const [after, inner] = afterFiring(current, item);
   if (standing && inner !== null) {
     return committed(signal(signal(after, { tag: SignalTag.Cancel, occurrence: inner }), {
-      tag: SignalTag.Begin, request: beginRequest({ element: eventSubProcess, scope: item.scope, writes: values }),
+      tag: SignalTag.Begin, request: beginRequest({ element: eventSubProcess, scope: item.scope, writes: values, locals }),
     }));
   }
   return committed(signal(after, {
     tag: SignalTag.Begin,
-    request: beginRequest({ element: eventSubProcess, scope: item.scope, writes: values, inner }),
+    request: beginRequest({ element: eventSubProcess, scope: item.scope, writes: values, inner, locals }),
   }));
 }
 

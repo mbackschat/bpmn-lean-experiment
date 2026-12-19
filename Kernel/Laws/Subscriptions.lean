@@ -188,28 +188,29 @@ structure SubscriptionsOps (program : Program) (inv : State → Prop) : Prop whe
   /-- A start Event's item closed, then its Event Sub-Process, the start's parent (`Laws.Flow.Linked`), begun with the
   item's reservation; an interrupting start withdraws the boundaries of the Sub-Process it interrupts and the items of
   its scope occurrence first (CIB-INT-0044), a cycle Timer reopens first. -/
-  insideBegin : ∀ state item element writes, inv state → item ∈ itemList state.openItems →
+  insideBegin : ∀ state item element writes locals, inv state → item ∈ itemList state.openItems →
     item.site = .start → ((program.element? item.element).bind (·.start?)).isSome = true → Laws.Flow.Linked program item.element element →
     inv (((((state.closeItem item.id).withdrawHost item.scope).withdrawInside item.scope).withdrawHeld item.scope).signal
-      (.begin { element, scope := item.scope, writes, inner := some item.id.occurrence }))
+      (.begin { element, scope := item.scope, writes, inner := some item.id.occurrence, locals }))
   /-- An interrupting start that stands its `asyncBefore` as a job (R-37), as `insideBegin`, its Event Sub-Process begun
   with no reservation: the start's goes with the scope occurrence the begin clears, as it lies there. -/
-  insideStand : ∀ state item element writes, inv state → item ∈ itemList state.openItems →
+  insideStand : ∀ state item element writes locals, inv state → item ∈ itemList state.openItems →
     item.site = .start → Laws.Flow.Linked program item.element element →
     inv (((((state.closeItem item.id).withdrawHost item.scope).withdrawInside item.scope).withdrawHeld item.scope).signal
-      (.begin { element, scope := item.scope, writes }))
-  closeBegin : ∀ state item element writes, inv state → item ∈ itemList state.openItems →
+      (.begin { element, scope := item.scope, writes, locals }))
+  closeBegin : ∀ state item element writes locals, inv state → item ∈ itemList state.openItems →
     item.site = .start → ((program.element? item.element).bind (·.start?)).isSome = true → Laws.Flow.Linked program item.element element →
-    inv ((state.closeItem item.id).signal (.begin { element, scope := item.scope, writes, inner := some item.id.occurrence }))
-  reopenBegin : ∀ state item detail element writes, inv state → item ∈ itemList state.openItems →
+    inv ((state.closeItem item.id).signal (.begin { element, scope := item.scope, writes, inner := some item.id.occurrence, locals }))
+  reopenBegin : ∀ state item detail element writes locals, inv state → item ∈ itemList state.openItems →
     item.kind.view.timer.isSome = true → item.site = .start → ((program.element? item.element).bind (·.start?)).isSome = true →
     Laws.IL.Reservable program item.element →
     Laws.State.Repeatable program item.element → Laws.Flow.Linked program item.element element →
-    inv (((state.closeItem item.id).openSubscription (.timer detail) item.element item.scope item.site).1.signal (.begin { element, scope := item.scope, writes, inner := some item.id.occurrence }))
-  /-- An Event Sub-Process, the start's parent, begun without a reservation in the item's scope occurrence. -/
-  bareBegin : ∀ state item element writes, inv state → item ∈ itemList state.openItems →
+    inv (((state.closeItem item.id).openSubscription (.timer detail) item.element item.scope item.site).1.signal (.begin { element, scope := item.scope, writes, inner := some item.id.occurrence, locals }))
+  /-- An Event Sub-Process, the start's parent, begun without a reservation in the item's scope occurrence, with the
+  values a Message delivery set on its triggered scope (`BeginRequest.locals`). -/
+  bareBegin : ∀ state item element writes locals, inv state → item ∈ itemList state.openItems →
     Laws.Flow.Linked program item.element element →
-    inv (state.signal (.begin { element, scope := item.scope, writes }))
+    inv (state.signal (.begin { element, scope := item.scope, writes, locals }))
   /-- An instance's job closed and its staged reservation begun where it stands (R-01), as the input's first work. -/
   jobRelease : ∀ state item (held : Occurrence), inv state → item ∈ itemList state.openItems → item.site = .staged →
     held ∈ state.occurrences → held.id = item.id.occurrence → Laws.State.InputStart state →
@@ -251,15 +252,15 @@ structure SubscriptionsOps (program : Program) (inv : State → Prop) : Prop whe
       (.cancel item.id.occurrence))
   /-- A marked non-interrupting Timer start's firing (R-37, `Feature.Subscriptions.fireEventStart`): `closeCancel`, then its
   Event Sub-Process, the start's parent (`Laws.Flow.Linked`), begun without a reservation. -/
-  closeCancelBegin : ∀ state item element writes, inv state → item ∈ itemList state.openItems → item.site = .start →
+  closeCancelBegin : ∀ state item element writes locals, inv state → item ∈ itemList state.openItems → item.site = .start →
     Laws.Flow.Linked program item.element element →
-    inv (((state.closeItem item.id).signal (.cancel item.id.occurrence)).signal (.begin { element, scope := item.scope, writes }))
+    inv (((state.closeItem item.id).signal (.cancel item.id.occurrence)).signal (.begin { element, scope := item.scope, writes, locals }))
   /-- `closeCancelBegin` of a cycle Timer, reopened first, as `reopenBegin`. -/
-  reopenCancelBegin : ∀ state item detail element writes, inv state → item ∈ itemList state.openItems →
+  reopenCancelBegin : ∀ state item detail element writes locals, inv state → item ∈ itemList state.openItems →
     item.kind.view.timer.isSome = true → item.site = .start → Laws.IL.Reservable program item.element →
     Laws.State.Repeatable program item.element → Laws.Flow.Linked program item.element element →
     inv ((((state.closeItem item.id).openSubscription (.timer detail) item.element item.scope item.site).1.signal
-      (.cancel item.id.occurrence)).signal (.begin { element, scope := item.scope, writes }))
+      (.cancel item.id.occurrence)).signal (.begin { element, scope := item.scope, writes, locals }))
   /-- A marked boundary's values, written outward from its item's scope occurrence (R-37). -/
   write : ∀ state scope values writer, inv state → inv (state.signal (.write scope values writer))
   /-- A Signal thrown with `camunda:async` at an open Signal item (R-35, `Feature.Subscriptions.scheduleDelivery`): a
@@ -1592,16 +1593,16 @@ theorem trigger_keeps {inv : State → Prop} {ctx : Ctx} (ops : SubscriptionsOps
         split at ran
         · cases ran
           split
-          · exact ops.insideStand _ _ _ _ holds member ‹item.site = _› linked
-          · exact ops.insideBegin _ _ _ _ holds member ‹item.site = _› start linked
+          · exact ops.insideStand _ _ _ _ _ holds member ‹item.site = _› linked
+          · exact ops.insideBegin _ _ _ _ _ holds member ‹item.site = _› start linked
         · rcases afterFiring_cases state item with same | same | ⟨detail, timed, same⟩ <;> rw [same] at ran <;>
             split at ran <;> cases ran
-          · exact ops.bareBegin _ _ _ _ holds member linked
-          · exact ops.bareBegin _ _ _ _ holds member linked
-          · exact ops.closeCancelBegin _ _ _ _ holds member ‹item.site = _› linked
-          · exact ops.closeBegin _ _ _ _ holds member ‹item.site = _› start linked
-          · exact ops.reopenCancelBegin _ _ _ _ _ holds member timed ‹item.site = _› reservable repeatable linked
-          · exact ops.reopenBegin _ _ _ _ _ holds member timed ‹item.site = _› start reservable repeatable linked
+          · exact ops.bareBegin _ _ _ _ _ holds member linked
+          · exact ops.bareBegin _ _ _ _ _ holds member linked
+          · exact ops.closeCancelBegin _ _ _ _ _ holds member ‹item.site = _› linked
+          · exact ops.closeBegin _ _ _ _ _ holds member ‹item.site = _› start linked
+          · exact ops.reopenCancelBegin _ _ _ _ _ _ holds member timed ‹item.site = _› reservable repeatable linked
+          · exact ops.reopenBegin _ _ _ _ _ _ holds member timed ‹item.site = _› start reservable repeatable linked
     · cases ran
   · cases ran
   · rename_i host site

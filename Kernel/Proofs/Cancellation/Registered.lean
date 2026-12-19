@@ -546,11 +546,12 @@ private theorem reopened_occurrences {program : Program} {s : State} (formed : W
 /-- `item_begins` when only the occurrences in the item's own scope occurrence named by its reservation stay, as an
 interrupting Event Sub-Process start's withdrawal of its host's boundaries keeps them (`disarm_keeps_owned`). -/
 theorem item_begins_reserved {inv : State → Prop} {program : Program} {s t : State} {item : OpenItem} {element : ElementId}
-    {writes : List (String × Value)} {inner : Option OccurrenceId} (formed : WellFormed program s) (member : item ∈ itemList s.openItems)
+    {writes locals : List (String × Value)} {inner : Option OccurrenceId} (formed : WellFormed program s)
+    (member : item ∈ itemList s.openItems)
     (kept : ∀ occurrence ∈ s.occurrences, occurrence.id = item.id.occurrence → occurrence.scope = item.scope →
       occurrence ∈ t.occurrences)
     (linked : Laws.Flow.Linked program item.element element) :
-    Laws.Flow.BeginAnchored inv program t { element, scope := item.scope, writes, inner } := by
+    Laws.Flow.BeginAnchored inv program t { element, scope := item.scope, writes, inner, locals } := by
   obtain ⟨occurrence, inside, facts⟩ := formed.owned.itemOccurrences item member
   exact ⟨⟨item.element, linked, .inl (.inl ⟨occurrence, kept _ inside facts.1 facts.2.2, facts.2.2, facts.2.1⟩)⟩,
     fun _ _ none => (by cases none), fun _ none => by cases none⟩
@@ -558,10 +559,11 @@ theorem item_begins_reserved {inv : State → Prop} {program : Program} {s t : S
 /-- A begin in an open item's scope occurrence, of an element linked to what the item waits on, naming no reservation
 and no incoming flow, comes from the item's reservation. -/
 theorem item_begins {inv : State → Prop} {program : Program} {s t : State} {item : OpenItem} {element : ElementId}
-    {writes : List (String × Value)} {inner : Option OccurrenceId} (formed : WellFormed program s) (member : item ∈ itemList s.openItems)
+    {writes locals : List (String × Value)} {inner : Option OccurrenceId} (formed : WellFormed program s)
+    (member : item ∈ itemList s.openItems)
     (kept : ∀ occurrence ∈ s.occurrences, occurrence ∈ t.occurrences)
     (linked : Laws.Flow.Linked program item.element element) :
-    Laws.Flow.BeginAnchored inv program t { element, scope := item.scope, writes, inner } :=
+    Laws.Flow.BeginAnchored inv program t { element, scope := item.scope, writes, inner, locals } :=
   ⟨item_anchored formed member kept linked, fun _ _ none => (by cases none), fun _ none => by cases none⟩
 
 /-- Disarming the occurrence `host` that owns `scope` keeps every occurrence standing in `scope`: an item attached to
@@ -677,7 +679,7 @@ theorem subscriptionsOps_alongside {program : Program} (side : FrameAlongside pr
     ⟨ops.occur s item element leave writes holds.1 member bounded named listed, occurs.occur _ _ _ _ _ _ holds.1 (.inl bounded)
       (.inl ⟨item_anchored holds.1 member (fun _ => id) (.inl named), fun selected same => named ▸ listed selected same⟩)
       holds.2⟩
-  insideBegin s item element locals holds member site start linked :=
+  insideBegin s item element writes locals holds member site start linked :=
     have ⟨closed, fired⟩ := Laws.State.closeItem_fired holds.1 member
     have hosted : WellFormed program ((s.closeItem item.id).withdrawHost item.scope) ∧
         Laws.State.Fired program ((s.closeItem item.id).withdrawHost item.scope) item ∧
@@ -698,14 +700,14 @@ theorem subscriptionsOps_alongside {program : Program} (side : FrameAlongside pr
             fun o inside placed => disarm_keeps_owned closed ownerIn stands.1 named inside ?_⟩
           rw [placed, stands.2]
         · exact ⟨closed, fired, side.closeItem holds.2 item.id, fun _ inside _ => inside⟩
-    ⟨ops.insideBegin s item element locals holds.1 member site start linked,
+    ⟨ops.insideBegin s item element writes locals holds.1 member site start linked,
       side.signalBegin _ _ (Laws.State.withdrawHeld_wellFormed
           (Laws.State.withdrawInside_fired hosted.1 hosted.2.1 item.scope).1 item.scope) (.fresh rfl rfl)
         (item_begins_reserved holds.1 member (fun o inside named placed => by
           rw [(Laws.State.withdrawHeld_steady _ item.scope).occurrences, Laws.State.withdrawInside_eq]
           exact hosted.2.2.2 o (by rw [Laws.State.closeItem_eq]; exact inside) placed) linked)
         (side.withdrawHeld (side.withdrawInside hosted.2.2.1 item.scope) item.scope)⟩
-  insideStand s item element locals holds member site linked :=
+  insideStand s item element writes locals holds member site linked :=
     have ⟨closed, fired⟩ := Laws.State.closeItem_fired holds.1 member
     have hosted : WellFormed program ((s.closeItem item.id).withdrawHost item.scope) ∧
         Laws.State.Fired program ((s.closeItem item.id).withdrawHost item.scope) item ∧
@@ -726,22 +728,22 @@ theorem subscriptionsOps_alongside {program : Program} (side : FrameAlongside pr
             fun o inside placed => disarm_keeps_owned closed ownerIn stands.1 named inside ?_⟩
           rw [placed, stands.2]
         · exact ⟨closed, fired, side.closeItem holds.2 item.id, fun _ inside _ => inside⟩
-    ⟨ops.insideStand s item element locals holds.1 member site linked,
+    ⟨ops.insideStand s item element writes locals holds.1 member site linked,
       side.signalBegin _ _ (Laws.State.withdrawHeld_wellFormed
           (Laws.State.withdrawInside_fired hosted.1 hosted.2.1 item.scope).1 item.scope) (.fresh rfl rfl)
         (item_begins_reserved holds.1 member (fun o inside named placed => by
           rw [(Laws.State.withdrawHeld_steady _ item.scope).occurrences, Laws.State.withdrawInside_eq]
           exact hosted.2.2.2 o (by rw [Laws.State.closeItem_eq]; exact inside) placed) linked)
         (side.withdrawHeld (side.withdrawInside hosted.2.2.1 item.scope) item.scope)⟩
-  closeBegin s item element locals holds member site start linked :=
-    ⟨ops.closeBegin s item element locals holds.1 member site start linked,
+  closeBegin s item element writes locals holds member site start linked :=
+    ⟨ops.closeBegin s item element writes locals holds.1 member site start linked,
       side.signalBegin _ _ (Laws.State.closeItem_fired holds.1 member).1 (.fresh rfl rfl)
         (item_begins holds.1 member closed_occurrences linked) (side.closeItem holds.2 item.id)⟩
-  reopenBegin s item detail element locals holds member timed site start reservable repeatable linked :=
+  reopenBegin s item detail element writes locals holds member timed site start reservable repeatable linked :=
     have role : item.site.role = .element := by rw [site, Laws.State.role_start]
     have ⟨closed, fired⟩ := Laws.State.closeItem_fired holds.1 member
     have sited := Laws.State.timer_sited detail (.inl reservable) fun _ => repeatable
-    ⟨ops.reopenBegin s item detail element locals holds.1 member timed site start reservable repeatable linked,
+    ⟨ops.reopenBegin s item detail element writes locals holds.1 member timed site start reservable repeatable linked,
       side.signalBegin _ _ (Laws.State.openSubscription_fired closed fired (.timer detail) item.element fired.1
           (fun id attached => by
             rw [Laws.State.closeItem_eq]
@@ -753,8 +755,8 @@ theorem subscriptionsOps_alongside {program : Program} (side : FrameAlongside pr
         (side.openSubscription occurs closed (side.closeItem holds.2 item.id) _ _ _ _ role
           (item_stands holds.1 member) reservable
           (item_anchored holds.1 member closed_occurrences (.inl rfl)))⟩
-  bareBegin s item element locals holds member linked :=
-    ⟨ops.bareBegin s item element locals holds.1 member linked,
+  bareBegin s item element writes locals holds member linked :=
+    ⟨ops.bareBegin s item element writes locals holds.1 member linked,
       side.signalBegin _ _ holds.1 (.fresh rfl rfl) (item_begins holds.1 member (fun _ => id) linked) holds.2⟩
   jobRelease s item held holds member site present named first :=
     have released := BeginFits.released holds.1 member site present named first
@@ -796,15 +798,15 @@ theorem subscriptionsOps_alongside {program : Program} (side : FrameAlongside pr
     ⟨ops.reopenCancel s item detail holds.1 member timed role reservable repeatable,
       side.signal (side.openSubscription occurs (Laws.State.closeItem_fired holds.1 member).1 (side.closeItem holds.2 item.id)
         _ _ _ _ role (item_stands holds.1 member) reservable (item_anchored holds.1 member closed_occurrences (.inl rfl))) _⟩
-  closeCancelBegin s item element writes holds member site linked :=
-    ⟨ops.closeCancelBegin s item element writes holds.1 member site linked,
+  closeCancelBegin s item element writes locals holds member site linked :=
+    ⟨ops.closeCancelBegin s item element writes locals holds.1 member site linked,
       side.signalBegin _ _ (ops.closeCancel s item holds.1 member) (.fresh rfl rfl)
         (item_begins holds.1 member (fun _ inside => by rw [Laws.State.signal_eq]; exact closed_occurrences _ inside) linked)
         (side.signal (side.closeItem holds.2 item.id) _)⟩
-  reopenCancelBegin s item detail element writes holds member timed site reservable repeatable linked :=
+  reopenCancelBegin s item detail element writes locals holds member timed site reservable repeatable linked :=
     have role : item.site.role = .element := by rw [site, Laws.State.role_start]
     have closed := (Laws.State.closeItem_fired holds.1 member).1
-    ⟨ops.reopenCancelBegin s item detail element writes holds.1 member timed site reservable repeatable linked,
+    ⟨ops.reopenCancelBegin s item detail element writes locals holds.1 member timed site reservable repeatable linked,
       side.signalBegin _ _ (ops.reopenCancel s item detail holds.1 member timed role reservable repeatable) (.fresh rfl rfl)
         (item_begins holds.1 member (fun _ inside => by
           rw [Laws.State.signal_eq]

@@ -231,7 +231,7 @@ theorem subscriptionsOps : Laws.Subscriptions.SubscriptionsOps program (Laws.Sta
     rw [kind, Laws.State.job_untimed] at timed
     cases timed
   occur _ _ _ _ _ formed _ _ _ _ := queue_wellFormed formed trivial
-  insideBegin state item element writes formed member site start _ := by
+  insideBegin state item element writes _ formed member site start _ := by
     obtain ⟨closed, fired⟩ := Laws.State.closeItem_fired formed member
     have hosted : Laws.State.WellFormed program ((state.closeItem item.id).withdrawHost item.scope) ∧
         Laws.State.Fired program ((state.closeItem item.id).withdrawHost item.scope) item := by
@@ -241,7 +241,7 @@ theorem subscriptionsOps : Laws.Subscriptions.SubscriptionsOps program (Laws.Sta
     obtain ⟨withdrawn, kept⟩ := Laws.State.withdrawInside_fired hosted.1 hosted.2 item.scope
     obtain ⟨withdrawn, kept⟩ := Laws.State.withdrawHeld_fired withdrawn kept item.scope
     exact fired_begin withdrawn kept site start element writes
-  insideStand state item _ _ formed member _ _ := by
+  insideStand state item _ _ _ formed member _ _ := by
     obtain ⟨closed, fired⟩ := Laws.State.closeItem_fired formed member
     have hosted : Laws.State.WellFormed program ((state.closeItem item.id).withdrawHost item.scope) ∧
         Laws.State.Fired program ((state.closeItem item.id).withdrawHost item.scope) item := by
@@ -251,10 +251,10 @@ theorem subscriptionsOps : Laws.Subscriptions.SubscriptionsOps program (Laws.Sta
     obtain ⟨withdrawn, kept⟩ := Laws.State.withdrawInside_fired hosted.1 hosted.2 item.scope
     obtain ⟨withdrawn, kept⟩ := Laws.State.withdrawHeld_fired withdrawn kept item.scope
     exact bareBegin_wellFormed withdrawn rfl kept.1 .flow
-  closeBegin _ _ element writes formed member site start _ :=
+  closeBegin _ _ element writes _ formed member site start _ :=
     have ⟨closed, fired⟩ := Laws.State.closeItem_fired formed member
     fired_begin closed fired site start element writes
-  reopenBegin _ item detail element writes formed member timed site start reservable repeatable _ := by
+  reopenBegin _ item detail element writes _ formed member timed site start reservable repeatable _ := by
     have role : item.site.role = .element := by rw [site, Laws.State.role_start]
     obtain ⟨closed, fired⟩ := Laws.State.closeItem_fired formed member
     have sited := Laws.State.timer_sited detail (.inl reservable) fun _ => repeatable
@@ -263,7 +263,7 @@ theorem subscriptionsOps : Laws.Subscriptions.SubscriptionsOps program (Laws.Sta
       (fun _ => .inl ⟨role, reservable⟩)
       (Laws.State.SiteFits.rekindTimer (formed.sited item member).2.2.2 timed detail)
     exact fired_begin reopened kept site start element writes
-  bareBegin _ item _ _ formed member _ := bareBegin_wellFormed formed rfl (formed.owned.itemScopes item member) .flow
+  bareBegin _ item _ _ _ formed member _ := bareBegin_wellFormed formed rfl (formed.owned.itemScopes item member) .flow
   jobRelease _ _ _ formed member site present named first := released_wellFormed formed member site present named first
   jobBegin _ item _ formed member site _ :=
     have ⟨closed, fired⟩ := Laws.State.closeItem_fired formed member
@@ -284,10 +284,10 @@ theorem subscriptionsOps : Laws.Subscriptions.SubscriptionsOps program (Laws.Sta
   reopenCancel _ item detail formed member timed role reservable repeatable :=
     queue_wellFormed (signal := .cancel item.id.occurrence) (reopened_wellFormed (detail := detail) formed member timed role
       reservable repeatable) trivial
-  closeCancelBegin _ item _ _ formed member _ _ :=
+  closeCancelBegin _ item _ _ _ formed member _ _ :=
     bareBegin_wellFormed (queue_wellFormed (signal := .cancel item.id.occurrence) (Laws.State.closeItem_fired formed member).1 trivial) rfl
       (by rw [Laws.State.signal_eq, Laws.State.closeItem_eq]; exact formed.owned.itemScopes item member) .flow
-  reopenCancelBegin _ item detail _ _ formed member timed site reservable repeatable _ :=
+  reopenCancelBegin _ item detail _ _ _ formed member timed site reservable repeatable _ :=
     bareBegin_wellFormed (queue_wellFormed (signal := .cancel item.id.occurrence) (reopened_wellFormed (detail := detail)
       formed member timed (by rw [site, Laws.State.role_start]) reservable repeatable) trivial) rfl
       (by

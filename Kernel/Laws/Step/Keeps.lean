@@ -267,11 +267,17 @@ theorem beginScope_keeps (contract : HookContract hooks hookWrites inv) (phases 
     (fun armed _ armedHolds frame behaved => ?_) staged
   dsimp only at behaved
   rw [scopeBehave_eq] at behaved
+  obtain ⟨installed, install, behaved⟩ := bind_ok behaved
+  have armedEntered := frame.entered (writtenFrame.entered isEntered)
+  have ⟨installedHolds, installFrame⟩ : inv ctx.program installed ∧ BeginFrame armed installed := by
+    rcases installLocals_ok install with rfl | wrote
+    · exact ⟨armedHolds, BeginFrame.refl _⟩
+    · exact ⟨(contract.writeOutputs _ _ _ _ _ _ armedHolds armedEntered.stands wrote).1, contract.writeFrame _ _ _ _ _ _ wrote⟩
   split at behaved
-  · exact contract.standBefore _ _ _ _ _ _ armedHolds (frame.entered (writtenFrame.entered isEntered)).stands
+  · exact contract.standBefore _ _ _ _ _ _ installedHolds (installFrame.entered armedEntered).stands
       (fun _ same => by cases same) behaved
-  · exact contract.behaveSubProcess _ _ _ _ _ _ _ _ armedHolds named (frame.entered (writtenFrame.entered isEntered))
-      (frame.ready (writtenFrame.ready ready)) behaved
+  · exact contract.behaveSubProcess _ _ _ _ _ _ _ _ installedHolds named (installFrame.entered armedEntered)
+      (installFrame.ready (frame.ready (writtenFrame.ready ready))) behaved
 
 /-- A Multi-Instance body's begin keeps `inv` for a body occurrence `Step.begin` has just begun, its start the draft's
 newest and no running body keyed by it, which its behaviour reads of the begun state. -/

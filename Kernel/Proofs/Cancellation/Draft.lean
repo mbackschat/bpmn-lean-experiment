@@ -96,19 +96,19 @@ theorem subscriptionsOps_journal (program : Program) (keeps : Draft × TreeMap U
     exact same
   reopenComplete s _ _ _ _ same _ _ _ _ _ _ := by rw [signal_journal, openSubscription_journal, closeItem_journal]; exact same
   occur s _ _ _ _ same _ _ _ _ := by rw [signal_journal]; exact same
-  insideBegin s item _ _ same _ _ _ _ := by
+  insideBegin s item _ _ _ same _ _ _ _ := by
     rw [signal_journal, withdrawHeld_journal, withdrawInside_journal]
     rcases Laws.State.withdrawHost_cases (s.closeItem item.id) item.scope with eq | ⟨host, eq⟩ <;> rw [eq]
     · rw [closeItem_journal]; exact same
     · rw [disarm_journal, closeItem_journal]; exact same
-  insideStand s item _ _ same _ _ _ := by
+  insideStand s item _ _ _ same _ _ _ := by
     rw [signal_journal, withdrawHeld_journal, withdrawInside_journal]
     rcases Laws.State.withdrawHost_cases (s.closeItem item.id) item.scope with eq | ⟨host, eq⟩ <;> rw [eq]
     · rw [closeItem_journal]; exact same
     · rw [disarm_journal, closeItem_journal]; exact same
-  closeBegin s _ _ _ same _ _ _ _ := by rw [signal_journal, closeItem_journal]; exact same
-  reopenBegin s _ _ _ _ same _ _ _ _ _ _ _ := by rw [signal_journal, openSubscription_journal, closeItem_journal]; exact same
-  bareBegin s _ _ _ same _ _ := by rw [signal_journal]; exact same
+  closeBegin s _ _ _ _ same _ _ _ _ := by rw [signal_journal, closeItem_journal]; exact same
+  reopenBegin s _ _ _ _ _ same _ _ _ _ _ _ _ := by rw [signal_journal, openSubscription_journal, closeItem_journal]; exact same
+  bareBegin s _ _ _ _ same _ _ := by rw [signal_journal]; exact same
   jobBegin s _ _ same _ _ _ := by rw [signal_journal, signal_journal, closeItem_journal]; exact same
   jobHandler s _ _ _ same _ _ _ _ := by rw [signal_journal, signal_journal, closeItem_journal]; exact same
   jobOccur s _ _ _ same _ _ _ := by rw [signal_journal, signal_journal, closeItem_journal]; exact same
@@ -116,8 +116,8 @@ theorem subscriptionsOps_journal (program : Program) (keeps : Draft × TreeMap U
   write s _ _ _ same := by rw [signal_journal]; exact same
   closeCancel s _ same _ := by rw [signal_journal, closeItem_journal]; exact same
   reopenCancel s _ _ same _ _ _ _ _ := by rw [signal_journal, openSubscription_journal, closeItem_journal]; exact same
-  closeCancelBegin s _ _ _ same _ _ _ := by rw [signal_journal, signal_journal, closeItem_journal]; exact same
-  reopenCancelBegin s _ _ _ _ same _ _ _ _ _ _ := by
+  closeCancelBegin s _ _ _ _ same _ _ _ := by rw [signal_journal, signal_journal, closeItem_journal]; exact same
+  reopenCancelBegin s _ _ _ _ _ same _ _ _ _ _ _ := by
     rw [signal_journal, signal_journal, openSubscription_journal, closeItem_journal]; exact same
   schedule s _ _ _ same _ _ _ _ _ := by rw [openSubscription_journal]; exact same
   deliver s _ _ _ _ same _ _ _ _ := by rw [signal_journal, signal_journal, closeItem_journal]; exact same

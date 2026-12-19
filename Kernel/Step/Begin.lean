@@ -181,14 +181,25 @@ def activityEntry (hooks : Hooks) (ctx : Ctx) (header : Header) (payload : Activ
     { boundaries := opensBoundaries payload.envelope, timers := hooks.openTimers ctx payload occurrence
       behave := hooks.behaveActivity ctx header payload occurrence inputs state })
 
-/-- What an entered Scope's occurrence runs: its start's begin (`Hooks.behaveSubProcess`), or, where its start stands its
-`asyncBefore` as a job (`Program.standingScopeStart?`, R-37), that job in the begin's place (`Hooks.standBefore`), whose run
-begins the start afresh in the entered scope occurrence. -/
+/-- The values a Message delivery set on an Event Sub-Process's triggered scope (`ScopeEntry.locals`), written into the
+scope occurrence `scope` its begin entered as that occurrence's own. -/
+def installLocals (hooks : Hooks) (ctx : Ctx) (scope : ScopeOccurrenceId) (locals : List (String × Value)) (state : State) :
+    Outcome :=
+  if locals.isEmpty then .ok state
+  else hooks.writeOutputs ctx scope locals { rule := .own, source := state.scopeSource scope } state
+
+/-- What an entered Scope's occurrence runs: the triggered scope's values (`installLocals`), then its start's begin
+(`Hooks.behaveSubProcess`), or, where its start stands its `asyncBefore` as a job (`Program.standingScopeStart?`, R-37),
+that job in the begin's place (`Hooks.standBefore`), whose run begins the start afresh in the entered scope occurrence.
+CIB sets the triggered map on the Event Sub-Process's execution as its start Event executes (`PvmExecutionImpl.java:853-857`,
+`:866-875`): after its start listeners and its Conditionals' evaluation (`afterEntry`), before the start Event begins or
+its job stands, and not at all where that evaluation interrupts it, which skips this stage. -/
 def scopeBehave (hooks : Hooks) (ctx : Ctx) (header : Header) (payload : ScopePayload) (entry : ScopeEntry)
-    (scope : ScopeOccurrenceId) : State → Outcome :=
+    (scope : ScopeOccurrenceId) (state : State) : Outcome := do
+  let installed ← installLocals hooks ctx scope entry.locals state
   match ctx.program.standingScopeStart? header.id with
-  | some start => hooks.standBefore ctx start none scope
-  | none => hooks.behaveSubProcess ctx header payload entry scope
+  | some start => hooks.standBefore ctx start none scope installed
+  | none => hooks.behaveSubProcess ctx header payload entry scope installed
 
 /-- The entry of a Scope occurrence, with an Event Sub-Process start's values (`writeStart`). -/
 def scopeEntry (hooks : Hooks) (ctx : Ctx) (header : Header) (payload : ScopePayload) (occurrence : Occurrence)
@@ -268,6 +279,6 @@ def begin (hooks : Hooks) (ctx : Ctx) (request : BeginRequest) (state : State) :
   let some sourceType := ctx.program.sourceType? request.element | .error (.semanticFailure .invariant "begin-without-element")
   requireScope state request.scope
   let (state, occurrence) := state.beginOccurrence request (roleOf ctx.program request) sourceType
-  deferred ctx.program state (dispatch hooks ctx occurrence { inner := request.inner, handled := request.handled } request.writes state)
+  deferred ctx.program state (dispatch hooks ctx occurrence { inner := request.inner, handled := request.handled, locals := request.locals } request.writes state)
 
 end Kernel.Step

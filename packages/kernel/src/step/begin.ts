@@ -263,16 +263,32 @@ export function scopeEntry(
 }
 
 /**
- * Lean's `scopeBehave`: what an entered Scope's occurrence runs, its start's begin, or, where its start stands its
- * `asyncBefore` as a job (`programStandingScopeStart`, R-37), that job in the begin's place.
+ * Lean's `installLocals`: the values a Message delivery set on an Event Sub-Process's triggered scope
+ * (`ScopeEntry.locals`), written into the scope occurrence `scope` its begin entered as that occurrence's own.
+ */
+function installLocals(hooks: Hooks, ctx: Ctx, scope: ScopeOccurrenceId, locals: readonly Binding[], state: State): Outcome {
+  return locals.length === 0 ? committed(state)
+    : hooks.writeOutputs(ctx, scope, locals, { rule: WriteRule.Own, source: scopeSource(state, scope) }, state);
+}
+
+/**
+ * Lean's `scopeBehave`: what an entered Scope's occurrence runs, the triggered scope's values (`installLocals`), then its
+ * start's begin, or, where its start stands its `asyncBefore` as a job (`programStandingScopeStart`, R-37), that job in
+ * the begin's place. CIB sets the triggered map as the Event Sub-Process's start Event executes
+ * (`PvmExecutionImpl.java:853-857`, `:866-875`): after its start listeners and its Conditionals' evaluation
+ * (`afterEntry`), before the start Event begins or its job stands, and not at all where that evaluation interrupts it.
  */
 function scopeBehave(
   hooks: Hooks, ctx: Ctx, header: Header, payload: ScopePayload, entry: ScopeEntry, scope: ScopeOccurrenceId,
 ): (state: State) => Outcome {
   const start = programStandingScopeStart(ctx.program, header.id);
-  return start === null
-    ? (current) => hooks.behaveSubProcess(ctx, header, payload, entry, scope, current)
-    : (current) => hooks.standBefore(ctx, start, null, scope, current);
+  return (current) => {
+    const installed = installLocals(hooks, ctx, scope, entry.locals, current);
+    if (!installed.ok) return installed;
+    return start === null
+      ? hooks.behaveSubProcess(ctx, header, payload, entry, scope, installed.value)
+      : hooks.standBefore(ctx, start, null, scope, installed.value);
+  };
 }
 
 /** The entry of a Multi-Instance body. */
@@ -379,5 +395,5 @@ export function begin(hooks: Hooks, ctx: Ctx, request: BeginRequest, state: Stat
   const missing = requireScope(state, request.scope);
   if (missing !== null) return missing;
   const [begun, occurrence] = beginOccurrence(state, request, roleOf(ctx.program, request), sourceType);
-  return deferred(ctx.program, begun, dispatch(hooks, ctx, occurrence, { inner: request.inner, handled: request.handled, locals: [] }, request.writes, begun));
+  return deferred(ctx.program, begun, dispatch(hooks, ctx, occurrence, { inner: request.inner, handled: request.handled, locals: request.locals }, request.writes, begun));
 }
