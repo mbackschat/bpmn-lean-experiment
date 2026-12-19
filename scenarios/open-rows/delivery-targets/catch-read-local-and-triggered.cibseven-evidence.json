@@ -1,0 +1,291 @@
+{
+  "kind": "cibSevenScenarioEvidence",
+  "scenario": {
+    "id": "delivery-targets-catch-read-local-and-triggered",
+    "sha256": "69fa04509910ab2d22c6406da46538a1f6827818119cb35ce80898b56e2a29f8"
+  },
+  "profile": {
+    "id": "cibseven-2.2.0",
+    "sha256": "b23c274193d28fe3e050c26989aa935b64934fb307bdd962a68cebbc67ef236d"
+  },
+  "producer": {
+    "engine": "CIB Seven",
+    "engineVersion": "2.2.0",
+    "engineRevision": "834a9874760de8a0107f7c1b32806e37f17fb017",
+    "runner": "cibseven-oracle",
+    "java": "21",
+    "database": "H2 2.3.232",
+    "timeZone": "UTC"
+  },
+  "producerObservations": {
+    "stateQueries": [
+      {
+        "afterCommandId": "start",
+        "processInstanceCount": 1,
+        "engineClockTimeMs": 0,
+        "variables": []
+      },
+      {
+        "afterCommandId": "deliver-catch",
+        "processInstanceCount": 1,
+        "engineClockTimeMs": 0,
+        "variables": [
+          {
+            "name": "catchSawL",
+            "value": {
+              "kind": "string",
+              "value": "L"
+            }
+          },
+          {
+            "name": "catchSawT",
+            "value": {
+              "kind": "string",
+              "value": "T"
+            }
+          },
+          {
+            "name": "catchSawX",
+            "value": {
+              "kind": "null"
+            }
+          }
+        ]
+      },
+      {
+        "afterCommandId": "complete-wait",
+        "processInstanceCount": 0,
+        "engineClockTimeMs": 0,
+        "variables": [
+          {
+            "name": "catchSawL",
+            "value": {
+              "kind": "string",
+              "value": "L"
+            }
+          },
+          {
+            "name": "catchSawT",
+            "value": {
+              "kind": "string",
+              "value": "T"
+            }
+          },
+          {
+            "name": "catchSawX",
+            "value": {
+              "kind": "null"
+            }
+          }
+        ]
+      }
+    ],
+    "taskQueries": [
+      {
+        "afterCommandId": "start",
+        "tasks": []
+      },
+      {
+        "afterCommandId": "deliver-catch",
+        "tasks": [
+          {
+            "elementId": "Wait",
+            "name": "Wait"
+          }
+        ]
+      },
+      {
+        "afterCommandId": "complete-wait",
+        "tasks": []
+      }
+    ],
+    "messageSubscriptions": [
+      {
+        "afterCommandId": "start",
+        "subscriptions": [
+          {
+            "elementId": "Catch",
+            "eventName": "note",
+            "messageId": "Message_Note",
+            "processInstanceIdMatches": true,
+            "executionIdPresent": true
+          }
+        ]
+      },
+      {
+        "afterCommandId": "deliver-catch",
+        "subscriptions": []
+      },
+      {
+        "afterCommandId": "complete-wait",
+        "subscriptions": []
+      }
+    ],
+    "timerJobs": [
+      {
+        "afterCommandId": "start",
+        "jobs": []
+      },
+      {
+        "afterCommandId": "deliver-catch",
+        "jobs": []
+      },
+      {
+        "afterCommandId": "complete-wait",
+        "jobs": []
+      }
+    ],
+    "historicProcessStates": [
+      {
+        "afterCommandId": "start",
+        "state": "ACTIVE"
+      },
+      {
+        "afterCommandId": "deliver-catch",
+        "state": "ACTIVE"
+      },
+      {
+        "afterCommandId": "complete-wait",
+        "state": "COMPLETED"
+      }
+    ]
+  },
+  "projection": {
+    "id": "canonical-scenario-result"
+  },
+  "result": {
+    "outcome": {
+      "kind": "semantic",
+      "outcome": "committed"
+    },
+    "trace": [
+      {
+        "kind": "deployment",
+        "outcome": "committed"
+      },
+      {
+        "kind": "command",
+        "commandId": "start",
+        "outcome": "committed"
+      },
+      {
+        "kind": "state",
+        "instanceId": "Instance_1",
+        "status": "running",
+        "logicalTimeMs": 0,
+        "variables": [],
+        "openWaits": [
+          {
+            "id": {
+              "processInstanceId": "Instance_1",
+              "elementId": "Catch",
+              "activation": 1
+            },
+            "definition": null,
+            "detail": {
+              "kind": "message",
+              "channel": {
+                "kind": "directMessage",
+                "messageId": "Message_Note"
+              },
+              "payload": false,
+              "criteria": []
+            },
+            "input": "deliver"
+          }
+        ]
+      },
+      {
+        "kind": "command",
+        "commandId": "deliver-catch",
+        "outcome": "committed"
+      },
+      {
+        "kind": "state",
+        "instanceId": "Instance_1",
+        "status": "running",
+        "logicalTimeMs": 0,
+        "variables": [
+          {
+            "name": "catchSawL",
+            "value": {
+              "kind": "string",
+              "value": "L"
+            }
+          },
+          {
+            "name": "catchSawT",
+            "value": {
+              "kind": "string",
+              "value": "T"
+            }
+          },
+          {
+            "name": "catchSawX",
+            "value": {
+              "kind": "null"
+            }
+          }
+        ],
+        "openWaits": [
+          {
+            "id": {
+              "processInstanceId": "Instance_1",
+              "elementId": "Wait",
+              "activation": 1
+            },
+            "definition": null,
+            "detail": {
+              "kind": "userTask",
+              "name": "Wait",
+              "assignee": null,
+              "candidateUsers": [],
+              "candidateGroups": [],
+              "formKey": null,
+              "formFields": [],
+              "dueDate": null,
+              "followUpDate": null,
+              "priority": null,
+              "inputs": []
+            },
+            "input": "command"
+          }
+        ]
+      },
+      {
+        "kind": "command",
+        "commandId": "complete-wait",
+        "outcome": "committed"
+      },
+      {
+        "kind": "state",
+        "instanceId": "Instance_1",
+        "status": "completed",
+        "logicalTimeMs": 0,
+        "variables": [
+          {
+            "name": "catchSawL",
+            "value": {
+              "kind": "string",
+              "value": "L"
+            }
+          },
+          {
+            "name": "catchSawT",
+            "value": {
+              "kind": "string",
+              "value": "T"
+            }
+          },
+          {
+            "name": "catchSawX",
+            "value": {
+              "kind": "null"
+            }
+          }
+        ],
+        "openWaits": []
+      }
+    ]
+  }
+}
