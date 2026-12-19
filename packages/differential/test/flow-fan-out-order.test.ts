@@ -45,6 +45,7 @@ const refused: ReadonlyArray<readonly [string, string]> = [
   ["handlers-reentered", "flow.concurrentWrite"],
   ["handlers-returning", "flow.concurrentWrite"],
   ["handlers-in-reentered-scope", "flow.concurrentWrite"],
+  ["handlers-root-arming", "compensation.unorderedDependency"],
   ["instances-woken-together", "multiInstance.concurrentInstances"],
   ["implicit-begins", "flow.concurrentWrite"],
   ["implicit-begins-swapped", "flow.concurrentWrite"],

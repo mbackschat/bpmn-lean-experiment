@@ -1,0 +1,37 @@
+{
+  "kind": "scenario",
+  "id": "branch-fan-out-order-handlers-root-arming-start",
+  "profile": "bpmn-2.0.2",
+  "bpmn": {
+    "id": "branch-fan-out-order-handlers-root-arming",
+    "relativePath": "scenarios/open-rows/branch-fan-out-order/handlers-root-arming.bpmn",
+    "sha256": "7f10fb80486915a6a70e7e21bf6643f77259bf4b2126b77a467557273b516cc6",
+    "sourceOverlay": null
+  },
+  "stimuli": [
+    {
+      "kind": "start",
+      "commandId": "s01-start",
+      "instanceId": "Instance_1",
+      "variables": [
+        {
+          "name": "overdue",
+          "value": {
+            "kind": "boolean",
+            "value": true
+          }
+        }
+      ]
+    }
+  ],
+  "provenance": {
+    "normativeRefs": [
+      "BPMN 2.0.2 §13.3.1",
+      "BPMN 2.0.2 §10.5.2",
+      "BPMN 2.0.2 §10.7",
+      "BPMN 2.0.2 §13.5.5"
+    ],
+    "cibRevision": "not-applicable",
+    "cibRefs": []
+  }
+}
