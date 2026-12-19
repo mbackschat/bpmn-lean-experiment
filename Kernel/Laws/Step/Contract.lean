@@ -820,8 +820,8 @@ structure HookContract (hooks : Hooks) (hookWrites : PipelineWrites) (inv : Prog
   evaluateTaken : ∀ ctx scope writes state after interrupted, inv ctx.program state →
     hooks.evaluateTaken ctx scope writes state = .ok (after, interrupted) → inv ctx.program after ∧ BeginFrame state after
   /-- The root's first evaluation at a root start that begins (`Step.beginRoot`). -/
-  evaluateRoot : ∀ ctx writes state after interrupted, inv ctx.program state →
-    hooks.evaluateRoot ctx writes state = .ok (after, interrupted) → inv ctx.program after
+  evaluateRoot : ∀ ctx state after interrupted, inv ctx.program state →
+    hooks.evaluateRoot ctx state = .ok (after, interrupted) → inv ctx.program after
   /-- What a start stood as a job writes is read with the clock moved at most (`Step.standRoot`). -/
   startValues : ∀ ctx payload trigger state after values,
     hooks.startValues ctx payload trigger state = .ok (after, values) → ∃ atMs, after = { state with logicalTimeMs := atMs }
@@ -957,8 +957,7 @@ structure HookContract (hooks : Hooks) (hookWrites : PipelineWrites) (inv : Prog
     hooks.processListen ctx event state = .ok after → inv ctx.program after
   written : ∀ ctx writes state after, inv ctx.program state → hooks.written ctx writes state = .ok after →
     inv ctx.program after
-  /-- `Hooks.written` keeps a begin's frame and every issued identity, as a root start runs it before it opens the
-  root's Event Sub-Process starts (`Step.offerBegun`). -/
+  /-- `Hooks.written` keeps a begin's frame and every issued identity (`Step.offerBegun`). -/
   writtenFrame : ∀ ctx writes state after, hooks.written ctx writes state = .ok after →
     BeginFrame state after
   delivered : ∀ ctx data state item fired, hooks.delivered ctx data state = .ok (item, fired) → item ∈ itemList state.openItems

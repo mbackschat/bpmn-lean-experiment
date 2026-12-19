@@ -722,14 +722,16 @@ theorem registered_startPlaced {ctx : Ctx} {start : ElementId} {payload : StartP
     (unrun : fresh.transitions.contains (.ofRoot .input) = false)
     (ran : Laws.Step.RootOpened Registry.hooks ctx payload trigger { fresh with issuing := .ofRoot .input, issueNext := 0 } opened)
     {cause : SemanticCause} {code : String} :
-    Registry.hooks.standBefore ctx start none State.root opened ≠ .error (.semanticFailure cause code) := by
+    Registry.hooks.standBefore ctx start none State.root (Step.markOffered .ran opened opened) ≠
+      .error (.semanticFailure cause code) := by
   have formed := Laws.Step.advanceClock_keeps phases.toBodyPhases (phases.queueBatch ctx.program _ _ _ (Laws.Step.groupsRoots_none _)
     (Laws.Step.groupsQueued_initial _ _ _) (Laws.State.Journalled.seed _) (Laws.State.initial_wellFormed _ _ _)) clocked
   have entered := phases.enterUnit _ _ _ formed unrun (by simp) (Laws.Step.advanceClock_between (Proofs.State.initial_between _ _ _).1 clocked)
   have kept := (Laws.Step.rootOpened_keeps (registered_contract registeredOps_wellFormed Proofs.State.stateFacts)
     phases.toBodyPhases entered (Proofs.State.operations.rootStands _ _ entered) ran).2
   rw [Laws.Registry.hooks_standBefore]
-  exact Laws.Flow.standBefore_root (Laws.Step.standingStart?_declared stands) fun entry inside _ => Laws.Step.fresh_bare clocked entry (kept ▸ inside)
+  exact Laws.Flow.standBefore_root (Laws.Step.standingStart?_declared stands) fun entry inside _ => by
+    rw [Laws.Step.markOffered_ran] at inside; exact Laws.Step.fresh_bare clocked entry (kept ▸ inside)
 
 /-- **A Scope start's job is always placed**: the begin of a Scope hands its behaviour (`Step.scopeBehave`) a
 state where the scope occurrence it entered stands for its element, calling no instance (`Laws.Step.ScopeEntered`, kept

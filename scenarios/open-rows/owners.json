@@ -576,6 +576,9 @@
   "root-outputs-rerun": [
     "PC-DATA-06"
   ],
+  "root-start-offers": [
+    "PC-CONDITION-05"
+  ],
   "same-definition-scope-lifetimes": [
     "PC-SCOPE-02"
   ],

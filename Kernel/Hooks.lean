@@ -732,10 +732,10 @@ structure Hooks where
   evaluateTaken : Ctx → ScopeOccurrenceId → List WriteEvent → State → Except Failure (State × Bool) :=
     fun _ _ _ _ => .error (.semanticFailure .invariant "evaluateTaken")
   /-- Subscriptions: the first evaluation of the root's Event Sub-Process starts at a root start that begins, before its
-  start Event begins (`Step.beginRoot`), the writes offered first; the answer is whether a firing withdraws the root's
-  work, so the start Event does not begin. -/
-  evaluateRoot : Ctx → List WriteEvent → State → Except Failure (State × Bool) :=
-    fun _ _ _ => .error (.semanticFailure .invariant "evaluateRoot")
+  start Event begins (`Step.beginRoot`), offering no write: the start Event's begin offers the instance's delayed writes
+  (`Step.offerDelayed`). The answer is whether a firing withdraws the root's work, so the start Event does not begin. -/
+  evaluateRoot : Ctx → State → Except Failure (State × Bool) :=
+    fun _ _ => .error (.semanticFailure .invariant "evaluateRoot")
   /-- Subscriptions: open the root's Event Sub-Process starts, evaluating none, before a root start begins or stands as
   its job (`Step.openRootStart`); the start's begin evaluates them first (`evaluateBegun`). -/
   openRoot : Ctx → State → Outcome := fun _ => refuse "openRoot"

@@ -781,7 +781,7 @@ theorem registered_contract_of {inv : Program → State → Prop} (ops : Feature
     rw [Laws.Registry.hooks_evaluateTaken] at ran
     have evaluated := Laws.Subscriptions.evaluateTaken_frame (ops.subscriptions _) holds ran
     exact ⟨evaluated.1, evaluated.2.begin⟩
-  evaluateRoot _ _ _ _ _ holds ran := by
+  evaluateRoot _ _ _ _ holds ran := by
     rw [Laws.Registry.hooks_evaluateRoot] at ran
     exact (Laws.Subscriptions.evaluateRoot_frame (ops.subscriptions _) holds ran).1
   evaluateBegun _ _ _ _ _ _ _ _ holds ran := by

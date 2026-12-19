@@ -209,11 +209,11 @@ theorem advanceClock_ok {at? : Option Nat} {state after : State} (ran : advanceC
     · exact .inr ⟨_, (Except.ok.inj ran).symm⟩
 
 /-- The state a root start begins or stands its job in, from `state` (`Step.openRootStart`): the trigger's values, their
-write, the offer of the writes made so far and the opening of the root's Event Sub-Process starts, in order. -/
+write and the opening of the root's Event Sub-Process starts, in order. -/
 @[expose] def RootOpened (hooks : Hooks) (ctx : Ctx) (payload : StartPayload) (trigger : StartTrigger) (state opened : State) : Prop :=
-  ∃ started values written offered, hooks.startValues ctx payload trigger state = .ok (started, values) ∧
+  ∃ started values written, hooks.startValues ctx payload trigger state = .ok (started, values) ∧
     hooks.writeOutputs ctx State.root values { rule := .outward, source := started.scopeSource State.root } started = .ok written ∧
-    offerBegun hooks ctx written = .ok offered ∧ hooks.openRoot ctx offered = .ok opened
+    hooks.openRoot ctx written = .ok opened
 
 /-- What a root start does before its start Event begins or stands ran in the root, which stood. -/
 theorem openRootStart_ok {hooks : Hooks} {ctx : Ctx} {payload : StartPayload} {trigger : StartTrigger}
@@ -222,15 +222,14 @@ theorem openRootStart_ok {hooks : Hooks} {ctx : Ctx} {payload : StartPayload} {t
   rw [openRootStart_eq] at ran
   obtain ⟨_, required, ran⟩ := bind_ok ran
   obtain ⟨⟨started, values⟩, valued, ran⟩ := bind_ok ran
-  obtain ⟨written, wrote, ran⟩ := bind_ok ran
-  obtain ⟨offered, offering, opens⟩ := bind_ok ran
-  exact ⟨requireScope_stands required, started, values, written, offered, valued, wrote, offering, opens⟩
+  obtain ⟨written, wrote, opens⟩ := bind_ok ran
+  exact ⟨requireScope_stands required, started, values, written, valued, wrote, opens⟩
 
 /-- A start stood as a job ran in the root, which stood. -/
 theorem standRoot_ok {hooks : Hooks} {ctx : Ctx} {start : ElementId} {payload : StartPayload} {trigger : StartTrigger}
     {state next : State} (ran : standRoot hooks ctx start payload trigger state = .ok next) :
     ScopeStands state State.root ∧ ∃ opened, RootOpened hooks ctx payload trigger state opened ∧
-      hooks.standBefore ctx start none State.root opened = .ok next := by
+      hooks.standBefore ctx start none State.root (markOffered .ran opened opened) = .ok next := by
   rw [standRoot_eq] at ran
   obtain ⟨opened, opening, ran⟩ := bind_ok ran
   obtain ⟨stands, rooted⟩ := openRootStart_ok opening
@@ -245,9 +244,8 @@ theorem beginRoot_ok {hooks : Hooks} {ctx : Ctx} {start : ElementId} {trigger : 
       ∃ payload opened, ctx.program.rootStart? start = some payload ∧ ScopeStands state State.root ∧
         RootOpened hooks ctx payload trigger state opened ∧ ∃ heard evaluated interrupted,
         hooks.processListen ctx .start opened = .ok heard ∧
-        hooks.evaluateRoot ctx (heard.writes.drop heard.draft.offered) heard = .ok (evaluated, interrupted) ∧
-        (next = markOffered .ran heard evaluated ∨
-          begin hooks ctx { element := start, scope := State.root } (markOffered .ran heard evaluated) = .ok next) := by
+        hooks.evaluateRoot ctx heard = .ok (evaluated, interrupted) ∧
+        (next = markOffered .ran heard evaluated ∨ begin hooks ctx { element := start, scope := State.root } evaluated = .ok next) := by
   rw [beginRoot_eq] at ran
   split at ran
   · cases ran

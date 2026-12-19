@@ -233,8 +233,19 @@ def entryFacts (scope : ScopeName) (source : WriteSource) (held : Variables) (bi
   bindings.map fun (name, value) =>
     { scope, name, kind := if held.contains name then .update else .create, value := some value, source }
 
+/-- The variable events of a fresh instance's `bindings` at its root, in their order: a name's first binding creates it
+and a later one updates it, as CIB's `setVariable` raises them (`VariableListenerInvocationListener.java:41-48`). -/
+def startWrites (bindings : List (String × Value)) : List WriteEvent :=
+  (bindings.foldl (fun (seen, events) (name, _) =>
+    (name :: seen, events ++ [{ scope := root, name, kind := if seen.contains name then .update else .create }]))
+    (([] : List String), ([] : List WriteEvent))).2
+
 /-- A fresh process instance: one root scope occurrence with the given variables (`Variables.ofBindings`), and its
-own instance record and their writes in the draft, so the start's first micro-step publishes them. -/
+own instance record and their writes in the draft, so the start's first micro-step publishes them. Their variable
+events (`startWrites`) are pending in `writes`, which the start Event's begin offers (`Step.offerDelayed`): CIB raises
+one for each variable `setVariables` sets on the fresh instance (`PvmExecutionImpl.java:278-295`), delays it on the
+process instance (`PvmExecutionImpl.java:1999-2012`) and dispatches it at the start Event's activity start
+(`PvmAtomicOperationActivityStart.java:30-34`, CIB-INT-0100). -/
 def initial (instanceId : String) (variables : List (String × Value)) (businessKey : Option String := none) : State :=
   { instanceId
     scopeMap := (∅ : ScopeMap).insert root { id := root, element := none, position := 0 }
@@ -242,7 +253,8 @@ def initial (instanceId : String) (variables : List (String × Value)) (business
     slots := { instances := (∅ : TreeMap ScopeOccurrenceId InstanceData compare).insert root { businessKey } }
     draft := { instances := [{ processInstanceId := .named instanceId, definition := none, businessKey, caller := none }]
                writes := entryFacts (.instance (.named instanceId)) (.instance (.named instanceId)) ∅
-                 (Variables.ofBindings variables).toList } }
+                 (Variables.ofBindings variables).toList }
+    writes := startWrites variables }
 
 def emit (state : State) (flows : List FlowId) (scope : ScopeOccurrenceId) (source : Option FlowSource) : State :=
   let tokens := flows.map (Token.flow · scope source)

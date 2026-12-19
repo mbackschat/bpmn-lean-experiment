@@ -213,8 +213,14 @@ theorem runStages_congr {hooks : Hooks} {ctx : Ctx} {occurrence : Occurrence}
 theorem openRootStart_eq {hooks : Hooks} {ctx : Ctx} {payload : StartPayload} {trigger : StartTrigger}
     {state : State} : openRootStart hooks ctx payload trigger state = (requireScope state State.root >>= fun _ =>
       hooks.startValues ctx payload trigger state >>= fun (state, values) =>
-      hooks.writeOutputs ctx State.root values { rule := .outward, source := state.scopeSource State.root } state >>= fun state => offerBegun hooks ctx state >>= fun state =>
+      hooks.writeOutputs ctx State.root values { rule := .outward, source := state.scopeSource State.root } state >>= fun state =>
       hooks.openRoot ctx state) := by rfl
+
+/-- `Step.offerDelayed` restated. -/
+theorem offerDelayed_eq {hooks : Hooks} {ctx : Ctx} {occurrence : Occurrence} {arrive : State → Outcome} {state : State} :
+    offerDelayed hooks ctx occurrence arrive state =
+      (offerEntry hooks ctx occurrence state >>= fun (offered, cut) => if cut then .ok offered else arrive offered) := by
+  rfl
 
 /-- A start Event that starts its instance (`startsInstance`) begins in a scope occurrence the state finds. -/
 theorem startsInstance_found {state : State} {scope : ScopeOccurrenceId} (starts : startsInstance state scope = true) :
@@ -229,7 +235,9 @@ theorem startEntry_eq (hooks : Hooks) (ctx : Ctx) (header : Header) (payload : S
       .ok (state, some { opened := if startsInstance state occurrence.scope &&
                            (occurrence.scope != State.root || (ctx.program.standingStart? header.id).isSome)
                          then some occurrence.scope else none
-                         behave := hooks.arriveStart ctx header payload occurrence }) := by
+                         behave := if occurrence.scope == State.root && !(ctx.program.standingStart? header.id).isSome
+                           then offerDelayed hooks ctx occurrence (hooks.arriveStart ctx header payload occurrence)
+                           else hooks.arriveStart ctx header payload occurrence }) := by
   unfold startEntry; rfl
 
 theorem gatewayEntry_eq (hooks : Hooks) (ctx : Ctx) (header : Header) (payload : GatewayPayload) (occurrence : Occurrence)

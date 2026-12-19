@@ -18,7 +18,8 @@ open Kernel Kernel.Step
 /-- `Step.standRoot` restated. -/
 theorem standRoot_eq {hooks : Hooks} {ctx : Ctx} {start : ElementId} {payload : StartPayload} {trigger : StartTrigger}
     {state : State} : standRoot hooks ctx start payload trigger state =
-      (openRootStart hooks ctx payload trigger state >>= hooks.standBefore ctx start none State.root) := by rfl
+      (openRootStart hooks ctx payload trigger state >>= fun opened =>
+        hooks.standBefore ctx start none State.root (markOffered .ran opened opened)) := by rfl
 
 /-- `Step.beginRoot` restated. -/
 theorem beginRoot_eq {hooks : Hooks} {ctx : Ctx} {start : ElementId} {trigger : StartTrigger} {state : State} :
@@ -28,9 +29,9 @@ theorem beginRoot_eq {hooks : Hooks} {ctx : Ctx} {start : ElementId} {trigger : 
         if payload.envelope.asyncBefore then standRoot hooks ctx start payload trigger state
         else openRootStart hooks ctx payload trigger state >>= fun opened =>
           hooks.processListen ctx .start opened >>= fun heard =>
-          hooks.evaluateRoot ctx (heard.writes.drop heard.draft.offered) heard >>= fun (evaluated, interrupted) =>
+          hooks.evaluateRoot ctx heard >>= fun (evaluated, interrupted) =>
           if interrupted then .ok (markOffered .ran heard evaluated)
-          else begin hooks ctx { element := start, scope := State.root } (markOffered .ran heard evaluated) := by
+          else begin hooks ctx { element := start, scope := State.root } evaluated := by
   rfl
 
 end Kernel.Laws.Step

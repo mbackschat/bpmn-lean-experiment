@@ -55,8 +55,7 @@ export function writeStart(hooks: Hooks, ctx: Ctx, occurrence: OccurrenceId, wri
 
 /**
  * Lean's `offerBegun`: offer the micro-step's writes no stage offered yet to the open Conditional items (`Hooks.written`),
- * and mark them offered (`Draft.offered`), so `step.ts#conclude` does not offer them again: a root start's trigger values
- * before it opens the root's Event Sub-Process starts (`openRootStart`), and an effect result's writes
+ * and mark them offered (`Draft.offered`), so `step.ts#conclude` does not offer them again: an effect result's writes
  * (`step/inputs.ts`). A begin's stage 4a, which also answers an interruption of the occurrence, is `offerEntry`. The
  * releases those writes make stay `conclude`'s (`queueReleases`), which reads every write.
  */
@@ -135,7 +134,9 @@ const proceeds = (behave: (state: State) => Outcome, over: Partial<Proceeds> = {
  * Sub-Process's start values among them (`writeStart`), to the items already open, and mark them offered, with whether a
  * firing of that offer interrupts the begun occurrence (`Hooks.evaluateBegun`, asked to open and evaluate nothing of the
  * occurrence's own, none of which is open yet). It runs before the begin opens its own items, which see those writes at
- * their first evaluation instead (`Hooks.armBegun`): a write is offered only to the items open when it was made. CIB
+ * their first evaluation instead (`Hooks.armBegun`): a write is offered only to the items open when it was made, but for
+ * an instance's delayed writes, which its root start Event's begin offers to the root's Event Sub-Process starts opened
+ * after them (`offerDelayed`). CIB
  * dispatches the variable events it delayed to the Conditionals outside the begun scope, skipped as starting, before it
  * evaluates the begun scope's own (`PvmExecutionImpl.java:2215-2223`), and runs no behaviour of an execution that
  * dispatch cancelled (`PvmExecutionImpl.java:2093-2111`).
@@ -223,7 +224,11 @@ export function startsInstance(state: State, scope: ScopeOccurrenceId): boolean 
   return entry !== null && (entry.id === root || entry.calledInstance !== null);
 }
 
-/** Lean's `Step.openRootStart`: the trigger's values written at the root (R1), then the root's Event Sub-Process starts opened. */
+/**
+ * Lean's `Step.openRootStart`: the trigger's values written at the root (R1), then the root's Event Sub-Process starts
+ * opened. The write stays pending beside the start variables' (`state.ts#initial`), offered to none of those starts here,
+ * as CIB delays a starting instance's variable events to its start Event's activity start (`offerDelayed`).
+ */
 export function openRootStart(hooks: Hooks, ctx: Ctx, payload: StartPayload, trigger: StartTrigger, state: State): Outcome {
   const gone = requireScope(state, root);
   if (gone !== null) return gone;
@@ -232,20 +237,34 @@ export function openRootStart(hooks: Hooks, ctx: Ctx, payload: StartPayload, tri
   const [started, values] = valued.value;
   const written = hooks.writeOutputs(ctx, root, values, { rule: WriteRule.Outward, source: scopeSource(started, root) }, started);
   if (!written.ok) return written;
-  const offered = offerBegun(hooks, ctx, written.value);
-  if (!offered.ok) return offered;
-  return hooks.openRoot(ctx, offered.value);
+  return hooks.openRoot(ctx, written.value);
+}
+
+/**
+ * Lean's `Step.offerDelayed`: a root start Event's behaviour `arrive` behind the offer of its instance's delayed writes
+ * (`offerEntry`), unless a firing of that offer interrupts the start. CIB dispatches them at the start Event's activity
+ * start, after its start listeners (`PvmAtomicOperationActivityStart.java:30-34`), so under `eachWrite` a
+ * non-interrupting root Conditional start fires again for each that passes its filters (CIB-INT-0100); where a listener
+ * ran, stage 4b offered them already.
+ */
+export function offerDelayed(hooks: Hooks, ctx: Ctx, occurrence: Occurrence, arrive: (state: State) => Outcome, state: State): Outcome {
+  const offered = offerEntry(hooks, ctx, occurrence, state);
+  if (!offered.ok) return failedWith(offered.failure);
+  const [after, cut] = offered.value;
+  return cut ? committed(after) : arrive(after);
 }
 
 /**
  * The entry of a start Event's occurrence: an instance's start opens its root's Event Sub-Process starts and evaluates
  * them first. A root start's finds them open (`openRootStart`), and one that begins finds them evaluated too
- * (`Hooks.evaluateRoot`); a start stood as a job evaluates them at the job's run.
+ * (`Hooks.evaluateRoot`) and offers its instance's delayed writes before its behaviour (`offerDelayed`); a start stood as
+ * a job evaluates them at the job's run, which offers none, as CIB's job reloads the instance without them.
  */
 function startEntry(hooks: Hooks, ctx: Ctx, header: Header, payload: StartPayload, occurrence: Occurrence, state: State): Entered {
-  const evaluates = startsInstance(state, occurrence.scope)
-    && (occurrence.scope !== root || programStandingStart(ctx.program, header.id) !== null);
-  return committed([state, proceeds((current) => hooks.arriveStart(ctx, header, payload, occurrence, current),
+  const standing = programStandingStart(ctx.program, header.id) !== null;
+  const evaluates = startsInstance(state, occurrence.scope) && (occurrence.scope !== root || standing);
+  const arrive = (current: State): Outcome => hooks.arriveStart(ctx, header, payload, occurrence, current);
+  return committed([state, proceeds(occurrence.scope === root && !standing ? (current) => offerDelayed(hooks, ctx, occurrence, arrive, current) : arrive,
     { opened: evaluates ? occurrence.scope : null })]);
 }
 

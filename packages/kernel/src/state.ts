@@ -359,8 +359,26 @@ export function keyed(bindings: readonly Binding[]): readonly Binding[] {
 export const root: ScopeOccurrenceId = rootScope;
 
 /**
+ * Lean's `State.startWrites`: the variable events of a fresh instance's `bindings` at its root, in their order: a name's
+ * first binding creates it and a later one updates it, as CIB's `setVariable` raises them
+ * (`VariableListenerInvocationListener.java:41-48`).
+ */
+export function startWrites(bindings: readonly Binding[]): WriteEvent[] {
+  const seen = new Set<string>();
+  return bindings.map(([name]) => {
+    const kind = seen.has(name) ? VariableEvent.Update : VariableEvent.Create;
+    seen.add(name);
+    return { scope: root, name, kind };
+  });
+}
+
+/**
  * A fresh process instance: one root scope occurrence with the given variables (`variablesOfBindings`), and its own
- * instance record in the draft, so the start's first micro-step publishes it.
+ * instance record in the draft, so the start's first micro-step publishes it. Their variable events (`startWrites`) are
+ * pending in `writes`, which the start Event's begin offers (`step/begin.ts#offerDelayed`): CIB raises one for each
+ * variable `setVariables` sets on the fresh instance (`PvmExecutionImpl.java:278-295`), delays it on the process instance
+ * (`PvmExecutionImpl.java:1999-2012`) and dispatches it at the start Event's activity start
+ * (`PvmAtomicOperationActivityStart.java:30-34`, CIB-INT-0100).
  */
 export function initial(instanceId: string, variables: readonly Binding[], businessKey: string | null = null): State {
   return {
@@ -383,7 +401,7 @@ export function initial(instanceId: string, variables: readonly Binding[], busin
     logicalTimeMs: 0,
     batchSignals: [],
     queuedSignals: null,
-    writes: [],
+    writes: startWrites(variables),
     batchIntents: [],
     outboxes: null,
     slots: {

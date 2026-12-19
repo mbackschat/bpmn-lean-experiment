@@ -587,19 +587,20 @@ function withdrawsAround(ctx: Ctx, state: State, scope: ScopeOccurrenceId, item:
   return withdraw !== null && region(state, withdraw).includes(scope);
 }
 
-/** Lean's `evaluateRoot`: `evaluateBegun` for the root's Event Sub-Process starts, before the root's start Event begins. */
-export function evaluateRoot(ctx: Ctx, writes: readonly WriteEvent[], state: State): Result<readonly [State, boolean]> {
-  const beside = offerBeside((item) => item.scope === root, ctx, writes, state);
-  if (!beside.ok) return failedWith(beside.failure);
-  const [offered, wrote] = beside.value;
-  const evaluated = evaluateItems(ctx, standingStarts(ctx, offered, root), offered);
+/**
+ * Lean's `evaluateRoot`: `evaluateBegun` for the root's Event Sub-Process starts, before the root's start Event begins and
+ * with no write offered, as CIB's `dispatchEvent(null)` evaluates them; the start Event's begin offers the instance's
+ * delayed writes (`step/begin.ts#offerDelayed`, CIB-INT-0100).
+ */
+export function evaluateRoot(ctx: Ctx, state: State): Result<readonly [State, boolean]> {
+  const evaluated = evaluateItems(ctx, standingStarts(ctx, state, root), state);
   if (!evaluated.ok) return failedWith(evaluated.failure);
   const [current, fired] = evaluated.value;
   const resolved = resolveContests(ctx, current, [], fired);
   if (!resolved.ok) return failedWith(resolved.failure);
   const [firings, dropped] = resolved.value;
   const after = fireAll(null, firings, recordDropped(current, dropped));
-  return committed([after, [...wrote, ...firings].some((item) => withdrawsAround(ctx, after, root, item))]);
+  return committed([after, firings.some((item) => withdrawsAround(ctx, after, root, item))]);
 }
 
 /**

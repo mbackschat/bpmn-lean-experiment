@@ -331,8 +331,18 @@ theorem dispatch_keeps (contract : HookContract hooks hookWrites inv) (phases : 
         split at same
         · cases same; exact standing
         · cases same) (untimed_keeps _)
-      (fun _ _ armedHolds frame arrived =>
-        contract.arriveStart _ _ _ _ _ _ armedHolds (frame.occurrences _ member) begun arrived) staged
+      (fun armed _ armedHolds frame behaved => by
+        dsimp only at behaved
+        split at behaved
+        · rw [offerDelayed_eq] at behaved
+          obtain ⟨⟨offered, cut⟩, offering, behaved⟩ := bind_ok behaved
+          obtain ⟨offeredHolds, offeredFrame⟩ := offerEntry_keeps contract phases.offered armedHolds offering
+          dsimp only at behaved
+          split at behaved
+          · cases behaved; exact offeredHolds
+          · exact contract.arriveStart _ _ _ _ _ _ offeredHolds ((frame.trans offeredFrame).occurrences _ member) begun
+              behaved
+        · exact contract.arriveStart _ _ _ _ _ _ armedHolds (frame.occurrences _ member) begun behaved) staged
   · obtain ⟨body, named, looped, ran⟩ := body
     exact beginBody_keeps contract phases holds member begun body named looped newest unrun ran
   have role : occurrence.role = .element := by
@@ -881,19 +891,14 @@ theorem rootOpened_keeps (contract : HookContract hooks hookWrites inv) (phases 
     (ran : RootOpened hooks ctx payload trigger state opened) :
     inv ctx.program opened ∧ opened.scopes = state.scopes := by
   obtain ⟨started, values, written, rest⟩ := ran
-  obtain ⟨offered, valued, wrote, rest⟩ := rest
-  obtain ⟨offering, opens⟩ := rest
+  obtain ⟨valued, wrote, opens⟩ := rest
   obtain ⟨atMs, rfl⟩ := contract.startValues _ _ _ _ _ _ valued
   have clocked := phases.clock _ _ atMs holds
   have rootStarted : ScopeStands { state with logicalTimeMs := atMs } State.root := stands
   have writtenHolds := (contract.writeOutputs _ _ _ _ _ _ clocked rootStarted wrote).1
   have writes := contract.writeFrame _ _ _ _ _ _ wrote
-  obtain ⟨shown, showing, rfl⟩ := offerBegun_ok offering
-  have shows := contract.writtenFrame _ _ _ _ showing
-  obtain ⟨openedHolds, frame⟩ := contract.openRoot _ _ _
-    (phases.offered _ _ written.writes.length (contract.written _ _ _ _ writtenHolds showing))
-    (shows.scopeStands (writes.scopeStands rootStarted)) opens
-  exact ⟨openedHolds, frame.scopes.trans (shows.scopes.trans writes.scopes)⟩
+  obtain ⟨openedHolds, frame⟩ := contract.openRoot _ _ _ writtenHolds (writes.scopeStands rootStarted) opens
+  exact ⟨openedHolds, frame.scopes.trans writes.scopes⟩
 
 /-- The state a start input's work begins on is the fresh instance's at the input's time, whose root holds no element and
 calls no instance. -/
@@ -914,7 +919,10 @@ theorem standRoot_keeps (contract : HookContract hooks hookWrites inv) (phases :
   obtain ⟨stands, opened, rooted, stood⟩ := standRoot_ok ran
   obtain ⟨openedHolds, scopes⟩ := rootOpened_keeps contract phases holds stands rooted
   have ⟨entry, inside, named⟩ := stands
-  exact contract.standBefore _ _ _ _ _ _ openedHolds ⟨entry, scopes ▸ inside, named⟩ (fun _ same => by cases same) stood
+  have markedHolds : inv ctx.program (markOffered .ran opened opened) := by
+    rw [markOffered_ran]; exact phases.offered _ _ _ openedHolds
+  exact contract.standBefore _ _ _ _ _ _ markedHolds ⟨entry, by rw [markOffered_ran]; exact scopes ▸ inside, named⟩
+    (fun _ same => by cases same) stood
 
 /-- A root start is an element of the root's children by its own name; it splits on `Element`, which `Laws.Step` may match. -/
 theorem rootStart?_declared {program : Program} {id : ElementId} {payload : StartPayload}
@@ -935,13 +943,11 @@ theorem beginRoot_keeps (contract : HookContract hooks hookWrites inv) (phases :
   · obtain ⟨rooted, stands, rootOpened, rest⟩ := began
     obtain ⟨heard, evaluated, interrupted, rest⟩ := rest
     obtain ⟨listened, evaluation, finished⟩ := rest
-    have evaluatedHolds := contract.evaluateRoot _ _ _ _ _
+    have evaluatedHolds := contract.evaluateRoot _ _ _ _
       (contract.processListen _ _ _ _ (rootOpened_keeps contract phases holds stands rootOpened).1 listened) evaluation
-    have markedHolds : inv ctx.program (markOffered .ran heard evaluated) := by
-      rw [markOffered_ran]; exact phases.offered _ _ _ evaluatedHolds
     rcases finished with rfl | begun
-    · exact markedHolds
-    · exact begin_keeps contract phases facts markedHolds admitted_fresh
+    · rw [markOffered_ran]; exact phases.offered _ _ _ evaluatedHolds
+    · exact begin_keeps contract phases facts evaluatedHolds admitted_fresh
         (.inl ⟨rfl, rfl, .inr ⟨rfl, rfl, rootStart?_declared rooted⟩⟩) begun
 
 /-- A flow token's arrival keeps `inv`: its take ends it, or it goes on to the target's job or begin from a state in

@@ -36,7 +36,9 @@ structure Draft where
   frames : List RemovedFrame := []
   /-- How many of the micro-step's writes (`State.writes`, the first ones) a stage already offered to the open
   Conditional items (`Step.offerEntry`, `Step.offerBegun`) or a raise carries for its catch (`State.raiseCarrying`), so
-  `Step.conclude` offers only the rest: a write is offered only to the items open when it was made. -/
+  `Step.conclude` offers only the rest: a write is offered only to the items open when it was made, but for an
+  instance's delayed writes, which its root start Event's begin offers to the root's Event Sub-Process starts opened
+  after them (`Step.offerDelayed`, CIB-INT-0100). -/
   offered : Nat := 0
 
 /-- The journal entry of the micro-step that drafted `draft`: `cause` ran it, at `element` where it has one, in the scope

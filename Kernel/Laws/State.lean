@@ -1294,7 +1294,8 @@ theorem initial_eq (instanceId : String) (variables : List (String × Value)) (b
         slots := { instances := (∅ : TreeMap ScopeOccurrenceId InstanceData compare).insert State.root { businessKey } }
         draft := { instances := [{ processInstanceId := .named instanceId, definition := none, businessKey, caller := none }]
                    writes := State.entryFacts (.instance (.named instanceId)) (.instance (.named instanceId)) ∅
-                     (Variables.ofBindings variables).toList } } := by
+                     (Variables.ofBindings variables).toList }
+        writes := State.startWrites variables } := by
   simp only [State.initial]
 
 /-! ## Process instances -/
