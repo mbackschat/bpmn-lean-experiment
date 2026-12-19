@@ -18,7 +18,7 @@ import {
   elementScope,
   elementStandsHandler,
   elementStandsParent,
-  programStandingStart,
+  programStartStands,
   elementStart,
   eventPayloadCatch,
   eventPayloadThrow,
@@ -210,7 +210,10 @@ export interface Capabilities {
  * Lean's `jobDefinitionRefs`: the job definitions of the root process, in document order and per element its `asyncBefore`
  * job, its `asyncAfter` job, then its instances' `asyncBefore` job where it stages them (`programStagesInstances`) and
  * their `asyncAfter` job (R-04), CIB's at the inner activity, parsed after the body's (`BpmnParse.java:2412-2426`), then each Timer it declares, then per boundary its `asyncAfter` job and its Timer, under the
- * boundary, as CIB parses a boundary's continuation before its definition (`BpmnParse.java:3281`). Whether a consumer
+ * boundary, as CIB parses a boundary's continuation before its definition (`BpmnParse.java:3281`); a start Event's
+ * `asyncBefore`, the root's, a Sub-Process's or an Event Sub-Process's (`programStartStands`), as CIB declares a job for
+ * every activity's mark and deploys a definition per declaration (`BpmnParse.java:953`, `:1942-1947`,
+ * `BpmnDeployer.java:174-178`). Whether a consumer
  * compares CIB's parse-phase order across elements is open (R-36's D13). Which positions stand jobs is the profile's
  * compiled decision, so a host never re-derives it from the BPMN; a called process's definitions belong to its own deployed
  * definition, and an Event Sub-Process's Timer start is published once, under its start Event, which CIB's job definition
@@ -231,7 +234,7 @@ export function jobDefinitionRefs(program: Program): readonly JobDefinitionRef[]
       ...(elementJobBefore(element) ? [job(id, JobDefinitionKind.AsyncBefore)] : []),
       ...(elementJobAfter(element) ? [job(id, JobDefinitionKind.AsyncAfter)] : []),
       ...(programStagesInstances(program, id) ? [job(id, JobDefinitionKind.AsyncBefore, true)] : []),
-      ...(programStandingStart(program, id) === null ? [] : [job(id, JobDefinitionKind.AsyncBefore)]),
+      ...(programStartStands(program, id) ? [job(id, JobDefinitionKind.AsyncBefore)] : []),
       // A Compensation Event Sub-Process's `asyncBefore` job (R-07, `elementStandsHandler`).
       ...(elementStandsHandler(element) || elementStandsParent(element) ? [job(id, JobDefinitionKind.AsyncBefore)] : []),
       ...(elementEnvelope(element)?.multiInstance?.asyncAfter ?? false ? [job(id, JobDefinitionKind.AsyncAfter, true)] : []),

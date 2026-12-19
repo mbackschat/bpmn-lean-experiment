@@ -103,7 +103,10 @@ element its `asyncBefore` job, its `asyncAfter`
 job, then its instances' `asyncBefore` job where it stages them (`Program.stagesInstances`) and their `asyncAfter` job
 (R-04), CIB's at the inner activity, parsed after the body's (`BpmnParse.java:2412-2426`), then each Timer it declares, then per boundary its `asyncAfter` job and its Timer, under the boundary, as CIB parses
 a boundary's continuation before its definition (`BpmnParse.java:3281`): every position where the kernel stands a job
-(`Element.jobBefore`, `Element.jobAfter`, the root's start, `Program.standingStart?`, a boundary's `asyncAfter`, R-36) and every Timer, whose due time is its job's.
+(`Element.jobBefore`, `Element.jobAfter`, a start Event's, the root's, a Sub-Process's or an Event Sub-Process's
+(`Program.startStands`), as CIB declares a job for every activity's mark and deploys a definition per declaration
+(`BpmnParse.java:953`, `:1942-1947`, `BpmnDeployer.java:174-178`), a boundary's `asyncAfter`, R-36) and every Timer,
+whose due time is its job's.
 Whether a consumer compares CIB's parse-phase order across elements is open (R-36's D13). Which positions stand jobs is
 the profile's compiled decision, so a host never re-derives it from the BPMN; a called process's definitions belong to
 its own deployed definition. An Event Sub-Process's Timer start is published once, under its start Event, which CIB's
@@ -117,7 +120,7 @@ def jobDefinitionRefs (program : Program) : List JobDefinitionRef :=
     (if element.jobBefore then [job element.header.id .asyncBefore] else []) ++
       (if element.jobAfter then [job element.header.id .asyncAfter] else []) ++
       (if program.stagesInstances element.header.id then [job element.header.id .asyncBefore true] else []) ++
-      (if (program.standingStart? element.header.id).isSome then [job element.header.id .asyncBefore] else []) ++
+      (if program.startStands element.header.id then [job element.header.id .asyncBefore] else []) ++
       -- A Compensation Event Sub-Process's `asyncBefore` job (R-07, `Element.standsHandler`).
       (if element.standsHandler || element.standsParent then [job element.header.id .asyncBefore] else []) ++
       (if element.envelope?.any (·.multiInstance.any (·.asyncAfter)) then [job element.header.id .asyncAfter true] else []) ++

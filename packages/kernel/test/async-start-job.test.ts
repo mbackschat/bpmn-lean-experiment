@@ -156,7 +156,7 @@ test("a Signal start's variables are offered to no Conditional Event Sub-Process
   assert.deepEqual(waits(committed(run(program, fired, fire()))), ["HT:userTask"]);
 });
 
-test("a start Event that stands no job begins as before, and only a root start's mark is a job definition", () => {
+test("a start Event that stands no job begins as before, and a root start's mark is a job definition", () => {
   assert.deepEqual(waits(committed(run(started(null, [], [], false), begin()))), ["T:userTask"]);
   const definitions = (program: Program): unknown => (definitionCapabilities(program) as unknown as Json)["jobDefinitions"];
   assert.deepEqual(definitions(started(null)), [{ elementId: "S", subject: "element", kind: "asyncBefore" }]);
@@ -224,6 +224,17 @@ test("a Sub-Process's start marked asyncBefore stands its job inside the entered
   assert.ok(scopes(stood).includes("T"), JSON.stringify(scopes(stood)));
   assert.deepEqual(waits(committed(run(program, begin(), inner()))), ["PT:userTask"]);
   assert.equal(committed(run(program, begin(), inner(), complete("PT"))).status, "completed");
+});
+
+// CIB declares a job for every activity's `asyncBefore`, a Sub-Process's and an Event Sub-Process's start Event included
+// (`BpmnParse.java:953`, `:1914`, `:1942-1947`, `:1962-1971`), and its deployer creates a job definition for every
+// declaration (`BpmnDeployer.java:137-140`, `:174-178`, `:216-224`).
+test("a Sub-Process's and an Event Sub-Process's start marked asyncBefore are job definitions", () => {
+  const definitions = (program: Program): unknown => (definitionCapabilities(program) as unknown as Json)["jobDefinitions"];
+  assert.deepEqual(definitions(nested({ asyncBefore: true })), [{ elementId: "PS", subject: "element", kind: "asyncBefore" }]);
+  const handled = [scope("H", eventSubProcess(order, false)), withEventEnvelope(start("HS", order, [], "H"), { asyncBefore: true }),
+    activity("HT", userWork(), {}, "H"), end("HE", "none", "H")];
+  assert.deepEqual(definitions(started(null, [], handled, false)), [{ elementId: "HS", subject: "element", kind: "asyncBefore" }]);
 });
 
 test("a Sub-Process's start marked asyncAfter begins at the entry and stands its job on its flow", () => {
