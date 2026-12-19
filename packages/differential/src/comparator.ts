@@ -141,10 +141,12 @@ function without(record: Readonly<Record<string, unknown>>, members: ReadonlyArr
 /**
  * The members of a value, by its `kind`, that no CIB observation holds: an Integer's Java class, which the runner hands
  * over but observes none of (CIB-CFG-0009), a typed null's type, which it refuses as input and observes as an untyped
- * null, and a Double's or a Date's payload, whose host carrier fails its projection.
+ * null, a Double's or a Date's payload, whose host carrier fails its projection, and an opaque value's type, digest
+ * and size, which the runner does not project (R-N6, CIB-LIM-0196).
  */
 const unobservedValueMembers: ReadonlyMap<unknown, ReadonlyArray<string>> = new Map([
   ["integer", ["carrier"]], ["null", ["carrier", "type"]], ["double", ["bits"]], ["date", ["epochMs"]],
+  ["opaque", ["type", "digest", "size"]],
 ]);
 
 /**
