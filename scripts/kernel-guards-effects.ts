@@ -277,9 +277,9 @@ function recordFields(tokens: readonly Token[], open: number, separator: string)
   }));
 }
 
-/** The fields of the Lean `structure Hooks where` block: each name in the field column followed by `:`, with its
- * type and default value. */
-function leanStructureFields(source: Source, name: string): Field[] | null {
+/** The fields of the Lean `structure <name> where` block: each name in the field column followed by `:`, with its
+ * type and default value; `null` when `source` declares no such structure. */
+export function leanStructureFields(source: Source, name: string): Field[] | null {
   const declaration = leanDeclarations(source.tokens).find((candidate) => candidate.kind === "structure" && candidate.name === name);
   if (declaration === undefined) return null;
   const tokens = source.tokens.slice(declaration.tokenStart, declaration.tokenEnd);

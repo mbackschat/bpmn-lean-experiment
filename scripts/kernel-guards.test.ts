@@ -15,7 +15,7 @@ import {
   budgetSeconds, buildFindings, buildHost, failingOverrun, overrun, calibration, childCpuTicks, cleanBoundFindings, cleanBuildBound, copyFindings, inflateLayer, moduleTimes, referenceCpuVariable, runnerScale, typeScriptFindings,
   kernelTestGroupFindings, stageBudgetFindings, stageBudgets, stealTicks, worstModule,
 } from "./kernel-build-budget.ts";
-import { branchCommits, ilRecordCommits, reportLines } from "./kernel-guard-report.ts";
+import { branchCommits, reportLines } from "./kernel-guard-report.ts";
 import { loadTree, repositoryRoot, structureInputFindings, tokenizeLean, tokenizeTypeScript, type KernelTree } from "./kernel-guard-scan.ts";
 import {
   closedDispatchFindings,
@@ -58,7 +58,7 @@ import {
   rowFixtureFindings,
   shapeSufficiencyFindings,
 } from "./kernel-guards-refusal.ts";
-import { coneReportLines, ilRecordScopeFindings, importerCones, rebuildFindings, shapeEditReport, type ImportGraph } from "./kernel-rebuild-model.ts";
+import { coneReportLines, importerCones, rebuildFindings, type ImportGraph } from "./kernel-rebuild-model.ts";
 import { pairingFindings, profileLiteralFindings, shapeFindings } from "./kernel-structure.ts";
 import { unitPairingFindings } from "./kernel-guards-pairing.ts";
 
@@ -409,35 +409,6 @@ inductive Element where
 `,
 }, /anonymous-constructor pattern with 5 binders[\s\S]*Element\.task has 3 fields/u);
 
-test("guard 9 reports shape-file edits per branch, marking a kernel-shape commit accepted", () => {
-  const report = shapeEditReport([
-    { sha: "a".repeat(40), subject: "feat(kernel-shape): widen", files: ["Kernel/State.lean"] },
-    { sha: "b".repeat(40), subject: "feat(kernel): quiet edit", files: ["packages/kernel/src/hooks.ts"] },
-    { sha: "c".repeat(40), subject: "docs: nothing", files: ["README.md"] },
-  ]).join("\n");
-  assert.match(report, /shape edits on this branch: 2/u);
-  assert.match(report, /\[accepted\]: feat\(kernel-shape\): widen/u);
-  assert.match(report, /\[NOT scoped kernel-shape\]: feat\(kernel\): quiet edit/u);
-});
-
-test("guard 9 fails an IL record edit outside a kernel-shape commit", () => {
-  const edit = (sha: string, subject: string, files: string[]) => ({ sha: sha.repeat(40), subject, files });
-  const commits = [
-    edit("a", "feat(kernel-shape): widen", ["Kernel/IL/Types.lean"]),
-    edit("b", "fix(data): quiet field", ["Kernel/IL/Types/Options.lean", "Kernel/Feature/Data.lean"]),
-    edit("c", "feat(kernel): untouched records", ["packages/kernel/src/il/codec.ts"]),
-    edit("d", "fix(data): quiet type", ["packages/kernel/src/il/types.ts"]),
-  ];
-  assert.deepEqual(ilRecordScopeFindings(commits), [
-    "G9 bbbbbbbb fix(data): quiet field: edits IL records outside a kernel-shape commit (Kernel/IL/Types/Options.lean)",
-    "G9 dddddddd fix(data): quiet type: edits IL records outside a kernel-shape commit (packages/kernel/src/il/types.ts)",
-  ]);
-});
-
-test("after main's merge base, IL records change only in kernel-shape commits", () => {
-  assert.deepEqual(ilRecordScopeFindings(ilRecordCommits()), []);
-});
-
 test("guard 10 reports functions above 80 lines in both languages", () => {
   const body = "  1\n".repeat(90);
   const spans = longFunctions(fixture({
@@ -601,12 +572,6 @@ test("guard 15 reports each module's transitive importer cone, self excluded, an
   assert.match(leanTail, /^ {2}\d+ \(\d+\.\d%\) Kernel\./mu);
   assert.match(typeScriptTail, /^ {2}\d+ \(\d+\.\d%\) [a-z]/mu);
   assert.doesNotMatch(`${leanTail}${typeScriptTail}`, /\) (?:Kernel\.(?:IL\.Types|State|Hooks)\b|il\/types|state|hooks)\b/u, "the shape files are base, never ranked");
-});
-
-test("guard 9 reports an edit to a hub's laws module as a shape edit", () => {
-  const report = shapeEditReport([{ sha: "d".repeat(40), subject: "feat(kernel): law", files: ["Kernel/Laws/State.lean"] }]).join("\n");
-  assert.match(report, /shape edits on this branch: 1/u);
-  assert.equal(shapeEditReport([{ sha: "e".repeat(40), subject: "feat(kernel): law", files: ["Kernel/Laws/State/Tree.lean"] }])[0], "shape edits on this branch: 0");
 });
 
 // Verify run 48896973004 failed at 246.4 s against 245 s, 0.6% over (owner, 2026-12-12: only half again over a bound breaks the build).

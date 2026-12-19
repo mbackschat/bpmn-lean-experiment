@@ -11,7 +11,7 @@ import { loadTree, repositoryRoot, type KernelTree } from "./kernel-guard-scan.t
 import { kernelModulesChanged, tsMatchSiteCounts, type Commit } from "./kernel-guards-dispatch.ts";
 import { longFunctions } from "./kernel-guards-placement.ts";
 import { dynamicOnlyReport } from "./kernel-guards-refusal.ts";
-import { coneReportLines, ilRecordPaths, shapeEditReport } from "./kernel-rebuild-model.ts";
+import { coneReportLines, ilRecordPaths, shapeEditReport, shapeStructurePaths, type ShapeCommit } from "./kernel-rebuild-model.ts";
 
 /**
  * The commit the commit-scope rule of guard 18 starts after: the last commit before the guards landed. Earlier history
@@ -49,6 +49,39 @@ export function branchCommits(root: string = repositoryRoot, epoch: string = com
 export function ilRecordCommits(root: string = repositoryRoot, mainRef = "origin/main"): Commit[] {
   const base = execFileSync("git", ["merge-base", "HEAD", mainRef], { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
   return parseCommits(commitsOutput(root, [`${base}..HEAD`, "--", ...ilRecordPaths.map((prefix) => prefix.replace(/\/$/u, ""))]));
+}
+
+/**
+ * The commits after main's merge base that touch a file declaring `State`, `FeatureSlots` or `Hooks`, each with those
+ * files' text before and after it, for guard 9's field half. The texts come from one `git cat-file --batch` read.
+ */
+export function shapeFieldCommits(root: string = repositoryRoot, mainRef = "origin/main"): ShapeCommit[] {
+  const base = execFileSync("git", ["merge-base", "HEAD", mainRef], { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+  const commits = parseCommits(commitsOutput(root, [`${base}..HEAD`, "--", ...shapeStructurePaths.map((prefix) => prefix.replace(/\/$/u, ""))]));
+  const objects = commits.flatMap((commit) => commit.files.flatMap((file) => [`${commit.sha}^:${file}`, `${commit.sha}:${file}`]));
+  const output = execFileSync("git", ["cat-file", "--batch"], {
+    cwd: root, input: `${objects.join("\n")}\n`, maxBuffer: 1 << 30, stdio: ["pipe", "pipe", "ignore"],
+  });
+  const texts = new Map<string, string | null>();
+  let offset = 0;
+  for (const object of objects) {
+    const newline = output.indexOf(10, offset);
+    const header = output.subarray(offset, newline).toString("utf8");
+    if (header.endsWith(" missing")) {
+      texts.set(object, null);
+      offset = newline + 1;
+      continue;
+    }
+    const size = Number(header.split(" ")[2]);
+    texts.set(object, output.subarray(newline + 1, newline + 1 + size).toString("utf8"));
+    offset = newline + 1 + size + 1;
+  }
+  return commits.map((commit) => ({
+    ...commit,
+    revisions: commit.files.map((file) => ({
+      file, before: texts.get(`${commit.sha}^:${file}`) ?? null, after: texts.get(`${commit.sha}:${file}`) ?? null,
+    })),
+  }));
 }
 
 function largestFile(tree: KernelTree): string {
