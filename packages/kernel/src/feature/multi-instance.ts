@@ -200,6 +200,7 @@ function holdsCounts(ctx: Ctx, variables: readonly Binding[], counts: Counts): b
           case ValueTag.StringList:
           case ValueTag.List:
           case ValueTag.Map:
+          case ValueTag.Opaque:
             return false;
         }
         return assertNever(expected);
@@ -212,6 +213,7 @@ function holdsCounts(ctx: Ctx, variables: readonly Binding[], counts: Counts): b
       case ValueTag.StringList:
       case ValueTag.List:
       case ValueTag.Map:
+      case ValueTag.Opaque:
         return false;
     }
     return assertNever(actual);
@@ -349,6 +351,7 @@ function stringsOf(collection: Value): boolean {
     case ValueTag.String:
     case ValueTag.List:
     case ValueTag.Map:
+    case ValueTag.Opaque:
       return false;
   }
   return assertNever(collection);
@@ -373,6 +376,7 @@ function outputCollection(strings: boolean, collected: readonly Value[]): Value 
         case ValueTag.StringList:
         case ValueTag.List:
         case ValueTag.Map:
+        case ValueTag.Opaque:
           return [];
       }
       return assertNever(value);
@@ -433,6 +437,7 @@ function countOf(rule: MultiInstanceCount, value: Value): Result<number> {
         case ValueTag.StringList:
         case ValueTag.List:
         case ValueTag.Map:
+        case ValueTag.Opaque:
           return notANumber;
       }
       return assertNever(value);
@@ -457,6 +462,7 @@ function countOf(rule: MultiInstanceCount, value: Value): Result<number> {
         case ValueTag.StringList:
         case ValueTag.List:
         case ValueTag.Map:
+        case ValueTag.Opaque:
           return notANumber;
       }
       return assertNever(value);
@@ -589,6 +595,7 @@ function submitted(loop: MultiInstance, run: MultiInstanceRun, writes: readonly 
     case ValueTag.StringList:
     case ValueTag.List:
     case ValueTag.Map:
+    case ValueTag.Opaque:
       return failed(FailureTag.Rejected, "instance-output-kind");
   }
   return assertNever(value);
@@ -683,6 +690,7 @@ function stops(ctx: Ctx, loop: MultiInstance, run: MultiInstanceRun, index: numb
         case ValueTag.StringList:
         case ValueTag.List:
         case ValueTag.Map:
+        case ValueTag.Opaque:
           return failed(FailureTag.RolledBack, "multiInstance.completionNotBoolean");
       }
       return assertNever(result);
@@ -749,6 +757,7 @@ function nextItems(ctx: Ctx, loop: MultiInstance, run: MultiInstanceRun, next: n
         case ValueTag.StringList:
         case ValueTag.List:
         case ValueTag.Map:
+        case ValueTag.Opaque:
         {
           const members = collectionItems(result);
           if (members === null) return failed(FailureTag.RolledBack, "multiInstance.notACollection");

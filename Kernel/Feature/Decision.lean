@@ -63,6 +63,8 @@ def convert (typeRef : TypeRef) (value : Value) : Except Failure Value :=
   | _, .list _ => .error (.unsupported "decision-input-kind") -- dynamic-only(extension CIB-EXT-0032): a collection is the run's data
   | _, .map _ => .error (.unsupported "decision-input-kind") -- dynamic-only(extension CIB-EXT-0032): a collection is the run's data
   | _, .stringList _ => .error (.unsupported "decision-input-kind") -- dynamic-only(extension CIB-EXT-0032): a collection is the run's data
+  -- dynamic-only(mechanism CIB-LIM-0196): the kernel never holds an opaque value's content, which a transformer reads
+  | _, .opaque _ => .error (.unsupported "value-opaque")
   -- dynamic-only(extension CIB-EXT-0032): no input carries a Double or a Date (A3 fills their conversions; the value domain refuses both)
   | _, .double _ | _, .date _ => .error (.unsupported "decision-input-kind")
   -- admission refuses a `double`, `long` or `date` typeRef until a level converts to it (`decision.typeRef`)
@@ -101,7 +103,7 @@ def ordering (value : Value) (bound : FeelLiteral) : Option Ordering :=
   | .int n _, .number coefficient scale => some (compareNumber n coefficient scale)
   | .int _ _, _ => none
   | .null _, _ | .bool _, _ | .decimal _ _, _ | .double _, _ | .date _, _ | .string _, _ | .stringList _, _ | .list _, _
-  | .map _, _ => none
+  | .map _, _ | .opaque _, _ => none
 
 def satisfies (operator : Comparison) (order : Ordering) : Bool :=
   match operator with
@@ -117,7 +119,8 @@ def test (value : Value) : UnaryTest → Option Bool
   | .literal .null =>
     match value with
     | .null _ => some true
-    | .bool _ | .int _ _ | .decimal _ _ | .double _ | .date _ | .string _ | .stringList _ | .list _ | .map _ => some false
+    | .bool _ | .int _ _ | .decimal _ _ | .double _ | .date _ | .string _ | .stringList _ | .list _ | .map _
+    | .opaque _ => some false
   | .literal literal =>
     match value, literal with
     | .null _, _ => some false
@@ -125,7 +128,8 @@ def test (value : Value) : UnaryTest → Option Bool
     | .string text, .string expected => some (text == expected)
     | .bool flag, .bool expected => some (flag == expected)
     | .int _ _, _ | .string _, _ | .bool _, _ => some false
-    | .decimal _ _, _ | .double _, _ | .date _, _ | .stringList _, _ | .list _, _ | .map _, _ => some false
+    | .decimal _ _, _ | .double _, _ | .date _, _ | .stringList _, _ | .list _, _ | .map _, _ | .opaque _, _ =>
+      some false
   | .compare operator bound => (ordering value bound).map (satisfies operator)
   | .interval range =>
     match ordering value range.low, ordering value range.high with
@@ -166,20 +170,24 @@ def sameValue : Value → Value → Bool
   | .null _, right =>
     match right with
     | .null _ => true
-    | .bool _ | .int _ _ | .decimal _ _ | .double _ | .date _ | .string _ | .stringList _ | .list _ | .map _ => false
+    | .bool _ | .int _ _ | .decimal _ _ | .double _ | .date _ | .string _ | .stringList _ | .list _ | .map _
+    | .opaque _ => false
   | .bool left, right =>
     match right with
     | .bool right => left == right
-    | .null _ | .int _ _ | .decimal _ _ | .double _ | .date _ | .string _ | .stringList _ | .list _ | .map _ => false
+    | .null _ | .int _ _ | .decimal _ _ | .double _ | .date _ | .string _ | .stringList _ | .list _ | .map _
+    | .opaque _ => false
   | .int left leftClass, right =>
     match right with
     | .int right rightClass => left == right && leftClass == rightClass
-    | .null _ | .bool _ | .decimal _ _ | .double _ | .date _ | .string _ | .stringList _ | .list _ | .map _ => false
+    | .null _ | .bool _ | .decimal _ _ | .double _ | .date _ | .string _ | .stringList _ | .list _ | .map _
+    | .opaque _ => false
   | .string left, right =>
     match right with
     | .string right => left == right
-    | .null _ | .bool _ | .int _ _ | .decimal _ _ | .double _ | .date _ | .stringList _ | .list _ | .map _ => false
-  | .decimal _ _, _ | .double _, _ | .date _, _ | .stringList _, _ | .list _, _ | .map _, _ => false
+    | .null _ | .bool _ | .int _ _ | .decimal _ _ | .double _ | .date _ | .stringList _ | .list _ | .map _
+    | .opaque _ => false
+  | .decimal _ _, _ | .double _, _ | .date _, _ | .stringList _, _ | .list _, _ | .map _, _ | .opaque _, _ => false
 
 def sameEntries (left right : List (String × Value)) : Bool :=
   left.length == right.length && (left.zip right).all fun (l, r) => l.1 == r.1 && sameValue l.2 r.2

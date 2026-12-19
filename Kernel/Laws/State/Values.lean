@@ -213,6 +213,13 @@ private theorem valueBytes_some : ∀ {value : Value} {bytes : Nat}, valueBytes 
       rw [arrayBytes_eq, count, total, show "{\"kind\":\"map\",\"value\":}".utf8ByteSize = 23 by decide +kernel]
       unfold Laws.Data.jsonBytes
       omega
+  | .opaque value, _, made => by
+    simp only [valueBytes, Option.some.injEq] at made
+    subst made
+    rw [Laws.Data.toString_nat_bytes, stringBytes_eq, stringBytes_eq,
+      show "{\"kind\":\"opaque\",\"type\":,\"digest\":,\"size\":}".utf8ByteSize = 43 by decide +kernel]
+    unfold Laws.Data.jsonBytes
+    rfl
 
 private theorem itemsBytes_some : ∀ {items : List Value} {sizes : List Nat}, itemsBytes items = some sizes →
     sizes.length = items.length ∧ sizes.sum = Laws.Data.itemBytes items
@@ -311,6 +318,13 @@ private theorem domainNodes_some {bounds : Bounds} : ∀ {depth : Nat} {value : 
         obtain ⟨portable, counted⟩ := entryNodes_some measured
         exact ⟨.map depth entries shallow few ordered short portable,
           by rw [← made, ← counted, Laws.Data.nodes]; omega⟩
+    · cases made
+  | depth, .opaque value, _, made => by
+    simp only [domainNodes] at made
+    split at made
+    · rename_i bounded
+      simp only [Option.some.injEq] at made
+      exact ⟨.opaque depth value (by simpa using bounded), by rw [← made]; rfl⟩
     · cases made
 
 private theorem memberNodes_some {bounds : Bounds} : ∀ {depth : Nat} {items : List Value} {count : Nat},

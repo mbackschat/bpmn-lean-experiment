@@ -323,7 +323,8 @@ function equal(left: JVal, right: JVal): Eval<boolean> {
 
 /**
  * Java `equals` of an evaluated value against a context value, three-valued: `null` when it depends on the class of an
- * Integer one side does not record, or on a Double or a Date, which no admitted run holds until A3. Every comparison
+ * Integer one side does not record, on a Double or a Date, which no admitted run holds until A3, or on an opaque value,
+ * which `fromValue` keeps out of every evaluated value (`value-opaque`). Every comparison
  * the evaluator makes has a context value on one side, an item or entry of a collection or the collection itself, whose
  * `equals` Java keeps symmetric; so two equal Integers leave the answer to their classes.
  */

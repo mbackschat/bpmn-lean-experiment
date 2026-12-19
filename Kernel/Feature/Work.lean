@@ -484,7 +484,7 @@ def definedError (ctx : Ctx) (context : EvalContext) (lenient : Bool) :
             | none => .error (.rolledBack "error-definition-without-code")
         -- dynamic-only(mechanism PLAN:A3): admission refuses every Double and Date source (`value.double`, `value.date`)
         | .double _ | .date _ => .error (.unsupported "value-kind")
-        | .null _ | .int _ _ | .decimal _ _ | .string _ | .stringList _ | .list _ | .map _ =>
+        | .null _ | .int _ _ | .decimal _ _ | .string _ | .stringList _ | .list _ | .map _ | .opaque _ =>
           definedError ctx context lenient rest
       | .failure failure => if lenient then definedError ctx context lenient rest else .error (.rolledBack failure)
       | .unsupported unsupported => .error (.unsupported unsupported)

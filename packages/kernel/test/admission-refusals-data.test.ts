@@ -179,6 +179,12 @@ export const rows: readonly Row[] = [
     control: userTaskMapping(literalValue({ kind: "list", value: [{ kind: "decimal", coefficient: "1", scale: 0 }] })),
   },
   {
+    code: "value.opaque",
+    description: "a literal opaque value inside a Map",
+    mutate: userTaskMapping(literalValue({ kind: "map", value: [{ name: "f", value: { kind: "opaque", type: "file", digest: "d", size: 1 } }] })),
+    control: userTaskMapping(literalValue({ kind: "map", value: [{ name: "f", value: { kind: "string", value: "d" } }] })),
+  },
+  {
     code: "value.date",
     description: "a literal Date",
     mutate: userTaskMapping(literalValue({ kind: "date", epochMs: "0" })),

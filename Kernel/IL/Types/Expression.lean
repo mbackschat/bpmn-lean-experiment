@@ -63,6 +63,30 @@ def NullType.wireName : NullType → Option (String × Option String)
   | .string => some ("string", none)
   | .date => some ("date", none)
 
+/-- The type of an opaque value: CIB's File and Bytes values (`ValueType.FILE`, `ValueType.BYTES`) and Spin's JSON and
+XML values, whose content the host holds (R-N6). -/
+inductive OpaqueType where
+  | file
+  | bytes
+  | json
+  | xml
+  deriving DecidableEq, Repr, Inhabited
+
+/-- An opaque value's type on the wire, CIB's name of the value type. -/
+def OpaqueType.wireName : OpaqueType → String
+  | .file => "file"
+  | .bytes => "bytes"
+  | .json => "json"
+  | .xml => "xml"
+
+/-- A File, Bytes, JSON or XML value by its type, its content's digest and its content's size in bytes; the host holds
+the content. -/
+structure OpaqueValue where
+  type : OpaqueType
+  digest : String
+  size : Nat
+  deriving DecidableEq, Repr, Inhabited
+
 /-- A typed data value, as the scenario contract's `variableValue` carries it. -/
 -- guard-exception(9): OD2 (4), owner-approved 2026-11-17: the bounded value tree, nesting through `list` and `map` only.
 inductive Value where -- guard-exception(3): the portable value vocabulary JUEL's `JVal` is built on (its List and Map carry these values), not a copy of it.
@@ -78,6 +102,10 @@ inductive Value where -- guard-exception(3): the portable value vocabulary JUEL'
   | stringList (items : List String)
   | list (items : List Value)
   | map (entries : List (String × Value))
+  /-- A File, Bytes, JSON or XML value, whose content no kernel site reads: a site that expects a kind takes it as
+  another Java object, as it takes a List or a Map, and a read of its content is refused (`value-opaque`,
+  CIB-LIM-0196). -/
+  | opaque (value : OpaqueValue)
   deriving Repr, Inhabited
 
 /-- The Simple Boolean subset, evaluated inside the kernel

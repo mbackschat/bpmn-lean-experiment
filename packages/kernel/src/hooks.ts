@@ -224,6 +224,7 @@ export function collectionItems(collection: Value): readonly Value[] | null {
     case ValueTag.Date:
     case ValueTag.String:
     case ValueTag.Map:
+    case ValueTag.Opaque:
       return null;
   }
   return assertNever(collection);
@@ -488,7 +489,7 @@ export function jobPriority(ctx: Ctx, context: EvalContext, source: ValueSource 
           switch (result.tag) {
             case ValueTag.Int: return committed(String(result.value));
             case ValueTag.Null: case ValueTag.Bool: case ValueTag.Decimal: case ValueTag.Double: case ValueTag.String:
-            case ValueTag.Date: case ValueTag.StringList: case ValueTag.List: case ValueTag.Map:
+            case ValueTag.Date: case ValueTag.StringList: case ValueTag.List: case ValueTag.Map: case ValueTag.Opaque:
               return failed(FailureTag.RolledBack, "job-priority-type");
           }
           return assertNever(result);
@@ -525,6 +526,7 @@ function retryCycleText(ctx: Ctx, state: State, item: OpenItem, source: ValueSou
             case ValueTag.StringList:
             case ValueTag.List:
             case ValueTag.Map:
+            case ValueTag.Opaque:
               return committed(null);
           }
           return assertNever(result);
@@ -801,6 +803,7 @@ export function ctxEvaluateBusinessKey(
         case ValueTag.StringList:
         case ValueTag.List:
         case ValueTag.Map:
+        case ValueTag.Opaque:
           return failed(FailureTag.RolledBack, castFailure);
       }
       return assertNever(result);

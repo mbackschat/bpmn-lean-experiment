@@ -185,6 +185,7 @@ function resolveName(ctx: Ctx, context: EvalContext, name: ValueSource | null): 
             case ValueTag.StringList:
             case ValueTag.List:
             case ValueTag.Map:
+            case ValueTag.Opaque:
               return failed(FailureTag.RolledBack, "message-name-type");
           }
           return assertNever(evaluation.result);
@@ -245,6 +246,7 @@ function signalAddress(ctx: Ctx, context: EvalContext, trigger: SignalTrigger): 
                 case ValueTag.StringList:
                 case ValueTag.List:
                 case ValueTag.Map:
+                case ValueTag.Opaque:
                   return failed(FailureTag.RolledBack, "signal-name-type");
               }
               return assertNever(evaluation.result);
@@ -300,6 +302,7 @@ function timerText(ctx: Ctx, context: EvalContext, value: ValueSource): Result<r
             case ValueTag.StringList:
             case ValueTag.List:
             case ValueTag.Map:
+            case ValueTag.Opaque:
               return failed(FailureTag.RolledBack, "timer-value-type");
           }
           return assertNever(evaluation.result);

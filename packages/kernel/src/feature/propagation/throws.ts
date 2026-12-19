@@ -188,6 +188,7 @@ function thrownAddress(ctx: Ctx, context: EvalContext, record: SignalThrow): Res
                 case ValueTag.StringList:
                 case ValueTag.List:
                 case ValueTag.Map:
+                case ValueTag.Opaque:
                   return failed(FailureTag.RolledBack, "signal-name-type");
               }
               return assertNever(result);

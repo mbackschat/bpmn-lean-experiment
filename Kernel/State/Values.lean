@@ -48,6 +48,10 @@ def valueBytes : Value → Option Nat
   | .double _ | .date _ | .stringList _ => none
   | .list items => do some ("{\"kind\":\"list\",\"value\":}".utf8ByteSize + arrayBytes (← itemsBytes items))
   | .map entries => do some ("{\"kind\":\"map\",\"value\":}".utf8ByteSize + arrayBytes (← entriesBytes entries))
+  -- The digest and size, never the content, which the host holds and bounds (CIB stores a value of any size).
+  | .opaque value =>
+    some ("{\"kind\":\"opaque\",\"type\":,\"digest\":,\"size\":}".utf8ByteSize + stringBytes value.type.wireName +
+      stringBytes value.digest + (toString value.size).utf8ByteSize)
 
 def itemsBytes : List Value → Option (List Nat)
   | [] => some []
@@ -78,9 +82,9 @@ def keysInDomain (bounds : Bounds) (entries : List (String × Value)) : Bool :=
 mutual
 /-- The value nodes of `value`, the root included, when every node lies in the portable domain under `bounds` and no
 container is nested deeper than `bounds.containerLevels` counting from `depth` containers above it; `none` otherwise.
-Integers stay within 2^53 − 1, of any class. A String List is outside the portable arms at every depth, and so are a
-Double and a Date until A3 admits them and a typed null until Product 2's forms deliver one, so every input carrying
-one is rejected (`value-outside-domain`). -/
+Integers stay within 2^53 − 1, of any class, and an opaque value's digest within `bounds.textBytes`. A String List is
+outside the portable arms at every depth, and so are a Double and a Date until A3 admits them and a typed null until
+Product 2's forms deliver one, so every input carrying one is rejected (`value-outside-domain`). -/
 def domainNodes (bounds : Bounds) (depth : Nat) : Value → Option Nat
   | .null type =>
     match type with
@@ -99,6 +103,7 @@ def domainNodes (bounds : Bounds) (depth : Nat) : Value → Option Nat
     if depth < bounds.containerLevels && entries.length ≤ bounds.containerMembers && keysInDomain bounds entries then
       (entryNodes bounds (depth + 1) entries).map (· + 1)
     else none
+  | .opaque value => if value.digest.utf8ByteSize ≤ bounds.textBytes then some 1 else none
 
 def memberNodes (bounds : Bounds) (depth : Nat) : List Value → Option Nat
   | [] => some 0
@@ -115,7 +120,7 @@ has (DATA-SEMANTICS-SPEC "Values"). -/
 def inValueDomain (bounds : Bounds) (value : Value) : Bool :=
   match value with
   | .stringList items => items.length ≤ bounds.containerMembers && items.all (·.utf8ByteSize ≤ bounds.textBytes)
-  | .null _ | .bool _ | .int _ _ | .decimal _ _ | .double _ | .date _ | .string _ | .list _ | .map _ =>
+  | .null _ | .bool _ | .int _ _ | .decimal _ _ | .double _ | .date _ | .string _ | .list _ | .map _ | .opaque _ =>
     match domainNodes bounds 0 value, valueBytes value with
     | some nodes, some bytes => nodes ≤ bounds.valueNodes && bytes ≤ bounds.canonicalBytes
     | _, _ => false

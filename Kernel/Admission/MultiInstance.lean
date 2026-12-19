@@ -138,7 +138,8 @@ def mayRunNone (loop : MultiInstance) : Bool :=
   | .cardinality (.literal value) =>
     match value with
     | .int count _ => count ≤ 0
-    | .null _ | .bool _ | .decimal _ _ | .double _ | .date _ | .string _ | .stringList _ | .list _ | .map _ => true
+    | .null _ | .bool _ | .decimal _ _ | .double _ | .date _ | .string _ | .stringList _ | .list _ | .map _
+    | .opaque _ => true
   | .cardinality _ => true
   | .collection _ => true
   | .countAndCollection _ _ => true

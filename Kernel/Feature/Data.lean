@@ -28,14 +28,16 @@ def simpleBoolean (variables : List (String × Value)) : SimpleBoolean → Bool
     | some value =>
       match value with
       | .null _ => true
-      | .bool _ | .int _ _ | .decimal _ _ | .double _ | .date _ | .string _ | .stringList _ | .list _ | .map _ => false
+      | .bool _ | .int _ _ | .decimal _ _ | .double _ | .date _ | .string _ | .stringList _ | .list _ | .map _
+      | .opaque _ => false
     | none => false
   | .stringEquals name expected =>
     match lookup variables name with
     | some value =>
       match value with
       | .string actual => actual == expected
-      | .null _ | .bool _ | .int _ _ | .decimal _ _ | .double _ | .date _ | .stringList _ | .list _ | .map _ => false
+      | .null _ | .bool _ | .int _ _ | .decimal _ _ | .double _ | .date _ | .stringList _ | .list _ | .map _
+      | .opaque _ => false
     | none => false
 
 /-- The bindings a script sees: each name of the site's context once, its nearest owner's, in name order, so a request's
@@ -91,6 +93,7 @@ def memberValue : Value → Value
   | .string value => .string value
   | .list items => .list items
   | .map entries => .map entries
+  | .opaque value => .opaque value
 
 /-- Whether `left` precedes `right` in Java's `String.compareTo`, the code-unit order of their UTF-16 forms. -/
 def utf16Before : List Nat → List Nat → Bool
@@ -122,7 +125,8 @@ def fromEvaluation : Evaluation → Juel.Eval Value
 (`mapping.structuredParameter.keyExpression`). -/
 def mapKey : Value → Option String
   | .string key => some key
-  | .null _ | .bool _ | .int _ _ | .decimal _ _ | .double _ | .date _ | .stringList _ | .list _ | .map _ => none
+  | .null _ | .bool _ | .int _ _ | .decimal _ _ | .double _ | .date _ | .stringList _ | .list _ | .map _
+  | .opaque _ => none
 
 def malformedTable {α : Type} : Juel.Eval α := .error (.unsupported "mapping.structuredParameter.malformed")
 

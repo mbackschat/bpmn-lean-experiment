@@ -60,6 +60,7 @@ def collectionItems : Value → Option (List Value)
   | .int _ _ => none
   | .decimal _ _ | .double _ | .date _ => none
   | .string _ => none
+  | .opaque _ => none
   | .map _ => none
 
 /-- The start Event a start input starts among the starts its trigger fired (`Hooks.startsFired`): the one it names,
@@ -255,7 +256,8 @@ def retryCycleOf (ctx : Ctx) (state : State) (item : OpenItem) : Except Failure 
       match ctx.evaluate (state.evalContext program item.scope) body with
       | .value (.string text) => .ok (some text)
       | .value (.null _) | .value (.bool _) | .value (.int _ _) | .value (.decimal _ _) | .value (.double _)
-      | .value (.date _) | .value (.stringList _) | .value (.list _) | .value (.map _) | .failure _ => .ok none
+      | .value (.date _) | .value (.stringList _) | .value (.list _) | .value (.map _) | .value (.opaque _)
+      | .failure _ => .ok none
       | .unsupported code => .error (.unsupported code)
       | .request request => .error (.request request)
     | some [] => .ok program.options.defaultRetryCycle
@@ -279,7 +281,8 @@ def jobPriority (ctx : Ctx) (context : EvalContext) : Option ValueSource → Exc
     match ctx.evaluate context body with
     | .value (.int value _) => .ok (some value)
     | .value (.null _) | .value (.bool _) | .value (.decimal _ _) | .value (.double _) | .value (.string _)
-    | .value (.date _) | .value (.stringList _) | .value (.list _) | .value (.map _) => .error (.rolledBack "job-priority-type")
+    | .value (.date _) | .value (.stringList _) | .value (.list _) | .value (.map _) | .value (.opaque _) =>
+      .error (.rolledBack "job-priority-type")
     | .failure code => .error (.rolledBack code)
     | .unsupported code => .error (.unsupported code)
     | .request request => .error (.request request)
@@ -452,7 +455,7 @@ def Ctx.evaluateBusinessKey (ctx : Ctx) (context : EvalContext) (castFailure : S
       | .null _ => .ok none
       -- dynamic-only(mechanism PLAN:A3): admission refuses every Double and Date source (`value.double`, `value.date`)
       | .double _ | .date _ => .error (.unsupported "value-kind")
-      | .bool _ | .int _ _ | .decimal _ _ | .stringList _ | .list _ | .map _ =>
+      | .bool _ | .int _ _ | .decimal _ _ | .stringList _ | .list _ | .map _ | .opaque _ =>
         .error (.rolledBack castFailure)
     | .failure code => .error (.rolledBack code)
     | .unsupported code => .error (.unsupported code)

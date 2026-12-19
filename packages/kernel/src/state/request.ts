@@ -49,6 +49,8 @@ export function valueIdentical(left: Value, right: Value): boolean {
         left.items.every((item, index) => valueIdentical(item, right.items[index]!));
     case ValueTag.Map:
       return right.tag === left.tag && bindingsIdentical(left.entries, right.entries);
+    case ValueTag.Opaque:
+      return right.tag === left.tag && right.type === left.type && right.digest === left.digest && right.size === left.size;
   }
   return assertNever(left);
 }

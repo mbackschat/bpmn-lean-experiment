@@ -948,6 +948,7 @@
         "timer.withoutTime",
         "value.date",
         "value.double",
+        "value.opaque",
         "work.call.ambiguous",
         "work.call.binding",
         "work.call.bindingExpression",

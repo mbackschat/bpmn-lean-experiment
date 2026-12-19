@@ -83,6 +83,7 @@ export function simpleBoolean(variables: readonly Binding[], body: SimpleBoolean
         case ValueTag.StringList:
         case ValueTag.List:
         case ValueTag.Map:
+        case ValueTag.Opaque:
           return false;
       }
       return assertNever(actual);
@@ -102,6 +103,7 @@ export function simpleBoolean(variables: readonly Binding[], body: SimpleBoolean
         case ValueTag.StringList:
         case ValueTag.List:
         case ValueTag.Map:
+        case ValueTag.Opaque:
           return false;
       }
       return assertNever(actual);
@@ -203,6 +205,7 @@ function memberValue(value: Value): Value {
     case ValueTag.String:
     case ValueTag.List:
     case ValueTag.Map:
+    case ValueTag.Opaque:
       return value;
   }
   return assertNever(value);
@@ -256,6 +259,7 @@ function mapKey(key: Value): string | null {
     case ValueTag.StringList:
     case ValueTag.List:
     case ValueTag.Map:
+    case ValueTag.Opaque:
       return null;
   }
   return assertNever(key);

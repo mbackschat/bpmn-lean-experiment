@@ -117,6 +117,7 @@ function textField(code: string): (value: Value) => Result<string | null> {
       case ValueTag.StringList:
       case ValueTag.List:
       case ValueTag.Map:
+      case ValueTag.Opaque:
         return failed(FailureTag.RolledBack, code);
     }
     return assertNever(value);
@@ -147,6 +148,7 @@ function dateField(code: string): (value: Value) => Result<string | null> {
       case ValueTag.StringList:
       case ValueTag.List:
       case ValueTag.Map:
+      case ValueTag.Opaque:
         return failed(FailureTag.RolledBack, code);
     }
     return assertNever(value);
@@ -194,6 +196,7 @@ function priorityField(value: Value): Result<number | null> {
     case ValueTag.StringList:
     case ValueTag.List:
     case ValueTag.Map:
+    case ValueTag.Opaque:
       return failed(FailureTag.RolledBack, "task-priority-type");
   }
   return assertNever(value);
@@ -217,6 +220,7 @@ function candidateMember(value: Value): Result<string> {
     case ValueTag.StringList:
     case ValueTag.List:
     case ValueTag.Map:
+    case ValueTag.Opaque:
       return failed(FailureTag.RolledBack, "task-candidate-type");
   }
   return assertNever(value);
@@ -250,6 +254,7 @@ function candidateField(value: Value): Result<readonly string[]> {
     case ValueTag.Int:
     case ValueTag.Decimal:
     case ValueTag.Map:
+    case ValueTag.Opaque:
       return failed(FailureTag.RolledBack, "task-candidate-type");
   }
   return assertNever(value);

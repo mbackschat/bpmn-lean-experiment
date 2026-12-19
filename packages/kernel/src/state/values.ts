@@ -67,6 +67,10 @@ export function valueBytes(value: Value): number | null {
       const entries = entriesBytes(value.entries);
       return entries === null ? null : shellBytes("{\"kind\":\"map\",\"value\":}") + arrayBytes(entries);
     }
+    case ValueTag.Opaque:
+      // The digest and size, never the content, which the host holds and bounds (CIB stores a value of any size).
+      return shellBytes("{\"kind\":\"opaque\",\"type\":,\"digest\":,\"size\":}") + stringBytes(value.type) +
+        stringBytes(value.digest) + utf8ByteSize(String(value.size));
   }
   return assertNever(value);
 }
@@ -110,7 +114,7 @@ export const integerBound = 9007199254740991;
 /**
  * The value nodes of `value`, the root included, when every node lies in the portable domain under `bounds` and no
  * container is nested deeper than `bounds.containerLevels` counting from `depth` containers above it; `null` otherwise.
- * Integers of any class. A String List is outside the portable arms at every depth, and so are a Double and a Date
+ * Integers of any class, and an opaque value's digest within `bounds.textBytes`. A String List is outside the portable arms at every depth, and so are a Double and a Date
  * until A3 admits them and a typed null until Product 2's forms deliver one, so every input carrying one is rejected
  * (`value-outside-domain`).
  */
@@ -138,6 +142,8 @@ function domainNodes(bounds: Bounds, value: Value, depth: number): number | null
       return depth < bounds.containerLevels && value.entries.length <= bounds.containerMembers && keysInDomain(bounds, value.entries)
         ? memberNodes(bounds, value.entries.map(([, member]) => member), depth + 1)
         : null;
+    case ValueTag.Opaque:
+      return utf8ByteSize(value.digest) <= bounds.textBytes ? 1 : null;
   }
   return assertNever(value);
 }
@@ -169,7 +175,8 @@ export function inValueDomain(bounds: Bounds, value: Value): boolean {
     case ValueTag.Date:
     case ValueTag.String:
     case ValueTag.List:
-    case ValueTag.Map: {
+    case ValueTag.Map:
+    case ValueTag.Opaque: {
       const nodes = domainNodes(bounds, value, 0);
       const bytes = valueBytes(value);
       return nodes !== null && nodes <= bounds.valueNodes && bytes !== null && bytes <= bounds.canonicalBytes;

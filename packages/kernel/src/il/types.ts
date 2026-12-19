@@ -14,7 +14,7 @@
 
 import { CalledElementResolution, LocalValues, type ExtensionForm, type ProfileOptions, type QName } from "./types/options.js";
 import {
-  ExpressionTag, IntClass, NullTypeTag, intClassInRange, intClassWireName, untypedNull, carrierOf, intValue, nullValue, valueNullType, type KnownIntClass, type KnownNullType, type NullType, MappingDialect, MappingSourceTag, ParameterNodeTag, SimpleBooleanTag, UnreadExpressionTag, ValueSourceTag, ValueTag,
+  ExpressionTag, IntClass, NullTypeTag, OpaqueType, intClassInRange, intClassWireName, untypedNull, carrierOf, intValue, nullValue, valueNullType, type KnownIntClass, type KnownNullType, type NullType, MappingDialect, MappingSourceTag, ParameterNodeTag, SimpleBooleanTag, UnreadExpressionTag, ValueSourceTag, ValueTag,
   VariableCopyTag, allVariables, copiedMappings, mappingExpression,
   type Expression, type Mapping, type MappingSource, type ParameterEntry, type ParameterNode, type ParameterScript, type SimpleBoolean,
   type ResourceExpression, type UnreadExpression, type Value, type ValueSource, type VariableCopy, unreadExpressionRefusal,
@@ -47,7 +47,7 @@ export {
   defaultBounds, ExtensionForm, type Bounds, type InertExtension, type QName,
 } from "./types/options.js";
 export {
-  ExpressionTag, IntClass, NullTypeTag, intClassInRange, intClassWireName, untypedNull, carrierOf, intValue, nullValue, valueNullType, type KnownIntClass, type KnownNullType, type NullType, MappingDialect, MappingSourceTag, ParameterNodeTag, SimpleBooleanTag, UnreadExpressionTag, ValueSourceTag, ValueTag,
+  ExpressionTag, IntClass, NullTypeTag, OpaqueType, intClassInRange, intClassWireName, untypedNull, carrierOf, intValue, nullValue, valueNullType, type KnownIntClass, type KnownNullType, type NullType, MappingDialect, MappingSourceTag, ParameterNodeTag, SimpleBooleanTag, UnreadExpressionTag, ValueSourceTag, ValueTag,
   VariableCopyTag, allVariables, copiedMappings, mappingExpression,
   type Expression, type Mapping, type MappingSource, type ParameterEntry, type ParameterNode, type ParameterScript, type SimpleBoolean,
   type ResourceExpression, type UnreadExpression, type Value, type ValueSource, type VariableCopy, unreadExpressionRefusal,

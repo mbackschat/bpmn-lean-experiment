@@ -34,8 +34,8 @@ def CanonicalDecimal (coefficient : Int) (scale : Nat) : Prop :=
 /-- `value` is a portable value under `bounds` whose node lies `depth` containers below the root: an Integer
 `0..2^53 − 1`, a canonical Decimal, a String of at most `bounds.textBytes` UTF-8 bytes, a null or Boolean, or a List
 or Map at most `bounds.containerLevels` containers deep with at most `bounds.containerMembers` members, each a portable
-value; Map keys are at most `bounds.textBytes` UTF-8 bytes and strictly increasing in Unicode-scalar order. A String
-List is no portable value at any depth. -/
+value; Map keys are at most `bounds.textBytes` UTF-8 bytes and strictly increasing in Unicode-scalar order; an opaque
+value whose digest is at most `bounds.textBytes` UTF-8 bytes. A String List is no portable value at any depth. -/
 inductive Portable (bounds : Bounds) : Nat → Value → Prop where -- guard-exception(3): the portable domain over `Value`'s kinds, a law about values, not a copy of `JVal`.
   | null (depth : Nat) : Portable bounds depth (.null .untyped)
   | bool (depth : Nat) (value : Bool) : Portable bounds depth (.bool value)
@@ -50,13 +50,15 @@ inductive Portable (bounds : Bounds) : Nat → Value → Prop where -- guard-exc
       entries.length ≤ bounds.containerMembers → entries.Pairwise (fun left right => left.1 < right.1) →
       (∀ entry ∈ entries, entry.1.utf8ByteSize ≤ bounds.textBytes) →
       (∀ entry ∈ entries, Portable bounds (depth + 1) entry.2) → Portable bounds depth (.map entries)
+  | opaque (depth : Nat) (value : OpaqueValue) : value.digest.utf8ByteSize ≤ bounds.textBytes →
+      Portable bounds depth (.opaque value)
 
 mutual
 /-- The tagged value nodes of a value, the root included; Map keys and entry wrappers are no nodes. -/
 def nodes : Value → Nat
   | .list items => 1 + itemNodes items
   | .map entries => 1 + entryNodes entries
-  | .null _ | .bool _ | .int _ _ | .decimal _ _ | .double _ | .date _ | .string _ | .stringList _ => 1
+  | .null _ | .bool _ | .int _ _ | .decimal _ _ | .double _ | .date _ | .string _ | .stringList _ | .opaque _ => 1
 
 def itemNodes : List Value → Nat
   | [] => 0
@@ -103,6 +105,8 @@ def jsonBytes : Value → Nat
   | .double _ | .date _ | .stringList _ => 0
   | .list items => 26 + itemBytes items + (items.length - 1) -- {"kind":"list","value":[]}
   | .map entries => 25 + entryBytes entries + (entries.length - 1) -- {"kind":"map","value":[]}
+  | .opaque value => 43 + textBytes value.type.wireName + textBytes value.digest + digitBytes value.size
+    -- {"kind":"opaque","type":,"digest":,"size":}; the content, which the host holds, nowhere
 
 def itemBytes : List Value → Nat
   | [] => 0
@@ -117,7 +121,8 @@ end
 `bounds.containerMembers` Strings of at most `bounds.textBytes` UTF-8 bytes. -/
 def WholeStringList (bounds : Bounds) : Value → Prop
   | .stringList items => items.length ≤ bounds.containerMembers ∧ ∀ text ∈ items, text.utf8ByteSize ≤ bounds.textBytes
-  | .null _ | .bool _ | .int _ _ | .decimal _ _ | .double _ | .date _ | .string _ | .list _ | .map _ => False
+  | .null _ | .bool _ | .int _ _ | .decimal _ _ | .double _ | .date _ | .string _ | .list _ | .map _ | .opaque _ =>
+    False
 
 /-- A value an input may carry under `bounds`: a portable root value of at most `bounds.valueNodes` nodes and
 `bounds.canonicalBytes` canonical JSON bytes, or a `stringList` as a whole. -/

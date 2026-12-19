@@ -88,8 +88,10 @@ def holdsCounts (ctx : Ctx) (variables : List (String × Value)) (counts : List 
       | .int actual carrier =>
         match expected with
         | .int expected expectedClass => actual == expected && carrier == expectedClass
-        | .null _ | .bool _ | .decimal _ _ | .double _ | .date _ | .string _ | .stringList _ | .list _ | .map _ => false
-      | .null _ | .bool _ | .decimal _ _ | .double _ | .date _ | .string _ | .stringList _ | .list _ | .map _ => false
+        | .null _ | .bool _ | .decimal _ _ | .double _ | .date _ | .string _ | .stringList _ | .list _ | .map _
+        | .opaque _ => false
+      | .null _ | .bool _ | .decimal _ _ | .double _ | .date _ | .string _ | .stringList _ | .list _ | .map _
+      | .opaque _ => false
     | none => false
 
 /-- Queue the begins of instances already entered, in item order. Under `declarationDepthFirst` a parallel body defers
@@ -178,7 +180,8 @@ def instancePriorities (ctx : Ctx) (loop : MultiInstance) (items : Array Value) 
 /-- Whether an input collection is a String List (`MultiInstanceRun.strings`). -/
 def stringsOf : Value → Bool
   | .stringList _ => true
-  | .null _ | .bool _ | .int _ _ | .decimal _ _ | .double _ | .date _ | .string _ | .list _ | .map _ => false
+  | .null _ | .bool _ | .int _ _ | .decimal _ _ | .double _ | .date _ | .string _ | .list _ | .map _ | .opaque _ =>
+    false
 
 /-- The output collection of `outputs` in the form of the input collection: a String List of Strings when it was
 one (`strings`), else a List. -/
@@ -191,7 +194,8 @@ def outputCollection (strings : Bool) (outputs : List Value) : Value :=
     | .decimal _ _ | .double _ | .date _ => none
     | .stringList _ => none
     | .list _ => none
-    | .map _ => none)
+    | .map _ => none
+    | .opaque _ => none)
   else .list outputs
 
 /-- The output collection a filled body writes: BPMN 2.0.2 §13.3.7 aggregates; CIB-LIM-0001 selects none. -/
@@ -219,7 +223,7 @@ def countOf (rule : MultiInstanceCount) (value : Value) : Except Failure Nat :=
     | .int count _ => counted count
     -- dynamic-only(mechanism PLAN:A3): admission refuses every Double and Date source (`value.double`, `value.date`)
     | .double _ | .date _ => .error (.unsupported "value-kind")
-    | .null _ | .bool _ | .decimal _ _ | .string _ | .stringList _ | .list _ | .map _ => notANumber
+    | .null _ | .bool _ | .decimal _ _ | .string _ | .stringList _ | .list _ | .map _ | .opaque _ => notANumber
   | .javaInt =>
     match value with
     | .int count _ => counted count
@@ -233,7 +237,7 @@ def countOf (rule : MultiInstanceCount) (value : Value) : Except Failure Nat :=
       else match parseJavaInt? text with
         | some parsed => counted parsed
         | none => notANumber
-    | .null _ | .bool _ | .stringList _ | .list _ | .map _ => notANumber
+    | .null _ | .bool _ | .stringList _ | .list _ | .map _ | .opaque _ => notANumber
     -- dynamic-only(mechanism PLAN:A3): admission refuses every Double and Date source (`value.double`, `value.date`)
     | .double _ | .date _ => .error (.unsupported "value-kind")
 
@@ -322,7 +326,8 @@ def submitted (loop : MultiInstance) (run : MultiInstanceRun) (writes : List (St
     if run.strings then
       match value with
       | .string _ => .ok (some value)
-      | .null _ | .bool _ | .int _ _ | .decimal _ _ | .double _ | .date _ | .stringList _ | .list _ | .map _ =>
+      | .null _ | .bool _ | .int _ _ | .decimal _ _ | .double _ | .date _ | .stringList _ | .list _ | .map _
+      | .opaque _ =>
         .error (.rejected "instance-output-kind")
     else .ok (some value)
   | _, _ => .error (.rejected "undeclared-output")
@@ -391,7 +396,7 @@ def stops (ctx : Ctx) (loop : MultiInstance) (run : MultiInstanceRun) (index : N
         | .bool holds => .ok holds
         -- dynamic-only(mechanism PLAN:A3): admission refuses every Double and Date source (`value.double`, `value.date`)
         | .double _ | .date _ => .error (.unsupported "value-kind")
-        | .null _ | .int _ _ | .decimal _ _ | .string _ | .stringList _ | .list _ | .map _ =>
+        | .null _ | .int _ _ | .decimal _ _ | .string _ | .stringList _ | .list _ | .map _ | .opaque _ =>
           .error (.rolledBack "multiInstance.completionNotBoolean")
       | .failure code => .error (.rolledBack code)
       | .unsupported code => .error (.unsupported code)
@@ -438,7 +443,8 @@ def nextItems (ctx : Ctx) (loop : MultiInstance) (run : MultiInstanceRun) (next 
             if next < members.length then .ok members.toArray else .error (.rolledBack "multiInstance.collectionShortened")
         match value with
         | .null _ => removed
-        | .bool _ | .int _ _ | .decimal _ _ | .double _ | .date _ | .string _ | .stringList _ | .list _ | .map _ => read
+        | .bool _ | .int _ _ | .decimal _ _ | .double _ | .date _ | .string _ | .stringList _ | .list _ | .map _
+        | .opaque _ => read
 
 /-- Count the instance at `index`, which ran in the scope occurrence `scope` and completed with `writes`: fill its slot,
 evaluate the completion condition in its scope occurrence, leave it, then finish, close early or continue, updating

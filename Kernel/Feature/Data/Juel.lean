@@ -126,51 +126,52 @@ def integersEqual (a : Int) (classA : IntClass) (b : Int) (classB : IntClass) : 
     | _, _ => some (classA == classB)
 
 /-- Java `equals` of an evaluated value against a context value, three-valued: `none` when it depends on the class of
-an Integer one side does not record, or on a Double or a Date, which no admitted run holds until A3. Every comparison
-the evaluator makes has a context value on one side, an item or entry of a collection or the collection itself, whose
-`equals` Java keeps symmetric; so two equal Integers leave the answer to their classes. -/
+an Integer one side does not record, on a Double or a Date, which no admitted run holds until A3, or on an opaque value,
+which `fromValue` keeps out of every evaluated value (`value-opaque`). Every comparison the evaluator makes has a
+context value on one side, an item or entry of a collection or the collection itself, whose `equals` Java keeps
+symmetric; so two equal Integers leave the answer to their classes. -/
 def javaEquals (left : JVal) (right : Value) : Option Bool :=
   match left with
   | .int a classA =>
     match right with
     | .int b classB => integersEqual a classA b classB
-    | .double _ | .date _ => none
+    | .double _ | .date _ | .opaque _ => none
     | .null _ | .bool _ | .decimal _ _ | .string _ | .stringList _ | .list _ | .map _ => some false
   | .decimal a scaleA =>
     match right with
     | .decimal b scaleB => some (a == b && scaleA == (scaleB : Int))
-    | .double _ | .date _ => none
+    | .double _ | .date _ | .opaque _ => none
     | .null _ | .bool _ | .int _ _ | .string _ | .stringList _ | .list _ | .map _ => some false
   | .list items => valueEquals (.list items) right
   | .map entries => valueEquals (.map entries) right
   | .null =>
     match right with
     | .null _ => some true
-    | .double _ | .date _ => none
+    | .double _ | .date _ | .opaque _ => none
     | .bool _ | .int _ _ | .decimal _ _ | .string _ | .stringList _ | .list _ | .map _ => some false
   | .bool a =>
     match right with
     | .bool b => some (a == b)
-    | .double _ | .date _ => none
+    | .double _ | .date _ | .opaque _ => none
     | .null _ | .int _ _ | .decimal _ _ | .string _ | .stringList _ | .list _ | .map _ => some false
   | .string a =>
     match right with
     | .string b => some (a == b)
-    | .double _ | .date _ => none
+    | .double _ | .date _ | .opaque _ => none
     | .null _ | .bool _ | .int _ _ | .decimal _ _ | .stringList _ | .list _ | .map _ => some false
 where
   /-- Two context values, each Integer of the class its source recorded. -/
   valueEquals : Value → Value → Option Bool
-    | .double _, _ | .date _, _ => none
+    | .double _, _ | .date _, _ | .opaque _, _ => none
     | .int a classA, right =>
       match right with
       | .int b classB => integersEqual a classA b classB
-      | .double _ | .date _ => none
+      | .double _ | .date _ | .opaque _ => none
       | .null _ | .bool _ | .decimal _ _ | .string _ | .stringList _ | .list _ | .map _ => some false
     | .decimal a scaleA, right =>
       match right with
       | .decimal b scaleB => some (a == b && scaleA == scaleB)
-      | .double _ | .date _ => none
+      | .double _ | .date _ | .opaque _ => none
       | .null _ | .bool _ | .int _ _ | .string _ | .stringList _ | .list _ | .map _ => some false
     | .list left, right =>
       match right with
@@ -178,13 +179,13 @@ where
         if left.length != right.length then some false
         else allEqual ((left.attach.zip right).map fun (⟨a, _⟩, b) => valueEquals a b)
       | .stringList right => textsEqual right left
-      | .double _ | .date _ => none
+      | .double _ | .date _ | .opaque _ => none
       | .null _ | .bool _ | .int _ _ | .decimal _ _ | .string _ | .map _ => some false
     | .stringList left, right =>
       match right with
       | .stringList right => some (left == right)
       | .list right => textsEqual left right
-      | .double _ | .date _ => none
+      | .double _ | .date _ | .opaque _ => none
       | .null _ | .bool _ | .int _ _ | .decimal _ _ | .string _ | .map _ => some false
     | .map left, right =>
       match right with
@@ -194,22 +195,22 @@ where
           match right.find? (·.1 == entry.1) with
           | some (_, other) => valueEquals entry.2 other
           | none => some false)
-      | .double _ | .date _ => none
+      | .double _ | .date _ | .opaque _ => none
       | .null _ | .bool _ | .int _ _ | .decimal _ _ | .string _ | .stringList _ | .list _ => some false
     | .null _, right =>
       match right with
       | .null _ => some true
-      | .double _ | .date _ => none
+      | .double _ | .date _ | .opaque _ => none
       | .bool _ | .int _ _ | .decimal _ _ | .string _ | .stringList _ | .list _ | .map _ => some false
     | .bool a, right =>
       match right with
       | .bool b => some (a == b)
-      | .double _ | .date _ => none
+      | .double _ | .date _ | .opaque _ => none
       | .null _ | .int _ _ | .decimal _ _ | .string _ | .stringList _ | .list _ | .map _ => some false
     | .string a, right =>
       match right with
       | .string b => some (a == b)
-      | .double _ | .date _ => none
+      | .double _ | .date _ | .opaque _ => none
       | .null _ | .bool _ | .int _ _ | .decimal _ _ | .stringList _ | .list _ | .map _ => some false
   termination_by left => sizeOf left
   decreasing_by
@@ -223,7 +224,7 @@ where
     else allEqual ((texts.zip items).map fun (text, item) =>
       match item with
       | .string other => some (other == text)
-      | .double _ | .date _ => none
+      | .double _ | .date _ | .opaque _ => none
       | .null _ | .bool _ | .int _ _ | .decimal _ _ | .stringList _ | .list _ | .map _ => some false)
 
 def decided (answer : Option Bool) : Eval Bool :=

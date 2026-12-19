@@ -80,7 +80,7 @@ def textField (code : String) : Value → Except Failure (Option String)
   | .null _ => .ok none
   -- dynamic-only(mechanism PLAN:A3): admission refuses every Double and Date source (`value.double`, `value.date`)
   | .double _ | .date _ => .error (.unsupported "value-kind")
-  | .bool _ | .int _ _ | .decimal _ _ | .stringList _ | .list _ | .map _ => .error (.rolledBack code)
+  | .bool _ | .int _ _ | .decimal _ _ | .stringList _ | .list _ | .map _ | .opaque _ => .error (.rolledBack code)
 
 /-- A due or follow-up date (`TaskDecorator.java:82-119`): CIB resolves a String through `DueDateBusinessCalendar`, of
 which the kernel publishes only the `utcInstant` form, which CIB reads as that same instant; `null` leaves the date
@@ -93,7 +93,7 @@ def dateField (code : String) : Value → Except Failure (Option String)
   | .null _ => .ok none
   -- dynamic-only(mechanism PLAN:A3): admission refuses every Double and Date source (`value.double`, `value.date`)
   | .double _ | .date _ => .error (.unsupported "value-kind")
-  | .bool _ | .int _ _ | .decimal _ _ | .stringList _ | .list _ | .map _ => .error (.rolledBack code)
+  | .bool _ | .int _ _ | .decimal _ _ | .stringList _ | .list _ | .map _ | .opaque _ => .error (.rolledBack code)
 
 /-- The priority (`TaskDecorator.java:121-143`): CIB reads a String through `Integer.parseInt` (`taskPriority?`) and a
 Number through `intValue`, which truncates and wraps outside `int`; a failing parse and a value neither a String nor a
@@ -120,7 +120,7 @@ def priorityField (value : Value) : Except Failure (Option Int) :=
   | .null _ => .error (.unsupported "task-priority-default")
   -- dynamic-only(mechanism PLAN:A3): admission refuses every Double and Date source (`value.double`, `value.date`)
   | .double _ | .date _ => .error (.unsupported "value-kind")
-  | .bool _ | .stringList _ | .list _ | .map _ => .error (.rolledBack "task-priority-type")
+  | .bool _ | .stringList _ | .list _ | .map _ | .opaque _ => .error (.rolledBack "task-priority-type")
 
 /-- One member of a candidate Collection, which CIB casts to a String as it adds it (`TaskEntity.java:797-813`). -/
 def candidateMember : Value → Except Failure String
@@ -129,7 +129,8 @@ def candidateMember : Value → Except Failure String
   | .null _ => .error (.unsupported "task-candidate-null")
   -- dynamic-only(mechanism PLAN:A3): admission refuses every Double and Date source (`value.double`, `value.date`)
   | .double _ | .date _ => .error (.unsupported "value-kind")
-  | .bool _ | .int _ _ | .decimal _ _ | .stringList _ | .list _ | .map _ => .error (.rolledBack "task-candidate-type")
+  | .bool _ | .int _ _ | .decimal _ _ | .stringList _ | .list _ | .map _
+  | .opaque _ => .error (.rolledBack "task-candidate-type")
 
 /-- One candidate entry's identifiers (`TaskDecorator.java:162-200`): a String split by `candidateSplit`, a Collection
 taken member by member; `null` and any other value throw, which rolls back the input that opened the task. -/
@@ -140,7 +141,7 @@ def candidateField (value : Value) : Except Failure (List String) :=
   | .list items => items.mapM candidateMember
   -- dynamic-only(mechanism PLAN:A3): admission refuses every Double and Date source (`value.double`, `value.date`)
   | .double _ | .date _ => .error (.unsupported "value-kind")
-  | .null _ | .bool _ | .int _ _ | .decimal _ _ | .map _ => .error (.rolledBack "task-candidate-type")
+  | .null _ | .bool _ | .int _ _ | .decimal _ _ | .map _ | .opaque _ => .error (.rolledBack "task-candidate-type")
 
 /-- Every candidate entry's identifiers, in entry order. -/
 def candidates (ctx : Ctx) (context : EvalContext) (entries : List ValueSource) : Except Failure (List String) := do

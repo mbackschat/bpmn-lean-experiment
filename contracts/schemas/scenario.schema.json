@@ -544,6 +544,35 @@
         }
       }
     },
+    "opaqueValue": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "type",
+        "digest",
+        "size"
+      ],
+      "properties": {
+        "kind": {
+          "const": "opaque"
+        },
+        "type": {
+          "enum": [
+            "file",
+            "bytes",
+            "json",
+            "xml"
+          ]
+        },
+        "digest": {
+          "type": "string"
+        },
+        "size": {
+          "$ref": "#/$defs/nonnegativeSafeInteger"
+        }
+      }
+    },
     "businessValue": {
       "oneOf": [
         {
@@ -566,6 +595,9 @@
         },
         {
           "$ref": "#/$defs/mapValue"
+        },
+        {
+          "$ref": "#/$defs/opaqueValue"
         }
       ]
     },
@@ -631,6 +663,9 @@
         },
         {
           "$ref": "#/$defs/mapValue"
+        },
+        {
+          "$ref": "#/$defs/opaqueValue"
         }
       ]
     },

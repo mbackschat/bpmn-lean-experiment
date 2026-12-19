@@ -938,6 +938,7 @@ function definedError(ctx: Ctx, context: EvalContext, lenient: boolean, definiti
             // dynamic-only(mechanism PLAN:A3): admission refuses every Double and Date source (`value.double`, `value.date`)
             return failed(FailureTag.Unsupported, "value-kind");
           case ValueTag.Null: case ValueTag.Int: case ValueTag.Decimal: case ValueTag.String: case ValueTag.StringList: case ValueTag.List: case ValueTag.Map:
+          case ValueTag.Opaque:
             continue;
         }
         return assertNever(evaluation.result);

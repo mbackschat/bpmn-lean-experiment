@@ -5,7 +5,7 @@
  * modules read.
  */
 import {
-  IntClass, NullTypeTag, ValueTag, assertNever, carrierOf, compareStrings, intClassInRange, intClassWireName, intValue, nullValue, valueNullType,
+  IntClass, NullTypeTag, OpaqueType, ValueTag, assertNever, carrierOf, compareStrings, intClassInRange, intClassWireName, intValue, nullValue, valueNullType,
   type NullType, type Value,
 } from "../types.js";
 import type { Binding } from "../../state.js";
@@ -376,6 +376,21 @@ const nullTypes = kindTable<"boolean" | "integer" | "double" | "string" | "date"
   date: () => accept<NullType>({ tag: NullTypeTag.Date }),
 });
 
+/** An opaque value's `type` member (`Codec.opaqueTypeOf`). */
+function opaqueTypeOf(json: unknown): Decoded<OpaqueType> {
+  const name = string.decode(objValD(json, "type"));
+  if (!name.ok) return name;
+  const type = opaqueTypes(name.value);
+  return type === undefined ? refuseDecoding(`unknown opaque type ${name.value}`) : accept(type);
+}
+
+const opaqueTypes = kindTable<OpaqueType, OpaqueType>({
+  [OpaqueType.File]: OpaqueType.File,
+  [OpaqueType.Bytes]: OpaqueType.Bytes,
+  [OpaqueType.Json]: OpaqueType.Json,
+  [OpaqueType.Xml]: OpaqueType.Xml,
+});
+
 /** The members a typed null adds: `type`, then an Integer type's `carrier` (`Codec.nullTypeMembers`). */
 function nullTypeMembers(type: NullType): Readonly<Record<string, JsonValue>> {
   switch (type.tag) {
@@ -466,6 +481,17 @@ const valueKinds: ReadonlyMap<string, (json: unknown) => Decoded<Value>> = new M
     (json) => mapDecoded(list(valueCodec).decode(objValD(json, "value")), (items) => ({ tag: ValueTag.List, items })),
   ],
   ["map", (json) => mapDecoded(entriesFromJson(objValD(json, "value")), (entries) => ({ tag: ValueTag.Map, entries }))],
+  [
+    "opaque",
+    (json) => {
+      const type = opaqueTypeOf(json);
+      if (!type.ok) return type;
+      const digest = string.decode(objValD(json, "digest"));
+      if (!digest.ok) return digest;
+      return mapDecoded(nat.decode(objValD(json, "size")), (size): Value =>
+        ({ tag: ValueTag.Opaque, type: type.value, digest: digest.value, size }));
+    },
+  ],
 ]);
 
 function valueToJson(value: Value): JsonValue {
@@ -492,6 +518,8 @@ function valueToJson(value: Value): JsonValue {
       return { kind: "list", value: value.items.map(valueToJson) };
     case ValueTag.Map:
       return { kind: "map", value: value.entries.map(entryToJson) };
+    case ValueTag.Opaque:
+      return { kind: "opaque", type: value.type, digest: value.digest, size: value.size };
   }
   return assertNever(value);
 }

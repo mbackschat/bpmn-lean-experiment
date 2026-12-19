@@ -272,6 +272,7 @@ export function mayRunNone(loop: MultiInstance): boolean {
         case ValueTag.StringList:
         case ValueTag.List:
         case ValueTag.Map:
+        case ValueTag.Opaque:
           return true;
       }
       return assertNever(value);

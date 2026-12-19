@@ -405,7 +405,7 @@ def scriptDomain (value : Value) : Bool :=
   | .null _ | .bool _ => true
   | .int number _ => decide (0 ≤ number) && withinJavaInt number
   | .string text => text.utf8ByteSize ≤ ({} : Bounds).textBytes
-  | .decimal _ _ | .double _ | .date _ | .stringList _ | .list _ | .map _ => false
+  | .decimal _ _ | .double _ | .date _ | .stringList _ | .list _ | .map _ | .opaque _ => false
 
 /-- A host's answer: `{kind: "value", value}` inside the Script value domain, `{kind: "thrown", message}` or
 `{kind: "unsupported", code}`. -/

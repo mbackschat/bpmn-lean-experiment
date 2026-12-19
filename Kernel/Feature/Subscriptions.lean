@@ -66,7 +66,8 @@ def resolveName (ctx : Ctx) (context : EvalContext) : Option ValueSource → Exc
         if nameWithinBound text then .ok (some text) else .error (.unsupported "message-name-bound")
       -- dynamic-only(mechanism PLAN:A3): admission refuses every Double and Date source (`value.double`, `value.date`)
       | .double _ | .date _ => .error (.unsupported "value-kind")
-      | .bool _ | .int _ _ | .decimal _ _ | .stringList _ | .list _ | .map _ => .error (.rolledBack "message-name-type")
+      | .bool _ | .int _ _ | .decimal _ _ | .stringList _ | .list _ | .map _
+      | .opaque _ => .error (.rolledBack "message-name-type")
     | .failure code => .error (.rolledBack code)
     | .unsupported code => .error (.unsupported code)
     | .request request => .error (.request request)
@@ -90,7 +91,8 @@ def signalAddress (ctx : Ctx) (context : EvalContext) (trigger : SignalTrigger) 
         if nameWithinBound text then .ok (.named text) else .error (.unsupported "signal-name-bound")
       -- dynamic-only(mechanism PLAN:A3): admission refuses every Double and Date source (`value.double`, `value.date`)
       | .double _ | .date _ => .error (.unsupported "value-kind")
-      | .bool _ | .int _ _ | .decimal _ _ | .stringList _ | .list _ | .map _ => .error (.rolledBack "signal-name-type")
+      | .bool _ | .int _ _ | .decimal _ _ | .stringList _ | .list _ | .map _
+      | .opaque _ => .error (.rolledBack "signal-name-type")
     | .failure code => .error (.rolledBack code)
     | .unsupported code => .error (.unsupported code)
     | .request request => .error (.request request)
@@ -110,7 +112,7 @@ def timerText (ctx : Ctx) (context : EvalContext) : ValueSource → Except Failu
       | .string text => .ok (text, true)
       -- dynamic-only(mechanism PLAN:A3): admission refuses every Double and Date source (`value.double`, `value.date`)
       | .double _ | .date _ => .error (.unsupported "value-kind")
-      | .null _ | .bool _ | .int _ _ | .decimal _ _ | .stringList _ | .list _ | .map _ =>
+      | .null _ | .bool _ | .int _ _ | .decimal _ _ | .stringList _ | .list _ | .map _ | .opaque _ =>
         .error (.rolledBack "timer-value-type")
     | .failure code => .error (.rolledBack code)
     | .unsupported code => .error (.unsupported code)

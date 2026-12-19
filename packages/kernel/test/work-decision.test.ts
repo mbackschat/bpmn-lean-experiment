@@ -151,6 +151,8 @@ test("integer conversion: signed ASCII text, integral numbers within int, else a
   assert.deepEqual(run(signs, { score: { kind: "decimal", coefficient: "1234567890123456", scale: 6 } }),
     unsupported("decision-conversion-range"));
   assert.deepEqual(run(signs, { score: { kind: "list", value: [] } }), unsupported("decision-input-kind"));
+  // An opaque value's content, which a transformer would read, is the host's (CIB-LIM-0196).
+  assert.deepEqual(run(signs, { score: { kind: "opaque", type: "json", digest: "sha256:00", size: 2 } }), unsupported("value-opaque"));
 });
 
 test("string conversion: Booleans and integers as their text, a number output literal as its digits", () => {

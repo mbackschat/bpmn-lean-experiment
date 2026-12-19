@@ -254,13 +254,18 @@ export function juelNodes(nodes: readonly JuelNode[], site: Site = outsideInstan
 /** The language the reader gives a JUEL text outside the pinned grammar (`kernel-reader/data.ts`). */
 const juelLanguage = "urn:cibseven:expression-language:juel";
 
-/** A literal value: a Double or a Date at any depth is refused until A3 gives the kernel their meaning. */
+/**
+ * A literal value: a Double or a Date at any depth is refused until A3 gives the kernel their meaning, and an opaque value
+ * at any depth always, whose content only its host holds (CIB-LIM-0196).
+ */
 function literal(value: Value): string | null {
   switch (value.tag) {
     case ValueTag.Double:
       return "value.double";
     case ValueTag.Date:
       return "value.date";
+    case ValueTag.Opaque:
+      return "value.opaque";
     case ValueTag.List:
       return firstOf(value.items, literal);
     case ValueTag.Map:
@@ -418,6 +423,7 @@ function parameterKey(evaluator: Evaluator, site: Site, key: Expression): string
         case ValueTag.StringList:
         case ValueTag.List:
         case ValueTag.Map:
+        case ValueTag.Opaque:
           return "mapping.structuredParameter.keyExpression";
       }
       return assertNever(key.value);
@@ -648,6 +654,7 @@ function emptyText(expression: Expression): boolean {
         case ValueTag.StringList:
         case ValueTag.List:
         case ValueTag.Map:
+        case ValueTag.Opaque:
           return false;
       }
       return assertNever(expression.value);

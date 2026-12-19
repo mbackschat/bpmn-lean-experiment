@@ -90,6 +90,7 @@ export function predicateHolds(ctx: Ctx, state: State, scope: ScopeOccurrenceId,
         case ValueTag.StringList:
         case ValueTag.List:
         case ValueTag.Map:
+        case ValueTag.Opaque:
           return failed(FailureTag.RolledBack, "condition-not-boolean");
       }
       return assertNever(result);

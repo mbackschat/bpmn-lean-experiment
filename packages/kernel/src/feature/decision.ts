@@ -77,6 +77,9 @@ function convert(ref: TypeRef, value: Value): Result<Value> {
     case ValueTag.Date:
       // dynamic-only(extension CIB-EXT-0032): no input carries a Double or a Date (A3 fills their conversions; the value domain refuses both)
       return failed(FailureTag.Unsupported, "decision-input-kind");
+    case ValueTag.Opaque:
+      // dynamic-only(mechanism CIB-LIM-0196): the kernel never holds an opaque value's content, which a transformer reads
+      return failed(FailureTag.Unsupported, "value-opaque");
     case ValueTag.Bool:
     case ValueTag.Int:
     case ValueTag.Decimal:
@@ -134,6 +137,7 @@ function toInteger(value: Value): Result<Value> {
     case ValueTag.List:
     case ValueTag.Map:
     case ValueTag.StringList:
+    case ValueTag.Opaque:
       return committed(value);
   }
   return assertNever(value);
@@ -161,6 +165,7 @@ function toBoolean(value: Value): Result<Value> {
     case ValueTag.List:
     case ValueTag.Map:
     case ValueTag.StringList:
+    case ValueTag.Opaque:
       return committed(value);
   }
   return assertNever(value);
@@ -185,6 +190,7 @@ function toTextValue(value: Value): Result<Value> {
     case ValueTag.List:
     case ValueTag.Map:
     case ValueTag.StringList:
+    case ValueTag.Opaque:
       return committed(value);
   }
   return assertNever(value);
@@ -246,6 +252,7 @@ function ordering(value: Value, bound: FeelLiteral): number | null {
     case ValueTag.StringList:
     case ValueTag.List:
     case ValueTag.Map:
+    case ValueTag.Opaque:
       return null;
   }
   return assertNever(value);
@@ -281,6 +288,7 @@ function equalsLiteral(value: Value, literal: FeelLiteral): boolean {
         case ValueTag.StringList:
         case ValueTag.List:
         case ValueTag.Map:
+        case ValueTag.Opaque:
           return false;
       }
       return assertNever(value);
@@ -299,6 +307,7 @@ function equalsLiteral(value: Value, literal: FeelLiteral): boolean {
         case ValueTag.StringList:
         case ValueTag.List:
         case ValueTag.Map:
+        case ValueTag.Opaque:
           return false;
       }
       return assertNever(value);
@@ -315,6 +324,7 @@ function equalsLiteral(value: Value, literal: FeelLiteral): boolean {
         case ValueTag.StringList:
         case ValueTag.List:
         case ValueTag.Map:
+        case ValueTag.Opaque:
           return false;
       }
       return assertNever(value);
@@ -417,6 +427,7 @@ function sameValue(left: Value, right: Value): boolean {
         case ValueTag.StringList:
         case ValueTag.List:
         case ValueTag.Map:
+        case ValueTag.Opaque:
           return false;
       }
       return assertNever(right);
@@ -433,6 +444,7 @@ function sameValue(left: Value, right: Value): boolean {
         case ValueTag.StringList:
         case ValueTag.List:
         case ValueTag.Map:
+        case ValueTag.Opaque:
           return false;
       }
       return assertNever(right);
@@ -449,6 +461,7 @@ function sameValue(left: Value, right: Value): boolean {
         case ValueTag.StringList:
         case ValueTag.List:
         case ValueTag.Map:
+        case ValueTag.Opaque:
           return false;
       }
       return assertNever(right);
@@ -465,6 +478,7 @@ function sameValue(left: Value, right: Value): boolean {
         case ValueTag.StringList:
         case ValueTag.List:
         case ValueTag.Map:
+        case ValueTag.Opaque:
           return false;
       }
       return assertNever(right);
@@ -474,6 +488,7 @@ function sameValue(left: Value, right: Value): boolean {
     case ValueTag.StringList:
     case ValueTag.List:
     case ValueTag.Map:
+    case ValueTag.Opaque:
       return false;
   }
   return assertNever(left);

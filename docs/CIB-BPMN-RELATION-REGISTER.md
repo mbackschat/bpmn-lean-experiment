@@ -30,7 +30,7 @@ The counts below cover only live entries recorded by this project, one lane per 
 | CIB interpretations of BPMN gaps or inconsistencies | 50 | 0 | CIB selects an operational meaning where BPMN does not uniquely settle it |
 | CIB extension records | 62 | 4 | Project profile deliberately includes behavior beyond bare BPMN execution; candidates remain unselected |
 | Configuration-specific realizations | 15 | 0 | Behavior is permitted or meaningful only under a declared CIB environment |
-| Known CIB limitations within reviewed scope | 134 | 0 | Unsupported or incomplete behavior that is not yet classified as a normative deviation |
+| Known CIB limitations within reviewed scope | 135 | 0 | Unsupported or incomplete behavior that is not yet classified as a normative deviation |
 
 The sequential User Task account has no recorded CIB deviation within its clauses; a default flow on a looping Activity, outside them, is the candidate CIB-DEV-0017. That statement is bounded to its clauses, pinned environment, witnesses, and observation surface; it is not a general CIB conformance result.
 
@@ -1521,6 +1521,16 @@ CIB Seven `2.2.0`'s `execution.setVariable(name, value, activityId)` writes loca
 **Evidence:** The cited pinned source (**E**); `packages/kernel/test/script-operations.test.ts` and `listener-stages.test.ts`, where `setIn` ends `unsupported`.
 
 **Boundary:** `setVariable` with an activity id, and every variable call on an execution other than the script's own. No retained scenario reaches either.
+
+### CIB-LIM-0196: an opaque value's content is never read
+
+**Status:** Profile limitation under every profile; not a deviation
+
+CIB Seven `2.2.0` stores a File and a Bytes value (`ValueType.FILE`, `ValueType.BYTES`) and, through Spin, a JSON and an XML value, and reads their content where an expression, a script or a delegate asks: JUEL navigates a Spin node and a delegate reads a file's stream. Its variable query refuses a File and a Bytes value by name and every other non-primitive one (`SingleQueryVariableValueCondition.java:76-85`). The kernel carries such a value as `Value.opaque`: its type, its content's digest and its content's size, the content held by the host ([data semantics](kernel/semantics/DATA-SEMANTICS-SPEC.md#values), R-N6 of the [conformance risk register](kernel/CONFORMANCE-RISK-REGISTER.md)). A copy carries it; every read of its content is `unsupported` `value-opaque`: a JUEL read of an opaque value or of a List or Map holding one at any depth (`Feature.Data.Juel.fromValue`), which also refuses a whole-value `${doc}` and a `${docs.size()}` CIB would answer, a forward-compatible restriction; and a decision input's `typeRef` conversion (`Feature.Decision.convert`). A correlation criterion holding one is `correlation-criterion-not-primitive`, as CIB refuses it. A site that expects a kind takes it as the Java object CIB hands over, a File, a byte array or a Spin node, which is none of the kinds the site casts to, as it takes a List or a Map: a business key's, a message or Signal name's, a Timer value's, a task field's and a job priority's cast fails, a condition is not a Boolean, a Multi-Instance count is not a number and its collection not a collection, an external task's error definition does not match, and Simple Boolean's `isNull` and `stringEquals` are false. A host's script answer never carries one, and admission refuses a literal one at any depth (`value.opaque`), which no reader produces.
+
+**Evidence:** The cited pinned source (**E**); `packages/kernel/test/data-opaque-values.test.ts`, `message-api-criteria.test.ts`, `work-decision.test.ts` and `admission-refusals-data.test.ts`, paired with the Lean kernel. No CIB scenario: the runner projects no opaque value.
+
+**Boundary:** The content of a File, Bytes, JSON or XML value. Publishing and storing the value, Product 2's handles and its blob store are behaviour after K5b (PLAN:G).
 
 ### CIB-LIM-0014: the portable value domain rejects at ingress a value CIB stores
 

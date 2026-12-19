@@ -48,6 +48,7 @@ export function queryable(value: Value): boolean {
     case ValueTag.StringList:
     case ValueTag.List:
     case ValueTag.Map:
+    case ValueTag.Opaque:
       return false;
   }
   return assertNever(value);

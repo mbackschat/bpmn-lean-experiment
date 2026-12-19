@@ -227,10 +227,12 @@ def juelNodes (nodes : List JuelNode) (site : Site := {}) : Option String :=
 def juelLanguage : String := "urn:cibseven:expression-language:juel"
 
 mutual
-/-- A literal value: a Double or a Date at any depth is refused until A3 gives the kernel their meaning. -/
+/-- A literal value: a Double or a Date at any depth is refused until A3 gives the kernel their meaning, and an opaque
+value at any depth always, whose content only its host holds (CIB-LIM-0196). -/
 def literal : Value → Option String
   | .double _ => some "value.double"
   | .date _ => some "value.date"
+  | .opaque _ => some "value.opaque"
   | .list items => literalItems items
   | .map entries => literalEntries entries
   | .null _ | .bool _ | .int _ _ | .decimal _ _ | .string _ | .stringList _ => none
@@ -285,7 +287,8 @@ def parameterKey (evaluator : Evaluator) (site : Site) : Expression → Option S
   | .literal value =>
     match value with
     | .string _ => none
-    | .null _ | .bool _ | .int _ _ | .decimal _ _ | .double _ | .date _ | .stringList _ | .list _ | .map _ =>
+    | .null _ | .bool _ | .int _ _ | .decimal _ _ | .double _ | .date _ | .stringList _ | .list _ | .map _
+    | .opaque _ =>
       some "mapping.structuredParameter.keyExpression"
   | .foreign language source => valueSource evaluator site true (.foreign language source)
   | .unread form => valueSource evaluator site true (.unread form)
@@ -407,7 +410,8 @@ def mappings (options : ProfileOptions) (lists : List (Site × List Mapping)) : 
 def emptyText : Expression → Bool
   | .literal value => match value with
     | .string text => text.isEmpty
-    | .null _ | .bool _ | .int _ _ | .decimal _ _ | .double _ | .date _ | .stringList _ | .list _ | .map _ => false
+    | .null _ | .bool _ | .int _ _ | .decimal _ _ | .double _ | .date _ | .stringList _ | .list _ | .map _
+    | .opaque _ => false
   | .simpleBoolean _ | .variable _ | .juel _ | .foreign _ _ | .unread _ | .script _ _ => false
 
 /-- Whether a carried source reads the variable of the empty name, as an empty `source` does. -/
