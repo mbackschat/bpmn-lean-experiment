@@ -12,8 +12,10 @@ of `Kernel.Admission` included, or carries the guardrails' exception mark (`exce
   written reader that uses it, directly or through other generated ones. On its own a derived `Repr` touches every
   field (2026-11-30: counting it hid 24 unread fields), while `==` on a type deriving `DecidableEq` reads every field
   for the declaration that compares.
-- A recursor of a structure, which a match elaborates to, reads all of its fields, because the binder cap of guard 9
-  keeps such patterns exhaustive.
+- A match reads a field or a constructor argument of an IL type only where the alternative uses the binder its pattern
+  gives it, or destructures it further: `let ⟨a, b, _⟩ := s` reads two fields, not three. Every constructor argument
+  of an IL inductive type is held to the same rule as a structure field. A recursor applied other than through a match
+  or `casesOn` (`rec`, `recOn`) reads every field.
 - `Kernel.Laws`, `Kernel.Proofs` and the codecs are not executable readers: a law or a codec reading a field does not
   make it live.
 - Every obligation of a contract record is consumed: a `Prop` structure of `Kernel.Laws` or `Kernel.Proofs` whose name
@@ -76,14 +78,104 @@ def marked (lines : Array String) (line : Nat) : Bool :=
     | _ :: reason :: _ => (reason.toList.dropWhile Char.isWhitespace).length ≥ 10
     | _ => false
 
-/-- What one declaration reads: the fields it projects, the structures whose recursor it applies, and the constants it
-uses, through which it reaches generated declarations. -/
+/-- What one declaration reads: the fields it projects or binds and uses, the constructor arguments of IL inductive
+types it binds and uses, the structures whose recursor it applies, and the constants it uses, through which it reaches
+generated declarations. -/
 structure Reads where
   fields : Array (Name × Name) := #[]
+  arguments : Array (Name × Nat) := #[]
   matched : NameSet := {}
   uses : NameSet := {}
 
-partial def readsOf (env : Environment) (root : Expr) : Reads := Id.run do
+/-- One alternative of a matcher: how many binders it takes, the binders that stand for a constructor argument of an IL
+type in its patterns, as `(binder, constructor, argument)`, and the IL constructor arguments a nested pattern or a
+literal destructures, which it reads whatever its body does. -/
+structure AltShape where
+  arity : Nat
+  binders : Array (Nat × Name × Nat) := #[]
+  destructured : Array (Name × Nat) := #[]
+
+/-- The binders and destructured arguments of one pattern, `il` telling an IL type's constructor. -/
+partial def patternShape (env : Environment) (il : Name → Bool) (binders : Array Expr) (pattern : Expr)
+    (shape : AltShape) : AltShape := Id.run do
+  let pattern := pattern.consumeMData
+  let .const head _ := pattern.getAppFn | return shape
+  let some (.ctorInfo constructor) := env.find? head | return shape
+  let mut shape := shape
+  for (field, index) in (pattern.getAppArgs.extract constructor.numParams pattern.getAppNumArgs).toList.zipIdx do
+    if il constructor.induct then
+      match binders.idxOf? field.consumeMData with
+      | some binder => shape := { shape with binders := shape.binders.push (binder, head, index) }
+      | none => shape := { shape with destructured := shape.destructured.push (head, index) }
+    shape := patternShape env il binders field shape
+  return shape
+
+/-- The alternatives of `matcher`, read off its type. -/
+def matcherShape (il : Name → Bool) (matcher : Name) (info : Match.MatcherInfo) : MetaM (Array AltShape) := do
+  let env ← getEnv
+  forallTelescope (← getConstInfo matcher).type fun xs _ => do
+    let alternatives := xs.extract (info.numParams + 1 + info.numDiscrs) (info.numParams + 1 + info.numDiscrs + info.numAlts)
+    alternatives.mapM fun alternative => do
+      forallTelescope (← inferType alternative) fun binders conclusion =>
+        pure <| conclusion.getAppArgs.foldl (fun shape pattern => patternShape env il binders pattern shape)
+          { arity := binders.size }
+
+/-- The binders `arity` lambdas of `alternative` bind that its body uses, by index from the outermost; a binder past the
+lambdas an eta-reduced alternative spells counts as used. -/
+def usedBinders (alternative : Expr) (arity : Nat) : Array Bool := Id.run do
+  let mut body := alternative
+  let mut bound := 0
+  while bound < arity do
+    match body.consumeMData with
+    | .lam _ _ inner _ => body := inner; bound := bound + 1
+    | _ => break
+  return (List.range arity).toArray.map fun binder => binder ≥ bound || body.hasLooseBVar (bound - 1 - binder)
+
+/-- Whether an alternative's body answers with a stable code, a string literal, as an admission refusal does. -/
+def answersCode (alternative : Expr) : Bool := (alternative.find? fun e => e matches .lit (.strVal _)).isSome
+
+/-- What a match or `casesOn` application `expr` reads of IL fields and constructor arguments. In an admission module
+(`refuses`) an alternative that answers with a code refuses its constructor, every argument its pattern binds included. -/
+def matchReads (env : Environment) (il : Name → Bool) (shapes : Std.HashMap Name (Array AltShape)) (refuses : Bool)
+    (expr : Expr) (reads : Reads) : Reads := Id.run do
+  let function := expr.getAppFn
+  let arguments := expr.getAppArgs
+  let mut reads := reads
+  let record (reads : Reads) (constructor : Name) (index : Nat) : Reads :=
+    match env.find? constructor with
+    | some (.ctorInfo info) =>
+      if isStructure env info.induct then
+        match (getStructureFields env info.induct)[index]? with
+        | some field => { reads with fields := reads.fields.push (info.induct, field) }
+        | none => reads
+      else { reads with arguments := reads.arguments.push (constructor, index) }
+    | _ => reads
+  let .const name _ := function | return reads
+  if let some info := Match.Extension.getMatcherInfo? env name then
+    let some alternatives := shapes.get? name | return reads
+    let start := info.numParams + 1 + info.numDiscrs
+    if arguments.size < start + alternatives.size then return reads
+    for (shape, index) in alternatives.toList.zipIdx do
+      let alternative := arguments[start + index]!
+      let used := usedBinders alternative shape.arity
+      let refused := refuses && answersCode alternative
+      for (binder, constructor, argument) in shape.binders do
+        if refused || used[binder]?.getD true then reads := record reads constructor argument
+      for (constructor, argument) in shape.destructured do reads := record reads constructor argument
+  else if let .str type "casesOn" := name then
+    if let some (.inductInfo induct) := env.find? type then
+      if il type then
+        let start := induct.numParams + 1 + induct.numIndices + 1
+        for (constructor, index) in induct.ctors.zipIdx do
+          let some (.ctorInfo info) := env.find? constructor | continue
+          let some minor := arguments[start + index]? | continue
+          let refused := refuses && answersCode minor
+          for (used, argument) in (usedBinders minor info.numFields).toList.zipIdx do
+            if refused || used then reads := record reads constructor argument
+  return reads
+
+partial def readsOf (env : Environment) (root : Expr) (il : Name → Bool := fun _ => false)
+    (shapes : Std.HashMap Name (Array AltShape) := {}) (refuses : Bool := false) : Reads := Id.run do
   let mut reads : Reads := {}
   let mut visited : Std.HashSet Expr := {}
   let mut stack := [root]
@@ -98,14 +190,16 @@ partial def readsOf (env : Environment) (root : Expr) : Reads := Id.run do
       if let some projection := env.getProjectionFnInfo? name then
         reads := { reads with fields := reads.fields.push (projection.ctorName.getPrefix, name.componentsRev.head!) }
       if let .str type suffix := name then
-        if ["casesOn", "rec", "recOn"].contains suffix && isStructure env type then
+        if ["rec", "recOn"].contains suffix && isStructure env type then
           reads := { reads with matched := reads.matched.insert type }
     | .proj owner index body =>
       -- A projection may name any one-constructor inductive, which is no structure to `getStructureFields`.
       if let some field := (getStructureInfo? env owner).bind (·.fieldNames[index]?) then
         reads := { reads with fields := reads.fields.push (owner, field) }
       stack := body :: stack
-    | .app function argument => stack := function :: argument :: stack
+    | .app function argument =>
+      reads := matchReads env il shapes refuses expr reads
+      stack := function :: argument :: stack
     | .lam _ type body _ | .forallE _ type body _ => stack := type :: body :: stack
     | .letE _ type value body _ => stack := type :: value :: body :: stack
     | .mdata _ body => stack := body :: stack
@@ -127,13 +221,28 @@ def scan (config : Config) : MetaM (Array String) := do
   let mut auxiliaries : Std.HashMap Name (Array Name) := {}
   let mut written : Array Name := #[]
   let mut structures : Array Name := #[]
+  let mut inductives : Array Name := #[]
+  let mut readers : Array (Name × Expr × Bool) := #[]
   for (declaration, info) in env.constants.toList do
     let some module := config.moduleOf declaration | continue
-    if (`Kernel.IL.Types).isPrefixOf module && isStructure env declaration && (info matches .inductInfo _) then
-      structures := structures.push declaration
+    if (`Kernel.IL.Types).isPrefixOf module && (info matches .inductInfo _) then
+      if isStructure env declaration then structures := structures.push declaration
+      else inductives := inductives.push declaration
     unless executable module && (info matches .defnInfo _ || info matches .opaqueInfo _) do continue
+    -- A matcher's own body applies every alternative to every binder; what a match reads is read at its use.
+    if (Match.Extension.getMatcherInfo? env declaration).isSome then continue
     let some value := info.value? (allowOpaque := true) | continue
-    readsAt := readsAt.insert declaration (readsOf env value)
+    readers := readers.push (declaration, value, (`Kernel.Admission).isPrefixOf module)
+  let ilTypes : NameSet := (structures ++ inductives).foldl NameSet.insert {}
+  let il (type : Name) : Bool := ilTypes.contains type
+  let mut shapes : Std.HashMap Name (Array AltShape) := {}
+  for (_, value, _) in readers do
+    for used in value.getUsedConstants do
+      if shapes.contains used then continue
+      if let some info := Match.Extension.getMatcherInfo? env used then
+        shapes := shapes.insert used (← matcherShape il used info)
+  for (declaration, value, refuses) in readers do
+    readsAt := readsAt.insert declaration (readsOf env value il shapes refuses)
     let source := sourceOf declaration
     if source != declaration then
       auxiliaries := auxiliaries.insert source ((auxiliaries.getD source #[]).push declaration)
@@ -144,6 +253,7 @@ def scan (config : Config) : MetaM (Array String) := do
   if written.isEmpty then findings := findings.push "G19: found no written declaration, so the scan read nothing"
   -- Each written reader with its auxiliaries, and every generated declaration it reaches with theirs.
   let mut readFields : Std.HashSet (Name × Name) := {}
+  let mut readArguments : Std.HashSet (Name × Nat) := {}
   let mut matched : NameSet := {}
   let mut visited : NameSet := {}
   let mut pending := written.toList
@@ -154,6 +264,7 @@ def scan (config : Config) : MetaM (Array String) := do
     visited := visited.insert next
     let some reads := readsAt.get? next | continue
     readFields := reads.fields.foldl (·.insert ·) readFields
+    readArguments := reads.arguments.foldl (·.insert ·) readArguments
     matched := reads.matched.foldl NameSet.insert matched
     pending := (auxiliaries.getD next #[]).toList ++ pending
     for used in reads.uses do
@@ -168,6 +279,21 @@ def scan (config : Config) : MetaM (Array String) := do
         findings := findings.push
           (s!"G19 {owner}.{field}: read by no non-codec declaration, refused by no admission and marked by no " ++
             exceptionMark)
+  if inductives.isEmpty then
+    findings := findings.push "G19: read no inductive type in Kernel.IL.Types, so the constructor scan read nothing"
+  for type in inductives do
+    let lines := (config.moduleOf type).map config.sources |>.getD #[]
+    let some (.inductInfo induct) := env.find? type | continue
+    for constructor in induct.ctors do
+      let some (.ctorInfo info) := env.find? constructor | continue
+      let names ← forallTelescope info.type fun xs _ => xs.extract info.numParams xs.size |>.mapM fun x => x.fvarId!.getUserName
+      for (argument, name) in (List.range info.numFields).zip names.toList do
+        let justified := [constructor, type].any fun declared =>
+          (rangesOf env declared).any fun ranges => marked lines ranges.selectionRange.pos.line
+        unless readArguments.contains (constructor, argument) || justified do
+          findings := findings.push
+            (s!"G19 {constructor} argument {argument} ({name}): read by no non-codec declaration, refused by no " ++
+              s!"admission and marked by no {exceptionMark}")
   return findings
 
 /-- The last name components that mark a record a contract, `contractName` of [the hub census](hub-census.ts). -/
@@ -365,6 +491,20 @@ structure PrivatelyRead where
 structure Matched where
   left : Nat
   right : Nat
+structure Split where
+  first : Nat
+  second : Nat
+inductive Shape where
+  | circle (radius : Nat)
+  | square (side : Nat)
+  | rect (width height : Nat)
+  | oval (axis : Nat)
+  | hexagon (side : Nat) -- guard-exception(19): refused whole by a seeded admission code
+namespace Admission
+def shapeRefusal (shape : Shape) : Option String := match shape with
+  | .oval _ => some \"shape.oval\"
+  | .circle _ | .square _ | .rect _ _ | .hexagon _ => none
+end Admission
 structure Refused where
   -- guard-exception(19): refused whole by a seeded admission code
   carried : Nat
@@ -387,6 +527,12 @@ end
 private def privateRead (value : PrivatelyRead) : Nat := value.field
 def sum (value : Matched) : Nat := match value with
   | ⟨left, _⟩ => left
+def splitFirst (value : Split) : Nat := let ⟨first, _⟩ := value; first
+def area (shape : Shape) : Nat := match shape with
+  | .circle _ => 3
+  | .square side => side * side
+  | .rect width height => width * height
+  | .oval _ | .hexagon _ => 0
 end Step
 namespace Laws.Step
 structure DemoHooks : Prop where
@@ -430,7 +576,8 @@ def fixtureModuleOf (declaration : Name) : Option Name :=
 handler the kernel uses, and `BEq` and `Ord`), and one whose mark gives no reason. -/
 def expected : List String := [
   "Kernel.Used.unread", "Kernel.ShownOnly.shown", "Kernel.ComparedOnly.compared", "Kernel.HashedOnly.hashed",
-  "Kernel.DefaultedOnly.defaulted", "Kernel.EncodedOnly.encoded", "Kernel.OrderedOnly.ordered", "Kernel.Refused.bare"]
+  "Kernel.DefaultedOnly.defaulted", "Kernel.EncodedOnly.encoded", "Kernel.OrderedOnly.ordered", "Kernel.Refused.bare",
+  "Kernel.Matched.right", "Kernel.Split.second", "Kernel.Shape.circle argument 0 (radius)"]
 
 /-- The seeded unconsumed obligations: a contract record's field only its fill proves, and another fill copies, whole
 or through a lambda applying the copied field to its own arguments. -/
@@ -449,7 +596,10 @@ the internal auxiliary of a recursion over a nested type, by a private declarati
 field or at its structure. -/
 def live : List String := [
   "Kernel.Used.read", "Kernel.WrittenShown.shown", "Kernel.WrittenHashed.hashed", "Kernel.ComparedUsed.key",
-  "Kernel.InnerCompared.deep", "Kernel.Limits.depth", "Kernel.PrivatelyRead.field", "Kernel.Matched.right",
+  "Kernel.InnerCompared.deep", "Kernel.Limits.depth", "Kernel.PrivatelyRead.field", "Kernel.Matched.left",
+  "Kernel.Split.first", "Kernel.Shape.square argument 0 (side)", "Kernel.Shape.rect argument 0 (width)",
+  "Kernel.Shape.rect argument 1 (height)", "Kernel.Tree.node argument 0 (children)", "Kernel.Shape.oval argument 0 (axis)",
+  "Kernel.Shape.hexagon argument 0 (side)",
   "Kernel.Refused.carried", "Kernel.RefusedWhole.first", "Kernel.RefusedWhole.second"]
 
 def selfTest : IO UInt32 := do
