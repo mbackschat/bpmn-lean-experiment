@@ -118,7 +118,7 @@ def enterProperties (write : Ctx → ScopeOccurrenceId → List (String × Value
     write ctx occurrence.scope values { rule := .outward, source := .occurrence (state.keyOf occurrence) } state
 
 /-- An Activity's occurrence began. An input mapping whose source is unavailable, its own or a Call's copied one
-(`Call.inputsUnavailable`), makes the InputSet unavailable, and the occurrence waits for it ([BPMN 2.0.2 §10.4.2](../../docs/reference/bpmn-2.0.2/README.md)), held in
+(`Call.inputsUnavailable`, read in the frame the Call's invocation copies from, its inputs entered), makes the InputSet unavailable, and the occurrence waits for it ([BPMN 2.0.2 §10.4.2](../../docs/reference/bpmn-2.0.2/README.md)), held in
 `FeatureSlots.held` until its scope occurrence is cleared, whether a token, a Scope's implicit start or a compensation
 run began it (#104). A handler and a Multi-Instance instance count as begun by a token, so they may receive a Message or call a process; another
 occurrence no token began may do a task without work, a User Task or a Service Task (`scope.implicitStart` at
@@ -135,8 +135,9 @@ def enterActivity (write : Ctx → ScopeOccurrenceId → List (String × Value) 
   let properties := (payload.work.user?.map (·.properties)).getD []
   if properties.isEmpty then
     let some inputs ← ctx.evaluateMappings found payload.envelope.inputs | .ok (state.hold occurrence, none)
-    if payload.work.call?.any (Call.inputsUnavailable ctx · occurrence state) then .ok (state.hold occurrence, none) else
-    .ok (enterLocal ctx.program header payload inputs occurrence state, some inputs)
+    let entered := enterLocal ctx.program header payload inputs occurrence state
+    if payload.work.call?.any (Call.inputsUnavailable ctx · occurrence entered) then .ok (state.hold occurrence, none) else
+    .ok (entered, some inputs)
   else
     let associations := payload.envelope.inputs.filter fun mapping => decide (mapping.dialect = .dataAssociation)
     let some _ ← ctx.evaluateMappings found associations | .ok (state.hold occurrence, none)

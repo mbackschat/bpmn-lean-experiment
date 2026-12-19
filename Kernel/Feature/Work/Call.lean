@@ -36,7 +36,9 @@ def calledProcess (ctx : Ctx) (header : Header) (work : CallWork) : Except Failu
 occurrence `occurrence` in `state`: a Data Association's source is unavailable (BPMN 2.0.2 §10.4.2,
 `Ctx.evaluateMappingsWith`). A held Activity is Ready, not Running, so `Feature.Work.enterActivity` decides this before
 its begin opens anything (§13.5.4); the called instance is created at its release (§13.3.4). A semantic failure of the
-evaluation is no unavailability: `invoke` raises it in the behaviour. -/
+evaluation is no unavailability: `invoke` raises it in the behaviour. `state` has the Call's frame entered, the one
+`invoke` copies from (`State.ownScope`), so the hold and the copies read the same variables: read before the frame, a
+copy of the Call's own input would hold although its invocation finds it (#373). -/
 def inputsUnavailable (ctx : Ctx) (work : CallWork) (occurrence : Occurrence) (state : State) : Bool :=
   match ctx.evaluateMappings (state.evalContext ctx.program (state.ownScope occurrence.id occurrence.scope))
       (copiedMappings work.inputs) with
@@ -100,9 +102,10 @@ identifier embeds its caller's and the Call's activation (`State.calledInstanceI
 outgrows `Bounds.instanceIdentityBytes` (OD14): under `declarationDepthFirst` it is refused before anything is evaluated,
 by the identifier its activation's provisional number gives (`Ctx.nameFits`); under `orderInvariant`, where that number
 depends on which units ran before, the commit alone refuses it (`Step.boundIdentities`). The Call's entry held it while
-its InputSet was unavailable (`inputsUnavailable`), and nothing its begin did since writes a variable, so its inputs are
-available here; a semantic failure of their evaluation follows the begin's first Conditional evaluation, as a
-Multi-Instance count's does. -/
+its InputSet was unavailable in this frame (`inputsUnavailable`), and no stage of its begin since removes a variable,
+since admission refuses every execution listener (`listener.execution.profile`), so its inputs are available here; a
+semantic failure of their evaluation follows the begin's first Conditional evaluation, as a Multi-Instance count's
+does. -/
 def invoke (ctx : Ctx) (header : Header) (work : CallWork) (occurrence : Occurrence)
     (listen : CalledProcess → ListenerEvent → ScopeOccurrenceId → State → Outcome)
     (stand : ElementId → ScopeOccurrenceId → State → Outcome) (state : State) : Outcome := do

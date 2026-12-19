@@ -76,6 +76,20 @@ test("a Call evaluates its camunda:in copies and business key in its own frame",
   assert.ok(delivered.ok, JSON.stringify(delivered));
 });
 
+test("a Call decides whether its copied Data Input is available in its own frame, where it copies it", () => {
+  const called = withFlows(
+    append(task(activity("T", callWork({ inputs: [mapping("ck", variable("k"), "dataAssociation")] }), own))(base()),
+      start("CS"), activity("CT", userWork(), { incoming: [], outgoing: [] }), end("CE")),
+    flow("CS_out", "CS", "CT"), flow("CE_in", "CT", "CE"));
+  const state = started(decoded({
+    ...called,
+    processes: [{ definition: definitionRef("Called"), children: ["CS", "CT", "CE"], variables: [], executable: true, declarations: [], priorities: { job: null, task: null }, listeners: [] }],
+  }));
+  const root = valuesOf(state.scopes).find((entry) => entry.calledInstance !== null);
+  assert.ok(root !== undefined, "the Call is held although its frame holds the copy's source");
+  assert.deepEqual(new Map(variablesOf(state.variables)).get(root.id), [["ck", { tag: "string", value: "own" }]]);
+});
+
 /**
  * R-56 (c): `T` copies `c = "copied"` out of `Called` and maps the output parameter `p` from it, which CIB runs as the
  * Call's execution ends, after the copies (`ExecutionEntity.java:518-525`); with `raising`, `Called` ends in the

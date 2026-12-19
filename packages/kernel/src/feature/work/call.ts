@@ -103,7 +103,9 @@ export function calledProcess(ctx: Ctx, header: Header, work: CallWork): Result<
  * InputSet unavailable to the occurrence `occurrence` in `state`: a Data Association's source is unavailable (BPMN 2.0.2
  * §10.4.2, `ctxEvaluateMappingsWith`). A held Activity is Ready, not Running, so `feature/work.ts#enterActivity`
  * decides this before its begin opens anything (§13.5.4); the called instance is created at its release (§13.3.4). A
- * semantic failure of the evaluation is no unavailability: `invoke` raises it in the behaviour.
+ * semantic failure of the evaluation is no unavailability: `invoke` raises it in the behaviour. `state` has the Call's
+ * frame entered, the one `invoke` copies from (`ownScope`), so the hold and the copies read the same variables: read
+ * before the frame, a copy of the Call's own input would hold although its invocation finds it (#373).
  */
 export function inputsUnavailable(ctx: Ctx, work: CallWork, occurrence: Occurrence, state: State): boolean {
   const evaluated = ctxEvaluateMappings(ctx, evalContext(state, ctx.program, ownScope(state, occurrence.id, occurrence.scope)), copiedMappings(work.inputs));
@@ -117,9 +119,10 @@ export function inputsUnavailable(ctx: Ctx, work: CallWork, occurrence: Occurren
  * outgrows `Bounds.instanceIdentityBytes` (OD14): under `declarationDepthFirst` it is refused before anything is
  * evaluated, by the identifier its activation's provisional number gives (`ctxNameFits`); under `orderInvariant`, where
  * that number depends on which units ran before, the commit alone refuses it (`boundIdentities`). The Call's entry
- * held it while its InputSet was unavailable (`inputsUnavailable`), and nothing its begin did since writes a variable,
- * so its inputs are available here; a semantic failure of their evaluation follows the begin's first Conditional
- * evaluation, as a Multi-Instance count's does.
+ * held it while its InputSet was unavailable in this frame (`inputsUnavailable`), and no stage of its begin since
+ * removes a variable, since admission refuses every execution listener (`listener.execution.profile`), so its inputs
+ * are available here; a semantic failure of their evaluation follows the begin's first Conditional evaluation, as a
+ * Multi-Instance count's does.
  */
 /**
  * Lean's `inputCopies`: the Call's input copies (`camunda:in`) evaluated on its own frame (`ownScope`), as CIB evaluates
