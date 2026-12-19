@@ -348,14 +348,6 @@ def afterFiring (state : State) (item : OpenItem) : State × Option OccurrenceId
     | some next =>
       ((closed.openSubscription (.timer next) item.element item.scope item.site).1, some item.id.occurrence)
 
-/-- The variables a firing sets on its receiver's own scope and on the scope it triggers (CIB-EXT-0025): only a Message
-delivery carries them (`MessageCorrelationBuilder#setVariablesLocal`, `#setVariablesToTriggeredScope`). -/
-def firedTargets : Fired → List (String × Value) × List (String × Value)
-  | .message delivery => (delivery.localVariables, delivery.triggeredScopeVariables)
-  | .timer _ => ([], [])
-  | .signal _ => ([], [])
-  | .condition _ => ([], [])
-
 /-- A boundary marked `asyncBefore` fired (R-37): CIB writes the trigger's payload and cancels an interrupting boundary's
 host at the firing, then makes the boundary's start a job (`EventHandlerImpl.java:55-74`, `PvmExecutionImpl.java:632-648`).
 The host's withdrawal drops the fired item with its reservation, as it hangs on the host, a Message item that does not
@@ -380,11 +372,13 @@ def standBoundary (hooks : SubscriptionsHooks) (ctx : Ctx) (boundary : Boundary)
 /-- A boundary fired on its `host` (`ItemSite.boundary`): an interrupting one cancels its host, a non-interrupting one leaves
 it running; either way the boundary's occurrence begins and leaves on its flows in the host's scope (BPMN 2.0.2 §13.5.3,
 §10.5.6), or, where the boundary is marked `asyncBefore`, its job stands instead (`standBoundary`). Values that name a
-local of the host's own frame are refused (`hostLocalFree`). -/
+local of the host's own frame are refused (`hostLocalFree`); a Message delivery's local and triggered-scope values are
+written first (`boundaryTargets`). -/
 def fireBoundary (hooks : SubscriptionsHooks) (ctx : Ctx) (boundary : Boundary) (host : OccurrenceId) (item : OpenItem)
     (fired : Fired) (state : State) : Outcome := do
   let (state, values) ← admitFiring hooks ctx boundary.subscription item fired state
   hostLocalFree state host values
+  let state ← boundaryTargets ctx boundary host item fired state
   if boundary.envelope.asyncBefore then standBoundary hooks ctx boundary host item values state
   else if boundary.interrupting then
     if (state.occurrence? host).isNone then .error (.semanticFailure .invariant "boundary-host-gone")
@@ -397,10 +391,12 @@ def fireBoundary (hooks : SubscriptionsHooks) (ctx : Ctx) (boundary : Boundary) 
 
 /-- A catch Event fired; an Event-Based Gateway arm (`ItemSite.arm`) also completes its `gateway`, which disarms the other
 arms. CIB sets the values on the catch's own execution (`EventHandlerImpl.java:56-58`), so one of a name the catch's
-frame holds (R-16) is that local and ends with the catch; the others are written outward. -/
+frame holds (R-16) is that local and ends with the catch; the others are written outward. A Message delivery's local and
+triggered-scope values are written first (`catchTargets`). -/
 def fireCatch (hooks : SubscriptionsHooks) (ctx : Ctx) (subscription : Subscription) (gateway : Option OccurrenceId)
     (item : OpenItem) (fired : Fired) (state : State) : Outcome := do
   let (state, values) ← admitFiring hooks ctx subscription item fired state
+  let state ← catchTargets ctx gateway item fired state
   let state := state.closeItem item.id
   let state := match gateway with
     | some gateway => (state.disarm gateway).signal (.complete gateway (.flows []) (.values []) .outward)
@@ -435,13 +431,14 @@ def standFired (hooks : SubscriptionsHooks) (ctx : Ctx) (eventSubProcess : Eleme
 /-- An Event Sub-Process start fired: an interrupting start closes and at once withdraws the boundaries of the
 Sub-Process it interrupts (`State.withdrawHost`, CIB-INT-0044) and every item inside its scope occurrence, so a later
 receiver of the same stimulus finds them gone; a non-interrupting one continues as `afterFiring` says. The scopes
-feature starts the occurrence, which begins the start Event with the reservation, if any; the values
-the firing admitted are written outward from the new occurrence once it is entered (`Step.writeStart`), never installed
-as its locals; a Message delivery's triggered-scope values ride the begin (`BeginRequest.locals`) and are installed as the
-new occurrence's own (`Step.installLocals`). A start that stands its `asyncBefore` as a job (`Program.standingScopeStart?`, R-37) hands the Event
-Sub-Process no reservation, since the job's run begins the start afresh: an interrupting one's reservation goes with the
-scope occurrence it clears, as it lies there; a closed Timer's, which nothing would clear, is cancelled. An Event
-Sub-Process that stands its own `asyncBefore` (`Program.standsParent`, R-06) fires through `standFired`. -/
+feature starts the occurrence, which begins the start Event with the reservation, if any; the values the firing admitted
+are written outward from the new occurrence once it is entered (`Step.writeStart`), never installed as its locals; a
+Message delivery's triggered-scope values ride the begin (`BeginRequest.locals`) and are installed as the new
+occurrence's own (`Step.installLocals`), its local ones written first (`eventStartTargets`). A start that stands its
+`asyncBefore` as a job (`Program.standingScopeStart?`, R-37) hands the Event Sub-Process no reservation, since the job's
+run begins the start afresh: an interrupting one's reservation goes with the scope occurrence it clears, as it lies
+there; a closed Timer's, which nothing would clear, is cancelled. An Event Sub-Process that stands its own `asyncBefore`
+(`Program.standsParent`, R-06) fires through `standFired`. -/
 def fireEventStart (hooks : SubscriptionsHooks) (ctx : Ctx) (eventSubProcess : ElementId) (item : OpenItem) (fired : Fired) (state : State) :
     Outcome := do
   let start := (ctx.program.element? eventSubProcess).bind (·.scope?) |>.bind fun (_, payload) => ctx.eventStart payload
@@ -449,6 +446,7 @@ def fireEventStart (hooks : SubscriptionsHooks) (ctx : Ctx) (eventSubProcess : E
   | none => .error (.semanticFailure .invariant "event-start-without-event-subprocess")
   | some (subscription, interrupting) =>
     let (state, values) ← admitFiring hooks ctx subscription item fired state
+    let state ← eventStartTargets ctx eventSubProcess item fired state
     let standing := ctx.program.standingScopeStart? eventSubProcess == some item.element
     let locals := (firedTargets fired).2
     if ctx.program.standsParent eventSubProcess then standFired hooks ctx eventSubProcess interrupting item values state

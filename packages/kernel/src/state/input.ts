@@ -125,7 +125,7 @@ export interface TransientMark {
  * (`delivery-variables-not-admitted`) unless the profile selects `DeliveryVariables.Installs`. CIB's three variable
  * targets are three lists, since one correlation may set all three (`EventHandlerImpl.java:56-70`): `variables` outward
  * from the receiving execution, `localVariables` on it, and `triggeredScopeVariables` on the scope the firing triggers;
- * the last two are refused until H3 (`feature/subscriptions/delivery.ts#delivered`).
+ * where the last two land is the receiver's (`feature/subscriptions/delivery.ts#firedTargets`).
  */
 export interface DeliveryInput {
   readonly occurrence: OccurrenceRef;

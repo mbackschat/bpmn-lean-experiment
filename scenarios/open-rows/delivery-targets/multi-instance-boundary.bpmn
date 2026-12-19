@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions
+  xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"
+  xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+  xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+  id="Definitions_MultiInstanceBoundary"
+  targetNamespace="urn:bpmn-lean:scenarios:delivery-targets:multi-instance-boundary">
+  <bpmn:message id="Message_Note" name="note" />
+  <bpmn:process id="Process_MultiInstanceBoundary" isExecutable="true">
+    <bpmn:startEvent id="Start" />
+    <bpmn:sequenceFlow id="Flow_Start_Review" sourceRef="Start" targetRef="Review" />
+    <bpmn:userTask id="Review" name="Review">
+      <bpmn:multiInstanceLoopCharacteristics isSequential="false">
+        <bpmn:loopCardinality xsi:type="bpmn:tFormalExpression">2</bpmn:loopCardinality>
+        <bpmn:completionCondition xsi:type="bpmn:tFormalExpression">${stop}</bpmn:completionCondition>
+      </bpmn:multiInstanceLoopCharacteristics>
+    </bpmn:userTask>
+    <bpmn:sequenceFlow id="Flow_Review_Conclude" sourceRef="Review" targetRef="Conclude" />
+    <bpmn:userTask id="Conclude" name="Conclude" />
+    <bpmn:sequenceFlow id="Flow_Conclude_End" sourceRef="Conclude" targetRef="End" />
+    <bpmn:endEvent id="End" />
+    <bpmn:boundaryEvent id="Halt" attachedToRef="Review" cancelActivity="false">
+      <bpmn:messageEventDefinition id="Definition_Halt" messageRef="Message_Note" />
+    </bpmn:boundaryEvent>
+    <bpmn:sequenceFlow id="Flow_Halt_HaltEnd" sourceRef="Halt" targetRef="HaltEnd" />
+    <bpmn:endEvent id="HaltEnd" />
+  </bpmn:process>
+</bpmn:definitions>

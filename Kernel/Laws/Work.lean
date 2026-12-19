@@ -631,8 +631,10 @@ theorem triggerActivity_keeps {inv : State → Prop} (ops : WorkOps program inv)
   all_goals try simp only [bind, Except.bind] at ran
   all_goals repeat' split at ran
   all_goals cases ran
-  all_goals exact (ops.complete _ _ _ _ _ holds member (.inr (.inl (by simp_all))) (ops.activity _ _ _ activity)
-    fun _ same => by cases same)
+  all_goals
+    obtain ⟨written, items⟩ := Laws.Hooks.frameWrite_keeps ops.write holds ‹ctx.frameWrite _ _ _ = .ok _›
+    exact ops.complete _ _ _ _ _ written (items ▸ member) (.inr (.inl (by simp_all))) (ops.activity _ _ _ activity)
+      fun _ same => by cases same
 
 /-- An occurrence's local writes queue at most one write. -/
 theorem localWrites_queues {place : Feature.Work.LocalPlace} {source : WriteSource} {scope : ScopeOccurrenceId}
@@ -1020,7 +1022,11 @@ theorem triggerActivity_message {hooks : Feature.Work.WorkHooks} {ctx : Ctx} {he
             | false, some _ => .error (.rejected "message-payload-not-accepted")
             | false, none => .ok []
           admitValues ctx.program.options.bounds (delivery.variables.map (·.2))
-          .ok (state.signal (.complete item.id.occurrence .outgoing (.values (mapped ++ delivery.variables)) .outward))) := by
+          if !delivery.triggeredScopeVariables.isEmpty then
+            .error (.unsupported "delivery-variables-triggered-scope-receive-task")
+          else
+            let state ← ctx.frameWrite item.id.occurrence delivery.localVariables state
+            .ok (state.signal (.complete item.id.occurrence .outgoing (.values (mapped ++ delivery.variables)) .outward))) := by
   unfold Feature.Work.triggerActivity
   simp only [waits]
   rfl

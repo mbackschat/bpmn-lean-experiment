@@ -78,7 +78,7 @@ A reason citing `DECISIONS-S` or `DECISIONS-J` cites the root's stage S or J dec
 | S3 | the job shape: one job per outgoing flow after an `asyncAfter` Activity completed, a job subject, the failure, the job's resumption through an existing entry point (no stored begin request: [commit invariant](../kernel/ARCHITECTURE-SPEC.md#runtime-state-and-step)), the effect retry due time, CIB's job defaults as profile data; the default retry count landed (`5b9c18c4a`, `ProfileOptions.defaultJobRetries`, CIB-CFG-0022), the closure budget as `Bounds` fields (`a6564eade`) |
 | S5 | `CommandAction.raiseError` and `raiseEscalation` on a User Task, refused until H3; landed (`5e28cc46e`) |
 | S6 | variable commands address an instance or an occurrence (`CommandSubject`) and may be local; a local write without a scope is refused for good (CIB-LIM-0099); landed (`5e28cc46e`) |
-| S7 | a delivery's and a publication's local and triggered-scope variables, refused until H2/H3; landed (`ce58011dc`) |
+| S7 | a delivery's and a publication's local and triggered-scope variables, refused until H2/H3; landed (`ce58011dc`). S7a, a delivery's at its four receivers, filled (2026-12-19; CIB-EXT-0025, CIB-LIM-0197); S7b, a publication's, held behind [#337](https://github.com/mbackschat/bpmn-lean-experiment/issues/337) Tier 2 ([hub classes](../kernel/HUB-CLASSES-REGISTER.md)) |
 | S8 | a publication's cardinality (`exactlyOne`, `all`), `all` refused until a reviewed contract; landed (`ce58011dc`) |
 | S9 | instance and job suspension state with `suspend`/`activate` commands, refused until O-S-2; landed (`d00d52fd6`), a Timer's and an effect's job suspension (`7ee1237af`) |
 | S10 | a population withdrawal of a deployment, refused until P2; landed (`f54a57d3a`) |

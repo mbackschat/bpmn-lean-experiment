@@ -644,15 +644,18 @@ def cancelIncidentProcess (_ : Ctx) (state : State) : Outcome :=
 against the task's one Data Output (BPMN 2.0.2 §13.3.3; §10.4.1 "Receive Task Mapping"). A task with a Data Output
 requires a payload (`message-payload-required`) and writes it through its outputs (`WorkHooks.payloadBindings`); a task
 without one rejects a payload (`message-payload-not-accepted`), where BPMN lets it "not flow" (§10.4.1), account P1's
-restriction. The wait models no key, since admission refuses a Receive Task correlation (`work.receive.correlation`),
-so a criterion is an API criterion: `unsupported` under `modeledKey`, which does not select one, and checked in the
-task's own scope under `apiCriteria` (`WorkHooks.criteriaHold`), as a Message subscription checks it. The delivery's own
+restriction. The wait models no key, since admission refuses a Receive Task correlation (`work.receive.correlation`), so
+a criterion is an API criterion: `unsupported` under `modeledKey`, which does not select one, and checked in the task's
+own scope under `apiCriteria` (`WorkHooks.criteriaHold`), as a Message subscription checks it. The delivery's own
 variables follow the mapped outputs among the completion's writes, as on a catch (CIB-EXT-0025); `Hooks.delivered`
-admits them only under `DeliveryVariables.installs`. A delivery waits for its item (`Laws.State.FiredFits`), so
-`activity-message-without-message` is unreachable from a well-formed state (`Laws.Work.triggerActivity_message`); the
-check stays. A Timer's fire is a timeout listener's (`fireTimeout`): its site stands at an Activity and holds a Timer, so
-neither `activity-timer-without-timer` nor `Feature.Subscriptions.trigger`'s arm at that site is reachable on either path
-a fire takes (`Proofs.Step.timerFire_activity`, `Proofs.Step.dispatchFire_activity`). -/
+admits them only under `DeliveryVariables.installs`. Its local ones land in the task's frame first (`Ctx.frameWrite`): a
+Receive Task with a Message is its own CIB scope and event scope (`BpmnParse.java:2753-2756`). CIB keeps its
+triggered-scope ones in a map no later operation of the task reads (`EventHandlerImpl.java:64-69`, CIB-LIM-0197), so
+they are refused. A delivery waits for its item (`Laws.State.FiredFits`), so `activity-message-without-message` is
+unreachable from a well-formed state (`Laws.Work.triggerActivity_message`); the check stays. A Timer's fire is a timeout
+listener's (`fireTimeout`): its site stands at an Activity and holds a Timer, so neither `activity-timer-without-timer`
+nor `Feature.Subscriptions.trigger`'s arm at that site is reachable on either path a fire takes
+(`Proofs.Step.timerFire_activity`, `Proofs.Step.dispatchFire_activity`). -/
 def triggerActivity (hooks : WorkHooks) (ctx : Ctx) (_ : Header) (payload : ActivityPayload) (item : OpenItem)
     (fired : Fired) (state : State) : Outcome :=
   match fired with
@@ -681,7 +684,12 @@ def triggerActivity (hooks : WorkHooks) (ctx : Ctx) (_ : Header) (payload : Acti
             | false, some _ => .error (.rejected "message-payload-not-accepted")
             | false, none => .ok []
           admitValues ctx.program.options.bounds (delivery.variables.map (·.2))
-          .ok (state.signal (.complete item.id.occurrence .outgoing (.values (mapped ++ delivery.variables)) .outward))
+          if !delivery.triggeredScopeVariables.isEmpty then
+            -- dynamic-only(extension CIB-LIM-0197): a delivery's lists are its caller's
+            .error (.unsupported "delivery-variables-triggered-scope-receive-task")
+          else
+            let state ← ctx.frameWrite item.id.occurrence delivery.localVariables state
+            .ok (state.signal (.complete item.id.occurrence .outgoing (.values (mapped ++ delivery.variables)) .outward))
 
 /-- `Hooks.completeCall`: only a Call Activity starts a called instance. -/
 def completeCall (hooks : WorkHooks) (ctx : Ctx) (header : Header) (payload : ActivityPayload) (root : ScopeOccurrence)

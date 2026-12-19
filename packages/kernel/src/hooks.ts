@@ -127,7 +127,7 @@ import {
   spelledRole,
   activationRoleIsElement, activationRoleSharesCounter, siteRole, siteView,
   localScope, ownVariables, failedWith, type Answers,
-  outputValues,
+  outputValues, occurrenceSource,
 } from "./state.js";
 // Lean's `Kernel.Hooks` re-exports `Kernel.State.Removal` to the features and `Kernel.Step`; so does this module, which
 // keeps the removal module's direct importers to this hub (guard 15).
@@ -642,10 +642,37 @@ export function ctxRunsAsInstance(ctx: Ctx, state: State, element: ElementId, sc
  * non-passive open item and an arrival parked or held at a join are each another path, as CIB keeps a concurrent
  * execution for each, an inactive one for an arrival waiting at a join. Every reader of that fact asks here: an instance
  * end that reruns output parameters (`ctxRerunsOutputs`), a raise caught at a busy called root (`propagation.ts`'s
- * `passCallOutputs`) and a local value of an element without a frame (`localPlace` in `feature/work.ts`).
+ * `passCallOutputs`), a local value of an element without a frame (`localPlace` in `feature/work.ts`) and a delivery's
+ * triggered-scope values at an interrupting boundary (`boundaryTargets` in `feature/subscriptions.ts`).
  */
 export function ctxLastPath(ctx: Ctx, state: State, scope: ScopeOccurrenceId, id: OccurrenceId): boolean {
   return idleWithout(state, ctxPositionLe(ctx, state), scope, id);
+}
+
+/**
+ * Lean's `Ctx.frameWrite`: a delivery's values that CIB sets on its receiver's own execution (CIB-EXT-0025,
+ * `setVariablesLocal`), queued as a write into the frame of the receiving occurrence `owner` (`localScope`): CIB parses a
+ * catch outside an Event-Based Gateway, a Receive Task with a Message and a boundary's host as a scope (R-49), so the
+ * values end with it. Under `LocalValues.OutputSet` no receiver keeps a frame, so they are refused, never moved outward;
+ * under `ActivityLocals` a frame that does not stand takes none, which rests on R-49's unproved fact that a begun
+ * occurrence's frame stands.
+ */
+export function ctxFrameWrite(ctx: Ctx, owner: OccurrenceId, values: readonly Binding[], state: State): Result<State> {
+  if (values.length === 0) return committed(state);
+  const selected = ctx.program.options.localValues;
+  switch (selected) {
+    case LocalValues.OutputSet:
+      // dynamic-only(mechanism CIB-EXT-0025): whether a delivery sets local values is its caller's
+      return failed(FailureTag.Unsupported, "delivery-variables-without-frame");
+    case LocalValues.ActivityLocals: {
+      const frame = localScope(state, owner);
+      if (frame === null) return committed(state);
+      return committed(signal(state, {
+        tag: SignalTag.Write, scope: frame, writes: values, writer: { rule: WriteRule.Own, source: occurrenceSource(state, owner) },
+      }));
+    }
+  }
+  return assertNever(selected);
 }
 
 /**

@@ -354,10 +354,28 @@ included. It is the kernel's reading of whether CIB runs that path on a concurre
 (`PvmAtomicOperationActivityEnd.java:75-88`): a queued token, a begun occurrence, a child scope occurrence, a non-passive
 open item and an arrival parked or held at a join are each another path, as CIB keeps a concurrent execution for each,
 an inactive one for an arrival waiting at a join. Every reader of that fact asks here: an instance end that reruns
-output parameters (`rerunsOutputs`), a raise caught at a busy called root (`Feature.Propagation.passCallOutputs`) and a
-local value of an element without a frame (`Feature.Work.localPlace`). -/
+output parameters (`rerunsOutputs`), a raise caught at a busy called root (`Feature.Propagation.passCallOutputs`), a
+local value of an element without a frame (`Feature.Work.localPlace`) and a delivery's triggered-scope values at an
+interrupting boundary (`Feature.Subscriptions.boundaryTargets`). -/
 def Ctx.lastPath (ctx : Ctx) (state : State) (scope : ScopeOccurrenceId) (id : OccurrenceId) : Bool :=
   state.idleWithout ctx.positionLe scope id
+
+/-- A delivery's values that CIB sets on its receiver's own execution (CIB-EXT-0025, `setVariablesLocal`), queued as a
+write into the frame of the receiving occurrence `owner` (`State.localScope?`): CIB parses a catch outside an
+Event-Based Gateway, a Receive Task with a Message and a boundary's host as a scope (R-49), so the values end with it.
+Under `LocalValues.outputSet` no receiver keeps a frame, so they are refused, never moved outward; under
+`activityLocals` a frame that does not stand takes none, which rests on R-49's unproved fact that a begun occurrence's
+frame stands. -/
+def Ctx.frameWrite (ctx : Ctx) (owner : OccurrenceId) (values : List (String × Value)) (state : State) :
+    Except Failure State :=
+  if values.isEmpty then .ok state else
+  match ctx.program.options.localValues with
+  -- dynamic-only(mechanism CIB-EXT-0025): whether a delivery sets local values is its caller's
+  | .outputSet => .error (.unsupported "delivery-variables-without-frame")
+  | .activityLocals =>
+    match state.localScope? owner with
+    | some frame => .ok (state.signal (.write frame values { rule := .own, source := state.occurrenceSource owner }))
+    | none => .ok state
 
 /-- Whether a Terminate End in `scope` ends the process instance abnormally (CIB-INT-0007): the instance's own root under
 `AbnormalScopeEnd.withoutOutflow`, since "the entire Process is abnormally terminated" (BPMN 2.0.2 §13.5.6). CIB completes

@@ -275,6 +275,66 @@ structure SubscriptionsOps (program : Program) (inv : State → Prop) : Prop whe
     inv (((state.closeItem item.id).signal (.complete item.id.occurrence (.flows []) (.values []) .outward)).signal
       (.fire target.id (.signal { trigger := .signal address .broadcast })))
 
+/-- At an arm a delivery's values write nothing; at a catch's own wait they are its frame write. -/
+theorem catchTargets_arm {ctx : Ctx} {gateway : OccurrenceId} {item : OpenItem} {fired : Fired} {state after : State}
+    (ran : Feature.Subscriptions.catchTargets ctx (some gateway) item fired state = .ok after) : after = state := by
+  unfold Feature.Subscriptions.catchTargets at ran
+  dsimp only at ran
+  split at ran
+  · exact (Except.ok.inj ran).symm
+  · cases ran
+
+/-- A boundary's delivery values leave the state as it was or queue one write. -/
+theorem boundaryTargets_ok {ctx : Ctx} {boundary : Boundary} {host : OccurrenceId} {item : OpenItem} {fired : Fired}
+    {state after : State} (ran : Feature.Subscriptions.boundaryTargets ctx boundary host item fired state = .ok after) :
+    after = state ∨ ∃ scope values writer, after = state.signal (.write scope values writer) := by
+  unfold Feature.Subscriptions.boundaryTargets at ran
+  dsimp only at ran
+  split at ran
+  · split at ran
+    · exact .inl (Except.ok.inj ran).symm
+    · exact (Laws.Hooks.frameWrite_ok ran).imp_right fun ⟨frame, writer, same⟩ => ⟨frame, _, writer, same⟩
+  · split at ran
+    · exact .inr ⟨_, _, _, (Except.ok.inj ran).symm⟩
+    · cases ran
+
+/-- A boundary's delivery values keep `inv` and the open items. -/
+theorem boundaryTargets_keeps {inv : State → Prop} (ops : SubscriptionsOps program inv) {ctx : Ctx} {boundary : Boundary}
+    {host : OccurrenceId} {item : OpenItem} {fired : Fired} {state after : State} (holds : inv state)
+    (ran : Feature.Subscriptions.boundaryTargets ctx boundary host item fired state = .ok after) :
+    inv after ∧ after.openItems = state.openItems := by
+  rcases boundaryTargets_ok ran with rfl | ⟨_, _, _, rfl⟩
+  · exact ⟨holds, rfl⟩
+  · exact ⟨ops.write _ _ _ _ holds, by rw [Laws.State.signal_eq]⟩
+
+/-- An Event Sub-Process start's delivery values keep `inv` and the open items. -/
+theorem eventStartTargets_ok {ctx : Ctx} {eventSubProcess : ElementId} {item : OpenItem} {fired : Fired}
+    {state after : State} (ran : Feature.Subscriptions.eventStartTargets ctx eventSubProcess item fired state = .ok after) :
+    after = state ∨ ∃ scope values writer, after = state.signal (.write scope values writer) := by
+  unfold Feature.Subscriptions.eventStartTargets at ran
+  dsimp only at ran
+  split at ran
+  · cases ran
+  split at ran
+  · cases ran
+  split at ran
+  · exact .inl (Except.ok.inj ran).symm
+  · exact .inr ⟨_, _, _, (Except.ok.inj ran).symm⟩
+
+theorem eventStartTargets_keeps {inv : State → Prop} (ops : SubscriptionsOps program inv) {ctx : Ctx}
+    {eventSubProcess : ElementId} {item : OpenItem} {fired : Fired} {state after : State} (holds : inv state)
+    (ran : Feature.Subscriptions.eventStartTargets ctx eventSubProcess item fired state = .ok after) :
+    inv after ∧ after.openItems = state.openItems := by
+  rcases eventStartTargets_ok ran with rfl | ⟨_, _, _, rfl⟩
+  · exact ⟨holds, rfl⟩
+  · exact ⟨ops.write _ _ _ _ holds, by rw [Laws.State.signal_eq]⟩
+
+theorem catchTargets_wait {ctx : Ctx} {item : OpenItem} {fired : Fired} {state after : State}
+    (ran : Feature.Subscriptions.catchTargets ctx none item fired state = .ok after) :
+    ∃ values, ctx.frameWrite item.id.occurrence values state = .ok after := by
+  unfold Feature.Subscriptions.catchTargets at ran
+  exact ⟨_, ran⟩
+
 /-- `Hooks.leave` keeps `inv` and is the completing occurrence's disarming. -/
 theorem leave_keeps {inv : State → Prop} (ops : SubscriptionsOps program inv) {ctx : Ctx} {occurrence : Occurrence}
     {state after : State} (holds : inv state) (ran : Feature.Subscriptions.leave ctx occurrence state = .ok after) :
@@ -1525,6 +1585,9 @@ theorem trigger_keeps {inv : State → Prop} {ctx : Ctx} (ops : SubscriptionsOps
       obtain ⟨⟨admitted, values⟩, admission, ran⟩ := ok_bind ran
       cases admitFiring_state admission
       obtain ⟨_, _, ran⟩ := ok_bind ran
+      obtain ⟨written, writing, ran⟩ := ok_bind ran
+      obtain ⟨holds, items⟩ := boundaryTargets_keeps ops holds writing
+      replace member : item ∈ itemList written.openItems := items ▸ member
       dsimp only at ran
       split at ran
       · exact standBoundary_keeps ops holds member ‹item.site = _› bounded stand ran
@@ -1537,7 +1600,7 @@ theorem trigger_keeps {inv : State → Prop} {ctx : Ctx} (ops : SubscriptionsOps
           · exact ops.interruptComplete _ _ _ _ _ holds member (by simp [‹item.site = _›]) fun _ same => by
               cases same; exact fun _ inside => boundary_lists ‹_› inside
           · contradiction
-      · rcases afterFiring_cases state item with same | same | ⟨detail, timed, same⟩ <;> rw [same] at ran <;> cases ran <;>
+      · rcases afterFiring_cases written item with same | same | ⟨detail, timed, same⟩ <;> rw [same] at ran <;> cases ran <;>
           rw [Laws.Hooks.fire_eq] <;> split <;> first | contradiction | skip
         · exact ops.occur _ _ _ _ _ holds member (named ▸ bounded) named fun _ same => by
             cases same; exact fun _ inside => boundary_lists ‹_› inside
@@ -1552,6 +1615,8 @@ theorem trigger_keeps {inv : State → Prop} {ctx : Ctx} (ops : SubscriptionsOps
       unfold Feature.Subscriptions.fireCatch at ran
       obtain ⟨⟨admitted, values⟩, admission, ran⟩ := ok_bind ran
       cases admitFiring_state admission
+      obtain ⟨written, writing, ran⟩ := ok_bind ran
+      cases catchTargets_arm writing
       cases ran
       exact ops.gatewayComplete _ _ _ _ _ holds member (by rw [Laws.State.openItem_attachedTo_def, sited]; simp)
         fun _ same => by cases same
@@ -1562,8 +1627,11 @@ theorem trigger_keeps {inv : State → Prop} {ctx : Ctx} (ops : SubscriptionsOps
       unfold Feature.Subscriptions.fireCatch at ran
       obtain ⟨⟨admitted, values⟩, admission, ran⟩ := ok_bind ran
       cases admitFiring_state admission
+      obtain ⟨written, writing, ran⟩ := ok_bind ran
+      obtain ⟨_, writes⟩ := catchTargets_wait writing
+      obtain ⟨writtenHolds, items⟩ := Laws.Hooks.frameWrite_keeps ops.write holds writes
       cases ran
-      exact ops.closeComplete _ _ _ _ holds member (by simp [‹item.site = _›]) fun _ same => by cases same
+      exact ops.closeComplete _ _ _ _ writtenHolds (items ▸ member) (by simp [‹item.site = _›]) fun _ same => by cases same
     · cases ran
   · split at ran
     · obtain ⟨⟨header, payload⟩, typed, parent⟩ := Option.bind_eq_some_iff.mp ‹_›
@@ -1587,6 +1655,9 @@ theorem trigger_keeps {inv : State → Prop} {ctx : Ctx} (ops : SubscriptionsOps
       · cases ran
       · obtain ⟨⟨admitted, values⟩, admission, ran⟩ := ok_bind ran
         cases admitFiring_state admission
+        obtain ⟨written, writing, ran⟩ := ok_bind ran
+        obtain ⟨holds, items⟩ := eventStartTargets_keeps ops holds writing
+        replace member : item ∈ itemList written.openItems := items ▸ member
         dsimp only at ran
         split at ran
         · exact standFired_keeps ops holds member ‹item.site = _› reservable repeatable (clear _) stand ran
@@ -1595,7 +1666,7 @@ theorem trigger_keeps {inv : State → Prop} {ctx : Ctx} (ops : SubscriptionsOps
           split
           · exact ops.insideStand _ _ _ _ _ holds member ‹item.site = _› linked
           · exact ops.insideBegin _ _ _ _ _ holds member ‹item.site = _› start linked
-        · rcases afterFiring_cases state item with same | same | ⟨detail, timed, same⟩ <;> rw [same] at ran <;>
+        · rcases afterFiring_cases written item with same | same | ⟨detail, timed, same⟩ <;> rw [same] at ran <;>
             split at ran <;> cases ran
           · exact ops.bareBegin _ _ _ _ _ holds member linked
           · exact ops.bareBegin _ _ _ _ _ holds member linked
@@ -2337,6 +2408,16 @@ theorem trigger_takes {hooks : Feature.Subscriptions.SubscriptionsHooks} {ctx : 
       obtain ⟨⟨admitted, values⟩, admission, ran⟩ := ok_bind ran
       cases admitFiring_state admission
       obtain ⟨_, _, ran⟩ := ok_bind ran
+      obtain ⟨written, writing, ran⟩ := ok_bind ran
+      obtain ⟨items, ready, indexed⟩ : written.openItems = state.openItems ∧
+          Laws.State.RangeKeyed (written.closeItem item.id) ∧ Laws.State.AttachedIndexed (written.closeItem item.id) := by
+        rcases boundaryTargets_ok writing with rfl | ⟨_, _, _, rfl⟩
+        · exact ⟨rfl, ready, indexed⟩
+        · have keyed := formed.rangeKeyed
+          refine ⟨by rw [Laws.State.signal_eq], rangeKeyed_closeItem ?_ item.id,
+            Laws.State.closeItem_attached (by rw [Laws.State.signal_eq]; exact formed.attached) item.id⟩
+          rw [Laws.State.signal_eq]
+          exact ⟨keyed.scopes, keyed.occurrences, keyed.occurrenceScopes, keyed.items, keyed.itemScopes, keyed.held⟩
       dsimp only at ran
       split at ran
       · rename_i marked; rw [unmarked _ _ located] at marked; cases marked
@@ -2347,12 +2428,12 @@ theorem trigger_takes {hooks : Feature.Subscriptions.SubscriptionsHooks} {ctx : 
           refine .inr fun left inside => ?_
           rw [Laws.Hooks.fire_eq] at inside
           have kept := itemsWithin_signal _ _ left inside
-          have kept : left ∈ itemList (((state.closeItem item.id).withdrawOccurrence host).withdrawHeldOf host).openItems := by
+          have kept : left ∈ itemList (((written.closeItem item.id).withdrawOccurrence host).withdrawHeldOf host).openItems := by
             rw [ite_eq_left ‹boundary.interrupting = true›] at kept
             exact itemsWithin_signal _ (.cancel host) left kept
           have gone := withdrawOccurrence_items ready indexed host left (itemsWithin_withdrawHeldOf _ host left kept)
           have := gone.1
-          rw [Laws.State.closeItem_eq] at this
+          rw [Laws.State.closeItem_eq, items] at this
           refine ⟨(closing left this).1, (closing left this).2, fun other same => ?_⟩
           rw [Laws.State.openItem_attachedTo_def, sited] at same
           obtain rfl : host = other := by simpa using same
@@ -2366,6 +2447,8 @@ theorem trigger_takes {hooks : Feature.Subscriptions.SubscriptionsHooks} {ctx : 
       unfold Feature.Subscriptions.fireCatch at ran
       obtain ⟨⟨admitted, values⟩, admission, ran⟩ := ok_bind ran
       cases admitFiring_state admission
+      obtain ⟨written, writing, ran⟩ := ok_bind ran
+      cases catchTargets_arm writing
       cases ran
       refine .inr fun left inside => ?_
       have kept := itemsWithin_signal _ _ left (itemsWithin_signal _ _ left inside)
@@ -2384,10 +2467,16 @@ theorem trigger_takes {hooks : Feature.Subscriptions.SubscriptionsHooks} {ctx : 
       unfold Feature.Subscriptions.fireCatch at ran
       obtain ⟨⟨admitted, values⟩, admission, ran⟩ := ok_bind ran
       cases admitFiring_state admission
+      obtain ⟨written, writing, ran⟩ := ok_bind ran
+      have items : written.openItems = state.openItems := by
+        obtain ⟨_, writes⟩ := catchTargets_wait writing
+        rcases Laws.Hooks.frameWrite_ok writes with rfl | ⟨_, _, rfl⟩
+        · rfl
+        · rw [Laws.State.signal_eq]
       cases ran
       refine .inr fun left inside => ?_
       have was := itemsWithin_signal _ _ left inside
-      rw [Laws.State.closeItem_eq] at was
+      rw [Laws.State.closeItem_eq, items] at was
       exact ⟨(closing left was).1, (closing left was).2, fun host same =>
         unattached (by rw [Laws.State.openItem_attachedTo_def, sited]; simp) host same left⟩
     · cases ran
@@ -2401,6 +2490,11 @@ theorem trigger_takes {hooks : Feature.Subscriptions.SubscriptionsHooks} {ctx : 
       · rename_i subscription interrupting starts
         obtain ⟨⟨admitted, values⟩, admission, ran⟩ := ok_bind ran
         cases admitFiring_state admission
+        obtain ⟨written, writing, ran⟩ := ok_bind ran
+        have items : written.openItems = state.openItems := by
+          rcases eventStartTargets_ok writing with rfl | ⟨_, _, _, rfl⟩
+          · rfl
+          · rw [Laws.State.signal_eq]
         dsimp only at ran
         rw [unstood _ parented] at ran
         simp only [Bool.false_eq_true, ↓reduceIte] at ran
@@ -2409,7 +2503,7 @@ theorem trigger_takes {hooks : Feature.Subscriptions.SubscriptionsHooks} {ctx : 
           refine .inr fun left inside => ?_
           have was := itemsWithin_withdrawHost _ _ left (itemsWithin_withdrawInside _ _ left
             (itemsWithin_withdrawHeld _ _ left (itemsWithin_signal _ _ left inside)))
-          rw [Laws.State.closeItem_eq] at was
+          rw [Laws.State.closeItem_eq, items] at was
           exact ⟨(closing left was).1, (closing left was).2, fun host same =>
             unattached (by rw [Laws.State.openItem_attachedTo_def, sited]; simp) host same left⟩
         · rename_i stays

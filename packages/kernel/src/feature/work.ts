@@ -121,7 +121,7 @@ import {
 } from "../state.js";
 import {
   jobPriority,
-  EvaluationTag, ScopeRole, admitValues, ctxEvaluateMappings, ctxLastPath, ctxRecordedIssuer, ctxRequireMappings, deliveryTriggerChannel, evalContext, hold,
+  EvaluationTag, ScopeRole, admitValues, ctxEvaluateMappings, ctxFrameWrite, ctxLastPath, ctxRecordedIssuer, ctxRequireMappings, deliveryTriggerChannel, evalContext, hold,
   behind, cutCause, failedRun, inValueDomain, messageTriggerChannel, retryCycleOf, stateCrossJob, type Ctx,
   ctxActivityScope, ctxCompletionOutputs,
 } from "../hooks.js";
@@ -1019,16 +1019,19 @@ export function cancelIncidentProcess(_ctx: Ctx, state: State): Outcome {
 /**
  * A delivery completes a Receive Task in the order a Message catch checks one (`feature/subscriptions.ts#admitFiring`):
  * its payload's domain, its channel, its correlation, then its payload against the task's one Data Output (BPMN 2.0.2
- * §13.3.3; §10.4.1 "Receive Task Mapping"). A task with a Data Output requires a payload (`message-payload-required`) and
- * writes it through its outputs (`WorkHooks.payloadBindings`); a task without one rejects a payload
- * (`message-payload-not-accepted`), where BPMN lets it "not flow" (§10.4.1), account P1's restriction. The wait models no
- * key, since admission refuses a Receive Task correlation (`work.receive.correlation`), so a criterion is an API
+ * §13.3.3; §10.4.1 "Receive Task Mapping"). A task with a Data Output requires a payload (`message-payload-required`)
+ * and writes it through its outputs (`WorkHooks.payloadBindings`); a task without one rejects a payload
+ * (`message-payload-not-accepted`), where BPMN lets it "not flow" (§10.4.1), account P1's restriction. The wait models
+ * no key, since admission refuses a Receive Task correlation (`work.receive.correlation`), so a criterion is an API
  * criterion: `unsupported` under `ModeledKey`, which does not select one, and checked in the task's own scope under
- * `ApiCriteria` (`WorkHooks.criteriaHold`), as a Message subscription checks it. The delivery's own variables follow the
- * mapped outputs among the completion's writes, as on a catch (CIB-EXT-0025); `Hooks.delivered` admits them only under
- * `DeliveryVariables.Installs`. A Timer's fire is a timeout listener's (`fireTimeout`): its site stands at an Activity
- * and holds a Timer, so neither `activity-timer-without-timer` nor `feature/subscriptions.ts#trigger`'s arm at that site
- * is reachable on either path a fire takes (`Proofs.Step.timerFire_activity`, `Proofs.Step.dispatchFire_activity`).
+ * `ApiCriteria` (`WorkHooks.criteriaHold`), as a Message subscription checks it. The delivery's own variables follow
+ * the mapped outputs among the completion's writes, as on a catch (CIB-EXT-0025); `Hooks.delivered` admits them only
+ * under `DeliveryVariables.Installs`. Its local ones land in the task's frame first (`ctxFrameWrite`): a Receive Task
+ * with a Message is its own CIB scope and event scope (`BpmnParse.java:2753-2756`). CIB keeps its triggered-scope ones
+ * in a map no later operation of the task reads (`EventHandlerImpl.java:64-69`, CIB-LIM-0197), so they are refused. A
+ * Timer's fire is a timeout listener's (`fireTimeout`): its site stands at an Activity and holds a Timer, so neither
+ * `activity-timer-without-timer` nor `feature/subscriptions.ts#trigger`'s arm at that site is reachable on either path
+ * a fire takes (`Proofs.Step.timerFire_activity`, `Proofs.Step.dispatchFire_activity`).
  */
 export function triggerActivity(
   hooks: WorkHooks,
@@ -1076,7 +1079,13 @@ export function triggerActivity(
       }
       const installed = admitValues(ctx.program.options.bounds, delivery.variables.map(([, value]) => value));
       if (!installed.ok) return failedWith(installed.failure);
-      return committed(signal(state, completeSignal(item.id.occurrence, leaveOutgoing, outputValues([...mapped, ...delivery.variables]), WriteRule.Outward)));
+      if (delivery.triggeredScopeVariables.length > 0) {
+        // dynamic-only(extension CIB-LIM-0197): a delivery's lists are its caller's
+        return failed(FailureTag.Unsupported, "delivery-variables-triggered-scope-receive-task");
+      }
+      const framed = ctxFrameWrite(ctx, item.id.occurrence, delivery.localVariables, state);
+      if (!framed.ok) return failedWith(framed.failure);
+      return committed(signal(framed.value, completeSignal(item.id.occurrence, leaveOutgoing, outputValues([...mapped, ...delivery.variables]), WriteRule.Outward)));
     }
   }
   return assertNever(fired);

@@ -1473,11 +1473,11 @@
         },
         "localVariables": {
           "$ref": "#/$defs/bindings",
-          "description": "Variables a Message delivery sets on the receiving execution itself (CIB's setVariablesLocal); refused as delivery-variables-local until H3, and rejected as delivery-variables-not-admitted on a Signal or where the profile installs no delivered variables."
+          "description": "Variables a Message delivery sets on the receiving execution itself (CIB's setVariablesLocal), which the kernel places where CIB sets them (CIB-EXT-0025), and rejected as delivery-variables-not-admitted on a Signal or where the profile installs no delivered variables."
         },
         "triggeredScopeVariables": {
           "$ref": "#/$defs/bindings",
-          "description": "Variables a Message delivery sets on the scope its firing triggers (CIB's setVariablesToTriggeredScope); refused as delivery-variables-triggered-scope until H3, and rejected as delivery-variables-not-admitted on a Signal or where the profile installs no delivered variables."
+          "description": "Variables a Message delivery sets on the scope its firing triggers (CIB's setVariablesToTriggeredScope), which the kernel places where CIB sets them (CIB-EXT-0025), and rejected as delivery-variables-not-admitted on a Signal or where the profile installs no delivered variables."
         },
         "at": {
           "$ref": "#/$defs/logicalTime"

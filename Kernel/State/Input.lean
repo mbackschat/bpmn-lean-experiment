@@ -100,7 +100,7 @@ beside its payload, which CIB installs in the receiving scope (CIB-EXT-0025); `K
 (`delivery-variables-not-admitted`) unless the profile selects `DeliveryVariables.installs`. CIB's three variable
 targets are three lists, since one correlation may set all three (`EventHandlerImpl.java:56-70`): `variables` outward
 from the receiving execution, `localVariables` on it, and `triggeredScopeVariables` on the scope the firing triggers;
-the last two are refused until H3 (`Feature.Subscriptions.delivered`). -/
+where the last two land is the receiver's (`Feature.Subscriptions.firedTargets`). -/
 structure DeliveryInput where
   occurrence : OccurrenceRef
   trigger : DeliveryTrigger

@@ -190,6 +190,13 @@
   "delivery-invoice-journeys": [
     "PC-DELIVERY-01"
   ],
+  "delivery-targets": [
+    "PC-MESSAGE-03",
+    "PC-MESSAGE-04",
+    "PC-MESSAGE-05",
+    "PC-MESSAGE-06",
+    "PC-MESSAGE-07"
+  ],
   "effect-host-double-marks": [
     "PC-AUTO-03"
   ],

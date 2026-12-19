@@ -131,7 +131,9 @@ import { jobPriority,
 import {
   conditionOf, evaluateItem, evaluateItems, fireAll, predicateHolds, startEvent, withdrawal,
 } from "./subscriptions/conditions.js";
-import { hostLocalFree, payloadBindings, signalDelivered, signalVariables } from "./subscriptions/delivery.js";
+import {
+  boundaryTargets, catchTargets, eventStartTargets, firedTargets, hostLocalFree, payloadBindings, signalDelivered, signalVariables,
+} from "./subscriptions/delivery.js";
 
 export { competes, evaluateBegun, evaluateRoot, evaluateTaken, offerWrites } from "./subscriptions/conditions.js";
 
@@ -661,26 +663,6 @@ function afterFiring(state: State, item: OpenItem): readonly [State, OccurrenceI
 }
 
 /**
- * Lean's `firedTargets`: the variables a firing sets on its receiver's own scope and on the scope it triggers
- * (CIB-EXT-0025); only a Message delivery carries them (`MessageCorrelationBuilder#setVariablesLocal`,
- * `#setVariablesToTriggeredScope`).
- */
-function firedTargets(fired: Fired): readonly [readonly Binding[], readonly Binding[]] {
-  switch (fired.tag) {
-    case FiredTag.Message: return [fired.delivery.localVariables, fired.delivery.triggeredScopeVariables];
-    case FiredTag.Timer: return [[], []];
-    case FiredTag.Signal: return [[], []];
-    case FiredTag.Condition: return [[], []];
-  }
-  return assertNever(fired);
-}
-
-/**
- * A boundary fired on its `host` (`ItemSiteTag.Boundary`): an interrupting one cancels its host, a non-interrupting one leaves
- * it running; either way the boundary's occurrence begins and leaves on its flows in the host's scope (BPMN 2.0.2
- * §13.5.3, §10.5.6).
- */
-/**
  * Lean's `standBoundary`: a boundary marked `asyncBefore` fired (R-37). CIB writes the trigger's payload and cancels an
  * interrupting boundary's host at the firing, then makes the boundary's start a job (`EventHandlerImpl.java:55-74`,
  * `PvmExecutionImpl.java:632-648`). The host's withdrawal drops the fired item with its reservation; a Message item that
@@ -707,14 +689,24 @@ function standBoundary(
   return stood(reserved === null ? after : signal(after, { tag: SignalTag.Cancel, occurrence: reserved }));
 }
 
+/**
+ * A boundary fired on its `host` (`ItemSiteTag.Boundary`): an interrupting one cancels its host, a non-interrupting one leaves
+ * it running; either way the boundary's occurrence begins and leaves on its flows in the host's scope (BPMN 2.0.2
+ * §13.5.3, §10.5.6), or, where the boundary is marked `asyncBefore`, its job stands instead (`standBoundary`). Values that
+ * name a local of the host's own frame are refused (`hostLocalFree`); a Message delivery's local and triggered-scope
+ * values are written first (`boundaryTargets`).
+ */
 function fireBoundary(
   hooks: SubscriptionsHooks, ctx: Ctx, boundary: Boundary, host: OccurrenceId, item: OpenItem, fired: Fired, state: State,
 ): Outcome {
   const admitted = admitFiring(hooks, ctx, boundary.subscription, item, fired, state);
   if (!admitted.ok) return failedWith(admitted.failure);
-  const [current, values] = admitted.value;
-  const free = hostLocalFree(current, host, values);
+  const [admittedState, values] = admitted.value;
+  const free = hostLocalFree(admittedState, host, values);
   if (!free.ok) return failedWith(free.failure);
+  const targeted = boundaryTargets(ctx, boundary, host, item, fired, admittedState);
+  if (!targeted.ok) return failedWith(targeted.failure);
+  const current = targeted.value;
   if (boundary.envelope.asyncBefore) return standBoundary(hooks, ctx, boundary, host, item, values, current);
   if (boundary.interrupting) {
     if (occurrenceOf(current, host) === null) return semanticFailure(SemanticCause.Invariant, "boundary-host-gone");
@@ -728,7 +720,8 @@ function fireBoundary(
 /**
  * A catch Event fired; an Event-Based Gateway arm (`ItemSiteTag.Arm`) also completes its `gateway`, which disarms the other
  * arms. CIB sets the values on the catch's own execution (`EventHandlerImpl.java:56-58`), so one of a name the catch's frame
- * holds (R-16) is that local and ends with the catch; the others are written outward.
+ * holds (R-16) is that local and ends with the catch; the others are written outward. A Message delivery's local and
+ * triggered-scope values are written first (`catchTargets`).
  */
 function fireCatch(
   hooks: SubscriptionsHooks, ctx: Ctx, subscription: Subscription, gateway: OccurrenceId | null, item: OpenItem, fired: Fired,
@@ -736,7 +729,10 @@ function fireCatch(
 ): Outcome {
   const admitted = admitFiring(hooks, ctx, subscription, item, fired, state);
   if (!admitted.ok) return failedWith(admitted.failure);
-  const [current, values] = admitted.value;
+  const [admittedState, values] = admitted.value;
+  const targeted = catchTargets(ctx, gateway, item, fired, admittedState);
+  if (!targeted.ok) return failedWith(targeted.failure);
+  const current = targeted.value;
   const closed = closeItem(current, item.id);
   const disarmed = gateway === null
     ? closed
@@ -773,10 +769,11 @@ function standFired(
  * receiver of the same stimulus finds them gone; a non-interrupting one continues as `afterFiring` says. The scopes
  * feature starts the occurrence, which begins the start Event with the reservation, if any; the values the firing
  * admitted are written outward from the new occurrence once it is entered (`step.ts#writeStart`), never installed as
- * its locals; a Message delivery's triggered-scope values ride the begin (`BeginRequest.locals`) and are installed as the
- * new occurrence's own (`step/begin.ts#installLocals`). A start that stands its `asyncBefore` as a job (`programStandingScopeStart`, R-37) hands the Event
- * Sub-Process no reservation: an interrupting one's goes with the scope occurrence it clears; a closed Timer's is cancelled.
- * One that stands its own `asyncBefore` (`programStandsParent`, R-06) fires through `standFired`.
+ * its locals; a Message delivery's triggered-scope values ride the begin (`BeginRequest.locals`) and are installed as
+ * the new occurrence's own (`step/begin.ts#installLocals`), its local ones written first (`eventStartTargets`). A start
+ * that stands its `asyncBefore` as a job (`programStandingScopeStart`, R-37) hands the Event Sub-Process no
+ * reservation: an interrupting one's goes with the scope occurrence it clears; a closed Timer's is cancelled. One that
+ * stands its own `asyncBefore` (`programStandsParent`, R-06) fires through `standFired`.
  */
 function fireEventStart(hooks: SubscriptionsHooks, ctx: Ctx, eventSubProcess: ElementId, item: OpenItem, fired: Fired, state: State): Outcome {
   const element = programElement(ctx.program, eventSubProcess);
@@ -786,7 +783,10 @@ function fireEventStart(hooks: SubscriptionsHooks, ctx: Ctx, eventSubProcess: El
   const [subscription, interrupting] = start;
   const admitted = admitFiring(hooks, ctx, subscription, item, fired, state);
   if (!admitted.ok) return failedWith(admitted.failure);
-  const [current, values] = admitted.value;
+  const [admittedState, values] = admitted.value;
+  const targeted = eventStartTargets(ctx, eventSubProcess, item, fired, admittedState);
+  if (!targeted.ok) return failedWith(targeted.failure);
+  const current = targeted.value;
   const standing = programStandingScopeStart(ctx.program, eventSubProcess) === item.element;
   const locals = firedTargets(fired)[1];
   if (programStandsParent(ctx.program, eventSubProcess)) return standFired(hooks, ctx, eventSubProcess, interrupting, item, values, current);

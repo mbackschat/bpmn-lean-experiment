@@ -220,6 +220,28 @@ theorem item?_view {α : Type} {ctx : Ctx} {state : State} {occurrence : Occurre
   cases same
   simp [itemDetail?_view made]
 
+/-- A delivery's frame write (`Ctx.frameWrite`) leaves the state as it was or queues one write. -/
+theorem frameWrite_ok {ctx : Ctx} {owner : OccurrenceId} {values : List (String × Value)} {state after : State}
+    (ran : ctx.frameWrite owner values state = .ok after) :
+    after = state ∨ ∃ frame writer, after = state.signal (.write frame values writer) := by
+  unfold Ctx.frameWrite at ran
+  split at ran
+  · exact .inl (Except.ok.inj ran).symm
+  · split at ran
+    · cases ran
+    · split at ran
+      · exact .inr ⟨_, _, (Except.ok.inj ran).symm⟩
+      · exact .inl (Except.ok.inj ran).symm
+
+/-- A delivery's frame write keeps an invariant every queued write keeps, and the open items. -/
+theorem frameWrite_keeps {inv : State → Prop}
+    (write : ∀ state scope writes writer, inv state → inv (state.signal (.write scope writes writer))) {ctx : Ctx}
+    {owner : OccurrenceId} {values : List (String × Value)} {state after : State} (holds : inv state)
+    (ran : ctx.frameWrite owner values state = .ok after) : inv after ∧ after.openItems = state.openItems := by
+  rcases frameWrite_ok ran with rfl | ⟨_, _, rfl⟩
+  · exact ⟨holds, rfl⟩
+  · exact ⟨write _ _ _ _ holds, by rw [State.signal_eq]⟩
+
 /-- How a boundary fires (`Boundary.fire`): an interrupting one cancels its host first, if it names one; then the
 reservation completes, or a fresh occurrence occurs. -/
 theorem fire_eq (boundary : Boundary) (host reserved : Option OccurrenceId) (scope : ScopeOccurrenceId)

@@ -21,7 +21,8 @@ namespace Kernel
 for an Event Sub-Process, `writes` are the values the start writes outward from the new occurrence (mapped Data Outputs,
 then delivered variables; `Step.writeStart`), `inner` the reservation of its start Event and `handled` the Error that
 began it, and `locals` the values a Message delivery sets on the triggered scope (CIB-EXT-0025,
-`DeliveryInput.triggeredScopeVariables`, refused at the delivery until S7 fills them). A root start's trigger carries no
+`DeliveryInput.triggeredScopeVariables`), which the begin installs as the new occurrence's own (`Step.installLocals`);
+only `Feature.Subscriptions.fireEventStart` sets them. A root start's trigger carries no
 begin: its values land before the start Event begins (`Step.beginRoot`). -/
 structure BeginRequest where
   element : ElementId
