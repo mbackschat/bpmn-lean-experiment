@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions
+  xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"
+  xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+  xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+  id="Definitions_EspStartCompensation"
+  targetNamespace="urn:bpmn-lean:scenarios:start-before-job:esp-start-compensation">
+  <bpmn:process id="Process_EspStartCompensation" name="Compensate a group whose Event Sub-Process start is marked" isExecutable="true">
+    <bpmn:startEvent id="Start_Received" />
+    <bpmn:subProcess id="Group" name="Group">
+      <bpmn:startEvent id="Start_Group" />
+      <bpmn:userTask id="Register" name="Register the order" />
+      <bpmn:endEvent id="End_Group" />
+      <bpmn:sequenceFlow id="Flow_Group_Register" sourceRef="Start_Group" targetRef="Register" />
+      <bpmn:sequenceFlow id="Flow_Register_Group" sourceRef="Register" targetRef="End_Group" />
+      <bpmn:subProcess id="Undo" name="Undo the group" triggeredByEvent="true">
+        <bpmn:startEvent id="Start_Undo" camunda:asyncBefore="true">
+          <bpmn:compensateEventDefinition id="CompensateDefinition_Undo" />
+        </bpmn:startEvent>
+        <bpmn:userTask id="Revert" name="Revert the group" />
+        <bpmn:endEvent id="End_Revert" />
+        <bpmn:sequenceFlow id="Flow_Undo_Revert" sourceRef="Start_Undo" targetRef="Revert" />
+        <bpmn:sequenceFlow id="Flow_Revert_End" sourceRef="Revert" targetRef="End_Revert" />
+      </bpmn:subProcess>
+    </bpmn:subProcess>
+    <bpmn:userTask id="Pause" name="Pause before compensating" />
+    <bpmn:intermediateThrowEvent id="Throw_Compensate">
+      <bpmn:compensateEventDefinition id="CompensateDefinition_Throw" />
+    </bpmn:intermediateThrowEvent>
+    <bpmn:userTask id="After" name="Continue after compensation" />
+    <bpmn:endEvent id="End_Done" />
+    <bpmn:sequenceFlow id="Flow_Received_Group" sourceRef="Start_Received" targetRef="Group" />
+    <bpmn:sequenceFlow id="Flow_Group_Pause" sourceRef="Group" targetRef="Pause" />
+    <bpmn:sequenceFlow id="Flow_Pause_Throw" sourceRef="Pause" targetRef="Throw_Compensate" />
+    <bpmn:sequenceFlow id="Flow_Throw_After" sourceRef="Throw_Compensate" targetRef="After" />
+    <bpmn:sequenceFlow id="Flow_After_Done" sourceRef="After" targetRef="End_Done" />
+  </bpmn:process>
+</bpmn:definitions>
