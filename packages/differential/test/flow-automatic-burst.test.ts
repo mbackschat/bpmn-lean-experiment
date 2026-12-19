@@ -45,14 +45,6 @@ test("an automatic cycle under the closure bound counts to its limit in one star
   assert.deepEqual(state.openWaits.map((wait: Json) => `${wait.id.elementId}#${wait.id.activation}`), ["Report#1"]);
 });
 
-test("a burst beyond the closure bound is unsupported and commits nothing", async () => {
-  const result = await run("automatic-loop-beyond-bound");
-  const start = result.trace.find((entry: Json) => entry.kind === "command" && entry.commandId === "s01-start");
-  assert.deepEqual(start, { kind: "command", commandId: "s01-start", outcome: "unsupported", code: "closure-bound" });
-  assert.equal(result.trace.filter((entry: Json) => entry.kind === "state" && entry.status === "running").length, 0,
-    "no running instance is observed after the refused start");
-});
-
 // The `automatic-loop-tail` start runs 3 micro-steps an iteration, 4 around the cycle and `tail` (0 to 2) after it,
 // so `limit` 33332 with `tail` 0 takes exactly `closureBound` micro-steps and with `tail` 1 one more. Each schedule is
 // also run under a bound one lower, so the pair's counts are the kernel's, not the arithmetic's.
@@ -64,7 +56,10 @@ test("a closure of exactly the closure bound commits, and one micro-step more is
   assert.deepEqual(state.openWaits.map((wait: Json) => `${wait.id.elementId}#${wait.id.activation}`), ["Report#1"]);
   assert.deepEqual(startOf(await run("automatic-loop-tail-at-closure-bound", -1)), refused);
 
-  assert.deepEqual(startOf(await run("automatic-loop-tail-beyond-closure-bound")), refused);
+  const beyond = await run("automatic-loop-tail-beyond-closure-bound");
+  assert.deepEqual(startOf(beyond), refused);
+  assert.equal(beyond.trace.filter((entry: Json) => entry.kind === "state" && entry.status === "running").length, 0,
+    "no running instance is observed after the refused start");
   assert.equal(startOf(await run("automatic-loop-tail-beyond-closure-bound", 1)).outcome, "committed");
 });
 
