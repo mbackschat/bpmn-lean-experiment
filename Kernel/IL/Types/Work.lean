@@ -61,7 +61,7 @@ class or a delegate expression alone (`BpmnParse#parseExecutionListener`, `BpmnP
 `#parseTaskListener`, `:3066-3093`). -/
 inductive ListenerImplementation where
   | handler (payload : ListenerHandler)
-  | script (payload : ParameterScript)
+  | script (payload : ParameterScript) -- guard-exception(19): admission refuses a script listener whole (`runsScript`)
 
 /-- Whether a `camunda:script` is the implementation, which needs a script host (R-67). -/
 def ListenerImplementation.scripted : ListenerImplementation → Bool
