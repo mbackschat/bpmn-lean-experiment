@@ -8,9 +8,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { boundary, end, errorTrigger, eventSubProcess, flow, message, scope, start, text } from "./admission-refusal-support.ts";
+import { activity, boundary, end, errorTrigger, eventSubProcess, flow, message, scope, serviceWork, start, text } from "./admission-refusal-support.ts";
 import type { Json } from "./admission-refusal-support.ts";
-import { chain, compensateAll, complete, drive, handlerTask, instance, parts, raiseError, throwing, userTask, waiting } from "./compensation-support.ts";
+import {
+  chain, committedState, compensateAll, complete, drive, handlerTask, instance, parts, raiseError, throwing, userTask, waiting,
+} from "./compensation-support.ts";
 
 const compensates: Json = { errorExitCompensation: "compensatesContained" };
 const drops: Json = { errorExitCompensation: "drops" };
@@ -39,6 +41,22 @@ test("an Error exit's re-raise from a Sub-Process takes its decided boundary as 
   assert.ok(outcome.ok);
   const endedP = outcome.value.journal.filter((transition) => transition.ended.some(([occurrence]) => occurrence.element === "P"));
   assert.deepEqual(endedP.map((transition) => transition.cause), [{ tag: "signal", name: "complete" }]);
+});
+
+// The trigger is a name no occurrence takes and no stimulus addresses, so a result publishes it with a role the input
+// reference lacks (`publishedOccurrenceId`, scripts/occurrence-role-schema.test.ts).
+test("a handler an Error exit's run begins that fails the instance names the run's trigger on the Error exit's counter", () => {
+  const failing = activity("HA", serviceWork(), { incoming: [], outgoing: [], forCompensation: true }, "P");
+  const program = chain([scope("P", "embedded", {}, { boundaries: [boundary("BE", errorTrigger({ code: "E1" }))] })], "none", parts({
+    elements: [start("PS", null, [], "P"), userTask("A", "HA", "P"), end("X", raiseError("E1"), "P"), failing, userTask("Caught"), end("EC")],
+    flows: [flow("p0", "PS", "A"), flow("p1", "A", "X"), flow("c0", "BE", "Caught"), flow("c1", "Caught", "EC")],
+  }), compensates);
+  const occurrence = { processInstanceId: instance, elementId: "HA", activation: 1 };
+  const state = committedState(drive(program, complete("A"),
+    { kind: "effectResult", occurrence, outcome: { kind: "businessFailure", code: "UNDO", outputs: [] } }));
+  assert.equal(state.status, "failed");
+  assert.deepEqual(state.failure?.related.map(([name, at]) => [name, at.element, at.role ?? "element"]),
+    [["trigger", "P", "errorExit"], ["handler", "HA", "element"]]);
 });
 
 test("the boundary catch is taken at once under drops or when the Sub-Process retains no record", () => {

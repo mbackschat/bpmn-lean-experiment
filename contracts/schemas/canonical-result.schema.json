@@ -247,7 +247,7 @@
           ]
         },
         "occurrence": {
-          "$ref": "https://bpmn-lean.local/schemas/scenario.schema.json#/$defs/occurrenceId"
+          "$ref": "https://bpmn-lean.local/schemas/scenario.schema.json#/$defs/publishedOccurrenceId"
         },
         "related": {
           "type": "array",
@@ -263,7 +263,7 @@
                 "$ref": "https://bpmn-lean.local/schemas/scenario.schema.json#/$defs/nonEmptyString"
               },
               "occurrence": {
-                "$ref": "https://bpmn-lean.local/schemas/scenario.schema.json#/$defs/occurrenceId"
+                "$ref": "https://bpmn-lean.local/schemas/scenario.schema.json#/$defs/publishedOccurrenceId"
               }
             }
           }
@@ -345,7 +345,7 @@
           ],
           "properties": {
             "id": {
-              "$ref": "https://bpmn-lean.local/schemas/scenario.schema.json#/$defs/occurrenceId"
+              "$ref": "https://bpmn-lean.local/schemas/scenario.schema.json#/$defs/publishedOccurrenceId"
             },
             "definition": {
               "oneOf": [
@@ -376,7 +376,7 @@
           ],
           "properties": {
             "id": {
-              "$ref": "https://bpmn-lean.local/schemas/scenario.schema.json#/$defs/occurrenceId"
+              "$ref": "https://bpmn-lean.local/schemas/scenario.schema.json#/$defs/publishedOccurrenceId"
             },
             "definition": {
               "oneOf": [
@@ -407,7 +407,7 @@
           ],
           "properties": {
             "id": {
-              "$ref": "https://bpmn-lean.local/schemas/scenario.schema.json#/$defs/occurrenceId"
+              "$ref": "https://bpmn-lean.local/schemas/scenario.schema.json#/$defs/publishedOccurrenceId"
             },
             "definition": {
               "oneOf": [
@@ -438,7 +438,7 @@
           ],
           "properties": {
             "id": {
-              "$ref": "https://bpmn-lean.local/schemas/scenario.schema.json#/$defs/occurrenceId"
+              "$ref": "https://bpmn-lean.local/schemas/scenario.schema.json#/$defs/publishedOccurrenceId"
             },
             "definition": {
               "oneOf": [
@@ -469,7 +469,7 @@
           ],
           "properties": {
             "id": {
-              "$ref": "https://bpmn-lean.local/schemas/scenario.schema.json#/$defs/occurrenceId"
+              "$ref": "https://bpmn-lean.local/schemas/scenario.schema.json#/$defs/publishedOccurrenceId"
             },
             "definition": {
               "oneOf": [
@@ -500,7 +500,7 @@
           ],
           "properties": {
             "id": {
-              "$ref": "https://bpmn-lean.local/schemas/scenario.schema.json#/$defs/occurrenceId"
+              "$ref": "https://bpmn-lean.local/schemas/scenario.schema.json#/$defs/publishedOccurrenceId"
             },
             "definition": {
               "oneOf": [
@@ -531,7 +531,7 @@
           ],
           "properties": {
             "id": {
-              "$ref": "https://bpmn-lean.local/schemas/scenario.schema.json#/$defs/occurrenceId"
+              "$ref": "https://bpmn-lean.local/schemas/scenario.schema.json#/$defs/publishedOccurrenceId"
             },
             "definition": {
               "oneOf": [
@@ -562,7 +562,7 @@
           ],
           "properties": {
             "id": {
-              "$ref": "https://bpmn-lean.local/schemas/scenario.schema.json#/$defs/occurrenceId"
+              "$ref": "https://bpmn-lean.local/schemas/scenario.schema.json#/$defs/publishedOccurrenceId"
             },
             "definition": {
               "oneOf": [
@@ -816,7 +816,7 @@
           "type": "string"
         },
         "origin": {
-          "$ref": "https://bpmn-lean.local/schemas/scenario.schema.json#/$defs/occurrenceId"
+          "$ref": "https://bpmn-lean.local/schemas/scenario.schema.json#/$defs/publishedOccurrenceId"
         }
       },
       "oneOf": [

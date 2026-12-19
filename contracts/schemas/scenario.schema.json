@@ -210,7 +210,7 @@
       ]
     },
     "occurrenceId": {
-      "description": "An occurrence's public identity. role names the counter that numbered it and is present only for a Multi-Instance body, which shares elementId and activation with its first instance; absent, the occurrence is numbered under its element's own counter.",
+      "description": "An occurrence's public identity as a stimulus addresses it. role names the counter that numbered it: multiInstanceBody for a Multi-Instance body, which shares elementId and activation with its first instance, and job for a job; absent, the occurrence is numbered under its element's own counter. A result names occurrences by publishedOccurrenceId, which also admits a compensation run's trigger's errorExit.",
       "type": "object",
       "additionalProperties": false,
       "required": [
@@ -234,6 +234,36 @@
           "enum": [
             "multiInstanceBody",
             "job"
+          ]
+        }
+      }
+    },
+    "publishedOccurrenceId": {
+      "description": "An occurrence reference a result publishes (canonical-result.schema.json and the population results): an occurrenceId whose role may name any counter but the element's own, an Error exit's (errorExit) included, which numbers a compensation run's trigger and which a handler failure names among its related occurrences, though no stimulus addresses it.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "processInstanceId",
+        "elementId",
+        "activation"
+      ],
+      "properties": {
+        "processInstanceId": {
+          "$ref": "#/$defs/nonEmptyString"
+        },
+        "elementId": {
+          "$ref": "#/$defs/nonEmptyString"
+        },
+        "activation": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "role": {
+          "enum": [
+            "multiInstanceBody",
+            "job",
+            "errorExit"
           ]
         }
       }
