@@ -186,21 +186,96 @@ function binders(tokens: readonly Token[], open: number): number {
   return count;
 }
 
-/** Guard 9: no anonymous-constructor pattern above four binders; no IL constructor beyond a header and a payload. */
+/**
+ * The binders of an explicit `mk` pattern whose constructor token is at `at`: each word or bracketed group up to the
+ * `=>` of a match or `cases` arm or the `:=` of a `let` or `obtain` pattern, or up to the `)` closing a parenthesized
+ * pattern; `null` where no such end follows, as for a constructor declared `| mk (field : T)`.
+ */
+function mkBinders(tokens: readonly Token[], at: number, parenthesized: boolean): number | null {
+  let count = 0;
+  for (let k = at + 1; k < tokens.length; k += 1) {
+    const token = tokens[k];
+    if (token === undefined) return null;
+    if (token.text === "=>" || token.text === ":=") return count;
+    if (token.text === ")") return parenthesized ? count : null;
+    if (token.kind === TokenKind.Word) count += 1;
+    else if (token.text === "(" || token.text === "⟨" || token.text === "[" || token.text === "{") {
+      count += 1;
+      k = closeOf(tokens, k) - 1;
+    } else return null;
+  }
+  return null;
+}
+
+/** The members of the TypeScript object type opened at `open`, by name, split at a top-level `;` or `,`. */
+function objectMembers(tokens: readonly Token[], open: number): string[] {
+  const close = closeOf(tokens, open) - 1;
+  const members: string[] = [];
+  let expectMember = true;
+  let angles = 0;
+  for (let k = open + 1; k < close; k += 1) {
+    const token = tokens[k];
+    if (token === undefined) break;
+    if (token.kind === TokenKind.Punct && (token.text === "(" || token.text === "[" || token.text === "{")) {
+      k = closeOf(tokens, k) - 1;
+      continue;
+    }
+    if (token.text === "<") angles += 1;
+    if (token.text === ">") angles -= 1;
+    if (angles === 0 && (token.text === ";" || token.text === ",")) expectMember = true;
+    else if (expectMember && token.kind === TokenKind.Word && token.text !== "readonly") {
+      members.push(token.text);
+      expectMember = false;
+    }
+  }
+  return members;
+}
+
+/**
+ * Guard 9: no anonymous-constructor or explicit `mk` pattern above four binders; no IL constructor beyond a header and
+ * a payload, a Lean constructor by its arguments and a TypeScript variant (`{ tag; … }`) by its members beside the tag.
+ */
 export function shapeLimitFindings(tree: KernelTree): string[] {
   if (tree.lean.length === 0) return [emptyInputFinding(9, "Lean kernel modules")];
   const findings: string[] = [];
   for (const source of tree.lean) {
     const { tokens } = source;
     for (let i = 0; i < tokens.length; i += 1) {
-      if (tokens[i]?.text !== "⟨") continue;
+      const text = tokens[i]?.text ?? "";
       const previous = tokens[i - 1]?.text ?? "";
-      if (!patternPrefixes.has(previous)) continue;
-      const count = binders(tokens, i);
       const line = tokens[i]?.line ?? 0;
-      if (count > 4 && !isJustified(source, line, 9)) findings.push(finding(9, source, line, `anonymous-constructor pattern with ${count} binders, above 4`));
+      if (text === "⟨") {
+        if (!patternPrefixes.has(previous)) continue;
+        const count = binders(tokens, i);
+        if (count > 4 && !isJustified(source, line, 9)) findings.push(finding(9, source, line, `anonymous-constructor pattern with ${count} binders, above 4`));
+        continue;
+      }
+      if (!(text === "mk" || text.endsWith(".mk")) || tokens[i]?.kind !== TokenKind.Word) continue;
+      const parenthesized = previous === "(" && patternPrefixes.has(tokens[i - 2]?.text ?? "");
+      if (!patternPrefixes.has(previous) && !parenthesized) continue;
+      const count = mkBinders(tokens, i, parenthesized);
+      if (count !== null && count > 4 && !isJustified(source, line, 9)) findings.push(finding(9, source, line, `explicit ${text} pattern with ${count} binders, above 4`));
     }
   }
+  const typeScriptIl = tree.typeScript.filter((source) => source.file === "packages/kernel/src/il/types.ts" || source.file.startsWith("packages/kernel/src/il/types/"));
+  let variants = 0;
+  for (const source of typeScriptIl) {
+    const { tokens } = source;
+    for (let i = 0; i < tokens.length; i += 1) {
+      if (tokens[i]?.text !== "{") continue;
+      const first = tokens[i + 1]?.text === "readonly" ? i + 2 : i + 1;
+      if (tokens[first]?.text !== "tag" || tokens[first + 1]?.text !== ":") continue;
+      variants += 1;
+      const others = objectMembers(tokens, i).filter((member) => member !== "tag");
+      const line = tokens[i]?.line ?? 0;
+      if (others.length > 2 && !isJustified(source, line, 9)) {
+        let tag = "";
+        for (let k = first + 2; tokens[k] !== undefined && tokens[k]?.text !== ";" && tokens[k]?.text !== ","; k += 1) tag += tokens[k]?.text ?? "";
+        findings.push(finding(9, source, line, `variant ${tag} has ${others.length} fields beside its tag (${others.join(", ")}), more than a header and a payload`));
+      }
+    }
+  }
+  if (variants === 0) findings.push(emptyInputFinding(9, "tagged variants in packages/kernel/src/il/types.ts"));
   const ilFiles = tree.lean.filter((source) => source.file === "Kernel/IL/Types.lean" || source.file.startsWith("Kernel/IL/Types/"));
   if (!ilFiles.some((source) => source.file === "Kernel/IL/Types.lean")) return [...findings, emptyInputFinding(9, "Kernel/IL/Types.lean")];
   const shapes = ilFiles.map((il) => [il, leanInductives(il)] as const);

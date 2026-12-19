@@ -4,7 +4,8 @@
  * records every case it runs for `packages/differential/test/kernel-unit-pairing.integration-test.ts` to replay against
  * the Lean kernel. Any other test file may import kernel types only; the helper may re-export kernel enums, which carry
  * no behavior, and nothing else. A test that reached the kernel past the helper would check TypeScript behavior Lean
- * never sees.
+ * never sees. The kernel's unit tests are every test file of `packages/kernel/test` and the unit tests (`*.test.ts`) of
+ * `packages/differential/test`, whose integration tests are the oracle and run both kernels themselves.
  */
 import { emptyInputFinding, typeScriptEnums, type KernelTree } from "./kernel-guard-scan.ts";
 
@@ -21,9 +22,16 @@ const lineOf = (text: string, index: number): number => text.slice(0, index).spl
 const withoutComments = (text: string): string =>
   text.replace(/\/\*[\s\S]*?\*\//gu, (comment) => comment.replace(/[^\n]/gu, " ")).replace(/(^|[^:"'])\/\/[^\n]*/gu, "$1");
 
+/** A kernel unit test: a test file of `packages/kernel/test`, or a unit test of `packages/differential/test`. */
+const isUnitTest = (file: string): boolean =>
+  /^packages\/kernel\/test\/[^/]+\.ts$/u.test(file) || /^packages\/differential\/test\/[^/]+\.test\.ts$/u.test(file);
+
 export function unitPairingFindings(tree: KernelTree): string[] {
-  const tests = tree.testFiles.filter(({ file }) => /^packages\/kernel\/test\/[^/]+\.ts$/u.test(file));
-  if (tests.length === 0) return [emptyInputFinding(16, "kernel unit test")];
+  const tests = tree.testFiles.filter(({ file }) => isUnitTest(file));
+  if (!tests.some(({ file }) => file.startsWith("packages/kernel/test/"))) return [emptyInputFinding(16, "kernel unit test")];
+  if (!tests.some(({ file }) => file.startsWith("packages/differential/test/"))) {
+    return [emptyInputFinding(16, "unit test of packages/differential/test")];
+  }
   if (!tests.some(({ file }) => file === pairedHelper)) return [emptyInputFinding(16, pairedHelper)];
   const enums = typeScriptEnums(tree.typeScript);
   const findings: string[] = [];

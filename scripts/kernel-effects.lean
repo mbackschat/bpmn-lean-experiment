@@ -104,7 +104,7 @@ def pipelineHooks : List Name :=
    `Kernel.Hooks.completeCall, `Kernel.Hooks.completeBody, `Kernel.Hooks.cancelled, `Kernel.Hooks.written] ++
   [`arriveStart, `startValues, `enterActivity, `behaveActivity, `enterBody, `behaveBody, `enterSubProcess,
    `behaveSubProcess, `enterEvent, `openCatch, `behaveCatch, `arriveThrow, `arriveLink, `opensArms, `openBegun,
-   `openTimers, `evaluateBegun, `evaluateTaken, `openRoot, `listen, `take].map (`Kernel.Hooks ++ ·)
+   `openTimers, `evaluateBegun, `evaluateTaken, `openRoot, `listen, `take, `arriveGateway].map (`Kernel.Hooks ++ ·)
 
 /-- Each `Token` case with the one declaration that builds it (guard 17): flow tokens by `State.emit`, which only
 `Feature.Flow` calls, deferred begins by `State.deferBegins`, which only `Feature.MultiInstance` calls. A constructor

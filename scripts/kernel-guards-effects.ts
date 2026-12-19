@@ -61,7 +61,7 @@ const pipelineHooks = new Set(["leave", "writeOutputs", "completed", "outflow", 
   "handlerCompleted", "handlerEnded", "completeScope", "completeCall", "completeBody", "cancelled", "written",
   "arriveStart", "startValues", "enterActivity", "behaveActivity", "enterBody", "behaveBody", "enterSubProcess",
   "behaveSubProcess", "enterEvent", "openCatch", "behaveCatch", "arriveThrow", "arriveLink", "opensArms", "openBegun",
-  "openTimers", "evaluateBegun", "evaluateTaken", "openRoot", "listen", "take"]);
+  "openTimers", "evaluateBegun", "evaluateTaken", "openRoot", "listen", "take", "arriveGateway"]);
 
 const stateFieldWriters: Readonly<Record<string, readonly string[]>> = {
   activations: ["state", "step"],

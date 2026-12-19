@@ -154,6 +154,7 @@ export function work(value) {
   "packages/kernel/test/slice.test.ts": `import { readdirSync } from "node:fs";\nimport type { Program } from "@bpmn-lean/kernel";\nconst cases = readdirSync("scenarios");\nassert("work.user.assignee", cases);\n`,
   "packages/kernel/test/lean-paired.ts": `import * as kernel from "@bpmn-lean/kernel";\nexport { WorkTag } from "@bpmn-lean/kernel";\nexport const run = kernel.run;\n`,
   "packages/bpmn-source/test/reader.test.ts": `assert.equal(code, "source.parser-failure");\n`,
+  "packages/differential/test/unit.test.ts": `import type { Program } from "@bpmn-lean/kernel";\n`,
   "scenarios/one/scenario.json": "{}\n",
   "scenarios/two/scenario.json": "{}\n",
   "scenarios/three/scenario.json": "{}\n",
@@ -413,6 +414,36 @@ inductive Element where
   | task (header : Nat) (payload : Nat) (extra : Nat)
 `,
 }, /anonymous-constructor pattern with 5 binders[\s\S]*Element\.task has 3 fields/u);
+
+test("guard 9 counts an explicit mk pattern's binders and a TypeScript IL variant's fields", () => {
+  const findings = shapeLimitFindings(fixture({
+    "Kernel/Laws/Flow.lean": `module
+theorem t (p : P) : True := by
+  cases p with | mk a b c d
+      e => trivial
+theorem u : P → True
+  | .mk a (b, c) _ d e => trivial
+def v : P → Nat := fun (P.mk a b c d e) => a
+theorem small (p : P) : True := by
+  cases p with | mk a b c d => trivial
+def built (a : Nat) : P := .mk a a a a a
+inductive Q where
+  | mk (a : Nat) (b : Nat) (c : Nat) (d : Nat) (e : Nat)
+`,
+    "packages/kernel/src/il/types/work.ts": `export type Work =
+  | { readonly tag: WorkTag.User; readonly header: Header; readonly payload: Payload; readonly extra: number }
+  | { readonly tag: WorkTag.None; readonly header: Header; readonly payload: Map<string, number> };
+`,
+  })).join("\n");
+  assert.match(findings, /Flow\.lean:3: explicit mk pattern with 5 binders/u);
+  assert.match(findings, /Flow\.lean:6: explicit \.mk pattern with 5 binders/u);
+  assert.match(findings, /Flow\.lean:7: explicit P\.mk pattern with 5 binders/u);
+  assert.doesNotMatch(findings, /Flow\.lean:(9|10|12):/u, "four binders, a constructor application and a declaration pass");
+  assert.match(findings, /work\.ts:2: variant WorkTag\.User has 3 fields beside its tag/u);
+  assert.doesNotMatch(findings, /work\.ts:3:/u);
+  assert.match(shapeLimitFindings(fixture({ "packages/kernel/src/il/types.ts": "export type Work = { readonly kind: WorkTag };\n" })).join("\n"),
+    /G9: read no tagged variants/u, "a TypeScript IL with no tagged variant read nothing");
+});
 
 test("guard 10 reports functions above 80 lines in both languages", () => {
   const body = "  1\n".repeat(90);
@@ -953,6 +984,17 @@ test("guard 16 refuses a helper that passes on kernel behavior and a dynamic ker
     "packages/kernel/test/slice.test.ts": `/** import { run } from "@bpmn-lean/kernel"; */\n// import { step } from "@bpmn-lean/kernel";\n`,
   })), []);
   assert.match(unitPairingFindings(fixture({ "packages/kernel/test/lean-paired.ts": null })).join("\n"), /G16: read no packages\/kernel\/test\/lean-paired\.ts/u);
+});
+
+test("guard 16 reads the differential package's unit tests as kernel unit tests, and not its integration tests", () => {
+  seeded(unitPairingFindings, {
+    "packages/differential/test/mutation.test.ts": `import { decodeProgram, hooks, step } from "@bpmn-lean/kernel";\nstep(hooks, decodeProgram);\n`,
+  }, /G16 packages\/differential\/test\/mutation\.test\.ts:1: reaches the TypeScript kernel outside/u);
+  assert.deepEqual(unitPairingFindings(fixture({
+    "packages/differential/test/oracle.integration-test.ts": `import { step } from "@bpmn-lean/kernel";\nstep();\n`,
+  })), []);
+  assert.match(unitPairingFindings(fixture({ "packages/differential/test/unit.test.ts": null })).join("\n"),
+    /G16: read no unit test of packages\/differential\/test/u);
 });
 
 holdsItsGround("guard 24 (justified rules)", justifiedRuleFindings, {
