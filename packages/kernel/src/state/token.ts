@@ -19,7 +19,9 @@ export type { Origin, Raised } from "./raise.js";
  * What `Step.begin` starts: `reserved` names a subscription's reservation to begin instead of a fresh occurrence; for an
  * Event Sub-Process, `writes` are the values the start writes outward from the new occurrence (mapped Data Outputs, then
  * delivered variables; `step.ts#writeStart`), `inner` the reservation of its start Event and `handled` the Error that
- * began it. A root start's trigger carries no begin: its values land before the start Event begins (`step.ts#beginRoot`).
+ * began it, and `locals` the values a Message delivery sets on the triggered scope (CIB-EXT-0025,
+ * `DeliveryInput.triggeredScopeVariables`, refused at the delivery until S7 fills them). A root start's trigger carries no
+ * begin: its values land before the start Event begins (`step.ts#beginRoot`).
  */
 export interface BeginRequest {
   readonly element: ElementId;
@@ -30,6 +32,7 @@ export interface BeginRequest {
   readonly writes: readonly Binding[];
   readonly inner: OccurrenceId | null;
   readonly handled: InstanceFailure | null;
+  readonly locals: readonly Binding[];
 }
 
 export enum CancelTargetTag { Occurrence = "occurrence", Element = "element" }
@@ -104,6 +107,7 @@ export function beginRequest(fields: Pick<BeginRequest, "element" | "scope"> & P
     writes: [],
     inner: null,
     handled: null,
+    locals: [],
     ...fields,
   };
 }

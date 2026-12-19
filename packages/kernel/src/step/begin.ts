@@ -379,5 +379,5 @@ export function begin(hooks: Hooks, ctx: Ctx, request: BeginRequest, state: Stat
   const missing = requireScope(state, request.scope);
   if (missing !== null) return missing;
   const [begun, occurrence] = beginOccurrence(state, request, roleOf(ctx.program, request), sourceType);
-  return deferred(ctx.program, begun, dispatch(hooks, ctx, occurrence, { inner: request.inner, handled: request.handled }, request.writes, begun));
+  return deferred(ctx.program, begun, dispatch(hooks, ctx, occurrence, { inner: request.inner, handled: request.handled, locals: [] }, request.writes, begun));
 }

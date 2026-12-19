@@ -1070,11 +1070,13 @@ export function boundaryFire(
 
 /**
  * What a Scope begins with besides its evaluated inputs. `inner` is the reservation of an Event Sub-Process's start
- * Event, when a subscription triggered it, and `handled` the Error that began it, when one did.
+ * Event, when a subscription triggered it, `handled` the Error that began it, when one did, and `locals` the values a
+ * Message delivery sets on the triggered scope (`BeginRequest.locals`).
  */
 export interface ScopeEntry {
   readonly inner: OccurrenceId | null;
   readonly handled: InstanceFailure | null;
+  readonly locals: readonly Binding[];
 }
 
 /** The default of every lifecycle hook: the mechanism is not registered, a wiring defect `registry.ts#hooks` excludes. */

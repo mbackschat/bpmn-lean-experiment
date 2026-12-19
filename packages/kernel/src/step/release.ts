@@ -67,7 +67,7 @@ function rearrive(hooks: Hooks, ctx: Ctx, occurrence: Occurrence, writes: readon
   const scope = element === null ? null : elementScope(element);
   if (scope === null) return semanticFailure(SemanticCause.Invariant, "held-occurrence-unarrivable");
   return runStages(hooks, ctx, occurrence,
-    scopeEntry(hooks, ctx, scope[0], scope[1], occurrence, { inner: null, handled: state.handledError }, writes, state));
+    scopeEntry(hooks, ctx, scope[0], scope[1], occurrence, { inner: null, handled: state.handledError, locals: [] }, writes, state));
 }
 
 /**

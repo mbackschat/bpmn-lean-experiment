@@ -609,10 +609,12 @@ def Boundary.fire (boundary : Boundary) (host reserved : Option OccurrenceId) (s
     | none => .occur boundary.id scope leave writes .outward
 
 /-- What a Scope begins with besides its evaluated inputs. `inner` is the reservation of an Event Sub-Process's start
-Event, when a subscription triggered it, and `handled` the Error that began it, when one did. -/
+Event, when a subscription triggered it, `handled` the Error that began it, when one did, and `locals` the values a
+Message delivery sets on the triggered scope (`BeginRequest.locals`). -/
 structure ScopeEntry where
   inner : Option OccurrenceId := none
   handled : Option InstanceFailure := none
+  locals : List (String × Value) := []
 
 /-- The default of every lifecycle hook: the mechanism is not registered, a wiring defect `Registry.hooks` excludes. -/
 def refuse {α : Type} (code : String) : α → Outcome := fun _ => .error (.semanticFailure .invariant code)
