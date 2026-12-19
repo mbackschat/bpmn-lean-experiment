@@ -2,21 +2,25 @@
  * The measured half of guard 15 and the growth probe of guard 22
  * (docs/kernel/ARCHITECTURE-SPEC.md#guardrails-against-degradation), for the hosted lanes.
  *
- * `lean` builds a fresh clone of HEAD and holds a clean executable build to the open stage's bound (`cleanBuildBound`), a body or interface edit of
- * the largest feature or admission module to 30 seconds, and any single module to 30 seconds; every time bound warns
- * within `failingOverrun` times its value and blocks past it.
- * `growth` builds the single kernel clean, then copies every feature and admission module three times under renamed
- * namespaces and holds the copies' build to a bound per copy (`budgetSeconds.featureCopy`) and the fourfold kernel to the
- * same edit and module bounds: build cost that grows with the features fails here, while the code is still small.
+ * `clean` builds a fresh clone of HEAD and records its clean executable build as one reading of the run's mean
+ * (`cleanBoundFindings`), or, with no record target, holds it to the open stage's bound (`cleanBuildBound`).
+ * `increments` measures what builds on a built kernel, in a clone of HEAD given this checkout's built `.lake`: a body or
+ * interface edit of the largest feature or admission module to 30 seconds; then it copies every feature and admission
+ * module three times under renamed namespaces and holds the copies' build to a bound per copy
+ * (`budgetSeconds.featureCopy`) and the fourfold kernel to the same edit bounds: build cost that grows with the features
+ * fails here, while the code is still small.
+ * Every Lean build holds any single module to 30 seconds, and every time bound warns within `failingOverrun` times its
+ * value and blocks past it.
  * `typescript` needs `node_modules`, which the hosted Lean lane does not install, so the runtime lane runs it.
- * `calibrate` builds a pinned reference and prints its CPU seconds, so `lean`, `growth` and `typescript` hold their timings
- * to the bounds in seconds on the reference runner (`calibration`): hosted runners of one image differ in speed by up to 1.7x.
+ * `calibrate` builds a pinned reference and prints its CPU seconds, so `clean`, `increments` and `typescript` hold their
+ * timings to the bounds in seconds on the reference runner (`calibration`): hosted runners of one image differ in speed by
+ * up to 1.7x.
  *
- * Scope: reads the repository and writes only inside one temporary clone, removed on exit; never a repository file.
- * Effect: none on the working tree. Bounds change only by owner decision.
+ * Scope: reads the repository and its `.lake`, and writes only inside temporary clones, each removed on exit; never a
+ * repository file. Effect: none on the working tree. Bounds change only by owner decision.
  */
 import { spawnSync } from "node:child_process";
-import { appendFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { availableParallelism, cpus, loadavg, tmpdir } from "node:os";
 import path from "node:path";
 import { performance } from "node:perf_hooks";
@@ -106,8 +110,8 @@ export function cleanBuildBound(budgets: readonly StageBudget[] = stageBudgets):
 }
 
 /**
- * Guard 15's clean-build bound over one Verify run: the mean of its calibrated clean builds (the Lean checks job's and
- * the growth probe's), since one reading carries its reference build's noise. Verify run 47531521624 read one commit at
+ * Guard 15's clean-build bound over one Verify run: the mean of its calibrated clean builds (one from each of the two
+ * clean-build jobs), since one reading carries its reference build's noise. Verify run 47531521624 read one commit at
  * 201.7 s and 185.3 s, with the same build CPU as the run before; eight readings of one kernel shape spread 182-202 s
  * (2026-12-05). The bound and its noise allowance are unchanged.
  */
@@ -172,7 +176,7 @@ export const calibration = {
   referenceCpuSeconds: 55.2,
 } as const;
 
-/** The environment variable through which the `calibrate` mode's reference CPU seconds reach `lean`, `growth` and `typescript`. */
+/** The environment variable through which the `calibrate` mode's reference CPU seconds reach `clean`, `increments` and `typescript`. */
 export const referenceCpuVariable = "KERNEL_BUILD_REFERENCE_CPU";
 
 /**
@@ -330,6 +334,35 @@ function cleanBuild(lean: Lean, label: string, bound: number, factor: number): F
   return buildFindings(`${label} clean build`, build.seconds, deferred ? Number.POSITIVE_INFINITY : bound, moduleTimes(build.output), factor);
 }
 
+/** The targets a Lake build ran rather than replayed: Lake prints a job it ran as `Built`, and a replayed one never so. */
+export function builtTargets(output: string): string[] {
+  return [...output.matchAll(/\[\d+\/\d+\] Built (\S+)/gu)].map((match) => match[1] ?? "");
+}
+
+/**
+ * Give `directory`, a clone of HEAD, this checkout's built `.lake` and show it up to date. Lake v4.34.1 decides
+ * freshness by a trace hash that mixes content hashes, the toolchain's commit, the platform and the build options, never
+ * a path (`BuildTrace.mix` in Lake/Build/Trace.lean mixes hashes only, the paths stay in captions; `-I` and `-L` are
+ * untraced `weakArgs` in Lake/Build/Common.lean), so HEAD's tree built elsewhere replays here. A target that builds
+ * anyway would charge a base rebuild to the increments' timings, so it fails the probe instead (guard 23).
+ */
+function adoptBuiltTree(lean: Lean, directory: string): Finding[] {
+  const source = path.join(repositoryRoot, ".lake");
+  if (!existsSync(source)) return [`G23 increments: no built .lake in the checkout; the Lean library lane builds it first`];
+  const target = path.join(directory, ".lake");
+  mkdirSync(target, { recursive: true });
+  const started = performance.now();
+  const copy = spawnSync("cp", ["-a", `${source}/.`, target], { encoding: "utf8" });
+  if (copy.status !== 0) return [`G23 increments: copying the built .lake failed\n${copy.stderr}`];
+  const copied = (performance.now() - started) / 1000;
+  const build = lean(kernelTargets);
+  const rebuilt = builtTargets(build.output);
+  console.log(`built tree: copied in ${copied.toFixed(1)} s; ${kernelTargets.slice(1).join(" ")} up to date in ${build.seconds.toFixed(1)} s, ${rebuilt.length} targets built`);
+  if (build.status !== 0) return [`G23 increments: the built tree failed to build\n${build.output}`];
+  if (rebuilt.length > 0) return [`G23 increments: the built tree is not up to date with HEAD, ${rebuilt.length} targets built (${rebuilt.slice(0, 10).join(", ")})`];
+  return [];
+}
+
 /** `bound <seconds>...`: the run's calibrated clean builds against the open stage's bound. */
 function boundRun(): Finding[] {
   const readings = process.argv.slice(3).map(Number);
@@ -366,7 +399,7 @@ function inClone(body: (lean: Lean, directory: string) => Finding[]): Finding[] 
 
 /**
  * Build the calibration reference (`calibration`) in a fresh clone and print its CPU seconds alone on stdout, which
- * `verify.sh` hands to the timed mode its lane runs, `lean`, `growth` or `typescript` (`referenceCpuVariable`). Without
+ * `verify.sh` hands to the timed mode its lane runs, `clean`, `increments` or `typescript` (`referenceCpuVariable`). Without
  * `/proc` it prints nothing; `runnerScale` then fails the hosted lane and leaves a local run uncalibrated.
  */
 function calibrate(): Finding[] {
@@ -384,12 +417,9 @@ function calibrate(): Finding[] {
   }
 }
 
-function measureLean(): Finding[] {
-  console.log(reportLines(loadTree(), branchCommits()).join("\n"));
+function measureClean(): Finding[] {
   const scale = runnerScale(process.env);
-  return [...scale.findings, ...inClone((lean, directory) => {
-    return [...cleanBuild(lean, "kernel", cleanBuildBound(), scale.factor), ...measureEdits(lean, directory, "kernel", scale.factor)];
-  })];
+  return [...scale.findings, ...inClone((lean) => cleanBuild(lean, "kernel", cleanBuildBound(), scale.factor))];
 }
 
 /** Copy every module of a layer `count` times under renamed module and namespace paths; returns the new module names. */
@@ -416,25 +446,38 @@ export function inflateLayer(kernelDirectory: string, layer: string, copies: rea
   return created;
 }
 
-function growthProbe(): Finding[] {
+/** Guard 22's growth probe on the built single kernel in `directory`: the copies' build, then the fourfold kernel's edits. */
+function growthProbe(lean: Lean, directory: string, factor: number): Finding[] {
+  const copies = [2, 3, 4];
+  const kernel = path.join(directory, "Kernel");
+  const created = ["Feature", "Admission"].flatMap((layer) => inflateLayer(kernel, layer, copies));
+  if (created.length === 0) return ["G23: the growth probe copied no feature or admission module"];
+  const rootFile = path.join(directory, "Kernel.lean");
+  const root = readFileSync(rootFile, "utf8");
+  writeFileSync(rootFile, root.replace("module\n", `module\n\n${created.map((module) => `public import ${module}`).join("\n")}`));
+  const build = lean(kernelTargets);
+  console.log(`fourfold kernel copies build: ${timing(build.seconds, factor)}, ${timing(build.seconds / copies.length, factor)} per copy, ${moduleTimes(build.output).length} modules`);
+  if (build.status !== 0) return [`G22 fourfold kernel: the copies' build failed\n${build.output}`];
+  return [...copyFindings(build.seconds, copies.length, moduleTimes(build.output), factor), ...measureEdits(lean, directory, "fourfold kernel", factor)];
+}
+
+/**
+ * `increments`: guard 15's edits of the single kernel and guard 22's growth probe, on the built tree `adoptBuiltTree`
+ * shows up to date. The copies build on top of the built single kernel, so their build holds only their own cost: two
+ * clean builds, subtracted, read it from 3.5 s to 12.1 s per copy on one machine and commit (2026-12-02).
+ */
+function measureIncrements(): Finding[] {
+  console.log(reportLines(loadTree(), branchCommits()).join("\n"));
   const scale = runnerScale(process.env);
   return [...scale.findings, ...inClone((lean, directory) => {
-    // The copies build on top of the built single kernel, so their build holds only their own cost: two clean builds,
-    // subtracted, read it from 3.5 s to 12.1 s per copy on one machine and commit (2026-12-02), and a second clean build
-    // would not fit the job's 10 minutes.
-    const single = cleanBuild(lean, "kernel", cleanBuildBound(), scale.factor);
-    if (single.some((finding) => typeof finding === "string" && finding.startsWith("G15 kernel: clean build failed"))) return single;
-    const copies = [2, 3, 4];
-    const kernel = path.join(directory, "Kernel");
-    const created = ["Feature", "Admission"].flatMap((layer) => inflateLayer(kernel, layer, copies));
-    if (created.length === 0) return [...single, "G23: the growth probe copied no feature or admission module"];
-    const rootFile = path.join(directory, "Kernel.lean");
-    const root = readFileSync(rootFile, "utf8");
-    writeFileSync(rootFile, root.replace("module\n", `module\n\n${created.map((module) => `public import ${module}`).join("\n")}`));
-    const build = lean(kernelTargets);
-    console.log(`fourfold kernel copies build: ${timing(build.seconds, scale.factor)}, ${timing(build.seconds / copies.length, scale.factor)} per copy, ${moduleTimes(build.output).length} modules`);
-    if (build.status !== 0) return [...single, `G22 fourfold kernel: the copies' build failed\n${build.output}`];
-    return [...single, ...copyFindings(build.seconds, copies.length, moduleTimes(build.output), scale.factor), ...measureEdits(lean, directory, "fourfold kernel", scale.factor)];
+    const adopted = adoptBuiltTree(lean, directory);
+    if (adopted.length > 0) return adopted;
+    const single = measureEdits(lean, directory, "kernel", scale.factor);
+    // Reverting the interface edit leaves its cone to rebuild; built untimed here, the copies' build never absorbs it.
+    const rebuild = lean(kernelTargets);
+    console.log(`kernel rebuild after its edits, untimed: ${rebuild.seconds.toFixed(1)} s here`);
+    if (rebuild.status !== 0) return [...single, `G15 kernel: the rebuild after its edits failed\n${rebuild.output}`];
+    return [...single, ...growthProbe(lean, directory, scale.factor)];
   })];
 }
 
@@ -490,10 +533,10 @@ function measureTypeScript(): Finding[] {
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const modes: Readonly<Record<string, () => Finding[]>> = { calibrate, lean: measureLean, growth: growthProbe, bound: boundRun, typescript: measureTypeScript };
+  const modes: Readonly<Record<string, () => Finding[]>> = { calibrate, clean: measureClean, increments: measureIncrements, bound: boundRun, typescript: measureTypeScript };
   const mode = modes[process.argv[2] ?? ""];
   if (mode === undefined) {
-    console.error("usage: node scripts/kernel-build-budget.ts calibrate|lean|growth|bound <seconds>...|typescript");
+    console.error("usage: node scripts/kernel-build-budget.ts calibrate|clean|increments|bound <seconds>...|typescript");
     process.exit(2);
   }
   const findings = mode();

@@ -7,6 +7,8 @@ import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
+import { builtTargets } from "./kernel-build-budget.ts";
+
 const verifyScriptPath = fileURLToPath(
   new URL("./verify.sh", import.meta.url),
 );
@@ -286,12 +288,22 @@ test("hosted Lean checks consume the completed library output in a separate boun
 });
 
 // Guard 15's timed builds left the executable checks job at 446 s of its 10 minutes on a runner whose reference build ran
-// 1.6 times slower than the run before (Verify run 48574303689, 33.0 s against 20.6 s), so they run in a job of their own.
-test("guard 15's timed builds run in a bounded job of their own that verify-complete requires", async () => {
+// 1.6 times slower than the run before (Verify run 48574303689, 33.0 s against 20.6 s), so they run in jobs of their own.
+// A clean reading beside other timed work held its job past 70% of its 10 minutes once the clean build neared its 300 s
+// bound (Verify run 50432487873), so each of guard 15's two readings is a job that times nothing else.
+test("guard 15's two clean-build readings run in identical bounded jobs that verify-complete requires", async () => {
   const workflow = await readFile(verificationWorkflowPath, "utf8");
   const source = await readFile(verifyScriptPath, "utf8");
-  assert.match(workflow, /verify_lean_budget:[\s\S]*?needs:\n      - changes\n[\s\S]*?timeout-minutes: 10[\s\S]*?run: \.\/scripts\/verify\.sh lean-budget/u);
-  assert.match(workflow, /verify-complete:[\s\S]*?- verify_lean_budget\n[\s\S]*?test "\$\{\{ needs\.verify_lean_budget\.result \}\}" = "success"/u);
+  // A job's block below its display name, without the comments that introduce the next job.
+  const job = (name: string): string => (workflow.split(`\n  ${name}:\n`)[1]?.split(/\n {2}(?=[\w-]+:\n)/u)[0] ?? "")
+    .replace(/^ {4}name: [^\n]*\n/u, "").replace(/(?:\n+ {2}#[^\n]*)*\s*$/u, "");
+  const [first, second] = [job("verify_lean_clean_1"), job("verify_lean_clean_2")];
+  assert.match(first, /^ {4}needs:\n      - changes\n[\s\S]*?timeout-minutes: 10[\s\S]*?run: \.\/scripts\/verify\.sh lean-clean\n/u);
+  assert.equal(second, first);
+  for (const name of ["verify_lean_clean_1", "verify_lean_clean_2"]) {
+    assert.match(workflow, new RegExp(`verify-complete:[\\s\\S]*?- ${name}\\n[\\s\\S]*?test "\\$\\{\\{ needs\\.${name}\\.result \\}\\}" = "success"`, "u"));
+  }
+  assert.match(workflow, /run: node scripts\/kernel-build-budget\.ts bound \$\{\{ needs\.verify_lean_clean_1\.outputs\.clean \}\} \$\{\{ needs\.verify_lean_clean_2\.outputs\.clean \}\}\n/u);
   const checks = source.match(/^verify_lean_checks\(\) \{\n([\s\S]*?)^\}/mu)?.[1] ?? "";
   assert.doesNotMatch(checks, /kernel-build-budget\.ts/u);
 });
@@ -329,18 +341,28 @@ test("the differential invariance lane holds exactly the two invariance contract
   assert.ok(main.length > 0);
 });
 
-test("the growth probe runs in a bounded job of its own that verify-complete requires", async () => {
+test("guard 15's edits and guard 22's growth probe run on the Lean library job's output in a bounded job that verify-complete requires", async () => {
   const workflow = await readFile(verificationWorkflowPath, "utf8");
   const source = await readFile(verifyScriptPath, "utf8");
-  assert.match(workflow, /verify_lean_growth:[\s\S]*?needs:\n      - changes\n[\s\S]*?timeout-minutes: 10[\s\S]*?run: \.\/scripts\/verify\.sh lean-growth/u);
-  assert.match(workflow, /verify-complete:[\s\S]*?- verify_lean_growth\n[\s\S]*?test "\$\{\{ needs\.verify_lean_growth\.result \}\}" = "success"/u);
-  const budget = source.match(/^verify_lean_budget\(\) \{\n([\s\S]*?)^\}/mu)?.[1] ?? "";
-  const growth = source.match(/^verify_lean_growth\(\) \{\n([\s\S]*?)^\}/mu)?.[1] ?? "";
-  assert.doesNotMatch(budget, /kernel-build-budget\.ts growth/u);
-  // Each job calibrates on its own runner before it times a build.
-  for (const [body, mode] of [[budget, "lean"], [growth, "growth"]] as const) {
+  assert.match(
+    workflow,
+    /verify_lean_increments:[\s\S]*?needs:\n      - changes\n      - verify_lean\n[\s\S]*?timeout-minutes: 10[\s\S]*?key: verify-lean-library-\$\{\{ runner\.os \}\}-\$\{\{ github\.run_id \}\}-\$\{\{ github\.run_attempt \}\}[\s\S]*?run: \.\/scripts\/verify\.sh lean-increments\n/u,
+  );
+  assert.match(workflow, /verify-complete:[\s\S]*?- verify_lean_increments\n[\s\S]*?test "\$\{\{ needs\.verify_lean_increments\.result \}\}" = "success"/u);
+  const clean = source.match(/^verify_lean_clean\(\) \{\n([\s\S]*?)^\}/mu)?.[1] ?? "";
+  const increments = source.match(/^verify_lean_increments\(\) \{\n([\s\S]*?)^\}/mu)?.[1] ?? "";
+  // Each job calibrates on its own runner before it times a build, and times only its own contract.
+  for (const [body, mode] of [[clean, "clean"], [increments, "increments"]] as const) {
     assert.match(body, new RegExp(`kernel-build-budget\\.ts calibrate\\)[\\s\\S]*?kernel-build-budget\\.ts ${mode}$`, "mu"));
+    assert.equal(body.match(/kernel-build-budget\.ts (?!calibrate)\w+/gu)?.length, 1, mode);
   }
+});
+
+// The increments job copies the Lean library job's tree into a clone of HEAD; a target Lake builds there would charge a
+// base rebuild to guard 15's and guard 22's timings, so the probe fails on any `Built` line before it times anything.
+test("the increments read a built tree as up to date only when Lake built no target of it", () => {
+  assert.deepEqual(builtTargets("⚠ [12/254] Replayed Kernel.Laws.State\nwarning: unused variable\nBuild completed successfully (254 jobs).\n"), []);
+  assert.deepEqual(builtTargets("✔ [3/254] Built Kernel.Step (3.2s)\n✔ [253/254] Built kernelRun:exe (1.1s)\nBuild completed successfully (254 jobs).\n"), ["Kernel.Step", "kernelRun:exe"]);
 });
 
 // Re-running a failed job raises github.run_attempt while the producing job keeps
