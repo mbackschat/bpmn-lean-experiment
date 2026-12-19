@@ -17,6 +17,7 @@ import java.util.stream.Collectors;
 import org.bpmnlean.cibseven.ScenarioProtocol.DefinitionRef;
 import org.cibseven.bpm.engine.ProcessEngine;
 import org.cibseven.bpm.engine.impl.bpmn.parser.BpmnParse;
+import org.cibseven.bpm.engine.impl.bpmn.parser.BpmnParser;
 import org.cibseven.bpm.engine.history.HistoricJobLog;
 import org.cibseven.bpm.engine.impl.jobexecutor.MessageJobDeclaration;
 import org.cibseven.bpm.engine.management.JobDefinition;
@@ -42,6 +43,7 @@ import org.cibseven.bpm.model.bpmn.instance.SignalEventDefinition;
 import org.cibseven.bpm.model.bpmn.instance.StartEvent;
 import org.cibseven.bpm.model.bpmn.instance.SubProcess;
 import org.cibseven.bpm.model.bpmn.instance.TimerEventDefinition;
+import org.cibseven.bpm.model.xml.instance.ModelElementInstance;
 
 /**
  * Derives the public occurrence identity of engine state: the stable process-instance identifier and the activation
@@ -642,19 +644,33 @@ final class CibSevenOccurrences {
 
   /**
    * Whether the kernel stages the Multi-Instance instances of `elementId` behind their own `asyncBefore` jobs
-   * (`Program.stagesInstances`, R-01): an Activity whose loop is marked `asyncBefore`, CIB's job at the inner activity
-   * (`BpmnParse.java:2412-2426`), other than an Event Sub-Process and a compensation handler, whose work stands as a job
+   * (`Program.stagesInstances`, R-01): an Activity whose loop is marked `asyncBefore` as CIB parses it ({@link
+   * #cibAsyncBefore}), CIB's job at the inner activity (`BpmnParse.java:2412-2426`), other than an Event Sub-Process and a compensation handler, whose work stands as a job
    * of its own (`Work.standsAsJob`). An effect host's instance (a Service or Send Task, a Script Task, a Business Rule
    * Task without a decision) stands no job of its own: its effect's wait stands for the job (CIB-EXT-0001).
    */
   static boolean stagesInstances(BpmnModelInstance model, String elementId) {
     return model.getModelElementById(elementId) instanceof Activity activity
         && activity.getLoopCharacteristics() instanceof MultiInstanceLoopCharacteristics loop
-        && loop.isCamundaAsyncBefore()
+        && cibAsyncBefore(loop)
         && !activity.isForCompensation()
         && !(activity instanceof SubProcess subProcess && subProcess.triggeredByEvent())
         && !(activity instanceof ServiceTask || activity instanceof SendTask || activity instanceof ScriptTask
             || activity instanceof BusinessRuleTask rule && rule.getCamundaDecisionRef() == null);
+  }
+
+  /**
+   * CIB's `BpmnParse#isAsyncBefore` (`BpmnParse.java:4754-4757`): the legacy `async` or `asyncBefore` with exactly the
+   * text `true`, each read in the Camunda namespace and, where that is absent, the Activiti one (`Element#attributeNS`).
+   * The model API's `isCamundaAsyncBefore` reads neither the legacy `async` nor the exact text (`Boolean.parseBoolean`).
+   */
+  static boolean cibAsyncBefore(ModelElementInstance element) {
+    return cibTrue(element, "async") || cibTrue(element, "asyncBefore");
+  }
+
+  private static boolean cibTrue(ModelElementInstance element, String name) {
+    var value = element.getAttributeValueNs(BpmnParser.CAMUNDA_BPMN_EXTENSIONS_NS, name);
+    return "true".equals(value != null ? value : element.getAttributeValueNs(BpmnParser.ACTIVITI_BPMN_EXTENSIONS_NS, name));
   }
 
   /** The element a subscription without an activity instance hangs on; `null` for the process itself. */

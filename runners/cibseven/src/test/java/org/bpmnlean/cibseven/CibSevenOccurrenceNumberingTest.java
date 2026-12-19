@@ -1,6 +1,7 @@
 package org.bpmnlean.cibseven;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 
@@ -288,6 +289,38 @@ public class CibSevenOccurrenceNumberingTest {
       var job = reentry.retried();
       assertEquals(2L, reentry.occurrences.jobActivation(reentry.observe(), PREPARE, job));
     }
+  }
+
+  /**
+   * The runner stages a loop's instances where CIB's parse puts a job before each (`BpmnParse#isAsyncBefore`): the legacy
+   * `async` counts as `asyncBefore`, only the exact text `true` marks one, and the Activiti namespace counts only where
+   * the Camunda attribute is absent.
+   */
+  @Test
+  public void stagesALoopsInstancesWhereCibsParseMarksThemAsynchronous() {
+    assertTrue(CibSevenOccurrences.stagesInstances(loopModel("camunda:async=\"true\""), TASK));
+    assertTrue(CibSevenOccurrences.stagesInstances(loopModel("camunda:asyncBefore=\"true\""), TASK));
+    assertTrue(CibSevenOccurrences.stagesInstances(loopModel("activiti:async=\"true\""), TASK));
+    assertFalse(CibSevenOccurrences.stagesInstances(loopModel(""), TASK));
+    assertFalse(CibSevenOccurrences.stagesInstances(loopModel("camunda:asyncAfter=\"true\""), TASK));
+    assertFalse(CibSevenOccurrences.stagesInstances(loopModel("camunda:async=\"false\" activiti:async=\"true\""), TASK));
+  }
+
+  /** A process whose User Task `Task` loops in parallel over three instances with `attributes` on its loop. */
+  private static BpmnModelInstance loopModel(String attributes) {
+    var xml = """
+        <definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+            xmlns:activiti="http://activiti.org/bpmn" targetNamespace="urn:loop-async">
+          <process id="Process_LoopAsync" isExecutable="true">
+            <userTask id="Task">
+              <multiInstanceLoopCharacteristics %s>
+                <loopCardinality>3</loopCardinality>
+              </multiInstanceLoopCharacteristics>
+            </userTask>
+          </process>
+        </definitions>
+        """.formatted(attributes);
+    return Bpmn.readModelFromStream(new java.io.ByteArrayInputStream(xml.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
   }
 
   /** CIB's calendars read the JVM default zone, so the oracle refuses to run outside the zone its evidence records. */
