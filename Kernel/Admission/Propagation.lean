@@ -1,6 +1,7 @@
 module
 
 public import Kernel.IL.Types
+public import Kernel.IL.Values
 
 /-! # Admission of throw Events. A refusal carries a stable code. -/
 
@@ -136,6 +137,13 @@ def unlistedThrow : UnlistedThrow → String
 def emptyCode (options : ProfileOptions) (code : Option String) : Option String :=
   if code == some "" && options.deploymentErrors == .cibDeployment then some "deployment.throw.error.emptyCode" else none
 
+/-- The refusal of a thrown Error's code or literal message, or an Escalation's code, that as a String leaves the value
+domain under `bounds` (`throw.error.textOutsideDomain`, `throw.escalation.codeOutsideDomain`): a catcher's code and
+message variables write it (CIB-EXT-0028), and a value outside the domain is never written (`Kernel.Feature.Data.write`),
+so the static text is refused here rather than where a catch writes it (CIB-LIM-0198). -/
+def thrownText (bounds : Bounds) (code : String) (message : Option String) (refusal : String) : Option String :=
+  if (code :: message.toList).all (inValueDomain bounds <| .string ·) then none else some refusal
+
 /-- `cancelSite` says where the throw sits: a Cancel End is used only within a Transaction Sub-Process (BPMN 2.0.2
 §10.3.5, §10.5.5 Cancel Event; `BpmnParse#parseEndEvents` refuses it elsewhere), whose Cancel boundary directs the flow
 after the cancellation (§10.3.5); CIB deploys one without the boundary and rolls back the command that reaches it
@@ -148,12 +156,16 @@ def throwReading (options : ProfileOptions) (site : ThrowSite) (cancelSite : Can
   -- code `""` (`BpmnParse.java:3146-3152`, CIB-LIM-0121).
   | .error record =>
     { raises := true, errorCode := some record.code, endOnly := some "throw.intermediate.error"
-      refusal := if record.code.isNone then some "throw.error.withoutCode" else match record.message with
-        | some (.expression _) => some "throw.error.message"
-        | some (.literal _) => emptyCode options record.code
-        | none => emptyCode options record.code }
+      refusal := match record.code, record.message with
+        | none, _ => some "throw.error.withoutCode"
+        | some _, some (.expression _) => some "throw.error.message"
+        | some code, some (.literal message) =>
+          emptyCode options record.code <|> thrownText options.bounds code (some message) "throw.error.textOutsideDomain"
+        | some code, none => emptyCode options record.code <|> thrownText options.bounds code none "throw.error.textOutsideDomain" }
   | .escalation record =>
-    { raises := true, escalates := true, refusal := if record.code.isNone then some "throw.escalation.withoutCode" else none }
+    { raises := true, escalates := true, refusal := match record.code with
+        | none => some "throw.escalation.withoutCode"
+        | some code => thrownText options.bounds code none "throw.escalation.codeOutsideDomain" }
   | .terminate => { endOnly := some "throw.intermediate.terminate", interruptsFlowScope := true }
   | .message record => { refusal := messageThrow options site record, raises := record.binding.isSome }
   | .signal record => { refusal := signalThrow options site record }

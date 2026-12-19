@@ -18,6 +18,7 @@ import {
 import {
   JuelBinary, JuelCallTag, JuelNodeTag, juelMethodCounts, type JuelCall, type JuelFunctionNode, type JuelNode,
 } from "../il/types/juel.js";
+import { inValueDomain } from "../il/values.js";
 
 /**
  * Which Scope items a Data Association at a site may name. `declared`: every item a Scope of the program declares
@@ -582,6 +583,16 @@ function structuredBounds(bounds: Bounds, entry: Mapping): string | null {
 }
 
 /**
+ * A literal source whose value leaves the value domain under `bounds` (`mapping.literalOutsideDomain`), which the mapping
+ * would write as a variable's value: a literal is static, so it is refused here rather than where it is written
+ * (`feature/data.ts` `write`). Its kinds were read first (`literal`).
+ */
+function literalBounds(bounds: Bounds, entry: Mapping): string | null {
+  const expression = mappingExpression(entry.source);
+  return expression?.tag === ExpressionTag.Literal && !inValueDomain(bounds, expression.value) ? "mapping.literalOutsideDomain" : null;
+}
+
+/**
  * A mapping's source at `site`. Under `Evaluator.juel` a CIB mapping (`ioParameter`, `callVariable`) may be JUEL, and
  * an unreadable one is the reader's `foreign`; a Data Association never carries JUEL at Core. A `camunda:in` or
  * `camunda:out` copy marked `local="true"` reads only the source scope's own variables
@@ -628,14 +639,15 @@ export function valueSource(evaluator: Evaluator, site: Site, cib: boolean, sour
 /**
  * Every mapping one element carries, each list at its own site, in order: a structured parameter CIB refuses deploying
  * before any mapping is read (`parameterDeployment`), then each mapping (`mapping`), then the static bounds of every
- * structured parameter (`structuredBounds`). Every site that admits a mapping reads its lists through this one check, so
- * an Event's structured output passes the same rules as an Activity's.
+ * structured parameter (`structuredBounds`) and of every literal source (`literalBounds`). Every site that admits a
+ * mapping reads its lists through this one check, so an Event's structured output passes the same rules as an Activity's.
  */
 export function mappings(options: ProfileOptions, lists: ReadonlyArray<readonly [Site, readonly Mapping[]]>): string | null {
   const parameters = lists.flatMap(([, list]) => list);
   return firstOf(parameters, (entry) => parameterDeployment(options.deploymentErrors, entry)) ??
     firstOf(lists, ([site, list]) => firstOf(list, (entry) => mapping(options, site, entry))) ??
-    firstOf(parameters, (entry) => structuredBounds(options.bounds, entry));
+    firstOf(parameters, (entry) => structuredBounds(options.bounds, entry)) ??
+    firstOf(parameters, (entry) => literalBounds(options.bounds, entry));
 }
 
 /** Whether a carried source is the empty String literal an empty `sourceExpression` reads as. */

@@ -172,12 +172,16 @@ private theorem write_ok {ctx : Ctx} {writer : Writer} {scope : ScopeOccurrenceI
   unfold Feature.Data.write at ran
   dsimp only at ran
   cases lands : Feature.Data.landing ctx writer.rule scope state name with
-  | error failure => simp [lands, bind, Except.bind] at ran
+  | error failure =>
+    simp only [lands, bind, Except.bind] at ran
+    split at ran <;> cases ran
   | ok target =>
     simp only [lands, bind, Except.bind] at ran
     split at ran
     · cases ran
-    · exact ⟨target, rfl, (Except.ok.inj ran).symm⟩
+    · split at ran
+      · cases ran
+      · exact ⟨target, rfl, (Except.ok.inj ran).symm⟩
 
 private theorem write_noted {ctx : Ctx} {writer : Writer} {scope : ScopeOccurrenceId} {state after : State}
     {binding : String × Value} (ran : Feature.Data.write ctx writer scope state binding = .ok after) :
@@ -550,7 +554,7 @@ theorem construct_inDomain {evaluate : EvalContext → Expression → Evaluation
     · cases built
     · split at built
       · cases built
-        exact Laws.State.inValueDomain_sound (by assumption)
+        exact Laws.IL.inValueDomain_sound (by assumption)
       · cases built
 
 /-- A Map evaluates one entry per key text, the last of that text in document order, as CIB's parse-time `TreeMap.put`

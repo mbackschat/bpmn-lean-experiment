@@ -62,6 +62,7 @@ public import Kernel.IL.Types.Options
 public import Kernel.IL.Types.Recurrence
 public import Kernel.IL.Types.Reference
 public import Kernel.IL.Types.Work
+public import Kernel.IL.Values
 public import Kernel.Laws.Admission.Data
 public import Kernel.Laws.Admission.Flow
 public import Kernel.Laws.Admission.Flow.Check
@@ -107,6 +108,7 @@ public import Kernel.Laws.IL.Types
 public import Kernel.Laws.IL.Types.Expression
 public import Kernel.Laws.IL.Types.Options
 public import Kernel.Laws.IL.Types.Work
+public import Kernel.Laws.IL.Values
 public import Kernel.Laws.Listeners
 public import Kernel.Laws.MultiInstance
 public import Kernel.Laws.MultiInstance.Entering

@@ -369,9 +369,15 @@ function landing(ctx: Ctx, rule: WriteRule, scope: ScopeOccurrenceId, state: Sta
  * but holds no write of a variable the writer sets for its transaction alone (`Writer.transients`), for which CIB writes no
  * history (`VariableInstanceHistoryListener.java:38,50,62`). A variable keeps its transience for the whole transaction,
  * removed or not: a write that changes it fails, as CIB's does (`AbstractVariableScope.java:370-372,383-385`), except that a
- * durable variable removed earlier in the transaction is no longer known here.
+ * durable variable removed earlier in the transaction is no longer known here. A value outside the value domain under the
+ * program's bounds is never written: every value a write carries lies there because its source checked it, an input at
+ * ingress and an evaluation, a built value or a decision's result where it is made, except a value the kernel gathers or
+ * takes from a host's text, a Multi-Instance output collection or a caught Error's code and message, which this check
+ * bounds as it bounds any later source.
  */
 function write(ctx: Ctx, writer: Writer, scope: ScopeOccurrenceId, state: State, [name, value]: Binding): Outcome {
+  // dynamic-only(capacity CIB-LIM-0198): how many instances an output collection gathers, and what a host's Error says, is the run's data.
+  if (!inValueDomain(ctx.program.options.bounds, value)) return failed(FailureTag.Unsupported, "write.valueOutsideDomain");
   const lands = landing(ctx, writer.rule, scope, state, name);
   if (!lands.ok) return lands;
   const target = lands.value;

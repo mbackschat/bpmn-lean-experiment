@@ -321,6 +321,26 @@ export const rows: readonly Row[] = [
     control: throwing({ escalation: { payload: { code: "Warning" } } }),
   },
   {
+    // CIB-LIM-0198: a catcher's code variable would write the code as a String, which lies in the value domain only up
+    // to `Bounds.textBytes` (1,024 UTF-8 bytes by default).
+    code: "throw.error.textOutsideDomain",
+    description: "an End Event throwing an Error whose code is longer than a String value may be",
+    mutate: throwing({ error: { payload: { code: "c".repeat(1025), message: null } } }),
+    control: throwing({ error: { payload: { code: "c".repeat(1024), message: null } } }),
+  },
+  {
+    code: "throw.error.textOutsideDomain",
+    description: "an End Event throwing an Error whose literal message is longer than a String value may be",
+    mutate: throwing(errorThrow(text("m".repeat(1025)))),
+    control: throwing(errorThrow(text("m".repeat(1024)))),
+  },
+  {
+    code: "throw.escalation.codeOutsideDomain",
+    description: "an End Event throwing an Escalation whose code is longer than a String value may be",
+    mutate: throwing({ escalation: { payload: { code: "c".repeat(1025) } } }),
+    control: throwing({ escalation: { payload: { code: "c".repeat(1024) } } }),
+  },
+  {
     code: "event.definitionRef",
     description: "an End Event naming a reusable definition, which pinned CIB runs as a None End (CIB-LIM-0008)",
     mutate: (program) => replace(program, "E", referencing(end("E", terminateThrow), ["Tt"])),

@@ -46,7 +46,7 @@ def FailedSourcesRead : Prop :=
 
 /-- `ValuesRejectedWhole`, for every hooks record: the values are admitted before any hook runs
 (`Laws.Step.step_refusesValues`), and admission refuses every value outside the domain
-(`Laws.State.inValueDomain_sound`). -/
+(`Laws.IL.inValueDomain_sound`). -/
 theorem valuesRejectedWhole (hooks : Hooks) : ValuesRejectedWhole hooks := by
   intro program before input values submits _ outside
   obtain ⟨binding, mem, notIn⟩ := outside

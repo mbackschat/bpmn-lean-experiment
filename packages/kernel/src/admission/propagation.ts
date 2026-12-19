@@ -1,10 +1,11 @@
 /** Admission of throw Events, transcribed from `Kernel/Admission/Propagation.lean`. A refusal carries a stable code. */
 import {
   CompensationReferenceScope, DeploymentErrors, ExpressionTag, MappingDialect, MessageThrowForms, ImplementationKeys, Placement, SignalPayload, ThrowTag, UnlistedThrow, ValueSourceTag,
-  allVariables, assertNever, copiedMappings,
-  type ElementId, type EventEnvelope, type Expression,
+  ValueTag, allVariables, assertNever, copiedMappings,
+  type Bounds, type ElementId, type EventEnvelope, type Expression,
   type Mapping, type MessageThrow, type ProfileOptions, type QName, type SignalThrow, type Throw, type Value, type ValueSource,
 } from "../il/types.js";
+import { inValueDomain } from "../il/values.js";
 
 /**
  * Where a Compensation throw's `activityRef` names an element: at the throw's own level or, from inside a Compensation
@@ -202,6 +203,17 @@ export function emptyCode(options: ProfileOptions, code: string | null): string 
 }
 
 /**
+ * The refusal of a thrown Error's code or literal message, or an Escalation's code, that as a String leaves the value
+ * domain under `bounds` (`throw.error.textOutsideDomain`, `throw.escalation.codeOutsideDomain`): a catcher's code and
+ * message variables write it (CIB-EXT-0028), and a value outside the domain is never written (`feature/data.ts` `write`),
+ * so the static text is refused here rather than where a catch writes it (CIB-LIM-0198).
+ */
+export function thrownText(bounds: Bounds, code: string, message: string | null, refusal: string): string | null {
+  return [code, ...(message === null ? [] : [message])].every((text) => inValueDomain(bounds, { tag: ValueTag.String, value: text }))
+    ? null : refusal;
+}
+
+/**
  * `cancelSite` says where the throw sits: a Cancel End is used only within a Transaction Sub-Process (BPMN 2.0.2
  * §10.3.5, §10.5.5 Cancel Event; `BpmnParse#parseEndEvents` refuses it elsewhere), whose Cancel boundary directs the flow
  * after the cancellation (§10.3.5); CIB deploys one without the boundary and rolls back the command that reaches it
@@ -219,7 +231,8 @@ export function throwReading(options: ProfileOptions, site: ThrowSite, cancelSit
     // as the code `""` (`BpmnParse.java:3146-3152`, CIB-LIM-0121).
     case ThrowTag.Escalation:
       return { ...nothingThrown, raises: true, escalates: true,
-        refusal: record.payload.code === null ? "throw.escalation.withoutCode" : null };
+        refusal: record.payload.code === null ? "throw.escalation.withoutCode"
+          : thrownText(options.bounds, record.payload.code, null, "throw.escalation.codeOutsideDomain") };
     case ThrowTag.Cancel:
       return { ...nothingThrown, refusal: cancelRecord(cancelSite), endOnly: "throw.intermediate.cancel", raises: true, compensates: true,
         interruptsFlowScope: true };
@@ -227,7 +240,8 @@ export function throwReading(options: ProfileOptions, site: ThrowSite, cancelSit
       return { ...nothingThrown, raises: true, errorCode: { code: record.payload.code }, endOnly: "throw.intermediate.error",
         refusal: record.payload.code === null ? "throw.error.withoutCode"
           : record.payload.message !== null && record.payload.message.tag === ValueSourceTag.Expression ? "throw.error.message"
-          : emptyCode(options, record.payload.code) };
+          : emptyCode(options, record.payload.code) ?? thrownText(options.bounds, record.payload.code,
+            record.payload.message === null ? null : record.payload.message.value, "throw.error.textOutsideDomain") };
     case ThrowTag.Message:
       return { ...nothingThrown, refusal: messageThrow(options, site, record.payload), raises: record.payload.binding !== null };
     case ThrowTag.Signal:

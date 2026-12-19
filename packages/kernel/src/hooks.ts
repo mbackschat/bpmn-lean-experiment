@@ -65,9 +65,8 @@ import { retryCycle, retryDue, type RetryCycle } from "./il/timer.js";
 // The Timer lexemes reach the features through this hub, as Lean's `Kernel.Hooks` imports `Kernel.IL.Timer` publicly,
 // so `il/timer.ts` keeps five direct importers (guard 15).
 export { ClassifiedTag, TimerKind, armAt, classify, dynamicCode, periodMs, resolve, type Resolved } from "./il/timer.js";
-export {
-  admitThen, admitValues, arrayBytes, canonicalDecimal, entriesBytes, inValueDomain, integerBound, stringBytes, valueBytes,
-} from "./state/values.js";
+export { arrayBytes, canonicalDecimal, entriesBytes, inValueDomain, integerBound, stringBytes, valueBytes } from "./il/values.js";
+export { admitThen, admitValues } from "./state/values.js";
 import {
   DeliveryTriggerTag,
   FailureTag,

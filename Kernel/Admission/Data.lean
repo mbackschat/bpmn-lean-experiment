@@ -1,6 +1,7 @@
 module
 
 public import Kernel.IL.Types
+public import Kernel.IL.Values
 
 /-! # Admission of data: expressions, mappings, conditions, element origins and the shared envelope. A refusal
 carries a stable code.
@@ -383,6 +384,15 @@ def structuredBounds (bounds : Bounds) (entry : Mapping) : Option String :=
           (keyTexts node).all (·.utf8ByteSize ≤ bounds.textBytes)) then none
     else some "mapping.structuredParameter.bounds"
 
+/-- A literal source whose value leaves the value domain under `bounds` (`mapping.literalOutsideDomain`), which the
+mapping would write as a variable's value: a literal is static, so it is refused here rather than where it is written
+(`Kernel.Feature.Data.write`). Its kinds were read first (`literal`). -/
+def literalBounds (bounds : Bounds) (entry : Mapping) : Option String :=
+  match entry.source.expression? with
+  | some (.literal value) => if inValueDomain bounds value then none else some "mapping.literalOutsideDomain"
+  | some (.simpleBoolean _) | some (.variable _) | some (.juel _) | some (.foreign _ _) | some (.unread _)
+  | some (.script _ _) | none => none
+
 /-- A mapping's source at `site`. Under `Evaluator.juel` a CIB mapping (`ioParameter`, `callVariable`) may be JUEL, and
 an unreadable one is the reader's `foreign`; a Data Association never carries JUEL at Core. A `camunda:in` or
 `camunda:out` copy marked `local="true"` reads only the source scope's own variables (`CallableElementParameter.java:54-55`),
@@ -398,13 +408,13 @@ def mapping (options : ProfileOptions) (site : Site) (entry : Mapping) : Option 
 
 /-- Every mapping one element carries, each list at its own site, in order: a structured parameter CIB refuses deploying
 before any mapping is read (`parameterDeployment`), then each mapping (`mapping`), then the static bounds of every
-structured parameter (`structuredBounds`). Every site that admits a mapping reads its lists through this one check, so
-an Event's structured output passes the same rules as an Activity's. -/
+structured parameter (`structuredBounds`) and of every literal source (`literalBounds`). Every site that admits a
+mapping reads its lists through this one check, so an Event's structured output passes the same rules as an Activity's. -/
 def mappings (options : ProfileOptions) (lists : List (Site × List Mapping)) : Option String :=
   let parameters := lists.flatMap (·.2)
   parameters.findSome? (parameterDeployment options.deploymentErrors) <|>
     lists.findSome? (fun (site, list) => list.findSome? (mapping options site)) <|>
-    parameters.findSome? (structuredBounds options.bounds)
+    parameters.findSome? (structuredBounds options.bounds) <|> parameters.findSome? (literalBounds options.bounds)
 
 /-- Whether a carried source is the empty String literal an empty `sourceExpression` reads as. -/
 def emptyText : Expression → Bool

@@ -41,7 +41,7 @@ Every `gap`, `excluded` and refused `mapped` row of the [shape ledger](../shape-
 | d5 | 581 | 387 | 15 | 179 | 0 |
 | all | 3,205 | 1,194 | 346 | 988 | 677 |
 
-Of the 677 `gap`, 988 `excluded` and 161 refused `mapped` rows, 666 resolve to Verdicts rows, 497 to Out rows, 0 to permanent classes, 459 to classes outside conformance and 204 to their stage; 0 resolve to none. Of the 395 admission codes, 165 resolve to Verdicts rows, 70 to Out rows and 160 to permanent classes; 0 resolve to none. A row or code reaching several Verdicts rows counts under each below; "other" counts the `mapped` and `derived` rows outside the denominator that cite the row.
+Of the 677 `gap`, 988 `excluded` and 161 refused `mapped` rows, 666 resolve to Verdicts rows, 497 to Out rows, 0 to permanent classes, 459 to classes outside conformance and 204 to their stage; 0 resolve to none. Of the 398 admission codes, 165 resolve to Verdicts rows, 70 to Out rows and 163 to permanent classes; 0 resolve to none. A row or code reaching several Verdicts rows counts under each below; "other" counts the `mapped` and `derived` rows outside the denominator that cite the row.
 
 | Disposition | gap | excluded | refused | codes | other |
 |---|---:|---:|---:|---:|---:|
@@ -54,7 +54,7 @@ Of the 677 `gap`, 988 `excluded` and 161 refused `mapped` rows, 666 resolve to V
 | Permanent R-P1 | 0 | 0 | 0 | 106 | 0 |
 | Permanent R-P2 | 0 | 0 | 0 | 1 | 0 |
 | Permanent R-P3 | 0 | 0 | 0 | 41 | 0 |
-| Permanent R-P4 | 0 | 0 | 0 | 4 | 0 |
+| Permanent R-P4 | 0 | 0 | 0 | 7 | 0 |
 | Permanent R-P5 | 0 | 0 | 0 | 8 | 0 |
 | Verdicts R-01 | 5 | 0 | 0 | 2 | 0 |
 | Verdicts R-02 | 0 | 0 | 0 | 0 | 0 |
@@ -268,6 +268,7 @@ Every admission refusal code ([the refusal guard](../../scripts/kernel-guards-re
 | `listener.execution.handlerTooLong` | R-P4: `Bounds.textBytes` (`Kernel/IL/Types/Options.lean:585`), refused at `Kernel/Admission/Listeners.lean:47` |
 | `listener.execution.profile` | R-17, R-18, R-19, R-65 |
 | `listener.execution.script` | R-67 |
+| `mapping.literalOutsideDomain` | R-P4: the bounds of `Bounds` (`Kernel/IL/Types/Options.lean:585`), refused at `Kernel/Admission/Data.lean:392` (CIB-LIM-0198) |
 | `mapping.local` | R-50 |
 | `mapping.structuredParameter.bounds` | R-P4: the container bounds of `Bounds` (`Kernel/IL/Types/Options.lean:543`), refused at `Kernel/Admission/Data.lean:377` |
 | `mapping.structuredParameter.entryKey`, `mapping.structuredParameter.severalValues` | R-P1: `mapping.structuredParameter.entryKey` `BpmnParseUtil.java:185-188`, CIB-LIM-0086; `mapping.structuredParameter.severalValues` `BpmnParseUtil.java:161`, `BpmnParse.java:4795`, CIB-LIM-0086 |
@@ -302,6 +303,7 @@ Every admission refusal code ([the refusal guard](../../scripts/kernel-guards-re
 | `start.formField`, `start.formKey`, `start.formRef`, `work.user.formField`, `work.user.formKey`, `work.user.formRef` | R-54 |
 | `start.initiator.blank`, `start.initiator.called`, `start.initiator.conflicting` | R-61 |
 | `throw.cancel.outsideTransaction`, `throw.error.withoutCode`, `throw.escalation.withoutCode` | R-P1: `throw.cancel.outsideTransaction` `BpmnParse.java:3160-3162`; `throw.error.withoutCode` `BpmnParse.java:3143-3152`, CIB-LIM-0121; `throw.escalation.withoutCode` `BpmnParse.java:1663-1666,3205-3208`, CIB-INT-0097 |
+| `throw.error.textOutsideDomain`, `throw.escalation.codeOutsideDomain` | R-P4: `Bounds.textBytes` (`Kernel/IL/Types/Options.lean:595`), refused at `Kernel/Admission/Propagation.lean:163-168` (CIB-LIM-0198) |
 | `throw.compensation.activityLevel`, `throw.compensation.notActivity` | R-29 |
 | `throw.compensation.asynchronous`, `throw.condition`, `throw.intermediate.cancel`, `throw.intermediate.error`, `throw.intermediate.terminate`, `throw.link`, `throw.timer` | R-O4: CIB warns and compensates synchronously for `waitForCompletion="false"` (CIB-LIM-0041) and runs a throw with an unlisted definition as a None throw (`BpmnParse.java:1670-1673`, `:3211-3213`, CIB-LIM-0063, CIB-LIM-0065) |
 | `throw.message.asynchronous` | R-N3, R-23 |

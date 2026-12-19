@@ -209,10 +209,15 @@ def landing (ctx : Ctx) (rule : WriteRule) (scope : ScopeOccurrenceId) (state : 
 for which CIB writes no history (`VariableInstanceHistoryListener.java:38,50,62`). A variable keeps its transience for the
 whole transaction, removed or not: a write that changes it fails, as CIB's does
 (`AbstractVariableScope.java:370-372,383-385`), except that a durable variable removed earlier in the transaction is no
-longer known here. -/
+longer known here. A value outside the value domain under the program's bounds is never written: every value a write
+carries lies there because its source checked it, an input at ingress and an evaluation, a built value or a decision's
+result where it is made, except a value the kernel gathers or takes from a host's text, a Multi-Instance output
+collection or a caught Error's code and message, which this check bounds as it bounds any later source. -/
 def write (ctx : Ctx) (writer : Writer) (scope : ScopeOccurrenceId) (state : State) (binding : String × Value) :
     Outcome := do
   let (name, value) := binding
+  -- dynamic-only(capacity CIB-LIM-0198): how many instances an output collection gathers, and what a host's Error says, is the run's data.
+  if !inValueDomain ctx.program.options.bounds value then .error (.unsupported "write.valueOutsideDomain")
   let target ← landing ctx writer.rule scope state name
   let transient := writer.transients.contains name
   let held := state.transients.contains (target, name)
