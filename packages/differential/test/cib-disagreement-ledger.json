@@ -3012,9 +3012,9 @@
   },
   {
     "evidence": "scenarios/open-rows/root-start-offers/called-start-inputs.cibseven-evidence.json",
-    "firstDifference": "trace[2].openWaits.length",
+    "firstDifference": "trace[1].outcome",
     "owners": [
-      "CIB-INT-0100"
+      "CIB-LIM-0200"
     ]
   },
   {

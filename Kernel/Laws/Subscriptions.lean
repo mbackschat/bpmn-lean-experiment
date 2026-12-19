@@ -1215,6 +1215,7 @@ theorem evaluateBegun_frame {inv : State → Prop} {ctx : Ctx} (ops : Subscripti
   have before := offerBeside_armFrame offered
   obtain ⟨⟨evaluated, fired⟩, evaluation, ran⟩ := ok_bind ran
   obtain ⟨⟨firings, dropped⟩, resolved, ran⟩ := ok_bind ran
+  obtain ⟨_, -, ran⟩ := ok_bind ran
   cases ran
   obtain ⟨kept, frame, found⟩ := evaluateItems_frame ops holds (fun item inside => by
     rcases List.mem_append.mp inside with attached | standing
@@ -1278,6 +1279,7 @@ theorem evaluateBegun_hung {ctx : Ctx} {host : Occurrence} {boundaries : Bool} {
   obtain ⟨⟨state, wrote⟩, offered, ran⟩ := ok_bind ran
   obtain ⟨⟨evaluated, fired⟩, evaluation, ran⟩ := ok_bind ran
   obtain ⟨⟨firings, dropped⟩, resolved, ran⟩ := ok_bind ran
+  obtain ⟨_, -, ran⟩ := ok_bind ran
   cases ran
   refine (offerBeside_hung offered).trans ((evaluateItems_hung evaluation).trans (hung_of_openItems ?_))
   rw [fireAll_openItems, Laws.State.recordDropped_eq]
