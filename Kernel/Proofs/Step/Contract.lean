@@ -13,6 +13,7 @@ public import Kernel.Proofs.Compensation.Readiness
 public import Kernel.Laws.Propagation
 public import Kernel.Laws.Listeners
 public import Kernel.Proofs.MultiInstance.Hooks
+import Kernel.Laws.State.Nested
 
 /-! # Proofs: the registered hooks' contract
 
@@ -958,6 +959,57 @@ theorem registered_sourced {inv src : Program → State → Prop} (contract : La
       rw [Laws.Registry.hooks_outflow] at ran
       exact Laws.Flow.outflow_keeps (flow _) holds stands continues ran }
 
+/-- Flow's job never fails as `boundary-scope-gone`: its one semantic failure is `job-unplaced`. -/
+theorem standBefore_scopeKept {ctx : Ctx} {element : ElementId} {scope : ScopeOccurrenceId} {state : State} :
+    Feature.Flow.standBefore ctx element none scope state ≠ .error (.semanticFailure .invariant "boundary-scope-gone") :=
+  fun gone => absurd (Laws.Flow.standBefore_unplaced gone).1 (by decide +kernel)
+
+/-- **A caught boundary's job never fails as `boundary-scope-gone`** (R-37, H8) under the registered hooks, at both
+catches of a search: a boundary's (`Feature.Propagation.leaveOccurrence`), whose host's parent stands as the host's
+scope occurrence does (`Laws.State.parent_mem`), and a compensated subject's at its handler's context (`contextFires`),
+whose record's scope occurrence stands (`Laws.Propagation.contextCatcher_some`); the failure is an earlier stage's, as
+the job's is `job-unplaced` (`Laws.Flow.standBefore_unplaced`). A raising host's own boundary
+(`Feature.Propagation.raise`) is not covered: no state fact places the raise's scope occurrence. -/
+theorem registered_caughtStands (ops : FeatureOps inv) (compensation : CompensationKeeps inv) (facts : StateFacts)
+    (ctx : Ctx) (formed : ∀ s, inv ctx.program s → Laws.State.WellFormed ctx.program s)
+    {propagation : Feature.Propagation.PropagationHooks}
+    (mapped : propagation.mappedErrorOutputs = Feature.Work.mappedErrorOutputs Feature.Data.writeOutputs)
+    (caught : ∀ ctx scope writes state, propagation.writeCaught ctx scope writes state =
+      Feature.Data.writeOutputs ctx scope writes { rule := .outward, source := state.scopeSource scope } state)
+    (call : propagation.callOutputs = Feature.Work.raisedCallOutputs Feature.Data.writeOutputs)
+    (drop : propagation.dropRuns = Feature.Compensation.dropWithin)
+    (stand : propagation.standBefore = Feature.Flow.standBefore) {origin : Origin}
+    {boundary : Boundary} {writes : List (String × Value)} {state : State} (holds : inv ctx.program state)
+    (settled : Laws.Propagation.HostSettled origin state) :
+    (∀ raised (occurrence : ScopeOccurrence) parent, occurrence ∈ state.scopes → occurrence.parent = some parent →
+      Feature.Propagation.leaveOccurrence propagation ctx raised origin occurrence parent boundary writes
+        state = .error (.semanticFailure .invariant "boundary-scope-gone") →
+      (∃ host removed s, Feature.Propagation.catchDecided propagation ctx origin host writes removed s =
+        .error (.semanticFailure .invariant "boundary-scope-gone")) ∨
+      ∃ s, Feature.Propagation.interruptedOutputs ctx occurrence parent s =
+        .error (.semanticFailure .invariant "boundary-scope-gone")) ∧
+    ∀ scope, (∃ entry ∈ state.scopes, entry.id = scope) →
+      Feature.Propagation.contextFires propagation ctx origin scope boundary writes state =
+        .error (.semanticFailure .invariant "boundary-scope-gone") →
+      ∃ s, Feature.Propagation.catchDecided propagation ctx origin scope writes none s =
+        .error (.semanticFailure .invariant "boundary-scope-gone") := by
+  have search := registeredSearch ops compensation facts ctx mapped caught call drop stand
+  have keyed := fun s held => (formed s held).distinct.scopesKeyed
+  have unplaced : ∀ scope s, propagation.standBefore ctx boundary.id none scope s ≠
+      .error (.semanticFailure .invariant "boundary-scope-gone") := fun _ _ job => by
+    rw [stand] at job
+    exact standBefore_scopeKept job
+  refine ⟨fun raised occurrence parent present parented gone => ?_, fun scope stands gone => ?_⟩
+  · rcases Laws.Propagation.leaveOccurrence_stands (ops.propagation _) search keyed holds settled
+      (Laws.State.parent_mem (formed _ holds).rooted present parented) gone with decided | outputs | ⟨_, job⟩
+    · exact .inl decided
+    · exact .inr outputs
+    · exact (unplaced _ _ job).elim
+  · rcases Laws.Propagation.contextFires_stands (ops.propagation _) search keyed holds settled stands gone with
+      decided | ⟨_, job⟩
+    · exact decided
+    · exact (unplaced _ _ job).elim
+
 end Contract
 
 /-- **The registered hooks are offer-stable** (`Laws.Step.OfferStable`): the Gateway hook refuses an offer only by what
@@ -1059,6 +1111,25 @@ theorem registered_firingPlaced {ctx : Ctx} {eventSubProcess : ElementId} {inter
   refine Laws.Flow.standBefore_placed (List.any_eq_true.mpr ⟨child, ?_, same ▸ Laws.IL.element?_declares childIn⟩)
   rw [Laws.State.childrenOf_declaredAt, kept]
   exact declared
+
+/-- **A marked boundary's firing never fails as `boundary-scope-gone`** (R-37, H8): from a well-formed state, the item's
+scope occurrence stands (`Owned.itemScopes`), the delivery values its firing writes first
+(`Feature.Subscriptions.boundaryTargets`) keep it, and `Laws.Subscriptions.standBoundary_stands` leaves only the job's
+own failure, which is `job-unplaced` (`standBefore_scopeKept`). -/
+theorem registered_boundaryStands {ctx : Ctx} {boundary : Boundary} {host : OccurrenceId} {item : OpenItem}
+    {fired : Fired} {values : List (String × Value)} {state targeted : State}
+    (formed : Laws.State.WellFormed ctx.program state) (member : item ∈ itemList state.openItems)
+    (targets : Feature.Subscriptions.boundaryTargets ctx boundary host item fired state = .ok targeted) :
+    Feature.Subscriptions.standBoundary Registry.subscriptionsHooks ctx boundary host item values targeted ≠
+      .error (.semanticFailure .invariant "boundary-scope-gone") := by
+  intro gone
+  obtain ⟨entry, inside, named⟩ := List.mem_map.mp (formed.owned.itemScopes item member)
+  have stands : targeted.stands item.scope = true := by
+    rw [Laws.State.stands_eq, Laws.State.scopeOf?_congr (Laws.Subscriptions.boundaryTargets_scopeMap targets), ← named,
+      Laws.State.scopeOf?_of_mem formed.distinct.scopesKeyed inside, Option.isSome_some]
+  obtain ⟨_, -, job⟩ := Laws.Subscriptions.standBoundary_stands stands gone
+  rw [Laws.Registry.subscriptionsHooks_standBefore] at job
+  exact standBefore_scopeKept job
 
 /-- **An interrupting marked Event Sub-Process interrupts at its firing** (R-06, §13.5.4, IMESP): from a well-formed
 state, a committed firing through the registered hooks stands its job after the clear of the scope occurrence it fires

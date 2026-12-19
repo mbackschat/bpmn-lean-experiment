@@ -427,27 +427,32 @@ theorem childrenOf_root {s : State} {program : Program}
     obtain ⟨element, called⟩ := bare entry inside named
     simp only [Option.bind_some, element, called]
 
-/-- A job no flow opens at an element one of its scope occurrence's children declares (`Element.declares`) is placed
-there, so `job-unplaced` is unreachable for it: it fails only as its priority's evaluation does (`Hooks.jobPriority`,
-R-43), which rolls back or is unsupported, never a semantic failure. -/
+/-- A job no flow opens fails semantically only as `job-unplaced`, where none of its scope occurrence's children
+declares its element (`Element.declares`): otherwise it fails only as its priority's evaluation does
+(`Hooks.jobPriority`, R-43), which rolls back or is unsupported, never a semantic failure. -/
+theorem standBefore_unplaced {ctx : Ctx} {element : ElementId} {scope : ScopeOccurrenceId} {state : State}
+    {cause : SemanticCause} {code : String}
+    (gone : Feature.Flow.standBefore ctx element none scope state = .error (.semanticFailure cause code)) :
+    code = "job-unplaced" ∧ ((state.childrenOf ctx.program scope).any fun child =>
+      (ctx.program.element? child.header.id).any (·.declares element)) = false := by
+  unfold Feature.Flow.standBefore Feature.Flow.openJob at gone
+  split at gone
+  · simp only [bind, Except.bind, jobSource_unflowed Laws.State.view_flow_before, Option.all_none, Bool.not_true,
+      Bool.false_eq_true, ↓reduceIte] at gone
+    cases evaluated : jobPriority ctx (state.evalContext ctx.program scope) (ctx.program.jobPrioritySource element false) with
+    | error e => rw [evaluated] at gone; cases gone; exact (Laws.Hooks.jobPriority_unfailing evaluated rfl).elim
+    | ok v => rw [evaluated] at gone; cases gone
+  · rename_i unplaced
+    cases gone
+    exact ⟨rfl, by simpa only [Bool.not_eq_true] using unplaced⟩
+
+/-- A job no flow opens where its scope occurrence's children declare its element never fails semantically. -/
 theorem standBefore_placed {ctx : Ctx} {element : ElementId} {scope : ScopeOccurrenceId} {state : State}
     (declared : ((state.childrenOf ctx.program scope).any fun child =>
       (ctx.program.element? child.header.id).any (·.declares element)) = true)
     {cause : SemanticCause} {code : String} :
-    Feature.Flow.standBefore ctx element none scope state ≠ .error (.semanticFailure cause code) := by
-  unfold Feature.Flow.standBefore Feature.Flow.openJob
-  rw [ite_eq_left declared]
-  simp only [bind, Except.bind, jobSource_unflowed Laws.State.view_flow_before, Option.all_none, Bool.not_true,
-    Bool.false_eq_true, ↓reduceIte]
-  intro failed
-  cases evaluated : jobPriority ctx (state.evalContext ctx.program scope) (ctx.program.jobPrioritySource element false) with
-  | error e =>
-    rw [evaluated] at failed
-    cases failed
-    exact Laws.Hooks.jobPriority_unfailing evaluated rfl
-  | ok v =>
-    rw [evaluated] at failed
-    cases failed
+    Feature.Flow.standBefore ctx element none scope state ≠ .error (.semanticFailure cause code) :=
+  fun gone => by simp [(standBefore_unplaced gone).2] at declared
 
 /-- A job no flow opens at an element the root process declares is placed at the instance's root, so `job-unplaced` is
 unreachable for a root start's (`Proofs.Step.registered_startPlaced`). -/

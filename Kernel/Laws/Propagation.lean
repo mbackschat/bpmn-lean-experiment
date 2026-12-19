@@ -462,6 +462,115 @@ theorem contextFires_keeps {inv : State → Prop} {ctx : Ctx} {hooks : Feature.P
   obtain ⟨fired, same⟩ := boundaryFire_keeps ops boundary none scope [] kept (boundariesOf_boundaryOf member) anchored listed
   exact throwerLeaves_keeps ops fired (thrown.steady (same.trans steady.occurrences))
 
+/-! ### A caught boundary's job stands where the catch decided (R-37)
+
+`Feature.Propagation.standCaught` fails as `boundary-scope-gone` only where the scope occurrence it stands the job in
+is gone. Every stage of a catch before it keeps the scope occurrences (`Steady`), so at the two catches of a search,
+which hand it a scope occurrence that stands, the failure is an earlier stage's or the job's own. A raising host's own
+boundary (`Feature.Propagation.raise`) stands its job in the raise's scope occurrence, which no state fact places. -/
+
+/-- `standCaught` in a keyed state with the scope occurrences of one where its scope occurrence stands fails as
+`boundary-scope-gone` only as the job does. -/
+theorem standCaught_stands {ctx : Ctx} {hooks : Feature.Propagation.PropagationHooks} {boundary : Boundary}
+    {scope : ScopeOccurrenceId} {s t : State} (keyed : Laws.State.ScopesKeyed t.scopeMap) (same : t.scopes = s.scopes)
+    (present : scope ∈ Laws.State.scopeIds s)
+    (gone : Feature.Propagation.standCaught hooks ctx boundary scope t =
+      .error (.semanticFailure .invariant "boundary-scope-gone")) :
+    hooks.standBefore ctx boundary.id none scope t = .error (.semanticFailure .invariant "boundary-scope-gone") := by
+  obtain ⟨entry, inside, rfl⟩ := List.mem_map.mp present
+  unfold Feature.Propagation.standCaught at gone
+  simpa only [Laws.State.stands_of_mem keyed (same ▸ inside), ↓reduceIte] using gone
+
+theorem throwerLeaves_scopeMap (ctx : Ctx) (origin : Origin) (state : State) :
+    (Feature.Propagation.throwerLeaves ctx origin state).scopeMap = state.scopeMap := by
+  unfold Feature.Propagation.throwerLeaves; dsimp only; split <;> simp [Laws.State.signal_eq]
+
+theorem cancelHost_scopeMap (host : Option OccurrenceId) (state : State) :
+    (Feature.Propagation.cancelHost host state).scopeMap = state.scopeMap := by
+  unfold Feature.Propagation.cancelHost; split <;> simp [Laws.State.signal_eq]
+
+/-- **A boundary's catch never fails as `boundary-scope-gone`** (R-37, `Feature.Propagation.leaveOccurrence`): the
+host's parent, which stands, still stands once the catch's writes, the host's leave, its outputs and its cancellation
+ran, so the failure is theirs or the job's. -/
+theorem leaveOccurrence_stands {inv : State → Prop} {ctx : Ctx} {hooks : Feature.Propagation.PropagationHooks}
+    (ops : PropagationOps ctx.program inv) (search : SearchHooks ctx inv hooks)
+    (keyed : ∀ s, inv s → Laws.State.ScopesKeyed s.scopeMap) {raised : Raised} {origin : Origin}
+    {occurrence : ScopeOccurrence} {parent : ScopeOccurrenceId} {boundary : Boundary} {writes : List (String × Value)}
+    {state : State} (holds : inv state) (settled : HostSettled origin state) (standing : parent ∈ Laws.State.scopeIds state)
+    (gone : Feature.Propagation.leaveOccurrence hooks ctx raised origin occurrence parent boundary writes state =
+      .error (.semanticFailure .invariant "boundary-scope-gone")) :
+    (∃ host removed s, Feature.Propagation.catchDecided hooks ctx origin host writes removed s =
+      .error (.semanticFailure .invariant "boundary-scope-gone")) ∨
+    (∃ s, Feature.Propagation.interruptedOutputs ctx occurrence parent s =
+      .error (.semanticFailure .invariant "boundary-scope-gone")) ∨
+    ∃ s, hooks.standBefore ctx boundary.id none parent s = .error (.semanticFailure .invariant "boundary-scope-gone") := by
+  unfold Feature.Propagation.leaveOccurrence at gone
+  split at gone
+  · split at gone <;> simp at gone
+  split at gone
+  · split at gone
+    · simp at gone
+    dsimp only at gone
+    obtain ⟨dropped, steady, -⟩ := search.dropRuns occurrence.id state holds
+    have steady := steady.trans (Laws.State.withdrawHeld_steady _ occurrence.id)
+    have dropped := ops.withdrawHeld _ occurrence.id dropped
+    cases decision : Feature.Propagation.catchDecided hooks ctx origin _ writes (some occurrence.id)
+        ((hooks.dropRuns ctx occurrence.id state).withdrawHeld occurrence.id) with
+    | error e => rw [decision] at gone; cases gone; exact .inl ⟨_, _, _, decision⟩
+    | ok decided =>
+      rw [decision] at gone
+      obtain ⟨kept, decidedSteady, -⟩ := catchDecided_keeps ops search dropped (settled.steady steady) decision
+      simp only [bind, Except.bind] at gone
+      cases out : Feature.Propagation.interruptedOutputs ctx occurrence parent decided with
+      | error e => rw [out] at gone; split at gone <;> cases gone <;> exact .inr (.inl ⟨_, out⟩)
+      | ok written =>
+        rw [out] at gone
+        split at gone
+        · obtain ⟨written, scopes⟩ := interruptedOutputs_keeps ops kept out
+          refine .inr (.inr ⟨_, standCaught_stands (s := state) (by rw [cancelHost_scopeMap]; exact keyed _ written)
+            ?_ standing gone⟩)
+          rw [Laws.State.scopes_eq, cancelHost_scopeMap, ← Laws.State.scopes_eq, scopes, decidedSteady.scopes,
+            steady.scopes]
+        · simp [Except.map] at gone
+  · cases decision : Feature.Propagation.catchDecided hooks ctx origin parent writes none state with
+    | error e => rw [decision] at gone; cases gone; exact .inl ⟨_, _, _, decision⟩
+    | ok decided =>
+      rw [decision] at gone
+      obtain ⟨kept, steady, -⟩ := catchDecided_keeps ops search holds settled decision
+      simp only [bind, Except.bind] at gone
+      split at gone
+      · refine .inr (.inr ⟨_, standCaught_stands (s := state) (by rw [throwerLeaves_scopeMap]; exact keyed _ kept) ?_
+          standing gone⟩)
+        rw [Laws.State.scopes_eq, throwerLeaves_scopeMap, ← Laws.State.scopes_eq, steady.scopes]
+      · simp at gone
+
+/-- **A compensated subject's boundary caught at its handler's context never fails as `boundary-scope-gone`** (R-37,
+`Feature.Propagation.contextFires`): the scope occurrence holding the subject's record, which stands
+(`contextCatcher_some`), still stands once the catch's writes and the host's leave ran. -/
+theorem contextFires_stands {inv : State → Prop} {ctx : Ctx} {hooks : Feature.Propagation.PropagationHooks}
+    (ops : PropagationOps ctx.program inv) (search : SearchHooks ctx inv hooks)
+    (keyed : ∀ s, inv s → Laws.State.ScopesKeyed s.scopeMap) {origin : Origin} {scope : ScopeOccurrenceId}
+    {boundary : Boundary} {writes : List (String × Value)} {state : State} (holds : inv state)
+    (settled : HostSettled origin state) (stands : ∃ entry ∈ state.scopes, entry.id = scope)
+    (gone : Feature.Propagation.contextFires hooks ctx origin scope boundary writes state =
+      .error (.semanticFailure .invariant "boundary-scope-gone")) :
+    (∃ s, Feature.Propagation.catchDecided hooks ctx origin scope writes none s =
+      .error (.semanticFailure .invariant "boundary-scope-gone")) ∨
+    ∃ s, hooks.standBefore ctx boundary.id none scope s = .error (.semanticFailure .invariant "boundary-scope-gone") := by
+  obtain ⟨entry, inside, rfl⟩ := stands
+  unfold Feature.Propagation.contextFires at gone
+  cases decision : Feature.Propagation.catchDecided hooks ctx origin entry.id writes none state with
+  | error e => rw [decision] at gone; cases gone; exact .inl ⟨_, decision⟩
+  | ok decided =>
+    rw [decision] at gone
+    obtain ⟨kept, steady, -⟩ := catchDecided_keeps ops search holds settled decision
+    simp only [bind, Except.bind] at gone
+    split at gone
+    · refine .inr ⟨_, standCaught_stands (s := state) (by rw [throwerLeaves_scopeMap]; exact keyed _ kept) ?_
+        (List.mem_map_of_mem inside) gone⟩
+      rw [Laws.State.scopes_eq, throwerLeaves_scopeMap, ← Laws.State.scopes_eq, steady.scopes]
+    · simp at gone
+
 theorem searchScopes_keeps {inv : State → Prop} {ctx : Ctx} {hooks : Feature.Propagation.PropagationHooks}
     (ops : PropagationOps ctx.program inv) (search : SearchHooks ctx inv hooks) {raised : Raised} {origin : Origin}
     {base : State} (popped : Popped inv (.raise raised origin) base) :

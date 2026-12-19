@@ -298,6 +298,15 @@ theorem boundaryTargets_ok {ctx : Ctx} {boundary : Boundary} {host : OccurrenceI
     · exact .inr ⟨_, _, _, (Except.ok.inj ran).symm⟩
     · cases ran
 
+/-- A boundary's delivery values keep the scope map. -/
+theorem boundaryTargets_scopeMap {ctx : Ctx} {boundary : Boundary} {host : OccurrenceId} {item : OpenItem}
+    {fired : Fired} {state after : State}
+    (ran : Feature.Subscriptions.boundaryTargets ctx boundary host item fired state = .ok after) :
+    after.scopeMap = state.scopeMap := by
+  rcases boundaryTargets_ok ran with rfl | ⟨_, _, _, rfl⟩
+  · rfl
+  · rw [Laws.State.signal_eq]
+
 /-- A boundary's delivery values keep `inv` and the open items. -/
 theorem boundaryTargets_keeps {inv : State → Prop} (ops : SubscriptionsOps program inv) {ctx : Ctx} {boundary : Boundary}
     {host : OccurrenceId} {item : OpenItem} {fired : Fired} {state after : State} (holds : inv state)
@@ -1406,6 +1415,66 @@ private theorem closeCancel_stores (state : State) (item : OpenItem) (reopen : O
     refine ⟨(Laws.State.openSubscription_stores _ _ _ _ _).1.trans (by rw [Laws.State.closeItem_eq]), ?_⟩
     rw [Laws.State.openSubscription_eq, Laws.State.putItem_eq,
       Laws.State.reserve_slots (state.closeItem item.id) item.element item.scope item.site.role, Laws.State.closeItem_eq]
+
+private theorem withdrawHeldAll_scopeMap : ∀ (scopes : List ScopeOccurrence) (t : State),
+    (scopes.foldl (fun t scope => t.withdrawHeld scope.id) t).scopeMap = t.scopeMap
+  | [], _ => rfl
+  | _ :: rest, t => (withdrawHeldAll_scopeMap rest _).trans (by dsimp only; rw [Laws.State.withdrawHeld_eq])
+
+private theorem withdrawInsideAll_scopeMap : ∀ (scopes : List ScopeOccurrence) (t : State),
+    (scopes.foldl (fun t entry => t.withdrawInside entry.id) t).scopeMap = t.scopeMap
+  | [], _ => rfl
+  | _ :: rest, t => (withdrawInsideAll_scopeMap rest _).trans (by dsimp only; rw [Laws.State.withdrawInside_eq])
+
+/-- A marked interrupting boundary's withdrawal of its host and its cancellation keep the scope map: they withdraw
+items, unbegun attachments and held entries, never a scope occurrence. -/
+private theorem withdrawCancel_scopeMap (state : State) (host : OccurrenceId) :
+    (((state.withdrawOccurrence host).withdrawHeldOf host).signal (.cancel host)).scopeMap = state.scopeMap := by
+  rw [Laws.State.signal_eq]
+  refine ((congrArg State.scopeMap (Laws.State.withdrawHeldOf_def _ host)).trans (withdrawHeldAll_scopeMap _ _)).trans ?_
+  rw [Laws.State.withdrawOccurrence_def, withdrawInsideAll_scopeMap, Laws.State.disarm_def, Laws.State.closeOwnItems_def]
+
+/-- **A marked boundary's firing never fails as `boundary-scope-gone`** (R-37, `Feature.Subscriptions.standBoundary`)
+where its item's scope occurrence stands: the host's withdrawal and cancellation (`withdrawCancel_scopeMap`), a
+Message item left open, a Timer's item closed or reopened with its reservation cancelled (`closeCancel_stores`) and the
+values' write keep the scope map, so such a failure is the job's own, which `hooks.standBefore` stands there. -/
+theorem standBoundary_stands {hooks : Feature.Subscriptions.SubscriptionsHooks} {ctx : Ctx} {boundary : Boundary}
+    {host : OccurrenceId} {item : OpenItem} {values : List (String × Value)} {state : State}
+    (stands : state.stands item.scope = true)
+    (gone : Feature.Subscriptions.standBoundary hooks ctx boundary host item values state =
+      .error (.semanticFailure .invariant "boundary-scope-gone")) :
+    ∃ s, s.stands item.scope = true ∧
+      hooks.standBefore ctx boundary.id none item.scope s = .error (.semanticFailure .invariant "boundary-scope-gone") := by
+  have stood : ∀ fired : State, fired.scopeMap = state.scopeMap → (let written := fired.signal (.write item.scope values
+      { rule := .outward, source := fired.scopeSource item.scope })
+      if written.stands item.scope then hooks.standBefore ctx boundary.id none item.scope written
+      else .error (.semanticFailure .invariant "boundary-scope-gone")) =
+        .error (.semanticFailure .invariant "boundary-scope-gone") →
+      ∃ s, s.stands item.scope = true ∧ hooks.standBefore ctx boundary.id none item.scope s =
+        .error (.semanticFailure .invariant "boundary-scope-gone") := by
+    intro fired kept ran
+    have standing : (fired.signal (.write item.scope values
+        { rule := .outward, source := fired.scopeSource item.scope })).stands item.scope = true := by
+      rw [Laws.State.stands_eq, Laws.State.scopeOf?_congr
+        ((congrArg State.scopeMap (Laws.State.signal_eq _ _)).trans kept), ← Laws.State.stands_eq]
+      exact stands
+    dsimp only at ran
+    simp only [standing, ↓reduceIte] at ran
+    exact ⟨_, standing, ran⟩
+  unfold Feature.Subscriptions.standBoundary at gone
+  dsimp only at gone
+  split at gone
+  · split at gone
+    · simp at gone
+    · exact stood _ (withdrawCancel_scopeMap state host) gone
+  · split at gone
+    · rename_i left found
+      rcases afterFiring_cases state item with same | same | ⟨_, _, same⟩ <;> rw [same] at found <;> cases found
+      exact stood _ rfl gone
+    · rename_i left reserved found
+      rcases afterFiring_cases state item with same | same | ⟨detail, _, same⟩ <;> rw [same] at found <;> cases found
+      · exact stood _ (closeCancel_stores state item none).1 gone
+      · exact stood _ (closeCancel_stores state item (some detail)).1 gone
 
 /-- A marked Event Sub-Process's firing (R-06, `Feature.Subscriptions.standFired`) keeps `inv`: an interrupting one's
 clearing of the scope occurrence it fires in (`clear`), which the firing checks stands, or a Message item left open, or
