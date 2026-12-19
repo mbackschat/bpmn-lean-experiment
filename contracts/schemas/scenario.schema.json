@@ -785,6 +785,21 @@
         },
         "transients": {
           "$ref": "#/$defs/transients"
+        },
+        "instructions": {
+          "description": "CIB's instantiation instructions (`ProcessInstantiationBuilder#startBeforeActivity`, `startAfterActivity`, `startTransition`), which a restart also builds from the historic instance; absent is none. The kernel refuses a non-empty list as unsupported `start-instructions` (R-N1).",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/modifyInstruction"
+          }
+        },
+        "skipCustomListeners": {
+          "description": "CIB's `execute(skipCustomListeners, ...)` of the instructions; refused as unsupported `start-skip-custom-listeners` (R-26), and without an instruction as rejected `start-skip-without-instructions`, as CIB rejects it.",
+          "type": "boolean"
+        },
+        "skipIoMappings": {
+          "description": "CIB's `execute(..., skipIoMappings)` of the instructions; refused as unsupported `start-skip-io-mappings` (R-26), and without an instruction as rejected `start-skip-without-instructions`, as CIB rejects it.",
+          "type": "boolean"
         }
       }
     },

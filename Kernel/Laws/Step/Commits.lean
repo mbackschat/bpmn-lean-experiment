@@ -802,7 +802,7 @@ theorem start_body (facts : StateFacts) {program : Program} {payload : StartInpu
   rw [admittedStartsFired_eq] at admittedFired
   have firedRoot : hooks.startsFired (inputCtx hooks program none (.start payload)) payload = .ok fired := by
     cases admitting : admitValues (inputCtx hooks program none (.start payload)).program.options.bounds
-        (payload.variables.map (·.2)) <;>
+        (payload.variables.map (·.2)) <;> cases formed : startForm payload <;>
       simp_all [SeqRight.seqRight, Except.bind]
   refine ⟨start, moved, settled, clocked, some element, _, fun _ keeps keepPhases kept _ begun => ?_, stepped, settling, made⟩
   exact beginRoot_keeps keeps keepPhases facts kept begun

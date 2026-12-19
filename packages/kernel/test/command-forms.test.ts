@@ -113,6 +113,32 @@ test("modifying an instance is unsupported whatever its instructions; an occurre
   }
 });
 
+/** The outcome and code of a start stimulus carrying `form` besides its plain fields, the only stimulus of its run. */
+function startOutcome(form: Json): unknown {
+  const scenario = { kind: "scenario", id: "forms", profile: "p", stimuli: [{ ...start, ...form }] };
+  const { trace } = runScenario(wired(plainTask), scenario) as { trace: Json[] };
+  return trace.filter((entry) => entry["kind"] === "command").map((entry) => [entry["outcome"], entry["code"] ?? null])[0];
+}
+
+test("a start at chosen activities is unsupported until R-N1, a skip flag first by its own code, and a flag without one rejected", () => {
+  // CIB's `ProcessInstantiationBuilder#startBeforeActivity`, `startAfterActivity` and `startTransition`, which a restart
+  // also builds (`RestartProcessInstancesCmd.java:102-116`), executed with `execute(skipCustomListeners, skipIoMappings)`;
+  // without an instruction CIB refuses either flag (`ProcessInstantiationBuilderImpl.java:152-156`).
+  const placed: Json[] = [
+    { kind: "start", site: { kind: "before", elementId: "T" }, variables: values, localVariables: values },
+    { kind: "start", site: { kind: "after", elementId: "T" } },
+    { kind: "start", site: { kind: "flow", flowId: "toT" } },
+  ];
+  assert.deepEqual(startOutcome({ instructions: placed }), ["unsupported", "start-instructions"]);
+  assert.deepEqual(startOutcome({ instructions: placed, skipCustomListeners: true }), ["unsupported", "start-skip-custom-listeners"]);
+  assert.deepEqual(startOutcome({ instructions: placed, skipIoMappings: true }), ["unsupported", "start-skip-io-mappings"]);
+  assert.deepEqual(startOutcome({ instructions: placed, skipCustomListeners: true, skipIoMappings: true }),
+    ["unsupported", "start-skip-custom-listeners"]);
+  assert.deepEqual(startOutcome({ skipCustomListeners: true }), ["rejected", "start-skip-without-instructions"]);
+  assert.deepEqual(startOutcome({ skipIoMappings: true }), ["rejected", "start-skip-without-instructions"]);
+  assert.deepEqual(startOutcome({ instructions: [], skipCustomListeners: false, skipIoMappings: false }), ["committed", null]);
+});
+
 const timerJob = task(catchEvent("T", duration("PT1M")))(base());
 const effectJob = task(activity("T", serviceWork()))(base());
 const instance = { processInstanceId: "I" };

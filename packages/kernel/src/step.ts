@@ -49,7 +49,7 @@ import {
 } from "./step/order.js";
 import { runDeferred } from "./step/deferred.js";
 import { deferred, effectContinuation, jobFailure, jobRun, locate } from "./step/jobs.js";
-import { advanceClock, admitHeadThen, cancelInstance, command, deliverEffectResult, startVariables } from "./step/inputs.js";
+import { advanceClock, admitHeadThen, cancelInstance, command, deliverEffectResult, startForm, startVariables } from "./step/inputs.js";
 import { perform, requireScope, type SignalRun } from "./step/stale.js";
 import { offerQueueMarkReported, offerQueuePending, readyIndexed } from "./step/offer-queue.js";
 import { offerSlot, type SlotKey } from "./step/offer.js";
@@ -543,14 +543,17 @@ function onRunning(
 }
 
 /**
- * The root starts a start input fires (`Hooks.startsFired`), its submitted values admitted first: values are admitted
- * before any transition reads them, and a Conditional start's predicate reads the submitted variables
- * (`Subscriptions.conditionHolds`), so a value outside the domain rejects the input whole as `value-outside-domain`
- * (PBV-BOUND-01) before any start's trigger is asked, whatever the start choice would answer. The start step and a
- * population's Conditional start evaluation (`conditionalStartVerdict`) both fire starts through it.
+ * The root starts a start input fires (`Hooks.startsFired`), its submitted values admitted first and its form
+ * (`startForm`) next: values are admitted before any transition reads them, and a Conditional start's predicate reads the
+ * submitted variables (`Subscriptions.conditionHolds`), so a value outside the domain rejects the input whole as
+ * `value-outside-domain` (PBV-BOUND-01) before any start's trigger is asked, whatever the start choice would answer. The
+ * start step and a population's Conditional start evaluation (`conditionalStartVerdict`) both fire starts through it.
  */
 export function admittedStartsFired(hooks: Hooks, ctx: Ctx, input: StartInput): Result<readonly ElementId[]> {
-  return admitThen(ctx.program.options.bounds, input.variables.map(([, value]) => value), () => hooks.startsFired(ctx, input));
+  return admitThen(ctx.program.options.bounds, input.variables.map(([, value]) => value), () => {
+    const formed = startForm(input);
+    return formed.ok ? hooks.startsFired(ctx, input) : failedWith(formed.failure);
+  });
 }
 
 /**

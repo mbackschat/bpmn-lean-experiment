@@ -572,14 +572,14 @@ def onRunning (hooks : Hooks) (ctx : Ctx) (input : Input) (before : Option State
         (settleFrom hooks ctx (closureBound ctx) (closureWorkBound ctx) unit start (← microStep hooks ctx unit (.input tag) none
           State.root transition start))
 
-/-- The root starts a start input fires (`Hooks.startsFired`), its submitted values admitted first: values are admitted
-before any transition reads them, and a Conditional start's predicate reads the submitted variables
-(`Feature.Subscriptions.conditionHolds`), so a value outside the domain rejects the input whole as
+/-- The root starts a start input fires (`Hooks.startsFired`), its submitted values admitted first and its form
+(`startForm`) next: values are admitted before any transition reads them, and a Conditional start's predicate reads the
+submitted variables (`Feature.Subscriptions.conditionHolds`), so a value outside the domain rejects the input whole as
 `value-outside-domain` (PBV-BOUND-01) before any start's trigger is asked, whatever the start choice would answer. The
 start step and a population's Conditional start evaluation (`Population.conditionalStartVerdict`) both fire starts
 through it. -/
 def admittedStartsFired (hooks : Hooks) (ctx : Ctx) (input : StartInput) : Except Failure (List ElementId) :=
-  admitValues ctx.program.options.bounds (input.variables.map (·.2)) *> hooks.startsFired ctx input
+  admitValues ctx.program.options.bounds (input.variables.map (·.2)) *> (startForm input *> hooks.startsFired ctx input)
 
 /-- One input. `none` is the state before the instance starts; only a start applies to it. The start Event's begin
 runs once the root's Event Sub-Process starts are open (`Step.openRootStart`). Every hook of the input's closure reads its

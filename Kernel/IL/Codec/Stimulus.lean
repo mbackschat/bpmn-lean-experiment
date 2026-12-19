@@ -472,7 +472,8 @@ def decodeStimulus (json : Json) : Except String (String × Input × Option Time
   match kind with
   | "start" =>
     fields json (common ++ ["instanceId", "variables"])
-      ["startEvent", "trigger", "businessKey", "at", "conditionChoices", "issuer", "answers", "transients"]
+      ["startEvent", "trigger", "businessKey", "at", "conditionChoices", "issuer", "answers", "transients", "instructions",
+       "skipCustomListeners", "skipIoMappings"]
   | "command" =>
     fields json (common ++ ["action"]) ["occurrence", "processInstanceId", "at", "conditionChoices", "issuer", "answers", "transients"]
   | "deliver" =>
@@ -501,9 +502,13 @@ def decodeStimulus (json : Json) : Except String (String × Input × Option Time
       let firing := trigger.bind fun
         | .timer dueMs => some { startEvent, dueMs }
         | .none | .message .. | .signal .. | .condition => none
+      let instructions ← ((optionalField json "instructions").getD (Json.arr #[])).getArr?
       pure (.start { instanceId := ← json.getObjValAs? String "instanceId", startEvent
                      variables := ← bindingsAt json "variables", trigger := trigger.getD .none
-                     businessKey := ← optionalString json "businessKey", atMs, conditionChoices, issuer, answers, transients }, firing)
+                     businessKey := ← optionalString json "businessKey", atMs, conditionChoices, issuer, answers, transients
+                     instructions := ← instructions.toList.mapM modifyInstructionFromJson
+                     skipCustomListeners := ← optionalFlag json "skipCustomListeners"
+                     skipIoMappings := ← optionalFlag json "skipIoMappings" }, firing)
     | "command" =>
       pure (.command { subject := ← commandSubjectFromJson json, action := ← commandActionFromJson (← json.getObjVal? "action")
                        atMs, conditionChoices, issuer, answers, transients }, none)

@@ -967,8 +967,15 @@ const inputs = kindTable<InputTag, InputReader>({
     const firing = trigger?.tag === StartTriggerTag.Timer ? { startEvent, dueMs: trigger.logicalTimeMs } : null;
     const instanceId = get(stringField(json, "instanceId"));
     const variables = bindingsAt(json, "variables");
+    const rawInstructions = optionalField(json, "instructions");
+    if (rawInstructions !== undefined && !Array.isArray(rawInstructions)) throw new Refusal("expected JSON array");
+    const instructions = (rawInstructions ?? []).map(modifyInstructionFromJson);
+    const skipCustomListeners = optionalFlag(json, "skipCustomListeners");
+    const skipIoMappings = optionalFlag(json, "skipIoMappings");
     const payload = {
       instanceId, startEvent, variables, trigger: trigger ?? noStartTrigger, businessKey: optionalString(json, "businessKey"), ...head,
+      ...(instructions.length === 0 ? {} : { instructions }), ...(skipCustomListeners ? { skipCustomListeners } : {}),
+      ...(skipIoMappings ? { skipIoMappings } : {}),
     };
     return [{ tag: InputTag.Start, payload }, firing];
   },
@@ -1020,7 +1027,10 @@ function inputFromJson(json: unknown, kind: string, head: InputHead & Marks): re
 
 /** Each input kind's required and optional members besides `kind` and `commandId`. */
 const stimulusForms = kindTable<InputTag, readonly [readonly string[], readonly string[]]>({
-  [InputTag.Start]: [["instanceId", "variables"], ["startEvent", "trigger", "businessKey", "at", "conditionChoices", "issuer", "answers", "transients"]],
+  [InputTag.Start]: [
+    ["instanceId", "variables"],
+    ["startEvent", "trigger", "businessKey", "at", "conditionChoices", "issuer", "answers", "transients", "instructions", "skipCustomListeners", "skipIoMappings"],
+  ],
   [InputTag.Command]: [["action"], ["occurrence", "processInstanceId", "at", "conditionChoices", "issuer", "answers", "transients"]],
   [InputTag.Deliver]: [
     ["occurrence", "trigger"],

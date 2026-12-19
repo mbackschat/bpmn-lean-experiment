@@ -669,10 +669,12 @@ theorem step_eq {hooks : Hooks} {program : Program} {before : Option State} {inp
       | .cancelInstance data => cancelInstance data := by
   unfold step; rfl
 
-/-- `Step.admittedStartsFired` restated: a start's submitted values are admitted before its starts are fired. -/
+/-- `Step.admittedStartsFired` restated: a start's submitted values are admitted and its form checked before its starts
+are fired. -/
 theorem admittedStartsFired_eq {hooks : Hooks} {ctx : Ctx} {input : StartInput} :
     admittedStartsFired hooks ctx input =
-      (admitValues ctx.program.options.bounds (input.variables.map (·.2)) *> hooks.startsFired ctx input) := by
+      (admitValues ctx.program.options.bounds (input.variables.map (·.2)) *>
+        (startForm input *> hooks.startsFired ctx input)) := by
   unfold admittedStartsFired; rfl
 
 theorem onRunning_eq {hooks : Hooks} {ctx : Ctx} {input : Input} {before : Option State}

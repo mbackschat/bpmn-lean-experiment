@@ -159,6 +159,15 @@ export interface SignalFiring {
 
 // Inputs
 
+/**
+ * A start of an instance. `instructions` are CIB's instantiation instructions (`ProcessInstantiationBuilder#startBeforeActivity`,
+ * `startAfterActivity`, `startTransition`), which start the instance at the elements they name in place of its start Event,
+ * and `skipCustomListeners` and `skipIoMappings` the options of their execution (`ProcessInstantiationBuilder#execute(boolean,
+ * boolean)`); CIB refuses either option without an instruction (`ProcessInstantiationBuilderImpl.java:152-156`). A restart is
+ * such a start, whose instructions, variables and business key the host rebuilds from the historic instance
+ * (`RestartProcessInstancesCmd.java:102-116`), so it has no input of its own. `admittedStartsFired` refuses the instructions
+ * until they run (R-N1) and the options by their own codes (R-26). The three are absent when empty or unset.
+ */
 export interface StartInput {
   readonly instanceId: string;
   readonly startEvent: ElementId | null;
@@ -175,6 +184,9 @@ export interface StartInput {
   readonly answers: Answers;
   /** The variables the input sets for its transaction alone (`TransientMark`). */
   readonly transients?: readonly TransientMark[];
+  readonly instructions?: readonly ModifyInstruction[];
+  readonly skipCustomListeners?: boolean;
+  readonly skipIoMappings?: boolean;
 }
 
 export enum CommandActionTag {

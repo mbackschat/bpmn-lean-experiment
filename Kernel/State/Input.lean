@@ -130,6 +130,31 @@ structure SignalFiring where
 
 /-! ## Inputs -/
 
+/-- Where a modification or a deferred token places a begin: before an element, which enters it; after one, on its one
+outgoing flow; or on a flow. -/
+inductive PlacementSite where
+  | before (element : ElementId)
+  | after (element : ElementId)
+  | flow (flow : FlowId)
+
+/-- One instruction of a modification (`CommandAction.modify`) or of a start at chosen elements
+(`StartInput.instructions`). `start` is CIB's `startBeforeActivity`, `startAfterActivity` and `startTransition` with the
+ancestor instance they may name, its `variables` and `locals` what `setVariables` and `setVariablesLocal` set on it.
+`cancel` is `cancelActivityInstance` and `cancelTransitionInstance`, whose job's occurrence carries the job's role. `cancelAll` is `cancelAllForActivity`: the occurrences there when the
+instruction runs, those that earlier instructions started included, or under `current` the ones from before the command,
+which only the modification of many instances asks for (`ProcessInstanceModificationCmd.java:114-134`). -/
+inductive ModifyInstruction where
+  | start (site : PlacementSite) (ancestor : Option OccurrenceRef) (variables locals : List (String × Value))
+  | cancel (occurrence : OccurrenceRef)
+  | cancelAll (element : ElementId) (current : Bool)
+
+/-- A start of an instance. `instructions` are CIB's instantiation instructions
+(`ProcessInstantiationBuilder#startBeforeActivity`, `startAfterActivity`, `startTransition`), which start the instance at
+the elements they name in place of its start Event, and `skipCustomListeners` and `skipIoMappings` the options of their
+execution (`ProcessInstantiationBuilder#execute(boolean, boolean)`); CIB refuses either option without an instruction
+(`ProcessInstantiationBuilderImpl.java:152-156`). A restart is such a start, whose instructions, variables and business
+key the host rebuilds from the historic instance (`RestartProcessInstancesCmd.java:102-116`), so it has no input of its
+own. `Step.admittedStartsFired` refuses the instructions until they run (R-N1) and the options by their own codes (R-26). -/
 structure StartInput where
   instanceId : String
   startEvent : Option ElementId := none
@@ -146,13 +171,9 @@ structure StartInput where
   answers : Answers := []
   /-- The variables the input sets for its transaction alone (`TransientMark`). -/
   transients : List TransientMark := []
-
-/-- Where a modification or a deferred token places a begin: before an element, which enters it; after one, on its one
-outgoing flow; or on a flow. -/
-inductive PlacementSite where
-  | before (element : ElementId)
-  | after (element : ElementId)
-  | flow (flow : FlowId)
+  instructions : List ModifyInstruction := []
+  skipCustomListeners : Bool := false
+  skipIoMappings : Bool := false
 
 /-- A host's change of an open User Task (`CommandAction.updateUserTask`), each as CIB's `TaskService` call of its name:
 `assign` is `setAssignee`, `claim` is `claim` and `none` its release, `setOwner` is `setOwner`, `delegate` is
@@ -166,17 +187,6 @@ inductive UserTaskUpdate where
   | resolve (variables : List (String × Value))
   | setLocals (values : List (String × Value))
   | removeLocals (names : List String)
-
-/-- One instruction of a modification (`CommandAction.modify`). `start` is CIB's `startBeforeActivity`,
-`startAfterActivity` and `startTransition` with the ancestor instance they may name, its `variables` and `locals` what
-`setVariables` and `setVariablesLocal` set on it. `cancel` is `cancelActivityInstance` and `cancelTransitionInstance`,
-whose job's occurrence carries the job's role. `cancelAll` is `cancelAllForActivity`: the occurrences there when the
-instruction runs, those that earlier instructions started included, or under `current` the ones from before the command,
-which only the modification of many instances asks for (`ProcessInstanceModificationCmd.java:114-134`). -/
-inductive ModifyInstruction where
-  | start (site : PlacementSite) (ancestor : Option OccurrenceRef) (variables locals : List (String × Value))
-  | cancel (occurrence : OccurrenceRef)
-  | cancelAll (element : ElementId) (current : Bool)
 
 /-- One instruction of a migration plan, CIB's `MigrationInstruction`: the occurrences of the source definition's
 `source` move to the target definition's `target`, and `updateEventTrigger` re-arms an Event's subscription from the

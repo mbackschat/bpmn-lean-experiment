@@ -1,8 +1,8 @@
 /**
  * What an input states besides its payload, transcribed from `Kernel/Step/Inputs.lean`: the clock it advances, its issuer
- * and ranking of competing Conditional items, the variables a start's root instance begins with, and the transitions of a
- * command and an effect result on a running instance. `step.ts` runs them. Lean's `inputHead` has no counterpart: an
- * input's payload carries its time, ranking and issuer.
+ * and ranking of competing Conditional items, the variables a start's root instance begins with, a start's form beside its
+ * start Event, and the transitions of a command and an effect result on a running instance. `step.ts` runs them. Lean's
+ * `inputHead` has no counterpart: an input's payload carries its time, ranking and issuer.
  */
 import {
   untypedNull,
@@ -206,6 +206,25 @@ export function deliverEffectResult(hooks: Hooks, ctx: Ctx, input: EffectInput, 
   if (dueMs !== null && state.logicalTimeMs < dueMs) return failed(FailureTag.Rejected, "job-not-due");
   const resulted = hooks.effectResult(ctx, item, input.outcome, state);
   return resulted.ok ? offerBegun(hooks, ctx, resulted.value) : resulted;
+}
+
+/**
+ * A start's form beside its start Event: its instantiation instructions and their execution's options
+ * (`StartInput.instructions`). CIB refuses either option without an instruction
+ * (`ProcessInstantiationBuilderImpl.java:152-156`).
+ */
+export function startForm(input: StartInput): Result<null> {
+  const skipCustomListeners = input.skipCustomListeners ?? false;
+  const skipIoMappings = input.skipIoMappings ?? false;
+  if ((input.instructions ?? []).length === 0) {
+    return skipCustomListeners || skipIoMappings ? failed(FailureTag.Rejected, "start-skip-without-instructions") : committed(null);
+  }
+  // dynamic-only(mechanism PLAN:G): an input, which no admission sees; skipping custom listeners is R-26's
+  if (skipCustomListeners) return failed(FailureTag.Unsupported, "start-skip-custom-listeners");
+  // dynamic-only(mechanism PLAN:G): an input, which no admission sees; skipping input/output mappings is R-26's
+  if (skipIoMappings) return failed(FailureTag.Unsupported, "start-skip-io-mappings");
+  // dynamic-only(mechanism PLAN:G): an input, which no admission sees; its instructions run as modification's (R-N1)
+  return failed(FailureTag.Unsupported, "start-instructions");
 }
 
 /**

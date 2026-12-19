@@ -7,7 +7,7 @@ public import Kernel.Step.Begin
 
 What every input states besides its payload (`inputHead`), the clock it advances (`advanceClock`), the issuer and
 ranking of competing Conditional items it may carry (`admitHead`), the variables a start's root instance begins with
-(`startVariables`), and the transitions of a command (`command`) and an effect
+(`startVariables`), a start's form beside its start Event (`startForm`), and the transitions of a command (`command`) and an effect
 result (`deliverEffectResult`) on a running instance. `Kernel.Step` runs them; the match on `Input` here is
 `Kernel.Step`'s own, in its submodule.
 -/
@@ -56,6 +56,20 @@ def startVariables (program : Program) (input : StartInput) : List (String × Va
     | some name => (name, (input.issuer.map (.string ·.userId)).getD (.null .untyped)) :: input.variables
     | none => input.variables
   else input.variables
+
+/-- A start's form beside its start Event: its instantiation instructions and their execution's options
+(`StartInput.instructions`). CIB refuses either option without an instruction
+(`ProcessInstantiationBuilderImpl.java:152-156`). -/
+def startForm (input : StartInput) : Except Failure Unit :=
+  if input.instructions.isEmpty then
+    if input.skipCustomListeners || input.skipIoMappings then .error (.rejected "start-skip-without-instructions")
+    else .ok ()
+  -- dynamic-only(mechanism PLAN:G): an input, which no admission sees; skipping custom listeners is R-26's
+  else if input.skipCustomListeners then .error (.unsupported "start-skip-custom-listeners")
+  -- dynamic-only(mechanism PLAN:G): an input, which no admission sees; skipping input/output mappings is R-26's
+  else if input.skipIoMappings then .error (.unsupported "start-skip-io-mappings")
+  -- dynamic-only(mechanism PLAN:G): an input, which no admission sees; its instructions run as modification's (R-N1)
+  else .error (.unsupported "start-instructions")
 
 /-- Reject an input's issuing user (`Ctx.issuer`) before its transition: any on a Timer firing or an effect result
 (`issuer-not-admitted`), which CIB runs in a job or in the command that reached the effect (`Input`); one naming CIB's
