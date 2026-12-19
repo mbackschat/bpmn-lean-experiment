@@ -37,8 +37,6 @@ structure ListenersOps (program : Program) (inv : State → Prop)
     taken flow scope (some source) state →
     inv (state.raiseCarrying (.error code message)
       { element := record.source, scope, activation := source.activation, thrower := none, role := source.role })
-  /-- An occurrence's scope occurrence stands, so its listeners' writes have a frame to land in. -/
-  housed : ∀ state occurrence, inv state → occurrence ∈ state.occurrences → ∃ entry ∈ state.scopes, entry.id = occurrence.scope
 
 /-- A frame relation the listeners' writes compose: reflexive, transitive, keeping every occurrence. -/
 structure Frames (frame : State → State → Prop) : Prop where

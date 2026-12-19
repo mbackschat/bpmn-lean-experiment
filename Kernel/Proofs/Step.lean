@@ -299,7 +299,6 @@ theorem joinOps : Laws.Flow.JoinOps program (Laws.State.WellFormed program) Laws
   elementKeyed _ occurrence formed member := formed.owned.occurrenceElements occurrence member
   complete _ _ leave writes rule formed settled _ := settled_wellFormed formed settled leave writes rule
   completed _ _ _ _ _ _ settled := settled.signal fun _ same => by simp at same
-  placed _ occurrence formed member := formed.owned.occurrenceScopes occurrence member
 
 /-- Entering a scope occurrence below a begun occurrence of a well-formed state, which owns it, keeps `WellFormed` and
 what is settled, whatever element it enters. -/
@@ -701,8 +700,7 @@ theorem registeredOps_wellFormed : RegisteredOps Laws.State.WellFormed where
     raiseTaken := fun _ _ _ _ _ _ _ formed _ ⟨⟨entry, inside, named⟩, _⟩ => Laws.State.raiseCarrying_eq _ _ _ ▸
       queue_wellFormed (Laws.State.offered_wellFormed formed _) ⟨fun _ => ⟨named ▸ formed.issued.scopes entry inside, fun _ same => (by cases same),
         fun _ _ same => (by cases same)⟩, fun _ same => (by cases same),
-        fun cancel => by rw [Laws.State.isCancel_error] at cancel; cases cancel⟩
-    housed := fun _ _ formed member => housed_of formed member }
+        fun cancel => by rw [Laws.State.isCancel_error] at cancel; cases cancel⟩ }
   runs _ := runsOps
 
 /-- The registered hooks and `Step`'s phases keep the issuer resets of every micro-step beside `WellFormed` (DC12). -/

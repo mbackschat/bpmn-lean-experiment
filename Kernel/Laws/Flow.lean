@@ -608,9 +608,6 @@ structure JoinOps (program : Program) (inv : State → Prop) (settled : State �
   keyed : ∀ state occurrence, inv state → occurrence ∈ state.occurrences → occurrence.id.scope = occurrence.scope
   /-- An occurrence that stands is keyed under its element, so a join parks it at the gateway its hook ran. -/
   elementKeyed : ∀ state occurrence, inv state → occurrence ∈ state.occurrences → occurrence.id.element = occurrence.element
-  /-- An occurrence that stands lies in a scope occurrence that stands, where its Event-Based Gateway's begin opens the
-  arms. -/
-  placed : ∀ state occurrence, inv state → occurrence ∈ state.occurrences → occurrence.scope ∈ Laws.State.scopeIds state
 
 /-- A completion by no flow is offered everywhere. -/
 theorem leaveOffered_none {inv : State → Prop} {program : Program} {state : State} {id : OccurrenceId} :

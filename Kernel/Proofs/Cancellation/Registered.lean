@@ -213,7 +213,6 @@ theorem joinOps_alongside {program : Program} (side : FrameAlongside program rel
     ⟨ops.complete s id leave writes rule holds.1 settled (offered.mono fun _ held => held.1),
       side.complete s id leave writes rule (.inl offered) holds.2⟩
   completed := ops.completed
-  placed s occurrence holds member := ops.placed s occurrence holds.1 member
 
 /-- Leaving a scope occurrence keeps no instance entry it did not have. -/
 private theorem leaveScope_entries (s : State) (scope : ScopeOccurrenceId) :
@@ -890,8 +889,7 @@ theorem featureOps_frame {rel : Program → State → Prop} (ops : Proofs.Step.F
           ⟨stands, taken.mono fun _ => And.left⟩, by
         rw [Laws.State.raiseCarrying_eq]
         exact (side program).raise _ _ _ (Laws.State.offered_wellFormed holds.1 _) (Laws.State.isCancel_error _ _)
-          (.inr ⟨flow, record, _, found, rfl, stands, taken⟩) ((side program).frame _ _ (Proofs.Frame.offered_unmoved s _) holds.2)⟩
-    housed := fun s occurrence holds => (ops.listeners program).housed s occurrence holds.1 }
+          (.inr ⟨flow, record, _, found, rfl, stands, taken⟩) ((side program).frame _ _ (Proofs.Frame.offered_unmoved s _) holds.2)⟩ }
 
 /-- What the registered compensation hooks keep of `WellFormed` and a property beside it that storing runs keeps, from
 the compensation records of `WellFormed`. -/
