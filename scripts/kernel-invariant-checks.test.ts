@@ -11,8 +11,11 @@ import { test } from "node:test";
  * Sites read: under Kernel/ outside Laws and Proofs, comments stripped, each `semanticFailure .invariant "<code>"`, and in
  * Kernel/Hooks.lean each `refuse "<code>"` (the hook defaults' helper). One register row per site: a (code, file) pair
  * occurring n times needs n rows. A computed code (Publish.lean, Step/Stale.lean) is registered with a leading `~` on its
- * code, which asks that the file holds a computed `.error (.semanticFailure .invariant <expression>)` site and the code
- * as a string literal; a file with such a site and no `~` row fails.
+ * code, which asks that the file holds a computed `.semanticFailure .invariant <expression>` site and the code
+ * as a string literal; a file with such a site and no `~` row fails. Either form may qualify the constructor or the cause
+ * (`Failure.semanticFailure`, `SemanticCause.invariant`) and is found however it is raised (`.error`, `Except.error`,
+ * `throw`, a helper returning the failure); a match pattern that reads a failure (`| .semanticFailure .invariant _`)
+ * is no site.
  */
 
 const root = join(import.meta.dirname, "..");
@@ -56,17 +59,23 @@ export const stripComments = (text: string): string => {
 
 const isSiteFile = (file: string): boolean => !/^Kernel\/(Laws|Proofs)\//.test(file);
 
+/** The invariant failure, its constructor and cause bare or qualified; group 1 is a literal code, if the code is one. */
+const invariantFailure = /(?<![\w])(?:(?:\w+\.)*\w+\.|\.)semanticFailure\s+(?:(?:\w+\.)*\w+\.|\.)invariant\s+(?:"([^"]+)"|(?=[^"\s]))/g;
+
 export const sitesOf = (lean: ReadonlyMap<string, string>): { literal: string[]; computedFiles: Set<string> } => {
   const literal: string[] = [];
   const computedFiles = new Set<string>();
   for (const [file, raw] of lean) {
     if (!isSiteFile(file)) continue;
     const text = stripComments(raw);
-    for (const m of text.matchAll(/semanticFailure\s+\.invariant\s+"([^"]+)"/g)) literal.push(`${m[1]}\t${file}`);
     if (file === "Kernel/Hooks.lean") for (const m of text.matchAll(/\brefuse\s+"([^"]+)"/g)) literal.push(`${m[1]}\t${file}`);
-    for (const m of text.matchAll(/\.error\s*\(\s*\.semanticFailure\s+\.invariant\s+[^"\s]/g)) {
-      const lineStart = text.lastIndexOf("\n", m.index) + 1;
-      if (/^\s*def\s+refuse\b/.test(text.slice(lineStart, m.index))) continue;
+    for (const m of text.matchAll(invariantFailure)) {
+      if (m[1] !== undefined) {
+        literal.push(`${m[1]}\t${file}`);
+        continue;
+      }
+      const before = text.slice(text.lastIndexOf("\n", m.index) + 1, m.index);
+      if (/^\s*def\s+refuse\b/.test(before) || /^\s*\|(?:(?!=>).)*$/.test(before)) continue;
       computedFiles.add(file);
     }
   }
@@ -201,6 +210,15 @@ test("guard 25 sees what it must: a seeded violation of each kind is reported, a
   assert.match(findings(fixture([good], computed)).join("\n"), /no ~ row/);
   assert.deepEqual(findings(fixture([good, row("~beta", "Kernel/B.lean", "S", "no-ts: x")], computed)), []);
   assert.match(findings(fixture([good, row("~gamma", "Kernel/B.lean", "S", "no-ts: x")], computed)).join("\n"), /no literal there/);
+  // A raising helper in the qualified form is a computed site, and a qualified literal is a site; a pattern reads.
+  const helper = { "Kernel/C.lean": 'def stop (c : String) : Except Failure Nat := Except.error (Failure.semanticFailure .invariant c)\n' };
+  assert.match(findings(fixture([good], helper)).join("\n"), /computed invariant site in Kernel\/C\.lean has no ~ row/);
+  const thrown = { "Kernel/C.lean": 'def stop (c : String) : M Nat := throw (.semanticFailure SemanticCause.invariant c)\n' };
+  assert.match(findings(fixture([good], thrown)).join("\n"), /computed invariant site in Kernel\/C\.lean has no ~ row/);
+  const qualified = { "Kernel/C.lean": 'def d := Except.error (Kernel.Failure.semanticFailure .invariant "delta")\n' };
+  assert.match(findings(fixture([good], qualified)).join("\n"), /unregistered site: delta in Kernel\/C\.lean/);
+  const reads = { "Kernel/C.lean": 'def r : Failure → Bool\n  | .semanticFailure .invariant _ => true\n  | _ => false\n' };
+  assert.deepEqual(findings(fixture([good], reads)), []);
 });
 
 
