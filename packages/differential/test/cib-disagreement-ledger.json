@@ -1292,14 +1292,14 @@
     "evidence": "scenarios/open-rows/event-subprocess-async-payload/element-marked.cibseven-evidence.json",
     "firstDifference": "trace[0].outcome",
     "owners": [
-      "CIB-EXT-0027"
+      "CIB-LIM-0009"
     ]
   },
   {
     "evidence": "scenarios/open-rows/event-subprocess-async-payload/start-marked.cibseven-evidence.json",
     "firstDifference": "trace[0].outcome",
     "owners": [
-      "CIB-EXT-0027"
+      "CIB-LIM-0009"
     ]
   },
   {

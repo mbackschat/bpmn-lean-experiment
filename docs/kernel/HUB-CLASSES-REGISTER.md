@@ -29,7 +29,7 @@ Both rewrites came from design debt found late: a mechanism that made every feat
 | H18 Producer fan-in | A fact keyed on a producer's arguments costs one premise per law field that produces it | 19 fields produce `Signal.complete` and six open items; R-01's anchor fact needed a premise on each opener | Census form 4 (tool's `# fan-in` section) |
 | H19 A flag read as a classification | A field set for one reason is read elsewhere as meaning another, with no fact behind it, so a feature setting it for a new reason changes behaviour silently | `passive` read as "Event Sub-Process start" and `attachedTo` as "Event-Based Gateway arm" (`Kernel/Feature/Subscriptions/Conditions.lean:98-106,208`, `Kernel/Feature/Subscriptions.lean:381-384`) | By hand; sweep 2026-12-11 |
 | H20 A broken relation published as a refusal | A mismatch that should be an invariant failure becomes a stable `.rejected` code, hidden from review and failure accounting | `not-a-signal-subscription` and its siblings (`Kernel/Feature/Subscriptions.lean:312-338`) | By hand; sweep 2026-12-11 |
-| H17 Mirror representation | A stored copy of a derivable fact must be kept equal by every writer | D10 candidate B: an `OpenItem` field mirroring the `after` job's flow, not adopted | Guard 4 for enumerations; by hand for stored copies |
+| H17 Mirror representation | A stored copy of a derivable fact must be kept equal by every writer | D10 candidate B: an `OpenItem` field mirroring the `after` job's flow, not adopted | Guard 3 for enumerations; by hand for stored copies |
 
 Defaults on coupled parameters (`reserve … (role := .element)`) are an instance of H5: a new caller inherits the common case and the census counts no site.
 
