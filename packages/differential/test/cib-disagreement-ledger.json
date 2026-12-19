@@ -241,6 +241,20 @@
     ]
   },
   {
+    "evidence": "scenarios/open-rows/begin-entry/esp-values-interrupt-host-quiet.cibseven-evidence.json",
+    "firstDifference": "trace[0].outcome",
+    "owners": [
+      "CIB-LIM-0178"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/begin-entry/esp-values-interrupt-host.cibseven-evidence.json",
+    "firstDifference": "trace[0].outcome",
+    "owners": [
+      "CIB-LIM-0178"
+    ]
+  },
+  {
     "evidence": "scenarios/open-rows/boundary-before-jobs/boundary-before-cycle.cibseven-evidence.json",
     "firstDifference": "trace[0].outcome",
     "owners": [
@@ -2052,6 +2066,20 @@
     ]
   },
   {
+    "evidence": "scenarios/open-rows/listener-raises/end-listener-writes-then-raises-catch-listeners.cibseven-evidence.json",
+    "firstDifference": "trace[0].outcome",
+    "owners": [
+      "CIB-LIM-0178"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/listener-raises/end-listener-writes-then-raises-same-scope.cibseven-evidence.json",
+    "firstDifference": "trace[0].outcome",
+    "owners": [
+      "CIB-LIM-0178"
+    ]
+  },
+  {
     "evidence": "scenarios/open-rows/listener-raises/end-listener-writes-then-raises.cibseven-evidence.json",
     "firstDifference": "trace[0].outcome",
     "owners": [
@@ -2067,6 +2095,13 @@
   },
   {
     "evidence": "scenarios/open-rows/listener-raises/start-listener-raise-reentered-host.cibseven-evidence.json",
+    "firstDifference": "trace[0].outcome",
+    "owners": [
+      "CIB-LIM-0178"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/listener-raises/start-listener-writes-then-raises-own-conditional.cibseven-evidence.json",
     "firstDifference": "trace[0].outcome",
     "owners": [
       "CIB-LIM-0178"
