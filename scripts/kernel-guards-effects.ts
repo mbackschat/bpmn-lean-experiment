@@ -92,20 +92,62 @@ function summarizedBelow(held: string): string[] {
 /** A field an object literal sets: its name, line, whether it is shorthand, and whether its value spreads a record. */
 type SetField = Readonly<{ name: string; line: number; shorthand: boolean; spreads: boolean }>;
 
-/**
- * The spread at `start` (a `...` token) of a plain source path (`state`, `state.slots`) and the fields its object
- * literal sets beside it, up to the closing brace; `null` for a spread of any other expression, such as a call.
- */
-function spreadUpdate(tokens: readonly Token[], start: number): Readonly<{ source: string; fields: SetField[] }> | null {
-  let next = start + 1;
-  let source = "";
+/** The records by the type a binding is annotated with (`next: State`), as `summarizedRecords` names them. */
+const recordTypes: Readonly<Record<string, string>> = { State: "state", FeatureSlots: "slots", Compensations: "compensation" };
+
+/** The plain path (`state`, `state.slots`) starting at `from`: its names, and the index after it. */
+function pathAt(tokens: readonly Token[], from: number): Readonly<{ names: string[]; next: number }> {
+  const names: string[] = [];
+  let next = from;
   while (tokens[next]?.kind === TokenKind.Word) {
-    source = tokens[next]?.text ?? "";
+    names.push(tokens[next]?.text ?? "");
     if (tokens[next + 1]?.text === "." && tokens[next + 2]?.kind === TokenKind.Word) next += 2;
     else break;
   }
-  next += 1;
-  if (source === "" || (tokens[next]?.text !== "," && tokens[next]?.text !== "}")) return null;
+  return { names, next: names.length === 0 ? from : next + 1 };
+}
+
+/**
+ * The names a module binds to a ruled record, each with the record: the record's own field name (`state`, `slots`,
+ * `compensation`), a binding annotated with its type (`next: State`), and a binding of another such name or path
+ * (`const s = state`, `const held = next.slots`), so a spread under another name is still read.
+ */
+export function recordAliases(tokens: readonly Token[]): Map<string, string> {
+  const aliases = new Map<string, string>(Object.keys(summarizedRecords).map((name) => [name, name]));
+  for (let i = 0; i + 2 < tokens.length; i += 1) {
+    const record = recordTypes[tokens[i + 2]?.text ?? ""];
+    if (record !== undefined && tokens[i]?.kind === TokenKind.Word && tokens[i + 1]?.text === ":" && tokens[i + 3]?.text !== ".") {
+      aliases.set(tokens[i]?.text ?? "", record);
+    }
+  }
+  for (let changed = true; changed;) {
+    changed = false;
+    for (let i = 0; i + 3 < tokens.length; i += 1) {
+      if (!["const", "let", "var"].includes(tokens[i]?.text ?? "") || tokens[i + 2]?.text !== "=") continue;
+      const name = tokens[i + 1]?.text ?? "";
+      const { names, next } = pathAt(tokens, i + 3);
+      const resolved = resolveRecord(aliases, names);
+      const ends = tokens[next] === undefined || tokens[next]?.text === ";" || tokens[next]?.text === "," ||
+        tokens[next]?.line !== tokens[next - 1]?.line;
+      if (resolved !== undefined && ends && !aliases.has(name)) {
+        aliases.set(name, resolved);
+        changed = true;
+      }
+    }
+  }
+  return aliases;
+}
+
+/** The record a plain path names: its last name's record when that is a field holding one, else its alias. */
+function resolveRecord(aliases: ReadonlyMap<string, string>, names: readonly string[]): string | undefined {
+  const last = names.at(-1);
+  if (last === undefined) return undefined;
+  if (names.length > 1) return summarizedRecords[last] === undefined ? undefined : last;
+  return aliases.get(last);
+}
+
+/** The fields an object literal sets at its own depth, from `next` up to its closing brace. */
+function literalFields(tokens: readonly Token[], next: number): SetField[] {
   const fields: SetField[] = [];
   let depth = 0;
   for (let k = next; k < tokens.length; k += 1) {
@@ -122,7 +164,53 @@ function spreadUpdate(tokens: readonly Token[], start: number): Readonly<{ sourc
       fields.push({ name: text, line: tokens[k]?.line ?? 0, shorthand, spreads: !shorthand && tokens[k + 2]?.text === "{" && tokens[k + 3]?.text === "..." });
     }
   }
-  return { source, fields };
+  return fields;
+}
+
+/** A record update: the record it copies (`null` when no ruled record), whether that is the State itself, and the fields it sets. */
+type RecordUpdate = Readonly<{ record: string | undefined; whole: boolean; fields: SetField[] }>;
+
+/**
+ * The spread at `start` (a `...` token) of a plain source path (`state`, `state.slots`, an alias of either) and the
+ * fields its object literal sets beside it, up to the closing brace; `null` for a spread of any other expression, such
+ * as a call.
+ */
+function spreadUpdate(tokens: readonly Token[], start: number, aliases: ReadonlyMap<string, string>): RecordUpdate | null {
+  const { names, next } = pathAt(tokens, start + 1);
+  if (names.length === 0 || (tokens[next]?.text !== "," && tokens[next]?.text !== "}")) return null;
+  return { record: resolveRecord(aliases, names), whole: names.length === 1, fields: literalFields(tokens, next) };
+}
+
+/**
+ * `Object.assign(target, ...sources)` at `start` (the `Object` token) where a source is a ruled record by a plain path:
+ * the fields its object-literal arguments set, read as a spread update of that record.
+ */
+function assignUpdate(tokens: readonly Token[], start: number, aliases: ReadonlyMap<string, string>): RecordUpdate | null {
+  if (tokens[start + 1]?.text !== "." || tokens[start + 2]?.text !== "assign" || tokens[start + 3]?.text !== "(") return null;
+  const close = closeOf(tokens, start + 3);
+  const fields: SetField[] = [];
+  let record: string | undefined;
+  let whole = false;
+  for (let k = start + 4; k < close - 1; k += 1) {
+    if (tokens[k]?.text === "{") {
+      fields.push(...literalFields(tokens, k + 1));
+      k = closeOf(tokens, k) - 1;
+      continue;
+    }
+    if (tokens[k]?.text === "(" || tokens[k]?.text === "[") {
+      k = closeOf(tokens, k) - 1;
+      continue;
+    }
+    const startsArgument = tokens[k - 1]?.text === "(" || tokens[k - 1]?.text === ",";
+    if (!startsArgument || tokens[k]?.kind !== TokenKind.Word) continue;
+    const { names, next } = pathAt(tokens, k);
+    const resolved = resolveRecord(aliases, names);
+    if (resolved !== undefined && (tokens[next]?.text === "," || tokens[next]?.text === ")")) {
+      record ??= resolved;
+      whole ||= names.length === 1 && resolved === "state";
+    }
+  }
+  return record === undefined ? null : { record, whole, fields };
 }
 
 function moduleOf(source: Source): string {
@@ -144,6 +232,7 @@ export function effectWriterFindings(tree: KernelTree): string[] {
   for (const source of tree.typeScript) {
     const module = moduleOf(source);
     const { tokens } = source;
+    const aliases = recordAliases(tokens);
     for (let i = 0; i < tokens.length; i += 1) {
       const token = tokens[i];
       if (token === undefined) continue;
@@ -160,12 +249,13 @@ export function effectWriterFindings(tree: KernelTree): string[] {
         module !== "step" && module !== "step/begin" && !isJustified(source, token.line, 17)) {
         findings.push(finding(17, source, token.line, `pipeline hook ${tokens[i + 2]?.text} called outside Step's one pipeline`));
       }
-      const update = token.text === "..." ? spreadUpdate(tokens, i) : null;
+      const update = token.text === "..." ? spreadUpdate(tokens, i, aliases)
+        : token.text === "Object" ? assignUpdate(tokens, i, aliases) : null;
       if (update !== null) {
-        const record = summarizedRecords[update.source];
+        const record = update.record === undefined ? undefined : summarizedRecords[update.record];
         const owner = summarizedOwners.some((writer) => within(module, writer));
         for (const field of update.fields) {
-          const allowed = update.source === "state" && tokens[i + 1]?.text === "state" ? stateFieldWriters[field.name] : undefined;
+          const allowed = update.record === "state" && update.whole ? stateFieldWriters[field.name] : undefined;
           if (allowed !== undefined && !field.shorthand && !allowed.some((writer) => within(module, writer)) && !isJustified(source, field.line, 17)) {
             findings.push(finding(17, source, field.line, `spread update writes State.${field.name} outside ${allowed.join(" and ")}`));
           }

@@ -779,6 +779,21 @@ test("guard 17 gives each summarized field one writer owner, the State layer wit
 
 // The Lean twin admits a writer's sub-modules by name prefix (`allowedFor` in scripts/kernel-effects.lean), so a State
 // sub-module such as `state/removal.ts` is State here too, while a feature stays outside.
+test("guard 17 reads a State update under another name or through Object.assign, and no other record's update", () => {
+  seeded(effectWriterFindings, {
+    "packages/kernel/src/feature/flow.ts": `import { emit } from "../state.js";\nexport function gateway(state, flows) {\n  const s = state;\n  return { ...emit(s, flows), x: { ...s, queuedTokens: [] } };\n}\n`,
+  }, /feature\/flow\.ts:4: spread update writes State\.queuedTokens, a summarized field, outside its owner/u);
+  seeded(effectWriterFindings, {
+    "packages/kernel/src/feature/data.ts": `import { setVariable } from "../state.js";\nexport function store(payload, next: State) {\n  setVariable(next, "x");\n  return Object.assign({}, next, { variables: [] });\n}\n`,
+  }, /feature\/data\.ts:4: spread update writes State\.variables outside state/u);
+  seeded(effectWriterFindings, {
+    "packages/kernel/src/feature/flow.ts": `import { emit } from "../state.js";\nexport function gateway(current: State, flows) {\n  const held = current.slots;\n  return { ...emit(current, flows), slots: { ...held, parked: [] } };\n}\n`,
+  }, /feature\/flow\.ts:4: spread update writes FeatureSlots\.parked, a summarized field, outside its owner/u);
+  assert.deepEqual(effectWriterFindings(fixture({
+    "packages/kernel/src/feature/flow.ts": `import { emit } from "../state.js";\nexport function gateway(state, flows, ctx) {\n  const s = ctx;\n  return [emit(state, flows), { ...s, variables: [] }, Object.assign({}, ctx, { queuedTokens: [] })];\n}\n`,
+  })), []);
+});
+
 test("guard 17 reads a State sub-module as State, as the Lean rule does", () => {
   const removal = `import { removeOccurrence } from "../state.js";
 export function removeOccurrence(state, id) { return { ...state, occurrences: [] }; }
