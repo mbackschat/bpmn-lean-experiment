@@ -19,7 +19,6 @@ const root = join(import.meta.dirname, "..");
 const registerPath = "docs/kernel/INVARIANT-CHECK-REGISTER.md";
 /** Reachable-by-an-admitted-model rows a separate fix removes (#395); the root deletes an entry with its row. */
 const reachableExemptions: Readonly<Record<string, string>> = {
-  "called-process-without-none-start": "#395",
   "compensation-handler-not-activity": "#395",
 };
 const classes = new Set(["P", "O", "S", "X"]);

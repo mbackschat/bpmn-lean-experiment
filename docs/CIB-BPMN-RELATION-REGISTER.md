@@ -30,7 +30,7 @@ The counts below cover only live entries recorded by this project, one lane per 
 | CIB interpretations of BPMN gaps or inconsistencies | 50 | 0 | CIB selects an operational meaning where BPMN does not uniquely settle it |
 | CIB extension records | 62 | 4 | Project profile deliberately includes behavior beyond bare BPMN execution; candidates remain unselected |
 | Configuration-specific realizations | 15 | 0 | Behavior is permitted or meaningful only under a declared CIB environment |
-| Known CIB limitations within reviewed scope | 137 | 0 | Unsupported or incomplete behavior that is not yet classified as a normative deviation |
+| Known CIB limitations within reviewed scope | 138 | 0 | Unsupported or incomplete behavior that is not yet classified as a normative deviation |
 
 The sequential User Task account has no recorded CIB deviation within its clauses; a default flow on a looping Activity, outside them, is the candidate CIB-DEV-0017. That statement is bounded to its clauses, pinned environment, witnesses, and observation surface; it is not a general CIB conformance result.
 
@@ -1552,6 +1552,16 @@ Every variable value lies in the [value domain](kernel/semantics/DATA-SEMANTICS-
 
 **Boundary:** The values a write carries and the static texts named above. A Multi-Instance `stringList` aggregate stays within its wire bounds, and a literal inside a structured parameter is CIB-LIM-0084's.
 
+### CIB-LIM-0199 — a Call of a process without a None Start Event is refused, which CIB starts at its only start
+
+**Status:** Known limitation within reviewed scope under every profile; the kernel refuses at admission a model BPMN gives no invocation, which CIB deploys; a forward-compatible restriction, not a deviation
+
+BPMN 2.0.2 §10.5.2 invokes a called Process at its None Start Event: "A top-level Process that has at least one None Start Event MAY be called by a Call Activity in another Process. The None Start Event is used for invoking the Process from the Call Activity. All other types of Start Events are only applicable when the Process is used as a top-level Process" (`BPMN-2.0.2.md:7348`), and Table 10.84 uses no other trigger for a called Sub-Process (`:7374`). A Call whose bound process has only triggered starts therefore names no start BPMN invokes. CIB Seven `2.2.0` selects a process definition's initial start at deployment: its None or Timer start, else its only start of any trigger, else none (`BpmnParse.java:985-1003`); a Call creates the called instance at that initial (`PvmExecutionImpl.java:213-223`), so CIB starts a process whose one start is a Message, Signal, Conditional or Timer start at that start, its trigger unread, and with several triggered starts and no None or Timer start it has no initial to enter. The kernel begins a called process only at its None Start Event (`Program.calledStart?`), so admission refuses a Call whose bound process has none, under every profile, as `work.call.calledWithoutNoneStart`; before this entry such a model was admitted and the Call failed as the invariant `called-process-without-none-start`. A profile option selecting CIB's initial start would widen admission without reinterpreting an admitted model. An expression-named called element is refused at admission (`work.call.calledElementExpression`, CIB-LIM-0032), so no Call binds its process at run time.
+
+**Evidence:** Pinned `bpmn/parser/BpmnParse.java:985-1003` (`selectInitial`), `pvm/runtime/PvmExecutionImpl.java:213-223` (`createSubProcessInstance` enters `getInitial()`), `bpmn/behavior/CallActivityBehavior.java:55-64`; the refusal rows of `work.call.calledWithoutNoneStart` (a Message and a Timer start, `packages/kernel/test/admission-refusals-work.test.ts`); the theorem `Laws.AdmissionRegistry.calledStart_of_admit`. No retained CIB answer starts such a Call (**H**: CIB's run of the triggered start rests on the pinned source).
+
+**Boundary:** Calls whose literal called element binds a carried process with no None Start Event, under every profile. A process with no start Event at all is CIB-LIM-0056's; a called process's None Start beside triggered starts is admitted and begins at the None Start.
+
 ### CIB-LIM-0014: the portable value domain rejects at ingress a value CIB stores
 
 **Status:** Profile limitation; not a deviation
@@ -1959,7 +1969,7 @@ BPMN 2.0.2 §10.5.2 makes a start Event optional at a process level, a top-level
 
 **Evidence:** Pinned `BpmnParse.java:966-968` (the check, `process` and `subProcess` alike); the retained answer of [event-race-compositions](../scenarios/open-rows/event-race-compositions/README.md) `instantiating-no-start-start` (CIB Seven `2.2.0`), whose deployment is `unsupported`, while the kernel refuses that model for its instantiating Event-Based Gateway (`gateway.eventBased.instantiate`) before its missing start shows; the admission refusal rows of `process.withoutStart` (`packages/kernel/test/admission-refusals-registry.test.ts`).
 
-**Boundary:** Top-level and called processes with no start Event under every profile. Embedded Sub-Processes and Transactions are CIB-LIM-0024's. A called process whose only starts are triggered is outside this entry: it is admitted, and a Call to it fails as `called-process-without-none-start`.
+**Boundary:** Top-level and called processes with no start Event under every profile. Embedded Sub-Processes and Transactions are CIB-LIM-0024's. A called process whose only starts are triggered is outside this entry: a Call to it is refused as `work.call.calledWithoutNoneStart` ([CIB-LIM-0199](#cib-lim-0199--a-call-of-a-process-without-a-none-start-event-is-refused-which-cib-starts-at-its-only-start)).
 
 ### CIB-LIM-0057 — CIB runs the output parameters of an Activity an interruption removes
 

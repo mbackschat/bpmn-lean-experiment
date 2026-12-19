@@ -34,6 +34,20 @@ theorem instanceBody_of_activity {program : Program} {header : Header} {payload 
   | some _ => rfl
   | none => simp [body, looped] at enveloped; repeat' split at enveloped <;> simp_all
 
+/-- A Call whose work passed admission has a None Start Event in the process its selector binds
+(`work.call.calledWithoutNoneStart`): the start `Feature.Work.Call.invoke` begins (`Program.calledStart?`). -/
+theorem calledStart_of_activity {program : Program} {header : Header} {payload : ActivityPayload}
+    {reading : Expression → Option String} (passed : activity program header payload reading = none) {work : CallWork}
+    (isCall : payload.work = .call work) {process : CalledProcess}
+    (bound : program.calledProcessFor program.options.calledElementResolution (program.caller header) work = [process]) :
+    (program.calledStart? process).isSome := by
+  simp only [activity, isCall, call, calledStart, boundProcess, bound, Option.orElse_eq_orElse, Option.orElse_eq_or,
+    Option.or_eq_none_iff] at passed
+  obtain ⟨⟨-, -, -, -, started, -⟩, -⟩ := passed
+  split at started
+  · assumption
+  · cases started
+
 /-- Under `orderInvariant` an element passes its asynchronous continuations' check only where it passes
 `deferredPosition` without the in-place positions. -/
 theorem deferredPosition_of_continuation {site : EventSite} {element : Element}

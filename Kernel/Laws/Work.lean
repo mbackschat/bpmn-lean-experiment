@@ -847,11 +847,11 @@ theorem calledProcess_mem {ctx : Ctx} {header : Header} {work : CallWork} {proce
     exact Laws.IL.calledProcessFor_mem member
   · cases resolved
 
-/-- The none start a Call begins is one of its called process's top-level elements. -/
-theorem findSome?_start {children : List Element} {start : Header}
-    (found : children.findSome? (fun child => child.start?.bind fun (start, payload) =>
-      if payload.subscription.isNone then some start else none) = some start) :
-    ∃ child ∈ children, child.header.id = start.id := by
+/-- The none start a Call begins (`Program.calledStart?`) is one of its called process's top-level elements. -/
+theorem calledStart?_start {program : Program} {process : CalledProcess} {start : Header}
+    (found : program.calledStart? process = some start) :
+    ∃ child ∈ program.processChildren process, child.header.id = start.id := by
+  rw [Laws.IL.calledStart?_eq] at found
   obtain ⟨child, inside, picked⟩ := List.exists_of_findSome?_eq_some found
   cases typed : child.start? with
   | none => rw [typed] at picked; cases picked
@@ -897,7 +897,7 @@ theorem invoke_keeps {inv : State → Prop} {ctx : Ctx} (ops : WorkOps ctx.progr
     | exact calledStood_keeps ops holds member begun role isActivity unowned _ _ _ _ listened stood (by assumption) ran
     | (cases ran
        have listed := calledProcess_mem (by assumption)
-       have top := findSome?_start (by assumption)
+       have top := calledStart?_start (by assumption)
        exact called_keeps ops holds member begun role isActivity unowned _ _ _ listed _ top listened (by assumption))
 
 /-- What a User Task's properties write (`Feature.Work.enterProperties`) goes through `write`, outward only: whatever

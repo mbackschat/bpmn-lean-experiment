@@ -29,6 +29,7 @@ import {
   programCalledProcessFor,
   programCaller,
   programCallsRoot,
+  programCalledStart,
   programProcessOf,
   workCall,
   workResults,
@@ -612,6 +613,18 @@ function callsInto(program: Program, origin: DefinitionRef, fuel: number, seen: 
 }
 
 /**
+ * A Call invokes its called process at a None Start Event (BPMN 2.0.2 §10.5.2, `BPMN-2.0.2.md:7348`, `:7374`), the start
+ * `invoke` begins (`programCalledStart`), so a bound process with none is refused, whatever its triggered starts. CIB starts such a process at
+ * its one start, triggered or not, and at no start if it has several (`BpmnParse.java:985-1003`,
+ * `PvmExecutionImpl.java:223`), which no profile selects (CIB-LIM-0199).
+ */
+function calledStart(program: Program, header: Header, work: CallWork): string | null {
+  const process = boundProcess(program, header, work);
+  if (process === null) return null;
+  return programCalledStart(program, process) !== null ? null : "work.call.calledWithoutNoneStart";
+}
+
+/**
  * A Call on a carried process whose callee leads back to that process is recursion, which CIB runs as a new instance per
  * invocation and assembly-time binding refuses (CIB-LIM-0034), as a call of the root process is.
  */
@@ -647,7 +660,7 @@ const multiInstanceCounters: readonly string[] = multiInstanceCounterNames.filte
  */
 function call(program: Program, header: Header, work: CallWork): string | null {
   const refused = calledElement(program, header, work) ?? callBinding(program.options.calledElementResolution, work.binding) ??
-    calledProcess(program, header, work) ?? cycle(program, header, work);
+    calledProcess(program, header, work) ?? calledStart(program, header, work) ?? cycle(program, header, work);
   if (refused !== null) return refused;
   if (copiedMappings(work.outputs).some((mapping) => multiInstanceCounters.includes(mapping.target))) return "work.call.multiInstanceCounterOutput";
   if (work.businessKeys.length > 0 && program.options.calledBusinessKey === CalledBusinessKey.Refused) return "work.call.businessKey";

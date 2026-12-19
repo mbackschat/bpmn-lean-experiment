@@ -294,7 +294,7 @@ export const mvpBpmnCapabilities = Object.freeze([
     family: "Activities",
     element: "Call Activity",
     support: BpmnCapabilitySupport.BoundedStandard,
-    restriction: "Each Call activation starts its own instance of a carried Process at its None Start, which sees none of the caller's variables, and continues the Call once that instance completes normally. The called element must be a literal naming exactly one carried Process other than the root, bound when the caller is deployed (CIB-INT-0034; work.call.calledElementExpression, work.call.rootProcess, work.call.calledProcessMissing, work.call.ambiguous); a recursive Call, a tenant and a business key are refused (work.call.cycle, CIB-LIM-0034; work.call.tenant; work.call.businessKey).",
+    restriction: "Each Call activation starts its own instance of a carried Process at its None Start, which sees none of the caller's variables, and continues the Call once that instance completes normally. The called element must be a literal naming exactly one carried Process other than the root, bound when the caller is deployed (CIB-INT-0034; work.call.calledElementExpression, work.call.rootProcess, work.call.calledProcessMissing, work.call.ambiguous); a Call of a process without a None Start, a recursive Call, a tenant and a business key are refused (work.call.calledWithoutNoneStart, CIB-LIM-0199; work.call.cycle, CIB-LIM-0034; work.call.tenant; work.call.businessKey).",
     cibEvidence: notSelected,
   },
   {
@@ -774,6 +774,7 @@ export const mvpBpmnRestrictions: ReadonlyArray<MvpBpmnRestriction> = Object.fre
   refusal("timer.date", "A date outside the supported subset (zone-less, before 1970, sub-millisecond, other ISO formats), or a malformed one where malformed timers are refused.", "SUBSCRIPTIONS-SEMANTICS-SPEC"),
   refusal("timer.duration", "A duration outside the supported subset, or an expression outside the Events level; at a root start also one with years or months.", "SUBSCRIPTIONS-SEMANTICS-SPEC; CIB-LIM-0003"),
   refusal("work.call.calledProcessMissing", "A Call whose called element is not a literal naming exactly one eligible carried Process other than the root.", "WORK-SEMANTICS-SPEC; CIB-INT-0034; CIB-LIM-0032"),
+  refusal("work.call.calledWithoutNoneStart", "A Call whose bound process has no None Start Event, the start a Call invokes.", "WORK-SEMANTICS-SPEC; CIB-LIM-0199"),
   refusal("work.call.cycle", "A Call on a carried process whose bound callee leads back to that process.", "WORK-SEMANTICS-SPEC; CIB-LIM-0034"),
   refusal("work.call.multiInstanceCounterOutput", "A Call output targeting nrOfInstances, nrOfActiveInstances or nrOfCompletedInstances: CIB drops it.", "WORK-SEMANTICS-SPEC; CIB-LIM-0004"),
   refusal("work.call.multiInstanceDataInput", "Under the standards binding, a looping Call with an input Data Association: a conservative restriction.", "MULTI-INSTANCE-SEMANTICS-SPEC"),

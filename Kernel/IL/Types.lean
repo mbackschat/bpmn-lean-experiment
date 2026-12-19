@@ -1054,6 +1054,13 @@ def decisionFor? (program : Program) (caller : CallerRef) (work : RuleWork) : Op
 def processChildren (program : Program) (process : CalledProcess) : List Element :=
   process.children.filterMap program.element?
 
+/-- The start Event a Call begins its called process at: the first of the process's process-level None Start Events,
+the one start BPMN 2.0.2 §10.5.2 invokes a called Process at (`BPMN-2.0.2.md:7348`). Admission refuses a Call whose bound
+process has none (`work.call.calledWithoutNoneStart`). -/
+def calledStart? (program : Program) (process : CalledProcess) : Option Header :=
+  (program.processChildren process).findSome? fun child => child.start?.bind fun (start, payload) =>
+    if payload.subscription.isNone then some start else none
+
 /-- The `camunda:initiator` a process names, the root's for `none`, from whichever of its starts names it, as CIB keeps
 it on the process definition (`BpmnParse.java:1006-1012`); admission admits one name per process
 (`start.initiator.conflicting`). -/

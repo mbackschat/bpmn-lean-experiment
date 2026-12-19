@@ -481,6 +481,16 @@ theorem work_of_activity {program : Program} {throws : List Element} {header : H
     Option.or_eq_none_iff] at passed
   simp only [passed]
 
+/-- **An admitted Call begins its called process at a None Start Event.** The process a Call element's selector binds
+holds the start `Feature.Work.Call.invoke` begins (`Program.calledStart?`), so its `called-process-without-none-start`
+failure is unreachable from an admitted program's Call (`work.call.calledWithoutNoneStart`). -/
+theorem calledStart_of_admit {program : Program} (admitted : AdmissionRegistry.admit program = none) {header : Header}
+    {payload : ActivityPayload} (member : Element.activity header payload ∈ program.elements) {work : CallWork}
+    (isCall : payload.work = .call work) {process : CalledProcess}
+    (bound : program.calledProcessFor program.options.calledElementResolution (program.caller header) work = [process]) :
+    (program.calledStart? process).isSome :=
+  Laws.Admission.Work.calledStart_of_activity (work_of_activity (element_of_admit admitted member)) isCall bound
+
 /-- An Activity that passed its own check passed its loop's (`Admission.MultiInstance.activityLoop`). -/
 theorem loop_of_activity {program : Program} {throws : List Element} {header : Header} {payload : ActivityPayload}
     (passed : AdmissionRegistry.element program throws (.activity header payload) = none) :

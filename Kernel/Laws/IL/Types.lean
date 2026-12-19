@@ -173,6 +173,13 @@ theorem envelope?_scope (header : Header) (payload : ScopePayload) :
     (Element.scope header payload).envelope? = some payload.envelope := by
   simp only [Element.envelope?]
 
+/-- The start a Call begins (`Program.calledStart?`) is the first None Start Event among its called process's
+top-level elements, for `Kernel.Laws.Work`, which reads where it lies. -/
+theorem calledStart?_eq (program : Program) (process : CalledProcess) :
+    program.calledStart? process = (program.processChildren process).findSome? fun child =>
+      child.start?.bind fun (start, payload) => if payload.subscription.isNone then some start else none := by
+  simp only [Program.calledStart?]
+
 /-- A process a Call resolves to is one the program declares. -/
 theorem calledProcessFor_mem {program : Program} {resolution : CalledElementResolution} {caller : CallerRef}
     {work : CallWork} {process : CalledProcess}

@@ -8,8 +8,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import {
-  activity, allVariables, append, base, boundary, callWork, condition, duration, errorTrigger, literalValue, compensationTrigger, computed, criterion, definitionRef, end, eventSubProcess, flow, foreign, form, itemDecl, itemRef, juel, loop,
-  mapping, message, qName, receiveWork, refusalOf, refusalTests, ruleWork, scope, scriptWork, sendWork, serviceWork, signal, start, task, text, userWork, variable,
+  activity, allVariables, append, base, boundary, callWork, condition, duration, elementId, errorTrigger, literalValue, compensationTrigger, computed, criterion, definitionRef, end, eventSubProcess, flow, foreign, form, itemDecl, itemRef, juel, loop,
+  mapping, message, qName, receiveWork, refusalOf, refusalTests, ruleWork, scope, scriptWork, sendWork, serviceWork, signal, start, subscription, task, text, userWork, variable,
   withEventSubProcessStart, withFlows, withOptions, withOrigin,
 } from "./admission-refusal-support.ts";
 import type { Json, Row } from "./admission-refusal-support.ts";
@@ -204,6 +204,16 @@ const withCalled = (child: Json = calledChild) => (program: Json): Json =>
 /** `T` becomes a Call Activity of the called process `Called`. */
 const calling = (over: Json = {}, child?: Json) => (program: Json): Json =>
   withCalled(child)(withTask(callWork(over))(program));
+
+/** `calling()` whose called process's one start `CS` is triggered by `trigger`, so that process has no None Start Event. */
+const callingTriggered = (trigger: Json) => (program: Json): Json => {
+  const called = calling()(program);
+  const triggered = (entry: Json): Json => {
+    const start = entry.start as Json;
+    return { start: { ...start, payload: { ...(start.payload as Json), subscription: subscription(trigger) } } };
+  };
+  return { ...called, elements: (called.elements as Json[]).map((entry) => elementId(entry) === "CS" ? triggered(entry) : entry) };
+};
 
 /** The profile selection that gives a called instance the business key its Call evaluates. */
 const evaluatedKey = { calledBusinessKey: "evaluated" };
@@ -461,6 +471,21 @@ const rows: readonly Row[] = [
       const called = calling()(program);
       return { ...level(called, "CUS", secondCalledChild, "CUE"), processes: [...(called.processes as Json[]), secondCalled] };
     },
+    control: calling(),
+  },
+  {
+    // BPMN 2.0.2 §10.5.2 invokes a called Process at its None Start Event (`BPMN-2.0.2.md:7348`, `:7374`); CIB starts a
+    // process whose one start is triggered at that start (`BpmnParse.java:985-1003`), which the kernel refuses
+    // (CIB-LIM-0199).
+    code: "work.call.calledWithoutNoneStart",
+    description: "a Call Activity of a process whose only start is a Message start",
+    mutate: callingTriggered(message({ messageRef: "M_go", name: text("go") })),
+    control: calling(),
+  },
+  {
+    code: "work.call.calledWithoutNoneStart",
+    description: "a Call Activity of a process whose only start is a Timer start",
+    mutate: callingTriggered(duration("PT1M")),
     control: calling(),
   },
   {

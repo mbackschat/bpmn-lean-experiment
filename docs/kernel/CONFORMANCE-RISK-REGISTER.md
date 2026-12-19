@@ -41,7 +41,7 @@ Every `gap`, `excluded` and refused `mapped` row of the [shape ledger](../shape-
 | d5 | 581 | 387 | 15 | 179 | 0 |
 | all | 3,205 | 1,194 | 346 | 988 | 677 |
 
-Of the 677 `gap`, 988 `excluded` and 161 refused `mapped` rows, 666 resolve to Verdicts rows, 497 to Out rows, 0 to permanent classes, 459 to classes outside conformance and 204 to their stage; 0 resolve to none. Of the 398 admission codes, 165 resolve to Verdicts rows, 70 to Out rows and 163 to permanent classes; 0 resolve to none. A row or code reaching several Verdicts rows counts under each below; "other" counts the `mapped` and `derived` rows outside the denominator that cite the row.
+Of the 677 `gap`, 988 `excluded` and 161 refused `mapped` rows, 666 resolve to Verdicts rows, 497 to Out rows, 0 to permanent classes, 459 to classes outside conformance and 204 to their stage; 0 resolve to none. Of the 399 admission codes, 165 resolve to Verdicts rows, 70 to Out rows and 164 to permanent classes; 0 resolve to none. A row or code reaching several Verdicts rows counts under each below; "other" counts the `mapped` and `derived` rows outside the denominator that cite the row.
 
 | Disposition | gap | excluded | refused | codes | other |
 |---|---:|---:|---:|---:|---:|
@@ -51,7 +51,7 @@ Of the 677 `gap`, 988 `excluded` and 161 refused `mapped` rows, 666 resolve to V
 | Out R-O4 | 0 | 15 | 82 | 55 | 0 |
 | Out R-O5 | 0 | 0 | 0 | 3 | 0 |
 | Out R-O6 | 0 | 105 | 0 | 0 | 0 |
-| Permanent R-P1 | 0 | 0 | 0 | 106 | 0 |
+| Permanent R-P1 | 0 | 0 | 0 | 107 | 0 |
 | Permanent R-P2 | 0 | 0 | 0 | 1 | 0 |
 | Permanent R-P3 | 0 | 0 | 0 | 41 | 0 |
 | Permanent R-P4 | 0 | 0 | 0 | 7 | 0 |
@@ -320,6 +320,7 @@ Every admission refusal code ([the refusal guard](../../scripts/kernel-guards-re
 | `value.opaque` | R-N6 |
 | `work.call.ambiguous`, `work.call.businessKeyRepeated`, `work.call.calledElementUnbound`, `work.call.dataAcrossDeployments`, `work.call.multiInstanceDataInput` | R-29 |
 | `work.call.bindingExpression`, `work.call.calledElementExpression`, `work.call.calledProcessMissing`, `work.call.cycle`, `work.call.rootProcess` | R-30 |
+| `work.call.calledWithoutNoneStart` | R-P1: `work.call.calledWithoutNoneStart` BPMN 2.0.2 §10.5.2 (`BPMN-2.0.2.md:7348`) invokes a called Process only at a None Start Event; CIB deploys it and starts at its only start (`BpmnParse.java:985-1003`), CIB-LIM-0199 |
 | `work.call.propagateAll` | R-34 |
 | `work.receive.dataOutputs` | R-P1: BPMN 2.0.2 §10.4.1 allows a Receive Task at most one Data Output and one OutputSet; CIB never reads them (`BpmnParse.java:2745-2765`) |
 | `work.rule.acrossDeployments`, `work.rule.binding`, `work.rule.decisionExpression`, `work.rule.decisionMissing`, `work.rule.tenant` | R-38 |

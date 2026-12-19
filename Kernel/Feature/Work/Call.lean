@@ -113,14 +113,12 @@ def invoke (ctx : Ctx) (header : Header) (work : CallWork) (occurrence : Occurre
   if !ctx.nameFits state called ctx.program.options.bounds.instanceIdentityBytes then
     .error (.unsupported "instance-identity-bound") -- dynamic-only(capacity): an identifier grows with its chain of Calls
   let process ← calledProcess ctx header work
-  let children := ctx.program.processChildren process
   -- The Call's own frame, as CIB evaluates both on the Call's execution (`CallableElementActivityBehavior.java:116`, `:128`).
   let context := state.evalContext ctx.program (state.ownScope occurrence.id occurrence.scope)
   let some inputs ← inputCopies ctx state occurrence work
     | .error (.semanticFailure .invariant "call-inputs-unavailable")
   let businessKey ← ctx.evaluateBusinessKey context "call-business-key-type" work.businessKeys.getLast?
-  match children.findSome? fun child => child.start?.bind fun (start, payload) =>
-      if payload.subscription.isNone then some start else none with
+  match ctx.program.calledStart? process with
   | none => .error (.semanticFailure .invariant "called-process-without-none-start")
   | some start => do
     let initiator ← calledInitiator ctx state occurrence process

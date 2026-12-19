@@ -959,6 +959,7 @@
         "work.call.calledElementExpression",
         "work.call.calledElementUnbound",
         "work.call.calledProcessMissing",
+        "work.call.calledWithoutNoneStart",
         "work.call.cycle",
         "work.call.dataAcrossDeployments",
         "work.call.dataCorrespondence",

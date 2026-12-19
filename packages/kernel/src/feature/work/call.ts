@@ -14,13 +14,12 @@ import {
   ValueSourceTag,
   assertNever,
   elementActivity,
-  elementStart,
   programCalledProcessFor,
   programCaller,
   programCallsRoot,
   programElement,
   programInitiatorOf,
-  programProcessChildren,
+  programCalledStart,
   programPublicId,
   programStartStands,
   Initiator,
@@ -214,7 +213,6 @@ export function invoke(
   }
   const process = calledProcess(ctx, header, work);
   if (!process.ok) return process;
-  const children = programProcessChildren(ctx.program, process.value);
   // The Call's own frame, as CIB evaluates both on the Call's execution (`CallableElementActivityBehavior.java:116`, `:128`).
   const context = evalContext(state, ctx.program, ownScope(state, occurrence.id, occurrence.scope));
   const inputs = inputCopies(ctx, state, occurrence, work);
@@ -222,15 +220,15 @@ export function invoke(
   if (inputs.value === null) return semanticFailure(SemanticCause.Invariant, "call-inputs-unavailable");
   const businessKey = ctxEvaluateBusinessKey(ctx, context, "call-business-key-type", work.businessKeys.at(-1) ?? null);
   if (!businessKey.ok) return businessKey;
-  const start = children.map(elementStart).find((entry) => entry !== null && entry[1].subscription === null) ?? null;
+  const start = programCalledStart(ctx.program, process.value);
   if (start === null) return semanticFailure(SemanticCause.Invariant, "called-process-without-none-start");
   const initiator = calledInitiator(ctx, state, occurrence, process.value);
   if (!initiator.ok) return initiator;
   const [entered, root] = enterCalled(state, ctx.program, occurrence, [...initiator.value, ...inputs.value], process.value.definition, businessKey.value);
   const heard = listen(process.value, ListenerEvent.Start, root, entered);
   if (!heard.ok) return heard;
-  if (programStartStands(ctx.program, start[0].id)) return stand(start[0].id, root, heard.value);
-  return committed(signal(heard.value, { tag: SignalTag.Begin, request: beginRequest({ element: start[0].id, scope: root }) }));
+  if (programStartStands(ctx.program, start.id)) return stand(start.id, root, heard.value);
+  return committed(signal(heard.value, { tag: SignalTag.Begin, request: beginRequest({ element: start.id, scope: root }) }));
 }
 
 /**

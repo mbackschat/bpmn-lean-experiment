@@ -399,6 +399,16 @@ def callsInto (program : Program) (origin : DefinitionRef) : Nat → List Defini
     fresh.any (·.definition == origin) ||
       (!fresh.isEmpty && callsInto program origin fuel (seen ++ fresh.map (·.definition)) (fresh.flatMap (callees program)))
 
+/-- A Call invokes its called process at a None Start Event (BPMN 2.0.2 §10.5.2, `BPMN-2.0.2.md:7348`, `:7374`), the start
+`Feature.Work.Call.invoke` begins (`Program.calledStart?`), so a bound process with none is refused, whatever its
+triggered starts. CIB starts such
+a process at its one start, triggered or not, and at no start if it has several (`BpmnParse.java:985-1003`,
+`PvmExecutionImpl.java:223`), which no profile selects (CIB-LIM-0199). -/
+def calledStart (program : Program) (header : Header) (work : CallWork) : Option String :=
+  match boundProcess program header work with
+  | some process => if (program.calledStart? process).isSome then none else some "work.call.calledWithoutNoneStart"
+  | none => none
+
 /-- A Call on a carried process whose callee leads back to that process is recursion, which CIB runs as a new instance
 per invocation and assembly-time binding refuses (CIB-LIM-0034), as a call of the root process is. -/
 def cycle (program : Program) (header : Header) (work : CallWork) : Option String :=
@@ -440,7 +450,8 @@ def call (program : Program) (header : Header) (work : CallWork) : Option String
     | [_] => none
     | [] => some "work.call.calledProcessMissing"
     | _ :: _ :: _ => some "work.call.ambiguous"
-  element <|> callBinding resolution work.binding <|> selected <|> cycle program header work <|>
+  element <|> callBinding resolution work.binding <|> selected <|> calledStart program header work <|>
+    cycle program header work <|>
     (if (copiedMappings work.outputs).any (multiInstanceCounters.contains ·.target) then
        some "work.call.multiInstanceCounterOutput"
      else if !work.businessKeys.isEmpty && program.options.calledBusinessKey == .refused then some "work.call.businessKey"

@@ -1502,6 +1502,19 @@ export function programProcessChildren(program: Program, process: CalledProcess)
 }
 
 /**
+ * The start Event a Call begins its called process at: the first of the process's process-level None Start Events, the
+ * one start BPMN 2.0.2 §10.5.2 invokes a called Process at (`BPMN-2.0.2.md:7348`). Admission refuses a Call whose bound
+ * process has none (`work.call.calledWithoutNoneStart`).
+ */
+export function programCalledStart(program: Program, process: CalledProcess): Header | null {
+  for (const child of programProcessChildren(program, process)) {
+    const start = elementStart(child);
+    if (start !== null && start[1].subscription === null) return start[0];
+  }
+  return null;
+}
+
+/**
  * The elements on the level of `header`'s element: its parent's children, or at a process's top level that process's
  * own, since `programChildren(program, null)` is only the root process's and a called Process behaves as a normal
  * Process (BPMN 2.0.2 §13.3.4).
