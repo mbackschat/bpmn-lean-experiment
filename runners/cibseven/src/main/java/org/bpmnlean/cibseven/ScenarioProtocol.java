@@ -191,10 +191,15 @@ public final class ScenarioProtocol {
     }
   }
 
-  /** The counter an occurrence is numbered on; absent on the wire for the element's own counter. */
+  /**
+   * The counter an occurrence is numbered on; absent on the wire for the element's own counter. The published reference's
+   * roles (`scenario.schema.json#/$defs/publishedOccurrenceId`), which scripts/occurrence-role-schema.test.ts holds this
+   * enum to: an Error exit's compensation-run trigger is named among a handler failure's related occurrences.
+   */
   public enum ActivationRole implements ScenarioWireValue {
     MULTI_INSTANCE_BODY("multiInstanceBody"),
-    JOB("job");
+    JOB("job"),
+    ERROR_EXIT("errorExit");
 
     private final String wireValue;
 

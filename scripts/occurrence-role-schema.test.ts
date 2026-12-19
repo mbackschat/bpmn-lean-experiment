@@ -9,7 +9,8 @@ import { fileURLToPath } from "node:url";
  * TypeScript's `roleMember`), an Error exit's compensation-run trigger's `errorExit` included, which a handler failure
  * names among the failure's `related`; an input reference only the roles a stimulus addresses (the stimulus codecs'
  * role tables), since a trigger numbers no occurrence. The two enums are mirrors of a kernel vocabulary outside guard 3's
- * kernel scan, so this test reads them against the owners and fails when they diverge.
+ * kernel scan, so this test reads them against the owners and fails when they diverge; and the published reference's
+ * hand-kept mirrors in the CIB runner, the engine API, the host port and the platform contracts against the output enum.
  */
 
 const projectRoot = fileURLToPath(new URL("../", import.meta.url));
@@ -108,6 +109,73 @@ test("no output schema names an occurrence by the input reference, whose roles e
   for (const name of outputSchemas) {
     const text = await read(`contracts/schemas/${name}.schema.json`);
     assert.ok(!text.includes(`"${inputReference}"`), `${name} names an occurrence by the input reference`);
+  }
+});
+
+/** A mirror outside the kernels and the schema of the role set a published occurrence identity names. */
+type RoleMirror = Readonly<{ file: string; roles: (source: string) => readonly string[]; seed: (source: string) => string }>;
+
+/** The string elements of `export const <name> = [...] as const`. */
+const constRoles = (name: string) => (source: string): readonly string[] => {
+  const body = new RegExp(`export const ${name} = \\[([^\\]]*)\\] as const;`, "u").exec(source)?.[1];
+  assert.ok(body !== undefined, `${name} is not declared as a constant list`);
+  return [...body.matchAll(/"(\w+)"/gu)].map((role) => role[1] ?? "").sort();
+};
+const seedConst = (name: string) => (source: string): string =>
+  source.replace(new RegExp(`(export const ${name} = \\[)`, "u"), '$1"loop", ');
+
+/**
+ * The hand-kept role mirrors of the published reference (CS F3, #388): each lists exactly the output enum, and its
+ * decoder, where it has one, reads that list rather than literals of its own.
+ */
+const mirrors: readonly RoleMirror[] = [
+  {
+    // The runner's one enum spells the occurrences of its evidence, a published reference.
+    file: "runners/cibseven/src/main/java/org/bpmnlean/cibseven/ScenarioProtocol.java",
+    roles: (source) => {
+      const body = /public enum ActivationRole implements ScenarioWireValue \{([^;]*);/u.exec(source)?.[1];
+      assert.ok(body !== undefined, "the runner's ActivationRole is not an enum of wire values");
+      return [...body.matchAll(/\w+\("(\w+)"\)/gu)].map((role) => role[1] ?? "").sort();
+    },
+    seed: (source) => source.replace("public enum ActivationRole implements ScenarioWireValue {", 'public enum ActivationRole implements ScenarioWireValue {\n    LOOP("loop"),'),
+  },
+  { file: "packages/engine-api/src/common.ts", roles: constRoles("engineOccurrenceRoles"), seed: seedConst("engineOccurrenceRoles") },
+  {
+    file: "packages/temporal-host/src/port.ts",
+    roles: (source) => {
+      const union = /export interface OccurrenceId \{[^}]*readonly role\?: ([^;]*);/u.exec(source)?.[1];
+      assert.ok(union !== undefined, "the host port's OccurrenceId has no optional role");
+      return [...union.matchAll(/"(\w+)"/gu)].map((role) => role[1] ?? "").sort();
+    },
+    seed: (source) => source.replace(/(export interface OccurrenceId \{[^}]*readonly role\?: )/u, '$1"loop" | '),
+  },
+  { file: "platform/contracts/src/execution-publications.ts", roles: constRoles("stateOccurrenceRoles"), seed: seedConst("stateOccurrenceRoles") },
+];
+
+/** The decoders that accept a published role, each of which must read its mirror's list. */
+const decoders = [
+  { file: "packages/engine-api/src/common.ts", declaration: /export function occurrenceRoleOf[\s\S]*?\n\}/u, list: "engineOccurrenceRoles" },
+  { file: "platform/contracts/src/execution-publication-decoders.ts", declaration: /function requireOccurrenceId[\s\S]*?\n\}/u, list: "stateOccurrenceRoles" },
+] as const;
+
+test("every hand-kept mirror of a published role lists exactly the output enum's roles", async () => {
+  const scenario = JSON.parse(await read("contracts/schemas/scenario.schema.json")) as unknown;
+  const published = roleEnum(scenario, "publishedOccurrenceId");
+  for (const mirror of mirrors) assert.deepEqual(mirror.roles(await read(mirror.file)), published, mirror.file);
+  for (const decoder of decoders) {
+    const body = decoder.declaration.exec(await read(decoder.file))?.[0];
+    assert.ok(body !== undefined, `${decoder.file} declares no role decoder`);
+    assert.ok(body.includes(`${decoder.list}.includes(`), `${decoder.file}'s role decoder does not read ${decoder.list}`);
+    assert.ok(!/"(?:multiInstanceBody|job|errorExit)"/u.test(body), `${decoder.file}'s role decoder names a role of its own`);
+  }
+});
+
+test("the mirror check fails for a role a mirror adds", async () => {
+  const scenario = JSON.parse(await read("contracts/schemas/scenario.schema.json")) as unknown;
+  for (const mirror of mirrors) {
+    const seeded = mirror.roles(mirror.seed(await read(mirror.file)));
+    assert.ok(seeded.includes("loop"), `${mirror.file}: the seeded role was not read`);
+    assert.notDeepEqual(seeded, roleEnum(scenario, "publishedOccurrenceId"), mirror.file);
   }
 });
 

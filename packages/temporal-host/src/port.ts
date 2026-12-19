@@ -18,13 +18,14 @@ export type JsonValue =
 
 /**
  * A public occurrence identity (`Kernel.Run.referenceJson`): `role` names the counter that numbered it, absent for the
- * element's own, so a Multi-Instance body stays apart from its first instance.
+ * element's own, so a Multi-Instance body stays apart from its first instance; its roles are the published reference's
+ * (`scenario.schema.json#/$defs/publishedOccurrenceId`), which scripts/occurrence-role-schema.test.ts holds them to.
  */
 export interface OccurrenceId {
   readonly processInstanceId: string;
   readonly elementId: string;
   readonly activation: number;
-  readonly role?: "multiInstanceBody";
+  readonly role?: "multiInstanceBody" | "job" | "errorExit";
 }
 
 /** A journal key (`Kernel.Run.keyJson`): a Multi-Instance body and its instances number apart under `role`, always written. */

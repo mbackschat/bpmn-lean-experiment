@@ -93,14 +93,21 @@ export const ProcessStatus = {
 export type ProcessStatus = typeof ProcessStatus[keyof typeof ProcessStatus];
 
 /**
- * An engine-published occurrence identity (`scenario.schema.json#/$defs/occurrenceId`): `role` is present only for a
- * Multi-Instance body, which shares element and activation with its first instance, so the two stay apart.
+ * The roles an engine-published occurrence identity names besides the element's own, which is spelled by absence: the
+ * `role` enum of `scenario.schema.json#/$defs/publishedOccurrenceId`, which scripts/occurrence-role-schema.test.ts holds
+ * this list to. A Multi-Instance body shares element and activation with its first instance, and a job and an Error
+ * exit count on counters of their own.
  */
+export const stateOccurrenceRoles = ["multiInstanceBody", "job", "errorExit"] as const;
+
+export type StateOccurrenceRole = typeof stateOccurrenceRoles[number];
+
+/** An engine-published occurrence identity (`scenario.schema.json#/$defs/publishedOccurrenceId`). */
 export type StateOccurrenceId = DeepReadonly<{
   processInstanceId: string;
   elementId: string;
   activation: number;
-  role?: "multiInstanceBody";
+  role?: StateOccurrenceRole;
 }>;
 
 /*
