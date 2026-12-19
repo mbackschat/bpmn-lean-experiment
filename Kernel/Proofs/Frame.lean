@@ -185,8 +185,8 @@ theorem countersFrom_closure : ClosureAlongside program (Laws.State.CountersFrom
 what waited for it move no counter, removing an occurrence prunes them and journalling an end moves none. -/
 theorem countersFrom_pipelinePhases (pipeline : Laws.Step.PipelinePhases WellFormed) :
     Laws.Step.PipelinePhases fun program s => WellFormed program s ∧ Laws.State.CountersFrom start s where
-  startReserved _ s occurrence sourceType holds member unnamed := by
-    refine ⟨pipeline.startReserved _ _ occurrence sourceType holds.1 member unnamed, ?_⟩
+  startReserved _ s occurrence sourceType holds member unnamed origin := by
+    refine ⟨pipeline.startReserved _ _ occurrence sourceType holds.1 member unnamed (origin.mono fun _ held => held.1), ?_⟩
     have started : Laws.State.CountersFrom start (s.startReserved occurrence sourceType).1 := by
       cases begun : occurrence.begun
       · have starts := Laws.State.startReserved_starts s sourceType begun
@@ -279,8 +279,8 @@ theorem noDeferred_step : StepAlongside program (NoDeferred program) :=
 /-- The completion pipeline keeps `NoDeferred` beside `WellFormed`. -/
 theorem noDeferred_pipelinePhases (pipeline : Laws.Step.PipelinePhases WellFormed) :
     Laws.Step.PipelinePhases fun program s => WellFormed program s ∧ NoDeferred program s where
-  startReserved _ s occurrence sourceType holds member unnamed := by
-    refine ⟨pipeline.startReserved _ _ occurrence sourceType holds.1 member unnamed, ?_⟩
+  startReserved _ s occurrence sourceType holds member unnamed origin := by
+    refine ⟨pipeline.startReserved _ _ occurrence sourceType holds.1 member unnamed (origin.mono fun _ held => held.1), ?_⟩
     rw [Laws.State.closeOwnItems_def]
     cases begun : occurrence.begun
     · exact holds.2.shrink fun _ inside _ => (Laws.State.startReserved_starts s sourceType begun).tokens ▸ inside
@@ -358,8 +358,8 @@ theorem issuerOf_body : BodyAlongside program (IssuerOf b) :=
 /-- The completion pipeline keeps `WellFormed` and the transitions and the issuer of `b` beside it. -/
 theorem issuerOf_pipelinePhases (pipeline : Laws.Step.PipelinePhases WellFormed) :
     Laws.Step.PipelinePhases fun program s => WellFormed program s ∧ IssuerOf b s where
-  startReserved _ s occurrence sourceType holds member unnamed := by
-    refine ⟨pipeline.startReserved _ _ occurrence sourceType holds.1 member unnamed, ?_⟩
+  startReserved _ s occurrence sourceType holds member unnamed origin := by
+    refine ⟨pipeline.startReserved _ _ occurrence sourceType holds.1 member unnamed (origin.mono fun _ held => held.1), ?_⟩
     have started : IssuerOf b (s.startReserved occurrence sourceType).1 := by
       cases begun : occurrence.begun
       · have starts := Laws.State.startReserved_starts s sourceType begun
@@ -444,8 +444,8 @@ theorem queuedFrom_body : BodyAlongside program (QueuedFrom b) :=
 /-- The completion pipeline keeps `WellFormed` and the queued tokens of `b` beside it. -/
 theorem queuedFrom_pipelinePhases (pipeline : Laws.Step.PipelinePhases WellFormed) :
     Laws.Step.PipelinePhases fun program s => WellFormed program s ∧ QueuedFrom b s where
-  startReserved _ s occurrence sourceType holds member unnamed := by
-    refine ⟨pipeline.startReserved _ _ occurrence sourceType holds.1 member unnamed, ?_⟩
+  startReserved _ s occurrence sourceType holds member unnamed origin := by
+    refine ⟨pipeline.startReserved _ _ occurrence sourceType holds.1 member unnamed (origin.mono fun _ held => held.1), ?_⟩
     have started : QueuedFrom b (s.startReserved occurrence sourceType).1 := by
       cases begun : occurrence.begun
       · exact holds.2.kept (Laws.State.startReserved_starts s sourceType begun).queues
@@ -597,8 +597,8 @@ theorem idleReported_body : BodyAlongside program (IdleReported b) :=
 /-- The completion pipeline keeps `WellFormed` and the idle scope occurrences of `b` beside it. -/
 theorem idleReported_pipelinePhases (pipeline : Laws.Step.PipelinePhases WellFormed) :
     Laws.Step.PipelinePhases fun program s => WellFormed program s ∧ IdleReported b s where
-  startReserved _ s occurrence sourceType holds member unnamed := by
-    refine ⟨pipeline.startReserved _ _ occurrence sourceType holds.1 member unnamed, ?_⟩
+  startReserved _ s occurrence sourceType holds member unnamed origin := by
+    refine ⟨pipeline.startReserved _ _ occurrence sourceType holds.1 member unnamed (origin.mono fun _ held => held.1), ?_⟩
     have kept := startReserved_idle s occurrence sourceType
     have started := holds.2.kept kept.1 kept.2.1 kept.2.2
     rw [Laws.State.closeOwnItems_def]
@@ -794,8 +794,8 @@ theorem reported_body : BodyAlongside program (Reported b) :=
 /-- The completion pipeline keeps `WellFormed` and the reports of `b` beside it. -/
 theorem reported_pipelinePhases (pipeline : Laws.Step.PipelinePhases WellFormed) :
     Laws.Step.PipelinePhases fun program s => WellFormed program s ∧ Reported b s where
-  startReserved _ s occurrence sourceType holds member unnamed := by
-    refine ⟨pipeline.startReserved _ _ occurrence sourceType holds.1 member unnamed, ?_⟩
+  startReserved _ s occurrence sourceType holds member unnamed origin := by
+    refine ⟨pipeline.startReserved _ _ occurrence sourceType holds.1 member unnamed (origin.mono fun _ held => held.1), ?_⟩
     have kept := startReserved_parked s occurrence sourceType
     have started := holds.2.kept kept.1 kept.2 (startReserved_reachStep s occurrence sourceType)
     rw [Laws.State.closeOwnItems_def]

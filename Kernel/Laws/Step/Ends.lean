@@ -280,7 +280,7 @@ theorem complete_ends {hooks : Hooks} {hookWrites : Laws.Step.PipelineWrites} {b
     (contract : ∀ x, HookContract hooks hookWrites (EndsInv b x) src) (sourced : ∀ program s, EndsInv b none program s → src program s)
     (phases : Phases WellFormed) (pipeline : PipelinePhases WellFormed) (facts : StateFacts) :
     PipelineKeeps hooks (EndsInv b none) := by
-  intro ctx id leave writes rule state after holds free unstaged source _ ran
+  intro ctx id leave writes rule state after holds free unstaged source origin ran
   obtain ⟨occurrence, sourceType, begun, pipeline⟩ := complete_ok ran
   obtain ⟨left, selected, pipeline⟩ := pipeline
   obtain ⟨found, _, leaving, pipeline⟩ := pipeline
@@ -289,7 +289,7 @@ theorem complete_ends {hooks : Hooks} {hookWrites : Laws.Step.PipelineWrites} {b
   obtain ⟨begunMember, begunFlag, begunId, reservation⟩ := facts.startReserved state occurrence sourceType member
   obtain ⟨begunScope, reservedScopes, begunElement, reservedInstances⟩ := reservation
   have closedFormed := pipeline.startReserved _ state occurrence sourceType holds.1 member
-    ⟨named ▸ free, unstaged occurrence member named⟩
+    ⟨named ▸ free, unstaged occurrence member named⟩ (named ▸ origin.mono fun _ held => held.1)
   rw [named] at closedFormed
   have startedKept := holds.2.step holds.1 (startReserved_frame holds.1 member sourceType)
   have closedKept : EndsKept b none ((state.startReserved occurrence sourceType).1.closeOwnItems id) := by

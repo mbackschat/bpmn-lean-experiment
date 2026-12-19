@@ -978,8 +978,8 @@ theorem placing_reissue (program : Program) (s : State) (unit : UnitKey) (held :
 
 /-- The completion pipeline's own phases keep the placement lane where they keep `WellFormed`. -/
 theorem placed_pipelinePhases (pipeline : Laws.Step.PipelinePhases WellFormed) : Laws.Step.PipelinePhases PlacedForm where
-  startReserved _ _ occurrence sourceType holds member unnamed :=
-    ⟨pipeline.startReserved _ _ occurrence sourceType holds.1 member unnamed, fun refs => by
+  startReserved _ _ occurrence sourceType holds member unnamed origin :=
+    ⟨pipeline.startReserved _ _ occurrence sourceType holds.1 member unnamed (origin.mono fun _ held => held.1), fun refs => by
       rw [Laws.State.closeOwnItems_def]
       exact ((holds.2 refs).started holds.1 member sourceType).queue rfl rfl rfl (.refl _) (fun _ inside => inside)
         rfl rfl listKept⟩

@@ -374,8 +374,8 @@ theorem closurePhases_queued (phases : Laws.Step.ClosurePhases WellFormed) :
 and journalling its end keep the runs, the keyed queue, the issuer and the transitions, or fewer runs. -/
 theorem pipelinePhases_queued (pipeline : Laws.Step.PipelinePhases WellFormed) :
     Laws.Step.PipelinePhases ReadiedQueuedInv where
-  startReserved _ s occurrence sourceType holds member unnamed := by
-    refine ⟨pipeline.startReserved _ _ occurrence sourceType holds.1 member unnamed, ?_⟩
+  startReserved _ s occurrence sourceType holds member unnamed origin := by
+    refine ⟨pipeline.startReserved _ _ occurrence sourceType holds.1 member unnamed (origin.mono fun _ held => held.1), ?_⟩
     have started : ReadiedQueued (s.startReserved occurrence sourceType).1 := by
       cases begun : occurrence.begun
       · have starts := Laws.State.startReserved_starts s sourceType begun

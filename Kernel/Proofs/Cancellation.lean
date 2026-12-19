@@ -478,8 +478,8 @@ keeps the scope occurrences, removing an occurrence drops some (`Laws.State.remo
 moves none. -/
 theorem keepsScopes_pipelinePhases (pipeline : Laws.Step.PipelinePhases WellFormed)
     (before : State) : Laws.Step.PipelinePhases (KeepsScopes before) where
-  startReserved _ s occurrence sourceType holds member unnamed := by
-    refine ⟨pipeline.startReserved _ _ occurrence sourceType holds.1 member unnamed, ?_⟩
+  startReserved _ s occurrence sourceType holds member unnamed origin := by
+    refine ⟨pipeline.startReserved _ _ occurrence sourceType holds.1 member unnamed (origin.mono fun _ held => held.1), ?_⟩
     rw [Laws.State.closeOwnItems_def]
     show ScopesKept before (s.startReserved occurrence sourceType).1
     cases begun : occurrence.begun

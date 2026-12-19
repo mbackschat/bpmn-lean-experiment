@@ -327,8 +327,8 @@ unbegun occurrence, removing one is `FrameAlongside.removeOccurrence`, and journ
 reads. -/
 theorem since_pipelinePhases (b : State) (pipeline : Laws.Step.PipelinePhases WellFormed) :
     Laws.Step.PipelinePhases (Since b) where
-  startReserved program s occurrence sourceType holds member unnamed := by
-    refine ⟨pipeline.startReserved _ _ occurrence sourceType holds.1 member unnamed, ?_⟩
+  startReserved program s occurrence sourceType holds member unnamed origin := by
+    refine ⟨pipeline.startReserved _ _ occurrence sourceType holds.1 member unnamed (origin.mono fun _ held => held.1), ?_⟩
     rw [Laws.State.closeOwnItems_def]
     suffices started : Unstarted b (s.startReserved occurrence sourceType).1 ∧
         Snapshots b (s.startReserved occurrence sourceType).1 from

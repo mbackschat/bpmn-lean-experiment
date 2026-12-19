@@ -608,13 +608,15 @@ theorem composed_runOrder {program : Program} {start s after : State} {log : Run
 theorem composed_pipelinePhases {below : Issue → Issue → Prop} : Laws.Step.PipelinePhases (Composed below) :=
   have pipeline := runsFramed_pipelinePhases Proofs.Step.pipelinePhases
   have continued := continued_pipelinePhases Proofs.Step.pipelinePhases
-  { startReserved := fun _ s occurrence sourceType holds member unnamed =>
+  { startReserved := fun _ s occurrence sourceType holds member unnamed origin =>
       have started := pipeline.startReserved _ s occurrence sourceType ⟨holds.1, holds.2.1.1⟩ member unnamed
+        (origin.mono fun _ held => ⟨held.1, held.2.1.1⟩)
       ⟨started.1, ⟨started.2, fun apart => by
         rw [Laws.State.closeOwnItems_def]
         exact ((holds.2.1.2 apart).startReserved sourceType member unnamed.1).unmoved rfl rfl rfl rfl rfl rfl rfl
           fun _ pending => .inl pending⟩,
-        (continued.startReserved _ s occurrence sourceType ⟨holds.1, holds.2.2⟩ member unnamed).2⟩
+        (continued.startReserved _ s occurrence sourceType ⟨holds.1, holds.2.2⟩ member unnamed
+          (origin.mono fun _ held => ⟨held.1, held.2.2⟩)).2⟩
     removeOccurrence := fun _ le _ occurrence holds member free =>
       have removed := Proofs.Step.pipelinePhases.removeOccurrence _ le _ occurrence holds.1 member free
       ⟨⟨removed.1, (framedNumbered_frameAlongside _).removeOccurrence le framedNumbered_withoutRecord holds.1 holds.2⟩,
@@ -1269,7 +1271,10 @@ theorem registered_anchor_counts {ctx : Ctx} {id : OccurrenceId} {leave : Leave}
           Feature.MultiInstance.countInstance ctx loop run index o.scope kept mid := by
   obtain ⟨run, inRuns, owns, rest⟩ := continues_awaited
     (Proofs.Step.registered_contract Proofs.Step.registeredOps_wellFormed Proofs.State.stateFacts)
-    Proofs.Step.phases.toBodyPhases Proofs.Step.pipelinePhases Proofs.State.stateFacts registeredWrites_multiInstance formed awaits reaches job into
+    Proofs.Step.phases.toBodyPhases
+    (fun _ _ _ sourceType formed member completable =>
+      Laws.State.startReserved_closeOwnItems_wellFormed formed sourceType member completable.1)
+    Proofs.State.stateFacts registeredWrites_multiInstance formed awaits reaches job into
   obtain ⟨index, indexed, present⟩ := rest
   obtain ⟨kept, awaited⟩ := Option.isSome_iff_exists.mp present
   have found := owns ▸ Laws.MultiInstance.runOf?_of_mem inRuns

@@ -122,10 +122,14 @@ theorem Awaits.removed {program : Program} {le : Issue → Issue → Bool} {s : 
 
 /-- A completion that reached its continuation, from a well-formed state, of an occurrence that may complete there
 (`Laws.State.Completable`), runs its pipeline's hooks to a well-formed state that agrees with the one it started from on
-every part outside the reservation's start, its items' closing and the hooks' writes (`PipelineWrites`). -/
+every part outside the reservation's start, its items' closing and the hooks' writes (`PipelineWrites`). It takes the
+start phase's `WellFormed` fact (`started`) rather than `PipelinePhases`, whose start phase also takes the completion's
+origin (`CompletionFrom`), which a continuation does not carry. -/
 theorem continues_retained {hooks : Hooks} {hookWrites : Laws.Step.PipelineWrites}
     (contract : Laws.Step.HookContract hooks hookWrites WellFormed) (phases : Laws.Step.BodyPhases WellFormed)
-    (pipeline : Laws.Step.PipelinePhases WellFormed)
+    (started : ∀ program state occurrence sourceType, WellFormed program state → occurrence ∈ state.occurrences →
+      Laws.State.Completable state occurrence →
+      WellFormed program ((state.startReserved occurrence sourceType).1.closeOwnItems occurrence.id))
     (facts : Laws.Step.StateFacts) {ctx : Ctx} {id : OccurrenceId} {leave : Leave} {outputs : Outputs} {writes : List (String × Value)}
     {rule : WriteRule} {state : State} {occurrence : Occurrence} {sourceType : String} {left offered written retained : State}
     {selected : Leave} {mid : State} (formed : WellFormed ctx.program state)
@@ -137,7 +141,7 @@ theorem continues_retained {hooks : Hooks} {hookWrites : Laws.Step.PipelineWrite
   obtain ⟨member, named⟩ := facts.found _ _ _ reaches.found
   obtain ⟨begunMember, begunFlag, _, reservation⟩ := facts.startReserved state occurrence sourceType member
   obtain ⟨begunScope, reservedScopes, _⟩ := reservation
-  have closedHolds := pipeline.startReserved _ state occurrence sourceType formed member completable
+  have closedHolds := started _ state occurrence sourceType formed member completable
   rw [named] at closedHolds
   obtain ⟨closedFrame, _⟩ := facts.closeOwnItems (state.startReserved occurrence sourceType).1 id
     (Laws.State.startReserved_openItems state occurrence sourceType ▸ formed.distinct.items)
@@ -179,7 +183,9 @@ the scope occurrences as they were (`continues_retained`), and removing the anch
 (`Awaits.removed`). -/
 theorem continues_awaited {hooks : Hooks} {hookWrites : Laws.Step.PipelineWrites}
     (contract : Laws.Step.HookContract hooks hookWrites WellFormed) (phases : Laws.Step.BodyPhases WellFormed)
-    (pipeline : Laws.Step.PipelinePhases WellFormed)
+    (started : ∀ program state occurrence sourceType, WellFormed program state → occurrence ∈ state.occurrences →
+      Laws.State.Completable state occurrence →
+      WellFormed program ((state.startReserved occurrence sourceType).1.closeOwnItems occurrence.id))
     (facts : Laws.Step.StateFacts) (unwritten : Part.multiInstanceMap ∉ hookWrites.parts) {ctx : Ctx}
     {id : OccurrenceId} {leave : Leave} {outputs : Outputs} {writes : List (String × Value)} {rule : WriteRule} {state : State}
     {o : Occurrence} {sourceType : String} {left offered written retained : State} {selected : Leave} {mid : State}
@@ -187,7 +193,7 @@ theorem continues_awaited {hooks : Hooks} {hookWrites : Laws.Step.PipelineWrites
     (reaches : Laws.Step.Continues hooks ctx id leave outputs writes rule state o sourceType left offered written retained selected mid)
     (job : o.role = .job) (into : o.continuation = .multiInstance body) : Awaits mid o body := by
   obtain ⟨member, named⟩ := Laws.State.occurrence?_some reaches.found
-  obtain ⟨retainedHolds, scopes, slots⟩ := continues_retained contract phases pipeline facts formed (anchor_completable formed member job)
+  obtain ⟨retainedHolds, scopes, slots⟩ := continues_retained contract phases started facts formed (anchor_completable formed member job)
     reaches
   have slot := slots unwritten
   have standing : o.scope ∈ scopeIds retained := by
@@ -383,8 +389,8 @@ begins it where it stands, removing an occurrence is `FrameAlongside.removeOccur
 nothing it reads. -/
 theorem anchorsAwait_pipelinePhases (pipeline : Laws.Step.PipelinePhases WellFormed) :
     Laws.Step.PipelinePhases fun program s => WellFormed program s ∧ AnchorsAwait s where
-  startReserved program s occurrence sourceType holds member unnamed := by
-    refine ⟨pipeline.startReserved _ _ occurrence sourceType holds.1 member unnamed, ?_⟩
+  startReserved program s occurrence sourceType holds member unnamed origin := by
+    refine ⟨pipeline.startReserved _ _ occurrence sourceType holds.1 member unnamed (origin.mono fun _ held => held.1), ?_⟩
     rw [Laws.State.closeOwnItems_def]
     suffices started : AnchorsAwait (s.startReserved occurrence sourceType).1 from
       started.same (Eq.refl _) (Eq.refl _)

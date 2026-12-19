@@ -156,8 +156,8 @@ theorem closurePhases_nested (phases : ClosurePhases WellFormed) : ClosurePhases
 /-- The completion pipeline's own phases keep the pair: starting a reservation keeps it where it stood, and removing a
 record and journalling an end remove work only. -/
 theorem pipelinePhases_nested (pipeline : PipelinePhases WellFormed) : PipelinePhases NestedInv where
-  startReserved _ state occurrence sourceType holds member free :=
-    ⟨pipeline.startReserved _ state occurrence sourceType holds.1 member free,
+  startReserved _ state occurrence sourceType holds member free origin :=
+    ⟨pipeline.startReserved _ state occurrence sourceType holds.1 member free (origin.mono fun _ held => held.1),
       closeOwnItems_nests (startReserved_nests holds.2 member sourceType) _⟩
   removeOccurrence _ le state occurrence holds member free :=
     have removed := pipeline.removeOccurrence _ le state occurrence holds.1 member free

@@ -1174,29 +1174,34 @@ structure Phases (inv : Program → State → Prop) : Prop extends ClosurePhases
 
 /-- Where the occurrence `id` a completion pipeline runs on comes from: a `Signal.complete` of it that the closure took
 off a state that kept `inv`, changing only that state's signals (`Step.dispatchSignal`, `Step.absorb`), or the
-reservation a `Signal.occur` makes in a state that kept `inv`, in a scope occurrence that stands. An invariant that the
-removal of the occurrence's record must keep reads what that queue or that fresh key says of it
-(`Laws.Step.complete_parkedSound`). -/
+reservation a `Signal.occur` makes in a state that kept `inv`, in a scope occurrence that stands, the `Signal.occur`
+taken off a queue that kept `inv` (`Laws.State.Popped`). An invariant that the removal of the occurrence's record must
+keep reads what that queue or that fresh key says of it (`Laws.Step.complete_parkedSound`). The popped `Signal.occur` is
+what places the fresh reservation: placement design E's queued-completion clause takes it (#379), after K5b. -/
 def CompletionFrom (inv : State → Prop) (state : State) (id : OccurrenceId) : Prop :=
   (∃ held, inv held ∧ (∃ leave writes rule, Signal.complete id leave writes rule ∈ Laws.State.allSignals held) ∧
     ∃ queued batch, state = { held with queuedSignals := queued, batchSignals := batch }) ∨
   ∃ held element scope, inv held ∧ ScopeStands held scope ∧ (held.reserve element scope).1 = state ∧
-    (held.reserve element scope).2.id = id
+    (held.reserve element scope).2.id = id ∧
+    ∃ leave writes rule, Laws.State.Popped inv (.occur element scope leave writes rule) held
 
 /-- A completion's origin from states that keep `inv` is one from states that keep what `inv` implies. -/
 theorem CompletionFrom.mono {inv weaker : State → Prop} (implies : ∀ s, inv s → weaker s) {state : State}
     {id : OccurrenceId} (origin : CompletionFrom inv state id) : CompletionFrom weaker state id := by
   rcases origin with ⟨held, holds, queued, kept⟩ | ⟨held, element, scope, facts⟩
   · exact .inl ⟨held, implies _ holds, queued, kept⟩
-  · exact .inr ⟨held, element, scope, implies _ facts.1, facts.2⟩
+  · exact .inr ⟨held, element, scope, implies _ facts.1, facts.2.imp_right <| And.imp_right <| And.imp_right
+      fun ⟨leave, writes, rule, popped⟩ => ⟨leave, writes, rule, popped.imp implies⟩⟩
 
 /-- What the completion pipeline's own phases must keep of `inv` (`Step.complete`): starting the completing reservation
 and closing its items, removing its record and journalling its end. -/
 structure PipelinePhases (inv : Program → State → Prop) : Prop where
   /-- `State.startReserved` of an occurrence no queued begin names, which the completion pipeline starts, then
-  `State.closeOwnItems` of it, which closes what waited for it. -/
+  `State.closeOwnItems` of it, which closes what waited for it. The completion's origin (`CompletionFrom`) is part of the
+  phase, because the started state no longer holds the signal that named the occurrence: placement design E's
+  queued-completion clause takes it (#379), after K5b, to exclude a start reserved one level below. -/
   startReserved : ∀ program state occurrence sourceType, inv program state → occurrence ∈ state.occurrences →
-    Laws.State.Completable state occurrence →
+    Laws.State.Completable state occurrence → CompletionFrom (inv program) state occurrence.id →
     inv program ((state.startReserved occurrence sourceType).1.closeOwnItems occurrence.id)
   /-- `State.removeOccurrence` of an occurrence on which nothing waits or hangs; its scope occurrence stays. -/
   removeOccurrence : ∀ program le state occurrence, inv program state → occurrence ∈ state.occurrences →

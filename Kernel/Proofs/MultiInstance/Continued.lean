@@ -321,8 +321,8 @@ where it stands under its continuation, removing an occurrence is `FrameAlongsid
 end moves nothing it reads. -/
 theorem continued_pipelinePhases (pipeline : Laws.Step.PipelinePhases WellFormed) :
     Laws.Step.PipelinePhases fun program s => WellFormed program s ∧ Continued s where
-  startReserved program s occurrence sourceType holds member unnamed := by
-    refine ⟨pipeline.startReserved _ _ occurrence sourceType holds.1 member unnamed, ?_⟩
+  startReserved program s occurrence sourceType holds member unnamed origin := by
+    refine ⟨pipeline.startReserved _ _ occurrence sourceType holds.1 member unnamed (origin.mono fun _ held => held.1), ?_⟩
     rw [Laws.State.closeOwnItems_def]
     suffices started : Continued (s.startReserved occurrence sourceType).1 from
       started.same (fun _ issued => issued) rfl rfl rfl

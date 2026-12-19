@@ -395,8 +395,8 @@ theorem phases_readied (phases : Laws.Step.Phases WellFormed) : Laws.Step.Phases
 items, removing its record and journalling its end shorten what the relation reads. -/
 theorem pipelinePhases_readied (pipeline : Laws.Step.PipelinePhases WellFormed) :
     Laws.Step.PipelinePhases ReadiedInv where
-  startReserved _ s occurrence sourceType holds member unnamed := by
-    refine ⟨pipeline.startReserved _ _ occurrence sourceType holds.1 member unnamed, ?_⟩
+  startReserved _ s occurrence sourceType holds member unnamed origin := by
+    refine ⟨pipeline.startReserved _ _ occurrence sourceType holds.1 member unnamed (origin.mono fun _ held => held.1), ?_⟩
     have started : ReadinessFits (s.startReserved occurrence sourceType).1 := by
       cases begun : occurrence.begun
       · have starts := Laws.State.startReserved_starts s sourceType begun
@@ -790,8 +790,8 @@ theorem phases_rooted (phases : Laws.Step.Phases WellFormed) : Laws.Step.Phases 
 and journalling its end keep the runs and the keyed queue. -/
 theorem pipelinePhases_rooted (pipeline : Laws.Step.PipelinePhases WellFormed) :
     Laws.Step.PipelinePhases RootedInv where
-  startReserved _ s occurrence sourceType holds member unnamed := by
-    refine ⟨pipeline.startReserved _ _ occurrence sourceType holds.1 member unnamed, ?_⟩
+  startReserved _ s occurrence sourceType holds member unnamed origin := by
+    refine ⟨pipeline.startReserved _ _ occurrence sourceType holds.1 member unnamed (origin.mono fun _ held => held.1), ?_⟩
     have started : ReadyRoots (s.startReserved occurrence sourceType).1 := by
       cases begun : occurrence.begun
       · have starts := Laws.State.startReserved_starts s sourceType begun
@@ -1089,8 +1089,8 @@ theorem phases_finished (phases : Laws.Step.Phases WellFormed) : Laws.Step.Phase
 /-- The completion pipeline's own phases keep the pair. -/
 theorem pipelinePhases_finished (pipeline : Laws.Step.PipelinePhases WellFormed) :
     Laws.Step.PipelinePhases FinishedInv where
-  startReserved program s occurrence sourceType holds member unnamed := by
-    refine ⟨pipeline.startReserved _ _ occurrence sourceType holds.1 member unnamed, ?_⟩
+  startReserved program s occurrence sourceType holds member unnamed origin := by
+    refine ⟨pipeline.startReserved _ _ occurrence sourceType holds.1 member unnamed (origin.mono fun _ held => held.1), ?_⟩
     have started : FinishesOnce program (s.startReserved occurrence sourceType).1 := by
       cases begun : occurrence.begun
       · have starts := Laws.State.startReserved_starts s sourceType begun

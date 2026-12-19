@@ -333,7 +333,7 @@ theorem completion_unparked {program : Program} {state : State} {id : Occurrence
   · obtain ⟨_, _, rfl⟩ := kept
     intro w member same
     exact (holds.2.uncompleted w member).1 leave writes rule (by rw [same]; exact queued)
-  · obtain ⟨holds, stands, made, named⟩ := reserved
+  · obtain ⟨holds, stands, made, ⟨named, -⟩⟩ := reserved
     subst made
     intro w member same
     have old : w ∈ held.slots.parked := reserve_slots held element scope ▸ member
@@ -464,7 +464,8 @@ theorem complete_parkedSound {hooks : Hooks} {hookWrites : Laws.Step.PipelineWri
     rw [closeOwnItems_def]; exact (startReserved_facts sourceType member).2.2.2.2.2.2
   have closedHolds : ParkedInv ctx.program ((state.startReserved occurrence sourceType).1.closeOwnItems id) := by
     rw [← named]
-    exact ⟨pipeline.startReserved _ state occurrence sourceType holds.1 member ⟨named ▸ free, unstaged occurrence member named⟩,
+    exact ⟨pipeline.startReserved _ state occurrence sourceType holds.1 member ⟨named ▸ free, unstaged occurrence member named⟩
+        (named ▸ origin.mono fun _ held => held.1),
       closeOwnItems_parkedSound (startReserved_parkedSound holds.1.distinct.occurrencesKeyed holds.2 member sourceType) _⟩
   obtain ⟨closedFrame, closedFree⟩ := facts.closeOwnItems (state.startReserved occurrence sourceType).1 id
     (startReserved_openItems state occurrence sourceType ▸ phases.keyed _ _ holds.1)

@@ -128,8 +128,8 @@ theorem keyed_closure : ClosureAlongside program Keyed :=
 occurrence, and removing an occurrence drops records. -/
 theorem keyed_pipelinePhases (pipeline : Laws.Step.PipelinePhases WellFormed) :
     Laws.Step.PipelinePhases fun program s => WellFormed program s ∧ Keyed s where
-  startReserved _ s occurrence sourceType holds member unnamed := by
-    refine ⟨pipeline.startReserved _ _ occurrence sourceType holds.1 member unnamed, ?_⟩
+  startReserved _ s occurrence sourceType holds member unnamed origin := by
+    refine ⟨pipeline.startReserved _ _ occurrence sourceType holds.1 member unnamed (origin.mono fun _ held => held.1), ?_⟩
     have started : Keyed (s.startReserved occurrence sourceType).1 := by
       cases begun : occurrence.begun
       · have starts := Laws.State.startReserved_starts s sourceType begun
@@ -340,9 +340,9 @@ theorem pipelinePhases_both {A B : Program → State → Prop}
     (a : Laws.Step.PipelinePhases fun program s => WellFormed program s ∧ A program s)
     (b : Laws.Step.PipelinePhases fun program s => WellFormed program s ∧ B program s) :
     Laws.Step.PipelinePhases fun program s => WellFormed program s ∧ (A program s ∧ B program s) where
-  startReserved program s occurrence sourceType holds member unnamed :=
-    have one := a.startReserved program s occurrence sourceType ⟨holds.1, holds.2.1⟩ member unnamed
-    have two := b.startReserved program s occurrence sourceType ⟨holds.1, holds.2.2⟩ member unnamed
+  startReserved program s occurrence sourceType holds member unnamed origin :=
+    have one := a.startReserved program s occurrence sourceType ⟨holds.1, holds.2.1⟩ member unnamed (origin.mono fun _ held => ⟨held.1, held.2.1⟩)
+    have two := b.startReserved program s occurrence sourceType ⟨holds.1, holds.2.2⟩ member unnamed (origin.mono fun _ held => ⟨held.1, held.2.2⟩)
     ⟨one.1, one.2, two.2⟩
   removeOccurrence program le s occurrence holds member free :=
     have one := a.removeOccurrence program le s occurrence ⟨holds.1, holds.2.1⟩ member free

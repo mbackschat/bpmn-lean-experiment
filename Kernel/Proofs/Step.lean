@@ -206,7 +206,7 @@ theorem phases : Laws.Step.Phases Laws.State.WellFormed :=
 
 /-- The completion pipeline's own phases keep `Laws.State.WellFormed` (`Laws.Step.PipelinePhases`). -/
 theorem pipelinePhases : Laws.Step.PipelinePhases Laws.State.WellFormed where
-  startReserved _ _ _ sourceType formed member unnamed :=
+  startReserved _ _ _ sourceType formed member unnamed _ :=
     Laws.State.startReserved_closeOwnItems_wellFormed formed sourceType member unnamed.1
   removeOccurrence _ _ _ _ formed member free :=
     ⟨(Laws.State.removeOccurrence_wellFormed formed member free).1,

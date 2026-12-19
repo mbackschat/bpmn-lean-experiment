@@ -907,8 +907,8 @@ theorem beginsKept_bodyAlongside (program : Program) (T : TreeMap UnitKey Transi
 theorem beginsKept_pipelinePhases (pipeline : Laws.Step.PipelinePhases WellFormed) (T : TreeMap UnitKey Transition compare)
     (log : RunLog) (unit : UnitKey) :
     Laws.Step.PipelinePhases fun program s => WellFormed program s ∧ BeginsKept program T log unit s where
-  startReserved _ _ occurrence sourceType holds member completable :=
-    ⟨pipeline.startReserved _ _ occurrence sourceType holds.1 member completable,
+  startReserved _ _ occurrence sourceType holds member completable origin :=
+    ⟨pipeline.startReserved _ _ occurrence sourceType holds.1 member completable (origin.mono fun _ held => held.1),
       holds.2.startReserved sourceType member completable.2⟩
   removeOccurrence program le _ occurrence holds member free :=
     have removed := pipeline.removeOccurrence _ le _ occurrence holds.1 member free

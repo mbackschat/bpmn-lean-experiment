@@ -972,8 +972,8 @@ theorem formed_reset {s : State} (holds : Formed program s) (committed : Laws.St
 
 /-- The completion pipeline's own phases keep the lane invariant where they keep `WellFormed`. -/
 theorem callsFormed_pipelinePhases (pipeline : Laws.Step.PipelinePhases WellFormed) : Laws.Step.PipelinePhases Formed where
-  startReserved _ s occurrence sourceType holds member unnamed :=
-    ⟨pipeline.startReserved _ _ occurrence sourceType holds.1 member unnamed, by
+  startReserved _ s occurrence sourceType holds member unnamed origin :=
+    ⟨pipeline.startReserved _ _ occurrence sourceType holds.1 member unnamed (origin.mono fun _ held => held.1), by
       rw [Laws.State.closeOwnItems_def]
       exact (holds.2.startReserved member sourceType).same rfl (fun _ inside => inside) rfl⟩
   removeOccurrence program le _ occurrence holds member free :=

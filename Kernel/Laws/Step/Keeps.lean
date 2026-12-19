@@ -75,7 +75,7 @@ theorem continueAfter_keeps {src : Program → State → Prop} (contract : HookC
 it ran through, which keep the scope occurrences and add no instance entry. -/
 theorem complete_keeps (contract : HookContract hooks hookWrites inv) (phases : BodyPhases inv pick) (pipeline : PipelinePhases inv)
     (facts : StateFacts) : PipelineKeeps hooks inv := by
-  intro ctx id leave writes rule state after holds free unstaged source _ ran
+  intro ctx id leave writes rule state after holds free unstaged source origin ran
   obtain ⟨occurrence, sourceType, begun, pipeline⟩ := complete_ok ran
   obtain ⟨left, selected, pipeline⟩ := pipeline
   obtain ⟨found, _, leaving, pipeline⟩ := pipeline
@@ -84,6 +84,7 @@ theorem complete_keeps (contract : HookContract hooks hookWrites inv) (phases : 
   obtain ⟨begunMember, begunFlag, begunId, reservation⟩ := facts.startReserved state occurrence sourceType member
   obtain ⟨begunScope, reservedScopes, begunElement, reservedInstances⟩ := reservation
   have closedHolds := pipeline.startReserved _ state occurrence sourceType holds member ⟨named ▸ free, unstaged occurrence member named⟩
+    (named ▸ origin)
   rw [named] at closedHolds
   obtain ⟨closedFrame, closedFree⟩ := facts.closeOwnItems (state.startReserved occurrence sourceType).1 id
     (Laws.State.startReserved_openItems state occurrence sourceType ▸ phases.keyed _ _ holds)
@@ -517,7 +518,7 @@ theorem signal_keeps (contract : HookContract hooks hookWrites inv) (phases : Bo
       facts.reserve { queue with queuedSignals := queue.queuedSignals.erase unit } _ _
     obtain ⟨fresh, scopes, instances, flows⟩ := placed
     refine pipeline _ _ _ _ _ _ _ reserved free (fun occurrence member named staged => ?_) (fun occurrence member named => ?_)
-      (.inr ⟨_, _, _, popped, stands, rfl, rfl⟩) ran
+      (.inr ⟨_, _, _, popped, stands, rfl, rfl, _, _, _, queue, unit, holds, found, rfl⟩) ran
     · rcases occurrences _ member with old | new
       · have := phases.issued _ _ _ popped old
         rw [named] at this

@@ -210,8 +210,8 @@ theorem phases_held (phases : Phases WellFormed) : Phases HeldInv :=
 /-- The completion pipeline's own phases keep the pair: starting a reservation begins it, and removing a record and
 journalling an end keep the form. -/
 theorem pipelinePhases_held (pipeline : PipelinePhases WellFormed) : PipelinePhases HeldInv where
-  startReserved _ state occurrence sourceType holds member free :=
-    ⟨pipeline.startReserved _ state occurrence sourceType holds.1 member free,
+  startReserved _ state occurrence sourceType holds member free origin :=
+    ⟨pipeline.startReserved _ state occurrence sourceType holds.1 member free (origin.mono fun _ held => held.1),
       closeOwnItems_heldBegun (startReserved_heldBegun holds.2 sourceType) _⟩
   removeOccurrence _ le state occurrence holds member free :=
     have removed := pipeline.removeOccurrence _ le state occurrence holds.1 member free
