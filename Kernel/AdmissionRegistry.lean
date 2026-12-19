@@ -51,6 +51,16 @@ def handlerPlacement (program : Program) (header : Header) (envelope : Envelope)
   else if envelope.forCompensation && !envelope.boundaries.isEmpty then some "compensation.handlerBoundary"
   else none
 
+/-- A compensation handler that is neither an Activity nor a Scope: an Event, a Gateway or a start Event carries no
+`isForCompensation` mark, which BPMN 2.0.2 gives an Activity alone (§10.7.1, Table 10.3), so an Association naming one is
+refused as an unmarked handler, under every profile; CIB parses it as an activity without the mark and refuses the
+Association at deployment (`BpmnParse.java:905-910`). `handlerPlacement` reads the mark of Activities and Scopes, and
+`Feature.Compensation.beginHandler` begins only those. -/
+def handlerKind (program : Program) (entry : Element) : Option String :=
+  if entry.activity?.isNone && entry.scope?.isNone && associated program entry.header.id then
+    some "compensation.handlerNotForCompensation"
+  else none
+
 /-- BPMN 2.0.2 §13.5.5 contains a Compensation Event Sub-Process "within a Process or a Sub-Process"; CIB refuses one at
 Process level (`BpmnParse.java:1187-1190`, CIB-LIM-0044), whose records would come from the calling hierarchy. -/
 def processEventSubProcess (header : Header) (payload : ScopePayload) : Option String :=
@@ -405,11 +415,11 @@ def kindChecks (program : Program) (throws : List Element) : Element → Option 
         payload.envelope <|>
       Admission.Flow.startFlows program header payload
 
-/-- An element's own check: its origin's (`Admission.Data.origin`), which every kind shares, then its kind's
-(`kindChecks`), then its asynchronous continuations' run order (`Admission.Work.deferredContinuation`), then whether a
+/-- An element's own check: its origin's (`Admission.Data.origin`), which every kind shares, then whether it may be a
+compensation handler (`handlerKind`), then its kind's (`kindChecks`), then its asynchronous continuations' run order (`Admission.Work.deferredContinuation`), then whether a
 framed occurrence of it may hold (`Admission.Flow.Concurrency.heldFrame`). `throws` is `kindChecks`'s. -/
 def element (program : Program) (throws : List Element) (entry : Element) : Option String :=
-  Admission.Data.origin program entry.header <|> kindChecks program throws entry <|>
+  Admission.Data.origin program entry.header <|> handlerKind program entry <|> kindChecks program throws entry <|>
     Admission.Work.deferredContinuation program.options.branchSchedule (eventSite program entry) entry <|>
     Admission.Flow.Concurrency.heldFrame program entry
 

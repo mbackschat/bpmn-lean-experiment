@@ -8,7 +8,7 @@ import { test } from "node:test";
 
 import { admitAll, admitLocated, Check, decodeProgram } from "./lean-paired.ts";
 import {
-  activity, append, base, boundary, cancelTrigger, compensationTrigger, conditionOn, definitionRef, elementId, end, endAfter, escalationTrigger, eventSubProcess, flow, foreign, loop, mapping, model, receiveWork,
+  activity, append, base, boundary, cancelTrigger, compensationTrigger, conditionOn, definitionRef, elementId, end, endAfter, escalationTrigger, eventSubProcess, flow, foreign, gateway, loop, mapping, model, receiveWork,
   refusalOf, refusalTests, replace, scope, scriptWork, sendWork, serviceWork, start, task, text, userWork, variable, withFlows, withOptions, withOrigin,
   wired, withEventSubProcessStart,
 } from "./admission-refusal-support.ts";
@@ -19,6 +19,13 @@ const handledBy = (handler: Json) => (program: Json): Json =>
   append(task(activity("T", userWork(), { compensationHandlers: ["H"] }))(program), handler);
 
 const handler = (work: Json | string, env: Json = {}): Json => activity("H", work, { incoming: [], outgoing: [], forCompensation: true, ...env });
+
+/** `H`, an intermediate none throw Event no Sequence Flow touches: an Event carries no `isForCompensation` mark. */
+const unconnectedThrow = (): Json => {
+  const built = end("H").event as Json;
+  return { event: { header: { ...(built.header as Json), sourceType: "intermediateThrowEvent" },
+    payload: { ...(built.payload as Json), placement: "intermediate", incoming: [] } } };
+};
 
 /**
  * `T` becomes an embedded Sub-Process `XS -> XE` holding the Compensation Event Sub-Process `K`, `KS -> KSEnd`, or `K`
@@ -72,6 +79,20 @@ export const rows: readonly Row[] = [
     code: "compensation.handlerNotForCompensation",
     description: "a compensation handler not marked for compensation",
     mutate: handledBy(handler("manual", { forCompensation: false })),
+    control: handledBy(handler("manual")),
+  },
+  {
+    // BPMN 2.0.2 §10.7.1 names a Compensation Activity as the handler, and `isForCompensation` is an Activity's attribute
+    // alone; CIB parses an Event as an activity without the mark and refuses the Association (`BpmnParse.java:905-910`).
+    code: "compensation.handlerNotForCompensation",
+    description: "a compensation Association naming an intermediate throw Event",
+    mutate: handledBy(unconnectedThrow()),
+    control: handledBy(handler("manual")),
+  },
+  {
+    code: "compensation.handlerNotForCompensation",
+    description: "a compensation Association naming a Gateway",
+    mutate: handledBy(gateway("H", "parallel", { incoming: [], outgoing: [] })),
     control: handledBy(handler("manual")),
   },
   {

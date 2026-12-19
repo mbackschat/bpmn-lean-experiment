@@ -424,7 +424,7 @@ theorem deferred_of_element {program : Program} {throws : List Element} {element
     (passed : AdmissionRegistry.element program throws element = none) :
     Admission.Work.deferredContinuation program.options.branchSchedule (eventSite program element) element = none := by
   simp only [AdmissionRegistry.element, Option.orElse_eq_orElse, Option.orElse_eq_or, Option.or_eq_none_iff] at passed
-  exact passed.2.2.1
+  exact passed.2.2.2.1
 
 /-- How an Event's IL view reads its marks: no envelope, each mark a job, and begun without a flow exactly where none
 arrives. `Laws.Step.marks_of_event` proves it; it splits an `Element`, which only `Kernel.Step`'s laws may, and guard 15

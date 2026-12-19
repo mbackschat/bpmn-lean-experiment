@@ -127,6 +127,18 @@ function handlerPlacement(program: Program, header: Header, envelope: Envelope, 
 }
 
 /**
+ * A compensation handler that is neither an Activity nor a Scope: an Event, a Gateway or a start Event carries no
+ * `isForCompensation` mark, which BPMN 2.0.2 gives an Activity alone (§10.7.1, Table 10.3), so an Association naming one
+ * is refused as an unmarked handler, under every profile; CIB parses it as an activity without the mark and refuses the
+ * Association at deployment (`BpmnParse.java:905-910`). `handlerPlacement` reads the mark of Activities and Scopes, and
+ * `compensation.ts` `beginHandler` begins only those.
+ */
+function handlerKind(program: Program, entry: Element): string | null {
+  return elementActivity(entry) === null && elementScope(entry) === null && associated(program, entry.header.id)
+    ? "compensation.handlerNotForCompensation" : null;
+}
+
+/**
  * BPMN 2.0.2 §13.5.5 contains a Compensation Event Sub-Process "within a Process or a Sub-Process"; CIB refuses one at
  * Process level (`BpmnParse.java:1187-1190`, CIB-LIM-0044), whose records would come from the calling hierarchy.
  */
@@ -525,12 +537,12 @@ function signalDeclarations(program: Program): string | null {
 }
 
 /**
- * An element's own check: its origin's (`Data.origin`), which every kind shares, then its kind's (`kindChecks`), then
- * its asynchronous continuations' run order (`Work.deferredContinuation`), then whether a framed occurrence of it may
+ * An element's own check: its origin's (`Data.origin`), which every kind shares, then whether it may be a compensation
+ * handler (`handlerKind`), then its kind's (`kindChecks`), then its asynchronous continuations' run order (`Work.deferredContinuation`), then whether a framed occurrence of it may
  * hold (`Concurrency.heldFrame`). `throws` is `kindChecks`'s.
  */
 function element(program: Program, throws: readonly Element[], entry: Element): string | null {
-  return Data.origin(program, entry.header) ?? kindChecks(program, throws, entry) ??
+  return Data.origin(program, entry.header) ?? handlerKind(program, entry) ?? kindChecks(program, throws, entry) ??
     Work.deferredContinuation(program.options.branchSchedule, eventSite(program, entry), entry) ??
     Concurrency.heldFrame(program, entry);
 }

@@ -17,10 +17,6 @@ import { test } from "node:test";
 
 const root = join(import.meta.dirname, "..");
 const registerPath = "docs/kernel/INVARIANT-CHECK-REGISTER.md";
-/** Reachable-by-an-admitted-model rows a separate fix removes (#395); the root deletes an entry with its row. */
-const reachableExemptions: Readonly<Record<string, string>> = {
-  "compensation-handler-not-activity": "#395",
-};
 const classes = new Set(["P", "O", "S", "X"]);
 
 interface Row { readonly code: string; readonly file: string; readonly cls: string; readonly evidence: string }
@@ -28,7 +24,6 @@ interface Input {
   readonly lean: ReadonlyMap<string, string>;
   readonly typescript: string;
   readonly register: string;
-  readonly exemptions: Readonly<Record<string, string>>;
 }
 
 /** Blank out `--` and `/- -/` comments, keeping newlines, so a comment never counts as a site. */
@@ -134,12 +129,8 @@ export const findings = (input: Input): string[] => {
       const key = `${row.code}\t${row.file}`;
       listed.set(key, (listed.get(key) ?? 0) + 1);
     }
-    if (row.cls === "R") {
-      if (input.exemptions[row.code.replace(/^~/, "")] === undefined) out.push(`reachable check ${row.code} in ${row.file} (class R is never allowed)`);
-    } else if (!classes.has(row.cls)) out.push(`bad class "${row.cls}" for ${row.code} in ${row.file}`);
-  }
-  for (const code of Object.keys(input.exemptions)) {
-    if (!rows.some((r) => r.cls === "R" && r.code === code)) out.push(`exemption ${code} has no class R row: remove it`);
+    if (row.cls === "R") out.push(`reachable check ${row.code} in ${row.file} (class R is never allowed)`);
+    else if (!classes.has(row.cls)) out.push(`bad class "${row.cls}" for ${row.code} in ${row.file}`);
   }
   for (const [key, n] of sites) {
     const [code, file] = key.split("\t");
@@ -176,7 +167,6 @@ const readTree = (): Input => ({
   lean: new Map(walk(join(root, "Kernel"), ".lean").map((f) => [relative(root, f), readFileSync(f, "utf8")])),
   typescript: walk(join(root, "packages/kernel/src"), ".ts").map((f) => readFileSync(f, "utf8")).join("\n"),
   register: readFileSync(join(root, registerPath), "utf8"),
-  exemptions: reachableExemptions,
 });
 
 test("every runtime invariant check is registered with its class", () => {
@@ -194,7 +184,6 @@ const fixture = (register: string[], extra: Record<string, string> = {}): Input 
   ]),
   typescript: 'const c = "alpha";',
   register: register.join("\n"),
-  exemptions: {},
 });
 const good = row("alpha", "Kernel/A.lean", "P", "theorem `Laws.alpha_never`: unreachable");
 
@@ -214,11 +203,6 @@ test("guard 25 sees what it must: a seeded violation of each kind is reported, a
   assert.match(findings(fixture([good, row("~gamma", "Kernel/B.lean", "S", "no-ts: x")], computed)).join("\n"), /no literal there/);
 });
 
-test("the reachable exemption admits exactly its named codes and demands their rows", () => {
-  const reach = row("alpha", "Kernel/A.lean", "R", "witness");
-  assert.deepEqual(findings({ ...fixture([reach]), exemptions: { alpha: "#395" } }), []);
-  assert.match(findings({ ...fixture([good]), exemptions: { alpha: "#395" } }).join("\n"), /exemption alpha has no class R row/);
-});
 
 test("the theorem scan resolves namespaces and ignores a commented declaration", () => {
   const lean = new Map([["Kernel/T.lean", "namespace A\nnamespace B\ntheorem t1 : True := trivial\nend B\nsection\nprivate theorem t2 : True := trivial\nend\n-- theorem t3\nend A\ntheorem t4 : True := trivial\n"]]);
