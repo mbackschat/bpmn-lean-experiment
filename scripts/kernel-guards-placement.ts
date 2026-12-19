@@ -25,6 +25,29 @@ import {
 const kernelPrefix = "packages/kernel/src/";
 
 const reductionTactics = new Set(["decide", "native_decide", "cbv"]);
+
+/** The commands that evaluate a finite example inside a module, which runs in the runner instead. */
+const exampleCommands = new Set(["eval", "guard", "reduce", "guard_msgs"]);
+
+/**
+ * One past the last argument of the `mk` application at `at`: each following word or bracketed group, up to any other
+ * token or a line that starts at column 0, where the next command begins.
+ */
+const sourceLines = new WeakMap<Source, readonly string[]>();
+
+function applicationEnd(source: Source, at: number): number {
+  const { tokens } = source;
+  const lines = sourceLines.get(source) ?? source.text.split("\n");
+  sourceLines.set(source, lines);
+  let k = at + 1;
+  for (;;) {
+    const token = tokens[k];
+    if (token === undefined || /^\S/u.test(lines[token.line - 1] ?? "") && token.line !== tokens[at]?.line) return k;
+    if (token.kind === TokenKind.Punct && (token.text === "(" || token.text === "⟨" || token.text === "[" || token.text === "{")) k = closeOf(tokens, k);
+    else if (token.kind === TokenKind.Word && token.text !== "with" && token.text !== "at") k += 1;
+    else return k;
+  }
+}
 /** Keywords that let a definition escape Lean's termination and kernel checks; only the IL codecs may use `partial`. */
 const totalityEscapes = new Set(["partial", "unsafe", "implemented_by"]);
 const engineWord = /^(?:Kernel\.)?(?:Step|Run|Registry|AdmissionRegistry)\./u;
@@ -132,6 +155,16 @@ export function proofPlacementFindings(tree: KernelTree): string[] {
         const close = closeOf(tokens, i);
         const lastLine = tokens[close - 1]?.line ?? token.line;
         if (lastLine - token.line + 1 > 50) report(token.line, `literal spans ${lastLine - token.line + 1} lines, above 50; finite examples run in the runner`);
+      }
+      // An anonymous-constructor or `mk` literal is one too, unless a tactic block makes it a proof term.
+      const constructed = token.text === "⟨" ? closeOf(tokens, i) : token.kind === TokenKind.Word && (token.text === "mk" || token.text.endsWith(".mk")) ? applicationEnd(source, i) : null;
+      if (constructed !== null) {
+        const lastLine = tokens[constructed - 1]?.line ?? token.line;
+        const proof = tokens.slice(i, constructed).some((inner) => inner.kind === TokenKind.Word && inner.text === "by");
+        if (lastLine - token.line + 1 > 50 && !proof) report(token.line, `literal spans ${lastLine - token.line + 1} lines, above 50; finite examples run in the runner`);
+      }
+      if (token.text === "#" && tokens[i + 1]?.line === token.line && exampleCommands.has(tokens[i + 1]?.text ?? "")) {
+        report(token.line, `#${tokens[i + 1]?.text} in a kernel module; finite examples run in the runner`);
       }
     }
   }

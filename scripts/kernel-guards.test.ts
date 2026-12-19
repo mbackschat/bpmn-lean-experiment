@@ -376,6 +376,13 @@ test("guard 6 lets a Laws.Admission module open its admission body that a featur
 test("guard 6 rejects a literal longer than 50 lines and accepts `decide (a < b)`", () => {
   const long = `module\ndef big : List Nat := [\n${"  1,\n".repeat(60)}  1]\n`;
   seeded(proofPlacementFindings, { "Kernel/Publish.lean": long }, /literal spans \d+ lines/u);
+  const anonymous = `module\ndef big : Big := ⟨\n${"  1,\n".repeat(60)}  1⟩\n`;
+  seeded(proofPlacementFindings, { "Kernel/Publish.lean": anonymous }, /Publish\.lean:2: literal spans 62 lines/u);
+  const constructed = `module\ndef big : Big := Big.mk\n${"  (1)\n".repeat(60)}def next : Nat := 1\n`;
+  seeded(proofPlacementFindings, { "Kernel/Publish.lean": constructed }, /Publish\.lean:2: literal spans 61 lines/u);
+  const proof = `module\ntheorem big : P := ⟨fun _ => by\n${"  simp\n".repeat(60)}  ⟩\n`;
+  assert.doesNotMatch(proofPlacementFindings(fixture({ "Kernel/Laws/Publish.lean": proof })).join("\n"), /literal spans/u, "a proof term is no literal");
+  seeded(proofPlacementFindings, { "Kernel/Laws/Publish.lean": "module\n#eval Kernel.Run.scenario 1\n#guard 1 == 1\n" }, /Publish\.lean:2: #eval in a kernel module[\s\S]*Publish\.lean:3: #guard in a kernel module/u);
   assert.deepEqual(proofPlacementFindings(fixture({ "Kernel/Publish.lean": "module\ndef order (a b : Nat) : Bool := decide (a < b)\n" })), []);
 });
 
