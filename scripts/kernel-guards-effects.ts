@@ -55,10 +55,13 @@ const callRules: readonly CallRule[] = [
   { name: "ctxNameFits", callers: ["feature/work/call"], label: prospective },
 ];
 
-/** The completion pipeline, idle completion and the lifecycle notifications: only `Step` and its begin pipeline
- * `step/begin` call these hooks, as `pipelineHooks` in scripts/kernel-effects.lean admits `Kernel.Step.Begin`. */
+/** The completion and begin pipelines, idle completion and the lifecycle notifications: only `Step` and its begin
+ * pipeline `step/begin` call these hooks, as `pipelineHooks` in scripts/kernel-effects.lean admits `Kernel.Step.Begin`. */
 const pipelineHooks = new Set(["leave", "writeOutputs", "completed", "outflow", "instanceCompleted", "instanceEnded",
-  "handlerCompleted", "handlerEnded", "completeScope", "completeCall", "completeBody", "cancelled", "written"]);
+  "handlerCompleted", "handlerEnded", "completeScope", "completeCall", "completeBody", "cancelled", "written",
+  "arriveStart", "startValues", "enterActivity", "behaveActivity", "enterBody", "behaveBody", "enterSubProcess",
+  "behaveSubProcess", "enterEvent", "openCatch", "behaveCatch", "arriveThrow", "arriveLink", "opensArms", "openBegun",
+  "openTimers", "evaluateBegun", "evaluateTaken", "openRoot", "listen", "take"]);
 
 const stateFieldWriters: Readonly<Record<string, readonly string[]>> = {
   activations: ["state", "step"],

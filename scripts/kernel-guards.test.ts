@@ -779,6 +779,15 @@ test("guard 17 gives each summarized field one writer owner, the State layer wit
 
 // The Lean twin admits a writer's sub-modules by name prefix (`allowedFor` in scripts/kernel-effects.lean), so a State
 // sub-module such as `state/removal.ts` is State here too, while a feature stays outside.
+test("guard 17 admits a begin stage only in the begin pipeline", () => {
+  seeded(effectWriterFindings, {
+    "packages/kernel/src/feature/work.ts": `export function begin(hooks, state) { return hooks.enterActivity(state); }\n`,
+  }, /feature\/work\.ts:1: pipeline hook enterActivity called outside Step's one pipeline/u);
+  assert.deepEqual(effectWriterFindings(fixture({
+    "packages/kernel/src/step/begin.ts": `export function begin(hooks, state) { return hooks.enterActivity(state); }\n`,
+  })), []);
+});
+
 test("guard 17 reads a State update under another name or through Object.assign, and no other record's update", () => {
   seeded(effectWriterFindings, {
     "packages/kernel/src/feature/flow.ts": `import { emit } from "../state.js";\nexport function gateway(state, flows) {\n  const s = state;\n  return { ...emit(s, flows), x: { ...s, queuedTokens: [] } };\n}\n`,
