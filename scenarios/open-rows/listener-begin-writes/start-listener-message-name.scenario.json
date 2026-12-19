@@ -1,0 +1,69 @@
+{
+  "kind": "scenario",
+  "id": "listener-begin-writes-start-listener-message-name",
+  "profile": "cibseven-2.2.0",
+  "bpmn": {
+    "id": "listener-begin-writes-start-listener-message-name",
+    "relativePath": "scenarios/open-rows/listener-begin-writes/start-listener-message-name.bpmn",
+    "sha256": "5ae72b248b613fb438585483a37474e91b74b85afa4f93fc468dca91c6d4b922",
+    "sourceOverlay": null
+  },
+  "stimuli": [
+    {
+      "kind": "start",
+      "commandId": "s01-start",
+      "instanceId": "Instance_1",
+      "variables": [
+        {
+          "name": "channel",
+          "value": {
+            "kind": "string",
+            "value": "early"
+          }
+        }
+      ]
+    },
+    {
+      "kind": "deliver",
+      "commandId": "s02-deliver-Notice",
+      "occurrence": {
+        "processInstanceId": "Instance_1",
+        "elementId": "Notice",
+        "activation": 1
+      },
+      "trigger": {
+        "kind": "message",
+        "channel": {
+          "kind": "directMessage",
+          "messageId": "Message_Notice"
+        }
+      }
+    },
+    {
+      "kind": "command",
+      "commandId": "s03-complete-Handler_Notice",
+      "occurrence": {
+        "processInstanceId": "Instance_1",
+        "elementId": "Handler_Notice",
+        "activation": 1
+      },
+      "action": {
+        "kind": "completeUserTask",
+        "values": []
+      }
+    }
+  ],
+  "provenance": {
+    "normativeRefs": [
+      "BPMN 2.0.2 §10.5.5",
+      "BPMN 2.0.2 Table 10.99"
+    ],
+    "cibRevision": "834a9874760de8a0107f7c1b32806e37f17fb017",
+    "cibRefs": [
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/persistence/entity/ExecutionEntity.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/pvm/runtime/PvmExecutionImpl.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/core/operation/AbstractEventAtomicOperation.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/bpmn/parser/EventSubscriptionDeclaration.java"
+    ]
+  }
+}

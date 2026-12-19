@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions
+  xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"
+  xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+  xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+  id="Definitions_TakeForkAsyncBefore"
+  targetNamespace="urn:bpmn-lean:scenarios:take-listeners:take-fork-async-before">
+  <bpmn:process id="Process_TakeForkAsyncBefore" name="Take listeners on two flows, one into a plain and one into an asyncBefore Human Task" isExecutable="true">
+    <bpmn:startEvent id="Start_Order" />
+    <bpmn:userTask id="Work" name="Do the work" />
+    <bpmn:userTask id="Plain" name="Do the plain step">
+      <bpmn:extensionElements>
+        <camunda:executionListener event="start" expression="${execution.setVariable('trace', trace.concat('p'))}" />
+      </bpmn:extensionElements>
+    </bpmn:userTask>
+    <bpmn:userTask id="Queued" name="Do the queued step" camunda:asyncBefore="true">
+      <bpmn:extensionElements>
+        <camunda:executionListener event="start" expression="${execution.setVariable('trace', trace.concat('q'))}" />
+      </bpmn:extensionElements>
+    </bpmn:userTask>
+    <bpmn:endEvent id="End_Plain" />
+    <bpmn:endEvent id="End_Queued" />
+    <bpmn:sequenceFlow id="Flow_Start_Order_Work" sourceRef="Start_Order" targetRef="Work" />
+    <bpmn:sequenceFlow id="Flow_Work_Plain" sourceRef="Work" targetRef="Plain">
+      <bpmn:extensionElements>
+        <camunda:executionListener event="take" expression="${execution.setVariable('trace', trace.concat('1'))}" />
+      </bpmn:extensionElements>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="Flow_Work_Queued" sourceRef="Work" targetRef="Queued">
+      <bpmn:extensionElements>
+        <camunda:executionListener event="take" expression="${execution.setVariable('trace', trace.concat('2'))}" />
+      </bpmn:extensionElements>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="Flow_Plain_End_Plain" sourceRef="Plain" targetRef="End_Plain" />
+    <bpmn:sequenceFlow id="Flow_Queued_End_Queued" sourceRef="Queued" targetRef="End_Queued" />
+  </bpmn:process>
+</bpmn:definitions>

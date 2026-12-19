@@ -1,7 +1,10 @@
 module
 
 public import Kernel.IL.Types
+public import Kernel.Laws.IL.Sites
+import Kernel.Laws.IL.Types.Work
 import all Kernel.IL.Types
+import all Kernel.IL.Types.Message
 
 /-! # Laws of the IL's types: what `Kernel.IL.Types`' queries return
 
@@ -19,6 +22,24 @@ namespace Kernel.Laws.IL
 
 open Kernel
 
+/-- What each Gateway kind routes (`GatewayKind.routes`), for `Kernel.Laws.Admission.Flow`, whose admission reads it. -/
+theorem routes_exclusive (candidates : List FlowId) (default : Option FlowId) :
+    (GatewayKind.exclusive candidates default).routes =
+      { conditional := some (candidates, default), concurrent := false, waits := false } := by
+  simp only [GatewayKind.routes]
+
+theorem routes_inclusive (candidates : List FlowId) (default : Option FlowId) :
+    (GatewayKind.inclusive candidates default).routes =
+      { conditional := some (candidates, default), concurrent := true, waits := false } := by
+  simp only [GatewayKind.routes]
+
+theorem routes_parallel : GatewayKind.parallel.routes = { conditional := none, concurrent := true, waits := false } := by
+  simp only [GatewayKind.routes]
+
+theorem routes_eventBased (instantiation : EventGatewayInstantiation) :
+    (GatewayKind.eventBased instantiation).routes = { conditional := none, concurrent := false, waits := true } := by
+  simp only [GatewayKind.routes]
+
 /-- A Gateway carries no envelope, so no loop or Multi-Instance characteristic wraps its occurrence. -/
 theorem envelope?_gateway (header : Header) (payload : GatewayPayload) :
     (Element.gateway header payload).envelope? = none := by
@@ -30,7 +51,25 @@ theorem envelope?_event (header : Header) (payload : EventPayload) : (Element.ev
 
 /-! ## Events
 
-Which elements are Events, for `Laws.State.EventRoles`, which a raise reads to find its thrower. -/
+Which elements are Events, for `Laws.State.EventRoles`, and how an Event's marks stand its jobs. -/
+
+/-- An intermediate or End Event carries no envelope, stands each of its marks as a job (`Element.jobBefore`,
+`Element.jobAfter`), and its scope begins it without a flow exactly where none arrives; `Laws.Step.marks_of_event`
+reads it off any element whose Event view it is. -/
+theorem marks_event (header : Header) (payload : EventPayload) :
+    (Element.event header payload).envelope? = none ∧
+      (Element.event header payload).jobBefore = payload.envelope.asyncBefore ∧
+      (Element.event header payload).jobAfter = payload.envelope.asyncAfter ∧
+      (Element.event header payload).beginsImplicitly = (Element.event header payload).incoming.isEmpty := by
+  simp [Element.jobBefore, Element.jobAfter, Element.jobStanding, Element.bodyStanding, Element.envelope?,
+    Element.event?, Element.activity?, Element.scope?, Element.beginsImplicitly, Element.start?,
+    Element.isCompensationActivity, Element.gateway?]
+
+/-- A Gateway stands its `asyncBefore` as a job exactly when it is marked so. -/
+theorem jobBefore_gateway (header : Header) (payload : GatewayPayload) :
+    (Element.gateway header payload).jobBefore = payload.envelope.asyncBefore := by
+  simp [Element.jobBefore, Element.jobStanding, Element.bodyStanding, Element.envelope?, Element.event?,
+    Element.activity?, Element.scope?, Element.gateway?]
 
 /-- The Event `Program.element?` finds carries the identity it was asked for, which its throw raises from. -/
 theorem element?_event {program : Program} {id : ElementId} {header : Header} {payload : EventPayload}
@@ -48,6 +87,15 @@ theorem element?_header {program : Program} {id : ElementId} {element : Element}
 theorem event?_event (header : Header) (payload : EventPayload) :
     (Element.event header payload).event? = some (header, payload) := by
   simp only [Element.event?]
+
+/-- A catch Event's subscription is the one its role names, which `Laws.IL.Catches` reads. -/
+theorem catch?_catch {payload : EventPayload} {subscription : Subscription} (role : payload.role = .catch subscription) :
+    payload.catch? = some subscription := by
+  -- Closed by `subst` and definitional unfolding, never by `simp` on `catch?`'s match: a proof term holding the
+  -- matcher would match the guarded `EventRole` here, outside its owners (`scripts/kernel-dispatch.lean`).
+  cases payload
+  subst role
+  rfl
 
 theorem header_event (header : Header) (payload : EventPayload) : (Element.event header payload).header = header := by
   simp only [Element.header]
@@ -125,17 +173,32 @@ theorem envelope?_scope (header : Header) (payload : ScopePayload) :
     (Element.scope header payload).envelope? = some payload.envelope := by
   simp only [Element.envelope?]
 
+/-- The start a Call begins (`Program.calledStart?`) is the first None Start Event among its called process's
+top-level elements, for `Kernel.Laws.Work`, which reads where it lies. -/
+theorem calledStart?_eq (program : Program) (process : CalledProcess) :
+    program.calledStart? process = (program.processChildren process).findSome? fun child =>
+      child.start?.bind fun (start, payload) => if payload.subscription.isNone then some start else none := by
+  simp only [Program.calledStart?]
+
 /-- A process a Call resolves to is one the program declares. -/
-theorem calledProcessFor_mem {program : Program} {resolution : CalledElementResolution} {callerDeployment : Option Nat}
+theorem calledProcessFor_mem {program : Program} {resolution : CalledElementResolution} {caller : CallerRef}
     {work : CallWork} {process : CalledProcess}
-    (member : process ∈ program.calledProcessFor resolution callerDeployment work) : process ∈ program.processes :=
+    (member : process ∈ program.calledProcessFor resolution caller work) : process ∈ program.processes :=
   (List.mem_filter.mp member).1
+
+/-- A Call that picks one process picks every process of that definition. -/
+theorem calledProcessFor_same {program : Program} {resolution : CalledElementResolution} {caller : CallerRef}
+    {work : CallWork} {process other : CalledProcess}
+    (member : process ∈ program.calledProcessFor resolution caller work) (declared : other ∈ program.processes)
+    (same : other.definition = process.definition) : other ∈ program.calledProcessFor resolution caller work := by
+  unfold Program.calledProcessFor at member ⊢
+  exact List.mem_filter.mpr ⟨declared, same ▸ (List.mem_filter.mp member).2⟩
 
 /-- A start Event is no Activity, so an Activity's item is never a start Event's. -/
 theorem activity?_start (header : Header) (payload : StartPayload) : (Element.start header payload).activity? = none := by
   simp only [Element.activity?]
 
-/-- An Activity is its own Activity, as `Step.dispatch` hands it to `Hooks.arriveActivity`. -/
+/-- An Activity is its own Activity, as `Step.dispatch` hands it to `Hooks.enterActivity`. -/
 theorem activity?_activity (header : Header) (payload : ActivityPayload) :
     (Element.activity header payload).activity? = some (header, payload) := by
   simp only [Element.activity?]
@@ -156,6 +219,42 @@ theorem gateway?_event (header : Header) (payload : EventPayload) :
 
 theorem gateway?_start (header : Header) (payload : StartPayload) :
     (Element.start header payload).gateway? = none := by simp only [Element.gateway?]
+
+/-- An element waits for an input where its work is a User, Service or Receive Task's or a script an external worker
+delivers, or where it is a catching Event. -/
+theorem waitsForInput_iff {element : Element} : element.waitsForInput = true ↔
+    (∃ header payload, element.activity? = some (header, payload) ∧
+      (payload.work.isUser = true ∨ payload.work.isService = true ∨ payload.work.receive?.isSome = true ∨
+        ∃ script, payload.work.reader? = some (.inl script))) ∨
+    ∃ header payload subscription, element.event? = some (header, payload) ∧ payload.catch? = some subscription := by
+  unfold Element.waitsForInput
+  refine Bool.or_eq_true_iff.trans (or_congr ⟨fun waits => ?_, ?_⟩ ⟨fun waits => ?_, ?_⟩)
+  · obtain ⟨⟨header, payload⟩, has, waits⟩ := (Option.any_eq_true _ _).mp waits
+    refine ⟨header, payload, has, ?_⟩
+    rcases Bool.or_eq_true_iff.mp waits with waits | reads
+    · rcases Bool.or_eq_true_iff.mp waits with waits | receives
+      · exact (Bool.or_eq_true_iff.mp waits).imp id .inl
+      · exact .inr (.inr (.inl receives))
+    · obtain ⟨script | rule, read, left⟩ := (Option.any_eq_true _ _).mp reads
+      · exact .inr (.inr (.inr ⟨script, read⟩))
+      · cases left
+  · rintro ⟨header, payload, has, waits⟩
+    refine (Option.any_eq_true _ _).mpr ⟨_, has, ?_⟩
+    rcases waits with user | service | receive | ⟨script, reads⟩
+    · simp only [user, Bool.true_or]
+    · simp only [service, Bool.true_or, Bool.or_true]
+    · simp only [receive, Bool.true_or, Bool.or_true]
+    · simp only [reads, Option.any_some, Sum.isLeft_inl, Bool.or_true]
+  · obtain ⟨⟨header, payload⟩, has, listens⟩ := (Option.any_eq_true _ _).mp waits
+    obtain ⟨subscription, listens⟩ := Option.isSome_iff_exists.mp listens
+    exact ⟨header, payload, subscription, has, listens⟩
+  · rintro ⟨header, payload, subscription, ⟨has, listens⟩⟩
+    exact (Option.any_eq_true _ _).mpr ⟨_, has, by simp only [listens, Option.isSome_some]⟩
+
+/-- A gateway's incoming flows are its payload's. -/
+theorem incoming_gateway (header : Header) (payload : GatewayPayload) :
+    (Element.gateway header payload).incoming = payload.incoming := by
+  simp only [Element.incoming]
 
 /-- A gateway's outgoing flows are its payload's. -/
 theorem outgoing_gateway (header : Header) (payload : GatewayPayload) :
@@ -199,47 +298,34 @@ theorem effect?_unlisted (form : UnlistedThrow) : (Throw.unlisted form).effect? 
 
 What a reservation's element (`State.reserve`) may be, for the records that require it of a feature's reservations
 (`Kernel.Proofs.Frame.OccursAlongside`): a boundary's identifier, or a catching element's that carries no envelope, so
-that no reservation `Step` begins is a throw Event's. -/
+that no reservation `Step` begins is a throw Event's. The predicates are `Kernel.Laws.IL.Sites`'. -/
 
-/-- `element` is the identifier of a boundary of one of `program`'s elements. -/
-@[expose] def BoundaryOf (program : Program) (element : ElementId) : Prop :=
-  ∃ host ∈ program.elements, ∃ envelope, host.envelope? = some envelope ∧
-    ∃ boundary ∈ envelope.boundaries, boundary.id = element
+/-- The timeout listeners of an Activity whose work is a User Task are the task's. -/
+theorem timeouts_user {program : Program} {element : ElementId} {header : Header} {payload : ActivityPayload} {task : UserWork}
+    (activity : (program.element? element).bind (·.activity?) = some (header, payload)) (user : payload.work = .user task) :
+    timeoutsOf program element = task.timeouts := by
+  unfold timeoutsOf
+  rw [activity]
+  simp [user, user?_user]
 
-/-- `element` catches: an Event whose role is a catch's (`EventPayload.catch?`), or a start. -/
-@[expose] def Catches (element : Element) : Prop :=
-  (element.event?.bind (·.2.catch?)).isSome = true ∨ element.start?.isSome = true
+/-- An element with a timeout listener is an Activity. -/
+theorem TimesOut.activity {program : Program} {element : ElementId} (timesOut : TimesOut program element) :
+    ((program.element? element).bind (·.activity?)).isSome = true := by
+  unfold TimesOut timeoutsOf at timesOut
+  cases found : (program.element? element).bind (·.activity?) with
+  | none => simp [found] at timesOut
+  | some _ => rfl
 
-/-- What a job's anchor may reserve (`Program.jobAnchorable`). -/
-@[expose] def JobAnchorable (program : Program) (element : ElementId) : Prop := program.jobAnchorable element = true
+/-- Whether a program stands an element's handler job reads the element's own `Element.standsHandler` (R-07). -/
+theorem standsHandler_program (program : Program) (id : ElementId) :
+    program.standsHandler id = (program.element? id).any (·.standsHandler) := by
+  simp only [Program.standsHandler]
 
-/-- A job's anchor is no Event's. -/
-theorem JobAnchorable.unevented {program : Program} {element : ElementId} (anchorable : JobAnchorable program element) :
-    ((program.element? element).bind (·.event?)).isSome = false := by
-  unfold JobAnchorable Program.jobAnchorable at anchorable
-  cases found : program.element? element with
-  | none => rfl
-  | some located =>
-    rw [found] at anchorable
-    have := (Bool.and_eq_true_iff.mp anchorable).1
-    simpa [Option.isNone_iff_eq_none] using this
-
-/-- A job's anchor is no start Event's. -/
-theorem JobAnchorable.unstarted {program : Program} {element : ElementId} (anchorable : JobAnchorable program element) :
-    ((program.element? element).bind (·.start?)).isSome = false := by
-  unfold JobAnchorable Program.jobAnchorable at anchorable
-  cases found : program.element? element with
-  | none => rfl
-  | some located =>
-    rw [found] at anchorable
-    have := (Bool.and_eq_true_iff.mp anchorable).2
-    simpa [Option.isNone_iff_eq_none] using this
-
-/-- What a subscription may reserve: a boundary, or a catching element of the program without an envelope, a catch
-Event or a start. -/
-@[expose] def Reservable (program : Program) (element : ElementId) : Prop :=
-  BoundaryOf program element ∨
-    ∃ found ∈ program.elements, found.header.id = element ∧ found.envelope? = none ∧ Catches found
+/-- An element stands a handler job exactly when it is a Scope marked `asyncBefore` whose start is a Compensation one. -/
+theorem standsHandler_element (element : Element) :
+    element.standsHandler = element.scope?.any fun (_, payload) =>
+      payload.envelope.asyncBefore && payload.kind.start?.any (·.trigger.isCompensation) := by
+  simp only [Element.standsHandler]
 
 /-- The element `Program.element?` finds is one of the program's. -/
 theorem element?_mem {program : Program} {id : ElementId} {element : Element} (found : program.element? id = some element) :
@@ -403,6 +489,14 @@ theorem boundary?_boundaryOf {program : Program} {id : ElementId} {host : Elemen
   have equal : located = boundary := congrArg Prod.snd same
   exact ⟨⟨element, member, envelope, has, located, List.mem_of_find?_eq_some find, named⟩, equal ▸ named⟩
 
+/-- What `Program.executionListeners` reads: an element's own listeners, else a boundary's, else none. -/
+theorem executionListeners_eq (program : Program) (id : ElementId) : program.executionListeners id =
+    match program.element? id with
+    | some element => element.executionListeners
+    | none => ((program.boundary? id).map (·.2.envelope.listeners)).getD [] := by
+  unfold Program.executionListeners
+  rfl
+
 /-- The boundary `Program.boundary?` finds is one its host's envelope declares, under the identifier it was asked for. -/
 theorem boundary?_declared {program : Program} {id : ElementId} {host : Element} {boundary : Boundary}
     (found : program.boundary? id = some (host, boundary)) :
@@ -436,11 +530,58 @@ theorem boundary?_first {program : Program} {first : Element} {rest : List Eleme
   rw [elements, List.findSome?_cons, has, Option.bind_some, only]
   simp only [BEq.rfl, List.find?_cons_of_pos, Option.map_some]
 
+/-- An element declares itself and the boundaries its envelope carries, nothing else (`Element.declares`). -/
+theorem declares_eq_true {element : Element} {id : ElementId} :
+    element.declares id = true ↔ element.header.id = id ∨
+      ∃ envelope, element.envelope? = some envelope ∧ ∃ boundary ∈ envelope.boundaries, boundary.id = id := by
+  unfold Element.declares
+  simp only [Bool.or_eq_true, beq_iff_eq, Option.any_eq_true, List.any_eq_true]
+
+/-- The flows `Program.outgoing?` finds are an element's own outgoing flows, or, where no element carries the
+identity, a boundary's. -/
+theorem outgoing?_some {program : Program} {id : ElementId} {flows : List FlowId}
+    (found : program.outgoing? id = some flows) :
+    (∃ element, program.element? id = some element ∧ flows = element.outgoing) ∨
+      ∃ host boundary, program.boundary? id = some (host, boundary) ∧ flows = boundary.outgoing := by
+  unfold Program.outgoing? at found
+  split at found
+  · rename_i element located
+    exact .inl ⟨element, located, (Option.some.inj found).symm⟩
+  · obtain ⟨⟨host, boundary⟩, bounded, same⟩ := Option.map_eq_some_iff.mp found
+    exact .inr ⟨host, boundary, bounded, same.symm⟩
+
 /-- A child `Program.children` lists is one of the program's elements. -/
 theorem mem_children {program : Program} {parent : Option ElementId} {element : Element}
     (member : element ∈ program.children parent) : element ∈ program.elements := by
   unfold Program.children at member
   exact (List.mem_filter.mp member).1
+
+/-- A root start is a start Event the root declares. -/
+theorem rootStart?_child {program : Program} {id : ElementId} {payload : StartPayload}
+    (rooted : program.rootStart? id = some payload) :
+    ∃ child ∈ program.children none, ∃ header carried, child.start? = some (header, carried) ∧ header.id = id := by
+  unfold Program.rootStart? at rooted
+  obtain ⟨child, member, marked⟩ := List.exists_of_findSome?_eq_some rooted
+  obtain ⟨⟨header, carried⟩, typed, marked⟩ := Option.bind_eq_some_iff.mp marked
+  dsimp only at marked
+  split at marked
+  · exact ⟨child, member, header, carried, typed, eq_of_beq ‹_›⟩
+  · cases marked
+
+/-- A start that stands its `asyncBefore` as a job is a start Event the root declares. -/
+theorem standingStart?_child {program : Program} {id : ElementId} {payload : StartPayload}
+    (stands : program.standingStart? id = some payload) :
+    ∃ child ∈ program.children none, ∃ header carried, child.start? = some (header, carried) ∧ header.id = id := by
+  unfold Program.standingStart? at stands
+  exact rootStart?_child (Option.filter_eq_some_iff.mp stands).1
+
+/-- What an element of the program declares, read under its identifier as `Feature.Flow.openJob` reads a child, holds
+that identifier. -/
+theorem element?_declares {program : Program} {element : Element} (member : element ∈ program.elements) :
+    (program.element? element.header.id).any (·.declares element.header.id) = true := by
+  obtain ⟨found, located⟩ := Option.isSome_iff_exists.mp (element?_isSome member)
+  rw [located]
+  simp [Element.declares, element?_header located]
 
 /-- An element of the program whose header names a parent is one of that parent's children. -/
 theorem children_mem {program : Program} {parent : ElementId} {element : Element} (member : element ∈ program.elements)
@@ -448,6 +589,21 @@ theorem children_mem {program : Program} {parent : ElementId} {element : Element
   unfold Program.children
   exact List.mem_filter.mpr ⟨member, by simp only [named, BEq.rfl, Option.isNone_some, Bool.false_and, Bool.not_false,
       Bool.and_self]⟩
+
+/-- A Scope's start that stands its `asyncBefore` as a job is a start Event among its children, named by its start
+view's header, as `standingStart?_child` gives a root start; `Laws.Step.standingScopeStart?_declared` reads it as the
+child's own. -/
+theorem standingScopeStart?_child {program : Program} {scope start : ElementId}
+    (stands : program.standingScopeStart? scope = some start) :
+    ∃ child ∈ program.children (some scope), ∃ header payload, child.start? = some (header, payload) ∧ header.id = start := by
+  unfold Program.standingScopeStart? at stands
+  obtain ⟨child, member, marked⟩ := List.exists_of_findSome?_eq_some stands
+  obtain ⟨⟨header, carried⟩, typed, marked⟩ := Option.bind_eq_some_iff.mp marked
+  dsimp only at marked
+  split at marked
+  · cases marked
+    exact ⟨child, member, header, carried, typed, rfl⟩
+  · cases marked
 
 /-- A child `Program.children` lists names the parent it was listed under. -/
 theorem children_parent {program : Program} {parent : Option ElementId} {element : Element}
@@ -496,10 +652,52 @@ theorem mem_siblings_cases {program : Program} {header : Header} {element : Elem
       | none => rfl
       | some process => exact absurd found (other process named), member⟩
 
+/-- The level of a child of a Scope is that Scope's children. -/
+theorem siblings_child {program : Program} {parent : ElementId} {element : Element}
+    (member : element ∈ program.children (some parent)) : program.siblings element.header = program.children (some parent) := by
+  have named := children_parent member
+  unfold Program.siblings
+  split
+  · rename_i none _
+    rw [named] at none
+    cases none
+  · rw [named]
+
+/-- An element its identifier finds is on its own level. -/
+theorem siblings_self {program : Program} {element : Element} (found : program.element? element.header.id = some element) :
+    element ∈ program.siblings element.header := by
+  unfold Program.siblings
+  split
+  · rename_i process _ listing
+    refine List.mem_filterMap.mpr ⟨element.header.id, ?_, found⟩
+    simpa only [List.contains_iff_mem] using List.find?_some listing
+  · rename_i parentless
+    unfold Program.children
+    refine List.mem_filter.mpr ⟨element?_mem found, ?_⟩
+    simp only [BEq.rfl, Bool.true_and, Bool.not_eq_true', Bool.and_eq_false_imp, Option.isNone_iff_eq_none]
+    intro named
+    refine Bool.eq_false_iff.mpr fun called => ?_
+    obtain ⟨process, listed, holds⟩ := List.any_eq_true.mp called
+    cases listing : program.processes.find? (·.children.contains element.header.id) with
+    | none => exact List.find?_eq_none.mp listing process listed holds
+    | some other => exact parentless other named listing
+
 /-- `Program.source?` is the source of the flow `Program.flow?` finds. -/
 theorem source?_flow? (program : Program) (flow : FlowId) :
     program.source? flow = (program.flow? flow).map (·.source) := by
   unfold Program.source? Program.flow?
+  rfl
+
+/-- The flow `Program.flow?` finds is one the program declares. -/
+theorem flow?_mem {program : Program} {id : FlowId} {flow : Flow} (found : program.flow? id = some flow) :
+    flow ∈ program.flows := by
+  unfold Program.flow? at found
+  exact List.mem_of_find?_eq_some found
+
+/-- A flow's target is its declaration's. -/
+theorem target?_flow? (program : Program) (flow : FlowId) :
+    program.target? flow = (program.flow? flow).map (·.target) := by
+  unfold Program.target? Program.flow?
   rfl
 
 /-- An element on a level (`Program.siblings`) is one of the program's elements. -/
@@ -615,5 +813,81 @@ theorem eraseDups_nodup {α : Type} [BEq α] [LawfulBEq α] (l : List α) : l.er
 theorem publicNamed_nodup (program : Program) (id : ElementId) : (program.publicNamed id).Nodup := by
   unfold Program.publicNamed
   exact eraseDups_nodup _
+
+/-! ## Staged instances (R-01)
+
+Which looping elements stand each instance's `asyncBefore` as a job of its own (`Element.instanceStanding`), against
+an effect host, whose effect's wait stands for that job (CIB-EXT-0001), and which elements stage their instances
+(`Program.stagesInstances`). -/
+
+/-- A looping Activity's instances stand their own jobs exactly where its work does (`Work.standsAsJob`). -/
+theorem instanceStanding_activity (header : Header) (payload : ActivityPayload) :
+    (Element.activity header payload).instanceStanding =
+      (payload.envelope.multiInstance.isSome && payload.work.standsAsJob) := by
+  cases works : payload.work.standsAsJob <;>
+    simp [Element.instanceStanding, Element.bodyStanding, Element.effectHost, Element.activity?, Element.scope?, works]
+
+/-- A looping Sub-Process's instances stand their own jobs unless it is an Event Sub-Process. -/
+theorem instanceStanding_scope (header : Header) (payload : ScopePayload) :
+    (Element.scope header payload).instanceStanding =
+      (payload.kind.start?.isNone && payload.envelope.multiInstance.isSome) := by
+  simp [Element.instanceStanding, Element.bodyStanding, Element.effectHost, Element.activity?, Element.scope?]
+
+/-- No element both stands its instances' jobs and hosts an effect whose wait stands for them (CIB-EXT-0001). -/
+theorem instanceStanding_effectHost (element : Element) : (element.instanceStanding && element.effectHost) = false := by
+  cases host : element.effectHost <;> simp [Element.instanceStanding, host]
+
+/-- Every looping Activity and every looping Sub-Process other than an Event Sub-Process (`Element.bodyStanding`)
+either stands its instances' jobs or hosts an effect whose wait stands for them. -/
+theorem instanceStanding_or_effectHost {element : Element} (body : element.bodyStanding = true) :
+    element.instanceStanding = true ∨ element.effectHost = true := by
+  cases host : element.effectHost <;> simp [Element.instanceStanding, body, host]
+
+/-- An effect host stands no instance's job of its own. -/
+theorem instanceStanding_of_effectHost {element : Element} (host : element.effectHost = true) :
+    element.instanceStanding = false := by
+  simp [Element.instanceStanding, host]
+
+/-- An element that stages its instances is found, stands its instances' jobs and loops under `asyncBefore`. -/
+theorem stagesInstances_some {program : Program} {id : ElementId} (staged : program.stagesInstances id = true) :
+    ∃ element, program.element? id = some element ∧ element.instanceStanding = true ∧
+      ((element.envelope?.bind (·.multiInstance)).any (·.asyncBefore)) = true := by
+  unfold Program.stagesInstances at staged
+  cases found : program.element? id with
+  | none => simp [found] at staged
+  | some element => simp only [found, Option.any_some, Bool.and_eq_true] at staged; exact ⟨element, rfl, staged⟩
+
+/-- An element that stages its instances loops under `asyncBefore`, in the terms its loop's readers use. -/
+theorem looping_of_stagesInstances {program : Program} {id : ElementId} (staged : program.stagesInstances id = true) :
+    (((program.element? id).bind (·.envelope?)).bind (·.multiInstance)).any (·.asyncBefore) = true := by
+  obtain ⟨element, found, -, looping⟩ := stagesInstances_some staged
+  simpa [found] using looping
+
+/-- Whether an element stages its instances, read off its loop: under its loop's `asyncBefore` exactly where its
+instances stand their own jobs. -/
+theorem stagesInstances_of_loop {program : Program} {id : ElementId} {element : Element} {loop : MultiInstance}
+    (found : program.element? id = some element) (looped : (element.envelope?.bind (·.multiInstance)) = some loop) :
+    program.stagesInstances id = (element.instanceStanding && loop.asyncBefore) := by
+  simp [Program.stagesInstances, found, looped]
+
+/-! ## What a Timer, Message and Signal trigger shows -/
+
+theorem triggerView_timer (payload : TimerTrigger) : triggerView (.timer payload) = { timer := some payload } := by
+  simp only [triggerView]
+
+theorem triggerView_message (payload : MessageTrigger) : triggerView (.message payload) = { message := some payload } := by
+  simp only [triggerView]
+
+theorem triggerView_signal (payload : SignalTrigger) : triggerView (.signal payload) = { signal := some payload } := by
+  simp only [triggerView]
+
+/-- A schedule of any family is read from the value it carries. -/
+theorem schedule_value : (∀ value, (TimerSchedule.duration value).value = value) ∧ (∀ value, (TimerSchedule.date value).value = value) ∧
+    ∀ value dialect, (TimerSchedule.cycle value dialect).value = value := by
+  simp only [TimerSchedule.value, implies_true, and_self]
+
+/-- A Signal throw is seen whole. -/
+theorem broadcast_signal (record : SignalThrow) : (throwView (.signal record)).broadcast = some record := by
+  simp only [throwView]
 
 end Kernel.Laws.IL

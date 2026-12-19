@@ -27,6 +27,8 @@ export enum ReadRefusalCode {
   SourceDataSets = "source.dataSets",
   /** An Error's or Escalation's empty code an Event names, under a profile not selecting `EmptyCodeReading` (`events.ts`). */
   SourceEmptyCode = "source.emptyCode",
+  /** A `camunda:inputOutput` without a parameter, whose presence alone CIB reads and the IL has no field for (`data.ts`). */
+  SourceEmptyInputOutput = "source.emptyInputOutput",
   ParserFailure = "parser.failure",
   ParserWarning = "parser.warning",
   UnknownElement = "reader.unknownElement",

@@ -191,7 +191,7 @@ test("a broadcast whose first snapshot exceeds the receivers one command may rea
   const view: CommandView = { kind: "broadcast", commandId: "b", address: { name: "S" }, hasVariables: false };
   const snapshot = Array.from({ length: populationCapacity.receivers + 1 }, (_, index) => index);
   const kernel = port({
-    ...rendered, decodeCommand: () => ({ view, command: "broadcast" }), broadcastEmission: () => null,
+    ...rendered, decodeCommand: () => ({ view, command: "broadcast" }), broadcastRefusal: () => null, broadcastEmission: () => null,
     emissionAddress: () => null, emissionVariables: () => null, linearize: () => snapshot, broadcastBegin: () => "machine",
   });
   const [state, ticket] = enqueueCommand(emptyIngress, "b", "broadcast", {}, "d");
@@ -208,7 +208,7 @@ test("a broadcast whose first snapshot exceeds the receivers one command may rea
 test("a broadcast scan beyond the receivers one command may reach is refused for the cap before its variables are checked", () => {
   const view: CommandView = { kind: "broadcast", commandId: "b", address: { name: "S" }, hasVariables: true };
   const kernel = port({
-    ...rendered, decodeCommand: () => ({ view, command: "broadcast" }), broadcastEmission: () => null,
+    ...rendered, decodeCommand: () => ({ view, command: "broadcast" }), broadcastRefusal: () => null, broadcastEmission: () => null,
     emissionAddress: () => null, emissionVariables: () => null, linearize: () => [], broadcastBegin: () => "machine",
   });
   const [state, ticket] = enqueueCommand(emptyIngress, "b", "broadcast", {}, "d");
@@ -260,7 +260,7 @@ test("a caller whose chain configuration differs from the ingress's is refused, 
 
 test("an ingress continuing as new releases every waiting Update, so no answer outlives the Update it was for", () => {
   const view: CommandView = { kind: "broadcast", commandId: "b", address: { name: "S" }, hasVariables: false };
-  const kernel = port({ ...rendered, decodeCommand: () => ({ view, command: "broadcast" }), broadcastEmission: () => null,
+  const kernel = port({ ...rendered, decodeCommand: () => ({ view, command: "broadcast" }), broadcastRefusal: () => null, broadcastEmission: () => null,
     emissionAddress: () => null, emissionVariables: () => null, linearize: () => [],
     broadcastBegin: () => null });
   let [state] = enqueueCommand(emptyIngress, "b", "broadcast", {}, "d");
@@ -588,6 +588,27 @@ test("a cascade of Signal starts that rethrow their Signal stops at the Query bo
   const later = answerOf(memory.command("none", "evaluateConditions", { kind: "evaluateConditions", commandId: "none", variables: [] }, "n", 20)) as
     { resolution: { kind: string; code?: string } };
   assert.deepEqual(later.resolution, { kind: "rejected", code: "no-conditional-start" }, "the ingress takes the next command");
+});
+
+// The kernel refuses a broadcast's and a Conditional evaluation's form before anything else
+// (`broadcastFormRefusal`, `evaluationFormRefusal`); the ingress asks the same functions, so it skips neither.
+test("a broadcast or a Conditional evaluation that marks a variable transient or names a tenant settles refused before any scan", async () => {
+  const { memory } = await echoPopulation(binding.populationPort, populationCapacity.receivers, heldChains);
+  const address = { signalRef: { id: "Signal_Echo", namespace: "urn:bpmn-lean:scenarios:signal-broadcast-population:echo-relay" } };
+  const go = [{ name: "go", value: { kind: "boolean", value: true } }];
+  const forms: readonly (readonly [JsonValue, JsonValue])[] = [
+    [{ variables: go, transients: [{ name: "go" }], tenant: { tenantId: "a" } }, { kind: "rejected", code: "transient-variables-not-admitted" }],
+    [{ variables: [], tenant: { tenantId: "a" } }, { kind: "unsupported", code: "command-tenant-selector" }],
+    [{ variables: [], tenant: { withoutTenantId: true } }, { kind: "unsupported", code: "command-tenant-selector" }],
+  ];
+  forms.forEach(([form, expected], index) => {
+    const sent = { kind: "broadcast", commandId: `b${String(index)}`, address, ...(form as object) } as JsonValue;
+    const evaluated = { kind: "evaluateConditions", commandId: `e${String(index)}`, ...(form as object) } as JsonValue;
+    const broadcast = answerOf(memory.command(`b${String(index)}`, "broadcast", sent, `b${String(index)}`, 20)) as { resolution: JsonValue };
+    const evaluation = answerOf(memory.command(`e${String(index)}`, "evaluateConditions", evaluated, `e${String(index)}`, 20)) as
+      { resolution: JsonValue };
+    assert.deepEqual([broadcast.resolution, evaluation.resolution], [expected, expected]);
+  });
 });
 
 test("a job definition's overriding priority settles unsupported with the kernel's code and reads nothing", () => {

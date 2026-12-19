@@ -25,46 +25,115 @@ theorem hooks_arriveGateway : Registry.hooks.arriveGateway = Feature.Flow.arrive
 theorem hooks_outflow : Registry.hooks.outflow = Feature.Flow.outflow := by
   simp only [Registry.hooks]
 
+/-- Flow opens the `before` job of every element a token reaches that stands one. -/
+theorem hooks_standBefore : Registry.hooks.standBefore = Feature.Flow.standBefore := by
+  simp only [Registry.hooks]
+
 /-- Flow picks a completion's flows. -/
 theorem hooks_select : Registry.hooks.select = Feature.Flow.select := by
   simp only [Registry.hooks]
+
+/-- Listeners runs a site's listeners, writing as Data does. -/
+theorem hooks_listen : Registry.hooks.listen = Feature.Listeners.listen Registry.listenersHooks := by
+  simp only [Registry.hooks]
+
+/-- Listeners runs a flow's take listeners, writing as Data does. -/
+theorem hooks_take : Registry.hooks.take = Feature.Listeners.take Registry.listenersHooks := by
+  simp only [Registry.hooks]
+
+theorem hooks_processListen : Registry.hooks.processListen = Feature.Listeners.processListen Registry.listenersHooks := by
+  simp only [Registry.hooks]
+
+/-- Subscriptions evaluates the root's Conditional starts at a root start that begins. -/
+theorem hooks_evaluateRoot : Registry.hooks.evaluateRoot = Feature.Subscriptions.evaluateRoot := by
+  simp only [Registry.hooks]
+
+/-- Subscriptions offers a take's listener writes. -/
+theorem hooks_evaluateTaken : Registry.hooks.evaluateTaken = Feature.Subscriptions.evaluateTaken := by
+  simp only [Registry.hooks]
+
+/-- A listener's variable operations are applied by Data. -/
+theorem listenersHooks_apply : Registry.listenersHooks.apply = Feature.Data.applyOps := by
+  simp only [Registry.listenersHooks]
+
+/-- A listener's own target is Work's. -/
+theorem listenersHooks_ownTarget : Registry.listenersHooks.ownTarget = Feature.Work.ownTarget := by
+  simp only [Registry.listenersHooks]
+
+/-- A called process's start and end listeners are Listeners'. -/
+theorem workHooks_calledListen :
+    Registry.workHooks.calledListen = Feature.Listeners.calledListen Registry.listenersHooks := by
+  simp only [Registry.workHooks]
+
+/-- A Call's stand of its called process's marked start is Subscriptions' opening and Flow's job (R-37). -/
+theorem workHooks_standCalled (ctx : Ctx) (start : ElementId) (root : ScopeOccurrenceId) (state : State) :
+    Registry.workHooks.standCalled ctx start root state =
+      ((do Feature.Flow.standBefore ctx start none root (← Feature.Subscriptions.openStarts ctx root state)) : Outcome) := by
+  simp only [Registry.workHooks, Registry.standCalled]
 
 /-- Flow arrives at every Link. -/
 theorem hooks_arriveLink : Registry.hooks.arriveLink = Feature.Flow.arriveLink := by
   simp only [Registry.hooks]
 
 /-- Starts arrives at every start Event, with the registry's hooks for firing and payloads. -/
-theorem hooks_arriveStart : Registry.hooks.arriveStart = Feature.Starts.arriveStart Registry.startsHooks := by
+theorem hooks_startValues : Registry.hooks.startValues = Feature.Starts.startValues Registry.startsHooks := by
+  simp only [Registry.hooks]
+
+theorem hooks_arriveStart : Registry.hooks.arriveStart = Feature.Starts.arriveStart := by
   simp only [Registry.hooks]
 
 /-- Propagation arrives at every throw Event. -/
 theorem hooks_arriveThrow : Registry.hooks.arriveThrow = Feature.Propagation.arriveThrow := by
   simp only [Registry.hooks]
 
-/-- Propagation searches for a catcher with Work's Error-path leave, Data's outward writes of the catch variables and of
-a Call's raised outputs, Compensation's drop of the runs an interrupting catcher removes and its record of the handler
-running in a context. -/
+/-- Propagation searches for a catcher with Work's Error-path writes, Data's outward writes of the catch variables and of
+a Call's raised outputs, Compensation's drop of the runs an interrupting catcher removes, its record of the handler
+running in a context and the innermost level an Error exit compensates first. -/
 theorem hooks_raise : Registry.hooks.raise = Feature.Propagation.raise
     { mappedErrorOutputs := Feature.Work.mappedErrorOutputs Feature.Data.writeOutputs
-      writeCaught := fun ctx scope writes => Feature.Data.writeOutputs ctx scope writes .outward
-      callOutputs := fun ctx root state => do
-        let (scope, writes) ← Feature.Work.Call.raisedOutputs ctx root state
-        Feature.Data.writeOutputs ctx scope writes .outward state
+      writeCaught := fun ctx scope writes state =>
+        Feature.Data.writeOutputs ctx scope writes { rule := .outward, source := state.scopeSource scope } state
+      callOutputs := Feature.Work.raisedCallOutputs Feature.Data.writeOutputs
       dropRuns := Feature.Compensation.dropWithin
-      handlerRecord := Feature.Compensation.runningRecord } := by
+      handlerRecord := Feature.Compensation.runningRecord
+      handlerFailed := Feature.Compensation.handlerFailed
+      exitRetained := Feature.Compensation.exitRetained
+      standBefore := Feature.Flow.standBefore } := by
   simp only [Registry.hooks, Registry.propagationHooks]
 
-/-- Scopes arrives at every Scope. -/
-theorem hooks_arriveScope : Registry.hooks.arriveScope = Feature.Scopes.arriveScope := by
+/-- Flow stands the job a marked boundary's firing stands (R-37). -/
+theorem subscriptionsHooks_standBefore : Registry.subscriptionsHooks.standBefore = Feature.Flow.standBefore := by
+  simp only [Registry.subscriptionsHooks]
+
+/-- Scopes enters every Scope. -/
+theorem hooks_enterSubProcess : Registry.hooks.enterSubProcess = Feature.Scopes.enterSubProcess := by
+  simp only [Registry.hooks]
+
+/-- Scopes begins every entered Scope's start. -/
+theorem hooks_behaveSubProcess : Registry.hooks.behaveSubProcess = Feature.Scopes.behaveSubProcess := by
+  simp only [Registry.hooks]
+
+/-- Subscriptions opens what every begun occurrence's entry created. -/
+theorem hooks_openRoot : Registry.hooks.openRoot = Feature.Subscriptions.openRoot := by
+  simp only [Registry.hooks]
+
+theorem hooks_openBegun : Registry.hooks.openBegun = Feature.Subscriptions.openBegun := by
+  simp only [Registry.hooks]
+
+/-- Work opens an Activity's own Timers. -/
+theorem hooks_openTimers : Registry.hooks.openTimers = Feature.Work.openTimers Registry.workHooks := by
+  simp only [Registry.hooks]
+
+/-- Subscriptions evaluates the Conditionals a begin opened. -/
+theorem hooks_evaluateBegun : Registry.hooks.evaluateBegun = Feature.Subscriptions.evaluateBegun := by
   simp only [Registry.hooks]
 
 /-- Scopes completes every idle Scope. -/
 theorem hooks_completeScope : Registry.hooks.completeScope = Feature.Scopes.completeScope := by
   simp only [Registry.hooks]
 
-/-- No feature is told of a cancelled occurrence: the registry keeps the hook's default. -/
-theorem hooks_cancelled (ctx : Ctx) (occurrence : Occurrence) (state : State) :
-    Registry.hooks.cancelled ctx occurrence state = .ok state := by
+/-- Listeners runs a cancelled occurrence's end listeners. -/
+theorem hooks_cancelled : Registry.hooks.cancelled = Feature.Listeners.cancelledEnds Registry.listenersHooks := by
   simp only [Registry.hooks]
 
 /-- Subscriptions finds the item every delivery fires. -/
@@ -79,8 +148,12 @@ theorem hooks_startsFired : Registry.hooks.startsFired = Feature.Starts.startsFi
 theorem hooks_completeUserTask : Registry.hooks.completeUserTask = Feature.Work.completeUserTask := by
   simp only [Registry.hooks]
 
+/-- Work takes every User Task update. -/
+theorem hooks_updateUserTask : Registry.hooks.updateUserTask = Feature.Work.updateUserTask := by
+  simp only [Registry.hooks]
+
 /-- Work takes every effect result. -/
-theorem hooks_effectResult : Registry.hooks.effectResult = Feature.Work.effectResult := by
+theorem hooks_effectResult : Registry.hooks.effectResult = Feature.Work.effectResult Feature.Data.applyOpsAt := by
   simp only [Registry.hooks]
 
 /-- Work retries every incident. -/
@@ -123,24 +196,20 @@ theorem hooks_handlerCompleted : Registry.hooks.handlerCompleted = Feature.Compe
 theorem hooks_handlerEnded : Registry.hooks.handlerEnded = Feature.Compensation.handlerEnded := by
   simp only [Registry.hooks]
 
-/-- Compensation fails every handler left uncaught. -/
-theorem hooks_failCompensation : Registry.hooks.failCompensation = Feature.Compensation.failCompensation := by
+/-- Work enters every Event's frame. -/
+theorem hooks_enterEvent : Registry.hooks.enterEvent = Feature.Work.enterEvent := by
   simp only [Registry.hooks]
 
-/-- Subscriptions arrives at every catch Event. -/
-theorem hooks_arriveCatch : Registry.hooks.arriveCatch = Feature.Subscriptions.arriveCatch := by
+/-- Subscriptions opens every catch Event's own item. -/
+theorem hooks_openCatch : Registry.hooks.openCatch = Feature.Subscriptions.openCatch := by
   simp only [Registry.hooks]
 
-/-- Subscriptions opens every arming's boundaries. -/
-theorem hooks_arm : Registry.hooks.arm = Feature.Subscriptions.arm := by
+/-- Subscriptions behaves as every catch Event. -/
+theorem hooks_behaveCatch : Registry.hooks.behaveCatch = Feature.Subscriptions.behaveCatch := by
   simp only [Registry.hooks]
 
-/-- Subscriptions opens every scope's Event Sub-Process starts. -/
-theorem hooks_armScope : Registry.hooks.armScope = Feature.Subscriptions.armScope := by
-  simp only [Registry.hooks]
-
-/-- Subscriptions opens every Event-Based Gateway's arms. -/
-theorem hooks_armGateway : Registry.hooks.armGateway = Feature.Subscriptions.armGateway := by
+/-- Flow says which Gateway's begin opens arms. -/
+theorem hooks_opensArms : Registry.hooks.opensArms = Feature.Flow.opensArms := by
   simp only [Registry.hooks]
 
 /-- Work answers every delivery to an Activity. -/
@@ -152,23 +221,36 @@ theorem hooks_trigger : Registry.hooks.trigger = Feature.Subscriptions.trigger R
   simp only [Registry.hooks]
 
 /-- Work returns from every called instance. -/
-theorem hooks_completeCall : Registry.hooks.completeCall = Feature.Work.completeCall := by
+theorem hooks_completeCall : Registry.hooks.completeCall = Feature.Work.completeCall Registry.workHooks := by
   simp only [Registry.hooks]
 
 /-- Multi-Instance completes every idle body. -/
 theorem hooks_completeBody : Registry.hooks.completeBody = Feature.MultiInstance.completeBody := by
   simp only [Registry.hooks]
 
-/-- Work takes every Activity that arrives, with the registry's decision runner. -/
-theorem hooks_arriveActivity : Registry.hooks.arriveActivity = Feature.Work.arriveActivity Registry.workHooks := by
+/-- Work enters every Activity that begins, writing a User Task's properties through Data. -/
+theorem hooks_enterActivity :
+    Registry.hooks.enterActivity = Feature.Work.enterActivity Feature.Data.writeOutputs := by
   simp only [Registry.hooks]
 
-/-- Multi-Instance enters every body that arrives. -/
-theorem hooks_arriveMultiInstance : Registry.hooks.arriveMultiInstance = Feature.MultiInstance.arriveMultiInstance := by
+/-- Work runs every entered Activity's behaviour, with the registry's decision runner. -/
+theorem hooks_behaveActivity : Registry.hooks.behaveActivity = Feature.Work.behaveActivity Registry.workHooks := by
+  simp only [Registry.hooks]
+
+/-- Multi-Instance enters every body that begins. -/
+theorem hooks_enterBody : Registry.hooks.enterBody = Feature.MultiInstance.enterBody := by
+  simp only [Registry.hooks]
+
+/-- Multi-Instance begins every entered body's instances. -/
+theorem hooks_behaveBody : Registry.hooks.behaveBody = Feature.MultiInstance.behaveBody := by
   simp only [Registry.hooks]
 
 /-- Multi-Instance records every instance's completion. -/
 theorem hooks_instanceCompleted : Registry.hooks.instanceCompleted = Feature.MultiInstance.instanceCompleted := by
+  simp only [Registry.hooks]
+
+/-- Multi-Instance counts an instance raised away. -/
+theorem hooks_instanceEnded : Registry.hooks.instanceEnded = Feature.MultiInstance.instanceEnded := by
   simp only [Registry.hooks]
 
 /-- Data applies every write. -/
@@ -186,6 +268,7 @@ theorem hooks_catches : Registry.hooks.catches = Feature.Subscriptions.catches :
 /-- Scopes reads every Event Sub-Process's start and declared flag, and Subscriptions decides whether it interrupts. -/
 theorem hooks_eventStart : Registry.hooks.eventStart = fun payload => (Feature.Scopes.eventStart payload).map
     fun (start, declared) => (start, Feature.Subscriptions.startInterrupts start declared) := by
-  simp only [Registry.hooks]
+  funext payload
+  simp only [Registry.hooks, Registry.startReading]
 
 end Kernel.Laws.Registry

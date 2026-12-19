@@ -9,8 +9,8 @@ public import Kernel.Laws.Step.Signals
 /-! # Proofs of the Compensation lane: the Cancel and failure statements
 
 `CancelCompensatesFirst` and `HandlerFailure` for any hooks record that registers Propagation's arrival, raise and
-Compensation's failure, over search hooks whose Call output pass and catcher writes change only variables, whose
-Error-path leave queues only completions and whose drop queues nothing (`RaiseRegistered`). The registry's record is one
+Compensation's failure, over search hooks whose Call output pass and catcher writes change only variables and whose
+Error-path writes and drop queue nothing (`RaiseRegistered`). The registry's record is one
 such; which of its fields the record reads is `Kernel.Laws.Registry`'s to state, so the module that reads that registry
 discharges `RaiseRegistered` and nothing here imports it. Nothing executable imports this module.
 -/
@@ -33,7 +33,8 @@ theorem raise_cancel {ctx : Ctx} {hooks : Feature.Propagation.PropagationHooks} 
     (ran : Feature.Propagation.raise hooks ctx .cancel origin state = .ok after) :
     ∃ passed, Laws.State.Steady state passed ∧ motive passed ∧ Laws.Propagation.CancelTaken ctx origin passed after := by
   rcases Laws.Propagation.raise_spec ran with ⟨_, _, _, rest⟩ | searched
-  · exact absurd rest.1.1 (by simp [hostless])
+  · obtain ⟨_, ⟨hosted, _⟩, _⟩ := rest
+    simp [hostless] at hosted
   · exact Laws.Propagation.searchScopes_cancel passes unstarted facts.cancel _ _ _ _ _ holds searched
 
 /-- What a raise queues (`Feature.Propagation.raise`): signals `quiet` admits, and a compensation handler's failure only
@@ -46,12 +47,14 @@ theorem raise_queues {quiet : Signal → Prop} {ctx : Ctx} {hooks : Feature.Prop
     (calm : Laws.Propagation.QuietHooks ctx quiet hooks) {motive : State → Prop} {raised : Raised} {origin : Origin}
     {state after : State} (passes : Laws.Propagation.PassesKeep ctx hooks motive) (holds : motive state)
     (ran : Feature.Propagation.raise hooks ctx raised origin state = .ok after) :
-    Laws.Propagation.Appends (fun signal => quiet signal ∨ Laws.Propagation.HandlerFailed ctx motive origin signal)
+    Laws.Propagation.Appends (fun signal => quiet signal ∨ Laws.Propagation.HandlerFailed ctx hooks motive origin signal)
       state after := by
-  rcases Laws.Propagation.raise_spec ran with ⟨_, _, _, rest⟩ | searched
-  · obtain ⟨-, leaves, rfl⟩ := rest
-    exact ((calm.mappedErrorOutputs _ _ _ _ leaves).trans (Laws.Propagation.fire_quiet facts steps _ _ _ _ _)).mono
-      fun _ => Or.inl
+  rcases Laws.Propagation.raise_spec ran with ⟨_, _, host, rest⟩ | searched
+  · obtain ⟨_, -, leaves, made⟩ := rest
+    have left := (calm.mappedErrorOutputs _ _ _ _ leaves).trans (Laws.Propagation.raisedLeave_quiet facts steps host _)
+    rcases made with rfl | stood
+    · exact (left.trans (Laws.Propagation.fire_quiet facts steps _ _ _ _ _)).mono fun _ => Or.inl
+    · exact (left.trans (Laws.Propagation.standCaught_quiet calm stood)).mono fun _ => Or.inl
   · exact Laws.Propagation.searchScopes_queues facts steps calm passes _ _ _ _ _ holds searched
 
 /-- What `hooks` registers for a raise: Propagation's arrival at a throw and search over `propagation`, Compensation's
@@ -60,7 +63,7 @@ what a Cancel raise's statement reads. -/
 structure RaiseRegistered (hooks : Hooks) (propagation : Feature.Propagation.PropagationHooks) : Prop where
   arriveThrow : hooks.arriveThrow = Feature.Propagation.arriveThrow
   raise : hooks.raise = Feature.Propagation.raise propagation
-  failCompensation : hooks.failCompensation = Feature.Compensation.failCompensation
+  handlerFailed : propagation.handlerFailed = Feature.Compensation.handlerFailed
   /-- A start the hooks read off a Scope is its Event Sub-Process's start. -/
   eventStart : ∀ payload start interrupting, hooks.eventStart payload = some (start, interrupting) →
     ∃ declared, payload.kind = .eventSubProcess start declared
@@ -73,8 +76,11 @@ structure RaiseRegistered (hooks : Hooks) (propagation : Feature.Propagation.Pro
     Laws.State.allSignals after = Laws.State.allSignals state
   mappedErrorOutputs : ∀ ctx origin installed state after,
     propagation.mappedErrorOutputs ctx origin installed state = .ok after →
-      Laws.Propagation.Appends (fun signal => ∃ id leave writes rule, signal = .complete id leave writes rule) state after
+      Laws.State.allSignals after = Laws.State.allSignals state
   dropRuns : ∀ ctx scope state, Laws.State.allSignals (propagation.dropRuns ctx scope state) = Laws.State.allSignals state
+  /-- The job a marked caught boundary stands queues no signal (R-37). -/
+  standBefore : ∀ ctx element scope state after, propagation.standBefore ctx element none scope state = .ok after →
+    Laws.State.allSignals after = Laws.State.allSignals state
 
 /-- The state operations' facts a raise's search reads. -/
 theorem raiseFacts : Laws.Propagation.RaiseFacts where
@@ -83,32 +89,30 @@ theorem raiseFacts : Laws.Propagation.RaiseFacts where
   disarmed state host := by rw [Laws.State.disarm_def]; rfl
   cancel := Laws.State.isCancel_cancel
 
-/-- A signal other than a compensation handler's failure. -/
+/-- A signal other than a compensation handler's failure: a failed end that names no other occurrence. -/
 def NotHandlerFailure (signal : Signal) : Prop :=
-  ∀ handler code message origin, signal ≠ .compensationFailed handler code message origin
+  ∀ failure, signal = .endInstance .failed (some failure) → failure.related = []
 
 /-- A raise's own steps queue no compensation handler's failure. -/
 theorem notHandlerFailure_steps : Laws.Propagation.QuietSteps NotHandlerFailure where
-  complete _ _ _ _ _ _ _ _ := Laws.Step.compensationFailed_apart.1 _ _ _ _
-  begin _ _ _ _ _ := Laws.Step.compensationFailed_apart.2.1 _
-  cancel _ _ _ _ _ := Laws.Step.compensationFailed_apart.2.2.1 _
-  occur _ _ _ _ _ _ _ _ _ := Laws.Step.compensationFailed_apart.2.2.2.1 _ _ _ _ _
-  write _ _ _ _ _ _ _ := Laws.Step.compensationFailed_apart.2.2.2.2.1 _ _ _
-  fail _ _ _ _ _ := Laws.Step.compensationFailed_apart.2.2.2.2.2.1 _ _
-  compensate _ _ _ _ _ _ _ _ _ := Laws.Step.compensationFailed_apart.2.2.2.2.2.2 _ _ _ _ _
+  complete _ _ _ _ _ := nofun
+  begin _ _ := nofun
+  cancel _ _ := nofun
+  occur _ _ _ _ _ _ := nofun
+  write _ _ _ _ := nofun
+  fail _ _ _ _ same := by cases same; rfl
+  compensate _ _ _ _ _ _ := nofun
 
 /-- The registered search hooks queue no compensation handler's failure. -/
 theorem notHandlerFailure_hooks {hooks : Hooks} {propagation : Feature.Propagation.PropagationHooks}
     (registered : RaiseRegistered hooks propagation) (ctx : Ctx) :
     Laws.Propagation.QuietHooks ctx NotHandlerFailure propagation where
   mappedErrorOutputs origin installed state after ran :=
-    (registered.mappedErrorOutputs ctx origin installed state after ran).mono fun _ completes => by
-      obtain ⟨id, leave, writes, completion⟩ := completes
-      obtain ⟨rule, named⟩ := completion
-      exact named ▸ notHandlerFailure_steps.complete id leave writes rule
+    .same (registered.mappedErrorOutputs ctx origin installed state after ran)
   writeCaught scope writes state after ran := .same (registered.writeCaught ctx scope writes state after ran)
   callOutputs root state after ran := .same (registered.callOutputs ctx root state after ran).2.2.1
   dropRuns := registered.dropRuns ctx
+  standBefore element scope state after ran := .same (registered.standBefore ctx element scope state after ran)
 
 /-- Under `CancelCatchers` and the Step context, no Event Sub-Process a scope occurrence declares starts on a trigger
 that catches a Cancel. -/
@@ -155,7 +159,7 @@ theorem cancelCompensatesFirst_of {hooks : Hooks} {propagation : Feature.Propaga
   · rw [registered.arriveThrow, Laws.Propagation.arriveThrow_cancel] at ran
     cases ran
     refine ⟨by simp only [Laws.State.signal_eq, Laws.State.allQueuedTokens], Feature.Propagation.throwLeave payload,
-      { element := header.id, scope := occurrence.scope, activation := occurrence.activation, thrower := occurrence.id }, ?_,
+      { element := header.id, scope := occurrence.scope, activation := occurrence.activation, thrower := some occurrence.id }, ?_,
       rfl, rfl, rfl, rfl⟩
     simp only [Queues, Laws.State.signal_eq, Laws.State.allSignals_append, List.append_assoc]
   · rw [registered.raise] at ran
@@ -185,19 +189,24 @@ theorem cancelCompensatesFirst_of {hooks : Hooks} {propagation : Feature.Propaga
 /-- Failure holds of every hooks record that registers a raise (`RaiseRegistered`). -/
 theorem handlerFailure_of {hooks : Hooks} {propagation : Feature.Propagation.PropagationHooks}
     (registered : RaiseRegistered hooks propagation) : HandlerFailure hooks := by
-  refine ⟨fun ctx handler code message origin state after ran => ?_, fun ctx raised origin state selected => ?_,
+  have names : ∀ {ctx : Ctx} {handler : ScopeOccurrenceId} {origin : Origin} {state : State} {failure : InstanceFailure},
+      propagation.handlerFailed ctx handler origin state = .ok failure.related →
+      ∃ run, NamesHandler state handler run failure := fun named => by
+    rw [registered.handlerFailed] at named
+    obtain ⟨owner, _, _, named⟩ := Laws.Compensation.handlerFailed_spec named
+    obtain ⟨_, first, -, made⟩ := named
+    have holds := Laws.Compensation.Holds.of_holder? first
+    exact ⟨owner, holds.1, Laws.Compensation.holds_iff_keys.mp holds.2, by simp [made], _,
+      made ▸ List.mem_cons_of_mem _ (List.mem_singleton.mpr rfl)⟩
+  refine ⟨fun ctx => ⟨propagation, registered.raise, fun code message origin handler state after ran => ?_⟩, fun ctx raised origin state selected => ?_,
     fun ctx raised origin state after queries _ ran => ?_, fun _ _ _ fails _ _ _ _ _ _ _ found role =>
       Laws.Propagation.searchScopes_stops found role (by rw [fails]; nofun)⟩
-  · rw [registered.failCompensation] at ran
-    obtain ⟨owner, _, _, rest⟩ := Laws.Compensation.failCompensation_spec ran
-    obtain ⟨_, rest⟩ := rest
-    obtain ⟨_, first, -, rest⟩ := rest
-    obtain ⟨-, -, made⟩ := rest
-    subst made
-    rw [Laws.State.signal_eq]
-    exact ⟨_, owner, Laws.State.allSignals_append _ _, rfl, rfl, (Laws.Compensation.Holds.of_holder? first).1,
-      Laws.Compensation.holds_iff_keys.mp (Laws.Compensation.Holds.of_holder? first).2, by simp, _,
-      List.mem_cons_of_mem _ (List.mem_singleton.mpr rfl)⟩
+  · obtain ⟨left, related, leaves, stopped⟩ := Laws.Propagation.exhausted_handler ran
+    obtain ⟨named, rfl⟩ := stopped
+    obtain ⟨new, listed, -⟩ := Laws.Propagation.hostLeaves_quiet raiseFacts notHandlerFailure_steps (notHandlerFailure_hooks registered ctx) leaves
+    obtain ⟨run, holds⟩ := names (failure := { code, message, occurrence := Feature.Propagation.throwerRef left origin, related }) named
+    exact ⟨new, _, run, by simp only [Queues, Laws.State.signal_eq, Laws.State.allSignals_append, listed, List.append_assoc],
+      rfl, rfl, holds⟩
   · refine ⟨fun _ _ _ _ _ _ _ _ found role read unhandled =>
       Laws.Propagation.searchScopes_context found role (Laws.Propagation.propagatesFromHandler_selected selected) read
         unhandled, fun after ran => ?_⟩
@@ -205,9 +214,9 @@ theorem handlerFailure_of {hooks : Hooks} {propagation : Feature.Propagation.Pro
     obtain ⟨new, made, queued⟩ := raise_queues (motive := fun _ => True) raiseFacts
       notHandlerFailure_steps (notHandlerFailure_hooks registered ctx)
       (fun root s next pass => ⟨(registered.callOutputs ctx root s next pass).1, fun _ => trivial⟩) trivial ran
-    refine ⟨new, made, fun handler code message raisedFrom member => ?_⟩
+    refine ⟨new, made, fun failure member => ?_⟩
     rcases queued _ member with quiet | ⟨stopping, -⟩
-    · exact quiet handler code message raisedFrom rfl
+    · exact quiet failure rfl
     · rw [Laws.Propagation.propagatesFromHandler_selected selected] at stopping
       cases stopping
   · rw [registered.raise] at ran
@@ -215,12 +224,14 @@ theorem handlerFailure_of {hooks : Hooks} {propagation : Feature.Propagation.Pro
       notHandlerFailure_steps (notHandlerFailure_hooks registered ctx)
       (fun root s next pass => have frame := registered.callOutputs ctx root s next pass
         ⟨frame.1, fun held => frame.2.2.2.trans held⟩) rfl ran
-    refine ⟨new, made, fun handler code message raisedFrom member => ?_⟩
-    rcases queued _ member with quiet | ⟨-, stoppedAt⟩
-    · exact (quiet handler code message raisedFrom rfl).elim
-    · obtain ⟨named, ⟨code', message', same⟩, stopped, rest⟩ := stoppedAt
-      obtain ⟨slots, role⟩ := rest
-      obtain rfl := Laws.Step.compensationFailed_handler same
+    refine ⟨new, made, fun failure member related => ?_⟩
+    rcases queued _ member with quiet | ⟨-, handler, stopped, stop⟩
+    · exact absurd (quiet failure rfl) related
+    · obtain ⟨failure', same, slots, read⟩ := stop
+      obtain ⟨role, named⟩ := read
+      cases same
+      obtain ⟨run, held⟩ := names named
+      refine ⟨handler, run, ?_, by simpa only [NamesHandler, slots] using held⟩
       rw [queries.2.2, Laws.Step.scopeRole_handler] at role ⊢
       rwa [slots] at role
 

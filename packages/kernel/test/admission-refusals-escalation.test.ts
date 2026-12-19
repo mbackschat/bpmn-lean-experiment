@@ -29,7 +29,7 @@ const escalationOnScope = (kind: Json | string) => (program: Json): Json =>
 /** `T` becomes a Call Activity of the carried process `Q`, `QS → QE`, with one interrupting Escalation boundary `B`. */
 const escalationOnCall = (program: Json): Json => ({
   ...withFlows(append(escalationOn(callWork({ calledElement: text("Q") }))(program), start("QS"), end("QE")), flow("q1", "QS", "QE")),
-  processes: [{ definition: definitionRef("Q"), children: ["QS", "QE"], variables: [], executable: true, declarations: [], priorities: { job: null, task: null } }],
+  processes: [{ definition: definitionRef("Q"), children: ["QS", "QE"], variables: [], executable: true, declarations: [], priorities: { job: null, task: null }, listeners: [] }],
 });
 
 /**
@@ -37,7 +37,7 @@ const escalationOnCall = (program: Json): Json => ({
  * `SSEnd`, under the profile whose abnormal scope end completes normally.
  */
 const nested = (trigger: Json) => (program: Json): Json =>
-  endAfter(append(task(scope("T", eventSubProcess(trigger, true), { children: ["SS"] }))(withOptions(program, { abnormalScopeEnd: "completesNormally" })),
+  endAfter(append(task(scope("T", eventSubProcess(trigger, true), { children: ["SS"] }))(withOptions(program, { abnormalScopeEnd: "completesNormally", interruptedScopeEnd: "completed" })),
     start("SS", trigger, [], "T")), "SS");
 
 const coded = escalationTrigger({ code: "OVERRUN", codeVariable: "code" });
@@ -50,7 +50,7 @@ const catchVariables = (placement: (program: Json) => Json) => (program: Json): 
  * profile that completes normally is selected.
  */
 const handlers = (first: [Json, boolean], second: [Json, boolean], parent: string | null = null) => (program: Json): Json => {
-  const profiled = withOptions(program, { abnormalScopeEnd: "completesNormally" });
+  const profiled = withOptions(program, { abnormalScopeEnd: "completesNormally", interruptedScopeEnd: "completed" });
   const [h1, h2] = [scope("H1", eventSubProcess(...first), {}, {}, parent), scope("H2", eventSubProcess(...second), {}, {}, parent)];
   return withEventSubProcessStart(parent === null ? append(task(h1)(profiled), h2)
     : append(task(scope("T", "embedded"))(profiled), h1, h2), "H1", "H2");

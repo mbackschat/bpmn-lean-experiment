@@ -42,7 +42,7 @@ change to either statement that breaks the fit fails this file.
     `Laws.Flow.ChainEnds`, which the admission cone discharges.
 - `#mirrors` ties a classification a proof reads below a cone to the owner's dispatch it mirrors: `Laws.Work.Waits`,
   under which DC18's waiting-Task clause is read, is `true` on exactly the `Work` constructors whose alternative in
-  `Feature.Work.arriveActivity` applies `openWork`. It reads the elaborated matchers, so a new constructor or a changed
+  `Feature.Work.behaveActivity` applies `openWork`. It reads the elaborated matchers, so a new constructor or a changed
   alternative fails here; a classifier or dispatch that names no constructor fails too, and a seeded block shows each
   finding raised.
 
@@ -277,6 +277,63 @@ end Check
 
 open Kernel
 
+/-! ## D9's premise, from `Laws.AdmissionRegistry.silent_of_admit`
+
+The statements K5b makes for a program that declares no listener (listener design D9), on an admitted program, and
+those of a Call's begin and return, from `Laws.AdmissionRegistry.processSilent_of_admit`. -/
+
+/-- `Proofs.Step.exclusiveArrival` on an admitted program, whose listeners, take listeners among them, are silent. -/
+theorem registered_exclusiveArrival {ctx : Ctx} (admitted : AdmissionRegistry.admit ctx.program = none) (unit : UnitKey)
+    (flow : FlowId) (scope : ScopeOccurrenceId) (source : Option FlowSource) (gateway : ElementId) (header : Header)
+    (payload : GatewayPayload) (candidates : List FlowId) (default : Option FlowId) (state after : State)
+    (target : ctx.program.target? flow = some gateway) (element : ctx.program.element? gateway = some (.gateway header payload))
+    (kind : payload.kind = .exclusive candidates default) (immediate : payload.envelope.asyncBefore = false)
+    (ran : Step.moveToken Registry.hooks ctx unit (.flow flow scope source) state = .ok after) :
+    ∃ next sourceType begun occurrence taken evaluated,
+      Step.arrive Registry.hooks ctx flow scope source { state with issuing := unit, issueNext := 0 } = .ok next ∧
+      { state with issuing := unit, issueNext := 0 }.beginOccurrence { element := gateway, scope, incoming := some flow }
+        (Step.roleOf ctx.program { element := gateway, scope, incoming := some flow }) sourceType = (begun, occurrence) ∧
+      occurrence.element = gateway ∧ occurrence.scope = scope ∧ occurrence.incoming = some flow ∧
+      next = begun.signal (.complete occurrence.id (.flows taken) (.values []) .outward) ∧
+      Laws.Flow.ExclusiveTakes candidates default
+        (Laws.Flow.candidateHolds ctx
+          { variables := state.visible ctx.program scope, nowMs := state.logicalTimeMs, bounds := ctx.program.options.bounds })
+        evaluated (some taken) :=
+  Proofs.Step.exclusiveArrival ctx unit flow scope source gateway header payload candidates default state after
+    (Laws.AdmissionRegistry.silent_of_admit admitted) (Laws.AdmissionRegistry.takeSilent_of_admit admitted) target element
+    kind immediate ran
+
+/-- `Proofs.Step.registered_callInstallsSnapshot` on an admitted program, whose called processes' start listeners are
+silent. -/
+theorem registered_callInstallsSnapshot {ctx : Ctx} (admitted : AdmissionRegistry.admit ctx.program = none)
+    (header : Header) (payload : ActivityPayload) (work : CallWork) (occurrence : Occurrence)
+    (inputs : List (String × Value)) (state entered after : State) (root : ScopeOccurrence)
+    (formed : Laws.State.WellFormed ctx.program state) (called : payload.work.call? = some work)
+    (entry : Registry.hooks.enterActivity ctx header payload occurrence state = .ok (entered, some inputs))
+    (ran : Registry.hooks.behaveActivity ctx header payload occurrence inputs state entered = .ok after)
+    (inside : root ∈ after.scopes) (isCalled : root.calledInstance.isSome) (owned : root.occurrence = some occurrence.id)
+    (fresh : root ∉ state.scopes) :
+    ∃ process initiator installed, Feature.Work.Call.calledProcess ctx header work = .ok process ∧
+      Feature.Work.Call.calledInitiator ctx entered occurrence process = .ok initiator ∧
+      Feature.Work.Call.inputCopies ctx entered occurrence work = .ok (some installed) ∧
+      after.variables[root.id]? = some (Variables.ofBindings (initiator ++ installed)) :=
+  Proofs.Step.registered_callInstallsSnapshot ctx header payload work occurrence inputs state entered after root formed
+    (Laws.AdmissionRegistry.processSilent_of_admit admitted "start") called entry ran inside isCalled owned fresh
+
+/-- `Proofs.Step.registered_returnContinuesCaller` on an admitted program, whose called processes' end listeners are
+silent. -/
+theorem registered_returnContinuesCaller {ctx : Ctx} (admitted : AdmissionRegistry.admit ctx.program = none)
+    (header : Header) (payload : ActivityPayload) (root : ScopeOccurrence) (occurrence : Occurrence)
+    (state after : State) (owned : root.occurrence = some occurrence.id)
+    (ran : Registry.hooks.completeCall ctx header payload root occurrence state = .ok after) :
+    (∃ new, Laws.State.Queues state after new ∧ ∀ queued ∈ new, ∀ id leave writes rule,
+      queued = .complete id leave writes rule → id = occurrence.id) ∧
+    (∀ other ∈ state.scopes, other.id ≠ root.id → other ∈ after.scopes) ∧
+    (∀ item ∈ itemList state.openItems, ¬ Laws.State.Within state item.scope root.id → item ∈ itemList after.openItems) ∧
+    Laws.State.allQueuedTokens after = Laws.State.allQueuedTokens state :=
+  Proofs.Step.registered_returnContinuesCaller ctx header payload root occurrence state after
+    (Laws.AdmissionRegistry.processSilent_of_admit admitted "end") owned ran
+
 /-! ## `Laws.IL.ReferencesPlaced`, from `Laws.AdmissionRegistry.referencesPlaced_of_admit`
 
 The placement lane's model premise, which the registered statements of `Proofs.Step` take. -/
@@ -373,25 +430,30 @@ theorem registered_beginOrder {program : Program} (admitted : AdmissionRegistry.
 
 The counters' item premise under `MultiInstanceCounters.cibLocals`, of every loop of an admitted program. -/
 
-/-- `Proofs.Step.registered_countersEntered`'s arrival, for a loop of an admitted program, under `cibLocals`. -/
+/-- `Proofs.Step.registered_countersEntered`'s body behaviour, for a loop of an admitted program, under `cibLocals`. -/
 theorem registered_countersEnteredOnArrival {ctx : Ctx} (admitted : AdmissionRegistry.admit ctx.program = none)
     {header : Header} {envelope : Envelope} {loop : MultiInstance} {element : ElementId} {occurrence : Occurrence}
-    {state after : State} (looped : Laws.MultiInstance.LoopOf ctx.program element loop)
+    {scope : ScopeOccurrenceId} {begun entered state after : State} (looped : Laws.MultiInstance.LoopOf ctx.program element loop)
+    (isBegun : occurrence.begun = true) (cib : ctx.program.options.multiInstanceCounters = .cibLocals)
+    (entry : Registry.hooks.enterBody ctx header envelope loop occurrence begun = .ok (entered, some scope))
     (formed : Laws.State.WellFormed ctx.program state) (member : occurrence ∈ state.occurrences)
-    (begun : occurrence.begun = true) (cib : ctx.program.options.multiInstanceCounters = .cibLocals)
-    (ran : Registry.hooks.arriveMultiInstance ctx header envelope loop occurrence state = .ok after) :
+    (frame : Laws.Step.BeginFrame entered state)
+    (ran : Registry.hooks.behaveBody ctx header envelope loop occurrence scope state = .ok after) :
     Laws.MultiInstance.SlotsCounted state after :=
-  Proofs.Step.registered_countersEntered.1 ctx header envelope loop occurrence state after formed member begun cib
-    (Laws.AdmissionRegistry.itemApart_of_admit admitted Laws.Step.envelope?_some cib element loop looped) ran
+  Proofs.Step.registered_countersEntered.1 ctx header envelope loop occurrence scope begun entered state after isBegun cib
+    (Laws.AdmissionRegistry.itemApart_of_admit admitted Laws.Step.envelope?_some cib element loop looped) entry formed
+    member frame ran
 
-/-- `Proofs.Step.registered_countersEntered`'s instance completion on an admitted program under `cibLocals`. -/
-theorem registered_countersEnteredOnCompletion {ctx : Ctx} (admitted : AdmissionRegistry.admit ctx.program = none)
-    {body : OccurrenceId} {occurrence : Occurrence} {writes : List (String × Value)} {state after : State}
+/-- `Proofs.Step.registered_countersEntered`'s instance completion and termination on an admitted program under
+`cibLocals`. -/
+theorem registered_countersEnteredOnEnd {ctx : Ctx} (admitted : AdmissionRegistry.admit ctx.program = none)
+    {body : OccurrenceId} {occurrence : Occurrence} {state after : State}
     (formed : Laws.State.WellFormed ctx.program state) (stands : occurrence.scope ∈ Laws.State.scopeIds state)
     (cib : ctx.program.options.multiInstanceCounters = .cibLocals)
-    (ran : Registry.hooks.instanceCompleted ctx body occurrence writes state = .ok after) :
+    (ran : (∃ writes, Registry.hooks.instanceCompleted ctx body occurrence writes state = .ok after) ∨
+      Registry.hooks.instanceEnded ctx body occurrence state = .ok after) :
     Laws.MultiInstance.SlotsCounted state after :=
-  Proofs.Step.registered_countersEntered.2 ctx body occurrence writes state after formed stands cib
+  Proofs.Step.registered_countersEntered.2 ctx body occurrence state after formed stands cib
     (Laws.AdmissionRegistry.itemApart_of_admit admitted Laws.Step.envelope?_some cib) ran
 
 /-! ## `Proofs.MultiInstance.OutputsNamed`, from `Laws.AdmissionRegistry.outputsNamed_of_admit` and
@@ -406,8 +468,12 @@ theorem registered_collectsOnBodyCompletion {ctx : Ctx} (admitted : AdmissionReg
     (looped : Laws.MultiInstance.LoopOf ctx.program run.element loop) (member : run ∈ state.slots.multiInstances)
     (owns : run.occurrence = occurrence.id) (collection : loop.outputCollection = some name)
     (ran : Registry.hooks.completeBody ctx header envelope loop occurrence state = .ok after) :
-    ∃ new, Laws.State.Queues state after new ∧ ∀ queued ∈ new, ∀ writes value, (name, value) ∈ writes →
-      ((∃ id leave rule, queued = .complete id leave writes rule) ∨ ∃ scope rule, queued = .write scope writes rule) →
+    ∃ new, Laws.State.Queues state after new ∧
+      (∀ queued ∈ new, ∀ id leave outputs rule, queued = .complete id leave outputs rule →
+        ∃ writes, outputs = .values writes) ∧
+      ∀ queued ∈ new, ∀ writes value, (name, value) ∈ writes →
+      ((∃ id leave rule, queued = .complete id leave (.values writes) rule) ∨
+        ∃ scope rule, queued = .write scope writes rule) →
       ∃ outputs, collectionItems value = some outputs ∧ Laws.MultiInstance.Collects run (some outputs) :=
   Proofs.Step.registered_collectsOnCompletion.1 ctx header envelope loop occurrence state after run name formed
     (Laws.AdmissionRegistry.outputsNamed_of_admit admitted Laws.Step.envelope?_some run.element loop looped) looped
@@ -421,8 +487,8 @@ theorem registered_collectsOnInstanceCompletion {ctx : Ctx} (admitted : Admissio
     (looped : Laws.MultiInstance.LoopOf ctx.program run.element loop) (member : run ∈ after.slots.multiInstances)
     (owns : run.occurrence = body) (collection : loop.outputCollection = some name)
     (ran : Registry.hooks.instanceCompleted ctx body occurrence writes state = .ok after) :
-    ∃ new, Laws.State.Queues state after new ∧ ∀ id leave written rule, Signal.complete id leave written rule ∈ new →
-      ∀ value, (name, value) ∈ written →
+    ∃ new, Laws.State.Queues state after new ∧ ∀ id leave outputs rule, Signal.complete id leave outputs rule ∈ new →
+      ∃ written, outputs = .values written ∧ ∀ value, (name, value) ∈ written →
         ∃ outputs, collectionItems value = some outputs ∧ Laws.MultiInstance.Collects run (some outputs) :=
   Proofs.Step.registered_collectsOnCompletion.2 ctx body occurrence writes state after run loop name formed
     (Laws.AdmissionRegistry.outputsNamed_of_admit admitted Laws.Step.envelope?_some run.element loop looped) looped
@@ -442,7 +508,7 @@ theorem registered_cancelRaised {ctx : Ctx} (admitted : AdmissionRegistry.admit 
       ∃ scope leave element at_ flows,
         Laws.State.Queues state after [.compensate scope none
           { processInstanceId := state.instanceOf origin.scope, element := origin.element, activation := origin.activation
-            role := .element }
+            role := origin.role }
           leave (some (.occur element at_ flows))] ∧ Proofs.Compensation.CancelBoundary ctx.program element flows :=
   Proofs.Compensation.registered_cancelCompensatesFirst.2 ctx origin state after queries
     ⟨Laws.AdmissionRegistry.cancelStarts_of_admit admitted Laws.Step.scope?_some Laws.Step.start?_some
@@ -478,6 +544,17 @@ theorem declaredIn_admitted {program : Program} (admitted : AdmissionRegistry.ad
   Laws.Admission.Flow.declaredIn_admitted (Laws.AdmissionRegistry.canonical_of_admit admitted)
     (fun _ _ _ _ typed => Laws.Step.scope?_header typed) (Laws.AdmissionRegistry.chainEnds_of_admit admitted)
     seated bound
+
+/-! ## `Laws.Admission.Flow.Grounded`, from `Laws.AdmissionRegistry.grounded_of_admit`
+
+What the closure walk's coverage reads of a program, its shape fact from `Laws.Step.scope?_header`. -/
+
+/-- `Laws.AdmissionRegistry.apart_of_admit` on an admitted program: the order-invariance premise of
+`Proofs.Concurrency.SchedulesAgree` (`Laws.Flow.Apart`) asks nothing admission has not settled. -/
+theorem apart_of_admit {program : Program} (admitted : AdmissionRegistry.admit program = none)
+    (scheduled : program.options.branchSchedule = .orderInvariant) : Laws.Flow.Apart program :=
+  Laws.AdmissionRegistry.apart_of_admit admitted
+    (Laws.AdmissionRegistry.grounded_of_admit admitted fun _ _ _ _ typed => Laws.Step.scope?_header typed) scheduled
 
 /-! ## `Laws.Hooks.PublicNaming`, from `Laws.IL.mem_publicNamed_publicId` and `Laws.IL.publicNamed_nodup`
 
@@ -528,13 +605,35 @@ neither a failure nor an issuer meets a transaction boundary inside an input, wh
 theorem deferred_of_admit {program : Program} (admitted : AdmissionRegistry.admit program = none)
     (invariant : program.options.branchSchedule = .orderInvariant) (state : State) (outcome : Outcome) :
     Step.deferred program state outcome = outcome :=
-  Laws.Step.deferred_unmarked (Laws.AdmissionRegistry.unmarked_of_admit admitted invariant) state outcome
+  Laws.Step.deferred_unmarked (Laws.AdmissionRegistry.unmarked_of_admit admitted invariant Laws.Step.marks_of_event) state outcome
 
 /-- `Laws.Hooks.recordedIssuer_unmarked` on an admitted `orderInvariant` program. -/
 theorem recordedIssuer_of_admit {ctx : Ctx} (admitted : AdmissionRegistry.admit ctx.program = none)
     (invariant : ctx.program.options.branchSchedule = .orderInvariant) (state : State) (key : OccurrenceKey) :
     ctx.recordedIssuer state (behind ctx.program key) = .ok ctx.issuer :=
-  Laws.Hooks.recordedIssuer_unmarked (Laws.AdmissionRegistry.unmarked_of_admit admitted invariant) state key
+  Laws.Hooks.recordedIssuer_unmarked (Laws.AdmissionRegistry.unmarked_of_admit admitted invariant Laws.Step.marks_of_event) state key
+
+/-! ## `Laws.IL.IncomingEnds`, from `Laws.AdmissionRegistry.incomingEnds_of_admit`
+
+The model premise of a join round's turns: a flow a gateway lists as incoming leads to it, so a firing takes no arrival of
+another join slot (DC16). -/
+
+/-- `Proofs.Step.reaches_ready_in_turn` on an admitted program. -/
+theorem reaches_ready_in_turn {ctx : Ctx} (admitted : AdmissionRegistry.admit ctx.program = none) {d d' : Option UnitKey}
+    {log log' : Step.RunLog} {start state mid : State} {slots earlier later : List SlotKey} {slot : SlotKey}
+    {keys : List UnitKey} (reach : Proofs.Concurrency.Reaches Registry.hooks ctx d log start d' log' state)
+    (holds : Laws.State.WellFormed ctx.program start) (between : Laws.Step.Between start) (drained : Laws.Step.Drained start)
+    (ready : Step.readyJoins Registry.hooks ctx state = .ok slots) (split : slots = earlier ++ slot :: later)
+    (ran : Proofs.Concurrency.fireRound Registry.hooks ctx earlier state = .ok (keys, mid)) :
+    ∃ found, Step.offerSlot Registry.hooks ctx mid slot = .ok (some found) :=
+  Proofs.Step.reaches_ready_in_turn (Laws.AdmissionRegistry.incomingEnds_of_admit admitted) reach holds between drained
+    ready split ran
+
+/-- `Proofs.Step.registered_unrefused` on an admitted program, of the loop `Step.step` runs. -/
+theorem loop_unrefused {program : Program} (admitted : AdmissionRegistry.admit program = none) {input : Input}
+    {start : State} (opens : Proofs.Concurrency.OpensAttempt Registry.hooks program input start) :
+    Proofs.Concurrency.LoopUnrefused Registry.hooks program input start :=
+  (Proofs.Step.registered_unrefused (Laws.AdmissionRegistry.incomingEnds_of_admit admitted) opens).2
 
 end KernelCompositions
 
@@ -678,21 +777,21 @@ error: KernelMirrorSeed.Kind.waiting: no alternative of KernelMirrorSeed.unmatch
   registered_placed registered_placedAtStart registered_placedInPopulation registered_calledIdentityUnique
   registered_runsFormed registered_runsFormedAtStart registered_runsFormedInPopulation registered_runsShaped
   registered_beginOrder
-  registered_countersEnteredOnArrival registered_countersEnteredOnCompletion
+  registered_countersEnteredOnArrival registered_countersEnteredOnEnd
   registered_collectsOnBodyCompletion registered_collectsOnInstanceCompletion
-  registered_cancelRaised
+  registered_cancelRaised registered_exclusiveArrival registered_callInstallsSnapshot registered_returnContinuesCaller
   removes_of_run
-  declaredIn_admitted
+  declaredIn_admitted apart_of_admit
   refOccurrences_complete candidates_complete itemDetail?_none_scan itemDetail?_isSome_scan itemDetail?_eq_scan
-  deferred_of_admit recordedIssuer_of_admit
+  deferred_of_admit recordedIssuer_of_admit reaches_ready_in_turn loop_unrefused
 
--- The laws under `Laws.AdmissionRegistry` that no proof takes as a premise: each holds of every admitted program, or
--- for the raw-flag bridge KD7's scan requires (`interrupts_iff_startInterrupts`) of every element, and is stated for
--- itself.
+-- The laws under `Laws.AdmissionRegistry` that no proof takes as a premise: each holds of every admitted program and is
+-- stated for itself.
 #premises Kernel Kernel.Laws.AdmissionRegistry KernelCompositions
   ancestors_settled_of_admit checkedWalk_sound_admitted checkedWalk_exposed_sound_admitted
-  effectHostMarked_of_admit interrupts_iff_startInterrupts orderFree_of_admit reaches_settled_of_admit
+  calledStart_of_admit effectHostMarked_of_admit eventSubProcessesHeld_of_admit standards_of_admit
+  reaches_settled_of_admit stagesInstances_or_effectHost_of_admit
 
 -- DC18's waiting-Task clause is read under `Laws.Work.Waits` (`Kernel.Laws.Step.WaitingTask`), below the cone of
 -- `Feature.Work`, whose arrival opens the item a Task waits on (`openWork`).
-#mirrors Kernel.Laws.Work.Waits Kernel.Feature.Work.arriveActivity Kernel.Feature.Work.openWork Kernel.Work
+#mirrors Kernel.Laws.Work.Waits Kernel.Feature.Work.behaveActivity Kernel.Feature.Work.openWork Kernel.Work

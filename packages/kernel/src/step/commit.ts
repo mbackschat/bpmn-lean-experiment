@@ -5,36 +5,34 @@
  * a unit key emptied, so no unit key outlives its closure (DC4), and every identity the closure issued renamed to its
  * committed ordinal (`compact`, DC12). `step.ts#conclude` applies the first before it tells the features what the
  * micro-step removed and wrote, since only `step.ts` calls those hooks (guard 17). The renaming itself writes the state,
- * so it is `state/rename.ts`'s, which takes the continuation renaming from here: `continuationRekey` and
- * `continuationBody` are `step.ts`'s matches on `Continuation`.
+ * so it is `state/rename.ts`'s, which takes the continuation renaming from here: `continuationRekey` is `step.ts`'s
+ * match on `Continuation`.
  */
 import { assertNever, BranchSchedule, type ElementId, utf8ByteSize } from "../il/types.js";
 import {
-  committed, type Continuation, ContinuationTag, compareUnitKey, emptyDraft, type OccurrenceId,
+  committed, type Continuation, ContinuationTag, compareUnitKey, draftTransition, emptyDraft, type OccurrenceId,
   orderedEntries, orderedInsert, type OrderedMap, type Outcome, sameIssuerFields, sameUnitKey, seedUnit, semanticFailure,
   failed, FailureTag, type Issued, SemanticCause, type BroadcastIntent, type Cause,
   type InstanceName, type ActivationSlot, type ScopeOccurrenceId, type State, type Transition, type UnitKey, compareIssue, compareOccurrenceId,
   compareScopeSlot, type FreshIssue, freshIssue, type Issue, type ClaimSlot, ClaimSlotTag, compareClaimSlot,
   occurrenceFresh, scopeFresh, activationCount, instanceText, renameInstanceName,
-  ActivationRole, IterationTag, iterationList, lookupRun, compareScopeOccurrenceId, breadthUnitKey, busyUnmark, allTokens, orderedSize, orderedGetD,
+  ActivationRole, activationRoleIsElement, iterationList, runningIn, lookupRun, compareScopeOccurrenceId, breadthUnitKey, busyUnmark, allTokens, orderedSize, orderedGetD,
   stands, reachUnmark, tokenReach, idleReportedScopes, idleSeedOf, orderedGet,
   occurrenceOf, compareOccurrenceKey,
   compareActivationSlot, compareInstanceName, sameInstanceName, type ReportList, unitRoot, UnitRootTag, root, parkedList,
-  occurrenceIdScope,
+  occurrenceIdScope, continuationBody, instanceFacts,
 } from "../state.js";
 import { offerCounted } from "../hooks.js";
 import { eraseRange } from "../state/range.js";
 import { instanceCallDepth } from "../state/call-depth.js";
+import { dropTransients } from "../state/variables.js";
 import { renameId, type Rename, renameScope, renameTouched, touchedArrivals } from "../state/rename.js";
 import { orderKey, runPositions, type RunLog } from "./order.js";
 
 /** The draft as the transition of the unit `unit`, the draft and the write log emptied. */
 export function journalDraft(unit: UnitKey, cause: Cause, element: ElementId | null, owner: ScopeOccurrenceId, state: State): State {
-  const { draft } = state;
-  const transition: Transition = { cause, element, owner, started: draft.started, ended: draft.ended, ready: draft.ready,
-    activated: draft.activated, ...(draft.instances === undefined ? {} : { instances: draft.instances }) };
   return {
-    ...state, transitions: orderedInsert(state.transitions, unit, transition, compareUnitKey), offerRounds: offerCounted(state, unit),
+    ...state, transitions: orderedInsert(state.transitions, unit, draftTransition(state.draft, cause, element, owner), compareUnitKey), offerRounds: offerCounted(state, unit),
     draft: emptyDraft, writes: [],
   };
 }
@@ -47,18 +45,6 @@ function byRun<T>(position: (unit: UnitKey) => number, entries: OrderedMap<UnitK
 
 // Compaction at commit (DC12)
 
-/** Lean's `Continuation.body?`: the Multi-Instance body occurrence an instance's occurrence completes into, else `null`. */
-export function continuationBody(continuation: Continuation): OccurrenceId | null {
-  switch (continuation.tag) {
-    case ContinuationTag.MultiInstance:
-      return continuation.body;
-    case ContinuationTag.Flow:
-    case ContinuationTag.Compensation:
-      return null;
-  }
-  return assertNever(continuation);
-}
-
 /** Lean's `Continuation.rekey`: a continuation with its identities renamed. */
 function continuationRekey(
   occurrence: (id: OccurrenceId) => OccurrenceId, scope: (key: ScopeOccurrenceId) => ScopeOccurrenceId, continuation: Continuation,
@@ -69,7 +55,7 @@ function continuationRekey(
     case ContinuationTag.MultiInstance:
       return { ...continuation, body: occurrence(continuation.body) };
     case ContinuationTag.Compensation:
-      return { ...continuation, run: scope(continuation.run) };
+      return { ...continuation, home: scope(continuation.home) };
   }
   return assertNever(continuation);
 }
@@ -234,25 +220,17 @@ function counterEntry(next: [ClaimSlot, number][], slot: ClaimSlot, base: () => 
  * occurrence carrying the activation is found under its public key in the reference index (`refs`), one lookup.
  */
 function instanceItem(state: State, issue: Issue, slot: ActivationSlot): readonly [OccurrenceId, number] | null {
-  switch (slot.role) {
-    case ActivationRole.MultiInstanceBody:
-    case ActivationRole.Job:
-      return null;
-    case ActivationRole.Element: {
-      const id = orderedGet(state.refs, { processInstanceId: slot.processInstance, element: slot.element, activation: issue, role: ActivationRole.Element },
-        compareOccurrenceKey);
-      const occurrence = id === undefined ? null : occurrenceOf(state, id);
-      if (occurrence === null) return null;
-      const body = continuationBody(occurrence.continuation);
-      if (body === null) return null;
-      const run = lookupRun(state.slots.multiInstances, body);
-      if (run === null) return null;
-      const item = iterationList(run).findIndex((iteration) =>
-        iteration.tag === IterationTag.Active && compareScopeOccurrenceId(iteration.scope, occurrence.scope) === 0);
-      return item < 0 ? null : [body, item] as const;
-    }
-  }
-  return assertNever(slot.role);
+  if (!activationRoleIsElement(slot.role)) return null;
+  const id = orderedGet(state.refs, { processInstanceId: slot.processInstance, element: slot.element, activation: issue, role: ActivationRole.Element },
+    compareOccurrenceKey);
+  const occurrence = id === undefined ? null : occurrenceOf(state, id);
+  if (occurrence === null) return null;
+  const body = continuationBody(occurrence.continuation);
+  if (body === null) return null;
+  const run = lookupRun(state.slots.multiInstances, body);
+  if (run === null) return null;
+  const item = iterationList(run).findIndex((iteration) => runningIn(iteration) === occurrence.scope);
+  return item < 0 ? null : [body, item] as const;
 }
 
 /**
@@ -467,18 +445,18 @@ function pruneLeft(state: State): State["activations"] {
 }
 
 /**
- * Lean's `boundIdentities`: refuse a committed state that names a called instance past `Bounds.instanceIdentityBytes`
- * (OD14). A Call refuses such an instance when it invokes it (`invoke`) by the number its activation takes if no unit
- * yet to run issues another of its counter before it, which under `orderInvariant` the commit may raise
- * (`ctxProvisional`); this refuses that rest once the commit has resolved the name. It reads only the names the
- * closure's journal starts an occurrence in that a standing scope occurrence still calls (`calledIn`), each a lookup,
- * and none when the state calls no instance: a called instance the closure entered that still stands began its none
- * start in this closure under its name (`invoke` signals that begin in the root it enters), and every name its start
- * state calls is within the bound, as the commit that made that state, or the host's decode of it, checked.
+ * Lean's `boundIdentities`: refuse a closure that entered a called instance whose name the commit resolves past
+ * `Bounds.instanceIdentityBytes` (OD14), whether the instance still stands or ended in the closure, and no schedule
+ * changes the number the commit gives its Call's activation. The journal's instance facts give the name of every
+ * instance the closure entered (`enterCalled`), one that begins nothing in the closure included, as a called start marked
+ * `asyncBefore` stands its job instead (`invoke`, R-37); reading them, not the standing scope occurrences, keeps the
+ * check to what the closure created (DC21). A name the start state calls is within the bound, as the commit that made
+ * that state, or the host's decode of it, checked. The process instance's own name is the host's. Under
+ * `declarationDepthFirst` the Call refused such a name already (`ctxNameFits`).
  */
 export function boundIdentities(bound: number, state: State): Outcome {
-  if (state.calledIn !== null && state.journal.some((transition) => transition.started.some(({ occurrence: { processInstanceId: name } }) =>
-    orderedGetD(state.calledIn, name, compareInstanceName, 0) !== 0 && utf8ByteSize(instanceText(name)) > bound))) {
+  if (state.journal.some((transition) => instanceFacts(transition).some(({ processInstanceId: name }) =>
+    !sameInstanceName(name, state.instanceId) && utf8ByteSize(instanceText(name)) > bound))) {
     return failed(FailureTag.Unsupported, "instance-identity-bound"); // dynamic-only(capacity): a Call's activation number grows with its closure
   }
   return committed(state);
@@ -487,11 +465,11 @@ export function boundIdentities(bound: number, state: State): Outcome {
 /**
  * Lean's `idleCandidates`: the scope occurrences a settled closure may leave idle, those `state` reports under any unit
  * (the seed unit's in `idleSeed`) and those its queued tokens, which the commit drops (`dropped`), kept busy; the ones
- * standing.
+ * standing that are no frame (`idleSeedOf`).
  */
 function idleCandidates(state: State, dropped: readonly ScopeOccurrenceId[]): ScopeOccurrenceId[] {
   return [...orderedEntries(state.idleSeed).map(([scope]) => scope), ...idleReportedScopes(state.idled), ...dropped]
-    .filter((scope) => orderedGet(state.scopes, scope, compareScopeOccurrenceId) !== undefined);
+    .filter((scope) => orderedGet(state.scopes, scope, compareScopeOccurrenceId)?.frame === false);
 }
 
 /**
@@ -522,7 +500,7 @@ export function orderJournal(schedule: BranchSchedule, start: State, state: Stat
   const dropped = allTokens(state).slice(0, orderedSize(state.queuedTokens));
   const busyCount = busyUnmark(state.busyCount, dropped.map((token) => token.scope));
   return compactAt(schedule, start, position, {
-    ...state, journal: byRun(position, state.transitions), intents: byRun<readonly BroadcastIntent[]>(position, state.outboxes).flat(),
+    ...dropTransients(state), journal: byRun(position, state.transitions), intents: byRun<readonly BroadcastIntent[]>(position, state.outboxes).flat(),
     transitions: null, offerRounds: null, outboxes: null, queuedTokens: null, queuedSignals: null, draft: emptyDraft, busyCount,
     reachIn: reachUnmark(state.reachIn, dropped.flatMap(tokenReach)),
     idled: null, idleSeed: idleSeedOf(busyCount, idleCandidates(state, dropped.map((token) => token.scope))), tokensIn: null,

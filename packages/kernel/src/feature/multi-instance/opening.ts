@@ -22,10 +22,10 @@ export function sequential(mode: MultiInstanceMode): boolean {
 /**
  * The instances to begin now: every waiting one in parallel, else the first waiting one once none runs. Instances begin
  * in item order and never wait again, so the waiting ones are those from the begun count on, and the running ones are
- * the begun ones not completed.
+ * the begun ones neither completed nor terminated.
  */
-export function opening(mode: MultiInstanceMode, run: Pick<MultiInstanceRun, "iterations" | "begun" | "completed">): readonly number[] {
+export function opening(mode: MultiInstanceMode, run: Pick<MultiInstanceRun, "iterations" | "begun" | "completed" | "terminated">): readonly number[] {
   const total = orderedSize(run.iterations);
   if (!sequential(mode)) return Array.from({ length: total - run.begun }, (_, offset) => run.begun + offset);
-  return run.completed < run.begun || run.begun >= total ? [] : [run.begun];
+  return run.completed + run.terminated < run.begun || run.begun >= total ? [] : [run.begun];
 }

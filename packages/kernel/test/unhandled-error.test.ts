@@ -75,6 +75,12 @@ test("the standards reading also fails an instance whose other paths are still o
   assert.deepEqual(valuesOf(state.openItems), []);
 });
 
+test("the thrower of an Error that fails the instance is cancelled with the instance, with no leave of its own", () => {
+  const state = committed(failUnmatched(withSibling(thrower([])(base()))));
+  const cancelled = state.journal.map((transition) => transition.ended.map(([occurrence]) => occurrence.element).sort()).filter((ended) => ended.length > 0);
+  assert.deepEqual(cancelled, [["T", "W"]]);
+});
+
 test("under CIB's reading an uncaught Error ends only its path, and the instance completes when nothing remains", () => {
   assert.equal(committed(failUnmatched(withOptions(thrower([])(base()), cib))).status, "completed");
   const forked = committed(failUnmatched(withOptions(withSibling(thrower(reservation)(base())), cib), result));
@@ -157,7 +163,7 @@ function calling(outputs: Json[]): Json {
   const called = append(task(activity("T", callWork()))(base()),
     start("CS", null), activity("CT", serviceWork(), { outputs, boundaries: [boundary("CB", errorTrigger({ code: "CAUGHT" }))] }),
     end("CE"));
-  const program = withFlows({ ...called, processes: [{ definition: definitionRef("Called"), children: ["CS", "CT", "CE"], variables: [], executable: true, declarations: [], priorities: { job: null, task: null } }] },
+  const program = withFlows({ ...called, processes: [{ definition: definitionRef("Called"), children: ["CS", "CT", "CE"], variables: [], executable: true, declarations: [], priorities: { job: null, task: null }, listeners: [] }] },
     flow("cf1", "CS", "CT"), flow("cf2", "CT", "CE"), flow("cfb", "CB", "CE"));
   return withOptions(program, cib);
 }

@@ -118,7 +118,29 @@
         "raiseError",
         "raiseEscalation",
         "suspend",
-        "activate"
+        "activate",
+        "modify",
+        "setJobDuedate",
+        "recalculateJobDuedate",
+        "deleteJob",
+        "createIncident",
+        "resolveIncident",
+        "updateUserTask",
+        "migrate"
+      ]
+    },
+    "modifyInstruction": {
+      "enum": [
+        "start",
+        "cancel",
+        "cancelAll"
+      ]
+    },
+    "placementSite": {
+      "enum": [
+        "before",
+        "after",
+        "flow"
       ]
     },
     "effectOutcome": {
@@ -146,7 +168,8 @@
         "running",
         "completed",
         "cancelled",
-        "failed"
+        "failed",
+        "terminated"
       ]
     },
     "failure": {
@@ -160,9 +183,10 @@
     "scopeRole": {
       "enum": [
         "processInstance",
-        "activity",
+        "element",
         "multiInstanceBody",
         "multiInstanceInstance",
+        "multiInstanceInstanceJob",
         "multiInstanceBodyCompensationContext",
         "compensationContext"
       ]
@@ -283,6 +307,12 @@
             "perInstance"
           ]
         },
+        "cancelledInstanceCompensation": {
+          "enum": [
+            "notCompensable",
+            "compensable"
+          ]
+        },
         "transactionMethods": {
           "enum": [
             "compensateOnly",
@@ -299,6 +329,12 @@
           "enum": [
             "withoutOutflow",
             "completesNormally"
+          ]
+        },
+        "interruptedScopeEnd": {
+          "enum": [
+            "terminated",
+            "completed"
           ]
         },
         "unhandledError": {
@@ -331,7 +367,7 @@
             "loopReferences"
           ]
         },
-        "effectResultValues": {
+        "localValues": {
           "enum": [
             "outputSet",
             "activityLocals"
@@ -401,6 +437,12 @@
           "enum": [
             "edge",
             "eachWrite"
+          ]
+        },
+        "overtakenFiring": {
+          "enum": [
+            "refused",
+            "dropped"
           ]
         },
         "malformedTimer": {
@@ -534,6 +576,12 @@
             "refused",
             "built"
           ]
+        },
+        "taskOperations": {
+          "enum": [
+            "refused",
+            "taskService"
+          ]
         }
       }
     },
@@ -552,6 +600,7 @@
         "boundary.escalation.duplicate",
         "boundary.escalation.host",
         "boundary.link",
+        "boundary.payloadHostLocal",
         "boundary.terminate",
         "boundary.withoutDefinition",
         "codec.duplicateField",
@@ -669,6 +718,7 @@
         "flow.condition.foreign",
         "flow.conditionalOutflow",
         "flow.eventSubProcess",
+        "flow.heldFrame",
         "flow.notImmediate",
         "flow.soleConditionalOutflow",
         "gateway.eventBased.asyncAfter",
@@ -684,27 +734,45 @@
         "gateway.neitherMergeNorSplit",
         "il.reference",
         "job.asynchronous.boundary",
+        "job.asynchronous.calledStart",
+        "job.asynchronous.compensationBoundary",
         "job.asynchronous.compensationHandler",
         "job.asynchronous.effectHost",
         "job.asynchronous.event",
+        "job.asynchronous.eventBasedTarget",
         "job.asynchronous.eventSubProcess",
-        "job.asynchronous.gateway",
         "job.asynchronous.implicitStart",
-        "job.asynchronous.multiInstanceAfter",
+        "job.asynchronous.instanceEventSubProcess",
+        "job.asynchronous.link",
         "job.asynchronous.multiInstanceBody",
         "job.asynchronous.multiInstanceInstance",
         "job.asynchronous.noOutflow",
+        "job.asynchronous.noOutflowScope",
+        "job.asynchronous.scopeOutflows",
         "job.asynchronous.start",
         "job.exclusive",
         "job.priority",
         "job.priorityOverride",
         "job.retryCycle",
+        "job.retryCycleExpression",
         "job.retryCycleRepeated",
         "link.catch",
         "link.catchWithIncoming",
         "link.duplicateCatch",
         "link.throwWithOutgoing",
+        "listener.execution.blankHandler",
+        "listener.execution.compensated",
+        "listener.execution.eventSubProcess.error",
+        "listener.execution.externalTask",
+        "listener.execution.field",
+        "listener.execution.flowScopeInterrupted",
+        "listener.execution.handlerTooLong",
+        "listener.execution.interruptedOutputs",
+        "listener.execution.process",
+        "listener.execution.profile",
+        "listener.execution.script",
         "mapping.expression",
+        "mapping.literalOutsideDomain",
         "mapping.local",
         "mapping.parameter.script",
         "mapping.structuredParameter",
@@ -743,6 +811,7 @@
         "multiInstance.itemNamedLikeCounter",
         "multiInstance.itemWithoutCollection",
         "multiInstance.mappings",
+        "multiInstance.outflowReadsInstance",
         "multiInstance.outputDataItem",
         "multiInstance.ownInputReadsInstance",
         "multiInstance.withoutCount",
@@ -752,6 +821,7 @@
         "process.notExecutable",
         "process.withoutStart",
         "profile.abnormalScopeEnd.withoutOutflow",
+        "profile.branchSchedule.orderInvariant",
         "profile.callBindingTime.invocation",
         "profile.compensationHandlerFailure.selected",
         "profile.compensationOrder.allAtOnce",
@@ -759,11 +829,13 @@
         "profile.errorExitCompensation.compensatesContained",
         "profile.handlerEscalation.reentersHandler",
         "profile.inclusiveJoinReach.outgoingOnly.orderInvariant",
+        "profile.interruptedScopeEnd.terminated",
         "profile.messageNames.addresses.orderInvariant",
         "profile.multiInstanceCollection.sequentialReread",
         "profile.multiInstanceCompensation.perInstance",
         "profile.multiInstanceCount.integer",
         "profile.multiInstanceCounters.cibLocals",
+        "profile.multiInstanceCounters.cibLocals.abnormalEnd",
         "profile.multiInstanceCounters.cibLocals.orderInvariant",
         "profile.multiInstanceCounters.none",
         "profile.multiInstanceInputFailure.hold",
@@ -799,6 +871,7 @@
         "source.dataSets",
         "source.doctype",
         "source.emptyCode",
+        "source.emptyInputOutput",
         "source.encoding",
         "source.extensionAlias",
         "source.flowIncidence",
@@ -846,7 +919,9 @@
         "throw.compensation.notActivity",
         "throw.condition",
         "throw.error.message",
+        "throw.error.textOutsideDomain",
         "throw.error.withoutCode",
+        "throw.escalation.codeOutsideDomain",
         "throw.escalation.withoutCode",
         "throw.intermediate.cancel",
         "throw.intermediate.error",
@@ -854,10 +929,10 @@
         "throw.link",
         "throw.message.asynchronous",
         "throw.message.bound",
+        "throw.message.connector",
         "throw.message.field",
         "throw.message.implementation",
         "throw.message.ioMapping",
-        "throw.message.listener",
         "throw.message.payload",
         "throw.message.resultVariable",
         "throw.message.unbound",
@@ -875,6 +950,7 @@
         "timer.withoutTime",
         "value.date",
         "value.double",
+        "value.opaque",
         "work.call.ambiguous",
         "work.call.binding",
         "work.call.bindingExpression",
@@ -883,6 +959,7 @@
         "work.call.calledElementExpression",
         "work.call.calledElementUnbound",
         "work.call.calledProcessMissing",
+        "work.call.calledWithoutNoneStart",
         "work.call.cycle",
         "work.call.dataAcrossDeployments",
         "work.call.dataCorrespondence",
@@ -914,7 +991,10 @@
         "work.script.sourceExpression",
         "work.send",
         "work.service.blankImplementation",
-        "work.service.externalErrorDefinition",
+        "work.service.connector",
+        "work.service.externalErrorDefinition.expression",
+        "work.service.externalErrorDefinition.variables",
+        "work.service.externalOutflows",
         "work.service.externalProperties",
         "work.service.implementationTooLong",
         "work.service.resultVariable",
@@ -932,7 +1012,9 @@
         "work.user.formKey",
         "work.user.formRef",
         "work.user.name",
-        "work.user.priority"
+        "work.user.priority",
+        "work.user.property",
+        "work.user.timeoutListener"
       ]
     }
   }

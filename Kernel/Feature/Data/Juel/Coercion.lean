@@ -159,8 +159,27 @@ def decimalText (text : String) : Eval (Int × Int) :=
 
 /-! ## Values -/
 
+mutual
+/-- Whether `value` is or holds an opaque value at any depth. -/
+def holdsOpaque : Value → Bool
+  | .opaque _ => true
+  | .list items => itemsHoldOpaque items
+  | .map entries => entriesHoldOpaque entries
+  | .null _ | .bool _ | .int _ _ | .decimal _ _ | .double _ | .date _ | .string _ | .stringList _ => false
+
+def itemsHoldOpaque : List Value → Bool
+  | [] => false
+  | item :: items => holdsOpaque item || itemsHoldOpaque items
+
+def entriesHoldOpaque : List (String × Value) → Bool
+  | [] => false
+  | (_, value) :: entries => holdsOpaque value || entriesHoldOpaque entries
+end
+
 /-- A context value as Java sees it: an Integer of the class it was stored with, a typed null as Java's `null`, a
-`stringList` as the ArrayList of Strings it is in CIB. -/
+`stringList` as the ArrayList of Strings it is in CIB. An opaque value, and a List or Map holding one at any depth, is
+refused: a member read, `equals` and `contains` would read the content of the Java object CIB deserializes, which the
+host holds, so JUEL never holds an opaque value. -/
 def fromValue : Value → Eval JVal
   | .null _ => .ok .null
   | .bool value => .ok (.bool value)
@@ -170,8 +189,12 @@ def fromValue : Value → Eval JVal
   | .double _ | .date _ => limit "value-kind"
   | .string value => .ok (.string value)
   | .stringList items => .ok (.list (items.map Value.string))
-  | .list items => .ok (.list items)
-  | .map entries => .ok (.map entries)
+  -- dynamic-only(mechanism CIB-LIM-0196): the kernel never holds an opaque value's content
+  | .list items => if itemsHoldOpaque items then limit "value-opaque" else .ok (.list items)
+  -- dynamic-only(mechanism CIB-LIM-0196): the kernel never holds an opaque value's content
+  | .map entries => if entriesHoldOpaque entries then limit "value-opaque" else .ok (.map entries)
+  -- dynamic-only(mechanism CIB-LIM-0196): the kernel never holds an opaque value's content
+  | .opaque _ => limit "value-opaque"
 
 /-- A result as the Multi-Instance count and collection sites read it, before the domain predicate: any Integer within
 ±(2^53−1), the bound the TypeScript kernel's numbers share, of the class it evaluated to as `portable` keeps it, and a

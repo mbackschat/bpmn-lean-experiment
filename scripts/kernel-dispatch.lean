@@ -44,6 +44,8 @@ def owners : List (Name × List Name) := [
   (`Kernel.Signal, [`Kernel.Step, `Kernel.Laws.Step, `Kernel.Proofs.Step]),
   (`Kernel.Continuation, [`Kernel.Step, `Kernel.Laws.Step, `Kernel.Proofs.Step]),
   (`Kernel.HostRequest, [`Kernel.Step, `Kernel.Laws.Step, `Kernel.Proofs.Step]),
+  (`Kernel.VariableOp, [`Kernel.Feature.Data, `Kernel.Laws.Data, `Kernel.Proofs.Step]),
+  (`Kernel.Halt, [`Kernel.Step, `Kernel.Laws.Step, `Kernel.Proofs.Step]),
   (`Kernel.Raised, [`Kernel.Feature.Propagation, `Kernel.Feature.Subscriptions, `Kernel.Laws.Propagation,
     `Kernel.Laws.Subscriptions, `Kernel.Proofs.Step]),
   (`Kernel.OpenKind, [`Kernel.Proofs.Step]),
@@ -62,7 +64,25 @@ def owners : List (Name × List Name) := [
   (`Kernel.JuelCall, [`Kernel.Feature.Data, `Kernel.Admission.Data, `Kernel.Laws.Data, `Kernel.Proofs.Step]),
   (`Kernel.JuelMethod, [`Kernel.Feature.Data, `Kernel.Admission.Data, `Kernel.Laws.Data, `Kernel.Proofs.Step]),
   (`Kernel.Feature.Data.Juel.JVal, [`Kernel.Feature.Data, `Kernel.Laws.Data, `Kernel.Proofs.Step]),
-  (`Kernel.Population.Command, [`Kernel.Population, `Kernel.Laws.Population, `Kernel.Proofs.Step])]
+  (`Kernel.Population.Command, [`Kernel.Population, `Kernel.Laws.Population, `Kernel.Proofs.Step]),
+  (`Kernel.JobPhase, [`Kernel.Feature.Subscriptions, `Kernel.Laws.Subscriptions, `Kernel.Proofs.Step]),
+  (`Kernel.Token, [`Kernel.Step, `Kernel.Laws.Step, `Kernel.Laws.State, `Kernel.Proofs.Step]),
+  (`Kernel.DeferredAction, [`Kernel.Step, `Kernel.Laws.Step, `Kernel.Proofs.Step]),
+  (`Kernel.Outputs, [`Kernel.Step.Outputs]),
+  (`Kernel.ItemSite, [`Kernel.State, `Kernel.Feature.Subscriptions, `Kernel.Laws.State, `Kernel.Laws.Subscriptions,
+    `Kernel.Proofs.Step]),
+  (`Kernel.InstanceStatus, [`Kernel.Laws.State]),
+  (`Kernel.Iteration, [`Kernel.State, `Kernel.Feature.MultiInstance, `Kernel.Laws.State, `Kernel.Laws.MultiInstance,
+    `Kernel.Proofs.MultiInstance]),
+  (`Kernel.Resume, [`Kernel.State, `Kernel.Feature.Compensation, `Kernel.Laws.State, `Kernel.Laws.Compensation]),
+  (`Kernel.WriteSource, [`Kernel.Run]),
+  (`Kernel.ScopeName, [`Kernel.Publish, `Kernel.Run]),
+  (`Kernel.TakeOrder, [`Kernel.Feature.Flow]),
+  (`Kernel.BranchSchedule, [`Kernel.Step, `Kernel.Feature.Flow, `Kernel.Feature.Compensation, `Kernel.Feature.MultiInstance,
+    `Kernel.Feature.Propagation.Throws, `Kernel.Admission.Flow.Concurrency, `Kernel.Admission.Flow.Order,
+    `Kernel.Admission.MultiInstance, `Kernel.Admission.Work, `Kernel.Admission.Profile, `Kernel.Laws.Step,
+    `Kernel.Laws.Flow, `Kernel.Laws.Compensation, `Kernel.Laws.MultiInstance, `Kernel.Laws.Propagation,
+    `Kernel.Proofs.MultiInstance.NumberedCompacts])]
 
 def guarded (type : Name) : Bool := owners.any (·.1 == type)
 
@@ -112,14 +132,23 @@ def generatedFromSeen (env : Environment) (laws declaration : Name) : Bool :=
       sources.any fun source => (declFromEqLikeName env (.str source suffix)).isSome
   | _ => false
 
+/-- The guarded type a `DecidableEq` or `BEq` instance compares, read from the type the instance declares: its name
+says only which type it was derived for after a prefix, and a guarded type's name can end another type's
+(`Kernel.Outputs` ends `Kernel.MultiInstanceOutputs`, an option enumeration). -/
+def comparedType (env : Environment) (candidate : Name) : Option Name := do
+  let target := (← env.find? candidate).type.getForallBody
+  let class_ ← target.getAppFn.constName?
+  guard (class_ == ``DecidableEq || class_ == ``BEq)
+  let type ← (← target.getAppArgs.back?).getAppFn.constName?
+  guard (guarded type)
+  return type
+
 /-- The guarded type a constant inspects directly, other than through a matcher. -/
 def directUse (env : Environment) (constant : Name) : Option Name :=
   match constant with
   | .str type suffix =>
     if guarded type && ["casesOn", "rec", "recOn", "brecOn", "ctorIdx", "toCtorIdx"].contains suffix then some type
-    else if suffix.startsWith "instDecidableEq" || suffix.startsWith "instBEq" then
-      (owners.find? fun (guardedType, _) => suffix.endsWith guardedType.getString!).map (·.1)
-        |>.filter fun _ => (env.find? constant).isSome
+    else if suffix.startsWith "instDecidableEq" || suffix.startsWith "instBEq" then comparedType env constant
     else none
   | _ => none
 

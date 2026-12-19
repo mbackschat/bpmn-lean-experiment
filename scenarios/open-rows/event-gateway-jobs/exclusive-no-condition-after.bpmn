@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL"
+             xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+             xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+             id="Definitions_ExclusiveNoConditionAfter" targetNamespace="urn:bpmn-lean:scenarios:event-gateway-jobs:ExclusiveNoConditionAfter">
+  <process id="Process_ExclusiveNoConditionAfter" name="An Exclusive Gateway with no true condition and no default, mark asyncAfter" isExecutable="true">
+    <startEvent id="Started" />
+    <exclusiveGateway id="Route" name="Route" gatewayDirection="Diverging" camunda:asyncAfter="true" />
+    <endEvent id="RoutedLeft" />
+    <endEvent id="RoutedRight" />
+    <sequenceFlow id="F1" sourceRef="Started" targetRef="Route" />
+    <sequenceFlow id="F2" sourceRef="Route" targetRef="RoutedLeft"><conditionExpression xsi:type="tFormalExpression">${x == 1}</conditionExpression></sequenceFlow>
+    <sequenceFlow id="F3" sourceRef="Route" targetRef="RoutedRight"><conditionExpression xsi:type="tFormalExpression">${x == 2}</conditionExpression></sequenceFlow>
+  </process>
+</definitions>

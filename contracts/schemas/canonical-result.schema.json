@@ -155,7 +155,8 @@
             "running",
             "completed",
             "cancelled",
-            "failed"
+            "failed",
+            "terminated"
           ]
         },
         "logicalTimeMs": {
@@ -246,7 +247,7 @@
           ]
         },
         "occurrence": {
-          "$ref": "https://bpmn-lean.local/schemas/scenario.schema.json#/$defs/occurrenceId"
+          "$ref": "https://bpmn-lean.local/schemas/scenario.schema.json#/$defs/publishedOccurrenceId"
         },
         "related": {
           "type": "array",
@@ -262,7 +263,7 @@
                 "$ref": "https://bpmn-lean.local/schemas/scenario.schema.json#/$defs/nonEmptyString"
               },
               "occurrence": {
-                "$ref": "https://bpmn-lean.local/schemas/scenario.schema.json#/$defs/occurrenceId"
+                "$ref": "https://bpmn-lean.local/schemas/scenario.schema.json#/$defs/publishedOccurrenceId"
               }
             }
           }
@@ -344,7 +345,7 @@
           ],
           "properties": {
             "id": {
-              "$ref": "https://bpmn-lean.local/schemas/scenario.schema.json#/$defs/occurrenceId"
+              "$ref": "https://bpmn-lean.local/schemas/scenario.schema.json#/$defs/publishedOccurrenceId"
             },
             "definition": {
               "oneOf": [
@@ -375,7 +376,7 @@
           ],
           "properties": {
             "id": {
-              "$ref": "https://bpmn-lean.local/schemas/scenario.schema.json#/$defs/occurrenceId"
+              "$ref": "https://bpmn-lean.local/schemas/scenario.schema.json#/$defs/publishedOccurrenceId"
             },
             "definition": {
               "oneOf": [
@@ -406,7 +407,7 @@
           ],
           "properties": {
             "id": {
-              "$ref": "https://bpmn-lean.local/schemas/scenario.schema.json#/$defs/occurrenceId"
+              "$ref": "https://bpmn-lean.local/schemas/scenario.schema.json#/$defs/publishedOccurrenceId"
             },
             "definition": {
               "oneOf": [
@@ -437,7 +438,7 @@
           ],
           "properties": {
             "id": {
-              "$ref": "https://bpmn-lean.local/schemas/scenario.schema.json#/$defs/occurrenceId"
+              "$ref": "https://bpmn-lean.local/schemas/scenario.schema.json#/$defs/publishedOccurrenceId"
             },
             "definition": {
               "oneOf": [
@@ -468,7 +469,7 @@
           ],
           "properties": {
             "id": {
-              "$ref": "https://bpmn-lean.local/schemas/scenario.schema.json#/$defs/occurrenceId"
+              "$ref": "https://bpmn-lean.local/schemas/scenario.schema.json#/$defs/publishedOccurrenceId"
             },
             "definition": {
               "oneOf": [
@@ -499,7 +500,7 @@
           ],
           "properties": {
             "id": {
-              "$ref": "https://bpmn-lean.local/schemas/scenario.schema.json#/$defs/occurrenceId"
+              "$ref": "https://bpmn-lean.local/schemas/scenario.schema.json#/$defs/publishedOccurrenceId"
             },
             "definition": {
               "oneOf": [
@@ -530,7 +531,7 @@
           ],
           "properties": {
             "id": {
-              "$ref": "https://bpmn-lean.local/schemas/scenario.schema.json#/$defs/occurrenceId"
+              "$ref": "https://bpmn-lean.local/schemas/scenario.schema.json#/$defs/publishedOccurrenceId"
             },
             "definition": {
               "oneOf": [
@@ -561,7 +562,7 @@
           ],
           "properties": {
             "id": {
-              "$ref": "https://bpmn-lean.local/schemas/scenario.schema.json#/$defs/occurrenceId"
+              "$ref": "https://bpmn-lean.local/schemas/scenario.schema.json#/$defs/publishedOccurrenceId"
             },
             "definition": {
               "oneOf": [
@@ -700,6 +701,21 @@
         },
         "inputs": {
           "$ref": "https://bpmn-lean.local/schemas/scenario.schema.json#/$defs/bindings"
+        },
+        "owner": {
+          "description": "Present exactly when an update set the task's owner (CIB-EXT-0065).",
+          "type": "string"
+        },
+        "delegationState": {
+          "description": "Present exactly when the task was delegated (CIB-EXT-0065).",
+          "enum": [
+            "pending",
+            "resolved"
+          ]
+        },
+        "locals": {
+          "description": "The task's own variables, present exactly when it has some (CIB-EXT-0065).",
+          "$ref": "https://bpmn-lean.local/schemas/scenario.schema.json#/$defs/bindings"
         }
       }
     },
@@ -800,7 +816,7 @@
           "type": "string"
         },
         "origin": {
-          "$ref": "https://bpmn-lean.local/schemas/scenario.schema.json#/$defs/occurrenceId"
+          "$ref": "https://bpmn-lean.local/schemas/scenario.schema.json#/$defs/publishedOccurrenceId"
         }
       },
       "oneOf": [
@@ -993,14 +1009,18 @@
       ]
     },
     "jobPhase": {
-      "description": "Which side of its element a job stands on: before, in place of an arrival (asyncBefore), or after its completion (asyncAfter).",
+      "description": "Which side of its element a job stands on: before, in place of an arrival (asyncBefore), after its completion (asyncAfter), finish, after the completion of an element with no outgoing flow (asyncAfter), whose run ends the path, instance, in place of a Multi-Instance instance's begin (its loop's asyncBefore), on the instance's own identity, or instanceAfter, after a Multi-Instance instance's completion (its loop's asyncAfter), whose run counts the instance, or delivery, a Signal thrown with camunda:async delivered to an intermediate catch or an Event-Based Gateway arm of its own instance, whose run fires it without the payload.",
       "enum": [
         "before",
-        "after"
+        "after",
+        "finish",
+        "instance",
+        "instanceAfter",
+        "delivery"
       ]
     },
     "jobFlow": {
-      "description": "The outgoing flow an asyncAfter job moves a token on; null for a before job, whose arrival flow CIB does not keep.",
+      "description": "The outgoing flow an asyncAfter job moves a token on; null for a before job, whose arrival flow CIB does not keep, for a finish job, which leaves by no flow, for an instance job, which begins its instance where its body generated it, and for an instanceAfter job, whose run counts its instance in its body.",
       "oneOf": [
         {
           "$ref": "https://bpmn-lean.local/schemas/scenario.schema.json#/$defs/nonEmptyString"
@@ -1011,12 +1031,18 @@
       ]
     },
     "jobPhaseFlow": {
-      "description": "A before job publishes no flow; an after job publishes the flow it leaves by.",
+      "description": "A before, finish, instance, instanceAfter or delivery job publishes no flow; an after job publishes the flow it leaves by.",
       "type": "object",
       "if": {
         "properties": {
           "phase": {
-            "const": "before"
+            "enum": [
+              "before",
+              "finish",
+              "instance",
+              "instanceAfter",
+              "delivery"
+            ]
           }
         }
       },
@@ -1230,9 +1256,10 @@
             },
             "role": {
               "enum": [
-                "activity",
+                "element",
                 "multiInstanceBody",
                 "multiInstanceInstance",
+                "multiInstanceInstanceJob",
                 "multiInstanceBodyCompensationContext",
                 "compensationContext"
               ]

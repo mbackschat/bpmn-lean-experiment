@@ -140,7 +140,7 @@ def staleKey : OccurrenceId := { scope := State.root, element := ⟨"E"⟩, ordi
 def staleComplete (f : FlowId) : State :=
   { instanceId := "I", scopeMap := (∅ : ScopeMap).insert State.root { id := State.root, element := none, position := 0 }
     occurrenceOrdinals := (∅ : TreeMap ScopeSlot Nat compare).insert { parent := State.root, element := ⟨"E"⟩ } 1
-    batchSignals := [.occur ⟨"E"⟩ State.root .outgoing [] .outward, .complete staleKey (.flows [f]) [] .outward]
+    batchSignals := [.occur ⟨"E"⟩ State.root .outgoing [] .outward, .complete staleKey (.flows [f]) (.values []) .outward]
     slots := { instances := rootInstances } }
 
 /-- The removed occurrence's number, the reservation's element and scope occurrence. -/
@@ -152,13 +152,13 @@ theorem unpaired_emit_rejected (f : FlowId) (ends : (topCalled program definitio
     (∃ named writes rule, Signal.occur staleOccurrence.element staleOccurrence.scope named writes rule ∈
         (staleComplete f).batchSignals) ∧
       (∃ writes rule, Signal.complete staleOccurrence.id (.flows [f]) writes rule ∈ (staleComplete f).batchSignals) ∧
-      ¬ PlacedLane (topCalled program definition) ((staleComplete f).emit [f] staleOccurrence.scope) := by
+      ¬ PlacedLane (topCalled program definition) ((staleComplete f).emit [f] staleOccurrence.scope none) := by
   refine ⟨⟨.outgoing, [], .outward, List.mem_cons_self ..⟩,
-    ⟨[], .outward, List.mem_cons_of_mem _ (List.mem_singleton_self _)⟩,
+    ⟨(.values []), .outward, List.mem_cons_of_mem _ (List.mem_singleton_self _)⟩,
     fun lane => ?_⟩
   rw [Laws.State.emit_eq] at lane
   exact rootOnly_misplaced program definition
-    (lane.tokens f State.root ⟨"T"⟩ (by simp [Laws.State.allQueuedTokens, staleComplete, staleOccurrence]) ends)
+    (lane.tokens f State.root none ⟨"T"⟩ (by simp [Laws.State.allQueuedTokens, staleComplete, staleOccurrence]) ends)
     (rootOnly_root rfl) (by simp [staleComplete, rootInstances]) (topCalled_placed program definition)
 
 /-- The key a first scope occurrence of `Y` takes below the process root. -/
@@ -188,7 +188,7 @@ def freshEntry : ScopeOccurrence :=
 under the process root. -/
 theorem unissued_enter_rejected :
     ¬ PlacedLane (topCalled program definition) (pendingFresh.enterScope ⟨"Y"⟩ State.root [] none).1 := fun lane => by
-  have entered := Laws.State.enterScope_eq pendingFresh ⟨"Y"⟩ State.root [] none
+  have entered := Laws.State.enterScope_eq (frame := false) pendingFresh ⟨"Y"⟩ State.root [] none
   have before : Laws.State.ScopesKeyed pendingFresh.scopeMap :=
     Laws.State.scopesKeyed_insert_at Laws.State.scopesKeyed_empty rfl
   have keyed : Laws.State.ScopesKeyed (pendingFresh.enterScope ⟨"Y"⟩ State.root [] none).1.scopeMap := by
@@ -241,7 +241,7 @@ theorem rootOnly_lane {s : State} (scopes : s.scopes = [{ id := State.root, elem
       rcases getElem?_insert_cases found with ⟨rfl, rfl⟩ | old
       · simp [Laws.State.root_eq]
       · simp at old, ?_, by simp [occurrences], by simp [parked],
-    by simp [compensation]⟩, by simp [tokens], ?_, ?_, ?_, ?_, ?_, ?_, by simp [compensation, Laws.State.Keyed.mem_values_iff], by simp [compensation],
+    by simp [compensation]⟩, by simp [tokens], ?_, ?_, ?_, ?_, by simp [compensation, Laws.State.Keyed.mem_values_iff], by simp [compensation],
     ?_, ?_, fun run member stands => absurd (only _ stands) (runs run member).1, ?_, ?_, by simp [parked],
     fun root member => by
       rw [instances] at member
@@ -269,14 +269,6 @@ theorem rootOnly_lane {s : State} (scopes : s.scopes = [{ id := State.root, elem
       change [_] = [] at resumes
       cases resumes
     · simp [compensation] at member
-  · intro host element scope queued; obtain ⟨_, _, same, _⟩ := signals _ queued
-    have reserves := (occur_apart same).2
-    change [] = _ at reserves
-    cases reserves
-  · intro occurrence gateway scope queued; obtain ⟨_, _, same, _⟩ := signals _ queued
-    have reserves := (occur_apart same).2
-    change [] = _ at reserves
-    cases reserves
   · intro _ _ _ _ _ occurrence member; simp [occurrences] at member
   · intro id leave queued
     obtain ⟨_, compensates⟩ := Laws.Step.mem_resumesOf.mp queued
@@ -370,7 +362,7 @@ def leftRunRecord : MultiInstanceRun :=
     strings := false, iterations := ∅ }
 
 /-- `leftRunRecord` alone. -/
-def leftRuns : MultiInstanceMap := (∅ : MultiInstanceMap).insert leftRunRecord.occurrence leftRunRecord.toRecord
+def leftRuns : MultiInstanceMap := (∅ : MultiInstanceMap).insert leftRunRecord.occurrence leftRunRecord.asRecord
 
 /-- The process root and `leftRunRecord`, whose `leftKey` was issued and left. -/
 def leftRun : State :=

@@ -71,7 +71,7 @@ def NamesVariable (criterion : CorrelationMatch) : Prop :=
 
 /-- A Decimal, a String list, a list or a map, which CIB's variable query refuses as an Object value. -/
 def ObjectValued : Value → Prop
-  | .decimal _ _ | .double _ | .date _ | .stringList _ | .list _ | .map _ => True
+  | .decimal _ _ | .double _ | .date _ | .stringList _ | .list _ | .map _ | .opaque _ => True
   | .null _ | .bool _ | .int _ _ | .string _ => False
 
 /-- Two criteria name one target: CIB's criteria are a map. -/
@@ -82,13 +82,15 @@ def Repeated (criteria : List CorrelationMatch) : Prop :=
 only root Message starts. Under `apiCriteria` a start-only publication with a variable criterion is rejected, as CIB
 fails it, and otherwise a variable criterion with an Object value is unsupported, as CIB rolls it back; under
 `modeledKey`, which reads a criterion only as a modeled key, a target other than a Process variable is unsupported. -/
-def ReadingRefuses : MessageCorrelation → Bool → List CorrelationMatch → Failure → Prop
-  | .apiCriteria, startOnly, criteria, failure =>
+def ReadingRefuses (correlation : MessageCorrelation) (startOnly : Bool) (criteria : List CorrelationMatch)
+    (failure : Failure) : Prop :=
+  match correlation with
+  | .apiCriteria =>
     (startOnly = true ∧ (∃ criterion ∈ criteria, NamesVariable criterion) ∧ failure = .rejected "criteria-start-only") ∨
     (¬ (startOnly = true ∧ ∃ criterion ∈ criteria, NamesVariable criterion) ∧
       (∃ criterion ∈ criteria, NamesVariable criterion ∧ ObjectValued criterion.expected) ∧
       failure = .unsupported "correlation-criterion-not-primitive")
-  | .modeledKey, _, criteria, failure =>
+  | .modeledKey =>
     (∃ criterion ∈ criteria, ∀ name, criterion.target ≠ .processVariable name) ∧
       failure = .unsupported "profile-message-correlation-api-criteria"
 
@@ -131,7 +133,8 @@ def KeyVerdict (evaluation : Evaluation) (verdict : Except Failure String) : Pro
     match value with
     | .string key =>
       (key ≠ "" ∧ verdict = .ok key) ∨ (key = "" ∧ verdict = .error (.unsupported "correlation-key-empty"))
-    | .null _ | .bool _ | .int _ _ | .decimal _ _ | .double _ | .date _ | .stringList _ | .list _ | .map _ =>
+    | .null _ | .bool _ | .int _ _ | .decimal _ _ | .double _ | .date _ | .stringList _ | .list _ | .map _
+    | .opaque _ =>
       verdict = .error (.unsupported "correlation-key-type")
   | .failure code =>
     (code = "unknown-variable" ∧ verdict = .error (.unsupported "correlation-key-unbound")) ∨

@@ -1,6 +1,7 @@
 module
 
-public import Kernel.Proofs.Former.PlacedAnchors
+public import Kernel.Proofs.Former.PlacedLane
+public import Kernel.Laws.Step.Elements
 
 /-! # Proofs: the former lanes, how the placement lane carries
 
@@ -14,6 +15,324 @@ since that work names issued scope occurrences only. Nothing executable imports 
 -/
 
 @[expose] public section
+
+/-! ## Proofs: the former lanes, where anchors place work
+
+What the placement lane (`Kernel.Proofs.Former.PlacedLane`) gives the anchors the features name. Under
+`ReferencesPlaced` a reference (`Laws.Flow.Linked`) keeps an element in its anchor's process (`linked_same`); what a lane
+state holds places its anchor where it lies (`anchoredBy_placed`), and so does what a held lane state held
+(`anchored_placed`). A path of `Laws.Compensation.InstanceLinked` keeps the instance root (`instanceLinked_root`), so a
+record stored where `Laws.Compensation.StoredFrom` says is placed where it is stored (`recordFrom_placed`).
+-/
+
+namespace Kernel.Proofs.Former
+
+open Kernel
+open Kernel.Laws.IL (definitionAt ReferencesPlaced)
+open Kernel.Laws.State (WellFormed scopeIds InstanceIn)
+open Kernel.Laws.Compensation (recordElements InstanceLinked RecordHeld RecordFrom Uncalled)
+
+/-! ## Instance roots -/
+
+/-- A scope occurrence an `InstanceLinked` edge may leave calls no instance in a lane state. -/
+theorem calledApart_uncalled {program : Program} {s : State} (apart : CalledApart program s) {entry : ScopeOccurrence}
+    (member : entry ∈ s.scopes) (free : Uncalled program s entry) : entry.calledInstance = none := by
+  cases called : entry.calledInstance with
+  | none => rfl
+  | some name =>
+    have split := apart entry member (by simp [called])
+    rcases free with none | ⟨element, named, isScope⟩ | ⟨owner, owns, link, isScope⟩
+    · rw [called] at none; cases none
+    · simp [Option.isNone_iff_eq_none.mp (split.1 element named)] at isScope
+    · simp [Option.isNone_iff_eq_none.mp (split.2 owner owns link)] at isScope
+
+/-- An `InstanceLinked` path keeps the instance root in a lane state. -/
+theorem instanceLinked_root {program : Program} {s : State} (formed : WellFormed program s)
+    (apart : CalledApart program s) {x y : ScopeOccurrenceId} (linked : InstanceLinked program s x y) :
+    s.instanceRoot x = s.instanceRoot y := by
+  induction linked with
+  | refl => rfl
+  | parent entry parent member link free => exact instanceRoot_child formed member (calledApart_uncalled apart member free) link
+  | owner entry owner member owns link free =>
+    exact instanceRoot_child formed member (calledApart_uncalled apart member free)
+      (formed.ownedBelow entry member owner owns link)
+  | symm _ back => exact back.symm
+  | trans _ _ left right => exact left.trans right
+
+/-- A scope occurrence's parent stands. -/
+theorem parent_present {program : Program} {s : State} (formed : WellFormed program s) {entry : ScopeOccurrence}
+    (member : entry ∈ s.scopes) {parent : ScopeOccurrenceId} (link : entry.parent = some parent) :
+    parent ∈ scopeIds s := by
+  have up := formed.rooted.2.2 entry member
+  have other : entry.id ≠ State.root := fun same => by
+    rw [(formed.rooted.2.1 entry member).mpr same] at link; cases link
+  exact Laws.State.Within.present (Laws.State.Within.through formed.distinct.scopes member link up other) formed.rooted.1
+
+/-- `PlacedLane.scopes`, read only where the parent stands, says of a well-formed state what it says unguarded: every
+parent stands there. -/
+theorem scopes_unguarded {program : Program} {s : State} (formed : WellFormed program s) :
+    (∀ entry ∈ s.scopes, ∀ element parent, entry.element = some element → entry.parent = some parent →
+      parent ∈ scopeIds s → PlacedIn program s element parent) ↔
+    ∀ entry ∈ s.scopes, ∀ element parent, entry.element = some element → entry.parent = some parent →
+      PlacedIn program s element parent :=
+  ⟨fun guarded entry member element parent named link =>
+    guarded entry member element parent named link (parent_present formed member link),
+   fun unguarded entry member element parent named link _ => unguarded entry member element parent named link⟩
+
+/-- The ends of an `InstanceLinked` path are one scope occurrence, or both stand. -/
+theorem instanceLinked_present {program : Program} {s : State} (formed : WellFormed program s)
+    {x y : ScopeOccurrenceId} (linked : InstanceLinked program s x y) : x = y ∨ x ∈ scopeIds s ∧ y ∈ scopeIds s := by
+  induction linked with
+  | refl => exact .inl rfl
+  | parent entry parent member link _ => exact .inr ⟨List.mem_map.mpr ⟨entry, member, rfl⟩, parent_present formed member link⟩
+  | owner entry owner member owns _ _ =>
+    exact .inr ⟨List.mem_map.mpr ⟨entry, member, rfl⟩, formed.owned.occurrenceScopes owner owns⟩
+  | symm _ back => exact back.imp Eq.symm And.symm
+  | trans _ _ left right =>
+    rcases left with rfl | ⟨here, there⟩ <;> rcases right with rfl | ⟨here', there'⟩
+    · exact .inl rfl
+    · exact .inr ⟨here', there'⟩
+    · exact .inr ⟨here, there⟩
+    · exact .inr ⟨here, there'⟩
+
+/-- A called root is its own instance root. -/
+theorem instanceRoot_called {program : Program} {s : State} (formed : WellFormed program s) {root : ScopeOccurrence}
+    (member : root ∈ s.scopes) {name : InstanceName} (called : root.calledInstance = some name) :
+    s.instanceRoot root.id = root.id := by
+  have reading := InstanceIn.called root name member called
+  rw [instanceRoot_chain reading formed.distinct.scopesKeyed reading.mem]
+  simp [chainRoot, called]
+
+/-- The process root is its own instance root. -/
+theorem instanceRoot_root {program : Program} {s : State} (formed : WellFormed program s) :
+    s.instanceRoot State.root = State.root := by
+  obtain ⟨entry, member, named⟩ := List.mem_map.mp formed.rooted.1
+  have parentless := (formed.rooted.2.1 entry member).mpr named
+  rw [← named]
+  cases called : entry.calledInstance with
+  | some name => exact instanceRoot_called formed member called
+  | none =>
+    have reading := InstanceIn.root entry member called parentless
+    rw [instanceRoot_chain reading formed.distinct.scopesKeyed reading.mem]
+    simp [chainRoot, called, named]
+
+/-- Two members of a list whose images are pairwise distinct are one when their images are. -/
+theorem nodup_map_unique {α β : Type} {f : α → β} :
+    ∀ {list : List α}, (list.map f).Nodup → ∀ {a b : α}, a ∈ list → b ∈ list → f a = f b → a = b
+  | [], _, _, _, inside, _, _ => absurd inside List.not_mem_nil
+  | _ :: rest, nodup, _, _, first, second, same => by
+    rw [List.map_cons, List.nodup_cons] at nodup
+    rcases List.mem_cons.mp first with rfl | inFirst <;> rcases List.mem_cons.mp second with rfl | inSecond
+    · rfl
+    · exact absurd (List.mem_map.mpr ⟨_, inSecond, same.symm⟩) nodup.1
+    · exact absurd (List.mem_map.mpr ⟨_, inFirst, same⟩) nodup.1
+    · exact nodup_map_unique nodup.2 inFirst inSecond same
+
+/-- Under unique element identifiers (`Laws.MultiInstance.IdsUnique`) `Program.element?` finds every element by its
+own identifier. -/
+theorem element?_member {program : Program} (ids : Laws.MultiInstance.IdsUnique program) {element : Element}
+    (member : element ∈ program.elements) : program.element? element.header.id = some element :=
+  Laws.IL.element?_unique member rfl fun _ other named => nodup_map_unique ids.headers other member named
+
+/-- An element of the process the instance entry of a called root records is placed in that called root. -/
+theorem placed_called {program : Program} {s : State} (formed : WellFormed program s)
+    {root : ScopeOccurrence} (member : root ∈ s.scopes) {name : InstanceName} (called : root.calledInstance = some name)
+    {entry : InstanceData} (inside : s.slots.instances[root.id]? = some entry) {element : ElementId}
+    (same : definitionAt program element = entry.definition) : PlacedIn program s element root.id :=
+  fun other found => by
+    rw [instanceRoot_called formed member called, inside] at found
+    rw [← Option.some.inj found]
+    exact same
+
+/-! ## Anchors -/
+
+/-- Every flow an element or boundary lists leaves it under `ReferencesPlaced`. -/
+theorem lists_source {program : Program} (refs : ReferencesPlaced program) {anchor : ElementId} {flow : FlowId}
+    (lists : Laws.Flow.Lists program anchor flow) : program.source? flow = some anchor := by
+  rcases lists with ⟨element, found, listed⟩ | ⟨host, member, envelope, rest⟩
+  · refine refs.outgoing anchor element found flow ?_
+    rcases listed with out | defaulted | ⟨header, payload, typed, offered⟩
+    · exact out
+    · obtain ⟨envelope, has, named⟩ := Option.bind_eq_some_iff.mp defaulted
+      exact refs.defaults anchor element envelope flow found has named
+    · rw [Laws.Step.gateway?_outgoing typed]
+      rcases offered with out | ⟨candidates, default, kind, chosen⟩
+      · exact out
+      · exact refs.candidates anchor element header payload candidates default found typed kind flow chosen
+  · obtain ⟨has, boundary, declared, rest⟩ := rest
+    obtain ⟨named, out⟩ := rest
+    exact named ▸ refs.declared_leaves member has declared flow out
+
+/-- A reference keeps an element in its anchor's process under `ReferencesPlaced`. -/
+theorem linked_same {program : Program} (refs : ReferencesPlaced program) {anchor element : ElementId}
+    (linked : Laws.Flow.Linked program anchor element) : definitionAt program element = definitionAt program anchor := by
+  rcases linked with rfl | ⟨child, inside, named⟩ | ⟨child, inside, named⟩ | ⟨host, envelope, found, rest⟩ |
+      ⟨flow, lists, ends⟩ | ⟨found, envelope, located, rest⟩
+  · rfl
+  · rw [← named]
+    exact refs.children anchor child inside
+  · rw [← named]
+    exact (refs.children element child inside).symm
+  · obtain ⟨has, boundary, declared, named⟩ := rest
+    rw [← named, refs.declared_placed (Laws.IL.element?_mem found) has declared, Laws.IL.element?_header found]
+  · obtain ⟨declared, member, leaves, enters⟩ := Laws.IL.source?_target? (lists_source refs lists) ends
+    rw [← enters, ← leaves]
+    exact refs.flows declared member
+  · obtain ⟨has, handler⟩ := rest
+    rw [refs.handlers found (Laws.IL.element?_mem located) envelope has element handler, Laws.IL.element?_header located]
+
+/-- An element a scope occurrence that stands declares (`State.childrenOf`) is placed there. -/
+theorem childrenOf_placed {program : Program} {s : State} (refs : ReferencesPlaced program)
+    (formed : WellFormed program s) (lane : PlacedLane program s) {scope : ScopeOccurrenceId} {child : Element}
+    (inside : child ∈ s.childrenOf program scope) (stands : scope ∈ scopeIds s) :
+    PlacedIn program s child.header.id scope := by
+  obtain ⟨entry, member, named⟩ := List.mem_map.mp stands
+  have found := Laws.State.scopeOf?_of_mem formed.distinct.scopesKeyed member
+  subst named
+  rcases Laws.State.childrenOf_cases inside with ⟨entry', found', called, rest⟩ | ⟨unbound, children⟩
+  · rw [found] at found'
+    cases found'
+    obtain ⟨bound, boundFound, definition, rest⟩ := rest
+    obtain ⟨binds, rest⟩ := rest
+    obtain ⟨process, processFound, top⟩ := rest
+    obtain ⟨name, calledName⟩ := Option.isSome_iff_exists.mp called
+    have defined : process.definition = definition := by simpa using List.find?_some processFound
+    exact placed_called formed member calledName boundFound
+      (by rw [refs.processChildren process (List.mem_of_find?_eq_some processFound) child top, binds, defined])
+  rw [found, Option.bind_some] at children
+  rcases elementOf : entry.element with _ | element
+  · rw [elementOf] at children
+    have rootId := (formed.rooted.2.1 entry member).mp ((lane.rootBare entry member).mp elementOf)
+    intro other found
+    rw [rootId, instanceRoot_root formed] at found
+    rw [refs.rootChildren child children]
+    exact ((lane.rootDefinition _ other found).mp rfl).symm
+  rw [elementOf] at children
+  refine PlacedIn.alike ?_ (refs.children element child children)
+  rcases parentOf : entry.parent with _ | parent
+  · rw [(lane.rootBare entry member).mpr parentOf] at elementOf
+    cases elementOf
+  rcases calledOf : entry.calledInstance with _ | name
+  · exact (lane.scopes entry member element parent elementOf parentOf (parent_present formed member parentOf)).rooted
+      (instanceRoot_child formed member calledOf parentOf)
+  obtain ⟨bound, boundFound⟩ := lane.placed.entered entry member (by simp [calledOf])
+  have notRoot : entry.id ≠ State.root := fun same => by
+    rw [(formed.rooted.2.1 entry member).mpr same] at parentOf
+    cases parentOf
+  have none := unbound entry found (by simp [calledOf]) bound boundFound
+  exact absurd ((lane.rootDefinition _ bound boundFound).mpr none) notRoot
+
+/-- An element at the top level of the process a called root runs (`Laws.Flow.CalledAnchor`) is placed there. -/
+theorem calledAnchor_placed {program : Program} {s : State} (refs : ReferencesPlaced program)
+    (formed : WellFormed program s) {anchor : ElementId} {scope : ScopeOccurrenceId}
+    (called : Laws.Flow.CalledAnchor program s anchor scope) : PlacedIn program s anchor scope := by
+  obtain ⟨rootFacts, entry, inside, rest⟩ := called
+  obtain ⟨root, member, named, isCalled⟩ := rootFacts
+  obtain ⟨process, processMem, rest⟩ := rest
+  obtain ⟨binds, child, top, childNamed⟩ := rest
+  obtain ⟨name, calledName⟩ := Option.isSome_iff_exists.mp isCalled
+  rw [← named]
+  exact placed_called formed member calledName (named ▸ inside)
+    (by rw [← childNamed, refs.processChildren process processMem child top, binds])
+
+/-- A record's subject and handler are among the elements it names. -/
+theorem subject_mem (record : Compensable) : record.subject ∈ recordElements record := by
+  rw [Laws.Compensation.recordElements_eq]
+  exact List.mem_cons_self ..
+
+theorem handler_mem {record : Compensable} {handler : ElementId} (named : record.handler = some handler) :
+    handler ∈ recordElements record := by
+  rw [Laws.Compensation.recordElements_eq, named]
+  simp
+
+/-- What a lane state holds places its anchor where it lies (`Laws.Flow.AnchoredBy`). -/
+theorem anchoredBy_placed {program : Program} {s : State} (refs : ReferencesPlaced program)
+    (formed : WellFormed program s) (lane : PlacedLane program s) {anchor : ElementId} {scope : ScopeOccurrenceId}
+    (anchored : Laws.Flow.AnchoredBy program s anchor scope) (stands : scope ∈ scopeIds s) :
+    PlacedIn program s anchor scope := by
+  rcases anchored with ⟨occurrence, member, rfl, rfl⟩ | ⟨entry, member, named, link⟩ | ⟨-, child, inside, rfl⟩ | called |
+      ⟨run, member, rfl, rfl⟩ | ⟨run, member, rfl, rest⟩
+  · exact lane.placed.occurrences occurrence member
+  · rcases link with link | ⟨rfl, free⟩
+    · exact lane.scopes entry member anchor scope named link (parent_present formed member link)
+    rcases parentOf : entry.parent with _ | parent
+    · rw [(lane.rootBare entry member).mpr parentOf] at named
+      cases named
+    exact (lane.scopes entry member anchor parent named parentOf (parent_present formed member parentOf)).rooted
+      (instanceRoot_child formed member free parentOf)
+  · exact childrenOf_placed refs formed lane inside stands
+  · exact calledAnchor_placed refs formed called
+  · exact lane.runs run member stands
+  · obtain ⟨completion, record, pending, names⟩ := rest
+    refine lane.pending run member stands record (Laws.State.Keyed.mem_values_iff.mpr ⟨completion, pending⟩) anchor ?_
+    rcases names with rfl | named
+    · exact subject_mem record
+    · exact handler_mem named
+
+/-- Work anchored where a scope occurrence that stands lies, read under the lane (`Laws.Flow.Anchored`), is placed
+there. -/
+theorem anchored_placed {program : Program} {s : State} (refs : ReferencesPlaced program)
+    (formed : WellFormed program s) (lane : PlacedLane program s) {element : ElementId} {scope : ScopeOccurrenceId}
+    (anchored : Laws.Flow.Anchored (fun t => WellFormed program t ∧ PlacedLane program t) program s element scope)
+    (stands : scope ∈ scopeIds s) : PlacedIn program s element scope := by
+  obtain ⟨anchor, linked, source⟩ := anchored
+  refine PlacedIn.alike ?_ (linked_same refs linked)
+  rcases source with here | ⟨held, holds, rest⟩
+  · exact anchoredBy_placed refs formed lane here stands
+  obtain ⟨-, scopes, instances, there⟩ := rest
+  have present : scope ∈ scopeIds held := by
+    obtain ⟨entry, member, named⟩ := List.mem_map.mp stands
+    exact List.mem_map.mpr ⟨entry, scopes entry member, named⟩
+  have placed : PlacedIn program held anchor scope := by
+    rcases there with by_ | ⟨raised, origin, queued, rest⟩
+    · exact anchoredBy_placed refs holds.1 holds.2 by_ present
+    · obtain ⟨rfl, rfl⟩ := rest
+      exact holds.2.raises raised origin queued present
+  exact placed.transport instances (instanceRoot_wider formed stands holds.1.distinct.scopesKeyed scopes).symm
+
+/-! ## Stored records -/
+
+/-- Elements a record a lane state holds names, where `Laws.Compensation.RecordHeld` says, are placed where it is
+linked to. -/
+theorem recordHeld_placed {program : Program} {s : State} (formed : WellFormed program s) (lane : PlacedLane program s)
+    {elements : List ElementId} {scope : ScopeOccurrenceId} (held : RecordHeld program s elements scope)
+    (stands : scope ∈ scopeIds s) : ∀ element ∈ elements, PlacedIn program s element scope := by
+  obtain ⟨source, at_, holding, rest⟩ := held
+  obtain ⟨linked, names⟩ := rest
+  intro element named
+  have present : at_ ∈ scopeIds s := by
+    rcases instanceLinked_present formed linked with same | ⟨here, _⟩
+    · exact same ▸ stands
+    · exact here
+  have placed : PlacedIn program s element at_ := by
+    rcases holding with ⟨retained, rfl⟩ | ⟨run, member, pending, rfl⟩
+    · exact lane.records source retained present element (names element named)
+    · exact lane.pending run member present source pending element (names element named)
+  exact placed.rooted (instanceLinked_root formed lane.calledApart linked).symm
+
+/-- A record stored where `Laws.Compensation.RecordFrom` says is placed where it is stored. -/
+theorem recordFrom_placed {program : Program} {s : State} (refs : ReferencesPlaced program)
+    (formed : WellFormed program s) (lane : PlacedLane program s) {record : Compensable} {scope : ScopeOccurrenceId}
+    (from_ : RecordFrom program s record scope) (stands : scope ∈ scopeIds s) :
+    ∀ element ∈ recordElements record, PlacedIn program s element scope := by
+  rcases from_ with held | ⟨occurrence, member, subject, rest⟩
+  · exact recordHeld_placed formed lane held stands
+  obtain ⟨linked, handled, children⟩ := rest
+  have here : PlacedIn program s occurrence.element scope :=
+    PlacedIn.rooted (show PlacedIn program s occurrence.element occurrence.scope from lane.placed.occurrences occurrence member)
+      (instanceLinked_root formed lane.calledApart linked).symm
+  intro element named
+  rw [Laws.Compensation.recordElements_eq] at named
+  rcases List.mem_cons.mp named with rfl | named
+  · exact subject ▸ here
+  rcases List.mem_append.mp named with handler | child
+  · obtain ⟨host, inside, header, rest⟩ := handled element (by simpa using handler)
+    obtain ⟨envelope, has, listed⟩ := rest
+    exact here.alike (by rw [refs.handlers host inside envelope has element listed, header, subject])
+  · obtain ⟨child, inside, named⟩ := List.mem_flatMap.mp child
+    exact recordHeld_placed formed lane (children child inside) stands element named
+
+end Kernel.Proofs.Former
 
 namespace Kernel.Proofs.Former
 
@@ -42,9 +361,6 @@ structure SignalPlaced (program : Program) (s : State) (signal : Signal) : Prop 
     OccurPlaced program s element scope leave
   compensate : ∀ scope activity trigger leave resume, signal = .compensate scope activity trigger leave resume →
     ResumePlaced program s resume
-  arm : ∀ host element scope, signal = .arm host element scope → scope ∈ scopeIds s → PlacedIn program s element scope
-  armGateway : ∀ occurrence gateway scope, signal = .armGateway occurrence gateway scope → scope ∈ scopeIds s →
-    PlacedIn program s gateway scope
   complete : ∀ id selected writes rule, signal = .complete id (.flows selected) writes rule →
     ∀ occurrence ∈ s.occurrences, occurrence.id = id → ∀ flow ∈ selected, ∀ target,
       program.target? flow = some target → PlacedIn program s target occurrence.scope
@@ -53,7 +369,7 @@ structure SignalPlaced (program : Program) (s : State) (signal : Signal) : Prop 
 
 /-- A work-stack entry as the lane reads one. -/
 structure TokenPlaced (program : Program) (s : State) (token : Token) : Prop where
-  flow : ∀ flow scope, token = .flow flow scope → ∀ target, program.target? flow = some target →
+  flow : ∀ flow scope source, token = .flow flow scope source → ∀ target, program.target? flow = some target →
     PlacedIn program s target scope
   begin : ∀ request, token = .begin request → request.scope ∈ scopeIds s → BeginPlaced program s request
 
@@ -125,8 +441,9 @@ theorem instanceRoot_issued {program : Program} {s : State} (formed : WellFormed
 
 /-- The scope occurrence a flow token of a well-formed state lies in stands. -/
 theorem flow_present {program : Program} {s : State} (formed : WellFormed program s) {flow : FlowId}
-    {scope : ScopeOccurrenceId} (member : Token.flow flow scope ∈ (Laws.State.allQueuedTokens s)) : scope ∈ scopeIds s :=
-  Laws.State.busyScope_flow flow scope ▸ formed.owned.tokenScopes _ member
+    {scope : ScopeOccurrenceId} {source : Option FlowSource} (member : Token.flow flow scope source ∈ (Laws.State.allQueuedTokens s)) :
+    scope ∈ scopeIds s :=
+  Laws.State.busyScope_flow flow scope source ▸ formed.owned.tokenScopes _ member
 
 /-- A scope occurrence of a well-formed state was issued. -/
 theorem present_issued {program : Program} {s : State} (formed : WellFormed program s) {x : ScopeOccurrenceId}
@@ -171,7 +488,8 @@ theorem PlacedLane.carry (formed : WellFormed program s) (lane : PlacedLane prog
       s.slots.instances[root]? = some data ∨ ¬ Laws.State.ScopeIssued s root)
     (occurrences : ∀ o ∈ t.occurrences, o ∈ s.occurrences ∨ OccurrenceFits program s t o)
     (lying : ∀ o ∈ t.occurrences, o.scope ∈ scopeIds t)
-    (flowScopes : ∀ flow scope, Token.flow flow scope ∈ (Laws.State.allQueuedTokens t) → Token.flow flow scope ∈ (Laws.State.allQueuedTokens s) →
+    (flowScopes : ∀ flow scope source, Token.flow flow scope source ∈ (Laws.State.allQueuedTokens t) →
+      Token.flow flow scope source ∈ (Laws.State.allQueuedTokens s) →
       scope ∈ scopeIds t)
     (signals : ∀ signal ∈ (Laws.State.allSignals t), signal ∈ (Laws.State.allSignals s) ∨ SignalPlaced program t signal)
     (tokens : ∀ token ∈ (Laws.State.allQueuedTokens t), token ∈ (Laws.State.allQueuedTokens s) ∨ TokenPlaced program t token)
@@ -215,12 +533,11 @@ theorem PlacedLane.carry (formed : WellFormed program s) (lane : PlacedLane prog
         rcases fits.source with ⟨twin, inside, same', kept⟩ | ⟨unclaimed, -⟩ | fresh
         · exact move stands old (kept.1 ▸ placed.reserved twin inside (same' ▸ same))
         · exact absurd named (unclaimed.1 request queued)
-        · exact absurd ((formed.claimed.named request queued).2 o.id named).1 fresh
+        · exact absurd ((formed.claimed.named request queued).2 o.id named).1.1 fresh
       · exact absurd below fresh
   refine ⟨⟨⟨standing.rooted, standing.entered, fun o member => ?_⟩, standing.rootsIssued,
     standing.rootDefinition, standing.scopes, fun o member => ?_, fun waiting member => ?_, fun run member => ?_⟩,
-    fun flow scope target member ends => ?_, fun request queued stands => ?_, fun element scope leave pending => ?_,
-    fun host element scope queued stands => ?_, fun occurrence gateway scope queued stands => ?_,
+    fun flow scope source target member ends => ?_, fun request queued stands => ?_, fun element scope leave pending => ?_,
     fun id selected writes rule queued => ?_, fun _ _ resumed => compensates_carry lane signals resumed,
     fun record member stands => ?_, fun run member stands record inside => ?_, standing.calledApart, standing.rootBare,
     fun run member stands => ?_, fun raised origin queued stands => ?_, fun x work => ?_,
@@ -241,8 +558,8 @@ theorem PlacedLane.carry (formed : WellFormed program s) (lane : PlacedLane prog
     · exact lane.resumes run old
     · exact placed.2.1.2
   · rcases tokens _ member with old | placed
-    · exact move (flowScopes flow scope member old) (flow_present formed old) (lane.tokens flow scope target old ends)
-    · exact placed.flow flow scope rfl target ends
+    · exact move (flowScopes flow scope source member old) (flow_present formed old) (lane.tokens flow scope source target old ends)
+    · exact placed.flow flow scope source rfl target ends
   · rcases queued with signalled | deferred
     · rcases signals _ signalled with old | placed
       · exact begins request (.inl old) stands
@@ -255,15 +572,8 @@ theorem PlacedLane.carry (formed : WellFormed program s) (lane : PlacedLane prog
       exact ⟨fun stands => guarded (lane.issued scope (.inl ⟨element, leave, old⟩)) stands placed, listed⟩
     · exact placed.1
   · rcases signals _ queued with old | placed
-    · exact guarded (formed.queue.arm host element scope old).2.1 stands (lane.arms host element scope old)
-    · exact placed.arm host element scope rfl stands
-  · rcases signals _ queued with old | placed
-    · exact guarded (formed.queue.armGateway occurrence gateway scope old).2.1 stands
-        (lane.gateways occurrence gateway scope old)
-    · exact placed.armGateway occurrence gateway scope rfl stands
-  · rcases signals _ queued with old | placed
     · intro o member named flow inside target ends
-      obtain ⟨twin, kept, same, scope⟩ := keyed (formed.queue.completes id _ writes rule old)
+      obtain ⟨twin, kept, same, scope⟩ := keyed (formed.queue.completes id _ writes rule old).1
         (fun unclaimed => unclaimed.2.1 _ _ _ old) o member named
       exact move (lying o member) (scope ▸ formed.owned.occurrenceScopes twin kept)
         (scope ▸ lane.completes id selected writes rule old twin kept same flow inside target ends)
@@ -351,7 +661,7 @@ theorem PlacedLane.within (formed : WellFormed program s) (lane : PlacedLane pro
     fun root member => ids ▸ lane.rootsStanding root (instances ▸ member)⟩ grows
     (fun _ member => .inl (ids ▸ member)) (fun x _ _ => instanceRoot_congr scopeMap x)
     (fun _ _ found => .inl (instances ▸ found)) occurrences (fun o member => ?_)
-    (fun _ _ _ old => ids ▸ flow_present formed old) signals tokens runs retained bodies parked
+    (fun _ _ _ _ old => ids ▸ flow_present formed old) signals tokens runs retained bodies parked
   · rw [instances]; exact lane.placed.rooted
   · rw [scopes, instances]; exact lane.placed.entered
   · rw [instances]; exact lane.rootDefinition
@@ -405,8 +715,8 @@ theorem PlacedLane.shrink (formed : WellFormed program s) (lane : PlacedLane pro
     (fun _ member => .inl (present member).1) roots (fun _ _ found => .inl (instances _ _ found))
     (fun o member => .inl (occurrences o member).1)
     (fun o member => stays (formed.owned.occurrenceScopes o (occurrences o member).1) (occurrences o member).2)
-    (fun flow x member _ => stays (flow_present formed (tokens _ member).1)
-      (Laws.State.busyScope_flow flow x ▸ (tokens _ member).2))
+    (fun flow x source member _ => stays (flow_present formed (tokens _ member).1)
+      (Laws.State.busyScope_flow flow x source ▸ (tokens _ member).2))
     (fun _ member => .inl (signals _ member)) (fun _ member => .inl (tokens _ member).1)
     (fun _ member => .inl (runs _ member)) (fun _ member => .inl (retained _ member))
     (fun _ member => .inl (bodies _ member)) (fun _ member => .inl (parked _ member))
@@ -496,7 +806,7 @@ theorem PlacedLane.grown (formed : WellFormed program s) (lane : PlacedLane prog
       rw [new.1]; exact fresh.1)
     (fun o member => .inl (occurrences ▸ member))
     (fun o member => held (formed.owned.occurrenceScopes o (occurrences ▸ member)))
-    (fun _ _ _ old => held (flow_present formed old))
+    (fun _ _ _ _ old => held (flow_present formed old))
     (fun _ member => .inl (signals ▸ member)) (fun _ member => .inl (tokens ▸ member))
     (fun _ member => .inl (compensation ▸ member)) (fun _ member => .inl (compensation ▸ member))
     (fun _ member => .inl (bodies ▸ member)) (fun _ member => .inl (parked ▸ member))
@@ -538,39 +848,19 @@ theorem PlacedLane.grown (formed : WellFormed program s) (lane : PlacedLane prog
 
 /-! ## Builders and operations that read no `WellFormed` -/
 
-/-- A queued arming placed where it arms. -/
-theorem SignalPlaced.ofArm {host : OccurrenceId} {element : ElementId} {scope : ScopeOccurrenceId}
-    (placed : scope ∈ scopeIds s → PlacedIn program s element scope) : SignalPlaced program s (.arm host element scope) :=
-  ⟨fun _ same => Signal.noConfusion same, fun _ _ _ _ _ same => Signal.noConfusion same,
-    fun _ _ _ _ _ same => Signal.noConfusion same,
-    fun _ _ _ same => by obtain ⟨-, rfl, rfl⟩ := Signal.arm.inj same; exact placed,
-    fun _ _ _ same => Signal.noConfusion same, fun _ _ _ _ same => Signal.noConfusion same,
-    fun _ _ same => Signal.noConfusion same⟩
-
-/-- A queued gateway arming placed where it arms. -/
-theorem SignalPlaced.ofArmGateway {occurrence : OccurrenceId} {gateway : ElementId} {scope : ScopeOccurrenceId}
-    (placed : scope ∈ scopeIds s → PlacedIn program s gateway scope) :
-    SignalPlaced program s (.armGateway occurrence gateway scope) :=
-  ⟨fun _ same => Signal.noConfusion same, fun _ _ _ _ _ same => Signal.noConfusion same,
-    fun _ _ _ _ _ same => Signal.noConfusion same, fun _ _ _ same => Signal.noConfusion same,
-    fun _ _ _ same => by obtain ⟨-, rfl, rfl⟩ := Signal.armGateway.inj same; exact placed,
-    fun _ _ _ _ same => Signal.noConfusion same, fun _ _ same => Signal.noConfusion same⟩
-
 /-- A queued raise placed where it was raised, from an issued scope occurrence. -/
 theorem SignalPlaced.ofRaise {raised : Raised} {origin : Origin}
     (placed : (origin.scope ∈ scopeIds s → PlacedIn program s origin.element origin.scope) ∧
       Laws.State.ScopeIssued s origin.scope) : SignalPlaced program s (.raise raised origin) :=
   ⟨fun _ same => Signal.noConfusion same, fun _ _ _ _ _ same => Signal.noConfusion same,
-    fun _ _ _ _ _ same => Signal.noConfusion same, fun _ _ _ same => Signal.noConfusion same,
-    fun _ _ _ same => Signal.noConfusion same, fun _ _ _ _ same => Signal.noConfusion same,
+    fun _ _ _ _ _ same => Signal.noConfusion same, fun _ _ _ _ same => Signal.noConfusion same,
     fun _ _ same => by obtain ⟨-, rfl⟩ := Signal.raise.inj same; exact placed⟩
 
 /-- A queued begin placed where it begins. -/
 theorem SignalPlaced.ofBegin {request : BeginRequest}
     (placed : request.scope ∈ scopeIds s → BeginPlaced program s request) : SignalPlaced program s (.begin request) :=
   ⟨fun _ same => by cases Signal.begin.inj same; exact placed, fun _ _ _ _ _ same => Signal.noConfusion same,
-    fun _ _ _ _ _ same => Signal.noConfusion same, fun _ _ _ same => Signal.noConfusion same,
-    fun _ _ _ same => Signal.noConfusion same, fun _ _ _ _ same => Signal.noConfusion same,
+    fun _ _ _ _ _ same => Signal.noConfusion same, fun _ _ _ _ same => Signal.noConfusion same,
     fun _ _ same => Signal.noConfusion same⟩
 
 /-- A queued reservation placed where it reserves. -/
@@ -579,8 +869,7 @@ theorem SignalPlaced.ofOccur {element : ElementId} {scope : ScopeOccurrenceId} {
     SignalPlaced program s (.occur element scope leave writes rule) :=
   ⟨fun _ same => Signal.noConfusion same,
     fun _ _ _ _ _ same => by obtain ⟨rfl, rfl, rfl, -⟩ := Signal.occur.inj same; exact placed,
-    fun _ _ _ _ _ same => Signal.noConfusion same, fun _ _ _ same => Signal.noConfusion same,
-    fun _ _ _ same => Signal.noConfusion same, fun _ _ _ _ same => Signal.noConfusion same,
+    fun _ _ _ _ _ same => Signal.noConfusion same, fun _ _ _ _ same => Signal.noConfusion same,
     fun _ _ same => Signal.noConfusion same⟩
 
 /-- A queued compensation whose resume is placed. -/
@@ -592,18 +881,15 @@ theorem SignalPlaced.ofCompensate {scope : ScopeOccurrenceId} {activity : Option
       obtain ⟨-, -, -, rest⟩ := Signal.compensate.inj same
       obtain ⟨-, rfl⟩ := rest
       exact placed,
-    fun _ _ _ same => Signal.noConfusion same, fun _ _ _ same => Signal.noConfusion same,
     fun _ _ _ _ same => Signal.noConfusion same, fun _ _ same => Signal.noConfusion same⟩
 
 /-- A queued completion whose named flows end where every occurrence of its number lies. -/
-theorem SignalPlaced.ofComplete {id : OccurrenceId} {leave : Leave} {writes : List (String × Value)} {rule : WriteRule}
+theorem SignalPlaced.ofComplete {id : OccurrenceId} {leave : Leave} {writes : Outputs} {rule : WriteRule}
     (placed : ∀ selected, leave = .flows selected → ∀ occurrence ∈ s.occurrences, occurrence.id = id →
       ∀ flow ∈ selected, ∀ target, program.target? flow = some target → PlacedIn program s target occurrence.scope) :
     SignalPlaced program s (.complete id leave writes rule) :=
   ⟨fun _ same => Signal.noConfusion same, fun _ _ _ _ _ same => Signal.noConfusion same,
-    fun _ _ _ _ _ same => Signal.noConfusion same, fun _ _ _ same => Signal.noConfusion same,
-    fun _ _ _ same => Signal.noConfusion same,
-    fun _ selected _ _ same => by obtain ⟨rfl, rfl, -, -⟩ := Signal.complete.inj same; exact placed selected rfl,
+    fun _ _ _ _ _ same => Signal.noConfusion same, fun _ selected _ _ same => by obtain ⟨rfl, rfl, -, -⟩ := Signal.complete.inj same; exact placed selected rfl,
     fun _ _ same => Signal.noConfusion same⟩
 
 /-- The lane carries to a state with `s`'s scope occurrences, instance entries, work stack and slots that issued no
@@ -632,9 +918,9 @@ theorem PlacedLane.queue (lane : PlacedLane program s) (scopeMap : t.scopeMap = 
       link (ids ▸ stands)), fun o member => lane.incoming o (occurrences o member),
     fun waiting member o inside named target ends => place (lane.parked waiting (slots ▸ member) o (occurrences o inside)
       named target ends), fun run member => lane.resumes run (slots ▸ member)⟩,
-    fun flow scope target member ends => place (lane.tokens flow scope target (tokens ▸ member) ends),
-    fun request queued stands => ?_, fun element scope leave pending => ?_, fun host element scope queued stands => ?_,
-    fun occurrence gateway scope queued stands => ?_, fun id selected writes rule queued => ?_,
+    fun flow scope source target member ends => place (lane.tokens flow scope source target (tokens ▸ member) ends),
+    fun request queued stands => ?_, fun element scope leave pending => ?_,
+    fun id selected writes rule queued => ?_,
     fun _ _ resumed => compensates_carry lane signals resumed,
     fun record member stands element named => place (lane.records record (slots ▸ member) (ids ▸ stands) element named),
     fun run member stands record inside element named => place (lane.pending run (slots ▸ member) (ids ▸ stands) record
@@ -652,12 +938,6 @@ theorem PlacedLane.queue (lane : PlacedLane program s) (scopeMap : t.scopeMap = 
     · obtain ⟨placed, listed⟩ := lane.occurs element scope leave old
       exact ⟨fun stands => place (placed (ids ▸ stands)), listed⟩
     · exact new.1
-  · rcases signals _ queued with old | new
-    · exact place (lane.arms host element scope old (ids ▸ stands))
-    · exact new.arm host element scope rfl stands
-  · rcases signals _ queued with old | new
-    · exact place (lane.gateways occurrence gateway scope old (ids ▸ stands))
-    · exact new.armGateway occurrence gateway scope rfl stands
   · rcases signals _ queued with old | new
     · exact fun o member named flow inside target ends =>
         place (lane.completes id selected writes rule old o (occurrences o member) named flow inside target ends)
@@ -693,8 +973,7 @@ theorem SignalPlaced.same {signal : Signal} (placed : SignalPlaced program s sig
   have occur : ∀ {element x leave}, OccurPlaced program s element x leave → OccurPlaced program t element x leave :=
     fun ⟨⟨placed, listed⟩, below⟩ => ⟨⟨fun stands => place (placed (ids ▸ stands)), listed⟩, issued below⟩
   refine ⟨fun request same stands => ?_, fun _ _ _ _ _ same => occur (placed.occur _ _ _ _ _ same),
-    fun _ _ _ _ _ same => ?_, fun _ _ _ same stands => place (placed.arm _ _ _ same (ids ▸ stands)),
-    fun _ _ _ same stands => place (placed.armGateway _ _ _ same (ids ▸ stands)),
+    fun _ _ _ _ _ same => ?_,
     fun _ _ _ _ same o member named flow inside target ends => place (placed.complete _ _ _ _ same o
       (occurrences ▸ member) named flow inside target ends), fun _ _ same => ?_⟩
   · have begun := placed.begin request same (ids ▸ stands)

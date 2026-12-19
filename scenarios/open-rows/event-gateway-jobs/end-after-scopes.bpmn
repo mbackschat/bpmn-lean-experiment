@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL"
+             xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+             xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+             id="Definitions_EndAfterScopes" targetNamespace="urn:bpmn-lean:scenarios:event-gateway-jobs:EndAfterScopes">
+  <process id="Process_EndAfterScopes" name="A None End with asyncAfter inside a Sub-Process" isExecutable="true">
+    <startEvent id="Started" />
+    <subProcess id="Scope" name="Scope">
+      <startEvent id="ScopeStarted" />
+      <userTask id="Inner" name="Inner" />
+      <endEvent id="InnerEnd" name="InnerEnd" camunda:asyncAfter="true" />
+      <sequenceFlow id="SF1" sourceRef="ScopeStarted" targetRef="Inner" />
+      <sequenceFlow id="SF2" sourceRef="Inner" targetRef="InnerEnd" />
+    </subProcess>
+    <userTask id="After" name="After" />
+    <endEvent id="Done" />
+    <sequenceFlow id="F1" sourceRef="Started" targetRef="Scope" />
+    <sequenceFlow id="F2" sourceRef="Scope" targetRef="After" />
+    <sequenceFlow id="F3" sourceRef="After" targetRef="Done" />
+  </process>
+</definitions>

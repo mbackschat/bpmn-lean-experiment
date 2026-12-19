@@ -36,7 +36,7 @@ const starting: Placement = (trigger, outputs = []) => (program) => replace(prog
  * `SSEnd`, under the profile whose abnormal scope end completes normally (see `eventSubProcessOn`).
  */
 const nested: Placement = (trigger, outputs = []) => (program) =>
-  endAfter(append(task(scope("T", eventSubProcess(trigger, true), { children: ["SS"] }))(withOptions(program, { abnormalScopeEnd: "completesNormally" })),
+  endAfter(append(task(scope("T", eventSubProcess(trigger, true), { children: ["SS"] }))(withOptions(program, { abnormalScopeEnd: "completesNormally", interruptedScopeEnd: "completed" })),
     start("SS", trigger, outputs, "T")), "SS");
 
 /**
@@ -44,7 +44,7 @@ const nested: Placement = (trigger, outputs = []) => (program) =>
  * for `trigger`: the IL's two copies of one start, which `bpmn-source` writes alike.
  */
 const copies = (kind: Json | string, trigger: Json | string) => (program: Json): Json =>
-  endAfter(append(task(scope("T", eventSubProcess(kind, true), { children: ["SS"] }))(withOptions(program, { abnormalScopeEnd: "completesNormally" })),
+  endAfter(append(task(scope("T", eventSubProcess(kind, true), { children: ["SS"] }))(withOptions(program, { abnormalScopeEnd: "completesNormally", interruptedScopeEnd: "completed" })),
     start("SS", trigger, [], "T")), "SS");
 
 /**
@@ -60,7 +60,7 @@ const embeddedStart: Placement = (trigger, outputs = []) => (program) =>
  */
 const eventSubProcessOn = (trigger: Json | string, interrupting: boolean) => (program: Json): Json =>
   withEventSubProcessStart(task(scope("T", eventSubProcess(trigger, interrupting)))(
-    interrupting ? withOptions(program, { abnormalScopeEnd: "completesNormally" }) : program), "T");
+    interrupting ? withOptions(program, { abnormalScopeEnd: "completesNormally", interruptedScopeEnd: "completed" }) : program), "T");
 
 const named = message({ messageRef: "M", name: text("M") });
 
@@ -178,7 +178,7 @@ const catchAndThrow = (caught: Json, ref: string, name: Json) => (program: Json)
  * profile that completes normally is selected.
  */
 const errorHandlers = (first: string | null, second: string | null, parent: string | null = null) => (program: Json): Json => {
-  const profiled = withOptions(program, { abnormalScopeEnd: "completesNormally" });
+  const profiled = withOptions(program, { abnormalScopeEnd: "completesNormally", interruptedScopeEnd: "completed" });
   const [h1, h2] = [first, second].map((code, index) =>
     scope(`H${index + 1}`, eventSubProcess(errorTrigger({ code }), true), {}, {}, parent));
   return withEventSubProcessStart(parent === null ? append(profiled, h1!, h2!)
@@ -219,7 +219,7 @@ const key = criterion("k", variable("x"));
  */
 const untriggered = (...children: Json[]) => (program: Json): Json =>
   append(task(scope("T", eventSubProcess(unlisted(UnlistedTrigger.Absent), true), { children: children.map((child) =>
-    ((Object.values(child)[0] as Json).header as Json).id as string) }))(withOptions(program, { abnormalScopeEnd: "completesNormally" })),
+    ((Object.values(child)[0] as Json).header as Json).id as string) }))(withOptions(program, { abnormalScopeEnd: "completesNormally", interruptedScopeEnd: "completed" })),
   ...children);
 
 export const rows: readonly Row[] = [
@@ -401,6 +401,13 @@ export const rows: readonly Row[] = [
     description: "a catch Timer with an output mapping",
     mutate: catching(duration("PT1S"), output),
     control: catching(named, output),
+  },
+  {
+    // CIB-LIM-0192: CIB sets a boundary's payload on its host's execution, where `x` is the host's input-mapped local.
+    code: "boundary.payloadHostLocal",
+    description: "a Message boundary whose payload output writes a name its host maps an input to",
+    mutate: task(activity("T", userWork(), { inputs: [mapping("x", variable("y"))], boundaries: [boundary("B", named, {}, output)] })),
+    control: task(activity("T", userWork(), { inputs: [mapping("z", variable("y"))], boundaries: [boundary("B", named, {}, output)] })),
   },
   {
     code: "event.error.codeVariable",
@@ -620,7 +627,7 @@ export const rows: readonly Row[] = [
     description: "a process Compensation start",
     mutate: starting(compensationTrigger),
     // A Compensation Event Sub-Process sits in a Sub-Process (`compensation.processEventSubProcess`).
-    control: (program) => endAfter(withFlows(append(task(scope("T", "embedded"))(withOptions(program, { abnormalScopeEnd: "completesNormally" })),
+    control: (program) => endAfter(withFlows(append(task(scope("T", "embedded"))(withOptions(program, { abnormalScopeEnd: "completesNormally", interruptedScopeEnd: "completed" })),
       start("XS", null, [], "T"), end("XE", "none", "T"), scope("K", eventSubProcess(compensationTrigger, true), {}, {}, "T"),
       start("KS", compensationTrigger, [], "K")), flow("xx", "XS", "XE")), "KS"),
   },
@@ -825,22 +832,22 @@ export const rows: readonly Row[] = [
     control: catching(duration("PT1S")),
   },
   {
-    code: "job.retryCycle",
+    code: "job.retryCycleExpression",
     description: "a catch Timer whose camunda:failedJobRetryTimeCycle is an expression",
-    mutate: task(withEventEnvelope(catchEvent("T", duration("PT1S")), { retryCycles: ["${cycle}"] })),
-    control: task(withEventEnvelope(catchEvent("T", duration("PT1S")), { retryCycles: ["R5/PT1M"] })),
+    mutate: task(withEventEnvelope(catchEvent("T", duration("PT1S")), { retryCycles: [computed(variable("cycle"))] })),
+    control: task(withEventEnvelope(catchEvent("T", duration("PT1S")), { retryCycles: [literalValue("R5/PT1M")] })),
   },
   {
     code: "job.retryCycle",
     description: "a boundary Timer whose camunda:failedJobRetryTimeCycle has an empty interval",
-    mutate: bounded(duration("PT1S"), { envelope: eventEnvelope({ retryCycles: ["PT1M,,PT5M"] }) }),
-    control: bounded(duration("PT1S"), { envelope: eventEnvelope({ retryCycles: ["PT1M, PT5M"] }) }),
+    mutate: bounded(duration("PT1S"), { envelope: eventEnvelope({ retryCycles: [literalValue("PT1M,,PT5M")] }) }),
+    control: bounded(duration("PT1S"), { envelope: eventEnvelope({ retryCycles: [literalValue("PT1M, PT5M")] }) }),
   },
   {
     code: "job.retryCycle",
     description: "an Event Sub-Process Timer start whose camunda:failedJobRetryTimeCycle is a date",
-    mutate: (program) => enveloped(nested(duration("PT1S"))(program), "SS", { retryCycles: ["2026-01-01T00:00:00Z"] }),
-    control: (program) => enveloped(nested(duration("PT1S"))(program), "SS", { retryCycles: ["R5/PT1M"] }),
+    mutate: (program) => enveloped(nested(duration("PT1S"))(program), "SS", { retryCycles: [literalValue("2026-01-01T00:00:00Z")] }),
+    control: (program) => enveloped(nested(duration("PT1S"))(program), "SS", { retryCycles: [literalValue("R5/PT1M")] }),
   },
   {
     code: "event.dataOutputItem",
@@ -908,7 +915,7 @@ export const rows: readonly Row[] = [
   {
     code: "job.retryCycleRepeated",
     description: "a catch Timer with two camunda:failedJobRetryTimeCycle elements",
-    mutate: task(withEventEnvelope(catchEvent("T", duration("PT1S")), { retryCycles: ["R5/PT1M", "R1/PT1S"] })),
+    mutate: task(withEventEnvelope(catchEvent("T", duration("PT1S")), { retryCycles: [literalValue("R5/PT1M"), literalValue("R1/PT1S")] })),
     control: catching(duration("PT1S")),
   },
   {

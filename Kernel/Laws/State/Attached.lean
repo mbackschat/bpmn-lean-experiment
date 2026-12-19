@@ -184,7 +184,7 @@ theorem listed_present {items : OpenItems} (keyed : KeyedBy items) {gone : List 
     ∀ item ∈ gone, items[item.id]? = some item ∨ items[item.id]? = none :=
   fun item member => .inl ((mem_itemList_keyed keyed).mp (within item member))
 
-theorem putItem_attached {s : State} (indexed : AttachedIndexed s) (item : OpenItem) : AttachedIndexed (s.putItem item) := by
+theorem putItem_attached {s : State} (indexed : AttachedIndexed s) (item : OpenItem) (occurrence : Occurrence) : AttachedIndexed (s.putItem item occurrence) := by
   rw [putItem_eq]
   exact indexed.put item
 
@@ -237,7 +237,7 @@ theorem withdrawInside_attached {s : State} (ready : RangeKeyed s) (indexed : At
 
 /-! ## The element index's writers -/
 
-theorem putItem_elements {s : State} (indexed : ElementsIndexed s) (item : OpenItem) : ElementsIndexed (s.putItem item) := by
+theorem putItem_elements {s : State} (indexed : ElementsIndexed s) (item : OpenItem) (occurrence : Occurrence) : ElementsIndexed (s.putItem item occurrence) := by
   rw [putItem_eq]
   exact indexed.put item
 

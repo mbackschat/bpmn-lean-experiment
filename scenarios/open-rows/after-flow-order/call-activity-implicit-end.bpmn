@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL"
+             xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+             xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+             id="Definitions_CallActivityImplicitEnd" targetNamespace="urn:bpmn-lean:scenarios:after-flow-order:CallActivityImplicitEnd">
+  <process id="Process_CallActivityImplicitEnd" name="A Call Activity with asyncAfter and two outgoing flows, completed when its called instance's last User Task, which has no outgoing flow, completes" isExecutable="true">
+    <startEvent id="Started" />
+    <callActivity id="Split" name="Split" calledElement="Process_CallActivityImplicitEndCalled" camunda:asyncAfter="true" />
+    <sequenceFlow id="Flow_Started" sourceRef="Started" targetRef="Split" />
+    <userTask id="TaskA" name="A" />
+    <userTask id="TaskB" name="B" />
+    <sequenceFlow id="Flow_A" sourceRef="Split" targetRef="TaskA" />
+    <sequenceFlow id="Flow_B" sourceRef="Split" targetRef="TaskB" />
+  </process>
+  <process id="Process_CallActivityImplicitEndCalled" name="Called" isExecutable="true">
+    <startEvent id="CalledStarted" />
+    <userTask id="CalledWork" name="Called work" />
+    <sequenceFlow id="Flow_CalledStarted" sourceRef="CalledStarted" targetRef="CalledWork" />
+  </process>
+</definitions>

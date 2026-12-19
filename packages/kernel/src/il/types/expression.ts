@@ -65,6 +65,17 @@ export type NullType =
   | { readonly tag: NullTypeTag.String }
   | { readonly tag: NullTypeTag.Date };
 
+/**
+ * The type of an opaque value (Lean's `OpaqueType`): CIB's File and Bytes values and Spin's JSON and XML values, whose
+ * content the host holds (R-N6). Each member is its wire name, CIB's name of the value type (`OpaqueType.wireName`).
+ */
+export enum OpaqueType {
+  File = "file",
+  Bytes = "bytes",
+  Json = "json",
+  Xml = "xml",
+}
+
 /** A typed data value, as the scenario contract's `variableValue` carries it; the one nested type. */
 // guard-exception(3): the portable value vocabulary JUEL's `JVal` is built on (its List and Map carry these values), not a copy of it.
 export enum ValueTag {
@@ -78,6 +89,7 @@ export enum ValueTag {
   StringList = "stringList",
   List = "list",
   Map = "map",
+  Opaque = "opaque",
 }
 
 /** An Integer's class other than `Unknown`, the form a value stores (`intValue`). */
@@ -104,7 +116,13 @@ export type Value =
   | { readonly tag: ValueTag.String; readonly value: string }
   | { readonly tag: ValueTag.StringList; readonly items: readonly string[] }
   | { readonly tag: ValueTag.List; readonly items: readonly Value[] }
-  | { readonly tag: ValueTag.Map; readonly entries: readonly (readonly [string, Value])[] };
+  | { readonly tag: ValueTag.Map; readonly entries: readonly (readonly [string, Value])[] }
+  /**
+   * A File, Bytes, JSON or XML value by its type, its content's digest and its content's size in bytes. The host holds
+   * the content and no kernel site reads it: a site that expects a kind takes it as another Java object, as it takes a
+   * List or a Map, and a read of its content is refused (`value-opaque`, CIB-LIM-0196).
+   */
+  | { readonly tag: ValueTag.Opaque; readonly type: OpaqueType; readonly digest: string; readonly size: number };
 
 /** The untyped null (`.null .untyped` in Lean), the null every source but a typed one writes. */
 export const untypedNull: Value = { tag: ValueTag.Null };

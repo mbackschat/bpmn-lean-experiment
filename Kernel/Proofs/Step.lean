@@ -18,10 +18,13 @@ public import Kernel.Proofs.Former
 public import Kernel.Proofs.Former.Values
 public import Kernel.Proofs.Former.Calls
 public import Kernel.Proofs.Former.PlacedFrame
-public import Kernel.Proofs.Concurrency
+public import Kernel.Proofs.Concurrency.Loop
 public import Kernel.Laws.Step.Bodied
 public import Kernel.Laws.Step.Held
 public import Kernel.Laws.Step.Nested
+public import Kernel.Proofs.Step.Subscriptions
+public import Kernel.Proofs.Step.Work
+public import Kernel.Proofs.Step.Scopes
 
 /-! # Proofs: composition over the registered hooks
 
@@ -44,25 +47,29 @@ variable {program : Program}
 
 open Kernel
 
-/-- A flow token moved into an Exclusive Gateway leaves exactly the flows `Laws.Flow.ExclusiveTakes` allows (BPMN 2.0.2
+/-- A flow token moved into an Exclusive Gateway with no `asyncBefore` job, whose arrival is its job's
+(`Laws.Flow.standBefore_keeps`), leaves exactly the flows `Laws.Flow.ExclusiveTakes` allows (BPMN 2.0.2
 §13.4.2, Table 13.2): the micro-step's body begins a fresh occurrence of the Gateway on that flow in the token's scope
 occurrence and enqueues its completion, and nothing else, on the first candidate whose condition holds, else the default.
 Each condition reads the variables visible from the token's scope occurrence and the logical time of the state the token
 arrived in, so beginning the occurrence changes nothing a condition reads. The body runs under the micro-step's unit as
-the issuer (DC12), which no condition reads. -/
+the issuer (DC12), which no condition reads. Stated for a program that declares no listener, whose start and take
+listeners are silent (listener design D9). -/
 def ExclusiveArrival : Prop :=
-  ∀ (ctx : Ctx) (unit : UnitKey) (flow : FlowId) (scope : ScopeOccurrenceId) (gateway : ElementId) (header : Header)
+  ∀ (ctx : Ctx) (unit : UnitKey) (flow : FlowId) (scope : ScopeOccurrenceId) (source : Option FlowSource) (gateway : ElementId) (header : Header)
     (payload : GatewayPayload) (candidates : List FlowId) (default : Option FlowId) (state after : State),
+    (∀ id, ctx.program.executionListeners id = []) →
+    (∀ flow record, ctx.program.flow? flow = some record → record.listeners = []) →
     ctx.program.target? flow = some gateway →
     ctx.program.element? gateway = some (.gateway header payload) →
-    payload.kind = .exclusive candidates default →
-    Step.moveToken Registry.hooks ctx unit (.flow flow scope) state = .ok after →
+    payload.kind = .exclusive candidates default → payload.envelope.asyncBefore = false →
+    Step.moveToken Registry.hooks ctx unit (.flow flow scope source) state = .ok after →
     ∃ next sourceType begun occurrence taken evaluated,
-      Step.arrive Registry.hooks ctx flow scope { state with issuing := unit, issueNext := 0 } = .ok next ∧
+      Step.arrive Registry.hooks ctx flow scope source { state with issuing := unit, issueNext := 0 } = .ok next ∧
       { state with issuing := unit, issueNext := 0 }.beginOccurrence { element := gateway, scope, incoming := some flow }
         (Step.roleOf ctx.program { element := gateway, scope, incoming := some flow }) sourceType = (begun, occurrence) ∧
       occurrence.element = gateway ∧ occurrence.scope = scope ∧ occurrence.incoming = some flow ∧
-      next = begun.signal (.complete occurrence.id (.flows taken) [] .outward) ∧
+      next = begun.signal (.complete occurrence.id (.flows taken) (.values []) .outward) ∧
       Laws.Flow.ExclusiveTakes candidates default
         (Laws.Flow.candidateHolds ctx
           { variables := state.visible ctx.program scope, nowMs := state.logicalTimeMs, bounds := ctx.program.options.bounds })
@@ -72,14 +79,19 @@ def ExclusiveArrival : Prop :=
 (`Laws.Registry`), Flow's Exclusive Gateway lemma (`Laws.Flow`) and what a condition reads (`Laws.Hooks`,
 `Laws.State`), composed without opening a body. -/
 theorem exclusiveArrival : ExclusiveArrival := by
-  intro ctx unit flow scope gateway header payload candidates default state after target element kind ran
+  intro ctx unit flow scope source gateway header payload candidates default state after silent untaken target element kind
+    immediate ran
   obtain ⟨_, _, next, ⟨_, arrived, _⟩⟩ := Laws.Step.microStep_ok (Laws.Step.moveToken_flow ran)
-  obtain ⟨reached, reachedTarget, begun_⟩ := Laws.Step.arrive_ok arrived
+  obtain ⟨reached, reachedTarget, ⟨taken, goes, took, arrival⟩⟩ := Laws.Step.arrive_ok arrived
   have same : reached = gateway := Option.some.inj (reachedTarget.symm.trans target)
   subst same
-  obtain ⟨sourceType, begun, occurrence, ⟨entered, ⟨_, made, ⟨dispatched, written⟩⟩⟩⟩ := Laws.Step.begin_ok begun_
-  obtain ⟨_, unwritten⟩ := (Laws.Step.writeStart_ok written).resolve_right fun ⟨nonempty, _⟩ => nonempty (by simp)
-  subst unwritten
+  obtain ⟨untouched, going⟩ := Laws.Step.tookTo_silent (by rw [Laws.Registry.hooks_take]; exact Laws.Listeners.take_silent untaken) took
+  subst untouched going
+  obtain ⟨no, _⟩ | ⟨_, arrival⟩ := arrival
+  · cases no
+  obtain ⟨standing, _⟩ | ⟨_, begun_⟩ := arrival
+  · simp [element, Laws.IL.jobBefore_gateway, immediate] at standing
+  obtain ⟨sourceType, begun, occurrence, ⟨_, made, dispatched⟩⟩ := Laws.Step.begin_ok begun_
   have fresh := Laws.State.beginOccurrence_fresh (state := { state with issuing := unit, issueNext := 0 })
     (sourceType := sourceType)
     (role := Step.roleOf ctx.program { element := reached, scope, incoming := some flow })
@@ -90,8 +102,11 @@ theorem exclusiveArrival : ExclusiveArrival := by
   simp only [made] at fresh keeps
   obtain ⟨isGateway, inScope, onFlow, _⟩ := fresh
   obtain ⟨scopes, variables, time⟩ := keeps
-  rw [Laws.Step.dispatch_gateway (isGateway ▸ element), Laws.Registry.hooks_arriveGateway] at dispatched
-  obtain ⟨taken, evaluated, signalled, takes⟩ := Laws.Flow.arriveGateway_exclusive kind dispatched
+  rw [Laws.Step.dispatch_gateway (isGateway ▸ element)] at dispatched
+  have arriving := Laws.Step.gatewayBegin_idle (by rw [Laws.Registry.hooks_opensArms]; exact Laws.Flow.opensArms_exclusive kind)
+    (by rw [Laws.Registry.hooks_listen]; exact Laws.Listeners.listen_silent silent) dispatched
+  rw [Laws.Registry.hooks_arriveGateway] at arriving
+  obtain ⟨taken, evaluated, signalled, takes⟩ := Laws.Flow.arriveGateway_exclusive kind arriving
   rw [inScope, Laws.Hooks.evalContext_eq, Laws.State.visible_congr (s := state) scopes variables,
     time] at takes
   exact ⟨next, sourceType, begun, occurrence, taken, evaluated, arrived, made, isGateway, inScope, onFlow, signalled,
@@ -99,13 +114,11 @@ theorem exclusiveArrival : ExclusiveArrival := by
 
 /-! ## The phases `Step` runs itself -/
 
-/-- A start's fresh instance, with its root's Event Sub-Process starts queued for arming (`Laws.Step.step_keeps`'s
-`initial`). -/
+/-- A start's fresh instance (`Laws.Step.step_keeps`'s `initial`). -/
 theorem initial_wellFormed (program : Program) (instanceId : String) (variables : List (String × Value))
     (businessKey : Option String) :
-    Laws.State.WellFormed program ((State.initial instanceId variables businessKey).signal (.armScope State.root)) :=
-  queue_wellFormed (Laws.State.initial_wellFormed instanceId variables businessKey)
-    (Laws.State.initial_rootIssued instanceId variables businessKey)
+    Laws.State.WellFormed program (State.initial instanceId variables businessKey) :=
+  Laws.State.initial_wellFormed instanceId variables businessKey
 
 /-- A draft's activations are read by no clause. -/
 theorem draftActivated_wellFormed {state : State} (formed : Laws.State.WellFormed program state)
@@ -130,30 +143,30 @@ theorem bodyPhases : Laws.Step.BodyPhases Laws.State.WellFormed :=
   have mem : ∀ {state : State} {scope : ScopeOccurrenceId}, Laws.Step.ScopeStands state scope →
       scope ∈ Laws.State.scopeIds state := fun ⟨entry, inside, named⟩ => List.mem_map.mpr ⟨entry, inside, named⟩
   { clock := fun _ _ atMs formed => Laws.State.clock_wellFormed formed atMs
+    offered := fun _ _ count formed => Laws.State.offered_wellFormed formed count
     dequeue := fun _ _ _ formed fewer => Laws.State.dequeue_wellFormed formed fewer.sublist
     unqueue := fun _ _ unit _ formed => Laws.State.unqueue_wellFormed formed unit
     untoken := fun _ _ unit _ formed => Laws.State.untoken_wellFormed formed unit
-    queueWrite := fun _ _ scope writes rule formed => queueWrite_wellFormed formed scope writes rule
-    queueRemove := fun _ _ scope names formed => queueRemove_wellFormed formed scope names
+    queueWrite := fun _ _ scope writes writer formed => queueWrite_wellFormed formed scope writes writer
+    queueRemove := fun _ _ scope names source formed => queueRemove_wellFormed formed scope names source
     queueRelease := fun _ _ occurrence formed => queueRelease_wellFormed formed occurrence
     takeHeld := fun _ _ id formed => Laws.State.takeHeld_wellFormed formed id
+    holdWrites := fun _ _ id writes formed => holdWrites_wellFormed formed id writes
     recordActivation := fun _ _ occurrence formed => recordActivation_wellFormed formed occurrence
     ownsListed := fun _ _ _ formed listed => Laws.State.ownedBy_nil formed.owners listed
-    armIssued := fun _ _ host element scope formed queued => formed.queue.arm host element scope queued
-    armScopeIssued := fun _ _ scope formed queued => formed.queue.armScope scope queued
-    armGatewayIssued := fun _ _ occurrence gateway scope formed => formed.queue.armGateway occurrence gateway scope
+    fireUntimed := fun _ _ key fired formed queued => (formed.queue.fires key fired queued).2
     endRecorded := fun _ _ status failure formed queued => formed.queue.ends status failure queued
     admittedSignal := fun _ _ _ _ formed found => Laws.State.admitted_signal formed found
     admittedToken := fun _ _ _ _ formed taken => by
       obtain ⟨_, found, rfl⟩ := taken.found
       exact Laws.State.admitted_token formed found
-    completeQueued := fun _ _ _ _ _ _ formed completed => Laws.State.complete_unnamed formed completed
+    completeQueued := fun _ _ _ _ _ _ formed completed => Laws.State.complete_completable formed completed
     resumable := fun _ _ _ _ _ _ _ _ formed found => Laws.State.resumable_signal formed found
     raisable := fun _ _ _ _ _ formed found => Laws.State.raisable_signal formed found
     housed := fun _ _ _ formed member => Laws.State.housed_wellFormed formed member
     issued := fun _ _ _ formed member => formed.issued.occurrences _ member
-    keyed := fun _ _ formed => formed.distinct.items
-    bodied := fun _ _ occurrence formed member => (formed.bodyRoles occurrence member).1
+    keyed := fun _ _ formed => formed.distinct.items, issuer := fun _ _ formed => formed.issuer
+    bodied := fun _ _ occurrence formed member => formed.bodyRoles occurrence member
     newest := fun _ s request role sourceType formed => by
       rw [(Laws.State.beginOccurrence_begins (state := s) request (fun _ => formed.distinct.occurrencesKeyed) role sourceType).started]; simp
     unrun := fun _ s request role sourceType formed stands admitted run member same => by
@@ -173,12 +186,11 @@ theorem bodyPhases : Laws.Step.BodyPhases Laws.State.WellFormed :=
       rw [Laws.Step.endInstance_eq]
       exact Laws.State.endInstance_wellFormed formed recorded
     begin := fun _ _ request role sourceType formed stands admitted roled bodied assigned _ =>
-      ⟨Laws.State.begin_wellFormed formed request role sourceType (mem stands) admitted.2.1 roled bodied (assigned ▸ Laws.Step.roleOf_notJob) admitted.2.2.2,
+      ⟨Laws.State.begin_wellFormed formed request role sourceType (mem stands) admitted.2.1 (fun e => .inl (roled e)) bodied admitted.2.2.2.1,
         Laws.State.begin_entry formed request role sourceType (mem stands) admitted.1 admitted.2.1
-          admitted.2.2.1⟩
+          admitted.2.2.1 admitted.2.2.2.2⟩
     reserve := fun _ _ element scope formed stands _ _ => Laws.State.reserve_wellFormed formed element scope (mem stands)
-    cancel := fun _ le _ id formed _ => Laws.State.cancel_wellFormed formed id
-    issuer := fun _ _ formed => formed.issuer }
+    cancel := fun _ le _ id formed _ => Laws.State.cancel_wellFormed formed id }
 
 /-- The phases `Step` runs itself keep `Laws.State.WellFormed` (`Laws.Step.Phases`): the body's (`bodyPhases`),
 journalling the draft, moving the batches under the unit key, emptying the reach reports, then ordering the journal. -/
@@ -194,8 +206,8 @@ theorem phases : Laws.Step.Phases Laws.State.WellFormed :=
 
 /-- The completion pipeline's own phases keep `Laws.State.WellFormed` (`Laws.Step.PipelinePhases`). -/
 theorem pipelinePhases : Laws.Step.PipelinePhases Laws.State.WellFormed where
-  startReserved _ _ _ sourceType formed member unnamed :=
-    Laws.State.startReserved_closeOwnItems_wellFormed formed sourceType member unnamed
+  startReserved _ _ _ sourceType formed member unnamed _ :=
+    Laws.State.startReserved_closeOwnItems_wellFormed formed sourceType member unnamed.1
   removeOccurrence _ _ _ _ formed member free :=
     ⟨(Laws.State.removeOccurrence_wellFormed formed member free).1,
       List.mem_map.mp (Laws.State.removeOccurrence_wellFormed formed member free).2⟩
@@ -203,86 +215,43 @@ theorem pipelinePhases : Laws.Step.PipelinePhases Laws.State.WellFormed where
 
 /-! ## The feature records of `WellFormed`
 
-The operations record each feature states for its lemmas, filled here from `Laws.State`, and the frame facts the
-registered hooks' contract reads beside them. -/
-
-/-- Work's operations record (`Laws.Work.WorkOps`) of `WellFormed`. -/
-theorem workOps : Laws.Work.WorkOps program (Laws.State.WellFormed program) where
-  write _ scope writes rule formed := queueWrite_wellFormed formed scope writes rule
-  complete _ _ leave writes rule formed member unstarted _ := waited_wellFormed formed member unstarted leave writes rule
-  completeOwner _ _ _ leave writes rule formed member owned link _ :=
-    complete_wellFormed formed owned (owner_begun formed member owned link) leave writes rule
-  raise _ _ _ code message patch formed member effect found :=
-    effectRaise_wellFormed formed member effect (.error code message) (Laws.State.isCancel_error _ _) patch found
-  cancel _ formed := queue_wellFormed formed (by simp [Queueable])
-  rekind state id kind formed only := by
-    rw [Laws.State.rekindItem_map formed.distinct.items]
-    have still : ∀ item ∈ itemList state.openItems, Laws.State.AwaitsTrigger item.kind →
-        Laws.State.AwaitsTrigger (if item.id == id then { item with kind } else item).kind :=
-      fun item member waits => by
-        split
-        · rename_i same
-          rcases only item member (beq_iff_eq.mp same) with work | work <;> simp [waits.1, waits.2] at work
-        · exact waits
-    exact Laws.State.rekind_wellFormed formed (fun _ => by split <;> rfl) (fun item member start =>
-      still item member (formed.typed item member start).2.2.2) still (by have b := Laws.State.rekindItem_busy formed.busy formed.distinct.items id kind; rw [Laws.State.rekindItem_map formed.distinct.items] at b; exact b)
-      (by have r := Laws.State.rekindItem_reach formed.reach formed.distinct.items id kind; rw [Laws.State.rekindItem_map formed.distinct.items] at r; exact r)
-  workKind _ item formed member waits := by
-    cases start : (program.element? item.element).bind (·.start?) with
-    | none => rfl
-    | some _ =>
-      obtain ⟨_, _, _, ⟨effect, incident⟩⟩ := formed.typed item member (by rw [start]; rfl)
-      rw [effect, incident] at waits
-      simp at waits
-  activity element _ _ typed := by
-    cases known : program.element? element with
-    | none => rfl
-    | some found =>
-      rw [known] at typed
-      cases found with
-      | activity header payload => exact Laws.IL.start?_activity header payload
-      | scope header payload => exact Laws.IL.start?_scope header payload
-      | event header payload => exact Laws.IL.start?_event header payload
-      | gateway header payload => exact Laws.IL.start?_gateway header payload
-      | start header payload => simp [Laws.IL.activity?_start] at typed
-  distinct _ formed item member other inside same :=
-    formed.distinct.items.eq_of_id (member) (inside) same
-  queued state signal := by rw [Laws.State.signal_eq]
-  kept _ _ := ⟨by rw [Laws.State.signal_eq], by rw [Laws.State.signal_eq]⟩
-  completeBegun _ _ leave writes rule formed member begun _ := complete_wellFormed formed member begun leave writes rule
-  housed _ _ formed member := housed_of formed member
-  hold _ _ formed member := hold_wellFormed formed member
-  enter _ element locals occurrence formed member begun _ :=
-    ⟨Laws.State.enterScope_wellFormed formed element (formed.owned.occurrenceScopes occurrence member) locals
-      fun _ named => ⟨occurrence, member, Option.some.inj named, begun, rfl⟩, by rw [Laws.State.enterScope_eq],
-      fun root inside called => by
-        rw [Laws.State.enterScope_eq] at inside
-        rcases Laws.State.mem_scopeList_insert_cases inside with old | rfl
-        · exact old
-        · cases called⟩
-  openItem _ kind _ formed member begun unstarted role :=
-    ⟨Laws.State.openItem_wellFormed formed kind member begun unstarted role, by rw [Laws.State.openItem_eq, Laws.State.putItem_eq]⟩
-  arm _ _ element formed member begun _ := queueArm_wellFormed formed member begun element
-  enterCalled _ _ variables definition businessKey formed member begun _ _ _ := by
-    refine ⟨Laws.State.enterCalled_wellFormed formed program member begun variables definition businessKey, ?_, ?_⟩ <;>
-      rw [Laws.State.enterCalled_eq _ _ _ _ _]
-    exact ⟨_, Laws.State.mem_scopeList_insert_self, rfl⟩
-  armScope _ _ formed stands := armScope_wellFormed formed stands
-  begin _ _ _ formed stands _ := by
-    obtain ⟨entry, inside, named⟩ := stands
-    exact bareBegin_wellFormed formed (by simp [Laws.State.names]) (List.mem_map.mpr ⟨entry, inside, named⟩) .flow
+The operations record each feature states for its lemmas, filled here from `Laws.State`, Work's and Subscriptions' in
+their own modules (`Kernel.Proofs.Step.Work`, `Kernel.Proofs.Step.Subscriptions`), and the frame facts the registered
+hooks' contract reads beside them. -/
 
 /-- Flow's operations record (`Laws.Flow.FlowOps`) of `WellFormed`. -/
 theorem flowOps : Laws.Flow.FlowOps program (Laws.State.WellFormed program) where
-  emit _ _ flows formed stands _ := by
+  emit _ _ flows _ formed stands _ := by
     obtain ⟨entry, inside, named⟩ := stands
     exact Laws.State.emit_wellFormed formed flows (List.mem_map.mpr ⟨entry, inside, named⟩)
   complete _ _ leave writes rule formed member begun _ := complete_wellFormed formed member begun leave writes rule
-  openJob _ element _ detail formed stands _ anchorable := by
+  openBefore _ element _ _ _ _ formed stands _ ends := by
     obtain ⟨entry, inside, named⟩ := stands
-    exact Laws.State.openSubscription_wellFormed formed (.job detail) element (List.mem_map.mpr ⟨entry, inside, named⟩)
-      (fun _ none => by cases none) false (Laws.State.job_awaits detail) .job
-      (fun evented => by rw [anchorable.unevented] at evented; cases evented) nofun fun _ => anchorable.unstarted
+    exact Laws.State.openJob_wellFormed formed _ element (List.mem_map.mpr ⟨entry, inside, named⟩)
+      (Laws.State.stands_before.mpr ⟨rfl, ends⟩) (by nofun)
+  openAfter _ element _ _ _ _ _ formed stands _ numbered := by
+    obtain ⟨entry, inside, named⟩ := stands
+    exact Laws.State.openJob_wellFormed formed _ element (List.mem_map.mpr ⟨entry, inside, named⟩)
+      (Laws.State.stands_after.mpr rfl) (by nofun) _ fun _ held => Laws.State.sourceTabled_numbered (by simpa [held] using numbered)
+  openFinish _ element _ _ _ formed stands _ outflowless := by
+    obtain ⟨entry, inside, named⟩ := stands
+    exact Laws.State.openJob_wellFormed formed _ element (List.mem_map.mpr ⟨entry, inside, named⟩)
+      (Laws.State.stands_finish.mpr ⟨rfl, outflowless⟩) (by nofun)
+
+/-- The gateway an arrival runs is the arriving occurrence's element (`Laws.Flow.GatewayOf`): its own, or the one a join
+wait's flow leads to, which a parked occurrence's record arrived at (`Laws.State.WellFormed.parkedRecord`). -/
+theorem gatewayOf_element {state : State} (formed : Laws.State.WellFormed program state) {occurrence : Occurrence}
+    {header : Header} {payload : GatewayPayload} (member : occurrence ∈ state.occurrences)
+    (gateway : Laws.Flow.GatewayOf program state occurrence header payload) : header.id = occurrence.element := by
+  obtain ⟨element, typed, how⟩ := gateway
+  rw [← Laws.Step.gateway?_header typed]
+  rcases how with found | ⟨waiting, waits, named, found⟩
+  · exact Laws.IL.element?_header found
+  · obtain ⟨target, ends, typed'⟩ := Option.bind_eq_some_iff.mp found
+    rw [Laws.IL.element?_header typed']
+    have := (formed.parkedRecord waits member named.symm).2.2
+    rw [ends] at this
+    exact Option.some.inj this
 
 /-- Flow's join operations record (`Laws.Flow.JoinOps`) of `WellFormed`, what a join completes having settled. -/
 theorem joinOps : Laws.Flow.JoinOps program (Laws.State.WellFormed program) Laws.State.Settled where
@@ -291,7 +260,7 @@ theorem joinOps : Laws.Flow.JoinOps program (Laws.State.WellFormed program) Laws
     rw [Laws.State.park_eq]
     refine Laws.State.slots_wellFormed formed ⟨fun found inside => ?_, formed.settled.bodies, formed.settled.resumed,
       formed.settled.queued, formed.settled.placed, formed.settled.coherent, formed.settled.runsPlaced,
-      formed.settled.grouped, formed.settled.raised⟩ (by have b := Laws.State.park_busy formed.busy waiting; rw [Laws.State.park_eq] at b; exact b)
+      formed.settled.raised, formed.settled.apart⟩ (by have b := Laws.State.park_busy formed.busy waiting; rw [Laws.State.park_eq] at b; exact b)
       (by have r := Laws.State.park_reach formed.reach waiting; rw [Laws.State.park_eq] at r; exact r)
       formed.holders formed.retainedIn formed.resumes formed.triggers (fun found inside => ?_) (formed.parkedTargets.insert target) ?_ (by have i := Laws.State.park_indexed formed.parkedIndexed waiting; rw [Laws.State.park_eq] at i; exact i)
       (by exact formed.covered.slots.same rfl rfl rfl)
@@ -317,7 +286,7 @@ theorem joinOps : Laws.Flow.JoinOps program (Laws.State.WellFormed program) Laws
     have sub := @Laws.State.mem_parkedList_unconsumed state.slots.parkedMap consumed
     exact Laws.State.slots_wellFormed formed ⟨fun found inside => formed.settled.parked found (sub inside),
       formed.settled.bodies, formed.settled.resumed, formed.settled.queued, formed.settled.placed, formed.settled.coherent,
-      formed.settled.runsPlaced, formed.settled.grouped, formed.settled.raised⟩ b r formed.holders formed.retainedIn formed.resumes formed.triggers
+      formed.settled.runsPlaced, formed.settled.raised, formed.settled.apart⟩ b r formed.holders formed.retainedIn formed.resumes formed.triggers
       (fun found inside => formed.owned.parkedScopes found (sub inside)) (formed.parkedTargets.sub fun _ inside => sub inside)
       (formed.parkedArrived.sub (fun _ inside => sub inside) fun _ member => member)
       (by have i := Laws.State.unpark_indexed formed.parkedIndexed consumed; rw [Laws.State.unpark_eq] at i; exact i)
@@ -330,12 +299,6 @@ theorem joinOps : Laws.Flow.JoinOps program (Laws.State.WellFormed program) Laws
   elementKeyed _ occurrence formed member := formed.owned.occurrenceElements occurrence member
   complete _ _ leave writes rule formed settled _ := settled_wellFormed formed settled leave writes rule
   completed _ _ _ _ _ _ settled := settled.signal fun _ same => by simp at same
-  armGateway state occurrence _ _ formed member begun _ :=
-    have ⟨entry, inside, named⟩ := List.mem_map.mp (formed.owned.occurrenceScopes occurrence member)
-    queue_wellFormed formed ⟨formed.issued.occurrences occurrence member, named ▸ formed.issued.scopes entry inside,
-      fun found present same => by
-        rw [Laws.State.nodup_map_eq formed.distinct.occurrences present member same]
-        exact ⟨begun, rfl⟩⟩
 
 /-- Entering a scope occurrence below a begun occurrence of a well-formed state, which owns it, keeps `WellFormed` and
 what is settled, whatever element it enters. -/
@@ -354,7 +317,7 @@ private theorem bodyLinked {state : State} (formed : Laws.State.WellFormed progr
     ∃ entry ∈ state.scopes, entry.id = run.scope ∧ entry.parent = some run.occurrence.scope ∧
       entry.occurrence = some run.occurrence := by
   rw [Laws.State.multiInstances_eq, Laws.State.mem_multiInstanceList] at member
-  obtain ⟨standing, parent⟩ := formed.covered.bodies run.occurrence run.toRecord member
+  obtain ⟨standing, parent⟩ := formed.covered.bodies run.occurrence run.asRecord member
   rw [Laws.State.record_scope] at standing parent
   obtain ⟨entry, inside, named⟩ := List.mem_map.mp standing
   exact ⟨entry, inside, named, parent entry inside named⟩
@@ -388,46 +351,86 @@ theorem multiInstanceOps : Laws.MultiInstance.MultiInstanceOps program (Laws.Sta
   linked _ _ formed member := bodyLinked formed member
   issued _ formed := formed.issued.scopes
   keyed _ formed := formed.distinct.scopesKeyed
-  contexts _ formed run member context inside := ((formed.settled.runsPlaced run member).2 context inside).1
+  slotScopesIssued _ formed _ held := formed.settled.slotScope_issued held
+  recordWrites _ facts formed := ⟨Laws.State.recordWrites_wellFormed formed facts, fun _ settled => by
+    rw [Laws.State.recordWrites_eq]; exact settled⟩
   hold _ _ formed member := hold_wellFormed formed member
+  stage _ element _ body dueMs priority formed stands _ settled looping _ :=
+    ⟨Laws.State.openInstanceJob_wellFormed formed dueMs priority element stands settled.1 looping
+        (Laws.Step.looping_unstarted looping),
+      fun _ held => Laws.State.openInstanceJob_settled formed dueMs priority element stands body held,
+      (Laws.State.openInstanceJob_frame _ dueMs priority element _ body).2.2 formed.issuer⟩
+  standAfter state run index scope writes _ formed member slot stands _ := by
+    have body := formed.settled.bodies run member
+    have kept := Proofs.MultiInstance.settled_setRun (next := { run with awaiting := run.awaiting.insert index writes })
+      formed.settled body
+      ((formed.settled.placed run member).of_instances (Proofs.MultiInstance.awaiting_instances run index writes) rfl)
+      (Proofs.MultiInstance.awaiting_coherent (formed.settled.coherent run member)
+        ((formed.settled.coherent run member).held_of slot) writes)
+      fun other inside context running stands' => by
+        rw [Proofs.MultiInstance.awaiting_instances]
+        exact formed.settled.apart run member other inside context running stands'
+    have slots := setRun_slots formed (next := { run with awaiting := run.awaiting.insert index writes })
+      (bodyLinked (run := run) formed member)
+    have set : Laws.State.WellFormed program
+        (Feature.MultiInstance.setRun state { run with awaiting := run.awaiting.insert index writes }) := by
+      rw [Laws.MultiInstance.setRun_eq] at kept slots ⊢
+      exact Laws.State.slots_wellFormed formed kept (formed.busy.kept rfl rfl rfl rfl rfl
+        (by simp only [Laws.State.keptAlive_eq])) (formed.reach.kept rfl rfl rfl rfl rfl rfl) formed.holders
+        formed.retainedIn formed.resumes formed.triggers formed.owned.parkedScopes formed.parkedTargets
+        formed.parkedArrived formed.parkedIndexed slots
+    have standsSet : scope ∈ Laws.State.scopeIds
+        (Feature.MultiInstance.setRun state { run with awaiting := run.awaiting.insert index writes }) := by
+      rw [Laws.MultiInstance.setRun_eq]; exact stands
+    have issuedSet : Laws.State.OccurrenceIssued
+        (Feature.MultiInstance.setRun state { run with awaiting := run.awaiting.insert index writes }) run.occurrence := by
+      rw [Laws.MultiInstance.setRun_eq]; exact body.1
+    rw [Laws.MultiInstance.stand_eq]
+    refine ⟨set, Laws.State.openInstanceAfterJob_wellFormed set _ _ standsSet issuedSet, fun _ settled => ?_⟩
+    exact Laws.State.openInstanceAfterJob_settled set _ _ _ standsSet _ (by rw [Laws.MultiInstance.setRun_eq]; exact settled)
   enter _ element parent locals owner formed stands owned _ :=
     ⟨Laws.State.enterScope_wellFormed formed element stands locals owned,
       fun _ settled => settled.enter formed.historic formed.issuer element stands locals owner, Laws.State.enterScope_fresh formed.historic formed.issuer element stands
         locals owner⟩
-  arm _ _ element formed member begun _ :=
-    ⟨queueArm_wellFormed formed member begun element, fun _ settled => settled.signal fun _ same => by simp at same⟩
-  begin _ _ formed bare stands continued _ := ⟨bareBegin_wellFormed formed bare stands (by
+  bind _ _ _ formed stands := ⟨Laws.State.bindLocals_wellFormed formed stands, fun _ settled => by
+    rw [Laws.State.bindLocals_eq]; exact settled⟩
+  begin _ _ formed bare stands continued _ _ := ⟨bareBegin_wellFormed formed bare stands (by
       obtain ⟨_, same, body⟩ := continued
       rw [same]; exact .multiInstance body.1), fun _ settled => settled.begin bare⟩
   defer _ _ formed bare _ := ⟨Laws.State.deferBegins_wellFormed formed
       (fun request member => ⟨(bare request member).1, (bare request member).2.1⟩) fun request member => by
-        obtain ⟨_, same, body⟩ := (bare request member).2.2
+        obtain ⟨_, same, body⟩ := (bare request member).2.2.1
         rw [same]; exact .multiInstance body.1,
     fun _ settled => settled.defer fun request member => (bare request member).1⟩
-  record le state run index scope output results formed member slot stands _ := by
+  record le state run index scope how results formed member slot stands _ := by
     obtain ⟨below, parentOf⟩ := formed.settled.placed run member _ (List.mem_of_getElem? slot)
     obtain ⟨entry, inside, named⟩ := List.mem_map.mp stands
     subst named
-    obtain ⟨left, standing, frame⟩ := Laws.State.leaveChild_wellFormed formed inside (parentOf entry inside rfl)
+    obtain ⟨left, standing, frame⟩ := Laws.State.leaveChild_wellFormed formed inside (parentOf entry inside rfl).1
     have body : Laws.State.Settled (state.leaveScope le entry.id) run.occurrence :=
       (formed.settled.bodies run member).transport frame.occurrenceGrows
         (fun _ present _ => .inl (frame.occurrencesSublist.subset present))
         (fun _ queued => queued.shrink (fun _ member => frame.signals ▸ member) (fun _ member => frame.tokensSublist.subset member))
-    have view : (Laws.MultiInstance.recorded run index output results).instances =
-        run.instances.set index (.completed output) :=
-      (Laws.MultiInstance.recorded_instances run index output results).trans (Laws.State.fill_instances_of slot output)
-    have placed : Laws.State.Placed (state.leaveScope le entry.id) (Laws.MultiInstance.recorded run index output results) :=
+    have view : (Laws.MultiInstance.recorded run index how results).instances =
+        run.instances.set index how.slot :=
+      (Laws.MultiInstance.recorded_instances run index how results).trans (Laws.State.endedBy_instances_of slot how)
+    have placed : Laws.State.Placed (state.leaveScope le entry.id) (Laws.MultiInstance.recorded run index how results) :=
       fun inner active => (formed.settled.placed run member).transport (Laws.State.leaveScope_grows formed.distinct.scopesKeyed entry.id)
         (fun _ present => .inl (frame.scopesSubset present)) inner
-        ((List.mem_or_eq_of_mem_set (view ▸ active)).resolve_right (by simp))
+        ((List.mem_or_eq_of_mem_set (view ▸ active)).resolve_right fun ended => how.slot_ne_active _ ended.symm)
     have coherent := formed.settled.coherent run member
-    have filled := Laws.State.fill_coherent coherent (by rw [← coherent.getElem?]; exact slot) output
-    have kept := Proofs.MultiInstance.settled_setRun (next := Laws.MultiInstance.recorded run index output results)
+    have filled := Laws.State.endedBy_coherent coherent (by rw [← coherent.getElem?]; exact slot) how
+    have kept := Proofs.MultiInstance.settled_setRun (next := Laws.MultiInstance.recorded run index how results)
       left.settled body placed (Laws.MultiInstance.coherent_recorded filled results)
+      ((formed.settled.apart run member).shrink frame.slots.runs
+        (fun _ _ _ _ stands => by
+          obtain ⟨entry, inside, named⟩ := List.mem_map.mp stands
+          exact List.mem_map.mpr ⟨entry, frame.scopesSubset inside, named⟩)
+        fun _ active => (List.mem_or_eq_of_mem_set (view ▸ active)).resolve_right fun ended => how.slot_ne_active _ ended.symm)
     have parented : ∃ body ∈ (state.leaveScope le entry.id).scopes,
-        body.id = (Laws.MultiInstance.recorded run index output results).scope ∧
-        body.parent = some (Laws.MultiInstance.recorded run index output results).occurrence.scope ∧
-          body.occurrence = some (Laws.MultiInstance.recorded run index output results).occurrence := by
+        body.id = (Laws.MultiInstance.recorded run index how results).scope ∧
+        body.parent = some (Laws.MultiInstance.recorded run index how results).occurrence.scope ∧
+          body.occurrence = some (Laws.MultiInstance.recorded run index how results).occurrence := by
       obtain ⟨old, oldIn, oldNamed, oldParent⟩ := bodyLinked formed member
       obtain ⟨body, bodyIn, bodyNamed⟩ := List.mem_map.mp standing
       refine ⟨body, bodyIn, bodyNamed, ?_⟩
@@ -438,51 +441,25 @@ theorem multiInstanceOps : Laws.MultiInstance.MultiInstanceOps program (Laws.Sta
     exact ⟨Laws.State.slots_wellFormed left kept (left.busy.kept rfl rfl rfl rfl rfl
       (by simp only [Laws.State.keptAlive_eq])) (left.reach.kept rfl rfl rfl rfl rfl rfl) left.holders left.retainedIn left.resumes left.triggers
       left.owned.parkedScopes left.parkedTargets left.parkedArrived left.parkedIndexed slots, body, standing, placed⟩
-  runs state _ next _ formed settledNext placedNext coherentNext _ _ _ parented := by
+  runs state _ next _ formed settledNext placedNext coherentNext opens _ held parented _ := by
     have kept := Proofs.MultiInstance.settled_setRun formed.settled settledNext placedNext coherentNext
+      (Proofs.MultiInstance.opens_apart formed.settled opens fun waits => (held waits).1)
     have slots := setRun_slots formed parented
     rw [Laws.MultiInstance.setRun_eq] at *
     exact ⟨Laws.State.slots_wellFormed formed kept (formed.busy.kept rfl rfl rfl rfl rfl
       (by simp only [Laws.State.keptAlive_eq])) (formed.reach.kept rfl rfl rfl rfl rfl rfl) formed.holders formed.retainedIn formed.resumes
       formed.triggers formed.owned.parkedScopes formed.parkedTargets formed.parkedArrived formed.parkedIndexed slots, fun _ settled => settled⟩
-  write _ scope writes rule formed :=
-    ⟨queueWrite_wellFormed formed scope writes rule, fun _ settled => settled.signal fun _ same => by simp at same⟩
+  write _ scope writes writer formed :=
+    ⟨queueWrite_wellFormed formed scope writes writer, fun _ settled => settled.signal fun _ same => by simp at same⟩
 
 /-- Starts' operations record (`Laws.Starts.StartsOps`) of `WellFormed`. -/
 theorem startsOps : Laws.Starts.StartsOps (Laws.State.WellFormed program) where
-  clock _ atMs formed := Laws.State.clock_wellFormed formed atMs
   complete _ _ leave writes rule formed member begun _ := complete_wellFormed formed member begun leave writes rule
-
-/-- Scopes' operations record (`Laws.Scopes.ScopesOps`) of `WellFormed`. -/
-theorem scopesOps : Laws.Scopes.ScopesOps program (Laws.State.WellFormed program) where
-  hold _ _ formed member := hold_wellFormed formed member
-  owner _ _ _ formed member owned link := owner_begun formed member owned link
-  complete _ _ leave writes rule formed member begun _ := complete_wellFormed formed member begun leave writes rule
-  disarm _ host formed := Laws.State.disarm_wellFormed formed host
-  clear le _ _ _ formed member begun ready := Laws.State.clearInside_inner formed member begun ready
-  enter _ element locals _ _ formed member begun _ claimable :=
-    Laws.State.enterScope_inner formed element locals member begun claimable
-  arm _ _ element formed member begun _ := queueArm_wellFormed formed member begun element
-  armScope _ _ formed stands := armScope_wellFormed formed (List.mem_map.mp stands)
-  begin _ request formed stands inner flow _ nodup admitted _ :=
-    Laws.State.signal_named_wellFormed formed stands nodup admitted (by simp [Laws.State.InnerPlaced, inner])
-      ⟨by rw [flow]; exact .flow, fun _ => by rw [flow]; exact .flow⟩
-      (Laws.State.signal_queueSound formed (fun _ _ _ same => by simp at same) (fun _ same => by simp at same)
-        (fun _ _ _ same => by simp at same) (fun _ _ same => by simp at same) (fun _ _ _ _ same => by simp at same)
-        (fun _ _ _ _ _ same => by simp at same) (fun _ _ same => by simp at same))
-      (fun _ _ _ _ same => by simp at same) (fun _ _ _ _ _ same => by simp at same) fun _ _ same => by simp at same
-  armed _ _ _ _ _ _ ready := ⟨by rw [Laws.State.signal_eq], Laws.State.Claimable.signal ready
-    (fun _ same => by simp at same) (fun _ _ _ _ same => by simp at same) (fun _ _ _ _ _ _ same => by simp at same)
-    fun _ _ same => by simp at same⟩
-  scopeArmed _ _ _ _ ready := ⟨by rw [Laws.State.signal_eq], Laws.State.Claimable.signal ready
-    (fun _ same => by simp at same) (fun _ _ _ _ same => by simp at same) (fun _ _ _ _ _ _ same => by simp at same)
-    fun _ _ same => by simp at same⟩
-  signalScopes _ _ := by rw [Laws.State.signal_eq]
 
 /-- An occurrence a throw began is numbered under its element's own counter. -/
 theorem begunFrom_role {inv : State → Prop} {state : State} {occurrence : Occurrence}
     (begun : Laws.State.BegunFrom inv state occurrence) : occurrence.role = .element :=
-  let ⟨_, _, _, ⟨_, _, throws, _⟩⟩ := begun; throws.role
+  let ⟨_, ⟨_, _, _, ⟨_, _, throws, _⟩⟩, _⟩ := begun; throws.role
 
 /-- A caught Cancel's compensation takes a counted trigger: the thrower of the Cancel raise it was taken off, which
 `WellFormed` keeps counted while the raise is queued and its scope occurrence stands (`Laws.State.CancelCounted`). -/
@@ -515,9 +492,11 @@ theorem rollsBack_counted {state : State} {trigger : OccurrenceName} (formed : L
 /-- Propagation's operations record (`Laws.Propagation.PropagationOps`) of `WellFormed`. -/
 theorem propagationOps : Laws.Propagation.PropagationOps program (Laws.State.WellFormed program) where
   complete _ _ leave writes rule formed member begun _ := complete_wellFormed formed member begun leave writes rule
+  hostLeave _ _ formed settled := settled_wellFormed formed settled .raised (.values []) .outward
   raise _ event _ formed member begun raises := raiseFrom_wellFormed formed member begun event (fun _ same => by cases same) []
     fun _ => let ⟨_, begunFrom, _⟩ := raises; begunFrom_role begunFrom
-  fire _ _ _ formed := queue_wellFormed formed trivial
+  fire _ _ _ _ _ formed member signalled :=
+    queue_wellFormed formed ⟨fireSound_of_open formed member ⟨signalled, _, _, rfl⟩, fun _ => nofun⟩
   batchIntents _ _ formed := formed.narrow {
       scopeMap := rfl, scopeOrdinals := rfl, occurrenceMap := rfl, activations := rfl, occurrenceOrdinals := rfl,
       instances := fun _ => by apply Laws.State.instanceOf_congr <;> rfl, recorded := id, items := .refl _,
@@ -525,34 +504,64 @@ theorem propagationOps : Laws.Propagation.PropagationOps program (Laws.State.Wel
       (formed.busy.frame rfl (Laws.State.busyScopes_congr rfl rfl rfl rfl rfl)) (formed.reach.kept rfl rfl rfl rfl rfl rfl)
   compensate _ _ _ _ _ _ formed member begun begunFrom _ named := queue_wellFormed formed ⟨fun _ same => by
     cases same
-    refine ⟨fun _ _ same => by cases same; exact begun_settled formed member begun, fun _ same => by simp at same,
-      fun waiting held => ?_⟩
+    refine ⟨fun _ _ same => by cases same; exact begun_settled formed member begun,
+      fun waiting held => ?_, fun _ _ _ wrong => absurd (Option.some.inj wrong) Laws.State.complete_ne_raise⟩
     simp only [Option.bind_some, Laws.State.suspended?_complete, Option.some.injEq] at held
     subst held
     exact (formed.issued.occurrences _ member).scope, by
       subst named
       exact ⟨thrower_counted formed member (begunFrom_role begunFrom), fun _ none => by cases none⟩⟩
+  failScope le state level owner code message decided formed found catcher := by
+    obtain ⟨entry, standing, named, -⟩ := (Laws.State.exitOwner?_some found).2
+    have disarmed := Laws.State.disarm_wellFormed formed owner.id
+    have kept : (state.disarm owner.id).scopes = state.scopes := by rw [Laws.State.disarm_def]
+    have stands : level ∈ Laws.State.scopeIds (state.disarm owner.id) := by
+      unfold Laws.State.scopeIds; rw [kept]; exact List.mem_map.mpr ⟨entry, standing, named⟩
+    have cleared := Laws.State.clearAll_wellFormed (le := le) disarmed stands
+    have recorded : Laws.State.ScopeIssued state decided.scope := by
+      obtain ⟨entry, inside, named⟩ := List.mem_map.mp catcher
+      exact named ▸ formed.issued.scopes entry inside
+    have grows : Laws.State.ScopeGrows state ((state.disarm owner.id).clearInside le level) :=
+      (Laws.State.ScopeGrows.of_same (by simp only [Laws.State.standingKeys, kept]) (by rw [Laws.State.disarm_def])
+        (.of_eq (by rw [Laws.State.disarm_def]))).trans
+        (Laws.State.clearInside_grows disarmed.distinct.scopesKeyed level [])
+    rw [Laws.State.failExit_eq]
+    dsimp only
+    rw [Laws.State.activate_eq, Laws.State.issue_eq]
+    refine queue_wellFormed (Laws.State.issue_wellFormed cleared _ fun _ same => by
+      cases same; exact Laws.State.instanceOf_tabled cleared.issued _) ⟨fun next same => ?_, ?_, ?_⟩
+    · cases same
+      exact ⟨fun _ _ wrong => absurd wrong.symm Laws.State.complete_ne_raise,
+        fun _ held => (by simp [Laws.State.suspended?_raise] at held), fun _ _ _ raised => by
+          obtain ⟨-, -, rfl⟩ := Resume.raise.inj (Option.some.inj raised)
+          refine (grows.trans ?_).issued recorded
+          exact .of_same rfl rfl (Laws.State.TableGrows.insert cleared.issuer.next rfl)⟩
+    · simp [Laws.State.Counted, Laws.State.triggerKey]
+    · simp [Laws.State.LeaveIssued]
   terminate le _ _ formed member begun :=
     have cleared := Laws.State.clearInside_inner formed member begun (inner := none) (by simp)
     ⟨cleared.1, cleared.2.1⟩
-  openItem _ kind _ formed member begun unstarted role :=
-    Laws.State.openItem_wellFormed formed kind member begun unstarted role
+  openEffect _ detail _ formed member begun unstarted role event :=
+    have sited := Laws.State.effect_sited detail (.inr event)
+    Laws.State.openItem_wellFormed formed (.effect detail) member begun unstarted role sited.1 sited.2
+      fun subscribed => absurd subscribed (Laws.State.effect_unsubscribed detail)
   signalOccurrences _ _ := by rw [Laws.State.signal_eq]
+  signalItems _ _ := by rw [Laws.State.signal_eq]
   signalFrame _ _ := by rw [Laws.State.signal_eq]; exact ⟨rfl, rfl⟩
-  begin _ _ _ formed stands _ := by
+  begin _ _ _ _ formed stands _ := by
     obtain ⟨entry, inside, named⟩ := stands
     exact bareBegin_wellFormed formed (by simp [Laws.State.names]) (List.mem_map.mpr ⟨entry, inside, named⟩) .flow
   cancel _ _ formed := queue_wellFormed formed trivial
   withdrawHeld _ scope formed := Laws.State.withdrawHeld_wellFormed formed scope
   occur _ _ _ _ _ _ formed _ _ := queue_wellFormed formed trivial
   write _ _ _ _ formed := queue_wellFormed formed trivial
-  failCompensation _ _ _ _ _ formed := queue_wellFormed formed trivial
-  fail _ _ formed := queue_wellFormed formed (by simp [Queueable])
+  endInstance _ _ _ formed recorded := queue_wellFormed formed recorded
   disarm _ host formed := ⟨Laws.State.disarm_wellFormed formed host, by rw [Laws.State.disarm_def]⟩
   rollBack le state scope _ _ _ parent _ formed stands host _ rolls _ _ := queue_wellFormed
     (Laws.State.clearAll_wellFormed formed (List.mem_map.mpr stands)) ⟨fun _ same => by
       cases same
-      refine ⟨fun _ _ wrong => (by cases wrong), fun _ wrong => (by cases wrong), fun waiting held => ?_⟩
+      refine ⟨fun _ _ wrong => absurd wrong.symm Laws.State.complete_ne_occur, fun waiting held => ?_,
+        fun _ _ _ wrong => absurd (Option.some.inj wrong) Laws.State.occur_ne_raise⟩
       simp only [Option.bind_some, Laws.State.suspended?_occur, Option.some.injEq] at held
       subst held
       obtain ⟨entry, inside, link, -⟩ := host
@@ -569,103 +578,14 @@ theorem propagationOps : Laws.Propagation.PropagationOps program (Laws.State.Wel
       obtain ⟨owner, member, rfl, -⟩ := formed.owned.scopeOwners entry inside id left
       exact cleared.occurrenceGrows _ (formed.issued.occurrences owner member)⟩⟩
 
-/-- A fired item's scope occurrence stands, and so does its host, if any, begun there. -/
-theorem fired_hangs {state : State} (formed : Laws.State.WellFormed program state) {item : OpenItem}
-    (member : item ∈ itemList state.openItems) : ∀ id, item.attachedTo = some id → ∃ occurrence ∈ (state.closeItem item.id).occurrences,
-      occurrence.id = id ∧ occurrence.begun = true ∧ occurrence.scope = item.scope := by
-  rw [Laws.State.closeItem_eq]
-  exact formed.owned.attachments item member
-
-/-- The subscription hooks' operations record (`Laws.Subscriptions.SubscriptionsOps`) of `WellFormed`. -/
-theorem subscriptionsOps : Laws.Subscriptions.SubscriptionsOps program (Laws.State.WellFormed program) where
-  fire _ _ _ formed := queue_wellFormed formed trivial
-  rekind _ id kind formed waits := by
-    rw [Laws.State.rekindItem_map formed.distinct.items]
-    have still : ∀ item : OpenItem, Laws.State.AwaitsTrigger item.kind →
-        Laws.State.AwaitsTrigger (if item.id == id then { item with kind } else item).kind := fun item awaits => by
-      split
-      · exact waits item (beq_iff_eq.mp ‹_›) awaits
-      · exact awaits
-    exact Laws.State.rekind_wellFormed formed (fun _ => by split <;> rfl)
-      (fun item member start => still item (formed.typed item member start).2.2.2) (fun item _ => still item)
-      (by have b := Laws.State.rekindItem_busy formed.busy formed.distinct.items id kind; rw [Laws.State.rekindItem_map formed.distinct.items] at b; exact b)
-      (by have r := Laws.State.rekindItem_reach formed.reach formed.distinct.items id kind; rw [Laws.State.rekindItem_map formed.distinct.items] at r; exact r)
-  awaits := Laws.State.triggers_await
-  disarm _ host formed := Laws.State.disarm_wellFormed formed host
-  openItem _ kind _ formed member begun unstarted role :=
-    Laws.State.openItem_wellFormed formed kind member begun unstarted role
-  openSubscription _ kind element _ _ passive formed stands hangs waits _ _ := by
-    obtain ⟨entry, inside, named⟩ := stands
-    exact Laws.State.openSubscription_wellFormed formed kind element (List.mem_map.mpr ⟨entry, inside, named⟩) hangs passive
-      waits
-  follow _ item detail formed member _ :=
-    Laws.State.openSubscription_wellFormed formed (.timer detail) item.element (formed.owned.itemScopes item member)
-      (formed.owned.attachments item member) item.passive (Laws.State.triggers_await.1 detail)
-  subscribed state kind element scope host passive _ := by
-    have reserves := Laws.State.reserve_reserves state element scope
-    rw [Laws.State.openSubscription_eq, Laws.State.putItem_eq]
-    exact ⟨reserves.scopes, fun occurrence member => reserves.mem_of member, by rw [Laws.State.reserve_slots]⟩
-  closeComplete _ _ leave writes formed member _ :=
-    have ⟨closed, fired⟩ := Laws.State.closeItem_fired formed member
-    fired_complete closed fired leave writes .outward
-  gatewayComplete state item gateway leave writes formed member attached _ := by
-    obtain ⟨closed, fired⟩ := Laws.State.closeItem_fired formed member
-    obtain ⟨host, present, named, ⟨begun, _⟩⟩ := formed.owned.attachments item member gateway attached
-    have disarmed := Laws.State.disarm_wellFormed closed gateway
-    have kept : host ∈ ((state.closeItem item.id).disarm gateway).occurrences := by
-      refine Laws.State.disarm_keeps_begun _ gateway ?_ begun
-      rw [Laws.State.closeItem_eq]; exact present
-    refine fired_complete (named ▸ complete_wellFormed disarmed kept begun _ _ _)
-      ((Laws.State.disarm_fired fired gateway).signal (fun _ same => by simp at same) (fun _ _ _ same => ?_)
-        (fun _ _ _ _ _ same => by simp at same) fun _ _ same => by simp at same) leave writes .outward
-    obtain ⟨rfl, -⟩ := Signal.complete.inj same
-    have := formed.attachedReserved item member (by rw [attached]; rfl) host present named
-    rw [begun] at this
-    cases this
-  interruptComplete _ _ host leave writes formed member _ := by
-    obtain ⟨closed, fired⟩ := Laws.State.closeItem_fired formed member
-    obtain ⟨withdrawn, kept⟩ := Laws.State.withdrawOccurrence_fired closed fired host
-    obtain ⟨withdrawn, kept⟩ := Laws.State.withdrawHeldOf_fired withdrawn kept host
-    exact fired_complete (queue_wellFormed (signal := .cancel host) withdrawn trivial) (kept.signal (fun _ same => by simp at same)
-      (fun _ _ _ same => by simp at same) (fun _ _ _ _ _ same => by simp at same) fun _ _ same => by simp at same) leave
-      writes .outward
-  reopenComplete _ item detail leave writes formed member _ _ := by
-    obtain ⟨closed, fired⟩ := Laws.State.closeItem_fired formed member
-    obtain ⟨reopened, kept⟩ := Laws.State.openSubscription_fired closed fired (.timer detail) item.element fired.1
-      (fired_hangs formed member) item.passive (Laws.State.triggers_await.1 detail)
-    exact fired_complete reopened kept leave writes .outward
-  occur _ _ _ _ _ formed _ _ _ _ := queue_wellFormed formed trivial
-  insideBegin state item element writes formed member start _ := by
-    obtain ⟨closed, fired⟩ := Laws.State.closeItem_fired formed member
-    have hosted : Laws.State.WellFormed program ((state.closeItem item.id).withdrawHost item.scope) ∧
-        Laws.State.Fired program ((state.closeItem item.id).withdrawHost item.scope) item := by
-      rcases Laws.State.withdrawHost_cases (state.closeItem item.id) item.scope with same | ⟨host, same⟩ <;> rw [same]
-      · exact ⟨closed, fired⟩
-      · exact ⟨Laws.State.disarm_wellFormed closed host, Laws.State.disarm_fired fired host⟩
-    obtain ⟨withdrawn, kept⟩ := Laws.State.withdrawInside_fired hosted.1 hosted.2 item.scope
-    obtain ⟨withdrawn, kept⟩ := Laws.State.withdrawHeld_fired withdrawn kept item.scope
-    exact fired_begin withdrawn kept start element writes
-  closeBegin _ _ element writes formed member start _ :=
-    have ⟨closed, fired⟩ := Laws.State.closeItem_fired formed member
-    fired_begin closed fired start element writes
-  reopenBegin _ item detail element writes formed member start _ _ := by
-    obtain ⟨closed, fired⟩ := Laws.State.closeItem_fired formed member
-    obtain ⟨reopened, kept⟩ := Laws.State.openSubscription_fired closed fired (.timer detail) item.element fired.1
-      (fired_hangs formed member) item.passive (Laws.State.triggers_await.1 detail)
-    exact fired_begin reopened kept start element writes
-  bareBegin _ item _ _ formed member _ := bareBegin_wellFormed formed rfl (formed.owned.itemScopes item member) .flow
-  jobBegin _ item _ formed member _ :=
-    have ⟨closed, fired⟩ := Laws.State.closeItem_fired formed member
-    bareBegin_wellFormed (fired_complete closed fired (.flows []) [] .outward) rfl
-      (by rw [Laws.State.signal_eq, Laws.State.closeItem_eq]; exact formed.owned.itemScopes item member) .flow
-
 /-- The compensation hooks' operations record (`Laws.Compensation.CompensationOps`) of `WellFormed`. -/
 theorem compensationOps : Laws.Compensation.CompensationOps program (Laws.State.WellFormed program) where
   store _ _ _ formed runs _ indexed retainedIn counted triggered tabled committed _ :=
     Laws.State.slots_wellFormed formed ⟨formed.settled.parked, formed.settled.bodies,
       fun run member => formed.settled.resumed run (runs run member), formed.settled.queued, formed.settled.placed,
-      formed.settled.coherent, fun run member => formed.settled.runsPlaced run (runs run member), formed.settled.grouped,
-      formed.settled.raised⟩ (formed.busy.kept rfl rfl rfl rfl rfl (by simp only [Laws.State.keptAlive_eq]))
+      formed.settled.coherent, fun run member => formed.settled.runsPlaced run (runs run member),
+      formed.settled.raised, formed.settled.apart_store fun run member _ running => .inl ⟨run, runs run member, running⟩⟩
+      (formed.busy.kept rfl rfl rfl rfl rfl (by simp only [Laws.State.keptAlive_eq]))
       (formed.reach.kept rfl rfl rfl rfl rfl rfl) (indexed formed.holders) (retainedIn formed.retainedIn) (counted formed.resumes) (triggered formed.triggers)
       formed.owned.parkedScopes formed.parkedTargets formed.parkedArrived formed.parkedIndexed
       (formed.covered.slots.runs rfl rfl rfl (fun run member => .inl (runs run member)) tabled
@@ -686,23 +606,25 @@ theorem compensationOps : Laws.Compensation.CompensationOps program (Laws.State.
 /-- The compensation runs' operations record (`Laws.Compensation.RunsOps`) of `WellFormed`. -/
 theorem runsOps : Laws.Compensation.RunsOps program (Laws.State.WellFormed program) Laws.State.Settled where
   fits _ run formed member :=
-    ⟨formed.settled.resumed run member, (formed.settled.runsPlaced run member).1, (formed.settled.runsPlaced run member).2⟩
+    ⟨formed.settled.resumed run member, formed.settled.runsPlaced run member⟩
   stands _ run formed member := ⟨formed.covered.runsStanding run member, formed.covered.resumesIssued run member,
     formed.covered.runTriggers run member⟩
   triggered _ _ _ _ _ _ formed queued := (formed.queue.compensates _ _ _ _ _ queued).2
   issued _ formed := formed.issued.scopes
   keyed _ formed := formed.distinct.scopesKeyed
-  slotsIssued _ formed body member scope active := (formed.settled.placed body member scope active).1
+  slotScopesIssued _ formed _ held := formed.settled.slotScope_issued held
   tabled _ formed := formed.covered.records
   retainedIndexed _ formed := formed.retainedIn
-  store _ _ _ formed kept _ _ _ indexed retainedIn counted triggered tabled committed _ := ⟨Laws.State.slots_wellFormed formed ⟨formed.settled.parked, formed.settled.bodies,
+  store _ _ _ formed kept fresh _ _ indexed retainedIn counted triggered tabled committed _ := ⟨Laws.State.slots_wellFormed formed ⟨formed.settled.parked, formed.settled.bodies,
     fun run member => (kept run member).elim (formed.settled.resumed run) (·.1.1), formed.settled.queued,
     formed.settled.placed, formed.settled.coherent, fun run member => (kept run member).elim (formed.settled.runsPlaced run) (·.1.2),
-    formed.settled.grouped, formed.settled.raised⟩ (formed.busy.kept rfl rfl rfl rfl rfl (by simp only [Laws.State.keptAlive_eq]))
+    formed.settled.raised, formed.settled.apart_store fresh⟩ (formed.busy.kept rfl rfl rfl rfl rfl (by simp only [Laws.State.keptAlive_eq]))
     (formed.reach.kept rfl rfl rfl rfl rfl rfl) (indexed formed.holders) (retainedIn formed.retainedIn) (counted formed.resumes) (triggered formed.triggers) formed.owned.parkedScopes formed.parkedTargets formed.parkedArrived formed.parkedIndexed
     (formed.covered.slots.runs rfl rfl rfl (fun run member => (kept run member).imp id (·.2)) tabled
       (committed formed.covered.committed)),
     fun _ settled => settled⟩
+  recordWrites _ facts formed := ⟨Laws.State.recordWrites_wellFormed formed facts, fun _ settled => by
+    rw [Laws.State.recordWrites_eq]; exact settled⟩
   enter _ element parent locals formed stands _ := ⟨Laws.State.enterScope_wellFormed formed element stands locals
     (fun _ same => by cases same), fun _ settled => settled.enter formed.historic formed.issuer element stands locals none⟩
   entered _ _ _ _ := by rw [Laws.State.enterScope_eq]; exact ⟨Laws.State.ScopeOccurrenceId.parent?_child _ _ _, rfl, rfl, rfl⟩
@@ -711,6 +633,12 @@ theorem runsOps : Laws.Compensation.RunsOps program (Laws.State.WellFormed progr
   signalled _ _ := by rw [Laws.State.signal_eq]; exact ⟨rfl, .refl _, rfl⟩
   signalGrows _ _ := by rw [Laws.State.signal_eq]; exact .refl _
   cancel _ _ formed := ⟨queue_wellFormed formed trivial, fun _ settled => settled.signal fun _ same => by simp at same⟩
+  raise _ _ _ _ _ decided formed found :=
+    have facts := Laws.State.exitOwner_raisable formed found decided
+    ⟨queue_wellFormed formed ⟨facts.1, fun _ hosted => by
+        rw [Laws.State.exitOrigin_def] at hosted; cases hosted; exact facts.2,
+      fun cancel => by rw [Laws.State.isCancel_error] at cancel; cases cancel⟩,
+      fun _ settled => settled.signal fun _ same => by simp at same⟩
   ready _ _ _ _ formed := ⟨queue_wellFormed formed trivial, fun _ settled => settled.signal fun _ same => by simp at same⟩
   complete _ _ leave writes rule formed settled _ := ⟨settled_wellFormed formed settled leave writes rule,
     fun _ settled => settled.signal fun _ same => by simp at same⟩
@@ -719,6 +647,11 @@ theorem runsOps : Laws.Compensation.RunsOps program (Laws.State.WellFormed progr
       obtain ⟨entry, inside, named⟩ := List.mem_map.mp standing
       exact .compensation (named ▸ formed.issued.scopes entry inside)),
     fun _ settled => settled.begin (by simp [Laws.State.names])⟩
+  stand _ _ _ _ dueMs priority formed standing _ keyed stood :=
+    have grows := Laws.State.openHandlerJob_grows formed.issuer dueMs priority _ _
+    ⟨Laws.State.openHandlerJob_wellFormed formed dueMs priority standing
+        (let ⟨ordinal, same⟩ := keyed; ⟨_, ordinal, same⟩),
+      grows.1, grows.2, fun _ settled => Laws.State.openHandlerJob_settled formed dueMs priority _ standing settled⟩
   leave le _ _ _ formed member link _ := by
     obtain ⟨left, standing, frame⟩ := Laws.State.leaveChild_wellFormed formed member link
     exact ⟨left, standing, frame.occurrenceGrows, frame.scopeGrows, fun _ kept => frame.scopesSubset kept, frame.slots.bodies, fun _ settled =>
@@ -728,15 +661,16 @@ theorem runsOps : Laws.Compensation.RunsOps program (Laws.State.WellFormed progr
 /-- Data's share of the state invariant, measured at P0 (P2's budget rests on it): the registered write and removal
 hooks keep `Laws.State.WellFormed`. -/
 theorem registeredWrites_wellFormed {ctx : Ctx} {scope : ScopeOccurrenceId} {writes : List (String × Value)}
-    {rule : WriteRule} {state after : State} (formed : Laws.State.WellFormed ctx.program state)
+    {writer : Writer} {state after : State} (formed : Laws.State.WellFormed ctx.program state)
     (stands : Laws.Step.ScopeStands state scope)
-    (ran : Registry.hooks.writeOutputs ctx scope writes rule state = .ok after) : Laws.State.WellFormed ctx.program after :=
+    (ran : Registry.hooks.writeOutputs ctx scope writes writer state = .ok after) : Laws.State.WellFormed ctx.program after :=
   (registered_writeOutputs Proofs.State.operations Proofs.State.stateFacts _ _ _ _ _ _ formed stands ran).1
 
-theorem registeredRemovals_wellFormed {ctx : Ctx} {scope : ScopeOccurrenceId} {names : List String} {state after : State}
+theorem registeredRemovals_wellFormed {ctx : Ctx} {scope : ScopeOccurrenceId} {names : List String}
+    {source : WriteSource} {state after : State}
     (formed : Laws.State.WellFormed ctx.program state) (stands : Laws.Step.ScopeStands state scope)
-    (ran : Registry.hooks.removeVariables ctx scope names state = .ok after) : Laws.State.WellFormed ctx.program after :=
-  registered_removeVariables Proofs.State.operations Proofs.State.stateFacts _ _ _ _ _ formed stands ran
+    (ran : Registry.hooks.removeVariables ctx scope names source state = .ok after) : Laws.State.WellFormed ctx.program after :=
+  registered_removeVariables Proofs.State.operations Proofs.State.stateFacts _ _ _ _ _ _ formed stands ran
 
 /-! ## The registered hooks' contract
 
@@ -757,15 +691,61 @@ theorem registeredOps_wellFormed : RegisteredOps Laws.State.WellFormed where
   subscriptions _ := subscriptionsOps
   compensation _ := compensationOps
   propagation _ := propagationOps
+  listeners _ := {
+    raise := fun s _ code message marked formed member begun => by
+      cases marked
+      · exact raiseCarrying_wellFormed formed member begun code message
+      · exact raiseCarrying_wellFormed (Laws.State.markEndRaised_wellFormed formed _)
+          ((Laws.State.markEndRaised_occurrences s _).symm ▸ member) begun code message
+    raiseTaken := fun _ _ _ _ _ _ _ formed _ ⟨⟨entry, inside, named⟩, _⟩ => Laws.State.raiseCarrying_eq _ _ _ ▸
+      queue_wellFormed (Laws.State.offered_wellFormed formed _) ⟨fun _ => ⟨named ▸ formed.issued.scopes entry inside, fun _ same => (by cases same),
+        fun _ _ same => (by cases same)⟩, fun _ same => (by cases same),
+        fun cancel => by rw [Laws.State.isCancel_error] at cancel; cases cancel⟩ }
   runs _ := runsOps
 
 /-- The registered hooks and `Step`'s phases keep the issuer resets of every micro-step beside `WellFormed` (DC12). -/
-theorem registered_framing : Laws.Step.Framing Registry.hooks Laws.State.WellFormed :=
+theorem registered_framing : Laws.Step.Framing Registry.hooks Proofs.Step.registeredWrites Laws.State.WellFormed :=
   Cancellation.framing_registered registeredOps_wellFormed phases.toClosurePhases pipelinePhases
 
 /-- The registered hooks and `Step`'s phases keep what the commit compacts under relative to every closure's start. -/
-theorem registered_keysAux : Laws.Step.StartKeeps Registry.hooks Proofs.State.KeysAux :=
+theorem registered_keysAux : Laws.Step.StartKeeps Registry.hooks Proofs.Step.registeredWrites Proofs.State.KeysAux :=
   Cancellation.keysAux_registered registeredOps_wellFormed phases.toClosurePhases pipelinePhases
+
+/-- **A start's job is always placed**: nothing a start input runs before the job moves a scope occurrence
+(`Laws.Step.rootOpened_keeps`), so the fresh instance's root, which declares the start, opens it: `job-unplaced` is
+unreachable for a start, which fails only as its priority's evaluation does (R-43), never as a semantic failure. `unrun`
+is what `Step.microStep` checks of the input's unit first. -/
+theorem registered_startPlaced {ctx : Ctx} {start : ElementId} {payload : StartPayload} {trigger : StartTrigger}
+    {at_ : Option Nat} {instanceId : String} {variables : List (String × Value)} {businessKey : Option String}
+    {fresh opened : State} (stands : ctx.program.standingStart? start = some payload)
+    (clocked : Step.advanceClock at_ ((State.initial instanceId variables businessKey).queueBatch (.ofRoot .seed)) = .ok fresh)
+    (unrun : fresh.transitions.contains (.ofRoot .input) = false)
+    (ran : Laws.Step.RootOpened Registry.hooks ctx payload trigger { fresh with issuing := .ofRoot .input, issueNext := 0 } opened)
+    {cause : SemanticCause} {code : String} :
+    Registry.hooks.standBefore ctx start none State.root (Step.markOffered .ran opened opened) ≠
+      .error (.semanticFailure cause code) := by
+  have formed := Laws.Step.advanceClock_keeps phases.toBodyPhases (phases.queueBatch ctx.program _ _ _ (Laws.Step.groupsRoots_none _)
+    (Laws.Step.groupsQueued_initial _ _ _) (Laws.State.Journalled.seed _) (Laws.State.initial_wellFormed _ _ _)) clocked
+  have entered := phases.enterUnit _ _ _ formed unrun (by simp) (Laws.Step.advanceClock_between (Proofs.State.initial_between _ _ _).1 clocked)
+  have kept := (Laws.Step.rootOpened_keeps (registered_contract registeredOps_wellFormed Proofs.State.stateFacts)
+    phases.toBodyPhases entered (Proofs.State.operations.rootStands _ _ entered) ran).2
+  rw [Laws.Registry.hooks_standBefore]
+  exact Laws.Flow.standBefore_root (Laws.Step.standingStart?_declared stands) fun entry inside _ => by
+    rw [Laws.Step.markOffered_ran] at inside; exact Laws.Step.fresh_bare clocked entry (kept ▸ inside)
+
+/-- **A Scope start's job is always placed**: the begin of a Scope hands its behaviour (`Step.scopeBehave`) a
+state where the scope occurrence it entered stands for its element, calling no instance (`Laws.Step.ScopeEntered`, kept
+by the begin's frame, `Laws.Step.beginScope_keeps`), and that scope occurrence declares the start whose job stands there,
+so `job-unplaced` is unreachable for it, which fails only as its priority's evaluation does (R-43). -/
+theorem registered_scopeStartPlaced {ctx : Ctx} {header : Header} {occurrence : Occurrence} {scope : ScopeOccurrenceId}
+    {start : ElementId} {state : State} (formed : Laws.State.WellFormed ctx.program state)
+    (entered : Laws.Step.ScopeEntered state occurrence scope) (named : header.id = occurrence.element)
+    (stands : ctx.program.standingScopeStart? header.id = some start) {cause : SemanticCause} {code : String} :
+    Registry.hooks.standBefore ctx start none scope state ≠ .error (.semanticFailure cause code) := by
+  obtain ⟨entry, inside, same, recorded⟩ := entered
+  rw [Laws.Registry.hooks_standBefore, ← same]
+  exact Laws.Flow.standBefore_entered formed.distinct.scopesKeyed inside (by rw [named]; exact recorded.2.1) recorded.2.2.2
+    (Laws.Step.standingScopeStart?_declared stands)
 
 /-- A committed input keeps the registered hooks' state well-formed. -/
 theorem registered_stepKeeps : Proofs.State.StepKeepsWellFormed Registry.hooks :=
@@ -785,10 +765,11 @@ theorem registered_populationKeeps : Proofs.State.PopulationKeepsWellFormed Regi
 
 The closure relation runs any enabled unit where `Step.settle` runs one (`Concurrency.fire`), and an invariant whose
 phases hold whichever unit runs holds at every state it reaches (`Concurrency.reaches_carries`). The registered phases
-give `WellFormed` there, and the pairs beside it of the parked arrivals, of the running bodies, of the held entries and
+give `WellFormed` there, and the pairs beside it of the queued tokens, of the parked arrivals, of the running bodies, of the held entries and
 of the scope tree's nesting (`reaches_nested`, which the commit keeps, `step_nested`) from their hooks' obligations, as `Laws.Step.settle_parked` and `Laws.Step.settle_bodied` give them over `Step.settle`'s order. Where the
-parked arrivals' pair holds, an offer fails only as the gateway's hook or the offer's micro-step does, neither of
-`Step.offerParked`'s invariant failures (`fire_offer_failed`, `reaches_offer_failed`). -/
+parked arrivals' pair holds, a join ready at rest is ready in its turn (`registered_ready_in_turn`), so a round fails only
+as a gateway's hook or a firing's micro-step does, with none of `Step.fireJoin`'s or `Step.offerParked`'s invariant failures
+(`reaches_round_failed`). -/
 
 /-- `WellFormed` holds at every state the closure relation reaches under the registered hooks. -/
 theorem reaches_wellFormed {ctx : Ctx} {d d' : Option UnitKey} {log log' : Step.RunLog} {state after : State}
@@ -800,9 +781,22 @@ theorem reaches_wellFormed {ctx : Ctx} {d d' : Option UnitKey} {log log' : Step.
     (Laws.Step.complete_keeps contract bodyPhases pipelinePhases Proofs.State.stateFacts) registered_framing
     (fun _ _ held => held) reach holds between
 
+/-- No deferred action is queued at any state the closure relation reaches under the registered hooks and an
+order-invariant schedule (`Laws.Step.NoDeferred`), so none of its units is one. -/
+theorem reaches_noDeferred {ctx : Ctx} {d d' : Option UnitKey} {log log' : Step.RunLog} {state after : State}
+    (reach : Concurrency.Reaches Registry.hooks ctx d log state d' log' after)
+    (holds : Laws.State.WellFormed ctx.program state ∧ Laws.Step.NoDeferred ctx.program state) (between : Laws.Step.Between state) :
+    (Laws.State.WellFormed ctx.program after ∧ Laws.Step.NoDeferred ctx.program after) ∧ Laws.Step.Between after :=
+  have contract := registered_contract (Cancellation.registeredOps_alongside registeredOps_wellFormed
+    Proofs.Frame.noDeferred_alongside Proofs.Frame.noDeferred_stores Proofs.Frame.noDeferred_occurs) Proofs.State.stateFacts
+  have phases := Proofs.Frame.phases_alongside phases Proofs.Frame.noDeferred_step fun _ _ _ held => held
+  Concurrency.reaches_carries contract phases.toClosurePhases Proofs.State.stateFacts
+    (Laws.Step.complete_keeps contract phases.toBodyPhases (Proofs.Frame.noDeferred_pipelinePhases pipelinePhases)
+      Proofs.State.stateFacts) registered_framing (fun _ _ held => held.1) reach holds between
+
 /-- The parked arrivals' pair holds at every state the closure relation reaches under the registered hooks, from their
 obligations (`Laws.Step.ParkedHooks`). -/
-theorem reaches_parked (parks : Laws.Step.ParkedHooks Registry.hooks) {ctx : Ctx} {d d' : Option UnitKey}
+theorem reaches_parked (parks : Laws.Step.ParkedHooks Registry.hooks Proofs.Step.registeredWrites) {ctx : Ctx} {d d' : Option UnitKey}
     {log log' : Step.RunLog} {state after : State} (reach : Concurrency.Reaches Registry.hooks ctx d log state d' log' after)
     (holds : Laws.Step.ParkedInv ctx.program state) (between : Laws.Step.Between state) :
     Laws.Step.ParkedInv ctx.program after ∧ Laws.Step.Between after :=
@@ -812,7 +806,7 @@ theorem reaches_parked (parks : Laws.Step.ParkedHooks Registry.hooks) {ctx : Ctx
 
 /-- The running bodies' pair holds at every state the closure relation reaches under the registered hooks, from the
 pair's hook contract. -/
-theorem reaches_bodied (contract : Laws.Step.HookContract Registry.hooks Laws.Step.BodiedInv) {ctx : Ctx}
+theorem reaches_bodied (contract : Laws.Step.HookContract Registry.hooks Proofs.Step.registeredWrites Laws.Step.BodiedInv) {ctx : Ctx}
     {d d' : Option UnitKey} {log log' : Step.RunLog} {state after : State}
     (reach : Concurrency.Reaches Registry.hooks ctx d log state d' log' after)
     (holds : Laws.Step.BodiedInv ctx.program state) (between : Laws.Step.Between state) :
@@ -825,7 +819,7 @@ theorem reaches_bodied (contract : Laws.Step.HookContract Registry.hooks Laws.St
 /-- The held entries' pair holds at every state the closure relation reaches under the registered hooks, from their
 obligations (`Laws.Step.HeldHooks`), so every begin any schedule runs hands its arrival an occurrence no held entry names
 (`Laws.Step.begin_unheld`). -/
-theorem reaches_held (obligations : Laws.Step.HeldHooks Registry.hooks) {ctx : Ctx} {d d' : Option UnitKey}
+theorem reaches_held (obligations : Laws.Step.HeldHooks Registry.hooks Proofs.Step.registeredWrites) {ctx : Ctx} {d d' : Option UnitKey}
     {log log' : Step.RunLog} {state after : State} (reach : Concurrency.Reaches Registry.hooks ctx d log state d' log' after)
     (holds : Laws.Step.HeldInv ctx.program state) (between : Laws.Step.Between state) :
     Laws.Step.HeldInv ctx.program after ∧ Laws.Step.Between after :=
@@ -837,7 +831,7 @@ theorem reaches_held (obligations : Laws.Step.HeldHooks Registry.hooks) {ctx : C
 /-- The scope tree and the work in it follow the IL nesting at every state the closure relation reaches under the
 registered hooks, from the pair's hook contract (`Laws.Step.NestedInv`, DC17), which the removal bridge reads
 (`Concurrency.Removal.removes_of_run`). -/
-theorem reaches_nested (contract : Laws.Step.HookContract Registry.hooks Laws.Step.NestedInv) {ctx : Ctx}
+theorem reaches_nested (contract : Laws.Step.HookContract Registry.hooks Proofs.Step.registeredWrites Laws.Step.NestedInv) {ctx : Ctx}
     {d d' : Option UnitKey} {log log' : Step.RunLog} {state after : State}
     (reach : Concurrency.Reaches Registry.hooks ctx d log state d' log' after)
     (holds : Laws.Step.NestedInv ctx.program state) (between : Laws.Step.Between state) :
@@ -850,7 +844,7 @@ theorem reaches_nested (contract : Laws.Step.HookContract Registry.hooks Laws.St
 /-- **The scope tree follows the IL nesting at the start of every input** under the registered hooks, from the pair's
 hook contract: a committed `Step.step`, a start or one on a committed instance where the pair held, leaves it holding,
 the commit's renaming included (`Laws.Step.phases_nested`), so every closure `reaches_nested` reads starts from it. -/
-theorem step_nested (contract : Laws.Step.HookContract Registry.hooks Laws.Step.NestedInv) {program : Program}
+theorem step_nested (contract : Laws.Step.HookContract Registry.hooks Proofs.Step.registeredWrites Laws.Step.NestedInv) {program : Program}
     {before : Option State} {input : Input} {after : State}
     (held : ∀ state, before = some state → Laws.Step.NestedInv program state ∧ Laws.State.Committed state ∧
       Laws.Step.Rested Registry.hooks program state)
@@ -861,59 +855,102 @@ theorem step_nested (contract : Laws.Step.HookContract Registry.hooks Laws.Step.
       (Laws.Step.pipelinePhases_nested pipelinePhases) Proofs.State.stateFacts) registered_framing registered_keysAux
     (fun _ _ holds => holds.1) (fun _ _ holds committed => Laws.Step.reset_nested holds committed)
     (fun instanceId variables businessKey => ⟨initial_wellFormed program instanceId variables businessKey,
-      Laws.Step.armed_nests program instanceId variables businessKey⟩) held ran
+      Laws.State.initial_nests (program := program) instanceId variables businessKey⟩) held ran
 
-/-- **An offer of the closure relation fails only as the gateway's hook or the offer's micro-step does**, in a state
-where DC23's pair holds. -/
-theorem fire_offer_failed {hooks : Hooks} {ctx : Ctx} {draining : Option UnitKey} {index : Nat} {state : State}
-    {failure : Failure} (holds : Laws.Step.ParkedInv ctx.program state)
-    (fired : Concurrency.fire hooks ctx draining (.offer index) state = some (.error failure)) :
-    (∃ p ∈ state.slots.parked, ∃ header payload occurrence unit, state.occurrence? p.occurrence = some occurrence ∧
-      UnitKey.offerUnit? occurrence.id (Step.offerRound state occurrence.id) = some unit ∧
-      hooks.arriveGateway ctx header payload occurrence { state with issuing := unit, issueNext := 0 } = .error failure) ∨
-    ∃ key gateway scope offered,
-      Step.microStep hooks ctx key (.idle scope) (some gateway) scope (fun _ => .ok offered) state = .error failure := by
-  simp only [Concurrency.fire] at fired
-  split at fired
-  · obtain ⟨waiting, at_, ran⟩ := Option.bind_eq_some_iff.mp fired
-    have member : waiting ∈ state.slots.parked := List.mem_of_getElem? at_
-    split at ran
-    · rename_i stopped
-      cases Option.some.inj ran
-      exact .inl (Laws.Step.offerParked_slot_hookFailed holds member (fun _ inside => inside) stopped)
-    · cases ran
-    · rename_i gateway scope occurrence offered stepped
-      have keyed := Laws.Step.offerParked_keyed (fun _ inside => inside) stepped
-      split at ran
-      · rename_i unkeyed
-        rw [unkeyed] at keyed
-        cases keyed
-      · rename_i key _
-        refine .inr ⟨key, gateway, scope, offered, ?_⟩
-        cases made : Step.microStep hooks ctx key (.idle scope) (some gateway) scope (fun _ => .ok offered) state with
-        | error e =>
-          rw [made] at ran
-          simp only [Except.map, Option.some.injEq, Except.error.injEq] at ran
-          rw [ran]
-        | ok after =>
-          rw [made] at ran
-          cases Option.some.inj ran
-  · cases fired
+/-- The registered hooks' notices note no cancellation and log no write, and a notice of no write changes nothing. -/
+theorem registered_notices : Laws.Step.NoticesDrained Registry.hooks where
+  written ctx writes state _ ran :=
+    ⟨Cancellation.registered_keeps (·.cancelled = state.draft.cancelled) ctx writes state _ (by simp) ran,
+      Cancellation.registered_writes state.writes ctx writes state _ (by simp) ran⟩
+  unwritten ctx state := by rw [Laws.Registry.hooks_written]; exact Laws.Subscriptions.offerWrites_nil ctx state
 
-/-- **Under the registered hooks, an offer fails only as the gateway's hook or the offer's micro-step does at every
-state the closure relation reaches** from DC23's pair, given the hooks' obligations (`Laws.Step.ParkedHooks`): the
-pair holds there (`reaches_parked`). -/
-theorem reaches_offer_failed (parks : Laws.Step.ParkedHooks Registry.hooks) {ctx : Ctx} {d d' : Option UnitKey}
-    {log log' : Step.RunLog} {state after : State} (reach : Concurrency.Reaches Registry.hooks ctx d log state d' log' after)
-    (holds : Laws.Step.ParkedInv ctx.program state) (between : Laws.Step.Between state) {index : Nat} {failure : Failure}
-    (fired : Concurrency.fire Registry.hooks ctx d' (.offer index) after = some (.error failure)) :
-    (∃ p ∈ after.slots.parked, ∃ header payload occurrence unit, after.occurrence? p.occurrence = some occurrence ∧
-      UnitKey.offerUnit? occurrence.id (Step.offerRound after occurrence.id) = some unit ∧
-      Registry.hooks.arriveGateway ctx header payload occurrence { after with issuing := unit, issueNext := 0 } =
-        .error failure) ∨
-    ∃ key gateway scope offered,
-      Step.microStep Registry.hooks ctx key (.idle scope) (some gateway) scope (fun _ => .ok offered) after = .error failure :=
-  fire_offer_failed (reaches_parked parks reach holds between).1 fired
+/-- Flow's gateway hook gives a round its turns (`Laws.Flow.join_turn`, `Laws.Flow.fires_after`). -/
+theorem registered_turns : Laws.Step.JoinTurns Registry.hooks where
+  change invariant positive targets ends parked ran := by
+    rw [Laws.Registry.hooks_arriveGateway] at ran
+    exact Laws.Flow.join_turn invariant positive targets ends parked ran
+  again change apart targets ends parkedS parkedT beside arrived ran fires := by
+    rw [Laws.Registry.hooks_arriveGateway] at ran ⊢
+    exact Laws.Flow.fires_after change apart targets ends parkedS parkedT beside arrived ran fires
+
+/-- What the firings of a round keep beside DC23's pair under the registered hooks. -/
+theorem registered_fireJoin_keeps (parks : Laws.Step.ParkedHooks Registry.hooks Proofs.Step.registeredWrites) {ctx : Ctx}
+    {slot : SlotKey} {s left : State} {key : UnitKey} (held : Laws.Step.ParkedInv ctx.program s ∧ Laws.Step.Between s)
+    (fired : Step.fireJoin Registry.hooks ctx slot s = .ok (key, left)) :
+    Laws.Step.ParkedInv ctx.program { left with reporting := [] } ∧ Laws.Step.Between { left with reporting := [] } := by
+  have closurePhases := (Laws.Step.phases_parked phases).toClosurePhases
+  have carried := Laws.Step.fireStep_carries parks.contract closurePhases Proofs.State.stateFacts
+    (Laws.Step.complete_parkedSound parks bodyPhases pipelinePhases Proofs.State.stateFacts) registered_framing
+    (fun _ _ held => held.1) held.1 held.2 (Laws.Step.fireStep_join (pick := .free) fired)
+  exact ⟨closurePhases.unreport _ _ carried.1, carried.2.untabled, carried.2.seed, carried.2.seeded⟩
+
+/-- **Under the registered hooks a join ready at rest is ready in its turn** (DC16), from a well-formed state between two
+micro-steps: every join of its round fires at the state the round's earlier firings left, so `Step.fireJoin` never finds a
+join of a round refused. -/
+theorem registered_ready_in_turn {ctx : Ctx} (ends : Laws.IL.IncomingEnds ctx.program) {state mid : State}
+    {slots earlier later : List SlotKey} {slot : SlotKey} {keys : List UnitKey}
+    (holds : Laws.State.WellFormed ctx.program state) (between : Laws.Step.Between state) (drained : Laws.Step.Drained state)
+    (ready : Step.readyJoins Registry.hooks ctx state = .ok slots) (split : slots = earlier ++ slot :: later)
+    (ran : Concurrency.fireRound Registry.hooks ctx earlier state = .ok (keys, mid)) :
+    ∃ found, Step.offerSlot Registry.hooks ctx mid slot = .ok (some found) := by
+  have contract := registered_contract registeredOps_wellFormed Proofs.State.stateFacts
+  refine Concurrency.ready_in_turn registered_turns registered_notices ends
+    (inv := fun s => Laws.State.WellFormed ctx.program s ∧ Laws.Step.Between s) (fun _ held => held.1)
+    (fun slot s key left held fired => ?_) ⟨holds, between⟩ drained ready split ran
+  have carried := Laws.Step.fireStep_carries contract phases.toClosurePhases Proofs.State.stateFacts
+    (Laws.Step.complete_keeps contract bodyPhases pipelinePhases Proofs.State.stateFacts) registered_framing
+    (fun _ _ held => held) held.1 held.2 (Laws.Step.fireStep_join (pick := .free) fired)
+  exact ⟨phases.toClosurePhases.unreport _ _ carried.1, carried.2.untabled, carried.2.seed, carried.2.seeded⟩
+
+/-- `registered_ready_in_turn` at every state the closure relation reaches from a well-formed, drained one between two
+micro-steps, as an attempted input leaves it (`Concurrency.opensAttempt_drained`). -/
+theorem reaches_ready_in_turn {ctx : Ctx} (ends : Laws.IL.IncomingEnds ctx.program) {d d' : Option UnitKey}
+    {log log' : Step.RunLog} {start state mid : State} {slots earlier later : List SlotKey} {slot : SlotKey}
+    {keys : List UnitKey} (reach : Concurrency.Reaches Registry.hooks ctx d log start d' log' state)
+    (holds : Laws.State.WellFormed ctx.program start) (between : Laws.Step.Between start) (drained : Laws.Step.Drained start)
+    (ready : Step.readyJoins Registry.hooks ctx state = .ok slots) (split : slots = earlier ++ slot :: later)
+    (ran : Concurrency.fireRound Registry.hooks ctx earlier state = .ok (keys, mid)) :
+    ∃ found, Step.offerSlot Registry.hooks ctx mid slot = .ok (some found) :=
+  have reached := reaches_wellFormed reach holds between
+  registered_ready_in_turn ends reached.1 reached.2 (Concurrency.reaches_drained registered_notices reach drained)
+    ready split ran
+
+/-- **Under the registered hooks, a round fails only as one of its joins does at every state the closure relation
+reaches** from DC23's pair and a drained state, given the hooks' obligations (`Laws.Step.ParkedHooks`): the pair holds
+there (`reaches_parked`) and at every state the round's firings reach. -/
+theorem reaches_round_failed (parks : Laws.Step.ParkedHooks Registry.hooks Proofs.Step.registeredWrites) {ctx : Ctx}
+    (ends : Laws.IL.IncomingEnds ctx.program) {d d' : Option UnitKey} {log log' : Step.RunLog} {state after : State}
+    (reach : Concurrency.Reaches Registry.hooks ctx d log state d' log' after) (holds : Laws.Step.ParkedInv ctx.program state)
+    (between : Laws.Step.Between state) (drained : Laws.Step.Drained state) {failure : Failure}
+    (fired : Concurrency.fire Registry.hooks ctx d' .round after = some (.error failure)) :
+    ∃ mid, Laws.Step.ParkedInv ctx.program mid ∧ Concurrency.JoinFails Registry.hooks ctx mid failure := by
+  obtain ⟨mid, held, fails⟩ := Concurrency.fire_round_failed registered_turns registered_notices ends
+    (inv := fun s => Laws.Step.ParkedInv ctx.program s ∧ Laws.Step.Between s) (fun _ held => held.1)
+    (fun _ _ _ _ held fired => registered_fireJoin_keeps parks held fired) (reaches_parked parks reach holds between)
+    (Concurrency.reaches_drained registered_notices reach drained) fired
+  exact ⟨mid, held.1, fails⟩
+
+/-- Every committed state of a run under the registered hooks is one an input may start from. -/
+theorem committed_atRest {program : Program} {state : State} (run : Concurrency.Committed Registry.hooks program state) :
+    Laws.Step.AtRest Registry.hooks program state := by
+  induction run with
+  | start ran => exact registered_startIs _ _ _ ran
+  | step _ ran ih => exact registered_stepKeeps _ _ _ _ ih ran
+
+/-- **Under the registered hooks the closure of an attempted input never refuses a join that was ready** (DC16):
+`Step.settle` from where it begins, and the loop `Step.step` runs (`Concurrency.LoopUnrefused`). -/
+theorem registered_unrefused {program : Program} (ends : Laws.IL.IncomingEnds program) {input : Input} {start : State}
+    (opens : Concurrency.OpensAttempt Registry.hooks program input start) :
+    (∀ before fuel work failure, Step.settle Registry.hooks (Laws.Step.inputCtx Registry.hooks program before input) fuel work
+        (Step.RunLog.record {} (.ofRoot .input)) [] start = .error failure →
+      Concurrency.FailsUnrefused Registry.hooks (Laws.Step.inputCtx Registry.hooks program before input)
+        (Step.RunLog.record {} (.ofRoot .input)) start failure) ∧
+      Concurrency.LoopUnrefused Registry.hooks program input start :=
+  have contract := registered_contract registeredOps_wellFormed Proofs.State.stateFacts
+  Concurrency.opensAttempt_unrefused contract phases.toClosurePhases Proofs.State.stateFacts
+    (Laws.Step.complete_keeps contract bodyPhases pipelinePhases Proofs.State.stateFacts) registered_framing
+    (fun _ run => committed_atRest run)
+    (fun _ _ _ => ⟨initial_wellFormed program _ _ _, (Proofs.State.initial_between _ _ _).1⟩) registered_turns registered_notices ends opens
 
 /-! ## The cancellation lane
 
@@ -944,22 +981,17 @@ which this module fills for `Laws.State.WellFormed`. -/
 
 /-- Under `cibLocals` the registered hooks enter each instance holding its `loopCounter`. -/
 theorem registered_countersEntered : MultiInstance.CountersEntered Registry.hooks := by
-  refine ⟨fun ctx _ _ loop _ state _ formed member begun cib apart ran => ?_,
-    fun ctx _ _ _ state _ formed stands cib apart ran => ?_⟩
-  · rw [Laws.Registry.hooks_arriveMultiInstance] at ran
-    rcases MultiInstance.arriveMultiInstance_counted multiInstanceOps formed member begun
-      (enterBody_wellFormed formed member begun _)
-      (fun _ kept present => ⟨queueArm_wellFormed kept present begun _, fun _ settled => settled.signal fun _ same => by
-        simp at same⟩) cib
-      (Laws.MultiInstance.itemName_ne apart.1 apart.2.1 apart.2.2) ran with ⟨held, same⟩ | counted
-    · subst same
-      exact MultiInstance.nothingCounted fun other inside scope active =>
-        (multiInstanceOps.placed _ other formed (by rwa [Laws.Hooks.hold_eq, Laws.State.putHeld_eq] at inside) scope active).1
-    · exact counted
-  · rw [Laws.Registry.hooks_instanceCompleted] at ran
-    exact MultiInstance.instanceCompleted_counted multiInstanceOps formed stands cib
+  refine ⟨fun ctx _ _ loop _ _ _ _ _ _ begun cib apart entry formed member frame ran => ?_,
+    fun ctx _ _ state _ formed stands cib apart ran => ?_⟩
+  · rw [Laws.Registry.hooks_behaveBody] at ran
+    rw [Laws.Registry.hooks_enterBody] at entry
+    exact MultiInstance.behaveBody_counted multiInstanceOps entry formed member begun frame.scopes
+      (congrArg (·.multiInstances) frame.slots) cib (Laws.MultiInstance.itemName_ne apart.1 apart.2.1 apart.2.2) ran
+  · rw [Laws.Registry.hooks_instanceCompleted, Laws.Registry.hooks_instanceEnded] at ran
+    exact MultiInstance.instanceLeft_counted multiInstanceOps formed stands cib
       (fun _ _ looped => Laws.MultiInstance.itemName_ne (apart _ _ looped).1 (apart _ _ looped).2.1
-        (apart _ _ looped).2.2) ran
+        (apart _ _ looped).2.2)
+      (ran.elim (fun ⟨_, ran⟩ => Laws.MultiInstance.instanceCompleted_left ran) Laws.MultiInstance.instanceEnded_left)
 
 /-- A committed registered instance completion found CIB's counters held under `cibLocals`. -/
 theorem registered_countersRead : MultiInstance.CountersRead Registry.hooks :=
@@ -971,7 +1003,7 @@ theorem registered_countersRead : MultiInstance.CountersRead Registry.hooks :=
 /-! ## The Multi-Instance output collection
 
 What the registered `Hooks.completeBody` and `Hooks.instanceCompleted` queue is a body's completion writing what
-`Laws.MultiInstance.WritesCollection` allows (`Laws.MultiInstance.finish_spec`, `MultiInstance.instanceCompleted_queues`),
+`Laws.MultiInstance.WritesCollection` allows (`Laws.MultiInstance.finish_spec`, `MultiInstance.instanceLeft_queues`),
 the write of its counters, or the begins of its next instances; telling them apart is a `Signal` discrimination, made
 here. -/
 
@@ -996,27 +1028,34 @@ theorem registered_collectsOnCompletion : MultiInstance.CollectsOnCompletion Reg
     have one := Laws.MultiInstance.runOf?_keyed formed.keyed located member owns
     subst finished one
     obtain ⟨written, same, writes⟩ := Laws.MultiInstance.finish_spec ctx loop found state
-    refine ⟨[.complete found.occurrence .outgoing written .outward],
-      by rw [same, Laws.State.signal_eq, Laws.State.Queues, Laws.State.allSignals_append], ?_⟩
+    refine ⟨[.complete found.occurrence .outgoing (.values written) .outward],
+      by rw [same, Laws.State.signal_eq, Laws.State.Queues, Laws.State.allSignals_append], ?_, ?_⟩
+    · intro queued inside _ _ _ _ shape
+      have one := List.mem_singleton.mp inside
+      subst one
+      exact ⟨written, (Signal.complete.inj shape).2.2.1.symm⟩
     intro queued inside _ value present shape
     have one := List.mem_singleton.mp inside
     subst one
     rcases shape with ⟨_, _, _, same⟩ | ⟨_, _, same⟩
     · obtain ⟨-, -, listed, -⟩ := Signal.complete.inj same
-      subst listed
+      cases listed
       exact collectsWritten writes named collection ((formed.formed found member).shaped loop looped).2.2.1 value present
     · cases same
   · rw [Laws.Registry.hooks_instanceCompleted] at ran
-    obtain ⟨found, other, index, rest⟩ := MultiInstance.instanceCompleted_queues ran
-    obtain ⟨output, done, _, queues⟩ := rest
+    rcases MultiInstance.instanceLeft_queues (Laws.MultiInstance.instanceCompleted_left ran) with ⟨found, other, index, rest⟩ | stood
+    rotate_left
+    · exact ⟨[], by rw [Laws.State.Queues, stood, List.append_nil], fun _ _ _ _ inside => absurd inside List.not_mem_nil⟩
+    obtain ⟨how, done, _, queues⟩ := rest
     obtain ⟨new, queued, each⟩ := queues
-    refine ⟨new, queued, fun _ _ _ _ inside value present => ?_⟩
+    refine ⟨new, queued, fun _ _ _ _ inside => ?_⟩
     rcases each _ inside with ⟨_, _, _, same⟩ | ⟨_, same⟩ | ⟨_, same, writes, only⟩
     · cases same
     · cases same
     · obtain ⟨-, -, listed, -⟩ := Signal.complete.inj same
+      refine ⟨_, listed, fun value present => ?_⟩
       have one := only run member owns
-      subst listed one
+      subst one
       have looped' : other = loop := Option.some.inj ((done.looped : _ = some other).symm.trans looped)
       subst looped'
       have each := formed.formed found (Laws.MultiInstance.found_mem done.found)
@@ -1033,7 +1072,7 @@ theorem registered_collectionWritten : MultiInstance.CollectionWritten Registry.
     have one := Laws.MultiInstance.runOf?_keyed formed.keyed located member owns
     subst finished one
     obtain ⟨written, value, same, present⟩ := Laws.MultiInstance.finish_collects ctx found state aggregates named filled
-    refine ⟨[.complete found.occurrence .outgoing written .outward],
+    refine ⟨[.complete found.occurrence .outgoing (.values written) .outward],
       by rw [same, Laws.State.signal_eq, Laws.State.Queues, Laws.State.allSignals_append], written, value, ?_, present⟩
     rw [owns]
     exact List.mem_singleton_self _
@@ -1046,16 +1085,19 @@ writing the output collection. -/
 theorem registered_stopsUncollected : MultiInstance.StopsUncollected Registry.hooks := by
   intro _ _ _ _ _ _ run _ name ran member owns unfilled _ _
   rw [Laws.Registry.hooks_instanceCompleted] at ran
-  obtain ⟨_, _, _, rest⟩ := MultiInstance.instanceCompleted_queues ran
+  rcases MultiInstance.instanceLeft_queues (Laws.MultiInstance.instanceCompleted_left ran) with ⟨_, _, _, rest⟩ | stood
+  rotate_left
+  · exact ⟨[], by rw [Laws.State.Queues, stood, List.append_nil], fun _ _ _ _ inside => absurd inside List.not_mem_nil⟩
   obtain ⟨_, _, _, queues⟩ := rest
   obtain ⟨new, queued, each⟩ := queues
-  refine ⟨new, queued, fun _ _ _ _ inside value present => ?_⟩
+  refine ⟨new, queued, fun _ _ _ _ inside => ?_⟩
   rcases each _ inside with ⟨_, _, _, same⟩ | ⟨_, same⟩ | ⟨_, same, writes, only⟩
   · cases same
   · cases same
   · obtain ⟨-, -, listed, -⟩ := Signal.complete.inj same
+    refine ⟨_, listed, fun value present => ?_⟩
     have one := only run member owns
-    subst listed one
+    subst one
     obtain ⟨slot, inside', open_⟩ := unfilled
     obtain ⟨filled, is⟩ := (writes name value present).2.1 slot inside'
     exact open_ filled is
@@ -1088,20 +1130,29 @@ theorem registered_valuesRejectedWhole : Former.ValuesRejectedWhole Registry.hoo
 
 /-- A Call's return continues exactly its caller under the registered hooks. -/
 theorem registered_returnContinuesCaller : Former.ReturnContinuesCaller Registry.hooks :=
-  Former.returnContinuesCaller Laws.Registry.hooks_completeCall
+  Former.returnContinuesCaller Laws.Registry.hooks_completeCall fun _ _ _ _ none => by
+    rw [Laws.Registry.workHooks_calledListen]; exact Laws.Listeners.calledEnd_silent none
 
 /-- A Call installs its evaluated inputs as its called root's variables under the registered hooks. -/
 theorem registered_callInstallsSnapshot : Former.CallInstallsSnapshot Registry.hooks :=
-  Former.callInstallsSnapshot Laws.Registry.hooks_arriveActivity
+  Former.callInstallsSnapshot Laws.Registry.hooks_enterActivity Laws.Registry.hooks_behaveActivity
+    (fun _ _ _ _ none => by rw [Laws.Registry.workHooks_calledListen]; exact Laws.Listeners.calledStart_silent none)
+    fun _ _ _ _ _ stood => by
+      rw [Laws.Registry.workHooks_standCalled] at stood
+      obtain ⟨opened, openedRan, stood⟩ := Laws.ok_bind stood
+      obtain ⟨scopes, variables⟩ := Laws.Subscriptions.openStarts_stores openedRan
+      obtain ⟨scopes', variables'⟩ := Laws.Flow.standBefore_stores stood
+      exact ⟨scopes'.trans scopes, variables'.trans variables⟩
 
 /-- The registered hooks keep `WellFormed` and the lane invariant of called instances (`Former.Formed`): the feature
 records follow from `WellFormed`'s and the lane's frames. -/
-theorem formed_contract : Laws.Step.HookContract Registry.hooks Former.Formed :=
+theorem formed_contract : Laws.Step.HookContract Registry.hooks Proofs.Step.registeredWrites Former.Formed :=
   registered_contract_of
     (Proofs.Cancellation.featureOps_frame registeredOps_wellFormed.toFeatureOps
       (fun program => (Former.callsFormed_alongside program).toFrameAlongside) Former.callsFormed_occursAlongside)
     (multiInstanceKeeps_of fun program => Proofs.Cancellation.multiInstanceOps_alongside
-      (Former.callsFormed_alongside program) (registeredOps_wellFormed.multiInstance program))
+      (Former.callsFormed_alongside program) (Former.callsFormed_occursAlongside program).instances
+      (registeredOps_wellFormed.multiInstance program))
     (Proofs.Cancellation.compensationKeeps_frame registeredOps_wellFormed Former.callsFormed_stores
       Former.callsFormed_occursAlongside)
     Proofs.State.stateFacts
@@ -1134,12 +1185,13 @@ theorem registered_callsFormedInPopulation : Former.CallsFormedInPopulation Regi
 
 /-- The registered hooks keep `WellFormed` and the placement lane under its premise (`Former.PlacedForm`): the feature
 records follow from `WellFormed`'s and the lane's frames. -/
-theorem placed_contract : Laws.Step.HookContract Registry.hooks Former.PlacedForm :=
+theorem placed_contract : Laws.Step.HookContract Registry.hooks Proofs.Step.registeredWrites Former.PlacedForm :=
   registered_contract_of
     (Proofs.Cancellation.featureOps_frame registeredOps_wellFormed.toFeatureOps
       (fun program => (Former.placedAlongside program).toFrameAlongside) Former.placedOccursAlongside)
     (multiInstanceKeeps_of fun program => Proofs.Cancellation.multiInstanceOps_alongside
-      (Former.placedAlongside program) (registeredOps_wellFormed.multiInstance program))
+      (Former.placedAlongside program) (Former.placedOccursAlongside program).instances
+      (registeredOps_wellFormed.multiInstance program))
     (Proofs.Cancellation.compensationKeeps_frame registeredOps_wellFormed Former.placedStores
       Former.placedOccursAlongside)
     Proofs.State.stateFacts
@@ -1197,5 +1249,56 @@ take of their hooks, so both hold of the real hooks from a state that logged no 
 theorem registered_unwritten (ctx : Ctx) (t : State) : Registry.hooks.written ctx [] t = .ok t := by
   rw [Laws.Registry.hooks_written]
   exact Laws.Subscriptions.offerWrites_nil ctx t
+
+/-! ## A Timer's fire at an Activity
+
+Every way a fire reaches `Step.fireItem`, a Timer input's lookup or a queued firing, hands it a fitted one, and a fitted
+Timer's fire on an Activity's item that is no job runs `Feature.Work.fireTimeout` on the item's Timer. So
+`activity-timer-without-timer`, and `Feature.Subscriptions.trigger`'s arm at a timeout listener's site, are unreachable
+from a well-formed state; the code keeps each check. -/
+
+/-- A fitted Timer's fire on an Activity's item that is no job runs the timeout of the item's own Timer. -/
+theorem fireItem_fireTimeout {ctx : Ctx} {item : OpenItem} {at_ : Nat} {state : State}
+    (unjobbed : item.kind.view.job = none) (active : ((ctx.program.element? item.element).bind (·.activity?)).isSome = true)
+    (fits : Laws.State.FiredFits (.timer at_) item.kind) : ∃ timer, item.kind.view.timer = some timer ∧
+      Step.fireItem Registry.hooks ctx item (.timer at_) state = Feature.Work.fireTimeout item timer at_ state := by
+  obtain ⟨⟨header, payload⟩, activity⟩ := Option.isSome_iff_exists.mp active
+  obtain ⟨timer, found, ran⟩ := Laws.Work.triggerActivity_timer (hooks := Registry.workHooks) (ctx := ctx)
+    (header := header) (payload := payload) (state := state) fits unjobbed
+  exact ⟨timer, found, by rw [Laws.Step.fireItem_activity unjobbed activity, Laws.Registry.hooks_triggerActivity, ran]⟩
+
+/-- What fits an item at a timeout listener's site is a Timer's fire, and runs that timeout, whether the fire runs in the
+well-formed state `held` the item is open in or in the one the closure took the fire off its queue into. -/
+theorem fireItem_timeout {ctx : Ctx} {item : OpenItem} {fired : Fired} {held state : State} {task : OccurrenceId}
+    {listener : String} (formed : Laws.State.WellFormed ctx.program held) (member : item ∈ itemList held.openItems)
+    (site : item.site = .timeout task listener) (fits : Laws.State.FiredFits fired item.kind) :
+    ∃ at_ timer, fired = .timer at_ ∧ item.kind.view.timer = some timer ∧
+      Step.fireItem Registry.hooks ctx item fired state = Feature.Work.fireTimeout item timer at_ state := by
+  obtain ⟨active, isTimer⟩ := Laws.Subscriptions.timeout_activity formed member site
+  have placed := (formed.sited item member).2.2.2
+  rw [site] at placed
+  obtain ⟨at_, timed⟩ := fits_timer (.inr isTimer) fits
+  obtain ⟨timer, found, ran⟩ := fireItem_fireTimeout (state := state) (placed.unjobbed nofun nofun fun _ => nofun) active (timed ▸ fits)
+  exact ⟨at_, timer, timed, found, timed ▸ ran⟩
+
+/-- `fireItem_fireTimeout` for the item a Timer input names (`Step.timerItem?`). -/
+theorem timerFire_activity {ctx : Ctx} {state : State} {occurrence : OccurrenceRef} {item : OpenItem} {at_ : Nat}
+    (named : Step.timerItem? ctx state occurrence = some item) (unjobbed : item.kind.view.job = none)
+    (active : ((ctx.program.element? item.element).bind (·.activity?)).isSome = true) :
+    ∃ timer, item.kind.view.timer = some timer ∧
+      Step.fireItem Registry.hooks ctx item (.timer at_) state = Feature.Work.fireTimeout item timer at_ state :=
+  fireItem_fireTimeout unjobbed active (timerFire_fits at_ (Laws.Step.timerItem?_eq ▸ named)).2
+
+/-- `fireItem_fireTimeout` for a queued Timer's fire the closure takes off a well-formed queue (`Laws.State.Popped`). -/
+theorem dispatchFire_activity {ctx : Ctx} {key : ItemKey} {at_ : Nat} {state : State} {item : OpenItem}
+    (popped : Laws.State.Popped (Laws.State.WellFormed ctx.program) (.fire key (.timer at_)) state)
+    (found : state.openItems[key]? = some item) (unjobbed : item.kind.view.job = none)
+    (active : ((ctx.program.element? item.element).bind (·.activity?)).isSome = true) :
+    ∃ timer, item.kind.view.timer = some timer ∧
+      Step.dispatchSignal Registry.hooks ctx (.fire key (.timer at_)) state =
+        (Feature.Work.fireTimeout item timer at_ state).mapError (Step.locate (some item.element)) := by
+  obtain ⟨timer, timed, ran⟩ := fireItem_fireTimeout (state := state) unjobbed active
+    (Laws.Subscriptions.popped_fire_fits popped found)
+  exact ⟨timer, timed, by rw [Laws.Step.dispatchSignal_fire found, ran]⟩
 
 end Kernel.Proofs.Step

@@ -54,6 +54,20 @@ export function best<T>(ctx: Ctx, raised: Raised, trigger: (candidate: T) => Tri
   return chosen === null ? null : [chosen[2], chosen[1]];
 }
 
+/**
+ * Lean's `Propagation.decidedOnly`: the candidates a raise may take where `decidedAt` holds of the scope occurrence its
+ * catch was decided in: every one, or for an Error exit's re-raise only the element its throw decided, and only where
+ * `decidedAt` accepts the scope occurrence it decided it in (`Origin.decided`). A level passes its own scope
+ * occurrence; the host's boundaries, the scope occurrence the host owns.
+ */
+export function decidedOnly<T>(origin: Origin, decidedAt: (scope: ScopeOccurrenceId) => boolean,
+  element: (candidate: T) => ElementId, candidates: readonly T[]): readonly T[] {
+  const decided = origin.decided;
+  if (decided === null) return candidates;
+  if (!decidedAt(decided.scope)) return [];
+  return candidates.filter((candidate) => element(candidate) === decided.element);
+}
+
 export function boundariesOf(ctx: Ctx, element: ElementId): readonly Boundary[] {
   const found = programElement(ctx.program, element);
   return (found === null ? null : elementEnvelope(found))?.boundaries ?? [];
@@ -125,13 +139,18 @@ function wrapsOwnScope(state: State, occurrence: ScopeOccurrence, held: ScopeOcc
  * goes on to the host's boundaries, which the project reads as no new Event Handler of the interrupted parent but the
  * propagation of §10.5.1, the raising handler having ended. CIB catches with the running handler again from deeper
  * inside it (CIB-DEV-0015) and starts the sibling; no profile selects either. A scope occurrence that only wraps one of
- * its own element offers none (`wrapsOwnScope`).
+ * its own element offers none (`wrapsOwnScope`). Where nothing inside `occurrence` is held on the raise's chain, the
+ * raise's origin element counts as held there: a raise from an occurrence standing directly in `occurrence` comes from
+ * inside that element, so an Event Sub-Process re-raising the Error its emptied interior threw (R-22, `exitOrigin`)
+ * passes itself as the throw from inside it did. No other origin names an Event Sub-Process, so no other raise's
+ * candidates change.
  */
 function handlerCandidates(ctx: Ctx, origin: Origin, state: State, occurrence: ScopeOccurrence): readonly Handler[] {
   const held = heldOnChain(state, occurrence.id, origin.scope);
   if (wrapsOwnScope(state, occurrence, held)) return [];
   const handlers = eventSubProcesses(ctx, state, occurrence);
-  const running = held === null ? undefined : handlers.find(([element]) => element === held.element);
+  const runningElement = held === null ? origin.element : held.element;
+  const running = runningElement === null ? undefined : handlers.find(([element]) => element === runningElement);
   if (running === undefined) return handlers;
   const [element, , interrupting] = running;
   return interrupting ? [] : handlers.filter(([candidate]) => candidate !== element);

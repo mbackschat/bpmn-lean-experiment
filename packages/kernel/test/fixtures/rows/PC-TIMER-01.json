@@ -6,7 +6,8 @@
     "profile": "cibseven-2.2.0",
     "deployment": null,
     "version": null,
-    "versionTag": null
+    "versionTag": null,
+    "tenant": null
   },
   "options": {
     "relations": [
@@ -106,6 +107,8 @@
       "CIB-EXT-0062",
       "CIB-EXT-0063",
       "CIB-EXT-0064",
+      "CIB-EXT-0065",
+      "CIB-EXT-0066",
       "CIB-INT-0001",
       "CIB-INT-0003",
       "CIB-INT-0004",
@@ -137,7 +140,9 @@
       "CIB-INT-0038",
       "CIB-INT-0039",
       "CIB-INT-0043",
+      "CIB-INT-0048",
       "CIB-INT-0097",
+      "CIB-INT-0099",
       "CIB-LIM-0001",
       "CIB-LIM-0002",
       "CIB-LIM-0003",
@@ -185,6 +190,8 @@
       "textBytes": 1024,
       "instanceIdentityBytes": 1024,
       "scriptAnswers": 64,
+      "listenerAnswers": 64,
+      "scriptOperations": 64,
       "closureSteps": 100000,
       "closureWork": 10000000
     },
@@ -204,16 +211,18 @@
     "implicitCompensation": "everySubProcess",
     "errorExitCompensation": "drops",
     "multiInstanceCompensation": "perSubProcessInstance",
+    "cancelledInstanceCompensation": "compensable",
     "transactionMethods": "compatibilityAsCompensate",
     "compensationReferenceScope": "eventSubProcessParent",
     "abnormalScopeEnd": "completesNormally",
+    "interruptedScopeEnd": "completed",
     "unhandledError": "endsThrowingPath",
     "rootOutputsRerun": "rollsBack",
     "errorCatchVariables": "eventScope",
     "callBindingTime": "programAssembly",
     "timerZone": null,
     "multiInstanceBinding": "loopReferences",
-    "effectResultValues": "activityLocals",
+    "localValues": "activityLocals",
     "outputContext": "activityScope",
     "multiInstanceCounters": "cibLocals",
     "multiInstanceInputFailure": "rollback",
@@ -225,6 +234,7 @@
     "inclusiveJoinReach": "outgoingOnly",
     "branchSchedule": "declarationDepthFirst",
     "conditionalRetrigger": "eachWrite",
+    "overtakenFiring": "refused",
     "malformedTimer": "rollsBackArming",
     "messageNames": "addresses",
     "scopeStart": "required",
@@ -247,6 +257,7 @@
     "startForm": "initialMetadata",
     "initiator": "installsActor",
     "structuredParameters": "built",
+    "taskOperations": "taskService",
     "defaultRetryCycle": null,
     "defaultJobRetries": 3,
     "inertExtensions": [
@@ -1250,7 +1261,8 @@
             "priorities": {
               "job": null,
               "task": null
-            }
+            },
+            "listeners": []
           }
         }
       }
@@ -1292,7 +1304,8 @@
             "priorities": {
               "job": null,
               "task": null
-            }
+            },
+            "listeners": []
           }
         }
       }
@@ -1355,7 +1368,8 @@
             "priorities": {
               "job": null,
               "task": null
-            }
+            },
+            "listeners": []
           }
         }
       }
@@ -1397,7 +1411,8 @@
             "priorities": {
               "job": null,
               "task": null
-            }
+            },
+            "listeners": []
           }
         }
       }
@@ -1450,7 +1465,8 @@
             "priorities": {
               "job": null,
               "task": null
-            }
+            },
+            "listeners": []
           }
         }
       }
@@ -1497,7 +1513,8 @@
             "priorities": {
               "job": null,
               "task": null
-            }
+            },
+            "listeners": []
           }
         }
       }
@@ -1533,7 +1550,9 @@
                 "dueDate": null,
                 "followUpDate": null,
                 "priority": null,
-                "description": null
+                "description": null,
+                "timeouts": [],
+                "properties": []
               }
             }
           },
@@ -1560,7 +1579,8 @@
             "priorities": {
               "job": null,
               "task": null
-            }
+            },
+            "listeners": []
           }
         }
       }
@@ -1599,7 +1619,8 @@
             "priorities": {
               "job": null,
               "task": null
-            }
+            },
+            "listeners": []
           }
         }
       }
@@ -1662,7 +1683,8 @@
             "priorities": {
               "job": null,
               "task": null
-            }
+            },
+            "listeners": []
           }
         }
       }
@@ -1725,7 +1747,8 @@
             "priorities": {
               "job": null,
               "task": null
-            }
+            },
+            "listeners": []
           }
         }
       }
@@ -1788,7 +1811,8 @@
             "priorities": {
               "job": null,
               "task": null
-            }
+            },
+            "listeners": []
           }
         }
       }
@@ -1851,7 +1875,8 @@
             "priorities": {
               "job": null,
               "task": null
-            }
+            },
+            "listeners": []
           }
         }
       }
@@ -1914,7 +1939,8 @@
             "priorities": {
               "job": null,
               "task": null
-            }
+            },
+            "listeners": []
           }
         }
       }
@@ -1977,7 +2003,8 @@
             "priorities": {
               "job": null,
               "task": null
-            }
+            },
+            "listeners": []
           }
         }
       }
@@ -2040,7 +2067,8 @@
             "priorities": {
               "job": null,
               "task": null
-            }
+            },
+            "listeners": []
           }
         }
       }
@@ -2052,7 +2080,8 @@
       "source": "Start_Dates",
       "target": "Gateway_Delay",
       "condition": null,
-      "immediate": true
+      "immediate": true,
+      "listeners": []
     },
     {
       "id": "Flow_Gateway_Delay_Catch_Delay",
@@ -2083,42 +2112,48 @@
           ]
         }
       },
-      "immediate": true
+      "immediate": true,
+      "listeners": []
     },
     {
       "id": "Flow_Gateway_Delay_Gateway_Merge_Delay",
       "source": "Gateway_Delay",
       "target": "Gateway_Merge_Delay",
       "condition": null,
-      "immediate": true
+      "immediate": true,
+      "listeners": []
     },
     {
       "id": "Flow_Catch_Delay_Gateway_Merge_Delay",
       "source": "Catch_Delay",
       "target": "Gateway_Merge_Delay",
       "condition": null,
-      "immediate": true
+      "immediate": true,
+      "listeners": []
     },
     {
       "id": "Flow_Gateway_Merge_Delay_Gateway_Pick",
       "source": "Gateway_Merge_Delay",
       "target": "Gateway_Pick",
       "condition": null,
-      "immediate": true
+      "immediate": true,
+      "listeners": []
     },
     {
       "id": "Flow_Gateway_Merge_Dates_Proceed",
       "source": "Gateway_Merge_Dates",
       "target": "Proceed",
       "condition": null,
-      "immediate": true
+      "immediate": true,
+      "listeners": []
     },
     {
       "id": "Flow_Proceed_End_Dates",
       "source": "Proceed",
       "target": "End_Dates",
       "condition": null,
-      "immediate": true
+      "immediate": true,
+      "listeners": []
     },
     {
       "id": "Flow_Gateway_Pick_Catch_Future",
@@ -2149,14 +2184,16 @@
           ]
         }
       },
-      "immediate": true
+      "immediate": true,
+      "listeners": []
     },
     {
       "id": "Flow_Catch_Future_Gateway_Merge_Dates",
       "source": "Catch_Future",
       "target": "Gateway_Merge_Dates",
       "condition": null,
-      "immediate": true
+      "immediate": true,
+      "listeners": []
     },
     {
       "id": "Flow_Gateway_Pick_Catch_Fraction",
@@ -2187,14 +2224,16 @@
           ]
         }
       },
-      "immediate": true
+      "immediate": true,
+      "listeners": []
     },
     {
       "id": "Flow_Catch_Fraction_Gateway_Merge_Dates",
       "source": "Catch_Fraction",
       "target": "Gateway_Merge_Dates",
       "condition": null,
-      "immediate": true
+      "immediate": true,
+      "listeners": []
     },
     {
       "id": "Flow_Gateway_Pick_Catch_UtcOffset",
@@ -2225,14 +2264,16 @@
           ]
         }
       },
-      "immediate": true
+      "immediate": true,
+      "listeners": []
     },
     {
       "id": "Flow_Catch_UtcOffset_Gateway_Merge_Dates",
       "source": "Catch_UtcOffset",
       "target": "Gateway_Merge_Dates",
       "condition": null,
-      "immediate": true
+      "immediate": true,
+      "listeners": []
     },
     {
       "id": "Flow_Gateway_Pick_Catch_Far",
@@ -2263,14 +2304,16 @@
           ]
         }
       },
-      "immediate": true
+      "immediate": true,
+      "listeners": []
     },
     {
       "id": "Flow_Catch_Far_Gateway_Merge_Dates",
       "source": "Catch_Far",
       "target": "Gateway_Merge_Dates",
       "condition": null,
-      "immediate": true
+      "immediate": true,
+      "listeners": []
     },
     {
       "id": "Flow_Gateway_Pick_Catch_Now",
@@ -2301,14 +2344,16 @@
           ]
         }
       },
-      "immediate": true
+      "immediate": true,
+      "listeners": []
     },
     {
       "id": "Flow_Catch_Now_Gateway_Merge_Dates",
       "source": "Catch_Now",
       "target": "Gateway_Merge_Dates",
       "condition": null,
-      "immediate": true
+      "immediate": true,
+      "listeners": []
     },
     {
       "id": "Flow_Gateway_Pick_Catch_Malformed",
@@ -2339,14 +2384,16 @@
           ]
         }
       },
-      "immediate": true
+      "immediate": true,
+      "listeners": []
     },
     {
       "id": "Flow_Catch_Malformed_Gateway_Merge_Dates",
       "source": "Catch_Malformed",
       "target": "Gateway_Merge_Dates",
       "condition": null,
-      "immediate": true
+      "immediate": true,
+      "listeners": []
     },
     {
       "id": "Flow_Gateway_Pick_Catch_Lowercase",
@@ -2377,14 +2424,16 @@
           ]
         }
       },
-      "immediate": true
+      "immediate": true,
+      "listeners": []
     },
     {
       "id": "Flow_Catch_Lowercase_Gateway_Merge_Dates",
       "source": "Catch_Lowercase",
       "target": "Gateway_Merge_Dates",
       "condition": null,
-      "immediate": true
+      "immediate": true,
+      "listeners": []
     }
   ],
   "variables": [],
@@ -2399,5 +2448,6 @@
     "job": null,
     "task": null
   },
+  "listeners": [],
   "jobPriorityOverrides": []
 }

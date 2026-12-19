@@ -46,7 +46,7 @@ export async function chainHistories(client: Client, workflowId: string): Promis
 /**
  * Replays closed Runs only, and rejects any other. `Worker.runReplayHistory` settles on the replay Worker's eviction,
  * which sdk-core requests after the first activation that is no longer replaying (`replay/mod.rs`,
- * `get_post_activate_hook`, SDK 1.21.0); the replay of an open Run's history never settled in the hosted runs of
+ * `get_post_activate_hook`, SDK 1.27.0); the replay of an open Run's history never settled in the hosted runs of
  * 2026-11-13.
  */
 export async function replayClosedRuns(workflowId: string, histories: readonly RunHistory[]): Promise<void> {

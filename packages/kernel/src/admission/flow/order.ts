@@ -30,8 +30,9 @@ import {
   elementIncoming,
   elementIsCompensationActivity,
   elementScope,
+  elementStart,
   programCalledProcessFor,
-  programCallerDeployment,
+  programCaller,
   programElement,
   programProcessChildren,
   scopeKindStart,
@@ -56,7 +57,7 @@ import {
   type Visit,
   type Walk,
 } from "./closure.js";
-import { anchorOf, instanceClosure } from "./concurrency.js";
+import { anchorOf, instanceClosure, startEntered } from "./concurrency.js";
 import { checkedWalk } from "./check.js";
 
 /** A refusal: its code, the subject it names and the other subject of a pair. */
@@ -109,8 +110,9 @@ function together(reading: Reading, program: Program, first: Element, second: El
 }
 
 /**
- * The visits an input may begin a closure with, each beside the element it begins at: a root start, a waiting element's
- * completion, an Event Sub-Process start, and a boundary's firing other than a Compensation start's.
+ * The visits an input may begin a closure with, each beside the element it begins at: a root start, with the root
+ * level's Conditional Event Sub-Processes its entry arms (`startEntered`), a waiting element's completion, an Event
+ * Sub-Process start, and a boundary's firing other than a Compensation start's.
  */
 function closureStarts(reading: Reading, program: Program): Array<readonly [Element, Visit[]]> {
   return program.elements.flatMap((element) => {
@@ -119,7 +121,7 @@ function closureStarts(reading: Reading, program: Program): Array<readonly [Elem
     const root = elementHeader(element).parent === null && elementIncoming(element).length === 0 && !eventSubProcess &&
       !elementIsCompensationActivity(element);
     const starts: Visit[][] = [
-      ...(root || eventSubProcess ? [[toEnter(element)]] : []),
+      ...(root || eventSubProcess ? [elementStart(element) !== null ? startEntered(program, element) : [toEnter(element)]] : []),
       ...(awaitsStimulus(element) ? [[{ tag: VisitTag.Completes, element } as Visit]] : []),
       ...(elementEnvelope(element)?.boundaries ?? []).filter((boundary) => !reading.compensationStart(boundary.subscription))
         .map((boundary): Visit[] => [{ tag: VisitTag.Fires, boundary }]),
@@ -144,7 +146,7 @@ function quick(reading: Reading, program: Program, element: Element): boolean | 
   const work = activity === null ? null : workCall(activity[1].work);
   if (work === null) return true;
   const called = programCalledProcessFor(program, program.options.calledElementResolution,
-    programCallerDeployment(program, elementHeader(element)), work);
+    programCaller(program, elementHeader(element)), work);
   return called.length > 0 && called.every((process) =>
     !declaredIn(program, program.elements.length, programProcessChildren(program, process)).some(awaitsStimulus));
 }

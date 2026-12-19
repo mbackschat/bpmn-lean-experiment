@@ -1,0 +1,97 @@
+{
+  "kind": "scenario",
+  "id": "event-subprocess-async-payload-start-marked",
+  "profile": "cibseven-2.2.0",
+  "bpmn": {
+    "id": "event-subprocess-async-payload-start-marked",
+    "relativePath": "scenarios/open-rows/event-subprocess-async-payload/start-marked.bpmn",
+    "sha256": "9a5412f99cd92231fd0cd6f2e021d477c0938ad34c66826fbf83d9cec55337e9",
+    "sourceOverlay": null
+  },
+  "stimuli": [
+    {
+      "kind": "start",
+      "commandId": "s01-start",
+      "instanceId": "Instance_1",
+      "variables": []
+    },
+    {
+      "kind": "deliver",
+      "commandId": "s02-deliver-StartEvent_Alert",
+      "occurrence": {
+        "processInstanceId": "Instance_1",
+        "elementId": "StartEvent_Alert",
+        "activation": 1
+      },
+      "trigger": {
+        "kind": "message",
+        "channel": {
+          "kind": "directMessage",
+          "messageId": "Message_Alert"
+        }
+      },
+      "triggeredScopeVariables": [
+        {
+          "name": "payload",
+          "value": {
+            "kind": "string",
+            "value": "p1"
+          }
+        }
+      ]
+    },
+    {
+      "kind": "timerFire",
+      "commandId": "s03-run-StartEvent_Alert-job",
+      "occurrence": {
+        "processInstanceId": "Instance_1",
+        "elementId": "StartEvent_Alert",
+        "activation": 1,
+        "role": "job"
+      },
+      "logicalTimeMs": 0
+    },
+    {
+      "kind": "command",
+      "commandId": "s04-complete-Inspect-1",
+      "occurrence": {
+        "processInstanceId": "Instance_1",
+        "elementId": "Inspect",
+        "activation": 1
+      },
+      "action": {
+        "kind": "completeUserTask",
+        "values": []
+      }
+    },
+    {
+      "kind": "command",
+      "commandId": "s05-complete-Wait-1",
+      "occurrence": {
+        "processInstanceId": "Instance_1",
+        "elementId": "Wait",
+        "activation": 1
+      },
+      "action": {
+        "kind": "completeUserTask",
+        "values": []
+      }
+    }
+  ],
+  "provenance": {
+    "normativeRefs": [
+      "BPMN 2.0.2 \u00a710.5.5",
+      "BPMN 2.0.2 \u00a710.3.5",
+      "BPMN 2.0.2 \u00a713.5.4"
+    ],
+    "cibRevision": "834a9874760de8a0107f7c1b32806e37f17fb017",
+    "cibRefs": [
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/event/EventHandlerImpl.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/jobexecutor/AsyncContinuationJobHandler.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/pvm/runtime/operation/PvmAtomicOperationCreateConcurrentExecution.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/cmd/MessageEventReceivedCmd.java",
+      "engine/src/test/java/org/cibseven/bpm/engine/test/bpmn/event/message/MessageEventSubprocessTest.java",
+      "engine/src/test/java/org/cibseven/bpm/engine/test/bpmn/async/AsyncStartEventTest.java"
+    ]
+  }
+}

@@ -74,7 +74,7 @@ test("every kernel value kind has a reachable schema branch", async () => {
   assert.equal(kinds.length, declaredEnumValues(types, "ValueTag").length);
   assert.deepEqual(
     [...kinds].sort(),
-    ["boolean", "date", "decimal", "double", "integer", "list", "map", "null", "string", "stringList"],
+    ["boolean", "date", "decimal", "double", "integer", "list", "map", "null", "opaque", "string", "stringList"],
   );
   const reachable = reachableDiscriminators({ $ref: "#/$defs/variableValue" }, $defs);
   assert.deepEqual(kinds.filter((kind) => !reachable.has(kind)), []);
@@ -86,6 +86,7 @@ test("accepts the order, its revision and every Decimal bound as a variable bind
   for (const value of [
     order, revision, decimal("0", 0), decimal("9223372036854775807", 0), decimal("-9223372036854775808", 6),
     decimal("5", 1), list(), map(), list(list(list(list()))), { kind: "stringList", value: ["a", "a"] },
+    { kind: "opaque", type: "file", digest: "sha256:00", size: 0 }, list({ kind: "opaque", type: "xml", digest: "", size: 1 }),
   ]) {
     assert.equal(validateValue(value), true, JSON.stringify(validateValue.errors));
     assert.equal(validateBinding({ name: "candidate", value }), true);
@@ -110,6 +111,9 @@ test("rejects every shape the schema can express", async () => {
     ["a Number coefficient", { kind: "decimal", coefficient: 12345, scale: 2 }],
     ["a missing scale", { kind: "decimal", coefficient: "1" }],
     ["an extra Decimal field", { kind: "decimal", coefficient: "1", scale: 0, value: 1 }],
+    ["an unknown opaque type", { kind: "opaque", type: "pdf", digest: "d", size: 1 }],
+    ["an opaque value without its size", { kind: "opaque", type: "file", digest: "d" }],
+    ["an opaque size above 2^53 − 1", { kind: "opaque", type: "file", digest: "d", size: 9007199254740992 }],
     ["33 List members", list(...Array.from({ length: 33 }, () => nothing))],
     ["33 Map entries", map(...Array.from({ length: 33 }, (_, index) => [`k${index}`, nothing] as const))],
     ["a nested legacy StringList", list({ kind: "stringList", value: [] })],

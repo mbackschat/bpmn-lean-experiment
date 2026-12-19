@@ -31,6 +31,7 @@ export {
   UnlistedTrigger, VisitTag, WorkTag,
 } from "@bpmn-lean/kernel";
 export { Check } from "@bpmn-lean/kernel";
+export { ShapeTag } from "@bpmn-lean/kernel/testing";
 
 export const rootScope = "" as ScopeOccurrenceId;
 
@@ -153,7 +154,8 @@ export function stimulusFromJson(json: unknown): Decoded<readonly [string, Input
 
 /**
  * One input through the runner's step (`runStep`, which refuses a Timer firing that is not on time) from `state`, or from
- * no instance; the replay runs every stimulus that committed `state`, then this one.
+ * no instance; the replay runs every stimulus that committed `state`, then this one. A failure is returned without the
+ * element it happened at (`HaltTag.Located`), which a job's failed run records and its wait shows (`lastFailure`).
  */
 export function step(program: Program, state: State | null, input: Input): Outcome {
   const [json, firing] = wireOf(stimulusJson, input, "input");
@@ -161,6 +163,7 @@ export function step(program: Program, state: State | null, input: Input): Outco
   record(run(program, stimuli, true));
   const outcome = kernel.runStep(program, state, input, firing);
   if (outcome.ok) pathOf.set(outcome.value, stimuli);
+  else if (outcome.failure.tag === kernel.HaltTag.Located) return { ok: false, failure: outcome.failure.failure };
   return outcome;
 }
 
@@ -259,5 +262,18 @@ export function evaluate(expression: unknown, variables: readonly unknown[], now
   record(batchCase);
   return kernelTesting.runBatchCase(batchCase);
 }
+
+/** A name set as the IL's accounts give it: the names, or every name. */
+export type Reads = Readonly<{ names: readonly string[]; all: boolean }>;
+
+/** What the IL's accounts say each element of `program` reads, as `kernelRun --batch` answers `reads`. */
+export function elementReads(program: Json): readonly Readonly<{ run: Reads; held: Reads }>[] {
+  const batchCase = { entry: "reads", program };
+  record(batchCase);
+  return kernelTesting.runBatchCase(batchCase) as readonly Readonly<{ run: Reads; held: Reads }>[];
+}
+
+/** The fields of an element as its codec reads them: a program's structure, no behavior Lean could answer. */
+export const elementFields = (): kernelTesting.Shape => kernelTesting.elementShape;
 
 export type { Json as PairedJson };

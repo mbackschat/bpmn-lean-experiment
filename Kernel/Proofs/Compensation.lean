@@ -99,28 +99,26 @@ def NoFinishedRunLeft (hooks : Hooks) (reads writes : Ctx → ElementId → List
 /-! ## The trigger -/
 
 /-- What `Step` calls `Hooks.compensate` with on a state that keeps the lane relation (`CompensationsFresh`): no run of
-`state` has the key `(scope, trigger)` the new run takes, which `Compensation.advance` finds its run by, and the
-compensation resumes no group's nested run, which only `Compensation.beginHandler` makes. -/
-def FreshCall (state : State) (scope : ScopeOccurrenceId) (trigger : OccurrenceName) (resume : Option Resume) : Prop :=
-  (∀ run ∈ state.slots.compensation.runs, run.scope = scope → run.trigger ≠ trigger) ∧ resumesGroup resume = false
+`state` has the key `(scope, trigger)` the new run takes, which `Compensation.advance` finds its run by. -/
+def FreshCall (state : State) (scope : ScopeOccurrenceId) (trigger : OccurrenceName) : Prop :=
+  ∀ run ∈ state.slots.compensation.runs, run.scope = scope → run.trigger ≠ trigger
 
 /-- Every compensation `Step` performs is a `FreshCall`. `Step` runs `Hooks.compensate` only for the signal it takes
 off the head of a closure state (`Laws.Step.HookContract.compensate`, whose `Laws.State.Popped` premise names that
 state), and from a before-state that keeps `WellFormed` and the lane relation every closure state does; there the
-queued compensation's trigger is held apart from every run's and every other queued trigger (`TriggersApart`), and it
-resumes no group (`QueuedUngrouped`). -/
+queued compensation's trigger is held apart from every run's and every other queued trigger (`TriggersApart`). -/
 def CompensationsFresh : Prop :=
   ∀ (precedes : Compensable → Compensable → Prop) (program : Program) (queue : State) (scope : ScopeOccurrenceId)
     (activity : Option ElementId) (trigger : OccurrenceName) (leave : Option OccurrenceId) (resume : Option Resume)
     (unit : UnitKey), WellFormed program queue → Formed precedes queue →
     queue.queuedSignals[unit]? = some (.compensate scope activity trigger leave resume) →
-    FreshCall { queue with queuedSignals := queue.queuedSignals.erase unit } scope trigger resume
+    FreshCall { queue with queuedSignals := queue.queuedSignals.erase unit } scope trigger
 
 /-- **Multiplicity of the compensation runs at their creation** (K5a): the run a `FreshCall` starts, under its
 `(scope, trigger)`, takes a key no run has, so the runs grow by exactly that one (`Laws.State.startRun_size`); a run
 put under an existing key would replace it and leave the count unchanged. -/
 theorem FreshCall.startRun_size {state : State} {scope : ScopeOccurrenceId} {trigger : OccurrenceName}
-    {resume : Option Resume} (fresh : FreshCall state scope trigger resume)
+    (fresh : FreshCall state scope trigger)
     {run : CompensationRun} (inScope : run.scope = scope) (triggered : run.trigger = trigger) :
     (state.startRun run).slots.compensation.runMap.size = state.slots.compensation.runMap.size + 1 := by
   refine Laws.State.startRun_size state run ?_
@@ -132,7 +130,7 @@ theorem FreshCall.startRun_size {state : State} {scope : ScopeOccurrenceId} {tri
       rw [Laws.State.runs_eq, Laws.State.mem_runList]
       simpa only [Laws.State.key_toRun, Laws.State.toRecord_toRun] using found
     exact absurd (by rw [Laws.State.trigger_toRun, Laws.State.key_trigger, triggered])
-      (fresh.1 _ member (by rw [Laws.State.scope_toRun, Laws.State.key_scope, inScope]))
+      (fresh _ member (by rw [Laws.State.scope_toRun, Laws.State.key_scope, inScope]))
 
 /-- A trigger takes into one new run exactly the retained records it selects, the named Activity's only when it names
 one, and leaves every other record retained (`Laws.Compensation.TakesOut`); the run, as taken, then advances once
@@ -152,7 +150,7 @@ stays retained exactly when it was kept (§13.5.5, the #103 account). -/
 def TakesOutOnce (hooks : Hooks) (reads writes : Ctx → ElementId → List String) : Prop :=
   ∀ (ctx : Ctx) (scope : ScopeOccurrenceId) (activity : Option ElementId) (trigger : OccurrenceName)
     (leave : Option OccurrenceId) (resume : Option Resume) (state after : State), WellFormed ctx.program state →
-    Formed (Depends ctx.program (reads ctx) (writes ctx)) state → FreshCall state scope trigger resume →
+    Formed (Depends ctx.program (reads ctx) (writes ctx)) state → FreshCall state scope trigger →
     hooks.compensate ctx scope activity trigger leave resume state = .ok after →
     ∃ covered taken kept, taken.trigger = trigger ∧ taken.scope = scope ∧ taken.running = ∅ ∧
       taken.leave = leave ∧ taken.resume = resume ∧
@@ -183,7 +181,7 @@ the context's gives, and a key below one that does not stand may be stale (KD1).
 def HandlersInOrder (hooks : Hooks) (reads writes : Ctx → ElementId → List String) : Prop :=
   ∀ (ctx : Ctx) (state after : State) (run next : CompensationRun), WellFormed ctx.program state →
     Formed (Depends ctx.program (reads ctx) (writes ctx)) state →
-    ((∃ scope activity trigger leave resume, FreshCall state scope trigger resume ∧
+    ((∃ scope activity trigger leave resume, FreshCall state scope trigger ∧
         hooks.compensate ctx scope activity trigger leave resume state = .ok after) ∨
       (∃ occurrence, Laws.Step.ScopeStands state occurrence.scope ∧
         hooks.handlerCompleted ctx occurrence state = .ok after) ∨
@@ -232,42 +230,47 @@ raised event, an Event Sub-Process's start, and what a scope occurrence is. -/
 def StepQueries (hooks : Hooks) (ctx : Ctx) : Prop :=
   ctx.catches = hooks.catches ∧ ctx.eventStart = hooks.eventStart ∧ ctx.scopeRole = Step.scopeRole
 
+/-- `failure` names the trigger of `run`, a run of `state` whose handler runs in the context `handler`, and that handler. -/
+def NamesHandler (state : State) (handler : ScopeOccurrenceId) (run : CompensationRun) (failure : InstanceFailure) : Prop :=
+  run ∈ state.slots.compensation.runs ∧ handler ∈ run.running.keys ∧ ("trigger", run.trigger) ∈ failure.related ∧
+    ∃ reference, ("handler", reference) ∈ failure.related
+
+/-- `hooks.raise` is Propagation's (`Feature.Propagation.raise`) over some `propagation` hooks, and an Error whose search
+stops at the compensation handler's context `handler` fails the instance there (`Feature.Propagation.exhausted`): the last signal it queues is the
+failed end of the instance, with the Error's code and message, naming the trigger of a run holding the context and the
+handler. -/
+def FailsAtHandlerContext (hooks : Hooks) (ctx : Ctx) : Prop :=
+  ∃ propagation, hooks.raise = Feature.Propagation.raise propagation ∧
+    ∀ (code : String) (message : Option String) (origin : Origin) (handler : ScopeOccurrenceId) (state after : State),
+      Feature.Propagation.exhausted propagation ctx (.error code message) origin (some handler) state = .ok after →
+      ∃ left failure run, Queues state after (left ++ [.endInstance .failed (some failure)]) ∧ failure.code = code ∧
+        failure.message = message ∧ NamesHandler state handler run failure
+
 /-- Failure: an Error that leaves a compensation handler's context uncaught fails the instance under
 `CompensationHandlerFailure.failsInstance` (COMPH-FAIL-01) and is searched for on through the handler's model scopes,
 from the scope occurrence holding the handler's record, under `propagatesFromHandler` (CIB-INT-0038, #159). Four
 parts:
-(a) `Hooks.failCompensation`, which `Step` calls for a queued `Signal.compensationFailed`, queues the failed end of the
-instance, naming the run's trigger and the handler, whatever the option;
+(a) an Error whose search stops at a handler's context queues the failed end of the instance, naming the run's trigger
+and the handler (`FailsAtHandlerContext`);
 (b) under `propagatesFromHandler` the search `Hooks.raise` runs passes a compensation handler's context
 (`PassesHandlerContext`): it offers what the context offers of the completed subject and, when nothing there catches,
 goes on from the scope occurrence holding the handler's record, not from the context's parent, the run's scope
-occurrence; and the raise queues no `compensationFailed`;
-(c) under `failsInstance` every `compensationFailed` a raise queues names a scope occurrence `Step` calls a compensation
-handler's context, a running context of a run;
+occurrence; and no failed end the raise queues names a handler;
+(c) under `failsInstance` every failed end a raise queues that names anything names a scope occurrence `Step` calls a
+compensation handler's context, a running context of a run;
 (d) under `failsInstance` the search stops at a compensation handler's context (`StopsAtHandlerContext`): it is
-exhausted there, naming the context, and never searches past it (COMPH-FAIL-01).
-
-P0 said that under `propagatesFromHandler` `Hooks.failCompensation` queues no failed end but a raise, and under
-`failsInstance` a failed end. That was false (P5 design probe `R3`): `Compensation.failCompensation` reads no option
-and always queues the failed end; it is reached only under `failsInstance`, since the search queues
-`compensationFailed` only there (`Propagation.searchScopes`), and under `propagatesFromHandler` the search goes on.
-COMPH-FAIL-01 and CIB-INT-0038 are kept. -/
+exhausted there, naming the context, and never searches past it (COMPH-FAIL-01). -/
 def HandlerFailure (hooks : Hooks) : Prop :=
-  (∀ (ctx : Ctx) (handler : ScopeOccurrenceId) (code : String) (message : Option String) (origin : Origin)
-      (state after : State),
-      hooks.failCompensation ctx handler code message origin state = .ok after →
-      ∃ failure run, Queues state after [.endInstance .failed (some failure)] ∧ failure.code = code ∧
-        failure.message = message ∧ run ∈ state.slots.compensation.runs ∧ handler ∈ run.running.keys ∧
-        ("trigger", run.trigger) ∈ failure.related ∧ ∃ reference, ("handler", reference) ∈ failure.related) ∧
+  (∀ ctx : Ctx, FailsAtHandlerContext hooks ctx) ∧
     (∀ (ctx : Ctx) (raised : Raised) (origin : Origin) (state : State),
       ctx.program.options.compensationHandlerFailure = .propagatesFromHandler →
       PassesHandlerContext hooks ctx raised origin ∧ ∀ after, hooks.raise ctx raised origin state = .ok after → ∃ new, Queues state after new ∧
-        ∀ handler code message raisedFrom, Signal.compensationFailed handler code message raisedFrom ∉ new) ∧
+        ∀ failure, Signal.endInstance .failed (some failure) ∈ new → failure.related = []) ∧
     (∀ (ctx : Ctx) (raised : Raised) (origin : Origin) (state after : State), StepQueries hooks ctx →
       ctx.program.options.compensationHandlerFailure = .failsInstance →
       hooks.raise ctx raised origin state = .ok after → ∃ new, Queues state after new ∧
-        ∀ handler code message raisedFrom, Signal.compensationFailed handler code message raisedFrom ∈ new →
-          ctx.scopeRole state handler = .compensationHandler) ∧
+        ∀ failure, Signal.endInstance .failed (some failure) ∈ new → failure.related ≠ [] →
+          ∃ handler run, ctx.scopeRole state handler = .compensationHandler ∧ NamesHandler state handler run failure) ∧
     ∀ (ctx : Ctx) (raised : Raised) (origin : Origin),
       ctx.program.options.compensationHandlerFailure = .failsInstance → StopsAtHandlerContext hooks ctx raised origin
 
@@ -312,13 +315,13 @@ def CancelCompensatesFirst (hooks : Hooks) : Prop :=
   (∀ (ctx : Ctx) (header : Header) (payload : EventPayload) (occurrence : Occurrence) (state after : State),
     hooks.arriveThrow ctx header payload .cancel occurrence state = .ok after →
     Laws.State.allQueuedTokens after = Laws.State.allQueuedTokens state ∧ ∃ leave origin,
-      Queues state after ([.complete occurrence.id leave [] .outward] ++ [.raise .cancel origin]) ∧ origin.host = none ∧
+      Queues state after ([.complete occurrence.id leave (.values []) .outward] ++ [.raise .cancel origin]) ∧ origin.host = none ∧
       origin.element = header.id ∧ origin.scope = occurrence.scope ∧ origin.activation = occurrence.activation) ∧
   ∀ (ctx : Ctx) (origin : Origin) (state after : State), StepQueries hooks ctx → CancelCatchers ctx.program →
     origin.host = none → hooks.raise ctx .cancel origin state = .ok after →
     (∀ token ∈ Laws.State.allQueuedTokens after, token ∈ Laws.State.allQueuedTokens state) ∧ ∃ scope leave element at_ flows,
       Queues state after [.compensate scope none
-        { processInstanceId := state.instanceOf origin.scope, element := origin.element, activation := origin.activation, role := .element }
+        { processInstanceId := state.instanceOf origin.scope, element := origin.element, activation := origin.activation, role := origin.role }
         leave (some (.occur element at_ flows))] ∧ CancelBoundary ctx.program element flows
 
 end Kernel.Proofs.Compensation

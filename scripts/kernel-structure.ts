@@ -322,8 +322,17 @@ function pairKey(segments: readonly string[]): string {
   return segments.map((segment) => segment.replace(/[-_]/gu, "").toLowerCase()).join("/");
 }
 
+/**
+ * The one TypeScript module guard 8 admits without a Lean pair: the State codec, which only the host reads and Lean never
+ * serializes (owner decision 2026-12-12). Its oracle replaces the pair: `packages/differential/test/state-codec.test.ts`
+ * round-trips every committed state of the single-instance corpus scenarios and checks at the type level that the wire
+ * covers every State field. The path is the whole exemption, so a sibling module still needs its Lean pair.
+ */
+export const stateCodecModule = "state/codec";
+
 /** Guard 8: every Lean executable module has a TypeScript file of the same normalized path, and the reverse. The
- * generated Lean root and the TypeScript export index have no pair; `Laws` and `Proofs` are not executable. */
+ * generated Lean root and the TypeScript export index have no pair, nor has `stateCodecModule`; `Laws` and `Proofs` are
+ * not executable. */
 export function pairingFindings(root = projectRoot): string[] {
   const lean = new Set(files(path.join(root, "Kernel"), ".lean")
     .map((file) => path.relative(path.join(root, "Kernel"), file).slice(0, -".lean".length).split(path.sep))
@@ -332,7 +341,8 @@ export function pairingFindings(root = projectRoot): string[] {
   const typeScript = new Set(files(path.join(root, "packages", "kernel", "src"), ".ts")
     .map((file) => path.relative(path.join(root, "packages", "kernel", "src"), file).slice(0, -".ts".length).split(path.sep))
     .filter((segments) => !(segments.length === 1 && segments[0] === "index"))
-    .map(pairKey));
+    .map(pairKey)
+    .filter((key) => key !== stateCodecModule));
   return [
     ...[...lean].filter((key) => !typeScript.has(key)).map((key) => `Lean module without a TypeScript pair: ${key}`),
     ...[...typeScript].filter((key) => !lean.has(key)).map((key) => `TypeScript module without a Lean pair: ${key}`),

@@ -10,8 +10,8 @@
  * - Inclusive (§13.4.3): a join fires once at least one incoming flow holds a token and no token still upstream in the
  *   same scope occurrence can reach an incoming flow that holds none; it consumes one token from each filled flow. A
  *   split takes every true candidate, else the default.
- * - Event-Based (§13.4.4): the gateway's occurrence stays open and `Hooks.armGateway` opens the arms; the arm that
- *   fires completes it.
+ * - Event-Based (§13.4.4): the gateway's occurrence stays open and its begin opens the arms
+ *   (`step/begin.ts#gatewayEntry`); the arm that fires completes it.
  *
  * Each token that reaches a join is its own occurrence, parked in `state.slots.parked` until the join fires; then every
  * consumed occurrence completes, one with the outgoing flows and the others with none, since a join ends one activity
@@ -20,25 +20,29 @@
  * Scope's may condition. A diverging gateway or an Activity that finds no outgoing flow rolls the command back.
  *
  * A parked Inclusive join also fires when no token arrives at it: Table 13.3 activates it by the state, and `settle`
- * offers the parked joins again once the closure is otherwise quiescent (`reoffer` in `step.ts`). Under
+ * offers the parked joins again once the closure is otherwise quiescent (`readyJoins` in `step/offer.ts`). Under
  * `BranchSchedule.orderInvariant` every join, Parallel and Inclusive, fires only there, as the join slot's own unit
  * (DC16): an arrival only parks, so which arrivals a firing consumes never depends on the order the closure ran them in.
  */
-import {
+import { programJobPrioritySource,
   BranchSchedule,
   ConditionOrder,
   GatewayKindTag,
   ValueTag,
   assertNever,
   elementEnvelope,
+  elementBodyStanding,
+  elementDeclares,
   elementHeader,
+  elementIsCompensationActivity,
   elementJobAfter,
   elementJobBefore,
   elementOutgoing,
-  programJobAnchorable,
   eventPayloadLinkThrow,
+  programBoundary,
   programElement,
   programFlow,
+  programOutgoing,
   programTarget,
   compareStrings,
   type Element,
@@ -62,6 +66,7 @@ import {
   leaveOutgoing,
   signal,
   type EvalContext,
+  type Issue,
   type Leave,
   type Occurrence,
   type Outcome,
@@ -71,23 +76,28 @@ import {
   type State,
   SemanticCause,
   semanticFailure, type OccurrenceId, parkedLeastBy, orderedHas, compareOccurrenceId,
-  occurrenceIdParts, ownedBy, orderedGet, compareScopeOccurrenceId, reachKey, ReachKeyTag,
+  occurrenceIdParts, ownScope, orderedGet, compareScopeOccurrenceId, reachKey, ReachKeyTag,
   requested,
-  ActivationRole,
+  ItemSiteTag,
   JobPhaseTag,
   OpenKindTag,
   childrenOf,
   openSubscription,
+  sourceTabled,
+  jobPhaseView,
   type JobPhase,
+  activationRoleIsBody,
   activationRoleIsElement,
+  outputValues,
+  type FlowSource,
 } from "../state.js";
-import { EvaluationTag, ctxPositionLe, ctxRerunsOutputs, evalContext, type Ctx } from "../hooks.js";
+import { EvaluationTag, TakeOrder, ctxPositionLe, ctxRerunsOutputs, evalContext, jobPriority, type Ctx } from "../hooks.js";
 import { park, unpark } from "../state/summarized.js";
 import { committedParked, freshParked, leastParked } from "../state/tree.js";
 import { linkCatches, positions, reaches } from "./flow/reach.js";
 
 function signalComplete(state: State, id: OccurrenceId, leave: Leave): State {
-  return signal(state, completeSignal(id, leave, [], WriteRule.Outward));
+  return signal(state, completeSignal(id, leave, outputValues([]), WriteRule.Outward));
 }
 
 /**
@@ -116,6 +126,7 @@ function condition(ctx: Ctx, context: EvalContext, candidate: FlowId): Result<bo
         case ValueTag.StringList:
         case ValueTag.List:
         case ValueTag.Map:
+        case ValueTag.Opaque:
           return failed(FailureTag.RolledBack, "condition-not-boolean");
       }
       return assertNever(result);
@@ -176,16 +187,40 @@ function ownFlows(ctx: Ctx, element: Element, context: EvalContext): Result<read
 }
 
 /**
- * The order a split's tokens are queued in. `Step.settle` takes the newest token first under
- * `BranchSchedule.declarationDepthFirst`, so the flows are queued reversed and the first-declared branch runs first, each
- * to its next wait, join or end, as CIB reverses its outgoing executions for a LIFO queue (CIB-OP-0016).
+ * Lean's `lastFirst`: whether a leave of `takes` flows takes them last first (`Ctx.takeOrder`): an `Undecided` order is
+ * refused once it has two or more takes to order, and decides nothing for one.
  */
-function queued(ctx: Ctx, flows: readonly FlowId[]): readonly FlowId[] {
+function lastFirst(order: TakeOrder, takes: number): Result<boolean> {
+  switch (order) {
+    case TakeOrder.Declared:
+      return committed(false);
+    case TakeOrder.LastFirst:
+      return committed(true);
+    case TakeOrder.Undecided:
+      // dynamic-only(mechanism CIB-EXT-0027): which resumption a leave descends from is known only in the run
+      return takes <= 1 ? committed(false) : failed(FailureTag.Unsupported, "take-order-undecided");
+  }
+  return assertNever(order);
+}
+
+/** Lean's `taking`: `items` in the order a leave takes them, reversed when it takes its flows last first. */
+function taking<T>(last: boolean, items: readonly T[]): readonly T[] {
+  return last ? [...items].reverse() : items;
+}
+
+/**
+ * The order a split's tokens are queued in. `Step.settle` takes the newest token first under
+ * `BranchSchedule.declarationDepthFirst`, so flows taken in declaration order are queued reversed and the first-declared
+ * branch runs first, each to its next wait, join or end, as CIB reverses its outgoing executions for a LIFO queue
+ * (CIB-OP-0016); flows taken last first are queued as declared, so the last-declared branch runs first, as CIB's takes
+ * at a command's top each run their branch before the next take (CIB-EXT-0027).
+ */
+function queued(ctx: Ctx, last: boolean, flows: readonly FlowId[]): readonly FlowId[] {
   switch (ctx.program.options.branchSchedule) {
     case BranchSchedule.OrderInvariant:
       return flows;
     case BranchSchedule.DeclarationDepthFirst:
-      return [...flows].reverse();
+      return taking(!last, flows);
   }
   return assertNever(ctx.program.options.branchSchedule);
 }
@@ -200,26 +235,46 @@ function endsByRerun(ctx: Ctx, occurrence: Occurrence, state: State): boolean {
     ctxRerunsOutputs(ctx, state, occurrence.element, occurrence.scope, occurrence.id);
 }
 
+/** The source a job at `phase` persists on its anchor (`openJob`): `source` for one that releases a flow, none for any other. */
+export function jobSource(source: FlowSource | null, phase: JobPhase): FlowSource | null {
+  return jobPhaseView(phase).flow === null ? null : source;
+}
+
 /**
  * Lean's `openJob`: the job of an asynchronous continuation of `element` in `scope` at `phase` (PLAN:J design D), a
- * subscription on the element's job counter, due on arrival as CIB creates it without a due date. An element not declared
- * at the scope occurrence's level, or one no job may number on (`programJobAnchorable`), is an invariant failure, never a
- * job placed elsewhere.
+ * subscription on the element's job counter, due on arrival as CIB creates it without a due date. The element is one the
+ * scope occurrence's level declares, or a boundary of one, which leaves in its host's scope occurrence, never the host's
+ * own (R-36's D9), each read off the element the program finds under the child's identity, as every other reading of a
+ * boundary's host. Any other is an invariant failure, never a job placed elsewhere. A job that releases a flow persists
+ * `source` on its anchor (`released`), which the token its run releases names (`leaveSource`, R-18's A1); a source the
+ * commit could not number (`sourceTabled`) is an invariant failure.
  */
-function openJob(ctx: Ctx, scope: ScopeOccurrenceId, state: State, element: ElementId, phase: JobPhase): Outcome {
-  if (!childrenOf(state, ctx.program, scope).some((child) => elementHeader(child).id === element) ||
-    !programJobAnchorable(ctx.program, element)) {
-    return semanticFailure(SemanticCause.Invariant, "job-unplaced");
-  }
-  const detail = { phase, dueMs: state.logicalTimeMs, retries: null, failures: 0, cancellable: false, incidentHeld: false };
-  return committed(openSubscription(state, { tag: OpenKindTag.Job, detail }, element, scope, null, false, ActivationRole.Job)[0]);
+function openJob(
+  ctx: Ctx, scope: ScopeOccurrenceId, source: FlowSource | null, state: State, element: ElementId, phase: JobPhase,
+): Outcome {
+  const declares = (child: Element): boolean => {
+    const found = programElement(ctx.program, elementHeader(child).id);
+    return found !== null && elementDeclares(found, element);
+  };
+  if (!childrenOf(state, ctx.program, scope).some(declares)) return semanticFailure(SemanticCause.Invariant, "job-unplaced");
+  const released = jobSource(source, phase);
+  if (released !== null && !sourceTabled(state, released)) return semanticFailure(SemanticCause.Invariant, "job-source-unnumbered");
+  const priority = jobPriority(ctx, evalContext(state, ctx.program, scope), programJobPrioritySource(ctx.program, element, false));
+  if (!priority.ok) return failedWith(priority.failure);
+  const detail = {
+    phase, dueMs: state.logicalTimeMs, retries: null, failures: 0, ...(priority.value === null ? {} : { priority: priority.value }),
+    cancellable: false, incidentHeld: false,
+  };
+  return committed(openSubscription(state, { tag: OpenKindTag.Job, detail }, element, scope, { tag: ItemSiteTag.Job }, released)[0]);
 }
 
 /** Open the jobs `jobs` one after another, stopping at the first failure. */
-function openJobs(ctx: Ctx, scope: ScopeOccurrenceId, state: State, jobs: readonly (readonly [ElementId, JobPhase])[]): Outcome {
+function openJobs(
+  ctx: Ctx, scope: ScopeOccurrenceId, source: FlowSource | null, state: State, jobs: readonly (readonly [ElementId, JobPhase])[],
+): Outcome {
   let current = state;
   for (const [element, phase] of jobs) {
-    const opened = openJob(ctx, scope, current, element, phase);
+    const opened = openJob(ctx, scope, source, current, element, phase);
     if (!opened.ok) return opened;
     current = opened.value;
   }
@@ -227,31 +282,65 @@ function openJobs(ctx: Ctx, scope: ScopeOccurrenceId, state: State, jobs: readon
 }
 
 /**
- * Lean's `leaveBy`: the flows `occurrence` leaves by, released in its scope occurrence: an occurrence of its element's own
- * counter whose element stands its `asyncAfter` as jobs leaves a job per flow instead (`JobPhaseTag.After`); otherwise a
- * flow into an element that stands its `asyncBefore` as a job leaves that job in place of the arrival
- * (`JobPhaseTag.Before`), and every other flow a token. A job's anchor numbers on the job counter, so the token its run
- * releases passes the `asyncAfter` it stood for.
+ * Lean's `leavesByJobs`: whether `occurrence` leaves by its `asyncAfter` jobs: an occurrence of an element's own counter
+ * whose element stands them, a looping element's Multi-Instance body, which its marks stand at, and any other element's
+ * own, but no compensation handler's, as CIB ends one without asking its marks (CIB-LIM-0042); and a boundary's own
+ * occurrence where the boundary is marked, on the boundary's own job counter (R-36).
+ */
+function leavesByJobs(ctx: Ctx, occurrence: Occurrence): boolean {
+  const element = programElement(ctx.program, occurrence.element);
+  if (element === null) {
+    return (programBoundary(ctx.program, occurrence.element)?.[1].envelope.asyncAfter ?? false) &&
+      activationRoleIsElement(occurrence.role);
+  }
+  return elementJobAfter(element) && !elementIsCompensationActivity(element) &&
+    (elementBodyStanding(element) ? activationRoleIsBody(occurrence.role) : activationRoleIsElement(occurrence.role));
+}
+
+/**
+ * Lean's `leaveSource`: the source a token `occurrence` leaves by carries, which its flow's `take` listeners name (R-18):
+ * an element occurrence's or a Multi-Instance body's own activation and role; for an `asyncAfter` job's anchor, the
+ * source of the occurrence whose completion opened the job (`released`), gone since, so CIB's take listener in the job
+ * names that activity instance (`PvmAtomicOperationTransitionNotifyListenerTake.java:27-29`).
+ */
+export function leaveSource(occurrence: Occurrence): FlowSource | null {
+  return activationRoleIsElement(occurrence.role) || activationRoleIsBody(occurrence.role)
+    ? { activation: occurrence.activation, role: occurrence.role }
+    : occurrence.released;
+}
+
+/**
+ * Lean's `leaveBy`: the flows `occurrence` leaves by, released in its scope occurrence: an occurrence that leaves by its
+ * `asyncAfter` jobs (`leavesByJobs`) leaves a job per flow instead (`JobPhaseTag.After`), or, where its element or boundary
+ * has no outgoing flow, one `JobPhaseTag.Finish` job, CIB's deferred `ACTIVITY_END`; otherwise a token per flow, one into
+ * an element that stands its `asyncBefore` as a job included, whose arrival opens that job (`standBefore`). A job's anchor
+ * numbers on the job counter, so the token its run releases passes the `asyncAfter` it stood for. The jobs open, and the
+ * tokens queue, in the order the leave takes its flows (`Ctx.takeOrder`, `lastFirst`), as CIB creates a take's job when
+ * its take runs (CIB-EXT-0027).
  */
 function leaveBy(ctx: Ctx, occurrence: Occurrence, flows: readonly FlowId[], state: State): Outcome {
-  const element = programElement(ctx.program, occurrence.element);
-  if (activationRoleIsElement(occurrence.role) && element !== null && elementJobAfter(element)) {
-    return openJobs(ctx, occurrence.scope, state,
-      flows.map((flow) => [occurrence.element, { tag: JobPhaseTag.After, flow }] as const));
+  const resolved = lastFirst(ctx.takeOrder(state, occurrence.id), flows.length);
+  if (!resolved.ok) return failedWith(resolved.failure);
+  const last = resolved.value;
+  if (leavesByJobs(ctx, occurrence)) {
+    const phases: readonly JobPhase[] = flows.length === 0 && programOutgoing(ctx.program, occurrence.element)?.length === 0
+      ? [{ tag: JobPhaseTag.Finish }]
+      : taking(last, flows.map((flow): JobPhase => ({ tag: JobPhaseTag.After, flow })));
+    return openJobs(ctx, occurrence.scope, leaveSource(occurrence), state, phases.map((phase) => [occurrence.element, phase] as const));
   }
-  const before = (flow: FlowId): ElementId | null => {
-    const target = programTarget(ctx.program, flow);
-    const found = target === null ? null : programElement(ctx.program, target);
-    return found !== null && elementJobBefore(found) ? target : null;
-  };
-  const jobs: (readonly [ElementId, JobPhase])[] = [];
-  for (const flow of flows) {
-    const target = before(flow);
-    if (target !== null) jobs.push([target, { tag: JobPhaseTag.Before, incoming: flow }]);
-  }
-  const opened = openJobs(ctx, occurrence.scope, state, jobs);
-  if (!opened.ok) return opened;
-  return committed(emit(opened.value, queued(ctx, flows.filter((flow) => before(flow) === null)), occurrence.scope));
+  return committed(emit(state, queued(ctx, last, flows), occurrence.scope, leaveSource(occurrence)));
+}
+
+/**
+ * Lean's `standBefore`, `Hooks.standBefore`: `element` stands its `asyncBefore` as a job (`JobPhaseTag.Before`) in place of
+ * its begin, where a token taken on `incoming` reached it (`Step.arrive`) or, by no flow, at an instance's start
+ * (`Step.standRoot`). CIB creates a flow's when the take's `TRANSITION_CREATE_SCOPE` runs
+ * (`AtomicOperationInvocation.java:102`), after the takes queued before it ran their branches, and never for a take whose
+ * execution an earlier branch ended (`AtomicOperationInvocation.java:78-81`): a removal clears the token with its scope
+ * occurrence, so no number is spent (R-72).
+ */
+export function standBefore(ctx: Ctx, element: ElementId, incoming: FlowId | null, scope: ScopeOccurrenceId, state: State): Outcome {
+  return openJob(ctx, scope, null, state, element, { tag: JobPhaseTag.Before, incoming });
 }
 
 /**
@@ -327,7 +416,7 @@ function selectBeforeOutputs(ctx: Ctx, occurrence: Occurrence, leave: Leave, sta
     case LeaveTag.Outgoing: {
       const element = programElement(ctx.program, occurrence.element);
       if (element === null) return semanticFailure(SemanticCause.Invariant, "outflow-without-element");
-      const inside = ownedBy(state, occurrence.id)[0]?.id ?? occurrence.scope;
+      const inside = ownScope(state, occurrence.id, occurrence.scope);
       const chosen = ownFlows(ctx, element, evalContext(state, ctx.program, inside));
       return chosen.ok ? committed(leaveFlows(chosen.value)) : failedWith(chosen.failure);
     }
@@ -389,7 +478,7 @@ function continuing(ctx: Ctx, state: State, occurrence: OccurrenceId, consumed: 
 
 /**
  * Lean's `parksOnly`: whether an arrival at a join only parks (DC16): under `orderInvariant` every join fires as its
- * slot's own unit, which `reoffer` in `step.ts` runs once the closure is otherwise quiescent; under
+ * slot's own unit, which `settle` in `step.ts` runs once the closure is otherwise quiescent; under
  * `declarationDepthFirst` the arrival that makes the join ready fires it in place, as CIB continues the arriving
  * execution in its own operation.
  */
@@ -405,7 +494,7 @@ function parksOnly(ctx: Ctx): boolean {
 }
 
 /**
- * Park the occurrence at a join, unless `reoffer` in `step.ts` offers one already parked, and fire when `ready` holds
+ * Park the occurrence at a join, unless `offerParked` in `step/offer.ts` offers one already parked, and fire when `ready` holds
  * and the arrival may fire it (`parksOnly`); a gateway with one incoming flow passes it on. When the join fires, the
  * continuing occurrence (`continuing`) leaves with the flows and the other consumed ones end with none.
  */
@@ -441,18 +530,24 @@ function join(
   return committed(signalComplete(ended, firing, leaveFlows(selected.value)));
 }
 
-export function arriveGateway(ctx: Ctx, header: Header, payload: GatewayPayload, occurrence: Occurrence, state: State): Outcome {
+/**
+ * What an occurrence runs at its Gateway: an Exclusive Gateway's choice, or a Parallel or Inclusive join; `null` at an
+ * Event-Based Gateway, which waits on its arms: what CIB's behaviour does there, the first evaluation of its Conditional
+ * arms (`EventBasedGatewayActivityBehavior.java:31-46`), is the begin's (`Hooks.evaluateBegun`). The one reading of the
+ * kind, so what opens arms and what runs cannot part.
+ */
+function gatewayRun(ctx: Ctx, header: Header, payload: GatewayPayload, occurrence: Occurrence): ((state: State) => Outcome) | null {
   const scope = occurrence.scope;
   const kind = payload.kind;
   switch (kind.tag) {
     case GatewayKindTag.Exclusive:
-      return exclusive(ctx, kind.candidates, kind.default, occurrence, state);
+      return (state) => exclusive(ctx, kind.candidates, kind.default, occurrence, state);
     case GatewayKindTag.Parallel:
-      return join(ctx, occurrence, payload.incoming, state,
+      return (state) => join(ctx, occurrence, payload.incoming, state,
         (parked) => filled(parked, payload.incoming, scope).length === payload.incoming.length,
         () => committed(payload.outgoing));
     case GatewayKindTag.Inclusive:
-      return join(ctx, occurrence, payload.incoming, state,
+      return (state) => join(ctx, occurrence, payload.incoming, state,
         (parked) => {
           const full = filled(parked, payload.incoming, scope);
           const empty = payload.incoming.filter((flow) => !full.includes(flow));
@@ -461,9 +556,20 @@ export function arriveGateway(ctx: Ctx, header: Header, payload: GatewayPayload,
         (current) => inclusiveFlows(ctx, kind.candidates, kind.default, payload.outgoing, scope, current));
     case GatewayKindTag.EventBased:
       // Admission admits only a non-instantiating gateway (`gateway.eventBased.instantiate`).
-      return committed(signal(state, { tag: SignalTag.ArmGateway, occurrence: occurrence.id, gateway: header.id, scope }));
+      return null;
   }
   return assertNever(kind);
+}
+
+/** `Hooks.opensArms`: a Gateway that runs nothing waits on its arms, which its begin opens. */
+export function opensArms(ctx: Ctx, header: Header, payload: GatewayPayload, occurrence: Occurrence): boolean {
+  return gatewayRun(ctx, header, payload, occurrence) === null;
+}
+
+/** `Hooks.arriveGateway`: what the occurrence runs at its Gateway (`gatewayRun`). */
+export function arriveGateway(ctx: Ctx, header: Header, payload: GatewayPayload, occurrence: Occurrence, state: State): Outcome {
+  const run = gatewayRun(ctx, header, payload, occurrence);
+  return run === null ? committed(state) : run(state);
 }
 
 /**

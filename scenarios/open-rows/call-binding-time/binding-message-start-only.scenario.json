@@ -1,0 +1,32 @@
+{
+  "kind": "scenario",
+  "id": "call-binding-time-binding-message-start-only",
+  "profile": "cibseven-2.2.0",
+  "bpmn": {
+    "id": "call-binding-time-binding-message-start-only",
+    "relativePath": "scenarios/open-rows/call-binding-time/binding-message-start-only.bpmn",
+    "sha256": "92d9ef11fc488a3474ffcc5222de3bf05917917f656238f451e6f9f3f4845bc3",
+    "sourceOverlay": null
+  },
+  "stimuli": [
+    {
+      "kind": "start",
+      "commandId": "s01-start",
+      "instanceId": "Instance_1",
+      "variables": []
+    }
+  ],
+  "provenance": {
+    "normativeRefs": [
+      "BPMN 2.0.2 Clause 10.3.6",
+      "BPMN 2.0.2 Clause 10.5.2",
+      "BPMN 2.0.2 Table 10.84"
+    ],
+    "cibRevision": "834a9874760de8a0107f7c1b32806e37f17fb017",
+    "cibRefs": [
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/bpmn/parser/BpmnParse.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/pvm/runtime/PvmExecutionImpl.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/bpmn/behavior/CallActivityBehavior.java"
+    ]
+  }
+}

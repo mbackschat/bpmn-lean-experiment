@@ -94,7 +94,7 @@ test("a throw reaches the catch of its own Signal by QName under the standards r
 
 test("a name-addressed delivery never reaches a QName subscription, and does under the names reading", async () => {
   const named = { kind: "signal", name: "order-shipped" };
-  const standards = run(await program(withPayload(""), { signalDelivery: "occurrenceTargeted" }), [start, deliver("Catch_Shipped", named)]);
+  const standards = run(await program(withPayload(""), { branchSchedule: "declarationDepthFirst", signalDelivery: "occurrenceTargeted" }), [start, deliver("Catch_Shipped", named)]);
   assert.deepEqual(standards.last.ok ? null : standards.last.failure, { tag: "rejected", code: "unknown-signal-subscription" });
   const names = run(await program(withPayload(""), { signalNames: "addresses", branchSchedule: "declarationDepthFirst", signalDelivery: "occurrenceTargeted" }),
     [start, deliver("Catch_Shipped", named)]);
@@ -107,7 +107,7 @@ test("a delivery to one Signal catch is rejected unless the profile selects occu
   const standards = run(await program(withPayload(""), {}), [start, deliver("Catch_Shipped", qualified)]);
   assert.deepEqual(standards.last.ok ? null : standards.last.failure, { tag: "rejected", code: "signal-delivery-targeted" });
   assert.deepEqual(waiting(standards.state), ["Catch_Other", "Catch_Shipped", "Dispatch"]);
-  const targeted = run(await program(withPayload(""), { signalDelivery: "occurrenceTargeted" }), [start, deliver("Catch_Shipped", qualified)]);
+  const targeted = run(await program(withPayload(""), { branchSchedule: "declarationDepthFirst", signalDelivery: "occurrenceTargeted" }), [start, deliver("Catch_Shipped", qualified)]);
   assert.ok(targeted.last.ok, JSON.stringify(targeted.last));
   assert.deepEqual(waiting(targeted.state), ["Catch_Other", "Dispatch", "Notify"]);
 });

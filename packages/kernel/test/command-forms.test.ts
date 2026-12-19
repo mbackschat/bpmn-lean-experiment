@@ -2,7 +2,8 @@
  * The command forms carried in the shape and refused until their stage: a command addressed to a process instance
  * instead of an occurrence, a local variable command (CIB's `setVariablesLocal`), and a User Task's raised Error or
  * Escalation (CIB's `TaskService.handleBpmnError`/`handleEscalation`), each until H3; suspending or activating an
- * instance or a job until the owner scopes suspension. Each runs through lean-paired.ts, so the Lean kernel answers it
+ * instance or a job until the owner scopes suspension; modifying an instance until its instructions run; and an operator's
+ * job and incident operations (R-32), the forms that stay limits refused under their CIB-LIM. Each runs through lean-paired.ts, so the Lean kernel answers it
  * too. `Start → T → End`, `T` a User Task, under the standards profile of `base()`.
  */
 import assert from "node:assert/strict";
@@ -11,7 +12,7 @@ import { test } from "node:test";
 import { decodeProgram, runScenario, step, stimulusFromJson, valuesOf } from "./lean-paired.ts";
 
 import {
-  activity, base, catchEvent, duration, literalValue, mapping, serviceWork, task, userWork, wired,
+  activity, base, boundary, catchEvent, cycle, duration, end, flow, literalValue, mapping, serviceWork, task, userWork, wired, withFlows, withOptions,
 } from "./admission-refusal-support.ts";
 import type { Json } from "./admission-refusal-support.ts";
 
@@ -82,6 +83,136 @@ test("suspending or activating a Timer's or an effect's job is unsupported until
   }
 });
 
+const instructions: Json[] = [
+  { kind: "start", site: { kind: "before", elementId: "T" }, ancestor: { ...occurrence, elementId: "Sub" }, variables: values, localVariables: values },
+  { kind: "start", site: { kind: "after", elementId: "T" } },
+  { kind: "start", site: { kind: "flow", flowId: "toT" } },
+  { kind: "cancel", occurrence },
+  { kind: "cancelAll", elementId: "T" },
+  { kind: "cancelAll", elementId: "T", current: true },
+];
+
+test("a modification that would skip custom listeners or input/output mappings is refused by its own code (R-26)", () => {
+  // CIB's `ProcessInstanceModificationBuilder#execute(skipCustomListeners, skipIoMappings)` (`:174`).
+  const modify = (flags: Json, subject: Json = { processInstanceId: "I" }): unknown[] =>
+    outcomes(plainTask, command({ kind: "modify", instructions, ...flags }, subject));
+  assert.deepEqual(modify({ skipCustomListeners: true }), [["committed", null], ["unsupported", "instance-modification-skip-custom-listeners"]]);
+  assert.deepEqual(modify({ skipIoMappings: true }), [["committed", null], ["unsupported", "instance-modification-skip-io-mappings"]]);
+  assert.deepEqual(modify({ skipCustomListeners: true, skipIoMappings: true }),
+    [["committed", null], ["unsupported", "instance-modification-skip-custom-listeners"]]);
+  assert.deepEqual(modify({ skipCustomListeners: false, skipIoMappings: false }), [["committed", null], ["unsupported", "instance-modification"]]);
+  assert.deepEqual(modify({ skipIoMappings: true }, { occurrence }), [["committed", null], ["rejected", "command-subject-occurrence"]]);
+});
+
+test("modifying an instance is unsupported whatever its instructions; an occurrence is no subject of it", () => {
+  for (const listed of [[], instructions]) {
+    assert.deepEqual(outcomes(plainTask, command({ kind: "modify", instructions: listed }, { processInstanceId: "I" })),
+      [["committed", null], ["unsupported", "instance-modification"]]);
+    assert.deepEqual(outcomes(plainTask, command({ kind: "modify", instructions: listed })),
+      [["committed", null], ["rejected", "command-subject-occurrence"]]);
+  }
+});
+
+/** The outcome and code of a start stimulus carrying `form` besides its plain fields, the only stimulus of its run. */
+function startOutcome(form: Json): unknown {
+  const scenario = { kind: "scenario", id: "forms", profile: "p", stimuli: [{ ...start, ...form }] };
+  const { trace } = runScenario(wired(plainTask), scenario) as { trace: Json[] };
+  return trace.filter((entry) => entry["kind"] === "command").map((entry) => [entry["outcome"], entry["code"] ?? null])[0];
+}
+
+test("a start at chosen activities is unsupported until R-N1, a skip flag first by its own code, and a flag without one rejected", () => {
+  // CIB's `ProcessInstantiationBuilder#startBeforeActivity`, `startAfterActivity` and `startTransition`, which a restart
+  // also builds (`RestartProcessInstancesCmd.java:102-116`), executed with `execute(skipCustomListeners, skipIoMappings)`;
+  // without an instruction CIB refuses either flag (`ProcessInstantiationBuilderImpl.java:152-156`).
+  const placed: Json[] = [
+    { kind: "start", site: { kind: "before", elementId: "T" }, variables: values, localVariables: values },
+    { kind: "start", site: { kind: "after", elementId: "T" } },
+    { kind: "start", site: { kind: "flow", flowId: "toT" } },
+  ];
+  assert.deepEqual(startOutcome({ instructions: placed }), ["unsupported", "start-instructions"]);
+  assert.deepEqual(startOutcome({ instructions: placed, skipCustomListeners: true }), ["unsupported", "start-skip-custom-listeners"]);
+  assert.deepEqual(startOutcome({ instructions: placed, skipIoMappings: true }), ["unsupported", "start-skip-io-mappings"]);
+  assert.deepEqual(startOutcome({ instructions: placed, skipCustomListeners: true, skipIoMappings: true }),
+    ["unsupported", "start-skip-custom-listeners"]);
+  assert.deepEqual(startOutcome({ skipCustomListeners: true }), ["rejected", "start-skip-without-instructions"]);
+  assert.deepEqual(startOutcome({ skipIoMappings: true }), ["rejected", "start-skip-without-instructions"]);
+  assert.deepEqual(startOutcome({ instructions: [], skipCustomListeners: false, skipIoMappings: false }), ["committed", null]);
+});
+
+const timerJob = task(catchEvent("T", duration("PT1M")))(base());
+const effectJob = task(activity("T", serviceWork()))(base());
+const instance = { processInstanceId: "I" };
+
+/** The answer to the last of `stimuli` after the start, each run on its own since an unsupported answer ends a run. */
+const answer = (program: Json, ...stimuli: Json[]): unknown => outcomes(program, ...stimuli).at(-1);
+
+test("an operator's due date on a job is unsupported: for good without a date or on an effect, otherwise until stage G", () => {
+  assert.deepEqual(answer(timerJob, command({ kind: "setJobDuedate" })), ["unsupported", "job-due-null"]);
+  assert.deepEqual(answer(timerJob, command({ kind: "setJobDuedate", dueMs: 5000 })), ["unsupported", "job-due-date"]);
+  assert.deepEqual(answer(timerJob, command({ kind: "setJobDuedate", dueMs: 5000, cascade: true })), ["unsupported", "job-due-date"]);
+  assert.deepEqual(answer(effectJob, command({ kind: "setJobDuedate", dueMs: 5000 })), ["unsupported", "job-due-effect"]);
+  assert.deepEqual(answer(plainTask, command({ kind: "setJobDuedate", dueMs: 5000 })), ["rejected", "unknown-job"]);
+  assert.deepEqual(answer(timerJob, command({ kind: "setJobDuedate", dueMs: 5000 }, instance)), ["rejected", "command-subject-instance"]);
+});
+
+test("an interval cycle's due date without cascade is unsupported for good, since the kernel's successor counts from the moved deadline", () => {
+  // A non-interrupting boundary Timer on a cycle repeats; an intermediate one fires once and keeps no recurrence.
+  const host = task(activity("T", userWork(), { boundaries: [boundary("B", cycle("R3/PT1M"), { interrupting: false, outgoing: ["fb"] })] }))(base());
+  const handlerEnd = end("EB");
+  ((handlerEnd["event"] as Json)["payload"] as Json)["incoming"] = ["fb"];
+  const cycled = withFlows({ ...host, elements: [...(host["elements"] as Json[]), handlerEnd] }, flow("fb", "B", "EB"));
+  const timer = { occurrence: { ...occurrence, elementId: "B" } };
+  assert.deepEqual(answer(cycled, command({ kind: "setJobDuedate", dueMs: 5000 }, timer)), ["unsupported", "job-due-cascade"]);
+  assert.deepEqual(answer(cycled, command({ kind: "setJobDuedate", dueMs: 5000, cascade: true }, timer)), ["unsupported", "job-due-date"]);
+});
+
+test("recalculating a due date applies to a Timer alone: from its creation unsupported for good, otherwise until stage G", () => {
+  assert.deepEqual(answer(timerJob, command({ kind: "recalculateJobDuedate" })), ["unsupported", "job-due-recalculate"]);
+  assert.deepEqual(answer(timerJob, command({ kind: "recalculateJobDuedate", creationDateBased: true })), ["unsupported", "job-due-creation"]);
+  assert.deepEqual(answer(effectJob, command({ kind: "recalculateJobDuedate" })), ["rejected", "job-not-timer"]);
+  assert.deepEqual(answer(plainTask, command({ kind: "recalculateJobDuedate" })), ["rejected", "unknown-job"]);
+});
+
+test("deleting a job is unsupported for every job kind; an occurrence no job holds is rejected", () => {
+  for (const program of [timerJob, effectJob]) assert.deepEqual(answer(program, command({ kind: "deleteJob" })), ["unsupported", "job-delete"]);
+  assert.deepEqual(answer(plainTask, command({ kind: "deleteJob" })), ["rejected", "unknown-job"]);
+});
+
+test("creating or resolving an incident by hand is unsupported, after its occurrence or incident is found", () => {
+  const created = { kind: "createIncident", incidentType: "custom", configuration: "c", message: "m" };
+  assert.deepEqual(answer(plainTask, command(created)), ["unsupported", "incident-create"]);
+  assert.deepEqual(answer(plainTask, command(created, instance)), ["unsupported", "incident-create-instance"]);
+  assert.deepEqual(answer(plainTask, command(created, { occurrence: { ...occurrence, activation: 2 } })), ["rejected", "unknown-occurrence"]);
+  assert.deepEqual(answer(plainTask, command({ kind: "resolveIncident", generation: 1 })), ["rejected", "unknown-incident"]);
+  const failing = withOptions(effectJob, { technicalFailure: "incident" });
+  const fail = { kind: "effectResult", commandId: "f", occurrence, outcome: { kind: "technicalFailure" } };
+  assert.deepEqual(answer(failing, fail, fail, fail, command({ kind: "resolveIncident", generation: 1 })), ["unsupported", "incident-resolve"]);
+});
+
+const plan: Json = {
+  kind: "migrate", source: { key: "P", version: 1 }, target: { key: "P", version: 2, tenant: "t" },
+  instructions: [{ sourceElementId: "T", targetElementId: "T2" }, { sourceElementId: "B", targetElementId: "B", updateEventTrigger: true }],
+  variables: values, skipCustomListeners: true, skipIoMappings: true,
+};
+
+test("migrating an instance is unsupported whatever its plan; an occurrence is no subject of it (R-N5)", () => {
+  for (const action of [{ kind: "migrate", source: { key: "P" }, target: { key: "P" }, instructions: [] }, plan]) {
+    assert.deepEqual(outcomes(plainTask, command(action, { processInstanceId: "I" })),
+      [["committed", null], ["unsupported", "instance-migration"]]);
+    assert.deepEqual(outcomes(plainTask, command(action)), [["committed", null], ["rejected", "command-subject-occurrence"]]);
+  }
+});
+
+test("a migration plan is read strictly", () => {
+  const migrate = (action: Json): string => refusal(command(action, { processInstanceId: "I" }));
+  assert.equal(migrate(plan), "accepted");
+  assert.equal(migrate({ kind: "migrate", source: { key: "P" }, instructions: [] }), "codec.missingField");
+  assert.equal(migrate({ ...plan, target: { key: "P", id: "x" } }), "codec.unknownField");
+  assert.equal(migrate({ ...plan, instructions: [{ sourceElementId: "T" }] }), "codec.missingField");
+  assert.equal(migrate({ ...plan, instructions: [{ sourceElementId: "T", targetElementId: "T", updateEventTrigger: "yes" }] }),
+    "codec.malformed");
+});
+
 test("an active instance stores no suspension member", () => {
   const decoded = decodeProgram(wired(plainTask));
   assert.ok(decoded.ok);
@@ -105,4 +236,22 @@ test("a command names exactly one subject, and a variable command's `local` is a
   assert.equal(refusal(command({ kind: "raiseError", code: "E", payload: 1 })), "codec.unknownField");
   assert.equal(refusal(command({ kind: "raiseError", code: "E" }, { processInstanceId: "I" })), "accepted");
   assert.equal(refusal(command({ kind: "suspend", cascade: true })), "codec.unknownField");
+});
+
+test("each instruction of a modification is read strictly", () => {
+  const modify = (instruction: Json): string => refusal(command({ kind: "modify", instructions: [instruction] }, { processInstanceId: "I" }));
+  for (const instruction of instructions) assert.equal(modify(instruction), "accepted");
+  assert.equal(refusal(command({ kind: "modify" })), "codec.missingField");
+  assert.equal(modify({ kind: "start" }), "codec.missingField");
+  assert.equal(modify({ kind: "start", site: { kind: "flow", elementId: "T" } }), "codec.unknownField");
+  assert.equal(modify({ kind: "cancel", elementId: "T" }), "codec.unknownField");
+  assert.equal(modify({ kind: "cancelAll", elementId: "T", current: "yes" }), "codec.malformed");
+});
+
+test("an operator's job and incident operations are read strictly", () => {
+  assert.equal(refusal(command({ kind: "setJobDuedate", dueMs: 1, cascade: true })), "accepted");
+  assert.equal(refusal(command({ kind: "setJobDuedate", dueMs: -1 })), "codec.malformed");
+  assert.equal(refusal(command({ kind: "deleteJob", cascade: true })), "codec.unknownField");
+  assert.equal(refusal(command({ kind: "createIncident" })), "codec.missingField");
+  assert.equal(refusal(command({ kind: "resolveIncident" })), "codec.missingField");
 });

@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions
+  xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"
+  xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+  xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+  id="Definitions_EffectHostConditionalTrueAtBegin"
+  targetNamespace="urn:bpmn-lean:scenarios:begin-entry:effect-host-conditional-true-at-begin">
+  <bpmn:process id="Process_EffectHostConditionalTrueAtBegin" name="An asyncBefore Service Task whose interrupting Conditional boundary holds as it begins, re-entered through a loop" isExecutable="true">
+    <bpmn:startEvent id="Start" />
+    <bpmn:sequenceFlow id="F_Start_Merge" sourceRef="Start" targetRef="Merge" />
+    <bpmn:exclusiveGateway id="Merge" gatewayDirection="Converging" />
+    <bpmn:sequenceFlow id="F_Merge_Charge" sourceRef="Merge" targetRef="Charge" />
+    <bpmn:serviceTask id="Charge" name="Charge"
+                      implementation="urn:bpmn-lean:effect:probe-v1"
+                      camunda:delegateExpression="${bpmnLeanEffectHandler}" camunda:asyncBefore="true" />
+    <bpmn:boundaryEvent id="Hit" attachedToRef="Charge">
+      <bpmn:conditionalEventDefinition id="Hit_Ced" camunda:variableName="hit">
+        <bpmn:condition xsi:type="bpmn:tFormalExpression">${hit == true}</bpmn:condition>
+      </bpmn:conditionalEventDefinition>
+    </bpmn:boundaryEvent>
+    <bpmn:sequenceFlow id="F_Charge_After" sourceRef="Charge" targetRef="After" />
+    <bpmn:userTask id="After" name="After" />
+    <bpmn:sequenceFlow id="F_After_Done" sourceRef="After" targetRef="Done" />
+    <bpmn:endEvent id="Done" />
+    <bpmn:sequenceFlow id="F_Hit_Early" sourceRef="Hit" targetRef="Early" />
+    <bpmn:userTask id="Early" name="Early" />
+    <bpmn:sequenceFlow id="F_Early_Merge" sourceRef="Early" targetRef="Merge" />
+  </bpmn:process>
+</bpmn:definitions>

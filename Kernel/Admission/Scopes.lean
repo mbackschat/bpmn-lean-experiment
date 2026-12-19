@@ -154,15 +154,29 @@ def membership (program : Program) : Option String :=
     none
   else some "il.reference"
 
+/-- The levels whose records a throw in `level` takes, `none` a process level: its own and those outward through Event
+Sub-Processes, up to the first level of another kind (COMPENSATION-SEMANTICS-SPEC I2). A Compensation Event Sub-Process
+ends the walk: it is its Scope's own handler, whose throws compensate what the Scope kept (§10.7.1). -/
+def reachedFrom (program : Program) : Nat → Option ElementId → List (Option ElementId)
+  | 0, _ => []
+  | _, none => [none]
+  | fuel + 1, some id =>
+    some id :: match (program.element? id).bind (·.scope?) with
+      | some (header, payload) =>
+        if (eventSubProcess? payload).any (!·.1.trigger.isCompensation) then reachedFrom program fuel header.parent else []
+      | none => []
+
 /-- When a Sub-Process completes, the records retained in it pass to its compensation handler or, without one, to its
 parent (BPMN 2.0.2 §13.5.5); that implicit compensation is contradictory while BPMN21-403 is open. A subject is refused
-when the Scope retaining it hands its records to the parent occurrence, where a throw that begins compensation shares
-that parent,
-unless `ImplicitCompensation.everySubProcess` keeps them there as the Scope's group (CIB-INT-0036). A Scope with a
-handler keeps them for that handler, whose own throws compensate them recursively (§10.7.1). `throws` lists the
-throws that begin compensation handlers: Compensation throws and Cancel Ends, which compensate their Transaction
-(§10.5.5 Cancel Event; `Kernel.Admission.Propagation.throwReading`). -/
-def handOn (program : Program) (throws : List Element) : Nat → Option ElementId → Option String
+when the Scope retaining it hands its records to the parent occurrence, whose records a throw that begins compensation
+takes (`reachedFrom`), unless `ImplicitCompensation.everySubProcess` keeps them there as the Scope's group
+(CIB-INT-0036). A throw inside the retaining Scope itself, an Event Sub-Process, finds them only in a later occurrence,
+which one that interrupts (`interrupts`) never has. A Scope with a handler keeps them for that handler, whose own throws
+compensate them recursively (§10.7.1). `throws` lists the throws that begin compensation handlers: Compensation throws
+and Cancel Ends, which compensate their Transaction (§10.5.5 Cancel Event;
+`Kernel.Admission.Propagation.throwReading`). -/
+def handOn (program : Program) (interrupts : ScopePayload → Bool) (throws : List Element) :
+    Nat → Option ElementId → Option String
   | 0, _ => none
   | _, none => none
   | fuel + 1, some scope =>
@@ -173,14 +187,18 @@ def handOn (program : Program) (throws : List Element) : Nat → Option ElementI
       | [] =>
         match program.options.implicitCompensation with
         | .refused =>
-          if throws.any (·.header.parent == retaining.header.parent) then some "compensation.implicit"
-          else handOn program throws fuel retaining.header.parent
-        | .everySubProcess => handOn program throws fuel retaining.header.parent
+          let once := retaining.scope?.any fun (_, payload) => interrupts payload
+          let takes (thrower : Element) : Bool :=
+            let levels := reachedFrom program (program.elements.length + 1) thrower.header.parent
+            levels.contains retaining.header.parent && !(once && levels.contains (some scope))
+          if throws.any takes then some "compensation.implicit"
+          else handOn program interrupts throws fuel retaining.header.parent
+        | .everySubProcess => handOn program interrupts throws fuel retaining.header.parent
       | _ => none
 
-def nestedCompensation (program : Program) (throws : List Element) (header : Header) (envelope : Envelope) :
-    Option String :=
-  if !envelope.compensationHandlers.isEmpty then handOn program throws (program.elements.length + 1) header.parent
+def nestedCompensation (program : Program) (interrupts : ScopePayload → Bool) (throws : List Element) (header : Header)
+    (envelope : Envelope) : Option String :=
+  if !envelope.compensationHandlers.isEmpty then handOn program interrupts throws (program.elements.length + 1) header.parent
   else none
 
 /-- BPMN 2.0.2 §13.5.5: "If a Sub-Process A has a boundary Event connected to Activity B, then compensation of B MUST be

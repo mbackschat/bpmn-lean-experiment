@@ -109,6 +109,15 @@ def ownInputNames (options : ProfileOptions) (loop : MultiInstance) : List Strin
   | .dataAssociations => []
   | .loopReferences => multiInstanceCounterNames ++ (loop.inputDataItemName <|> loop.elementVariable).toList
 
+/-- The names a looping Activity's instances hold and its body does not, which its outgoing conditions may not read under
+`loopReferences`: the counters, the item and its own input parameters' targets. The body evaluates them as it leaves
+(`FlowNodeActivityBehavior.java:55-56`): CIB's still holds the last instance's in sequential mode and none in parallel
+mode, where BPMN 2.0.2 gives them to the instances alone (CIB-LIM-0175). -/
+def instanceNames (options : ProfileOptions) (envelope : Envelope) : List String :=
+  ((envelope.multiInstance.map fun loop => match ownInputNames options loop with
+    | [] => []
+    | held => held ++ envelope.inputs.map (·.target))).getD []
+
 /-- A mapping, output or result target named like a counter inside an instance, which would overwrite CIB's counter
 local (`MultiInstanceActivityBehavior:196-198`) before its next typed read (`:200-204`); `counters` is `countersAt` of
 the scope the targets are written in (CIB-LIM-0020). A write no admission sees stays dynamic
@@ -129,7 +138,8 @@ def mayRunNone (loop : MultiInstance) : Bool :=
   | .cardinality (.literal value) =>
     match value with
     | .int count _ => count ≤ 0
-    | .null _ | .bool _ | .decimal _ _ | .double _ | .date _ | .string _ | .stringList _ | .list _ | .map _ => true
+    | .null _ | .bool _ | .decimal _ _ | .double _ | .date _ | .string _ | .stringList _ | .list _ | .map _
+    | .opaque _ => true
   | .cardinality _ => true
   | .collection _ => true
   | .countAndCollection _ _ => true

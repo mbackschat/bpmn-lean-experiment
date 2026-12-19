@@ -167,9 +167,10 @@ function requireBatch(
     const held = Object.hasOwn(transition, "ready");
     const released = Object.hasOwn(transition, "activated");
     const begun = Object.hasOwn(transition, "instances");
+    const overtaken = Object.hasOwn(transition, "dropped");
     exact(transition, itemLabel, [
       "revision", "started", "ended", ...(held ? ["ready"] : []), ...(released ? ["activated"] : []),
-      ...(begun ? ["instances"] : []),
+      ...(begun ? ["instances"] : []), ...(overtaken ? ["dropped"] : []),
     ]);
     const revision = requirePositiveSafeInteger(readOwn(transition, "revision"), `${itemLabel}.revision`);
     if (revision <= prior || revision > through) {
@@ -179,8 +180,8 @@ function requireBatch(
     const started = readOwn(transition, "started");
     const ended = readOwn(transition, "ended");
     if (!isDenseFlowNodeArray(started) || !isDenseFlowNodeArray(ended) ||
-        (started.length + ended.length === 0 && !held && !released && !begun)) {
-      throw new TypeError(`${itemLabel} must start, end, make Ready or activate an occurrence, or begin a process instance`);
+        (started.length + ended.length === 0 && !held && !released && !begun && !overtaken)) {
+      throw new TypeError(`${itemLabel} must start, end, make Ready or activate an occurrence, begin a process instance or drop a firing`);
     }
     if (begun) {
       const instances = readOwn(transition, "instances");
@@ -236,6 +237,24 @@ function requireBatch(
         lifecycle.ready(requireKey(key, readyLabel), readyLabel);
       });
     }
+    if (overtaken) {
+      const dropped = readOwn(transition, "dropped");
+      // One current representation, as for `ready`: a micro-step that drops no firing omits the list.
+      if (!isDenseFlowNodeArray(dropped) || dropped.length === 0) {
+        throw new TypeError(`${itemLabel}.dropped must be a nonempty dense array`);
+      }
+      dropped.forEach((fact, droppedIndex) => {
+        const droppedLabel = `${itemLabel}.dropped[${droppedIndex}]`;
+        requireObject(fact, droppedLabel);
+        exact(fact, droppedLabel, ["occurrence", "interruptedBy"]);
+        const occurrence = requireKey(readOwn(fact, "occurrence"), `${droppedLabel}.occurrence`);
+        const interruptedBy = requireKey(readOwn(fact, "interruptedBy"), `${droppedLabel}.interruptedBy`);
+        if (flowNodeOccurrenceKeyText(interruptedBy) === flowNodeOccurrenceKeyText(occurrence)) {
+          throw new TypeError(`${droppedLabel}.interruptedBy must be another occurrence`);
+        }
+        lifecycle.drop(occurrence, droppedLabel);
+      });
+    }
     lifecycle.closeStep();
   });
   return value as FlowNodeOccurrenceBatch;
@@ -245,7 +264,8 @@ function requireBatch(
  * The lifecycle facts one page shows: no occurrence starts, ends, becomes Ready or is activated twice, none becomes
  * Ready or is activated once it ended, none is activated in the step that makes it Ready, and none the page starts is
  * activated without having been made Ready, since only a held occurrence is released. A page may end or activate an
- * occurrence that began or became Ready before it, so neither needs its earlier fact in the page.
+ * occurrence that began or became Ready before it, so neither needs its earlier fact in the page. A dropped firing's
+ * occurrence never starts.
  */
 class PageLifecycle {
   readonly #processInstanceId: string;
@@ -255,6 +275,7 @@ class PageLifecycle {
   readonly #ready = new Set<string>();
   readonly #activated = new Set<string>();
   readonly #stepActivated = new Map<string, string>();
+  readonly #dropped = new Set<string>();
 
   constructor(processInstanceId: string) {
     this.#processInstanceId = processInstanceId;
@@ -272,6 +293,7 @@ class PageLifecycle {
   start(key: FlowNodeOccurrenceKey, label: string): void {
     const text = flowNodeOccurrenceKeyText(key);
     if (this.#started.has(text) || this.#ended.has(text)) throw new TypeError(`${label} starts an occurrence again`);
+    if (this.#dropped.has(text)) throw new TypeError(`${label} starts an occurrence whose firing was dropped`);
     this.#started.add(text);
   }
 
@@ -294,6 +316,13 @@ class PageLifecycle {
     if (this.#ended.has(text)) throw new TypeError(`${label} activates an occurrence that ended`);
     this.#activated.add(text);
     this.#stepActivated.set(text, label);
+  }
+
+  drop(key: FlowNodeOccurrenceKey, label: string): void {
+    const text = flowNodeOccurrenceKeyText(key);
+    if (this.#dropped.has(text)) throw new TypeError(`${label} drops a firing again`);
+    if (this.#started.has(text) || this.#ended.has(text)) throw new TypeError(`${label} drops a firing whose occurrence started`);
+    this.#dropped.add(text);
   }
 
   /** Ends one step: its Ready list was read after its activations, so a never-Ready activation is told only now. */

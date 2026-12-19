@@ -3,7 +3,7 @@ module
 public import Kernel.Proofs.Former.PlacedSources
 public import Kernel.Laws.Population
 public import Kernel.Laws.State.Begin
-public import Kernel.Proofs.Former.PlacedCompacts
+public import Kernel.Laws.Step.CompactedKeys
 
 /-! # Proofs: the former lanes, the placement lane's frame
 
@@ -15,6 +15,401 @@ composes them with the registered records of `WellFormed` into what a committed 
 -/
 
 @[expose] public section
+
+/-! ## Placement across compaction at commit (DC12)
+
+`Placing` and `PlacedLane` across `Step.orderJournal`'s compaction (`Proofs.Frame.StepAlongside.runOrder`).
+
+A commit renames every scope occurrence with its instance root (`Laws.Step.compact_instanceIn`), so an element placed
+where a standing scope occurrence lies is placed where its renamed key lies; it keeps every element, flow, leave and
+record kind, and leaves nothing queued, so every clause over queued work holds of nothing. The scope occurrences the
+lane reads only while they stand were issued (`PlacedLane.issued`), and a renamed issued key stands only where it stood
+(`Laws.Step.renameScope_apart`). Instance roots are kept apart only if they stand (`RootsStanding`), the premise the
+lane does not carry.
+-/
+
+namespace Kernel.Proofs.Former
+
+variable {schedule : BranchSchedule}
+
+open Kernel Kernel.Step Kernel.Laws.State Kernel.Laws.Step
+open Kernel.Laws.Compensation (recordElements)
+
+section Compacts
+
+variable {start : State} {log : RunLog} {s t : State}
+
+/-- Issued instance roots the renaming keeps apart are covered by the scope occurrences the closure issued: the commit
+renames the instances at them alone (`State.renameInstances`). -/
+theorem instances_covers (issued : ∀ root ∈ s.slots.instances, ScopeIssued s root)
+    (apart : ∀ a b, a ∈ s.slots.instances → b ∈ s.slots.instances →
+      renameScope (commitRenaming schedule start log s) a = renameScope (commitRenaming schedule start log s) b → a = b) :
+    Keyed.TouchedCovers (fun k v => (renameScope (commitRenaming schedule start log s) k, v)) ScopeOccurrenceId.fresh
+      (touchedScopes s.issued) s.slots.instances :=
+  ⟨fun k _ found committed => by
+      rw [issued_fixed (schedule := schedule) (start := start) (log := log) (issued k (mem_of_found found)) committed],
+    fun k _ found fresh => issued_listed (issued k (mem_of_found found)) fresh, touchedScopes_nodup _,
+    fun k _ k' _ found found' same => apart k k' (mem_of_found found) (mem_of_found found') same⟩
+
+/-- The instance entries a commit leaves: the settled state's, under their roots renamed, where the roots were issued
+and the renaming keeps them apart (`instances_covers`). -/
+theorem compact_instances (ran : compactSpec schedule start log s = .ok t)
+    (issued : ∀ root ∈ s.slots.instances, ScopeIssued s root)
+    (apart : ∀ a b, a ∈ s.slots.instances → b ∈ s.slots.instances →
+      renameScope (commitRenaming schedule start log s) a = renameScope (commitRenaming schedule start log s) b → a = b) :
+    t.slots.instances = s.slots.instances.foldl
+      (fun renamed root data => renamed.insert (renameScope (commitRenaming schedule start log s) root) data) ∅ := by
+  rcases compact_cases ran with ⟨empty, rfl⟩ | ⟨_, rfl⟩
+  · simp only [renameScope_id (commitRenaming_empty empty)]
+    exact (Keyed.rebuild_self _).symm
+  have frame := advance_frame (commitRenaming schedule start log s) (assign schedule start log s).2 (renameState (commitRenaming schedule start log s) (commitPositioning schedule start log s) (commitRekey schedule start log s) s)
+  unfold compacted
+  rw [frame, renameState_eq]
+  show renameInstances _ _ _ = _
+  rw [renameInstances_eq, (instances_covers issued apart).movedAt.moveFound_eq rfl, Keyed.moveAll_def]
+
+/-- An instance entry a commit leaves is a settled one under its root renamed. -/
+theorem compact_instance_of (ran : compactSpec schedule start log s = .ok t)
+    (issued : ∀ root ∈ s.slots.instances, ScopeIssued s root)
+    (apart : ∀ a b, a ∈ s.slots.instances → b ∈ s.slots.instances →
+      renameScope (commitRenaming schedule start log s) a = renameScope (commitRenaming schedule start log s) b → a = b)
+    {root : ScopeOccurrenceId} {data : InstanceData} (found : t.slots.instances[root]? = some data) :
+    ∃ old, s.slots.instances[old]? = some data ∧ renameScope (commitRenaming schedule start log s) old = root := by
+  rw [compact_instances ran issued apart] at found
+  obtain ⟨old, kept, was, rest⟩ := Keyed.rekey_getElem? (g := fun data => data) found
+  obtain ⟨named, rfl⟩ := rest
+  exact ⟨old, was, named⟩
+
+/-- A settled instance entry stays under its root renamed, when the roots were issued and the renaming keeps them
+apart. -/
+theorem compact_instance (ran : compactSpec schedule start log s = .ok t)
+    (issued : ∀ root ∈ s.slots.instances, ScopeIssued s root)
+    (apart : ∀ a b, a ∈ s.slots.instances → b ∈ s.slots.instances →
+      renameScope (commitRenaming schedule start log s) a = renameScope (commitRenaming schedule start log s) b → a = b)
+    {root : ScopeOccurrenceId} {data : InstanceData} (found : s.slots.instances[root]? = some data) :
+    t.slots.instances[renameScope (commitRenaming schedule start log s) root]? = some data := by
+  rw [compact_instances ran issued apart]
+  exact Keyed.rekey_getElem?_of (g := fun data => data)
+    (fun a b _ _ aFound bFound same => apart a b (mem_of_found aFound) (mem_of_found bFound) same) found
+
+/-- An issued key's parent was issued. -/
+theorem issued_parent {x p : ScopeOccurrenceId} (issued : ScopeIssued s x) (link : x.parent? = some p) :
+    ScopeIssued s p := by
+  obtain ⟨segment, segments⟩ := ScopeOccurrenceId.parent?_eq_some.mp link
+  have parent := (show ScopeIssued s (.ofSegments (segment :: p.segments)) by
+    rw [← segments, ScopeOccurrenceId.ofSegments_eta]; exact issued).parent
+  rwa [ScopeOccurrenceId.ofSegments_eta] at parent
+
+/-- An issued key the commit renames onto a standing one stood. -/
+theorem compact_present (ran : compactSpec schedule start log s = .ok t) (counted : CountersFrom start s) (rooted : Rooted s)
+    {x : ScopeOccurrenceId} (issued : ScopeIssued s x) (present : renameScope (commitRenaming schedule start log s) x ∈ scopeIds t) :
+    x ∈ scopeIds s := by
+  rw [scopeIds, ← standingKeys, compact_scopes ran] at present
+  obtain ⟨y, standing, same⟩ := List.mem_map.mp present
+  rw [renameScope_apart counted rooted issued standing same.symm]
+  exact standing
+
+/-- A standing scope occurrence stands, renamed, after the commit. -/
+theorem compact_standing (ran : compactSpec schedule start log s = .ok t) {x : ScopeOccurrenceId} (present : x ∈ scopeIds s) :
+    renameScope (commitRenaming schedule start log s) x ∈ scopeIds t := by
+  rw [scopeIds, ← standingKeys, compact_scopes ran]
+  exact List.mem_map_of_mem present
+
+end Compacts
+
+/-- A commit's renaming keeps the root an instance chain ends at, renamed. -/
+theorem chainRoot_renamed {start s : State} {log : RunLog} (rooted : Rooted s) (chain : List ScopeOccurrence) :
+    chainRoot (chain.map (renamedScope (commitRenaming schedule start log s))) =
+      renameScope (commitRenaming schedule start log s) (chainRoot chain) := by
+  unfold chainRoot
+  rw [List.getLast?_map]
+  rcases chain.getLast? with _ | last
+  · exact (renameScope_root rooted (renameBy_fixes _)).symm
+  · by_cases called : last.calledInstance.isSome = true
+    · simp [called]
+    · simp [called, renameScope_root rooted (renameBy_fixes _)]
+
+section Placing
+
+variable {program : Program} {start state : State} {log : RunLog} {after : State}
+
+/-- **A standing scope occurrence keeps its instance root across the commit**, renamed, and that root stands. -/
+theorem orderJournal_instanceRoot (formed : WellFormed program state) (counted : CountersFrom start state)
+    (batches : state.batchSignals = [] ∧ state.batchTokens = [] ∧ state.batchIntents = [])
+    (made : orderJournal schedule start (.ok (state, log)) = .ok after) {x : ScopeOccurrenceId} (present : x ∈ scopeIds state) :
+    after.instanceRoot (renameScope (commitRenaming schedule start log (ordered log state)) x) =
+        renameScope (commitRenaming schedule start log (ordered log state)) (state.instanceRoot x) ∧
+      state.instanceRoot x ∈ scopeIds state := by
+  have ran := orderJournal_spec formed counted batches made
+  have facts := ordered_facts log formed counted batches
+  have counted' := facts.counted
+  have issued := facts.issued
+  have rooted := facts.rooted
+  obtain ⟨name, chain, reading, -⟩ := instanceIn_exists formed present
+  have reading' : InstanceIn (ordered log state) x name chain := reading.transport (fun entry inside => reading.mem entry inside) rfl
+  have renamed := compact_instanceIn ran counted' issued rooted formed.distinct.scopes reading'
+  have distinct := compact_scopesNodup ran formed.distinct.scopes
+  have before := instanceRoot_chain reading formed.distinct.scopesKeyed reading.mem
+  refine ⟨?_, ?_⟩
+  · rw [instanceRoot_chain renamed (compact_scopesKeyed ran formed.distinct.scopesKeyed) renamed.mem, before, chainRoot_renamed rooted]
+  · rw [before]
+    unfold chainRoot
+    rcases last : chain.getLast? with _ | last'
+    · exact formed.rooted.1
+    · by_cases called : last'.calledInstance.isSome = true
+      · simp only [called, ↓reduceIte]
+        exact List.mem_map_of_mem (reading.mem last' (List.mem_of_getLast? last))
+      · simp only [called, Bool.false_eq_true, ↓reduceIte]
+        exact formed.rooted.1
+
+/-- **Placement where a standing scope occurrence lies moves to its renamed key across the commit.** -/
+theorem orderJournal_placedIn (formed : WellFormed program state) (counted : CountersFrom start state)
+    (batches : state.batchSignals = [] ∧ state.batchTokens = [] ∧ state.batchIntents = [])
+    (rootsIssued : ∀ root ∈ state.slots.instances, ScopeIssued state root) (rootsStanding : RootsStanding state)
+    (made : orderJournal schedule start (.ok (state, log)) = .ok after) {element : ElementId} {x : ScopeOccurrenceId}
+    (placed : PlacedIn program state element x) (present : x ∈ scopeIds state) :
+    PlacedIn program after element (renameScope (commitRenaming schedule start log (ordered log state)) x) := by
+  have ran := orderJournal_spec formed counted batches made
+  have facts := ordered_facts log formed counted batches
+  have counted' := facts.counted
+  have rooted := facts.rooted
+  obtain ⟨root, standing⟩ := orderJournal_instanceRoot formed counted batches made present
+  intro data found
+  rw [root] at found
+  obtain ⟨old, was, same⟩ := compact_instance_of ran rootsIssued
+    (fun a b aIn bIn same => renameScope_apart counted' rooted (rootsIssued a aIn) (rootsStanding b bIn) same) found
+  have apart := renameScope_apart counted' rooted (rootsIssued old (mem_of_found was)) standing same
+  exact placed data (apart ▸ was)
+
+/-- **`RootsStanding` across the commit.** -/
+theorem orderJournal_rootsStanding (formed : WellFormed program state) (counted : CountersFrom start state)
+    (batches : state.batchSignals = [] ∧ state.batchTokens = [] ∧ state.batchIntents = []) (standing : RootsStanding state)
+    (made : orderJournal schedule start (.ok (state, log)) = .ok after) : RootsStanding after := by
+  have ran := orderJournal_spec formed counted batches made
+  have facts := ordered_facts log formed counted batches
+  have issued : ∀ root ∈ state.slots.instances, ScopeIssued state root := fun root member => by
+    obtain ⟨entry, inside, rfl⟩ := List.mem_map.mp (standing root member)
+    exact formed.issued.scopes entry inside
+  intro root member
+  obtain ⟨data, found⟩ := found_of_mem member
+  obtain ⟨old, was, rfl⟩ := compact_instance_of ran issued
+    (fun a b aIn bIn same => renameScope_apart facts.counted facts.rooted (issued a aIn) (standing b bIn) same) found
+  exact compact_standing ran (standing old (mem_of_found was))
+
+/-- A renamed record names only elements the record named. -/
+theorem renamed_recordElements {r : Issue → Issue} {record : Compensable} {element : ElementId}
+    (named : element ∈ recordElements (renameCompensable r record)) : element ∈ recordElements record := by
+  rw [renameCompensable_eq] at named
+  refine Laws.Compensation.recordElements_rekey record _ _ _ _ (fun child member => ?_) named
+  obtain ⟨k, found⟩ := Keyed.mem_values_iff.mp member
+  obtain ⟨old, kept, was, rest⟩ := renameRecords_of found
+  obtain ⟨-, rfl⟩ := rest
+  exact ⟨kept, Keyed.mem_values_iff.mpr ⟨old, was⟩, by rw [renameChild_eq]; rfl⟩
+
+/-- What a renamed run resumes is what the run resumes, renamed, so of the same kind. -/
+theorem resume_renamed {r : Issue → Issue} {run : CompensationRun} {renamed : Resume}
+    (same : (renamedRun r run).resume = some renamed) : ∃ old, run.resume = some old ∧ renameResume r old = renamed :=
+  Option.map_eq_some_iff.mp (renamedRun_resume r run ▸ same)
+
+/-- **`PlacedLane` across the commit** (`Placing`'s `runOrder`, every field of `PlacedCore` and `PlacedLane`): the
+renaming keeps the instance entries' roots apart by `PlacedLane.rootsStanding`. -/
+theorem orderJournal_placedLane (formed : WellFormed program state) (counted : CountersFrom start state)
+    (batches : state.batchSignals = [] ∧ state.batchTokens = [] ∧ state.batchIntents = [])
+    (keys : ∀ occurrence ∈ state.occurrences, occurrence.id.scope = occurrence.scope)
+    (held : PlacedLane program state)
+    (made : orderJournal schedule start (.ok (state, log)) = .ok after) : PlacedLane program after := by
+  have ran := orderJournal_spec formed counted batches made
+  have moved := ordered_moved (schedule := schedule) (log := log) formed counted batches
+  have facts := ordered_facts log formed counted batches
+  have counted' := facts.counted
+  have issued := facts.issued
+  have owned := facts.owned
+  have rooted := facts.rooted
+  have quietSignals := facts.quietSignals
+  have quietTokens := facts.quietTokens
+  have quiet := compact_quiet ran ⟨quietSignals, quietTokens⟩
+  have fixes : Fixes (commitRenaming schedule start log (ordered log state)) := renameBy_fixes _
+  have historic := historic_of issued rooted
+  have place : ∀ {element x}, PlacedIn program state element x → x ∈ scopeIds state →
+      PlacedIn program after element (renameScope (commitRenaming schedule start log (ordered log state)) x) :=
+    fun placed present => orderJournal_placedIn formed counted batches held.rootsIssued held.rootsStanding made placed present
+  have present : ∀ {x}, ScopeIssued state x →
+      renameScope (commitRenaming schedule start log (ordered log state)) x ∈ scopeIds after → x ∈ scopeIds state :=
+    fun issuedX inside => compact_present ran counted' rooted issuedX inside
+  have resumes : Laws.Step.resumesOf (allSignals after) = [] := by rw [quiet.1]; rfl
+  -- A renamed occurrence carrying a join wait's renamed number is the wait's.
+  have waiting : ∀ w ∈ state.slots.parked, ∀ old ∈ state.occurrences,
+      renameId (commitRenaming schedule start log (ordered log state)) old.id =
+        renameId (commitRenaming schedule start log (ordered log state)) w.occurrence → old.id = w.occurrence :=
+    fun w wIn old oldIn same =>
+      (renamed_apart counted' issued owned rooted keys (formed.settled.parked w wIn).1 oldIn same.symm).symm
+  have apart : ∀ a b, a ∈ state.slots.instances → b ∈ state.slots.instances →
+      renameScope (commitRenaming schedule start log (ordered log state)) a =
+        renameScope (commitRenaming schedule start log (ordered log state)) b → a = b :=
+    fun a b aIn bIn same => renameScope_apart counted' rooted (held.rootsIssued a aIn) (held.rootsStanding b bIn) same
+  refine {
+    placed := ⟨?rooted, ?entered, ?occurrences⟩
+    rootsIssued := ?rootsIssued, rootDefinition := ?rootDefinition, scopes := ?scopes
+    incoming := ?incoming, parked := ?parked, resumes := ?resumes, tokens := ?tokens, begins := ?begins
+    occurs := ?occurs, completes := ?completes, compensates := ?compensates
+    records := ?records, pending := ?pending, calledApart := ?calledApart, rootBare := ?rootBare, runs := ?runs
+    raises := ?raises, issued := ?issued, waits := ?waits
+    rootsStanding := orderJournal_rootsStanding formed counted batches held.rootsStanding made }
+  case rooted =>
+    obtain ⟨data, found⟩ := held.placed.rooted
+    refine ⟨data, ?_⟩
+    have kept := compact_instance ran held.rootsIssued apart found
+    rwa [renameScope_root rooted fixes] at kept
+  case entered =>
+    intro root member called
+    obtain ⟨old, inside, rfl⟩ := compact_scope_eq ran member
+    obtain ⟨data, found⟩ := held.placed.entered old inside (by simpa using called)
+    exact ⟨data, by simpa using compact_instance ran held.rootsIssued apart found⟩
+  case occurrences =>
+    intro o member data found
+    obtain ⟨old, oldIn, rfl⟩ := compact_occurrence_eq ran member
+    exact place (held.placed.occurrences old oldIn) (formed.owned.occurrenceScopes old oldIn) data found
+  case rootsIssued =>
+    intro root member
+    obtain ⟨data, found⟩ := found_of_mem member
+    obtain ⟨old, was, rfl⟩ := compact_instance_of ran held.rootsIssued apart found
+    exact compact_scopeIssued ran counted' rooted (held.rootsIssued old (mem_of_found was))
+  case rootDefinition =>
+    intro root data found
+    obtain ⟨old, was, rfl⟩ := compact_instance_of ran held.rootsIssued apart found
+    rw [← held.rootDefinition old data was]
+    exact renamed_root rooted fixes (ScopeIssued.layered (held.rootsIssued old (mem_of_found was)))
+  case scopes =>
+    intro entry member element parent named link standing
+    obtain ⟨old, inside, rfl⟩ := compact_scope_eq ran member
+    simp only [ScopeOccurrence.parent_eq] at link
+    rw [renamed_parent fixes (ScopeIssued.layered (historic.issued inside))] at link
+    obtain ⟨p, oldLink, rfl⟩ := Option.map_eq_some_iff.mp link
+    have pIssued := issued_parent (historic.issued inside) oldLink
+    have pPresent := present pIssued standing
+    exact place (held.scopes old inside element p named (by simpa using oldLink) pPresent) pPresent
+  case incoming =>
+    intro o member flow target incoming targeted
+    obtain ⟨old, oldIn, rfl⟩ := compact_occurrence_eq ran member
+    exact held.incoming old oldIn flow target incoming targeted
+  case parked =>
+    intro w member o oMember same target targeted
+    obtain ⟨w, wIn, rfl⟩ := compact_parked_of ran member
+    obtain ⟨old, oldIn, rfl⟩ := compact_occurrence_eq ran oMember
+    have link := waiting w wIn old oldIn same
+    exact place (held.parked w wIn old oldIn link target targeted) (formed.owned.occurrenceScopes old oldIn)
+  case resumes =>
+    intro run member id leave resumed
+    obtain ⟨run, runIn, rfl⟩ := compact_runs_of ran moved member
+    obtain ⟨old, was, renamed⟩ := resume_renamed resumed
+    obtain ⟨i, rfl, -⟩ := renameResume_completes.mp renamed
+    exact held.resumes run runIn i leave was
+  case tokens => intro _ _ _ _ queued; rw [quiet.2] at queued; cases queued
+  case begins => intro request queued; exact absurd queued (quiet_queued quiet)
+  case occurs =>
+    rintro element scope leave (⟨_, _, signal⟩ | resumed | ⟨run, member, resumed⟩)
+    · rw [quiet.1] at signal; cases signal
+    · rw [resumes] at resumed; cases resumed
+    obtain ⟨run, runIn, rfl⟩ := compact_runs_of ran moved member
+    obtain ⟨old, was, renamed⟩ := resume_renamed resumed
+    obtain ⟨scope', rfl, rfl⟩ := renameResume_occurs.mp renamed
+    have at' : OccurAt state element scope' leave := .inr (.inr ⟨run, runIn, was⟩)
+    obtain ⟨placed, flows⟩ := held.occurs element scope' leave at'
+    have scopeIssued := held.issued scope' (.inl ⟨element, leave, at'⟩)
+    exact ⟨fun inside => place (placed (present scopeIssued inside)) (present scopeIssued inside), flows⟩
+  case completes => intro _ _ _ _ signal; rw [quiet.1] at signal; cases signal
+  case compensates => intro _ _ resumed; rw [resumes] at resumed; cases resumed
+  case raises => intro _ _ signal; rw [quiet.1] at signal; cases signal
+  case records =>
+    intro record member standing element named
+    obtain ⟨k, found⟩ := Keyed.mem_values_iff.mp member
+    obtain ⟨old, y, yFound, rest⟩ := compact_retained_of ran moved found
+    obtain ⟨-, rfl⟩ := rest
+    have yIn := Keyed.mem_values_iff.mpr ⟨old, yFound⟩
+    replace named := renamed_recordElements named
+    rw [renameCompensable_eq] at standing ⊢
+    have yPresent := present (held.issued y.scope (.inr (.inr (.inl ⟨y, yIn, rfl⟩)))) standing
+    exact place (held.records y yIn yPresent element named) yPresent
+  case pending =>
+    intro run member standing record recordIn element named
+    obtain ⟨run, runIn, rfl⟩ := compact_runs_of ran moved member
+    obtain ⟨k, found⟩ := Keyed.mem_values_iff.mp recordIn
+    obtain ⟨old, x, xFound, rest⟩ := renamedRun_pending found
+    obtain ⟨-, rfl⟩ := rest
+    have xIn := Keyed.mem_values_iff.mpr ⟨old, xFound⟩
+    replace named := renamed_recordElements named
+    have runPresent := present
+      (held.issued run.scope (.inr (.inr (.inr (.inl ⟨run, runIn, rfl, nonempty_of_found xFound⟩))))) standing
+    exact place (held.pending run runIn runPresent x xIn element named) runPresent
+  case calledApart =>
+    intro entry member called
+    obtain ⟨old, inside, rfl⟩ := compact_scope_eq ran member
+    obtain ⟨elements, owners⟩ := held.calledApart old inside (by simpa using called)
+    refine ⟨elements, fun owner ownerIn link => ?_⟩
+    obtain ⟨o, oIn, rfl⟩ := compact_occurrence_eq ran ownerIn
+    obtain ⟨a, was, same⟩ := Option.map_eq_some_iff.mp link
+    obtain ⟨holder, holderIn, named, -⟩ := formed.owned.scopeOwners old inside a was
+    have apart := renamed_apart counted' issued owned rooted keys (named ▸ issued.occurrences holder holderIn) oIn same
+    exact owners o oIn (by rw [was, apart])
+  case rootBare =>
+    intro entry member
+    obtain ⟨old, inside, rfl⟩ := compact_scope_eq ran member
+    have bare := held.rootBare old inside
+    simp only [ScopeOccurrence.parent_eq] at bare ⊢
+    rw [renamed_parent fixes (ScopeIssued.layered (historic.issued inside))]
+    simpa using bare
+  case runs =>
+    intro run member standing
+    obtain ⟨run, runIn, rfl⟩ := compact_bodies ran member
+    have runPresent := present (held.issued run.scope (.inr (.inr (.inr (.inr ⟨run, runIn, rfl⟩))))) standing
+    exact place (held.runs run runIn runPresent) runPresent
+  case issued =>
+    rintro x (⟨element, leave, at'⟩ | ⟨_, _, signal, -⟩ | ⟨record, member, rfl⟩ | ⟨run, member, rfl, pending⟩ |
+      ⟨run, member, rfl⟩)
+    · rcases at' with ⟨_, _, signal⟩ | resumed | ⟨run, member, resumed⟩
+      · rw [quiet.1] at signal; cases signal
+      · rw [resumes] at resumed; cases resumed
+      obtain ⟨run, runIn, rfl⟩ := compact_runs_of ran moved member
+      obtain ⟨old, was, renamed⟩ := resume_renamed resumed
+      obtain ⟨scope', rfl, rfl⟩ := renameResume_occurs.mp renamed
+      exact compact_scopeIssued ran counted' rooted (held.issued scope' (.inl ⟨_, _, .inr (.inr ⟨run, runIn, was⟩)⟩))
+    · rw [quiet.1] at signal; cases signal
+    · obtain ⟨k, found⟩ := Keyed.mem_values_iff.mp member
+      obtain ⟨old, y, yFound, rest⟩ := compact_retained_of ran moved found
+      obtain ⟨-, rfl⟩ := rest
+      have yIn := Keyed.mem_values_iff.mpr ⟨old, yFound⟩
+      rw [renameCompensable_eq]
+      exact compact_scopeIssued ran counted' rooted (held.issued y.scope (.inr (.inr (.inl ⟨y, yIn, rfl⟩))))
+    · obtain ⟨run, runIn, rfl⟩ := compact_runs_of ran moved member
+      have nonempty : run.pending ≠ ∅ := fun empty => pending (Std.ExtTreeMap.ext_getElem? fun k => by
+        cases found : (renamedRun (commitRenaming schedule start log (ordered log state)) run).pending[k]? with
+        | none => simp
+        | some record =>
+          obtain ⟨old, kept, was, -⟩ := renamedRun_pending found
+          rw [empty] at was
+          simp at was)
+      exact compact_scopeIssued ran counted' rooted
+        (held.issued run.scope (.inr (.inr (.inr (.inl ⟨run, runIn, rfl, nonempty⟩)))))
+    · obtain ⟨run, runIn, rfl⟩ := compact_bodies ran member
+      exact compact_scopeIssued ran counted' rooted (held.issued run.scope (.inr (.inr (.inr (.inr ⟨run, runIn, rfl⟩)))))
+  case waits =>
+    intro w member o oMember same
+    obtain ⟨w, wIn, rfl⟩ := compact_parked_of ran member
+    obtain ⟨old, oldIn, rfl⟩ := compact_occurrence_eq ran oMember
+    have link := waiting w wIn old oldIn same
+    simp only [held.waits w wIn old oldIn link, renameId_eq]
+
+/-- **`Placing` across the commit** (`Placing`'s `runOrder`). -/
+theorem orderJournal_placing (formed : WellFormed program state) (counted : CountersFrom start state)
+    (batches : state.batchSignals = [] ∧ state.batchTokens = [] ∧ state.batchIntents = [])
+    (keys : ∀ occurrence ∈ state.occurrences, occurrence.id.scope = occurrence.scope)
+    (held : Placing program state)
+    (made : orderJournal schedule start (.ok (state, log)) = .ok after) : Placing program after := fun references =>
+  orderJournal_placedLane formed counted batches keys (held references) made
+
+end Placing
+
+end Kernel.Proofs.Former
 
 namespace Kernel.Proofs.Former
 
@@ -69,17 +464,18 @@ theorem PlacedLane.sameBut {t : State} (lane : PlacedLane program s) (same : Law
 
 /-- Flow tokens queued where a continuation says keep the lane (`Laws.Flow.LeavesFrom`). -/
 theorem PlacedLane.emitted (refs : ReferencesPlaced program) (formed : WellFormed program s) (lane : PlacedLane program s)
-    {occurrence : Occurrence} {flows : List FlowId} (stands : ∃ entry ∈ s.scopes, entry.id = occurrence.scope)
+    {occurrence : Occurrence} {flows : List FlowId} {source : Option FlowSource}
+    (stands : ∃ entry ∈ s.scopes, entry.id = occurrence.scope)
     (leaves : Laws.Flow.LeavesFrom (fun held => WellFormed program held ∧ Placing program held) program s occurrence
-      (.flows flows)) : PlacedLane program (s.emit flows occurrence.scope) := by
-  have tokens := Laws.State.allQueuedTokens_emit s flows occurrence.scope
+      (.flows flows)) : PlacedLane program (s.emit flows occurrence.scope source) := by
+  have tokens := Laws.State.allQueuedTokens_emit s flows occurrence.scope source
   rw [Laws.State.emit_eq] at tokens ⊢
   refine lane.within formed rfl rfl rfl (.refl _) (fun _ member => .inl member) listKept
     (fun x inside => listExtended (list := Laws.State.allQueuedTokens s)
-      (fun token member => ⟨fun flow scope same target ends => ?_, fun _ same => ?_⟩) x
+      (fun token member => ⟨fun flow scope _ same target ends => ?_, fun _ same => ?_⟩) x
       (by rwa [tokens] at inside)) listKept listKept listKept listKept
   · obtain ⟨named, inside, rfl⟩ := List.mem_map.mp member
-    obtain ⟨rfl, rfl⟩ := Token.flow.inj same
+    obtain ⟨rfl, rfl, rfl⟩ := Token.flow.inj same
     exact (leavesFrom_placed refs formed stands leaves _ inside target ends).same rfl (.refl _)
   · obtain ⟨_, _, rfl⟩ := List.mem_map.mp member
     exact Token.noConfusion same
@@ -120,10 +516,10 @@ theorem popped_placed (refs : ReferencesPlaced program) {element : ElementId} {s
 /-- A reservation of an element placed where it reserves, in a standing scope occurrence, keeps the lane: its record
 takes the identity issued next. -/
 theorem PlacedLane.reserved (formed : WellFormed program s) (lane : PlacedLane program s) {element : ElementId}
-    {scope : ScopeOccurrenceId} (stands : scope ∈ scopeIds s) (placed : PlacedIn program s element scope) (role : ActivationRole := .element) :
-    PlacedLane program (s.reserve element scope role).1 := by
-  have reserves := Laws.State.reserve_reserves s element scope role
-  have instances : (s.reserve element scope role).1.slots.instances = s.slots.instances := by rw [reserves.slots]
+    {scope : ScopeOccurrenceId} (stands : scope ∈ scopeIds s) (placed : PlacedIn program s element scope) (role : ActivationRole := .element) (continuation : Continuation := .flow) (released : Option FlowSource := none) :
+    PlacedLane program (s.reserve element scope role continuation released).1 := by
+  have reserves := Laws.State.reserve_reserves s element scope role continuation released
+  have instances : (s.reserve element scope role continuation released).1.slots.instances = s.slots.instances := by rw [reserves.slots]
   refine lane.within formed reserves.scopeMap instances reserves.scopeOrdinals (reserves.table formed.issuer)
     (fun o member => ?_) (fun _ member => .inl (reserves.signals ▸ member)) (fun _ member => .inl (reserves.tokens ▸ member))
     (fun _ member => .inl (reserves.slots ▸ member)) (fun _ member => .inl (reserves.slots ▸ member))
@@ -134,7 +530,7 @@ theorem PlacedLane.reserved (formed : WellFormed program s) (lane : PlacedLane p
   refine .inr ⟨?_, by rw [reserves.placed]; exact stands, fun _ _ named => ?_, .inr (.inr (reserves.fresh formed.issuer (by rw [reserves.placed]; exact stands)))⟩
   · rw [reserves.kind, reserves.placed]
     exact placed.same reserves.scopeMap fun _ _ found => instances ▸ found
-  · rw [Laws.State.reserve_incoming s element scope role] at named
+  · rw [Laws.State.reserve_incoming s element scope role continuation released] at named
     cases named
 
 /-- A clearing keeps the instance entries rooted outside the scope occurrence it clears, and only entries it held. -/
@@ -177,7 +573,7 @@ theorem LeavesOwned.notRoot (formed : WellFormed program s) {scope : ScopeOccurr
     have := formed.ownedBelow owned inside occurrence found (by rw [id]; exact owns)
     rw [Laws.State.nodup_map_eq formed.distinct.scopes member inside (named.trans same.symm)]
     exact ⟨_, this⟩
-  · exact ⟨_, ((formed.settled.runsPlaced run running).2 scope context).2 entry member named⟩
+  · exact ⟨_, (formed.settled.runsPlaced run running scope context).2 entry member named⟩
 
 /-- Leaving a standing scope occurrence other than the root keeps the lane. -/
 theorem PlacedLane.left (formed : WellFormed program s) (lane : PlacedLane program s) {scope : ScopeOccurrenceId}
@@ -232,14 +628,14 @@ theorem PlacedLane.cleared (formed : WellFormed program s) (lane : PlacedLane pr
 
 /-- Entering a scope occurrence of an element anchored where it is entered keeps the lane (`Laws.Flow.Anchored`). -/
 theorem PlacedLane.entered (refs : ReferencesPlaced program) (formed : WellFormed program s) (lane : PlacedLane program s)
-    {element : ElementId} {parent : ScopeOccurrenceId} {locals : List (String × Value)} {owner : Option OccurrenceId}
+    {element : ElementId} {parent : ScopeOccurrenceId} {locals : List (String × Value)} {owner : Option OccurrenceId} {frame : Bool}
     (stands : parent ∈ scopeIds s)
     (anchored : Laws.Flow.Anchored (fun t => WellFormed program t ∧ Placing program t) program s element parent) :
-    PlacedLane program (s.enterScope element parent locals owner).1 := by
-  have fresh := Laws.State.enterScope_fresh formed.historic formed.issuer element stands locals owner
+    PlacedLane program (s.enterScope element parent locals owner frame).1 := by
+  have fresh := Laws.State.enterScope_fresh (frame := frame) formed.historic formed.issuer element stands locals owner
   rw [Laws.State.enterScope_eq] at fresh ⊢
   exact lane.grown formed (added := none)
-    (entry := { id := _, element := _, position := _, occurrence := _, calledInstance := _ }) rfl fresh rfl (fun _ same => by cases same)
+    (entry := { id := _, element := _, position := _, occurrence := _, calledInstance := _, frame := _ }) rfl fresh rfl (fun _ same => by cases same)
     (fun called => by cases called)
     (fun _ link => by simp only [Laws.State.ScopeOccurrence.parent_eq, Laws.State.ScopeOccurrenceId.parent?_child, Option.some.injEq] at link; exact link ▸ anchored_issued refs formed lane anchored)
     (fun _ _ named link stands => by
@@ -265,7 +661,7 @@ theorem PlacedLane.calledEntered (formed : WellFormed program s) (lane : PlacedL
       rfl
   have fresh := Laws.State.enterCalled_fresh formed program (formed.owned.occurrenceScopes call member) variables definition businessKey
   rw [Laws.State.enterCalled_eq _ _ _ _ _] at fresh ⊢
-  exact lane.grown formed (entry := { id := _, element := _, position := _, occurrence := _, calledInstance := _ })
+  exact lane.grown formed (entry := { id := _, element := _, position := _, occurrence := _, calledInstance := _, frame := _ })
     (added := some { definition := some definition, businessKey := businessKey }) rfl fresh rfl
     (fun _ same => by cases same; rfl) (fun _ => rfl)
     (fun _ link => by simp only [Laws.State.ScopeOccurrence.parent_eq, Laws.State.ScopeOccurrenceId.parent?_child, Option.some.injEq] at link; exact link ▸ present_issued formed (formed.owned.occurrenceScopes call member))
@@ -284,7 +680,7 @@ theorem PlacedLane.deferred (refs : ReferencesPlaced program) (formed : WellForm
   rw [Laws.State.deferBegins_eq] at tokens ⊢
   refine lane.within formed rfl rfl rfl (.refl _) (fun _ member => .inl member) listKept
     (fun x inside => listExtended (list := Laws.State.allQueuedTokens s)
-      (fun token member => ⟨fun _ _ same => ?_, fun request same stands => ?_⟩) x
+      (fun token member => ⟨fun _ _ _ same => ?_, fun request same stands => ?_⟩) x
       (by rwa [tokens] at inside)) listKept listKept listKept listKept
   · obtain ⟨_, _, rfl⟩ := List.mem_map.mp (List.mem_reverse.mp member)
     exact Token.noConfusion same
@@ -322,20 +718,35 @@ theorem PlacedLane.stored (refs : ReferencesPlaced program) (formed : WellFormed
   obtain ⟨pending, resumes⟩ := stored.2 run member
   refine ⟨fun stands record' inside => (record (pending record' inside)).1 stands,
     ⟨fun _ _ _ resumed => ?_, fun _ _ resumed => ?_⟩, fun nonempty => ?_⟩
-  · rcases resumes _ resumed with ⟨held, kept, same⟩ | ⟨_, same⟩ | ⟨queue, holds, issued, rest⟩
+  · rcases resumes _ resumed with ⟨held, kept, same⟩ | ⟨queue, holds, issued, rest⟩
     · exact (occurAt_placed lane (.inr (.inr ⟨held, kept, same⟩))).same rfl rfl rfl
-    · exact Resume.noConfusion same
     · obtain ⟨queued, scopes, instances⟩ := rest
       obtain ⟨⟨there, listed⟩, below⟩ := occurAt_placed (holds.2 refs) (.inr (.inl queued))
       exact ⟨⟨fun stands => move ((there (scopeIds_congr scopes.symm ▸ stands)).same
         (Laws.State.scopeMap_of_scopes formed.distinct.scopesKeyed holds.1.distinct.scopesKeyed scopes.symm)
         fun _ _ found => instances ▸ found), listed⟩, issued.issued below⟩
-  · rcases resumes _ resumed with ⟨held, kept, same⟩ | ⟨_, same⟩ | ⟨queue, holds, -, rest⟩
+  · rcases resumes _ resumed with ⟨held, kept, same⟩ | ⟨queue, holds, -, rest⟩
     · exact lane.resumes held kept _ _ same
-    · exact Resume.noConfusion same
     · exact (holds.2 refs).compensates _ _ rest.1
   · obtain ⟨record', inside⟩ := exists_of_nonempty nonempty
     exact (record (pending record' inside)).2
+
+/-- The element a taken flow token ends at is placed where the token stood, in any state the take kept its scope
+occurrences and slots in (`Laws.Step.TakenFlow`). -/
+theorem takenFlow_placed (refs : ReferencesPlaced program) (formed : WellFormed program s) {flow : FlowId}
+    {scope : ScopeOccurrenceId} {source : Option FlowSource} {target : ElementId}
+    (taken : Laws.Step.TakenFlow (fun t => WellFormed program t ∧ Placing program t) program flow scope source s)
+    (ends : program.target? flow = some target) : PlacedIn program s target scope := by
+  obtain ⟨queue, popped, held, ⟨took, listed, slots⟩⟩ := taken
+  obtain ⟨_, found, same⟩ := took.found
+  have member : Token.flow flow scope source ∈ (Laws.State.allQueuedTokens queue) :=
+    Laws.State.mem_allQueuedTokens_of found
+  have placed := (held.2 refs).tokens flow scope source target member ends
+  have scopes : s.scopeMap = queue.scopeMap := by
+    refine Laws.State.scopeMap_of_scopes formed.distinct.scopesKeyed held.1.distinct.scopesKeyed ?_
+    rw [listed, same, Laws.State.takeToken_eq]
+  have instances : s.slots.instances = queue.slots.instances := by rw [slots, same, Laws.State.takeToken_eq]
+  exact placed.same scopes fun _ _ found => instances ▸ found
 
 /-- A begin `Step` runs is placed where it begins (`Laws.Step.BeginOrigin`): a token's arrival at the element its flow
 ends at, a start in the process root of a root-process start Event, or a begin a queue that kept the lane held. -/
@@ -344,18 +755,11 @@ theorem beginOrigin_placed (refs : ReferencesPlaced program) (formed : WellForme
     (origin : Laws.Step.BeginOrigin .free (fun program' t => WellFormed program' t ∧ Placing program t) program s
       request) :
     BeginPlaced program s request := by
-  rcases origin with ⟨-, fresh, source⟩ | ⟨queue, held, dequeued⟩
+  rcases origin with ⟨-, fresh, source⟩ | ⟨queue, held, dequeued, -⟩
   · have unreserved : ∀ o ∈ s.occurrences, request.reserved = some o.id → PlacedIn program s o.element request.scope :=
       fun _ _ named => by rw [fresh] at named; cases named
-    rcases source with ⟨queue, flow, held, rest⟩ | ⟨root, unnamed, found⟩
-    · obtain ⟨⟨ends, arrived⟩, taken⟩ := rest
-      obtain ⟨_, found, same⟩ := taken.found
-      have member : Token.flow flow request.scope ∈ (Laws.State.allQueuedTokens queue) :=
-        Laws.State.mem_allQueuedTokens_of found
-      have placed := (held.2 refs).tokens flow request.scope request.element member ends
-      have scopes : s.scopeMap = queue.scopeMap := by rw [same, Laws.State.takeToken_eq]
-      have instances : s.slots.instances = queue.slots.instances := by rw [same, Laws.State.takeToken_eq]
-      refine ⟨placed.same scopes fun _ _ found => instances ▸ found, unreserved, fun _ _ named ends' => ?_⟩
+    rcases source with ⟨flow, left, ⟨ends, arrived⟩, taken⟩ | ⟨root, unnamed, found⟩
+    · refine ⟨takenFlow_placed refs formed taken ends, unreserved, fun _ _ named ends' => ?_⟩
       rw [arrived] at named
       cases named
       rw [ends] at ends'
@@ -453,18 +857,17 @@ end Operations
 /-- The state operations the hooks apply keep the placement lane under its premise. -/
 theorem placedAlongside (program : Program) : Alongside program (Placing program) where
   frame _ _ moved held refs := (held refs).frame moved
-  emit _ _ _ formed stands leaves held refs := (held refs).emitted refs formed stands leaves
+  emit _ _ _ _ formed stands leaves held refs := (held refs).emitted refs formed stands leaves
   complete _ _ _ _ _ source held refs :=
     (held refs).signalled (.ofComplete (completesFrom_placed refs (held refs) source))
   park _ _ formed found held refs := (held refs).parkedAt formed found
-  arm _ _ _ _ _ found held refs := (held refs).signalled (.ofArm fun _ => by
-    obtain ⟨o, member, rest⟩ := found
-    obtain ⟨-, rfl, rfl⟩ := rest
-    exact occurrence_placed (held refs) member)
-  armGateway _ _ _ _ _ member gateway held refs :=
-    (held refs).signalled (.ofArmGateway fun _ => gatewayOf_placed (held refs) member gateway)
   raise _ _ _ formed _ found held refs := (held refs).signalled (.ofRaise (by
-    obtain ⟨o, member, element, scope⟩ := found
+    rcases found with ⟨o, member, element, scope⟩ | ⟨flow, record, _, ⟨found, named, stands, taken⟩⟩
+    case inr =>
+      refine ⟨fun _ data inRoot => ?_, present_issued formed (stands_present stands)⟩
+      have ends : program.target? flow = some record.target := by rw [Laws.IL.target?_flow?, found]; rfl
+      rw [← named, ← refs.flows record (Laws.IL.flow?_mem found)]
+      exact takenFlow_placed refs formed taken ends data inRoot
     rw [← element, ← scope]
     exact ⟨fun _ => occurrence_placed (held refs) member, present_issued formed (formed.owned.occurrenceScopes o member)⟩))
   signalBegin _ _ formed _ anchored held refs :=
@@ -481,24 +884,24 @@ theorem placedAlongside (program : Program) : Alongside program (Placing program
     exact (held refs).queue rfl rfl rfl (.refl _) within rfl rfl listKept
   setVariable s target name value _ held refs := (held refs).sameBut (Laws.State.setVariable_same s target name value)
   removeVariable s target name _ held refs := (held refs).sameBut (Laws.State.removeVariable_same s target name)
-  instanceBegin _ _ formed anchored held refs :=
+  instanceBegin _ _ formed _ anchored held refs :=
     (held refs).signalled (.ofBegin (beginAnchored_placed refs formed (held refs) anchored))
-  defer _ _ formed anchored held refs := (held refs).deferred refs formed anchored
+  defer _ _ formed _ anchored held refs := (held refs).deferred refs formed anchored
   leaveInstance le _ run scope formed member active present held refs := (held refs).left formed present
     (notRoot_of_parent formed present fun entry inside named =>
-      ⟨_, (formed.settled.placed run member scope active).2 entry inside named⟩)
+      ⟨_, ((formed.settled.placed run member scope active).2 entry inside named).1⟩)
   runs _ _ _ formed anchored held refs := (held refs).bodied refs formed anchored
 
 /-- Storing compensation records and runs keeps the placement lane under its premise. -/
 theorem placedStores (program : Program) : StoresAlongside program (Placing program) :=
   { (placedAlongside program).toFrameAlongside with
-    storeRuns := fun _ _ formed _ _ stored held _ _ refs => (held refs).stored refs formed stored }
+    storeRuns := fun _ _ formed _ stored held _ _ refs => (held refs).stored refs formed stored }
 
 /-- The features' reservations, queued triggers and a Call's entry of its called root keep the placement lane under
 its premise. -/
 theorem placedOccursAlongside (program : Program) : OccursAlongside program (Placing program) where
-  reserve _ _ _ role formed stands _ anchored held refs := (held refs).reserved formed (stands_present stands)
-    (anchored_placed refs formed (held refs) (anchored.mono (placing_held refs)) (stands_present stands)) role
+  reserve _ _ _ role continuation released formed stands _ anchored held refs := (held refs).reserved formed (stands_present stands)
+    (anchored_placed refs formed (held refs) (anchored.mono (placing_held refs)) (stands_present stands)) role continuation released
   occur _ _ _ _ _ _ formed _ anchored held refs :=
     (held refs).signalled (.ofOccur (occurAnchored_placed refs formed (held refs) anchored))
   compensate s _ _ _ _ _ _ _ _ cleared anchored held refs := by
@@ -512,13 +915,12 @@ theorem placedOccursAlongside (program : Program) : OccursAlongside program (Pla
     ⟨fun _ _ _ same => Resume.noConfusion (Option.some.inj same), fun _ _ same => by
       obtain ⟨rfl, rfl⟩ := Resume.complete.inj (Option.some.inj same)
       exact unnamed⟩)
+  errorCompensate _ _ _ _ _ _ _ _ held refs := (held refs).signalled (.ofCompensate
+    ⟨fun _ _ _ same => Resume.noConfusion (Option.some.inj same),
+      fun _ _ same => Resume.noConfusion (Option.some.inj same)⟩)
   raise s _ occurrence formed raises held refs := (held refs).signalled (.ofRaise (by
     obtain ⟨base, begun, how⟩ := raises
-    obtain ⟨before, request, role, rest⟩ := begun
-    obtain ⟨sourceType, -, -, ran⟩ := rest
-    have made : occurrence ∈ base.occurrences := by
-      have made := (Laws.State.beginOccurrence_mem before request role sourceType).1
-      rwa [ran] at made
+    obtain ⟨_, -, -, made⟩ := begun
     have member : occurrence ∈ s.occurrences := by
       rcases how with rfl | ⟨_, rfl⟩
       · exact made
@@ -576,8 +978,8 @@ theorem placing_reissue (program : Program) (s : State) (unit : UnitKey) (held :
 
 /-- The completion pipeline's own phases keep the placement lane where they keep `WellFormed`. -/
 theorem placed_pipelinePhases (pipeline : Laws.Step.PipelinePhases WellFormed) : Laws.Step.PipelinePhases PlacedForm where
-  startReserved _ _ occurrence sourceType holds member unnamed :=
-    ⟨pipeline.startReserved _ _ occurrence sourceType holds.1 member unnamed, fun refs => by
+  startReserved _ _ occurrence sourceType holds member unnamed origin :=
+    ⟨pipeline.startReserved _ _ occurrence sourceType holds.1 member unnamed (origin.mono fun _ held => held.1), fun refs => by
       rw [Laws.State.closeOwnItems_def]
       exact ((holds.2 refs).started holds.1 member sourceType).queue rfl rfl rfl (.refl _) (fun _ inside => inside)
         rfl rfl listKept⟩
@@ -591,14 +993,14 @@ theorem placed_pipelinePhases (pipeline : Laws.Step.PipelinePhases WellFormed) :
       exact (holds.2 refs).queue rfl rfl rfl (.refl _) (fun _ inside => inside) rfl rfl listKept⟩
 
 /-- A start's fresh instance holds the placement lane: it holds the process root alone, rooted at an entry of the root
-process, and queues only the root's arming. -/
+process, and queues nothing. -/
 theorem placedLane_initial (program : Program) (instanceId : String) (variables : List (String × Value))
     (businessKey : Option String) :
-    PlacedLane program ((State.initial instanceId variables businessKey).signal (.armScope State.root)) := by
+    PlacedLane program (State.initial instanceId variables businessKey) := by
   have lane : PlacedLane program (State.initial instanceId variables businessKey) := by
     rw [Laws.State.initial_eq]
     refine ⟨⟨⟨⟨_, Std.ExtTreeMap.getElem?_insert_self⟩, ?_, ?_⟩, ?_, fun root data found => ?_, ?_, ?_, ?_, ?_⟩, ?_, ?_, ?_, ?_, ?_, ?_,
-      ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, fun root member => by
+      ?_, ?_, ?_, ?_, ?_, ?_, ?_, fun root member => by
         simp at member; subst member; simp [Laws.State.scopeIds, Laws.State.scopes_eq]⟩ <;>
       simp [OccurAt, CalledApart, Laws.State.Queued, Laws.State.allSignals, Laws.State.allQueuedTokens,
         Laws.Step.mem_resumesOf, Laws.State.root_eq, Laws.State.scopes_eq, Laws.State.occurrences_eq,
@@ -609,10 +1011,7 @@ theorem placedLane_initial (program : Program) (instanceId : String) (variables 
     · rcases getElem?_insert_cases found with ⟨rfl, rfl⟩ | old
       · simp [Laws.State.root_eq]
       · simp at old
-  exact lane.signalled ⟨fun _ same => Signal.noConfusion same, fun _ _ _ _ _ same => Signal.noConfusion same,
-    fun _ _ _ _ _ same => Signal.noConfusion same, fun _ _ _ same => Signal.noConfusion same,
-    fun _ _ _ same => Signal.noConfusion same, fun _ _ _ _ same => Signal.noConfusion same,
-    fun _ _ same => Signal.noConfusion same⟩
+  exact lane
 
 /-- A committed start keeps the placement lane of a program whose references stay in one process. -/
 def PlacedAtStart (hooks : Hooks) : Prop :=

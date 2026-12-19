@@ -196,10 +196,8 @@ theorem anchored_issued (refs : ReferencesPlaced program) (formed : WellFormed p
   · exact anchoredBy_issued formed lane here
   obtain ⟨-, -, there⟩ := rest
   refine issued.issued ?_
-  rcases there with by_ | ⟨host, armed⟩ | ⟨occurrence, armed⟩ | ⟨raised, origin, queued, rest⟩
+  rcases there with by_ | ⟨raised, origin, queued, rest⟩
   · exact anchoredBy_issued holds.1 (holds.2 refs) by_
-  · exact (holds.1.queue.arm host anchor x armed).2.1
-  · exact (holds.1.queue.armGateway occurrence anchor x armed).2.1
   · obtain ⟨-, rfl⟩ := rest
     exact (holds.2 refs).issued _ (.inr (.inl ⟨raised, origin, queued, rfl⟩))
 

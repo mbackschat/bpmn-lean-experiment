@@ -1,23 +1,54 @@
 /**
- * Hub census of the Lean kernel: the three inventories the kernel architecture's hub census asks for, and their delta
- * against a base commit.
+ * Hub census of the Lean kernel: the four inventories the kernel architecture's hub census asks for, the State producers
+ * its fourth one uses, and their delta against a base commit.
  *
  * Usage: `node scripts/hub-census.ts [--base <git-ref>] [--types <comma list>] [--root <dir>]`.
  *
- * Default mode prints three tab-separated sections, each under a `# <name>` line:
+ * Default mode prints five tab-separated sections, each under a `# <name>` line:
  *
  * - `types`: per kernel type, the declarations outside its defining file that match, destructure or unfold it (strict
  *   (i) sites, by files, by source group, with the owner family excluded), the broad counts that include the owner
  *   family, and the declarations that only mention it (ii).
  * - `vacuity`: per fact that states a state component empty or absent at a commit or quiet point, the declarations that
- *   use it and the ones that close a case with it.
+ *   use it and the ones that close a case with it, and the ones that project a field of that name from a receiver they do
+ *   not type (`ambiguous_uses`, never added to the uses). A field name shared with another structure counts where the
+ *   declaration types the receiver as the fact's structure; see [hub-census-receivers.ts](hub-census-receivers.ts).
  * - `obligations`: per Laws or Proofs record with one field per hook, signal, mutator or step phase, the declarations
  *   that assign most of its fields.
+ * - `fan-in`: per producer (a constructor of `Signal` or a derived State producer such as `openItem`), the Laws and Proofs
+ *   record fields whose type applies it, with the records and files holding them: a new fact keyed on the producer's
+ *   arguments costs one premise per such field.
+ * - `producers`: the State producers the fan-in table uses, derived from the State operations' text (never listed by
+ *   hand), each with how it produces (`direct`: it inserts into a field holding items, occurrences, scope occurrences,
+ *   queued signals or a feature slot; `via`: it calls a producer) and the State operations the text cannot classify
+ *   (`review`), which are not producers until someone classifies them. See [hub-census-producers.ts](hub-census-producers.ts).
  *
- * With `--base <ref>` the same three tables are built for the `Kernel/` tree at `<ref>` (read from git into memory,
+ * With `--base <ref>` the same tables are built for the `Kernel/` tree at `<ref>` (read from git into memory,
  * nothing is written) and for the working tree, and only their differences print, ending in one summary line. A design
  * spike runs the delta against its base. `--types` restricts the types table, in both modes, to the listed full or
  * `Kernel.`-less names; `--root` names the checkout holding `Kernel/` (default: this repository).
+ *
+ * The delta also reports what no consumer count shows, from [hub-census-shape.ts](hub-census-shape.ts): `types delta` lists
+ * a type whose constructors, fields or definition body changed with its `shape` (`+ctor a,b`, `-field c`, `~field d` for a
+ * changed type, `body`, `head`), whether or not a count moved, and shows `-` for the counts of a type outside the types
+ * table; `obligations delta` lists a record field whose type changed under an unchanged name (`retyped_fields`);
+ * `premise delta` lists each Laws or Proofs theorem whose binders changed under an unchanged name (a binder's type or
+ * bracket kind, `+name`, `-name`) and that another declaration calls, with the declarations and files that call it, which
+ * owe the new premise; a section variable the theorem takes is one of its binders, written `var:name`, so a changed
+ * `variable` line shows in every theorem that takes it; and `producers delta` lists State operations that entered or left
+ * the derived producers.
+ *
+ * Lean's rule for the section variables a theorem takes (toolchain v4.34.1, `Lean/Elab/MutualDef.lean`,
+ * `withHeaderSecVars`, in force unless the deprecated option `deprecated.oldSectionVars` is set, which this tree never
+ * does): the variables its statement mentions, those `include` names, those the variables so taken mention in their
+ * types, and each instance-implicit variable not `omit`ted whose type mentions only variables so taken; its proof body
+ * takes none. Any other declaration takes the variables its header and body use and ignores `include` and `omit`.
+ * [hub-census-inclusion.ts](hub-census-inclusion.ts) reads that from the text and departs from it in five ways: a name
+ * bound in the header is never a use of a variable of that name, a variable named by no bare identifier (reached through
+ * a tactic or an elaborated term) is missed, and a non-theorem's instance variable needed only by instance resolution is
+ * missed, all three toward taking fewer; a non-theorem's body-local binder with a variable's name counts as a use,
+ * toward taking more; and an `omit [T]` pattern matches an instance variable by its type with dotted names cut to their
+ * last component, not by definitional equality.
  *
  * Every count is a lower bound. A hand check of 20 reported sites found 2 errors, all false negatives (consumers the
  * census missed), so a zero means "none found". The census reads text, not elaborated terms, and cannot see:
@@ -27,11 +58,19 @@
  * - a constructor or field whose name is shared with another type or is on the common-name list: only a name unique
  *   across the kernel counts when it is written bare (`.ctor`, `x.field`, `{ field := _ }`);
  * - a scrutinee whose type is inferred: destructuring counts only for variables bound with the type in the header;
+ * - a receiver whose type the declaration does not write: a section variable the declaration does not take, a name that
+ *   `intro`, `obtain` or `rcases` introduces (which also hides a section variable of that name) and an expression such as
+ *   `(f x).field` or `h.1.field` make a shared field's projection ambiguous;
  * - what a Prop-valued definition expands to, beyond the kernel names its body uses (a document-frequency cutoff
  *   drops names used by more than 120 declarations);
  * - vacuity discharges that are not named by a tactic keyword within a line of the fact's use, and facts whose
  *   name, binders and types carry none of the quiet/committed keywords;
- * - records whose fields do not match the hook, signal, mutator or phase vocabulary or a contract-style name.
+ * - records whose fields do not match the hook, signal, mutator or phase vocabulary or a contract-style name;
+ * - a change that reaches a type or binder behind unchanged text (an abbreviation's body, an `open` that resolves a name
+ *   otherwise), and a law theorem whose conclusion alone changed, which `premise delta` leaves out because no producer owes
+ *   anything new;
+ * - a State operation that reaches a content field through a helper outside the State files, or a producer whose name
+ *   another call shares.
  *
  * The tool reports and never fails a build: exit status is 0 unless its input is unreadable (no `Kernel/` tree, an
  * unknown ref), which is 1, or a usage error, which is 2.
@@ -50,6 +89,9 @@ import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 
 import { ownersTableEntries } from "./kernel-guards-dispatch.ts";
+import { fanInRows, stateProducers, type FanInRow, type ProducerRow } from "./hub-census-producers.ts";
+import { projectionsNamed, qualifiedName, receiverTypes, standing } from "./hub-census-receivers.ts";
+import { lawSignatures, premiseChange, shapeChange, typeShapes, type LawSignature, type TypeShape } from "./hub-census-shape.ts";
 
 import {
   rx,
@@ -66,6 +108,8 @@ import {
   familyGroups,
   openers,
   closers,
+  fieldTypes,
+  resultHeads,
   headerOf,
   resultTail,
   isProp,
@@ -73,8 +117,6 @@ import {
   indentOf,
   coreNames,
   tokenRe,
-  firstTokenRe,
-  resolveWith,
   buildModel,
   targetType,
   uniqueField,
@@ -243,8 +285,8 @@ function leakReasons(m: Model, d: Decl, leak: Leak, resolved: ReadonlySet<string
   return reasons;
 }
 
-/** Per type, one row per source line of each declaration that names it, in declaration order. */
-function siteRows(m: Model): Map<string, SiteRow[]> {
+/** Per type, one row per source line of each declaration that names it, in declaration order; and the names each declaration resolves. */
+function siteRows(m: Model): { rows: Map<string, SiteRow[]>; resolvedBy: Map<number, Set<string>> } {
   const sites = new Map<string, Map<number, Entry[]>>();
   const resolvedBy = new Map<number, Set<string>>();
   for (const d of m.decls) {
@@ -288,7 +330,7 @@ function siteRows(m: Model): Map<string, SiteRow[]> {
     }
     rows.set(type, out);
   }
-  return rows;
+  return { rows, resolvedBy };
 }
 
 export type Summary = Readonly<{
@@ -364,8 +406,7 @@ function tierOf(t: TypeInfo): string | undefined {
   return top === "Laws" || top === "Proofs" ? "L" : "E";
 }
 
-function typeRows(m: Model, guarded: ReadonlyMap<string, ReadonlyArray<string>>): TypeRow[] {
-  const rows = siteRows(m);
+function typeRows(m: Model, guarded: ReadonlyMap<string, ReadonlyArray<string>>, rows: ReadonlyMap<string, SiteRow[]>): TypeRow[] {
   const out: TypeRow[] = [];
   for (const [type, t] of m.types) {
     const tier = tierOf(t);
@@ -430,27 +471,8 @@ function emptyComponents(text: string): string[] {
   return out;
 }
 
-const typedFieldRe = rx(String.raw`^\s*([A-Za-z_][\w']*)\s*:(?!:)\s*(.*)$`);
 const binderListRe = rx(String.raw`[\(\{\[]\s*([A-Za-z_][\w']*(?:\s+[A-Za-z_][\w']*)*)\s*:`, "g");
 const typeNameRe = rx(String.raw`[A-Z]\w*(?:\.\w+)*`, "g");
-
-/** A structure's fields with their types, a field's type continuing over the more indented lines under it. */
-function fieldTypes(d: Decl): Array<[string, string]> {
-  const lines = d.text.split("\n");
-  const whereAt = lines.findIndex((line) => whereLineRe.test(line));
-  if (whereAt < 0) return [];
-  const out: Array<[string, string]> = [];
-  let indent: number | undefined;
-  for (const line of lines.slice(whereAt + 1)) {
-    if (line.trim() === "") continue;
-    indent ??= indentOf(line);
-    const field = indentOf(line) === indent ? typedFieldRe.exec(line) : null;
-    const last = out[out.length - 1];
-    if (field !== null) out.push([field[1] as string, field[2] as string]);
-    else if (last !== undefined && indentOf(line) > indent) last[1] += ` ${line.trim()}`;
-  }
-  return out;
-}
 
 type Fact = Readonly<{ full: string; kind: string; file: string; line: number; components: ReadonlyArray<string>; fieldOf: string | undefined; declId: number }>;
 
@@ -491,14 +513,29 @@ export type VacuityRow = Readonly<{
   uses: number;
   useFiles: number;
   discharges: number;
+  ambiguous: number;
   fieldNameUnique: boolean;
 }>;
 
+/**
+ * The declarations that use each fact. A field name unique across the kernel counts wherever it is projected. A shared
+ * name counts where the declaration types the receiver as the fact's structure (`hub-census-receivers.ts`), and where it
+ * does not type the receiver, the declaration counts as ambiguous for every fact of that name unless it also uses the
+ * fact for certain.
+ */
 function vacuityRows(m: Model): VacuityRow[] {
   const facts = findFacts(m);
   const fieldNames = new Map<string, string>();
   for (const f of facts.values()) if (f.kind === "field") fieldNames.set(f.full, lastComponent(f.full));
+  const shared = new Map<string, Fact[]>();
+  for (const [full, name] of fieldNames) {
+    if (m.fieldOwner.get(name)?.size === 1 && !coreNames.has(name)) continue;
+    shared.set(name, [...(shared.get(name) ?? []), facts.get(full) as Fact]);
+  }
+  const resultTypes = new Map<string, string>();
+  for (const [id, head] of resultHeads(m)) if (head !== undefined && m.types.has(head)) resultTypes.set((m.decls[id] as Decl).full, head);
   const uses = new Map<string, Map<number, number[]>>();
+  const ambiguousBy = new Map<string, Set<number>>();
   for (const d of m.decls) {
     if (skippedKinds.has(d.kind)) continue;
     const seen = new Map<string, number[]>();
@@ -510,6 +547,22 @@ function vacuityRows(m: Model): VacuityRow[] {
     for (const [full, name] of fieldNames) {
       if (m.fieldOwner.get(name)?.size !== 1 || coreNames.has(name) || !runsOf(d, "projected").has(name)) continue;
       for (const hit of foldedText(d).matchAll(dyn(String.raw`(?<=[\w')\]⟩·])\.${escapeRe(foldWords(name))}(?![\w'])`, "g"))) note(full, hit.index);
+    }
+    const named = new Set([...shared.keys()].filter((name) => runsOf(d, "projected").has(name)));
+    const unsure = new Set<string>();
+    if (named.size > 0) {
+      const receivers = receiverTypes(m, d, resultTypes);
+      for (const projection of projectionsNamed(d, named)) {
+        if (projection.receiver !== undefined && qualifiedName(m, d, projection.receiver, projection.name)) continue;
+        for (const fact of shared.get(projection.name) as Fact[]) {
+          const how = standing(receivers, projection.receiver, fact.fieldOf as string);
+          if (how === "is") note(fact.full, projection.at);
+          else if (how === "ambiguous") unsure.add(fact.full);
+        }
+      }
+    }
+    for (const full of unsure) {
+      if (!seen.has(full) && d.id !== (facts.get(full) as Fact).declId) ambiguousBy.set(full, (ambiguousBy.get(full) ?? new Set<number>()).add(d.id));
     }
     for (const [full, lines] of seen) {
       if (d.id === (facts.get(full) as Fact).declId) continue;
@@ -530,6 +583,7 @@ function vacuityRows(m: Model): VacuityRow[] {
     rows.push({
       component: fact.components.join(","), declaration: withoutKernel(full), kind: fact.kind, at: `${fact.file}:${fact.line}`,
       uses: used.size, useFiles: new Set([...used.keys()].map((id) => (m.decls[id] as Decl).file)).size, discharges,
+      ambiguous: ambiguousBy.get(full)?.size ?? 0,
       fieldNameUnique: fact.fieldOf === undefined || (name !== undefined && m.fieldOwner.get(name)?.size === 1 && !coreNames.has(name)),
     });
   }
@@ -568,29 +622,24 @@ function vocabularies(m: Model): Map<string, Set<string>> {
   }
   return new Map([
     ["hook", only("Hooks", "Kernel/Hooks.lean", (t) => t.fields)],
-    ["signal", only("Signal", "Kernel/State.lean", (t) => t.ctors)],
+    ["signal", only("Signal", "Kernel/State/Signal.lean", (t) => t.ctors)],
     ["mutator", mutators],
     ["phase", phases],
   ]);
 }
 
-/** The first declared head of each declaration's result type, resolved over declarations and types only. */
-function resultHeads(m: Model): Map<number, string | undefined> {
-  const heads = new Map<number, string | undefined>();
-  for (const d of m.decls) {
-    if (!["theorem", "lemma", "def", "instance", "abbrev", "example"].includes(d.kind)) continue;
-    const tail = resultTail(d);
-    const head = tail === undefined ? undefined : firstTokenRe.exec(tail)?.[0];
-    if (head !== undefined) heads.set(d.id, resolveWith((full) => m.declNames.has(full), head.split("."), d.ns, d.opens)?.full);
-  }
-  return heads;
-}
+/**
+ * A `name :=` inside a structure literal or `with` update. A local binding (`have name :=`, `let name :=`, `set name :=`) and
+ * a named call argument (`(name := e)`) write the same text and assign no field, so the lookbehinds refuse them.
+ */
+const literalAssignment = (field: string): string =>
+  String.raw`(?<![\w'.])(?<!\(\s{0,3})(?<!\b(?:have|haveI|let|letI|set|replace)\b[^\n:=({]*)${escapeRe(field)}\s*:=`;
 
 /** Patterns for a folded field name over folded text. */
 const assignsField = (field: string): RegExp =>
-  dyn(String.raw`^ {2,6}${escapeRe(field)}(?![\w'.])[^\n]*:=|(?<![\w'.])${escapeRe(field)}\s*:=`, "m");
+  dyn(String.raw`^ {2,6}${escapeRe(field)}(?![\w'.])[^\n]*:=|${literalAssignment(field)}`, "m");
 const assignsFieldOrArm = (field: string): RegExp =>
-  dyn(String.raw`^ {2,6}${escapeRe(field)}(?![\w'.])[^\n]*?(?::=|=>)|(?<![\w'.])${escapeRe(field)}\s*:=`, "m");
+  dyn(String.raw`^ {2,6}${escapeRe(field)}(?![\w'.])[^\n]*?(?::=|=>)|${literalAssignment(field)}`, "m");
 
 /** Whether a declaration assigns at least `need` of the record's fields by name, at a structure body or instance. */
 function assigns(d: Decl, fields: ReadonlyArray<string>, need: number, pattern: (field: string) => RegExp): string[] | undefined {
@@ -711,7 +760,15 @@ export function readKernelFromGit(root: string, ref: string): KernelSource {
   return ordered(entries, owners);
 }
 
-export type Census = Readonly<{ types: ReadonlyArray<TypeRow>; vacuity: ReadonlyArray<VacuityRow>; records: ReadonlyArray<RecordRow> }>;
+export type Census = Readonly<{
+  types: ReadonlyArray<TypeRow>;
+  vacuity: ReadonlyArray<VacuityRow>;
+  records: ReadonlyArray<RecordRow>;
+  fanIn: ReadonlyArray<FanInRow>;
+  producers: ReadonlyArray<ProducerRow>;
+  shapes: ReadonlyMap<string, TypeShape>;
+  laws: ReadonlyMap<string, LawSignature>;
+}>;
 
 export function takeCensus(source: KernelSource): Census {
   let id = 0;
@@ -720,7 +777,12 @@ export function takeCensus(source: KernelSource): Census {
   const table = ownersTableEntries(source.owners);
   if (table.entries.length === 0 || table.findings.length > 0) throw new InputError(`unreadable owners table in ${ownersPath}: ${table.findings.join("; ")}`);
   const guarded = new Map(table.entries.map((entry) => [entry.type, entry.leanOwners] as const));
-  return { types: typeRows(model, guarded), vacuity: vacuityRows(model), records: recordRows(model) };
+  const producers = stateProducers(model, model.types.get("Kernel.Signal"));
+  const sites = siteRows(model);
+  return {
+    types: typeRows(model, guarded, sites.rows), vacuity: vacuityRows(model), records: recordRows(model), fanIn: fanInRows(model, producers), producers,
+    shapes: typeShapes(model), laws: lawSignatures(model, sites.resolvedBy),
+  };
 }
 
 const pythonBoolean = (value: boolean): string => (value ? "True" : "False");
@@ -746,18 +808,23 @@ const typesHeader = [
   "strict_destr", "strict_field", "strict_leak", "strict_groups", "strict_hub",
   "broad_i_files", "broad_i_sites", "broad_i_strong", "broad_ii_files", "broad_ii_sites", "broad_ii_weak", "broad_groups", "broad_hub",
 ].join("\t");
-const vacuityHeader = ["component", "declaration", "kind", "file:line", "uses", "use_files", "vacuity_discharge_uses", "field_name_unique"].join("\t");
+const vacuityHeader = ["component", "declaration", "kind", "file:line", "uses", "use_files", "vacuity_discharge_uses", "field_name_unique", "ambiguous_uses"].join("\t");
 const obligationsHeader = [
   "record", "per-field axis (best vocabulary match)", "fields", "result-type instances", "enumerating decls (assign >=60% of fields)", "files", "groups", "defined at",
 ].join("\t");
 
+const fanInHeader = ["producer", "fields", "records", "files"].join("\t");
+const producersHeader = ["producer", "class", "evidence", "defined_at"].join("\t");
+
 export function formatCensus(census: Census): string {
-  const vacuity = census.vacuity.map((r) => [r.component, r.declaration, r.kind, r.at, r.uses, r.useFiles, r.discharges, pythonBoolean(r.fieldNameUnique)].join("\t"));
+  const vacuity = census.vacuity.map((r) => [r.component, r.declaration, r.kind, r.at, r.uses, r.useFiles, r.discharges, pythonBoolean(r.fieldNameUnique), r.ambiguous].join("\t"));
   const records = census.records.map((r) => [r.record, r.axis, r.fields.length, r.instances, r.enumerators.length, r.files, r.groups, r.at].join("\t"));
   return [
     "# types", typesHeader, ...census.types.map(typeLine), "",
     "# vacuity", vacuityHeader, ...vacuity, "",
     "# obligations", obligationsHeader, ...records, "",
+    "# fan-in", fanInHeader, ...census.fanIn.map((r) => [r.producer, r.fields.length, r.records, r.files].join("\t")), "",
+    "# producers", producersHeader, ...census.producers.map((r) => [r.producer, r.class, r.evidence, r.at].join("\t")), "",
   ].join("\n");
 }
 
@@ -781,23 +848,44 @@ function groupChanges(before: ReadonlyMap<string, number>, after: ReadonlyMap<st
   return changes.join(",");
 }
 
-function typesDelta(base: ReadonlyArray<TypeRow>, now: ReadonlyArray<TypeRow>): Delta {
-  const before = new Map(base.map((r) => [r.type, r.strict]));
-  const after = new Map(now.map((r) => [r.type, r.strict]));
+/** How each type's shape changed between two censuses, by full name, for the types both hold. */
+function shapeChanges(base: Census, now: Census): Map<string, string> {
+  const out = new Map<string, string>();
+  for (const [type, shape] of now.shapes) {
+    const was = base.shapes.get(type);
+    const change = was === undefined ? "" : shapeChange(was, shape);
+    if (change !== "") out.set(type, change);
+  }
+  return out;
+}
+
+/**
+ * The types whose strict (i) consumers changed and the types whose shape changed, the latter even when no consumer count
+ * moved; a type outside the types table on both sides shows `-` for its counts.
+ */
+function typesDelta(base: Census, now: Census): Delta & { shapes: number } {
+  const before = new Map(base.types.map((r) => [r.type, r.strict]));
+  const after = new Map(now.types.map((r) => [r.type, r.strict]));
+  const shapes = shapeChanges(base, now);
   const empty: Summary = summarize([], "", true, []);
   const lines: string[] = [];
   let newConsumers = 0;
-  for (const type of [...new Set([...before.keys(), ...after.keys()])].sort(compareText)) {
+  for (const type of [...new Set([...before.keys(), ...after.keys(), ...shapes.keys()])].sort(compareText)) {
     const was = before.get(type) ?? empty;
     const is = after.get(type) ?? empty;
+    const shape = shapes.get(type) ?? "";
     const groups = groupChanges(was.groups, is.groups);
     const gained = added(was.consumerFiles, is.consumerFiles);
     const lost = added(is.consumerFiles, was.consumerFiles);
-    if (was.sites === is.sites && gained.length === 0 && lost.length === 0 && groups === "") continue;
+    if (was.sites === is.sites && gained.length === 0 && lost.length === 0 && groups === "" && shape === "") continue;
     if (is.sites > was.sites || gained.length > 0) newConsumers += 1;
-    lines.push([type, arrow(was.sites, is.sites), arrow(was.consumerFiles.size, is.consumerFiles.size), groups, capped(gained), capped(lost)].join("\t"));
+    const counts = before.has(type) || after.has(type)
+      ? [arrow(was.sites, is.sites), arrow(was.consumerFiles.size, is.consumerFiles.size), groups, capped(gained), capped(lost)]
+      : ["-", "-", "", "", ""];
+    lines.push([type, ...counts, shape].join("\t"));
   }
-  return { lines: lines.length === 0 ? [] : ["# types delta", "type\tstrict_i_sites\tstrict_i_files\tgroups\tnew_files\tgone_files", ...lines], changed: lines.length, newConsumers };
+  const header = "type\tstrict_i_sites\tstrict_i_files\tgroups\tnew_files\tgone_files\tshape";
+  return { lines: lines.length === 0 ? [] : ["# types delta", header, ...lines], changed: lines.length, newConsumers, shapes: shapes.size };
 }
 
 function vacuityDelta(base: ReadonlyArray<VacuityRow>, now: ReadonlyArray<VacuityRow>): Delta {
@@ -808,20 +896,31 @@ function vacuityDelta(base: ReadonlyArray<VacuityRow>, now: ReadonlyArray<Vacuit
     const was = before.get(name);
     const is = after.get(name);
     const shown = (is ?? was) as VacuityRow;
-    const counts = (r: VacuityRow): string => `${r.uses}\t${r.useFiles}\t${r.discharges}`;
+    const counts = (r: VacuityRow): string => `${r.uses}\t${r.useFiles}\t${r.discharges}\t${r.ambiguous}`;
     if (was === undefined || is === undefined) lines.push([is === undefined ? "removed" : "new", shown.component, name, counts(shown)].join("\t"));
     else if (counts(was) !== counts(is)) {
-      lines.push(["changed", shown.component, name, `${was.uses}->${is.uses}`, `${was.useFiles}->${is.useFiles}`, `${was.discharges}->${is.discharges}`].join("\t"));
+      lines.push(["changed", shown.component, name, `${was.uses}->${is.uses}`, `${was.useFiles}->${is.useFiles}`, `${was.discharges}->${is.discharges}`, `${was.ambiguous}->${is.ambiguous}`].join("\t"));
     }
   }
-  return { lines: lines.length === 0 ? [] : ["# vacuity delta", "change\tcomponent\tdeclaration\tuses\tuse_files\tvacuity_discharge_uses", ...lines], changed: lines.length, newConsumers: 0 };
+  const header = "change\tcomponent\tdeclaration\tuses\tuse_files\tvacuity_discharge_uses\tambiguous_uses";
+  return { lines: lines.length === 0 ? [] : ["# vacuity delta", header, ...lines], changed: lines.length, newConsumers: 0 };
 }
 
-function obligationsDelta(base: ReadonlyArray<RecordRow>, now: ReadonlyArray<RecordRow>): Delta & { newFields: number } {
-  const before = new Map(base.map((r) => [r.record, r]));
-  const after = new Map(now.map((r) => [r.record, r]));
+/** The fields a record kept under their names whose type text changed, for the records of a census by their short name. */
+function retypedFields(base: Census, now: Census, record: string): string[] {
+  const find = (census: Census): TypeShape | undefined => [...census.shapes].find(([full]) => withoutKernel(full) === record)?.[1];
+  const was = find(base);
+  const is = find(now);
+  if (was === undefined || is === undefined) return [];
+  return [...is.parts].filter(([name, type]) => name.startsWith("field ") && was.parts.has(name) && was.parts.get(name) !== type).map(([name]) => name.slice("field ".length));
+}
+
+function obligationsDelta(base: Census, now: Census): Delta & { newFields: number; retyped: number } {
+  const before = new Map(base.records.map((r) => [r.record, r]));
+  const after = new Map(now.records.map((r) => [r.record, r]));
   const lines: string[] = [];
   let newFields = 0;
+  let retyped = 0;
   for (const name of [...new Set([...before.keys(), ...after.keys()])].sort(compareText)) {
     const was = before.get(name);
     const is = after.get(name);
@@ -833,28 +932,89 @@ function obligationsDelta(base: ReadonlyArray<RecordRow>, now: ReadonlyArray<Rec
     const lostFields = added(isFields, wasFields);
     const newEnumerators = added(wasEnumerators, isEnumerators);
     const goneEnumerators = added(isEnumerators, wasEnumerators);
-    if (gained.length === 0 && lostFields.length === 0 && newEnumerators.length === 0 && goneEnumerators.length === 0) continue;
+    const changedTypes = was === undefined || is === undefined ? [] : retypedFields(base, now, name);
+    if (gained.length === 0 && lostFields.length === 0 && changedTypes.length === 0 && newEnumerators.length === 0 && goneEnumerators.length === 0) continue;
     newFields += gained.length;
+    retyped += changedTypes.length;
     const status = was === undefined ? "new" : is === undefined ? "removed" : "changed";
-    lines.push([name, status, capped(gained), capped(lostFields), arrow(wasEnumerators.size, isEnumerators.size), capped(newEnumerators), capped(goneEnumerators)].join("\t"));
+    lines.push([name, status, capped(gained), capped(lostFields), capped(changedTypes), arrow(wasEnumerators.size, isEnumerators.size), capped(newEnumerators), capped(goneEnumerators)].join("\t"));
   }
-  const header = "record\tchange\tnew_fields\tgone_fields\tenumerating_decls\tnew_enumerating\tgone_enumerating";
-  return { lines: lines.length === 0 ? [] : ["# obligations delta", header, ...lines], changed: lines.length, newConsumers: 0, newFields };
+  const header = "record\tchange\tnew_fields\tgone_fields\tretyped_fields\tenumerating_decls\tnew_enumerating\tgone_enumerating";
+  return { lines: lines.length === 0 ? [] : ["# obligations delta", header, ...lines], changed: lines.length, newConsumers: 0, newFields, retyped };
+}
+
+/**
+ * The law theorems of Laws and Proofs whose binders changed under an unchanged name and that another declaration calls,
+ * with the number of declarations and files that call each: the callers owe the new premise.
+ */
+function premisesDelta(base: ReadonlyMap<string, LawSignature>, now: ReadonlyMap<string, LawSignature>): Delta {
+  const lines: string[] = [];
+  for (const [name, is] of [...now].sort(([a], [b]) => compareText(a, b))) {
+    const was = base.get(name);
+    if (was === undefined || is.callers.length === 0) continue;
+    const changes = premiseChange(was, is);
+    if (changes.length === 0) continue;
+    if (was.result !== is.result) changes.push("result");
+    lines.push([withoutKernel(name), changes.join(","), is.callers.length, is.callFiles, capped(is.callers, 6)].join("\t"));
+  }
+  const header = "theorem\tchanged\tcalls\tcall_files\tcallers";
+  return { lines: lines.length === 0 ? [] : ["# premise delta", header, ...lines], changed: lines.length, newConsumers: 0 };
+}
+
+function fanInDelta(base: ReadonlyArray<FanInRow>, now: ReadonlyArray<FanInRow>): Delta {
+  const before = new Map(base.map((r) => [r.producer, r]));
+  const after = new Map(now.map((r) => [r.producer, r]));
+  const none = (producer: string): FanInRow => ({ producer, fields: [], records: 0, files: 0 });
+  const lines: string[] = [];
+  for (const producer of [...new Set([...before.keys(), ...after.keys()])].sort(compareText)) {
+    const was = before.get(producer) ?? none(producer);
+    const is = after.get(producer) ?? none(producer);
+    const gained = added(new Set(was.fields), new Set(is.fields));
+    const lost = added(new Set(is.fields), new Set(was.fields));
+    if (gained.length === 0 && lost.length === 0) continue;
+    lines.push([producer, arrow(was.fields.length, is.fields.length), arrow(was.records, is.records), arrow(was.files, is.files), capped(gained), capped(lost)].join("\t"));
+  }
+  const header = "producer\tfields\trecords\tfiles\tnew_fields\tgone_fields";
+  return { lines: lines.length === 0 ? [] : ["# fan-in delta", header, ...lines], changed: lines.length, newConsumers: 0 };
+}
+
+/** The State operations that entered or left the derived producers, or changed class. */
+function producersDelta(base: ReadonlyArray<ProducerRow>, now: ReadonlyArray<ProducerRow>): Delta {
+  const before = new Map(base.map((r) => [r.producer, r]));
+  const after = new Map(now.map((r) => [r.producer, r]));
+  const lines: string[] = [];
+  for (const name of [...new Set([...before.keys(), ...after.keys()])].sort(compareText)) {
+    const was = before.get(name);
+    const is = after.get(name);
+    if (was?.class === is?.class) continue;
+    const shown = (is ?? was) as ProducerRow;
+    lines.push([name, is === undefined ? "gone" : was === undefined ? "new" : `was ${was.class}`, shown.class, shown.evidence].join("\t"));
+  }
+  return { lines: lines.length === 0 ? [] : ["# producers delta", "producer\tchange\tclass\tevidence", ...lines], changed: lines.length, newConsumers: 0 };
 }
 
 /** The differences between two censuses and the summary line a design spike reads first. */
 export function formatDelta(base: Census, now: Census): string {
-  const types = typesDelta(base.types, now.types);
+  const types = typesDelta(base, now);
   const vacuity = vacuityDelta(base.vacuity, now.vacuity);
-  const obligations = obligationsDelta(base.records, now.records);
-  const summary = `hub-census: ${types.newConsumers} types with new strict (i) consumers outside their owner family, ${obligations.newFields} new obligation fields, ${vacuity.changed} vacuity facts changed`;
-  return [...[types, vacuity, obligations].flatMap((delta) => (delta.lines.length === 0 ? [] : [...delta.lines, ""])), summary, ""].join("\n");
+  const obligations = obligationsDelta(base, now);
+  const fanIn = fanInDelta(base.fanIn, now.fanIn);
+  const producers = producersDelta(base.producers, now.producers);
+  const premises = premisesDelta(base.laws, now.laws);
+  const summary = [
+    `hub-census: ${types.newConsumers} types with new strict (i) consumers outside their owner family`, `${obligations.newFields} new obligation fields`,
+    `${vacuity.changed} vacuity facts changed`, `${fanIn.changed} producers with changed fan-in`, `${producers.changed} State producers added, removed or reclassified`,
+    `${types.shapes} types with a changed shape`, `${obligations.retyped} retyped record fields`, `${premises.changed} law theorems with changed premises`,
+  ].join(", ");
+  const sections = [types, vacuity, obligations, fanIn, producers, premises];
+  return [...sections.flatMap((delta) => (delta.lines.length === 0 ? [] : [...delta.lines, ""])), summary, ""].join("\n");
 }
 
 function onlyTypes(census: Census, selected: ReadonlySet<string> | undefined): Census {
   if (selected === undefined) return census;
   const wanted = (r: TypeRow): boolean => selected.has(r.type) || selected.has(withoutKernel(r.type)) || selected.has(lastComponent(r.type));
-  return { ...census, types: census.types.filter(wanted) };
+  const named = (full: string): boolean => selected.has(full) || selected.has(withoutKernel(full)) || selected.has(lastComponent(full));
+  return { ...census, types: census.types.filter(wanted), shapes: new Map([...census.shapes].filter(([full]) => named(full))) };
 }
 
 function parseOptions(argv: ReadonlyArray<string>): { base?: string; types?: string; root?: string } | string {

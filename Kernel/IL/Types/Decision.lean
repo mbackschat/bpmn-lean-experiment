@@ -84,7 +84,6 @@ structure DecisionOutput where
   typeRef : Option TypeRef
 
 structure DecisionRule where
-  -- guard-exception(19): evaluation tests entries only; CIB reports the id in decision history, outside the boundary.
   id : String
   inputs : List InputEntry
   outputs : List OutputEntry
@@ -119,19 +118,27 @@ inductive DecisionLogic where
   | literalExpression (value : LiteralDecision)
   | foreign (element : String)
 
-/-- `requires` lists the decisions its information requirements name. -/
+/-- `requires` lists the decisions its information requirements name. `version` is the decision definition's version
+for its key, which CIB numbers per key at deployment, `none` until a population stamps it, read as 1 as a process's is;
+`versionTag` its `camunda:versionTag`. With its resource's deployment and tenant they are the decision's definition
+identity (`Program.decisionDefinitions`), which a Business Rule Task's binding selects through the rule a Call's does
+(`CallBinding.selects`, R-38). -/
 structure Decision where
   id : String
   logic : DecisionLogic
   requires : List String := []
+  version : Option Nat := none
+  versionTag : Option String := none
 
-/-- One DMN resource the program carries, bound by its exact bytes. -/
+/-- One DMN resource the program carries, bound by its exact bytes; `deployment` and `tenant` are the deployment that
+carries it and its tenant, `none` until a population stamps them, as a carried process's are. -/
 structure DecisionResource where
-  -- guard-exception(19): binds the resource to its exact bytes as evidence; no evaluation reads it.
   sourceSha256 : String
   «namespace» : String
   expressionLanguage : Option String := none
   decisions : List Decision
+  deployment : Option Nat := none
+  tenant : Option String := none
 
 /-- The significant digits of `coefficient`, trailing zeros dropped: at most 15 is exact both as a Decimal128 and as a
 Java `double` (DECISION-SEMANTICS-SPEC item 4). -/

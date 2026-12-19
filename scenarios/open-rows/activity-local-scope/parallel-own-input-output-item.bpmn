@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions
+  xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"
+  xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+  xmlns:xsd="http://www.w3.org/2001/XMLSchema"
+  id="Definitions_ParallelOwnInputOutputItem"
+  targetNamespace="urn:bpmn-lean:scenarios:activity-local-scope">
+  <bpmn:itemDefinition id="ItemDefinition_String" itemKind="Information" structureRef="xsd:string" isCollection="false" />
+  <bpmn:process id="Process_Review" isExecutable="true">
+    <bpmn:startEvent id="Start_Review" />
+    <bpmn:userTask id="Review" name="Review">
+      <bpmn:extensionElements>
+        <camunda:inputOutput>
+          <camunda:inputParameter name="decision">${seed}</camunda:inputParameter>
+        </camunda:inputOutput>
+      </bpmn:extensionElements>
+      <bpmn:ioSpecification id="IoSpecification_Review">
+        <bpmn:dataOutput id="decision" itemSubjectRef="ItemDefinition_String" isCollection="false" />
+        <bpmn:inputSet id="InputSet_Review" />
+        <bpmn:outputSet id="OutputSet_Review">
+          <bpmn:dataOutputRefs>decision</bpmn:dataOutputRefs>
+        </bpmn:outputSet>
+      </bpmn:ioSpecification>
+      <bpmn:dataOutputAssociation id="DataOutputAssociation_Decision">
+        <bpmn:sourceRef>decision</bpmn:sourceRef>
+        <bpmn:targetRef>OutputDataItem_Decision</bpmn:targetRef>
+      </bpmn:dataOutputAssociation>
+      <bpmn:multiInstanceLoopCharacteristics isSequential="false" camunda:collection="items" camunda:elementVariable="item">
+        <bpmn:outputDataItem id="OutputDataItem_Decision" itemSubjectRef="ItemDefinition_String" isCollection="false" />
+      </bpmn:multiInstanceLoopCharacteristics>
+    </bpmn:userTask>
+    <bpmn:sequenceFlow id="Flow_Review" sourceRef="Start_Review" targetRef="Review" />
+    <bpmn:userTask id="Conclude" name="Conclude" />
+    <bpmn:endEvent id="End_Review" />
+    <bpmn:sequenceFlow id="Flow_Conclude" sourceRef="Review" targetRef="Conclude" />
+    <bpmn:sequenceFlow id="Flow_End" sourceRef="Conclude" targetRef="End_Review" />
+  </bpmn:process>
+</bpmn:definitions>

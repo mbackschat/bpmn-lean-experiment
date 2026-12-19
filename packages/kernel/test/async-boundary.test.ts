@@ -12,7 +12,7 @@ import { test } from "node:test";
 
 import {
   activity, base, catchEvent, duration, end, flow, gateway, loop, mapping, model, replace, scope, serviceWork, signal, signalThrow, simpleBoolean,
-  start, throwing, wired, withOptions,
+  start, text, throwing, wired, withOptions,
 } from "./admission-refusal-support.ts";
 import { decodeProgram, hostView, runScenario, step, stimulusFromJson } from "./lean-paired.ts";
 
@@ -37,7 +37,7 @@ function program(order: readonly ["Task" | "Choice", "Task" | "Choice"], marks: 
         work: "none",
         envelope: {
           incoming: [flowInto("Task")], outgoing: [outOf("Task")], inputs: [], outputs: [], boundaries: [], multiInstance: null,
-          compensationHandlers: [], compensationAssociations: [], forCompensation: false, defaultFlow: null, asyncBefore: marks.before, asyncAfter: marks.after, exclusive: null, retryCycles: [], standardLoop: null, priorities: { job: null, task: null },
+          compensationHandlers: [], compensationAssociations: [], forCompensation: false, defaultFlow: null, asyncBefore: marks.before, asyncAfter: marks.after, exclusive: null, retryCycles: [], standardLoop: null, priorities: { job: null, task: null }, listeners: [],
         },
       },
     },
@@ -48,7 +48,7 @@ function program(order: readonly ["Task" | "Choice", "Task" | "Choice"], marks: 
       payload: {
         kind: { exclusive: { candidates: [outOf("Choice"), "Spare"], default: null } },
         incoming: [flowInto("Choice")], outgoing: [outOf("Choice"), "Spare"],
-        envelope: { asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], inputs: [], outputs: [], priorities: { job: null, task: null } },
+        envelope: { asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], inputs: [], outputs: [], priorities: { job: null, task: null }, listeners: [] },
       },
     },
   };
@@ -56,16 +56,16 @@ function program(order: readonly ["Task" | "Choice", "Task" | "Choice"], marks: 
   return {
     ...slice,
     elements: [
-      { start: { header: header("Start", "startEvent"), payload: { subscription: null, outgoing: [flowInto(first)], initiator: null, form: { key: null, fields: [], ref: null }, envelope: { asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], inputs: [], outputs: [], priorities: { job: null, task: null } } } } },
+      { start: { header: header("Start", "startEvent"), payload: { subscription: null, outgoing: [flowInto(first)], initiator: null, form: { key: null, fields: [], ref: null }, envelope: { asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], inputs: [], outputs: [], priorities: { job: null, task: null }, listeners: [] } } } },
       task,
       choice,
-      { event: { header: header("End", "endEvent"), payload: { role: { throw: { record: "none" } }, placement: "finish", incoming: [flowInto("End"), "Spare"], outgoing: [], alternativeThrows: [], definitionRefs: [], envelope: { asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], inputs: [], outputs: [], priorities: { job: null, task: null } } } } },
+      { event: { header: header("End", "endEvent"), payload: { role: { throw: { record: "none" } }, placement: "finish", incoming: [flowInto("End"), "Spare"], outgoing: [], alternativeThrows: [], definitionRefs: [], envelope: { asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], inputs: [], outputs: [], priorities: { job: null, task: null }, listeners: [] } } } },
     ],
     flows: [
-      { id: flowInto(first), source: "Start", target: first, condition: null, immediate: true },
-      { id: flowInto(second), source: first, target: second, condition: condition(first), immediate: true },
-      { id: flowInto("End"), source: second, target: "End", condition: condition(second), immediate: true },
-      { id: "Spare", source: "Choice", target: "End", condition: condition("Choice"), immediate: true },
+      { id: flowInto(first), source: "Start", target: first, condition: null, immediate: true, listeners: [] },
+      { id: flowInto(second), source: first, target: second, condition: condition(first), immediate: true, listeners: [] },
+      { id: flowInto("End"), source: second, target: "End", condition: condition(second), immediate: true, listeners: [] },
+      { id: "Spare", source: "Choice", target: "End", condition: condition("Choice"), immediate: true, listeners: [] },
     ],
   };
 }
@@ -126,7 +126,7 @@ test("the run of an asyncBefore job is the job's own transaction, so the failure
 /** `Start → Fork`, whose branches reach `Task`, which leaves by `Done` to `End`, and `Choice`, which fails. */
 function forked(marks: Readonly<{ before: boolean; after: boolean }>): Json {
   const base = program(["Task", "Choice"], marks) as Json & { elements: Json[]; flows: Json[] };
-  const gateway = { asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], inputs: [], outputs: [], priorities: { job: null, task: null } };
+  const gateway = { asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], inputs: [], outputs: [], priorities: { job: null, task: null }, listeners: [] };
   const elements = base.elements.map((element) => {
     const json = JSON.parse(JSON.stringify(element)) as Json & Record<string, { payload: Json & { envelope: Json } }>;
     if (json["start"] !== undefined) json["start"].payload["outgoing"] = ["To_Fork"];
@@ -139,8 +139,8 @@ function forked(marks: Readonly<{ before: boolean; after: boolean }>): Json {
   return {
     ...base,
     elements: [...elements, fork],
-    flows: [...flows, { id: "To_Fork", source: "Start", target: "Fork", condition: null, immediate: true },
-      { id: "Done", source: "Task", target: "End", condition: null, immediate: true }],
+    flows: [...flows, { id: "To_Fork", source: "Start", target: "Fork", condition: null, immediate: true, listeners: [] },
+      { id: "Done", source: "Task", target: "End", condition: null, immediate: true, listeners: [] }],
   };
 }
 
@@ -155,7 +155,7 @@ test("a branch's failure beside a completion that leaves its asyncAfter jobs rol
  * the job (K2), and with the incident's process cancellation selected as `cancellable` says.
  */
 const failingJobs = (json: Json, cancellable = true): Json =>
-  ({ ...json, options: { ...(json["options"] as Json), continuationFailure: "incident", incidentProcessCancellation: cancellable } });
+  ({ ...json, options: { ...(json["options"] as Json), branchSchedule: "declarationDepthFirst", continuationFailure: "incident", incidentProcessCancellation: cancellable } });
 
 const instance = "SimpleBooleanInstance_1";
 const job = { processInstanceId: instance, elementId: "Task", activation: 1, role: "job" };
@@ -274,14 +274,16 @@ test("an effect result whose continuation fails with a model cause fails the eff
   // (`ExecuteJobHelper.java:56-64`).
   const service = program(["Task", "Choice"], { before: false, after: false }) as Json & { elements: Json[] };
   const absent = mapping("nowhere", simpleBoolean());
-  const reading = (continuationFailure: string): Json => ({
+  const external = { service: { payload: { ...(serviceWork() as { service: { payload: Json } }).service.payload,
+    declared: { family: "externalTask", text: "topic", topic: text("topic"), errorDefinitions: [] } } } };
+  const reading = (continuationFailure: string, work: Json = serviceWork()): Json => ({
     ...service,
-    options: { ...(service["options"] as Json), technicalFailure: "incident", errorPathOutputs: "mapped", continuationFailure, incidentProcessCancellation: true },
+    options: { ...(service["options"] as Json), branchSchedule: "declarationDepthFirst", technicalFailure: "incident", errorPathOutputs: "mapped", continuationFailure, incidentProcessCancellation: true },
     elements: service.elements.map((element) => {
       const activity = element["activity"] as Json | undefined;
       if (activity === undefined) return element;
       const payload = activity["payload"] as Json;
-      return { activity: { ...activity, payload: { ...payload, work: serviceWork(), envelope: { ...(payload["envelope"] as Json), outputs: [absent] } } } };
+      return { activity: { ...activity, payload: { ...payload, work, envelope: { ...(payload["envelope"] as Json), outputs: [absent] } } } };
     }),
   });
   const effect = { processInstanceId: instance, elementId: "Task", activation: 1 };
@@ -299,6 +301,10 @@ test("an effect result whose continuation fails with a model cause fails the eff
   assert.deepEqual(answer(reading("incident"), business), ["committed", undefined, "incident"]);
   assert.deepEqual(answer(reading("incident"), success, 2), ["committed", undefined, "effect"]);
   assert.deepEqual(answer(reading("rolledBack"), success, 1), ["semanticFailure", "undeclared-write", "effect"]);
+  // An external task's result is its worker's client command, which CIB rolls back with the task still locked and no
+  // retry spent (CIB-DEV-0018), and the scenario ends at that command.
+  assert.deepEqual(answer(reading("incident", external), success, 1), ["rolledBack", "undeclared-write", "effect"]);
+  assert.deepEqual(answer(reading("incident", external), business, 1), ["rolledBack", "undeclared-write", "effect"]);
 });
 
 test("a job fires only at its due time, as a Timer does: another time is not due, a later wake commits", () => {

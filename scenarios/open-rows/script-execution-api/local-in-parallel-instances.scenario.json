@@ -1,0 +1,32 @@
+{
+  "kind": "scenario",
+  "id": "script-execution-api-local-in-parallel-instances",
+  "profile": "cibseven-2.2.0",
+  "bpmn": {
+    "id": "script-execution-api-local-in-parallel-instances",
+    "relativePath": "scenarios/open-rows/script-execution-api/local-in-parallel-instances.bpmn",
+    "sha256": "2dfe33f331c0e0ae5d2c3174b7689d03a2e43106df2c766b7ef33ec86c248425",
+    "sourceOverlay": null
+  },
+  "stimuli": [
+    {
+      "kind": "start",
+      "commandId": "s01-start",
+      "instanceId": "Instance_1",
+      "variables": []
+    }
+  ],
+  "provenance": {
+    "normativeRefs": [
+      "BPMN 2.0.2 §10.4.1",
+      "BPMN 2.0.2 §10.3.8"
+    ],
+    "cibRevision": "834a9874760de8a0107f7c1b32806e37f17fb017",
+    "cibRefs": [
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/bpmn/behavior/ScriptTaskActivityBehavior.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/core/variable/scope/AbstractVariableScope.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/bpmn/behavior/SequentialMultiInstanceActivityBehavior.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/bpmn/behavior/ParallelMultiInstanceActivityBehavior.java"
+    ]
+  }
+}

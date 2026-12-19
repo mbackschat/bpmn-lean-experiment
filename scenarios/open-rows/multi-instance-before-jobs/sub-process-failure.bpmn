@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions
+  xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"
+  xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+  xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+  id="Definitions_MiBeforeSubProcessFailure"
+  targetNamespace="urn:bpmn-lean:scenarios:multi-instance-before-jobs:sub-process-failure">
+  <bpmn:process id="Process_MiBeforeSubProcessFailure" name="A parallel Multi-Instance Sub-Process whose loop is marked asyncBefore and whose first Gateway reads the condition ok" isExecutable="true">
+    <bpmn:startEvent id="StartEvent_Start" />
+    <bpmn:sequenceFlow id="Flow_Start_Item" sourceRef="StartEvent_Start" targetRef="SubProcess_Item" />
+    <bpmn:subProcess id="SubProcess_Item" name="Process one item">
+      <bpmn:multiInstanceLoopCharacteristics camunda:asyncBefore="true" isSequential="false">
+        <bpmn:loopCardinality>${count}</bpmn:loopCardinality>
+      </bpmn:multiInstanceLoopCharacteristics>
+      <bpmn:startEvent id="StartEvent_Item" />
+      <bpmn:sequenceFlow id="Flow_Item_Check" sourceRef="StartEvent_Item" targetRef="Gateway_Check" />
+      <bpmn:exclusiveGateway id="Gateway_Check" name="Check" default="Flow_Check_Skip" />
+      <bpmn:sequenceFlow id="Flow_Check_Inspect" sourceRef="Gateway_Check" targetRef="UserTask_Inspect">
+        <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">${ok}</bpmn:conditionExpression>
+      </bpmn:sequenceFlow>
+      <bpmn:sequenceFlow id="Flow_Check_Skip" sourceRef="Gateway_Check" targetRef="EndEvent_Skipped" />
+      <bpmn:userTask id="UserTask_Inspect" name="Inspect one item" />
+      <bpmn:sequenceFlow id="Flow_Inspect_End" sourceRef="UserTask_Inspect" targetRef="EndEvent_Item" />
+      <bpmn:endEvent id="EndEvent_Item" />
+      <bpmn:endEvent id="EndEvent_Skipped" />
+    </bpmn:subProcess>
+    <bpmn:sequenceFlow id="Flow_Item_Publish" sourceRef="SubProcess_Item" targetRef="UserTask_Publish" />
+    <bpmn:userTask id="UserTask_Publish" name="Publish outcome" />
+    <bpmn:sequenceFlow id="Flow_Publish_End" sourceRef="UserTask_Publish" targetRef="EndEvent_Done" />
+    <bpmn:endEvent id="EndEvent_Done" />
+  </bpmn:process>
+</bpmn:definitions>

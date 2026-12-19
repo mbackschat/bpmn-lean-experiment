@@ -171,6 +171,53 @@ export function rebuildModelFindings(graph: ImportGraph, language: Language): st
   return findings;
 }
 
+/**
+ * The transitive importer cone of every module: how many other modules rebuild when it changes. Guard 15's direct
+ * importer cap bounds one edge, and a module can stay under it while its cone, which drives rebuild time and edit
+ * locality, keeps growing (hub register H13).
+ */
+export function importerCones(graph: ImportGraph): ReadonlyMap<string, number> {
+  const importers = reverse(graph);
+  return new Map([...graph.keys()].sort().map((module) => [module, reachable(importers, module).size - 1]));
+}
+
+/** The value at nearest rank `fraction` of the cone sizes; 0 for no modules. */
+export function coneQuantile(cones: ReadonlyMap<string, number>, fraction: number): number {
+  const sizes = [...cones.values()].sort((left, right) => left - right);
+  return sizes[Math.max(0, Math.ceil(fraction * sizes.length) - 1)] ?? 0;
+}
+
+/**
+ * The base layer is guard 9's shape files: every kernel module imports the IL records, `State`, `Hooks` and their
+ * submodules, so each new module raises their cones by one and their cone measures the kernel's size, not a module's
+ * own reach. The report ranks every other module by its cone as a fraction of all modules.
+ */
+const baseFile: Readonly<Record<string, (module: string) => string>> = {
+  Lean: (module) => `${module.split(".").join("/")}.lean`,
+  TypeScript: (module) => `${kernelPrefix}${module}.ts`,
+};
+
+/** Guard 15's report of one language's importer-cone distribution, its widest modules and its widest non-base modules. */
+export function coneReport(label: string, graph: ImportGraph, top: number): string[] {
+  const cones = importerCones(graph);
+  const isBase = (module: string) => isShapeFile(baseFile[label]?.(module) ?? module);
+  const sorted = (entries: Iterable<readonly [string, number]>) =>
+    [...entries].sort(([leftName, left], [rightName, right]) => right - left || (leftName < rightName ? -1 : 1)).slice(0, top);
+  return [
+    `${label} importer cone of ${cones.size} modules: max ${coneQuantile(cones, 1)}, p90 ${coneQuantile(cones, 0.9)}, median ${coneQuantile(cones, 0.5)}`,
+    ...sorted(cones).map(([module, size]) => `  ${size} ${module}`),
+    `${label} widest non-base cones as a fraction of all ${cones.size} modules (base: the shape files of guard 9)`,
+    ...sorted([...cones].filter(([module]) => !isBase(module))).map(([module, size]) => `  ${size} (${((100 * size) / cones.size).toFixed(1)}%) ${module}`),
+  ];
+}
+
+export function coneReportLines(tree: KernelTree): string[] {
+  return [
+    ...coneReport("Lean", leanImportGraph(tree.lean), 15),
+    ...coneReport("TypeScript", typeScriptImportGraph(tree.typeScript), 15),
+  ];
+}
+
 export function rebuildFindings(tree: KernelTree): string[] {
   return [
     ...rebuildModelFindings(leanImportGraph(tree.lean), leanLanguage),

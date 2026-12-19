@@ -13,74 +13,99 @@
  * (guard 17).
  */
 import {
-  VariableEvent, assertNever, definitionRefEquals, programChildren, programItemScope, programProcessChildren,
+  type Value, VariableEvent, compareStrings, definitionRefEquals, elementEvent, programChildren, programElement, programItemScope, programProcessChildren,
   type Element, type ElementId, type FlowId, type Program,
 } from "./il/types.js";
-import { type Binding, type OpenKind } from "./state/wait.js";
+import { type Binding, type JobDefinitionRef, JobPhaseTag, type OpenKind, OpenKindTag, openKindCreated, SuspensionState, suspensionOf } from "./state/wait.js";
 export {
   type Binding, type ConditionalWaitDetail, type EffectDetail, type IncidentDetail, InputTag, type Issuer, type MessageChannel,
-  messageChannelEquals, type MessageWaitDetail, type OpenKind, OpenKindTag, openKindView, optionalChannelEquals,
+  messageChannelEquals, type MessageWaitDetail, type OpenKind, OpenKindTag, openKindView, type JobDefinitionRef, optionalChannelEquals,
   type SendDescriptor, type SignalAddress, SignalAddressTag, signalAddressMatches, type SignalWaitDetail, type TimerDetail,
-  type UserTaskDetail, type WaitView, type IncidentSubject, IncidentSubjectTag, type JobDetail, jobIncidentOpen, jobSuspension, openIncident, timerIncidentOpen,
-  type StoredSuspension, SuspensionState, suspensionOf, type JobPhase, JobPhaseTag,
+  type UserTaskDetail, Delegation, type WaitView, type IncidentSubject, IncidentSubjectTag, type FailedRun, type JobDetail, type JobFailure, jobIncidentOpen, jobSuspension, openIncident, timerFollowUp, timerIncidentOpen,
+  type StoredSuspension, SuspensionState, suspensionOf, type JobPhase, JobPhaseTag, jobPhaseMapFlows, jobPhaseView,
 } from "./state/wait.js";
 import { type BroadcastIntent, type DeliveryInput, noStartTrigger, type SignalFiring, type StartTrigger } from "./state/input.js";
 export {
   type BroadcastIntent, type CommandAction, CommandActionTag, type CommandInput, type CommandSubject, CommandSubjectTag, type ConditionChoice, type CorrelationMatch, type CriterionTarget,
   CriterionTargetTag, type DeliveryInput, type DeliveryTrigger, DeliveryTriggerTag, type EffectInput,
-  type EffectOutcome, EffectOutcomeTag, type EvalContext, type Input, noStartTrigger, type OccurrenceRef, nameRef,
-  type SignalFiring, SignalReach, type StartInput, type StartTrigger, StartTriggerTag, type TimerInput, type CancelInstanceInput,
+  type EffectOutcome, EffectOutcomeTag, type EvalContext, type Input, noStartTrigger, type OccurrenceRef, nameRef, type WorkerReport, type FailureCause, FailureCauseTag,
+  type MigrationInstruction, type MigrationPlan, type ModifyInstruction, ModifyInstructionTag, type UserTaskUpdate, UserTaskUpdateTag, type PlacementSite, PlacementSiteTag, type SignalFiring, SignalReach, type StartInput, type StartTrigger, StartTriggerTag, type TimerInput, type CancelInstanceInput, type TransientMark, VariableTarget,
 } from "./state/input.js";
+import {
+  type ActiveIndex, activeMerge, cancelsInstances, insertRun, instanceRunning, type Iteration, iterationList, IterationTag, lookupRun, multiInstanceList,
+  type MultiInstanceMap, multiInstanceMapOf, type MultiInstanceRun, runActiveIndex, runAwait, runAwaiting, runAwaitingList, runAwaitingOf, runBeginAt, runFill,
+  runAllEnded, runTerminate, runIndexes, runningIn, started, waitingFor,
+} from "./state/multi-instance-run.js";
 import {
   type Compensable, type CompensableChild, type Records, recordsOfSorted, joinsList, joinsOfList, runningOfSorted, instancesList, instancesOfList, type CompensationRun, type Compensations, compensationsDropReach, compensationsDropScopes, compensationsGet, compensationsHeld,
   compareRunKey, compensationsHolder, compensationsMoveRuns, compensationsPutReach, compensationsPutRun, compensationsRemoveReach, compensationsRemoveRun, compensationsRestoredIn, compensationsUnholdContext, type FeatureSlots,
   compensationsDropRetainedIn, compensationsRetainedWithin, retainedOf, retainedReindex, type RetainedIndex,
-  featureSlotsClear, holdersOf, resumesOf, runTriggersOf, featureSlotsKeptAlive, resumeSuspended, type InstanceData, type Iteration, IterationTag,
-  type Leave, leaveFlows, leaveOutgoing, leaveRaised, LeaveTag, type MultiInstanceRun, type Parked, type ParkedMap, parkedEquals, parkedLeastBy, parkedList, parkedMapOf, type Held,
-  type HeldMap, type Resume, runAnchor, insertHeld, insertRun, lookupRun, iterationList, runIndexes, runBeginAt, runFill, runActiveIndex, activeMerge, type ActiveIndex, waitingFor, putRun, insertVariable, insertVariableIfNew, ResumeTag,
-  type ScopeOccurrenceId, type Suspended, type Variables, variablesOfBindings, heldList, heldMapOf, type MultiInstanceMap, instanceRunning, multiInstanceList,
-  multiInstanceMapOf, type RunMap, runList, runMapOf, variableList, variableSetOf, variablesList, variablesMapOf, parkedPickStep, parkedReport, parkedReported, compareParkedPlace, type ParkedIndex, type ParkedPlace, placeOfArrival,
+  featureSlotsClear, holdersOf, resumesOf, runTriggersOf, featureSlotsKeptAlive, resumeSuspended, type InstanceData,
+  type Leave, leaveFlows, leaveOutgoing, leaveRaised, LeaveTag, type Parked, type ParkedMap, parkedEquals, parkedLeastBy, parkedList, parkedMapOf, type Held, type HeldEntry,
+  type DecidedCatch, type HeldMap, type Resume, type RunEnd, RunEndTag, runAnchor, insertHeld, putRun, insertVariable, insertVariableIfNew, ResumeTag,
+  type ScopeOccurrenceId, type Suspended, type Variables, variablesOfBindings, heldList, heldMapOf,
+  type RunMap, runList, runMapOf, variableList, variableSetOf, variablesList, variablesMapOf, interruptedOf, endRaisedOf, parkedPickStep, parkedReport, parkedReported, compareParkedPlace, type ParkedIndex, type ParkedPlace, placeOfArrival,
 } from "./state/slots.js";
 import { type InstanceFailure, type Origin, type Raised, raisedIsCancel, RaisedTag } from "./state/raise.js";
 export { type InstanceFailure, type Origin, type Raised, raisedIsCancel, RaisedTag };
-import { type BeginRequest, beginRequest, type Token, tokenArrivalFlow, tokenReach, TokenTag } from "./state/token.js";
-export { type BeginRequest, beginRequest, type Token, tokenArrivalFlow, tokenReach, TokenTag };
+import { type Fired, FiredTag, type WriteEvent } from "./state/fired.js";
+export { type Fired, FiredTag, type WriteEvent };
 import {
-  type Cause, CauseTag, type InstanceFact, instanceFacts, type StartedFact, Terminal, type Transition,
-} from "./state/journal.js";
+  type BeginRequest, beginRequest, type CancelTarget, CancelTargetTag, type DeferredAction, DeferredActionTag, type Token, tokenArrivalFlow, tokenReach,
+  TokenTag,
+} from "./state/token.js";
 export {
-  type Cause, CauseTag, type InstanceFact, instanceFacts, type StartedFact, Terminal, type Transition,
+  type BeginRequest, beginRequest, type CancelTarget, CancelTargetTag, type DeferredAction, DeferredActionTag, type Token, tokenArrivalFlow, tokenReach,
+  TokenTag,
+};
+import {
+  type Cause, CauseTag, type InstanceFact, instanceFacts, type StartedFact, Terminal, type Transition, type WriteSource, WriteSourceTag,
+  mapDecisions, mapDropped, mapOpened, mapWriteFact, type DecisionEvaluation, type DecisionFact, type DroppedFact, type OpenedFact, type ScopeName, ScopeNameTag, type WriteFact,
+} from "./state/journal.js";
+import { type Draft, draftTransition, emptyDraft, type RemovedFrame } from "./state/draft.js";
+export { type Draft, draftTransition, emptyDraft, type RemovedFrame };
+export {
+  type Cause, CauseTag, type InstanceFact, instanceFacts, type StartedFact, Terminal, type Transition, type WriteSource, WriteSourceTag,
+  mapDecisions, mapDropped, mapOpened, mapWriteFact, type DecisionEvaluation, type DecisionFact, type DroppedFact, type OpenedFact, type ScopeName, ScopeNameTag, type WriteFact,
+};
+export {
+  type ActiveIndex, activeMerge, cancelsInstances, insertRun, instanceRunning, type Iteration, iterationList, IterationTag, lookupRun, multiInstanceList,
+  type MultiInstanceMap, multiInstanceMapOf, type MultiInstanceRun, runActiveIndex, runAwait, runAwaiting, runAwaitingList, runAwaitingOf, runBeginAt, runFill,
+  runAllEnded, runTerminate, runIndexes, runningIn, started, waitingFor,
 };
 export {
   type Compensable, type CompensableChild, type Records, recordsOfSorted, joinsList, joinsOfList, runningOfSorted, instancesList, instancesOfList, type CompensationRun, type Compensations, compensationsDropReach, compensationsDropScopes, compensationsGet, compensationsHeld,
   compareRunKey, compensationsHolder, compensationsMoveRuns, compensationsPutReach, compensationsPutRun, compensationsRemoveReach, compensationsRemoveRun, compensationsRestoredIn, compensationsUnholdContext, type FeatureSlots,
   compensationsDropRetainedIn, compensationsRetainedWithin, retainedOf, retainedReindex, type RetainedIndex,
-  featureSlotsClear, holdersOf, resumesOf, runTriggersOf, featureSlotsKeptAlive, resumeSuspended, type InstanceData, type Iteration, IterationTag,
-  type Leave, leaveFlows, leaveOutgoing, leaveRaised, LeaveTag, type MultiInstanceRun, type Parked, type ParkedMap, parkedEquals, parkedLeastBy, parkedList, parkedMapOf, type Held,
-  type HeldMap, type Resume, runAnchor, insertHeld, insertRun, lookupRun, iterationList, runIndexes, runBeginAt, runFill, runActiveIndex, activeMerge, type ActiveIndex, waitingFor, putRun, insertVariable, insertVariableIfNew, ResumeTag,
-  type ScopeOccurrenceId, type Suspended, type Variables, variablesOfBindings, heldList, heldMapOf, type MultiInstanceMap, instanceRunning, multiInstanceList,
-  multiInstanceMapOf, type RunMap, runList, runMapOf, variableList, variableSetOf, variablesList, variablesMapOf, parkedPickStep, parkedReport, parkedReported, compareParkedPlace, type ParkedIndex, type ParkedPlace, placeOfArrival,
+  featureSlotsClear, holdersOf, resumesOf, runTriggersOf, featureSlotsKeptAlive, resumeSuspended, type InstanceData,
+  type Leave, leaveFlows, leaveOutgoing, leaveRaised, LeaveTag, type Parked, type ParkedMap, parkedEquals, parkedLeastBy, parkedList, parkedMapOf, type Held, type HeldEntry,
+  type DecidedCatch, type HeldMap, type Resume, type RunEnd, RunEndTag, runAnchor, insertHeld, putRun, insertVariable, insertVariableIfNew, ResumeTag,
+  type ScopeOccurrenceId, type Suspended, type Variables, variablesOfBindings, heldList, heldMapOf,
+  type RunMap, runList, runMapOf, variableList, variableSetOf, variablesList, variablesMapOf, interruptedOf, endRaisedOf, parkedPickStep, parkedReport, parkedReported, compareParkedPlace, type ParkedIndex, type ParkedPlace, placeOfArrival,
 };
 
 import {
   ActivationRole, childScope, compareInstanceName, compareIssue, compareOccurrenceId, compareScopeOccurrenceId, compareUnitKey, type InstanceName, type Issue,
   occurrenceId, type OccurrenceId, occurrenceIdParts, occurrenceIdScope, type OccurrenceKey, type OccurrenceName, rootScope, sameInstanceName, scopeParent, type ScopeSlot,
-  freshIssueOf, signalUnit, tokenUnit, type UnitKey,
+  freshIssue, freshIssueOf, signalUnit, tokenUnit, type UnitKey,
 } from "./state/key.js";
 import {
-  type Continuation, ContinuationTag, flowContinuation, type Occurrence, type OccurrenceMap, type ScopeMap, type ScopeOccurrence,
+  type Continuation, ContinuationTag, continuationBody, continuationHome, flowContinuation, type FlowSource, type Occurrence, type OccurrenceMap, type ScopeMap,
+  type ScopeOccurrence,
   scopeOccurrenceParent, insertOccurrence, insertScope, occurrenceList, occurrenceMapOf, scopeList, scopeMapOf, itemOrdinalsOf, slotOrdinalsOf,
   type OrderedMap, orderedAny, orderedEntries, orderedErase, orderedGet, orderedHas, orderedInsert, orderedInsertIfNew, orderedPut, orderedSize,
   orderedFilter, orderedFind, orderedSelect, orderedValues, orderedMaxKey, orderedMinKey, orderedGetD, orderedMapValues, orderedModify,
 } from "./state/occurrence.js";
 export {
-  type Continuation, ContinuationTag, flowContinuation, type Occurrence, type OccurrenceMap, type ScopeMap, type ScopeOccurrence,
+  type Continuation, ContinuationTag, continuationBody, continuationHome, flowContinuation, type FlowSource, type Occurrence, type OccurrenceMap, type ScopeMap,
+  type ScopeOccurrence,
   scopeOccurrenceParent, insertOccurrence, insertScope, occurrenceList, occurrenceMapOf, scopeList, scopeMapOf, itemOrdinalsOf, slotOrdinalsOf,
 };
 import {
   type AttachedIndex, busyMark, busyUnmark, type CalledIndex, calledNames, countUnmark, type ElementIndex, idleReport, idleReportedScopes, idleSeedOf, itemIndexesMoved, type LeftInstances,
   leftRecord, occurrenceBusy, openItemBusy, ownedIn, type OwnerIndex, openItemReach, ownersDrop, ownersPut, scopeReach, type TokenIndex, tokensAdd, tokensReplaced, tokensTake,
 } from "./state/busy.js";
+export { itemByElement, itemsIn } from "./state/busy.js";
 export { busyMark, busyUnmark, idleReport, idleReportedScopes, idleSeedOf, occurrenceBusy, openItemBusy, openItemReach, scopeReach, type TokenIndex, tokensReplaced, tokensTake };
 import { reachKey, ReachKeyTag, type ReachEntry, type ReachIndex, reachMark, reachUnmark } from "./state/reach.js";
 export { reachKey, reachKeyParts, reachKeys, ReachKeyTag, type ReachEntry, type ReachIndex, type ReachKey, reachMark, reachUnmark } from "./state/reach.js";
@@ -88,168 +113,77 @@ export { heldReach, parkedReach, runReach, suspendedReach } from "./state/slots.
 import { type ActivationSlot, type ClaimSlot, ClaimSlotTag, compareActivationSlot, compareOccurrenceKey, type IssuingUnit, type IssueTable, issuerFor, issuerUnit, seedUnit } from "./state/issue.js";
 import {
   compareItemKey, insertItem, type ItemKey, itemAt, itemKeyText, inOpenOrder, itemList, ItemRole, itemsInOrder, type OpenItem, type OpenItems, openItemsOf, sameItemKey,
+  type ItemSite, ItemSiteTag, siteRole, waitSite,
 } from "./state/items.js";
 export {
   compareItemKey, insertItem, type ItemKey, itemAt, itemKeyText, inOpenOrder, itemList, ItemRole, itemsInOrder, type OpenItem, type OpenItems, openItemsOf, sameItemKey,
+  type ItemSite, waitSite,
 };
+export { openItemAttachedTo, openItemPassive, siteHost, siteMapHost, sitePassive, siteRole, siteView, type SiteView, ItemSiteTag } from "./state/items.js";
 export { orderedFilter, orderedFind, orderedGetD, orderedInsertIfNew, orderedMapValues, orderedModify, orderedSelect, orderedValues, orderedMaxKey, orderedMinKey };
 // The closure's unit keys and keyed maps reach the step through this hub, as `Kernel.State` re-exports them (guard 15).
 export {
   breadthUnitKey, childScope, compareIssue, compareOccurrenceId, compareScopeOccurrenceId, compareScopeSlot, compareUnitKey,
   committedOrdinal, type FreshIssue, freshIssue, occurrenceAnchor, tokenUnit,
-  type Issue, issueNumber, issuerText, occurrenceId, occurrenceIdParts, occurrenceIdScope, sameIssuerFields, sameUnitKey, scopeEncloses, scopeHead, scopeParent, scopeSegments,
+  type Issue, issueNumber, freshIssueOf, issuerLead, issuerText, occurrenceId, pushUnit, rootScope, type UnitRoot, type UnitStep, UnitStepTag, occurrenceIdParts, occurrenceIdScope, sameIssuerFields, sameUnitKey, scopeEncloses, scopeHead, scopeParent, scopeSegments,
   type UnitKey, unitRoot, UnitRootTag, calledBy, type InstanceName, instanceText, instanceTextWith, renameInstanceName, type OccurrenceName,
   compareOccurrenceName, compareInstanceName, ActivationRole, type OccurrenceId, type OccurrenceKey, roleRank, sameInstanceName, type NamedRole, roleMember, spelledRole,
-  activationRoleIsBody, activationRoleIsElement, activationRoleIsJob, activationRolePublished, activationRoleSharesCounter,
+  activationRoleIsBody, activationRoleIsElement, activationRoleIsFlowNode, activationRoleIsJob, activationRolePublished,
+  activationRoleSharesCounter,
   activationRoleSpelled,
 } from "./state/key.js";
 export {
   type ActivationSlot, type ClaimSlot, ClaimSlotTag, compareActivationSlot, compareClaimSlot, compareIssuePlace, compareOccurrenceKey, committedScope, finishUnit, idleUnit, type Issued, type IssuingUnit, issuerFor, issuerUnit,
-  type IssueTable, issueNotAfter, occurrenceFresh, positionOutsideIssueTable, positionUnit, offerBase, offerUnit, readyUnit, scopeFresh, seedUnit,
+  type IssueTable, issueNotAfter, issuerOf, type ListenerHolder, ListenerHolderTag, listenerKey, occurrenceFresh, positionOutsideIssueTable, positionUnit, offerBase, offerUnit, readyUnit, scopeFresh, seedUnit,
 } from "./state/issue.js";
 export {
   type OrderedMap, orderedAny, orderedCount, orderedEntries, orderedErase, orderedGet, orderedHas, orderedInsert, orderedPut, orderedSize, orderedTake,
   orderedKeyAbove, orderedKeyBelow,
 } from "./state/occurrence.js";
 export {
-  type Answers, answerTo, type HostAnswer, HostAnswerTag, type HostRequest, HostRequestTag, sameKey, type ScriptRequest, valueIdentical,
+  type Answer, AnswerTag, type Answers, answerTo, type HostAnswer, HostAnswerTag, type HostRequest, HostRequestTag, type ListenerAnswer, ListenerAnswerTag,
+  listenerAnswer, listenerAnswers, ListenerEvent, type ListenerRequest, sameKey, scriptAnswers, type ScriptRequest, valueIdentical,
+  type VariableOp, VariableOpTag,
 } from "./state/request.js";
 import {
-  committed, type Failure, failed, failedWith, FailureTag, HaltTag, type RecordedFailure, recorded, requested, type Result, SemanticCause,
+  committed, type Failure, failed, failedWith, FailureTag, haltCode, haltFailure, HaltTag, locatedFailure, type StepFailure, rollBack, type RecordedFailure, recorded, requested, type Result, SemanticCause,
   semanticFailure,
 } from "./state/failure.js";
 export {
-  committed, type Failure, failed, failedWith, FailureTag, HaltTag, type RecordedFailure, recorded, requested, type Result, SemanticCause,
+  committed, type Failure, failed, failedWith, FailureTag, haltCode, haltFailure, HaltTag, locatedFailure, type StepFailure, rollBack, type RecordedFailure, recorded, requested, type Result, SemanticCause,
   semanticFailure,
 };
+import { InstanceStatus, type Signal, SignalTag } from "./state/signal.js";
+export {
+  activityOutputs, completeSignal, InstanceStatus, instanceStatusEndMark, instanceStatusIsRunning, instanceStatusName, type Outputs, OutputsTag, outputValues, type Signal, SignalTag,
+  WriteRule, type Writer,
+} from "./state/signal.js";
 
-export enum InstanceStatus { Running = "running", Completed = "completed", Cancelled = "cancelled", Failed = "failed" }
-
-/** Where writes land (`feature/data.ts`). */
-export enum WriteRule {
-  /**
-   * The innermost scope that binds the name, else the instance root when its process declares the name; any other name
-   * follows `ProfileOptions.undeclaredWrite`.
-   */
-  Outward = "outward",
-  /** The writing scope's own variables, the rule of one Multi-Instance instance's output. */
-  Own = "own",
+/** Record the Error that began the handler the root now ends with, or that none did: the one writer of `handledError`. */
+export function handling(state: State, failure: InstanceFailure | null): State {
+  return { ...state, handledError: failure };
 }
 
-/** Every write logs, same-value updates and entry writes included (PC-CONDITION-01, PC-CONDITION-04). */
-export interface WriteEvent { readonly scope: ScopeOccurrenceId; readonly name: string; readonly kind: VariableEvent; }
-
-// guard-exception(3): what a firing carried, handed to the one owner of `Trigger`; it adds no dispatch of its own.
-export enum FiredTag { Timer = "timer", Message = "message", Signal = "signal", Condition = "condition" }
-
-/** What fired a subscription. */
-export type Fired =
-  | { readonly tag: FiredTag.Timer; readonly logicalTimeMs: number }
-  | { readonly tag: FiredTag.Message; readonly delivery: DeliveryInput }
-  | { readonly tag: FiredTag.Signal; readonly firing: SignalFiring }
-  | { readonly tag: FiredTag.Condition; readonly write: WriteEvent | null };
+/** Record that an interrupting Event Sub-Process ended the work in `scope`: the one writer of `interrupted`. */
+export function interrupt(state: State, scope: ScopeOccurrenceId): State {
+  return { ...state, interrupted: orderedInsert(state.interrupted, scope, true, compareScopeOccurrenceId) };
+}
 
 /**
- * Guarded type: `step.ts` owns matching on it. The cross-feature protocol: a feature that needs another feature's
- * mechanism enqueues a signal, and `Step` hands it to the owning hook before any token moves.
+ * Lean's `State.raiseCarrying`: queue the raise of `event` from `origin` carrying the micro-step's writes no stage
+ * offered yet (`Origin.offers`), and mark them offered, so `conclude` does not offer them: the raise offers them once its
+ * catch is decided (`signalRun`). A raising listener reaches no dispatch point of its own, and CIB offers its writes
+ * first at the catcher's begin, after the catch removed the thrower's event scope (R-18's witness 6).
  */
-export enum SignalTag {
-  /** Arm the boundaries of `element`, attached to the occurrence `host`, in `scope`. */
-  Arm = "arm",
-  /** Arm the Event Sub-Process starts of the scope occurrence `scope` (the process root included). */
-  ArmScope = "armScope",
-  /** Arm the arms of the Event-Based Gateway occurrence `occurrence`, of `gateway`, reached in `scope`. */
-  ArmGateway = "armGateway",
-  Raise = "raise",
-  /** Begin a flow-node occurrence without a token. */
-  Begin = "begin",
-  /** The occurrence is done: `Step`'s one completion pipeline runs. */
-  Complete = "complete",
-  /** Write without ending an occurrence (`EscalationHandler:60`, PC-SCOPE-06). */
-  Write = "write",
-  /** Delete variables, as seen from `scope`. */
-  Remove = "remove",
-  /** Begin and complete a fresh occurrence of `element` at once. */
-  Occur = "occur",
-  /** Cancel the occurrence wherever it stands. */
-  Cancel = "cancel",
-  /** Fire the open item before anything queued behind this signal (`ThrowSignalEventActivityBehavior#execute`). */
-  Fire = "fire",
-  /** End the process instance with `status`, recording `failure`. */
-  EndInstance = "endInstance",
-  /** Run the compensation handlers retained in `scope` for `trigger`. */
-  Compensate = "compensate",
-  /** An Error left the compensation handler context `handler` uncaught. */
-  CompensationFailed = "compensationFailed",
-  /** The left handler context `context` released readiness work of the run in `scope`, run as a unit of its own (DC30). */
-  CompensationReady = "compensationReady",
-  /** Re-evaluate the InputSet of the held occurrence `occurrence`, which a write may have made available (`step/release.ts`). */
-  Release = "release",
+export function raiseCarrying(state: State, event: Raised, origin: Origin): State {
+  return signal({ ...state, draft: { ...state.draft, offered: state.writes.length } },
+    { tag: SignalTag.Raise, event, origin: { ...origin, offers: state.writes.slice(state.draft.offered) } });
 }
 
-export type Signal =
-  | { readonly tag: SignalTag.Arm; readonly host: OccurrenceId; readonly element: ElementId; readonly scope: ScopeOccurrenceId }
-  | { readonly tag: SignalTag.ArmScope; readonly scope: ScopeOccurrenceId }
-  | { readonly tag: SignalTag.ArmGateway; readonly occurrence: OccurrenceId; readonly gateway: ElementId; readonly scope: ScopeOccurrenceId }
-  | { readonly tag: SignalTag.Raise; readonly event: Raised; readonly origin: Origin }
-  | { readonly tag: SignalTag.Begin; readonly request: BeginRequest }
-  | {
-      readonly tag: SignalTag.Complete;
-      readonly occurrence: OccurrenceId;
-      readonly leave: Leave;
-      readonly writes: readonly Binding[];
-      readonly rule: WriteRule;
-    }
-  | { readonly tag: SignalTag.Write; readonly scope: ScopeOccurrenceId; readonly writes: readonly Binding[]; readonly rule: WriteRule }
-  | { readonly tag: SignalTag.Remove; readonly scope: ScopeOccurrenceId; readonly names: readonly string[] }
-  | {
-      readonly tag: SignalTag.Occur;
-      readonly element: ElementId;
-      readonly scope: ScopeOccurrenceId;
-      readonly leave: Leave;
-      readonly writes: readonly Binding[];
-      readonly rule: WriteRule;
-    }
-  | { readonly tag: SignalTag.Cancel; readonly occurrence: OccurrenceId }
-  | { readonly tag: SignalTag.Fire; readonly item: ItemKey; readonly fired: Fired }
-  | { readonly tag: SignalTag.EndInstance; readonly status: InstanceStatus; readonly failure: InstanceFailure | null }
-  | {
-      readonly tag: SignalTag.Compensate;
-      readonly scope: ScopeOccurrenceId;
-      readonly activity: ElementId | null;
-      readonly trigger: OccurrenceName;
-      readonly leave: OccurrenceId | null;
-      readonly resume: Resume | null;
-    }
-  | {
-      readonly tag: SignalTag.CompensationFailed; readonly handler: ScopeOccurrenceId; readonly code: string;
-      readonly message: string | null; readonly origin: Origin;
-    }
-  | { readonly tag: SignalTag.CompensationReady; readonly scope: ScopeOccurrenceId; readonly trigger: OccurrenceName; readonly ordinal: number }
-  | { readonly tag: SignalTag.Release; readonly occurrence: OccurrenceId };
-
-/** `Signal.complete`. */
-export function completeSignal(occurrence: OccurrenceId, leave: Leave, writes: readonly Binding[], rule: WriteRule): Signal {
-  return { tag: SignalTag.Complete, occurrence, leave, writes, rule };
+/** Mark the occurrence `id` as one whose end listeners raised (`State.endRaised`). */
+export function markEndRaised(state: State, id: OccurrenceId): State {
+  return { ...state, endRaised: orderedInsert(state.endRaised, id, true, compareOccurrenceId) };
 }
-
-// The occurrence journal
-
-/**
- * The facts of the micro-step in progress, which `step.ts` turns into one `Transition`. `cancelled` holds the
- * occurrences cancelled, for `Hooks.cancelled` after the micro-step.
- */
-export interface Draft {
-  readonly started: readonly StartedFact[];
-  readonly ended: readonly (readonly [OccurrenceKey, Terminal])[];
-  readonly cancelled: readonly Occurrence[];
-  readonly ready: readonly OccurrenceKey[];
-  readonly activated: readonly OccurrenceKey[];
-  /** Absent when empty, since the host encodes committed state whole; read through `instanceFacts`. */
-  readonly instances?: readonly InstanceFact[];
-}
-
-export const emptyDraft: Draft = { started: [], ended: [], cancelled: [], ready: [], activated: [] };
 
 export interface State {
   readonly instanceId: string;
@@ -279,7 +213,7 @@ export interface State {
   readonly occurrenceOrdinals: OrderedMap<ScopeSlot, number>;
   /**
    * The running micro-step's unit, whose issues are its fresh issues, and the index of its next issue (DC12): set when a
-   * micro-step begins (`microStep`; `reoffer` for an offer it computes first) and reset when it concludes. Between
+   * micro-step begins (`microStep`; `offerParked` for an offer it computes first) and reset when it concludes. Between
    * micro-steps Lean's reads the seed's key, which no micro-step runs under; this one reads `null`, which `issue` reads as
    * the seed's, so a state carries no unit key between micro-steps.
    */
@@ -312,6 +246,14 @@ export interface State {
   readonly queuedSignals: OrderedMap<UnitKey, Signal>;
   /** Every variable write since the last drain, same-value writes included: `Step` hands them to `Hooks.written`. */
   readonly writes: readonly WriteEvent[];
+  /**
+   * The variables the closure in progress wrote for its transaction alone (`Writer.transients`), a scope occurrence and a
+   * name of its own variables each, absent for none. `variables` binds them, so conditions and expressions read them, until
+   * the commit drops them (`state/variables.ts#dropTransients`), as CIB keeps a transient variable in its scope's store and
+   * never inserts it (`VariableInstanceEntity.java:141-152`). An entry whose scope occurrence is gone names nothing, since no
+   * key is issued twice.
+   */
+  readonly transients?: readonly (readonly [ScopeOccurrenceId, string])[];
   /** The running micro-step's broadcast intents, in the order it made them; moved into `outboxes` like `batchTokens`. */
   readonly batchIntents: readonly BroadcastIntent[];
   /** The intents of the closure's micro-steps, keyed by the unit that made each batch; empty at commit (DC4). */
@@ -319,6 +261,24 @@ export interface State {
   readonly slots: FeatureSlots;
   /** Present exactly when `status` is `failed`. */
   readonly failure: InstanceFailure | null;
+  /**
+   * The Error that began the interrupting Event Sub-Process the root scope occurrence ends with, where its end ends the
+   * instance (`ctxInterruptionEndsInstance`): the instance fails with it once the handler completes, which may be in a later input.
+   * Written with the clearing of the root (`handling`), so it belongs to the handler that stands.
+   */
+  readonly handledError: InstanceFailure | null;
+  /**
+   * The scope occurrences an interrupting Event Sub-Process cleared and runs in (`interrupt`): the Activity that owns one
+   * is Failing or Terminating from then on (BPMN 2.0.2 §13.3.2), so it never completes. Dropped with the scope occurrence,
+   * like its variables.
+   */
+  readonly interrupted: OrderedMap<ScopeOccurrenceId, true>;
+  /**
+   * The occurrences whose end listeners raised (`markEndRaised`): a removal that cancels one leaves it out of
+   * `Draft.cancelled`, so its end listeners do not run again, as CIB runs only its built-in ones then
+   * (`PvmExecutionImpl.java:362-368`, `AbstractEventAtomicOperation.java:41-43`). Dropped with the occurrence.
+   */
+  readonly endRaised: OrderedMap<OccurrenceId, true>;
   /** The occurrence facts of a committed input, in run order (`orderJournal`); empty while the closure runs. */
   readonly journal: readonly Transition[];
   /**
@@ -399,14 +359,32 @@ export function keyed(bindings: readonly Binding[]): readonly Binding[] {
 export const root: ScopeOccurrenceId = rootScope;
 
 /**
+ * Lean's `State.startWrites`: the variable events of a fresh instance's `bindings` at its root, in their order: a name's
+ * first binding creates it and a later one updates it, as CIB's `setVariable` raises them
+ * (`VariableListenerInvocationListener.java:41-48`).
+ */
+export function startWrites(bindings: readonly Binding[]): WriteEvent[] {
+  const seen = new Set<string>();
+  return bindings.map(([name]) => {
+    const kind = seen.has(name) ? VariableEvent.Update : VariableEvent.Create;
+    seen.add(name);
+    return { scope: root, name, kind };
+  });
+}
+
+/**
  * A fresh process instance: one root scope occurrence with the given variables (`variablesOfBindings`), and its own
- * instance record in the draft, so the start's first micro-step publishes it.
+ * instance record in the draft, so the start's first micro-step publishes it. Their variable events (`startWrites`) are
+ * pending in `writes`, which the start Event's begin offers (`step/begin.ts#offerDelayed`): CIB raises one for each
+ * variable `setVariables` sets on the fresh instance (`PvmExecutionImpl.java:278-295`), delays it on the process instance
+ * (`PvmExecutionImpl.java:1999-2012`) and dispatches it at the start Event's activity start
+ * (`PvmAtomicOperationActivityStart.java:30-34`, CIB-INT-0100).
  */
 export function initial(instanceId: string, variables: readonly Binding[], businessKey: string | null = null): State {
   return {
     instanceId,
     status: InstanceStatus.Running,
-    scopes: insertScope(null, { id: root, element: null, position: 0, occurrence: null, calledInstance: null }),
+    scopes: insertScope(null, { id: root, element: null, position: 0, occurrence: null, calledInstance: null, frame: false }),
     occurrences: null,
     batchTokens: [],
     queuedTokens: null,
@@ -423,7 +401,7 @@ export function initial(instanceId: string, variables: readonly Binding[], busin
     logicalTimeMs: 0,
     batchSignals: [],
     queuedSignals: null,
-    writes: [],
+    writes: startWrites(variables),
     batchIntents: [],
     outboxes: null,
     slots: {
@@ -434,10 +412,14 @@ export function initial(instanceId: string, variables: readonly Binding[], busin
       instances: orderedInsert(null, root, { businessKey, definition: null }, compareScopeOccurrenceId),
     },
     failure: null,
+    handledError: null,
+    interrupted: null,
+    endRaised: null,
     journal: [],
     intents: [],
     transitions: null, offerRounds: null,
-    draft: { ...emptyDraft, instances: [{ processInstanceId: instanceId, definition: null, businessKey, caller: null }] },
+    draft: { ...emptyDraft, instances: [{ processInstanceId: instanceId, definition: null, businessKey, caller: null }],
+      ...writesField(entryFacts(instanceScope(instanceId), instanceSource(instanceId), null, variableList(variablesOfBindings(variables)))) },
     busyCount: null,
     idled: null, idleSeed: null, tokensIn: null, owners: null, attached: null, elements: null, reachIn: null, reporting: null, offerSeed: null, calledIn: null, leftInstances: null, refs: null,
   };
@@ -462,8 +444,8 @@ export function reachReported(
   return list;
 }
 
-export function emit(state: State, flows: readonly FlowId[], scope: ScopeOccurrenceId): State {
-  const tokens = flows.map((flow): Token => ({ tag: TokenTag.Flow, flow, scope }));
+export function emit(state: State, flows: readonly FlowId[], scope: ScopeOccurrenceId, source: FlowSource | null): State {
+  const tokens = flows.map((flow): Token => ({ tag: TokenTag.Flow, flow, scope, source }));
   const entries = tokens.flatMap(tokenReach);
   return { ...state, batchTokens: [...state.batchTokens, ...tokens], busyCount: busyMark(state.busyCount, tokens.map((token) => token.scope)),
     reachIn: reachMark(state.reachIn, entries), reporting: reachReported(state, () => entries.map(([at]) => at)) };
@@ -514,9 +496,13 @@ export function allTokens(state: State): readonly Token[] {
   return [...orderedEntries(state.queuedTokens).map(([, token]) => token), ...state.batchTokens];
 }
 
-/** Lean's `State.queueBatch`: the running micro-step's batches under its unit key `unit` (DC4), each signal and token keyed
- * by its batch index unless `grouped` gives the signal a root of its own (`finishKey`, DC30), the intents as one entry; a
- * token queued over another under its key unmarks the one it replaces from `busyCount`, `tokensIn` and `reachIn`. */
+/**
+ * Lean's `State.queueBatch`: the running micro-step's batches under its unit key `unit` (DC4), each token keyed by its
+ * batch index, each signal by its place among the ungrouped ones unless `grouped` gives it a root of its own
+ * (`finishKey`, DC30), the intents as one entry. A grouped signal takes no place, since which unit of a closure queues it
+ * depends on the schedule and the keys of the signals behind it must not. A token queued over another under its key
+ * unmarks the one it replaces from `busyCount`, `tokensIn` and `reachIn`.
+ */
 export function queueBatch(state: State, unit: UnitKey, grouped: (index: number) => UnitKey | null = () => null): State {
   let { queuedTokens, busyCount, idled, tokensIn, reachIn } = state; // each token goes in the one descent that finds the token it replaces
   const unmarked: ReachEntry[] = [];
@@ -529,10 +515,16 @@ export function queueBatch(state: State, unit: UnitKey, grouped: (index: number)
     [busyCount, idled, reachIn] = [busyUnmark(busyCount, [replaced.scope]), idleReport(idled, issuerUnit(state), [replaced.scope]), reachUnmark(reachIn, tokenReach(replaced))];
     unmarked.push(...tokenReach(replaced));
   });
+  let { queuedSignals } = state;
+  let place = 0;
+  state.batchSignals.forEach((next, index) => {
+    const root = grouped(index);
+    queuedSignals = orderedInsert(queuedSignals, root ?? signalUnit(unit, place), next, compareUnitKey);
+    if (root === null) place += 1;
+  });
   return {
     ...state, queuedTokens, busyCount, idled, tokensIn, reachIn, reporting: reachReported(state, () => unmarked.map(([at]) => at)),
-    queuedSignals: state.batchSignals.reduce(
-      (queued, next, index) => orderedInsert(queued, grouped(index) ?? signalUnit(unit, index), next, compareUnitKey), state.queuedSignals),
+    queuedSignals,
     outboxes: state.batchIntents.length === 0 ? state.outboxes : orderedInsert(state.outboxes, unit, state.batchIntents, compareUnitKey),
     batchSignals: [], batchTokens: [], batchIntents: [],
   };
@@ -563,6 +555,16 @@ export function localScope(state: State, host: OccurrenceId): ScopeOccurrenceId 
  * The scope occurrence an occurrence `host` reads from and writes outward from: its own scope (`localScope`), so its
  * input-mapped locals are visible (`PvmExecutionImpl.java:1304-1318`), otherwise `scope`, the enclosing one.
  */
+/**
+ * Lean's `State.callerFrame`: the scope occurrence a raise that reaches the called root `root`, standing in `parent`,
+ * writes from for its Call: the Call's own (`ownScope`), as its normal return writes, since CIB passes a raised Call's
+ * outputs and sets its boundary's catch variables on the Call's execution (`OutputVariablesPropagator.java:42`,
+ * `BpmnExceptionHandler.java:146-149`).
+ */
+export function callerFrame(state: State, root: ScopeOccurrence, parent: ScopeOccurrenceId): ScopeOccurrenceId {
+  return root.occurrence === null ? parent : ownScope(state, root.occurrence, parent);
+}
+
 export function ownScope(state: State, host: OccurrenceId, scope: ScopeOccurrenceId): ScopeOccurrenceId {
   return localScope(state, host) ?? scope;
 }
@@ -601,6 +603,25 @@ export function entryCount(state: State): number {
     orderedSize(state.scopes) + state.batchSignals.length + orderedSize(state.queuedSignals);
 }
 
+/**
+ * Lean's `State.instanceSuspended`: whether the process instance of `scope` is suspended, which every execution of it is,
+ * as CIB suspends an instance's executions with it.
+ */
+export function instanceSuspended(state: State, scope: ScopeOccurrenceId): boolean {
+  const data = orderedGet(state.slots.instances, instanceRoot(state, scope), compareScopeOccurrenceId);
+  return data !== undefined && suspensionOf(data) === SuspensionState.Suspended;
+}
+
+/**
+ * Lean's `State.definitionSuspended`: whether the job definition `definition` of the process instance of `scope` is
+ * suspended, which a job created there under it reads (R-31, `openKindCreated`).
+ */
+export function definitionSuspended(state: State, scope: ScopeOccurrenceId, definition: JobDefinitionRef): boolean {
+  const data = orderedGet(state.slots.instances, instanceRoot(state, scope), compareScopeOccurrenceId);
+  return (data?.suspendedDefinitions ?? []).some((held) =>
+    held.element === definition.element && held.kind === definition.kind && held.inner === definition.inner);
+}
+
 /** The name of the process instance of `scope`. */
 export function instanceOf(state: State, scope: ScopeOccurrenceId): InstanceName {
   return scopeOf(state, instanceRoot(state, scope))?.calledInstance ?? state.instanceId;
@@ -627,6 +648,7 @@ export function activate(state: State, processInstance: InstanceName, element: E
  */
 export function reserve(
   state: State, element: ElementId, scope: ScopeOccurrenceId, role: ActivationRole = ActivationRole.Element,
+  continuation: Continuation = flowContinuation, released: FlowSource | null = null,
 ): readonly [State, Occurrence] {
   const [keyed, id, ordinal] = issueOccurrence(state, scope, element);
   const [issued, activation] = activate(keyed, instanceOf(state, scope), element, role);
@@ -637,9 +659,10 @@ export function reserve(
     activation,
     role,
     position: ordinal,
-    continuation: flowContinuation,
+    continuation,
     incoming: null,
     begun: false,
+    released,
   };
   const occurrences = orderedInsertIfNew(issued.occurrences, occurrence.id, occurrence, compareOccurrenceId);
   const refs = orderedHas(issued.occurrences, occurrence.id, compareOccurrenceId) ? issued.refs
@@ -647,9 +670,32 @@ export function reserve(
   return [{ ...issued, occurrences, refs, reporting: reachReported(issued, () => [], [occurrence.id]) }, occurrence];
 }
 
+/**
+ * Lean's `State.sourceTabled`: whether the commit numbers `source`'s activation where an anchor persists it (`released`): a
+ * committed one, or a pending one the issue table holds as an activation (`activate`), as it holds every occurrence's.
+ */
+export function sourceTabled(state: State, source: FlowSource): boolean {
+  return freshIssue(source.activation) === null
+    || orderedGet(state.issued, source.activation, compareIssue)?.slot.tag === ClaimSlotTag.Activation;
+}
+
 /** Lean's `State.occurrence?`: the occurrence keyed `id`, by one lookup in the map (DC21). */
 export function occurrenceOf(state: State, id: OccurrenceId): Occurrence | null {
   return orderedGet(state.occurrences, id, compareOccurrenceId) ?? null;
+}
+
+/**
+ * Lean's `State.exitOwner?`: the occurrence an Error exit's compensation run in `scope` raises its Error again from, the
+ * occurrence owning the scope occurrence, which stands with a cleared interior while the run compensates it.
+ */
+export function exitOwner(state: State, scope: ScopeOccurrenceId): Occurrence | null {
+  const owner = scopeOf(state, scope)?.occurrence ?? null;
+  return owner === null ? null : occurrenceOf(state, owner);
+}
+
+/** Lean's `State.exitOrigin`: where an Error exit's re-raise starts, its owner throwing it as the host, toward `decided`. */
+export function exitOrigin(owner: Occurrence, decided: DecidedCatch): Origin {
+  return { element: owner.element, scope: owner.scope, activation: owner.activation, thrower: owner.id, host: owner.id, patch: [], decided };
 }
 
 /** The public key of an occurrence. */
@@ -676,6 +722,24 @@ export function parentKey(state: State, scope: ScopeOccurrenceId): OccurrenceKey
   return null;
 }
 
+/**
+ * Lean's `State.scopeSource`: the source of a write made for the scope occurrence `scope`, the occurrence that owns the
+ * nearest scope occurrence from it outward (`parentKey`), else its process instance.
+ */
+export function scopeSource(state: State, scope: ScopeOccurrenceId): WriteSource {
+  const owner = parentKey(state, scope);
+  return owner === null ? { tag: WriteSourceTag.Instance, name: instanceOf(state, scope) } : { tag: WriteSourceTag.Occurrence, key: owner };
+}
+
+/**
+ * Lean's `State.occurrenceSource`: the source of a write the occurrence `id` makes; `scopeSource` of its scope occurrence
+ * where it no longer stands, so naming a source refuses nothing.
+ */
+export function occurrenceSource(state: State, id: OccurrenceId): WriteSource {
+  const occurrence = occurrenceOf(state, id);
+  return occurrence === null ? scopeSource(state, occurrenceIdScope(id)) : { tag: WriteSourceTag.Occurrence, key: keyOf(state, occurrence) };
+}
+
 /** Lean's `State.refsOf`: the reference index of `state`'s occurrences, built in one pass, what the bulk renaming writes. */
 export function refsOf(state: State): RefIndex {
   return orderedEntries(state.occurrences).reduce<RefIndex>((refs, [, occurrence]) =>
@@ -686,6 +750,119 @@ export function refsOf(state: State): RefIndex {
 export function refsErase(state: State, refs: RefIndex, id: OccurrenceId): RefIndex {
   const occurrence = orderedGet(state.occurrences, id, compareOccurrenceId);
   return occurrence === undefined ? refs : orderedErase(refs, keyOf(state, occurrence), compareOccurrenceKey);
+}
+
+/** The writes `source`, a draft or a transition, holds. */
+export function writeFacts(source: Readonly<{ writes?: readonly WriteFact[] }>): readonly WriteFact[] {
+  return source.writes ?? [];
+}
+
+const writesField = (writes: readonly WriteFact[]): { writes?: readonly WriteFact[] } => writes.length === 0 ? {} : { writes };
+const instanceScope = (name: InstanceName): ScopeName => ({ tag: ScopeNameTag.Instance, name });
+const instanceSource = (name: InstanceName): WriteSource => ({ tag: WriteSourceTag.Instance, name });
+
+/** Lean's `entryFacts`: the journal facts of `bindings` entering the scope `scope` names, whose own variables were `held`. */
+export function entryFacts(scope: ScopeName, source: WriteSource, held: Variables, bindings: readonly Binding[]): WriteFact[] {
+  return bindings.map(([name, value]) =>
+    ({ scope, name, kind: orderedHas(held, name, compareStrings) ? VariableEvent.Update : VariableEvent.Create, value, source }));
+}
+
+/**
+ * Lean's `State.instanceIndex?`: the zero-based index of the Multi-Instance instance whose scope occurrence is `scope`,
+ * with its body's key: the item the body's run lists as running there (`runActiveIndex`), so from the `setRun` that
+ * records its begin until the `runFill` that counts it. `null` for any other scope occurrence, a compensation context in
+ * the body's scope included.
+ */
+function instanceIndex(state: State, scope: ScopeOccurrenceId): readonly [OccurrenceKey, number] | null {
+  const parent = scopeParent(scope);
+  const body = parent === null ? null : scopeOf(state, parent)?.occurrence ?? null;
+  if (body === null) return null;
+  const run = orderedGet(state.slots.multiInstances, body, compareOccurrenceId);
+  const index = run === undefined ? null : runActiveIndex(run, scope);
+  const owner = occurrenceOf(state, body);
+  return index === null || owner === null ? null : [keyOf(state, owner), index];
+}
+
+/**
+ * Lean's `State.scopeName?`: what publication calls the standing scope occurrence `scope`, the one naming `publish.ts` and
+ * the journal's writes share. `null` where its owner is gone or nothing names it, as for an instance its run does not
+ * list yet.
+ */
+export function scopeNamed(state: State, scope: ScopeOccurrence): ScopeName | null {
+  if (scope.calledInstance !== null || scope.element === null) return instanceScope(instanceOf(state, scope.id));
+  if (scope.occurrence !== null) {
+    const owner = occurrenceOf(state, scope.occurrence);
+    return owner === null ? null : { tag: ScopeNameTag.Occurrence, key: keyOf(state, owner) };
+  }
+  const record = compensationsRestoredIn(state.slots.compensation, scope.id);
+  if (record !== null) return { tag: ScopeNameTag.Context, subject: record.occurrence };
+  const found = instanceIndex(state, scope.id);
+  return found === null ? null : { tag: ScopeNameTag.Item, body: found[0], index: found[1] };
+}
+
+/**
+ * Lean's `State.scopeName`: `scopeNamed` of the scope occurrence `scope`, its process instance where it has no name, so
+ * that recording a write refuses nothing.
+ */
+function scopeName(state: State, scope: ScopeOccurrenceId): ScopeName {
+  const entry = scopeOf(state, scope);
+  return (entry === null ? null : scopeNamed(state, entry)) ?? instanceScope(instanceOf(state, scope));
+}
+
+/** Lean's `State.recordWrites`: the journal facts `facts` of the running micro-step's writes, a plain edit of the draft. */
+export function recordWrites(state: State, facts: readonly WriteFact[]): State {
+  return facts.length === 0 ? state : { ...state, draft: { ...state.draft, writes: [...writeFacts(state.draft), ...facts] } };
+}
+
+/** Lean's `State.recordDropped`: the running micro-step's dropped firings `facts`, a plain edit of the draft. */
+export function recordDropped(state: State, facts: readonly DroppedFact[]): State {
+  return facts.length === 0 ? state : { ...state, draft: { ...state.draft, dropped: [...(state.draft.dropped ?? []), ...facts] } };
+}
+
+/** Lean's `State.recordDecision`: the running micro-step's decision `fact`, a plain edit of the draft. */
+export function recordDecision(state: State, fact: DecisionFact): State {
+  return { ...state, draft: { ...state.draft, decisions: [...(state.draft.decisions ?? []), fact] } };
+}
+
+/**
+ * Lean's `State.recordWrite`: the journal fact that `source` sets `name` in `scope`'s own variables to `value`, or removes
+ * it where `value` is null; recorded before the write itself, whose kind it reads off the variables held.
+ */
+export function recordWrite(state: State, scope: ScopeOccurrenceId, name: string, value: Value | null, source: WriteSource): State {
+  const kind = value === null ? VariableEvent.Delete
+    : orderedHas(ownVariableSet(state, scope), name, compareStrings) ? VariableEvent.Update : VariableEvent.Create;
+  return recordWrites(state, [{ scope: scopeName(state, scope), name, kind, value, source }]);
+}
+
+/**
+ * Lean's `State.recordOwned`: the journal facts of the scope occurrence the occurrence `owner` is about to enter with
+ * `locals`, its own writer: named by its owner, so recorded before it is entered. Like every entry's facts they go to the
+ * draft alone, never to `State.writes`, so no Conditional reads them as a write and nothing is released.
+ */
+export function recordOwned(state: State, owner: Occurrence, locals: readonly Binding[]): State {
+  if (locals.length === 0) return state;
+  const key = keyOf(state, owner);
+  return recordWrites(state, entryFacts({ tag: ScopeNameTag.Occurrence, key }, { tag: WriteSourceTag.Occurrence, key }, null,
+    variableList(variablesOfBindings(locals))));
+}
+
+/**
+ * Lean's `State.recordSnapshot`: the journal facts of the compensation context entered with the snapshot
+ * `restored` of `subject`, as `recordOwned`: named before a run holds the context, which is what names it later
+ * (`scopeNamed`), and written by `subject`, whose execution CIB copies the variables from
+ * (`CompensationUtil.java:110-122`, recorded there when the subject completes).
+ */
+export function recordSnapshot(state: State, subject: OccurrenceKey, restored: Variables): State {
+  return recordWrites(state, entryFacts({ tag: ScopeNameTag.Context, subject }, { tag: WriteSourceTag.Occurrence, key: subject }, null,
+    variableList(restored)));
+}
+
+/**
+ * Lean's `State.bindingFacts`: the journal facts of `bindings` that `source` adds to the variables `scope` holds already
+ * (`bindLocals`), read before they are bound and, as `recordOwned`'s, no write a Conditional reads.
+ */
+export function bindingFacts(state: State, scope: ScopeOccurrenceId, bindings: readonly Binding[], source: WriteSource): WriteFact[] {
+  return entryFacts(scopeName(state, scope), source, ownVariableSet(state, scope), bindings);
 }
 
 /** The journal fact that `occurrence` started under `parent`, at the moment it begins. */
@@ -703,6 +880,8 @@ export function recordEnd(state: State, key: OccurrenceKey, terminal: Terminal):
  * Begin what `request` names: its reservation, placed in the request's scope, or a fresh occurrence numbered under
  * `role`. A reservation keeps its activation, so an armed subscription's number is its occurrence's number; one keyed
  * in another scope occurrence (an Event Sub-Process start, reserved in the parent) takes the unit's next issue there (DC26).
+ * Its published parent is looked up from the scope occurrence it is published in, a compensation handler's being its
+ * continuation's (`continuationHome`).
  */
 export function beginOccurrence(
   state: State,
@@ -710,7 +889,7 @@ export function beginOccurrence(
   role: ActivationRole,
   sourceType: string,
 ): readonly [State, Occurrence] {
-  const parent = parentKey(state, request.scope);
+  const parent = parentKey(state, continuationHome(request.continuation) ?? request.scope);
   const reserved = request.reserved === null ? null : occurrenceOf(state, request.reserved);
   let current = state;
   let occurrence: Occurrence;
@@ -738,6 +917,7 @@ export function beginOccurrence(
       continuation: flowContinuation,
       incoming: null,
       begun: true,
+      released: null,
     };
   }
   const begun: Occurrence = { ...occurrence, scope: request.scope, continuation: request.continuation, incoming: request.incoming, begun: true };
@@ -773,21 +953,27 @@ export function issueItem(state: State, occurrence: OccurrenceId, role: ItemRole
   return [issued, { occurrence, role, ordinal }];
 }
 
-/** Add `item` under its own key, replacing an item with that key. */
-export function putItem(state: State, item: OpenItem): State {
+/** Add `item`, an item of `occurrence`, under its own key, replacing an item with that key, and journal that it opened. */
+export function putItem(state: State, item: OpenItem, occurrence: Occurrence): State {
   const held = itemAt(state.openItems, item.id);
   const replaced = held === undefined ? [] : openItemBusy(held);
   const idled = idleReport(state.idled, issuerUnit(state), replaced);
   const indexes = itemIndexesMoved(state, item.id, held, item);
   const reporting = reachReported(state, () => [...openItemReach(item), ...openItemReach(held)].map(([at]) => at));
-  return { ...state, openItems: insertItem(state.openItems, item), ...indexes, busyCount: busyUnmark(busyMark(state.busyCount, openItemBusy(item)), replaced), idled, reporting };
+  const draft = { ...state.draft, opened: [...(state.draft.opened ?? []), { occurrence: keyOf(state, occurrence), kind: item.kind }] };
+  return { ...state, draft, openItems: insertItem(state.openItems, item), ...indexes, busyCount: busyUnmark(busyMark(state.busyCount, openItemBusy(item)), replaced), idled, reporting };
 }
 
-/** An item waiting for the begun `occurrence`, with its key, which a reader of the item just opened looks it up by. */
+/**
+ * An item waiting for the begun `occurrence`, with its key, which a reader of the item just opened looks it up by. Its kind
+ * is the one a job created in the occurrence's instance takes (R-31, `openKindCreated`), as every opener's is, so an
+ * intermediate Timer catch's Timer under a suspended Timer job definition opens suspended (`JobDeclaration.java:90-104`).
+ */
 export function openItemKey(state: State, kind: OpenKind, occurrence: Occurrence): readonly [State, ItemKey] {
+  const created = openKindCreated((definition) => definitionSuspended(state, occurrence.scope, definition), occurrence.element, kind);
   const [positioned, position] = issuePosition(state);
   const [issued, id] = issueItem(positioned, occurrence.id, ItemRole.Wait);
-  return [putItem(issued, { id, position, kind, element: occurrence.element, scope: occurrence.scope, attachedTo: null, passive: false }), id];
+  return [putItem(issued, { id, position, kind: created, element: occurrence.element, scope: occurrence.scope, site: waitSite }, occurrence), id];
 }
 
 /** An item waiting for the begun `occurrence`. */
@@ -796,23 +982,80 @@ export function openItem(state: State, kind: OpenKind, occurrence: Occurrence): 
 }
 
 /**
- * A subscription item for `element`, with a fresh reservation numbered on the element's `role` counter (a job's on its job
- * counter, `openJob`); `host` is the occurrence it hangs on.
+ * A subscription item for `element` at `site`, with a fresh reservation numbered on the counter the site names
+ * (`siteRole`: a job's on its job counter, `openJob`).
  */
 export function openSubscription(
   state: State,
   kind: OpenKind,
   element: ElementId,
   scope: ScopeOccurrenceId,
-  host: OccurrenceId | null,
-  passive: boolean,
-  role: ActivationRole = ActivationRole.Element,
+  site: ItemSite,
+  released: FlowSource | null = null,
 ): readonly [State, OpenItem] {
-  const [reserved, occurrence] = reserve(state, element, scope, role);
+  const created = openKindCreated((definition) => definitionSuspended(state, scope, definition), element, kind);
+  const [reserved, occurrence] = reserve(state, element, scope, siteRole(site), flowContinuation, released);
   const [positioned, position] = issuePosition(reserved);
   const [issued, id] = issueItem(positioned, occurrence.id, ItemRole.Subscription);
-  const item: OpenItem = { id, position, kind, element, scope, attachedTo: host, passive };
-  return [putItem(issued, item), item];
+  const item: OpenItem = { id, position, kind: created, element, scope, site };
+  return [putItem(issued, item, occurrence), item];
+}
+
+/**
+ * Lean's `State.openInstanceJob`: a Multi-Instance instance staged at its generation behind its `asyncBefore` job (R-01):
+ * a fresh reservation of `element` on its own counter in the instance's scope occurrence, continuing into the body
+ * `body`, and its job at the `Staged` site, the one opener that pairs that phase, site, counter and continuation (hub
+ * class H5). Its run begins the reservation (`fireInstance` in `feature/subscriptions.ts`). `priority` is the one its
+ * creator evaluated (`instancePriorities` in `feature/multi-instance.ts`).
+ */
+export function openInstanceJob(
+  state: State, dueMs: number, priority: string | null, element: ElementId, scope: ScopeOccurrenceId, body: OccurrenceId,
+): readonly [State, OpenItem] {
+  const [reserved, held] = reserve(state, element, scope, ActivationRole.Element, { tag: ContinuationTag.MultiInstance, body });
+  const [positioned, position] = issuePosition(reserved);
+  const [issued, id] = issueItem(positioned, held.id, ItemRole.Subscription);
+  const detail = { phase: { tag: JobPhaseTag.Staged } as const, dueMs, retries: null, failures: 0, ...(priority === null ? {} : { priority }), cancellable: false, incidentHeld: false };
+  const kind = openKindCreated((definition) => definitionSuspended(state, scope, definition), element, { tag: OpenKindTag.Job, detail });
+  const item: OpenItem = { id, position, kind, element, scope, site: { tag: ItemSiteTag.Staged } };
+  return [putItem(issued, item, held), item];
+}
+
+/**
+ * Lean's `State.openInstanceAfterJob`: a Multi-Instance instance's `asyncAfter` job (R-04), opened once the instance
+ * completed: a fresh reservation of `element` on its job counter in the instance's scope occurrence `scope`, continuing
+ * into the body `body`, and its job at the job site in the `Counted` phase, the one opener that pairs that phase, site,
+ * counter and continuation (hub class H5). Its run completes the anchor by no flow (`fireJob` in
+ * `feature/subscriptions.ts`), whose continuation counts the instance. `priority` is the one its creator evaluated
+ * (`instanceCompleted` in `feature/multi-instance.ts`).
+ */
+export function openInstanceAfterJob(
+  state: State, dueMs: number, priority: string | null, element: ElementId, scope: ScopeOccurrenceId, body: OccurrenceId,
+): readonly [State, OpenItem] {
+  const [reserved, anchor] = reserve(state, element, scope, ActivationRole.Job, { tag: ContinuationTag.MultiInstance, body });
+  const [positioned, position] = issuePosition(reserved);
+  const [issued, id] = issueItem(positioned, anchor.id, ItemRole.Subscription);
+  const detail = { phase: { tag: JobPhaseTag.Counted } as const, dueMs, retries: null, failures: 0, ...(priority === null ? {} : { priority }), cancellable: false, incidentHeld: false };
+  const kind = openKindCreated((definition) => definitionSuspended(state, scope, definition), element, { tag: OpenKindTag.Job, detail });
+  const item: OpenItem = { id, position, kind, element, scope, site: { tag: ItemSiteTag.Job } };
+  return [putItem(issued, item, anchor), item];
+}
+
+/**
+ * Lean's `State.openHandlerJob`: a Compensation Event Sub-Process's `asyncBefore` job (R-07), stood in its handler context
+ * `context`, the scope occurrence `beginHandler` in `feature/compensation.ts` entered for the handler `element` below the
+ * run's scope occurrence: a subscription on the handler's job counter there at the job site in the `Handler` phase, the
+ * one opener of that phase (hub class H5). Its law takes the context to be entered for the handler (Lean's
+ * `JobPhase.Stands`), so the job's run reads the run off the key (`fireJob` in `feature/subscriptions.ts`). `priority` is
+ * the one its creator evaluated (`jobPriority` in `hooks.ts`).
+ */
+export function openHandlerJob(
+  state: State, dueMs: number, priority: string | null, element: ElementId, context: ScopeOccurrenceId,
+): readonly [State, OpenItem] {
+  const detail = {
+    phase: { tag: JobPhaseTag.Handler } as const, dueMs, retries: null, failures: 0, ...(priority === null ? {} : { priority }),
+    cancellable: false, incidentHeld: false,
+  };
+  return openSubscription(state, { tag: OpenKindTag.Job, detail }, element, context, { tag: ItemSiteTag.Job });
 }
 
 export function closeItem(state: State, id: ItemKey): State {
@@ -826,7 +1069,7 @@ export function closeItem(state: State, id: ItemKey): State {
 
 /**
  * Enter a new scope occurrence of `element` inside `parent`, with the given local variables (`variablesOfBindings`). The scope belongs
- * to `occurrence`, when it has one.
+ * to `occurrence`, when it has one, and is its frame where `frame` says so (`ScopeOccurrence.frame`).
  */
 export function enterScope(
   state: State,
@@ -834,12 +1077,13 @@ export function enterScope(
   parent: ScopeOccurrenceId,
   locals: readonly Binding[],
   occurrence: OccurrenceId | null,
+  frame = false,
 ): readonly [State, ScopeOccurrenceId] {
   const [issued, ordinal] = issue(state, { tag: ClaimSlotTag.Scope, slot: { parent, element } });
   const id = childScope(parent, element, ordinal);
   const [positioned, position] = issuePosition(issued);
   const replaced = scopeOf(state, id), unmarked = [scopeOccurrenceParent(replaced)].flatMap((parent) => parent ?? []);
-  const entry: ScopeOccurrence = { id, element, position, occurrence, calledInstance: null };
+  const entry: ScopeOccurrence = { id, element, position, occurrence, calledInstance: null, frame };
   return [
     {
       ...positioned,
@@ -854,6 +1098,19 @@ export function enterScope(
     },
     id,
   ];
+}
+
+/**
+ * Bind `locals` in `scope`'s own variables, the later of two bindings of one name winning, and log no write: a feature's
+ * own locals that its behaviour sets and no Conditional or release reads as a write, as a Multi-Instance body's counters
+ * (`MultiInstanceActivityBehavior:196-198`).
+ */
+export function bindLocals(state: State, scope: ScopeOccurrenceId, locals: readonly Binding[]): State {
+  return {
+    ...state,
+    variables: orderedInsert(state.variables, scope,
+      locals.reduce((set, [name, value]) => insertVariable(set, name, value), ownVariableSet(state, scope)), compareScopeOccurrenceId),
+  };
 }
 
 /**
@@ -901,4 +1158,31 @@ export function visible(state: State, program: Program, scope: ScopeOccurrenceId
     current = scopeParent(frame);
   }
   return out;
+}
+
+/**
+ * Lean's `State.eventFrame`: whether the scope occurrence `entry` is an Event's frame (R-16), which holds the Event's locals
+ * and is no level of the process: nothing but a compensation run a throw started lies in one.
+ */
+export function eventFrame(program: Program, entry: ScopeOccurrence): boolean {
+  if (entry.calledInstance !== null || entry.element === null) return false;
+  const element = programElement(program, entry.element);
+  return element !== null && elementEvent(element) !== null;
+}
+
+/**
+ * Lean's `State.publishedIn`: the scope occurrence a compensation handler begun in a context below `scope` is published
+ * in: the nearest from `scope` outward that is neither an Event's frame nor without an occurrence of its own, as a context
+ * is. CIB reads a handler's parent activity instance past the throwing execution
+ * (`DefaultHistoryEventProducer.java:104-105`, `CompensationBehavior#getParentActivityInstanceId`), though the handler runs
+ * below it and reads its locals.
+ */
+export function publishedIn(state: State, program: Program, scope: ScopeOccurrenceId): ScopeOccurrenceId {
+  for (let current = scope; ;) {
+    const entry = scopeOf(state, current);
+    const outer = current === root ? null : scopeParent(current);
+    const passed = entry !== null && entry.calledInstance === null && (entry.occurrence === null || eventFrame(program, entry));
+    if (!passed || outer === null || !stands(state, outer)) return current;
+    current = outer;
+  }
 }

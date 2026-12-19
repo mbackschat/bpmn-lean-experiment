@@ -1,5 +1,5 @@
 /**
- * The checked-cache build's offer queue: `reofferIndexed`, its offer at each quiescent point checked against `reoffer`'s
+ * The checked-cache build's offer queue: `readyIndexed`, its round at each quiescent point checked against `readyJoins`'
  * (`quiescent`). The other value exports of the kernel's `step/offer-queue.js` are re-exported by name, so a new one
  * fails the load instead of going missing.
  */
@@ -13,8 +13,8 @@ const offer = await import(new URL("./step/offer.js", kernelUrl).href) as typeof
 
 export const { offerQueueMarkReported, offerQueuePending } = real;
 
-export const reofferIndexed: typeof real.reofferIndexed = (hooks, ctx, log, state, queue) => {
-  const read = real.reofferIndexed(hooks, ctx, log, state, queue);
-  quiescent(read[0], () => offer.reoffer(hooks, ctx, state));
+export const readyIndexed: typeof real.readyIndexed = (hooks, ctx, log, state, queue) => {
+  const read = real.readyIndexed(hooks, ctx, log, state, queue);
+  quiescent(read[0], () => offer.readyJoins(hooks, ctx, state));
   return read;
 };

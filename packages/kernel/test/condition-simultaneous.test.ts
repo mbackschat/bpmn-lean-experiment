@@ -5,8 +5,9 @@
  * and CIB takes one no profile selects (CIB-LIM-0053), so the input's ranking `conditionChoices` decides each contest
  * ([subscriptions semantics](../../../docs/kernel/semantics/SUBSCRIPTIONS-SEMANTICS-SPEC.md#conditions)); a contest it
  * leaves undecided refuses the input as `unsupported`, and one true item, or items none withdraws, commit unranked. A
- * ranking that puts a firing before an interruption of the region where its handler continues is refused as
- * `interrupted-before-wait` (CIB-LIM-0055).
+ * ranking that puts a firing before an interruption of the region where its handler continues consumes that firing and
+ * journals it as dropped under `OvertakenFiring.dropped`, and is refused as `interrupted-before-wait` under `refused`,
+ * which the CIB profiles select (CIB-LIM-0055).
  *
  * `amount >= 1000` and `amount >= 500` are the two predicates; `amount` is unset at the start unless a case gives it.
  * The oracle is the occurrences the last input began (its journal), since a later cancellation can hide a firing.
@@ -23,7 +24,10 @@ import {
 } from "./admission-refusal-support.ts";
 import type { Json } from "./admission-refusal-support.ts";
 
-const options = { evaluator: "juel", conditionalRetrigger: "eachWrite", abnormalScopeEnd: "completesNormally", submission: "installsVariables" };
+const options = {
+  evaluator: "juel", conditionalRetrigger: "eachWrite", abnormalScopeEnd: "completesNormally", interruptedScopeEnd: "completed", submission: "installsVariables",
+  overtakenFiring: "dropped",
+};
 
 const atLeast = (threshold: number): Json => ({
   condition: {
@@ -40,8 +44,8 @@ const holds = (name: string, filter: string | null = null): Json => ({
   condition: { payload: { condition: juel({ identifier: { name } }), variableName: filter, variableEvents: [] } },
 });
 
-function admitted(json: Json, variables: readonly string[] = ["amount"]): Program {
-  const decoded = decodeProgram(wired(withOptions({ ...json, variables }, options)));
+function admitted(json: Json, variables: readonly string[] = ["amount"], over: Json = {}): Program {
+  const decoded = decodeProgram(wired(withOptions({ ...json, variables }, { ...options, ...over })));
   assert.ok(decoded.ok, decoded.ok ? "" : decoded.refusal);
   assert.equal(admit(decoded.value), null);
   return decoded.value;
@@ -86,6 +90,13 @@ const begun = (outcome: Outcome, among: readonly string[]): string[] => {
   return outcome.value.journal.flatMap((transition) => transition.started.map((fact) => fact.occurrence.element))
     .filter((element) => among.includes(element));
 };
+/** The firings the last input dropped, each with the firing that overtook it. */
+const dropped = (outcome: Outcome): [string, string][] => {
+  assert.ok(outcome.ok, JSON.stringify(outcome));
+  return outcome.value.journal.flatMap((transition) => transition.dropped ?? [])
+    .map((fact) => [fact.occurrence.element, fact.interruptedBy.element]);
+};
+const interrupted = refused("interrupted-before-wait");
 
 /** `S -> P`, a Parallel fork to the Event-Based Gateway `G` with arms `C1` (`>= 1000`) and `C2` (`>= 500`), and to the
  * User Task `W`, which writes `amount`. */
@@ -152,11 +163,11 @@ test("an interrupting and a non-interrupting boundary true together fire in the 
 
 /** `S -> T -> E`, `T` a User Task, with the Conditional Event Sub-Processes `H1` (`>= 1000`, interrupting) and `H2`
  * (`>= 500`). */
-const handlers = (secondInterrupts: boolean): Program => admitted(withFlows(
+const handlers = (secondInterrupts: boolean, over: Json = {}): Program => admitted(withFlows(
   append(replace(base(), "T", activity("T", userWork())),
     scope("H1", eventSubProcess(atLeast(1000), true)), start("HS1", atLeast(1000), [], "H1"), end("HE1", "none", "H1"),
     scope("H2", eventSubProcess(atLeast(500), secondInterrupts)), start("HS2", atLeast(500), [], "H2"), end("HE2", "none", "H2")),
-  flow("h1", "HS1", "HE1"), flow("h2", "HS2", "HE2")));
+  flow("h1", "HS1", "HE1"), flow("h2", "HS2", "HE2")), ["amount"], over);
 
 test("two interrupting Event Sub-Process starts made true by one write refuse the input unranked and fire the ranked one", () => {
   assert.deepEqual(run(handlers(true), [begin(), complete("T", amount(2000))]), refused("conditions-simultaneous"));
@@ -167,28 +178,36 @@ test("two interrupting Event Sub-Process starts made true by one write refuse th
 
 test("an interrupting and a non-interrupting Event Sub-Process start fire in the ranked order, the interrupting one first", () => {
   assert.deepEqual(run(handlers(false), [begin(), complete("T", amount(2000))]), refused("conditions-simultaneous"));
-  assert.deepEqual(run(handlers(false), [begin(), complete("T", amount(2000), ranked("HS2", "HS1"))]), refused("interrupted-before-wait"),
-    "the interrupting start clears the scope the non-interrupting handler begins in before it reaches its wait");
+  const overtaken = [begin(), complete("T", amount(2000), ranked("HS2", "HS1"))];
+  const result = run(handlers(false), overtaken);
+  assert.deepEqual(begun(result, ["H1", "H2"]), ["H1"], "the interrupting start clears the scope before the other handler begins in it");
+  assert.deepEqual(dropped(result), [["HS2", "HS1"]]);
+  assert.deepEqual(run(handlers(false, { overtakenFiring: "refused" }), overtaken), interrupted);
   assert.deepEqual(begun(run(handlers(false), [begin(), complete("T", amount(2000), ranked("HS1", "HS2"))]), ["H1", "H2"]), ["H1"]);
 });
 
 /** `S -> P`, a Parallel fork to the User Task `W` and to the Sub-Process `R` with the interrupting boundary `BO`
  * (`>= 500`), inside which the User Task `T2` carries the boundary `BI` (`>= 1000`, interrupting unless stated). */
-const nested = (innerInterrupts: boolean): Program => admitted(withFlows(
+const nested = (innerInterrupts: boolean, over: Json = {}): Program => admitted(withFlows(
   append(replace(base(), "T", gateway("P", "parallel", { outgoing: ["p1", "p2"] })),
     activity("W", userWork()), end("EW"),
     scope("R", "embedded", {}, { boundaries: [boundary("BO", atLeast(500), { outgoing: ["bo"] })] }), end("ER"), activity("HO", userWork()), end("EHO"),
     start("RS", null, [], "R"), activity("T2", userWork(), { boundaries: [boundary("BI", atLeast(1000), { outgoing: ["bi"], interrupting: innerInterrupts })] }, "R"),
     end("RE", "none", "R"), activity("HI", userWork(), {}, "R"), end("EHI", "none", "R")),
   flow("p0", "S", "P"), flow("pe", "P", "E"), flow("p1", "P", "W"), flow("p2", "P", "R"), flow("w1", "W", "EW"), flow("r1", "R", "ER"),
-  flow("bo", "BO", "HO"), flow("ho", "HO", "EHO"), flow("rs", "RS", "T2"), flow("t2", "T2", "RE"), flow("bi", "BI", "HI"), flow("hi", "HI", "EHI")));
+  flow("bo", "BO", "HO"), flow("ho", "HO", "EHO"), flow("rs", "RS", "T2"), flow("t2", "T2", "RE"), flow("bi", "BI", "HI"), flow("hi", "HI", "EHI")),
+  ["amount"], over);
 
 test("an outer boundary and an inner one inside its host true at one write fire in the ranked order, outer first", () => {
   for (const inner of [true, false]) {
     assert.deepEqual(run(nested(inner), [begin(), complete("W", amount(2000))]), refused("conditions-simultaneous"), "unranked");
     assert.deepEqual(begun(run(nested(inner), [begin(), complete("W", amount(2000), ranked("BO"))]), ["BO", "BI"]), ["BO"]);
-    assert.deepEqual(run(nested(inner), [begin(), complete("W", amount(2000), ranked("BI", "BO"))]), refused("interrupted-before-wait"),
-      "the outer interruption removes the Sub-Process the inner boundary's token leaves into");
+    const overtaken = [begin(), complete("W", amount(2000), ranked("BI", "BO"))];
+    const result = run(nested(inner), overtaken);
+    assert.deepEqual(begun(result, ["BO", "BI", "HI"]), ["BO"], "the outer interruption removes the Sub-Process the inner token would leave into");
+    assert.deepEqual(dropped(result), [["BI", "BO"]]);
+    assert.deepEqual(open(result), open(run(nested(inner), [begin(), complete("W", amount(2000), ranked("BO"))])), "the state the outer one alone leaves");
+    assert.deepEqual(run(nested(inner, { overtakenFiring: "refused" }), overtaken), interrupted);
     assert.deepEqual(run(nested(inner), [begin(), complete("W", amount(2000), ranked("BI"))]), refused("conditions-simultaneous"));
   }
   assert.deepEqual(begun(run(nested(true), [begin(), complete("W", amount(700))]), ["BO", "BI"]), ["BO"], "only the outer is true");
@@ -196,13 +215,13 @@ test("an outer boundary and an inner one inside its host true at one write fire 
 
 /** `S -> R`, the Sub-Process `R` with the interrupting boundary `BO` (`>= 500`) around the User Task `T2`, inside which
  * the Event Sub-Process `HN` (non-interrupting unless stated) starts at `SN` (`>= 1000`) and begins `WN`. */
-const crossArming = (innerInterrupts: boolean): Program => admitted(withFlows(
+const crossArming = (innerInterrupts: boolean, over: Json = {}): Program => admitted(withFlows(
   append(replace(base(), "T", scope("R", "embedded", {}, { boundaries: [boundary("BO", atLeast(500), { outgoing: ["bo"] })] })),
     activity("HO", userWork()), end("EHO"), start("RS", null, [], "R"), activity("T2", userWork(), {}, "R"), end("RE", "none", "R"),
     scope("HN", eventSubProcess(atLeast(1000), innerInterrupts), {}, {}, "R"), start("SN", atLeast(1000), [], "HN"),
     activity("WN", userWork(), {}, "HN"), end("EN", "none", "HN")),
   flow("s1", "S", "R"), flow("r1", "R", "E"), flow("bo", "BO", "HO"), flow("ho", "HO", "EHO"), flow("rs", "RS", "T2"),
-  flow("t2", "T2", "RE"), flow("n1", "SN", "WN"), flow("n2", "WN", "EN")));
+  flow("t2", "T2", "RE"), flow("n1", "SN", "WN"), flow("n2", "WN", "EN")), ["amount"], over);
 
 test("a host's boundary and an Event Sub-Process start of the scope it opens, true when it is entered, are one contest", () => {
   for (const inner of [false, true]) {
@@ -212,8 +231,11 @@ test("a host's boundary and an Event Sub-Process start of the scope it opens, tr
         "the interrupting start withdraws its scope host's boundary (#100)");
       assert.deepEqual(begun(run(crossArming(inner), [begin(amount(2000), ranked("SN"))]), ["HN", "BO"]), ["HN"]);
     } else {
-      assert.deepEqual(run(crossArming(inner), [begin(amount(2000), ranked("SN", "BO"))]), refused("interrupted-before-wait"),
-        "the boundary removes the scope the inner handler begins in");
+      const overtaken = [begin(amount(2000), ranked("SN", "BO"))];
+      const result = run(crossArming(inner), overtaken);
+      assert.deepEqual(begun(result, ["HN", "BO"]), ["BO"], "the boundary removes the scope the inner handler begins in");
+      assert.deepEqual(dropped(result), [["SN", "BO"]]);
+      assert.deepEqual(run(crossArming(inner, { overtakenFiring: "refused" }), overtaken), interrupted);
       assert.deepEqual(run(crossArming(inner), [begin(amount(2000), ranked("SN"))]), refused("conditions-simultaneous"));
     }
     assert.deepEqual(begun(run(crossArming(inner), [begin(amount(2000), ranked("BO"))]), ["HN", "BO"]), ["BO"]);

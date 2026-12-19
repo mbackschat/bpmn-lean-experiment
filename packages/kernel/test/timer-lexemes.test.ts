@@ -25,7 +25,7 @@ const catchEvent = (id: string, schedule: Json, incoming: string, outgoing: stri
     payload: {
       role: { catch: { subscription: { trigger: { timer: { payload: { schedule, exclusive: null } } }, outputs: [], alternatives: [], parallelMultiple: false, definitionRefs: [], dataOutputs: [] } } },
       placement: "intermediate", incoming: [incoming], outgoing: [outgoing], alternativeThrows: [], definitionRefs: [],
-      envelope: { asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], inputs: [], outputs: [], priorities: { job: null, task: null } },
+      envelope: { asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], inputs: [], outputs: [], priorities: { job: null, task: null }, listeners: [] },
     },
   },
 });
@@ -33,17 +33,17 @@ const catchEvent = (id: string, schedule: Json, incoming: string, outgoing: stri
 /** `Start → [Delay →] Wait → End`; `Delay` waits `delay` first, so `Wait` arms at a later logical time. */
 function programJson(schedule: Json, delay: string | null): Json {
   const elements: Json[] = [
-    { start: { header: header("Start", "startEvent"), payload: { subscription: null, outgoing: ["f0"], initiator: null, form: { key: null, fields: [], ref: null }, envelope: { asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], inputs: [], outputs: [], priorities: { job: null, task: null } } } } },
+    { start: { header: header("Start", "startEvent"), payload: { subscription: null, outgoing: ["f0"], initiator: null, form: { key: null, fields: [], ref: null }, envelope: { asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], inputs: [], outputs: [], priorities: { job: null, task: null }, listeners: [] } } } },
     catchEvent("Wait", schedule, delay === null ? "f0" : "f1", "f2"),
-    { event: { header: header("End", "endEvent"), payload: { role: { throw: { record: "none" } }, placement: "finish", incoming: ["f2"], outgoing: [], alternativeThrows: [], definitionRefs: [], envelope: { asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], inputs: [], outputs: [], priorities: { job: null, task: null } } } } },
+    { event: { header: header("End", "endEvent"), payload: { role: { throw: { record: "none" } }, placement: "finish", incoming: ["f2"], outgoing: [], alternativeThrows: [], definitionRefs: [], envelope: { asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], inputs: [], outputs: [], priorities: { job: null, task: null }, listeners: [] } } } },
   ];
   const flows: Json[] = [
-    { id: "f0", source: "Start", target: delay === null ? "Wait" : "Delay", condition: null, immediate: true },
-    { id: "f2", source: "Wait", target: "End", condition: null, immediate: true },
+    { id: "f0", source: "Start", target: delay === null ? "Wait" : "Delay", condition: null, immediate: true, listeners: [] },
+    { id: "f2", source: "Wait", target: "End", condition: null, immediate: true, listeners: [] },
   ];
   if (delay !== null) {
     elements.push(catchEvent("Delay", { duration: { value: literal(delay) } }, "f0", "f1"));
-    flows.push({ id: "f1", source: "Delay", target: "Wait", condition: null, immediate: true });
+    flows.push({ id: "f1", source: "Delay", target: "Wait", condition: null, immediate: true, listeners: [] });
   }
   return { ...slice, variables: [], processes: [], elements, flows };
 }
@@ -165,7 +165,7 @@ for (const [schedule, code] of refused) {
  */
 const cibAdmits = (schedule: Json): string | null => {
   const json = programJson(schedule, null);
-  const result = decodeProgram({ ...json, options: { ...(json.options as Json), malformedTimer: "rollsBackArming" } });
+  const result = decodeProgram({ ...json, options: { ...(json.options as Json), branchSchedule: "declarationDepthFirst", malformedTimer: "rollsBackArming" } });
   assert.ok(result.ok, result.ok ? "" : result.refusal);
   return admit(result.value);
 };

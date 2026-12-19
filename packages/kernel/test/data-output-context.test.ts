@@ -21,7 +21,7 @@ import type { Json } from "./admission-refusal-support.ts";
 const str = (value: string): Json => ({ kind: "string", value });
 const envelope = (...outputs: Json[]): Json => ({ inputs: [mapping("captured", literalValue(str("from-input")))], outputs });
 
-const cib = { submission: "installsVariables", undeclaredWrite: "atInstanceRoot", effectResultValues: "activityLocals" };
+const cib = { submission: "installsVariables", undeclaredWrite: "atInstanceRoot", localValues: "activityLocals" };
 
 function program(work: Json, outputContext: string, ...outputs: Json[]): Json {
   return wired(withOptions(task(activity("T", work, envelope(...outputs)))(base()), { ...cib, outputContext }));

@@ -16,30 +16,21 @@ public section
 
 namespace Kernel
 
-/-- The names through which a write may turn a condition from true to false: none for `isPresent`, since no write of a
-closure removes a name (only a variable command does, `Kernel.Step.Inputs`) and an explicit null counts as present. -/
-def falsifiable : Expression → NameSet
-  | .simpleBoolean (.isPresent _) => {}
-  | expression => expressionReads expression
-
 /-- The names through which a write ordered against the opening (`opening`) or the end of a Conditional subscription
-with `trigger` may change what it fires, value-blind. Against the opening, under `edge` those that may turn the
-condition false (`falsifiable`), since a write that can only turn it true fires it after the opening as it would on
-arrival; that holds only without a filter, since arming ignores filters while a filter blocks a later write, so a
-filtered condition reads every name it reads (`edge` admits none, `event.condition.filter`). Under `eachWrite`, which fires again on every
-write its filter passes while the condition holds, every name the condition reads or the filter passes. Against the
-end, those through which the write may make it true (`mayMakeTrue`'s bound): under `edge` the names the condition reads,
-under `eachWrite` those the filter passes. -/
+with `trigger` may change what it fires, or which unit fires it, value-blind. Under `edge` every name the condition reads:
+a write that can only turn it true fires it after the opening and on arrival alike, but under the writer's unit or the
+opener's, and the units order what the firing begins. Under `eachWrite`, which fires again on every write its filter passes
+while the condition holds, every name the filter passes, and against the opening, which ignores the filter, the names the
+condition reads too. -/
 def conditionNames (retrigger : ConditionalRetrigger) (opening : Bool) (trigger : ConditionTrigger) : NameSet :=
-  let filtered : NameSet := match trigger.variableName with
-    | some name => { names := [name] }
-    | none => { all := true }
-  let unfiltered := trigger.variableName.isNone && trigger.variableEvents.isEmpty
-  match retrigger, opening with
-  | .eachWrite, true => (expressionReads trigger.condition).union filtered
-  | .eachWrite, false => filtered
-  | .edge, true => if unfiltered then falsifiable trigger.condition else expressionReads trigger.condition
-  | .edge, false => expressionReads trigger.condition
+  let reads := expressionReads trigger.condition
+  match retrigger with
+  | .eachWrite =>
+    let filtered : NameSet := match trigger.variableName with
+      | some name => { names := [name] }
+      | none => { all := true }
+    if opening then reads.union filtered else filtered
+  | .edge => reads
 
 /-- Whether an Event Sub-Process writes every name when its start begins it: a delivery's own variables are input
 data, unknown at admission, which the begin writes outward from the new occurrence (`Step.writeStart`) under
@@ -52,16 +43,16 @@ def deliveredWrites (program : Program) (element : Element) : Bool :=
       (view.signal.isSome && program.options.signalPayload == .variables)
 
 /-- What `element` reads and writes when it runs through in the closure: it begins (`beginReads`), its outputs read their sources
-and write their targets, a Call maps its inputs and outputs, its outgoing conditions are evaluated, and an Event
-Sub-Process whose start carries a delivery's variables writes every name (`deliveredWrites`). -/
+and write their targets, a Call maps its inputs and outputs, its outgoing conditions are evaluated, a failed job of it
+evaluates its retry cycle (`retryReads`), and an Event Sub-Process whose start carries a delivery's variables writes
+every name (`deliveredWrites`). -/
 def footprint (program : Program) (element : Element) : Footprint :=
   let outputs := (element.envelope?.map (·.outputs)).getD []
   let call := element.activity?.bind fun (_, payload) => payload.work.call?
   let conditions := (element.outgoing.filterMap fun flow => (program.flow? flow).bind (·.condition)).foldl
     (fun found condition => found.union (expressionReads condition)) {}
   let callOutputs := (call.map fun work => (copiedMappings work.outputs).map (·.target)).getD []
-  { reads := ((beginReads program element).union (mappingReads outputs)).union
-      (((call.map fun work => mappingReads (copiedMappings work.inputs)).getD {}).union conditions),
+  { reads := (((beginReads program element).union (mappingReads outputs)).union conditions).union (retryReads element),
     writes := { names := outputs.map (·.target) ++ callOutputs,
                 all := call.any (fun work => !(allVariables work.outputs).isEmpty) || deliveredWrites program element } }
 
@@ -70,15 +61,20 @@ it caught, an Error's code and message and an Escalation's code (CIB-EXT-0028). 
 def catchWrites (subscription : Subscription) : List String :=
   subscription.outputs.map (·.target) ++ (triggerView subscription.trigger).variables
 
+/-- The subscription `element` itself is: a catch's, a start's or an Event Sub-Process's start's. -/
+def ownSubscriptions (element : Element) : List Subscription :=
+  (element.event?.bind (·.2.catch?)).toList ++ (element.start?.bind (·.2.subscription)).toList ++
+    ((element.scope?).bind fun (_, payload) => payload.kind.start?).toList
+
 /-- What `element` writes when it runs, beside its envelope's and a Call's outputs and an Event Sub-Process start's
 delivered variables, which need the program's options (`footprint`), and what a boundary writes when it fires
-(`catchWrites`): its work's results, its catch's or start's writes, what its Signal throw's receivers install, a
-Signal's `camunda:in` targets or every name (CIB-EXT-0043), and its loop's output collection. A loop's counters and
-items stay in scope occurrences of its own. -/
+(`catchWrites`): its work's results, a User Task's properties' targets, which its entry writes (R-51), its catch's or
+start's writes, what its Signal throw's receivers install, a Signal's `camunda:in` targets or every name
+(CIB-EXT-0043), and its loop's output collection. A loop's counters and items stay in scope occurrences of its own. -/
 def writes (element : Element) : NameSet :=
-  let work := (element.activity?.map fun (_, payload) => payload.work.results).getD []
-  let caught := (element.event?.bind (·.2.catch?)).toList ++ (element.start?.bind (·.2.subscription)).toList ++
-    ((element.scope?).bind fun (_, payload) => payload.kind.start?).toList
+  let work := (element.activity?.map fun (_, payload) => payload.work.results ++
+    ((payload.work.user?.map fun task => task.properties.map (·.target)).getD [])).getD []
+  let caught := ownSubscriptions element
   let thrown := (element.event?.bind (·.2.throw?)).map throwView
   let collection := ((element.envelope?).bind (·.multiInstance)).bind (·.outputCollection)
   { names := work ++ caught.flatMap catchWrites ++ ((thrown.map (·.installs)).getD []) ++ collection.toList
@@ -94,16 +90,27 @@ def Program.interior (program : Program) (element : Element) : List Element :=
       | none => []
   go program.elements.length ((element.scope?.map (·.2.children)).getD [])
 
+/-- What `subscriptions` evaluate over their lives: what opening each reads (`armingReads`) and its condition. -/
+def subscriptionReads (subscriptions : List Subscription) : NameSet :=
+  subscriptions.foldl (fun found subscription => found.union ((armingReads subscription.trigger).union
+    ((subscription.trigger.condition?.map fun trigger => expressionReads trigger.condition).getD {}))) {}
+
+/-- What `element`'s own and its boundaries' subscriptions evaluate (`subscriptionReads`). -/
+def heldReads (element : Element) : NameSet :=
+  subscriptionReads (((element.envelope?.map (·.boundaries)).getD []).map (·.subscription) ++ ownSubscriptions element)
+
 /-- What `element` itself reads and writes over its whole run, over-approximated: the IL's one account of its run
-(`footprint`, with its work's own reads, `workReads`), what it writes when it runs (`writes`) and what its boundaries
+(`footprint`, with its work's own reads, `workReads`), what its own and its boundaries' subscriptions evaluate
+(`heldReads`), what it writes when it runs (`writes`) and what its boundaries
 write when they fire (`catchWrites`), a Multi-Instance element's output data item, every name a User Task installs under
 `SubmissionRule.installsVariables`, and every name for work whose data the model does not show, a plain or Manual Task
 (none of User, Service, Call, Receive, Script or Business Rule work), as COMPENSATION-SEMANTICS-SPEC D1 (c) reads it:
 the account says such work touches no name, which holds for the closure, not for §13.5.5's dependency. -/
 def runData (program : Program) (element : Element) : Footprint :=
-  let boundaries := ((element.envelope?.map (·.boundaries)).getD []).flatMap (catchWrites ·.subscription)
+  let attached := ((element.envelope?.map (·.boundaries)).getD []).map (·.subscription)
+  let boundaries := attached.flatMap catchWrites
   let item := ((element.envelope?.bind (·.multiInstance)).bind (·.outputDataItem)).toList
-  let caught : Footprint := { writes := (writes element).union { names := boundaries ++ item } }
+  let caught : Footprint := { reads := heldReads element, writes := (writes element).union { names := boundaries ++ item } }
   let work : Footprint := match element.activity? with
     | some (_, payload) =>
       let abstract := !(payload.work.isUser || payload.work.isService || payload.work.call?.isSome ||
@@ -142,7 +149,7 @@ inductive QueuingMechanism where
   | compensating
   /-- The Conditional items one arming finds true, beside the entry's begun work (§13.4.4). -/
   | armed
-  /-- The continuations of the Inclusive joins one quiescent closure offers again (Table 13.3). -/
+  /-- The continuations of the Inclusive joins one quiescent closure fires in one round (Table 13.3). -/
   | rejoined
 
 /-- Where a mechanism queues its units, and so where admission checks it: at a Sequence Flow's source, at a looping
@@ -153,7 +160,8 @@ inductive QueuingSite where
   | element
   deriving DecidableEq
 
-def QueuingMechanism.queuedAt : QueuingMechanism → QueuingSite
+/-- An abbreviation, so that a law reads one mechanism's site by `rfl`. -/
+abbrev QueuingMechanism.queuedAt : QueuingMechanism → QueuingSite
   | .split => .flow
   | .instances => .loop
   | .entered => .element

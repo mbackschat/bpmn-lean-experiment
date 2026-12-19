@@ -102,9 +102,36 @@ export function fromValue(value: Value): Eval<JVal> {
     case ValueTag.StringList:
       return ok({ tag: JValTag.List, items: value.items.map((item) => ({ tag: ValueTag.String, value: item })) });
     case ValueTag.List:
-      return ok({ tag: JValTag.List, items: value.items });
+      // dynamic-only(mechanism CIB-LIM-0196): the kernel never holds an opaque value's content
+      return value.items.some(holdsOpaque) ? unsupported("value-opaque") : ok({ tag: JValTag.List, items: value.items });
     case ValueTag.Map:
-      return ok({ tag: JValTag.Map, entries: value.entries });
+      // dynamic-only(mechanism CIB-LIM-0196): the kernel never holds an opaque value's content
+      return value.entries.some(([, item]) => holdsOpaque(item)) ? unsupported("value-opaque") : ok({ tag: JValTag.Map, entries: value.entries });
+    case ValueTag.Opaque:
+      // dynamic-only(mechanism CIB-LIM-0196): the kernel never holds an opaque value's content
+      return unsupported("value-opaque");
+  }
+  return assertNever(value);
+}
+
+/** Whether `value` is or holds an opaque value at any depth (Lean's `holdsOpaque`). */
+export function holdsOpaque(value: Value): boolean {
+  switch (value.tag) {
+    case ValueTag.Opaque:
+      return true;
+    case ValueTag.List:
+      return value.items.some(holdsOpaque);
+    case ValueTag.Map:
+      return value.entries.some(([, item]) => holdsOpaque(item));
+    case ValueTag.Null:
+    case ValueTag.Bool:
+    case ValueTag.Int:
+    case ValueTag.Decimal:
+    case ValueTag.Double:
+    case ValueTag.Date:
+    case ValueTag.String:
+    case ValueTag.StringList:
+      return false;
   }
   return assertNever(value);
 }

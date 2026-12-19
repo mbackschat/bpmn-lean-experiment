@@ -128,7 +128,7 @@ test("R3: a handler waiting for one other begins in that one's completion, which
 
 /**
  * The last command's readiness transitions, each as the elements it ended: under `orderInvariant` a run's end is
- * readiness work of its own run (`ending?`), also when a group's nested run ending resumes it, so the nested run's end,
+ * readiness work of its own run (`endsRun`), also when a group's nested run ending resumes it, so the nested run's end,
  * which ends nothing, and the outer run's, which completes the thrower `E`, are two units.
  */
 const readinessEnds = (state: State): string[][] => state.journal
@@ -136,24 +136,24 @@ const readinessEnds = (state: State): string[][] => state.journal
   .map((transition) => transition.ended.map(([key]) => key.element));
 
 /**
- * G1: an independent group and a task. `S -> F -> G, T -> J -> E` under `everySubProcess`, where the Sub-Process `G`
- * runs `GS -> A -> GE` and has no handler, so `E`'s run holds `G`'s records as a group (I5) beside `T`'s; `HA` and
- * `HT` wait for a command.
+ * G1: an independent group and a task. `S -> F -> G, T -> J -> E`, where the Multi-Instance Sub-Process `G` runs
+ * `GS -> A -> GE` over the one entry of `items` and `HA` compensates its instance, so `E`'s run holds `G`'s record as a
+ * group (I5) beside `T`'s; `HA` and `HT` wait for a command.
  */
 const groupAndTask = (): Json => wired({
   ...base(),
-  elements: [start("S"), gateway("F", "parallel"), scope("G", "embedded"), userTask("T", "HT"), gateway("J", "parallel"),
-    end("E", compensateAll), start("GS", null, [], "G"), userTask("A", "HA", "G"), end("GE", "none", "G"), handlerTask("HA", "G"),
+  elements: [start("S"), gateway("F", "parallel"), scope("G", "embedded", {}, { compensationHandlers: ["HA"],
+    multiInstance: loop({ count: { collection: { items: variable("items") } }, outputDataItem: null }) }), userTask("T", "HT"), gateway("J", "parallel"),
+    end("E", compensateAll), start("GS", null, [], "G"), userTask("A", null, "G"), end("GE", "none", "G"), handlerTask("HA"),
     handlerTask("HT")],
   flows: [flow("f0", "S", "F"), flow("f1", "F", "G"), flow("f2", "F", "T"), flow("f3", "G", "J"), flow("f4", "T", "J"),
     flow("f5", "J", "E"), flow("g0", "GS", "A"), flow("g1", "A", "GE")],
-  options: { ...(base().options as Json), implicitCompensation: "everySubProcess" },
 });
 
 test("G1: an outer run ends in its own readiness unit whether its group or its task completes last", () => {
   assert.equal(refusalOf(groupAndTask(), true), null);
   const run = (last: string[]): State =>
-    committedState(driveFrom(groupAndTask(), [], complete("A"), complete("T"), ...last.map((id) => complete(id))));
+    committedState(driveFrom(groupAndTask(), [{ name: "items", value: { kind: "list", value: [{ kind: "string", value: "i0" }] } }], complete("A"), complete("T"), ...last.map((id) => complete(id))));
   const taskLast = run(["HA", "HT"]);
   assert.equal(taskLast.status, "completed");
   assert.deepEqual(readinessEnds(taskLast), [["E"]]);

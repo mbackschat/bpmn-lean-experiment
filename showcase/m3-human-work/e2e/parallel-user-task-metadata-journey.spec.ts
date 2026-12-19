@@ -93,7 +93,7 @@ test("parallel content and risk review completes its production user journey", a
   await expect(history).toContainText("UserTask_ContentReview");
   await expect(history).toContainText("UserTask_RiskReview");
   expect(await historyInputs(history)).toEqual([
-    { input: "start", element: "StartEvent_1", signals: ["armScope"], endsInstance: false },
+    { input: "start", element: "StartEvent_1", signals: [], endsInstance: false },
     { input: "command", element: "None", signals: ["write", "complete"], endsInstance: false },
     { input: "command", element: "None", signals: ["write", "complete", "complete", "complete"], endsInstance: true },
   ]);

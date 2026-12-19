@@ -1,7 +1,7 @@
 module
 
 public import Kernel.Proofs.MultiInstance
-public import Kernel.Proofs.Frame.Alongside
+public import Kernel.Proofs.Frame.Derived
 public import Kernel.Laws.Step.EndsFrames
 public import Kernel.Laws.Step.Compacted
 
@@ -25,7 +25,7 @@ variable {le : Issue → Issue → Bool}
 
 open Kernel
 open Kernel.Laws.State (WellFormed OccurrenceGrows Queued allSignals allQueuedTokens)
-open Kernel.Proofs.Frame (FrameAlongside StoresAlongside OccursAlongside StepAlongside Alongside Unmoved)
+open Kernel.Proofs.Frame (FrameAlongside StoresAlongside OccursAlongside StepAlongside Alongside Unmoved Clause)
 
 section Continued
 
@@ -72,15 +72,15 @@ theorem Continued.signal (kept : Continued s) (signal : Signal)
   exact kept.signals [signal] fun _ new => (List.not_mem_nil (quiet ▸ Laws.Step.mem_beginsOf.mpr new)).elim
 
 /-- Queuing tokens none of which begins an instance keeps `Continued`. -/
-theorem Continued.emit (kept : Continued s) (flows : List FlowId) (scope : ScopeOccurrenceId) :
-    Continued (s.emit flows scope) := by
-  have tokens := Laws.State.allQueuedTokens_emit s flows scope
+theorem Continued.emit (kept : Continued s) (flows : List FlowId) (scope : ScopeOccurrenceId) (source : Option FlowSource) :
+    Continued (s.emit flows scope source) := by
+  have tokens := Laws.State.allQueuedTokens_emit s flows scope source
   rw [Laws.State.emit_eq] at tokens ⊢
   refine kept.move (fun _ issued => issued) (fun o inside _ _ => ⟨o, inside, rfl⟩) fun request inside body on => ?_
   rcases inside with signals | queued
   · exact .inl signals
   · rw [tokens] at queued
-    exact (List.mem_append.mp queued).elim .inr fun new => by simp at new
+    exact (List.mem_append.mp queued).elim .inr fun new => (Laws.State.begin_not_mem_flows request flows scope source new).elim
 
 /-- A begin queued in a state that `Unmoved` leads to was queued before. -/
 theorem unmoved_queued (moved : Unmoved s t) {request : BeginRequest} (inside : Queued t request) : Queued s request := by
@@ -95,16 +95,34 @@ theorem unmoved_queued (moved : Unmoved s t) {request : BeginRequest} (inside : 
     · exact .inr (List.mem_append_right _
         (Laws.Step.mem_deferredOf.mp (moved.deferred ▸ Laws.Step.mem_deferredOf.mpr batch)))
 
-/-- A reservation keeps `Continued`: it continues by its flows. -/
+/-- A reservation keeps `Continued`: it continues by its flows, or into an issued body (R-01's staged instance). -/
 theorem Continued.reserve {program : Program} (formed : WellFormed program s) (kept : Continued s) (element : ElementId)
-    (scope : ScopeOccurrenceId) (role : ActivationRole := .element) : Continued (s.reserve element scope role).1 := by
-  have reserves := Laws.State.reserve_reserves s element scope role
-  refine kept.move (reserves.occurrenceGrows formed.issuer) (fun o inside body on => ?_)
-    fun _ inside _ _ => inside.shrink (fun _ held => reserves.signals ▸ held) fun _ held => reserves.tokens ▸ held
+    (scope : ScopeOccurrenceId) (role : ActivationRole := .element) (continuation : Continuation := .flow) (released : Option FlowSource := none)
+    (continues : ∀ body, continuation = .multiInstance body → Laws.State.OccurrenceIssued s body :=
+      by exact fun body same => absurd same (Laws.Step.flow_ne_multiInstance body)) :
+    Continued (s.reserve element scope role continuation released).1 := by
+  have reserves := Laws.State.reserve_reserves s element scope role continuation released
+  have grows := reserves.occurrenceGrows formed.issuer
+  refine ⟨fun o inside body on => ?_, fun request inside body on => grows _ (kept.queued request
+    (inside.shrink (fun _ held => reserves.signals ▸ held) fun _ held => reserves.tokens ▸ held) body on)⟩
   rcases reserves.mem_occurrences inside with old | new
-  · exact ⟨o, old, rfl⟩
+  · exact grows _ (kept.occurrences o old body on)
   · rw [new, reserves.continued] at on
-    exact (Laws.Step.flow_ne_multiInstance body on).elim
+    exact grows _ (continues body on)
+
+/-- Queuing a begin that continues into an issued body, if into any, keeps `Continued`. -/
+theorem Continued.signalBegin (kept : Continued s) (request : BeginRequest)
+    (named : ∀ body, request.continuation = .multiInstance body → Laws.State.OccurrenceIssued s body) :
+    Continued (s.signal (.begin request)) := by
+  rw [Laws.State.signal_eq]
+  refine ⟨fun o inside body on => kept.occurrences o inside body on, fun other inside body on => ?_⟩
+  rcases inside with signals | tokens
+  · rw [Laws.State.allSignals_append] at signals
+    rcases List.mem_append.mp signals with old | new
+    · exact kept.queued other (.inl old) body on
+    · cases List.mem_singleton.mp new
+      exact named body on
+  · exact kept.queued other (.inr tokens) body on
 
 /-- Dropping a record keeps `Continued`. -/
 theorem Continued.withoutRecord (kept : Continued t) (id : OccurrenceId) : Continued (State.withoutRecord t id) := by
@@ -138,18 +156,21 @@ theorem queued_signal {signal : Signal} {request : BeginRequest} (inside : Queue
       (List.not_mem_nil (quiet ▸ Laws.Step.mem_beginsOf.mpr new)).elim
   · exact .inr tokens
 
-/-- How a Multi-Instance hook moves what `Continued` reads from `s` to `t`: it keeps no occurrence `s` lacks, and a begin
-it leaves queued that continues into a body was queued in `s` or continues into a key `t` issued, as the instance
-begins it queues do (`Kernel.Proofs.MultiInstance.Formed`). -/
+/-- How a Multi-Instance hook moves what `Continued` reads from `s` to `t`: an occurrence it keeps that `s` lacks continues
+only into a key `s` issued, as the instances it stages do (R-01), and a begin it leaves queued that continues into a
+body was queued in `s` or continues into a key `t` issued, as the instance begins it queues do
+(`Kernel.Proofs.MultiInstance.Formed`). -/
 structure ContinuedFrame (s t : State) : Prop where
-  occurrences : ∀ o ∈ t.occurrences, o ∈ s.occurrences
+  occurrences : ∀ o ∈ t.occurrences, o ∈ s.occurrences ∨
+    ∀ body, o.continuation = .multiInstance body → Laws.State.OccurrenceIssued s body
   queued : ∀ request, Queued t request → ∀ body, request.continuation = .multiInstance body →
     Queued s request ∨ Laws.State.OccurrenceIssued t body
 
 /-- A hook that moves `Continued` as `ContinuedFrame` says and issues no fewer keys keeps it. -/
 theorem Continued.hooked (kept : Continued s) (issued : OccurrenceGrows s t) (frame : ContinuedFrame s t) :
     Continued t :=
-  ⟨fun o inside body on => issued _ (kept.occurrences o (frame.occurrences o inside) body on),
+  ⟨fun o inside body on => issued _ ((frame.occurrences o inside).elim (fun old => kept.occurrences o old body on)
+    fun new => new body on),
    fun request inside body on => (frame.queued request inside body on).elim
      (fun old => issued _ (kept.queued request old body on)) id⟩
 
@@ -167,20 +188,16 @@ theorem continued_stores (program : Program) : StoresAlongside program Continued
   frame _ _ moved kept := kept.move (.of_same (congrArg (List.map ScopeOccurrence.id) moved.scopes) moved.scopeOrdinals
       moved.occurrenceOrdinals moved.table) (fun o inside _ _ => ⟨o, moved.occurrences ▸ inside, rfl⟩)
     fun _ inside _ _ => unmoved_queued moved inside
-  emit _ _ flows _ _ _ kept := kept.emit flows _
+  emit _ _ flows source _ _ _ kept := kept.emit flows _ source
   complete _ _ _ _ _ _ kept := kept.signal _
   park _ _ _ _ kept := by rw [Laws.State.park_eq]; exact kept.same (fun _ issued => issued) rfl rfl rfl
-  arm _ _ _ _ _ _ kept := kept.signal _
-  armGateway _ _ _ _ _ _ _ kept := kept.signal _
   raise _ _ _ _ _ _ kept := kept.signal _
-  signalBegin s request _ fits _ kept := by
-    rw [Laws.State.signal_eq]
-    refine kept.signals _ fun other new body => ?_
-    have named : other ∈ [request] := Laws.Step.mem_beginsOf.mpr new
-    rw [List.mem_singleton.mp named]
-    exact fits.1 body
-  enterScope s element _ locals owner formed stands _ kept := by
-    have issued := (Laws.Step.enterScope_frame formed element stands locals owner).issued
+  signalBegin s request _ fits _ kept := kept.signalBegin request fun body on => by
+    rcases fits with ⟨other, _⟩ | ⟨_, held, present, rest⟩
+    · exact absurd on (other body)
+    · exact kept.occurrences held present body (rest.2.2.2.2.2.1 ▸ on)
+  enterScope {frame} s element _ locals owner formed stands _ kept := by
+    have issued := (Laws.Step.enterScope_frame (frame := frame) formed element stands locals owner).issued
     rw [Laws.State.enterScope_eq] at issued ⊢
     exact kept.same issued rfl rfl rfl
   reserve s element scope formed _ _ _ kept := kept.reserve formed element scope
@@ -204,14 +221,16 @@ theorem continued_stores (program : Program) : StoresAlongside program Continued
   removeVariable s target name _ kept :=
     have same := Laws.State.removeVariable_same s target name
     kept.same (Laws.Step.removeVariable_frame s target name).issued same.occurrences same.signals same.tokens
-  storeRuns _ _ _ _ _ _ kept _ _ := kept.same (fun _ issued => issued) rfl rfl rfl
+  storeRuns _ _ _ _ _ kept _ _ := kept.same (fun _ issued => issued) rfl rfl rfl
 
 /-- Subscriptions' reservations, queued occurrences, compensations and raises, and a Call's entry keep `Continued`. -/
 theorem continued_occursAlongside (program : Program) : OccursAlongside program Continued where
-  reserve _ element scope role formed _ _ _ kept := kept.reserve formed element scope role
+  reserve _ element scope role continuation released formed _ on _ kept :=
+    kept.reserve formed element scope role continuation released (Frame.reserve_continues on)
   occur _ _ _ _ _ _ _ _ _ kept := kept.signal _
   compensate _ _ _ _ _ _ _ _ _ _ _ kept := kept.signal _
   throwCompensate _ _ _ _ _ _ _ _ _ _ kept := kept.signal _
+  errorCompensate _ _ _ _ _ _ _ _ kept := kept.signal _
   raise _ _ _ _ _ kept := kept.signal _
   enterCalled s call variables definition businessKey formed member _ _ _ _ kept := by
     have issued := (Laws.Step.enterCalled_frame formed program (formed.owned.occurrenceScopes call member) variables
@@ -219,46 +238,29 @@ theorem continued_occursAlongside (program : Program) : OccursAlongside program 
     rw [Laws.State.enterCalled_eq _ _ _ _ _] at issued ⊢
     exact kept.same issued rfl rfl rfl
 
+/-- What `OccurrenceGrows` reads: the scope occurrences' keys, the two counters of keys and the issue table. -/
+def grownReads : List Clause := [.scopeMap, .scopeOrdinals, .occurrenceOrdinals, .table]
+
 /-- Issuing no fewer keys from `s0` (`OccurrenceGrows`) through the state operations, the Multi-Instance ones included:
 what `Kernel.Proofs.MultiInstance.Formed` reads of a Multi-Instance hook's after-state. -/
-theorem grown_alongside (s0 : State) (program : Program) : Alongside program (OccurrenceGrows s0) where
-  frame _ _ moved kept := kept.trans (.of_same (congrArg (List.map ScopeOccurrence.id) moved.scopes) moved.scopeOrdinals
-    moved.occurrenceOrdinals moved.table)
-  emit s _ _ _ _ _ kept := by
-    rw [Laws.State.emit_eq]
-    exact kept
-  complete s _ _ _ _ _ kept := by
-    rw [Laws.State.signal_eq]
-    exact kept
-  park _ _ _ _ kept := by rw [Laws.State.park_eq]; exact kept
-  arm s _ _ _ _ _ kept := by
-    rw [Laws.State.signal_eq]
-    exact kept
-  armGateway s _ _ _ _ _ _ kept := by
-    rw [Laws.State.signal_eq]
-    exact kept
-  raise s _ _ _ _ _ kept := by
-    rw [Laws.State.signal_eq]
-    exact kept
-  signalBegin s _ _ _ _ kept := by
-    rw [Laws.State.signal_eq]
-    exact kept
-  enterScope s element _ locals owner formed stands _ kept :=
-    kept.trans (Laws.Step.enterScope_frame formed element stands locals owner).issued
-  reserve _ element _ formed stands _ _ kept := kept.trans (Laws.Step.reserve_frame formed element stands.mem).issued
-  leaveScope le _ _ formed present _ kept := kept.trans (Laws.Step.leaveScope_frame formed present).issued
-  clearInside le _ _ _ formed present inside kept := kept.trans (Laws.Step.clearInside_frame formed present inside).issued
-  disarm s host _ kept := kept.trans (Laws.Step.disarm_frame s host).issued
-  setVariable s target name value _ kept := kept.trans (Laws.Step.setVariable_frame s target name value).issued
-  removeVariable s target name _ kept := kept.trans (Laws.Step.removeVariable_frame s target name).issued
-  instanceBegin s _ _ _ kept := by
-    rw [Laws.State.signal_eq]
-    exact kept
-  defer s _ _ _ kept := by
-    rw [Laws.State.deferBegins_eq]
-    exact kept
-  leaveInstance le _ _ _ formed _ _ present kept := kept.trans (Laws.Step.leaveScope_frame formed present).issued
-  runs _ _ _ _ _ kept := kept
+theorem grown_alongside (s0 : State) (program : Program) : Alongside program (OccurrenceGrows s0) :=
+  { FrameAlongside.derive grownReads (fun s t agree kept =>
+        have scopeMap : t.scopeMap = s.scopeMap := agree .scopeMap (by decide +kernel)
+        kept.trans (.of_same (congrArg (List.map ScopeOccurrence.id) (Laws.State.scopes_congr scopeMap))
+          (agree .scopeOrdinals (by decide +kernel)) (agree .occurrenceOrdinals (by decide +kernel))
+          (agree .table (by decide +kernel))))
+      (enterScope := .given fun _ element _ locals owner formed stands _ kept =>
+        kept.trans (Laws.Step.enterScope_frame formed element stands locals owner).issued)
+      (reserve := .given fun _ element _ formed stands _ _ kept =>
+        kept.trans (Laws.Step.reserve_frame formed element stands.mem).issued)
+      (leaveScope := .given fun _ _ _ formed present _ kept => kept.trans (Laws.Step.leaveScope_frame formed present).issued)
+      (clearInside := .given fun _ _ _ _ formed present inside kept =>
+        kept.trans (Laws.Step.clearInside_frame formed present inside).issued)
+      (disarm := .given fun s host _ kept => kept.trans (Laws.Step.disarm_frame s host).issued) with
+    instanceBegin := fun s _ _ _ _ kept => by rw [Laws.State.signal_eq]; exact kept
+    defer := fun s _ _ _ _ kept => by rw [Laws.State.deferBegins_eq]; exact kept
+    leaveInstance := fun _ _ _ _ formed _ _ present kept => kept.trans (Laws.Step.leaveScope_frame formed present).issued
+    runs := fun _ _ _ _ _ kept => kept }
 
 /-! ## `Step`'s phases and the commit -/
 
@@ -308,7 +310,7 @@ theorem continued_stepAlongside (program : Program) : StepAlongside program Cont
     · exact issued _ (kept.occurrences o old body on)
     · rw [new, begins.continued] at on
       refine issued _ ?_
-      rcases origin with ⟨flows, _, _⟩ | ⟨queue, held, dequeued⟩
+      rcases origin with ⟨flows, _, _⟩ | ⟨queue, held, dequeued, -⟩
       · exact (Laws.Step.flow_ne_multiInstance body (flows.symm.trans on)).elim
       · exact dequeued_issued held.2 dequeued on
   cancel le s id formed kept := (continued_stores program).cancelOccurrence le (fun _ id _ _ kept => kept.withoutRecord id)
@@ -319,8 +321,8 @@ where it stands under its continuation, removing an occurrence is `FrameAlongsid
 end moves nothing it reads. -/
 theorem continued_pipelinePhases (pipeline : Laws.Step.PipelinePhases WellFormed) :
     Laws.Step.PipelinePhases fun program s => WellFormed program s ∧ Continued s where
-  startReserved program s occurrence sourceType holds member unnamed := by
-    refine ⟨pipeline.startReserved _ _ occurrence sourceType holds.1 member unnamed, ?_⟩
+  startReserved program s occurrence sourceType holds member unnamed origin := by
+    refine ⟨pipeline.startReserved _ _ occurrence sourceType holds.1 member unnamed (origin.mono fun _ held => held.1), ?_⟩
     rw [Laws.State.closeOwnItems_def]
     suffices started : Continued (s.startReserved occurrence sourceType).1 from
       started.same (fun _ issued => issued) rfl rfl rfl

@@ -38,7 +38,7 @@ verify_lean_library() {
   ./scripts/lake.sh run scripts/kernel-fields.lean --self-test
   ./scripts/lake.sh run scripts/kernel-fields.lean
   # Guard 6's axiom check of every Laws and Proofs theorem, after its self-test. It stays here, in the lane that already
-  # owns the library build, so guard 15's clean-build measurement in `verify_lean_checks` never includes it.
+  # owns the library build, so guard 15's clean-build measurement in `verify_lean_clean` never includes it.
   ./scripts/lake.sh run scripts/kernel-axioms.lean --self-test
   ./scripts/lake.sh run scripts/kernel-axioms.lean
   # Each premise a proof takes from a module outside its import cap or cone, composed with its discharge; the file's
@@ -49,33 +49,35 @@ verify_lean_library() {
 # The integration lane restores this stage's output, so it builds every native driver a package test runs.
 verify_lean_checks() {
   ./scripts/lake.sh build kernelRun
+  node scripts/kernel-dispatch-proof.ts
 }
 
-verify_lean_budget() {
-  # Guard 15 builds a fresh clone of HEAD, so it never touches this checkout. A reference build timed first on the same
-  # runner turns its timings into seconds on the reference runner.
+# One reading of guard 15's clean build. It builds a fresh clone of HEAD, so it never touches this checkout and needs no
+# library output. A reference build timed first on the same runner turns its timings into seconds on the reference runner.
+verify_lean_clean() {
   KERNEL_BUILD_REFERENCE_CPU=$(node scripts/kernel-build-budget.ts calibrate)
   export KERNEL_BUILD_REFERENCE_CPU
-  node scripts/kernel-build-budget.ts lean
+  node scripts/kernel-build-budget.ts clean
 }
 
-# Guard 22's growth probe has a job of its own: beside guard 15's builds it held the Lean checks job within 90 s of its
-# 10 minutes on the slowest runner (2026-11-30), where the job's limit would fail before the guards' bounds. It builds a
-# fresh clone, so it needs no library output, and it calibrates on its own runner.
-verify_lean_growth() {
+# Guard 15's edits and guard 22's growth probe, timed on this checkout's built `.lake` copied into a clone of HEAD, so
+# it runs after `verify_lean_library`; the hosted job restores that job's output. Beside a clean build they held one job
+# past 70% of its 10 minutes once the clean build neared its 300 s bound (Verify run 50432487873, 2026-12-19).
+verify_lean_increments() {
   KERNEL_BUILD_REFERENCE_CPU=$(node scripts/kernel-build-budget.ts calibrate)
   export KERNEL_BUILD_REFERENCE_CPU
-  node scripts/kernel-build-budget.ts growth
+  node scripts/kernel-build-budget.ts increments
 }
 
-# Guard 15 bounds the mean of the two lanes' calibrated clean builds, as hosted `verify_lean_bound` does; each lane run
-# alone bounds its own reading.
+# Guard 15 bounds the mean of two calibrated clean builds, as hosted `verify_lean_bound` does over its two clean-build
+# jobs; one lane run alone bounds its own reading.
 verify_lean_measured() {
   KERNEL_BUILD_CLEAN_RECORD=$(mktemp)
   export KERNEL_BUILD_CLEAN_RECORD
   verify_lean_checks
-  verify_lean_budget
-  verify_lean_growth
+  verify_lean_clean
+  verify_lean_clean
+  verify_lean_increments
   node scripts/kernel-build-budget.ts bound $(cat "$KERNEL_BUILD_CLEAN_RECORD")
   rm -f "$KERNEL_BUILD_CLEAN_RECORD"
   unset KERNEL_BUILD_CLEAN_RECORD
@@ -149,13 +151,13 @@ case "${1:-all}" in
     ;;
   lean-library) verify_lean_library ;;
   lean-checks) verify_lean_checks ;;
-  lean-budget) verify_lean_budget ;;
-  lean-growth) verify_lean_growth ;;
+  lean-clean) verify_lean_clean ;;
+  lean-increments) verify_lean_increments ;;
   runtime) verify_common; verify_runtime ;;
   differential) build_verification_typescript; verify_differential ;;
   differential-invariance) build_verification_typescript; verify_differential_invariance ;;
   schedule-oracle) build_verification_typescript; verify_schedule_oracle ;;
   temporal) verify_temporal ;;
   pipeline) verify_pipeline ;;
-  *) echo "usage: $0 [all|lean-library|lean-checks|lean-budget|lean-growth|runtime|differential|differential-invariance|schedule-oracle|temporal|pipeline]" >&2; exit 2 ;;
+  *) echo "usage: $0 [all|lean-library|lean-checks|lean-clean|lean-increments|runtime|differential|differential-invariance|schedule-oracle|temporal|pipeline]" >&2; exit 2 ;;
 esac

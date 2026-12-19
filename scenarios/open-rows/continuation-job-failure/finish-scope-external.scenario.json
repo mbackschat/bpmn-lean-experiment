@@ -1,0 +1,29 @@
+{
+  "kind": "scenario",
+  "id": "continuation-job-failure-finish-scope-external",
+  "profile": "cibseven-2.2.0",
+  "bpmn": {
+    "id": "finish-scope-external",
+    "relativePath": "scenarios/open-rows/continuation-job-failure/finish-scope-external.bpmn",
+    "sha256": "b0a46af3756a55bb4b93adddc5c0f0a180cd85799fd95cb7f4d49b8565f91eb7",
+    "sourceOverlay": null
+  },
+  "stimuli": [
+    {
+      "kind": "start",
+      "commandId": "start",
+      "instanceId": "Finish_1",
+      "variables": []
+    }
+  ],
+  "provenance": {
+    "normativeRefs": [
+      "BPMN 2.0.2 §13.3.1",
+      "BPMN 2.0.2 §13.3.4"
+    ],
+    "cibRevision": "834a9874760de8a0107f7c1b32806e37f17fb017",
+    "cibRefs": [
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/bpmn/parser/BpmnParse.java"
+    ]
+  }
+}

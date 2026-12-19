@@ -11,7 +11,7 @@ import { loadTree, repositoryRoot, type KernelTree } from "./kernel-guard-scan.t
 import { kernelModulesChanged, tsMatchSiteCounts, type Commit } from "./kernel-guards-dispatch.ts";
 import { longFunctions } from "./kernel-guards-placement.ts";
 import { dynamicOnlyReport } from "./kernel-guards-refusal.ts";
-import { ilRecordPaths, shapeEditReport } from "./kernel-rebuild-model.ts";
+import { coneReportLines, ilRecordPaths, shapeEditReport } from "./kernel-rebuild-model.ts";
 
 /**
  * The commit the commit-scope rule of guard 18 starts after: the last commit before the guards landed. Earlier history
@@ -65,6 +65,7 @@ export function reportLines(tree: KernelTree, commits: readonly Commit[]): strin
   return [
     "== guard reports (never blocking) ==",
     ...shapeEditReport(commits),
+    ...coneReportLines(tree),
     ...longFunctions(tree).map((span) => `function above 80 lines: ${span.file}:${span.line} ${span.name} (${span.lines})`),
     `growth: ${tree.lean.reduce((sum, source) => sum + source.nonblank, 0)} Lean kernel lines, ${tree.typeScript.reduce((sum, source) => sum + source.nonblank, 0)} TypeScript kernel lines, ${tree.lean.length + tree.typeScript.length} modules, largest ${largestFile(tree)}, ${siteTotal} TypeScript match sites`,
     ...rowCommits.map((commit) => `modules changed by ${commit.sha.slice(0, 8)} (${commit.subject}): ${kernelModulesChanged(commit.files).size}`),

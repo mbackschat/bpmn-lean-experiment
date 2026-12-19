@@ -50,4 +50,13 @@ theorem throwReading_compensates {options : ProfileOptions} {site : ThrowSite} {
     (throwReading options site cancelSite thrown).compensates = true := by
   rcases compensating with ⟨record, rfl⟩ | rfl <;> simp only [throwReading]
 
+/-- An Escalation throw escalates. -/
+theorem throwReading_escalates {options : ProfileOptions} {site : ThrowSite} {cancelSite : CancelSite}
+    {record : EscalationThrow} : (throwReading options site cancelSite (.escalation record)).escalates = true := by
+  simp only [throwReading]
+
+/-- A thrown Error's code is the one the reading gives, the reading `Kernel.Laws.Admission.Flow.Exact` asks for. -/
+theorem throwReading_errorCode {options : ProfileOptions} {site : ThrowSite} {cancelSite : CancelSite} {record : ErrorThrow} :
+    (throwReading options site cancelSite (.error record)).errorCode = some record.code := by simp only [throwReading]
+
 end Kernel.Laws.Admission.Propagation

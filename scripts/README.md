@@ -9,7 +9,7 @@ The [engineering rules](../docs/kernel/ENGINEERING-POLICY.md#verification) own w
 | Task | Entry point | Use |
 |---|---|---|
 | Check local prerequisites | [`doctor.sh`](doctor.sh) | Run `./scripts/doctor.sh verify` at session start. Use its explicit `research`, `adoption` or `all` scope only when the work needs those external inputs. |
-| Run pnpm reproducibly | [`pnpm.sh`](pnpm.sh) | Use this wrapper for project pnpm commands so the pinned toolchain and workspace policy apply; it also runs every pnpm process tree under the [memory brake](memory-brake.sh), which exits `70` on a breach. |
+| Run pnpm reproducibly | [`pnpm.sh`](pnpm.sh) | Use this wrapper for project pnpm commands so the pinned toolchain and workspace policy apply; it also runs every pnpm process tree under the [memory brake](memory-brake.sh), which exits `70` on a breach and `69` when it cannot read the process table. |
 | Run complete verification | [`verify.sh`](verify.sh) | The complete repository gate; it runs in hosted CI. Its stage arguments are CI-internal; never compose it with a command that masks its exit status. |
 | Run every selected pre-push gate | [`pre-push-selection.ts`](pre-push-selection.ts) | After committing, derive the Product 1 workflow equivalent from the shared classifier and select every path-filtered Product 2 workflow's package-script counterpart from the clean committed diff. |
 | Run a focused Lean command | [`lake.sh`](lake.sh) | The only way to run Lean: it holds the repository lock across checkouts, pins the thread count, runs the [memory brake](memory-brake.sh) and refuses a full-library build unless `LEAN_FULL_GATE=<gate>` names its gate. |

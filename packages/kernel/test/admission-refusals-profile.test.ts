@@ -1,8 +1,8 @@
 /**
  * Refusal tests of `admission/profile.ts`: a profile may select only behaviour the kernel implements. Each option the
- * kernel has one reading of refuses its other value; `abnormalScopeEnd` is refused only for a program whose own shape
- * reaches an abnormal scope end (a Terminate in a Sub-Process or at a called process's level, or an interrupting Event
- * Sub-Process), `errorExitCompensation` and `multiInstanceCompensation` only for a program their alternative would
+ * kernel has one reading of refuses its other value; `abnormalScopeEnd` is refused only for a program with a Terminate in a
+ * Sub-Process or at a called process's level, `interruptedScopeEnd` only for one with an interrupting Event Sub-Process,
+ * `errorExitCompensation` and `multiInstanceCompensation` only for a program their alternative would
  * change, so their controls select the alternative for the base program.
  */
 import assert from "node:assert/strict";
@@ -25,13 +25,25 @@ const terminatingScope = (program: Json): Json =>
 const interruptingScope = (program: Json): Json =>
   withEventSubProcessStart(task(scope("T", eventSubProcess(duration("PT1S"), true)))(program), "T");
 
+/** CIB's reading of both abnormal scope ends. */
+const completesNormally = { abnormalScopeEnd: "completesNormally", interruptedScopeEnd: "completed" };
+
+/** `T` becomes a Sub-Process looping under CIB's counters, each instance `XS -> X`, with `X` the End Event `ends` and `inner` beside. */
+const loopingScope = (program: Json, options: Json, ends: Json | string, inner: Json[] = []): Json =>
+  withFlows(append(task(scope("T", "embedded", {}, { multiInstance: loop({ outputDataItem: null }) }))(withOptions(program, {
+    evaluator: "juel", multiInstanceBinding: "loopReferences", multiInstanceCounters: "cibLocals", multiInstanceInputFailure: "rollback",
+    multiInstanceCount: "javaInt", branchSchedule: "declarationDepthFirst", ...completesNormally, ...options,
+  })), start("XS", null, [], "T"), end("X", ends, "T"), ...inner), flow("fx", "XS", "X"));
+
+/** Each instance of the looping `T` has the interrupting Event Sub-Process `H`. */
+const interruptedLoop = (program: Json, options: Json): Json =>
+  withEventSubProcessStart(loopingScope(program, options, "none", [scope("H", eventSubProcess(duration("PT1S"), true), {}, {}, "T")]), "H");
+
 /** The called process `Called` reaches, at its process level, an End Event `CX` that terminates its instance. */
 const terminatingCalledProcess = (program: Json): Json =>
   withFlows({ ...append(program, start("CS"), end("CX", terminateThrow)),
-    processes: [{ definition: definitionRef("Called"), children: ["CS", "CX"], variables: [], executable: true, declarations: [], priorities: { job: null, task: null } }] },
+    processes: [{ definition: definitionRef("Called"), children: ["CS", "CX"], variables: [], executable: true, declarations: [], priorities: { job: null, task: null }, listeners: [] }] },
   flow("fc", "CS", "CX"));
-
-const completesNormally = { abnormalScopeEnd: "completesNormally" };
 
 /** `T` becomes a Sub-Process `XS -> U -> XE` whose User Task `U` is compensable by the unconnected handler `H` inside it. */
 const compensableScope = (program: Json): Json =>
@@ -100,10 +112,22 @@ export const rows: readonly Row[] = [
     control: (program) => terminatingScope(withOptions(program, completesNormally)),
   },
   {
-    code: "profile.abnormalScopeEnd.withoutOutflow",
-    description: "an abnormal scope end that leaves without outflow, reached by an interrupting Event Sub-Process",
-    mutate: (program) => interruptingScope(withOptions(program, { abnormalScopeEnd: "withoutOutflow" })),
+    code: "profile.interruptedScopeEnd.terminated",
+    description: "a Sub-Process that ends terminated after its interrupting Event Sub-Process",
+    mutate: (program) => interruptingScope(withOptions(program, { ...completesNormally, interruptedScopeEnd: "terminated" })),
     control: (program) => interruptingScope(withOptions(program, completesNormally)),
+  },
+  {
+    code: "profile.multiInstanceCounters.cibLocals.abnormalEnd",
+    description: "CIB's Multi-Instance counters beside an instance a Terminate End can end terminated",
+    mutate: (program) => loopingScope(program, { abnormalScopeEnd: "withoutOutflow" }, terminateThrow),
+    control: (program) => loopingScope(program, {}, terminateThrow),
+  },
+  {
+    code: "profile.multiInstanceCounters.cibLocals.abnormalEnd",
+    description: "CIB's Multi-Instance counters beside an instance an interrupting Event Sub-Process can end terminated",
+    mutate: (program) => interruptedLoop(program, { interruptedScopeEnd: "terminated" }),
+    control: (program) => interruptedLoop(program, {}),
   },
   {
     code: "profile.abnormalScopeEnd.withoutOutflow",
@@ -127,7 +151,29 @@ const orderDependent: ReadonlyArray<readonly [string, Json, string]> = [
   ["profile.inclusiveJoinReach.outgoingOnly.orderInvariant", { inclusiveJoinReach: "outgoingOnly" }, "an Inclusive join reach without boundaries"],
 ];
 
-const orderRows: readonly Row[] = orderDependent.map(([code, selects, description]) => ({
+/** Every other value but the standards reading's and the two abnormal scope ends', refused there under one code: the order checks read the standards
+ * options only. A User Task's submission under `installsVariables` is the one a wider search caught racing (#353). */
+const unclaimed: Json = {
+  evaluator: "juel", submission: "installsVariables", undeclaredWrite: "atInstanceRoot", errorPathOutputs: "mapped",
+  technicalFailure: "incident", continuationFailure: "incident", conditionOrder: "beforeOutputs", messageCorrelation: "apiCriteria",
+  deliveryVariables: "installs", multiInstanceFinalBody: "modeSpecific", multiInstanceOutputs: "none",
+  implicitCompensation: "everySubProcess", errorExitCompensation: "compensatesContained", multiInstanceCompensation: "perInstance",
+  cancelledInstanceCompensation: "compensable",
+  transactionMethods: "compatibilityAsCompensate", compensationReferenceScope: "eventSubProcessParent",
+  compensationHandlerFailure: "propagatesFromHandler", errorCatchVariables: "eventScope",
+  multiInstanceBinding: "loopReferences", localValues: "activityLocals", outputContext: "activityScope",
+  multiInstanceInputFailure: "rollback", multiInstanceCount: "javaInt", multiInstanceCollection: "sequentialReread",
+  businessRuleTask: "decisionTable", scriptTask: "javascript", configuredTask: "refused", conditionalRetrigger: "eachWrite",
+  malformedTimer: "rollsBackArming", scopeStart: "required", signalPayload: "variables", signalDelivery: "occurrenceTargeted",
+  conditionalStart: "submittedContext", calledElementResolution: "cibKey", messageThrowForms: "cibForms",
+  deploymentErrors: "cibDeployment", taskDescription: "published", soleConditionalOutflow: "evaluated", startOutflow: "endsPath",
+  levelEnd: "implicit", linkCatchInflow: "passesOn", gatewayFlows: "passThrough", implementationKeys: "opaque",
+  calledBusinessKey: "evaluated", startForm: "initialMetadata", initiator: "installsActor", structuredParameters: "built",
+  taskOperations: "taskService",
+};
+
+const orderRows: readonly Row[] = [...orderDependent, ...Object.entries(unclaimed).map(([field, value]) =>
+  ["profile.branchSchedule.orderInvariant", { [field]: value }, `${field} read otherwise than the standard`] as const)].map(([code, selects, description]) => ({
   code,
   description: `${description} under an order-invariant schedule`,
   mutate: option({ ...selects, branchSchedule: "orderInvariant" }),

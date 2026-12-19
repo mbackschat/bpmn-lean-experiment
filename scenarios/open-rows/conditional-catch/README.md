@@ -9,6 +9,7 @@ Answer-free schedules for [PC-CONDITION-03](../../../docs/PRACTICAL-CIB7-COVERAG
 | [catches.bpmn](catches.bpmn) | A None Start, the Human Task `Prepare`, the Conditional catch `Catch_Ready` (`${ready == true}`, variable `ready`) and the Human Task `Proceed_Ready`. |
 | [race.bpmn](race.bpmn) | A None Start, the Human Task `Prepare` and an Event-Based Gateway over the Conditional catch `Catch_Approved` (`${approved == true}`, variable `approved`) to `Approved`, the Message catch `Catch_Rejected` (`reject`) to `Rejected`, and the Timer catch `Catch_Expired` (`PT30S`) to `Expired`. |
 | [arms.bpmn](arms.bpmn) | A None Start and an Event-Based Gateway over two Conditional catches, `Catch_Alpha` and `Catch_Beta`, both `${ready == true}` (variable `ready`), to the Human Tasks `Chosen_Alpha` and `Chosen_Beta`. The catches are declared alpha first; the gateway's Sequence Flows leave for beta first, so neither order can decide a ranking. |
+| [own-input.bpmn](own-input.bpmn) | A None Start, the Conditional catch `Catch_Approved` (`${stage == 'approved'}`, variable `stage`) with the input parameter `stage` set to `approved`, and the Human Task `Release`. |
 
 ## Schedules
 
@@ -31,11 +32,13 @@ Answer-free schedules for [PC-CONDITION-03](../../../docs/PRACTICAL-CIB7-COVERAG
 | [arms-choice-not-candidate](arms-choice-not-candidate.scenario.json) | arms | PC-CONDITION-03 | Kernel-only: `ready` is `false` at the start; it is set to `true` on the wait ranked `Chosen_Alpha`, which opens no Conditional item, and then ranked `Catch_Alpha`; `Chosen_Alpha` completes. |
 | [arms-choose-beta-then-write-again](arms-choose-beta-then-write-again.scenario.json) | arms | PC-CONDITION-03 | Kernel-only: ranked `Catch_Beta` at the start; `ready` is then set to `false` and to `true` again on `Chosen_Beta`, which then completes. |
 | [kernel-submission-outside-domain](kernel-submission-outside-domain.scenario.json) | catches | PC-DATA-02 | Kernel-only: `Prepare` is completed with a value nested beyond the value domain, which is rejected `value-outside-domain`, then with `ready` true; `Proceed_Ready` completes. |
+| [own-input-against-process-value](own-input-against-process-value.scenario.json) | own-input | PC-CONDITION-03 | `stage` is `draft` at the start; `Release` is then completed. Asks whether the catch's own input parameter, which names the variable its condition reads, makes the catch fire: the open question of [R-16](../../../docs/kernel/CONFORMANCE-RISK-REGISTER.md). |
 
 ## Notes for the target runners
 
 - A write is addressed to the open wait or Human Task whose scope it is written in; a variable written while `Prepare` is open is written before the token reaches the catch or gateway.
 - A gateway arm is addressed by its catch Event and the activation of the gateway occurrence that armed it.
+- `own-input` has no wait before its catch, so the catch meets its condition in the start command. The kernel refuses an Event's input parameter (`event.inputOutput`, [CIB-LIM-0177](../../../docs/CIB-BPMN-RELATION-REGISTER.md#cib-lim-0177--camundainputoutput-parameters-on-an-intermediate-or-end-event-are-refused)) until R-16 gives an Event its local scope, so the schedule carries no kernel answer.
 
 The schedules carry no expected route, open wait, variable or Process state; the retained CIB evidence is the answer.
 

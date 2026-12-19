@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions
+  xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"
+  xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+  xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+  id="Definitions_HandlerJobFailure"
+  targetNamespace="urn:bpmn-lean:scenarios:compensation-event-subprocess-async-before:handler-job-failure">
+  <bpmn:process id="Process_HandlerJobFailure" name="A Compensation Event Sub-Process marked asyncBefore whose job's run meets a gateway with no way out" isExecutable="true">
+    <bpmn:startEvent id="StartEvent_Start" />
+    <bpmn:subProcess id="SubProcess_Group" name="Group">
+      <bpmn:startEvent id="StartEvent_Group" />
+      <bpmn:userTask id="UserTask_Task" name="Do the task" />
+      <bpmn:endEvent id="EndEvent_Group" />
+      <bpmn:sequenceFlow id="Flow_StartGroup_Task" sourceRef="StartEvent_Group" targetRef="UserTask_Task" />
+      <bpmn:sequenceFlow id="Flow_Task_EndGroup" sourceRef="UserTask_Task" targetRef="EndEvent_Group" />
+      <bpmn:subProcess id="EventSubProcess_Undo" triggeredByEvent="true" camunda:asyncBefore="true">
+        <bpmn:startEvent id="StartEvent_Undo">
+          <bpmn:compensateEventDefinition id="CompensateDefinition_Undo" />
+        </bpmn:startEvent>
+        <bpmn:exclusiveGateway id="Gateway_Route" name="Route" gatewayDirection="Diverging" />
+        <bpmn:endEvent id="EndEvent_UndoLeft" />
+        <bpmn:endEvent id="EndEvent_UndoRight" />
+        <bpmn:sequenceFlow id="Flow_StartUndo_Route" sourceRef="StartEvent_Undo" targetRef="Gateway_Route" />
+        <bpmn:sequenceFlow id="Flow_Left" sourceRef="Gateway_Route" targetRef="EndEvent_UndoLeft">
+          <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">${false}</bpmn:conditionExpression>
+        </bpmn:sequenceFlow>
+        <bpmn:sequenceFlow id="Flow_Right" sourceRef="Gateway_Route" targetRef="EndEvent_UndoRight">
+          <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">${false}</bpmn:conditionExpression>
+        </bpmn:sequenceFlow>
+      </bpmn:subProcess>
+    </bpmn:subProcess>
+    <bpmn:intermediateThrowEvent id="IntermediateThrow_All">
+      <bpmn:compensateEventDefinition id="CompensateDefinition_All" />
+    </bpmn:intermediateThrowEvent>
+    <bpmn:userTask id="UserTask_After" name="Continue after compensation" />
+    <bpmn:endEvent id="EndEvent_Done" />
+    <bpmn:sequenceFlow id="Flow_Start_Group" sourceRef="StartEvent_Start" targetRef="SubProcess_Group" />
+    <bpmn:sequenceFlow id="Flow_Group_All" sourceRef="SubProcess_Group" targetRef="IntermediateThrow_All" />
+    <bpmn:sequenceFlow id="Flow_All_After" sourceRef="IntermediateThrow_All" targetRef="UserTask_After" />
+    <bpmn:sequenceFlow id="Flow_After_Done" sourceRef="UserTask_After" targetRef="EndEvent_Done" />
+  </bpmn:process>
+</bpmn:definitions>

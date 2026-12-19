@@ -65,14 +65,16 @@ def together (reading : Reading) (program : Program) (first second : Element) : 
     let covered := (handlersOf reading program thrower).flatMap (subjectsOf program)
     covers covered first && covers covered second
 
-/-- The visits an input may begin a closure with, each beside the element it begins at: a root start, a waiting
-element's completion, an Event Sub-Process start, and a boundary's firing other than a Compensation start's. -/
+/-- The visits an input may begin a closure with, each beside the element it begins at: a root start, with the root
+level's Conditional Event Sub-Processes its entry arms (`startEntered`), a waiting element's completion, an Event
+Sub-Process start, and a boundary's firing other than a Compensation start's. -/
 def closureStarts (reading : Reading) (program : Program) : List (Element × List Visit) :=
   program.elements.flatMap fun element =>
     let eventSubProcess := ((element.scope?).bind fun (_, payload) => payload.kind.start?).isSome
     let root := element.header.parent.isNone && element.incoming.isEmpty && !eventSubProcess &&
       !element.isCompensationActivity
-    ((if root || eventSubProcess then [[Visit.enters element]] else []) ++
+    ((if root || eventSubProcess then
+        [if element.start?.isSome then startEntered program element else [Visit.enters element]] else []) ++
       (if awaitsStimulus element then [[Visit.completes element]] else []) ++
       ((((element.envelope?.map (·.boundaries)).getD []).filter (!reading.compensationStart ·.subscription)).map
         fun boundary => [Visit.fires boundary])).map (element, ·)
@@ -90,7 +92,7 @@ def quick (reading : Reading) (program : Program) (element : Element) : Option B
     match (element.activity?).bind fun (_, payload) => payload.work.call? with
     | some work =>
       let called := program.calledProcessFor program.options.calledElementResolution
-        (program.callerDeployment element.header) work
+        (program.caller element.header) work
       some (!called.isEmpty && called.all fun process =>
         !(declaredIn program program.elements.length (program.processChildren process)).any awaitsStimulus)
     | none => some true

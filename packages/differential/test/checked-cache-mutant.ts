@@ -57,7 +57,7 @@ const mutants: Readonly<Record<string, Mutant>> = {
   },
   "Kernel.State.attached": {
     module: /\/packages\/kernel\/dist\/state\/busy\.js$/u, writer: "itemIndexesMoved",
-    from: "const attached = itemsDrop(indexes.attached, key, old?.attachedTo ?? null, compareOccurrenceId);",
+    from: "const attached = itemsDrop(indexes.attached, key, old === undefined ? null : openItemAttachedTo(old), compareOccurrenceId);",
     to: "const attached = indexes.attached;",
   },
   "Kernel.State.elements": {
@@ -66,15 +66,19 @@ const mutants: Readonly<Record<string, Mutant>> = {
     to: "const elements = indexes.elements;",
   },
   "Kernel.MultiInstanceRecord.begun": {
-    module: /\/packages\/kernel\/dist\/state\/slots\.js$/u, writer: "runBeginAt",
+    module: /\/packages\/kernel\/dist\/state\/multi-instance-run\.js$/u, writer: "runBeginAt",
     from: "begun: run.begun + 1,", to: "begun: run.begun,",
   },
   "Kernel.MultiInstanceRecord.completed": {
-    module: /\/packages\/kernel\/dist\/state\/slots\.js$/u, writer: "runFill",
-    from: "completed: run.completed + 1,", to: "completed: run.completed,",
+    module: /\/packages\/kernel\/dist\/state\/multi-instance-run\.js$/u, writer: "runFill",
+    from: "completed: run.completed + 1 }", to: "completed: run.completed }",
+  },
+  "Kernel.MultiInstanceRecord.terminated": {
+    module: /\/packages\/kernel\/dist\/state\/multi-instance-run\.js$/u, writer: "runTerminate",
+    from: "terminated: run.terminated + 1 }", to: "terminated: run.terminated }",
   },
   "Kernel.MultiInstanceRecord.active": {
-    module: /\/packages\/kernel\/dist\/state\/slots\.js$/u, writer: "runFill",
+    module: /\/packages\/kernel\/dist\/state\/multi-instance-run\.js$/u, writer: "runEndSlot",
     from: "active: scope === null ? run.active : activeDrop(run.active, scope, index),", to: "active: run.active,",
   },
   "Kernel.Compensations.holders": {
@@ -96,7 +100,7 @@ const mutants: Readonly<Record<string, Mutant>> = {
     module: /\/packages\/kernel\/dist\/state\.js$/u, writer: "reachReported",
     from: "    if (state.slots.parked === null)\n        return list;\n", to: "    return list;\n",
   },
-  "Kernel.Step.reofferIndexed": {
+  "Kernel.Step.readyIndexed": {
     module: /\/packages\/kernel\/dist\/step\/offer-queue\.js$/u, writer: "offerQueueMarkReported",
     from: "    return pending === queue.pending ? queue : { ...queue, pending };\n",
     to: "    return queue;\n",

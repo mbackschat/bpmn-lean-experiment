@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions
+  xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"
+  xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+  xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+  id="Definitions_EventSubprocessInterruptedListener"
+  targetNamespace="urn:bpmn-lean:scenarios:delivery-targets:event-subprocess-interrupted-listener">
+  <bpmn:message id="Message_Halt" name="halt" />
+  <bpmn:process id="Process_EventSubprocessInterruptedListener" isExecutable="true">
+    <bpmn:startEvent id="Start" />
+    <bpmn:sequenceFlow id="Flow_Start_Wait" sourceRef="Start" targetRef="Wait" />
+    <bpmn:userTask id="Wait" name="Wait">
+        <bpmn:extensionElements>
+          <camunda:executionListener event="end" expression="${execution.setVariable('waitSawL', execution.getVariable('l'))}" />
+        </bpmn:extensionElements>
+    </bpmn:userTask>
+    <bpmn:sequenceFlow id="Flow_Wait_End" sourceRef="Wait" targetRef="End" />
+    <bpmn:endEvent id="End" />
+    <bpmn:subProcess id="Stop" name="Stop" triggeredByEvent="true">
+      <bpmn:startEvent id="StopStart" isInterrupting="true">
+        <bpmn:messageEventDefinition id="Definition_StopStart" messageRef="Message_Halt" />
+      </bpmn:startEvent>
+      <bpmn:sequenceFlow id="Flow_StopStart_Inspect" sourceRef="StopStart" targetRef="Inspect" />
+      <bpmn:userTask id="Inspect" name="Inspect" />
+      <bpmn:sequenceFlow id="Flow_Inspect_StopEnd" sourceRef="Inspect" targetRef="StopEnd" />
+      <bpmn:endEvent id="StopEnd" />
+    </bpmn:subProcess>
+  </bpmn:process>
+</bpmn:definitions>

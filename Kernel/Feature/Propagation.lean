@@ -42,35 +42,101 @@ the scope that holds it: CIB starts the catcher's handler and only then leaves t
 does not interrupt (`ThrowEscalationEventActivityBehavior.java:44-48`). Only an Escalation's search calls this;
 `arriveThrow` leaves an Error or a Cancel throw before raising it. -/
 def throwerLeaves (ctx : Ctx) (origin : Origin) (state : State) : State :=
-  let standing := state.occurrence? origin.thrower
+  let standing := origin.thrower.bind state.occurrence?
   match standing, (ctx.program.element? origin.element).bind (·.event?) with
-  | some occurrence, some (_, payload) => state.signal (.complete occurrence.id (throwLeave payload) [] .outward)
+  | some occurrence, some (_, payload) => state.signal (.complete occurrence.id (throwLeave payload) (.values []) .outward)
   | _, _ => state
 
 /-- What Propagation asks of the features it may not import (ARCHITECTURE-SPEC "Modules and build shape"), which
-`Kernel.Registry` fills. `mappedErrorOutputs` (`Work.mappedErrorOutputs`): how the Activity `origin.host`, still running
-after its business Error, leaves once the search has decided, given the values its own boundary installs through its
-frame; its writes apply at once and its removal is queued. `writeCaught`: a catcher's code and message variables,
+`Kernel.Registry` fills. `mappedErrorOutputs` (`Work.mappedErrorOutputs`): what the Activity `origin.host`, still running
+after its business Error, writes at once as it leaves, once the search has decided, given the values its own boundary
+installs through its frame. `writeCaught`: a catcher's code and message variables,
 written at once from its event scope outward (`Data.writeOutputs`), so that the outputs that run next read them.
 `callOutputs`: what a raised Error or Escalation that reaches the
 root of a called instance writes into the caller, the Call's output mappings under CIB-EXT-0034
-(`Work.Call.raisedOutputs`; [scopes semantics](../../docs/kernel/semantics/SCOPES-SEMANTICS-SPEC.md), PC-SCOPE-06
+(`Work.raisedCallOutputs`; [scopes semantics](../../docs/kernel/semantics/SCOPES-SEMANTICS-SPEC.md), PC-SCOPE-06
 item 2), applied before the search goes on so that an outer Call's pass reads it. `dropRuns`
 (`Compensation.dropWithin`): the compensation runs inside a scope occurrence an interrupting catcher has decided to
-interrupt go at once, as its items do (`State.withdrawOccurrence`), so that the leave a raising handler queued before
+interrupt go at once, as its items do (`State.withdrawOccurrence`), so that a handler's leave queued before
 the interruption advances no run the interruption removes. `handlerRecord` (`Compensation.runningRecord`): the record
 whose handler or group runs in a compensation handler's context, which the search reads there under
-`propagatesFromHandler`. -/
+`propagatesFromHandler`. `handlerFailed` (`Compensation.handlerFailed`): the trigger and the handler an Error that
+stopped at a handler's context names in the instance's failure, read from the state whose scope role stopped the
+search. -/
 structure PropagationHooks where
   mappedErrorOutputs : Ctx → Origin → List (String × Value) → State → Outcome := fun _ _ _ state => .ok state
   writeCaught : Ctx → ScopeOccurrenceId → List (String × Value) → State → Outcome := fun _ _ _ state => .ok state
   callOutputs : Ctx → ScopeOccurrence → State → Outcome := fun _ _ state => .ok state
   dropRuns : Ctx → ScopeOccurrenceId → State → State := fun _ _ state => state
   handlerRecord : Ctx → ScopeOccurrenceId → State → Option Compensable := fun _ _ _ => none
+  handlerFailed : Ctx → ScopeOccurrenceId → Origin → State → Except Failure (List (String × OccurrenceName)) :=
+    fun _ _ _ _ => .ok []
+  /-- The innermost level an Error from the origin, caught at the scope occurrence, leaves that still retains records,
+  the scope occurrence included when the flag says a boundary's catch interrupts it (`Compensation.exitRetained`). -/
+  exitRetained : Ctx → Origin → ScopeOccurrenceId → Bool → State → Option ScopeOccurrenceId := fun _ _ _ _ _ => none
+  /-- The job a caught boundary marked `asyncBefore` stands in the scope occurrence it fires in (`Flow.standBefore`,
+  R-37). -/
+  standBefore : Ctx → ElementId → Option FlowId → ScopeOccurrenceId → State → Outcome :=
+    fun _ _ _ _ _ => .error (.semanticFailure .invariant "propagation-standBefore")
+
+/-- R-37: a caught boundary marked `asyncBefore` stands its job in `scope`, the scope occurrence it fires in, after the
+firing's writes and its host's cancellation, as CIB makes the boundary's start a job once the catch is decided
+(`PvmExecutionImpl.java:632-648`) and as a boundary a subscription fires does (`Subscriptions.standBoundary`); the job's
+run fires the boundary afresh (`Subscriptions.fireJob`). The job opens on no signal, so it commutes with the thrower's
+leave a caller queues first. -/
+def standCaught (hooks : PropagationHooks) (ctx : Ctx) (boundary : Boundary) (scope : ScopeOccurrenceId) (state : State) :
+    Outcome :=
+  if state.stands scope then hooks.standBefore ctx boundary.id none scope state
+  else .error (.semanticFailure .invariant "boundary-scope-gone")
+
+/-- The cancellation of a caught interrupting boundary's host, as `Boundary.fire` cancels it. -/
+def cancelHost (host : Option OccurrenceId) (state : State) : State :=
+  match host with
+  | some owner => state.signal (.cancel owner)
+  | none => state
+
+/-- R-22's detour at an interrupting catch of an Error under `compensatesContained`, the catch decided at `catcher` by
+`element`, a boundary of its element (`inclusive`, leaving `catcher` too) or an Event Sub-Process it declares: the
+innermost level the Error leaves that still retains records (`exitRetained`) fails first (`State.failExit`), and the
+catch waits for its re-raise, which records this catch (`Laws.Propagation.exitDetour_records`). A re-raise is offered
+only the catch it carries (`decidedOnly`), so every detour of one throw records the same one. -/
+def exitDetour (hooks : PropagationHooks) (ctx : Ctx) (raised : Raised) (origin : Origin) (catcher : ScopeOccurrenceId)
+    (element : ElementId) (inclusive : Bool) (state : State) : Option State :=
+  match ctx.program.options.errorExitCompensation with
+  | .drops => none
+  | .compensatesContained =>
+    match raised with
+    | .error code message =>
+      (hooks.exitRetained ctx origin catcher inclusive state).bind fun level =>
+        let held := (hooks.dropRuns ctx level state).withdrawHeld level
+        (held.exitOwner? level).map fun owner =>
+          held.failExit ctx.positionLe level owner code message { scope := catcher, element }
+    | .escalation _ => none
+    | .cancel => none
+
+/-- The leave of the Activity `host`, which raised: its completion as raised, with nothing left to write. -/
+def raisedLeave (host : OccurrenceId) (state : State) : State := state.signal (.complete host .raised (.values []) .outward)
+
+/-- The scope occurrence a raising Scope owns, while it stands: CIB runs a Sub-Process's start and end listeners on its own
+scope execution and searches their error from there (`BpmnExceptionHandler.propagateException`), so the Sub-Process's
+own Event Sub-Processes are offered first, before its boundaries, which follow at the same level since an Error Event
+Sub-Process start precedes a boundary (`BpmnParse.java:1221`, `ErrorEventDefinition.comparator`). `none` for any other
+raise, whose search starts at its scope occurrence, and for an Error exit's re-raise, whose catch its throw decided
+outside the level the Error left (`Origin.decided`; no listener raise carries one). -/
+def ownStart? (ctx : Ctx) (origin : Origin) (state : State) : Option ScopeOccurrenceId :=
+  match origin.decided with
+  | some _ => none
+  | none => do
+    let host ← origin.host
+    let _ ← (ctx.program.element? origin.element).bind (·.scope?)
+    let _ ← state.scopeOf? origin.scope
+    state.localScope? host
 
 /-- The Activity `origin.host` that raised a business Error leaves, with its Error-path outputs, once the search has
 decided: after every Call output pass and the catcher's variables, before the interrupted host's outputs, the
-catcher's start, a compensation handler's failure or the unhandled outcome. CIB's search starts at the task's own
+catcher's start, a compensation handler's failure or the unhandled outcome; a raising Scope whose catcher removes its own
+scope occurrence (`ownStart?`) does not leave, its own Event Sub-Process running inside it or its boundary taking it.
+CIB's search starts at the task's own
 execution, which a Service Task with output parameters is (`BpmnParse.java:4803-4814`), and destroys it only when the
 catcher starts or the path ends: an interrupting boundary's `deleteCascade` destroys it before its host
 (`PvmAtomicOperationCancelActivity.java:60`, `PvmAtomicOperationDeleteCascade.java:37-66`), an interrupting Event
@@ -78,45 +144,65 @@ Sub-Process's `clearScope` with its event scope's other children (`PvmAtomicOper
 `PvmExecutionImpl.java:345-359`), and an uncaught Error's `end(true)` after the walk
 (`BpmnExceptionHandler.java:129-137`); each runs the task's output parameters as it destroys the execution
 (`ExecutionEntity.java:521-525`, CIB-EXT-0016). A raise without a host has nothing to leave: a throw Event left
-before raising, or leaves through `throwerLeaves`. -/
-def hostLeaves (hooks : PropagationHooks) (ctx : Ctx) (origin : Origin) (state : State) : Outcome :=
+before raising, or leaves through `throwerLeaves`.
+
+`removed` is the scope occurrence what follows the decision clears: the root when the instance ends, the event scope of
+an interrupting catcher, `none` when nothing is cleared. An Activity inside it is cancelled with it, so it queues no
+leave of its own, which would run first and advance a compensation run that ends with the region. -/
+def hostLeaves (hooks : PropagationHooks) (ctx : Ctx) (origin : Origin) (removed : Option ScopeOccurrenceId)
+    (state : State) : Outcome :=
   match origin.host with
-  | some _ => hooks.mappedErrorOutputs ctx origin [] state
   | none => .ok state
+  | some host =>
+    if removed.isSome && removed == ownStart? ctx origin state then .ok state
+    else (hooks.mappedErrorOutputs ctx origin [] state).map fun written =>
+      if removed.any (written.insideHas · origin.scope) then written else raisedLeave host written
+
+/-- The failure an instance ends with that a handler of `raised` ends: an Error's, naming its thrower; any other event's none. -/
+def handledFailure (state : State) (raised : Raised) (origin : Origin) : Option InstanceFailure :=
+  match raised with
+  | .error code message => some { code, message, occurrence := throwerRef state origin }
+  | .escalation _ => none
+  | .cancel => none
 
 /-- An Error no catcher takes. BPMN 2.0.2 Table 10.88 leaves the outcome unspecified, "a common one being termination of
 the Process instance": `failsInstance` ends the instance failed, naming the thrower. `endsThrowingPath` is CIB's
-`execution.end(true)` (`BpmnExceptionHandler#propagateError`, CIB-INT-0013): the thrower's leave, queued ahead, ends its
+`execution.end(true)` (`BpmnExceptionHandler#propagateError`, CIB-INT-0013): the thrower's leave, already queued, ends its
 path, and the instance goes on or completes as what remains says; a Sub-Process instance of a Multi-Instance loop then
 completes normally and its loop counts it as completed, as a called instance returns normally. A thrower that is itself
 an instance of its own loop is refused: its raised leave ends no occurrence that would complete the instance for its
 loop, where CIB's `end(true)` does (`PvmAtomicOperationActivityEnd.java:91-106`). A thrower with output parameters ending
 its instance's last path rolls the command back under `RootOutputsRerun.rollsBack` (`Ctx.rerunsOutputs`,
 CIB-LIM-0006). -/
-def unhandledError (ctx : Ctx) (code : String) (message : Option String) (origin : Origin) (state : State) : Outcome :=
+def unhandledError (hooks : PropagationHooks) (ctx : Ctx) (code : String) (message : Option String) (origin : Origin)
+    (state : State) : Outcome :=
   match ctx.program.options.unhandledError with
-  | .failsInstance => .ok (state.signal (.endInstance .failed (some { code, message, occurrence := throwerRef state origin })))
-  | .endsThrowingPath =>
+  | .failsInstance => (hostLeaves hooks ctx origin (some State.root) state).map fun left =>
+      left.signal (.endInstance .failed (some { code, message, occurrence := throwerRef left origin }))
+  | .endsThrowingPath => do
+    let state ← hostLeaves hooks ctx origin none state
     if ctx.runsAsInstance state origin.element origin.scope then
       .error (.unsupported "unhandled-error-leaves-multi-instance-instance") -- dynamic-only(extension CIB-INT-0013): what its effect reports
-    else if !ctx.rerunsOutputs state origin.element origin.scope origin.thrower then .ok state
+    else if !origin.thrower.any (ctx.rerunsOutputs state origin.element origin.scope) then .ok state
     else .error (.rolledBack "instance-end-reruns-outputs")
 
 /-- The search found no catcher: it ended at `handler`, the scope occurrence of a compensation handler, which an Error
-fails, or it passed its instance's root. Either way a raising Activity leaves first (`hostLeaves`). An Escalation that
-passed the root changes nothing but its thrower's leave (§10.5.1: "execution continues at the location of throwing";
-CIB-INT-0021), and so does one the search stopped with at a compensation handler's context, a project interpretation
-(A4, cold-reviewed 2026-12-08): the stop is the profile's (COMPH-FAIL-01), past which the search offers nothing, and
-failing the handler would make an Escalation critical; the handler goes on and its run continues when it completes. A
-Cancel always finds a catcher: admission admits a Cancel End only directly in a Transaction with a Cancel boundary
+fails, or it passed its instance's root. Either way a raising Activity writes its outputs first, and leaves unless the
+instance ends (`hostLeaves`). An Escalation that passed the root changes nothing but its thrower's leave (§10.5.1:
+"execution continues at the location of throwing"; CIB-INT-0021), and so does one the search stopped with at a
+compensation handler's context, a project interpretation (A4, cold-reviewed 2026-12-08): the stop is the profile's
+(COMPH-FAIL-01), past which the search offers nothing, and failing the handler would make an Escalation critical; the
+handler goes on and its run continues when it completes. A Cancel always finds a catcher: admission admits a Cancel End only directly in a Transaction with a Cancel boundary
 (`throw.cancel.outsideTransaction`, `throw.cancel.uncaught`), which the search reaches first. -/
 def exhausted (hooks : PropagationHooks) (ctx : Ctx) (raised : Raised) (origin : Origin)
-    (handler : Option ScopeOccurrenceId) (state : State) : Outcome := do
-  let state ← hostLeaves hooks ctx origin state
+    (handler : Option ScopeOccurrenceId) (state : State) : Outcome :=
   match raised, handler with
-  | .error code message, some context => .ok (state.signal (.compensationFailed context code message origin))
-  | .error code message, none => unhandledError ctx code message origin state
-  | .escalation _, _ => .ok (throwerLeaves ctx origin state)
+  | .error code message, some context => do
+    let left ← hostLeaves hooks ctx origin (some State.root) state
+    let related ← hooks.handlerFailed ctx context origin state
+    .ok (left.signal (.endInstance .failed (some { code, message, occurrence := throwerRef left origin, related })))
+  | .error code message, none => unhandledError hooks ctx code message origin state
+  | .escalation _, _ => (hostLeaves hooks ctx origin none state).map (throwerLeaves ctx origin)
   | .cancel, _ => .error (.semanticFailure .invariant "cancel-uncaught")
 
 /-- The search decided at a catcher whose event scope is `scope`: write its code and message variables from there
@@ -126,11 +212,11 @@ before it destroys anything, so the outputs that run next read them where `setVa
 name on the event scope's chain, else at the nearest owner or the root. A raising Activity's outputs therefore read
 them behind its own locals and behind the locals of every scope between it and the event scope, and never when the
 event scope lies in another instance, a Call's boundary or a catcher in a caller. Admission refuses the variables
-unless the profile selects them. -/
+unless the profile selects them. `removed` is what the catcher interrupts, if it does (`hostLeaves`). -/
 def catchDecided (hooks : PropagationHooks) (ctx : Ctx) (origin : Origin) (scope : ScopeOccurrenceId)
-    (writes : List (String × Value)) (state : State) : Outcome := do
+    (writes : List (String × Value)) (removed : Option ScopeOccurrenceId) (state : State) : Outcome := do
   let state ← if writes.isEmpty then .ok state else hooks.writeCaught ctx scope writes state
-  hostLeaves hooks ctx origin state
+  hostLeaves hooks ctx origin removed state
 
 /-- Under `ErrorPathOutputs.mapped` a Scope an Error or Escalation boundary interrupts writes its output mappings, after
 the catch variables and after a raising Activity inside it has left: CIB sets the variables on the Scope's execution and
@@ -138,18 +224,28 @@ then destroys the executions below it, leaf first, and the Scope's own last, eac
 (`BpmnExceptionHandler.java:146-153`, `PvmAtomicOperationDeleteCascade.java:37-66`, `ExecutionEntity.java:521-525`,
 `OutputParameter.execute`, CIB-EXT-0016). Both writes have applied (`catchDecided`), so the mappings read the state as
 they find it. `destroy` runs the same parameter list as a normal completion (`IoMapping.java:44-48`), so the outputs
-read as `Scopes.completeScope`'s do: under `OutputContext.activityScope` a later one reads an earlier one's write. -/
+read as `Scopes.completeScope`'s do: under `OutputContext.activityScope` a later one reads an earlier one's write. A
+called root the Call's own boundary interrupts stands for the Call (R-56): the Call's output parameters run over its own
+frame, after its raised output copies (`callOutputs`), as CIB's cancel destroys the Call's execution, with the Call as
+the writer. -/
 def interruptedOutputs (ctx : Ctx) (occurrence : ScopeOccurrence) (parent : ScopeOccurrenceId) (state : State) :
     Outcome :=
-  let mappings := (((occurrence.element.bind ctx.program.element?).bind (·.scope?)).map (·.2.envelope.outputs)).getD []
+  let element := occurrence.element.bind ctx.program.element?
+  let called := state.calledRoot occurrence.id
+  let mappings := (if called then (element.bind (·.envelope?)).map (·.outputs)
+    else (element.bind (·.scope?)).map (·.2.envelope.outputs)).getD []
   match ctx.program.options.errorPathOutputs with
   | .mapped =>
     if mappings.isEmpty then .ok state
     else
+      let own := if called then ((occurrence.occurrence.bind state.localScope?).map state.ownVariables).getD []
+        else state.ownVariables occurrence.id
+      let source := if called then (occurrence.occurrence.map state.occurrenceSource).getD (state.scopeSource occurrence.id)
+        else state.scopeSource occurrence.id
       let outer := (occurrence.parent.map (state.visible ctx.program)).getD []
-      let reads := ctx.outputReads state.logicalTimeMs (state.ownVariables occurrence.id) [] outer
+      let reads := ctx.outputReads state.logicalTimeMs own [] outer
       (ctx.requireMappingsWith reads mappings).map fun outputs =>
-        state.signal (.write parent outputs .outward)
+        state.signal (.write parent outputs { rule := .outward, source })
   | .none => .ok state
 
 /-- The scope occurrence a Cancel caught at `occurrence` rolls back (I15): the nearest scope occurrence of the
@@ -180,14 +276,18 @@ disarmed at once (I18), as CIB's Cancel End interrupt deletes their jobs and sub
 interrupting Error or Escalation boundary writes its catch variables from the host, lets a raising Activity leave
 (`catchDecided`), and writes the host's output mappings (`interruptedOutputs`; CIB-EXT-0016 for both, as
 `deleteCascade` destroys the host either way, `PvmAtomicOperationCancelActivity.java:60`). A Call's host is its
-occurrence in the caller, the called root's `parent`, not the called instance: CIB sets the variables on the execution
-of the boundary's event scope, the Call's (`BpmnExceptionHandler.java:146-153`, CIB-EXT-0028). Only an Escalation
+occurrence in the caller, not the called instance: CIB sets the variables on the execution of the boundary's event
+scope, the Call's (`BpmnExceptionHandler.java:146-153`, CIB-EXT-0028), so they start from the Call's own frame
+(`State.callerFrame`). Only an Escalation
 boundary is non-interrupting (`boundary.error.nonInterrupting`): it writes its code variable from the host's parent,
 CIB's flow scope of the boundary (`EscalationHandler.java:80-97`), and its thrower then leaves. -/
 def leaveOccurrence (hooks : PropagationHooks) (ctx : Ctx) (raised : Raised) (origin : Origin)
     (occurrence : ScopeOccurrence) (parent : ScopeOccurrenceId) (boundary : Boundary) (writes : List (String × Value))
     (state : State) : Outcome := do
   if raised.isCancel then
+    -- dynamic-only(mechanism CIB-LIM-0139): admission refuses every boundary's `asyncBefore` (`job.asynchronous.boundary`);
+    -- a Cancel boundary takes its flows only as its compensation's resume, which names no job.
+    if boundary.envelope.asyncBefore then .error (.unsupported "job.asynchronous.cancelBoundary") else
     let thrown := throwerRef state origin
     let rolledBack := cancelledScope origin occurrence state
     let terminating := match occurrence.occurrence with
@@ -196,12 +296,20 @@ def leaveOccurrence (hooks : PropagationHooks) (ctx : Ctx) (raised : Raised) (or
     .ok ((terminating.clearInside ctx.positionLe rolledBack).signal (.compensate rolledBack none thrown occurrence.occurrence
       (some (.occur boundary.id parent (.flows boundary.outgoing)))))
   else if boundary.interrupting then
-    let host := if state.calledRoot occurrence.id then parent else occurrence.id
-    let state ← catchDecided hooks ctx origin host writes ((hooks.dropRuns ctx occurrence.id state).withdrawHeld occurrence.id)
-    (interruptedOutputs ctx occurrence parent state).map (boundary.fire occurrence.occurrence none parent [])
+    match exitDetour hooks ctx raised origin occurrence.id boundary.id true state with
+    | some detoured => .ok detoured
+    | none =>
+    let host := if state.calledRoot occurrence.id then state.callerFrame occurrence parent else occurrence.id
+    let state ← catchDecided hooks ctx origin host writes (some occurrence.id)
+      ((hooks.dropRuns ctx occurrence.id state).withdrawHeld occurrence.id)
+    if boundary.envelope.asyncBefore then
+      interruptedOutputs ctx occurrence parent state >>= fun written =>
+        standCaught hooks ctx boundary parent (cancelHost occurrence.occurrence written)
+    else (interruptedOutputs ctx occurrence parent state).map (boundary.fire occurrence.occurrence none parent [])
   else
-    let state ← catchDecided hooks ctx origin parent writes state
-    .ok (throwerLeaves ctx origin (boundary.fire occurrence.occurrence none parent [] state))
+    let state ← catchDecided hooks ctx origin parent writes none state
+    if boundary.envelope.asyncBefore then standCaught hooks ctx boundary parent (throwerLeaves ctx origin state)
+    else .ok (throwerLeaves ctx origin (boundary.fire occurrence.occurrence none parent [] state))
 
 /-- Whether the thrower of `origin` is one CIB makes a scope, read off its own IL facts (CIB-EXT-0034): it carries
 `camunda:inputOutput` parameters of any kind (`Element.parameters`, `BpmnParse.java:4799-4814`) or a boundary other than
@@ -228,7 +336,7 @@ def passCallOutputs (hooks : PropagationHooks) (ctx : Ctx) (origin : Origin) (ca
   | .atCalledRoot =>
     if !state.calledRoot occurrence.id then .ok state
     else if catches && origin.scope == occurrence.id && !throwerIsScope ctx origin &&
-        !ctx.lastPath state occurrence.id origin.thrower then .ok state
+        !origin.thrower.any (ctx.lastPath state occurrence.id) then .ok state
     else hooks.callOutputs ctx occurrence state
   | .none => .ok state
 
@@ -245,8 +353,9 @@ compensation context (`contextCatcher`), fires into it, and the thrower leaves, 
 and leave into its host's parent. -/
 def contextFires (hooks : PropagationHooks) (ctx : Ctx) (origin : Origin) (scope : ScopeOccurrenceId)
     (boundary : Boundary) (writes : List (String × Value)) (state : State) : Outcome := do
-  let state ← catchDecided hooks ctx origin scope writes state
-  .ok (throwerLeaves ctx origin (boundary.fire none none scope [] state))
+  let state ← catchDecided hooks ctx origin scope writes none state
+  if boundary.envelope.asyncBefore then standCaught hooks ctx boundary scope (throwerLeaves ctx origin state)
+  else .ok (throwerLeaves ctx origin (boundary.fire none none scope [] state))
 
 /-- Search outward from `current`; `fuel` bounds the walk by the number of scope occurrences, and `jumped` is
 `some raising` when the search reached `current` from a compensation handler's context, with the handler the raise runs
@@ -282,17 +391,21 @@ def searchScopes (hooks : PropagationHooks) (ctx : Ctx) (raised : Raised) (origi
             | some (boundary, writes) => contextFires hooks ctx origin record.scope boundary writes state
             | none => searchScopes hooks ctx raised origin state fuel (some raising) (some record.scope)
       else do
-      let handlers := levelCandidates ctx origin state occurrence jumped
+      let handlers := decidedOnly origin (· == occurrence.id) (·.1) (levelCandidates ctx origin state occurrence jumped)
       let handled := best? ctx raised (·.2.1.trigger) handlers
-      let attached := match occurrence.element, occurrence.parent with
+      let attached := decidedOnly origin (· == occurrence.id) (·.id) <| match occurrence.element, occurrence.parent with
         | some element, some _ => if role == .multiInstanceInstance then [] else boundariesOf ctx element
         | _, _ => []
       let bounded := best? ctx raised (·.subscription.trigger) attached
       let state ← passCallOutputs hooks ctx origin handled.isSome occurrence state
       match handled, bounded, occurrence.parent with
       | some ((element, _, interrupting), writes), _, _ =>
+        match (if interrupting then exitDetour hooks ctx raised origin occurrence.id element false state else none) with
+        | some detoured => .ok detoured
+        | none =>
         let state := if interrupting then (hooks.dropRuns ctx occurrence.id state).withdrawHeld occurrence.id else state
-        let begun := (← catchDecided hooks ctx origin occurrence.id writes state).signal (.begin { element, scope := occurrence.id })
+        let decided ← catchDecided hooks ctx origin occurrence.id writes (if interrupting then some occurrence.id else none) state
+        let begun := decided.signal (.begin { element, scope := occurrence.id, handled := handledFailure decided raised origin })
         .ok (if interrupting then begun else throwerLeaves ctx origin begun)
       | none, some (boundary, writes), some parent =>
         leaveOccurrence hooks ctx raised origin occurrence parent boundary writes state
@@ -302,13 +415,22 @@ def searchScopes (hooks : PropagationHooks) (ctx : Ctx) (raised : Raised) (origi
 first, and a catching one installs its variables through the Activity's frame before the Activity leaves with its
 mapped Error-path outputs, as CIB sets them on the task's execution before destroying it
 (`BpmnExceptionHandler.java:146-154`, CIB-EXT-0028). Otherwise the search goes on outward with the Activity still
-standing, and it leaves where the search decides (`hostLeaves`). -/
+standing, and it leaves where the search decides (`hostLeaves`). An Error exit's re-raise searches the same way but
+offers only the catch its throw decided (`decidedOnly`). -/
 def raise (hooks : PropagationHooks) (ctx : Ctx) (raised : Raised) (origin : Origin) (state : State) : Outcome :=
-  let hostBoundaries :=
-    if ctx.runsAsInstance state origin.element origin.scope then [] else boundariesOf ctx origin.element
+  let hostBoundaries := decidedOnly origin (fun scope => (state.exitOwner? scope).any fun owner => origin.host == some owner.id)
+    (·.id) <|
+    if ctx.runsAsInstance state origin.element origin.scope || (ownStart? ctx origin state).isSome then []
+    else boundariesOf ctx origin.element
   match origin.host, best? ctx raised (·.subscription.trigger) hostBoundaries with
-  | some _, some (boundary, writes) =>
-    (hooks.mappedErrorOutputs ctx origin (lastWrites writes) state).map (boundary.fire none none origin.scope [])
-  | _, _ => searchScopes hooks ctx raised origin state (state.scopeMap.size + 1) none (some origin.scope)
+  | some host, some (boundary, writes) =>
+    if boundary.envelope.asyncBefore then
+      hooks.mappedErrorOutputs ctx origin (lastWrites writes) state >>= fun written =>
+        standCaught hooks ctx boundary origin.scope (raisedLeave host written)
+    else
+      (hooks.mappedErrorOutputs ctx origin (lastWrites writes) state).map fun written =>
+        boundary.fire none none origin.scope [] (raisedLeave host written)
+  | _, _ => searchScopes hooks ctx raised origin state (state.scopeMap.size + 1) none
+      (some ((ownStart? ctx origin state).getD origin.scope))
 
 end Kernel.Feature.Propagation

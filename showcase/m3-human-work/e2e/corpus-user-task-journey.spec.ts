@@ -87,7 +87,7 @@ test("corpus request-review-with-form completes its production user journey", as
   const history = detail.locator('[data-ui="execution-history"]');
   await expect(history).toContainText("UserTask_Approve");
   expect(await historyInputs(history)).toEqual([
-    { input: "start", element: "StartEvent_1", signals: ["armScope"], endsInstance: false },
+    { input: "start", element: "StartEvent_1", signals: [], endsInstance: false },
     { input: "command", element: "None", signals: ["write", "complete"], endsInstance: true },
   ]);
   const revisions = await history.locator("[data-revision]").evaluateAll((rows) =>

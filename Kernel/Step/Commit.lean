@@ -12,8 +12,8 @@ order, read from the run log (`RunLog.runPosition`), every family keyed by a uni
 its closure (DC4), and every identity the closure issued renamed to its committed ordinal (`compact`, DC12).
 `Kernel.Step.conclude` applies the first before it tells the features what the micro-step removed and wrote, since only
 `Kernel.Step` calls those hooks (guard 17). The renaming itself writes the state, so it is `Kernel.State.Rename`'s, which
-takes the continuation renaming from here: `Continuation.rekey` and `Continuation.body?` are `Kernel.Step`'s matches on
-`Continuation`; nothing else here matches a guarded type.
+takes the continuation renaming from here: `Continuation.rekey` is `Kernel.Step`'s match on `Continuation`; nothing
+else here matches a guarded type.
 -/
 
 public section
@@ -23,11 +23,8 @@ namespace Kernel.Step
 /-- The draft as the transition of the unit `unit`, the draft and the write log emptied. -/
 def journalDraft (unit : UnitKey) (cause : Cause) (element : Option ElementId) (owner : ScopeOccurrenceId) (state : State) :
     State :=
-  let transition : Transition :=
-    { cause, element, owner, started := state.draft.started, ended := state.draft.ended, ready := state.draft.ready
-      activated := state.draft.activated, instances := state.draft.instances }
   { state with
-      transitions := state.transitions.insert unit transition, offerRounds := state.offerCounted unit, draft := {}
+      transitions := state.transitions.insert unit (state.draft.transition cause element owner), offerRounds := state.offerCounted unit, draft := {}
       writes := [] }
 
 /-- The entries of a unit-keyed family in run order: by the position at which each unit ran, then by key, so the order
@@ -39,18 +36,12 @@ def byRun {α : Type} (log : RunLog) (entries : TreeMap UnitKey α compare) : Li
 /-! ## Compaction at commit (DC12) -/
 
 
-/-- The Multi-Instance body occurrence an instance's occurrence completes into, `none` for any other continuation. -/
-def _root_.Kernel.Continuation.body? : Continuation → Option OccurrenceId
-  | .multiInstance body => some body
-  | .flow => none
-  | .compensation _ => none
-
 /-- A continuation with its identities renamed. -/
 def _root_.Kernel.Continuation.rekey (occurrence : OccurrenceId → OccurrenceId)
     (scope : ScopeOccurrenceId → ScopeOccurrenceId) : Continuation → Continuation
   | .flow => .flow
   | .multiInstance body => .multiInstance (occurrence body)
-  | .compensation run => .compensation (scope run)
+  | .compensation home => .compensation (scope home)
 
 /-- The renaming an assignment defines: an assigned fresh issue's committed ordinal, every other issue itself. -/
 def renameBy (assigned : TreeMap Issue Nat compare) (issue : Issue) : Issue :=
@@ -118,13 +109,10 @@ def claimKey (claim : Issue × ActivationSlot) : OccurrenceKey :=
 index of the active slot it stands in, `none` for every other activation. The occurrence carrying the activation is
 found under its public key in the reference index (`State.refs`), one lookup. -/
 def instanceItem? (state : State) (claim : Issue × ActivationSlot) : Option (OccurrenceId × Nat) :=
-  match claim.2.role with
-  | .multiInstanceBody | .job => none
-  | .element => ((state.refs[claimKey claim]?).bind state.occurrence?).bind fun occurrence =>
+  if !claim.2.role.isElement then none else
+  ((state.refs[claimKey claim]?).bind state.occurrence?).bind fun occurrence =>
     occurrence.continuation.body?.bind fun body => (state.slots.multiInstanceMap[body]?).bind fun record =>
-      (record.instances.findIdx? fun
-        | .active scope => scope == occurrence.scope
-        | .waiting | .completed _ => false).map (body, ·)
+      (record.instances.findIdx? (·.runningIn? == some occurrence.scope)).map (body, ·)
 
 /-- An activation's claim, `none` for every other slot's. -/
 def activationClaim? (claim : Issue × ClaimSlot) : Option (Issue × ActivationSlot) :=
@@ -296,27 +284,25 @@ def compact (schedule : BranchSchedule) (start : State) (log : RunLog) (state : 
     .ok { advanceCounters r next (renameTouched r (renameBy (positionsOf schedule start log state))
             (Continuation.rekey (renameId r) (renameScope r)) state) with issued := ∅, issuing := .ofRoot .seed, issueNext := 0 }
 
-/-- Refuse a committed state that names a called instance past `Bounds.instanceIdentityBytes` (OD14). A Call refuses
-such an instance when it invokes it (`Feature.Work.invoke`) by the number its activation takes if no unit yet to run
-issues another of its counter before it, which under `orderInvariant` the commit may raise (`Ctx.provisional`); this
-refuses that rest once the commit has resolved the name. It reads only the names the closure's journal starts an
-occurrence in that a standing scope occurrence still calls (`State.calledIn`), each a lookup, not every scope
-occurrence, and none when the state calls no instance: a called instance the closure entered that still stands began
-its none start in this closure under its name (`Feature.Work.Call.invoke` signals that begin in the root it enters),
-and every name its start state calls is within the bound, as the commit that made that state, or the host's decode of
-it, checked. -/
+/-- Refuse a closure that entered a called instance whose name the commit resolves past `Bounds.instanceIdentityBytes`
+(OD14), whether the instance still stands or ended in the closure, and no schedule
+changes the number the commit gives its Call's activation. The journal's instance facts give the name of every instance
+the closure entered (`State.enterCalled`), one that begins nothing in the closure included, as a called start marked
+`asyncBefore` stands its job instead (`Feature.Work.Call.invoke`, R-37); reading them, not the standing scope
+occurrences, keeps the check to what the closure created (DC21). A name the start state calls is within the bound, as
+the commit that made that state, or the host's decode of it, checked. The process instance's own name is the host's.
+Under `declarationDepthFirst` the Call refused such a name already (`Ctx.nameFits`). -/
 def boundIdentities (bound : Nat) (state : State) : Outcome :=
-  if !state.calledIn.isEmpty && state.journal.any fun transition => transition.started.any fun fact =>
-      state.calledIn.getD fact.occurrence.processInstanceId 0 != 0 &&
-        fact.occurrence.processInstanceId.text.utf8ByteSize > bound then
+  if state.journal.any fun transition => transition.instances.any fun fact =>
+      fact.processInstanceId != .named state.instanceId && fact.processInstanceId.text.utf8ByteSize > bound then
     .error (.unsupported "instance-identity-bound") -- dynamic-only(capacity): a Call's activation number grows with its closure
   else .ok state
 
 /-- The scope occurrences a settled closure may leave idle: those `state` reports under any unit and those its queued
-tokens, which the commit drops, kept busy; the ones standing. -/
+tokens, which the commit drops, kept busy; the ones standing that are no frame (`idleSeed`). -/
 def idleCandidates (state : State) : List ScopeOccurrenceId :=
   (idleReportedScopes state.idled ++ (state.allTokens.take state.queuedTokens.size).map (·.busyScope)).filter
-    state.scopeMap.contains
+    fun scope => (state.scopeMap[scope]?).any (!·.frame)
 
 /-- The scope occurrences a commit leaves the next closure's offer queue (`State.offerSeed`), before its renaming, none
 while nothing is parked: those of the arrivals the renaming may move (`touchedArrivals`), or every parked arrival's when
@@ -343,7 +329,7 @@ the join slots its offer queue starts from (`commitSeed`). -/
 def orderJournal (schedule : BranchSchedule) (start : State) (outcome : Except Failure (State × RunLog)) : Outcome := do
   let (state, log) ← outcome
   compact schedule start log
-    { state with
+    { state.dropTransients with
         journal := byRun log state.transitions, intents := (byRun log state.outboxes).flatten
         transitions := ∅, offerRounds := ∅, outboxes := ∅, queuedTokens := ∅, tokensIn := ∅, queuedSignals := ∅, draft := {}
         idled := idleSeed (busyUnmark state.busyCount ((state.allTokens.take state.queuedTokens.size).map (·.busyScope)))

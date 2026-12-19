@@ -1,6 +1,6 @@
 module
 
-public import Kernel.Laws.IL.Types
+public import Kernel.Laws.Step.Kinds
 
 /-! # Laws of the step function: what an element's typed views carry
 
@@ -22,6 +22,28 @@ theorem start?_header {element : Element} {header : Header} {payload : StartPayl
   cases element <;> simp_all [Laws.IL.start?_start, Laws.IL.header_start, Laws.IL.start?_activity,
     Laws.IL.start?_event, Laws.IL.start?_scope, Laws.IL.start?_gateway]
 
+/-- A Scope's start that stands its `asyncBefore` as a job is one of its children, read under its identifier
+as `Feature.Flow.openJob` reads a child. -/
+theorem standingScopeStart?_declared {program : Program} {scope start : ElementId}
+    (stands : program.standingScopeStart? scope = some start) :
+    ((program.children (some scope)).any fun child => (program.element? child.header.id).any (·.declares start)) = true := by
+  obtain ⟨child, member, _, started⟩ := Laws.IL.standingScopeStart?_child stands
+  obtain ⟨_, typed, named⟩ := started
+  refine List.any_eq_true.mpr ⟨child, member, ?_⟩
+  rw [← named, ← start?_header typed]
+  exact Laws.IL.element?_declares (Laws.IL.mem_children member)
+
+/-- An element whose Event view is `(header, payload)` carries no envelope, stands each of its marks as a job, and is
+begun without a flow exactly where none arrives (`Laws.IL.marks_event`). -/
+theorem marks_of_event {element : Element} {header : Header} {payload : EventPayload}
+    (evented : element.event? = some (header, payload)) :
+    element.envelope? = none ∧ element.jobBefore = payload.envelope.asyncBefore ∧
+      element.jobAfter = payload.envelope.asyncAfter ∧ element.beginsImplicitly = element.incoming.isEmpty := by
+  cases element <;> simp only [Laws.IL.event?_event, Laws.IL.event?_activity, Laws.IL.event?_scope,
+    Laws.IL.event?_gateway, Laws.IL.event?_start, reduceCtorEq, Option.some.injEq, Prod.mk.injEq] at evented
+  obtain ⟨rfl, rfl⟩ := evented
+  exact Laws.IL.marks_event _ _
+
 /-- A Scope's header is its element's. -/
 theorem scope?_header {element : Element} {header : Header} {payload : ScopePayload}
     (typed : element.scope? = some (header, payload)) : element.header = header := by
@@ -33,6 +55,12 @@ theorem scope?_some {element : Element} {header : Header} {payload : ScopePayloa
     (typed : element.scope? = some (header, payload)) : element = .scope header payload := by
   cases element <;> simp_all [Laws.IL.scope?_scope, Laws.IL.scope?_activity, Laws.IL.scope?_event,
     Laws.IL.scope?_gateway, Laws.IL.scope?_start]
+
+/-- An element that reads as an Activity is that Activity. -/
+theorem activity?_some {element : Element} {header : Header} {payload : ActivityPayload}
+    (typed : element.activity? = some (header, payload)) : element = .activity header payload := by
+  cases element <;> simp_all [Laws.IL.activity?_activity, Laws.IL.activity?_scope, Laws.IL.activity?_event,
+    Laws.IL.activity?_gateway, Laws.IL.activity?_start]
 
 /-- An element that reads as a start Event is that start Event. -/
 theorem start?_some {element : Element} {header : Header} {payload : StartPayload}
@@ -64,10 +92,5 @@ theorem envelope?_some {element : Element} {envelope : Envelope} (typed : elemen
       ∃ header payload, element = .scope header payload ∧ payload.envelope = envelope := by
   cases element <;> simp_all [Laws.IL.envelope?_activity, Laws.IL.envelope?_scope, Laws.IL.envelope?_event,
     Laws.IL.envelope?_gateway, Laws.IL.envelope?_start] <;> exact ⟨_, _, ⟨rfl, rfl⟩, typed⟩
-
-/-- An Activity is no Scope. -/
-theorem activity?_scope? {element : Element} (typed : element.activity?.isSome) : element.scope? = none := by
-  cases element <;> simp_all [Laws.IL.activity?_activity, Laws.IL.scope?_activity, Laws.IL.activity?_scope,
-    Laws.IL.activity?_event, Laws.IL.activity?_gateway, Laws.IL.activity?_start]
 
 end Kernel.Laws.Step

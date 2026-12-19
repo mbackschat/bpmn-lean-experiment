@@ -1,22 +1,24 @@
 /**
  * What an input states besides its payload, transcribed from `Kernel/Step/Inputs.lean`: the clock it advances, its issuer
- * and ranking of competing Conditional items, the variables a start's root instance begins with, and the transitions of a
- * command and an effect result on a running instance. `step.ts` runs them. Lean's `inputHead` has no counterpart: an
- * input's payload carries its time, ranking and issuer.
+ * and ranking of competing Conditional items, the variables a start's root instance begins with, a start's form beside its
+ * start Event, and the transitions of a command and an effect result on a running instance. `step.ts` runs them. Lean's
+ * `inputHead` has no counterpart: an input's payload carries its time, ranking and issuer.
  */
 import {
   untypedNull,
-  assertNever, type Bounds, elementActivity, elementStart, Initiator, type Program, programChildren, programElement, programPublicId, utf8ByteSize,
+  assertNever, type Bounds, elementActivity, elementStart, Initiator, type Program, programElement, programInitiatorOf, programPublicId, utf8ByteSize,
   type Value, ValueTag,
 } from "../il/types.js";
 import {
-  ActivationRole, CommandActionTag, CommandSubjectTag, FailureTag, SignalTag, WriteRule, committed, failed, failedWith, instanceOf, instanceText, localScope, ownScope,
-  semanticFailure, SemanticCause, signal as enqueue, type CommandInput, type EffectInput, type Issuer, type Occurrence, type OccurrenceRef,
+  ActivationRole, CommandActionTag, CommandSubjectTag, FailureTag, SignalTag, WriteRule, WriteSourceTag, committed, failed, failedWith,
+  instanceOf, instanceText, localScope, ownScope,
+  semanticFailure, SemanticCause, signal as enqueue, type CancelInstanceInput, type CommandInput, type EffectInput, type Issuer, type TransientMark, type Occurrence, type OccurrenceRef,
   type Binding, type StartInput,
   type OpenItem, jobSuspension, openIncident, openKindView, type Outcome, type Result, type ScopeOccurrenceId, type Signal, type State,
   spelledRole,
 } from "../state.js";
-import { admitThen, itemDetailOf, itemOf, ownItems, refOccurrences, type Ctx, type Hooks } from "../hooks.js";
+import { admitThen, itemDetailOf, itemOf, ownItems, periodMs, refOccurrences, type Ctx, type Hooks } from "../hooks.js";
+import { offerBegun } from "./begin.js";
 /**
  * Lean's `occurrenceOf?`: the occurrence with the public identity `ref`, a begun one or a reservation an open item holds,
  * a Multi-Instance body or an instance as the reference's role names.
@@ -29,15 +31,27 @@ function occurrenceOfRef(ctx: Ctx, state: State, ref: OccurrenceRef): Occurrence
 }
 
 /**
- * Lean's `command`: a command's transition. Every action but a variable command names an occurrence
- * (`command-subject-instance`). A variable command acts from the occurrence's own scope outward, its input-mapped locals
+ * Lean's `command`: a command's transition. Every action but a variable command, a suspension and a modification names an
+ * occurrence (`command-subject-instance`). A variable command acts from the occurrence's own scope outward, its input-mapped locals
  * first, as CIB's `setVariables` on the waiting activity's execution does (`AbstractVariableScope#setVariable`); its other
  * forms are refused until H3: one addressed to a process instance (`variable-subject-instance`) and a local one
  * (`variable-local`), which writes the occurrence's own scope occurrence (`localScope`), refused for good where the
  * occurrence owns none (`variable-local-without-scope`, CIB-LIM-0099). A User Task's raised Error or Escalation is
  * refused until H3 (`user-task-raise-error`, `user-task-raise-escalation`). Suspending or activating an instance or a job
  * is refused until the owner scopes suspension (`suspension-instance`, `suspension-job` for every job kind a wait stands
- * for, `jobSuspension`; a job no open item holds is `unknown-job`).
+ * for, `jobSuspension`; a job no open item holds is `unknown-job`). A modification or a migration names a process instance
+ * (`command-subject-occurrence`) and is refused whatever its instructions or plan (`instance-modification`,
+ * `instance-migration`), a modification that skips custom listeners or input/output mappings by its own code first
+ * (`instance-modification-skip-custom-listeners`, `instance-modification-skip-io-mappings`, R-26).
+ *
+ * An operator's job and incident operations (R-32) find their job, occurrence or incident first, so one that names none
+ * is rejected as any other command is, and are then refused: a due date's forms that stay limits under every reading
+ * (`job-due-null`, `job-due-effect`, `job-due-cascade`, `job-due-creation`, CIB-LIM-0138) before the behaviour after
+ * K5b (`job-due-date`, `job-due-recalculate`); a recalculation of a job that is no Timer is rejected as CIB's
+ * `checkJobType` rejects it (`job-not-timer`); deleting a job (`job-delete`, CIB-LIM-0135); creating an incident, on an
+ * occurrence or a process instance, and resolving one (`incident-create`, `incident-create-instance`,
+ * `incident-resolve`, CIB-LIM-0137). A User Task's update finds its task as a completion does and hands it to
+ * `hooks.updateUserTask`.
  */
 export function command(hooks: Hooks, ctx: Ctx, input: CommandInput, state: State): Outcome {
   const subject = input.subject;
@@ -67,6 +81,11 @@ export function command(hooks: Hooks, ctx: Ctx, input: CommandInput, state: Stat
     }
     return committed(enqueue(state, act(ownScope(state, occurrence.id, occurrence.scope))));
   };
+  // The job an operator's job operation names: a continuation's, a Timer's or an effect's (`jobSuspension`).
+  const job = (act: (item: OpenItem) => Outcome): Outcome => atOccurrence((ref) => {
+    const item = itemOf(ctx, state, ref, jobSuspension);
+    return item === null ? failed(FailureTag.Rejected, "unknown-job") : act(item);
+  });
   const suspension = (): Outcome => {
     // dynamic-only(mechanism PLAN:P2): an input, which no admission sees; suspension waits for the owner's scope (O-S-2)
     if (subject.tag === CommandSubjectTag.ProcessInstance) return failed(FailureTag.Unsupported, "suspension-instance");
@@ -82,6 +101,11 @@ export function command(hooks: Hooks, ctx: Ctx, input: CommandInput, state: Stat
         const activity = element === null ? null : elementActivity(element);
         if (activity === null) return semanticFailure(SemanticCause.Invariant, "activity-item-without-activity");
         return hooks.completeUserTask(ctx, activity[0], activity[1], item, action.values, state);
+      });
+    case CommandActionTag.UpdateUserTask:
+      return atOccurrence((ref) => {
+        const found = itemDetailOf(ctx, state, ref, (view) => view.userTask);
+        return found === null ? failed(FailureTag.Rejected, "unknown-user-task") : hooks.updateUserTask(ctx, found[0], found[1], action.update, state);
       });
     case CommandActionTag.RetryIncident:
       return incident((item, current) => {
@@ -104,9 +128,11 @@ export function command(hooks: Hooks, ctx: Ctx, input: CommandInput, state: Stat
       });
     case CommandActionTag.SetVariables:
       return admitThen(ctx.program.options.bounds, action.values.map(([, value]) => value),
-        () => variables(action.isLocal, (scope) => ({ tag: SignalTag.Write, scope, writes: action.values, rule: WriteRule.Outward })));
+        () => variables(action.isLocal, (scope) => ({
+          tag: SignalTag.Write, scope, writes: action.values, writer: { rule: WriteRule.Outward, source: { tag: WriteSourceTag.Command } },
+        })));
     case CommandActionTag.RemoveVariables:
-      return variables(action.isLocal, (scope) => ({ tag: SignalTag.Remove, scope, names: action.names }));
+      return variables(action.isLocal, (scope) => ({ tag: SignalTag.Remove, scope, names: action.names, source: { tag: WriteSourceTag.Command } }));
     case CommandActionTag.RaiseError:
       // dynamic-only(mechanism PLAN:H3): an input, which no admission sees; a User Task's raised Error is H3's
       return userTask(() => failed(FailureTag.Unsupported, "user-task-raise-error"));
@@ -116,6 +142,50 @@ export function command(hooks: Hooks, ctx: Ctx, input: CommandInput, state: Stat
     case CommandActionTag.Suspend:
     case CommandActionTag.Activate:
       return suspension();
+    case CommandActionTag.Modify:
+      if (subject.tag === CommandSubjectTag.Occurrence) return failed(FailureTag.Rejected, "command-subject-occurrence");
+      // dynamic-only(mechanism PLAN:G): an input, which no admission sees; skipping custom listeners is R-26's
+      if (action.skipCustomListeners) return failed(FailureTag.Unsupported, "instance-modification-skip-custom-listeners");
+      // dynamic-only(mechanism PLAN:G): an input, which no admission sees; skipping input/output mappings is R-26's
+      if (action.skipIoMappings) return failed(FailureTag.Unsupported, "instance-modification-skip-io-mappings");
+      // dynamic-only(mechanism PLAN:G): an input, which no admission sees; its instructions run as deferred tokens (R-N1)
+      return failed(FailureTag.Unsupported, "instance-modification");
+    case CommandActionTag.SetJobDuedate:
+      return job((item) => {
+        const view = openKindView(item.kind);
+        // dynamic-only(extension CIB-LIM-0138): an input, which no admission sees; the kernel's due time is a logical time
+        if (action.dueMs === null) return failed(FailureTag.Unsupported, "job-due-null");
+        // dynamic-only(extension CIB-LIM-0138): an input, which no admission sees; an effect's next run is its host's
+        if (view.effect !== null) return failed(FailureTag.Unsupported, "job-due-effect");
+        // dynamic-only(extension CIB-LIM-0138): an input, which no admission sees; a cycle's successor counts from the deadline
+        if (!action.cascade && view.recurrence !== null && periodMs(view.recurrence) !== null) return failed(FailureTag.Unsupported, "job-due-cascade");
+        // dynamic-only(mechanism PLAN:G): an input, which no admission sees; an operator's due date is R-32's behaviour
+        return failed(FailureTag.Unsupported, "job-due-date");
+      });
+    case CommandActionTag.RecalculateJobDuedate:
+      return job((item) => {
+        if (openKindView(item.kind).timer === null) return failed(FailureTag.Rejected, "job-not-timer");
+        // dynamic-only(extension CIB-LIM-0138): an input, which no admission sees; a Timer keeps no creation time
+        if (action.creationDateBased) return failed(FailureTag.Unsupported, "job-due-creation");
+        // dynamic-only(mechanism PLAN:G): an input, which no admission sees; an operator's due date is R-32's behaviour
+        return failed(FailureTag.Unsupported, "job-due-recalculate");
+      });
+    case CommandActionTag.DeleteJob:
+      // dynamic-only(extension CIB-LIM-0135): an input, which no admission sees; a deleted job would strand its position
+      return job(() => failed(FailureTag.Unsupported, "job-delete"));
+    case CommandActionTag.CreateIncident:
+      // dynamic-only(extension CIB-LIM-0137): an input, which no admission sees; an incident opens only from a failure
+      if (subject.tag === CommandSubjectTag.ProcessInstance) return failed(FailureTag.Unsupported, "incident-create-instance");
+      if (occurrenceOfRef(ctx, state, subject.ref) === null) return failed(FailureTag.Rejected, "unknown-occurrence");
+      // dynamic-only(extension CIB-LIM-0137): an input, which no admission sees; an incident opens only from a failure
+      return failed(FailureTag.Unsupported, "incident-create");
+    case CommandActionTag.ResolveIncident:
+      // dynamic-only(extension CIB-LIM-0137): an input, which no admission sees; an incident opens only from a failure
+      return incident(() => failed(FailureTag.Unsupported, "incident-resolve"));
+    case CommandActionTag.Migrate:
+      if (subject.tag === CommandSubjectTag.Occurrence) return failed(FailureTag.Rejected, "command-subject-occurrence");
+      // dynamic-only(mechanism PLAN:G): an input, which no admission sees; the migration's re-key is R-N5's, undesigned
+      return failed(FailureTag.Unsupported, "instance-migration");
   }
   return assertNever(action);
 }
@@ -123,26 +193,38 @@ export function command(hooks: Hooks, ctx: Ctx, input: CommandInput, state: Stat
 /**
  * Lean's `deliverEffectResult`: an effect result on the open effect it names. A retry cycle moves a failed effect's next
  * run (`EffectDetail.dueMs`), which CIB's job executor acquires only once due, so a result before then is refused as a
- * job's early firing is (`jobDue` in `feature/subscriptions.ts`).
+ * job's early firing is (`jobDue` in `feature/subscriptions.ts`). What the result wrote in place, a Script Task's
+ * operations and result (R-48), is offered to the open Conditional items at once (`offerBegun`), before its queued
+ * completion runs, as CIB dispatches a leaving Activity's variable events before it leaves
+ * (`FlowNodeActivityBehavior.java:52`); a firing it queues runs after the completion, CIB-INT-0042's reading. Where it
+ * wrote nothing in place this offers nothing.
  */
 export function deliverEffectResult(hooks: Hooks, ctx: Ctx, input: EffectInput, state: State): Outcome {
   const item = itemOf(ctx, state, input.occurrence, (view) => view.effect);
   if (item === null) return failed(FailureTag.Rejected, "unknown-effect");
   const dueMs = openKindView(item.kind).effect?.dueMs ?? null;
   if (dueMs !== null && state.logicalTimeMs < dueMs) return failed(FailureTag.Rejected, "job-not-due");
-  return hooks.effectResult(ctx, item, input.outcome, state);
+  const resulted = hooks.effectResult(ctx, item, input.outcome, state);
+  return resulted.ok ? offerBegun(hooks, ctx, resulted.value) : resulted;
 }
 
 /**
- * The `camunda:initiator` the root process names, from whichever of its starts names it, as CIB keeps it on the process
- * definition (`BpmnParse.java:1006-1012`); admission admits one name per process (`start.initiator.conflicting`).
+ * A start's form beside its start Event: its instantiation instructions and their execution's options
+ * (`StartInput.instructions`). CIB refuses either option without an instruction
+ * (`ProcessInstantiationBuilderImpl.java:152-156`).
  */
-function rootInitiator(program: Program): string | null {
-  for (const element of programChildren(program, null)) {
-    const start = elementStart(element);
-    if (start !== null && start[1].initiator !== null) return start[1].initiator;
+export function startForm(input: StartInput): Result<null> {
+  const skipCustomListeners = input.skipCustomListeners ?? false;
+  const skipIoMappings = input.skipIoMappings ?? false;
+  if ((input.instructions ?? []).length === 0) {
+    return skipCustomListeners || skipIoMappings ? failed(FailureTag.Rejected, "start-skip-without-instructions") : committed(null);
   }
-  return null;
+  // dynamic-only(mechanism PLAN:G): an input, which no admission sees; skipping custom listeners is R-26's
+  if (skipCustomListeners) return failed(FailureTag.Unsupported, "start-skip-custom-listeners");
+  // dynamic-only(mechanism PLAN:G): an input, which no admission sees; skipping input/output mappings is R-26's
+  if (skipIoMappings) return failed(FailureTag.Unsupported, "start-skip-io-mappings");
+  // dynamic-only(mechanism PLAN:G): an input, which no admission sees; its instructions run as modification's (R-N1)
+  return failed(FailureTag.Unsupported, "start-instructions");
 }
 
 /**
@@ -153,7 +235,7 @@ function rootInitiator(program: Program): string | null {
  */
 export function startVariables(program: Program, input: StartInput): readonly Binding[] {
   if (program.options.initiator !== Initiator.InstallsActor) return input.variables;
-  const name = rootInitiator(program);
+  const name = programInitiatorOf(program, null);
   if (name === null) return input.variables;
   const actor: Value = input.issuer === null ? untypedNull : { tag: ValueTag.String, value: input.issuer.userId };
   return [[name, actor], ...input.variables];
@@ -180,10 +262,14 @@ function admitIssuer(bounds: Bounds, admitted: boolean, issuer: Issuer | null): 
 }
 
 /**
- * `Kernel.Step.admitHead *> next`: `next` runs only on an admitted issuer (`admitIssuer`) and a ranking that repeats no
+ * `Kernel.Step.admitHead *> next`: `next` runs only on an input that marks no variable transient, since no profile selects
+ * the mark yet (`transient-variables-not-admitted`, R-41), an admitted issuer (`admitIssuer`) and a ranking that repeats no
  * element and names only competing ones.
  */
-export function admitHeadThen(hooks: Hooks, ctx: Ctx, issuerAdmitted: boolean, next: () => Outcome): Outcome {
+export function admitHeadThen(
+  hooks: Hooks, ctx: Ctx, issuerAdmitted: boolean, transients: readonly TransientMark[], next: () => Outcome,
+): Outcome {
+  if (transients.length > 0) return failed(FailureTag.Rejected, "transient-variables-not-admitted");
   const issued = admitIssuer(ctx.program.options.bounds, issuerAdmitted, ctx.issuer);
   if (!issued.ok) return failedWith(issued.failure);
   const elements = ctx.conditionChoices.map((choice) => choice.element);
@@ -200,3 +286,18 @@ export function advanceClock(atMs: number | null, state: State): Outcome {
   return atMs < state.logicalTimeMs ? failed(FailureTag.Rejected, "logical-time-backward") : committed({ ...state, logicalTimeMs: atMs });
 }
 
+/**
+ * Lean's `cancelInstance`: a general cancellation of an instance, refused until its stage fills it (HD4); one that would
+ * detach the called instances first by its own code (R-66), then one that would skip custom listeners or input/output
+ * mappings (R-26).
+ */
+export function cancelInstance(input: CancelInstanceInput): Outcome {
+  // dynamic-only(mechanism PLAN:H3): an input, which no admission sees; detaching called instances is R-66's, undesigned
+  if (input.skipSubprocesses) return failed(FailureTag.Unsupported, "cancel-instance-skip-subprocesses");
+  // dynamic-only(mechanism PLAN:G): an input, which no admission sees; skipping custom listeners is R-26's
+  if (input.skipCustomListeners) return failed(FailureTag.Unsupported, "cancel-instance-skip-custom-listeners");
+  // dynamic-only(mechanism PLAN:G): an input, which no admission sees; skipping input/output mappings is R-26's
+  if (input.skipIoMappings) return failed(FailureTag.Unsupported, "cancel-instance-skip-io-mappings");
+  // dynamic-only(mechanism PLAN:H3): an input, which no admission sees; general cancellation is HD4's, refused until its stage fills it
+  return failed(FailureTag.Unsupported, "cancel-instance");
+}

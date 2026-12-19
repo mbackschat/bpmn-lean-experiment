@@ -91,7 +91,7 @@ export async function submitUpdate(
 }
 
 /**
- * Why an Update found no Workflow at `workflowId`. SDK 1.21.0 raises `WorkflowNotFoundError` both for a closed
+ * Why an Update found no Workflow at `workflowId`. SDK 1.27.0 raises `WorkflowNotFoundError` both for a closed
  * Workflow and for an address Temporal never held or no longer retains; a closed execution is still described within
  * its retention period, an unknown one is not. A running description contradicts the Update's answer and propagates.
  */

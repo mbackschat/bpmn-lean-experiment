@@ -134,6 +134,20 @@ export enum MultiInstanceCompensation {
   PerInstance = "perInstance",
 }
 
+/**
+ * Whether a Multi-Instance Activity that ended while instances it had begun still ran, cancelling them, can be
+ * compensated.
+ */
+export enum CancelledInstanceCompensation {
+  /**
+   * BPMN 2.0.2 §13.3.7: "The MI Activity is compensated only if all its instances have completed successfully", its
+   * instances being the ones it began (Table 10.30). It retains nothing, nor does anything inside it.
+   */
+  NotCompensable = "notCompensable",
+  /** CIB-INT-0048: CIB compensates what the completed instances retained (`AbstractBpmnActivityBehavior.java:69-74`). */
+  Compensable = "compensable",
+}
+
 /** Which BPMN `transactionMethod` values a Transaction runs. */
 export enum TransactionMethods {
   /** `##Compensate` alone. */
@@ -160,6 +174,14 @@ export enum AbnormalScopeEnd {
   /** BPMN 2.0.2 §13.3.4, §13.5.6. */
   WithoutOutflow = "withoutOutflow",
   CompletesNormally = "completesNormally",
+}
+
+/** What becomes of a Sub-Process, or of the instance at its root, whose interrupting Event Sub-Process ends. */
+export enum InterruptedScopeEnd {
+  /** BPMN 2.0.2 §10.5.6, §13.3.2, §13.5.4: it ends terminated or failed. */
+  Terminated = "terminated",
+  /** CIB completes it as if its own flow had ended. */
+  Completed = "completed",
 }
 
 /** What an Error that finds no catcher does. */
@@ -221,11 +243,17 @@ export enum MultiInstanceBinding {
   LoopReferences = "loopReferences",
 }
 
-/** What becomes of an effect result value that no output mapping consumes. */
-export enum ResultValues {
-  /** BPMN 2.0.2 §10.4.1: the result is the Activity's OutputSet, so such a value is rejected (`undeclared-output`). */
+/**
+ * Where a value an Activity's work writes as its own lives: which values no output mapping consumes a completion may
+ * carry.
+ */
+export enum LocalValues {
+  /** BPMN 2.0.2 §10.4.1: nowhere, since the result is the Activity's OutputSet, so such a value is rejected (`undeclared-output`). */
   OutputSet = "outputSet",
-  /** CIB-EXT-0015: the delegate writes it as an Activity local, which ends with the Activity. */
+  /**
+   * CIB-EXT-0015: in a local, as a delegate's `setVariableLocal` leaves it: of the Activity's frame
+   * (`programFramesElement`), or of the enclosing scope occurrence where it has none.
+   */
   ActivityLocals = "activityLocals",
 }
 
@@ -411,6 +439,18 @@ export enum Initiator {
  * What a `camunda:inputParameter` or `outputParameter` whose value is a `camunda:list`, `camunda:map` or `camunda:script`
  * (`MappingSource.structured`) means, which neither BPMN 2.0.2 nor the standards reading defines.
  */
+/**
+ * Whether a host may change an open User Task as CIB's `TaskService` does (`CommandActionTag.UpdateUserTask`): its
+ * assignee (CIB-INT-0099), its owner, its delegation and its own variables (CIB-EXT-0065). BPMN 2.0.2 names a task's
+ * potential and actual owners (§10.3.4.1) and no operation on them.
+ */
+export enum TaskOperations {
+  /** Every update is refused (`task-operations`). */
+  Refused = "refused",
+  /** CIB-INT-0099 and CIB-EXT-0065: each update acts as its `TaskService` call (`feature/work.ts` `updatedTask`). */
+  TaskService = "taskService",
+}
+
 export enum StructuredParameters {
   /** No reading selects one, so it is refused (`mapping.structuredParameter`). */
   Refused = "refused",
@@ -493,6 +533,21 @@ export enum ConditionalRetrigger {
   EachWrite = "eachWrite",
 }
 
+/**
+ * What a firing does whose work an interruption of the same evaluation removes before that work begins. BPMN 2.0.2 orders
+ * no simultaneous triggers (§13.4.4) and times no token on a Sequence Flow (§13.3.1), so the interruption may come
+ * before the work (`feature/subscriptions/conditions.ts#settleOvertaken`).
+ */
+export enum OvertakenFiring {
+  /** The input is refused (`interrupted-before-wait`): CIB runs the first firing to its wait first (CIB-LIM-0055). */
+  Refused = "refused",
+  /**
+   * The firing occurred and is consumed, and its continuation is cancelled before it begins, which the journal says
+   * (`Transition.dropped`).
+   */
+  Dropped = "dropped",
+}
+
 /** What a literal Timer value the pinned parser cannot read does. */
 export enum MalformedTimer {
   /** BPMN 2.0.2 Table 10.101: the value MUST conform to ISO 8601, so such a model is refused at admission. */
@@ -542,7 +597,10 @@ export enum SignalNames {
 
 /** What a Signal carries besides its address. */
 export enum SignalPayload {
-  /** BPMN 2.0.2 §10.5.1: a Signal is a broadcast trigger and carries no data to its catchers. */
+  /**
+   * No variables. BPMN 2.0.2 §10.5.1 moves a Signal's data only through a throw's Data Input and a catch's Data
+   * Output, which admission refuses (`throw.signal.dataInput`, `event.outputs`).
+   */
   None = "none",
   /**
    * CIB installs a Signal's variables into the receiving scope and the instance a Signal start creates
@@ -650,6 +708,18 @@ export interface Bounds {
    */
   readonly scriptAnswers: number;
   /**
+   * Answers to listener requests one input carries at most: a run that needs one more ends `unsupported`
+   * (`listener-answer-bound`), for the script bound's reason, so the host's reruns of one input stay bounded and one
+   * kernel run of the recorded input reproduces the outcome. Its own figure, so listener answers never take a script's
+   * share.
+   */
+  readonly listenerAnswers: number;
+  /**
+   * Variable operations one Script Task result or one listener answer carries at most (`VariableOp`, R-48, R-67): one
+   * with more ends `unsupported` (`script-operation-bound`), so what one answer can make the kernel do stays bounded.
+   */
+  readonly scriptOperations: number;
+  /**
    * Micro-steps one input's closure runs at most (`closureBound` in `step.ts`): a closure that does not settle within
    * them is `unsupported "closure-bound"`, committing nothing (CIB-LIM-0016). The closure budget is a host capacity
    * (O-T65) a program carries, so an instance keeps the budget it started with.
@@ -667,7 +737,7 @@ export interface Bounds {
 /** Lean's `Bounds` defaults, the one place TypeScript writes their figures. */
 export const defaultBounds: Bounds = {
   containerLevels: 4, containerMembers: 32, valueNodes: 256, canonicalBytes: 16384, textBytes: 1024, instanceIdentityBytes: 1024,
-  scriptAnswers: 64, closureSteps: 100000, closureWork: 10000000,
+  scriptAnswers: 64, listenerAnswers: 64, scriptOperations: 64, closureSteps: 100000, closureWork: 10000000,
 };
 
 /**
@@ -719,16 +789,18 @@ export interface ProfileOptions {
   readonly implicitCompensation: ImplicitCompensation;
   readonly errorExitCompensation: ErrorExitCompensation;
   readonly multiInstanceCompensation: MultiInstanceCompensation;
+  readonly cancelledInstanceCompensation: CancelledInstanceCompensation;
   readonly transactionMethods: TransactionMethods;
   readonly compensationReferenceScope: CompensationReferenceScope;
   readonly abnormalScopeEnd: AbnormalScopeEnd;
+  readonly interruptedScopeEnd: InterruptedScopeEnd;
   readonly unhandledError: UnhandledError;
   readonly rootOutputsRerun: RootOutputsRerun;
   readonly errorCatchVariables: ErrorCatchVariables;
   readonly callBindingTime: CallBindingTime;
   readonly timerZone: string | null;
   readonly multiInstanceBinding: MultiInstanceBinding;
-  readonly effectResultValues: ResultValues;
+  readonly localValues: LocalValues;
   readonly outputContext: OutputContext;
   readonly multiInstanceCounters: MultiInstanceCounters;
   readonly multiInstanceInputFailure: MultiInstanceInputFailure;
@@ -740,6 +812,7 @@ export interface ProfileOptions {
   readonly inclusiveJoinReach: InclusiveJoinReach;
   readonly branchSchedule: BranchSchedule;
   readonly conditionalRetrigger: ConditionalRetrigger;
+  readonly overtakenFiring: OvertakenFiring;
   readonly malformedTimer: MalformedTimer;
   readonly messageNames: MessageNames;
   readonly scopeStart: ScopeStart;
@@ -762,6 +835,7 @@ export interface ProfileOptions {
   readonly startForm: StartForm;
   readonly initiator: Initiator;
   readonly structuredParameters: StructuredParameters;
+  readonly taskOperations: TaskOperations;
   /**
    * CIB's engine-wide `failedJobRetryTimeCycle` text, the retry cycle of a job whose element states none or an empty one
    * (AD8, `retryCycleOf` in `hooks.ts`); admission refuses one outside what the kernel reads (`profile.defaultRetryCycle`).

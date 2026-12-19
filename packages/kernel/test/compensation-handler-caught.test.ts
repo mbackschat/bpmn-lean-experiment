@@ -12,7 +12,7 @@ import type { Json } from "./admission-refusal-support.ts";
 import { chain, compensateAll, complete, drive, handlerTask, instance, parts, userTask, waiting } from "./compensation-support.ts";
 import { valuesOf } from "./lean-paired.ts";
 
-const options: Json = { compensationHandlerFailure: "propagatesFromHandler" };
+const options: Json = { compensationHandlerFailure: "propagatesFromHandler", abnormalScopeEnd: "completesNormally", interruptedScopeEnd: "completed" };
 const undo = errorTrigger({ code: "UNDO" });
 
 /** The unconnected Service Task handler `id` in `parent`. */
@@ -23,7 +23,7 @@ const effectHandler = (id: string, parent: string | null = null): Json =>
 const compensating = (id: string, parent: string): Json => ({
   event: {
     header: { id, origin: { definition: null, sourceId: id }, sourceType: "intermediateThrowEvent", parent },
-    payload: { role: { throw: { record: compensateAll } }, placement: "intermediate", incoming: [], outgoing: [], alternativeThrows: [], definitionRefs: [], envelope: { asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], inputs: [], outputs: [], priorities: { job: null, task: null } } },
+    payload: { role: { throw: { record: compensateAll } }, placement: "intermediate", incoming: [], outgoing: [], alternativeThrows: [], definitionRefs: [], envelope: { asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], inputs: [], outputs: [], priorities: { job: null, task: null }, listeners: [] } },
   },
 });
 

@@ -269,6 +269,14 @@ export const queueModel = (n: number): string => bpmn("Queue", `  <bpmn:process 
 export const itemsModel = growing("Items", `<bpmn:userTask id="Spawn" />`, `<bpmn:userTask id="Cell" />`);
 
 /**
+ * Members: occurrences of the User Task `Spawn`, one per `Add`, each with an input parameter and so a frame, a scope
+ * occurrence that holds nothing busy while the task waits and that no idle check completes.
+ */
+export const framesModel = growing("Frames", `<bpmn:userTask id="Spawn">
+      <bpmn:extensionElements><camunda:inputOutput><camunda:inputParameter name="held">1</camunda:inputParameter></camunda:inputOutput></bpmn:extensionElements>
+    </bpmn:userTask>`, `<bpmn:userTask id="Cell" />`);
+
+/**
  * Members: Parallel Multi-Instance Sub-Process instances, each holding a Conditional Intermediate Catch Event on the
  * instance's own `loopCounter` that never becomes true, so the one element `SWait` has an open item in each instance's
  * scope occurrence. The probe writes `loopCounter` from the first member's catch: the write belongs to that instance's

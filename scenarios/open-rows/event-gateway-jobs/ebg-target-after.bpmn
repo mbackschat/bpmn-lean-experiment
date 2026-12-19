@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL"
+             xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+             xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+             id="Definitions_EbgTargetAfter" targetNamespace="urn:bpmn-lean:scenarios:event-gateway-jobs:EbgTargetAfter">
+  <message id="Message_Go" name="go" />
+  <process id="Process_EbgTargetAfter" name="An Event-Based Gateway whose Message target is asyncAfter with two flows" isExecutable="true">
+    <startEvent id="Started" />
+    <eventBasedGateway id="Gate" name="Gate" />
+    <intermediateCatchEvent id="CatchM" name="CatchM" camunda:asyncAfter="true">
+      <messageEventDefinition id="CatchM_Med" messageRef="Message_Go" />
+    </intermediateCatchEvent>
+    <intermediateCatchEvent id="CatchT" name="CatchT">
+      <timerEventDefinition id="CatchT_Timer">
+        <timeDuration xsi:type="tFormalExpression">PT10S</timeDuration>
+      </timerEventDefinition>
+    </intermediateCatchEvent>
+    <userTask id="TaskA" name="A" />
+    <userTask id="TaskB" name="B" />
+    <userTask id="AfterT" name="AfterT" />
+    <sequenceFlow id="F1" sourceRef="Started" targetRef="Gate" />
+    <sequenceFlow id="F2" sourceRef="Gate" targetRef="CatchM" />
+    <sequenceFlow id="F3" sourceRef="Gate" targetRef="CatchT" />
+    <sequenceFlow id="F4" sourceRef="CatchM" targetRef="TaskA" />
+    <sequenceFlow id="F5" sourceRef="CatchM" targetRef="TaskB" />
+    <sequenceFlow id="F6" sourceRef="CatchT" targetRef="AfterT" />
+  </process>
+</definitions>

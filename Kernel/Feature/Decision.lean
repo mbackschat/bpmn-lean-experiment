@@ -63,6 +63,8 @@ def convert (typeRef : TypeRef) (value : Value) : Except Failure Value :=
   | _, .list _ => .error (.unsupported "decision-input-kind") -- dynamic-only(extension CIB-EXT-0032): a collection is the run's data
   | _, .map _ => .error (.unsupported "decision-input-kind") -- dynamic-only(extension CIB-EXT-0032): a collection is the run's data
   | _, .stringList _ => .error (.unsupported "decision-input-kind") -- dynamic-only(extension CIB-EXT-0032): a collection is the run's data
+  -- dynamic-only(mechanism CIB-LIM-0196): the kernel never holds an opaque value's content, which a transformer reads
+  | _, .opaque _ => .error (.unsupported "value-opaque")
   -- dynamic-only(extension CIB-EXT-0032): no input carries a Double or a Date (A3 fills their conversions; the value domain refuses both)
   | _, .double _ | _, .date _ => .error (.unsupported "decision-input-kind")
   -- admission refuses a `double`, `long` or `date` typeRef until a level converts to it (`decision.typeRef`)
@@ -101,7 +103,7 @@ def ordering (value : Value) (bound : FeelLiteral) : Option Ordering :=
   | .int n _, .number coefficient scale => some (compareNumber n coefficient scale)
   | .int _ _, _ => none
   | .null _, _ | .bool _, _ | .decimal _ _, _ | .double _, _ | .date _, _ | .string _, _ | .stringList _, _ | .list _, _
-  | .map _, _ => none
+  | .map _, _ | .opaque _, _ => none
 
 def satisfies (operator : Comparison) (order : Ordering) : Bool :=
   match operator with
@@ -117,7 +119,8 @@ def test (value : Value) : UnaryTest → Option Bool
   | .literal .null =>
     match value with
     | .null _ => some true
-    | .bool _ | .int _ _ | .decimal _ _ | .double _ | .date _ | .string _ | .stringList _ | .list _ | .map _ => some false
+    | .bool _ | .int _ _ | .decimal _ _ | .double _ | .date _ | .string _ | .stringList _ | .list _ | .map _
+    | .opaque _ => some false
   | .literal literal =>
     match value, literal with
     | .null _, _ => some false
@@ -125,7 +128,8 @@ def test (value : Value) : UnaryTest → Option Bool
     | .string text, .string expected => some (text == expected)
     | .bool flag, .bool expected => some (flag == expected)
     | .int _ _, _ | .string _, _ | .bool _, _ => some false
-    | .decimal _ _, _ | .double _, _ | .date _, _ | .stringList _, _ | .list _, _ | .map _, _ => some false
+    | .decimal _ _, _ | .double _, _ | .date _, _ | .stringList _, _ | .list _, _ | .map _, _ | .opaque _, _ =>
+      some false
   | .compare operator bound => (ordering value bound).map (satisfies operator)
   | .interval range =>
     match ordering value range.low, ordering value range.high with
@@ -166,46 +170,51 @@ def sameValue : Value → Value → Bool
   | .null _, right =>
     match right with
     | .null _ => true
-    | .bool _ | .int _ _ | .decimal _ _ | .double _ | .date _ | .string _ | .stringList _ | .list _ | .map _ => false
+    | .bool _ | .int _ _ | .decimal _ _ | .double _ | .date _ | .string _ | .stringList _ | .list _ | .map _
+    | .opaque _ => false
   | .bool left, right =>
     match right with
     | .bool right => left == right
-    | .null _ | .int _ _ | .decimal _ _ | .double _ | .date _ | .string _ | .stringList _ | .list _ | .map _ => false
+    | .null _ | .int _ _ | .decimal _ _ | .double _ | .date _ | .string _ | .stringList _ | .list _ | .map _
+    | .opaque _ => false
   | .int left leftClass, right =>
     match right with
     | .int right rightClass => left == right && leftClass == rightClass
-    | .null _ | .bool _ | .decimal _ _ | .double _ | .date _ | .string _ | .stringList _ | .list _ | .map _ => false
+    | .null _ | .bool _ | .decimal _ _ | .double _ | .date _ | .string _ | .stringList _ | .list _ | .map _
+    | .opaque _ => false
   | .string left, right =>
     match right with
     | .string right => left == right
-    | .null _ | .bool _ | .int _ _ | .decimal _ _ | .double _ | .date _ | .stringList _ | .list _ | .map _ => false
-  | .decimal _ _, _ | .double _, _ | .date _, _ | .stringList _, _ | .list _, _ | .map _, _ => false
+    | .null _ | .bool _ | .int _ _ | .decimal _ _ | .double _ | .date _ | .stringList _ | .list _ | .map _
+    | .opaque _ => false
+  | .decimal _ _, _ | .double _, _ | .date _, _ | .stringList _, _ | .list _, _ | .map _, _ | .opaque _, _ => false
 
 def sameEntries (left right : List (String × Value)) : Bool :=
   left.length == right.length && (left.zip right).all fun (l, r) => l.1 == r.1 && sameValue l.2 r.2
 
-/-- Item 5: the hit policy over every matching rule's entry map, in rule order. -/
-def applyHitPolicy (table : DecisionTable) (results : List (List (String × Value))) :
-    Except Failure (List (List (String × Value))) :=
+/-- Item 5: the hit policy over every matching rule's entry map, in rule order, each beside its rule's id. -/
+def applyHitPolicy (table : DecisionTable) (results : List (String × List (String × Value))) :
+    Except Failure (List (String × List (String × Value))) :=
   match table.aggregation, table.hitPolicy, results with
   | some _, _, _ => .error (.unsupported "decision-hit-policy")
   | none, .unique, _ :: _ :: _ => .error failed
   | none, .unique, _ => .ok results
   | none, .first, first :: _ => .ok [first]
   | none, .first, [] => .ok []
-  | none, .any, first :: rest => if rest.all (sameEntries first) then .ok [first] else .error failed
+  | none, .any, first :: rest => if rest.all (sameEntries first.2 ·.2) then .ok [first] else .error failed
   | none, .any, [] => .ok []
   | none, .ruleOrder, _ => .ok results
   | none, .collect, _ => .ok results
   | none, .priority, _ => .error (.unsupported "decision-hit-policy")
   | none, .outputOrder, _ => .error (.unsupported "decision-hit-policy")
 
-/-- The selected entry maps of `table` against the variables visible from the task's scope occurrence. -/
+/-- The evaluation of `table` against the variables visible from the task's scope occurrence: its converted input values,
+and the entry maps of the selected rules, each beside its rule's id. -/
 def tableResults (table : DecisionTable) (variables : List (String × Value)) :
-    Except Failure (List (List (String × Value))) := do
+    Except Failure (List Value × List (String × List (String × Value))) := do
   let values ← table.inputs.mapM (readInput variables)
   let matching ← table.rules.filterM (ruleMatches values)
-  applyHitPolicy table (← matching.mapM (ruleEntries table.outputs))
+  .ok (values, ← applyHitPolicy table (← matching.mapM fun rule => do .ok (rule.id, ← ruleEntries table.outputs rule)))
 
 /-- A Map value in the Data semantics' key order; CIB's entry maps are `HashMap`s, whose order is no fact. -/
 def entryMap (entries : List (String × Value)) : Value :=
@@ -227,19 +236,22 @@ def mapResult (mapping : DecisionResultMapping) (results : List (List (String ×
   | .resultList, _ => .ok (.list (results.map entryMap))
 
 /-- The writes a Business Rule Task's decision makes: `(resultVariable, mapped value)`, or none without a result
-variable, since CIB applies no mapper then and its `decisionResult` is transient (`DecisionEvaluationUtil.java:79-87`).
+variable, since CIB applies no mapper then and its `decisionResult` is transient (`DecisionEvaluationUtil.java:79-87`);
+and the evaluation itself, which CIB records in its history either way.
 The mapped value lies in the value domain as every variable value does; CIB stores one of any size (CIB-LIM-0140). -/
-def runDecision (program : Program) (work : RuleWork) (variables : List (String × Value)) :
-    Except Failure (List (String × Value)) := do
-  let some key := work.decision.literal? | .error (.unsupported "work-rule-decision-expression")
-  let some decision := program.decision? key | .error (.unsupported "work-rule-decision-missing")
+def runDecision (program : Program) (caller : CallerRef) (work : RuleWork) (variables : List (String × Value)) :
+    Except Failure (List (String × Value) × DecisionEvaluation) := do
+  let some _ := work.decision.literal? | .error (.unsupported "work-rule-decision-expression")
+  let some decision := program.decisionFor? caller work | .error (.unsupported "work-rule-decision-missing")
   let .table table := decision.logic | .error (.unsupported "decision-logic")
-  let results ← tableResults table variables
+  let (inputs, selected) ← tableResults table variables
+  let evaluation := { decision := decision.id, inputs
+                      matched := selected.map fun (ruleId, entries) => { ruleId, outputs := entries.map (·.2) } }
   match work.resultVariable with
-  | none => .ok []
+  | none => .ok ([], evaluation)
   | some name =>
-    let mapped ← mapResult work.resultMapping results
-    if inValueDomain program.options.bounds mapped then .ok [(name, mapped)]
+    let mapped ← mapResult work.resultMapping (selected.map (·.2))
+    if inValueDomain program.options.bounds mapped then .ok ([(name, mapped)], evaluation)
     -- dynamic-only(capacity CIB-LIM-0140): how many rules match, and so the mapped result's size, depends on the run's data.
     else .error (.unsupported "decision-result-outside-domain")
 

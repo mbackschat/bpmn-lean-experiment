@@ -1,10 +1,11 @@
 /** Admission of throw Events, transcribed from `Kernel/Admission/Propagation.lean`. A refusal carries a stable code. */
 import {
   CompensationReferenceScope, DeploymentErrors, ExpressionTag, MappingDialect, MessageThrowForms, ImplementationKeys, Placement, SignalPayload, ThrowTag, UnlistedThrow, ValueSourceTag,
-  allVariables, assertNever, copiedMappings,
-  type ElementId, type EventEnvelope, type Expression,
-  type Mapping, type MessageThrow, type ProfileOptions, type QName, type SignalThrow, type Throw, type ValueSource,
+  ValueTag, allVariables, assertNever, copiedMappings,
+  type Bounds, type ElementId, type EventEnvelope, type Expression,
+  type Mapping, type MessageThrow, type ProfileOptions, type QName, type SignalThrow, type Throw, type Value, type ValueSource,
 } from "../il/types.js";
+import { inValueDomain } from "../il/values.js";
 
 /**
  * Where a Compensation throw's `activityRef` names an element: at the throw's own level or, from inside a Compensation
@@ -35,20 +36,25 @@ export interface ThrowSite {
   readonly eventsExpression: (refusal: string, expression: Expression) => string | null;
   readonly mappings: (list: readonly Mapping[]) => string | null;
   readonly delegateRoot: (token: string | null) => string | null;
+  readonly literal: (value: Value) => string | null;
   readonly reference: (target: ElementId) => Reference;
   readonly envelope: EventEnvelope;
 }
 
-/** A CIB business key expression: a String literal, else read at the Events level. */
+/**
+ * A CIB business key expression: a literal inside the value domain (a non-String one is CIB's failed cast, which rolls
+ * back), else read at the Events level.
+ */
 function businessKey(site: ThrowSite, expression: Expression): string | null {
-  return expression.tag === ExpressionTag.Literal ? null : site.eventsExpression("throw.signal.businessKey", expression);
+  return expression.tag === ExpressionTag.Literal ? site.literal(expression.value) : site.eventsExpression("throw.signal.businessKey", expression);
 }
 
 /**
  * A Signal throw (PC-SIGNAL-01). The `camunda:in` copies and business key are CIB's (CIB-EXT-0040), admitted with the
- * Signal payload CIB installs (`SignalPayload.Variables`), refused where a Signal carries no data (BPMN 2.0.2 §10.5.1).
- * Refused under every profile: `camunda:async`, whose delivery runs in separate jobs; `local="true"`, whose locals
- * depend on CIB's execution tree; and Data Input Associations, which CIB never executes.
+ * Signal payload CIB installs (`SignalPayload.Variables`), refused without it, since BPMN 2.0.2 §10.5.1 fills a
+ * Signal from the throw's Data Input alone. Refused under every profile: `camunda:async`, whose delivery runs in
+ * separate jobs; `local="true"`, whose locals depend on CIB's execution tree; and Data Input Associations, which CIB
+ * never executes.
  */
 function signalThrow(options: ProfileOptions, site: ThrowSite, record: SignalThrow): string | null {
   if (record.asynchronous) return "throw.signal.asynchronous";
@@ -76,17 +82,18 @@ function signalThrow(options: ProfileOptions, site: ThrowSite, record: SignalThr
  * refused under every profile: CIB never executes them. CIB resolves a bound throw's delegate token as a Service Task's,
  * so a declared name equal to it is refused as one (CIB-LIM-0017), and a token no binding matched, which the reader
  * carries as an empty operation, as an unbound Service Task is (CIB-LIM-0051). What else CIB would run for it, a
- * declared implementation other than a delegate expression, a result variable, parameters, an asynchronous continuation,
- * a listener or a field injection (`BpmnParse.java:1643-1653`, `3174-3184`, `4432-4523`), is refused first under every profile, as CIB's
- * runs are not modeled.
+ * declared implementation other than a delegate expression, a result variable, parameters, an asynchronous continuation
+ * or a field injection (`BpmnParse.java:1643-1653`, `3174-3184`), is refused first under every profile, as CIB's runs are
+ * not modeled; its listeners are its Event's (`admission/listeners.ts`). A `camunda:connector` on its definition, which
+ * CIB runs as a Service Task's (R-39), is refused before any of them (`throw.message.connector`).
  */
 function messageThrow(options: ProfileOptions, site: ThrowSite, record: MessageThrow): string | null {
+  if (record.connector !== null) return "throw.message.connector";
   if (record.implementation !== null) return "throw.message.implementation";
   if (record.resultVariable !== null) return "throw.message.resultVariable";
   const envelope = site.envelope;
   if (envelope.inputs.length + envelope.outputs.length > 0) return "throw.message.ioMapping";
   if (envelope.asyncBefore || envelope.asyncAfter) return "throw.message.asynchronous";
-  if (record.listeners.length > 0) return "throw.message.listener";
   if (record.fields.length > 0) return "throw.message.field";
   if (record.payload.length > 0) return "throw.message.payload";
   switch (options.messageThrowForms) {
@@ -153,7 +160,10 @@ function cancelRecord(cancelSite: CancelSite): string | null {
  * What a throw is read for besides its refusal: whether its raise may reach a catcher (an Error, Escalation or Cancel,
  * or a bound Message throw, whose effect may fail with a business Error), whether it begins compensation handlers (a
  * Compensation throw, or a Cancel End, which compensates its Transaction, §10.3.5), the code of the Error it raises
- * (`admission/flow/closure.ts` `Reading.errorCode`) and whether it raises an Escalation. What its receivers install is
+ * (`admission/flow/closure.ts` `Reading.errorCode`), whether it raises an Escalation and whether CIB starts its End Event
+ * by interrupting the flow scope, ending every execution there, cancelled, before the Event's own listeners run
+ * (`ActivityStartBehavior.INTERRUPT_FLOW_SCOPE`: a Terminate End's, `BpmnParse.java:3173`, and a Cancel End's, `:3166`).
+ * What its receivers install is
  * `il/footprint.ts` `writes`'s.
  */
 export type Thrown = Readonly<{
@@ -163,9 +173,12 @@ export type Thrown = Readonly<{
   compensates: boolean;
   errorCode: Readonly<{ code: string | null }> | null;
   escalates: boolean;
+  interruptsFlowScope: boolean;
 }>;
 
-const nothingThrown: Thrown = { refusal: null, endOnly: null, raises: false, compensates: false, errorCode: null, escalates: false };
+const nothingThrown: Thrown = {
+  refusal: null, endOnly: null, raises: false, compensates: false, errorCode: null, escalates: false, interruptsFlowScope: false,
+};
 
 /**
  * The refusal of a definition the BPMN 2.0.2 tables do not list for a throw (`UnlistedThrow`), under every profile:
@@ -190,6 +203,17 @@ export function emptyCode(options: ProfileOptions, code: string | null): string 
 }
 
 /**
+ * The refusal of a thrown Error's code or literal message, or an Escalation's code, that as a String leaves the value
+ * domain under `bounds` (`throw.error.textOutsideDomain`, `throw.escalation.codeOutsideDomain`): a catcher's code and
+ * message variables write it (CIB-EXT-0028), and a value outside the domain is never written (`feature/data.ts` `write`),
+ * so the static text is refused here rather than where a catch writes it (CIB-LIM-0198).
+ */
+export function thrownText(bounds: Bounds, code: string, message: string | null, refusal: string): string | null {
+  return [code, ...(message === null ? [] : [message])].every((text) => inValueDomain(bounds, { tag: ValueTag.String, value: text }))
+    ? null : refusal;
+}
+
+/**
  * `cancelSite` says where the throw sits: a Cancel End is used only within a Transaction Sub-Process (BPMN 2.0.2
  * §10.3.5, §10.5.5 Cancel Event; `BpmnParse#parseEndEvents` refuses it elsewhere), whose Cancel boundary directs the flow
  * after the cancellation (§10.3.5); CIB deploys one without the boundary and rolls back the command that reaches it
@@ -200,21 +224,24 @@ export function throwReading(options: ProfileOptions, site: ThrowSite, cancelSit
     case ThrowTag.None:
       return nothingThrown;
     case ThrowTag.Terminate:
-      return { ...nothingThrown, endOnly: "throw.intermediate.terminate" };
+      return { ...nothingThrown, endOnly: "throw.intermediate.terminate", interruptsFlowScope: true };
     // A thrown Error or Escalation without a code, which BPMN 2.0.2 requires of an executable Process's throw (Tables
     // 8.41, 8.42): the reader carries none when the reference or its code is absent, and for an empty Escalation code,
     // which CIB-INT-0097 reads as none. CIB refuses deploying an Error End whose code is empty, which CIB-INT-0097 reads
     // as the code `""` (`BpmnParse.java:3146-3152`, CIB-LIM-0121).
     case ThrowTag.Escalation:
       return { ...nothingThrown, raises: true, escalates: true,
-        refusal: record.payload.code === null ? "throw.escalation.withoutCode" : null };
+        refusal: record.payload.code === null ? "throw.escalation.withoutCode"
+          : thrownText(options.bounds, record.payload.code, null, "throw.escalation.codeOutsideDomain") };
     case ThrowTag.Cancel:
-      return { ...nothingThrown, refusal: cancelRecord(cancelSite), endOnly: "throw.intermediate.cancel", raises: true, compensates: true };
+      return { ...nothingThrown, refusal: cancelRecord(cancelSite), endOnly: "throw.intermediate.cancel", raises: true, compensates: true,
+        interruptsFlowScope: true };
     case ThrowTag.Error:
       return { ...nothingThrown, raises: true, errorCode: { code: record.payload.code }, endOnly: "throw.intermediate.error",
         refusal: record.payload.code === null ? "throw.error.withoutCode"
           : record.payload.message !== null && record.payload.message.tag === ValueSourceTag.Expression ? "throw.error.message"
-          : emptyCode(options, record.payload.code) };
+          : emptyCode(options, record.payload.code) ?? thrownText(options.bounds, record.payload.code,
+            record.payload.message === null ? null : record.payload.message.value, "throw.error.textOutsideDomain") };
     case ThrowTag.Message:
       return { ...nothingThrown, refusal: messageThrow(options, site, record.payload), raises: record.payload.binding !== null };
     case ThrowTag.Signal:

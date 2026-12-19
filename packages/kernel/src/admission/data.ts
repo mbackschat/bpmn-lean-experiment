@@ -18,6 +18,7 @@ import {
 import {
   JuelBinary, JuelCallTag, JuelNodeTag, juelMethodCounts, type JuelCall, type JuelFunctionNode, type JuelNode,
 } from "../il/types/juel.js";
+import { inValueDomain } from "../il/values.js";
 
 /**
  * Which Scope items a Data Association at a site may name. `declared`: every item a Scope of the program declares
@@ -49,6 +50,11 @@ export interface Site {
    */
   readonly cardinality?: boolean;
   readonly hidden: readonly string[];
+  /**
+   * Names only the instances of a looping Activity hold, at that Activity's outgoing conditions, which its body evaluates
+   * (`admission/multi-instance.ts` `instanceNames`).
+   */
+  readonly instances?: readonly string[];
   readonly items: ItemAccess;
   readonly typing?: readonly ItemDecl[];
   readonly outputs?: readonly ItemDecl[];
@@ -232,6 +238,7 @@ export function juelName(site: Site, name: string): string | null {
   // CIB binds it only as a transient local of a decision task's execution (`DecisionEvaluationUtil.java:82`), which
   // the kernel does not carry; admission sees no expression's site owner, so the read is refused wherever it stands.
   if (name === "decisionResult") return "expression.juel.decisionResult";
+  if (site.instances?.includes(name) === true) return "multiInstance.outflowReadsInstance";
   return null;
 }
 
@@ -248,13 +255,18 @@ export function juelNodes(nodes: readonly JuelNode[], site: Site = outsideInstan
 /** The language the reader gives a JUEL text outside the pinned grammar (`kernel-reader/data.ts`). */
 const juelLanguage = "urn:cibseven:expression-language:juel";
 
-/** A literal value: a Double or a Date at any depth is refused until A3 gives the kernel their meaning. */
-function literal(value: Value): string | null {
+/**
+ * A literal value: a Double or a Date at any depth is refused until A3 gives the kernel their meaning, and an opaque value
+ * at any depth always, whose content only its host holds (CIB-LIM-0196).
+ */
+export function literal(value: Value): string | null {
   switch (value.tag) {
     case ValueTag.Double:
       return "value.double";
     case ValueTag.Date:
       return "value.date";
+    case ValueTag.Opaque:
+      return "value.opaque";
     case ValueTag.List:
       return firstOf(value.items, literal);
     case ValueTag.Map:
@@ -412,6 +424,7 @@ function parameterKey(evaluator: Evaluator, site: Site, key: Expression): string
         case ValueTag.StringList:
         case ValueTag.List:
         case ValueTag.Map:
+        case ValueTag.Opaque:
           return "mapping.structuredParameter.keyExpression";
       }
       return assertNever(key.value);
@@ -570,6 +583,16 @@ function structuredBounds(bounds: Bounds, entry: Mapping): string | null {
 }
 
 /**
+ * A literal source whose value leaves the value domain under `bounds` (`mapping.literalOutsideDomain`), which the mapping
+ * would write as a variable's value: a literal is static, so it is refused here rather than where it is written
+ * (`feature/data.ts` `write`). Its kinds were read first (`literal`).
+ */
+function literalBounds(bounds: Bounds, entry: Mapping): string | null {
+  const expression = mappingExpression(entry.source);
+  return expression?.tag === ExpressionTag.Literal && !inValueDomain(bounds, expression.value) ? "mapping.literalOutsideDomain" : null;
+}
+
+/**
  * A mapping's source at `site`. Under `Evaluator.juel` a CIB mapping (`ioParameter`, `callVariable`) may be JUEL, and
  * an unreadable one is the reader's `foreign`; a Data Association never carries JUEL at Core. A `camunda:in` or
  * `camunda:out` copy marked `local="true"` reads only the source scope's own variables
@@ -616,14 +639,15 @@ export function valueSource(evaluator: Evaluator, site: Site, cib: boolean, sour
 /**
  * Every mapping one element carries, each list at its own site, in order: a structured parameter CIB refuses deploying
  * before any mapping is read (`parameterDeployment`), then each mapping (`mapping`), then the static bounds of every
- * structured parameter (`structuredBounds`). Every site that admits a mapping reads its lists through this one check, so
- * an Event's structured output passes the same rules as an Activity's.
+ * structured parameter (`structuredBounds`) and of every literal source (`literalBounds`). Every site that admits a
+ * mapping reads its lists through this one check, so an Event's structured output passes the same rules as an Activity's.
  */
 export function mappings(options: ProfileOptions, lists: ReadonlyArray<readonly [Site, readonly Mapping[]]>): string | null {
   const parameters = lists.flatMap(([, list]) => list);
   return firstOf(parameters, (entry) => parameterDeployment(options.deploymentErrors, entry)) ??
     firstOf(lists, ([site, list]) => firstOf(list, (entry) => mapping(options, site, entry))) ??
-    firstOf(parameters, (entry) => structuredBounds(options.bounds, entry));
+    firstOf(parameters, (entry) => structuredBounds(options.bounds, entry)) ??
+    firstOf(parameters, (entry) => literalBounds(options.bounds, entry));
 }
 
 /** Whether a carried source is the empty String literal an empty `sourceExpression` reads as. */
@@ -642,6 +666,7 @@ function emptyText(expression: Expression): boolean {
         case ValueTag.StringList:
         case ValueTag.List:
         case ValueTag.Map:
+        case ValueTag.Opaque:
           return false;
       }
       return assertNever(expression.value);

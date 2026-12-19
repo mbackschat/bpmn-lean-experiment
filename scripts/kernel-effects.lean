@@ -65,12 +65,15 @@ def callRules : List CallRule :=
     `Kernel.Step.Inputs, `Kernel.Feature.Correlation, `Kernel.State]
   let spelling := "a called instance's identifier is spelled only at commit, in publication and by readers of committed names"
   -- KD5: a body reads a pending activation's number only through `Hooks`' prospective identifier, and only where it is
-  -- exact or checked again: the Call's identity bound, which the commit's `boundIdentities` re-checks under
-  -- `orderInvariant`, and `declarationDepthFirst`'s receiver order, whose provisional number is exact.
+  -- exact: the Call's identity bound, which asks for the number where `numbersExact` and leaves the name to the commit's
+  -- `boundIdentities` elsewhere, and `declarationDepthFirst`'s receiver order.
   let prospective := "a pending activation's number is read only by the Call's identity bound and the receiver order"
   [ ⟨`Kernel.State.emit, flow, tokens⟩,
     ⟨`Kernel.State.deferBegins, [`Kernel.Feature.MultiInstance], "deferred begins are stacked only by MultiInstance"⟩,
-    ⟨`Kernel.State.setVariable, data, variables⟩,
+    -- Data writes through `setVariableAs`, which State's own `setVariable` and `setUnoffered` serve.
+    ⟨`Kernel.State.setVariableAs, data, variables⟩,
+    ⟨`Kernel.State.setVariable, data ++ [`Kernel.State], variables⟩,
+    ⟨`Kernel.State.setUnoffered, data ++ [`Kernel.State], variables⟩,
     ⟨`Kernel.State.beginOccurrence, lifecycle, occurrences⟩,
     ⟨`Kernel.State.startReserved, lifecycle, occurrences⟩,
     ⟨`Kernel.State.reserve, lifecycle, occurrences⟩,
@@ -87,12 +90,12 @@ def callRules : List CallRule :=
     ⟨`Kernel.Ctx.nameText, [`Kernel.Feature.Propagation.Throws], prospective⟩,
     ⟨`Kernel.Ctx.nameFits, [`Kernel.Feature.Work.Call], prospective⟩ ]
 
-/-- The completion pipeline's hooks, idle completion and the lifecycle notifications, which only `Kernel.Step` calls
-(guard 17). Each must have a caller there, so a renamed hook fails rather than leaving its rule empty. -/
+/-- The completion pipeline's hooks, idle completion and the lifecycle notifications, which only `Kernel.Step` and its
+begin pipeline `Kernel.Step.Begin` call (guard 17). Each must have a caller there, so a renamed hook fails rather than leaving its rule empty. -/
 def pipelineHooks : List Name :=
   [`Kernel.Hooks.leave, `Kernel.Hooks.writeOutputs, `Kernel.Hooks.completed, `Kernel.Hooks.outflow,
-   `Kernel.Hooks.instanceCompleted, `Kernel.Hooks.handlerCompleted, `Kernel.Hooks.handlerEnded,
-   `Kernel.Hooks.completeScope,
+   `Kernel.Hooks.instanceCompleted, `Kernel.Hooks.instanceEnded, `Kernel.Hooks.handlerCompleted,
+   `Kernel.Hooks.handlerEnded, `Kernel.Hooks.completeScope,
    `Kernel.Hooks.completeCall, `Kernel.Hooks.completeBody, `Kernel.Hooks.cancelled, `Kernel.Hooks.written]
 
 /-- The structures whose fields a structure update is read for, `State` first: a written field is named by its
@@ -118,6 +121,7 @@ def fieldWriters : List (Name × List Name) :=
   let lifecycle := [`Kernel.State, `Kernel.Step]
   summarizedFields.map (·, lifecycle) ++
   [(`Kernel.State.activations, lifecycle), (`Kernel.State.variables, [`Kernel.State]), (`Kernel.State.writes, lifecycle),
+   (`Kernel.State.handledError, [`Kernel.State]), (`Kernel.State.interrupted, [`Kernel.State]),
    (`Kernel.State.draft, [`Kernel.State, `Kernel.Step, `Kernel.Hooks]), (`Kernel.State.owners, [`Kernel.State]),
    (`Kernel.State.attached, [`Kernel.State]), (`Kernel.State.elements, [`Kernel.State]),
    (`Kernel.State.reachIn, lifecycle), (`Kernel.Compensations.resumes, [`Kernel.State]),
@@ -132,6 +136,20 @@ def budgets : List (Name × Nat) := [
   (`Kernel.MultiInstanceMode, 4),
   (`Kernel.ActivationRole, 11), -- owner decision 2026-12-09 (O-J-3): the sites measured when it became guarded, its laws and proofs included
   (`Kernel.Population.Command, 2), -- owner decision 2026-12-09 (O-J-5): the sites measured when it became guarded
+  (`Kernel.JobPhase, 5), -- owner decision 2026-12-11: the sites measured when it became guarded
+  (`Kernel.Token, 4), -- owner decision 2026-12-11: the sites measured when it became guarded
+  (`Kernel.DeferredAction, 1), -- root decision 2026-12-17: the sites measured when it became guarded
+  (`Kernel.Outputs, 1), -- R-18 (2026-12-18): `Step.resolveOutputs`, the one site when it became guarded
+  (`Kernel.VariableOp, 1), -- root decision 2026-12-19 (R-48, R-67, audit F5): `Feature.Data.applyOp`, the one site when it became guarded
+  (`Kernel.ItemSite, 6), -- owner decision 2026-12-11: the sites measured when it became guarded
+  (`Kernel.InstanceStatus, 2), -- root decision 2026-12-17: the sites measured when it became guarded
+  (`Kernel.Iteration, 4), -- root decision 2026-12-17: the sites measured when it became guarded
+  (`Kernel.Resume, 2), -- root decision 2026-12-17: the sites measured when it became guarded
+  (`Kernel.WriteSource, 2), -- root decision 2026-12-17: the sites measured when it became guarded
+  (`Kernel.ScopeName, 2), -- root decision 2026-12-17: the sites measured when it became guarded
+  (`Kernel.Halt, 3), -- root decision 2026-12-17: the sites measured when it became guarded
+  (`Kernel.TakeOrder, 1), -- owner decision 2026-12-12: the sites measured when it became guarded
+  (`Kernel.BranchSchedule, 35), -- owner decision 2026-12-12: the sites measured when it became guarded
   -- The JUEL types (M2), measured 2026-11-10; each is its TypeScript budget plus the derived `Repr` instance that
   -- `Expression`'s derived `Repr` requires.
   (`Kernel.JuelNode, 3), -- Admission.Data.juelNode, Feature.Data.Juel.visit, Repr
@@ -450,7 +468,7 @@ def scan (config : Config) : MetaM Report := do
           findings := findings.push s!"G17 {module} {declaration}: calls {rule.primitive} ({rule.label})"
     for hook in pipelineHooks do
       if uses.constants.contains hook then
-        if module == `Kernel.Step then sawHookCaller := sawHookCaller.insert hook
+        if module == `Kernel.Step || module == `Kernel.Step.Begin then sawHookCaller := sawHookCaller.insert hook
         else if config.moduleOf hook != some module then
           findings := findings.push s!"G17 {module} {declaration}: calls pipeline hook {hook} outside Step"
     for field in uses.writtenFields do
@@ -751,6 +769,7 @@ structure Hooks where
   leave : State → State := id
   writeOutputs : State → State := id
   instanceCompleted : State → State := id
+  instanceEnded : State → State := id
   handlerCompleted : State → State := id
   handlerEnded : State → State := id
   completeScope : State → State := id
@@ -762,6 +781,8 @@ namespace State
 def emit (state : State) : State := { state with batchTokens := 1 :: state.batchTokens }
 def deferBegins (state : State) : State := { state with batchTokens := 2 :: state.batchTokens }
 def setVariable (state : State) : State := { state with variables := 1 :: state.variables, writes := [1] }
+def setUnoffered (state : State) : State := { state.setVariable with writes := state.writes }
+def setVariableAs (state : State) : State := state.setUnoffered
 def beginOccurrence (state : State) : State := { state with occurrenceMap := 1 :: state.occurrenceMap }
 def startReserved (state : State) : State := beginOccurrence state
 def reserve (state : State) : State := beginOccurrence state
@@ -779,8 +800,8 @@ def storeRun (state : State) : State :=
 end State
 namespace Step
 def complete (hooks : Hooks) (state : State) : State :=
-  hooks.handlerEnded (hooks.handlerCompleted (hooks.instanceCompleted (hooks.writeOutputs (hooks.leave
-    (hooks.completed (hooks.outflow state))))))
+  hooks.handlerEnded (hooks.handlerCompleted (hooks.instanceEnded (hooks.instanceCompleted (hooks.writeOutputs
+    (hooks.leave (hooks.completed (hooks.outflow state)))))))
 def idle (hooks : Hooks) (state : State) : State :=
   hooks.written (hooks.cancelled (hooks.completeBody (hooks.completeCall (hooks.completeScope state))))
 def lifecycle (state : State) : State :=
@@ -805,7 +826,7 @@ def good (state : State) : State := state.emit
 def seededPark (state : State) : State := { state with slots := { state.slots with parkedMap := [] } }
 end Feature.Flow
 namespace Feature.Data
-def good (state : State) : State := state.setVariable
+def good (state : State) : State := state.setVariableAs
 end Feature.Data
 namespace Feature.MultiInstance
 def good (state : State) : State := state.deferBegins

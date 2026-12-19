@@ -7,14 +7,19 @@
  * the notification fields default to no-ops. The order in which `step.ts` calls hooks is semantic and owned by it
  * alone. Features never call each other: a feature that needs another feature's mechanism enqueues a `Signal`.
  */
+// guard-exception(10): the Hooks layer imports only IL and State and has no family, so a split-off hooks module could not
+// read `Ctx` without a layering finding (`scripts/kernel-structure.ts`, `mayImport`), and its Lean pair, at 699 nonblank
+// lines on 2026-12-18, has no size reason to split; the transcription's switch arms make this file the longer half.
 import {
-  NullTypeTag,
+  taskPriority,
+  type VariableCopy,
+  VariableCopyTag,
   untypedNull,
   MappingDialect,
   MappingSourceTag,
   OutputContext,
-  type Bounds,
   ValueTag,
+  ValueSourceTag,
   assertNever,
   compareStrings,
   mergeSort,
@@ -26,6 +31,8 @@ import {
   eventPayloadCatch,
   programBoundary,
   RootOutputsRerun,
+  AbnormalScopeEnd,
+  InterruptedScopeEnd,
   elementParameters,
   programElement,
   programPublicId, programPublicNamed,
@@ -36,6 +43,7 @@ import {
   type Envelope,
   type EventPayload,
   type Expression,
+  type FlowId,
   type GatewayPayload,
   type Header,
   type Mapping,
@@ -50,14 +58,15 @@ import {
   type Throw,
   type Trigger,
   type Value,
-  carrierOf,
-  intClassWireName,
-  valueNullType,
+  type ValueSource,
+  LocalValues, distinctCount,
 } from "./il/types.js";
 import { retryCycle, retryDue, type RetryCycle } from "./il/timer.js";
 // The Timer lexemes reach the features through this hub, as Lean's `Kernel.Hooks` imports `Kernel.IL.Timer` publicly,
 // so `il/timer.ts` keeps five direct importers (guard 15).
-export { ClassifiedTag, TimerKind, armAt, classify, dynamicCode, successor } from "./il/timer.js";
+export { ClassifiedTag, TimerKind, armAt, classify, dynamicCode, periodMs, resolve, type Resolved } from "./il/timer.js";
+export { arrayBytes, canonicalDecimal, entriesBytes, inValueDomain, integerBound, stringBytes, valueBytes } from "./il/values.js";
+export { admitThen, admitValues } from "./state/values.js";
 import {
   DeliveryTriggerTag,
   FailureTag,
@@ -66,13 +75,14 @@ import {
   WriteRule,
   committed,
   failed,
-  failedWith,
-  instanceOf, instanceRoot, instanceText,
+  instanceOf, instanceRoot, instanceText, root, handling, interrupt,
+  type InstanceFailure,
   keyOf,
   keyed,
   leaveFlows,
   occurrenceOf,
   openKindView,
+  jobPhaseView,
   signal,
   visible,
   type Binding,
@@ -84,14 +94,18 @@ import {
   type DeliveryTrigger,
   type EffectOutcome,
   type EvalContext,
+  type FailedRun,
   type Fired,
   type Leave,
+  type ListenerEvent,
   type MessageChannel,
   type MultiInstanceRun,
   type Occurrence,
   type OccurrenceName,
   type OccurrenceRef,
   type OpenItem,
+  type UserTaskDetail,
+  type UserTaskUpdate,
   type Origin,
   type Outcome,
   type Raised,
@@ -103,28 +117,31 @@ import {
   type StartTrigger,
   type State,
   type WaitView,
-  type WriteEvent,
+  type WriteEvent, type WriteSource, type Writer,
   SemanticCause,
   semanticFailure,
   issueNotAfter, type Issue, type IssueTable, type OccurrenceId, type ParkedIndex, type UnitKey, activationCount, ClaimSlotTag,
   compareClaimSlot, compareIssue, compareIssuePlace, freshIssue, type InstanceName, instanceTextWith, orderedEntries, orderedGet,
   scopeOf, type ActivationSlot, orderedSize, compareOccurrenceId, compareOccurrenceKey, inOpenOrder, ActivationRole, requested,
   spelledRole,
-  activationRoleSharesCounter,
+  activationRoleIsElement, activationRoleSharesCounter, siteRole, siteView,
+  localScope, ownVariables, failedWith, type Answers,
+  outputValues, occurrenceSource,
+  type FlowSource,
 } from "./state.js";
 // Lean's `Kernel.Hooks` re-exports `Kernel.State.Removal` to the features and `Kernel.Step`; so does this module, which
 // keeps the removal module's direct importers to this hub (guard 15).
 export {
-  attachedItems, cancelOccurrence, clearInside, closeOwnItems, disarm, idleWithout, leaveScope, removeOccurrence, takeHeld, withdrawHeld, withdrawHeldOf, withdrawHost, withdrawInside, withdrawOccurrence,
+  attachedItems, cancelOccurrence, clearInside, closeOwnItems, disarm, failExit, idleWithout, interruptedIn, leaveScope, removeOccurrence, rewriteFrames, takeHeld, withdrawHeld, withdrawHeldOf, withdrawHost, withdrawInside, withdrawOccurrence,
 } from "./state/removal.js";
-import { idleWithout } from "./state/removal.js";
+import { clearInside, idleWithout, withdrawHost } from "./state/removal.js";
 import { putHeld } from "./state/summarized.js";
 // The closure's token take, re-exported to `step.ts`, as Lean's `Kernel.Hooks` re-exports `Kernel.State.Summarized`
 // (guard 15).
-export { offerCounted, rekindItem, takeToken } from "./state/summarized.js";
-export { behind, crossed } from "./state/crossing.js";
+export { holdWrites, offerCounted, rekindItem, takeToken } from "./state/summarized.js";
+export { behind, crossed, stateCrossJob } from "./state/crossing.js";
 import { crossed } from "./state/crossing.js";
-export { heldWithin, inSubtree, inside, itemKeysWithin, ownItems } from "./state/tree.js";
+export { heldWithin, inSubtree, inside, insideHas, itemKeysWithin, ownItems } from "./state/tree.js";
 import { ownItems } from "./state/tree.js";
 
 /**
@@ -160,6 +177,20 @@ export enum ScopeRole {
   CompensationHandler = "compensationHandler",
 }
 
+/**
+ * Lean's `TakeOrder`: the order a leave takes its flows in (CIB-EXT-0027, CIB-OP-0016): `Declared`, as CIB takes them
+ * while a process start, an element entry or a flow take of the innermost command runs beneath the take; `LastFirst`, as
+ * CIB takes them when none does, because command code resumed a wait and its leave runs at the command's top
+ * (`PvmAtomicOperationTransitionDestroyScope.java:128-134`, `CommandInvocationContext.java:93-136`); `Undecided` where
+ * the kernel cannot tell the two apart, which `feature/flow.ts` refuses for a leave of two or more takes. `Ctx.takeOrder`
+ * answers it; only `feature/flow.ts` reads it.
+ */
+export enum TakeOrder {
+  Declared = "declared",
+  LastFirst = "lastFirst",
+  Undecided = "undecided",
+}
+
 /** The channel a Message trigger waits on: its Message's and Operation's identifiers, never its name (PC-MESSAGE-01). */
 export function messageTriggerChannel(trigger: MessageTrigger): MessageChannel {
   return { messageId: trigger.messageRef, interfaceRef: trigger.interfaceRef, operationRef: trigger.operationRef };
@@ -193,193 +224,10 @@ export function collectionItems(collection: Value): readonly Value[] | null {
     case ValueTag.Date:
     case ValueTag.String:
     case ValueTag.Map:
+    case ValueTag.Opaque:
       return null;
   }
   return assertNever(collection);
-}
-
-// The portable value domain (docs/kernel/semantics/DATA-SEMANTICS-SPEC.md#values). Step checks every input's values
-// against it and features measure submissions by it; they share it here because they never import each other.
-
-/**
- * Bytes `JSON.stringify` emits for `text` as a JSON string, quotes included: a quote, a backslash and the five named
- * controls take two bytes, every other control six (`\u00XX`). Every escaped byte is ASCII, so the census runs over the
- * UTF-8 bytes.
- */
-export function stringBytes(text: string): number {
-  let total = 2;
-  for (const char of text) {
-    const code = char.codePointAt(0) ?? 0;
-    const named = code === 0x08 || code === 0x09 || code === 0x0a || code === 0x0c || code === 0x0d || code === 0x22 || code === 0x5c;
-    total += code >= 0x80 ? utf8ByteSize(char) : named ? 2 : code < 0x20 ? 6 : 1;
-  }
-  return total;
-}
-
-/** Bytes of a JSON array whose members take `sizes`, brackets and separators included. */
-export function arrayBytes(sizes: readonly number[]): number {
-  return 2 + sizes.reduce((sum, size) => sum + size, 0) + Math.max(0, sizes.length - 1);
-}
-
-const shellBytes = (shell: string): number => utf8ByteSize(shell);
-
-/**
- * The canonical JSON bytes of a portable value: no whitespace, `kind` before `value` (or `coefficient` and `scale`),
- * Map entries `name` before `value`; the field order changes no count. A String List is outside the portable value
- * arms and has no measure.
- */
-/** The bytes `,"carrier":"<name>"` adds to an Integer's canonical form, none for the class the wire omits (`Kernel.valueBytes`). */
-function wireCarrierBytes(name: string | null): number {
-  return name === null ? 0 : shellBytes(",\"carrier\":\"\"") + utf8ByteSize(name);
-}
-
-export function valueBytes(value: Value): number | null {
-  switch (value.tag) {
-    case ValueTag.Null:
-      // A typed null is outside the portable arms (`NullType`), as a Double and a Date are until A3.
-      return valueNullType(value).tag === NullTypeTag.Untyped ? shellBytes("{\"kind\":\"null\"}") : null;
-    case ValueTag.Bool:
-      return shellBytes("{\"kind\":\"boolean\",\"value\":}") + utf8ByteSize(String(value.value));
-    case ValueTag.Int:
-      return shellBytes("{\"kind\":\"integer\",\"value\":}") + utf8ByteSize(String(value.value)) +
-        wireCarrierBytes(intClassWireName(carrierOf(value)));
-    case ValueTag.Decimal:
-      return shellBytes("{\"kind\":\"decimal\",\"coefficient\":,\"scale\":}") + stringBytes(value.coefficient.toString()) +
-        utf8ByteSize(String(value.scale));
-    case ValueTag.String:
-      return shellBytes("{\"kind\":\"string\",\"value\":}") + stringBytes(value.value);
-    case ValueTag.Double:
-    case ValueTag.Date:
-    case ValueTag.StringList:
-      return null;
-    case ValueTag.List: {
-      const items = itemsBytes(value.items);
-      return items === null ? null : shellBytes("{\"kind\":\"list\",\"value\":}") + arrayBytes(items);
-    }
-    case ValueTag.Map: {
-      const entries = entriesBytes(value.entries);
-      return entries === null ? null : shellBytes("{\"kind\":\"map\",\"value\":}") + arrayBytes(entries);
-    }
-  }
-  return assertNever(value);
-}
-
-function itemsBytes(items: readonly Value[]): readonly number[] | null {
-  const sizes: number[] = [];
-  for (const item of items) {
-    const size = valueBytes(item);
-    if (size === null) return null;
-    sizes.push(size);
-  }
-  return sizes;
-}
-
-/** Each entry as `{"name":…,"value":…}`. */
-export function entriesBytes(entries: readonly Binding[]): readonly number[] | null {
-  const sizes: number[] = [];
-  for (const [name, value] of entries) {
-    const size = valueBytes(value);
-    if (size === null) return null;
-    sizes.push(shellBytes("{\"name\":,\"value\":}") + stringBytes(name) + size);
-  }
-  return sizes;
-}
-
-/** A Decimal in canonical form: zero at scale 0; else scale `0..6`, a signed 64-bit coefficient, no trailing zero at a positive scale. */
-export function canonicalDecimal(coefficient: bigint, scale: bigint): boolean {
-  if (coefficient === 0n) return scale === 0n;
-  return scale >= 0n && scale <= 6n && BigInt.asIntN(64, coefficient) === coefficient && (scale === 0n || coefficient % 10n !== 0n);
-}
-
-/** Map keys of at most `bounds.textBytes` UTF-8 bytes, in strictly increasing Unicode-scalar order. */
-function keysInDomain(bounds: Bounds, entries: readonly Binding[]): boolean {
-  return entries.every(([key], index) => utf8ByteSize(key) <= bounds.textBytes &&
-    (index === 0 || compareStrings(entries[index - 1]?.[0] ?? "", key) < 0));
-}
-
-/** The largest portable Integer, 2^53 − 1, the one owner of that bound. */
-export const integerBound = 9007199254740991;
-
-/**
- * The value nodes of `value`, the root included, when every node lies in the portable domain under `bounds` and no
- * container is nested deeper than `bounds.containerLevels` counting from `depth` containers above it; `null` otherwise.
- * Integers of any class. A String List is outside the portable arms at every depth, and so are a Double and a Date
- * until A3 admits them and a typed null until Product 2's forms deliver one, so every input carrying one is rejected
- * (`value-outside-domain`).
- */
-function domainNodes(bounds: Bounds, value: Value, depth: number): number | null {
-  switch (value.tag) {
-    case ValueTag.Null:
-      return valueNullType(value).tag === NullTypeTag.Untyped ? 1 : null;
-    case ValueTag.Bool:
-      return 1;
-    case ValueTag.Int:
-      return Number.isSafeInteger(value.value) && value.value >= 0 && value.value <= integerBound ? 1 : null;
-    case ValueTag.Decimal:
-      return canonicalDecimal(value.coefficient, BigInt(value.scale)) ? 1 : null;
-    case ValueTag.String:
-      return utf8ByteSize(value.value) <= bounds.textBytes ? 1 : null;
-    case ValueTag.Double:
-    case ValueTag.Date:
-    case ValueTag.StringList:
-      return null;
-    case ValueTag.List:
-      return depth < bounds.containerLevels && value.items.length <= bounds.containerMembers
-        ? memberNodes(bounds, value.items, depth + 1)
-        : null;
-    case ValueTag.Map:
-      return depth < bounds.containerLevels && value.entries.length <= bounds.containerMembers && keysInDomain(bounds, value.entries)
-        ? memberNodes(bounds, value.entries.map(([, member]) => member), depth + 1)
-        : null;
-  }
-  return assertNever(value);
-}
-
-function memberNodes(bounds: Bounds, members: readonly Value[], depth: number): number | null {
-  let total = 1;
-  for (const member of members) {
-    const nodes = domainNodes(bounds, member, depth);
-    if (nodes === null) return null;
-    total += nodes;
-  }
-  return total;
-}
-
-/**
- * Whether `value` may be a variable's value under `bounds`: a portable value within every bound, or a `stringList` as a
- * whole variable value with at most `containerMembers` Strings of at most `textBytes` bytes, the bounds its wire form
- * has (DATA-SEMANTICS-SPEC "Values").
- */
-export function inValueDomain(bounds: Bounds, value: Value): boolean {
-  switch (value.tag) {
-    case ValueTag.StringList:
-      return value.items.length <= bounds.containerMembers && value.items.every((item) => utf8ByteSize(item) <= bounds.textBytes);
-    case ValueTag.Null:
-    case ValueTag.Bool:
-    case ValueTag.Int:
-    case ValueTag.Decimal:
-    case ValueTag.Double:
-    case ValueTag.Date:
-    case ValueTag.String:
-    case ValueTag.List:
-    case ValueTag.Map: {
-      const nodes = domainNodes(bounds, value, 0);
-      const bytes = valueBytes(value);
-      return nodes !== null && nodes <= bounds.valueNodes && bytes !== null && bytes <= bounds.canonicalBytes;
-    }
-  }
-  return assertNever(value);
-}
-
-/** Refuse an input whose values leave the domain `bounds` sets, before its transition: rejected whole, never truncated. */
-export function admitValues(bounds: Bounds, values: readonly Value[]): Result<null> {
-  return values.every((value) => inValueDomain(bounds, value)) ? committed(null) : failed(FailureTag.Rejected, "value-outside-domain");
-}
-
-/** Lean's `admitValues bounds values *> next`, as `Kernel.Step` writes it: `next` runs only on values inside the domain. */
-export function admitThen<T>(bounds: Bounds, values: readonly Value[], next: () => Result<T>): Result<T> {
-  const admitted = admitValues(bounds, values);
-  return admitted.ok ? next() : failedWith(admitted.failure);
 }
 
 /**
@@ -399,6 +247,13 @@ export function chooseStart(named: ElementId | null, fired: readonly ElementId[]
  */
 export function hold(state: State, occurrence: Occurrence): State {
   return { ...putHeld(state, occurrence), draft: { ...state.draft, ready: [...state.draft.ready, keyOf(state, occurrence)] } };
+}
+
+/** Lean's `Listened`: what the listeners of one site did (`Hooks.listen`): none ran, they ran through, or one raised, which is queued. */
+export enum Listened {
+  Silent = "silent",
+  Ran = "ran",
+  Raised = "raised",
 }
 
 /** What an expression evaluated from `scope` reads. */
@@ -448,6 +303,19 @@ export interface Ctx {
    */
   readonly issuer: Issuer | null;
   /**
+   * `step.ts`: whether the input is an effect result, which carries no user (`issuer-not-admitted`) while CIB runs its
+   * continuation as a user: a synchronous delegate's in the command that reached the effect (CIB-OP-0002), an external
+   * task's in its worker's own command (`HandleExternalTaskCmd.java:21-23`). Set from the input alone, so the closure's
+   * context reads no before-state. Only `feature/work/call.ts` reads it, for a called instance's initiator (R-61,
+   * CIB-LIM-0187).
+   */
+  readonly userUnknown: boolean;
+  /**
+   * `step.ts`: the running input's answers to host requests (`Input.answers`), which `feature/listeners.ts` reads for a
+   * listener's (`issuerContext`); the evaluator reads a script's through `EvalContext.answers`.
+   */
+  readonly answers: Answers;
+  /**
    * `step.ts`: the closure's order of units, which orders the pending positions its units issued (DC13,
    * `issueNotAfter`): breadth-first by default, the run log's under `declarationDepthFirst` (`unitCtx`). Read only
    * through `ctxPositionLe`.
@@ -465,6 +333,19 @@ export interface Ctx {
    * `orderInvariant` (`unitCtx`). A read checks each place against the parked map.
    */
   readonly parkedRuns: ParkedIndex;
+  /**
+   * `step.ts`: whether `ctxProvisional`'s numbers are the commit's: where the schedule fixes the order of the closure's
+   * units (`oneAtATime` in `step/offer.ts`), no unit yet to run issues an activation before one already issued (`unitCtx`);
+   * not by default. Only `ctxNameFits` reads it.
+   */
+  readonly numbersExact: boolean;
+  /**
+   * `step.ts`: the order in which the occurrence named leaves, read in the state its leave runs from (`TakeOrder`), which
+   * only `feature/flow.ts` reads. Fixed for the input's closure by `step` from the input and the state the input found
+   * (`withTakeOrder` in `step/context.ts`); `Declared` by default, for a start and a cancellation, which CIB runs inside
+   * a loop, and as a population evaluation or a publication takes no flow.
+   */
+  readonly takeOrder: (state: State, occurrence: OccurrenceId) => TakeOrder;
 }
 
 /** Lean's default `Ctx.issueRank`: no place in a run order, `[0, 0]`. */
@@ -540,33 +421,127 @@ export function lowered(defaultRetries: number, retries: number | null): number 
 }
 
 /**
- * Lean's `retryCycleOf`: the retry cycle of the job an item on `element` stands for, the
- * `camunda:failedJobRetryTimeCycle` CIB's `DefaultFailedJobParseListener` sets on its activity: a boundary's own, a
- * Multi-Instance instance's on its loop characteristics, any other element's on itself; an absent or empty text reads
- * the profile's `defaultRetryCycle`. An Activity without an asynchronous mark, or an instance whose loop characteristics
+ * Lean's `retryCycleOf`: the retry cycle of the job `item` stands for, the `camunda:failedJobRetryTimeCycle` CIB's
+ * `DefaultFailedJobParseListener` sets on its activity: a boundary's own; on a Multi-Instance element, an instance's on
+ * its loop characteristics and its body's on the element itself, as CIB sets the element's own cycle on
+ * `<id>#multiInstanceBody`, which carries the element's marks (`DefaultFailedJobParseListener.java:163-169`,
+ * `BpmnParse.java:2412-2426`); any other element's on itself. An item stands for an instance where its anchor numbers on
+ * the element's own counter (`siteRole`), an instance's effect, or where it is an instance's `asyncAfter` job
+ * (`JobPhaseView.countsInstance`, R-04), CIB's at the inner activity; any other job's anchor numbers on the job counter, and a
+ * looping element stands only its body's jobs there (`elementJobBefore`, `elementJobAfter`). An absent or empty text reads the
+ * profile's `defaultRetryCycle`. An Activity without an asynchronous mark, or an instance whose loop characteristics
  * carry none, gets no cycle at all, not even the default, as CIB sets one only on an asynchronous activity
- * (`DefaultFailedJobParseListener.java:161-179`). `null` is CIB's standard strategy, also for a text outside the subset.
+ * (`DefaultFailedJobParseListener.java:161-179`). Nor does a User Task's timeout listener's Timer, whatever its task
+ * carries, nor a Signal delivery job (R-35): CIB looks a cycle up for the handler types it lists only, which omit
+ * `timer-task-listener` and `event` (`SiteView.retryCycle`)
+ * (`DefaultJobRetryCmd.java:47-53,63-67,126-142`). `null` is CIB's standard strategy, also for a text outside the subset.
+ *
+ * An expression is evaluated as the run fails, in the scope occurrence the item stands in, as CIB evaluates it on the
+ * job's execution (`DefaultJobRetryCmd.java:148-186`): a String value is read as a literal's text, and any other value
+ * or an evaluation that fails gives the standard strategy, since CIB logs that failure and reads `null`. CIB evaluates a
+ * value that is itself an expression again, which the kernel reads as a text outside the subset. Admission refuses every
+ * expression (`job.retryCycleExpression`), so the evaluation is the shape a later admission widens into.
  */
-export function retryCycleOf(program: Program, element: ElementId): RetryCycle | null {
+export function retryCycleOf(ctx: Ctx, state: State, item: OpenItem): Result<RetryCycle | null> {
+  const program = ctx.program;
+  if (!siteView(item.site).retryCycle) return committed(null);
   // `null`: CIB parses no cycle for the element.
-  const texts = ((): readonly string[] | null => {
-    const boundary = programBoundary(program, element);
+  const texts = ((): readonly ValueSource[] | null => {
+    const boundary = programBoundary(program, item.element);
     if (boundary !== null) return boundary[1].envelope.retryCycles;
-    const found = programElement(program, element);
+    const found = programElement(program, item.element);
     if (found === null) return [];
     const envelope = elementEnvelope(found);
     if (envelope !== null) {
-      const loop = envelope.multiInstance;
+      const job = openKindView(item.kind).job;
+      const instance = activationRoleIsElement(siteRole(item.site)) || (job !== null && jobPhaseView(job.phase).countsInstance);
+      const loop = instance ? envelope.multiInstance : null;
       if (loop !== null) return loop.asyncBefore || loop.asyncAfter ? loop.retryCycles : null;
       return envelope.asyncBefore || envelope.asyncAfter ? envelope.retryCycles : null;
     }
     const payload = elementEvent(found)?.[1] ?? elementGateway(found)?.[1] ?? elementStart(found)?.[1] ?? null;
     return payload?.envelope.retryCycles ?? [];
   })();
-  if (texts === null) return null;
+  if (texts === null) return committed(null);
   const first = texts[0];
-  const text = first === undefined || first.length === 0 ? program.options.defaultRetryCycle : first;
-  return text === null ? null : retryCycle(text);
+  const text = first === undefined ? committed(program.options.defaultRetryCycle) : retryCycleText(ctx, state, item, first);
+  if (!text.ok) return text;
+  return committed(text.value === null ? null : retryCycle(text.value));
+}
+
+/**
+ * Lean's `jobPriority`: a job's or an external task's priority as CIB determines it when it creates one, the decimal text of
+ * a Java `long`; a value that is no integer, or a failed evaluation, rolls the creating command back.
+ */
+export function jobPriority(ctx: Ctx, context: EvalContext, source: ValueSource | null): Result<string | null> {
+  if (source === null) return committed(null);
+  switch (source.tag) {
+    case ValueSourceTag.Literal: {
+      const value = taskPriority(source.value);
+      // dynamic-only(mechanism PLAN:G): CIB refuses deploying such a text, and admission refuses every priority (`job.priority`)
+      return value === null ? failed(FailureTag.Unsupported, "job-priority-text") : committed(String(value));
+    }
+    case ValueSourceTag.Expression: {
+      const evaluation = ctx.evaluate(context, source.body);
+      switch (evaluation.tag) {
+        case EvaluationTag.Value: {
+          const result = evaluation.result;
+          switch (result.tag) {
+            case ValueTag.Int: return committed(String(result.value));
+            case ValueTag.Null: case ValueTag.Bool: case ValueTag.Decimal: case ValueTag.Double: case ValueTag.String:
+            case ValueTag.Date: case ValueTag.StringList: case ValueTag.List: case ValueTag.Map: case ValueTag.Opaque:
+              return failed(FailureTag.RolledBack, "job-priority-type");
+          }
+          return assertNever(result);
+        }
+        case EvaluationTag.Failure: return failed(FailureTag.RolledBack, evaluation.code);
+        case EvaluationTag.Unsupported: return failed(FailureTag.Unsupported, evaluation.code);
+        case EvaluationTag.Request: return requested(evaluation.request);
+      }
+      return assertNever(evaluation);
+    }
+  }
+  return assertNever(source);
+}
+
+/** Lean's `retryCycleOf` text: a literal's, the profile's default for an empty one, or an expression's String value. */
+function retryCycleText(ctx: Ctx, state: State, item: OpenItem, source: ValueSource): Result<string | null> {
+  switch (source.tag) {
+    case ValueSourceTag.Literal:
+      return committed(source.value.length === 0 ? ctx.program.options.defaultRetryCycle : source.value);
+    case ValueSourceTag.Expression: {
+      const evaluation = ctx.evaluate(evalContext(state, ctx.program, item.scope), source.body);
+      switch (evaluation.tag) {
+        case EvaluationTag.Value: {
+          const result = evaluation.result;
+          switch (result.tag) {
+            case ValueTag.String:
+              return committed(result.value);
+            case ValueTag.Null:
+            case ValueTag.Bool:
+            case ValueTag.Int:
+            case ValueTag.Decimal:
+            case ValueTag.Double:
+            case ValueTag.Date:
+            case ValueTag.StringList:
+            case ValueTag.List:
+            case ValueTag.Map:
+            case ValueTag.Opaque:
+              return committed(null);
+          }
+          return assertNever(result);
+        }
+        case EvaluationTag.Failure:
+          return committed(null);
+        case EvaluationTag.Unsupported:
+          return failed(FailureTag.Unsupported, evaluation.code);
+        case EvaluationTag.Request:
+          return requested(evaluation.request);
+      }
+      return assertNever(evaluation);
+    }
+  }
+  return assertNever(source);
 }
 
 /**
@@ -637,12 +612,15 @@ export function ctxNameText(ctx: Ctx, state: State, name: InstanceName): string 
 }
 
 /**
- * Lean's `Ctx.nameFits`: whether `ctxNameText` takes at most `bound` UTF-8 bytes. An identifier grows with its numbers,
- * so the one `numberCeiling` gives decides it when that one fits, and the count `ctxProvisional` makes runs only near the
- * bound (`Laws.Hooks.nameFits_eq`).
+ * Lean's `Ctx.nameFits`: whether a name issued in the closure may stand against `bound` UTF-8 bytes while it runs. Where
+ * its numbers are not yet the commit's (`Ctx.numbersExact`) any may: which activations were issued before it depends on
+ * the schedule, so the commit alone judges it (`step/commit.ts` `boundIdentities`). Elsewhere `ctxNameText` must fit: an
+ * identifier grows with its numbers, so the one `numberCeiling` gives decides it when that one fits, and the count
+ * `ctxProvisional` makes runs only near the bound (`Laws.Hooks.nameFits_eq`).
  */
 export function ctxNameFits(ctx: Ctx, state: State, name: InstanceName, bound: number): boolean {
-  return utf8ByteSize(instanceTextWith(name, numberCeiling(state))) <= bound || utf8ByteSize(ctxNameText(ctx, state, name)) <= bound;
+  return !ctx.numbersExact || utf8ByteSize(instanceTextWith(name, numberCeiling(state))) <= bound ||
+    utf8ByteSize(ctxNameText(ctx, state, name)) <= bound;
 }
 
 /**
@@ -663,11 +641,89 @@ export function ctxRunsAsInstance(ctx: Ctx, state: State, element: ElementId, sc
  * (`PvmAtomicOperationActivityEnd.java:75-88`): a queued token, a begun occurrence, a child scope occurrence, a
  * non-passive open item and an arrival parked or held at a join are each another path, as CIB keeps a concurrent
  * execution for each, an inactive one for an arrival waiting at a join. Every reader of that fact asks here: an instance
- * end that reruns output parameters (`ctxRerunsOutputs`) and a raise caught at a busy called root
- * (`propagation.ts`'s `passCallOutputs`).
+ * end that reruns output parameters (`ctxRerunsOutputs`), a raise caught at a busy called root (`propagation.ts`'s
+ * `passCallOutputs`), a local value of an element without a frame (`localPlace` in `feature/work.ts`) and a delivery's
+ * triggered-scope values at an interrupting boundary (`boundaryTargets` in `feature/subscriptions.ts`).
  */
 export function ctxLastPath(ctx: Ctx, state: State, scope: ScopeOccurrenceId, id: OccurrenceId): boolean {
   return idleWithout(state, ctxPositionLe(ctx, state), scope, id);
+}
+
+/**
+ * Lean's `Ctx.frameWrite`: a delivery's values that CIB sets on its receiver's own execution (CIB-EXT-0025,
+ * `setVariablesLocal`), queued as a write into the frame of the receiving occurrence `owner` (`localScope`): CIB parses a
+ * catch outside an Event-Based Gateway, a Receive Task with a Message and a boundary's host as a scope (R-49), so the
+ * values end with it. Under `LocalValues.OutputSet` no receiver keeps a frame, so they are refused, never moved outward;
+ * under `ActivityLocals` a frame that does not stand takes none, which rests on R-49's unproved fact that a begun
+ * occurrence's frame stands.
+ */
+export function ctxFrameWrite(ctx: Ctx, owner: OccurrenceId, values: readonly Binding[], state: State): Result<State> {
+  if (values.length === 0) return committed(state);
+  const selected = ctx.program.options.localValues;
+  switch (selected) {
+    case LocalValues.OutputSet:
+      // dynamic-only(mechanism CIB-EXT-0025): whether a delivery sets local values is its caller's
+      return failed(FailureTag.Unsupported, "delivery-variables-without-frame");
+    case LocalValues.ActivityLocals: {
+      const frame = localScope(state, owner);
+      if (frame === null) return committed(state);
+      return committed(signal(state, {
+        tag: SignalTag.Write, scope: frame, writes: values, writer: { rule: WriteRule.Own, source: occurrenceSource(state, owner) },
+      }));
+    }
+  }
+  return assertNever(selected);
+}
+
+/**
+ * Whether a Terminate End in `scope` ends the process instance abnormally (CIB-INT-0007): the instance's own root under
+ * `AbnormalScopeEnd.WithoutOutflow`, since "the entire Process is abnormally terminated" (BPMN 2.0.2 §13.5.6). CIB
+ * completes the instance.
+ */
+export function ctxEndsInstance(ctx: Ctx, scope: ScopeOccurrenceId): boolean {
+  const selected = ctx.program.options.abnormalScopeEnd;
+  switch (selected) {
+    case AbnormalScopeEnd.WithoutOutflow:
+      return scope === root;
+    case AbnormalScopeEnd.CompletesNormally:
+      return false;
+  }
+  return assertNever(selected);
+}
+
+/**
+ * Whether a Sub-Process an interrupting Event Sub-Process interrupted ends terminated or failed once the handler ends
+ * (`InterruptedScopeEnd.Terminated`, CIB-INT-0007).
+ */
+export function ctxInterruptedEnds(ctx: Ctx): boolean {
+  const selected = ctx.program.options.interruptedScopeEnd;
+  switch (selected) {
+    case InterruptedScopeEnd.Terminated:
+      return true;
+    case InterruptedScopeEnd.Completed:
+      return false;
+  }
+  return assertNever(selected);
+}
+
+/**
+ * Whether the end of an interrupting Event Sub-Process of `scope` ends the process instance abnormally: the instance's own
+ * root under `InterruptedScopeEnd.Terminated` (BPMN 2.0.2 §13.5.4).
+ */
+export function ctxInterruptionEndsInstance(ctx: Ctx, scope: ScopeOccurrenceId): boolean {
+  return ctxInterruptedEnds(ctx) && scope === root;
+}
+
+/**
+ * Lean's `Ctx.interruptInside`: an interrupting Event Sub-Process's clearing of the scope occurrence `scope` it interrupts,
+ * keeping `keep`; its begin clears (`enterSubProcess`), or, where it stands its `asyncBefore` as a job (R-06), its firing.
+ */
+export function ctxInterruptInside(
+  ctx: Ctx, scope: ScopeOccurrenceId, keep: readonly OccurrenceId[], handled: InstanceFailure | null, state: State,
+): State {
+  const inside = clearInside(withdrawHost(state, scope), ctxPositionLe(ctx, state), scope, keep);
+  const interrupted = ctxInterruptedEnds(ctx) ? interrupt(inside, scope) : inside;
+  return ctxInterruptionEndsInstance(ctx, scope) ? handling(interrupted, handled) : interrupted;
 }
 
 /**
@@ -774,6 +830,7 @@ export function ctxEvaluateBusinessKey(
         case ValueTag.StringList:
         case ValueTag.List:
         case ValueTag.Map:
+        case ValueTag.Opaque:
           return failed(FailureTag.RolledBack, castFailure);
       }
       return assertNever(result);
@@ -786,6 +843,41 @@ export function ctxEvaluateBusinessKey(
       return requested(evaluation.request);
   }
   return assertNever(evaluation);
+}
+
+/**
+ * Lean's `Ctx.spliceCopies`: a copy list's bindings in document order (CIB-EXT-0021, CIB-EXT-0040): each value copy
+ * evaluated against `context` as `ctxEvaluateMappings` evaluates it, and each `variables="all"` entry copying
+ * `all(scopeLocal)`, innermost frame first, a later target replacing an earlier (`CallableElement.java:127-135`). CIB
+ * collects an all-entry's name from the nearest frame that holds it (`AbstractVariableScope.java:110-125`), so its
+ * bindings are reversed: a shadowed name's innermost binding comes last and `lastWrites` keeps it. An unavailable source
+ * leaves the later entries evaluated and the list unavailable (`null`).
+ */
+export function ctxSpliceCopies(
+  ctx: Ctx, context: EvalContext, all: (scopeLocal: boolean) => readonly Binding[], copies: readonly VariableCopy[],
+): Result<readonly Binding[] | null> {
+  const made: Binding[] = [];
+  let available = true;
+  for (const entry of copies) {
+    const bindings = spliceEntry(ctx, context, all, entry);
+    if (!bindings.ok) return bindings;
+    if (bindings.value === null) available = false;
+    else made.push(...bindings.value);
+  }
+  return committed(available ? lastWrites(made) : null);
+}
+
+/** One entry of `ctxSpliceCopies`: a value copy's binding, `null` when unavailable, or an all-entry's reversed bindings. */
+function spliceEntry(
+  ctx: Ctx, context: EvalContext, all: (scopeLocal: boolean) => readonly Binding[], entry: VariableCopy,
+): Result<readonly Binding[] | null> {
+  switch (entry.tag) {
+    case VariableCopyTag.Copy:
+      return ctxEvaluateMappings(ctx, context, [entry.mapping]);
+    case VariableCopyTag.AllVariables:
+      return committed([...all(entry.scopeLocal)].reverse());
+  }
+  return assertNever(entry);
 }
 
 /** `ctxEvaluateMappingsWith` where every mapping reads `context`, which no earlier mapping changes. */
@@ -866,6 +958,64 @@ export function ctxRequireMappings(ctx: Ctx, context: EvalContext, mappings: rea
 }
 
 /**
+ * The frame the outputs of the Activity occurrence `occurrence` in `scope` read besides the submitted values: nothing
+ * under the standards reading; under `OutputContext.ActivityScope` (CIB-EXT-0031) its own locals, the captured inputs,
+ * and the chain from `scope`, into which the outputs are written, which `ctxOutputReads` orders.
+ */
+export function ctxActivityScope(ctx: Ctx, state: State, occurrence: OccurrenceId, scope: ScopeOccurrenceId): readonly [readonly Binding[], readonly Binding[]] {
+  switch (ctx.program.options.outputContext) {
+    case OutputContext.Submission:
+      return [[], []];
+    case OutputContext.ActivityScope: {
+      const local = localScope(state, occurrence);
+      return [local === null ? [] : ownVariables(state, local), visible(state, ctx.program, scope)];
+    }
+  }
+  return assertNever(ctx.program.options.outputContext);
+}
+
+/**
+ * The outputs a completion writes, from the values it submits. The submission must be exactly the Activity's OutputSet
+ * (BPMN 2.0.2 §10.4.1): every output mapping evaluates against the submitted values alone, no name is submitted twice,
+ * and no submitted value is superfluous (dropping it leaves the outputs evaluable). Anything else is rejected, so a
+ * completion never commits a partial or unmediated write. Under `LocalValues.ActivityLocals` a superfluous value is an
+ * Activity local that ends with the Activity, never written (CIB-EXT-0015). The mappings also read `scope` behind the
+ * submitted values (`ctxActivityScope`), and `installed`, the values the completion set through the Activity's frame
+ * before its outputs run, where that write left them (`ctxOutputReads`); no name is installed twice either.
+ */
+export function ctxCompletionOutputs(
+  ctx: Ctx,
+  nowMs: number,
+  unconsumed: LocalValues,
+  mappings: readonly Mapping[],
+  scope: readonly [readonly Binding[], readonly Binding[]],
+  installed: readonly Binding[],
+  values: readonly Binding[],
+): Result<readonly Binding[]> {
+  const evaluated = (variables: readonly Binding[]): Result<readonly Binding[] | null> =>
+    ctxEvaluateMappingsWith(ctx, ctxOutputReads(ctx, nowMs, [...variables, ...scope[0]], installed, scope[1]), mappings);
+  const fills = (variables: readonly Binding[]): boolean => {
+    const result = evaluated(variables);
+    return result.ok && result.value !== null;
+  };
+  const names = values.map(([name]) => name);
+  const given = [...names, ...installed.map(([name]) => name)];
+  if (distinctCount(given) !== given.length) return failed(FailureTag.Rejected, "duplicate-output");
+  const written = evaluated(values);
+  if (!written.ok) return failedWith(written.failure);
+  if (written.value === null) return failed(FailureTag.Rejected, "output-unavailable");
+  switch (unconsumed) {
+    case LocalValues.ActivityLocals:
+      return committed(written.value);
+    case LocalValues.OutputSet:
+      return names.some((name) => fills(values.filter(([other]) => other !== name)))
+        ? failed(FailureTag.Rejected, "undeclared-output")
+        : committed(written.value);
+  }
+  return assertNever(unconsumed);
+}
+
+/**
  * Lean's `Ctx.refOccurrences`: the occurrences the reference `ref` may name, in key order, one lookup in the reference
  * index (`State.refs`) for each element its public identifier names (`programPublicNamed`, DC21).
  */
@@ -941,16 +1091,19 @@ export function boundaryFire(
     : state;
   const leave = leaveFlows(boundary.outgoing);
   return signal(interrupted, reserved !== null
-    ? { tag: SignalTag.Complete, occurrence: reserved, leave, writes, rule: WriteRule.Outward }
+    ? { tag: SignalTag.Complete, occurrence: reserved, leave, outputs: outputValues(writes), rule: WriteRule.Outward }
     : { tag: SignalTag.Occur, element: boundary.id, scope, leave, writes, rule: WriteRule.Outward });
 }
 
 /**
  * What a Scope begins with besides its evaluated inputs. `inner` is the reservation of an Event Sub-Process's start
- * Event, when a subscription triggered it.
+ * Event, when a subscription triggered it, `handled` the Error that began it, when one did, and `locals` the values a
+ * Message delivery sets on the triggered scope (`BeginRequest.locals`).
  */
 export interface ScopeEntry {
   readonly inner: OccurrenceId | null;
+  readonly handled: InstanceFailure | null;
+  readonly locals: readonly Binding[];
 }
 
 /** The default of every lifecycle hook: the mechanism is not registered, a wiring defect `registry.ts#hooks` excludes. */
@@ -959,21 +1112,57 @@ function refuse(code: string): Outcome {
 }
 
 export interface Hooks {
-  /** Subscriptions: a start Event's occurrence began, fired by the trigger. */
-  readonly arriveStart: (ctx: Ctx, header: Header, payload: StartPayload, trigger: StartTrigger, occurrence: Occurrence, state: State) => Outcome;
-  /** Work: an Activity's occurrence began. */
-  readonly arriveActivity: (ctx: Ctx, header: Header, payload: ActivityPayload, occurrence: Occurrence, state: State) => Outcome;
-  /** MultiInstance: the body occurrence of an element with Multi-Instance loop characteristics began. */
-  readonly arriveMultiInstance: (
-    ctx: Ctx, header: Header, envelope: Envelope, loop: MultiInstance, occurrence: Occurrence, state: State) => Outcome;
-  /** Scopes. */
-  readonly arriveScope: (
-    ctx: Ctx, header: Header, payload: ScopePayload, occurrence: Occurrence, entry: ScopeEntry, state: State) => Outcome;
-  /** Flow. */
+  /** Starts: a start Event's occurrence began; what its trigger carried is written already (`step.ts#beginRoot`). */
+  readonly arriveStart: (ctx: Ctx, header: Header, payload: StartPayload, occurrence: Occurrence, state: State) => Outcome;
+  /** Starts: what a start Event's trigger writes, with the state at its logical time (`startValues` in `feature/starts.ts`). */
+  readonly startValues: (ctx: Ctx, payload: StartPayload, trigger: StartTrigger, state: State) => Result<readonly [State, readonly Binding[]]>;
+  /**
+   * Work: an Activity occurrence's entry, the first stage of its begin (R-69, `step/begin.ts#activityEntry`): its inputs
+   * evaluated and its local scope entered, or the occurrence held (`null`).
+   */
+  readonly enterActivity: (
+    ctx: Ctx, header: Header, payload: ActivityPayload, occurrence: Occurrence, state: State) => Result<readonly [State, readonly Binding[] | null]>;
+  /**
+   * Work: an entered Activity's behaviour, its begin's last stage, given its inputs, the state its begin started from and
+   * the state its earlier stages left.
+   */
+  readonly behaveActivity: (
+    ctx: Ctx, header: Header, payload: ActivityPayload, occurrence: Occurrence, inputs: readonly Binding[], arrived: State, state: State) => Outcome;
+  /**
+   * MultiInstance: a body occurrence's entry (R-69): the body scope occurrence it enters, its counters unset, or the body
+   * held (`null`).
+   */
+  readonly enterBody: (
+    ctx: Ctx, header: Header, envelope: Envelope, loop: MultiInstance, occurrence: Occurrence, state: State) => Result<readonly [State, ScopeOccurrenceId | null]>;
+  /**
+   * MultiInstance: an entered body's behaviour in the scope occurrence its entry entered: its count read, then the body
+   * completed at once or its counters set and its instances begun or staged.
+   */
+  readonly behaveBody: (
+    ctx: Ctx, header: Header, envelope: Envelope, loop: MultiInstance, occurrence: Occurrence, scope: ScopeOccurrenceId, state: State) => Outcome;
+  /**
+   * Scopes: a Scope occurrence's entry (R-69): an interrupting Event Sub-Process's clearing and the scope occurrence it
+   * enters with its inputs, or the occurrence held (`null`).
+   */
+  readonly enterSubProcess: (
+    ctx: Ctx, header: Header, payload: ScopePayload, occurrence: Occurrence, entry: ScopeEntry, state: State) => Result<readonly [State, ScopeOccurrenceId | null]>;
+  /** Scopes: an entered Scope's behaviour, its start Event begun inside the scope occurrence it entered. */
+  readonly behaveSubProcess: (
+    ctx: Ctx, header: Header, payload: ScopePayload, entry: ScopeEntry, scope: ScopeOccurrenceId, state: State) => Outcome;
+  /**
+   * Flow: a Gateway occurrence's behaviour, its begin's last stage, and what a parked join's offer runs again
+   * (`step/offer.ts#offerParked`), which is no begin.
+   */
   readonly arriveGateway: (ctx: Ctx, header: Header, payload: GatewayPayload, occurrence: Occurrence, state: State) => Outcome;
-  /** Subscriptions. */
-  readonly arriveCatch: (
-    ctx: Ctx, header: Header, payload: EventPayload, subscription: Subscription, occurrence: Occurrence, state: State) => Outcome;
+  /** Work: a catching or throwing Event's frame with its inputs (R-16), or the state unchanged where it has none. */
+  readonly enterEvent: (ctx: Ctx, header: Header, payload: EventPayload, occurrence: Occurrence, state: State) => Outcome;
+  /** Subscriptions: a catch Event's own opening (R-69's stage 2, D5): its subscription's item, unevaluated. */
+  readonly openCatch: (ctx: Ctx, subscription: Subscription, occurrence: Occurrence, state: State) => Outcome;
+  /**
+   * Subscriptions: a catch Event's behaviour: its own item evaluated once where it is Conditional
+   * (`IntermediateConditionalEventBehavior.execute`), and fired when it holds.
+   */
+  readonly behaveCatch: (ctx: Ctx, occurrence: Occurrence, state: State) => Outcome;
   /** Propagation. */
   readonly arriveThrow: (
     ctx: Ctx, header: Header, payload: EventPayload, thrown: Throw, occurrence: Occurrence, state: State) => Outcome;
@@ -991,6 +1180,8 @@ export interface Hooks {
   /** Work: complete an open User Task with the submitted values. */
   readonly completeUserTask: (
     ctx: Ctx, header: Header, payload: ActivityPayload, item: OpenItem, values: readonly Binding[], state: State) => Outcome;
+  /** Work: change the open User Task `item`, whose detail is given, as the host's update says. */
+  readonly updateUserTask: (ctx: Ctx, item: OpenItem, task: UserTaskDetail, update: UserTaskUpdate, state: State) => Outcome;
   /** Work: the outcome of an open effect. */
   readonly effectResult: (ctx: Ctx, item: OpenItem, outcome: EffectOutcome, state: State) => Outcome;
   /** Work: retry the open incident `item`, whose detail is given, for the generation the command names. */
@@ -1001,18 +1192,44 @@ export interface Hooks {
    * Subscriptions: set the retries of the open job or Timer item, which a failed run lowers (`step/jobs.ts#jobFailure`)
    * and a retry of its incident raises (`step/inputs.ts`).
    */
-  readonly setJobRetries: (ctx: Ctx, item: OpenItem, retries: number, dueMs: number | null, state: State) => Outcome;
+  readonly setJobRetries: (ctx: Ctx, item: OpenItem, retries: number, failed: FailedRun | null, state: State) => Outcome;
   /** Work: a message or timer subscription an Activity opened itself (a Receive Task) fired. */
   readonly triggerActivity: (
     ctx: Ctx, header: Header, payload: ActivityPayload, item: OpenItem, fired: Fired, state: State) => Outcome;
   /** Subscriptions: any other message or timer subscription fired. */
   readonly trigger: (ctx: Ctx, item: OpenItem, fired: Fired, state: State) => Outcome;
-  /** Subscriptions: `Signal.arm`. */
-  readonly arm: (ctx: Ctx, host: OccurrenceId, element: ElementId, scope: ScopeOccurrenceId, state: State) => Outcome;
-  /** Subscriptions: `Signal.armScope`. */
-  readonly armScope: (ctx: Ctx, scope: ScopeOccurrenceId, state: State) => Outcome;
-  /** Subscriptions: `Signal.armGateway`. */
-  readonly armGateway: (ctx: Ctx, occurrence: OccurrenceId, gateway: ElementId, scope: ScopeOccurrenceId, state: State) => Outcome;
+  /**
+   * Subscriptions: open, inside a begin (R-69 stage 2), the begun occurrence's boundaries or arms when asked and the Event
+   * Sub-Process starts of the scope occurrence its entry opened, evaluating none.
+   */
+  readonly openBegun: (ctx: Ctx, host: Occurrence, boundaries: boolean, opened: ScopeOccurrenceId | null, state: State) => Outcome;
+  /** Work: open the Timers an Activity's begin opens itself, the last of R-69's stage 2: a User Task's timeouts. */
+  readonly openTimers: (ctx: Ctx, payload: ActivityPayload, occurrence: Occurrence, state: State) => Outcome;
+  /**
+   * Subscriptions: the first evaluation, inside a begin (R-69 stage 4b), of the Conditionals `openBegun` opened, after
+   * the start listeners' writes are offered to the other open items, and whether a firing it queued interrupts the begun
+   * occurrence, whose behaviour then does not run.
+   */
+  readonly evaluateBegun: (
+    ctx: Ctx, host: Occurrence, boundaries: boolean, opened: ScopeOccurrenceId | null, writes: readonly WriteEvent[],
+    state: State) => Result<readonly [State, boolean]>;
+  /**
+   * Subscriptions: the offer of a take's listener writes to the open items, and whether a firing it queued removes the
+   * scope occurrence the flow lies in, whose target then does not begin.
+   */
+  readonly evaluateTaken: (ctx: Ctx, scope: ScopeOccurrenceId, writes: readonly WriteEvent[], state: State) => Result<readonly [State, boolean]>;
+  /**
+   * Subscriptions: the first evaluation of the root's Event Sub-Process starts at a root start that begins, before its
+   * start Event begins (`step/root.ts#beginRoot`), offering no write: the start Event's begin offers the instance's
+   * delayed writes (`step/begin.ts#offerDelayed`). The answer is whether a firing withdraws the root's work, so the start
+   * Event does not begin.
+   */
+  readonly evaluateRoot: (ctx: Ctx, state: State) => Result<readonly [State, boolean]>;
+  /**
+   * Subscriptions: open the root's Event Sub-Process starts, evaluating none, ahead of the job its start Event stands as
+   * (`programStandingStart`), whose run evaluates them (`evaluateBegun`).
+   */
+  readonly openRoot: (ctx: Ctx, state: State) => Outcome;
   /** Propagation: `Signal.raise`. */
   readonly raise: (ctx: Ctx, raised: Raised, origin: Origin, state: State) => Outcome;
   /** Compensation: `Signal.compensate`. */
@@ -1028,9 +1245,6 @@ export interface Hooks {
   /** Compensation: `Signal.compensationReady`. */
   readonly compensationReady: (ctx: Ctx, scope: ScopeOccurrenceId, trigger: OccurrenceName, ordinal: number, state: State) =>
     Outcome;
-  /** Compensation: `Signal.compensationFailed`. */
-  readonly failCompensation: (
-    ctx: Ctx, handler: ScopeOccurrenceId, code: string, message: string | null, origin: Origin, state: State) => Outcome;
   // The completion pipeline, in the order `step.ts` runs it
   /** Subscriptions: disarm the items attached to the completing occurrence. */
   readonly leave: (ctx: Ctx, occurrence: Occurrence, state: State) => Outcome;
@@ -1039,16 +1253,34 @@ export interface Hooks {
    * (`ConditionOrder.beforeOutputs`); otherwise the leave is unchanged and `outflow` resolves it.
    */
   readonly select: (ctx: Ctx, occurrence: Occurrence, leave: Leave, state: State) => Result<Leave>;
+  /**
+   * Listeners: run a begun occurrence's start listeners (`leave` null) or a completing one's end listeners in order, each
+   * asked of the host and its writes landing at once; a listener that throws a BPMN error queues its raise and ends the
+   * run. A site that declares none answers `Silent` and changes nothing.
+   */
+  readonly listen: (ctx: Ctx, occurrence: Occurrence, leave: Leave | null, state: State) => Result<readonly [State, Listened]>;
+  /**
+   * Listeners: run the take listeners of a flow whose token stands in the scope occurrence, left by the element
+   * occurrence of the activation the token carries (`Token.flow`), as `listen` runs a site's.
+   */
+  readonly take: (ctx: Ctx, flow: FlowId, scope: ScopeOccurrenceId, source: FlowSource | null, state: State) => Result<readonly [State, Listened]>;
   /** Data: apply writes from a scope occurrence: a completion's, and `Signal.write`. */
-  readonly writeOutputs: (ctx: Ctx, scope: ScopeOccurrenceId, writes: readonly Binding[], rule: WriteRule, state: State) => Outcome;
+  readonly writeOutputs: (ctx: Ctx, scope: ScopeOccurrenceId, writes: readonly Binding[], writer: Writer, state: State) => Outcome;
   /** Data: `Signal.remove`. */
-  readonly removeVariables: (ctx: Ctx, scope: ScopeOccurrenceId, names: readonly string[], state: State) => Outcome;
+  readonly removeVariables: (ctx: Ctx, scope: ScopeOccurrenceId, names: readonly string[], source: WriteSource, state: State) => Outcome;
   /** Compensation: retain the completed occurrence when its element has a handler. */
   readonly completed: (ctx: Ctx, occurrence: Occurrence, state: State) => Outcome;
   /** Flow: leave through flows. */
   readonly outflow: (ctx: Ctx, occurrence: Occurrence, leave: Leave, state: State) => Outcome;
+  /**
+   * Flow: `element` stands its `asyncBefore` as a job in the scope occurrence instead of beginning: a token taken on
+   * `incoming` reached it (`elementJobBefore`), or no flow did, as for a start Event (`programStandingStart`).
+   */
+  readonly standBefore: (ctx: Ctx, element: ElementId, incoming: FlowId | null, scope: ScopeOccurrenceId, state: State) => Outcome;
   /** MultiInstance: one instance of the body occurrence completed. */
   readonly instanceCompleted: (ctx: Ctx, body: OccurrenceId, occurrence: Occurrence, writes: readonly Binding[], state: State) => Outcome;
+  /** MultiInstance: one instance of the body occurrence left without completing, raised away from a body that stays. */
+  readonly instanceEnded: (ctx: Ctx, body: OccurrenceId, occurrence: Occurrence, state: State) => Outcome;
   /** Compensation: a compensation handler's occurrence completed. */
   readonly handlerCompleted: (ctx: Ctx, occurrence: Occurrence, state: State) => Outcome;
   /** Compensation: a compensation handler's occurrence left without completing, raised by an event. */
@@ -1056,6 +1288,12 @@ export interface Hooks {
   // Notifications
   /** A generic cancellation removed the occurrence; a feature that must react has this one place. */
   readonly cancelled: (ctx: Ctx, occurrence: Occurrence, state: State) => Outcome;
+  /**
+   * Listeners: run the root process's start listeners (`Start`) or its end listeners (`End`, `CancelledEnd`) in order at
+   * the instance root, each asked of the host and its writes landing from the root; a raise rolls the input back, as CIB
+   * handles no BPMN error from a process listener (`AbstractPvmEventAtomicOperation.java:43,62`).
+   */
+  readonly processListen: (ctx: Ctx, event: ListenerEvent, state: State) => Outcome;
   /** Subscriptions: variables were written (PC-CONDITION-01). */
   readonly written: (ctx: Ctx, writes: readonly WriteEvent[], state: State) => Outcome;
   // Queries and the evaluator
@@ -1065,6 +1303,8 @@ export interface Hooks {
   readonly construct: (issuer: Issuer | null, context: EvalContext, nodes: readonly ParameterNode[]) => Evaluation;
   /** Subscriptions: `Ctx.catches`. */
   readonly catches: (raised: Raised, trigger: Trigger) => Catch | null;
+  /** Flow: whether a Gateway's begin opens its arms (an Event-Based Gateway's, R-69's stage 2). */
+  readonly opensArms: (ctx: Ctx, header: Header, payload: GatewayPayload, occurrence: Occurrence) => boolean;
   /** Scopes: `Ctx.eventStart`. */
   readonly eventStart: (payload: ScopePayload) => readonly [Subscription, boolean] | null;
   /**
@@ -1089,47 +1329,72 @@ export interface Hooks {
   readonly delivered: (ctx: Ctx, data: DeliveryInput, state: State) => Result<readonly [OpenItem, Fired]>;
 }
 
+/**
+ * Lean's `Hooks.marking`: `hooks` whose writer is `mark`ed for each list of writes, which Step's pipeline hands it as
+ * before: how the runner's `transientWrites` fixture sets a variable for its transaction alone, since no input's marks reach
+ * the writer (R-41).
+ */
+export function markingHooks(hooks: Hooks, mark: (writes: readonly Binding[], writer: Writer) => Writer): Hooks {
+  // guard-exception(17): the hook the pipeline calls, wrapped beside its declaration.
+  return { ...hooks, writeOutputs: (ctx, scope, writes, writer, state) => hooks.writeOutputs(ctx, scope, writes, mark(writes, writer), state) };
+}
+
 export const defaultHooks: Hooks = {
   arriveStart: () => refuse("start"),
-  arriveActivity: () => refuse("activity"),
-  arriveMultiInstance: () => refuse("multiInstance"),
-  arriveScope: () => refuse("scope"),
+  startValues: () => semanticFailure(SemanticCause.Invariant, "startValues"),
+  enterActivity: () => semanticFailure(SemanticCause.Invariant, "activity"),
+  behaveActivity: () => refuse("activity"),
+  enterBody: () => semanticFailure(SemanticCause.Invariant, "multiInstance"),
+  behaveBody: () => refuse("multiInstance"),
+  enterSubProcess: () => semanticFailure(SemanticCause.Invariant, "scope"),
+  behaveSubProcess: () => refuse("scope"),
   arriveGateway: () => refuse("gateway"),
-  arriveCatch: () => refuse("catchEvent"),
+  enterEvent: () => refuse("event"),
+  openCatch: () => refuse("catchEvent"),
+  behaveCatch: () => refuse("catchEvent"),
   arriveThrow: () => refuse("throwEvent"),
   arriveLink: () => refuse("linkEvent"),
   completeScope: () => refuse("completeScope"),
   completeCall: () => refuse("completeCall"),
   completeBody: () => refuse("completeBody"),
   completeUserTask: () => refuse("completeUserTask"),
+  updateUserTask: () => refuse("updateUserTask"),
   effectResult: () => refuse("effectResult"),
   retryIncident: () => refuse("retryIncident"),
   cancelIncidentProcess: () => refuse("cancelIncidentProcess"),
   setJobRetries: () => refuse("setJobRetries"),
   triggerActivity: () => refuse("triggerActivity"),
   trigger: () => refuse("trigger"),
-  arm: () => refuse("arm"),
-  armScope: () => refuse("armScope"),
-  armGateway: () => refuse("armGateway"),
+  openBegun: () => refuse("openBegun"),
+  openTimers: () => refuse("openTimers"),
+  evaluateBegun: () => semanticFailure(SemanticCause.Invariant, "evaluateBegun"),
+  evaluateTaken: () => semanticFailure(SemanticCause.Invariant, "evaluateTaken"),
+  evaluateRoot: () => semanticFailure(SemanticCause.Invariant, "evaluateRoot"),
+  openRoot: () => refuse("openRoot"),
   raise: () => refuse("raise"),
   compensate: () => refuse("compensate"),
   compensationReady: () => refuse("compensationReady"),
-  failCompensation: () => refuse("failCompensation"),
   leave: () => refuse("leave"),
   select: () => semanticFailure(SemanticCause.Invariant, "select"), // a registry without the hook
+  listen: () => semanticFailure(SemanticCause.Invariant, "listen"),
+  take: () => semanticFailure(SemanticCause.Invariant, "take"),
   writeOutputs: () => refuse("writeOutputs"),
   removeVariables: () => refuse("removeVariables"),
   completed: () => refuse("completed"),
   outflow: () => refuse("outflow"),
+  standBefore: () => refuse("standBefore"),
   instanceCompleted: () => refuse("instanceCompleted"),
+  instanceEnded: () => refuse("instanceEnded"),
   handlerCompleted: () => refuse("handlerCompleted"),
   handlerEnded: () => refuse("handlerEnded"),
   cancelled: (_ctx, _occurrence, state) => committed(state),
+  processListen: (_ctx, _event, state) => committed(state),
   written: (_ctx, _writes, state) => committed(state),
   evaluate: () => ({ tag: EvaluationTag.Failure, code: "no-evaluator" }),
   // a registry that builds no structured value answers this for a source admission admitted.
   construct: () => ({ tag: EvaluationTag.Unsupported, code: "mapping.structuredParameter" }),
   catches: () => null,
+  opensArms: () => false,
   eventStart: () => null,
   competes: () => false,
   startsFired: () => committed([]),

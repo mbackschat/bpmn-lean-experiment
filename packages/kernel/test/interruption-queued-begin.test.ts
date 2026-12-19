@@ -2,11 +2,14 @@
  * Work an earlier firing or a scope occurrence's entry started, and that a later interruption of the same closure would
  * remove before it reaches its first wait. Signals run first in, first out, and an interruption removes in two steps:
  * its firing withdraws the open items at once, its queued cancellation or interrupting begin removes the occurrences
- * later, so a begin, an arming or a token enqueued between the two never runs. CIB runs each variable event's handler to
+ * later, so a begin or a token enqueued between the two never runs. CIB runs each variable event's handler to
  * its wait before the next event's interruption cancels it, so the earlier handler's no-wait work, a Signal it throws
  * included, happens there (CIB-LIM-0055). The kernel does not run it, and committing without it would lose that work,
  * so the input is `unsupported` (`interrupted-before-wait`): where the walk orders two firings of one micro-step's
- * writes (`Conditions.overtakes`), and where a queued signal finds what it names removed (`Step.stale`).
+ * writes (`Conditions.overtakes`), and where a queued signal finds what it names removed (`Step.stale`). A firing of a
+ * begin's own first evaluation interrupts before the begin's behaviour queues anything, so it commits (CIB-INT-0098).
+ * Under `OvertakenFiring.dropped` two firings of one evaluation commit, the journal naming the dropped one
+ * (`condition-simultaneous.test.ts`); firings of two writes stay refused, as here under both.
  */
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -19,8 +22,9 @@ import {
   userWork, withFlows, withOptions, wired,
 } from "./admission-refusal-support.ts";
 import type { Json } from "./admission-refusal-support.ts";
+import { model, populator } from "./population-support.ts";
 
-const options = { evaluator: "juel", conditionalRetrigger: "eachWrite", abnormalScopeEnd: "completesNormally", submission: "installsVariables" };
+const options = { evaluator: "juel", conditionalRetrigger: "eachWrite", abnormalScopeEnd: "completesNormally", interruptedScopeEnd: "completed", submission: "installsVariables" };
 
 /** `${name}`, offered only writes of `name` unless `filtered` is false. */
 const holds = (name: string, filtered = true): Json => ({
@@ -89,17 +93,31 @@ test("an interrupting boundary that removes the Sub-Process a handler an earlier
 
 /** The Sub-Process `P`, with no start Event, holds the Sub-Process `R`, with none either, holding the User Task `X` with
  * the non-interrupting Timer boundary `BX`; the interrupting Event Sub-Process `H` of `P` (`${a}`) is true when `P` is
- * entered. `R` and `X` begin by queued begins, so `X`'s arming is queued behind `H`'s begin, which clears `P`. */
-const nestedImplicit = admitted(withFlows(append(replace(base(), "T", scope("P", "embedded", {}, {})),
+ * entered. */
+const nestedImplicit = model("Nested", [start("S"), scope("P", "embedded", {}, {}), end("E"),
   scope("R", "embedded", {}, {}, "P"),
   activity("X", userWork(), { boundaries: [boundary("BX", duration("PT1H"), { outgoing: ["bx"], interrupting: false })] }, "R"),
   activity("HX", userWork(), {}, "R"),
   scope("H", eventSubProcess(holds("a"), true), {}, {}, "P"), start("SH", holds("a"), [], "H"), activity("WH", userWork(), {}, "H"),
-  end("EH", "none", "H")),
-  flow("s1", "S", "P"), flow("p1", "P", "E"), flow("bx", "BX", "HX"), flow("h1", "SH", "WH"), flow("h2", "WH", "EH")));
+  end("EH", "none", "H")],
+[flow("s1", "S", "P"), flow("p1", "P", "E"), flow("bx", "BX", "HX"), flow("h1", "SH", "WH"), flow("h2", "WH", "EH")], options);
 
-test("an interrupting Event Sub-Process that removes the Activity whose boundaries a queued begin was still to arm refuses the input", () => {
-  assert.deepEqual(run(nestedImplicit, [{ ...begin, variables: [{ name: "a", value: { kind: "boolean", value: true } }] }]), interrupted);
+test("an interrupting Event Sub-Process true as its Sub-Process begins suppresses the Sub-Process's behaviour", () => {
+  // CIB-INT-0098: `P`'s begin opens `H`'s start and evaluates it once; its firing interrupts `P`, whose behaviour, the
+  // begin of `R`, then never runs (CIB's answer: scenarios/open-rows/begin-entry/esp-conditional-interrupting-true-at-entry).
+  const result = populator("interruption-queued-begin")([{ ...nestedImplicit, variables: ["a", "b"] }], [{
+    kind: "instance", definitionRef: "d1", instanceId: "I",
+    stimulus: { ...begin, variables: [{ name: "a", value: { kind: "boolean", value: true } }] },
+  }]);
+  const [state] = result.processStates as Json[];
+  assert.ok(state !== undefined, JSON.stringify(result));
+  assert.deepEqual((state.openWaits as Json[]).map((wait) => wait.id), [{ processInstanceId: "I", elementId: "WH", activation: 1 }]);
+  const decoded = decodeProgram({ ...nestedImplicit, variables: ["a", "b"] });
+  assert.ok(decoded.ok, decoded.ok ? "" : decoded.refusal);
+  const stepped = run(decoded.value, [{ ...begin, variables: [{ name: "a", value: { kind: "boolean", value: true } }] }]);
+  assert.ok(stepped.ok, JSON.stringify(stepped));
+  const begun = stepped.value.journal.flatMap((transition) => transition.started).map((fact) => fact.occurrence.element);
+  assert.deepEqual(begun.filter((element) => ["R", "X", "HX"].includes(element)), [], "P's behaviour begins nothing");
 });
 
 /** `S -> P`, a fork to the User Task `W`, the Signal catch `C` and the Sub-Process `R` with the interrupting boundary
@@ -108,14 +126,14 @@ test("an interrupting Event Sub-Process that removes the Activity whose boundari
  * makes both hold `${a}` for every write. The fork runs under CIB's schedule (CIB-OP-0016): `HN` may start as `R` is
  * entered and throw before or after the fork's third branch opens `C`, which the standards schedule refuses
  * (`flow.concurrentInterference`, #81). */
-const throwerModel = (oneVariable: boolean): Json => {
+const throwerModel = (oneVariable: boolean, when = holds): Json => {
   const throwSignal: Json = {
     signal: {
       payload: { signalRef: qName("Sig"), name: text("S"), payload: [], businessKey: null, asynchronous: false },
     },
   };
-  const stop = oneVariable ? holds("a", false) : holds("b");
-  const alert = oneVariable ? holds("a", false) : holds("a");
+  const stop = oneVariable ? when("a", false) : when("b");
+  const alert = oneVariable ? when("a", false) : when("a");
   return withFlows(append(replace(base(), "T", gateway("P", "parallel", { outgoing: ["p1", "p2", "p3"] })),
     activity("W", userWork()), end("EW"), catchEvent("C", signal()), activity("WC", userWork()), end("EC"),
     scope("R", "embedded", {}, { boundaries: [boundary("BO", stop, { outgoing: ["bo"] })] }), end("ER"), activity("HO", userWork()), end("EHO"),
@@ -125,10 +143,13 @@ const throwerModel = (oneVariable: boolean): Json => {
     flow("c2", "WC", "EC"), flow("w1", "W", "EW"), flow("r1", "R", "ER"), flow("bo", "BO", "HO"), flow("ho", "HO", "EHO"),
     flow("rs", "RS", "T2"), flow("t2", "T2", "RE"), flow("n1", "SN", "EN"));
 };
-const thrower = (oneVariable: boolean): Program => admitted(throwerModel(oneVariable), { branchSchedule: "declarationDepthFirst" });
+const thrower = (oneVariable: boolean): Program =>
+  admitted(throwerModel(oneVariable), { branchSchedule: "declarationDepthFirst", overtakenFiring: "refused" });
 
 test("the standards schedule refuses the fork whose Event Sub-Process may throw before or after a sibling opens the catch", () => {
-  const decoded = decodeProgram(wired(withOptions({ ...throwerModel(false), variables: ["a", "b"] }, options)));
+  const present = (name: string): Json =>
+    ({ condition: { payload: { condition: { simpleBoolean: { body: { isPresent: { name } } } }, variableName: null, variableEvents: [] } } });
+  const decoded = decodeProgram(wired(withOptions({ ...throwerModel(false, present), variables: ["a", "b"] }, { abnormalScopeEnd: "completesNormally", interruptedScopeEnd: "completed" })));
   assert.ok(decoded.ok, decoded.ok ? "" : decoded.refusal);
   assert.equal(admit(decoded.value), "flow.concurrentInterference");
 });

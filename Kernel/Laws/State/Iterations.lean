@@ -5,11 +5,11 @@ public import Kernel.Laws.State.Parked
 
 /-! # Laws of the kernel state: a Multi-Instance run's instances and their indexes
 
-A run keeps one instance per item keyed by the item's index (`MultiInstanceRun.iterations`) with three indexes over
-them (DC21): how many began (`begun`), how many completed (`completed`) and the items running in each scope occurrence
-(`active`). `Coherent` says they agree with the instances: the items run from `0` below the map's size, the waiting ones
-are those from the begun count on, since instances begin in item order and never wait again, the completed count counts
-the completed ones, and with the running ones it makes the begun count, and `active` lists exactly the running
+A run keeps one instance per item keyed by the item's index (`MultiInstanceRun.iterations`) with four indexes over
+them (DC21): how many began (`begun`), how many completed (`completed`), how many were terminated (`terminated`) and the
+items running in each scope occurrence (`active`). `Coherent` says they agree with the instances: the items run from `0` below the map's size, the waiting ones
+are those from the begun count on, since instances begin in item order and never wait again, the completed and the
+terminated count count theirs, and with the running ones they make the begun count, and `active` lists exactly the running
 instances, each under its scope occurrence, keeping no empty set. That last clause needs no freshness or standing
 premise: the commit renames scope occurrences (`State.renameState`) and keeps only standing ones apart
 (`Laws.Step.rename_inj`), and its renaming of the index unites the sets of scope occurrences it merges
@@ -17,8 +17,8 @@ premise: the commit renames scope occurrences (`State.renameState`) and keeps on
 whether some instance runs in a scope occurrence (`contains_eq`) and the first one in item order that does
 (`activeIndex_eq`). Over a coherent run the list view `MultiInstanceRun.instances`, which the Multi-Instance laws read,
 is the map read in item order (`instances_getElem?`, `iterations_slotsOf`), and the owner primitives
-`MultiInstanceRun.beginAt` and `MultiInstanceRun.fill` set one member of it (`beginAt_instances`, `fill_instances`) and keep
-the run coherent (`beginAt_coherent`, `fill_coherent`), as does renaming its scope occurrences (`rename_coherent`).
+`MultiInstanceRun.beginAt`, `MultiInstanceRun.fill` and `MultiInstanceRun.terminate` set one member of it
+(`beginAt_instances`, `endedBy_instances`) and keep the run coherent (`beginAt_coherent`, `endedBy_coherent`), as does renaming its scope occurrences (`rename_coherent`).
 `SlotsSettled.coherent` holds every held run coherent. Nothing executable imports this module.
 -/
 
@@ -35,12 +35,21 @@ def Iteration.isFilled : Iteration → Bool
   | .completed _ => true
   | .waiting => false
   | .active _ => false
+  | .terminated => false
+
+/-- Whether an instance was terminated. -/
+def Iteration.isTerminated : Iteration → Bool
+  | .terminated => true
+  | .waiting => false
+  | .active _ => false
+  | .completed _ => false
 
 /-- Whether an instance runs. -/
 def Iteration.isRunning : Iteration → Bool
   | .active _ => true
   | .waiting => false
   | .completed _ => false
+  | .terminated => false
 
 end Kernel
 
@@ -281,10 +290,15 @@ structure Coherent (run : MultiInstanceRun) : Prop where
   compact : ActiveCompact run.active
   /-- The completed count counts the completed instances. -/
   counted : run.completed = (run.instances.filter Iteration.isFilled).length
-  /-- The completed and the running instances are the begun ones. -/
-  begun : run.completed + (run.instances.filter Iteration.isRunning).length = run.begun
+  /-- The terminated count counts the terminated instances. -/
+  ended : run.terminated = (run.instances.filter Iteration.isTerminated).length
+  /-- The completed, the terminated and the running instances are the begun ones. -/
+  begun : run.completed + run.terminated + (run.instances.filter Iteration.isRunning).length = run.begun
   /-- Every running instance runs in a child of the body's scope occurrence (`beginInstances`). -/
   under : ∀ scope item, item ∈ run.active.getD scope ∅ → scope.parent? = some run.scope
+  /-- An instance whose writes the record keeps runs until its `asyncAfter` job counts it (R-04): `endSlot` erases them
+  as the instance ends, so no ended or waiting instance keeps writes for a later job to count again. -/
+  awaits : ∀ index, index ∈ run.awaiting → ∃ scope, run.iterations[index]? = some (.active scope)
 
 /-- The first `n` instances of `instances`, keyed by item, read back by item. -/
 theorem slotsOf_prefix (instances : List Iteration) (n : Nat) :
@@ -336,11 +350,11 @@ theorem instances_slotsOf (run : MultiInstanceRun) (instances : List Iteration) 
 
 /-- A run literal holding the instances keyed from `instances` lists them. -/
 @[simp] theorem instances_mk_slotsOf {scope : ScopeOccurrenceId} {element : ElementId} {occurrence : OccurrenceId}
-    {members : Array Value} {strings : Bool} {begun completed : Nat} {active : ActiveIndex}
-    {results : List String} {instances : List Iteration} :
+    {members : Array Value} {strings : Bool} {begun completed terminated : Nat} {active : ActiveIndex}
+    {results : List String} {awaiting} {instances : List Iteration} :
     (MultiInstanceRun.mk scope element occurrence members strings (Iteration.slotsOf instances) begun completed
-      active results).instances = instances :=
-  instances_slotsOf ⟨scope, element, occurrence, members, strings, ∅, begun, completed, active, results⟩ instances
+      terminated active results awaiting).instances = instances :=
+  instances_slotsOf ⟨scope, element, occurrence, members, strings, ∅, begun, completed, terminated, active, results, awaiting⟩ instances
 
 theorem instances_length (run : MultiInstanceRun) : run.instances.length = run.iterations.size := by
   simp only [instances_def, List.length_map, List.length_range]
@@ -401,16 +415,16 @@ theorem held_of_instances {run : MultiInstanceRun} {index : Nat} {slot : Iterati
   · rw [List.getElem?_eq_none (by simp only [List.length_range]; omega)] at found
     cases found
 
-/-- Completing a running instance of the list view sets that member of it. -/
-theorem fill_instances_of {run : MultiInstanceRun} {index : Nat} {scope : ScopeOccurrenceId}
-    (found : run.instances[index]? = some (.active scope)) (output : Option Value) :
-    (run.fill index output).instances = run.instances.set index (.completed output) := by
+/-- Ending a running instance of the list view sets that member of it. -/
+theorem endedBy_instances_of {run : MultiInstanceRun} {index : Nat} {scope : ScopeOccurrenceId}
+    (found : run.instances[index]? = some (.active scope)) (how : InstanceEnd) :
+    (endedBy run index how).instances = run.instances.set index how.slot := by
   obtain ⟨mem, below⟩ := held_of_instances found (by simp only [ne_eq, reduceCtorEq, not_false_eq_true])
-  have view : (run.fill index output).instances =
-      ({ run with iterations := run.iterations.insert index (.completed output) } : MultiInstanceRun).instances :=
-    instances_congr (by rw [fill_def])
+  have view : (endedBy run index how).instances =
+      ({ run with iterations := run.iterations.insert index how.slot } : MultiInstanceRun).instances :=
+    instances_congr (by rw [endedBy_def])
   rw [view]
-  exact instances_insert_of mem below (.completed output)
+  exact instances_insert_of mem below how.slot
 
 /-- A coherent run's list view at `index`, read off the map. -/
 theorem Coherent.getElem? {run : MultiInstanceRun} (coherent : Coherent run) (i : Nat) :
@@ -428,32 +442,61 @@ theorem Coherent.slot_of {run : MultiInstanceRun} (coherent : Coherent run) {ind
     (named : run.activeIndex scope = some index) : run.instances[index]? = some (.active scope) := by
   rw [coherent.getElem?]; exact coherent.held_of named
 
-/-- A coherent run's completed count is its size exactly when every member of its list view completed. -/
-theorem Coherent.full {run : MultiInstanceRun} (coherent : Coherent run) :
-    run.completed = run.iterations.size ↔ ∀ slot ∈ run.instances, ∃ output, slot = .completed output := by
-  rw [coherent.counted, ← instances_length]
-  constructor
-  · intro all slot member
-    have := List.filter_eq_self.mp (List.filter_sublist.eq_of_length all) slot member
-    cases slot <;> simp_all [Iteration.isFilled]
-  · intro each
-    rw [List.filter_eq_self.mpr fun slot member => by obtain ⟨_, rfl⟩ := each slot member; rfl]
-
-/-- No more instances completed or run than there are. -/
-theorem filled_running_le (instances : List Iteration) :
-    (instances.filter Iteration.isFilled).length + (instances.filter Iteration.isRunning).length ≤ instances.length := by
+/-- The completed, the terminated and the running instances are no more than there are, and all of them exactly when
+none waits. -/
+theorem counts_le (instances : List Iteration) :
+    (instances.filter Iteration.isFilled).length + (instances.filter Iteration.isTerminated).length +
+      (instances.filter Iteration.isRunning).length ≤ instances.length := by
   induction instances with
   | nil => simp only [List.filter_nil, List.length_nil, Nat.add_zero, Std.le_refl]
-  | cons slot rest ih => cases slot <;> simp [List.filter_cons, Iteration.isFilled, Iteration.isRunning] <;> omega
+  | cons slot rest ih =>
+    cases slot <;> simp [List.filter_cons, Iteration.isFilled, Iteration.isTerminated, Iteration.isRunning] <;> omega
+
+/-- As many instances completed or were terminated as there are exactly when each of them did. -/
+theorem counts_all (instances : List Iteration) :
+    (instances.filter Iteration.isFilled).length + (instances.filter Iteration.isTerminated).length = instances.length ↔
+      ∀ slot ∈ instances, ∃ how : InstanceEnd, slot = how.slot := by
+  induction instances with
+  | nil => simp only [List.filter_nil, List.length_nil, Nat.add_zero, List.not_mem_nil, false_implies, implies_true]
+  | cons slot rest ih =>
+    have bound := counts_le rest
+    rw [List.forall_mem_cons, ← ih]
+    cases slot with
+    | completed output =>
+      have ended : ∃ how : InstanceEnd, Iteration.completed output = how.slot := ⟨.completed output, rfl⟩
+      simp only [List.filter_cons, Iteration.isFilled, Iteration.isTerminated, Bool.false_eq_true, ↓reduceIte,
+        List.length_cons, ended, true_and]
+      omega
+    | terminated =>
+      have ended : ∃ how : InstanceEnd, Iteration.terminated = how.slot := ⟨.terminated, rfl⟩
+      simp only [List.filter_cons, Iteration.isFilled, Iteration.isTerminated, Bool.false_eq_true, ↓reduceIte,
+        List.length_cons, ended, true_and]
+      omega
+    | waiting =>
+      have open_ : ¬ ∃ how : InstanceEnd, Iteration.waiting = how.slot := fun ⟨how, eq⟩ => how.slot_ne_waiting eq.symm
+      simp only [List.filter_cons, Iteration.isFilled, Iteration.isTerminated, Bool.false_eq_true, ↓reduceIte,
+        List.length_cons, open_, false_and, iff_false]
+      omega
+    | active scope =>
+      have open_ : ¬ ∃ how : InstanceEnd, Iteration.active scope = how.slot := fun ⟨how, eq⟩ => how.slot_ne_active scope eq.symm
+      simp only [List.filter_cons, Iteration.isFilled, Iteration.isTerminated, Bool.false_eq_true, ↓reduceIte,
+        List.length_cons, open_, false_and, iff_false]
+      omega
+
+/-- A coherent run's instances all ended (`MultiInstanceRun.allEnded`) exactly when every member of its list view
+completed or was terminated. -/
+theorem Coherent.full {run : MultiInstanceRun} (coherent : Coherent run) :
+    run.allEnded = true ↔ ∀ slot ∈ run.instances, ∃ how : InstanceEnd, slot = how.slot := by
+  rw [allEnded_iff, coherent.counted, coherent.ended, ← instances_length, counts_all]
 
 /-- No more instances began than there are. -/
 theorem Coherent.begun_le {run : MultiInstanceRun} (coherent : Coherent run) : run.begun ≤ run.iterations.size := by
-  rw [← coherent.begun, coherent.counted, ← instances_length]
-  exact filled_running_le run.instances
+  rw [← coherent.begun, coherent.counted, coherent.ended, ← instances_length]
+  exact counts_le run.instances
 
-/-- A coherent run has a running instance exactly when fewer completed than began. -/
+/-- A coherent run has a running instance exactly when fewer ended than began. -/
 theorem Coherent.idle {run : MultiInstanceRun} (coherent : Coherent run) :
-    run.begun = run.completed ↔ ∀ scope, Iteration.active scope ∉ run.instances := by
+    run.begun = run.completed + run.terminated ↔ ∀ scope, Iteration.active scope ∉ run.instances := by
   rw [← coherent.begun]
   constructor
   · intro none scope member
@@ -466,7 +509,34 @@ theorem Coherent.idle {run : MultiInstanceRun} (coherent : Coherent run) :
       | active scope => exact absurd member (idle scope)
       | waiting => simp only [Iteration.isRunning, Bool.false_eq_true, not_false_eq_true]
       | completed _ => simp only [Iteration.isRunning, Bool.false_eq_true, not_false_eq_true]
+      | terminated => simp only [Iteration.isRunning, Bool.false_eq_true, not_false_eq_true]
     rw [empty]; rfl
+
+/-- A coherent run began an instance that did not complete (`MultiInstanceRecord.cancelsInstances`) exactly when one is
+still running or was terminated: so a loop one of whose instances was terminated is not compensated (BPMN 2.0.2
+§13.3.7). -/
+theorem Coherent.cancelsInstances_iff {record : MultiInstanceRecord} {occurrence : OccurrenceId}
+    (coherent : Coherent (record.asRun occurrence)) :
+    record.cancelsInstances = true ↔ (∃ scope, Iteration.active scope ∈ (record.asRun occurrence).instances) ∨
+      Iteration.terminated ∈ (record.asRun occurrence).instances := by
+  have idle := coherent.idle
+  have ended := coherent.ended
+  have begun := coherent.begun
+  rw [show (record.asRun occurrence).begun = record.begun by rw [run_eq],
+    show (record.asRun occurrence).completed = record.completed by rw [run_eq]] at idle begun
+  rw [bne_iff_ne, Ne]
+  have none : (record.asRun occurrence).terminated = 0 ↔ Iteration.terminated ∉ (record.asRun occurrence).instances := by
+    rw [ended, List.length_eq_zero_iff, List.filter_eq_nil_iff]
+    constructor
+    · exact fun quiet member => quiet _ member rfl
+    · intro absent slot member
+      cases slot with
+      | terminated => exact absurd member absent
+      | waiting => simp only [Iteration.isTerminated, Bool.false_eq_true, not_false_eq_true]
+      | active _ => simp only [Iteration.isTerminated, Bool.false_eq_true, not_false_eq_true]
+      | completed _ => simp only [Iteration.isTerminated, Bool.false_eq_true, not_false_eq_true]
+  rw [← Classical.not_forall_not, ← idle, ← Classical.not_not (a := Iteration.terminated ∈ _), ← none]
+  omega
 
 /-- The instances of a body just entered, every one waiting. -/
 theorem waitingFor_eq (count : Nat) : Iteration.waitingFor count = Iteration.slotsOf (List.replicate count .waiting) :=
@@ -491,14 +561,14 @@ theorem waitingFor_eq (count : Nat) : Iteration.waitingFor count = Iteration.slo
     · simp only [inside, ↓reduceIte, List.length_replicate, getElem?_pos, List.getElem_replicate]
     · simp only [inside, ↓reduceIte, List.length_replicate, not_false_eq_true, getElem?_neg]
 
-/-- A body just entered, every instance waiting, none begun, is coherent. -/
-theorem waitingFor_coherent (run : MultiInstanceRun) (count : Nat) :
-    Coherent { run with iterations := Iteration.waitingFor count, begun := 0, completed := 0, active := ∅ } := by
+/-- A body just entered, every instance waiting, none begun, no writes kept, is coherent. -/
+theorem waitingFor_coherent (run : MultiInstanceRun) (count : Nat) (idle : run.awaiting = ∅) :
+    Coherent { run with iterations := Iteration.waitingFor count, begun := 0, completed := 0, terminated := 0, active := ∅ } := by
   rw [waitingFor_eq]
   have size := slotsOf_size (List.replicate count Iteration.waiting)
   rw [List.length_replicate] at size
-  refine ⟨fun i => ?_, fun index => ?_, fun scope index => ?_, ActiveCompact.empty, ?_, ?_,
-    fun _ _ listed => by simp at listed⟩ <;> dsimp only at *
+  refine ⟨fun i => ?_, fun index => ?_, fun scope index => ?_, ActiveCompact.empty, ?_, ?_, ?_,
+    fun _ _ listed => by simp at listed, fun _ kept => by rw [idle] at kept; simp at kept⟩ <;> dsimp only at *
   · rw [size, ← Std.ExtTreeMap.isSome_getElem?_iff_mem, slotsOf_getElem?]
     simp only [List.getElem?_replicate, Option.isSome_ite]
   · rw [size, slotsOf_getElem?, List.getElem?_replicate]
@@ -509,22 +579,25 @@ theorem waitingFor_coherent (run : MultiInstanceRun) (count : Nat) :
   · rw [instances_mk_slotsOf]
     simp only [Iteration.isFilled, Bool.false_eq_true, not_false_eq_true, List.filter_replicate_of_neg, List.length_nil]
   · rw [instances_mk_slotsOf]
+    simp only [Iteration.isTerminated, Bool.false_eq_true, not_false_eq_true, List.filter_replicate_of_neg, List.length_nil]
+  · rw [instances_mk_slotsOf]
     simp only [Iteration.isRunning, Bool.false_eq_true, not_false_eq_true, List.filter_replicate_of_neg,
         List.length_nil, Nat.add_zero]
 
-/-- A body just entered, its instances `instances` all waiting, none begun, is coherent. -/
+/-- A body just entered, its instances `instances` all waiting, none begun, no writes kept, is coherent. -/
 theorem waiting_coherent {run : MultiInstanceRun} {instances : List Iteration}
     (waiting : ∀ slot ∈ instances, slot = .waiting) (keyed : run.iterations = Iteration.slotsOf instances)
-    (begun : run.begun = 0) (completed : run.completed = 0) (active : run.active = ∅) : Coherent run := by
+    (begun : run.begun = 0) (completed : run.completed = 0) (terminated : run.terminated = 0) (active : run.active = ∅) (idle : run.awaiting = ∅) :
+    Coherent run := by
   cases run with
-  | mk scope element occurrence members strings iterations b c a results =>
-    simp only at keyed begun completed active
-    subst keyed begun completed active
-    have coherent := waitingFor_coherent ⟨scope, element, occurrence, members, strings, ∅, 0, 0, ∅, results⟩
-      instances.length
+  | mk scope element occurrence members strings iterations b c t a results awaiting =>
+    simp only at keyed begun completed terminated active idle
+    subst keyed begun completed terminated active idle
+    have coherent := waitingFor_coherent ⟨scope, element, occurrence, members, strings, ∅, 0, 0, 0, ∅, results, ∅⟩
+      instances.length rfl
     rw [waitingFor_eq, ← List.eq_replicate_iff.mpr ⟨rfl, waiting⟩] at coherent
-    exact ⟨coherent.dense, coherent.waiting, coherent.running, coherent.compact, coherent.counted, coherent.begun,
-      coherent.under⟩
+    exact ⟨coherent.dense, coherent.waiting, coherent.running, coherent.compact, coherent.counted, coherent.ended,
+      coherent.begun, coherent.under, coherent.awaits⟩
 
 /-- Setting the waiting instance `index` to `slot` adds `slot` to the instances that a predicate false of a waiting
 one counts. -/
@@ -569,12 +642,16 @@ theorem beginAt_coherent {run : MultiInstanceRun} (coherent : Coherent run) {ind
     rw [waits] at this
     exact Option.some.inj ((List.getElem?_eq_getElem _).symm.trans this)
   rw [beginAt_def] at inst ⊢
-  refine ⟨fun i => ?_, fun i => ?_, fun s i => ?_, coherent.compact.add scope index, ?_, ?_,
-    fun s i listed => ?_⟩ <;> dsimp only at *
-  rotate_left 5
+  refine ⟨fun i => ?_, fun i => ?_, fun s i => ?_, coherent.compact.add scope index, ?_, ?_, ?_,
+    fun s i listed => ?_, fun i kept => ?_⟩ <;> dsimp only at *
+  rotate_left 6
   · rcases mem_activeAdd.mp listed with ⟨rfl, -⟩ | listed
     · exact parent
     · exact coherent.under s i listed
+  · rw [Std.ExtTreeMap.getElem?_insert]
+    split
+    · exact ⟨scope, rfl⟩
+    · exact coherent.awaits i kept
   · rw [Std.ExtTreeMap.mem_insert, size, ← coherent.dense i]
     constructor
     · rintro (same | member)
@@ -599,42 +676,49 @@ theorem beginAt_coherent {run : MultiInstanceRun} (coherent : Coherent run) {ind
       exact ⟨.inr, fun | .inl ⟨_, eq⟩ => absurd eq.symm same | .inr listed => listed⟩
   · rw [inst, count_set_waiting length at_ _ (by rfl), coherent.counted]
     simp only [Iteration.isFilled, Bool.false_eq_true, ↓reduceIte, Nat.add_zero]
-  · rw [inst, count_set_waiting length at_ _ (by rfl), coherent.counted, ← coherent.counted]
+  · rw [inst, count_set_waiting length at_ _ (by rfl), coherent.ended]
+    simp only [Iteration.isTerminated, Bool.false_eq_true, ↓reduceIte, Nat.add_zero]
+  · rw [inst, count_set_waiting length at_ _ (by rfl)]
     have := coherent.begun
     simp only [Iteration.isRunning, ↓reduceIte]
     omega
 
-/-- Completing instance `index` sets that member of the list view. -/
-theorem fill_instances {run : MultiInstanceRun} (coherent : Coherent run) {index : Nat}
-    (below : index < run.iterations.size) (output : Option Value) :
-    (run.fill index output).instances = run.instances.set index (.completed output) := by
-  have view : (run.fill index output).instances =
-      ({ run with iterations := run.iterations.insert index (.completed output) } : MultiInstanceRun).instances :=
-    instances_congr (by rw [fill_def])
+/-- Ending instance `index` sets that member of the list view. -/
+theorem endedBy_instances {run : MultiInstanceRun} (coherent : Coherent run) {index : Nat}
+    (below : index < run.iterations.size) (how : InstanceEnd) :
+    (endedBy run index how).instances = run.instances.set index how.slot := by
+  have view : (endedBy run index how).instances =
+      ({ run with iterations := run.iterations.insert index how.slot } : MultiInstanceRun).instances :=
+    instances_congr (by rw [endedBy_def])
   rw [view]
-  exact instances_insert coherent.dense below (.completed output)
+  exact instances_insert coherent.dense below how.slot
 
-/-- Completing a running instance keeps a run coherent. -/
-theorem fill_coherent {run : MultiInstanceRun} (coherent : Coherent run) {scope : ScopeOccurrenceId} {index : Nat}
-    (held : run.iterations[index]? = some (.active scope)) (output : Option Value) : Coherent (run.fill index output) := by
+/-- Ending a running instance keeps a run coherent. -/
+theorem endedBy_coherent {run : MultiInstanceRun} (coherent : Coherent run) {scope : ScopeOccurrenceId} {index : Nat}
+    (held : run.iterations[index]? = some (.active scope)) (how : InstanceEnd) : Coherent (endedBy run index how) := by
   have mem : index ∈ run.iterations := Std.ExtTreeMap.isSome_getElem?_iff_mem.mp (by simp only [held, Option.isSome_some])
   have below := (coherent.dense index).mp mem
-  have size : (run.iterations.insert index (.completed output)).size = run.iterations.size := by
+  have size : (run.iterations.insert index how.slot).size = run.iterations.size := by
     rw [Std.ExtTreeMap.size_insert, ite_eq_left (Std.ExtTreeMap.contains_iff_mem.mpr mem)]
-  have inst := fill_instances coherent below output
+  have inst := endedBy_instances coherent below how
   have length : index < run.instances.length := by rw [instances_length]; exact below
   have at_ : run.instances[index] = .active scope := by
     have := coherent.getElem? index
     rw [held] at this
     exact Option.some.inj ((List.getElem?_eq_getElem _).symm.trans this)
-  have filledCount := count_set length Iteration.isFilled (.completed output)
-  have runningCount := count_set length Iteration.isRunning (.completed output)
-  rw [at_] at filledCount runningCount
-  rw [fill_def] at inst ⊢
+  have filledCount := count_set length Iteration.isFilled how.slot
+  have terminatedCount := count_set length Iteration.isTerminated how.slot
+  have runningCount := count_set length Iteration.isRunning how.slot
+  rw [at_] at filledCount terminatedCount runningCount
+  rw [endedBy_def] at inst ⊢
   rw [held] at inst ⊢
   dsimp only at inst ⊢
-  refine ⟨fun i => ?_, fun i => ?_, fun s i => ?_, coherent.compact.drop scope index, ?_, ?_,
-    fun s i listed => coherent.under s i (mem_activeDrop.mp listed).2⟩ <;> dsimp only
+  refine ⟨fun i => ?_, fun i => ?_, fun s i => ?_, coherent.compact.drop scope index, ?_, ?_, ?_,
+    fun s i listed => coherent.under s i (mem_activeDrop.mp listed).2, fun i kept => ?_⟩ <;> dsimp only
+  rotate_left 6
+  · obtain ⟨apart, kept⟩ := Std.ExtTreeMap.mem_erase.mp kept
+    rw [Std.ExtTreeMap.getElem?_insert, ite_eq_right fun eq => apart eq]
+    exact coherent.awaits i kept
   · rw [Std.ExtTreeMap.mem_insert, size, ← coherent.dense i]
     constructor
     · rintro (same | member)
@@ -644,7 +728,7 @@ theorem fill_coherent {run : MultiInstanceRun} (coherent : Coherent run) {scope 
   · rw [Std.ExtTreeMap.getElem?_insert, size]
     by_cases same : index = i
     · subst same
-      simp only [Std.ReflCmp.compare_self, ↓reduceIte, Option.some.injEq, reduceCtorEq, false_iff]
+      simp only [Std.ReflCmp.compare_self, ↓reduceIte, Option.some.injEq, how.slot_ne_waiting, false_iff]
       have notWaiting : ¬ (run.begun ≤ index ∧ index < run.iterations.size) :=
         fun inside => by have := (coherent.waiting index).mpr inside; rw [held] at this; cases this
       omega
@@ -652,21 +736,21 @@ theorem fill_coherent {run : MultiInstanceRun} (coherent : Coherent run) {scope 
   · rw [Std.ExtTreeMap.getElem?_insert, mem_activeDrop]
     by_cases same : index = i
     · subst same
-      simp only [Std.ReflCmp.compare_self, ↓reduceIte, Option.some.injEq, reduceCtorEq, false_iff]
+      simp only [Std.ReflCmp.compare_self, ↓reduceIte, Option.some.injEq, how.slot_ne_active, false_iff]
       rintro ⟨apart, listed⟩
       rw [← coherent.running, held] at listed
       exact apart ⟨Iteration.active.inj (Option.some.inj listed), trivial⟩
     · rw [ite_eq_right fun eq => same (Std.LawfulEqCmp.eq_of_compare eq), coherent.running]
       exact ⟨fun listed => ⟨fun ⟨_, eq⟩ => same eq.symm, listed⟩, (·.2)⟩
-  · rw [inst]
-    simp only [Iteration.isFilled, Bool.false_eq_true, ↓reduceIte] at filledCount
+  all_goals
+    rw [inst]
     have := coherent.counted
-    omega
-  · rw [inst]
-    simp only [Iteration.isFilled, Iteration.isRunning, Bool.false_eq_true, ↓reduceIte] at filledCount runningCount
-    have := coherent.counted
+    have := coherent.ended
     have := coherent.begun
-    omega
+    cases how <;>
+      simp only [InstanceEnd.slot, Iteration.isFilled, Iteration.isTerminated, Iteration.isRunning, Bool.false_eq_true,
+        ↓reduceIte] at filledCount terminatedCount runningCount ⊢ <;>
+      omega
 
 /-- Mapping a run's instances by a map that keeps a waiting instance waiting maps its list view. -/
 theorem instances_map {run next : MultiInstanceRun} (g : Iteration → Iteration) (waiting : g .waiting = .waiting)
@@ -685,14 +769,16 @@ theorem instances_map {run next : MultiInstanceRun} (g : Iteration → Iteration
 
 /-- Renaming the scope occurrences a run's instances run in, as the commit does (`State.renameSlots`), keeps it
 coherent: what the renamed index names is a renamed running instance, whatever two scope occurrences the renaming
-merges, and no instance changes whether it waits, runs or completed. -/
+merges, no instance changes whether it waits, runs or how it ended, and the instances awaiting their `asyncAfter` job are
+among those of the run. -/
 theorem rename_coherent {run next : MultiInstanceRun} (coherent : Coherent run) (f : ScopeOccurrenceId → ScopeOccurrenceId)
     (g : Iteration → Iteration) (waiting : g .waiting = .waiting) (active : ∀ scope, g (.active scope) = .active (f scope))
-    (ended : ∀ output, g (.completed output) = .completed output)
+    (ended : ∀ how : InstanceEnd, g how.slot = how.slot)
     (mapped : next.iterations = run.iterations.map fun _ => g) (begun : next.begun = run.begun)
-    (count : next.completed = run.completed)
+    (count : next.completed = run.completed) (lost : next.terminated = run.terminated)
     (rekeyed : next.active = activeRenamed f run.active)
-    (under : ∀ s i, i ∈ run.active.getD s ∅ → (f s).parent? = some next.scope) :
+    (under : ∀ s i, i ∈ run.active.getD s ∅ → (f s).parent? = some next.scope)
+    (awaiting : ∀ i, i ∈ next.awaiting → i ∈ run.awaiting) :
     Coherent next := by
   have size : next.iterations.size = run.iterations.size := by rw [mapped]; exact Std.ExtTreeMap.size_map
   have get : ∀ i, next.iterations[i]? = run.iterations[i]?.map g := fun i => by
@@ -705,22 +791,28 @@ theorem rename_coherent {run next : MultiInstanceRun} (coherent : Coherent run) 
     congr 1
     funext slot
     exact same slot
+  have keptOutput : ∀ output, g (.completed output) = .completed output := fun output => ended (.completed output)
+  have lostSlot : g .terminated = .terminated := ended .terminated
   have filledKept : ∀ slot, Iteration.isFilled (g slot) = Iteration.isFilled slot := fun slot => by
-    cases slot <;> simp [waiting, active, ended, Iteration.isFilled]
+    cases slot <;> simp [waiting, active, keptOutput, lostSlot, Iteration.isFilled]
+  have terminatedKept : ∀ slot, Iteration.isTerminated (g slot) = Iteration.isTerminated slot := fun slot => by
+    cases slot <;> simp [waiting, active, keptOutput, lostSlot, Iteration.isTerminated]
   have runningKept : ∀ slot, Iteration.isRunning (g slot) = Iteration.isRunning slot := fun slot => by
-    cases slot <;> simp [waiting, active, ended, Iteration.isRunning]
-  refine ⟨fun i => ?_, fun i => ?_, fun s i => ?_, rekeyed ▸ coherent.compact.renamed f, ?_, ?_,
-    fun s i listed => ?_⟩
-  rotate_left 5
+    cases slot <;> simp [waiting, active, keptOutput, lostSlot, Iteration.isRunning]
+  refine ⟨fun i => ?_, fun i => ?_, fun s i => ?_, rekeyed ▸ coherent.compact.renamed f, ?_, ?_, ?_,
+    fun s i listed => ?_, fun i writes => ?_⟩
+  rotate_left 6
   · rw [rekeyed, mem_activeRenamed] at listed
     obtain ⟨old, rfl, listed⟩ := listed
     exact under old i listed
+  · obtain ⟨scope, held⟩ := coherent.awaits i (awaiting i writes)
+    exact ⟨f scope, by rw [get, held, Option.map_some, active]⟩
   · rw [← Std.ExtTreeMap.isSome_getElem?_iff_mem, get, size, Option.isSome_map, Std.ExtTreeMap.isSome_getElem?_iff_mem]
     exact coherent.dense i
   · rw [get, size, begun, ← coherent.waiting i]
     cases run.iterations[i]? with
     | none => simp only [Option.map_none, reduceCtorEq]
-    | some slot => cases slot <;> simp [waiting, active, ended]
+    | some slot => cases slot <;> simp [waiting, active, keptOutput, lostSlot]
   · rw [rekeyed, mem_activeRenamed, get]
     constructor
     · intro found
@@ -733,52 +825,42 @@ theorem rename_coherent {run next : MultiInstanceRun} (coherent : Coherent run) 
           rw [Option.map_some, active, Option.some.injEq, Iteration.active.injEq] at found
           exact ⟨old, found, (coherent.running old i).mp was⟩
         | waiting => rw [Option.map_some, waiting] at found; cases found
-        | completed output => rw [Option.map_some, ended] at found; cases found
+        | completed output => rw [Option.map_some, keptOutput] at found; cases found
+        | terminated => rw [Option.map_some, lostSlot] at found; cases found
     · rintro ⟨old, rfl, listed⟩
       rw [(coherent.running old i).mpr listed, Option.map_some, active]
   · rw [view, kept _ filledKept, count]
     exact coherent.counted
-  · rw [view, kept _ runningKept, count, begun]
+  · rw [view, kept _ terminatedKept, lost]
+    exact coherent.ended
+  · rw [view, kept _ runningKept, count, lost, begun]
     exact coherent.begun
 
 /-- Whether some instance of a coherent run runs in `scope`, read off the running-scope index (`Step.scopeRole`), is
 whether one of its list view does, the list reader the index replaced. -/
 theorem Coherent.contains_eq {run : MultiInstanceRun} (coherent : Coherent run) (scope : ScopeOccurrenceId) :
-    run.active.contains scope = run.instances.any (fun
-      | .active held => held == scope
-      | .waiting => false
-      | .completed _ => false) := by
+    run.active.contains scope = run.instances.any (·.runningIn? == some scope) := by
   apply Bool.eq_iff_iff.mpr
   rw [Std.ExtTreeMap.contains_iff_mem, List.any_eq_true]
   constructor
   · intro member
     obtain ⟨index, listed⟩ := coherent.compact scope member
-    refine ⟨.active scope, List.mem_iff_getElem?.mpr ⟨index, ?_⟩, by simp only [BEq.rfl]⟩
+    refine ⟨.active scope, List.mem_iff_getElem?.mpr ⟨index, ?_⟩, beq_iff_eq.mpr (runningIn?_active scope)⟩
     rw [coherent.getElem?]
     exact (coherent.running scope index).mpr listed
   · rintro ⟨slot, inside, holds⟩
-    cases slot with
-    | active held =>
-      simp only [beq_iff_eq] at holds
-      subst holds
-      obtain ⟨index, at_⟩ := List.mem_iff_getElem?.mp inside
-      rw [coherent.getElem?] at at_
-      exact mem_of_mem_activeGetD ((coherent.running _ index).mp at_)
-    | waiting => cases holds
-    | completed _ => cases holds
+    obtain rfl := runningIn?_eq.mp (beq_iff_eq.mp holds)
+    obtain ⟨index, at_⟩ := List.mem_iff_getElem?.mp inside
+    rw [coherent.getElem?] at at_
+    exact mem_of_mem_activeGetD ((coherent.running _ index).mp at_)
 
 /-- The item a coherent run's running-scope index reads for `scope` (`MultiInstanceRun.activeIndex`, which
 `MultiInstance.instanceCompleted` completes) is the first instance of its list view running there, the list reader the
 index replaced. -/
 theorem Coherent.activeIndex_eq {run : MultiInstanceRun} (coherent : Coherent run) (scope : ScopeOccurrenceId) :
-    run.activeIndex scope = run.instances.findIdx? (fun
-      | .active held => held == scope
-      | .waiting => false
-      | .completed _ => false) := by
-  have holds : ∀ slot : Iteration, (match slot with
-      | .active held => held == scope
-      | .waiting => false
-      | .completed _ => false) = true ↔ slot = .active scope := fun slot => by cases slot <;> simp
+    run.activeIndex scope = run.instances.findIdx? (·.runningIn? == some scope) := by
+  have holds : ∀ slot : Iteration, (slot.runningIn? == some scope) = true ↔ slot = .active scope := fun slot => by
+    rw [beq_iff_eq, runningIn?_eq]
   rw [activeIndex_def]
   cases least : (run.active.getD scope ∅).minKey? with
   | none =>
@@ -819,7 +901,7 @@ theorem instanceRunning_eq {owner : ScopeOccurrenceId → Option OccurrenceId} {
       | none => rw [found] at running; cases running
       | some v =>
         rw [found] at running
-        refine ⟨v.toRun key, mem_multiInstanceList.mpr (by simp [found]), ?_⟩
+        refine ⟨v.asRun key, mem_multiInstanceList.mpr (by simp [found]), ?_⟩
         simpa using running
   · rintro ⟨run, member, holds⟩
     have formed := coherent run member
@@ -829,9 +911,9 @@ theorem instanceRunning_eq {owner : ScopeOccurrenceId → Option OccurrenceId} {
     have up : owner run.scope = some run.occurrence := by
       have := owned _ _ found; rwa [record_scope] at this
     rw [parent, Option.bind_some, up]
-    have same : run.toRecord.active = run.active := by
+    have same : run.asRecord.active = run.active := by
       conv => rhs; rw [← run_record run]
-      rw [toRun_active]
+      rw [asRun_active]
     simp only [found, Option.any_some]
     simpa [same] using holds
 

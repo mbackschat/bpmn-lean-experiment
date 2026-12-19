@@ -27,10 +27,13 @@ public section
 namespace Kernel.Feature.Subscriptions
 
 /-- The Correlation rule a Message firing rechecks, which `Kernel.Registry` fills with
-`Kernel.Feature.Correlation.correlationAccepts`, since features never import each other. -/
+`Kernel.Feature.Correlation.correlationAccepts`, and the job a marked boundary's firing stands (R-37), which it fills with
+`Kernel.Feature.Flow.standBefore`, since features never import each other. -/
 structure SubscriptionsHooks where
   correlationAccepts : Ctx → State → ScopeOccurrenceId → Trigger → List CorrelationMatch → Except Failure Bool :=
     fun _ _ _ _ _ => .error (.semanticFailure .invariant "subscriptions-correlation") -- a registry without the hook
+  standBefore : Ctx → ElementId → Option FlowId → ScopeOccurrenceId → State → Outcome :=
+    fun _ _ _ _ _ => .error (.semanticFailure .invariant "subscriptions-standBefore") -- a registry without the hook
 
 /-- Where a subscription is armed: what a Timer value given by an expression reads (`values`), what a Message name
 given by an expression reads (`names`), and whether the subscription may fire again (`repeats`: a non-interrupting
@@ -41,6 +44,9 @@ structure Arming where
   values : EvalContext
   names : EvalContext := values
   repeats : Bool := false
+  /-- The priority source of the job a Timer subscription creates (`Program.jobPrioritySource` of its element),
+  evaluated from `values` as the Timer opens (`timerDetail`). Every arming names it, so no site's Timer loses it. -/
+  jobPriority : Option ValueSource
 
 /-- A Message name, an expression's resolved once when the subscription opens (PC-MESSAGE-01). The channel addresses the
 subscription; the name is kept for an engine-wide publication under `MessageNames.addresses` (CIB-LIM-0022). CIB casts
@@ -60,7 +66,8 @@ def resolveName (ctx : Ctx) (context : EvalContext) : Option ValueSource → Exc
         if nameWithinBound text then .ok (some text) else .error (.unsupported "message-name-bound")
       -- dynamic-only(mechanism PLAN:A3): admission refuses every Double and Date source (`value.double`, `value.date`)
       | .double _ | .date _ => .error (.unsupported "value-kind")
-      | .bool _ | .int _ _ | .decimal _ _ | .stringList _ | .list _ | .map _ => .error (.rolledBack "message-name-type")
+      | .bool _ | .int _ _ | .decimal _ _ | .stringList _ | .list _ | .map _
+      | .opaque _ => .error (.rolledBack "message-name-type")
     | .failure code => .error (.rolledBack code)
     | .unsupported code => .error (.unsupported code)
     | .request request => .error (.request request)
@@ -84,7 +91,8 @@ def signalAddress (ctx : Ctx) (context : EvalContext) (trigger : SignalTrigger) 
         if nameWithinBound text then .ok (.named text) else .error (.unsupported "signal-name-bound")
       -- dynamic-only(mechanism PLAN:A3): admission refuses every Double and Date source (`value.double`, `value.date`)
       | .double _ | .date _ => .error (.unsupported "value-kind")
-      | .bool _ | .int _ _ | .decimal _ _ | .stringList _ | .list _ | .map _ => .error (.rolledBack "signal-name-type")
+      | .bool _ | .int _ _ | .decimal _ _ | .stringList _ | .list _ | .map _
+      | .opaque _ => .error (.rolledBack "signal-name-type")
     | .failure code => .error (.rolledBack code)
     | .unsupported code => .error (.unsupported code)
     | .request request => .error (.request request)
@@ -104,7 +112,7 @@ def timerText (ctx : Ctx) (context : EvalContext) : ValueSource → Except Failu
       | .string text => .ok (text, true)
       -- dynamic-only(mechanism PLAN:A3): admission refuses every Double and Date source (`value.double`, `value.date`)
       | .double _ | .date _ => .error (.unsupported "value-kind")
-      | .null _ | .bool _ | .int _ _ | .decimal _ _ | .stringList _ | .list _ | .map _ =>
+      | .null _ | .bool _ | .int _ _ | .decimal _ _ | .stringList _ | .list _ | .map _ | .opaque _ =>
         .error (.rolledBack "timer-value-type")
     | .failure code => .error (.rolledBack code)
     | .unsupported code => .error (.unsupported code)
@@ -124,7 +132,8 @@ def timerDetail (ctx : Ctx) (arming : Arming) (trigger : TimerTrigger) : Except 
   | .admitted parsed =>
     match Timer.armAt arming.values.nowMs parsed with
     | some armed =>
-      .ok { deadlineMs := armed.deadlineMs, recurrence := if arming.repeats then armed.recurrence else none }
+      let priority ← jobPriority ctx arming.values arming.jobPriority
+      .ok { deadlineMs := armed.deadlineMs, recurrence := if arming.repeats then armed.recurrence else none, priority }
     -- dynamic-only(capacity CIB-LIM-0003): the deadline depends on the arming instant.
     | none => .error (.unsupported "timer-deadline")
   -- dynamic-only(via Code.dynamic): an evaluated lexeme's code is the run-time twin of its admission refusal
@@ -133,6 +142,12 @@ def timerDetail (ctx : Ctx) (arming : Arming) (trigger : TimerTrigger) : Except 
     if evaluated || ctx.program.options.malformedTimer == .rollsBackArming then .error (.rolledBack code.dynamic)
     -- dynamic-only(via Code.dynamic): an evaluated lexeme's code is the run-time twin of its admission refusal
     else .error (.unsupported code.dynamic)
+
+/-- The Timer of a User Task's timeout listener, which may repeat (`TimerDeclarationImpl.java`, R-N4), its job's priority
+the task's, the inner activity's of a looping one (`BpmnParse.java:3107`). -/
+def timeoutDetail (ctx : Ctx) (context : EvalContext) (task : ElementId) (trigger : TimerTrigger) :
+    Except Failure TimerDetail :=
+  timerDetail ctx { values := context, repeats := true, jobPriority := ctx.program.jobPrioritySource task true } trigger
 
 /-- The item a subscription opens, or `none` for a trigger that propagation delivers. -/
 def waitKind (ctx : Ctx) (arming : Arming) (subscription : Subscription) : Except Failure (Option OpenKind) :=
@@ -155,82 +170,12 @@ def waitKind (ctx : Ctx) (arming : Arming) (subscription : Subscription) : Excep
   -- Admission refuses every unlisted definition (`Kernel.Admission.Subscriptions.unlisted`).
   | .unlisted _ => .error (.semanticFailure .invariant "subscription-unlisted-trigger")
 
-/-- Open a subscription's item and, when `evaluate`, evaluate it once if Conditional; the item comes back when that
-evaluation fired it. -/
+/-- Open a subscription's item, unevaluated; a trigger that propagation delivers opens none. -/
 def subscribe (ctx : Ctx) (arming : Arming) (state : State) (subscription : Subscription) (element : ElementId)
-    (scope : ScopeOccurrenceId) (host : Option OccurrenceId) (passive : Bool) (evaluate : Bool := true) :
-    Except Failure (State × Option OpenItem) := do
+    (scope : ScopeOccurrenceId) (site : ItemSite) : Outcome := do
   match ← waitKind ctx arming subscription with
-  | none => pure (state, none)
-  | some kind =>
-    let (state, item) := state.openSubscription kind element scope host passive
-    let (state, fired) ← if evaluate then armed ctx subscription item state else pure (state, false)
-    pure (state, if fired then some item else none)
-
-/-- Subscribe each of one arming's subscriptions in order, then fire what its contests resolve to (`resolveContests`),
-`prior` the items the same evaluation already found true. -/
-def subscribeAll {α : Type} (ctx : Ctx) (state : State) (prior : List OpenItem) (entries : List α)
-    (each : State → α → Except Failure (State × Option OpenItem)) : Outcome := do
-  let (state, fired) ← entries.foldlM (fun (state, fired) entry => do
-    let (state, item) ← each state entry
-    pure (state, fired ++ item.toList)) (state, prior)
-  pure (fireAll none (← resolveContests ctx state [] fired) state)
-
-/-- The scope occurrence the occurrence `host` opened whose Event Sub-Process starts a `Signal.armScope` of the same
-activation arms: a Sub-Process's own scope (`Scopes.enter`) or a Call's called root (`Call.invoke`). The host's
-boundaries and those starts are enabled together (BPMN 2.0.2 §13.5.3, §13.5.4), so `armScope` evaluates them as one
-evaluation, and their contests join (SUBSCRIPTIONS-SPEC "Conditions", CIB-LIM-0053). A Multi-Instance body opens no
-such scope: its instances' scopes are armed when the instances begin, in later micro-steps. -/
-def enabledWith (ctx : Ctx) (state : State) (host : OccurrenceId) : Option ScopeOccurrenceId :=
-  ((state.ownedBy host).find? fun opened =>
-    state.calledRoot opened.id || ((opened.element.bind ctx.program.element?).bind (·.scope?)).isSome).map (·.id)
-
-/-- `Signal.arm`: open the boundaries of `element`, attached to `host`, in the host's scope `scope`. A host whose
-boundaries are enabled with the starts of a scope it opened leaves their Conditional evaluation to that scope's
-arming (`enabledWith`). -/
-def arm (ctx : Ctx) (host : OccurrenceId) (element : ElementId) (scope : ScopeOccurrenceId) (state : State) : Outcome :=
-  match (ctx.program.element? element).bind (·.envelope?) with
-  | none => .error (.semanticFailure .invariant "arm-without-envelope")
-  | some envelope =>
-    let evaluate := envelope.multiInstance.isSome || (enabledWith ctx state host).isNone
-    subscribeAll ctx state [] envelope.boundaries fun state boundary =>
-      let arming : Arming :=
-        { values := state.evalContext ctx.program (state.ownScope host scope), names := state.evalContext ctx.program scope
-          repeats := !boundary.interrupting }
-      subscribe ctx arming state boundary.subscription boundary.id scope (some host) false evaluate
-
-/-- The Conditional boundaries of the occurrence that opened `scope`, evaluated at `scope`'s arming when they are
-enabled with its Event Sub-Process starts (`enabledWith`); the ones that hold come back in declaration order. The host's
-items are read off the attachment index (`State.attachedItems`, DC21) and only they are ordered (`inOpenOrder`), never
-every open item: the order the whole map's sort gives them (`Laws.State.attachedItems_eq`). -/
-def enabledBoundaries (ctx : Ctx) (scope : ScopeOccurrenceId) (state : State) : Except Failure (State × List OpenItem) :=
-  match (state.scopeOf? scope).bind (·.occurrence) with
-  | some host =>
-    if enabledWith ctx state host != some scope then .ok (state, []) else
-    ((inOpenOrder ctx.positionLe (state.attachedItems host)).filter fun item => (ctx.program.boundary? item.element).isSome).foldlM
-      (fun (state, fired) item =>
-        match itemCondition? ctx item with
-        | none => pure (state, fired)
-        | some trigger => do
-          let (state, fires) ← evaluateItem ctx item trigger state
-          pure (state, if fires then fired ++ [item] else fired)) (state, [])
-  | none => .ok (state, [])
-
-/-- `Signal.armGateway`: open one subscription per arm, the catch Events the gateway's outgoing flows reach, attached
-to the gateway's occurrence. A Receive Task arm would need the work feature's wait and is refused
-(`gateway.eventBased.receiveArm` at admission). -/
-def armGateway (ctx : Ctx) (occurrence : OccurrenceId) (gateway : ElementId) (scope : ScopeOccurrenceId) (state : State) :
-    Outcome :=
-  match (ctx.program.element? gateway).bind (·.gateway?) with
-  | none => .error (.semanticFailure .invariant "arm-gateway-without-gateway")
-  | some (_, payload) =>
-    subscribeAll ctx state [] payload.outgoing fun state flow =>
-      let arm := (ctx.program.target? flow).bind ctx.program.element? |>.bind fun target =>
-        target.event?.bind fun (header, event) => event.catch?.map (header.id, ·)
-      match arm with
-      | some (element, subscription) =>
-        subscribe ctx { values := state.evalContext ctx.program scope } state subscription element scope (some occurrence) false
-      | none => .error (.unsupported "gateway-event-based-receive-arm")
+  | none => pure state
+  | some kind => pure (state.openSubscription kind element scope site).1
 
 /-- What the variables visible from `scope`'s parent read, without `scope`'s own: none at a root or a called root,
 whose start or call variables CIB sets after it subscribes (`PvmExecutionImpl.java:278-286`). -/
@@ -239,26 +184,76 @@ def enclosingContext (program : Program) (state : State) (scope : ScopeOccurrenc
   { variables := (parent.map (state.visible program)).getD [], nowMs := state.logicalTimeMs,
     bounds := program.options.bounds }
 
-/-- The start Event of an Event Sub-Process. -/
-def startEvent? (ctx : Ctx) (eventSubProcess : ElementId) : Option ElementId :=
-  (ctx.program.children (some eventSubProcess)).findSome? fun child => child.start?.map (·.1.id)
+/-- Open an Event-Based Gateway's arms inside the begin of its occurrence `host`: one subscription per arm, the catch
+Events the gateway's outgoing flows reach, attached to the occurrence in its scope occurrence. A Receive Task arm would
+need the work feature's wait and is refused (`gateway.eventBased.receiveArm` at admission). -/
+def gatewayArms (ctx : Ctx) (host : Occurrence) (payload : GatewayPayload) (state : State) : Outcome :=
+  payload.outgoing.foldlM (init := state) fun state flow =>
+    let arm := (ctx.program.target? flow).bind ctx.program.element? |>.bind fun target =>
+      target.event?.bind fun (header, event) => event.catch?.map (header.id, ·)
+    match arm with
+    | some (element, subscription) =>
+      subscribe ctx { values := state.evalContext ctx.program host.scope, jobPriority := ctx.program.jobPrioritySource element false }
+        state subscription element host.scope
+        (.arm host.id)
+    | none => .error (.unsupported "gateway-event-based-receive-arm")
 
-/-- `Signal.armScope`: open the start subscriptions of the Event Sub-Processes declared in the scope occurrence
-(`State.childrenOf`: a called root's are its called process's) as passive items on their start Events. A start that opens no item needs no start Event: a Compensation Event
-Sub-Process's trigger is carried by its `ScopeKind`. -/
-def armScope (ctx : Ctx) (scope : ScopeOccurrenceId) (state : State) : Outcome := do
-  let (state, boundaries) ← enabledBoundaries ctx scope state
-  subscribeAll ctx state boundaries (state.childrenOf ctx.program scope) fun state child =>
+/-- Open, when `boundaries` asks, what a begun occurrence's element attaches to it: an Activity's boundaries, or an
+Event-Based Gateway's arms (`gatewayArms`). -/
+def openHost (ctx : Ctx) (host : Occurrence) (boundaries : Bool) (state : State) : Outcome :=
+  if !boundaries then .ok state else
+  match (ctx.program.element? host.element).bind (·.envelope?) with
+  | none =>
+    match (ctx.program.element? host.element).bind (·.gateway?) with
+    | some (_, payload) => gatewayArms ctx host payload state
+    | none => .error (.semanticFailure .invariant "arm-without-envelope")
+  | some envelope =>
+    envelope.boundaries.foldlM (init := state) fun state boundary =>
+      let arming : Arming :=
+        { values := state.evalContext ctx.program (state.ownScope host.id host.scope),
+          names := state.evalContext ctx.program host.scope, repeats := !boundary.interrupting,
+          jobPriority := ctx.program.jobPrioritySource boundary.id false }
+      subscribe ctx arming state boundary.subscription boundary.id host.scope (.boundary host.id)
+
+/-- Open the item of an Event Sub-Process's start in `scope`, none for a start that opens none. Such a start needs no
+start Event: a Compensation Event Sub-Process's trigger is carried by its `ScopeKind`. -/
+def openStart (ctx : Ctx) (scope : ScopeOccurrenceId) (state : State) (start : Option ElementId)
+    (subscription : Subscription) (interrupting : Bool) : Outcome := do
+  let arming : Arming :=
+    { values := state.evalContext ctx.program scope, names := enclosingContext ctx.program state scope
+      repeats := !interrupting, jobPriority := start.bind (ctx.program.jobPrioritySource · false) }
+  match start, ← waitKind ctx arming subscription with
+  | some start, _ => subscribe ctx arming state subscription start scope .start
+  | none, none => .ok state
+  | none, some _ => .error (.semanticFailure .invariant "event-subprocess-without-start")
+
+/-- Open the Event Sub-Process starts of the scope occurrence `scope` (`State.childrenOf`: a called root's are its called
+process's) as passive items on their start Events. -/
+def openStarts (ctx : Ctx) (scope : ScopeOccurrenceId) (state : State) : Outcome :=
+  (state.childrenOf ctx.program scope).foldlM (init := state) fun state child =>
     match child.scope?.bind fun (header, payload) => (ctx.eventStart payload).map (header.id, ·) with
-    | none => .ok (state, none)
-    | some (eventSubProcess, subscription, interrupting) => do
-      let arming := { values := state.evalContext ctx.program scope, names := enclosingContext ctx.program state scope, repeats := !interrupting }
-      match startEvent? ctx eventSubProcess, ← waitKind ctx arming subscription with
-      | some start, _ => subscribe ctx arming state subscription start scope none true
-      | none, none => .ok (state, none)
-      | none, some _ => .error (.semanticFailure .invariant "event-subprocess-without-start")
+    | none => .ok state
+    | some (eventSubProcess, subscription, interrupting) =>
+      openStart ctx scope state (startEvent? ctx eventSubProcess) subscription interrupting
 
-/-! ## Root start triggers -/
+/-- `Hooks.openRoot`: open the root's Event Sub-Process starts. -/
+def openRoot (ctx : Ctx) (state : State) : Outcome :=
+  openStarts ctx State.root state
+
+/-- `Hooks.openBegun`: open, inside the begin of `host`, what its element attaches to it when `boundaries` asks
+(`openHost`), then the Event Sub-Process starts of the scope occurrence `opened` its entry entered (`openStarts`). The
+root's starts stand already when a root start begins, begun or stood as a job (`openRoot`, `Step.openRootStart`), and a
+called root's when its start's job ran, which its Call opened them beside (`Program.startStands`,
+`Feature.Work.Call.invoke`). -/
+def openBegun (ctx : Ctx) (host : Occurrence) (boundaries : Bool) (opened : Option ScopeOccurrenceId) (state : State) :
+    Outcome := do
+  let state ← openHost ctx host boundaries state
+  match opened with
+  | none => pure state
+  | some scope =>
+    if scope == State.root && (ctx.program.rootStart? host.element).isSome || ctx.program.startStands host.element then
+      pure state
+    else openStarts ctx scope state
 
 /-- The address a root Signal start subscribes to: its Signal's QName under `SignalNames.identifier` (BPMN 2.0.2
 Table 10.100), its name under `addresses`, which admission holds literal at a root start (`start.signalNameExpression`). -/
@@ -299,7 +294,9 @@ def fires (ctx : Ctx) (input : StartInput) (subscription : Option Subscription) 
 subscription writes. A Message delivery's correlation must be accepted (`SubscriptionsHooks.correlationAccepts`); the
 target rechecks it rather than trusting the population's selection (specification, global command). Its own variables
 follow the mapped outputs, as CIB's `setVariables` follows the payload (CIB-EXT-0025); `delivered` admits them only
-under `DeliveryVariables.installs`. -/
+under `DeliveryVariables.installs`. Every firing `Kernel.Step` hands on waits for its item (`Laws.State.FiredFits`), so
+`not-a-timer`, `not-a-message-subscription`, `not-a-signal-subscription` and `not-a-conditional-subscription` are
+unreachable from a well-formed state (`Laws.Subscriptions.admitFiring_timer` and its siblings); the checks stay. -/
 def admitFiring (hooks : SubscriptionsHooks) (ctx : Ctx) (subscription : Subscription) (item : OpenItem) (fired : Fired)
     (state : State) : Except Failure (State × List (String × Value)) :=
   let view := item.kind.view
@@ -337,19 +334,8 @@ def admitFiring (hooks : SubscriptionsHooks) (ctx : Ctx) (subscription : Subscri
   -- Only `Conditions.fireAll` fires a Conditional item, once its predicate held and its contest is resolved.
   | .condition _ => if view.conditional.isSome then .ok (state, []) else .error (.rejected "not-a-conditional-subscription")
 
-/-- A cycle Timer's next occurrence (`Timer.successor`: one period, or the next Cron match, after the deadline it fired
-at, never after the firing's own time), `none` once its count is spent or for a Timer that failed before, whose first
-failure armed it already, as CIB arms the next cycle's job when a cycle's job first fails
-(`RepeatingFailedJobListener.java:57-70`) and marks the failed one so its later run arms none (`TimerEntity.java:85-86`). -/
-def followUp (timer : TimerDetail) : Option TimerDetail :=
-  match timer.retries, timer.recurrence with
-  | none, some recurrence =>
-    (Timer.successor timer.deadlineMs recurrence).map fun (next, followed) =>
-      { deadlineMs := next, recurrence := some { recurrence with remaining := followed.remaining } }
-  | some _, _ | none, none => none
-
 /-- What remains of a fired subscription that does not interrupt: a Message subscription stays open with the same
-identity, a cycle Timer opens its next occurrence (`followUp`) keeping its attachment, and any other Timer closes. The
+identity, a cycle Timer opens its next occurrence (`TimerDetail.followUp`) keeping its attachment, and any other Timer closes. The
 result is the reservation the firing may begin, `none` when the item stays open, whose identity then remains the
 subscription's. -/
 def afterFiring (state : State) (item : OpenItem) : State × Option OccurrenceId :=
@@ -357,42 +343,102 @@ def afterFiring (state : State) (item : OpenItem) : State × Option OccurrenceId
   | none => (state, none)
   | some timer =>
     let closed := state.closeItem item.id
-    match followUp timer with
+    match timer.followUp with
     | none => (closed, some item.id.occurrence)
     | some next =>
-      ((closed.openSubscription (.timer next) item.element item.scope item.attachedTo item.passive).1, some item.id.occurrence)
+      ((closed.openSubscription (.timer next) item.element item.scope item.site).1, some item.id.occurrence)
 
-/-- A boundary fired: an interrupting one cancels its host, a non-interrupting one leaves it running; either way the
-boundary's occurrence begins and leaves on its flows in the host's scope (BPMN 2.0.2 §13.5.3, §10.5.6). -/
-def fireBoundary (hooks : SubscriptionsHooks) (ctx : Ctx) (boundary : Boundary) (item : OpenItem) (fired : Fired) (state : State) : Outcome := do
-  let (state, values) ← admitFiring hooks ctx boundary.subscription item fired state
+/-- A boundary marked `asyncBefore` fired (R-37): CIB writes the trigger's payload and cancels an interrupting boundary's
+host at the firing, then makes the boundary's start a job (`EventHandlerImpl.java:55-74`, `PvmExecutionImpl.java:632-648`).
+The host's withdrawal drops the fired item with its reservation, as it hangs on the host, a Message item that does not
+interrupt stays open with its own, and a non-interrupting Timer's reservation, which no begin takes, is cancelled once its
+item closes (a cycle Timer reopened first); the values are written outward from the item's scope occurrence, the
+host's, and the job stands there on the boundary's job counter (`SubscriptionsHooks.standBefore`), whose run begins the
+boundary afresh (`fireJob`). -/
+def standBoundary (hooks : SubscriptionsHooks) (ctx : Ctx) (boundary : Boundary) (host : OccurrenceId) (item : OpenItem)
+    (values : List (String × Value)) (state : State) : Outcome :=
+  let stood (fired : State) : Outcome :=
+    let written := fired.signal (.write item.scope values { rule := .outward, source := fired.scopeSource item.scope })
+    if written.stands item.scope then hooks.standBefore ctx boundary.id none item.scope written
+    else .error (.semanticFailure .invariant "boundary-scope-gone")
   if boundary.interrupting then
-    match item.attachedTo with
-    | none => .error (.semanticFailure .invariant "boundary-without-host")
-    | some host =>
-      if (state.occurrence? host).isNone then .error (.semanticFailure .invariant "boundary-host-gone")
-      else
-        .ok (boundary.fire (some host) (some item.id.occurrence) item.scope values
-          (((state.closeItem item.id).withdrawOccurrence host).withdrawHeldOf host))
+    if (state.occurrence? host).isNone then .error (.semanticFailure .invariant "boundary-host-gone")
+    else stood (((state.withdrawOccurrence host).withdrawHeldOf host).signal (.cancel host))
+  else
+    match afterFiring state item with
+    | (state, none) => stood state
+    | (state, some reserved) => stood (state.signal (.cancel reserved))
+
+/-- A boundary fired on its `host` (`ItemSite.boundary`): an interrupting one cancels its host, a non-interrupting one leaves
+it running; either way the boundary's occurrence begins and leaves on its flows in the host's scope (BPMN 2.0.2 §13.5.3,
+§10.5.6), or, where the boundary is marked `asyncBefore`, its job stands instead (`standBoundary`). Values that name a
+local of the host's own frame are refused (`hostLocalFree`); a Message delivery's local and triggered-scope values are
+written first (`boundaryTargets`). -/
+def fireBoundary (hooks : SubscriptionsHooks) (ctx : Ctx) (boundary : Boundary) (host : OccurrenceId) (item : OpenItem)
+    (fired : Fired) (state : State) : Outcome := do
+  let (state, values) ← admitFiring hooks ctx boundary.subscription item fired state
+  hostLocalFree state host values
+  let state ← boundaryTargets ctx boundary host item fired state
+  if boundary.envelope.asyncBefore then standBoundary hooks ctx boundary host item values state
+  else if boundary.interrupting then
+    if (state.occurrence? host).isNone then .error (.semanticFailure .invariant "boundary-host-gone")
+    else
+      .ok (boundary.fire (some host) (some item.id.occurrence) item.scope values
+        (((state.closeItem item.id).withdrawOccurrence host).withdrawHeldOf host))
   else
     let (state, reserved) := afterFiring state item
     .ok (boundary.fire none reserved item.scope values state)
 
-/-- A catch Event fired; an Event-Based Gateway arm also completes its gateway, which disarms the other arms. -/
-def fireCatch (hooks : SubscriptionsHooks) (ctx : Ctx) (subscription : Subscription) (item : OpenItem) (fired : Fired) (state : State) : Outcome := do
+/-- A catch Event fired; an Event-Based Gateway arm (`ItemSite.arm`) also completes its `gateway`, which disarms the other
+arms. CIB sets the values on the catch's own execution (`EventHandlerImpl.java:56-58`), so one of a name the catch's
+frame holds (R-16) is that local and ends with the catch; the others are written outward. A Message delivery's local and
+triggered-scope values are written first (`catchTargets`). -/
+def fireCatch (hooks : SubscriptionsHooks) (ctx : Ctx) (subscription : Subscription) (gateway : Option OccurrenceId)
+    (item : OpenItem) (fired : Fired) (state : State) : Outcome := do
   let (state, values) ← admitFiring hooks ctx subscription item fired state
+  let state ← catchTargets ctx gateway item fired state
   let state := state.closeItem item.id
-  let state := match item.attachedTo with
-    | some gateway => (state.disarm gateway).signal (.complete gateway (.flows []) [] .outward)
+  let state := match gateway with
+    | some gateway => (state.disarm gateway).signal (.complete gateway (.flows []) (.values []) .outward)
     | none => state
-  .ok (state.signal (.complete item.id.occurrence .outgoing values .outward))
+  let held := ((state.localScope? item.id.occurrence).map state.ownVariables).getD []
+  let outward := values.filter fun (name, _) => !held.any (·.1 == name)
+  .ok (state.signal (.complete item.id.occurrence .outgoing (.values outward) .outward))
+
+/-- An Event Sub-Process marked `asyncBefore` fired (R-06, `Program.standsParent`): CIB writes the trigger's payload and
+interrupts the scope occurrence an interrupting one fires in at the firing (`EventHandlerImpl.java:56-62`,
+`PvmAtomicOperationInterruptScope.java:42`), then makes the Event Sub-Process's start a job
+(`AsyncContinuationJobHandler.java:132-135`). An interrupting one's firing clears that occurrence as its begin would
+(`Ctx.interruptInside`, `Proofs.Step.registered_firingInterrupts`), the fired item and its reservation with it, as
+they lie there, so its begin clears nothing (`Scopes.enterSubProcess`); a non-interrupting one's item stays open, and a
+closed Timer's reservation, which no begin takes, is cancelled (a cycle Timer reopened first), as a marked start's and
+boundary's are (R-37). The
+values are written outward from the item's scope occurrence and the job stands there on the Event Sub-Process's job counter (`SubscriptionsHooks.standBefore`), whose run begins it afresh
+(`fireJob`), unreserved. Its runtime checks never fail from a well-formed state
+(`Proofs.Step.registered_firingPlaced`). -/
+def standFired (hooks : SubscriptionsHooks) (ctx : Ctx) (eventSubProcess : ElementId) (interrupting : Bool)
+    (item : OpenItem) (values : List (String × Value)) (state : State) : Outcome :=
+  let stood (fired : State) : Outcome :=
+    hooks.standBefore ctx eventSubProcess none item.scope
+      (fired.signal (.write item.scope values { rule := .outward, source := fired.scopeSource item.scope }))
+  if !state.stands item.scope then .error (.semanticFailure .invariant "event-subprocess-scope-gone")
+  else if interrupting then stood (ctx.interruptInside item.scope [] none state)
+  else
+    match afterFiring state item with
+    | (state, none) => stood state
+    | (state, some reserved) => stood (state.signal (.cancel reserved))
 
 /-- An Event Sub-Process start fired: an interrupting start closes and at once withdraws the boundaries of the
 Sub-Process it interrupts (`State.withdrawHost`, CIB-INT-0044) and every item inside its scope occurrence, so a later
 receiver of the same stimulus finds them gone; a non-interrupting one continues as `afterFiring` says. The scopes
-feature starts the occurrence, which begins the start Event with the reservation, if any; the values
-the firing admitted are written outward from the new occurrence once it is entered (`Step.writeStart`), never installed
-as its locals. -/
+feature starts the occurrence, which begins the start Event with the reservation, if any; the values the firing admitted
+are written outward from the new occurrence once it is entered (`Step.writeStart`), never installed as its locals; a
+Message delivery's triggered-scope values ride the begin (`BeginRequest.locals`) and are installed as the new
+occurrence's own (`Step.installLocals`), its local ones written first (`eventStartTargets`). A start that stands its
+`asyncBefore` as a job (`Program.standingScopeStart?`, R-37) hands the Event Sub-Process no reservation, since the job's
+run begins the start afresh: an interrupting one's reservation goes with the scope occurrence it clears, as it lies
+there; a closed Timer's, which nothing would clear, is cancelled. An Event Sub-Process that stands its own `asyncBefore`
+(`Program.standsParent`, R-06) fires through `standFired`. -/
 def fireEventStart (hooks : SubscriptionsHooks) (ctx : Ctx) (eventSubProcess : ElementId) (item : OpenItem) (fired : Fired) (state : State) :
     Outcome := do
   let start := (ctx.program.element? eventSubProcess).bind (·.scope?) |>.bind fun (_, payload) => ctx.eventStart payload
@@ -400,60 +446,108 @@ def fireEventStart (hooks : SubscriptionsHooks) (ctx : Ctx) (eventSubProcess : E
   | none => .error (.semanticFailure .invariant "event-start-without-event-subprocess")
   | some (subscription, interrupting) =>
     let (state, values) ← admitFiring hooks ctx subscription item fired state
-    let (state, inner) :=
-      if interrupting then
-        ((((state.closeItem item.id).withdrawHost item.scope).withdrawInside item.scope).withdrawHeld item.scope,
-          some item.id.occurrence)
-      else afterFiring state item
-    .ok (state.signal (.begin { element := eventSubProcess, scope := item.scope, writes := values, inner }))
+    let state ← eventStartTargets ctx eventSubProcess item fired state
+    let standing := ctx.program.standingScopeStart? eventSubProcess == some item.element
+    let locals := (firedTargets fired).2
+    if ctx.program.standsParent eventSubProcess then standFired hooks ctx eventSubProcess interrupting item values state
+    else if interrupting then
+      let cleared := (((state.closeItem item.id).withdrawHost item.scope).withdrawInside item.scope).withdrawHeld item.scope
+      .ok (cleared.signal (.begin { element := eventSubProcess, scope := item.scope, writes := values, locals
+                                    inner := if standing then none else some item.id.occurrence }))
+    else
+      let (state, inner) := afterFiring state item
+      if standing then
+        let dropped := inner.elim state fun reserved => state.signal (.cancel reserved)
+        .ok (dropped.signal (.begin { element := eventSubProcess, scope := item.scope, writes := values, locals }))
+      else .ok (state.signal (.begin { element := eventSubProcess, scope := item.scope, writes := values, inner, locals }))
+
+/-- A Multi-Instance instance's job ran (R-01): its item closes and the instance's staged reservation, which the job
+stands on, begins in the instance's scope occurrence, continuing into its body as the reservation says. The run is its
+input's first work (`Laws.State.InputStart`), so it is the input's only start of the element (`BeginsInOrder`). -/
+def fireInstance (item : OpenItem) (state : State) : Outcome :=
+  match state.occurrence? item.id.occurrence with
+  | some held =>
+    let request : BeginRequest :=
+      { element := item.element, scope := item.scope, continuation := held.continuation, reserved := some held.id }
+    .ok ((state.closeItem item.id).signal (.begin request))
+  | none => .error (.semanticFailure .invariant "job-instance-without-anchor")
 
 /-- An asynchronous continuation's job ran (PLAN:J design D): its item closes and its anchor, an unbegun reservation on the
 element's job counter, completes, whose facts the published journal drops (`Host.publicJournal`). An `after` job's
 anchor leaves by the flow the job stands for, so the completion's outflow moves a fresh token on it, which passes the
 `asyncAfter` its anchor's counter stood for (`Flow.leaveBy`); a `before` job's leaves by none, and the element begins
-afresh where the job stood, arriving by the flow the arrival came by. A flow the element does not list, or one that
-does not end at it, is an invariant failure. -/
+afresh where the job stood, arriving by the flow that opened the job, if any. A `finish` job's anchor leaves by none, which ends
+the path where its element has no outgoing flow, so the scope's idle check ends the scope or the instance in this run, as
+CIB's deferred `ACTIVITY_END` does (`PvmAtomicOperationActivityEnd.java:75-106`). A boundary's job reads the boundary's
+own flows (`Program.outgoing?`). A flow the element or boundary does not list, one that does not end at it, or a
+`finish` job of an element or boundary with an outgoing flow is an invariant failure. -/
 def fireJob (ctx : Ctx) (item : OpenItem) (job : JobDetail) (state : State) : Outcome :=
-  let element := ctx.program.element? item.element
+  let outgoing := ctx.program.outgoing? item.element
   match job.phase with
   | .after flow =>
-    if element.any (·.outgoing.contains flow) then
-      .ok ((state.closeItem item.id).signal (.complete item.id.occurrence (.flows [flow]) [] .outward))
+    if outgoing.any (·.contains flow) then
+      .ok ((state.closeItem item.id).signal (.complete item.id.occurrence (.flows [flow]) (.values []) .outward))
     else .error (.semanticFailure .invariant "job-flow-unlisted")
   | .before incoming =>
-    if ctx.program.target? incoming == some item.element then
-      .ok (((state.closeItem item.id).signal (.complete item.id.occurrence (.flows []) [] .outward)).signal
-        (.begin { element := item.element, scope := item.scope, incoming := some incoming }))
+    if incoming.all (ctx.program.target? · == some item.element) then
+      let completed := (state.closeItem item.id).signal (.complete item.id.occurrence (.flows []) (.values []) .outward)
+      match ctx.program.boundary? item.element with
+      -- A boundary's job (R-37, `standBoundary`) runs the boundary afresh in its host's scope occurrence, leaving by
+      -- its flows, as its firing would have without the mark.
+      | some (_, boundary) => .ok (completed.signal (.occur item.element item.scope (.flows boundary.outgoing) [] .outward))
+      | none => .ok (completed.signal (.begin { element := item.element, scope := item.scope, incoming }))
     else .error (.semanticFailure .invariant "job-arrival-elsewhere")
+  | .finish =>
+    if outgoing.any (·.isEmpty) then
+      .ok ((state.closeItem item.id).signal (.complete item.id.occurrence (.flows []) (.values []) .outward))
+    else .error (.semanticFailure .invariant "job-finish-with-outflow")
+  -- An instance's `asyncAfter` job (R-04) completes its anchor by no flow, whose continuation counts the instance.
+  | .counted => .ok ((state.closeItem item.id).signal (.complete item.id.occurrence (.flows []) (.values []) .outward))
+  -- An instance's job stands at the `staged` site, which `trigger` hands to `fireInstance`
+  -- (`Laws.Subscriptions.fireJob_unstaged`).
+  | .staged => .error (.semanticFailure .invariant "job-instance-at-job-site")
+  -- A Signal delivery job stands at the `delivery` site, which `trigger` hands to `fireDelivery`
+  -- (`Laws.Subscriptions.fireJob_undelivered`).
+  | .delivery => .error (.semanticFailure .invariant "job-delivery-at-job-site")
+  -- A Compensation Event Sub-Process's job (R-07) stands in its handler context, whose key is the handler's child key of
+  -- the run's (`JobPhase.Stands`): its anchor completes by no flow and the handler begins afresh there, continuing
+  -- into that run. A key of another shape is unreachable (`Laws.Subscriptions.fireJob_handler`).
+  | .handler =>
+    match item.scope.parent?, item.scope.segments.head? with
+    | some run, some segment =>
+      if segment.element == item.element then
+        .ok (((state.closeItem item.id).signal (.complete item.id.occurrence (.flows []) (.values []) .outward)).signal
+          (.begin { element := item.element, scope := item.scope
+                    continuation := .compensation (state.publishedIn ctx.program run) }))
+      else .error (.semanticFailure .invariant "job-handler-elsewhere")
+    | _, _ => .error (.semanticFailure .invariant "job-handler-without-run")
 
 /-- `Hooks.setJobRetries`: the job or Timer item keeps waiting with `retries` left, CIB's `JobEntity#setRetries`
-(`JobEntity.java:312-330`), due at `dueMs` when a retry cycle moved it (`failedRun`; a Timer's deadline is its job's due
-date): a fall to none opens its incident, as its next generation (`JobDetail.failures`,
+(`JobEntity.java:312-330`); a run that failed (`failed`) leaves its failure on it, and is due again where a retry cycle
+moved it (`failedRun`; a Timer's deadline is its job's due date): a fall to none opens its incident, as its next generation (`JobDetail.failures`,
 `TimerDetail.failures`), whose cancellation the profile fixes now, as an effect incident's (`Feature.Work.effectResult`);
 a rise above none resolves it, and nothing holds a job's open (`JobDetail.incidentHeld`). A cycle Timer's first failure
-also arms its next occurrence (`followUp`), on the subscription the Timer's element is, a boundary or a start Event. -/
-def setJobRetries (ctx : Ctx) (item : OpenItem) (retries : Nat) (dueMs : Option Nat) (state : State) : Outcome :=
+also arms its next occurrence (`TimerDetail.followUp`), at the Timer's own site. -/
+def setJobRetries (ctx : Ctx) (item : OpenItem) (retries : Nat) (failed : Option FailedRun) (state : State) : Outcome :=
+  let dueMs := failed.bind (·.dueMs)
   match item.kind.view.job, item.kind.view.timer with
   | some job, _ =>
     let opens := retries == 0 && job.retries != some 0
     .ok (state.rekindItem item.id (.job { job with
       retries := some retries, dueMs := dueMs.getD job.dueMs, incidentHeld := false
+      lastFailure := (failed.map (·.failure)) <|> job.lastFailure
       failures := if opens then job.failures + 1 else job.failures
       cancellable := if opens then ctx.program.options.incidentProcessCancellation else job.cancellable }))
   | none, some timer =>
     let opens := retries == 0 && timer.retries != some 0
-    let failed : OpenKind := .timer { timer with
+    let waiting : OpenKind := .timer { timer with
       deadlineMs := dueMs.getD timer.deadlineMs, retries := some retries
+      lastFailure := (failed.map (·.failure)) <|> timer.lastFailure
       failures := if opens then timer.failures + 1 else timer.failures
       cancellable := if opens then ctx.program.options.incidentProcessCancellation else timer.cancellable }
-    match followUp timer with
-    | none => .ok (state.rekindItem item.id failed)
-    | some next =>
-      match ctx.program.boundary? item.element, (ctx.program.element? item.element).bind (·.start?) with
-      | none, none => .error (.semanticFailure .invariant "timer-follow-up-without-subscription")
-      | some _, _ | none, some _ =>
-        .ok ((state.openSubscription (.timer next) item.element item.scope item.attachedTo item.passive).1.rekindItem
-          item.id failed)
+    match timer.followUp with
+    | none => .ok (state.rekindItem item.id waiting)
+    | some next => .ok ((state.openSubscription (.timer next) item.element item.scope item.site).1.rekindItem item.id waiting)
   | none, none => .error (.semanticFailure .invariant "job-retries-without-job")
 
 /-- Whether the item is a job, an asynchronous continuation's or a Timer's, without retries left. CIB's job executor
@@ -471,39 +565,109 @@ def jobDue (fired : Fired) (dueMs : Nat) (state : State) : Bool :=
   | .timer at_ => at_ == dueMs && dueMs ≤ state.logicalTimeMs
   | .message _ | .signal _ | .condition _ => false
 
-/-- `Hooks.trigger`: an item without retries left is refused (`retriesExhausted`); otherwise the item's element is a
-boundary, a catch Event or an Event Sub-Process start Event, or the item is an asynchronous continuation's job
-(`fireJob`), which fires only when due (`jobDue`). -/
+/-- Whether `fired` is a Signal thrown with `camunda:async` (`SignalReach.scheduled`). -/
+def scheduledSignal : Fired → Bool
+  | .signal firing =>
+    match firing.trigger with
+    | .signal _ .scheduled => true
+    | .signal _ .targeted | .signal _ .broadcast | .message _ => false
+  | .timer _ | .message _ | .condition _ => false
+
+/-- A Signal thrown with `camunda:async` at a catch Event or an Event-Based Gateway arm (R-35): a delivery job on the
+catch's job counter, due now, hanging on `host`, the catch's occurrence or the gateway's, so it goes with it. CIB creates
+one per subscription that declares a job, the intermediate catch's (`BpmnParse.java:3506-3527`), and drops the payload,
+which its run does not carry (CIB-EXT-0073). Where CIB keeps the job once its subscription is gone and its execution
+survives, running it as a no-op (`ProcessEventJobHandler.java:42-45`), the kernel withdraws it with its host
+(CIB-LIM-0181). The host is begun in the item's scope occurrence, the catch's own wait being opened for its begun
+occurrence (`State.openItem`) and an arm's gateway its attachment, so the check is unreachable from a well-formed state
+(`Laws.Subscriptions.scheduleDelivery_hosted`). -/
+def scheduleDelivery (item : OpenItem) (host : OccurrenceId) (state : State) : Outcome :=
+  match state.occurrence? host with
+  | some held =>
+    if held.begun && held.scope == item.scope then
+      .ok (state.openSubscription (.job { phase := .delivery, dueMs := state.logicalTimeMs }) item.element item.scope
+        (.delivery held.id)).1
+    else .error (.semanticFailure .invariant "delivery-host-unbegun")
+  | none => .error (.semanticFailure .invariant "delivery-host-unbegun")
+
+/-- The Signal item a delivery job at `element` on `host` delivers to: the catch's own wait or the gateway's arm there. -/
+def deliveryTarget (state : State) (element : ElementId) (host : OccurrenceId) : Option (OpenItem × SignalWaitDetail) :=
+  (itemList state.openItems).findSome? fun item =>
+    if item.element == element && (item.id.occurrence == host || item.attachedTo == some host) then
+      item.kind.view.signal.map (item, ·)
+    else none
+
+/-- A Signal delivery job's run (R-35): its anchor completes by no flow and the Signal item it delivers to fires with no
+variables, as `eventReceived(null, false)` delivers none (`ProcessEventJobHandler.java:42-45`, `SignalEventHandler.java:61-73`).
+With that item gone the run fires nothing, as CIB's job runs as a no-op once its subscription is gone (`:42-45`). -/
+def fireDelivery (item : OpenItem) (host : OccurrenceId) (state : State) : Outcome :=
+  let completed := (state.closeItem item.id).signal (.complete item.id.occurrence (.flows []) (.values []) .outward)
+  match deliveryTarget state item.element host with
+  | some (target, detail) => .ok (completed.signal (.fire target.id (.signal { trigger := .signal detail.address .broadcast })))
+  | none => .ok completed
+
+/-- `Hooks.trigger`: an item without retries left is refused (`retriesExhausted`); otherwise the item's site says what
+fired: an asynchronous continuation's job (`fireJob`), which fires only when due (`jobDue`), a boundary on its host, an
+Event-Based Gateway arm or a catch Event's own wait, or an Event Sub-Process start. A site whose element the program
+does not declare as that site's is an invariant failure. Only a Timer's fire waits for a job, so `job-not-due` refuses
+no other firing from a well-formed state (`Laws.Subscriptions.job_fired`); the check stays. -/
 def trigger (hooks : SubscriptionsHooks) (ctx : Ctx) (item : OpenItem) (fired : Fired) (state : State) : Outcome :=
   if retriesExhausted item.kind.view then .error (.rejected "job-retries-exhausted") else
-  match item.kind.view.job with
-  | some job => if jobDue fired job.dueMs state then fireJob ctx item job state else .error (.rejected "job-not-due")
-  | none =>
-  match ctx.program.boundary? item.element with
-  | some (_, boundary) => fireBoundary hooks ctx boundary item fired state
-  | none =>
-    let element := ctx.program.element? item.element
-    let catchEvent := element.bind (·.event?) |>.bind fun (_, event) => event.catch?
-    let eventStart := element.bind (·.start?) |>.bind fun (header, _) => header.parent
-    match catchEvent, eventStart with
-    | some subscription, _ => fireCatch hooks ctx subscription item fired state
-    | none, some eventSubProcess => fireEventStart hooks ctx eventSubProcess item fired state
-    | none, none => .error (.semanticFailure .invariant "trigger-without-subscription")
+  let element := ctx.program.element? item.element
+  let catchEvent := element.bind (·.event?) |>.bind fun (_, event) => event.catch?
+  match item.site with
+  | .job =>
+    match item.kind.view.job with
+    | some job => if jobDue fired job.dueMs state then fireJob ctx item job state else .error (.rejected "job-not-due")
+    | none => .error (.semanticFailure .invariant "trigger-without-subscription")
+  | .staged =>
+    match item.kind.view.job with
+    | some job => if jobDue fired job.dueMs state then fireInstance item state else .error (.rejected "job-not-due")
+    | none => .error (.semanticFailure .invariant "trigger-without-subscription")
+  | .boundary host =>
+    match ctx.program.boundary? item.element with
+    | some (_, boundary) => fireBoundary hooks ctx boundary host item fired state
+    | none => .error (.semanticFailure .invariant "trigger-without-subscription")
+  | .arm gateway =>
+    match catchEvent with
+    | some subscription =>
+      if scheduledSignal fired then scheduleDelivery item gateway state
+      else fireCatch hooks ctx subscription (some gateway) item fired state
+    | none => .error (.semanticFailure .invariant "trigger-without-subscription")
+  | .wait =>
+    match catchEvent with
+    | some subscription =>
+      if scheduledSignal fired then scheduleDelivery item item.id.occurrence state
+      else fireCatch hooks ctx subscription none item fired state
+    | none => .error (.semanticFailure .invariant "trigger-without-subscription")
+  | .start =>
+    match element.bind (·.start?) |>.bind fun (header, _) => header.parent with
+    | some eventSubProcess => fireEventStart hooks ctx eventSubProcess item fired state
+    | none => .error (.semanticFailure .invariant "trigger-without-subscription")
+  -- A timeout's Timer stands at its User Task, whose firings `Step.fireItem` hands to `Hooks.triggerActivity`.
+  | .timeout _ _ => .error (.semanticFailure .invariant "trigger-without-subscription")
+  | .delivery host =>
+    match item.kind.view.job with
+    | some job => if jobDue fired job.dueMs state then fireDelivery item host state else .error (.rejected "job-not-due")
+    | none => .error (.semanticFailure .invariant "trigger-without-subscription")
 
-/-- `Hooks.arriveCatch`: the catch Event's occurrence waits on its subscription. -/
-def arriveCatch (ctx : Ctx) (_ : Header) (_ : EventPayload) (subscription : Subscription) (occurrence : Occurrence)
-    (state : State) : Outcome := do
-  match ← waitKind ctx { values := state.evalContext ctx.program occurrence.scope } subscription with
-  | some kind =>
-    let (state, key) := state.openItemKey kind occurrence
-    match state.openItems[key]? with
-    | some item => do
-      let (state, fires) ← armed ctx subscription item state
-      pure (if fires then fireAll none [item] state else state)
-    | none => .ok state
+/-- `Hooks.openCatch`: the catch Event's occurrence waits on its subscription, its item opened and not yet evaluated. What
+the subscription needs reads the catch's frame where the begin entered it first, which it does for a Timer alone
+(`Step.eventEntry`). -/
+def openCatch (ctx : Ctx) (subscription : Subscription) (occurrence : Occurrence) (state : State) : Outcome := do
+  let inside := state.ownScope occurrence.id occurrence.scope
+  let arming : Arming :=
+    { values := state.evalContext ctx.program inside, jobPriority := ctx.program.jobPrioritySource occurrence.element false }
+  match ← waitKind ctx arming subscription with
+  | some kind => .ok (state.openItem kind occurrence)
   -- Admission refuses every trigger reaching here (`event.catch.error`, `.escalation`, `.compensation`, `.cancel`); the
   -- code names the first.
   | none => .error (.unsupported "event-catch-error")
+
+/-- `Hooks.behaveCatch`: the catch Event's own item, evaluated once where it is Conditional and fired when it holds. -/
+def behaveCatch (ctx : Ctx) (occurrence : Occurrence) (state : State) : Outcome := do
+  let (state, fired) ← evaluateItems ctx (state.ownItems occurrence.id) state
+  pure (fireAll none fired state)
 
 /-- `Hooks.leave`: a completing occurrence's attached items go. -/
 def leave (_ : Ctx) (occurrence : Occurrence) (state : State) : Outcome :=

@@ -8,8 +8,8 @@
  * entries in the FEEL unary-test subset whose kinds agree with their `typeRef`s. A refusal carries a stable code.
  */
 import {
-  BusinessRuleTask, CallBindingTag, MappingDialect, ValueSourceTag, assertNever, firstOf, parseJavaInt, programDecision, utf8ByteSize,
-  withinJavaInt, type Bounds, type Envelope, type Program, type RuleWork,
+  BusinessRuleTask, CallBindingTag, MappingDialect, ValueSourceTag, assertNever, firstOf, parseJavaInt, programCaller, programDecisionFor, utf8ByteSize,
+  withinJavaInt, type Bounds, type Envelope, type Header, type Program, type RuleWork,
 } from "../../il/types.js";
 import {
   DecisionLogicTag,
@@ -268,7 +268,12 @@ function decision(bounds: Bounds, entry: Decision): string | null {
   return assertNever(entry.logic);
 }
 
+/**
+ * Lean's `resource`. A resource's tenant is refused as a process definition's is (`definitionBinding`): the population
+ * has one tenant, and a Business Rule Task selects within its caller's (`CallerRef`, CIB-LIM-0033, R-N2).
+ */
 function resource(bounds: Bounds, entry: DecisionResource): string | null {
+  if (entry.tenant !== null) return "process.definition.binding";
   if (entry.namespace !== dmn13) return "decision.namespace";
   if (entry.expressionLanguage !== null && entry.expressionLanguage !== feel13) return "decision.expressionLanguage";
   return firstOf(entry.decisions, (each) => decision(bounds, each));
@@ -287,7 +292,7 @@ export function resources(program: Program): string | null {
  * carries, the latest binding, no tenant, and a result variable CIB does not write onto the task's transient
  * `decisionResult` local (`DecisionEvaluationUtil.java:79-87`).
  */
-export function task(program: Program, work: RuleWork, envelope: Envelope): string | null {
+export function task(program: Program, header: Header, work: RuleWork, envelope: Envelope): string | null {
   if (program.options.businessRuleTask === BusinessRuleTask.Refused) return "work.rule";
   if ([...envelope.inputs, ...envelope.outputs].some((mapping) => mapping.dialect === MappingDialect.DataAssociation)) {
     return "work.rule.dataAssociation";
@@ -298,7 +303,7 @@ export function task(program: Program, work: RuleWork, envelope: Envelope): stri
     case ValueSourceTag.Literal:
       return binding(work) ?? (work.tenant !== null ? "work.rule.tenant"
         : work.resultVariable === "decisionResult" ? "work.rule.resultVariable"
-        : programDecision(program, work.decision.value) === null ? "work.rule.decisionMissing"
+        : programDecisionFor(program, programCaller(program, header), work) === null ? "work.rule.decisionMissing"
         : null);
   }
   return assertNever(work.decision);

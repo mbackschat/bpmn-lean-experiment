@@ -5,26 +5,31 @@
  * pair, two races only the adaptive Signal broadcast and removal reach, the B1 loop-item twin, the two over-refusal
  * classes R1 and R2 the spike found after the A5 correction, the documented Signal-resumption bound the first hosted
  * hunt drew (seed 1008), the documented bounds the widened generator's hunts drew (a Call's output while its called
- * instance waits, the work after an Inclusive join, a value-blind equality), and two refusals the narrowed entries "work
- * after a join" and "held body release" must not explain; a seeded row shows
+ * instance waits, the work after an Inclusive join, a value-blind equality or opening), and two refusals the narrowed entries "work
+ * after a join" and "held body release" must not explain; one row pins the failures the order still chooses between; a seeded row shows
  * the gate fails F7, the loop-item under-refusal of the uncorrected A5 design; and a fixed seed's generated shapes must
- * hold no admitted race. The hosted job (`schedule-oracle.hosted-test.ts`) rotates seeds and runs the scenario corpus.
+ * hold no admitted race, those that end a compensating Event Sub-Process beside its handlers and those that open a
+ * Conditional subscription beside a write of the name it reads included, nor must the joins
+ * of one round commit two results when the order they fire in is drawn (DC16).
+ * The hosted job (`schedule-oracle.hosted-test.ts`) rotates seeds and runs the scenario corpus.
  */
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { test, type TestContext } from "node:test";
 
 import {
-  activity, base, boundary, callWork, catchEvent, definitionRef, end, eventSubProcess, flow, gateway, literalValue, loop, mapping, model, scope, signal,
+  activity, base, boundary, callWork, catchEvent, definitionRef, duration, end, eventSubProcess, flow, gateway, literalValue, loop, mapping, model, scope, signal,
   signalThrow, start,
   text as literalText, throwing, userWork, variable, wired, withOptions, writer,
 } from "../../kernel/test/admission-refusal-support.ts";
 import {
-  bodyBesideWriters, boundariesInLine, boundaryOfHeld, conditionalsInLine, disjointConditions, heldBeforeConditional, loopItemRedeclared,
+  bodyBesideWriters, boundariesInLine, boundaryOfHeld, conditionalsInLine, disjointConditions, heldBeforeConditional, hostsBesideWriter, loopItemRedeclared, openedBesideWriter,
   whenPresent,
 } from "../../kernel/test/a5-pairing-witnesses.ts";
+import { arrivalBesideRound, jobReachesJoin, writeBesideCondition } from "../../kernel/test/join-round-witnesses.ts";
+import { FailureTag, HaltTag, type Program } from "@bpmn-lean/kernel";
 import { Action, admissionOf, checkedCodes, classify, type Classified } from "./schedule-oracle-gate.ts";
-import { checkModel, declaringAll, programOf, RaceTier, type Bounds, type ModelVerdict, type Stimulus } from "./schedule-oracle.ts";
-import { shapes } from "./schedule-oracle-shapes.ts";
+import { checkModel, declaringAll, everyOrder, outcomeUnder, programOf, RaceTier, type Bounds, type ModelVerdict, type Stimulus } from "./schedule-oracle.ts";
+import { openedBounds, openedShapes, roundShapes, shapes, undoneShapes, type Shape } from "./schedule-oracle-shapes.ts";
 
 type Json = Record<string, unknown>;
 type Model = (program: Json) => Json;
@@ -65,6 +70,22 @@ for (const [name, control, twin, twinAction] of pairs) {
   });
 }
 
+/**
+ * A write that can only make a condition true fires it whether the boundary opens before the write or after, but under
+ * another unit (`hostsBesideWriter`): the order two such firings' work is numbered in then depends on the schedule.
+ */
+test("schedule oracle: two Conditional boundaries opened beside a write that can only make them true number their work by the schedule", () => {
+  const bounds: Bounds = { depth: 1, cap: 5040, total: 50_000 };
+  const admitted = judged(declared(hostsBesideWriter("other")), bounds);
+  assert.equal(admitted.code, null);
+  assert.equal(admitted.verdict.tier, RaceTier.None, admitted.verdict.racing ?? "");
+  assert.equal(admitted.verdict.truncated, false);
+  for (const refused of [judged(declared(hostsBesideWriter("go")), bounds), judged(declared(openedBesideWriter(2, "go")), { depth: 0, cap: 400, total: 400 })]) {
+    assert.equal(refused.code, "flow.concurrentWrite");
+    assert.equal(refused.verdict.tier, RaceTier.Journal);
+  }
+});
+
 test("schedule oracle: F1's twin races in no order while A5b holds the body for good", () => {
   // A5 defers a held Multi-Instance body's release to stage A5b, so no write releases the twin's body and the refusal
   // guards a race the runtime cannot reach yet: the allowlist names it.
@@ -93,6 +114,34 @@ test("schedule oracle: a Signal catch before a split writing one name: admission
   assert.equal(refused.verdict.tier, RaceTier.Data);
   assert.equal(refused.classified.action, Action.Agree);
   assert.match(refused.verdict.racing ?? "", /broadcast\(K\)/);
+});
+
+/**
+ * A fork into `W1` and `W2`, writers of the list `a`: `W1` leaves it `[x, y]`, `W2` `[x, y]` when not `reversed`, else
+ * `[y, x]`, so the order the writers run in decides which order of the list the instance ends with.
+ */
+const listWriters = (reversed: boolean): Model => (program) => {
+  const listWriter = (id: string, items: string[]): [Json[], Json[]] => [[
+    scope(id, "embedded", {}, { outputs: [mapping("a", literalValue({ kind: "stringList", value: items }))] }, null),
+    start(`${id}S`, null, [], id), end(`${id}E`, "none", id),
+  ], [flow(`${id}s`, `${id}S`, `${id}E`)]];
+  const [first, firstInner] = listWriter("W1", ["x", "y"]);
+  const [second, secondInner] = listWriter("W2", reversed ? ["y", "x"] : ["x", "y"]);
+  return model([start("S"), gateway("F", "parallel"), ...first, ...second, end("E1"), end("E2")],
+    [flow("s", "S", "F"), flow("f1", "F", "W1"), flow("f2", "F", "W2"), flow("w1", "W1", "E1"), flow("w2", "W2", "E2"), ...firstInner, ...secondInner])(program);
+};
+
+test("schedule oracle: two writers leaving a list in opposite orders race in data, and a list is ordered data", () => {
+  const same = judged(declared(listWriters(false)), fixedBounds);
+  assert.equal(same.code, "flow.concurrentWrite");
+  // The list is the same either way, but the writer that runs first creates the variable and the other updates it.
+  assert.equal(same.verdict.tier, RaceTier.Journal);
+  const reversed = judged(declared(listWriters(true)), fixedBounds);
+  assert.equal(reversed.code, "flow.concurrentWrite");
+  assert.equal(reversed.verdict.tier, RaceTier.Data);
+  assert.equal(reversed.classified.action, Action.Agree);
+  const admittedClaim = classify(declared(listWriters(true)), { code: null, refusals: [] }, reversed.verdict);
+  assert.equal(admittedClaim.action, Action.Fail);
 });
 
 /**
@@ -127,7 +176,7 @@ const callBesideSignalThrow = (catches: boolean): Model => (program) => ({
     end("E2"), start("QS"), catches ? catchEvent("QW", signal()) : activity("QW", userWork()), end("QE")],
   [flow("s", "S", "F"), flow("fa", "F", "A"), flow("a", "A", "E1"), flow("fx", "F", "X"), flow("x", "X", "E2"), flow("q1", "QS", "QW"),
     flow("q2", "QW", "QE")])(program),
-  processes: [{ definition: definitionRef("Q"), children: ["QS", "QW", "QE"], variables: [], executable: true, declarations: [], priorities: { job: null, task: null } }],
+  processes: [{ definition: definitionRef("Q"), children: ["QS", "QW", "QE"], variables: [], executable: true, declarations: [], priorities: { job: null, task: null }, listeners: [] }],
 });
 
 test("schedule oracle: a Call whose called process waits at a Signal catch beside a Signal throw: admission refuses the twin it races in", () => {
@@ -202,7 +251,7 @@ const callOutputBesideHeld = (parts: Json[], flows: Json[], ends: boolean): Mode
     ...(ends ? [end("E1"), end("E2")] : []), ...parts, start("QS"), activity("QU", userWork()), end("QE")],
   [flow("s", "S", "F"), flow("fh", "F", "H"), flow("fa", "F", "A"), ...(ends ? [flow("h", "H", "E1"), flow("a", "A", "E2")] : []), ...flows,
     flow("q1", "QS", "QU"), flow("q2", "QU", "QE")])(program),
-  processes: [{ definition: definitionRef("Q"), children: ["QS", "QU", "QE"], variables: [], executable: true, declarations: [], priorities: { job: null, task: null } }],
+  processes: [{ definition: definitionRef("Q"), children: ["QS", "QU", "QE"], variables: [], executable: true, declarations: [], priorities: { job: null, task: null }, listeners: [] }],
 });
 
 /** `H` and `A` meet at the join `J`, then a User Task `U` whose begin counts nothing. */
@@ -261,6 +310,8 @@ for (const [name, shape, entry, owner] of [
   ["a Call writing the name a held task beside it reads while its called process waits", callOutputBesideHeld([], [], true),
     "Call output while the called instance waits", "FLOW-SEMANTICS-SPEC"],
   ["a writer after the Inclusive join of a conditioned writer and a User Task", workAfterInclusiveJoin, "work after a join", "#162"],
+  ["a Conditional boundary opened once beside a write that can only make it true", openedBesideWriter(1, "go"), "value-blind Conditional",
+    "FLOW-SEMANTICS-SPEC"],
   ["a non-interrupting Event Sub-Process on an equality its own body's literal never meets", equalityHandlerWrites, "value-blind Conditional",
     "FLOW-SEMANTICS-SPEC"],
 ] as const) {
@@ -295,7 +346,7 @@ const loopItemAtRoot: Model = (program) => {
     catchEvent("C", whenPresent("item")), ...written, end("E2")],
   [flow("f", "S", "P"), flow("pm", "P", "M"), flow("pc", "P", "U2"), flow("u2", "U2", "C"), flow("m1", "MS", "U"), flow("m2", "U", "B"),
     flow("m3", "B", "ME"), flow("e1", "M", "E1"), flow("c", "C", "W"), flow("w", "W", "E2"), ...heldInner, ...inner])(program),
-  { undeclaredWrite: "atInstanceRoot", multiInstanceInputFailure: "rollback" });
+  { branchSchedule: "orderInvariant", undeclaredWrite: "atInstanceRoot", multiInstanceInputFailure: "rollback" });
 };
 
 const f7Script: readonly Stimulus[] = [
@@ -306,34 +357,66 @@ const f7Script: readonly Stimulus[] = [
   { kind: "command", occurrence: at("B"), action: { kind: "setVariables", values: [{ name: "item", value: text("x") }] } },
 ];
 
-test("schedule oracle: F7's race fails the gate under the uncorrected A5 design's admission, and the corrected one refuses it", () => {
+test("schedule oracle: F7's race fails the gate under the uncorrected A5 design's admission, and admission refuses its options beside orderInvariant", () => {
   const json = wired(loopItemAtRoot(base()));
   const verdict = checkModel(json, { depth: 0, cap: 5040, total: 50_000 }, [f7Script]);
   assert.equal(verdict.tier, RaceTier.Data);
   // The uncorrected design counted the item as installed under `atInstanceRoot` and admitted F7 (A5 review, 2026-12-09):
   // its verdict is injected, since the kernel keeps no switch back to it.
   assert.equal(classify(json, { code: null, refusals: [] }, verdict).action, Action.Fail);
-  const admission = admissionOf(programOf(json));
-  assert.equal(admission.code, "flow.concurrentWrite");
-  assert.equal(classify(json, admission, verdict).action, Action.Agree);
+  assert.equal(admissionOf(programOf(json)).code, "profile.branchSchedule.orderInvariant");
 });
 
-/** The fast lane's generated rows: a fixed seed, so a failure replays. */
-const generatedSeed = 2;
-const generatedCount = 60;
-const generatedBounds: Bounds = { depth: 2, cap: 720, total: 5_000 };
+/**
+ * `S -> T -> F`, the fork's `A` failing for want of a satisfied outgoing flow and its `B` arming a Timer whose deadline
+ * leaves the representable range, so each branch fails the closure and the order decides which failure ends the attempt.
+ */
+function failingBranches(continuationFailure: string): Json {
+  const never = { simpleBoolean: { body: { isPresent: { name: "go" } } } };
+  const shape = model([
+    start("S"), catchEvent("T", duration("PT2S")), gateway("F", "parallel"), activity("A", "none"), end("AE"), end("AX"),
+    catchEvent("B", duration("P300000Y")), end("BE"),
+  ], [
+    flow("s", "S", "T"), flow("t", "T", "F"), flow("f1", "F", "A"), flow("f2", "F", "B"), flow("a", "A", "AE", never), flow("ax", "A", "AX", never),
+    flow("b", "B", "BE"),
+  ]);
+  return wired(declaringAll(withOptions(shape(base()), { branchSchedule: "orderInvariant", continuationFailure, incidentProcessCancellation: continuationFailure === "incident" })));
+}
 
-test(`schedule oracle: ${String(generatedCount)} shapes of seed ${String(generatedSeed)} hold no admitted race`, (t) => {
+test("schedule oracle: which of two failing branches runs first decides an admitted job's failure, and would decide whether a job that keeps incidents commits", () => {
+  const stimuli: Stimulus[] = [
+    { kind: "start", commandId: "start", instanceId: "I", variables: [] },
+    { kind: "timerFire", commandId: "fire", occurrence: at("T"), logicalTimeMs: 2000, at: 2000 },
+  ];
+  const ends = (continuationFailure: string, code: string | null): string[] => {
+    const program = programOf(failingBranches(continuationFailure));
+    assert.equal(admissionOf(program).code, code);
+    return [() => 0, (options: number) => options - 1].map((pick) => {
+      const outcome = outcomeUnder(program, stimuli, pick);
+      return outcome.ok ? "commits" : JSON.stringify(outcome.failure);
+    }).sort();
+  };
+  const unrepresentable = JSON.stringify({ tag: FailureTag.Unsupported, code: "timer-deadline" });
+  // An incident keeps a rolled-back attempt and refuses an unsupported one, so one order commits where the other refuses:
+  // a reason admission refuses `continuationFailure = incident` beside `orderInvariant`.
+  assert.deepEqual(ends("incident", "profile.branchSchedule.orderInvariant"), ["commits", unrepresentable]);
+  // A rollback names the element whose micro-step failed (`HaltTag.Located`), so the order also decides the failed activity.
+  const rolledBack = { tag: HaltTag.Located, element: "A", failure: { tag: FailureTag.RolledBack, code: "activity-no-outgoing-flow" } };
+  assert.deepEqual(ends("rolledBack", null), [JSON.stringify(rolledBack), unrepresentable]);
+});
+
+/** Holds `drawn` to the gate policy: no admitted race, and at least `least` of them checked, some racing, each of `codes` met. */
+function holdNoAdmittedRace(t: TestContext, drawn: readonly Shape[], least: number, expected: readonly string[], bounds: Bounds = generatedBounds): void {
   const tally = new Map<string, number>();
   const failures: string[] = [];
   const codes = new Map<string | null, number>();
   let checked = 0;
   let races = 0;
-  for (const shape of shapes(generatedSeed, generatedCount)) {
+  for (const shape of drawn) {
     const admission = admissionOf(programOf(shape.json));
     const { code } = admission;
     if (code !== null && !checkedCodes.includes(code)) continue;
-    const verdict = checkModel(shape.json, generatedBounds);
+    const verdict = checkModel(shape.json, bounds);
     const { action, allowlisted } = classify(shape.json, admission, verdict);
     checked += 1;
     codes.set(code, (codes.get(code) ?? 0) + 1);
@@ -345,8 +428,104 @@ test(`schedule oracle: ${String(generatedCount)} shapes of seed ${String(generat
   }
   t.diagnostic(JSON.stringify(Object.fromEntries(tally)));
   // A lane whose shapes never race, or whose commands never reach a choice, would pass vacuously.
-  assert.ok(checked >= generatedCount / 2, `only ${String(checked)} shapes reached the oracle`);
+  assert.ok(checked >= least, `only ${String(checked)} shapes reached the oracle`);
   assert.ok(races > 0, "no generated shape raced in any order");
-  for (const code of checkedCodes) assert.ok((codes.get(code) ?? 0) > 0, `no generated shape was refused with ${code}`);
+  for (const code of expected) assert.ok((codes.get(code) ?? 0) > 0, `no generated shape was refused with ${code}`);
   assert.deepEqual(failures, []);
+}
+
+/**
+ * The fast lane's generated rows: a fixed seed, so a failure replays. One seed in four draws no shape refused with
+ * `flow.concurrentInterference` (16 seeds, 2026-12-16), so after a change of the generator the seed may need one that does.
+ */
+const generatedSeed = 3;
+const generatedCount = 60;
+const generatedBounds: Bounds = { depth: 2, cap: 720, total: 5_000 };
+
+test(`schedule oracle: ${String(generatedCount)} shapes of seed ${String(generatedSeed)} hold no admitted race`, (t) => {
+  holdNoAdmittedRace(t, shapes(generatedSeed, generatedCount), generatedCount / 2, checkedCodes);
+});
+
+/**
+ * The fast lane's shapes that end an Event Sub-Process beside the handlers it began: a fixed seed, so a failure replays,
+ * and one that draws a Signal resuming both the catch before its Terminate End and a catch in a handler, a race admission
+ * let through until it counted the handler as removed (8 of 119 seeds draw it, 2026-12-17).
+ */
+const undoneSeed = 20;
+const undoneCount = 24;
+
+test(`schedule oracle: ${String(undoneCount)} shapes of seed ${String(undoneSeed)} that end a compensating Event Sub-Process hold no admitted race`, (t) => {
+  holdNoAdmittedRace(t, undoneShapes(undoneSeed, undoneCount), undoneCount / 2, ["flow.concurrentInterference"]);
+});
+
+/** The fast lane's shapes that open a Conditional subscription beside a write: a fixed seed, so a failure replays. */
+const openedSeed = 2;
+const openedCount = 16;
+
+test(`schedule oracle: ${String(openedCount)} shapes of seed ${String(openedSeed)} that open a Conditional beside a write hold no admitted race`, (t) => {
+  holdNoAdmittedRace(t, openedShapes(openedSeed, openedCount), openedCount / 2, ["flow.concurrentWrite"], openedBounds);
+});
+
+/** The joins `J…` of the longest run of firings with no other unit between them, in the order they fired. */
+function longestRound(program: Program, stimuli: readonly Stimulus[], pick: (options: number) => number): readonly string[] {
+  const outcome = outcomeUnder(program, stimuli, pick);
+  assert.ok(outcome.ok, JSON.stringify(outcome));
+  let longest: string[] = [];
+  let fired: string[] = [];
+  for (const { cause, element } of outcome.value.journal) {
+    fired = cause.tag === "idle" && element !== null && element.startsWith("J") ? [...fired, element] : [];
+    if (fired.length > longest.length) longest = fired;
+  }
+  return longest;
+}
+
+const firstOption = (): number => 0;
+const lastOption = (options: number): number => options - 1;
+const startBare: Stimulus = { kind: "start", instanceId: "I", variables: [] };
+const completed = (elementId: string): Stimulus => ({ kind: "command", occurrence: at(elementId), action: { kind: "completeUserTask", values: [] } });
+const jobRan = (elementId: string): Stimulus => ({ kind: "timerFire", occurrence: { ...at(elementId), role: "job" }, logicalTimeMs: 0 });
+
+const rounds: ReadonlyArray<readonly [string, Model, readonly Stimulus[]]> = [
+  ["one leads to a write the other's condition reads", writeBesideCondition("J1", "J2"), [startBare, completed("A"), completed("U")]],
+  ["one leads a job to the other", jobReachesJoin("J1", "J2"), [startBare, jobRan("J1"), completed("U")]],
+  ["one leads a second arrival to the other", arrivalBesideRound("J1", "J2"), [startBare]],
+];
+
+for (const [name, shape, stimuli] of rounds) {
+  test(`schedule oracle: two joins ready at one rest fire in either order and commit alike: ${name}`, () => {
+    const program = programOf(declared(shape));
+    assert.equal(admissionOf(program).code, null);
+    const { tier, truncated } = everyOrder(program, stimuli, fixedBounds.cap);
+    assert.equal(tier, RaceTier.None);
+    assert.equal(truncated, false);
+    assert.deepEqual(longestRound(program, stimuli, firstOption), ["J1", "J2"]);
+    assert.deepEqual(longestRound(program, stimuli, lastOption), ["J2", "J1"]);
+  });
+}
+
+/**
+ * The fast lane's generated rounds: a fixed seed, so a failure replays, and one whose shapes race where each join drains
+ * before the next fires (7 of the 24 admitted, 2026-12-17).
+ */
+const roundSeed = 2;
+const roundCount = 40;
+const roundCap = 120;
+
+test(`schedule oracle: the rounds of ${String(roundCount)} shapes of seed ${String(roundSeed)} commit alike in every order of their firings`, (t) => {
+  const stimuli = [startBare, completed("U")];
+  const races: string[] = [];
+  let checked = 0;
+  let drawn = 0;
+  for (const shape of roundShapes(roundSeed, roundCount)) {
+    const program = programOf(shape.json);
+    if (admissionOf(program).code !== null) continue;
+    checked += 1;
+    if (longestRound(program, stimuli, firstOption).length > 1) drawn += 1;
+    const { tier } = everyOrder(program, stimuli, roundCap);
+    if (tier === RaceTier.Data || tier === RaceTier.Journal) races.push(`${shape.tag}: ${tier} race`);
+  }
+  t.diagnostic(`${String(checked)} admitted shapes, ${String(drawn)} with a round of two joins or more`);
+  assert.deepEqual(races, []);
+  // Shapes whose joins never stand ready together would pass vacuously.
+  assert.ok(drawn >= 10, `only ${String(drawn)} shapes drew a round of two joins`);
 });

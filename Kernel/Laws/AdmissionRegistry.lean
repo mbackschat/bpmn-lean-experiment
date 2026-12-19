@@ -1,8 +1,9 @@
 module
 
 public import Kernel.AdmissionRegistry
-public import Kernel.Laws.Admission.Flow
+public import Kernel.Laws.Admission.Flow.Concurrency
 public import Kernel.Laws.Admission.Profile
+public import Kernel.Laws.IL.Entered
 public import Kernel.Laws.IL.Nested
 public import Kernel.Laws.IL.Placed
 public import Kernel.Laws.State.Crossing
@@ -13,6 +14,7 @@ import Kernel.Laws.Admission.Scopes
 import Kernel.Laws.Admission.Subscriptions
 import Kernel.Laws.Admission.Work
 import all Kernel.AdmissionRegistry
+import Kernel.Laws.Admission.Listeners
 
 /-! # Laws of the admission registry
 
@@ -56,14 +58,15 @@ theorem findings_nil_of_admit {program : Program} (admitted : AdmissionRegistry.
   exact admitted
 
 /-- **The order premise (DC28).** An admitted program whose options select `BranchSchedule.orderInvariant` selects the
-order-free value of every option whose meaning depends on run order. -/
-theorem orderFree_of_admit {program : Program} (admitted : AdmissionRegistry.admit program = none)
-    (invariant : program.options.branchSchedule = .orderInvariant) : OrderFree program.options := by
+standards reading of every option but `abnormalScopeEnd` and `interruptedScopeEnd`. -/
+theorem standards_of_admit {program : Program} (admitted : AdmissionRegistry.admit program = none)
+    (invariant : program.options.branchSchedule = .orderInvariant) : program.options = standards program.options := by
   let reach : Admission.Profile.Reach :=
-    { abnormalScope := abnormalScope program, loops := loops program, errorExit := errorExit program
+    { terminatedScope := terminatedScope program, interruptedScope := interruptedScope program
+      loops := loops program, errorExit := errorExit program
       loopedHandler := loopedHandler program
       defaultRetryCycleOutside := !program.options.defaultRetryCycle.all Admission.Subscriptions.retryCycleAdmitted }
-  refine orderFree_of_options (reach := reach) ?_ invariant
+  refine standards_of_options (reach := reach) ?_ invariant
   have passed := findings_nil_of_admit admitted .options (by simp [Check.sequence])
   cases found : Admission.Profile.options reach program.options with
   | none => trivial
@@ -84,31 +87,122 @@ theorem membership_of_admit {program : Program} (admitted : AdmissionRegistry.ad
   refine Option.eq_none_iff_forall_ne_some.mpr fun code found => ?_
   simp [Check.findings, unlocated, found] at passed
 
+/-- **D9's premise for admitted programs.** An admitted program declares no execution listener, on any element or
+boundary, so the theorems that state a run only where every start listener is silent (`Proofs.Step.ExclusiveArrival`,
+`Laws.Step.gatewayBegin_idle`'s `unheard`, through `Laws.Listeners.listen_silent`) hold for it with no open premise;
+`takeSilent_of_admit` is the same for its flows' take listeners. -/
+theorem silent_of_admit {program : Program} (admitted : AdmissionRegistry.admit program = none) :
+    ∀ id, program.executionListeners id = [] := by
+  have passed := findings_nil_of_admit admitted .listeners (by simp [Check.sequence])
+  simp only [Check.findings, List.filterMap_eq_nil_iff, Option.map_eq_none_iff] at passed
+  have holds : ∀ entry ∈ listenerHolders program, entry.2.2 = [] := fun _ member =>
+    Laws.Admission.Listeners.siteRefusal_none (passed _ member)
+  unfold listenerHolders at holds
+  intro id
+  rw [Laws.IL.executionListeners_eq]
+  cases found : program.element? id with
+  | some element =>
+    refine holds (element.header.id.value, ?site, element.executionListeners) ?member
+    case member =>
+      refine List.mem_append_right _ (List.mem_flatMap.mpr ⟨element, Laws.IL.element?_mem found, ?_⟩)
+      exact List.mem_cons_self
+  | none =>
+    cases located : program.boundary? id with
+    | none => simp only [Option.map_none, Option.getD_none]
+    | some pair =>
+      obtain ⟨host, boundary⟩ := pair
+      obtain ⟨member, envelope, rest⟩ := Laws.IL.boundary?_declared located
+      obtain ⟨has, declared, -⟩ := rest
+      refine holds (boundary.id.value, {}, boundary.envelope.listeners) ?_
+      refine List.mem_append_right _ (List.mem_flatMap.mpr ⟨host, member, List.mem_cons_of_mem _ ?_⟩)
+      simp only [has, Option.map_some, Option.getD_some]
+      exact List.mem_map_of_mem declared
+
+/-- **D9's premise for the take listeners of an admitted program.** An admitted program declares no take listener on
+any Sequence Flow, so the theorems that state an arrival only where its take is silent (`Proofs.Step.ExclusiveArrival`,
+through `Laws.Listeners.take_silent`) hold for it with no open premise. -/
+theorem takeSilent_of_admit {program : Program} (admitted : AdmissionRegistry.admit program = none) :
+    ∀ flow record, program.flow? flow = some record → record.listeners = [] := by
+  have passed := findings_nil_of_admit admitted .listeners (by simp [Check.sequence])
+  simp only [Check.findings, List.filterMap_eq_nil_iff, Option.map_eq_none_iff] at passed
+  have holds : ∀ entry ∈ listenerHolders program, entry.2.2 = [] := fun _ member =>
+    Laws.Admission.Listeners.siteRefusal_none (passed _ member)
+  unfold listenerHolders at holds
+  intro flow record found
+  exact holds _ (List.mem_append_left _ (List.mem_append_right _ (List.mem_map_of_mem (Laws.IL.flow?_mem found))))
+
+/-- **D9's premise for the called processes of an admitted program.** An admitted program's called processes declare no
+listener, as `listener.execution.process` refuses every process's, so the statements of a Call's begin and return that
+hold only where its called process's start or end listeners are silent (`Proofs.Former.CallInstallsSnapshot`,
+`Proofs.Former.ReturnContinuesCaller`, through `Laws.Listeners.calledStart_silent` and `calledEnd_silent`) hold for it
+with no open premise. -/
+theorem processSilent_of_admit {program : Program} (admitted : AdmissionRegistry.admit program = none) :
+    ∀ name, ∀ process ∈ program.processes, ∀ listener ∈ process.listeners, listener.event ≠ some name := by
+  have passed := findings_nil_of_admit admitted .listeners (by simp [Check.sequence])
+  simp only [Check.findings, List.filterMap_eq_nil_iff, Option.map_eq_none_iff] at passed
+  have holds : ∀ entry ∈ listenerHolders program, entry.2.2 = [] := fun _ member =>
+    Laws.Admission.Listeners.siteRefusal_none (passed _ member)
+  unfold listenerHolders at holds
+  intro _ process member listener declared
+  have none : process.listeners = [] := holds _ (List.mem_append_left _ (List.mem_append_left _
+    (List.mem_map_of_mem (List.mem_cons_of_mem _ (List.mem_map_of_mem member)))))
+  rw [none] at declared
+  cases declared
+
 /-- **The identifier bridge.** An admitted program's elements and boundaries are the ones their identifiers look up. -/
 theorem canonical_of_admit {program : Program} (admitted : AdmissionRegistry.admit program = none) :
     Laws.Admission.Flow.Canonical program :=
   Laws.Admission.Flow.canonical_of_references (references_of_admit admitted)
+
+/-- **An admitted program's incoming flows lead to the element that lists them**, the model premise of a join round's
+turns (`Kernel.Proofs.Step.reaches_ready_in_turn`). -/
+theorem incomingEnds_of_admit {program : Program} (admitted : AdmissionRegistry.admit program = none) :
+    Laws.IL.IncomingEnds program := fun _ _ found _ =>
+  Laws.Admission.Flow.incoming_of_references (references_of_admit admitted) found
+
+/-- The closure walk's reading holds every Event Sub-Process the law says interrupts. -/
+theorem interrupts_read {program : Program} {element : Element} (interrupts : Laws.Flow.Interrupts element) :
+    (reading program).interrupts element = true := by
+  obtain ⟨header, payload, start, ⟨declared, has, kind, ⟨interrupting, armed⟩⟩⟩ := interrupts
+  have read := (Laws.Admission.Scopes.eventSubProcess?_eq_some (payload := payload)).mpr kind
+  simp only [reading, has, Option.any_some, AdmissionRegistry.interruptingEventSubProcess,
+    AdmissionRegistry.eventSubProcessReading?, read, Option.map_some]
+  exact (Laws.Admission.Subscriptions.startInterrupts_iff).mpr ⟨interrupting, armed⟩
+
+/-- The closure walk's reading holds every raise the law names: Work's and Propagation's. -/
+theorem raises_read {program : Program} {element : Element} (raising : Laws.Flow.Raises element) :
+    (reading program).raises element = true := by
+  rcases raising with ⟨work, ⟨header, payload, has, rfl⟩, kind⟩ | ⟨thrown, ⟨header, payload, has, throwing⟩, kind⟩
+  · simp only [reading, has, Option.map_some, Option.any_some, Laws.Admission.Work.traits_raises kind, Bool.true_or]
+  · have raises := Laws.Admission.Propagation.throwReading_raises (options := program.options) (site := {})
+      (cancelSite := .caught) ⟨Laws.IL.effect?_message, Laws.IL.effect?_none, Laws.IL.effect?_signal,
+        Laws.IL.effect?_compensation, Laws.IL.effect?_terminate, Laws.IL.effect?_unlisted⟩ kind
+    simp only [reading, has, Option.bind_some, throwing, Option.map_some, Option.any_some, raises, Bool.or_true]
+
+/-- The closure walk's reading holds every raise the law says may compensate the Sub-Processes it leaves. -/
+theorem exitCompensates_read {program : Program} {element : Element} (exits : Laws.Flow.ExitCompensates program element) :
+    (reading program).exitCompensates element = true := by
+  have read := raises_read (program := program) exits.2
+  simp only [reading] at read ⊢
+  simp only [exits.1, read, beq_self_eq_true, Bool.true_and]
 
 /-- **The reading bridges.** The closure walk's `reading` states what the law states of every guarded type it reads, each
 field by the bridge of the admission that owns it: Work's and Propagation's raises, Subscriptions' catches and
 compensation starts, Propagation's compensating throws, Multi-Instance's empty and next instances; writes are
 `Kernel.writes` and `catchWrites` themselves. It holds of every program, admitted or not. -/
 theorem faithful (program : Program) : Laws.Admission.Flow.Faithful (reading program) program where
-  raises := by
-    intro element raising
-    rcases raising with ⟨work, ⟨header, payload, has, rfl⟩, kind⟩ | ⟨thrown, ⟨header, payload, has, throwing⟩, kind⟩
-    · simp only [reading, has, Option.map_some, Option.any_some, Laws.Admission.Work.traits_raises kind, Bool.true_or]
-    · have raises := Laws.Admission.Propagation.throwReading_raises (options := program.options) (site := {})
-        (cancelSite := .caught) ⟨Laws.IL.effect?_message, Laws.IL.effect?_none, Laws.IL.effect?_signal,
-          Laws.IL.effect?_compensation, Laws.IL.effect?_terminate, Laws.IL.effect?_unlisted⟩ kind
-      simp only [reading, has, Option.bind_some, throwing, Option.map_some, Option.any_some, raises, Bool.or_true]
+  raises _ raising := raises_read raising
   catchesRaise subscription catches := by
     simp only [reading]
     exact Laws.Admission.Subscriptions.catchView_raised catches
   compensates := by
-    rintro element ⟨thrown, ⟨header, payload, has, throwing⟩, kind⟩
-    simp only [reading, has, Option.bind_some, throwing, Option.map_some, Option.any_some]
-    exact Laws.Admission.Propagation.throwReading_compensates kind
+    rintro element (⟨thrown, ⟨header, payload, has, throwing⟩, kind⟩ | exits)
+    · simp only [reading, has, Option.bind_some, throwing, Option.map_some, Option.any_some,
+        Laws.Admission.Propagation.throwReading_compensates kind, Bool.true_or]
+    · have read := exitCompensates_read exits
+      simp only [reading] at read ⊢
+      simp only [read, Bool.or_true]
+  exitCompensates _ exits := exitCompensates_read exits
   compensationStart subscription := by
     simp only [reading]
     exact Laws.Admission.Subscriptions.compensates_iff
@@ -122,37 +216,43 @@ theorem faithful (program : Program) : Laws.Admission.Flow.Faithful (reading pro
     have looped : element.envelope?.bind (·.multiInstance) = some loop := looped
     simp only [reading, looped, Option.any_some]
     exact Laws.Admission.MultiInstance.beginsNext_of next
+  interrupts _ := interrupts_read
   writes element := by simp only [reading]
   boundaryWrites boundary := by simp only [reading]
+  begins := by
+    unfold reading
+    exact (Laws.Admission.Flow.handlersBegun_begins _ program _).symm
 
 /-- **KD4 on admitted programs.** The closure walk's answer, when the checker accepts it, holds every visit the law's
 walk reaches from its starts, on every program admission admits: the checker's soundness
-(`Kernel.Laws.Admission.Flow.checkedWalk_sound`) with its identifier and reading premises discharged. `walked` and
-`started` say which law walk the admission walk is, not what the program must satisfy. -/
+(`Kernel.Laws.Admission.Flow.checkedWalk_sound`) with its identifier and reading premises discharged. `walked`,
+`waits` and `started` say which law unit the admission walk is, not what the program must satisfy. -/
 theorem checkedWalk_sound_admitted {program : Program} (admitted : AdmissionRegistry.admit program = none)
     {walk : Admission.Flow.Walk} {begun : List Admission.Flow.Visit}
     (checked : (Admission.Flow.checkedWalk (reading program) program walk begun).checked = true)
     {unit : Laws.Flow.WorkUnit} (walked : unit.walk = Laws.Admission.Flow.lawWalk walk)
+    (waits : ∀ element ∈ program.elements, unit.mayWait element → walk.mayWait element = true)
     (started : ∀ visit, unit.start visit → Laws.Admission.Flow.Seated program visit ∧
       ∃ first ∈ begun, Admission.Flow.visitKey first = Admission.Flow.visitKey (Laws.Admission.Flow.ofLaw visit))
     {visit : Laws.Flow.Visit} (reached : Laws.Flow.Reaches program unit visit) :
     ∃ member ∈ (Admission.Flow.checkedWalk (reading program) program walk begun).taken,
       Admission.Flow.visitKey member.1 = Admission.Flow.visitKey (Laws.Admission.Flow.ofLaw visit) :=
-  Laws.Admission.Flow.checkedWalk_sound (canonical_of_admit admitted) (faithful program) checked walked started reached
+  Laws.Admission.Flow.checkedWalk_sound (canonical_of_admit admitted) (faithful program) checked walked waits started reached
 
 /-- **KD4 on admitted programs, exposure.** The closure walk's `exposed`, when the checker accepts its answer, holds
-every element the law's account exposes (`Laws.Flow.Account.exposed`), on every program admission admits
-(`Kernel.Laws.Admission.Flow.checkedWalk_exposed_sound`). -/
+every element the law's walk begins outside every called instance a Call of it started (`Laws.Flow.Shared`), on every
+program admission admits (`Kernel.Laws.Admission.Flow.checkedWalk_exposed_sound`). -/
 theorem checkedWalk_exposed_sound_admitted {program : Program} (admitted : AdmissionRegistry.admit program = none)
     {walk : Admission.Flow.Walk} {begun : List Admission.Flow.Visit}
     (checked : (Admission.Flow.checkedWalk (reading program) program walk begun).checked = true)
     {unit : Laws.Flow.WorkUnit} (walked : unit.walk = Laws.Admission.Flow.lawWalk walk)
+    (waits : ∀ element ∈ program.elements, unit.mayWait element → walk.mayWait element = true)
     (started : ∀ visit, unit.start visit → Laws.Admission.Flow.Seated program visit ∧
       ∃ first ∈ begun, Admission.Flow.visitKey first = Admission.Flow.visitKey (Laws.Admission.Flow.ofLaw visit))
-    {id : ElementId} (exposed : (unit.account program).exposed id) :
-    id ∈ (Admission.Flow.checkedWalk (reading program) program walk begun).exposed :=
-  Laws.Admission.Flow.checkedWalk_exposed_sound (canonical_of_admit admitted) (faithful program) checked walked started
-    exposed
+    {element : Element} (shared : Laws.Flow.Shared program unit (.enters element)) :
+    element.header.id ∈ (Admission.Flow.checkedWalk (reading program) program walk begun).exposed :=
+  Laws.Admission.Flow.checkedWalk_exposed_sound (canonical_of_admit admitted) (faithful program) checked walked waits
+    started shared
 
 /-- The order checks' bare `ancestors` search is settled on an admitted program: at the element count, the fuel they give
 it, it answers what it answers at any larger fuel. -/
@@ -219,6 +319,16 @@ theorem siblings_of_admit {program : Program} (admitted : AdmissionRegistry.admi
       rw [named] at child
       rw [children_of_admit admitted child, ← Laws.IL.processAt_element (canonical.element element member),
         Laws.Admission.Flow.processAt_child canonical (chainEnds_of_admit admitted) member named]
+
+/-- An admitted program's siblings name one parent: a called process's children name none. -/
+theorem levelled_of_admit {program : Program} (admitted : AdmissionRegistry.admit program = none) :
+    Laws.Admission.Flow.Levelled program := by
+  intro element _ sibling inside
+  rcases Laws.IL.mem_siblings_cases inside with ⟨parentless, process, found, child⟩ | ⟨_, child⟩
+  · obtain ⟨_, listed, located⟩ := Laws.IL.mem_processChildren_found child
+    exact (Laws.Admission.Scopes.membership_called (membership_of_admit admitted) (List.mem_of_find?_eq_some found) listed
+      located).trans parentless.symm
+  · exact Laws.IL.children_parent child
 
 /-- **The reference premise on admitted programs.** Every program admission admits keeps its references in one
 process and its identifiers unique (`Laws.IL.ReferencesPlaced`), the placement lane's model premise
@@ -309,13 +419,29 @@ theorem publicIdsApart_of_admit {program : Program} (admitted : AdmissionRegistr
   fun _ firstMember _ secondMember process source => Laws.Admission.Data.origin_apart
     (origin_of_admit admitted firstMember) (origin_of_admit admitted secondMember) process source
 
-/-- An element that passed its own check passed its asynchronous continuations' (`Admission.Work.deferredContinuation`),
-which comes last. -/
+/-- An element that passed its own check passed its asynchronous continuations' (`Admission.Work.deferredContinuation`). -/
 theorem deferred_of_element {program : Program} {throws : List Element} {element : Element}
     (passed : AdmissionRegistry.element program throws element = none) :
-    Admission.Work.deferredContinuation program.options.branchSchedule element = none := by
+    Admission.Work.deferredContinuation program.options.branchSchedule (eventSite program element) element = none := by
   simp only [AdmissionRegistry.element, Option.orElse_eq_orElse, Option.orElse_eq_or, Option.or_eq_none_iff] at passed
-  exact passed.2.2
+  exact passed.2.2.2.1
+
+/-- How an Event's IL view reads its marks: no envelope, each mark a job, and begun without a flow exactly where none
+arrives. `Laws.Step.marks_of_event` proves it; it splits an `Element`, which only `Kernel.Step`'s laws may, and guard 15
+keeps this module from importing `Laws.Step.Elements`, so the admission laws below take it as a premise. -/
+@[expose] def EventMarksRead : Prop :=
+  ∀ {element : Element} {header : Header} {payload : EventPayload}, element.event? = some (header, payload) →
+    element.envelope? = none ∧ element.jobBefore = payload.envelope.asyncBefore ∧
+      element.jobAfter = payload.envelope.asyncAfter ∧ element.beginsImplicitly = element.incoming.isEmpty
+
+/-- **Every Event mark stands a job, on admitted programs.** Under every profile no intermediate or End Event of an
+admitted program carries a mark no job stands for (`Laws.State.EventsMarkedByJobs`): `Admission.Work.deferredPosition`
+refuses every Event mark whose job cannot stand, an implicitly begun Event's `asyncBefore` among them. -/
+theorem eventsMarkedByJobs_of_admit {program : Program} (admitted : AdmissionRegistry.admit program = none)
+    (read : EventMarksRead) : Laws.State.EventsMarkedByJobs program := fun {_ element _ _} found evented => by
+  have passed := deferred_of_element (element_of_admit admitted (Laws.IL.element?_mem found))
+  obtain ⟨_, positioned⟩ := Laws.Admission.Work.deferredPosition_of_any passed
+  exact Laws.Admission.Work.eventMarked_of_deferredPosition positioned evented (read evented)
 
 /-- **The crossing premise on admitted programs** (root decision OD-1, 2026-12-09). Under `orderInvariant` an admitted
 program carries no `asyncBefore` or `asyncAfter` mark no job stands for (DC8's positions, an effect host's `asyncBefore`
@@ -323,9 +449,9 @@ and a compensation handler's marks, `Admission.Work.deferredPosition`): `Laws.St
 transaction boundary (`Laws.State.crossed_unmarked`) and `Step.deferred` and `Ctx.recordedIssuer` read no run order
 there (T53). -/
 theorem unmarked_of_admit {program : Program} (admitted : AdmissionRegistry.admit program = none)
-    (invariant : program.options.branchSchedule = .orderInvariant) : Laws.State.Unmarked program := by
-  unfold Laws.State.Unmarked
-  intro _ element _ found enveloped
+    (invariant : program.options.branchSchedule = .orderInvariant) (read : EventMarksRead) :
+    Laws.State.Unmarked program := by
+  refine ⟨fun {_ element _} found enveloped => ?_, eventsMarkedByJobs_of_admit admitted read⟩
   have passed := deferred_of_element (element_of_admit admitted (Laws.IL.element?_mem found))
   rw [invariant] at passed
   exact Laws.Admission.Work.unmarked_of_deferredPosition
@@ -337,10 +463,9 @@ profile an admitted program carries no mark no job stands for but an effect host
 effect host's occurrence (`Laws.State.boundaryMarks_effectHostMarked`): the input that crosses it runs only the effect's
 wait past it, which stands for CIB's job (CIB-EXT-0001), and no crossed segment of other work exists to meet the rest of
 the closure. The `declarationDepthFirst` analogue of `unmarked_of_admit`. -/
-theorem effectHostMarked_of_admit {program : Program} (admitted : AdmissionRegistry.admit program = none) :
-    Laws.State.EffectHostMarked program := by
-  unfold Laws.State.EffectHostMarked
-  intro _ element _ found enveloped handler
+theorem effectHostMarked_of_admit {program : Program} (admitted : AdmissionRegistry.admit program = none)
+    (read : EventMarksRead) : Laws.State.EffectHostMarked program := by
+  refine ⟨fun {_ element _} found enveloped handler => ?_, eventsMarkedByJobs_of_admit admitted read⟩
   have passed := deferred_of_element (element_of_admit admitted (Laws.IL.element?_mem found))
   obtain ⟨_, positioned⟩ := Laws.Admission.Work.deferredPosition_of_any passed
   exact Laws.Admission.Work.effectHostMarked_of_deferredPosition positioned enveloped handler
@@ -355,6 +480,16 @@ theorem work_of_activity {program : Program} {throws : List Element} {header : H
   simp only [AdmissionRegistry.element, AdmissionRegistry.kindChecks, Option.orElse_eq_orElse, Option.orElse_eq_or,
     Option.or_eq_none_iff] at passed
   simp only [passed]
+
+/-- **An admitted Call begins its called process at a None Start Event.** The process a Call element's selector binds
+holds the start `Feature.Work.Call.invoke` begins (`Program.calledStart?`), so its `called-process-without-none-start`
+failure is unreachable from an admitted program's Call (`work.call.calledWithoutNoneStart`). -/
+theorem calledStart_of_admit {program : Program} (admitted : AdmissionRegistry.admit program = none) {header : Header}
+    {payload : ActivityPayload} (member : Element.activity header payload ∈ program.elements) {work : CallWork}
+    (isCall : payload.work = .call work) {process : CalledProcess}
+    (bound : program.calledProcessFor program.options.calledElementResolution (program.caller header) work = [process]) :
+    (program.calledStart? process).isSome :=
+  Laws.Admission.Work.calledStart_of_activity (work_of_activity (element_of_admit admitted member)) isCall bound
 
 /-- An Activity that passed its own check passed its loop's (`Admission.MultiInstance.activityLoop`). -/
 theorem loop_of_activity {program : Program} {throws : List Element} {header : Header} {payload : ActivityPayload}
@@ -546,5 +681,242 @@ theorem interrupts_iff_startInterrupts {element : Element} :
       Admission.Subscriptions.startInterrupts start declared = true := by
   simp only [Laws.Flow.Interrupts, Laws.Admission.Subscriptions.startInterrupts_iff,
     Laws.Admission.Scopes.eventSubProcess?_eq_some]
+
+/-- **Every admitted instance mark stands a job** (R-01). In an admitted program, whatever its schedule, an element whose
+loop is marked `asyncBefore` stages its instances behind their own jobs (`Program.stagesInstances`) or hosts an effect,
+whose wait stands for each instance's job (CIB-EXT-0001): admission's arm, the staging and `boundaryMarks` read the one
+predicate `Element.instanceStanding`. -/
+theorem stagesInstances_or_effectHost_of_admit {program : Program} (admitted : AdmissionRegistry.admit program = none)
+    {id : ElementId} {element : Element} (found : program.element? id = some element)
+    (looping : (element.envelope?.bind (·.multiInstance)).any (·.asyncBefore) = true) :
+    program.stagesInstances id = true ∨ element.effectHost = true := by
+  have passed := deferred_of_element (element_of_admit admitted (Laws.IL.element?_mem found))
+  obtain ⟨_, positioned⟩ := Laws.Admission.Work.deferredPosition_of_any passed
+  cases looped : element.envelope?.bind (·.multiInstance) with
+  | none => simp [looped] at looping
+  | some loop =>
+    simp only [looped, Option.any_some] at looping
+    rcases Laws.Admission.Work.instanceStanding_or_effectHost_of_deferredPosition positioned (by simp [looped, looping])
+      with standing | host
+    · exact Or.inl (by simp [Laws.IL.stagesInstances_of_loop found looped, standing, looping])
+    · exact Or.inr host
+
+/-- **No admitted instance `asyncAfter` keeps an Event Sub-Process waiting** (R-04). In an admitted program, whatever its
+schedule, an element whose loop is marked `asyncAfter` holds no Event Sub-Process among its children: the instance's
+job, not its completion, destroys CIB's scope execution with the Event Sub-Process's start subscriptions and Timer
+jobs, which the kernel closes at the completion (`Admission.Work.deferredPosition`, `instanceEventSubProcess`). -/
+theorem eventSubProcessesHeld_of_admit {program : Program} (admitted : AdmissionRegistry.admit program = none)
+    {id : ElementId} {element : Element} (found : program.element? id = some element)
+    (looping : (element.envelope?.bind (·.multiInstance)).any (·.asyncAfter) = true) :
+    (eventSite program element).eventSubProcesses = false := by
+  have passed := deferred_of_element (element_of_admit admitted (Laws.IL.element?_mem found))
+  obtain ⟨_, positioned⟩ := Laws.Admission.Work.deferredPosition_of_any passed
+  exact Laws.Admission.Work.eventSubProcessesHeld_of_deferredPosition positioned looping
+
+/-! ## What a checked closure covers -/
+
+/-- Admission's readings are exact where a removal turns on what does not hold (`Laws.Admission.Flow.Exact`): the Errors
+a run raises, what a catch takes and which loops begin a next instance. -/
+theorem exact (program : Program) : Laws.Admission.Flow.Exact (reading program) program where
+  thrown := by
+    rintro element record ⟨header, payload, has, throws⟩
+    simp only [reading, has, Option.bind_some, throws, Option.map_some, Laws.Admission.Propagation.throwReading_errorCode,
+      Option.orElse_eq_orElse, Option.orElse_eq_or, Option.some_or]
+  work := by
+    rintro element work ⟨header, payload, has, rfl⟩ kind
+    have quiet : element.event? = none := by
+      cases event : element.event? with
+      | none => rfl
+      | some _ => rw [Laws.Step.event?_activity? (Option.isSome_iff_exists.mpr ⟨_, event⟩)] at has; cases has
+    have raises := Laws.Admission.Work.traits_raises (kind.imp id .inl)
+    simp only [reading, quiet, Option.bind_none, has, Option.map_some, Option.any_some, raises, ite_true,
+      Option.orElse_eq_orElse, Option.orElse_eq_or, Option.none_or]
+  catches _ _ := Laws.Admission.Subscriptions.catchesError_of
+  next := by
+    intro element next
+    obtain ⟨loop, looped, next⟩ := (Option.any_eq_true _ _).mp next
+    exact ⟨loop, looped, Laws.Admission.MultiInstance.of_beginsNext next⟩
+  interrupts := by
+    intro element interrupting
+    obtain ⟨⟨header, payload⟩, has, read⟩ := (Option.any_eq_true _ _).mp interrupting
+    obtain ⟨_, made, read⟩ := (Option.any_eq_true _ _).mp read
+    obtain ⟨⟨start, declared⟩, kind, rfl⟩ := Option.map_eq_some_iff.mp made
+    exact interrupts_iff_startInterrupts.mpr ⟨header, payload, start, ⟨declared, has, kind, read⟩⟩
+  mayRunNone := by
+    intro element none
+    obtain ⟨loop, looped, none⟩ := (Option.any_eq_true _ _).mp none
+    exact ⟨loop, looped, Laws.Admission.MultiInstance.of_mayRunNone none⟩
+  escalates := by
+    rintro element ⟨record, header, payload, has, throws⟩
+    simp only [reading, has, Option.bind_some, throws, Option.map_some, Option.any_some,
+      Laws.Admission.Propagation.throwReading_escalates]
+
+/-- **An admitted program gives the walk's account all it reads** (`Laws.Admission.Flow.Grounded`), so
+`Laws.Admission.Flow.checkedWalk_covers` holds of every closure admission compares. `headed`
+holds of every element (`Laws.Step.scope?_header`); it is a premise for the reason above. -/
+theorem grounded_of_admit {program : Program} (admitted : AdmissionRegistry.admit program = none)
+    (headed : Laws.Admission.Flow.ScopesHeaded program) :
+    Laws.Admission.Flow.Grounded (reading program) program where
+  canonical := canonical_of_admit admitted
+  faithful := faithful program
+  errors := exact program
+  headed := headed
+  ended := chainEnds_of_admit admitted
+
+/-! ## Order invariance, by mechanism
+
+Each clause of `Laws.Flow.Apart` an admitted program satisfies, under `BranchSchedule.orderInvariant`, the one schedule it
+speaks of. -/
+
+/-- An admitted program's flows passed `concurrentBranches`. -/
+theorem branches_of_admit {program : Program} (admitted : AdmissionRegistry.admit program = none) {entry : Flow}
+    (member : entry ∈ program.flows) :
+    Admission.Flow.Concurrency.concurrentBranches (reading program) program entry = none := by
+  have passed := findings_nil_of_admit admitted .flows (by simp [Check.sequence])
+  have none := List.filterMap_eq_nil_iff.mp passed entry member
+  simp only [Option.map_eq_none_iff] at none
+  unfold AdmissionRegistry.flow at none
+  simp only [Option.orElse_eq_orElse, Option.orElse_eq_or, Option.or_eq_none_iff] at none
+  exact none.2.2.2.2
+
+/-- **The branches of every split of an admitted program are apart** (`Laws.Flow.Apart`, `QueuingMechanism.split`). -/
+theorem split_of_admit {program : Program} (admitted : AdmissionRegistry.admit program = none)
+    (grounded : Laws.Admission.Flow.Grounded (reading program) program)
+    (scheduled : program.options.branchSchedule = .orderInvariant) {left right : Laws.Flow.Account}
+    (concurrent : Laws.Flow.Concurrent program .split left right) : Laws.Admission.Flow.Freed program left right := by
+  cases concurrent with
+  | split member forks leaves distinct closing pair =>
+    exact Laws.Admission.Flow.branches_apart grounded (references_of_admit admitted) scheduled
+      (branches_of_admit admitted member) forks leaves distinct closing pair
+
+/-- An admitted program's elements passed the check of every mechanism that queues at an element. -/
+theorem fanOuts_of_admit {program : Program} (admitted : AdmissionRegistry.admit program = none)
+    (scheduled : program.options.branchSchedule = .orderInvariant) {element : Element} (member : element ∈ program.elements) :
+    Laws.Admission.Flow.FanOutsFree (reading program) program element := by
+  have passed := findings_nil_of_admit admitted .fanOut (by simp [Check.sequence])
+  simp only [Check.findings, located, List.filterMap_eq_nil_iff, Option.map_eq_none_iff] at passed
+  exact Laws.Admission.Flow.fanOuts_free scheduled (passed element member)
+
+/-- **The children every Scope of an admitted program begins together are apart** (`QueuingMechanism.entered`). -/
+theorem entered_of_admit {program : Program} (admitted : AdmissionRegistry.admit program = none)
+    (grounded : Laws.Admission.Flow.Grounded (reading program) program)
+    (scheduled : program.options.branchSchedule = .orderInvariant) {left right : Laws.Flow.Account}
+    (concurrent : Laws.Flow.Concurrent program .entered left right) : Laws.Admission.Flow.Freed program left right := by
+  cases concurrent with
+  | entered member has first second distinct closing pair =>
+    exact Laws.Admission.Flow.entered_apart grounded (references_of_admit admitted) member has
+      (fanOuts_of_admit admitted scheduled member).entered first second distinct closing pair
+
+/-- What a pair of resumptions needs of an admitted program. -/
+theorem placed_of_admit {program : Program} (admitted : AdmissionRegistry.admit program = none) :
+    Laws.Admission.Flow.Placed program :=
+  ⟨references_of_admit admitted, levelled_of_admit admitted⟩
+
+/-- **The units every Signal throw of an admitted program starts are apart** (`QueuingMechanism.signalled`). -/
+theorem signalled_of_admit {program : Program} (admitted : AdmissionRegistry.admit program = none)
+    (grounded : Laws.Admission.Flow.Grounded (reading program) program)
+    (scheduled : program.options.branchSchedule = .orderInvariant) {left right : Laws.Flow.Account}
+    (concurrent : Laws.Flow.Concurrent program .signalled left right) : Laws.Admission.Flow.Freed program left right := by
+  cases concurrent with
+  | signalled member _ pair =>
+    exact (Laws.Admission.Flow.signalled_apart grounded (placed_of_admit admitted) member
+      (fanOuts_of_admit admitted scheduled member).signalled).1 pair
+
+/-- **No Signal throw of an admitted program resumes an Event Sub-Process whose entry withdraws a boundary it fires too**:
+the second clause of `Laws.Flow.Apart`. -/
+theorem withdrawn_of_admit {program : Program} (admitted : AdmissionRegistry.admit program = none)
+    (grounded : Laws.Admission.Flow.Grounded (reading program) program)
+    (scheduled : program.options.branchSchedule = .orderInvariant) {thrower : Element} (member : thrower ∈ program.elements)
+    (visit other : Laws.Flow.Visit) (wakes : Laws.Flow.SignalWake program thrower visit)
+    (wakes' : Laws.Flow.SignalWake program thrower other) : ¬ Laws.Flow.WithdrawsBoundary program visit other :=
+  (Laws.Admission.Flow.signalled_apart grounded (placed_of_admit admitted) member
+    (fanOuts_of_admit admitted scheduled member).signalled).2 visit other wakes wakes'
+
+/-- **What every write of an admitted program wakes is apart** (`QueuingMechanism.writes`). -/
+theorem writes_of_admit {program : Program} (admitted : AdmissionRegistry.admit program = none)
+    (grounded : Laws.Admission.Flow.Grounded (reading program) program)
+    (scheduled : program.options.branchSchedule = .orderInvariant) {left right : Laws.Flow.Account}
+    (concurrent : Laws.Flow.Concurrent program .writes left right) : Laws.Admission.Flow.Freed program left right := by
+  cases concurrent with
+  | writes member pair =>
+    exact Laws.Admission.Flow.written_apart grounded (placed_of_admit admitted) member
+      (fanOuts_of_admit admitted scheduled member).written pair
+
+/-- **The instances of every parallel loop of an admitted program are apart** (`QueuingMechanism.instances`). -/
+theorem instances_of_admit {program : Program} (admitted : AdmissionRegistry.admit program = none)
+    (grounded : Laws.Admission.Flow.Grounded (reading program) program)
+    (scheduled : program.options.branchSchedule = .orderInvariant) {left right : Laws.Flow.Account}
+    (concurrent : Laws.Flow.Concurrent program .instances left right) : Laws.Admission.Flow.Freed program left right := by
+  cases concurrent with
+  | instances member looped parallel pair =>
+    have passed := findings_nil_of_admit admitted .loopInstances (by simp [Check.sequence])
+    simp only [Check.findings, located, List.filterMap_eq_nil_iff, Option.map_eq_none_iff] at passed
+    have free := passed _ member
+    unfold AdmissionRegistry.loopInstances at free
+    rw [show _ = some _ from looped, Option.bind_some] at free
+    obtain ⟨quiet, lasts⟩ := Laws.Admission.MultiInstance.instances_of_concurrentInstances free scheduled parallel
+    exact Laws.Admission.Flow.instances_apart grounded member quiet lasts pair
+
+/-- **Every Escalation throw of an admitted program goes on apart from what it starts beside itself**
+(`QueuingMechanism.escalated`). -/
+theorem escalated_of_admit {program : Program} (admitted : AdmissionRegistry.admit program = none)
+    (grounded : Laws.Admission.Flow.Grounded (reading program) program)
+    (scheduled : program.options.branchSchedule = .orderInvariant) {left right : Laws.Flow.Account}
+    (concurrent : Laws.Flow.Concurrent program .escalated left right) : Laws.Admission.Flow.Freed program left right := by
+  cases concurrent with
+  | escalated member escalates catcher continues =>
+    exact Laws.Admission.Flow.escalated_apart grounded member
+      (fanOuts_of_admit admitted scheduled member).escalated escalates catcher continues
+
+/-- **The handlers every Compensation throw of an admitted program begins together are apart**
+(`QueuingMechanism.compensating`). -/
+theorem compensating_of_admit {program : Program} (admitted : AdmissionRegistry.admit program = none)
+    (grounded : Laws.Admission.Flow.Grounded (reading program) program)
+    (scheduled : program.options.branchSchedule = .orderInvariant) {left right : Laws.Flow.Account}
+    (concurrent : Laws.Flow.Concurrent program .compensating left right) : Laws.Admission.Flow.Freed program left right := by
+  cases concurrent with
+  | compensating member compensates one two twice unordered =>
+    exact Laws.Admission.Flow.compensating_apart (Laws.Admission.Flow.references_resolve (references_of_admit admitted)) grounded member
+      (fanOuts_of_admit admitted scheduled member).compensating compensates one two twice unordered
+
+/-- **The joins one round of an admitted program fires go on apart** (`QueuingMechanism.rejoined`). -/
+theorem rejoined_of_admit {program : Program} (admitted : AdmissionRegistry.admit program = none)
+    (grounded : Laws.Admission.Flow.Grounded (reading program) program)
+    (scheduled : program.options.branchSchedule = .orderInvariant) {left right : Laws.Flow.Account}
+    (concurrent : Laws.Flow.Concurrent program .rejoined left right) : Laws.Admission.Flow.Freed program left right := by
+  cases concurrent with
+  | rejoined member other joins offered distinct =>
+    exact Laws.Admission.Flow.rejoined_apart grounded other
+      (fanOuts_of_admit admitted scheduled member).rejoined joins offered distinct
+  | rejoinedItself member joins holds =>
+    exact Laws.Admission.Flow.rejoined_again (Laws.Admission.Flow.references_resolve (references_of_admit admitted)) grounded member
+      (fanOuts_of_admit admitted scheduled member).rejoined joins holds
+
+/-- **What every arming of an admitted program finds true is apart** (`QueuingMechanism.armed`). -/
+theorem armed_of_admit {program : Program} (admitted : AdmissionRegistry.admit program = none)
+    (grounded : Laws.Admission.Flow.Grounded (reading program) program)
+    (scheduled : program.options.branchSchedule = .orderInvariant) {left right : Laws.Flow.Account}
+    (concurrent : Laws.Flow.Concurrent program .armed left right) : Laws.Admission.Flow.Freed program left right := by
+  cases concurrent with
+  | armed member pair =>
+    exact Laws.Admission.Flow.armed_apart grounded (placed_of_admit admitted) member
+      (fanOuts_of_admit admitted scheduled member).armed pair
+
+/-- **An admitted program under `orderInvariant` has no pair a schedule could tell apart** (`Laws.Flow.Apart`): what
+admission searches for one program at a time, the order-invariance theorems take as their premise. -/
+theorem apart_of_admit {program : Program} (admitted : AdmissionRegistry.admit program = none)
+    (grounded : Laws.Admission.Flow.Grounded (reading program) program)
+    (scheduled : program.options.branchSchedule = .orderInvariant) : Laws.Flow.Apart program := by
+  refine ⟨fun mechanism _ left right concurrent => ?_, fun _ member _ => withdrawn_of_admit admitted grounded scheduled member⟩
+  cases mechanism with
+  | split => exact split_of_admit admitted grounded scheduled concurrent
+  | entered => exact entered_of_admit admitted grounded scheduled concurrent
+  | instances => exact instances_of_admit admitted grounded scheduled concurrent
+  | signalled => exact signalled_of_admit admitted grounded scheduled concurrent
+  | escalated => exact escalated_of_admit admitted grounded scheduled concurrent
+  | writes => exact writes_of_admit admitted grounded scheduled concurrent
+  | compensating => exact compensating_of_admit admitted grounded scheduled concurrent
+  | armed => exact armed_of_admit admitted grounded scheduled concurrent
+  | rejoined => exact rejoined_of_admit admitted grounded scheduled concurrent
 
 end Kernel.Laws.AdmissionRegistry

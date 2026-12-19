@@ -26,6 +26,7 @@ import org.cibseven.bpm.engine.runtime.Job;
 import org.cibseven.bpm.model.bpmn.BpmnModelInstance;
 import org.cibseven.bpm.model.bpmn.instance.Activity;
 import org.cibseven.bpm.model.bpmn.instance.BoundaryEvent;
+import org.cibseven.bpm.model.bpmn.instance.BusinessRuleTask;
 import org.cibseven.bpm.model.bpmn.instance.CatchEvent;
 import org.cibseven.bpm.model.bpmn.instance.ConditionalEventDefinition;
 import org.cibseven.bpm.model.bpmn.instance.EventBasedGateway;
@@ -33,7 +34,10 @@ import org.cibseven.bpm.model.bpmn.instance.FlowNode;
 import org.cibseven.bpm.model.bpmn.instance.IntermediateCatchEvent;
 import org.cibseven.bpm.model.bpmn.instance.MessageEventDefinition;
 import org.cibseven.bpm.model.bpmn.instance.MultiInstanceLoopCharacteristics;
+import org.cibseven.bpm.model.bpmn.instance.ScriptTask;
+import org.cibseven.bpm.model.bpmn.instance.SendTask;
 import org.cibseven.bpm.model.bpmn.instance.SequenceFlow;
+import org.cibseven.bpm.model.bpmn.instance.ServiceTask;
 import org.cibseven.bpm.model.bpmn.instance.SignalEventDefinition;
 import org.cibseven.bpm.model.bpmn.instance.StartEvent;
 import org.cibseven.bpm.model.bpmn.instance.SubProcess;
@@ -50,7 +54,9 @@ import org.cibseven.bpm.model.bpmn.instance.TimerEventDefinition;
  * (`orderPartiallyByOccurrence`) compares sequence counters, which concurrent executions do not share: read afresh, it
  * can place a later activation before an earlier one, and it cannot order the activations one step begins in
  * concurrent instances. Those are ordered by the `loopCounter`s of their enclosing Multi-Instance instances, outermost
- * first: the instances' generation order (BPMN 2.0.2 Table 10.30), in which the kernel begins them.
+ * first: the instances' generation order (BPMN 2.0.2 Table 10.30), in which the kernel begins them. An instance the
+ * kernel stages behind its own `asyncBefore` job ({@link #stagesInstances}) begins when the runner releases that job, in
+ * any order, so it keeps the place in item order its job wait had ({@link #pendingActivation}).
  *
  * <p>A subscription without an activity instance of its own (a Timer, Message, Signal or Conditional boundary Event,
  * Event Sub-Process start, or arm of an Event-Based Gateway) is numbered by counting the kernel's reservations of its
@@ -84,6 +90,8 @@ final class CibSevenOccurrences {
   private final Map<String, ArrayDeque<Long>> pendingBegins = new HashMap<>();
   /** The activation each begun activity instance of a subscription element took. */
   private final Map<String, Long> begun = new HashMap<>();
+  /** The activation each running activity instance of a staged instance took ({@link #stagesInstances}). */
+  private final Map<String, Long> staged = new HashMap<>();
 
   /** `calledDefinition` names the definition a called instance runs, as its open waits publish it. */
   CibSevenOccurrences(ProcessEngine engine, Function<ProcessDefinition, DefinitionRef> calledDefinition) {
@@ -179,6 +187,14 @@ final class CibSevenOccurrences {
     var byElement = new LinkedHashMap<String, List<String>>();
     for (var historic : unnumbered) {
       byElement.computeIfAbsent(historic.getActivityId(), ignored -> new ArrayList<>()).add(historic.getId());
+      // A staged instance's activation is its loopCounter's, read from the execution it runs in: one that ended in the
+      // command that began it has none left, nor a wait to number, and a sequential body has already moved its
+      // loopCounter on to the next instance.
+      if (stagesInstances(instance.model(), historic.getActivityId()) && historic.getEndTime() == null) {
+        staged.put(
+            historic.getId(),
+            generatedInstanceActivation(instance, historic.getActivityId(), historic.getExecutionId()));
+      }
     }
     var counters = loopCounters(instance.tree());
     var ordered = new LinkedHashMap<String, List<String>>();
@@ -197,7 +213,7 @@ final class CibSevenOccurrences {
         for (var id : ids) {
           begun.put(id, beginActivation(instance, element));
         }
-      } else {
+      } else if (!stagesInstances(instance.model(), element)) {
         ordinals.computeIfAbsent(instance.engineId() + "\u0000" + element, ignored -> new ArrayList<>()).addAll(ids);
       }
       numbered.addAll(ids);
@@ -484,6 +500,10 @@ final class CibSevenOccurrences {
     if (subscriptionBegin != null) {
       return subscriptionBegin;
     }
+    var stagedBegin = staged.get(activityInstanceId);
+    if (stagedBegin != null) {
+      return stagedBegin;
+    }
     var index = ordinals.getOrDefault(engineId + "\u0000" + activityId, List.of()).indexOf(activityInstanceId);
     if (index < 0) {
       throw new IllegalStateException("Activity instance " + activityInstanceId + " has no history");
@@ -527,23 +547,35 @@ final class CibSevenOccurrences {
         && activity.getLoopCharacteristics() instanceof MultiInstanceLoopCharacteristics) {
       return generatedInstanceActivation(instance, activityId, job.getExecutionId());
     }
-    return rank(activityId, job, createdJobs(instance, activityId, Set.of(job.getJobDefinitionId())));
+    return rank(activityId, job, createdJobs(instance, new String[] {activityId}, Set.of(job.getJobDefinitionId())));
   }
 
   /**
    * The activation of an asynchronous continuation's job on its element's job counter (`ActivationRole.job`): the
    * kernel reserves one per job it opens, `asyncBefore` and `asyncAfter` alike (`Kernel/Feature/Flow.lean` `openJob`),
-   * so the job ranks among every continuation job CIB created at the element ({@link #createdJobs}).
+   * so the job ranks among every continuation job CIB created at the element ({@link #createdJobs}). A looping
+   * Activity's counter holds its body's jobs, at `<id>#multiInstanceBody`, and its instances' `asyncAfter` jobs, at the
+   * inner activity `<id>` (R-04, `State.openInstanceAfterJob`), but not its instances' `asyncBefore` jobs, which stand on
+   * each instance's own identity (R-01, {@link #pendingActivation}).
    */
   long jobActivation(Instance instance, String elementId, Job job) {
+    var body = elementId.endsWith(BpmnParse.MULTI_INSTANCE_BODY_ID_SUFFIX);
+    var inner = body
+        ? elementId.substring(0, elementId.length() - BpmnParse.MULTI_INSTANCE_BODY_ID_SUFFIX.length())
+        : elementId;
+    var looping = instance.model().getModelElementById(inner) instanceof Activity activity
+        && activity.getLoopCharacteristics() instanceof MultiInstanceLoopCharacteristics;
+    var bodyId = inner + BpmnParse.MULTI_INSTANCE_BODY_ID_SUFFIX;
+    var activities = looping ? new String[] {bodyId, inner} : new String[] {elementId};
     var definitions =
         engine.getManagementService().createJobDefinitionQuery()
-            .processDefinitionId(job.getProcessDefinitionId()).activityIdIn(elementId).list().stream()
-            .filter(definition -> MessageJobDeclaration.ASYNC_BEFORE.equals(definition.getJobConfiguration())
-                || MessageJobDeclaration.ASYNC_AFTER.equals(definition.getJobConfiguration()))
+            .processDefinitionId(job.getProcessDefinitionId()).activityIdIn(activities).list().stream()
+            .filter(definition -> MessageJobDeclaration.ASYNC_AFTER.equals(definition.getJobConfiguration())
+                || MessageJobDeclaration.ASYNC_BEFORE.equals(definition.getJobConfiguration())
+                    && (!looping || bodyId.equals(definition.getActivityId())))
             .map(JobDefinition::getId)
             .collect(Collectors.toSet());
-    return rank(elementId, job, createdJobs(instance, elementId, definitions));
+    return rank(elementId, job, createdJobs(instance, activities, definitions));
   }
 
   /**
@@ -554,10 +586,11 @@ final class CibSevenOccurrences {
    * runner's `ScenarioIds`), so the numeric order of job ids is the order of creation, whichever job the runner
    * releases first.
    */
-  private List<String> createdJobs(Instance instance, String elementId, Set<String> definitions) {
+  private List<String> createdJobs(Instance instance, String[] activities, Set<String> definitions) {
+    var elementId = String.join(", ", activities);
     var created =
         engine.getHistoryService().createHistoricJobLogQuery().processInstanceId(instance.engineId())
-            .activityIdIn(elementId).creationLog().list().stream()
+            .activityIdIn(activities).creationLog().list().stream()
             .filter(log -> definitions.contains(log.getJobDefinitionId()))
             .map(HistoricJobLog::getJobId)
             .toList();
@@ -605,6 +638,23 @@ final class CibSevenOccurrences {
       throw new IllegalStateException("Generated instance of " + activityId + " has no loopCounter");
     }
     return counter + 1L;
+  }
+
+  /**
+   * Whether the kernel stages the Multi-Instance instances of `elementId` behind their own `asyncBefore` jobs
+   * (`Program.stagesInstances`, R-01): an Activity whose loop is marked `asyncBefore`, CIB's job at the inner activity
+   * (`BpmnParse.java:2412-2426`), other than an Event Sub-Process and a compensation handler, whose work stands as a job
+   * of its own (`Work.standsAsJob`). An effect host's instance (a Service or Send Task, a Script Task, a Business Rule
+   * Task without a decision) stands no job of its own: its effect's wait stands for the job (CIB-EXT-0001).
+   */
+  static boolean stagesInstances(BpmnModelInstance model, String elementId) {
+    return model.getModelElementById(elementId) instanceof Activity activity
+        && activity.getLoopCharacteristics() instanceof MultiInstanceLoopCharacteristics loop
+        && loop.isCamundaAsyncBefore()
+        && !activity.isForCompensation()
+        && !(activity instanceof SubProcess subProcess && subProcess.triggeredByEvent())
+        && !(activity instanceof ServiceTask || activity instanceof SendTask || activity instanceof ScriptTask
+            || activity instanceof BusinessRuleTask rule && rule.getCamundaDecisionRef() == null);
   }
 
   /** The element a subscription without an activity instance hangs on; `null` for the process itself. */

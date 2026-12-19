@@ -210,7 +210,7 @@
       ]
     },
     "occurrenceId": {
-      "description": "An occurrence's public identity. role names the counter that numbered it and is present only for a Multi-Instance body, which shares elementId and activation with its first instance; absent, the occurrence is numbered under its element's own counter.",
+      "description": "An occurrence's public identity as a stimulus addresses it. role names the counter that numbered it: multiInstanceBody for a Multi-Instance body, which shares elementId and activation with its first instance, and job for a job; absent, the occurrence is numbered under its element's own counter. A result names occurrences by publishedOccurrenceId, which also admits a compensation run's trigger's errorExit.",
       "type": "object",
       "additionalProperties": false,
       "required": [
@@ -234,6 +234,36 @@
           "enum": [
             "multiInstanceBody",
             "job"
+          ]
+        }
+      }
+    },
+    "publishedOccurrenceId": {
+      "description": "An occurrence reference a result publishes (canonical-result.schema.json and the population results): an occurrenceId whose role may name any counter but the element's own, an Error exit's (errorExit) included, which numbers a compensation run's trigger and which a handler failure names among its related occurrences, though no stimulus addresses it.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "processInstanceId",
+        "elementId",
+        "activation"
+      ],
+      "properties": {
+        "processInstanceId": {
+          "$ref": "#/$defs/nonEmptyString"
+        },
+        "elementId": {
+          "$ref": "#/$defs/nonEmptyString"
+        },
+        "activation": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "role": {
+          "enum": [
+            "multiInstanceBody",
+            "job",
+            "errorExit"
           ]
         }
       }
@@ -544,6 +574,35 @@
         }
       }
     },
+    "opaqueValue": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "type",
+        "digest",
+        "size"
+      ],
+      "properties": {
+        "kind": {
+          "const": "opaque"
+        },
+        "type": {
+          "enum": [
+            "file",
+            "bytes",
+            "json",
+            "xml"
+          ]
+        },
+        "digest": {
+          "type": "string"
+        },
+        "size": {
+          "$ref": "#/$defs/nonnegativeSafeInteger"
+        }
+      }
+    },
     "businessValue": {
       "oneOf": [
         {
@@ -566,6 +625,9 @@
         },
         {
           "$ref": "#/$defs/mapValue"
+        },
+        {
+          "$ref": "#/$defs/opaqueValue"
         }
       ]
     },
@@ -631,6 +693,9 @@
         },
         {
           "$ref": "#/$defs/mapValue"
+        },
+        {
+          "$ref": "#/$defs/opaqueValue"
         }
       ]
     },
@@ -717,6 +782,24 @@
         },
         "issuer": {
           "$ref": "#/$defs/issuer"
+        },
+        "transients": {
+          "$ref": "#/$defs/transients"
+        },
+        "instructions": {
+          "description": "CIB's instantiation instructions (`ProcessInstantiationBuilder#startBeforeActivity`, `startAfterActivity`, `startTransition`), which a restart also builds from the historic instance; absent is none. The kernel refuses a non-empty list as unsupported `start-instructions` (R-N1).",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/modifyInstruction"
+          }
+        },
+        "skipCustomListeners": {
+          "description": "CIB's `execute(skipCustomListeners, ...)` of the instructions; refused as unsupported `start-skip-custom-listeners` (R-26), and without an instruction as rejected `start-skip-without-instructions`, as CIB rejects it.",
+          "type": "boolean"
+        },
+        "skipIoMappings": {
+          "description": "CIB's `execute(..., skipIoMappings)` of the instructions; refused as unsupported `start-skip-io-mappings` (R-26), and without an instruction as rejected `start-skip-without-instructions`, as CIB rejects it.",
+          "type": "boolean"
         }
       }
     },
@@ -859,6 +942,9 @@
         },
         "issuer": {
           "$ref": "#/$defs/issuer"
+        },
+        "transients": {
+          "$ref": "#/$defs/transients"
         }
       },
       "description": "A command addresses an occurrence by its public identity or a process instance by its identifier, exactly one; only a variable command acts on a process instance, which the kernel refuses as unsupported `variable-subject-instance` until its stage (H3).",
@@ -1052,6 +1138,346 @@
               "const": "activate"
             }
           }
+        },
+        {
+          "description": "CIB's `RuntimeService.createProcessInstanceModification`, addressed to a process instance: its instructions run in order, each to its waits. The kernel refuses it as unsupported (`instance-modification`) whatever its instructions, one that skips custom listeners or input/output mappings first by its own code (`instance-modification-skip-custom-listeners`, `instance-modification-skip-io-mappings`, R-26), and one addressed to an occurrence as rejected `command-subject-occurrence`.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "instructions"
+          ],
+          "properties": {
+            "kind": {
+              "const": "modify"
+            },
+            "instructions": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/modifyInstruction"
+              }
+            },
+            "skipCustomListeners": {
+              "description": "CIB's `execute(skipCustomListeners, ...)`; refused as unsupported `instance-modification-skip-custom-listeners` (R-26).",
+              "type": "boolean"
+            },
+            "skipIoMappings": {
+              "description": "CIB's `execute(..., skipIoMappings)`; refused as unsupported `instance-modification-skip-io-mappings` (R-26).",
+              "type": "boolean"
+            }
+          }
+        },
+        {
+          "description": "CIB's `ManagementService.setJobDuedate` on a job's occurrence: `dueMs` its date, absent for CIB's `null`, and `cascade` whether a cycle Timer's later occurrences move with it; the kernel refuses it as unsupported (`job-due-null`, `job-due-effect`, `job-due-cascade` under CIB-LIM-0138, otherwise `job-due-date` until stage G), and a job no open item holds as rejected `unknown-job`.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind"
+          ],
+          "properties": {
+            "kind": {
+              "const": "setJobDuedate"
+            },
+            "dueMs": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "cascade": {
+              "type": "boolean"
+            }
+          }
+        },
+        {
+          "description": "CIB's `ManagementService.recalculateJobDuedate` on a Timer's occurrence, from now or under `creationDateBased` from the job's creation; the kernel rejects a job that is no Timer (`job-not-timer`) and refuses the rest as unsupported (`job-due-creation` under CIB-LIM-0138, otherwise `job-due-recalculate` until stage G).",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind"
+          ],
+          "properties": {
+            "kind": {
+              "const": "recalculateJobDuedate"
+            },
+            "creationDateBased": {
+              "type": "boolean"
+            }
+          }
+        },
+        {
+          "description": "CIB's `ManagementService.deleteJob` on a job's occurrence; the kernel refuses it as unsupported (`job-delete`, CIB-LIM-0135), and a job no open item holds as rejected `unknown-job`.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind"
+          ],
+          "properties": {
+            "kind": {
+              "const": "deleteJob"
+            }
+          }
+        },
+        {
+          "description": "CIB's `RuntimeService.createIncident` on an occurrence or a process instance; the kernel refuses it as unsupported (`incident-create`, `incident-create-instance`, CIB-LIM-0137), and an occurrence it does not hold as rejected `unknown-occurrence`.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "incidentType"
+          ],
+          "properties": {
+            "kind": {
+              "const": "createIncident"
+            },
+            "incidentType": {
+              "type": "string"
+            },
+            "configuration": {
+              "type": "string"
+            },
+            "message": {
+              "type": "string"
+            }
+          }
+        },
+        {
+          "description": "CIB's `RuntimeService.resolveIncident`, by the open incident's occurrence and generation; the kernel refuses it as unsupported (`incident-resolve`, CIB-LIM-0137), and an occurrence with no open incident as rejected `unknown-incident`.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "generation"
+          ],
+          "properties": {
+            "kind": {
+              "const": "resolveIncident"
+            },
+            "generation": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "update"
+          ],
+          "properties": {
+            "kind": {
+              "const": "updateUserTask"
+            },
+            "update": {
+              "$ref": "#/$defs/userTaskUpdate"
+            }
+          }
+        },
+        {
+          "description": "CIB's `RuntimeService.newMigration(plan)` addressed to a process instance: the plan's definitions, its instructions, the variables it sets after the migration and the execution's `skipCustomListeners` and `skipIoMappings`. The kernel refuses it as unsupported (`instance-migration`) whatever its plan, and one addressed to an occurrence as rejected `command-subject-occurrence` (R-N5).",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "source",
+            "target",
+            "instructions"
+          ],
+          "properties": {
+            "kind": {
+              "const": "migrate"
+            },
+            "source": {
+              "$ref": "#/$defs/migrationDefinition"
+            },
+            "target": {
+              "$ref": "#/$defs/migrationDefinition"
+            },
+            "instructions": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/migrationInstruction"
+              }
+            },
+            "variables": {
+              "$ref": "#/$defs/bindings"
+            },
+            "skipCustomListeners": {
+              "type": "boolean"
+            },
+            "skipIoMappings": {
+              "type": "boolean"
+            }
+          }
+        }
+      ]
+    },
+    "migrationDefinition": {
+      "description": "A definition a migration plan names, by its key and the optional pins CIB resolves it by.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "key"
+      ],
+      "properties": {
+        "key": {
+          "type": "string"
+        },
+        "version": {
+          "$ref": "#/$defs/nonnegativeSafeInteger"
+        },
+        "versionTag": {
+          "type": "string"
+        },
+        "deployment": {
+          "$ref": "#/$defs/nonnegativeSafeInteger"
+        },
+        "tenant": {
+          "type": "string"
+        },
+        "sourceSha256": {
+          "type": "string"
+        }
+      }
+    },
+    "migrationInstruction": {
+      "description": "CIB's `MigrationInstruction`: the source definition's `sourceElementId` maps to the target's `targetElementId`; `updateEventTrigger` re-arms an Event's subscription from the target.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "sourceElementId",
+        "targetElementId"
+      ],
+      "properties": {
+        "sourceElementId": {
+          "type": "string"
+        },
+        "targetElementId": {
+          "type": "string"
+        },
+        "updateEventTrigger": {
+          "type": "boolean"
+        }
+      }
+    },
+    "modifyInstruction": {
+      "oneOf": [
+        {
+          "description": "CIB's `startBeforeActivity`, `startAfterActivity` and `startTransition`, below the occurrence `ancestor` where one is named; `variables` and `localVariables` are set on the started work's path outward and on it alone.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "site"
+          ],
+          "properties": {
+            "kind": {
+              "const": "start"
+            },
+            "site": {
+              "$ref": "#/$defs/placementSite"
+            },
+            "ancestor": {
+              "$ref": "#/$defs/occurrenceId"
+            },
+            "variables": {
+              "$ref": "#/$defs/bindings"
+            },
+            "localVariables": {
+              "$ref": "#/$defs/bindings"
+            }
+          }
+        },
+        {
+          "description": "CIB's `cancelActivityInstance` and `cancelTransitionInstance`.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "occurrence"
+          ],
+          "properties": {
+            "kind": {
+              "const": "cancel"
+            },
+            "occurrence": {
+              "$ref": "#/$defs/occurrenceId"
+            }
+          }
+        },
+        {
+          "description": "CIB's `cancelAllForActivity`: every occurrence of the element when the instruction runs, or, under `current`, every one from before the command.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "elementId"
+          ],
+          "properties": {
+            "kind": {
+              "const": "cancelAll"
+            },
+            "elementId": {
+              "$ref": "#/$defs/nonEmptyString"
+            },
+            "current": {
+              "type": "boolean"
+            }
+          }
+        }
+      ]
+    },
+    "placementSite": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "elementId"
+          ],
+          "properties": {
+            "kind": {
+              "const": "before"
+            },
+            "elementId": {
+              "$ref": "#/$defs/nonEmptyString"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "elementId"
+          ],
+          "properties": {
+            "kind": {
+              "const": "after"
+            },
+            "elementId": {
+              "$ref": "#/$defs/nonEmptyString"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "flowId"
+          ],
+          "properties": {
+            "kind": {
+              "const": "flow"
+            },
+            "flowId": {
+              "$ref": "#/$defs/nonEmptyString"
+            }
+          }
         }
       ]
     },
@@ -1092,11 +1518,11 @@
         },
         "localVariables": {
           "$ref": "#/$defs/bindings",
-          "description": "Variables a Message delivery sets on the receiving execution itself (CIB's setVariablesLocal); refused as delivery-variables-local until H3, and rejected as delivery-variables-not-admitted on a Signal or where the profile installs no delivered variables."
+          "description": "Variables a Message delivery sets on the receiving execution itself (CIB's setVariablesLocal), which the kernel places where CIB sets them (CIB-EXT-0025), and rejected as delivery-variables-not-admitted on a Signal or where the profile installs no delivered variables."
         },
         "triggeredScopeVariables": {
           "$ref": "#/$defs/bindings",
-          "description": "Variables a Message delivery sets on the scope its firing triggers (CIB's setVariablesToTriggeredScope); refused as delivery-variables-triggered-scope until H3, and rejected as delivery-variables-not-admitted on a Signal or where the profile installs no delivered variables."
+          "description": "Variables a Message delivery sets on the scope its firing triggers (CIB's setVariablesToTriggeredScope), which the kernel places where CIB sets them (CIB-EXT-0025), and rejected as delivery-variables-not-admitted on a Signal or where the profile installs no delivered variables."
         },
         "at": {
           "$ref": "#/$defs/logicalTime"
@@ -1106,6 +1532,9 @@
         },
         "issuer": {
           "$ref": "#/$defs/issuer"
+        },
+        "transients": {
+          "$ref": "#/$defs/transients"
         }
       }
     },
@@ -1321,6 +1750,9 @@
         },
         "issuer": {
           "$ref": "#/$defs/issuer"
+        },
+        "transients": {
+          "$ref": "#/$defs/transients"
         }
       }
     },
@@ -1342,6 +1774,18 @@
         },
         "processInstanceId": {
           "$ref": "#/$defs/nonEmptyString"
+        },
+        "skipSubprocesses": {
+          "description": "CIB's skipSubprocesses, which detaches the called instances; refused as unsupported `cancel-instance-skip-subprocesses` (R-66).",
+          "type": "boolean"
+        },
+        "skipCustomListeners": {
+          "description": "CIB's skipCustomListeners of the deletion; refused as unsupported `cancel-instance-skip-custom-listeners` (R-26).",
+          "type": "boolean"
+        },
+        "skipIoMappings": {
+          "description": "CIB's skipIoMappings of the deletion; refused as unsupported `cancel-instance-skip-io-mappings` (R-26).",
+          "type": "boolean"
         },
         "at": {
           "$ref": "#/$defs/logicalTime"
@@ -1468,6 +1912,32 @@
         }
       }
     },
+    "transients": {
+      "description": "The variables the input sets for its transaction alone (CIB's TypedValue#isTransient): each a name, the variable list that binds it (variables when absent) and, in a modification, the position of the instruction that sets it. Rejected as transient-variables-not-admitted until a profile selects them.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "name": {
+            "$ref": "#/$defs/nonEmptyString"
+          },
+          "target": {
+            "enum": [
+              "variables",
+              "localVariables",
+              "triggeredScopeVariables"
+            ]
+          },
+          "instruction": {
+            "$ref": "#/$defs/nonnegativeSafeInteger"
+          }
+        }
+      }
+    },
     "issuer": {
       "description": "The user the stimulus's call is authenticated as (CIB's IdentityService#setAuthentication); absent means no authentication. groupIds absent is CIB's null group list, distinct from an empty one. The kernel rejects an issuer on a Timer firing or an effect result (issuer-not-admitted), one naming the reserved identifier * (issuer-reserved-id) and one outside the profile's text and member bounds (issuer-outside-domain).",
       "type": "object",
@@ -1524,6 +1994,131 @@
           "pattern": "^(0|-?[1-9][0-9]*)$"
         }
       }
+    },
+    "userTaskUpdate": {
+      "oneOf": [
+        {
+          "description": "CIB's `TaskService.setAssignee` (CIB-INT-0099).",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind"
+          ],
+          "properties": {
+            "kind": {
+              "const": "assign"
+            },
+            "user": {
+              "description": "A user; absent is CIB's `null`.",
+              "$ref": "#/$defs/nonEmptyString"
+            }
+          }
+        },
+        {
+          "description": "CIB's `TaskService.claim`, its release when `user` is absent (CIB-INT-0099).",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind"
+          ],
+          "properties": {
+            "kind": {
+              "const": "claim"
+            },
+            "user": {
+              "description": "A user; absent is CIB's `null`.",
+              "$ref": "#/$defs/nonEmptyString"
+            }
+          }
+        },
+        {
+          "description": "CIB's `TaskService.setOwner`; an absent `user` is rejected (CIB-EXT-0065).",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind"
+          ],
+          "properties": {
+            "kind": {
+              "const": "setOwner"
+            },
+            "user": {
+              "description": "A user; absent is CIB's `null`.",
+              "$ref": "#/$defs/nonEmptyString"
+            }
+          }
+        },
+        {
+          "description": "CIB's `TaskService.delegateTask` (CIB-EXT-0065).",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind"
+          ],
+          "properties": {
+            "kind": {
+              "const": "delegate"
+            },
+            "user": {
+              "description": "A user; absent is CIB's `null`.",
+              "$ref": "#/$defs/nonEmptyString"
+            }
+          }
+        },
+        {
+          "description": "CIB's `TaskService.resolveTask`; variables are refused (CIB-EXT-0065).",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind"
+          ],
+          "properties": {
+            "kind": {
+              "const": "resolve"
+            },
+            "variables": {
+              "$ref": "#/$defs/bindings"
+            }
+          }
+        },
+        {
+          "description": "CIB's `TaskService.setVariablesLocal` on the task (CIB-EXT-0065).",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "values"
+          ],
+          "properties": {
+            "kind": {
+              "const": "setLocals"
+            },
+            "values": {
+              "$ref": "#/$defs/bindings"
+            }
+          }
+        },
+        {
+          "description": "CIB's `TaskService.removeVariablesLocal` on the task (CIB-EXT-0065).",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "names"
+          ],
+          "properties": {
+            "kind": {
+              "const": "removeLocals"
+            },
+            "names": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/nonEmptyString"
+              }
+            }
+          }
+        }
+      ]
     }
   }
 }

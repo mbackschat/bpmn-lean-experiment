@@ -98,12 +98,17 @@ Apart from `HookContract`, so the registered hooks' contract stands unchanged; t
 the feature bodies (K5b): `Data.writeOutputs` only sets variables, `Hooks.cancelled` is the default, and
 `Subscriptions.offerWrites` rekinds items and queues firings. -/
 structure WaitingHooks (hooks : Hooks) : Prop where
-  writeOutputs : ∀ ctx scope writes rule state after, hooks.writeOutputs ctx scope writes rule state = .ok after →
+  writeOutputs : ∀ ctx scope writes writer state after, hooks.writeOutputs ctx scope writes writer state = .ok after →
     WaitFrame state after ∧ after.batchSignals = state.batchSignals
   cancelled : ∀ ctx occurrence state after, hooks.cancelled ctx occurrence state = .ok after →
     after.draft.cancelled = state.draft.cancelled
+  /-- The process's listeners, which only set variables, as `writeOutputs`. -/
+  processListen : ∀ ctx event state after, hooks.processListen ctx event state = .ok after →
+    WaitFrame state after ∧ after.batchSignals = state.batchSignals
   written : ∀ ctx writes state after, hooks.written ctx writes state = .ok after → WaitFrame state after ∧
     ∃ fires, after.batchSignals = state.batchSignals ++ fires ∧ ∀ signal ∈ fires, ∃ item fired, signal = .fire item fired
+
+theorem WaitFrame.refl (s : State) : WaitFrame s s := ⟨fun _ held => held, fun _ member => member, rfl, rfl⟩
 
 /-! ## Every micro-step is quiet -/
 
@@ -130,11 +135,10 @@ theorem microStep_quiet {hooks : Hooks} (obligations : WaitingHooks hooks) {ctx 
   obtain ⟨next, absorbed, -, steps⟩ := steps
   obtain ⟨-, concluded⟩ := steps
   obtain ⟨notified, written, grouped, rest⟩ := conclude_ok concluded
-  obtain ⟨folded, ⟨offered, wrote, rfl⟩, -, made⟩ := rest
+  obtain ⟨-, ⟨offered, wrote, rfl⟩, -, made⟩ := rest
   subst made
   refine ⟨?_, by simp [queueBatch_grouped_eq]⟩
   have kept := (obligations.written _ _ _ _ wrote).1.cancelled
-  rw [cancelled_fold obligations _ _ _ folded] at kept
   simpa [queueBatch_grouped_eq, queueReleases_eq] using kept
 
 /-- **Every unit `Step.runEnabled` runs leaves a quiet state.** -/
@@ -151,7 +155,7 @@ runs under another key is a `write` of `k`'s batch, keyed below its root. Reads 
 theorem enabled_write {hooks : Hooks} {ctx : Ctx} {s after : State} {d : Option UnitKey} {idle : List ScopeOccurrence}
     {e : Enabled} {key k : UnitKey} {o : OccurrenceId} (queued : CompletionAt s k o) (shape : Shape s d k)
     (enabled : e ∈ enabledUnits s d idle) (ran : runEnabled hooks ctx e s = .ok (key, after)) (other : k ≠ key) :
-    (∃ scope writes rule, e = .signal key (.write scope writes rule) (batchOf key)) ∧ batchOf key = batchOf k ∧
+    (∃ scope writes writer, e = .signal key (.write scope writes writer) (batchOf key)) ∧ batchOf key = batchOf k ∧
       key ≠ batchOf k := by
   obtain ⟨leave, writes, rule, found⟩ := queued
   obtain ⟨allHeads, -, draining⟩ := enabled_heads (d := d) (idle := idle) found
@@ -266,8 +270,8 @@ to absorb, it noted no cancellation (`Quiet`), and its write notice keeps the fr
 the conclusion the releases behind them (`Offers`), which it keys under the unit, since they are neither completions nor
 readinesses (`GroupsRoots`). -/
 theorem writeUnit_waits {hooks : Hooks} (obligations : WaitingHooks hooks) {ctx : Ctx} {key batch key' : UnitKey}
-    {scope : ScopeOccurrenceId} {writes : List (String × Value)} {rule : WriteRule} {s after : State} (quiet : Quiet s)
-    (ran : runEnabled hooks ctx (.signal key (.write scope writes rule) batch) s = .ok (key', after)) :
+    {scope : ScopeOccurrenceId} {writes : List (String × Value)} {writer : Writer} {s after : State} (quiet : Quiet s)
+    (ran : runEnabled hooks ctx (.signal key (.write scope writes writer) batch) s = .ok (key', after)) :
     key' = key ∧ WriteLeaves key s after := by
   obtain ⟨same, stepped⟩ := runEnabled_signal ran
   subst key'
@@ -286,13 +290,18 @@ theorem writeUnit_waits {hooks : Hooks} (obligations : WaitingHooks hooks) {ctx 
   obtain ⟨notified, written, grouped, steps⟩ := conclude_ok concluded
   obtain ⟨folded, ⟨offered, wrote, released⟩, groups, made⟩ := steps
   have clean : next.draft.cancelled = [] := frame.cancelled.trans quiet.1
+  obtain ⟨cancelled, folded, ended⟩ := folded.parts
   rw [clean, List.foldlM_nil] at folded
   cases folded
+  obtain ⟨heard, heardBatch⟩ : WaitFrame next notified ∧ notified.batchSignals = next.batchSignals := by
+    rcases processEnd_ok ended with rfl | ⟨_, ran⟩
+    · exact ⟨WaitFrame.refl _, rfl⟩
+    · exact obligations.processListen _ _ _ _ ran
   obtain ⟨notice, fires, appended, onlyFires⟩ := obligations.written _ _ _ _ wrote
   subst made
   have shape := released.trans (queueReleases_eq _ _ _)
-  have batch : written.batchSignals = fires ++ (releases ctx next.writes offered).map (.release ·.id) := by
-    rw [shape, appended, batched]; simp [quiet.2]
+  have batch : written.batchSignals = fires ++ (releases ctx notified.writes offered).map (.release ·.id) := by
+    rw [shape, appended, heardBatch, batched]; simp [quiet.2]
   have woken : ∀ signal ∈ written.batchSignals,
       (∃ item fired, signal = .fire item fired) ∨ ∃ occurrence, signal = .release occurrence := by
     intro signal inside
@@ -301,7 +310,7 @@ theorem writeUnit_waits {hooks : Hooks} (obligations : WaitingHooks hooks) {ctx 
     · exact .inl (onlyFires _ fired)
     · obtain ⟨occurrence, _, rfl⟩ := List.mem_map.mp queued
       exact .inr ⟨_, rfl⟩
-  have queue : written.queuedSignals = s.queuedSignals.erase key := by rw [shape, notice.queued, frame.queued]
+  have queue : written.queuedSignals = s.queuedSignals.erase key := by rw [shape, notice.queued, heard.queued, frame.queued]
   have items : written.openItems = offered.openItems := by rw [shape]
   have occurrenceMap : written.occurrenceMap = offered.occurrenceMap := by rw [shape]
   have ungrouped : ∀ x ∈ written.batchSignals.zipIdx, grouped x.2 = none := by
@@ -318,37 +327,37 @@ theorem writeUnit_waits {hooks : Hooks} (obligations : WaitingHooks hooks) {ctx 
       · rw [at_, isWoken] at readies; cases readies
   refine ⟨fun o held => ?_, fun occurrence member => ?_, fun k' signal found => ?_, fun k' other apart => ?_⟩
   · refine HoldsItem.of_items (by simp [queueBatch_grouped_eq]) (HoldsItem.of_items items
-      (notice.holds o (HoldsItem.of_items rfl (frame.holds o ?_))))
+      (notice.holds o (heard.holds o (HoldsItem.of_items rfl (frame.holds o ?_)))))
     exact HoldsItem.of_items rfl held
-  · exact occurrences_of_map rfl (frame.occurrences _ (notice.occurrences _
-      (occurrences_of_map occurrenceMap (occurrences_of_map (by simp [queueBatch_grouped_eq]) member))))
+  · exact occurrences_of_map rfl (frame.occurrences _ (heard.occurrences _ (notice.occurrences _
+      (occurrences_of_map occurrenceMap (occurrences_of_map (by simp [queueBatch_grouped_eq]) member)))))
   · simp only [queueBatch_grouped_eq] at found
-    rcases fold_insert_found (f := fun i => (grouped i).getD (key.signalUnit i)) (fun _ _ => rfl) _ _ found with old | ⟨x, member, keyed, named⟩
+    rcases fold_insert_found (f := batchKey key grouped) (fun _ _ => rfl) _ _ found with old | ⟨x, member, keyed, named⟩
     · rw [queue, Std.ExtTreeMap.getElem?_erase] at old
       split at old
       · cases old
       · rename_i apart
         exact .inl ⟨fun same => apart (by rw [same]; exact Std.ReflCmp.compare_self), old⟩
-    · rw [ungrouped x member, Option.getD_none] at keyed
+    · rw [batchKey_none (ungrouped x member)] at keyed
       subst keyed
-      refine .inr ⟨batchOf_signalUnit key x.2, ?_⟩
+      refine .inr ⟨batchOf_signalUnit key _, ?_⟩
       rw [← named]
       exact woken _ (List.mem_of_getElem? (List.mem_zipIdx_iff_getElem?.mp member))
   · simp only [queueBatch_grouped_eq]
-    rw [fold_insert_other (f := fun i => (grouped i).getD (key.signalUnit i)) (fun _ _ => rfl) _ _
+    rw [fold_insert_other (f := batchKey key grouped) (fun _ _ => rfl) _ _
       fun x member keyed => ?_, queue, Std.ExtTreeMap.getElem?_erase]
     · split
       · rename_i same
         exact absurd (Std.LawfulEqOrd.eq_of_compare same).symm other
       · rfl
-    · rw [ungrouped x member, Option.getD_none] at keyed
-      exact apart (keyed ▸ batchOf_signalUnit key x.2)
+    · rw [batchKey_none (ungrouped x member)] at keyed
+      exact apart (keyed ▸ batchOf_signalUnit key _)
 
 /-- A `write` unit establishes (E) vacuously: every waiting completion it leaves was queued before, at another key. -/
 theorem writeUnit_establishes {waits : Work → Bool} {program : Program} {hooks : Hooks} (obligations : WaitingHooks hooks)
     {ctx : Ctx} {key batch key' : UnitKey} {scope : ScopeOccurrenceId} {writes : List (String × Value)}
-    {rule : WriteRule} {s after : State} (quiet : Quiet s) (d : Option UnitKey)
-    (ran : runEnabled hooks ctx (.signal key (.write scope writes rule) batch) s = .ok (key', after)) :
+    {writer : Writer} {s after : State} (quiet : Quiet s) (d : Option UnitKey)
+    (ran : runEnabled hooks ctx (.signal key (.write scope writes writer) batch) s = .ok (key', after)) :
     Establishes waits program s key' d after := by
   obtain ⟨rfl, leaves⟩ := writeUnit_waits obligations quiet ran
   intro k o queued waiting fresh

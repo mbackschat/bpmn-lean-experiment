@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL"
+             xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+             xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+             id="Definitions_ContinuationJobFinishRoot" targetNamespace="urn:bpmn-lean:scenarios:continuation-job-failure:finish-job-root">
+  <process id="Process_ContinuationJobFinishRoot" name="An asyncAfter User Task with no outgoing flow on the Process's only path" isExecutable="true">
+    <startEvent id="Started" name="Started" />
+    <userTask id="Review" name="Review" camunda:asyncAfter="true" />
+    <sequenceFlow id="Flow_Started" sourceRef="Started" targetRef="Review" />
+  </process>
+</definitions>

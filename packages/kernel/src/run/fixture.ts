@@ -13,9 +13,14 @@ import {
   channelToJson, decodeBindings, decodeOptionalIssuer, decodeSignalAddress, issuerToJson, occurrenceFromJson, signalAddressToJson,
 } from "../il/codec/stimulus.js";
 import { kindTable } from "../il/codec/value.js";
-import type { Hooks } from "../hooks.js";
+import { markingHooks, type Hooks } from "../hooks.js";
 import {
-  FailureTag, StartTriggerTag, type BroadcastIntent, type Issuer, type OccurrenceRef, type RecordedFailure, type SignalAddress, type State, nameRef,
+  FailureTag, StartTriggerTag, type Binding, type BroadcastIntent, type Issuer, type OccurrenceRef, type Outcome, type RecordedFailure, type SignalAddress, type State, itemList, nameRef, ownVariables, root,
+  writeFacts,
+} from "../state.js";
+import {
+  ActivationRole, childScope, freshIssueOf, type InstanceName, type Issue, issuerLead, ListenerEvent, type ListenerHolder, ListenerHolderTag, listenerKey,
+  occurrenceId, type OccurrenceName, pushUnit, roleMember, rootScope, type UnitKey, unitRoot, type UnitRoot, UnitRootTag, type UnitStep, UnitStepTag,
 } from "../state.js";
 import { FanOutEntryTag, cascadeInstanceId, startedInstanceId, type FanOutEntry } from "../population/contract.js";
 import {
@@ -223,6 +228,31 @@ export function reachAnswers(hooks: Hooks, program: Program, state: State, input
 }
 
 /**
+ * `hooks` with a writer that holds the bindings `transients` for the transaction alone (`Writer.transients`), which no input
+ * reaches yet (R-41).
+ */
+export function transientHooks(hooks: Hooks, input: unknown): Hooks {
+  const textOf = (binding: Binding): string => JSON.stringify(bindingsToJson([binding]));
+  const marked = new Set(bindingsOf(input, "transients").map(textOf));
+  return markingHooks(hooks, (writes, writer) =>
+    ({ ...writer, transients: writes.filter((binding) => marked.has(textOf(binding))).map(([name]) => name) }));
+}
+
+/**
+ * What a step under `transientHooks` left: the instance root's variables, the names the journal's writes set and the open
+ * elements, or the failure's `{outcome, code}`.
+ */
+export function transientWritesAnswer(outcome: Outcome): JsonValue {
+  if (!outcome.ok) return failureFields(harnessRecorded(outcome.failure));
+  const next = outcome.value;
+  return {
+    variables: bindingsToJson(ownVariables(next, root)),
+    writes: next.journal.flatMap((transition) => writeFacts(transition).map((fact) => fact.name)),
+    open: itemList(next.openItems).map((item) => item.element),
+  };
+}
+
+/**
  * `messageReceivers` of an instance's state for a `publication`: each reached occurrence with its channel, or the
  * refusal's `{outcome, code}`.
  */
@@ -307,4 +337,56 @@ export function instanceIdAnswer(input: unknown): JsonValue {
   const startEvent = requiredString(input, "startEvent", where);
   const emitter = nullableAt(input, "emitter", occurrenceRef);
   return emitter === null ? startedInstanceId(commandId, deploymentId, startEvent) : cascadeInstanceId(commandId, deploymentId, startEvent, emitter);
+}
+
+/**
+ * The keys of fixed listener holders that cover every form a key writes (Lean's `listenerKeysAnswer`, which builds the
+ * same holders in the same order), each fresh issue's unit given by a table of the units built here.
+ */
+export function listenerKeysAnswer(): JsonValue {
+  const scope = childScope(rootScope, "Sub", 1);
+  const committed = occurrenceId(scope, "T", 3);
+  const roots: UnitRoot[] = [
+    { tag: UnitRootTag.Seed }, { tag: UnitRootTag.Input }, { tag: UnitRootTag.Idle, scope },
+    { tag: UnitRootTag.Offer, occurrence: committed, round: 2 }, { tag: UnitRootTag.Finish, scope, element: "MI", ordinal: 4 },
+    { tag: UnitRootTag.Ready, scope, trigger: null, ordinal: 5 }, { tag: UnitRootTag.Ready, scope: rootScope, trigger: committed, ordinal: 6 },
+  ];
+  const input = unitRoot({ tag: UnitRootTag.Input });
+  const steps: UnitStep[] = [
+    { tag: UnitStepTag.Signal, index: 1 }, { tag: UnitStepTag.Token, index: 2 }, { tag: UnitStepTag.Idle, index: 3 },
+    { tag: UnitStepTag.Offer, index: 4, round: 5 }, { tag: UnitStepTag.Finish, index: 6, ordinal: 7 }, { tag: UnitStepTag.Ready, index: 8, ordinal: 9 },
+  ];
+  const deep = pushUnit(pushUnit(input, { tag: UnitStepTag.Signal, index: 0 }), { tag: UnitStepTag.Token, index: 2 });
+  const units = [...roots.map(unitRoot), ...steps.map((unitStep) => pushUnit(input, unitStep)), deep];
+  const issuers = new Map<string, UnitKey>();
+  const fresh = (unit: UnitKey, index: number): Issue => {
+    const lead = issuerLead(unit, issuers.size);
+    issuers.set(lead.issuer, unit);
+    return freshIssueOf(lead, index);
+  };
+  const name = (process: InstanceName, element: string, activation: Issue, role: ActivationRole): OccurrenceName =>
+    ({ processInstanceId: process, element, activation, ...roleMember(role) });
+  const occurrence = (named: OccurrenceName): ListenerHolder => ({ tag: ListenerHolderTag.Occurrence, name: named });
+  const called: InstanceName = { caller: "I", call: "Call", activation: fresh(deep, 1) };
+  const plain = occurrence(name("I", "T", 3, ActivationRole.Element));
+  const holders: ListenerHolder[] = [
+    plain, occurrence(name("I", "T", 3, ActivationRole.MultiInstanceBody)), occurrence(name("I", "T", 3, ActivationRole.Job)),
+    occurrence(name("I", "T;1", 3, ActivationRole.Element)), occurrence(name("I", "T", 13, ActivationRole.Element)),
+    occurrence(name("I1:T", "", 3, ActivationRole.Element)), occurrence(name("é", "𝔘", 3, ActivationRole.Element)),
+    occurrence(name(called, "T", fresh(deep, 2), ActivationRole.Element)), { tag: ListenerHolderTag.Process, name: "I" },
+    { tag: ListenerHolderTag.Process, name: called },
+    { tag: ListenerHolderTag.Taken, source: name("I", "T", 3, ActivationRole.Element), flow: "F" },
+    { tag: ListenerHolderTag.Taken, source: name("I", "T", 3, ActivationRole.Element), flow: "F;1" },
+    ...units.map((unit) => occurrence(name("I", "T", fresh(unit, 0), ActivationRole.Element))),
+  ];
+  const unitOf = (issue: { readonly issuer: string }): UnitKey => {
+    const unit = issuers.get(issue.issuer);
+    if (unit === undefined) throw new Error("fixture: a fresh issue no unit issued");
+    return unit;
+  };
+  return [
+    listenerKey(unitOf, plain, ListenerEvent.End, 0), listenerKey(unitOf, plain, ListenerEvent.CancelledEnd, 0),
+    listenerKey(unitOf, plain, ListenerEvent.Take, 0), listenerKey(unitOf, plain, ListenerEvent.Start, 12),
+    ...holders.map((holder) => listenerKey(unitOf, holder, ListenerEvent.Start, 0)),
+  ];
 }

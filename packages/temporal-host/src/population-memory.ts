@@ -75,7 +75,7 @@ export function heldChains<P, S>(chains: Map<string, PopulationChain<P, S>>): Po
   };
 }
 
-/** The kernel status name of a running instance (`Kernel.Publish.statusName`). */
+/** The kernel status name of a running instance (`Kernel.InstanceStatus.statusName`). */
 const running = "running";
 
 /** The registry shard a key spreads to: by its digest, as the Activities spread it (`registryShardOf`). */

@@ -84,9 +84,10 @@ says of the work it leaves to `Step`. -/
 def Queues (before after : State) (new : List Signal) : Prop :=
   allSignals after = allSignals before ++ new
 
-/-- `after`'s draft adds the cancelled facts `begun` and the cancelled end facts `keys`, one each, to `before`'s. -/
+/-- `after`'s draft adds the cancelled end facts `keys`, one for each of `begun`, to `before`'s, and the cancelled facts of
+those among `begun` whose end listeners had not raised (`State.endRaised`). -/
 def CancelledWith (before after : State) (begun : List Occurrence) (keys : List OccurrenceKey) : Prop :=
-  after.draft.cancelled = before.draft.cancelled ++ begun ∧
+  (∃ notified : List Occurrence, notified.Sublist begun ∧ after.draft.cancelled = before.draft.cancelled ++ notified) ∧
     after.draft.ended = before.draft.ended ++ keys.map (·, Terminal.cancelled) ∧ keys.length = begun.length ∧
     ∀ occurrence ∈ begun, occurrence.begun = true
 
@@ -102,8 +103,10 @@ theorem CancelsWithEnds.trans {first second third : State} (one : CancelsWithEnd
   obtain ⟨cancelled, ended, length, flagged⟩ := facts
   obtain ⟨begun', keys', facts'⟩ := two
   obtain ⟨cancelled', ended', length', flagged'⟩ := facts'
-  refine ⟨begun ++ begun', keys ++ keys', by simp [cancelled', cancelled], by simp [ended', ended], by simp [length,
-    length'], ?_⟩
+  obtain ⟨notified, within, cancelled⟩ := cancelled
+  obtain ⟨notified', within', cancelled'⟩ := cancelled'
+  refine ⟨begun ++ begun', keys ++ keys', ⟨notified ++ notified', within.append within', by simp [cancelled', cancelled]⟩,
+    by simp [ended', ended], by simp [length, length'], ?_⟩
   intro occurrence member
   rcases List.mem_append.mp member with old | new
   · exact flagged occurrence old
@@ -111,7 +114,7 @@ theorem CancelsWithEnds.trans {first second third : State} (one : CancelsWithEnd
 
 theorem CancelsWithEnds.ofDraft {before after : State} (same : after.draft = before.draft) :
     CancelsWithEnds before after :=
-  ⟨[], [], by simp [same], by simp [same], rfl, by simp⟩
+  ⟨[], [], ⟨[], .slnil, by simp [same]⟩, by simp [same], rfl, by simp⟩
 
 /-! ## Non-vacuity -/
 
@@ -279,11 +282,11 @@ theorem counts_shrink_rejected (kind : OpenKind) :
 
 /-- A hook that queues one signal `Queues` it; dropping a queued signal does not. -/
 theorem queues_one (kind : OpenKind) :
-    Queues (sample kind) { sample kind with batchSignals := [.armScope processRoot] } [.armScope processRoot] := by
+    Queues (sample kind) { sample kind with batchSignals := [.endInstance .completed none] } [.endInstance .completed none] := by
   simp [Queues, allSignals, sample]
 
 theorem dropped_signal_rejected (kind : OpenKind) :
-    ¬ Queues { sample kind with batchSignals := [.armScope processRoot] } (sample kind) [] := by
+    ¬ Queues { sample kind with batchSignals := [.endInstance .completed none] } (sample kind) [] := by
   simp [Queues, allSignals, sample]
 
 /-- Cancelling the begun occurrence `innerKey` with its end fact is a `CancelsWithEnds` transition; a cancelled fact without
@@ -298,7 +301,9 @@ theorem cancel_without_end_rejected (kind : OpenKind) :
   rintro ⟨begun, keys, facts⟩
   obtain ⟨cancelled, ended, length, _⟩ := facts
   simp [sample] at cancelled ended
-  subst cancelled
-  simp [ended] at length
+  subst ended
+  cases begun with
+  | nil => simp at cancelled
+  | cons _ _ => simp at length
 
 end Kernel.Laws.State

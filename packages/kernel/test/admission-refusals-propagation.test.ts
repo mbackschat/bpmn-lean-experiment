@@ -49,7 +49,7 @@ const signalThrow = (over: Json): Json => ({
 
 /** A Message throw bound to `binding`, or unbound, with `payload` as its Data Input Associations. */
 const messageThrow = (binding: Json | null, payload: Json[] = [], over: Json = {}): Json =>
-  ({ message: { payload: { binding, messageRef: null, operationRef: null, keyed: false, delegateRoot: null, fields: [], payload, implementation: null, resultVariable: null, listeners: [], properties: [], ...over } } });
+  ({ message: { payload: { binding, messageRef: null, operationRef: null, keyed: false, delegateRoot: null, fields: [], payload, implementation: null, resultVariable: null, properties: [], connector: null, ...over } } });
 const binding: Json = { protocol: "urn:p", operation: "urn:send" };
 /** The profile selection that runs CIB's Message throw forms (CIB-EXT-0039, CIB-INT-0027). */
 const cibForms: Json = { messageThrowForms: "cibForms" };
@@ -65,7 +65,7 @@ const compensation = (over: Json): Json => ({ compensation: { payload: { activit
  * the profile that completes normally is selected.
  */
 const throwingInEventSubProcess = (trigger: Json | string, target: string) => (program: Json): Json =>
-  withFlows(append(task(scope("T", "embedded"))(withOptions(program, { abnormalScopeEnd: "completesNormally" })),
+  withFlows(append(task(scope("T", "embedded"))(withOptions(program, { abnormalScopeEnd: "completesNormally", interruptedScopeEnd: "completed" })),
     start("XS", null, [], "T"), activity("U", "manual", {}, "T"), end("XE", "none", "T"),
     scope("K", eventSubProcess(trigger, true), {}, {}, "T"), start("KS", trigger, [], "K"), end("KE", compensation({ activity: target }), "K")),
   flow("xu", "XS", "U"), flow("ux", "U", "XE"), flow("kk", "KS", "KE"));
@@ -153,7 +153,6 @@ export const rows: readonly Row[] = [
     }],
     ["throw.message.asynchronous", "a Message throw with an asynchronous continuation before it", {}, { asyncBefore: true }],
     ["throw.message.asynchronous", "a Message throw with an asynchronous continuation after it", {}, { asyncAfter: true }],
-    ["throw.message.listener", "a Message throw with an execution listener", { listeners: [{ event: "start", implementation: "delegateExpression" }] }, {}],
     ["throw.message.field", "a Message throw injecting a field into its delegate", { fields: [{ name: "to", stringValue: "ops", expression: null }] }, {}],
   ] as const).map(([code, description, fact, event]): Row => ({
     code,
@@ -168,6 +167,13 @@ export const rows: readonly Row[] = [
     description: "a Message throw declaring camunda:type, with camunda:properties, against a delegate-bound one with them",
     mutate: (program) => withOptions(throwing(messageThrow(binding, [], { implementation: "type", properties: [{ name: "k", value: "v" }] }))(program), cibForms),
     control: (program) => withOptions(throwing(messageThrow(binding, [], { properties: [{ name: "k", value: "v" }] }))(program), cibForms),
+  },
+  {
+    // CIB runs a Message definition's `camunda:connector` as a Service Task's (R-39), before anything else the throw holds.
+    code: "throw.message.connector",
+    description: "a Message throw whose definition holds a camunda:connector, against the same delegate-bound throw without it",
+    mutate: (program) => withOptions(throwing(messageThrow(binding, [], { connector: { id: "c", inputs: [], outputs: [] } }))(program), cibForms),
+    control: (program) => withOptions(throwing(messageThrow(binding))(program), cibForms),
   },
   {
     code: "throw.message.payload",
@@ -224,6 +230,18 @@ export const rows: readonly Row[] = [
     description: "a Signal throw with a business key where a Signal carries no data",
     mutate: throwing(signalThrow({ businessKey: literalValue({ kind: "string", value: "K" }) })),
     control: (program) => throwing(signalThrow({ businessKey: literalValue({ kind: "string", value: "K" }) }))(withOptions(program, carrying)),
+  },
+  {
+    code: "value.double",
+    description: "a Signal throw whose business key is a literal Double",
+    mutate: (program) => throwing(signalThrow({ businessKey: literalValue({ kind: "double", bits: "4607182418800017408" }) }))(withOptions(program, carrying)),
+    control: (program) => throwing(signalThrow({ businessKey: literalValue({ kind: "integer", value: 1 }) }))(withOptions(program, carrying)),
+  },
+  {
+    code: "value.opaque",
+    description: "a Signal throw whose business key is a literal List holding an opaque value",
+    mutate: (program) => throwing(signalThrow({ businessKey: literalValue({ kind: "list", value: [{ kind: "opaque", type: "json", digest: "d", size: 1 }] }) }))(withOptions(program, carrying)),
+    control: (program) => throwing(signalThrow({ businessKey: literalValue({ kind: "list", value: [{ kind: "string", value: "d" }] }) }))(withOptions(program, carrying)),
   },
   {
     code: "throw.signal.businessKey",
@@ -301,6 +319,26 @@ export const rows: readonly Row[] = [
     description: "an End Event throwing an Escalation with no escalation reference",
     mutate: throwing({ escalation: { payload: { code: null } } }),
     control: throwing({ escalation: { payload: { code: "Warning" } } }),
+  },
+  {
+    // CIB-LIM-0198: a catcher's code variable would write the code as a String, which lies in the value domain only up
+    // to `Bounds.textBytes` (1,024 UTF-8 bytes by default).
+    code: "throw.error.textOutsideDomain",
+    description: "an End Event throwing an Error whose code is longer than a String value may be",
+    mutate: throwing({ error: { payload: { code: "c".repeat(1025), message: null } } }),
+    control: throwing({ error: { payload: { code: "c".repeat(1024), message: null } } }),
+  },
+  {
+    code: "throw.error.textOutsideDomain",
+    description: "an End Event throwing an Error whose literal message is longer than a String value may be",
+    mutate: throwing(errorThrow(text("m".repeat(1025)))),
+    control: throwing(errorThrow(text("m".repeat(1024)))),
+  },
+  {
+    code: "throw.escalation.codeOutsideDomain",
+    description: "an End Event throwing an Escalation whose code is longer than a String value may be",
+    mutate: throwing({ escalation: { payload: { code: "c".repeat(1025) } } }),
+    control: throwing({ escalation: { payload: { code: "c".repeat(1024) } } }),
   },
   {
     code: "event.definitionRef",

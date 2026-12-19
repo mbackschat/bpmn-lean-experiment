@@ -1,6 +1,7 @@
 module
 
-public import Kernel.IL.Types
+public import Kernel.State.Key
+public import Kernel.IL.Timer
 
 /-! # Open-wait details
 
@@ -12,10 +13,18 @@ public section
 
 namespace Kernel
 
+/-- A task's delegation as CIB records it (`DelegationState`, CIB-EXT-0065): `pending` once delegated, `resolved` once
+resolved. -/
+inductive Delegation where
+  | pending
+  | resolved
+
 /-- What an open User Task publishes besides its identity. Metadata is published only when the task carries
 candidate groups; form fields are `(key, type)` pairs. `description` is CIB's task description, which only a profile
 publishing it fills (`TaskDescription.published`, CIB-EXT-0050), and a task without one publishes no `description`
-member. -/
+member. `owner`, `delegation` and `locals`, the task's own variables, only a host's update sets
+(`Feature.Work.updateUserTask`), and each is published only when set; the locals end with the item, as CIB deletes a
+task's variables with the task (`TaskManager.java:88-90`). -/
 structure UserTaskDetail where
   name : Option String
   assignee : Option String := none
@@ -28,6 +37,9 @@ structure UserTaskDetail where
   priority : Option Int := none
   inputs : List (String × Value) := []
   description : Option String := none
+  owner : Option String := none
+  delegation : Option Delegation := none
+  locals : List (String × Value) := []
 
 /-- A Message address: the Message's identifier and, when the model routes it through an Operation, that
 Operation. `messageId = none` is an unspecified Message. -/
@@ -81,12 +93,29 @@ inductive SuspensionState where
   | suspended
   deriving DecidableEq
 
+/-- What a failed run left on its job or Timer: the activity that failed, the failure's
+stable code, in place of CIB's exception message, and the logical time of the run. CIB keeps the message on the job, also while retries are left, and freezes it on the
+`failedJob` incident it opens at none (`JobEntity.java:381-383`); both read it here, since nothing but a failed run
+changes it. Stored and unpublished (CIB-LIM-0131). -/
+structure JobFailure where
+  /-- The element whose micro-step failed, CIB's failed activity of the job (`Step.locate`); the item's own when the
+  firing itself failed. -/
+  activity : ElementId
+  code : String
+  atMs : Nat
+
+/-- A failed run as it lowers a job's or a Timer's retries (`Step.jobFailure`): the time its retry cycle moved the next
+run to, `none` without a cycle, and its failure. -/
+structure FailedRun where
+  dueMs : Option Nat
+  failure : JobFailure
+
 /-- A Timer, which CIB fires in a job of its own (`TimerEntity` is a `JobEntity`), so a firing that fails fails that job
 (`Step.jobRun`): `retries` the executions left once one failed (`none` before the first failure, CIB's default of three
 then counting down, `Feature.Subscriptions.setJobRetries`), `failures` its incidents, `suspension` whether its job is
 suspended, as a job's (`JobDetail.suspension`), and `cancellable` fixed when its incident opens, as a
 job's (`JobDetail`). A failed Timer stays this item, at its deadline, and its incident is read from
-it (`TimerDetail.incidentOpen`). A cycle's next occurrence is armed once per Timer (`Feature.Subscriptions.followUp`):
+it (`TimerDetail.incidentOpen`). A cycle's next occurrence is armed once per Timer (`TimerDetail.followUp`):
 by its first failure, or else by its firing. -/
 structure TimerDetail where
   deadlineMs : Nat
@@ -98,9 +127,25 @@ structure TimerDetail where
   admission admits a priority (`job.priority`, S15). -/
   priority : Option Int := none
   cancellable : Bool := false
+  /-- The last failed run's failure, `none` before the first. -/
+  lastFailure : Option JobFailure := none
 
 /-- A failed Timer's incident is open while it has no retries left, as a job's is (`JobDetail.incidentOpen`). -/
 def TimerDetail.incidentOpen (timer : TimerDetail) : Bool := timer.retries == some 0
+
+/-- A cycle Timer's next occurrence (`Timer.successor`: one period, or the next Cron match, after the deadline it fired
+at, never after the firing's own time), `none` once its count is spent or for a Timer that failed before, whose first
+failure armed it already, as CIB arms the next cycle's job when a cycle's job first fails
+(`RepeatingFailedJobListener.java:57-70`) and marks the failed one so its later run arms none (`TimerEntity.java:85-86`).
+The next occurrence keeps the Timer's priority and suspension, as CIB copies the job it follows
+(`TimerEntity.java:64-80`) and evaluates no priority again. -/
+def TimerDetail.followUp (timer : TimerDetail) : Option TimerDetail :=
+  match timer.retries, timer.recurrence with
+  | none, some recurrence =>
+    (Timer.successor timer.deadlineMs recurrence).map fun (next, followed) =>
+      { deadlineMs := next, recurrence := some { recurrence with remaining := followed.remaining },
+        priority := timer.priority, suspension := timer.suspension }
+  | some _, _ | none, none => none
 
 /-- What a Send Task's or throwing Message's effect addresses (PC-AUTO-04, PC-MESSAGE-09). -/
 structure SendDescriptor where
@@ -139,15 +184,113 @@ structure EffectDetail where
   /-- The priority CIB evaluates when it creates the job (`DefaultJobPriorityProvider.java:38-46`), `none` until
   admission admits a priority (`job.priority`, S15). -/
   priority : Option Int := none
+  /-- The message of the external task worker's last failure report, cut as CIB cuts it (`Hooks.cutCause`), which a
+  later report replaces and an Error definition's match raises with (`ExternalTaskEntity.java:305-309`, R-N3 E3). -/
+  errorMessage : Option String := none
 
 /-- Which side of its element an asynchronous continuation's job stands on, and the flow it resumes by: `before` stands
-in place of an arrival by `incoming`, which its job input makes afresh; `after` stands once the element's occurrence
-completed, and its job input moves a fresh token on `flow`, one job per flow the completion left by (CIB-EXT-0027).
-Identifying data only: neither carries a request or a continuation. -/
+in place of an element's begin, which its job input makes afresh, arriving by `incoming`, the flow whose arrival opened
+it, or by none, as a root start's does (`Program.standingStart?`); `after` stands once the element's occurrence
+completed, and its job input moves a fresh token on `flow`, one job per flow the completion left by (CIB-EXT-0027);
+`finish` stands once the occurrence of an element with no outgoing flow completed, and its job input ends the path
+there, as CIB's `asyncAfter` defers `ACTIVITY_END` (`PvmAtomicOperationActivityEnd.java:41-43`).
+Identifying data only: none carries a request or a continuation. -/
 inductive JobPhase where
-  | before (incoming : FlowId)
+  | before (incoming : Option FlowId)
   | after (flow : FlowId)
-  deriving DecidableEq
+  | finish
+  /-- A Multi-Instance instance's `asyncBefore` job (R-01): it stands on the instance's own reservation on its element's
+  counter, staged at the instance's generation in item order (`State.openInstanceJob`), and its run begins that
+  reservation; it resumes by no flow. -/
+  | staged
+  /-- A Multi-Instance instance's `asyncAfter` job (R-04): it stands on an anchor reservation on the element's job
+  counter in the instance's scope occurrence, continuing into the body, opened once the instance completed
+  (`State.openInstanceAfterJob`); its run completes the anchor by no flow, whose continuation counts the instance
+  (`Hooks.instanceCompleted`). -/
+  | counted
+  /-- A Compensation Event Sub-Process's `asyncBefore` job (R-07): it stands on an anchor reservation on the handler's job
+  counter in the handler's context, the scope occurrence `Feature.Compensation.beginHandler` entered for it, whose key is
+  the handler's child key of the run's scope occurrence (`State.openHandlerJob`); its run completes the anchor by no flow
+  and begins the handler afresh there, continuing into the run its context's key names. CIB stands it on the
+  compensating execution before it creates the Event Sub-Process's scope (`CompensationEventHandler.java:70-71`,
+  `PvmAtomicOperationActivityStartCreateScope.java:30`). -/
+  | handler
+  /-- A Signal delivery job (R-35) at the `delivery` site of its catch or Event-Based Gateway: it stands on an anchor
+  reservation on the catch's job counter, and its run completes the anchor by no flow and fires the Signal item it
+  delivers to with no variables (`Feature.Subscriptions.fireDelivery`), as CIB's `ProcessEventJobHandler` calls
+  `eventReceived(null, false)` (`ProcessEventJobHandler.java:36-46`). -/
+  | delivery
+
+/-- What a job's phase says to publication, the retry cycle and the committed flow, read in one place. -/
+structure JobPhaseView where
+  /-- The side of its element the job stands on, by the name publication gives it (`Run.jobFields`). -/
+  side : String
+  /-- The flow the job's token is committed to, which its element's completion chose. -/
+  flow : Option FlowId
+  /-- Whether the job stands for a Multi-Instance instance, not its body, though its anchor numbers on the job counter
+  (`Hooks.retryCycleOf`). -/
+  countsInstance : Bool
+  /-- The kind of the job definition the job is created under, and whether it is a looping element's instance
+  definition, CIB's inner activity's (`BpmnParse.java:2412-2426`), not its body's or a plain element's: the phase-to-kind
+  mapping `Host.jobDefinitions` publishes (R-31). `none` for a Signal delivery job, whose `event` job definition the
+  kernel does not publish. -/
+  definition : Option (JobDefinitionKind × Bool)
+  /-- Whether the job's run begins its element afresh where the job stood (`Feature.Subscriptions.fireJob`,
+  `fireInstance`), not completing an anchor that left already: where an admission walk of the run's closure lands
+  (`AdmissionRegistry.jobLanding`). -/
+  beginsAfresh : Bool
+
+def JobPhase.view : JobPhase → JobPhaseView
+  | .before _ =>
+    { side := "before", flow := none, countsInstance := false, definition := some (.asyncBefore, false), beginsAfresh := true }
+  | .after flow =>
+    { side := "after", flow := some flow, countsInstance := false, definition := some (.asyncAfter, false), beginsAfresh := false }
+  | .finish =>
+    { side := "finish", flow := none, countsInstance := false, definition := some (.asyncAfter, false), beginsAfresh := false }
+  | .staged =>
+    { side := "instance", flow := none, countsInstance := false, definition := some (.asyncBefore, true), beginsAfresh := true }
+  | .counted =>
+    { side := "instanceAfter", flow := none, countsInstance := true, definition := some (.asyncAfter, true), beginsAfresh := false }
+  | .handler =>
+    { side := "before", flow := none, countsInstance := false, definition := some (.asyncBefore, false), beginsAfresh := true }
+  | .delivery => { side := "delivery", flow := none, countsInstance := false, definition := none, beginsAfresh := false }
+
+/-- What a phase may fix of where its job stands (`JobPhase.Stands`): the counter its anchor numbers on, whether the
+anchor continues into a Multi-Instance body, and the element its scope occurrence was entered for, `none` in the process
+root. The commit's renaming keeps each, so a job's clause survives it with no case on the phase. -/
+structure JobPlace where
+  role : ActivationRole
+  intoBody : Bool
+  entered : Option ElementId
+
+/-- Where a job of each phase stands at `element`, one arm per phase, so an opener states its own phase's alone and a new
+phase adds an arm (hub class H7). An instance's `asyncBefore` job stands on the instance's own reservation; every other on
+its element's job counter: a `before` job where its flow, if any, ends, a `finish` job where none leaves, an instance's
+`asyncAfter` job continuing into its body, a Compensation Event Sub-Process's job in the scope occurrence entered for
+it. `Feature.Subscriptions.fireJob` checks an `after` job's flow.
+It is defined beside the type, and `JobPlace` with it, since a `Laws` module defining it would be one more owner of
+`JobPhase` (guard 1). -/
+def JobPhase.Stands (program : Program) (element : ElementId) (place : JobPlace) : JobPhase → Prop
+  | .before incoming => place.role = .job ∧ ∀ flow, incoming = some flow → program.target? flow = some element
+  | .after _ => place.role = .job
+  | .finish => place.role = .job ∧ (program.outgoing? element).any (·.isEmpty) = true
+  | .staged =>
+    place.role = .element ∧ place.intoBody = true ∧ program.stagesInstances element = true ∧
+      ((program.element? element).bind (·.start?)).isSome = false
+  | .counted => place.role = .job ∧ place.intoBody = true
+  | .handler => place.role = .job ∧ place.entered = some element
+  | .delivery => place.role = .job
+
+/-- The phase with each flow it names replaced by `f`'s, as publication names a flow as its author wrote it
+(`Host.publicJob`). -/
+def JobPhase.mapFlows (f : FlowId → FlowId) : JobPhase → JobPhase
+  | .before incoming => .before (incoming.map f)
+  | .after flow => .after (f flow)
+  | .finish => .finish
+  | .staged => .staged
+  | .counted => .counted
+  | .handler => .handler
+  | .delivery => .delivery
 
 /-- The job of an asynchronous continuation no effect stands for, which the kernel runs as an input of its own (AD8):
 an open item on its element's job counter (`ActivationRole.job`) standing at `phase`, due at `dueMs`, with `retries`
@@ -170,6 +313,8 @@ structure JobDetail where
   priority : Option Int := none
   cancellable : Bool := false
   incidentHeld : Bool := false
+  /-- The last failed run's failure, `none` before the first. -/
+  lastFailure : Option JobFailure := none
 
 /-- Whether a job's incident is open (owner decision 2026-12-09, K2 option d): CIB opens a failed job's incident when
 its retries reach zero and resolves it when they rise above zero (`JobEntity.java:319-329`), and an operator's raise by
@@ -260,6 +405,41 @@ address a job through it. -/
 def WaitView.jobSuspension? (view : WaitView) : Option SuspensionState :=
   (view.job.map (·.suspension)) <|> (view.timer.map (·.suspension)) <|> (view.effect.map (·.suspension)) <|>
     view.incident.map fun incident => match incident.subject with | .effect detail => detail.suspension
+
+/-- A job definition of the program as the state names it (R-31): the element it sits on, by its internal identifier,
+which is unique across the processes one program carries, so no definition key is needed; its kind; and whether it is a
+looping element's instance definition (`JobPhaseView.definition`). A host translates a published `JobDefinitionKey` of
+a deployed definition into it. -/
+structure JobDefinitionRef where
+  element : ElementId
+  kind : JobDefinitionKind
+  inner : Bool
+  deriving DecidableEq
+
+/-- `kind`, whose job is `detail`, as a job created for `element`: suspended where `suspended` holds for the definition
+its phase names (`JobPhaseView.definition`), kept where its phase names none, a Signal delivery job's. -/
+def OpenKind.createdJob (suspended : JobDefinitionRef → Bool) (element : ElementId) (detail : JobDetail) (kind : OpenKind) :
+    OpenKind :=
+  match detail.phase.view.definition with
+  | some (definition, inner) =>
+    if suspended { element, kind := definition, inner } then .job { detail with suspension := .suspended } else kind
+  | none => kind
+
+/-- `kind`, whose Timer is `armed`, as a Timer created for `element`: suspended where its Timer job definition is. -/
+def OpenKind.createdTimer (suspended : JobDefinitionRef → Bool) (element : ElementId) (armed : TimerDetail) (kind : OpenKind) :
+    OpenKind :=
+  if suspended { element, kind := .timer, inner := false } then .timer { armed with suspension := .suspended } else kind
+
+/-- `kind` as a job created for `element` under a suspended job definition: its job or Timer suspended, as CIB's
+`JobDeclaration.createJobInstance` takes the definition's suspension state (`JobDeclaration.java:90-104`). It reads the
+kind through its view and leaves each wait kind's change to its own function (`createdJob`, `createdTimer`), so no
+claim about it relates two kinds (KD8). Any other kind is kept as it is: an effect, CIB's external task, names no job
+definition and is created active (`ExternalTaskEntity.java:568-587`). -/
+def OpenKind.created (suspended : JobDefinitionRef → Bool) (element : ElementId) (kind : OpenKind) : OpenKind :=
+  match kind.view.job, kind.view.timer with
+  | some detail, _ => OpenKind.createdJob suspended element detail kind
+  | none, some armed => OpenKind.createdTimer suspended element armed kind
+  | none, none => kind
 
 /-- The open incident a wait publishes and the incident commands address, as its generation and whether it publishes
 `cancelIncidentProcess`: an incident item's, or a job's or a Timer's whose incident is open (`JobDetail.incidentOpen`,

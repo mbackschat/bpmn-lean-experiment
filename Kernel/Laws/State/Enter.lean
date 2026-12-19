@@ -1,6 +1,6 @@
 module
 
-public import Kernel.Laws.State.Keeps
+public import Kernel.Laws.State.Opens
 public import Kernel.Laws.State.Called
 
 /-! # Laws of the kernel state: entering a scope occurrence and queuing bare begins
@@ -11,7 +11,8 @@ occurrence takes a key no history holds (`Laws.State.entered_unissued`), so noth
 every history grows into one that does (`ScopeGrows.enter`); what stood keeps its process
 instance, since its parent chain is unchanged (`Laws.State.instanceOf_kept`). A bare begin, which names no
 reservation, queued as a signal or deferred onto the work stack in a scope occurrence that stands, claims nothing, so
-it keeps the claims single and what has settled settled. Nothing executable imports this module.
+it keeps the claims single and what has settled settled. A Compensation Event Sub-Process's job, which stands in the
+context a handler's entry made in place of its bare begin (R-07), keeps the same. Nothing executable imports this module.
 -/
 
 @[expose] public section
@@ -92,6 +93,10 @@ structure Enters (before after : State) (entry : ScopeOccurrence) (locals : List
   slotsFrom : ∀ (issue : Issue) (slot : ActivationSlot), after.issued[issue]? = some (.activation slot) → before.issued[issue]? = some (.activation slot)
   /-- Entering takes no order position: the scope occurrence's position is a fresh issue. -/
   nextOrder : after.nextOrder = before.nextOrder := by exact rfl
+  /-- What stood keeps its instance slot; only a called root's own slot is written. -/
+  instanceSlots : ∀ x ∈ scopeIds before, after.slots.instances[x]? = before.slots.instances[x]?
+  /-- Every instance slot is one that stood or the entry's own. -/
+  instanceKeys : ∀ k v, after.slots.instances[k]? = some v → before.slots.instances[k]? = some v ∨ k = entry.id
 
 /-- The item list stays: the item map does (`itemMap`). -/
 theorem Enters.items {before after : State} {entry : ScopeOccurrence} {locals : List (String × Value)}
@@ -228,25 +233,13 @@ theorem Enters.wellFormed {s after : State} {entry : ScopeOccurrence} {locals : 
       · exact (formed.rooted.2.2 found old).grow grows
       · exact .parent _ parent _ ((memAfter _).mpr (.inr rfl)) entryParent
           (parentWithin.grow grows)⟩
-  have queue : QueueSound after := ⟨fun host element scope member => by
-      rw [hSignals] at member
-      obtain ⟨hostBelow, scopeBelow, placed⟩ := formed.queue.arm host element scope member
-      rw [hOcc]
-      exact ⟨occurrenceGrows _ hostBelow, enters.scopeGrows.issued scopeBelow, placed⟩,
-    fun scope member => by
-      rw [hSignals] at member
-      exact enters.scopeGrows.issued (formed.queue.armScope scope member),
-    fun occurrence gateway scope member => by
-      rw [hSignals] at member
-      obtain ⟨hostBelow, scopeBelow, placed⟩ := formed.queue.armGateway occurrence gateway scope member
-      rw [hOcc]
-      exact ⟨occurrenceGrows _ hostBelow, enters.scopeGrows.issued scopeBelow, placed⟩,
-    fun status failure member => by
+  have queue : QueueSound after := ⟨fun status failure member => by
       rw [hSignals] at member
       exact formed.queue.ends status failure member,
     fun id leave writes rule member => by
       rw [hSignals] at member
-      exact occurrenceGrows _ (formed.queue.completes id leave writes rule member),
+      exact (formed.queue.completes id leave writes rule member).imp (occurrenceGrows _) fun unstaged occurrence present =>
+        unstaged occurrence (hOcc ▸ present),
     fun scope activity trigger leave resume member => by
       rw [hSignals] at member
       exact (formed.queue.compensates scope activity trigger leave resume member).keep enters.scopeGrows countedEq
@@ -256,7 +249,11 @@ theorem Enters.wellFormed {s after : State} {entry : ScopeOccurrence} {locals : 
       refine (formed.queue.cancels raised origin member).keep enters.scopeGrows countedEq fun x issued stands => ?_
       rcases (idsMem x).mp stands with old | rfl
       · exact ⟨old, instances x old⟩
-      · exact absurd issued enters.unissued⟩
+      · exact absurd issued enters.unissued,
+    fun id fired member => by
+      rw [hSignals] at member
+      exact (formed.queue.fires id fired member).imp_left fun sound =>
+        sound.keep enters.table fun _ inside _ => .inl (enters.items ▸ inside)⟩
   have ownedBelow : OwnedBelow after := fun found member occurrence present link => by
     rw [hOcc] at present
     rcases members found member with old | rfl
@@ -271,8 +268,10 @@ theorem Enters.wellFormed {s after : State} {entry : ScopeOccurrence} {locals : 
     fun request queued => by
       obtain ⟨distinctNames, beginnable⟩ := formed.claimed.named request ((queuedEq request).mp queued)
       refine ⟨distinctNames, fun id named => ?_⟩
-      obtain ⟨idBelow, facts⟩ := beginnable id named
-      refine ⟨occurrenceGrows _ idBelow, fun occurrence member same => ?_⟩
+      obtain ⟨⟨idBelow, facts⟩, fits⟩ := beginnable id named
+      refine ⟨⟨occurrenceGrows _ idBelow, fun occurrence member same => ?_⟩, fun occurrence member same => by
+        rw [hOcc] at member
+        exact fits occurrence member same⟩
       rw [hOcc] at member
       obtain ⟨unbegun, free, instance_, unjob⟩ := facts occurrence member same
       refine ⟨unbegun, by rw [hItems]; exact free, fun present => ?_, unjob⟩
@@ -343,7 +342,20 @@ theorem Enters.wellFormed {s after : State} {entry : ScopeOccurrence} {locals : 
       (fun k v found => let was := enters.slots.held k v found; ⟨was, idsGrow _ (formed.covered.held k v was).2.1⟩)
       (fun k v found => let was := enters.slots.records found; ⟨was, idsGrow _ (formed.covered.bodies k v was).1⟩)
       enters.marks (fun request queued => formed.covered.begins request ((queuedEq request).mp queued)) countedEq
-      enters.compensationMarks (Nat.le_of_eq enters.nextOrder.symm)⟩
+      enters.compensationMarks (Nat.le_of_eq enters.nextOrder.symm),
+    formed.sited.shrink (fun _ member => enters.items ▸ member) fun _ member => hOcc ▸ member,
+    formed.stagedItems.shrink (fun _ member => hOcc ▸ member) fun _ member => enters.items ▸ member,
+    fun item member site => by
+      have old := enters.items ▸ member
+      have standing := formed.owned.itemScopes item old
+      have apart : entry.id ≠ item.scope := fun same => enters.unissued (by
+        obtain ⟨found, inside, named⟩ := List.mem_map.mp standing
+        exact same ▸ named ▸ formed.issued.scopes found inside)
+      rw [declaredAt_at (by rw [enters.scopeMap, Std.ExtTreeMap.getElem?_insert]; simp [apart])
+        (enters.instanceSlots _ standing)]
+      exact formed.startsPlaced item old site,
+    fun k v found => (enters.instanceKeys k v found).elim (fun was => (idsMem k).mpr (.inl (formed.instancesStand k v was)))
+      fun same => (idsMem k).mpr (.inr same)⟩
 
 /-- A state whose scope map is another's with one entry inserted under its own key stands on the old keys and that key. -/
 theorem keys_insert {s t : State} {k : ScopeOccurrenceId} {new : ScopeOccurrence} (map : t.scopeMap = s.scopeMap.insert k new)
@@ -370,34 +382,36 @@ theorem entered_slots {m : Std.ExtTreeMap Issue ClaimSlot compare} {k k' issue :
   · cases bad
 
 /-- Entering a scope occurrence under a fresh issuer grows the issue table by the issuer's next issue (DC12). -/
-theorem enterScope_table {s : State} (fresh : IssuerFresh s) (element : ElementId) (parent : ScopeOccurrenceId)
-    (locals : List (String × Value)) (owner : Option OccurrenceId) : TableGrows s (s.enterScope element parent locals owner).1 :=
+theorem enterScope_table {frame : Bool} {s : State} (fresh : IssuerFresh s) (element : ElementId) (parent : ScopeOccurrenceId)
+    (locals : List (String × Value)) (owner : Option OccurrenceId) : TableGrows s (s.enterScope element parent locals owner frame).1 :=
   .insert_insert (first := .scope { parent, element }) (second := .position) fresh (by simp [enterScope_eq])
 
 /-- Entering a scope occurrence below one that stands, owned, if at all, by a begun occurrence running there, keeps a
 state well-formed. -/
-theorem enterScope_wellFormed {s : State} (formed : WellFormed program s) (element : ElementId) {parent : ScopeOccurrenceId}
+theorem enterScope_wellFormed {frame : Bool} {s : State} (formed : WellFormed program s) (element : ElementId) {parent : ScopeOccurrenceId}
     (stands : parent ∈ scopeIds s) (locals : List (String × Value)) {owner : Option OccurrenceId}
     (ownerBegun : ∀ id, owner = some id → ∃ occurrence ∈ s.occurrences, occurrence.id = id ∧ occurrence.begun = true ∧
       occurrence.scope = parent) :
-    WellFormed program (s.enterScope element parent locals owner).1 := by
-  have ⟨grows, entered⟩ := ScopeGrows.enter (element := element) (t := (s.enterScope element parent locals owner).1)
+    WellFormed program (s.enterScope element parent locals owner frame).1 := by
+  have ⟨grows, entered⟩ := ScopeGrows.enter (element := element) (t := (s.enterScope element parent locals owner frame).1)
     stands formed.issuer.next (keys_insert (by rw [enterScope_eq]) rfl) (by simp [enterScope_eq])
     (enterScope_table formed.issuer element parent locals owner)
     (by rw [enterScope_eq]; exact getElem?_insert_insert_first _ _ _ _ _)
-  have table := enterScope_table formed.issuer element parent locals owner
-  have busy := enterScope_busy formed.busy formed.distinct.scopesKeyed element parent locals owner
-  have reach := enterScope_reach formed.reach formed.distinct.scopesKeyed element parent locals owner
-  have owners := enterScope_owners formed.owners element parent locals owner
-  have called := enterScope_called formed.called formed.distinct.scopesKeyed element parent locals owner
+  have table := enterScope_table (frame := frame) formed.issuer element parent locals owner
+  have busy := enterScope_busy (frame := frame) formed.busy formed.distinct.scopesKeyed element parent locals owner
+  have reach := enterScope_reach (frame := frame) formed.reach formed.distinct.scopesKeyed element parent locals owner
+  have owners := enterScope_owners (frame := frame) formed.owners element parent locals owner
+  have called := enterScope_called (frame := frame) formed.called formed.distinct.scopesKeyed element parent locals owner
   rw [enterScope_eq] at grows entered table busy reach owners called ⊢
-  exact Enters.wellFormed (entry := { id := parent.child element (.fresh s.issuing s.issueNext), element := some element, position := .fresh s.issuing (s.issueNext + 1), occurrence := owner }) formed {
+  exact Enters.wellFormed (entry := { id := parent.child element (.fresh s.issuing s.issueNext), element := some element, position := .fresh s.issuing (s.issueNext + 1), occurrence := owner, frame }) formed {
       unissued := entered_unissued parent element formed.issuer.next, freshId := by simp, scopeGrows := grows, entered, table,
       issuer := fun fresh => fresh.issue_issue rfl rfl rfl rfl, occurrenceOrdinals := rfl, scopeMap := rfl,
       positionTabled := fun _ _ fresh => by obtain ⟨rfl, rfl⟩ := Issue.fresh.inj fresh; simp,
       slotsFrom := fun _ _ held => entered_slots held,
       variables := rfl, occurrenceMap := rfl, itemMap := ⟨rfl, rfl⟩, tokens := rfl, signals := rfl, activations := rfl, journal := rfl, transitions := rfl, started := rfl, ended := rfl, status := rfl, failure := rfl,
-      instanceId := rfl, slots := .same rfl } busy reach formed.tokensIn owners formed.holders formed.retainedIn formed.resumes
+      instanceId := rfl, slots := .same rfl, instanceSlots := fun _ _ => rfl,
+      instanceKeys := fun _ _ found => .inl found } busy reach formed.tokensIn owners formed.holders
+      formed.retainedIn formed.resumes
     called formed.triggers stands (ScopeOccurrenceId.parent?_child _ _ _) ownerBegun fun _ none => nomatch none
 
 /-- A well-formed state has an issue history: its root's key was issued. -/
@@ -407,11 +421,11 @@ theorem WellFormed.historic {s : State} (formed : WellFormed program s) : Histor
 
 /-- Entering below a scope occurrence that stands takes a key no history of the state held, and every history grows
 into one that holds it. -/
-theorem enterScope_fresh {s : State} (historic : Historic s) (fresh : IssuerFresh s) (element : ElementId)
+theorem enterScope_fresh {frame : Bool} {s : State} (historic : Historic s) (fresh : IssuerFresh s) (element : ElementId)
     {parent : ScopeOccurrenceId} (stands : parent ∈ scopeIds s) (locals : List (String × Value))
     (owner : Option OccurrenceId) :
-    ScopeFresh s (s.enterScope element parent locals owner).1 (s.enterScope element parent locals owner).2 := by
-  have ⟨grows, entered⟩ := ScopeGrows.enter (element := element) (t := (s.enterScope element parent locals owner).1)
+    ScopeFresh s (s.enterScope element parent locals owner frame).1 (s.enterScope element parent locals owner frame).2 := by
+  have ⟨grows, entered⟩ := ScopeGrows.enter (element := element) (t := (s.enterScope element parent locals owner frame).1)
     stands fresh.next (keys_insert (by rw [enterScope_eq]) rfl) (by simp [enterScope_eq])
     (enterScope_table fresh element parent locals owner) (by rw [enterScope_eq]; exact getElem?_insert_insert_first _ _ _ _ _)
   rw [enterScope_eq] at grows entered ⊢
@@ -427,10 +441,10 @@ theorem scopes_fresh {s : State} (formed : WellFormed program s) {parent : Scope
 /-- **Multiplicity of an entered scope occurrence** (K0.14): entering one under the running unit's next issue adds one
 scope occurrence and one variable set: no scope occurrence holds that key (`scopes_fresh`), so no variable set does
 (`Owned.variableScopes`). -/
-theorem enterScope_size {s : State} (formed : WellFormed program s) (element : ElementId) (parent : ScopeOccurrenceId)
+theorem enterScope_size {frame : Bool} {s : State} (formed : WellFormed program s) (element : ElementId) (parent : ScopeOccurrenceId)
     (locals : List (String × Value)) (occurrence : Option OccurrenceId) :
-    (s.enterScope element parent locals occurrence).1.scopeMap.size = s.scopeMap.size + 1 ∧
-      (s.enterScope element parent locals occurrence).1.variables.size = s.variables.size + 1 := by
+    (s.enterScope element parent locals occurrence frame).1.scopeMap.size = s.scopeMap.size + 1 ∧
+      (s.enterScope element parent locals occurrence frame).1.variables.size = s.variables.size + 1 := by
   have fresh := scopes_fresh formed (parent := parent) (element := element)
   have absent : s.scopeMap[parent.child element (.fresh s.issuing s.issueNext)]? = none := by
     cases found : s.scopeMap[parent.child element (.fresh s.issuing s.issueNext)]? with
@@ -510,7 +524,19 @@ theorem enterCalled_wellFormed {s : State} (formed : WellFormed program s) (call
       scopeMap := rfl,
       variables := rfl, occurrenceMap := rfl, itemMap := ⟨rfl, rfl⟩, tokens := rfl, signals := rfl, activations := rfl, journal := rfl, transitions := rfl, started := rfl, ended := rfl, status := rfl, failure := rfl,
       instanceId := rfl, slots := ⟨fun _ inside => inside, fun _ inside => inside, fun _ inside => inside, fun indexed => indexed,
-        fun _ _ found => found⟩ } busy reach formed.tokensIn owners formed.holders
+        fun _ _ found => found⟩,
+      instanceSlots := fun x standing => by
+        obtain ⟨found, inside, rfl⟩ := List.mem_map.mp standing
+        simp only [Std.ExtTreeMap.getElem?_insert]
+        have apart : call.scope.child call.element (.fresh s.issuing s.issueNext) ≠ found.id := fun same =>
+          scopes_fresh formed found inside same.symm
+        simp [apart],
+      instanceKeys := fun k v found => by
+        simp only [Std.ExtTreeMap.getElem?_insert, Std.LawfulEqCmp.compare_eq_iff_eq] at found
+        split at found
+        · rename_i same
+          exact .inr same.symm
+        · exact .inl found } busy reach formed.tokensIn owners formed.holders
       formed.retainedIn formed.resumes indexed formed.triggers stands
     (ScopeOccurrenceId.parent?_child _ _ _) (fun id named => ⟨call, member, Option.some.inj named, begun, rfl⟩)
     fun name same => by
@@ -528,7 +554,7 @@ theorem localsCalled_apart {s : State} (formed : WellFormed program s) (called :
         (s.enterScope call.element call.scope locals (some call.id)).2 ∧
       WellFormed program
         ((s.enterScope call.element call.scope locals (some call.id)).1.enterCalled called call variables definition businessKey).1 := by
-  have first := enterScope_wellFormed formed call.element (formed.owned.occurrenceScopes call member) locals
+  have first := enterScope_wellFormed (frame := false) formed call.element (formed.owned.occurrenceScopes call member) locals
     (owner := some call.id) fun id named => ⟨call, member, Option.some.inj named, begun, rfl⟩
   have kept : call ∈ (s.enterScope call.element call.scope locals (some call.id)).1.occurrences := by
     rw [enterScope_eq]; exact member
@@ -539,10 +565,10 @@ theorem localsCalled_apart {s : State} (formed : WellFormed program s) (called :
 
 /-- Entering a scope occurrence below one that stands issues no fewer occurrence keys: the scope occurrence key it takes
 was never issued, and the occurrence counters stay. -/
-theorem enterScope_occurrenceGrows {s : State} (historic : Historic s) (fresh : IssuerFresh s) (element : ElementId)
+theorem enterScope_occurrenceGrows {frame : Bool} {s : State} (historic : Historic s) (fresh : IssuerFresh s) (element : ElementId)
     {parent : ScopeOccurrenceId} (stands : parent ∈ scopeIds s) (locals : List (String × Value))
-    (owner : Option OccurrenceId) : OccurrenceGrows s (s.enterScope element parent locals owner).1 := by
-  obtain ⟨unissued, _, grows⟩ := enterScope_fresh historic fresh element stands locals owner
+    (owner : Option OccurrenceId) : OccurrenceGrows s (s.enterScope element parent locals owner frame).1 := by
+  obtain ⟨unissued, _, grows⟩ := enterScope_fresh (frame := frame) historic fresh element stands locals owner
   refine .enter grows (fun x standing => ?_) (by rw [enterScope_eq])
     (.insert_insert (first := .scope { parent, element }) (second := .position) fresh (by rw [enterScope_eq]))
   rw [enterScope_eq] at standing unissued
@@ -592,7 +618,7 @@ occurrence key never issued, and queues nothing. -/
 theorem Settled.enter {s : State} {id : OccurrenceId} (settled : Settled s id) (historic : Historic s)
     (fresh : IssuerFresh s) (element : ElementId) {parent : ScopeOccurrenceId} (stands : parent ∈ scopeIds s)
     (locals : List (String × Value)) (owner : Option OccurrenceId) : Settled (s.enterScope element parent locals owner).1 id := by
-  have issued := enterScope_occurrenceGrows historic fresh element stands locals owner
+  have issued := enterScope_occurrenceGrows (frame := false) historic fresh element stands locals owner
   rw [enterScope_eq] at issued ⊢
   exact settled.transport issued (fun _ member _ => .inl member) fun _ queued => queued
 
@@ -620,10 +646,10 @@ theorem SlotsSettled.bare {s t : State} (settled : SlotsSettled s) (slots : t.sl
   coherent run member := settled.coherent run (slots ▸ member)
   runsPlaced run member := (settled.runsPlaced run (slots ▸ member)).transport
     (.of_same (congrArg (List.map ScopeOccurrence.id) scopes) ordinals table) fun _ inside => .inl (scopes ▸ inside)
-  grouped scope activity trigger leave context member :=
-    settled.grouped scope activity trigger leave context (compensations scope activity trigger leave _ member)
   raised raised origin host member named :=
     (settled.raised raised origin host (raises raised origin member) named).bare issued occurrences queued
+  apart body member := (settled.apart body (slots ▸ member)).shrink (fun _ member => slots ▸ member)
+    (fun _ _ _ _ stands => by rw [scopeIds, scopes] at stands; exact stands) fun _ => id
 
 /-- Queuing a bare begin in a scope occurrence that stands keeps the claims single. That the begin is no completion,
 `Kernel.Proofs.Step` tells. -/
@@ -650,7 +676,8 @@ theorem signal_claimed_begin {s : State} {request : BeginRequest} (formed : Well
     fun other queuedOther id inside => ?_⟩
   · rcases queued other queuedOther with old | rfl
     · exact (formed.claimed.named other old).imp id fun beginnable id inside =>
-        (beginnable id inside).congr (.refl _) rfl (Laws.State.items_congr rfl) rfl fun _ => by apply instanceOf_congr <;> rfl
+        ⟨(beginnable id inside).1.congr (.refl _) rfl (Laws.State.items_congr rfl) rfl fun _ => by apply instanceOf_congr <;> rfl,
+          (beginnable id inside).2⟩
     · rw [bare]
       exact ⟨List.nodup_nil, fun _ inside => by simp at inside⟩
   · by_cases same : second = request
@@ -746,9 +773,10 @@ theorem deferBegins_wellFormed {s : State} (formed : WellFormed program s) {requ
   rooted := ⟨formed.rooted.1, formed.rooted.2.1, fun scope member =>
     Within.congr (s := s) (by rfl) (formed.rooted.2.2 scope member)⟩
   failure := formed.failure
-  queue := ⟨formed.queue.arm, formed.queue.armScope, formed.queue.armGateway, formed.queue.ends, formed.queue.completes,
-    formed.queue.compensates,
-    fun raised origin queued => (formed.queue.cancels raised origin queued).keep (.of_same rfl rfl (.refl _)) (fun _ => id) fun _ _ stands => ⟨stands, by apply instanceOf_congr <;> rfl⟩⟩
+  queue := ⟨formed.queue.ends, formed.queue.completes, formed.queue.compensates,
+    fun raised origin queued => (formed.queue.cancels raised origin queued).keep (.of_same rfl rfl (.refl _)) (fun _ => id) fun _ _ stands => ⟨stands, by apply instanceOf_congr <;> rfl⟩,
+    fun id fired queued => (formed.queue.fires id fired queued).imp_left fun sound =>
+      sound.keep (fun _ _ held => held) fun _ member _ => .inl (items_same member rfl)⟩
   counted := formed.counted
   occurrencesCounted := by unfold OccurrencesCounted; rw [keys]; exact formed.occurrencesCounted
   ownedBelow := formed.ownedBelow
@@ -759,19 +787,17 @@ theorem deferBegins_wellFormed {s : State} (formed : WellFormed program s) {requ
   typed := (fun item member started => (formed.typed item (items_same member rfl) started).imp id fun rest =>
       ⟨fun other inside => rest.1 other (items_same inside rfl), rest.2⟩)
   worked := (fun item member => formed.worked item (items_same member rfl))
-  roles := formed.roles
-  bodyRoles := formed.bodyRoles
+  roles := formed.roles, bodyRoles := formed.bodyRoles
   itemRoles := (fun item member => formed.itemRoles item (items_same member rfl))
+  sited := formed.sited.shrink (fun _ member => items_same member rfl) fun _ member => member
+  stagedItems := formed.stagedItems.shrink (fun _ member => member) fun _ member => items_same member rfl
+  startsPlaced := formed.startsPlaced.congr rfl rfl fun _ member => items_same member rfl, instancesStand := formed.instancesStand.congr rfl rfl
   raises := formed.raises.same rfl rfl rfl rfl rfl rfl
   issuer := formed.issuer.same rfl rfl rfl rfl
-  busy := busy
-  tokensIn := formed.tokensIn
-  owners := formed.owners
-  attached := formed.attached
+  busy := busy, tokensIn := formed.tokensIn
+  owners := formed.owners, attached := formed.attached
   elements := formed.elements
-  holders := formed.holders
-  retainedIn := formed.retainedIn
-  resumes := formed.resumes
+  holders := formed.holders, retainedIn := formed.retainedIn, resumes := formed.resumes
   reach := reach
   called := formed.called
   refs := by unfold RefsIndexed; rw [keys]; exact formed.refs
@@ -797,7 +823,8 @@ theorem deferBegins_wellFormed {s : State} (formed : WellFormed program s) {requ
       fun request named => by
         rcases queued request named with old | new
         · exact (formed.claimed.named request old).imp id fun beginnable id inside =>
-            (beginnable id inside).congr (.refl _) rfl (Laws.State.items_congr rfl) rfl fun _ => by apply instanceOf_congr <;> rfl
+            ⟨(beginnable id inside).1.congr (.refl _) rfl (Laws.State.items_congr rfl) rfl fun _ => by apply instanceOf_congr <;> rfl,
+              (beginnable id inside).2⟩
         · rw [(bare request new).1]
           exact ⟨List.nodup_nil, fun _ inside => by simp at inside⟩,
       formed.claimed.signalsApart,
@@ -824,3 +851,81 @@ theorem deferBegins_wellFormed {s : State} (formed : WellFormed program s) {requ
         rcases queued request named with old | new
         · exact formed.claimed.innerPlaced request old id inside
         · exact absurd (List.mem_append_right _ inside) (nameless request new id)⟩
+
+/-! ## A Compensation Event Sub-Process's job in the context it entered (R-07)
+
+What `State.openHandlerJob` keeps, in place of the bare begin `Feature.Compensation.beginHandler` queues otherwise: its
+anchor is a fresh reservation on the handler's job counter in the handler's context, continuing by its flows, and carries
+one job at the `job` site, in the `handler` phase, whose context was entered for the handler (`JobPhase.Stands`), so the
+job's run reads the run off its key. Stated over the opener's equation (`openHandlerJob_eq`). -/
+
+/-- A Compensation Event Sub-Process's job (R-07) opened in a handler context that stands, under the handler's child key
+of the run's scope occurrence, keeps a state well-formed: a subscription on the job counter of an element that is no
+start Event, in the `handler` phase, which no flow names. -/
+theorem openHandlerJob_wellFormed {s : State} (formed : WellFormed program s) (dueMs : Nat) (priority : Option Int) {element : ElementId}
+    {context : ScopeOccurrenceId} (stands : context ∈ scopeIds s)
+    (keyed : ∃ (run : ScopeOccurrenceId) (ordinal : Issue), context = run.child element ordinal) :
+    WellFormed program (s.openHandlerJob dueMs priority element context).1 := by
+  rw [openHandlerJob_eq]
+  obtain ⟨run, ordinal, rfl⟩ := keyed
+  exact openJob_wellFormed formed _ element stands (stands_handler.mpr ⟨rfl, rfl⟩) (by nofun)
+
+/-- A Compensation Event Sub-Process's job (R-07) keeps what has settled: its anchor is fresh and unbegun, and it queues
+nothing. -/
+theorem openHandlerJob_settled {s : State} (formed : WellFormed program s) (dueMs : Nat) (priority : Option Int) (element : ElementId)
+    {context : ScopeOccurrenceId} (stands : context ∈ scopeIds s) {id : OccurrenceId} (settled : Settled s id) :
+    Settled (s.openHandlerJob dueMs priority element context).1 id := by
+  rw [openHandlerJob_eq, openSubscription_eq, putItem_eq]
+  have reserves := reserve_reserves s element context ItemSite.job.role
+  have fresh : ¬ OccurrenceIssued s (s.reserve element context ItemSite.job.role).2.id :=
+    reserves.fresh formed.issuer (by rw [reserves.placed]; exact stands)
+  refine settled.transport ((reserves.occurrenceGrows formed.issuer).trans
+      (.of_same rfl rfl rfl (TableGrows.insert_insert (reserves.issuer formed.issuer) rfl)))
+    (fun occurrence present _ => ?_) fun request queued =>
+      queued.shrink (fun _ member => reserves.signals ▸ member) (fun _ member => reserves.tokens ▸ member)
+  rcases reserves.mem_occurrences present with old | new
+  · exact .inl old
+  · rw [new]; exact .inr fresh
+
+/-- A Compensation Event Sub-Process's job (R-07) keeps the scope occurrences and the slots. -/
+theorem openHandlerJob_shape (s : State) (dueMs : Nat) (priority : Option Int) (element : ElementId) (context : ScopeOccurrenceId) :
+    (s.openHandlerJob dueMs priority element context).1.scopes = s.scopes ∧
+      (s.openHandlerJob dueMs priority element context).1.slots = s.slots := by
+  have reserves := reserve_reserves s element context ItemSite.job.role
+  rw [openHandlerJob_eq, openSubscription_eq, putItem_eq]
+  exact ⟨reserves.scopes, reserves.slots⟩
+
+/-- A Compensation Event Sub-Process's job (R-07) under a fresh issuer issues no fewer occurrence and scope keys. -/
+theorem openHandlerJob_grows {s : State} (fresh : IssuerFresh s) (dueMs : Nat) (priority : Option Int) (element : ElementId)
+    (context : ScopeOccurrenceId) :
+    OccurrenceGrows s (s.openHandlerJob dueMs priority element context).1 ∧ ScopeGrows s (s.openHandlerJob dueMs priority element context).1 := by
+  have reserves := reserve_reserves s element context ItemSite.job.role
+  rw [openHandlerJob_eq, openSubscription_eq, putItem_eq]
+  exact ⟨OccurrenceGrows.of_same (by simp only [standingKeys, State.scopes]; rw [reserves.scopeMap])
+    reserves.scopeOrdinals reserves.occurrenceOrdinals
+    ((reserves.table fresh).trans (TableGrows.insert_insert (reserves.issuer fresh) rfl)),
+    .of_same (congrArg (List.map (·.id)) reserves.scopes) reserves.scopeOrdinals
+      ((reserves.table fresh).trans (TableGrows.insert_insert (reserves.issuer fresh) rfl))⟩
+
+/-- What a Compensation Event Sub-Process's job (R-07) keeps, for a lane that holds no `WellFormed`: the scope
+occurrences, the slots, the committed counters, the instance and the queued signals; under a fresh issuer, a fresh issuer
+and a growing issue table; and every occurrence but its anchor, unbegun and numbered by an issue the table did not hold. -/
+theorem openHandlerJob_kept (s : State) (dueMs : Nat) (priority : Option Int) (element : ElementId) (context : ScopeOccurrenceId) :
+    (s.openHandlerJob dueMs priority element context).1.scopeMap = s.scopeMap ∧
+      (s.openHandlerJob dueMs priority element context).1.activations = s.activations ∧
+      (s.openHandlerJob dueMs priority element context).1.instanceId = s.instanceId ∧
+      allSignals (s.openHandlerJob dueMs priority element context).1 = allSignals s ∧
+      (IssuerFresh s → IssuerFresh (s.openHandlerJob dueMs priority element context).1 ∧
+        TableGrows s (s.openHandlerJob dueMs priority element context).1) ∧
+      ∀ o ∈ (s.openHandlerJob dueMs priority element context).1.occurrences, o ∈ s.occurrences ∨
+        o.begun = false ∧ o.activation = .fresh s.issuing (s.issueNext + 1) := by
+  have reserves := reserve_reserves s element context ItemSite.job.role
+  have numbered := reserve_activation s element context ItemSite.job.role
+  rw [openHandlerJob_eq, openSubscription_eq, putItem_eq]
+  refine ⟨reserves.scopeMap, numbered.2, reserves.instanceId, ?_, fun fresh =>
+    ⟨(reserves.issuer fresh).issue_issue rfl rfl rfl rfl,
+      (reserves.table fresh).trans (TableGrows.insert_insert (reserves.issuer fresh) rfl)⟩, fun o inside => ?_⟩
+  · exact reserves.signals
+  · rcases reserves.mem_occurrences inside with old | rfl
+    · exact .inl old
+    · exact .inr ⟨reserves.unbegun, numbered.1⟩

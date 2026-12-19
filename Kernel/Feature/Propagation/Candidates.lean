@@ -28,6 +28,20 @@ def best? {α : Type} (ctx : Ctx) (raised : Raised) (trigger : α → Trigger) (
     | some caught, some (best, _) => if caught.rank < best.rank then some (caught, candidate) else chosen) none).map
     fun (caught, candidate) => (candidate, caught.writes)
 
+/-- The candidates a raise may take where `decidedAt` holds of the scope occurrence its catch was decided in: every
+one, or for an Error exit's re-raise only the element its throw decided, and only where `decidedAt` accepts the scope
+occurrence it decided it in (`Origin.decided`), so the re-raise reaches that catch whatever its compensation changed on
+the way: an Event Sub-Process's start or a boundary that the compensation's state would now offer or withhold is no
+longer a choice, and the same element declared at another scope occurrence is none either. A level passes its own scope
+occurrence; the host's boundaries, the scope occurrence the host owns (`State.exitOwner?`). -/
+def decidedOnly {α : Type} (origin : Origin) (decidedAt : ScopeOccurrenceId → Bool) (element : α → ElementId)
+    (candidates : List α) : List α :=
+  match origin.decided with
+  | none => candidates
+  | some decided =>
+    if decidedAt decided.scope then candidates.filter fun candidate => element candidate == decided.element
+    else []
+
 def boundariesOf (ctx : Ctx) (element : ElementId) : List Boundary :=
   (((ctx.program.element? element).bind (·.envelope?)).map (·.boundaries)).getD []
 
@@ -77,13 +91,20 @@ MUST NOT be started" (§13.5.4), so a sibling that would catch is passed too (CI
 the host's boundaries, which the project reads as no new Event Handler of the interrupted parent but the propagation of
 §10.5.1, the raising handler having ended. CIB catches with the running handler again from deeper inside it
 (CIB-DEV-0015) and starts the sibling; no profile selects either. A scope occurrence that only wraps one of its own
-element offers none (`wrapsOwnScope`). -/
+element offers none (`wrapsOwnScope`). Where nothing inside `occurrence` is held on the raise's chain, the raise's
+origin element counts as held there: a raise from an occurrence standing directly in `occurrence` comes from inside that
+element, so an Event Sub-Process re-raising the Error its emptied interior threw (R-22, `State.exitOrigin`) passes
+itself as the throw from inside it did. No other origin names an Event Sub-Process, so no other raise's candidates
+change (`Laws.Propagation.handlerCandidates_ordinary`). -/
 def handlerCandidates (ctx : Ctx) (origin : Origin) (state : State) (occurrence : ScopeOccurrence) :
     List (ElementId × Subscription × Bool) :=
   let held := heldOnChain state occurrence.id (state.scopeMap.size + 1) origin.scope
   if wrapsOwnScope state occurrence held then [] else
   let handlers := eventSubProcesses ctx state occurrence
-  match held.bind fun held => handlers.find? (some ·.1 == held.element) with
+  let running := match held with
+    | some held => held.element
+    | none => some origin.element
+  match running.bind fun running => handlers.find? (·.1 == running) with
   | none => handlers
   | some (element, _, interrupting) => if interrupting then [] else handlers.filter (·.1 != element)
 

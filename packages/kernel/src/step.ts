@@ -21,124 +21,55 @@
  * interruption removed is `step/stale.ts`; the clock an input advances, its ranking of competing Conditional items and the
  * transitions of a command and an effect result are `step/inputs.ts`; which parked join a quiescent closure fires is
  * `step/offer.ts`; which unit a Multi-Instance body's finish runs as is `step/finish.ts`; the context a hook reads is
- * `step/context.ts`.
+ * `step/context.ts`; the counter a begun occurrence numbers on and the feature it is handed to are `step/begin.ts`; what a start input runs in
+ * the fresh instance is `step/root.ts`.
  */
 import {
-  BranchSchedule, ElementTag, EventRoleTag, assertNever, elementActivity, elementEnvelope, elementHeader, programElement,
-  programSourceType, programTarget, type Element, type ElementId, type Envelope, type FlowId, type MultiInstance, type Program,
+  BranchSchedule, ElementTag, assertNever, elementActivity, elementHeader, elementJobBefore, programElement,
+  programSourceType, programTarget, type ElementId, type FlowId, type MultiInstance, type Program,
 } from "./il/types.js";
 import {
-  ActivationRole, CauseTag, ContinuationTag, FailureTag, FiredTag, InputTag,
-  InstanceStatus, LeaveTag, SignalTag, Terminal, TokenTag, WriteRule, beginOccurrence, beginRequest,
+  CauseTag, ContinuationTag, FailureTag, FiredTag, InputTag,
+  InstanceStatus, instanceStatusEndMark, instanceStatusIsRunning, LeaveTag, ListenerEvent, SignalTag, Terminal, TokenTag, WriteRule, WriteSourceTag, beginOccurrence, beginRequest,
   queueBatch, committed, emptyDraft, entryCount, failed, failedWith, idle, initial, keyOf, localScope, occurrenceOf, recordEnd, reserve, root, signal as enqueue, startReserved, type BeginRequest,
-  type Binding, type Cause, type Fired, type Input,
-  type InstanceFailure, type Leave, type Occurrence, type OpenItem, type Outcome,
-  type Result, type ScopeOccurrence, type ScopeOccurrenceId, type Signal, type StartInput, type StartTrigger, type State,
-  type Token,
-  SemanticCause, semanticFailure,
-  itemAt, openKindView, type OccurrenceId,
-  compareUnitKey, idleUnit, occurrenceIdParts, orderedErase, orderedHas,
-  orderedSize, issuerFor, type UnitKey, unitRoot, UnitRootTag,
-  activationRoleIsBody,
+  type Binding, type Cause, type Fired, type Input, type Token, type InstanceFailure, type Leave, type Occurrence, type OpenItem, type Outcome,
+  type Result, type ScopeOccurrence, type ScopeOccurrenceId, type Signal, type StartInput, type State,
+  SemanticCause, semanticFailure, itemAt, openKindView, type OccurrenceId, compareUnitKey, idleUnit, occurrenceIdParts, orderedErase, orderedGet, orderedHas,
+  orderedSize, issuerFor, type UnitKey, unitRoot, UnitRootTag, type TransientMark, type Outputs, outputValues, type Issue,
+  type FlowSource,
 } from "./state.js";
 import {
-  admitThen, cancelOccurrence, chooseStart, clearInside, closeOwnItems, ctxPositionLe, itemOf, removeOccurrence, takeToken, type Ctx, type Hooks,
-  type ScopeEntry,
+  admitThen, cancelOccurrence, chooseStart, clearInside, closeOwnItems, ctxPositionLe, interruptedIn, removeOccurrence, takeToken, type Ctx, type Hooks,
+  TakeOrder,
 } from "./hooks.js";
-import { boundIdentities, continuationBody, journalDraft, orderJournal } from "./step/commit.js";
+import { boundIdentities, journalDraft, orderJournal } from "./step/commit.js";
 import {
-  activityLocal, batchOf, chosenUnit, defaultSchedule, type Enabled, EnabledTag, emptyRunLog, idleChecks, firstBreadth, rereadRuns, runRecord, type RunLog,
+  batchOf, chosenUnit, defaultSchedule, drawnRound, type Enabled, EnabledTag, emptyRunLog, idleChecks, firstBreadth, rereadRuns, runRecord, type RunLog,
   type Schedule, seededRuns, type TokenQueue, tokenQueueNext, tokenQueueOf, tokenQueueRan, unitCtx,
 } from "./step/order.js";
-import { deferred, effectContinuation, jobFailure, jobRun } from "./step/jobs.js";
-import { advanceClock, admitHeadThen, command, deliverEffectResult, startVariables } from "./step/inputs.js";
+import { runDeferred } from "./step/deferred.js";
+import { deferred, effectContinuation, jobFailure, jobRun, locate } from "./step/jobs.js";
+import { advanceClock, admitHeadThen, cancelInstance, command, deliverEffectResult, startForm, startVariables } from "./step/inputs.js";
 import { perform, requireScope, type SignalRun } from "./step/stale.js";
-import { offerQueueMarkReported, offerQueuePending, reofferIndexed } from "./step/offer-queue.js";
+import { offerQueueMarkReported, offerQueuePending, readyIndexed } from "./step/offer-queue.js";
+import { offerSlot, type SlotKey } from "./step/offer.js";
 import { type IdleRanked, idleRankedPick, idleRankedReported, idleRankedSeeded } from "./step/idle.js";
 import { finishOf, groupKey, groupsFresh, offerFiring } from "./step/finish.js";
-import { issuerContext } from "./step/context.js";
+import { commandResumed, deliveredResumed, effectResumed, firedResumed, issuerContext, timerItem, withTakeOrder } from "./step/context.js";
 import { queueReleases, releaseHeld } from "./step/release.js";
+import { begin, beginActs, bodyLoop, listenEnd, takeFlow } from "./step/begin.js";
+import { resolveOutputs } from "./step/outputs.js";
+import { beginRoot } from "./step/root.js";
 
 /** The name a transition records for a signal: its tag, which spells the Lean constructor. */
 export function signalName(next: Signal): string {
   return next.tag;
 }
 
-/** The loop characteristics of a body occurrence, read from any element's envelope. */
-function bodyLoop(element: Element, occurrence: Occurrence): readonly [Envelope, MultiInstance] | null {
-  if (!activationRoleIsBody(occurrence.role)) return null;
-  const envelope = elementEnvelope(element);
-  return envelope === null || envelope.multiInstance === null ? null : [envelope, envelope.multiInstance];
-}
-
-function toElement(hooks: Hooks, ctx: Ctx, element: Element, occurrence: Occurrence, entry: ScopeEntry, trigger: StartTrigger, state: State): Outcome {
-  switch (element.tag) {
-    case ElementTag.Activity:
-      return hooks.arriveActivity(ctx, element.header, element.payload, occurrence, state);
-    case ElementTag.Scope:
-      return hooks.arriveScope(ctx, element.header, element.payload, occurrence, entry, state);
-    case ElementTag.Gateway:
-      return hooks.arriveGateway(ctx, element.header, element.payload, occurrence, state);
-    case ElementTag.Start:
-      if (occurrence.incoming !== null) return semanticFailure(SemanticCause.Invariant, "flow-into-start-event");
-      return hooks.arriveStart(ctx, element.header, element.payload, trigger, occurrence, state);
-    case ElementTag.Event: {
-      const { header, payload } = element;
-      switch (payload.role.tag) {
-        case EventRoleTag.Catch:
-          return hooks.arriveCatch(ctx, header, payload, payload.role.subscription, occurrence, state);
-        case EventRoleTag.Throw:
-          return hooks.arriveThrow(ctx, header, payload, payload.role.record, occurrence, state);
-        case EventRoleTag.LinkCatch:
-        case EventRoleTag.LinkThrow:
-          return hooks.arriveLink(ctx, header, payload, occurrence, state);
-      }
-      return assertNever(payload.role);
-    }
-  }
-  return assertNever(element);
-}
-
 /**
- * Dispatch a begun occurrence to its element's feature. The body of a Multi-Instance element goes to the
- * Multi-Instance hook; each of its instances runs as an ordinary occurrence of the element.
- */
-function dispatch(hooks: Hooks, ctx: Ctx, occurrence: Occurrence, entry: ScopeEntry, trigger: StartTrigger, state: State): Outcome {
-  const element = programElement(ctx.program, occurrence.element);
-  if (element === null) return semanticFailure(SemanticCause.Invariant, "begin-without-element");
-  const loop = bodyLoop(element, occurrence);
-  if (loop !== null) return hooks.arriveMultiInstance(ctx, elementHeader(element), loop[0], loop[1], occurrence, state);
-  return toElement(hooks, ctx, element, occurrence, entry, trigger, state);
-}
-
-/** The counter an occurrence numbers under: a Multi-Instance Activity's body apart from its instances. */
-function roleOf(program: Program, request: BeginRequest): ActivationRole {
-  const element = programElement(program, request.element);
-  const loops = (element === null ? null : elementEnvelope(element))?.multiInstance != null;
-  return continuationBody(request.continuation) === null && loops ? ActivationRole.MultiInstanceBody : ActivationRole.Element;
-}
-
-/** Lean's `Step.writeStart`: an Event Sub-Process start's values, written outward from the scope occurrence it entered. */
-function writeStart(hooks: Hooks, ctx: Ctx, occurrence: OccurrenceId, writes: readonly Binding[], state: State): Outcome {
-  if (writes.length === 0) return committed(state);
-  const scope = localScope(state, occurrence);
-  return scope === null ? semanticFailure(SemanticCause.Invariant, "start-writes-without-scope") : hooks.writeOutputs(ctx, scope, writes, WriteRule.Outward, state);
-}
-
-/** Begin the occurrence `request` names, hand it to its feature (`requireScope`) and write its start's values (`writeStart`). */
-function begin(hooks: Hooks, ctx: Ctx, request: BeginRequest, state: State): Outcome {
-  const sourceType = programSourceType(ctx.program, request.element);
-  if (sourceType === null) return semanticFailure(SemanticCause.Invariant, "begin-without-element");
-  const missing = requireScope(state, request.scope);
-  if (missing !== null) return missing;
-  const [begun, occurrence] = beginOccurrence(state, request, roleOf(ctx.program, request), sourceType);
-  const entered = dispatch(hooks, ctx, occurrence, { inner: request.inner }, request.trigger, begun);
-  return deferred(ctx.program, begun, entered.ok ? writeStart(hooks, ctx, occurrence.id, request.writes, entered.value) : entered);
-}
-
-/**
- * What follows an occurrence that left: its continuation, or, for one raised away, only a compensation run, which learns
- * that its handler ended without completing (`Hooks.handlerEnded`).
+ * What follows an occurrence that left: its continuation, or, for one raised away, only a Multi-Instance body or a
+ * compensation run, which learns that its instance or handler ended without completing (`Hooks.instanceEnded`,
+ * `Hooks.handlerEnded`).
  */
 function continueAfter(hooks: Hooks, ctx: Ctx, occurrence: Occurrence, leave: Leave, writes: readonly Binding[], state: State): Outcome {
   const raised = leave.tag === LeaveTag.Raised;
@@ -147,7 +78,8 @@ function continueAfter(hooks: Hooks, ctx: Ctx, occurrence: Occurrence, leave: Le
     case ContinuationTag.Flow:
       return raised ? committed(state) : hooks.outflow(ctx, occurrence, leave, state);
     case ContinuationTag.MultiInstance:
-      return raised ? committed(state) : hooks.instanceCompleted(ctx, continuation.body, occurrence, writes, state);
+      return raised ? hooks.instanceEnded(ctx, continuation.body, occurrence, state)
+        : hooks.instanceCompleted(ctx, continuation.body, occurrence, writes, state);
     case ContinuationTag.Compensation:
       return raised ? hooks.handlerEnded(ctx, occurrence, state) : hooks.handlerCompleted(ctx, occurrence, state);
   }
@@ -155,19 +87,21 @@ function continueAfter(hooks: Hooks, ctx: Ctx, occurrence: Occurrence, leave: Le
 }
 
 /**
- * The one completion pipeline: disarm, write, retain, continue, remove and journal, in that order. The occurrence's
- * record and owned scope go before its continuation runs, so that a continuation leaving its instance or handler scope
- * does not cancel the occurrence that just completed. An occurrence raised away gets no retention, outflow or
- * continuation, only a compensation run's notice (`continueAfter`). A completion naming an occurrence that is gone is an
- * invariant failure (`queued-work-occurrence-gone`, as `gone` refuses it first), never dropped, and no admitted schedule
- * reaches it (a 2026-11-11 probe catching one throw at interrupting Signal boundaries on a Sub-Process and on a task
- * inside it did not): signals run first in, first out, and an interrupting firing withdraws the items inside at once, so a
- * thrower's completion runs before any cancellation its receivers queue. The kernel thus completes a thrower its
- * receiver then removes, where CIB leaves it only after its receivers ran (`ThrowSignalEventActivityBehavior#execute`);
- * the order matters only once a per-activity end state is observed.
+ * The one completion pipeline: disarm, select, run the end listeners (`listenEnd`), resolve the outputs, write, retain,
+ * continue, remove and journal, in that order. The occurrence's record and owned scope go before its continuation runs,
+ * so that a continuation leaving its instance or handler scope does not cancel the occurrence that just completed. An
+ * occurrence raised away gets no retention, outflow or continuation, only a body's or a compensation run's notice
+ * (`continueAfter`). A Sub-Process an interrupting Event Sub-Process ended (`interruptedIn`) is journalled cancelled
+ * although its flow goes on, since it never completed (CIB-INT-0007). A completion naming an occurrence that is gone is
+ * an invariant failure (`queued-work-occurrence-gone`, as `gone` refuses it first), never dropped, and no admitted
+ * schedule reaches it (a 2026-11-11 probe catching one throw at interrupting Signal boundaries on a Sub-Process and on
+ * a task inside it did not): signals run first in, first out, and an interrupting firing withdraws the items inside at
+ * once, so a thrower's completion runs before any cancellation its receivers queue. The kernel thus completes a thrower
+ * its receiver then removes, where CIB leaves it only after its receivers ran
+ * (`ThrowSignalEventActivityBehavior#execute`); the order matters only once a per-activity end state is observed.
  */
 function complete(
-  hooks: Hooks, ctx: Ctx, id: OccurrenceId, requested: Leave, writes: readonly Binding[], rule: WriteRule, before: State,
+  hooks: Hooks, ctx: Ctx, id: OccurrenceId, requested: Leave, outputs: Outputs, rule: WriteRule, before: State,
 ): Outcome {
   const found = occurrenceOf(before, id);
   if (found === null) return semanticFailure(SemanticCause.Invariant, "queued-work-occurrence-gone");
@@ -178,11 +112,20 @@ function complete(
   if (!left.ok) return left;
   const selected = hooks.select(ctx, occurrence, requested, left.value);
   if (!selected.ok) return selected;
-  const written = hooks.writeOutputs(ctx, occurrence.scope, writes, rule, left.value);
+  const heard = listenEnd(hooks, ctx, occurrence, selected.value, left.value);
+  if (!heard.ok) return heard;
+  const [offered, through] = heard.value;
+  if (!through) return committed(offered);
+  const resolved = resolveOutputs(ctx, occurrence, outputs, offered);
+  if (!resolved.ok) return failedWith(resolved.failure);
+  const writes = resolved.value;
+  const written = hooks.writeOutputs(ctx, occurrence.scope, writes,
+    { rule, source: { tag: WriteSourceTag.Occurrence, key: keyOf(offered, occurrence) } }, offered);
   if (!written.ok) return written;
   const state = written.value;
   const key = keyOf(state, occurrence);
   const leave = selected.value;
+  const terminal = interruptedIn(state, id) ? Terminal.Cancelled : Terminal.Completed;
   switch (leave.tag) {
     case LeaveTag.Raised:
       return continueAfter(hooks, ctx, occurrence, leave, writes, recordEnd(removeOccurrence(state, ctxPositionLe(ctx, state), id), key, Terminal.Cancelled));
@@ -194,8 +137,8 @@ function complete(
       // An `asyncAfter` boundary lies before the continuation, though the completion's fact is journalled after it. Only a
       // failure reads that state, so a continuation that goes on does not build it.
       const after = continueAfter(hooks, ctx, occurrence, leave, writes, removed);
-      const continued = after.ok ? after : deferred(ctx.program, recordEnd(removed, key, Terminal.Completed), after);
-      return continued.ok ? committed(recordEnd(continued.value, key, Terminal.Completed)) : continued;
+      const continued = after.ok ? after : deferred(ctx.program, recordEnd(removed, key, terminal), after);
+      return continued.ok ? committed(recordEnd(continued.value, key, terminal)) : continued;
     }
   }
   return assertNever(leave);
@@ -214,6 +157,16 @@ function fireItem(hooks: Hooks, ctx: Ctx, item: OpenItem, fired: Fired, state: S
     : hooks.triggerActivity(ctx, activity[0], activity[1], item, fired, state);
 }
 
+/**
+ * Lean's `processEnd`: the process end listeners of an instance a micro-step stopped, marked cancelled for a cancelled
+ * instance (R-18), which `conclude` runs after the cancelled occurrences' end listeners; a running instance runs none.
+ */
+function processEnd(hooks: Hooks, ctx: Ctx, state: State): Outcome {
+  const cancelled = instanceStatusEndMark(state.status);
+  if (cancelled === null) return committed(state);
+  return hooks.processListen(ctx, cancelled ? ListenerEvent.CancelledEnd : ListenerEvent.End, state);
+}
+
 /** The one writer of `State.status`: everything left in the instance goes first. */
 function endInstance(ctx: Ctx, status: InstanceStatus, failure: InstanceFailure | null, state: State): State {
   return { ...clearInside(state, ctxPositionLe(ctx, state), root), status, failure };
@@ -222,57 +175,55 @@ function endInstance(ctx: Ctx, status: InstanceStatus, failure: InstanceFailure 
 const other = (
   run: (state: State) => Outcome, scopes: readonly ScopeOccurrenceId[] = [], occurrences: readonly OccurrenceId[] = [],
   requires: readonly ScopeOccurrenceId[] = [], acts: readonly OccurrenceId[] = [],
-): SignalRun => ({ completion: false, run, scopes, occurrences, requires, acts, ready: null });
+): SignalRun => ({ completion: false, run, scopes, occurrences, requires, acts, ready: null, subject: () => null });
 
-/** `Kernel.Step.signalWork`: what a queued signal does and the targets it names (`step/stale.ts`). */
+/** `Kernel.Step.signalWork`: what a queued signal does, the targets it names and the element it runs for (`step/stale.ts`). */
 function signalRun(hooks: Hooks, ctx: Ctx, next: Signal): SignalRun {
   switch (next.tag) {
-    case SignalTag.Arm:
-      return other((state) => hooks.arm(ctx, next.host, next.element, next.scope, state), [next.scope], [next.host]);
-    case SignalTag.ArmScope:
-      return other((state) => hooks.armScope(ctx, next.scope, state), [next.scope]);
-    case SignalTag.ArmGateway:
-      return other((state) => hooks.armGateway(ctx, next.occurrence, next.gateway, next.scope, state), [next.scope], [next.occurrence]);
     case SignalTag.Raise:
-      return other((state) => hooks.raise(ctx, next.event, next.origin, state));
+      return {
+        ...other((state) => {
+          const raised = hooks.raise(ctx, next.event, next.origin, state);
+          return raised.ok ? hooks.written(ctx, next.origin.offers ?? [], raised.value) : raised;
+        }),
+        subject: () => next.origin.element,
+      };
     case SignalTag.Begin:
-      return other((state) => begin(hooks, ctx, next.request, state), [next.request.scope]);
+      return { ...other((state) => begin(hooks, ctx, next.request, state), [next.request.scope], [], [], beginActs(next.request)),
+        subject: () => next.request.element };
     case SignalTag.Complete:
       return {
-        completion: true, run: (state) => complete(hooks, ctx, next.occurrence, next.leave, next.writes, next.rule, state), scopes: [],
-        occurrences: [], requires: [], acts: [next.occurrence], ready: null,
+        completion: true, run: (state) => complete(hooks, ctx, next.occurrence, next.leave, next.outputs, next.rule, state), scopes: [],
+        occurrences: [], requires: [], acts: [next.occurrence], ready: null, subject: (state) => occurrenceOf(state, next.occurrence)?.element ?? null,
       };
     case SignalTag.Write:
-      return other((state) => hooks.writeOutputs(ctx, next.scope, next.writes, next.rule, state), [], [], [next.scope]);
+      return other((state) => hooks.writeOutputs(ctx, next.scope, next.writes, next.writer, state), [], [], [next.scope]);
     case SignalTag.Remove:
-      return other((state) => hooks.removeVariables(ctx, next.scope, next.names, state), [], [], [next.scope]);
+      return other((state) => hooks.removeVariables(ctx, next.scope, next.names, next.source, state), [], [], [next.scope]);
     case SignalTag.Occur:
-      return other((state) => {
+      return { ...other((state) => {
         const missing = requireScope(state, next.scope);
         if (missing !== null) return missing;
         const [reserved, occurrence] = reserve(state, next.element, next.scope);
-        return complete(hooks, ctx, occurrence.id, next.leave, next.writes, next.rule, reserved);
-      }, [next.scope]);
+        return complete(hooks, ctx, occurrence.id, next.leave, outputValues(next.writes), next.rule, reserved);
+      }, [next.scope]), subject: () => next.element };
     case SignalTag.Cancel:
       return other((state) => committed(cancelOccurrence(state, ctxPositionLe(ctx, state), next.occurrence)), [], [], [], [next.occurrence]);
     case SignalTag.Fire:
-      return other((state) => {
+      return { ...other((state) => {
         const open = itemAt(state.openItems, next.item);
         return open === undefined ? committed(state) : fireItem(hooks, ctx, open, next.fired, state);
-      });
+      }), subject: (state) => itemAt(state.openItems, next.item)?.element ?? null };
     case SignalTag.EndInstance:
       return other((state) => committed(endInstance(ctx, next.status, next.failure, state)));
     case SignalTag.Compensate:
       return other((state) => hooks.compensate(ctx, next.scope, next.activity, next.trigger, next.leave, next.resume, state), [], [],
         [next.scope]);
-    case SignalTag.CompensationFailed:
-      return other((state) => hooks.failCompensation(ctx, next.handler, next.code, next.message, next.origin, state), [], [],
-        [next.handler]);
     case SignalTag.CompensationReady:
       return { ...other((state) => hooks.compensationReady(ctx, next.scope, next.trigger, next.ordinal, state), [], [],
         [next.scope]), ready: [next.scope, next.trigger, next.ordinal] };
     case SignalTag.Release:
-      return other((state) => releaseHeld(hooks, ctx, next.occurrence, state));
+      return { ...other((state) => releaseHeld(hooks, ctx, next.occurrence, state)), subject: (state) => occurrenceOf(state, next.occurrence)?.element ?? null };
   }
   return assertNever(next);
 }
@@ -298,15 +249,18 @@ function absorb(hooks: Hooks, ctx: Ctx, before: number, state: State): Outcome {
  * readiness under their group roots (`groupKey`), each fresh (`groupsFresh`).
  */
 function conclude(hooks: Hooks, ctx: Ctx, unit: UnitKey, cause: Cause, element: ElementId | null, owner: ScopeOccurrenceId, state: State): Outcome {
-  let current = journalDraft(unit, cause, element, owner, state);
+  let folded = state;
   for (const occurrence of state.draft.cancelled) {
-    const notified = hooks.cancelled(ctx, occurrence, current);
+    const notified = hooks.cancelled(ctx, occurrence, folded);
     if (!notified.ok) return notified;
-    current = notified.value;
+    folded = notified.value;
   }
-  const offered = hooks.written(ctx, state.writes, current);
+  const ended = processEnd(hooks, ctx, folded);
+  if (!ended.ok) return ended;
+  folded = ended.value;
+  const offered = hooks.written(ctx, folded.writes.slice(folded.draft.offered), journalDraft(unit, cause, element, owner, folded));
   if (!offered.ok) return offered;
-  const written = queueReleases(ctx, state.writes, offered.value);
+  const written = queueReleases(ctx, folded.writes, offered.value);
   const groups: (UnitKey | null)[] = [];
   for (const next of written.batchSignals) {
     const key = groupKey(ctx, written, signalRun(hooks, ctx, next));
@@ -323,7 +277,8 @@ function conclude(hooks: Hooks, ctx: Ctx, unit: UnitKey, cause: Cause, element: 
  * micro-step issues is `unit`'s (DC12), numbered from 0. A unit key the closure already ran, or the seed's reserved
  * root, is an invariant failure before the body runs, never a second transition under one key (DC4): the issuer reset
  * needs `unit` to hold no issue yet, which a unit that never ran guarantees, so a command that commits ran each unit once
- * and its issues are fresh; a failed command's issues are discarded with its speculative state.
+ * and its issues are fresh; a failed command's issues are discarded with its speculative state. A failure no queued work
+ * located is at `element`, else at the element of the micro-step that queued this one (`locate`).
  */
 function microStep(
   hooks: Hooks, ctx: Ctx, unit: UnitKey, cause: Cause, element: ElementId | null, owner: ScopeOccurrenceId,
@@ -334,32 +289,41 @@ function microStep(
   }
   const state = { ...started, issuing: issuerFor(started, unit), issueNext: 0 };
   const before = state.batchSignals.length;
+  const queuer = (): ElementId | null => unit.parent === null ? null : orderedGet(started.transitions, unit.parent, compareUnitKey)?.element ?? null;
+  const at = (outcome: Outcome): Outcome => locate(outcome, () => element ?? queuer());
   const next = deferred(ctx.program, state, body(state));
-  if (!next.ok) return next;
+  if (!next.ok) return at(next);
   const absorbed = deferred(ctx.program, next.value, absorb(hooks, ctx, before, next.value));
-  return absorbed.ok ? deferred(ctx.program, absorbed.value, conclude(hooks, ctx, unit, cause, element, owner, absorbed.value)) : absorbed;
+  return at(absorbed.ok ? deferred(ctx.program, absorbed.value, conclude(hooks, ctx, unit, cause, element, owner, absorbed.value)) : absorbed);
 }
 
-/** Route a token on `flow` to the element at the end of it. */
-function arrive(hooks: Hooks, ctx: Ctx, flow: FlowId, scope: ScopeOccurrenceId, state: State): Outcome {
+/** Route a token on `flow`, left by the occurrence of activation `source`, to its target once the flow's take listeners let
+ * it go on (`takeFlow`); the target opens its `asyncBefore` job where it stands one (`Hooks.standBefore`), else begins. */
+function arrive(hooks: Hooks, ctx: Ctx, flow: FlowId, scope: ScopeOccurrenceId, source: FlowSource | null, state: State): Outcome {
   const element = programTarget(ctx.program, flow);
   if (element === null) return semanticFailure(SemanticCause.Invariant, "flow-without-target");
-  return begin(hooks, ctx, beginRequest({ element, scope, incoming: flow }), state);
+  const took = takeFlow(hooks, ctx, flow, scope, source, state);
+  if (!took.ok || !took.value[1]) return took.ok ? committed(took.value[0]) : took;
+  const found = programElement(ctx.program, element);
+  if (found === null || !elementJobBefore(found)) return begin(hooks, ctx, beginRequest({ element, scope, incoming: flow }), took.value[0]);
+  return requireScope(took.value[0], scope) ?? hooks.standBefore(ctx, element, flow, scope, took.value[0]);
 }
 
 /**
  * Move one token in its own micro-step: route a flow token to the element at the end of its flow; dispatch a deferred
- * begin as the `begin` signal it was, with that signal's journal cause.
+ * begin as the `begin` signal it was, with that signal's journal cause; run a deferred action (`runDeferred`).
  */
 function moveToken(hooks: Hooks, ctx: Ctx, unit: UnitKey, token: Token, state: State): Outcome {
   switch (token.tag) {
     case TokenTag.Flow:
       return microStep(hooks, ctx, unit, { tag: CauseTag.Arrive, flow: token.flow }, programTarget(ctx.program, token.flow), token.scope,
-        (current) => arrive(hooks, ctx, token.flow, token.scope, current), state);
+        (current) => arrive(hooks, ctx, token.flow, token.scope, token.source, current), state);
     case TokenTag.Begin: {
       const next: Signal = { tag: SignalTag.Begin, request: token.request };
       return microStep(hooks, ctx, unit, { tag: CauseTag.Signal, name: signalName(next) }, null, root, dispatchSignal(hooks, ctx, next), state);
     }
+    case TokenTag.Deferred:
+      return microStep(hooks, ctx, unit, { tag: CauseTag.Signal, name: "deferred" }, null, token.scope, () => runDeferred(token.action), state);
   }
   return assertNever(token);
 }
@@ -428,7 +392,7 @@ function nextIndexed(
 function idleIndexed(
   ctx: Ctx, log: RunLog, idleIndex: IdleRanked, state: State,
 ): readonly [ScopeOccurrence | undefined, IdleRanked] {
-  return idleRankedPick(ctx.program.options.branchSchedule, idleIndex, log, state, (entry) => !activityLocal(ctx, state, entry));
+  return idleRankedPick(ctx.program.options.branchSchedule, idleIndex, log, state, (entry) => !entry.frame);
 }
 
 /** Run the unit `enabled` names under its key, or `null` for an idle scope occurrence the issue table gives no idle key. */
@@ -450,10 +414,26 @@ function runEnabled(hooks: Hooks, ctx: Ctx, enabled: Enabled, state: State): rea
 }
 
 /**
+ * Lean's `fireJoin`: fire the join slot `slot` of a round in its turn, as the unit its offer runs under (`offerUnit`),
+ * journalled with the `idle` cause of the join's scope occurrence. Its offer is computed on `state`, where the round's
+ * earlier firings left their own arrivals consumed and their completions queued; a slot that no longer fires there is an
+ * invariant failure, since a firing takes no other slot's arrivals and adds no position.
+ */
+function fireJoin(hooks: Hooks, ctx: Ctx, slot: SlotKey, state: State): Result<readonly [UnitKey, State]> {
+  const offer = offerSlot(hooks, ctx, state, slot);
+  if (!offer.ok) return failedWith(offer.failure);
+  if (offer.value === null) return semanticFailure(SemanticCause.Invariant, "ready-join-refused");
+  const { gateway, scope, unit, state: offered } = offer.value;
+  const after = microStep(hooks, ctx, unit, { tag: CauseTag.Idle, scope }, gateway, scope, () => committed(offered), state);
+  return after.ok ? committed([unit, after.value] as const) : failedWith(after.failure);
+}
+
+/**
  * Signals first, in breadth-first key order (`firstBreadth`), then tokens (`nextIndexed`, read off the token schedule
  * index the loop threads beside the run log), then idle scope occurrences,
- * then the parked joins a quiescent closure offers again (`reofferIndexed`, journalled with the `idle` cause of the join's scope
- * occurrence), then the instance's completion, once no signal is queued (DC5). Each unit runs under its unit key, and
+ * then the parked joins a quiescent closure offers again, then the instance's completion, once no signal is queued (DC5).
+ * The joins ready at one rest are its round (`readyIndexed`), and `round` holds those still to fire: they fire one a step,
+ * each its own unit (`fireJoin`), before any signal they queue runs (DC16). Each unit runs under its unit key, and
  * the run log records when it ran; each body reads the settle record of fresh arrivals the loop also threads (`unitCtx`),
  * re-read from each unit's reports (`rereadRuns`). The committed closure's journal and intents are put in run order
  * (`orderJournal`), its issues compacted against `opening`, the state the closure began from before its first
@@ -469,18 +449,20 @@ function settle(hooks: Hooks, ctx: Ctx, bound: number, opening: State, start: St
   let runs = seededRuns(ctx.program.options.branchSchedule, log, state);
   let work = closureWorkBound(ctx);
   let batch: UnitKey | null = null;
+  let round: readonly SlotKey[] = [];
   for (let fuel = bound; ; fuel -= 1) {
     if (fuel === 0) return failed(FailureTag.Unsupported, "closure-bound"); // dynamic-only(capacity CIB-LIM-0016): a closure's length depends on the run
     work -= entryCount(state);
     if (work < 0) return failed(FailureTag.Unsupported, "closure-bound"); // dynamic-only(capacity CIB-LIM-0016): so does its size
     const schedule = ctx.program.options.branchSchedule;
-    if (state.status !== InstanceStatus.Running) return orderJournal(schedule, opening, state, log);
+    if (!instanceStatusIsRunning(state.status)) return orderJournal(schedule, opening, state, log);
     // every unit's body orders the closure's pending positions by the units `log` records (DC13)
     const body = unitCtx(ctx, log, runs);
-    // The unit to run before the re-offers and the finish: a `choose` schedule's pick, or the kernel's own order.
-    const chosen = chosenUnit(ctx.program.options.branchSchedule, choice, fuel, batch, state, () => idleChecks(ctx, state));
-    let next = chosen;
-    if (next === undefined) {
+    const firing = round.length > 0;
+    // The unit to run before a round and the finish: a `choose` schedule's pick, or the kernel's own order.
+    const chosen: Enabled | undefined = firing ? undefined : chosenUnit(ctx.program.options.branchSchedule, choice, fuel, batch, state, () => idleChecks(state));
+    let next: Enabled | undefined = chosen;
+    if (next === undefined && !firing) {
       const signalled = firstBreadth(state.queuedSignals);
       let token: readonly [UnitKey, Token] | undefined;
       if (signalled === undefined) [token, queue, idleIndex] = nextIndexed(ctx, log, queue, idleIndex, state);
@@ -498,20 +480,26 @@ function settle(hooks: Hooks, ctx: Ctx, bound: number, opening: State, start: St
       if (run === null) return semanticFailure(SemanticCause.Invariant, "idle-unit-unkeyed");
       [ran, stepped] = run;
     } else {
-      const [offered, kept] = reofferIndexed(hooks, body, log, state, offers);
-      offers = kept;
-      if (!offered.ok) return offered;
-      const fired = offered.value;
-      if (fired === null) {
+      if (!firing) {
+        const [ready, kept] = readyIndexed(hooks, body, log, state, offers);
+        offers = kept;
+        if (!ready.ok) return failedWith(ready.failure);
+        round = ready.value;
+      }
+      round = drawnRound(choice, fuel, round);
+      const slot = round[0];
+      if (slot === undefined) {
         if (!idle(state, root) || orderedSize(state.queuedSignals) > 0) return orderJournal(schedule, opening, state, log);
         const finish = unitRoot({ tag: UnitRootTag.Idle, scope: root });
         const finished = microStep(hooks, body, finish, { tag: CauseTag.Idle, scope: root }, null, root,
           (current) => committed(endInstance(body, InstanceStatus.Completed, null, current)), state);
         return finished.ok ? orderJournal(schedule, opening, finished.value, runRecord(log, finish)) : finished;
       }
-      ran = fired.unit;
-      stepped = microStep(hooks, body, ran, { tag: CauseTag.Idle, scope: fired.scope }, fired.gateway, fired.scope,
-        () => committed(fired.state), state);
+      round = round.slice(1);
+      const fired = fireJoin(hooks, body, slot, state);
+      if (!fired.ok) return failedWith(fired.failure);
+      ran = fired.value[0];
+      stepped = committed(fired.value[1]);
     }
     if (!stepped.ok) return stepped;
     state = stepped.value;
@@ -538,35 +526,39 @@ function boundedCommit(ctx: Ctx, settled: Outcome): Outcome {
  * and `written` hooks it then runs refill none, so emptying them here changes no run.
  */
 function onRunning(
-  hooks: Hooks, ctx: Ctx, tag: InputTag, issuerAdmitted: boolean, atMs: number | null, before: State | null,
+  hooks: Hooks, ctx: Ctx, tag: InputTag, issuerAdmitted: boolean, transients: readonly TransientMark[], atMs: number | null,
+  before: State | null,
   transition: (state: State) => Outcome, choice: Schedule,
 ): Outcome {
   if (before === null) return failed(FailureTag.Rejected, "instance-not-started");
-  if (before.status !== InstanceStatus.Running) return failed(FailureTag.Rejected, "instance-not-running");
+  if (!instanceStatusIsRunning(before.status)) return failed(FailureTag.Rejected, "instance-not-running");
   const advanced = advanceClock(atMs, {
     ...before, journal: [], intents: [], transitions: null, offerRounds: null, outboxes: null, draft: emptyDraft, writes: [],
     completionBase: before.nextOrder,
   });
   if (!advanced.ok) return advanced;
   const unit = unitRoot({ tag: UnitRootTag.Input });
-  const started = admitHeadThen(hooks, ctx, issuerAdmitted, () => microStep(hooks, ctx, unit, { tag: CauseTag.Input, input: tag }, null, root, transition, advanced.value));
+  const started = admitHeadThen(hooks, ctx, issuerAdmitted, transients, () => microStep(hooks, ctx, unit, { tag: CauseTag.Input, input: tag }, null, root, transition, advanced.value));
   return started.ok ? boundedCommit(ctx, settle(hooks, ctx, closureBound(ctx), advanced.value, started.value, unit, choice)) : started;
 }
 
 /**
- * The root starts a start input fires (`Hooks.startsFired`), its submitted values admitted first: values are admitted
- * before any transition reads them, and a Conditional start's predicate reads the submitted variables
- * (`Subscriptions.conditionHolds`), so a value outside the domain rejects the input whole as `value-outside-domain`
- * (PBV-BOUND-01) before any start's trigger is asked, whatever the start choice would answer. The start step and a
- * population's Conditional start evaluation (`conditionalStartVerdict`) both fire starts through it.
+ * The root starts a start input fires (`Hooks.startsFired`), its submitted values admitted first and its form
+ * (`startForm`) next: values are admitted before any transition reads them, and a Conditional start's predicate reads the
+ * submitted variables (`Subscriptions.conditionHolds`), so a value outside the domain rejects the input whole as
+ * `value-outside-domain` (PBV-BOUND-01) before any start's trigger is asked, whatever the start choice would answer. The
+ * start step and a population's Conditional start evaluation (`conditionalStartVerdict`) both fire starts through it.
  */
 export function admittedStartsFired(hooks: Hooks, ctx: Ctx, input: StartInput): Result<readonly ElementId[]> {
-  return admitThen(ctx.program.options.bounds, input.variables.map(([, value]) => value), () => hooks.startsFired(ctx, input));
+  return admitThen(ctx.program.options.bounds, input.variables.map(([, value]) => value), () => {
+    const formed = startForm(input);
+    return formed.ok ? hooks.startsFired(ctx, input) : failedWith(formed.failure);
+  });
 }
 
 /**
  * One input, run on `before` in the kernel's own closure order. `null` is the state before the instance starts; only a
- * start applies to it. The root's Event Sub-Process starts are armed before the start Event's tokens move. Every hook of
+ * start applies to it. The start Event's begin runs once the root's Event Sub-Process starts are open (`openRootStart`). Every hook of
  * the input's closure reads its ranking of competing Conditional items and evaluates as its issuer.
  */
 export function step(hooks: Hooks, program: Program, before: State | null, input: Input): Outcome {
@@ -585,42 +577,46 @@ export function stepUnder(hooks: Hooks, program: Program, before: State | null, 
       const fired = admittedStartsFired(hooks, ctx, payload);
       const start = fired.ok ? chooseStart(payload.startEvent, fired.value) : failedWith<ElementId>(fired.failure);
       if (!start.ok) return start;
-      const seeded = queueBatch(enqueue(initial(payload.instanceId, startVariables(program, payload), payload.businessKey), { tag: SignalTag.ArmScope, scope: root }),
+      const seeded = queueBatch(initial(payload.instanceId, startVariables(program, payload), payload.businessKey),
         unitRoot({ tag: UnitRootTag.Seed }));
       const fresh = advanceClock(payload.atMs, seeded);
       if (!fresh.ok) return fresh;
       const unit = unitRoot({ tag: UnitRootTag.Input });
-      const started = admitHeadThen(hooks, ctx, true, () => microStep(hooks, ctx, unit, { tag: CauseTag.Input, input: InputTag.Start }, start.value, root,
-        (state) => begin(hooks, ctx, beginRequest({ element: start.value, scope: root, trigger: payload.trigger }), state), fresh.value));
+      const started = admitHeadThen(hooks, ctx, true, payload.transients ?? [], () => microStep(hooks, ctx, unit, { tag: CauseTag.Input, input: InputTag.Start }, start.value, root,
+        (state) => beginRoot(hooks, ctx, start.value, payload.trigger, state), fresh.value));
       return started.ok ? boundedCommit(ctx, settle(hooks, ctx, closureBound(ctx), fresh.value, started.value, unit, choice)) : started;
     }
-    case InputTag.Command:
-      return onRunning(hooks, ctx, input.tag, true, input.payload.atMs, before, (state) => command(hooks, ctx, input.payload, state), choice);
-    case InputTag.Deliver:
-      return onRunning(hooks, ctx, input.tag, true, input.payload.atMs, before, (state) => {
-        const target = hooks.delivered(ctx, input.payload, state);
-        return target.ok ? fireItem(hooks, ctx, target.value[0], target.value[1], state) : target;
+    case InputTag.Command: {
+      const resumed = withTakeOrder(ctx, before, TakeOrder.LastFirst, (state) => commandResumed(ctx, state, input.payload));
+      return onRunning(hooks, resumed, input.tag, true, input.payload.transients ?? [], input.payload.atMs, before, (state) => command(hooks, resumed, input.payload, state), choice);
+    }
+    case InputTag.Deliver: {
+      const resumed = withTakeOrder(ctx, before, TakeOrder.LastFirst, (state) => deliveredResumed(hooks, ctx, input.payload, state));
+      return onRunning(hooks, resumed, input.tag, true, input.payload.transients ?? [], input.payload.atMs, before, (state) => {
+        const target = hooks.delivered(resumed, input.payload, state);
+        return target.ok ? fireItem(hooks, resumed, target.value[0], target.value[1], state) : target;
       }, choice);
+    }
     case InputTag.TimerFire: {
       const data = input.payload;
-      const fired = onRunning(hooks, ctx, input.tag, false, data.atMs ?? data.logicalTimeMs, before, (state) => {
-        // A Timer whose incident is open names no deadline; its lookup reaches `trigger`, which refuses it as exhausted.
-        const item = itemOf(ctx, state, data.occurrence, (view) => view.deadlineMs) ??
-          itemOf(ctx, state, data.occurrence, (view) => view.job) ?? itemOf(ctx, state, data.occurrence, (view) => view.timer);
+      const resumed = withTakeOrder(ctx, before, TakeOrder.LastFirst, (state) =>
+        firedResumed(ctx, state, timerItem(ctx, state, data.occurrence)));
+      const fired = onRunning(hooks, resumed, input.tag, false, [], data.atMs ?? data.logicalTimeMs, before, (state) => {
+        const item = timerItem(resumed, state, data.occurrence);
         return item === null
           ? failed(FailureTag.Rejected, "unknown-timer")
-          : fireItem(hooks, ctx, item, { tag: FiredTag.Timer, logicalTimeMs: data.logicalTimeMs }, state);
+          : fireItem(hooks, resumed, item, { tag: FiredTag.Timer, logicalTimeMs: data.logicalTimeMs }, state);
       }, choice);
-      return jobRun(ctx.program.options.continuationFailure, fired, () =>
-        onRunning(hooks, ctx, input.tag, false, data.atMs ?? data.logicalTimeMs, before, (state) => jobFailure(hooks, ctx, data, state), choice));
+      return jobRun(resumed.program.options.continuationFailure, fired, (element, code) =>
+        onRunning(hooks, resumed, input.tag, false, [], data.atMs ?? data.logicalTimeMs, before, (state) => jobFailure(hooks, resumed, data, element, code, state), choice));
     }
     case InputTag.EffectResult: {
-      return effectContinuation(ctx, input.payload, (data) =>
-        onRunning(hooks, ctx, InputTag.EffectResult, false, data.atMs, before, (state) => deliverEffectResult(hooks, ctx, data, state), choice));
+      const resumed = { ...withTakeOrder(ctx, before, TakeOrder.Declared, (state) => effectResumed(ctx, state, input.payload)), userUnknown: true };
+      return effectContinuation(resumed, input.payload, (data) => onRunning(hooks, resumed, InputTag.EffectResult, false, input.payload.transients ?? [], data.atMs, before,
+        (state) => deliverEffectResult(hooks, resumed, data, state), choice));
     }
     case InputTag.CancelInstance:
-      // dynamic-only(mechanism PLAN:H3): an input, which no admission sees; general cancellation is HD4's, refused until its stage fills it
-      return failed(FailureTag.Unsupported, "cancel-instance");
+      return cancelInstance(input.payload);
   }
   return assertNever(input);
 }

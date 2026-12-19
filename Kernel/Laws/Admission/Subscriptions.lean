@@ -36,6 +36,16 @@ theorem compensates_iff {subscription : Subscription} :
   unfold Admission.Subscriptions.compensates Admission.Subscriptions.catchView
   cases subscription.trigger <;> simp
 
+/-- A subscription the reading says takes an Error of `code` surely takes it (`Laws.Flow.CatchesError`). -/
+theorem catchesError_of {subscription : Subscription} {code : Option String} (listens : catchesError subscription code = true) :
+    Laws.Flow.CatchesError subscription code := by
+  unfold Admission.Subscriptions.catchesError Admission.Subscriptions.catchView at listens
+  cases same : subscription.trigger with
+  | error trigger =>
+    refine ⟨trigger, same, ?_⟩
+    cases named : trigger.code <;> simp_all
+  | _ => simp_all
+
 /-- A start interrupts exactly when it is declared interrupting and is no Compensation start. -/
 theorem startInterrupts_iff {start : Subscription} {declared : Bool} :
     startInterrupts start declared = true ↔ declared = true ∧ start.trigger ≠ .compensation := by

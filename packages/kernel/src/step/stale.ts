@@ -8,6 +8,8 @@ import {
   committedOrdinal, compareIssue, compareScopeSlot, occurrenceIdParts, type OccurrenceId, scopeHead, orderedHas, orderedGetD,
   occurrenceOf,
 } from "../state.js";
+import { type ElementId } from "../il/types.js";
+import { locate } from "./jobs.js";
 
 /**
  * An occurrence begins only in a scope occurrence that stands: a begin into one that is gone is an invariant failure,
@@ -51,12 +53,12 @@ function occurrenceIssued(state: State, id: OccurrenceId): boolean {
 
 /**
  * A signal's transition, whether it is a completion, the one kind `absorb` runs inside the micro-step, the scope
- * occurrences and occurrences it works in or on (`stale`), and the scope occurrences it acts from and the occurrences it
- * acts on (`gone`): Lean's `SignalWork`.
+ * occurrences and occurrences it works in or on (`stale`), the scope occurrences it acts from and the occurrences it acts on
+ * (`gone`), and the element it runs for, which a failure of it names (`locate`): Lean's `SignalWork`.
  */
 export type SignalRun = Readonly<{
   completion: boolean; run: (state: State) => Outcome; scopes: readonly ScopeOccurrenceId[]; occurrences: readonly OccurrenceId[];
-  requires: readonly ScopeOccurrenceId[]; acts: readonly OccurrenceId[];
+  requires: readonly ScopeOccurrenceId[]; acts: readonly OccurrenceId[]; subject: (state: State) => ElementId | null;
   /** The key of the compensation run whose readiness work the signal is and the work's ordinal in it (DC30). */
   ready: readonly [ScopeOccurrenceId, OccurrenceName, number] | null;
 }>;
@@ -64,7 +66,7 @@ export type SignalRun = Readonly<{
 /**
  * `Kernel.Step.stale`: whether a queued signal names a scope occurrence or an occurrence issued and since removed, which
  * an interruption's queued cancellation or interrupting begin removed after a micro-step enqueued the signal. Only a
- * begin, an arming and an `occur` name targets. A scope occurrence key reads as issued by the counter of its deepest
+ * begin and an `occur` name targets. A scope occurrence key reads as issued by the counter of its deepest
  * standing ancestor (`scopeIssued`), and an occurrence key by its scope occurrence's (`occurrenceIssued`), so a key below
  * a removed subtree is only known to lie below an issued one, and reads as removed (KD1); only a key its standing counter
  * has not reached fails as never issued (`gone`, `requireScope`).
@@ -98,5 +100,5 @@ export function perform(work: SignalRun, state: State): Outcome {
   // dynamic-only(mechanism CIB-LIM-0055): whether an interruption overtakes queued work depends on the run's data and order
   if (stale(state, work)) return failed(FailureTag.Unsupported, "interrupted-before-wait");
   const absent = gone(state, work);
-  return absent !== null ? semanticFailure(SemanticCause.Invariant, absent) : work.run(state);
+  return absent !== null ? semanticFailure(SemanticCause.Invariant, absent) : locate(work.run(state), () => work.subject(state));
 }

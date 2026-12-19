@@ -16,7 +16,7 @@ import { scriptTimeoutMs } from "./pipeline-target-support.ts";
 import { DiscoveredKind, discoverScenarios, scenarioKernelInput } from "./scenario-discovery.ts";
 import { Action, admissionOf, checkedCodes, classify } from "./schedule-oracle-gate.ts";
 import { checkModel, everyOrder, programOf, RaceTier, type Bounds, type Stimulus } from "./schedule-oracle.ts";
-import { shapes } from "./schedule-oracle-shapes.ts";
+import { openedBounds, openedShapes, roundShapes, shapes, undoneShapes } from "./schedule-oracle-shapes.ts";
 
 type Json = Record<string, unknown>;
 const wire = (value: unknown): Json => JSON.parse(JSON.stringify(value)) as Json;
@@ -26,6 +26,12 @@ const firstSeed = Number(process.env.SCHEDULE_ORACLE_SEED ?? process.env.GITHUB_
 const generatedBounds: Bounds = { depth: 2, cap: 720, total: 20_000 };
 /** Shapes drawn per seed before the next seed. */
 const perSeed = 100;
+/** Shapes drawn per seed whose joins stand ready together at one rest. */
+const roundsPerSeed = 10;
+/** Shapes drawn per seed that end a compensating Event Sub-Process beside its handlers. */
+const undonePerSeed = 20;
+/** Shapes drawn per seed that open a Conditional subscription beside a write. */
+const openedPerSeed = 10;
 /** Orders per corpus scenario; the corpus's largest needed 1,440 (2026-12-09). */
 const corpusCap = 5040;
 
@@ -37,13 +43,14 @@ test("schedule oracle (hosted): generated shapes from rotating seeds hold no adm
   let seed = firstSeed;
   let checked = 0;
   while (performance.now() < deadline) {
-    for (const shape of shapes(seed, perSeed)) {
+    const drawn = [...shapes(seed, perSeed), ...roundShapes(seed, roundsPerSeed), ...undoneShapes(seed, undonePerSeed)];
+    for (const [shape, bounds] of [...drawn.map((shape) => [shape, generatedBounds] as const), ...openedShapes(seed, openedPerSeed).map((shape) => [shape, openedBounds] as const)]) {
       if (performance.now() >= deadline) break;
       const admission = admissionOf(programOf(shape.json));
       const { code } = admission;
       if (code !== null && !checkedCodes.includes(code)) continue;
       // The deadline stops a shape mid-enumeration, so the hunt overruns its budget by at most one order's run.
-      const verdict = checkModel(shape.json, { ...generatedBounds, deadline });
+      const verdict = checkModel(shape.json, { ...bounds, deadline });
       const { action, allowlisted } = classify(shape.json, admission, verdict);
       checked += 1;
       if (verdict.truncated && performance.now() >= deadline) t.diagnostic(`deadline, seed ${String(seed)}: stopped ${shape.tag} mid-enumeration`);

@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions
+  xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"
+  xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+  xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+  id="Definitions_RootArmingMessageStart"
+  targetNamespace="urn:bpmn-lean:scenarios:start-before-job:root-arming-message-start">
+  <bpmn:message id="Message_OrderPlaced" name="order-placed" />
+  <bpmn:process id="Process_RootArmingMessageStart" name="Take in an order that may already be overdue" isExecutable="true">
+    <bpmn:startEvent id="Start_OrderPlaced">
+      <bpmn:messageEventDefinition id="MED_OrderPlaced" messageRef="Message_OrderPlaced" />
+    </bpmn:startEvent>
+    <bpmn:userTask id="Register" name="Register the order" />
+    <bpmn:endEvent id="End_Registered" />
+    <bpmn:sequenceFlow id="Flow_Placed_Register" sourceRef="Start_OrderPlaced" targetRef="Register" />
+    <bpmn:sequenceFlow id="Flow_Register_Registered" sourceRef="Register" targetRef="End_Registered" />
+    <bpmn:subProcess id="Escalate" name="Escalate the overdue order" triggeredByEvent="true">
+      <bpmn:startEvent id="Start_Overdue" isInterrupting="false">
+        <bpmn:conditionalEventDefinition id="CED_Overdue" camunda:variableName="overdue">
+          <bpmn:condition xsi:type="bpmn:tFormalExpression">${overdue == true}</bpmn:condition>
+        </bpmn:conditionalEventDefinition>
+      </bpmn:startEvent>
+      <bpmn:userTask id="Chase" name="Chase the customer" />
+      <bpmn:endEvent id="End_Chase" />
+      <bpmn:sequenceFlow id="Flow_Start_Overdue_Chase" sourceRef="Start_Overdue" targetRef="Chase" />
+      <bpmn:sequenceFlow id="Flow_Chase_End" sourceRef="Chase" targetRef="End_Chase" />
+    </bpmn:subProcess>
+  </bpmn:process>
+</bpmn:definitions>

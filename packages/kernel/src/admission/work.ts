@@ -27,24 +27,32 @@ import {
   definitionRefEquals,
   elementHeader,
   programCalledProcessFor,
-  programCallerDeployment,
+  programCaller,
   programCallsRoot,
+  programCalledStart,
   programProcessOf,
   workCall,
   workResults,
   elementActivity,
   elementBeginsImplicitly,
   elementEnvelope,
+  elementEvent,
+  eventPayloadCatch,
+  eventPayloadLinkCatch,
+  eventPayloadLinkThrow,
+  type EventPayload,
   elementIsCompensationActivity,
   elementOutgoing,
+  elementParameters,
   elementScope,
   scopeKindStart,
-  elementEffectHost, elementJobStanding,
+  elementEffectHost, elementInstanceStanding, elementJobStanding, elementStandsHandler, elementStandsParent,
   elementJobBefore,
   elementJobAfter,
   elementIncoming,
   BranchSchedule,
   type Element,
+  type ElementId,
   type Priorities,
   multiInstanceCounterNames,
   candidateSplit,
@@ -56,6 +64,7 @@ import {
   ImplementationKeys,
   CalledBusinessKey,
   type ActivityPayload,
+  type Boundary,
   type Bounds,
   type DeclaredImplementation,
   type CallBinding,
@@ -85,6 +94,7 @@ import {
   mappingExpression,
   valueSourceLiteral,
 } from "../il/types.js";
+import type { ExternalErrorDefinition } from "../il/types/work.js";
 import * as Decision from "./work/decision.js";
 
 /**
@@ -190,6 +200,17 @@ export function handlerCount(fields: Envelope): string | null {
 }
 
 /**
+ * Lean's `retryCycleRefusal`: a retry cycle's refusal, an expression, which the kernel evaluates at a failed run
+ * (`retryCycleOf` in `hooks.ts`) but does not admit yet (`job.retryCycleExpression`, R-44), or a literal text `admits`
+ * does not read (`job.retryCycle`).
+ */
+export function retryCycleRefusal(admits: (text: string) => boolean, source: ValueSource): string | null {
+  const text = valueSourceLiteral(source);
+  if (text === null) return "job.retryCycleExpression";
+  return admits(text) ? null : "job.retryCycle";
+}
+
+/**
  * Lean's `jobs`: the settings of the jobs an asynchronous continuation creates, on the element and on its loop's
  * instances: CIB's `camunda:exclusive` (`BpmnParse.java:4750-4752`), which the kernel does not read and so refuses while
  * carried (AD3), and `camunda:failedJobRetryTimeCycle` (`DefaultFailedJobParseListener.java:158-178`), refused where
@@ -201,17 +222,18 @@ export function jobs(admits: (text: string) => boolean, fields: Envelope): strin
   const cycles = [fields.retryCycles, loop === null ? [] : loop.retryCycles];
   if (cycles.some((list) => list.length > 1)) return "job.retryCycleRepeated";
   if (fields.exclusive !== null || (loop !== null && loop.exclusive !== null)) return "job.exclusive";
-  if (cycles.some((list) => list.some((text) => !admits(text)))) return "job.retryCycle";
-  return priorities(fields.priorities);
+  const cycle = cycles.flat().map((source) => retryCycleRefusal(admits, source)).find((code) => code !== null);
+  if (cycle !== undefined) return cycle;
+  return priorityRefusal(fields.priorities);
 }
 
 /**
- * Lean's `priorities`: an element's or a process's `camunda:jobPriority` and `camunda:taskPriority`, which CIB evaluates
+ * Lean's `priorityRefusal`: an element's or a process's `camunda:jobPriority` and `camunda:taskPriority`, which CIB evaluates
  * when it creates a job or an external task (`DefaultJobPriorityProvider.java:38-46`,
  * `DefaultPriorityProvider.java:106-131`), are refused while carried (S15): the kernel evaluates no priority, and its
  * job, Timer and effect details hold none yet.
  */
-export function priorities(carried: Priorities): string | null {
+export function priorityRefusal(carried: Priorities): string | null {
   if (carried.job !== null) return "job.priority";
   if (carried.task !== null) return "work.taskPriority";
   return null;
@@ -225,34 +247,87 @@ export function priorities(carried: Priorities): string | null {
  * crosses it inside the input), as are a compensation handler's marks, so no admitted program there carries a mark
  * `marks` reads (`Laws.AdmissionRegistry.unmarked_of_admit`). Under `declarationDepthFirst` an effect host's
  * `asyncBefore` keeps its effect's wait (PLAN:J design D), and a plain compensation handler's marks are inert, as in CIB
- * (CIB-LIM-0042). The jobs the refused positions need meet a hub (`FrameAlongside.signalBegin`, the Multi-Instance
- * ordering laws; root decision 2026-12-10, CIB-LIM-0139).
+ * (CIB-LIM-0042). A loop whose instances stand their own `asyncBefore` jobs is admitted under both schedules (R-01):
+ * each instance is staged behind its job (`programStagesInstances`), whose run begins it as the input's first work, so no
+ * input crosses its mark and neither schedule reads a run order there. The jobs the refused positions need meet a hub
+ * (`FrameAlongside.signalBegin`, the Multi-Instance ordering laws; root decision 2026-12-10, CIB-LIM-0139).
  */
-export function deferredContinuation(schedule: BranchSchedule, element: Element): string | null {
+export function deferredContinuation(schedule: BranchSchedule, site: EventSite, element: Element): string | null {
   switch (schedule) {
     case BranchSchedule.DeclarationDepthFirst:
-      return deferredPosition(true, element);
+      return deferredPosition(true, site, element);
     case BranchSchedule.OrderInvariant:
-      return deferredPosition(false, element);
+      return deferredPosition(false, site, element);
   }
   return assertNever(schedule);
 }
+
+/**
+ * Lean's `EventSite`: what `deferredPosition` reads of an element's site beyond the element, which `admission-registry.ts`
+ * fills from the other admissions, as no admission module imports another: of an intermediate or End Event, whether an
+ * Event-Based Gateway arms it (`eventBasedTarget`), whether it throws what only an End throws, an Error, a Terminate or a
+ * Cancel (`endOnly`, `Thrown.endOnly`); whether CIB keeps a scope execution for the element (`keepsScope`,
+ * `programKeepsScope`), which holds its subscriptions, jobs, locals and pending output parameters past the completion
+ * until an `asyncAfter` with no outgoing flow runs its deferred `ACTIVITY_END`
+ * (`PvmAtomicOperationActivityEnd.java:60-69`, `ExecutionEntity.java:518-560`); of an Activity or Scope, its compensation
+ * boundaries (`compensationBoundaries`, `compensates` in `admission/subscriptions.ts`), whose `asyncAfter` no job stands
+ * for; of a Scope, whether it holds an Event Sub-Process (`eventSubProcesses`), whose start CIB keeps in the Scope's
+ * execution until that execution is destroyed. Every other element's site is `noEventSite`.
+ */
+export interface EventSite {
+  readonly eventBasedTarget: boolean;
+  readonly endOnly: boolean;
+  readonly keepsScope: boolean;
+  readonly compensationBoundaries: readonly ElementId[];
+  readonly eventSubProcesses: boolean;
+}
+
+export const noEventSite: EventSite = {
+  eventBasedTarget: false, endOnly: false, keepsScope: false, compensationBoundaries: [], eventSubProcesses: false,
+};
 
 /**
  * Lean's `deferredPosition`: the first position of the element whose mark no job stands for (`marks` in
  * `state/crossing.ts`), except, where `inPlace` holds, an effect host's `asyncBefore`, whose effect's wait stands for the
  * job (`elementEffectHost`), and a compensation handler's marks, which CIB never stands as a job (CIB-LIM-0042): a
  * Multi-Instance body's `asyncBefore` no job stands for, as where no flow arrives (`multiInstanceBody`); an instance's
- * `asyncBefore` (`multiInstanceInstance`); a body's or an instance's `asyncAfter`; a compensation handler's mark; an Event
- * Sub-Process's; the `asyncBefore` of an element its scope begins without a flow; an `asyncAfter` with no outgoing flow;
- * any other `asyncBefore` no job stands for, an effect host's. A looping handler's marks stay refused by the loop's arms,
- * as CIB's are untraced there.
+ * `asyncBefore` that stands no job of the instance's own (`elementInstanceStanding`, `multiInstanceInstance`), an effect
+ * host's but in place; an instance's `asyncAfter` on a Scope holding an Event Sub-Process (`instanceEventSubProcess`, a
+ * forward-compatible restriction), whose starts CIB keeps until the instance's job destroys its scope execution
+ * (`PvmAtomicOperationActivityEnd.java:41-43, 60-62`), where the kernel's completion closes them; a compensation handler's
+ * mark; an Event Sub-Process's; the `asyncBefore` of an element its scope begins without a flow; an `asyncAfter` no job stands for, which
+ * no admitted position reaches since every other `asyncAfter` stands a job, kept as the premise `marks` needs; an
+ * `asyncAfter` with no outgoing flow on an element CIB keeps as a scope (`EventSite.keepsScope`), whose `finish` job's
+ * run would destroy state the kernel does not hold, or beside a compensation boundary, the timing of whose subscription is
+ * unprobed there; any other `asyncBefore` no job stands for, an effect host's. A looping
+ * handler is refused whole before (`compensation.handlerMultiInstance`), as CIB's marks are untraced there.
+ *
+ * An intermediate or End Event's marks each stand a job on the Event's job counter (`elementJobBefore`,
+ * `elementJobAfter`), so its arms (`eventPosition`) are the positions those jobs cannot stand at or CIB reads otherwise.
+ *
+ * A boundary's marks are its host's positions (`boundaryPosition`), read first. A Gateway's marks each stand a job on the
+ * Gateway's own job counter (R-36): its `asyncBefore` one per arrival, which runs the Gateway, a join's arrival included,
+ * whose reach reads the waiting job as standing at the join (`positionFlows` in `feature/flow/reach.ts`); its
+ * `asyncAfter` one per flow it takes. CIB keeps no Gateway but the Event-Based one as a scope (`BpmnParse.java:2099`),
+ * whose `asyncAfter` is refused before (`gateway.eventBased.asyncAfter`), and numbers a Parallel or Inclusive split's and
+ * a Parallel join's jobs in the flows' order (probes of 2026-12-11, cited at Lean's), so its one arm is the `asyncBefore`
+ * of a Gateway no flow arrives at (`implicitStart`), as an Event's.
  */
-function deferredPosition(inPlace: boolean, element: Element): string | null {
+function deferredPosition(inPlace: boolean, site: EventSite, element: Element): string | null {
   const envelope = elementEnvelope(element);
-  if (envelope === null) return null;
+  if (envelope === null) {
+    const event = elementEvent(element);
+    if (event !== null) return eventPosition(site, element, event[1]);
+    // A Gateway's marks, or none: a start Event's are read before (`startPosition`).
+    return elementJobBefore(element) && elementBeginsImplicitly(element) ? "job.asynchronous.implicitStart" : null;
+  }
+  for (const boundary of envelope.boundaries) {
+    const code = boundaryPosition(site, boundary);
+    if (code !== null) return code;
+  }
   const loop = envelope.multiInstance;
-  const after = envelope.asyncAfter || (loop?.asyncAfter ?? false);
+  // An instance's `asyncAfter` stands its job (R-04, `stand` in `feature/multi-instance.ts`), and a body's its jobs (R-02).
+  const after = envelope.asyncAfter;
   // An effect host's `asyncBefore` stands no job of its own (`elementJobStanding`), so only the last arm refuses it.
   const standing = envelope.asyncBefore && elementJobStanding(element);
   const unstood = envelope.asyncBefore && !(elementJobBefore(element) && elementIncoming(element).length > 0);
@@ -261,30 +336,106 @@ function deferredPosition(inPlace: boolean, element: Element): string | null {
   const scope = elementScope(element);
   const eventSubProcess = scope !== null && scopeKindStart(scope[1].kind) !== null;
   if (loop !== null && unstood) return "job.asynchronous.multiInstanceBody";
-  if ((loop?.asyncBefore ?? false) && !hostWaits) return "job.asynchronous.multiInstanceInstance";
-  if (loop !== null && after) return "job.asynchronous.multiInstanceAfter";
+  // An instance that stands its own job (`elementInstanceStanding`) is staged behind it (`programStagesInstances`).
+  if ((loop?.asyncBefore ?? false) && !hostWaits && !elementInstanceStanding(element)) return "job.asynchronous.multiInstanceInstance";
+  if ((loop?.asyncAfter ?? false) && site.eventSubProcesses) return "job.asynchronous.instanceEventSubProcess";
   if (handler && inPlace) return null;
   if (handler && (standing || after)) return "job.asynchronous.compensationHandler";
-  if (eventSubProcess && (envelope.asyncBefore || after)) return "job.asynchronous.eventSubProcess";
+  // A Compensation Event Sub-Process's `asyncBefore` stands its job in its handler context (R-07, `elementStandsHandler`),
+  // and a Message, Signal, Conditional or Timer one's in the scope occurrence it fires in (R-06, `elementStandsParent`);
+  // an Error or Escalation one's mark and every `asyncAfter` stay refused.
+  if (eventSubProcess && ((envelope.asyncBefore && !elementStandsHandler(element) && !elementStandsParent(element)) || after)) {
+    return "job.asynchronous.eventSubProcess";
+  }
   if (standing && elementBeginsImplicitly(element)) return "job.asynchronous.implicitStart";
-  // The last two arms read what `marks` reads: a non-looping element's marks are no job's only where these hold.
-  if (after && !(elementJobAfter(element) && elementOutgoing(element).length > 0)) return "job.asynchronous.noOutflow";
-  if (unstood && !hostWaits) return "job.asynchronous.effectHost";
+  // This arm and the effect host's read what `marks` reads: a non-looping element's marks are no job's only where these
+  // hold.
+  // guard-exception(12): no admitted position reaches it, as every asyncAfter the arms above pass stands a job.
+  if (after && !elementJobAfter(element)) return "job.asynchronous.noOutflow";
+  if (after && elementOutgoing(element).length === 0 && (site.keepsScope || site.compensationBoundaries.length > 0)) return "job.asynchronous.noOutflowScope";
+  if (unstood && !hostWaits && !elementStandsHandler(element) && !elementStandsParent(element)) return "job.asynchronous.effectHost";
   return null;
 }
 
 /**
- * What an Event's or Gateway's envelope carries (`EventEnvelope`), none of which the kernel reads, so each is refused
- * while carried (AD3): an End's output parameters, which CIB refuses at deployment (`BpmnParse.java:4851-4853`), first
+ * Lean's `boundaryPosition`: the position of a boundary's mark no job stands for (R-36, R-37), under every profile, as
+ * the standards profile reads the marks as the same extension jobs (CIB-EXT-0027): its `asyncBefore` (`boundary`), whose
+ * job CIB stands after the firing's interruption or concurrent execution, where no flow arrival places it, until R-37's
+ * flowless entry job; and a compensation boundary's `asyncAfter` (`compensationBoundary`), whose mark is inert in CIB,
+ * inferred: CIB parses the boundary with no behaviour (`BpmnParse.java:1748-1759`) and runs its handler through its
+ * association (`:870-879`). Any other boundary's `asyncAfter` stands a job per flow it leaves by on the boundary's own
+ * job counter, or with no outgoing flow its `finish` job, as CIB keeps no boundary as a scope (`BpmnParse.java:3280-3302`),
+ * so its jobs number in the flows' order (probes of 2026-12-11, cited at Lean's).
+ */
+function boundaryPosition(site: EventSite, boundary: Boundary): string | null {
+  if (boundary.envelope.asyncBefore) return "job.asynchronous.boundary";
+  if (boundary.envelope.asyncAfter && site.compensationBoundaries.includes(boundary.id)) {
+    return "job.asynchronous.compensationBoundary";
+  }
+  return null;
+}
+
+/**
+ * Lean's `deferredPosition` on an intermediate or End Event, under every profile, as the standards profile reads the
+ * marks as the same extension jobs (CIB-EXT-0027): either mark of a Link throw or catch (`link`), as CIB never parses a
+ * throw's (`BpmnParse.java:1616-1628`) and stands the catch's jobs, while the kernel's link arrival begins the catch
+ * without a flow; either mark of an Error, Terminate or Cancel End (`event`, per kind: a Terminate or Cancel End
+ * interrupts its flow scope at the take, before its `asyncBefore` job stands
+ * (`AbstractPvmAtomicOperationTransitionNotifyListenerTake.java:43-45`), and an Error End's `asyncAfter` stands a job
+ * only when the Error is uncaught); the `asyncBefore` of an Event-Based Gateway's target (`eventBasedTarget`), whose
+ * job CIB stands without a flow at the firing, after the payload write and the gateway's cancellation
+ * (`PvmAtomicOperationActivityStartCancelScope.java:38-41`), where no flow arrival places it; the `asyncBefore` of an
+ * Event no flow arrives at (`implicitStart`), which no job stands for (`Laws.State.EventsMarkedByJobs`), an Event its
+ * scope would begin refused before (`scope.implicitStart`) and one beside a start Event never begun; an `asyncAfter`
+ * with no outgoing flow on an Event CIB keeps as a scope (`EventSite.keepsScope`, `noOutflowScope`); and an `asyncAfter`
+ * with more than one outgoing flow on such an Event (`scopeOutflows`), which stays refused though the kernel numbers a
+ * leave's jobs last flow first at its command's top, as CIB does (CIB-EXT-0027): no retained witness observes an
+ * Event's jobs there, and its scope premise is not CIB's criterion (probes of 2026-12-11, cited at Lean's).
+ */
+function eventPosition(site: EventSite, element: Element, payload: EventPayload): string | null {
+  const before = payload.envelope.asyncBefore;
+  const after = payload.envelope.asyncAfter;
+  if (!(before || after)) return null;
+  if (eventPayloadLinkCatch(payload) !== null || eventPayloadLinkThrow(payload) !== null) return "job.asynchronous.link";
+  if (site.endOnly) return "job.asynchronous.event";
+  if (before && site.eventBasedTarget) return "job.asynchronous.eventBasedTarget";
+  if (before && elementBeginsImplicitly(element)) return "job.asynchronous.implicitStart";
+  if (after && elementOutgoing(element).length === 0 && site.keepsScope) {
+    return "job.asynchronous.noOutflowScope";
+  }
+  if (after && elementOutgoing(element).length > 1 && site.keepsScope) {
+    return "job.asynchronous.scopeOutflows";
+  }
+  return null;
+}
+
+/**
+ * Lean's `startPosition`: a start Event's marks (R-37), each its position's code or null. Its `asyncBefore` stands its
+ * job where the scope occurrence its instance or Scope entered declares it, the root's or a Scope's, where `job-unplaced`
+ * is proved unreachable; a called process's start (`calledLevel`) stands its job in the called root, whose placement no
+ * proof covers yet (`job.asynchronous.calledStart`); and its `asyncAfter` leaves by jobs whose placement is the debt of
+ * every element's (`job.asynchronous.start`).
+ */
+export function startPosition(calledLevel: boolean, envelope: EventEnvelope): string | null {
+  if (envelope.asyncAfter) return "job.asynchronous.start";
+  if (calledLevel) return "job.asynchronous.calledStart";
+  return null;
+}
+
+/**
+ * What an Event's or Gateway's envelope carries (`EventEnvelope`), each refused while carried (AD3), since the kernel
+ * reads none of it but an Event's inputs (`enterEvent` in `feature/work.ts`), whose admission is a stage of its own (R-16): an End's output parameters, which CIB refuses at deployment (`BpmnParse.java:4851-4853`), first
  * (`event.inputOutput.endOutput`); then any parameter (`event.inputOutput`), which would make the Event a variable
  * scope (`:4800-4815`), whatever its source, so a structured one gets this code before any mapping rule reads it, and
  * whose lifting widens `ctxRerunsOutputs` (CIB-LIM-0006) to an intermediate Event with outputs, which CIB admits
  * (`:4829`); then
  * the job settings in `jobs`' order, a retry cycle refused where `admits` does not read it; then an asynchronous
- * continuation, refused as `asynchronous` names it for the element's position (`job.asynchronous.<position>`).
+ * continuation, refused as `asynchronous` names it for the element's position (`job.asynchronous.<position>`), a
+ * start's, or, with `asynchronous` null, an intermediate or End Event's, a boundary's or a Gateway's, which stands a job
+ * and is left to `deferredPosition`, the one owner of a mark's position.
  */
 export function eventEnvelope(
-  admits: (text: string) => boolean, asynchronous: string, finish: boolean, envelope: EventEnvelope,
+  admits: (text: string) => boolean, asynchronous: string | null, finish: boolean, envelope: EventEnvelope,
 ): string | null {
   if (finish && envelope.outputs.length > 0) return "event.inputOutput.endOutput";
   if (envelope.inputs.length + envelope.outputs.length > 0) {
@@ -292,8 +443,9 @@ export function eventEnvelope(
   }
   if (envelope.retryCycles.length > 1) return "job.retryCycleRepeated";
   if (envelope.exclusive !== null) return "job.exclusive";
-  if (envelope.retryCycles.some((text) => !admits(text))) return "job.retryCycle";
-  const priority = priorities(envelope.priorities);
+  const cycle = envelope.retryCycles.map((source) => retryCycleRefusal(admits, source)).find((code) => code !== null);
+  if (cycle !== undefined) return cycle;
+  const priority = priorityRefusal(envelope.priorities);
   if (priority !== null) return priority;
   if (envelope.asyncBefore || envelope.asyncAfter) return asynchronous;
   return null;
@@ -385,7 +537,7 @@ function dataCorrespondence(work: CallWork): string | null {
 function calledElement(program: Program, header: Header, work: CallWork): string | null {
   const called = work.calledElement;
   const resolution = program.options.calledElementResolution;
-  const deployment = programCallerDeployment(program, header);
+  const caller = programCaller(program, header);
   switch (called.tag) {
     case ValueSourceTag.Expression:
       return "work.call.calledElementExpression";
@@ -393,7 +545,7 @@ function calledElement(program: Program, header: Header, work: CallWork): string
       if (resolution === CalledElementResolution.QualifiedName && work.calledQName === null) return "work.call.calledElementUnbound";
       if (programCallsRoot(program, resolution, work)) return "work.call.rootProcess";
       return program.processes.some((process) =>
-        definitionRefEligibleFor(deployment, process.definition) && callWorkNamesDefinition(resolution, work, process.definition))
+        definitionRefEligibleFor(caller.deployment, process.definition) && callWorkNamesDefinition(resolution, work, process.definition))
         ? null : "work.call.calledProcessMissing";
     }
   }
@@ -403,7 +555,7 @@ function calledElement(program: Program, header: Header, work: CallWork): string
 /** Exactly one carried process must answer the whole selector at the Call's caller's deployment (PC-SCOPE-03). */
 function calledProcess(program: Program, header: Header, work: CallWork): string | null {
   const resolution = program.options.calledElementResolution;
-  const processes = programCalledProcessFor(program, resolution, programCallerDeployment(program, header), work);
+  const processes = programCalledProcessFor(program, resolution, programCaller(program, header), work);
   if (processes.length === 0) return "work.call.calledProcessMissing";
   return processes.length === 1 ? null : "work.call.ambiguous";
 }
@@ -430,7 +582,7 @@ function callBinding(resolution: CalledElementResolution, binding: CallBinding):
 /** The carried process a Call on `header`'s element binds, when its selector admits exactly one. */
 function boundProcess(program: Program, header: Header, work: CallWork): CalledProcess | null {
   const resolution = program.options.calledElementResolution;
-  const [process, ...others] = programCalledProcessFor(program, resolution, programCallerDeployment(program, header), work);
+  const [process, ...others] = programCalledProcessFor(program, resolution, programCaller(program, header), work);
   return process !== undefined && others.length === 0 ? process : null;
 }
 
@@ -453,10 +605,23 @@ function callees(program: Program, process: CalledProcess): readonly CalledProce
 function callsInto(program: Program, origin: DefinitionRef, fuel: number, seen: readonly DefinitionRef[],
   frontier: readonly CalledProcess[]): boolean {
   if (fuel === 0) return false;
-  const fresh = frontier.filter((process) => !seen.some((definition) => definitionRefEquals(definition, process.definition)));
+  const fresh = frontier.filter((process, index) => !seen.some((definition) => definitionRefEquals(definition, process.definition)) &&
+    frontier.findIndex((other) => definitionRefEquals(other.definition, process.definition)) === index);
   return fresh.some((process) => definitionRefEquals(process.definition, origin)) ||
     (fresh.length > 0 && callsInto(program, origin, fuel - 1, [...seen, ...fresh.map((process) => process.definition)],
       fresh.flatMap((process) => callees(program, process))));
+}
+
+/**
+ * A Call invokes its called process at a None Start Event (BPMN 2.0.2 §10.5.2, `BPMN-2.0.2.md:7348`, `:7374`), the start
+ * `invoke` begins (`programCalledStart`), so a bound process with none is refused, whatever its triggered starts. CIB starts such a process at
+ * its one start, triggered or not, and at no start if it has several (`BpmnParse.java:985-1003`,
+ * `PvmExecutionImpl.java:223`), which no profile selects (CIB-LIM-0199).
+ */
+function calledStart(program: Program, header: Header, work: CallWork): string | null {
+  const process = boundProcess(program, header, work);
+  if (process === null) return null;
+  return programCalledStart(program, process) !== null ? null : "work.call.calledWithoutNoneStart";
 }
 
 /**
@@ -477,7 +642,7 @@ function cycle(program: Program, header: Header, work: CallWork): string | null 
 function dataAcrossDeployments(program: Program, header: Header, work: CallWork): string | null {
   const callee = boundProcess(program, header, work);
   const data = copiedMappings([...work.inputs, ...work.outputs]).some((mapping) => mapping.dialect === MappingDialect.DataAssociation);
-  return data && callee !== null && callee.definition.deployment !== programCallerDeployment(program, header)
+  return data && callee !== null && callee.definition.deployment !== programCaller(program, header).deployment
     ? "work.call.dataAcrossDeployments" : null;
 }
 
@@ -491,11 +656,11 @@ const multiInstanceCounters: readonly string[] = multiInstanceCounterNames.filte
 /**
  * A Call names a called process literally that the program carries, not the root process, binds as its profile admits
  * (`callBinding`), carries no business key or tenant and maps its data explicitly; its mappings live in `CallWork`,
- * never in the envelope. A Call on a carried process binds at that process's deployment (`programCallerDeployment`).
+ * never in the envelope. A Call on a carried process binds at that process's deployment and tenant (`programCaller`).
  */
 function call(program: Program, header: Header, work: CallWork): string | null {
   const refused = calledElement(program, header, work) ?? callBinding(program.options.calledElementResolution, work.binding) ??
-    calledProcess(program, header, work) ?? cycle(program, header, work);
+    calledProcess(program, header, work) ?? calledStart(program, header, work) ?? cycle(program, header, work);
   if (refused !== null) return refused;
   if (copiedMappings(work.outputs).some((mapping) => multiInstanceCounters.includes(mapping.target))) return "work.call.multiInstanceCounterOutput";
   if (work.businessKeys.length > 0 && program.options.calledBusinessKey === CalledBusinessKey.Refused) return "work.call.businessKey";
@@ -607,7 +772,8 @@ export function startExtensions(options: ProfileOptions, place: InitiatorPlace, 
  * CIB evaluates it (`BpmnParse.java:2829-2831`), and so is the description under `TaskDescription.Published`
  * (CIB-EXT-0050), which is inert otherwise. A literal candidate entry CIB splits into an empty entry, one Java's `trim`
  * left empty included, CIB publishes as a candidate with the empty ID, which the canonical result cannot hold
- * (CIB-EXT-0011).
+ * (CIB-EXT-0011). A timeout listener is refused (`work.user.timeoutListener`): its Timer runs, but a listener has no body
+ * to run yet (R-18). A property is refused (`work.user.property`) until the task's entry writes it (R-51).
  */
 function userTask(options: ProfileOptions, reading: (expression: Expression) => string | null, task: UserWork): string | null {
   const always = (): boolean => true;
@@ -642,6 +808,8 @@ function userTask(options: ProfileOptions, reading: (expression: Expression) => 
   if (priority !== null) return priority;
   if (groups !== null) return groups;
   if (description !== null) return description;
+  if (task.timeouts.length > 0) return "work.user.timeoutListener";
+  if (task.properties.length > 0) return "work.user.property";
   return field("work.user.name", always, task.name);
 }
 
@@ -689,17 +857,28 @@ function script(options: ProfileOptions, work: ScriptWork): string | null {
  * handler (CIB ignores a blank `class` or `expression` and refuses the task, and fails a blank delegate expression when
  * it runs, `BpmnParse.java:2286-2304`); one over `Bounds.textBytes` would not fit the host's identifiers; an external
  * task whose topic is not the literal its text keys, an expression CIB evaluates per execution
- * (`BpmnParse.java:2468-2478`, `:4870-4876`), a routing the host does not model, a forward-compatible restriction; and an
- * external task's error definitions, which CIB evaluates on the worker's completion and failure
- * (`ExternalTaskEntity.java:519-545`), a raise the effect contract does not carry until H1.
+ * (`BpmnParse.java:2468-2478`, `:4870-4876`), a routing the host does not model, a forward-compatible restriction.
  */
 function declaredImplementation(bounds: Bounds, declared: DeclaredImplementation): string | null {
   if (/^[\u0000-\u0020]*$/u.test(declared.text)) return "work.service.blankImplementation";
   if (utf8ByteSize(declared.text) > bounds.textBytes) return "work.service.implementationTooLong";
   if (declared.family === ImplementationFamily.ExternalTask &&
     (declared.topic === null ? null : valueSourceLiteral(declared.topic)) !== declared.text) return "work.service.topicExpression";
-  if (declared.errorDefinitions.length > 0) return "work.service.externalErrorDefinition";
   return null;
+}
+
+/**
+ * An external task's error definition, which `feature/work.ts#definedError` evaluates on its worker's report
+ * (CIB-EXT-0066): its expression under `Evaluator.Juel` as the Task fields level reads it (`reading`), refused under
+ * Simple Boolean, which CIB does not read; and its `camunda:errorCodeVariable` or `errorMessageVariable`, which CIB
+ * parses and nothing on the throwing side reads (`BpmnParse.java:3365-3386`), so a model carrying one expects what CIB
+ * does not do, a forward-compatible restriction (R-N3 E5).
+ */
+function errorDefinition(options: ProfileOptions, reading: (expression: Expression) => string | null,
+  definition: ExternalErrorDefinition): string | null {
+  if (definition.codeVariable !== null || definition.messageVariable !== null) return "work.service.externalErrorDefinition.variables";
+  if (definition.expression === null) return null;
+  return options.evaluator === Evaluator.Juel ? reading(definition.expression) : "work.service.externalErrorDefinition.expression";
 }
 
 /** A declared implementation's `camunda:properties`, read only by an external task's worker. */
@@ -724,17 +903,45 @@ function externalProperties(family: ImplementationFamily, properties: readonly E
  * `2553-2561`). Field injection is not modeled (scope row 76). CIB hands an external task's `camunda:properties` to its
  * worker (`LockedExternalTaskImpl.java:184`), an input the handler contract does not carry (O-A2-1), so an external
  * task with properties is refused (`work.service.externalProperties`); beside every other family CIB reads them
- * nowhere, so they are admitted and run nothing (CIB-AGR-0037).
+ * nowhere, so they are admitted and run nothing (CIB-AGR-0037). A `camunda:connector` is refused first
+ * (`work.service.connector`): CIB runs it in place of any implementation, a call whose effect contract is not designed
+ * (R-39).
  */
-function service(options: ProfileOptions, work: ServiceWork): string | null {
+function service(options: ProfileOptions, reading: (expression: Expression) => string | null, work: ServiceWork): string | null {
+  if (work.connector !== null) return "work.service.connector";
   if (work.taskDefinition && options.configuredTask === ConfiguredTask.Refused) return "work.configuredTask";
   if (work.keyed && options.implementationKeys === ImplementationKeys.Refused) return "work.service.unboundImplementation";
   const declared = work.declared === null ? null
-    : declaredImplementation(options.bounds, work.declared) ?? externalProperties(work.declared.family, work.properties);
+    : declaredImplementation(options.bounds, work.declared) ??
+      work.declared.errorDefinitions.reduce<string | null>((found, definition) => found ?? errorDefinition(options, reading, definition), null) ??
+      externalProperties(work.declared.family, work.properties);
   if (declared !== null) return declared;
   if (work.resultVariable !== null && work.declared?.family !== ImplementationFamily.Expression) return "work.service.resultVariable";
   if (work.fields.length > 0) return "work.field";
   return work.protocol.length === 0 || work.operation.length === 0 ? "work.service.unboundImplementation" : null;
+}
+
+/**
+ * Lean's `externalOutflows`: under `declarationDepthFirst`, an external task whose completion could take two or more
+ * flows: CIB completes one from outside any loop (`ExternalTaskEntity.java:390`), so its leave takes its flows last
+ * first, and so does the leave of a scope its completion ends (CIB-EXT-0027); the kernel delivers every effect result as
+ * a delegate's, whose work CIB runs inside the command that reached it, and takes them in declaration order. Refused are
+ * two or more outgoing flows, and none, whose completion may end its scope, unless an `asyncAfter` marks it, which
+ * `job.asynchronous.noOutflowScope` then refuses, as an external task holds a scope. A single flow orders nothing. A
+ * forward-compatible restriction until an effect result carries its resumption's
+ * class; under `orderInvariant` no order is claimed.
+ */
+function externalOutflows(options: ProfileOptions, envelope: Envelope, work: ServiceWork): string | null {
+  switch (options.branchSchedule) {
+    case BranchSchedule.OrderInvariant:
+      return null;
+    case BranchSchedule.DeclarationDepthFirst:
+      return work.declared?.family === ImplementationFamily.ExternalTask &&
+        (envelope.outgoing.length > 1 || (envelope.outgoing.length === 0 && !envelope.asyncAfter))
+        ? "work.service.externalOutflows"
+        : null;
+  }
+  return assertNever(options.branchSchedule);
 }
 
 /**
@@ -761,13 +968,13 @@ function work(program: Program, header: Header, payload: ActivityPayload, readin
     case WorkTag.Receive:
       return receive(program.options, assigned.payload, payload.envelope);
     case WorkTag.Service:
-      return service(program.options, assigned.payload);
+      return service(program.options, reading, assigned.payload) ?? externalOutflows(program.options, payload.envelope, assigned.payload);
     case WorkTag.Send:
       return "work.send";
     case WorkTag.Script:
       return script(program.options, assigned.payload);
     case WorkTag.Rule:
-      return ruleAcrossDeployments(program, header) ?? Decision.task(program, assigned.payload, payload.envelope);
+      return ruleAcrossDeployments(program, header) ?? Decision.task(program, header, assigned.payload, payload.envelope);
     case WorkTag.Call:
       return loopedCallInputs(payload.envelope, assigned.payload) ?? call(program, header, assigned.payload);
   }

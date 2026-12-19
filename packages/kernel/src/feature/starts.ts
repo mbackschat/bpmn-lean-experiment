@@ -36,6 +36,7 @@ import {
   type StartInput,
   type StartTrigger,
   type State,
+  outputValues,
 } from "../state.js";
 import { admitValues, type Ctx } from "../hooks.js";
 
@@ -96,18 +97,20 @@ function startPayload(hooks: StartsHooks, ctx: Ctx, nowMs: number, subscription:
 }
 
 /**
- * `Hooks.arriveStart`: a start Event leaves on its outgoing flows, writing what its trigger carried; a none trigger's
- * start was consumed by the input that names it. A Signal start's variables are its start values only under
- * `SignalPayload.variables`; under `none` a Signal carries no data (BPMN 2.0.2 §10.5.1), so variables are rejected.
+ * `Hooks.arriveStart`: a start Event leaves on its outgoing flows. What its trigger carried was written before it began, at
+ * the root (`step.ts#beginRoot`, `startValues`), as CIB sets a starting instance's variables before it runs the process
+ * start (`PvmExecutionImpl.java:285`, `:294`); a called or Event Sub-Process start's values are its begin's.
  */
-export function arriveStart(hooks: StartsHooks, ctx: Ctx, _header: Header, payload: StartPayload, trigger: StartTrigger, occurrence: Occurrence, state: State): Outcome {
-  const started = startValues(hooks, ctx, payload, trigger, state);
-  if (!started.ok) return failedWith(started.failure);
-  const [current, values] = started.value;
-  return committed(signal(current, completeSignal(occurrence.id, leaveOutgoing, values, WriteRule.Outward)));
+export function arriveStart(_ctx: Ctx, _header: Header, _payload: StartPayload, occurrence: Occurrence, state: State): Outcome {
+  return committed(signal(state, completeSignal(occurrence.id, leaveOutgoing, outputValues([]), WriteRule.Outward)));
 }
 
-function startValues(hooks: StartsHooks, ctx: Ctx, payload: StartPayload, trigger: StartTrigger, state: State): Result<readonly [State, readonly Binding[]]> {
+/**
+ * `Hooks.startValues`: what a start's trigger writes, with the state at the trigger's logical time. A Signal start's
+ * variables are its start values only under `SignalPayload.variables`; under `none` they are rejected, since BPMN
+ * installs no variables by name (2.0.2 §10.5.1).
+ */
+export function startValues(hooks: StartsHooks, ctx: Ctx, payload: StartPayload, trigger: StartTrigger, state: State): Result<readonly [State, readonly Binding[]]> {
   switch (trigger.tag) {
     case StartTriggerTag.Timer:
       return committed([{ ...state, logicalTimeMs: trigger.logicalTimeMs }, []]);

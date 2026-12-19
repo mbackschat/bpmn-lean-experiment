@@ -262,6 +262,9 @@ export function canonicalBatchText(batch: FlowNodeOccurrenceBatch): string {
       ...(transition.ready === undefined ? {} : { ready: transition.ready.map(keyValue) }),
       ...(transition.activated === undefined ? {} : { activated: transition.activated.map(keyValue) }),
       ...(transition.instances === undefined ? {} : { instances: transition.instances.map(instanceValue) }),
+      ...(transition.dropped === undefined ? {} : {
+        dropped: transition.dropped.map((fact) => ({ occurrence: keyValue(fact.occurrence), interruptedBy: keyValue(fact.interruptedBy) })),
+      }),
     })),
   });
 }

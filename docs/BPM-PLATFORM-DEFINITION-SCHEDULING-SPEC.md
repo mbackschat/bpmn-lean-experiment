@@ -142,7 +142,7 @@ creating -> creatingHost -> scheduled -> started | refused | missed
 
 `creating`, `creatingHost`, and `cancelling` are internal and never returned as successful public results. `creating` records the exact request, definition capability, semantic instance identity, private host Schedule ID, and configured Workflow-ID base before any network call. A compare-and-set transition to `creatingHost` commits before Schedule creation, proving that a concurrent cancellation cannot both finalize locally and permit a later undisclosed create call. `cancelling` is durable cancellation intent and commits before pause. `scheduled`, `started`, `refused`, `missed`, and `cancelled` are durable public states; `refused` records the engine's refusal code. A separate cleanup flag records whether the terminal Temporal Schedule resource has been deleted; cleanup progress is not public lifecycle state.
 
-The repository uses one SQLite table (PostgreSQL in shared mode, migration 0015, schema epoch 15) with the complete public tuple as its primary key and unique constraints for the private host Schedule ID and semantic Process-instance identity. Definition metadata is copied into the row rather than joined to a mutable latest-version pointer. The artifact remains content-addressed in the existing store.
+The repository uses one SQLite table (PostgreSQL in shared mode, migration 0015) with the complete public tuple as its primary key and unique constraints for the private host Schedule ID and semantic Process-instance identity. Definition metadata is copied into the row rather than joined to a mutable latest-version pointer. The artifact remains content-addressed in the existing store.
 
 ## Creation, retry, and recovery algorithm
 

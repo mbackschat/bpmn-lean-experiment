@@ -35,6 +35,12 @@ structure FormMetadata where
 def FormMetadata.declaresForm (form : FormMetadata) : Bool :=
   form.key.isSome || !form.fields.isEmpty || form.ref.isSome
 
+/-- A `camunda:taskListener` of event `timeout`: its mandatory identifier and Timer (`BpmnParse.java:3095-3110`). Its body is
+a listener's, which R-18 owns. -/
+structure TaskTimeout where
+  id : String
+  trigger : TimerTrigger
+
 /-- The name, assignee, candidates, dates and priority are values CIB creates an expression from
 (`BpmnParse.java:2829-2831`, `:2946-2990`) and evaluates when the task opens (`TaskDecorator#decorate`): a literal is
 read as written, an expression only under `Evaluator.juel` (the Task fields level). Each candidate entry is one entry of
@@ -51,6 +57,10 @@ structure UserWork where
   /-- The task's `documentation` as CIB joins it (`BpmnParse#parseDocumentation`: each text trimmed, a blank line
   between); what it means is the profile's `TaskDescription`. -/
   description : Option ValueSource := none
+  timeouts : List TaskTimeout := []
+  /-- The task's `bpmn:property` entries CIB reads, each an `ioParameter` mapping from its `camunda:src` or `srcExpr` to its
+  `dst`, written once as the task begins (R-51; `VariableDeclaration.java:44-75`, `ExecutionEntity.java:394-398`). -/
+  properties : List Mapping := []
 
 /-- `instantiate` marks a Receive Task that instantiates its Process (BPMN 2.0.2 §10.3.3, Table 10.10).
 `dataOutputs` are the Data Outputs of its `ioSpecification` and `outputSets` counts its OutputSets; a Receive Task
@@ -76,8 +86,8 @@ inductive ImplementationFamily where
 (`ExternalTaskEntity.java:519-545`): its `errorRef` as written, `none` when absent, for which CIB skips the definition;
 its `code`, the `errorCode` of the Error with that id, or else the `errorRef` text itself, as CIB resolves it; its
 `expression`, `none` when absent, which never matches; and its `camunda:`-qualified `errorCodeVariable` and
-`errorMessageVariable`. Admission refuses every one (`work.service.externalErrorDefinition`) until H1. -/
--- guard-exception(19): refused whole with its holder (`work.service.externalErrorDefinition`), so no field is read.
+`errorMessageVariable`, which admission refuses (`work.service.externalErrorDefinition.variables`). The worker's report
+evaluates the others (`Kernel.Feature.Work.definedError`, CIB-EXT-0066). -/
 structure ExternalErrorDefinition where
   errorRef : Option String
   code : Option String
@@ -108,7 +118,8 @@ handler's success result writes; `fields` are the `camunda:field` injections. `t
 that carries the project's `bpmnLean:taskDefinition` extension, which CIB ignores (CIB-LIM-0011), so admission can refuse
 it where a profile selects `ConfiguredTask.refused`. `properties` are the element's `camunda:properties`, which CIB reads
 only for an external task; admission refuses them there (`work.service.externalProperties`) and admits them beside
-every other implementation, where they run nothing. -/
+every other implementation, where they run nothing. `connector` is the element's `camunda:connector` (`Connector`),
+refused (`work.service.connector`). -/
 structure ServiceWork where
   protocol : String
   operation : String
@@ -119,6 +130,7 @@ structure ServiceWork where
   fields : List FieldInjection := []
   taskDefinition : Bool := false
   properties : List ExtensionProperty := []
+  connector : Option Connector := none
 
 /-- A Send Task. CIB parses one that declares a CIB implementation as a Service Task (`BpmnParse#parseSendTask`,
 `BpmnParse.java:2505-2521`), so it carries that implementation (`declared`) and the `camunda:resultVariable` (or
@@ -138,6 +150,8 @@ structure SendWork where
   operationRef : Option String := none
   /-- As `ServiceWork.properties`. -/
   properties : List ExtensionProperty := []
+  /-- As `ServiceWork.connector`. -/
+  connector : Option Connector := none
 
 /-- `format` is the `scriptFormat` attribute, `none` when absent, which CIB reads as `juel`, distinct from an empty one,
 which CIB refuses at deployment (`ScriptUtil#getScript`'s `ensureNotEmpty`); admission refuses both
@@ -189,29 +203,35 @@ def Work.call? : Work → Option CallWork
   | .script _ => Option.none
   | .rule _ => Option.none
 
+/-- The Service Task a work record names, if it is one. -/
+def Work.service? : Work → Option ServiceWork
+  | .service work => some work
+  | Work.none => Option.none
+  | .manual => Option.none
+  | .user _ => Option.none
+  | .receive _ => Option.none
+  | .send _ => Option.none
+  | .script _ => Option.none
+  | .rule _ => Option.none
+  | .call _ => Option.none
+
 /-- Whether the work opens a host effect (a Service Task). -/
-def Work.isService : Work → Bool
-  | .service _ => true
-  | Work.none => false
-  | .manual => false
-  | .user _ => false
-  | .receive _ => false
-  | .send _ => false
-  | .script _ => false
-  | .rule _ => false
-  | .call _ => false
+def Work.isService (work : Work) : Bool := work.service?.isSome
+
+/-- The User Task a work opens, if it opens one. -/
+def Work.user? : Work → Option UserWork
+  | .user task => some task
+  | Work.none => Option.none
+  | .manual => Option.none
+  | .receive _ => Option.none
+  | .service _ => Option.none
+  | .send _ => Option.none
+  | .script _ => Option.none
+  | .rule _ => Option.none
+  | .call _ => Option.none
 
 /-- Whether the work opens a User Task. -/
-def Work.isUser : Work → Bool
-  | .user _ => true
-  | Work.none => false
-  | .manual => false
-  | .receive _ => false
-  | .service _ => false
-  | .send _ => false
-  | .script _ => false
-  | .rule _ => false
-  | .call _ => false
+def Work.isUser (work : Work) : Bool := work.user?.isSome
 
 /-- The names a work's own result writes, beside its element's mappings: a User Task's form fields and a Script,
 Business Rule or Service Task's result variable. -/
@@ -258,5 +278,13 @@ effect or runs a script, whose `asyncBefore` the effect's own wait stands for (C
 the work's existing classifications, so it adds no dispatch site (guard 18); a Send Task counts as standing, as
 admission refuses it (`work.send`) and its arrival is unsupported wherever it begins. -/
 def Work.standsAsJob (work : Work) : Bool := !work.isService && !(work.reader?.any Sum.isLeft)
+
+/-- Whether CIB parses an Activity as a scope for its work alone, a loop's inner Activity included: a DMN Business Rule
+Task (`BpmnParse.java:2360`), an external task (`:2556`), a Receive Task with a `messageRef` (`:2755`) and a User Task with
+a timeout listener (`:3105`) or a property (`:4246`). -/
+def Work.scopeInLoop (work : Work) : Bool :=
+  (work.reader?.any Sum.isRight) || (work.service?.any (·.declared.any (·.family == .externalTask))) ||
+    (work.receive?.any (·.message.messageRef.isSome)) ||
+      (work.user?.any fun task => !task.timeouts.isEmpty || !task.properties.isEmpty)
 
 end Kernel

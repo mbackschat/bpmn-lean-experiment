@@ -2,10 +2,11 @@ module
 
 public import Kernel.State.Issue
 public import Kernel.State.Items
-public import Kernel.State.Journal
+public import Kernel.State.Draft
 public import Kernel.State.Failure
 public import Kernel.State.Busy
 public import Kernel.State.Token
+public import Kernel.State.Signal
 
 /-! # Kernel runtime state
 
@@ -23,91 +24,6 @@ is `Kernel.Feature.Flow`, and deferred begins only by `deferBegins`, whose one c
 public section
 
 namespace Kernel
-
-inductive InstanceStatus where
-  | running
-  | completed
-  | cancelled
-  | failed
-  deriving DecidableEq
-
-/-- Where writes land (`Kernel.Feature.Data`). -/
-inductive WriteRule where
-  /-- The innermost scope that binds the name, else the instance root when its process declares the name; any other
-  name follows `ProfileOptions.undeclaredWrite`. -/
-  | outward
-  /-- The writing scope's own variables, the rule of one Multi-Instance instance's output. -/
-  | own
-
-/-- Every write logs, same-value updates and entry writes included (PC-CONDITION-01, PC-CONDITION-04). -/
-structure WriteEvent where
-  scope : ScopeOccurrenceId
-  name : String
-  kind : VariableEvent
-
-/-- What fired a subscription. -/
-inductive Fired where
-  -- guard-exception(3): what a firing carried, handed to the one owner of `Trigger`; it adds no dispatch of its own.
-  | timer (logicalTimeMs : Nat)
-  | message (delivery : DeliveryInput)
-  | signal (firing : SignalFiring)
-  | condition (write : Option WriteEvent)
-
-/-- Guarded type: `Kernel.Step` owns matching on it. The cross-feature protocol: a feature that needs another
-feature's mechanism enqueues a signal, and `Step` hands it to the owning hook before any token moves. -/
-inductive Signal where
-  /-- Arm the boundaries of `element`, attached to the occurrence `host`, in `scope`. -/
-  | arm (host : OccurrenceId) (element : ElementId) (scope : ScopeOccurrenceId)
-  /-- Arm the Event Sub-Process starts of the scope occurrence `scope` (the process root included). -/
-  | armScope (scope : ScopeOccurrenceId)
-  /-- Arm the arms of the Event-Based Gateway occurrence `occurrence`, of `gateway`, reached in `scope`. -/
-  | armGateway (occurrence : OccurrenceId) (gateway : ElementId) (scope : ScopeOccurrenceId)
-  | raise (event : Raised) (origin : Origin)
-  /-- Begin a flow-node occurrence without a token. -/
-  | begin (request : BeginRequest)
-  /-- The occurrence is done: `Step`'s one completion pipeline runs. -/
-  | complete (occurrence : OccurrenceId) (leave : Leave) (writes : List (String × Value)) (rule : WriteRule)
-  /-- Write without ending an occurrence: outputs passed by a non-interrupting Escalation, an external variable
-  command (`EscalationHandler:60`, PC-SCOPE-06). -/
-  | write (scope : ScopeOccurrenceId) (writes : List (String × Value)) (rule : WriteRule)
-  /-- Delete variables, as seen from `scope`. -/
-  | remove (scope : ScopeOccurrenceId) (names : List String)
-  /-- Begin and complete a fresh occurrence of `element` at once: a boundary caught without a reservation, one firing
-  of a subscription that stays open. -/
-  | occur (element : ElementId) (scope : ScopeOccurrenceId) (leave : Leave) (writes : List (String × Value))
-      (rule : WriteRule)
-  /-- Cancel the occurrence wherever it stands. -/
-  | cancel (occurrence : OccurrenceId)
-  /-- Fire the open item, before anything queued behind this signal: a Signal's receivers run before its thrower leaves
-  (`ThrowSignalEventActivityBehavior#execute`). -/
-  | fire (item : ItemKey) (fired : Fired)
-  /-- End the process instance with `status`, recording `failure`. -/
-  | endInstance (status : InstanceStatus) (failure : Option InstanceFailure)
-  /-- Run the compensation handlers retained in `scope` for `trigger`, those of `activity` when one is named; once all
-  have completed, cancel the occurrence `leave` if any and go on as `resume` says. -/
-  | compensate (scope : ScopeOccurrenceId) (activity : Option ElementId) (trigger : OccurrenceName) (leave : Option OccurrenceId)
-      (resume : Option Resume)
-  /-- An Error left the compensation handler context `handler` uncaught. -/
-  | compensationFailed (handler : ScopeOccurrenceId) (code : String) (message : Option String) (origin : Origin)
-  /-- Readiness work of the run `trigger` started in `scope`, under `BranchSchedule.orderInvariant` (DC30): the start of
-  the handler that waits for two or more others at `ordinal` in the run's joins (`CompensationRun.joins`), or at the
-  joins' length the run's end, each a unit of its own. -/
-  | compensationReady (scope : ScopeOccurrenceId) (trigger : OccurrenceName) (ordinal : Nat)
-  /-- Re-evaluate the InputSet of the held occurrence `occurrence`, which a write may have made available
-  (`Kernel.Step.Release`). -/
-  | release (occurrence : OccurrenceId)
-
-/-! ## The occurrence journal -/
-
-/-- The facts of the micro-step in progress, which `Kernel.Step` turns into one `Transition`. `cancelled` holds the
-occurrences cancelled, for `Hooks.cancelled` after the micro-step. -/
-structure Draft where
-  started : List StartedFact := []
-  ended : List (OccurrenceKey × Terminal) := []
-  cancelled : List Occurrence := []
-  ready : List OccurrenceKey := []
-  activated : List OccurrenceKey := []
-  instances : List InstanceFact := []
 
 /-- The reference index's shape (`State.refs`): an occurrence's identity under its public key, which no two
 occurrences share (`Laws.State.Distinct.keys`). -/
@@ -141,7 +57,7 @@ structure State where
   and pruned with the scope occurrence (KD1). -/
   occurrenceOrdinals : TreeMap ScopeSlot Nat compare := ∅
   /-- The running micro-step's unit, whose issues are `Issue.fresh issuing n`, and the index of its next issue (DC12):
-  set when a micro-step begins (`Step.microStep`; `Step.reoffer?` for an offer it computes first) and reset when it
+  set when a micro-step begins (`Step.microStep`; `Step.offerParked` for an offer it computes first) and reset when it
   concludes, so between micro-steps they read the seed's key, which no micro-step runs under, and 0. -/
   issuing : UnitKey := .ofRoot .seed
   issueNext : Nat := 0
@@ -170,6 +86,12 @@ structure State where
   queuedSignals : TreeMap UnitKey Signal compare := ∅
   /-- Every variable write since the last drain, same-value writes included: `Step` hands them to `Hooks.written`. -/
   writes : List WriteEvent := []
+  /-- The variables the closure in progress wrote for its transaction alone (`Writer.transients`), a scope occurrence and a
+  name of its own variables each. `variables` binds them, so conditions and expressions read them, until the commit drops
+  them (`State.dropTransients`), as CIB keeps a transient variable in its scope's store and never inserts it
+  (`VariableInstanceEntity.java:141-152`). Empty at commit; an entry whose scope occurrence is gone names nothing, since no
+  key is issued twice. -/
+  transients : List (ScopeOccurrenceId × String) := []
   /-- The running micro-step's broadcast intents, in the order it made them; moved into `outboxes` like `batchTokens`, and
   named for the batch like it. -/
   batchIntents : List BroadcastIntent := []
@@ -178,6 +100,18 @@ structure State where
   slots : FeatureSlots := {}
   /-- Present exactly when `status` is `failed`. -/
   failure : Option InstanceFailure := none
+  /-- The Error that began the interrupting Event Sub-Process the root scope occurrence ends with, where its end ends the
+  instance (`Ctx.interruptionEndsInstance`): the instance fails with it once the handler completes, which may be in a later input.
+  Written with the clearing of the root (`State.handling`), so it belongs to the handler that stands. -/
+  handledError : Option InstanceFailure := none
+  /-- The scope occurrences an interrupting Event Sub-Process cleared and runs in (`State.interrupt`): the Activity that
+  owns one is Failing or Terminating from then on (BPMN 2.0.2 §13.3.2), so it never completes. Dropped with the scope
+  occurrence, like its variables. -/
+  interrupted : TreeMap ScopeOccurrenceId Unit compare := ∅
+  /-- The occurrences whose end listeners raised (`Feature.Listeners.listen`): a removal that cancels one leaves it out
+  of `Draft.cancelled`, so its end listeners do not run again, as CIB runs only its built-in ones then
+  (`PvmExecutionImpl.java:362-368`, `AbstractEventAtomicOperation.java:41-43`). Dropped with the occurrence. -/
+  endRaised : TreeMap OccurrenceId Unit compare := ∅
   /-- The occurrence facts of a committed input, its transitions in run order (`Step.orderJournal`); empty while the
   closure runs. -/
   journal : List Transition := []
@@ -276,6 +210,13 @@ abbrev occurrences (state : State) : List Occurrence := occurrenceList state.occ
 
 def root : ScopeOccurrenceId := .ofSegments []
 
+/-- Record the Error that began the handler the root now ends with, or that none did: the one writer of `handledError`. -/
+def handling (state : State) (failure : Option InstanceFailure) : State := { state with handledError := failure }
+
+/-- Record that an interrupting Event Sub-Process ended the work in `scope`: the one writer of `interrupted`. -/
+def interrupt (state : State) (scope : ScopeOccurrenceId) : State :=
+  { state with interrupted := state.interrupted.insert scope () }
+
 /-- The reach reports once a writer changes the reach entries of `scopes` and the occurrence records `ids`
 (`State.reporting`): the scopes, and the scope occurrence of each record. A record of an occurrence that is not parked is
 reported too, which only marks join slots the offer then finds refused, and saves a parked-map lookup per record. None
@@ -286,17 +227,37 @@ while no arrival is parked, since only a parked join slot is offered again and p
   if state.slots.parkedMap.isEmpty then state.reporting
   else scopes ++ ids.map (·.scope) ++ state.reporting
 
+/-- The journal facts of `bindings` entering the scope `scope` names, whose own variables were `held`. -/
+def entryFacts (scope : ScopeName) (source : WriteSource) (held : Variables) (bindings : List (String × Value)) :
+    List WriteFact :=
+  bindings.map fun (name, value) =>
+    { scope, name, kind := if held.contains name then .update else .create, value := some value, source }
+
+/-- The variable events of a fresh instance's `bindings` at its root, in their order: a name's first binding creates it
+and a later one updates it, as CIB's `setVariable` raises them (`VariableListenerInvocationListener.java:41-48`). -/
+def startWrites (bindings : List (String × Value)) : List WriteEvent :=
+  (bindings.foldl (fun (seen, events) (name, _) =>
+    (name :: seen, events ++ [{ scope := root, name, kind := if seen.contains name then .update else .create }]))
+    (([] : List String), ([] : List WriteEvent))).2
+
 /-- A fresh process instance: one root scope occurrence with the given variables (`Variables.ofBindings`), and its
-own instance record in the draft, so the start's first micro-step publishes it. -/
+own instance record and their writes in the draft, so the start's first micro-step publishes them. Their variable
+events (`startWrites`) are pending in `writes`, which the start Event's begin offers (`Step.offerDelayed`): CIB raises
+one for each variable `setVariables` sets on the fresh instance (`PvmExecutionImpl.java:278-295`), delays it on the
+process instance (`PvmExecutionImpl.java:1999-2012`) and dispatches it at the start Event's activity start
+(`PvmAtomicOperationActivityStart.java:30-34`, CIB-INT-0100). -/
 def initial (instanceId : String) (variables : List (String × Value)) (businessKey : Option String := none) : State :=
   { instanceId
     scopeMap := (∅ : ScopeMap).insert root { id := root, element := none, position := 0 }
     variables := (∅ : TreeMap ScopeOccurrenceId Variables compare).insert root (Variables.ofBindings variables)
     slots := { instances := (∅ : TreeMap ScopeOccurrenceId InstanceData compare).insert root { businessKey } }
-    draft := { instances := [{ processInstanceId := .named instanceId, definition := none, businessKey, caller := none }] } }
+    draft := { instances := [{ processInstanceId := .named instanceId, definition := none, businessKey, caller := none }]
+               writes := entryFacts (.instance (.named instanceId)) (.instance (.named instanceId)) ∅
+                 (Variables.ofBindings variables).toList }
+    writes := startWrites variables }
 
-def emit (state : State) (flows : List FlowId) (scope : ScopeOccurrenceId) : State :=
-  let tokens := flows.map (Token.flow · scope)
+def emit (state : State) (flows : List FlowId) (scope : ScopeOccurrenceId) (source : Option FlowSource) : State :=
+  let tokens := flows.map (Token.flow · scope source)
   { state with batchTokens := state.batchTokens ++ tokens, busyCount := busyMark state.busyCount (tokens.map (·.busyScope))
                reachIn := reachMark state.reachIn (tokens.flatMap Token.flowReach)
                reporting := state.reachReported ((tokens.flatMap Token.flowReach).map (·.1)) }
@@ -332,9 +293,11 @@ order is the map's key order, which is no order of entry (KD7). -/
 def allTokens (state : State) : List Token :=
   state.queuedTokens.toList.map (·.2) ++ state.batchTokens
 
-/-- Move the running micro-step's batches under its unit key `unit` (DC4): each signal and token keyed by its index in
-the batch (`UnitKey.signalUnit`, `UnitKey.tokenUnit`), but the signal at an index `grouped` keys under that key, a group
-root of its own (`Step.finishKey?`, DC30), the micro-step's intents as one entry, so every writer keeps appending to the running batch
+/-- Move the running micro-step's batches under its unit key `unit` (DC4): each token keyed by its index in the batch
+(`UnitKey.tokenUnit`), each signal by its place among the ungrouped ones (`UnitKey.signalUnit`), but the signal at an
+index `grouped` keys under that key, a group root of its own (`Step.finishKey?`, DC30). A grouped signal takes no place,
+since which unit of a closure queues it depends on the schedule and the keys of the signals behind it must not. The
+micro-step's intents are one entry, so every writer keeps appending to the running batch
 and the feature layer never sees a key. A token it queues over one already under that key unmarks the one it replaces
 from `busyCount` and `tokensIn`, as `putItem` and `busyPut` do, so the indexes hold the queue whether or not the key was
 fresh. -/
@@ -342,9 +305,11 @@ def queueBatch (state : State) (unit : UnitKey) (grouped : Nat → Option UnitKe
   let replaced (state : State) :=
     state.batchTokens.zipIdx.filterMap fun (_, index) => (state.queuedTokens[unit.tokenUnit index]?).map (·.busyScope)
   { state with
-      queuedSignals := state.batchSignals.zipIdx.foldl
-        (fun queued (signal, index) => queued.insert ((grouped index).getD (unit.signalUnit index)) signal)
-        state.queuedSignals
+      queuedSignals := (state.batchSignals.zipIdx.foldl (fun (queued, place) (signal, index) =>
+          match grouped index with
+          | some root => (queued.insert root signal, place)
+          | none => (queued.insert (unit.signalUnit place) signal, place + 1))
+        (state.queuedSignals, 0)).1
       queuedTokens := state.batchTokens.zipIdx.foldl (fun queued (token, index) => queued.insert (unit.tokenUnit index) token)
         state.queuedTokens
       busyCount := busyUnmark state.busyCount (replaced state)
@@ -389,6 +354,13 @@ input-mapped locals are visible (`PvmExecutionImpl.java:1304-1318`), otherwise `
 def ownScope (state : State) (host : OccurrenceId) (scope : ScopeOccurrenceId) : ScopeOccurrenceId :=
   (state.localScope? host).getD scope
 
+/-- The scope occurrence a raise that reaches the called root `root`, standing in `parent`, writes from for its Call:
+the Call's own (`ownScope`), as its normal return writes, since CIB passes a raised Call's outputs and sets its
+boundary's catch variables on the Call's execution (`OutputVariablesPropagator.java:42`,
+`BpmnExceptionHandler.java:146-149`). -/
+def callerFrame (state : State) (root : ScopeOccurrence) (parent : ScopeOccurrenceId) : ScopeOccurrenceId :=
+  (root.occurrence.map fun call => state.ownScope call parent).getD parent
+
 /-- Whether the scope occurrence `scope` stands. -/
 def stands (state : State) (scope : ScopeOccurrenceId) : Bool :=
   (state.scopeOf? scope).isSome
@@ -431,6 +403,16 @@ def entryCount (state : State) : Nat :=
   state.batchTokens.length + state.queuedTokens.size + state.occurrenceMap.size + state.openItems.size + state.scopeMap.size +
     state.batchSignals.length + state.queuedSignals.size
 
+/-- Whether the process instance of `scope` is suspended (`InstanceData.suspension`): CIB suspends every execution of an
+instance with it (`AbstractSetProcessInstanceStateCmd`), so a fact of one execution's suspension reads its instance's. -/
+def instanceSuspended (state : State) (scope : ScopeOccurrenceId) : Bool :=
+  (state.slots.instances[state.instanceRoot scope]?).any fun data => data.suspension matches .suspended
+
+/-- Whether the job definition `definition` of the process instance of `scope` is suspended
+(`InstanceData.suspendedDefinitions`), which a job created there under it reads (R-31, `OpenKind.created`). -/
+def definitionSuspended (state : State) (scope : ScopeOccurrenceId) (definition : JobDefinitionRef) : Bool :=
+  (state.slots.instances[state.instanceRoot scope]?).any (·.suspendedDefinitions.contains definition)
+
 /-- The name of the process instance of `scope`. -/
 def instanceOf (state : State) (scope : ScopeOccurrenceId) : InstanceName :=
   ((state.scopeOf? (state.instanceRoot scope)).bind (·.calledInstance)).getD (.named state.instanceId)
@@ -462,14 +444,16 @@ def refsErase (state : State) (refs : RefIndex) (id : OccurrenceId) : RefIndex :
   | none => refs
 
 /-- A reservation for `element` in `scope`, numbered on its element's `role` counter: issued and numbered now, begun only
-when its trigger arrives; a job's anchor (`ActivationRole.job`) never begins. Its key is fresh, so it joins the
-occurrences without displacing one (`insertIfNew`, so that no state loses a record to it). -/
-def reserve (state : State) (element : ElementId) (scope : ScopeOccurrenceId) (role : ActivationRole := .element) :
-    State × Occurrence :=
+when its trigger arrives; a job's anchor (`ActivationRole.job`) never begins, and an `asyncAfter` job's carries the source
+`released` its token names (`Occurrence.released`). Its key is fresh, so it joins the occurrences without displacing one
+(`insertIfNew`, so that no state loses a record to it). -/
+def reserve (state : State) (element : ElementId) (scope : ScopeOccurrenceId) (role : ActivationRole := .element)
+    (continuation : Continuation := .flow) (released : Option FlowSource := none) : State × Occurrence :=
   let inst := state.instanceOf scope
   let (state, id) := state.issueOccurrence scope element
   let (state, activation) := state.activate inst element role
-  let occurrence : Occurrence := { id, element, scope, activation, position := id.ordinal, role, begun := false }
+  let occurrence : Occurrence :=
+    { id, element, scope, activation, position := id.ordinal, role, begun := false, continuation, released }
   ({ state with occurrenceMap := state.occurrenceMap.insertIfNew occurrence.id occurrence
                 refs := if state.occurrenceMap.contains occurrence.id then state.refs
                   else state.refs.insert (state.keyOf occurrence) occurrence.id
@@ -479,6 +463,22 @@ def reserve (state : State) (element : ElementId) (scope : ScopeOccurrenceId) (r
 `Laws.State.occurrence?_find`). -/
 def occurrence? (state : State) (id : OccurrenceId) : Option Occurrence :=
   (state.occurrenceMap[id]?).filter (·.id == id)
+
+/-- Whether the commit numbers `source`'s activation where an anchor persists it (`Occurrence.released`): a committed one,
+or a pending one the issue table holds as an activation (`State.activate`), as it holds every occurrence's. -/
+def sourceTabled (state : State) (source : FlowSource) : Bool :=
+  !source.activation.isFresh || ((state.issued[source.activation]?).bind ClaimSlot.claimActivation).isSome
+
+/-- The occurrence an Error exit's compensation run in `scope` raises its Error again from (`Resume.raise`): the
+occurrence owning the scope occurrence, which stands with a cleared interior while the run compensates it. -/
+def exitOwner? (state : State) (scope : ScopeOccurrenceId) : Option Occurrence :=
+  ((state.scopeOf? scope).bind (·.occurrence)).bind state.occurrence?
+
+/-- Where an Error exit's re-raise starts (`Resume.raise`): its owner throws it, as the host, toward the catch decided
+at the throw. -/
+def exitOrigin (owner : Occurrence) (decided : DecidedCatch) : Origin :=
+  { element := owner.element, scope := owner.scope, activation := owner.activation, thrower := some owner.id,
+    host := some owner.id, decided := some decided }
 
 /-- `occurrence`'s busy entries in place of those of the record under its key (`State.busyCount`), written beside the
 insert of every occurrence that begins. -/
@@ -505,6 +505,99 @@ def parentKey (state : State) (scope : ScopeOccurrenceId) : Option OccurrenceKey
           | none => go rest (scope.up segments) rfl
   go scope.segments scope rfl
 
+/-- The source of a write made for the scope occurrence `scope`: the occurrence that owns the nearest scope occurrence
+from it outward (`parentKey`), else its process instance. -/
+def scopeSource (state : State) (scope : ScopeOccurrenceId) : WriteSource :=
+  match state.parentKey scope with
+  | some owner => .occurrence owner
+  | none => .instance (state.instanceOf scope)
+
+/-- The source of a write the occurrence `id` makes; `scopeSource` of its scope occurrence where it no longer stands, so
+naming a source refuses nothing. -/
+def occurrenceSource (state : State) (id : OccurrenceId) : WriteSource :=
+  match state.occurrence? id with
+  | some occurrence => .occurrence (state.keyOf occurrence)
+  | none => state.scopeSource id.scope
+
+/-- The zero-based index of the Multi-Instance instance whose scope occurrence is `scope`, with its body's key: the item
+the body's run lists as running there (`MultiInstanceRun.activeIndex`), so from the `setRun` that records its begin until
+the `fill` that counts it. `none` for any other scope occurrence, a compensation context in the body's scope included. -/
+def instanceIndex? (state : State) (scope : ScopeOccurrenceId) : Option (OccurrenceKey × Nat) := do
+  let body ← (← state.scopeOf? (← scope.parent?)).occurrence
+  let index ← ((← state.slots.multiInstanceMap[body]?).asRun body).activeIndex scope
+  return (state.keyOf (← state.occurrence? body), index)
+
+/-- What publication calls the standing scope occurrence `scope` (`ScopeName`), the one naming `Publish` and the journal's
+writes share. `none` where its owner is gone or nothing names it, as for an instance its run does not list yet. -/
+def scopeName? (state : State) (scope : ScopeOccurrence) : Option ScopeName :=
+  if scope.calledInstance.isSome || scope.element.isNone then some (.instance (state.instanceOf scope.id))
+  else match scope.occurrence with
+    | some id => (state.occurrence? id).map fun owner => .occurrence (state.keyOf owner)
+    | none =>
+      match state.slots.compensation.restoredIn? scope.id with
+      | some record => some (.context record.occurrence)
+      | none => (state.instanceIndex? scope.id).map fun (body, index) => .item body index
+
+/-- `scopeName?` of the scope occurrence `scope`, its process instance where it has no name, so that recording a write
+refuses nothing. -/
+def scopeName (state : State) (scope : ScopeOccurrenceId) : ScopeName :=
+  ((state.scopeOf? scope).bind state.scopeName?).getD (.instance (state.instanceOf scope))
+
+/-- The journal facts `facts` of the running micro-step's writes: a plain edit of the draft, and what each recording below
+reduces to, so a law reads this one equation (`Laws.State.recordWrites_eq`). -/
+def recordWrites (state : State) (facts : List WriteFact) : State :=
+  { state with draft := { state.draft with writes := state.draft.writes ++ facts } }
+
+/-- The running micro-step's dropped firings `facts`, a plain edit of the draft (`Laws.State.recordDropped_eq`). -/
+def recordDropped (state : State) (facts : List DroppedFact) : State :=
+  { state with draft := { state.draft with dropped := state.draft.dropped ++ facts } }
+
+/-- The running micro-step's decision `fact`, a plain edit of the draft (`Laws.State.recordDecision_eq`). -/
+def recordDecision (state : State) (fact : DecisionFact) : State :=
+  { state with draft := { state.draft with decisions := state.draft.decisions ++ [fact] } }
+
+/-- Hold `name` of `scope`'s own variables for the transaction alone. -/
+def holdTransient (state : State) (scope : ScopeOccurrenceId) (name : String) : State :=
+  { state with transients := state.transients.insert (scope, name) }
+
+/-- `variables` without the ones `transients` names. -/
+def durableVariables (variables : TreeMap ScopeOccurrenceId Variables compare)
+    (transients : List (ScopeOccurrenceId × String)) : TreeMap ScopeOccurrenceId Variables compare :=
+  transients.foldl (fun kept (scope, name) => kept.modify scope (·.erase name)) variables
+
+/-- The state without its transient variables, which `Step.orderJournal` commits: no Conditional reads the drop as a
+write and no journal fact records it, as CIB ends the transaction without one. -/
+abbrev dropTransients (state : State) : State :=
+  { state with variables := durableVariables state.variables state.transients, transients := [] }
+
+/-- The journal fact that `source` sets `name` in `scope`'s own variables to `value`, or removes it where `value` is
+`none`; recorded before the write itself, whose kind it reads off the variables held. -/
+abbrev recordWrite (state : State) (scope : ScopeOccurrenceId) (name : String) (value : Option Value) (source : WriteSource) :
+    State :=
+  let kind : VariableEvent := if value.isNone then .delete
+    else if (state.variables.getD scope ∅).contains name then .update else .create
+  state.recordWrites [{ scope := state.scopeName scope, name, kind, value, source }]
+
+/-- The journal facts of the scope occurrence the occurrence `owner` is about to enter with `locals`, its own writer:
+named by its owner, so recorded before it is entered. Like every entry's facts they go to the draft alone, never to
+`State.writes`, so no Conditional reads them as a write and nothing is released. -/
+abbrev recordOwned (state : State) (owner : Occurrence) (locals : List (String × Value)) : State :=
+  state.recordWrites (entryFacts (.occurrence (state.keyOf owner)) (.occurrence (state.keyOf owner)) ∅
+    (Variables.ofBindings locals).toList)
+
+/-- The journal facts of the compensation context entered with the snapshot `restored` of `subject`, as `recordOwned`:
+named before a run holds the context, which is what names it later (`scopeName?`), and written by
+`subject`, whose execution CIB copies the variables from (`CompensationUtil.java:110-122`, recorded there when the
+subject completes). -/
+abbrev recordSnapshot (state : State) (subject : OccurrenceKey) (restored : Variables) : State :=
+  state.recordWrites (entryFacts (.context subject) (.occurrence subject) ∅ restored.toList)
+
+/-- The journal facts of `bindings` that `source` adds to the variables `scope` holds already (`bindLocals`), read
+before they are bound and, as `recordOwned`'s, no write a Conditional reads. -/
+def bindingFacts (state : State) (scope : ScopeOccurrenceId) (bindings : List (String × Value)) (source : WriteSource) :
+    List WriteFact :=
+  entryFacts (state.scopeName scope) source (state.variables.getD scope ∅) bindings
+
 /-- The journal fact that `occurrence` started under `parent`, at the moment it begins. -/
 private def recordStart (state : State) (occurrence : Occurrence) (parent : Option OccurrenceKey) (sourceType : String) :
     State :=
@@ -517,10 +610,11 @@ def recordEnd (state : State) (key : OccurrenceKey) (terminal : Terminal) : Stat
 
 /-- Begin what `request` names: its reservation, placed in the request's scope and re-keyed there when its key leads
 with another scope occurrence (DC26), or a fresh occurrence numbered under `role`. A reservation keeps its activation,
-so an armed subscription's number is its occurrence's number. -/
+so an armed subscription's number is its occurrence's number. Its published parent is looked up from the scope occurrence
+it is published in, a compensation handler's being its continuation's (`Continuation.home?`). -/
 def beginOccurrence (state : State) (request : BeginRequest) (role : ActivationRole) (sourceType : String) :
     State × Occurrence :=
-  let parent := state.parentKey request.scope
+  let parent := state.parentKey (request.continuation.home?.getD request.scope)
   let reservedOccurrence := request.reserved.bind state.occurrence?
   let (state, occurrence) :=
     match reservedOccurrence with
@@ -564,15 +658,29 @@ def startReserved (state : State) (occurrence : Occurrence) (sourceType : String
       reporting := state.reachReported [] [begun.id] }
     (recordStart entered begun (state.parentKey occurrence.scope) sourceType, begun)
 
+/-- Queue the raise of `event` from `origin` carrying the micro-step's writes no stage offered yet (`Origin.offers`), and
+mark them offered, so `Step.conclude` does not offer them: the raise offers them once its catch is decided
+(`Step.signalWork`). A raising listener reaches no dispatch point of its own, and CIB offers its writes first at the
+catcher's begin, after the catch removed the thrower's event scope (`AbstractEventAtomicOperation.java:58-64`,
+`BpmnExceptionHandler.java:154`, `PvmAtomicOperationActivityStart.java:33`; R-18's witness 6). -/
+def raiseCarrying (state : State) (event : Raised) (origin : Origin) : State :=
+  { state with draft := { state.draft with offered := state.writes.length } }.signal
+    (.raise event { origin with offers := state.writes.drop state.draft.offered })
+
+/-- Mark the occurrence `id` as one whose end listeners raised (`State.endRaised`). -/
+def markEndRaised (state : State) (id : OccurrenceId) : State :=
+  { state with endRaised := state.endRaised.insert id () }
+
 /-- A fresh key for an item of `occurrence` in `role`: the running unit's next issue, which the commit renames to the
 occurrence's next item ordinal (DC12). -/
 def issueItem (state : State) (occurrence : OccurrenceId) (role : ItemRole) : State × ItemKey :=
   let (state, ordinal) := state.issue (.item occurrence)
   (state, { occurrence, role, ordinal })
 
-/-- Add `item` under its own key. -/
-def putItem (state : State) (item : OpenItem) : State :=
+/-- Add `item`, an item of `occurrence`, under its own key, and journal that it opened. -/
+def putItem (state : State) (item : OpenItem) (occurrence : Occurrence) : State :=
   { state with
+      draft := { state.draft with opened := state.draft.opened ++ [{ occurrence := state.keyOf occurrence, kind := item.kind }] }
       openItems := state.openItems.insert item.id item
       attached := itemsPut (itemsDrop state.attached item.id ((state.openItems[item.id]?).bind (·.attachedTo))) item.id
         item.attachedTo
@@ -584,25 +692,67 @@ def putItem (state : State) (item : OpenItem) : State :=
         ((item.elementReach ++ (state.openItems[item.id]?).toList.flatMap OpenItem.elementReach).map (·.1))
       idled := idleReport state.idled state.issuing ((state.openItems[item.id]?).toList.flatMap OpenItem.busy) }
 
-/-- An item waiting for the begun `occurrence`, with its key, which a reader of the item just opened looks it up by. -/
+/-- An item waiting for the begun `occurrence`, with its key, which a reader of the item just opened looks it up by. Its
+kind is the one a job created in the occurrence's instance takes (R-31, `OpenKind.created`), as every opener's is, so an
+intermediate Timer catch's Timer under a suspended Timer job definition opens suspended, as CIB creates it through its
+declaration (`TimerDeclarationImpl.java:166-182`), which takes the definition's state (`JobDeclaration.java:90-104`). -/
 def openItemKey (state : State) (kind : OpenKind) (occurrence : Occurrence) : State × ItemKey :=
+  let kind := kind.created (state.definitionSuspended occurrence.scope) occurrence.element
   let (state, position) := state.issuePosition
   let (state, id) := state.issueItem occurrence.id .wait
-  (state.putItem { id, position, kind, element := occurrence.element, scope := occurrence.scope }, id)
+  (state.putItem { id, position, kind, element := occurrence.element, scope := occurrence.scope } occurrence, id)
 
 /-- An item waiting for the begun `occurrence`. -/
 def openItem (state : State) (kind : OpenKind) (occurrence : Occurrence) : State :=
   (state.openItemKey kind occurrence).1
 
-/-- A subscription item for `element`, with a fresh reservation numbered on the element's `role` counter (a job's on its
-job counter, `Feature.Flow.openJob`); `host` is the occurrence it hangs on. -/
+/-- A subscription item for `element` at `site`, with a fresh reservation numbered on the counter the site names
+(`ItemSite.role`: a job's on its job counter, `Feature.Flow.openJob`), carrying `released` (`State.reserve`), hanging on
+the site's host, if any. -/
 def openSubscription (state : State) (kind : OpenKind) (element : ElementId) (scope : ScopeOccurrenceId)
-    (host : Option OccurrenceId) (passive : Bool) (role : ActivationRole := .element) : State × OpenItem :=
-  let (state, occurrence) := state.reserve element scope role
+    (site : ItemSite) (released : Option FlowSource := none) : State × OpenItem :=
+  let kind := kind.created (state.definitionSuspended scope) element
+  let (state, occurrence) := state.reserve element scope site.role .flow released
   let (state, position) := state.issuePosition
   let (state, id) := state.issueItem occurrence.id .subscription
-  let item : OpenItem := { id, position, kind, element, scope, attachedTo := host, passive }
-  (state.putItem item, item)
+  let item : OpenItem := { id, position, kind, element, scope, site }
+  (state.putItem item occurrence, item)
+
+/-- A Multi-Instance instance staged at its generation behind its `asyncBefore` job (R-01): a fresh reservation of
+`element` on its own counter in the instance's scope occurrence, continuing into the body `body`, and its job at the
+`instance` site, the one opener that pairs that phase, site, counter and continuation (hub class H5), so each holds of
+the others by construction. Its run begins the reservation (`Feature.Subscriptions.fireInstance`). -/
+def openInstanceJob (state : State) (dueMs : Nat) (priority : Option Int) (element : ElementId) (scope : ScopeOccurrenceId)
+    (body : OccurrenceId) : State × OpenItem :=
+  let kind := OpenKind.created (state.definitionSuspended scope) element (.job { phase := .staged, dueMs, priority })
+  let (state, held) := state.reserve element scope .element (.multiInstance body)
+  let (state, position) := state.issuePosition
+  let (state, id) := state.issueItem held.id .subscription
+  let item : OpenItem := { id, position, kind, element, scope, site := .staged }
+  (state.putItem item held, item)
+
+/-- A Multi-Instance instance's `asyncAfter` job (R-04), opened once the instance completed: a fresh reservation of
+`element` on its job counter in the instance's scope occurrence `scope`, continuing into the body `body`, and its job at
+the `job` site in the `counted` phase, the one opener that pairs that phase, site, counter and continuation (hub class
+H5). Its run completes the anchor by no flow (`Feature.Subscriptions.fireJob`), whose continuation counts the instance. -/
+def openInstanceAfterJob (state : State) (dueMs : Nat) (priority : Option Int) (element : ElementId) (scope : ScopeOccurrenceId)
+    (body : OccurrenceId) : State × OpenItem :=
+  let kind := OpenKind.created (state.definitionSuspended scope) element (.job { phase := .counted, dueMs, priority })
+  let (state, anchor) := state.reserve element scope .job (.multiInstance body)
+  let (state, position) := state.issuePosition
+  let (state, id) := state.issueItem anchor.id .subscription
+  let item : OpenItem :=
+    { id, position, kind, element, scope, site := .job }
+  (state.putItem item anchor, item)
+
+/-- A Compensation Event Sub-Process's `asyncBefore` job (R-07), stood in its handler context `context`, the scope
+occurrence `Feature.Compensation.beginHandler` entered for the handler `element` below the run's scope occurrence: a
+subscription on the handler's job counter there at the `job` site in the `handler` phase, the one opener of that phase
+(hub class H5). Its law takes the context to be entered for the handler (`JobPhase.Stands`), so the job's run reads the
+run off the key (`Feature.Subscriptions.fireJob`). `priority` is the one its creator evaluated (`Hooks.jobPriority`). -/
+def openHandlerJob (state : State) (dueMs : Nat) (priority : Option Int) (element : ElementId) (context : ScopeOccurrenceId) :
+    State × OpenItem :=
+  state.openSubscription (.job { phase := .handler, dueMs, priority }) element context .job
 
 def closeItem (state : State) (id : ItemKey) : State :=
   { state with
@@ -615,26 +765,34 @@ def closeItem (state : State) (id : ItemKey) : State :=
       idled := idleReport state.idled state.issuing ((state.openItems[id]?).toList.flatMap OpenItem.busy) }
 
 /-- Enter a new scope occurrence of `element` inside `parent`, with the given local variables (`Variables.ofBindings`). The scope
-belongs to `occurrence`, when it has one. -/
+belongs to `occurrence`, when it has one, and is its frame where `frame` says so (`ScopeOccurrence.frame`). -/
 def enterScope (state : State) (element : ElementId) (parent : ScopeOccurrenceId)
-    (locals : List (String × Value)) (occurrence : Option OccurrenceId) : State × ScopeOccurrenceId :=
+    (locals : List (String × Value)) (occurrence : Option OccurrenceId) (frame : Bool := false) : State × ScopeOccurrenceId :=
   let (state, ordinal) := state.issue (.scope { parent, element })
   let id := parent.child element ordinal
   let (state, position) := state.issuePosition
   let left := state.calledAt id
   ({ state with
-      scopeMap := state.scopeMap.insert id { id, element := some element, position, occurrence }
+      scopeMap := state.scopeMap.insert id { id, element := some element, position, occurrence, frame }
       owners := ownersPut (ownersDrop state.owners id ((state.scopeMap[id]?).bind (·.occurrence))) id occurrence
       variables := state.variables.insert id (Variables.ofBindings locals)
       busyCount := busyUnmark (busyMark state.busyCount id.parent?.toList)
         ((state.scopeMap[id]?).toList.filterMap (·.parent))
-      reachIn := reachUnmark (reachMark state.reachIn ({ id, element := some element, position, occurrence } : ScopeOccurrence).elementReach)
+      reachIn := reachUnmark (reachMark state.reachIn ({ id, element := some element, position, occurrence, frame } : ScopeOccurrence).elementReach)
         ((state.scopeMap[id]?).toList.flatMap ScopeOccurrence.elementReach)
-      reporting := state.reachReported ((({ id, element := some element, position, occurrence } : ScopeOccurrence).elementReach ++
+      reporting := state.reachReported ((({ id, element := some element, position, occurrence, frame } : ScopeOccurrence).elementReach ++
         (state.scopeMap[id]?).toList.flatMap ScopeOccurrence.elementReach).map (·.1))
       calledIn := countUnmark state.calledIn left
       leftInstances := leftRecord state.leftInstances left
       idled := idleReport state.idled state.issuing (id :: (state.scopeMap[id]?).toList.filterMap (·.parent)) }, id)
+
+/-- Bind `locals` in `scope`'s own variables, the later of two bindings of one name winning, and log no write: a
+feature's own locals that its behaviour sets and no Conditional or release reads as a write, as a Multi-Instance body's
+counters (`MultiInstanceActivityBehavior:196-198`). -/
+def bindLocals (state : State) (scope : ScopeOccurrenceId) (locals : List (String × Value)) : State :=
+  { state with
+      variables := state.variables.insert scope
+        (locals.foldl (fun set (name, value) => set.insert name value) (state.variables.getD scope ∅)) }
 
 /-- The elements the scope occurrence `scope` declares: for a called root, the process-level elements of the process its
 Call bound (its `slots.instances` entry), not the Call Activity's, since a called Process behaves as a normal Process
@@ -672,6 +830,25 @@ def visible (state : State) (program : Program) (scope : ScopeOccurrenceId) : Li
     | _ :: rest, scope, segments =>
       state.frame program scope ++
         if state.calledRoot scope then [] else if state.stands scope then go rest (scope.up segments) rfl else []
+  go scope.segments scope rfl
+
+/-- Whether the scope occurrence `entry` is an Event's frame (R-16), which holds the Event's locals and is no level of the
+process: nothing but a compensation run a throw started lies in one. -/
+def eventFrame (program : Program) (entry : ScopeOccurrence) : Bool :=
+  entry.calledInstance.isNone && ((entry.element.bind program.element?).bind (·.event?)).isSome
+
+/-- The scope occurrence a compensation handler begun in a context below `scope` is published in: the nearest from
+`scope` outward that is neither an Event's frame nor without an occurrence of its own, as a context is. CIB reads a
+handler's parent activity instance past the throwing execution (`DefaultHistoryEventProducer.java:104-105`,
+`CompensationBehavior#getParentActivityInstanceId`), though the handler runs below it and reads its locals. -/
+def publishedIn (state : State) (program : Program) (scope : ScopeOccurrenceId) : ScopeOccurrenceId :=
+  let rec go : (segments : List ScopeSegment) → (scope : ScopeOccurrenceId) → scope.segments = segments →
+      ScopeOccurrenceId
+    | [], scope, _ => scope
+    | _ :: rest, scope, segments =>
+      let passed := (state.scopeOf? scope).any fun entry =>
+        entry.calledInstance.isNone && (entry.occurrence.isNone || eventFrame program entry)
+      if passed && state.stands (scope.up segments) then go rest (scope.up segments) rfl else scope
   go scope.segments scope rfl
 
 end State

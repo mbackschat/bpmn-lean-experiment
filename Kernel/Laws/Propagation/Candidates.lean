@@ -47,6 +47,93 @@ theorem best?_mem {α : Type} {ctx : Ctx} {raised : Raised} {trigger : α → Tr
       exact inside
     · exact held pair member
 
+/-- A fold whose step yields nothing exactly when it started from nothing and the element fails `P` yields nothing
+exactly when it starts from nothing and every element fails `P`. -/
+theorem foldl_eq_none {β γ : Type} {step : Option β → γ → Option β} {P : γ → Prop}
+    (stepNone : ∀ chosen element, step chosen element = none ↔ chosen = none ∧ P element) :
+    ∀ (elements : List γ) (start : Option β), elements.foldl step start = none ↔ start = none ∧ ∀ element ∈ elements, P element
+  | [], _ => by simp
+  | head :: rest, start => by
+    rw [List.foldl_cons, foldl_eq_none stepNone rest, stepNone]
+    simp [and_assoc]
+
+/-- No candidate is chosen exactly when none catches the raise. -/
+theorem best?_eq_none {α : Type} {ctx : Ctx} {raised : Raised} {trigger : α → Trigger} {candidates : List α} :
+    Feature.Propagation.best? ctx raised trigger candidates = none ↔
+      ∀ candidate ∈ candidates, ctx.catches raised (trigger candidate) = none := by
+  unfold Feature.Propagation.best?
+  rw [Option.map_eq_none_iff, foldl_eq_none (P := fun candidate => ctx.catches raised (trigger candidate) = none)
+    (fun chosen candidate => by
+      cases ctx.catches raised (trigger candidate) <;> cases chosen <;> simp
+      split <;> simp) candidates none]
+  simp
+
+/-- The candidates `Propagation.decidedOnly` keeps are candidates. -/
+theorem decidedOnly_mem {α : Type} {origin : Origin} {decidedAt : ScopeOccurrenceId → Bool} {element : α → ElementId}
+    {candidates : List α} {kept : α} (inside : kept ∈ Feature.Propagation.decidedOnly origin decidedAt element candidates) :
+    kept ∈ candidates := by
+  unfold Feature.Propagation.decidedOnly at inside
+  split at inside
+  · exact inside
+  · split at inside
+    · exact (List.mem_filter.mp inside).1
+    · cases inside
+
+/-- A raise without a decided catch is offered every candidate, so an ordinary thrower's search is unchanged. -/
+theorem decidedOnly_ordinary {α : Type} {origin : Origin} {decidedAt : ScopeOccurrenceId → Bool}
+    {element : α → ElementId} {candidates : List α} (ordinary : origin.decided = none) :
+    Feature.Propagation.decidedOnly origin decidedAt element candidates = candidates := by
+  simp [Feature.Propagation.decidedOnly, ordinary]
+
+/-- A re-raise is offered only the element its throw decided, and only where the scope occurrence it decided it in is
+accepted: at a level, that level; among the host's boundaries, the scope occurrence the host owns. -/
+theorem decidedOnly_decided {α : Type} {origin : Origin} {decidedAt : ScopeOccurrenceId → Bool}
+    {element : α → ElementId} {candidates : List α} {kept : α} {decided : DecidedCatch}
+    (recorded : origin.decided = some decided)
+    (inside : kept ∈ Feature.Propagation.decidedOnly origin decidedAt element candidates) :
+    element kept = decided.element ∧ decidedAt decided.scope = true := by
+  simp only [Feature.Propagation.decidedOnly, recorded] at inside
+  split at inside
+  · exact ⟨beq_iff_eq.mp (List.mem_filter.mp inside).2, ‹_›⟩
+  · cases inside
+
+/-- What a re-raise catches at a scope occurrence is the catch its throw decided: the scope occurrence and the element
+that the detour taken there records again (`exitDetour_records`), so every detour of one throw records the first
+search's decision. -/
+theorem best?_decidedOnly_records {α : Type} {ctx : Ctx} {raised : Raised} {trigger : α → Trigger} {origin : Origin}
+    {scope : ScopeOccurrenceId} {element : α → ElementId} {candidates : List α} {chosen : α}
+    {writes : List (String × Value)} {decided : DecidedCatch} (recorded : origin.decided = some decided)
+    (found : Feature.Propagation.best? ctx raised trigger
+      (Feature.Propagation.decidedOnly origin (· == scope) element candidates) = some (chosen, writes)) :
+    ({ scope, element := element chosen } : DecidedCatch) = decided := by
+  obtain ⟨named, here⟩ := decidedOnly_decided recorded (best?_mem found)
+  cases decided
+  simp only [beq_iff_eq] at named here
+  rw [named, here]
+
+/-- What a re-raise catches among its host's boundaries is the element its throw decided, at a scope occurrence the
+host owns: the catch is checked, not inferred from the host being the owner. -/
+theorem best?_decidedOnly_host {α : Type} {ctx : Ctx} {raised : Raised} {trigger : α → Trigger} {origin : Origin}
+    {state : State} {element : α → ElementId} {candidates : List α} {chosen : α} {writes : List (String × Value)}
+    {decided : DecidedCatch} (recorded : origin.decided = some decided)
+    (found : Feature.Propagation.best? ctx raised trigger (Feature.Propagation.decidedOnly origin
+      (fun scope => (state.exitOwner? scope).any fun owner => origin.host == some owner.id) element candidates) =
+        some (chosen, writes)) :
+    element chosen = decided.element ∧ ∃ owner, state.exitOwner? decided.scope = some owner ∧ origin.host = some owner.id := by
+  obtain ⟨named, here⟩ := decidedOnly_decided recorded (best?_mem found)
+  cases owned : state.exitOwner? decided.scope with
+  | none => simp [owned] at here
+  | some owner =>
+    simp only [owned, Option.any_some, beq_iff_eq] at here
+    exact ⟨named, owner, rfl, here⟩
+
+/-- Where nothing catches, nothing kept by `Propagation.decidedOnly` catches. -/
+theorem best?_decidedOnly {α : Type} {ctx : Ctx} {raised : Raised} {trigger : α → Trigger} {origin : Origin}
+    {decidedAt : ScopeOccurrenceId → Bool} {element : α → ElementId} {candidates : List α}
+    (none_ : Feature.Propagation.best? ctx raised trigger candidates = none) :
+    Feature.Propagation.best? ctx raised trigger (Feature.Propagation.decidedOnly origin decidedAt element candidates) = none :=
+  best?_eq_none.mpr fun _ inside => best?_eq_none.mp none_ _ (decidedOnly_mem inside)
+
 /-- A boundary `Propagation.boundariesOf` lists lies in the envelope of the element it was asked for. -/
 theorem boundariesOf_envelope {ctx : Ctx} {element : ElementId} {boundary : Boundary}
     (member : boundary ∈ Feature.Propagation.boundariesOf ctx element) :
@@ -125,6 +212,30 @@ theorem handlerCandidates_mem {ctx : Ctx} {origin : Origin} {state : State} {occ
     · split at member
       · cases member
       · exact (List.mem_filter.mp member).1
+
+/-- A raise whose chain holds nothing inside `occurrence` and whose origin element is none of the Event Sub-Processes
+`occurrence` declares is offered every one of them: every raise but an Error exit's re-raise from an Event Sub-Process
+(R-22), whose origin alone names one, keeps the candidates it had before its origin element counted as held. -/
+theorem handlerCandidates_ordinary {ctx : Ctx} {origin : Origin} {state : State} {occurrence : ScopeOccurrence}
+    (unheld : Feature.Propagation.heldOnChain state occurrence.id (state.scopeMap.size + 1) origin.scope = none)
+    (ordinary : ∀ handler ∈ Feature.Propagation.eventSubProcesses ctx state occurrence, handler.1 ≠ origin.element) :
+    Feature.Propagation.handlerCandidates ctx origin state occurrence =
+      Feature.Propagation.eventSubProcesses ctx state occurrence := by
+  have absent : (Feature.Propagation.eventSubProcesses ctx state occurrence).find? (·.1 == origin.element) = none :=
+    List.find?_eq_none.mpr fun handler inside same => ordinary handler inside (beq_iff_eq.mp same)
+  simp [Feature.Propagation.handlerCandidates, unheld, Feature.Propagation.wrapsOwnScope, absent]
+
+/-- An Event Sub-Process re-raising from directly inside `occurrence`, with nothing inside `occurrence` held on the
+chain, is not offered to itself, and an interrupting one, still standing, leaves `occurrence` offering none. -/
+theorem handlerCandidates_origin {ctx : Ctx} {origin : Origin} {state : State} {occurrence : ScopeOccurrence}
+    {start : Subscription} {interrupting : Bool}
+    (unheld : Feature.Propagation.heldOnChain state occurrence.id (state.scopeMap.size + 1) origin.scope = none)
+    (running : (Feature.Propagation.eventSubProcesses ctx state occurrence).find? (·.1 == origin.element) =
+      some (origin.element, start, interrupting)) :
+    Feature.Propagation.handlerCandidates ctx origin state occurrence =
+      if interrupting then [] else
+        (Feature.Propagation.eventSubProcesses ctx state occurrence).filter (·.1 != origin.element) := by
+  simp [Feature.Propagation.handlerCandidates, unheld, Feature.Propagation.wrapsOwnScope, running]
 
 /-- Right after a compensation handler's context the search offers Event Sub-Processes the scope occurrence declares,
 every one unless an interrupting one runs there (`Propagation.jumpCandidates`). -/

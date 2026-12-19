@@ -58,7 +58,7 @@ theorem instanceLive_def (state : State) (name : InstanceName) : instanceLive st
 
 theorem idleCandidates_def (state : State) : idleCandidates state =
     (idleReportedScopes state.idled ++ (state.allTokens.take state.queuedTokens.size).map (·.busyScope)).filter
-      state.scopeMap.contains := by
+      fun scope => (state.scopeMap[scope]?).any (!·.frame) := by
   unfold idleCandidates; rfl
 
 theorem commitSeed_def (state : State) : commitSeed state =
@@ -72,8 +72,7 @@ theorem journalDraft_eq {unit : UnitKey} {cause : Cause} {element : Option Eleme
     {state : State} :
     journalDraft unit cause element owner state = { state with
       transitions := state.transitions.insert unit
-        { cause, element, owner, started := state.draft.started, ended := state.draft.ended, ready := state.draft.ready,
-              activated := state.draft.activated, instances := state.draft.instances },
+        (state.draft.transition cause element owner),
       offerRounds := state.offerCounted unit, draft := {}, writes := [] } := by
   simp only [journalDraft]
 
@@ -81,7 +80,8 @@ theorem journalDraft_eq {unit : UnitKey} {cause : Cause} {element : Option Eleme
 the draft emptied, so no unit key outlives its closure (DC4) but the seed unit's idle reports (`Step.idleSeed`), the
 counters of the instances it left dropped (DC24), and the offer seed the commit leaves (`Step.commitSeed`). -/
 abbrev ordered (log : RunLog) (state : State) : State :=
-  { state with journal := byRun log state.transitions, intents := (byRun log state.outboxes).flatten
+  { state.dropTransients with
+               journal := byRun log state.transitions, intents := (byRun log state.outboxes).flatten
                transitions := ∅, offerRounds := ∅, outboxes := ∅, queuedTokens := ∅, tokensIn := ∅, queuedSignals := ∅, draft := {}
                idled := idleSeed (busyUnmark state.busyCount ((state.allTokens.take state.queuedTokens.size).map (·.busyScope)))
                  (idleCandidates state)
@@ -118,6 +118,26 @@ theorem bounded_ok {bound : Nat} {committed : Outcome} {after : State}
     split at ran
     · cases ran
     · cases ran; rfl
+
+/-- **The commit judges every called instance's name the closure entered, and nothing else of the state**: it passes
+exactly where each instance the journal records entering, other than the process instance itself, has an identifier
+within `bound`. -/
+theorem boundIdentities_ok {bound : Nat} {state after : State} :
+    boundIdentities bound state = .ok after ↔ after = state ∧ ∀ transition ∈ state.journal, ∀ fact ∈ transition.instances,
+      fact.processInstanceId ≠ .named state.instanceId → fact.processInstanceId.text.utf8ByteSize ≤ bound := by
+  unfold boundIdentities
+  split
+  · rename_i refused
+    simp only [List.any_eq_true, Bool.and_eq_true, bne_iff_ne, ne_eq, decide_eq_true_eq] at refused
+    refine ⟨fun ran => (nomatch ran), fun ⟨_, within⟩ => ?_⟩
+    obtain ⟨transition, inJournal, fact, ⟨entered, foreign, long⟩⟩ := refused
+    exact absurd (within transition inJournal fact entered foreign) (by omega)
+  · rename_i passed
+    refine ⟨fun ran => ⟨(Except.ok.inj ran).symm, fun transition inJournal fact entered foreign => ?_⟩,
+      fun ⟨same, _⟩ => same ▸ rfl⟩
+    refine Nat.not_lt.mp fun long => passed ?_
+    simp only [List.any_eq_true, Bool.and_eq_true, bne_iff_ne, ne_eq, decide_eq_true_eq]
+    exact ⟨transition, inJournal, fact, entered, foreign, long⟩
 
 /-- The commit's compaction as the laws state it: `Step.compact` with the whole state renamed (`State.renameState`), which
 `Step.compact`'s renaming at the closure's touched entries meets wherever they cover the state (`compact_eq_spec`). -/
@@ -438,16 +458,12 @@ theorem instanceItem?_of {state : State} {issue : Issue} {slot : ActivationSlot}
     (own : ∀ j, record.instances[j]? = some (.active o.scope) → j = k) :
     instanceItem? state (issue, slot) = some (body, k) := by
   unfold instanceItem?
-  simp only [role, found, Option.bind_some, on, Continuation.body?, run]
-  rw [findIdx?_of at_ (by simp) fun j y held hit => ?_]
+  simp only [role, Laws.State.ActivationRole.isElement_element, Bool.not_true, Bool.false_eq_true, ↓reduceIte, found,
+    Option.bind_some, on, Continuation.body?_multiInstance, run]
+  rw [findIdx?_of at_ (by simp only [Laws.State.runningIn?_active, BEq.rfl]) fun j y held hit => ?_]
   · rfl
-  · cases y with
-    | waiting => simp at hit
-    | completed _ => simp at hit
-    | active scope =>
-      simp only [beq_iff_eq] at hit
-      subst hit
-      exact own j held
+  · obtain rfl := Laws.State.runningIn?_eq.mp (beq_iff_eq.mp hit)
+    exact own j held
 
 /-- Under `orderInvariant` every activation claim stands in the tagging with its instance item. -/
 theorem taggedActivations_at {state : State} {claims : List (Issue × ClaimSlot)} {claim : Issue × ActivationSlot}
@@ -583,6 +599,15 @@ theorem advance_step (r : Issue → Issue) (renamed state : State) (slot : Claim
     exact ⟨rfl, rfl, rfl, fun _ => by simp, fun _ => by simp, fun _ => by simp, fun _ => by simp [Laws.State.activationCount_def],
       Nat.le_max_right _ _⟩
   all_goals exact .refl state
+
+/-- The counters' advance leaves the transient variables alone. -/
+theorem advanceCounters_transients (r : Issue → Issue) (next : TreeMap ClaimSlot Nat compare) (renamed : State) :
+    (advanceCounters r next renamed).transients = renamed.transients := by
+  unfold advanceCounters
+  rw [Std.ExtTreeMap.foldl_eq_foldl_toList]
+  refine foldl_holds (Q := fun s : State => s.transients = renamed.transients) _ (fun state x _ held => ?_) _ rfl
+  obtain ⟨slot, ordinal⟩ := x
+  cases slot <;> dsimp only <;> (try split) <;> exact held
 
 theorem advance_raised (r : Issue → Issue) (next : TreeMap ClaimSlot Nat compare) (renamed : State) :
     Raised renamed (advanceCounters r next renamed) := by
@@ -984,17 +1009,10 @@ theorem compact_issuersNamed {start : State} {log : RunLog} {s t : State} (ran :
     exact apart rfl
 
 
-/-- `Continuation.body?`'s equations, for modules that cannot open `Kernel.Step.Commit`'s bodies. -/
-@[simp] theorem _root_.Kernel.Continuation.body?_flow : Continuation.flow.body? = none := by
-  simp only [Continuation.body?]
-
-@[simp] theorem _root_.Kernel.Continuation.body?_multiInstance (body : OccurrenceId) :
-    (Continuation.multiInstance body).body? = some body := by
-  simp only [Continuation.body?]
-
-@[simp] theorem _root_.Kernel.Continuation.body?_compensation (run : ScopeOccurrenceId) :
-    (Continuation.compensation run).body? = none := by
-  simp only [Continuation.body?]
+/-- A continuation names a body exactly when it continues into one. -/
+theorem _root_.Kernel.Continuation.body?_isSome {continuation : Continuation} :
+    continuation.body?.isSome = true ↔ ∃ body, continuation = .multiInstance body := by
+  cases continuation <;> simp
 
 /-- `Continuation.rekey`'s equations, for the commit's clause laws over occurrences' continuations. -/
 @[simp] theorem _root_.Kernel.Continuation.rekey_flow (occurrence : OccurrenceId → OccurrenceId)
@@ -1010,6 +1028,12 @@ theorem compact_issuersNamed {start : State} {log : RunLog} {s t : State} (ran :
     (scope : ScopeOccurrenceId → ScopeOccurrenceId) (run : ScopeOccurrenceId) :
     (Continuation.compensation run).rekey occurrence scope = .compensation (scope run) := by
   simp only [Continuation.rekey]
+
+/-- A renamed continuation continues into the renamed body, if into any. -/
+theorem _root_.Kernel.Continuation.body?_rekey (occurrence : OccurrenceId → OccurrenceId)
+    (scope : ScopeOccurrenceId → ScopeOccurrenceId) (continuation : Continuation) :
+    (continuation.rekey occurrence scope).body? = continuation.body?.map occurrence := by
+  cases continuation <;> simp
 
 /-- The commit's compaction leaves the specified one's queues, transitions, outboxes and journal: it differs only in
 the families it moves at the touched entries (`Laws.State.renameTouched_frame`). -/

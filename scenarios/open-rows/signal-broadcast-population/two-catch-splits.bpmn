@@ -1,0 +1,64 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL"
+             xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+             xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+             id="Definitions_TwoCatchSplits" targetNamespace="urn:bpmn-lean:scenarios:signal-broadcast-population:two-catch-splits">
+  <signal id="Signal_Go" name="go" />
+  <process id="Process_TwoCatchSplits" name="Two Signal catches of one instance, each splitting into two writers that append a digit to a trace" isExecutable="true">
+    <startEvent id="Started" name="Started" />
+    <parallelGateway id="Fork" name="Fork" />
+    <intermediateCatchEvent id="CatchFirst" name="Catch first">
+      <signalEventDefinition id="CatchFirst_Signal" signalRef="Signal_Go" />
+    </intermediateCatchEvent>
+    <intermediateCatchEvent id="CatchSecond" name="Catch second">
+      <signalEventDefinition id="CatchSecond_Signal" signalRef="Signal_Go" />
+    </intermediateCatchEvent>
+    <userTask id="Inspect" name="Inspect" />
+    <task id="FirstOne" name="First one">
+      <extensionElements>
+        <camunda:inputOutput>
+          <camunda:outputParameter name="trace">${trace * 10 + 1}</camunda:outputParameter>
+        </camunda:inputOutput>
+      </extensionElements>
+    </task>
+    <task id="FirstTwo" name="First two">
+      <extensionElements>
+        <camunda:inputOutput>
+          <camunda:outputParameter name="trace">${trace * 10 + 2}</camunda:outputParameter>
+        </camunda:inputOutput>
+      </extensionElements>
+    </task>
+    <task id="SecondOne" name="Second one">
+      <extensionElements>
+        <camunda:inputOutput>
+          <camunda:outputParameter name="trace">${trace * 10 + 3}</camunda:outputParameter>
+        </camunda:inputOutput>
+      </extensionElements>
+    </task>
+    <task id="SecondTwo" name="Second two">
+      <extensionElements>
+        <camunda:inputOutput>
+          <camunda:outputParameter name="trace">${trace * 10 + 4}</camunda:outputParameter>
+        </camunda:inputOutput>
+      </extensionElements>
+    </task>
+    <endEvent id="FirstOneDone" name="First one done" />
+    <endEvent id="FirstTwoDone" name="First two done" />
+    <endEvent id="SecondOneDone" name="Second one done" />
+    <endEvent id="SecondTwoDone" name="Second two done" />
+    <endEvent id="Inspected" name="Inspected" />
+    <sequenceFlow id="Flow_Started" sourceRef="Started" targetRef="Fork" />
+    <sequenceFlow id="Flow_First" sourceRef="Fork" targetRef="CatchFirst" />
+    <sequenceFlow id="Flow_Second" sourceRef="Fork" targetRef="CatchSecond" />
+    <sequenceFlow id="Flow_Inspect" sourceRef="Fork" targetRef="Inspect" />
+    <sequenceFlow id="Flow_FirstOne" sourceRef="CatchFirst" targetRef="FirstOne" />
+    <sequenceFlow id="Flow_FirstTwo" sourceRef="CatchFirst" targetRef="FirstTwo" />
+    <sequenceFlow id="Flow_SecondOne" sourceRef="CatchSecond" targetRef="SecondOne" />
+    <sequenceFlow id="Flow_SecondTwo" sourceRef="CatchSecond" targetRef="SecondTwo" />
+    <sequenceFlow id="Flow_FirstOneDone" sourceRef="FirstOne" targetRef="FirstOneDone" />
+    <sequenceFlow id="Flow_FirstTwoDone" sourceRef="FirstTwo" targetRef="FirstTwoDone" />
+    <sequenceFlow id="Flow_SecondOneDone" sourceRef="SecondOne" targetRef="SecondOneDone" />
+    <sequenceFlow id="Flow_SecondTwoDone" sourceRef="SecondTwo" targetRef="SecondTwoDone" />
+    <sequenceFlow id="Flow_Inspected" sourceRef="Inspect" targetRef="Inspected" />
+  </process>
+</definitions>

@@ -91,7 +91,7 @@ type DescriptorType = Readonly<{ name: string; properties?: ReadonlyArray<Readon
 
 /**
  * The pinned `bpmn` descriptor with its Conversation property named as BPMN 2.0.2 `Semantic.xsd` declares it:
- * `bpmn-moddle@10.0.0` names `ConversationNode.messageFlowRefs`, so a strict parse refuses a standard
+ * `bpmn-moddle@10.3.1` names `ConversationNode.messageFlowRefs`, so a strict parse refuses a standard
  * `<bpmn:messageFlowRef>` child. `@bpmn-lean/bpmn-source` corrects the same property for admission
  * (`bpmn-2.0.2-moddle-descriptor.ts`); the platform may not import it, so the one-property correction is repeated here.
  */

@@ -144,8 +144,8 @@ test("queued host arrivals reach the kernel in arrival order, timers among thems
 });
 
 test("the history budget leaves room for the waits a program can have open", () => {
-  const none = { timers: false, messages: false, effects: false, userTasks: false, calls: false, maxConcurrentWaits: 0 };
-  const everything = { timers: true, messages: true, effects: true, userTasks: true, calls: true, maxConcurrentWaits: null };
+  const none = { timers: false, messages: false, effects: false, userTasks: false, calls: false, requests: false, maxConcurrentWaits: 0 };
+  const everything = { timers: true, messages: true, effects: true, userTasks: true, calls: true, requests: false, maxConcurrentWaits: null };
   const humanOnly = { ...none, userTasks: true, maxConcurrentWaits: null };
   assert.ok(machine.historyBudget(everything) < machine.historyBudget(humanOnly));
   assert.ok(machine.historyBudget(humanOnly) < machine.historyBudget(none));
@@ -153,7 +153,7 @@ test("the history budget leaves room for the waits a program can have open", () 
 });
 
 test("a wait no requirement flag names, a Signal or Conditional one, is charged the Update that ends it", () => {
-  const unnamed = { timers: false, messages: false, effects: false, userTasks: false, calls: false, maxConcurrentWaits: null };
+  const unnamed = { timers: false, messages: false, effects: false, userTasks: false, calls: false, requests: false, maxConcurrentWaits: null };
   assert.equal(machine.historyBudget(unnamed), machine.historyBudget({ ...unnamed, messages: true }));
 });
 
@@ -164,7 +164,7 @@ type FakeInput = Readonly<{ route: import("../src/port.ts").Route; result: StepR
 const fakePort: KernelPort<null, FakeState, FakeInput> = {
   decodeProgram: () => null,
   admit: () => null,
-  requirements: () => ({ timers: true, messages: true, effects: true, userTasks: true, calls: false, maxConcurrentWaits: null }),
+  requirements: () => ({ timers: true, messages: true, effects: true, userTasks: true, calls: false, requests: false, maxConcurrentWaits: null }),
   capabilities: () => null,
   decodeStimulus: () => {
     throw new TypeError("the fake kernel decodes no stimulus");

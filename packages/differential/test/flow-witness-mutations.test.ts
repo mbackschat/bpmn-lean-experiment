@@ -31,7 +31,7 @@ import {
   FailureTag, recorded, LeaveTag, decodeProgram, elementActivity, failureCode, failureName, hooks, leaveFlows, observationJson, occurrenceList,
   itemList, orderedEntries, parkedList, programElement, step, stimulusFromJson,
 } from "@bpmn-lean/kernel";
-import type { Failure, Program, State } from "@bpmn-lean/kernel";
+import type { Failure, Outcome, Program, State } from "@bpmn-lean/kernel";
 
 import { inClosureLeaks, issueKeyText, issuerLeadText, sampleFreshIssue, sampleUnitKey } from "../../kernel/test/in-closure-shape.ts";
 import { projectRoot } from "./pipeline-target-support.ts";
@@ -228,6 +228,10 @@ test("PC-CF-04: an Inclusive join that fires while a selected branch can still r
   ], joinOnArrival);
 });
 
+/** An entry that ends its occurrence's begin with the state `outcome` gives, as a held entry does: no behaviour runs. */
+const absorbed = (outcome: Outcome): ReturnType<Hooks["enterActivity"]> =>
+  outcome.ok ? { ok: true, value: [outcome.value, null] } : outcome;
+
 const merges = [["activity-split-merge", "review-split-both-flows"], ["activity-split-merge", "embedded-split-both-flows"]] as const;
 
 test("PC-CF-07: an Activity whose second arrival joins the first is noticed", async () => {
@@ -236,13 +240,13 @@ test("PC-CF-07: an Activity whose second arrival joins the first is noticed", as
   const waiting = new Set<string>();
   const accidentalJoin: Hooks = {
     ...hooks,
-    arriveActivity: (ctx, header, payload, occurrence, state) => {
+    enterActivity: (ctx, header, payload, occurrence, state) => {
       const key = `${occurrence.scope}:${header.id}`;
       if (payload.envelope.incoming.length < 2 || waiting.delete(key)) {
-        return hooks.arriveActivity(ctx, header, payload, occurrence, state);
+        return hooks.enterActivity(ctx, header, payload, occurrence, state);
       }
       waiting.add(key);
-      return hooks.outflow(ctx, occurrence, leaveFlows([]), state);
+      return absorbed(hooks.outflow(ctx, occurrence, leaveFlows([]), state));
     },
   };
   await noticed(merges, accidentalJoin);
@@ -251,10 +255,10 @@ test("PC-CF-07: an Activity whose second arrival joins the first is noticed", as
 test("PC-CF-07: an Activity that absorbs an arrival while it is already open is noticed", async () => {
   const deduplicated: Hooks = {
     ...hooks,
-    arriveActivity: (ctx, header, payload, occurrence, state) =>
+    enterActivity: (ctx, header, payload, occurrence, state) =>
       itemList(state.openItems).some((item) => item.element === header.id && item.scope === occurrence.scope)
-        ? hooks.outflow(ctx, occurrence, leaveFlows([]), state)
-        : hooks.arriveActivity(ctx, header, payload, occurrence, state),
+        ? absorbed(hooks.outflow(ctx, occurrence, leaveFlows([]), state))
+        : hooks.enterActivity(ctx, header, payload, occurrence, state),
   };
   await noticed(merges, deduplicated);
 });
@@ -330,9 +334,9 @@ test("an in-closure identity captured mid-closure from the kernel is what the un
   const captured: Json[] = [];
   const capture: Hooks = {
     ...hooks,
-    arriveActivity: (ctx, header, payload, occurrence, state) => {
+    enterActivity: (ctx, header, payload, occurrence, state) => {
       captured.push({ id: occurrence.id, activation: occurrence.activation, position: occurrence.position, unit: state.issuing?.unit ?? null });
-      return hooks.arriveActivity(ctx, header, payload, occurrence, state);
+      return hooks.enterActivity(ctx, header, payload, occurrence, state);
     },
   };
   const [first] = subject.stimuli;

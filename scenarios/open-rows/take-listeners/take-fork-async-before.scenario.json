@@ -1,0 +1,89 @@
+{
+  "kind": "scenario",
+  "id": "take-listeners-take-fork-async-before",
+  "profile": "cibseven-2.2.0",
+  "bpmn": {
+    "id": "take-listeners-take-fork-async-before",
+    "relativePath": "scenarios/open-rows/take-listeners/take-fork-async-before.bpmn",
+    "sha256": "6dfb6ee402547b84aca91424f69237bd1704b7d2cc6a4043609991d7a8598773",
+    "sourceOverlay": null
+  },
+  "stimuli": [
+    {
+      "kind": "start",
+      "commandId": "s01-start",
+      "instanceId": "Instance_1",
+      "variables": [
+        {
+          "name": "trace",
+          "value": {
+            "kind": "string",
+            "value": ""
+          }
+        }
+      ]
+    },
+    {
+      "kind": "command",
+      "commandId": "s02-complete-Work",
+      "occurrence": {
+        "processInstanceId": "Instance_1",
+        "elementId": "Work",
+        "activation": 1
+      },
+      "action": {
+        "kind": "completeUserTask",
+        "values": []
+      }
+    },
+    {
+      "kind": "timerFire",
+      "commandId": "s03-run-Queued-job",
+      "occurrence": {
+        "processInstanceId": "Instance_1",
+        "elementId": "Queued",
+        "activation": 1,
+        "role": "job"
+      },
+      "logicalTimeMs": 0
+    },
+    {
+      "kind": "command",
+      "commandId": "s04-complete-Plain",
+      "occurrence": {
+        "processInstanceId": "Instance_1",
+        "elementId": "Plain",
+        "activation": 1
+      },
+      "action": {
+        "kind": "completeUserTask",
+        "values": []
+      }
+    },
+    {
+      "kind": "command",
+      "commandId": "s05-complete-Queued",
+      "occurrence": {
+        "processInstanceId": "Instance_1",
+        "elementId": "Queued",
+        "activation": 1
+      },
+      "action": {
+        "kind": "completeUserTask",
+        "values": []
+      }
+    }
+  ],
+  "provenance": {
+    "normativeRefs": [
+      "BPMN 2.0.2 §13.3.2",
+      "BPMN 2.0.2 §8.4.13"
+    ],
+    "cibRevision": "834a9874760de8a0107f7c1b32806e37f17fb017",
+    "cibRefs": [
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/pvm/runtime/operation/PvmAtomicOperationTransitionNotifyListenerTake.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/pvm/runtime/operation/PvmAtomicOperationTransitionDestroyScope.java",
+      "engine/src/test/java/org/cibseven/bpm/engine/test/bpmn/event/conditional/ConditionalEventTriggeredByExecutionListenerTest.java"
+    ]
+  }
+}

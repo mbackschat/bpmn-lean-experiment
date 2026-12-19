@@ -29,6 +29,9 @@ theorem issuerOrder_declarationDepthFirst (log : RunLog) :
     issuerOrder .declarationDepthFirst log = compareLex (compareOn fun unit => (orderKey log unit 0).1) compare := by
   unfold issuerOrder; rfl
 
+theorem issueRanks_orderInvariant (log : RunLog) : issueRanks .orderInvariant log = fun _ => (0, 0) := by
+  unfold issueRanks; rfl
+
 theorem scheduledRuns_orderInvariant (runs : ParkedIndex) : scheduledRuns .orderInvariant runs = ∅ := by
   unfold scheduledRuns; rfl
 
@@ -932,18 +935,19 @@ theorem rereadOne_seeded {log : RunLog} {s : State} {touched : List Parked}
 /-- The default schedule chooses no unit: the closure runs in `Step.settle`'s order (`Laws.Step.settleUnder_default`). -/
 theorem chosenUnit_default {branches : BranchSchedule} {round : Nat} {batch : Option UnitKey} {state : State}
     {idleScopes : List ScopeOccurrence} : chosenUnit branches .default round batch state idleScopes = none := by
-  cases branches <;> rfl
+  unfold chosenUnit
+  rfl
+
+/-- The default schedule leaves a round in its own order. -/
+theorem drawnRound_default {fuel : Nat} {round : List SlotKey} : drawnRound .default fuel round = round := by
+  unfold drawnRound
+  rfl
 
 /-- `Step.idleChecks` restated, for the laws that read the idle check's filter. -/
-theorem idleChecks_eq (ctx : Ctx) (state : State) :
-    idleChecks ctx state = state.scopes.filter fun scope =>
-      scope.id != State.root && state.idle scope.id && !activityLocal ctx state scope := by
+theorem idleChecks_eq (state : State) :
+    idleChecks state = state.scopes.filter fun scope =>
+      scope.id != State.root && state.idle scope.id && !scope.frame := by
   simp only [idleChecks]
-
-/-- `Step.activityLocal` reads no context but the program. -/
-theorem activityLocal_program {ctx ctx' : Ctx} (same : ctx'.program = ctx.program) (state : State)
-    (scope : ScopeOccurrence) : activityLocal ctx' state scope = activityLocal ctx state scope := by
-  simp only [activityLocal, same]
 
 /-! ## The units `Step.enabledUnits` lists
 

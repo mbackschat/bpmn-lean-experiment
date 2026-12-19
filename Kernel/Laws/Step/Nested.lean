@@ -41,16 +41,15 @@ queued begin, or a root-process element in the root, which holds no element. -/
 theorem origin_placed {pick : Pick} {program : Program} {state : State} {request : BeginRequest}
     (holds : NestedInv program state) (origin : BeginOrigin pick NestedInv program state request) :
     BeginPlaced program state request := by
-  rcases origin with ⟨_, unreserved, fresh⟩ | ⟨queue, held, dequeued⟩
+  rcases origin with ⟨_, unreserved, fresh⟩ | ⟨queue, held, dequeued, -⟩
   · have reserved : ∀ o ∈ state.occurrences, request.reserved = some o.id → o.element = request.element :=
       fun _ _ named => by rw [unreserved] at named; cases named
     rcases fresh with fromFlow | ⟨rooted, _, top⟩
-    · obtain ⟨queue, flow, rest⟩ := fromFlow
-      obtain ⟨held, ⟨target, _⟩, taken⟩ := rest
+    · obtain ⟨flow, left, ⟨target, _⟩, ⟨queue, popped, held, ⟨taken, scopes, -⟩⟩⟩ := fromFlow
       obtain ⟨unit, found, made⟩ := taken.found
       subst made
-      have placed := held.2.2.flows flow request.scope (mem_allQueuedTokens_of found) request.element target
-      exact ⟨placed.shrink (takeToken_shrinks queue unit).scopes, reserved⟩
+      have placed := held.2.2.flows flow request.scope left (mem_allQueuedTokens_of found) request.element target
+      exact ⟨placed.shrink fun entry inside => (takeToken_shrinks queue unit).scopes entry (scopes ▸ inside), reserved⟩
     · refine ⟨fun holder member named => .lies (.top (holds.2.2.root holder member (named.trans rooted)) top), reserved⟩
   · rcases dequeued with ⟨unit, picked, made⟩ | taken
     · subst made
@@ -77,6 +76,7 @@ theorem popped_placed {program : Program} {state : State} {element : ElementId} 
 reservation put work where its origin placed it, and every other phase removes or moves work only. -/
 theorem bodyPhases_nested (phases : BodyPhases WellFormed) : BodyPhases NestedInv where
   clock _ _ atMs holds := ⟨phases.clock _ _ atMs holds.1, holds.2.same rfl rfl rfl rfl⟩
+  offered _ _ count holds := ⟨phases.offered _ _ count holds.1, holds.2.same rfl rfl rfl rfl⟩
   dequeue _ _ signals holds fewer := ⟨phases.dequeue _ _ signals holds.1 fewer,
     holds.2.shrink (.of_lists (fun _ inside => inside) (fun _ inside => inside) (fun _ inside => inside)
       fun _ inside => (List.mem_append.mp inside).elim (List.mem_append_left _)
@@ -85,20 +85,20 @@ theorem bodyPhases_nested (phases : BodyPhases WellFormed) : BodyPhases NestedIn
     holds.2.shrink (.of_lists (fun _ inside => inside) (fun _ inside => inside) (fun _ inside => inside)
       fun _ inside => allSignals_unqueue _ inside)⟩
   untoken _ state unit issuer holds := ⟨phases.untoken _ _ unit issuer holds.1, holds.2.shrink (takeToken_shrinks state unit)⟩
-  queueWrite _ _ scope writes rule holds := ⟨phases.queueWrite _ _ scope writes rule holds.1,
+  queueWrite _ _ scope writes writer holds := ⟨phases.queueWrite _ _ scope writes writer holds.1,
     signal_nests holds.2 (fun _ made => by cases made) fun _ _ _ _ _ made => by cases made⟩
-  queueRemove _ _ scope names holds := ⟨phases.queueRemove _ _ scope names holds.1,
+  queueRemove _ _ scope names source holds := ⟨phases.queueRemove _ _ scope names source holds.1,
     signal_nests holds.2 (fun _ made => by cases made) fun _ _ _ _ _ made => by cases made⟩
   queueRelease _ _ occurrence holds := ⟨phases.queueRelease _ _ occurrence holds.1,
     signal_nests holds.2 (fun _ made => by cases made) fun _ _ _ _ _ made => by cases made⟩
   takeHeld _ _ id holds :=
     ⟨phases.takeHeld _ _ id holds.1, by rw [takeHeld_def, dropHeld_eq]; exact holds.2.same rfl rfl rfl rfl⟩
+  holdWrites _ _ id writes holds :=
+    ⟨phases.holdWrites _ _ id writes holds.1, by rw [holdWrites_eq]; exact holds.2.same rfl rfl rfl rfl⟩
   recordActivation _ _ occurrence holds :=
     ⟨phases.recordActivation _ _ occurrence holds.1, by rw [recordActivation_eq]; exact holds.2.same rfl rfl rfl rfl⟩
-  armIssued _ _ host element scope holds := phases.armIssued _ _ host element scope holds.1
-  armScopeIssued _ _ scope holds := phases.armScopeIssued _ _ scope holds.1
+  fireUntimed _ _ key fired holds := phases.fireUntimed _ _ key fired holds.1
   ownsListed _ _ id holds := phases.ownsListed _ _ id holds.1
-  armGatewayIssued _ _ occurrence gateway scope holds := phases.armGatewayIssued _ _ occurrence gateway scope holds.1
   endRecorded _ _ status failure holds := phases.endRecorded _ _ status failure holds.1
   admittedSignal _ _ unit request holds := phases.admittedSignal _ _ unit request holds.1
   admittedToken _ _ request popped holds := phases.admittedToken _ _ request popped holds.1
@@ -156,8 +156,8 @@ theorem closurePhases_nested (phases : ClosurePhases WellFormed) : ClosurePhases
 /-- The completion pipeline's own phases keep the pair: starting a reservation keeps it where it stood, and removing a
 record and journalling an end remove work only. -/
 theorem pipelinePhases_nested (pipeline : PipelinePhases WellFormed) : PipelinePhases NestedInv where
-  startReserved _ state occurrence sourceType holds member free :=
-    ⟨pipeline.startReserved _ state occurrence sourceType holds.1 member free,
+  startReserved _ state occurrence sourceType holds member free origin :=
+    ⟨pipeline.startReserved _ state occurrence sourceType holds.1 member free (origin.mono fun _ held => held.1),
       closeOwnItems_nests (startReserved_nests holds.2 member sourceType) _⟩
   removeOccurrence _ le state occurrence holds member free :=
     have removed := pipeline.removeOccurrence _ le state occurrence holds.1 member free
@@ -166,21 +166,14 @@ theorem pipelinePhases_nested (pipeline : PipelinePhases WellFormed) : PipelineP
 
 /-- **A closure keeps the pair** (`Step.settle`): from the hook contract of the pair and the phases of `WellFormed`,
 by the walk of `settle_carries`. -/
-theorem settle_nested {hooks : Hooks} (contract : HookContract hooks NestedInv) (phases : ClosurePhases WellFormed)
+theorem settle_nested {hooks : Hooks} {hookWrites : Laws.Step.PipelineWrites} (contract : HookContract hooks hookWrites NestedInv) (phases : ClosurePhases WellFormed)
     (bodyPhases : BodyPhases WellFormed) (pipeline : PipelinePhases WellFormed) (facts : StateFacts)
-    (framing : Framing hooks WellFormed) {ctx : Ctx} {fuel work : Nat} {log : RunLog} {state : State}
+    (framing : Framing hooks hookWrites WellFormed) {ctx : Ctx} {fuel work : Nat} {log : RunLog} {round : List SlotKey} {state : State}
     {after : State × RunLog} (holds : NestedInv ctx.program state) (between : Between state)
-    (ran : settle hooks ctx fuel work log state = .ok after) : NestedInv ctx.program after.1 ∧ Between after.1 :=
+    (ran : settle hooks ctx fuel work log round state = .ok after) : NestedInv ctx.program after.1 ∧ Between after.1 :=
   settle_carries contract (closurePhases_nested phases) facts
     (complete_keeps contract (bodyPhases_nested bodyPhases) (pipelinePhases_nested pipeline) facts) framing
-    (fun _ _ held => held.1) fuel work log state after holds between ran
-
-/-- A start's fresh instance, its root armed, follows the IL nesting. -/
-theorem armed_nests (program : Program) (instanceId : String) (variables : List (String × Value))
-    (businessKey : Option String) :
-    Nests program ((State.initial instanceId variables businessKey).signal (.armScope State.root)) :=
-  signal_nests (initial_nests instanceId variables businessKey) (fun _ same => by cases same)
-    (fun _ _ _ _ _ same => by cases same)
+    (fun _ _ held => held.1) fuel work log round state after holds between ran
 
 /-! ## The commit -/
 
@@ -235,7 +228,7 @@ theorem compact_nests {program : Program} {schedule : BranchSchedule} {start : S
     obtain ⟨old, inside, mapped⟩ := compact_occurrence_of ran member
     rw [mapped.scope, mapped.element]
     exact holders (owned.occurrenceScopes old inside) (placed.occurrences old inside)
-  · intro _ _ member
+  · intro _ _ _ member
     rw [quiet'.2] at member
     cases member
   · intro _ queued

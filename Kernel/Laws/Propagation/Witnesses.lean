@@ -1,6 +1,7 @@
 module
 
 public import Kernel.Laws.Propagation.Rules
+public import Kernel.Laws.State
 
 /-! # Laws of propagation: the witnesses
 
@@ -114,15 +115,15 @@ def counterSlot : ActivationSlot := { processInstance := counter.processInstance
 def running : State :=
   { instanceId := "p", scopeMap := Laws.State.ofScopes [{ id := triggerScope, element := none, position := 0 },
       { id := raising, element := some ⟨"Sub"⟩, position := 0 }],
-    batchTokens := [.flow ⟨"Inner"⟩ raising], activations := (∅ : TreeMap ActivationSlot Nat compare).insert counterSlot 2 }
+    batchTokens := [.flow ⟨"Inner"⟩ raising none], activations := (∅ : TreeMap ActivationSlot Nat compare).insert counterSlot 2 }
 
 def recovered : State :=
   { running with
     scopeMap := Laws.State.ofScopes [{ id := triggerScope, element := none, position := 0 }]
-    batchTokens := [.flow boundaryFlow triggerScope] }
+    batchTokens := [.flow boundaryFlow triggerScope none] }
 
 theorem catch_interrupts : InterruptingCatch true (· = raising) triggerScope [boundaryFlow] running recovered := fun _ =>
-  ⟨by simp [recovered, triggerScope, raising], ⟨[], rfl, by simp⟩, fun counter' mem => ⟨counter', mem, rfl, rfl, rfl, Nat.le_refl _⟩⟩
+  ⟨by simp [recovered, triggerScope, raising], ⟨[], none, rfl, by simp⟩, fun counter' mem => ⟨counter', mem, rfl, rfl, rfl, Nat.le_refl _⟩⟩
 
 /-- Keeping the interrupted scope occurrence is rejected. -/
 theorem keeps_inner_scope_rejected :
@@ -133,7 +134,7 @@ theorem keeps_inner_scope_rejected :
 /-- Adding no token on the catcher's flow is rejected. -/
 theorem no_boundary_token_rejected :
     ¬ InterruptingCatch true (· = raising) triggerScope [boundaryFlow] running { recovered with batchTokens := [] } := fun law => by
-  obtain ⟨_, ⟨kept, split, _⟩, _⟩ := law rfl
+  obtain ⟨_, ⟨kept, _, split, _⟩, _⟩ := law rfl
   have := congrArg List.length split
   simp [Laws.State.allQueuedTokens, recovered, running] at this
 
@@ -162,10 +163,10 @@ theorem uncaught_running_rejected : ¬ UncaughtError .failsInstance false (.ok r
   obtain ⟨after, same, status, _⟩ := (law rfl).1 rfl
   simp at same
   subst same
-  simp [running] at status
+  exact Laws.State.running_ne_failed status
 
 theorem uncaught_ends_path : UncaughtError .endsThrowingPath false (.ok recovered) :=
-  fun _ => ⟨fun wrong => by simp at wrong, fun _ after same => by cases same; intro failed; cases failed⟩
+  fun _ => ⟨fun wrong => by simp at wrong, fun _ after same => by cases same; exact Laws.State.running_ne_failed⟩
 
 /-- Under `endsThrowingPath`, failing the instance is rejected. -/
 theorem ends_path_fails_rejected : ¬ UncaughtError .endsThrowingPath false (.ok failed) := fun law =>
@@ -177,10 +178,7 @@ theorem escalation_leaves_only : UncaughtEscalation false leaveThrower running (
 
 /-- An uncaught Escalation that fails the instance is rejected. -/
 theorem escalation_fails_rejected : ¬ UncaughtEscalation false leaveThrower running { leaveThrower running with status := .failed } :=
-  fun law => by
-    have := congrArg State.status (law rfl)
-    revert this
-    simp [leaveThrower, running]
+  fun law => Laws.State.running_ne_failed (congrArg State.status (law rfl)).symm
 
 theorem cancel_admitted : CancelAdmission true 1 none := ⟨rfl, by omega⟩
 

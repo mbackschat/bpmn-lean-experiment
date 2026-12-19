@@ -1,0 +1,80 @@
+{
+  "kind": "scenario",
+  "id": "delivery-targets-event-subprocess-start-listener",
+  "profile": "cibseven-2.2.0",
+  "bpmn": {
+    "id": "delivery-targets-event-subprocess-start-listener",
+    "relativePath": "scenarios/open-rows/delivery-targets/event-subprocess-start-listener.bpmn",
+    "sha256": "da62f43e28211320a8208dbf4f86aed3e44e3c2b2a4208759e32fd9dbd948adb",
+    "sourceOverlay": null
+  },
+  "stimuli": [
+    {
+      "kind": "start",
+      "commandId": "start",
+      "instanceId": "Instance_1",
+      "variables": []
+    },
+    {
+      "kind": "deliver",
+      "commandId": "deliver-alert",
+      "occurrence": {
+        "processInstanceId": "Instance_1",
+        "elementId": "WatchStart",
+        "activation": 1
+      },
+      "trigger": {
+        "kind": "message",
+        "channel": {
+          "kind": "directMessage",
+          "messageId": "Message_Alert"
+        }
+      },
+      "triggeredScopeVariables": [
+        {
+          "name": "t",
+          "value": {
+            "kind": "string",
+            "value": "T"
+          }
+        }
+      ]
+    },
+    {
+      "kind": "command",
+      "commandId": "complete-inspect",
+      "occurrence": {
+        "processInstanceId": "Instance_1",
+        "elementId": "Inspect",
+        "activation": 1
+      },
+      "action": {
+        "kind": "completeUserTask",
+        "values": []
+      }
+    },
+    {
+      "kind": "command",
+      "commandId": "complete-wait",
+      "occurrence": {
+        "processInstanceId": "Instance_1",
+        "elementId": "Wait",
+        "activation": 1
+      },
+      "action": {
+        "kind": "completeUserTask",
+        "values": []
+      }
+    }
+  ],
+  "provenance": {
+    "normativeRefs": [
+      "BPMN 2.0.2 §13.5.4"
+    ],
+    "cibRevision": "834a9874760de8a0107f7c1b32806e37f17fb017",
+    "cibRefs": [
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/event/EventHandlerImpl.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/pvm/runtime/PvmExecutionImpl.java"
+    ]
+  }
+}

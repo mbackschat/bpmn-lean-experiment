@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL"
+             xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+             xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+             id="Definitions_CatchBeforeMessage" targetNamespace="urn:bpmn-lean:scenarios:event-gateway-jobs:CatchBeforeMessage">
+  <message id="Message_Go" name="go" />
+  <process id="Process_CatchBeforeMessage" name="A Message catch whose asyncBefore job stands while the Message is delivered" isExecutable="true">
+    <startEvent id="Started" />
+    <intermediateCatchEvent id="Catch" name="Catch" camunda:asyncBefore="true">
+      <messageEventDefinition id="Catch_Med" messageRef="Message_Go" />
+    </intermediateCatchEvent>
+    <userTask id="After" name="After" />
+    <endEvent id="Done" />
+    <sequenceFlow id="F1" sourceRef="Started" targetRef="Catch" />
+    <sequenceFlow id="F2" sourceRef="Catch" targetRef="After" />
+    <sequenceFlow id="F3" sourceRef="After" targetRef="Done" />
+  </process>
+</definitions>

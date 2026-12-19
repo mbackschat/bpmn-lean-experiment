@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL"
+             xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+             id="Definitions_ContinuationCalledStart" targetNamespace="urn:bpmn-lean:runner-test:continuation-called-start">
+  <process id="Process_ContinuationCaller" isExecutable="true">
+    <startEvent id="Started" />
+    <callActivity id="Check" calledElement="Process_ContinuationCallee" />
+    <endEvent id="Done" />
+    <sequenceFlow id="Flow_Started" sourceRef="Started" targetRef="Check" />
+    <sequenceFlow id="Flow_Check" sourceRef="Check" targetRef="Done" />
+  </process>
+  <process id="Process_ContinuationCallee" isExecutable="true">
+    <startEvent id="CalleeStarted" camunda:asyncBefore="true" />
+    <userTask id="Assess" />
+    <endEvent id="CalleeDone" />
+    <sequenceFlow id="Flow_CalleeStarted" sourceRef="CalleeStarted" targetRef="Assess" />
+    <sequenceFlow id="Flow_Assess" sourceRef="Assess" targetRef="CalleeDone" />
+  </process>
+</definitions>

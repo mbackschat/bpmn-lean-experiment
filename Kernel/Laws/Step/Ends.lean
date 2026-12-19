@@ -276,19 +276,20 @@ keep `EndsInv`, the continuation with the completing occurrence exempt, and the 
 exemption (`EndsKept.remove`, `EndsKept.record`). The one obligation `Step`'s phases cannot carry (module
 documentation). The continuation's outflow reads where it comes from off states that kept `EndsInv` without the
 exemption, so the hooks read it under `src`, which those imply. -/
-theorem complete_ends {hooks : Hooks} {b : State} {src : Program → State → Prop}
-    (contract : ∀ x, HookContract hooks (EndsInv b x) src) (sourced : ∀ program s, EndsInv b none program s → src program s)
+theorem complete_ends {hooks : Hooks} {hookWrites : Laws.Step.PipelineWrites} {b : State} {src : Program → State → Prop}
+    (contract : ∀ x, HookContract hooks hookWrites (EndsInv b x) src) (sourced : ∀ program s, EndsInv b none program s → src program s)
     (phases : Phases WellFormed) (pipeline : PipelinePhases WellFormed) (facts : StateFacts) :
     PipelineKeeps hooks (EndsInv b none) := by
-  intro ctx id leave writes rule state after holds free source _ ran
+  intro ctx id leave writes rule state after holds free unstaged source origin ran
   obtain ⟨occurrence, sourceType, begun, pipeline⟩ := complete_ok ran
-  obtain ⟨left, selected, written, pipeline⟩ := pipeline
+  obtain ⟨left, selected, pipeline⟩ := pipeline
   obtain ⟨found, _, leaving, pipeline⟩ := pipeline
-  obtain ⟨made, choosing, writing, finishes⟩ := pipeline
+  obtain ⟨made, choosing, heard⟩ := pipeline
   obtain ⟨member, named⟩ := facts.found _ _ _ found
   obtain ⟨begunMember, begunFlag, begunId, reservation⟩ := facts.startReserved state occurrence sourceType member
   obtain ⟨begunScope, reservedScopes, begunElement, reservedInstances⟩ := reservation
-  have closedFormed := pipeline.startReserved _ state occurrence sourceType holds.1 member (named ▸ free)
+  have closedFormed := pipeline.startReserved _ state occurrence sourceType holds.1 member
+    ⟨named ▸ free, unstaged occurrence member named⟩ (named ▸ origin.mono fun _ held => held.1)
   rw [named] at closedFormed
   have startedKept := holds.2.step holds.1 (startReserved_frame holds.1 member sourceType)
   have closedKept : EndsKept b none ((state.startReserved occurrence sourceType).1.closeOwnItems id) := by
@@ -299,20 +300,30 @@ theorem complete_ends {hooks : Hooks} {b : State} {src : Program → State → P
   subst made
   have inClosed := closedFrame.begun _ begunMember begunFlag
   obtain ⟨leftHolds, leftFrame, detached⟩ := (contract none).leave _ _ _ _ ⟨closedFormed, closedKept⟩ inClosed leaving
-  have stands : ScopeStands left (state.startReserved occurrence sourceType).2.scope := by
+  have begunLeft := leftFrame.begun _ inClosed begunFlag
+  have offers : ∀ program s count, EndsInv b none program s →
+      EndsInv b none program { s with draft := { s.draft with offered := count } } := fun _ _ count held =>
+    ⟨phases.offered _ _ count held.1, held.2.unmoved rfl rfl ⟨rfl, rfl⟩ (.refl _) (.refl _)⟩
+  rcases heard with out | ⟨offered, heard⟩
+  · exact listensOut_keeps (contract none) offers leftHolds begunLeft begunFlag out
+  obtain ⟨_, written, through, heard⟩ := heard
+  obtain ⟨_, writing, finishes⟩ := heard
+  obtain ⟨offeredHolds, offeredFrame, hung⟩ := listensThrough_keeps (contract none) offers leftHolds begunLeft begunFlag through
+  have stands : ScopeStands offered (state.startReserved occurrence sourceType).2.scope := by
     obtain ⟨entry, inside, same⟩ := phases.housed _ state occurrence holds.1 member
     refine ⟨entry, ?_, same.trans begunScope.symm⟩
-    rw [leftFrame.scopes, closedFrame.scopes, reservedScopes]
+    rw [offeredFrame.scopes, leftFrame.scopes, closedFrame.scopes, reservedScopes]
     exact inside
-  obtain ⟨writtenHolds, writtenFrame⟩ := (contract none).writeOutputs _ _ _ _ _ _ leftHolds stands writing
+  obtain ⟨writtenHolds, writtenFrame⟩ := (contract none).writeOutputs _ _ _ _ _ _ offeredHolds stands writing
   have identity : (state.startReserved occurrence sourceType).2.id = id := begunId.trans named
-  have free : ∀ (frame : State), (∀ item ∈ itemList frame.openItems, item ∈ itemList left.openItems) →
+  have free : ∀ (frame : State), (∀ item ∈ itemList frame.openItems, item ∈ itemList offered.openItems) →
       ∀ item ∈ itemList frame.openItems, item.id.occurrence ≠ (state.startReserved occurrence sourceType).2.id ∧
         item.attachedTo ≠ some (state.startReserved occurrence sourceType).2.id := fun frame within item member => by
     rw [identity]
-    have inLeft := within item member
-    exact ⟨closedFree item (leftFrame.items item inLeft), identity ▸ detached item inLeft⟩
-  have inWritten := writtenFrame.begun _ (leftFrame.begun _ inClosed begunFlag) begunFlag
+    obtain ⟨old, inLeft, same, on⟩ := hung item (within item member)
+    rw [← same, ← on]
+    exact ⟨closedFree old (leftFrame.items old inLeft), identity ▸ detached old inLeft⟩
+  have inWritten := writtenFrame.begun _ (offeredFrame.occurrences _ begunLeft) begunFlag
   -- The source, carried from the state the completion ran on to every later state of the pipeline.
   have toWritten : ∀ (later : State), (Laws.State.Keyed.Sub later.slots.instances written.slots.instances) →
       (∀ entry ∈ later.scopes, entry ∈ written.scopes) →
@@ -320,11 +331,11 @@ theorem complete_ends {hooks : Hooks} {b : State} {src : Program → State → P
     fun later instances scopes => (((source occurrence member named).chosen
       (by rw [← begunElement]; exact (contract none).select _ _ _ _ _ choosing)).shrink
       (by
-        have := closedFrame.instances.trans (leftFrame.instances.trans (writtenFrame.instances.trans instances))
+        have := closedFrame.instances.trans (leftFrame.instances.trans ((offeredFrame.slots ▸ writtenFrame.instances).trans instances))
         rwa [reservedInstances] at this)
       (fun entry inside => by
         have := scopes entry inside
-        rwa [writtenFrame.scopes, leftFrame.scopes, closedFrame.scopes, reservedScopes] at this)
+        rwa [writtenFrame.scopes, offeredFrame.scopes, leftFrame.scopes, closedFrame.scopes, reservedScopes] at this)
       begunId begunElement begunScope).mono (sourced ctx.program)
   cases finishes with
   | raised continuing =>
@@ -360,19 +371,21 @@ theorem complete_ends {hooks : Hooks} {b : State} {src : Program → State → P
         (Laws.State.scopeMap_of_scopes retainedHolds.1.distinct.scopesKeyed writtenHolds.1.distinct.scopesKeyed retainedFrame.scopes)
         (retainedHolds.2.instanceId.trans writtenHolds.2.instanceId.symm) _)
     rw [Laws.State.keyOf_eq, ← keyed]
-    exact ⟨pipeline.recordEnd _ _ _ _ continuedFormed, continuedKept.record .completed⟩
+    exact ⟨pipeline.recordEnd _ _ _ _ continuedFormed, continuedKept.record _⟩
 
 /-! ### The draft a micro-step leaves -/
 
-/-- A moved token's micro-step is its arrival's or its deferred begin's. -/
+/-- A moved token's micro-step is its arrival's, its deferred begin's or its deferred action's. -/
 theorem moveToken_microStep {hooks : Hooks} {ctx : Ctx} {unit : UnitKey} {token : Token} {state after : State}
     (ran : moveToken hooks ctx unit token state = .ok after) :
     ∃ cause element owner body, microStep hooks ctx unit cause element owner body state = .ok after := by
   cases token with
   | flow => exact ⟨_, _, _, _, moveToken_flow ran⟩
   | begin => exact ⟨_, _, _, _, moveToken_begin ran⟩
+  | deferred => exact ⟨_, _, _, _, moveToken_deferred ran⟩
 
-/-- Every closure micro-step is a micro-step: a moved token's is its arrival's or its deferred begin's. -/
+/-- Every closure micro-step is a micro-step: a moved token's is its arrival's, its deferred
+begin's or its deferred action's. -/
 theorem ClosureStep.microStep {hooks : Hooks} {ctx : Ctx} {log : RunLog} {unit : UnitKey} {state after : State}
     (step : ClosureStep hooks ctx log unit state after) :
     ∃ cause element owner body start,
@@ -384,73 +397,52 @@ theorem ClosureStep.microStep {hooks : Hooks} {ctx : Ctx} {log : RunLog} {unit :
     obtain ⟨body, moved⟩ := rest₁
     exact ⟨cause, element, owner, body, _, moved⟩
   | idle _ _ _ _ _ ran => exact ⟨_, _, _, _, _, ran⟩
-  | reoffer _ _ _ _ _ _ ran => exact ⟨_, _, _, _, _, ran⟩
+  | join _ _ _ ran => exact ⟨_, _, _, _, _, ran⟩
   | finish _ _ _ _ _ _ _ ran => exact ⟨_, _, _, _, _, ran⟩
 
 /-- A committed micro-step leaves a draft `keeps` holds of when it holds of the empty draft and the hooks
 `Step.conclude` runs once it has journalled the draft, `Hooks.cancelled` and `Hooks.written`, keep it. -/
 theorem microStep_draft {hooks : Hooks} {keeps : Draft → Prop} (empty : keeps {})
-    (cancelled : ∀ ctx occurrence state after, keeps state.draft → hooks.cancelled ctx occurrence state = .ok after →
-      keeps after.draft)
     (written : ∀ ctx writes state after, keeps state.draft → hooks.written ctx writes state = .ok after →
       keeps after.draft)
     {ctx : Ctx} {unit : UnitKey} {cause : Cause} {element : Option ElementId} {owner : ScopeOccurrenceId}
     {body : State → Outcome} {state after : State} (ran : microStep hooks ctx unit cause element owner body state = .ok after) : keeps after.draft := by
   obtain ⟨_, _, _, ⟨_, _, _, concluded⟩⟩ := microStep_ok ran
-  obtain ⟨notified, written', grouped, rest₁⟩ := conclude_ok concluded
-  obtain ⟨notifying, writing, _, rfl⟩ := rest₁
-  have fold : ∀ (occurrences : List Occurrence) (start finish : State), keeps start.draft →
-      occurrences.foldlM (fun state occurrence => hooks.cancelled ctx occurrence state) start = .ok finish →
-      keeps finish.draft := by
-    intro occurrences
-    induction occurrences with
-    | nil =>
-      intro start finish kept folded
-      simp only [List.foldlM_nil] at folded
-      exact (Except.ok.inj folded) ▸ kept
-    | cons occurrence rest ih =>
-      intro start finish kept folded
-      simp only [List.foldlM_cons] at folded
-      obtain ⟨mid, told, folded⟩ := bind_ok folded
-      exact ih mid finish (cancelled _ _ _ _ kept told) folded
+  obtain ⟨_, concluded⟩ := conclude_ok concluded
+  obtain ⟨written', grouped, _, concluded⟩ := concluded
+  obtain ⟨writing, _, rfl⟩ := concluded
   rw [Laws.State.queueBatch_grouped_eq]
   exact (show keeps written'.draft from writing.keeps (P := fun t => keeps t.draft)
-    (fun _ wrote => written _ _ _ _ (fold _ _ _ empty notifying) wrote)
+    (fun _ wrote => written _ _ _ _ empty wrote)
     fun t _ kept => by rw [Laws.State.signal_eq]; exact kept)
 
 /-- A committed micro-step leaves no end fact in the draft when the hooks `Step.conclude` runs once it has journalled the
 draft, `Hooks.cancelled` and `Hooks.written`, add none to a draft without any. -/
 theorem microStep_drafts {hooks : Hooks}
-    (cancelled : ∀ ctx occurrence state after, state.draft.ended = [] → hooks.cancelled ctx occurrence state = .ok after →
-      after.draft.ended = [])
     (written : ∀ ctx writes state after, state.draft.ended = [] → hooks.written ctx writes state = .ok after →
       after.draft.ended = [])
     {ctx : Ctx} {unit : UnitKey} {cause : Cause} {element : Option ElementId} {owner : ScopeOccurrenceId}
     {body : State → Outcome} {state after : State} (ran : microStep hooks ctx unit cause element owner body state = .ok after) : after.draft.ended = [] :=
-  microStep_draft (keeps := (·.ended = [])) rfl cancelled written ran
+  microStep_draft (keeps := (·.ended = [])) rfl written ran
 
 /-- PD2: a committed micro-step leaves the draft's Ready list empty when `Hooks.cancelled` and `Hooks.written` hold
 nothing, so the next micro-step's Ready list (`Laws.Hooks.hold_ready`) names only the occurrences that micro-step
 holds. -/
 theorem microStep_ready {hooks : Hooks}
-    (cancelled : ∀ ctx occurrence state after, state.draft.ready = [] → hooks.cancelled ctx occurrence state = .ok after →
-      after.draft.ready = [])
     (written : ∀ ctx writes state after, state.draft.ready = [] → hooks.written ctx writes state = .ok after →
       after.draft.ready = [])
     {ctx : Ctx} {unit : UnitKey} {cause : Cause} {element : Option ElementId} {owner : ScopeOccurrenceId}
     {body : State → Outcome} {state after : State} (ran : microStep hooks ctx unit cause element owner body state = .ok after) : after.draft.ready = [] :=
-  microStep_draft (keeps := (·.ready = [])) rfl cancelled written ran
+  microStep_draft (keeps := (·.ready = [])) rfl written ran
 
 /-- A committed micro-step leaves the draft's activations empty when `Hooks.cancelled` and `Hooks.written` record none,
 so the next micro-step's `activated` list (`Laws.Step.recordActivation_activated`) names only the occurrences it releases. -/
 theorem microStep_activated {hooks : Hooks}
-    (cancelled : ∀ ctx occurrence state after, state.draft.activated = [] →
-      hooks.cancelled ctx occurrence state = .ok after → after.draft.activated = [])
     (written : ∀ ctx writes state after, state.draft.activated = [] → hooks.written ctx writes state = .ok after →
       after.draft.activated = [])
     {ctx : Ctx} {unit : UnitKey} {cause : Cause} {element : Option ElementId} {owner : ScopeOccurrenceId}
     {body : State → Outcome} {state after : State} (ran : microStep hooks ctx unit cause element owner body state = .ok after) :
     after.draft.activated = [] :=
-  microStep_draft (keeps := (·.activated = [])) rfl cancelled written ran
+  microStep_draft (keeps := (·.activated = [])) rfl written ran
 
 end Kernel.Laws.Step

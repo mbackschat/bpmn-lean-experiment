@@ -56,11 +56,19 @@ theorem command_eq {hooks : Hooks} {ctx : Ctx} {data : CommandInput} {state : St
           match item? ctx state ref (·.jobSuspension?) with
           | none => .error (.rejected "unknown-job")
           | some _ => .error (.unsupported "suspension-job")
+      let job (act : OpenItem → Outcome) : Outcome := atOccurrence fun ref =>
+        match item? ctx state ref (·.jobSuspension?) with
+        | none => .error (.rejected "unknown-job")
+        | some item => act item
       match data.action with
       | .completeUserTask values => userTask fun item =>
         match (ctx.program.element? item.element).bind (·.activity?) with
         | some (header, payload) => hooks.completeUserTask ctx header payload item values state
         | none => .error (.semanticFailure .invariant "activity-item-without-activity")
+      | .updateUserTask update => atOccurrence fun ref =>
+        match itemDetail? ctx state ref (·.userTask) with
+        | none => .error (.rejected "unknown-user-task")
+        | some (item, task) => hooks.updateUserTask ctx item task update state
       | .retryIncident generation retries dueMs => incident fun item current _ =>
         if retries != 1 then .error (.rejected "incident-retry-count")
         else if dueMs.isSome then .error (.rejected "incident-retry-due")
@@ -74,12 +82,54 @@ theorem command_eq {hooks : Hooks} {ctx : Ctx} {data : CommandInput} {state : St
         else if cancellable then hooks.cancelIncidentProcess ctx state
         else .error (.rejected "incident-process-cancellation-unavailable")
       | .setVariables values isLocal =>
-        admitValues ctx.program.options.bounds (values.map (·.2)) *> variables isLocal fun scope => .write scope values .outward
-      | .removeVariables names isLocal => variables isLocal fun scope => .remove scope names
+        admitValues ctx.program.options.bounds (values.map (·.2)) *> variables isLocal fun scope =>
+          .write scope values { rule := .outward, source := .command }
+      | .removeVariables names isLocal => variables isLocal fun scope => .remove scope names .command
       | .raiseError .. => userTask fun _ => .error (.unsupported "user-task-raise-error")
       | .raiseEscalation .. => userTask fun _ => .error (.unsupported "user-task-raise-escalation")
-      | .suspend | .activate => suspension := by
+      | .suspend | .activate => suspension
+      | .modify _ skipCustomListeners skipIoMappings =>
+        match data.subject with
+        | .occurrence _ => .error (.rejected "command-subject-occurrence")
+        | .processInstance _ =>
+          if skipCustomListeners then .error (.unsupported "instance-modification-skip-custom-listeners")
+          else if skipIoMappings then .error (.unsupported "instance-modification-skip-io-mappings")
+          else .error (.unsupported "instance-modification")
+      | .setJobDuedate dueMs cascade => job fun item =>
+        if dueMs.isNone then .error (.unsupported "job-due-null")
+        else if item.kind.view.effect.isSome then .error (.unsupported "job-due-effect")
+        else if !cascade && (item.kind.view.recurrence.bind Timer.periodMs?).isSome then .error (.unsupported "job-due-cascade")
+        else .error (.unsupported "job-due-date")
+      | .recalculateJobDuedate creationDateBased => job fun item =>
+        if item.kind.view.timer.isNone then .error (.rejected "job-not-timer")
+        else if creationDateBased then .error (.unsupported "job-due-creation")
+        else .error (.unsupported "job-due-recalculate")
+      | .deleteJob => job fun _ => .error (.unsupported "job-delete")
+      | .createIncident .. =>
+        match data.subject with
+        | .processInstance _ => .error (.unsupported "incident-create-instance")
+        | .occurrence ref =>
+          match occurrenceOf? ctx state ref with
+          | none => .error (.rejected "unknown-occurrence")
+          | some _ => .error (.unsupported "incident-create")
+      | .resolveIncident _ => incident fun _ _ _ => .error (.unsupported "incident-resolve")
+      | .migrate _ =>
+        match data.subject with
+        | .occurrence _ => .error (.rejected "command-subject-occurrence")
+        | .processInstance _ => .error (.unsupported "instance-migration") := by
   unfold command atActivity; rfl
+
+/-- A User Task's item a command finds stands at an Activity (`Laws.State.Sited`), so `Step.atActivity` runs on it:
+its `activity-item-without-activity` failure is unreachable from a well-formed state, though the code keeps the check. -/
+theorem atActivity_found {ctx : Ctx} {state : State} {ref : OccurrenceRef} {item : OpenItem}
+    (formed : Laws.State.WellFormed ctx.program state) (found : item? ctx state ref (·.userTask) = some item)
+    (onActivity : Header → ActivityPayload → Outcome) :
+    ∃ header payload, atActivity ctx item onActivity = onActivity header payload := by
+  obtain ⟨⟨header, payload⟩, typed⟩ := Option.isSome_iff_exists.mp
+    (((formed.sited item (Laws.Hooks.item?_mem found)).1.userTask (Laws.Hooks.item?_view found)))
+  unfold atActivity
+  rw [typed]
+  exact ⟨header, payload, rfl⟩
 
 theorem deliverEffectResult_eq {hooks : Hooks} {ctx : Ctx} {data : EffectInput} {state : State} :
     deliverEffectResult hooks ctx data state =
@@ -87,7 +137,7 @@ theorem deliverEffectResult_eq {hooks : Hooks} {ctx : Ctx} {data : EffectInput} 
       | none => .error (.rejected "unknown-effect")
       | some item =>
         if ((item.kind.view.effect.bind (·.dueMs)).any (state.logicalTimeMs < ·)) then .error (.rejected "job-not-due")
-        else hooks.effectResult ctx item data.outcome state := by
+        else hooks.effectResult ctx item data.outcome state >>= offerBegun hooks ctx := by
   unfold deliverEffectResult; rfl
 
 /-- An item one of a Timer firing's three lookups finds is open. -/
@@ -122,9 +172,11 @@ theorem admitIssuer_error {bounds : Bounds} {tag : InputTag} {issuer : Option Is
 
 /-- What an input states besides its payload, its issuing user and its ranking of competing Conditional items, fails
 only by being rejected. -/
-theorem admitHead_error {hooks : Hooks} {ctx : Ctx} {tag : InputTag} {failure : Failure}
-    (ran : admitHead hooks ctx tag = .error failure) : ∃ code, failure = .rejected code := by
+theorem admitHead_error {hooks : Hooks} {ctx : Ctx} {tag : InputTag} {transients : List TransientMark} {failure : Failure}
+    (ran : admitHead hooks ctx tag transients = .error failure) : ∃ code, failure = .rejected code := by
   unfold admitHead at ran
+  split at ran
+  · exact ⟨_, (Except.error.inj ran).symm⟩
   simp only [bind, Except.bind] at ran
   split at ran
   · rename_i issued
@@ -156,6 +208,60 @@ theorem advanceClock_ok {at? : Option Nat} {state after : State} (ran : advanceC
     · simp at ran
     · exact .inr ⟨_, (Except.ok.inj ran).symm⟩
 
+/-- The state a root start begins or stands its job in, from `state` (`Step.openRootStart`): the trigger's values, their
+write and the opening of the root's Event Sub-Process starts, in order. -/
+@[expose] def RootOpened (hooks : Hooks) (ctx : Ctx) (payload : StartPayload) (trigger : StartTrigger) (state opened : State) : Prop :=
+  ∃ started values written, hooks.startValues ctx payload trigger state = .ok (started, values) ∧
+    hooks.writeOutputs ctx State.root values { rule := .outward, source := started.scopeSource State.root } started = .ok written ∧
+    hooks.openRoot ctx written = .ok opened
+
+/-- What a root start does before its start Event begins or stands ran in the root, which stood. -/
+theorem openRootStart_ok {hooks : Hooks} {ctx : Ctx} {payload : StartPayload} {trigger : StartTrigger}
+    {state opened : State} (ran : openRootStart hooks ctx payload trigger state = .ok opened) :
+    ScopeStands state State.root ∧ RootOpened hooks ctx payload trigger state opened := by
+  rw [openRootStart_eq] at ran
+  obtain ⟨_, required, ran⟩ := bind_ok ran
+  obtain ⟨⟨started, values⟩, valued, ran⟩ := bind_ok ran
+  obtain ⟨written, wrote, opens⟩ := bind_ok ran
+  exact ⟨requireScope_stands required, started, values, written, valued, wrote, opens⟩
+
+/-- A start stood as a job ran in the root, which stood. -/
+theorem standRoot_ok {hooks : Hooks} {ctx : Ctx} {start : ElementId} {payload : StartPayload} {trigger : StartTrigger}
+    {state next : State} (ran : standRoot hooks ctx start payload trigger state = .ok next) :
+    ScopeStands state State.root ∧ ∃ opened, RootOpened hooks ctx payload trigger state opened ∧
+      hooks.standBefore ctx start none State.root (markOffered .ran opened opened) = .ok next := by
+  rw [standRoot_eq] at ran
+  obtain ⟨opened, opening, ran⟩ := bind_ok ran
+  obtain ⟨stands, rooted⟩ := openRootStart_ok opening
+  exact ⟨stands, opened, rooted, ran⟩
+
+/-- A start input's work stands the start as a job, or, once the root is open, runs the process's start listeners,
+evaluates the root's Conditional starts and begins the start unless a firing interrupted the root; either way the start
+is one the root declares (`Program.rootStart?`). -/
+theorem beginRoot_ok {hooks : Hooks} {ctx : Ctx} {start : ElementId} {trigger : StartTrigger} {state next : State}
+    (ran : beginRoot hooks ctx start trigger state = .ok next) :
+    (∃ payload, standRoot hooks ctx start payload trigger state = .ok next) ∨
+      ∃ payload opened, ctx.program.rootStart? start = some payload ∧ ScopeStands state State.root ∧
+        RootOpened hooks ctx payload trigger state opened ∧ ∃ heard evaluated interrupted,
+        hooks.processListen ctx .start opened = .ok heard ∧
+        hooks.evaluateRoot ctx heard = .ok (evaluated, interrupted) ∧
+        (next = markOffered .ran heard evaluated ∨ begin hooks ctx { element := start, scope := State.root } evaluated = .ok next) := by
+  rw [beginRoot_eq] at ran
+  split at ran
+  · cases ran
+  · rename_i payload rooted
+    split at ran
+    · exact .inl ⟨_, ran⟩
+    · obtain ⟨opened, opening, ran⟩ := bind_ok ran
+      obtain ⟨stands, opened'⟩ := openRootStart_ok opening
+      obtain ⟨heard, listened, ran⟩ := bind_ok ran
+      obtain ⟨⟨evaluated, interrupted⟩, evaluation, ran⟩ := bind_ok ran
+      refine .inr ⟨payload, opened, rooted, stands, opened', heard, evaluated, interrupted, listened, evaluation, ?_⟩
+      dsimp only at ran
+      split at ran
+      · exact .inl (Except.ok.inj ran).symm
+      · exact .inr ran
+
 /-- A committed input on a running instance ran its transition as one micro-step, from the instance's state with an
 empty journal and intents and the clock advanced to the input's time; then the closure settled, and the journal was put
 in run order. -/
@@ -186,8 +292,8 @@ theorem onRunning_ok {hooks : Hooks} {ctx : Ctx} {input : Input} {before : Optio
 theorem step_ok {hooks : Hooks} {program : Program} {before : Option State} {input : Input} {after : State}
     (ran : step hooks program before input = .ok after) :
     (∃ payload, input = .start payload ∧ before = none ∧ StartRan hooks program payload after) ∨
-      ∃ running transition, RunsTransition hooks (inputCtx hooks program input) transition ∧
-        onRunning hooks (inputCtx hooks program input) running before transition = .ok after := by
+      ∃ running transition, RunsTransition hooks (inputCtx hooks program before input) transition ∧
+        onRunning hooks (inputCtx hooks program before input) running before transition = .ok after := by
   rw [step_eq] at ran
   split at ran
   · rename_i payload
@@ -208,22 +314,23 @@ theorem step_ok {hooks : Hooks} {program : Program} {before : Option State} {inp
     exact ⟨item, fired, .inr ⟨_, picked⟩, fire⟩
   · rename_i data
     dsimp only at ran
-    have fires : RunsTransition hooks (inputCtx hooks program (.timerFire data)) fun state =>
-        match (item? (inputCtx hooks program (.timerFire data)) state data.occurrence (·.deadlineMs) <|>
-            item? (inputCtx hooks program (.timerFire data)) state data.occurrence (·.job)) <|> item? (inputCtx hooks program (.timerFire data)) state data.occurrence (·.timer) with
+    have fires : RunsTransition hooks (inputCtx hooks program before (.timerFire data)) fun state =>
+        match timerItem? (inputCtx hooks program before (.timerFire data)) state data.occurrence with
         | none => .error (.rejected "unknown-timer")
-        | some item => fireItem hooks (inputCtx hooks program (.timerFire data)) item (.timer data.logicalTimeMs) state :=
+        | some item => fireItem hooks (inputCtx hooks program before (.timerFire data)) item (.timer data.logicalTimeMs) state :=
       .inr (.inr (.inr fun state after transition => by
         dsimp only at transition
         split at transition
         · simp at transition
-        · exact ⟨_, _, .inl (item?_orElse3_mem ‹_›), transition⟩))
-    rcases jobRun_ok ran with ran | ran
+        · rename_i found
+          rw [timerItem?_eq] at found
+          exact ⟨_, _, .inl (item?_orElse3_mem found), transition⟩))
+    rcases jobRun_ok ran with ran | ⟨_, _, ran⟩
     · exact .inr ⟨_, _, fires, ran⟩
-    · exact .inr ⟨_, _, .inr (.inr (.inl ⟨_, rfl⟩)), ran⟩
+    · exact .inr ⟨_, _, .inr (.inr (.inl ⟨_, _, _, rfl⟩)), ran⟩
   · obtain ⟨reported, ran⟩ := effectContinuation_ok ran
     exact .inr ⟨_, _, .inr (.inl ⟨reported, rfl⟩), ran⟩
-  · simp at ran
+  · unfold cancelInstance at ran; (repeat' split at ran) <;> simp at ran
 
 /-- Queued work whose scope occurrence is gone fails its closure micro-step with `queued-work-scope-gone`, after a
 transaction boundary too: the input's outcome is that invariant failure, never `unsupported` (#121, #148), for a unit
@@ -260,7 +367,7 @@ theorem onRunning_rejects {hooks : Hooks} {ctx : Ctx} {input : Input} {state : S
     | ok start =>
       have agrees : Agrees state start := by
         rcases advanceClock_ok clock with rfl | ⟨_, rfl⟩ <;> exact ⟨rfl, Laws.State.items_congr rfl, rfl, rfl⟩
-      cases chose : admitHead hooks ctx (inputHead input).1 with
+      cases chose : admitHead hooks ctx (inputHead input).1 (inputHead input).2.2.2.2 with
       | error failure =>
         obtain ⟨code, rfl⟩ := admitHead_error chose
         exact ⟨code, by simp [bind, Except.bind]⟩
@@ -279,20 +386,20 @@ theorem step_unknown {hooks : Hooks} {program : Program} {state : State} {input 
       itemList s.openItems = itemList state.openItems → s.scopeMap = state.scopeMap → s.instanceId = state.instanceId →
       occurrenceOf? ctx s ref = none ∧ ∀ {α : Type} (detail : WaitView → Option α), itemDetail? ctx s ref detail = none) :
     ∃ code, step hooks program (some state) input = .error (.rejected code) := by
-  have lookups : ∀ s, Agrees state s → occurrenceOf? (inputCtx hooks program input) s ref = none ∧
-      ∀ {α : Type} (detail : WaitView → Option α), itemDetail? (inputCtx hooks program input) s ref detail = none :=
+  have lookups : ∀ s, Agrees state s → occurrenceOf? (inputCtx hooks program (some state) input) s ref = none ∧
+      ∀ {α : Type} (detail : WaitView → Option α), itemDetail? (inputCtx hooks program (some state) input) s ref detail = none :=
     fun s ⟨o, i, sc, id⟩ => unknown _ s inputCtx_program o i sc id
   have itemNone : ∀ s, Agrees state s → ∀ {α : Type} (detail : WaitView → Option α),
-      item? (inputCtx hooks program input) s ref detail = none := fun s agrees _ detail =>
+      item? (inputCtx hooks program (some state) input) s ref detail = none := fun s agrees _ detail =>
     Laws.Hooks.item?_none ((lookups s agrees).2 detail)
   rcases addressed with ⟨data, rfl, subject⟩ | ⟨data, rfl, rfl⟩ | ⟨data, rfl, rfl⟩
   · rw [step_eq]
     refine onRunning_rejects fun s agrees => ?_
     rw [command_eq]
     have items : ∀ {α : Type} (detail : WaitView → Option α),
-        item? (inputCtx hooks program (.command data)) s ref detail = none := itemNone s agrees
+        item? (inputCtx hooks program (some state) (.command data)) s ref detail = none := itemNone s agrees
     have details : ∀ {α : Type} (detail : WaitView → Option α),
-        itemDetail? (inputCtx hooks program (.command data)) s ref detail = none := (lookups s agrees).2
+        itemDetail? (inputCtx hooks program (some state) (.command data)) s ref detail = none := (lookups s agrees).2
     have occurrences := (lookups s agrees).1
     simp only [inputCtx] at items details occurrences
     cases data.action with
@@ -303,25 +410,28 @@ theorem step_unknown {hooks : Hooks} {program : Program} {state : State} {input 
       simp only [subject, occurrences, SeqRight.seqRight, Except.bind]
       split
       · rename_i failure failed
-        exact ⟨"value-outside-domain", by rw [Laws.Hooks.admitValues_error failed]⟩
+        exact ⟨"value-outside-domain", by rw [Laws.State.admitValues_error failed]⟩
       · simp
     | removeVariables names isLocal => simp [subject, occurrences]
     | raiseError code message variables => simp [subject, items]
     | raiseEscalation code variables => simp [subject, items]
-    | suspend => simp [subject, items]
+    | suspend | modify _ _ _ | migrate _ => simp [subject, items]
     | activate => simp [subject, items]
+    | setJobDuedate _ _ | recalculateJobDuedate _ | deleteJob => simp [subject, items]
+    | createIncident _ _ _ => simp [subject, occurrences]
+    | resolveIncident _ => simp [subject, details]
+    | updateUserTask _ => simp [subject, details]
   · rw [step_eq]
-    have fired : ∃ code, onRunning hooks (inputCtx hooks program (.timerFire data)) (.timerFire data) (some state)
-        (fun now => match (item? (inputCtx hooks program (.timerFire data)) now data.occurrence (·.deadlineMs) <|>
-            item? (inputCtx hooks program (.timerFire data)) now data.occurrence (·.job)) <|> item? (inputCtx hooks program (.timerFire data)) now data.occurrence (·.timer) with
+    have fired : ∃ code, onRunning hooks (inputCtx hooks program (some state) (.timerFire data)) (.timerFire data) (some state)
+        (fun now => match timerItem? (inputCtx hooks program (some state) (.timerFire data)) now data.occurrence with
           | none => .error (.rejected "unknown-timer")
-          | some item => fireItem hooks (inputCtx hooks program (.timerFire data)) item (.timer data.logicalTimeMs) now) =
+          | some item => fireItem hooks (inputCtx hooks program (some state) (.timerFire data)) item (.timer data.logicalTimeMs) now) =
         .error (.rejected code) := by
       apply onRunning_rejects
       intro s agrees
       have items : ∀ {α : Type} (detail : WaitView → Option α),
-          item? (inputCtx hooks program (.timerFire data)) s data.occurrence detail = none := itemNone s agrees
-      simp [items]
+          item? (inputCtx hooks program (some state) (.timerFire data)) s data.occurrence detail = none := itemNone s agrees
+      simp [timerItem?_eq, items]
     exact rejected_jobRun fired
   · rw [step_eq]
     apply rejected_effectContinuation
@@ -329,7 +439,7 @@ theorem step_unknown {hooks : Hooks} {program : Program} {state : State} {input 
     apply onRunning_rejects
     intro s agrees
     have items : ∀ {α : Type} (detail : WaitView → Option α),
-        item? (inputCtx hooks program (.effectResult data)) s data.occurrence detail = none := itemNone s agrees
+        item? (inputCtx hooks program (some state) (.effectResult data)) s data.occurrence detail = none := itemNone s agrees
     simp only [inputCtx] at items
     simp [deliverEffectResult_eq, addressed, items]
 
@@ -341,7 +451,7 @@ theorem step_refusesValues {hooks : Hooks} {program : Program} {before : Option 
       ∃ payload : CommandInput, input = .command payload ∧ ∃ isLocal, payload.action = .setVariables values isLocal)
     (refused : admitValues program.options.bounds (values.map (·.2)) = .error failure) :
     ∃ code, step hooks program before input = .error (.rejected code) := by
-  have rejected := Laws.Hooks.admitValues_error refused
+  have rejected := Laws.State.admitValues_error refused
   subst rejected
   rcases submits with ⟨payload, rfl, rfl⟩ | ⟨payload, rfl, isLocal, action⟩
   · rw [step_eq]
@@ -355,7 +465,7 @@ theorem step_refusesValues {hooks : Hooks} {program : Program} {before : Option 
     | some state =>
       refine onRunning_rejects fun s _ => ⟨"value-outside-domain", ?_⟩
       rw [command_eq]
-      simp [action, issuerContext_program, refused, SeqRight.seqRight, Except.bind]
+      simp [action, withTakeOrder_program, issuerContext_program, refused, SeqRight.seqRight, Except.bind]
 
 theorem command_ok {hooks : Hooks} {ctx : Ctx} {data : CommandInput} {state after : State}
     (ran : command hooks ctx data state = .ok after) : Commands hooks ctx state after := by
@@ -368,7 +478,11 @@ theorem command_ok {hooks : Hooks} {ctx : Ctx} {data : CommandInput} {state afte
       obtain ⟨_, _, ran⟩ := bind_ok ran
       simp at ran
     | completeUserTask _ | retryIncident _ _ _ | cancelIncidentProcess _ | removeVariables _ _ | raiseError _ _ _
-    | raiseEscalation _ _ | suspend | activate => simp [subject, action] at ran
+    | raiseEscalation _ _ | suspend | activate | setJobDuedate _ _ | recalculateJobDuedate _ | deleteJob
+    | createIncident _ _ _ | resolveIncident _ | updateUserTask _ | migrate _ => simp [subject, action] at ran
+    | modify _ _ _ =>
+      simp only [subject, action] at ran
+      (repeat' split at ran) <;> simp at ran
   | occurrence ref =>
     cases action : data.action with
     | completeUserTask values =>
@@ -378,7 +492,7 @@ theorem command_ok {hooks : Hooks} {ctx : Ctx} {data : CommandInput} {state afte
       | some item =>
         simp only [found] at ran
         split at ran
-        · exact .completeUserTask (Laws.Hooks.item?_mem found) ‹_› ran
+        · exact .completeUserTask (Laws.Hooks.item?_mem found) (Laws.Hooks.item?_view found) ‹_› ran
         · simp at ran
     | retryIncident generation retries dueMs =>
       simp only [subject, action] at ran
@@ -420,19 +534,55 @@ theorem command_ok {hooks : Hooks} {ctx : Ctx} {data : CommandInput} {state afte
     | raiseEscalation code variables =>
       simp only [subject, action] at ran
       split at ran <;> simp at ran
+    | modify instructions skipCustomListeners skipIoMappings =>
+      simp only [subject, action] at ran
+      (repeat' split at ran) <;> simp at ran
+    | setJobDuedate _ _ | recalculateJobDuedate _ | deleteJob | createIncident _ _ _ | resolveIncident _ =>
+      simp only [subject, action] at ran
+      repeat' split at ran
+      all_goals simp at ran
+    | migrate plan => simp [subject, action] at ran
     | suspend | activate =>
       simp only [subject, action] at ran
       split at ran <;> simp at ran
+    | updateUserTask update =>
+      simp only [subject, action] at ran
+      split at ran
+      · simp at ran
+      · rename_i found
+        exact .updateUserTask (Laws.Hooks.itemDetail?_mem found) (Laws.Hooks.itemDetail?_view found) ran
 
 theorem deliverEffectResult_ok {hooks : Hooks} {ctx : Ctx} {data : EffectInput} {state after : State}
     (ran : deliverEffectResult hooks ctx data state = .ok after) :
-    ∃ item ∈ itemList state.openItems, item.kind.view.effect.isSome = true ∧
-      hooks.effectResult ctx item data.outcome state = .ok after := by
+    ∃ item ∈ itemList state.openItems, item.kind.view.effect.isSome = true ∧ ∃ result,
+      hooks.effectResult ctx item data.outcome state = .ok result ∧ offerBegun hooks ctx result = .ok after := by
   rw [deliverEffectResult_eq] at ran
   split at ran
   · simp at ran
   · split at ran
     · simp at ran
-    · exact ⟨_, Laws.Hooks.item?_mem ‹_›, Laws.Hooks.item?_view ‹_›, ran⟩
+    · rename_i item found _
+      cases resulted : hooks.effectResult ctx item data.outcome state with
+      | error => simp [resulted, bind, Except.bind] at ran
+      | ok result =>
+        simp only [resulted, bind, Except.bind] at ran
+        exact ⟨_, Laws.Hooks.item?_mem found, Laws.Hooks.item?_view found, result, resulted, ran⟩
+
+/-! ## Which hook a fired item goes to -/
+
+/-- A fired item that holds no job and stands off an Activity goes to `Hooks.trigger`. -/
+theorem fireItem_trigger {hooks : Hooks} {ctx : Ctx} {item : OpenItem} {fired : Fired} {state : State}
+    (unjobbed : item.kind.view.job = none) (unactive : (ctx.program.element? item.element).bind (·.activity?) = none) :
+    fireItem hooks ctx item fired state = hooks.trigger ctx item fired state := by
+  rw [fireItem_eq, unjobbed, unactive]
+  rfl
+
+/-- One at an Activity goes to `Hooks.triggerActivity`. -/
+theorem fireItem_activity {hooks : Hooks} {ctx : Ctx} {item : OpenItem} {fired : Fired} {state : State} {header : Header}
+    {payload : ActivityPayload} (unjobbed : item.kind.view.job = none)
+    (active : (ctx.program.element? item.element).bind (·.activity?) = some (header, payload)) :
+    fireItem hooks ctx item fired state = hooks.triggerActivity ctx header payload item fired state := by
+  rw [fireItem_eq, unjobbed, active]
+  rfl
 
 end Kernel.Laws.Step

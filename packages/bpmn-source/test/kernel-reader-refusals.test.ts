@@ -506,6 +506,12 @@ export const rows: readonly Row[] = [
       `<bpmn:error id="Err" errorCode="e"/>`) },
   },
   {
+    code: "source.emptyInputOutput",
+    description: "an empty camunda:inputOutput, which CIB makes a variable scope and the IL cannot mark",
+    refused: { xml: parameterOn("") },
+    control: { xml: parameterOn(`<camunda:inputParameter name="a">b</camunda:inputParameter>`) },
+  },
+  {
     // Whether an empty code is a code or none BPMN 2.0.2 leaves open (Tables 8.41, 8.42); CIB-INT-0097 reads it.
     code: "source.emptyCode",
     description: "an empty Error code an Error End names, under a profile not reading empty codes",

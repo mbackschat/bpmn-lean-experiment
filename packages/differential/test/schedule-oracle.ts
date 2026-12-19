@@ -9,10 +9,15 @@
  * and then the first option everywhere after it. A command sequence's runs stop at `cap` orders, and the verdict says
  * so, since a race beyond the cap is unseen.
  *
- * Two orders' observations differ in a race tier, the highest that separates them:
+ * Two orders' observations differ in a race tier, the highest that separates them. Every list is ordered data, a
+ * variable's typed lists included, except the journal, a multiset of whole entries, and the population's broadcast
+ * intents ([#216]), whose order alone is no more than a hazard:
  * - `data`: an input's outcome, or the committed status, failure, variables, scopes' variables or open waits;
- * - `journal`: the rest of the host view, the journal compared as a multiset (K3's `scheduleDisagreement`);
- * - `listOrder`: only the order of some list, such as the population's broadcast intents ([#216]).
+ * - `journal`: the rest of the host view, the journal compared as a multiset of whole entries and the broadcast intents
+ *   as a multiset of whole intents (K3's `scheduleDisagreement` compares the journal alike), and the committed state as
+ *   the host keeps it (`encodeState`), compared exactly and under no renaming: what an order changes there without
+ *   publishing it, a parked arrival or a counter, a later input reads;
+ * - `listOrder`: only the order of the broadcast intents.
  *
  * The verdict is relative to K3's choice relation, the commands tried and the values they write: it falsifies a refusal
  * or an admission, never proves one. Commands adapt to the model (`commandsFor`): start variants, each open User Task's
@@ -25,9 +30,11 @@
  *
  * [#216]: https://github.com/mbackschat/bpmn-lean-experiment/issues/216
  */
-import { decodeProgram, DeliveryTriggerTag, firingStimulusFromJson, hostView, hostViewJson, InputTag, observationJson, SignalReach } from "@bpmn-lean/kernel";
+import { decodeProgram, DeliveryTriggerTag, encodeState, firingStimulusFromJson, HaltTag, hostView, hostViewJson, InputTag, observationJson, SignalReach } from "@bpmn-lean/kernel";
 import type { Input, Outcome, Program, State, TimerFiring } from "@bpmn-lean/kernel";
-import { runStepScheduled, ScheduleTag, type Schedule } from "@bpmn-lean/kernel/testing";
+import { runStepScheduled, runViewJson, runViewOf, ScheduleTag, type Schedule } from "@bpmn-lean/kernel/testing";
+
+import { splitFacts } from "./schedule-agreement.ts";
 
 type Json = Record<string, unknown>;
 export type Stimulus = Json;
@@ -38,32 +45,65 @@ export type RaceTier = typeof RaceTier[keyof typeof RaceTier];
 const tierRank: Readonly<Record<RaceTier, number>> = { [RaceTier.None]: 0, [RaceTier.ListOrder]: 1, [RaceTier.Journal]: 2, [RaceTier.Data]: 3 };
 export const higherTier = (a: RaceTier, b: RaceTier): RaceTier => (tierRank[a] >= tierRank[b] ? a : b);
 
-/** One input's observation, as the three keys the tiers compare: exact, every list as a multiset, and its data alone. */
-type Keys = Readonly<{ exact: string; bag: string; data: string }>;
+/**
+ * One input's observation, as the three keys the tiers compare. Every list keeps its order and multiplicity, a variable's
+ * typed list and a nested one included, but two paths whose order is excluded by design: the facts in run order
+ * (`splitFacts`: the journal and an input's writes, opened items and decisions), always multisets of whole entries, and
+ * the population's broadcast intents ([#216]), a multiset of whole intents in `unordered` and in
+ * their order in `exact`. `data` is the data alone.
+ *
+ * [#216]: https://github.com/mbackschat/bpmn-lean-experiment/issues/216
+ */
+export type Keys = Readonly<{ exact: string; unordered: string; data: string }>;
 
-/** `value` with every list sorted by its entries' text, so two values equal as keys differ at most in list order. */
-function bagOf(value: unknown): unknown {
-  if (Array.isArray(value)) return value.map(bagOf).map((entry) => JSON.stringify(entry)).sort();
-  if (value !== null && typeof value === "object") {
-    return Object.fromEntries(Object.entries(value).map(([key, inner]) => [key, bagOf(inner)]));
-  }
-  return value;
+/** `entries` as a multiset: each whole entry as its text, in text order. */
+const multisetOf = (entries: readonly unknown[]): string[] => entries.map((entry) => JSON.stringify(entry)).sort();
+
+/**
+ * The keys of a committed state: `view` is its `runViewJson`, `observed` its `observationJson` and `durable` the text of
+ * its `encodeState`, which holds neither the journal nor the intents.
+ */
+export function keysOfView(view: Json, observed: ReturnType<typeof observationJson>, durable: string): Keys {
+  const [facts, shown] = splitFacts(view);
+  const { openWaits, status, failure, broadcasts, ...rest } = shown;
+  const data = observed.ok
+    ? { status, failure, openWaits, variables: (observed.value as Json).variables, scopes: (observed.value as Json).scopes }
+    : { status, failure, openWaits, observationFailed: observed.failure };
+  const whole = (intents: (broadcasts: readonly unknown[]) => readonly unknown[]): string => JSON.stringify({
+    data,
+    rest: { ...rest, ...(broadcasts === undefined ? {} : { broadcasts: intents(broadcasts as unknown[]) }) },
+    facts,
+    durable,
+  });
+  return { exact: whole((intents) => intents), unordered: whole(multisetOf), data: JSON.stringify(data) };
 }
 
 function keysOf(program: Program, outcome: Outcome): Keys {
   if (!outcome.ok) {
-    const text = JSON.stringify({ failed: outcome.failure });
-    return { exact: text, bag: text, data: text };
+    // The element a run failed at (`HaltTag.Located`) is no part of the answer: only a job's kept failure names it.
+    const failed = outcome.failure.tag === HaltTag.Located ? outcome.failure.failure : outcome.failure;
+    const text = JSON.stringify({ failed });
+    return { exact: text, unordered: text, data: text };
   }
-  const view = hostViewJson(hostView(program, outcome.value)) as Json;
-  const observed = observationJson(program, outcome.value);
-  const { journal, openWaits, status, failure, ...rest } = view;
-  const data = observed.ok
-    ? { status, failure, openWaits, variables: (observed.value as Json).variables, scopes: (observed.value as Json).scopes }
-    : { status, failure, openWaits, observationFailed: observed.failure };
-  const journalBag = (journal as unknown[]).map((entry) => JSON.stringify(entry)).sort();
-  const whole = { data, rest, journal: journalBag };
-  return { exact: JSON.stringify(whole), bag: JSON.stringify(bagOf(whole)), data: JSON.stringify(bagOf(data)) };
+  const shown = runViewOf(program, outcome.value, hostView(program, outcome.value));
+  return keysOfView(runViewJson(shown) as Json, observationJson(program, outcome.value), durableText(outcome.value));
+}
+
+/** A committed state's `encodeState` as text; a Decimal's coefficient is a `bigint`, which JSON has no form for. */
+const durableText = (state: State): string =>
+  JSON.stringify(encodeState(state), (_, value: unknown) => (typeof value === "bigint" ? `${String(value)}n` : value));
+
+/** The tier of the orders compared, from the number of distinct keys of each kind they produced. */
+const tierOfCounts = (data: number, unordered: number, exact: number): RaceTier =>
+  data > 1 ? RaceTier.Data : unordered > 1 ? RaceTier.Journal : exact > 1 ? RaceTier.ListOrder : RaceTier.None;
+
+/** The sequence of `keys` as one text under `kind`. */
+const joined = (keys: readonly Keys[], kind: keyof Keys): string => keys.map((key) => key[kind]).join("\n");
+
+/** The tier two orders' keys of the same inputs differ in. */
+export function tierBetween(first: readonly Keys[], second: readonly Keys[]): RaceTier {
+  const distinct = (kind: keyof Keys): number => new Set([joined(first, kind), joined(second, kind)]).size;
+  return tierOfCounts(distinct("data"), distinct("unordered"), distinct("exact"));
 }
 
 /** A program decoded from its wire form; a decode failure is a defect of the model, thrown. */
@@ -114,8 +154,7 @@ function runOnce(program: Program, inputs: ReadonlyArray<readonly [Input, TimerF
 
 /**
  * The outcome of `stimuli` under the schedule that takes `pick` at every choice, up to the first input that does not
- * commit: the settle-agreement witnesses compare what two picks commit as states, which the tiers compare as observations
- * only.
+ * commit: the settle-agreement witnesses name the two picks they compare, where `everyOrder` reports a tier only.
  */
 export function outcomeUnder(program: Program, stimuli: readonly Stimulus[], pick: (options: number, round: number) => number): Outcome {
   let state: State | null = null;
@@ -137,10 +176,10 @@ export function everyOrder(program: Program, stimuli: readonly Stimulus[], cap: 
   const inputs = stimuli.map(inputOf);
   let prefix: number[] = [];
   const exact = new Map<string, number[]>();
-  const bags = new Set<string>();
+  const unordered = new Set<string>();
   const datas = new Set<string>();
   let firstData: number[] | null = null;
-  let firstBag: number[] | null = null;
+  let firstUnordered: number[] | null = null;
   let orders = 0;
   for (;;) {
     const counts: number[] = [];
@@ -154,13 +193,13 @@ export function everyOrder(program: Program, stimuli: readonly Stimulus[], cap: 
     };
     const keys = runOnce(program, inputs, { tag: ScheduleTag.Choose, pick });
     orders += 1;
-    const exactKey = keys.map((key) => key.exact).join("\n");
-    const bagKey = keys.map((key) => key.bag).join("\n");
-    const dataKey = keys.map((key) => key.data).join("\n");
+    const exactKey = joined(keys, "exact");
+    const unorderedKey = joined(keys, "unordered");
+    const dataKey = joined(keys, "data");
     if (!exact.has(exactKey)) exact.set(exactKey, taken);
-    if (bags.size > 0 && !bags.has(bagKey)) firstBag ??= taken;
+    if (unordered.size > 0 && !unordered.has(unorderedKey)) firstUnordered ??= taken;
     if (datas.size > 0 && !datas.has(dataKey)) firstData ??= taken;
-    bags.add(bagKey);
+    unordered.add(unorderedKey);
     datas.add(dataKey);
     let point = counts.length - 1;
     while (point >= 0 && taken[point] === counts[point]! - 1) point -= 1;
@@ -171,8 +210,8 @@ export function everyOrder(program: Program, stimuli: readonly Stimulus[], cap: 
 
   function verdict(truncated: boolean): OrderVerdict {
     const [first, second] = [...exact.values()];
-    const tier = datas.size > 1 ? RaceTier.Data : bags.size > 1 ? RaceTier.Journal : exact.size > 1 ? RaceTier.ListOrder : RaceTier.None;
-    const other = tier === RaceTier.Data ? firstData : tier === RaceTier.Journal ? firstBag : second ?? null;
+    const tier = tierOfCounts(datas.size, unordered.size, exact.size);
+    const other = tier === RaceTier.Data ? firstData : tier === RaceTier.Journal ? firstUnordered : second ?? null;
     return { tier, orders, truncated, witness: tier === RaceTier.None || other === null ? null : [first!, other] };
   }
 }

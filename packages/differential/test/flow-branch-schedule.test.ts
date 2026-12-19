@@ -29,20 +29,12 @@ async function run(name: string, branchSchedule: string): Promise<Json> {
   assert.equal(read.kind, "read", JSON.stringify(read));
   const program = (read as Extract<typeof read, { kind: "read" }>).program as Json;
   // The witnesses are read under a CIB profile, whose order-dependent values admission refuses beside the standards
-  // schedule (DC28): that run takes each refused option's standards reading, named by admission's own refusal code,
-  // so the split itself is what it refuses. A hand-kept list of those options went stale when an option was added.
-  const options: Json = { ...program.options, branchSchedule };
-  for (;;) {
-    const result = runScenario({ ...program, options }, scenario) as Json;
-    const refused = orderRefusal.exec(result.trace[0]?.code ?? "")?.[1];
-    if (branchSchedule !== "orderInvariant" || refused === undefined) return result;
-    assert.ok(refused in defaultKernelProfileOptions && options[refused] !== standards[refused], `no order-free ${refused}`);
-    options[refused] = standards[refused];
-  }
+  // schedule (DC28, `profile.branchSchedule.orderInvariant`, which names no option): that run takes the standards
+  // reading of every option, so the split itself is what it refuses.
+  const options: Json = branchSchedule === "orderInvariant" ? { ...standards, branchSchedule } : { ...program.options, branchSchedule };
+  return runScenario({ ...program, options }, scenario) as Json;
 }
 
-/** `profile.<option>.<value>.orderInvariant`, the code admission refuses an order-dependent option value with. */
-const orderRefusal = /^profile\.(\w+)\.\w+\.orderInvariant$/u;
 const standards = defaultKernelProfileOptions as unknown as Json;
 
 const witnesses = [
@@ -58,6 +50,9 @@ for (const name of witnesses) {
     assert.deepEqual(state.variables.find((binding: Json) => binding.name === "outcome")?.value, { kind: "string", value: "alpha" });
   });
 
+  // Its split's conditions are JUEL, which the standards reading refuses first; the kernel's flow refusal table
+  // holds an Inclusive split's two writers against each other.
+  if (name === "inclusive-split-both-selected") continue;
   test(`${name}: the standards reading refuses two branches writing one name`, async () => {
     const result = await run(name, "orderInvariant");
     assert.deepEqual(result.trace[0], { kind: "deployment", outcome: "unsupported", code: "flow.concurrentWrite" });

@@ -1,0 +1,65 @@
+{
+  "kind": "scenario",
+  "id": "process-listeners-interrupting-start-listener-satisfies",
+  "profile": "cibseven-2.2.0",
+  "bpmn": {
+    "id": "process-listeners-start-interrupting-conditional",
+    "relativePath": "scenarios/open-rows/process-listeners/start-interrupting-conditional.bpmn",
+    "sha256": "b09bd70dea1daa824b11ab1940363dcdf666cb454e27b388a68e39efdf74b1a0",
+    "sourceOverlay": null
+  },
+  "stimuli": [
+    {
+      "kind": "start",
+      "commandId": "s01-start",
+      "instanceId": "Instance_1",
+      "variables": [
+        {
+          "name": "go",
+          "value": {
+            "kind": "boolean",
+            "value": false
+          }
+        },
+        {
+          "name": "runs",
+          "value": {
+            "kind": "string",
+            "value": ""
+          }
+        },
+        {
+          "name": "viaListener",
+          "value": {
+            "kind": "boolean",
+            "value": true
+          }
+        }
+      ]
+    },
+    {
+      "kind": "command",
+      "commandId": "s02-complete-Watched",
+      "occurrence": {
+        "processInstanceId": "Instance_1",
+        "elementId": "Watched",
+        "activation": 1
+      },
+      "action": {
+        "kind": "completeUserTask",
+        "values": []
+      }
+    }
+  ],
+  "provenance": {
+    "normativeRefs": [
+      "BPMN 2.0.2 \u00a710.4.2",
+      "BPMN 2.0.2 \u00a713.5.4"
+    ],
+    "cibRevision": "834a9874760de8a0107f7c1b32806e37f17fb017",
+    "cibRefs": [
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/pvm/runtime/PvmExecutionImpl.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/pvm/runtime/operation/PvmAtomicOperationProcessStart.java"
+    ]
+  }
+}

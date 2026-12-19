@@ -21,12 +21,25 @@ def eraseCounters (counters : TreeMap ScopeSlot Nat compare) (parent : ScopeOccu
     TreeMap ScopeSlot Nat compare :=
   eraseRange counters ⟨parent, ⟨""⟩⟩ (·.parent == parent)
 
-/-- The journal facts of removing the begun `occurrences`, cancelled. -/
-private def recordCancelled (state : State) (occurrences : List Occurrence) : State :=
+/-- The scope occurrences `ids` that stand, each with its variables, as a removal takes them (`Draft.frames`). -/
+def framesOf (state : State) (ids : List ScopeOccurrenceId) : List RemovedFrame :=
+  ids.filterMap fun id => (state.scopeOf? id).map fun entry => { entry, variables := state.variables.getD id ∅ }
+
+/-- The removed frames (`Draft.frames`), each one `chain` holds a copy of, by its scope occurrence, replaced by that copy:
+what a cancelled occurrence's listeners wrote into the frames its removal took (`Feature.Listeners.cancelledEnds`). -/
+def rewriteFrames (state : State) (chain : List RemovedFrame) : State :=
+  { state with draft := { state.draft with frames := state.draft.frames.map (fun frame =>
+      (chain.find? (·.entry.id == frame.entry.id)).getD frame) } }
+
+/-- The journal facts of removing the begun `occurrences`, cancelled, and those whose end listeners did not raise
+(`marks`, `State.endRaised` before the removal), for their cancellation's listeners. -/
+private def recordCancelled (state : State) (marks : TreeMap OccurrenceId Unit compare) (occurrences : List Occurrence) :
+    State :=
   let begun := occurrences.filter (·.begun)
   let ended := begun.map fun occurrence => (state.keyOf occurrence, Terminal.cancelled)
   { state with draft := { state.draft with
-      ended := state.draft.ended ++ ended, cancelled := state.draft.cancelled ++ begun } }
+      ended := state.draft.ended ++ ended
+      cancelled := state.draft.cancelled ++ begun.filter fun occurrence => !marks.contains occurrence.id } }
 
 /-- The open items attached to the occurrence `host`, in key order, read off the attachment index (DC21) without a pass
 over the open items: the filter of the open items by host wherever the index indexes them (`Laws.State.attachedItems_eq`). -/
@@ -115,7 +128,7 @@ def clearInside (state : State) (le : Issue → Issue → Bool) (scope : ScopeOc
   let nested := inside.filter (· != scope)
   let removed := state.clearedOccurrences le scope keep
   let items := state.clearedItems scope keep
-  let journalled := recordCancelled state removed
+  let journalled := recordCancelled state state.endRaised removed
   let called := state.calledBelow scope
   let taken := tokensTake journalled.tokensIn inside
   let gone := taken.2.2 ++ (journalled.batchTokens.filter (state.insideHas scope ·.busyScope)).map (·.busyScope) ++
@@ -140,6 +153,7 @@ def clearInside (state : State) (le : Issue → Issue → Bool) (scope : ScopeOc
       scopeOrdinals := nested.foldl eraseCounters journalled.scopeOrdinals
       occurrenceOrdinals := nested.foldl eraseCounters journalled.occurrenceOrdinals
       variables := nested.foldl (·.erase ·) journalled.variables
+      interrupted := nested.foldl (·.erase ·) journalled.interrupted
       slots := { journalled.slots.clear (fun body => (state.scopeOf? body).bind (·.occurrence)) inside nested with
         parkedBy := parkedReport journalled.slots.parkedBy journalled.issuing
           ((state.parkedWithin scope).filter (state.insideHas scope ·.occurrence.scope)) }
@@ -147,6 +161,8 @@ def clearInside (state : State) (le : Issue → Issue → Bool) (scope : ScopeOc
       reachIn := reachUnmark journalled.reachIn (state.clearedReach scope items taken.2.1)
       reporting := journalled.reachReported ((state.clearedReach scope items taken.2.1).map (·.1) ++
         state.slots.compensation.dropReach inside) (removed.map (·.id))
+      endRaised := journalled.endRaised.filter fun id _ => !removed.any (·.id == id)
+      draft := { journalled.draft with frames := journalled.draft.frames ++ state.framesOf nested }
       calledIn := countUnmark journalled.calledIn called
       leftInstances := leftRecord journalled.leftInstances called
       idled := idleReport journalled.idled journalled.issuing gone }
@@ -172,9 +188,16 @@ def leaveScope (state : State) (le : Issue → Issue → Bool) (scope : ScopeOcc
       scopeOrdinals := eraseCounters cleared.scopeOrdinals scope
       occurrenceOrdinals := eraseCounters cleared.occurrenceOrdinals scope
       variables := cleared.variables.erase scope
+      draft := { cleared.draft with frames := cleared.draft.frames ++ cleared.framesOf [scope] }
+      interrupted := cleared.interrupted.erase scope
       slots := { cleared.slots with
         compensation := cleared.slots.compensation.dropRetainedIn [scope]
         instances := cleared.slots.instances.erase scope } }
+
+/-- Whether an interrupting Event Sub-Process ended the work of the Sub-Process `occurrence` is (`State.interrupted`). A
+called instance's root is never read for the Call that began it (`State.localScope?`). -/
+def interruptedIn (state : State) (occurrence : OccurrenceId) : Bool :=
+  (state.localScope? occurrence).any state.interrupted.contains
 
 /-- Remove the occurrence record `id` and its item counter, each by key, what `removeOccurrence` removes first. Its
 report is made whether or not an arrival is parked (`State.reachReported`), one cons, so it commutes up to order with the
@@ -182,6 +205,7 @@ reports of leaving a scope occurrence that may release the last parked arrival (
 def withoutRecord (state : State) (id : OccurrenceId) : State :=
   { state with
     occurrenceMap := state.occurrenceMap.erase id
+    endRaised := state.endRaised.erase id
     refs := state.refsErase state.refs id
     reporting := id.scope :: state.reporting
     itemOrdinals := state.itemOrdinals.erase id
@@ -238,7 +262,7 @@ def withdrawHeld (state : State) (scope : ScopeOccurrenceId) : State :=
 /-- Drop the held entry of the occurrence `id`, if any (`dropHeld`), one lookup: its release activates it or holds it
 again (`Kernel.Step.Release`). -/
 def takeHeld (state : State) (id : OccurrenceId) : State :=
-  state.dropHeld ((state.slots.heldMap[id]?).toList.map fun scope => { occurrence := id, scope })
+  state.dropHeld ((state.slots.heldMap[id]?).toList.map fun entry => { occurrence := id, scope := entry.scope })
 
 /-- The held entries inside the scope occurrences the occurrence `id` owns, which its cancellation removes, dropped as
 `withdrawOccurrence` closes their items. -/
@@ -250,12 +274,25 @@ left, and it is journalled cancelled. -/
 def cancelOccurrence (state : State) (le : Issue → Issue → Bool) (id : OccurrenceId) : State :=
   match state.occurrence? id with
   | none => state
-  | some occurrence => recordCancelled ((state.withdrawOccurrence id).removeOccurrence le id) [occurrence]
+  | some occurrence => recordCancelled ((state.withdrawOccurrence id).removeOccurrence le id) state.endRaised [occurrence]
 
 /-- Whether `scope` would be idle once the occurrence `id`, its items, what is attached to it and the scope occurrence
 it owns were gone: nothing else remains there. -/
 def idleWithout (state : State) (le : Issue → Issue → Bool) (scope : ScopeOccurrenceId) (id : OccurrenceId) : Bool :=
   (((state.closeOwnItems id).disarm id).removeOccurrence le id).idle scope
+
+/-- An Error exit (R-22): the level `level`, owned by `owner`, is left with a compensation of its retained records. Its
+owner is disarmed and its interior cleared, and the run is queued on a fresh trigger of the owner's Error exit counter,
+resuming by re-raising the Error from the owner toward the catch its throw decided (`Resume.raise`), with no leave of
+its own: the owner stands until the re-raise's catch removes it. -/
+def failExit (state : State) (le : Issue → Issue → Bool) (level : ScopeOccurrenceId) (owner : Occurrence) (code : String)
+    (message : Option String) (decided : DecidedCatch) : State :=
+  let cleared := (state.disarm owner.id).clearInside le level
+  let inst := cleared.instanceOf owner.scope
+  let issued := cleared.activate inst owner.element .errorExit
+  issued.1.signal (.compensate level none
+    { processInstanceId := inst, element := owner.element, activation := issued.2, role := .errorExit } none
+    (some (.raise code message decided)))
 
 end State
 

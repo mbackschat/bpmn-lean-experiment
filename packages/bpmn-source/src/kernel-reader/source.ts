@@ -79,7 +79,7 @@ function refuseAmbiguousBoolean(xml: string): void {
 }
 
 /**
- * The offset of a parser position: saxen counts lines and columns from zero (`saxen` 11.1.0 `dist/index.js:771`), so
+ * The offset of a parser position: saxen counts lines and columns from zero (`saxen` 11.2.0 `dist/index.js:807`), so
  * reading the line from one would land a line early, where a rendering may still be open.
  */
 function offsetOf(xml: string, line: number, column: number): number | undefined {

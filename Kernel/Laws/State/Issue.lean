@@ -28,6 +28,11 @@ open Kernel
     (parent.child element ordinal).fresh = ordinal.isFresh := by
   simp only [ScopeOccurrenceId.fresh]
 
+/-- A claim reads an activation slot exactly when it is that slot's. -/
+theorem ClaimSlot.claimActivation_eq_some {claim : ClaimSlot} {slot : ActivationSlot} :
+    claim.claimActivation = some slot ↔ claim = .activation slot := by
+  cases claim <;> simp [ClaimSlot.claimActivation]
+
 theorem OccurrenceId.fresh_eq (id : OccurrenceId) : id.fresh = (id.ordinal.isFresh || id.scope.fresh) := by
   simp only [OccurrenceId.fresh]
 
@@ -188,6 +193,16 @@ theorem offerUnit_isSome (occurrence : OccurrenceId) (round round' : Nat) :
     (UnitKey.offerUnit? occurrence round').isSome = (UnitKey.offerUnit? occurrence round).isSome := by
   unfold UnitKey.offerUnit?
   cases occurrence.ordinal <;> simp
+
+/-- An offer unit's last step, or its root, is the offer. -/
+theorem offerUnit_shape {occurrence : OccurrenceId} {round : Nat} {unit : UnitKey}
+    (keyed : UnitKey.offerUnit? occurrence round = some unit) :
+    (∃ (parent : UnitKey) (index : Nat), unit = parent.push (.offer index round)) ∨ ∃ name, unit = .ofRoot (.offer name round) := by
+  unfold UnitKey.offerUnit? at keyed
+  split at keyed
+  · cases keyed; exact .inl ⟨_, _, rfl⟩
+  · obtain ⟨_, _, rfl⟩ := Option.map_eq_some_iff.mp keyed
+    exact .inr ⟨_, rfl⟩
 
 /-- A scope occurrence key has a committed path exactly when every segment of it is committed. -/
 theorem committedScope_isSome (scope : ScopeOccurrenceId) :

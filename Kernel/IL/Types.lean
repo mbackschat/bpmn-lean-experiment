@@ -2,7 +2,6 @@ module
 
 public import Kernel.IL.Types.Options
 public import Kernel.IL.Types.Juel
-public import Kernel.IL.Types.Expression
 public import Kernel.IL.Types.Decision
 public import Kernel.IL.Types.Lexical
 public import Kernel.IL.Types.Reference
@@ -36,22 +35,6 @@ structure FlowId where
   deriving DecidableEq, Hashable, Inhabited
 
 /-! ## Subscriptions -/
-
-inductive CycleDialect where
-  | iso8601
-  | cron
-  deriving DecidableEq
-
-inductive TimerSchedule where
-  | duration (value : ValueSource)
-  | date (value : ValueSource)
-  | cycle (value : ValueSource) (dialect : CycleDialect)
-
-/-- `exclusive` is the definition's `camunda:exclusive`, `none` when absent (`BpmnParse.java:3602`); admission refuses
-it (`job.exclusive`). -/
-structure TimerTrigger where
-  schedule : TimerSchedule
-  exclusive : Option Bool := none
 
 /-- `signalRef` is the Signal the event references, `none` when the model names none; `name` is that Signal's `name`
 (BPMN 2.0.2 Table 10.100), `none` when it has none. -/
@@ -141,6 +124,31 @@ structure Priorities where
   job : Option ValueSource := none
   task : Option ValueSource := none
 
+/-- A CIB execution listener's handler attribute: its `family`, never `externalTask`, which no listener declares; the
+attribute's exact `text`, the key of the handler that answers for it, as `DeclaredImplementation.text` is a Service Task's;
+the `delegateRoot` of an expression, as `ServiceWork.delegateRoot`; and the `camunda:field` injections CIB reads beside a
+class or a delegate expression. -/
+structure ListenerHandler where
+  family : ImplementationFamily
+  text : String
+  delegateRoot : Option String
+  fields : List FieldInjection
+
+/-- What a CIB execution listener runs, the first its element declares of `camunda:class`, `camunda:expression`,
+`camunda:delegateExpression` and a `camunda:script` child (`BpmnParse#parseExecutionListener`, `BpmnParse.java:4488-4523`). -/
+inductive ListenerImplementation where
+  | handler (payload : ListenerHandler)
+  | script (payload : ParameterScript)
+
+/-- A CIB execution listener (`camunda:executionListener`), each holder's in document order, which is the order CIB runs
+them in. `event` is as written: CIB requires `start` or `end` on a flow node and a process and refuses any other at
+deployment (`BpmnParse.java:4454-4464`), and ignores it on a Sequence Flow, whose listeners all run on `take`
+(`:4466-4479`). `implementation` is `none` where the listener declares none, which CIB refuses at deployment. Admission
+refuses every listener (`Kernel.Admission.Listeners`). -/
+structure ExecutionListener where
+  event : Option String := none
+  implementation : Option ListenerImplementation := none
+
 /-- What CIB parses on an Event or Gateway besides its definition: its asynchronous continuations
 (`BpmnParse#parseAsynchronousContinuation`, `:2435-2444`; a start's `:953`, an intermediate catch's `:1523`, an
 intermediate throw's `:1628`, an End's `:3220`, a boundary's `:3281`, a Gateway's `:2069`, `:2086`, `:2101`, `:2155`),
@@ -149,18 +157,23 @@ the `camunda:exclusive` of their jobs (`:4750-4752`) and the texts of its `camun
 `camunda:inputOutput` parameters, which CIB parses only on an intermediate catch or throw and an End
 (`BpmnParse.java:782`, `:1426`, `:2135`, `:3217`), refusing an End's outputs at deployment (`:4851-4853`), and with which
 the Event becomes a variable scope (`:4800-4815`), each list in document order with a structured parameter as a mapping
-whose source is structured (`MappingSource`). The reader fills the parameters only where CIB parses them.
-Admission refuses each (`Kernel.Admission.Work.eventEnvelope`); a Message throw refuses its own parameters and
-continuations first (`throw.message.ioMapping`, `throw.message.asynchronous`). -/
+whose source is structured (`MappingSource`). The reader fills the parameters only where CIB parses them. Its execution
+`listeners` CIB parses on each of them (`:964`, `:1558`, `:1679`, `:2071`, `:2088`, `:2107`, `:2157`, `:3222`, `:3355`).
+An Event's begin evaluates its inputs into its frame (`Kernel.Feature.Work.enterEvent`); its outputs nothing evaluates.
+Admission refuses each (`Kernel.Admission.Work.eventEnvelope`) but an intermediate or End Event's continuations, which
+stand jobs (`Element.jobBefore`, `Element.jobAfter`) at the positions `Kernel.Admission.Work.deferredPosition` admits; a
+Message throw refuses its own parameters and continuations first (`throw.message.ioMapping`,
+`throw.message.asynchronous`). -/
 structure EventEnvelope where
   asyncBefore : Bool := false
   asyncAfter : Bool := false
   exclusive : Option Bool := none
-  retryCycles : List String := []
+  retryCycles : List ValueSource := []
   inputs : List Mapping := []
   outputs : List Mapping := []
   /-- The Event's or Gateway's `camunda:jobPriority`; admission refuses it (`job.priority`). -/
   priorities : Priorities := {}
+  listeners : List ExecutionListener := []
 
 /-- `sourceId` is the identifier the model's author wrote, which publication shows; `id` is unique in the program, as
 `Header.id` is. -/
@@ -174,22 +187,14 @@ structure Boundary where
 
 /-! ## Throws -/
 
-/-- A CIB execution listener (`camunda:executionListener`, `BpmnParse.java:4432-4523`): its `event`, which CIB requires
-to be `start` or `end`, and the name of what selects its implementation, `class`, `expression`, `delegateExpression` or
-`script`, `none` with none; that implementation's text names product code, which stays out of the program. -/
--- guard-exception(19): refused whole with its holder (`throw.message.listener`), so no field is read.
-structure ExecutionListener where
-  event : Option String := none
-  implementation : Option String := none
-
 /-- `binding = none` is an unbound pass-through (PC-MESSAGE-09); `delegateRoot` as `ServiceWork.delegateRoot`. CIB runs a
 bound throw as a Service Task (`BpmnParse.java:1643-1653`), so the throw also carries what a Service Task's runs:
 `implementation` names a declared CIB implementation attribute other than `camunda:delegateExpression` (`class`,
 `expression`, `type` or `topic`), whose text names product code, as an unbound Service Task's does; `resultVariable` as
-`ScriptWork.resultVariable`; and its execution listeners, and the `camunda:field` injections beside a delegate
-expression. Its Event's `camunda:inputOutput` parameters and asynchronous continuations are the Event's
-(`EventEnvelope`). Admission refuses each (`throw.message.implementation`, `.resultVariable`, `.ioMapping`,
-`.asynchronous`, `.listener`, `.field`). `properties` are its Event's `camunda:properties`, which CIB reads only for an
+`ScriptWork.resultVariable`; and the `camunda:field` injections beside a delegate
+expression. Its Event's `camunda:inputOutput` parameters, asynchronous continuations and execution listeners are the
+Event's (`EventEnvelope`). Admission refuses each (`throw.message.implementation`, `.resultVariable`, `.ioMapping`,
+`.asynchronous`, `.field`). `properties` are its Event's `camunda:properties`, which CIB reads only for an
 external task, a declared `camunda:type` admission refuses whole (`throw.message.implementation`), so they run nothing.
 `messageRef` and `operationRef` are the Message the throw sends and the Operation it invokes (BPMN 2.0.2 Table 10.99):
 the standards profile refuses every Message throw (`throw.message.bound`, `.unbound`), and CIB's forms read neither
@@ -207,9 +212,10 @@ structure MessageThrow where
   payload : List Mapping := []
   implementation : Option String := none
   resultVariable : Option String := none
-  listeners : List ExecutionListener := []
   -- guard-exception(19): read by CIB only for an external task, which `throw.message.implementation` refuses whole.
   properties : List ExtensionProperty := []
+  /-- The `camunda:connector` of its Message definition (`Connector`), refused (`throw.message.connector`). -/
+  connector : Option Connector := none
 
 /-- `signalRef` and `name` as `SignalTrigger`'s; `payload` is the throw's copy list in document order, its Data Input
 Associations, then the `camunda:in` entries of its definition, a `variables="all"` one copying every visible variable
@@ -302,15 +308,19 @@ structure Envelope where
   asyncBefore : Bool := false
   asyncAfter : Bool := false
   /-- The `camunda:exclusive` of the element's jobs, `none` when absent (`BpmnParse.java:4750-4752`), and the texts of
-  its `camunda:failedJobRetryTimeCycle` elements (`DefaultFailedJobParseListener.java:158-178`); admission refuses both
-  (`job.exclusive`, `job.retryCycle`), a second cycle first (`job.retryCycleRepeated`). -/
+  its `camunda:failedJobRetryTimeCycle` elements (`DefaultFailedJobParseListener.java:158-178`), each a literal or an
+  expression CIB evaluates when the job fails (`DefaultJobRetryCmd.java:148-158`); admission refuses both (`job.exclusive`,
+  `job.retryCycle`), a second cycle first (`job.retryCycleRepeated`), an expression as `job.retryCycleExpression`. -/
   exclusive : Option Bool := none
-  retryCycles : List String := []
+  retryCycles : List ValueSource := []
   /-- The element's Standard Loop, beside which `multiInstance` is `none`. -/
   standardLoop : Option StandardLoop := none
   /-- The element's `camunda:jobPriority` and, on an external task's element, its `camunda:taskPriority`; admission
   refuses both (`job.priority`, `work.taskPriority`). -/
   priorities : Priorities := {}
+  /-- The element's execution listeners. CIB runs a looping element's once for each instance, never for its
+  Multi-Instance body. -/
+  listeners : List ExecutionListener := []
 
 /-! ## Elements -/
 
@@ -426,6 +436,8 @@ structure Flow where
   /-- BPMN 2.0.2 `isImmediate` (Table 8.51): an executable process reads an absent value as true and "cannot have a
   false value" (§10.9, `BPMN-2.0.2.md:9254`), so admission refuses false (`flow.notImmediate`). -/
   immediate : Bool := true
+  /-- The flow's `take` listeners. -/
+  listeners : List ExecutionListener := []
 
 /-- A process the program carries besides its root process, for a Call Activity to call: its bound definition and
 its process-level elements, which have no parent. -/
@@ -446,6 +458,8 @@ structure CalledProcess where
   /-- The process's `camunda:jobPriority` and `camunda:taskPriority`, its jobs' and external tasks' fallback; admission
   refuses both (`job.priority`, `work.taskPriority`). -/
   priorities : Priorities := {}
+  /-- The process's execution listeners, which CIB runs as an instance of it starts and ends. -/
+  listeners : List ExecutionListener := []
 
 /-- An extension the reader retained without consuming it (AD1's inert tier): its expanded `name`, the BPMN
 `elementType` it sits on, the source identifier of that `element` (a process's own included) and its `form`. Only an
@@ -545,8 +559,9 @@ structure Program where
   declarations : List ItemDecl := []
   /-- The source forms CIB refuses deploying that the IL carries nothing else of, in source order. -/
   deploymentFacts : List DeploymentFact := []
-  /-- The root process's priorities, as `CalledProcess.priorities`. -/
+  /-- The root process's priorities and execution listeners, as `CalledProcess`'s. -/
   priorities : Priorities := {}
+  listeners : List ExecutionListener := []
   /-- The overriding priorities the population's job-definition command set on the program's job definitions, read
   before an element's or a process's when a job is created; admission refuses one (`job.priorityOverride`). -/
   jobPriorityOverrides : List JobPriorityOverride := []
@@ -608,6 +623,12 @@ def Element.start? : Element → Option (Header × StartPayload)
   | .event _ _ => none
   | .gateway _ _ => none
 
+/-- The `camunda:jobPriority` and `camunda:taskPriority` an element carries itself, read through the kind views as
+`executionListeners` reads its listeners, so no reader beyond the views matches `Element` (G18). -/
+def Element.priorities (element : Element) : Priorities :=
+  ((element.envelope?.map (·.priorities)) <|> (element.event?.map (·.2.envelope.priorities)) <|>
+    (element.gateway?.map (·.2.envelope.priorities)) <|> (element.start?.map (·.2.envelope.priorities))).getD {}
+
 /-- The subscription of a catch Event. -/
 def EventPayload.catch? (payload : EventPayload) : Option Subscription :=
   match payload.role with
@@ -650,18 +671,27 @@ structure ThrowView where
   installs : List String := []
   installsAll : Bool := false
   effect : Option EffectBinding := none
+  /-- A Signal throw whole, for what it evaluates as it broadcasts (`Kernel.throwReads`). -/
+  broadcast : Option SignalThrow := none
+  /-- Whether CIB parses the throw as a scope of its own (`Element.standsAsScope`): a Compensation throw or End
+  (`BpmnParse.java:1642`, `:3200`), a Cancel End (`:3168`) and a Message throw run as an external task (`:2556`), which is
+  named by its `type`, as CIB's mail and shell tasks are, whose throws admission refuses with it
+  (`throw.message.implementation`). -/
+  scope : Bool := false
 
 def throwView : Throw → ThrowView
   | .terminate => { terminates := true }
-  | .compensation _ => {}
+  | .compensation _ => { scope := true }
   | .signal record =>
     { signal := some { signalRef := record.signalRef, name := record.name },
-      installs := (copiedMappings record.payload).map (·.target), installsAll := !(allVariables record.payload).isEmpty }
-  | .message record => { effect := record.binding }
+      installs := (copiedMappings record.payload).map (·.target), installsAll := !(allVariables record.payload).isEmpty
+      broadcast := some record }
+  | .message record =>
+    { effect := record.binding, scope := record.implementation == some "type" }
   | .none => {}
   | .error _ => {}
   | .escalation _ => {}
-  | .cancel => {}
+  | .cancel => { scope := true }
   | .unlisted _ => {}
 
 /-- The effect a bound Message throw opens, as a Service Task's. -/
@@ -776,15 +806,95 @@ def Element.bodyStanding (element : Element) : Bool :=
   (element.activity?.any fun (_, payload) => payload.envelope.multiInstance.isSome) ||
     element.scope?.any fun (_, payload) => payload.kind.start?.isNone && payload.envelope.multiInstance.isSome
 
+/-- Whether each instance of the element's Multi-Instance loop stands its `asyncBefore` as a job of its own (R-01),
+`Element.jobStanding`'s looping twin: a looping Activity whose work stands as a job (`Work.standsAsJob`) or a looping
+Sub-Process other than an Event Sub-Process, that is a body that stands its jobs (`Element.bodyStanding`) other than an
+effect host's. A looping effect host's instance stands no job of its own: its effect's wait stands for the instance's
+job (CIB-EXT-0001, PLAN:J design D), so the kernel crosses that mark inside the input. -/
+def Element.instanceStanding (element : Element) : Bool :=
+  element.bodyStanding && !element.effectHost
+
 /-- Whether an arrival at the element waits for its `asyncBefore` job (`Element.jobStanding`, or its body's,
-`Element.bodyStanding`), and whether its completion leaves by its `asyncAfter` jobs: any non-looping Activity's or
-Sub-Process's other than an Event Sub-Process's, an effect's completion included. -/
+`Element.bodyStanding`), and whether its completion leaves by its `asyncAfter` jobs, one per flow it leaves by or, with
+no outgoing flow, one `finish` job: any Activity's or Sub-Process's other than an Event Sub-Process's, an effect's
+completion included, a looping one's on its Multi-Instance body's completion, which CIB's own marks stand at
+(`BpmnParse.java:2412-2426`); and any intermediate or End Event's, whose job CIB creates at the same operations as an
+Activity's (`PvmAtomicOperationTransitionCreateScope.java:28-31`,
+`PvmAtomicOperationTransitionNotifyListenerTake.java:27-28`, `PvmAtomicOperationActivityEnd.java:42`), on the Event's
+own job counter; and any Gateway's, whose `asyncBefore` job CIB creates per arriving execution, the join running in the
+job, and its `asyncAfter` jobs one per transition it takes (`PvmAtomicOperationTransitionDestroyScope.java:96-135`).
+A start Event's `asyncAfter` leaves by its jobs as an Activity's, as CIB parses a start's marks as any activity's
+(`BpmnParse.java:953`, R-37); its `asyncBefore` stands no arrival's job, as no flow arrives at it, but its firing's
+(`Program.standingStart?`, `Program.standingScopeStart?`). A boundary is no element (`Feature.Flow.leavesByJobs`). -/
 def Element.jobBefore (element : Element) : Bool :=
-  (element.jobStanding || element.bodyStanding) && element.envelope?.any (·.asyncBefore)
+  (element.jobStanding || element.bodyStanding) && element.envelope?.any (·.asyncBefore) ||
+    (element.event?.any fun (_, payload) => payload.envelope.asyncBefore) ||
+    element.gateway?.any fun (_, payload) => payload.envelope.asyncBefore
+/-- An element's execution listeners, from whichever payload carries them. -/
+def Element.executionListeners (element : Element) : List ExecutionListener :=
+  ((element.envelope?.map (·.listeners)) <|> (element.event?.map (·.2.envelope.listeners)) <|>
+    (element.gateway?.map (·.2.envelope.listeners)) <|> (element.start?.map (·.2.envelope.listeners))).getD []
+
 def Element.jobAfter (element : Element) : Bool :=
-  (element.activity?.any fun (_, payload) => payload.envelope.multiInstance.isNone && payload.envelope.asyncAfter) ||
-    element.scope?.any fun (_, payload) => payload.kind.start?.isNone && payload.envelope.multiInstance.isNone &&
-      payload.envelope.asyncAfter
+  (element.activity?.any fun (_, payload) => payload.envelope.asyncAfter) ||
+    (element.scope?.any fun (_, payload) => payload.kind.start?.isNone && payload.envelope.asyncAfter) ||
+    (element.event?.any fun (_, payload) => payload.envelope.asyncAfter) ||
+    (element.start?.any fun (_, payload) => payload.envelope.asyncAfter) ||
+    element.gateway?.any fun (_, payload) => payload.envelope.asyncAfter
+
+/-- Whether the element is a Compensation Event Sub-Process marked `asyncBefore`, which stands that mark as a job in its
+handler context (R-07): CIB starts the Event Sub-Process with `executeActivity` (`CompensationEventHandler.java:70-71`),
+whose start reaches the async-capable `ACTIVITY_START_CREATE_SCOPE`
+(`PvmAtomicOperationActivityStartCreateScope.java:30`), unlike a Compensation Activity's `ACTIVITY_START` (CIB-LIM-0042). -/
+def Element.standsHandler (element : Element) : Bool :=
+  element.scope?.any fun (_, payload) => payload.envelope.asyncBefore && payload.kind.start?.any (·.trigger.isCompensation)
+
+/-- Whether the element is an Event Sub-Process marked `asyncBefore` whose start a trigger fires, which stands that mark as
+a job on its own job counter in the scope occurrence it fires in (R-06): CIB interrupts that scope occurrence or creates
+the concurrent execution at the firing and makes `ACTIVITY_START_CREATE_SCOPE` the job's operation
+(`PvmAtomicOperationInterruptScope.java:42`, `PvmAtomicOperationCreateConcurrentExecution.java:58-69`). A Compensation
+one stands in its handler context instead (`Element.standsHandler`); an Error or Escalation one, which a raise's catch
+begins (`Feature.Propagation`), stands none. A non-interrupting Timer one's firing that closes the Timer cancels the
+Timer's reservation, which no begin takes (`Subscriptions.standFired`), as a start's and a boundary's do (R-37). -/
+def Element.standsParent (element : Element) : Bool :=
+  element.scope?.any fun (_, payload) => payload.envelope.asyncBefore && payload.kind.start?.any fun start =>
+    let view := triggerView start.trigger
+    view.timer.isSome || view.message.isSome || view.signal.isSome || view.condition.isSome
+
+/-- Whether `id` is the element itself or one of its boundaries: what may number a job in the scope occurrence the
+element is a child of (`Feature.Flow.openJob`), since a boundary leaves in its host's scope occurrence. -/
+def Element.declares (element : Element) (id : ElementId) : Bool :=
+  element.header.id == id || element.envelope?.any (·.boundaries.any (·.id == id))
+
+/-- What a program's readers take of a Gateway's kind without matching it: the candidates and default of a conditional
+Gateway, whether one activation may leave on several flows at once, and whether it waits for an event. -/
+structure Routing where
+  conditional : Option (List FlowId × Option FlowId)
+  concurrent : Bool
+  waits : Bool
+
+def GatewayKind.routes : GatewayKind → Routing
+  | .exclusive candidates default => { conditional := some (candidates, default), concurrent := false, waits := false }
+  | .inclusive candidates default => { conditional := some (candidates, default), concurrent := true, waits := false }
+  | .parallel => { conditional := none, concurrent := true, waits := false }
+  | .eventBased _ => { conditional := none, concurrent := false, waits := true }
+
+/-- Whether CIB parses the element's own execution as a scope, by the element alone (`Program.standsAsScope` adds the
+one site its program decides): every `setScope(true)` of `BpmnParse` (`v2.2.0`) but a loop body's (`:1811`), which
+`Program.keepsScope` adds. A Sub-Process of any kind (`:3887`, `:3907`), an Event-Based Gateway (`:2099`), the throws
+`ThrowView.scope` names, an Activity whose work is one (`Work.scopeInLoop`) and, where the Activity does not loop, a
+Call (`:4004`), the host of a boundary that catches no compensation (`:3297`) and an Activity carrying
+`camunda:inputOutput` (`:4814`), as an Event does. CIB reads that last one by the element's presence, so the reader
+refuses an empty one (CIB-LIM-0179), and a property declaration, the one further site (`:4247`, R-51). -/
+def Element.standsAsScope (element : Element) : Bool :=
+  let parameters := !(element.parameters.1.isEmpty && element.parameters.2.isEmpty)
+  element.scope?.isSome ||
+    (element.activity?.any fun (_, payload) =>
+      payload.work.scopeInLoop || (payload.envelope.multiInstance.isNone &&
+        (parameters || payload.work.call?.isSome ||
+          payload.envelope.boundaries.any (!·.subscription.trigger.isCompensation)))) ||
+    (element.event?.any fun (_, payload) => parameters || payload.throw?.any (throwView · |>.scope)) ||
+    element.gateway?.any fun (_, payload) => payload.kind.routes.waits
 
 /-- Whether `element` waits for an input before it completes, so a token that reaches it stops in its closure: a User,
 Service or Receive Task, a Script or Business Rule Task whose result an external worker delivers, or a catching Event.
@@ -800,21 +910,57 @@ namespace Program
 def element? (program : Program) (id : ElementId) : Option Element :=
   program.elements.find? (fun element => element.header.id == id)
 
+/-- Whether the element `id` stages its Multi-Instance instances behind their own `asyncBefore` jobs (R-01): its loop is
+marked `asyncBefore` and each instance stands that mark as a job of its own (`Element.instanceStanding`), never an
+effect host's, whose effect's wait stands for the job (CIB-EXT-0001). -/
+def stagesInstances (program : Program) (id : ElementId) : Bool :=
+  (program.element? id).any fun element =>
+    element.instanceStanding && (element.envelope?.bind (·.multiInstance)).any (·.asyncBefore)
+
+/-- Whether the element `id` is a Compensation Event Sub-Process whose `asyncBefore` stands as a job in its handler
+context (`Element.standsHandler`, R-07); `Feature.Compensation.beginHandler` stands it in place of the handler's begin. -/
+def standsHandler (program : Program) (id : ElementId) : Bool :=
+  (program.element? id).any (·.standsHandler)
+
+/-- Whether the element `id` is an Event Sub-Process whose `asyncBefore` stands as a job in the scope occurrence its
+start fires in (`Element.standsParent`, R-06). -/
+def standsParent (program : Program) (id : ElementId) : Bool :=
+  (program.element? id).any (·.standsParent)
+
 def flow? (program : Program) (id : FlowId) : Option Flow :=
   program.flows.find? (·.id == id)
-
-/-- Whether a job's anchor may number on the job counter of `id`: no Event and no start Event, which number on their own
-counter only, so no begin of a start Event's reservation names a job's anchor. A looping element's anchor is its
-Multi-Instance body's job (`Element.bodyStanding`), on the job counter, which no instance numbers on. -/
-def jobAnchorable (program : Program) (id : ElementId) : Bool :=
-  (program.element? id).all fun element =>
-    element.event?.isNone && element.start?.isNone
 
 def target? (program : Program) (flow : FlowId) : Option ElementId :=
   (program.flows.find? (·.id == flow)).map (·.target)
 
 def source? (program : Program) (flow : FlowId) : Option ElementId :=
   (program.flows.find? (·.id == flow)).map (·.source)
+
+/-- The Event-Based Gateway a catch Event is an arm of, if a flow from one enters it. -/
+def armedBy? (program : Program) (payload : EventPayload) : Option ElementId :=
+  payload.incoming.findSome? fun flow => (program.source? flow).bind fun source =>
+    ((program.element? source).bind (·.gateway?)).bind fun (header, gateway) =>
+      if gateway.kind.routes.waits then some header.id else none
+
+/-- Whether CIB parses the element's own execution, one instance's of a looping Activity, as a scope: the one owner of
+that reading (R-49, clause 4). `Element.standsAsScope`, and an intermediate catch no Event-Based Gateway arms
+(`BpmnParse.java:1531`). -/
+def standsAsScope (program : Program) (element : Element) : Bool :=
+  element.standsAsScope ||
+    element.event?.any fun (_, payload) => payload.catch?.isSome && (program.armedBy? payload).isNone
+
+/-- Whether CIB keeps a scope execution for the element past its completion: its own (`standsAsScope`) or its loop
+body's (`BpmnParse.java:1811`). -/
+def keepsScope (program : Program) (element : Element) : Bool :=
+  element.envelope?.any (·.multiInstance.isSome) || program.standsAsScope element
+
+/-- Whether a begun occurrence of the element enters a frame of its own whether or not it has locals to put there
+(R-49): the elements CIB parses as a scope where the profile keeps local values in a frame, and none under the standards
+reading, whose occurrences enter one only where it holds something. -/
+def framesElement (program : Program) (element : Element) : Bool :=
+  match program.options.localValues with
+  | .outputSet => false
+  | .activityLocals => program.standsAsScope element
 
 /-- Whether `element` is a process-level element of a called process. -/
 def inCalledProcess (program : Program) (element : ElementId) : Bool :=
@@ -824,6 +970,38 @@ def inCalledProcess (program : Program) (element : ElementId) : Bool :=
 def children (program : Program) (parent : Option ElementId) : List Element :=
   program.elements.filter fun element =>
     element.header.parent == parent && !(parent.isNone && program.inCalledProcess element.header.id)
+
+/-- The start Event `id` of the root process, read off the root's children: a called process's start and a
+Sub-Process's are none. -/
+def rootStart? (program : Program) (id : ElementId) : Option StartPayload :=
+  (program.children none).findSome? fun child => child.start?.bind fun (header, payload) =>
+    if header.id == id then some payload else none
+
+/-- The start Event `id` of the root process where its `asyncBefore` stands as a job (R-37): the instance starts with that
+job in place of the start's begin, as CIB makes the process start the job's operation
+(`PvmAtomicOperationProcessStart.java:31-38`). A Sub-Process's start stands at its scope's begin
+(`standingScopeStart?`); a called process's is none. -/
+def standingStart? (program : Program) (id : ElementId) : Option StartPayload :=
+  (program.rootStart? id).filter (·.envelope.asyncBefore)
+
+/-- Whether the start Event `id` is marked `asyncBefore`: where an instance starts at it, its job stands in the
+instance's root in place of its begin, the root's (`standingStart?`, `Step.standRoot`) and a called process's, which its
+Call stands (`Feature.Work.Call.invoke`), as CIB makes the called instance's `PROCESS_START` the job's operation
+(`PvmAtomicOperationProcessStart.java:31-38`, `AsyncStartEventTest.java:108-126`). -/
+def startStands (program : Program) (id : ElementId) : Bool :=
+  (program.element? id).any fun element => element.start?.any (·.2.envelope.asyncBefore)
+
+/-- The start Event of the Scope `scope` where its `asyncBefore` stands as a job (R-37): its job stands inside the scope
+occurrence the Scope's begin entered, in place of the start's begin, and its run begins the start afresh there, as CIB
+creates the start's job once the Scope's execution exists: an Event Sub-Process's triggered start
+(`PvmExecutionImpl.java:632-648`), and an embedded Sub-Process's or Transaction's none start, whose Conditional Event
+Sub-Processes CIB evaluates at the Scope's execute, before it (`PvmAtomicOperationActivityExecute.java:44-47`,
+`AsyncStartEventTest.java:130-156`). Read off the Scope's children, so the job's element is one the entered scope
+occurrence declares; admission gives a Scope one start Event (`start.subProcessTrigger`), the one
+`Feature.Scopes.innerStart?` begins. -/
+def standingScopeStart? (program : Program) (scope : ElementId) : Option ElementId :=
+  (program.children (some scope)).findSome? fun child => child.start?.bind fun (header, payload) =>
+    if payload.envelope.asyncBefore then some header.id else none
 
 /-- Whether the process an instance runs declares the item `name`: the root process for `none`, else the called
 process of the definition its Call bound. -/
@@ -837,25 +1015,57 @@ included. Element identifiers are unique, so at most one Scope declares it. -/
 def itemScope? (program : Program) (name : String) : Option ElementId :=
   (program.elements.find? fun element => ((element.scope?).map (·.2.items.contains name)).getD false).map (·.header.id)
 
-/-- The carried processes a Call's selector admits for a caller deployed at `callerDeployment` (`CallWork.selects`);
+/-- The carried processes a Call's selector admits for `caller` (`CallWork.selects`);
 admission requires exactly one. Two versions of one key coexist because `Header.id` stays unique (PC-SCOPE-03). -/
-def calledProcessFor (program : Program) (resolution : CalledElementResolution) (callerDeployment : Option Nat)
+def calledProcessFor (program : Program) (resolution : CalledElementResolution) (caller : CallerRef)
     (work : CallWork) : List CalledProcess :=
-  let chosen := work.selects resolution callerDeployment (program.processes.map (·.definition))
+  let chosen := work.selects resolution caller (program.processes.map (·.definition))
   program.processes.filter (chosen.contains ·.definition)
 
 /-- Whether a Call names the root process: by QName under `qualifiedName`, by key text under `cibKey`. -/
 def callsRoot (program : Program) (resolution : CalledElementResolution) (work : CallWork) : Bool :=
   work.namesDefinition resolution { key := program.identity.processId, «namespace» := program.identity.«namespace» }
 
-/-- The decision a DMN resource the program carries declares under `key`; admission refuses a key two resources
-declare (`decision.duplicateId`). -/
-def decision? (program : Program) (key : String) : Option Decision :=
-  (program.decisionResources.flatMap (·.decisions)).find? (·.id == key)
+/-- Every decision the program carries with its definition identity and the resource that declares it: its id as the key,
+its version and tag, and its resource's deployment, tenant and digest. -/
+def decisionDefinitions (program : Program) : List (DefinitionRef × DecisionResource × Decision) :=
+  program.decisionResources.flatMap fun resource => resource.decisions.map fun decision =>
+    ({ key := decision.id, version := decision.version, versionTag := decision.versionTag
+       deployment := resource.deployment, tenant := resource.tenant, sourceSha256 := some resource.sourceSha256 },
+     resource, decision)
+
+/-- The decision a Business Rule Task's work selects for `caller`, with the resource that
+declares it and so resolves its required decisions: the one definition its literal key and binding admit
+(`CallBinding.selects`), `none` for an expression key, none or several. -/
+def decisionSelected? (program : Program) (caller : CallerRef) (work : RuleWork) :
+    Option (DecisionResource × Decision) := do
+  let key ← work.decision.literal?
+  let carried := program.decisionDefinitions
+  match work.binding.selects caller (·.key == key) (carried.map (·.1)) with
+  | [chosen] => (carried.find? (·.1 == chosen)).map (·.2)
+  | _ => none
+
+/-- The decision `decisionSelected?` selects. Admission refuses a key two resources declare (`decision.duplicateId`), so
+under the admitted `latest` binding the key alone decides. -/
+def decisionFor? (program : Program) (caller : CallerRef) (work : RuleWork) : Option Decision :=
+  (program.decisionSelected? caller work).map (·.2)
 
 /-- The process-level elements of a called process. -/
 def processChildren (program : Program) (process : CalledProcess) : List Element :=
   process.children.filterMap program.element?
+
+/-- The start Event a Call begins its called process at: the first of the process's process-level None Start Events,
+the one start BPMN 2.0.2 §10.5.2 invokes a called Process at (`BPMN-2.0.2.md:7348`). Admission refuses a Call whose bound
+process has none (`work.call.calledWithoutNoneStart`). -/
+def calledStart? (program : Program) (process : CalledProcess) : Option Header :=
+  (program.processChildren process).findSome? fun child => child.start?.bind fun (start, payload) =>
+    if payload.subscription.isNone then some start else none
+
+/-- The `camunda:initiator` a process names, the root's for `none`, from whichever of its starts names it, as CIB keeps
+it on the process definition (`BpmnParse.java:1006-1012`); admission admits one name per process
+(`start.initiator.conflicting`). -/
+def initiatorOf (program : Program) (process : Option CalledProcess) : Option String :=
+  (((process.map program.processChildren).getD (program.children none)).filterMap Element.start?).findSome? (·.2.initiator)
 
 /-- The elements on the level of `header`'s element: its parent's children, or at a process's top level that process's
 own, since `children none` is only the root process's and a called Process behaves as a normal Process (BPMN 2.0.2
@@ -877,11 +1087,13 @@ def processOf (program : Program) (header : Header) : Option CalledProcess :=
   let top := outermost program.elements.length header.id
   program.processes.find? (·.children.contains top)
 
-/-- The deploy ordinal a Call on `header`'s element binds at: its copy's, for an element of another deployment's process
-the program carries, else the program's own, so a process binds the same callees in every program that carries it
-(PC-SCOPE-03). -/
-def callerDeployment (program : Program) (header : Header) : Option Nat :=
-  ((program.processOf header).bind (·.definition.deployment)).orElse fun _ => program.identity.deployment
+/-- The caller a Call or a Business Rule Task on `header`'s element binds for: its copy's deploy ordinal and tenant, for
+an element of another deployment's process the program carries, else the program's own, so a process binds the same
+callees in every program that carries it (PC-SCOPE-03). -/
+def caller (program : Program) (header : Header) : CallerRef :=
+  match (program.processOf header).filter (·.definition.deployment.isSome) with
+  | some process => { deployment := process.definition.deployment, tenant := process.definition.tenant }
+  | none => { deployment := program.identity.deployment, tenant := program.identity.tenant }
 
 /-- The source element type of an element or boundary, which semantic publication shows. A boundary has no header; BPMN
 has one element type for it. -/
@@ -895,6 +1107,46 @@ def sourceType? (program : Program) (id : ElementId) : Option String :=
 def boundary? (program : Program) (id : ElementId) : Option (Element × Boundary) :=
   program.elements.findSome? fun element =>
     (element.envelope?.bind fun envelope => envelope.boundaries.find? (·.id == id)).map (element, ·)
+
+/-- The execution listeners the element or boundary `id` declares, its own and never its host's; none for an identifier
+the program declares neither. -/
+def executionListeners (program : Program) (id : ElementId) : List ExecutionListener :=
+  match program.element? id with
+  | some element => element.executionListeners
+  | none => ((program.boundary? id).map (·.2.envelope.listeners)).getD []
+
+/-- The priorities of the process that declares `header`'s element: a called process's own, else the root's
+(`Program.priorities`). -/
+def processPriorities (program : Program) (header : Header) : Priorities :=
+  ((program.processOf header).map (·.priorities)).getD program.priorities
+
+/-- The `camunda:jobPriority` CIB evaluates as it creates a job of `element` (`JobDeclaration.java:145-156`,
+`DefaultJobPriorityProvider.java:38-46`): a boundary's own, else the element's own, else the declaring process's
+(`DefaultPriorityProvider.java:106-131`); `none` where none carries one, CIB's default of 0. A job a looping element
+stands for its Multi-Instance body (`inner = false`) reads the process's alone: CIB parses the body as an activity of
+its own (`BpmnParse.java:1807-1820`), which the attribute read of `createActivityOnScope` (`:1915`) never reaches, while an
+instance's job and the Timer of its User Task's timeout belong to the inner activity, which carries it. -/
+def jobPrioritySource (program : Program) (element : ElementId) (inner : Bool) : Option ValueSource :=
+  match program.boundary? element with
+  | some (host, boundary) => boundary.envelope.priorities.job <|> (program.processPriorities host.header).job
+  | none =>
+    (program.element? element).bind fun found =>
+      let body := !inner && found.envelope?.any (·.multiInstance.isSome)
+      (if body then none else found.priorities.job) <|> (program.processPriorities found.header).job
+
+/-- The `camunda:taskPriority` CIB evaluates as it creates the external task of `element`
+(`ExternalTaskActivityBehavior.java`, `DefaultExternalTaskPriorityProvider`): the element's own, else the declaring
+process's, `none` for CIB's default of 0. An external task belongs to the inner activity of a looping element. -/
+def taskPrioritySource (program : Program) (element : ElementId) : Option ValueSource :=
+  (program.element? element).bind fun found => found.priorities.task <|> (program.processPriorities found.header).task
+
+/-- The outgoing flows of an element or a boundary, a boundary's own and never its host's: what an asynchronous
+continuation's job of either leaves by (`Feature.Subscriptions.fireJob`). `none` for an identifier the program declares
+neither. -/
+def outgoing? (program : Program) (id : ElementId) : Option (List FlowId) :=
+  match program.element? id with
+  | some element => some element.outgoing
+  | none => (program.boundary? id).map (·.2.outgoing)
 
 /-- The identifier publication and addressing show for an element or boundary: the one its author wrote. -/
 def publicId (program : Program) (id : ElementId) : ElementId :=

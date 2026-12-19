@@ -358,6 +358,7 @@ function decodeRejectedEngineResult(
         case "completed":
         case "cancelled":
         case "failed":
+        case "terminated":
           return { kind, status };
         default:
           throw new TypeError("incident action engine result.status is not terminal");

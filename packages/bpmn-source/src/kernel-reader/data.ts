@@ -283,10 +283,39 @@ export function inputOutputParameters(ctx: ReadContext, element: ElementRecord):
   const named = (localName: string): ElementRecord[] => parameters
     .filter((parameter) => String(parameter.$type).endsWith(`:${localName}`));
   const owner = optionalId(element);
+  // CIB makes the element a variable scope by the block's presence (`BpmnParse.java:4797-4814`), which decides where a
+  // local value of the element lands (R-49) and which only a parameter shows in the IL (CIB-LIM-0179). An Event
+  // Sub-Process's block is its own deployment failure (`scopes.ts`), as a second block is.
+  if (blocks.length === 1 && element.triggeredByEvent !== true && named("inputParameter").length + named("outputParameter").length === 0) {
+    throw new ReadRefusal(ReadRefusalCode.SourceEmptyInputOutput, owner, "camunda:inputOutput without a parameter");
+  }
   return {
     inputs: direction(ctx, owner, named("inputParameter")),
     outputs: direction(ctx, owner, named("outputParameter")),
     targets: named("inputParameter").map((parameter) => parameterName(owner, parameter)),
+  };
+}
+
+/**
+ * The element's `camunda:connector` (the IL's `Connector`), `null` without one: its `connectorId` text, trimmed as CIB
+ * trims it, empty when absent, which CIB refuses at deployment, and the parameters of its own `camunda:inputOutput`,
+ * each direction in document order (`ConnectorParseListener.java:66-79`). CIB reads the first block only
+ * (`findCamundaExtensionElement`); admission refuses every connector (`work.service.connector`,
+ * `throw.message.connector`), so the first is all the IL carries.
+ */
+export function connectorOf(ctx: ReadContext, element: ElementRecord): KernelJson | null {
+  const block = ctx.extensions(element, "connector")[0];
+  if (block === undefined) return null;
+  const children = asElementArray(block.$children) ?? [];
+  const child = (localName: string): ElementRecord | undefined => children.find((each) => String(each.$type).endsWith(`:${localName}`));
+  const idElement = child("connectorId");
+  const parameters = asElementArray(child("inputOutput")?.$children) ?? [];
+  const named = (localName: string): ElementRecord[] => parameters.filter((parameter) => String(parameter.$type).endsWith(`:${localName}`));
+  const owner = optionalId(element);
+  return {
+    id: idElement !== undefined && typeof idElement.$body === "string" ? javaTrim(idElement.$body) : "",
+    inputs: direction(ctx, owner, named("inputParameter")),
+    outputs: direction(ctx, owner, named("outputParameter")),
   };
 }
 

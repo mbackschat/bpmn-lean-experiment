@@ -60,6 +60,15 @@ inductive PublicationCardinality where
   | all
   deriving DecidableEq
 
+/-- Which tenants a command reaches (R-N2): `withoutTenant` the definitions and instances without one, `tenant id` that
+tenant's; a command without a selector reaches every tenant's (`MessageCorrelationBuilderImpl.java:214-228`,
+`SignalEventReceivedBuilderImpl.java:69-84`, `ConditionEvaluationBuilderImpl.java:107-118`). The population has one
+tenant, so every selector is refused until multi-tenancy lands (CIB-LIM-0033). -/
+inductive TenantSelector where
+  | withoutTenant
+  | tenant (id : String)
+  deriving DecidableEq
+
 /-- A Message publication; `criteria` are read as the profile's `messageCorrelation` says. `variables`,
 `localVariables` and `triggeredScopeVariables` are CIB's three variable targets, as a delivery carries them
 (`DeliveryInput`); the last two and `cardinality := .all` are refused until H2 (`publicationFormRefusal`). -/
@@ -77,6 +86,9 @@ structure Publication where
   localVariables : List (String × Value) := []
   triggeredScopeVariables : List (String × Value) := []
   cardinality : PublicationCardinality := .exactlyOne
+  /-- The variables the publication marks transient (`TransientMark`), rejected until a profile selects them. -/
+  transients : List TransientMark := []
+  tenant : Option TenantSelector := none
 
 /-- A receiver of a fan-out: a waiting occurrence, or a start Event of a deployment. -/
 inductive Receiver where
@@ -91,6 +103,9 @@ structure Broadcast where
   order : Option (List Receiver)
   /-- The broadcaster's issuing user (`Input.issuer`), which every delivery and start of the broadcast carries. -/
   issuer : Option Issuer := none
+  /-- The variables the broadcast marks transient, as `Publication.transients`. -/
+  transients : List TransientMark := []
+  tenant : Option TenantSelector := none
 
 structure ConditionEvaluation where
   commandId : String
@@ -100,6 +115,9 @@ structure ConditionEvaluation where
   order : Option (List Receiver)
   /-- The evaluator's issuing user (`Input.issuer`), which every start of the evaluation carries. -/
   issuer : Option Issuer := none
+  /-- The variables the evaluation marks transient, as `Publication.transients`. -/
+  transients : List TransientMark := []
+  tenant : Option TenantSelector := none
 
 /-- A Timer-start occurrence, named by its due instant; the command's logical time is its firing time. -/
 structure TimerStart where

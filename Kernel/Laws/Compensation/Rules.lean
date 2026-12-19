@@ -45,6 +45,15 @@ def Retains (completed : Bool) (handler : Option ElementId) (implicitGroup : Boo
   | some kept => completed = true ∧ (handler.isSome = true ∨ implicitGroup = true) ∧ kept.handler = handler
   | none => completed = false ∨ (handler = none ∧ implicitGroup = false)
 
+/-- The kept records `children` hold what each group among them keeps: one of them is keyed by the group's own key and
+its completion position (`Feature.Compensation.keptRecords`), so the group does not begin empty. -/
+def GroupsFilled (children : List CompensableChild) : Prop :=
+  ∀ child ∈ children, child.handler = none → ∃ inner ∈ children, inner.group = child.group ++ [child.completion]
+
+/-- A record without a handler, a group, keeps a record of its own, and so does every group it keeps. -/
+def Filled (record : Compensable) : Prop :=
+  (record.handler = none → ∃ child ∈ record.children.values, child.group = []) ∧ GroupsFilled record.children.values
+
 /-- A scope occurrence left without completing (`completed = false`) drops every record retained in it and keeps every
 other one. -/
 def LeaveDrops (scope : ScopeOccurrenceId) (completed : Bool) (before after : Compensations) : Prop :=
@@ -275,6 +284,29 @@ theorem BeginsEach.of_fold {β : Type} {begin : State → Compensable → Except
       obtain ⟨started, carried, mapped, rest⟩ := BeginsEach.of_fold stepped records _ _ _ folded
       exact ⟨(entered.2, record) :: started, carried, by simp [mapped], .cons begins rest⟩
 
+/-- A fold over records whose every `step` fails only where `begin` does fails at a record `begin` refuses, after it
+began the records before it as `BeginsEach` says. -/
+theorem BeginsEach.of_failure {β : Type} {begin : State → Compensable → Except Failure (State × ScopeOccurrenceId)}
+    {add : β → ScopeOccurrenceId → Compensable → β} {step : State × β → Compensable → Except Failure (State × β)}
+    (stepped : ∀ now record result, step now record = .ok result →
+      ∃ entered, begin now.1 record = .ok entered ∧ result = (entered.1, add now.2 entered.2 record))
+    {failure : Failure} (refused : ∀ now record, step now record = .error failure → begin now.1 record = .error failure) :
+    ∀ (records : List Compensable) (state : State) (begun : β), records.foldlM step (state, begun) = .error failure →
+      ∃ (started : List (ScopeOccurrenceId × Compensable)) (record : Compensable) (later : List Compensable) (after : State),
+        started.map (·.2) ++ record :: later = records ∧ BeginsEach begin state started after ∧
+          begin after record = .error failure
+  | [], _, _, folded => by cases folded
+  | record :: records, state, begun, folded => by
+    simp only [List.foldlM_cons, bind, Except.bind] at folded
+    split at folded
+    · rename_i failed
+      cases folded
+      exact ⟨[], record, records, state, rfl, .nil _, refused _ _ failed⟩
+    · rename_i next began
+      obtain ⟨entered, begins, rfl⟩ := stepped _ _ _ began
+      obtain ⟨started, last, later, ⟨after, shape, rest, failed⟩⟩ := BeginsEach.of_failure stepped refused records _ _ folded
+      exact ⟨(entered.2, record) :: started, last, later, after, by simp [shape], .cons begins rest, failed⟩
+
 /-- `running` with the handlers `started` began, each under its context, as an advance holds them. -/
 def withStarted (running : TreeMap ScopeOccurrenceId Compensable compare)
     (started : List (ScopeOccurrenceId × Compensable)) : TreeMap ScopeOccurrenceId Compensable compare :=
@@ -469,12 +501,11 @@ def RecordFrom (program : Program) (state : State) (record : Compensable) (scope
 
 /-- Where a compensation stored in place of `state`'s comes from (the storage provenance): every record it retains and
 every record a run of it holds pending, at the scope occurrence holding it (`RecordFrom`), and every run's resume: a
-resume of a run of `state`, a group's, or one `resumed` admits. -/
+resume of a run of `state`, or one `resumed` admits. -/
 def StoredFrom (program : Program) (state : State) (resumed : Resume → Prop) (compensation : Compensations) : Prop :=
   (∀ record ∈ compensation.retained.values, RecordFrom program state record record.scope) ∧
     ∀ run ∈ compensation.runs, (∀ record ∈ run.pending.values, RecordFrom program state record run.scope) ∧
-      ∀ resume, run.resume = some resume → (∃ held ∈ state.slots.compensation.runs, held.resume = some resume) ∨
-        (∃ context, resume = .group context) ∨ resumed resume
+      ∀ resume, run.resume = some resume → (∃ held ∈ state.slots.compensation.runs, held.resume = some resume) ∨ resumed resume
 
 /-! ## What the hooks need -/
 

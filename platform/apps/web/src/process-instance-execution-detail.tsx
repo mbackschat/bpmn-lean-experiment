@@ -337,6 +337,7 @@ function demonstrationStatus(status: ProcessStatus): string {
     case ProcessStatus.Completed: return "Process completed — open History to explore the recorded steps.";
     case ProcessStatus.Cancelled: return "Process cancelled — open History to inspect what happened.";
     case ProcessStatus.Failed: return "Process failed — inspect the failure details and History.";
+    case ProcessStatus.Terminated: return "Process terminated — open History to see where it ended.";
   }
 }
 

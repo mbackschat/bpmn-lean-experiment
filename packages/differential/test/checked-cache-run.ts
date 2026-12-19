@@ -8,6 +8,8 @@
  * - `checked-cache-run.ts compensation-witness` removes the one compensation run of a hand-built state that holds a
  *   running context and a resume and prints the violations the whole check finds, as the corpus never removes a run
  *   that holds a context;
+ * - `checked-cache-run.ts termination-witness` terminates an instance of a hand-built Multi-Instance run and prints the
+ *   violations the whole check finds, as no admitted model ends an instance terminated (R-12);
  * - `checked-cache-run.ts offer-witness` runs `offerWitnessModel` and prints what the checked build saw, as no corpus
  *   case offers again, at a later quiescent point of one closure, a join slot it found refused at an earlier one;
  * - `checked-cache-run.ts resume-witness` marks the offer queue after a hand-built micro-step that removes a resume, through
@@ -17,7 +19,7 @@
 import { createHash } from "node:crypto";
 import { readFile, writeFile } from "node:fs/promises";
 
-import type { Compensable, CompensationRun, ScopeOccurrenceId, State } from "../../kernel/src/state.ts";
+import type { Compensable, CompensationRun, MultiInstanceRun, ScopeOccurrenceId, State } from "../../kernel/src/state.ts";
 import type * as Summarized from "../../kernel/src/state/summarized.ts";
 import type * as OfferQueue from "../../kernel/src/step/offer-queue.ts";
 import { checkWhole } from "./checked-cache-check.ts";
@@ -38,7 +40,7 @@ export type CheckedRun = Readonly<{
   steps: number;
   starts: number;
   commits: number;
-  /** The quiescent points whose offer the checked build compared with `reoffer`'s. */
+  /** The quiescent points whose round the checked build compared with `readyJoins`'. */
   offers: number;
 }>;
 
@@ -100,12 +102,26 @@ function compensationWitness(): { afterPut: number; afterRemove: unknown } {
   const run: CompensationRun = {
     trigger: { processInstanceId: "i", element: "Throw", activation: 1 }, scope, pending: null,
     running: kernel.runningOfSorted([["1:a#0/" as ScopeOccurrenceId, handler]])!,
-    leave: null, resume: { tag: kernel.ResumeTag.Occur, element: "Boundary", scope, leave: kernel.leaveOutgoing }, joins: null, readied: null,
+    leave: null, onEnd: { tag: kernel.RunEndTag.Resume, waiting: { tag: kernel.ResumeTag.Occur, element: "Boundary", scope, leave: kernel.leaveOutgoing } }, joins: null, readied: null,
   };
   const put = kernel.compensationsPutRun(fresh.slots.compensation, run);
   const removed = kernel.compensationsRemoveRun(put, { scope: run.scope, trigger: run.trigger });
   const at = (compensation: State["slots"]["compensation"]) => checkWhole({ ...fresh, slots: { ...fresh.slots, compensation } }, "commit");
   return { afterPut: at(put).length, afterRemove: at(removed) };
+}
+
+/** A Multi-Instance run of two instances whose first began and was terminated. */
+function terminationWitness(): { afterBegin: number; afterTermination: unknown } {
+  const fresh = kernel.initial("i", []);
+  const scope = kernel.scopeList(fresh.scopes)[0]!.id;
+  const waiting: MultiInstanceRun = {
+    scope, element: "A", occurrence: kernel.occurrenceId(scope, "A", 1), members: [], strings: false,
+    iterations: kernel.waitingFor(2), begun: 0, completed: 0, terminated: 0, active: null,
+  };
+  const begun = kernel.runBeginAt(waiting, 0, "1:a#0/" as ScopeOccurrenceId);
+  const at = (run: MultiInstanceRun) =>
+    checkWhole({ ...fresh, slots: { ...fresh.slots, multiInstances: kernel.insertRun(fresh.slots.multiInstances, run) } }, "commit");
+  return { afterBegin: at(begun).length, afterTermination: at(kernel.runTerminate(begun, 0)) };
 }
 
 /**
@@ -128,7 +144,7 @@ async function resumeWitness(): Promise<{ marked: number }> {
   };
   const run: CompensationRun = {
     trigger: { processInstanceId: "i", element: "Throw", activation: 1 }, scope, pending: kernel.recordsOfSorted([[1, handler]])!, running: null,
-    leave: null, resume: { tag: kernel.ResumeTag.Occur, element: "Join", scope, leave: kernel.leaveOutgoing }, joins: null, readied: null,
+    leave: null, onEnd: { tag: kernel.RunEndTag.Resume, waiting: { tag: kernel.ResumeTag.Occur, element: "Join", scope, leave: kernel.leaveOutgoing } }, joins: null, readied: null,
   };
   const before: State = { ...parked, slots: { ...parked.slots, compensation: slots.compensationsPutRun(parked.slots.compensation, run) } };
   const after = summarized.eraseRun(before, run.scope, run.trigger);
@@ -209,6 +225,9 @@ if (import.meta.main) {
     }
     case "compensation-witness":
       console.log(JSON.stringify(compensationWitness()));
+      break;
+    case "termination-witness":
+      console.log(JSON.stringify(terminationWitness()));
       break;
     case "offer-witness":
       console.log(JSON.stringify(await offerWitness()));

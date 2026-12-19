@@ -10,10 +10,14 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
-import { decodeProgram, runScenario, step, stimulusFromJson, valuesOf } from "./lean-paired.ts";
+import { decodeProgram, runScenario, runStimuli, step, stimulusFromJson, valuesOf } from "./lean-paired.ts";
 import type { Program, State } from "@bpmn-lean/kernel";
 
-import { activity, base, eventEnvelope, serviceWork, task, withOptions, wired } from "./admission-refusal-support.ts";
+import {
+  activity, base, catchEvent, duration, end as finish, eventEnvelope, flow as edge, gateway, juel, literalValue, model, ruleWork, serviceWork, start,
+  task, text, withOptions, wired,
+} from "./admission-refusal-support.ts";
+import { grades, resource, ruleProgram } from "./decision-support.ts";
 
 type Json = Record<string, unknown>;
 
@@ -23,13 +27,13 @@ const header = (id: string, sourceType: string): Json => ({ id, origin: { defini
 const end = (id: string, incoming: string): Json => ({
   event: { header: header(id, "endEvent"), payload: { role: { throw: { record: "none" } }, placement: "finish", incoming: [incoming], outgoing: [], alternativeThrows: [], definitionRefs: [], envelope: eventEnvelope() } },
 });
-const flow = (id: string, source: string, target: string, condition: Json | null = null): Json => ({ id, source, target, condition, immediate: true });
+const flow = (id: string, source: string, target: string, condition: Json | null = null): Json => ({ id, source, target, condition, immediate: true, listeners: [] });
 
 /** `Start → Timer → Check`: a Timer due after two seconds, with `retryCycles`, before a Task that cannot go on. */
 function timerProgram(retryCycles: string[], defaultRetryCycle: string | null = null): Json {
   return {
     ...slice,
-    options: { ...(slice.options as Json), continuationFailure: "incident", incidentProcessCancellation: true, defaultRetryCycle },
+    options: { ...(slice.options as Json), branchSchedule: "declarationDepthFirst", continuationFailure: "incident", incidentProcessCancellation: true, defaultRetryCycle },
     elements: [
       { start: { header: header("Start", "startEvent"), payload: { subscription: null, outgoing: ["To_Timer"], initiator: null, form: { key: null, fields: [], ref: null }, envelope: eventEnvelope() } } },
       {
@@ -37,7 +41,7 @@ function timerProgram(retryCycles: string[], defaultRetryCycle: string | null = 
           header: header("Timer", "intermediateCatchEvent"),
           payload: {
             role: { catch: { subscription: { trigger: { timer: { payload: { schedule: { duration: { value: { literal: { value: "PT2S" } } } }, exclusive: null } } }, outputs: [], alternatives: [], parallelMultiple: false, definitionRefs: [], dataOutputs: [] } } },
-            placement: "intermediate", incoming: ["To_Timer"], outgoing: ["To_Check"], alternativeThrows: [], definitionRefs: [], envelope: eventEnvelope({ retryCycles }),
+            placement: "intermediate", incoming: ["To_Timer"], outgoing: ["To_Check"], alternativeThrows: [], definitionRefs: [], envelope: eventEnvelope({ retryCycles: retryCycles.map(literalValue) }),
           },
         },
       },
@@ -102,10 +106,77 @@ test("an element without a retry cycle reads the profile's default, and without 
   ]);
 });
 
+/** `timerProgram` whose Timer's one retry cycle is `source`. */
+function sourcedTimer(source: Json): Json {
+  const program = timerProgram([]);
+  const elements = (program["elements"] as Json[]).map((element) => {
+    const event = element["event"] as Json | undefined;
+    return event === undefined ? element
+      : { event: { ...event, payload: { ...(event["payload"] as Json), envelope: eventEnvelope({ retryCycles: [source] }) } } };
+  });
+  return { ...program, elements };
+}
+
+// Admission refuses an expression cycle (`job.retryCycleExpression`); this runs the decoded program unadmitted, so it
+// guards the evaluation a later admission widens into.
+test("an expression retry cycle is evaluated as the run fails: a String is read as a literal's text, any other value or a failed evaluation as the standard strategy", () => {
+  const decoded = decodeProgram(sourcedTimer({ expression: { body: { variable: { name: "cycle" } } } }));
+  assert.ok(decoded.ok, decoded.ok ? "" : decoded.refusal);
+  // The Timer's due time after one failed run at its deadline: `R2/PT5S` moves it five seconds, the standard keeps it.
+  const dueAfterFailure = (cycle: Json | null): unknown => {
+    const variables = cycle === null ? [] : [{ name: "cycle", value: cycle }];
+    const views = (runStimuli(decoded.value, [{ kind: "start", commandId: "start", instanceId: "I", variables }, fire("f1", 2000)]) as Json)["hostViews"] as Json[];
+    assert.equal(views.length, 2, "both inputs commit");
+    return (views[1]!["openWaits"] as Json[])[0]?.["deadlineMs"];
+  };
+  assert.equal(dueAfterFailure({ kind: "string", value: "R2/PT5S" }), 7000);
+  assert.equal(dueAfterFailure({ kind: "integer", value: 5 }), 2000);
+  assert.equal(dueAfterFailure(null), 2000);
+});
+
+test("a failed run leaves its activity, code and time on its Timer, which a later failure replaces and a retry of its incident keeps", () => {
+  const decoded = decodeProgram(timerProgram(["PT10S"]));
+  assert.ok(decoded.ok, decoded.ok ? "" : decoded.refusal);
+  const retry = { kind: "command", commandId: "retry", occurrence: timer, action: { kind: "retryIncident", generation: 1 } };
+  const run = runStimuli(decoded.value, [{ kind: "start", commandId: "start", instanceId: "I", variables: [] }, fire("f1", 2000), fire("f2", 12000), retry]) as Json;
+  assert.deepEqual((run["hostViews"] as Json[]).map((view) => (view["openWaits"] as Json[])[0]?.["lastFailure"]), [
+    undefined, ...[2000, 12000, 12000].map((atMs) => ({ activity: "Check", code: "activity-no-outgoing-flow", atMs })),
+  ]);
+});
+
+/** The failure one firing of `Timer`, two seconds after the start with a `score` of 90, leaves on it. */
+function failureOf(program: Json): unknown {
+  const decoded = decodeProgram(wired(program));
+  assert.ok(decoded.ok, decoded.ok ? "" : decoded.refusal);
+  const views = (runStimuli(decoded.value, [{ kind: "start", commandId: "start", instanceId: "I", variables: [{ name: "score", value: { kind: "integer", value: 90 } }] }, fire("f", 2000)]) as Json)["hostViews"] as Json[];
+  assert.equal(views.length, 2, "both inputs commit");
+  return (views[1]!["openWaits"] as Json[]).find((wait) => (wait["id"] as Json)["elementId"] === "Timer")?.["lastFailure"];
+}
+
+/** `program` under the incident reading, with `elements` and `flows` in its place of them. */
+const jobModel = (program: Json, elements: Json[], flows: Json[]): Json =>
+  withOptions(model(elements, flows)(program), { branchSchedule: "declarationDepthFirst", continuationFailure: "incident", incidentProcessCancellation: true });
+
+test("a failed run names the activity that failed, not the Timer whose job ran it nor the last one that completed", () => {
+  const never = { simpleBoolean: { body: { literal: { value: false } } } };
+  assert.deepEqual(failureOf(jobModel(base(), [start("S"), catchEvent("Timer", duration("PT2S")), activity("Pass", "none"), activity("Check", "none"), finish("E"), finish("F")], [
+    edge("f0", "S", "Timer"), edge("f1", "Timer", "Pass"), edge("f2", "Pass", "Check"), edge("f3", "Check", "E", never), edge("f4", "Check", "F", never),
+  ])), { activity: "Check", code: "activity-no-outgoing-flow", atMs: 2000 });
+});
+
+test("a condition a decision's result makes fail is the decision's failure, whose queued write names no activity", () => {
+  const program = ruleProgram({ resultVariable: "r", resultMapping: "singleEntry" }, [resource([grades("d", "unique")])]);
+  const condition = { condition: { payload: { condition: juel({ identifier: { name: "r" } }), variableName: null, variableEvents: [] } } };
+  assert.deepEqual(failureOf(jobModel(program, [start("S"), gateway("G", "parallel"), catchEvent("Timer", duration("PT2S")),
+    activity("Decide", ruleWork({ decision: text("d"), resultVariable: "r" })), finish("E"), catchEvent("C", condition), finish("F")], [
+    edge("f0", "S", "G"), edge("f1", "G", "Timer"), edge("f2", "Timer", "Decide"), edge("f3", "Decide", "E"), edge("f4", "G", "C"), edge("f5", "C", "F"),
+  ])), { activity: "Decide", code: "condition-not-boolean", atMs: 2000 });
+});
+
 /** `T`, a Service Task whose effect's job has `retryCycles`, under the incident reading of a technical failure. */
 /** `Start → T → End` with `T` an effect host carrying `retryCycles`, marked `asyncBefore` unless `asynchronous` is false. */
 function effectProgram(retryCycles: string[], asynchronous = true): Program {
-  const decoded = decodeProgram(wired(withOptions(task(activity("T", serviceWork(), { retryCycles, asyncBefore: asynchronous }))(base()), {
+  const decoded = decodeProgram(wired(withOptions(task(activity("T", serviceWork(), { retryCycles: retryCycles.map(literalValue), asyncBefore: asynchronous }))(base()), {
     technicalFailure: "incident", incidentProcessCancellation: true, branchSchedule: "declarationDepthFirst",
   })));
   assert.ok(decoded.ok, decoded.ok ? "" : decoded.refusal);

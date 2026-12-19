@@ -144,13 +144,16 @@ test("a Receive Task checks the criteria in its own scope and installs the deliv
     ["confirmedBy", { tag: "string", value: "ops" }]);
 });
 
-/** CIB's variable query refuses an Object value ("Object values cannot be used to query"), and the runner hands a
- * Decimal, a list and a map over as `BigDecimal`, `ArrayList` and `LinkedHashMap`, so CIB rolls such a correlation back. */
+/** CIB's variable query refuses an Object value ("Object values cannot be used to query") and a File and a Bytes value by
+ * name, and the runner hands a Decimal, a list and a map over as `BigDecimal`, `ArrayList` and `LinkedHashMap`, so CIB
+ * rolls such a correlation back. */
 const notPrimitive = { ok: false, failure: { tag: "unsupported", code: "correlation-criterion-not-primitive" } };
 const objectValues: ReadonlyArray<readonly [string, Json]> = [
   ["a list", { kind: "list", value: [string("A-1")] }],
   ["a decimal", { kind: "decimal", coefficient: "41", scale: 0 }],
   ["a map", { kind: "map", value: [{ name: "id", value: string("A-1") }] }],
+  ["a File value", { kind: "opaque", type: "file", digest: "sha256:00", size: 1 }],
+  ["a JSON value", { kind: "opaque", type: "json", digest: "sha256:00", size: 1 }],
 ];
 
 for (const [name, value] of objectValues) {

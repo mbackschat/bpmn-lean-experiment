@@ -8,7 +8,7 @@ public import Kernel.Laws.State.Begin
 public import Kernel.Laws.Population
 public import Kernel.Proofs.Former.Placed
 public import Kernel.Proofs.Former.PlacedLane
-public import Kernel.Proofs.Former.CallsCompacts
+public import Kernel.Laws.Step.CompactedKeys
 public import Kernel.Laws.Step.Settled
 
 /-! # Proofs: the former lanes, Calls (P7)
@@ -27,6 +27,163 @@ apply. Nothing executable imports this module.
 -/
 
 @[expose] public section
+
+/-! ## Call Activities' relation across compaction at commit (DC12)
+
+The fields `CallsFormed` reads across `Step.orderJournal`'s compaction.
+
+A commit renames a called root with its owner, and the owner keeps its element, role, activation and, renamed, the
+scope occurrence it stands in, whose process instance stays (`Laws.Step.compact_instanceOf`); two owners the renaming
+would merge are one (`Laws.Step.renamed_apart`).
+-/
+
+namespace Kernel.Proofs.Former
+
+open Kernel Kernel.Step Kernel.Laws.State Kernel.Laws.Step
+
+section Calls
+
+variable {schedule : BranchSchedule} {program : Program} {start state : State} {log : RunLog} {after : State}
+
+/-- A scope occurrence's owner the commit renames onto a standing occurrence's key is that occurrence's. -/
+theorem owner_apart (formed : WellFormed program state) (counted : CountersFrom start state)
+    (batches : state.batchSignals = [] ∧ state.batchTokens = [] ∧ state.batchIntents = [])
+    (keys : ∀ occurrence ∈ state.occurrences, occurrence.id.scope = occurrence.scope)
+    {root : ScopeOccurrence} (member : root ∈ state.scopes) {owner : OccurrenceId} (link : root.occurrence = some owner)
+    {occurrence : Occurrence} (present : occurrence ∈ state.occurrences)
+    (same : renameId (commitRenaming schedule start log (ordered log state)) owner =
+      renameId (commitRenaming schedule start log (ordered log state)) occurrence.id) : owner = occurrence.id := by
+  have facts := ordered_facts log formed counted batches
+  have counted := facts.counted
+  have issued := facts.issued
+  have owned := facts.owned
+  have rooted := facts.rooted
+  obtain ⟨holder, holderIn, named, -⟩ := formed.owned.scopeOwners root member owner link
+  exact renamed_apart counted issued owned rooted keys (named ▸ issued.occurrences holder holderIn) present same
+
+/-- `root`, owned by `call`, is the settled called root `old` owned by `owner`, under the commit's renaming `r`. -/
+structure OwnerRenamed (state : State) (r : Issue → Issue) (old : ScopeOccurrence) (owner : Occurrence)
+    (root : ScopeOccurrence) (call : Occurrence) : Prop where
+  scopeIn : old ∈ state.scopes
+  ownerIn : owner ∈ state.occurrences
+  calledInstance : old.calledInstance.map (·.rename r) = root.calledInstance
+  link : old.occurrence = some owner.id
+  element : call.element = owner.element
+  role : call.role = owner.role
+  activation : call.activation = r owner.activation
+  scope : call.scope = renameScope r owner.scope
+
+/-- A called root the commit leaves, with an owner it leaves: the settled state's, renamed, with its owner's. -/
+theorem compact_owner (formed : WellFormed program state) (counted : CountersFrom start state)
+    (batches : state.batchSignals = [] ∧ state.batchTokens = [] ∧ state.batchIntents = [])
+    (keys : ∀ occurrence ∈ state.occurrences, occurrence.id.scope = occurrence.scope)
+    (made : orderJournal schedule start (.ok (state, log)) = .ok after) {root : ScopeOccurrence} (member : root ∈ after.scopes)
+    {call : Occurrence} (present : call ∈ after.occurrences) (link : root.occurrence = some call.id) :
+    ∃ old owner, OwnerRenamed state (commitRenaming schedule start log (ordered log state)) old owner root call := by
+  have ran := orderJournal_spec formed counted batches made
+  obtain ⟨old, inside, rfl⟩ := compact_scope_eq ran member
+  obtain ⟨owner, ownerIn, mapped⟩ := compact_occurrence_of ran present
+  obtain ⟨a, was, same⟩ := Option.map_eq_some_iff.mp link
+  rw [mapped.id] at same
+  have apart := owner_apart formed counted batches keys inside was ownerIn same
+  refine ⟨old, owner,
+    { scopeIn := inside, ownerIn, calledInstance := rfl, link := ?_, element := mapped.element, role := mapped.role
+      activation := mapped.activation, scope := mapped.scope }⟩
+  rw [was, apart]
+
+/-- **`CallsFormed.named` across the commit** (`Named`, stated over its body): a called root is named by its owner,
+whose process instance, element and activation the commit keeps. -/
+theorem orderJournal_named (formed : WellFormed program state) (counted : CountersFrom start state)
+    (batches : state.batchSignals = [] ∧ state.batchTokens = [] ∧ state.batchIntents = [])
+    (keys : ∀ occurrence ∈ state.occurrences, occurrence.id.scope = occurrence.scope)
+    (named : ∀ root ∈ state.scopes, root.calledInstance.isSome → root.occurrence.isSome ∧ ∀ call ∈ state.occurrences,
+      root.occurrence = some call.id → root.calledInstance =
+        some ((state.instanceOf call.scope).calledBy (program.publicId call.element) call.activation))
+    (made : orderJournal schedule start (.ok (state, log)) = .ok after) :
+    ∀ root ∈ after.scopes, root.calledInstance.isSome → root.occurrence.isSome ∧ ∀ call ∈ after.occurrences,
+      root.occurrence = some call.id → root.calledInstance =
+        some ((after.instanceOf call.scope).calledBy (program.publicId call.element) call.activation) := by
+  have ran := orderJournal_spec formed counted batches made
+  have facts := ordered_facts log formed counted batches
+  have counted' := facts.counted
+  have issued := facts.issued
+  have owned := facts.owned
+  have rooted := facts.rooted
+  intro root member called
+  refine ⟨?_, fun call present link => ?_⟩
+  · obtain ⟨old, inside, rfl⟩ := compact_scope_eq ran member
+    simpa using (named old inside (by simpa using called)).1
+  · obtain ⟨old, owner, renamed⟩ := compact_owner formed counted batches keys made member present link
+    have oldCalled : old.calledInstance.isSome := by simpa [← renamed.calledInstance] using called
+    rw [← renamed.calledInstance, (named old renamed.scopeIn oldCalled).2 owner renamed.ownerIn
+      renamed.link, renamed.element, renamed.activation, renamed.scope,
+      compact_instanceOf ran counted' formed rfl rfl issued rooted formed.distinct.scopes
+        (formed.owned.occurrenceScopes owner renamed.ownerIn),
+      instanceOf_congr (s := state) (t := ordered log state) rfl rfl, Option.map_some,
+      rename_calledBy (fun n => commitRenaming_committed start log _ n)]
+
+/-- **`CallsFormed.roled` across the commit** (`Roled`, stated over its body). -/
+theorem orderJournal_roled (formed : WellFormed program state) (counted : CountersFrom start state)
+    (batches : state.batchSignals = [] ∧ state.batchTokens = [] ∧ state.batchIntents = [])
+    (keys : ∀ occurrence ∈ state.occurrences, occurrence.id.scope = occurrence.scope)
+    (roled : ∀ root ∈ state.scopes, root.calledInstance.isSome → ∀ call ∈ state.occurrences,
+      root.occurrence = some call.id → call.role = .element)
+    (made : orderJournal schedule start (.ok (state, log)) = .ok after) :
+    ∀ root ∈ after.scopes, root.calledInstance.isSome → ∀ call ∈ after.occurrences,
+      root.occurrence = some call.id → call.role = .element := by
+  intro root member called call present link
+  obtain ⟨old, owner, renamed⟩ := compact_owner formed counted batches keys made member present link
+  rw [renamed.role]
+  exact roled old renamed.scopeIn (by simpa [← renamed.calledInstance] using called) owner renamed.ownerIn renamed.link
+
+/-- **`CallsFormed.activities` across the commit** (`ActivityOwners`, stated over its body). -/
+theorem orderJournal_activities (formed : WellFormed program state) (counted : CountersFrom start state)
+    (batches : state.batchSignals = [] ∧ state.batchTokens = [] ∧ state.batchIntents = [])
+    (keys : ∀ occurrence ∈ state.occurrences, occurrence.id.scope = occurrence.scope)
+    (activities : ∀ root ∈ state.scopes, root.calledInstance.isSome → ∀ call ∈ state.occurrences,
+      root.occurrence = some call.id → ((program.element? call.element).bind (·.activity?)).isSome)
+    (made : orderJournal schedule start (.ok (state, log)) = .ok after) :
+    ∀ root ∈ after.scopes, root.calledInstance.isSome → ∀ call ∈ after.occurrences,
+      root.occurrence = some call.id → ((program.element? call.element).bind (·.activity?)).isSome := by
+  intro root member called call present link
+  obtain ⟨old, owner, renamed⟩ := compact_owner formed counted batches keys made member present link
+  rw [renamed.element]
+  exact activities old renamed.scopeIn (by simpa [← renamed.calledInstance] using called) owner renamed.ownerIn renamed.link
+
+/-- **`CallsFormed.ownersApart` across the commit** (`OwnersApart`, stated over its body): two called roots' owners the
+renaming would merge are one, so the roots were one. -/
+theorem orderJournal_ownersApart (formed : WellFormed program state) (counted : CountersFrom start state)
+    (batches : state.batchSignals = [] ∧ state.batchTokens = [] ∧ state.batchIntents = [])
+    (keys : ∀ occurrence ∈ state.occurrences, occurrence.id.scope = occurrence.scope)
+    (apart : ∀ first ∈ state.scopes, ∀ second ∈ state.scopes, first.calledInstance.isSome →
+      second.calledInstance.isSome → first.occurrence = second.occurrence → first.id = second.id)
+    (made : orderJournal schedule start (.ok (state, log)) = .ok after) :
+    ∀ first ∈ after.scopes, ∀ second ∈ after.scopes, first.calledInstance.isSome →
+      second.calledInstance.isSome → first.occurrence = second.occurrence → first.id = second.id := by
+  have ran := orderJournal_spec formed counted batches made
+  intro first firstIn second secondIn firstCalled secondCalled same
+  obtain ⟨one, oneIn, rfl⟩ := compact_scope_eq ran firstIn
+  obtain ⟨two, twoIn, rfl⟩ := compact_scope_eq ran secondIn
+  have owners : one.occurrence = two.occurrence := by
+    cases oneLink : one.occurrence with
+    | none =>
+      cases twoLink : two.occurrence with
+      | none => rfl
+      | some b => simp [oneLink, twoLink] at same
+    | some a =>
+      cases twoLink : two.occurrence with
+      | none => simp [oneLink, twoLink] at same
+      | some b =>
+        simp only [oneLink, twoLink, Option.map_some, Option.some.injEq] at same
+        obtain ⟨holder, holderIn, named, -⟩ := formed.owned.scopeOwners two twoIn b twoLink
+        rw [← named] at same ⊢
+        rw [owner_apart formed counted batches keys oneIn oneLink holderIn same]
+  change renameScope _ one.id = renameScope _ two.id
+  rw [apart one oneIn two twoIn (by simpa using firstCalled) (by simpa using secondCalled) owners]
+
+end Calls
+
+end Kernel.Proofs.Former
 
 namespace Kernel.Proofs.Former
 
@@ -50,35 +207,47 @@ def PublicIdsApart (program : Program) : Prop :=
     (program.processOf first.header).map (·.definition) = (program.processOf second.header).map (·.definition) →
     first.header.origin.sourceId = second.header.origin.sourceId → first.header.id = second.header.id
 
-/-- PC-SCOPE-04 (`CVM-IN-01`): a Call's invocation installs a called root whose variable set is exactly the value copies
-of its input list (`copiedMappings`, its `variables="all"` entries being refused at admission) evaluated against what
-the Call's scope occurrence sees. Stated of `Hooks.arriveActivity`,
-which `Step` calls when the Call's occurrence begins; the failed-source half is `FailedSourcesRead`.
+/-- PC-SCOPE-04 (`CVM-IN-01`): a Call's invocation installs a called root whose variable set is exactly the called
+initiator's binding (`Feature.Work.Call.calledInitiator`, empty unless the process it selects names one under
+`Initiator.installsActor`, R-61) followed by its input list's copies (`Feature.Work.Call.inputCopies`, a
+`variables="all"` entry copying what the frame sees, R-34, refused at admission) evaluated against what the Call's own
+frame sees once its entry ran (`State.ownScope`), its own input locals included, as CIB sets the initiator as the called root initializes and then
+evaluates `camunda:in` on the Call's execution (`ExecutionEntity.java:400-406`, `CallableElementActivityBehavior.java:116`;
+R-49, R-56), so a copy of the initiator's name replaces it. Stated of a Call's begin, its entry `Hooks.enterActivity` and its behaviour
+`Hooks.behaveActivity` on the state the entry left, which `Step` runs when the Call's occurrence begins; a Call with
+boundaries opens and evaluates them between the two (`Hooks.openBegun`, `Hooks.evaluateBegun`, R-69), within `Laws.Step.ArmFrame`. The
+failed-source half is `FailedSourcesRead`.
 
 P0 stated it for some mappings, which any list of literal mappings rebuilding the installed frame witnesses, so it is
-bound to the Call's own inputs; and it reads the before-state's context, which the occurrence's local scope occurrence,
-entered before the Call evaluates its inputs, leaves unchanged only in a well-formed state and for an occurrence of the
-state, as `Step` hands the hook (`Laws.Step.HookContract.arriveActivity`): an occurrence whose scope occurrence is the
-next identifier to issue would enter its local scope occurrence as that very scope occurrence, and its Call's inputs
-would read the Activity's own locals (2026-11-15, rule 10). -/
+bound to the Call's own inputs. The called root is fresh only in a well-formed state, whose scope occurrences were all
+issued below the one the root takes. Stated for a program whose called processes declare no start listener (listener
+design D9): a start listener runs at the called root before its start Event begins and may write it
+(`Feature.Listeners.calledListen`). -/
 def CallInstallsSnapshot (hooks : Hooks) : Prop :=
   ∀ (ctx : Ctx) (header : Header) (payload : ActivityPayload) (work : CallWork) (occurrence : Occurrence)
-    (state after : State) (root : ScopeOccurrence),
-    WellFormed ctx.program state → occurrence ∈ state.occurrences → payload.work.call? = some work →
-    hooks.arriveActivity ctx header payload occurrence state = .ok after →
+    (inputs : List (String × Value)) (state entered after : State) (root : ScopeOccurrence),
+    WellFormed ctx.program state →
+    (∀ process ∈ ctx.program.processes, ∀ listener ∈ process.listeners, listener.event ≠ some "start") →
+    payload.work.call? = some work →
+    hooks.enterActivity ctx header payload occurrence state = .ok (entered, some inputs) →
+    hooks.behaveActivity ctx header payload occurrence inputs state entered = .ok after →
     root ∈ after.scopes → root.calledInstance.isSome → root.occurrence = some occurrence.id → root ∉ state.scopes →
-    ∃ installed, ctx.evaluateMappings (state.evalContext ctx.program occurrence.scope) (copiedMappings work.inputs) =
-        .ok (some installed) ∧
-      after.variables[root.id]? = some (Variables.ofBindings installed)
+    ∃ process initiator installed, Feature.Work.Call.calledProcess ctx header work = .ok process ∧
+      Feature.Work.Call.calledInitiator ctx entered occurrence process = .ok initiator ∧
+      Feature.Work.Call.inputCopies ctx entered occurrence work = .ok (some installed) ∧
+      after.variables[root.id]? = some (Variables.ofBindings (initiator ++ installed))
 
 /-- PC-SCOPE-05 (`CALLN-RETURN-01`, `CALLN-OUTSIDE-01`): a called root that is idle continues exactly the Call
 occurrence that owns it, found by its own `occurrence`, never by the called definition, and keeps every other scope
 occurrence, wait and token. Stated of `Hooks.completeCall`, of the signals it newly queues (`Laws.State.Queues`); that
 `Step` calls it only for a called root, with the occurrence the root's own `occurrence` names, is
-`Laws.Step.completeIdleScope_called`. -/
+`Laws.Step.completeIdleScope_called`. Stated for a program whose called processes declare no end listener (listener
+design D9): an end listener runs at the called root before the Call's outputs are read and may write it
+(`Feature.Listeners.calledListen`). -/
 def ReturnContinuesCaller (hooks : Hooks) : Prop :=
   ∀ (ctx : Ctx) (header : Header) (payload : ActivityPayload) (root : ScopeOccurrence) (occurrence : Occurrence)
     (state after : State),
+    (∀ process ∈ ctx.program.processes, ∀ listener ∈ process.listeners, listener.event ≠ some "end") →
     root.occurrence = some occurrence.id → hooks.completeCall ctx header payload root occurrence state = .ok after →
     (∃ new, Queues state after new ∧ ∀ queued ∈ new, ∀ id leave writes rule, queued = .complete id leave writes rule →
       id = occurrence.id) ∧
@@ -103,7 +272,7 @@ def Roled (s : State) : Prop :=
     call.role = .element
 
 /-- An occurrence that owns a called root is of an Activity the program declares: only a Call invokes, and `Step.dispatch`
-hands a Call's arrival its element as an Activity (`Laws.Step.HookContract.arriveActivity`). With `PublicIdsApart`, an
+hands a Call's entry its element as an Activity (`Laws.Step.HookContract.enterActivity`). With `PublicIdsApart`, an
 owner's authored identifier is then its element's own (root decision C-8, 2026-11-15). -/
 def ActivityOwners (program : Program) (s : State) : Prop :=
   ∀ root ∈ s.scopes, root.calledInstance.isSome → ∀ call ∈ s.occurrences, root.occurrence = some call.id →
@@ -389,37 +558,35 @@ def CalledIdentityUnique (hooks : Hooks) : Prop :=
 
 /-! ## A Call's own hooks
 
-Generic in the hooks: a statement of `Hooks.arriveActivity` or `Hooks.completeCall` holds of every hooks record whose
-hook is Work's (`Laws.Work.arriveActivity_call`, `Laws.Work.completeCall_queues`); `Kernel.Proofs.Step` instantiates it
+Generic in the hooks: a statement of `Hooks.enterActivity` and `Hooks.behaveActivity` or of `Hooks.completeCall` holds of
+every hooks record whose hooks are Work's (`Laws.Work.beginCall_eq`, `Laws.Work.completeCall_queues`); `Kernel.Proofs.Step` instantiates it
 at `Registry.hooks`. -/
 
 open Kernel.Laws.State (scopeIds)
 
-/-- An Activity's inputs, entered from a well-formed state, change nothing its scope occurrence's context reads, add only
-a scope occurrence that calls no instance, and leave every identifier below the next one to issue. -/
-private theorem enterLocal_facts {program : Program} {header : Header} {inputs : List (String × Value)}
-    {occurrence : Occurrence} {state : State} (formed : WellFormed program state) (member : occurrence ∈ state.occurrences) :
-    (Feature.Work.enterLocal header inputs occurrence state).evalContext program occurrence.scope =
-        state.evalContext program occurrence.scope ∧
-      (∀ root ∈ (Feature.Work.enterLocal header inputs occurrence state).scopes, root.calledInstance.isSome →
+/-- An Activity's inputs, entered from a well-formed state, add only a scope occurrence that calls no instance, and
+leave every identifier below the next one to issue. -/
+private theorem enterInputs_facts {program : Program} {framed : Bool} {header : Header} {inputs : List (String × Value)}
+    {occurrence : Occurrence} {state : State} (formed : WellFormed program state) :
+      (∀ root ∈ (Feature.Work.enterInputs framed header inputs occurrence state).scopes, root.calledInstance.isSome →
         root ∈ state.scopes) ∧
-      ∀ entry ∈ (Feature.Work.enterLocal header inputs occurrence state).scopes,
+      ∀ entry ∈ (Feature.Work.enterInputs framed header inputs occurrence state).scopes,
         entry.id ≠ occurrence.scope.child occurrence.element
-          (.fresh (Feature.Work.enterLocal header inputs occurrence state).issuing
-            (Feature.Work.enterLocal header inputs occurrence state).issueNext) := by
+          (.fresh (Feature.Work.enterInputs framed header inputs occurrence state).issuing
+            (Feature.Work.enterInputs framed header inputs occurrence state).issueNext) := by
   have below : ∀ entry ∈ state.scopes, Laws.State.ScopeIssued state entry.id := formed.issued.scopes
-  rw [Laws.Work.enterLocal_eq]
+  rw [Laws.Work.enterInputs_eq]
   split
-  · exact ⟨rfl, fun _ inside _ => inside, Laws.State.scopes_fresh formed⟩
-  · refine ⟨?_, fun root inside called => ?_, fun entry inside same => ?_⟩
-    · rw [Laws.Hooks.evalContext_eq, Laws.Hooks.evalContext_eq,
-        Laws.State.visible_enterScope formed (formed.owned.occurrenceScopes occurrence member)]
-      rw [Laws.State.enterScope_eq]
-    · rw [Laws.State.enterScope_eq] at inside
+  · exact ⟨fun _ inside _ => inside, Laws.State.scopes_fresh formed⟩
+  · obtain ⟨facts, shown⟩ : ∃ facts, state.recordOwned occurrence inputs = state.recordWrites facts := ⟨_, rfl⟩
+    have recorded := Laws.State.recordWrites_eq state facts
+    rw [shown]
+    refine ⟨fun root inside called => ?_, fun entry inside same => ?_⟩
+    · rw [recorded, Laws.State.enterScope_eq] at inside
       rcases Laws.State.mem_scopeList_insert_cases inside with old | new
       · exact old
       · rw [new] at called; cases called
-    · rw [Laws.State.enterScope_eq] at inside same
+    · rw [recorded, Laws.State.enterScope_eq] at inside same
       dsimp only at same
       rcases Laws.State.mem_scopeList_insert_cases inside with old | new
       · -- The scope occurrences that stood were issued, and the issuer's next issue but two is not in the table (DC12).
@@ -433,55 +600,78 @@ private theorem enterLocal_facts {program : Program} {header : Header} {inputs :
         exact absurd same.2 (by omega)
 
 theorem callInstallsSnapshot {hooks : Hooks} {workHooks : Feature.Work.WorkHooks}
-    (arrive : hooks.arriveActivity = Feature.Work.arriveActivity workHooks) : CallInstallsSnapshot hooks := by
-  intro ctx header payload work occurrence state after root formed member called ran inside isCalled _ fresh
-  rw [arrive] at ran
-  rcases Laws.Work.arriveActivity_call called ran with ⟨held, rfl⟩ | ⟨inputs, entered, installed, invoked⟩
-  · rw [Laws.Hooks.hold_eq, Laws.State.putHeld_eq] at inside
-    exact absurd inside fresh
-  obtain ⟨definition, start, key, invoked⟩ := invoked
-  obtain ⟨rfl, rest⟩ := invoked
-  obtain ⟨evaluated, armed, armedIs, rfl⟩ := rest
-  obtain ⟨context, rootsKept, unissued⟩ := enterLocal_facts (header := header) (inputs := inputs) formed member
-  refine ⟨installed, context ▸ evaluated, ?_⟩
-  obtain ⟨made, rfl⟩ := Laws.Hooks.evaluateMappings_some evaluated
-  have scopes : armed.scopeMap = (Feature.Work.enterLocal header inputs occurrence state).scopeMap.insert
+    {write : Ctx → ScopeOccurrenceId → List (String × Value) → Writer → State → Outcome}
+    (enter : hooks.enterActivity = Feature.Work.enterActivity write)
+    (behave : hooks.behaveActivity = Feature.Work.behaveActivity workHooks)
+    (silent : ∀ ctx process root state, (∀ listener ∈ process.listeners, listener.event ≠ some "start") →
+      workHooks.calledListen ctx process .start root state = .ok state)
+    (stored : ∀ ctx start root s s', workHooks.standCalled ctx start root s = .ok s' →
+      s'.scopeMap = s.scopeMap ∧ s'.variables = s.variables) : CallInstallsSnapshot hooks := by
+  intro ctx header payload work occurrence _ state _ after root formed quiet called entry ran inside isCalled _ fresh
+  rw [enter] at entry
+  rw [behave] at ran
+  obtain ⟨framed, inputs, process, invoked⟩ := Laws.Work.beginCall_eq called entry ran
+  obtain ⟨initiator, installed, start, invoked⟩ := invoked
+  obtain ⟨key, rfl, selected, invoked⟩ := invoked
+  obtain ⟨initiated, evaluated, invoked⟩ := invoked
+  obtain ⟨heard, listened, ended⟩ := invoked
+  cases (silent _ _ _ _ (quiet process (Laws.Work.calledProcess_mem selected))).symm.trans listened
+  obtain ⟨rootsKept, unissued⟩ := enterInputs_facts (framed := framed) (header := header) (inputs := inputs) formed
+  refine ⟨process, initiator, installed, selected, initiated, evaluated, ?_⟩
+  have scopes : (Feature.Work.enterInputs framed header inputs occurrence state |>.enterCalled ctx.program occurrence
+      (initiator ++ installed) process.definition key).1.scopeMap = (Feature.Work.enterInputs framed header inputs occurrence state).scopeMap.insert
       (occurrence.scope.child occurrence.element
-        (.fresh (Feature.Work.enterLocal header inputs occurrence state).issuing
-          (Feature.Work.enterLocal header inputs occurrence state).issueNext))
+        (.fresh (Feature.Work.enterInputs framed header inputs occurrence state).issuing
+          (Feature.Work.enterInputs framed header inputs occurrence state).issueNext))
        { id := occurrence.scope.child occurrence.element
-           (.fresh (Feature.Work.enterLocal header inputs occurrence state).issuing
-             (Feature.Work.enterLocal header inputs occurrence state).issueNext)
+           (.fresh (Feature.Work.enterInputs framed header inputs occurrence state).issuing
+             (Feature.Work.enterInputs framed header inputs occurrence state).issueNext)
          element := some occurrence.element
-         position := .fresh (Feature.Work.enterLocal header inputs occurrence state).issuing
-           ((Feature.Work.enterLocal header inputs occurrence state).issueNext + 1)
+         position := .fresh (Feature.Work.enterInputs framed header inputs occurrence state).issuing
+           ((Feature.Work.enterInputs framed header inputs occurrence state).issueNext + 1)
          occurrence := some occurrence.id
-         calledInstance := some (((Feature.Work.enterLocal header inputs occurrence state).instanceOf occurrence.scope).calledBy
+         calledInstance := some (((Feature.Work.enterInputs framed header inputs occurrence state).instanceOf occurrence.scope).calledBy
            (ctx.program.publicId occurrence.element) occurrence.activation) } ∧
-      armed.variables = (Feature.Work.enterLocal header inputs occurrence state).variables.insert
+      (Feature.Work.enterInputs framed header inputs occurrence state |>.enterCalled ctx.program occurrence
+        (initiator ++ installed) process.definition key).1.variables = (Feature.Work.enterInputs framed header inputs occurrence state).variables.insert
         (occurrence.scope.child occurrence.element
-          (.fresh (Feature.Work.enterLocal header inputs occurrence state).issuing
-            (Feature.Work.enterLocal header inputs occurrence state).issueNext))
-        (Variables.ofBindings (lastWrites made)) := by
-    rcases armedIs with rfl | rfl <;> rw [Laws.State.enterCalled_eq _ _ _ _ _] <;> simp [Laws.State.signal_eq]
-  simp only [Laws.State.signal_eq] at inside ⊢
-  rw [Laws.State.scopes_eq, scopes.1] at inside
+          (.fresh (Feature.Work.enterInputs framed header inputs occurrence state).issuing
+            (Feature.Work.enterInputs framed header inputs occurrence state).issueNext))
+        (Variables.ofBindings (initiator ++ installed)) := by
+    rw [Laws.State.enterCalled_eq _ _ _ _ _]; simp
+  -- The none start's begin is queued, or its job stood (R-37), which opens subscriptions only.
+  have kept : after.scopeMap = (Feature.Work.enterInputs framed header inputs occurrence state |>.enterCalled ctx.program
+      occurrence (initiator ++ installed) process.definition key).1.scopeMap ∧
+      after.variables = (Feature.Work.enterInputs framed header inputs occurrence state |>.enterCalled ctx.program
+        occurrence (initiator ++ installed) process.definition key).1.variables := by
+    rcases ended with rfl | stood
+    · simp only [Laws.State.signal_eq, and_self]
+    · exact stored _ _ _ _ _ stood
+  rw [Laws.State.scopes_eq, kept.1, scopes.1] at inside
   rcases Laws.State.mem_scopeList_insert_cases inside with old | new
   · exact absurd (rootsKept root old isCalled) fresh
-  · rw [new, scopes.2]
+  · rw [new, kept.2, scopes.2]
     exact Std.ExtTreeMap.getElem?_insert_self
 
-theorem returnContinuesCaller {hooks : Hooks} (call : hooks.completeCall = Feature.Work.completeCall) :
-    ReturnContinuesCaller hooks := by
-  intro ctx header payload root occurrence state after _ ran
+theorem returnContinuesCaller {hooks : Hooks} {workHooks : Feature.Work.WorkHooks}
+    (call : hooks.completeCall = Feature.Work.completeCall workHooks)
+    (silent : ∀ ctx process root state, (∀ listener ∈ process.listeners, listener.event ≠ some "end") →
+      workHooks.calledListen ctx process (.end false) root state = .ok state) : ReturnContinuesCaller hooks := by
+  intro ctx header payload root occurrence state after quiet _ ran
   rw [call] at ran
-  obtain ⟨outputs, rfl⟩ := Laws.Work.completeCall_queues ran
-  rw [Laws.State.signal_eq]
-  refine ⟨⟨[.complete occurrence.id .outgoing outputs .outward], Laws.State.allSignals_append _ _,
-    fun queued member id leave writes rule same => ?_⟩,
+  obtain ⟨process, heard, listed, returned⟩ := Laws.Work.completeCall_queues ran
+  obtain ⟨listened, returned⟩ := returned
+  obtain ⟨queued, written, rfl⟩ := returned
+  cases (silent _ _ _ _ (quiet process listed)).symm.trans listened
+  refine ⟨⟨queued ++ [.complete occurrence.id .outgoing (.activity .outputSet [] []) .outward],
+    by unfold Laws.State.Queues; exact Laws.State.allSignals_append _ _,
+    fun signal member id leave writes rule same => ?_⟩,
     fun other inside _ => inside, fun item inside _ => Laws.State.items_same inside rfl, rfl⟩
-  rw [List.mem_singleton.mp member] at same
-  exact (Laws.Step.complete_inj same).1.symm
+  rcases List.mem_append.mp member with member | member
+  · obtain ⟨_, _, _, rfl⟩ := written signal member
+    exact absurd same Laws.Step.write_ne_complete
+  · rw [List.mem_singleton.mp member] at same
+    exact (Laws.Step.complete_inj same).1.symm
 
 /-! ## The lane invariant through an input
 
@@ -492,7 +682,7 @@ Call's entry adds the one called root its begun Call, which owns none yet, names
 feature records follow from these frames (`Proofs.Frame`); `Kernel.Proofs.Step` composes them for the registered
 hooks. -/
 
-open Kernel.Proofs.Frame (Alongside StoresAlongside OccursAlongside ClosureAlongside StepAlongside phases_alongside)
+open Kernel.Proofs.Frame (Clause FrameAlongside Alongside StoresAlongside OccursAlongside ClosureAlongside StepAlongside phases_alongside)
 
 /-- `call` of `t` names the called roots it owns as a record of `s` with its identity, role and element named them. -/
 def NamesAlike (program : Program) (s t : State) (call : Occurrence) : Prop :=
@@ -597,17 +787,17 @@ theorem instanceOf_grown {entry : ScopeOccurrence} (formed : WellFormed under s)
   · rw [orphan] at linked; cases linked
 
 /-- Entering a scope occurrence, which calls no instance, keeps the lane invariant. -/
-theorem CallsFormed.entered (formed : WellFormed under s) (holds : CallsFormed program s) (element : ElementId)
+theorem CallsFormed.entered {frame : Bool} (formed : WellFormed under s) (holds : CallsFormed program s) (element : ElementId)
     (parent : ScopeOccurrenceId) (locals : List (String × Value)) (owner : Option OccurrenceId) :
-    CallsFormed program (s.enterScope element parent locals owner).1 := by
-  have scopes := (Laws.State.enterScope_eq s element parent locals owner ▸ rfl :
-    (s.enterScope element parent locals owner).1.scopeMap =
+    CallsFormed program (s.enterScope element parent locals owner frame).1 := by
+  have scopes := (Laws.State.enterScope_eq s element parent locals owner (frame := frame) ▸ rfl :
+    (s.enterScope element parent locals owner frame).1.scopeMap =
       s.scopeMap.insert (parent.child element (.fresh s.issuing s.issueNext))
         { id := parent.child element (.fresh s.issuing s.issueNext), element := some element,
-          position := .fresh s.issuing (s.issueNext + 1), occurrence := owner })
-  have occurrences : (s.enterScope element parent locals owner).1.occurrences = s.occurrences := by
+          position := .fresh s.issuing (s.issueNext + 1), occurrence := owner, frame })
+  have occurrences : (s.enterScope element parent locals owner frame).1.occurrences = s.occurrences := by
     rw [Laws.State.enterScope_eq]
-  have named : (s.enterScope element parent locals owner).1.instanceId = s.instanceId := by
+  have named : (s.enterScope element parent locals owner frame).1.instanceId = s.instanceId := by
     rw [Laws.State.enterScope_eq]
   refine holds.carry (fun root member called => ?_) fun _ _ _ call inside _ => ?_
   · rw [Laws.State.scopes_eq, scopes] at member
@@ -615,15 +805,15 @@ theorem CallsFormed.entered (formed : WellFormed under s) (holds : CallsFormed p
     · exact old
     · rw [new] at called; cases called
   · rw [occurrences] at inside
-    exact .same inside (instanceOf_grown (entry := { id := _, element := _, position := _, occurrence := _, calledInstance := _ }) formed scopes
+    exact .same inside (instanceOf_grown (entry := { id := _, element := _, position := _, occurrence := _, calledInstance := _, frame := _ }) formed scopes
       (Laws.State.scopes_fresh formed) rfl named
       (formed.owned.occurrenceScopes call inside))
 
 /-- Reserving an occurrence keeps the lane invariant: the reservation's identity is fresh, so it owns no called root. -/
 theorem CallsFormed.reserved (formed : WellFormed under s) (holds : CallsFormed program s) (element : ElementId)
-    {scope : ScopeOccurrenceId} (stands : scope ∈ Laws.State.scopeIds s) (role : ActivationRole := .element) :
-    CallsFormed program (s.reserve element scope role).1 := by
-  have reserves := Laws.State.reserve_reserves s element scope role
+    {scope : ScopeOccurrenceId} (stands : scope ∈ Laws.State.scopeIds s) (role : ActivationRole := .element) (continuation : Continuation := .flow) (released : Option FlowSource := none) :
+    CallsFormed program (s.reserve element scope role continuation released).1 := by
+  have reserves := Laws.State.reserve_reserves s element scope role continuation released
   refine holds.carry (fun _ member _ => reserves.scopes ▸ member) fun root member _ call inside owned => ?_
   rcases reserves.mem_occurrences inside with old | new
   · exact .same old (reserves.instances _)
@@ -638,7 +828,7 @@ theorem CallsFormed.reserved (formed : WellFormed under s) (holds : CallsFormed 
 (`Laws.State.begin_unowned`). -/
 theorem CallsFormed.begun (formed : WellFormed under s) (holds : CallsFormed program s) (request : BeginRequest)
     (role : ActivationRole) (sourceType : String) (stands : request.scope ∈ Laws.State.scopeIds s)
-    (admitted : ∀ id ∈ Laws.State.names request, Laws.State.Beginnable s request.scope id ∧ Laws.State.Unclaimed s id) :
+    (admitted : ∀ id ∈ Laws.State.names request, Laws.State.Startable s request.scope id ∧ Laws.State.Unclaimed s id) :
     CallsFormed program (s.beginOccurrence request role sourceType).1 := by
   have begins := Laws.State.beginOccurrence_begins (state := s) request (fun _ => formed.distinct.occurrencesKeyed) role sourceType
   have unowned := Laws.State.begin_unowned formed request role sourceType stands admitted
@@ -674,7 +864,7 @@ theorem CallsFormed.enterCalled (formed : WellFormed under s) (holds : CallsForm
     CallsFormed program (s.enterCalled program call variables definition businessKey).1 := by
   have stays : ∀ {x}, x ∈ scopeIds s → (s.enterCalled program call variables definition businessKey).1.instanceOf x = s.instanceOf x :=
     fun present => instanceOf_grown (t := (s.enterCalled program call variables definition businessKey).1)
-      (entry := { id := _, element := _, position := _, occurrence := _, calledInstance := _ }) formed
+      (entry := { id := _, element := _, position := _, occurrence := _, calledInstance := _, frame := _ }) formed
       (by rw [Laws.State.enterCalled_eq]) (Laws.State.scopes_fresh formed) rfl (by rw [Laws.State.enterCalled_eq]) present
   rw [Laws.State.enterCalled_eq _ _ _ _ _] at stays ⊢
   have only : ∀ other ∈ s.occurrences, other.id = call.id → other = call := fun other inside same =>
@@ -710,54 +900,50 @@ theorem CallsFormed.enterCalled (formed : WellFormed under s) (holds : CallsForm
 
 end Carry
 
+/-- What `CallsFormed` reads: the scope occurrences, the occurrences and the instance's own name. -/
+def callsFormedReads : List Clause := [.scopeMap, .occurrences, .instanceId]
+
+theorem callsFormed_frame (program : Program) : FrameAlongside program (CallsFormed program) :=
+  .derive callsFormedReads
+    (fun _ _ agree held => held.same (agree .scopeMap (by decide +kernel))
+      (fun _ member => (show _ = _ from agree .occurrences (by decide +kernel)) ▸ member) (agree .instanceId (by decide +kernel)))
+    (enterScope := .given fun _ element parent locals owner formed _ _ held => held.entered formed element parent locals owner)
+    (reserve := .given fun _ element _ formed stands _ _ held => held.reserved formed element stands.mem)
+    (leaveScope := .given fun _ _ _ formed present _ held => held.left formed (Laws.State.leaveScope_left formed present))
+    (clearInside := .given fun _ _ _ keep formed present kept held =>
+      held.cleared formed (Laws.State.clearInside_cleared formed present keep) kept)
+    (disarm := .given fun _ host _ held => held.same (by rw [Laws.State.disarm_def])
+      (fun _ member => (Laws.State.disarm_occurrences _ host).subset member) (by rw [Laws.State.disarm_def]))
+
 /-- The state operations the hooks apply keep the lane invariant. -/
-theorem callsFormed_alongside (program : Program) : Alongside program (CallsFormed program) where
-  frame _ _ moved held := held.same moved.scopeMap (fun _ member => moved.occurrences ▸ member) moved.instanceId
-  emit _ _ _ _ _ _ held := held.same (by rw [Laws.State.emit_eq])
-    (by rw [Laws.State.emit_eq]; exact fun _ member => member) (by rw [Laws.State.emit_eq])
-  complete _ id leave writes rule _ held := held.signal (.complete id leave writes rule)
-  park _ _ _ _ held := by rw [Laws.State.park_eq]; exact held.same rfl (fun _ member => member) rfl
-  arm _ host element scope _ _ held := held.signal (.arm host element scope)
-  armGateway _ occurrence header _ _ _ _ held := held.signal (.armGateway occurrence.id header.id occurrence.scope)
-  raise _ raised origin _ _ _ held := held.signal (.raise raised origin)
-  signalBegin _ request _ _ _ held := held.signal (.begin request)
-  enterScope _ element parent locals owner formed _ _ held := held.entered formed element parent locals owner
-  reserve _ element _ formed stands _ _ held := held.reserved formed element stands.mem
-  leaveScope le _ _ formed present _ held := held.left formed (Laws.State.leaveScope_left formed present)
-  clearInside le _ _ keep formed present kept held :=
-    held.cleared formed (Laws.State.clearInside_cleared formed present keep) kept
-  disarm _ host _ held := held.same (by rw [Laws.State.disarm_def])
-    (fun _ member => (Laws.State.disarm_occurrences _ host).subset member) (by rw [Laws.State.disarm_def])
-  setVariable s target name value _ held :=
-    have same := Laws.State.setVariable_same s target name value
-    held.same same.scopeMap (fun _ member => same.occurrences ▸ member) same.instanceId
-  removeVariable s target name _ held :=
-    have same := Laws.State.removeVariable_same s target name
-    held.same same.scopeMap (fun _ member => same.occurrences ▸ member) same.instanceId
-  instanceBegin _ request _ _ held := held.signal (.begin request)
-  defer _ requests _ _ held := held.same (by rw [Laws.State.deferBegins_eq]) (by rw [Laws.State.deferBegins_eq]; exact fun _ member => member)
-    (by rw [Laws.State.deferBegins_eq])
-  leaveInstance le _ _ _ formed _ _ present held := held.left formed (Laws.State.leaveScope_left formed present)
-  runs _ _ _ _ _ held := held.same rfl (fun _ member => member) rfl
+theorem callsFormed_alongside (program : Program) : Alongside program (CallsFormed program) :=
+  { callsFormed_frame program with
+    instanceBegin := fun _ request _ _ _ held => held.signal (.begin request)
+    defer := fun _ requests _ _ _ held => held.same (by rw [Laws.State.deferBegins_eq])
+      (by rw [Laws.State.deferBegins_eq]; exact fun _ member => member) (by rw [Laws.State.deferBegins_eq])
+    leaveInstance := fun _ _ _ _ formed _ _ present held => held.left formed (Laws.State.leaveScope_left formed present)
+    runs := fun _ _ _ _ _ held => held.same rfl (fun _ member => member) rfl }
 
 /-- Storing compensation runs keeps the lane invariant. -/
 theorem callsFormed_stores (program : Program) : StoresAlongside program (CallsFormed program) :=
-  { (callsFormed_alongside program).toFrameAlongside with
-    storeRuns := fun _ _ _ _ _ _ held _ _ => held.same rfl (fun _ member => member) rfl }
+  { callsFormed_frame program with
+    storeRuns := fun _ _ _ _ _ held _ _ => held.same rfl (fun _ member => member) rfl }
 
 /-- The features' reservations, queued triggers and a Call's entry of its called root keep the lane invariant. -/
 theorem callsFormed_occursAlongside (program : Program) : OccursAlongside program (CallsFormed program) where
-  reserve _ element _ role formed stands _ _ held := held.reserved formed element stands.mem role
+  reserve _ element _ role continuation released formed stands _ _ held :=
+    held.reserved formed element stands.mem role continuation released
   occur _ element scope leave writes rule _ _ _ held := held.signal (.occur element scope leave writes rule)
   compensate _ _ _ _ _ _ _ _ _ _ _ held := held.signal _
   throwCompensate _ _ _ _ _ _ _ _ _ _ held := held.signal _
+  errorCompensate _ _ _ _ _ _ _ _ held := held.signal _
   raise _ _ _ _ _ held := held.signal _
   enterCalled _ _ variables definition businessKey formed member _ role activity unowned held :=
     held.enterCalled formed member role activity unowned variables definition businessKey
 
 /-- `Step`'s own phases keep the lane invariant; cancelling is `Proofs.Frame.FrameAlongside.cancelOccurrence`. -/
 theorem callsFormed_stepAlongside (program : Program) : StepAlongside program (CallsFormed program) where
-  toFrameAlongside := (callsFormed_alongside program).toFrameAlongside
+  toFrameAlongside := callsFormed_frame program
   journal _ _ _ _ held _ _ _ := held.same rfl (fun _ member => member) rfl
   unreport _ held := held.same rfl (fun _ member => member) rfl
   queueBatch _ _ _ _ _ held := by
@@ -768,7 +954,7 @@ theorem callsFormed_stepAlongside (program : Program) : StepAlongside program (C
   untoken _ _ _ _ held := by rw [Laws.State.takeToken_eq]; exact held.same rfl (fun _ member => member) rfl
   begin _ request role sourceType formed stands admitted _ _ held :=
     held.begun formed request role sourceType stands.mem admitted.2.1
-  cancel le _ _ formed held := (callsFormed_alongside program).toFrameAlongside.cancelOccurrence le
+  cancel le _ _ formed held := (callsFormed_frame program).cancelOccurrence le
     (fun _ id _ _ kept => kept.withoutRecord id) (fun _ _ _ kept => kept.same rfl (fun _ member => member) rfl) formed held
   runOrder _ _ _ formed held counted batches keys _ made :=
     { named := orderJournal_named formed counted batches keys held.named made
@@ -787,13 +973,13 @@ theorem formed_reset {s : State} (holds : Formed program s) (committed : Laws.St
 
 /-- The completion pipeline's own phases keep the lane invariant where they keep `WellFormed`. -/
 theorem callsFormed_pipelinePhases (pipeline : Laws.Step.PipelinePhases WellFormed) : Laws.Step.PipelinePhases Formed where
-  startReserved _ s occurrence sourceType holds member unnamed :=
-    ⟨pipeline.startReserved _ _ occurrence sourceType holds.1 member unnamed, by
+  startReserved _ s occurrence sourceType holds member unnamed origin :=
+    ⟨pipeline.startReserved _ _ occurrence sourceType holds.1 member unnamed (origin.mono fun _ held => held.1), by
       rw [Laws.State.closeOwnItems_def]
       exact (holds.2.startReserved member sourceType).same rfl (fun _ inside => inside) rfl⟩
   removeOccurrence program le _ occurrence holds member free :=
     have removed := pipeline.removeOccurrence _ le _ occurrence holds.1 member free
-    ⟨⟨removed.1, (callsFormed_alongside program).toFrameAlongside.removeOccurrence le
+    ⟨⟨removed.1, (callsFormed_frame program).removeOccurrence le
       (fun _ id _ _ kept => kept.withoutRecord id) holds.1 holds.2⟩, removed.2⟩
   recordEnd _ _ key terminal holds :=
     ⟨pipeline.recordEnd _ _ key terminal holds.1, by
@@ -807,8 +993,8 @@ theorem formed_phases (phases : Laws.Step.Phases WellFormed) : Laws.Step.Phases 
 /-- A start's fresh instance calls no instance. -/
 theorem callsFormed_initial (program : Program) (instanceId : String) (variables : List (String × Value))
     (businessKey : Option String) :
-    CallsFormed program ((State.initial instanceId variables businessKey).signal (.armScope State.root)) := by
-  rw [Laws.State.signal_eq, Laws.State.initial_eq]
+    CallsFormed program (State.initial instanceId variables businessKey) := by
+  rw [Laws.State.initial_eq]
   refine ⟨fun root member called => ?_, fun root member called => ?_, fun root member called => ?_,
     fun first member _ _ called => ?_⟩ <;>
     simp only [Laws.State.scopes_eq, Laws.State.mem_scopeList_single] at member <;> subst member <;> cases called

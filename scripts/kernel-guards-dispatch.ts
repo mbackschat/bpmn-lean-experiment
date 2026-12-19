@@ -39,7 +39,9 @@ export const tsSiteBudget: Readonly<Record<string, number>> = {
   ElementTag: 12,
   EventRoleTag: 6,
   InputTag: 1,
-  // owner decision 2026-12-09 (O-J-3): the role owner functions in `state/key.ts` and the role codecs.
+  // owner decision 2026-12-09 (O-J-3): the role owner functions in `state/key.ts` and the role codecs. Owner decision
+  // 2026-12-17 allows 7 for the Error exit's counter (R-22) only; the change that added it stayed at 6, since
+  // `activationRoleIsFlowNode` replaced the switch in `step/commit.ts` `instanceItem`.
   ActivationRole: 6,
   SignalTag: 1,
   ContinuationTag: 3,
@@ -66,6 +68,23 @@ export const tsSiteBudget: Readonly<Record<string, number>> = {
   // owner decision 2026-12-09 (O-J-5): `Population.Command` guarded, its sites measured then: `population/contract.ts`
   // `commandId` and `population.ts` `route`; the run's population decoder builds commands through its `kindTable`.
   CommandTag: 2,
+  JobPhaseTag: 4, // owner decision 2026-12-11: the sites measured when it became guarded
+  TokenTag: 3, // owner decision 2026-12-11: the sites measured when it became guarded
+  DeferredActionTag: 1, // root decision 2026-12-17: the sites measured when it became guarded
+  OutputsTag: 1, // R-18 (2026-12-18): `step/outputs.ts` `resolveOutputs`, the one site when it became guarded
+  // root decision 2026-12-19 (R-48, R-67, audit F5): `feature/data.ts` `applyOp`, the one site when it became guarded
+  VariableOpTag: 1,
+  ItemSiteTag: 6, // owner decision 2026-12-11: the sites measured when it became guarded
+  InstanceStatus: 2, // root decision 2026-12-17: the sites measured when it became guarded
+  IterationTag: 6, // root decision 2026-12-17: the sites measured when it became guarded
+  ResumeTag: 4, // root decision 2026-12-17: the sites measured when it became guarded
+  WriteSourceTag: 2, // root decision 2026-12-17: the sites measured when it became guarded
+  // root decision 2026-12-17: the sites measured when it became guarded; one above Lean's 2, because `publishedScope`
+  // switches over a `ScopeName` where Lean matches an `Option ScopeName`.
+  ScopeNameTag: 3,
+  HaltTag: 1, // root decision 2026-12-17: the sites measured when it became guarded
+  TakeOrder: 1, // owner decision 2026-12-12: the sites measured when it became guarded
+  BranchSchedule: 35, // owner decision 2026-12-12: the sites measured when it became guarded
 };
 
 export type GuardedType = Readonly<{ lean: string; enumName: string | null; owners: readonly string[]; leanOwners: readonly string[] }>;

@@ -33,19 +33,29 @@ import {
   HostRequestTag,
   SemanticCause,
   WriteRule,
+  type WriteSource,
+  type Writer,
   answerTo,
+  scriptAnswers,
   committed,
   instanceRoot,
   semanticFailure,
   type Binding,
   type EvalContext,
   type Outcome,
+  type Result,
   type ScriptRequest,
   type ScopeOccurrenceId,
   type State,
+  recordWrite,
+  failed,
+  FailureTag,
+  stands,
+  type VariableOp,
+  VariableOpTag,
 } from "../state.js";
-import { EvaluationTag, inValueDomain, type Ctx, type Evaluation } from "../hooks.js";
-import { declaring, owner, removeVariable, setVariable } from "../state/variables.js";
+import { admitValues, EvaluationTag, inValueDomain, type Ctx, type Evaluation } from "../hooks.js";
+import { bindsOwn, declaring, holdTransient, holdsTransient, owner, removeVariable, setVariableAs } from "../state/variables.js";
 
 export function lookup(variables: readonly Binding[], name: string): Value | null {
   return variables.find(([key]) => key === name)?.[1] ?? null;
@@ -73,6 +83,7 @@ export function simpleBoolean(variables: readonly Binding[], body: SimpleBoolean
         case ValueTag.StringList:
         case ValueTag.List:
         case ValueTag.Map:
+        case ValueTag.Opaque:
           return false;
       }
       return assertNever(actual);
@@ -92,6 +103,7 @@ export function simpleBoolean(variables: readonly Binding[], body: SimpleBoolean
         case ValueTag.StringList:
         case ValueTag.List:
         case ValueTag.Map:
+        case ValueTag.Opaque:
           return false;
       }
       return assertNever(actual);
@@ -104,7 +116,7 @@ export function simpleBoolean(variables: readonly Binding[], body: SimpleBoolean
  * The bindings a script sees: each name of the site's context once, its nearest owner's, in name order, so a request's
  * key never depends on how the scope chain listed them.
  */
-function scriptBindings(variables: readonly Binding[]): readonly Binding[] {
+export function scriptBindings(variables: readonly Binding[]): readonly Binding[] {
   const kept: Binding[] = [];
   for (const binding of variables) if (!kept.some(([name]) => name === binding[0])) kept.push(binding);
   return mergeSort(kept, (left, right) => compareStrings(left[0], right[0]) <= 0);
@@ -121,7 +133,7 @@ function scriptValue(context: EvalContext, format: string, source: string): Eval
   const answers = context.answers ?? [];
   const answer = answerTo(answers, request);
   if (answer === null) {
-    return answers.length < context.bounds.scriptAnswers
+    return scriptAnswers(answers).length < context.bounds.scriptAnswers
       ? { tag: EvaluationTag.Request, request: { tag: HostRequestTag.Script, payload: request } }
       // dynamic-only(capacity): how many scripts a closure evaluates is the run's data; admission refuses every script site
       : { tag: EvaluationTag.Unsupported, code: "script-answer-bound" };
@@ -193,6 +205,7 @@ function memberValue(value: Value): Value {
     case ValueTag.String:
     case ValueTag.List:
     case ValueTag.Map:
+    case ValueTag.Opaque:
       return value;
   }
   return assertNever(value);
@@ -246,6 +259,7 @@ function mapKey(key: Value): string | null {
     case ValueTag.StringList:
     case ValueTag.List:
     case ValueTag.Map:
+    case ValueTag.Opaque:
       return null;
   }
   return assertNever(key);
@@ -323,26 +337,26 @@ function itemOwner(ctx: Ctx, state: State, scope: ScopeOccurrenceId, name: strin
 }
 
 /**
- * One write seen from `scope`. Outward, an item a Scope declares goes to its declaring occurrence (`itemOwner`); a name
- * no scope binds goes to the instance root when the instance's process declares it, since a target is a declared item
- * (BPMN 2.0.2 §10.4.1); any other name is the profile's choice: refused, or created at the instance root as CIB does
- * (`UndeclaredWrite`, `AbstractVariableScope.setVariable`).
+ * The scope occurrence one write seen from `scope` lands in. Outward, an item a Scope declares goes to its declaring
+ * occurrence (`itemOwner`); a name no scope binds goes to the instance root when the instance's process declares it, since a
+ * target is a declared item (BPMN 2.0.2 §10.4.1); any other name is the profile's choice: refused, or created at the instance
+ * root as CIB does (`UndeclaredWrite`, `AbstractVariableScope.setVariable`).
  */
-function write(ctx: Ctx, rule: WriteRule, scope: ScopeOccurrenceId, state: State, [name, value]: Binding): Outcome {
+function landing(ctx: Ctx, rule: WriteRule, scope: ScopeOccurrenceId, state: State, name: string): Result<ScopeOccurrenceId> {
   switch (rule) {
     case WriteRule.Own:
-      return committed(setVariable(state, scope, name, value));
+      return committed(scope);
     case WriteRule.Outward: {
       const target = itemOwner(ctx, state, scope, name) ?? owner(state, scope, name);
-      if (target !== null) return committed(setVariable(state, target, name, value));
+      if (target !== null) return committed(target);
       const root = instanceRoot(state, scope);
       const definition = orderedGet(state.slots.instances, root, compareScopeOccurrenceId)?.definition ?? null;
-      if (programDeclares(ctx.program, definition, name)) return committed(setVariable(state, root, name, value));
+      if (programDeclares(ctx.program, definition, name)) return committed(root);
       switch (ctx.program.options.undeclaredWrite) {
         case UndeclaredWrite.Refused:
           return semanticFailure(SemanticCause.Model, "undeclared-write");
         case UndeclaredWrite.AtInstanceRoot:
-          return committed(setVariable(state, root, name, value));
+          return committed(root);
       }
       return assertNever(ctx.program.options.undeclaredWrite);
     }
@@ -350,11 +364,37 @@ function write(ctx: Ctx, rule: WriteRule, scope: ScopeOccurrenceId, state: State
   return assertNever(rule);
 }
 
+/**
+ * One write, in the scope occurrence it lands in (`landing`). The journal names that scope and the writer (`recordWrite`),
+ * but holds no write of a variable the writer sets for its transaction alone (`Writer.transients`), for which CIB writes no
+ * history (`VariableInstanceHistoryListener.java:38,50,62`). A variable keeps its transience for the whole transaction,
+ * removed or not: a write that changes it fails, as CIB's does (`AbstractVariableScope.java:370-372,383-385`), except that a
+ * durable variable removed earlier in the transaction is no longer known here. A value outside the value domain under the
+ * program's bounds is never written: every value a write carries lies there because its source checked it, an input at
+ * ingress and an evaluation, a built value or a decision's result where it is made, except a value the kernel gathers or
+ * takes from a host's text, a Multi-Instance output collection or a caught Error's code and message, which this check
+ * bounds as it bounds any later source.
+ */
+function write(ctx: Ctx, writer: Writer, scope: ScopeOccurrenceId, state: State, [name, value]: Binding): Outcome {
+  // dynamic-only(capacity CIB-LIM-0198): how many instances an output collection gathers, and what a host's Error says, is the run's data.
+  if (!inValueDomain(ctx.program.options.bounds, value)) return failed(FailureTag.Unsupported, "write.valueOutsideDomain");
+  const lands = landing(ctx, writer.rule, scope, state, name);
+  if (!lands.ok) return lands;
+  const target = lands.value;
+  const transient = (writer.transients ?? []).includes(name);
+  const held = holdsTransient(state, target, name);
+  if (transient !== held && (held || bindsOwn(state, target, name))) {
+    return semanticFailure(SemanticCause.Model, "variable-transience-changed");
+  }
+  const noted = transient ? holdTransient(state, target, name) : recordWrite(state, target, name, value, writer.source);
+  return committed(setVariableAs(noted, writer.offered ?? true, target, name, value));
+}
+
 /** `Hooks.writeOutputs`: apply writes from a scope occurrence, under the writing feature's rule. */
-export function writeOutputs(ctx: Ctx, scope: ScopeOccurrenceId, writes: readonly Binding[], rule: WriteRule, state: State): Outcome {
+export function writeOutputs(ctx: Ctx, scope: ScopeOccurrenceId, writes: readonly Binding[], writer: Writer, state: State): Outcome {
   let current = state;
   for (const binding of writes) {
-    const next = write(ctx, rule, scope, current, binding);
+    const next = write(ctx, writer, scope, current, binding);
     if (!next.ok) return next;
     current = next.value;
   }
@@ -363,11 +403,101 @@ export function writeOutputs(ctx: Ctx, scope: ScopeOccurrenceId, writes: readonl
 
 /**
  * `Hooks.removeVariables`: delete each name from its declaring occurrence when it is a Scope's item (`itemOwner`), else
- * from the innermost scope that declares it; an undeclared name is nothing to delete.
+ * from the innermost scope that declares it; an undeclared name is nothing to delete, and a transient one's removal is no
+ * journal fact, as its write is none (`write`).
  */
-export function removeVariables(ctx: Ctx, scope: ScopeOccurrenceId, names: readonly string[], state: State): Outcome {
-  return committed(names.reduce((current, name) => {
-    const target = itemOwner(ctx, current, scope, name) ?? owner(current, scope, name);
-    return target === null ? current : removeVariable(current, target, name);
-  }, state));
+export function removeVariables(ctx: Ctx, scope: ScopeOccurrenceId, names: readonly string[], source: WriteSource, state: State): Outcome {
+  return committed(names.reduce(
+    (current, name) => removeAt(source, current, name, itemOwner(ctx, current, scope, name) ?? owner(current, scope, name)), state));
+}
+
+/** Lean's `removeAt`: `name` deleted from `target`, `null` deleting nothing; a transient one's removal is no journal fact. */
+function removeAt(source: WriteSource, state: State, name: string, target: ScopeOccurrenceId | null): State {
+  if (target === null) return state;
+  const noted = holdsTransient(state, target, name) ? state : recordWrite(state, target, name, null, source);
+  return removeVariable(noted, target, name);
+}
+
+/**
+ * Lean's `applyOp`: one variable operation of `applyOps`, on the frames `held` carries and the state the earlier ones
+ * left. `set` and `remove` act outward from `start`, each first offered to `held`, which takes it when a frame it
+ * carries holds the name and returns `null` otherwise; `setLocal` and `removeLocal` act on the site's own scope
+ * occurrence, which `own` computes when one asks: `null` where it no longer stands, so the operation is lost, or a
+ * refusal.
+ */
+function applyOp<A>(
+  held: (carried: A, name: string, value: Value | null) => A | null, ctx: Ctx, start: ScopeOccurrenceId,
+  own: () => Result<ScopeOccurrenceId | null>, source: WriteSource, carried: A, state: State, op: VariableOp,
+): Result<readonly [A, State]> {
+  switch (op.tag) {
+    case VariableOpTag.Set: {
+      const admitted = admitValues(ctx.program.options.bounds, [op.value]);
+      if (!admitted.ok) return admitted;
+      const kept = held(carried, op.name, op.value);
+      if (kept !== null) return committed([kept, state] as const);
+      const wrote = write(ctx, { rule: WriteRule.Outward, source }, start, state, [op.name, op.value]);
+      return wrote.ok ? committed([carried, wrote.value] as const) : wrote;
+    }
+    case VariableOpTag.SetLocal: {
+      const admitted = admitValues(ctx.program.options.bounds, [op.value]);
+      if (!admitted.ok) return admitted;
+      const target = own();
+      if (!target.ok) return target;
+      if (target.value === null) return committed([carried, state] as const);
+      // A scope occurrence that no longer stands kept nothing of its variables (R-49), as `own` answering `null` says.
+      if (!stands(state, target.value)) return committed([carried, state] as const);
+      const wrote = write(ctx, { rule: WriteRule.Own, source }, target.value, state, [op.name, op.value]);
+      return wrote.ok ? committed([carried, wrote.value] as const) : wrote;
+    }
+    case VariableOpTag.Remove: {
+      const kept = held(carried, op.name, null);
+      if (kept !== null) return committed([kept, state] as const);
+      return committed([
+        carried, removeAt(source, state, op.name, itemOwner(ctx, state, start, op.name) ?? owner(state, start, op.name)),
+      ] as const);
+    }
+    case VariableOpTag.RemoveLocal: {
+      const target = own();
+      if (!target.ok) return target;
+      if (target.value === null) return committed([carried, state] as const);
+      return committed([
+        carried, removeAt(source, state, op.name, bindsOwn(state, target.value, op.name) ? target.value : null),
+      ] as const);
+    }
+    // dynamic-only(extension CIB-LIM-0195): which execution an activity id names is the run's tree, which the kernel does
+    // not resolve
+    case VariableOpTag.SetIn: return failed(FailureTag.Unsupported, "script-write-target-activity");
+  }
+  return assertNever(op);
+}
+
+/**
+ * Lean's `applyOps`: the variable operations a host-run script or listener made (R-48, R-67), applied at once and in
+ * order, as CIB's `execution` applies each call when it is made (`AbstractVariableScope.java:327-490`), so a later one
+ * sees an earlier one's effect (`applyOp`). A list longer than `Bounds.scriptOperations` ends `unsupported` before any
+ * applies.
+ */
+export function applyOps<A>(
+  held: (carried: A, name: string, value: Value | null) => A | null, ctx: Ctx, start: ScopeOccurrenceId,
+  own: () => Result<ScopeOccurrenceId | null>, source: WriteSource, operations: readonly VariableOp[], carried: A,
+  state: State,
+): Result<readonly [A, State]> {
+  // dynamic-only(capacity): how many operations a script or a listener makes is the run's data
+  if (operations.length > ctx.program.options.bounds.scriptOperations) return failed(FailureTag.Unsupported, "script-operation-bound");
+  let current: readonly [A, State] = [carried, state];
+  for (const op of operations) {
+    const next = applyOp(held, ctx, start, own, source, current[0], current[1], op);
+    if (!next.ok) return next;
+    current = next.value;
+  }
+  return committed(current);
+}
+
+/** Lean's `applyOpsAt`: `applyOps` at a site that carries no removed frame, a Script Task's result (`work.ts`'s `effectResult`). */
+export function applyOpsAt(
+  ctx: Ctx, start: ScopeOccurrenceId, own: () => Result<ScopeOccurrenceId | null>, source: WriteSource,
+  operations: readonly VariableOp[], state: State,
+): Outcome {
+  const applied = applyOps<null>(() => null, ctx, start, own, source, operations, null, state);
+  return applied.ok ? committed(applied.value[1]) : applied;
 }

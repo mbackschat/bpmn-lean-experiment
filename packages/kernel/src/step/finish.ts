@@ -58,9 +58,9 @@ export function offerFiring(ctx: Ctx, state: State): boolean {
 }
 
 /**
- * Lean's `finishKey?`: the key a queued signal runs under instead of its index in the running batch, a body's finish its
- * finish root at the least ordinal neither queued nor run (`finishOrdinal`), `null` for every other signal. It reads no
- * unit, so the finish's key is the same whichever unit queued it.
+ * Lean's `finishKey?`: the key a queued signal runs under instead of its place among the running batch's
+ * ungrouped ones, a body's finish its finish root at the least ordinal neither queued nor run (`finishOrdinal`), `null`
+ * for every other signal. It reads no unit, so the finish's key is the same whichever unit queued it.
  */
 export function finishKey(ctx: Ctx, state: State, work: SignalRun): Result<UnitKey | null> {
   const run = finishOf(ctx, state, work);
@@ -95,8 +95,9 @@ function readyKey(state: State, work: SignalRun): Result<UnitKey | null> {
 }
 
 /**
- * Lean's `groupKey?`: the group root a queued signal runs under instead of its index in the running batch, a body's
- * finish (`finishKey`) or a compensation run's readiness (`readyKey`), `null` for every other signal.
+ * Lean's `groupKey?`: the group root a queued signal runs under instead of its place among the running batch's
+ * ungrouped ones, a body's finish (`finishKey`) or a compensation run's readiness (`readyKey`), `null` for every other
+ * signal.
  */
 export function groupKey(ctx: Ctx, state: State, work: SignalRun): Result<UnitKey | null> {
   const finish = finishKey(ctx, state, work);

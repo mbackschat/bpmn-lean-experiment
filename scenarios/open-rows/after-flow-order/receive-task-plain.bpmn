@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL"
+             xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+             id="Definitions_ReceiveTaskPlain" targetNamespace="urn:bpmn-lean:scenarios:after-flow-order:ReceiveTaskPlain">
+  <message id="Message_Go" name="go" />
+  <process id="Process_ReceiveTaskPlain" name="A Receive Task with asyncAfter and two outgoing flows, resumed by its Message" isExecutable="true">
+    <startEvent id="Started" />
+    <receiveTask id="Split" name="Split" messageRef="Message_Go" camunda:asyncAfter="true" />
+    <userTask id="TaskA" name="A" />
+    <userTask id="TaskB" name="B" />
+    <sequenceFlow id="Flow_Started" sourceRef="Started" targetRef="Split" />
+    <sequenceFlow id="Flow_A" sourceRef="Split" targetRef="TaskA" />
+    <sequenceFlow id="Flow_B" sourceRef="Split" targetRef="TaskB" />
+  </process>
+</definitions>

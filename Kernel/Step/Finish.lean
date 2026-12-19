@@ -35,7 +35,7 @@ def finishOf? (ctx : Ctx) (state : State) (work : SignalWork) : Option MultiInst
   | .declarationDepthFirst => none
   | .orderInvariant =>
     match work.completion, work.acts with
-    | true, [body] => state.slots.multiInstanceMap[body]?.map (·.toRun body)
+    | true, [body] => state.slots.multiInstanceMap[body]?.map (·.asRun body)
     | _, _ => none
 
 /-- Whether the running micro-step is a join firing offered under `BranchSchedule.orderInvariant`, a unit whose key
@@ -66,9 +66,9 @@ def freeOrdinal (state : State) (key : Nat → Option UnitKey) : Nat :=
 def finishOrdinal (state : State) (scope : ScopeOccurrenceId) (element : ElementId) : Nat :=
   freeOrdinal state (UnitKey.finishUnit? scope element)
 
-/-- The key a queued signal runs under instead of its index in the running batch (`State.queueBatch`): a body's finish
-its finish root (`finishOf?`), `none` for every other signal; a finish without one is an invariant failure. It reads
-no unit, so the finish's key is the same whichever unit queued it. -/
+/-- The key a queued signal runs under instead of its place among the running batch's ungrouped ones
+(`State.queueBatch`): a body's finish its finish root (`finishOf?`), `none` for every other signal; a finish without one
+is an invariant failure. It reads no unit, so the finish's key is the same whichever unit queued it. -/
 def finishKey? (ctx : Ctx) (state : State) (work : SignalWork) : Except Failure (Option UnitKey) :=
   match finishOf? ctx state work with
   | none => .ok none
@@ -93,8 +93,9 @@ def readyKey? (state : State) (work : SignalWork) : Except Failure (Option UnitK
       | some key => .ok (some key)
       | none => .error (.semanticFailure .invariant "ready-unit-unkeyed")
 
-/-- The group root a queued signal runs under instead of its index in the running batch (`State.queueBatch`): a body's
-finish (`finishKey?`) or a compensation run's readiness (`readyKey?`), `none` for every other signal. -/
+/-- The group root a queued signal runs under instead of its place among the running batch's ungrouped ones
+(`State.queueBatch`): a body's finish (`finishKey?`) or a compensation run's readiness (`readyKey?`), `none` for every
+other signal. -/
 def groupKey? (ctx : Ctx) (state : State) (work : SignalWork) : Except Failure (Option UnitKey) := do
   match ← finishKey? ctx state work with
   | some key => .ok (some key)

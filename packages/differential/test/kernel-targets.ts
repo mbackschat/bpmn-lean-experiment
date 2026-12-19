@@ -91,10 +91,11 @@ export async function runLeanKernelScenario(programPath: string, scenarioPath: s
 
 /**
  * The Lean kernel's host-view run of one single-instance scenario file (`kernelRun --host-view`): its result, the
- * program's host requirements and definition capabilities, and the host view of every committed input.
+ * program's host requirements and definition capabilities, and the host view of every committed input. Its writes and
+ * decisions echo variable values, which may be negative Integers, so it is read as `runLeanKernelBatch`'s answers are.
  */
 export async function runLeanKernelHostView(programPath: string, scenarioPath: string): Promise<unknown> {
-  return parseWireJson(await runKernelDriver(["--host-view", programPath, scenarioPath], 1), scenarioPath);
+  return parseStrictJson(await runKernelDriver(["--host-view", programPath, scenarioPath], 1), scenarioPath);
 }
 
 /**

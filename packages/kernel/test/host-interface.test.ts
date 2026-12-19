@@ -38,6 +38,7 @@ import {
   definitionRef,
   duration,
   end,
+  eventSubProcess,
   flow,
   loop,
   message,
@@ -45,6 +46,7 @@ import {
   qName,
   receiveWork,
   replace,
+  scope,
   serviceWork,
   signal,
   signalThrow,
@@ -54,6 +56,7 @@ import {
   throwing,
   userWork,
   variable,
+  withEventSubProcessStart,
   withFlows,
   withOptions,
   wired,
@@ -84,7 +87,7 @@ const begin = (variables: Json[] = []): Json => ({ kind: "start", commandId: "st
 type Requirements = ReturnType<typeof hostRequirements>;
 
 const serves = (served: Partial<Requirements>, maxConcurrentWaits: number | null): Requirements =>
-  ({ timers: false, messages: false, effects: false, userTasks: false, calls: false, ...served, maxConcurrentWaits });
+  ({ timers: false, messages: false, effects: false, userTasks: false, calls: false, requests: false, ...served, maxConcurrentWaits });
 
 test("a program without a subscription or waiting work opens no wait, and one whose waits are Signal or Conditional bounds none", () => {
   assert.deepEqual(hostRequirements(admitted(base())), serves({}, 0));
@@ -101,7 +104,7 @@ test("each waiting kind asks the host for exactly the service that serves it and
   // The called process `Called` carries a start, one Manual Task and an End, so the call is the program's only wait.
   const called = { ...withFlows(append(base(), start("CS"), activity("CT", "manual", { incoming: [], outgoing: [] }), end("CE")),
     flow("cs", "CS", "CT"), flow("ce", "CT", "CE")),
-    processes: [{ definition: definitionRef("Called"), children: ["CS", "CT", "CE"], variables: [], executable: true, declarations: [], priorities: { job: null, task: null } }] };
+    processes: [{ definition: definitionRef("Called"), children: ["CS", "CT", "CE"], variables: [], executable: true, declarations: [], priorities: { job: null, task: null }, listeners: [] }] };
   assert.deepEqual(waitingOn(catchEvent("T", duration("PT1M"))), serves({ timers: true }, null));
   assert.deepEqual(waitingOn(catchEvent("T", message(channel()))), serves({ messages: true }, null));
   assert.deepEqual(waitingOn(activity("T", receiveWork(channel()))), serves({ messages: true }, null));
@@ -110,9 +113,25 @@ test("each waiting kind asks the host for exactly the service that serves it and
   assert.deepEqual(waitingOn(activity("T", callWork()), called), serves({ calls: true }, null));
 });
 
+test("an execution listener anywhere asks the host inside the transaction, so the program needs its request loop", () => {
+  // Every listener implementation asks (`runAt`); the Temporal host has no loop for it until PLAN:H3 (R-67, audit F4).
+  const listener: Json = { event: "end", implementation: { handler: { payload: { family: "delegateExpression", text: "${audit}", delegateRoot: "audit", fields: [] } } } };
+  const requests = (json: Json): boolean => {
+    const decoded = decodeProgram(wired(json));
+    assert.ok(decoded.ok, decoded.ok ? "" : decoded.refusal);
+    return hostRequirements(decoded.value).requests;
+  };
+  assert.equal(requests(base()), false);
+  assert.equal(requests({ ...base(), listeners: [listener] }), true);
+  assert.equal(requests(replace(base(), "T", activity("T", "manual", { listeners: [listener] }))), true);
+  assert.equal(requests({ ...base(), flows: (base().flows as Json[]).map((entry) => ({ ...entry, listeners: [listener] })) }), true);
+  const guarded = boundary("B", duration("PT1M"), { envelope: { ...(boundary("B", duration("PT1M")).envelope as Json), listeners: [listener] } });
+  assert.equal(requests(replace(base(), "T", activity("T", "manual", { boundaries: [guarded] }))), true);
+});
+
 test("a bound Message throw needs the host to serve effects, as a Service Task does, and an unbound one does not", () => {
   const throwing = (binding: Json | null): Program => admitted(withOptions(
-    replace(base(), "E", end("E", { message: { payload: { binding, messageRef: null, operationRef: null, keyed: false, delegateRoot: null, fields: [], payload: [], implementation: null, resultVariable: null, listeners: [], properties: [] } } })),
+    replace(base(), "E", end("E", { message: { payload: { binding, messageRef: null, operationRef: null, keyed: false, delegateRoot: null, fields: [], payload: [], implementation: null, resultVariable: null, properties: [], connector: null } } })),
     { messageThrowForms: "cibForms" }));
   assert.deepEqual(hostRequirements(throwing({ protocol: "urn:p", operation: "urn:send" })), serves({ effects: true }, null));
   assert.deepEqual(hostRequirements(throwing(null)), serves({}, 0));
@@ -260,6 +279,13 @@ test("a looping element's asyncBefore job definition is its Multi-Instance body'
   assert.deepEqual((definitionCapabilities(program) as Json).jobDefinitions, [
     { elementId: "T", subject: "multiInstanceBody", kind: "asyncBefore" },
   ]);
+});
+
+test("an Event Sub-Process's Timer start publishes one job definition, under its start Event, as CIB's names it", () => {
+  // BpmnParse.java:3483 sets the start Event as the Timer declaration's activity, which JobDefinitionEntity.java:75 keys by.
+  const program = admitted(withEventSubProcessStart(append(task(activity("T", userWork()))(base()),
+    scope("K", eventSubProcess(duration("PT1M"), false))), "K"));
+  assert.deepEqual((definitionCapabilities(program) as Json).jobDefinitions, [{ elementId: "KS", subject: "element", kind: "timer" }]);
 });
 
 test("a definition publishes a job definition per asynchronous mark the kernel stands as a job and per Timer", () => {

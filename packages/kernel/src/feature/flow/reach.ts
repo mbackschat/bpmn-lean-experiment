@@ -10,9 +10,11 @@ import {
   assertNever,
   elementEnvelope,
   elementEvent,
+  elementIncoming,
   elementOutgoing,
   eventPayloadLinkCatch,
   eventPayloadLinkThrow,
+  programBoundary,
   programElement,
   programSiblings,
   programTarget,
@@ -95,8 +97,27 @@ export function reaches(ctx: Ctx, gateway: ElementId, targets: readonly FlowId[]
 }
 
 /**
- * Lean's `reachFlows`: the flows a position of key `key` continues on: a flow its own, an element its successors, and a
- * parked arrival its flow target's successors, none when that is `gateway`, the join whose reach is asked.
+ * Lean's `positionFlows`: the flows a position held at `id` continues on: at `gateway` itself, the join whose reach is asked,
+ * the join's own incoming flows, as CIB reads an execution standing at the join as one that can reach it (`isReachable` of
+ * an activity and itself, `InclusiveGatewayActivityBehavior.java:141-143`), which only a job at the join is, its `asyncBefore`
+ * job waiting with the arrival (R-36); at any other element its successors; at a boundary, which only the boundary's
+ * `finish` job holds (`openItemPositionElement`), the boundary's own flows, none. An `after` job stands on its flow
+ * (`openItemReachKey`).
+ */
+function positionFlows(ctx: Ctx, gateway: ElementId, id: ElementId): readonly FlowId[] {
+  if (id === gateway) {
+    const join = programElement(ctx.program, gateway);
+    return join === null ? [] : elementIncoming(join);
+  }
+  const found = programElement(ctx.program, id);
+  if (found !== null) return successors(ctx, found);
+  return programBoundary(ctx.program, id)?.[1].outgoing ?? [];
+}
+
+/**
+ * Lean's `reachFlows`: the flows a position of key `key` continues on: a flow its own, an element or boundary as
+ * `positionFlows` reads it, and a parked arrival its flow target's successors, none when that is `gateway`, the join whose
+ * reach is asked.
  */
 function reachFlows(ctx: Ctx, gateway: ElementId, key: ReachKey): readonly FlowId[] {
   const [tag, name] = reachKeyParts(key);
@@ -104,7 +125,7 @@ function reachFlows(ctx: Ctx, gateway: ElementId, key: ReachKey): readonly FlowI
     case ReachKeyTag.Flow:
       return [name as FlowId];
     case ReachKeyTag.Element:
-      return successorsOf(ctx, name as ElementId);
+      return positionFlows(ctx, gateway, name as ElementId);
     case ReachKeyTag.Parked:
       return reachNext(ctx, gateway, name as FlowId);
   }
@@ -116,8 +137,9 @@ function reachFlows(ctx: Ctx, gateway: ElementId, key: ReachKey): readonly FlowI
  * `gateway`: queued tokens, the elements of open items and child scope occurrences, tokens parked at other joins, the
  * held occurrences and the compensation runs' resumes, by the flows each continues on. Read off the reach indexes
  * (`State.reachIn` and `Compensations.resumes`, DC21), so one read costs the scope occurrence's distinct position keys,
- * not its positions. A passive item keeps nothing alive and is no position; a boundary item is no element, and its
- * host's position covers the boundary's flows as far as `leaving` follows them.
+ * not its positions. A passive item keeps nothing alive and is no position; an attached item, a boundary's or an
+ * Event-Based Gateway arm's subscription, is a position of its host (`openItemPositionElement`), which covers a boundary's
+ * flows as far as `leaving` follows them.
  */
 export function positions(ctx: Ctx, state: State, gateway: ElementId, scope: ScopeOccurrenceId): readonly FlowId[] {
   return [...reachKeys(state.reachIn, scope), ...reachKeys(state.slots.compensation.resumes, scope)].flatMap((key) => reachFlows(ctx, gateway, key));

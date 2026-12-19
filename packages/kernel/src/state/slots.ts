@@ -4,9 +4,10 @@
  */
 import { assertNever, compareStrings, type DefinitionRef, type ElementId, type FlowId, type Value } from "../il/types.js";
 import { type OccurrenceRef } from "./input.js";
-import { type Binding, type StoredSuspension } from "./wait.js";
+import { type Binding, type JobDefinitionRef, type StoredSuspension } from "./wait.js";
 /** Re-exported for `raise.ts`, as Lean's `Kernel.State.Raise` sees `Kernel.State.Wait` only through this module. */
 export { type Binding };
+import { clearRuns, type MultiInstanceMap, type ScopeOwner } from "./multi-instance-run.js";
 import { eraseRange, rangeKeys, rangeValues } from "./range.js";
 import { compareParkedPlace, type ParkedIndex, parkedIndexClear, type ParkedPlace, placeOfArrival } from "./parked-order.js";
 /** Re-exported for `hooks.ts` and `step/order.ts`, which read the settle record of fresh arrivals through `state.ts`. */
@@ -14,9 +15,9 @@ export { compareParkedPlace, type ParkedIndex, type ParkedPlace, placeOfArrival 
 import {
   ActivationRole, activationRoleIsElement, activationRoleIsJob, compareInstanceName, compareIssue, compareOccurrenceId, compareOccurrenceName, type InstanceName, type Issue, issueText,
   type OccurrenceId, occurrenceAnchor, occurrenceIdParts, type OccurrenceKey, type OccurrenceName, orientKeyOrder, type ScopeOccurrenceId,
-  scopeParent, compareScopeOccurrenceId, compareUnitKey, countMark, countUnmark, type UnitKey,
+  compareScopeOccurrenceId, compareUnitKey, countMark, countUnmark, type UnitKey,
   type OrderedMap, orderedEntries, orderedErase, orderedGet, orderedGetD, orderedHas, orderedInsert, orderedInsertIfNew, orderedMinKey, orderedModify,
-  orderedOfSorted, orderedOfSortedChecked, orderedSize, orderedValues,
+  orderedOfSortedChecked, orderedSize, orderedValues,
   reachKey, ReachKeyTag, type ReachEntry, type ReachIndex, reachMark, reachUnmark,
 } from "./reach.js";
 /** Re-exported for `items.ts`, `raise.ts` and `journal.ts`, as Lean's `Kernel.State.Items`, `Kernel.State.Raise` and
@@ -59,6 +60,16 @@ export function variablesMapOf(
     : orderedOfSortedChecked(sets as readonly (readonly [ScopeOccurrenceId, Variables])[], compareScopeOccurrenceId);
 }
 
+/** The interrupted scope occurrences `scopes` lists (`State.interrupted`), `undefined` when not in key order: the state decode. */
+export function interruptedOf(scopes: readonly ScopeOccurrenceId[]): OrderedMap<ScopeOccurrenceId, true> | undefined {
+  return orderedOfSortedChecked(scopes.map((scope) => [scope, true] as const), compareScopeOccurrenceId);
+}
+
+/** The marks `ids` lists (`State.endRaised`), `undefined` when not in key order: the state decode. */
+export function endRaisedOf(ids: readonly OccurrenceId[]): OrderedMap<OccurrenceId, true> | undefined {
+  return orderedOfSortedChecked(ids.map((id) => [id, true] as const), compareOccurrenceId);
+}
+
 /**
  * How an occurrence leaves: its element's own outgoing selection, the flows given (`flows []` consumes the token), or
  * `raised` by an event, which runs no retention, outflow or continuation.
@@ -75,57 +86,50 @@ export const leaveRaised: Leave = { tag: LeaveTag.Raised };
 export function leaveFlows(selected: readonly FlowId[]): Leave { return { tag: LeaveTag.Flows, selected }; }
 
 /**
- * What a compensation run does once its handlers have completed: complete an existing occurrence, begin and complete
- * a fresh one (a caught Cancel's boundary, which `Step` numbers when the run ends), or, for a group's nested run, leave
- * the group's `context` and advance the run holding it as a completed handler does.
+ * What a triggered compensation run does for its thrower once its handlers have completed: complete an existing
+ * occurrence, or begin and complete a fresh one (a caught Cancel's boundary, which `Step` numbers when the run ends).
  */
-export enum ResumeTag { Complete = "complete", Occur = "occur", Group = "group" }
+export enum ResumeTag { Complete = "complete", Occur = "occur", Raise = "raise" }
 
+/**
+ * Lean's `DecidedCatch`: the catch the search decided at an Error's throw that a left level's compensation delays
+ * (R-22), the catcher's scope occurrence and its element, a boundary or an Event Sub-Process. The re-raise takes it as
+ * recorded instead of searching again, since only the throw's state shows what the search saw.
+ */
+export interface DecidedCatch {
+  readonly scope: ScopeOccurrenceId;
+  readonly element: ElementId;
+}
+
+/**
+ * `Raise` raises the Error `code` again from the occurrence owning the run's scope occurrence (`exitOwner`), an Error
+ * exit's compensation (R-22), whose run leaves no occurrence, toward the catch decided at the throw (`DecidedCatch`).
+ */
 export type Resume =
   | { readonly tag: ResumeTag.Complete; readonly occurrence: OccurrenceId; readonly leave: Leave }
   | { readonly tag: ResumeTag.Occur; readonly element: ElementId; readonly scope: ScopeOccurrenceId; readonly leave: Leave }
-  | { readonly tag: ResumeTag.Group; readonly context: ScopeOccurrenceId };
+  | { readonly tag: ResumeTag.Raise; readonly code: string; readonly message: string | null; readonly decided: DecidedCatch };
 
 /**
- * One instance of a Multi-Instance Activity: waiting to start, running in its instance scope occurrence, or completed
- * with the value its output data item received, `null` for a loop without one.
+ * What a compensation run does once its handlers have completed: resume its thrower, if it waited (`SignalTag.Compensate`
+ * carries no other end), or, for a group's nested run, which `beginHandler` alone starts, leave the group's context, the
+ * run's own scope occurrence, and advance the run holding it as a completed handler does.
  */
-export enum IterationTag { Waiting = "waiting", Active = "active", Completed = "completed" }
+export enum RunEndTag { Resume = "resume", Group = "group" }
 
-export type Iteration =
-  | { readonly tag: IterationTag.Waiting }
-  | { readonly tag: IterationTag.Active; readonly scope: ScopeOccurrenceId }
-  | { readonly tag: IterationTag.Completed; readonly output: Value | null };
+export type RunEnd =
+  | { readonly tag: RunEndTag.Resume; readonly waiting: Resume | null }
+  | { readonly tag: RunEndTag.Group };
 
-/**
- * A running Multi-Instance Activity: the scope occurrence it holds its instances in, its element and body occurrence,
- * the input collection's members as evaluated once on entry, indexed by item (probe P11), and whether it is a String
- * List, whose instances submit Strings and whose output collection is one, and one instance per item, keyed by the
- * item's index, with three indexes over them (DC21): how many began, how many completed and the items running in each
- * scope occurrence. The running-scope index is exact in every state, as in Lean (`Laws.State.Coherent.running`): a set
- * of items per scope occurrence, so two instances running in one scope occurrence, which the commit's renaming may
- * merge, both stay indexed. Only `runBeginAt`, `runFill` and the commit's renaming (`activeMerge`) write the instances
- * and their indexes.
- */
-export interface MultiInstanceRun {
-  readonly scope: ScopeOccurrenceId;
-  readonly element: ElementId;
-  readonly occurrence: OccurrenceId;
-  readonly members: readonly Value[];
-  readonly strings: boolean;
-  /** One instance per item, keyed by the item's index from `0`; its list view (`iterationList`) is the form the state codec writes. */
-  readonly iterations: OrderedMap<number, Iteration>;
-  /** Index of `iterations`: how many instances began, the ones below it in item order. */
-  readonly begun: number;
-  /** Index of `iterations`: how many instances completed. */
-  readonly completed: number;
-  /** Index of `iterations`: the items running in each scope occurrence. */
-  readonly active: ActiveIndex;
-  /**
-   * The effect-result names earlier sequential instances left, which CIB keeps on the body until it ends
-   * (EXPRESSION-SEMANTICS-SPEC "Multi-Instance level", result locals); absent is none.
-   */
-  readonly results?: readonly string[];
+/** Lean's `CompensationRun.resume`: the resume a run holds for its thrower, `null` for a group's. */
+export function runResume(run: CompensationRun): Resume | null {
+  switch (run.onEnd.tag) {
+    case RunEndTag.Resume:
+      return run.onEnd.waiting;
+    case RunEndTag.Group:
+      return null;
+  }
+  return assertNever(run.onEnd);
 }
 
 /**
@@ -217,7 +221,7 @@ export interface Compensable {
 /**
  * One compensation trigger in progress for the records retained in `scope`: handlers still `pending`, and those
  * `running` in their own context scope occurrence, each keyed by it. Once all completed, the occurrence `leave` is
- * cancelled and `resume`'s occurrence completes. Every keyed family is content with no order of entry, so two units
+ * cancelled and `onEnd` says what follows. Every keyed family is content with no order of entry, so two units
  * that advance one run leave one record in either order.
  */
 export interface CompensationRun {
@@ -226,7 +230,7 @@ export interface CompensationRun {
   readonly pending: Records<Compensable>;
   readonly running: OrderedMap<ScopeOccurrenceId, Compensable>;
   readonly leave: OccurrenceId | null;
-  readonly resume: Resume | null;
+  readonly onEnd: RunEnd;
   /**
    * The completion positions of the run's records whose handler waits for two or more of the run's other handlers, whose
    * start is readiness work under `orderInvariant` (DC30), each with its readiness ordinal, its place among them in the
@@ -246,15 +250,15 @@ export interface CompensationRun {
  * for a group's nested run, whose context scope occurrence its trigger's run holds once.
  */
 export function runAnchor(run: CompensationRun): OccurrenceId | null {
-  const resume = run.resume;
+  if (run.onEnd.tag === RunEndTag.Group) return null;
+  const resume = run.onEnd.waiting;
   if (resume === null) return run.leave;
   switch (resume.tag) {
     case ResumeTag.Complete:
       return resume.occurrence;
     case ResumeTag.Occur:
+    case ResumeTag.Raise:
       return run.leave;
-    case ResumeTag.Group:
-      return null;
   }
   return assertNever(resume);
 }
@@ -575,64 +579,25 @@ export function parkedMapOf(parked: readonly Parked[]): ParkedMap {
 export interface Held { readonly occurrence: OccurrenceId; readonly scope: ScopeOccurrenceId; }
 
 /**
+ * Lean's `HeldEntry`, keyed by its occurrence: a held occurrence with the start values a held Event Sub-Process writes
+ * once its release enters it (R-24, `step/begin.ts#scopeEntry`), none for any other.
+ */
+export interface HeldEntry extends Held { readonly writes: readonly Binding[]; }
+
+/**
  * Lean's `HeldMap`, the held occurrences keyed by occurrence (DC21), an AVL tree; the state codec writes its list view
  * (`heldList`). No reader takes an order from it.
  */
-export type HeldMap = OrderedMap<OccurrenceId, Held>;
+export type HeldMap = OrderedMap<OccurrenceId, HeldEntry>;
 
-/** Lean's `heldList`: the held occurrences in key order, the form the state codec writes. */
-export function heldList(held: HeldMap): Held[] {
+/** Lean's `heldList`, with each entry's start values: the held occurrences in key order, the form the state codec writes. */
+export function heldList(held: HeldMap): HeldEntry[] {
   return orderedValues(held);
 }
 
 /** The held map whose list view is `held`, `undefined` when it is not in key order: the state decode. */
-export function heldMapOf(held: readonly Held[]): HeldMap | undefined {
+export function heldMapOf(held: readonly HeldEntry[]): HeldMap | undefined {
   return orderedOfSortedChecked(held.map((entry) => [entry.occurrence, entry] as const), compareOccurrenceId);
-}
-
-/**
- * Lean's `MultiInstanceMap`, the running Multi-Instance Activities keyed by body occurrence (DC21), an AVL tree; the
- * state codec writes its list view (`multiInstanceList`). No reader takes an order from it.
- */
-export type MultiInstanceMap = OrderedMap<OccurrenceId, MultiInstanceRun>;
-
-/** Lean's `multiInstanceList`: the runs in key order, the form the state codec writes. */
-export function multiInstanceList(runs: MultiInstanceMap): MultiInstanceRun[] {
-  return orderedValues(runs);
-}
-
-/** The owner lookup a clearing and `scopeRole` hand the run readers: the occurrence that owns a scope occurrence. */
-export type ScopeOwner = (scope: ScopeOccurrenceId) => OccurrenceId | null;
-
-/**
- * Lean's `instanceRunning`: whether some run lists `scope` as a running instance's. An instance runs in a child of its
- * body's scope occurrence, and that scope occurrence's run is keyed by the occurrence that owns it (`owner`), so it is one
- * owner lookup and one run lookup (DC21) that asks what a pass over every run would (`Laws.State.instanceRunning_eq`).
- */
-export function instanceRunning(owner: ScopeOwner, runs: MultiInstanceMap, scope: ScopeOccurrenceId): boolean {
-  const parent = scopeParent(scope);
-  const body = parent === null ? null : owner(parent);
-  return body !== null && orderedHas(orderedGet(runs, body, compareOccurrenceId)?.active ?? null, scope, compareScopeOccurrenceId);
-}
-
-/**
- * Lean's `clearRun`: `runs` without the runs whose body scope occurrence is `scope`, the run keyed by its owner if its body
- * scope occurrence is `scope` (DC21): the filter of every run for runs keyed by their body scope occurrence's owner
- * (`Laws.State.clearRun_eq`).
- */
-function clearRun(owner: ScopeOwner, runs: MultiInstanceMap, scope: ScopeOccurrenceId): MultiInstanceMap {
-  const body = owner(scope);
-  return body !== null && orderedGet(runs, body, compareOccurrenceId)?.scope === scope ? orderedErase(runs, body, compareOccurrenceId) : runs;
-}
-
-/** Lean's `clearRuns`: `runs` without the runs whose body scope occurrence is one of `inside`, each through `clearRun`. */
-function clearRuns(owner: ScopeOwner, runs: MultiInstanceMap, inside: readonly ScopeOccurrenceId[]): MultiInstanceMap {
-  return inside.reduce((left, scope) => clearRun(owner, left, scope), runs);
-}
-
-/** The run map whose list view is `runs`, `undefined` when they are not in key order: the state decode. */
-export function multiInstanceMapOf(runs: readonly MultiInstanceRun[]): MultiInstanceMap | undefined {
-  return orderedOfSortedChecked(runs.map((run) => [run.occurrence, run] as const), compareOccurrenceId);
 }
 
 /**
@@ -694,12 +659,15 @@ export function parkedEquals(left: Parked, right: Parked): boolean {
 /**
  * A process instance's own facts, under its root scope occurrence (`FeatureSlots.instances`): its business key, for a
  * called instance the definition its Call bound, kept per instance so recovery never re-resolves it (PC-SCOPE-03,
- * PC-MESSAGE-08), and whether it is suspended, absent when active (`suspensionOf`).
+ * PC-MESSAGE-08), whether it is suspended, absent when active (`suspensionOf`), and the job definitions of its definition
+ * suspended now, absent when none is, which a job created in it takes (R-31, `definitionSuspended` in `state.ts`): only
+ * an input writes them, and none does yet, since job definition suspension lands with the registry (O-S-2).
  */
 export interface InstanceData {
   readonly businessKey: string | null;
   readonly definition: DefinitionRef | null;
   readonly suspension?: StoredSuspension;
+  readonly suspendedDefinitions?: readonly JobDefinitionRef[];
 }
 
 /**
@@ -765,8 +733,9 @@ export interface Suspended { readonly element: ElementId; readonly scope: ScopeO
 
 /**
  * Lean's `Resume.suspended?`: the occurrence a compensation run's resume holds suspended, a waiting Compensation throw's
- * or a caught Cancel's boundary, which continues once the run's handlers have completed; `null` for a group's nested run,
- * which resumes the run holding it, whose own resume counts.
+ * or a caught Cancel's boundary, which continues once the run's handlers have completed. A group's nested run holds no
+ * resume: it goes on in the run holding it, whose own resume counts. A re-raise holds none either: its owner leaves
+ * raising, which reaches nothing.
  */
 export function resumeSuspended(resume: Resume): Suspended | null {
   switch (resume.tag) {
@@ -776,7 +745,7 @@ export function resumeSuspended(resume: Resume): Suspended | null {
     }
     case ResumeTag.Occur:
       return { element: resume.element, scope: resume.scope, leave: resume.leave };
-    case ResumeTag.Group:
+    case ResumeTag.Raise:
       return null;
   }
   return assertNever(resume);
@@ -800,8 +769,9 @@ export function suspendedReach(waiting: Suspended): ReachEntry[] {
 
 /** Lean's `RunRecord.reach`: a compensation run is the positions of the occurrence its resume holds suspended. */
 export function runReach(run: CompensationRun | undefined): ReachEntry[] {
-  const suspended = run === undefined || run.resume === null ? null : resumeSuspended(run.resume);
-  return suspended === null ? [] : suspendedReach(suspended);
+  const resume = run === undefined ? null : runResume(run);
+  const waiting = resume === null ? null : resumeSuspended(resume);
+  return waiting === null ? [] : suspendedReach(waiting);
 }
 
 /** Lean's `Parked.reach`: a parked arrival is a position of its flow, parked, in its scope occurrence. */
@@ -815,151 +785,13 @@ export function heldReach(held: Held | undefined): ReachEntry[] {
 }
 
 /** Lean's `HeldMap.insert` under the held occurrence's own key: it replaces the one there. */
-export function insertHeld(held: HeldMap, entry: Held): HeldMap {
+export function insertHeld(held: HeldMap, entry: HeldEntry): HeldMap {
   return orderedInsert(held, entry.occurrence, entry, compareOccurrenceId);
-}
-
-/** Lean's `MultiInstanceMap.insert` under the body occurrence's key: it replaces the run there. */
-export function insertRun(runs: MultiInstanceMap, run: MultiInstanceRun): MultiInstanceMap {
-  return orderedInsert(runs, run.occurrence, run, compareOccurrenceId);
 }
 
 /** Lean's `RunMap.put`: `run` in place of the compensation run under its key. */
 export function putRun(runs: RunMap, run: CompensationRun): RunMap {
   return orderedInsert(runs, runKeyOf(run), run, compareRunKey);
-}
-
-/** Item indexes in order. */
-function compareItem(left: number, right: number): number {
-  return left - right;
-}
-
-/**
- * Lean's `ActiveIndex`, the running-scope index's shape: under each scope occurrence an instance runs in, the items
- * running there (Lean's inner `TreeMap Nat Unit`); no scope occurrence keeps an empty set.
- */
-export type ActiveIndex = OrderedMap<ScopeOccurrenceId, OrderedMap<number, true>>;
-
-/** Lean's `activeAdd`: `index` with item `item` running in `scope`. */
-function activeAdd(index: ActiveIndex, scope: ScopeOccurrenceId, item: number): ActiveIndex {
-  return orderedInsert(index, scope, orderedInsert(orderedGet(index, scope, compareScopeOccurrenceId) ?? null, item, true, compareItem), compareScopeOccurrenceId);
-}
-
-/** Lean's `activeDrop`: `index` without item `item` running in `scope`, a scope occurrence left with no item erased. */
-function activeDrop(index: ActiveIndex, scope: ScopeOccurrenceId, item: number): ActiveIndex {
-  const rest = orderedErase(orderedGet(index, scope, compareScopeOccurrenceId) ?? null, item, compareItem);
-  return orderedSize(rest) === 0 ? orderedErase(index, scope, compareScopeOccurrenceId) : orderedInsert(index, scope, rest, compareScopeOccurrenceId);
-}
-
-/**
- * Lean's `activeMerge`: `index` with the items `items` also running in `scope`, the commit's renaming of the index,
- * where two scope occurrences the renaming merges keep the items of both. Lean's union inserts the smaller set's items
- * into the larger (`Std.DTreeMap.Internal.Impl.union`).
- */
-export function activeMerge(index: ActiveIndex, scope: ScopeOccurrenceId, items: OrderedMap<number, true>): ActiveIndex {
-  const held = orderedGet(index, scope, compareScopeOccurrenceId) ?? null;
-  const [larger, smaller] = orderedSize(held) <= orderedSize(items) ? [items, held] : [held, items];
-  const united = orderedEntries(smaller).reduce((set, [item]) => orderedInsert(set, item, true, compareItem), larger);
-  return orderedInsert(index, scope, united, compareScopeOccurrenceId);
-}
-
-/**
- * Lean's `MultiInstanceRun.activeIndex`: the first item in item order running in the scope occurrence `scope`, the least
- * of the index's set there, `null` for none.
- */
-export function runActiveIndex(run: MultiInstanceRun, scope: ScopeOccurrenceId): number | null {
-  return orderedMinKey(orderedGet(run.active, scope, compareScopeOccurrenceId) ?? null) ?? null;
-}
-
-/** Lean's `MultiInstanceRun.instances`: the instances in item order, the form the state codec writes. */
-export function iterationList(run: Pick<MultiInstanceRun, "iterations">): Iteration[] {
-  return orderedValues(run.iterations);
-}
-
-/** Lean's `Iteration.waitingFor`: `count` instances, every one waiting, a run's instances when its body is entered. */
-export function waitingFor(count: number): OrderedMap<number, Iteration> {
-  return orderedOfSorted(Array.from({ length: count }, (_, index) => [index, { tag: IterationTag.Waiting }] as const));
-}
-
-/**
- * Lean's `MultiInstanceRun.beginAt`: the run with its instance `index`, the next in item order, begun in `scope`, counted,
- * which the running-scope index then lists under `scope`.
- */
-export function runBeginAt(run: MultiInstanceRun, index: number, scope: ScopeOccurrenceId): MultiInstanceRun {
-  return {
-    ...run, iterations: orderedInsert(run.iterations, index, { tag: IterationTag.Active, scope }, compareItem),
-    begun: run.begun + 1, active: activeAdd(run.active, scope, index),
-  };
-}
-
-/** The scope occurrence an instance runs in, `null` for one waiting or completed. */
-function runningIn(slot: Iteration): ScopeOccurrenceId | null {
-  switch (slot.tag) {
-    case IterationTag.Active:
-      return slot.scope;
-    case IterationTag.Waiting:
-    case IterationTag.Completed:
-      return null;
-  }
-  return assertNever(slot);
-}
-
-/** Whether an instance completed. */
-function isFilled(slot: Iteration): boolean {
-  switch (slot.tag) {
-    case IterationTag.Completed:
-      return true;
-    case IterationTag.Waiting:
-    case IterationTag.Active:
-      return false;
-  }
-  return assertNever(slot);
-}
-
-/** Whether an instance began. */
-function started(slot: Iteration): boolean {
-  switch (slot.tag) {
-    case IterationTag.Active:
-    case IterationTag.Completed:
-      return true;
-    case IterationTag.Waiting:
-      return false;
-  }
-  return assertNever(slot);
-}
-
-/**
- * Lean's `MultiInstanceRun.fill`: the run with its instance `index` completed with `output`, counted, and no longer
- * listed by the running-scope index under the scope occurrence it ran in.
- */
-export function runFill(run: MultiInstanceRun, index: number, output: Value | null): MultiInstanceRun {
-  const slot = orderedGet(run.iterations, index, compareItem);
-  const scope = slot === undefined ? null : runningIn(slot);
-  return {
-    ...run, iterations: orderedInsert(run.iterations, index, { tag: IterationTag.Completed, output }, compareItem),
-    completed: run.completed + 1, active: scope === null ? run.active : activeDrop(run.active, scope, index),
-  };
-}
-
-/**
- * The instances `iterations` in item order with the run's indexes rebuilt over them, as the state decode reads a run:
- * the codec writes the list view alone, as it writes no other index.
- */
-export function runIndexes(iterations: readonly Iteration[]): Pick<MultiInstanceRun, "iterations" | "begun" | "completed" | "active"> {
-  let active: ActiveIndex = null;
-  iterations.forEach((iteration, index) => {
-    const scope = runningIn(iteration);
-    if (scope !== null) active = activeAdd(active, scope, index);
-  });
-  return {
-    iterations: orderedOfSorted(iterations.map((iteration, index) => [index, iteration] as const)),
-    begun: iterations.filter(started).length, completed: iterations.filter(isFilled).length, active,
-  };
-}
-
-/** Lean's `MultiInstanceMap` lookup `runs[body]?`: the run under the body occurrence's key. */
-export function lookupRun(runs: MultiInstanceMap, body: OccurrenceId): MultiInstanceRun | null {
-  return orderedGet(runs, body, compareOccurrenceId) ?? null;
 }
 
 /** Lean's `TreeMap.insert` on a variable set: `value` under `name`, replacing the value there, kept in name order. */

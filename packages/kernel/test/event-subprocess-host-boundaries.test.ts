@@ -25,9 +25,9 @@ import {
 } from "./admission-refusal-support.ts";
 import type { Json } from "./admission-refusal-support.ts";
 
-const cib = { abnormalScopeEnd: "completesNormally", branchSchedule: "declarationDepthFirst", evaluator: "juel",
+const cib = { abnormalScopeEnd: "completesNormally", interruptedScopeEnd: "completed", branchSchedule: "declarationDepthFirst", evaluator: "juel",
   conditionalRetrigger: "eachWrite", submission: "installsVariables" };
-const standards = { ...cib, branchSchedule: "orderInvariant" };
+const standards = { abnormalScopeEnd: "completesNormally", interruptedScopeEnd: "completed", branchSchedule: "orderInvariant" };
 
 const abort = message({ messageRef: "MA", name: text("abortRegion") });
 const hold = message({ messageRef: "MH", name: text("holdRegion") });
@@ -184,7 +184,7 @@ function calling(): Json {
       flow("f1", "S", "T"), flow("f2", "T", "E"), flow("n1", "N", "NT"), flow("n2", "NT", "NE"),
       flow("c1", "CS", "CW"), flow("c2", "CW", "CE"), flow("h1", "CHS", "CHU"), flow("h2", "CHU", "CHE"),
     ],
-    processes: [{ definition: definitionRef("Called"), children: ["CS", "CW", "CE", "CH"], variables: [], executable: true, declarations: [], priorities: { job: null, task: null } }],
+    processes: [{ definition: definitionRef("Called"), children: ["CS", "CW", "CE", "CH"], variables: [], executable: true, declarations: [], priorities: { job: null, task: null }, listeners: [] }],
   });
 }
 
@@ -216,7 +216,8 @@ test("a write making true a boundary of its Sub-Process and that Sub-Process's i
 });
 
 test("under orderInvariant that contest's boundary path resuming the handler's catch is ranked, not refused", () => {
-  assert.equal(refusal(region([leveled], level, { resumes: true }), standards), null);
+  const present: Json = { condition: { payload: { condition: { simpleBoolean: { body: { isPresent: { name: "level" } } } }, variableName: null, variableEvents: [] } } };
+  assert.equal(refusal(region([{ ...leveled, trigger: present }], present, { resumes: true }), standards), null);
 });
 
 test("Timers due together are separate inputs: the start that fires first withdraws the other's boundary", () => {

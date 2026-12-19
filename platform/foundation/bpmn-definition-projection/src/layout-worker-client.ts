@@ -60,7 +60,9 @@ export async function runLayoutWorker(
           : "unknown failure";
       settle({ error: new Error(`BPMN layout worker failed: ${evidence}`) });
     });
-    worker.once("error", (error) => settle({ error }));
+    // A worker may throw any value, which Node passes on as it is.
+    worker.once("error", (failure: unknown) =>
+      settle({ error: failure instanceof Error ? failure : new Error(`BPMN layout worker failed: ${String(failure)}`) }));
     worker.once("exit", (code) => {
       if (code !== 0) {
         settle({ error: new Error(`BPMN layout worker exited with code ${code}`) });

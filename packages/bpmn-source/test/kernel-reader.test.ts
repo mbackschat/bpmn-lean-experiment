@@ -93,7 +93,7 @@ test("every element header names its source identifier, and a called process its
     variables: [],
     executable: true,
     declarations: [],
-    priorities: { job: null, task: null },
+    priorities: { job: null, task: null }, listeners: [],
   }]);
 });
 
@@ -207,7 +207,7 @@ test("an Event or Gateway carries its continuations and job settings, and its pa
     <bpmn:endEvent id="E" camunda:asyncBefore="true">${io}</bpmn:endEvent>`));
   assert.equal(result.kind, "read", JSON.stringify(result));
   const p = (result as Extract<KernelRead, { kind: "read" }>).program as Json;
-  const none = { asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], inputs: [], outputs: [], priorities: { job: null, task: null } };
+  const none = { asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], inputs: [], outputs: [], priorities: { job: null, task: null }, listeners: [] };
   const text = (value: string): Json => ({ expression: { body: { literal: { value: { kind: "string", value } } } } });
   const input = { target: "a", source: text("x"), dialect: "ioParameter", sources: [], scopeLocal: false };
   const output = { target: "b", source: text("y"), dialect: "ioParameter", sources: [], scopeLocal: false };
@@ -217,7 +217,7 @@ test("an Event or Gateway carries its continuations and job settings, and its pa
     { list: { items: [0] } },
   ] } }, dialect: "ioParameter", sources: [], scopeLocal: false };
   assert.deepEqual(element(p, "S").start.payload.envelope, { ...none, asyncAfter: true, exclusive: false });
-  assert.deepEqual(element(p, "C").event.payload.envelope, { ...none, asyncBefore: true, retryCycles: ["R3/PT1M"], inputs: [input, items] });
+  assert.deepEqual(element(p, "C").event.payload.envelope, { ...none, asyncBefore: true, retryCycles: [{ literal: { value: "R3/PT1M" } }], inputs: [input, items] });
   assert.deepEqual(element(p, "G").gateway.payload.envelope, { ...none, asyncBefore: true });
   assert.deepEqual(element(p, "T").activity.payload.envelope.boundaries[0].envelope, { ...none, asyncBefore: true });
   assert.deepEqual(element(p, "E").event.payload.envelope, { ...none, asyncBefore: true, inputs: [input], outputs: [output] });
@@ -377,7 +377,7 @@ test("throws carry their message, binding and Signal propagation", async () => {
   const record = (id: string): Json => element(p, id).event.payload.role.throw.record;
   assert.deepEqual(record("Err"), { error: { payload: { code: "c1", message: { literal: { value: "failed" } } } } });
   assert.deepEqual(record("ErrX").error.payload.message, { expression: { body: { variable: { name: "why" } } } });
-  assert.deepEqual(record("Msg"), { message: { payload: { binding: null, messageRef: "M", operationRef: null, keyed: false, delegateRoot: null, fields: [], payload: [], implementation: null, resultVariable: null, listeners: [], properties: [] } } });
+  assert.deepEqual(record("Msg"), { message: { payload: { binding: null, messageRef: "M", operationRef: null, keyed: false, delegateRoot: null, fields: [], payload: [], implementation: null, resultVariable: null, properties: [], connector: null } } });
   assert.deepEqual(record("MsgD").message.payload.binding, { protocol: "urn:bpmn-lean:effect-protocol:camunda-delegate-expression-v1", operation: "\${sender}" });
   assert.equal(record("MsgD").message.payload.delegateRoot, "sender");
   assert.deepEqual(record("Sig"), { signal: { payload: {
@@ -437,7 +437,7 @@ test("the profile options are the full record, each non-default selected by the 
     submission: "outputSet",
     scopeChainSubmissionBytes: null,
     bounds: { containerLevels: 4, containerMembers: 32, valueNodes: 256, canonicalBytes: 16384, textBytes: 1024, instanceIdentityBytes: 1024,
-      scriptAnswers: 64, closureSteps: 100000, closureWork: 10000000 },
+      scriptAnswers: 64, listenerAnswers: 64, scriptOperations: 64, closureSteps: 100000, closureWork: 10000000 },
     undeclaredWrite: "refused",
     errorPathOutputs: "none",
     raisedCallOutputs: "none",
@@ -454,16 +454,18 @@ test("the profile options are the full record, each non-default selected by the 
     implicitCompensation: "refused",
     errorExitCompensation: "drops",
     multiInstanceCompensation: "perSubProcessInstance",
+    cancelledInstanceCompensation: "notCompensable",
     transactionMethods: "compensateOnly",
     compensationReferenceScope: "visible",
     abnormalScopeEnd: "withoutOutflow",
+    interruptedScopeEnd: "terminated",
     unhandledError: "failsInstance",
     rootOutputsRerun: "none",
     errorCatchVariables: "refused",
     callBindingTime: "programAssembly",
     timerZone: null,
     multiInstanceBinding: "dataAssociations",
-    effectResultValues: "outputSet",
+    localValues: "outputSet",
     outputContext: "submission",
     multiInstanceCounters: "none",
     multiInstanceInputFailure: "hold",
@@ -475,6 +477,7 @@ test("the profile options are the full record, each non-default selected by the 
     inclusiveJoinReach: "withBoundaries",
     branchSchedule: "orderInvariant",
     conditionalRetrigger: "edge",
+    overtakenFiring: "dropped",
     malformedTimer: "refused",
     messageNames: "description",
     scopeStart: "implicit",
@@ -497,6 +500,7 @@ test("the profile options are the full record, each non-default selected by the 
     startForm: "refused",
     initiator: "refused",
     structuredParameters: "refused",
+    taskOperations: "refused",
     defaultRetryCycle: null,
     defaultJobRetries: 1,
     inertExtensions: [],
@@ -509,7 +513,7 @@ test("the profile options are the full record, each non-default selected by the 
     submission: "installsVariables",
     scopeChainSubmissionBytes: 16_384,
     bounds: { containerLevels: 4, containerMembers: 32, valueNodes: 256, canonicalBytes: 16384, textBytes: 1024, instanceIdentityBytes: 1024,
-      scriptAnswers: 64, closureSteps: 100000, closureWork: 10000000 },
+      scriptAnswers: 64, listenerAnswers: 64, scriptOperations: 64, closureSteps: 100000, closureWork: 10000000 },
     undeclaredWrite: "atInstanceRoot",
     errorPathOutputs: "mapped",
     raisedCallOutputs: "none",
@@ -526,16 +530,18 @@ test("the profile options are the full record, each non-default selected by the 
     implicitCompensation: "refused",
     errorExitCompensation: "drops",
     multiInstanceCompensation: "perSubProcessInstance",
+    cancelledInstanceCompensation: "notCompensable",
     transactionMethods: "compensateOnly",
     compensationReferenceScope: "visible",
     abnormalScopeEnd: "completesNormally",
+    interruptedScopeEnd: "completed",
     unhandledError: "endsThrowingPath",
     rootOutputsRerun: "rollsBack",
     errorCatchVariables: "eventScope",
     callBindingTime: "programAssembly",
     timerZone: null,
     multiInstanceBinding: "dataAssociations",
-    effectResultValues: "outputSet",
+    localValues: "outputSet",
     outputContext: "submission",
     multiInstanceCounters: "none",
     multiInstanceInputFailure: "hold",
@@ -547,6 +553,7 @@ test("the profile options are the full record, each non-default selected by the 
     inclusiveJoinReach: "withBoundaries",
     branchSchedule: "orderInvariant",
     conditionalRetrigger: "edge",
+    overtakenFiring: "dropped",
     malformedTimer: "refused",
     messageNames: "description",
     scopeStart: "implicit",
@@ -569,6 +576,7 @@ test("the profile options are the full record, each non-default selected by the 
     startForm: "refused",
     initiator: "refused",
     structuredParameters: "refused",
+    taskOperations: "refused",
     defaultRetryCycle: null,
     defaultJobRetries: 1,
     inertExtensions: [],
@@ -586,10 +594,10 @@ test("the profile options are the full record, each non-default selected by the 
   // A2's window relations each select one option on its own.
   assert.deepEqual(
     [["CIB-EXT-0059", "calledBusinessKey"], ["CIB-EXT-0060", "startForm"], ["CIB-EXT-0061", "implementationKeys"],
-      ["CIB-EXT-0062", "initiator"], ["CIB-EXT-0063", "structuredParameters"]].map(([relation, field]) =>
+      ["CIB-EXT-0062", "initiator"], ["CIB-EXT-0063", "structuredParameters"], ["CIB-EXT-0065", "taskOperations"]].map(([relation, field]) =>
       [field, (kernelProfileOptions([relation!]) as Record<string, unknown>)[field!]]),
     [["calledBusinessKey", "evaluated"], ["startForm", "initialMetadata"], ["implementationKeys", "opaque"],
-      ["initiator", "installsActor"], ["structuredParameters", "built"]]);
+      ["initiator", "installsActor"], ["structuredParameters", "built"], ["taskOperations", "taskService"]]);
   // The wire entry is the IL's `InertExtension`, whose form keeps an attribute and an element of one name apart; only
   // the harness type check (`check:harness-types`) sees a wire type without it.
   const inert: KernelProfileOptions["inertExtensions"][number] = {
@@ -646,7 +654,7 @@ test("the profile options are the full record, each non-default selected by the 
   assert.equal(kernelProfileOptions(["CIB-LIM-0075"]).deploymentErrors, "cibDeployment");
   assert.equal(kernelProfileOptions(["CIB-INT-0027"]).messageThrowForms, "cibForms");
   assert.equal(kernelProfileOptions(["CIB-INT-0014"]).multiInstanceBinding, "loopReferences");
-  assert.equal(kernelProfileOptions(["CIB-EXT-0015"]).effectResultValues, "activityLocals");
+  assert.equal(kernelProfileOptions(["CIB-EXT-0015"]).localValues, "activityLocals");
   assert.equal(kernelProfileOptions(["CIB-INT-0018"]).multiInstanceCounters, "cibLocals");
   assert.equal(kernelProfileOptions(["CIB-INT-0019"]).multiInstanceInputFailure, "rollback");
   assert.equal(kernelProfileOptions(["CIB-EXT-0033"]).multiInstanceCount, "javaInt");
@@ -723,6 +731,7 @@ test("every User Task assignment and date attribute the BPMN sets is populated",
     followUpDate: { expression: { body: { variable: { name: "later" } } } },
     priority: { literal: { value: "7" } },
     description: null,
+    timeouts: [], properties: [],
   });
 });
 
@@ -733,6 +742,18 @@ test("under CIB-EXT-0051 an Activiti extension attribute and element read as the
   const work = element(p, "U").activity.payload.work.user.payload;
   assert.deepEqual(work.assignee, { literal: { value: "ann" } });
   assert.deepEqual(work.form.fields, [["route", "string"]]);
+});
+
+test("a retry cycle is an expression where CIB's isExpression holds, its trimmed text beginning with a marker", async () => {
+  const cycles = async (text: string): Promise<unknown> =>
+    element(await program(model(`<bpmn:task id="T" camunda:asyncBefore="true"><bpmn:extensionElements>
+      <camunda:failedJobRetryTimeCycle>${text}</camunda:failedJobRetryTimeCycle></bpmn:extensionElements></bpmn:task>`)), "T")
+      .activity.payload.envelope.retryCycles;
+  assert.deepEqual(await cycles("\${cycle}"), [{ expression: { body: { variable: { name: "cycle" } } } }]);
+  // CIB trims only to decide; the expression keeps the leading space, a composite as `createExpression` builds it.
+  assert.deepEqual(Object.keys(((await cycles(" #{cycle}")) as Json[])[0] as object), ["expression"]);
+  // CIB reads any other text as intervals (`ParseUtil.java:80-86`), so a marker inside it stays literal text.
+  assert.deepEqual(await cycles("R3/\${period}"), [{ literal: { value: "R3/${period}" } }]);
 });
 
 test("a User Task's documentation reads as CIB joins it: each text trimmed, a blank line once the text is non-empty", async () => {
@@ -765,8 +786,8 @@ test("the breadth facts are carried for admission to refuse: initiator, form ref
   assert.deepEqual([started.initiator, started.form.ref], ["starter", { key: "request", binding: "version", version: "3" }]);
   const user = element(p, "U").activity.payload;
   assert.deepEqual(user.work.user.payload.form.ref, { key: "invoice", binding: "latest", version: null });
-  assert.deepEqual([user.envelope.exclusive, user.envelope.retryCycles], [false, ["R3/PT10S"]]);
-  assert.deepEqual([user.envelope.multiInstance.exclusive, user.envelope.multiInstance.retryCycles], [true, ["PT1M,PT5M"]]);
+  assert.deepEqual([user.envelope.exclusive, user.envelope.retryCycles], [false, [{ literal: { value: "R3/PT10S" } }]]);
+  assert.deepEqual([user.envelope.multiInstance.exclusive, user.envelope.multiInstance.retryCycles], [true, [{ literal: { value: "PT1M,PT5M" } }]]);
   // A structured parameter is one of its direction's mappings, at its document position.
   assert.deepEqual(user.envelope.inputs.map((entry: Json) => entry.target), ["a", "items"]);
   assert.deepEqual(user.envelope.inputs[1], { target: "items", source: { structured: { nodes: [
@@ -779,7 +800,7 @@ test("the breadth facts are carried for admission to refuse: initiator, form ref
     { map: { entries: [{ key: "sum", keyValue: { literal: { value: { kind: "string", value: "sum" } } }, value: 0 }] } },
   ] } }, dialect: "ioParameter", sources: [], scopeLocal: false }]);
   const timer = element(p, "W").event.payload;
-  assert.deepEqual([timer.role.catch.subscription.trigger.timer.payload.exclusive, timer.envelope.retryCycles], [true, ["R5/PT1M"]]);
+  assert.deepEqual([timer.role.catch.subscription.trigger.timer.payload.exclusive, timer.envelope.retryCycles], [true, [{ literal: { value: "R5/PT1M" } }]]);
   assert.deepEqual(element(p, "C").event.payload.role.catch.subscription.dataOutputs,
     [{ id: "Out", name: null, itemRef: { id: "Order", isCollection: false }, collection: false, unboundReference: false, unassociated: false, dataStore: null }]);
 });
@@ -1010,12 +1031,12 @@ test("a Send Task without an implementation is read as Send work, a declared one
     correlation: [],
     messageRef: "M",
     operationRef: null,
-    properties: [],
+    properties: [], connector: null,
   } } });
   assert.equal(element(p, "Plain").activity.header.sourceType, "sendTask");
   assert.deepEqual(element(p, "Delegate").activity.payload.work, { service: { payload: {
     protocol: "urn:bpmn-lean:effect-protocol:camunda-delegate-expression-v1", operation: "\${d}", keyed: true, declared: { family: "delegateExpression", text: "\${d}", topic: null, errorDefinitions: [] },
-    delegateRoot: "d", resultVariable: null, fields: [], taskDefinition: false, properties: [],
+    delegateRoot: "d", resultVariable: null, fields: [], taskDefinition: false, properties: [], connector: null,
   } } });
   // CIB records the tag name as the activity type (`BpmnParse.java:1912`), whichever behaviour performs the task.
   assert.equal(element(p, "Delegate").activity.header.sourceType, "sendTask");
@@ -1034,7 +1055,7 @@ test("a Task's task-definition extension is read as Service work marked as the e
     const p = (result as Extract<KernelRead, { kind: "read" }>).program as Json;
     assert.deepEqual(element(p, "Configured").activity.payload.work, { service: { payload: {
       protocol: "urn:bpmn-lean:effect-protocol:activity-v1", operation: "urn:bpmn-lean:effect-operation:probe-v1", keyed: false, declared: null,
-      delegateRoot: null, resultVariable: null, fields: [], taskDefinition: true, properties: [],
+      delegateRoot: null, resultVariable: null, fields: [], taskDefinition: true, properties: [], connector: null,
     } } }, relations.join());
     assert.equal(element(p, "Plain").activity.payload.work, "none", relations.join());
   }
@@ -1141,6 +1162,42 @@ test("a correlation criterion carries its key's Correlation Properties and the o
   [{ keyProperties: ["CorrelationProperty_SettlementReference", "CorrelationProperty_Second"], property: "CorrelationProperty_SettlementReference" }]);
   assert.deepEqual(pick(await criteriaOf(withSecond(original).replace(bound, `correlationPropertyRef="CorrelationProperty_Second"`))),
     [{ keyProperties: ["CorrelationProperty_SettlementReference"], property: "CorrelationProperty_Second" }]);
+});
+
+test("camunda:executionListener is read in document order on a process, a flow node, a boundary and a Sequence Flow", async () => {
+  const xml = `<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:camunda="${camunda}" id="D" targetNamespace="urn:t">
+<bpmn:error id="Err" errorCode="E"/>
+<bpmn:process id="P" isExecutable="true">
+<bpmn:extensionElements><camunda:executionListener event="start" class="org.example.Audit"/></bpmn:extensionElements>
+<bpmn:startEvent id="S"/>
+<bpmn:userTask id="W"><bpmn:extensionElements>
+<camunda:executionListener event="end" delegateExpression="\${audit.notify(execution)}"><camunda:field name="to" stringValue="ops"/></camunda:executionListener>
+<camunda:executionListener event="start" expression="\${execution.setVariable('a', 1)}"/>
+<camunda:executionListener event="end"><camunda:script scriptFormat="javascript">x = 1;</camunda:script></camunda:executionListener>
+</bpmn:extensionElements></bpmn:userTask>
+<bpmn:boundaryEvent id="B" attachedToRef="W"><bpmn:extensionElements><camunda:executionListener event="start"/></bpmn:extensionElements>
+<bpmn:errorEventDefinition errorRef="Err"/></bpmn:boundaryEvent>
+<bpmn:endEvent id="E"/>
+<bpmn:sequenceFlow id="F1" sourceRef="S" targetRef="W"/>
+<bpmn:sequenceFlow id="F2" sourceRef="W" targetRef="E"><bpmn:extensionElements><camunda:executionListener event="ignored" class="org.example.Take"/></bpmn:extensionElements></bpmn:sequenceFlow>
+</bpmn:process></bpmn:definitions>`;
+  const p = await program(xml);
+  const handler = (family: string, text: string, delegateRoot: string | null, fields: Json[] = []): Json =>
+    ({ handler: { payload: { family, text, delegateRoot, fields } } });
+  assert.deepEqual(p["listeners"], [{ event: "start", implementation: handler("javaClass", "org.example.Audit", null) }]);
+  const envelope = (element(p, "W").activity.payload as Json).envelope as Json;
+  assert.deepEqual(envelope["listeners"], [
+    { event: "end", implementation: handler("delegateExpression", "${audit.notify(execution)}", "audit", [{ name: "to", stringValue: "ops", expression: null }]) },
+    { event: "start", implementation: handler("expression", "${execution.setVariable('a', 1)}", "execution") },
+    { event: "end", implementation: { script: { payload: { format: "javascript", source: "x = 1;", resource: null } } } },
+  ]);
+  const boundaries = envelope["boundaries"] as Json[];
+  assert.deepEqual((boundaries[0]?.["envelope"] as Json)["listeners"], [{ event: "start", implementation: null }]);
+  const flows = p["flows"] as Json[];
+  assert.deepEqual(flows.find((entry) => entry["id"] === "F2")?.["listeners"], [{ event: "ignored", implementation: handler("javaClass", "org.example.Take", null) }]);
+  assert.deepEqual(flows.find((entry) => entry["id"] === "F1")?.["listeners"], []);
+  assert.deepEqual(p["retainedExtensions"], []);
 });
 
 test("camunda:jobPriority is read on a flow node and a process, camunda:taskPriority on a Service Task and a process", async () => {

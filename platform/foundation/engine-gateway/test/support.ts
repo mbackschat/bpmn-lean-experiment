@@ -20,11 +20,11 @@ export const correlationProfile = "test-correlation";
 
 /**
  * The deployment's catalog: the standards reading, and one where a technical failure raises an incident that Retry or
- * Cancel resolves (CIB-EXT-0013, CIB-OP-0009).
+ * Cancel resolves (CIB-EXT-0013, CIB-OP-0009), under CIB's fixed schedule (CIB-OP-0016), which admission needs beside it.
  */
 const catalog: ReadonlyMap<string, readonly string[]> = new Map([
   [standardProfile, []],
-  [incidentProfile, ["CIB-EXT-0013", "CIB-OP-0009"]],
+  [incidentProfile, ["CIB-EXT-0013", "CIB-OP-0009", "CIB-OP-0016"]],
   [correlationProfile, ["CIB-AGR-0001", "CIB-OP-0001", "CIB-LIM-0002"]],
 ]);
 

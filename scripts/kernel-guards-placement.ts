@@ -3,7 +3,7 @@
  * discovery by convention (guard 14), the kernel's option and derivation limits (guard 15) and justified rules (guard 24) of
  * docs/kernel/ARCHITECTURE-SPEC.md#guardrails-against-degradation, plus the size reports of guard 10.
  */
-import { existsSync, readdirSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 
 import {
@@ -440,7 +440,62 @@ function declarationDerives(tokens: readonly Token[], declaration: LeanDeclarati
   return tokens.slice(declaration.tokenStart, declaration.tokenEnd).find((token) => token.text === "deriving") ?? null;
 }
 
-/** Guard 15: no elaboration budget option in the kernel, and no derived instance on `State` or `Program` without a consumer. */
+/** The heartbeat option, also in its guillemet spelling, which no `guard-exception(15)` mark excuses. */
+const heartbeatOption = /^«?maxHeartbeats»?$/u;
+
+/**
+ * Guard 15's cap on one declaration's elaboration, in thousands of heartbeats, which `lakefile.toml` sets for every
+ * Lake-built module. Heartbeats count small allocations, so the cap fails the same declaration on any runner and load.
+ * Lowering it edits this value and the lakefile in one commit; raising it is an owner decision. Census 2026-12-12 at
+ * `77fd62c63`, two runs agreeing within 0.3: the largest single-window declaration was `instanceCompleted_spec` at
+ * 29,697, and the two `Laws.Admission.Work` proofs that `e94396258` repaired read 93,062 and 101,582 before it.
+ */
+export const kernelHeartbeatCap = 50_000;
+
+/** `text` without its TOML comments; a `#` inside a quoted string stays. */
+function tomlWithoutComments(text: string): string {
+  return text.split("\n").map((line) => {
+    let quote: string | null = null;
+    for (let i = 0; i < line.length; i += 1) {
+      const c = line[i];
+      if (quote !== null) { if (c === "\\" && quote === '"') i += 1; else if (c === quote) quote = null; }
+      else if (c === '"' || c === "'") quote = c;
+      else if (c === "#") return line.slice(0, i);
+    }
+    return line;
+  }).join("\n");
+}
+
+/**
+ * Guard 15: `lakefile.toml` caps every declaration at `kernelHeartbeatCap` through the package's `leanOptions`, and no
+ * other setting in it (a target's options, a `-D` argument) can replace that cap.
+ */
+export function heartbeatCapFindings(tree: KernelTree): string[] {
+  const file = "lakefile.toml";
+  const lakefile = path.join(tree.root, file);
+  if (!existsSync(lakefile)) return [emptyInputFinding(15, file)];
+  const text = tomlWithoutComments(readFileSync(lakefile, "utf8"));
+  const packageTable = text.split(/^\[/mu)[0] ?? "";
+  const options = /^leanOptions\s*=\s*\{(.*)\}\s*$/mu.exec(packageTable)?.[1] ?? "";
+  const cap = /(?:^|[\s,])maxHeartbeats\s*=\s*(\d[\d_]*)\s*(?:,|$)/u.exec(options);
+  const findings: string[] = [];
+  if (cap === null) {
+    findings.push(`G15 ${file}: sets no maxHeartbeats in its package leanOptions; the cap is ${kernelHeartbeatCap}`);
+  } else {
+    const value = Number(cap[1]?.replaceAll("_", ""));
+    if (value !== kernelHeartbeatCap) {
+      findings.push(`G15 ${file}: sets maxHeartbeats to ${value}, not the cap of ${kernelHeartbeatCap} (0 lifts it; a lower cap edits kernelHeartbeatCap too)`);
+    }
+  }
+  const settings = text.match(/maxHeartbeats/gu)?.length ?? 0;
+  if (settings > (cap === null ? 0 : 1)) findings.push(`G15 ${file}: sets maxHeartbeats outside the package leanOptions`);
+  return findings;
+}
+
+/**
+ * Guard 15: no elaboration budget option in the kernel, and no derived instance on `State` or `Program` without a consumer.
+ * A `maxHeartbeats` option is never excused, since it would lift `kernelHeartbeatCap` for its declaration.
+ */
 export function kernelOptionFindings(tree: KernelTree): string[] {
   if (tree.lean.length === 0) return [emptyInputFinding(15, "Lean kernel modules")];
   const findings: string[] = [];
@@ -448,7 +503,8 @@ export function kernelOptionFindings(tree: KernelTree): string[] {
   for (const source of tree.lean) {
     const { tokens } = source;
     for (const token of tokens) {
-      if (token.kind === TokenKind.Word && forbiddenOptions.test(token.text) && !isJustified(source, token.line, 15)) {
+      if (token.kind !== TokenKind.Word) continue;
+      if (heartbeatOption.test(token.text) || (forbiddenOptions.test(token.text) && !isJustified(source, token.line, 15))) {
         findings.push(finding(15, source, token.line, `elaboration option ${token.text} in the kernel`));
       }
     }

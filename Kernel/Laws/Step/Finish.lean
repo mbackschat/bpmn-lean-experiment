@@ -18,6 +18,16 @@ namespace Kernel.Laws.Step
 
 open Kernel Kernel.Step
 
+/-- Under `orderInvariant` a micro-step whose unit's last step, or whose root, is an offer is an offered join firing. -/
+theorem offerFiring_offer {ctx : Ctx} {state : State} (invariant : ctx.program.options.branchSchedule = .orderInvariant)
+    (offer : (∃ parent index round, state.issuing.parent? = some (parent, .offer index round)) ∨
+      ∃ name round, state.issuing.parent? = none ∧ state.issuing.root = .offer name round) : offerFiring ctx state = true := by
+  unfold offerFiring
+  simp only [invariant]
+  rcases offer with ⟨parent, index, ⟨round, made⟩⟩ | ⟨name, round, ⟨alone, root⟩⟩
+  · rw [made]
+  · rw [alone, root]
+
 /-- Only a completion's work runs under a finish root. -/
 theorem finishKey_completion {ctx : Ctx} {state : State} {work : SignalWork} {key : UnitKey}
     (keyed : finishKey? ctx state work = .ok (some key)) : work.completion = true := by

@@ -141,21 +141,24 @@ function without(record: Readonly<Record<string, unknown>>, members: ReadonlyArr
 /**
  * The members of a value, by its `kind`, that no CIB observation holds: an Integer's Java class, which the runner hands
  * over but observes none of (CIB-CFG-0009), a typed null's type, which it refuses as input and observes as an untyped
- * null, and a Double's or a Date's payload, whose host carrier fails its projection.
+ * null, a Double's or a Date's payload, whose host carrier fails its projection, and an opaque value's type, digest
+ * and size, which the runner does not project (R-N6, CIB-LIM-0196).
  */
 const unobservedValueMembers: ReadonlyMap<unknown, ReadonlyArray<string>> = new Map([
   ["integer", ["carrier"]], ["null", ["carrier", "type"]], ["double", ["bits"]], ["date", ["epochMs"]],
+  ["opaque", ["type", "digest", "size"]],
 ]);
 
 /**
  * The members of a wait detail, by its `kind`, that the runner writes only at the kernel's default: an effect's arguments,
  * which the asynchronous continuation has not mapped yet (CIB-OP-0013), and its Send descriptor; a Signal's reference,
  * as CIB addresses a Signal by name; a Message's correlation criteria and a Conditional's last value, which CIB's
- * subscription does not expose; and an incident's Timer subject, which no projected wait has.
+ * subscription does not expose; an incident's Timer subject, which no projected wait has; and a User Task's owner,
+ * delegation and own variables, which the runner does not map from `updateUserTask` (R-N4, CIB-EXT-0065).
  */
 const unobservedDetailMembers: ReadonlyMap<unknown, ReadonlyArray<string>> = new Map([
   ["effect", ["arguments", "send"]], ["signal", ["signalRef"]], ["message", ["criteria", "messageName"]],
-  ["conditional", ["lastValue"]], ["incident", ["timer", "cause"]],
+  ["conditional", ["lastValue"]], ["incident", ["timer", "cause"]], ["userTask", ["owner", "delegationState", "locals"]],
 ]);
 
 /** A value tree, at every depth, without the members of each value its kind lists in `unobservedValueMembers`. */

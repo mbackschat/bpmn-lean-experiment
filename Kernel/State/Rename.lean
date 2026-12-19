@@ -63,12 +63,18 @@ def renameCompensable (record : Compensable) : Compensable :=
 def renameResume : Resume → Resume
   | .complete occurrence leave => .complete (renameId r occurrence) leave
   | .occur element scope leave => .occur element (renameScope r scope) leave
-  | .group context => .group (renameScope r context)
+  | .raise code message decided => .raise code message { decided with scope := renameScope r decided.scope }
+
+/-- A run's end renamed by `r`: the resume it holds, if any. -/
+def renameRunEnd : RunEnd → RunEnd
+  | .resume waiting => .resume (waiting.map (renameResume r))
+  | .group => .group
 
 def renameIteration : Iteration → Iteration
   | .active scope => .active (renameScope r scope)
   | .waiting => .waiting
   | .completed output => .completed output
+  | .terminated => .terminated
 
 /-- A compensation run renamed by `r`. -/
 def renameRun (run : CompensationRun) : CompensationRun :=
@@ -76,7 +82,7 @@ def renameRun (run : CompensationRun) : CompensationRun :=
              pending := renameRecords r (renameCompensable r) run.pending
              running := run.running.foldl (fun renamed context record =>
                renamed.insert (renameScope r context) (renameCompensable r record)) ∅
-             leave := run.leave.map (renameId r), resume := run.resume.map (renameResume r)
+             leave := run.leave.map (renameId r), onEnd := renameRunEnd r run.onEnd
              joins := renameRecords r id run.joins, readied := renameRecords r id run.readied }
 
 /-- The compensation runs a commit may move, from the smaller of the runs and the closure's marks: those it wrote
@@ -106,7 +112,8 @@ def renameSlots (slots : FeatureSlots) : FeatureSlots :=
     parkedIndex := slots.parkedIndex
     -- keyed by unit keys, so empty at the commit (`Step.orderJournal`), as `renameState` says of every such family
     parkedBy := slots.parkedBy
-    heldMap := slots.heldMap.foldl (fun renamed occurrence scope => renamed.insert (renameId r occurrence) (renameScope r scope)) ∅
+    heldMap := slots.heldMap.foldl (fun renamed occurrence entry =>
+      renamed.insert (renameId r occurrence) { entry with scope := renameScope r entry.scope }) ∅
     multiInstanceMap := slots.multiInstanceMap.foldl (fun renamed occurrence record => renamed.insert (renameId r occurrence)
       { record with scope := renameScope r record.scope, iterations := record.iterations.map fun _ => renameIteration r
                     active := record.active.foldl (fun renamed scope items => activeMerge renamed (renameScope r scope) items) ∅ }) ∅
@@ -205,7 +212,11 @@ def renameTransition (transition : Transition) : Transition :=
                     ready := transition.ready.map (renameKey r)
                     activated := transition.activated.map (renameKey r)
                     instances := transition.instances.map fun fact =>
-                      { fact with processInstanceId := fact.processInstanceId.rename r, caller := fact.caller.map (renameKey r) } }
+                      { fact with processInstanceId := fact.processInstanceId.rename r, caller := fact.caller.map (renameKey r) }
+                    writes := transition.writes.map (·.map (renameKey r) (renameScope r) (·.rename r))
+                    dropped := transition.dropped.map (·.map (renameKey r))
+                    opened := transition.opened.map (·.map (renameKey r))
+                    decisions := transition.decisions.map (·.map (renameKey r)) }
 
 /-- The entries of the families the commit may move, as it finds them (`touchedFound`), the parked arrivals looked up
 at the arrivals the renaming may move (`touchedArrivals`). -/
@@ -216,7 +227,7 @@ structure TouchedFound where
   items : List (ItemKey × OpenItem)
   arrivals : List OccurrenceId
   parked : List (OccurrenceId × FlowId)
-  held : List (OccurrenceId × ScopeOccurrenceId)
+  held : List (OccurrenceId × HeldEntry)
 
 /-- The entries of `state` its commit may move, each family's from the smaller of the family and the issue table: the
 scope occurrences, occurrences and items the closure issued (`touchedScopes`, `freshOccurrences`, `touchedItems`) and
@@ -245,7 +256,7 @@ structure TouchedEntries where
 def TouchedFound.countedEntries (found : TouchedFound) : TouchedEntries :=
   { scopes := found.scopes.map (·.2), occurrences := found.occurrences.map (·.2), items := found.items.map (·.2)
     parked := found.parked.map fun (occurrence, flow) => { occurrence, flow }
-    held := found.held.map fun (occurrence, scope) => { occurrence, scope } }
+    held := found.held.map fun (occurrence, entry) => { occurrence, scope := entry.scope } }
 
 /-- What the entries keep busy (`State.busyScopes`' terms). -/
 def TouchedEntries.touchedBusy (entries : TouchedEntries) : List ScopeOccurrenceId :=
@@ -267,12 +278,13 @@ def renameOccurrence (position : Issue → Issue) (continuation : Continuation �
     Occurrence :=
   { occurrence with id := renameId r occurrence.id, scope := renameScope r occurrence.scope
                     position := position occurrence.position, continuation := continuation occurrence.continuation
-                    activation := r occurrence.activation }
+                    activation := r occurrence.activation
+                    released := occurrence.released.map fun source => { source with activation := r source.activation } }
 
 /-- An open item renamed by `r`. -/
 def renameOpenItem (item : OpenItem) : OpenItem :=
   { item with id := renameItemKey r item.id, position := r item.position, scope := renameScope r item.scope
-              attachedTo := item.attachedTo.map (renameId r) }
+              site := item.site.mapHost (renameId r) }
 
 /-- The entries found, moved as the commit moves each family (`renameTouched`). -/
 def TouchedFound.renameFound (position : Issue → Issue) (continuation : Continuation → Continuation)
@@ -284,7 +296,7 @@ def TouchedFound.renameFound (position : Issue → Issue) (continuation : Contin
     items := found.items.map fun (_, item) => let item := renameOpenItem r item; (item.id, item)
     arrivals := found.arrivals
     parked := found.parked.map fun (occurrence, flow) => (renameId r occurrence, flow)
-    held := found.held.map fun (occurrence, scope) => (renameId r occurrence, renameScope r scope) }
+    held := found.held.map fun (occurrence, entry) => (renameId r occurrence, { entry with scope := renameScope r entry.scope }) }
 
 /-- The idle reports' seed set with the touched scope occurrences `scopes` it holds renamed: a committed state reports
 its idle scope occurrences under the seed unit alone (`Step.orderJournal`), and the renaming keeps every count. Every
@@ -331,7 +343,7 @@ def recountIndexes (renamed : State) : State :=
                  attached := itemsOf (·.attachedTo) renamed.openItems, elements := itemsOf (·.byElement) renamed.openItems
                  reachIn := reachMark ∅ renamed.reachEntries, calledIn := countMark ∅ (renamed.scopes.filterMap (·.calledInstance))
                  refs := renamed.refsOf
-                 idled := idleSeed counted (renamed.scopes.map (·.id)) }
+                 idled := idleSeed counted ((renamed.scopes.filter (!·.frame)).map (·.id)) }
 
 /-- `state` with every identity but its indexes' renamed by `r`, every family walked: `renameState`'s content. -/
 def renamedContent (position : Issue → Issue) (continuation : Continuation → Continuation) (state : State) : State :=
@@ -343,12 +355,15 @@ def renamedContent (position : Issue → Issue) (continuation : Continuation →
     occurrenceMap := state.occurrenceMap.foldl (fun renamed _ occurrence =>
       let occurrence := { occurrence with id := renameId r occurrence.id, scope := renameScope r occurrence.scope
                                           position := position occurrence.position, continuation := continuation occurrence.continuation
-                                          activation := r occurrence.activation }
+                                          activation := r occurrence.activation
+                                          released := occurrence.released.map fun source => { source with activation := r source.activation } }
       renamed.insert occurrence.id occurrence) ∅
     variables := state.variables.foldl (fun renamed scope entries => renamed.insert (renameScope r scope) entries) ∅
+    interrupted := state.interrupted.foldl (fun renamed scope mark => renamed.insert (renameScope r scope) mark) ∅
+    endRaised := state.endRaised.foldl (fun renamed id mark => renamed.insert (renameId r id) mark) ∅
     openItems := state.openItems.foldl (fun renamed _ item =>
       let item := { item with id := renameItemKey r item.id, position := r item.position, scope := renameScope r item.scope
-                              attachedTo := item.attachedTo.map (renameId r) }
+                              site := item.site.mapHost (renameId r) }
       renamed.insert item.id item) ∅
     -- with no arrival parked there is nothing to move, and the issue table is not walked
     slots := { renameSlots r state.slots with
@@ -358,7 +373,7 @@ def renamedContent (position : Issue → Issue) (continuation : Continuation →
     offerSeed := state.offerSeed.map (renameScope r)
     journal := state.journal.map (renameTransition r)
     intents := state.intents.map fun intent => { intent with origin := renameName r intent.origin }
-    failure := state.failure.map (renameFailure r) }
+    failure := state.failure.map (renameFailure r), handledError := state.handledError.map (renameFailure r) }
 
 /-- `r` applied to every identity a committed state holds, every family walked: the specification the commit's
 renaming (`renameTouched`) meets wherever the renaming fixes every untouched entry (`Laws.Step.compact_eq_spec`). Its
@@ -420,7 +435,8 @@ def renameSlotsAt (issued : TreeMap Issue ClaimSlot compare) (found moved : Touc
 /-- The commit's renaming (DC12, DC21): `renameState` whole when the closure issued at least as much as the state holds
 (`bulkRename`), else at the entries the closure touched (`touchedFoundOf`), each family moved there (`moveFound`) and
 every index shifted there (`renameIndexes`), so an issuing commit pays for the fewer of the closure's issues and the
-state's entries; `Laws.Step.compact_eq_spec` gives `renameState`'s result. -/
+state's entries. The one exception is `State.interrupted`, rebuilt whole at one step for each standing mark: the set is
+empty unless an interrupting Event Sub-Process runs. `Laws.Step.compact_eq_spec` gives `renameState`'s result. -/
 def renameTouched (position : Issue → Issue) (continuation : Continuation → Continuation) (state : State) : State :=
   if bulkRename state then renameState r position continuation state else
   let found := touchedFoundOf state
@@ -431,12 +447,14 @@ def renameTouched (position : Issue → Issue) (continuation : Continuation → 
     scopeMap := moveFound found.scopes moved.scopes state.scopeMap
     occurrenceMap := moveFound found.occurrences moved.occurrences state.occurrenceMap
     variables := moveFound variables (variables.map fun (scope, entries) => (renameScope r scope, entries)) state.variables
+    interrupted := state.interrupted.foldl (fun renamed scope mark => renamed.insert (renameScope r scope) mark) ∅
+    endRaised := state.endRaised.foldl (fun renamed id mark => renamed.insert (renameId r id) mark) ∅
     openItems := moveFound found.items moved.items state.openItems
     slots := renameSlotsAt r state.issued found moved state.slots
     offerSeed := state.offerSeed.map (renameScope r)
     journal := state.journal.map (renameTransition r)
     intents := state.intents.map fun intent => { intent with origin := renameName r intent.origin }
-    failure := state.failure.map (renameFailure r) }
+    failure := state.failure.map (renameFailure r), handledError := state.handledError.map (renameFailure r) }
   renameIndexes r found.countedEntries moved.countedEntries state renamed
 
 end Rename

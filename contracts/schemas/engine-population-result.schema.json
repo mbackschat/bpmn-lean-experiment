@@ -176,7 +176,7 @@
               "const": "committed"
             },
             "target": {
-              "$ref": "https://bpmn-lean.local/schemas/scenario.schema.json#/$defs/occurrenceId"
+              "$ref": "https://bpmn-lean.local/schemas/scenario.schema.json#/$defs/publishedOccurrenceId"
             },
             "cascade": {
               "description": "The fan-out of the intents the delivery's step left, delivered after it; absent when it reached no receiver.",
@@ -203,7 +203,7 @@
               "const": "failed"
             },
             "target": {
-              "$ref": "https://bpmn-lean.local/schemas/scenario.schema.json#/$defs/occurrenceId"
+              "$ref": "https://bpmn-lean.local/schemas/scenario.schema.json#/$defs/publishedOccurrenceId"
             },
             "outcome": {
               "enum": [
@@ -310,7 +310,7 @@
               "const": "delivered"
             },
             "target": {
-              "$ref": "https://bpmn-lean.local/schemas/scenario.schema.json#/$defs/occurrenceId"
+              "$ref": "https://bpmn-lean.local/schemas/scenario.schema.json#/$defs/publishedOccurrenceId"
             }
           }
         },
@@ -355,7 +355,7 @@
               "const": "skipped"
             },
             "target": {
-              "$ref": "https://bpmn-lean.local/schemas/scenario.schema.json#/$defs/occurrenceId"
+              "$ref": "https://bpmn-lean.local/schemas/scenario.schema.json#/$defs/publishedOccurrenceId"
             }
           }
         },

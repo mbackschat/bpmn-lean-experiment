@@ -18,30 +18,30 @@ type Json = Record<string, unknown>;
 
 const slice = JSON.parse(readFileSync(new URL("./fixtures/simple-boolean.program.json", import.meta.url), "utf8")) as Json;
 const header = (id: string, sourceType: string): Json => ({ id, origin: { definition: null, sourceId: id }, sourceType, parent: null });
-const envelope: Json = { asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], inputs: [], outputs: [], priorities: { job: null, task: null } };
+const envelope: Json = { asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], inputs: [], outputs: [], priorities: { job: null, task: null }, listeners: [] };
 
 const program: Json = {
   ...slice,
   options: {
-    ...(slice["options"] as Json), evaluator: "juel", multiInstanceBinding: "loopReferences", effectResultValues: "activityLocals",
+    ...(slice["options"] as Json), evaluator: "juel", multiInstanceBinding: "loopReferences", localValues: "activityLocals",
     multiInstanceCounters: "cibLocals", branchSchedule: "declarationDepthFirst", multiInstanceInputFailure: "rollback",
     multiInstanceCount: "javaInt", technicalFailure: "incident", undeclaredWrite: "atInstanceRoot",
   },
   elements: [
     { start: { header: header("Start", "startEvent"), payload: { subscription: null, outgoing: ["To_T"], initiator: null, form: { key: null, fields: [], ref: null }, envelope } } },
     { activity: { header: header("T", "serviceTask"), payload: {
-      work: { service: { payload: { protocol: "urn:p", operation: "urn:o", keyed: false, declared: null, delegateRoot: null, resultVariable: null, fields: [], taskDefinition: false, properties: [] } } },
+      work: { service: { payload: { protocol: "urn:p", operation: "urn:o", keyed: false, declared: null, delegateRoot: null, resultVariable: null, fields: [], taskDefinition: false, properties: [], connector: null } } },
       envelope: { incoming: ["To_T"], outgoing: ["To_End"], inputs: [], outputs: [], boundaries: [], multiInstance: {
         mode: "parallel", count: { collection: { items: { variable: { name: "items" } } } }, elementVariable: null,
         completionCondition: null, inputDataItem: "DataInput_Item", outputDataItem: null, outputCollection: null,
         asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], loopDataInputRef: null,
         inputDataItemName: "item", associations: [],
         behavior: "all", oneBehaviorEventRef: null, noneBehaviorEventRef: null, complexBehaviors: [],
-      }, compensationHandlers: [], compensationAssociations: [], forCompensation: false, defaultFlow: null, asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], standardLoop: null, priorities: { job: null, task: null } } } } },
+      }, compensationHandlers: [], compensationAssociations: [], forCompensation: false, defaultFlow: null, asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], standardLoop: null, priorities: { job: null, task: null }, listeners: [] } } } },
     { event: { header: header("End", "endEvent"), payload: { role: { throw: { record: "none" } }, placement: "finish",
       incoming: ["To_End"], outgoing: [], alternativeThrows: [], definitionRefs: [], envelope } } },
   ],
-  flows: [{ id: "To_T", source: "Start", target: "T", condition: null, immediate: true }, { id: "To_End", source: "T", target: "End", condition: null, immediate: true }],
+  flows: [{ id: "To_T", source: "Start", target: "T", condition: null, immediate: true, listeners: [] }, { id: "To_End", source: "T", target: "End", condition: null, immediate: true, listeners: [] }],
 };
 
 const instance: Json = { processInstanceId: "I", elementId: "T", activation: 1 };
@@ -134,6 +134,12 @@ test("the role is decoded when it names the body or a job, and the element's own
   assert.equal(stimulusCode({ ...instance, role: "element" }), "codec.malformed");
   assert.equal(stimulusCode({ ...instance, role: "job" }), "accepted");
   assert.equal(stimulusCode({ ...instance, role: 1 }), "codec.malformed");
+});
+
+test("an Error exit's counter is refused by name, since it numbers a compensation run's trigger and no occurrence", () => {
+  const decoded = stimulusFromJson(succeed("c", { ...instance, role: "errorExit" } as Json));
+  assert.equal(decoded.ok, false);
+  assert.match(decoded.ok ? "" : decoded.refusal, /unknown occurrence role errorExit/u);
 });
 
 // The Temporal host stores committed state in its in-memory form, so an always-present element role would cost state

@@ -1,5 +1,5 @@
 /**
- * Under `orderInvariant` the ready Parallel joins of one closure are offered in join-slot order
+ * Under `orderInvariant` the Parallel joins ready at one rest fire in one round, in join-slot order
  * (docs/kernel/semantics/FLOW-SEMANTICS-SPEC.md, "ready joins are independent"), so neither their firing order nor the
  * committed state follows the order the model declares its elements in.
  *

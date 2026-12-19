@@ -2,10 +2,12 @@ module
 
 public import Kernel.Hooks
 public import Kernel.Laws.State.Crossing
-public import Kernel.Laws.Data.Values
+public import Kernel.Laws.IL.Reads
+public import Kernel.Laws.State.Values
 public import Kernel.Laws.State.Items
 public import Kernel.Laws.State.Summarized
 import Kernel.Laws.State.Tree
+import Kernel.Laws.State
 import all Kernel.Hooks
 
 /-! # Laws of the hooks module
@@ -24,6 +26,15 @@ open Kernel
 /-- `Ctx.positionLe` restated: `Issue.notAfter` under the context's order of units. -/
 theorem positionLe_eq (ctx : Ctx) : ctx.positionLe = Issue.notAfter ctx.issuerOrder := by
   simp only [Ctx.positionLe]
+
+/-- `Ctx.interruptInside` restated: the withdrawal, the clearing, the interruption mark and the handled Error. -/
+theorem interruptInside_eq (ctx : Ctx) (scope : ScopeOccurrenceId) (keep : List OccurrenceId)
+    (handled : Option InstanceFailure) (state : State) :
+    ctx.interruptInside scope keep handled state =
+      let cleared := (state.withdrawHost scope).clearInside ctx.positionLe scope keep
+      let cleared := if ctx.interruptedEnds then cleared.interrupt scope else cleared
+      if ctx.interruptionEndsInstance scope then cleared.handling handled else cleared := by
+  unfold Ctx.interruptInside; rfl
 
 /-- In a program with no mark no job stands for, an effect records the running input's issuer, whatever its
 occurrence's key (`behind`, which `Feature.Work.asyncBefore` reads): under `orderInvariant` that is every admitted
@@ -51,7 +62,7 @@ key and appends, to the micro-step's Ready list, its key, and nothing else, so t
 (`Laws.Step.conclude_ok`), empty when it began (`Laws.Step.microStep_ready`), names exactly the occurrences that
 micro-step holds. -/
 theorem hold_ready (state : State) (occurrence : Occurrence) :
-    (state.hold occurrence).slots.heldMap = state.slots.heldMap.insert occurrence.id occurrence.scope ∧
+    (state.hold occurrence).slots.heldMap = state.slots.heldMap.insert occurrence.id { scope := occurrence.scope } ∧
       (state.hold occurrence).draft.ready = state.draft.ready ++ [state.keyOf occurrence] := by
   rw [hold_eq, Laws.State.putHeld_eq]
   exact ⟨rfl, rfl⟩
@@ -209,13 +220,35 @@ theorem item?_view {α : Type} {ctx : Ctx} {state : State} {occurrence : Occurre
   cases same
   simp [itemDetail?_view made]
 
+/-- A delivery's frame write (`Ctx.frameWrite`) leaves the state as it was or queues one write. -/
+theorem frameWrite_ok {ctx : Ctx} {owner : OccurrenceId} {values : List (String × Value)} {state after : State}
+    (ran : ctx.frameWrite owner values state = .ok after) :
+    after = state ∨ ∃ frame writer, after = state.signal (.write frame values writer) := by
+  unfold Ctx.frameWrite at ran
+  split at ran
+  · exact .inl (Except.ok.inj ran).symm
+  · split at ran
+    · cases ran
+    · split at ran
+      · exact .inr ⟨_, _, (Except.ok.inj ran).symm⟩
+      · exact .inl (Except.ok.inj ran).symm
+
+/-- A delivery's frame write keeps an invariant every queued write keeps, and the open items. -/
+theorem frameWrite_keeps {inv : State → Prop}
+    (write : ∀ state scope writes writer, inv state → inv (state.signal (.write scope writes writer))) {ctx : Ctx}
+    {owner : OccurrenceId} {values : List (String × Value)} {state after : State} (holds : inv state)
+    (ran : ctx.frameWrite owner values state = .ok after) : inv after ∧ after.openItems = state.openItems := by
+  rcases frameWrite_ok ran with rfl | ⟨_, _, rfl⟩
+  · exact ⟨holds, rfl⟩
+  · exact ⟨write _ _ _ _ holds, by rw [State.signal_eq]⟩
+
 /-- How a boundary fires (`Boundary.fire`): an interrupting one cancels its host first, if it names one; then the
 reservation completes, or a fresh occurrence occurs. -/
 theorem fire_eq (boundary : Boundary) (host reserved : Option OccurrenceId) (scope : ScopeOccurrenceId)
     (writes : List (String × Value)) (state : State) : boundary.fire host reserved scope writes state =
       (if boundary.interrupting then host.elim state (state.signal <| .cancel ·) else state).signal
         (reserved.elim (.occur boundary.id scope (.flows boundary.outgoing) writes .outward)
-          (.complete · (.flows boundary.outgoing) writes .outward)) := by
+          (.complete · (.flows boundary.outgoing) (.values writes) .outward)) := by
   unfold Boundary.fire
   cases boundary.interrupting <;> cases host <;> cases reserved <;> rfl
 
@@ -224,384 +257,15 @@ theorem item?_none {α : Type} {ctx : Ctx} {state : State} {occurrence : Occurre
     (none_ : itemDetail? ctx state occurrence detail = none) : item? ctx state occurrence detail = none := by
   simp [item?, none_]
 
-/-- Admitting command values fails only by rejecting a value outside the value domain. -/
-theorem admitValues_error {bounds : Bounds} {values : List Value} {failure : Failure}
-    (refused : admitValues bounds values = .error failure) :
-    failure = .rejected "value-outside-domain" := by
-  unfold admitValues at refused
-  split at refused
-  · cases refused
-  · exact (Except.error.inj refused).symm
-
 /-- A List's members are its items and a String List's are its texts as Strings, in order. -/
 theorem collectionItems_lists {value : Value} {outputs : List Value}
     (lists : value = .list outputs ∨ ∃ texts, value = .stringList texts ∧ texts.map .string = outputs) :
     collectionItems value = some outputs := by
   rcases lists with rfl | ⟨texts, rfl, rfl⟩ <;> rfl
 
-/-! ## The value domain and failed mapping sources
+/-! ## Failed mapping sources
 
-What `inValueDomain` and `Ctx.evaluateMappings` compute, against `Kernel.Laws.Data.Values`' statements of the portable
-value domain and of a failed mapping source. -/
-
-/-- A fold over a byte array folds its bytes in order. -/
-private theorem foldl_data {β : Type} (f : β → UInt8 → β) (init : β) (bytes : ByteArray) :
-    bytes.foldl f init = bytes.data.toList.foldl f init := by
-  have loop : ∀ k j (b : β), j + k = bytes.size →
-      ByteArray.foldlM.loop (m := Id) (pure <| f · ·) bytes bytes.size (Nat.le_refl _) k j b =
-        pure ((bytes.data.toList.drop j).foldl f b) := by
-    intro k
-    induction k with
-    | zero =>
-      intro j b sum
-      unfold ByteArray.foldlM.loop
-      have : bytes.data.toList.length ≤ j := by rw [Array.length_toList, ByteArray.size_data]; omega
-      simp [List.drop_eq_nil_of_le this]
-    | succ k step =>
-      intro j b sum
-      unfold ByteArray.foldlM.loop
-      have lt : j < bytes.size := by omega
-      have lt' : j < bytes.data.toList.length := by rw [Array.length_toList, ByteArray.size_data]; exact lt
-      simp only [lt, ↓reduceDIte, pure_bind]
-      rw [step (j + 1) _ (by omega), List.drop_eq_getElem_cons lt']
-      simp [ByteArray.getElem_eq_getElem_data]
-  unfold ByteArray.foldl ByteArray.foldlM
-  simp only [Nat.le_refl, ↓reduceDIte, Nat.sub_zero]
-  exact congrArg Id.run (loop bytes.size 0 init (by simp))
-
-private theorem foldl_bytes {β : Type} (f : β → UInt8 → β) (init : β) (bytes : List UInt8) :
-    bytes.toByteArray.foldl f init = bytes.foldl f init := by
-  rw [foldl_data]; simp
-
-/-- Every byte of a character above ASCII's UTF-8 encoding is at least `0x80`: a lead or continuation byte. -/
-private theorem encode_high {c : Char} (high : 0x7f < c.toNat) :
-    ∀ byte ∈ String.utf8EncodeChar c, 0x80 ≤ byte.toNat := by
-  intro byte mem
-  unfold String.utf8EncodeChar at mem
-  simp only [Char.toNat] at high
-  dsimp only at mem
-  split at mem
-  · omega
-  split at mem
-  · simp only [List.mem_cons, List.not_mem_nil, or_false] at mem
-    rcases mem with rfl | rfl <;> simp <;> omega
-  split at mem
-  · simp only [List.mem_cons, List.not_mem_nil, or_false] at mem
-    rcases mem with rfl | rfl | rfl <;> simp <;> omega
-  · simp only [List.mem_cons, List.not_mem_nil, or_false] at mem
-    rcases mem with rfl | rfl | rfl | rfl <;> simp <;> omega
-
-/-- A per-byte census over the UTF-8 encoding of `chars` sums each character's own census. -/
-private theorem foldl_census (g : UInt8 → Nat) (acc : Nat) (chars : List Char)
-    (each : ∀ c, ((String.utf8EncodeChar c).map g).sum = Laws.Data.charBytes c) :
-    (chars.flatMap String.utf8EncodeChar).foldl (fun total byte => total + g byte) acc =
-      acc + (chars.map Laws.Data.charBytes).sum := by
-  induction chars generalizing acc with
-  | nil => simp
-  | cons c rest step =>
-    simp only [List.flatMap_cons, List.foldl_append, List.map_cons, List.sum_cons, step, ← each c]
-    suffices ∀ (bytes : List UInt8) acc,
-        bytes.foldl (fun total byte => total + g byte) acc = acc + (bytes.map g).sum by
-      rw [this]; omega
-    intro bytes
-    induction bytes with
-    | nil => simp
-    | cons b bs ih => intro acc; simp only [List.foldl_cons, ih, List.map_cons, List.sum_cons]; omega
-
-/-- `stringBytes`' census over UTF-8 bytes counts what `Laws.Data.textBytes` counts over characters: an ASCII byte
-is its own character, escaped or not, and every byte of a longer encoding is at least `0x80`, so it counts one. -/
-theorem stringBytes_eq (text : String) : stringBytes text = Laws.Data.textBytes text := by
-  unfold stringBytes Laws.Data.textBytes
-  rw [String.toUTF8_eq_toByteArray, ← String.utf8Encode_toList, List.utf8Encode, foldl_bytes]
-  refine foldl_census _ 2 _ fun c => ?_
-  rw [Laws.Data.charBytes_eq]
-  by_cases ascii : c.toNat ≤ 0x7f
-  · rw [String.utf8EncodeChar_eq_singleton (Char.utf8Size_eq_one_iff.mpr ascii)]
-    have one : c.utf8Size = 1 := Char.utf8Size_eq_one_iff.mpr ascii
-    have same : c.val.toUInt8.toNat = c.toNat := by
-      rw [UInt32.toNat_toUInt8]
-      simp only [Char.toNat] at ascii ⊢
-      omega
-    simp only [List.map_cons, List.map_nil, List.sum_cons, List.sum_nil, Nat.add_zero, same, one]
-    split <;> simp_all
-  · refine (Laws.Data.sum_map_ones _ _ fun byte mem => ?_).trans ?_
-    · have := encode_high (by omega) byte mem
-      repeat' split
-      all_goals omega
-    · rw [String.length_utf8EncodeChar]
-      repeat' split
-      all_goals omega
-
-private theorem bool_bytes (value : Bool) : (toString value).utf8ByteSize = if value then 4 else 5 := by
-  cases value <;> decide +kernel
-
-private theorem canonicalDecimal_sound {coefficient : Int} {scale : Nat}
-    (canonical : canonicalDecimal coefficient scale = true) :
-    Laws.Data.CanonicalDecimal coefficient scale := by
-  unfold canonicalDecimal at canonical
-  unfold Laws.Data.CanonicalDecimal
-  split at canonical
-  · rename_i zero
-    simp at zero canonical
-    omega
-  · rename_i nonzero
-    simp at nonzero canonical
-    omega
-
-private theorem keysInDomain_sound {bounds : Bounds} {entries : List (String × Value)}
-    (keys : keysInDomain bounds entries = true) :
-    entries.Pairwise (fun left right => left.1 < right.1) ∧ ∀ entry ∈ entries, entry.1.utf8ByteSize ≤ bounds.textBytes := by
-  unfold keysInDomain at keys
-  simp only [Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq] at keys
-  refine ⟨?_, keys.1⟩
-  have chain := keys.2
-  clear keys
-  induction entries with
-  | nil => exact .nil
-  | cons entry rest step =>
-    cases rest with
-    | nil => exact .cons (by simp) .nil
-    | cons next rest =>
-      have first : entry.1 < next.1 := chain (entry, next) (by simp)
-      have later := step fun pair mem => chain pair (by
-        simp only [List.tail_cons] at mem; simp [List.zip_cons_cons, mem])
-      refine .cons (fun other mem => ?_) later
-      rcases List.mem_cons.mp mem with rfl | mem
-      · exact first
-      · exact String.lt_trans first (List.rel_of_pairwise_cons later mem)
-
-private theorem arrayBytes_eq (sizes : List Nat) : arrayBytes sizes = 2 + sizes.sum + (sizes.length - 1) := by
-  simp only [arrayBytes, List.sum_eq_foldl]
-
-mutual
-/-- A value `valueBytes` measures takes `Laws.Data.jsonBytes` bytes: each template's bytes are checked here, not
-counted by hand. -/
-private theorem valueBytes_some : ∀ {value : Value} {bytes : Nat}, valueBytes value = some bytes →
-    Laws.Data.jsonBytes value = bytes
-  | .null type, _, made => by
-    cases type <;> simp only [valueBytes, Option.some.injEq, reduceCtorEq] at made
-    subst made
-    unfold Laws.Data.jsonBytes
-    decide +kernel
-  | .bool value, _, made => by
-    simp only [valueBytes, Option.some.injEq] at made
-    subst made
-    rw [bool_bytes]
-    unfold Laws.Data.jsonBytes
-    congr 1
-  | .int value carrier, _, made => by
-    simp only [valueBytes, Option.some.injEq] at made
-    subst made
-    rw [Laws.Data.toString_int_bytes]
-    unfold Laws.Data.jsonBytes
-    generalize carrier.wireName = name
-    cases name <;> simp only [Option.map_none, Option.map_some, Option.getD_none, Option.getD_some] <;> congr 1 <;>
-      try congr 1
-  | .decimal coefficient scale, _, made => by
-    simp only [valueBytes, Option.some.injEq] at made
-    subst made
-    rw [Laws.Data.toString_nat_bytes, stringBytes_eq, Laws.Data.textBytes_int]
-    unfold Laws.Data.jsonBytes
-    congr 2
-  | .string text, _, made => by
-    simp only [valueBytes, Option.some.injEq] at made
-    subst made
-    rw [stringBytes_eq]
-    unfold Laws.Data.jsonBytes
-    congr 2
-  | .stringList _, _, made => by simp [valueBytes] at made
-  | .list items, _, made => by
-    simp only [valueBytes] at made
-    cases measured : itemsBytes items with
-    | none => simp [measured] at made
-    | some sizes =>
-      simp only [measured, Option.bind_eq_bind, Option.bind_some, Option.some.injEq] at made
-      subst made
-      obtain ⟨count, total⟩ := itemsBytes_some measured
-      rw [arrayBytes_eq, count, total, show "{\"kind\":\"list\",\"value\":}".utf8ByteSize = 24 by decide +kernel]
-      unfold Laws.Data.jsonBytes
-      omega
-  | .map entries, _, made => by
-    simp only [valueBytes] at made
-    cases measured : entriesBytes entries with
-    | none => simp [measured] at made
-    | some sizes =>
-      simp only [measured, Option.bind_eq_bind, Option.bind_some, Option.some.injEq] at made
-      subst made
-      obtain ⟨count, total⟩ := entriesBytes_some measured
-      rw [arrayBytes_eq, count, total, show "{\"kind\":\"map\",\"value\":}".utf8ByteSize = 23 by decide +kernel]
-      unfold Laws.Data.jsonBytes
-      omega
-
-private theorem itemsBytes_some : ∀ {items : List Value} {sizes : List Nat}, itemsBytes items = some sizes →
-    sizes.length = items.length ∧ sizes.sum = Laws.Data.itemBytes items
-  | [], _, made => by simp only [itemsBytes, Option.some.injEq] at made; subst made; simp [Laws.Data.itemBytes]
-  | item :: items, _, made => by
-    simp only [itemsBytes] at made
-    cases measured : valueBytes item with
-    | none => simp [measured] at made
-    | some size =>
-      cases rest : itemsBytes items with
-      | none => simp [measured, rest] at made
-      | some sizes =>
-        simp [measured, rest] at made
-        subst made
-        obtain ⟨count, total⟩ := itemsBytes_some rest
-        refine ⟨by simp [count], ?_⟩
-        rw [List.sum_cons, total, Laws.Data.itemBytes, valueBytes_some measured]
-
-private theorem entriesBytes_some : ∀ {entries : List (String × Value)} {sizes : List Nat},
-    entriesBytes entries = some sizes →
-    sizes.length = entries.length ∧ sizes.sum = Laws.Data.entryBytes entries
-  | [], _, made => by simp only [entriesBytes, Option.some.injEq] at made; subst made; simp [Laws.Data.entryBytes]
-  | (name, value) :: entries, _, made => by
-    simp only [entriesBytes] at made
-    cases measured : valueBytes value with
-    | none => simp [measured] at made
-    | some size =>
-      cases rest : entriesBytes entries with
-      | none => simp [measured, rest] at made
-      | some sizes =>
-        simp [measured, rest] at made
-        subst made
-        obtain ⟨count, total⟩ := entriesBytes_some rest
-        refine ⟨by simp [count], ?_⟩
-        rw [List.sum_cons, total, Laws.Data.entryBytes, valueBytes_some measured, stringBytes_eq,
-          show "{\"name\":,\"value\":}".utf8ByteSize = 18 by decide +kernel]
-end
-
-mutual
-/-- A value `domainNodes` counts is portable at its depth, with `Laws.Data.nodes` nodes. -/
-private theorem domainNodes_some {bounds : Bounds} : ∀ {depth : Nat} {value : Value} {count : Nat},
-    domainNodes bounds depth value = some count →
-    Laws.Data.Portable bounds depth value ∧ Laws.Data.nodes value = count
-  | depth, .null type, _, made => by
-    cases type <;> simp only [domainNodes, Option.some.injEq, reduceCtorEq] at made
-    exact ⟨.null depth, by rw [← made]; rfl⟩
-  | depth, .bool value, _, made => by
-    simp only [domainNodes, Option.some.injEq] at made
-    exact ⟨.bool depth value, by rw [← made]; rfl⟩
-  | depth, .int value carrier, _, made => by
-    simp only [domainNodes] at made
-    split at made
-    · rename_i bounded
-      simp [integerBound] at bounded
-      simp only [Option.some.injEq] at made
-      exact ⟨.int depth value carrier bounded.1 (of_decide_eq_true bounded.2), by rw [← made]; rfl⟩
-    · cases made
-  | depth, .decimal coefficient scale, _, made => by
-    simp only [domainNodes] at made
-    split at made
-    · simp only [Option.some.injEq] at made
-      exact ⟨.decimal depth coefficient scale (canonicalDecimal_sound ‹_›), by rw [← made]; rfl⟩
-    · cases made
-  | depth, .string text, _, made => by
-    simp only [domainNodes] at made
-    split at made
-    · rename_i bounded
-      simp only [Option.some.injEq] at made
-      exact ⟨.string depth text (by simpa using bounded), by rw [← made]; rfl⟩
-    · cases made
-  | _, .stringList _, _, made => by simp [domainNodes] at made
-  | depth, .list items, _, made => by
-    simp only [domainNodes] at made
-    split at made
-    · rename_i bounded
-      simp only [Bool.and_eq_true, decide_eq_true_eq] at bounded
-      cases measured : memberNodes bounds (depth + 1) items with
-      | none => simp [measured] at made
-      | some inner =>
-        simp only [measured, Option.map_some, Option.some.injEq] at made
-        obtain ⟨portable, counted⟩ := memberNodes_some measured
-        exact ⟨.list depth items bounded.1 bounded.2 portable,
-          by rw [← made, ← counted, Laws.Data.nodes]; omega⟩
-    · cases made
-  | depth, .map entries, _, made => by
-    simp only [domainNodes] at made
-    split at made
-    · rename_i bounded
-      simp only [Bool.and_eq_true, decide_eq_true_eq] at bounded
-      obtain ⟨⟨shallow, few⟩, keys⟩ := bounded
-      obtain ⟨ordered, short⟩ := keysInDomain_sound keys
-      cases measured : entryNodes bounds (depth + 1) entries with
-      | none => simp [measured] at made
-      | some inner =>
-        simp only [measured, Option.map_some, Option.some.injEq] at made
-        obtain ⟨portable, counted⟩ := entryNodes_some measured
-        exact ⟨.map depth entries shallow few ordered short portable,
-          by rw [← made, ← counted, Laws.Data.nodes]; omega⟩
-    · cases made
-
-private theorem memberNodes_some {bounds : Bounds} : ∀ {depth : Nat} {items : List Value} {count : Nat},
-    memberNodes bounds depth items = some count →
-    (∀ item ∈ items, Laws.Data.Portable bounds depth item) ∧ Laws.Data.itemNodes items = count
-  | _, [], _, made => by
-    simp only [memberNodes, Option.some.injEq] at made
-    exact ⟨nofun, by rw [← made]; rfl⟩
-  | depth, item :: items, _, made => by
-    simp only [memberNodes] at made
-    cases measured : domainNodes bounds depth item with
-    | none => simp [measured] at made
-    | some size =>
-      cases rest : memberNodes bounds depth items with
-      | none => simp [measured, rest] at made
-      | some sizes =>
-        simp [measured, rest] at made
-        obtain ⟨portable, counted⟩ := domainNodes_some measured
-        obtain ⟨portables, total⟩ := memberNodes_some rest
-        refine ⟨fun other mem => ?_, by rw [Laws.Data.itemNodes, counted, total, made]⟩
-        rcases List.mem_cons.mp mem with rfl | mem
-        · exact portable
-        · exact portables other mem
-
-private theorem entryNodes_some {bounds : Bounds} : ∀ {depth : Nat} {entries : List (String × Value)} {count : Nat},
-    entryNodes bounds depth entries = some count →
-      (∀ entry ∈ entries, Laws.Data.Portable bounds depth entry.2) ∧ Laws.Data.entryNodes entries = count
-  | _, [], _, made => by
-    simp only [entryNodes, Option.some.injEq] at made
-    exact ⟨nofun, by rw [← made]; rfl⟩
-  | depth, (name, value) :: entries, _, made => by
-    simp only [entryNodes] at made
-    cases measured : domainNodes bounds depth value with
-    | none => simp [measured] at made
-    | some size =>
-      cases rest : entryNodes bounds depth entries with
-      | none => simp [measured, rest] at made
-      | some sizes =>
-        simp [measured, rest] at made
-        obtain ⟨portable, counted⟩ := domainNodes_some measured
-        obtain ⟨portables, total⟩ := entryNodes_some rest
-        refine ⟨fun other mem => ?_, by rw [Laws.Data.entryNodes, counted, total, made]⟩
-        rcases List.mem_cons.mp mem with rfl | mem
-        · exact portable
-        · exact portables other mem
-end
-
-/-- Whatever `inValueDomain` admits lies in the value domain the data semantics states (`Laws.Data.InDomain`): the
-executable node count, byte census and bounds are checked against the law's, constant by constant. -/
-theorem inValueDomain_sound {bounds : Bounds} {value : Value} (admitted : inValueDomain bounds value = true) :
-    Laws.Data.InDomain bounds value := by
-  cases value with
-  | stringList items =>
-    simp only [inValueDomain, Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true] at admitted
-    exact .inr ⟨admitted.1, admitted.2⟩
-  | _ =>
-    simp only [inValueDomain] at admitted
-    split at admitted
-    · rename_i counted measured
-      simp only [Bool.and_eq_true, decide_eq_true_eq] at admitted
-      obtain ⟨portable, rfl⟩ := domainNodes_some counted
-      exact .inl ⟨portable, admitted.1, (valueBytes_some measured).symm ▸ admitted.2⟩
-    · cases admitted
-
-/-- Admitting values rejects every list holding one value outside the value domain. -/
-theorem admitValues_rejects {bounds : Bounds} {values : List Value}
-    (outside : ∃ value ∈ values, ¬ Laws.Data.InDomain bounds value) :
-    admitValues bounds values = .error (.rejected "value-outside-domain") := by
-  obtain ⟨value, mem, notIn⟩ := outside
-  have refused : values.all (inValueDomain bounds) = false := Bool.eq_false_iff.mpr fun all =>
-    notIn (inValueDomain_sound (List.all_eq_true.mp all value mem))
-  simp [admitValues, refused]
+What `Ctx.evaluateMappings` computes, against `Kernel.Laws.Data.Values`' statement of a failed mapping source. -/
 
 /-- `lastWrites` restated: the keyed bindings, in name order. -/
 theorem lastWrites_eq (bindings : List (String × Value)) :
@@ -719,13 +383,145 @@ theorem textWith_size_mono {low high : Issue → Nat} (le : ∀ activation, low 
     have numbered := digits_mono (le activation)
     omega
 
-/-- **`Ctx.nameFits` is the exact measure**: whether the identifier `Ctx.nameText` gives takes at most `bound` bytes. -/
-theorem nameFits_eq (ctx : Ctx) (state : State) (name : InstanceName) (bound : Nat) :
+/-- **Where a name's numbers are not yet the commit's, `Ctx.nameFits` refuses none.** -/
+theorem nameFits_open {ctx : Ctx} (open_ : ctx.numbersExact = false) (state : State) (name : InstanceName) (bound : Nat) :
+    ctx.nameFits state name bound = true := by
+  simp only [Ctx.nameFits, open_, Bool.not_false, Bool.true_or]
+
+/-- **Where its numbers are the commit's, `Ctx.nameFits` is the exact measure**: whether the identifier `Ctx.nameText` gives
+takes at most `bound` bytes. -/
+theorem nameFits_eq {ctx : Ctx} (exact_ : ctx.numbersExact = true) (state : State) (name : InstanceName) (bound : Nat) :
     ctx.nameFits state name bound = decide ((ctx.nameText state name).utf8ByteSize ≤ bound) := by
   have le := textWith_size_mono (provisional_le_ceiling ctx state) name
-  simp only [Ctx.nameFits, Ctx.nameText] at le ⊢
+  simp only [Ctx.nameFits, Ctx.nameText, exact_, Bool.not_true, Bool.false_or] at le ⊢
   by_cases fits : (name.textWith state.numberCeiling).utf8ByteSize ≤ bound
   · simp [fits, Nat.le_trans le fits]
   · simp [fits]
+
+/-! ## An evaluation reads only the names its text declares -/
+
+open Kernel.Laws.IL (SameAt)
+
+theorem foldlM_congr {α β ε : Type} {f g : β → α → Except ε β} {members : List α}
+    (same : ∀ member ∈ members, ∀ made, f made member = g made member) (init : β) :
+    members.foldlM f init = members.foldlM g init := by
+  induction members generalizing init with
+  | nil => rfl
+  | cons head tail ih =>
+    rw [List.foldlM_cons, List.foldlM_cons, same head (.head _)]
+    exact bind_congr fun made => ih (fun member inside => same member (.tail _ inside)) made
+
+/-- Two steps that agree on every member of a list map it alike. -/
+theorem mapM_members {α β ε : Type} {step other : α → Except ε β} {members : List α}
+    (same : ∀ member ∈ members, step member = other member) : members.mapM step = members.mapM other := by
+  induction members with
+  | nil => rfl
+  | cons head tail ih =>
+    simp only [List.mapM_cons, same head (List.mem_cons_self ..), ih fun member inside => same member (List.mem_cons_of_mem _ inside)]
+
+/-- The context's evaluator and constructor depend on no name but those a text declares. -/
+structure Declared (ctx : Ctx) : Prop where
+  expression : ∀ {context : EvalContext} {variables : List (String × Value)} {expression : Expression},
+    SameAt (expressionReads expression) context.variables variables →
+      ctx.evaluate { context with variables } expression = ctx.evaluate context expression
+  construct : ∀ {context : EvalContext} {variables : List (String × Value)} {nodes : List ParameterNode},
+    SameAt (sourceReads (.structured nodes)) context.variables variables →
+      ctx.construct { context with variables } nodes = ctx.construct context nodes
+
+variable {ctx : Ctx} {context : EvalContext} {variables : List (String × Value)}
+
+theorem evaluateSource_reads (declared : Declared ctx) {source : MappingSource}
+    (same : SameAt (sourceReads source) context.variables variables) :
+    ctx.evaluateSource { context with variables } source = ctx.evaluateSource context source := by
+  cases source with
+  | expression body => exact declared.expression same.source
+  | structured nodes => exact declared.construct same
+
+/-- **A mapping list evaluated in one context reads only `mappingReads`.** -/
+theorem evaluateMappings_reads (declared : Declared ctx) {mappings : List Mapping}
+    (same : SameAt (mappingReads mappings) context.variables variables) :
+    ctx.evaluateMappings { context with variables } mappings = ctx.evaluateMappings context mappings := by
+  have each : ∀ mapping ∈ mappings, ctx.evaluateSource { context with variables } mapping.source =
+      ctx.evaluateSource context mapping.source := fun _ inside => evaluateSource_reads declared (same.mapping inside)
+  simp only [Ctx.evaluateMappings, Ctx.evaluateMappingsWith]
+  rw [foldlM_congr fun mapping inside made => by rw [each mapping inside]]
+
+/-- **A copy list reads only `copyReads`**, the visible variables a `variables="all"` entry copies whole among them. -/
+theorem spliceCopies_reads (declared : Declared ctx) {copies : List VariableCopy}
+    (same : SameAt (copyReads copies) context.variables variables) :
+    ctx.spliceCopies { context with variables } (fun _ => variables) copies =
+      ctx.spliceCopies context (fun _ => context.variables) copies := by
+  simp only [Ctx.spliceCopies]
+  rw [foldlM_congr fun copy inside made => ?_]
+  cases copy with
+  | copy mapping =>
+    have part := Laws.IL.copied_part same (part := [.copy mapping]) fun _ held => by
+      rw [List.mem_singleton.mp held]; exact inside
+    rw [Laws.IL.copiedMappings_copy] at part
+    have read := evaluateMappings_reads declared part
+    simp only [read]
+  | allVariables scopeLocal => rw [Laws.IL.copied_whole same inside]
+
+theorem requireMappings_reads (declared : Declared ctx) {mappings : List Mapping}
+    (same : SameAt (mappingReads mappings) context.variables variables) :
+    ctx.requireMappings { context with variables } mappings = ctx.requireMappings context mappings := by
+  have evaluated := evaluateMappings_reads declared same
+  simp only [Ctx.evaluateMappings] at evaluated
+  simp only [Ctx.requireMappings, Ctx.requireMappingsWith, evaluated]
+
+/-- **A job's priority reads only its source's names** (R-43). -/
+theorem jobPriority_reads (declared : Declared ctx) {source : Option ValueSource}
+    (same : SameAt (valuesRead source.toList) context.variables variables) :
+    jobPriority ctx { context with variables } source = jobPriority ctx context source := by
+  cases found : source with
+  | none => rfl
+  | some value =>
+    cases value with
+    | literal => rfl
+    | expression body =>
+      have read : SameAt (valueReads (.expression body)) context.variables variables :=
+        Laws.IL.valuesRead_member same (by simp [found])
+      simp only [jobPriority, declared.expression read.computed]
+
+/-- **A business key reads only its expression's names.** -/
+theorem evaluateBusinessKey_reads (declared : Declared ctx) {code : String} {key : Option Expression}
+    (same : ∀ expression, key = some expression → SameAt (expressionReads expression) context.variables variables) :
+    ctx.evaluateBusinessKey { context with variables } code key = ctx.evaluateBusinessKey context code key := by
+  cases key with
+  | none => rfl
+  | some expression => simp only [Ctx.evaluateBusinessKey, declared.expression (same expression rfl)]
+
+/-- **A timeout listener's Timer has no retry cycle** (`DefaultJobRetryCmd.java:47-53`), whatever its User Task carries. -/
+theorem retryCycleOf_timeout {ctx : Ctx} {state : State} {item : OpenItem} {task : OccurrenceId} {listener : String}
+    (site : item.site = .timeout task listener) : retryCycleOf ctx state item = .ok none := by
+  unfold retryCycleOf
+  rw [site, Laws.State.retryCycle_timeout]
+  rfl
+
+/-- **A Signal delivery job has no retry cycle** (R-35): CIB's `event` job handler is outside
+`DefaultJobRetryCmd.SUPPORTED_TYPES` (`DefaultJobRetryCmd.java:47-53`), whatever its catch carries. -/
+theorem retryCycleOf_delivery {ctx : Ctx} {state : State} {item : OpenItem} {host : OccurrenceId}
+    (site : item.site = .delivery host) : retryCycleOf ctx state item = .ok none := by
+  unfold retryCycleOf
+  rw [site, Laws.State.retryCycle_delivery]
+  rfl
+
+/-- **A priority's evaluation is never a semantic failure** (R-43): it rolls back, is unsupported or asks its host, so a
+job's creation fails only as CIB's `ProcessEngineException` rolls its command back. -/
+theorem jobPriority_unfailing {ctx : Ctx} {context : EvalContext} {source : Option ValueSource} {priority : Except Failure (Option Int)}
+    (evaluated : jobPriority ctx context source = priority) {cause : SemanticCause} {code : String} :
+    priority ≠ .error (.semanticFailure cause code) := by
+  subst evaluated
+  -- Each stop is read through its `Halt.failure?` view, as no reader outside `Step` matches the guarded `Halt`.
+  have viewed : ∀ stop : Failure, jobPriority ctx context source = .error stop →
+      stop.failure? ≠ some (none, .semanticFailure cause code) := by
+    intro stop ran
+    unfold jobPriority at ran
+    split at ran
+    · cases ran
+    · split at ran <;> cases ran
+      simp [Laws.State.failure?_failure]
+    · split at ran <;> cases ran <;> simp [Laws.State.failure?_failure, Laws.State.failure?_request]
+  exact fun failed => viewed _ failed (Laws.State.failure?_failure _)
 
 end Kernel.Laws.Hooks

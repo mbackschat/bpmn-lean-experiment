@@ -48,10 +48,10 @@ test("every feature spans at most three files in each language", () => {
 
 test("the feature file limit rejects a fourth file of one feature, counts a sub-feature apart and fails on no features", () => {
   const module = (file: string, family: string): Module => ({ name: file, layer: Layer.Feature, family, file, imports: [] });
-  const work = ["Kernel/Feature/Work.lean", "Kernel/Feature/Work/Call.lean", "Kernel/Feature/Work/Submission.lean"];
+  const work = ["Kernel/Feature/Work.lean", "Kernel/Feature/Work/Call.lean", "Kernel/Feature/Work/UserTask.lean"];
   assert.deepEqual(featureFileFindings([...work.map((file) => module(file, "work")), module("Kernel/Feature/Decision.lean", "decision")]), []);
   assert.deepEqual(featureFileFindings([...work, "Kernel/Feature/Work/Effects.lean"].map((file) => module(file, "work"))), [
-    "feature work: 4 files, above three (Kernel/Feature/Work.lean, Kernel/Feature/Work/Call.lean, Kernel/Feature/Work/Effects.lean, Kernel/Feature/Work/Submission.lean)",
+    "feature work: 4 files, above three (Kernel/Feature/Work.lean, Kernel/Feature/Work/Call.lean, Kernel/Feature/Work/Effects.lean, Kernel/Feature/Work/UserTask.lean)",
   ]);
   assert.notDeepEqual(featureFileFindings([]), []);
 });

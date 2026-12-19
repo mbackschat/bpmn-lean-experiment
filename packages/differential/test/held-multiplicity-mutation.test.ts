@@ -55,9 +55,9 @@ test("a hold that reuses a held occurrence's identity breaks the held entries' s
   // occurrence no held entry names (`begin_unheld`).
   const reused: Hooks = {
     ...hooks,
-    arriveActivity: (ctx, header, payload, occurrence, state) => {
+    enterActivity: (ctx, header, payload, occurrence, state) => {
       const standing = heldList(state.slots.held).find((entry) => entry.occurrence !== occurrence.id);
-      return hooks.arriveActivity(ctx, header, payload,
+      return hooks.enterActivity(ctx, header, payload,
         standing === undefined ? occurrence : { ...occurrence, id: standing.occurrence }, state);
     },
   };

@@ -26,7 +26,7 @@ const routeIs = (value: string): Json => ({ simpleBoolean: { body: { stringEqual
 
 const envelope = (incoming: string[], outgoing: string[], defaultFlow: string | null = null, outputs: Json[] = []): Json => ({
   incoming, outgoing, inputs: [], outputs, boundaries: [], multiInstance: null, compensationHandlers: [], compensationAssociations: [], forCompensation: false, defaultFlow,
-  asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], standardLoop: null, priorities: { job: null, task: null },
+  asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], standardLoop: null, priorities: { job: null, task: null }, listeners: [],
 });
 
 const userTask = (id: string, incoming: string[], outgoing: string[], defaultFlow: string | null = null, outputs: Json[] = []): Json => ({
@@ -37,7 +37,7 @@ const userTask = (id: string, incoming: string[], outgoing: string[], defaultFlo
         user: {
           payload: {
             name: null, assignee: null, candidateUsers: [], candidateGroups: [], form: { key: null, fields: [["route", "string"]], ref: null },
-            dueDate: null, followUpDate: null, priority: null, description: null,
+            dueDate: null, followUpDate: null, priority: null, description: null, timeouts: [], properties: [],
           },
         },
       },
@@ -63,11 +63,11 @@ function program(shape: Shape): Json {
     ...slice,
     // The completion installs `route` at the instance root (CIB-EXT-0005), so that a condition can read it.
     options: {
-      ...(slice["options"] as Json), submission: "installsVariables", undeclaredWrite: "atInstanceRoot",
+      ...(slice["options"] as Json), branchSchedule: "declarationDepthFirst", submission: "installsVariables", undeclaredWrite: "atInstanceRoot",
       conditionOrder: shape.conditionOrder ?? "afterOutputs",
     },
     elements: [
-      { start: { header: header("Start", "startEvent"), payload: { subscription: null, outgoing: ["To_Review"], initiator: null, form: { key: null, fields: [], ref: null }, envelope: { asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], inputs: [], outputs: [], priorities: { job: null, task: null } } } } },
+      { start: { header: header("Start", "startEvent"), payload: { subscription: null, outgoing: ["To_Review"], initiator: null, form: { key: null, fields: [], ref: null }, envelope: { asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], inputs: [], outputs: [], priorities: { job: null, task: null }, listeners: [] } } } },
       userTask("Review", ["To_Review"], branches.map((branch) => `To_${branch}`), shape.defaultD === true ? "To_D" : null,
         shape.routeOutput === undefined ? [] : [{ target: "route", source: { expression: { body: { literal: { value: { kind: "string", value: shape.routeOutput } } } } }, dialect: "ioParameter", sources: [], scopeLocal: false }]),
       ...branches.flatMap((branch) => [
@@ -75,16 +75,16 @@ function program(shape: Shape): Json {
         {
           event: {
             header: header(`End_${branch}`, "endEvent"),
-            payload: { role: { throw: { record: "none" } }, placement: "finish", incoming: [`End_${branch}_In`], outgoing: [], alternativeThrows: [], definitionRefs: [], envelope: { asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], inputs: [], outputs: [], priorities: { job: null, task: null } } },
+            payload: { role: { throw: { record: "none" } }, placement: "finish", incoming: [`End_${branch}_In`], outgoing: [], alternativeThrows: [], definitionRefs: [], envelope: { asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], inputs: [], outputs: [], priorities: { job: null, task: null }, listeners: [] } },
           },
         },
       ]),
     ],
     flows: [
-      { id: "To_Review", source: "Start", target: "Review", condition: null, immediate: true },
+      { id: "To_Review", source: "Start", target: "Review", condition: null, immediate: true, listeners: [] },
       ...branches.flatMap((branch, index) => [
-        { id: `To_${branch}`, source: "Review", target: branch, condition: shape.conditions[index], immediate: true },
-        { id: `End_${branch}_In`, source: branch, target: `End_${branch}`, condition: null, immediate: true },
+        { id: `To_${branch}`, source: "Review", target: branch, condition: shape.conditions[index], immediate: true, listeners: [] },
+        { id: `End_${branch}_In`, source: branch, target: `End_${branch}`, condition: null, immediate: true, listeners: [] },
       ]),
     ],
   };

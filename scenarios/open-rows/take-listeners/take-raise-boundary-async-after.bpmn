@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions
+  xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"
+  xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+  xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+  id="Definitions_TakeRaiseBoundaryAsyncAfter"
+  targetNamespace="urn:bpmn-lean:scenarios:take-listeners:take-raise-boundary-async-after">
+  <bpmn:error id="Error_Raised" name="Raised" errorCode="RAISED" />
+  <bpmn:process id="Process_TakeRaiseBoundaryAsyncAfter" name="A take listener raises a BPMN Error behind the asyncAfter job of its boundary Event source" isExecutable="true">
+    <bpmn:startEvent id="Start_Order" />
+    <bpmn:subProcess id="Region" name="Region">
+      <bpmn:startEvent id="Region_Start" />
+      <bpmn:userTask id="Work" name="Do the work" />
+      <bpmn:boundaryEvent id="Late" name="Too late" attachedToRef="Work" cancelActivity="true" camunda:asyncAfter="true">
+        <bpmn:timerEventDefinition id="TED_Late"><bpmn:timeDuration xsi:type="bpmn:tFormalExpression">PT10S</bpmn:timeDuration></bpmn:timerEventDefinition>
+      </bpmn:boundaryEvent>
+      <bpmn:userTask id="Handle_Late" name="Handle the delay" />
+      <bpmn:endEvent id="Region_End" />
+      <bpmn:endEvent id="Region_End_Late" />
+      <bpmn:sequenceFlow id="Flow_Region_Start_Work" sourceRef="Region_Start" targetRef="Work" />
+      <bpmn:sequenceFlow id="Flow_Work_Region_End" sourceRef="Work" targetRef="Region_End" />
+      <bpmn:sequenceFlow id="Flow_Late_Handle_Late" sourceRef="Late" targetRef="Handle_Late">
+        <bpmn:extensionElements>
+          <camunda:executionListener event="take">
+            <camunda:script scriptFormat="javascript">throw new (Java.type('org.cibseven.bpm.engine.delegate.BpmnError'))('RAISED', 'raised by the take listener');</camunda:script>
+          </camunda:executionListener>
+        </bpmn:extensionElements>
+      </bpmn:sequenceFlow>
+      <bpmn:sequenceFlow id="Flow_Handle_Late_Region_End_Late" sourceRef="Handle_Late" targetRef="Region_End_Late" />
+    </bpmn:subProcess>
+    <bpmn:boundaryEvent id="Caught_Region" name="Raised error caught outside" attachedToRef="Region">
+      <bpmn:errorEventDefinition id="ED_Caught_Region" errorRef="Error_Raised" />
+    </bpmn:boundaryEvent>
+    <bpmn:userTask id="After" name="Continue" />
+    <bpmn:endEvent id="End_After" />
+    <bpmn:userTask id="Handler_Region" name="Handle it outside" />
+    <bpmn:endEvent id="End_Caught_Region" />
+    <bpmn:sequenceFlow id="Flow_Caught_Region_Handler_Region" sourceRef="Caught_Region" targetRef="Handler_Region" />
+    <bpmn:sequenceFlow id="Flow_Handler_Region_End_Caught_Region" sourceRef="Handler_Region" targetRef="End_Caught_Region" />
+    <bpmn:sequenceFlow id="Flow_Start_Order_Region" sourceRef="Start_Order" targetRef="Region" />
+    <bpmn:sequenceFlow id="Flow_Region_After" sourceRef="Region" targetRef="After" />
+    <bpmn:sequenceFlow id="Flow_After_End_After" sourceRef="After" targetRef="End_After" />
+  </bpmn:process>
+</bpmn:definitions>

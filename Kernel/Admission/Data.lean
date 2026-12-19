@@ -1,6 +1,7 @@
 module
 
 public import Kernel.IL.Types
+public import Kernel.IL.Values
 
 /-! # Admission of data: expressions, mappings, conditions, element origins and the shared envelope. A refusal
 carries a stable code.
@@ -38,6 +39,9 @@ structure Site where
   (`BpmnParse.java:1826-1829`); the reader reads only an empty JUEL text as an empty text node. -/
   cardinality : Bool := false
   hidden : List String := []
+  /-- Names only the instances of a looping Activity hold, at that Activity's outgoing conditions, which its body evaluates
+  (`Kernel.Admission.MultiInstance.instanceNames`). -/
+  instances : List String := []
   items : ItemAccess := {}
   typing : List ItemDecl := []
   outputs : List ItemDecl := []
@@ -161,6 +165,7 @@ def juelName (site : Site) (name : String) : Option String :=
   -- CIB binds it only as a transient local of a decision task's execution (`DecisionEvaluationUtil.java:82`), which
   -- the kernel does not carry; admission sees no expression's site owner, so the read is refused wherever it stands.
   else if name == "decisionResult" then some "expression.juel.decisionResult"
+  else if site.instances.contains name then some "multiInstance.outflowReadsInstance"
   else none
 
 /-- A method call outside the closed list, by name or by argument count. -/
@@ -223,10 +228,12 @@ def juelNodes (nodes : List JuelNode) (site : Site := {}) : Option String :=
 def juelLanguage : String := "urn:cibseven:expression-language:juel"
 
 mutual
-/-- A literal value: a Double or a Date at any depth is refused until A3 gives the kernel their meaning. -/
+/-- A literal value: a Double or a Date at any depth is refused until A3 gives the kernel their meaning, and an opaque
+value at any depth always, whose content only its host holds (CIB-LIM-0196). -/
 def literal : Value → Option String
   | .double _ => some "value.double"
   | .date _ => some "value.date"
+  | .opaque _ => some "value.opaque"
   | .list items => literalItems items
   | .map entries => literalEntries entries
   | .null _ | .bool _ | .int _ _ | .decimal _ _ | .string _ | .stringList _ => none
@@ -281,7 +288,8 @@ def parameterKey (evaluator : Evaluator) (site : Site) : Expression → Option S
   | .literal value =>
     match value with
     | .string _ => none
-    | .null _ | .bool _ | .int _ _ | .decimal _ _ | .double _ | .date _ | .stringList _ | .list _ | .map _ =>
+    | .null _ | .bool _ | .int _ _ | .decimal _ _ | .double _ | .date _ | .stringList _ | .list _ | .map _
+    | .opaque _ =>
       some "mapping.structuredParameter.keyExpression"
   | .foreign language source => valueSource evaluator site true (.foreign language source)
   | .unread form => valueSource evaluator site true (.unread form)
@@ -376,6 +384,15 @@ def structuredBounds (bounds : Bounds) (entry : Mapping) : Option String :=
           (keyTexts node).all (·.utf8ByteSize ≤ bounds.textBytes)) then none
     else some "mapping.structuredParameter.bounds"
 
+/-- A literal source whose value leaves the value domain under `bounds` (`mapping.literalOutsideDomain`), which the
+mapping would write as a variable's value: a literal is static, so it is refused here rather than where it is written
+(`Kernel.Feature.Data.write`). Its kinds were read first (`literal`). -/
+def literalBounds (bounds : Bounds) (entry : Mapping) : Option String :=
+  match entry.source.expression? with
+  | some (.literal value) => if inValueDomain bounds value then none else some "mapping.literalOutsideDomain"
+  | some (.simpleBoolean _) | some (.variable _) | some (.juel _) | some (.foreign _ _) | some (.unread _)
+  | some (.script _ _) | none => none
+
 /-- A mapping's source at `site`. Under `Evaluator.juel` a CIB mapping (`ioParameter`, `callVariable`) may be JUEL, and
 an unreadable one is the reader's `foreign`; a Data Association never carries JUEL at Core. A `camunda:in` or
 `camunda:out` copy marked `local="true"` reads only the source scope's own variables (`CallableElementParameter.java:54-55`),
@@ -391,19 +408,20 @@ def mapping (options : ProfileOptions) (site : Site) (entry : Mapping) : Option 
 
 /-- Every mapping one element carries, each list at its own site, in order: a structured parameter CIB refuses deploying
 before any mapping is read (`parameterDeployment`), then each mapping (`mapping`), then the static bounds of every
-structured parameter (`structuredBounds`). Every site that admits a mapping reads its lists through this one check, so
-an Event's structured output passes the same rules as an Activity's. -/
+structured parameter (`structuredBounds`) and of every literal source (`literalBounds`). Every site that admits a
+mapping reads its lists through this one check, so an Event's structured output passes the same rules as an Activity's. -/
 def mappings (options : ProfileOptions) (lists : List (Site × List Mapping)) : Option String :=
   let parameters := lists.flatMap (·.2)
   parameters.findSome? (parameterDeployment options.deploymentErrors) <|>
     lists.findSome? (fun (site, list) => list.findSome? (mapping options site)) <|>
-    parameters.findSome? (structuredBounds options.bounds)
+    parameters.findSome? (structuredBounds options.bounds) <|> parameters.findSome? (literalBounds options.bounds)
 
 /-- Whether a carried source is the empty String literal an empty `sourceExpression` reads as. -/
 def emptyText : Expression → Bool
   | .literal value => match value with
     | .string text => text.isEmpty
-    | .null _ | .bool _ | .int _ _ | .decimal _ _ | .double _ | .date _ | .stringList _ | .list _ | .map _ => false
+    | .null _ | .bool _ | .int _ _ | .decimal _ _ | .double _ | .date _ | .stringList _ | .list _ | .map _
+    | .opaque _ => false
   | .simpleBoolean _ | .variable _ | .juel _ | .foreign _ _ | .unread _ | .script _ _ => false
 
 /-- Whether a carried source reads the variable of the empty name, as an empty `source` does. -/

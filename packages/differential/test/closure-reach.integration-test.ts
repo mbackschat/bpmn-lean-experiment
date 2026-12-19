@@ -6,29 +6,46 @@
  * walk under-counts would let a standards-profile model whose result depends on branch order be admitted.
  *
  * The run is the oracle: each committed input of each scenario is stepped with the kernel's hooks, `written` observed,
- * and the walk begun where the input lands: the elements the first transition begins, the occurrence the input
- * completes (none for `setVariables`, `removeVariables` or `cancelIncidentProcess`), the Event Sub-Process whose start
- * it fires, every join parked before it, and every Conditional catch when it writes itself. Writes before the first
+ * and the walk begun where the input lands: for a start, where the kernel says the chosen start lands (`startLanding`:
+ * the start and the root level's Conditional Event Sub-Processes, which the instance's start evaluates before the start
+ * begins, or nowhere when the start stands its job); for any other input the elements the first transition begins, the
+ * occurrence the input completes (none for `setVariables`, `removeVariables` or `cancelIncidentProcess`), or, for a
+ * job's run, where the kernel says that run lands (`jobLanding`: an element its run begins afresh is entered, so a
+ * standing Event Sub-Process's or Sub-Process's interior is walked), the Event Sub-Process whose start it fires, every
+ * join parked before it, and every Conditional catch when it writes itself. Writes before the first
  * transition that begins or ends an occurrence are the input's own installation, which no branch makes.
+ *
+ * The walk also guards what no law of the frame rule proves (R-49): that the frame of a framed Activity stands while the
+ * Activity waits. A frame that left early would lose a local without a refusal (`localPlace` in `feature/work.ts`).
  */
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { isDeepStrictEqual } from "node:util";
 
 import {
+  OpenKindTag,
   ScopeKindTag,
   VisitTag,
   admit,
   closureReach,
   conditionalCatches,
   decodeProgram,
+  elementActivity,
   elementHeader,
   elementScope,
   firingStimulusFromJson,
   hooks,
+  itemList,
+  jobLanding,
+  jobPhaseView,
+  openItemAttachedTo,
   parkedList,
   programBoundary,
   programElement,
+  programFramesElement,
   programTarget,
+  scopeList,
+  startLanding,
   step,
   type Program,
   type State,
@@ -54,6 +71,16 @@ function begun(program: Program, id: string, completes: boolean): Visit | null {
   return boundary === null ? null : { tag: VisitTag.Fires, boundary: boundary[1] };
 }
 
+/**
+ * Where the run of a job at `id` that `before` holds lands (`jobLanding`), read off the phase of each job item there, or
+ * `null` where `before` holds none: the input fires another item.
+ */
+function jobRun(program: Program, before: State | null, id: string): Visit[] | null {
+  const jobs = before === null ? [] : itemList(before.openItems).flatMap((item) =>
+    item.element === id && item.kind.tag === OpenKindTag.Job ? [item.kind.detail.phase] : []);
+  return jobs.length === 0 ? null : jobs.flatMap((phase) => jobLanding(program, id, jobPhaseView(phase).beginsAfresh));
+}
+
 /** The Event Sub-Process whose start `id` is, as begun. */
 function eventSubProcess(program: Program, id: string): Visit | null {
   const element = programElement(program, id);
@@ -65,11 +92,29 @@ function eventSubProcess(program: Program, id: string): Visit | null {
     : null;
 }
 
-test("admission's closure walk reaches every occurrence and counts every write of every committed input's closure", {
+/**
+ * The own waits of framed Activities in `state`, counted, and those whose occurrence owns no standing scope occurrence. A
+ * job stands before its Activity begins or after it left, so it is no wait of the Activity.
+ */
+function framedWaits(program: Program, state: State): Readonly<{ waits: number; frameless: readonly string[] }> {
+  const framed = itemList(state.openItems).filter((item) => {
+    const element = programElement(program, item.element);
+    return item.kind.tag !== OpenKindTag.Job && openItemAttachedTo(item) === null && element !== null &&
+      elementActivity(element) !== null && programFramesElement(program, element);
+  });
+  const frames = scopeList(state.scopes).filter((entry) => entry.calledInstance === null).map((entry) => entry.occurrence);
+  return {
+    waits: framed.length,
+    frameless: framed.filter((item) => !frames.some((owner) => isDeepStrictEqual(owner, item.id.occurrence))).map((item) => item.element),
+  };
+}
+
+test("admission's closure walk reaches every occurrence and counts every write of every committed input's closure, and a framed Activity waits beside its frame", {
   timeout: pipelineTestTimeoutMs(),
 }, async () => {
   const violations: string[] = [];
   let closures = 0;
+  let waits = 0;
   for (const scenario of await discoverScenarios()) {
     if (scenario.kind !== DiscoveredKind.Scenario) continue;
     const input = await scenarioKernelInput(scenario.relativePath, scenario.document.bpmn, scenario.document.profile);
@@ -94,13 +139,23 @@ test("admission's closure walk reaches every occurrence and counts every write o
       const outcome = step(observed, program, before, firing);
       if (!outcome.ok) continue;
       state = outcome.value as Observed;
+      const framed = framedWaits(program, state);
+      waits += framed.waits;
+      violations.push(...framed.frameless.map((id) => `${scenario.relativePath} ${command}: ${id} waits without its frame`));
       const journal = state.journal;
       if (journal.length === 0) continue;
       closures += 1;
       const origins: Visit[] = [];
-      for (const fact of journal[0]!.started) {
-        const visit = begun(program, fact.occurrence.element, false);
-        if (visit !== null) origins.push(visit);
+      if (firing.tag === "start") {
+        // The input's transition names the start the kernel chose (`chooseStart`); an interrupting root Conditional
+        // start leaves it unbegun, so what the transition began cannot say where the start landed.
+        const chosen = journal[0]!.element;
+        if (chosen !== null) origins.push(...startLanding(program, chosen));
+      } else {
+        for (const fact of journal[0]!.started) {
+          const visit = begun(program, fact.occurrence.element, false);
+          if (visit !== null) origins.push(visit);
+        }
       }
       const action = firing.tag === "command" ? firing.payload.action.tag : null;
       const landing = firing.tag === "start" || firing.tag === "cancelInstance" ? null
@@ -114,7 +169,10 @@ test("admission's closure walk reaches every occurrence and counts every write o
         if (visit !== null && visit.tag === VisitTag.Completes) origins.push(visit);
       }
       if (log.length > 0 || action === "setVariables" || action === "removeVariables") origins.push(...conditionalCatches(program));
-      if (landing !== null && action !== "setVariables" && action !== "removeVariables" && action !== "cancelIncidentProcess") {
+      const job = landing !== null && firing.tag === "timerFire" && firing.payload.occurrence.role === "job"
+        ? jobRun(program, before, landing) : null;
+      if (job !== null) origins.push(...job);
+      else if (landing !== null && action !== "setVariables" && action !== "removeVariables" && action !== "cancelIncidentProcess") {
         const visit = begun(program, landing, true);
         if (visit !== null) origins.push(visit);
       }
@@ -140,5 +198,6 @@ test("admission's closure walk reaches every occurrence and counts every write o
     }
   }
   assert.ok(closures > 0, "no closure was walked");
+  assert.ok(waits > 0, "no framed Activity waited");
   assert.deepEqual(violations, []);
 });

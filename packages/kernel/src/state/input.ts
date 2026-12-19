@@ -3,12 +3,14 @@
  * name and the start triggers and deliveries they carry, and the Signal broadcasts an instance hands the host to deliver to
  * the population. Part of `state.ts`, which re-exports it.
  */
-import { type Bounds, type ElementId, type Value } from "../il/types.js";
+import { type Bounds, type DefinitionRef, type ElementId, type FlowId, type Value } from "../il/types.js";
 import { instanceText, issueNumber, type NamedRole, type OccurrenceName, roleMember, spelledRole } from "./key.js";
 import { type Binding, InputTag, type Issuer, type MessageChannel, type SignalAddress } from "./wait.js";
-import { type Answers } from "./request.js";
+import { type Answers, type VariableOp } from "./request.js";
 /** Re-exported for `token.ts`, as Lean's `Kernel.State.Token` sees `Kernel.State.Wait` only through this module. */
 export { type Binding };
+/** Re-exported for `fired.ts`, as Lean's `Kernel.State.Fired` sees `Kernel.State.Key` only through `Kernel.State.Input`. */
+export type { ScopeOccurrenceId } from "./key.js";
 
 /**
  * The public identity of an occurrence: its process instance, the element, its activation number and the counter that
@@ -57,6 +59,13 @@ export enum SignalReach {
   Targeted = "targeted",
   /** One receiver of a broadcast or of a thrown Signal's intent, taken from the population's snapshot. */
   Broadcast = "broadcast",
+  /**
+   * A receiver in the thrower's own instance of a Signal thrown with `camunda:async` (R-35): an intermediate catch or an
+   * Event-Based Gateway arm takes a delivery job instead (`scheduleDelivery` in `feature/subscriptions.ts`), as CIB
+   * schedules one for each subscription that declares one (`EventSubscriptionEntity.java:108-121`); a boundary and an
+   * Event Sub-Process start, which declare none, fire at once with the payload. Only a throw builds it.
+   */
+  Scheduled = "scheduled",
 }
 
 /** What a delivery delivers. An addressless Receive stays a delivery on the unspecified channel (CIB-INT-0004). */
@@ -89,12 +98,34 @@ export interface ConditionChoice { readonly element: ElementId; }
 export interface CorrelationMatch { readonly target: CriterionTarget; readonly expected: Value; }
 
 /**
+ * Which of an input's variable lists a mark names: its one list, whatever its form calls it, or one of the two further
+ * targets of a correlation, the first of them a modification's start's too.
+ */
+export enum VariableTarget {
+  Variables = "variables",
+  LocalVariables = "localVariables",
+  TriggeredScopeVariables = "triggeredScopeVariables",
+}
+
+/**
+ * A variable an input sets for its transaction alone, as a typed value marked transient does in CIB
+ * (`TypedValue#isTransient`): its name, the list that binds it, and in a modification the position of the instruction
+ * that sets it. Every payload that sets variables carries its marks as `transients`, absent for none, which
+ * `admitHeadThen` rejects until a profile selects them (`transient-variables-not-admitted`).
+ */
+export interface TransientMark {
+  readonly name: string;
+  readonly target: VariableTarget;
+  readonly instruction: number | null;
+}
+
+/**
  * A Message or Signal delivered to the subscription `occurrence` names. `variables` are the delivery's own variables
  * beside its payload, which CIB installs in the receiving scope (CIB-EXT-0025); `step` rejects a non-empty list
  * (`delivery-variables-not-admitted`) unless the profile selects `DeliveryVariables.Installs`. CIB's three variable
  * targets are three lists, since one correlation may set all three (`EventHandlerImpl.java:56-70`): `variables` outward
  * from the receiving execution, `localVariables` on it, and `triggeredScopeVariables` on the scope the firing triggers;
- * the last two are refused until H3 (`feature/subscriptions/delivery.ts#delivered`).
+ * where the last two land is the receiver's (`feature/subscriptions/delivery.ts#firedTargets`).
  */
 export interface DeliveryInput {
   readonly occurrence: OccurrenceRef;
@@ -112,6 +143,8 @@ export interface DeliveryInput {
   readonly issuer: Issuer | null;
   /** The host's answers to the script requests of the input's closure (`Input.answers`). */
   readonly answers: Answers;
+  /** The variables the input sets for its transaction alone (`TransientMark`). */
+  readonly transients?: readonly TransientMark[];
 }
 
 /**
@@ -126,6 +159,15 @@ export interface SignalFiring {
 
 // Inputs
 
+/**
+ * A start of an instance. `instructions` are CIB's instantiation instructions (`ProcessInstantiationBuilder#startBeforeActivity`,
+ * `startAfterActivity`, `startTransition`), which start the instance at the elements they name in place of its start Event,
+ * and `skipCustomListeners` and `skipIoMappings` the options of their execution (`ProcessInstantiationBuilder#execute(boolean,
+ * boolean)`); CIB refuses either option without an instruction (`ProcessInstantiationBuilderImpl.java:152-156`). A restart is
+ * such a start, whose instructions, variables and business key the host rebuilds from the historic instance
+ * (`RestartProcessInstancesCmd.java:102-116`), so it has no input of its own. `admittedStartsFired` refuses the instructions
+ * until they run (R-N1) and the options by their own codes (R-26). The three are absent when empty or unset.
+ */
 export interface StartInput {
   readonly instanceId: string;
   readonly startEvent: ElementId | null;
@@ -140,6 +182,11 @@ export interface StartInput {
   readonly issuer: Issuer | null;
   /** The host's answers to the script requests of the input's closure (`Input.answers`). */
   readonly answers: Answers;
+  /** The variables the input sets for its transaction alone (`TransientMark`). */
+  readonly transients?: readonly TransientMark[];
+  readonly instructions?: readonly ModifyInstruction[];
+  readonly skipCustomListeners?: boolean;
+  readonly skipIoMappings?: boolean;
 }
 
 export enum CommandActionTag {
@@ -152,7 +199,93 @@ export enum CommandActionTag {
   RaiseEscalation = "raiseEscalation",
   Suspend = "suspend",
   Activate = "activate",
+  Modify = "modify",
+  SetJobDuedate = "setJobDuedate",
+  RecalculateJobDuedate = "recalculateJobDuedate",
+  DeleteJob = "deleteJob",
+  CreateIncident = "createIncident",
+  ResolveIncident = "resolveIncident",
+  UpdateUserTask = "updateUserTask",
+  Migrate = "migrate",
 }
+
+/**
+ * Lean's `MigrationInstruction`, CIB's: the occurrences of the source definition's `source` move to the target
+ * definition's `target`, and `updateEventTrigger` re-arms an Event's subscription from the target's definition.
+ */
+export interface MigrationInstruction {
+  readonly source: ElementId;
+  readonly target: ElementId;
+  readonly updateEventTrigger: boolean;
+}
+
+/**
+ * Lean's `MigrationPlan`: CIB's `MigrationPlan` with its execution's options, the definitions it maps from and to, its
+ * instructions, the variables it sets on the instance's scope after the migration, and whether it skips custom listeners
+ * and input/output mappings.
+ */
+export interface MigrationPlan {
+  readonly source: DefinitionRef;
+  readonly target: DefinitionRef;
+  readonly instructions: readonly MigrationInstruction[];
+  readonly variables: readonly Binding[];
+  readonly skipCustomListeners: boolean;
+  readonly skipIoMappings: boolean;
+}
+
+export enum UserTaskUpdateTag {
+  Assign = "assign",
+  Claim = "claim",
+  SetOwner = "setOwner",
+  Delegate = "delegate",
+  Resolve = "resolve",
+  SetLocals = "setLocals",
+  RemoveLocals = "removeLocals",
+}
+
+/**
+ * Lean's `UserTaskUpdate`: a host's change of an open User Task, each as CIB's `TaskService` call of its name: `assign` is
+ * `setAssignee`, `claim` is `claim` and `null` its release, `setOwner` is `setOwner`, `delegate` is `delegateTask`,
+ * `resolve` is `resolveTask` with its variables, and `setLocals` and `removeLocals` are `setVariablesLocal` and
+ * `removeVariablesLocal` on the task. Only `feature/work.ts` reads it.
+ */
+export type UserTaskUpdate =
+  | { readonly tag: UserTaskUpdateTag.Assign; readonly user: string | null }
+  | { readonly tag: UserTaskUpdateTag.Claim; readonly user: string | null }
+  | { readonly tag: UserTaskUpdateTag.SetOwner; readonly user: string | null }
+  | { readonly tag: UserTaskUpdateTag.Delegate; readonly user: string | null }
+  | { readonly tag: UserTaskUpdateTag.Resolve; readonly variables: readonly Binding[] }
+  | { readonly tag: UserTaskUpdateTag.SetLocals; readonly values: readonly Binding[] }
+  | { readonly tag: UserTaskUpdateTag.RemoveLocals; readonly names: readonly string[] };
+
+export enum PlacementSiteTag { Before = "before", After = "after", Flow = "flow" }
+
+/**
+ * Where a modification or a deferred token places a begin: before an element, which enters it; after one, on its one
+ * outgoing flow; or on a flow.
+ */
+export type PlacementSite =
+  | { readonly tag: PlacementSiteTag.Before; readonly element: ElementId }
+  | { readonly tag: PlacementSiteTag.After; readonly element: ElementId }
+  | { readonly tag: PlacementSiteTag.Flow; readonly flow: FlowId };
+
+export enum ModifyInstructionTag { Start = "start", Cancel = "cancel", CancelAll = "cancelAll" }
+
+/**
+ * One instruction of a modification (`CommandActionTag.Modify`). `Start` is CIB's `startBeforeActivity`,
+ * `startAfterActivity` and `startTransition` with the ancestor instance they may name, its `variables` and `locals` what
+ * `setVariables` and `setVariablesLocal` set on it. `Cancel` is `cancelActivityInstance` and `cancelTransitionInstance`,
+ * whose job's occurrence carries the job's role. `CancelAll` is `cancelAllForActivity`: the occurrences there when the
+ * instruction runs, those that earlier instructions started included, or under `current` the ones from before the
+ * command, which only the modification of many instances asks for (`ProcessInstanceModificationCmd.java:114-134`).
+ */
+export type ModifyInstruction =
+  | {
+      readonly tag: ModifyInstructionTag.Start; readonly site: PlacementSite; readonly ancestor: OccurrenceRef | null;
+      readonly variables: readonly Binding[]; readonly locals: readonly Binding[];
+    }
+  | { readonly tag: ModifyInstructionTag.Cancel; readonly occurrence: OccurrenceRef }
+  | { readonly tag: ModifyInstructionTag.CancelAll; readonly element: ElementId; readonly current: boolean };
 
 /**
  * An incident command names the incident's `generation` (`IncidentDetail.generation`) beside its occurrence, so a command
@@ -169,6 +302,11 @@ export enum CommandActionTag {
  * `suspend` and `activate` are CIB's suspension of a process instance or a job and its reverse
  * (`RuntimeService#suspendProcessInstanceById`, `ManagementService#suspendJobById`), which `SuspensionState` records;
  * `command` refuses both until the owner scopes suspension's behaviour (O-S-2, recommended for P2).
+ *
+ * `modify` is CIB's modification of a process instance (`RuntimeService#createProcessInstanceModification`), its
+ * instructions run in order, each to its waits; `command` refuses it until they run (R-N1). `skipCustomListeners` and
+ * `skipIoMappings` are its execution's options (`ProcessInstanceModificationBuilder#execute`, `:174`), refused by their
+ * own codes until their stage (R-26).
  */
 export type CommandAction =
   | { readonly tag: CommandActionTag.CompleteUserTask; readonly values: readonly Binding[] }
@@ -179,7 +317,21 @@ export type CommandAction =
   | { readonly tag: CommandActionTag.RaiseError; readonly code: string; readonly message: string | null; readonly variables: readonly Binding[] }
   | { readonly tag: CommandActionTag.RaiseEscalation; readonly code: string; readonly variables: readonly Binding[] }
   | { readonly tag: CommandActionTag.Suspend }
-  | { readonly tag: CommandActionTag.Activate };
+  | { readonly tag: CommandActionTag.Activate }
+  | {
+    readonly tag: CommandActionTag.Modify; readonly instructions: readonly ModifyInstruction[];
+    readonly skipCustomListeners: boolean; readonly skipIoMappings: boolean;
+  }
+  | { readonly tag: CommandActionTag.SetJobDuedate; readonly dueMs: number | null; readonly cascade: boolean }
+  | { readonly tag: CommandActionTag.RecalculateJobDuedate; readonly creationDateBased: boolean }
+  | { readonly tag: CommandActionTag.DeleteJob }
+  | {
+    readonly tag: CommandActionTag.CreateIncident; readonly incidentType: string; readonly configuration: string | null;
+    readonly message: string | null;
+  }
+  | { readonly tag: CommandActionTag.ResolveIncident; readonly generation: number }
+  | { readonly tag: CommandActionTag.UpdateUserTask; readonly update: UserTaskUpdate }
+  | { readonly tag: CommandActionTag.Migrate; readonly plan: MigrationPlan };
 
 export enum CommandSubjectTag {
   ProcessInstance = "processInstance",
@@ -189,7 +341,8 @@ export enum CommandSubjectTag {
 /**
  * What a command addresses: a process instance, as CIB's runtime calls name one by its process instance's ID, or one
  * occurrence by its public identity, as they name an execution, task or job. Only the variable and suspension commands
- * act on an instance, and `command` refuses that form until its stage; every other action names an occurrence.
+ * and a modification, which names nothing else, act on an instance, and `command` refuses that form until its stage;
+ * every other action names an occurrence.
  */
 export type CommandSubject =
   | { readonly tag: CommandSubjectTag.ProcessInstance; readonly processInstanceId: string }
@@ -204,6 +357,8 @@ export interface CommandInput {
   readonly issuer: Issuer | null;
   /** The host's answers to the script requests of the input's closure (`Input.answers`). */
   readonly answers: Answers;
+  /** The variables the input sets for its transaction alone (`TransientMark`). */
+  readonly transients?: readonly TransientMark[];
 }
 
 export interface TimerInput {
@@ -216,6 +371,22 @@ export interface TimerInput {
   /** The host's answers to the script requests of the input's closure (`Input.answers`). */
   readonly answers: Answers;
 }
+
+export enum FailureCauseTag {
+  Reported = "reported",
+  Continuation = "continuation",
+}
+
+/**
+ * Lean's `FailureCause`: who failed an effect, its host or worker (`Reported`), or the kernel, which under
+ * `ContinuationFailure.Incident` turns a failed continuation of a success or business-failure result into the effect's
+ * technical failure (`Continuation`, with the continuation's code; `step/jobs.ts` `effectContinuation`). Only the kernel
+ * sets `Continuation`; no codec reads it, so a feature that owns the effect's work tells a job's failed run from a client
+ * command's (CIB-DEV-0018).
+ */
+export type FailureCause =
+  | { readonly tag: FailureCauseTag.Reported }
+  | { readonly tag: FailureCauseTag.Continuation; readonly code: string };
 
 export enum EffectOutcomeTag {
   Success = "success",
@@ -230,15 +401,42 @@ export enum EffectOutcomeTag {
  * semantic outcome `unsupported` with that code and the state unchanged, for every effect kind alike. A host never
  * reports a transport or infrastructure failure through it: those are host outcomes, kept apart from semantic ones.
  */
+/**
+ * Lean's `WorkerReport`: an external task's worker's failure report beside its message (CIB's `ExternalTaskEntity.failed`,
+ * R-N3); `retries` is the absolute retry count the worker sets, never a decrement, and `variables` and `locals` the
+ * variables it writes, as a completion's outputs and locals.
+ */
+export interface WorkerReport {
+  readonly retries: number;
+  readonly variables: readonly Binding[];
+  readonly locals: readonly Binding[];
+}
+
 export type EffectOutcome =
-  | { readonly tag: EffectOutcomeTag.Success; readonly outputs: readonly Binding[] }
+  /**
+   * `locals` are an external task's worker's local variables (`complete(variables, localVariables)`, R-N3); `operations`
+   * are what a Script Task's script did through `execution` before it returned (R-48), which a business failure never
+   * carries, since a script reaches no `BpmnError` (SCRIPT-SEMANTICS-SPEC item 7).
+   */
+  | {
+      readonly tag: EffectOutcomeTag.Success;
+      readonly outputs: readonly Binding[];
+      readonly locals: readonly Binding[];
+      readonly operations: readonly VariableOp[];
+    }
   | {
       readonly tag: EffectOutcomeTag.BusinessFailure;
       readonly code: string;
       readonly message: string | null;
       readonly outputs: readonly Binding[];
     }
-  | { readonly tag: EffectOutcomeTag.TechnicalFailure; readonly message: string | null }
+  /** `worker` is an external task's worker's own report of the failure (R-N3); `null` for a host's failure of the effect. */
+  | {
+      readonly tag: EffectOutcomeTag.TechnicalFailure;
+      readonly message: string | null;
+      readonly worker: WorkerReport | null;
+      readonly cause: FailureCause;
+    }
   | { readonly tag: EffectOutcomeTag.Unsupported; readonly code: string };
 
 export interface EffectInput {
@@ -250,6 +448,8 @@ export interface EffectInput {
   readonly issuer: Issuer | null;
   /** The host's answers to the script requests of the input's closure (`Input.answers`). */
   readonly answers: Answers;
+  /** The variables the input sets for its transaction alone (`TransientMark`). */
+  readonly transients?: readonly TransientMark[];
 }
 
 /**
@@ -259,6 +459,14 @@ export interface EffectInput {
  */
 export interface CancelInstanceInput {
   readonly processInstanceId: string;
+  /** CIB's `skipSubprocesses`, which detaches the called instances; `step.ts` refuses it by its own code (R-66). */
+  readonly skipSubprocesses: boolean;
+  /**
+   * The same call's options that skip the custom listeners and the input/output mappings of what the cancellation ends
+   * (`RuntimeService.java:940`); `step.ts` refuses each by its own code (R-26).
+   */
+  readonly skipCustomListeners: boolean;
+  readonly skipIoMappings: boolean;
   readonly atMs: number | null;
   readonly conditionChoices: readonly ConditionChoice[];
   /** The input's issuing user (`Input.issuer`). */

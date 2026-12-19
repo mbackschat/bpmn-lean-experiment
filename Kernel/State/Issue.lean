@@ -1,13 +1,15 @@
 module
 
 public import Kernel.State.Key
+public import Kernel.State.Request
 
 /-! # Committed key forms and in-closure issue slots
 
 What the closure in progress issues (DC12) reads of a key: its committed form (`ScopeOccurrenceId.committedScope`), whether
 it names an issue of the closure in progress (`fresh`), the unit keys of the idle check and the offer it owns
 (`UnitKey.idleUnit?`, `UnitKey.offerUnit?`, `UnitKey.finishUnit?`, `UnitKey.readyUnit?`), and the slot an issue takes its committed ordinal in at commit
-(`ClaimSlot`), the issue table's value (`State.issued`). Part of `Kernel.State`, which re-exports it.
+(`ClaimSlot`), the issue table's value (`State.issued`), and the opaque key of a listener request, which writes an
+in-closure name (`ListenerHolder.listenerKey`). Part of `Kernel.State`, which re-exports it.
 -/
 
 public section
@@ -229,5 +231,88 @@ def Issue.notAfter (units : UnitKey → UnitKey → Ordering) : Issue → Issue 
     | .lt => true
     | .gt => false
     | .eq => index ≤ index'
+
+/-! ## Listener request keys
+
+The opaque key a listener request carries (`ListenerRequest.key`): a canonical, injective text of what the listener runs
+for, its event and its position. Every part is self-delimiting (a string behind its UTF-8 byte length, a number closed
+by `;`, one letter per form), so distinct keys have distinct texts by construction, never by a fingerprint. A fresh
+issue is written as its unit key's root and path and its index, which are the same in every schedule (`UnitKey`), so a
+key names the same listener run under every schedule. The host only echoes it and nothing decodes it; it is valid only
+with its input, and recorded answers are coupled to the unit-key structure (IL-SPEC, inputs).
+-/
+
+/-- What a listener runs for: an element occurrence, a process instance for its process's own listeners, or a Sequence
+Flow's take, named by the occurrence that left by it and the flow, since one occurrence takes each of its flows once. -/
+inductive ListenerHolder where
+  | occurrence (name : OccurrenceName)
+  | process (name : InstanceName)
+  | taken (source : OccurrenceName) (flow : FlowId)
+
+namespace ListenerKey
+
+/-- A string behind its UTF-8 byte length. -/
+def keyText (value : String) : String := s!"{value.utf8ByteSize}:{value}"
+
+/-- A number closed by `;`. -/
+def keyNumber (value : Nat) : String := s!"{value};"
+
+/-- A committed path, innermost segment first, behind its length. -/
+def keySegments (path : List CommittedSegment) : String :=
+  path.foldl (init := keyNumber path.length) fun out segment => out ++ keyText segment.element.value ++ keyNumber segment.ordinal
+
+def keyCommitted (occurrence : CommittedOccurrence) : String :=
+  keySegments occurrence.scope ++ keyText occurrence.element.value ++ keyNumber occurrence.ordinal
+
+def keyRoot : UnitRoot → String
+  | .seed => "S"
+  | .input => "I"
+  | .idle scope => "D" ++ keySegments scope
+  | .offer occurrence round => "O" ++ keyCommitted occurrence ++ keyNumber round
+  | .finish scope element ordinal => "F" ++ keySegments scope ++ keyText element.value ++ keyNumber ordinal
+  | .ready scope trigger ordinal =>
+    "R" ++ keySegments scope ++ (match trigger with | none => "-" | some occurrence => "+" ++ keyCommitted occurrence) ++
+      keyNumber ordinal
+
+def keyStep : UnitStep → String
+  | .signal index => "s" ++ keyNumber index
+  | .token index => "t" ++ keyNumber index
+  | .idle index => "i" ++ keyNumber index
+  | .offer index round => "o" ++ keyNumber index ++ keyNumber round
+  | .finish index ordinal => "f" ++ keyNumber index ++ keyNumber ordinal
+  | .ready index ordinal => "r" ++ keyNumber index ++ keyNumber ordinal
+
+/-- A unit key: its root, then its path, innermost step first, behind the path's length. -/
+def keyUnit (key : UnitKey) : String :=
+  key.path.foldl (init := keyRoot key.root ++ keyNumber key.path.length) fun out next => out ++ keyStep next
+
+def keyIssue : Issue → String
+  | .committed ordinal => "c" ++ keyNumber ordinal
+  | .fresh issuer index => "f" ++ keyUnit issuer ++ keyNumber index
+
+def keyInstance : InstanceName → String
+  | .named id => "n" ++ keyText id
+  | .called caller call activation => "k" ++ keyInstance caller ++ keyText call.value ++ keyIssue activation
+
+/-- An occurrence's name, its role by `ActivationRole.roleRank`, which tells the roles apart. -/
+def keyOccurrence (name : OccurrenceName) : String :=
+  keyInstance name.processInstanceId ++ keyText name.element.value ++ keyIssue name.activation ++ keyNumber name.role.roleRank
+
+def keyEvent : ListenerEvent → String
+  | .start => "s"
+  | .end false => "e"
+  | .end true => "c"
+  | .take => "t"
+
+end ListenerKey
+
+/-- The opaque key of the `position`th `event` listener `holder` runs (`ListenerRequest.key`). -/
+def ListenerHolder.listenerKey (holder : ListenerHolder) (event : ListenerEvent) (position : Nat) : String :=
+  (match holder with
+    | .occurrence name => "o" ++ ListenerKey.keyOccurrence name
+    | .process name => "p" ++ ListenerKey.keyInstance name
+    | .taken source flow => "f" ++ ListenerKey.keyOccurrence source ++ ListenerKey.keyText flow.value) ++
+    ListenerKey.keyEvent event ++ ListenerKey.keyNumber position
+
 
 end Kernel

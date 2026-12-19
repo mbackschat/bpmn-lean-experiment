@@ -1,12 +1,13 @@
 module
 
 public import Kernel.Laws.MultiInstance.Rules
+public import Kernel.Laws.State.SlotScopes
 
 /-! # Laws of Multi-Instance Activities: what a body keeps while it enters
 
 What a running body keeps while `Kernel.Feature.MultiInstance` enters and queues its instances (`Entering`), the
 left-fold lemma the entering runs on (`foldl_prefix`), the begins it queues (`Requested`, `QueuedAs`, `QueueKeeps`),
-and what an instance's completion records and a body's completion writes (`recorded`, `OutputFits`,
+and what an instance's end records and a body's completion writes (`recorded`, `OutputFits`,
 `WritesCollection`), stated without naming the feature so that they stay outside its rebuild cone (guard 15);
 `Kernel.Laws.MultiInstance` proves what the hooks keep and do of them. Nothing
 executable imports this module.
@@ -84,37 +85,42 @@ theorem Entering.begins {program : Program} {run : MultiInstanceRun} {state : St
     fun _ _ reserved => ?_, fun _ some_ => by rw [incoming] at some_; cases some_⟩
   simp [Laws.State.names, reserved] at bare
 
-/-- `run` with slot `index` filled by `output` and the result names `results`: the slot record an instance's
-completion sets (`MultiInstance.instanceCompleted`). -/
-def recorded (run : MultiInstanceRun) (index : Nat) (output : Option Value) (results : List String) :
+/-- `run` with its instance `index` ended as `how` says and the result names `results`: the slot record an instance's
+end sets (`MultiInstance.instanceCompleted`, `MultiInstance.instanceEnded`). -/
+def recorded (run : MultiInstanceRun) (index : Nat) (how : Laws.State.InstanceEnd) (results : List String) :
     MultiInstanceRun :=
-  { run with iterations := (run.fill index output).iterations, completed := (run.fill index output).completed,
-             active := (run.fill index output).active, results }
+  { run with iterations := (Laws.State.endedBy run index how).iterations
+             completed := (Laws.State.endedBy run index how).completed
+             terminated := (Laws.State.endedBy run index how).terminated
+             active := (Laws.State.endedBy run index how).active, results
+             awaiting := (Laws.State.endedBy run index how).awaiting }
 
-/-- `recorded` is `fill`'s run with the result names `results`, which `fill` keeps apart from the fields it sets: stated
-over the run's own fields so that its scope, element and occurrence are the run's by definition, `fill` having its body
-hidden (guard 5). -/
-theorem recorded_eq (run : MultiInstanceRun) (index : Nat) (output : Option Value) (results : List String) :
-    recorded run index output results = { run.fill index output with results } := by
-  rw [recorded, Laws.State.fill_def]
+/-- `recorded` is `endedBy`'s run with the result names `results`, which ending a slot keeps apart from the fields it
+sets: stated over the run's own fields so that its scope, element and occurrence are the run's by definition,
+`MultiInstanceRun.fill` and `MultiInstanceRun.terminate` having their bodies hidden (guard 5). -/
+theorem recorded_eq (run : MultiInstanceRun) (index : Nat) (how : Laws.State.InstanceEnd) (results : List String) :
+    recorded run index how results = { Laws.State.endedBy run index how with results } := by
+  rw [recorded, Laws.State.endedBy_def]
 
-/-- `recorded` lists the instances `fill` does. -/
-theorem recorded_instances (run : MultiInstanceRun) (index : Nat) (output : Option Value) (results : List String) :
-    (recorded run index output results).instances = (run.fill index output).instances :=
+/-- `recorded` lists the instances `endedBy` does. -/
+theorem recorded_instances (run : MultiInstanceRun) (index : Nat) (how : Laws.State.InstanceEnd) (results : List String) :
+    (recorded run index how results).instances = (Laws.State.endedBy run index how).instances :=
   Laws.State.instances_congr rfl
 
-/-- What an instance's completion fills its slot with fits the loop of the body's element and the input collection:
-an output when the loop names an output data item, a String in a String List body (`MultiInstance.submitted`). -/
-def OutputFits (program : Program) (run : MultiInstanceRun) (output : Option Value) : Prop :=
-  (∀ loop, LoopOf program run.element loop → loop.outputDataItem.isSome → output.isSome) ∧
-    ∀ value, output = some value → run.strings = true → ∃ text, value = .string text
+/-- What an instance that completed fills its slot with fits the loop of the body's element and the input collection:
+an output when the loop names an output data item, a String in a String List body (`MultiInstance.submitted`). An
+instance terminated fills it with nothing. -/
+def OutputFits (program : Program) (run : MultiInstanceRun) (how : Laws.State.InstanceEnd) : Prop :=
+  ∀ output, how = .completed output →
+    (∀ loop, LoopOf program run.element loop → loop.outputDataItem.isSome → output.isSome) ∧
+      ∀ value, output = some value → run.strings = true → ∃ text, value = .string text
 
 /-- A scope occurrence entered for an instance of the body `base`: it stands, directly below the body's scope
-occurrence, owned by no occurrence, holding no compensation handler, and no slot of `base` is active in it. -/
+occurrence, owned by no occurrence, held by no slot (`Laws.State.SlotScope`), and no slot of `base` is active in it. -/
 def EnteredFor (s : State) (base : MultiInstanceRun) (scope : ScopeOccurrenceId) : Prop :=
   scope ∈ Laws.State.scopeIds s ∧
     (∀ entry ∈ s.scopes, entry.id = scope → entry.parent = some base.scope ∧ entry.occurrence = none) ∧
-    (∀ other ∈ s.slots.compensation.runs, scope ∉ other.running.keys) ∧ Iteration.active scope ∉ base.instances
+    ¬ Laws.State.SlotScope s scope ∧ Iteration.active scope ∉ base.instances
 
 /-- The begin of `run`'s instance in the scope occurrence `scope`: an occurrence of the run's element that continues into
 its body and names no reservation (`MultiInstance.beginInstances`). -/
@@ -164,13 +170,9 @@ def WritesCollection (program : Program) (loop : MultiInstance) (run : MultiInst
 
 /-- The slot an instance's completion finds active in its scope occurrence. -/
 theorem slot_found {run : MultiInstanceRun} {scope : ScopeOccurrenceId} {index : Nat}
-    (found : run.instances.findIdx? (fun
-      | .active active => active == scope
-      | .waiting => false
-      | .completed _ => false) = some index) : run.instances[index]? = some (.active scope) := by
+    (found : run.instances.findIdx? (·.runningIn? == some scope) = some index) : run.instances[index]? = some (.active scope) := by
   obtain ⟨bound, matched, _⟩ := List.findIdx?_eq_some_iff_getElem.mp found
   rw [List.getElem?_eq_getElem bound]
-  generalize run.instances[index] = slot at matched
-  cases slot <;> simp_all
+  rw [Laws.State.runningIn?_eq.mp (beq_iff_eq.mp matched)]
 
 end Kernel.Laws.MultiInstance

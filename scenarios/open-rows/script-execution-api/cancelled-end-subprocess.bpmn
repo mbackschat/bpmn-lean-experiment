@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions
+  xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"
+  xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+  xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+  id="Definitions_CancelledEndSubprocess"
+  targetNamespace="urn:bpmn-lean:scenarios:script-execution-api:cancelled-end-subprocess">
+  <bpmn:message id="Message_M" name="m" />
+  <bpmn:process id="Process_CancelledEndSubprocess" name="An interrupting Message boundary cancels a Sub-Process whose Human Task has an end script listener writing one variable locally and one outward" isExecutable="true">
+    <bpmn:startEvent id="Start_Order" />
+    <bpmn:subProcess id="SP" name="SP">
+      <bpmn:startEvent id="SP_Start" />
+      <bpmn:userTask id="U" name="Do the work">
+        <bpmn:extensionElements>
+          <camunda:executionListener event="end">
+            <camunda:script scriptFormat="javascript">execution.setVariableLocal('z', 1); execution.setVariable('w', 1);</camunda:script>
+          </camunda:executionListener>
+        </bpmn:extensionElements>
+      </bpmn:userTask>
+      <bpmn:endEvent id="SP_End" />
+      <bpmn:sequenceFlow id="Flow_SP_Start_U" sourceRef="SP_Start" targetRef="U" />
+      <bpmn:sequenceFlow id="Flow_U_SP_End" sourceRef="U" targetRef="SP_End" />
+    </bpmn:subProcess>
+    <bpmn:boundaryEvent id="M" name="Message received" attachedToRef="SP">
+      <bpmn:messageEventDefinition id="MED_M" messageRef="Message_M" />
+    </bpmn:boundaryEvent>
+    <bpmn:userTask id="V" name="Continue" />
+    <bpmn:endEvent id="End_Order" />
+    <bpmn:endEvent id="End_Interrupted" />
+    <bpmn:sequenceFlow id="Flow_Start_Order_SP" sourceRef="Start_Order" targetRef="SP" />
+    <bpmn:sequenceFlow id="Flow_SP_End_Order" sourceRef="SP" targetRef="End_Order" />
+    <bpmn:sequenceFlow id="Flow_M_V" sourceRef="M" targetRef="V" />
+    <bpmn:sequenceFlow id="Flow_V_End_Interrupted" sourceRef="V" targetRef="End_Interrupted" />
+  </bpmn:process>
+</bpmn:definitions>

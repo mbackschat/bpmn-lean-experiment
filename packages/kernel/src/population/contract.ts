@@ -9,6 +9,7 @@ import type {
   CorrelationMatch,
   Input,
   Issuer,
+  TransientMark,
   MessageChannel,
   OccurrenceRef,
   RecordedFailure,
@@ -84,6 +85,22 @@ export enum PublicationCardinality {
   All = "all",
 }
 
+export enum TenantSelectorTag {
+  WithoutTenant = "withoutTenant",
+  Tenant = "tenant",
+}
+
+/**
+ * Lean's `TenantSelector`: which tenants a command reaches (R-N2), `withoutTenant` the definitions and instances without
+ * one, `tenant` that tenant's; a command without a selector reaches every tenant's
+ * (`MessageCorrelationBuilderImpl.java:214-228`, `SignalEventReceivedBuilderImpl.java:69-84`,
+ * `ConditionEvaluationBuilderImpl.java:107-118`). The population has one tenant, so every selector is refused until
+ * multi-tenancy lands (CIB-LIM-0033).
+ */
+export type TenantSelector =
+  | { readonly tag: TenantSelectorTag.WithoutTenant }
+  | { readonly tag: TenantSelectorTag.Tenant; readonly id: string };
+
 export interface Publication {
   readonly commandId: string;
   readonly definition: DefinitionSelector | null;
@@ -98,6 +115,10 @@ export interface Publication {
   readonly localVariables: readonly Binding[];
   readonly triggeredScopeVariables: readonly Binding[];
   readonly cardinality: PublicationCardinality;
+  /** The variables the publication marks transient (`TransientMark`), rejected until a profile selects them. */
+  readonly transients?: readonly TransientMark[];
+  /** Absent for every tenant, Lean's `none`. */
+  readonly tenant?: TenantSelector;
 }
 
 export enum ReceiverTag {
@@ -118,6 +139,10 @@ export interface Broadcast {
   readonly order: readonly Receiver[] | null;
   /** The broadcaster's issuing user (`Input.issuer`), which every delivery and start of the broadcast carries. */
   readonly issuer: Issuer | null;
+  /** The variables the broadcast marks transient, as `Publication.transients`. */
+  readonly transients?: readonly TransientMark[];
+  /** As `Publication.tenant`. */
+  readonly tenant?: TenantSelector;
 }
 
 export interface ConditionEvaluation {
@@ -128,6 +153,10 @@ export interface ConditionEvaluation {
   readonly order: readonly Receiver[] | null;
   /** The evaluator's issuing user (`Input.issuer`), which every start of the evaluation carries. */
   readonly issuer: Issuer | null;
+  /** The variables the evaluation marks transient, as `Publication.transients`. */
+  readonly transients?: readonly TransientMark[];
+  /** As `Publication.tenant`. */
+  readonly tenant?: TenantSelector;
 }
 
 /** A Timer-start occurrence, named by its due instant; the command's logical time is its firing time. */
