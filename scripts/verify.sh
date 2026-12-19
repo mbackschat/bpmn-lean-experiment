@@ -24,7 +24,9 @@ verify_common() {
 
 verify_lean_library() {
   ./scripts/lake.sh build Kernel kernelRun
-  # Guards 1 and 2 of the kernel rewrite proposal read the built kernel's environment.
+  # Guards 1 and 2 of the kernel rewrite proposal read the built kernel's environment, after the self-test shows the
+  # scan rejects a seeded direct use of each kind (guard 23).
+  ./scripts/lake.sh run scripts/kernel-dispatch.lean --self-test
   ./scripts/lake.sh run scripts/kernel-dispatch.lean
   # Guards 17, 18 and 19 read it too; each self-test first shows its scan rejects its seeded violations (guard 23).
   ./scripts/lake.sh run scripts/kernel-effects.lean --self-test

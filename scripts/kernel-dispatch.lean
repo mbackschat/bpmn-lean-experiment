@@ -29,7 +29,10 @@ nested-inductive rule, read from the same environment because only the elaborate
 The scan must see `Kernel.Step` match `Element` and `Kernel.Value` nest, so a scan that reads nothing fails too.
 
 Usage, after `./scripts/lake.sh build Kernel kernelRun`: `./scripts/lake.sh run scripts/kernel-dispatch.lean`.
-Prints one line per violation and exits 1 when it prints any.
+Prints one line per violation and exits 1 when it prints any. `--self-test` elaborates the fixture below, which needs no
+built kernel, and exits 0 only when each seeded direct use (`casesOn`, `rec`, `ctorIdx`, a `DecidableEq` or `BEq`
+instance) and match outside an owner is reported, the owner's own match is not, and a scan with no kernel fails (guard
+23); `scripts/kernel-dispatch-proof.ts` seeds the rest in a built kernel.
 -/
 
 open Lean Meta
@@ -95,8 +98,8 @@ def unowned : List Name := [`Kernel.Value, `Kernel.MappingSource, `Kernel.Variab
 
 /-- Whether `module` may match `type`: its defining module, a codec, a listed owner, or the `Laws.Admission.<F>` module
 of a listed `Admission.<F>` owner, which sees that body and matches exactly what it may (module table, KD4). -/
-def allowed (env : Environment) (type module : Name) : Bool :=
-  let defining := (env.getModuleIdxFor? type).bind fun idx => env.header.moduleNames[idx.toNat]?
+def allowed (moduleOf : Name → Option Name) (type module : Name) : Bool :=
+  let defining := moduleOf type
   let owned (candidate : Name) : Bool :=
     ((owners.find? (·.1 == type)).map (·.2.any (·.isPrefixOf candidate))).getD false
   defining == some module || (`Kernel.IL.Codec).isPrefixOf module || owned module ||
@@ -231,21 +234,24 @@ def nestedAnalysis (matcher : Name) (info : Match.MatcherInfo) : MetaM (List Nam
           if variables.any (·.isPrefixOf path) && !types.contains type then types := types ++ [type]
     pure (matched, types)
 
-def scan (env : Environment) : MetaM (List Finding × Bool) := do
+/-- The scan of `constants`, each read as belonging to the module `moduleOf` names: the imported kernel's in a real
+scan, the fixture's by namespace in the self-test. -/
+def scan (env : Environment) (moduleOf : Name → Option Name) (constants : List (Name × ConstantInfo)) :
+    MetaM (List Finding × Bool) := do
+  let allowed := allowed moduleOf
   let mut findings : List Finding := []
   let mut stepMatchesElement := false
   let mut analyzed : Std.HashMap Name (List (Nat × Name) × List Name) := {}
   let mut nestedAnalyzed : Std.HashMap Name (List Name × List Name) := {}
-  for (declaration, info) in env.constants.map₁.toList do
-    let some idx := env.getModuleIdxFor? declaration | continue
-    let some module := env.header.moduleNames[idx.toNat]? | continue
+  for (declaration, info) in constants do
+    let some module := moduleOf declaration | continue
     unless (`Kernel).isPrefixOf module do continue
     if (Match.Extension.getMatcherInfo? env declaration).isSome then continue
     if generatedFromSeen env module declaration then continue
     let some value := info.value? (allowOpaque := true) | continue
     for used in value.getUsedConstants do
       if let some type := directUse env used then
-        unless allowed env type module do
+        unless allowed type module do
           findings := findings ++ [{ module, declaration, message := s!"uses {used} on guarded {type}" }]
       if let some matcherInfo := Match.Extension.getMatcherInfo? env used then
         let result ← match analyzed.get? used with
@@ -257,7 +263,7 @@ def scan (env : Environment) : MetaM (List Finding × Bool) := do
         let (types, catchAll) := result
         for (_, type) in types do
           if module == `Kernel.Step && type == `Kernel.Element then stepMatchesElement := true
-          unless allowed env type module do
+          unless allowed type module do
             findings := findings ++ [{ module, declaration, message := s!"matches guarded {type} outside its owner" }]
         for type in catchAll do
           findings := findings ++ [{ module, declaration, message := s!"catch-all alternative over guarded {type}" }]
@@ -268,7 +274,7 @@ def scan (env : Environment) : MetaM (List Finding × Bool) := do
             nestedAnalyzed := nestedAnalyzed.insert used result
             pure result
         for type in nestedMatches do
-          unless allowed env type module do
+          unless allowed type module do
             findings := findings ++ [{ module, declaration, message := s!"matches guarded {type} outside its owner" }]
         for type in nestedCatchAlls do
           -- A codec decodes `Value` from the wire and decides no meaning; no module may cover a guarded type.
@@ -352,14 +358,90 @@ def nestingFindings (nesting : Nesting) : IO (List Finding) := do
     [finding s!"carries the {nestingMark} mark, which admits only {admittedNested}"]
   return other ++ nesting.fields.map finding
 
-unsafe def main (_ : List String) : IO UInt32 := do
+/-- A self-contained kernel: `Element` guarded as in `owners`, matched by its owner `Kernel.Step` and seeded with one
+direct use of each kind, and one match, outside it. -/
+def fixture : String := "
+namespace Kernel
+inductive Element where
+  | task
+  | gateway
+  deriving DecidableEq, BEq
+namespace Step
+def own (element : Element) : Nat := match element with
+  | .task => 1
+  | .gateway => 2
+end Step
+namespace Feature.Work
+def seededCasesOn (element : Element) : Nat := Element.casesOn (motive := fun _ => Nat) element 1 2
+noncomputable def seededRec (element : Element) : Nat := Element.rec (motive := fun _ => Nat) 1 2 element
+def seededCtorIdx (element : Element) : Nat := element.ctorIdx
+def seededDecide (element : Element) : Bool := decide (element = .task)
+def seededBeq (element : Element) : Bool := element == .task
+def seededMatch (element : Element) : Nat := match element with
+  | .task => 1
+  | .gateway => 2
+end Feature.Work
+end Kernel
+"
+
+/-- The fixture's modules by namespace, the defining module `Kernel.IL.Types` by default. -/
+def fixtureModuleOf (declaration : Name) : Option Name :=
+  let declaration := privateToUserName declaration
+  if (`Kernel.Step).isPrefixOf declaration then some `Kernel.Step
+  else if (`Kernel.Feature.Work).isPrefixOf declaration then some `Kernel.Feature.Work
+  else if (`Kernel).isPrefixOf declaration then some `Kernel.IL.Types
+  else none
+
+def expectedInFixture : List String := [
+  "Kernel.Feature.Work.seededCasesOn: uses Kernel.Element.casesOn on guarded Kernel.Element",
+  "Kernel.Feature.Work.seededRec: uses Kernel.Element.rec on guarded Kernel.Element",
+  "Kernel.Feature.Work.seededCtorIdx: uses Kernel.Element.ctorIdx on guarded Kernel.Element",
+  "Kernel.Feature.Work.seededDecide: uses Kernel.instDecidableEqElement on guarded Kernel.Element",
+  "Kernel.Feature.Work.seededBeq: uses Kernel.instBEqElement on guarded Kernel.Element",
+  "Kernel.Feature.Work.seededMatch: matches guarded Kernel.Element outside its owner"]
+
+def selfTest : IO UInt32 := do
+  let base ← importModules #[{ module := `Init }] {} (loadExts := true)
+  let (env, messages) ← Elab.process fixture base {} (some "kernel-dispatch-fixture")
+  if messages.hasErrors then
+    for message in messages.toList do IO.eprintln (← message.toString)
+    IO.eprintln "the self-test fixture did not elaborate"
+    return 1
+  let context : Core.Context := { fileName := "kernel-dispatch-fixture", fileMap := default }
+  let ((findings, sawStep), _) ← (scan env fixtureModuleOf env.constants.map₂.toList).run'.toIO context { env }
+  let joined := "\n".intercalate (findings.map fun finding => s!"{finding.module} {finding.declaration}: {finding.message}")
+  let mut failed := false
+  for expected in expectedInFixture do
+    unless (joined.splitOn expected).length > 1 do
+      IO.eprintln s!"self-test: the seeded violation was not reported: {expected}"
+      failed := true
+  if (joined.splitOn "Kernel.Step.own").length > 1 then
+    IO.eprintln "self-test: the owner's own match was reported"
+    failed := true
+  unless sawStep do
+    IO.eprintln "self-test: the owner's match on Kernel.Element was not seen"
+    failed := true
+  let ((_, sawEmpty), _) ← (scan base fixtureModuleOf base.constants.map₂.toList).run'.toIO context { env := base }
+  if sawEmpty then
+    IO.eprintln "self-test: a scan of an environment with no kernel saw the owner's match"
+    failed := true
+  if failed then
+    IO.eprintln joined
+    return 1
+  IO.println "kernel-dispatch self-test: every seeded direct use and match was reported and the empty input failed"
+  return 0
+
+unsafe def main (arguments : List String) : IO UInt32 := do
   initSearchPath (← findSysroot)
   -- Matcher information lives in an environment extension, which only loads with initializers enabled.
   enableInitializersExecution
+  if arguments.contains "--self-test" then return ← selfTest
   let env ← importModules #[{ module := `Kernel, importAll := true }, { module := `Kernel.Run, importAll := true }]
     {} (loadExts := true)
+  let moduleOf (declaration : Name) : Option Name :=
+    (env.getModuleIdxFor? declaration).bind fun idx => env.header.moduleNames[idx.toNat]?
   let context : Core.Context := { fileName := "kernel-dispatch", fileMap := default }
-  let ((findings, sawStep), _) ← (scan env).run'.toIO context { env }
+  let ((findings, sawStep), _) ← (scan env moduleOf env.constants.map₁.toList).run'.toIO context { env }
   let (nested, _) ← (nestings env).run'.toIO context { env }
   let mut nestingFound : List Finding := []
   for nesting in nested do nestingFound := nestingFound ++ (← nestingFindings nesting)
