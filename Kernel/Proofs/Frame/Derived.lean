@@ -209,8 +209,8 @@ theorem park_parkedStep (s : State) (waiting : Parked) : ParkedStep s (s.park wa
 
 /-- A reservation reports the record it inserts. -/
 theorem reserve_reachStep (s : State) (element : ElementId) (scope : ScopeOccurrenceId) (role : ActivationRole := .element)
-    (continuation : Continuation := .flow) : ReachStep s (s.reserve element scope role continuation).1 :=
-  have kept := Laws.State.reserve_reserves s element scope role continuation
+    (continuation : Continuation := .flow) (released : Option FlowSource := none) : ReachStep s (s.reserve element scope role continuation released).1 :=
+  have kept := Laws.State.reserve_reserves s element scope role continuation released
   .records kept.reachIndex (fun _ outside => by rw [kept.occurrenceMap]; exact Laws.State.insertIfNew_getElem?_other _ _ outside)
     kept.reporting (congrArg (·.compensation.resumes) kept.slots)
 
@@ -285,12 +285,12 @@ theorem enterScope_keptBut {frame : Bool} {program : Program} {s : State} (forme
     case reachStep => exact .shift _ _ rfl rfl rfl
 
 theorem reserve_keptBut {program : Program} {s : State} (formed : WellFormed program s) (element : ElementId)
-    (scope : ScopeOccurrenceId) (role : ActivationRole := .element) (continuation : Continuation := .flow) :
-    KeptBut WriteSet.reserve s (s.reserve element scope role continuation).1 :=
-  KeptBut.ofOutside (Laws.State.reserve_keptOutside formed.activations element scope role continuation) <| by
+    (scope : ScopeOccurrenceId) (role : ActivationRole := .element) (continuation : Continuation := .flow) (released : Option FlowSource := none) :
+    KeptBut WriteSet.reserve s (s.reserve element scope role continuation released).1 :=
+  KeptBut.ofOutside (Laws.State.reserve_keptOutside formed.activations element scope role continuation released) <| by
     kept_cases
-    case table => exact (Laws.State.reserve_reserves s element scope role continuation).table formed.issuer
-    case reachStep => exact reserve_reachStep s element scope role continuation
+    case table => exact (Laws.State.reserve_reserves s element scope role continuation released).table formed.issuer
+    case reachStep => exact reserve_reachStep s element scope role continuation released
 
 theorem leaveScope_keptBut (le : Issue → Issue → Bool) {program : Program} {s : State} (formed : WellFormed program s)
     {scope : ScopeOccurrenceId} (present : scope ∈ scopeIds s) : KeptBut WriteSet.leaveScope s (s.leaveScope le scope) :=

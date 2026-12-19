@@ -7,7 +7,7 @@
 import {
   activeMerge, type ActiveIndex, CauseTag, childScope, compareItemKey, type Cause, type Compensable, type Continuation, type FeatureSlots, freshIssue, holdersOf, putRun,
   type Held, type HeldEntry, type HeldMap, insertHeld, insertRun, insertOccurrence, insertScope, insertItem, type OccurrenceMap, type ScopeMap,
-  type OpenItems, type MultiInstanceMap, multiInstanceList, orderedMapValues, parkedMapOf, type Issue, type ItemKey, ItemRole, type Iteration, IterationTag, type MultiInstanceRun, type Occurrence, type OccurrenceId,
+  type OpenItems, type MultiInstanceMap, multiInstanceList, orderedMapValues, parkedMapOf, type Issue, type ItemKey, ItemRole, type Iteration, IterationTag, type MultiInstanceRun, type FlowSource, type Occurrence, type OccurrenceId,
   occurrenceId, occurrenceIdParts, mapDecisions, mapDropped, mapOpened, mapWriteFact, type OccurrenceKey, type OccurrenceName, type OpenItem, openItemAttachedTo, siteMapHost, type OrderedMap, type Parked, renameInstanceName,
   type InstanceFailure, type Resume, ResumeTag, type RunEnd, RunEndTag, type ScopeOccurrence, type ScopeOccurrenceId, scopeHead, type State, type Transition,
   busyMark, busyUnmark, reachMark, reachUnmark, compareOccurrenceId, compareScopeOccurrenceId, parkedList, orderedEntries, orderedHas,
@@ -447,7 +447,13 @@ function renameOccurrence(rename: Rename, position: Rename, continuation: (conti
   return {
     ...occurrence, id: renameId(rename, occurrence.id), scope: renameScope(rename, occurrence.scope), position: position(occurrence.position),
     continuation: continuation(occurrence.continuation), activation: rename(occurrence.activation),
+    released: renameFlowSource(rename, occurrence.released),
   };
+}
+
+/** An anchor's persisted source (`released`), its activation renamed, as Lean's `renameOccurrence` renames it. */
+function renameFlowSource(rename: Rename, source: FlowSource | null): FlowSource | null {
+  return source === null ? null : { ...source, activation: rename(source.activation) };
 }
 
 /** Lean's `renameOpenItem`. */
@@ -537,6 +543,7 @@ function renameState(
     occurrences: occurrenceList(state.occurrences).reduce<OccurrenceMap>((renamed, occurrence) => insertOccurrence(renamed, {
       ...occurrence, id: id(occurrence.id), scope: scope(occurrence.scope), position: position(occurrence.position),
       continuation: continuation(occurrence.continuation), activation: rename(occurrence.activation),
+      released: renameFlowSource(rename, occurrence.released),
     }), null),
     // Renamed keys are inserted afresh, in the renamed key order, as Lean's fold into an empty map inserts them.
     variables: orderedEntries(state.variables).reduce<State["variables"]>((renamed, [key, entries]) =>

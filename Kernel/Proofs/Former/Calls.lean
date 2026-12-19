@@ -811,9 +811,9 @@ theorem CallsFormed.entered {frame : Bool} (formed : WellFormed under s) (holds 
 
 /-- Reserving an occurrence keeps the lane invariant: the reservation's identity is fresh, so it owns no called root. -/
 theorem CallsFormed.reserved (formed : WellFormed under s) (holds : CallsFormed program s) (element : ElementId)
-    {scope : ScopeOccurrenceId} (stands : scope ∈ Laws.State.scopeIds s) (role : ActivationRole := .element) (continuation : Continuation := .flow) :
-    CallsFormed program (s.reserve element scope role continuation).1 := by
-  have reserves := Laws.State.reserve_reserves s element scope role continuation
+    {scope : ScopeOccurrenceId} (stands : scope ∈ Laws.State.scopeIds s) (role : ActivationRole := .element) (continuation : Continuation := .flow) (released : Option FlowSource := none) :
+    CallsFormed program (s.reserve element scope role continuation released).1 := by
+  have reserves := Laws.State.reserve_reserves s element scope role continuation released
   refine holds.carry (fun _ member _ => reserves.scopes ▸ member) fun root member _ call inside owned => ?_
   rcases reserves.mem_occurrences inside with old | new
   · exact .same old (reserves.instances _)
@@ -931,7 +931,8 @@ theorem callsFormed_stores (program : Program) : StoresAlongside program (CallsF
 
 /-- The features' reservations, queued triggers and a Call's entry of its called root keep the lane invariant. -/
 theorem callsFormed_occursAlongside (program : Program) : OccursAlongside program (CallsFormed program) where
-  reserve _ element _ role continuation formed stands _ _ held := held.reserved formed element stands.mem role continuation
+  reserve _ element _ role continuation released formed stands _ _ held :=
+    held.reserved formed element stands.mem role continuation released
   occur _ element scope leave writes rule _ _ _ held := held.signal (.occur element scope leave writes rule)
   compensate _ _ _ _ _ _ _ _ _ _ _ held := held.signal _
   throwCompensate _ _ _ _ _ _ _ _ _ _ held := held.signal _

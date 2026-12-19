@@ -278,7 +278,8 @@ def renameOccurrence (position : Issue → Issue) (continuation : Continuation �
     Occurrence :=
   { occurrence with id := renameId r occurrence.id, scope := renameScope r occurrence.scope
                     position := position occurrence.position, continuation := continuation occurrence.continuation
-                    activation := r occurrence.activation }
+                    activation := r occurrence.activation
+                    released := occurrence.released.map fun source => { source with activation := r source.activation } }
 
 /-- An open item renamed by `r`. -/
 def renameOpenItem (item : OpenItem) : OpenItem :=
@@ -354,7 +355,8 @@ def renamedContent (position : Issue → Issue) (continuation : Continuation →
     occurrenceMap := state.occurrenceMap.foldl (fun renamed _ occurrence =>
       let occurrence := { occurrence with id := renameId r occurrence.id, scope := renameScope r occurrence.scope
                                           position := position occurrence.position, continuation := continuation occurrence.continuation
-                                          activation := r occurrence.activation }
+                                          activation := r occurrence.activation
+                                          released := occurrence.released.map fun source => { source with activation := r source.activation } }
       renamed.insert occurrence.id occurrence) ∅
     variables := state.variables.foldl (fun renamed scope entries => renamed.insert (renameScope r scope) entries) ∅
     interrupted := state.interrupted.foldl (fun renamed scope mark => renamed.insert (renameScope r scope) mark) ∅

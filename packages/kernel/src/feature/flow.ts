@@ -83,6 +83,8 @@ import {
   OpenKindTag,
   childrenOf,
   openSubscription,
+  sourceTabled,
+  jobPhaseView,
   type JobPhase,
   activationRoleIsBody,
   activationRoleIsElement,
@@ -233,33 +235,46 @@ function endsByRerun(ctx: Ctx, occurrence: Occurrence, state: State): boolean {
     ctxRerunsOutputs(ctx, state, occurrence.element, occurrence.scope, occurrence.id);
 }
 
+/** The source a job at `phase` persists on its anchor (`openJob`): `source` for one that releases a flow, none for any other. */
+export function jobSource(source: FlowSource | null, phase: JobPhase): FlowSource | null {
+  return jobPhaseView(phase).flow === null ? null : source;
+}
+
 /**
  * Lean's `openJob`: the job of an asynchronous continuation of `element` in `scope` at `phase` (PLAN:J design D), a
  * subscription on the element's job counter, due on arrival as CIB creates it without a due date. The element is one the
  * scope occurrence's level declares, or a boundary of one, which leaves in its host's scope occurrence, never the host's
  * own (R-36's D9), each read off the element the program finds under the child's identity, as every other reading of a
- * boundary's host. Any other is an invariant failure, never a job placed elsewhere.
+ * boundary's host. Any other is an invariant failure, never a job placed elsewhere. A job that releases a flow persists
+ * `source` on its anchor (`released`), which the token its run releases names (`leaveSource`, R-18's A1); a source the
+ * commit could not number (`sourceTabled`) is an invariant failure.
  */
-function openJob(ctx: Ctx, scope: ScopeOccurrenceId, state: State, element: ElementId, phase: JobPhase): Outcome {
+function openJob(
+  ctx: Ctx, scope: ScopeOccurrenceId, source: FlowSource | null, state: State, element: ElementId, phase: JobPhase,
+): Outcome {
   const declares = (child: Element): boolean => {
     const found = programElement(ctx.program, elementHeader(child).id);
     return found !== null && elementDeclares(found, element);
   };
   if (!childrenOf(state, ctx.program, scope).some(declares)) return semanticFailure(SemanticCause.Invariant, "job-unplaced");
+  const released = jobSource(source, phase);
+  if (released !== null && !sourceTabled(state, released)) return semanticFailure(SemanticCause.Invariant, "job-source-unnumbered");
   const priority = jobPriority(ctx, evalContext(state, ctx.program, scope), programJobPrioritySource(ctx.program, element, false));
   if (!priority.ok) return failedWith(priority.failure);
   const detail = {
     phase, dueMs: state.logicalTimeMs, retries: null, failures: 0, ...(priority.value === null ? {} : { priority: priority.value }),
     cancellable: false, incidentHeld: false,
   };
-  return committed(openSubscription(state, { tag: OpenKindTag.Job, detail }, element, scope, { tag: ItemSiteTag.Job })[0]);
+  return committed(openSubscription(state, { tag: OpenKindTag.Job, detail }, element, scope, { tag: ItemSiteTag.Job }, released)[0]);
 }
 
 /** Open the jobs `jobs` one after another, stopping at the first failure. */
-function openJobs(ctx: Ctx, scope: ScopeOccurrenceId, state: State, jobs: readonly (readonly [ElementId, JobPhase])[]): Outcome {
+function openJobs(
+  ctx: Ctx, scope: ScopeOccurrenceId, source: FlowSource | null, state: State, jobs: readonly (readonly [ElementId, JobPhase])[],
+): Outcome {
   let current = state;
   for (const [element, phase] of jobs) {
-    const opened = openJob(ctx, scope, current, element, phase);
+    const opened = openJob(ctx, scope, source, current, element, phase);
     if (!opened.ok) return opened;
     current = opened.value;
   }
@@ -284,14 +299,14 @@ function leavesByJobs(ctx: Ctx, occurrence: Occurrence): boolean {
 
 /**
  * Lean's `leaveSource`: the source a token `occurrence` leaves by carries, which its flow's `take` listeners name (R-18):
- * an element occurrence's or a Multi-Instance body's own activation and role; `null` for an asynchronous continuation's
- * anchor, whose element's occurrence completed in an earlier commit, so a listener behind it is refused at admission
- * (`listener.execution.take.asyncAfter`) and no token names a wrong activation.
+ * an element occurrence's or a Multi-Instance body's own activation and role; for an `asyncAfter` job's anchor, the
+ * source of the occurrence whose completion opened the job (`released`), gone since, so CIB's take listener in the job
+ * names that activity instance (`PvmAtomicOperationTransitionNotifyListenerTake.java:27-29`).
  */
 export function leaveSource(occurrence: Occurrence): FlowSource | null {
   return activationRoleIsElement(occurrence.role) || activationRoleIsBody(occurrence.role)
     ? { activation: occurrence.activation, role: occurrence.role }
-    : null;
+    : occurrence.released;
 }
 
 /**
@@ -311,7 +326,7 @@ function leaveBy(ctx: Ctx, occurrence: Occurrence, flows: readonly FlowId[], sta
     const phases: readonly JobPhase[] = flows.length === 0 && programOutgoing(ctx.program, occurrence.element)?.length === 0
       ? [{ tag: JobPhaseTag.Finish }]
       : taking(last, flows.map((flow): JobPhase => ({ tag: JobPhaseTag.After, flow })));
-    return openJobs(ctx, occurrence.scope, state, phases.map((phase) => [occurrence.element, phase] as const));
+    return openJobs(ctx, occurrence.scope, leaveSource(occurrence), state, phases.map((phase) => [occurrence.element, phase] as const));
   }
   return committed(emit(state, queued(ctx, last, flows), occurrence.scope, leaveSource(occurrence)));
 }
@@ -325,7 +340,7 @@ function leaveBy(ctx: Ctx, occurrence: Occurrence, flows: readonly FlowId[], sta
  * occurrence, so no number is spent (R-72).
  */
 export function standBefore(ctx: Ctx, element: ElementId, incoming: FlowId | null, scope: ScopeOccurrenceId, state: State): Outcome {
-  return openJob(ctx, scope, state, element, { tag: JobPhaseTag.Before, incoming });
+  return openJob(ctx, scope, null, state, element, { tag: JobPhaseTag.Before, incoming });
 }
 
 /**

@@ -223,10 +223,10 @@ theorem AnchorsAwait.same {s t : State} (held : AnchorsAwait s) (occurrences : t
 /-- A reservation keeps `AnchorsAwait` where, if it is a job's anchor continuing into a body, the instance active in
 its scope occurrence awaits it. -/
 theorem AnchorsAwait.reserve {s : State} (held : AnchorsAwait s) (element : ElementId) (scope : ScopeOccurrenceId)
-    {role : ActivationRole} {continuation : Continuation}
+    {role : ActivationRole} {continuation : Continuation} {released : Option FlowSource}
     (awaits : role = .job → ∀ body, continuation = .multiInstance body → Laws.MultiInstance.SlotAwaits s scope body) :
-    AnchorsAwait (s.reserve element scope role continuation).1 := fun o member job body into => by
-  have reserves := Laws.State.reserve_reserves s element scope role continuation
+    AnchorsAwait (s.reserve element scope role continuation released).1 := fun o member job body into => by
+  have reserves := Laws.State.reserve_reserves s element scope role continuation released
   rcases reserves.mem_occurrences member with old | new
   · exact (held o old job body into).congr (by rw [reserves.slots])
   · subst new
@@ -259,7 +259,7 @@ theorem anchorsAwait_frame (program : Program) : FrameAlongside program AnchorsA
 (`InstanceReserved.awaits`); a queued occurrence, compensation or raise and a Call's entry move neither the
 occurrences nor the slot. -/
 theorem anchorsAwait_occursAlongside (program : Program) : OccursAlongside program AnchorsAwait where
-  reserve _ element scope _ _ _ _ on _ held := held.reserve element scope fun job body into => by
+  reserve _ element scope _ _ _ _ _ on _ held := held.reserve element scope fun job body into => by
     rcases on with ⟨roled, -⟩ | ⟨-, flows⟩ | ⟨named, same, reserved⟩
     · exact absurd (roled.symm.trans job) Laws.State.element_ne_job
     · exact absurd (flows.symm.trans into) (Laws.Step.flow_ne_multiInstance body)

@@ -291,8 +291,8 @@ theorem openItem_wellFormed {s : State} (formed : WellFormed program s) (kind : 
 
 /-- Where a job anchored on a fresh reservation stands. -/
 theorem Reserves.jobPlace {before after : State} {element : ElementId} {scope : ScopeOccurrenceId} {reserved : Occurrence}
-    {counter : ActivationRole} {continuation : Continuation}
-    (reserves : Reserves before after element scope reserved counter continuation) : Laws.State.jobPlace reserved =
+    {counter : ActivationRole} {continuation : Continuation} {released : Option FlowSource}
+    (reserves : Reserves before after element scope reserved counter continuation released) : Laws.State.jobPlace reserved =
       placeFor counter continuation scope := by
   rw [Laws.State.jobPlace, reserves.role, reserves.continued, reserves.placed]
 
@@ -308,18 +308,22 @@ theorem openSubscription_wellFormed {s : State} (formed : WellFormed program s) 
     (fits : SiteFits program site kind element)
     (unwaited : site = .wait → kind.view.signal = none := by intro; simp)
     (placed : site = .start → ∃ child ∈ declaredAt program s scope,
-      StartsUnder program element child.header.id := by intro site; cases site) :
-    WellFormed program (s.openSubscription kind element scope site).1 := by
-  rw [openSubscription_eq s kind element scope site]
+      StartsUnder program element child.header.id := by intro site; cases site)
+    (released : Option FlowSource := none)
+    (numbered : ∀ source, released = some source → ∀ unit index, source.activation = .fresh unit index →
+      ∃ slot, s.issued[Issue.fresh unit index]? = some (.activation slot) := by intro _ named; cases named) :
+    WellFormed program (s.openSubscription kind element scope site released).1 := by
+  rw [openSubscription_eq s kind element scope site released]
   -- The item's kind is the one a job created under its definition's suspension takes, which keeps these premises.
   obtain ⟨waits, sited, timedRole, ⟨jobStands, fits⟩⟩ := created_premises (s.definitionSuspended scope) waits sited timedRole jobStands fits
   have unwaited := fun waited => created_unsignalled (s.definitionSuspended scope) element (unwaited waited)
   generalize kind.created (s.definitionSuspended scope) element = kind at waits sited timedRole jobStands fits unwaited
-  have reserves := reserve_reserves s element scope site.role
+  have reserves := reserve_reserves s element scope site.role .flow released
   have unbodied : site.role ≠ .multiInstanceBody := role_ne_body site
   obtain ⟨reserved, unnamed⟩ := reserves.wellFormed formed .flow stands (reserves.busy formed.busy formed.distinct.occurrencesKeyed)
-    (reserves.reach formed.reach) (reserve_refs formed.refs element scope site.role) (fun _ => role_cases site) unbodied
-  generalize s.reserve element scope site.role = pair at reserves reserved unnamed
+    (reserves.reach formed.reach) (reserve_refs formed.refs element scope site.role .flow released) (fun _ => role_cases site)
+    unbodied numbered
+  generalize s.reserve element scope site.role .flow released = pair at reserves reserved unnamed
   obtain ⟨t, reservation⟩ := pair
   dsimp only at reserves reserved unnamed ⊢
   have positioned := issue_wellFormed reserved .position nofun
@@ -377,10 +381,14 @@ theorem openSubscription_wellFormed {s : State} (formed : WellFormed program s) 
 flows in a scope occurrence that stands, keeps a state well-formed; a Signal delivery job stands at its own site. -/
 theorem openJob_wellFormed {s : State} (formed : WellFormed program s) (detail : JobDetail) (element : ElementId)
     {scope : ScopeOccurrenceId} (stands : scope ∈ scopeIds s)
-    (placed : detail.phase.Stands program element (placeFor .job .flow scope)) (undelivered : detail.phase ≠ .delivery) :
-    WellFormed program (s.openSubscription (.job detail) element scope .job).1 :=
-  openSubscription_wellFormed formed _ element stands (fun _ none => by simp at none) (job_awaits _) (job_sited _ _)
+    (placed : detail.phase.Stands program element (placeFor .job .flow scope)) (undelivered : detail.phase ≠ .delivery)
+    (released : Option FlowSource := none)
+    (numbered : ∀ source, released = some source → ∀ unit index, source.activation = .fresh unit index →
+      ∃ slot, s.issued[Issue.fresh unit index]? = some (.activation slot) := by intro _ named; cases named) :
+    WellFormed program (s.openSubscription (.job detail) element scope .job released).1 :=
+  openSubscription_wellFormed formed _ element stands (site := .job) (fun _ none => by simp at none) (job_awaits _) (job_sited _ _)
     (fun _ found => by rw [job_view] at found; cases found; rw [role_job]; exact placed) (fits := ⟨_, rfl, undelivered⟩)
+    (released := released) (numbered := numbered)
 
 /-- A Multi-Instance instance staged behind its job (R-01) in a scope occurrence that stands keeps a state
 well-formed: its reservation is fresh, continues into the issued body `body`, and carries only its job. -/

@@ -180,14 +180,14 @@ theorem recorded_fixed {run : MultiInstanceRun} {index : Nat} {scope : ScopeOccu
 /-- A reservation keeps `Unstarted`: it moves the occurrences as `Laws.Step.EndsStep` says and keeps the draft's starts. -/
 theorem Unstarted.reserve {program : Program} {b s : State} {element : ElementId} {scope : ScopeOccurrenceId}
     (kept : Unstarted b s) (formed : WellFormed program s) (stands : scope ∈ Laws.State.scopeIds s)
-    (role : ActivationRole := .element) (continuation : Continuation := .flow) : Unstarted b (s.reserve element scope role continuation).1 :=
-  kept.move (.ofEnds (Laws.Step.reserve_frame formed element stands role continuation)
-    (congrArg (·.started) (Laws.State.reserve_reserves s element scope role continuation).draft))
+    (role : ActivationRole := .element) (continuation : Continuation := .flow) (released : Option FlowSource := none) : Unstarted b (s.reserve element scope role continuation released).1 :=
+  kept.move (.ofEnds (Laws.Step.reserve_frame formed element stands role continuation released)
+    (congrArg (·.started) (Laws.State.reserve_reserves s element scope role continuation released).draft))
 
 /-- A reservation keeps `Snapshots`: it keeps every body's record. -/
 theorem Snapshots.reserve {b s : State} (kept : Snapshots b s) (element : ElementId) (scope : ScopeOccurrenceId)
-    (role : ActivationRole := .element) (continuation : Continuation := .flow) : Snapshots b (s.reserve element scope role continuation).1 :=
-  kept.shrink fun _ inside => (Laws.State.reserve_reserves s element scope role continuation).slots ▸ inside
+    (role : ActivationRole := .element) (continuation : Continuation := .flow) (released : Option FlowSource := none) : Snapshots b (s.reserve element scope role continuation released).1 :=
+  kept.shrink fun _ inside => (Laws.State.reserve_reserves s element scope role continuation released).slots ▸ inside
 
 /-- What `Unstarted` reads: the occurrences, what their keys are named by, and the draft's starts. -/
 def unstartedReads : List Clause := [.occurrences, .scopeMap, .instanceId, .scopeOrdinals, .occurrenceOrdinals, .table, .started]
@@ -250,8 +250,8 @@ theorem since_frameAlongside (b : State) (program : Program) :
 `Laws.Step.EndsStep` says, keep the draft's starts and keep every body's record. -/
 theorem since_occursAlongside (b : State) (program : Program) :
     OccursAlongside program fun s => Unstarted b s ∧ Snapshots b s where
-  reserve _ element scope role continuation formed stands _ _ kept :=
-    ⟨kept.1.reserve formed stands.mem role continuation, kept.2.reserve element scope role continuation⟩
+  reserve _ element scope role continuation released formed stands _ _ kept :=
+    ⟨kept.1.reserve formed stands.mem role continuation released, kept.2.reserve element scope role continuation released⟩
   occur s _ _ _ _ _ _ _ _ kept := by
     rw [Laws.State.signal_eq]
     exact ⟨kept.1.move (.same rfl rfl rfl (.refl _) rfl), kept.2.same rfl⟩

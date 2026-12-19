@@ -64,10 +64,10 @@ kept `WellFormed` and `rel` (`Laws.State.BegunFrom`, `Laws.State.RaisesFrom`); a
 Activity the program declares, that owns no called root yet (`Laws.Work.WorkOps.enterCalled`). -/
 structure OccursAlongside (program : Program) (rel : State → Prop) : Prop where
   /-- A reservation on the counter `role` (`ReservationAdmitted`). -/
-  reserve : ∀ s element scope role continuation, WellFormed program s → Laws.Step.ScopeStands s scope →
+  reserve : ∀ s element scope role continuation released, WellFormed program s → Laws.Step.ScopeStands s scope →
     ReservationAdmitted program s element scope role continuation →
     Laws.Flow.Anchored (fun t => WellFormed program t ∧ rel t) program s element scope → rel s →
-    rel (s.reserve element scope role continuation).1
+    rel (s.reserve element scope role continuation released).1
   occur : ∀ s element scope leave writes rule, WellFormed program s →
     (BoundaryOf program element ∨ PendingIn rel element) →
     Laws.Flow.OccurAnchored (fun t => WellFormed program t ∧ rel t) program s element scope leave → rel s →
@@ -668,7 +668,7 @@ theorem FrameAlongside.openSubscription {program : Program} (side : FrameAlongsi
     (anchored : Laws.Flow.Anchored (fun t => WellFormed program t ∧ rel t) program s element scope) :
     rel (s.openSubscription kind element scope site).1 := by
   refine side.frame (s.reserve element scope).1 _ ?_
-    (occurs.reserve s element scope .element .flow formed stands (.inl ⟨rfl, rfl, reservable⟩) anchored kept)
+    (occurs.reserve s element scope .element .flow none formed stands (.inl ⟨rfl, rfl, reservable⟩) anchored kept)
   rw [Laws.State.openSubscription_eq, subscribed, Laws.State.putItem_eq]
   have fresh := Laws.State.reserve_reserves s element scope |>.issuer formed.issuer
   exact .same (table := Laws.State.TableGrows.insert_insert fresh rfl) (idle := .unmark rfl rfl fun _ inside => inside)
@@ -679,12 +679,13 @@ theorem FrameAlongside.openJob {program : Program} {srel : State → Prop} (side
     (occurs : OccursAlongside program rel) {s : State} (formed : WellFormed program s) (kept : rel s)
     (kind : OpenKind) (element : ElementId) (scope : ScopeOccurrenceId) (site : ItemSite) (numbered : site.role = .job)
     (stands : Laws.Step.ScopeStands s scope)
-    (anchored : Laws.Flow.Anchored (fun t => WellFormed program t ∧ rel t) program s element scope) :
-    rel (s.openSubscription kind element scope site).1 := by
-  refine side.frame (s.reserve element scope .job).1 _ ?_
-    (occurs.reserve s element scope .job .flow formed stands (.inr (.inl ⟨rfl, rfl⟩)) anchored kept)
-  rw [Laws.State.openSubscription_eq s kind element scope site, numbered, Laws.State.putItem_eq]
-  have fresh := Laws.State.reserve_reserves s element scope .job |>.issuer formed.issuer
+    (anchored : Laws.Flow.Anchored (fun t => WellFormed program t ∧ rel t) program s element scope)
+    (released : Option FlowSource := none) :
+    rel (s.openSubscription kind element scope site released).1 := by
+  refine side.frame (s.reserve element scope .job .flow released).1 _ ?_
+    (occurs.reserve s element scope .job .flow released formed stands (.inr (.inl ⟨rfl, rfl⟩)) anchored kept)
+  rw [Laws.State.openSubscription_eq s kind element scope site released, numbered, Laws.State.putItem_eq]
+  have fresh := Laws.State.reserve_reserves s element scope .job .flow released |>.issuer formed.issuer
   exact .same (table := Laws.State.TableGrows.insert_insert fresh rfl) (idle := .unmark rfl rfl fun _ inside => inside)
     (reachStep := .shift _ _ rfl rfl (by simp only [Laws.State.reachReported_def]))
 
@@ -711,7 +712,7 @@ def InstancesAlongside (program : Program) (rel : State → Prop) : Prop :=
 
 theorem OccursAlongside.instances {program : Program} (occurs : OccursAlongside program rel) :
     InstancesAlongside program rel := fun s element scope body role formed reserved stands =>
-  occurs.reserve s element scope role (.multiInstance body) formed stands (.inr (.inr ⟨body, rfl, reserved⟩))
+  occurs.reserve s element scope role (.multiInstance body) none formed stands (.inr (.inr ⟨body, rfl, reserved⟩))
 
 /-- A staged instance (R-01) is a reservation of its looping element, continuing into its body, an issue and an
 added item: past the reservation, the frame. -/

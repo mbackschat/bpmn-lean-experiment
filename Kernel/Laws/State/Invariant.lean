@@ -493,6 +493,12 @@ structure RenameCovered (s : State) : Prop where
   /-- A fresh activation of an occurrence is in the issue table (`State.activate`), so the commit numbers it. -/
   activations : ∀ occurrence ∈ s.occurrences, ∀ unit index, occurrence.activation = .fresh unit index →
     ∃ slot, s.issued[Issue.fresh unit index]? = some (.activation slot)
+  /-- The source an anchor persists (`Occurrence.released`, R-18's A1) is numbered where its anchor is, and a pending one
+  is an activation in the issue table, as `activations` says of an occurrence's own, so the commit numbers it with the
+  occurrence that completed. -/
+  released : ∀ occurrence ∈ s.occurrences, ∀ source, occurrence.released = some source →
+    (occurrence.id.ordinal.isFresh = false → source.activation.isFresh = false) ∧
+    ∀ unit index, source.activation = .fresh unit index → ∃ slot, s.issued[Issue.fresh unit index]? = some (.activation slot)
   /-- A fresh order position of an open item is in the issue table (`State.issuePosition`), as `IssuedBelow.positions`
   says of a scope occurrence's. -/
   itemPositions : ∀ item ∈ itemList s.openItems, ∀ unit index, item.position = .fresh unit index →

@@ -97,11 +97,11 @@ theorem unmoved_queued (moved : Unmoved s t) {request : BeginRequest} (inside : 
 
 /-- A reservation keeps `Continued`: it continues by its flows, or into an issued body (R-01's staged instance). -/
 theorem Continued.reserve {program : Program} (formed : WellFormed program s) (kept : Continued s) (element : ElementId)
-    (scope : ScopeOccurrenceId) (role : ActivationRole := .element) (continuation : Continuation := .flow)
+    (scope : ScopeOccurrenceId) (role : ActivationRole := .element) (continuation : Continuation := .flow) (released : Option FlowSource := none)
     (continues : ∀ body, continuation = .multiInstance body → Laws.State.OccurrenceIssued s body :=
       by exact fun body same => absurd same (Laws.Step.flow_ne_multiInstance body)) :
-    Continued (s.reserve element scope role continuation).1 := by
-  have reserves := Laws.State.reserve_reserves s element scope role continuation
+    Continued (s.reserve element scope role continuation released).1 := by
+  have reserves := Laws.State.reserve_reserves s element scope role continuation released
   have grows := reserves.occurrenceGrows formed.issuer
   refine ⟨fun o inside body on => ?_, fun request inside body on => grows _ (kept.queued request
     (inside.shrink (fun _ held => reserves.signals ▸ held) fun _ held => reserves.tokens ▸ held) body on)⟩
@@ -225,8 +225,8 @@ theorem continued_stores (program : Program) : StoresAlongside program Continued
 
 /-- Subscriptions' reservations, queued occurrences, compensations and raises, and a Call's entry keep `Continued`. -/
 theorem continued_occursAlongside (program : Program) : OccursAlongside program Continued where
-  reserve _ element scope role continuation formed _ on _ kept :=
-    kept.reserve formed element scope role continuation (Frame.reserve_continues on)
+  reserve _ element scope role continuation released formed _ on _ kept :=
+    kept.reserve formed element scope role continuation released (Frame.reserve_continues on)
   occur _ _ _ _ _ _ _ _ _ kept := kept.signal _
   compensate _ _ _ _ _ _ _ _ _ _ _ kept := kept.signal _
   throwCompensate _ _ _ _ _ _ _ _ _ _ kept := kept.signal _

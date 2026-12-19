@@ -228,15 +228,15 @@ theorem flowOps : Laws.Flow.FlowOps program (Laws.State.WellFormed program) wher
   openBefore _ element _ _ _ _ formed stands _ ends := by
     obtain ⟨entry, inside, named⟩ := stands
     exact Laws.State.openJob_wellFormed formed _ element (List.mem_map.mpr ⟨entry, inside, named⟩)
-      (Laws.State.stands_before.mpr ⟨rfl, ends⟩) nofun
-  openAfter _ element _ _ _ _ formed stands _ := by
+      (Laws.State.stands_before.mpr ⟨rfl, ends⟩) (by nofun)
+  openAfter _ element _ _ _ _ _ formed stands _ numbered := by
     obtain ⟨entry, inside, named⟩ := stands
     exact Laws.State.openJob_wellFormed formed _ element (List.mem_map.mpr ⟨entry, inside, named⟩)
-      (Laws.State.stands_after.mpr rfl) nofun
+      (Laws.State.stands_after.mpr rfl) (by nofun) _ fun _ held => Laws.State.sourceTabled_numbered (by simpa [held] using numbered)
   openFinish _ element _ _ _ formed stands _ outflowless := by
     obtain ⟨entry, inside, named⟩ := stands
     exact Laws.State.openJob_wellFormed formed _ element (List.mem_map.mpr ⟨entry, inside, named⟩)
-      (Laws.State.stands_finish.mpr ⟨rfl, outflowless⟩) nofun
+      (Laws.State.stands_finish.mpr ⟨rfl, outflowless⟩) (by nofun)
 
 /-- The gateway an arrival runs is the arriving occurrence's element (`Laws.Flow.GatewayOf`): its own, or the one a join
 wait's flow leads to, which a parked occurrence's record arrived at (`Laws.State.WellFormed.parkedRecord`). -/

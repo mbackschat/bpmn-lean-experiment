@@ -66,6 +66,9 @@ theorem RenameCovered.extend {before after : State} (covered : RenameCovered bef
   activations occurrence member unit index fresh :=
     let ⟨slot, tabled⟩ := covered.activations occurrence (occurrences occurrence member) unit index fresh
     ⟨slot, table _ _ tabled⟩
+  released occurrence member source named :=
+    let ⟨settled, tabled⟩ := covered.released occurrence (occurrences occurrence member) source named
+    ⟨settled, fun unit index fresh => let ⟨slot, held⟩ := tabled unit index fresh; ⟨slot, table _ _ held⟩⟩
   itemPositions item member unit index fresh := table _ _ (covered.itemPositions item (items item member) unit index fresh)
   items item member := covered.items item (items item member)
   held k v found :=
@@ -124,6 +127,7 @@ theorem RenameCovered.reitem {s : State} (covered : RenameCovered s) {items : Op
   occurrences := covered.occurrences
   continuations := covered.continuations
   activations := covered.activations
+  released := covered.released
   itemPositions item member unit index fresh := by
     obtain ⟨old, inside, -, ⟨position, -⟩⟩ := kept item member
     exact covered.itemPositions old inside unit index (position ▸ fresh)
@@ -162,7 +166,7 @@ theorem RenameCovered.putItem {s : State} (covered : RenameCovered s) (keyed : K
   rw [same]
   exact {
     scopes := covered.scopes, occurrences := covered.occurrences, continuations := covered.continuations
-    activations := covered.activations
+    activations := covered.activations, released := covered.released
     itemPositions := fun found member unit index isFresh => by
       rcases (mem_itemList_insert_fresh keyed fresh).mp member with old | rfl
       · exact covered.itemPositions found old unit index isFresh

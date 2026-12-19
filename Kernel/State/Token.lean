@@ -49,13 +49,6 @@ inductive DeferredAction where
   | cancel (target : CancelTarget)
   | place (site : PlacementSite) (ancestor : Option OccurrenceName) (variables locals : List (String × Value))
 
-/-- The occurrence a flow token's source left by it, by its activation and role (`Feature.Flow.leaveSource`): an
-element occurrence or a Multi-Instance body, whose `take` listeners name it (R-18), since that occurrence is gone by the
-time the token arrives. -/
-structure FlowSource where
-  activation : Issue
-  role : ActivationRole
-
 /-- One entry of a closure's queued work (`State.queuedTokens`, `State.batchTokens`), which `Kernel.Step` owns matching on: a
 token on a sequence flow inside a scope occurrence, with the occurrence that left by it (`source`,
 `Feature.Flow.leaveSource`), `none` where an asynchronous continuation's anchor left by it, a deferred begin, the request

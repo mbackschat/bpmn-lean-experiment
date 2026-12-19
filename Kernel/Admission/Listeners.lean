@@ -14,9 +14,7 @@ public section
 namespace Kernel.Admission.Listeners
 
 /-- What decides the refusal of a holder's listeners besides the listeners themselves: whether the holder is a process;
-whether it is a Sequence Flow whose source, an element or a boundary Event, leaves by an `asyncAfter` job, so that CIB
-runs its listeners in that job, which leaves a token that names no occurrence (`Feature.Flow.leaveSource`), whose
-activation a take listener's raise would name (R-18); whether it is a Sub-Process holding an Error Event Sub-Process, which CIB lets catch what the Sub-Process's own end
+whether it is a Sub-Process holding an Error Event Sub-Process, which CIB lets catch what the Sub-Process's own end
 listener raises; whether the element has a compensation handler, whose subscription CIB creates before the end
 listeners run; and whether an Error path maps the element's outputs (CIB-EXT-0016), which a catch writes before the
 kernel runs the end listeners of the element it cancels, where CIB runs them first (CIB-LIM-0191); and whether an End
@@ -24,7 +22,6 @@ Event that interrupts a flow scope enclosing the element can cancel it, whose en
 Event's own listeners and the kernel after them (CIB-LIM-0193). -/
 structure Site where
   process : Bool := false
-  behindJob : Bool := false
   ownErrorHandler : Bool := false
   compensated : Bool := false
   interruptedOutputs : Bool := false
@@ -59,7 +56,7 @@ def listenerHandlerRefusal (bounds : Bounds) (delegateRoot : Option String → O
   | none => none
 
 /-- The refusal of the `listeners` of one holder at `site`: a script listener first, wherever it stands, then a handler's
-attribute (`handlerRefusal`), then a process's, a flow's behind a job, an end listener whose error the Sub-Process could
+attribute (`handlerRefusal`), then a process's, an end listener whose error the Sub-Process could
 catch itself, which reruns its end listeners after its own Event Sub-Process completes it (D3, unwitnessed and able to
 loop), then an end listener a retained compensation follows, then one whose element's outputs an Error path maps, then
 one a flow-scope interruption can cancel, and every other. -/
@@ -70,7 +67,6 @@ def siteRefusal (bounds : Bounds) (delegateRoot : Option String → Option Strin
   else if listeners.any runsScript then some "listener.execution.script"
   else if let some code := listeners.findSome? (listenerHandlerRefusal bounds delegateRoot) then some code
   else if site.process then some "listener.execution.process"
-  else if site.behindJob then some "listener.execution.take.asyncAfter"
   else if ends && site.ownErrorHandler then some "listener.execution.eventSubProcess.error"
   else if ends && site.compensated then some "listener.execution.compensated"
   else if ends && site.interruptedOutputs then some "listener.execution.interruptedOutputs"

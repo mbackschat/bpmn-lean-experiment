@@ -122,13 +122,14 @@ const rows: Row[] = [
     mutate: (program) => ({ ...program, listeners: [handler("start")] }),
   },
   {
-    code: "listener.execution.take.asyncAfter",
+    // The job's anchor keeps its source (R-18's A1), so no site code of its own refuses it.
+    code: "listener.execution.profile",
     description: "a take listener behind its source's asyncAfter job",
     mutate: (program) => onFlow([handler(null)])(taskWith({ asyncAfter: true })(program)),
     control: taskWith({ asyncAfter: true }),
   },
   {
-    code: "listener.execution.take.asyncAfter",
+    code: "listener.execution.profile",
     description: "a take listener behind its boundary Event source's asyncAfter job",
     mutate: (program) => onBoundaryFlow(true, [handler(null)])(program),
     control: onBoundaryFlow(true, []),

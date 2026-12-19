@@ -132,6 +132,10 @@ def entryRows : List Field := [
   content ``Kernel.Occurrence.continuation,
   content ``Kernel.Occurrence.incoming,
   content ``Kernel.Occurrence.begun,
+  content ``Kernel.Occurrence.released,
+  -- `FlowSource`
+  content ``Kernel.FlowSource.activation,
+  content ``Kernel.FlowSource.role,
   -- `OpenItem`
   content ``Kernel.OpenItem.id,
   content ``Kernel.OpenItem.position,

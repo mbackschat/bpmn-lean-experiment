@@ -393,7 +393,9 @@ theorem compact_occurrence_eq (ran : compactSpec schedule start log s = .ok t) {
                  activation := commitRenaming schedule start log s old.activation
                  position := commitPositioning schedule start log s old.position
                  continuation := old.continuation.rekey (renameId (commitRenaming schedule start log s))
-                   (renameScope (commitRenaming schedule start log s)) } := by
+                   (renameScope (commitRenaming schedule start log s))
+                 released := old.released.map fun source =>
+                   { source with activation := commitRenaming schedule start log s source.activation } } := by
   obtain ⟨old, inside, rfl⟩ := compact_occurrenceRecord_of ran member
   exact ⟨old, inside, rfl⟩
 

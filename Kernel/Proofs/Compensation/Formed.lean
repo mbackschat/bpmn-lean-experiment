@@ -282,8 +282,8 @@ theorem Formed.enter {precedes : Compensable → Compensable → Prop} {program 
 /-- A reservation keeps `Formed`: it changes only the occurrences, the counter of its key and the issue counter. -/
 theorem Formed.reserve {precedes : Compensable → Compensable → Prop} {program : Program} {s : State}
     (formed : Formed precedes s) (well : WellFormed program s) (element : ElementId) (scope : ScopeOccurrenceId)
-    (role : ActivationRole := .element) (continuation : Continuation := .flow) : Formed precedes (s.reserve element scope role continuation).1 := by
-  have made := Laws.State.reserve_reserves s element scope role continuation
+    (role : ActivationRole := .element) (continuation : Continuation := .flow) (released : Option FlowSource := none) : Formed precedes (s.reserve element scope role continuation released).1 := by
+  have made := Laws.State.reserve_reserves s element scope role continuation released
   refine formed.shrink (fun x present _ => ⟨by rwa [scopeIds, made.scopes] at present, made.instances x⟩)
     (.of_same (congrArg (List.map ScopeOccurrence.id) made.scopes) made.scopeOrdinals (made.table well.issuer))
     (fun _ held => (made.activated well.activations).counted well.issuer held) (by rw [made.slots]; exact Laws.State.Keyed.Sub.refl _)
@@ -870,7 +870,7 @@ where a throw queues its compensation or raises: its trigger is fresh (`thrower_
 the thrower's, was issued. -/
 theorem formed_occursAlongside (program : Program) (precedes : Compensable → Compensable → Prop) :
     OccursAlongside program (Formed precedes) where
-  reserve s element scope role continuation well _ _ _ kept := kept.reserve well element scope role continuation
+  reserve s element scope role continuation released well _ _ _ kept := kept.reserve well element scope role continuation released
   occur _ _ _ _ _ _ _ _ _ kept := kept.signal _
   compensate s scope activity trigger leave element at_ resumed _ source _ kept :=
     formed_compensate program precedes s scope activity trigger leave element at_ resumed source kept
@@ -989,8 +989,8 @@ theorem groupsHeld_alongside (program : Program) : Alongside program GroupsHeld 
     runs := fun _ _ _ _ _ held => held }
 
 theorem groupsHeld_occurs (program : Program) : OccursAlongside program GroupsHeld where
-  reserve s element scope role continuation _ _ _ _ held :=
-    held.same (by rw [(Laws.State.reserve_reserves s element scope role continuation).slots])
+  reserve s element scope role continuation released _ _ _ _ held :=
+    held.same (by rw [(Laws.State.reserve_reserves s element scope role continuation released).slots])
   occur _ _ _ _ _ _ _ _ _ held := by rw [Laws.State.signal_eq]; exact held
   compensate _ _ _ _ _ _ _ _ _ _ _ held := by rw [Laws.State.signal_eq]; exact held
   throwCompensate _ _ _ _ _ _ _ _ _ _ held := by rw [Laws.State.signal_eq]; exact held

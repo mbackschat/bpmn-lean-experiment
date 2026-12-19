@@ -39,6 +39,13 @@ def Continuation.home? : Continuation → Option ScopeOccurrenceId
   | .flow => none
   | .multiInstance _ => none
 
+/-- The occurrence a flow token's source left by it, by its activation and role (`Feature.Flow.leaveSource`): an
+element occurrence or a Multi-Instance body, whose `take` listeners name it (R-18), since that occurrence is gone by the
+time the token arrives, or by an `asyncAfter` job's anchor that persists it (`Occurrence.released`). -/
+structure FlowSource where
+  activation : Issue
+  role : ActivationRole
+
 /-- One flow-node occurrence, from its issue until it ends. `activation` counts the activations of `element` in its
 process instance under `role`, from 1: a pending issue of the unit that began it (`State.activate`) until the commit
 numbers it on its counter in the closure's issue order (`Step.compact`). `incoming` is the flow the token arrived on, `none` for an occurrence no token
@@ -62,6 +69,10 @@ structure Occurrence where
   continuation : Continuation := .flow
   incoming : Option FlowId := none
   begun : Bool := true
+  /-- The source the token an `asyncAfter` job's anchor leaves by carries (`Feature.Flow.leaveSource`): the element
+  occurrence or Multi-Instance body whose completion opened the job, gone since, persisted across the commit that
+  numbers it (`State.openSubscription`, R-18's A1); `none` for every other occurrence. -/
+  released : Option FlowSource := none
 
 /-- A scope occurrence: the process instance (`element = none`), one activation of a Scope element, the root of a
 called process instance, whose `element` is the Call Activity and `calledInstance` the instance's identifier, a

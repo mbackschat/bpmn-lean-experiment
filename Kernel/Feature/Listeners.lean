@@ -175,10 +175,10 @@ occurrence `source` (`Token.flow`). They run in `scope` and write from it outwar
 takes the flow (`AbstractPvmAtomicOperationTransitionNotifyListenerTake.java:34-50`), and an error one raises is
 searched from `scope` with no host and no thrower: the source has left, so its boundaries do not see it. Its public
 origin is the source occurrence under its own counter, a Multi-Instance body's included, which CIB runs the take on
-once its instances are done. A flow left by an anchor carries no source (`Feature.Flow.leaveSource`), and admission
-refuses its listeners (`listener.execution.take.asyncAfter`). An ungated run that meets such a take with listeners ends
-`unsupported`, never a raise under a wrong activation: until the activation persists across the anchor's commit (R-18's
-A1), the kernel cannot name the one CIB's listener sees. -/
+once its instances are done, and, behind an `asyncAfter` job, the source the job's anchor kept (`Occurrence.released`),
+as CIB runs the take in the job under the source's execution (R-18's A1). Every token names its source, since only an
+element occurrence, a Multi-Instance body and such an anchor leave by flows (`Feature.Flow.leaveSource`), so a token
+without one is an invariant failure, never a raise under a wrong activation. -/
 def take (hooks : ListenersHooks) (ctx : Ctx) (flow : FlowId) (scope : ScopeOccurrenceId) (source : Option FlowSource)
     (state : State) : Except Failure (State × Listened) :=
   match ctx.program.flow? flow with
@@ -186,8 +186,7 @@ def take (hooks : ListenersHooks) (ctx : Ctx) (flow : FlowId) (scope : ScopeOccu
   | some taken =>
     if taken.listeners.isEmpty then .ok (state, .silent) else
     match source with
-    -- dynamic-only(mechanism CIB-LIM-0178): admission refuses the shape; an ungated run's take needs R-18's A1
-    | none => .error (.unsupported "listener-take-without-source")
+    | none => .error (.semanticFailure .invariant "listener-take-without-source")
     | some left => do
       match ← runAt hooks ctx (takenPlace hooks ctx taken scope left) .take [] 0 taken.listeners state with
       | (state, none, _) => .ok (state, .ran)

@@ -241,16 +241,27 @@ def endsByRerun (ctx : Ctx) (occurrence : Occurrence) (state : State) : Bool :=
   (ctx.program.element? occurrence.element).any (·.outgoing.isEmpty) &&
     ctx.rerunsOutputs state occurrence.element occurrence.scope occurrence.id
 
+/-- The source a job at `phase` persists on its anchor (`openJob`): `source` for one that releases a flow, none for any
+other. -/
+def jobSource (source : Option FlowSource) (phase : JobPhase) : Option FlowSource :=
+  if phase.view.flow.isSome then source else none
+
 /-- The job of an asynchronous continuation of `element` in `scope` at `phase` (PLAN:J design D): a subscription on the
 element's job counter, due on arrival as CIB creates it without a due date. The element is one the scope occurrence's
 level declares, or a boundary of one, which leaves in its host's scope occurrence, never the host's own (R-36's D9),
 each read off the element the program finds under the child's identity, as every other reading of a boundary's host.
 Any other is an invariant failure, never a job placed elsewhere. Its priority is evaluated as it is created
-(`Hooks.jobPriority`), in the scope occurrence it stands in, the arriving execution's. -/
-def openJob (ctx : Ctx) (scope : ScopeOccurrenceId) (state : State) (job : ElementId × JobPhase) : Outcome :=
+(`Hooks.jobPriority`), in the scope occurrence it stands in, the arriving execution's. A job that releases a flow
+(`JobPhase.after`) persists `source` on its anchor (`Occurrence.released`), the occurrence whose completion opened it,
+which the token its run releases names (`leaveSource`, R-18's A1); a source the commit could not number
+(`State.sourceTabled`) is an invariant failure, as every pending activation is in the issue table (`State.activate`). -/
+def openJob (ctx : Ctx) (scope : ScopeOccurrenceId) (source : Option FlowSource) (state : State)
+    (job : ElementId × JobPhase) : Outcome :=
   if (state.childrenOf ctx.program scope).any (fun child => (ctx.program.element? child.header.id).any (·.declares job.1)) then do
+    if !(jobSource source job.2).all state.sourceTabled then .error (.semanticFailure .invariant "job-source-unnumbered") else
     let priority ← jobPriority ctx (state.evalContext ctx.program scope) (ctx.program.jobPrioritySource job.1 false)
-    .ok (state.openSubscription (.job { phase := job.2, dueMs := state.logicalTimeMs, priority }) job.1 scope .job).1
+    .ok (state.openSubscription (.job { phase := job.2, dueMs := state.logicalTimeMs, priority }) job.1 scope .job
+      (jobSource source job.2)).1
   else .error (.semanticFailure .invariant "job-unplaced")
 
 /-- Whether `occurrence` leaves by its `asyncAfter` jobs (`leaveBy`): an occurrence of an element's own counter whose
@@ -266,12 +277,12 @@ def leavesByJobs (ctx : Ctx) (occurrence : Occurrence) : Bool :=
   | none => (ctx.program.boundary? occurrence.element).any (·.2.envelope.asyncAfter) && occurrence.role.isElement
 
 /-- The source a token `occurrence` leaves by carries (`Token.flow`), which its flow's `take` listeners name (R-18): an
-element occurrence's or a Multi-Instance body's own activation and role; `none` for an asynchronous continuation's
-anchor, whose element's occurrence completed in an earlier commit, so a listener behind it is refused at admission
-(`listener.execution.take.asyncAfter`) and no token names a wrong activation. -/
+element occurrence's or a Multi-Instance body's own activation and role; for an `asyncAfter` job's anchor, the source of
+the occurrence whose completion opened the job (`Occurrence.released`), gone since, so CIB's take listener in the job
+names that activity instance (`PvmAtomicOperationTransitionNotifyListenerTake.java:27-29`). -/
 def leaveSource (occurrence : Occurrence) : Option FlowSource :=
   if occurrence.role.isElement || occurrence.role.isBody then some { activation := occurrence.activation, role := occurrence.role }
-  else none
+  else occurrence.released
 
 /-- The flows `occurrence` leaves by, released in its scope occurrence: an occurrence that leaves by its `asyncAfter`
 jobs (`leavesByJobs`) leaves a job per flow instead (`JobPhase.after`), or, where its element or boundary has no
@@ -285,7 +296,7 @@ def leaveBy (ctx : Ctx) (occurrence : Occurrence) (flows : List FlowId) (state :
   if leavesByJobs ctx occurrence then
     let phases := if flows.isEmpty && (ctx.program.outgoing? occurrence.element).any (·.isEmpty) then [JobPhase.finish]
       else taking last (flows.map .after)
-    (phases.map (occurrence.element, ·)).foldlM (openJob ctx occurrence.scope) state
+    (phases.map (occurrence.element, ·)).foldlM (openJob ctx occurrence.scope (leaveSource occurrence)) state
   else .ok (state.emit (queued ctx last flows) occurrence.scope (leaveSource occurrence))
 
 /-- `Hooks.standBefore`: `element` stands its `asyncBefore` as a job (`JobPhase.before`) in place of its begin, where a
@@ -295,7 +306,7 @@ it ran their branches, and never for a take whose execution an earlier branch en
 a removal clears the token with its scope occurrence, so no number is spent (R-72). -/
 def standBefore (ctx : Ctx) (element : ElementId) (incoming : Option FlowId) (scope : ScopeOccurrenceId) (state : State) :
     Outcome :=
-  openJob ctx scope state (element, .before incoming)
+  openJob ctx scope none state (element, .before incoming)
 
 /-- `Hooks.outflow`: the only place flow tokens are added. An element's own selection is `ownFlows`, read after the
 completion's writes. An element with no outgoing flow ends its path, which rolls the command back where it ends its

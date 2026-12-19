@@ -380,12 +380,19 @@ theorem covers_occurrences (counted : CountersFrom start u) (issued : IssuedBelo
     obtain ⟨position, activation, continuation⟩ := covered.occurrences v (inside found) committed
     obtain ⟨scopeFix, idFix⟩ := renameId_issued (schedule := schedule) (start := start) (log := log) (issued.occurrences v (inside found)) committed
     rw [owned.occurrenceKeys v (inside found)] at scopeFix
+    have releasedFix : (v.released.map fun source =>
+        { source with activation := commitRenaming schedule start log u source.activation }) = v.released := by
+      cases held : v.released with
+      | none => rfl
+      | some source =>
+        show some { source with activation := _ } = some source
+        rw [rename_committed fixes ((covered.released v (inside found) source held).1 committed)]
     have same : renameOccurrence (commitRenaming schedule start log u) (commitPositioning schedule start log u)
         (commitRekey schedule start log u) v = v := by
       rw [renameOccurrence_eq]
-      show { v with id := _, scope := _, position := _, continuation := _, activation := _ } = v
+      show { v with id := _, scope := _, position := _, continuation := _, activation := _, released := _ } = v
       rw [idFix, scopeFix, rename_committed positions position, rekey_settled continuation,
-        rename_committed fixes activation]
+        rename_committed fixes activation, releasedFix]
     rw [same]
   · have named : v.id = k := distinct.occurrencesKeyed k v found
     subst named
@@ -808,7 +815,7 @@ theorem ordered_covered {state : State} (issued : IssuedBelow state) (settled : 
         covered.resumesIssued covered.runTriggers
       exact ⟨fun run member _ => all.1 run member, fun k record found _ => all.2 k record found⟩
   refine ⟨covered.scopes, covered.occurrences, fun o member => (covered.continuations o member).grow grows issuedGrows,
-    covered.activations, covered.itemPositions, covered.items,
+    covered.activations, covered.released, covered.itemPositions, covered.items,
     fun k v found => let ⟨same, standing, held⟩ := covered.held k v found; ⟨same, standing, issuedGrows _ held⟩,
     covered.bodies, fun k v found committed unmarked => ?_, fun _ queued => absurd queued (quiet_queued quiet),
     covered.runsStanding, covered.resumesIssued.grow grows fun _ member => member,
@@ -1021,7 +1028,7 @@ theorem compact_covered {t : State} (ran : compactSpec schedule start log u = .o
     fun found inside _ => ⟨committedOf _ fun unit index fresh =>
         let ⟨_, tabled⟩ := issuedAfter.occurrencePositions found inside unit index fresh; none _ _ tabled,
       activation found inside, continuation_committed empty (continued found inside)⟩,
-    continued, fun found inside unit index fresh => ?_, fun item inside unit index fresh => ?_,
+    continued, fun found inside unit index fresh => ?_, fun found inside source named => ?_, fun item inside unit index fresh => ?_,
     fun item inside _ => ⟨itemPosition item inside, fun host attached => ?_⟩, fun k v found => ?_, bodies,
     fun k v found _ _ => ⟨scopeFresh _ ?_, fun x kept => scopeFresh x (active_issued settled found kept)⟩,
     fun _ queued => absurd queued (quiet_queued quiet), standing, resumes, triggered, records,
@@ -1030,6 +1037,13 @@ theorem compact_covered {t : State} (ran : compactSpec schedule start log u = .o
     exact ordinal _ (same ▸ issuedAfter.occurrences occurrence present)
   · have committed := activation found inside
     rw [fresh, isFresh_fresh] at committed; cases committed
+  · obtain ⟨old, held, rfl⟩ := compact_occurrence_eq ran inside
+    obtain ⟨was, wasHeld, rfl⟩ := Option.map_eq_some_iff.mp named
+    have committed : (commitRenaming schedule start log u was.activation).isFresh = false :=
+      renamed _ fun unit index same => let ⟨_, tabled⟩ := (covered.released old held was wasHeld).2 unit index same; ⟨_, tabled⟩
+    refine ⟨fun _ => committed, fun unit index fresh => ?_⟩
+    rw [show commitRenaming schedule start log u was.activation = .fresh unit index from fresh, isFresh_fresh] at committed
+    cases committed
   · have committed := itemPosition item inside
     rw [fresh, isFresh_fresh] at committed; cases committed
   · obtain ⟨occurrence, present, same, -⟩ := owned.attachments item inside host attached

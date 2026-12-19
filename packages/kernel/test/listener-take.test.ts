@@ -4,9 +4,8 @@
  * target begins or stands its `asyncBefore` job, as CIB takes a transition after the source's scope is destroyed and
  * before the target's is created (`PvmAtomicOperationTransitionDestroyScope.java:49-135`). The listeners write from the
  * token's scope occurrence, their writes are offered to the open items, and a raise is searched from that scope
- * occurrence under the leaving occurrence's name. A token left by an anchor or a Multi-Instance body names no element
- * occurrence, admission refuses its flow's listeners, and an ungated run that meets one ends unsupported rather than
- * raise under a wrong activation. Admission refuses every listener until listener admission opens, so every step here
+ * occurrence under the leaving occurrence's name: an element occurrence's, a Multi-Instance body's, or, for a token an
+ * `asyncAfter` job's anchor leaves by, the source the anchor kept. Admission refuses every listener until listener admission opens, so every step here
  * runs ungated; the expectations are the contract's, not CIB answers.
  *
  * `Start -> T -> N -> End`, `T` and `N` User Tasks under the JUEL evaluator and CIB's output context; `N`'s input reads
@@ -19,8 +18,8 @@ import { decodeProgram, hostViewJson, step, stimulusFromJson, valuesOf } from ".
 import type { Program, State } from "@bpmn-lean/kernel";
 
 import {
-  activity, append, base, end, eventSubProcess, flow, gateway, juel, loop, mapping, model, scope, start, task, userWork, variable,
-  wired, withEventSubProcessStart, withFlows, withOptions,
+  activity, append, base, boundary, duration, end, eventEnvelope, eventSubProcess, flow, gateway, juel, loop, mapping, model, scope,
+  start, task, userWork, variable, wired, withEventSubProcessStart, withFlows, withOptions,
 } from "./admission-refusal-support.ts";
 import type { Json } from "./admission-refusal-support.ts";
 import { driveFrom, instance } from "./compensation-support.ts";
@@ -158,14 +157,53 @@ test("a fork into a plain and an asyncBefore target runs each flow's take listen
   assert.equal(began(outcome.value, "M"), false);
 });
 
-test("a take listener behind its source's asyncAfter job, run ungated, ends unsupported and names no activation", () => {
-  // The job's anchor carries no source (`leaveSource`): the arrival ends unsupported rather than raise under the anchor's issue.
+test("a take listener behind its source's asyncAfter job runs in the job's run, and its raise names the source", () => {
+  // CIB takes the transition inside the job (`PvmAtomicOperationTransitionNotifyListenerTake` is async on `asyncAfter`),
+  // under the source activity's execution, so the job's anchor keeps the source (`Occurrence.released`, R-18's A1).
   const raw = json([take()], { asyncAfter: true });
-  const fire: Json = { kind: "timerFire", logicalTimeMs: 0, occurrence: { processInstanceId: instance, elementId: "T", activation: 1, role: "job" } };
+  const fire = (answers: Json[] = []): Json => ({ kind: "timerFire", logicalTimeMs: 0,
+    occurrence: { processInstanceId: instance, elementId: "T", activation: 1, role: "job" }, answers });
   const complete: Json = { kind: "command", occurrence: { processInstanceId: instance, elementId: "T", activation: 1 },
     action: { kind: "completeUserTask", values: [] } };
-  assert.deepEqual(driveFrom(raw, [], complete, fire),
-    { ok: false, failure: { tag: "unsupported", code: "listener-take-without-source" } });
+  assert.ok(driveFrom(raw, [], complete).ok);
+  const asked = driveFrom(raw, [], complete, fire());
+  assert.ok(!asked.ok && asked.failure.tag === "request", JSON.stringify(asked));
+  const payload = (asked.failure as unknown as { request: { payload: { key: string; holder: string; event: string; position: number } } })
+    .request.payload;
+  assert.deepEqual([payload.holder, payload.event, payload.position], ["f2", "take", 0]);
+  const answered = (reply: Json) => driveFrom(raw, [], complete, fire([{ kind: "listener",
+    request: { key: payload.key, holder: "f2", event: "take", position: 0, bindings: [] }, answer: reply }]));
+  const ran = answered(writes("y", integer(5)));
+  assert.ok(ran.ok, JSON.stringify(ran));
+  const keyed = decoded(raw);
+  assert.deepEqual(openOf(keyed, ran.value).map((wait) => wait.userTask?.inputs), [[{ name: "seen", value: integer(5) }]]);
+  const raised = answered({ kind: "raised", code: "E1", message: "m", operations: [] });
+  assert.ok(raised.ok, JSON.stringify(raised));
+  const failure = (hostViewJson(keyed, raised.value) as { failure?: { occurrence?: unknown } }).failure;
+  assert.deepEqual(failure?.occurrence, { processInstanceId: instance, elementId: "T", activation: 1 });
+});
+
+test("a take listener behind a boundary Event's asyncAfter job runs in the job's run, and its raise names the boundary", () => {
+  // CIB creates the boundary's job per transition as an Activity's (`PvmAtomicOperationTransitionDestroyScope.java:96-135`),
+  // so its take runs in the job under the boundary's execution, kept on the anchor as an element's is.
+  const raw = json([], { boundaries: [boundary("B", duration("PT5S"), { outgoing: ["f4"], envelope: eventEnvelope({ asyncAfter: true }) })] },
+    [activity("M", userWork(), { incoming: ["f4"], outgoing: ["f5"] }), end("ME")],
+    [{ ...flow("f4", "B", "M"), listeners: [take()] }, flow("f5", "M", "ME")]);
+  const fired: Json = { kind: "timerFire", logicalTimeMs: 5000, occurrence: { processInstanceId: instance, elementId: "B", activation: 1 } };
+  const runJob = (answers: Json[] = []): Json => ({ kind: "timerFire", logicalTimeMs: 5000,
+    occurrence: { processInstanceId: instance, elementId: "B", activation: 1, role: "job" }, answers });
+  assert.ok(driveFrom(raw, [], fired).ok);
+  const asked = driveFrom(raw, [], fired, runJob());
+  assert.ok(!asked.ok && asked.failure.tag === "request", JSON.stringify(asked));
+  const payload = (asked.failure as unknown as { request: { payload: { key: string; holder: string; event: string; position: number } } })
+    .request.payload;
+  assert.deepEqual([payload.holder, payload.event, payload.position], ["f4", "take", 0]);
+  const raised = driveFrom(raw, [], fired, runJob([{ kind: "listener",
+    request: { key: payload.key, holder: "f4", event: "take", position: 0, bindings: [] },
+    answer: { kind: "raised", code: "E1", message: "m", operations: [] } }]));
+  assert.ok(raised.ok, JSON.stringify(raised));
+  const failure = (hostViewJson(decoded(raw), raised.value) as { failure?: { occurrence?: unknown } }).failure;
+  assert.deepEqual(failure?.occurrence, { processInstanceId: instance, elementId: "B", activation: 1 });
 });
 
 test("a take listener on a flow a Multi-Instance element leaves by runs once, after its last instance, under the body's name", () => {

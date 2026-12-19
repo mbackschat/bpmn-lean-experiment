@@ -18,7 +18,7 @@ import {
   requested, roleMember, root, scopeSource, signal, SignalTag, type State, visible, type WriteSource,
   WriteSourceTag, keyOf, markEndRaised, orderedEntries, orderedErase, orderedHas, orderedInsert, type RemovedFrame, scopeParent, stands,
   type OccurrenceId, type VariableOp,
-  type FlowSource,
+  type FlowSource, SemanticCause, semanticFailure,
 } from "../state.js";
 
 /**
@@ -238,17 +238,16 @@ export function listen(
 /**
  * Lean's `take`: `Hooks.take`, the take listeners of `flow`, whose token stands in the scope occurrence `scope`, left by
  * the occurrence `source`, a Multi-Instance body included. They run and write in `scope`, and an error one raises is
- * searched from `scope` with no host and no thrower, named after `source` under its own counter; a flow left by an anchor
- * carries no source, and admission refuses its listeners, so an ungated take with listeners there ends unsupported:
- * until R-18's A1 the kernel cannot name the activation CIB's listener sees.
+ * searched from `scope` with no host and no thrower, named after `source` under its own counter; behind an `asyncAfter`
+ * job, `source` is the one the job's anchor kept (`released`, R-18's A1). Every token names its source, so a token
+ * without one is an invariant failure.
  */
 export function take(
   hooks: ListenersHooks, ctx: Ctx, flow: FlowId, scope: ScopeOccurrenceId, source: FlowSource | null, state: State,
 ): Result<readonly [State, Listened]> {
   const taken = programFlow(ctx.program, flow);
   if (taken === null || taken.listeners.length === 0) return committed([state, Listened.Silent] as const);
-  // dynamic-only(mechanism CIB-LIM-0178): admission refuses the shape; an ungated run's take needs R-18's A1
-  if (source === null) return failed(FailureTag.Unsupported, "listener-take-without-source");
+  if (source === null) return semanticFailure(SemanticCause.Invariant, "listener-take-without-source");
   const ran = runAt(
     hooks, ctx, (current) => takenPlace(hooks, ctx, taken, scope, source, current), ListenerEvent.Take, [], 0, taken.listeners, state,
   );

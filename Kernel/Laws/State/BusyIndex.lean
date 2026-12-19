@@ -460,7 +460,7 @@ theorem initial_busy (instanceId : String) (variables : List (String × Value)) 
 /-- A reservation adds an unbegun occurrence, which keeps nothing busy, under a key no occurrence holds, or nothing. -/
 theorem Reserves.busy {before after : State} {element : ElementId} {scope : ScopeOccurrenceId} {reserved : Occurrence}
     (counted : BusyCounted before) (keyed : OccurrencesKeyed before.occurrenceMap)
-    {counter : ActivationRole} {continuation : Continuation} (reserves : Reserves before after element scope reserved counter continuation) : BusyCounted after := by
+    {counter : ActivationRole} {continuation : Continuation} {released : Option FlowSource} (reserves : Reserves before after element scope reserved counter continuation released) : BusyCounted after := by
   refine counted.shift [] [] (by rw [reserves.busyCount, busyMark_nil, busyUnmark_nil]) fun x => ?_
   have occurrences : ((values after.occurrenceMap).flatMap Occurrence.busy).count x =
       ((values before.occurrenceMap).flatMap Occurrence.busy).count x := by

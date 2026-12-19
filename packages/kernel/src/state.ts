@@ -51,11 +51,11 @@ export { type InstanceFailure, type Origin, type Raised, raisedIsCancel, RaisedT
 import { type Fired, FiredTag, type WriteEvent } from "./state/fired.js";
 export { type Fired, FiredTag, type WriteEvent };
 import {
-  type BeginRequest, beginRequest, type CancelTarget, CancelTargetTag, type DeferredAction, DeferredActionTag, type FlowSource, type Token, tokenArrivalFlow, tokenReach,
+  type BeginRequest, beginRequest, type CancelTarget, CancelTargetTag, type DeferredAction, DeferredActionTag, type Token, tokenArrivalFlow, tokenReach,
   TokenTag,
 } from "./state/token.js";
 export {
-  type BeginRequest, beginRequest, type CancelTarget, CancelTargetTag, type DeferredAction, DeferredActionTag, type FlowSource, type Token, tokenArrivalFlow, tokenReach,
+  type BeginRequest, beginRequest, type CancelTarget, CancelTargetTag, type DeferredAction, DeferredActionTag, type Token, tokenArrivalFlow, tokenReach,
   TokenTag,
 };
 import {
@@ -87,16 +87,18 @@ export {
 import {
   ActivationRole, childScope, compareInstanceName, compareIssue, compareOccurrenceId, compareScopeOccurrenceId, compareUnitKey, type InstanceName, type Issue,
   occurrenceId, type OccurrenceId, occurrenceIdParts, occurrenceIdScope, type OccurrenceKey, type OccurrenceName, rootScope, sameInstanceName, scopeParent, type ScopeSlot,
-  freshIssueOf, signalUnit, tokenUnit, type UnitKey,
+  freshIssue, freshIssueOf, signalUnit, tokenUnit, type UnitKey,
 } from "./state/key.js";
 import {
-  type Continuation, ContinuationTag, continuationBody, continuationHome, flowContinuation, type Occurrence, type OccurrenceMap, type ScopeMap, type ScopeOccurrence,
+  type Continuation, ContinuationTag, continuationBody, continuationHome, flowContinuation, type FlowSource, type Occurrence, type OccurrenceMap, type ScopeMap,
+  type ScopeOccurrence,
   scopeOccurrenceParent, insertOccurrence, insertScope, occurrenceList, occurrenceMapOf, scopeList, scopeMapOf, itemOrdinalsOf, slotOrdinalsOf,
   type OrderedMap, orderedAny, orderedEntries, orderedErase, orderedGet, orderedHas, orderedInsert, orderedInsertIfNew, orderedPut, orderedSize,
   orderedFilter, orderedFind, orderedSelect, orderedValues, orderedMaxKey, orderedMinKey, orderedGetD, orderedMapValues, orderedModify,
 } from "./state/occurrence.js";
 export {
-  type Continuation, ContinuationTag, continuationBody, continuationHome, flowContinuation, type Occurrence, type OccurrenceMap, type ScopeMap, type ScopeOccurrence,
+  type Continuation, ContinuationTag, continuationBody, continuationHome, flowContinuation, type FlowSource, type Occurrence, type OccurrenceMap, type ScopeMap,
+  type ScopeOccurrence,
   scopeOccurrenceParent, insertOccurrence, insertScope, occurrenceList, occurrenceMapOf, scopeList, scopeMapOf, itemOrdinalsOf, slotOrdinalsOf,
 };
 import {
@@ -617,7 +619,7 @@ export function activate(state: State, processInstance: InstanceName, element: E
  */
 export function reserve(
   state: State, element: ElementId, scope: ScopeOccurrenceId, role: ActivationRole = ActivationRole.Element,
-  continuation: Continuation = flowContinuation,
+  continuation: Continuation = flowContinuation, released: FlowSource | null = null,
 ): readonly [State, Occurrence] {
   const [keyed, id, ordinal] = issueOccurrence(state, scope, element);
   const [issued, activation] = activate(keyed, instanceOf(state, scope), element, role);
@@ -631,11 +633,21 @@ export function reserve(
     continuation,
     incoming: null,
     begun: false,
+    released,
   };
   const occurrences = orderedInsertIfNew(issued.occurrences, occurrence.id, occurrence, compareOccurrenceId);
   const refs = orderedHas(issued.occurrences, occurrence.id, compareOccurrenceId) ? issued.refs
     : orderedInsert(issued.refs, keyOf(issued, occurrence), occurrence.id, compareOccurrenceKey);
   return [{ ...issued, occurrences, refs, reporting: reachReported(issued, () => [], [occurrence.id]) }, occurrence];
+}
+
+/**
+ * Lean's `State.sourceTabled`: whether the commit numbers `source`'s activation where an anchor persists it (`released`): a
+ * committed one, or a pending one the issue table holds as an activation (`activate`), as it holds every occurrence's.
+ */
+export function sourceTabled(state: State, source: FlowSource): boolean {
+  return freshIssue(source.activation) === null
+    || orderedGet(state.issued, source.activation, compareIssue)?.slot.tag === ClaimSlotTag.Activation;
 }
 
 /** Lean's `State.occurrence?`: the occurrence keyed `id`, by one lookup in the map (DC21). */
@@ -876,6 +888,7 @@ export function beginOccurrence(
       continuation: flowContinuation,
       incoming: null,
       begun: true,
+      released: null,
     };
   }
   const begun: Occurrence = { ...occurrence, scope: request.scope, continuation: request.continuation, incoming: request.incoming, begun: true };
@@ -944,9 +957,10 @@ export function openSubscription(
   element: ElementId,
   scope: ScopeOccurrenceId,
   site: ItemSite,
+  released: FlowSource | null = null,
 ): readonly [State, OpenItem] {
   const created = openKindCreated((definition) => definitionSuspended(state, scope, definition), element, kind);
-  const [reserved, occurrence] = reserve(state, element, scope, siteRole(site));
+  const [reserved, occurrence] = reserve(state, element, scope, siteRole(site), flowContinuation, released);
   const [positioned, position] = issuePosition(reserved);
   const [issued, id] = issueItem(positioned, occurrence.id, ItemRole.Subscription);
   const item: OpenItem = { id, position, kind: created, element, scope, site };

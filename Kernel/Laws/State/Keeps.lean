@@ -29,13 +29,13 @@ open Kernel
 
 /-- A reservation puts its occurrence's key unless a record already stands under its identity, which it keeps. -/
 theorem reserve_refs {s : State} (indexed : RefsIndexed s) (element : ElementId) (scope : ScopeOccurrenceId) (role : ActivationRole := .element)
-    (continuation : Continuation := .flow)
-    (apart : KeysApart (key s) (s.reserve element scope role continuation).1.occurrenceMap) :
-    RefsBy (key s) (s.reserve element scope role continuation).1.refs (s.reserve element scope role continuation).1.occurrenceMap := by
-  obtain ⟨map, refs⟩ := reserve_refs_eq s element scope role continuation
+    (continuation : Continuation := .flow) (released : Option FlowSource := none)
+    (apart : KeysApart (key s) (s.reserve element scope role continuation released).1.occurrenceMap) :
+    RefsBy (key s) (s.reserve element scope role continuation released).1.refs (s.reserve element scope role continuation released).1.occurrenceMap := by
+  obtain ⟨map, refs⟩ := reserve_refs_eq s element scope role continuation released
   rw [refs]
   rw [map] at apart ⊢
-  generalize (s.reserve element scope role continuation).2 = o at apart ⊢
+  generalize (s.reserve element scope role continuation released).2 = o at apart ⊢
   by_cases present : o.id ∈ s.occurrenceMap
   · have same : ∀ x, (s.occurrenceMap.insertIfNew o.id o)[x]? = s.occurrenceMap[x]? := fun x => by
       rw [Std.ExtTreeMap.getElem?_insertIfNew]
@@ -734,7 +734,7 @@ theorem slots_wellFormed {s t : State} (formed : WellFormed program s) (settled 
   parkedIndexed := indexed
   rounds := formed.rounds
   queues := formed.queues
-  covered := ⟨formed.covered.scopes, formed.covered.occurrences, formed.covered.continuations, formed.covered.activations,
+  covered := ⟨formed.covered.scopes, formed.covered.occurrences, formed.covered.continuations, formed.covered.activations, formed.covered.released,
     formed.covered.itemPositions, formed.covered.items, slots.held, slots.bodies, slots.touched, formed.covered.begins,
     slots.runsStanding, slots.resumesIssued, slots.runTriggers,
     slots.records.keep (.refl _) (.of_same rfl rfl (.refl _)) (.of_same rfl rfl rfl (.refl _)) (fun _ => id) (fun _ _ => id) order,

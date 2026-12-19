@@ -136,10 +136,10 @@ theorem leaveScope_keptOutside (le : Issue → Issue → Bool) (s : State) (scop
 /-- A reservation writes the occurrence it inserts, its report and its issue; the activation table it keeps once keyed
 (`Reserves.activated`). -/
 theorem reserve_keptOutside {s : State} (keyed : ActivationsKeyed s) (element : ElementId) (scope : ScopeOccurrenceId)
-    (role : ActivationRole := .element) (continuation : Continuation := .flow) :
-    KeptOutside Writes.reserve s (s.reserve element scope role continuation).1 := by
-  have reserves := reserve_reserves s element scope role continuation
-  have batch : (s.reserve element scope role continuation).1.batchTokens = s.batchTokens := by
+    (role : ActivationRole := .element) (continuation : Continuation := .flow) (released : Option FlowSource := none) :
+    KeptOutside Writes.reserve s (s.reserve element scope role continuation released).1 := by
+  have reserves := reserve_reserves s element scope role continuation released
+  have batch : (s.reserve element scope role continuation released).1.batchTokens = s.batchTokens := by
     have tokens := reserves.tokens
     rw [allQueuedTokens, allQueuedTokens, reserves.queued] at tokens
     exact List.append_cancel_left tokens

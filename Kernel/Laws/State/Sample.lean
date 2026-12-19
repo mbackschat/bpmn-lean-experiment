@@ -523,7 +523,10 @@ theorem sample_wellFormed (kind : OpenKind) {program : Program}
         simpa only [sample, mem_ofItems (show ([innerItem kind, outerItem kind].map (·.id)).Nodup by
           simp [innerItem, outerItem]), List.mem_cons, List.not_mem_nil, or_false] using member
     refine ⟨fun entry member _ => ?_, fun occurrence member _ => ?_, fun occurrence member => ?_,
-      fun occurrence member unit index fresh => ?_, fun item member unit index fresh => ?_, fun item member _ => ?_,
+      fun occurrence member unit index fresh => ?_, fun _ member _ held => by
+        simp only [sample, occurrences_eq, mem_sampleOccurrences] at member
+        rcases member with rfl | rfl | rfl <;> simp [subProcess, innerTask, outerTask] at held,
+      fun item member unit index fresh => ?_, fun item member _ => ?_,
       fun _ _ found => by simp [sample] at found, fun _ _ found => by simp [sample] at found,
       fun _ _ found => by simp [sample] at found, fun request queued => ?_, fun run member => by simp [sample] at member,
       fun run member => by simp [sample] at member, fun run member => by simp [sample] at member,

@@ -12,9 +12,7 @@ import {
 
 /**
  * Lean's `Site`: what decides the refusal of a holder's listeners besides the listeners themselves: whether the holder
- * is a process; whether it is a Sequence Flow whose source, an element or a boundary Event, leaves by an `asyncAfter` job,
- * so that CIB runs its listeners in that job, which leaves a token that names no occurrence (`leaveSource`), whose
- * activation a take listener's raise would name (R-18); whether it is a Sub-Process holding an Error Event Sub-Process, which CIB lets catch what the
+ * is a process; whether it is a Sub-Process holding an Error Event Sub-Process, which CIB lets catch what the
  * Sub-Process's own end listener raises; whether the element has a compensation handler, whose subscription CIB
  * creates before the end listeners run; and whether an Error path maps the element's outputs (CIB-EXT-0016), which a
  * catch writes before the kernel runs the end listeners of the element it cancels, where CIB runs them first
@@ -23,7 +21,6 @@ import {
  */
 export interface Site {
   readonly process: boolean;
-  readonly behindJob: boolean;
   readonly ownErrorHandler: boolean;
   readonly compensated: boolean;
   readonly interruptedOutputs: boolean;
@@ -31,7 +28,7 @@ export interface Site {
 }
 
 /** The site of a plain element or boundary Event. */
-export const plainSite: Site = { process: false, behindJob: false, ownErrorHandler: false, compensated: false, interruptedOutputs: false,
+export const plainSite: Site = { process: false, ownErrorHandler: false, compensated: false, interruptedOutputs: false,
   flowScopeInterrupted: false,
 };
 
@@ -76,7 +73,7 @@ export function listenerHandlerRefusal(
 
 /**
  * The refusal of the `listeners` of one holder at `site`: a script listener first, wherever it stands, then a handler's
- * attribute (`handlerRefusal`), then a process's, a flow's behind a job, an end listener whose error the Sub-Process could
+ * attribute (`handlerRefusal`), then a process's, an end listener whose error the Sub-Process could
  * catch itself, which reruns its end listeners after its own Event Sub-Process completes it (D3, unwitnessed and able to
  * loop), then an end listener a retained compensation follows, then one whose element's outputs an Error path maps, then
  * one a flow-scope interruption can cancel, and every other.
@@ -92,7 +89,6 @@ export function siteRefusal(
     if (code !== null) return code;
   }
   if (site.process) return "listener.execution.process";
-  if (site.behindJob) return "listener.execution.take.asyncAfter";
   if (ends && site.ownErrorHandler) return "listener.execution.eventSubProcess.error";
   if (ends && site.compensated) return "listener.execution.compensated";
   if (ends && site.interruptedOutputs) return "listener.execution.interruptedOutputs";

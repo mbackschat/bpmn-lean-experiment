@@ -432,15 +432,16 @@ def refsErase (state : State) (refs : RefIndex) (id : OccurrenceId) : RefIndex :
   | none => refs
 
 /-- A reservation for `element` in `scope`, numbered on its element's `role` counter: issued and numbered now, begun only
-when its trigger arrives; a job's anchor (`ActivationRole.job`) never begins. Its key is fresh, so it joins the
-occurrences without displacing one (`insertIfNew`, so that no state loses a record to it). -/
+when its trigger arrives; a job's anchor (`ActivationRole.job`) never begins, and an `asyncAfter` job's carries the source
+`released` its token names (`Occurrence.released`). Its key is fresh, so it joins the occurrences without displacing one
+(`insertIfNew`, so that no state loses a record to it). -/
 def reserve (state : State) (element : ElementId) (scope : ScopeOccurrenceId) (role : ActivationRole := .element)
-    (continuation : Continuation := .flow) : State × Occurrence :=
+    (continuation : Continuation := .flow) (released : Option FlowSource := none) : State × Occurrence :=
   let inst := state.instanceOf scope
   let (state, id) := state.issueOccurrence scope element
   let (state, activation) := state.activate inst element role
   let occurrence : Occurrence :=
-    { id, element, scope, activation, position := id.ordinal, role, begun := false, continuation }
+    { id, element, scope, activation, position := id.ordinal, role, begun := false, continuation, released }
   ({ state with occurrenceMap := state.occurrenceMap.insertIfNew occurrence.id occurrence
                 refs := if state.occurrenceMap.contains occurrence.id then state.refs
                   else state.refs.insert (state.keyOf occurrence) occurrence.id
@@ -450,6 +451,11 @@ def reserve (state : State) (element : ElementId) (scope : ScopeOccurrenceId) (r
 `Laws.State.occurrence?_find`). -/
 def occurrence? (state : State) (id : OccurrenceId) : Option Occurrence :=
   (state.occurrenceMap[id]?).filter (·.id == id)
+
+/-- Whether the commit numbers `source`'s activation where an anchor persists it (`Occurrence.released`): a committed one,
+or a pending one the issue table holds as an activation (`State.activate`), as it holds every occurrence's. -/
+def sourceTabled (state : State) (source : FlowSource) : Bool :=
+  !source.activation.isFresh || ((state.issued[source.activation]?).bind ClaimSlot.claimActivation).isSome
 
 /-- The occurrence an Error exit's compensation run in `scope` raises its Error again from (`Resume.raise`): the
 occurrence owning the scope occurrence, which stands with a cleared interior while the run compensates it. -/
@@ -676,11 +682,12 @@ def openItem (state : State) (kind : OpenKind) (occurrence : Occurrence) : State
   (state.openItemKey kind occurrence).1
 
 /-- A subscription item for `element` at `site`, with a fresh reservation numbered on the counter the site names
-(`ItemSite.role`: a job's on its job counter, `Feature.Flow.openJob`), hanging on the site's host, if any. -/
+(`ItemSite.role`: a job's on its job counter, `Feature.Flow.openJob`), carrying `released` (`State.reserve`), hanging on
+the site's host, if any. -/
 def openSubscription (state : State) (kind : OpenKind) (element : ElementId) (scope : ScopeOccurrenceId)
-    (site : ItemSite) : State × OpenItem :=
+    (site : ItemSite) (released : Option FlowSource := none) : State × OpenItem :=
   let kind := kind.created (state.definitionSuspended scope) element
-  let (state, occurrence) := state.reserve element scope site.role
+  let (state, occurrence) := state.reserve element scope site.role .flow released
   let (state, position) := state.issuePosition
   let (state, id) := state.issueItem occurrence.id .subscription
   let item : OpenItem := { id, position, kind, element, scope, site }

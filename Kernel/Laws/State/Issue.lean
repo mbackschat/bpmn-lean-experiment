@@ -28,6 +28,11 @@ open Kernel
     (parent.child element ordinal).fresh = ordinal.isFresh := by
   simp only [ScopeOccurrenceId.fresh]
 
+/-- A claim reads an activation slot exactly when it is that slot's. -/
+theorem ClaimSlot.claimActivation_eq_some {claim : ClaimSlot} {slot : ActivationSlot} :
+    claim.claimActivation = some slot ↔ claim = .activation slot := by
+  cases claim <;> simp [ClaimSlot.claimActivation]
+
 theorem OccurrenceId.fresh_eq (id : OccurrenceId) : id.fresh = (id.ordinal.isFresh || id.scope.fresh) := by
   simp only [OccurrenceId.fresh]
 

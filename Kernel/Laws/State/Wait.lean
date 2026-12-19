@@ -42,6 +42,10 @@ theorem stands_counted : JobPhase.counted.Stands program element place ↔
 theorem stands_handler : JobPhase.handler.Stands program element place ↔
     place.role = .job ∧ place.entered = some element := by rfl
 
+/-- An `asyncBefore` job releases no flow, and neither does a `finish` one. -/
+theorem view_flow_before {incoming : Option FlowId} : (JobPhase.before incoming).view.flow = none := by rfl
+theorem view_flow_finish : JobPhase.finish.view.flow = none := by rfl
+
 theorem stands_delivery : JobPhase.delivery.Stands program element place ↔ place.role = .job := by rfl
 
 end Stands

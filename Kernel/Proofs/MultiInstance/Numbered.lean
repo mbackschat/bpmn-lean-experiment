@@ -344,19 +344,19 @@ theorem NumberedBy.addOne {below : Issue → Issue → Prop} {program : Program}
 role, or into a body, under the element role in a scope occurrence no instance's slot is active in
 (`Laws.MultiInstance.InstanceReserved.unslotted`): it is issued at the counter, above every name a queued begin holds. -/
 theorem NumberedBy.reserve {below : Issue → Issue → Prop} {program other : Program} {s : State} {element : ElementId} {scope : ScopeOccurrenceId}
-    {role : ActivationRole} {continuation : Continuation} (formed : WellFormed other s)
+    {role : ActivationRole} {continuation : Continuation} {released : Option FlowSource} (formed : WellFormed other s)
     (fits : continuation = .flow ∧ (role = .element → ∀ loop, ¬ LoopOf program element loop) ∨
       (∃ body, continuation = .multiInstance body) ∧
         (role = .element → ∀ run ∈ s.slots.multiInstances, Iteration.active scope ∉ run.instances))
     (stands : scope ∈ scopeIds s) (held : NumberedBy below program s) :
-    NumberedBy below program (s.reserve element scope role continuation).1 := by
-  have reserves := Laws.State.reserve_reserves s element scope role continuation
+    NumberedBy below program (s.reserve element scope role continuation released).1 := by
+  have reserves := Laws.State.reserve_reserves s element scope role continuation released
   have unnamed : ∀ request, Laws.State.Queued s request →
-      (s.reserve element scope role continuation).2.id ∉ Laws.State.names request :=
+      (s.reserve element scope role continuation released).2.id ∉ Laws.State.names request :=
     fun request queued named => by
       exact reserves.fresh formed.issuer (by rw [reserves.placed]; exact stands)
         ((formed.claimed.named request queued).2 _ named).1.1
-  refine held.addOne (o := (s.reserve element scope role continuation).2) ⟨fun x inside => ?_, reserves.scopes,
+  refine held.addOne (o := (s.reserve element scope role continuation released).2) ⟨fun x inside => ?_, reserves.scopes,
     congrArg (·.multiInstances) reserves.slots, reserves.queues,
     fun _ => Laws.Step.occurPending_kept reserves.queues (.same reserves.slots), fun run member same roled active => ?_,
     fun run member active named roled => ?_, fun _ => ?_, fun request inQueue named => ?_⟩

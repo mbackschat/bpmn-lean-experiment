@@ -436,8 +436,8 @@ theorem numbering_frameAlongside {below : Issue → Issue → Prop} (program : P
 /-- Subscriptions' reservations and queued occurrences keep the numbering beside the slot invariant: each names a
 reservable element, a boundary or one pending in a state that kept it, none looping. -/
 theorem numbering_occursAlongside {below : Issue → Issue → Prop} (program : Program) : OccursAlongside program (Numbering below program) where
-  reserve s element scope role continuation formed stands on anchored kept :=
-    ⟨(runsFramed_occursAlongside program).reserve s element scope role continuation formed stands on
+  reserve s element scope role continuation released formed stands on anchored kept :=
+    ⟨(runsFramed_occursAlongside program).reserve s element scope role continuation released formed stands on
       (anchored.mono fun _ held => ⟨held.1, held.2.1⟩) kept.1,
       fun apart => (kept.2 apart).reserve formed (by
         rcases on with ⟨roled, flows, reservable⟩ | ⟨job, flows⟩ | ⟨body, into, reserved⟩

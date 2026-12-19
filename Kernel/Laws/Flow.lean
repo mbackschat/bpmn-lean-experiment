@@ -175,11 +175,13 @@ structure FlowOps (program : Program) (inv : State → Prop) (src : State → Pr
       host.declares element = true) →
     (∀ flow, incoming = some flow → program.target? flow = some element) →
     inv (state.openSubscription (.job { phase := .before incoming, dueMs, priority }) element scope .job).1
-  /-- An `after` job, as `openBefore`; the flow it names is one `Feature.Subscriptions.fireJob` checks (D3). -/
-  openAfter : ∀ state element scope flow dueMs priority, inv state → (∃ entry ∈ state.scopes, entry.id = scope) →
+  /-- An `after` job, as `openBefore`, whose anchor persists `source`, one the commit numbers (`State.sourceTabled`,
+  R-18's A1); the flow it names is one `Feature.Subscriptions.fireJob` checks (D3). -/
+  openAfter : ∀ state element scope flow source dueMs priority, inv state → (∃ entry ∈ state.scopes, entry.id = scope) →
     (∃ child ∈ state.childrenOf program scope, ∃ host, program.element? child.header.id = some host ∧
       host.declares element = true) →
-    inv (state.openSubscription (.job { phase := .after flow, dueMs, priority }) element scope .job).1
+    source.all state.sourceTabled = true →
+    inv (state.openSubscription (.job { phase := .after flow, dueMs, priority }) element scope .job source).1
   /-- A `finish` job, as `openBefore`, of an element or boundary that no flow leaves. -/
   openFinish : ∀ state element scope dueMs priority, inv state → (∃ entry ∈ state.scopes, entry.id = scope) →
     (∃ child ∈ state.childrenOf program scope, ∃ host, program.element? child.header.id = some host ∧
@@ -257,23 +259,29 @@ theorem mem_queued {ctx : Ctx} {last : Bool} {flows : List FlowId} {flow : FlowI
 
 /-- Opening a job keeps the scope occurrences and the instance entries. -/
 theorem openSubscription_scopes (state : State) (kind : OpenKind) (element : ElementId) (scope : ScopeOccurrenceId)
-    (site : ItemSite) :
-    (state.openSubscription kind element scope site).1.scopes = state.scopes ∧
-      (state.openSubscription kind element scope site).1.slots.instances = state.slots.instances := by
-  have reserves := Laws.State.reserve_reserves state element scope site.role
-  rw [Laws.State.openSubscription_eq state kind element scope site, Laws.State.putItem_eq]
-  exact ⟨reserves.scopes, by rw [Laws.State.reserve_slots state element scope site.role]⟩
+    (site : ItemSite) (released : Option FlowSource := none) :
+    (state.openSubscription kind element scope site released).1.scopes = state.scopes ∧
+      (state.openSubscription kind element scope site released).1.slots.instances = state.slots.instances := by
+  have reserves := Laws.State.reserve_reserves state element scope site.role .flow released
+  rw [Laws.State.openSubscription_eq state kind element scope site released, Laws.State.putItem_eq]
+  exact ⟨reserves.scopes, by rw [reserves.slots]⟩
+
+/-- A job that releases no flow persists no source. -/
+theorem jobSource_unflowed {source : Option FlowSource} {phase : JobPhase} (unflowed : phase.view.flow = none) :
+    Feature.Flow.jobSource source phase = none := by
+  unfold Feature.Flow.jobSource; rw [unflowed]; rfl
 
 /-- Opening jobs one after another in a scope occurrence that stands keeps `inv`, the scope occurrences and the
-instance entries, when each job's phase field keeps it (`opens`). -/
-private theorem openJobs_keeps {inv src : State → Prop} {ctx : Ctx} (scope : ScopeOccurrenceId) :
+instance entries, when each job's phase field keeps it (`opens`) for a source the commit numbers. -/
+private theorem openJobs_keeps {inv src : State → Prop} {ctx : Ctx} (scope : ScopeOccurrenceId) (source : Option FlowSource) :
     ∀ (jobs : List (ElementId × JobPhase)), (∀ job ∈ jobs, ∀ state dueMs priority, inv state →
       (∃ entry ∈ state.scopes, entry.id = scope) →
       (∃ child ∈ state.childrenOf ctx.program scope, ∃ host, ctx.program.element? child.header.id = some host ∧
         host.declares job.1 = true) →
-      inv (state.openSubscription (.job { phase := job.2, dueMs, priority }) job.1 scope .job).1) →
+      (Feature.Flow.jobSource source job.2).all state.sourceTabled = true →
+      inv (state.openSubscription (.job { phase := job.2, dueMs, priority }) job.1 scope .job (Feature.Flow.jobSource source job.2)).1) →
       ∀ (state after : State), inv state → (∃ entry ∈ state.scopes, entry.id = scope) →
-      jobs.foldlM (Feature.Flow.openJob ctx scope) state = .ok after →
+      jobs.foldlM (Feature.Flow.openJob ctx scope source) state = .ok after →
       inv after ∧ after.scopes = state.scopes ∧ after.slots.instances = state.slots.instances
   | [], _, _, _, holds, _, ran => by cases ran; exact ⟨holds, rfl, rfl⟩
   | job :: rest, opens, state, after, holds, stands, ran => by
@@ -287,14 +295,20 @@ private theorem openJobs_keeps {inv src : State → Prop} {ctx : Ctx} (scope : S
       simp only [bind, Except.bind] at next
       split at next
       · cases next
+      rename_i numbered
+      split at next
+      · cases next
       rename_i priority _
       cases next
+      have numbered : (Feature.Flow.jobSource source job.2).all state.sourceTabled = true := by
+        simpa only [Bool.not_eq_true', Bool.not_eq_false] using numbered
       obtain ⟨child, member, named⟩ := List.any_eq_true.mp checked
       obtain ⟨host, found, named⟩ := (Option.any_eq_true _ _).mp named
       have kept := openSubscription_scopes state (.job { phase := job.2, dueMs := state.logicalTimeMs, priority }) job.1 scope .job
+        (Feature.Flow.jobSource source job.2)
       have opened := opens job List.mem_cons_self state state.logicalTimeMs priority holds stands
-        ⟨child, member, host, found, named⟩
-      have rest := openJobs_keeps (src := src) scope rest (fun job inside => opens job (List.mem_cons_of_mem _ inside)) _
+        ⟨child, member, host, found, named⟩ numbered
+      have rest := openJobs_keeps (src := src) scope source rest (fun job inside => opens job (List.mem_cons_of_mem _ inside)) _
         after opened (kept.1 ▸ stands) ran
       exact ⟨rest.1, rest.2.1.trans kept.1, rest.2.2.trans kept.2⟩
     · cases next
@@ -312,17 +326,18 @@ theorem leaveBy_keeps {inv src : State → Prop} {ctx : Ctx} (ops : FlowOps ctx.
   · cases ran
   rename_i last _
   split at ran
-  · refine (openJobs_keeps (src := src) occurrence.scope _ ?_ state after holds stands ran).1
+  · refine (openJobs_keeps (src := src) occurrence.scope _ _ ?_ state after holds stands ran).1
     intro job inside
     obtain ⟨phase, chosen, rfl⟩ := List.mem_map.mp inside
     split at chosen
     · rename_i finishes
       obtain rfl := List.mem_singleton.mp chosen
-      exact fun state dueMs priority holds stands declared =>
-        ops.openFinish state _ _ dueMs priority holds stands declared (Bool.and_eq_true_iff.mp finishes).2
+      intro state dueMs priority holds stands declared _
+      rw [jobSource_unflowed Laws.State.view_flow_finish]
+      exact ops.openFinish state _ _ dueMs priority holds stands declared (Bool.and_eq_true_iff.mp finishes).2
     · obtain ⟨flow, _, rfl⟩ := List.mem_map.mp (mem_taking.mp chosen)
-      exact fun state dueMs priority holds stands declared =>
-        ops.openAfter state _ _ flow dueMs priority holds stands declared
+      intro state dueMs priority holds stands declared numbered
+      exact ops.openAfter state _ _ flow _ dueMs priority holds stands declared numbered
   · cases ran
     exact ops.emit _ _ _ _ holds stands (continues.flows fun _ member => mem_queued.mp member)
 
@@ -341,16 +356,17 @@ theorem leaveBy_source {ctx : Ctx} {occurrence : Occurrence} {flows : List FlowI
   · rename_i jobs; rw [byFlows] at jobs; cases jobs
   · cases ran; exact ⟨_, rfl⟩
 
-/-- `Feature.Flow.leaveSource` names an element occurrence's or a Multi-Instance body's own activation and role, and no
-anchor's. -/
+/-- `Feature.Flow.leaveSource` names an element occurrence's or a Multi-Instance body's own activation and role, and
+any other occurrence's persisted source (`Occurrence.released`), an `asyncAfter` job's anchor's. -/
 theorem leaveSource_some {occurrence : Occurrence} {source : FlowSource}
     (named : Feature.Flow.leaveSource occurrence = some source) :
     (occurrence.role.isElement || occurrence.role.isBody) = true ∧ source.activation = occurrence.activation ∧
-      source.role = occurrence.role := by
+      source.role = occurrence.role ∨
+    (occurrence.role.isElement || occurrence.role.isBody) = false ∧ occurrence.released = some source := by
   unfold Feature.Flow.leaveSource at named
   split at named
-  · rename_i left; cases named; exact ⟨left, rfl, rfl⟩
-  · cases named
+  · rename_i left; cases named; exact .inl ⟨left, rfl, rfl⟩
+  · rename_i other; exact .inr ⟨by simpa using other, named⟩
 
 /-- `Feature.Flow.standBefore` keeps `inv`: the `before` job a token's arrival opens in a scope occurrence that stands,
 by a flow that ends at the element (`FlowOps.openBefore`). -/
@@ -359,18 +375,21 @@ theorem standBefore_keeps {inv src : State → Prop} {ctx : Ctx} (ops : FlowOps 
     (stands : ∃ entry ∈ state.scopes, entry.id = scope) (ends : ∀ flow, incoming = some flow → ctx.program.target? flow = some element)
     (ran : Feature.Flow.standBefore ctx element incoming scope state = .ok after) : inv after := by
   unfold Feature.Flow.standBefore at ran
-  refine (openJobs_keeps (src := src) scope [(element, .before incoming)] ?_ state after holds stands
+  refine (openJobs_keeps (src := src) scope none [(element, .before incoming)] ?_ state after holds stands
     (by simpa [List.foldlM] using ran)).1
   intro job inside
   obtain rfl := List.mem_singleton.mp inside
-  exact fun state dueMs priority holds stands declared =>
-    ops.openBefore state _ _ incoming dueMs priority holds stands declared ends
+  intro state dueMs priority holds stands declared _
+  rw [jobSource_unflowed Laws.State.view_flow_before]
+  exact ops.openBefore state _ _ incoming dueMs priority holds stands declared ends
 
 /-- `Feature.Flow.standBefore` queues no signal: its job opens on the item table alone. -/
 theorem standBefore_allSignals {ctx : Ctx} {element : ElementId} {incoming : Option FlowId} {scope : ScopeOccurrenceId}
     {state after : State} (ran : Feature.Flow.standBefore ctx element incoming scope state = .ok after) :
     Laws.State.allSignals after = Laws.State.allSignals state := by
   unfold Feature.Flow.standBefore Feature.Flow.openJob at ran
+  simp only [jobSource_unflowed Laws.State.view_flow_before, Option.all_none, Bool.not_true, Bool.false_eq_true,
+    ↓reduceIte] at ran
   split at ran
   · simp only [bind, Except.bind] at ran
     split at ran
@@ -386,6 +405,8 @@ theorem standBefore_stores {ctx : Ctx} {element : ElementId} {incoming : Option 
     {state after : State} (ran : Feature.Flow.standBefore ctx element incoming scope state = .ok after) :
     after.scopeMap = state.scopeMap ∧ after.variables = state.variables := by
   unfold Feature.Flow.standBefore Feature.Flow.openJob at ran
+  simp only [jobSource_unflowed Laws.State.view_flow_before, Option.all_none, Bool.not_true, Bool.false_eq_true,
+    ↓reduceIte] at ran
   split at ran
   · simp only [bind, Except.bind] at ran
     split at ran
@@ -416,7 +437,8 @@ theorem standBefore_placed {ctx : Ctx} {element : ElementId} {scope : ScopeOccur
     Feature.Flow.standBefore ctx element none scope state ≠ .error (.semanticFailure cause code) := by
   unfold Feature.Flow.standBefore Feature.Flow.openJob
   rw [ite_eq_left declared]
-  simp only [bind, Except.bind]
+  simp only [bind, Except.bind, jobSource_unflowed Laws.State.view_flow_before, Option.all_none, Bool.not_true,
+    Bool.false_eq_true, ↓reduceIte]
   intro failed
   cases evaluated : jobPriority ctx (state.evalContext ctx.program scope) (ctx.program.jobPrioritySource element false) with
   | error e =>

@@ -157,7 +157,7 @@ theorem NumberedBy.openInstanceAfterJob {below : Issue → Issue → Prop} {prog
     (formed : WellFormed other s) {scope : ScopeOccurrenceId} (stands : scope ∈ scopeIds s)
     (held : NumberedBy below program s) (dueMs : Nat) (priority : Option Int) (element : ElementId) (body : OccurrenceId) :
     NumberedBy below program (s.openInstanceAfterJob dueMs priority element scope body).1 := by
-  have reserved := held.reserve (element := element) (role := .job) (continuation := .multiInstance body) formed
+  have reserved := held.reserve (element := element) (role := .job) (continuation := .multiInstance body) (released := none) formed
     (.inr ⟨⟨body, rfl⟩, nofun⟩) stands
   rw [Laws.State.openInstanceAfterJob_eq, Laws.State.putItem_eq]
   exact reserved.unmoved rfl rfl rfl rfl rfl rfl rfl fun _ pending =>

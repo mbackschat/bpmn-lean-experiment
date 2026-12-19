@@ -172,7 +172,7 @@ theorem initial_wellFormed (instanceId : String) (variables : List (String × Va
   rounds := .empty (by simp only [initial_eq]) (by simp only [initial_eq])
   queues := .empty (by simp only [initial_eq]) (by simp only [initial_eq]) (by simp only [initial_eq])
   covered := by
-    refine ⟨fun entry member _ => ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, fun request queued => ?_,
+    refine ⟨fun entry member _ => ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, fun request queued => ?_,
       fun run member => by simp [initial_eq] at member, fun run member => by simp [initial_eq] at member,
       fun run member => by simp [initial_eq] at member,
       ⟨fun _ _ found => by simp [initial_eq] at found, fun _ member => by simp [initial_eq] at member,

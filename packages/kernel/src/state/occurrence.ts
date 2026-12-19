@@ -71,6 +71,16 @@ export function continuationHome(continuation: Continuation): ScopeOccurrenceId 
 }
 
 /**
+ * Lean's `FlowSource`: the occurrence a flow token's source left by it, by its activation and role (`feature/flow.ts`
+ * `leaveSource`): an element occurrence or a Multi-Instance body, whose `take` listeners name it (R-18), since that
+ * occurrence is gone by the time the token arrives, or by an `asyncAfter` job's anchor that persists it (`released`).
+ */
+export interface FlowSource {
+  readonly activation: Issue;
+  readonly role: ActivationRole;
+}
+
+/**
  * One flow-node occurrence, from its issue until it ends. `activation` counts the activations of `element` in its
  * process instance under `role`, from 1: a pending issue of the unit that began it (`activate`) until the commit numbers
  * it on its counter in the closure's issue order (`compact`). `incoming` is the flow the token arrived on, `null` for an
@@ -97,6 +107,12 @@ export interface Occurrence {
   readonly continuation: Continuation;
   readonly incoming: FlowId | null;
   readonly begun: boolean;
+  /**
+   * The source the token an `asyncAfter` job's anchor leaves by carries (`leaveSource`): the element occurrence or
+   * Multi-Instance body whose completion opened the job, persisted across the commit that numbers it; null for every
+   * other occurrence.
+   */
+  readonly released: FlowSource | null;
 }
 
 /**

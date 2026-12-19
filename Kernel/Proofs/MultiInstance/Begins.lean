@@ -315,12 +315,12 @@ theorem BeginsKept.enterCalled {program : Program} {s : State} (held : BeginsKep
 /-- A reservation, under a program whose identifiers are unique, of an element that does not loop or of a held element's
 staged instance (R-01) keeps `BeginsKept`. -/
 theorem BeginsKept.reserve {program : Program} {s : State} {element : ElementId} {role : ActivationRole}
-    {continuation : Continuation} (held : BeginsKept program T log unit s)
+    {continuation : Continuation} {released : Option FlowSource} (held : BeginsKept program T log unit s)
     (fits : IdsUnique program → role = .element →
       ((∃ body, continuation = .multiInstance body) ∧ program.stagesInstances element = true) ∨
         ∀ loop, ¬ LoopOf program element loop) (scope : ScopeOccurrenceId) :
-    BeginsKept program T log unit (s.reserve element scope role continuation).1 :=
-  have reserves := Laws.State.reserve_reserves s element scope role continuation
+    BeginsKept program T log unit (s.reserve element scope role continuation released).1 :=
+  have reserves := Laws.State.reserve_reserves s element scope role continuation released
   held.carry fun apart => ⟨fun o inside _ => by
       rcases reserves.mem_occurrences inside with old | new
       · exact .inl old
@@ -829,7 +829,7 @@ pending in a state that kept the relation, none of which loops under a program w
 theorem beginsKept_occursAlongside (program : Program) (T : TreeMap UnitKey Transition compare) (log : RunLog)
     (unit : UnitKey) :
     OccursAlongside program (BeginsKept program T log unit) where
-  reserve s _ scope role continuation _ _ on _ held := held.reserve (fun apart => reserve_fits apart on) scope
+  reserve s _ scope role continuation _ _ _ on _ held := held.reserve (fun apart => reserve_fits apart on) scope
   occur s element scope leave writes rule _ named _ held := held.signal _ fun apart other inside => by
     rw [List.mem_singleton.mp inside]
     exact named.elim (boundaryOf_unlooped apart) (PendingIn.unlooped fun _ kept => (kept apart).1.occurs)

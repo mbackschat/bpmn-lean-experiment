@@ -157,9 +157,9 @@ private theorem openJob_alongside {srel : State → Prop} {program : Program} (s
     (occurs : OccursAlongside program rel) {s : State} (holds : WellFormed program s ∧ rel s) (detail : JobDetail)
     {element : ElementId} {scope : ScopeOccurrenceId} (stands : ∃ entry ∈ s.scopes, entry.id = scope)
     (declared : ∃ child ∈ s.childrenOf program scope, ∃ host, program.element? child.header.id = some host ∧
-      host.declares element = true) :
-    rel (s.openSubscription (.job detail) element scope .job).1 :=
-  side.openJob occurs holds.1 holds.2 _ element scope .job (by simp)
+      host.declares element = true) (released : Option FlowSource := none) :
+    rel (s.openSubscription (.job detail) element scope .job released).1 :=
+  side.openJob (released := released) occurs holds.1 holds.2 _ element scope .job (by simp)
     (by obtain ⟨entry, inside, named⟩ := stands; exact ⟨entry, inside, named⟩) (by
       obtain ⟨child, member, hosted⟩ := declared
       obtain ⟨host, found, declares⟩ := hosted
@@ -184,9 +184,9 @@ theorem flowOps_alongside {srel : State → Prop} {program : Program} (side : Fr
   openBefore s element scope incoming dueMs priority holds stands declared ends :=
     ⟨ops.openBefore s element scope incoming dueMs priority holds.1 stands declared ends,
       openJob_alongside side occurs holds _ stands declared⟩
-  openAfter s element scope flow dueMs priority holds stands declared :=
-    ⟨ops.openAfter s element scope flow dueMs priority holds.1 stands declared,
-      openJob_alongside side occurs holds _ stands declared⟩
+  openAfter s element scope flow source dueMs priority holds stands declared numbered :=
+    ⟨ops.openAfter s element scope flow source dueMs priority holds.1 stands declared numbered,
+      openJob_alongside side occurs holds _ stands declared source⟩
   openFinish s element scope dueMs priority holds stands declared outflowless :=
     ⟨ops.openFinish s element scope dueMs priority holds.1 stands declared outflowless,
       openJob_alongside side occurs holds _ stands declared⟩
@@ -913,8 +913,8 @@ theorem registeredOps_alongside {rel : Program → State → Prop} (ops : Proofs
 identity and enters none. -/
 theorem scopesKept_occursAlongside (before : State) (program : Program) :
     OccursAlongside program (ScopesKept before) where
-  reserve s element scope role continuation formed _ _ _ kept :=
-    have reserves := Laws.State.reserve_reserves s element scope role continuation
+  reserve s element scope role continuation released formed _ _ _ kept :=
+    have reserves := Laws.State.reserve_reserves s element scope role continuation released
     kept.same reserves.scopes reserves.scopeOrdinals (reserves.table formed.issuer)
   occur s _ _ _ _ _ _ _ _ kept := by
     rw [Laws.State.signal_eq]
@@ -1063,7 +1063,8 @@ theorem endsKept_closureAlongside (b : State) (program : Program) :
 (`Kernel.Laws.Step.EndsFrames`). -/
 theorem endsKept_occursAlongside (b : State) (x : Option (OccurrenceId × OccurrenceKey)) (program : Program) :
     OccursAlongside program (Laws.Step.EndsKept b x) where
-  reserve _ element _ role continuation formed stands _ _ kept := kept.step formed (Laws.Step.reserve_frame formed element stands.mem role continuation)
+  reserve _ element _ role continuation released formed stands _ _ kept :=
+    kept.step formed (Laws.Step.reserve_frame formed element stands.mem role continuation released)
   occur s _ _ _ _ _ _ _ _ kept := by
     rw [Laws.State.signal_eq]
     exact kept.unmoved rfl rfl ⟨rfl, rfl⟩ (.refl _) (.refl _)

@@ -301,6 +301,10 @@ structure Begins (before after : State) (request : BeginRequest) (role : Activat
   its order position and activation. -/
   committed : begun.id.ordinal.isFresh = false → ∃ reserved ∈ before.occurrences, reserved.id = begun.id ∧
     reserved.position = begun.position ∧ reserved.activation = begun.activation ∧ request.reserved = some reserved.id
+  /-- A source the begun occurrence persists is the reservation's it begins (`Occurrence.released`), under its key where
+  that is committed. -/
+  released : ∀ source, begun.released = some source → ∃ reserved ∈ before.occurrences, reserved.released = some source ∧
+    (begun.id.ordinal.isFresh = false → reserved.id = begun.id)
 
 /-- Beginning moves no activation counter: a fresh activation is issued, and only the commit counts it (K12g). -/
 theorem Begins.activations {before after : State} {request : BeginRequest} {role : ActivationRole} {sourceType : String}
@@ -612,7 +616,7 @@ theorem Begins.wellFormed {before after : State} {request : BeginRequest} {role 
       begins.items ▸ member
     have standing : standingKeys after = standingKeys before := by rw [standingKeys, standingKeys, begins.scopes]
     refine ⟨fun entry member => formed.covered.scopes entry (begins.scopes ▸ member), fun o member committed => ?_,
-      fun o member => ?_, fun o member unit index isFresh => ?_,
+      fun o member => ?_, fun o member unit index isFresh => ?_, fun o member source named => ?_,
       fun item member unit index isFresh => table _ _ (formed.covered.itemPositions item (itemsOld item member) unit index isFresh),
       fun item member => formed.covered.items item (itemsOld item member), fun k v found => ?_,
       fun k v found => ?_, fun k v found => ?_, fun request queued => (formed.covered.begins request (queuedOld request queued)).grow
@@ -646,6 +650,16 @@ theorem Begins.wellFormed {before after : State} {request : BeginRequest} {role 
         · exact ⟨_, isFresh ▸ fresh.activated.tabled⟩
       · obtain ⟨slot, tabled⟩ := formed.covered.activations o old unit index isFresh
         exact ⟨slot, table _ _ tabled⟩
+    · have grown : ∀ {o : Occurrence}, o ∈ before.occurrences → o.released = some source →
+          (o.id.ordinal.isFresh = false → source.activation.isFresh = false) ∧ ∀ unit index,
+            source.activation = .fresh unit index → ∃ slot, after.issued[Issue.fresh unit index]? = some (.activation slot) :=
+        fun {o} held named => by
+          obtain ⟨settled, tabled⟩ := formed.covered.released o held source named
+          exact ⟨settled, fun unit index isFresh => let ⟨slot, kept⟩ := tabled unit index isFresh; ⟨slot, table _ _ kept⟩⟩
+      rcases members o member with rfl | ⟨old, _⟩
+      · obtain ⟨reserved, inside, persisted, same⟩ := begins.released source named
+        exact ⟨fun committed => (grown inside persisted).1 (same committed ▸ committed), (grown inside persisted).2⟩
+      · exact grown old named
     · rw [begins.slots] at found
       obtain ⟨same, inside, below⟩ := formed.covered.held k v found
       exact ⟨same, standing ▸ inside, issued _ below⟩

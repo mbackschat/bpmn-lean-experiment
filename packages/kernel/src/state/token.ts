@@ -7,7 +7,7 @@ import { assertNever, type ElementId, type FlowId } from "../il/types.js";
 import type { Fired } from "./fired.js";
 import { type Binding, type PlacementSite } from "./input.js";
 import type { ItemKey } from "./items.js";
-import { type Continuation, flowContinuation, type OccurrenceId, type ScopeOccurrenceId } from "./occurrence.js";
+import { type Continuation, type FlowSource, flowContinuation, type OccurrenceId, type ScopeOccurrenceId } from "./occurrence.js";
 import type { InstanceFailure } from "./raise.js";
 import { type ActivationRole, type Issue, type OccurrenceName, reachKey, ReachKeyTag, type ReachEntry } from "./reach.js";
 /** Re-exported for `signal.ts`, as Lean's `Kernel.State.Signal` sees these modules only through this one. */
@@ -61,15 +61,6 @@ export type DeferredAction =
 
 export enum TokenTag { Flow = "flow", Begin = "begin", Deferred = "deferred" }
 
-/**
- * Lean's `FlowSource`: the occurrence a flow token's source left by it, by its activation and role (`feature/flow.ts`
- * `leaveSource`): an element occurrence or a Multi-Instance body, whose `take` listeners name it (R-18), since that
- * occurrence is gone by the time the token arrives.
- */
-export interface FlowSource {
-  readonly activation: Issue;
-  readonly role: ActivationRole;
-}
 
 /**
  * One entry of a closure's work stack (`State.queuedTokens`, `State.batchTokens`), which `step.ts` owns matching on: a token on a sequence flow

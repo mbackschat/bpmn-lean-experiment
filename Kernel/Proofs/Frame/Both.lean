@@ -42,8 +42,8 @@ theorem Keyed.same {s t : State} (same : t.occurrences = s.occurrences) (held : 
 
 /-- A reservation is keyed in the scope occurrence it is made in. -/
 theorem keyed_reserve {s : State} (held : Keyed s) (element : ElementId) (scope : ScopeOccurrenceId)
-    (role : ActivationRole := .element) (continuation : Continuation := .flow) : Keyed (s.reserve element scope role continuation).1 := by
-  have reserves := Laws.State.reserve_reserves s element scope role continuation
+    (role : ActivationRole := .element) (continuation : Continuation := .flow) (released : Option FlowSource := none) : Keyed (s.reserve element scope role continuation released).1 := by
+  have reserves := Laws.State.reserve_reserves s element scope role continuation released
   intro occurrence member
   rcases reserves.mem_occurrences member with old | made
   · exact held occurrence old
@@ -91,7 +91,7 @@ theorem keyed_alongside : Alongside program Keyed :=
     runs := fun _ _ _ _ _ held => held }
 
 theorem keyed_occurs : OccursAlongside program Keyed where
-  reserve _ element scope role continuation _ _ _ _ held := keyed_reserve held element scope role continuation
+  reserve _ element scope role continuation released _ _ _ _ held := keyed_reserve held element scope role continuation released
   occur _ _ _ _ _ _ _ _ _ held := by rw [Laws.State.signal_eq]; exact held
   compensate _ _ _ _ _ _ _ _ _ _ _ held := by rw [Laws.State.signal_eq]; exact held
   throwCompensate _ _ _ _ _ _ _ _ _ _ held := by rw [Laws.State.signal_eq]; exact held
@@ -271,9 +271,9 @@ theorem alongside_both (a : Alongside program A) (b : Alongside program B) : Alo
 /-- `OccursAlongside` of two properties together. -/
 theorem occursAlongside_both (a : OccursAlongside program A) (b : OccursAlongside program B) :
     OccursAlongside program fun s => A s ∧ B s where
-  reserve s element scope role continuation formed stands on anchored held :=
-    ⟨a.reserve s element scope role continuation formed stands on (anchored.mono left) held.1,
-      b.reserve s element scope role continuation formed stands on (anchored.mono right) held.2⟩
+  reserve s element scope role continuation released formed stands on anchored held :=
+    ⟨a.reserve s element scope role continuation released formed stands on (anchored.mono left) held.1,
+      b.reserve s element scope role continuation released formed stands on (anchored.mono right) held.2⟩
   occur s element scope leave writes rule formed origin anchored held :=
     ⟨a.occur s element scope leave writes rule formed (origin.imp_right (pendingIn_mono fun _ both => both.1))
         (anchored.mono left) held.1,

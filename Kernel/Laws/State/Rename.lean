@@ -123,7 +123,8 @@ theorem renameState_scopesKeyed (r p : Issue → Issue) (c : Continuation → Co
 /-- An occurrence record renamed by a commit, its continuation through `c`. -/
 abbrev renamedOccurrence (r p : Issue → Issue) (c : Continuation → Continuation) (occurrence : Occurrence) : Occurrence :=
   { occurrence with id := renameId r occurrence.id, scope := renameScope r occurrence.scope, position := p occurrence.position
-                    continuation := c occurrence.continuation, activation := r occurrence.activation }
+                    continuation := c occurrence.continuation, activation := r occurrence.activation
+                    released := occurrence.released.map fun source => { source with activation := r source.activation } }
 
 /-- The renamed occurrence map re-keys every record under its renamed key (`Keyed.refold`). -/
 theorem renameState_occurrences (r p : Issue → Issue) (c : Continuation → Continuation) (s : State) :

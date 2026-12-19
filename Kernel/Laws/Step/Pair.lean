@@ -56,7 +56,7 @@ private theorem beginBy_issued {request : BeginRequest} (fresh : request.reserve
 private theorem beginBy_begun {request : BeginRequest} (fresh : request.reserved = none) (role : ActivationRole)
     (sourceType : String) (unit : UnitKey) (s : State) :
     (beginBy unit request role sourceType s).2 = ⟨⟨request.scope, request.element, .fresh unit 0⟩, request.element,
-      request.scope, .fresh unit 1, .fresh unit 0, role, request.continuation, request.incoming, true⟩ :=
+      request.scope, .fresh unit 1, .fresh unit 0, role, request.continuation, request.incoming, true, none⟩ :=
   (beginOccurrence_issues fresh role sourceType).1
 
 /-- What a fresh begin by `unit` indexes, under a key `s` holds no record under: its occurrence under its public key. -/
