@@ -471,7 +471,7 @@ theorem TakenFlow.step {inv : State → Prop} {program : Program} {flow : FlowId
 /-- Where a fresh begin's request comes from: the arrival of a flow token the closure took off a queue that keeps `inv`,
 whichever queued token it took (`TakenFlow`), which begins the element the token's flow ends at in the token's scope occurrence,
 arriving by that flow (`Step.arrive`), or a start input's begin, in the process root and by no flow, of a root-process
-start Event (`Program.children none`, `HookContract.startsFired`). An invariant that places what a token or a start
+start Event (`Program.children none`). An invariant that places what a token or a start
 begins, and the flow it arrived by, reads it (`Proofs.Former.foreign_incoming_rejected`). -/
 def FreshSource (inv : Program → State → Prop) (program : Program) (state : State) (request : BeginRequest) : Prop :=
   (∃ flow source, (program.target? flow = some request.element ∧ request.incoming = some flow) ∧
@@ -727,8 +727,7 @@ a state that kept `inv`, and a raise or compensation was taken off a queue that 
 `Laws.State.Popped`), which an invariant over the queued triggers reads (`triggersOf`); a completed occurrence's continuation runs while its scope occurrence stands;
 an Event Sub-Process's start Event reservation (`ScopeEntry.inner`) is beginnable in, and lies in, the scope occurrence
 its occurrence began in, and nothing claims it. The completion pipeline's hooks also keep its frame (`PipelineFrame`),
-each writing within `hookWrites`, and `Hooks.leave` leaves nothing hanging on the completing occurrence. `Hooks.delivered`, a query, picks an open item,
-and `Hooks.startsFired`, another, root-process starts.
+each writing within `hookWrites`, and `Hooks.leave` leaves nothing hanging on the completing occurrence. `Hooks.delivered`, a query, picks an open item.
 Each field keeps `inv` under the program of the hook's context, which is the program the step runs
 (`Laws.Step.inputCtx_program`). An outflow's flows are read off states that kept `src`, the invariant of the state the
 completion it continues ran on: `inv` but in `Laws.Step.complete_ends`, whose continuation runs under an exemption that
@@ -962,15 +961,10 @@ structure HookContract (hooks : Hooks) (hookWrites : PipelineWrites) (inv : Prog
   root's Event Sub-Process starts (`Step.offerBegun`). -/
   writtenFrame : ∀ ctx writes state after, hooks.written ctx writes state = .ok after →
     BeginFrame state after
-  /-- `Hooks.written` opens no item and moves none. -/
-  writtenHung : ∀ ctx writes state after, hooks.written ctx writes state = .ok after → Hung state after
   delivered : ∀ ctx data state item fired, hooks.delivered ctx data state = .ok (item, fired) → item ∈ itemList state.openItems
   /-- `Hooks.select`, a query, keeps a completion's leave or picks flows the occurrence's element lists. -/
   select : ∀ ctx occurrence leave state chosen, hooks.select ctx occurrence leave state = .ok chosen →
     chosen = leave ∨ ∃ flows, chosen = .flows flows ∧ ∀ flow ∈ flows, Laws.Flow.Lists ctx.program occurrence.element flow
-  /-- `Hooks.startsFired`, a query, returns root-process start Events only. -/
-  startsFired : ∀ ctx input fired, hooks.startsFired ctx input = .ok fired →
-    ∀ id ∈ fired, ∃ element ∈ ctx.program.children none, element.header.id = id
 
 /-- What holds of a closure between its micro-steps (DC12): the issuer is the seed's root unit, the issue table holds
 no issue of it, and that unit has no transition. -/

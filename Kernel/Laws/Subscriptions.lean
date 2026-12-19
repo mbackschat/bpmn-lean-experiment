@@ -1146,14 +1146,6 @@ theorem offerBeside_hung {skip : OpenItem → Bool} {ctx : Ctx} {writes : List W
     cases stepped
     exact kept.trans (evaluateItem_hung evaluation)
 
-/-- `Hooks.written` opens no item and moves none. -/
-theorem offerWrites_hung {ctx : Ctx} {writes : List WriteEvent} {state after : State}
-    (ran : Feature.Subscriptions.offerWrites ctx writes state = .ok after) : Laws.Step.Hung state after := by
-  unfold Feature.Subscriptions.offerWrites at ran
-  obtain ⟨⟨offered, _⟩, folded, ran⟩ := ok_bind ran
-  cases ran
-  exact offerBeside_hung folded
-
 /-- `Hooks.written` told of no writes changes nothing: what the T57 join and scope-entry diamonds ask of their hooks
 (`Proofs.Step.registered_unwritten`). -/
 theorem offerWrites_nil (ctx : Ctx) (state : State) : Feature.Subscriptions.offerWrites ctx [] state = .ok state := by
