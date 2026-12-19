@@ -8,7 +8,8 @@ import all Kernel.Feature.Listeners
 /-! # Laws: listeners
 
 What an invariant needs to survive an occurrence's start or end listeners, stated in `Kernel.State`'s vocabulary: their
-writes, which are Data's, each keeping it and a frame relation the caller chooses (`Writes`, `Frames`), and one queued
+variable operations, which Data applies, each answer's keeping it and a frame relation the caller chooses (`Writes`,
+`Frames`), for every operation list (R-48, R-67), and one queued
 raise of a begun occurrence as its own host, or of a flow's take where its token stood (`ListenersOps`). A request for a
 host's answer is no outcome, so it keeps everything. A program that declares no listener runs none (`listen_silent`,
 `take_silent`), which is what K5b states (listener design D9).
@@ -44,12 +45,13 @@ structure Frames (frame : State → State → Prop) : Prop where
   trans : ∀ {a b c}, frame a b → frame b c → frame a c
   occurrences : ∀ {before after}, frame before after → ∀ occurrence ∈ before.occurrences, occurrence ∈ after.occurrences
 
-/-- A listener's write at the scope occurrence `place` names, from a state where `here` holds: it keeps `inv` and
+/-- A listener answer's variable operations, applied from the scope occurrence `place` names in a state where `here`
+holds, whatever they are, wherever their own target lies and whatever removed frames they pass: they keep `inv` and
 `frame`. -/
 def WritesAt (inv : State → Prop) (frame : State → State → Prop) (ctx : Ctx) (hooks : Feature.Listeners.ListenersHooks)
     (place : State → Feature.Listeners.ListenerPlace) (here : State → Prop) : Prop :=
-  ∀ writes writer state after, inv state → here state → writer.rule = .outward →
-    hooks.write ctx (place state).scope writes writer state = .ok after → inv after ∧ frame state after
+  ∀ held own source operations chain state after, inv state → here state →
+    hooks.apply held ctx (place state).scope own source operations chain state = .ok after → inv after.2 ∧ frame state after.2
 
 theorem runAt_keeps {inv : State → Prop} {frame : State → State → Prop} {ctx : Ctx}
     {hooks : Feature.Listeners.ListenersHooks} {place : State → Feature.Listeners.ListenerPlace} {here : State → Prop}
@@ -66,21 +68,22 @@ theorem runAt_keeps {inv : State → Prop} {frame : State → State → Prop} {c
   | chain, position, _ :: rest, state, after, raised, holds, present, ran => by
     unfold Feature.Listeners.runAt at ran
     obtain ⟨⟨written, error⟩, _, ran⟩ := Laws.ok_bind ran
-    obtain ⟨next, wrote, ran⟩ := Laws.ok_bind ran
-    obtain ⟨kept, moved⟩ := writes _ _ _ _ holds present rfl wrote
+    obtain ⟨⟨chain, next⟩, wrote, ran⟩ := Laws.ok_bind ran
+    obtain ⟨kept, moved⟩ := writes _ _ _ _ _ _ _ holds present wrote
+    dsimp only at ran
     split at ran
     · cases ran
       exact ⟨kept, moved⟩
     · obtain ⟨more, onward⟩ := runAt_keeps frames writes stays _ (position + 1) rest _ _ _ kept (stays moved present) ran
       exact ⟨more, frames.trans moved onward⟩
 
-/-- A listener's write, which Data makes from the occurrence's own scope occurrence, else its scope occurrence: it keeps
-`inv` and `frame`. -/
+/-- A listener answer's variable operations, which Data applies from the occurrence's own scope occurrence, else its
+scope occurrence: they keep `inv` and `frame`. -/
 def Writes (inv : State → Prop) (frame : State → State → Prop) (ctx : Ctx) (hooks : Feature.Listeners.ListenersHooks)
     (occurrence : Occurrence) : Prop :=
-  ∀ writes writer state after, inv state → occurrence ∈ state.occurrences →
-    hooks.write ctx ((state.localScope? occurrence.id).getD occurrence.scope) writes writer state = .ok after →
-    inv after ∧ frame state after
+  ∀ held own source operations chain state after, inv state → occurrence ∈ state.occurrences →
+    hooks.apply held ctx ((state.localScope? occurrence.id).getD occurrence.scope) own source operations chain state =
+      .ok after → inv after.2 ∧ frame state after.2
 
 theorem runListeners_keeps {inv : State → Prop} {frame : State → State → Prop} {ctx : Ctx}
     {hooks : Feature.Listeners.ListenersHooks} {occurrence : Occurrence} (frames : Frames frame)
@@ -89,8 +92,8 @@ theorem runListeners_keeps {inv : State → Prop} {frame : State → State → P
     (member : occurrence ∈ state.occurrences)
     (ran : Feature.Listeners.runListeners hooks ctx occurrence event position listeners state = .ok (after, raised)) :
     inv after ∧ frame state after :=
-  runAt_keeps (place := Feature.Listeners.occurrencePlace occurrence) (here := (occurrence ∈ ·.occurrences)) frames
-    (fun written writer state after holds member _ wrote => by exact writes written writer state after holds member wrote)
+  runAt_keeps (place := Feature.Listeners.occurrencePlace hooks ctx occurrence) (here := (occurrence ∈ ·.occurrences)) frames
+    (fun held own source operations chain state after holds member wrote => writes held own source operations chain state after holds member wrote)
     (fun moved present => frames.occurrences moved _ present) [] position listeners state after raised holds member ran
 
 theorem listen_keeps {program : Program} {inv : State → Prop} {taken : FlowId → ScopeOccurrenceId → Option Issue → State → Prop}
@@ -124,8 +127,8 @@ theorem take_keeps {inv : State → Prop} {taken : FlowId → ScopeOccurrenceId 
     {frame : State → State → Prop} {ctx : Ctx} {hooks : Feature.Listeners.ListenersHooks}
     (ops : ListenersOps ctx.program inv taken) (frames : Frames frame) {flow : FlowId} {scope : ScopeOccurrenceId}
     {source : Option Issue}
-    (writes : ∀ writes writer state after, inv state → taken flow scope source state →
-      hooks.write ctx scope writes writer state = .ok after → inv after ∧ frame state after)
+    (writes : ∀ held own source' operations chain state after, inv state → taken flow scope source state →
+      hooks.apply held ctx scope own source' operations chain state = .ok after → inv after.2 ∧ frame state after.2)
     (stays : ∀ {before after}, frame before after → taken flow scope source before → taken flow scope source after)
     {state after : State} {outcome : Listened} (holds : inv state) (present : taken flow scope source state)
     (ran : Feature.Listeners.take hooks ctx flow scope source state = .ok (after, outcome)) :
@@ -143,7 +146,7 @@ theorem take_keeps {inv : State → Prop} {taken : FlowId → ScopeOccurrenceId 
   | some activation =>
     obtain ⟨⟨next, raised, _⟩, went, ran⟩ := Laws.ok_bind ran
     obtain ⟨kept, moved⟩ := runAt_keeps (here := taken flow scope (some activation)) frames
-      (fun _ _ _ _ held at_ _ wrote => writes _ _ _ _ held at_ wrote) stays _ _ _ _ _ _ holds present went
+      (fun _ _ _ _ _ _ _ held at_ wrote => writes _ _ _ _ _ _ _ held at_ wrote) stays _ _ _ _ _ _ holds present went
     cases raised with
     | none => cases ran; exact ⟨kept, fun _ => moved⟩
     | some error =>
@@ -158,8 +161,8 @@ theorem occurrencesFrames : Frames fun before after => after.occurrences = befor
 leave in the draft; a raise rolls back. -/
 theorem cancelledEnds_keeps {inv : State → Prop} {frame : State → State → Prop} {ctx : Ctx}
     {hooks : Feature.Listeners.ListenersHooks} {occurrence : Occurrence} (frames : Frames frame)
-    (writes : ∀ scope writes writer state after, inv state → writer.rule = .outward →
-      hooks.write ctx scope writes writer state = .ok after → inv after ∧ frame state after)
+    (writes : ∀ scope held own source operations chain state after, inv state →
+      hooks.apply held ctx scope own source operations chain state = .ok after → inv after.2 ∧ frame state after.2)
     (rewrite : ∀ state chain, inv state → inv (state.rewriteFrames chain) ∧ frame state (state.rewriteFrames chain))
     {state after : State} (holds : inv state)
     (ran : Feature.Listeners.cancelledEnds hooks ctx occurrence state = .ok after) : inv after ∧ frame state after := by
@@ -171,7 +174,7 @@ theorem cancelledEnds_keeps {inv : State → Prop} {frame : State → State → 
     split at first
     · obtain ⟨⟨next, raised, chain⟩, went, first⟩ := Laws.ok_bind first
       obtain ⟨kept, moved⟩ := runAt_keeps (here := fun _ => True) frames
-        (fun _ _ _ _ held _ outward wrote => writes _ _ _ _ _ held outward wrote) (fun _ _ => trivial) _ _ _ _ _ _ holds
+        (fun _ _ _ _ _ _ _ held _ wrote => writes _ _ _ _ _ _ _ _ held wrote) (fun _ _ => trivial) _ _ _ _ _ _ holds
         trivial went
       cases raised with
       | none =>
@@ -186,7 +189,7 @@ theorem cancelledEnds_keeps {inv : State → Prop} {frame : State → State → 
   · cases ran; exact ⟨heldCalled, movedCalled⟩
   obtain ⟨⟨next, raised, chain⟩, went, ran⟩ := Laws.ok_bind ran
   obtain ⟨kept, moved⟩ := runAt_keeps (here := fun _ => True) frames
-    (fun _ _ _ _ held _ outward wrote => writes _ _ _ _ _ held outward wrote) (fun _ _ => trivial) _ _ _ _ _ _ heldCalled
+    (fun _ _ _ _ _ _ _ held _ wrote => writes _ _ _ _ _ _ _ _ held wrote) (fun _ _ => trivial) _ _ _ _ _ _ heldCalled
     trivial went
   cases raised with
   | none =>
@@ -199,15 +202,15 @@ theorem cancelledEnds_keeps {inv : State → Prop} {frame : State → State → 
 a raise rolls the input back. -/
 theorem listenProcess_keeps {inv : State → Prop} {frame : State → State → Prop} {ctx : Ctx}
     {hooks : Feature.Listeners.ListenersHooks} (frames : Frames frame) {root : ScopeOccurrenceId}
-    (writes : ∀ writes writer state after, inv state → writer.rule = .outward →
-      hooks.write ctx root writes writer state = .ok after → inv after ∧ frame state after)
+    (writes : ∀ held own source operations chain state after, inv state →
+      hooks.apply held ctx root own source operations chain state = .ok after → inv after.2 ∧ frame state after.2)
     {text : String} {listeners : List ExecutionListener} {event : ListenerEvent} {state after : State} (holds : inv state)
     (ran : Feature.Listeners.listenProcess hooks ctx text listeners event root state = .ok after) :
     inv after ∧ frame state after := by
   unfold Feature.Listeners.listenProcess at ran
   obtain ⟨⟨next, raised, _⟩, went, ran⟩ := Laws.ok_bind ran
   obtain ⟨kept, moved⟩ := runAt_keeps (here := fun _ => True) frames
-    (fun _ _ _ _ held _ outward wrote => writes _ _ _ _ held outward wrote) (fun _ _ => trivial) _ _ _ _ _ _ holds trivial went
+    (fun _ _ _ _ _ _ _ held _ wrote => writes _ _ _ _ _ _ _ held wrote) (fun _ _ => trivial) _ _ _ _ _ _ holds trivial went
   cases raised with
   | none => cases ran; exact ⟨kept, moved⟩
   | some _ => cases ran
@@ -215,8 +218,8 @@ theorem listenProcess_keeps {inv : State → Prop} {frame : State → State → 
 /-- The root process's listeners keep `inv` and `frame` where their writes, made outward from the instance root, do. -/
 theorem processListen_keeps {inv : State → Prop} {frame : State → State → Prop} {ctx : Ctx}
     {hooks : Feature.Listeners.ListenersHooks} (frames : Frames frame)
-    (writes : ∀ writes writer state after, inv state → writer.rule = .outward →
-      hooks.write ctx State.root writes writer state = .ok after → inv after ∧ frame state after)
+    (writes : ∀ held own source operations chain state after, inv state →
+      hooks.apply held ctx State.root own source operations chain state = .ok after → inv after.2 ∧ frame state after.2)
     {event : ListenerEvent} {state after : State} (holds : inv state)
     (ran : Feature.Listeners.processListen hooks ctx event state = .ok after) : inv after ∧ frame state after :=
   listenProcess_keeps frames writes holds ran
@@ -224,8 +227,8 @@ theorem processListen_keeps {inv : State → Prop} {frame : State → State → 
 /-- A called process's listeners keep `inv` and `frame` where their writes, made outward from the called root, do. -/
 theorem calledListen_keeps {inv : State → Prop} {frame : State → State → Prop} {ctx : Ctx}
     {hooks : Feature.Listeners.ListenersHooks} (frames : Frames frame) {root : ScopeOccurrenceId}
-    (writes : ∀ writes writer state after, inv state → writer.rule = .outward →
-      hooks.write ctx root writes writer state = .ok after → inv after ∧ frame state after)
+    (writes : ∀ held own source operations chain state after, inv state →
+      hooks.apply held ctx root own source operations chain state = .ok after → inv after.2 ∧ frame state after.2)
     {process : CalledProcess} {event : ListenerEvent} {state after : State} (holds : inv state)
     (ran : Feature.Listeners.calledListen hooks ctx process event root state = .ok after) : inv after ∧ frame state after :=
   listenProcess_keeps frames writes holds ran

@@ -52,8 +52,12 @@ theorem hooks_evaluateRoot : Registry.hooks.evaluateRoot = Feature.Subscriptions
 theorem hooks_evaluateTaken : Registry.hooks.evaluateTaken = Feature.Subscriptions.evaluateTaken := by
   simp only [Registry.hooks]
 
-/-- A listener's writes are Data's. -/
-theorem listenersHooks_write : Registry.listenersHooks.write = Feature.Data.writeOutputs := by
+/-- A listener's variable operations are applied by Data. -/
+theorem listenersHooks_apply : Registry.listenersHooks.apply = Feature.Data.applyOps := by
+  simp only [Registry.listenersHooks]
+
+/-- A listener's own target is Work's. -/
+theorem listenersHooks_ownTarget : Registry.listenersHooks.ownTarget = Feature.Work.ownTarget := by
   simp only [Registry.listenersHooks]
 
 /-- A called process's start and end listeners are Listeners'. -/
@@ -149,7 +153,7 @@ theorem hooks_updateUserTask : Registry.hooks.updateUserTask = Feature.Work.upda
   simp only [Registry.hooks]
 
 /-- Work takes every effect result. -/
-theorem hooks_effectResult : Registry.hooks.effectResult = Feature.Work.effectResult := by
+theorem hooks_effectResult : Registry.hooks.effectResult = Feature.Work.effectResult Feature.Data.applyOpsAt := by
   simp only [Registry.hooks]
 
 /-- Work retries every incident. -/

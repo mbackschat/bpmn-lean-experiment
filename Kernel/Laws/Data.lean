@@ -316,6 +316,31 @@ theorem writeOutputs_keptOutside {ctx : Ctx} {scope : ScopeOccurrenceId} {writes
     (fun s _ _ kept => kept.then ((Laws.State.holdTransient_keptOutside s _ _).mono fun _ inside =>
       List.mem_append_left _ (List.mem_append_right _ inside))) (.refl _ _) ran
 
+/-- Whatever removing a variable and journalling its fact keep, deleting one name keeps (`Feature.Data.removeAt`). -/
+theorem removeAt_induction (motive : State → Prop) (remove : ∀ s target name, motive s → motive (s.removeVariable target name))
+    (record : ∀ s facts, motive s → motive (s.recordWrites facts)) {source : WriteSource} {state : State} {name : String}
+    {owner : Option ScopeOccurrenceId} (holds : motive state) :
+    motive (Feature.Data.removeAt source state name owner) := by
+  unfold Feature.Data.removeAt
+  split
+  · split
+    · exact remove _ _ _ holds
+    · exact remove _ _ _ (record _ _ holds)
+  · exact holds
+
+/-- Deleting one name keeps `inv` and changes no scope occurrence, occurrence or open item. -/
+theorem removeAt_keeps {inv : State → Prop} (ops : StateOps inv) {source : WriteSource} {state : State} {name : String}
+    {owner : Option ScopeOccurrenceId} (holds : inv state) :
+    inv (Feature.Data.removeAt source state name owner) ∧ (Feature.Data.removeAt source state name owner).scopes = state.scopes ∧
+      (Feature.Data.removeAt source state name owner).occurrences = state.occurrences ∧
+      (Feature.Data.removeAt source state name owner).openItems = state.openItems :=
+  removeAt_induction (fun s => inv s ∧ s.scopes = state.scopes ∧ s.occurrences = state.occurrences ∧ s.openItems = state.openItems)
+    (fun s target name kept => ⟨ops.remove _ _ _ kept.1, (ops.removeFrame s target name).1.trans kept.2.1,
+      (ops.removeFrame s target name).2.1.trans kept.2.2.1, (ops.removeFrame s target name).2.2.trans kept.2.2.2⟩)
+    (fun s facts kept => ⟨ops.record _ _ kept.1, (ops.recordFrame s facts).1.trans kept.2.1,
+      (ops.recordFrame s facts).2.1.trans kept.2.2.1, (ops.recordFrame s facts).2.2.trans kept.2.2.2⟩)
+    ⟨holds, rfl, rfl, rfl⟩
+
 /-- `Hooks.removeVariables` of Data keeps `inv`. -/
 theorem removeVariables_keeps {inv : State → Prop} (ops : StateOps inv) {ctx : Ctx} {scope : ScopeOccurrenceId}
     {names : List String} {source : WriteSource} {state after : State} (holds : inv state)
@@ -326,12 +351,133 @@ theorem removeVariables_keeps {inv : State → Prop} (ops : StateOps inv) {ctx :
   | nil => exact holds
   | cons name rest ih =>
     simp only [List.foldl_cons]
-    apply ih
-    split
-    · split
-      · exact ops.remove _ _ _ holds
-      · exact ops.remove _ _ _ (ops.record _ _ holds)
-    · exact holds
+    exact ih (removeAt_keeps ops holds).1
+
+/-- One write is the list write of it alone. -/
+theorem writeOutputs_single {ctx : Ctx} {scope : ScopeOccurrenceId} {binding : String × Value} {writer : Writer}
+    {state : State} :
+    Feature.Data.writeOutputs ctx scope [binding] writer state = Feature.Data.write ctx writer scope state binding := by
+  unfold Feature.Data.writeOutputs
+  simp only [List.foldlM_cons, List.foldlM_nil]
+  cases Feature.Data.write ctx writer scope state binding <;> rfl
+
+/-- Whatever one write of Data keeps, from a scope occurrence that stands for an own write, and whatever deleting one
+name keeps, `Feature.Data.applyOps` keeps, whatever the removed frames `held` take and wherever the own target lies:
+an own write lands only where the state stands. -/
+theorem applyOps_induction {α : Type} {held : α → String → Option Value → Option α} {ctx : Ctx}
+    {start : ScopeOccurrenceId} {own : Unit → Except Failure (Option ScopeOccurrenceId)} {source : WriteSource}
+    {operations : List VariableOp} {carried : α} {state : State} {result : α × State} (motive : State → Prop)
+    (wrote_ : ∀ s scope binding (writer : Writer) after, motive s → (writer.rule = .own → ∃ entry ∈ s.scopes, entry.id = scope) →
+      Feature.Data.writeOutputs ctx scope [binding] writer s = .ok after → motive after)
+    (removed : ∀ s name owner, motive s → motive (Feature.Data.removeAt source s name owner)) (holds : motive state)
+    (ran : Feature.Data.applyOps held ctx start own source operations carried state = .ok result) : motive result.2 := by
+  unfold Feature.Data.applyOps at ran
+  simp only [bind, Except.bind] at ran
+  split at ran
+  · simp at ran
+  · clear ‹¬_›
+    induction operations generalizing carried state with
+    | nil => simp only [List.foldlM_nil, pure, Except.pure] at ran; cases ran; exact holds
+    | cons op rest ih =>
+      simp only [List.foldlM_cons, bind, Except.bind] at ran
+      cases stepped : Feature.Data.applyOp held ctx start own source (carried, state) op with
+      | error => simp [stepped] at ran
+      | ok next =>
+        simp only [stepped] at ran
+        refine ih (carried := next.1) (state := next.2) ?_ ran
+        have write_ok : ∀ {writer : Writer} {scope : ScopeOccurrenceId} {binding : String × Value} {after : State},
+            (writer.rule = .own → ∃ entry ∈ state.scopes, entry.id = scope) →
+            Feature.Data.write ctx writer scope state binding = .ok after → motive after :=
+          fun stands wrote => wrote_ _ _ _ _ _ holds stands (by rw [writeOutputs_single]; exact wrote)
+        unfold Feature.Data.applyOp at stepped
+        cases op with
+        | set name value =>
+          cases admitted : admitValues ctx.program.options.bounds [value] with
+          | error => simp [admitted, bind, Except.bind] at stepped
+          | ok =>
+            cases kept : held carried name (some value) with
+            | some => simp [admitted, kept, bind, Except.bind] at stepped; cases stepped; exact holds
+            | none =>
+              cases wrote : Feature.Data.write ctx { rule := .outward, source } start state (name, value) with
+              | error => simp [admitted, kept, wrote, bind, Except.bind] at stepped
+              | ok after =>
+                simp [admitted, kept, wrote, bind, Except.bind] at stepped; cases stepped
+                exact write_ok (fun same => by cases same) wrote
+        | setLocal name value =>
+          cases admitted : admitValues ctx.program.options.bounds [value] with
+          | error => simp [admitted, bind, Except.bind] at stepped
+          | ok =>
+            cases target : own () with
+            | error => simp [admitted, target, bind, Except.bind] at stepped
+            | ok scope =>
+              cases scope with
+              | none => simp [admitted, target, bind, Except.bind] at stepped; cases stepped; exact holds
+              | some scope =>
+                cases found : state.stands scope with
+                | false => simp [admitted, target, found, bind, Except.bind] at stepped; cases stepped; exact holds
+                | true =>
+                  cases wrote : Feature.Data.write ctx { rule := .own, source } scope state (name, value) with
+                  | error => simp [admitted, target, found, wrote, bind, Except.bind] at stepped
+                  | ok after =>
+                    simp [admitted, target, found, wrote, bind, Except.bind] at stepped; cases stepped
+                    refine write_ok (fun _ => ?_) wrote
+                    rw [Laws.State.stands_eq] at found
+                    obtain ⟨entry, inside⟩ := Option.isSome_iff_exists.mp found
+                    exact ⟨entry, (Laws.State.scopeOf?_some inside).1, (Laws.State.scopeOf?_some inside).2⟩
+        | remove name =>
+          cases kept : held carried name none with
+          | some => simp [kept] at stepped; cases stepped; exact holds
+          | none => simp [kept] at stepped; cases stepped; exact removed _ _ _ holds
+        | removeLocal name =>
+          cases target : own () with
+          | error => simp [target, bind, Except.bind] at stepped
+          | ok scope =>
+            cases scope with
+            | none => simp [target, bind, Except.bind] at stepped; cases stepped; exact holds
+            | some => simp [target, bind, Except.bind] at stepped; cases stepped; exact removed _ _ _ holds
+        | setIn => simp at stepped
+
+/-- `Feature.Data.applyOps` keeps `inv` and changes no scope occurrence, occurrence or open item. -/
+theorem applyOps_keeps {inv : State → Prop} (ops : StateOps inv) {α : Type} {held : α → String → Option Value → Option α}
+    {ctx : Ctx} {start : ScopeOccurrenceId} {own : Unit → Except Failure (Option ScopeOccurrenceId)} {source : WriteSource}
+    {operations : List VariableOp} {carried : α} {state : State} {result : α × State} (holds : inv state)
+    (ran : Feature.Data.applyOps held ctx start own source operations carried state = .ok result) :
+    inv result.2 ∧ result.2.scopes = state.scopes ∧ result.2.occurrences = state.occurrences ∧
+      result.2.openItems = state.openItems :=
+  applyOps_induction (fun s => inv s ∧ s.scopes = state.scopes ∧ s.occurrences = state.occurrences ∧ s.openItems = state.openItems)
+    (fun _ _ _ _ _ kept stands wrote =>
+      have next := writeOutputs_keeps ops kept.1 stands wrote
+      ⟨next.1, next.2.1.trans kept.2.1, next.2.2.1.trans kept.2.2.1, next.2.2.2.trans kept.2.2.2⟩)
+    (fun _ _ _ kept =>
+      have next := removeAt_keeps ops kept.1
+      ⟨next.1, next.2.1.trans kept.2.1, next.2.2.1.trans kept.2.2.1, next.2.2.2.trans kept.2.2.2⟩)
+    ⟨holds, rfl, rfl, rfl⟩ ran
+
+/-- `Feature.Data.applyOpsAt` keeps `inv` and changes no scope occurrence, occurrence or open item. -/
+theorem applyOpsAt_keeps {inv : State → Prop} (ops : StateOps inv) {ctx : Ctx} {start : ScopeOccurrenceId}
+    {own : Unit → Except Failure (Option ScopeOccurrenceId)} {source : WriteSource} {operations : List VariableOp}
+    {state after : State} (holds : inv state)
+    (ran : Feature.Data.applyOpsAt ctx start own source operations state = .ok after) :
+    inv after ∧ after.scopes = state.scopes ∧ after.occurrences = state.occurrences ∧ after.openItems = state.openItems := by
+  unfold Feature.Data.applyOpsAt at ran
+  cases applied : Feature.Data.applyOps (fun (_ : Unit) _ _ => none) ctx start own source operations () state with
+  | error => simp [applied, Except.map] at ran
+  | ok result =>
+    simp only [applied, Except.map, Except.ok.injEq] at ran
+    subst ran
+    exact applyOps_keeps ops holds applied
+
+/-- `Feature.Data.applyOps` changes no slot. -/
+theorem applyOps_slots {α : Type} {held : α → String → Option Value → Option α} {ctx : Ctx} {start : ScopeOccurrenceId}
+    {own : Unit → Except Failure (Option ScopeOccurrenceId)} {source : WriteSource} {operations : List VariableOp}
+    {carried : α} {state : State} {result : α × State}
+    (ran : Feature.Data.applyOps held ctx start own source operations carried state = .ok result) :
+    result.2.slots = state.slots :=
+  applyOps_induction (fun s => s.slots = state.slots)
+    (fun _ _ _ _ _ same _ wrote => (writeOutputs_slots wrote).trans same)
+    (fun _ _ _ same => removeAt_induction (fun t => t.slots = state.slots)
+      (fun s target name kept => (Laws.State.removeVariable_same s target name).slots.trans kept)
+      (fun s facts kept => by rw [Laws.State.recordWrites_eq]; exact kept) same) rfl ran
 
 /-! ## Where Data's writes land
 

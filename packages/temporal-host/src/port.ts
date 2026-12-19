@@ -155,6 +155,8 @@ export interface Requirements {
   readonly effects: boolean;
   readonly userTasks: boolean;
   readonly calls: boolean;
+  /** Whether a step can ask the host inside its transaction (`HostRequest`), which this host has no loop for. */
+  readonly requests: boolean;
   readonly maxConcurrentWaits: number | null;
 }
 

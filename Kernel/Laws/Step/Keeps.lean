@@ -585,8 +585,9 @@ theorem transition_keeps (contract : HookContract hooks hookWrites inv) (phases 
     | write queued => exact queued ▸ phases.queueWrite _ _ _ _ _ holds
     | remove queued => exact queued ▸ phases.queueRemove _ _ _ _ _ holds
   · subst same
-    obtain ⟨_, open_, effect, ran⟩ := deliverEffectResult_ok ran
-    exact contract.effectResult _ _ _ _ _ holds open_ effect ran
+    obtain ⟨_, open_, effect, resulted⟩ := deliverEffectResult_ok ran
+    obtain ⟨_, ran, offering⟩ := resulted
+    exact (offerBegun_keeps contract phases.offered (contract.effectResult _ _ _ _ _ holds open_ effect ran) offering).1
   · subst same
     obtain ⟨item, _, failure⟩ := jobFailure_ok ran
     obtain ⟨_, found, ran⟩ := failure

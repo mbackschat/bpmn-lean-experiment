@@ -639,6 +639,41 @@ theorem writeOutputs_frame {ctx : Ctx} {scope : ScopeOccurrenceId} {writes : Lis
   exact Laws.Step.BeginFrame.of_eqs scopeMap scopeOrdinals occurrenceMap items tokens counters signals instances slots
     issued
 
+/-- Deleting one name changes the variable sets and the write log alone, so it keeps the begin's frame. -/
+theorem removeAt_frame {source : WriteSource} {state : State} {name : String} {owner : Option ScopeOccurrenceId} :
+    Laws.Step.BeginFrame state (Feature.Data.removeAt source state name owner) := by
+  obtain ⟨scopeMap, scopeOrdinals, occurrenceMap, ⟨items, tokens, counters, ⟨signals, instances, slots, issued⟩⟩⟩ :=
+    Laws.Data.removeAt_induction (source := source) (name := name) (owner := owner)
+      (fun s => s.scopeMap = state.scopeMap ∧ s.scopeOrdinals = state.scopeOrdinals ∧
+      s.occurrenceMap = state.occurrenceMap ∧ s.openItems = state.openItems ∧
+      Laws.State.allQueuedTokens s = Laws.State.allQueuedTokens state ∧
+      s.occurrenceOrdinals = state.occurrenceOrdinals ∧ Laws.State.allSignals s = Laws.State.allSignals state ∧
+      (∀ x, s.instanceOf x = state.instanceOf x) ∧ s.slots = state.slots ∧ s.issued = state.issued)
+      (fun s target name kept => by
+        have same := Laws.State.removeVariable_same s target name
+        exact ⟨same.scopeMap.trans kept.1, same.scopeOrdinals.trans kept.2.1, same.occurrenceMap.trans kept.2.2.1,
+          same.items.trans kept.2.2.2.1, same.tokens.trans kept.2.2.2.2.1, same.occurrenceOrdinals.trans kept.2.2.2.2.2.1,
+          same.signals.trans kept.2.2.2.2.2.2.1, fun x => (same.instances x).trans (kept.2.2.2.2.2.2.2.1 x),
+          same.slots.trans kept.2.2.2.2.2.2.2.2.1, same.issued.trans kept.2.2.2.2.2.2.2.2.2⟩)
+      (fun s facts kept => by
+        have steady := (recordWrites_steady s facts).instances
+        rw [Laws.State.recordWrites_eq] at steady ⊢
+        exact ⟨kept.1, kept.2.1, kept.2.2.1, kept.2.2.2.1, kept.2.2.2.2.1, kept.2.2.2.2.2.1, kept.2.2.2.2.2.2.1,
+          fun x => (steady x).trans (kept.2.2.2.2.2.2.2.1 x), kept.2.2.2.2.2.2.2.2⟩)
+      ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, fun _ => rfl, rfl, rfl⟩
+  exact Laws.Step.BeginFrame.of_eqs scopeMap scopeOrdinals occurrenceMap items tokens counters signals instances slots
+    issued
+
+/-- Applying a listener's or a script's variable operations changes the variable sets and the write log alone, so it
+keeps the begin's frame. -/
+theorem applyOps_frame {α : Type} {held : α → String → Option Value → Option α} {ctx : Ctx} {start : ScopeOccurrenceId}
+    {own : Unit → Except Failure (Option ScopeOccurrenceId)} {source : WriteSource} {operations : List VariableOp}
+    {carried : α} {state : State} {result : α × State}
+    (ran : Feature.Data.applyOps held ctx start own source operations carried state = .ok result) :
+    Laws.Step.BeginFrame state result.2 :=
+  Laws.Data.applyOps_induction (Laws.Step.BeginFrame state) (fun _ _ _ _ _ kept _ wrote => kept.trans (writeOutputs_frame wrote))
+    (fun _ _ _ kept => kept.trans removeAt_frame) (.refl _) ran
+
 /-- `HookContract.writeFrame` of the registered hooks: writing a Scope's start values keeps the begin's frame. -/
 theorem registered_writeFrame :
     ∀ ctx scope writes rule state after,
@@ -656,21 +691,15 @@ theorem listenerFrames : Laws.Listeners.Frames fun before after => Laws.Step.Beg
 theorem takeFrames : Laws.Listeners.Frames Laws.Step.BeginFrame :=
   ⟨Laws.Step.BeginFrame.refl, fun first second => first.trans second, fun moved _ member => moved.occurrences _ member⟩
 
-/-- A listener's write, which is Data's from the occurrence's own scope occurrence, else its scope occurrence: it keeps
-`inv`, the begin's frame and every item. -/
+/-- A listener answer's variable operations, which Data applies: they keep `inv`, the begin's frame and every item. -/
 theorem listenerWrites {inv : Program → State → Prop} (ops : FeatureOps inv) (facts : Laws.Step.StateFacts) {ctx : Ctx}
-    {occurrence : Occurrence} {writes : List (String × Value)} {writer : Writer} {state after : State}
-    (kept : inv ctx.program state) (present : occurrence ∈ state.occurrences)
-    (wrote : Feature.Data.writeOutputs ctx ((state.localScope? occurrence.id).getD occurrence.scope) writes writer state =
-      .ok after) :
-    inv ctx.program after ∧ Laws.Step.BeginFrame state after ∧ Laws.Step.Hung state after := by
-  have stands : ∃ entry ∈ state.scopes, entry.id = (state.localScope? occurrence.id).getD occurrence.scope := by
-    cases own : state.localScope? occurrence.id with
-    | none => exact (ops.listeners _).housed _ _ kept present
-    | some scope => exact Laws.State.localScope?_stands own
-  obtain ⟨more, _, _, items⟩ := Laws.Data.writeOutputs_keeps (dataOps ops.operations facts ctx.program) kept
-    (fun _ => stands) wrote
-  exact ⟨more, writeOutputs_frame wrote, fun item inside => ⟨item, Laws.State.items_same inside items, rfl, rfl⟩⟩
+    {α : Type} {held : α → String → Option Value → Option α} {start : ScopeOccurrenceId}
+    {own : Unit → Except Failure (Option ScopeOccurrenceId)} {source : WriteSource} {operations : List VariableOp}
+    {carried : α} {state : State} {after : α × State} (kept : inv ctx.program state)
+    (wrote : Feature.Data.applyOps held ctx start own source operations carried state = .ok after) :
+    inv ctx.program after.2 ∧ Laws.Step.BeginFrame state after.2 ∧ Laws.Step.Hung state after.2 := by
+  obtain ⟨more, _, _, items⟩ := Laws.Data.applyOps_keeps (dataOps ops.operations facts ctx.program) kept wrote
+  exact ⟨more, applyOps_frame wrote, fun item inside => ⟨item, Laws.State.items_same inside items, rfl, rfl⟩⟩
 
 /-- What a called process's listeners keep where none raised: `Laws.Work.CalledFrame`. -/
 theorem calledFrames : Laws.Listeners.Frames Laws.Work.CalledFrame :=
@@ -684,11 +713,10 @@ theorem registered_calledListened {inv : Program → State → Prop} (ops : Feat
   intro _ _ _ _ _ holds ran
   rw [Laws.Registry.workHooks_calledListen] at ran
   exact Laws.Listeners.calledListen_keeps calledFrames
-    (fun _ _ _ _ kept outward wrote => by
-      rw [Laws.Registry.listenersHooks_write] at wrote
-      obtain ⟨more, scopes, occurrences, _⟩ := Laws.Data.writeOutputs_keeps (dataOps ops.operations facts ctx.program) kept
-        (fun own => by rw [outward] at own; cases own) wrote
-      exact ⟨more, scopes, occurrences, Laws.Data.writeOutputs_slots wrote⟩) holds ran
+    (fun _ _ _ _ _ _ _ kept wrote => by
+      rw [Laws.Registry.listenersHooks_apply] at wrote
+      obtain ⟨more, scopes, occurrences, _⟩ := Laws.Data.applyOps_keeps (dataOps ops.operations facts ctx.program) kept wrote
+      exact ⟨more, scopes, occurrences, Laws.Data.applyOps_slots wrote⟩) holds ran
 
 /-- A Call's stand of its called process's marked start under the registered hooks keeps `inv` (R-37): Subscriptions
 opens the called root's Event Sub-Process starts, which keeps the root standing, and Flow opens the job there. -/
@@ -805,7 +833,9 @@ theorem registered_contract_of {inv : Program → State → Prop} (ops : Feature
     exact Laws.Work.updateUserTask_keeps (ops.work _) holds member task ran
   effectResult _ _ _ _ _ holds member effect ran := by
     rw [Laws.Registry.hooks_effectResult] at ran
-    exact Laws.Work.effectResult_keeps (ops.work _) holds member effect ran
+    exact Laws.Work.effectResult_keeps (ops.work _) (fun _ _ _ _ _ _ _ kept wrote =>
+      have applied := Laws.Data.applyOpsAt_keeps (dataOps ops.operations facts _) kept wrote
+      ⟨applied.1, fun _ inside => Laws.State.items_same inside applied.2.2.2.symm⟩) holds member effect ran
   retryIncident _ _ _ _ _ holds member incident ran := by
     rw [Laws.Registry.hooks_retryIncident] at ran
     exact Laws.Work.retryIncident_keeps (ops.work _) holds member incident ran
@@ -844,15 +874,14 @@ theorem registered_contract_of {inv : Program → State → Prop} (ops : Feature
       ((Laws.Subscriptions.leave_keptOutside ran).mono registeredWrites_leave)⟩
   listen ctx occurrence _ _ _ _ holds member begun ran := by
     rw [Laws.Registry.hooks_listen] at ran
-    exact Laws.Listeners.listen_keeps (ops.listeners _) listenerFrames (fun _ _ _ _ kept present wrote =>
-      listenerWrites ops facts kept present (Laws.Registry.listenersHooks_write ▸ wrote)) holds member begun ran
+    exact Laws.Listeners.listen_keeps (ops.listeners _) listenerFrames (fun _ _ _ _ _ _ _ kept _ wrote =>
+      listenerWrites ops facts kept (Laws.Registry.listenersHooks_apply ▸ wrote)) holds member begun ran
   take ctx _ _ _ _ _ _ _ holds stands _ present ran := by
     rw [Laws.Registry.hooks_take] at ran
     exact Laws.Listeners.take_keeps (ops.listeners _) takeFrames
-      (fun _ _ _ _ kept ⟨stands, _⟩ wrote => by
-        obtain ⟨more, _, _, _⟩ := Laws.Data.writeOutputs_keeps (dataOps ops.operations facts ctx.program) kept
-          (fun _ => stands) (Laws.Registry.listenersHooks_write ▸ wrote)
-        exact ⟨more, writeOutputs_frame (Laws.Registry.listenersHooks_write ▸ wrote)⟩)
+      (fun _ _ _ _ _ _ _ kept _ wrote => by
+        rw [Laws.Registry.listenersHooks_apply] at wrote
+        exact ⟨(Laws.Data.applyOps_keeps (dataOps ops.operations facts ctx.program) kept wrote).1, applyOps_frame wrote⟩)
       (fun moved ⟨stands, taken⟩ => ⟨moved.scopeStands stands, taken.step moved.scopes moved.slots⟩) holds
       ⟨stands, present⟩ ran
   writeOutputs := registered_writeOutputs ops.operations facts
@@ -886,17 +915,17 @@ theorem registered_contract_of {inv : Program → State → Prop} (ops : Feature
   cancelled ctx _ _ _ holds ran := by
     rw [Laws.Registry.hooks_cancelled] at ran
     exact (Laws.Listeners.cancelledEnds_keeps Laws.Listeners.occurrencesFrames
-      (fun _ _ _ _ _ kept outward wrote => by
-        obtain ⟨more, _, occurrences, _⟩ := Laws.Data.writeOutputs_keeps (dataOps ops.operations facts ctx.program) kept
-          (fun own => by rw [outward] at own; cases own) (Laws.Registry.listenersHooks_write ▸ wrote)
+      (fun _ _ _ _ _ _ _ _ kept wrote => by
+        rw [Laws.Registry.listenersHooks_apply] at wrote
+        obtain ⟨more, _, occurrences, _⟩ := Laws.Data.applyOps_keeps (dataOps ops.operations facts ctx.program) kept wrote
         exact ⟨more, occurrences⟩)
       (fun _ chain kept => ⟨ops.operations.rewriteFrames _ _ chain kept, by rw [Laws.State.rewriteFrames_eq]⟩) holds ran).1
   processListen ctx _ _ _ holds ran := by
     rw [Laws.Registry.hooks_processListen] at ran
     exact (Laws.Listeners.processListen_keeps Laws.Listeners.occurrencesFrames
-      (fun _ _ _ _ kept outward wrote => by
-        obtain ⟨more, _, occurrences, _⟩ := Laws.Data.writeOutputs_keeps (dataOps ops.operations facts ctx.program) kept
-          (fun own => by rw [outward] at own; cases own) (Laws.Registry.listenersHooks_write ▸ wrote)
+      (fun _ _ _ _ _ _ _ kept wrote => by
+        rw [Laws.Registry.listenersHooks_apply] at wrote
+        obtain ⟨more, _, occurrences, _⟩ := Laws.Data.applyOps_keeps (dataOps ops.operations facts ctx.program) kept wrote
         exact ⟨more, occurrences⟩) holds ran).1
   written _ _ _ _ holds ran := by
     rw [Laws.Registry.hooks_written] at ran

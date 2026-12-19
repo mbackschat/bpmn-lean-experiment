@@ -224,15 +224,69 @@ def writeOutputs (ctx : Ctx) (scope : ScopeOccurrenceId) (writes : List (String 
     Outcome :=
   writes.foldlM (write ctx writer scope) state
 
+/-- `name` deleted from `owner`, `none` deleting nothing; a transient one's removal is no journal fact, as its write is
+none (`write`). -/
+def removeAt (source : WriteSource) (state : State) (name : String) : Option ScopeOccurrenceId → State
+  | some owner =>
+    (if state.transients.contains (owner, name) then state else state.recordWrite owner name none source).removeVariable owner name
+  | none => state
+
 /-- `Hooks.removeVariables`: delete each name from its declaring occurrence when it is a Scope's item (`itemOwner?`),
-else from the innermost scope that declares it; an undeclared name is nothing to delete, and a transient one's removal
-is no journal fact, as its write is none (`write`). -/
+else from the innermost scope that declares it; an undeclared name is nothing to delete (`removeAt`). -/
 def removeVariables (ctx : Ctx) (scope : ScopeOccurrenceId) (names : List String) (source : WriteSource)
     (state : State) : Outcome :=
-  .ok <| names.foldl (fun state name =>
-    match itemOwner? ctx state scope name <|> state.owner? scope name with
-    | some owner =>
-      (if state.transients.contains (owner, name) then state else state.recordWrite owner name none source).removeVariable owner name
-    | none => state) state
+  .ok <| names.foldl (fun state name => removeAt source state name (itemOwner? ctx state scope name <|> state.owner? scope name)) state
+
+/-- One operation of `applyOps`, on the frames `held` carries and the state the earlier ones left. -/
+def applyOp {α : Type} (held : α → String → Option Value → Option α) (ctx : Ctx) (start : ScopeOccurrenceId)
+    (own : Unit → Except Failure (Option ScopeOccurrenceId)) (source : WriteSource) (at_ : α × State) (op : VariableOp) :
+    Except Failure (α × State) :=
+  let (carried, state) := at_
+  match op with
+  | .set name value => do
+    admitValues ctx.program.options.bounds [value]
+    match held carried name (some value) with
+    | some kept => .ok (kept, state)
+    | none => .ok (carried, ← write ctx { rule := .outward, source } start state (name, value))
+  | .setLocal name value => do
+    admitValues ctx.program.options.bounds [value]
+    match ← own () with
+    | none => .ok (carried, state)
+    -- A scope occurrence that no longer stands kept nothing of its variables (R-49), as `own` answering none says.
+    | some scope =>
+      if state.stands scope then .ok (carried, ← write ctx { rule := .own, source } scope state (name, value))
+      else .ok (carried, state)
+  | .remove name =>
+    match held carried name none with
+    | some kept => .ok (kept, state)
+    | none => .ok (carried, removeAt source state name (itemOwner? ctx state start name <|> state.owner? start name))
+  | .removeLocal name => do
+    match ← own () with
+    | none => .ok (carried, state)
+    | some scope => .ok (carried, removeAt source state name (if state.bindsOwn scope name then some scope else none))
+  -- dynamic-only(extension CIB-LIM-0195): which execution an activity id names is the run's tree, which the kernel does
+  -- not resolve
+  | .setIn _ _ _ => .error (.unsupported "script-write-target-activity")
+
+/-- The variable operations a host-run script or listener made (`VariableOp`, R-48, R-67), applied at once and in order,
+as CIB's `execution` applies each call to the execution tree when it is made (`AbstractVariableScope.java:327-490`), so a
+later operation sees an earlier one's effect. `set` and `remove` act outward from `start`, as `write` and
+`removeVariables` do, each first offered to `held`, which takes it when a frame it carries holds the name (a cancelled
+occurrence's removed frames, `Feature.Listeners.removedWrite`) and passes it on otherwise. `setLocal` and `removeLocal`
+act on the site's own scope occurrence, which `own` computes, from the site's state, when an own operation asks for it: `none` where it no
+longer stands, whose variables went with it (R-49), so the operation is lost, or a refusal with its stable code where
+the kernel cannot place it. A value leaves the domain as an input's does (`admitValues`), and a list longer than
+`Bounds.scriptOperations` ends `unsupported` before any applies. -/
+def applyOps {α : Type} (held : α → String → Option Value → Option α) (ctx : Ctx) (start : ScopeOccurrenceId)
+    (own : Unit → Except Failure (Option ScopeOccurrenceId)) (source : WriteSource) (ops : List VariableOp)
+    (carried : α) (state : State) : Except Failure (α × State) := do
+  -- dynamic-only(capacity): how many operations a script or a listener makes is the run's data
+  if ops.length > ctx.program.options.bounds.scriptOperations then .error (.unsupported "script-operation-bound")
+  ops.foldlM (applyOp held ctx start own source) (carried, state)
+
+/-- `applyOps` at a site that carries no removed frame: a Script Task's result (`Feature.Work.effectResult`). -/
+def applyOpsAt (ctx : Ctx) (start : ScopeOccurrenceId) (own : Unit → Except Failure (Option ScopeOccurrenceId))
+    (source : WriteSource) (ops : List VariableOp) (state : State) : Outcome :=
+  (applyOps (fun (_ : Unit) _ _ => none) ctx start own source ops () state).map (·.2)
 
 end Kernel.Feature.Data

@@ -78,6 +78,8 @@ import {
   roleMember,
   type UserTaskUpdate,
   UserTaskUpdateTag,
+  type VariableOp,
+  VariableOpTag,
 } from "../../state.js";
 import {
   ValueTag, assertNever, compareStrings, defaultBounds, utf8ByteSize, withinJavaInt, type DefinitionRef, type ElementId, type Value,
@@ -631,10 +633,57 @@ function workerReportFromJson(json: unknown): WorkerReport {
   return { retries: get(nat.decode(objValD(json, "retries"))), variables: bindingsAt(json, "variables"), locals: bindingsAt(json, "locals") };
 }
 
+/**
+ * Lean's `variableOpFromJson`: one variable operation, `{kind, name, value?, activity?}`, its `kind` one of `set`,
+ * `setLocal`, `remove`, `removeLocal` and `setIn`, read after its `name`.
+ */
+const variableOps = kindTable<VariableOpTag, (json: unknown, name: string) => VariableOp>({
+  [VariableOpTag.Set]: (json, name) => {
+    fields(json, ["kind", "name", "value"]);
+    return { tag: VariableOpTag.Set, name, value: valueAt(present(json, "value")) };
+  },
+  [VariableOpTag.SetLocal]: (json, name) => {
+    fields(json, ["kind", "name", "value"]);
+    return { tag: VariableOpTag.SetLocal, name, value: valueAt(present(json, "value")) };
+  },
+  [VariableOpTag.Remove]: (json, name) => {
+    fields(json, ["kind", "name"]);
+    return { tag: VariableOpTag.Remove, name };
+  },
+  [VariableOpTag.RemoveLocal]: (json, name) => {
+    fields(json, ["kind", "name"]);
+    return { tag: VariableOpTag.RemoveLocal, name };
+  },
+  [VariableOpTag.SetIn]: (json, name) => {
+    fields(json, ["kind", "name", "value", "activity"]);
+    return {
+      tag: VariableOpTag.SetIn, name, value: valueAt(present(json, "value")), activity: get(stringField(json, "activity")),
+    };
+  },
+});
+
+function variableOpFromJson(json: unknown): VariableOp {
+  const kind = get(kindOf(json));
+  const name = get(stringField(json, "name"));
+  const decode = variableOps(kind);
+  if (decode === undefined) throw new Refusal(`unknown variable operation kind ${kind}`);
+  return decode(json, name);
+}
+
+/** Lean's `operationsAt`: the operations under `field`, in order, repeats kept, the order the script made them in. */
+function operationsAt(json: unknown, field: string): readonly VariableOp[] {
+  const raw = present(json, field);
+  if (!Array.isArray(raw)) throw new Refusal("expected JSON array");
+  return raw.map(variableOpFromJson);
+}
+
 const effectOutcomes = kindTable<EffectOutcomeTag, (json: unknown) => EffectOutcome>({
   [EffectOutcomeTag.Success]: (json) => {
-    fields(json, ["kind", "outputs"], ["locals"]);
-    return { tag: EffectOutcomeTag.Success, outputs: bindingsAt(json, "outputs"), locals: optionalBindings(json, "locals") };
+    fields(json, ["kind", "outputs"], ["locals", "operations"]);
+    return {
+      tag: EffectOutcomeTag.Success, outputs: bindingsAt(json, "outputs"), locals: optionalBindings(json, "locals"),
+      operations: optionalField(json, "operations") === undefined ? [] : operationsAt(json, "operations"),
+    };
   },
   [EffectOutcomeTag.BusinessFailure]: (json) => {
     fields(json, ["kind", "code", "outputs"], ["message"]);
@@ -823,19 +872,19 @@ function hostAnswerFromJson(json: unknown): HostAnswer {
 }
 
 /**
- * A host's answer forms to a listener request: `{kind: "ran", writes}`, `{kind: "raised", code, message?, writes}`,
- * `{kind: "thrown", message}` or `{kind: "unsupported", code}`.
+ * A host's answer forms to a listener request: `{kind: "ran", operations}`, `{kind: "raised", code, message?,
+ * operations}`, `{kind: "thrown", message}` or `{kind: "unsupported", code}`.
  */
 const listenerAnswers = kindTable<ListenerAnswerTag, (json: unknown) => ListenerAnswer>({
   [ListenerAnswerTag.Ran]: (json) => {
-    fields(json, ["kind", "writes"]);
-    return { tag: ListenerAnswerTag.Ran, writes: bindingsAt(json, "writes") };
+    fields(json, ["kind", "operations"]);
+    return { tag: ListenerAnswerTag.Ran, operations: operationsAt(json, "operations") };
   },
   [ListenerAnswerTag.Raised]: (json) => {
-    fields(json, ["kind", "code", "writes"], ["message"]);
+    fields(json, ["kind", "code", "operations"], ["message"]);
     return {
       tag: ListenerAnswerTag.Raised, code: get(stringField(json, "code")), message: optionalString(json, "message"),
-      writes: bindingsAt(json, "writes"),
+      operations: operationsAt(json, "operations"),
     };
   },
   [ListenerAnswerTag.Thrown]: (json) => {

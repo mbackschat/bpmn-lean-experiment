@@ -1,6 +1,7 @@
 module
 
 public import Kernel.Hooks
+public import Kernel.Step.Begin
 
 /-! # Step: inputs
 
@@ -244,13 +245,16 @@ def command (hooks : Hooks) (ctx : Ctx) (input : CommandInput) (state : State) :
 
 /-- An effect result on the open effect it names. A retry cycle moves a failed effect's next run (`EffectDetail.dueMs`),
 which CIB's job executor acquires only once due, so a result before then is refused as a job's early firing is
-(`Feature.Subscriptions.jobDue`). -/
+(`Feature.Subscriptions.jobDue`). What the result wrote in place, a Script Task's operations and result (R-48), is
+offered to the open Conditional items at once (`offerBegun`), before its queued completion runs, as CIB dispatches a
+leaving Activity's variable events before it leaves (`FlowNodeActivityBehavior.java:52`); a firing it queues runs after
+the completion, CIB-INT-0042's reading. Where it wrote nothing in place this offers nothing. -/
 def deliverEffectResult (hooks : Hooks) (ctx : Ctx) (input : EffectInput) (state : State) : Outcome :=
   match item? ctx state input.occurrence (·.effect) with
   | none => .error (.rejected "unknown-effect")
   | some item =>
     if ((item.kind.view.effect.bind (·.dueMs)).any (state.logicalTimeMs < ·)) then .error (.rejected "job-not-due")
-    else hooks.effectResult ctx item input.outcome state
+    else hooks.effectResult ctx item input.outcome state >>= offerBegun hooks ctx
 
 /-- A general cancellation of an instance, refused until its stage fills it (HD4); one that would detach the called
 instances first by its own code (R-66), then one that would skip custom listeners or input/output mappings (R-26). -/

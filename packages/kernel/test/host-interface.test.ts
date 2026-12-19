@@ -87,7 +87,7 @@ const begin = (variables: Json[] = []): Json => ({ kind: "start", commandId: "st
 type Requirements = ReturnType<typeof hostRequirements>;
 
 const serves = (served: Partial<Requirements>, maxConcurrentWaits: number | null): Requirements =>
-  ({ timers: false, messages: false, effects: false, userTasks: false, calls: false, ...served, maxConcurrentWaits });
+  ({ timers: false, messages: false, effects: false, userTasks: false, calls: false, requests: false, ...served, maxConcurrentWaits });
 
 test("a program without a subscription or waiting work opens no wait, and one whose waits are Signal or Conditional bounds none", () => {
   assert.deepEqual(hostRequirements(admitted(base())), serves({}, 0));
@@ -111,6 +111,22 @@ test("each waiting kind asks the host for exactly the service that serves it and
   assert.deepEqual(waitingOn(activity("T", serviceWork())), serves({ effects: true }, null));
   assert.deepEqual(waitingOn(activity("T", userWork())), serves({ userTasks: true }, null));
   assert.deepEqual(waitingOn(activity("T", callWork()), called), serves({ calls: true }, null));
+});
+
+test("an execution listener anywhere asks the host inside the transaction, so the program needs its request loop", () => {
+  // Every listener implementation asks (`runAt`); the Temporal host has no loop for it until PLAN:H3 (R-67, audit F4).
+  const listener: Json = { event: "end", implementation: { handler: { payload: { family: "delegateExpression", text: "${audit}", delegateRoot: "audit", fields: [] } } } };
+  const requests = (json: Json): boolean => {
+    const decoded = decodeProgram(wired(json));
+    assert.ok(decoded.ok, decoded.ok ? "" : decoded.refusal);
+    return hostRequirements(decoded.value).requests;
+  };
+  assert.equal(requests(base()), false);
+  assert.equal(requests({ ...base(), listeners: [listener] }), true);
+  assert.equal(requests(replace(base(), "T", activity("T", "manual", { listeners: [listener] }))), true);
+  assert.equal(requests({ ...base(), flows: (base().flows as Json[]).map((entry) => ({ ...entry, listeners: [listener] })) }), true);
+  const guarded = boundary("B", duration("PT1M"), { envelope: { ...(boundary("B", duration("PT1M")).envelope as Json), listeners: [listener] } });
+  assert.equal(requests(replace(base(), "T", activity("T", "manual", { boundaries: [guarded] }))), true);
 });
 
 test("a bound Message throw needs the host to serve effects, as a Service Task does, and an unbound one does not", () => {

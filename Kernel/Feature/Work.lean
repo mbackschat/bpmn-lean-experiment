@@ -317,18 +317,40 @@ def localPlace (ctx : Ctx) (element : ElementId) (occurrence : OccurrenceId) (sc
   else if ctx.lastPath state scope occurrence then .enclosing
   else .besidePath
 
+/-- Who asks `localTarget` where local values land: a completion, for its locals, or a host-run script or listener, for
+its own operations (`VariableOp.setLocal`, `VariableOp.removeLocal`). -/
+inductive LocalUse where
+  | completion
+  | operation
+
 /-- The scope occurrence the local values of an occurrence in `scope` at `place` land in, the one owner of that choice
-for a completion's locals (`localWrites`) and a raised Call's (`raisedLocalTarget`): its frame, if it stands, or the
-enclosing `scope`; none for an instance, whose locals are its completion's own (`effectCompletion`). A join drops a
-concurrent execution's locals and the last path left merges them (`PvmExecutionImpl.java:1042-1051`, `:577-609`), so
-beside another path the value would be lost or misplaced, and the command is refused. -/
-def localTarget (place : LocalPlace) (scope : ScopeOccurrenceId) : Except Failure (Option ScopeOccurrenceId) :=
-  match place with
-  | .instance => .ok none
-  | .frame frame => .ok frame
-  | .enclosing => .ok (some scope)
+for a completion's locals (`localWrites`), a raised Call's (`raisedLocalTarget`) and a script's or listener's own
+operations (`ownTarget`): its frame, if it stands, or the enclosing `scope`; none for an instance's completion, whose
+locals are its completion's own (`effectCompletion`). An instance's own operation is refused: CIB runs a sequential
+instance on the body's execution, which keeps the local for the next instance, and a parallel one on a concurrent
+execution of its own (`SequentialMultiInstanceActivityBehavior.java:38-60`, `ParallelMultiInstanceActivityBehavior.java:73-79`;
+retained `local-in-sequential-instances`, `local-in-parallel-instances`). A join drops a concurrent execution's locals and
+the last path left merges them (`PvmExecutionImpl.java:1042-1051`, `:577-609`), so beside another path the value would
+be lost or misplaced, and the command is refused. -/
+def localTarget (place : LocalPlace) (scope : ScopeOccurrenceId) (use : LocalUse := .completion) :
+    Except Failure (Option ScopeOccurrenceId) :=
+  match place, use with
+  | .instance, .completion => .ok none
+  -- dynamic-only(mechanism PLAN:G): which instance runs is the run's; the body's or the instance's scope occurrence holds it
+  | .instance, .operation => .error (.unsupported "local-operation-multi-instance")
+  | .frame frame, _ => .ok frame
+  | .enclosing, _ => .ok (some scope)
   -- dynamic-only(extension CIB-LIM-0099): whether another path is live is the run's
-  | .besidePath => .error (.unsupported "local-variable-beside-path")
+  | .besidePath, _ => .error (.unsupported "local-variable-beside-path")
+
+/-- `ListenersHooks.ownTarget`: where the own operations of a listener at the element occurrence `occurrence` of
+`element`, standing in `scope`, act (`localPlace`, `localTarget`); with no occurrence, a flow's take in `scope`, whose
+path is CIB's scope execution while nothing else stands there and a concurrent execution otherwise. -/
+def ownTarget (ctx : Ctx) (at_ : Option (ElementId × OccurrenceId)) (scope : ScopeOccurrenceId) (state : State) :
+    Except Failure (Option ScopeOccurrenceId) :=
+  match at_ with
+  | some (element, occurrence) => localTarget (localPlace ctx element occurrence scope state) scope .operation
+  | none => localTarget (if state.idle scope then .enclosing else .besidePath) scope .operation
 
 /-- The local writes an occurrence in `scope` makes as it completes, queued where `localTarget` places them. -/
 def localWrites (place : LocalPlace) (source : WriteSource) (scope : ScopeOccurrenceId) (locals : List (String × Value))
@@ -501,6 +523,15 @@ def technicalFailure (ctx : Ctx) (item : OpenItem) (message : Option String) (st
       (.incident { subject := .effect effect, generation := effect.failures
                    cancellable := ctx.program.options.incidentProcessCancellation, cause := message.map cutCause }))
 
+/-- What a successful result writes before its locals, from the scope occurrence `start`: a Script Task's operations
+and then its result `values`, applied in place through `apply` (R-48), else the result queued as one outward write. -/
+def installResult (apply : Ctx → ScopeOccurrenceId → (Unit → Except Failure (Option ScopeOccurrenceId)) → WriteSource →
+      List VariableOp → State → Outcome)
+    (ctx : Ctx) (script : Bool) (start : ScopeOccurrenceId) (own : Unit → Except Failure (Option ScopeOccurrenceId))
+    (source : WriteSource) (operations : List VariableOp) (values : List (String × Value)) (state : State) : Outcome :=
+  if script then apply ctx start own source (operations ++ values.map fun (name, value) => .set name value) state
+  else .ok (if values.isEmpty then state else state.signal (.write start values { rule := .outward, source }))
+
 /-- An effect's result patch is the work's own result, the names `Work.results` gives (a Script Task's result variable),
 which is written to the nearest scope holding each name before the Activity leaves, as `execution.setVariable` does
 (`ScriptTaskActivityBehavior.java:56-59`), and its OutputSet, the rest. A BPMN error raises from the Activity with the
@@ -508,8 +539,13 @@ occurrence as host, which leaves only once its catcher is known (`mappedErrorOut
 §13.3.2) unless the profile maps them on the error path (CIB-EXT-0004, -0009, -0016). A technical failure has no BPMN
 meaning (§13.3.3 defines only a fault) and refuses unless the profile opens an incident (CIB-EXT-0013, CIB-CFG-0008),
 the effect's own even where a job's run reached it, whose run CIB fails (CIB-EXT-0049). An unsupported result ends the
-input as `unsupported` with the host's code. -/
-def effectResult (ctx : Ctx) (item : OpenItem) (outcome : EffectOutcome) (state : State) : Outcome :=
+input as `unsupported` with the host's code. A Script Task's script ran through CIB's `execution` (R-48): its operations
+apply at once, in order, through `apply` (`Feature.Data.applyOps`), then its result as `setVariable`, as CIB's behaviour
+runs the script, sets the result variable and leaves (`ScriptTaskActivityBehavior.java:54-60`); `Step` then offers all
+of them together, before the leave. A result with operations off a Script Task is rejected. -/
+def effectResult (apply : Ctx → ScopeOccurrenceId → (Unit → Except Failure (Option ScopeOccurrenceId)) → WriteSource →
+      List VariableOp → State → Outcome)
+    (ctx : Ctx) (item : OpenItem) (outcome : EffectOutcome) (state : State) : Outcome :=
   -- A throw Event's effect has no envelope and so no output mappings (PC-MESSAGE-09): every result value it returns is a
   -- local of the throw, or the OutputSet's and so refused, as the profile says for an Activity's (CIB-EXT-0015, R-16).
   let envelope := (ctx.program.element? item.element).bind (·.envelope?)
@@ -523,9 +559,11 @@ def effectResult (ctx : Ctx) (item : OpenItem) (outcome : EffectOutcome) (state 
   -- Only an external task's worker reports beyond the result (CIB-EXT-0066): a report on another effect would give it a
   -- meaning CIB has none for, so the input is rejected.
   let external := declared.any (·.family == .externalTask)
+  let script := (activity.bind (·.work.reader?)).any Sum.isLeft
   match outcome with
-  | .success patch workerLocals => do
+  | .success patch workerLocals operations => do
     if !workerLocals.isEmpty && !external then .error (.rejected "effect-worker-report-not-external")
+    if !operations.isEmpty && !script then .error (.rejected "effect-operations-not-script")
     admitValues ctx.program.options.bounds ((patch ++ workerLocals).map (·.2))
     if let some code ← definedError ctx (workerReads ctx state item patch workerLocals) false definitions then
       return ← raiseFrom ctx item place code (item.kind.view.effect.bind (·.errorMessage)) patch workerLocals state
@@ -539,10 +577,11 @@ def effectResult (ctx : Ctx) (item : OpenItem) (outcome : EffectOutcome) (state 
     -- of theirs still fails the result, so they are evaluated here for it.
     if (place matches .instance) && rule == .activityLocals then
       discard <| ctx.completionOutputs state.logicalTimeMs rule mappings (outputScope ctx state item) own rest
-    let installed := if own.isEmpty then state
-      else state.signal (.write (state.ownScope item.id.occurrence item.scope) own
-        { rule := .outward, source := state.occurrenceSource item.id.occurrence })
-    let installed ← localWrites place (state.occurrenceSource item.id.occurrence) item.scope (locals rest) installed
+    let source := state.occurrenceSource item.id.occurrence
+    let start := state.ownScope item.id.occurrence item.scope
+    let installed ← installResult apply ctx script start (fun _ => localTarget place item.scope .operation) source
+      operations own state
+    let installed ← localWrites place source item.scope (locals rest) installed
     .ok (installed.signal (effectCompletion place rule item.id.occurrence own rest))
   | .businessFailure code message patch => do
     admitValues ctx.program.options.bounds (patch.map (·.2))

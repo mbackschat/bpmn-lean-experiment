@@ -35,8 +35,13 @@ function callProcessOf(ctx: Ctx, element: ElementId): CalledProcess | null {
   const process = Call.calledProcess(ctx, activity[0], work);
   return process.ok ? process.value : null;
 }
-/** What Listeners reaches of Data, its outward write and a script's bindings, and of Work, a Call's called process. */
-const listenersHooks: Listeners.ListenersHooks = { write: Data.writeOutputs, bindings: Data.scriptBindings, calledProcess: callProcessOf };
+/**
+ * What Listeners reaches of Data, its applier of variable operations and a script's bindings, and of Work, a listener's
+ * own target and a Call's called process.
+ */
+const listenersHooks: Listeners.ListenersHooks = {
+  apply: Data.applyOps, ownTarget: Work.ownTarget, bindings: Data.scriptBindings, calledProcess: callProcessOf,
+};
 /**
  * Lean's `Registry.standCalled`: Subscriptions opens the called root's Event Sub-Process starts, then Flow stands the
  * called process's start as its `asyncBefore` job there (R-37).
@@ -97,7 +102,7 @@ export const hooks: Hooks = {
   completeBody: MultiInstance.completeBody,
   completeUserTask: Work.completeUserTask,
   updateUserTask: Work.updateUserTask,
-  effectResult: Work.effectResult,
+  effectResult: (ctx, item, outcome, state) => Work.effectResult(Data.applyOpsAt, ctx, item, outcome, state),
   retryIncident: Work.retryIncident,
   cancelIncidentProcess: Work.cancelIncidentProcess,
   setJobRetries: Subscriptions.setJobRetries,

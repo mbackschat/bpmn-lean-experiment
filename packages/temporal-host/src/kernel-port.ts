@@ -89,7 +89,9 @@ function route(input: Input): Route {
 function effectOutcome(result: EffectResult): EffectOutcome {
   switch (result.kind) {
     case EffectResultKind.Success:
-      return { tag: EffectOutcomeTag.Success, outputs: bindings(result.outputs), locals: [] };
+      // A script this host runs reaches no `execution`, so it reports no variable operation (R-48); the request loop that
+      // would carry them is PLAN:H3's.
+      return { tag: EffectOutcomeTag.Success, outputs: bindings(result.outputs), locals: [], operations: [] };
     case EffectResultKind.BusinessFailure:
       return { tag: EffectOutcomeTag.BusinessFailure, code: result.code, message: result.message, outputs: bindings(result.outputs) };
     case EffectResultKind.TechnicalFailure:
@@ -135,8 +137,9 @@ export { defaultBounds, isJavascriptFormat } from "@bpmn-lean/kernel";
 
 /**
  * A step's failure as the host records it. A host request, a script's or a listener's, is a host failure, never an
- * outcome: this host runs no request loop yet (SCRIPT-SEMANTICS-SPEC "Host-evaluated values inside a transition", item 9),
- * and admission refuses every script site and every listener, so no admitted program reaches one.
+ * outcome: this host runs no request loop yet (SCRIPT-SEMANTICS-SPEC "Host-evaluated values inside a transition", item 9;
+ * PLAN:H3), and admission refuses every script site and every listener, so no admitted program reaches one; a program
+ * that could is marked `Requirements.requests`.
  */
 export function hostRecorded(failure: Failure): RecordedFailure {
   const record = recorded(failure);

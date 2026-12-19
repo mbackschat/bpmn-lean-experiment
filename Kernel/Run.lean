@@ -448,7 +448,7 @@ def runViewJson (shown : RunView) : Json :=
 def requirementsJson (requirements : Host.Requirements) : Json :=
   Json.mkObj [("timers", toJson requirements.timers), ("messages", toJson requirements.messages),
     ("effects", toJson requirements.effects), ("userTasks", toJson requirements.userTasks),
-    ("calls", toJson requirements.calls),
+    ("calls", toJson requirements.calls), ("requests", toJson requirements.requests),
     ("maxConcurrentWaits", match requirements.maxConcurrentWaits with | some value => toJson value | none => Json.null)]
 
 /-- A resolved Timer schedule: `{durationMs}`, `{instantMs}`, `{cron}`, or `{cycle: {periodMs, repetitions}}`,

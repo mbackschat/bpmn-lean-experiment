@@ -51,7 +51,7 @@ test("a stimulus that brings its own answers is refused, since only the host's l
   // listener's effect no host evaluated. An empty list is refused too, so the rule never depends on what a caller sends.
   const script = { kind: "script", request: { format: "javascript", source: "1", bindings: [] }, answer: { kind: "value", value: 1 } };
   const listener = {
-    kind: "listener", request: { key: "k", holder: "T", event: "end", position: 0, bindings: [] }, answer: { kind: "ran", writes: [] },
+    kind: "listener", request: { key: "k", holder: "T", event: "end", position: 0, bindings: [] }, answer: { kind: "ran", operations: [] },
   };
   for (const answers of [[], [script], [listener]]) {
     assert.throws(

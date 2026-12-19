@@ -137,7 +137,7 @@ theorem deliverEffectResult_eq {hooks : Hooks} {ctx : Ctx} {data : EffectInput} 
       | none => .error (.rejected "unknown-effect")
       | some item =>
         if ((item.kind.view.effect.bind (·.dueMs)).any (state.logicalTimeMs < ·)) then .error (.rejected "job-not-due")
-        else hooks.effectResult ctx item data.outcome state := by
+        else hooks.effectResult ctx item data.outcome state >>= offerBegun hooks ctx := by
   unfold deliverEffectResult; rfl
 
 /-- An item one of a Timer firing's three lookups finds is open. -/
@@ -556,14 +556,19 @@ theorem command_ok {hooks : Hooks} {ctx : Ctx} {data : CommandInput} {state afte
 
 theorem deliverEffectResult_ok {hooks : Hooks} {ctx : Ctx} {data : EffectInput} {state after : State}
     (ran : deliverEffectResult hooks ctx data state = .ok after) :
-    ∃ item ∈ itemList state.openItems, item.kind.view.effect.isSome = true ∧
-      hooks.effectResult ctx item data.outcome state = .ok after := by
+    ∃ item ∈ itemList state.openItems, item.kind.view.effect.isSome = true ∧ ∃ result,
+      hooks.effectResult ctx item data.outcome state = .ok result ∧ offerBegun hooks ctx result = .ok after := by
   rw [deliverEffectResult_eq] at ran
   split at ran
   · simp at ran
   · split at ran
     · simp at ran
-    · exact ⟨_, Laws.Hooks.item?_mem ‹_›, Laws.Hooks.item?_view ‹_›, ran⟩
+    · rename_i item found _
+      cases resulted : hooks.effectResult ctx item data.outcome state with
+      | error => simp [resulted, bind, Except.bind] at ran
+      | ok result =>
+        simp only [resulted, bind, Except.bind] at ran
+        exact ⟨_, Laws.Hooks.item?_mem found, Laws.Hooks.item?_view found, result, resulted, ran⟩
 
 /-! ## Which hook a fired item goes to -/
 

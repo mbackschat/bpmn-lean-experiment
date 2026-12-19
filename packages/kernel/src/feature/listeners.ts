@@ -1,7 +1,8 @@
 /**
  * Listeners, transcribed from `Kernel/Feature/Listeners.lean`: what a CIB execution listener does at a stage `step.ts`
- * runs: its host runs it (`HostRequestTag.Listener`), and the answer's variables are written from the scope occurrence
- * its element runs in outward, in order, and its BPMN error is raised from the occurrence as its host. A program that
+ * runs: its host runs it (`HostRequestTag.Listener`), and the answer's variable operations apply in order from the scope
+ * occurrence its element runs in (`VariableOp`, Data's `applyOps`), and its BPMN error is raised from the occurrence as
+ * its host. A program that
  * declares no listener asks nothing and changes nothing (`Listened.Silent`), which is what K5b states (listener design
  * D9).
  */
@@ -14,23 +15,34 @@ import {
   ActivationRole, activationRoleIsBody, type Binding, committed, continuationHome, failed, FailureTag, HostRequestTag, instanceOf, LeaveTag, type Leave, ListenerAnswerTag,
   type Issue, ListenerEvent, type ListenerHolder, ListenerHolderTag, listenerAnswer, listenerAnswers, listenerKey, type ListenerRequest, localScope, type Occurrence,
   type OccurrenceName, type Outcome, positionUnit, RaisedTag, type Result, type ScopeOccurrenceId,
-  requested, roleMember, root, scopeSource, signal, SignalTag, type State, visible, WriteRule, type WriteSource,
-  WriteSourceTag, type Writer, keyOf, markEndRaised, orderedEntries, orderedHas, orderedInsert, type RemovedFrame, scopeParent, stands,
+  requested, roleMember, root, scopeSource, signal, SignalTag, type State, visible, type WriteSource,
+  WriteSourceTag, keyOf, markEndRaised, orderedEntries, orderedErase, orderedHas, orderedInsert, type RemovedFrame, scopeParent, stands,
+  type OccurrenceId, type VariableOp,
 } from "../state.js";
 
 /**
  * Lean's `ListenersHooks`: what Listeners asks of the features it may not import, which `registry.ts` fills: Data's
- * outward write, the bindings a script sees, which a host-run listener sees alike, and Work's called process of a Call.
+ * applier of an answer's variable operations (`applyOps`), each `set` and `remove` first offered to the removed frames a
+ * cancelled occurrence's listeners read; Work's own target of a listener's site (`ownTarget`); the bindings a script
+ * sees, which a host-run listener sees alike; and Work's called process of a Call.
  */
 export interface ListenersHooks {
-  readonly write: (ctx: Ctx, scope: ScopeOccurrenceId, writes: readonly Binding[], writer: Writer, state: State) => Outcome;
+  readonly apply: (
+    held: (chain: readonly RemovedFrame[], name: string, value: Value | null) => readonly RemovedFrame[] | null, ctx: Ctx,
+    start: ScopeOccurrenceId, own: () => Result<ScopeOccurrenceId | null>, source: WriteSource,
+    operations: readonly VariableOp[], chain: readonly RemovedFrame[], state: State,
+  ) => Result<readonly [readonly RemovedFrame[], State]>;
+  /** Where a listener's own operations act: at an element occurrence (`element`, `occurrence`), or a take's (`null`). */
+  readonly ownTarget: (
+    ctx: Ctx, at: readonly [ElementId, OccurrenceId] | null, scope: ScopeOccurrenceId, state: State,
+  ) => Result<ScopeOccurrenceId | null>;
   readonly bindings: (variables: readonly Binding[]) => readonly Binding[];
   /** The process the Call `element` calls (Work's `calledProcess`). */
   readonly calledProcess: (ctx: Ctx, element: ElementId) => CalledProcess | null;
 }
 
-/** A listener's answer: its writes and the BPMN error it raised after them, if any. */
-type Heard = readonly [readonly Binding[], readonly [string, string | null] | null];
+/** A listener's answer: its variable operations and the BPMN error it raised after them, if any. */
+type Heard = readonly [readonly VariableOp[], readonly [string, string | null] | null];
 
 /**
  * Lean's `answer`: the answer `ctx`'s input carries for `request`, or the request for it. A thrown answer rolls the
@@ -49,8 +61,8 @@ export function answer(ctx: Ctx, request: ListenerRequest): Result<Heard> {
     return failed(FailureTag.Unsupported, "listener-answer-bound");
   }
   switch (given.tag) {
-    case ListenerAnswerTag.Ran: return committed([given.writes, null] as const);
-    case ListenerAnswerTag.Raised: return committed([given.writes, [given.code, given.message] as const] as const);
+    case ListenerAnswerTag.Ran: return committed([given.operations, null] as const);
+    case ListenerAnswerTag.Raised: return committed([given.operations, [given.code, given.message] as const] as const);
     case ListenerAnswerTag.Thrown: return failed(FailureTag.RolledBack, "listener-thrown");
     // dynamic-only(via failed): the code the host answered with
     case ListenerAnswerTag.Unsupported: return failed(FailureTag.Unsupported, given.code);
@@ -60,17 +72,27 @@ export function answer(ctx: Ctx, request: ListenerRequest): Result<Heard> {
 
 /**
  * Lean's `ListenerPlace`: where a site's listeners run, read off the state each is asked in: the holder their keys name,
- * the holder's text the host finds them under, the scope occurrence their writes start from and the source they carry.
+ * the holder's text the host finds them under, the scope occurrence their outward operations start from, the scope
+ * occurrence their own operations act on (`ListenersHooks.ownTarget`), computed when one asks, and the source they carry.
  */
 interface ListenerPlace {
   readonly holder: ListenerHolder;
   readonly text: string;
   readonly scope: ScopeOccurrenceId;
+  readonly own: () => Result<ScopeOccurrenceId | null>;
   readonly source: WriteSource;
 }
 
+/**
+ * Lean's `cancelledOwn`: the own target of a cancelled site, refused, since CIB keeps such a write on the occurrence's own
+ * execution or its enclosing one, which may be a frame the cancellation removed (retained `cancelled-end-subprocess`,
+ * `cancelled-end-scope-task`, `cancelled-end-event-subprocess`).
+ */
+// dynamic-only(mechanism PLAN:G): whether an end listener's run is a cancellation's is the run's
+const cancelledOwn = (): Result<ScopeOccurrenceId | null> => failed(FailureTag.Unsupported, "listener-local-cancelled");
+
 /** Lean's `occurrencePlace`: an occurrence's listeners run in its own scope occurrence if it has one, else in its scope occurrence. */
-function occurrencePlace(occurrence: Occurrence, state: State): ListenerPlace {
+function occurrencePlace(hooks: ListenersHooks, ctx: Ctx, occurrence: Occurrence, state: State): ListenerPlace {
   const name: OccurrenceName = {
     processInstanceId: instanceOf(state, occurrence.scope), element: occurrence.element, activation: occurrence.activation,
     ...roleMember(occurrence.role),
@@ -78,17 +100,21 @@ function occurrencePlace(occurrence: Occurrence, state: State): ListenerPlace {
   return {
     holder: { tag: ListenerHolderTag.Occurrence, name }, text: occurrence.element,
     scope: localScope(state, occurrence.id) ?? occurrence.scope,
+    own: () => hooks.ownTarget(ctx, [occurrence.element, occurrence.id], occurrence.scope, state),
     source: { tag: WriteSourceTag.Occurrence, key: keyOf(state, occurrence) },
   };
 }
 
 /** Lean's `takenPlace`: a flow's take listeners run in the scope occurrence its token stands in, under its source's name. */
-function takenPlace(flow: Flow, scope: ScopeOccurrenceId, activation: Issue, state: State): ListenerPlace {
+function takenPlace(
+  hooks: ListenersHooks, ctx: Ctx, flow: Flow, scope: ScopeOccurrenceId, activation: Issue, state: State,
+): ListenerPlace {
   const source: OccurrenceName = {
     processInstanceId: instanceOf(state, scope), element: flow.source, activation, ...roleMember(ActivationRole.Element),
   };
   return {
-    holder: { tag: ListenerHolderTag.Taken, source, flow: flow.id }, text: flow.id, scope, source: scopeSource(state, scope),
+    holder: { tag: ListenerHolderTag.Taken, source, flow: flow.id }, text: flow.id, scope,
+    own: () => hooks.ownTarget(ctx, null, scope, state), source: scopeSource(state, scope),
   };
 }
 
@@ -100,21 +126,27 @@ function removedHolds(program: Program, frame: RemovedFrame, name: string): bool
   return declaring !== null ? frame.entry.element === declaring : orderedHas(frame.variables, name, compareStrings);
 }
 
-/** Lean's `removedWrite`: `chain` with `binding` written in the first frame that holds its name, `null` when none does. */
-function removedWrite(program: Program, [name, value]: readonly [string, Value], chain: readonly RemovedFrame[]): RemovedFrame[] | null {
+/**
+ * Lean's `removedWrite`: `chain` with `name` set to `value`, or removed for `null`, in the first frame that holds it,
+ * `null` when none does.
+ */
+function removedWrite(program: Program, chain: readonly RemovedFrame[], name: string, value: Value | null): RemovedFrame[] | null {
   const at = chain.findIndex((frame) => removedHolds(program, frame, name));
   if (at < 0) return null;
   const frame = chain[at]!;
-  return chain.map((each, index) => index === at ? { ...frame, variables: orderedInsert(frame.variables, name, value, compareStrings) } : each);
+  const variables = value === null
+    ? orderedErase(frame.variables, name, compareStrings)
+    : orderedInsert(frame.variables, name, value, compareStrings);
+  return chain.map((each, index) => index === at ? { ...frame, variables } : each);
 }
 
 /**
  * Lean's `runAt`: the listeners at `place` for `event`, from the `position`th on, each asked of the host in turn and its
- * writes made before the next is asked; none runs after one that raised, whose error it returns. A cancelled
+ * operations applied before the next is asked; none runs after one that raised, whose error it returns. A cancelled
  * occurrence's listeners also read through the removed frames `frames` (`removedChain`) before what `place`'s scope
- * occurrence sees, and a write a frame holds lands in it, read by later listeners and then dropped; every other write
- * goes outward from `place`'s scope occurrence. It returns the frames as the last listener asked left them. Every
- * other stage passes no frame.
+ * occurrence sees, and a `set` or `remove` of a name a frame holds acts in it, read by later listeners and then
+ * dropped; every other one acts outward from `place`'s scope occurrence. It returns the frames as the last listener
+ * asked left them. Every other stage passes no frame.
  */
 function runAt(
   hooks: ListenersHooks, ctx: Ctx, place: (state: State) => ListenerPlace, event: ListenerEvent, frames: readonly RemovedFrame[],
@@ -134,15 +166,13 @@ function runAt(
     };
     const heard = answer(ctx, request);
     if (!heard.ok) return heard;
-    const [writes, raised] = heard.value;
-    const outward: Binding[] = [];
-    for (const binding of writes) {
-      const written = removedWrite(ctx.program, binding, chain);
-      if (written === null) outward.push(binding); else chain = written;
-    }
-    const written = hooks.write(ctx, here.scope, outward, { rule: WriteRule.Outward, source: here.source }, current);
+    const [operations, raised] = heard.value;
+    const written = hooks.apply(
+      (carried, name, value) => removedWrite(ctx.program, carried, name, value), ctx, here.scope, here.own, here.source,
+      operations, chain, current,
+    );
     if (!written.ok) return written;
-    current = written.value;
+    [chain, current] = written.value;
     if (raised !== null) return committed([current, raised, chain] as const);
   }
   return committed([current, null, chain] as const);
@@ -153,7 +183,7 @@ export function runListeners(
   hooks: ListenersHooks, ctx: Ctx, occurrence: Occurrence, event: ListenerEvent, position: number,
   listeners: readonly ExecutionListener[], state: State,
 ): Result<readonly [State, readonly [string, string | null] | null, readonly RemovedFrame[]]> {
-  return runAt(hooks, ctx, (current) => occurrencePlace(occurrence, current), event, [], position, listeners, state);
+  return runAt(hooks, ctx, (current) => occurrencePlace(hooks, ctx, occurrence, current), event, [], position, listeners, state);
 }
 
 /**
@@ -215,7 +245,9 @@ export function take(
   if (taken === null || taken.listeners.length === 0) return committed([state, Listened.Silent] as const);
   // dynamic-only(mechanism CIB-LIM-0178): admission refuses the shape; an ungated run's take needs R-18's A1
   if (source === null) return failed(FailureTag.Unsupported, "listener-take-without-source");
-  const ran = runAt(hooks, ctx, (current) => takenPlace(taken, scope, source, current), ListenerEvent.Take, [], 0, taken.listeners, state);
+  const ran = runAt(
+    hooks, ctx, (current) => takenPlace(hooks, ctx, taken, scope, source, current), ListenerEvent.Take, [], 0, taken.listeners, state,
+  );
   if (!ran.ok) return ran;
   const [after, raised] = ran.value;
   if (raised === null) return committed([after, Listened.Ran] as const);
@@ -239,7 +271,8 @@ function listenerEventName(event: ListenerEvent): string {
 
 /**
  * Lean's `listenProcess`: the listeners `listeners` of the process whose instance has the root `at` and whose key is `text`,
- * for `event`, at that root, written from it; a raise rolls the input back (`listener-process-raised`).
+ * for `event`, at that root, written from it, whose own variables are the root's but for a cancellation's
+ * (`cancelledOwn`); a raise rolls the input back (`listener-process-raised`).
  */
 function listenProcess(
   hooks: ListenersHooks, ctx: Ctx, text: string, listeners: readonly ExecutionListener[], event: ListenerEvent, at: ScopeOccurrenceId,
@@ -247,7 +280,8 @@ function listenProcess(
 ): Outcome {
   const name = listenerEventName(event);
   const place = (current: State): ListenerPlace => ({
-    holder: { tag: ListenerHolderTag.Process, name: instanceOf(current, at) }, text, scope: at, source: scopeSource(current, at),
+    holder: { tag: ListenerHolderTag.Process, name: instanceOf(current, at) }, text, scope: at,
+    own: event === ListenerEvent.CancelledEnd ? cancelledOwn : () => committed(at), source: scopeSource(current, at),
   });
   const ran = runAt(hooks, ctx, place, event, [], 0, listeners.filter((listener) => listener.event === name), state);
   if (!ran.ok) return ran;
@@ -305,7 +339,7 @@ function calledEnds(hooks: ListenersHooks, ctx: Ctx, occurrence: Occurrence, sta
   if (frame === undefined || name === null || process === null) return committed(state);
   const listeners = process.listeners.filter((listener) => listener.event === "end");
   const ran = runAt(hooks, ctx, (current) => ({
-    holder: { tag: ListenerHolderTag.Process, name }, text: process.definition.key, scope: standing,
+    holder: { tag: ListenerHolderTag.Process, name }, text: process.definition.key, scope: standing, own: cancelledOwn,
     source: { tag: WriteSourceTag.Occurrence, key: keyOf(current, occurrence) },
   }), ListenerEvent.CancelledEnd, [frame], 0, listeners, state);
   if (!ran.ok) return ran;
@@ -332,7 +366,8 @@ export function cancelledEnds(hooks: ListenersHooks, ctx: Ctx, occurrence: Occur
     holder: { tag: ListenerHolderTag.Occurrence, name: {
       processInstanceId: sealed ?? instanceOf(current, standing), element: occurrence.element, activation: occurrence.activation, ...roleMember(occurrence.role),
     } },
-    text: occurrence.element, scope: standing, source: { tag: WriteSourceTag.Occurrence, key: keyOf(current, occurrence) },
+    text: occurrence.element, scope: standing, own: cancelledOwn,
+    source: { tag: WriteSourceTag.Occurrence, key: keyOf(current, occurrence) },
   });
   if (activationRoleIsBody(occurrence.role)) return committed(state);
   const listeners = programExecutionListeners(ctx.program, occurrence.element).filter((listener) => listener.event === "end");

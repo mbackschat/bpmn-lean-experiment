@@ -301,8 +301,11 @@ the portable domain cannot represent, such as a result outside the value domain;
 semantic outcome `unsupported` with that code and the state unchanged, for every effect kind alike. A host never
 reports a transport or infrastructure failure through it: those are host outcomes, kept apart from semantic ones. -/
 inductive EffectOutcome where
-  /-- `locals` are an external task's worker's local variables (`complete(variables, localVariables)`, R-N3). -/
+  /-- `locals` are an external task's worker's local variables (`complete(variables, localVariables)`, R-N3);
+  `operations` are what a Script Task's script did through `execution` before it returned (R-48), which a business failure
+  never carries, since a script reaches no `BpmnError` (SCRIPT-SEMANTICS-SPEC item 7). -/
   | success (outputs : List (String × Value)) (locals : List (String × Value) := [])
+      (operations : List VariableOp := [])
   | businessFailure (code : String) (message : Option String) (outputs : List (String × Value))
   /-- `worker` is an external task's worker's own report of the failure (`failed(..., retries, ..., variables,
   localVariables)`, R-N3); `none` for a host's failure of the effect. -/

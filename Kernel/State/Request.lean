@@ -93,8 +93,9 @@ inductive ListenerEvent where
   | take
   deriving DecidableEq
 
-/-- An execution listener with a handler (`ListenerHandler`) that a step asks its host to run; a script listener asks a
-`ScriptRequest`. The listener is the `position`th of the `event` listeners of `holder`, the element, Sequence Flow or
+/-- An execution listener that a step asks its host to run, a handler (`ListenerHandler`) or a script alike: the host
+finds either by where it runs, never by its content, since CIB's `execution` lets a script read the run it belongs to.
+The listener is the `position`th of the `event` listeners of `holder`, the element, Sequence Flow or
 process whose list holds it, which the host finds in the program it deployed. `key` is the opaque canonical encoding of
 the occurrence or instance it runs for, its event and its position: the host only echoes it, and the kernel matches an
 answer by equality with the key it computes again, so a key is valid only with its input and never reaches an
@@ -120,12 +121,32 @@ inductive HostAnswer where
   | thrown (message : String)
   | unsupported (code : String)
 
-/-- The host's answer to a listener request: it ran, with the variables it wrote in order; it threw a BPMN error with
-`code` and its optional `message` after its `writes`; it threw anything else, with its message; or `unsupported` with
-the code of what the profile cannot represent. -/
+/-- Guarded type: `Kernel.Feature.Data.applyOps` owns matching on it. One variable operation a host-run script or
+listener made through CIB's `execution` (R-48, R-67), in the order it made them; the site decides where "outward" starts
+and which scope occurrence is its own (`Feature.Data.applyOps`). `setVariables` and `setVariablesLocal` are one `set` or
+`setLocal` per entry in the order CIB reads the entries, and `removeVariables(names)` and `removeVariablesLocal(names)`
+one `remove` or `removeLocal` per name (`AbstractVariableScope.java:262-315`). A write through another execution
+(`getProcessInstance`, `getSuperExecution`, `getParent`) has no operation: the host refuses it (`script-host-object`). -/
+inductive VariableOp where
+  /-- `setVariable` (`AbstractVariableScope.java:327-346`): the nearest scope occurrence holding the name outward from the
+  site, else where `Feature.Data.landing` creates it. -/
+  | set (name : String) (value : Value)
+  /-- `setVariableLocal` (`:354-400`): the site's own variables. -/
+  | setLocal (name : String) (value : Value)
+  /-- `removeVariable` (`:447-465`): the nearest holder outward; none, nothing. -/
+  | remove (name : String)
+  /-- `removeVariableLocal` (`:467-490`): the site's own variables; absent, nothing. -/
+  | removeLocal (name : String)
+  /-- `setVariable(name, value, activityId)` (`PvmExecutionImpl.java:1704-1714`), whose target execution the kernel
+  does not resolve: refused at run time (`script-write-target-activity`). -/
+  | setIn (name : String) (value : Value) (activity : String)
+
+/-- The host's answer to a listener request: it ran, with the variable operations it made in order; it threw a BPMN error
+with `code` and its optional `message` after its `operations`; it threw anything else, with its message; or
+`unsupported` with the code of what the profile cannot represent. -/
 inductive ListenerAnswer where
-  | ran (writes : List (String × Value))
-  | raised (code : String) (message : Option String) (writes : List (String × Value))
+  | ran (operations : List VariableOp)
+  | raised (code : String) (message : Option String) (operations : List VariableOp)
   | thrown (message : String)
   | unsupported (code : String)
 

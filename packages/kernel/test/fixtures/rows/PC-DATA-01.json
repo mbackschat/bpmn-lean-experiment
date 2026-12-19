@@ -60,6 +60,7 @@
       "instanceIdentityBytes": 1024,
       "scriptAnswers": 64,
       "listenerAnswers": 64,
+      "scriptOperations": 64,
       "closureSteps": 100000,
       "closureWork": 10000000
     },

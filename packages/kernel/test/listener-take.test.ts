@@ -31,6 +31,8 @@ const cibOptions = {
 const integer = (value: number): Json => ({ kind: "integer", value });
 const kernelInt = (value: number): Json => ({ tag: "int", value });
 const wireBinding = (name: string, value: Json): Json => ({ name, value });
+/** A listener's `set` operation in its wire form. */
+const setOp = (name: string, value: Json): Json => ({ kind: "set", name, value });
 const take = (text = "${audit}"): Json =>
   ({ event: null, implementation: { handler: { payload: { family: "delegateExpression", text, delegateRoot: "audit", fields: [] } } } });
 
@@ -71,7 +73,7 @@ const completeT = (answers: Json[] | null = null) => stimulus({
 const takeKey = (flowId: string, position: number): string => `fn1:I1:Tc1;0;${new TextEncoder().encode(flowId).length}:${flowId}t${position};`;
 const takeAnswer = (flowId: string, position: number, reply: Json): Json =>
   ({ kind: "listener", request: { key: takeKey(flowId, position), holder: flowId, event: "take", position, bindings: [] }, answer: reply });
-const writes = (name: string, value: Json): Json => ({ kind: "ran", writes: [wireBinding(name, value)] });
+const writes = (name: string, value: Json): Json => ({ kind: "ran", operations: [setOp(name, value)] });
 
 /** Whether the run journalled an occurrence of `element` as started. */
 const began = (state: State, element: string): boolean =>
@@ -95,9 +97,19 @@ test("a take listener's writes land in the token's scope occurrence before the t
   assert.deepEqual(openOf(keyed, outcome.value).map((wait) => wait.userTask?.inputs), [[{ name: "seen", value: integer(5) }]]);
 });
 
+test("a take listener's local operation acts on the token's scope occurrence while its path is the last there", () => {
+  // CIB takes a flow on the execution the token runs on, the scope's own while no other path stands there
+  // (`PvmExecutionImpl.java:577-609`).
+  const keyed = decoded(json([take()]));
+  const outcome = step(keyed, started(keyed),
+    completeT([takeAnswer("f2", 0, { kind: "ran", operations: [{ kind: "setLocal", name: "y", value: integer(5) }] })]));
+  assert.ok(outcome.ok, JSON.stringify(outcome));
+  assert.deepEqual(openOf(keyed, outcome.value).map((wait) => wait.userTask?.inputs), [[{ name: "seen", value: integer(5) }]]);
+});
+
 test("a take listener's raise ends the arrival: the target never begins and the uncaught error fails the instance", () => {
   const keyed = decoded(json([take(), take("${other}")]));
-  const outcome = step(keyed, started(keyed), completeT([takeAnswer("f2", 0, { kind: "raised", code: "E1", message: "m", writes: [] })]));
+  const outcome = step(keyed, started(keyed), completeT([takeAnswer("f2", 0, { kind: "raised", code: "E1", message: "m", operations: [] })]));
   assert.ok(outcome.ok, JSON.stringify(outcome));
   assert.equal(began(outcome.value, "N"), false);
   assert.deepEqual(openOf(keyed, outcome.value), []);

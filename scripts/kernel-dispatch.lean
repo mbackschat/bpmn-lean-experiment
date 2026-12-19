@@ -44,6 +44,7 @@ def owners : List (Name × List Name) := [
   (`Kernel.Signal, [`Kernel.Step, `Kernel.Laws.Step, `Kernel.Proofs.Step]),
   (`Kernel.Continuation, [`Kernel.Step, `Kernel.Laws.Step, `Kernel.Proofs.Step]),
   (`Kernel.HostRequest, [`Kernel.Step, `Kernel.Laws.Step, `Kernel.Proofs.Step]),
+  (`Kernel.VariableOp, [`Kernel.Feature.Data, `Kernel.Laws.Data, `Kernel.Proofs.Step]),
   (`Kernel.Halt, [`Kernel.Step, `Kernel.Laws.Step, `Kernel.Proofs.Step]),
   (`Kernel.Raised, [`Kernel.Feature.Propagation, `Kernel.Feature.Subscriptions, `Kernel.Laws.Propagation,
     `Kernel.Laws.Subscriptions, `Kernel.Proofs.Step]),

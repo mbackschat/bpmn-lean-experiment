@@ -6,7 +6,7 @@
 import { type Bounds, type DefinitionRef, type ElementId, type FlowId, type Value } from "../il/types.js";
 import { instanceText, issueNumber, type NamedRole, type OccurrenceName, roleMember, spelledRole } from "./key.js";
 import { type Binding, InputTag, type Issuer, type MessageChannel, type SignalAddress } from "./wait.js";
-import { type Answers } from "./request.js";
+import { type Answers, type VariableOp } from "./request.js";
 /** Re-exported for `token.ts`, as Lean's `Kernel.State.Token` sees `Kernel.State.Wait` only through this module. */
 export { type Binding };
 /** Re-exported for `fired.ts`, as Lean's `Kernel.State.Fired` sees `Kernel.State.Key` only through `Kernel.State.Input`. */
@@ -401,8 +401,17 @@ export interface WorkerReport {
 }
 
 export type EffectOutcome =
-  /** `locals` are an external task's worker's local variables (`complete(variables, localVariables)`, R-N3). */
-  | { readonly tag: EffectOutcomeTag.Success; readonly outputs: readonly Binding[]; readonly locals: readonly Binding[] }
+  /**
+   * `locals` are an external task's worker's local variables (`complete(variables, localVariables)`, R-N3); `operations`
+   * are what a Script Task's script did through `execution` before it returned (R-48), which a business failure never
+   * carries, since a script reaches no `BpmnError` (SCRIPT-SEMANTICS-SPEC item 7).
+   */
+  | {
+      readonly tag: EffectOutcomeTag.Success;
+      readonly outputs: readonly Binding[];
+      readonly locals: readonly Binding[];
+      readonly operations: readonly VariableOp[];
+    }
   | {
       readonly tag: EffectOutcomeTag.BusinessFailure;
       readonly code: string;

@@ -189,7 +189,7 @@ test("admission reports a refusal of every subject, and says when a refusal skip
 });
 
 test("the host refusal table names the first required capability a deployment does not serve", () => {
-  const requirements = { timers: true, messages: false, effects: true, userTasks: true, calls: false, maxConcurrentWaits: null };
+  const requirements = { timers: true, messages: false, effects: true, userTasks: true, calls: false, requests: false, maxConcurrentWaits: null };
   const served = { timers: true, messages: true, effects: false, userTasks: false, calls: true };
   assert.equal(engineHostRefusal(requirements, served), "host.effects");
   assert.equal(engineHostRefusal(requirements, { ...served, effects: true, userTasks: true }), null);

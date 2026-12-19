@@ -269,11 +269,31 @@ def workerReportFromJson (json : Json) : Except String WorkerReport := do
   pure { retries := ← json.getObjValAs? Nat "retries", variables := ← bindingsAt json "variables"
          locals := ← bindingsAt json "locals" }
 
+/-- One variable operation, `{kind, name, value?, activity?}`: `set` and `setLocal` with a `value`, `remove` and
+`removeLocal` with none, `setIn` with a `value` and the `activity` CIB's call named. -/
+def variableOpFromJson (json : Json) : Except String VariableOp := do
+  let kind ← kindOf json
+  let name ← json.getObjValAs? String "name"
+  match kind with
+  | "set" => fields json ["kind", "name", "value"]; pure (.set name (← valueAt (← json.getObjVal? "value")))
+  | "setLocal" => fields json ["kind", "name", "value"]; pure (.setLocal name (← valueAt (← json.getObjVal? "value")))
+  | "remove" => fields json ["kind", "name"]; pure (.remove name)
+  | "removeLocal" => fields json ["kind", "name"]; pure (.removeLocal name)
+  | "setIn" =>
+    fields json ["kind", "name", "value", "activity"]
+    pure (.setIn name (← valueAt (← json.getObjVal? "value")) (← json.getObjValAs? String "activity"))
+  | other => throw s!"unknown variable operation kind {other}"
+
+/-- The operations under `field`, in order, repeats kept: their order is the order the script made them in. -/
+def operationsAt (json : Json) (field : String) : Except String (List VariableOp) := do
+  (← (← json.getObjVal? field).getArr?).toList.mapM variableOpFromJson
+
 def effectOutcomeFromJson (json : Json) : Except String EffectOutcome := do
   match ← kindOf json with
   | "success" =>
-    fields json ["kind", "outputs"] ["locals"]
-    pure (.success (← bindingsAt json "outputs") (← if (optionalField json "locals").isSome then bindingsAt json "locals" else pure []))
+    fields json ["kind", "outputs"] ["locals", "operations"]
+    pure (.success (← bindingsAt json "outputs") (← if (optionalField json "locals").isSome then bindingsAt json "locals" else pure [])
+      (← if (optionalField json "operations").isSome then operationsAt json "operations" else pure []))
   | "businessFailure" =>
     fields json ["kind", "code", "outputs"] ["message"]
     pure (.businessFailure (← json.getObjValAs? String "code") (← optionalString json "message")
@@ -399,14 +419,14 @@ def hostAnswerFromJson (json : Json) : Except String HostAnswer := do
   | "unsupported" => fields json ["kind", "code"]; pure (.unsupported (← json.getObjValAs? String "code"))
   | other => throw s!"unknown script answer kind {other}"
 
-/-- A host's answer to a listener request: `{kind: "ran", writes}`, `{kind: "raised", code, message?, writes}`,
+/-- A host's answer to a listener request: `{kind: "ran", operations}`, `{kind: "raised", code, message?, operations}`,
 `{kind: "thrown", message}` or `{kind: "unsupported", code}`. -/
 def listenerAnswerFromJson (json : Json) : Except String ListenerAnswer := do
   match ← kindOf json with
-  | "ran" => fields json ["kind", "writes"]; pure (.ran (← bindingsAt json "writes"))
+  | "ran" => fields json ["kind", "operations"]; pure (.ran (← operationsAt json "operations"))
   | "raised" =>
-    fields json ["kind", "code", "writes"] ["message"]
-    pure (.raised (← json.getObjValAs? String "code") (← optionalString json "message") (← bindingsAt json "writes"))
+    fields json ["kind", "code", "operations"] ["message"]
+    pure (.raised (← json.getObjValAs? String "code") (← optionalString json "message") (← operationsAt json "operations"))
   | "thrown" => fields json ["kind", "message"]; pure (.thrown (← json.getObjValAs? String "message"))
   | "unsupported" => fields json ["kind", "code"]; pure (.unsupported (← json.getObjValAs? String "code"))
   | other => throw s!"unknown listener answer kind {other}"

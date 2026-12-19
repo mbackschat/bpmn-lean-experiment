@@ -49,7 +49,7 @@ import {
   workResults,
   programCaller,
 } from "../il/types.js";
-import { workService, type ExternalErrorDefinition } from "../il/types/work.js";
+import { workReader, workService, type ExternalErrorDefinition } from "../il/types/work.js";
 import {
   EffectOutcomeTag,
   type ListenerEvent,
@@ -65,6 +65,9 @@ import {
   WriteSourceTag,
   occurrenceSource,
   type WriteSource,
+  type VariableOp,
+  VariableOpTag,
+  idle,
   type Writer,
   committed,
   completeSignal,
@@ -575,16 +578,26 @@ function localPlace(ctx: Ctx, element: ElementId, occurrence: OccurrenceId, scop
 }
 
 /**
+ * Lean's `LocalUse`: who asks `localTarget` where local values land, a completion for its locals or a host-run script or
+ * listener for its own operations (`VariableOpTag.SetLocal`, `VariableOpTag.RemoveLocal`).
+ */
+export enum LocalUse { Completion = "completion", Operation = "operation" }
+
+/**
  * The scope occurrence the local values of an occurrence in `scope` at `place` land in, the one owner of that choice for
- * a completion's locals (`localWrites`) and a raised Call's (`raisedLocalTarget`): its frame, if it stands, or the
- * enclosing `scope`; none for an instance, whose locals are its completion's own (`effectCompletion`). A join drops a
- * concurrent execution's locals and the last path left merges them (`PvmExecutionImpl.java:1042-1051`, `:577-609`), so
+ * a completion's locals (`localWrites`), a raised Call's (`raisedLocalTarget`) and a script's or listener's own
+ * operations (`ownTarget`): its frame, if it stands, or the enclosing `scope`; none for an instance's completion, whose
+ * locals are its completion's own (`effectCompletion`). An instance's own operation is refused: CIB runs a sequential
+ * instance on the body's execution and a parallel one on a concurrent execution of its own
+ * (`SequentialMultiInstanceActivityBehavior.java:38-60`, `ParallelMultiInstanceActivityBehavior.java:73-79`). A join drops
+ * a concurrent execution's locals and the last path left merges them (`PvmExecutionImpl.java:1042-1051`, `:577-609`), so
  * beside another path the value would be lost or misplaced, and the command is refused.
  */
-function localTarget(place: LocalPlace, scope: ScopeOccurrenceId): Result<ScopeOccurrenceId | null> {
+function localTarget(place: LocalPlace, scope: ScopeOccurrenceId, use: LocalUse = LocalUse.Completion): Result<ScopeOccurrenceId | null> {
   switch (place.tag) {
     case LocalPlaceTag.Instance:
-      return committed(null);
+      // dynamic-only(mechanism PLAN:G): which instance runs is the run's; the body's or the instance's scope occurrence holds it
+      return use === LocalUse.Completion ? committed(null) : failed(FailureTag.Unsupported, "local-operation-multi-instance");
     case LocalPlaceTag.Frame:
       return committed(place.scope);
     case LocalPlaceTag.Enclosing:
@@ -594,6 +607,20 @@ function localTarget(place: LocalPlace, scope: ScopeOccurrenceId): Result<ScopeO
       return failed(FailureTag.Unsupported, "local-variable-beside-path");
   }
   return assertNever(place);
+}
+
+/**
+ * Lean's `ownTarget`: where the own operations of a listener at the element occurrence `at` standing in `scope` act
+ * (`localPlace`, `localTarget`); with none, a flow's take in `scope`, whose path is CIB's scope execution while nothing
+ * else stands there and a concurrent execution otherwise.
+ */
+export function ownTarget(
+  ctx: Ctx, at: readonly [ElementId, OccurrenceId] | null, scope: ScopeOccurrenceId, state: State,
+): Result<ScopeOccurrenceId | null> {
+  if (at === null) {
+    return localTarget({ tag: idle(state, scope) ? LocalPlaceTag.Enclosing : LocalPlaceTag.BesidePath }, scope, LocalUse.Operation);
+  }
+  return localTarget(localPlace(ctx, at[0], at[1], scope, state), scope, LocalUse.Operation);
 }
 
 /** The local writes an occurrence in `scope` makes as it completes, queued where `localTarget` places them. */
@@ -673,15 +700,47 @@ function effectCompletion(place: LocalPlace, rule: LocalValues, occurrence: Occu
 }
 
 /**
+ * Lean's `installResult`: what a successful result writes before its locals, from the scope occurrence `start`: a Script
+ * Task's operations and then its result `values`, applied in place through `apply` (R-48), else the result queued as one
+ * outward write.
+ */
+function installResult(
+  apply: (
+    ctx: Ctx, start: ScopeOccurrenceId, own: () => Result<ScopeOccurrenceId | null>, source: WriteSource,
+    operations: readonly VariableOp[], state: State,
+  ) => Outcome,
+  ctx: Ctx, script: boolean, start: ScopeOccurrenceId, own: () => Result<ScopeOccurrenceId | null>, source: WriteSource,
+  operations: readonly VariableOp[], values: readonly Binding[], state: State,
+): Outcome {
+  if (script) {
+    return apply(ctx, start, own, source, [
+      ...operations, ...values.map(([name, value]): VariableOp => ({ tag: VariableOpTag.Set, name, value })),
+    ], state);
+  }
+  return committed(values.length === 0 ? state
+    : signal(state, { tag: SignalTag.Write, scope: start, writes: values, writer: { rule: WriteRule.Outward, source } }));
+}
+
+/**
  * An effect's result patch is the work's own result, the names `workResults` gives (a Script Task's result variable),
  * which is written to the nearest scope holding each name before the Activity leaves, as `execution.setVariable` does
  * (`ScriptTaskActivityBehavior.java:56-59`), and its OutputSet, the rest. A BPMN error raises from the Activity with
  * the occurrence as host, which leaves only once its catcher is known (`mappedErrorOutputs`): it writes no outputs
  * (BPMN 2.0.2 §13.3.2) unless the profile maps them on the error path (CIB-EXT-0004, -0009, -0016). A technical
  * failure has no BPMN meaning (§13.3.3 defines only a fault) and refuses unless the profile opens an incident
- * (CIB-EXT-0013, CIB-CFG-0008). An unsupported result ends the input as `unsupported` with the host's code.
+ * (CIB-EXT-0013, CIB-CFG-0008). An unsupported result ends the input as `unsupported` with the host's code. A Script
+ * Task's script ran through CIB's `execution` (R-48): its operations apply at once, in order, through `apply` (Data's
+ * `applyOpsAt`), then its result as `setVariable`, as CIB's behaviour runs the script, sets the result variable and
+ * leaves (`ScriptTaskActivityBehavior.java:54-60`); `step.ts` then offers all of them together, before the leave. A
+ * result with operations off a Script Task is rejected.
  */
-export function effectResult(ctx: Ctx, item: OpenItem, outcome: EffectOutcome, state: State): Outcome {
+export function effectResult(
+  apply: (
+    ctx: Ctx, start: ScopeOccurrenceId, own: () => Result<ScopeOccurrenceId | null>, source: WriteSource,
+    operations: readonly VariableOp[], state: State,
+  ) => Outcome,
+  ctx: Ctx, item: OpenItem, outcome: EffectOutcome, state: State,
+): Outcome {
   // A throw Event's effect has no envelope and so no output mappings (PC-MESSAGE-09): every result value it returns is a
   // local of the throw, or the OutputSet's and so refused, as the profile says for an Activity's (CIB-EXT-0015, R-16).
   const element = programElement(ctx.program, item.element);
@@ -696,9 +755,11 @@ export function effectResult(ctx: Ctx, item: OpenItem, outcome: EffectOutcome, s
   // Only an external task's worker reports beyond the result (CIB-EXT-0066): a report on another effect would give it a
   // meaning CIB has none for, so the input is rejected.
   const external = declared?.family === ImplementationFamily.ExternalTask;
+  const script = (activity === null ? null : workReader(activity[1].work))?.script != null;
   switch (outcome.tag) {
     case EffectOutcomeTag.Success: {
       if (outcome.locals.length > 0 && !external) return failed(FailureTag.Rejected, "effect-worker-report-not-external");
+      if (outcome.operations.length > 0 && !script) return failed(FailureTag.Rejected, "effect-operations-not-script");
       const admitted = admitValues(ctx.program.options.bounds, [...outcome.outputs, ...outcome.locals].map(([, value]) => value));
       if (!admitted.ok) return failedWith(admitted.failure);
       const defined = definedError(ctx, workerReads(ctx, state, item, outcome.outputs, outcome.locals), false, definitions);
@@ -718,12 +779,13 @@ export function effectResult(ctx: Ctx, item: OpenItem, outcome: EffectOutcome, s
         const written = ctxCompletionOutputs(ctx, state.logicalTimeMs, rule, mappings, outputScope(ctx, state, item), own, rest);
         if (!written.ok) return failedWith(written.failure);
       }
-      const installed = own.length === 0 ? state
-        : signal(state, {
-          tag: SignalTag.Write, scope: ownScope(state, item.id.occurrence, item.scope), writes: own,
-          writer: { rule: WriteRule.Outward, source: occurrenceSource(state, item.id.occurrence) },
-        });
-      const kept = localWrites(place, occurrenceSource(state, item.id.occurrence), item.scope, locals(rest), installed);
+      const source = occurrenceSource(state, item.id.occurrence);
+      const installed = installResult(
+        apply, ctx, script, ownScope(state, item.id.occurrence, item.scope),
+        () => localTarget(place, item.scope, LocalUse.Operation), source, outcome.operations, own, state,
+      );
+      if (!installed.ok) return installed;
+      const kept = localWrites(place, source, item.scope, locals(rest), installed.value);
       if (!kept.ok) return kept;
       return committed(signal(kept.value, effectCompletion(place, rule, item.id.occurrence, own, rest)));
     }

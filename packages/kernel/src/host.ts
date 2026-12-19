@@ -10,6 +10,7 @@ import {
   elementActivity,
   elementEnvelope,
   elementEvent,
+  elementExecutionListeners,
   elementHeader,
   elementBodyStanding,
   elementJobAfter,
@@ -94,6 +95,10 @@ export { recorded } from "./state.js";
  * What a program needs from its host. `maxConcurrentWaits` is `null` when the shape bounds nothing, which is every
  * program that can hold a wait: tokens can multiply through implicit splits and loops, and no finer bound is selected.
  * Every declared subscription counts as one that can, a Signal or Conditional one included, which no flag names.
+ * `requests` is whether a step can ask the host something it answers inside the transaction (`HostRequest`), so a host
+ * without a request loop refuses the program: every execution listener asks, whatever implements it (`runAt` in
+ * `feature/listeners.ts`). A script expression is the other asker; admission refuses it at every site, and the change
+ * that admits one sets this flag for it.
  */
 export interface Requirements {
   readonly timers: boolean;
@@ -101,6 +106,7 @@ export interface Requirements {
   readonly effects: boolean;
   readonly userTasks: boolean;
   readonly calls: boolean;
+  readonly requests: boolean;
   readonly maxConcurrentWaits: number | null;
 }
 
@@ -138,6 +144,17 @@ function throws(program: Program): readonly Throw[] {
   });
 }
 
+/**
+ * Lean's `declaresListeners`: whether the program declares an execution listener anywhere: on its root or a called
+ * process, an element, a boundary Event or a Sequence Flow.
+ */
+function declaresListeners(program: Program): boolean {
+  return program.listeners.length > 0 || program.processes.some((process) => process.listeners.length > 0) ||
+    program.flows.some((flow) => flow.listeners.length > 0) ||
+    program.elements.some((element) => elementExecutionListeners(element).length > 0 ||
+      (elementEnvelope(element)?.boundaries ?? []).some((boundary) => boundary.envelope.listeners.length > 0));
+}
+
 export function hostRequirements(program: Program): Requirements {
   const triggers = subscriptions(program).map(([, subscription]) => subscription.trigger);
   const work = activityWork(program);
@@ -148,7 +165,7 @@ export function hostRequirements(program: Program): Requirements {
   const userTasks = work.some(workIsUser);
   const calls = work.some((entry) => workCall(entry) !== null);
   const waits = triggers.length > 0 || messages || effects || userTasks || calls;
-  return { timers, messages, effects, userTasks, calls, maxConcurrentWaits: waits ? null : 0 };
+  return { timers, messages, effects, userTasks, calls, requests: declaresListeners(program), maxConcurrentWaits: waits ? null : 0 };
 }
 
 /**

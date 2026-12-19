@@ -23,6 +23,8 @@ const source = "a + b";
 const script = (text = source): Json => ({ script: { payload: { format: "javascript", source: text, resource: null } } });
 const integer = (value: number): Json => ({ kind: "integer", value });
 const wireBinding = (name: string, value: Json): Json => ({ name, value });
+/** A listener's `set` operation in its wire form. */
+const setOp = (name: string, value: Json): Json => ({ kind: "set", name, value });
 const startVariables = [wireBinding("a", integer(1)), wireBinding("b", integer(2))];
 
 function program(env: Json, options: Json = {}, next = false): Program {
@@ -117,7 +119,7 @@ test("an answer to other bindings or another source answers nothing, so the scri
 test("a run that needs more answers than Bounds.scriptAnswers ends unsupported as script-answer-bound", () => {
   const bounds = {
     containerLevels: 4, containerMembers: 32, valueNodes: 256, canonicalBytes: 16384, textBytes: 1024, instanceIdentityBytes: 1024,
-    scriptAnswers: 1, listenerAnswers: 1, closureSteps: 100000, closureWork: 10000000,
+    scriptAnswers: 1, listenerAnswers: 1, scriptOperations: 64, closureSteps: 100000, closureWork: 10000000,
   };
   const keyed = program({ inputs: [structuredMapping("x", [script()]), structuredMapping("y", [script("a * b")])] }, { bounds });
   assert.deepEqual(step(keyed, null, stimulus(startJson([answer(seen, { kind: "value", value: integer(3) })]))),
@@ -194,18 +196,18 @@ test("the evaluate entry asks for, takes and refuses a script expression's answe
 test("listener answers neither answer a script nor count against Bounds.scriptAnswers", () => {
   const bounds = {
     containerLevels: 4, containerMembers: 32, valueNodes: 256, canonicalBytes: 16384, textBytes: 1024, instanceIdentityBytes: 1024,
-    scriptAnswers: 1, listenerAnswers: 1, closureSteps: 100000, closureWork: 10000000,
+    scriptAnswers: 1, listenerAnswers: 1, scriptOperations: 64, closureSteps: 100000, closureWork: 10000000,
   };
   const keyed = program({ inputs: [structuredMapping("x", [script()])] }, { bounds });
-  const outcome = step(keyed, null, stimulus(startJson([listenerAnswer("k", { kind: "ran", writes: [] })])));
+  const outcome = step(keyed, null, stimulus(startJson([listenerAnswer("k", { kind: "ran", operations: [] })])));
   assert.equal(outcome.ok ? null : outcome.failure.tag, "request");
 });
 
 test("the stimulus codec reads every listener answer form beside a script answer", () => {
   const replies = [
-    { kind: "ran", writes: [wireBinding("w", integer(1))] },
-    { kind: "raised", code: "E", message: "m", writes: [] },
-    { kind: "raised", code: "E", writes: [] },
+    { kind: "ran", operations: [setOp("w", integer(1))] },
+    { kind: "raised", code: "E", message: "m", operations: [] },
+    { kind: "raised", code: "E", operations: [] },
     { kind: "thrown", message: "boom" },
     { kind: "unsupported", code: "listener-host-object" },
   ];
@@ -215,7 +217,7 @@ test("the stimulus codec reads every listener answer form beside a script answer
 });
 
 test("the stimulus codec refuses two answers to one listener key, whatever their replies", () => {
-  const twice = stimulusFromJson(startJson([listenerAnswer("k", { kind: "ran", writes: [] }), listenerAnswer("k", { kind: "thrown", message: "x" }, "start")]));
+  const twice = stimulusFromJson(startJson([listenerAnswer("k", { kind: "ran", operations: [] }), listenerAnswer("k", { kind: "thrown", message: "x" }, "start")]));
   assert.deepEqual(twice, { ok: false, refusal: "codec.malformed: two answers to one listener request" });
 });
 
@@ -225,5 +227,5 @@ test("the stimulus codec refuses an answer entry without its request's kind", ()
 });
 
 test("the stimulus codec refuses an unknown listener event", () => {
-  assert.equal(stimulusFromJson(startJson([listenerAnswer("k", { kind: "ran", writes: [] }, "leave")])).ok, false);
+  assert.equal(stimulusFromJson(startJson([listenerAnswer("k", { kind: "ran", operations: [] }, "leave")])).ok, false);
 });

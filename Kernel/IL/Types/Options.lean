@@ -605,6 +605,9 @@ structure Bounds where
   (`listener-answer-bound`), for the script bound's reason, so the host's reruns of one input stay bounded and one kernel
   run of the recorded input reproduces the outcome. Its own figure, so listener answers never take a script's share. -/
   listenerAnswers : Nat := 64
+  /-- Variable operations one Script Task result or one listener answer carries at most (`VariableOp`, R-48, R-67): one
+  with more ends `unsupported` (`script-operation-bound`), so what one answer can make the kernel do stays bounded. -/
+  scriptOperations : Nat := 64
   /-- Micro-steps one input's closure runs at most (`Step.closureBound`): a closure that does not settle within them is
   `unsupported "closure-bound"`, committing nothing, never truncated (CIB-LIM-0016). The closure budget is a host
   capacity (O-T65) a program carries, so an instance keeps the budget it started with. -/

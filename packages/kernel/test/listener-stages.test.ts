@@ -16,7 +16,7 @@ import { decodeProgram, entriesOf, hostViewJson, rootScope, step, stimulusFromJs
 import type { Program, State } from "@bpmn-lean/kernel";
 
 import {
-  activity, append, base, boundary, callWork, definitionRef, end, endAfter, errorTrigger, eventSubProcess, flow, gateway, juel, literalValue, mapping, message, model,
+  activity, append, base, boundary, callWork, definitionRef, end, endAfter, errorTrigger, eventSubProcess, flow, gateway, juel, literalValue, loop, mapping, message, model,
   replace, scope, start, task, terminateThrow, text, userWork, variable, wired, withEventEnvelope, withEventSubProcessStart, withFlows, withOptions,
 } from "./admission-refusal-support.ts";
 import type { Json } from "./admission-refusal-support.ts";
@@ -28,6 +28,8 @@ const cibOptions = {
 const integer = (value: number): Json => ({ kind: "integer", value });
 const kernelInt = (value: number): Json => ({ tag: "int", value });
 const wireBinding = (name: string, value: Json): Json => ({ name, value });
+/** A listener's `set` operation in its wire form. */
+const setOp = (name: string, value: Json): Json => ({ kind: "set", name, value });
 const handler = (event: string, text = "${audit}"): Json =>
   ({ event, implementation: { handler: { payload: { family: "delegateExpression", text, delegateRoot: "audit", fields: [] } } } });
 
@@ -78,7 +80,7 @@ const startKey = (position: number): string => `on1:I1:TfI1;t0;1;0;s${position};
 const startAnswer = (position: number, reply: Json): Json =>
   ({ kind: "listener", request: { key: startKey(position), holder: "T", event: "start", position, bindings: [] }, answer: reply });
 const hitCondition: Json = { condition: { payload: { condition: juel({ identifier: { name: "hit" } }), variableName: null, variableEvents: [] } } };
-const ranHit: Json = { kind: "ran", writes: [wireBinding("hit", { kind: "boolean", value: true })] };
+const ranHit: Json = { kind: "ran", operations: [setOp("hit", { kind: "boolean", value: true })] };
 
 /** `T` with a start listener and the interrupting Conditional boundary `Hit` (`${hit}`), whose route ends at `HE`. */
 function guarded(): Program {
@@ -118,7 +120,7 @@ function ownHandler(boundaries: Json[] = []): Program {
   assert.ok(decoded.ok, decoded.ok ? "" : decoded.refusal);
   return decoded.value;
 }
-const raising = (code: string): Json => ({ kind: "raised", code, message: "m", writes: [] });
+const raising = (code: string): Json => ({ kind: "raised", code, message: "m", operations: [] });
 /** Whether the run journalled an occurrence of `element` as started. */
 const began = (state: State, element: string): boolean =>
   (state as unknown as { journal: { started?: { occurrence: { element: string } }[] }[] }).journal
@@ -178,21 +180,21 @@ test("an end listener without an answer ends the completion in its request, keye
 
 test("a start listener runs at the begin alone, and a completion without end listeners asks nothing", () => {
   const keyed = program([handler("start")], { outputs: [mapping("y", variable("a"))] });
-  const outcome = step(keyed, started(keyed, [startAnswer(0, { kind: "ran", writes: [] })]), completeT());
+  const outcome = step(keyed, started(keyed, [startAnswer(0, { kind: "ran", operations: [] })]), completeT());
   assert.ok(outcome.ok, JSON.stringify(outcome));
   assert.deepEqual(openOf(keyed, outcome.value).map((wait) => wait.userTask.inputs), [[{ name: "seen", value: integer(1) }]]);
 });
 
 test("an end listener's writes land before the outputs resolve, so an output reads them", () => {
   const keyed = program([handler("end")], { outputs: [mapping("y", variable("x"))] });
-  const outcome = step(keyed, started(keyed), completeT([answerAt(0, { kind: "ran", writes: [wireBinding("x", integer(5))] })]));
+  const outcome = step(keyed, started(keyed), completeT([answerAt(0, { kind: "ran", operations: [setOp("x", integer(5))] })]));
   assert.ok(outcome.ok, JSON.stringify(outcome));
   assert.deepEqual(openOf(keyed, outcome.value).map((wait) => wait.userTask.inputs), [[{ name: "seen", value: integer(5) }]]);
 });
 
 test("listeners run in declaration order, each asked once the one before it was answered", () => {
   const keyed = program([handler("end"), handler("end", "${other}")]);
-  const outcome = step(keyed, started(keyed), completeT([answerAt(0, { kind: "ran", writes: [wireBinding("x", integer(5))] })]));
+  const outcome = step(keyed, started(keyed), completeT([answerAt(0, { kind: "ran", operations: [setOp("x", integer(5))] })]));
   assert.deepEqual(outcome, { ok: false, failure: { tag: "request", request: {
     tag: "listener", payload: { key: endKey(1), holder: "T", event: "end", position: 1, bindings: [["a", kernelInt(1)], ["x", kernelInt(5)]] },
   } } });
@@ -200,7 +202,7 @@ test("listeners run in declaration order, each asked once the one before it was 
 
 test("a raised BPMN error ends the completion: the second listener is not asked and the uncaught error fails the instance", () => {
   const keyed = program([handler("end"), handler("end", "${other}")]);
-  const outcome = step(keyed, started(keyed), completeT([answerAt(0, { kind: "raised", code: "E1", message: "m", writes: [] })]));
+  const outcome = step(keyed, started(keyed), completeT([answerAt(0, { kind: "raised", code: "E1", message: "m", operations: [] })]));
   assert.ok(outcome.ok, JSON.stringify(outcome));
   assert.deepEqual(openOf(keyed, outcome.value), []);
 });
@@ -220,7 +222,7 @@ test("a cancelled task's end listener reads its removed frame; a write that fram
   assert.equal(bindings.event, "cancelledEnd");
   assert.deepEqual(bindings.bindings.map(([name]) => name), ["a", "hit", "loc"]);
   const fired = step(keyed, started(keyed), completeT([answerAt(0, ranHit),
-    cancelAnswer(0, { kind: "ran", writes: [wireBinding("loc", integer(9)), wireBinding("z", integer(7))] })]));
+    cancelAnswer(0, { kind: "ran", operations: [setOp("loc", integer(9)), setOp("z", integer(7))] })]));
   assert.ok(fired.ok, JSON.stringify(fired));
   const names = variablesOf(fired.value.variables).flatMap(([, entries]) => entries.map(([name, value]) => [name, value] as const));
   assert.deepEqual(names.filter(([name]) => name === "loc" || name === "z"), [["z", kernelInt(7)]]);
@@ -260,10 +262,10 @@ test("an unsupported answer ends the input unsupported with the answer's code", 
 test("a run that needs more answers than Bounds.listenerAnswers ends unsupported as listener-answer-bound", () => {
   const bounds = {
     containerLevels: 4, containerMembers: 32, valueNodes: 256, canonicalBytes: 16384, textBytes: 1024, instanceIdentityBytes: 1024,
-    scriptAnswers: 64, listenerAnswers: 1, closureSteps: 100000, closureWork: 10000000,
+    scriptAnswers: 64, listenerAnswers: 1, scriptOperations: 64, closureSteps: 100000, closureWork: 10000000,
   };
   const keyed = program([handler("end"), handler("end", "${other}")], {}, { bounds });
-  assert.deepEqual(step(keyed, started(keyed), completeT([answerAt(0, { kind: "ran", writes: [] })])),
+  assert.deepEqual(step(keyed, started(keyed), completeT([answerAt(0, { kind: "ran", operations: [] })])),
     { ok: false, failure: { tag: "unsupported", code: "listener-answer-bound" } });
 });
 
@@ -276,7 +278,7 @@ test("a start listener without an answer ends the begin in its request, with the
 
 test("a start listener's writes land before the behaviour, and the behaviour runs once it is answered", () => {
   const keyed = program([handler("start")], { outputs: [mapping("y", variable("x"))] });
-  const begun = started(keyed, [startAnswer(0, { kind: "ran", writes: [wireBinding("x", integer(5))] })]);
+  const begun = started(keyed, [startAnswer(0, { kind: "ran", operations: [setOp("x", integer(5))] })]);
   assert.equal(openOf(keyed, begun).length, 1);
   const outcome = step(keyed, begun, completeT());
   assert.ok(outcome.ok, JSON.stringify(outcome));
@@ -285,7 +287,7 @@ test("a start listener's writes land before the behaviour, and the behaviour run
 
 test("a start listener's raise ends the begin before the behaviour: no task opens and the uncaught error fails the instance", () => {
   const keyed = program([handler("start"), handler("start", "${other}")]);
-  const begun = started(keyed, [startAnswer(0, { kind: "raised", code: "E1", message: "m", writes: [] })]);
+  const begun = started(keyed, [startAnswer(0, { kind: "raised", code: "E1", message: "m", operations: [] })]);
   assert.deepEqual([openOf(keyed, begun), taskOpened(begun)], [[], false]);
 });
 
@@ -293,14 +295,14 @@ test("a start listener's write that fires the begun task's own interrupting Cond
   const keyed = guarded();
   const hit = started(keyed, [startAnswer(0, ranHit)]);
   assert.deepEqual([openOf(keyed, hit), taskOpened(hit)], [[], false]);
-  assert.equal(taskOpened(started(keyed, [startAnswer(0, { kind: "ran", writes: [] })])), true);
+  assert.equal(taskOpened(started(keyed, [startAnswer(0, { kind: "ran", operations: [] })])), true);
 });
 
 test("a start listener's write offered to an item open beside the begin fires it, and its interruption suppresses the behaviour", () => {
   const keyed = besideSubProcess();
   const hit = started(keyed, [startAnswer(0, ranHit)]);
   assert.deepEqual([openOf(keyed, hit), taskOpened(hit)], [[], false]);
-  assert.equal(taskOpened(started(keyed, [startAnswer(0, { kind: "ran", writes: [] })])), true);
+  assert.equal(taskOpened(started(keyed, [startAnswer(0, { kind: "ran", operations: [] })])), true);
 });
 
 test("a Sub-Process's start listener raise is searched from its own scope: its own Error Event Sub-Process catches it", () => {
@@ -336,10 +338,10 @@ test("an end listener's write that fires an interrupting Conditional around the 
   assert.deepEqual(asked, { ok: false, failure: { tag: "request", request: { tag: "listener", payload: {
     key: cancelKey(0), holder: "T", event: "cancelledEnd", position: 0, bindings: [["a", kernelInt(1)], ["hit", { tag: "bool", value: true }]],
   } } } });
-  const fired = step(keyed, started(keyed), completeT([answerAt(0, ranHit), cancelAnswer(0, { kind: "ran", writes: [] })]));
+  const fired = step(keyed, started(keyed), completeT([answerAt(0, ranHit), cancelAnswer(0, { kind: "ran", operations: [] })]));
   assert.ok(fired.ok, JSON.stringify(fired));
   assert.deepEqual([began(fired.value, "HE"), began(fired.value, "PE"), wrote(fired.value, "y")], [true, false, false]);
-  const quiet = step(keyed, started(keyed), completeT([answerAt(0, { kind: "ran", writes: [] })]));
+  const quiet = step(keyed, started(keyed), completeT([answerAt(0, { kind: "ran", operations: [] })]));
   assert.ok(quiet.ok, JSON.stringify(quiet));
   assert.deepEqual([began(quiet.value, "HE"), began(quiet.value, "PE"), wrote(quiet.value, "y")], [false, true, true]);
 });
@@ -368,14 +370,14 @@ test("a cancelled task's end listener's write into a removed frame is read by it
     activity("T", userWork(), { listeners: [handler("end")] }, "P"), end("PE", "none", "P"),
   ], [flow("f1", "S", "P"), flow("f2", "P", "E"), flow("b1", "Hit", "HE"), flow("p1", "PS", "T"), flow("p2", "T", "PE")])(base()));
   const asked = step(keyed, started(keyed), completeT([answerAt(0, ranHit),
-    cancelAnswer(0, { kind: "ran", writes: [wireBinding("loc", integer(9))] })]));
+    cancelAnswer(0, { kind: "ran", operations: [setOp("loc", integer(9))] })]));
   assert.ok(!asked.ok && asked.failure.tag === "request", JSON.stringify(asked));
   const payload = (asked.failure as unknown as { request: { payload: { holder: string; event: string; bindings: [string, Json][] } } }).request.payload;
   assert.deepEqual([payload.holder, payload.event], ["P", "cancelledEnd"]);
   assert.deepEqual(payload.bindings.filter(([name]) => name === "loc"), [["loc", kernelInt(9)]]);
 });
 
-/** The answers a run asks for, each `ran` without writes, and the input's outcome once none is missing. */
+/** The answers a run asks for, each `ran` without operations, and the input's outcome once none is missing. */
 function answering(keyed: Program, state: State | null, raw: Json, writes: (holder: string, event: string) => Json[] = () => []):
   { asked: string[][]; outcome: ReturnType<typeof step> } {
   const answers: Json[] = [];
@@ -387,7 +389,7 @@ function answering(keyed: Program, state: State | null, raw: Json, writes: (hold
       .request.payload;
     asked.push([payload.holder, payload.event]);
     answers.push({ kind: "listener", request: { key: payload.key, holder: payload.holder, event: payload.event, position: payload.position,
-      bindings: [] }, answer: { kind: "ran", writes: writes(payload.holder, payload.event) } });
+      bindings: [] }, answer: { kind: "ran", operations: writes(payload.holder, payload.event) } });
   }
   assert.fail("more than eight listener requests");
 }
@@ -464,7 +466,7 @@ test("a Call runs its called process's start listeners at the called root, after
   assert.ok(!first.ok && first.failure.tag === "request", JSON.stringify(first));
   const request = (first.failure as unknown as { request: { payload: { holder: string; event: string; bindings: unknown } } }).request.payload;
   assert.deepEqual([request.holder, request.event, request.bindings], ["Called", "start", [["a", kernelInt(1)]]]);
-  const { asked, outcome } = answering(keyed, null, bare, () => [wireBinding("w", integer(3))]);
+  const { asked, outcome } = answering(keyed, null, bare, () => [setOp("w", integer(3))]);
   assert.ok(outcome.ok, JSON.stringify(outcome));
   assert.deepEqual(asked, [["Called", "start"]]);
   assert.deepEqual(openOf(keyed, outcome.value).filter((wait) => wait.userTask !== undefined).map((wait) => wait.userTask.inputs),
@@ -478,9 +480,79 @@ test("a called instance's normal end runs its process's end listeners after its 
   assert.ok(begun.ok, JSON.stringify(begun));
   const { asked, outcome } = answering(keyed, begun.value, { commandId: "d", kind: "command",
     occurrence: { processInstanceId: "call:1:I:1:C:1", elementId: "CU", activation: 1 }, action: { kind: "completeUserTask", values: [] } },
-    (holder) => holder === "Called" ? [wireBinding("w", integer(5))] : []);
+    (holder) => holder === "Called" ? [setOp("w", integer(5))] : []);
   assert.ok(outcome.ok, JSON.stringify(outcome));
   assert.deepEqual(asked, [["CU", "end"], ["Called", "end"], ["C", "end"]]);
   const root = new Map(variablesOf(outcome.value.variables)).get(rootScope) ?? [];
   assert.deepEqual(root.filter(([name]) => name === "out"), [["out", kernelInt(5)]]);
+});
+
+/** The root's own variables after `state`, by name. */
+const rootVariables = (state: State): Map<string, unknown> => new Map(new Map(variablesOf(state.variables)).get(rootScope) ?? []);
+
+test("an end listener's operations apply in order, each seeing the one before, and remove deletes the nearest holder", () => {
+  // R-67: CIB's `execution.setVariable` and `removeVariable` act on the execution tree when called
+  // (`AbstractVariableScope.java:327-346`, `:447-465`).
+  const keyed = program([handler("end")]);
+  const outcome = step(keyed, started(keyed), completeT([answerAt(0, { kind: "ran", operations: [
+    setOp("x", integer(1)), setOp("x", integer(2)), { kind: "remove", name: "a" }, { kind: "remove", name: "never" },
+    setOp("y", integer(0))] })]));
+  assert.ok(outcome.ok, JSON.stringify(outcome));
+  const root = rootVariables(outcome.value);
+  assert.deepEqual([root.get("x"), root.has("a"), root.has("never")], [kernelInt(2), false, false]);
+});
+
+test("an end listener's local operations on a Task without a frame act on the scope occurrence its last path runs in", () => {
+  // CIB runs the last path of a scope on the scope's own execution (`PvmExecutionImpl.java:577-609`), so
+  // `setVariableLocal` there writes the scope's variables; the probe's answer P1 reads it at the root.
+  const keyed = program([handler("end")]);
+  const outcome = step(keyed, started(keyed), completeT([answerAt(0, { kind: "ran", operations: [
+    { kind: "setLocal", name: "loc", value: integer(3) }, { kind: "removeLocal", name: "a" }, setOp("y", integer(0))] })]));
+  assert.ok(outcome.ok, JSON.stringify(outcome));
+  const root = rootVariables(outcome.value);
+  assert.deepEqual([root.get("loc"), root.has("a")], [kernelInt(3), false]);
+});
+
+test("a listener's write through another activity's execution ends unsupported", () => {
+  const keyed = program([handler("end")]);
+  assert.deepEqual(step(keyed, started(keyed), completeT([answerAt(0, { kind: "ran", operations: [
+    { kind: "setIn", name: "x", value: integer(1), activity: "T" }] })])),
+  { ok: false, failure: { tag: "unsupported", code: "script-write-target-activity" } });
+});
+
+test("an answer with more operations than Bounds.scriptOperations ends unsupported before any applies", () => {
+  const bounds = {
+    containerLevels: 4, containerMembers: 32, valueNodes: 256, canonicalBytes: 16384, textBytes: 1024, instanceIdentityBytes: 1024,
+    scriptAnswers: 64, listenerAnswers: 64, scriptOperations: 1, closureSteps: 100000, closureWork: 10000000,
+  };
+  const keyed = program([handler("end")], {}, { bounds });
+  const answered = (count: number) => step(keyed, started(keyed), completeT([answerAt(0, { kind: "ran",
+    operations: Array.from({ length: count }, (_, index) => setOp(index === 0 ? "y" : `x${index}`, integer(index))) })]));
+  assert.equal(answered(1).ok, true);
+  assert.deepEqual(answered(2), { ok: false, failure: { tag: "unsupported", code: "script-operation-bound" } });
+});
+
+test("a cancelled task's end listener's local operation ends unsupported; its outward one lands as before", () => {
+  // The retained probe P4: CIB keeps the local on the cancelled execution or its enclosing one, which the cancellation
+  // may have removed; the kernel refuses it until PLAN:G places it.
+  const keyed = enclosedLocal();
+  const local = step(keyed, started(keyed), completeT([answerAt(0, ranHit),
+    cancelAnswer(0, { kind: "ran", operations: [{ kind: "setLocal", name: "z", value: integer(1) }] })]));
+  assert.deepEqual(local, { ok: false, failure: { tag: "unsupported", code: "listener-local-cancelled" } });
+  const outward = step(keyed, started(keyed), completeT([answerAt(0, ranHit),
+    cancelAnswer(0, { kind: "ran", operations: [setOp("z", integer(7))] })]));
+  assert.ok(outward.ok, JSON.stringify(outward));
+});
+
+test("a Multi-Instance instance's start listener's local operation ends unsupported; an outward one lands", () => {
+  // The probe's answer P5: a sequential instance's local lives on the body's execution and a parallel one's on its own
+  // concurrent execution; the kernel refuses both until PLAN:G places them.
+  const items = { kind: "list", value: [integer(1)] };
+  const keyed = program([handler("start")], { multiInstance: loop({ mode: "sequential" }) });
+  const begin = { commandId: "c", kind: "start", instanceId: "I", variables: [wireBinding("items", items)] };
+  assert.deepEqual(answering(keyed, null, begin, () => [{ kind: "setLocal", name: "z", value: integer(1) }]).outcome,
+    { ok: false, failure: { tag: "unsupported", code: "local-operation-multi-instance" } });
+  const outward = answering(keyed, null, begin, () => [setOp("z", integer(1))]).outcome;
+  assert.ok(outward.ok, JSON.stringify(outward));
+  assert.deepEqual(rootVariables(outward.value).get("z"), kernelInt(1));
 });

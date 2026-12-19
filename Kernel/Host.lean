@@ -16,13 +16,18 @@ namespace Kernel.Host
 
 /-- What a program needs from its host. `maxConcurrentWaits` is `none` when the shape bounds nothing, which is every
 program that can hold a wait: tokens can multiply through implicit splits and loops, and no finer bound is selected.
-Every declared subscription counts as one that can, a Signal or Conditional one included, which no flag names. -/
+Every declared subscription counts as one that can, a Signal or Conditional one included, which no flag names.
+`requests` is whether a step can ask the host something it answers inside the transaction (`HostRequest`), so a host
+without a request loop refuses the program: every execution listener asks, whatever implements it
+(`Feature.Listeners.runAt`). A script expression is the other asker; admission refuses it at every site, and the change
+that admits one sets this flag for it. -/
 structure Requirements where
   timers : Bool
   messages : Bool
   effects : Bool
   userTasks : Bool
   calls : Bool
+  requests : Bool
   maxConcurrentWaits : Option Nat
 
 /-- Every subscription a program declares, with the element that declares it: catch Events, boundaries, starts and
@@ -43,6 +48,13 @@ def activityWork (program : Program) : List Work :=
 def throws (program : Program) : List Throw :=
   program.elements.filterMap fun element => element.event?.bind (·.2.throw?)
 
+/-- Whether the program declares an execution listener anywhere: on its root or a called process, an element, a boundary
+Event or a Sequence Flow. -/
+def declaresListeners (program : Program) : Bool :=
+  !program.listeners.isEmpty || program.processes.any (!·.listeners.isEmpty) || program.flows.any (!·.listeners.isEmpty) ||
+    program.elements.any fun element => !element.executionListeners.isEmpty ||
+      ((element.envelope?.map (·.boundaries)).getD []).any (!·.envelope.listeners.isEmpty)
+
 def hostRequirements (program : Program) : Requirements :=
   let triggers := (subscriptions program).map (·.2.trigger)
   let work := activityWork program
@@ -53,7 +65,8 @@ def hostRequirements (program : Program) : Requirements :=
   let userTasks := work.any (·.isUser)
   let calls := work.any (·.call?.isSome)
   let waits := !triggers.isEmpty || messages || effects || userTasks || calls
-  { timers, messages, effects, userTasks, calls, maxConcurrentWaits := if waits then none else some 0 }
+  { timers, messages, effects, userTasks, calls, requests := declaresListeners program
+    maxConcurrentWaits := if waits then none else some 0 }
 
 /-- A start the host can offer, by how it fires: a Message start on its channel with its literal Message name, a Signal
 or a Conditional start, a Timer start with its resolved schedule (`Kernel.Timer.resolve`), or a none start, which sets

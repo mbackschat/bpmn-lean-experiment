@@ -139,6 +139,7 @@ export {
 export {
   type Answer, AnswerTag, type Answers, answerTo, type HostAnswer, HostAnswerTag, type HostRequest, HostRequestTag, type ListenerAnswer, ListenerAnswerTag,
   listenerAnswer, listenerAnswers, ListenerEvent, type ListenerRequest, sameKey, scriptAnswers, type ScriptRequest, valueIdentical,
+  type VariableOp, VariableOpTag,
 } from "./state/request.js";
 import {
   committed, type Failure, failed, failedWith, FailureTag, haltCode, haltFailure, HaltTag, locatedFailure, type StepFailure, rollBack, type RecordedFailure, recorded, requested, type Result, SemanticCause,

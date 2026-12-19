@@ -501,19 +501,49 @@ theorem raiseFrom_keeps {inv : State → Prop} (ops : WorkOps program inv) {ctx 
        exact ops.raise _ _ _ _ _ _ (raisedLocals_keeps ops written inside).1 (raisedLocals_keeps ops written inside).2.1
          effect ((((raisedLocals_keeps ops written inside).2.2 _).trans same).trans (by assumption)))
 
-/-- `Hooks.effectResult` keeps `inv` for an open item. -/
-theorem effectResult_keeps {inv : State → Prop} (ops : WorkOps program inv) {ctx : Ctx} {item : OpenItem}
+/-- What a successful result writes before its locals keeps `inv` and an open item, with an applier that does. -/
+theorem installResult_keeps {inv : State → Prop} (ops : WorkOps program inv)
+    {apply : Ctx → ScopeOccurrenceId → (Unit → Except Failure (Option ScopeOccurrenceId)) → WriteSource →
+      List VariableOp → State → Outcome}
+    (applies : ∀ ctx start own source operations state after, inv state →
+      apply ctx start own source operations state = .ok after →
+      inv after ∧ ∀ item ∈ itemList state.openItems, item ∈ itemList after.openItems)
+    {ctx : Ctx} {script : Bool} {start : ScopeOccurrenceId} {own : Unit → Except Failure (Option ScopeOccurrenceId)}
+    {source : WriteSource} {operations : List VariableOp} {values : List (String × Value)} {item : OpenItem}
+    {state after : State} (holds : inv state) (member : item ∈ itemList state.openItems)
+    (ran : Feature.Work.installResult apply ctx script start own source operations values state = .ok after) :
+    inv after ∧ item ∈ itemList after.openItems := by
+  unfold Feature.Work.installResult at ran
+  split at ran
+  · have applied := applies _ _ _ _ _ _ _ holds ran
+    exact ⟨applied.1, applied.2 _ member⟩
+  · cases ran
+    split
+    · exact ⟨holds, member⟩
+    · exact ⟨ops.write _ _ _ _ holds, Laws.State.items_same member (ops.queued _ _).symm⟩
+
+/-- `Hooks.effectResult` keeps `inv` for an open item, with an applier of a script's operations (`Feature.Data.applyOps`)
+that keeps `inv` and every open item. -/
+theorem effectResult_keeps {inv : State → Prop} (ops : WorkOps program inv)
+    {apply : Ctx → ScopeOccurrenceId → (Unit → Except Failure (Option ScopeOccurrenceId)) → WriteSource →
+      List VariableOp → State → Outcome}
+    (applies : ∀ ctx start own source operations state after, inv state →
+      apply ctx start own source operations state = .ok after →
+      inv after ∧ ∀ item ∈ itemList state.openItems, item ∈ itemList after.openItems)
+    {ctx : Ctx} {item : OpenItem}
     {outcome : EffectOutcome} {state after : State} (holds : inv state) (member : item ∈ itemList state.openItems)
     (effect : item.kind.view.effect.isSome = true)
-    (ran : Feature.Work.effectResult ctx item outcome state = .ok after) : inv after := by
+    (ran : Feature.Work.effectResult apply ctx item outcome state = .ok after) : inv after := by
   have unstarted := ops.workKind _ _ holds member (.inl effect)
   unfold Feature.Work.effectResult Feature.Work.effectCompletion Feature.Work.technicalFailure at ran
   simp only [bind, Except.bind] at ran
   repeat' split at ran
   all_goals (try cases ran)
   all_goals first
-    | (have wrote := installedLocals_keeps ops holds member (by assumption)
-       exact ops.complete _ _ _ _ _ wrote.1 wrote.2 (.inr (.inr effect)) unstarted fun _ same => by cases same)
+    | (have installed := installResult_keeps ops applies holds member (by assumption)
+       have wrote := localWrites_keeps ops installed.1 (by assumption)
+       exact ops.complete _ _ _ _ _ wrote.1 (wrote.2 _ installed.2) (.inr (.inr effect)) unstarted
+         fun _ same => by cases same)
     | exact raiseFrom_keeps ops holds member effect (by assumption)
     | exact raiseFrom_keeps ops holds member effect ran
     | exact ops.rekindEffect _ _ _ holds (rekindItem_only ops holds member (.inl effect))

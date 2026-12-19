@@ -18,6 +18,7 @@ import {
   spelledRole,
 } from "../state.js";
 import { admitThen, itemDetailOf, itemOf, ownItems, periodMs, refOccurrences, type Ctx, type Hooks } from "../hooks.js";
+import { offerBegun } from "./begin.js";
 /**
  * Lean's `occurrenceOf?`: the occurrence with the public identity `ref`, a begun one or a reservation an open item holds,
  * a Multi-Instance body or an instance as the reference's role names.
@@ -192,14 +193,19 @@ export function command(hooks: Hooks, ctx: Ctx, input: CommandInput, state: Stat
 /**
  * Lean's `deliverEffectResult`: an effect result on the open effect it names. A retry cycle moves a failed effect's next
  * run (`EffectDetail.dueMs`), which CIB's job executor acquires only once due, so a result before then is refused as a
- * job's early firing is (`jobDue` in `feature/subscriptions.ts`).
+ * job's early firing is (`jobDue` in `feature/subscriptions.ts`). What the result wrote in place, a Script Task's
+ * operations and result (R-48), is offered to the open Conditional items at once (`offerBegun`), before its queued
+ * completion runs, as CIB dispatches a leaving Activity's variable events before it leaves
+ * (`FlowNodeActivityBehavior.java:52`); a firing it queues runs after the completion, CIB-INT-0042's reading. Where it
+ * wrote nothing in place this offers nothing.
  */
 export function deliverEffectResult(hooks: Hooks, ctx: Ctx, input: EffectInput, state: State): Outcome {
   const item = itemOf(ctx, state, input.occurrence, (view) => view.effect);
   if (item === null) return failed(FailureTag.Rejected, "unknown-effect");
   const dueMs = openKindView(item.kind).effect?.dueMs ?? null;
   if (dueMs !== null && state.logicalTimeMs < dueMs) return failed(FailureTag.Rejected, "job-not-due");
-  return hooks.effectResult(ctx, item, input.outcome, state);
+  const resulted = hooks.effectResult(ctx, item, input.outcome, state);
+  return resulted.ok ? offerBegun(hooks, ctx, resulted.value) : resulted;
 }
 
 /**

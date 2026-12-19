@@ -49,9 +49,10 @@ def callProcessOf (ctx : Ctx) (element : ElementId) : Option CalledProcess :=
   ((ctx.program.element? element).bind (·.activity?)).bind fun (header, payload) =>
     payload.work.call?.bind fun work => (Feature.Work.Call.calledProcess ctx header work).toOption
 
-/-- What Listeners reaches of Data, its outward write and a script's bindings, and of Work, a Call's called process. -/
+/-- What Listeners reaches of Data, its applier of variable operations and a script's bindings, and of Work, a
+listener's own target and a Call's called process. -/
 def listenersHooks : Feature.Listeners.ListenersHooks :=
-  { write := Feature.Data.writeOutputs, bindings := Feature.Data.scriptBindings
+  { apply := Feature.Data.applyOps, ownTarget := Feature.Work.ownTarget, bindings := Feature.Data.scriptBindings
     calledProcess := callProcessOf }
 
 /-- `WorkHooks.standCalled`: Subscriptions opens the called root's Event Sub-Process starts, then Flow stands the called
@@ -91,7 +92,7 @@ def hooks : Hooks :=
     completeCall := Feature.Work.completeCall workHooks
     completeBody := Feature.MultiInstance.completeBody
     completeUserTask := Feature.Work.completeUserTask, updateUserTask := Feature.Work.updateUserTask
-    effectResult := Feature.Work.effectResult
+    effectResult := Feature.Work.effectResult Feature.Data.applyOpsAt
     retryIncident := Feature.Work.retryIncident
     cancelIncidentProcess := Feature.Work.cancelIncidentProcess
     setJobRetries := Feature.Subscriptions.setJobRetries

@@ -116,16 +116,43 @@ export type HostAnswer =
   | { readonly tag: HostAnswerTag.Thrown; readonly message: string }
   | { readonly tag: HostAnswerTag.Unsupported; readonly code: string };
 
+export enum VariableOpTag {
+  Set = "set",
+  SetLocal = "setLocal",
+  Remove = "remove",
+  RemoveLocal = "removeLocal",
+  SetIn = "setIn",
+}
+
+/**
+ * Guarded type, Lean's `VariableOp`: `feature/data.ts`'s `applyOp` owns matching on it. One variable operation a host-run
+ * script or listener made through CIB's `execution` (R-48, R-67), in the order it made them; the site decides where
+ * "outward" starts and which scope occurrence is its own (`applyOps`). `setVariables` and `removeVariables` are one
+ * operation per entry, in CIB's order (`AbstractVariableScope.java:262-315`); `setIn` is `setVariable(name, value,
+ * activityId)`, refused at run time (`script-write-target-activity`).
+ */
+export type VariableOp =
+  | { readonly tag: VariableOpTag.Set; readonly name: string; readonly value: Value }
+  | { readonly tag: VariableOpTag.SetLocal; readonly name: string; readonly value: Value }
+  | { readonly tag: VariableOpTag.Remove; readonly name: string }
+  | { readonly tag: VariableOpTag.RemoveLocal; readonly name: string }
+  | { readonly tag: VariableOpTag.SetIn; readonly name: string; readonly value: Value; readonly activity: string };
+
 export enum ListenerAnswerTag { Ran = "ran", Raised = "raised", Thrown = "thrown", Unsupported = "unsupported" }
 
 /**
- * The host's answer to a listener request (Lean's `ListenerAnswer`): it ran, with the variables it wrote in order; it
- * threw a BPMN error with `code` and its optional `message` after its `writes`; it threw anything else, with its
- * message; or `unsupported` with the code of what the profile cannot represent.
+ * The host's answer to a listener request (Lean's `ListenerAnswer`): it ran, with the variable operations it made in
+ * order; it threw a BPMN error with `code` and its optional `message` after its `operations`; it threw anything else,
+ * with its message; or `unsupported` with the code of what the profile cannot represent.
  */
 export type ListenerAnswer =
-  | { readonly tag: ListenerAnswerTag.Ran; readonly writes: readonly Binding[] }
-  | { readonly tag: ListenerAnswerTag.Raised; readonly code: string; readonly message: string | null; readonly writes: readonly Binding[] }
+  | { readonly tag: ListenerAnswerTag.Ran; readonly operations: readonly VariableOp[] }
+  | {
+      readonly tag: ListenerAnswerTag.Raised;
+      readonly code: string;
+      readonly message: string | null;
+      readonly operations: readonly VariableOp[];
+    }
   | { readonly tag: ListenerAnswerTag.Thrown; readonly message: string }
   | { readonly tag: ListenerAnswerTag.Unsupported; readonly code: string };
 
