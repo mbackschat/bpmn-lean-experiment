@@ -6,11 +6,13 @@
  * walk under-counts would let a standards-profile model whose result depends on branch order be admitted.
  *
  * The run is the oracle: each committed input of each scenario is stepped with the kernel's hooks, `written` observed,
- * and the walk begun where the input lands: the elements the first transition begins, the occurrence the input
- * completes (none for `setVariables`, `removeVariables` or `cancelIncidentProcess`), or, for a job's run, where the
- * kernel says that run lands (`jobLanding`: an element its run begins afresh is entered, so a standing Event
- * Sub-Process's or Sub-Process's interior is walked), the Event Sub-Process whose start it fires, every join parked
- * before it, and every Conditional catch when it writes itself. Writes before the first
+ * and the walk begun where the input lands: for a start, where the kernel says the chosen start lands (`startLanding`:
+ * the start and the root level's Conditional Event Sub-Processes, which the instance's start evaluates before the start
+ * begins, or nowhere when the start stands its job); for any other input the elements the first transition begins, the
+ * occurrence the input completes (none for `setVariables`, `removeVariables` or `cancelIncidentProcess`), or, for a
+ * job's run, where the kernel says that run lands (`jobLanding`: an element its run begins afresh is entered, so a
+ * standing Event Sub-Process's or Sub-Process's interior is walked), the Event Sub-Process whose start it fires, every
+ * join parked before it, and every Conditional catch when it writes itself. Writes before the first
  * transition that begins or ends an occurrence are the input's own installation, which no branch makes.
  *
  * The walk also guards what no law of the frame rule proves (R-49): that the frame of a framed Activity stands while the
@@ -43,6 +45,7 @@ import {
   programFramesElement,
   programTarget,
   scopeList,
+  startLanding,
   step,
   type Program,
   type State,
@@ -143,9 +146,16 @@ test("admission's closure walk reaches every occurrence and counts every write o
       if (journal.length === 0) continue;
       closures += 1;
       const origins: Visit[] = [];
-      for (const fact of journal[0]!.started) {
-        const visit = begun(program, fact.occurrence.element, false);
-        if (visit !== null) origins.push(visit);
+      if (firing.tag === "start") {
+        // The input's transition names the start the kernel chose (`chooseStart`); an interrupting root Conditional
+        // start leaves it unbegun, so what the transition began cannot say where the start landed.
+        const chosen = journal[0]!.element;
+        if (chosen !== null) origins.push(...startLanding(program, chosen));
+      } else {
+        for (const fact of journal[0]!.started) {
+          const visit = begun(program, fact.occurrence.element, false);
+          if (visit !== null) origins.push(visit);
+        }
       }
       const action = firing.tag === "command" ? firing.payload.action.tag : null;
       const landing = firing.tag === "start" || firing.tag === "cancelInstance" ? null

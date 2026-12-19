@@ -489,24 +489,28 @@ closure of a run is held to by the closure law (`packages/differential/test/clos
 def closureReach (program : Program) (begun : List Admission.Flow.Visit) : Admission.Flow.Closure :=
   Admission.Flow.closureWalk (reading program) program { stop := Admission.Flow.awaitsStimulus, ascends := true } begun
 
-/-- The root level's Event Sub-Processes a Conditional starts, as entered: the run of a root start's `asyncBefore` job
-evaluates them before the start begins (`Step.startEntry`, R-37, `PvmAtomicOperationProcessStart.java:62-77`). -/
-def rootConditionalStarts (program : Program) : List Admission.Flow.Visit :=
-  (program.children none).filterMap fun element =>
-    ((element.scope?).bind fun (_, payload) => payload.kind.start?).bind fun start =>
-      if Admission.Flow.conditional start then some (.enters element) else none
+/-- Where `closureReach`'s walk of a start input that starts the root start Event `id` begins: an unmarked start lands
+where its entry does (`Admission.Flow.Concurrency.startEntered`), the root level's Conditional Event Sub-Processes
+included, so an interrupting one that leaves the start unbegun too; a start whose `asyncBefore` stands its job (R-37)
+lands nowhere, its run being the job's (`jobLanding`). -/
+def startLanding (program : Program) (id : ElementId) : List Admission.Flow.Visit :=
+  match program.rootStart? id, program.element? id with
+  | some start, some element =>
+    if start.envelope.asyncBefore then [] else Admission.Flow.Concurrency.startEntered program element
+  | _, _ => []
 
 /-- Where `closureReach`'s walk of a job's run on the element or boundary `id` begins: a run that begins its element
 afresh (`JobPhaseView.beginsAfresh`) enters it, so a Scope's run, an Event Sub-Process's that stood its `asyncBefore`
-(R-06) or a Sub-Process's, enters its interior as any entry does (`Program.enteredChildren`), and a root start's also
-enters the Event Sub-Processes its Conditionals start (`rootConditionalStarts`); any other completes its element, whose
-anchor left already; a boundary's job fires the boundary afresh, leaving by its flows. Admission's own walks cross a
-job's mark inline, holding every run within the closure that stood its job, so only the closure law walks from here. -/
+(R-06) or a Sub-Process's, enters its interior as any entry does (`Program.enteredChildren`), and a root start's lands
+where its entry does (`startEntered`); any other completes its element, whose anchor left already; a boundary's job
+fires the boundary afresh, leaving by its flows. Admission's own walks cross a job's mark inline, holding every run
+within the closure that stood its job, so only the closure law walks from here. -/
 def jobLanding (program : Program) (id : ElementId) (beginsAfresh : Bool) : List Admission.Flow.Visit :=
   match program.element? id with
   | some element =>
     if beginsAfresh then
-      .enters element :: if (program.standingStart? id).isSome then rootConditionalStarts program else []
+      if (program.standingStart? id).isSome then Admission.Flow.Concurrency.startEntered program element
+      else [.enters element]
     else [.completes element]
   | none => ((program.boundary? id).map fun (_, boundary) => [Admission.Flow.Visit.fires boundary]).getD []
 

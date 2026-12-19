@@ -28,10 +28,10 @@ import {
   programInCalledProcess,
   programKeepsScope,
   programProcessOf,
+  programRootStart,
   programSiblings,
   programSource,
   programStandingStart,
-  scopeKindStart,
   throwView,
   triggerMessage,
   triggerView,
@@ -767,32 +767,30 @@ export function closureReach(program: Program, begun: readonly FlowClosure.Visit
 }
 
 /**
- * Lean's `rootConditionalStarts`: the root level's Event Sub-Processes a Conditional starts, as entered: the run of a
- * root start's `asyncBefore` job evaluates them before the start begins (`startEntry` in `step/begin.ts`, R-37,
- * `PvmAtomicOperationProcessStart.java:62-77`).
+ * Lean's `startLanding`: where `closureReach`'s walk of a start input that starts the root start Event `id` begins: an
+ * unmarked start lands where its entry does (`startEntered` in `admission/flow/concurrency.ts`), the root level's
+ * Conditional Event Sub-Processes included, so an interrupting one that leaves the start unbegun too; a start whose
+ * `asyncBefore` stands its job (R-37) lands nowhere, its run being the job's (`jobLanding`).
  */
-export function rootConditionalStarts(program: Program): FlowClosure.Visit[] {
-  return programChildren(program, null).flatMap((element) => {
-    const scope = elementScope(element);
-    const start = scope === null ? null : scopeKindStart(scope[1].kind);
-    return start !== null && FlowClosure.conditional(start) ? [FlowClosure.toEnter(element)] : [];
-  });
+export function startLanding(program: Program, id: ElementId): FlowClosure.Visit[] {
+  const start = programRootStart(program, id);
+  const element = programElement(program, id);
+  return start === null || element === null || start.envelope.asyncBefore ? [] : Concurrency.startEntered(program, element);
 }
 
 /**
  * Lean's `jobLanding`: where `closureReach`'s walk of a job's run on the element or boundary `id` begins: a run that
  * begins its element afresh (`JobPhaseView.beginsAfresh`) enters it, so a Scope's run, an Event Sub-Process's that
- * stood its `asyncBefore` (R-06) or a Sub-Process's, enters its interior as any entry does, and a root start's also
- * enters the Event Sub-Processes its Conditionals start (`rootConditionalStarts`); any other completes its element,
- * whose anchor left already; a boundary's job fires the boundary afresh, leaving by its flows. Admission's own walks
- * cross a job's mark inline, holding every run within the closure that stood its job, so only the closure law walks
- * from here.
+ * stood its `asyncBefore` (R-06) or a Sub-Process's, enters its interior as any entry does, and a root start's lands
+ * where its entry does (`startEntered`); any other completes its element, whose anchor left already; a boundary's job
+ * fires the boundary afresh, leaving by its flows. Admission's own walks cross a job's mark inline, holding every run
+ * within the closure that stood its job, so only the closure law walks from here.
  */
 export function jobLanding(program: Program, id: ElementId, beginsAfresh: boolean): FlowClosure.Visit[] {
   const element = programElement(program, id);
   if (element !== null) {
     if (!beginsAfresh) return [FlowClosure.toComplete(element)];
-    return [FlowClosure.toEnter(element), ...(programStandingStart(program, id) !== null ? rootConditionalStarts(program) : [])];
+    return programStandingStart(program, id) !== null ? Concurrency.startEntered(program, element) : [FlowClosure.toEnter(element)];
   }
   const boundary = programBoundary(program, id);
   return boundary === null ? [] : [{ tag: FlowClosure.VisitTag.Fires, boundary: boundary[1] }];

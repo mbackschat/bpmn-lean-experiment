@@ -761,6 +761,18 @@ function armedOn(program: Program, element: Element): readonly [Visit[], readonl
 }
 
 /**
+ * What an input's begin of the start Event `start` enters: the start and the Conditional resumptions its entry arms
+ * (`armedOn`), at a start of the root process the root level's Conditional Event Sub-Process starts, which the
+ * instance's start evaluates before the start begins (`step/root.ts` `beginRoot`, `step/begin.ts` `startEntry`, R-69),
+ * an interrupting one leaving the start unbegun. A called process's start arms none: its Call's entry arms them
+ * (`calledEntry`). The walk's own `entering` leaves the root level out, since `armingFanOut` holds those firings against
+ * the start's walk; a closure an input begins at the start walks from here.
+ */
+export function startEntered(program: Program, start: Element): Visit[] {
+  return [toEnter(start), ...armedOn(program, start)[0]];
+}
+
+/**
  * Under `BranchSchedule.OrderInvariant`, the Conditional items one arming finds true may not conflict with the work the
  * entry that armed them begins (`armedOn`), nor with each other: `feature/subscriptions.ts` `evaluateBegun` queues their
  * firings after the entry's `begin` signals, each contest at its first member's place in evaluation order, so the
