@@ -464,7 +464,7 @@ theorem PlacedLane.sameBut {t : State} (lane : PlacedLane program s) (same : Law
 
 /-- Flow tokens queued where a continuation says keep the lane (`Laws.Flow.LeavesFrom`). -/
 theorem PlacedLane.emitted (refs : ReferencesPlaced program) (formed : WellFormed program s) (lane : PlacedLane program s)
-    {occurrence : Occurrence} {flows : List FlowId} {source : Option Issue}
+    {occurrence : Occurrence} {flows : List FlowId} {source : Option FlowSource}
     (stands : ∃ entry ∈ s.scopes, entry.id = occurrence.scope)
     (leaves : Laws.Flow.LeavesFrom (fun held => WellFormed program held ∧ Placing program held) program s occurrence
       (.flows flows)) : PlacedLane program (s.emit flows occurrence.scope source) := by
@@ -734,7 +734,7 @@ theorem PlacedLane.stored (refs : ReferencesPlaced program) (formed : WellFormed
 /-- The element a taken flow token ends at is placed where the token stood, in any state the take kept its scope
 occurrences and slots in (`Laws.Step.TakenFlow`). -/
 theorem takenFlow_placed (refs : ReferencesPlaced program) (formed : WellFormed program s) {flow : FlowId}
-    {scope : ScopeOccurrenceId} {source : Option Issue} {target : ElementId}
+    {scope : ScopeOccurrenceId} {source : Option FlowSource} {target : ElementId}
     (taken : Laws.Step.TakenFlow (fun t => WellFormed program t ∧ Placing program t) program flow scope source s)
     (ends : program.target? flow = some target) : PlacedIn program s target scope := by
   obtain ⟨queue, popped, held, ⟨took, listed, slots⟩⟩ := taken

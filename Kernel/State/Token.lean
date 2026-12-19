@@ -49,14 +49,20 @@ inductive DeferredAction where
   | cancel (target : CancelTarget)
   | place (site : PlacementSite) (ancestor : Option OccurrenceName) (variables locals : List (String × Value))
 
+/-- The occurrence a flow token's source left by it, by its activation and role (`Feature.Flow.leaveSource`): an
+element occurrence or a Multi-Instance body, whose `take` listeners name it (R-18), since that occurrence is gone by the
+time the token arrives. -/
+structure FlowSource where
+  activation : Issue
+  role : ActivationRole
+
 /-- One entry of a closure's queued work (`State.queuedTokens`, `State.batchTokens`), which `Kernel.Step` owns matching on: a
-token on a sequence flow inside a scope occurrence, with the activation of the element occurrence that left by it
-(`source`, `Feature.Flow.leaveSource`), which its `take` listeners name (R-18), `none` where an asynchronous
-continuation's anchor or a Multi-Instance body left by it, a deferred begin, the request of a `begin` signal queued as a
-token, which `Kernel.Step` dispatches as that signal, with its journal cause, when the closure reaches it, or a deferred
-action, which no flow brings. -/
+token on a sequence flow inside a scope occurrence, with the occurrence that left by it (`source`,
+`Feature.Flow.leaveSource`), `none` where an asynchronous continuation's anchor left by it, a deferred begin, the request
+of a `begin` signal queued as a token, which `Kernel.Step` dispatches as that signal, with its journal cause, when the
+closure reaches it, or a deferred action, which no flow brings. -/
 inductive Token where
-  | flow (flow : FlowId) (scope : ScopeOccurrenceId) (source : Option Issue)
+  | flow (flow : FlowId) (scope : ScopeOccurrenceId) (source : Option FlowSource)
   | begin (request : BeginRequest)
   | deferred (scope : ScopeOccurrenceId) (action : DeferredAction)
 

@@ -134,10 +134,10 @@ const rows: Row[] = [
     control: onBoundaryFlow(true, []),
   },
   {
-    code: "listener.execution.take.multiInstance",
+    // Its token names the body that left by it (R-18), so no site code of its own refuses it.
+    code: "listener.execution.profile",
     description: "a take listener on a flow a Multi-Instance element leaves by",
     mutate: (program) => onFlow([handler(null)])(loopingTask(program)),
-    control: loopingTask,
   },
   {
     code: "listener.execution.eventSubProcess.error",

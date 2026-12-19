@@ -69,7 +69,7 @@ theorem listensThrough_keeps {src : Program → State → Prop} (contract : Hook
 arrival goes on the begin's frame. -/
 theorem tookTo_keeps {src : Program → State → Prop} (contract : HookContract hooks hookWrites inv src)
     (offers : ∀ program state count, inv program state → inv program { state with draft := { state.draft with offered := count } })
-    {ctx : Ctx} {flow : FlowId} {scope : ScopeOccurrenceId} {source : Option Issue} {target : ElementId}
+    {ctx : Ctx} {flow : FlowId} {scope : ScopeOccurrenceId} {source : Option FlowSource} {target : ElementId}
     {state taken : State} {goes : Bool} (holds : inv ctx.program state) (ends : ctx.program.target? flow = some target)
     (present : TakenFlow (inv ctx.program) ctx.program flow scope source state)
     (took : TookTo hooks ctx flow scope source state taken goes) :

@@ -22,9 +22,9 @@ namespace Kernel.Laws.Listeners
 open Kernel
 
 /-- What Listeners needs of the state operations it applies, for an invariant `inv`; `taken` is what the caller knows of
-a state in which a flow's token, left by the element occurrence of an activation, was taken in a scope occurrence. -/
+a state in which a flow's token, left by an occurrence it names (`FlowSource`), was taken in a scope occurrence. -/
 structure ListenersOps (program : Program) (inv : State → Prop)
-    (taken : FlowId → ScopeOccurrenceId → Option Issue → State → Prop) : Prop where
+    (taken : FlowId → ScopeOccurrenceId → Option FlowSource → State → Prop) : Prop where
   /-- A BPMN error raised from a begun occurrence that stands, its own host. -/
   raise : ∀ state occurrence code message (marked : Bool), inv state → occurrence ∈ state.occurrences →
     occurrence.begun = true →
@@ -33,9 +33,10 @@ structure ListenersOps (program : Program) (inv : State → Prop)
         thrower := some occurrence.id, host := some occurrence.id }))
   /-- A BPMN error a flow's take listener raised where the flow's token stood: the occurrence that left by the flow is
   gone, so the raise has no host and no thrower. -/
-  raiseTaken : ∀ state flow record scope activation code message, inv state → program.flow? flow = some record →
-    taken flow scope (some activation) state →
-    inv (state.signal (.raise (.error code message) { element := record.source, scope, activation, thrower := none }))
+  raiseTaken : ∀ state flow record scope (source : FlowSource) code message, inv state → program.flow? flow = some record →
+    taken flow scope (some source) state →
+    inv (state.signal (.raise (.error code message)
+      { element := record.source, scope, activation := source.activation, thrower := none, role := source.role }))
   /-- An occurrence's scope occurrence stands, so its listeners' writes have a frame to land in. -/
   housed : ∀ state occurrence, inv state → occurrence ∈ state.occurrences → ∃ entry ∈ state.scopes, entry.id = occurrence.scope
 
@@ -96,7 +97,7 @@ theorem runListeners_keeps {inv : State → Prop} {frame : State → State → P
     (fun held own source operations chain state after holds member wrote => writes held own source operations chain state after holds member wrote)
     (fun moved present => frames.occurrences moved _ present) [] position listeners state after raised holds member ran
 
-theorem listen_keeps {program : Program} {inv : State → Prop} {taken : FlowId → ScopeOccurrenceId → Option Issue → State → Prop}
+theorem listen_keeps {program : Program} {inv : State → Prop} {taken : FlowId → ScopeOccurrenceId → Option FlowSource → State → Prop}
     {frame : State → State → Prop} {ctx : Ctx}
     {hooks : Feature.Listeners.ListenersHooks} {occurrence : Occurrence} (ops : ListenersOps program inv taken) (frames : Frames frame)
     (writes : Writes inv frame ctx hooks occurrence) {leave : Option Leave} {state after : State} {outcome : Listened}
@@ -123,10 +124,10 @@ theorem listen_keeps {program : Program} {inv : State → Prop} {taken : FlowId 
 
 /-- A flow's take listeners keep `inv`, and where none raised `frame`, from a state the caller's `taken` describes, which
 their writes keep: they write at the token's scope occurrence, and a raise is `ListenersOps.raiseTaken`'s. -/
-theorem take_keeps {inv : State → Prop} {taken : FlowId → ScopeOccurrenceId → Option Issue → State → Prop}
+theorem take_keeps {inv : State → Prop} {taken : FlowId → ScopeOccurrenceId → Option FlowSource → State → Prop}
     {frame : State → State → Prop} {ctx : Ctx} {hooks : Feature.Listeners.ListenersHooks}
     (ops : ListenersOps ctx.program inv taken) (frames : Frames frame) {flow : FlowId} {scope : ScopeOccurrenceId}
-    {source : Option Issue}
+    {source : Option FlowSource}
     (writes : ∀ held own source' operations chain state after, inv state → taken flow scope source state →
       hooks.apply held ctx scope own source' operations chain state = .ok after → inv after.2 ∧ frame state after.2)
     (stays : ∀ {before after}, frame before after → taken flow scope source before → taken flow scope source after)
@@ -259,7 +260,7 @@ theorem calledEnd_silent {ctx : Ctx} {hooks : Feature.Listeners.ListenersHooks} 
 /-- A flow that declares no take listener runs none, so its arrival is what it was: the premise K5b states its units
 under (D9), which each arrival discharges here. -/
 theorem take_silent {ctx : Ctx} {hooks : Feature.Listeners.ListenersHooks} {flow : FlowId} {scope : ScopeOccurrenceId}
-    {source : Option Issue} {state : State} (none : ∀ flow record, ctx.program.flow? flow = some record → record.listeners = []) :
+    {source : Option FlowSource} {state : State} (none : ∀ flow record, ctx.program.flow? flow = some record → record.listeners = []) :
     Feature.Listeners.take hooks ctx flow scope source state = .ok (state, .silent) := by
   unfold Feature.Listeners.take
   split

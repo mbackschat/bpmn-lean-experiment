@@ -661,7 +661,7 @@ theorem leaveOccurrence_cancel {ctx : Ctx} {hooks : Feature.Propagation.Propagat
         terminating = state.disarm activity) ∧
       after = (terminating.clearInside ctx.positionLe (Feature.Propagation.cancelledScope origin occurrence state)).signal
         (.compensate (Feature.Propagation.cancelledScope origin occurrence state) none
-          { processInstanceId := state.instanceOf origin.scope, element := origin.element, activation := origin.activation, role := .element }
+          { processInstanceId := state.instanceOf origin.scope, element := origin.element, activation := origin.activation, role := origin.role }
           occurrence.occurrence (some (.occur boundary.id parent (.flows boundary.outgoing)))) := by
   unfold Feature.Propagation.leaveOccurrence at ran
   simp only [cancelled, ↓reduceIte] at ran

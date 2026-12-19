@@ -11,7 +11,6 @@ import {
   Placement,
   assertNever,
   elementActivity,
-  elementBodyStanding,
   elementEnvelope,
   elementEvent,
   elementExecutionListeners,
@@ -907,7 +906,6 @@ function listenerHolders(program: Program): ReadonlyArray<readonly [string, List
       return [flow.id, {
         ...Listeners.plainSite,
         behindJob: (source !== null && elementJobAfter(source)) || (boundary !== null && boundary[1].envelope.asyncAfter),
-        multiInstanceSource: source !== null && elementBodyStanding(source),
       }, flow.listeners] as const;
     }),
     ...program.elements.flatMap((entry) => {

@@ -81,7 +81,7 @@ on. CIB runs them after the source's scope is destroyed and before the target's 
 token is made (`Feature.Flow.leaveBy`). A listener's raise ends the arrival, its search starting at `scope`. Where any
 ran, their writes are offered (`Hooks.evaluateTaken`), and a firing that removes `scope` ends the arrival too, so the
 target does not begin. -/
-def takeFlow (hooks : Hooks) (ctx : Ctx) (flow : FlowId) (scope : ScopeOccurrenceId) (source : Option Issue)
+def takeFlow (hooks : Hooks) (ctx : Ctx) (flow : FlowId) (scope : ScopeOccurrenceId) (source : Option FlowSource)
     (state : State) : Except Failure (State × Bool) := do
   requireScope state scope
   let (heard, listened) ← hooks.take ctx flow scope source state

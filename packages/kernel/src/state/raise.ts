@@ -3,7 +3,7 @@
  * where its search starts, and how a process instance fails. Part of `state.ts`, which re-exports it.
  */
 import { assertNever, type ElementId } from "../il/types.js";
-import { type Binding, type DecidedCatch, type Issue, type OccurrenceId, type OccurrenceName, type ScopeOccurrenceId } from "./slots.js";
+import { type ActivationRole, type Binding, type DecidedCatch, type Issue, type OccurrenceId, type OccurrenceName, type ScopeOccurrenceId } from "./slots.js";
 
 /**
  * Guarded type: `feature/propagation` owns matching on it; `feature/subscriptions`' `catches` is the cross-owner
@@ -27,7 +27,7 @@ export function raisedIsCancel(raised: Raised): boolean {
 /**
  * Where a raised event starts its search: the throwing element, the scope occurrence it ran in, its activation and
  * `thrower`, the key of the occurrence that threw it, which the search reads to find the thrower, never its public
- * activation; `null` for a flow's take listener, whose source occurrence has left (R-18). `host` is the Activity occurrence that raised it, whose boundaries are searched first; `null` for a throw
+ * activation; `null` for a flow's take listener, whose source occurrence has left (R-18), which `role` names. `host` is the Activity occurrence that raised it, whose boundaries are searched first; `null` for a throw
  * Event.
  */
 export interface Origin {
@@ -43,6 +43,11 @@ export interface Origin {
   readonly patch: readonly Binding[];
   /** The catch an Error exit's re-raise takes as recorded at the throw (`DecidedCatch`), searching nothing else. */
   readonly decided: DecidedCatch | null;
+  /**
+   * The counter `activation` numbers on, which the thrower's public name carries (`throwerRef`): a Multi-Instance body's
+   * for a take listener's raise on a flow the body left by (R-18); absent, the element's own, Lean's default.
+   */
+  readonly role?: ActivationRole;
 }
 
 /**

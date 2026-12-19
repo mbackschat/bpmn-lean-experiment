@@ -36,6 +36,7 @@ import {
   type Result, type ScopeOccurrence, type ScopeOccurrenceId, type Signal, type StartInput, type State,
   SemanticCause, semanticFailure, itemAt, openKindView, type OccurrenceId, compareUnitKey, idleUnit, occurrenceIdParts, orderedErase, orderedGet, orderedHas,
   orderedSize, issuerFor, type UnitKey, unitRoot, UnitRootTag, type TransientMark, type Outputs, outputValues, type Issue,
+  type FlowSource,
 } from "./state.js";
 import {
   admitThen, cancelOccurrence, chooseStart, clearInside, closeOwnItems, ctxPositionLe, interruptedIn, removeOccurrence, takeToken, type Ctx, type Hooks,
@@ -292,7 +293,7 @@ function microStep(
 
 /** Route a token on `flow`, left by the occurrence of activation `source`, to its target once the flow's take listeners let
  * it go on (`takeFlow`); the target opens its `asyncBefore` job where it stands one (`Hooks.standBefore`), else begins. */
-function arrive(hooks: Hooks, ctx: Ctx, flow: FlowId, scope: ScopeOccurrenceId, source: Issue | null, state: State): Outcome {
+function arrive(hooks: Hooks, ctx: Ctx, flow: FlowId, scope: ScopeOccurrenceId, source: FlowSource | null, state: State): Outcome {
   const element = programTarget(ctx.program, flow);
   if (element === null) return semanticFailure(SemanticCause.Invariant, "flow-without-target");
   const took = takeFlow(hooks, ctx, flow, scope, source, state);

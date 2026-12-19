@@ -759,9 +759,9 @@ structure Hooks where
   the run. A site that declares none answers `silent` and changes nothing. -/
   listen : Ctx → Occurrence → Option Leave → State → Except Failure (State × Listened) :=
     fun _ _ _ _ => .error (.semanticFailure .invariant "listen")
-  /-- Listeners: run the take listeners of a flow whose token stands in the scope occurrence, left by the element
-  occurrence of the activation the token carries (`Token.flow`), as `listen` runs a site's. -/
-  take : Ctx → FlowId → ScopeOccurrenceId → Option Issue → State → Except Failure (State × Listened) :=
+  /-- Listeners: run the take listeners of a flow whose token stands in the scope occurrence, left by the occurrence
+  the token carries (`Token.flow`), as `listen` runs a site's. -/
+  take : Ctx → FlowId → ScopeOccurrenceId → Option FlowSource → State → Except Failure (State × Listened) :=
     fun _ _ _ _ _ => .error (.semanticFailure .invariant "take")
   /-- Data: apply writes from a scope occurrence: a completion's, and `Signal.write`. -/
   writeOutputs : Ctx → ScopeOccurrenceId → List (String × Value) → Writer → State → Outcome :=

@@ -87,6 +87,7 @@ import {
   activationRoleIsBody,
   activationRoleIsElement,
   outputValues,
+  type FlowSource,
 } from "../state.js";
 import { EvaluationTag, TakeOrder, ctxPositionLe, ctxRerunsOutputs, evalContext, jobPriority, type Ctx } from "../hooks.js";
 import { park, unpark } from "../state/summarized.js";
@@ -282,14 +283,15 @@ function leavesByJobs(ctx: Ctx, occurrence: Occurrence): boolean {
 }
 
 /**
- * Lean's `leaveSource`: the activation a token `occurrence` leaves by carries, which its flow's `take` listeners name
- * (R-18): an element occurrence's own; `null` for an asynchronous continuation's anchor, whose element's occurrence
- * completed in an earlier commit, and for a Multi-Instance body, which `throwerRef` never names, so a listener on either
- * is refused at admission (`listener.execution.take.asyncAfter`, `listener.execution.take.multiInstance`) and no token
- * names a wrong activation.
+ * Lean's `leaveSource`: the source a token `occurrence` leaves by carries, which its flow's `take` listeners name (R-18):
+ * an element occurrence's or a Multi-Instance body's own activation and role; `null` for an asynchronous continuation's
+ * anchor, whose element's occurrence completed in an earlier commit, so a listener behind it is refused at admission
+ * (`listener.execution.take.asyncAfter`) and no token names a wrong activation.
  */
-export function leaveSource(occurrence: Occurrence): Issue | null {
-  return activationRoleIsElement(occurrence.role) ? occurrence.activation : null;
+export function leaveSource(occurrence: Occurrence): FlowSource | null {
+  return activationRoleIsElement(occurrence.role) || activationRoleIsBody(occurrence.role)
+    ? { activation: occurrence.activation, role: occurrence.role }
+    : null;
 }
 
 /**

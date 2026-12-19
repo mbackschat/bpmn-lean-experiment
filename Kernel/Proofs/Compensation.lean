@@ -321,7 +321,7 @@ def CancelCompensatesFirst (hooks : Hooks) : Prop :=
     origin.host = none → hooks.raise ctx .cancel origin state = .ok after →
     (∀ token ∈ Laws.State.allQueuedTokens after, token ∈ Laws.State.allQueuedTokens state) ∧ ∃ scope leave element at_ flows,
       Queues state after [.compensate scope none
-        { processInstanceId := state.instanceOf origin.scope, element := origin.element, activation := origin.activation, role := .element }
+        { processInstanceId := state.instanceOf origin.scope, element := origin.element, activation := origin.activation, role := origin.role }
         leave (some (.occur element at_ flows))] ∧ CancelBoundary ctx.program element flows
 
 end Kernel.Proofs.Compensation

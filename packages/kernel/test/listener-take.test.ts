@@ -168,11 +168,27 @@ test("a take listener behind its source's asyncAfter job, run ungated, ends unsu
     { ok: false, failure: { tag: "unsupported", code: "listener-take-without-source" } });
 });
 
-test("a take listener on a flow a Multi-Instance element leaves by, run ungated, ends unsupported and names no activation", () => {
+test("a take listener on a flow a Multi-Instance element leaves by runs once, after its last instance, under the body's name", () => {
+  // CIB leaves a Multi-Instance activity by its body's execution once the instances are done
+  // (`MultiInstanceActivityBehavior.java`, `leave`), so the take runs once and its raise names the body (R-18).
   const raw = json([take()], { multiInstance: loop({ mode: "sequential", outputDataItem: null }) });
-  const complete = (activation: number): Json => ({ kind: "command", occurrence: { processInstanceId: instance, elementId: "T", activation },
-    action: { kind: "completeUserTask", values: [] } });
-  const items = [{ name: "items", value: { kind: "stringList", value: ["a"] } }];
-  assert.deepEqual(driveFrom(raw, items, complete(1)),
-    { ok: false, failure: { tag: "unsupported", code: "listener-take-without-source" } });
+  const complete = (activation: number, answers: Json[] = []): Json => ({ kind: "command",
+    occurrence: { processInstanceId: instance, elementId: "T", activation }, action: { kind: "completeUserTask", values: [] }, answers });
+  const items = [{ name: "items", value: { kind: "stringList", value: ["a", "b"] } }];
+  assert.ok(driveFrom(raw, items, complete(1)).ok);
+  const asked = driveFrom(raw, items, complete(1), complete(2));
+  assert.ok(!asked.ok && asked.failure.tag === "request", JSON.stringify(asked));
+  const payload = (asked.failure as unknown as { request: { payload: { key: string; holder: string; event: string; position: number } } })
+    .request.payload;
+  assert.deepEqual([payload.holder, payload.event, payload.position], ["f2", "take", 0]);
+  const answered = (reply: Json) => driveFrom(raw, items, complete(1), complete(2, [{ kind: "listener",
+    request: { key: payload.key, holder: "f2", event: "take", position: 0, bindings: [] }, answer: reply }]));
+  const ran = answered(writes("y", integer(5)));
+  assert.ok(ran.ok, JSON.stringify(ran));
+  const keyed = decoded(raw);
+  assert.deepEqual(openOf(keyed, ran.value).map((wait) => wait.userTask?.inputs), [[{ name: "seen", value: integer(5) }]]);
+  const raised = answered({ kind: "raised", code: "E1", message: "m", operations: [] });
+  assert.ok(raised.ok, JSON.stringify(raised));
+  const failure = (hostViewJson(keyed, raised.value) as { failure?: { occurrence?: unknown } }).failure;
+  assert.deepEqual(failure?.occurrence, { processInstanceId: instance, elementId: "T", activation: 1, role: "multiInstanceBody" });
 });

@@ -253,7 +253,7 @@ theorem signal_keptBut (s : State) (signal : Signal) {kept : List Clause}
           cases placed
     all_goals keeps_rfl
 
-theorem emit_keptBut (s : State) (flows : List FlowId) (scope : ScopeOccurrenceId) (source : Option Issue) :
+theorem emit_keptBut (s : State) (flows : List FlowId) (scope : ScopeOccurrenceId) (source : Option FlowSource) :
     KeptBut WriteSet.emit s (s.emit flows scope source) :=
   KeptBut.ofOutside (Laws.State.emit_keptOutside s flows scope source) <| by
     kept_cases

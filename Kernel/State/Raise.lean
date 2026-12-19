@@ -26,7 +26,7 @@ def Raised.isCancel : Raised → Bool
 
 /-- Where a raised event starts its search: the throwing element, the scope occurrence it ran in, its activation and
 `thrower`, the key of the occurrence that threw it, which the search reads to find the thrower, never its public
-activation; `none` for a flow's take listener, whose source occurrence has left (R-18). `host` is the Activity occurrence that raised it, whose boundaries are searched first; `none` for a
+activation; `none` for a flow's take listener, whose source occurrence has left (R-18), which `role` names. `host` is the Activity occurrence that raised it, whose boundaries are searched first; `none` for a
 throw Event. `patch` is the result an effect's business Error carries while `host` still runs, its mapped Error-path
 outputs not yet written (`Propagation.raise`). `decided` is the catch an Error exit's re-raise takes as recorded at the
 throw (`DecidedCatch`), searching nothing. -/
@@ -35,6 +35,9 @@ structure Origin where
   scope : ScopeOccurrenceId
   activation : Issue
   thrower : Option OccurrenceId
+  /-- The counter `activation` numbers on, which the thrower's public name carries (`Propagation.throwerRef`): a
+  Multi-Instance body's for a take listener's raise on a flow the body left by (R-18), else the element's own. -/
+  role : ActivationRole := .element
   host : Option OccurrenceId := none
   patch : List (String × Value) := []
   decided : Option DecidedCatch := none

@@ -326,9 +326,9 @@ theorem leaveBy_keeps {inv src : State → Prop} {ctx : Ctx} (ops : FlowOps ctx.
   · cases ran
     exact ops.emit _ _ _ _ holds stands (continues.flows fun _ member => mem_queued.mp member)
 
-/-- **A token names the activation of the occurrence that left by it** (R-18): `Feature.Flow.leaveBy` queues its tokens,
-where it leaves by none of its jobs, under `leaveSource`, which is an element occurrence's own activation and nothing
-else (`leaveSource_some`). -/
+/-- **A token names the occurrence that left by it** (R-18): `Feature.Flow.leaveBy` queues its tokens, where it leaves
+by none of its jobs, under `leaveSource`, which is an element occurrence's or a Multi-Instance body's own activation
+and role and nothing else (`leaveSource_some`). -/
 theorem leaveBy_source {ctx : Ctx} {occurrence : Occurrence} {flows : List FlowId} {state after : State}
     (byFlows : Feature.Flow.leavesByJobs ctx occurrence = false)
     (ran : Feature.Flow.leaveBy ctx occurrence flows state = .ok after) :
@@ -341,13 +341,15 @@ theorem leaveBy_source {ctx : Ctx} {occurrence : Occurrence} {flows : List FlowI
   · rename_i jobs; rw [byFlows] at jobs; cases jobs
   · cases ran; exact ⟨_, rfl⟩
 
-/-- `Feature.Flow.leaveSource` names an element occurrence's own activation, and no anchor's or body's. -/
-theorem leaveSource_some {occurrence : Occurrence} {activation : Issue}
-    (named : Feature.Flow.leaveSource occurrence = some activation) :
-    occurrence.role.isElement = true ∧ activation = occurrence.activation := by
+/-- `Feature.Flow.leaveSource` names an element occurrence's or a Multi-Instance body's own activation and role, and no
+anchor's. -/
+theorem leaveSource_some {occurrence : Occurrence} {source : FlowSource}
+    (named : Feature.Flow.leaveSource occurrence = some source) :
+    (occurrence.role.isElement || occurrence.role.isBody) = true ∧ source.activation = occurrence.activation ∧
+      source.role = occurrence.role := by
   unfold Feature.Flow.leaveSource at named
   split at named
-  · rename_i element; cases named; exact ⟨element, rfl⟩
+  · rename_i left; cases named; exact ⟨left, rfl, rfl⟩
   · cases named
 
 /-- `Feature.Flow.standBefore` keeps `inv`: the `before` job a token's arrival opens in a scope occurrence that stands,

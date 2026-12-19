@@ -947,7 +947,7 @@ theorem beginRoot_keeps (contract : HookContract hooks hookWrites inv) (phases :
 /-- A flow token's arrival keeps `inv`: its take ends it, or it goes on to the target's job or begin from a state in
 which the take kept the token's taking (`TakenFlow`). -/
 theorem arrive_keeps (contract : HookContract hooks hookWrites inv) (phases : BodyPhases inv pick) (facts : StateFacts)
-    {ctx : Ctx} {flow : FlowId} {scope : ScopeOccurrenceId} {source : Option Issue} {state next : State}
+    {ctx : Ctx} {flow : FlowId} {scope : ScopeOccurrenceId} {source : Option FlowSource} {state next : State}
     (holds : inv ctx.program state) (present : TakenFlow (inv ctx.program) ctx.program flow scope source state)
     (ran : arrive hooks ctx flow scope source state = .ok next) : inv ctx.program next := by
   obtain ⟨target, ends, ⟨taken, goes, took, rest⟩⟩ := arrive_ok ran

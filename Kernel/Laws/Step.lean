@@ -471,7 +471,7 @@ theorem settleIndexed_eq_of {hooks : Hooks} {ctx : Ctx}
 
 /-- A committed move of a flow token is one micro-step whose body routes the token along its flow. -/
 theorem moveToken_flow {hooks : Hooks} {ctx : Ctx} {unit : UnitKey} {flow : FlowId} {scope : ScopeOccurrenceId}
-    {source : Option Issue} {state after : State} (ran : moveToken hooks ctx unit (.flow flow scope source) state = .ok after) :
+    {source : Option FlowSource} {state after : State} (ran : moveToken hooks ctx unit (.flow flow scope source) state = .ok after) :
     microStep hooks ctx unit (.arrive flow) (ctx.program.target? flow) scope (arrive hooks ctx flow scope source) state =
       .ok after := by
   simpa [moveToken] using ran
@@ -581,7 +581,7 @@ theorem beginWork_run {hooks : Hooks} {ctx : Ctx} {request : BeginRequest} :
 go on from `taken`; then it opens the element's `before` job in the token's scope occurrence, which stands, where the
 element stands its `asyncBefore` as a job (`Element.jobBefore`), and otherwise begins an occurrence of the element
 there. -/
-theorem arrive_ok {hooks : Hooks} {ctx : Ctx} {flow : FlowId} {scope : ScopeOccurrenceId} {source : Option Issue}
+theorem arrive_ok {hooks : Hooks} {ctx : Ctx} {flow : FlowId} {scope : ScopeOccurrenceId} {source : Option FlowSource}
     {state next : State} (ran : arrive hooks ctx flow scope source state = .ok next) :
     ∃ target, ctx.program.target? flow = some target ∧ ∃ taken goes, TookTo hooks ctx flow scope source state taken goes ∧
       ((goes = false ∧ next = taken) ∨ (goes = true ∧

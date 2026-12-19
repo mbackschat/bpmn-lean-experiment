@@ -291,7 +291,7 @@ def CancelTaken (ctx : Ctx) (origin : Origin) (passed after : State) : Prop :=
     ∃ rolledBack terminating, (∃ entry ∈ passed.scopes, entry.id = rolledBack) ∧
       (terminating = passed ∨ ∃ activity, occurrence.occurrence = some activity ∧ terminating = passed.disarm activity) ∧
       after = (terminating.clearInside ctx.positionLe rolledBack).signal (.compensate rolledBack none
-        { processInstanceId := passed.instanceOf origin.scope, element := origin.element, activation := origin.activation, role := .element }
+        { processInstanceId := passed.instanceOf origin.scope, element := origin.element, activation := origin.activation, role := origin.role }
         occurrence.occurrence (some (.occur boundary.id parent (.flows boundary.outgoing))))
 
 /-- `after` holds `before`'s queued signals followed only by signals `allowed` admits. -/

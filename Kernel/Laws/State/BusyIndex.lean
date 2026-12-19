@@ -106,7 +106,7 @@ theorem count_map_filter {α : Type} (l : List α) (p : α → Bool) (f : α →
 /-! ## Preservation by each owner primitive -/
 
 theorem emit_busy {s : State} (counted : BusyCounted s) (flows : List FlowId) (scope : ScopeOccurrenceId)
-    (source : Option Issue) : BusyCounted (s.emit flows scope source) := by
+    (source : Option FlowSource) : BusyCounted (s.emit flows scope source) := by
   refine counted.shift ((flows.map (Token.flow · scope source)).map (·.busyScope)) [] (by rw [emit_eq, busyUnmark_nil]) fun x => ?_
   rw [busyScopes_count, busyScopes_count, emit_eq]
   simp only [allQueuedTokens, occurrences_eq, scopes_eq, List.map_append, List.count_append, List.count_nil]

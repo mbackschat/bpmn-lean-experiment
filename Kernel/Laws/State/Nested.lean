@@ -322,7 +322,7 @@ theorem Nests.queue {s t : State} (nests : Nests program s) (scopes : t.scopeMap
     · exact at_ (occurs element scope leave writes rule new)
 
 /-- **Emitting flow tokens** (`State.emit`) whose targets lie in the scope occurrence. -/
-theorem emit_nests {s : State} (nests : Nests program s) {flows : List FlowId} {scope : ScopeOccurrenceId} {source : Option Issue}
+theorem emit_nests {s : State} (nests : Nests program s) {flows : List FlowId} {scope : ScopeOccurrenceId} {source : Option FlowSource}
     (placed : ∀ flow ∈ flows, ∀ target, program.target? flow = some target → PlacedAt program s scope target) :
     Nests program (s.emit flows scope source) := by
   rw [emit_eq]

@@ -23,6 +23,7 @@ import {
   ActivationRole, SemanticCause, WriteRule, activationRoleIsBody, beginOccurrence, committed, continuationBody, failedWith,
   localScope, occurrenceSource, root, scopeOf, semanticFailure, type BeginRequest, type Binding, type Occurrence, type OccurrenceId,
   scopeSource, type Issue, type Leave, type Outcome, type Result, type ScopeOccurrenceId, type StartTrigger, type State,
+  type FlowSource,
 } from "../state.js";
 import { Listened, holdWrites, type Ctx, type Hooks, type ScopeEntry } from "../hooks.js";
 import { deferred } from "./jobs.js";
@@ -97,7 +98,7 @@ export function listenEnd(hooks: Hooks, ctx: Ctx, occurrence: Occurrence, leave:
  * not begin.
  */
 export function takeFlow(
-  hooks: Hooks, ctx: Ctx, flow: FlowId, scope: ScopeOccurrenceId, source: Issue | null, state: State,
+  hooks: Hooks, ctx: Ctx, flow: FlowId, scope: ScopeOccurrenceId, source: FlowSource | null, state: State,
 ): Result<readonly [State, boolean]> {
   const missing = requireScope(state, scope);
   if (missing !== null && !missing.ok) return missing;

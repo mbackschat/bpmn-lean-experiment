@@ -56,7 +56,7 @@ arrived in, so beginning the occurrence changes nothing a condition reads. The b
 the issuer (DC12), which no condition reads. Stated for a program that declares no listener, whose start and take
 listeners are silent (listener design D9). -/
 def ExclusiveArrival : Prop :=
-  ∀ (ctx : Ctx) (unit : UnitKey) (flow : FlowId) (scope : ScopeOccurrenceId) (source : Option Issue) (gateway : ElementId) (header : Header)
+  ∀ (ctx : Ctx) (unit : UnitKey) (flow : FlowId) (scope : ScopeOccurrenceId) (source : Option FlowSource) (gateway : ElementId) (header : Header)
     (payload : GatewayPayload) (candidates : List FlowId) (default : Option FlowId) (state after : State),
     (∀ id, ctx.program.executionListeners id = []) →
     (∀ flow record, ctx.program.flow? flow = some record → record.listeners = []) →

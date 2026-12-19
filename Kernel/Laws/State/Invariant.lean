@@ -165,7 +165,7 @@ theorem CompensationQueued.keep {s t : State} {trigger : OccurrenceName} {leave 
 /-- The key of the occurrence a raise's origin names in `s`. -/
 def throwerKey (s : State) (origin : Origin) : OccurrenceKey :=
   { processInstanceId := s.instanceOf origin.scope, element := origin.element, activation := origin.activation
-    role := .element }
+    role := origin.role }
 
 /-- A queued Cancel raise's scope occurrence was issued and, while it stands, its thrower's key is counted: the
 trigger of the compensation a catch of it queues (`RollsBack`), which a queued raise does not otherwise bound once its

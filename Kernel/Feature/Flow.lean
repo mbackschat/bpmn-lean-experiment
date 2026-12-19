@@ -265,13 +265,13 @@ def leavesByJobs (ctx : Ctx) (occurrence : Occurrence) : Bool :=
       if found.bodyStanding then occurrence.role.isBody else occurrence.role.isElement
   | none => (ctx.program.boundary? occurrence.element).any (·.2.envelope.asyncAfter) && occurrence.role.isElement
 
-/-- The activation a token `occurrence` leaves by carries (`Token.flow`), which its flow's `take` listeners name (R-18):
-an element occurrence's own; `none` for an asynchronous continuation's anchor, whose element's occurrence completed in
-an earlier commit, and for a Multi-Instance body, which `Propagation.throwerRef` never names, so a listener on either
-is refused at admission (`listener.execution.take.asyncAfter`, `listener.execution.take.multiInstance`) and no token
-names a wrong activation. -/
-def leaveSource (occurrence : Occurrence) : Option Issue :=
-  if occurrence.role.isElement then some occurrence.activation else none
+/-- The source a token `occurrence` leaves by carries (`Token.flow`), which its flow's `take` listeners name (R-18): an
+element occurrence's or a Multi-Instance body's own activation and role; `none` for an asynchronous continuation's
+anchor, whose element's occurrence completed in an earlier commit, so a listener behind it is refused at admission
+(`listener.execution.take.asyncAfter`) and no token names a wrong activation. -/
+def leaveSource (occurrence : Occurrence) : Option FlowSource :=
+  if occurrence.role.isElement || occurrence.role.isBody then some { activation := occurrence.activation, role := occurrence.role }
+  else none
 
 /-- The flows `occurrence` leaves by, released in its scope occurrence: an occurrence that leaves by its `asyncAfter`
 jobs (`leavesByJobs`) leaves a job per flow instead (`JobPhase.after`), or, where its element or boundary has no

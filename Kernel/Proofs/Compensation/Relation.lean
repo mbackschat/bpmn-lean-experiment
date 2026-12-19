@@ -104,7 +104,7 @@ def queuedTrigger (s : State) : OccurrenceName ⊕ Origin → Option OccurrenceN
   | .inl trigger => some trigger
   | .inr origin =>
     if origin.scope ∈ scopeIds s then
-      some { processInstanceId := s.instanceOf origin.scope, element := origin.element, activation := origin.activation, role := .element }
+      some { processInstanceId := s.instanceOf origin.scope, element := origin.element, activation := origin.activation, role := origin.role }
     else none
 
 /-- The triggers `s`'s queued compensations and Cancel raises name (`queuedTrigger`). -/

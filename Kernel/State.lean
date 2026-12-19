@@ -244,7 +244,7 @@ def initial (instanceId : String) (variables : List (String × Value)) (business
                writes := entryFacts (.instance (.named instanceId)) (.instance (.named instanceId)) ∅
                  (Variables.ofBindings variables).toList } }
 
-def emit (state : State) (flows : List FlowId) (scope : ScopeOccurrenceId) (source : Option Issue) : State :=
+def emit (state : State) (flows : List FlowId) (scope : ScopeOccurrenceId) (source : Option FlowSource) : State :=
   let tokens := flows.map (Token.flow · scope source)
   { state with batchTokens := state.batchTokens ++ tokens, busyCount := busyMark state.busyCount (tokens.map (·.busyScope))
                reachIn := reachMark state.reachIn (tokens.flatMap Token.flowReach)

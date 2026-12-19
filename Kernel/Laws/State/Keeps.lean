@@ -756,13 +756,13 @@ theorem putHeld_wellFormed {s : State} (formed : WellFormed program s) {occurren
     formed.triggers formed.owned.parkedScopes formed.parkedTargets formed.parkedArrived formed.parkedIndexed slots
 
 /-- `State.emit` queues its flow tokens after the queued ones. -/
-theorem allQueuedTokens_emit (s : State) (flows : List FlowId) (scope : ScopeOccurrenceId) (source : Option Issue) :
+theorem allQueuedTokens_emit (s : State) (flows : List FlowId) (scope : ScopeOccurrenceId) (source : Option FlowSource) :
     allQueuedTokens (s.emit flows scope source) = allQueuedTokens s ++ flows.map (Token.flow · scope source) := by
   rw [emit_eq]; exact allQueuedTokens_append s _
 
 /-- `State.emit` queues flow tokens in a scope occurrence that stands: no begin, so the claims stay as they were. -/
 theorem emit_wellFormed {s : State} (formed : WellFormed program s) (flows : List FlowId) {scope : ScopeOccurrenceId}
-    {source : Option Issue} (stands : scope ∈ scopeIds s) : WellFormed program (s.emit flows scope source) := by
+    {source : Option FlowSource} (stands : scope ∈ scopeIds s) : WellFormed program (s.emit flows scope source) := by
   have flowsOnly : ∀ request, Token.begin request ∉ flows.map (Token.flow · scope source) := by simp
   have tokens := allQueuedTokens_emit s flows scope source
   have old : ∀ request, Token.begin request ∈ allQueuedTokens (s.emit flows scope source) →

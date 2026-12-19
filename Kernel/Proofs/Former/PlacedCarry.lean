@@ -441,7 +441,7 @@ theorem instanceRoot_issued {program : Program} {s : State} (formed : WellFormed
 
 /-- The scope occurrence a flow token of a well-formed state lies in stands. -/
 theorem flow_present {program : Program} {s : State} (formed : WellFormed program s) {flow : FlowId}
-    {scope : ScopeOccurrenceId} {source : Option Issue} (member : Token.flow flow scope source ∈ (Laws.State.allQueuedTokens s)) :
+    {scope : ScopeOccurrenceId} {source : Option FlowSource} (member : Token.flow flow scope source ∈ (Laws.State.allQueuedTokens s)) :
     scope ∈ scopeIds s :=
   Laws.State.busyScope_flow flow scope source ▸ formed.owned.tokenScopes _ member
 

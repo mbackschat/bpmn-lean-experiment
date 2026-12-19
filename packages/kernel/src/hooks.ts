@@ -128,6 +128,7 @@ import {
   activationRoleIsElement, activationRoleSharesCounter, siteRole, siteView,
   localScope, ownVariables, failedWith, type Answers,
   outputValues, occurrenceSource,
+  type FlowSource,
 } from "./state.js";
 // Lean's `Kernel.Hooks` re-exports `Kernel.State.Removal` to the features and `Kernel.Step`; so does this module, which
 // keeps the removal module's direct importers to this hub (guard 15).
@@ -1262,7 +1263,7 @@ export interface Hooks {
    * Listeners: run the take listeners of a flow whose token stands in the scope occurrence, left by the element
    * occurrence of the activation the token carries (`Token.flow`), as `listen` runs a site's.
    */
-  readonly take: (ctx: Ctx, flow: FlowId, scope: ScopeOccurrenceId, source: Issue | null, state: State) => Result<readonly [State, Listened]>;
+  readonly take: (ctx: Ctx, flow: FlowId, scope: ScopeOccurrenceId, source: FlowSource | null, state: State) => Result<readonly [State, Listened]>;
   /** Data: apply writes from a scope occurrence: a completion's, and `Signal.write`. */
   readonly writeOutputs: (ctx: Ctx, scope: ScopeOccurrenceId, writes: readonly Binding[], writer: Writer, state: State) => Outcome;
   /** Data: `Signal.remove`. */

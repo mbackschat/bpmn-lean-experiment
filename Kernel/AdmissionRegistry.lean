@@ -573,8 +573,7 @@ def listenerHolders (program : Program) : List (String × Admission.Listeners.Si
   processes.map (fun (id, listeners) => (id, { process := true }, listeners)) ++
     program.flows.map (fun flow =>
       (flow.id.value, { behindJob := (program.element? flow.source).any Element.jobAfter ||
-                          (program.boundary? flow.source).any (·.2.envelope.asyncAfter)
-                        multiInstanceSource := (program.element? flow.source).any Element.bodyStanding }, flow.listeners)) ++
+                          (program.boundary? flow.source).any (·.2.envelope.asyncAfter) }, flow.listeners)) ++
     program.elements.flatMap fun entry =>
       let (site, listeners) := ofElement entry
       (entry.header.id.value, site, listeners) :: ((entry.envelope?.map (·.boundaries)).getD []).map fun boundary =>

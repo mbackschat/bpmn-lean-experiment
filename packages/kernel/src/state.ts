@@ -51,10 +51,12 @@ export { type InstanceFailure, type Origin, type Raised, raisedIsCancel, RaisedT
 import { type Fired, FiredTag, type WriteEvent } from "./state/fired.js";
 export { type Fired, FiredTag, type WriteEvent };
 import {
-  type BeginRequest, beginRequest, type CancelTarget, CancelTargetTag, type DeferredAction, DeferredActionTag, type Token, tokenArrivalFlow, tokenReach, TokenTag,
+  type BeginRequest, beginRequest, type CancelTarget, CancelTargetTag, type DeferredAction, DeferredActionTag, type FlowSource, type Token, tokenArrivalFlow, tokenReach,
+  TokenTag,
 } from "./state/token.js";
 export {
-  type BeginRequest, beginRequest, type CancelTarget, CancelTargetTag, type DeferredAction, DeferredActionTag, type Token, tokenArrivalFlow, tokenReach, TokenTag,
+  type BeginRequest, beginRequest, type CancelTarget, CancelTargetTag, type DeferredAction, DeferredActionTag, type FlowSource, type Token, tokenArrivalFlow, tokenReach,
+  TokenTag,
 };
 import {
   type Cause, CauseTag, type InstanceFact, instanceFacts, type StartedFact, Terminal, type Transition, type WriteSource, WriteSourceTag,
@@ -411,7 +413,7 @@ export function reachReported(
   return list;
 }
 
-export function emit(state: State, flows: readonly FlowId[], scope: ScopeOccurrenceId, source: Issue | null): State {
+export function emit(state: State, flows: readonly FlowId[], scope: ScopeOccurrenceId, source: FlowSource | null): State {
   const tokens = flows.map((flow): Token => ({ tag: TokenTag.Flow, flow, scope, source }));
   const entries = tokens.flatMap(tokenReach);
   return { ...state, batchTokens: [...state.batchTokens, ...tokens], busyCount: busyMark(state.busyCount, tokens.map((token) => token.scope)),

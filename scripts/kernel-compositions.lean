@@ -284,7 +284,7 @@ those of a Call's begin and return, from `Laws.AdmissionRegistry.processSilent_o
 
 /-- `Proofs.Step.exclusiveArrival` on an admitted program, whose listeners, take listeners among them, are silent. -/
 theorem registered_exclusiveArrival {ctx : Ctx} (admitted : AdmissionRegistry.admit ctx.program = none) (unit : UnitKey)
-    (flow : FlowId) (scope : ScopeOccurrenceId) (source : Option Issue) (gateway : ElementId) (header : Header)
+    (flow : FlowId) (scope : ScopeOccurrenceId) (source : Option FlowSource) (gateway : ElementId) (header : Header)
     (payload : GatewayPayload) (candidates : List FlowId) (default : Option FlowId) (state after : State)
     (target : ctx.program.target? flow = some gateway) (element : ctx.program.element? gateway = some (.gateway header payload))
     (kind : payload.kind = .exclusive candidates default) (immediate : payload.envelope.asyncBefore = false)

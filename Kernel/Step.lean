@@ -222,11 +222,11 @@ def microStep (hooks : Hooks) (ctx : Ctx) (unit : UnitKey) (cause : Cause) (elem
   let absorbed ← deferred ctx.program next (absorb hooks ctx before next)
   deferred ctx.program absorbed (conclude hooks ctx unit cause element owner absorbed)
 
-/-- Route a token on `flow`, left by the element occurrence of activation `source`, to the element at the end of it,
+/-- Route a token on `flow`, left by the occurrence `source`, to the element at the end of it,
 once the flow's take listeners let it go on (`takeFlow`): an element that stands its `asyncBefore` as a job
 (`Element.jobBefore`) has the job opened in its place (`Hooks.standBefore`), which begins the element when it runs;
 any other begins. -/
-def arrive (hooks : Hooks) (ctx : Ctx) (flow : FlowId) (scope : ScopeOccurrenceId) (source : Option Issue)
+def arrive (hooks : Hooks) (ctx : Ctx) (flow : FlowId) (scope : ScopeOccurrenceId) (source : Option FlowSource)
     (state : State) : Outcome :=
   match ctx.program.target? flow with
   | none => .error (.semanticFailure .invariant "flow-without-target")

@@ -166,7 +166,7 @@ theorem deferredOf_append (tokens more : List Token) :
   List.filterMap_append
 
 /-- Flow tokens defer no begin. -/
-theorem deferredOf_flows (flows : List FlowId) (scope : ScopeOccurrenceId) (source : Option Issue) :
+theorem deferredOf_flows (flows : List FlowId) (scope : ScopeOccurrenceId) (source : Option FlowSource) :
     deferredOf (flows.map (Token.flow · scope source)) = [] := by
   simp [deferredOf, List.filterMap_map]
 
@@ -450,19 +450,19 @@ theorem Dequeued.queued {pick : Pick} {program : Program} {queue : State} {reque
 /-- `state` is a state the closure reached from a queue that keeps `inv` by taking the flow token on `flow` in `scope`,
 left by the element occurrence of activation `source`, its scope occurrences and slots unchanged since: what the flow's
 take listeners wrote and fired moves neither (`Step.takeFlow`). -/
-def TakenFlow (inv : State → Prop) (program : Program) (flow : FlowId) (scope : ScopeOccurrenceId) (source : Option Issue)
+def TakenFlow (inv : State → Prop) (program : Program) (flow : FlowId) (scope : ScopeOccurrenceId) (source : Option FlowSource)
     (state : State) : Prop :=
   ∃ queue popped, inv queue ∧ TokenTaken .free program queue (.flow flow scope source) popped ∧
     state.scopes = popped.scopes ∧ state.slots = popped.slots
 
 theorem TakenFlow.mono {inv weaker : State → Prop} {program : Program} {flow : FlowId} {scope : ScopeOccurrenceId}
-    {source : Option Issue} {state : State} (taken : TakenFlow inv program flow scope source state)
+    {source : Option FlowSource} {state : State} (taken : TakenFlow inv program flow scope source state)
     (implies : ∀ s, inv s → weaker s) : TakenFlow weaker program flow scope source state :=
   have ⟨queue, popped, held, rest⟩ := taken
   ⟨queue, popped, implies _ held, rest⟩
 
 theorem TakenFlow.step {inv : State → Prop} {program : Program} {flow : FlowId} {scope : ScopeOccurrenceId}
-    {source : Option Issue} {state after : State} (taken : TakenFlow inv program flow scope source state)
+    {source : Option FlowSource} {state after : State} (taken : TakenFlow inv program flow scope source state)
     (scopes : after.scopes = state.scopes) (slots : after.slots = state.slots) :
     TakenFlow inv program flow scope source after :=
   have ⟨queue, popped, held, ⟨took, map, kept⟩⟩ := taken

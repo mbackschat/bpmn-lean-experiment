@@ -72,7 +72,7 @@ theorem Continued.signal (kept : Continued s) (signal : Signal)
   exact kept.signals [signal] fun _ new => (List.not_mem_nil (quiet ▸ Laws.Step.mem_beginsOf.mpr new)).elim
 
 /-- Queuing tokens none of which begins an instance keeps `Continued`. -/
-theorem Continued.emit (kept : Continued s) (flows : List FlowId) (scope : ScopeOccurrenceId) (source : Option Issue) :
+theorem Continued.emit (kept : Continued s) (flows : List FlowId) (scope : ScopeOccurrenceId) (source : Option FlowSource) :
     Continued (s.emit flows scope source) := by
   have tokens := Laws.State.allQueuedTokens_emit s flows scope source
   rw [Laws.State.emit_eq] at tokens ⊢

@@ -78,6 +78,7 @@ import {
   orderedSelect,
   requested,
   outputValues,
+  ActivationRole, roleMember,
 } from "../../state.js";
 import {
   EvaluationTag, clearInside, crossed, ctxEndsInstance, ctxEvaluateBusinessKey, nameWithinBound, ctxNameText, ctxPositionLe, ctxRecordedIssuer, ctxSpliceCopies, evalContext,
@@ -98,10 +99,14 @@ export function throwLeave(payload: EventPayload): Leave {
 /**
  * The public identity of a trigger: the thrower's occurrence, as `origin` names it. A thrower is a throw Event's
  * occurrence or the Activity occurrence an effect's item waits for, each numbered under its element's own counter
- * (`Laws.State.ItemRoles`), never a Multi-Instance body, which throws nothing itself.
+ * (`Laws.State.ItemRoles`), or the occurrence a flow's take listener raised after, a Multi-Instance body included, under
+ * its own counter (`Origin.role`).
  */
 export function throwerRef(state: State, origin: Origin): OccurrenceName {
-  return { processInstanceId: instanceOf(state, origin.scope), element: origin.element, activation: origin.activation };
+  return {
+    processInstanceId: instanceOf(state, origin.scope), element: origin.element, activation: origin.activation,
+    ...roleMember(origin.role ?? ActivationRole.Element),
+  };
 }
 
 /**

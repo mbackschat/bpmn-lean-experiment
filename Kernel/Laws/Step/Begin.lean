@@ -68,7 +68,7 @@ theorem listenEnd_through {hooks : Hooks} {ctx : Ctx} {occurrence : Occurrence} 
 
 /-- What a flow's take did (`Step.takeFlow`): the token's scope occurrence stood, and the take listeners raised, which
 ends the arrival, were silent, or ran and the offer of their writes (`Hooks.evaluateTaken`) decided whether it goes on. -/
-def TookTo (hooks : Hooks) (ctx : Ctx) (flow : FlowId) (scope : ScopeOccurrenceId) (source : Option Issue)
+def TookTo (hooks : Hooks) (ctx : Ctx) (flow : FlowId) (scope : ScopeOccurrenceId) (source : Option FlowSource)
     (state taken : State) (goes : Bool) : Prop :=
   ScopeStands state scope ∧
     ((hooks.take ctx flow scope source state = .ok (taken, .raised) ∧ goes = false) ∨
@@ -77,7 +77,7 @@ def TookTo (hooks : Hooks) (ctx : Ctx) (flow : FlowId) (scope : ScopeOccurrenceI
         hooks.evaluateTaken ctx scope (heard.writes.drop heard.draft.offered) heard = .ok (evaluated, interrupted) ∧
         taken = markOffered .ran heard evaluated ∧ goes = !interrupted)
 
-theorem takeFlow_ok {hooks : Hooks} {ctx : Ctx} {flow : FlowId} {scope : ScopeOccurrenceId} {source : Option Issue}
+theorem takeFlow_ok {hooks : Hooks} {ctx : Ctx} {flow : FlowId} {scope : ScopeOccurrenceId} {source : Option FlowSource}
     {state taken : State} {goes : Bool} (ran : takeFlow hooks ctx flow scope source state = .ok (taken, goes)) :
     TookTo hooks ctx flow scope source state taken goes := by
   unfold takeFlow at ran
@@ -93,7 +93,7 @@ theorem takeFlow_ok {hooks : Hooks} {ctx : Ctx} {flow : FlowId} {scope : ScopeOc
     exact .inr (.inr ⟨heard, evaluated, interrupted, listening, evaluation, rfl, rfl⟩)
 
 /-- A silent take lets the arrival go on from the state it ran on. -/
-theorem tookTo_silent {hooks : Hooks} {ctx : Ctx} {flow : FlowId} {scope : ScopeOccurrenceId} {source : Option Issue}
+theorem tookTo_silent {hooks : Hooks} {ctx : Ctx} {flow : FlowId} {scope : ScopeOccurrenceId} {source : Option FlowSource}
     {state taken : State} {goes : Bool} (silent : hooks.take ctx flow scope source state = .ok (state, .silent))
     (took : TookTo hooks ctx flow scope source state taken goes) : taken = state ∧ goes = true := by
   obtain ⟨-, took⟩ := took

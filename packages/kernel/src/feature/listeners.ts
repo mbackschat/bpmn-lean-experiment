@@ -18,6 +18,7 @@ import {
   requested, roleMember, root, scopeSource, signal, SignalTag, type State, visible, type WriteSource,
   WriteSourceTag, keyOf, markEndRaised, orderedEntries, orderedErase, orderedHas, orderedInsert, type RemovedFrame, scopeParent, stands,
   type OccurrenceId, type VariableOp,
+  type FlowSource,
 } from "../state.js";
 
 /**
@@ -105,12 +106,15 @@ function occurrencePlace(hooks: ListenersHooks, ctx: Ctx, occurrence: Occurrence
   };
 }
 
-/** Lean's `takenPlace`: a flow's take listeners run in the scope occurrence its token stands in, under its source's name. */
+/**
+ * Lean's `takenPlace`: a flow's take listeners run in the scope occurrence its token stands in, under the name of the
+ * occurrence `left` that left by it, an element occurrence or a Multi-Instance body.
+ */
 function takenPlace(
-  hooks: ListenersHooks, ctx: Ctx, flow: Flow, scope: ScopeOccurrenceId, activation: Issue, state: State,
+  hooks: ListenersHooks, ctx: Ctx, flow: Flow, scope: ScopeOccurrenceId, left: FlowSource, state: State,
 ): ListenerPlace {
   const source: OccurrenceName = {
-    processInstanceId: instanceOf(state, scope), element: flow.source, activation, ...roleMember(ActivationRole.Element),
+    processInstanceId: instanceOf(state, scope), element: flow.source, activation: left.activation, ...roleMember(left.role),
   };
   return {
     holder: { tag: ListenerHolderTag.Taken, source, flow: flow.id }, text: flow.id, scope,
@@ -233,13 +237,13 @@ export function listen(
 
 /**
  * Lean's `take`: `Hooks.take`, the take listeners of `flow`, whose token stands in the scope occurrence `scope`, left by
- * the element occurrence of activation `source`. They run and write in `scope`, and an error one raises is searched
- * from `scope` with no host and no thrower; a flow left by an anchor or a body carries no source, and admission refuses
- * its listeners, so an ungated take with listeners there ends unsupported: until R-18's A1 the kernel cannot name the
- * activation CIB's listener sees.
+ * the occurrence `source`, a Multi-Instance body included. They run and write in `scope`, and an error one raises is
+ * searched from `scope` with no host and no thrower, named after `source` under its own counter; a flow left by an anchor
+ * carries no source, and admission refuses its listeners, so an ungated take with listeners there ends unsupported:
+ * until R-18's A1 the kernel cannot name the activation CIB's listener sees.
  */
 export function take(
-  hooks: ListenersHooks, ctx: Ctx, flow: FlowId, scope: ScopeOccurrenceId, source: Issue | null, state: State,
+  hooks: ListenersHooks, ctx: Ctx, flow: FlowId, scope: ScopeOccurrenceId, source: FlowSource | null, state: State,
 ): Result<readonly [State, Listened]> {
   const taken = programFlow(ctx.program, flow);
   if (taken === null || taken.listeners.length === 0) return committed([state, Listened.Silent] as const);
@@ -255,7 +259,9 @@ export function take(
   return committed([signal(after, {
     tag: SignalTag.Raise,
     event: { tag: RaisedTag.Error, code, message },
-    origin: { element: taken.source, scope, activation: source, thrower: null, host: null, patch: [], decided: null },
+    origin: {
+      element: taken.source, scope, activation: source.activation, thrower: null, host: null, patch: [], decided: null, role: source.role,
+    },
   }), Listened.Raised] as const);
 }
 

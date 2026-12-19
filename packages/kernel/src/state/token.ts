@@ -9,7 +9,7 @@ import { type Binding, type PlacementSite } from "./input.js";
 import type { ItemKey } from "./items.js";
 import { type Continuation, flowContinuation, type OccurrenceId, type ScopeOccurrenceId } from "./occurrence.js";
 import type { InstanceFailure } from "./raise.js";
-import { type Issue, type OccurrenceName, reachKey, ReachKeyTag, type ReachEntry } from "./reach.js";
+import { type ActivationRole, type Issue, type OccurrenceName, reachKey, ReachKeyTag, type ReachEntry } from "./reach.js";
 /** Re-exported for `signal.ts`, as Lean's `Kernel.State.Signal` sees these modules only through this one. */
 export type { Binding, Fired, InstanceFailure, ItemKey, OccurrenceId, OccurrenceName, ScopeOccurrenceId };
 export type { Leave, Resume } from "./items.js";
@@ -62,16 +62,25 @@ export type DeferredAction =
 export enum TokenTag { Flow = "flow", Begin = "begin", Deferred = "deferred" }
 
 /**
+ * Lean's `FlowSource`: the occurrence a flow token's source left by it, by its activation and role (`feature/flow.ts`
+ * `leaveSource`): an element occurrence or a Multi-Instance body, whose `take` listeners name it (R-18), since that
+ * occurrence is gone by the time the token arrives.
+ */
+export interface FlowSource {
+  readonly activation: Issue;
+  readonly role: ActivationRole;
+}
+
+/**
  * One entry of a closure's work stack (`State.queuedTokens`, `State.batchTokens`), which `step.ts` owns matching on: a token on a sequence flow
- * inside a scope occurrence, with the activation of the element occurrence that left by it (`source`, `feature/flow.ts`
- * `leaveSource`), which its `take` listeners name (R-18), `null` where an asynchronous continuation's anchor or a
- * Multi-Instance body left by it, a deferred begin, the request of a `begin` signal moved onto the stack, which `step.ts`
+ * inside a scope occurrence, with the occurrence that left by it (`source`, `feature/flow.ts` `leaveSource`), `null`
+ * where an asynchronous continuation's anchor left by it, a deferred begin, the request of a `begin` signal moved onto the stack, which `step.ts`
  * dispatches as that signal, with its journal cause, when the closure reaches it, or a deferred action, which no flow
  * brings. Each carries the scope occurrence it keeps busy, Lean's `Token.busyScope`: a deferred begin's is the one its
  * request begins in, `request.scope`.
  */
 export type Token =
-  | { readonly tag: TokenTag.Flow; readonly flow: FlowId; readonly scope: ScopeOccurrenceId; readonly source: Issue | null }
+  | { readonly tag: TokenTag.Flow; readonly flow: FlowId; readonly scope: ScopeOccurrenceId; readonly source: FlowSource | null }
   | { readonly tag: TokenTag.Begin; readonly request: BeginRequest; readonly scope: ScopeOccurrenceId }
   | { readonly tag: TokenTag.Deferred; readonly scope: ScopeOccurrenceId; readonly action: DeferredAction };
 
