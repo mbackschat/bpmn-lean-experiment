@@ -1147,6 +1147,8 @@ test("the structural guards of kernel-structure.ts reject seeded violations and 
   assert.match(pairingFindings(siblingTree).join("\n"), /TypeScript module without a Lean pair: state\/codecextra/u, "a sibling of the exempt module still needs its Lean pair");
   assert.notDeepEqual(structureInputFindings(emptyFixture()), [], "an empty tree must fail the structural input check");
   assert.deepEqual(structureInputFindings(clean), []);
+  assert.match(structureInputFindings(fixture({ "packages/bpmn-source/src/kernel-reader/model.ts": null })).join("\n"),
+    /G23: read no packages\/bpmn-source\/src\/kernel-reader\/model\.ts/u, "a renamed bpmn-source reader must fail the structural input check");
 });
 
 /** A temporary kernel tree whose `profiles/` is the repository's own catalog, so a seed quotes an identifier that is live. */

@@ -268,7 +268,9 @@ export function loadTree(root: string = repositoryRoot): KernelTree {
 
 /**
  * Guard 23 for the pre-existing scans in `kernel-structure.ts`: they return no findings on an empty tree, so the
- * sentinels below make a renamed `Kernel/` or `packages/kernel/src/` fail here instead.
+ * sentinels below make a renamed `Kernel/`, `packages/kernel/src/` or `packages/bpmn-source/src/` fail here instead.
+ * The reader's refusal enumeration stands for `bpmn-source`: a renamed `src/` or `kernel-reader/` empties guard 8's
+ * name scan and guard 10's size scan of `bpmn-source`, and the reader halves of guards 2 and 12.
  */
 export function structureInputFindings(tree: KernelTree): string[] {
   const has = (sources: readonly Source[], file: string): boolean => sources.some((source) => source.file === file);
@@ -277,6 +279,7 @@ export function structureInputFindings(tree: KernelTree): string[] {
     [tree.lean, "Kernel/IL/Types.lean"],
     [tree.typeScript, "packages/kernel/src/step.ts"],
     [tree.typeScript, "packages/kernel/src/il/types.ts"],
+    [tree.reader, "packages/bpmn-source/src/kernel-reader/model.ts"],
   ];
   return sentinels.flatMap(([sources, file]) => (has(sources, file) ? [] : [emptyInputFinding(23, file)]));
 }
