@@ -42,9 +42,9 @@ export interface Draft {
   /** Absent when empty, as `instances`. */
   readonly frames?: readonly RemovedFrame[];
   /**
-   * How many of the micro-step's writes (`State.writes`, the first ones) a begin already offered to the open Conditional
-   * items before it opened its own (`step/begin.ts#offerBegun`), so `step.ts#conclude` offers only the rest: a write is
-   * offered only to the items open when it was made.
+   * How many of the micro-step's writes (`State.writes`, the first ones) a stage already offered to the open Conditional
+   * items (`step/begin.ts#offerEntry`, `#offerBegun`) or a raise carries for its catch (`raiseCarrying`), so
+   * `step.ts#conclude` offers only the rest: a write is offered only to the items open when it was made.
    */
   readonly offered: number;
 }

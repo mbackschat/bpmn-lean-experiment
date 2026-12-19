@@ -877,15 +877,20 @@ theorem featureOps_frame {rel : Program → State → Prop} (ops : Proofs.Step.F
   listeners program := {
     raise := fun s occurrence code message marked holds member begun =>
       ⟨(ops.listeners program).raise s occurrence code message marked holds.1 member begun, by
+        rw [Laws.State.raiseCarrying_eq]
         cases marked
-        · exact (side program).raise s _ _ holds.1 (Laws.State.isCancel_error _ _) (.inl ⟨occurrence, member, rfl, rfl⟩) holds.2
-        · exact (side program).raise _ _ _ (Laws.State.markEndRaised_wellFormed holds.1 _) (Laws.State.isCancel_error _ _)
-            (.inl ⟨occurrence, (Laws.State.markEndRaised_occurrences s _).symm ▸ member, rfl, rfl⟩) ((side program).frame _ _ (Proofs.Frame.markEndRaised_unmoved s _) holds.2)⟩
+        · exact (side program).raise _ _ _ (Laws.State.offered_wellFormed holds.1 _) (Laws.State.isCancel_error _ _)
+            (.inl ⟨occurrence, member, rfl, rfl⟩) ((side program).frame _ _ (Proofs.Frame.offered_unmoved s _) holds.2)
+        · exact (side program).raise _ _ _ (Laws.State.offered_wellFormed (Laws.State.markEndRaised_wellFormed holds.1 _) _)
+            (Laws.State.isCancel_error _ _) (.inl ⟨occurrence, (Laws.State.markEndRaised_occurrences s _).symm ▸ member, rfl, rfl⟩)
+            ((side program).frame _ _ (Proofs.Frame.offered_unmoved _ _)
+              ((side program).frame _ _ (Proofs.Frame.markEndRaised_unmoved s _) holds.2))⟩
     raiseTaken := fun s flow record scope activation code message holds found ⟨stands, taken⟩ =>
       ⟨(ops.listeners program).raiseTaken s flow record scope activation code message holds.1 found
-          ⟨stands, taken.mono fun _ => And.left⟩,
-        (side program).raise s _ _ holds.1 (Laws.State.isCancel_error _ _)
-          (.inr ⟨flow, record, _, found, rfl, stands, taken⟩) holds.2⟩
+          ⟨stands, taken.mono fun _ => And.left⟩, by
+        rw [Laws.State.raiseCarrying_eq]
+        exact (side program).raise _ _ _ (Laws.State.offered_wellFormed holds.1 _) (Laws.State.isCancel_error _ _)
+          (.inr ⟨flow, record, _, found, rfl, stands, taken⟩) ((side program).frame _ _ (Proofs.Frame.offered_unmoved s _) holds.2)⟩
     housed := fun s occurrence holds => (ops.listeners program).housed s occurrence holds.1 }
 
 /-- What the registered compensation hooks keep of `WellFormed` and a property beside it that storing runs keeps, from

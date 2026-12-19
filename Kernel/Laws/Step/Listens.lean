@@ -22,7 +22,17 @@ section Listens
 
 variable {hooks : Hooks} {hookWrites : PipelineWrites} {inv : Program → State → Prop}
 
-/-- A begin's offer of its writes keeps `inv` and the begin's frame. -/
+/-- A begin's stage 4a keeps `inv` and the begin's frame, as the first evaluation does (`HookContract.evaluateBegun`). -/
+theorem offerEntry_keeps {src : Program → State → Prop} (contract : HookContract hooks hookWrites inv src)
+    (offers : ∀ program state count, inv program state → inv program { state with draft := { state.draft with offered := count } })
+    {ctx : Ctx} {occurrence : Occurrence} {state after : State} {interrupted : Bool} (holds : inv ctx.program state)
+    (ran : offerEntry hooks ctx occurrence state = .ok (after, interrupted)) :
+    inv ctx.program after ∧ BeginFrame state after := by
+  obtain ⟨offered, offering, rfl⟩ := offerEntry_ok ran
+  obtain ⟨made, frame, -⟩ := contract.evaluateBegun _ _ _ _ _ _ _ _ holds offering
+  exact ⟨offers _ _ _ made, frame.trans (BeginFrame.of_eqs rfl rfl rfl rfl rfl rfl rfl (Laws.State.instanceOf_congr rfl rfl) rfl rfl)⟩
+
+/-- An offer of the writes no stage offered (`Step.offerBegun`) keeps `inv` and the begin's frame. -/
 theorem offerBegun_keeps {src : Program → State → Prop} (contract : HookContract hooks hookWrites inv src)
     (offers : ∀ program state count, inv program state → inv program { state with draft := { state.draft with offered := count } })
     {ctx : Ctx} {state after : State} (holds : inv ctx.program state) (ran : offerBegun hooks ctx state = .ok after) :

@@ -1293,7 +1293,9 @@ theorem dispatchSignal_ok {hooks : Hooks} {ctx : Ctx} {signal : Signal} {state a
     (ran : dispatchSignal hooks ctx signal state = .ok after) : Performed hooks ctx signal state after := by
   obtain ⟨fresh, present, ran⟩ := perform_ok (dispatchSignal_eq ▸ ran)
   cases signal with
-  | raise event origin => exact .onRaise ran
+  | raise event origin =>
+    obtain ⟨raised, raisedRan, wrote⟩ := bind_ok ran
+    exact .onRaise raisedRan wrote
   | begin request => exact .onBegin ran
   | release id => exact .onRelease ran
   | complete occurrence leave writes rule => exact .onComplete ran

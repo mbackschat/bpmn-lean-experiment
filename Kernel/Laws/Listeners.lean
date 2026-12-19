@@ -28,15 +28,15 @@ structure ListenersOps (program : Program) (inv : State → Prop)
   /-- A BPMN error raised from a begun occurrence that stands, its own host. -/
   raise : ∀ state occurrence code message (marked : Bool), inv state → occurrence ∈ state.occurrences →
     occurrence.begun = true →
-    inv ((if marked then state.markEndRaised occurrence.id else state).signal (.raise (.error code message)
+    inv ((if marked then state.markEndRaised occurrence.id else state).raiseCarrying (.error code message)
       { element := occurrence.element, scope := occurrence.scope, activation := occurrence.activation,
-        thrower := some occurrence.id, host := some occurrence.id }))
+        thrower := some occurrence.id, host := some occurrence.id })
   /-- A BPMN error a flow's take listener raised where the flow's token stood: the occurrence that left by the flow is
   gone, so the raise has no host and no thrower. -/
   raiseTaken : ∀ state flow record scope (source : FlowSource) code message, inv state → program.flow? flow = some record →
     taken flow scope (some source) state →
-    inv (state.signal (.raise (.error code message)
-      { element := record.source, scope, activation := source.activation, thrower := none, role := source.role }))
+    inv (state.raiseCarrying (.error code message)
+      { element := record.source, scope, activation := source.activation, thrower := none, role := source.role })
   /-- An occurrence's scope occurrence stands, so its listeners' writes have a frame to land in. -/
   housed : ∀ state occurrence, inv state → occurrence ∈ state.occurrences → ∃ entry ∈ state.scopes, entry.id = occurrence.scope
 

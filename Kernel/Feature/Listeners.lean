@@ -154,9 +154,9 @@ def listen (hooks : ListenersHooks) (ctx : Ctx) (occurrence : Occurrence) (leave
     | (state, some (code, message), _) =>
       if event matches .end _ && occurrence.continuation.home?.isSome then .error (.rolledBack "listener-compensation-raised") else
       let state := if event matches .end _ then state.markEndRaised occurrence.id else state
-      .ok (state.signal (.raise (.error code message)
+      .ok (state.raiseCarrying (.error code message)
         { element := occurrence.element, scope := occurrence.scope, activation := occurrence.activation,
-          thrower := some occurrence.id, host := some occurrence.id }), .raised)
+          thrower := some occurrence.id, host := some occurrence.id }, .raised)
 
 /-- A flow's take listeners run in the scope occurrence `scope` its token stands in, written from it, under the name of
 the occurrence `source` that left by it, an element occurrence or a Multi-Instance body. -/
@@ -191,8 +191,8 @@ def take (hooks : ListenersHooks) (ctx : Ctx) (flow : FlowId) (scope : ScopeOccu
       match ← runAt hooks ctx (takenPlace hooks ctx taken scope left) .take [] 0 taken.listeners state with
       | (state, none, _) => .ok (state, .ran)
       | (state, some (code, message), _) =>
-        .ok (state.signal (.raise (.error code message)
-          { element := taken.source, scope, activation := left.activation, thrower := none, role := left.role }), .raised)
+        .ok (state.raiseCarrying (.error code message)
+          { element := taken.source, scope, activation := left.activation, thrower := none, role := left.role }, .raised)
 
 /-- The listeners `listeners` of the process whose instance has the root `root` and whose key is `text`, for `event`, at
 that root, written from it, whose own variables are the root's but for a cancellation's (`cancelledOwn`); a raise rolls

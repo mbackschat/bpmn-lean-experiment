@@ -694,11 +694,12 @@ theorem registeredOps_wellFormed : RegisteredOps Laws.State.WellFormed where
   propagation _ := propagationOps
   listeners _ := {
     raise := fun s _ code message marked formed member begun => by
-      cases marked <;> refine raiseFrom_wellFormed ?_ ?_ begun (.error code message) (fun _ same => (Option.some.inj same).symm) []
-        fun cancel => by rw [Laws.State.isCancel_error] at cancel; cases cancel
-      all_goals first | exact formed | exact member | exact Laws.State.markEndRaised_wellFormed formed _ | exact (Laws.State.markEndRaised_occurrences s _).symm ▸ member
-    raiseTaken := fun _ _ _ _ _ _ _ formed _ ⟨⟨entry, inside, named⟩, _⟩ =>
-      queue_wellFormed formed ⟨fun _ => ⟨named ▸ formed.issued.scopes entry inside, fun _ same => (by cases same),
+      cases marked
+      · exact raiseCarrying_wellFormed formed member begun code message
+      · exact raiseCarrying_wellFormed (Laws.State.markEndRaised_wellFormed formed _)
+          ((Laws.State.markEndRaised_occurrences s _).symm ▸ member) begun code message
+    raiseTaken := fun _ _ _ _ _ _ _ formed _ ⟨⟨entry, inside, named⟩, _⟩ => Laws.State.raiseCarrying_eq _ _ _ ▸
+      queue_wellFormed (Laws.State.offered_wellFormed formed _) ⟨fun _ => ⟨named ▸ formed.issued.scopes entry inside, fun _ same => (by cases same),
         fun _ _ same => (by cases same)⟩, fun _ same => (by cases same),
         fun cancel => by rw [Laws.State.isCancel_error] at cancel; cases cancel⟩
     housed := fun _ _ formed member => housed_of formed member }

@@ -80,7 +80,7 @@ def continueAfter (hooks : Hooks) (ctx : Ctx) (occurrence : Occurrence) (leave :
 /-- The one completion pipeline: disarm, select, run the end listeners (`Hooks.listen`), resolve the outputs, write,
 retain, continue, remove and journal, in that order. CIB runs end listeners before the output mappings
 (`PvmAtomicOperationTransitionNotifyListenerEnd.java:40-58`, then `ExecutionEntity.java:518-525`), so the outputs read
-what the listeners wrote, which are offered to the open Conditionals first (`offerBegun`); a listener's raise ends the
+what the listeners wrote, which are offered to the open Conditionals first (`listenEnd`); a listener's raise ends the
 completion, the raise's search taking the occurrence. The occurrence's
 record and owned scope go before its continuation runs, so that a continuation leaving its instance or handler scope
 does not cancel the occurrence that just completed. An occurrence raised away gets no retention, outflow or
@@ -139,9 +139,13 @@ def processEnd (hooks : Hooks) (ctx : Ctx) (state : State) : Outcome :=
   | some cancelled => hooks.processListen ctx (.end cancelled) state
 
 /-- What a queued signal does, the targets it names and the element it runs for (`Kernel.Step.Stale`). A write, a removal,
-a compensation and an instance's end name none: a failure of theirs is at the micro-step that queued them (`microStep`). -/
+a compensation and an instance's end name none: a failure of theirs is at the micro-step that queued them (`microStep`).
+A raise offers the writes it carries (`Origin.offers`, `State.raiseCarrying`) once its catch has queued its removal and
+continuation, so a firing they cause runs behind them. -/
 def signalWork (hooks : Hooks) (ctx : Ctx) : Signal → SignalWork
-  | .raise event origin => { subject := fun _ => some origin.element, run := hooks.raise ctx event origin }
+  | .raise event origin =>
+    { subject := fun _ => some origin.element
+      run := fun state => hooks.raise ctx event origin state >>= hooks.written ctx origin.offers }
   | .begin request =>
     { scopes := [request.scope], acts := beginActs request, subject := fun _ => some request.element, run := begin hooks ctx request }
   | .complete occurrence leave outputs rule =>

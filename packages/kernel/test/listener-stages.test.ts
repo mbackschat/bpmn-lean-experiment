@@ -264,6 +264,51 @@ test("an end listener whose raise an enclosing Sub-Process's Error boundary catc
   assert.deepEqual(entriesOf(outcome.value.endRaised), []);
 });
 
+/**
+ * `T` in the Sub-Process `P` (`PS -> T -> PE`), `T` with an end listener, `P` with the interrupting Conditional boundary
+ * `Hit` (`${hit}`) to `HE`, and the Error boundary `B` on `E1` to `BE`: on `T` (`inner`, witness 6's shape, `BE` in `P`)
+ * or on `P` beside `Hit`.
+ */
+function writesThenRaises(inner: boolean): Program {
+  const caught = boundary("B", errorTrigger({ code: "E1" }), { outgoing: ["c1"] });
+  const hit = boundary("Hit", hitCondition, { outgoing: ["b1"] });
+  return decodedCib(model([
+    start("S"), scope("P", "embedded", {}, { boundaries: inner ? [hit] : [hit, caught] }), end("E"), end("HE"),
+    inner ? end("BE", "none", "P") : end("BE"), start("PS", null, [], "P"),
+    activity("T", userWork(), { listeners: [handler("end")], boundaries: inner ? [caught] : [] }, "P"), end("PE", "none", "P"),
+  ], [flow("f1", "S", "P"), flow("f2", "P", "E"), flow("b1", "Hit", "HE"), flow("c1", "B", "BE"), flow("p1", "PS", "T"),
+    flow("p2", "T", "PE")])(base()));
+}
+const writeAndRaise: Json = { kind: "raised", code: "E1", message: "m", operations: [setOp("hit", { kind: "boolean", value: true })] };
+
+test("a raising end listener's write is offered once its catch on the Sub-Process removed the Conditional beside it", () => {
+  // CIB offers the write at the catcher's begin, after the catch deleted the Sub-Process with its subscriptions
+  // (`BpmnExceptionHandler.java:154`, `PvmAtomicOperationCancelActivity.java:60`, `PvmAtomicOperationActivityStart.java:33`).
+  const keyed = writesThenRaises(false);
+  const outcome = step(keyed, started(keyed), completeT([answerAt(0, writeAndRaise)]));
+  assert.ok(outcome.ok, JSON.stringify(outcome));
+  assert.deepEqual([began(outcome.value, "BE"), began(outcome.value, "HE"), rootVariables(outcome.value).get("hit")],
+    [true, false, { tag: "bool", value: true }]);
+});
+
+test("a raising end listener's write fires the Conditional around its catch, which removes what the catch began", () => {
+  // Witness 6 (`end-listener-writes-then-raises`): CIB keeps the write and opens `Handler_Ready` alone.
+  const keyed = writesThenRaises(true);
+  const outcome = step(keyed, started(keyed), completeT([answerAt(0, writeAndRaise)]));
+  assert.ok(outcome.ok, JSON.stringify(outcome));
+  assert.deepEqual([began(outcome.value, "BE"), began(outcome.value, "HE")], [false, true]);
+});
+
+test("a raising start listener's write is offered once its task's Error boundary caught, so its own Conditional does not fire", () => {
+  const caught = boundary("B", errorTrigger({ code: "E1" }), { outgoing: ["c1"] });
+  const hit = boundary("Hit", hitCondition, { outgoing: ["b1"] });
+  const keyed = decodedCib(withFlows(append(replace(base(), "T", activity("T", userWork(), { listeners: [handler("start")], boundaries: [hit, caught] })),
+    end("HE"), end("BE")), flow("b1", "Hit", "HE"), flow("c1", "B", "BE")));
+  const outcome = step(keyed, null, startWith([startAnswer(0, writeAndRaise)]));
+  assert.ok(outcome.ok, JSON.stringify(outcome));
+  assert.deepEqual([began(outcome.value, "BE"), began(outcome.value, "HE")], [true, false]);
+});
+
 test("a cancellation's end listener that raises rolls the input back as listener-cancel-raised", () => {
   const keyed = enclosedTask();
   assert.deepEqual(step(keyed, started(keyed), completeT([answerAt(0, ranHit), cancelAnswer(0, raising("E1"))])),

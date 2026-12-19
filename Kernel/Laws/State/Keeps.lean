@@ -121,7 +121,7 @@ theorem handling_wellFormed {s : State} (formed : WellFormed program s) (handled
       instances := fun _ => by apply instanceOf_congr <;> rfl, recorded := id, items := .refl _, tokens := .refl _,
       signals := .refl _, starts := fun _ => id, slots := .same rfl, issued := rfl, issuing := rfl, issueNext := rfl } rfl formed.startedOnce (formed.busy.frame rfl (busyScopes_congr rfl rfl rfl rfl rfl)) (formed.reach.kept rfl rfl rfl rfl rfl rfl)
 
-/-- A begin's stage 4a marks the micro-step's writes it offered (`Step.offerBegun`), in the draft alone. -/
+/-- A stage or a raise marks the micro-step's writes it offered or carries (`Draft.offered`), in the draft alone. -/
 theorem offered_wellFormed {s : State} (formed : WellFormed program s) (count : Nat) :
     WellFormed program { s with draft := { s.draft with offered := count } } :=
   formed.narrow {

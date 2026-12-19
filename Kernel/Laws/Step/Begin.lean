@@ -108,33 +108,52 @@ theorem offerBegun_ok {hooks : Hooks} {ctx : Ctx} {state after : State} (ran : o
   obtain ⟨offered, offering, ran⟩ := bind_ok ran
   exact ⟨offered, offering, (Except.ok.inj ran).symm⟩
 
-/-- What a committed `afterEntry` ran: the opening after the offer, or nothing to open; the Timers; the start listeners,
-a raise of which ends it; then the behaviour, or the first evaluation and the behaviour unless a firing of it interrupts
-the occurrence. -/
+/-- What a committed `offerEntry` ran: `Hooks.evaluateBegun` asked to offer the writes no stage offered and to open
+nothing, then the marker. -/
+theorem offerEntry_ok {hooks : Hooks} {ctx : Ctx} {occurrence : Occurrence} {state after : State} {interrupted : Bool}
+    (ran : offerEntry hooks ctx occurrence state = .ok (after, interrupted)) :
+    ∃ offered, hooks.evaluateBegun ctx occurrence false none (state.writes.drop state.draft.offered) state =
+      .ok (offered, interrupted) ∧ after = { offered with draft := { offered.draft with offered := state.writes.length } } := by
+  unfold offerEntry at ran
+  obtain ⟨⟨offered, cut⟩, offering, ran⟩ := bind_ok ran
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Except.ok.inj ran)
+  exact ⟨offered, offering, rfl⟩
+
+/-- What a committed `afterEntry` ran: the opening after the offer, which answers whether it cut the begin, or nothing
+to open; the Timers; the start listeners, a raise of which ends it, as the cut does; then the behaviour, or the first
+evaluation and the behaviour unless a firing of it interrupts the occurrence. -/
 theorem afterEntry_ok {hooks : Hooks} {ctx : Ctx} {occurrence : Occurrence} {next : Proceeds} {state after : State}
     (ran : afterEntry hooks ctx occurrence next state = .ok after) :
-    ∃ opened timed heard listened,
-      (opened = state ∨ ∃ offered, offerBegun hooks ctx state = .ok offered ∧
-        hooks.openBegun ctx occurrence next.boundaries next.opened offered = .ok opened) ∧
+    ∃ opened cut timed heard listened,
+      ((opened = state ∧ cut = false) ∨ ∃ entered, offerEntry hooks ctx occurrence state = .ok (entered, cut) ∧
+        hooks.openBegun ctx occurrence next.boundaries next.opened entered = .ok opened) ∧
       next.timers opened = .ok timed ∧ hooks.listen ctx occurrence none timed = .ok (heard, listened) ∧
-      ((listened = .raised ∧ after = heard) ∨ (listened ≠ .raised ∧ (next.behave heard = .ok after ∨
+      (((listened = .raised ∨ cut = true) ∧ after = heard) ∨ (listened ≠ .raised ∧ (next.behave heard = .ok after ∨
         ∃ evaluated interrupted, hooks.evaluateBegun ctx occurrence next.boundaries next.opened
             (if listened == .ran then heard.writes.drop heard.draft.offered else []) heard = .ok (evaluated, interrupted) ∧
           (after = markOffered listened heard evaluated ∨ next.behave (markOffered listened heard evaluated) = .ok after)))) := by
   unfold afterEntry at ran
-  obtain ⟨opened, staging, ran⟩ := bind_ok ran
+  obtain ⟨⟨opened, cut⟩, staging, ran⟩ := bind_ok ran
   obtain ⟨timed, timing, ran⟩ := bind_ok ran
   obtain ⟨⟨heard, listened⟩, listening, ran⟩ := bind_ok ran
-  refine ⟨opened, timed, heard, listened, ?_, timing, listening, ?_⟩
+  refine ⟨opened, cut, timed, heard, listened, ?_, timing, listening, ?_⟩
   · unfold openStage at staging
     split at staging
-    · exact .inl (Except.ok.inj staging).symm
-    · obtain ⟨offered, offering, staging⟩ := bind_ok staging
-      exact .inr ⟨offered, offering, staging⟩
+    · obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Except.ok.inj staging)
+      exact .inl ⟨rfl, rfl⟩
+    · obtain ⟨⟨entered, cut'⟩, offering, staging⟩ := bind_ok staging
+      obtain ⟨made, opening, staging⟩ := bind_ok staging
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Except.ok.inj staging)
+      exact .inr ⟨entered, offering, opening⟩
+  cases cut
+  case true =>
+    simp only [Bool.or_true, ↓reduceIte] at ran
+    exact .inl ⟨.inr rfl, (Except.ok.inj ran).symm⟩
+  simp only [Bool.or_false] at ran
   cases listened with
   | raised =>
     simp only [beq_iff_eq, ↓reduceIte] at ran
-    exact .inl ⟨rfl, (Except.ok.inj ran).symm⟩
+    exact .inl ⟨.inl rfl, (Except.ok.inj ran).symm⟩
   | silent =>
     refine .inr ⟨nofun, ?_⟩
     simp only [beq_iff_eq, reduceCtorEq, ↓reduceIte] at ran

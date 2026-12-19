@@ -15,7 +15,7 @@ import {
   ActivationRole, activationRoleIsBody, activationRoleIsElement, type Binding, committed, continuationHome, failed, FailureTag, HostRequestTag, instanceOf, LeaveTag, type Leave, ListenerAnswerTag,
   type Issue, ListenerEvent, type ListenerHolder, ListenerHolderTag, listenerAnswer, listenerAnswers, listenerKey, type ListenerRequest, localScope, type Occurrence,
   type OccurrenceName, type Outcome, positionUnit, RaisedTag, type Result, type ScopeOccurrenceId,
-  requested, roleMember, root, scopeSource, signal, SignalTag, type State, visible, type WriteSource,
+  raiseCarrying, requested, roleMember, root, scopeSource, type State, visible, type WriteSource,
   WriteSourceTag, keyOf, markEndRaised, orderedEntries, orderedErase, orderedHas, orderedInsert, type RemovedFrame, scopeParent, stands,
   type OccurrenceId, type VariableOp,
   type FlowSource, SemanticCause, semanticFailure,
@@ -225,13 +225,9 @@ export function listen(
   const [code, message] = raised;
   const ended = event === ListenerEvent.End || event === ListenerEvent.CancelledEnd;
   if (ended && continuationHome(occurrence.continuation) !== null) return failed(FailureTag.RolledBack, "listener-compensation-raised");
-  return committed([signal(ended ? markEndRaised(after, occurrence.id) : after, {
-    tag: SignalTag.Raise,
-    event: { tag: RaisedTag.Error, code, message },
-    origin: {
-      element: occurrence.element, scope: occurrence.scope, activation: occurrence.activation, thrower: occurrence.id,
-      host: occurrence.id, patch: [], decided: null,
-    },
+  return committed([raiseCarrying(ended ? markEndRaised(after, occurrence.id) : after, { tag: RaisedTag.Error, code, message }, {
+    element: occurrence.element, scope: occurrence.scope, activation: occurrence.activation, thrower: occurrence.id,
+    host: occurrence.id, patch: [], decided: null,
   }), Listened.Raised] as const);
 }
 
@@ -255,12 +251,8 @@ export function take(
   const [after, raised] = ran.value;
   if (raised === null) return committed([after, Listened.Ran] as const);
   const [code, message] = raised;
-  return committed([signal(after, {
-    tag: SignalTag.Raise,
-    event: { tag: RaisedTag.Error, code, message },
-    origin: {
-      element: taken.source, scope, activation: source.activation, thrower: null, host: null, patch: [], decided: null, role: source.role,
-    },
+  return committed([raiseCarrying(after, { tag: RaisedTag.Error, code, message }, {
+    element: taken.source, scope, activation: source.activation, thrower: null, host: null, patch: [], decided: null, role: source.role,
   }), Listened.Raised] as const);
 }
 

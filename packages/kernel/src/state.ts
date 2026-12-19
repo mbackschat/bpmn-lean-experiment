@@ -153,7 +153,7 @@ export {
   committed, type Failure, failed, failedWith, FailureTag, haltCode, haltFailure, HaltTag, locatedFailure, type StepFailure, rollBack, type RecordedFailure, recorded, requested, type Result, SemanticCause,
   semanticFailure,
 };
-import { InstanceStatus, type Signal } from "./state/signal.js";
+import { InstanceStatus, type Signal, SignalTag } from "./state/signal.js";
 export {
   activityOutputs, completeSignal, InstanceStatus, instanceStatusEndMark, instanceStatusIsRunning, instanceStatusName, type Outputs, OutputsTag, outputValues, type Signal, SignalTag,
   WriteRule, type Writer,
@@ -167,6 +167,17 @@ export function handling(state: State, failure: InstanceFailure | null): State {
 /** Record that an interrupting Event Sub-Process ended the work in `scope`: the one writer of `interrupted`. */
 export function interrupt(state: State, scope: ScopeOccurrenceId): State {
   return { ...state, interrupted: orderedInsert(state.interrupted, scope, true, compareScopeOccurrenceId) };
+}
+
+/**
+ * Lean's `State.raiseCarrying`: queue the raise of `event` from `origin` carrying the micro-step's writes no stage
+ * offered yet (`Origin.offers`), and mark them offered, so `conclude` does not offer them: the raise offers them once its
+ * catch is decided (`signalRun`). A raising listener reaches no dispatch point of its own, and CIB offers its writes
+ * first at the catcher's begin, after the catch removed the thrower's event scope (R-18's witness 6).
+ */
+export function raiseCarrying(state: State, event: Raised, origin: Origin): State {
+  return signal({ ...state, draft: { ...state.draft, offered: state.writes.length } },
+    { tag: SignalTag.Raise, event, origin: { ...origin, offers: state.writes.slice(state.draft.offered) } });
 }
 
 /** Mark the occurrence `id` as one whose end listeners raised (`State.endRaised`). */

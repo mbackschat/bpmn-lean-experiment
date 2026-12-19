@@ -97,7 +97,7 @@ theorem hold_activated (state : State) (occurrence : Occurrence) :
   rw [Laws.Hooks.hold_eq, Laws.State.putHeld_eq]
 
 /-- What a conclusion makes of the writes `writes` from the state `notified`: `Hooks.written` offers `fresh`, the ones no
-begin offered first (`Step.offerBegun`), then the releases all of them may make are queued behind its firings
+stage or raise offered first (`Draft.offered`), then the releases all of them may make are queued behind its firings
 (`Step.queueReleases`). -/
 abbrev Offers (hooks : Hooks) (ctx : Ctx) (fresh writes : List WriteEvent) (notified written : State) : Prop :=
   ∃ offered, hooks.written ctx fresh notified = .ok offered ∧ written = queueReleases ctx writes offered

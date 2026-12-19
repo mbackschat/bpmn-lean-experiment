@@ -132,6 +132,11 @@ theorem markEndRaised_unmoved (s : State) (id : OccurrenceId) : Unmoved s (s.mar
   KeptBut.ofOutside (kept := []) (Laws.State.markEndRaised_keptOutside s id) (fun _ none => nomatch none) c
     (by rw [show Clause.written [.endRaised] [] = [] by rfl]; exact List.not_mem_nil)
 
+/-- Marking the micro-step's writes offered (`Kernel.State.raiseCarrying`) moves no clause: none reads
+`Draft.offered`. -/
+theorem offered_unmoved (s : State) (count : Nat) : Unmoved s { s with draft := { s.draft with offered := count } } :=
+  fun c => by cases c <;> first | keeps_rfl | exact .of_eq rfl
+
 /-- A read set is apart from a change's written clauses, decided over the clauses read rather than over every clause
 (`Clause.written` filters all of them, which the kernel would evaluate for each field of each record). -/
 theorem Clause.apart {reads kept : List Clause} {writes : List Part}

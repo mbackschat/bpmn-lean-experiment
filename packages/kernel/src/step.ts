@@ -181,7 +181,13 @@ const other = (
 function signalRun(hooks: Hooks, ctx: Ctx, next: Signal): SignalRun {
   switch (next.tag) {
     case SignalTag.Raise:
-      return { ...other((state) => hooks.raise(ctx, next.event, next.origin, state)), subject: () => next.origin.element };
+      return {
+        ...other((state) => {
+          const raised = hooks.raise(ctx, next.event, next.origin, state);
+          return raised.ok ? hooks.written(ctx, next.origin.offers ?? [], raised.value) : raised;
+        }),
+        subject: () => next.origin.element,
+      };
     case SignalTag.Begin:
       return { ...other((state) => begin(hooks, ctx, next.request, state), [next.request.scope], [], [], beginActs(next.request)),
         subject: () => next.request.element };

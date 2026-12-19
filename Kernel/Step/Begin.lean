@@ -11,10 +11,10 @@ What a begin makes of its occurrence, in R-69's stage order, one unit for every 
 numbers on (`roleOf`), then its element's entry (`entryOf`), which evaluates the inputs, enters the scope occurrence the
 element has, writes an Event Sub-Process start's values (`writeStart`) and opens a catch Event's own item, or holds the
 occurrence; then what the entry leaves (`Proceeds`, `afterEntry`): the offer of the writes made so far to the items already
-open (`offerBegun`), the opening of everything else the begin opens, subscriptions first and an Activity's own Timers after
+open (`offerEntry`), the opening of everything else the begin opens, subscriptions first and an Activity's own Timers after
 its boundaries (`Hooks.openBegun`, `Hooks.openTimers`), the start listeners (R-18, `Hooks.listen`), the first evaluation
-of the Conditionals it opened (`Hooks.evaluateBegun`), and the behaviour, which runs only while no firing of that
-evaluation interrupts the occurrence. CIB runs the start listeners once the scope's subscriptions and Timers stand and
+of the Conditionals it opened (`Hooks.evaluateBegun`), and the behaviour, which runs only while no firing of either
+offer interrupts the occurrence. CIB runs the start listeners once the scope's subscriptions and Timers stand and
 before it dispatches the delayed events (`PvmAtomicOperationActivityExecute.java:42-61`). Every begin, queued, deferred or a held
 occurrence's release (`Step.rearrive`), runs through here, and so does a staged instance's release (R-01), whose staging
 opened nothing. Split from `Kernel.Step` along that contract (guard 10); the one module besides `Kernel.Step` that calls
@@ -45,13 +45,11 @@ def writeStart (hooks : Hooks) (ctx : Ctx) (occurrence : OccurrenceId) (writes :
     | some scope => hooks.writeOutputs ctx scope writes { rule := .outward, source := state.occurrenceSource occurrence } state
     | none => .error (.semanticFailure .invariant "start-writes-without-scope")
 
-/-- R-69's stage 4a: offer the micro-step's writes no stage offered yet, an Event Sub-Process's start values among them
-(`writeStart`), to the open Conditional items (`Hooks.written`), and mark them offered (`Draft.offered`), so
-`Step.conclude` does not offer them again. It runs before the begin opens its own items, which see those writes at their
-first evaluation instead (`Hooks.evaluateBegun`): a write is offered only to the items open when it was made. CIB dispatches
-the variable events it delayed to the Conditionals outside the begun scope, skipped as starting, before it evaluates the
-begun scope's own (`PvmExecutionImpl.java:2215-2223`). The releases those writes make stay `conclude`'s (`queueReleases`),
-which reads every write. -/
+/-- Offer the micro-step's writes no stage offered yet to the open Conditional items (`Hooks.written`), and mark them
+offered (`Draft.offered`), so `Step.conclude` does not offer them again: a root start's trigger values before it opens the
+root's Event Sub-Process starts (`openRootStart`), and an effect result's writes (`Step.deliverEffectResult`). A begin's
+stage 4a, which also answers an interruption of the occurrence, is `offerEntry`. The releases those writes make stay
+`conclude`'s (`queueReleases`), which reads every write. -/
 def offerBegun (hooks : Hooks) (ctx : Ctx) (state : State) : Outcome := do
   let offered ← hooks.written ctx (state.writes.drop state.draft.offered) state
   .ok { offered with draft := { offered.draft with offered := state.writes.length } }
@@ -99,25 +97,41 @@ structure Proceeds where
   timers : State → Outcome := .ok
   behave : State → Outcome
 
-/-- Stages 4a and 2 of a begin: offer the writes made so far, then open what the begin opens; nothing where it opens
-nothing, whose writes `Step.conclude` offers. -/
-def openStage (hooks : Hooks) (ctx : Ctx) (occurrence : Occurrence) (next : Proceeds) (state : State) : Outcome :=
-  if !next.boundaries && next.opened.isNone then .ok state
-  else do hooks.openBegun ctx occurrence next.boundaries next.opened (← offerBegun hooks ctx state)
+/-- R-69's stage 4a of a begin: offer the micro-step's writes no stage offered yet, an Event Sub-Process's start values
+among them (`writeStart`), to the items already open, and mark them offered, with whether a firing of that offer
+interrupts the begun occurrence (`Hooks.evaluateBegun`, asked to open and evaluate nothing of the occurrence's own, none
+of which is open yet). It runs before the begin opens its own items, which see those writes at their first evaluation
+instead: a write is offered only to the items open when it was made. CIB dispatches the variable events it delayed to the
+Conditionals outside the begun scope, skipped as starting, before it evaluates the begun scope's own
+(`PvmExecutionImpl.java:2215-2223`), and runs no behaviour of an execution that dispatch cancelled
+(`PvmExecutionImpl.java:2093-2111`). -/
+def offerEntry (hooks : Hooks) (ctx : Ctx) (occurrence : Occurrence) (state : State) : Except Failure (State × Bool) := do
+  let (offered, interrupted) ← hooks.evaluateBegun ctx occurrence false none (state.writes.drop state.draft.offered) state
+  .ok ({ offered with draft := { offered.draft with offered := state.writes.length } }, interrupted)
+
+/-- Stages 4a and 2 of a begin: offer the writes made so far, then open what the begin opens, with whether the offer
+interrupted the occurrence; nothing where it opens nothing, whose entry writes are frame-local and reach no open item, and
+which `Step.conclude` offers. -/
+def openStage (hooks : Hooks) (ctx : Ctx) (occurrence : Occurrence) (next : Proceeds) (state : State) :
+    Except Failure (State × Bool) :=
+  if !next.boundaries && next.opened.isNone then .ok (state, false)
+  else do
+    let (entered, cut) ← offerEntry hooks ctx occurrence state
+    .ok (← hooks.openBegun ctx occurrence next.boundaries next.opened entered, cut)
 
 /-- Stages 2 to 5 of a begin whose entry proceeded: offer the writes made so far to the items already open (stage 4a,
-`offerBegun`); open what the begin opens, unevaluated (stage 2, `Hooks.openBegun`, then `next.timers`); run the start
+`offerEntry`); open what the begin opens, unevaluated (stage 2, `Hooks.openBegun`, then `next.timers`); run the start
 listeners (`Hooks.listen`), as CIB does once the scope's subscriptions and Timers stand and before it dispatches the
 delayed events, a raise ending the begin; evaluate the Conditionals it opened once, the listeners' writes offered to the
-other open items first (stage 4b, `Hooks.evaluateBegun`); then the behaviour, unless a firing of that evaluation
-interrupts the occurrence (`PvmAtomicOperationActivityExecute.java:42-61`). So an interrupted task has spent the numbers
-of the Timers it opened, as CIB has created and deleted their jobs. A stage-4a firing is queued, and its removal behind
-it, so it suppresses no behaviour. With no Conditional to open and no listener that ran nothing is evaluated, and
-`Step.conclude` offers the writes. -/
+other open items first (stage 4b, `Hooks.evaluateBegun`); then the behaviour, unless a firing of either offer interrupts
+the occurrence (`PvmAtomicOperationActivityExecute.java:42-61`). So an interrupted task has spent the numbers of the
+Timers it opened, as CIB has created and deleted their jobs. Where stage 4a interrupted, the listeners' writes are left
+to `Step.conclude`, behind the interruption, which withdraws the items they would reach in the occurrence. With no
+Conditional to open and no listener that ran nothing is evaluated, and `Step.conclude` offers the writes. -/
 def afterEntry (hooks : Hooks) (ctx : Ctx) (occurrence : Occurrence) (next : Proceeds) (state : State) : Outcome := do
-  let opened ← openStage hooks ctx occurrence next state
+  let (opened, cut) ← openStage hooks ctx occurrence next state
   let (heard, listened) ← hooks.listen ctx occurrence none (← next.timers opened)
-  if listened == .raised then return heard
+  if listened == .raised || cut then return heard
   if !next.boundaries && next.opened.isNone && listened == .silent then next.behave heard else
   let fresh := if listened == .ran then heard.writes.drop heard.draft.offered else []
   let (evaluated, interrupted) ← hooks.evaluateBegun ctx occurrence next.boundaries next.opened fresh heard

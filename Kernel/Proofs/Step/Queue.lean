@@ -166,14 +166,14 @@ theorem thrower_counted {state : State} (formed : Laws.State.WellFormed program 
 
 /-- A raise from a begun occurrence that stands, at its element, scope occurrence and activation, thrown by and hosted,
 if at all, by the occurrence itself, queued, keeps `WellFormed`: the occurrence is the settled host, and the origin names
-it by its key, which it issued and no other occurrence holds. -/
+it by its key, which it issued and no other occurrence holds. What it carries to offer (`offers`) names nothing. -/
 theorem raiseFrom_wellFormed {state : State} (formed : Laws.State.WellFormed program state) {occurrence : Occurrence}
     (present : occurrence ∈ state.occurrences) (begun : occurrence.begun = true) (event : Raised) {host : Option OccurrenceId}
     (hosted : ∀ id, host = some id → id = occurrence.id) (patch : List (String × Value))
-    (role : event.isCancel = true → occurrence.role = .element) :
+    (role : event.isCancel = true → occurrence.role = .element) (offers : List WriteEvent := []) :
     Laws.State.WellFormed program (state.signal (.raise event
       { element := occurrence.element, scope := occurrence.scope, activation := occurrence.activation,
-        thrower := some occurrence.id, host, patch })) := by
+        thrower := some occurrence.id, host, patch, offers })) := by
   refine queue_wellFormed formed ⟨fun _ => ?_, fun id same => ?_, fun cancel => ?_⟩
   · obtain ⟨entry, inside, entryNamed⟩ := List.mem_map.mp (formed.owned.occurrenceScopes occurrence present)
     refine ⟨entryNamed ▸ formed.issued.scopes entry inside,
@@ -184,6 +184,18 @@ theorem raiseFrom_wellFormed {state : State} (formed : Laws.State.WellFormed pro
     exact Laws.State.begun_settled formed present begun
   · obtain ⟨entry, inside, entryNamed⟩ := List.mem_map.mp (formed.owned.occurrenceScopes occurrence present)
     exact ⟨entryNamed ▸ formed.issued.scopes entry inside, fun _ => thrower_counted formed present (role cancel)⟩
+
+/-- A listener's raise from a begun occurrence that stands, carrying the writes no stage offered
+(`Kernel.State.raiseCarrying`), keeps `WellFormed`: the mark is the draft's alone. -/
+theorem raiseCarrying_wellFormed {state : State} (formed : Laws.State.WellFormed program state) {occurrence : Occurrence}
+    (present : occurrence ∈ state.occurrences) (begun : occurrence.begun = true) (code : String) (message : Option String) :
+    Laws.State.WellFormed program (state.raiseCarrying (.error code message)
+      { element := occurrence.element, scope := occurrence.scope, activation := occurrence.activation,
+        thrower := some occurrence.id, host := some occurrence.id }) := by
+  rw [Laws.State.raiseCarrying_eq]
+  exact raiseFrom_wellFormed (Laws.State.offered_wellFormed formed state.writes.length) present begun _
+    (fun _ same => (Option.some.inj same).symm) [] (fun cancel => by rw [Laws.State.isCancel_error] at cancel; cases cancel)
+    (state.writes.drop state.draft.offered)
 
 /-- A business Error raised from an effect item's occurrence, queued, keeps `WellFormed`: the item waits for work, so its
 occurrence has begun (`Laws.State.Worked`), and the item lies in its occurrence's scope occurrence. -/

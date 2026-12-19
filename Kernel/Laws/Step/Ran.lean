@@ -203,8 +203,9 @@ inductive Arrives (hooks : Hooks) (ctx : Ctx) (occurrence : Occurrence) (entry :
 /-- What a committed queued signal ran (`Step.signalWork`), with what `Step.stale` and `Step.gone` let it find standing:
 an issued scope occurrence or occurrence it names, and the scope occurrence it acts from. -/
 inductive Performed (hooks : Hooks) (ctx : Ctx) : Signal → State → State → Prop where
-  | onRaise {event : Raised} {origin : Origin} {state after : State} :
-      hooks.raise ctx event origin state = .ok after → Performed hooks ctx (.raise event origin) state after
+  | onRaise {event : Raised} {origin : Origin} {state raised after : State} :
+      hooks.raise ctx event origin state = .ok raised → hooks.written ctx origin.offers raised = .ok after →
+      Performed hooks ctx (.raise event origin) state after
   | onBegin {request : BeginRequest} {state after : State} :
       begin hooks ctx request state = .ok after → Performed hooks ctx (.begin request) state after
   | onComplete {occurrence : OccurrenceId} {leave : Leave} {writes : Outputs} {rule : WriteRule} {state after : State} :

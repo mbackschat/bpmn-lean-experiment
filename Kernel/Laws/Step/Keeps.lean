@@ -163,7 +163,7 @@ theorem untimed_keeps {program : Program} (state : State) : ∀ opened timed, in
   fun _ _ holds _ same => by cases same; exact ⟨holds, .refl _⟩
 
 /-- The stages after a begin's entry keep `inv`: the offer, the opening, the start listeners that did not raise and the
-first evaluation keep the begin's frame (`HookContract.openBegun`, `HookContract.listen`, `HookContract.evaluateBegun`),
+first evaluation keep the begin's frame (`HookContract.evaluateBegun`, `HookContract.openBegun`, `HookContract.listen`),
 the Timers the entry leaves do (`times`), a raising listener keeps `inv`, and a behaviour that keeps `inv` from any state
 the frame reaches from the entered one keeps it after. -/
 theorem afterEntry_keeps (contract : HookContract hooks hookWrites inv) (phases : BodyPhases inv pick)
@@ -176,13 +176,13 @@ theorem afterEntry_keeps (contract : HookContract hooks hookWrites inv) (phases 
     (behaves : ∀ armed after, inv ctx.program armed → BeginFrame state armed → next.behave armed = .ok after →
       inv ctx.program after)
     (ran : afterEntry hooks ctx occurrence next state = .ok after) : inv ctx.program after := by
-  obtain ⟨opened, timed, rest⟩ := afterEntry_ok ran
+  obtain ⟨opened, _, timed, rest⟩ := afterEntry_ok ran
   obtain ⟨heard, listened, rest⟩ := rest
   obtain ⟨opening, timing, listening, rest⟩ := rest
   have ⟨openedHolds, openedFrame⟩ : inv ctx.program opened ∧ BeginFrame state opened := by
-    rcases opening with rfl | ⟨offered, offering, opening⟩
+    rcases opening with ⟨rfl, -⟩ | ⟨offered, offering, opening⟩
     · exact ⟨holds, .refl _⟩
-    obtain ⟨markedHolds, marked⟩ := offerBegun_keeps contract phases.offered holds offering
+    obtain ⟨markedHolds, marked⟩ := offerEntry_keeps contract phases.offered holds offering
     obtain ⟨openedHolds, openedFrame⟩ := contract.openBegun _ _ _ _ _ _ markedHolds (marked.occurrences _ member) begun
       (marked.scopeStands standing) (fun scope same => marked.scopeStands (entered scope same)) opening
     exact ⟨openedHolds, marked.trans openedFrame⟩
@@ -494,9 +494,9 @@ theorem signal_keeps (contract : HookContract hooks hookWrites inv) (phases : Bo
     obtain ⟨member, same⟩ := facts.found _ _ _ found
     exact ⟨_, member, same⟩
   cases dispatchSignal_ok ran with
-  | onRaise ran =>
+  | onRaise ran wrote =>
     obtain ⟨raisable, settled⟩ := phases.raisable _ _ _ _ _ holds found
-    exact contract.raise _ _ _ _ _ popped raisable settled ⟨queue, unit, holds, found, rfl⟩ ran
+    exact contract.written _ _ _ _ (contract.raise _ _ _ _ _ popped raisable settled ⟨queue, unit, holds, found, rfl⟩ ran) wrote
   | onBegin begun =>
     exact begin_keeps contract phases facts popped (phases.admittedSignal _ _ _ _ holds found)
       (.inr ⟨queue, holds, .inl ⟨unit, picked, rfl⟩, dispatchBegin_stands ran⟩) begun

@@ -4,6 +4,7 @@
  */
 import { assertNever, type ElementId } from "../il/types.js";
 import { type ActivationRole, type Binding, type DecidedCatch, type Issue, type OccurrenceId, type OccurrenceName, type ScopeOccurrenceId } from "./slots.js";
+import type { WriteEvent } from "./fired.js";
 
 /**
  * Guarded type: `feature/propagation` owns matching on it; `feature/subscriptions`' `catches` is the cross-owner
@@ -48,6 +49,11 @@ export interface Origin {
    * for a take listener's raise on a flow the body left by (R-18); absent, the element's own, Lean's default.
    */
   readonly role?: ActivationRole;
+  /**
+   * The writes a raising listener's micro-step left unoffered, which the raise offers once its catch is decided
+   * (`raiseCarrying`, R-18's witness 6); absent, none, Lean's default.
+   */
+  readonly offers?: readonly WriteEvent[];
 }
 
 /**

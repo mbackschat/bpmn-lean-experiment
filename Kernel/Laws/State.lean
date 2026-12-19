@@ -789,6 +789,12 @@ theorem recordEnd_scopeMap (state : State) (key : OccurrenceKey) (terminal : Ter
 theorem signal_eq (state : State) (signal : Signal) : state.signal signal = { state with batchSignals := state.batchSignals ++ [signal] } := by
   simp only [State.signal]
 
+/-- A listener's raise queues its signal carrying the writes no stage offered, which it marks offered. -/
+theorem raiseCarrying_eq (state : State) (event : Raised) (origin : Origin) :
+    state.raiseCarrying event origin = { state with draft := { state.draft with offered := state.writes.length } }.signal
+      (.raise event { origin with offers := state.writes.drop state.draft.offered }) := by
+  simp only [State.raiseCarrying]
+
 theorem markEndRaised_eq (state : State) (id : OccurrenceId) :
     state.markEndRaised id = { state with endRaised := state.endRaised.insert id () } := by
   simp only [State.markEndRaised]
