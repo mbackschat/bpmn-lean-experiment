@@ -330,7 +330,6 @@ function eventRole(program: Program, header: Header, payload: EventPayload): str
   return assertNever(role);
 }
 
-/** The starts of the Event Sub-Processes among `elements`, in document order. */
 /**
  * An Event Sub-Process's start and whether it interrupts its parent (`Subscriptions.startInterrupts`), `null` for any other
  * Scope: admission's one reading of an Event Sub-Process's interruption.
@@ -345,6 +344,7 @@ function interruptingEventSubProcess(payload: ScopePayload): boolean {
   return eventSubProcessReading(payload)?.[1] === true;
 }
 
+/** The starts of the Event Sub-Processes among `elements`, in document order. */
 function eventSubProcessStarts(elements: readonly Element[]): readonly (readonly [Subscription, boolean])[] {
   return elements.flatMap((entry) => {
     const scope = elementScope(entry);
