@@ -53,6 +53,7 @@ export type Edit = Readonly<{ module: RegExp; from: string; to: string }>;
 /** A mutant: the mechanism it breaks, the witness that must see it, and its edits of built kernel modules. */
 export type Mutant = Readonly<{ mechanism: string; witness: WitnessId; edits: readonly Edit[] }>;
 
+// guard-exception(16): harness: counts operations on the built TypeScript kernel and asserts no semantic answer
 const dist = (path: string): RegExp => new RegExp(`/packages/kernel/dist/${path.replaceAll(".", "\\.")}$`, "u");
 
 /** `from`, an expression of the built module, answered by `mutant` while the probe program has switched mutant `name` on. */

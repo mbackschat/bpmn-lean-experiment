@@ -9,16 +9,27 @@
  * once its catalog row exists. Which forms, placements and hosts a kind admits stays the kernel's admission: this table
  * restates none of it.
  */
-import {
-  ElementTag, EventRoleTag, GatewayKindTag, MappingDialect, MultiInstanceMode, Placement, ScopeKindTag, ThrowTag,
-  TimerScheduleTag, TriggerTag, WorkTag, allVariables, assertNever, copiedMappings, elementScope,
-} from "@bpmn-lean/kernel";
+// guard-exception(16): lean-law Kernel.allVariables: reads the `variables="all"` entries off a copy list of the admitted IL
+import { allVariables } from "@bpmn-lean/kernel";
+// guard-exception(16): lean-law Kernel.copiedMappings: reads the mappings off a copy list of the admitted IL
+import { copiedMappings } from "@bpmn-lean/kernel";
+// guard-exception(16): lean-law Kernel.Element.scope?: reads a Scope element's header and payload off the admitted IL
+import { elementScope } from "@bpmn-lean/kernel";
 import type {
   Element, Envelope, EventPayload, GatewayKind, Header, Mapping, MultiInstance, Program, ScopeKind, Subscription, Throw,
   Work,
 } from "@bpmn-lean/kernel";
 
 import type { MvpBpmnCapabilityId } from "../../../model-corpus/mvp-capabilities.ts";
+import {
+  ElementTag, EventRoleTag, GatewayKindTag, MappingDialect, MultiInstanceMode, Placement, ScopeKindTag, ThrowTag,
+  TimerScheduleTag, TriggerTag, WorkTag,
+} from "../../kernel/test/lean-paired.ts";
+
+/** The exhaustive end of a switch over a closed type (guard 2), here rather than the kernel's, which guard 16 keeps out. */
+function assertNever(value: never): never {
+  throw new Error(`unreachable: ${JSON.stringify(value)}`);
+}
 
 /** Thrown for an admitted program with a construct no catalog variant names; the message lists every such construct. */
 export class UnclassifiedProgramError extends Error {}

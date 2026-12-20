@@ -4,9 +4,10 @@ import path from "node:path";
 
 import { kernelProfileOptions, readKernelProgram } from "@bpmn-lean/bpmn-source";
 import type { KernelJson, KernelProfileOptions, KernelRead, KernelSource } from "@bpmn-lean/bpmn-source";
-import { admit, decodeProgram, encodeProgram, stimulusFromJson, type JsonValue, type Program } from "@bpmn-lean/kernel";
+import type { JsonValue, Program } from "@bpmn-lean/kernel";
 
 import { parseWireJson } from "../../../scripts/strict-json.ts";
+import { admit, decodeProgram, encodeProgram, stimulusFromJson } from "../../kernel/test/lean-paired.ts";
 import { projectRoot } from "./pipeline-target-support.ts";
 
 type ProfileDocument = Readonly<{ bpmn?: Readonly<{ relationships?: ReadonlyArray<string> }> }>;

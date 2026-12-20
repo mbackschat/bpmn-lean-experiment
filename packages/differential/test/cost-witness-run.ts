@@ -12,6 +12,7 @@
  */
 import { createHash } from "node:crypto";
 
+// guard-exception(16): harness: counts operations on the built TypeScript kernel and asserts no semantic answer
 import {
   decodeProgram, heldList, itemList, multiInstanceList, occurrenceList, orderedEntries, parkedList, runStep, scopeList, stimulusFromJson, variablesList,
 } from "@bpmn-lean/kernel";

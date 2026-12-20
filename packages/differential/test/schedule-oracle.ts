@@ -30,10 +30,13 @@
  *
  * [#216]: https://github.com/mbackschat/bpmn-lean-experiment/issues/216
  */
-import { decodeProgram, DeliveryTriggerTag, encodeState, firingStimulusFromJson, HaltTag, hostView, hostViewJson, InputTag, observationJson, SignalReach } from "@bpmn-lean/kernel";
+// guard-exception(16): harness: pending Lean schedule pairing, row 4
+import { encodeState, firingStimulusFromJson, hostView, hostViewJson, observationJson } from "@bpmn-lean/kernel";
 import type { Input, Outcome, Program, State, TimerFiring } from "@bpmn-lean/kernel";
+// guard-exception(16): harness: pending Lean schedule pairing, row 4
 import { runStepScheduled, runViewJson, runViewOf, ScheduleTag, type Schedule } from "@bpmn-lean/kernel/testing";
 
+import { decodeProgram, DeliveryTriggerTag, HaltTag, InputTag, SignalReach } from "../../kernel/test/lean-paired.ts";
 import { splitFacts } from "./schedule-agreement.ts";
 
 type Json = Record<string, unknown>;

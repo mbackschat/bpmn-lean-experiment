@@ -6,8 +6,9 @@
  * the model and the refusal's site (or, for the order bounds, over the verdict), never as a list of seeds. A race only in
  * list order is the disclosed hazard of issue #216 and fails nothing.
  */
-import { admitAll, type AdmissionRefusal, type Program } from "@bpmn-lean/kernel";
+import type { AdmissionRefusal, Program } from "@bpmn-lean/kernel";
 
+import { admitAll } from "../../kernel/test/lean-paired.ts";
 import { namesRead, RaceTier, type ModelVerdict } from "./schedule-oracle.ts";
 
 type Json = Record<string, unknown>;

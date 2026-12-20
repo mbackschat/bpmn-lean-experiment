@@ -5,7 +5,8 @@
  * the Lean kernel. Any other test file may import kernel types only; the helper may re-export kernel enums, which carry
  * no behavior, and nothing else. A test that reached the kernel past the helper would check TypeScript behavior Lean
  * never sees. The kernel's unit tests are every test file of `packages/kernel/test` and the unit tests (`*.test.ts`) of
- * `packages/differential/test`, whose integration tests are the oracle and run both kernels themselves. A reach is a
+ * `packages/differential/test`, whose integration tests are the oracle and run both kernels themselves, and every module
+ * a unit test imports by a relative path, transitively, so a support module cannot carry a test's reach. A reach is a
  * static or literal dynamic import of a kernel specifier, a computed import whose argument holds one or a string naming
  * `kernel/dist`, and any other string naming `kernel/dist`, which a computed import could load.
  *
@@ -17,6 +18,9 @@
  * admitted model reaches, named by the Lean definition or law under `Kernel` that states it. Any other mark, or one in
  * `packages/kernel/test`, excuses nothing.
  */
+import { existsSync, readFileSync } from "node:fs";
+import path from "node:path";
+
 import { emptyInputFinding, leanDeclarations, tokenizeTypeScript, TokenKind, typeScriptEnums, type KernelTree, type Token } from "./kernel-guard-scan.ts";
 import { dynamicOnlyCodes } from "./kernel-guards-refusal.ts";
 
@@ -86,6 +90,50 @@ function markVerdict(lines: readonly string[], line: number, dynamicOnly: (code:
   return declared(citation) ? "ok" : `cites Lean law ${citation}, which no Lean declaration under Kernel carries`;
 }
 
+/**
+ * The modules `starts` import by a relative specifier, transitively, each read once: a module `admits` refuses is neither
+ * listed nor followed. A specifier that names the kernel is a reach, never a local module; one that resolves to no file
+ * is skipped, as the type checker reports it.
+ */
+export function localImportClosure(
+  root: string, starts: ReadonlyArray<Readonly<{ file: string; text: string }>>, admits: (file: string) => boolean,
+): { file: string; text: string }[] {
+  const texts = new Map(starts.map(({ file, text }) => [file, text]));
+  const found = new Map<string, { file: string; text: string }>();
+  const queue = starts.map(({ file, text }) => ({ file, text }));
+  for (let next = queue.shift(); next !== undefined; next = queue.shift()) {
+    for (const match of withoutComments(next.text).matchAll(localSpecifier)) {
+      const specifier = match[1] ?? match[2] ?? "";
+      if (specifierOnly.test(specifier)) continue;
+      const joined = path.posix.normalize(path.posix.join(path.posix.dirname(next.file), specifier)).replace(/\.js$/u, ".ts");
+      const file = [joined, `${joined}.ts`].find((candidate) => /\.tsx?$/u.test(candidate) && existsSync(path.join(root, candidate)));
+      if (file === undefined || found.has(file) || !admits(file)) continue;
+      const module = { file, text: texts.get(file) ?? readFileSync(path.join(root, file), "utf8") };
+      found.set(file, module);
+      queue.push(module);
+    }
+  }
+  return [...found.values()].sort((left, right) => (left.file < right.file ? -1 : left.file > right.file ? 1 : 0));
+}
+
+/** The support modules of the unit tests `tests`: a support module's reach is its importing test's, so it answers to the
+ * same rule. The kernel's sources and the unit tests themselves are no support module. */
+const supportModules = (root: string, tests: ReadonlyArray<Readonly<{ file: string; text: string }>>): { file: string; text: string }[] =>
+  localImportClosure(root, tests, (file) => !file.startsWith("packages/kernel/src/") && !isUnitTest(file));
+
+/**
+ * Whether the test `file` (repository-relative, `text` its source) imports `pairedHelper`, itself or through its relative
+ * imports, transitively: the pairing replay selects a differential unit test by it, as guard 16 reads a support module's
+ * reach as its test's.
+ */
+export function reachesPairedHelper(root: string, file: string, text: string): boolean {
+  return localImportClosure(root, [{ file, text }], (module) => !module.startsWith("packages/kernel/src/"))
+    .some((module) => module.file === pairedHelper);
+}
+
+/** A relative module specifier of a static or side-effect import, a re-export, or a literal dynamic import or `require`. */
+const localSpecifier = /(?:\bfrom\s*|^[ \t]*import\s*)["'](\.{1,2}\/[^"']+)["']|\b(?:import|require)\s*\(\s*["'](\.{1,2}\/[^"']+)["']\s*\)/gmu;
+
 /** A kernel unit test: a test file of `packages/kernel/test`, or a unit test of `packages/differential/test`. */
 const isUnitTest = (file: string): boolean =>
   /^packages\/kernel\/test\/[^/]+\.ts$/u.test(file) || /^packages\/differential\/test\/[^/]+\.test\.ts$/u.test(file);
@@ -106,7 +154,7 @@ export function unitPairingFindings(tree: KernelTree): string[] {
     return name.startsWith("Kernel.") && declarations.has(name);
   };
   const findings: string[] = [];
-  for (const { file, text } of tests) {
+  for (const { file, text } of [...tests, ...supportModules(tree.root, tests)]) {
     const code = withoutComments(text);
     const lines = text.split("\n");
     /** The finding for a reach at `line`, `null` when a well-formed mark of a differential unit test excuses it. */

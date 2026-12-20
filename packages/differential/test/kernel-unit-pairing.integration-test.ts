@@ -1,11 +1,12 @@
 /**
  * Guard 16 over the TypeScript kernel's unit cases (#108): every kernel unit test reaches the kernel through
  * `packages/kernel/test/lean-paired.ts`, which records each case it runs as a `kernelRun --batch` case with the TypeScript
- * answer. The kernel's unit tests are those of `packages/kernel/test` and the unit tests of this package that import the
- * helper; guard 16 lets no other unit test reach the kernel but under a `guard-exception(16)` mark. This test runs them
- * with recording on, replays every recorded case through the Lean kernel and requires Lean's answer to equal the
- * TypeScript one, so kernel behavior that only a unit test reaches is still held to Lean. A disagreement is listed with
- * the unit test that recorded it and the first differing path, never adjusted away.
+ * answer. The kernel's unit tests are those of `packages/kernel/test` and the unit tests of this package that reach the
+ * helper, through their own imports or their support modules'; guard 16 lets no other unit test reach the kernel but
+ * under a `guard-exception(16)` mark. This test runs them with recording on, replays every recorded case through the Lean
+ * kernel and requires Lean's answer to equal the TypeScript one, so kernel behavior that only a unit test reaches is still
+ * held to Lean. A disagreement is listed with the unit test that recorded it and the first differing path, never
+ * adjusted away.
  */
 import assert from "node:assert/strict";
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
@@ -15,6 +16,7 @@ import { test } from "node:test";
 
 import { firstValueDisagreement } from "@bpmn-lean/differential";
 
+import { reachesPairedHelper } from "../../../scripts/kernel-guards-pairing.ts";
 import { pipelineTestTimeoutMs } from "../../../scripts/pipeline-budget.ts";
 import { runCommand } from "../../../scripts/run-command.ts";
 import { runLeanKernelBatch } from "./kernel-targets.ts";
@@ -28,7 +30,10 @@ const batchSize = 500;
 const unitTests = path.join(projectRoot, "packages/kernel/test");
 const differentialTests = path.join(projectRoot, "packages/differential/test");
 
-/** The unit test files that run kernel cases: every one of `packages/kernel/test`, and this package's that import the helper. */
+/**
+ * The unit test files that run kernel cases: every one of `packages/kernel/test`, and this package's that reach the helper
+ * by their relative imports, transitively, as guard 16 reads a support module's reach as its test's.
+ */
 async function unitTestFiles(): Promise<ReadonlyArray<string>> {
   // Guard 15 times the capacity witnesses apart (`kernelTestGroups`); Lean answers them as it answers the rest.
   const kernel = (await readdir(unitTests)).filter((file) => file.endsWith(".test.ts") || file.endsWith(".capacity-test.ts")).sort()
@@ -36,7 +41,7 @@ async function unitTestFiles(): Promise<ReadonlyArray<string>> {
   const differential: string[] = [];
   for (const file of (await readdir(differentialTests)).filter((name) => name.endsWith(".test.ts")).sort()) {
     const full = path.join(differentialTests, file);
-    if ((await readFile(full, "utf8")).includes("../../kernel/test/lean-paired.ts")) differential.push(full);
+    if (reachesPairedHelper(projectRoot, path.relative(projectRoot, full).split(path.sep).join("/"), await readFile(full, "utf8"))) differential.push(full);
   }
   assert.ok(kernel.length > 0 && differential.length > 0, "no kernel unit test or no differential unit test imports the helper");
   return [...kernel, ...differential];

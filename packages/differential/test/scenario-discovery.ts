@@ -12,6 +12,7 @@ import path from "node:path";
 
 import type { KernelJson, KernelRead } from "@bpmn-lean/bpmn-source";
 import type { PopulationResultDocument } from "@bpmn-lean/differential";
+// guard-exception(16): harness: the run's result document for a source the reader refused, built from the reader's code; no admission or step runs, and the kernel's own refused-deployment result is paired with Lean's
 import { unsupportedDeploymentResult } from "@bpmn-lean/kernel";
 
 import { differentialDiscoveryRoots } from "../../../scripts/pipeline-budget.ts";
