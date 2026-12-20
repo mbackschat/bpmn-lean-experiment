@@ -196,7 +196,7 @@ structure CompensationKeeps (inv : Program → State → Prop) : Prop where
       Laws.State.Steady state (Feature.Compensation.dropWithin ctx scope state)
   compensate : ∀ ctx scope activity trigger leave resume state after, inv ctx.program state → ScopeStands state scope →
     (∀ next, resume = some next → Laws.State.Resumable state next) →
-    (∀ element at_ resumed, resume = some (.occur element at_ resumed) → Laws.Step.PendingIn (inv ctx.program) element) →
+    (∀ element at_ resumed, resume = some (.occur element at_ resumed) → Laws.Step.PendingIn (inv ctx.program) element) → Laws.State.ExitsFrom state scope resume →
     Laws.State.Popped (inv ctx.program) (.compensate scope activity trigger leave resume) state →
     Feature.Compensation.compensate ctx scope activity trigger leave resume state = .ok after → inv ctx.program after
   handlerCompleted : ∀ ctx occurrence state after, inv ctx.program state → ScopeStands state occurrence.scope →
@@ -391,7 +391,7 @@ theorem compensate_keeps {inv : State → Prop} {settled : State → OccurrenceI
     (issued : Laws.State.ResumeIssued state resume) (counted : Laws.State.Counted state (Laws.State.triggerKey trigger))
     (left : Laws.State.LeaveIssued state leave)
     (pending : ∀ element at_ resumed, resume = some (.occur element at_ resumed) → Laws.Step.PendingIn inv element)
-    (queued : ∀ next, resume = some next → Laws.Compensation.ResumeQueued inv state next)
+    (queued : ∀ next, resume = some next → Laws.Compensation.ResumeQueued inv state next) (exits : Laws.State.ExitsFrom state scope resume)
     (ran : Feature.Compensation.compensate ctx scope activity trigger leave resume state = .ok after) : inv after := by
   obtain ⟨taken, perm, advanced⟩ := Laws.Compensation.compensate_spec (ops.retainedIndexed state holds) ran
   have chosen : ∀ record ∈ taken, record ∈ state.slots.compensation.retained.values ∧
@@ -438,7 +438,7 @@ theorem compensate_keeps {inv : State → Prop} {settled : State → OccurrenceI
     · exact .inl old
     · rw [new]
       refine .inr ⟨⟨fun occurrence leave same => resumable _ same occurrence leave rfl, fun _ running => ?_⟩,
-        stands, issued, counted⟩
+        stands, issued, counted, exits⟩
       simp at running
   · rcases Laws.State.mem_putRun_or member with old | new
     · exact .inl ⟨run, old, running⟩
@@ -465,12 +465,12 @@ theorem compensationKeeps_of (compensation : ∀ program, Laws.Compensation.Comp
         registeredWrites_completed)⟩
   dropWithin ctx scope _ holds :=
     ⟨(dropWithin_keeps (compensation _) ctx scope holds).1, dropWithin_steady ctx scope _⟩
-  compensate _ _ _ trigger _ resume _ _ holds stands resumable pending popped ran := by
+  compensate _ _ _ trigger _ resume _ _ holds stands resumable pending exits popped ran := by
     obtain ⟨entry, inside, named⟩ := stands
     refine compensate_keeps (runs _) holds (List.mem_map.mpr ⟨entry, inside, named⟩)
       (fun next same => (resumable next same).1) ⟨fun waiting held => ?_,
       fun code message decided raised => (resumable _ raised).2.2 code message decided rfl⟩ ?_ ?_ pending
-      (fun next same => ?_) ran
+      (fun next same => ?_) exits ran
     · cases resumed : resume with
       | none => simp [resumed] at held
       | some next => rw [resumed] at held; exact (resumable next resumed).2.1 waiting held
@@ -859,9 +859,9 @@ theorem registered_contract_of {inv : Program → State → Prop} (ops : Feature
       (fun _ _ _ _ => by simp only) (by simp only) (by simp only) (by simp only)) holds settled
       (fun event => (raisable event).2.2)
       popped ran
-  compensate _ _ _ _ _ _ _ _ holds stands resumable pending popped ran := by
+  compensate _ _ _ _ _ _ _ _ holds stands resumable pending exits popped ran := by
     rw [Laws.Registry.hooks_compensate] at ran
-    exact compensation.compensate _ _ _ _ _ _ _ _ holds stands resumable pending popped ran
+    exact compensation.compensate _ _ _ _ _ _ _ _ holds stands resumable pending exits popped ran
   compensationReady _ _ _ _ _ _ holds stands popped ran := by
     rw [Laws.Registry.hooks_compensationReady] at ran
     exact compensation.ready _ _ _ _ _ _ holds stands popped ran

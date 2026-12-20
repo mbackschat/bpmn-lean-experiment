@@ -1113,6 +1113,8 @@ theorem WellFormed.reshape {before after : State} (formed : WellFormed program b
   counted := fun fact started => (formed.counted fact (narrows.starts fact started)).congr narrows.activations (fun _ _ held => narrows.issued ▸ held)
   occurrencesCounted := ?occurrencesCounted
   ownedBelow := by simpa only [OwnedBelow, narrows.scopes, narrows.occurrences, ScopeOccurrence.parent_eq] using formed.ownedBelow
+  exits := formed.exits.shrink grows (fun _ member => narrows.scopes ▸ member) (fun _ member => narrows.signals.subset member)
+    narrows.slots.runs
   claimed := ?claimed
   settled := settled
   attachedReserved := formed.attachedReserved.shrink (fun _ member => items member) fun _ member _ => narrows.occurrences ▸ member

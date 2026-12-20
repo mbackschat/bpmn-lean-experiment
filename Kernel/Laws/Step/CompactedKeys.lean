@@ -780,6 +780,23 @@ theorem ordered_moved {program : Program} {start state : State} {log : RunLog} (
   exact compensation_moved facts.counted (ordered_activations formed.activations) facts.issued facts.rooted
     (ordered_covered formed.issued formed.settled formed.covered formed.triggers formed.activations quiet) settled
 
+/-- An Error exit's level keeps its owner through the commit: nothing is queued, a run is an old one renamed, and an
+entry standing under its renamed key is the old level's entry renamed (`renameScope_apart`), its owner renamed. -/
+theorem compact_exits {start s t : State} {log : RunLog} (ran : compactSpec schedule start log s = .ok t) (counted : CountersFrom start s) (rooted : Rooted s)
+    (moved : CompensationMoved (commitRenaming schedule start log s) s.slots.compensation)
+    (quiet : allSignals t = []) (exits : ExitsOwned s) : ExitsOwned t := by
+  refine ⟨fun run member code message decided resumed => ?_, fun _ _ _ _ _ _ _ queued => by rw [quiet] at queued; cases queued⟩
+  obtain ⟨old, oldIn, rfl⟩ := compact_runs_of ran moved member
+  rw [renamedRun_resume] at resumed
+  obtain ⟨was, held, renamed⟩ := Option.map_eq_some_iff.mp resumed
+  obtain ⟨decidedOld, rfl, -, -⟩ := renameResume_raises.mp renamed
+  have level := exits.runs old oldIn code message decidedOld held
+  refine ⟨compact_scopeIssued ran counted rooted level.1, fun entry inside named => ?_⟩
+  obtain ⟨prior, priorIn, rfl⟩ := compact_scope_eq ran inside
+  have same := renameScope_apart counted rooted level.1 (List.mem_map_of_mem (f := ScopeOccurrence.id) priorIn) named.symm
+  simp only [Option.isSome_map]
+  exact level.2 prior priorIn same.symm
+
 /-- **`WellFormed` across the commit** (`Phases.runOrder`'s compaction, DC12): a settled closure's state, ordered and
 compacted onto the counters of the state the closure started from, is well-formed when the settled state is, its
 counters are at most the start's (`CountersFrom`), its batches are empty, and its occurrences' keys lead with the scope
@@ -842,6 +859,8 @@ theorem compact_wellFormed {program : Program} {start state : State} {log : RunL
         orderedCounted⟩
   have placedAfter := compact_startsPlaced ran counted issued owned rooted distinct (formed.instancesStand.congr rfl rfl)
     (formed.startsPlaced.congr rfl rfl fun _ member => member)
+  have exitsAfter := compact_exits ran counted rooted moved quiet.1
+    (formed.exits.shrink grows (fun _ member => member) noSignal fun _ member => member)
   exact {
     issued := issuedAfter, distinct := distinctAfter
     startedOnce := compact_startedOnce ran once
@@ -868,7 +887,7 @@ theorem compact_wellFormed {program : Program} {start state : State} {log : RunL
     sited := compact_sited ran counted issued owned rooted keys formed.sited
     stagedItems := compact_stagedItems ran counted issued owned rooted keys formed.stagedItems
     startsPlaced := placedAfter, instancesStand := compact_instancesStand ran counted issued rooted (formed.instancesStand.congr rfl rfl)
-    issuer := compact_issuerFresh ran
+    exits := exitsAfter, issuer := compact_issuerFresh ran
     busy := compact_busy ran covers (unqueueAll_busy formed.busy rfl rfl rfl rfl rfl rfl rfl)
     tokensIn := compact_tokensIn ran fun _ _ => by simp
     owners := compact_owners ran covers distinct.scopesKeyed formed.owners

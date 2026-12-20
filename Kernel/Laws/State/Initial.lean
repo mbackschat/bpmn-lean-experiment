@@ -194,6 +194,8 @@ theorem initial_wellFormed (instanceId : String) (variables : List (String × Va
       · cases found
   attached := by rw [AttachedIndexed, initial_eq]; exact .empty _
   elements := by rw [ElementsIndexed, initial_eq]; exact .empty _
+  exits := ⟨fun _ member => by simp_all [initial_eq, Keyed.toList_empty],
+    fun _ _ _ _ _ _ _ queued => by simp_all [allSignals, initial_eq, Keyed.toList_empty]⟩
 
 /-- The fresh instance's root was issued. -/
 theorem initial_rootIssued (instanceId : String) (variables : List (String × Value)) (businessKey : Option String) :

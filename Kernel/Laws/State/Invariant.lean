@@ -839,6 +839,65 @@ abbrev OwnersIndexed (s : State) : Prop := OwnersIndexedBy s.owners s.scopeMap
 /-- The parking order index indexes the parked arrivals (DC14, DC21), so its reads are the map's (`leastParked_eq`). -/
 abbrev ParkedIndexed (s : State) : Prop := Covers s.slots.parkedIndex s.slots.parkedMap
 
+/-- An Error exit re-raises from `scope` (`Resume.raise`, `Compensation.advance`'s `exitOwner?`): it was issued, and
+every scope occurrence standing under its key names an owning occurrence. Entries never change their owner, a fresh one is
+never issued before, so standing entries only leave. -/
+def ExitLevel (s : State) (scope : ScopeOccurrenceId) : Prop :=
+  ScopeIssued s scope ∧ ∀ entry ∈ s.scopes, entry.id = scope → entry.occurrence.isSome = true
+
+/-- A compensation in `scope` that resumes by `resume` re-raises, if it does, from an `ExitLevel`. -/
+abbrev ExitsFrom (s : State) (scope : ScopeOccurrenceId) (resume : Option Resume) : Prop :=
+  ∀ code message decided, resume = some (.raise code message decided) → ExitLevel s scope
+
+/-- What an Error exit resumes from (`State.failExit`) is an `ExitLevel`: the scope occurrence its queued compensation names
+and the one a run holding its resume runs in. -/
+structure ExitsOwned (s : State) : Prop where
+  runs : ∀ run ∈ s.slots.compensation.runs, ∀ code message decided, run.resume = some (.raise code message decided) →
+    ExitLevel s run.scope
+  queued : ∀ scope activity trigger leave code message decided,
+    Signal.compensate scope activity trigger leave (some (.raise code message decided)) ∈ allSignals s → ExitLevel s scope
+
+/-- A queued signal or run that is not an Error exit's names nothing `ExitsOwned` reads. -/
+def ExitsAt (signal : Signal) (scope : ScopeOccurrenceId) : Prop :=
+  ∃ activity trigger leave code message decided,
+    signal = .compensate scope activity trigger leave (some (.raise code message decided))
+
+theorem ExitLevel.transport {before after : State} {scope : ScopeOccurrenceId} (level : ExitLevel before scope)
+    (grows : ScopeGrows before after) (entries : ∀ entry ∈ after.scopes, entry ∈ before.scopes ∨ ¬ ScopeIssued before entry.id) :
+    ExitLevel after scope :=
+  ⟨grows.issued level.1, fun entry member named => (entries entry member).elim (level.2 entry · named)
+    fun fresh => absurd (named ▸ level.1) fresh⟩
+
+/-- `ExitsOwned` carried to a state whose standing scope occurrences were standing or fresh, whose issue history grew, and
+whose runs and queued signals are old or name an `ExitLevel` of it. -/
+theorem ExitsOwned.transport {before after : State} (exits : ExitsOwned before) (grows : ScopeGrows before after)
+    (entries : ∀ entry ∈ after.scopes, entry ∈ before.scopes ∨ ¬ ScopeIssued before entry.id)
+    (runs : ∀ run ∈ after.slots.compensation.runs, run ∈ before.slots.compensation.runs ∨
+      ∀ code message decided, run.resume = some (.raise code message decided) → ExitLevel after run.scope)
+    (signals : ∀ signal ∈ allSignals after, signal ∈ allSignals before ∨ ∀ scope, ExitsAt signal scope → ExitLevel after scope) :
+    ExitsOwned after :=
+  ⟨fun run member code message decided resumed => (runs run member).elim
+      (fun old => (exits.runs run old code message decided resumed).transport grows entries)
+      fun fresh => fresh code message decided resumed,
+    fun scope activity trigger leave code message decided queued => (signals _ queued).elim
+      (fun old => (exits.queued scope activity trigger leave code message decided old).transport grows entries)
+      fun fresh => fresh scope ⟨activity, trigger, leave, code, message, decided, rfl⟩⟩
+
+/-- `ExitsOwned` kept where the scope occurrences, runs and queued signals are the same. -/
+theorem ExitsOwned.same {before after : State} (exits : ExitsOwned before) (scopes : after.scopes = before.scopes)
+    (signals : allSignals after = allSignals before) (runs : after.slots.compensation.runs = before.slots.compensation.runs)
+    (grows : ScopeGrows before after := by exact .of_same rfl rfl (.of_eq rfl)) : ExitsOwned after :=
+  exits.transport grows (fun _ member => .inl (scopes ▸ member)) (fun _ member => .inl (runs ▸ member))
+    fun _ member => .inl (signals ▸ member)
+
+/-- `ExitsOwned` kept where the scope occurrences, runs and queued signals only shrank. -/
+theorem ExitsOwned.shrink {before after : State} (exits : ExitsOwned before) (grows : ScopeGrows before after)
+    (entries : ∀ entry ∈ after.scopes, entry ∈ before.scopes)
+    (signals : ∀ signal ∈ allSignals after, signal ∈ allSignals before)
+    (runs : ∀ run ∈ after.slots.compensation.runs, run ∈ before.slots.compensation.runs) : ExitsOwned after :=
+  exits.transport grows (fun entry member => .inl (entries entry member)) (fun run member => .inl (runs run member))
+    fun signal member => .inl (signals signal member)
+
 /-- The state invariants together: what holds of every committed state and between any two micro-steps of a closure,
 relative to the program the instance runs. -/
 structure WellFormed (program : Program) (s : State) : Prop where
@@ -887,6 +946,8 @@ structure WellFormed (program : Program) (s : State) : Prop where
   stagedItems : StagedItems s
   startsPlaced : StartsPlaced program s
   instancesStand : InstancesStand s
+  /-- An Error exit's re-raise finds its level's owner (`ExitsOwned`). -/
+  exits : ExitsOwned s
 
 /-- **DC23's `record`**: a parked arrival's occurrence record, while one stands, arrived by the arrival's flow, in the
 arrival's scope occurrence (`Owned.occurrenceKeys`), at the element the flow leads to (`ParkedTargets`,

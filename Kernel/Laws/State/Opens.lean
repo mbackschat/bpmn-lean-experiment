@@ -102,7 +102,7 @@ theorem addItem_wellFormed {s : State} (formed : WellFormed program s) {item : O
     formed.retainedIn, formed.resumes, reach, formed.called, (by unfold RefsIndexed; rw [keys]; exact formed.refs), formed.triggers, formed.parkedTargets, formed.parkedArrived, formed.parkedIndexed, formed.rounds, formed.queues,
     formed.covered.putItem formed.distinct.items fresh positioned committed rfl, ?sited, ?stagedItems,
     formed.startsPlaced.extend rfl rfl fun found inside => (members found inside).imp id fun same => by subst same; exact placed,
-    formed.instancesStand.congr rfl rfl⟩
+    formed.instancesStand.congr rfl rfl, formed.exits.same rfl rfl rfl⟩
   case stagedItems =>
     intro occurrence present holds found inside named
     have unbegun : occurrence.begun = false := holds.1

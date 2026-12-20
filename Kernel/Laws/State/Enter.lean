@@ -355,7 +355,10 @@ theorem Enters.wellFormed {s after : State} {entry : ScopeOccurrence} {locals : 
         (enters.instanceSlots _ standing)]
       exact formed.startsPlaced item old site,
     fun k v found => (enters.instanceKeys k v found).elim (fun was => (idsMem k).mpr (.inl (formed.instancesStand k v was)))
-      fun same => (idsMem k).mpr (.inr same)⟩
+      fun same => (idsMem k).mpr (.inr same),
+    formed.exits.transport enters.scopeGrows
+      (fun found inside => (members found inside).imp id fun same => by rw [same]; exact enters.unissued)
+      (fun run member => .inl (enters.slots.runs run member)) fun _ member => .inl (hSignals ▸ member)⟩
 
 /-- A state whose scope map is another's with one entry inserted under its own key stands on the old keys and that key. -/
 theorem keys_insert {s t : State} {k : ScopeOccurrenceId} {new : ScopeOccurrence} (map : t.scopeMap = s.scopeMap.insert k new)
@@ -792,6 +795,7 @@ theorem deferBegins_wellFormed {s : State} (formed : WellFormed program s) {requ
   sited := formed.sited.shrink (fun _ member => items_same member rfl) fun _ member => member
   stagedItems := formed.stagedItems.shrink (fun _ member => member) fun _ member => items_same member rfl
   startsPlaced := formed.startsPlaced.congr rfl rfl fun _ member => items_same member rfl, instancesStand := formed.instancesStand.congr rfl rfl
+  exits := formed.exits.same rfl rfl rfl
   raises := formed.raises.same rfl rfl rfl rfl rfl rfl
   issuer := formed.issuer.same rfl rfl rfl rfl
   busy := busy, tokensIn := formed.tokensIn

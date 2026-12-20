@@ -38,11 +38,11 @@ def Fits (settled : State → OccurrenceId → Prop) (state : State) (run : Comp
       ∀ entry ∈ state.scopes, entry.id = context → entry.parent = some run.scope
 
 /-- A compensation run stands in `state` as `Laws.State.WellFormed` asks of every run (`Laws.State.RunsStanding`,
-`Laws.State.ResumesIssued`, `Laws.State.RunTriggersCounted`): its scope occurrence stands, where it resumes was issued,
-and its trigger was counted. -/
+`Laws.State.ResumesIssued`, `Laws.State.RunTriggersCounted`, `Laws.State.ExitsOwned`): its scope occurrence stands,
+where it resumes was issued, its trigger was counted, and an Error exit's re-raise finds the level's owner. -/
 def Stands (state : State) (run : CompensationRun) : Prop :=
   run.scope ∈ Laws.State.scopeIds state ∧ Laws.State.ResumeIssued state run.resume ∧
-    Laws.State.Counted state (Laws.State.triggerKey run.trigger)
+    Laws.State.Counted state (Laws.State.triggerKey run.trigger) ∧ Laws.State.ExitsFrom state run.scope run.resume
 
 /-- `resume` is the resume of a compensation queued in a state that kept `inv`, issued no more than `state`, with
 `state`'s scope occurrences and instance entries: where a run a compensation starts resumes from (`StoredFrom`). -/

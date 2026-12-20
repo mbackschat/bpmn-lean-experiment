@@ -320,6 +320,8 @@ theorem Cleared.wellFormed {before after : State} {scope : ScopeOccurrenceId} {k
   · intro k v found
     obtain ⟨was, outside⟩ := cleared.instanceKeys k v found
     exact stays k (formed.instancesStand k v was) outside
+  · exact formed.exits.shrink cleared.scopeGrows (fun _ member => cleared.scopesSubset member)
+      (fun _ member => cleared.signals ▸ member) cleared.slots.runs
 
 /-! ## Pruning occurrences and items -/
 
@@ -382,7 +384,7 @@ theorem Prunes.wellFormed {before after : State} (formed : WellFormed program be
   refine ⟨?issued, ?distinct, ?startedOnce, ?activations, ?reservations, ?owned, ?rooted,
     ?failure, ?queue, ?counted, ?occurrencesCounted, ?ownedBelow, ?claimed, ?settled, ?attachedReserved, ?typed,
     ?worked, ?roles, ?raises, ?bodyRoles, ?itemRoles, ?issuer, ?busy, ?tokensIn, ?owners, ?attached, ?elements, ?holders,
-    ?retainedIn, ?resumes, ?reach, ?called, ?refs, ?triggers, ?parkedTargets, ?parkedArrived, ?parkedIndexed, ?rounds, ?queues, ?covered, ?sited, ?stagedItems, ?startsPlaced, ?instancesStand⟩
+    ?retainedIn, ?resumes, ?reach, ?called, ?refs, ?triggers, ?parkedTargets, ?parkedArrived, ?parkedIndexed, ?rounds, ?queues, ?covered, ?sited, ?stagedItems, ?startsPlaced, ?instancesStand, ?exits⟩
   case queues =>
     exact formed.queues.kept (fun _ inside => prunes.queued ▸ inside) (fun _ inside => prunes.queuedSignals ▸ inside)
       (fun _ inside => prunes.outboxes ▸ inside) fun _ held => prunes.transitions ▸ held
@@ -477,6 +479,9 @@ theorem Prunes.wellFormed {before after : State} (formed : WellFormed program be
   case stagedItems => exact formed.stagedItems.shrink (fun _ member => kept member) fun _ member => items member
   case startsPlaced => exact formed.startsPlaced.congr prunes.scopeMap (by rw [prunes.slots]) items
   case instancesStand => exact formed.instancesStand.congr prunes.scopeMap (by rw [prunes.slots])
+  case exits =>
+    exact formed.exits.shrink grows (fun _ member => prunes.scopes ▸ member) (fun _ member => prunes.signals ▸ member)
+      fun _ member => prunes.slots ▸ member
   case issuer => exact formed.issuer.same prunes.issued prunes.issuing prunes.issueNext prunes.transitions
   case holders => exact prunes.slots ▸ formed.holders
   case retainedIn => exact prunes.slots ▸ formed.retainedIn
@@ -599,7 +604,7 @@ theorem Left.wellFormed {before after : State} {scope : ScopeOccurrenceId} (form
   refine ⟨?issued, ?distinct, ?startedOnce, ?activations, ?reservations, ?owned, ?rooted,
     ?failure, ?queue, ?counted, ?occurrencesCounted, ?ownedBelow, ?claimed, ?settled, ?attachedReserved, ?typed,
     ?worked, ?roles, ?raises, ?bodyRoles, ?itemRoles, ?issuer, ?busy, ?tokensIn, ?owners, ?attached, ?elements, ?holders,
-    ?retainedIn, ?resumes, ?reach, ?called, ?refs, ?triggers, ?parkedTargets, ?parkedArrived, ?parkedIndexed, ?rounds, ?queues, ?covered, ?sited, ?stagedItems, ?startsPlaced, ?instancesStand⟩
+    ?retainedIn, ?resumes, ?reach, ?called, ?refs, ?triggers, ?parkedTargets, ?parkedArrived, ?parkedIndexed, ?rounds, ?queues, ?covered, ?sited, ?stagedItems, ?startsPlaced, ?instancesStand, ?exits⟩
   case queues => exact formed.queues.ofKept left.queues left.outboxes left.transitions
   case covered =>
     exact formed.covered.shrink (order := Nat.le_of_eq left.nextOrder.symm) (fun _ member => left.scopesSubset member) (fun _ member => kept member)
@@ -727,6 +732,9 @@ theorem Left.wellFormed {before after : State} {scope : ScopeOccurrenceId} (form
     intro k v found
     obtain ⟨was, outside⟩ := left.instanceKeys k v found
     exact stays k (formed.instancesStand k v was) outside
+  case exits =>
+    exact formed.exits.shrink grows (fun _ member => left.scopesSubset member) (fun _ member => left.signals ▸ member)
+      left.slots.runs
   case raises =>
     exact formed.raises.transport (fun _ _ queued => left.signals ▸ queued) grows left.occurrenceGrows fun _ member _ => kept member
   case issuer => exact formed.issuer.same left.issued left.issuing left.issueNext left.transitions

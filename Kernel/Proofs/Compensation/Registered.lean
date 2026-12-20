@@ -1112,11 +1112,11 @@ theorem compensationKeeps_formed (hooks : Hooks) (wf : Proofs.Step.CompensationK
       dropWithin := fun ctx scope state holds => by
         obtain ⟨kept, steady⟩ := wf.dropWithin ctx scope state holds.1
         exact ⟨⟨kept, dropWithin_formed hooks holds.1 holds.2 kept⟩, steady⟩
-      compensate := fun ctx scope activity trigger leave resume state after holds stands resumable pending popped ran => by
+      compensate := fun ctx scope activity trigger leave resume state after holds stands resumable pending exits popped ran => by
         have kept := wf.compensate ctx scope activity trigger leave resume state after holds.1 stands resumable
           (fun element at_ resumed named => by
             obtain ⟨held, heldHolds, waiting⟩ := pending element at_ resumed named
-            exact ⟨held, heldHolds.1, waiting⟩)
+            exact ⟨held, heldHolds.1, waiting⟩) exits
           (by
             obtain ⟨queue, unit, queueHolds, rest⟩ := popped
             exact ⟨queue, unit, queueHolds.1, rest⟩) ran
@@ -3127,6 +3127,7 @@ theorem compensate_fitted (hooks : Hooks) (wf : Proofs.Step.CompensationKeeps We
     (stands : Laws.Step.ScopeStands state scope) (resumable : ∀ next, resume = some next → Laws.State.Resumable state next)
     (pending : ∀ element at_ resumed, resume = some (.occur element at_ resumed) →
       Laws.Step.PendingIn (FittedInv hooks ctx.program) element)
+    (exits : Laws.State.ExitsFrom state scope resume)
     (popped : Laws.State.Popped (FittedInv hooks ctx.program) (.compensate scope activity trigger leave resume) state)
     (ran : Feature.Compensation.compensate ctx scope activity trigger leave resume state = .ok after) :
     FittedInv hooks ctx.program after := by
@@ -3134,7 +3135,7 @@ theorem compensate_fitted (hooks : Hooks) (wf : Proofs.Step.CompensationKeeps We
   have kept := formedKeeps.compensate ctx scope activity trigger leave resume state after holds.1 stands resumable
     (fun element at_ resumed named => by
       obtain ⟨held, heldHolds, waiting⟩ := pending element at_ resumed named
-      exact ⟨held, heldHolds.1, waiting⟩) (FittedInv.popped popped) ran
+      exact ⟨held, heldHolds.1, waiting⟩) exits (FittedInv.popped popped) ran
   obtain ⟨queue, unit, ⟨⟨queueFormed, queueRelation⟩, queueFits, -⟩, ⟨found, shape⟩⟩ := popped
   have fresh := compensationsFresh _ _ _ _ _ _ _ _ _ queueFormed queueRelation found
   rw [← shape] at fresh
@@ -3197,8 +3198,8 @@ theorem compensationKeeps_fitted (hooks : Hooks) (wf : Proofs.Step.CompensationK
       exact ⟨⟨kept, ⟨fits.fits, fits.apart, dropWithin_keyed holds.1.1 holds.1.2.triggers holds.2.1.keyed kept.1,
         holds.2.1.held.dropWithin (runsHoldChildren_of holds.1.1) (groupsStanding_of holds.1.1) tame.scopesKeyed scope⟩,
         fits.joins⟩, steady⟩
-    compensate := fun _ _ _ _ _ _ _ _ holds stands resumable pending popped ran =>
-      compensate_fitted hooks wf holds stands resumable pending popped ran
+    compensate := fun _ _ _ _ _ _ _ _ holds stands resumable pending exits popped ran =>
+      compensate_fitted hooks wf holds stands resumable pending exits popped ran
     handlerCompleted := fun ctx occurrence state after holds stands ran => by
       have kept := formedKeeps.handlerCompleted ctx occurrence state after holds.1 stands ran
       have orders := precedes_dependsIn hooks ctx

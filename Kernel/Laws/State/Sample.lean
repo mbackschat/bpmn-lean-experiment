@@ -471,6 +471,7 @@ theorem sample_wellFormed (kind : OpenKind) {program : Program}
   startsPlaced := fun item member started => by
     rcases mem_sample_items.mp member with rfl | rfl <;> cases started
   instancesStand := fun _ _ found => by simp [sample] at found
+  exits := ⟨fun _ member => by simp [sample] at member, fun _ _ _ _ _ _ _ queued => by simp [sample] at queued⟩
   issuer := ⟨fun _ _ held => by simp [sample] at held, fun _ _ held => by simp [sample] at held,
     fun _ _ _ held => by simp [sample] at held⟩
   holders := fun _ _ => by simp [sample]

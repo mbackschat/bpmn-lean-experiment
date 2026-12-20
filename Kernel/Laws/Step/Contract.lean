@@ -902,6 +902,7 @@ structure HookContract (hooks : Hooks) (hookWrites : PipelineWrites) (inv : Prog
     (∀ next, resume = some next → Laws.State.Resumable state next) →
     (∀ element at_ resumed, resume = some (.occur element at_ resumed) →
       PendingIn (inv ctx.program) element) →
+    Laws.State.ExitsFrom state scope resume →
     Laws.State.Popped (inv ctx.program) (.compensate scope activity trigger leave resume) state →
     hooks.compensate ctx scope activity trigger leave resume state = .ok after → inv ctx.program after
   /-- A readiness signal is taken off a queue that kept `inv`, so an invariant over the queued readiness work reads
@@ -1037,10 +1038,13 @@ structure BodyPhases (inv : Program → State → Prop) (pick : Pick := .free) :
     Signal.complete id leave writes rule ∈ Laws.State.allSignals state →
     (∀ request, Laws.State.Queued state request → id ∉ Laws.State.names request) ∧
       ∀ occurrence ∈ state.occurrences, occurrence.id = id → ¬ Laws.State.StagedInstance occurrence
-  /-- A queued signal, a compensation, may end as it asks once it leaves the queue. -/
+  /-- A queued signal, a compensation, may end as it asks once it leaves the queue, an Error exit's re-raise from a
+  level naming its owner (`Laws.State.ExitLevel`). -/
   resumable : ∀ program state scope activity trigger leave resume unit, inv program state →
     state.queuedSignals[unit]? = some (.compensate scope activity trigger leave (some resume)) →
-    Laws.State.Resumable { state with queuedSignals := state.queuedSignals.erase unit } resume
+    Laws.State.Resumable { state with queuedSignals := state.queuedSignals.erase unit } resume ∧
+      ∀ code message decided, resume = .raise code message decided →
+        Laws.State.ExitLevel { state with queuedSignals := state.queuedSignals.erase unit } scope
   /-- A queued signal, a raise, finds what its origin names and a settled host once it leaves the queue. -/
   raisable : ∀ program state raised origin unit, inv program state →
     state.queuedSignals[unit]? = some (.raise raised origin) →

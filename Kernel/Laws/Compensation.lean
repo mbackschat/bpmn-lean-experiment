@@ -1782,7 +1782,8 @@ theorem runs_keep {inv : State → Prop} {settled : State → OccurrenceId → P
                     ⟨List.mem_map.mpr ⟨_, (scopes _).mpr (.inr rfl), rfl⟩, ⟨fun _ held => by
                       simp [CompensationRun.resume, RunEnd.resume?] at held, fun _ _ _ held => by
                       simp [CompensationRun.resume, RunEnd.resume?] at held⟩,
-                      triggered ▸ (ops.stands entered owner enter.1 (slotsEq ▸ owned)).2.2⟩⟩
+                      triggered ▸ (ops.stands entered owner enter.1 (slotsEq ▸ owned)).2.2.1, fun _ _ _ held => by
+                      simp [CompensationRun.resume, RunEnd.resume?] at held⟩⟩
                   · cases same
                   · simp at running
               · rcases Laws.State.mem_putRun_or member with old | new

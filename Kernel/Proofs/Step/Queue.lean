@@ -3,6 +3,7 @@ module
 public import Kernel.Laws.State.Fire
 public import Kernel.Laws.Hooks
 import Kernel.Laws.Step.Commit
+import Kernel.Laws.State.Begin
 
 /-! # Proofs: queuing a signal under `Laws.State.WellFormed`
 
@@ -64,7 +65,10 @@ theorem fireSound_of_open {state : State} (formed : Laws.State.WellFormed progra
 
 /-- Queuing a signal a well-formed state is ready for keeps it well-formed. -/
 theorem queue_wellFormed {state : State} (formed : Laws.State.WellFormed program state) {signal : Signal}
-    (ready : Queueable program state signal) : Laws.State.WellFormed program (state.signal signal) := by
+    (ready : Queueable program state signal)
+    (exits : ∀ scope, Laws.State.ExitsAt signal scope → Laws.State.ExitLevel state scope := by
+      exact fun _ ⟨_, _, _, _, _, _, same⟩ => by cases same) :
+    Laws.State.WellFormed program (state.signal signal) := by
   cases signal
   case begin request =>
     exact Laws.State.signal_wellFormed formed (Laws.State.signal_queueSound formed (fun _ _ same => by simp at same)
@@ -86,11 +90,62 @@ theorem queue_wellFormed {state : State} (formed : Laws.State.WellFormed program
       (Laws.State.signal_claimed formed (fun _ same => by simp at same) fun _ _ _ _ same => ?_)
       (Laws.State.signal_settled formed (fun _ same => by simp at same) (fun _ _ _ _ _ same => ?_)
         fun _ _ _ same named => ?_)
-      (fun _ _ _ _ same => ?_) (fun _ _ same => ?_) (fun _ same => ?_) <;>
+      (fun _ _ _ _ same => ?_) (fun _ _ same => ?_) (fun _ same => ?_) exits <;>
     first | (simp at same; done) | (cases same; exact ready) | (cases same; exact ready _ rfl) |
       (cases same; exact ready.1) | (cases same; exact ready.2.1) | (cases same; exact ready.2.2) |
       (cases same; exact ready.1 _ rfl) | (cases same; exact ⟨resumeIssued_of ready.1, ready.2.1, ready.2.2⟩) |
       (cases same; exact ready.2.1 _ named)
+
+/-- An Error exit's compensation queued (`State.failExit`, R-22) keeps a state well-formed: the level it re-raises from
+names its owner, which `Laws.State.ExitsOwned.queued` carries to the run. -/
+theorem failExit_wellFormed (le : Issue → Issue → Bool) {state : State} {level : ScopeOccurrenceId} {owner : Occurrence}
+    {code : String} {message : Option String} {decided : DecidedCatch} (formed : Laws.State.WellFormed program state)
+    (found : state.exitOwner? level = some owner) (catcher : decided.scope ∈ Laws.State.scopeIds state) :
+    Laws.State.WellFormed program (state.failExit le level owner code message decided) := by
+  obtain ⟨entry, standing, named, owns⟩ := (Laws.State.exitOwner?_some found).2
+  have disarmed := Laws.State.disarm_wellFormed formed owner.id
+  have kept : (state.disarm owner.id).scopes = state.scopes := by rw [Laws.State.disarm_def]
+  have stands : level ∈ Laws.State.scopeIds (state.disarm owner.id) := by
+    unfold Laws.State.scopeIds; rw [kept]; exact List.mem_map.mpr ⟨entry, standing, named⟩
+  have cleared := Laws.State.clearAll_wellFormed (le := le) disarmed stands
+  have recorded : Laws.State.ScopeIssued state decided.scope := by
+    obtain ⟨entry, inside, named⟩ := List.mem_map.mp catcher
+    exact named ▸ formed.issued.scopes entry inside
+  have grows : Laws.State.ScopeGrows state ((state.disarm owner.id).clearInside le level) :=
+    (Laws.State.ScopeGrows.of_same (by simp only [Laws.State.standingKeys, kept]) (by rw [Laws.State.disarm_def])
+      (.of_eq (by rw [Laws.State.disarm_def]))).trans
+      (Laws.State.clearInside_grows disarmed.distinct.scopesKeyed level [])
+  rw [Laws.State.failExit_eq]
+  dsimp only
+  rw [Laws.State.activate_eq, Laws.State.issue_eq]
+  refine queue_wellFormed (Laws.State.issue_wellFormed cleared _ fun _ same => by
+    cases same; exact Laws.State.instanceOf_tabled cleared.issued _) ⟨fun next same => ?_, ?_, ?_⟩
+    fun scope ⟨_, _, _, _, _, _, same⟩ => ?_
+  rotate_left 3
+  · cases same
+    refine ⟨(grows.trans ?_).issued (named ▸ formed.issued.scopes entry standing), fun other inside same => ?_⟩
+    · exact .of_same rfl rfl (Laws.State.TableGrows.insert cleared.issuer.next rfl)
+    have old : other ∈ state.scopes := by
+      rw [← kept]; exact (Laws.State.clearInside_shrinks _ level []).1.subset inside
+    rw [formed.distinct.scopesKeyed.eq_of_id old standing (same.trans named.symm), owns]; rfl
+  · cases same
+    exact ⟨fun _ _ wrong => absurd wrong.symm Laws.State.complete_ne_raise,
+      fun _ held => (by simp [Laws.State.suspended?_raise] at held), fun _ _ _ raised => by
+        obtain ⟨-, -, rfl⟩ := Resume.raise.inj (Option.some.inj raised)
+        refine (grows.trans ?_).issued recorded
+        exact .of_same rfl rfl (Laws.State.TableGrows.insert cleared.issuer.next rfl)⟩
+  · simp [Laws.State.Counted, Laws.State.triggerKey]
+  · simp [Laws.State.LeaveIssued]
+
+/-- A queued Error exit's compensation, taken off the queue, re-raises from a level that names its owner. -/
+theorem exitsFrom_erased {state : State} (formed : Laws.State.WellFormed program state) {unit : UnitKey} {scope : ScopeOccurrenceId}
+    {activity : Option ElementId} {trigger : OccurrenceName} {leave : Option OccurrenceId} {resume : Resume}
+    (found : state.queuedSignals[unit]? = some (.compensate scope activity trigger leave (some resume))) :
+    ∀ code message decided, resume = .raise code message decided →
+      Laws.State.ExitLevel { state with queuedSignals := state.queuedSignals.erase unit } scope := fun _ _ _ same => by
+  subst same
+  exact (formed.exits.queued _ _ _ _ _ _ _ (Laws.State.mem_allSignals_of found)).transport (.of_same rfl rfl (.of_eq rfl))
+    fun _ member => .inl member
 
 /-- A variable command queues its write (`Laws.Step.Phases.queueWrite`). -/
 theorem queueWrite_wellFormed {state : State} (formed : Laws.State.WellFormed program state) (scope : ScopeOccurrenceId)

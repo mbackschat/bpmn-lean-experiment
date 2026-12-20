@@ -599,8 +599,9 @@ theorem signal_keeps (contract : HookContract hooks hookWrites inv) (phases : Bo
     · exact same ▸ popped
   | onEndInstance => exact phases.endInstance _ _ _ _ _ popped (phases.endRecorded _ queue _ _ holds head)
   | onCompensate stands ran =>
-    exact contract.compensate _ _ _ _ _ _ _ _ popped stands (fun _ same => phases.resumable _ _ _ _ _ _ _ _ holds
-      (same ▸ found)) (fun _ _ _ same => ⟨queue, holds, .inr (.inl ⟨_, _, _, _, _, _, same ▸ head⟩)⟩)
+    exact contract.compensate _ _ _ _ _ _ _ _ popped stands (fun _ same => (phases.resumable _ _ _ _ _ _ _ _ holds
+      (same ▸ found)).1) (fun _ _ _ same => ⟨queue, holds, .inr (.inl ⟨_, _, _, _, _, _, same ▸ head⟩)⟩)
+      (fun code message decided same => (phases.resumable _ _ _ _ _ _ _ _ holds (same ▸ found)).2 code message decided rfl)
       ⟨queue, unit, holds, found, rfl⟩ ran
   | onCompensationReady stands ran =>
     exact contract.compensationReady _ _ _ _ _ _ popped stands ⟨queue, unit, holds, found, rfl⟩ ran

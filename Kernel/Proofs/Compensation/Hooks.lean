@@ -1058,6 +1058,32 @@ it just before, `Signal.compensationReady` read it from the state it trims (`unh
 holding the context it leaves, whose scope occurrence is the context's parent and so stays (`release_found`). The
 lookup's failure is unreachable from a tame state. -/
 
+/-- **An Error exit's re-raise finds its owner** (`compensation-exit-owner-missing`): a run of a well-formed state that
+resumes by a raise runs in a level that names an owner (`Laws.State.ExitsOwned.runs`) and stands (`RunsStanding`), and
+the owner stands (`Owned.scopeOwners`). `advance` reads it once the run is erased and its leave's cancellation queued,
+which touch neither scope occurrences nor occurrences (`exitOwner?_ended`). -/
+theorem exitOwner_found {program : Program} {s : State} (formed : WellFormed program s) {run : CompensationRun}
+    (member : run ∈ s.slots.compensation.runs) {code : String} {message : Option String} {decided : DecidedCatch}
+    (resumed : run.resume = some (.raise code message decided)) : (s.exitOwner? run.scope).isSome := by
+  obtain ⟨entry, inside, named⟩ := List.mem_map.mp (formed.covered.runsStanding run member)
+  obtain ⟨owner, owns⟩ := Option.isSome_iff_exists.mp
+    ((formed.exits.runs run member code message decided resumed).2 entry inside named)
+  obtain ⟨occurrence, present, same, -⟩ := formed.owned.scopeOwners entry inside owner owns
+  rw [Laws.State.exitOwner?_def, ← named, Laws.State.scopeOf?_of_mem formed.distinct.scopesKeyed inside, Option.bind_some,
+    owns, Option.bind_some, ← same, Laws.State.occurrence?_of_mem formed.distinct.occurrencesKeyed present]
+  rfl
+
+theorem exitOwner?_ended (s : State) (key : RunKey) (leave : Option OccurrenceId) (scope : ScopeOccurrenceId) :
+    (match leave with
+      | some occurrence => (s.eraseRun key).signal (.cancel occurrence)
+      | none => s.eraseRun key).exitOwner? scope = s.exitOwner? scope := by
+  have keep : ∀ t : State, t.scopeMap = s.scopeMap → t.occurrenceMap = s.occurrenceMap →
+      t.exitOwner? scope = s.exitOwner? scope := fun t scopes occurrences => by
+    rw [Laws.State.exitOwner?_def, Laws.State.exitOwner?_def, Laws.State.scopeOf?_congr scopes]
+    congr 1; funext id; rw [Laws.State.occurrence?_def, Laws.State.occurrence?_def, occurrences]
+  cases leave <;> exact keep _ (by simp [Laws.State.signal_eq, Laws.State.eraseRun_eq])
+    (by simp [Laws.State.signal_eq, Laws.State.eraseRun_eq])
+
 theorem startRun_found (s : State) (run : CompensationRun) :
     (s.startRun run).slots.compensation.runMap[run.key]? = some run.toRecord := by
   simp [Laws.State.startRun_eq, Laws.State.RunMap.put_eq]

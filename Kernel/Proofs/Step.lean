@@ -161,7 +161,7 @@ theorem bodyPhases : Laws.Step.BodyPhases Laws.State.WellFormed :=
       obtain ⟨_, found, rfl⟩ := taken.found
       exact Laws.State.admitted_token formed found
     completeQueued := fun _ _ _ _ _ _ formed completed => Laws.State.complete_completable formed completed
-    resumable := fun _ _ _ _ _ _ _ _ formed found => Laws.State.resumable_signal formed found
+    resumable := fun _ _ _ _ _ _ _ _ formed found => ⟨Laws.State.resumable_signal formed found, exitsFrom_erased formed found⟩
     raisable := fun _ _ _ _ _ formed found => Laws.State.raisable_signal formed found
     housed := fun _ _ _ formed member => Laws.State.housed_wellFormed formed member
     issued := fun _ _ _ formed member => formed.issued.occurrences _ member
@@ -511,33 +511,7 @@ theorem propagationOps : Laws.Propagation.PropagationOps program (Laws.State.Wel
     exact (formed.issued.occurrences _ member).scope, by
       subst named
       exact ⟨thrower_counted formed member (begunFrom_role begunFrom), fun _ none => by cases none⟩⟩
-  failScope le state level owner code message decided formed found catcher := by
-    obtain ⟨entry, standing, named, -⟩ := (Laws.State.exitOwner?_some found).2
-    have disarmed := Laws.State.disarm_wellFormed formed owner.id
-    have kept : (state.disarm owner.id).scopes = state.scopes := by rw [Laws.State.disarm_def]
-    have stands : level ∈ Laws.State.scopeIds (state.disarm owner.id) := by
-      unfold Laws.State.scopeIds; rw [kept]; exact List.mem_map.mpr ⟨entry, standing, named⟩
-    have cleared := Laws.State.clearAll_wellFormed (le := le) disarmed stands
-    have recorded : Laws.State.ScopeIssued state decided.scope := by
-      obtain ⟨entry, inside, named⟩ := List.mem_map.mp catcher
-      exact named ▸ formed.issued.scopes entry inside
-    have grows : Laws.State.ScopeGrows state ((state.disarm owner.id).clearInside le level) :=
-      (Laws.State.ScopeGrows.of_same (by simp only [Laws.State.standingKeys, kept]) (by rw [Laws.State.disarm_def])
-        (.of_eq (by rw [Laws.State.disarm_def]))).trans
-        (Laws.State.clearInside_grows disarmed.distinct.scopesKeyed level [])
-    rw [Laws.State.failExit_eq]
-    dsimp only
-    rw [Laws.State.activate_eq, Laws.State.issue_eq]
-    refine queue_wellFormed (Laws.State.issue_wellFormed cleared _ fun _ same => by
-      cases same; exact Laws.State.instanceOf_tabled cleared.issued _) ⟨fun next same => ?_, ?_, ?_⟩
-    · cases same
-      exact ⟨fun _ _ wrong => absurd wrong.symm Laws.State.complete_ne_raise,
-        fun _ held => (by simp [Laws.State.suspended?_raise] at held), fun _ _ _ raised => by
-          obtain ⟨-, -, rfl⟩ := Resume.raise.inj (Option.some.inj raised)
-          refine (grows.trans ?_).issued recorded
-          exact .of_same rfl rfl (Laws.State.TableGrows.insert cleared.issuer.next rfl)⟩
-    · simp [Laws.State.Counted, Laws.State.triggerKey]
-    · simp [Laws.State.LeaveIssued]
+  failScope le _ _ _ _ _ _ formed found catcher := failExit_wellFormed le formed found catcher
   terminate le _ _ formed member begun :=
     have cleared := Laws.State.clearInside_inner formed member begun (inner := none) (by simp)
     ⟨cleared.1, cleared.2.1⟩
@@ -589,7 +563,7 @@ theorem compensationOps : Laws.Compensation.CompensationOps program (Laws.State.
       (formed.reach.kept rfl rfl rfl rfl rfl rfl) (indexed formed.holders) (retainedIn formed.retainedIn) (counted formed.resumes) (triggered formed.triggers)
       formed.owned.parkedScopes formed.parkedTargets formed.parkedArrived formed.parkedIndexed
       (formed.covered.slots.runs rfl rfl rfl (fun run member => .inl (runs run member)) tabled
-        (committed formed.covered.committed))
+        (committed formed.covered.committed)) (exitRuns := fun run member => .inl (runs run member))
   tabled _ formed := formed.covered.records
   retainedIndexed _ formed := formed.retainedIn
   keyTabled _ formed occurrence member := by
@@ -608,7 +582,7 @@ theorem runsOps : Laws.Compensation.RunsOps program (Laws.State.WellFormed progr
   fits _ run formed member :=
     ⟨formed.settled.resumed run member, formed.settled.runsPlaced run member⟩
   stands _ run formed member := ⟨formed.covered.runsStanding run member, formed.covered.resumesIssued run member,
-    formed.covered.runTriggers run member⟩
+    formed.covered.runTriggers run member, formed.exits.runs run member⟩
   triggered _ _ _ _ _ _ formed queued := (formed.queue.compensates _ _ _ _ _ queued).2
   issued _ formed := formed.issued.scopes
   keyed _ formed := formed.distinct.scopesKeyed
@@ -620,8 +594,9 @@ theorem runsOps : Laws.Compensation.RunsOps program (Laws.State.WellFormed progr
     formed.settled.placed, formed.settled.coherent, fun run member => (kept run member).elim (formed.settled.runsPlaced run) (·.1.2),
     formed.settled.raised, formed.settled.apart_store fresh⟩ (formed.busy.kept rfl rfl rfl rfl rfl (by simp only [Laws.State.keptAlive_eq]))
     (formed.reach.kept rfl rfl rfl rfl rfl rfl) (indexed formed.holders) (retainedIn formed.retainedIn) (counted formed.resumes) (triggered formed.triggers) formed.owned.parkedScopes formed.parkedTargets formed.parkedArrived formed.parkedIndexed
-    (formed.covered.slots.runs rfl rfl rfl (fun run member => (kept run member).imp id (·.2)) tabled
-      (committed formed.covered.committed)),
+    (formed.covered.slots.runs rfl rfl rfl
+      (fun run member => (kept run member).imp id fun fit => ⟨fit.2.1, fit.2.2.1, fit.2.2.2.1⟩) tabled
+      (committed formed.covered.committed)) (exitRuns := fun run member => (kept run member).imp id (·.2.2.2.2)),
     fun _ settled => settled⟩
   recordWrites _ facts formed := ⟨Laws.State.recordWrites_wellFormed formed facts, fun _ settled => by
     rw [Laws.State.recordWrites_eq]; exact settled⟩
