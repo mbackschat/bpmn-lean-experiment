@@ -2,6 +2,7 @@ module
 
 public import Kernel.State.Key
 import all Kernel.State.Key
+public import Kernel.State.ParkedOrder
 public import Kernel.Laws.State.KeyOrder
 public import Kernel.Laws.State.Root
 
@@ -326,9 +327,8 @@ theorem breadth_siblings (parent : UnitKey) (a b : UnitStep) :
   | nil => simp [List.compare_cons_cons]
   | cons x xs ih => simpa [List.compare_cons_cons, Std.ReflCmp.compare_self, Ordering.eq_then] using ih
 
-instance breadth_trans : Std.TransCmp UnitKey.breadth.val := by
-  rw [UnitKey.breadth.property]
-  exact inferInstanceAs <| Std.TransCmp (compareLex _ _)
+/-- The executable order's own transitivity (`UnitKey.breadthTrans`), which the parking and idle orders rely on. -/
+instance breadth_trans : Std.TransCmp UnitKey.breadth.val := UnitKey.breadthTrans
 
 /-- Breadth-first order is a strict total order on unit keys. -/
 theorem breadth_lt_trans {a b c : UnitKey} (one : UnitKey.breadth.val a b = .lt) (two : UnitKey.breadth.val b c = .lt) :
