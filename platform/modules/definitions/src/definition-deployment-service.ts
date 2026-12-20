@@ -37,8 +37,8 @@ import { cloneDefinitionStartCapabilities } from "./definition-capabilities.js";
 import { readRetainedDefinitionArtifacts } from "./definition-artifacts.js";
 import { registerRetainedDefinitionVersion } from "./definition-engine-registration.js";
 
-const structuredHumanWorkProfile =
-  "bpmn-2.0.2";
+// guard-exception(7): PLAN P1: the platform selects the human-work catalog by profile identity until the catalog property lands
+const structuredHumanWorkProfile = "bpmn-2.0.2";
 
 type HumanTaskCatalogProjector = Readonly<{
   project(

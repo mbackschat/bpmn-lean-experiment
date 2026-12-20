@@ -78,7 +78,7 @@ test("the feature file limit rejects a fourth file of one feature, counts a sub-
   assert.notDeepEqual(featureFileFindings([]), []);
 });
 
-test("no profile identifier appears in the kernel, a boundary package, the differential tests or the CIB runner", () => {
+test("no profile identifier appears in the kernel, a boundary package, the differential tests, the CIB runner or the platform but under a cited mark", () => {
   assert.deepEqual(profileLiteralFindings(), []);
 });
 
@@ -100,6 +100,38 @@ test("guard 7 reads a boundary package, the differential tests, a testkit and th
       "packages/engine-api/src/deploy.ts:1: profile identifier standard-1",
       "packages/temporal-host/testkit/fixture.ts:1: profile identifier standard-1",
       "runners/cibseven/src/main/java/Profiles.java:3: profile identifier standard-1",
+    ]);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("guard 7 reads the platform and excuses a literal there only under a mark citing a PLAN stage still to land", () => {
+  const root = mkdtempSync(path.join(tmpdir(), "profile-marks-"));
+  const write = (file: string, text: string): void => {
+    mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
+    writeFileSync(path.join(root, file), text);
+  };
+  const reason = "selects the catalog by profile identity";
+  try {
+    write("profiles/standard/profile.json", '{"id": "standard-1"}\n');
+    write("docs/PLAN.md", [
+      "## Mechanism tracks, then rows", "", "| Stage | Content |", "|---|---|", "| K0 core | x |", "| P1 platform | x |", "",
+      "## Landed stages", "", "| Stage | Landed |", "|---|---|", "| K0 core shape | 2026-12-06 |", "",
+    ].join("\n"));
+    write("platform/modules/a/src/unmarked.ts", 'export const p = "standard-1";\n');
+    write("platform/modules/a/src/uncited.ts", `// guard-exception(7): ${reason}\nexport const p = "standard-1";\n`);
+    write("platform/modules/a/src/unknown.ts", `// guard-exception(7): PLAN P9: ${reason}\nexport const p = "standard-1";\n`);
+    write("platform/modules/a/src/landed.ts", `// guard-exception(7): PLAN K0: ${reason}\nexport const p = "standard-1";\n`);
+    write("platform/modules/a/src/cited.ts", `// guard-exception(7): PLAN P1: ${reason}\nexport const p = "standard-1";\n`);
+    write("platform/apps/web/src/form.tsx", `export const f = <label>\n  {/* guard-exception(7): PLAN P1: ${reason} */}\n  <input placeholder="standard-1" />\n</label>;\n`);
+    write("packages/kernel/src/feature/seed.ts", `// guard-exception(7): PLAN P1: ${reason}\nexport const p = "standard-1";\n`);
+    assert.deepEqual(profileLiteralFindings(root).sort(), [
+      "packages/kernel/src/feature/seed.ts:2: profile identifier standard-1, and the kernel takes no guard-exception(7) mark",
+      "platform/modules/a/src/landed.ts:2: profile identifier standard-1, and its guard-exception(7) mark cites PLAN row K0, which has landed",
+      'platform/modules/a/src/uncited.ts:2: profile identifier standard-1, and its guard-exception(7) mark is not "PLAN <row>: <reason>"',
+      "platform/modules/a/src/unknown.ts:2: profile identifier standard-1, and its guard-exception(7) mark cites PLAN row P9, which PLAN's stage table does not carry",
+      "platform/modules/a/src/unmarked.ts:1: profile identifier standard-1",
     ]);
   } finally {
     rmSync(root, { recursive: true, force: true });

@@ -10,6 +10,7 @@ import { fileURLToPath } from "node:url";
 
 import { emptyInputFinding, normalizeSegment, pairKeyOf, TokenKind, tokenizeLean, tokenizeTypeScript } from "./kernel-guard-scan.ts";
 import { analyzeLeanSource } from "./lean-source-analysis.ts";
+import { landedStages, planStages } from "./shape-ledger.ts";
 import { sizeFindings } from "./source-measure.ts";
 import { typeScriptModuleSpecifiersFromSource } from "./platform-product-boundary.ts";
 
@@ -495,10 +496,8 @@ function profileCatalog(root: string): Readonly<{ identifiers: ReadonlySet<strin
 
 /**
  * The code guard 7 reads beyond the kernel: every other package's `src`, the differential package's tests, any `testkit`
- * directory of a package, and the CIB runner's production Java, whose strings and comments the TypeScript tokenizer
- * reads alike. The platform is not read yet: it compares a profile identifier to decide a feature
- * (`definition-deployment-service.ts`), which needs a catalog property the profile documents do not carry (PLAN P1,
- * after PD3).
+ * directory of a package, the CIB runner's production Java, whose strings and comments the TypeScript tokenizer reads
+ * alike, and every `src` tree of the platform.
  */
 function profileLiteralSources(root: string): string[] {
   const within = (directory: string, extension: string): string[] => (existsSync(directory) ? files(directory, extension) : []);
@@ -511,6 +510,7 @@ function profileLiteralSources(root: string): string[] {
     ...names.flatMap((name) => [...typeScript(path.join(packages, name, "src")), ...typeScript(path.join(packages, name, "testkit"))]),
     ...typeScript(path.join(packages, "differential", "test")),
     ...(existsSync(runners) ? readdirSync(runners).sort().flatMap((name) => within(path.join(runners, name, "src", "main", "java"), ".java")) : []),
+    ...typeScript(path.join(root, "platform")).filter((file) => path.relative(root, file).split(path.sep).includes("src")),
   ];
 }
 
@@ -519,21 +519,39 @@ function profileLiteralSources(root: string): string[] {
  * (the tokenizers drop comments, so prose naming a profile is not one) that equals an identifier the catalog declares
  * fails, in the kernel and in the code `profileLiteralSources` lists. A catalog that yields no identifier fails too
  * (guard 23), so the guard cannot pass by matching nothing.
+ *
+ * Outside the two kernels a literal may stand under a `guard-exception(7): PLAN <row>: <reason>` comment on its line or
+ * the line above, `<row>` a stage of PLAN's stage table that has not landed: the stage that removes it. A mark citing no
+ * row, a row PLAN does not carry or a landed one excuses nothing.
  */
 export function profileLiteralFindings(root = projectRoot): string[] {
   const { identifiers, problems } = profileCatalog(root);
   const catalogFindings = identifiers.size === 0
     ? [emptyInputFinding(7, "profile identifier in profiles/*/profile.json"), ...problems]
     : problems;
+  const plan = existsSync(path.join(root, "docs", "PLAN.md")) ? readFileSync(path.join(root, "docs", "PLAN.md"), "utf8") : "";
+  const stages = planStages(plan);
+  const landed = landedStages(plan);
   const within = (directory: string, extension: string): string[] => (existsSync(directory) ? files(directory, extension) : []);
-  const scanned: ReadonlyArray<readonly [string, typeof tokenizeLean]> = [
-    ...within(path.join(root, "Kernel"), ".lean").map((file) => [file, tokenizeLean] as const),
-    ...within(path.join(root, "packages", "kernel", "src"), ".ts").map((file) => [file, tokenizeTypeScript] as const),
-    ...profileLiteralSources(root).map((file) => [file, tokenizeTypeScript] as const),
+  const scanned: ReadonlyArray<readonly [string, typeof tokenizeLean, boolean]> = [
+    ...within(path.join(root, "Kernel"), ".lean").map((file) => [file, tokenizeLean, false] as const),
+    ...within(path.join(root, "packages", "kernel", "src"), ".ts").map((file) => [file, tokenizeTypeScript, false] as const),
+    ...profileLiteralSources(root).map((file) => [file, tokenizeTypeScript, true] as const),
   ];
-  const literalFindings = scanned.flatMap(([file, tokenize]) =>
-    tokenize(readFileSync(file, "utf8")).tokens
-      .filter((token) => token.kind === TokenKind.String && identifiers.has(token.text))
-      .map((token) => `${path.relative(root, file).split(path.sep).join("/")}:${token.line}: profile identifier ${token.text}`));
+  const literalFindings = scanned.flatMap(([file, tokenize, markable]) => {
+    const { tokens, comments } = tokenize(readFileSync(file, "utf8"));
+    return tokens.filter((token) => token.kind === TokenKind.String && identifiers.has(token.text)).flatMap((token) => {
+      const at = `${path.relative(root, file).split(path.sep).join("/")}:${token.line}: profile identifier ${token.text}`;
+      const mark = [token.line, token.line - 1].map((line) => /guard-exception\(7\):\s*(.*)$/u.exec(comments.get(line) ?? "")?.[1])
+        .find((found) => found !== undefined);
+      if (mark === undefined) return [at];
+      if (!markable) return [`${at}, and the kernel takes no guard-exception(7) mark`];
+      const [, row = "", reason = ""] = /^PLAN\s+(\S+):\s*(.*?)\s*(?:\*\/)?$/u.exec(mark.trim()) ?? [];
+      if (row === "" || reason.length < 10) return [`${at}, and its guard-exception(7) mark is not "PLAN <row>: <reason>"`];
+      if (!stages.has(row)) return [`${at}, and its guard-exception(7) mark cites PLAN row ${row}, which PLAN's stage table does not carry`];
+      if (landed.has(row)) return [`${at}, and its guard-exception(7) mark cites PLAN row ${row}, which has landed`];
+      return [];
+    });
+  });
   return [...catalogFindings, ...literalFindings];
 }
