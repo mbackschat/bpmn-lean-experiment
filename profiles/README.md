@@ -4,7 +4,7 @@ This directory contains the reviewed semantic-profile artifacts. A profile ident
 
 ## Artifact registry
 
-- [BPMN 2.0.2 standards profile](bpmn-2.0.2/README.md) binds every scenario and corpus model whose result needs no CIB option; its relationships select none.
+- [BPMN 2.0.2 standards profile](bpmn-2.0.2/README.md) binds every scenario and corpus model whose result needs no CIB option; its relationships select no option but the inert table (`inertExtensions`, filled by `CIB-AGR-0034` to `CIB-AGR-0038`).
 - [CIB Seven 2.2.0 cumulative profile](cibseven-2.2.0/README.md) binds every scenario and corpus model that needs a CIB option but not the scope-chain restriction; its relationships are the union of every retired per-variant profile's plus `CIB-INT-0007`, without `CIB-EXT-0020`.
 - [CIB Seven 2.2.0 scope-chain profile](cibseven-2.2.0-scope-chain/README.md) is the cumulative profile plus `CIB-EXT-0020`, whose User Task submission restriction is exclusive with the root install of `CIB-EXT-0005`; it binds the scenarios and models whose account selects it.
 
