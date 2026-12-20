@@ -279,8 +279,9 @@ open Kernel
 
 /-! ## D9's premise, from `Laws.AdmissionRegistry.silent_of_admit`
 
-The statements K5b makes for a program that declares no listener (listener design D9), on an admitted program, and
-those of a Call's begin and return, from `Laws.AdmissionRegistry.processSilent_of_admit`. -/
+The proofs that rest on today's admission fact (listener design D9), under which every execution listener is refused,
+on an admitted program, and those of a Call's begin and return, from `Laws.AdmissionRegistry.processSilent_of_admit`.
+K5b states its listener units generic over the listener list. -/
 
 /-- `Proofs.Step.exclusiveArrival` on an admitted program, whose listeners, take listeners among them, are silent. -/
 theorem registered_exclusiveArrival {ctx : Ctx} (admitted : AdmissionRegistry.admit ctx.program = none) (unit : UnitKey)

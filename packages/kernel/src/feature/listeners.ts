@@ -3,8 +3,8 @@
  * runs: its host runs it (`HostRequestTag.Listener`), and the answer's variable operations apply in order from the scope
  * occurrence its element runs in (`VariableOp`, Data's `applyOps`), and its BPMN error is raised from the occurrence as
  * its host. A program that
- * declares no listener asks nothing and changes nothing (`Listened.Silent`), which is what K5b states (listener design
- * D9).
+ * declares no listener asks nothing and changes nothing (`Listened.Silent`), today's admission fact (listener design
+ * D9); K5b states its listener units generic over the listener list.
  */
 import {
   assertNever, type CalledProcess, compareStrings, type ElementId, type ExecutionListener, type Flow, type FlowId, programExecutionListeners, programFlow, programItemScope, type Program,

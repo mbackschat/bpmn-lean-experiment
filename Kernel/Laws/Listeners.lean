@@ -12,7 +12,9 @@ variable operations, which Data applies, each answer's keeping it and a frame re
 `Frames`), for every operation list (R-48, R-67), and one queued
 raise of a begun occurrence as its own host, or of a flow's take where its token stood (`ListenersOps`). A request for a
 host's answer is no outcome, so it keeps everything. A program that declares no listener runs none (`listen_silent`,
-`take_silent`), which is what K5b states (listener design D9).
+`take_silent`): today's admission fact (listener design D9), under which every execution listener is refused. K5b
+states its listener units generic over the listener list; the silence premise serves only proofs that rest on today's
+admission, such as `Proofs.Step.registered_callInputsAvailable`.
 -/
 
 @[expose] public section
@@ -264,8 +266,8 @@ theorem calledEnd_silent {ctx : Ctx} {hooks : Feature.Listeners.ListenersHooks} 
   simp only [empty, Feature.Listeners.runAt]
   rfl
 
-/-- A flow that declares no take listener runs none, so its arrival is what it was: the premise K5b states its units
-under (D9), which each arrival discharges here. -/
+/-- A flow that declares no take listener runs none, so its arrival is what it was: the premise of the proofs that rest
+on today's admission (D9), which each arrival discharges here. -/
 theorem take_silent {ctx : Ctx} {hooks : Feature.Listeners.ListenersHooks} {flow : FlowId} {scope : ScopeOccurrenceId}
     {source : Option FlowSource} {state : State} (none : ∀ flow record, ctx.program.flow? flow = some record → record.listeners = []) :
     Feature.Listeners.take hooks ctx flow scope source state = .ok (state, .silent) := by
@@ -276,8 +278,8 @@ theorem take_silent {ctx : Ctx} {hooks : Feature.Listeners.ListenersHooks} {flow
     rw [none _ _ found]
     rfl
 
-/-- Listeners is silent for a program that declares no listener: the premise K5b states its units under (D9), which
-each begin and completion discharges here. -/
+/-- Listeners is silent for a program that declares no listener: the premise of the proofs that rest on today's
+admission (D9), which each begin and completion discharges here. -/
 theorem listen_silent {ctx : Ctx} {hooks : Feature.Listeners.ListenersHooks} {occurrence : Occurrence}
     {leave : Option Leave} {carried : List WriteEvent} {state : State} (none : ∀ id, ctx.program.executionListeners id = []) :
     Feature.Listeners.listen hooks ctx occurrence leave carried state = .ok (state, .silent) := by
