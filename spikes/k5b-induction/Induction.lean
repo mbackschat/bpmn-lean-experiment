@@ -595,13 +595,18 @@ theorem offered_signal {hooks : Hooks} {ctx : Ctx} {c : Cl} {k : UnitKey} {sig :
 end Concrete
 
 
-/-! ## Part 3: the risk-bearing premise evaluated on B9 (Lean kernel)
+/-! ## Part 3: the risk-bearing premise evaluated on the witnesses (Lean kernel)
 
-Not a proof: the Lean kernel run on the witnesses, to show the premise `Square` asks is the one that holds there. From
-the start closure of `b9-one` (CE1) and `b9-both` (two nonempty drains), every maximal run of the system above is
-enumerated (each offered action at each step), every pair of distinct offered actions at every reachable configuration
-is checked in `ofStretches`' form (both orders, each unit followed by its own forced stretch), and every metered run is
-enumerated at each fuel. Run from the repository root: `./scripts/lake.sh env lean spikes/k5b-induction/Induction.lean`. -/
+Not a proof: the Lean kernel run on the witnesses, to show the premise `Square` asks is the one that holds there. For the
+start closure of `b9-one` (CE1) and `b9-both` (two nonempty drains), the command closures of `m12-two` and `m12-nested`
+(gate 1's one-sided pairs) and the last command closures of B8's witnesses, every configuration the system reaches is
+visited once (memoized by its log-free fingerprint): the charged lengths and ends of every complete run, every pair of
+distinct offered actions checked as `Square` asks (`x`, `x`'s stretch until `y` is offered again, `y`, `y`'s stretch;
+against `y;fy;x;fx` (`ofStretches`), else any run of the same length, searched), and the metered outcome over every
+schedule at fuels around the charged length, beside `Step.step` at the same `closureSteps`. Ends compare by a fingerprint
+(status, queue, token and transition keys, journal length, position counter, round, host observation), not by full
+state equality, which `State` does not decide. Run from the repository root:
+`./scripts/lake.sh env lean spikes/k5b-induction/Induction.lean`. -/
 
 namespace B9Check
 
@@ -667,6 +672,10 @@ partial def metered (program : Program) (ctx : Ctx) (F : Nat) (c : Cl) (memo : S
         | none => ((r ++ ["fail"]).eraseDups, memo)
     (r, memo.insert key r)
 
+/-- What `Inert` compares: the fingerprint, the draining batch dropped while nothing is queued. -/
+def inertKey (program : Program) (c : Cl) : String :=
+  if c.state.queuedSignals.isEmpty then fingerprint program { c with draining := none } else fingerprint program c
+
 /-- The charged lengths of every complete run from `c`, and its ends, memoized: exhaustive over the system. -/
 partial def lengths (program : Program) (ctx : Ctx) (c : Cl) (memo : Std.HashMap String (List Nat × List String)) :
     (List Nat × List String) × Std.HashMap String (List Nat × List String) :=
@@ -675,7 +684,7 @@ partial def lengths (program : Program) (ctx : Ctx) (c : Cl) (memo : Std.HashMap
   | some r => (r, memo)
   | none =>
     let (r, memo) := match offers Registry.hooks ctx c with
-      | [] => (([0], [key]), memo)
+      | [] => (([0], [inertKey program c]), memo)
       | os => os.foldl (init := (([], []), memo)) fun ((ls, es), memo) a => match run Registry.hooks ctx a c with
         | some c' => let ((ls', es'), memo) := lengths program ctx c' memo
           (((ls ++ ls'.map (· + 1)).eraseDups, (es ++ es').eraseDups), memo)
@@ -710,10 +719,6 @@ def runs (ctx : Ctx) : Cl → List Action → Except String Cl
       | none => .error s!"{actText a} failed"
     else .error s!"{actText a} not offered"
 
-/-- What `Inert` compares: the fingerprint, the draining batch dropped while nothing is queued. -/
-def inertKey (program : Program) (c : Cl) : String :=
-  if c.state.queuedSignals.isEmpty then fingerprint program { c with draining := none } else fingerprint program c
-
 /-- The `inertKey`s of every configuration `n` actions from `c`, over every schedule, memoized. -/
 partial def reach (program : Program) (ctx : Ctx) (n : Nat) (c : Cl) (memo : Std.HashMap (String × Nat) (List String)) :
     List String × Std.HashMap (String × Nat) (List String) :=
@@ -728,6 +733,12 @@ partial def reach (program : Program) (ctx : Ctx) (n : Nat) (c : Cl) (memo : Std
         | some c' => let (r', memo) := reach program ctx n c' memo; ((r ++ r').eraseDups, memo)
         | none => (r, memo)
     (r, memo.insert key r)
+
+/-- A run of `n` actions from `c` ending `inertKey`-equal to `target`, if any (the searched `qs`). -/
+partial def findPath (program : Program) (ctx : Ctx) (target : String) : Nat → Cl → Option (List Action)
+  | 0, c => if inertKey program c == target then some [] else none
+  | n + 1, c => (offers Registry.hooks ctx c).findSome? fun a =>
+    (run Registry.hooks ctx a c).bind fun c' => (findPath program ctx target n c').map (a :: ·)
 
 /-- `Square`'s premise at `c` for `x`, `y`, with `ps := fx ++ y :: fy` (`x`'s forced stretch, `y`, `y`'s): `y`
 succeeds, and some run of `|ps|` actions after `y` ends `Inert`-equal to `x;ps`'s end. The canonical `qs := fy ++ x :: fx`
@@ -748,9 +759,9 @@ def square (program : Program) (ctx : Ctx) (c : Cl) (x y : Action) : Except Stri
     if fingerprint program m == fingerprint program m' then return s!"closed canonical {shown}"
     if inertKey program m == inertKey program m' then return s!"closed canonical (Inert) {shown}"
   | .error _ => pure ()
-  let (ends, _) := reach program ctx ps.length b {}
-  if ends.contains (inertKey program m) then .ok s!"closed searched {shown}"
-  else .error s!"OPEN {shown}"
+  match findPath program ctx (inertKey program m) ps.length b with
+  | some qs => .ok s!"closed searched {shown} = {actText y};{qs.map actText}"
+  | none => .error s!"OPEN {shown}"
 
 /-- The premise at every pair of distinct offered actions of every reachable configuration, each configuration once
 (by its log-free fingerprint): the pairs' verdicts and the number of configurations visited. -/
@@ -791,7 +802,9 @@ def check (name : String) (at_ : Nat) (fuels : List Nat) : IO Unit := do
     | .error _ => throw (IO.userError s!"{name}: opening failed")
   let ((ls, ends), visited) := lengths program ctx c0 {}
   IO.println s!"== {name} stimulus {at_}: {visited.size} configurations (exhaustive, memoized), complete-run lengths {ls}, {ends.length} distinct ends{if ends.contains "FAIL" then " (a FAIL among them)" else ""}"
-  if ends.length != 1 then throw (IO.userError s!"{name}: ends differ")
+  if ends.length != 1 then
+    for e in ends do IO.println s!"   END {e.take 3000}"
+    throw (IO.userError s!"{name}: ends differ")
   let (_, sq) := squares program ctx c0 {} #[]
   let closed := sq.filter (·.startsWith "closed")
   let opens := sq.filter (·.startsWith "OPEN")
@@ -804,6 +817,9 @@ def check (name : String) (at_ : Nat) (fuels : List Nat) : IO Unit := do
   for t in (sq.toList.filter fun t => t.startsWith "closed searched").eraseDups.take 3 do IO.println s!"   {t.take 700}"
   for t in (opens ++ others).toList.take 4 do IO.println s!"   ! {t.take 700}"
   let mut memo : Std.HashMap (String × Nat) (List String) := {}
+  let fuels := match fuels, ls with
+    | [], [n] => [0, 1, n - 1, n, n + 1]
+    | _, _ => fuels
   for F in fuels do
     let (outs, memo') := metered program ctx F c0 memo
     memo := memo'
@@ -820,6 +836,11 @@ def check (name : String) (at_ : Nat) (fuels : List Nat) : IO Unit := do
   check "b9-both" 0 [0, 1, 8, 9, 10]
   check "m12-two" 1 [0, 1, 22, 23, 24, 25, 26]
   check "m12-nested" 1 [0, 1, 31, 32, 33]
+  -- B8's witnesses (`spikes/k5b-relation/B8Check.lean`): the last command's closure, fuels around its charged length.
+  check "YZW-71" 5 []
+  check "ZYW-71" 5 []
+  check "c-deep" 5 []
+  check "b8-waitZ-YZW-plain" 6 []
   IO.println "CHECK DONE"
 
 end B9Check
