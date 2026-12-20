@@ -44,6 +44,12 @@ namespace Kernel.Proofs.Concurrency
 
 open Kernel
 
+/-- The global breadth minimum when it is a group root: the kernel's interruption of a draining batch (B8). -/
+def rootFirst (s : State) : List Step.Enabled :=
+  match Step.firstBreadth s.queuedSignals with
+  | some (u, sig) => if Laws.Step.grouped u then [.signal u sig (Step.batchOf u)] else []
+  | none => []
+
 /-- A unit of the closure relation, what a closure runs next under any pick (probe P18's `KUnit`, with its later layer's
 apart): a queued signal or token by its key, a scope occurrence's idle check by its identifier, the round of every join
 ready at rest, which is a function of the state and so names nothing, and the instance's completion. -/
@@ -54,9 +60,11 @@ inductive ClosureUnit where
   | round
   | finish
 
-/-- The signal batch a run drains after running `unit`: a signal's batch (`Step.batchOf`), none after any other unit. -/
+/-- The signal batch a run drains after running `unit`: a signal's batch (`Step.batchOf`), none after a group root
+(`Laws.Step.grouped`), after which the kernel runs the global breadth minimum, not the root's batch (B8, M15), and none
+after any other unit. -/
 def ClosureUnit.draining : ClosureUnit → Option UnitKey
-  | .signal key => some (Step.batchOf key)
+  | .signal key => if Laws.Step.grouped key then none else some (Step.batchOf key)
   | _ => none
 
 /-- Whether the unit `enabled` of `Step.enabledUnits` is `unit`. -/
@@ -80,7 +88,8 @@ def fireRound (hooks : Hooks) (ctx : Ctx) : List SlotKey → State → Except Fa
 /-- What `unit` runs on `state`, with the unit keys of its micro-steps in run order, or `none` when `unit` is not enabled
 there, the run draining the signal batch `draining`. Layer 0 is `Step.enabledUnits` (K3): signal batches before every
 token and idle check, a batch whole in breadth order, then every queued token and every idle check (`Step.idleChecks`),
-each run as `Step.settle` runs it (`Step.runEnabled`). Once none is enabled, the joins ready there fire as one round
+each run as `Step.settle` runs it (`Step.runEnabled`); and the group root that is the global breadth minimum
+(`rootFirst`), which the kernel's order runs while another batch drains (B8). Once none is enabled, the joins ready there fire as one round
 (`Step.readyJoins`, `fireRound`), a failing offer failing the round; once none is ready, the instance completes when its
 root is idle (`Step.settle`'s last branch). `orderInvariant` admits any pick of layer 0 (KD3), so the relation picks any
 enabled unit where `Step.settle` picks one, and the round is enabled alone, so nothing picks among its joins (DC16).
@@ -90,7 +99,7 @@ enters again after every unit but the instance's completion, which it returns as
 states are `settle`'s own, field by field, which `SettleRuns` needs. -/
 def fire (hooks : Hooks) (ctx : Ctx) (draining : Option UnitKey) (unit : ClosureUnit) (state : State) :
     Option (Except Failure (List UnitKey × State)) :=
-  let enabled := Step.enabledUnits state draining (Step.idleChecks state)
+  let enabled := Step.enabledUnits state draining (Step.idleChecks state) ++ rootFirst state
   match unit with
   | .round =>
     if enabled.isEmpty then
@@ -439,11 +448,50 @@ theorem fireRound_nil {hooks : Hooks} {ctx : Ctx} {slots : List SlotKey} {s afte
       obtain ⟨⟨_, _⟩, _, ran⟩ := Laws.Step.bind_ok ran
       cases ran
 
+/-- A group root `rootFirst` offers is the queued global breadth minimum. -/
+theorem mem_rootFirst {s : State} {e : Step.Enabled} (member : e ∈ rootFirst s) :
+    ∃ u sig, e = .signal u sig (Step.batchOf u) ∧
+      (Step.firstBreadth s.queuedSignals = some (u, sig) ∧ Laws.Step.grouped u = true) := by
+  unfold rootFirst at member
+  split at member
+  · rename_i u sig first
+    split at member
+    · rename_i g
+      exact ⟨u, sig, List.mem_singleton.mp member, first, g⟩
+    · cases member
+  · cases member
+
+/-- What the relation offers is queued, as `Laws.Step.mem_enabledUnits` reads `Step.enabledUnits`'s offers. -/
+theorem mem_offered {s : State} {d : Option UnitKey} {idle : List ScopeOccurrence} {e : Step.Enabled}
+    (member : e ∈ Step.enabledUnits s d idle ++ rootFirst s) :
+    match e with
+    | .signal unit next _ => s.queuedSignals[unit]? = some next
+    | .token unit token => s.queuedTokens[unit]? = some token ∧ Step.firstBreadth s.queuedSignals = none
+    | .idle scope => scope ∈ idle := by
+  rcases List.mem_append.mp member with inUnits | inRoot
+  · have listed := Laws.Step.mem_enabledUnits inUnits
+    cases e <;> exact listed
+  · obtain ⟨u, sig, same, picked⟩ := mem_rootFirst inRoot
+    subst same
+    exact Laws.Step.firstBreadth_mem picked.1
+
+/-- `rootFirst` offers a root only where a signal is queued, so `enabledUnits` offers one too. -/
+theorem offered_isEmpty (s : State) (d : Option UnitKey) (idle : List ScopeOccurrence) :
+    (Step.enabledUnits s d idle ++ rootFirst s).isEmpty = (Step.enabledUnits s d idle).isEmpty := by
+  cases r : rootFirst s with
+  | nil => simp
+  | cons e rest =>
+    obtain ⟨u, sig, -, picked⟩ := mem_rootFirst (r ▸ List.mem_cons_self : e ∈ rootFirst s)
+    obtain ⟨-, nonempty, -⟩ := Laws.Step.enabled_heads (d := d) (idle := idle) (Laws.Step.firstBreadth_mem picked.1)
+    cases h : Step.enabledUnits s d idle with
+    | nil => exact absurd h nonempty
+    | cons _ _ => simp
+
 /-- What a unit of the closure relation runs: an enabled unit by `Step.runEnabled`, its reach reports then emptied, or,
 once none is enabled, the round of the joins ready there or the instance's completion. -/
 theorem fire_cases {hooks : Hooks} {ctx : Ctx} {d : Option UnitKey} {unit : ClosureUnit} {s after : State}
     {keys : List UnitKey} (fired : fire hooks ctx d unit s = some (.ok (keys, after))) :
-    (∃ e ∈ Step.enabledUnits s d (Step.idleChecks s), unit.names e = true ∧
+    (∃ e ∈ Step.enabledUnits s d (Step.idleChecks s) ++ rootFirst s, unit.names e = true ∧
       ∃ key left, keys = [key] ∧ Step.runEnabled hooks ctx e s = .ok (key, left) ∧ after = { left with reporting := [] }) ∨
     ((Step.enabledUnits s d (Step.idleChecks s)).isEmpty = true ∧
       ((∃ slots, Step.readyJoins hooks ctx s = .ok slots ∧ fireRound hooks ctx slots s = .ok (keys, after)) ∨
@@ -454,6 +502,7 @@ theorem fire_cases {hooks : Hooks} {ctx : Ctx} {d : Option UnitKey} {unit : Clos
     dsimp only [fire] at fired
     split at fired
     · rename_i empty
+      rw [offered_isEmpty] at empty
       split at fired
       · cases fired
       · cases fired
@@ -471,7 +520,9 @@ theorem fire_cases {hooks : Hooks} {ctx : Ctx} {d : Option UnitKey} {unit : Clos
         | ok =>
           rw [made] at fired
           cases fired
-          exact .inr ⟨(Bool.and_eq_true _ _ ▸ ready).1, .inr (by simp)⟩
+          have empty := (Bool.and_eq_true _ _ ▸ ready).1
+          rw [offered_isEmpty] at empty
+          exact .inr ⟨empty, .inr (by simp)⟩
       · cases fired
     · cases fired
   | signal | token | idle => exact .inl (fire_enabled fired)
@@ -486,7 +537,7 @@ theorem fire_keeps {hooks : Hooks} {ctx : Ctx} {P : State → Prop}
     {keys : List UnitKey} (holds : P s) (fired : fire hooks ctx d unit s = some (.ok (keys, after))) : P after := by
   rcases fire_cases fired with ⟨e, member, _, ⟨key, left, _, ran, rfl⟩⟩ | ⟨_, ⟨_, _, ran⟩ | ⟨_, stepped⟩⟩
   · refine cleared _ (kept key s left holds ?_)
-    have listed := Laws.Step.mem_enabledUnits member
+    have listed := mem_offered member
     cases e with
     | signal =>
       obtain ⟨same, stepped⟩ := Laws.Step.runEnabled_signal ran
@@ -555,25 +606,39 @@ theorem fire_pending {waits : Work → Bool} {hooks : Hooks} (obligations : Wait
     have establishes := establishes key (.head _)
     have carried : ∀ k o, CompletionAt s k o → WaitingTask waits ctx.program s o → k ≠ key →
         unit.draining = some (Step.batchOf k) ∧ CompletionAt after k o ∧ HoldsItem after o ∧
-          Shape after (some (Step.batchOf k)) k := by
+          Shape after (some (Step.batchOf k)) k ∧ Before after k := by
       intro k o queued waiting other
-      obtain ⟨⟨⟨signal, named'⟩, sameBatch⟩, kept⟩ :=
-        pending_runEnabled obligations pending quiet enabled ran queued waiting other
-      subst e
-      refine ⟨?_, kept⟩
-      cases unit with
-      | signal key0 =>
-        simp only [ClosureUnit.names, beq_iff_eq] at named
-        rw [ClosureUnit.draining, named, sameBatch]
-      | token => simp [ClosureUnit.names] at named
-      | idle => simp [ClosureUnit.names] at named
-      | round => simp [ClosureUnit.names] at named
-      | finish => simp [ClosureUnit.names] at named
+      rcases List.mem_append.mp enabled with listed | root
+      · obtain ⟨⟨⟨signal, named'⟩, sameBatch, ungrouped⟩, kept⟩ :=
+          pending_runEnabled obligations pending quiet listed ran queued waiting other
+        subst e
+        refine ⟨?_, kept⟩
+        cases unit with
+        | signal key0 =>
+          simp only [ClosureUnit.names, beq_iff_eq] at named
+          subst named
+          simp [ClosureUnit.draining, ungrouped, sameBatch]
+        | token => simp [ClosureUnit.names] at named
+        | idle => simp [ClosureUnit.names] at named
+        | round => simp [ClosureUnit.names] at named
+        | finish => simp [ClosureUnit.names] at named
+      · -- a group root runs only as the global minimum, which `Before` puts after every waiting completion
+        exfalso
+        obtain ⟨u, sig, picks, ⟨first, isRoot⟩⟩ := mem_rootFirst root
+        subst picks
+        obtain ⟨same, -⟩ := Laws.Step.runEnabled_signal ran
+        subst same
+        obtain ⟨-, -, before⟩ := pending k o queued waiting
+        obtain ⟨_, _, _, found⟩ := queued
+        obtain ⟨-, -, ungrouped, -⟩ := before _ sig (Laws.Step.firstBreadth_mem first) (Ne.symm other)
+          (Laws.Step.firstBreadth_least first found other)
+        rw [isRoot] at ungrouped
+        cases ungrouped
     refine ⟨⟨fun k o queued waiting => ?_, (runEnabled_quiet obligations ran :)⟩,
       fun k o queued waiting other => (carried k o queued waiting (by simpa using other)).2.2.1⟩
     by_cases before : CompletionAt s k o ∧ WaitingTask waits ctx.program s o ∧ k ≠ key
-    · obtain ⟨draining, _, holds, shape⟩ := carried k o before.1 before.2.1 before.2.2
-      exact ⟨holds, draining ▸ shape⟩
+    · obtain ⟨draining, _, kept⟩ := carried k o before.1 before.2.1 before.2.2
+      exact ⟨kept.1, draining ▸ kept.2.1, kept.2.2⟩
     · exact establishes k o queued waiting before
   · have quietAfter : Quiet after := fireRound_keeps (P := Quiet) (fun _ _ _ _ _ _ fired => by
       cases Laws.Step.fireJoin_ok fired with

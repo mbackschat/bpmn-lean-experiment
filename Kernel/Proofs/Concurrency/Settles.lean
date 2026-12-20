@@ -20,20 +20,20 @@ namespace Kernel.Proofs.Concurrency
 open Kernel
 
 /-- The closure relation admits `Step.settle`'s pick in `s` while the signal batch `d` drains: the signal `settle` runs
-is enabled, so its batch drains or none does; a scope occurrence is known by its identifier; a join that fires runs under
+is offered, enabled under its batch or none, or as the global minimum where it is a group root (`rootFirst`); a scope occurrence is known by its identifier; a join that fires runs under
 a unit key no queued signal has; and the instance's completion stops it. -/
 structure Picks (hooks : Hooks) (ctx : Ctx) (d : Option UnitKey) (s : State) : Prop where
   signal : ∀ unit next, Step.firstBreadth s.queuedSignals = some (unit, next) →
-    .signal unit next (Step.batchOf unit) ∈ Step.enabledUnits s d (Step.idleChecks s)
+    .signal unit next (Step.batchOf unit) ∈ Step.enabledUnits s d (Step.idleChecks s) ++ rootFirst s
   scopes : Laws.State.ScopesKeyed s.scopeMap
   joins : ∀ slot key after, Step.fireJoin hooks ctx slot s = .ok (key, after) → s.queuedSignals[key]? = none
   completes : ∀ after, Step.microStep hooks ctx (.ofRoot (.idle [])) (.idle State.root) none State.root
     (fun state => .ok (Step.endInstance ctx.positionLe .completed none state)) s = .ok after → after.status ≠ .running
 
-/-- The signal batch the closure relation drains after `Step.settle` ran `key` in `s`: a queued signal's, none after any
-other unit (`ClosureUnit.draining`). -/
+/-- The signal batch the closure relation drains after `Step.settle` ran `key` in `s`: a queued signal's unless it is a
+group root, none after any other unit (`ClosureUnit.draining`). -/
 def drains (s : State) (key : UnitKey) : Option UnitKey :=
-  if (s.queuedSignals[key]?).isSome then some (Step.batchOf key) else none
+  if (s.queuedSignals[key]?).isSome then (if Laws.Step.grouped key then none else some (Step.batchOf key)) else none
 
 /-- A state that queues no signal names none. -/
 theorem unsignalled_key {s : State} (unsignalled : Step.firstBreadth s.queuedSignals = none) (key : UnitKey) :
@@ -41,15 +41,19 @@ theorem unsignalled_key {s : State} (unsignalled : Step.firstBreadth s.queuedSig
   rw [Std.ExtTreeMap.toList_eq_nil_iff.mp (Laws.Step.firstBreadth_eq_none.mp unsignalled)]
   simp
 
+/-- A state that queues no signal offers no group root. -/
+theorem rootFirst_unsignalled {s : State} (unsignalled : Step.firstBreadth s.queuedSignals = none) : rootFirst s = [] := by
+  unfold rootFirst; rw [unsignalled]
+
 /-- An enabled unit a closure unit names, and no other enabled unit does, runs as `Step.runEnabled` runs it. -/
 theorem fire_of_enabled {hooks : Hooks} {ctx : Ctx} {d : Option UnitKey} {unit : ClosureUnit} {s left : State}
     {key : UnitKey} {e : Step.Enabled} (layer : unit ≠ .round ∧ unit ≠ .finish)
-    (member : e ∈ Step.enabledUnits s d (Step.idleChecks s)) (named : unit.names e = true)
-    (sole : ∀ e' ∈ Step.enabledUnits s d (Step.idleChecks s), unit.names e' = true → e' = e)
+    (member : e ∈ Step.enabledUnits s d (Step.idleChecks s) ++ rootFirst s) (named : unit.names e = true)
+    (sole : ∀ e' ∈ Step.enabledUnits s d (Step.idleChecks s) ++ rootFirst s, unit.names e' = true → e' = e)
     (ran : Step.runEnabled hooks ctx e s = .ok (key, left)) :
     fire hooks ctx d unit s = some (.ok ([key], { left with reporting := [] })) := by
-  have found : (Step.enabledUnits s d (Step.idleChecks s)).find? unit.names = some e := by
-    cases got : (Step.enabledUnits s d (Step.idleChecks s)).find? unit.names with
+  have found : (Step.enabledUnits s d (Step.idleChecks s) ++ rootFirst s).find? unit.names = some e := by
+    cases got : (Step.enabledUnits s d (Step.idleChecks s) ++ rootFirst s).find? unit.names with
     | none => exact absurd named (List.find?_eq_none.mp got e member)
     | some e' => rw [sole e' (List.mem_of_find?_eq_some got) (List.find?_some got)]
   cases unit with
@@ -97,13 +101,23 @@ theorem fire_of_picked {hooks : Hooks} {ctx : Ctx} (ordered : ctx.program.option
     refine ⟨.signal key, by simp [ClosureUnit.draining, drains, Laws.Step.firstBreadth_mem first],
       fire_of_enabled ⟨by simp, by simp⟩ (picks.signal _ _ first) (by simp [ClosureUnit.names])
       (fun e' member named => ?_) ran⟩
-    obtain ⟨p, _, head⟩ := (Laws.Step.enabled_heads (Laws.Step.firstBreadth_mem first)).1 e' member
-    subst head
-    have same : key = p.1 := by simpa [ClosureUnit.names] using named
-    subst same
-    have queued : s.queuedSignals[p.1]? = some p.2 := Laws.Step.mem_enabledUnits member
-    rw [Laws.Step.firstBreadth_mem first] at queued
-    rw [Option.some.inj queued]
+    cases e' with
+    | token | idle => cases named
+    | signal other sig batch =>
+      have queued : s.queuedSignals[other]? = some sig := mem_offered member
+      have same : key = other := by simpa [ClosureUnit.names] using named
+      subst same
+      rw [Laws.Step.firstBreadth_mem first] at queued
+      cases Option.some.inj queued
+      rcases List.mem_append.mp member with listed | root
+      · obtain ⟨p, _, head⟩ := (Laws.Step.enabled_heads (Laws.Step.firstBreadth_mem first)).1 _ listed
+        simp only [Step.Enabled.signal.injEq] at head
+        obtain ⟨atHead, -, batched⟩ := head
+        rw [batched, ← atHead]
+      · obtain ⟨u, sig', same, -⟩ := mem_rootFirst root
+        simp only [Step.Enabled.signal.injEq] at same
+        obtain ⟨atRoot, -, batched⟩ := same
+        rw [batched, ← atRoot]
   | token other token =>
     obtain ⟨unsignalled, next⟩ := picked
     obtain ⟨own, _⟩ := Laws.Step.runEnabled_token ran
@@ -113,9 +127,9 @@ theorem fire_of_picked {hooks : Hooks} {ctx : Ctx} (ordered : ctx.program.option
     refine ⟨.token key, by simp [ClosureUnit.draining, drains, unsignalled_key unsignalled],
       fire_of_enabled (e := .token key token) ⟨by simp, by simp⟩ ?_ (by simp [ClosureUnit.names])
       (fun e' member named => ?_) ran⟩
-    · rw [enabled_unsignalled unsignalled]
+    · rw [enabled_unsignalled unsignalled, rootFirst_unsignalled unsignalled, List.append_nil]
       exact List.mem_append_left _ (List.mem_map.mpr ⟨(key, token), Std.ExtTreeMap.mem_toList_iff_getElem?_eq_some.mpr queued, by simp⟩)
-    · have inside := Laws.Step.mem_enabledUnits member
+    · have inside := mem_offered member
       cases e' with
       | signal | idle => cases named
       | token other =>
@@ -131,9 +145,9 @@ theorem fire_of_picked {hooks : Hooks} {ctx : Ctx} (ordered : ctx.program.option
     refine ⟨.idle scope.id, by simp [ClosureUnit.draining, drains, unsignalled_key unsignalled],
       fire_of_enabled (e := .idle scope) ⟨by simp, by simp⟩ ?_ (by simp [ClosureUnit.names])
       (fun e' member named => ?_) ran⟩
-    · rw [enabled_unsignalled unsignalled]
+    · rw [enabled_unsignalled unsignalled, rootFirst_unsignalled unsignalled, List.append_nil]
       exact List.mem_append_right _ (List.mem_map.mpr ⟨scope, checked, by simp⟩)
-    · have inside := Laws.Step.mem_enabledUnits member
+    · have inside := mem_offered member
       cases e' with
       | signal | token => cases named
       | idle other =>
@@ -228,7 +242,7 @@ theorem settle_runs {hooks : Hooks} {program : Program} {input : Input} {ctx : C
       cases unit with
       | round => simp [fire, refused]
       | finish => simp [fire, busy]
-      | signal | token | idle => simp [fire, rested]
+      | signal | token | idle => simp [fire, rested, rootFirst_unsignalled unsignalled]
     · have running : state.status = .running := by cases stepped <;> assumption
       have admitted := picks _ _ _ holds running
       rcases after with ⟨completion, stays, _, finished⟩ | ⟨_, _, later, next⟩
@@ -238,7 +252,7 @@ theorem settle_runs {hooks : Hooks} {program : Program} {input : Input} {ctx : C
         rw [fixed] at ended unidle refused
         have fired : fire hooks ctx d .finish state = some (.ok ([.ofRoot (.idle [])], left)) := by
           dsimp only [fire]
-          rw [enabled_rested ordered unsignalled untokened unidle]
+          rw [enabled_rested ordered unsignalled untokened unidle, rootFirst_unsignalled unsignalled, List.append_nil]
           simp only [List.isEmpty_nil, root, Bool.and_self, ↓reduceIte, refused, ended, Except.map]
         exact ⟨none, .step running fired (.refl _ _ _), .inl (admitted.completes _ ended)⟩
       · obtain ⟨more, again, picked⟩ := next
@@ -255,7 +269,7 @@ theorem settle_runs {hooks : Hooks} {program : Program} {input : Input} {ctx : C
               (fires _ _ _ _ _ _ holds running joined) again
           have fired : fire hooks ctx d .round state = some (.ok (key :: keys, mid)) := by
             dsimp only [fire]
-            rw [enabled_rested ordered unsignalled untokened unidle, ready]
+            rw [enabled_rested ordered unsignalled untokened unidle, rootFirst_unsignalled unsignalled, List.append_nil, ready]
             simp only [List.isEmpty_nil, ↓reduceIte, fireRound, Laws.State.isRunning_iff.mpr running, Bool.not_true, Bool.false_eq_true, joined,
               later, bind, Except.bind, pure, Except.pure]
           rcases rest with ⟨stopped, left_⟩ | ⟨clean, held, fuel', later⟩
