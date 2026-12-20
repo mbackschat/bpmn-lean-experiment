@@ -589,15 +589,12 @@ theorem waiting_coherent {run : MultiInstanceRun} {instances : List Iteration}
     (waiting : ∀ slot ∈ instances, slot = .waiting) (keyed : run.iterations = Iteration.slotsOf instances)
     (begun : run.begun = 0) (completed : run.completed = 0) (terminated : run.terminated = 0) (active : run.active = ∅) (idle : run.awaiting = ∅) :
     Coherent run := by
-  cases run with
-  | mk scope element occurrence members strings iterations b c t a results awaiting =>
-    simp only at keyed begun completed terminated active idle
-    subst keyed begun completed terminated active idle
-    have coherent := waitingFor_coherent ⟨scope, element, occurrence, members, strings, ∅, 0, 0, 0, ∅, results, ∅⟩
-      instances.length rfl
-    rw [waitingFor_eq, ← List.eq_replicate_iff.mpr ⟨rfl, waiting⟩] at coherent
-    exact ⟨coherent.dense, coherent.waiting, coherent.running, coherent.compact, coherent.counted, coherent.ended,
-      coherent.begun, coherent.under, coherent.awaits⟩
+  have coherent := waitingFor_coherent run instances.length idle
+  rw [waitingFor_eq, ← List.eq_replicate_iff.mpr ⟨rfl, waiting⟩] at coherent
+  cases run
+  simp only at keyed begun completed terminated active
+  subst keyed begun completed terminated active
+  exact coherent
 
 /-- Setting the waiting instance `index` to `slot` adds `slot` to the instances that a predicate false of a waiting
 one counts. -/

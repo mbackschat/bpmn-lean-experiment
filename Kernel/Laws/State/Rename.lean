@@ -321,7 +321,6 @@ theorem renameSlots_id (slots : FeatureSlots) : renameSlots r slots =
   have ids : renameId r = id := funext (renameId_id same)
   have iteration : renameIteration r = id := funext fun iteration => by
     cases iteration <;> simp [renameIteration, renameScope_id same]
-  cases slots with | mk parked parkedIndex parkedBy heldMap multiInstanceMap touchedBodies compensation instances =>
   have mapId : ∀ m : TreeMap Nat Iteration compare, m.map (fun _ => (id : Iteration → Iteration)) = m :=
     fun _ => Std.ExtTreeMap.map_id
   simp only [renameSlots, ids, id_eq, Keyed.rebuild_self, renameScope_id same, iteration, mapId, activeRenamed_id,
