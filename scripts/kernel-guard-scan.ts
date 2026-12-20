@@ -244,6 +244,9 @@ export type KernelTree = Readonly<{
   reader: readonly Source[];
   /** `packages/temporal-host/src/**`, the Temporal host, which runs the TypeScript kernel. */
   host: readonly Source[];
+  /** The boundary packages' production sources: every `packages/<name>/src/**` but the kernel's and `bpmn-source`'s,
+   * and every `src` tree under `platform/`. */
+  boundary: readonly Source[];
   /** Plain text of every test file that can carry a refusal test (`packages/kernel/test`, bpmn-source, differential). */
   testFiles: ReadonlyArray<Readonly<{ file: string; text: string }>>;
 }>;
@@ -259,11 +262,23 @@ export function loadTree(root: string = repositoryRoot): KernelTree {
   const typeScript = listFiles(root, "packages/kernel/src", ".ts").map((file) => read(file, "ts"));
   const reader = listFiles(root, "packages/bpmn-source/src/kernel-reader", ".ts").map((file) => read(file, "ts"));
   const host = listFiles(root, "packages/temporal-host/src", ".ts").map((file) => read(file, "ts"));
+  const boundary = boundaryFiles(root).map((file) => read(file, "ts"));
   const testDirectories = ["packages/kernel/test", "packages/bpmn-source/test", "packages/differential/test"];
   const testFiles = testDirectories
     .flatMap((directory) => [...listFiles(root, directory, ".ts"), ...listFiles(root, directory, ".json")])
     .map((file) => ({ file, text: readFileSync(path.join(root, file), "utf8") }));
-  return { root, lean, typeScript, reader, host, testFiles };
+  return { root, lean, typeScript, reader, host, boundary, testFiles };
+}
+
+function boundaryFiles(root: string): string[] {
+  const packages = path.join(root, "packages");
+  const names = existsSync(packages) ? readdirSync(packages).filter((name) => name !== "kernel" && name !== "bpmn-source").sort() : [];
+  const typeScript = (directory: string): string[] =>
+    [...listFiles(root, directory, ".ts"), ...listFiles(root, directory, ".tsx")].filter((file) => !file.endsWith(".d.ts"));
+  return [
+    ...names.flatMap((name) => typeScript(`packages/${name}/src`)),
+    ...typeScript("platform").filter((file) => file.split("/").includes("src")),
+  ];
 }
 
 /**

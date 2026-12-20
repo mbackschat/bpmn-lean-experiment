@@ -38,6 +38,7 @@ import {
   type OccurrenceRef,
   type Program,
   type State,
+  type Work,
   encodeState,
   decodeState,
   type WireState,
@@ -102,6 +103,23 @@ function effectOutcome(result: EffectResult): EffectOutcome {
   return assertNever(result);
 }
 
+function scriptWork(work: Work): Extract<Work, { tag: WorkTag.Script }>["payload"] | null {
+  switch (work.tag) {
+    case WorkTag.Script:
+      return work.payload;
+    case WorkTag.None:
+    case WorkTag.Manual:
+    case WorkTag.User:
+    case WorkTag.Receive:
+    case WorkTag.Service:
+    case WorkTag.Send:
+    case WorkTag.Rule:
+    case WorkTag.Call:
+      return null;
+  }
+  return assertNever(work);
+}
+
 /**
  * The Script Task a wait's effect belongs to, found by the element's published identity: its author's identifier and
  * the called definition it runs in, which tells apart two versions of one called definition that a program carries.
@@ -113,9 +131,9 @@ function scriptOf(program: Program, wait: WaitView): ScriptSource | null {
     const activity = elementActivity(element);
     const { origin } = elementHeader(element);
     if (activity === null || origin.sourceId !== wait.id.elementId || canonicalJson(origin.definition) !== definition) return [];
-    const work = activity[1].work;
-    if (work.tag !== WorkTag.Script) return [];
-    const { format, source, resultVariable } = work.payload;
+    const script = scriptWork(activity[1].work);
+    if (script === null) return [];
+    const { format, source, resultVariable } = script;
     // Admission refuses a Script Task without an inline source (`work.script.source`, `work.script.resource`) or a
     // JavaScript format (`work.script.language`).
     if (source === null) throw new TypeError(`the Script Task published as ${wait.id.elementId} has no inline source`);

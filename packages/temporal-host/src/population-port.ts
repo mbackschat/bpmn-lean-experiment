@@ -305,14 +305,52 @@ function parts(resolution: ResolutionParts): Resolution {
   return assertNever(resolution);
 }
 
+type CommandPayloads = Readonly<{
+  publication: Publication | null;
+  broadcast: Extract<Command, { tag: CommandTag.Broadcast }>["broadcast"] | null;
+  evaluation: Extract<Command, { tag: CommandTag.EvaluateConditions }>["evaluation"] | null;
+}>;
+
+/** A command's payload for the port operations that each take one kind, any other kind there being a host fault; the
+ * one match of those operations, so a new command kind is decided here. */
+function commandPayloads(command: Wire): CommandPayloads {
+  const issued = decode<Command>(command);
+  const none: CommandPayloads = { publication: null, broadcast: null, evaluation: null };
+  switch (issued.tag) {
+    case CommandTag.Publish: return { ...none, publication: issued.publication };
+    case CommandTag.Broadcast: return { ...none, broadcast: issued.broadcast };
+    case CommandTag.EvaluateConditions: return { ...none, evaluation: issued.evaluation };
+    case CommandTag.TimerStart:
+    case CommandTag.OverrideJobPriority:
+      return none;
+  }
+  return assertNever(issued);
+}
+
+function publicationOf(command: Wire): Publication {
+  const { publication } = commandPayloads(command);
+  if (publication === null) throw new TypeError("not a publication");
+  return publication;
+}
+
+function broadcastOf(command: Wire): NonNullable<CommandPayloads["broadcast"]> {
+  const { broadcast } = commandPayloads(command);
+  if (broadcast === null) throw new TypeError("not a broadcast");
+  return broadcast;
+}
+
+function evaluationOf(command: Wire): NonNullable<CommandPayloads["evaluation"]> {
+  const { evaluation } = commandPayloads(command);
+  if (evaluation === null) throw new TypeError("not a Conditional evaluation");
+  return evaluation;
+}
+
 /**
  * The emission of an API broadcast: no business key, origin or emitter (`Kernel.Population.Signals.broadcast`), and no
  * issuer: the host makes every call unauthenticated, since its port carries no actor (PD1, H3).
  */
 function broadcastEmission(command: Wire): Emission {
-  const issued = decode<Command>(command);
-  if (issued.tag !== CommandTag.Broadcast) throw new TypeError("not a broadcast");
-  const sent = issued.broadcast;
+  const sent = broadcastOf(command);
   return { address: sent.address, variables: sent.variables, businessKey: null, origin: null, emitter: null, issuer: null };
 }
 
@@ -394,27 +432,15 @@ export const populationPort: PopulationPort<Program, State, FanOutMachine> = {
   readingsOf: (registry) => toWire({ ...emptyCompactRegistry, readings: decode<CompactRegistry>(registry).readings }),
   currentOf: (registry, key) => compactRegistryCurrent(decode<CompactRegistry>(registry), key)?.deploymentId ?? null,
   publicationRefusal: (registry, command) => {
-    const issued = decode<Command>(command);
-    if (issued.tag !== CommandTag.Publish) throw new TypeError("not a publication");
+    const publication = publicationOf(command);
     const readings = decode<CompactRegistry>(registry).readings;
-    return commandRefusalParts(publicationFormRefusal(issued.publication)
-      ?? criteriaRefusal(readings, issued.publication.mode === PublishMode.StartOnly, issued.publication.criteria));
+    return commandRefusalParts(publicationFormRefusal(publication)
+      ?? criteriaRefusal(readings, publication.mode === PublishMode.StartOnly, publication.criteria));
   },
-  broadcastRefusal: (command) => {
-    const issued = decode<Command>(command);
-    if (issued.tag !== CommandTag.Broadcast) throw new TypeError("not a broadcast");
-    return commandRefusalParts(broadcastFormRefusal(issued.broadcast));
-  },
-  evaluationRefusal: (command) => {
-    const issued = decode<Command>(command);
-    if (issued.tag !== CommandTag.EvaluateConditions) throw new TypeError("not a Conditional evaluation");
-    return commandRefusalParts(evaluationFormRefusal(issued.evaluation));
-  },
-  startRefusal: (summary, command) => {
-    const issued = decode<Command>(command);
-    if (issued.tag !== CommandTag.Publish) throw new TypeError("not a publication");
-    return commandRefusalParts(startCriteriaRefusal(decode<DeploymentSummary>(summary).messageCorrelation, issued.publication.criteria));
-  },
+  broadcastRefusal: (command) => commandRefusalParts(broadcastFormRefusal(broadcastOf(command))),
+  evaluationRefusal: (command) => commandRefusalParts(evaluationFormRefusal(evaluationOf(command))),
+  startRefusal: (summary, command) =>
+    commandRefusalParts(startCriteriaRefusal(decode<DeploymentSummary>(summary).messageCorrelation, publicationOf(command).criteria)),
   timerStartCheck: (registry, deployment, startEvent, dueMs, atMs, consumed) =>
     timerStartCheck(decode<CompactRegistry>(registry), deployment === null ? null : decode<DeploymentSummary>(deployment), startEvent, dueMs, atMs,
       consumed),
@@ -442,11 +468,10 @@ export const populationPort: PopulationPort<Program, State, FanOutMachine> = {
     return fanOutBegin(sent.commandId, ordered.map((receiver): Pending => ({ tag: PendingTag.Receiver, emission, receiver })), budget);
   },
   conditionsBegin: (command, starts, budget) => {
-    const issued = decode<Command>(command);
-    if (issued.tag !== CommandTag.EvaluateConditions) throw new TypeError("not a Conditional evaluation");
-    const ordered = inOrder((receiver: Receiver) => receiver, starts.map((wire) => decode<Receiver>(wire)), issued.evaluation.order);
+    const evaluation = evaluationOf(command);
+    const ordered = inOrder((receiver: Receiver) => receiver, starts.map((wire) => decode<Receiver>(wire)), evaluation.order);
     if (ordered === null) return null;
-    return fanOutBegin(issued.evaluation.commandId,
+    return fanOutBegin(evaluation.commandId,
       ordered.map((receiver): Pending => ({ tag: PendingTag.Receiver, emission: null, receiver })), budget);
   },
   fanOutPass,
@@ -487,9 +512,8 @@ export const populationPort: PopulationPort<Program, State, FanOutMachine> = {
   renderResolution: (resolution) => resolutionJson(parts(resolution)) as JsonValue,
   renderEntries: (entries) => entries.map((wire) => fanOutEntryJson(decode<FanOutEntry>(wire)) as JsonValue),
   messageDelivery: (command, target, channel) => {
-    const issued = decode<Command>(command);
-    if (issued.tag !== CommandTag.Publish) throw new TypeError("not a publication");
-    return toWire({ message: { target: decode<OccurrenceRef>(target), channel: decode<MessageChannel>(channel), publication: issued.publication } } satisfies Delivery);
+    const publication = publicationOf(command);
+    return toWire({ message: { target: decode<OccurrenceRef>(target), channel: decode<MessageChannel>(channel), publication } } satisfies Delivery);
   },
   signalDelivery: (emission, target) => {
     const sent = decode<Emission>(emission);
@@ -503,9 +527,7 @@ export const populationPort: PopulationPort<Program, State, FanOutMachine> = {
     });
   },
   messageStart: (command, instanceId, startEvent, channel) => {
-    const issued = decode<Command>(command);
-    if (issued.tag !== CommandTag.Publish) throw new TypeError("not a publication");
-    const publication = issued.publication;
+    const publication = publicationOf(command);
     return startRequest({
       startEvent, instanceId, variables: publication.variables, businessKey: publication.businessKey,
       trigger: { tag: StartTriggerTag.Message, channel: decode<MessageChannel>(channel), payload: publication.payload },
@@ -513,23 +535,13 @@ export const populationPort: PopulationPort<Program, State, FanOutMachine> = {
   },
   timerStartRequest: (instanceId, startEvent) => startRequest({ startEvent, instanceId, variables: [], businessKey: null, trigger: null }),
   conditionStart: (command, instanceId, startEvent) => {
-    const issued = decode<Command>(command);
-    if (issued.tag !== CommandTag.EvaluateConditions) throw new TypeError("not a Conditional evaluation");
-    const evaluation = issued.evaluation;
+    const evaluation = evaluationOf(command);
     return startRequest({
       startEvent, instanceId, variables: evaluation.variables, businessKey: evaluation.businessKey, trigger: { tag: StartTriggerTag.Condition },
     });
   },
-  publication: (command) => {
-    const issued = decode<Command>(command);
-    if (issued.tag !== CommandTag.Publish) throw new TypeError("not a publication");
-    return toWire(issued.publication);
-  },
-  messageAddress: (command) => {
-    const issued = decode<Command>(command);
-    if (issued.tag !== CommandTag.Publish) throw new TypeError("not a publication");
-    return toWire(issued.publication.message);
-  },
+  publication: (command) => toWire(publicationOf(command)),
+  messageAddress: (command) => toWire(publicationOf(command).message),
   signalReceivers: (program, state, address, emitter) =>
     signalReceiversOf(program, state, decode<SignalAddress>(address), emitter).map(toWire),
   messageReceivers: (program, state, publication) => {
