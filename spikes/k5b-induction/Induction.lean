@@ -626,52 +626,80 @@ def fingerprint (program : Program) (c : Cl) : String :=
   let obs := match Run.observationJson program c.state with | .ok j => j.compress | .error _ => "observation-error"
   s!"{c.state.status.statusName}|sig={c.state.queuedSignals.toList.map (keyText ·.1)}|tok={c.state.queuedTokens.toList.map (keyText ·.1)}|tr={c.state.transitions.toList.map (keyText ·.1)}|journal={c.state.journal.length}|next={c.state.nextOrder}|d={c.draining.map keyText}|round={c.round.length}|{obs}"
 
-/-- The start input's closure: its context and the configuration after its own micro-step, as `Step.step` builds them. -/
-def opened (program : Program) (input : Input) : Except Failure (Ctx × Cl) := do
+/-- An input's closure, as `Step.step` opens it: its context and the configuration after its own micro-step. A start
+input opens from nothing; a command opens on `before` as `Step.onRunning` does. -/
+def opened (program : Program) (before : Option State) (input : Input) : Except Failure (Ctx × Cl) := do
   let hooks := Registry.hooks
   let ctx : Ctx := { issuerContext hooks program (inputHead input).2.2.2.1 (inputAnswers input) with
     conditionChoices := (inputHead input).2.2.1 }
-  match input with
-  | .start payload =>
+  let unit := UnitKey.ofRoot .input
+  match input, before with
+  | .start payload, none =>
     let start ← chooseStart payload.startEvent (← admittedStartsFired hooks ctx payload)
     let initial ← advanceClock payload.atMs
       ((State.initial payload.instanceId (startVariables program payload) payload.businessKey).queueBatch (.ofRoot .seed))
     admitHead hooks ctx .start payload.transients
-    let unit := UnitKey.ofRoot .input
     let s ← microStep hooks ctx unit (.input .start) (some start) State.root (beginRoot hooks ctx start payload.trigger) initial
     pure (ctx, ⟨none, [], RunLog.record {} unit, { s with reporting := [] }⟩)
-  | _ => .error (.rejected "not-a-start")
+  | .command data, some state =>
+    let ctx := withTakeOrder ctx before .lastFirst (commandResumed? ctx · data)
+    let (tag, at?, _, _, transients) := inputHead input
+    let cleared : State := { state with journal := [], intents := [], transitions := ∅, offerRounds := ∅, outboxes := ∅, draft := {}, writes := [], completionBase := state.nextOrder }
+    let start ← advanceClock at? cleared
+    admitHead hooks ctx tag transients
+    let s ← microStep hooks ctx unit (.input tag) none State.root (command hooks ctx data) start
+    pure (ctx, ⟨none, [], RunLog.record {} unit, { s with reporting := [] }⟩)
+  | _, _ => .error (.rejected "not-opened-here")
 
-/-- Every maximal run: its actions and its end (a commit's fingerprint, or the failing action). -/
-partial def explore (program : Program) (ctx : Ctx) (c : Cl) (path : List String) (acc : Array (List String × String)) :
-    Array (List String × String) :=
-  match offers Registry.hooks ctx c with
-  | [] => acc.push (path.reverse, fingerprint program c)
-  | os => os.foldl (init := acc) fun acc a => match run Registry.hooks ctx a c with
-    | some c' => explore program ctx c' (actText a :: path) acc
-    | none => acc.push ((actText a :: path).reverse, "FAIL")
+/-- The metered outcomes at fuel `F` over every schedule (`uniform_fuel`'s `MRun`), memoized by log-free configuration:
+exhaustive over the system. -/
+partial def metered (program : Program) (ctx : Ctx) (F : Nat) (c : Cl) (memo : Std.HashMap (String × Nat) (List String)) :
+    List String × Std.HashMap (String × Nat) (List String) :=
+  let key := (fingerprint program c, F)
+  match memo[key]? with
+  | some r => (r, memo)
+  | none =>
+    let (r, memo) := match offers Registry.hooks ctx c, F with
+      | [], _ => (["commit"], memo)
+      | _, 0 => (["stop"], memo)
+      | os, F + 1 => os.foldl (init := ([], memo)) fun (r, memo) a => match run Registry.hooks ctx a c with
+        | some c' => let (r', memo) := metered program ctx F c' memo; ((r ++ r').eraseDups, memo)
+        | none => ((r ++ ["fail"]).eraseDups, memo)
+    (r, memo.insert key r)
 
-/-- Every metered run at fuel `F`, as `uniform_fuel`'s `MRun`: where it ends, and what it leaves offered at a stop. -/
-partial def metered (ctx : Ctx) (F : Nat) (c : Cl) (path : List String) (acc : Array String) : Array String :=
-  match offers Registry.hooks ctx c with
-  | [] => acc.push s!"commit after {path.length}"
-  | os => match F with
-    | 0 => acc.push s!"stop after {path.length} [{",".intercalate path.reverse}] offered {os.map actText}"
-    | F + 1 => os.foldl (init := acc) fun acc a => match run Registry.hooks ctx a c with
-      | some c' => metered ctx F c' (actText a :: path) acc
-      | none => acc.push "FAIL"
-
-/-- A unit's forced stretch: while a signal is queued, the one offered action, run. -/
-partial def stretch (ctx : Ctx) (c : Cl) (acc : List Action) : Except String (List Action × Cl) :=
-  if c.state.queuedSignals.isEmpty then .ok (acc.reverse, c)
-  else match offers Registry.hooks ctx c with
-    | [a] => match run Registry.hooks ctx a c with
-      | some c' => stretch ctx c' (a :: acc)
-      | none => .error s!"stretch step {actText a} failed"
-    | os => .error s!"stretch offers {os.length}: {os.map actText}"
+/-- The charged lengths of every complete run from `c`, and its ends, memoized: exhaustive over the system. -/
+partial def lengths (program : Program) (ctx : Ctx) (c : Cl) (memo : Std.HashMap String (List Nat × List String)) :
+    (List Nat × List String) × Std.HashMap String (List Nat × List String) :=
+  let key := fingerprint program c
+  match memo[key]? with
+  | some r => (r, memo)
+  | none =>
+    let (r, memo) := match offers Registry.hooks ctx c with
+      | [] => (([0], [key]), memo)
+      | os => os.foldl (init := (([], []), memo)) fun ((ls, es), memo) a => match run Registry.hooks ctx a c with
+        | some c' => let ((ls', es'), memo) := lengths program ctx c' memo
+          (((ls ++ ls'.map (· + 1)).eraseDups, (es ++ es').eraseDups), memo)
+        | none => ((ls, (es ++ ["FAIL"]).eraseDups), memo)
+    (r, memo.insert key r)
 
 instance : BEq Action where
   beq a b := actText a == actText b
+
+/-- A unit's forced stretch before `other` is offered again: while `other` is not offered, the first offered action,
+run; with `other := none`, while a signal is queued. Where a stretch offers several (two begins of one batch after a
+group root), any one is a `Guided` continuation for `Square`; the other order is searched (`reach`). -/
+partial def stretch (ctx : Ctx) (c : Cl) (acc : List Action) (other : Option Action := none) :
+    Except String (List Action × Cl) :=
+  let os := offers Registry.hooks ctx c
+  let done := match other with
+    | some o => os.any (actText · == actText o)
+    | none => c.state.queuedSignals.isEmpty
+  if done then .ok (acc.reverse, c)
+  else match os with
+    | a :: _ => match run Registry.hooks ctx a c with
+      | some c' => stretch ctx c' (a :: acc) other
+      | none => .error s!"stretch step {actText a} failed"
+    | [] => .error "stretch: nothing offered"
 
 /-- Run `as` from `c`, each offered where it starts. -/
 def runs (ctx : Ctx) : Cl → List Action → Except String Cl
@@ -682,71 +710,117 @@ def runs (ctx : Ctx) : Cl → List Action → Except String Cl
       | none => .error s!"{actText a} failed"
     else .error s!"{actText a} not offered"
 
-/-- `ofStretches`' premise at `c` for `x`, `y`: `x;fx;y;fy` and `y;fy;x;fx` both run and meet (log-free). -/
+/-- What `Inert` compares: the fingerprint, the draining batch dropped while nothing is queued. -/
+def inertKey (program : Program) (c : Cl) : String :=
+  if c.state.queuedSignals.isEmpty then fingerprint program { c with draining := none } else fingerprint program c
+
+/-- The `inertKey`s of every configuration `n` actions from `c`, over every schedule, memoized. -/
+partial def reach (program : Program) (ctx : Ctx) (n : Nat) (c : Cl) (memo : Std.HashMap (String × Nat) (List String)) :
+    List String × Std.HashMap (String × Nat) (List String) :=
+  let key := (fingerprint program c, n)
+  match memo[key]? with
+  | some r => (r, memo)
+  | none =>
+    let (r, memo) := match n with
+      | 0 => ([inertKey program c], memo)
+      | n + 1 => (offers Registry.hooks ctx c).foldl (init := ([], memo)) fun (r, memo) a =>
+        match run Registry.hooks ctx a c with
+        | some c' => let (r', memo) := reach program ctx n c' memo; ((r ++ r').eraseDups, memo)
+        | none => (r, memo)
+    (r, memo.insert key r)
+
+/-- `Square`'s premise at `c` for `x`, `y`, with `ps := fx ++ y :: fy` (`x`'s forced stretch, `y`, `y`'s): `y`
+succeeds, and some run of `|ps|` actions after `y` ends `Inert`-equal to `x;ps`'s end. The canonical `qs := fy ++ x :: fx`
+(`ofStretches`) is tried first and reported when it is the witness. -/
 def square (program : Program) (ctx : Ctx) (c : Cl) (x y : Action) : Except String String := do
   let some a := run Registry.hooks ctx x c | .error "x failed"
-  let (fx, _) ← stretch ctx a []
-  let some b := run Registry.hooks ctx y c | .error "y failed"
-  let (fy, _) ← stretch ctx b []
-  let m ← runs ctx a (fx ++ y :: fy)
-  let m' ← runs ctx b (fy ++ x :: fx)
-  let shown := s!"|fx|={fx.length} |fy|={fy.length}: {actText x};{(fx ++ y :: fy).map actText} = {actText y};{(fy ++ x :: fx).map actText}"
-  if fingerprint program m == fingerprint program m' then .ok s!"closed {shown}"
-  else if fingerprint program { m with draining := none } == fingerprint program { m' with draining := none } &&
-      m.state.queuedSignals.isEmpty then .ok s!"closed (Inert: drainings differ, nothing queued) {shown}"
-  else .error s!"OPEN: {fingerprint program m} vs {fingerprint program m'}"
+  let (fx, ax) ← stretch ctx a [] (some y)
+  let some b := run Registry.hooks ctx y c | .error "OPEN: y fails"
+  let (fy, _) ← stretch ctx b [] (some x)
+  -- `y` after `x`'s stretch is followed by its own stretch where it then runs, which may differ from `fy`.
+  let ay ← runs ctx ax [y]
+  let (fy', m) ← stretch ctx ay []
+  let ps := fx ++ y :: fy'
+  let shownY := if fy'.length == fy.length then "" else s!" (y's stretch {fy.length} first, {fy'.length} after x)"
+  let shown := s!"|fx|={fx.length} |fy|={fy.length}{shownY}: {actText x};{ps.map actText}"
+  match runs ctx b (fy ++ x :: fx) with
+  | .ok m' =>
+    if fingerprint program m == fingerprint program m' then return s!"closed canonical {shown}"
+    if inertKey program m == inertKey program m' then return s!"closed canonical (Inert) {shown}"
+  | .error _ => pure ()
+  let (ends, _) := reach program ctx ps.length b {}
+  if ends.contains (inertKey program m) then .ok s!"closed searched {shown}"
+  else .error s!"OPEN {shown}"
 
-/-- The premise at every pair of distinct offered actions of every reachable configuration. -/
-partial def squares (program : Program) (ctx : Ctx) (c : Cl) (acc : Array String) : Array String :=
+/-- The premise at every pair of distinct offered actions of every reachable configuration, each configuration once
+(by its log-free fingerprint): the pairs' verdicts and the number of configurations visited. -/
+partial def squares (program : Program) (ctx : Ctx) (c : Cl) (seen : Std.HashSet String) (acc : Array String) :
+    Std.HashSet String × Array String :=
+  let key := fingerprint program c
+  if seen.contains key then (seen, acc) else
+  let seen := seen.insert key
   let os := offers Registry.hooks ctx c
   let acc := os.foldl (init := acc) fun acc x => os.foldl (init := acc) fun acc y =>
     if x == y then acc else acc.push (match square program ctx c x y with | .ok t => t | .error t => t)
-  os.foldl (init := acc) fun acc a => match run Registry.hooks ctx a c with
-    | some c' => squares program ctx c' acc
-    | none => acc
+  os.foldl (init := (seen, acc)) fun (seen, acc) a => match run Registry.hooks ctx a c with
+    | some c' => squares program ctx c' seen acc
+    | none => (seen, acc)
 
 def withSteps (program : Program) (n : Nat) : Program :=
   { program with options := { program.options with bounds := { program.options.bounds with closureSteps := n } } }
 
-def check (name : String) : IO Unit := do
+/-- The state each stimulus but the last commits (the default schedule), and the last input. -/
+def prefixOf (program : Program) (stimuli : List Run.RunStimulus) : Except String (Option State × Input) := do
+  let some stimulus := stimuli.getLast? | .error "no stimuli"
+  let last := stimulus.2.1
+  let before ← (stimuli.dropLast).foldlM (init := (none : Option State)) fun before stimulus =>
+    match Step.step Registry.hooks program before stimulus.2.1 with
+    | .ok s => .ok (some s)
+    | .error _ => .error "a prefix stimulus failed"
+  pure (before, last)
+
+/-- Check the closure of stimulus `at` of fixture `name` (the stimuli before it committed under the default schedule). -/
+def check (name : String) (at_ : Nat) (fuels : List Nat) : IO Unit := do
   let dir := "spikes/k5b-induction/fixtures"
   let program ← Run.orFail name (Codec.programFromJson (← Run.readJson s!"{dir}/{name}.program.json"))
   let stimuli ← Run.orFail name (Run.stimuliFromJson (← Run.readJson s!"{dir}/{name}.scenario.json"))
   if let some refused := AdmissionRegistry.admit program then throw (IO.userError s!"{name}: refused {refused}")
-  let some (_, input, _) := stimuli.head? | throw (IO.userError "no start")
-  let (ctx, c0) ← match opened program input with
+  let (before, input) ← Run.orFail name (prefixOf program (stimuli.take (at_ + 1)))
+  let (ctx, c0) ← match opened program before input with
     | .ok r => pure r
-    | .error _ => throw (IO.userError s!"{name}: start failed")
-  let runsAll := explore program ctx c0 [] #[]
-  let ends := (runsAll.map (·.2)).toList.eraseDups
-  let lengths := (runsAll.map (·.1.length)).toList.eraseDups
-  IO.println s!"== {name}: {runsAll.size} maximal runs (exhaustive over the system), lengths {lengths}, {ends.length} distinct ends, failures {(runsAll.filter (·.2 == "FAIL")).size}"
-  for (path, _) in runsAll.toList.take 6 do IO.println s!"   run {path}"
+    | .error _ => throw (IO.userError s!"{name}: opening failed")
+  let ((ls, ends), visited) := lengths program ctx c0 {}
+  IO.println s!"== {name} stimulus {at_}: {visited.size} configurations (exhaustive, memoized), complete-run lengths {ls}, {ends.length} distinct ends{if ends.contains "FAIL" then " (a FAIL among them)" else ""}"
   if ends.length != 1 then throw (IO.userError s!"{name}: ends differ")
-  let sq := squares program ctx c0 #[]
+  let (_, sq) := squares program ctx c0 {} #[]
+  let closed := sq.filter (·.startsWith "closed")
   let opens := sq.filter (·.startsWith "OPEN")
   let others := sq.filter fun t => !t.startsWith "closed" && !t.startsWith "OPEN"
-  IO.println s!"   pairs checked {sq.size}: closed {(sq.filter (·.startsWith "closed")).size}, open {opens.size}, not in the shape {others.size}"
-  IO.println s!"   of which Inert only: {(sq.filter (·.startsWith "closed (Inert")).size}"
-  for t in (sq.toList.eraseDups.filter fun t => (t.splitOn "|fx|=0 |fy|=0").length == 1).take 10 do IO.println s!"   {t}"
-  for t in (opens ++ others).toList.take 4 do IO.println s!"   ! {t}"
-  for F in [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10] do
-    let outs := (metered ctx F c0 [] #[]).toList
-    let kinds := (outs.map fun o => (o.splitOn " ").head!).eraseDups
-    let kernel := match Step.step Registry.hooks (withSteps program F) none input with
+  let count (p : String → Bool) := (sq.filter p).size
+  IO.println s!"   ordered pairs checked {sq.size}: closed {closed.size} (canonical {count (·.startsWith "closed canonical |")} + canonical Inert {count (·.startsWith "closed canonical (Inert)")} + searched {count (·.startsWith "closed searched")}), open {opens.size}, unchecked {others.size}"
+  let shapeOf (t : String) : String := (((t.splitOn "|fx|=").getD 1 "").splitOn ":").head!
+  let shapes := (closed.toList.map shapeOf).eraseDups.map fun sh => s!"(|fx|={sh}) x{(closed.filter (shapeOf · == sh)).size}"
+  IO.println s!"   closed by stretch shape: {shapes}"
+  for t in (sq.toList.filter fun t => t.startsWith "closed searched").eraseDups.take 3 do IO.println s!"   {t.take 700}"
+  for t in (opens ++ others).toList.take 4 do IO.println s!"   ! {t.take 700}"
+  let mut memo : Std.HashMap (String × Nat) (List String) := {}
+  for F in fuels do
+    let (outs, memo') := metered program ctx F c0 memo
+    memo := memo'
+    let kernel := match Step.step Registry.hooks (withSteps program F) before input with
       | .ok s => s!"committed {s.status.statusName}" | .error (.unsupported code) => s!"unsupported {code}" | .error _ => "other failure"
-    IO.println s!"   fuel {F}: {outs.length} metered runs, outcomes {kinds}; Step.step: {kernel}"
-    for o in (outs.filter (·.startsWith "stop")).eraseDups.take 2 do IO.println s!"      {o}"
-  -- Stale-monitor control: a configuration differing in one queued token must fingerprint differently.
+    IO.println s!"   fuel {F}: metered outcomes over every schedule {outs}; Step.step (native schedule): {kernel}"
   let some a := (offers Registry.hooks ctx c0).head? | throw (IO.userError "control: nothing offered")
   let some c1 := run Registry.hooks ctx a c0 | throw (IO.userError "control: first action failed")
   if fingerprint program c0 == fingerprint program c1 then throw (IO.userError "control: fingerprint blind")
   IO.println "   control: fingerprint separates a configuration from its successor"
 
 #eval show IO Unit from do
-  check "b9-one"
-  check "b9-both"
-  IO.println "B9 CHECK DONE"
+  check "b9-one" 0 [0, 1, 5, 6, 7]
+  check "b9-both" 0 [0, 1, 8, 9, 10]
+  check "m12-two" 1 [0, 1, 22, 23, 24, 25, 26]
+  check "m12-nested" 1 [0, 1, 31, 32, 33]
+  IO.println "CHECK DONE"
 
 end B9Check
 
