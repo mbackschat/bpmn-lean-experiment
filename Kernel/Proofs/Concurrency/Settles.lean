@@ -33,7 +33,7 @@ structure Picks (hooks : Hooks) (ctx : Ctx) (d : Option UnitKey) (s : State) : P
 /-- The signal batch the closure relation drains after `Step.settle` ran `key` in `s`: a queued signal's unless it is a
 group root, none after any other unit (`ClosureUnit.draining`). -/
 def drains (s : State) (key : UnitKey) : Option UnitKey :=
-  if (s.queuedSignals[key]?).isSome then (if Laws.Step.grouped key then none else some (Step.batchOf key)) else none
+  if (s.queuedSignals[key]?).isSome then (if Laws.Step.groupRoot key then none else some (Step.batchOf key)) else none
 
 /-- A state that queues no signal names none. -/
 theorem unsignalled_key {s : State} (unsignalled : Step.firstBreadth s.queuedSignals = none) (key : UnitKey) :
