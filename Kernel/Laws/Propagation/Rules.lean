@@ -174,6 +174,7 @@ structure PropagationOps (program : Program) (inv : State → Prop) : Prop where
     occurrence.begun = true → BegunFrom inv state occurrence → (∀ selected, leave = .flows selected → selected = []) →
     trigger = { processInstanceId := state.instanceOf occurrence.scope, element := occurrence.element,
                 activation := occurrence.activation, role := .element } →
+    ((program.element? occurrence.element).bind (·.event?)).isSome = true →
     inv (state.signal (.compensate scope activity trigger none (some (.complete occurrence.id leave))))
   /-- An Error exit (R-22, `State.failExit`): a left level's compensation queued, at a level a standing occurrence owns
   (`State.exitOwner?`), toward the decided catch. -/

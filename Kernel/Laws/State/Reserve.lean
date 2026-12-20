@@ -218,11 +218,12 @@ theorem Reserves.wellFormed {before after : State} {element : ElementId} {scope 
   refine ⟨?issued, ?distinct, ?startedOnce, ?activations, ?reservations, ?owned, ?rooted,
     ?failure, ?queue, ?counted, ?occurrencesCounted, ?ownedBelow, ?claimed, ?settled, ?attachedReserved, ?typed,
     ?worked, ?roles, ?raises, ?bodyRoles, ?itemRoles, ?issuer, ?busy, ?tokensIn, ?owners, ?attached, ?elements, ?holders,
-    ?retainedIn, ?resumes, ?reach, ?called, ?refs, ?triggers, ?parkedTargets, ?parkedArrived, ?parkedIndexed, ?rounds, ?queues, ?covered, ?sited, ?stagedItems, ?startsPlaced, ?instancesStand, ?exits⟩
+    ?retainedIn, ?resumes, ?reach, ?called, ?refs, ?triggers, ?parkedTargets, ?parkedArrived, ?parkedIndexed, ?rounds, ?queues, ?covered, ?sited, ?stagedItems, ?startsPlaced, ?instancesStand, ?exits, ?resumesEvent⟩
   case startsPlaced =>
     exact formed.startsPlaced.congr reserves.scopeMap (by rw [reserves.slots]) fun _ member => reserves.items ▸ member
   case instancesStand => exact formed.instancesStand.congr reserves.scopeMap (by rw [reserves.slots])
   case exits => exact formed.exits.same reserves.scopes reserves.signals (by rw [reserves.slots]) grows
+  case resumesEvent => exact formed.resumesEvent.same reserves.signals (by rw [reserves.slots])
   case queues => exact formed.queues.ofKept reserves.queues reserves.outboxes reserves.transitions
   case covered =>
     have table := reserves.table formed.issuer
@@ -614,11 +615,12 @@ theorem StartsReserved.wellFormed {before after : State} {occurrence : Occurrenc
   refine ⟨?issued, ?distinct, ?startedOnce, ?activations, ?reservations, ?owned, ?rooted,
     ?failure, ?queue, ?counted, ?occurrencesCounted, ?ownedBelow, ?claimed, ?settled, ?attachedReserved, ?typed,
     ?worked, ?roles, ?raises, ?bodyRoles, ?itemRoles, ?issuer, ?busy, ?tokensIn, ?owners, ?attached, ?elements, ?holders,
-    ?retainedIn, ?resumes, ?reach, ?called, ?refs, ?triggers, ?parkedTargets, ?parkedArrived, ?parkedIndexed, ?rounds, ?queues, ?covered, ?sited, ?stagedItems, ?startsPlaced, ?instancesStand, ?exits⟩
+    ?retainedIn, ?resumes, ?reach, ?called, ?refs, ?triggers, ?parkedTargets, ?parkedArrived, ?parkedIndexed, ?rounds, ?queues, ?covered, ?sited, ?stagedItems, ?startsPlaced, ?instancesStand, ?exits, ?resumesEvent⟩
   case startsPlaced =>
     exact formed.startsPlaced.congr starts_.scopeMap (by rw [starts_.slots]) fun _ member => starts_.items ▸ member
   case instancesStand => exact formed.instancesStand.congr starts_.scopeMap (by rw [starts_.slots])
   case exits => exact formed.exits.same starts_.scopes starts_.signals (by rw [starts_.slots]) grows
+  case resumesEvent => exact formed.resumesEvent.same starts_.signals (by rw [starts_.slots])
   case queues => exact formed.queues.ofKept starts_.queues starts_.outboxes starts_.transitions
   case covered =>
     have standing : standingKeys after = standingKeys before := by rw [standingKeys, standingKeys, starts_.scopes]

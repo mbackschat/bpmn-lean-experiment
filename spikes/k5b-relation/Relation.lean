@@ -1,6 +1,7 @@
 import Kernel.Laws.Step.Waiting
 import Kernel.Laws.Step.Indexed
 import Kernel.Proofs.Concurrency.Settles
+import Kernel.Laws.MultiInstance.Rules
 
 /-! Scratch (K5b relation spike): the corrected closure relation that admits the kernel's default picks (B8, M14-M16),
 the invariant that makes the kernel's pick an offered one (`Whole`), and the stronger waiting-completion invariant of
@@ -519,7 +520,49 @@ theorem picks_signal {s : State} {d : Option UnitKey} (whole : Whole s d) {u : U
 
 end Frame
 
+/-! ## The parentless group roots establish no waiting completion (M16's open case)
+
+A parentless queued key is a committed group root (`Keyed`): a compensation run's readiness or a Multi-Instance body's
+finish. Neither queues a waiting Task's completion, so `Establishes` holds of either vacuously. -/
+
+section Parentless
+
+variable {program : Program} {waits : Work → Bool}
+
+/-- An occurrence of an element the program declares an Event is no waiting Task's: `WaitingTask` needs an Activity,
+and every occurrence's identity names its own element (`Owned.occurrenceElements`). -/
+theorem not_waiting_of_event {s : State} (formed : WellFormed program s) {o : OccurrenceId}
+    (event : ((program.element? o.element).bind (·.event?)).isSome = true) : ¬ WaitingTask waits program s o := by
+  rintro ⟨occurrence, member, named, -, header, payload, found, -⟩
+  rw [← named, formed.owned.occurrenceElements occurrence member, found] at event
+  simp [Element.event?] at event
+
+/-- **(A)** The completion a compensation run's end queues (`Compensation.advance` through
+`Laws.Compensation.Ended.complete`, whose `resumed` witness this is) names an Event's occurrence (`ResumesEvent`), so it
+is no waiting Task's in any well-formed state. -/
+theorem resumed_not_waiting {s : State} (formed : WellFormed program s) {o : OccurrenceId} {leave : Leave}
+    (resumed : ∃ held, WellFormed program held ∧ ∃ run ∈ held.slots.compensation.runs, run.resume = some (.complete o leave)) :
+    ¬ WaitingTask waits program s o := by
+  obtain ⟨held, heldFormed, run, member, resume⟩ := resumed
+  exact not_waiting_of_event formed (heldFormed.resumesEvent.runs run member o leave resume)
+
+/-- **(B)** The completion a Multi-Instance body's finish queues (`MultiInstance.finish`, `.complete run.occurrence`)
+names the body occurrence, numbered as a body (`Laws.MultiInstance.Owned.body`, carried for every running body by the
+lane's slot invariant `Proofs.MultiInstance.SlotsOwned.owned`), and identities are distinct (`Distinct`), so it is no
+waiting Task's, which `WaitingTask` numbers under the element role. -/
+theorem body_not_waiting {s : State} (formed : WellFormed program s) {run : MultiInstanceRun}
+    (owned : Laws.MultiInstance.Owned s run) : ¬ WaitingTask waits program s run.occurrence := by
+  rintro ⟨occurrence, member, named, element, -⟩
+  obtain ⟨body, bodyIn, bodyNamed, -, isBody⟩ := owned.body
+  have same : occurrence = body := formed.distinct.occurrencesKeyed.eq_of_id member bodyIn (named.trans bodyNamed.symm)
+  rw [same, isBody] at element
+  cases element
+
+end Parentless
+
 #print axioms K5bRel.whole_kept
+#print axioms K5bRel.resumed_not_waiting
+#print axioms K5bRel.body_not_waiting
 #print axioms K5bRel.picks_signal
 #print axioms K5bRel.before_of_shape
 #print axioms K5bRel.picks_fixed

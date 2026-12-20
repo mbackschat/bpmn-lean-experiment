@@ -77,7 +77,7 @@ theorem issuer_wellFormed {s : State} (formed : WellFormed program s) (unit : Un
   stagedItems := formed.stagedItems.shrink (fun _ member => member) fun _ member => items_same member rfl
   startsPlaced := formed.startsPlaced.congr rfl rfl fun _ member => items_same member rfl
   instancesStand := formed.instancesStand.congr rfl rfl
-  exits := formed.exits.same rfl rfl rfl grows
+  exits := formed.exits.same rfl rfl rfl grows, resumesEvent := formed.resumesEvent.same rfl rfl
   raises := formed.raises.transport (fun _ _ queued => queued) grows issuedGrows fun _ member _ => member
   busy := formed.busy.frame rfl (busyScopes_congr rfl rfl rfl rfl rfl), tokensIn := formed.tokensIn, owners := formed.owners, attached := formed.attached, elements := formed.elements, holders := formed.holders, retainedIn := formed.retainedIn
   resumes := formed.resumes, reach := formed.reach.kept rfl rfl rfl rfl rfl rfl, called := formed.called

@@ -898,6 +898,48 @@ theorem ExitsOwned.shrink {before after : State} (exits : ExitsOwned before) (gr
   exits.transport grows (fun entry member => .inl (entries entry member)) (fun run member => .inl (runs run member))
     fun signal member => .inl (signals signal member)
 
+/-- A compensation that ends by completing an occurrence completes one of an element the program declares an Event: the
+Compensation throw it suspended (`Feature.Propagation.throwCompensation`), the only producer of a completing resume. So
+the completion a run's end queues (`Feature.Compensation.advance`) is never a waiting Task's (K5b, M16). -/
+def ResumeEvent (program : Program) (resume : Option Resume) : Prop :=
+  ∀ occurrence leave, resume = some (.complete occurrence leave) →
+    ((program.element? occurrence.element).bind (·.event?)).isSome = true
+
+/-- A queued signal is no compensation, or one whose resume is `ResumeEvent`. -/
+def SignalResumeEvent (program : Program) (signal : Signal) : Prop :=
+  ∀ scope activity trigger leave resume, signal = .compensate scope activity trigger leave resume → ResumeEvent program resume
+
+/-- Every compensation run's resume and every queued compensation's resume is `ResumeEvent`. -/
+structure ResumesEvent (program : Program) (s : State) : Prop where
+  runs : ∀ run ∈ s.slots.compensation.runs, ResumeEvent program run.resume
+  queued : ∀ signal ∈ allSignals s, SignalResumeEvent program signal
+
+/-- `ResumesEvent` kept where every run and queued signal was there before or is `ResumeEvent` itself. -/
+theorem ResumesEvent.transport {program : Program} {before after : State} (resumes : ResumesEvent program before)
+    (runs : ∀ run ∈ after.slots.compensation.runs, run ∈ before.slots.compensation.runs ∨ ResumeEvent program run.resume)
+    (signals : ∀ signal ∈ allSignals after, signal ∈ allSignals before ∨ SignalResumeEvent program signal) :
+    ResumesEvent program after :=
+  ⟨fun run member => (runs run member).elim (resumes.runs run) id,
+    fun signal member => (signals signal member).elim (resumes.queued signal) id⟩
+
+/-- `ResumesEvent` kept where the runs and queued signals only shrank. -/
+theorem ResumesEvent.shrink {program : Program} {before after : State} (resumes : ResumesEvent program before)
+    (signals : ∀ signal ∈ allSignals after, signal ∈ allSignals before)
+    (runs : ∀ run ∈ after.slots.compensation.runs, run ∈ before.slots.compensation.runs) : ResumesEvent program after :=
+  resumes.transport (fun run member => .inl (runs run member)) fun signal member => .inl (signals signal member)
+
+/-- `ResumesEvent` kept where the runs and queued signals stay. -/
+theorem ResumesEvent.same {program : Program} {before after : State} (resumes : ResumesEvent program before)
+    (signals : allSignals after = allSignals before)
+    (runs : after.slots.compensation.runs = before.slots.compensation.runs) : ResumesEvent program after :=
+  resumes.shrink (fun _ member => signals ▸ member) fun _ member => runs ▸ member
+
+/-- A queued signal other than a compensation is `SignalResumeEvent`. -/
+theorem SignalResumeEvent.of_ne {program : Program} {signal : Signal}
+    (other : ∀ scope activity trigger leave resume, signal ≠ .compensate scope activity trigger leave resume) :
+    SignalResumeEvent program signal :=
+  fun scope activity trigger leave resume same => absurd same (other scope activity trigger leave resume)
+
 /-- The state invariants together: what holds of every committed state and between any two micro-steps of a closure,
 relative to the program the instance runs. -/
 structure WellFormed (program : Program) (s : State) : Prop where
@@ -948,6 +990,8 @@ structure WellFormed (program : Program) (s : State) : Prop where
   instancesStand : InstancesStand s
   /-- An Error exit's re-raise finds its level's owner (`ExitsOwned`). -/
   exits : ExitsOwned s
+  /-- A compensation's completing resume completes an Event's occurrence (`ResumesEvent`). -/
+  resumesEvent : ResumesEvent program s
 
 /-- **DC23's `record`**: a parked arrival's occurrence record, while one stands, arrived by the arrival's flow, in the
 arrival's scope occurrence (`Owned.occurrenceKeys`), at the element the flow leads to (`ParkedTargets`,

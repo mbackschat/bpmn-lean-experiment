@@ -780,6 +780,24 @@ theorem ordered_moved {program : Program} {start state : State} {log : RunLog} (
   exact compensation_moved facts.counted (ordered_activations formed.activations) facts.issued facts.rooted
     (ordered_covered formed.issued formed.settled formed.covered formed.triggers formed.activations quiet) settled
 
+/-- A compensation's completing resume names an Event's occurrence through the commit: nothing is queued, and a run is
+an old one renamed, its resume's occurrence renamed within its element (`renameId_element`). -/
+theorem compact_resumesEvent {program : Program} {start s t : State} {log : RunLog} (ran : compactSpec schedule start log s = .ok t)
+    (moved : CompensationMoved (commitRenaming schedule start log s) s.slots.compensation)
+    (quiet : allSignals t = []) (resumes : ResumesEvent program s) : ResumesEvent program t := by
+  refine ⟨fun run member occurrence leave resumed => ?_, fun _ queued => by rw [quiet] at queued; cases queued⟩
+  obtain ⟨old, oldIn, rfl⟩ := compact_runs_of ran moved member
+  rw [renamedRun_resume] at resumed
+  obtain ⟨was, held, renamed⟩ := Option.map_eq_some_iff.mp resumed
+  cases was with
+  | complete before leave' =>
+    rw [renameResume_complete] at renamed
+    cases renamed
+    rw [renameId_element]
+    exact resumes.runs old oldIn before _ held
+  | occur => rw [renameResume_occur] at renamed; cases renamed
+  | raise => rw [renameResume_raise] at renamed; cases renamed
+
 /-- An Error exit's level keeps its owner through the commit: nothing is queued, a run is an old one renamed, and an
 entry standing under its renamed key is the old level's entry renamed (`renameScope_apart`), its owner renamed. -/
 theorem compact_exits {start s t : State} {log : RunLog} (ran : compactSpec schedule start log s = .ok t) (counted : CountersFrom start s) (rooted : Rooted s)
@@ -861,6 +879,7 @@ theorem compact_wellFormed {program : Program} {start state : State} {log : RunL
     (formed.startsPlaced.congr rfl rfl fun _ member => member)
   have exitsAfter := compact_exits ran counted rooted moved quiet.1
     (formed.exits.shrink grows (fun _ member => member) noSignal fun _ member => member)
+  have resumesAfter := compact_resumesEvent ran moved quiet.1 (formed.resumesEvent.shrink noSignal fun _ member => member)
   exact {
     issued := issuedAfter, distinct := distinctAfter
     startedOnce := compact_startedOnce ran once
@@ -887,7 +906,7 @@ theorem compact_wellFormed {program : Program} {start state : State} {log : RunL
     sited := compact_sited ran counted issued owned rooted keys formed.sited
     stagedItems := compact_stagedItems ran counted issued owned rooted keys formed.stagedItems
     startsPlaced := placedAfter, instancesStand := compact_instancesStand ran counted issued rooted (formed.instancesStand.congr rfl rfl)
-    exits := exitsAfter, issuer := compact_issuerFresh ran
+    exits := exitsAfter, resumesEvent := resumesAfter, issuer := compact_issuerFresh ran
     busy := compact_busy ran covers (unqueueAll_busy formed.busy rfl rfl rfl rfl rfl rfl rfl)
     tokensIn := compact_tokensIn ran fun _ _ => by simp
     owners := compact_owners ran covers distinct.scopesKeyed formed.owners

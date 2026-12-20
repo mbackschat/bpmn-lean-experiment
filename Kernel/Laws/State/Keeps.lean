@@ -329,7 +329,8 @@ theorem rekind_wellFormed {s : State} (formed : WellFormed program s) {change : 
     formed.holders, formed.retainedIn, formed.resumes, reach, formed.called, (by unfold RefsIndexed; rw [keys]; exact formed.refs), formed.triggers, formed.parkedTargets, formed.parkedArrived, formed.parkedIndexed, formed.rounds, formed.queues,
     formed.covered.reitem (reachIn := index) (reporting := reported) fun item member => by
       obtain ⟨old, inside, rfl⟩ := back item member
-      rw [kept old]; exact ⟨old, inside, rfl, rfl, by simp [openItem_attachedTo_def]⟩, ?sited, ?stagedItems, ?startsPlaced, ?instancesStand, formed.exits.same rfl rfl rfl⟩
+      rw [kept old]; exact ⟨old, inside, rfl, rfl, by simp [openItem_attachedTo_def]⟩, ?sited, ?stagedItems, ?startsPlaced, ?instancesStand, formed.exits.same rfl rfl rfl,
+      formed.resumesEvent.same rfl rfl⟩
   case startsPlaced =>
     intro item member site
     obtain ⟨old, inside, rfl⟩ := back item member
@@ -473,7 +474,9 @@ theorem signal_wellFormed {s : State} {signal : Signal} (formed : WellFormed pro
       ((program.element? item.element).bind (·.start?)).isSome = true → item.id.occurrence ≠ id)
     (raisable : ∀ raised origin, signal = .raise raised origin → Raisable program s origin)
     (covers : ∀ request, signal = .begin request → BeginCovered s request)
-    (exits : ∀ scope, ExitsAt signal scope → ExitLevel s scope) :
+    (exits : ∀ scope, ExitsAt signal scope → ExitLevel s scope)
+    (resumed : SignalResumeEvent program signal := by
+      exact Kernel.Laws.State.SignalResumeEvent.of_ne fun _ _ _ _ _ same => by cases same) :
     WellFormed program (s.signal signal) := by
   rw [signal_eq] at *
   have keys : key { s with batchSignals := s.batchSignals ++ [signal] } = key s :=
@@ -486,6 +489,11 @@ theorem signal_wellFormed {s : State} {signal : Signal} (formed : WellFormed pro
         · exact .inl old
         · exact .inr fun scope at_ => (exits scope (List.mem_singleton.mp new ▸ at_)).transport (.of_same rfl rfl (.of_eq rfl))
             fun _ member => .inl member
+  have resumesAfter : ResumesEvent program { s with batchSignals := s.batchSignals ++ [signal] } :=
+    formed.resumesEvent.transport (fun _ member => .inl member) fun queued member => by
+      rcases List.mem_append.mp (allSignals_append s _ ▸ member) with old | new
+      · exact .inl old
+      · exact .inr (List.mem_singleton.mp new ▸ resumed)
   refine {
   issued := ⟨formed.issued.occurrences, fun item member => formed.issued.items item (items_same member rfl),
     formed.issued.scopes, formed.issued.positions,
@@ -521,7 +529,7 @@ theorem signal_wellFormed {s : State} {signal : Signal} (formed : WellFormed pro
   sited := formed.sited.shrink (fun _ member => items_same member rfl) fun _ member => member
   stagedItems := formed.stagedItems.shrink (fun _ member => member) fun _ member => items_same member rfl
   startsPlaced := formed.startsPlaced.congr rfl rfl fun _ member => items_same member rfl
-  instancesStand := formed.instancesStand.congr rfl rfl, exits := exitsAfter
+  instancesStand := formed.instancesStand.congr rfl rfl, exits := exitsAfter, resumesEvent := resumesAfter
   raises := fun raised origin queued => by
     have carried : Raisable program s origin := by
       rcases List.mem_append.mp (allSignals_append s _ ▸ queued) with old | new
@@ -696,8 +704,10 @@ theorem slots_wellFormed {s t : State} (formed : WellFormed program s) (settled 
     (order : s.nextOrder ≤ t.nextOrder := by exact Nat.le_refl _)
     (exitRuns : ∀ run ∈ t.slots.compensation.runs, run ∈ s.slots.compensation.runs ∨
       ∀ code message decided, run.resume = some (.raise code message decided) → ExitLevel s run.scope := by
+      exact fun _ member => .inl member)
+    (eventRuns : ∀ run ∈ t.slots.compensation.runs, run ∈ s.slots.compensation.runs ∨ ResumeEvent program run.resume := by
       exact fun _ member => .inl member) : WellFormed program t := by
-  rw [same.eq] at settled busy reach holders retainedIn resumes triggers parked targets arrived indexed ⊢
+  rw [same.eq] at settled busy reach holders retainedIn resumes triggers parked targets arrived indexed eventRuns ⊢
   have keys : key (SlotsOnly.onto s t) = key s := funext fun _ => key_congr (by apply instanceOf_congr <;> rfl)
   have sameItems : (itemList (SlotsOnly.onto s t).openItems) = itemList s.openItems := items_congr rfl
   have exitsAfter : ExitsOwned (SlotsOnly.onto s t) :=
@@ -705,6 +715,7 @@ theorem slots_wellFormed {s t : State} (formed : WellFormed program s) (settled 
       (fun run member => (exitRuns run member).imp id fun level code message decided resumed =>
         (level code message decided resumed).transport (.of_same rfl rfl (.of_eq rfl)) fun _ member => .inl member)
       fun _ member => .inl member
+  have resumesAfter : ResumesEvent program (SlotsOnly.onto s t) := formed.resumesEvent.transport eventRuns fun _ member => .inl member
   exact {
   issued := ⟨formed.issued.occurrences, fun item member => formed.issued.items item (items_same member rfl),
     formed.issued.scopes, formed.issued.positions,
@@ -734,7 +745,7 @@ theorem slots_wellFormed {s t : State} (formed : WellFormed program s) (settled 
   attachedReserved := by unfold AttachedReserved; rw [sameItems]; exact formed.attachedReserved
   typed := by unfold Typed; rw [sameItems]; exact formed.typed
   startsPlaced := formed.startsPlaced.congr rfl same.instances fun _ member => member
-  instancesStand := formed.instancesStand.congr rfl same.instances, exits := exitsAfter
+  instancesStand := formed.instancesStand.congr rfl same.instances, exits := exitsAfter, resumesEvent := resumesAfter
   worked := by unfold Worked; rw [sameItems]; exact formed.worked
   roles := formed.roles
   bodyRoles := formed.bodyRoles
@@ -829,7 +840,7 @@ theorem emit_wellFormed {s : State} (formed : WellFormed program s) (flows : Lis
     formed.sited.shrink (fun _ member => items_same member rfl) fun _ member => member,
     formed.stagedItems.shrink (fun _ member => member) fun _ member => items_same member rfl,
     formed.startsPlaced.congr rfl rfl fun _ member => items_same member rfl, formed.instancesStand.congr rfl rfl,
-    formed.exits.same rfl rfl rfl⟩
+    formed.exits.same rfl rfl rfl, formed.resumesEvent.same rfl rfl⟩
   · rcases List.mem_append.mp (tokens ▸ member) with old | new
     · exact formed.owned.tokenScopes token old
     · obtain ⟨flow, _, rfl⟩ := List.mem_map.mp new
