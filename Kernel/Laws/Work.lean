@@ -350,7 +350,7 @@ theorem localPlace_unframed {ctx : Ctx} {element : ElementId} {occurrence : Occu
     · exact .inr (.inr rfl)
 
 /-- **Clause 5.** A framed occurrence writes a local only into a scope occurrence that stands, that it owns and that is no
-called root; without one it writes nothing. -/
+called root; it writes nothing only for no locals, a frame gone failing (`completion-frame-gone`). -/
 theorem localWrites_framed {ctx : Ctx} {element : ElementId} {occurrence : OccurrenceId} {scope : ScopeOccurrenceId}
     {locals : List (String × Value)} {source : WriteSource} {read state after : State}
     (framed : (ctx.program.element? element).any ctx.program.framesElement = true)
@@ -363,7 +363,7 @@ theorem localWrites_framed {ctx : Ctx} {element : ElementId} {occurrence : Occur
   · cases ran; exact .inl rfl
   · simp only [Feature.Work.localTarget, bind, Except.bind] at ran
     cases found : read.localScope? occurrence with
-    | none => rw [found] at ran; cases ran; exact .inl rfl
+    | none => rw [found] at ran; cases ran
     | some id =>
       rw [found] at ran
       cases ran

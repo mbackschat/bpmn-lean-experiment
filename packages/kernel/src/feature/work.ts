@@ -566,8 +566,8 @@ type LocalPlace =
 
 /**
  * The one owner of which of R-49's clauses holds an occurrence's local values: the program says whether the element has a
- * frame (clauses 3 to 5), never the state. A frame that does not stand loses the local (`scope: null`); that none is
- * missing while the occurrence is begun is R-49's unproved fact. An element
+ * frame (clauses 3 to 5), never the state. A frame that does not stand is `scope: null`, which `localTarget` answers by its
+ * use. An element
  * without a frame takes clause 6: its enclosing scope occurrence `scope` while its path is the last there (`ctxLastPath`),
  * where CIB runs the path on the scope's own execution.
  */
@@ -590,8 +590,10 @@ export enum LocalUse { Completion = "completion", Operation = "operation" }
 /**
  * The scope occurrence the local values of an occurrence in `scope` at `place` land in, the one owner of that choice for
  * a completion's locals (`localWrites`), a raised Call's (`raisedLocalTarget`) and a script's or listener's own
- * operations (`ownTarget`): its frame, if it stands, or the enclosing `scope`; none for an instance's completion, whose
- * locals are its completion's own (`effectCompletion`). An instance's own operation is refused: CIB runs a sequential
+ * operations (`ownTarget`): its frame, or the enclosing `scope`; none for an instance's completion, whose locals are its
+ * completion's own (`effectCompletion`). A frame that no longer stands drops an operation's local, R-18's meaning for a
+ * cancelled occurrence's end listener, whose frame went with the removal; for a completion it is an invariant failure, a
+ * begun occurrence of a framed element keeping its frame until its removal (R-49). An instance's own operation is refused: CIB runs a sequential
  * instance on the body's execution and a parallel one on a concurrent execution of its own
  * (`SequentialMultiInstanceActivityBehavior.java:38-60`, `ParallelMultiInstanceActivityBehavior.java:73-79`). A join drops
  * a concurrent execution's locals and the last path left merges them (`PvmExecutionImpl.java:1042-1051`, `:577-609`), so
@@ -603,6 +605,7 @@ function localTarget(place: LocalPlace, scope: ScopeOccurrenceId, use: LocalUse 
       // dynamic-only(mechanism PLAN:G): which instance runs is the run's; the body's or the instance's scope occurrence holds it
       return use === LocalUse.Completion ? committed(null) : failed(FailureTag.Unsupported, "local-operation-multi-instance");
     case LocalPlaceTag.Frame:
+      if (place.scope === null && use === LocalUse.Completion) return semanticFailure(SemanticCause.Invariant, "completion-frame-gone");
       return committed(place.scope);
     case LocalPlaceTag.Enclosing:
       return committed(scope);

@@ -300,7 +300,8 @@ def updateUserTask (ctx : Ctx) (item : OpenItem) (task : UserTaskDetail) (update
 inductive LocalPlace where
   /-- The scope occurrence of the loop instance itself (`instanceFrames`). -/
   | instance
-  /-- A frame of the occurrence's own, `none` once it no longer stands, whose locals went with it (R-18). -/
+  /-- A frame of the occurrence's own, `none` once it no longer stands: a cancelled occurrence's, whose end listener's
+  own operations go with it (R-18). -/
   | frame (scope : Option ScopeOccurrenceId)
   /-- The enclosing scope occurrence, in which no other path is live. -/
   | enclosing
@@ -308,8 +309,8 @@ inductive LocalPlace where
   | besidePath
 
 /-- The one owner of which of R-49's clauses holds an occurrence's local values: the program says whether the element has a
-frame (clauses 3 to 5), never the state. A frame that does not stand loses the local (`.frame none`); that none is missing
-while the occurrence is begun is R-49's unproved fact. An element
+frame (clauses 3 to 5), never the state. A frame that does not stand is `.frame none`, which `localTarget` answers by
+its use. An element
 without a frame takes clause 6: its enclosing scope occurrence `scope` while its path is the last there (`Ctx.lastPath`),
 where CIB runs the path on the scope's own execution. -/
 def localPlace (ctx : Ctx) (element : ElementId) (occurrence : OccurrenceId) (scope : ScopeOccurrenceId) (state : State) :
@@ -328,8 +329,10 @@ inductive LocalUse where
 
 /-- The scope occurrence the local values of an occurrence in `scope` at `place` land in, the one owner of that choice
 for a completion's locals (`localWrites`), a raised Call's (`raisedLocalTarget`) and a script's or listener's own
-operations (`ownTarget`): its frame, if it stands, or the enclosing `scope`; none for an instance's completion, whose
-locals are its completion's own (`effectCompletion`). An instance's own operation is refused: CIB runs a sequential
+operations (`ownTarget`): its frame, or the enclosing `scope`; none for an instance's completion, whose locals are its
+completion's own (`effectCompletion`). A frame that no longer stands drops an operation's local, R-18's meaning for a
+cancelled occurrence's end listener, whose frame went with the removal; for a completion it is an invariant failure, a
+begun occurrence of a framed element keeping its frame until its removal (R-49). An instance's own operation is refused: CIB runs a sequential
 instance on the body's execution, which keeps the local for the next instance, and a parallel one on a concurrent
 execution of its own (`SequentialMultiInstanceActivityBehavior.java:38-60`, `ParallelMultiInstanceActivityBehavior.java:73-79`;
 retained `local-in-sequential-instances`, `local-in-parallel-instances`). A join drops a concurrent execution's locals and
@@ -341,7 +344,9 @@ def localTarget (place : LocalPlace) (scope : ScopeOccurrenceId) (use : LocalUse
   | .instance, .completion => .ok none
   -- dynamic-only(mechanism PLAN:G): which instance runs is the run's; the body's or the instance's scope occurrence holds it
   | .instance, .operation => .error (.unsupported "local-operation-multi-instance")
-  | .frame frame, _ => .ok frame
+  | .frame frame, .operation => .ok frame
+  | .frame (some frame), .completion => .ok (some frame)
+  | .frame none, .completion => .error (.semanticFailure .invariant "completion-frame-gone")
   | .enclosing, _ => .ok (some scope)
   -- dynamic-only(extension CIB-LIM-0099): whether another path is live is the run's
   | .besidePath, _ => .error (.unsupported "local-variable-beside-path")
