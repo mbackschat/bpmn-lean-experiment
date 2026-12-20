@@ -956,6 +956,84 @@ theorem apart'_enabled {bounded : State → Region → (Place → Prop) → Prop
   · exact apart'_of_concurrent apart forward parting.coverLeft parting.coverRight forth back
   · exact (apart'_of_concurrent apart backward parting.coverRight parting.coverLeft back forth).symm
 
+/-! ## Across batches (M1)
+
+While one batch drains, only its next signal is enabled (`Step.enabledUnits`), so a schedule that runs another batch
+first exchanges two whole drains, never two enabled units: every signal of the one meets every signal of the other while
+both sit queued, neither enabled. The diamond at batch granularity therefore needs the premise for two queued signals of
+distinct batches. A descendant one of them queues later is live only once queued, where this reads it again: under
+its queuer's own key it lies in a batch apart from every ungrouped signal queued before (`tail_apart`), so that hidden
+tail needs no premise of its own. A group root (`Step.groupKey?`) instead joins the batch of the unit that issued its
+body or trigger (`Step.batchOf`), after that batch's ungrouped signals in breadth order, so two group roots of one
+issuer that two units queue are one batch's pair, which `Batched` does not read. -/
+
+/-- Two signals queued on `state` in distinct batches (`Step.batchOf`), enabled or not. -/
+def Batched (state : State) (x y : Item) : Prop :=
+  ∃ kx ky, x = .signal kx ∧ y = .signal ky ∧ Live state x ∧ Live state y ∧ Step.batchOf kx ≠ Step.batchOf ky
+
+theorem Batched.distinct {state : State} {x y : Item} (batched : Batched state x y) : x ≠ y := by
+  obtain ⟨kx, ky, rfl, rfl, -, -, apart⟩ := batched
+  intro same
+  cases same
+  exact apart rfl
+
+theorem Batched.active {state : State} {x y : Item} (batched : Batched state x y) : Active state x ∧ Active state y := by
+  obtain ⟨kx, ky, rfl, rfl, liveX, liveY, -⟩ := batched
+  exact ⟨liveX, liveY⟩
+
+/-- **A hidden tail keyed under its queuer lies in a batch of its own** (M1): a signal a unit queues under its own key
+(`State.queueBatch`) is in a batch apart from every ungrouped signal queued before that unit ran, since the unit had
+not run (`Laws.Step.microStep_ok`) and every ungrouped signal's batch had (`Laws.State.QueuesKeyed`). -/
+theorem tail_apart {unit batch key : UnitKey} {next : Signal} {s after : State} (keyed : Laws.State.QueuesKeyed s)
+    (ran : Step.runEnabled hooks ctx (.signal unit next batch) s = .ok (key, after)) {other : UnitKey} {i p : Nat}
+    (queued : other.signalUnit i ∈ s.queuedSignals) :
+    Step.batchOf (unit.signalUnit p) ≠ Step.batchOf (other.signalUnit i) := by
+  obtain ⟨-, stepped⟩ := Laws.Step.runEnabled_signal ran
+  obtain ⟨fresh, unseeded, -⟩ := Laws.Step.microStep_ok stepped
+  rw [Laws.Step.batchOf_signalUnit, Laws.Step.batchOf_signalUnit]
+  intro same
+  subst same
+  rcases keyed.2.1 unit i queued with journalled | seed
+  · dsimp only at fresh
+    rw [journalled] at fresh
+    cases fresh
+  · exact unseeded seed
+
+/-- **The pairs a fan-out orders are never queued in two batches at once** (K5b, M1): two signals queued in distinct
+batches at a state derived from the closure's start never part, in the derived lineages, at siblings their fan-out
+orders. It is `Unordered` read of queued signals instead of enabled units; what discharges it is the rule's own: the
+signals one micro-step queues share one batch but for a group root (`Step.conclude`), whose signal the rule re-roots
+(`Keeps.signals`). -/
+def CrossUnordered (hooks : Hooks) (ctx : Ctx) (rule : Rule ctx.program) (log : Step.RunLog) (start : State) : Prop :=
+  ∀ d log' state g x y lx ly (a b : Branch ctx.program),
+    Derived hooks ctx rule none log start (rule.start start) d log' state g →
+    Batched state x y → g x lx → g y ly → Parts lx ly a b → ¬ a.Ordered b
+
+/-- **The diamond's premise for two signals queued in distinct batches** (K5b, M1): `apart'_enabled` read of queued
+signals, with `CrossUnordered` for `Unordered`; `ExposedPairs` and the step obligations already range over every
+active item. -/
+theorem apart'_batched {bounded : State → Region → (Place → Prop) → Prop} {effect : State → Item → Effect}
+    {log : Step.RunLog} {start : State}
+    (steps : Steps hooks ctx (fun state account item => Sound ctx.program (bounded state) account (effect state item))
+      rule log start)
+    (apart : Apart ctx.program)
+    (started : StartHolds ctx (fun state account item => Sound ctx.program (bounded state) account (effect state item))
+      rule start)
+    (unordered : CrossUnordered hooks ctx rule log start) (exposed : ExposedPairs hooks ctx bounded effect rule log start)
+    {d : Option UnitKey} {log' : Step.RunLog} {state : State} (reach : Reaches hooks ctx none log start d log' state)
+    {x y : Item} (batched : Batched state x y) : Apart' (effect state x) (effect state y) := by
+  obtain ⟨g, derived⟩ := derived_of_reaches (rule := rule) reach (rule.start start)
+  obtain ⟨activeX, activeY⟩ := batched.active
+  obtain ⟨parting⟩ := (holds_derived steps started derived).parted x y activeX activeY batched.distinct
+  have free := unordered _ _ _ _ _ _ _ _ _ _ derived batched parting.inLeft parting.inRight parting.parts
+  have forth := exposed _ _ _ _ _ _ _ _ _ _ derived batched.distinct activeX activeY parting.inLeft parting.inRight
+    parting.parts free
+  have back := exposed _ _ _ _ _ _ _ _ _ _ derived (Ne.symm batched.distinct) activeY activeX parting.inRight
+    parting.inLeft parting.parts.symm (parting.parts.sibling.unordered free)
+  rcases parting.paired free with forward | backward
+  · exact apart'_of_concurrent apart forward parting.coverLeft parting.coverRight forth back
+  · exact (apart'_of_concurrent apart backward parting.coverRight parting.coverLeft back forth).symm
+
 /-! ## Witnesses: a degenerate ghost refutes only itself, and `Unordered` is satisfiable
 
 The review's probe (F1) refuted the earlier form, quantified over every lineage satisfying `Holds`, at every state where
