@@ -93,7 +93,8 @@ theorem complete_keeps (contract : HookContract hooks hookWrites inv) (phases : 
       Hung ((state.startReserved occurrence sourceType).1.closeOwnItems id) caught := by
     rcases offerCaught_ok catching with ⟨-, rfl, -⟩ | evaluated
     · exact ⟨closedHolds, .refl _, fun item inside => ⟨item, inside, rfl, rfl⟩⟩
-    · exact contract.evaluateBegun _ _ _ _ _ _ _ _ closedHolds evaluated
+    · exact (fun ⟨kept, frame, hung, _⟩ => ⟨kept, frame, hung⟩)
+        (contract.evaluateBegun _ _ _ _ _ _ _ _ closedHolds evaluated)
   rcases rest with ⟨-, rfl⟩ | ⟨begun, left, selected, rest⟩
   · exact caughtHolds
   obtain ⟨leaving, made, choosing, heard⟩ := rest
@@ -194,7 +195,7 @@ theorem afterEntry_keeps (contract : HookContract hooks hookWrites inv) (phases 
   have ⟨openedHolds, openedFrame⟩ : inv ctx.program opened ∧ BeginFrame state opened := by
     rcases opening with rfl | opening
     · exact ⟨holds, .refl _⟩
-    exact contract.openBegun _ _ _ _ _ _ holds member begun standing entered opening
+    exact (contract.openBegun _ _ _ _ _ _ holds member begun standing entered opening).imp_right And.left
   obtain ⟨timedHolds, timedFrame⟩ := times _ _ openedHolds openedFrame timing
   have framed := openedFrame.trans timedFrame
   obtain ⟨heardHolds, heardFrame⟩ := contract.listen _ _ _ _ _ _ _ timedHolds (framed.occurrences _ member) begun listening
@@ -254,8 +255,8 @@ theorem beginActivity_keeps (contract : HookContract hooks hookWrites inv) (phas
   have calledFree : ∀ root ∈ entered.scopes, root.calledInstance.isSome → root.occurrence ≠ some occurrence.id :=
     fun root inside called => unowned root (roots root inside called)
   refine afterEntry_keeps contract phases enteredHolds stands begun standing (fun _ none_ => by cases none_)
-    (fun _ _ openedHolds frame timing => contract.openTimers _ _ _ _ _ _ openedHolds (frame.occurrences _ stands) begun
-      (frame.scopeStands standing) activity timing)
+    (fun _ _ openedHolds frame timing => (contract.openTimers _ _ _ _ _ _ openedHolds (frame.occurrences _ stands) begun
+      (frame.scopeStands standing) activity timing).imp_right And.left)
     (fun armed _ armedHolds frame behaved => ?_) staged
   exact contract.behaveActivity _ _ _ _ _ _ _ _ armedHolds (frame.occurrences _ stands) begun unstarted role
     (fun root inside called => calledFree root (frame.scopes ▸ inside) called) named activity behaved

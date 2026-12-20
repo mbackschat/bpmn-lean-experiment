@@ -99,6 +99,22 @@ theorem StagesKept.trans {a b c : State} (one : StagesKept a b) (two : StagesKep
     fun x inside => (two.instances x (one.stand x inside)).trans (one.instances x inside), two.slots.trans one.slots,
     fun signal inside => (two.signals signal inside).elim (one.signals signal) .inr⟩
 
+/-- What an expression evaluated from any scope occurrence and an occurrence's own frame read (`State.evalContext`,
+`State.ownScope`) is the same in `after` as in `before`: the variable sets, the scope occurrences, the owner index and
+the logical time. A begin's stages between its entry and its behaviour keep it where no start listener runs
+(`Laws.Step.HookContract.openBegun`, `openTimers`, `evaluateBegun`), so a behaviour reads what its entry read. -/
+structure ReadsKept (before after : State) : Prop where
+  variables : after.variables = before.variables
+  scopeMap : after.scopeMap = before.scopeMap
+  owners : after.owners = before.owners
+  logicalTimeMs : after.logicalTimeMs = before.logicalTimeMs
+
+theorem ReadsKept.refl (state : State) : ReadsKept state state := ⟨rfl, rfl, rfl, rfl⟩
+
+theorem ReadsKept.trans {a b c : State} (one : ReadsKept a b) (two : ReadsKept b c) : ReadsKept a c :=
+  ⟨two.variables.trans one.variables, two.scopeMap.trans one.scopeMap, two.owners.trans one.owners,
+    two.logicalTimeMs.trans one.logicalTimeMs⟩
+
 /-- `state` is what a begin's stages left of the state a begin began `occurrence` in (`BegunAt`), which stands. -/
 def BegunFrom (inv : State → Prop) (state : State) (occurrence : Occurrence) : Prop :=
   ∃ base, BegunAt inv base occurrence ∧ StagesKept base state ∧ occurrence ∈ state.occurrences

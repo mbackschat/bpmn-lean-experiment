@@ -1211,6 +1211,28 @@ theorem enterBody_spec {ctx : Ctx} {header : Header} {envelope : Envelope} {loop
     | (cases ran; exact .inr ⟨rfl, rfl⟩)
     | cases ran
 
+/-- A body's entry that proceeds found its count or collection available (`multiInstance-read-unavailable`), and entered
+the body's scope occurrence below its own. -/
+theorem enterBody_available {ctx : Ctx} {header : Header} {envelope : Envelope} {loop : MultiInstance}
+    {occurrence : Occurrence} {state after : State} {scope : ScopeOccurrenceId}
+    (ran : Feature.MultiInstance.enterBody ctx header envelope loop occurrence state = .ok (after, some scope)) :
+    Feature.MultiInstance.entryRead ctx loop state occurrence.scope ≠ .ok none ∧
+      after = (state.enterScope header.id occurrence.scope [] (some occurrence.id)).1 := by
+  unfold Feature.MultiInstance.enterBody at ran
+  simp only at ran
+  split at ran
+  · cases ran
+  · rename_i proceeds
+    cases ran
+    refine ⟨fun unavailable => ?_, rfl⟩
+    simp [unavailable] at proceeds
+
+/-- What a body reads at its entry and its behaviour reads only the context of its scope occurrence. -/
+theorem entryRead_congr {ctx : Ctx} {loop : MultiInstance} {before after : State} {scope : ScopeOccurrenceId}
+    (context : after.evalContext ctx.program scope = before.evalContext ctx.program scope) :
+    Feature.MultiInstance.entryRead ctx loop after scope = Feature.MultiInstance.entryRead ctx loop before scope := by
+  simp only [Feature.MultiInstance.entryRead, Feature.MultiInstance.entryInput, context]
+
 /-- What a committed `Hooks.behaveBody` did: an empty body completed at once, or the body's counters bound in the scope
 occurrence `scope` and the instances of a run there of at least one instance, every slot waiting, generated. -/
 theorem behaveBody_spec {ctx : Ctx} {header : Header} {envelope : Envelope} {loop : MultiInstance}

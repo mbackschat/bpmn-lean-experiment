@@ -312,6 +312,89 @@ theorem evaluateMappings_some {ctx : Ctx} {context : EvalContext} {mappings : Li
     · exact ⟨result.1, (Option.some.inj evaluated).symm⟩
     · cases evaluated
 
+/-- `Ctx.spliceCopies`' step, named so its fold can be reasoned over. -/
+private def spliceStep (ctx : Ctx) (context : EvalContext) (all : Bool → List (String × Value)) :
+    List (String × Value) × Bool → VariableCopy → Except Failure (List (String × Value) × Bool) :=
+  fun (made, available) entry =>
+    match entry with
+    | .copy mapping => do
+      match ← ctx.evaluateMappings context [mapping] with
+      | some bindings => .ok (made ++ bindings, available)
+      | none => .ok (made, false)
+    | .allVariables scopeLocal => .ok (made ++ (all scopeLocal).reverse, available)
+
+/-- `Ctx.evaluateMappingsWith`'s step where every mapping reads `context`. -/
+private def mappingStep (ctx : Ctx) (context : EvalContext) :
+    List (String × Value) × Bool → Mapping → Except Failure (List (String × Value) × Bool) :=
+  fun (made, available) mapping =>
+    match ctx.evaluateSource ((fun _ => context) made) mapping.source with
+    | .value value => .ok (made ++ [(mapping.target, value)], available)
+    | .unsupported code => .error (.unsupported code)
+    | .request request => .error (.request request)
+    | .failure code =>
+      match mapping.dialect with
+      | .dataAssociation => .ok (made, false)
+      | .ioParameter => .error (.rolledBack code)
+      | .callVariable => .ok (made ++ [(mapping.target, .null .untyped)], available)
+
+/-- Over one context, a copy list's fold and its value copies' fold fail alike and end equally available: a
+`variables="all"` entry is always available, and a value copy is evaluated as its mapping is. -/
+private theorem splice_available (ctx : Ctx) (context : EvalContext) (all : Bool → List (String × Value)) :
+    ∀ (copies : List VariableCopy) (made made' : List (String × Value)) (available : Bool),
+      Prod.snd <$> copies.foldlM (spliceStep ctx context all) (made, available) =
+        Prod.snd <$> (copiedMappings copies).foldlM (mappingStep ctx context) (made', available) := by
+  intro copies
+  induction copies with
+  | nil => intro _ _ _; rw [Laws.IL.copiedMappings_nil]; rfl
+  | cons head rest ih =>
+    intro made made' available
+    cases head with
+    | allVariables scopeLocal =>
+      rw [List.foldlM_cons, Laws.IL.copiedMappings_cons_all]
+      exact ih _ _ _
+    | copy mapping =>
+      rw [List.foldlM_cons, Laws.IL.copiedMappings_cons_copy, List.foldlM_cons]
+      simp only [spliceStep, mappingStep, Ctx.evaluateMappings, Ctx.evaluateMappingsWith, List.foldlM_cons,
+        List.foldlM_nil]
+      cases source : ctx.evaluateSource context mapping.source with
+      | value value => simp only [bind, Except.bind, pure, Except.pure]; exact ih _ _ _
+      | unsupported code => rfl
+      | request request => rfl
+      | failure code =>
+        cases dialect : mapping.dialect with
+        | dataAssociation => simp only [bind, Except.bind, pure, Except.pure]; exact ih _ _ _
+        | ioParameter => rfl
+        | callVariable => simp only [bind, Except.bind, pure, Except.pure]; exact ih _ _ _
+
+/-- **A copy list whose value copies are available is available** (`Ctx.spliceCopies`): evaluated in one context, it
+ends unavailable only where its copied mappings do (`Ctx.evaluateMappings` over `copiedMappings`), since a
+`variables="all"` entry is always available. -/
+theorem spliceCopies_none {ctx : Ctx} {context : EvalContext} {all : Bool → List (String × Value)}
+    {copies : List VariableCopy} (unavailable : ctx.spliceCopies context all copies = .ok none) :
+    ctx.evaluateMappings context (copiedMappings copies) = .ok none := by
+  have spliced : ctx.spliceCopies context all copies = copies.foldlM (spliceStep ctx context all) ([], true) >>=
+      fun (made, available) => pure (if available then some (lastWrites made) else none) := rfl
+  have evaluated : ctx.evaluateMappings context (copiedMappings copies) =
+      (copiedMappings copies).foldlM (mappingStep ctx context) ([], true) >>=
+        fun (made, available) => pure (if available then some (lastWrites made) else none) := rfl
+  have same := splice_available ctx context all copies [] [] true
+  rw [spliced] at unavailable
+  rw [evaluated]
+  cases folded : copies.foldlM (spliceStep ctx context all) ([], true) with
+  | error _ => rw [folded] at unavailable; cases unavailable
+  | ok pair =>
+    obtain ⟨made, available⟩ := pair
+    rw [folded] at unavailable same
+    cases available
+    · cases mapped : (copiedMappings copies).foldlM (mappingStep ctx context) ([], true) with
+      | error _ => rw [mapped] at same; cases same
+      | ok pair' =>
+        rw [mapped] at same
+        obtain ⟨made', available'⟩ := pair'
+        cases (Except.ok.inj same : false = available')
+        rfl
+    · cases unavailable
+
 /-- An element runs as an instance only in a scope occurrence of its own: the first one of its identifier. -/
 theorem runsAsInstance_entry {ctx : Ctx} {state : State} {element : ElementId} {scope : ScopeOccurrenceId}
     (runs : ctx.runsAsInstance state element scope = true) :

@@ -1242,4 +1242,41 @@ theorem userTaskDetail_reads (declared : Declared ctx) {task : UserWork} {inputs
 
 end Reads
 
+/-! ## A Call's inputs at its invocation -/
+
+/-- **A Call whose entry found its InputSet available finds it at its invocation** (`call-inputs-unavailable`): the
+entry decided availability on the copied mappings (`Call.inputsUnavailable`) over the frame and context the invocation
+copies from (`Call.inputCopies`), and a copy list is unavailable only where those mappings are
+(`Laws.Hooks.spliceCopies_none`). -/
+theorem inputCopies_available {ctx : Ctx} {work : CallWork} {occurrence : Occurrence} {state : State}
+    (available : Feature.Work.Call.inputsUnavailable ctx work occurrence state = false) :
+    Feature.Work.Call.inputCopies ctx state occurrence work ≠ .ok none := fun unavailable => by
+  unfold Feature.Work.Call.inputCopies at unavailable
+  unfold Feature.Work.Call.inputsUnavailable at available
+  simp [Laws.Hooks.spliceCopies_none unavailable] at available
+
+/-- Whether a Call's InputSet is unavailable reads only the Call's own frame and that frame's context. -/
+theorem inputsUnavailable_congr {ctx : Ctx} {work : CallWork} {occurrence : Occurrence} {before after : State}
+    (frame : after.ownScope occurrence.id occurrence.scope = before.ownScope occurrence.id occurrence.scope)
+    (context : after.evalContext ctx.program (before.ownScope occurrence.id occurrence.scope) =
+      before.evalContext ctx.program (before.ownScope occurrence.id occurrence.scope)) :
+    Feature.Work.Call.inputsUnavailable ctx work occurrence after =
+      Feature.Work.Call.inputsUnavailable ctx work occurrence before := by
+  unfold Feature.Work.Call.inputsUnavailable
+  rw [frame, context]
+
+/-- A Call's entry that proceeds found its InputSet available in the state it leaves, the Call's frame entered. -/
+theorem enterActivity_callAvailable {write : Ctx → ScopeOccurrenceId → List (String × Value) → Writer → State → Outcome}
+    {ctx : Ctx} {header : Header} {payload : ActivityPayload} {work : CallWork} {occurrence : Occurrence}
+    {state entered : State} {inputs : List (String × Value)} (called : payload.work.call? = some work)
+    (ran : Feature.Work.enterActivity write ctx header payload occurrence state = .ok (entered, some inputs)) :
+    Feature.Work.Call.inputsUnavailable ctx work occurrence entered = false := by
+  have isCall := work_call called
+  unfold Feature.Work.enterActivity at ran
+  simp only [isCall, Laws.IL.user?_call, Laws.IL.call?_call, Option.map_none, Option.getD_none, List.isEmpty_nil,
+    ↓reduceIte, bind, Except.bind] at ran
+  repeat' split at ran
+  all_goals cases ran
+  all_goals simp_all
+
 end Kernel.Laws.Work

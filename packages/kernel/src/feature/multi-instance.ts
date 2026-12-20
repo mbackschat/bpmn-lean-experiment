@@ -545,8 +545,8 @@ export function enterBody(
 /**
  * `Hooks.behaveBody`: read the count or collection, then complete an empty body at once, which withdraws what its
  * begin opened, or set the body's counters in the scope occurrence `scope` its entry entered and begin, or stage, its
- * instances. A read that finds the input unavailable here is an invariant failure: the entry found it available, and
- * nothing between them writes. A staged instance's job takes the priority evaluated here, before `generate` stages it
+ * instances. A read that finds the input unavailable here is an invariant failure: the entry found it available, and the
+ * stages between them keep what the read reads (`Proofs.Step.registered_bodyReadAvailable`). A staged instance's job takes the priority evaluated here, before `generate` stages it
  * (`instancePriorities`, R-43).
  */
 export function behaveBody(

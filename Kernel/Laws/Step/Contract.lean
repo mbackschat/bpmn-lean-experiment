@@ -799,22 +799,24 @@ structure HookContract (hooks : Hooks) (hookWrites : PipelineWrites) (inv : Prog
     hooks.behaveSubProcess ctx header payload entry scope state = .ok after → inv ctx.program after
   /-- The opening, inside a begin (R-69's stage 2), of what a begun occurrence's element and entry leave it to open: anchored
   by the begun host and the scope occurrence it entered, both standing, never by a queued opening; it keeps the begin's
-  frame (`BeginFrame`). -/
+  frame (`BeginFrame`) and what an evaluation reads (`Laws.State.ReadsKept`), so the behaviour reads what the entry read. -/
   openBegun : ∀ ctx (host : Occurrence) boundaries opened state after, inv ctx.program state →
     host ∈ state.occurrences → host.begun = true → ScopeStands state host.scope →
     (∀ scope, opened = some scope → ScopeStands state scope) →
-    hooks.openBegun ctx host boundaries opened state = .ok after → inv ctx.program after ∧ BeginFrame state after
+    hooks.openBegun ctx host boundaries opened state = .ok after →
+      inv ctx.program after ∧ BeginFrame state after ∧ Laws.State.ReadsKept state after
   /-- The opening of an Activity's own Timers, stage 2's last part: anchored by the begun Activity, which stands. -/
   openTimers : ∀ ctx header payload (occurrence : Occurrence) state after, inv ctx.program state →
     occurrence ∈ state.occurrences → occurrence.begun = true → ScopeStands state occurrence.scope →
     (ctx.program.element? occurrence.element).bind (·.activity?) = some (header, payload) →
-    hooks.openTimers ctx payload occurrence state = .ok after → inv ctx.program after ∧ BeginFrame state after
+    hooks.openTimers ctx payload occurrence state = .ok after →
+      inv ctx.program after ∧ BeginFrame state after ∧ Laws.State.ReadsKept state after
   /-- The first evaluation of the Conditionals a begin opened (stage 4b), or the offer of a completion's end-listener
-  writes: it reads the items off the state, so it keeps `inv`, the begin's frame and every item from any state that
-  keeps `inv`. -/
+  writes: it reads the items off the state, so it keeps `inv`, the begin's frame, every item and what an evaluation
+  reads from any state that keeps `inv`. -/
   evaluateBegun : ∀ ctx host boundaries opened writes state after interrupted, inv ctx.program state →
     hooks.evaluateBegun ctx host boundaries opened writes state = .ok (after, interrupted) →
-    inv ctx.program after ∧ BeginFrame state after ∧ Hung state after
+    inv ctx.program after ∧ BeginFrame state after ∧ Hung state after ∧ Laws.State.ReadsKept state after
   /-- The offer of a take's listener writes (`Step.takeFlow`): it reads the items off the state, so it keeps `inv` and
   the begin's frame. -/
   evaluateTaken : ∀ ctx scope writes state after interrupted, inv ctx.program state →

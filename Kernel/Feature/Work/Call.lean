@@ -103,8 +103,9 @@ identifier embeds its caller's and the Call's activation (`State.calledInstanceI
 outgrows `Bounds.instanceIdentityBytes` (OD14): under `declarationDepthFirst` it is refused before anything is evaluated,
 by the identifier its activation's provisional number gives (`Ctx.nameFits`); under `orderInvariant`, where that number
 depends on which units ran before, the commit alone refuses it (`Step.boundIdentities`). The Call's entry held it while
-its InputSet was unavailable in this frame (`inputsUnavailable`), and no stage of its begin since removes a variable,
-since admission refuses every execution listener (`listener.execution.profile`), so its inputs are available here; a
+its InputSet was unavailable in this frame (`inputsUnavailable`), and the stages of its begin since keep what the copies
+read where no start listener runs, which admission ensures by refusing every execution listener
+(`listener.execution.profile`), so its inputs are available here (`Proofs.Step.registered_callInputsAvailable`); a
 semantic failure of their evaluation follows the begin's first Conditional evaluation, as a Multi-Instance count's
 does. -/
 def invoke (ctx : Ctx) (header : Header) (work : CallWork) (occurrence : Occurrence)

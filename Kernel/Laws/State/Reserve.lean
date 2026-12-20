@@ -80,6 +80,7 @@ structure Reserves (before after : State) (element : ElementId) (scope : ScopeOc
   attachedIndex : after.attached = before.attached := by rfl
   elementsIndex : after.elements = before.elements := by rfl
   reachIndex : after.reachIn = before.reachIn := by rfl
+  clock : after.logicalTimeMs = before.logicalTimeMs := by rfl
   /-- The reservation's record is reported, as every record writer's (`State.reachReported`). -/
   reporting : after.reporting = before.reachReported [] [reserved.id]
   calledIndex : after.calledIn = before.calledIn := by rfl

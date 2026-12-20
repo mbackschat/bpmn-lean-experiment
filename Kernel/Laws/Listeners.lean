@@ -288,4 +288,13 @@ theorem listen_silent {ctx : Ctx} {hooks : Feature.Listeners.ListenersHooks} {oc
     exfalso
     split at heard <;> (try split at heard) <;> simp_all
 
+/-- An occurrence of no element role, a Multi-Instance body's, runs no listener of its own, whatever the program
+declares: a body's listeners are its instances' (`Feature.Listeners.listenersAt`), so a body's begin is silent between
+its entry and its behaviour. -/
+theorem listen_silent_body {ctx : Ctx} {hooks : Feature.Listeners.ListenersHooks} {occurrence : Occurrence}
+    {leave : Option Leave} {carried : List WriteEvent} {state : State} (body : occurrence.role.isElement = false) :
+    Feature.Listeners.listen hooks ctx occurrence leave carried state = .ok (state, .silent) := by
+  unfold Feature.Listeners.listen Feature.Listeners.listenersAt
+  simp [body]
+
 end Kernel.Laws.Listeners

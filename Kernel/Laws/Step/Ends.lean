@@ -302,7 +302,8 @@ theorem complete_ends {hooks : Hooks} {hookWrites : Laws.Step.PipelineWrites} {b
       Hung ((state.startReserved occurrence sourceType).1.closeOwnItems id) caught := by
     rcases offerCaught_ok catching with ⟨-, rfl, -⟩ | evaluated
     · exact ⟨⟨closedFormed, closedKept⟩, .refl _, fun item inside => ⟨item, inside, rfl, rfl⟩⟩
-    · exact (contract none).evaluateBegun _ _ _ _ _ _ _ _ ⟨closedFormed, closedKept⟩ evaluated
+    · exact (fun ⟨kept, frame, hung, _⟩ => ⟨kept, frame, hung⟩)
+        ((contract none).evaluateBegun _ _ _ _ _ _ _ _ ⟨closedFormed, closedKept⟩ evaluated)
   rcases steps with ⟨-, rfl⟩ | ⟨begun, left, selected, rest⟩
   · exact caughtHolds
   obtain ⟨leaving, made, choosing, heard⟩ := rest

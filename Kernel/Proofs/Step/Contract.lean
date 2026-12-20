@@ -14,6 +14,7 @@ public import Kernel.Laws.Propagation
 public import Kernel.Laws.Listeners
 public import Kernel.Proofs.MultiInstance.Hooks
 import Kernel.Laws.State.Nested
+import Kernel.Proofs.State
 
 /-! # Proofs: the registered hooks' contract
 
@@ -777,12 +778,12 @@ theorem registered_contract_of {inv : Program → State → Prop} (ops : Feature
   openBegun _ _ _ _ _ _ holds member begun stands entered ran := by
     rw [Laws.Registry.hooks_openBegun] at ran
     have opened := Laws.Subscriptions.openBegun_frame (ops.subscriptions _) (ops.issuer _) holds member begun stands entered ran
-    exact ⟨opened.1, opened.2.begin⟩
+    exact ⟨opened.1, opened.2.begin, opened.2.reads⟩
   openTimers _ _ _ _ _ _ holds member begun stands activity ran := by
     rw [Laws.Registry.hooks_openTimers] at ran
     have opened := Laws.Work.openTimers_frame (ops.work _) (ops.issuer _) holds member begun
       (have ⟨entry, inside, named⟩ := stands; List.mem_map.mpr ⟨entry, inside, named⟩) activity ran
-    exact ⟨opened.1, opened.2.begin⟩
+    exact ⟨opened.1, opened.2.begin, opened.2.reads⟩
   evaluateTaken _ _ _ _ _ _ holds ran := by
     rw [Laws.Registry.hooks_evaluateTaken] at ran
     have evaluated := Laws.Subscriptions.evaluateTaken_frame (ops.subscriptions _) holds ran
@@ -794,7 +795,7 @@ theorem registered_contract_of {inv : Program → State → Prop} (ops : Feature
   evaluateBegun _ _ _ _ _ _ _ _ holds ran := by
     rw [Laws.Registry.hooks_evaluateBegun] at ran
     have evaluated := Laws.Subscriptions.evaluateBegun_frame (ops.subscriptions _) holds ran
-    exact ⟨evaluated.1, evaluated.2.begin, Laws.Subscriptions.evaluateBegun_hung ran⟩
+    exact ⟨evaluated.1, evaluated.2.begin, Laws.Subscriptions.evaluateBegun_hung ran, evaluated.2.reads⟩
   arriveGateway _ _ _ _ _ _ holds member begun named ran := by
     rw [Laws.Registry.hooks_arriveGateway] at ran
     exact Laws.Flow.arriveGateway_keeps (ops.join _) holds member begun named ran
@@ -1140,5 +1141,134 @@ theorem registered_firingInterrupts {ctx : Ctx} {eventSubProcess : ElementId} {i
   rw [Laws.Registry.subscriptionsHooks_standBefore] at stood
   exact ⟨_, Laws.Scopes.interruptInside_interrupts formed (Laws.State.disarm_wellFormed formed)
     (formed.owned.itemScopes item member), stood⟩
+
+/-! ## What a begin's behaviour reads of its entry
+
+A behaviour that re-reads what its entry decided an availability on finds it available: the stages between the entry and
+the behaviour keep what an evaluation reads (`Laws.State.ReadsKept`, `Laws.Step.BehavesAt.reads`) where no start
+listener runs, so a Call's invocation finds the InputSet its entry found (`call-inputs-unavailable`) and a
+Multi-Instance body's behaviour the count or collection its entry read (`multiInstance-read-unavailable`). Each theorem
+is stated for every state `afterEntry` hands the behaviour (`Laws.Step.BehavesAt`), which `Laws.Step.afterEntry_behaves`
+shows are the only ones it runs on, under any contract of the registered hooks (`registered_contract` gives one). -/
+
+section Reads
+
+open Kernel.Step Kernel.Laws.Step
+
+/-- States that keep what an evaluation reads give every scope occurrence the same context. -/
+theorem readsKept_evalContext {before after : State} (reads : Laws.State.ReadsKept before after) (program : Program)
+    (scope : ScopeOccurrenceId) : after.evalContext program scope = before.evalContext program scope := by
+  rw [Laws.Hooks.evalContext_eq, Laws.Hooks.evalContext_eq, Laws.State.visible_congr reads.scopeMap reads.variables,
+    reads.logicalTimeMs]
+
+/-- States that keep what an evaluation reads give every occurrence the same own frame. -/
+theorem readsKept_ownScope {before after : State} (reads : Laws.State.ReadsKept before after) (host : OccurrenceId)
+    (scope : ScopeOccurrenceId) : after.ownScope host scope = before.ownScope host scope := by
+  rw [Laws.State.ownScope_eq, Laws.State.ownScope_eq, Laws.State.ownedBy_def, Laws.State.ownedBy_def, reads.owners,
+    reads.scopeMap]
+
+/-- **A Call's invocation finds its InputSet available** (`call-inputs-unavailable`) under hooks that enter an Activity
+as Work does and run no start listener at it (`silent`): its entry held it otherwise
+(`Laws.Work.enterActivity_callAvailable`), the stages since keep what the copies read, and copies are unavailable only
+where their mappings are (`Laws.Work.inputCopies_available`). -/
+theorem callInputsAvailable {hooks : Hooks} {hookWrites : PipelineWrites} {inv src : Program → State → Prop}
+    (contract : HookContract hooks hookWrites inv src)
+    {write : Ctx → ScopeOccurrenceId → List (String × Value) → Writer → State → Outcome}
+    (enters : hooks.enterActivity = Feature.Work.enterActivity write) {ctx : Ctx} {header : Header}
+    {payload : ActivityPayload} {work : CallWork} {occurrence : Occurrence} {state entered armed : State} {next : Proceeds}
+    (holds : inv ctx.program state) (member : occurrence ∈ state.occurrences) (begun : occurrence.begun = true)
+    (named : header.id = occurrence.element)
+    (activity : (ctx.program.element? occurrence.element).bind (·.activity?) = some (header, payload))
+    (called : payload.work.call? = some work)
+    (silent : ∀ s, hooks.listen ctx occurrence none next.carried s = .ok (s, .silent))
+    (entry : activityEntry hooks ctx header payload occurrence state = .ok (entered, some next))
+    (handed : BehavesAt hooks ctx occurrence next entered armed) :
+    Feature.Work.Call.inputCopies ctx armed occurrence work ≠ .ok none := by
+  obtain ⟨result, entering, proceeding⟩ := activityEntry_ok entry
+  obtain ⟨inputs, rfl, rfl⟩ := Option.map_eq_some_iff.mp proceeding.symm
+  obtain ⟨enteredHolds, proceeds⟩ := contract.enterActivity _ _ _ _ _ _ _ holds member begun named entering
+  obtain ⟨stands, standing, -⟩ := proceeds rfl
+  rw [enters] at entering
+  have reads := handed.reads contract enteredHolds stands begun standing (fun _ none_ => by cases none_)
+    (fun _ _ openedHolds frame timing =>
+      have timed := contract.openTimers _ _ _ _ _ _ openedHolds (frame.occurrences _ stands) begun
+        (frame.scopeStands standing) activity timing
+      ⟨timed.1, timed.2.2⟩)
+    silent
+  refine Laws.Work.inputCopies_available ?_
+  rw [Laws.Work.inputsUnavailable_congr (readsKept_ownScope reads _ _) (readsKept_evalContext reads ctx.program _)]
+  exact Laws.Work.enterActivity_callAvailable called entering
+
+/-- `callInputsAvailable` for the registered hooks, in a program that declares no execution listener, which admission
+establishes for every admitted program (`Laws.AdmissionRegistry.silent_of_admit`). -/
+theorem registered_callInputsAvailable {hookWrites : PipelineWrites} {inv src : Program → State → Prop}
+    (contract : HookContract Registry.hooks hookWrites inv src) {ctx : Ctx} {header : Header} {payload : ActivityPayload}
+    {work : CallWork} {occurrence : Occurrence} {state entered armed : State} {next : Proceeds}
+    (unheard : ∀ id, ctx.program.executionListeners id = []) (holds : inv ctx.program state)
+    (member : occurrence ∈ state.occurrences) (begun : occurrence.begun = true) (named : header.id = occurrence.element)
+    (activity : (ctx.program.element? occurrence.element).bind (·.activity?) = some (header, payload))
+    (called : payload.work.call? = some work)
+    (entry : activityEntry Registry.hooks ctx header payload occurrence state = .ok (entered, some next))
+    (handed : BehavesAt Registry.hooks ctx occurrence next entered armed) :
+    Feature.Work.Call.inputCopies ctx armed occurrence work ≠ .ok none :=
+  callInputsAvailable contract Laws.Registry.hooks_enterActivity holds member begun named activity called
+    (fun _ => by rw [Laws.Registry.hooks_listen]; exact Laws.Listeners.listen_silent unheard) entry handed
+
+/-- **A Multi-Instance body's behaviour finds the count or collection its entry read** (`multiInstance-read-unavailable`)
+under hooks that enter a body as Multi-Instance does and run no listener at it (`silent`): the entry decided availability
+on the begun state, entering the body's scope occurrence below the body's, which changes nothing the body's scope
+occurrence sees (`Laws.State.visible_enterScope`), and the stages since keep what the read reads. -/
+theorem bodyReadAvailable {hooks : Hooks} {hookWrites : PipelineWrites} {inv src : Program → State → Prop}
+    (contract : HookContract hooks hookWrites inv src) (enters : hooks.enterBody = Feature.MultiInstance.enterBody)
+    {ctx : Ctx} {header : Header} {envelope : Envelope} {loop : MultiInstance} {occurrence : Occurrence}
+    {state entered armed : State} {next : Proceeds}
+    (formed : Laws.State.WellFormed ctx.program state) (holds : inv ctx.program state)
+    (member : occurrence ∈ state.occurrences) (begun : occurrence.begun = true)
+    (body : occurrence.role = .multiInstanceBody) (named : header.id = occurrence.element)
+    (looped : ((ctx.program.element? header.id).bind (·.envelope?)).bind (·.multiInstance) = some loop)
+    (newest : state.draft.started.getLast?.map (·.occurrence) = some (Laws.State.key state occurrence))
+    (unrun : ∀ run ∈ state.slots.multiInstances, run.occurrence ≠ occurrence.id)
+    (silent : ∀ s, hooks.listen ctx occurrence none next.carried s = .ok (s, .silent))
+    (entry : bodyEntry hooks ctx header envelope loop occurrence state = .ok (entered, some next))
+    (handed : BehavesAt hooks ctx occurrence next entered armed) :
+    Feature.MultiInstance.entryRead ctx loop armed occurrence.scope ≠ .ok none := by
+  obtain ⟨scope?, entering, proceeding⟩ := bodyEntry_ok entry
+  obtain ⟨scope, rfl, rfl⟩ := Option.map_eq_some_iff.mp proceeding.symm
+  obtain ⟨enteredHolds, proceeds⟩ :=
+    contract.enterBody _ _ _ _ _ _ _ _ holds member begun body named looped newest unrun entering
+  obtain ⟨stands, standing⟩ := proceeds scope rfl
+  rw [enters] at entering
+  obtain ⟨available, rfl⟩ := Laws.MultiInstance.enterBody_available entering
+  have reads := handed.reads contract enteredHolds stands begun standing (fun _ none_ => by cases none_)
+    (untimed_reads _) silent
+  have present := formed.owned.occurrenceScopes occurrence member
+  rw [Laws.MultiInstance.entryRead_congr (readsKept_evalContext reads ctx.program _),
+    Laws.MultiInstance.entryRead_congr (before := state) ?_]
+  · exact available
+  have clock : (state.enterScope header.id occurrence.scope [] (some occurrence.id)).1.logicalTimeMs = state.logicalTimeMs := by
+    rw [Laws.State.enterScope_eq]
+  rw [Laws.Hooks.evalContext_eq, Laws.Hooks.evalContext_eq, Laws.State.visible_enterScope formed present, clock]
+
+/-- `bodyReadAvailable` for the registered hooks, under every profile and every program: a body runs no listener
+(`Laws.Listeners.listen_silent_body`). -/
+theorem registered_bodyReadAvailable {hookWrites : PipelineWrites} {inv src : Program → State → Prop}
+    (contract : HookContract Registry.hooks hookWrites inv src) {ctx : Ctx} {header : Header} {envelope : Envelope}
+    {loop : MultiInstance} {occurrence : Occurrence} {state entered armed : State} {next : Proceeds}
+    (formed : Laws.State.WellFormed ctx.program state) (holds : inv ctx.program state)
+    (member : occurrence ∈ state.occurrences) (begun : occurrence.begun = true)
+    (body : occurrence.role = .multiInstanceBody) (named : header.id = occurrence.element)
+    (looped : ((ctx.program.element? header.id).bind (·.envelope?)).bind (·.multiInstance) = some loop)
+    (newest : state.draft.started.getLast?.map (·.occurrence) = some (Laws.State.key state occurrence))
+    (unrun : ∀ run ∈ state.slots.multiInstances, run.occurrence ≠ occurrence.id)
+    (entry : bodyEntry Registry.hooks ctx header envelope loop occurrence state = .ok (entered, some next))
+    (handed : BehavesAt Registry.hooks ctx occurrence next entered armed) :
+    Feature.MultiInstance.entryRead ctx loop armed occurrence.scope ≠ .ok none :=
+  bodyReadAvailable contract Laws.Registry.hooks_enterBody formed holds member begun body named looped newest unrun
+    (fun _ => by
+      rw [Laws.Registry.hooks_listen]
+      exact Laws.Listeners.listen_silent_body (by rw [body]; exact Laws.State.ActivationRole.isElement_body))
+    entry handed
+
+end Reads
 
 end Kernel.Proofs.Step

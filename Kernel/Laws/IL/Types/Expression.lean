@@ -27,6 +27,19 @@ theorem mem_copiedMappings {copies : List VariableCopy} {mapping : Mapping} :
 theorem copiedMappings_copy {mapping : Mapping} : copiedMappings [.copy mapping] = [mapping] := by
   simp only [copiedMappings, List.filterMap_cons, List.filterMap_nil]
 
+/-- An empty list copies no mapping. -/
+theorem copiedMappings_nil : copiedMappings [] = [] := by simp only [copiedMappings, List.filterMap_nil]
+
+/-- A value copy at the head of a list is its first copied mapping. -/
+theorem copiedMappings_cons_copy {mapping : Mapping} {copies : List VariableCopy} :
+    copiedMappings (.copy mapping :: copies) = mapping :: copiedMappings copies := by
+  simp only [copiedMappings, List.filterMap_cons]
+
+/-- A `variables="all"` entry copies no mapping. -/
+theorem copiedMappings_cons_all {scopeLocal : Bool} {copies : List VariableCopy} :
+    copiedMappings (.allVariables scopeLocal :: copies) = copiedMappings copies := by
+  simp only [copiedMappings, List.filterMap_cons]
+
 /-- `allVariables` holds exactly the `variables="all"` entries. -/
 theorem mem_allVariables {copies : List VariableCopy} {scopeLocal : Bool} :
     scopeLocal ∈ allVariables copies ↔ VariableCopy.allVariables scopeLocal ∈ copies := by

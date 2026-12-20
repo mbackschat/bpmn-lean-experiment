@@ -474,7 +474,8 @@ theorem complete_parkedSound {hooks : Hooks} {hookWrites : Laws.Step.PipelineWri
       Hung ((state.startReserved occurrence sourceType).1.closeOwnItems id) caught := by
     rcases offerCaught_ok catching with ⟨-, rfl, -⟩ | evaluated
     · exact ⟨closedHolds, .refl _, fun item inside => ⟨item, inside, rfl, rfl⟩⟩
-    · exact parks.contract.evaluateBegun _ _ _ _ _ _ _ _ closedHolds evaluated
+    · exact (fun ⟨kept, frame, hung, _⟩ => ⟨kept, frame, hung⟩)
+        (parks.contract.evaluateBegun _ _ _ _ _ _ _ _ closedHolds evaluated)
   rcases steps with ⟨-, rfl⟩ | ⟨begun, left, selected, rest⟩
   · exact caughtHolds
   obtain ⟨leaving, made, choosing, heard⟩ := rest

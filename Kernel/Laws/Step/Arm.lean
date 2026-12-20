@@ -16,7 +16,7 @@ namespace Kernel.Laws.Step
 
 /-- What an opening or a first evaluation inside a begin changes against the state `before` it began from:
 it adds fresh unbegun reservations and items on them, hung only on occurrences begun before, rekinds items in place and
-queues only firings; scope occurrences, feature slots, tokens and counters stay. Transitive, so each item
+queues only firings; scope occurrences, feature slots, tokens, counters and what an evaluation reads (`ReadsKept`) stay. Transitive, so each item
 opened proves it alone (`ArmFrame.trans`), and it gives the begin's frame (`ArmFrame.begin`). -/
 structure ArmFrame (before after : State) : Prop where
   scopeMap : after.scopeMap = before.scopeMap
@@ -34,10 +34,11 @@ structure ArmFrame (before after : State) : Prop where
         ∃ occurrence ∈ before.occurrences, occurrence.id = host ∧ occurrence.begun = true)
   issued : Laws.State.OccurrenceGrows before after
   grows : Laws.State.ScopeGrows before after
+  reads : Laws.State.ReadsKept before after
 
 theorem ArmFrame.refl (state : State) : ArmFrame state state :=
   ⟨rfl, rfl, fun _ => rfl, rfl, rfl, fun _ inside => .inl inside, fun _ inside => inside, fun _ inside => .inl inside,
-    fun item inside => .inl ⟨item, inside, rfl, rfl⟩, .refl _, .refl _⟩
+    fun item inside => .inl ⟨item, inside, rfl, rfl⟩, .refl _, .refl _, .refl _⟩
 
 theorem ArmFrame.trans {a b c : State} (first : ArmFrame a b) (second : ArmFrame b c) : ArmFrame a c := by
   have unissued : ∀ id, ¬ Laws.State.OccurrenceIssued b id → ¬ Laws.State.OccurrenceIssued a id :=
@@ -45,7 +46,8 @@ theorem ArmFrame.trans {a b c : State} (first : ArmFrame a b) (second : ArmFrame
   refine ⟨second.scopeMap.trans first.scopeMap, second.scopeOrdinals.trans first.scopeOrdinals,
     fun x => (second.instances x).trans (first.instances x), second.slots.trans first.slots,
     second.tokens.trans first.tokens, fun signal inside => ?_, fun _ inside => second.kept _ (first.kept _ inside),
-    fun occurrence inside => ?_, fun item inside => ?_, first.issued.trans second.issued, first.grows.trans second.grows⟩
+    fun occurrence inside => ?_, fun item inside => ?_, first.issued.trans second.issued, first.grows.trans second.grows,
+    first.reads.trans second.reads⟩
   · rcases second.signals signal inside with old | fire
     · exact first.signals signal old
     · exact .inr fire
@@ -98,7 +100,7 @@ theorem ArmFrame.fire {before state : State} (frame : ArmFrame before state) (ke
   have occurrences := Laws.State.occurrences_congr (s := state)
     (t := { state with batchSignals := state.batchSignals ++ [.fire key fired] }) rfl
   refine frame.trans ⟨rfl, rfl, Laws.State.instanceOf_congr rfl rfl, rfl, rfl, fun signal inside => ?_, fun _ inside => occurrences ▸ inside,
-    fun _ inside => .inl (occurrences ▸ inside), fun item inside => .inl ⟨item, inside, rfl, rfl⟩, ?_, grows⟩
+    fun _ inside => .inl (occurrences ▸ inside), fun item inside => .inl ⟨item, inside, rfl, rfl⟩, ?_, grows, ⟨rfl, rfl, rfl, rfl⟩⟩
   rotate_left
   · exact .of_same rfl rfl rfl (.of_eq rfl)
   rcases List.mem_append.mp (show signal ∈ Laws.State.allSignals state ++ [.fire key fired] by
@@ -117,7 +119,7 @@ theorem ArmFrame.rekind (state : State) (id : ItemKey) (kind : OpenKind) : ArmFr
         (state.openItems[id]?).toList.flatMap OpenItem.elementReach).map (·.1)) }) rfl
   refine ⟨rfl, rfl, Laws.State.instanceOf_congr rfl rfl, rfl, by simp only [Laws.State.allQueuedTokens], fun _ inside => .inl ?_,
     fun _ inside => occurrences ▸ inside, fun _ inside => .inl (occurrences ▸ inside), fun item inside => ?_,
-    .of_same rfl rfl rfl (.of_eq rfl), .of_same rfl rfl (.of_eq rfl)⟩
+    .of_same rfl rfl rfl (.of_eq rfl), .of_same rfl rfl (.of_eq rfl), ⟨rfl, rfl, rfl, rfl⟩⟩
   · simpa only [Laws.State.allSignals] using inside
   obtain ⟨k, found⟩ := Laws.State.mem_itemList.mp inside
   dsimp only at found
@@ -146,7 +148,8 @@ theorem openSubscription_armFrame {state : State} (fresh : Laws.State.IssuerFres
       rw [← reserves.instances x]; refine Laws.State.instanceOf_congr ?_ ?_ x <;> rfl, reserves.slots, reserves.tokens, fun _ inside => .inl (reserves.signals ▸ inside),
     fun _ inside => reserves.mem_of inside, fun occurrence inside => ?_, fun item inside => ?_,
     (reserves.occurrenceGrows fresh).trans (.of_same rfl rfl rfl
-      (Laws.State.TableGrows.insert_insert (reserves.issuer fresh) rfl)), grows⟩
+      (Laws.State.TableGrows.insert_insert (reserves.issuer fresh) rfl)), grows,
+    ⟨reserves.variables, reserves.scopeMap, reserves.ownersIndex, reserves.clock⟩⟩
   · rcases reserves.mem_occurrences inside with old | new
     · exact .inl old
     · rw [new]

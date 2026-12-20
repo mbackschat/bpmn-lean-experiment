@@ -70,7 +70,7 @@ theorem listensThrough_keeps {src : Program → State → Prop} (contract : Hook
   obtain ⟨listening, evaluation, rfl⟩ := rest
   obtain ⟨kept, frame⟩ := contract.listen _ _ _ _ _ _ _ holds member begun listening
   obtain ⟨frame, hung⟩ := frame nofun
-  obtain ⟨made, more, moreHung⟩ := contract.evaluateBegun _ _ _ _ _ _ _ _ kept evaluation
+  obtain ⟨made, more, moreHung, -⟩ := contract.evaluateBegun _ _ _ _ _ _ _ _ kept evaluation
   rw [markOffered_ran]
   exact ⟨offers _ _ _ made, (frame.trans more).trans
       (BeginFrame.of_eqs rfl rfl rfl rfl rfl rfl rfl (Laws.State.instanceOf_congr rfl rfl) rfl rfl),

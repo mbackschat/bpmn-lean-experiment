@@ -185,6 +185,99 @@ theorem afterEntry_ok {hooks : Hooks} {ctx : Ctx} {occurrence : Occurrence} {nex
     · exact .inl (Except.ok.inj ran).symm
     · exact .inr ran
 
+/-- A state `afterEntry` hands the behaviour of a begin entered at `state`: past the opening, the Timers and start
+listeners that did not raise, then, where the outer dispatch ran, past a dispatch that interrupted nothing, its writes
+marked offered. -/
+def BehavesAt (hooks : Hooks) (ctx : Ctx) (occurrence : Occurrence) (next : Proceeds) (state armed : State) : Prop :=
+  ∃ (opened timed heard : State) (listened : Listened),
+    (opened = state ∨ hooks.openBegun ctx occurrence next.boundaries next.opened state = .ok opened) ∧
+    next.timers opened = .ok timed ∧ hooks.listen ctx occurrence none next.carried timed = .ok (heard, listened) ∧
+    listened ≠ .raised ∧ (armed = heard ∨ ∃ evaluated, hooks.evaluateBegun ctx occurrence next.boundaries next.opened
+      (next.carried ++ heard.writes.drop heard.draft.offered) heard = .ok (evaluated, false) ∧
+      armed = { evaluated with draft := { evaluated.draft with offered := heard.writes.length } })
+
+/-- **A begin's behaviour runs only where `afterEntry` hands it** (`BehavesAt`): what `afterEntry` answers, a failure
+included, is the behaviour's answer at such a state, or an answer no behaviour changes. A check inside a behaviour that
+no `BehavesAt` state reaches is therefore never reached. -/
+theorem afterEntry_behaves (hooks : Hooks) (ctx : Ctx) (occurrence : Occurrence) (next : Proceeds) (state : State) :
+    (∃ armed, BehavesAt hooks ctx occurrence next state armed ∧
+        next.behave armed = afterEntry hooks ctx occurrence next state) ∨
+      ∀ behave, afterEntry hooks ctx occurrence { next with behave } state = afterEntry hooks ctx occurrence next state := by
+  have staged : ∀ behave, openStage hooks ctx occurrence { next with behave } state =
+      openStage hooks ctx occurrence next state := fun _ => rfl
+  unfold afterEntry
+  simp only [staged]
+  cases staging : openStage hooks ctx occurrence next state with
+  | error _ => exact .inr fun _ => rfl
+  | ok opened =>
+  have opened' : opened = state ∨ hooks.openBegun ctx occurrence next.boundaries next.opened state = .ok opened := by
+    unfold openStage at staging
+    split at staging
+    · exact .inl (Except.ok.inj staging).symm
+    · exact .inr staging
+  simp only [bind, Except.bind]
+  cases timing : next.timers opened with
+  | error _ => exact .inr fun _ => rfl
+  | ok timed =>
+  simp only
+  cases listening : hooks.listen ctx occurrence none next.carried timed with
+  | error _ => exact .inr fun _ => rfl
+  | ok pair =>
+  obtain ⟨heard, listened⟩ := pair
+  simp only
+  by_cases raised : listened = .raised
+  · subst raised
+    exact .inr fun _ => rfl
+  have unraised : (listened == .raised) = false := beq_eq_false_iff_ne.mpr raised
+  simp only [unraised, Bool.false_eq_true, ↓reduceIte]
+  split
+  · exact .inl ⟨heard, ⟨opened, timed, heard, listened, opened', timing, listening, raised, .inl rfl⟩, rfl⟩
+  cases evaluation : hooks.evaluateBegun ctx occurrence next.boundaries next.opened
+      (next.carried ++ heard.writes.drop heard.draft.offered) heard with
+  | error _ => exact .inr fun _ => rfl
+  | ok pair =>
+  obtain ⟨evaluated, interrupted⟩ := pair
+  simp only
+  cases interrupted
+  · exact .inl ⟨_, ⟨opened, timed, heard, listened, opened', timing, listening, raised,
+      .inr ⟨evaluated, evaluation, rfl⟩⟩, rfl⟩
+  · exact .inr fun _ => rfl
+
+/-- **What a behaviour reads is what its entry left** where no start listener runs: from an entered state that keeps
+`inv`, the opening, the Timers (`times`) and the outer dispatch keep what an evaluation reads
+(`HookContract.openBegun`, `HookContract.evaluateBegun`, `Laws.State.ReadsKept`), so every state `afterEntry` hands the
+behaviour (`BehavesAt`) reads as the entered one. -/
+theorem BehavesAt.reads {hooks : Hooks} {hookWrites : PipelineWrites} {inv src : Program → State → Prop}
+    (contract : HookContract hooks hookWrites inv src) {ctx : Ctx} {occurrence : Occurrence} {next : Proceeds}
+    {state armed : State} (holds : inv ctx.program state) (member : occurrence ∈ state.occurrences)
+    (begun : occurrence.begun = true) (standing : ScopeStands state occurrence.scope)
+    (entered : ∀ scope, next.opened = some scope → ScopeStands state scope)
+    (times : ∀ opened timed, inv ctx.program opened → BeginFrame state opened → next.timers opened = .ok timed →
+      inv ctx.program timed ∧ Laws.State.ReadsKept opened timed)
+    (silent : ∀ s, hooks.listen ctx occurrence none next.carried s = .ok (s, .silent))
+    (at_ : BehavesAt hooks ctx occurrence next state armed) : Laws.State.ReadsKept state armed := by
+  obtain ⟨opened, timed, heard, rest⟩ := at_
+  obtain ⟨listened, opening, rest⟩ := rest
+  obtain ⟨timing, listening, -, handed⟩ := rest
+  obtain ⟨openedHolds, openedFrame, openedReads⟩ : inv ctx.program opened ∧ BeginFrame state opened ∧
+      Laws.State.ReadsKept state opened := by
+    rcases opening with rfl | opening
+    · exact ⟨holds, .refl _, .refl _⟩
+    exact contract.openBegun _ _ _ _ _ _ holds member begun standing entered opening
+  obtain ⟨timedHolds, timedReads⟩ := times _ _ openedHolds openedFrame timing
+  rw [silent] at listening
+  obtain ⟨rfl, -⟩ := Prod.mk.inj (Except.ok.inj listening)
+  have heardReads := openedReads.trans timedReads
+  rcases handed with rfl | ⟨evaluated, evaluation, rfl⟩
+  · exact heardReads
+  exact heardReads.trans ((contract.evaluateBegun _ _ _ _ _ _ _ _ timedHolds evaluation).2.2.2.trans ⟨rfl, rfl, rfl, rfl⟩)
+
+/-- An entry that leaves no Timers of its own keeps what an evaluation reads where its Timers would open. -/
+theorem untimed_reads {inv : Program → State → Prop} {program : Program} (state : State) :
+    ∀ opened timed, inv program opened → BeginFrame state opened → (.ok opened : Outcome) = .ok timed →
+      inv program timed ∧ Laws.State.ReadsKept opened timed :=
+  fun _ _ holds _ same => by cases same; exact ⟨holds, .refl _⟩
+
 /-- Marking the writes offered where a listener ran sets the marker and nothing else. -/
 theorem markOffered_ran (heard state : State) :
     markOffered .ran heard state = { state with draft := { state.draft with offered := heard.writes.length } } := by

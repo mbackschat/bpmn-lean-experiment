@@ -1005,7 +1005,8 @@ theorem fireAll_armFrame {before state : State} (frame : ArmFrame before state) 
 /-- The records of dropped firings are the draft's alone. -/
 theorem recordDropped_armFrame (state : State) (facts : List DroppedFact) : ArmFrame state (state.recordDropped facts) := by
   rw [Laws.State.recordDropped_eq]
-  exact { ArmFrame.refl state with instances := fun _ => by apply Laws.State.instanceOf_congr <;> rfl }
+  exact { ArmFrame.refl state with
+    reads := ⟨rfl, rfl, rfl, rfl⟩, instances := fun _ => by apply Laws.State.instanceOf_congr <;> rfl }
 
 /-- Evaluating items the state stores keeps `inv` and an arming's frame, and what fires is Conditional and still stored. -/
 theorem evaluateItems_frame {inv : State → Prop} (ops : SubscriptionsOps program inv) {ctx : Ctx} {items fired : List OpenItem}
