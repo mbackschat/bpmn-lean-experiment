@@ -56,6 +56,7 @@ These constrain K5b's statements beside the [register's constraints](../CONFORMA
 |---|---|
 | [Queue order](CALIBRATION-QUEUE-ORDER-EXPERIMENT.md) | Rows 95 and 76 proved (stack62); the queue-order invariant is a hub (removers would need producers' premises), stopped; compose-existing-fact rows run 6-12 times below register price |
 | [New clauses](CALIBRATION-NEW-CLAUSES-EXPERIMENT.md) | `compensation-exit-owner-missing` proved at 0.43 h against 3-6 h (stack63); `complete-without-element` a hub |
+| [Cross-batch](CALIBRATION-CROSS-BATCH-EXPERIMENT.md) | No counterexample on any admitted probe (183 corpus scenarios and 9 targeted programs, every schedule); `apart'_batched` and `tail_apart` proved on `spike/k5b-cross-batch` without a hub; a group root joins its issuer's batch (`batchOf`), so two group roots of one issuer form an uncovered same-batch pair, the concrete intra-unit case, and the precondition for uniform fuel; real-witness measurement blocked by `decide` on `List.mergeSort` and opaque fingerprints. Price, raw and unmeasured in its costliest items: cross-batch 7-16 h, intra-unit 2.5-4.5 h, uniform fuel 2-5 h, about 11.5-25.5 h against the ledger's 3-9 h |
 | [Split clause](CALIBRATION-SPLIT-CLAUSE-EXPERIMENT.md) | The split design is not hub-free (Subscriptions' `scheduleDelivery` needs a premise); `complete-without-element` and `~published-instance-not-begun` reclassified X |
 
 ## Next steps, in order
@@ -63,7 +64,7 @@ These constrain K5b's statements beside the [register's constraints](../CONFORMA
 1. Fix B5: split the availability analysis into entry and release, probe every consumer with command sequences that delete what the analysis assumed, add the deletion regressions and their controls, restore `held-carried-offers` to class S.
 2. Land stack64, stack65 and the B5 fix together once the B2 and B5 witnesses' CIB evidence is retaken, then rerun the four lanes.
 3. D2's metered relation is designed and elaborated ([decision](METERED-CAPACITY-DECISION.md)); left to land: `Laws.Step.settle_eq`, `journal_count` (1-4 h unmeasured) and the port to house style.
-4. Calibrate the cross-batch preservation lemma (M1) with the uniform fuel result (M7), and the begin unit restated over R-69's stage order.
+4. Cross-batch (M1) is calibrated, with uniform fuel priced. Next: make each group root its own batch after its census, checking that the kernel's order on the corpus is unchanged (none merged in 93,200 instrumented calls); probe ordered partings with signal descendants on both sides; take witness-level measurement symbolically (`simp [List.mergeSort]`) rather than changing the kernel's sort. Then calibrate the begin unit restated over R-69's stage order.
 5. Calibrate frame presence (M3) against the B5 deletion witness.
 6. Reprice K5b by proof dependency, comparing porting `spike/k5b-final` with restating on the base, and bring one budget to the owner.
 7. Port or restate, then the proof campaign.

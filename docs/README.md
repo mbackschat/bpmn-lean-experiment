@@ -53,6 +53,7 @@ The sole documentation registry. Every maintained document under `docs/` is list
 | [kernel/k5b/CALIBRATION-QUEUE-ORDER-EXPERIMENT.md](kernel/k5b/CALIBRATION-QUEUE-ORDER-EXPERIMENT.md) | K5b agents; calibration of compose-existing-fact invariant checks and the queue-order invariant found a hub |
 | [kernel/k5b/CALIBRATION-NEW-CLAUSES-EXPERIMENT.md](kernel/k5b/CALIBRATION-NEW-CLAUSES-EXPERIMENT.md) | K5b agents; calibration of invariant checks needing a new well-formedness clause |
 | [kernel/k5b/CALIBRATION-SPLIT-CLAUSE-EXPERIMENT.md](kernel/k5b/CALIBRATION-SPLIT-CLAUSE-EXPERIMENT.md) | K5b agents; the split-clause design for the occurrence element check, stopped as a hub |
+| [kernel/k5b/CALIBRATION-CROSS-BATCH-EXPERIMENT.md](kernel/k5b/CALIBRATION-CROSS-BATCH-EXPERIMENT.md) | K5b agents; cross-batch preservation (M1): probes, the proved lemmas, the group-root merge gap and the price with uniform fuel |
 | [kernel/k5b/ERROR-CATCH-ORDER-ORACLE-EXPERIMENT.md](kernel/k5b/ERROR-CATCH-ORDER-ORACLE-EXPERIMENT.md) | Kernel contributors; CIB oracle probes of when an Error catch's variables reach Conditional subscriptions |
 | [kernel/k5b/REVIEW-MISSES-LEDGER.md](kernel/k5b/REVIEW-MISSES-LEDGER.md) | Root and reviewers; why our reviews missed the 2026-12-20 external review's findings, and the countermeasures |
 | [kernel/semantics/FLOW-SEMANTICS-SPEC.md](kernel/semantics/FLOW-SEMANTICS-SPEC.md) | Semantic contributors and reviewers; meaning, CIB relations and restrictions of the Flow feature (sequence flow, gateways, Link events) |
