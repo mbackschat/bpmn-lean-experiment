@@ -71,7 +71,7 @@ def Shape (s : State) (d : Option UnitKey) (k : UnitKey) : Prop :=
 
 /-- A group root's key (DC30): a body's finish or a compensation run's readiness, fresh (its last step) or committed (a
 parentless root). The kernel's order runs one as the global breadth minimum wherever it stands (B8). -/
-def grouped (k : UnitKey) : Bool :=
+def groupRoot (k : UnitKey) : Bool :=
   match k.path with
   | .finish _ _ :: _ | .ready _ _ :: _ => true
   | _ :: _ => false
@@ -84,7 +84,7 @@ keyed below the root of `k`'s batch, in that batch, and no group root, so the ke
 breadth minimum, runs only such a `write` while the completion waits. -/
 def Before (s : State) (k : UnitKey) : Prop :=
   ∀ k' sig, s.queuedSignals[k']? = some sig → k' ≠ k → UnitKey.breadth.val k' k = .lt →
-    batchOf k' = batchOf k ∧ k' ≠ batchOf k ∧ grouped k' = false ∧ ∃ scope writes rule, sig = .write scope writes rule
+    batchOf k' = batchOf k ∧ k' ≠ batchOf k ∧ groupRoot k' = false ∧ ∃ scope writes rule, sig = .write scope writes rule
 
 /-- Every waiting Task whose completion is queued holds its item, its completion in `Shape` while `d` drains and in
 `Before`. -/
@@ -454,13 +454,13 @@ theorem pending_runEnabled {waits : Work → Bool} {program : Program} {hooks : 
     {o : OccurrenceId} (pending : Pending waits program s d) (quiet : Quiet s) (enabled : e ∈ enabledUnits s d idle)
     (ran : runEnabled hooks ctx e s = .ok (key, after)) (queued : CompletionAt s k o)
     (waiting : WaitingTask waits program s o) (other : k ≠ key) :
-    ((∃ signal, e = .signal key signal (batchOf key)) ∧ batchOf key = batchOf k ∧ grouped key = false) ∧
+    ((∃ signal, e = .signal key signal (batchOf key)) ∧ batchOf key = batchOf k ∧ groupRoot key = false) ∧
       CompletionAt after k o ∧ HoldsItem after o ∧ Shape after (some (batchOf k)) k ∧ Before after k := by
   obtain ⟨holds, shape, before⟩ := pending k o queued waiting
   obtain ⟨⟨scope, ws, r, rfl⟩, sameBatch, below, lt⟩ := enabled_write queued shape enabled ran other
   obtain ⟨-, leaves⟩ := writeUnit_waits obligations quiet ran
   have outside : batchOf k ≠ key := fun same => below same.symm
-  have ungrouped : grouped key = false := by
+  have ungrouped : groupRoot key = false := by
     obtain ⟨_, _, _, found⟩ := queued
     obtain ⟨-, -, ungrouped, -⟩ := before key _ (by
       obtain ⟨same, stepped⟩ := runEnabled_signal ran

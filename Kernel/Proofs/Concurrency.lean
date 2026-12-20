@@ -47,7 +47,7 @@ open Kernel
 /-- The global breadth minimum when it is a group root: the kernel's interruption of a draining batch (B8). -/
 def rootFirst (s : State) : List Step.Enabled :=
   match Step.firstBreadth s.queuedSignals with
-  | some (u, sig) => if Laws.Step.grouped u then [.signal u sig (Step.batchOf u)] else []
+  | some (u, sig) => if Laws.Step.groupRoot u then [.signal u sig (Step.batchOf u)] else []
   | none => []
 
 /-- A unit of the closure relation, what a closure runs next under any pick (probe P18's `KUnit`, with its later layer's
@@ -61,10 +61,10 @@ inductive ClosureUnit where
   | finish
 
 /-- The signal batch a run drains after running `unit`: a signal's batch (`Step.batchOf`), none after a group root
-(`Laws.Step.grouped`), after which the kernel runs the global breadth minimum, not the root's batch (B8, M15), and none
+(`Laws.Step.groupRoot`), after which the kernel runs the global breadth minimum, not the root's batch (B8, M15), and none
 after any other unit. -/
 def ClosureUnit.draining : ClosureUnit → Option UnitKey
-  | .signal key => if Laws.Step.grouped key then none else some (Step.batchOf key)
+  | .signal key => if Laws.Step.groupRoot key then none else some (Step.batchOf key)
   | _ => none
 
 /-- Whether the unit `enabled` of `Step.enabledUnits` is `unit`. -/
@@ -451,7 +451,7 @@ theorem fireRound_nil {hooks : Hooks} {ctx : Ctx} {slots : List SlotKey} {s afte
 /-- A group root `rootFirst` offers is the queued global breadth minimum. -/
 theorem mem_rootFirst {s : State} {e : Step.Enabled} (member : e ∈ rootFirst s) :
     ∃ u sig, e = .signal u sig (Step.batchOf u) ∧
-      (Step.firstBreadth s.queuedSignals = some (u, sig) ∧ Laws.Step.grouped u = true) := by
+      (Step.firstBreadth s.queuedSignals = some (u, sig) ∧ Laws.Step.groupRoot u = true) := by
   unfold rootFirst at member
   split at member
   · rename_i u sig first

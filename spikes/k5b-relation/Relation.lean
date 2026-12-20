@@ -4,7 +4,7 @@ import Kernel.Proofs.Concurrency.Settles
 
 /-! Scratch (K5b relation spike): the corrected closure relation that admits the kernel's default picks (B8, M14-M16),
 the invariant that makes the kernel's pick an offered one (`Whole`), and the stronger waiting-completion invariant of
-M16 (`Before`), with the hardest scheduling lemmas proved. `grouped`, `rootFirst`, `Before`, `before_write` and the
+M16 (`Before`), with the hardest scheduling lemmas proved. `groupRoot`, `rootFirst`, `Before`, `before_write` and the
 relation's corrected `fire` live in the ported proof modules (`Kernel.Laws.Step.Waiting`, `Kernel.Proofs.Concurrency`). -/
 
 namespace K5bRel
@@ -20,14 +20,14 @@ def enabledFixed (s : State) (d : Option UnitKey) (idle : List ScopeOccurrence) 
 
 /-- **The corrected draining**: a group root is singleton work, after which no batch drains (M15); any other signal
 drains its batch, as `ClosureUnit.draining`. -/
-def drainsFixed (key : UnitKey) : Option UnitKey := if grouped key then none else some (batchOf key)
+def drainsFixed (key : UnitKey) : Option UnitKey := if groupRoot key then none else some (batchOf key)
 
 /-- **The union variant** (smallest relation holding both `choose` and the kernel): `enabledUnits` under the batch
 `ClosureUnit.draining` leaves, plus the global breadth minimum when it is a group root or a group root ran last. -/
 def enabledUnion (s : State) (d : Option UnitKey) (afterRoot : Bool) (idle : List ScopeOccurrence) : List Enabled :=
   enabledUnits s d idle ++
     match firstBreadth s.queuedSignals with
-    | some (u, sig) => if grouped u || afterRoot then [.signal u sig (batchOf u)] else []
+    | some (u, sig) => if groupRoot u || afterRoot then [.signal u sig (batchOf u)] else []
     | none => []
 
 /-! ## The invariant that makes the kernel's pick an offered one -/
@@ -36,11 +36,11 @@ def enabledUnion (s : State) (d : Option UnitKey) (afterRoot : Bool) (idle : Lis
 `B` that is not a group root. -/
 def Whole (s : State) (d : Option UnitKey) : Prop :=
   ∀ b x sb sx, s.queuedSignals[b]? = some sb → s.queuedSignals[x]? = some sx → d = some (batchOf b) →
-    batchOf x ≠ batchOf b → grouped x = false → UnitKey.breadth.val b x = .lt
+    batchOf x ≠ batchOf b → groupRoot x = false → UnitKey.breadth.val b x = .lt
 
 /-- Every queued key is a signal unit or a group root (`Keyed`). -/
 def Keyed (s : State) : Prop :=
-  ∀ k sig, s.queuedSignals[k]? = some sig → grouped k = true ∨ ∃ (p : UnitKey) (i : Nat), k = p.signalUnit i
+  ∀ k sig, s.queuedSignals[k]? = some sig → groupRoot k = true ∨ ∃ (p : UnitKey) (i : Nat), k = p.signalUnit i
 
 /-! ## Contiguity of batches in breadth order -/
 
@@ -122,7 +122,7 @@ theorem picks_fixed {s : State} {d : Option UnitKey} {idle : List ScopeOccurrenc
     Enabled.signal u sig (batchOf u) ∈ enabledFixed s d idle := by
   unfold enabledFixed
   rw [List.mem_append]
-  cases g : grouped u
+  cases g : groupRoot u
   · left
     have spec := headsOf_spec s
     have head := first_head next
@@ -169,17 +169,17 @@ theorem picks_fixed {s : State} {d : Option UnitKey} {idle : List ScopeOccurrenc
 
 /-! ## `Whole` holds wherever the corrected relation's draining batch is the kernel's -/
 
-theorem not_grouped_push {p : UnitKey} {i : Nat} : grouped (p.signalUnit i) = false := by
-  simp [grouped]
+theorem not_grouped_push {p : UnitKey} {i : Nat} : groupRoot (p.signalUnit i) = false := by
+  simp [groupRoot]
 
 /-- **`Whole` after a signal unit**: once the kernel runs the global breadth minimum `g`, an ungrouped signal, its batch
 precedes every ungrouped signal outside it, whatever drained before. Needs only that every key the unit leaves queued
 was queued before, is one of `g`'s own signals or a group root (the queue frame, `Frame.lean`), and `Keyed` after it:
 a parentless member is a root at depth zero, before every ungrouped key. -/
 theorem whole_step {s t : State} {g : UnitKey} {sg : Signal} (keyed : Keyed s)
-    (next : firstBreadth s.queuedSignals = some (g, sg)) (ungrouped : grouped g = false)
+    (next : firstBreadth s.queuedSignals = some (g, sg)) (ungrouped : groupRoot g = false)
     (frame : ∀ k sig, t.queuedSignals[k]? = some sig →
-      (∃ sig', s.queuedSignals[k]? = some sig') ∨ (∃ i, k = g.signalUnit i) ∨ grouped k = true)
+      (∃ sig', s.queuedSignals[k]? = some sig') ∨ (∃ i, k = g.signalUnit i) ∨ groupRoot k = true)
     (keyedT : Keyed t) : Whole t (drainsFixed g) := by
   intro b x sb sx bq xq dB outside xUngrouped
   simp only [drainsFixed, ungrouped, Bool.false_eq_true, ↓reduceIte, Option.some.injEq] at dB
@@ -228,7 +228,7 @@ theorem whole_step {s t : State} {g : UnitKey} {sg : Signal} (keyed : Keyed s)
 /-- `Keyed` after any unit whose new keys are its own signals or group roots. -/
 theorem keyed_step {s t : State} {unit : UnitKey} (keyed : Keyed s)
     (frame : ∀ k sig, t.queuedSignals[k]? = some sig →
-      (∃ sig', s.queuedSignals[k]? = some sig') ∨ (∃ i, k = unit.signalUnit i) ∨ grouped k = true) : Keyed t := by
+      (∃ sig', s.queuedSignals[k]? = some sig') ∨ (∃ i, k = unit.signalUnit i) ∨ groupRoot k = true) : Keyed t := by
   intro k sig q
   rcases frame k sig q with ⟨sig', old⟩ | ⟨i, rfl⟩ | grp
   · exact keyed k sig' old
@@ -254,7 +254,7 @@ theorem before_unique {s : State} {k k' : UnitKey} {o o' : OccurrenceId} (queued
 (`firstBreadth`) under another key is a `write` of `k`'s batch, keyed below its root. -/
 theorem prod_write {s : State} {k g : UnitKey} {o : OccurrenceId} {sg : Signal} (queued : CompletionAt s k o)
     (before : Before s k) (next : firstBreadth s.queuedSignals = some (g, sg)) (other : g ≠ k) :
-    (∃ scope writes rule, sg = .write scope writes rule) ∧ batchOf g = batchOf k ∧ g ≠ batchOf k ∧ grouped g = false := by
+    (∃ scope writes rule, sg = .write scope writes rule) ∧ batchOf g = batchOf k ∧ g ≠ batchOf k ∧ groupRoot g = false := by
   obtain ⟨_, _, _, found⟩ := queued
   obtain ⟨batch, below, ungrouped, isWrite⟩ :=
     before g sg (firstBreadth_mem next) other (firstBreadth_least next found (Ne.symm other))
@@ -278,7 +278,7 @@ theorem fixed_write {hooks : Hooks} {ctx : Ctx} {s after : State} {d : Option Un
     | some pair =>
       obtain ⟨u, sig⟩ := pair
       rw [next] at root
-      cases g : grouped u
+      cases g : groupRoot u
       · simp [g] at root
       · simp only [g, ↓reduceIte, List.mem_singleton] at root
         subst root
@@ -295,7 +295,7 @@ completion an ungrouped signal unit with a parent queues (its batch is the unit,
 `batchOf_signalUnit`). The one case left is a parentless unit, by `Keyed` a committed group root. -/
 theorem before_of_shape {s : State} {d : Option UnitKey} {k : UnitKey} (shape : Shape s d k)
     (apartFrom : d ≠ some (batchOf k))
-    (writesUngrouped : ∀ k' scope writes rule, s.queuedSignals[k']? = some (.write scope writes rule) → grouped k' = false) :
+    (writesUngrouped : ∀ k' scope writes rule, s.queuedSignals[k']? = some (.write scope writes rule) → groupRoot k' = false) :
     Before s k := by
   intro k' sig found apart lt
   rcases shape k' sig found apart with ⟨same, later | ⟨_, below, scope, writes, rule, rfl⟩⟩ | ⟨_, dk⟩
@@ -346,32 +346,32 @@ section Frame
 variable {hooks : Hooks} {hookWrites : Laws.Step.PipelineWrites} {base : Program → State → Prop}
 
 theorem finishUnit_grouped {scope : ScopeOccurrenceId} {element : ElementId} {ordinal : Nat} {key : UnitKey}
-    (found : UnitKey.finishUnit? scope element ordinal = some key) : grouped key = true := by
+    (found : UnitKey.finishUnit? scope element ordinal = some key) : groupRoot key = true := by
   unfold UnitKey.finishUnit? at found
   split at found
   · cases found
   · split at found
-    · cases found; simp [grouped]
+    · cases found; simp [groupRoot]
     · obtain ⟨path, -, rfl⟩ := Option.map_eq_some_iff.mp found
-      simp [grouped, UnitKey.ofRoot]
+      simp [groupRoot, UnitKey.ofRoot]
 
 theorem readyUnit_grouped {scope : ScopeOccurrenceId} {trigger : Option OccurrenceId} {ordinal : Nat} {key : UnitKey}
-    (found : UnitKey.readyUnit? scope trigger ordinal = some key) : grouped key = true := by
+    (found : UnitKey.readyUnit? scope trigger ordinal = some key) : groupRoot key = true := by
   unfold UnitKey.readyUnit? at found
   split at found
   · split at found
-    · cases found; simp [grouped]
+    · cases found; simp [groupRoot]
     · simp only [Option.bind_eq_bind] at found
       obtain ⟨path, -, found⟩ := Option.bind_eq_some_iff.mp found
       obtain ⟨at_, -, found⟩ := Option.bind_eq_some_iff.mp found
       cases found
-      simp [grouped, UnitKey.ofRoot]
+      simp [groupRoot, UnitKey.ofRoot]
   · split at found
     · cases found
     · split at found
-      · cases found; simp [grouped]
+      · cases found; simp [groupRoot]
       · obtain ⟨path, -, rfl⟩ := Option.map_eq_some_iff.mp found
-        simp [grouped, UnitKey.ofRoot]
+        simp [groupRoot, UnitKey.ofRoot]
 
 
 /-- **The signal-queue frame of a conclusion**: every signal queued after it was queued when the unit's body began, is
@@ -381,7 +381,7 @@ theorem conclude_signals (framing : Framing hooks hookWrites base) {ctx : Ctx} {
     (framedMid : Framed base { state with issuing := unit, issueNext := 0 } ctx.program mid)
     (unrun : state.transitions.contains unit = false)
     (concluded : conclude hooks ctx unit cause element owner mid = .ok after) :
-    ∀ key ∈ after.queuedSignals, key ∈ state.queuedSignals ∨ (∃ i, key = unit.signalUnit i) ∨ grouped key = true := by
+    ∀ key ∈ after.queuedSignals, key ∈ state.queuedSignals ∨ (∃ i, key = unit.signalUnit i) ∨ groupRoot key = true := by
   obtain ⟨folded, written, groupedKeys, ⟨fold, writing, ⟨roots, -⟩, rfl⟩⟩ := conclude_ok concluded
   obtain ⟨based', ⟨transitions, _⟩, queuedMid, -⟩ := notified_keeps (P := Framed base _ ctx.program)
     (fun _ _ _ kept ran => (framing.contract _).cancelled _ _ _ _ kept ran)
@@ -417,7 +417,7 @@ theorem microStep_signals {inv : Program → State → Prop} (contract : HookCon
       keep ctx.program { state with issuing := unit, issueNext := 0 } →
       ∀ next, body { state with issuing := unit, issueNext := 0 } = .ok next → keep ctx.program next)
     (ran : microStep hooks ctx unit cause element owner body state = .ok after) :
-    ∀ key ∈ after.queuedSignals, key ∈ state.queuedSignals ∨ (∃ i, key = unit.signalUnit i) ∨ grouped key = true := by
+    ∀ key ∈ after.queuedSignals, key ∈ state.queuedSignals ∨ (∃ i, key = unit.signalUnit i) ∨ groupRoot key = true := by
   obtain ⟨unrun, unseeded, -⟩ := microStep_ok ran
   have entered := phases.enterUnit _ _ _ holds unrun unseeded between
   have framed : Framed base { state with issuing := unit, issueNext := 0 } ctx.program
@@ -436,7 +436,7 @@ theorem closureStep_signals {inv : Program → State → Prop} (contract : HookC
     (framing : Framing hooks hookWrites base) (based : ∀ program s, inv program s → base program s) {ctx : Ctx}
     {log : RunLog} {unit : UnitKey} {state after : State} (holds : inv ctx.program state) (between : Between state)
     (step : ClosureStep hooks ctx log unit state after) :
-    ∀ key ∈ after.queuedSignals, key ∈ state.queuedSignals ∨ (∃ i, key = unit.signalUnit i) ∨ grouped key = true := by
+    ∀ key ∈ after.queuedSignals, key ∈ state.queuedSignals ∨ (∃ i, key = unit.signalUnit i) ∨ groupRoot key = true := by
   obtain ⟨unrun, unseeded⟩ := closureStep_fresh step
   have framed : Framed base { state with issuing := unit, issueNext := 0 } ctx.program
       { state with issuing := unit, issueNext := 0 } :=
@@ -458,7 +458,7 @@ theorem kernel_step_whole {inv : Program → State → Prop} (contract : HookCon
     Keyed after ∧ ∀ next, firstBreadth state.queuedSignals = some (unit, next) → Whole after (drainsFixed unit) := by
   have frame := closureStep_signals contract phases facts pipeline framing based holds between step
   have frame' : ∀ k sig, after.queuedSignals[k]? = some sig →
-      (∃ sig', state.queuedSignals[k]? = some sig') ∨ (∃ i, k = unit.signalUnit i) ∨ grouped k = true := by
+      (∃ sig', state.queuedSignals[k]? = some sig') ∨ (∃ i, k = unit.signalUnit i) ∨ groupRoot k = true := by
     intro k sig found
     rcases frame k (Std.ExtTreeMap.mem_iff_isSome_getElem?.mpr (by rw [found]; rfl)) with old | own | grp
     · obtain ⟨sig', h⟩ := Option.isSome_iff_exists.mp (Std.ExtTreeMap.mem_iff_isSome_getElem?.mp old)
@@ -467,7 +467,7 @@ theorem kernel_step_whole {inv : Program → State → Prop} (contract : HookCon
     · exact .inr (.inr grp)
   have keyedAfter := keyed_step keyed frame'
   refine ⟨keyedAfter, fun next first => ?_⟩
-  cases g : grouped unit
+  cases g : groupRoot unit
   · exact whole_step keyed first g frame' keyedAfter
   · intro b x sb sx _ _ dB
     simp [drainsFixed, g] at dB
