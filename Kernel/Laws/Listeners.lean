@@ -214,14 +214,22 @@ theorem listenProcess_keeps {inv : State → Prop} {frame : State → State → 
   | none => cases ran; exact ⟨kept, moved⟩
   | some _ => cases ran
 
-/-- The root process's listeners keep `inv` and `frame` where their writes, made outward from the instance root, do. -/
+/-- A process's listeners at the instance root `root` keep `inv` and `frame` where their writes, made outward from that
+root, do. -/
 theorem processListen_keeps {inv : State → Prop} {frame : State → State → Prop} {ctx : Ctx}
-    {hooks : Feature.Listeners.ListenersHooks} (frames : Frames frame)
+    {hooks : Feature.Listeners.ListenersHooks} (frames : Frames frame) {root : ScopeOccurrenceId}
     (writes : ∀ held own source operations chain state after, inv state →
-      hooks.apply held ctx State.root own source operations chain state = .ok after → inv after.2 ∧ frame state after.2)
+      hooks.apply held ctx root own source operations chain state = .ok after → inv after.2 ∧ frame state after.2)
     {event : ListenerEvent} {state after : State} (holds : inv state)
-    (ran : Feature.Listeners.processListen hooks ctx event state = .ok after) : inv after ∧ frame state after :=
-  listenProcess_keeps frames writes holds ran
+    (ran : Feature.Listeners.processListen hooks ctx event root state = .ok after) : inv after ∧ frame state after := by
+  unfold Feature.Listeners.processListen at ran
+  split at ran
+  · rename_i same
+    cases beq_iff_eq.mp same
+    exact listenProcess_keeps frames writes holds ran
+  · split at ran
+    · exact listenProcess_keeps frames writes holds ran
+    · cases ran; exact ⟨holds, frames.refl _⟩
 
 /-- A called process's listeners keep `inv` and `frame` where their writes, made outward from the called root, do. -/
 theorem calledListen_keeps {inv : State → Prop} {frame : State → State → Prop} {ctx : Ctx}

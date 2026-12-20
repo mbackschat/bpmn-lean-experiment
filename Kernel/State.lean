@@ -795,6 +795,12 @@ def bindLocals (state : State) (scope : ScopeOccurrenceId) (locals : List (Strin
       variables := state.variables.insert scope
         (locals.foldl (fun set (name, value) => set.insert name value) (state.variables.getD scope ∅)) }
 
+/-- The process the Call that entered the called root `scope` bound (its `slots.instances` entry); `none` for any other
+scope occurrence. -/
+def calledProcessAt? (state : State) (program : Program) (scope : ScopeOccurrenceId) : Option CalledProcess :=
+  (state.slots.instances[scope]?.bind (·.definition)).bind fun definition =>
+    if state.calledRoot scope then program.processes.find? (·.definition == definition) else none
+
 /-- The elements the scope occurrence `scope` declares: for a called root, the process-level elements of the process its
 Call bound (its `slots.instances` entry), not the Call Activity's, since a called Process behaves as a normal Process
 (BPMN 2.0.2 §13.3.4); otherwise the children of its element. -/

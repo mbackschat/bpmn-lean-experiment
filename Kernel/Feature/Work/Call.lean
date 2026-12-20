@@ -93,10 +93,11 @@ def calledInitiator (ctx : Ctx) (state : State) (occurrence : Occurrence) (proce
         [(name, (issuer.map (.string ·.userId)).getD (.null .untyped))]
   else .ok []
 
-/-- Start the called instance: enter its root, run the called process's start listeners there (`listen`), and begin its
-none start, whose begin opens the called process's Event Sub-Process starts (`Step.startEntry`); the Call's begin opened
-its boundaries. A start marked `asyncBefore` stands its job there instead, beside those starts opened first (`stand`,
-`Program.startStands`, R-37), and the job's run begins it, evaluating their Conditionals then, as CIB's
+/-- Start the called instance: enter its root, open the called process's Event Sub-Process starts there (`openStarts`),
+as CIB creates a starting instance's subscriptions before its `PROCESS_START` (`PvmExecutionImpl.java:278-295`), and
+begin its none start, whose begin runs the instance-start unit (`Step.startEntry`): the called process's start listeners,
+then those starts' first evaluation; the Call's begin opened its boundaries. A start marked `asyncBefore` stands its job
+there instead (`stand`, `Program.startStands`, R-37), and the job's run begins it, running that unit then, as CIB's
 `PROCESS_START` does. A called instance's
 identifier embeds its caller's and the Call's activation (`State.calledInstanceId`), so a deep enough chain of Calls
 outgrows `Bounds.instanceIdentityBytes` (OD14): under `declarationDepthFirst` it is refused before anything is evaluated,
@@ -107,8 +108,8 @@ since admission refuses every execution listener (`listener.execution.profile`),
 semantic failure of their evaluation follows the begin's first Conditional evaluation, as a Multi-Instance count's
 does. -/
 def invoke (ctx : Ctx) (header : Header) (work : CallWork) (occurrence : Occurrence)
-    (listen : CalledProcess → ListenerEvent → ScopeOccurrenceId → State → Outcome)
-    (stand : ElementId → ScopeOccurrenceId → State → Outcome) (state : State) : Outcome := do
+    (openStarts : ScopeOccurrenceId → State → Outcome) (stand : ElementId → ScopeOccurrenceId → State → Outcome)
+    (state : State) : Outcome := do
   let called := (state.instanceOf occurrence.scope).calledBy (ctx.program.publicId occurrence.element) occurrence.activation
   if !ctx.nameFits state called ctx.program.options.bounds.instanceIdentityBytes then
     .error (.unsupported "instance-identity-bound") -- dynamic-only(capacity): an identifier grows with its chain of Calls
@@ -123,7 +124,7 @@ def invoke (ctx : Ctx) (header : Header) (work : CallWork) (occurrence : Occurre
   | some start => do
     let initiator ← calledInitiator ctx state occurrence process
     let (state, root) := state.enterCalled ctx.program occurrence (initiator ++ inputs) process.definition businessKey
-    let state ← listen process .start root state
+    let state ← openStarts root state
     if ctx.program.startStands start.id then stand start.id root state
     else .ok (state.signal (.begin { element := start.id, scope := root }))
 

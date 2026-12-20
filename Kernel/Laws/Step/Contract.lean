@@ -819,9 +819,9 @@ structure HookContract (hooks : Hooks) (hookWrites : PipelineWrites) (inv : Prog
   the begin's frame. -/
   evaluateTaken : ∀ ctx scope writes state after interrupted, inv ctx.program state →
     hooks.evaluateTaken ctx scope writes state = .ok (after, interrupted) → inv ctx.program after ∧ BeginFrame state after
-  /-- The root's first evaluation at a root start that begins (`Step.beginRoot`). -/
-  evaluateRoot : ∀ ctx state after interrupted, inv ctx.program state →
-    hooks.evaluateRoot ctx state = .ok (after, interrupted) → inv ctx.program after
+  /-- An instance root's first evaluation in the instance-start unit (`Step.openInstance`). -/
+  evaluateRoot : ∀ ctx root state after interrupted, inv ctx.program state →
+    hooks.evaluateRoot ctx root state = .ok (after, interrupted) → inv ctx.program after ∧ BeginFrame state after
   /-- What a start stood as a job writes is read with the clock moved at most (`Step.standRoot`). -/
   startValues : ∀ ctx payload trigger state after values,
     hooks.startValues ctx payload trigger state = .ok (after, values) → ∃ atMs, after = { state with logicalTimeMs := atMs }
@@ -951,10 +951,10 @@ structure HookContract (hooks : Hooks) (hookWrites : PipelineWrites) (inv : Prog
     hooks.handlerEnded ctx occurrence state = .ok after → inv ctx.program after
   cancelled : ∀ ctx occurrence state after, inv ctx.program state →
     hooks.cancelled ctx occurrence state = .ok after → inv ctx.program after
-  /-- The process's listeners at the instance root: before the root's first evaluation (`Step.beginRoot`) and after a
-  stopping micro-step's cancelled end listeners (`Step.processEnd`). -/
-  processListen : ∀ ctx event state after, inv ctx.program state →
-    hooks.processListen ctx event state = .ok after → inv ctx.program after
+  /-- A process's listeners at an instance root: before its first evaluation (`Step.openInstance`) and after a stopping
+  micro-step's cancelled end listeners (`Step.processEnd`). -/
+  processListen : ∀ ctx event root state after, inv ctx.program state →
+    hooks.processListen ctx event root state = .ok after → inv ctx.program after ∧ BeginFrame state after
   written : ∀ ctx writes state after, inv ctx.program state → hooks.written ctx writes state = .ok after →
     inv ctx.program after
   /-- `Hooks.written` keeps a begin's frame and every issued identity (`Step.offerBegun`). -/

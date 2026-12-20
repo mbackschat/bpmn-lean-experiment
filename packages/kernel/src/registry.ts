@@ -42,22 +42,20 @@ function callProcessOf(ctx: Ctx, element: ElementId): CalledProcess | null {
 const listenersHooks: Listeners.ListenersHooks = {
   apply: Data.applyOps, ownTarget: Work.ownTarget, bindings: Data.scriptBindings, calledProcess: callProcessOf,
 };
-/**
- * Lean's `Registry.standCalled`: Subscriptions opens the called root's Event Sub-Process starts, then Flow stands the
- * called process's start as its `asyncBefore` job there (R-37).
- */
+/** Lean's `Registry.standCalled`: Flow stands the called process's start as its `asyncBefore` job in the called root (R-37). */
 function standCalled(ctx: Ctx, start: ElementId, root: ScopeOccurrenceId, state: State): Outcome {
-  const opened = Subscriptions.openStarts(ctx, root, state);
-  return opened.ok ? Flow.standBefore(ctx, start, null, root, opened.value) : opened;
+  return Flow.standBefore(ctx, start, null, root, state);
 }
 /**
  * What Work reaches of its sub-features: Decision's tables, Correlation's API criteria, a Message payload's bindings, a
- * called process's start and end listeners, and the stand of its marked start (`standCalled`).
+ * called process's end listeners, the opening of its called root's Event Sub-Process starts, and the stand of its marked
+ * start (`standCalled`).
  */
 const workHooks: Work.WorkHooks = {
   ...Work.defaultWorkHooks, runDecision: Decision.runDecision, criteriaHold: Correlation.criteriaHold,
   payloadBindings: Delivery.payloadBindings, timeoutDetail: Subscriptions.timeoutDetail,
   calledListen: (ctx, process, event, at, state) => Listeners.calledListen(listenersHooks, ctx, process, event, at, state),
+  openCalled: Subscriptions.openStarts,
   standCalled,
 };
 const propagationHooks: Propagation.PropagationHooks = {
@@ -122,7 +120,7 @@ export const hooks: Hooks = {
   select: Flow.select,
   listen: (ctx, occurrence, leave, state) => Listeners.listen(listenersHooks, ctx, occurrence, leave, state),
   take: (ctx, flow, scope, source, state) => Listeners.take(listenersHooks, ctx, flow, scope, source, state),
-  processListen: (ctx, event, state) => Listeners.processListen(listenersHooks, ctx, event, state),
+  processListen: (ctx, event, at, state) => Listeners.processListen(listenersHooks, ctx, event, at, state),
   cancelled: (ctx, occurrence, state) => Listeners.cancelledEnds(listenersHooks, ctx, occurrence, state),
   writeOutputs: Data.writeOutputs,
   removeVariables: Data.removeVariables,

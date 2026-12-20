@@ -603,8 +603,8 @@ theorem callInstallsSnapshot {hooks : Hooks} {workHooks : Feature.Work.WorkHooks
     {write : Ctx → ScopeOccurrenceId → List (String × Value) → Writer → State → Outcome}
     (enter : hooks.enterActivity = Feature.Work.enterActivity write)
     (behave : hooks.behaveActivity = Feature.Work.behaveActivity workHooks)
-    (silent : ∀ ctx process root state, (∀ listener ∈ process.listeners, listener.event ≠ some "start") →
-      workHooks.calledListen ctx process .start root state = .ok state)
+    (opens : ∀ ctx root s s', workHooks.openCalled ctx root s = .ok s' →
+      s'.scopeMap = s.scopeMap ∧ s'.variables = s.variables)
     (stored : ∀ ctx start root s s', workHooks.standCalled ctx start root s = .ok s' →
       s'.scopeMap = s.scopeMap ∧ s'.variables = s.variables) : CallInstallsSnapshot hooks := by
   intro ctx header payload work occurrence _ state _ after root formed quiet called entry ran inside isCalled _ fresh
@@ -615,7 +615,7 @@ theorem callInstallsSnapshot {hooks : Hooks} {workHooks : Feature.Work.WorkHooks
   obtain ⟨key, rfl, selected, invoked⟩ := invoked
   obtain ⟨initiated, evaluated, invoked⟩ := invoked
   obtain ⟨heard, listened, ended⟩ := invoked
-  cases (silent _ _ _ _ (quiet process (Laws.Work.calledProcess_mem selected))).symm.trans listened
+  have opened := opens _ _ _ _ listened
   obtain ⟨rootsKept, unissued⟩ := enterInputs_facts (framed := framed) (header := header) (inputs := inputs) formed
   refine ⟨process, initiator, installed, selected, initiated, evaluated, ?_⟩
   have scopes : (Feature.Work.enterInputs framed header inputs occurrence state |>.enterCalled ctx.program occurrence
@@ -645,8 +645,8 @@ theorem callInstallsSnapshot {hooks : Hooks} {workHooks : Feature.Work.WorkHooks
       after.variables = (Feature.Work.enterInputs framed header inputs occurrence state |>.enterCalled ctx.program
         occurrence (initiator ++ installed) process.definition key).1.variables := by
     rcases ended with rfl | stood
-    · simp only [Laws.State.signal_eq, and_self]
-    · exact stored _ _ _ _ _ stood
+    · simp only [Laws.State.signal_eq]; exact opened
+    · exact ⟨(stored _ _ _ _ _ stood).1.trans opened.1, (stored _ _ _ _ _ stood).2.trans opened.2⟩
   rw [Laws.State.scopes_eq, kept.1, scopes.1] at inside
   rcases Laws.State.mem_scopeList_insert_cases inside with old | new
   · exact absurd (rootsKept root old isCalled) fresh

@@ -22,7 +22,6 @@ import {
   programChildren,
   programElement,
   programInitiatorOf,
-  programProcessOf,
   programPublicId,
   triggerCondition,
   type ConditionTrigger,
@@ -52,7 +51,7 @@ import {
   orderedSize, ownedBy, keyOf, occurrenceOf, recordDropped, type DroppedFact,
   compareItemKey, itemList, type ItemKey, type OrderedMap, orderedEntries, orderedGet, orderedInsert,
   requested, openItemAttachedTo, openItemPassive, ItemSiteTag,
-  childrenOf, inOpenOrder, itemByElement, itemsIn, root, type Occurrence, calledRoot, ownVariables,
+  calledProcessAt, childrenOf, inOpenOrder, itemByElement, itemsIn, type Occurrence, calledRoot, ownVariables,
 } from "../../state.js";
 import { rekindItem } from "../../state/summarized.js";
 import {
@@ -554,20 +553,19 @@ export function opensItem(host: Occurrence, opened: ScopeOccurrenceId | null, it
 }
 
 /**
- * Lean's `calledStartWrites`: the refusal of a called start whose first evaluation's `firings`, at the begin of `host`
- * that no firing `interrupted`, fire a non-interrupting Event Sub-Process start of the called root `opened` that CIB fires
- * once more for a write the kernel does not offer, under `ConditionalRetrigger.EachWrite`. CIB delays a called instance's
+ * Lean's `calledStartWrites`: the refusal of a called start whose first evaluation's `firings`, at the called root
+ * `scope` that no firing `interrupted`, fire a non-interrupting Event Sub-Process start of that root that CIB fires once
+ * more for a write the kernel does not offer, under `ConditionalRetrigger.EachWrite`. CIB delays a called instance's
  * input and initiator variable events and dispatches them at its start Event's activity start (CIB-INT-0100); the kernel
  * installs them without a write event (`enterCalled`). The writes are the called root's own variables, each a `create`;
  * the called process's initiator's name is read as an `update` too, as an input of that name overwrites it. Admission
- * refuses a called process's initiator and a called start marked `asyncBefore`.
+ * refuses a called process's initiator and every process listener.
  */
 function calledStartWrites(
-  ctx: Ctx, state: State, host: Occurrence, opened: ScopeOccurrenceId | null, interrupted: boolean, firings: readonly OpenItem[],
+  ctx: Ctx, state: State, scope: ScopeOccurrenceId, interrupted: boolean, firings: readonly OpenItem[],
 ): Result<null> {
-  const repeats = (scope: ScopeOccurrenceId): boolean => {
-    const element = programElement(ctx.program, host.element);
-    const process = element === null ? null : programProcessOf(ctx.program, elementHeader(element));
+  const repeats = (): boolean => {
+    const process = calledProcessAt(state, ctx.program, scope);
     const initiator = process === null ? null : programInitiatorOf(ctx.program, process);
     const writes: WriteEvent[] = ownVariables(state, scope).flatMap(([name]) => [
       { scope, name, kind: VariableEvent.Create },
@@ -578,7 +576,7 @@ function calledStartWrites(
       return condition !== null && writes.some((write) => passes(condition, write));
     });
   };
-  if (ctx.program.options.conditionalRetrigger === ConditionalRetrigger.EachWrite && !interrupted && opened !== null && repeats(opened)) {
+  if (ctx.program.options.conditionalRetrigger === ConditionalRetrigger.EachWrite && !interrupted && repeats()) {
     // dynamic-only(mechanism CIB-LIM-0200): which Conditions hold at a called start and which inputs it gets are the run's
     return failed(FailureTag.Unsupported, "call-start-conditional-writes");
   }
@@ -589,15 +587,13 @@ function calledStartWrites(
  * `Hooks.evaluateBegun`: the first evaluation (R-69's stage 4b) of the Conditionals the begin of `host` opened, its
  * boundaries or arms when `boundaries` asks and the Event Sub-Process starts of the scope occurrence `opened`; the answer
  * is whether a firing interrupts `host` (`interrupts`). The host's items and those starts are enabled together (BPMN 2.0.2
- * §13.5.3, §13.5.4), so it is one evaluation, whose contests join (SUBSCRIPTIONS-SPEC "Conditions", CIB-LIM-0053). A
- * Call's called root opens nothing here: its starts belong to its start Event's begin, inside the Call's behaviour, as CIB
- * starts the called instance from `CallActivityBehavior.execute`; nor does a Multi-Instance body, whose instances' scopes
- * open as they begin. The items are read off the state (`attachedItems`, DC21) and ordered as they were opened. The start
+ * §13.5.3, §13.5.4), so it is one evaluation, whose contests join (SUBSCRIPTIONS-SPEC "Conditions", CIB-LIM-0053). An
+ * instance root's starts are not among them: its Call or its root start opens them, and the instance-start unit evaluates
+ * them first (`evaluateRoot`); nor does a Multi-Instance body open any, whose instances' scopes open as they begin. The items are read off the state (`attachedItems`, DC21) and ordered as they were opened. The start
  * listeners' `writes` are offered first to every open item but these (`offerBeside`, `opensItem`), which their evaluation
  * reads instead, so no item is evaluated twice for one write; a firing of that offer interrupts `host` too. A completion's
  * end listeners' writes come here with nothing to open or evaluate (`step/begin.ts#listenEnd`), so they reach every open
- * item. A called start whose firing CIB repeats for an input the kernel does not offer is `unsupported`
- * (`calledStartWrites`, CIB-LIM-0200).
+ * item.
  */
 export function evaluateBegun(
   ctx: Ctx, host: Occurrence, boundaries: boolean, opened: ScopeOccurrenceId | null, writes: readonly WriteEvent[],
@@ -614,10 +610,7 @@ export function evaluateBegun(
   if (!resolved.ok) return failedWith(resolved.failure);
   const [firings, dropped] = resolved.value;
   const after = fireAll(null, firings, recordDropped(current, dropped));
-  const interrupted = [...wrote, ...firings].some((item) => interrupts(ctx, after, host, opened, item));
-  const refused = calledStartWrites(ctx, after, host, opened, interrupted, firings);
-  if (!refused.ok) return failedWith(refused.failure);
-  return committed([after, interrupted]);
+  return committed([after, [...wrote, ...firings].some((item) => interrupts(ctx, after, host, opened, item))]);
 }
 
 /** Whether firing `item` withdraws a region that holds the scope occurrence `scope` (Lean's `withdrawal … region`). */
@@ -627,19 +620,22 @@ function withdrawsAround(ctx: Ctx, state: State, scope: ScopeOccurrenceId, item:
 }
 
 /**
- * Lean's `evaluateRoot`: `evaluateBegun` for the root's Event Sub-Process starts, before the root's start Event begins and
- * with no write offered, as CIB's `dispatchEvent(null)` evaluates them; the start Event's begin offers the instance's
- * delayed writes (`step/begin.ts#offerDelayed`, CIB-INT-0100).
+ * Lean's `evaluateRoot`: `evaluateBegun` for the Event Sub-Process starts of the instance root `at`, the root's or a called
+ * root's, before its start Event begins and with no write offered, as CIB's `dispatchEvent(null)` evaluates them; the
+ * start Event's begin offers the instance's delayed writes (`step/begin.ts#offerDelayed`, CIB-INT-0100). A called start
+ * whose firing CIB repeats for an input the kernel does not offer is `unsupported` (`calledStartWrites`, CIB-LIM-0200).
  */
-export function evaluateRoot(ctx: Ctx, state: State): Result<readonly [State, boolean]> {
-  const evaluated = evaluateItems(ctx, standingStarts(ctx, state, root), state);
+export function evaluateRoot(ctx: Ctx, at: ScopeOccurrenceId, state: State): Result<readonly [State, boolean]> {
+  const evaluated = evaluateItems(ctx, standingStarts(ctx, state, at), state);
   if (!evaluated.ok) return failedWith(evaluated.failure);
   const [current, fired] = evaluated.value;
   const resolved = resolveContests(ctx, current, [], fired);
   if (!resolved.ok) return failedWith(resolved.failure);
   const [firings, dropped] = resolved.value;
   const after = fireAll(null, firings, recordDropped(current, dropped));
-  return committed([after, firings.some((item) => withdrawsAround(ctx, after, root, item))]);
+  const interrupted = firings.some((item) => withdrawsAround(ctx, after, at, item));
+  const refused = calledStartWrites(ctx, after, at, interrupted, firings);
+  return refused.ok ? committed([after, interrupted]) : failedWith(refused.failure);
 }
 
 /**

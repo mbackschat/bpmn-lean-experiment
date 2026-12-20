@@ -238,9 +238,11 @@ export interface WorkHooks {
    * notification, so a registry without it runs none.
    */
   readonly calledListen: (ctx: Ctx, process: CalledProcess, event: ListenerEvent, at: ScopeOccurrenceId, state: State) => Outcome;
+  /** `feature/subscriptions.ts#openStarts`: open the Event Sub-Process starts of a Call's called root. */
+  readonly openCalled: (ctx: Ctx, root: ScopeOccurrenceId, state: State) => Outcome;
   /**
-   * What a Call stands in its called root for the called process's start marked `asyncBefore` (R-37): the root's Event
-   * Sub-Process starts opened (`feature/subscriptions.ts#openStarts`), then the start's job (`feature/flow.ts#standBefore`).
+   * What a Call stands in its called root for the called process's start marked `asyncBefore` (R-37): the start's job
+   * (`feature/flow.ts#standBefore`).
    */
   readonly standCalled: (ctx: Ctx, start: ElementId, root: ScopeOccurrenceId, state: State) => Outcome;
 }
@@ -251,6 +253,7 @@ export const defaultWorkHooks: WorkHooks = {
   payloadBindings: () => semanticFailure(SemanticCause.Invariant, "work-payload"), // a registry without the hook
   timeoutDetail: () => semanticFailure(SemanticCause.Invariant, "work-timeout"), // a registry without the hook
   calledListen: (_ctx, _process, _event, _at, state) => committed(state),
+  openCalled: () => semanticFailure(SemanticCause.Invariant, "work-open-called"), // a registry without the hook
   standCalled: () => semanticFailure(SemanticCause.Invariant, "work-stand-called"), // a registry without the hook
 };
 
@@ -405,9 +408,8 @@ export function behaveActivity(hooks: WorkHooks, ctx: Ctx, header: Header, paylo
       return evaluateDecision(hooks, ctx, header, work.payload, occurrence, entered);
     case WorkTag.Call:
       if (!begunByToken) return failed(FailureTag.Unsupported, "scope-implicit-start");
-      return Call.invoke(ctx, header, work.payload, occurrence, (process, event, at, current) =>
-        hooks.calledListen(ctx, process, event, at, current), (start, root, current) => hooks.standCalled(ctx, start, root, current),
-      entered);
+      return Call.invoke(ctx, header, work.payload, occurrence, (root, current) => hooks.openCalled(ctx, root, current),
+        (start, root, current) => hooks.standCalled(ctx, start, root, current), entered);
   }
   return assertNever(work);
 }

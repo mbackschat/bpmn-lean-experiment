@@ -731,13 +731,14 @@ structure Hooks where
   the scope occurrence the flow lies in, whose target then does not begin. -/
   evaluateTaken : Ctx → ScopeOccurrenceId → List WriteEvent → State → Except Failure (State × Bool) :=
     fun _ _ _ _ => .error (.semanticFailure .invariant "evaluateTaken")
-  /-- Subscriptions: the first evaluation of the root's Event Sub-Process starts at a root start that begins, before its
-  start Event begins (`Step.beginRoot`), offering no write: the start Event's begin offers the instance's delayed writes
-  (`Step.offerDelayed`). The answer is whether a firing withdraws the root's work, so the start Event does not begin. -/
-  evaluateRoot : Ctx → State → Except Failure (State × Bool) :=
-    fun _ _ => .error (.semanticFailure .invariant "evaluateRoot")
+  /-- Subscriptions: the first evaluation of the Event Sub-Process starts of the instance root given, the root's or a called
+  root's, before its start Event begins (`Step.openInstance`), offering no write: the start Event's begin offers the
+  instance's delayed writes (`Step.offerDelayed`). The answer is whether a firing withdraws the instance's work, so the
+  start Event does not begin. -/
+  evaluateRoot : Ctx → ScopeOccurrenceId → State → Except Failure (State × Bool) :=
+    fun _ _ _ => .error (.semanticFailure .invariant "evaluateRoot")
   /-- Subscriptions: open the root's Event Sub-Process starts, evaluating none, before a root start begins or stands as
-  its job (`Step.openRootStart`); the start's begin evaluates them first (`evaluateBegun`). -/
+  its job (`Step.openRootStart`); the instance-start unit evaluates them first (`evaluateRoot`, `Step.openInstance`). -/
   openRoot : Ctx → State → Outcome := fun _ => refuse "openRoot"
   /-- Propagation: `Signal.raise`. -/
   raise : Ctx → Raised → Origin → State → Outcome := fun _ _ _ => refuse "raise"
@@ -790,10 +791,11 @@ structure Hooks where
   -- Notifications
   /-- A generic cancellation removed the occurrence; a feature that must react has this one place. -/
   cancelled : Ctx → Occurrence → State → Outcome := fun _ _ state => .ok state
-  /-- Listeners: run the root process's start listeners (`.start`) or its end listeners (`.end cancelled`) in order at
-  the instance root, each asked of the host and its writes landing from the root; a raise rolls the input back, as CIB
-  handles no BPMN error from a process listener (`AbstractPvmEventAtomicOperation.java:43,62`). -/
-  processListen : Ctx → ListenerEvent → State → Outcome := fun _ _ state => .ok state
+  /-- Listeners: run the start listeners (`.start`) or end listeners (`.end cancelled`) of the process whose instance
+  has the root given, the root's or a called root's, in order at that root, each asked of the host and its writes landing
+  from the root; a raise rolls the input back, as CIB handles no BPMN error from a process listener
+  (`AbstractPvmEventAtomicOperation.java:43,62`). -/
+  processListen : Ctx → ListenerEvent → ScopeOccurrenceId → State → Outcome := fun _ _ _ state => .ok state
   /-- Subscriptions: variables were written (PC-CONDITION-01). -/
   written : Ctx → List WriteEvent → State → Outcome := fun _ _ state => .ok state
   -- Queries and the evaluator

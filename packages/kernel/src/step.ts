@@ -164,7 +164,7 @@ function fireItem(hooks: Hooks, ctx: Ctx, item: OpenItem, fired: Fired, state: S
 function processEnd(hooks: Hooks, ctx: Ctx, state: State): Outcome {
   const cancelled = instanceStatusEndMark(state.status);
   if (cancelled === null) return committed(state);
-  return hooks.processListen(ctx, cancelled ? ListenerEvent.CancelledEnd : ListenerEvent.End, state);
+  return hooks.processListen(ctx, cancelled ? ListenerEvent.CancelledEnd : ListenerEvent.End, root, state);
 }
 
 /** The one writer of `State.status`: everything left in the instance goes first. */

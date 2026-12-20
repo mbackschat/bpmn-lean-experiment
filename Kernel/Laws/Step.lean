@@ -780,7 +780,7 @@ theorem Notified.parts {hooks : Hooks} {ctx : Ctx} {state folded : State} (notif
 
 /-- `Step.processEnd` runs the process's listeners or nothing. -/
 theorem processEnd_ok {hooks : Hooks} {ctx : Ctx} {state after : State} (ran : processEnd hooks ctx state = .ok after) :
-    after = state ∨ ∃ event, hooks.processListen ctx event state = .ok after := by
+    after = state ∨ ∃ event, hooks.processListen ctx event State.root state = .ok after := by
   unfold processEnd at ran
   split at ran
   · exact .inl (Except.ok.inj ran).symm

@@ -205,6 +205,24 @@ theorem afterEntry_keeps (contract : HookContract hooks hookWrites inv) (phases 
   · exact same ▸ markedHolds
   · exact behaves _ _ markedHolds markedFrame behaved
 
+/-- An instance start's unit keeps `inv` and a begin's frame: its process listeners and its first evaluation do
+(`HookContract.processListen`, `HookContract.evaluateRoot`), and marking the writes offered changes nothing else. -/
+theorem openInstance_keeps (contract : HookContract hooks hookWrites inv) (phases : BodyPhases inv pick) {ctx : Ctx}
+    {root : ScopeOccurrenceId} {state started : State} {interrupted : Bool} (holds : inv ctx.program state)
+    (ran : openInstance hooks ctx root state = .ok (started, interrupted)) :
+    inv ctx.program started ∧ BeginFrame state started := by
+  rw [openInstance_eq] at ran
+  obtain ⟨heard, listened, ran⟩ := bind_ok ran
+  obtain ⟨⟨evaluated, cut⟩, evaluation, ran⟩ := bind_ok ran
+  obtain ⟨heardHolds, heardFrame⟩ := contract.processListen _ _ _ _ _ holds listened
+  obtain ⟨evaluatedHolds, evaluatedFrame⟩ := contract.evaluateRoot _ _ _ _ _ heardHolds evaluation
+  have framed := heardFrame.trans evaluatedFrame
+  cases cut <;> simp only [Bool.false_eq_true, ↓reduceIte] at ran <;> cases ran
+  · exact ⟨evaluatedHolds, framed⟩
+  · rw [markOffered_ran]
+    exact ⟨phases.offered _ _ _ evaluatedHolds, framed.trans
+      (BeginFrame.of_eqs rfl rfl rfl rfl rfl rfl rfl (Laws.State.instanceOf_congr rfl rfl) rfl rfl)⟩
+
 /-- A start Event that starts its instance (`startsInstance`) begins in a scope occurrence that stands. -/
 theorem startsInstance_stands {state : State} {scope : ScopeOccurrenceId} (starts : startsInstance state scope = true) :
     ScopeStands state scope := by
@@ -318,31 +336,51 @@ theorem dispatch_keeps (contract : HookContract hooks hookWrites inv) (phases : 
     (begunFrom : occurrence.role = .element → Laws.State.BegunFrom (inv ctx.program) state occurrence)
     (flowNode : occurrence.role.isFlowNode = true) {writes : List (String × Value)}
     (ran : dispatch hooks ctx occurrence entry writes state = .ok after) : inv ctx.program after := by
-  rcases dispatch_unstarted ran with ⟨_, _, ran⟩ | ⟨_, _, _, body⟩ | ⟨unstarted, single, arrives⟩
+  rcases dispatch_unstarted ran with ⟨header, payload, ran⟩ | ⟨_, _, _, body⟩ | ⟨unstarted, single, arrives⟩
   · obtain ⟨_, _, entering, stages⟩ := runStages_ok ran
     rw [startEntry_eq] at entering
-    cases entering
-    rcases stages with ⟨absent, _⟩ | ⟨_, proceeding, staged⟩
-    · cases absent
-    cases proceeding
-    exact afterEntry_keeps contract phases holds member begun standing
-      (fun scope same => by
-        dsimp only at same
-        split at same
-        · cases same; exact standing
-        · cases same) (untimed_keeps _)
-      (fun armed _ armedHolds frame behaved => by
-        dsimp only at behaved
-        split at behaved
-        · rw [offerDelayed_eq] at behaved
-          obtain ⟨⟨offered, cut⟩, offering, behaved⟩ := bind_ok behaved
-          obtain ⟨offeredHolds, offeredFrame⟩ := offerEntry_keeps contract phases.offered armedHolds offering
-          dsimp only at behaved
-          split at behaved
-          · cases behaved; exact offeredHolds
-          · exact contract.arriveStart _ _ _ _ _ _ offeredHolds ((frame.trans offeredFrame).occurrences _ member) begun
-              behaved
-        · exact contract.arriveStart _ _ _ _ _ _ armedHolds (frame.occurrences _ member) begun behaved) staged
+    have arrives : ∀ (base : State) behave, (behave = hooks.arriveStart ctx header payload occurrence ∨
+        behave = offerDelayed hooks ctx occurrence (hooks.arriveStart ctx header payload occurrence)) →
+        occurrence ∈ base.occurrences → ∀ armed after, inv ctx.program armed → BeginFrame base armed →
+        behave armed = .ok after → inv ctx.program after := by
+      intro base behave which present armed _ armedHolds frame behaved
+      rcases which with rfl | rfl
+      · exact contract.arriveStart _ _ _ _ _ _ armedHolds (frame.occurrences _ present) begun behaved
+      rw [offerDelayed_eq] at behaved
+      obtain ⟨⟨offered, cut⟩, offering, behaved⟩ := bind_ok behaved
+      obtain ⟨offeredHolds, offeredFrame⟩ := offerEntry_keeps contract phases.offered armedHolds offering
+      dsimp only at behaved
+      split at behaved
+      · cases behaved; exact offeredHolds
+      · exact contract.arriveStart _ _ _ _ _ _ offeredHolds ((frame.trans offeredFrame).occurrences _ present) begun behaved
+    have proceed : ∀ (base : State) behave, inv ctx.program base → occurrence ∈ base.occurrences →
+        ScopeStands base occurrence.scope → (behave = hooks.arriveStart ctx header payload occurrence ∨
+        behave = offerDelayed hooks ctx occurrence (hooks.arriveStart ctx header payload occurrence)) →
+        afterEntry hooks ctx occurrence { behave } base = .ok after → inv ctx.program after :=
+      fun base _ baseHolds present stands which staged => afterEntry_keeps contract phases baseHolds present begun stands
+        (fun _ none_ => by cases none_) (untimed_keeps _) (arrives base _ which present) staged
+    split at entering
+    · cases entering
+      rcases stages with ⟨absent, _⟩ | ⟨_, proceeding, staged⟩
+      · cases absent
+      cases proceeding
+      exact proceed _ _ holds member standing (.inl rfl) staged
+    split at entering
+    · cases entering
+      rcases stages with ⟨absent, _⟩ | ⟨_, proceeding, staged⟩
+      · cases absent
+      cases proceeding
+      exact proceed _ _ holds member standing (.inr rfl) staged
+    obtain ⟨⟨started, interrupted⟩, starting, entering⟩ := bind_ok entering
+    obtain ⟨startedHolds, startedFrame⟩ := openInstance_keeps contract phases holds starting
+    cases interrupted <;> simp only [Bool.false_eq_true, ↓reduceIte] at entering <;> cases entering
+    · rcases stages with ⟨absent, _⟩ | ⟨_, proceeding, staged⟩
+      · cases absent
+      cases proceeding
+      exact proceed _ _ startedHolds (startedFrame.occurrences _ member) (startedFrame.scopeStands standing) (.inr rfl) staged
+    · rcases stages with ⟨_, rfl⟩ | ⟨_, proceeding, _⟩
+      · exact startedHolds
+      · cases proceeding
   · obtain ⟨body, named, looped, ran⟩ := body
     exact beginBody_keeps contract phases holds member begun body named looped newest unrun ran
   have role : occurrence.role = .element := by
@@ -633,7 +671,7 @@ theorem foldlM_keeps {α : Type} {program : Program} {f : State → α → Outco
 /-- A property every cancelled end listener and process listener keeps, a conclusion's notices keep. -/
 theorem notified_keeps {ctx : Ctx} {P : State → Prop}
     (cancelled : ∀ occurrence state after, P state → hooks.cancelled ctx occurrence state = .ok after → P after)
-    (listened : ∀ event state after, P state → hooks.processListen ctx event state = .ok after → P after)
+    (listened : ∀ event state after, P state → hooks.processListen ctx event State.root state = .ok after → P after)
     {state folded : State} (holds : P state) (notified : Notified hooks ctx state folded) : P folded := by
   obtain ⟨_, fold, ended⟩ := notified.parts
   have kept := foldlM_keeps (inv := fun _ => P) (program := ctx.program) (fun _ _ _ held ran => cancelled _ _ _ held ran)
@@ -756,10 +794,10 @@ theorem conclude_carries (contract : HookContract hooks hookWrites inv) (phases 
     (ran : conclude hooks ctx unit cause element owner state = .ok after) : inv ctx.program after ∧ Between after := by
   obtain ⟨folded, written, grouped, ⟨fold, writing, ⟨groups, grouping⟩, rfl⟩⟩ := conclude_ok ran
   have foldKept := notified_keeps (fun _ _ _ kept ran => contract.cancelled _ _ _ _ kept ran)
-    (fun _ _ _ kept ran => contract.processListen _ _ _ _ kept ran) holds fold
+    (fun _ _ _ kept ran => (contract.processListen _ _ _ _ _ kept ran).1) holds fold
   obtain ⟨based, ⟨transitions, issuer⟩, -⟩ := notified_keeps (P := Framed base b ctx.program)
     (fun _ _ _ kept ran => (framing.contract b).cancelled _ _ _ _ kept ran)
-    (fun _ _ _ kept ran => (framing.contract b).processListen _ _ _ _ kept ran) framed fold
+    (fun _ _ _ kept ran => ((framing.contract b).processListen _ _ _ _ _ kept ran).1) framed fold
   have fresh : folded.transitions.contains unit = false := by rw [transitions]; exact unrun
   let transition : Transition := folded.draft.transition cause element owner
   have journalled := phases.journal _ folded unit transition foldKept (Laws.State.getElem?_of_contains fresh)
@@ -833,7 +871,7 @@ theorem conclude_grows (framing : Framing hooks hookWrites base) {ctx : Ctx} {un
   obtain ⟨folded, written, grouped, ⟨fold, writing, ⟨-, ⟨apart, fresh, -⟩⟩, rfl⟩⟩ := conclude_ok concluded
   obtain ⟨based, ⟨transitions, _⟩, queuedMid, -⟩ := notified_keeps (P := Framed base _ ctx.program)
     (fun _ _ _ kept ran => (framing.contract _).cancelled _ _ _ _ kept ran)
-    (fun _ _ _ kept ran => (framing.contract _).processListen _ _ _ _ kept ran) framedMid fold
+    (fun _ _ _ kept ran => ((framing.contract _).processListen _ _ _ _ _ kept ran).1) framedMid fold
   have unrunMid : folded.transitions.contains unit = false := by rw [transitions]; exact unrun
   let transition : Transition := folded.draft.transition cause element owner
   have journalled := framing.phases.journal _ folded unit transition based (Laws.State.getElem?_of_contains unrunMid)
@@ -943,8 +981,8 @@ theorem beginRoot_keeps (contract : HookContract hooks hookWrites inv) (phases :
   · obtain ⟨rooted, stands, rootOpened, rest⟩ := began
     obtain ⟨heard, evaluated, interrupted, rest⟩ := rest
     obtain ⟨listened, evaluation, finished⟩ := rest
-    have evaluatedHolds := contract.evaluateRoot _ _ _ _
-      (contract.processListen _ _ _ _ (rootOpened_keeps contract phases holds stands rootOpened).1 listened) evaluation
+    have evaluatedHolds := (contract.evaluateRoot _ _ _ _ _
+      (contract.processListen _ _ _ _ _ (rootOpened_keeps contract phases holds stands rootOpened).1 listened).1 evaluation).1
     rcases finished with rfl | begun
     · rw [markOffered_ran]; exact phases.offered _ _ _ evaluatedHolds
     · exact begin_keeps contract phases facts evaluatedHolds admitted_fresh

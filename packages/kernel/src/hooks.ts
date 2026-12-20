@@ -1219,15 +1219,15 @@ export interface Hooks {
    */
   readonly evaluateTaken: (ctx: Ctx, scope: ScopeOccurrenceId, writes: readonly WriteEvent[], state: State) => Result<readonly [State, boolean]>;
   /**
-   * Subscriptions: the first evaluation of the root's Event Sub-Process starts at a root start that begins, before its
-   * start Event begins (`step/root.ts#beginRoot`), offering no write: the start Event's begin offers the instance's
-   * delayed writes (`step/begin.ts#offerDelayed`). The answer is whether a firing withdraws the root's work, so the start
-   * Event does not begin.
+   * Subscriptions: the first evaluation of the Event Sub-Process starts of the instance root `at`, the root's or a called
+   * root's, before its start Event begins (`step/begin.ts#openInstance`), offering no write: the start Event's begin offers
+   * the instance's delayed writes (`step/begin.ts#offerDelayed`). The answer is whether a firing withdraws the instance's
+   * work, so the start Event does not begin.
    */
-  readonly evaluateRoot: (ctx: Ctx, state: State) => Result<readonly [State, boolean]>;
+  readonly evaluateRoot: (ctx: Ctx, at: ScopeOccurrenceId, state: State) => Result<readonly [State, boolean]>;
   /**
-   * Subscriptions: open the root's Event Sub-Process starts, evaluating none, ahead of the job its start Event stands as
-   * (`programStandingStart`), whose run evaluates them (`evaluateBegun`).
+   * Subscriptions: open the root's Event Sub-Process starts, evaluating none, before a root start begins or stands as its
+   * job (`step/begin.ts#openRootStart`); the instance-start unit evaluates them first (`evaluateRoot`, `step/begin.ts#openInstance`).
    */
   readonly openRoot: (ctx: Ctx, state: State) => Outcome;
   /** Propagation: `Signal.raise`. */
@@ -1289,11 +1289,11 @@ export interface Hooks {
   /** A generic cancellation removed the occurrence; a feature that must react has this one place. */
   readonly cancelled: (ctx: Ctx, occurrence: Occurrence, state: State) => Outcome;
   /**
-   * Listeners: run the root process's start listeners (`Start`) or its end listeners (`End`, `CancelledEnd`) in order at
-   * the instance root, each asked of the host and its writes landing from the root; a raise rolls the input back, as CIB
+   * Listeners: run the start listeners (`Start`) or end listeners (`End`, `CancelledEnd`) of the process whose instance has
+   * the root `at`, the root's or a called root's, in order at that root, each asked of the host and its writes landing from the root; a raise rolls the input back, as CIB
    * handles no BPMN error from a process listener (`AbstractPvmEventAtomicOperation.java:43,62`).
    */
-  readonly processListen: (ctx: Ctx, event: ListenerEvent, state: State) => Outcome;
+  readonly processListen: (ctx: Ctx, event: ListenerEvent, at: ScopeOccurrenceId, state: State) => Outcome;
   /** Subscriptions: variables were written (PC-CONDITION-01). */
   readonly written: (ctx: Ctx, writes: readonly WriteEvent[], state: State) => Outcome;
   // Queries and the evaluator
@@ -1388,7 +1388,7 @@ export const defaultHooks: Hooks = {
   handlerCompleted: () => refuse("handlerCompleted"),
   handlerEnded: () => refuse("handlerEnded"),
   cancelled: (_ctx, _occurrence, state) => committed(state),
-  processListen: (_ctx, _event, state) => committed(state),
+  processListen: (_ctx, _event, _at, state) => committed(state),
   written: (_ctx, _writes, state) => committed(state),
   evaluate: () => ({ tag: EvaluationTag.Failure, code: "no-evaluator" }),
   // a registry that builds no structured value answers this for a source admission admitted.

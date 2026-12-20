@@ -198,13 +198,13 @@ export function calledInitiator(ctx: Ctx, state: State, occurrence: Occurrence, 
 }
 
 /**
- * Lean's `invoke`: start the called instance, entering its root, running the called process's start listeners there
- * (`listen`) and beginning its none start, or, where it is marked `asyncBefore`, standing its job there beside the
- * root's Event Sub-Process starts opened first (`stand`, `programStartStands`, R-37).
+ * Lean's `invoke`: start the called instance, entering its root, opening the called process's Event Sub-Process starts
+ * there (`openStarts`), and beginning its none start, whose begin runs the instance-start unit (`step/begin.ts#startEntry`),
+ * or, where it is marked `asyncBefore`, standing its job there (`stand`, `programStartStands`, R-37), whose run does.
  */
 export function invoke(
   ctx: Ctx, header: Header, work: CallWork, occurrence: Occurrence,
-  listen: (process: CalledProcess, event: ListenerEvent, at: ScopeOccurrenceId, state: State) => Outcome,
+  openStarts: (root: ScopeOccurrenceId, state: State) => Outcome,
   stand: (start: ElementId, root: ScopeOccurrenceId, state: State) => Outcome, state: State,
 ): Outcome {
   const called = calledBy(instanceOf(state, occurrence.scope), programPublicId(ctx.program, occurrence.element), occurrence.activation);
@@ -225,10 +225,10 @@ export function invoke(
   const initiator = calledInitiator(ctx, state, occurrence, process.value);
   if (!initiator.ok) return initiator;
   const [entered, root] = enterCalled(state, ctx.program, occurrence, [...initiator.value, ...inputs.value], process.value.definition, businessKey.value);
-  const heard = listen(process.value, ListenerEvent.Start, root, entered);
-  if (!heard.ok) return heard;
-  if (programStartStands(ctx.program, start.id)) return stand(start.id, root, heard.value);
-  return committed(signal(heard.value, { tag: SignalTag.Begin, request: beginRequest({ element: start.id, scope: root }) }));
+  const opened = openStarts(root, entered);
+  if (!opened.ok) return opened;
+  if (programStartStands(ctx.program, start.id)) return stand(start.id, root, opened.value);
+  return committed(signal(opened.value, { tag: SignalTag.Begin, request: beginRequest({ element: start.id, scope: root }) }));
 }
 
 /**

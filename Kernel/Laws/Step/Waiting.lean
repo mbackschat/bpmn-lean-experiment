@@ -103,7 +103,7 @@ structure WaitingHooks (hooks : Hooks) : Prop where
   cancelled : ∀ ctx occurrence state after, hooks.cancelled ctx occurrence state = .ok after →
     after.draft.cancelled = state.draft.cancelled
   /-- The process's listeners, which only set variables, as `writeOutputs`. -/
-  processListen : ∀ ctx event state after, hooks.processListen ctx event state = .ok after →
+  processListen : ∀ ctx event state after, hooks.processListen ctx event State.root state = .ok after →
     WaitFrame state after ∧ after.batchSignals = state.batchSignals
   written : ∀ ctx writes state after, hooks.written ctx writes state = .ok after → WaitFrame state after ∧
     ∃ fires, after.batchSignals = state.batchSignals ++ fires ∧ ∀ signal ∈ fires, ∃ item fired, signal = .fire item fired

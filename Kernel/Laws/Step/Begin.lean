@@ -230,14 +230,21 @@ theorem startsInstance_found {state : State} {scope : ScopeOccurrenceId} (starts
   | none => rw [found] at starts; cases starts
   | some entry => exact ⟨entry, rfl⟩
 
+/-- `Step.openInstance` restated. -/
+theorem openInstance_eq {hooks : Hooks} {ctx : Ctx} {root : ScopeOccurrenceId} {state : State} :
+    openInstance hooks ctx root state = (hooks.processListen ctx .start root state >>= fun heard =>
+      hooks.evaluateRoot ctx root heard >>= fun (evaluated, interrupted) =>
+      .ok (if interrupted then markOffered .ran heard evaluated else evaluated, interrupted)) := by
+  rfl
+
 theorem startEntry_eq (hooks : Hooks) (ctx : Ctx) (header : Header) (payload : StartPayload)
     (occurrence : Occurrence) (state : State) : startEntry hooks ctx header payload occurrence state =
-      .ok (state, some { opened := if startsInstance state occurrence.scope &&
-                           (occurrence.scope != State.root || (ctx.program.standingStart? header.id).isSome)
-                         then some occurrence.scope else none
-                         behave := if occurrence.scope == State.root && !(ctx.program.standingStart? header.id).isSome
-                           then offerDelayed hooks ctx occurrence (hooks.arriveStart ctx header payload occurrence)
-                           else hooks.arriveStart ctx header payload occurrence }) := by
+      if !startsInstance state occurrence.scope then .ok (state, some { behave := hooks.arriveStart ctx header payload occurrence })
+      else if occurrence.scope == State.root && (ctx.program.standingStart? header.id).isNone then
+        .ok (state, some { behave := offerDelayed hooks ctx occurrence (hooks.arriveStart ctx header payload occurrence) })
+      else openInstance hooks ctx occurrence.scope state >>= fun (started, interrupted) =>
+        .ok (started, if interrupted then none
+          else some { behave := offerDelayed hooks ctx occurrence (hooks.arriveStart ctx header payload occurrence) }) := by
   unfold startEntry; rfl
 
 theorem gatewayEntry_eq (hooks : Hooks) (ctx : Ctx) (header : Header) (payload : GatewayPayload) (occurrence : Occurrence)

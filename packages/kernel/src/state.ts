@@ -14,7 +14,7 @@
  */
 import {
   type Value, VariableEvent, compareStrings, definitionRefEquals, elementEvent, programChildren, programElement, programItemScope, programProcessChildren,
-  type Element, type ElementId, type FlowId, type Program,
+  type CalledProcess, type Element, type ElementId, type FlowId, type Program,
 } from "./il/types.js";
 import { type Binding, type JobDefinitionRef, JobPhaseTag, type OpenKind, OpenKindTag, openKindCreated, SuspensionState, suspensionOf } from "./state/wait.js";
 export {
@@ -1134,6 +1134,16 @@ export function bindLocals(state: State, scope: ScopeOccurrenceId, locals: reado
  * Call bound (its `slots.instances` entry), not the Call Activity's, since a called Process behaves as a normal Process
  * (BPMN 2.0.2 §13.3.4); otherwise the children of its element.
  */
+/**
+ * Lean's `State.calledProcessAt?`: the process the Call that entered the called root `scope` bound (its `slots.instances`
+ * entry); `null` for any other scope occurrence.
+ */
+export function calledProcessAt(state: State, program: Program, scope: ScopeOccurrenceId): CalledProcess | null {
+  const bound = orderedGet(state.slots.instances, scope, compareScopeOccurrenceId)?.definition ?? null;
+  if (bound === null || !calledRoot(state, scope)) return null;
+  return program.processes.find((candidate) => definitionRefEquals(candidate.definition, bound)) ?? null;
+}
+
 export function childrenOf(state: State, program: Program, scope: ScopeOccurrenceId): readonly Element[] {
   const occurrence = scopeOf(state, scope);
   const bound = orderedGet(state.slots.instances, scope, compareScopeOccurrenceId)?.definition ?? null;

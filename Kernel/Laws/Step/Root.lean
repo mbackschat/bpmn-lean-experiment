@@ -28,10 +28,9 @@ theorem beginRoot_eq {hooks : Hooks} {ctx : Ctx} {start : ElementId} {trigger : 
       | some payload =>
         if payload.envelope.asyncBefore then standRoot hooks ctx start payload trigger state
         else openRootStart hooks ctx payload trigger state >>= fun opened =>
-          hooks.processListen ctx .start opened >>= fun heard =>
-          hooks.evaluateRoot ctx heard >>= fun (evaluated, interrupted) =>
-          if interrupted then .ok (markOffered .ran heard evaluated)
-          else begin hooks ctx { element := start, scope := State.root } evaluated := by
+          openInstance hooks ctx State.root opened >>= fun (started, interrupted) =>
+          if interrupted then .ok started
+          else begin hooks ctx { element := start, scope := State.root } started := by
   rfl
 
 end Kernel.Laws.Step

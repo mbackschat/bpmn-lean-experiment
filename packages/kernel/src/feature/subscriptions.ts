@@ -36,7 +36,6 @@ import { programJobPrioritySource, programStandingScopeStart, programStandsParen
   programBoundary,
   programElement,
   programOutgoing,
-  programRootStart, programStartStands,
   programTarget,
   valueSourceLiteral,
   type Boundary,
@@ -504,15 +503,14 @@ export function openRoot(ctx: Ctx, state: State): Outcome {
 
 /**
  * `Hooks.openBegun`: open, inside the begin of `host`, what its element attaches to it when `boundaries` asks (`openHost`),
- * then the Event Sub-Process starts of the scope occurrence `opened` its entry entered (`openStarts`). The root's starts
- * stand already when a root start begins, begun or stood as a job (`openRoot`, `step.ts#openRootStart`).
+ * then the Event Sub-Process starts of the scope occurrence `opened` its entry entered (`openStarts`). An instance root's
+ * starts are never among them: the root start opens the root's (`openRoot`, `step.ts#openRootStart`), and a Call its
+ * called root's (`work/call.ts#invoke`).
  */
 export function openBegun(ctx: Ctx, host: Occurrence, boundaries: boolean, opened: ScopeOccurrenceId | null, state: State): Outcome {
   const hosted = openHost(ctx, host, boundaries, state);
   if (!hosted.ok || opened === null) return hosted;
-  return opened === root && programRootStart(ctx.program, host.element) !== null || programStartStands(ctx.program, host.element)
-    ? hosted
-    : openStarts(ctx, opened, hosted.value);
+  return openStarts(ctx, opened, hosted.value);
 }
 
 // Root start triggers

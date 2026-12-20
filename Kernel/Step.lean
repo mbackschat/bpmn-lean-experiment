@@ -136,7 +136,7 @@ rejected. -/
 def processEnd (hooks : Hooks) (ctx : Ctx) (state : State) : Outcome :=
   match state.status.endMark? with
   | none => .ok state
-  | some cancelled => hooks.processListen ctx (.end cancelled) state
+  | some cancelled => hooks.processListen ctx (.end cancelled) State.root state
 
 /-- What a queued signal does, the targets it names and the element it runs for (`Kernel.Step.Stale`). A write, a removal,
 a compensation and an instance's end name none: a failure of theirs is at the micro-step that queued them (`microStep`).

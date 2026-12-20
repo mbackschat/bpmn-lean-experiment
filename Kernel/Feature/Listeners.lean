@@ -210,9 +210,17 @@ def listenProcess (hooks : ListenersHooks) (ctx : Ctx) (text : String) (listener
   | (state, none, _) => .ok state
   | (_, some _, _) => .error (.rolledBack "listener-process-raised")
 
-/-- `Hooks.processListen`: the root process's listeners for `event`, at the instance root (`listenProcess`). -/
-def processListen (hooks : ListenersHooks) (ctx : Ctx) (event : ListenerEvent) (state : State) : Outcome :=
-  listenProcess hooks ctx ctx.program.identity.processId ctx.program.listeners event State.root state
+/-- `Hooks.processListen`: the listeners for `event` of the process whose instance has the root `root`, at that root
+(`listenProcess`): the root process's at `State.root`, and at a called root those of the process its Call bound
+(`State.calledProcessAt?`), under that process's key, as CIB runs a called instance's start listeners as any process
+instance's (`PvmAtomicOperationProcessStart.java:41-47`, R-18). Any other scope occurrence runs none. -/
+def processListen (hooks : ListenersHooks) (ctx : Ctx) (event : ListenerEvent) (root : ScopeOccurrenceId) (state : State) :
+    Outcome :=
+  if root == State.root then
+    listenProcess hooks ctx ctx.program.identity.processId ctx.program.listeners event State.root state
+  else match state.calledProcessAt? ctx.program root with
+    | some process => listenProcess hooks ctx process.definition.key process.listeners event root state
+    | none => .ok state
 
 /-- `Feature.Work.WorkHooks.calledListen`: the listeners for `event` of the process a Call called, at the called root
 `root`, under that process's key, as CIB runs a called instance's start and end listeners as any process instance's

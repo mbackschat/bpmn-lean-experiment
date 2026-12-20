@@ -978,12 +978,9 @@ theorem openBegun_frame {inv : State → Prop} {ctx : Ctx} (ops : SubscriptionsO
   split at ran
   · cases ran
     exact first
-  · split at ran
-    · cases ran
-      exact first
-    · have second := openStarts_frame ops issuer first.1
-        (Laws.State.scopes_congr first.2.scopeMap ▸ entered _ rfl) ran
-      exact ⟨second.1, first.2.trans second.2⟩
+  · have second := openStarts_frame ops issuer first.1
+      (Laws.State.scopes_congr first.2.scopeMap ▸ entered _ rfl) ran
+    exact ⟨second.1, first.2.trans second.2⟩
 
 /-! ## The first evaluation inside a begin -/
 
@@ -1215,7 +1212,6 @@ theorem evaluateBegun_frame {inv : State → Prop} {ctx : Ctx} (ops : Subscripti
   have before := offerBeside_armFrame offered
   obtain ⟨⟨evaluated, fired⟩, evaluation, ran⟩ := ok_bind ran
   obtain ⟨⟨firings, dropped⟩, resolved, ran⟩ := ok_bind ran
-  obtain ⟨_, -, ran⟩ := ok_bind ran
   cases ran
   obtain ⟨kept, frame, found⟩ := evaluateItems_frame ops holds (fun item inside => by
     rcases List.mem_append.mp inside with attached | standing
@@ -1240,12 +1236,13 @@ theorem evaluateBegun_frame {inv : State → Prop} {ctx : Ctx} (ops : Subscripti
 /-- `Hooks.evaluateRoot` keeps `inv` and an arming's frame from any state that keeps it: it evaluates the root's Event
 Sub-Process starts in place. -/
 theorem evaluateRoot_frame {inv : State → Prop} {ctx : Ctx} (ops : SubscriptionsOps ctx.program inv)
-    {state after : State} {interrupted : Bool} (holds : inv state)
-    (ran : Feature.Subscriptions.evaluateRoot ctx state = .ok (after, interrupted)) :
+    {root : ScopeOccurrenceId} {state after : State} {interrupted : Bool} (holds : inv state)
+    (ran : Feature.Subscriptions.evaluateRoot ctx root state = .ok (after, interrupted)) :
     inv after ∧ ArmFrame state after := by
   unfold Feature.Subscriptions.evaluateRoot at ran
   obtain ⟨⟨evaluated, fired⟩, evaluation, ran⟩ := ok_bind ran
   obtain ⟨⟨firings, dropped⟩, resolved, ran⟩ := ok_bind ran
+  obtain ⟨_, -, ran⟩ := ok_bind ran
   cases ran
   obtain ⟨kept, frame, found⟩ := evaluateItems_frame ops holds (fun item standing => by
     unfold Feature.Subscriptions.standingStarts at standing
@@ -1279,7 +1276,6 @@ theorem evaluateBegun_hung {ctx : Ctx} {host : Occurrence} {boundaries : Bool} {
   obtain ⟨⟨state, wrote⟩, offered, ran⟩ := ok_bind ran
   obtain ⟨⟨evaluated, fired⟩, evaluation, ran⟩ := ok_bind ran
   obtain ⟨⟨firings, dropped⟩, resolved, ran⟩ := ok_bind ran
-  obtain ⟨_, -, ran⟩ := ok_bind ran
   cases ran
   refine (offerBeside_hung offered).trans ((evaluateItems_hung evaluation).trans (hung_of_openItems ?_))
   rw [fireAll_openItems, Laws.State.recordDropped_eq]

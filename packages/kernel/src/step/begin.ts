@@ -20,7 +20,7 @@ import {
   type FlowId, type ScopePayload, type StartPayload,
 } from "../il/types.js";
 import {
-  ActivationRole, SemanticCause, WriteRule, activationRoleIsBody, beginOccurrence, committed, continuationBody, failedWith,
+  ActivationRole, ListenerEvent, SemanticCause, WriteRule, activationRoleIsBody, beginOccurrence, committed, continuationBody, failedWith,
   localScope, occurrenceSource, root, scopeOf, semanticFailure, type BeginRequest, type Binding, type Occurrence, type OccurrenceId,
   scopeSource, type Issue, type Leave, type Outcome, type Result, type ScopeOccurrenceId, type StartTrigger, type State,
   type FlowSource,
@@ -241,10 +241,10 @@ export function openRootStart(hooks: Hooks, ctx: Ctx, payload: StartPayload, tri
 }
 
 /**
- * Lean's `Step.offerDelayed`: a root start Event's behaviour `arrive` behind the offer of its instance's delayed writes
- * (`offerEntry`), unless a firing of that offer interrupts the start. CIB dispatches them at the start Event's activity
- * start, after its start listeners (`PvmAtomicOperationActivityStart.java:30-34`), so under `eachWrite` a
- * non-interrupting root Conditional start fires again for each that passes its filters (CIB-INT-0100); where a listener
+ * Lean's `Step.offerDelayed`: an instance's start Event's behaviour `arrive` behind the offer of its instance's delayed
+ * writes (`offerEntry`), unless a firing of that offer interrupts the start. CIB dispatches them at the start Event's
+ * activity start, after its start listeners (`PvmAtomicOperationActivityStart.java:30-34`), so under `eachWrite` a
+ * non-interrupting Conditional start of its root fires again for each that passes its filters (CIB-INT-0100); where a listener
  * ran, stage 4b offered them already.
  */
 export function offerDelayed(hooks: Hooks, ctx: Ctx, occurrence: Occurrence, arrive: (state: State) => Outcome, state: State): Outcome {
@@ -255,17 +255,38 @@ export function offerDelayed(hooks: Hooks, ctx: Ctx, occurrence: Occurrence, arr
 }
 
 /**
- * The entry of a start Event's occurrence: an instance's start opens its root's Event Sub-Process starts and evaluates
- * them first. A root start's finds them open (`openRootStart`), and one that begins finds them evaluated too
- * (`Hooks.evaluateRoot`) and offers its instance's delayed writes before its behaviour (`offerDelayed`); a start stood as
- * a job evaluates them at the job's run, which offers none, as CIB's job reloads the instance without them.
+ * Lean's `Step.openInstance`: the instance-start unit's head, behind every instance start (R-18): the process's start
+ * listeners at the instance root `at` (`Hooks.processListen`), then the first evaluation of its Event Sub-Process starts,
+ * offering no write (`Hooks.evaluateRoot`, R-69), as CIB's `PROCESS_START` runs them before it starts the start activity
+ * (`PvmAtomicOperationProcessStart.java:41-79`). The answer is whether a firing interrupts the instance, so its start Event
+ * does not begin, and then the listeners' writes are offered to none; otherwise the start Event's begin offers them after
+ * its own start listeners (`offerDelayed`).
+ */
+export function openInstance(hooks: Hooks, ctx: Ctx, at: ScopeOccurrenceId, state: State): Result<readonly [State, boolean]> {
+  const heard = hooks.processListen(ctx, ListenerEvent.Start, at, state);
+  if (!heard.ok) return failedWith(heard.failure);
+  const evaluation = hooks.evaluateRoot(ctx, at, heard.value);
+  if (!evaluation.ok) return failedWith(evaluation.failure);
+  const [evaluated, interrupted] = evaluation.value;
+  return committed([interrupted ? markOffered(Listened.Ran, heard.value, evaluated) : evaluated, interrupted] as const);
+}
+
+/**
+ * The entry of a start Event's occurrence. An instance's start offers its instance's delayed writes before its behaviour
+ * (`offerDelayed`), and runs the instance-start unit's head first (`openInstance`) unless its root start began at once,
+ * whose input ran it (`step/root.ts#beginRoot`): a root start stood as its job and a called instance's start, begun at
+ * once or from its job, whose starts its Call opened. Where that interrupts, the start Event's occurrence holds, for the
+ * interruption's removal.
  */
 function startEntry(hooks: Hooks, ctx: Ctx, header: Header, payload: StartPayload, occurrence: Occurrence, state: State): Entered {
-  const standing = programStandingStart(ctx.program, header.id) !== null;
-  const evaluates = startsInstance(state, occurrence.scope) && (occurrence.scope !== root || standing);
   const arrive = (current: State): Outcome => hooks.arriveStart(ctx, header, payload, occurrence, current);
-  return committed([state, proceeds(occurrence.scope === root && !standing ? (current) => offerDelayed(hooks, ctx, occurrence, arrive, current) : arrive,
-    { opened: evaluates ? occurrence.scope : null })]);
+  if (!startsInstance(state, occurrence.scope)) return committed([state, proceeds(arrive)]);
+  const delayed = proceeds((current) => offerDelayed(hooks, ctx, occurrence, arrive, current));
+  if (occurrence.scope === root && programStandingStart(ctx.program, header.id) === null) return committed([state, delayed]);
+  const started = openInstance(hooks, ctx, occurrence.scope, state);
+  if (!started.ok) return failedWith(started.failure);
+  const [after, interrupted] = started.value;
+  return committed([after, interrupted ? null : delayed]);
 }
 
 /**

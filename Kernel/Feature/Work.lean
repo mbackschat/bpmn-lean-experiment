@@ -42,8 +42,10 @@ structure WorkHooks where
   /-- `Kernel.Feature.Listeners.calledListen`: the listeners for an event of the process a Call called, at the called root;
   a notification, so a registry without it runs none. -/
   calledListen : Ctx → CalledProcess → ListenerEvent → ScopeOccurrenceId → State → Outcome := fun _ _ _ _ state => .ok state
-  /-- What a Call stands in its called root for the called process's start marked `asyncBefore` (R-37): the root's Event
-  Sub-Process starts opened (`Kernel.Feature.Subscriptions.openStarts`), then the start's job
+  /-- `Kernel.Feature.Subscriptions.openStarts`: open the Event Sub-Process starts of a Call's called root. -/
+  openCalled : Ctx → ScopeOccurrenceId → State → Outcome :=
+    fun _ _ _ => .error (.semanticFailure .invariant "work-open-called") -- a registry without the hook
+  /-- What a Call stands in its called root for the called process's start marked `asyncBefore` (R-37): the start's job
   (`Kernel.Feature.Flow.standBefore`). -/
   standCalled : Ctx → ElementId → ScopeOccurrenceId → State → Outcome :=
     fun _ _ _ _ => .error (.semanticFailure .invariant "work-stand-called") -- a registry without the hook
@@ -225,7 +227,7 @@ def behaveActivity (hooks : WorkHooks) (ctx : Ctx) (header : Header) (payload : 
   | .rule work => evaluateDecision hooks ctx header work occurrence state
   | .call work =>
     if !begunByToken then .error (.unsupported "scope-implicit-start")
-    else Call.invoke ctx header work occurrence (hooks.calledListen ctx) (hooks.standCalled ctx) state
+    else Call.invoke ctx header work occurrence (hooks.openCalled ctx) (hooks.standCalled ctx) state
 
 /-- One Multi-Instance instance submits exactly its output data item, written locally to the instance. -/
 def instanceOutput (loop : MultiInstance) (values : List (String × Value)) : Except Failure Unit :=

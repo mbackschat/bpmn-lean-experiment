@@ -102,7 +102,7 @@ among them (`writeStart`), to the items already open, and mark them offered, wit
 interrupts the begun occurrence (`Hooks.evaluateBegun`, asked to open and evaluate nothing of the occurrence's own, none
 of which is open yet). It runs before the begin opens its own items, which see those writes at their first evaluation
 instead: a write is offered only to the items open when it was made, but for an instance's delayed writes, which its
-root start Event's begin offers to the root's Event Sub-Process starts opened after them (`offerDelayed`). CIB dispatches the variable events it delayed to the
+start Event's begin offers to its root's Event Sub-Process starts, open before them (`offerDelayed`). CIB dispatches the variable events it delayed to the
 Conditionals outside the begun scope, skipped as starting, before it evaluates the begun scope's own
 (`PvmExecutionImpl.java:2215-2223`), and runs no behaviour of an execution that dispatch cancelled
 (`PvmExecutionImpl.java:2093-2111`). -/
@@ -173,28 +173,42 @@ def openRootStart (hooks : Hooks) (ctx : Ctx) (payload : StartPayload) (trigger 
   let (state, values) ← hooks.startValues ctx payload trigger state
   hooks.openRoot ctx (← hooks.writeOutputs ctx State.root values { rule := .outward, source := state.scopeSource State.root } state)
 
-/-- A root start Event's behaviour `arrive` behind the offer of its instance's delayed writes (`offerEntry`), unless a
+/-- An instance's start Event's behaviour `arrive` behind the offer of its instance's delayed writes (`offerEntry`), unless a
 firing of that offer interrupts the start. CIB dispatches them at the start Event's activity start, after its start
 listeners (`PvmAtomicOperationActivityStart.java:30-34`), so under `ConditionalRetrigger.eachWrite` a non-interrupting
-root Conditional start fires again for each that passes its filters (CIB-INT-0100); where a listener ran, stage 4b
+Conditional start of its root fires again for each that passes its filters (CIB-INT-0100); where a listener ran, stage 4b
 offered them already. -/
 def offerDelayed (hooks : Hooks) (ctx : Ctx) (occurrence : Occurrence) (arrive : State → Outcome) (state : State) :
     Outcome := do
   let (offered, cut) ← offerEntry hooks ctx occurrence state
   if cut then .ok offered else arrive offered
 
-/-- The entry of a start Event's occurrence: an instance's start opens its root's Event Sub-Process starts and evaluates
-them first. A root start's finds them open (`Step.openRootStart`), and one that begins finds them evaluated too
-(`Hooks.evaluateRoot`) and offers its instance's delayed writes before its behaviour (`offerDelayed`); a start stood as
-a job evaluates them at the job's run, which offers none, as CIB's job reloads the instance without them. -/
+/-- The instance-start unit's head, behind every instance start (R-18): the process's start listeners at the instance
+root `root` (`Hooks.processListen`), then the first evaluation of its Event Sub-Process starts, offering no write
+(`Hooks.evaluateRoot`, R-69), as CIB's `PROCESS_START` runs them, in the starting command or as the start's `asyncBefore`
+job, before it starts the start activity (`PvmAtomicOperationProcessStart.java:41-79`). The answer is whether a firing
+interrupts the instance, so its start Event does not begin, and then the listeners' writes are offered to none;
+otherwise the start Event's begin offers them after its own start listeners (`offerDelayed`). -/
+def openInstance (hooks : Hooks) (ctx : Ctx) (root : ScopeOccurrenceId) (state : State) :
+    Except Failure (State × Bool) := do
+  let heard ← hooks.processListen ctx .start root state
+  let (evaluated, interrupted) ← hooks.evaluateRoot ctx root heard
+  .ok (if interrupted then markOffered .ran heard evaluated else evaluated, interrupted)
+
+/-- The entry of a start Event's occurrence. An instance's start offers its instance's delayed writes before its
+behaviour (`offerDelayed`), and runs the instance-start unit's head first (`openInstance`) unless its root start began
+at once, whose input ran it (`Step.beginRoot`): a root start stood as its job and a called instance's start, begun at once
+or from its job, whose starts its Call opened. Where that interrupts, the start Event's occurrence holds, for the
+interruption's removal. -/
 def startEntry (hooks : Hooks) (ctx : Ctx) (header : Header) (payload : StartPayload) (occurrence : Occurrence)
     (state : State) : Except Failure (State × Option Proceeds) :=
-  let standing := (ctx.program.standingStart? header.id).isSome
-  let evaluates := startsInstance state occurrence.scope && (occurrence.scope != State.root || standing)
   let arrive := hooks.arriveStart ctx header payload occurrence
-  .ok (state, some { opened := if evaluates then some occurrence.scope else none
-                     behave := if occurrence.scope == State.root && !standing then offerDelayed hooks ctx occurrence arrive
-                               else arrive })
+  if !startsInstance state occurrence.scope then .ok (state, some { behave := arrive })
+  else if occurrence.scope == State.root && (ctx.program.standingStart? header.id).isNone then
+    .ok (state, some { behave := offerDelayed hooks ctx occurrence arrive })
+  else do
+    let (started, interrupted) ← openInstance hooks ctx occurrence.scope state
+    .ok (started, if interrupted then none else some { behave := offerDelayed hooks ctx occurrence arrive })
 
 /-- The entry of a Gateway occurrence: an Event-Based Gateway's begin opens its arms. A join's arrival parks, or fires where
 the profile fires in place, as its behaviour. -/

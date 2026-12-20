@@ -339,21 +339,20 @@ def standingStarts (ctx : Ctx) (state : State) (scope : ScopeOccurrenceId) : Lis
 def opensItem (host : Occurrence) (opened : Option ScopeOccurrenceId) (item : OpenItem) : Bool :=
   item.id.occurrence == host.id || item.attachedTo == some host.id || opened.any (item.scope == ·)
 
-/-- The refusal of a called start whose first evaluation's `firings`, at the begin of `host` that no firing `interrupted`,
-fire a non-interrupting Event Sub-Process start of the called root `opened` that CIB fires once more for a write the kernel
+/-- The refusal of a called start whose first evaluation's `firings`, at the called root `scope` that no firing
+`interrupted`, fire a non-interrupting Event Sub-Process start of that root that CIB fires once more for a write the kernel
 does not offer, under `ConditionalRetrigger.eachWrite`. CIB starts a called instance with the Call's inputs
 (`CallActivityBehavior.java:63`) as it starts a root instance, so their variable events, and the called process's
 initiator's, are delayed and dispatched at its start Event's activity start (CIB-INT-0100); the kernel installs them into
 the called root without a write event (`State.enterCalled`), and offering them needs writes that survive the Call's
-micro-step (`Laws.Step.Drained.writes`). The writes are the called root's own variables, which at its start Event's
-begin are exactly those, each a `create`; the called process's initiator's name is read as an `update` too, as an input
-of that name overwrites it, which the variables no longer show. Admission refuses a called process's initiator
-(`start.initiator.called`) and a called start marked `asyncBefore` (`job.asynchronous.calledStart`). -/
-def calledStartWrites (ctx : Ctx) (state : State) (host : Occurrence) (opened : Option ScopeOccurrenceId)
-    (interrupted : Bool) (firings : List OpenItem) : Except Failure Unit :=
-  let repeats := opened.any fun scope =>
-    let initiator := ((ctx.program.element? host.element).bind fun element => ctx.program.processOf element.header).bind
-      (ctx.program.initiatorOf <| some ·)
+micro-step (`Laws.Step.Drained.writes`). The writes are the called root's own variables, which at its first evaluation
+are exactly those, each a `create`; the called process's initiator's name is read as an `update` too, as an input of that
+name overwrites it, which the variables no longer show. Admission refuses a called process's initiator
+(`start.initiator.called`) and every process listener (`listener.execution.process`), whose writes would be among them. -/
+def calledStartWrites (ctx : Ctx) (state : State) (scope : ScopeOccurrenceId) (interrupted : Bool)
+    (firings : List OpenItem) : Except Failure Unit :=
+  let repeats :=
+    let initiator := (state.calledProcessAt? ctx.program scope).bind (ctx.program.initiatorOf <| some ·)
     let writes := (state.ownVariables scope).flatMap fun (name, _) =>
       ({ scope, name, kind := .create } : WriteEvent) ::
         (if initiator == some name then [{ scope, name, kind := .update }] else [])
@@ -368,15 +367,14 @@ def calledStartWrites (ctx : Ctx) (state : State) (host : Occurrence) (opened : 
 /-- `Hooks.evaluateBegun`: the first evaluation (R-69's stage 4b) of the Conditionals the begin of `host` opened, its
 boundaries or arms when `boundaries` asks and the Event Sub-Process starts of the scope occurrence `opened`; the answer
 is whether a firing interrupts `host` (`interrupts`). The host's items and those starts are enabled together (BPMN 2.0.2
-§13.5.3, §13.5.4), so it is one evaluation, whose contests join (SUBSCRIPTIONS-SPEC "Conditions", CIB-LIM-0053). A
-Call's called root opens nothing here: its starts belong to its start Event's begin, inside the Call's behaviour, as CIB
-starts the called instance from `CallActivityBehavior.execute`; nor does a Multi-Instance body, whose instances' scopes
-open as they begin. The items are read off the state (`State.attachedItems`, DC21) and ordered as they were opened.
+§13.5.3, §13.5.4), so it is one evaluation, whose contests join (SUBSCRIPTIONS-SPEC "Conditions", CIB-LIM-0053). An
+instance root's starts are not among them: its Call or its root start opens them, and the instance-start unit evaluates
+them first (`evaluateRoot`); nor does a Multi-Instance body open any, whose instances' scopes open as they begin. The
+items are read off the state (`State.attachedItems`, DC21) and ordered as they were opened.
 The start listeners' `writes` are offered first to every open item but these (`offerBeside`, `opensItem`), which their
 evaluation reads instead, so no item is evaluated twice for one write; a firing of that offer interrupts `host` too. A
 completion's end listeners' writes come here with nothing to open or evaluate (`Step.listenEnd`), so they reach every open
-item. A called start whose firing CIB repeats for an input the kernel does not offer is `unsupported`
-(`calledStartWrites`, CIB-LIM-0200). -/
+item. -/
 def evaluateBegun (ctx : Ctx) (host : Occurrence) (boundaries : Bool) (opened : Option ScopeOccurrenceId)
     (writes : List WriteEvent) (state : State) : Except Failure (State × Bool) := do
   let (state, wrote) ← offerBeside (opensItem host opened) ctx writes state
@@ -384,22 +382,24 @@ def evaluateBegun (ctx : Ctx) (host : Occurrence) (boundaries : Bool) (opened : 
   let (state, fired) ← evaluateItems ctx (attached ++ (opened.map (standingStarts ctx state)).getD []) state
   let (firings, dropped) ← resolveContests ctx state [] fired
   let state := fireAll none firings (state.recordDropped dropped)
-  let interrupted := (wrote ++ firings).any (interrupts ctx state host opened)
-  calledStartWrites ctx state host opened interrupted firings
-  pure (state, interrupted)
+  pure (state, (wrote ++ firings).any (interrupts ctx state host opened))
 
-/-- `Hooks.evaluateRoot`: the first evaluation of the root's Event Sub-Process starts at a root start that begins, as
-`evaluateBegun` evaluates a begun occurrence's, but before the start Event begins and with no write offered, as CIB's
-`dispatchEvent(null)` evaluates them, its filters unread, before it starts the start activity
-(`PvmAtomicOperationProcessStart.java:67`, `:75`, `ConditionalEventDefinition.java:112-114`). The start Event's begin
-offers the instance's delayed writes (`Step.offerDelayed`, CIB-INT-0100). The answer is whether a firing withdraws a
-region that holds the root, so the start Event does not begin. -/
-def evaluateRoot (ctx : Ctx) (state : State) : Except Failure (State × Bool) := do
-  let (state, fired) ← evaluateItems ctx (standingStarts ctx state State.root) state
+/-- `Hooks.evaluateRoot`: the first evaluation of the Event Sub-Process starts of the instance root `root`, the root's or
+a called root's, in the instance-start unit (`Step.openInstance`), as `evaluateBegun` evaluates a begun occurrence's, but
+before the start Event begins and with no write offered, as CIB's `dispatchEvent(null)` evaluates them, its filters
+unread, before it starts the start activity (`PvmAtomicOperationProcessStart.java:67`, `:75`,
+`ConditionalEventDefinition.java:112-114`). The start Event's begin offers the instance's delayed writes
+(`Step.offerDelayed`, CIB-INT-0100). The answer is whether a firing withdraws a region that holds the root, so the start
+Event does not begin. A called start whose firing CIB repeats for an input the kernel does not offer is `unsupported`
+(`calledStartWrites`, CIB-LIM-0200). -/
+def evaluateRoot (ctx : Ctx) (root : ScopeOccurrenceId) (state : State) : Except Failure (State × Bool) := do
+  let (state, fired) ← evaluateItems ctx (standingStarts ctx state root) state
   let (firings, dropped) ← resolveContests ctx state [] fired
   let state := fireAll none firings (state.recordDropped dropped)
-  pure (state, firings.any fun item =>
-    (withdrawal ctx item).any fun withdraw => (withdraw.region state).contains State.root)
+  let interrupted := firings.any fun item =>
+    (withdrawal ctx item).any fun withdraw => (withdraw.region state).contains root
+  calledStartWrites ctx state root interrupted firings
+  pure (state, interrupted)
 
 /-- `Hooks.evaluateTaken`: a take's listener writes offered to every open item (`offerBeside`), as CIB dispatches the
 variable events of a take listener before the transition goes on; the answer is whether a firing removes the scope

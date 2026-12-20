@@ -889,10 +889,10 @@ theorem sided_conclude {ctx : Ctx} {log : RunLog} {unit : UnitKey} {cause : Caus
   subst made
   obtain ⟨-, ⟨transitions, -⟩, -⟩ := Laws.Step.notified_keeps
     (fun _ _ _ kept ran => (Proofs.Step.registered_framing.contract _).cancelled _ _ _ _ kept ran)
-    (fun _ _ _ kept ran => (Proofs.Step.registered_framing.contract _).processListen _ _ _ _ kept ran) framed notifying
+    (fun _ _ _ kept ran => ((Proofs.Step.registered_framing.contract _).processListen _ _ _ _ _ kept ran).1) framed notifying
   have holds := Laws.Step.notified_keeps (P := Sided before.transitions log unit ctx.program)
     (fun _ _ _ kept ran => (sided_contract _ _ _).cancelled _ _ _ _ kept ran)
-    (fun _ _ _ kept ran => (sided_contract _ _ _).processListen _ _ _ _ kept ran) holds notifying
+    (fun _ _ _ kept ran => ((sided_contract _ _ _).processListen _ _ _ _ _ kept ran).1) holds notifying
   have fresh : folded.transitions.contains unit = false := by rw [transitions]; exact unrun
   let transition : Transition := folded.draft.transition cause element owner
   have journalled : Sided (folded.transitions.insert unit transition) log unit ctx.program

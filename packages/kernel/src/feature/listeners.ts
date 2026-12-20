@@ -12,7 +12,7 @@ import {
 } from "../il/types.js";
 import { Listened, type Ctx, rewriteFrames } from "../hooks.js";
 import {
-  ActivationRole, activationRoleIsBody, activationRoleIsElement, type Binding, committed, continuationHome, failed, FailureTag, HostRequestTag, instanceOf, LeaveTag, type Leave, ListenerAnswerTag,
+  ActivationRole, activationRoleIsBody, activationRoleIsElement, type Binding, calledProcessAt, committed, continuationHome, failed, FailureTag, HostRequestTag, instanceOf, LeaveTag, type Leave, ListenerAnswerTag,
   type Issue, ListenerEvent, type ListenerHolder, ListenerHolderTag, listenerAnswer, listenerAnswers, listenerKey, type ListenerRequest, localScope, type Occurrence,
   type OccurrenceName, type Outcome, positionUnit, RaisedTag, type Result, type ScopeOccurrenceId,
   raiseCarrying, requested, roleMember, root, scopeSource, type State, visible, type WriteSource,
@@ -286,9 +286,15 @@ function listenProcess(
   return raised === null ? committed(after) : failed(FailureTag.RolledBack, "listener-process-raised");
 }
 
-/** Lean's `processListen`: `Hooks.processListen`, the root process's listeners for `event`, at the instance root (`listenProcess`). */
-export function processListen(hooks: ListenersHooks, ctx: Ctx, event: ListenerEvent, state: State): Outcome {
-  return listenProcess(hooks, ctx, ctx.program.identity.processId, ctx.program.listeners, event, root, state);
+/**
+ * Lean's `processListen`: `Hooks.processListen`, the listeners for `event` of the process whose instance has the root `at`,
+ * at that root (`listenProcess`): the root process's at the root, a called root's bound process's (`calledProcessAt`) at a
+ * called root, and none elsewhere.
+ */
+export function processListen(hooks: ListenersHooks, ctx: Ctx, event: ListenerEvent, at: ScopeOccurrenceId, state: State): Outcome {
+  if (at === root) return listenProcess(hooks, ctx, ctx.program.identity.processId, ctx.program.listeners, event, root, state);
+  const process = calledProcessAt(state, ctx.program, at);
+  return process === null ? committed(state) : listenProcess(hooks, ctx, process.definition.key, process.listeners, event, at, state);
 }
 
 /**

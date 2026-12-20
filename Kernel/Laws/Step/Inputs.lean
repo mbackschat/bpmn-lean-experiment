@@ -244,8 +244,8 @@ theorem beginRoot_ok {hooks : Hooks} {ctx : Ctx} {start : ElementId} {trigger : 
     (∃ payload, standRoot hooks ctx start payload trigger state = .ok next) ∨
       ∃ payload opened, ctx.program.rootStart? start = some payload ∧ ScopeStands state State.root ∧
         RootOpened hooks ctx payload trigger state opened ∧ ∃ heard evaluated interrupted,
-        hooks.processListen ctx .start opened = .ok heard ∧
-        hooks.evaluateRoot ctx heard = .ok (evaluated, interrupted) ∧
+        hooks.processListen ctx .start State.root opened = .ok heard ∧
+        hooks.evaluateRoot ctx State.root heard = .ok (evaluated, interrupted) ∧
         (next = markOffered .ran heard evaluated ∨ begin hooks ctx { element := start, scope := State.root } evaluated = .ok next) := by
   rw [beginRoot_eq] at ran
   split at ran
@@ -255,13 +255,16 @@ theorem beginRoot_ok {hooks : Hooks} {ctx : Ctx} {start : ElementId} {trigger : 
     · exact .inl ⟨_, ran⟩
     · obtain ⟨opened, opening, ran⟩ := bind_ok ran
       obtain ⟨stands, opened'⟩ := openRootStart_ok opening
-      obtain ⟨heard, listened, ran⟩ := bind_ok ran
-      obtain ⟨⟨evaluated, interrupted⟩, evaluation, ran⟩ := bind_ok ran
-      refine .inr ⟨payload, opened, rooted, stands, opened', heard, evaluated, interrupted, listened, evaluation, ?_⟩
+      obtain ⟨⟨started, interrupted⟩, starting, ran⟩ := bind_ok ran
+      rw [openInstance_eq] at starting
+      obtain ⟨heard, listened, starting⟩ := bind_ok starting
+      obtain ⟨⟨evaluated, interrupted'⟩, evaluation, starting⟩ := bind_ok starting
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Except.ok.inj starting)
+      refine .inr ⟨payload, opened, rooted, stands, opened', heard, evaluated, interrupted', listened, evaluation, ?_⟩
       dsimp only at ran
-      split at ran
-      · exact .inl (Except.ok.inj ran).symm
+      cases interrupted'
       · exact .inr ran
+      · exact .inl (Except.ok.inj ran).symm
 
 /-- A committed input on a running instance ran its transition as one micro-step, from the instance's state with an
 empty journal and intents and the clock advanced to the input's time; then the closure settled, and the journal was put

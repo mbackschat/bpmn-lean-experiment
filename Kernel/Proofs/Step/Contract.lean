@@ -709,16 +709,22 @@ theorem registered_calledListened {inv : Program → State → Prop} (ops : Feat
       obtain ⟨more, scopes, occurrences, _⟩ := Laws.Data.applyOps_keeps (dataOps ops.operations facts ctx.program) kept wrote
       exact ⟨more, scopes, occurrences, Laws.Data.applyOps_slots wrote⟩) holds ran
 
-/-- A Call's stand of its called process's marked start under the registered hooks keeps `inv` (R-37): Subscriptions
-opens the called root's Event Sub-Process starts, which keeps the root standing, and Flow opens the job there. -/
+/-- A Call's stand of its called process's marked start under the registered hooks keeps `inv` (R-37): Flow opens the
+job in the called root, which stands. -/
 theorem registered_calledStood {inv : Program → State → Prop} (ops : FeatureOps inv) (ctx : Ctx) :
     Laws.Work.CalledStood (inv ctx.program) (Registry.workHooks.standCalled ctx) := by
   intro _ _ _ _ holds stands ran
   rw [Laws.Registry.workHooks_standCalled] at ran
-  obtain ⟨opened, openedRan, stood⟩ := Laws.ok_bind ran
-  have kept := Laws.Subscriptions.openStarts_frame (ops.subscriptions _) (ops.issuer _) holds stands openedRan
-  exact Laws.Flow.standBefore_keeps (ops.flow _) kept.1
-    (by simpa only [Laws.State.scopes_congr kept.2.scopeMap] using stands) (fun _ same => by cases same) stood
+  exact Laws.Flow.standBefore_keeps (ops.flow _) holds stands (fun _ same => by cases same) ran
+
+/-- A Call's opening of its called root's Event Sub-Process starts under the registered hooks keeps `inv`, the scope
+occurrences and the slots: Subscriptions arms them in place. -/
+theorem registered_calledOpened {inv : Program → State → Prop} (ops : FeatureOps inv) (ctx : Ctx) :
+    Laws.Work.CalledOpened (inv ctx.program) (Registry.workHooks.openCalled ctx) := by
+  intro _ _ _ holds stands ran
+  rw [Laws.Registry.workHooks_openCalled] at ran
+  have kept := Laws.Subscriptions.openStarts_frame (ops.subscriptions _) (ops.issuer _) holds stands ran
+  exact ⟨kept.1, Laws.State.scopes_congr kept.2.scopeMap, kept.2.slots⟩
 
 /-- The registered hooks keep any invariant every feature's record but Multi-Instance's and Compensation's is filled
 for and the Multi-Instance and compensation hooks keep. -/
@@ -739,7 +745,7 @@ theorem registered_contract_of {inv : Program → State → Prop} (ops : Feature
   behaveActivity _ _ _ _ _ _ _ _ holds member begun unstarted role unowned _ activity ran := by
     rw [Laws.Registry.hooks_behaveActivity] at ran
     exact Laws.Work.behaveActivity_keeps (ops.work _) holds member begun unstarted role unowned activity
-      (registered_calledListened ops facts _) (registered_calledStood ops _) ran
+      (registered_calledOpened ops _) (registered_calledStood ops _) ran
   enterBody _ _ _ _ occurrence _ _ _ holds member begun body named looped newest unrun ran := by
     rw [Laws.Registry.hooks_enterBody] at ran
     have kept := multiInstance.enter _ _ _ _ _ _ _ _ holds member begun body named looped newest unrun ran
@@ -781,9 +787,10 @@ theorem registered_contract_of {inv : Program → State → Prop} (ops : Feature
     rw [Laws.Registry.hooks_evaluateTaken] at ran
     have evaluated := Laws.Subscriptions.evaluateTaken_frame (ops.subscriptions _) holds ran
     exact ⟨evaluated.1, evaluated.2.begin⟩
-  evaluateRoot _ _ _ _ holds ran := by
+  evaluateRoot _ _ _ _ _ holds ran := by
     rw [Laws.Registry.hooks_evaluateRoot] at ran
-    exact (Laws.Subscriptions.evaluateRoot_frame (ops.subscriptions _) holds ran).1
+    have evaluated := Laws.Subscriptions.evaluateRoot_frame (ops.subscriptions _) holds ran
+    exact ⟨evaluated.1, evaluated.2.begin⟩
   evaluateBegun _ _ _ _ _ _ _ _ holds ran := by
     rw [Laws.Registry.hooks_evaluateBegun] at ran
     have evaluated := Laws.Subscriptions.evaluateBegun_frame (ops.subscriptions _) holds ran
@@ -911,13 +918,11 @@ theorem registered_contract_of {inv : Program → State → Prop} (ops : Feature
         obtain ⟨more, _, occurrences, _⟩ := Laws.Data.applyOps_keeps (dataOps ops.operations facts ctx.program) kept wrote
         exact ⟨more, occurrences⟩)
       (fun _ chain kept => ⟨ops.operations.rewriteFrames _ _ chain kept, by rw [Laws.State.rewriteFrames_eq]⟩) holds ran).1
-  processListen ctx _ _ _ holds ran := by
+  processListen ctx _ _ _ _ holds ran := by
     rw [Laws.Registry.hooks_processListen] at ran
-    exact (Laws.Listeners.processListen_keeps Laws.Listeners.occurrencesFrames
-      (fun _ _ _ _ _ _ _ kept wrote => by
-        rw [Laws.Registry.listenersHooks_apply] at wrote
-        obtain ⟨more, _, occurrences, _⟩ := Laws.Data.applyOps_keeps (dataOps ops.operations facts ctx.program) kept wrote
-        exact ⟨more, occurrences⟩) holds ran).1
+    have kept := Laws.Listeners.processListen_keeps listenerFrames
+      (fun _ _ _ _ _ _ _ kept wrote => listenerWrites ops facts kept (Laws.Registry.listenersHooks_apply ▸ wrote)) holds ran
+    exact ⟨kept.1, kept.2.1⟩
   written _ _ _ _ holds ran := by
     rw [Laws.Registry.hooks_written] at ran
     exact Laws.Subscriptions.offerWrites_keeps (ops.subscriptions _) holds ran

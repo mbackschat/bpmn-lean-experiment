@@ -353,7 +353,7 @@ theorem logged_conclude {ctx : Ctx} {log : RunLog} {unit : UnitKey} {cause : Cau
   subst made
   have holds := Laws.Step.notified_keeps (P := fun s => WellFormed ctx.program s ∧ BeginsKept ctx.program T log unit s)
     (fun _ _ _ kept ran => (contract _ _ _).cancelled _ _ _ _ kept ran)
-    (fun _ _ _ kept ran => (contract _ _ _).processListen _ _ _ _ kept ran) holds notifying
+    (fun _ _ _ kept ran => ((contract _ _ _).processListen _ _ _ _ _ kept ran).1) holds notifying
   obtain ⟨before, issuing, frame⟩ := holds.2 apart
   have unrun : folded.transitions.contains unit = false := by rw [before.transitions]; exact fresh
   let transition : Transition := folded.draft.transition cause element owner
