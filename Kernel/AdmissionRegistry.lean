@@ -201,6 +201,12 @@ def eventSubProcessReading? (payload : ScopePayload) : Option (Subscription × B
 def interruptingEventSubProcess (payload : ScopePayload) : Bool :=
   (eventSubProcessReading? payload).any (·.2)
 
+/-- Whether an element is an Event Sub-Process whose start catches a raise (`Admission.Subscriptions.catchView`), whose
+begin a search hands the raise's unoffered writes (`Feature.Propagation.searchScopes`, `State.carryUnoffered`). -/
+def carriesRaise (entry : Element) : Bool :=
+  entry.scope?.any fun (_, payload) => (eventSubProcessReading? payload).any fun (start, _) =>
+    (Admission.Subscriptions.catchView start).raised
+
 /-- The starts of the Event Sub-Processes among `elements`, in document order. -/
 def eventSubProcessStarts (elements : List Element) : List (Subscription × Bool) :=
   elements.filterMap fun element => element.scope?.bind fun (_, payload) => eventSubProcessReading? payload
@@ -417,11 +423,12 @@ def kindChecks (program : Program) (throws : List Element) : Element → Option 
 
 /-- An element's own check: its origin's (`Admission.Data.origin`), which every kind shares, then whether it may be a
 compensation handler (`handlerKind`), then its kind's (`kindChecks`), then its asynchronous continuations' run order (`Admission.Work.deferredContinuation`), then whether a
-framed occurrence of it may hold (`Admission.Flow.Concurrency.heldFrame`). `throws` is `kindChecks`'s. -/
+framed or raise-carrying occurrence of it may hold (`Admission.Flow.Concurrency.heldFrame`, `carriesRaise`). `throws`
+is `kindChecks`'s. -/
 def element (program : Program) (throws : List Element) (entry : Element) : Option String :=
   Admission.Data.origin program entry.header <|> handlerKind program entry <|> kindChecks program throws entry <|>
     Admission.Work.deferredContinuation program.options.branchSchedule (eventSite program entry) entry <|>
-    Admission.Flow.Concurrency.heldFrame program entry
+    Admission.Flow.Concurrency.heldFrame program entry (carriesRaise entry)
 
 /-- Whether a Terminate ends a Sub-Process or a called process's level, which ends the called instance, not the caller. -/
 def terminatedScope (program : Program) : Bool :=

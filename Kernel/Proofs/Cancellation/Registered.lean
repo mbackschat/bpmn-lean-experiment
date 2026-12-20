@@ -422,6 +422,8 @@ theorem propagationOps_alongside {program : Program} (side : FrameAlongside prog
       (.fresh rfl rfl) ⟨anchored, fun _ _ none => (by cases none), fun _ none => by cases none⟩ holds.2⟩
   cancel s id holds := ⟨ops.cancel s id holds.1, side.signal holds.2 _⟩
   withdrawHeld s scope holds := ⟨ops.withdrawHeld s scope holds.1, side.withdrawHeld holds.2 scope⟩
+  carry s carried holds := ⟨ops.carry s carried holds.1, by
+    rw [Laws.State.carryUnoffered_eq]; exact side.frame s _ (Proofs.Frame.offered_unmoved s _) holds.2⟩
   occur s element scope leave writes rule offers holds bounded anchored :=
     ⟨ops.occur s element scope leave writes rule offers holds.1 bounded (anchored.mono fun _ => And.left),
       occurs.occur _ _ _ _ _ _ _ holds.1 (.inl bounded) anchored holds.2⟩

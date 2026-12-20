@@ -249,14 +249,16 @@ def scopeBehave (hooks : Hooks) (ctx : Ctx) (header : Header) (payload : ScopePa
   | none => hooks.behaveSubProcess ctx header payload entry scope installed
 
 /-- The entry of a Scope occurrence, with an Event Sub-Process start's values (`writeStart`) and the writes a raise it
-caught left unoffered (`ScopeEntry.offers`), left to its outer dispatch (`Proceeds.carried`). A held occurrence offers none, a
-case no admitted model reaches, not a meaning: only listeners leave a raise's writes unoffered (`State.raiseCarrying`),
-which only a CIB profile admits, and its `activityLocals` refuses an Event Sub-Process that may hold (`flow.heldFrame`,
-CIB-LIM-0194). -/
+caught left unoffered (`ScopeEntry.offers`), left to its outer dispatch (`Proceeds.carried`). A hold keeps no carried
+write, so a held occurrence carrying some fails closed (`held-carried-offers`): only an Event Sub-Process catching a
+raise carries writes (`State.raiseCarrying`, `State.carryUnoffered`), and admission refuses one that may hold
+(`flow.heldFrame`, `Admission.Flow.Concurrency.heldFrame`, CIB-EXT-0028). -/
 def scopeEntry (hooks : Hooks) (ctx : Ctx) (header : Header) (payload : ScopePayload) (occurrence : Occurrence)
     (entry : ScopeEntry) (writes : List (String × Value)) (state : State) : Except Failure (State × Option Proceeds) := do
   match ← hooks.enterSubProcess ctx header payload occurrence entry state with
-  | (held, none) => .ok (held.holdWrites occurrence.id writes, none)
+  | (held, none) =>
+    if entry.offers.isEmpty then .ok (held.holdWrites occurrence.id writes, none)
+    else .error (.semanticFailure .invariant "held-carried-offers")
   | (entered, some scope) =>
     .ok (← writeStart hooks ctx occurrence.id writes entered,
       some { boundaries := opensBoundaries payload.envelope, opened := some scope, carried := entry.offers

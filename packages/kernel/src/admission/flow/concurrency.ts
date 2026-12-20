@@ -1197,9 +1197,10 @@ export function completesTwice(reading: Reading, program: Program, subject: Elem
 
 /**
  * Lean's `heldFrame`: whether `element` frames its occurrences (`programFramesElement`, only under
- * `LocalValues.ActivityLocals`) and may hold (`mayHold`), which admission refuses (`flow.heldFrame`, R-49), since a held
- * occurrence would stand without its frame (CIB-LIM-0013: CIB performs no Data Association).
+ * `LocalValues.ActivityLocals`) or begins carrying a raise's unoffered writes (`carries`), and may hold (`mayHold`), which
+ * admission refuses (`flow.heldFrame`, R-49, CIB-EXT-0028), since a held occurrence would stand without its frame and
+ * keeps no carried write (CIB-LIM-0013: CIB performs no Data Association).
  */
-export function heldFrame(program: Program, element: Element): string | null {
-  return programFramesElement(program, element) && mayHold(program, element) ? "flow.heldFrame" : null;
+export function heldFrame(program: Program, element: Element, carries: boolean): string | null {
+  return (programFramesElement(program, element) || carries) && mayHold(program, element) ? "flow.heldFrame" : null;
 }

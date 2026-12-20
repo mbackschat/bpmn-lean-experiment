@@ -837,12 +837,16 @@ def fanOutConflict (reading : Reading) (program : Program) (element : Element) :
   | .orderInvariant => (QueuingMechanism.all.filter (·.queuedAt == .element)).findSome? fun mechanism =>
     mechanismConflict mechanism reading program element
 
-/-- Whether `element` frames its occurrences (`Program.framesElement`, only under `LocalValues.activityLocals`) and may
-hold (`mayHold`), which admission refuses (`flow.heldFrame`, R-49): a held occurrence is begun but frameless until its
-release enters the frame, and a withdrawn one stays so until its scope is cleared, so a frame reader would find none. CIB performs no Data Association (CIB-LIM-0013), so no CIB answer is lost; the standards reading frames no
-element, so it is untouched. A forward-compatible restriction: a reading that keeps a held occurrence's frame admits it
-again. -/
-def heldFrame (program : Program) (element : Element) : Option String :=
-  if program.framesElement element && mayHold program element then some "flow.heldFrame" else none
+/-- Whether `element` frames its occurrences (`Program.framesElement`, only under `LocalValues.activityLocals`) or
+begins carrying a raise's unoffered writes (`carries`: an Event Sub-Process whose start catches an Error or Escalation,
+`State.carryUnoffered`, `State.raiseCarrying`), and may hold (`mayHold`), which admission refuses (`flow.heldFrame`,
+R-49, CIB-EXT-0028): a held occurrence is begun but frameless until its release enters the frame, and a withdrawn one
+stays so until its scope is cleared, so a frame reader would find none; and a hold keeps no carried write, so its
+release would offer none (`Step.scopeEntry` fails closed instead). CIB performs no Data Association (CIB-LIM-0013), so
+no CIB answer is lost; the standards reading frames no element and refuses an interrupting Event Sub-Process, so it
+loses only a non-interrupting Escalation one that may hold. A forward-compatible restriction: a reading that keeps a held
+occurrence's frame and carried writes admits it again. -/
+def heldFrame (program : Program) (element : Element) (carries : Bool) : Option String :=
+  if (program.framesElement element || carries) && mayHold program element then some "flow.heldFrame" else none
 
 end Kernel.Admission.Flow.Concurrency

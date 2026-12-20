@@ -163,7 +163,10 @@ export type Signal =
       readonly leave: Leave;
       readonly writes: readonly Binding[];
       readonly rule: WriteRule;
-      /** The writes a raising listener left unoffered (`Origin.offers`), which the caught boundary's begin offers; none elsewhere. */
+      /**
+       * The writes a raise left unoffered (`Origin.offers`), and an interrupting boundary's catch its own micro-step's
+       * (`carryUnoffered`), which the caught boundary's begin offers; none elsewhere.
+       */
       readonly offers?: readonly WriteEvent[];
     }
   | { readonly tag: SignalTag.Cancel; readonly occurrence: OccurrenceId }

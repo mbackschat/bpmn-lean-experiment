@@ -527,6 +527,7 @@ theorem propagationOps : Laws.Propagation.PropagationOps program (Laws.State.Wel
     exact bareBegin_wellFormed formed (by simp [Laws.State.names]) (List.mem_map.mpr ⟨entry, inside, named⟩) .flow
   cancel _ _ formed := queue_wellFormed formed trivial
   withdrawHeld _ scope formed := Laws.State.withdrawHeld_wellFormed formed scope
+  carry _ carried formed := carryUnoffered_wellFormed formed carried
   occur _ _ _ _ _ _ _ formed _ _ := queue_wellFormed formed trivial
   write _ _ _ _ formed := queue_wellFormed formed trivial
   endInstance _ _ _ formed recorded := queue_wellFormed formed recorded

@@ -811,7 +811,13 @@ marks offered. -/
 theorem raiseCarrying_eq (state : State) (event : Raised) (origin : Origin) :
     state.raiseCarrying event origin = { state with draft := { state.draft with offered := state.writes.length } }.signal
       (.raise event { origin with offers := origin.offers ++ state.writes.drop state.draft.offered }) := by
-  simp only [State.raiseCarrying]
+  simp only [State.raiseCarrying, State.carryUnoffered]
+
+/-- A carry marks the micro-step's writes offered and hands them on after `carried`. -/
+theorem carryUnoffered_eq (state : State) (carried : List WriteEvent) :
+    state.carryUnoffered carried = ({ state with draft := { state.draft with offered := state.writes.length } },
+      carried ++ state.writes.drop state.draft.offered) := by
+  simp only [State.carryUnoffered]
 
 theorem markEndRaised_eq (state : State) (id : OccurrenceId) :
     state.markEndRaised id = { state with endRaised := state.endRaised.insert id () } := by

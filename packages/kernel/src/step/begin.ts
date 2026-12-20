@@ -317,8 +317,9 @@ export function activityEntry(hooks: Hooks, ctx: Ctx, header: Header, payload: A
 
 /**
  * Lean's `scopeEntry`: the entry of a Scope occurrence, with an Event Sub-Process start's values (`writeStart`) and the
- * writes a raise it caught left unoffered (`ScopeEntry.offers`), left to its outer dispatch (`carried`). A held occurrence
- * offers none, a case no admitted model reaches (Lean's `scopeEntry` says why).
+ * writes a raise it caught left unoffered (`ScopeEntry.offers`), left to its outer dispatch (`carried`). A hold keeps no
+ * carried write, so a held occurrence carrying some fails closed (`held-carried-offers`), which admission makes
+ * unreachable (`flow.heldFrame`; Lean's `scopeEntry` says why).
  */
 export function scopeEntry(
   hooks: Hooks, ctx: Ctx, header: Header, payload: ScopePayload, occurrence: Occurrence, entry: ScopeEntry,
@@ -327,7 +328,10 @@ export function scopeEntry(
   const entered = hooks.enterSubProcess(ctx, header, payload, occurrence, entry, state);
   if (!entered.ok) return failedWith(entered.failure);
   const [after, scope] = entered.value;
-  if (scope === null) return committed([holdWrites(after, occurrence.id, writes), null]);
+  if (scope === null) {
+    return (entry.offers ?? []).length === 0 ? committed([holdWrites(after, occurrence.id, writes), null])
+      : semanticFailure(SemanticCause.Invariant, "held-carried-offers");
+  }
   const written = writeStart(hooks, ctx, occurrence.id, writes, after);
   if (!written.ok) return failedWith(written.failure);
   return committed([written.value, proceeds(scopeBehave(hooks, ctx, header, payload, entry, scope),

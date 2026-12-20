@@ -50,8 +50,8 @@ export interface Origin {
    */
   readonly role?: ActivationRole;
   /**
-   * The writes a raising listener's micro-step left unoffered, which the raise offers once its catch is decided
-   * (`raiseCarrying`, R-18's witness 6); absent, none, Lean's default.
+   * The writes a raising listener's micro-step left unoffered, which the raise offers once its catch is decided, or hands
+   * to a catcher that begins at once (`raiseCarrying`, R-18's witness 6); absent, none, Lean's default.
    */
   readonly offers?: readonly WriteEvent[];
 }

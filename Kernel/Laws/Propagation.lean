@@ -444,8 +444,8 @@ theorem leaveOccurrence_keeps {inv : State → Prop} {ctx : Ctx} {hooks : Featur
       obtain ⟨outputs, out, made⟩ := ok_map ran
       cases made
       obtain ⟨written, scopes⟩ := interruptedOutputs_keeps ops kept out
-      exact (boundaryFire_keeps ops _ _ _ _ _ written bounded
-        (entered _ (by rw [scopes, decidedSteady.scopes, steady.scopes]; exact present)) listed).1
+      exact (boundaryFire_keeps ops _ _ _ _ _ (ops.carry _ origin.offers written) bounded (entered _ (by
+        rw [(carryUnoffered_steady _ _).scopes, scopes, decidedSteady.scopes, steady.scopes]; exact present)) listed).1
     · obtain ⟨decided, decision, ran⟩ := ok_bind ran
       obtain ⟨kept, steady, -⟩ := catchDecided_keeps ops search holds settled decision
       split at ran
@@ -649,15 +649,16 @@ theorem searchScopes_keeps {inv : State → Prop} {ctx : Ctx} {hooks : Feature.P
           obtain ⟨decidedKept, decidedSteady, decidedInstances⟩ :=
             catchDecided_keeps ops search dropped.1 (settled.steady (steady.trans dropped.2.1)) decision
           cases ran
-          have chain := (steady.trans dropped.2.1).trans decidedSteady
-          have instances := (decidedInstances.trans dropped.2.2).trans passedInstances
-          have begun := ops.begin _ element occurrence.id (Feature.Propagation.handledFailure decided raised origin) origin.offers decidedKept ⟨occurrence, chain.scopes ▸ present, rfl⟩
-            (Laws.Flow.Anchored.held holds chain.grows (fun _ inside => chain.scopes ▸ inside)
+          obtain ⟨carriedKept, carriedSteady, carriedInstances⟩ := carriedIf_keeps ops interrupting origin.offers decidedKept
+          have chain := ((steady.trans dropped.2.1).trans decidedSteady).trans carriedSteady
+          have instances := ((carriedInstances.trans decidedInstances).trans dropped.2.2).trans passedInstances
+          have anchored := Laws.Flow.Anchored.held holds chain.grows (fun _ inside => chain.scopes ▸ inside)
               (fun _ _ inside => instances ▸ inside) (.inl rfl) (.inl (.inr (.inr (.inl
-                ⟨⟨occurrence, present, rfl⟩, levelCandidates_children (decidedOnly_mem (best?_mem handled))⟩)))))
-          split
-          · exact begun
-          · exact throwerLeaves_keeps ops begun (thrown.steady ((ops.signalOccurrences _ _).trans chain.occurrences))
+                ⟨⟨occurrence, present, rfl⟩, levelCandidates_children (decidedOnly_mem (best?_mem handled))⟩))))
+          cases interrupting
+          · exact throwerLeaves_keeps ops (ops.begin _ _ _ _ _ carriedKept ⟨occurrence, chain.scopes ▸ present, rfl⟩ anchored)
+              (thrown.steady ((ops.signalOccurrences _ _).trans chain.occurrences))
+          · exact ops.begin _ _ _ _ _ carriedKept ⟨occurrence, chain.scopes ▸ present, rfl⟩ anchored
         · have inside := decidedOnly_mem (best?_mem ‹Feature.Propagation.best? _ _ _ _ = some _›)
           refine leaveOccurrence_keeps ops search kept (settled.steady steady) (thrown.steady steady.occurrences) popped
             (walked.trans steady) standing (steady.scopes ▸ present) ?_ ran
@@ -706,7 +707,8 @@ theorem raise_spec {hooks : Feature.Propagation.PropagationHooks} {ctx : Ctx} {r
     {state after : State} {carried : Bool} (ran : Feature.Propagation.raise hooks ctx raised origin state = .ok (after, carried)) :
     (∃ boundary writes host left, (origin.host = some host ∧ boundary ∈ Feature.Propagation.boundariesOf ctx origin.element) ∧
       hooks.mappedErrorOutputs ctx origin (lastWrites writes) state = .ok left ∧
-      (after = boundary.fire none none origin.scope [] origin.offers (Feature.Propagation.raisedLeave host left) ∨
+      (after = boundary.fire none none origin.scope [] (left.carryUnoffered origin.offers).2
+          (Feature.Propagation.raisedLeave host (left.carryUnoffered origin.offers).1) ∨
         Feature.Propagation.standCaught hooks ctx boundary origin.scope (Feature.Propagation.raisedLeave host left) =
           .ok after)) ∨
     Feature.Propagation.searchScopes hooks ctx raised origin state (state.scopeMap.size + 1) none
@@ -1116,7 +1118,8 @@ theorem leaveOccurrence_quiet {raised : Raised} {origin : Origin} {occurrence : 
           (standCaught_quiet calm ran)
       obtain ⟨outputs, out, made⟩ := ok_map ran
       cases made
-      exact (dropped.trans (interruptedOutputs_quiet facts steps out)).trans (fire_quiet facts steps _ _ _ _ _ _)
+      exact (dropped.trans (interruptedOutputs_quiet facts steps out)).trans
+        ((Appends.same (carryUnoffered_allSignals _ _)).trans (fire_quiet facts steps _ _ _ _ _ _))
     · obtain ⟨decided, decision, ran⟩ := ok_bind ran
       split at ran
       · exact ((catchDecided_quiet facts steps calm decision).trans (throwerLeaves_quiet facts steps _ _)).trans
@@ -1233,11 +1236,12 @@ theorem searchScopes_queues {motive : State → Prop} {raised : Raised} {origin 
             split
             · exact .same ((Laws.State.withdrawHeld_allSignals _ _).trans (calm.dropRuns _ _))
             · exact .refl _
-          have begun := (dropped.trans (catchDecided_quiet facts steps calm decision)).signal facts (steps.begin { element, scope := occurrence.id, handled := Feature.Propagation.handledFailure decided raised origin, offers := origin.offers })
+          have begun := (dropped.trans (catchDecided_quiet facts steps calm decision)).trans
+            (.same (carriedIf_allSignals interrupting origin.offers decided))
           refine lift.trans (Appends.mono (fun _ => Or.inl) ?_)
-          split
-          · exact begun
-          · exact begun.trans (throwerLeaves_quiet facts steps _ _)
+          cases interrupting
+          · exact (begun.signal facts (steps.begin _)).trans (throwerLeaves_quiet facts steps _ _)
+          · exact begun.signal facts (steps.begin _)
         · exact lift.trans ((leaveOccurrence_quiet facts steps calm ran).mono fun _ => Or.inl)
         · exact lift.trans (searchScopes_queues passes fuel _ _ _ _ (keeps holds) ran)
 

@@ -31,7 +31,8 @@ activation; `none` for a flow's take listener, whose source occurrence has left 
 throw Event. `patch` is the result an effect's business Error carries while `host` still runs, its mapped Error-path
 outputs not yet written (`Propagation.raise`). `decided` is the catch an Error exit's re-raise takes as recorded at the
 throw (`DecidedCatch`), searching nothing. `offers` are the writes a raising listener's micro-step left unoffered, which the
-raise offers once its catch is decided (`State.raiseCarrying`, R-18's witness 6); every other raise carries none. -/
+raise offers once its catch is decided, or hands to a catcher that begins at once (`State.raiseCarrying`, R-18's
+witness 6); every other raise carries none. -/
 structure Origin where
   element : ElementId
   scope : ScopeOccurrenceId

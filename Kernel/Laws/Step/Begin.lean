@@ -410,7 +410,8 @@ theorem scopeEntry_ok {hooks : Hooks} {ctx : Ctx} {header : Header} {payload : S
   obtain ⟨⟨entered, scope?⟩, entering, ran⟩ := bind_ok ran
   refine ⟨entered, scope?, entering, ?_⟩
   rcases scope? with _ | scope
-  · cases ran; exact .inl ⟨rfl, rfl, rfl⟩
+  · cases empty : entry.offers.isEmpty <;> simp only [empty, Bool.false_eq_true, ↓reduceIte, reduceCtorEq] at ran
+    cases ran; exact .inl ⟨rfl, rfl, rfl⟩
   · obtain ⟨written, write, ran⟩ := bind_ok ran
     cases ran
     exact .inr ⟨scope, rfl, write, rfl⟩

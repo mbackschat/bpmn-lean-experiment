@@ -54,6 +54,7 @@ import {
   scopeSource,
   beginRequest,
   calledRoot,
+  carryUnoffered,
   committed,
   completeSignal,
   failed,
@@ -473,9 +474,9 @@ function leaveOccurrence(
     if (!decided.ok) return failedWith(decided.failure);
     const written = interruptedOutputs(ctx, occurrence, parent, decided.value);
     if (!written.ok) return failedWith(written.failure);
-    return boundary.envelope.asyncBefore
-      ? uncarried(standCaught(hooks, ctx, boundary, parent, cancelHost(occurrence.occurrence, written.value)))
-      : committed([boundaryFire(boundary, occurrence.occurrence, null, parent, [], origin.offers ?? [], written.value), true] as const);
+    if (boundary.envelope.asyncBefore) return uncarried(standCaught(hooks, ctx, boundary, parent, cancelHost(occurrence.occurrence, written.value)));
+    const [carrying, carried] = carryUnoffered(written.value, origin.offers ?? []);
+    return committed([boundaryFire(boundary, occurrence.occurrence, null, parent, [], carried, carrying), true] as const);
   }
   const decided = catchDecided(hooks, ctx, origin, parent, writes, null, state);
   if (!decided.ok) return failedWith(decided.failure);
@@ -623,9 +624,10 @@ function searchScopes(
       const dropped = interrupting ? withdrawHeld(hooks.dropRuns(ctx, occurrence.id, state), occurrence.id) : state;
       const decided = catchDecided(hooks, ctx, origin, occurrence.id, writes, interrupting ? occurrence.id : null, dropped);
       if (!decided.ok) return failedWith(decided.failure);
-      const begun = signal(decided.value, {
+      const [carrying, carried] = interrupting ? carryUnoffered(decided.value, origin.offers ?? []) : [decided.value, origin.offers ?? []] as const;
+      const begun = signal(carrying, {
         tag: SignalTag.Begin,
-        request: beginRequest({ element, scope: occurrence.id, handled: handledFailure(decided.value, raised, origin), offers: origin.offers ?? [] }),
+        request: beginRequest({ element, scope: occurrence.id, handled: handledFailure(decided.value, raised, origin), offers: carried }),
       });
       return committed([interrupting ? begun : throwerLeaves(ctx, origin, begun), true] as const);
     }
@@ -645,7 +647,8 @@ function searchScopes(
  * mapped Error-path outputs, as CIB sets them on the task's execution before destroying it
  * (`BpmnExceptionHandler.java:146-154`, CIB-EXT-0028). Otherwise the search goes on outward with the Activity still
  * standing, and it leaves where the search decides (`hostLeaves`). A catcher that continues at once carries the writes the
- * raise left unoffered (`Origin.offers`) to its begin; the answer says whether one did (`uncarried`).
+ * raise left unoffered (`Origin.offers`), and an interrupting one the micro-step's own (`carryUnoffered`, CIB-EXT-0028),
+ * to its begin; the answer says whether one did (`uncarried`).
  */
 export function raise(hooks: PropagationHooks, ctx: Ctx, raised: Raised, origin: Origin, state: State): Result<readonly [State, boolean]> {
   const own = ownStart(ctx, origin, state);
@@ -656,9 +659,9 @@ export function raise(hooks: PropagationHooks, ctx: Ctx, raised: Raised, origin:
   if (caught !== null && origin.host !== null) {
     const written = hooks.mappedErrorOutputs(ctx, origin, lastWrites(caught[1]), state);
     if (!written.ok) return failedWith(written.failure);
-    return caught[0].envelope.asyncBefore
-      ? uncarried(standCaught(hooks, ctx, caught[0], origin.scope, raisedLeave(origin.host, written.value)))
-      : committed([boundaryFire(caught[0], null, null, origin.scope, [], origin.offers ?? [], raisedLeave(origin.host, written.value)), true] as const);
+    if (caught[0].envelope.asyncBefore) return uncarried(standCaught(hooks, ctx, caught[0], origin.scope, raisedLeave(origin.host, written.value)));
+    const [carrying, carried] = carryUnoffered(written.value, origin.offers ?? []);
+    return committed([boundaryFire(caught[0], null, null, origin.scope, [], carried, raisedLeave(origin.host, carrying)), true] as const);
   }
   return searchScopes(hooks, ctx, raised, origin, state, orderedSize(state.scopes) + 1, own ?? origin.scope);
 }

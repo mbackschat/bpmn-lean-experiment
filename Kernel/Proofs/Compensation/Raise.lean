@@ -51,10 +51,13 @@ theorem raise_queues {quiet : Signal → Prop} {ctx : Ctx} {hooks : Feature.Prop
       state after := by
   rcases Laws.Propagation.raise_spec ran with ⟨_, _, host, rest⟩ | searched
   · obtain ⟨_, -, leaves, made⟩ := rest
-    have left := (calm.mappedErrorOutputs _ _ _ _ leaves).trans (Laws.Propagation.raisedLeave_quiet facts steps host _)
+    have wrote := calm.mappedErrorOutputs _ _ _ _ leaves
     rcases made with rfl | stood
-    · exact (left.trans (Laws.Propagation.fire_quiet facts steps _ _ _ _ _ _)).mono fun _ => Or.inl
-    · exact (left.trans (Laws.Propagation.standCaught_quiet calm stood)).mono fun _ => Or.inl
+    · exact ((((wrote.trans (.same (Laws.Propagation.carryUnoffered_allSignals _ _))).trans
+        (Laws.Propagation.raisedLeave_quiet facts steps host _)).trans
+        (Laws.Propagation.fire_quiet facts steps _ _ _ _ _ _))).mono fun _ => Or.inl
+    · exact ((wrote.trans (Laws.Propagation.raisedLeave_quiet facts steps host _)).trans
+        (Laws.Propagation.standCaught_quiet calm stood)).mono fun _ => Or.inl
   · exact Laws.Propagation.searchScopes_queues facts steps calm passes _ _ _ _ _ holds searched
 
 /-- What `hooks` registers for a raise: Propagation's arrival at a throw and search over `propagation`, Compensation's

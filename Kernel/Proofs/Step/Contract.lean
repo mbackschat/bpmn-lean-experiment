@@ -581,12 +581,13 @@ theorem raise_keeps {inv : State → Prop} {ctx : Ctx} {hooks : Feature.Propagat
   rcases Laws.Propagation.raise_spec ran with ⟨boundary, writes, host, rest⟩ | searched
   · obtain ⟨written, ⟨hosted, inside⟩, wrote, made⟩ := rest
     obtain ⟨kept, steady, instances⟩ := search.mappedErrorOutputs _ _ _ _ holds wrote
-    obtain ⟨kept, leaving, leavingInstances⟩ :=
-      Laws.Propagation.raisedLeave_keeps ops kept ((settled.steady steady) host hosted)
     rcases made with rfl | stood
-    case inr => exact Laws.Propagation.standCaught_keeps search kept stood
-    have steady := steady.trans leaving
-    have instances := leavingInstances.trans instances
+    case inr => exact Laws.Propagation.standCaught_keeps search
+                  (Laws.Propagation.raisedLeave_keeps ops kept ((settled.steady steady) host hosted)).1 stood
+    obtain ⟨kept, carrying, carryingInstances⟩ := Laws.Propagation.carryUnoffered_keeps ops _ kept
+    obtain ⟨kept, leaving, leavingInstances⟩ := Laws.Propagation.raisedLeave_keeps ops kept ((settled.steady (steady.trans carrying)) host hosted)
+    have steady := (steady.trans carrying).trans leaving
+    have instances := (leavingInstances.trans carryingInstances).trans instances
     obtain ⟨queue, _, queued, rest₁⟩ := popped
     obtain ⟨heads, shape⟩ := rest₁
     have scopes : state.scopes = queue.scopes := by rw [shape]

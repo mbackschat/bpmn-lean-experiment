@@ -246,16 +246,25 @@ theorem raiseFrom_wellFormed {state : State} (formed : Laws.State.WellFormed pro
   · obtain ⟨entry, inside, entryNamed⟩ := List.mem_map.mp (formed.owned.occurrenceScopes occurrence present)
     exact ⟨entryNamed ▸ formed.issued.scopes entry inside, fun _ => thrower_counted formed present (role cancel)⟩
 
+/-- Marking the micro-step's writes offered to carry them (`Kernel.State.carryUnoffered`) keeps `WellFormed`: the mark is
+the draft's alone. -/
+theorem carryUnoffered_wellFormed {state : State} (formed : Laws.State.WellFormed program state) (carried : List WriteEvent) :
+    Laws.State.WellFormed program (state.carryUnoffered carried).1 := by
+  rw [Laws.State.carryUnoffered_eq]
+  exact Laws.State.offered_wellFormed formed _
+
 /-- A listener's raise from a begun occurrence that stands, carrying `carried` and the writes no stage offered
-(`Kernel.State.raiseCarrying`), keeps `WellFormed`: the mark is the draft's alone. -/
+(`Kernel.State.raiseCarrying`), keeps `WellFormed`. -/
 theorem raiseCarrying_wellFormed {state : State} (formed : Laws.State.WellFormed program state) {occurrence : Occurrence}
     (present : occurrence ∈ state.occurrences) (begun : occurrence.begun = true) (code : String) (message : Option String)
     (carried : List WriteEvent) :
     Laws.State.WellFormed program (state.raiseCarrying (.error code message)
       { element := occurrence.element, scope := occurrence.scope, activation := occurrence.activation,
         thrower := some occurrence.id, host := some occurrence.id, offers := carried }) := by
+  have marked := carryUnoffered_wellFormed formed carried
+  rw [Laws.State.carryUnoffered_eq] at marked
   rw [Laws.State.raiseCarrying_eq]
-  exact raiseFrom_wellFormed (Laws.State.offered_wellFormed formed state.writes.length) present begun _
+  exact raiseFrom_wellFormed marked present begun _
     (fun _ same => (Option.some.inj same).symm) [] (fun cancel => by rw [Laws.State.isCancel_error] at cancel; cases cancel)
     (carried ++ state.writes.drop state.draft.offered)
 

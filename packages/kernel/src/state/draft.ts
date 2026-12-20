@@ -43,7 +43,7 @@ export interface Draft {
   readonly frames?: readonly RemovedFrame[];
   /**
    * How many of the micro-step's writes (`State.writes`, the first ones) a stage already offered to the open Conditional
-   * items (`step/begin.ts#offerEntry`, `#offerBegun`) or a raise carries for its catch (`raiseCarrying`), so
+   * items (`step/begin.ts#offerEntry`, `#offerBegun`) or a raise or a catch carries to its catcher (`carryUnoffered`), so
    * `step.ts#conclude` offers only the rest: a write is offered only to the items open when it was made, but for an
    * instance's delayed writes, which its root start Event's begin offers to the root's Event Sub-Process starts opened
    * after them (`step/begin.ts#offerDelayed`, CIB-INT-0100).

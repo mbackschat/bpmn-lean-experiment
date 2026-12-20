@@ -344,6 +344,16 @@ function interruptingEventSubProcess(payload: ScopePayload): boolean {
   return eventSubProcessReading(payload)?.[1] === true;
 }
 
+/**
+ * Lean's `carriesRaise`: whether an element is an Event Sub-Process whose start catches a raise (`Subscriptions.catchView`),
+ * whose begin a search hands the raise's unoffered writes (`feature/propagation.ts`, `carryUnoffered`).
+ */
+function carriesRaise(entry: Element): boolean {
+  const scope = elementScope(entry);
+  const reading = scope === null ? null : eventSubProcessReading(scope[1]);
+  return reading !== null && Subscriptions.catchView(reading[0]).raised;
+}
+
 /** The starts of the Event Sub-Processes among `elements`, in document order. */
 function eventSubProcessStarts(elements: readonly Element[]): readonly (readonly [Subscription, boolean])[] {
   return elements.flatMap((entry) => {
@@ -538,13 +548,13 @@ function signalDeclarations(program: Program): string | null {
 
 /**
  * An element's own check: its origin's (`Data.origin`), which every kind shares, then whether it may be a compensation
- * handler (`handlerKind`), then its kind's (`kindChecks`), then its asynchronous continuations' run order (`Work.deferredContinuation`), then whether a framed occurrence of it may
- * hold (`Concurrency.heldFrame`). `throws` is `kindChecks`'s.
+ * handler (`handlerKind`), then its kind's (`kindChecks`), then its asynchronous continuations' run order (`Work.deferredContinuation`), then whether a framed or
+ * raise-carrying occurrence of it may hold (`Concurrency.heldFrame`, `carriesRaise`). `throws` is `kindChecks`'s.
  */
 function element(program: Program, throws: readonly Element[], entry: Element): string | null {
   return Data.origin(program, entry.header) ?? handlerKind(program, entry) ?? kindChecks(program, throws, entry) ??
     Work.deferredContinuation(program.options.branchSchedule, eventSite(program, entry), entry) ??
-    Concurrency.heldFrame(program, entry);
+    Concurrency.heldFrame(program, entry, carriesRaise(entry));
 }
 
 /**

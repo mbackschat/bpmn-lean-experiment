@@ -21,9 +21,9 @@ export type { Origin, Raised } from "./raise.js";
  * delivered variables; `step.ts#writeStart`), `inner` the reservation of its start Event and `handled` the Error that
  * began it, and `locals` the values a Message delivery sets on the triggered scope (CIB-EXT-0025,
  * `DeliveryInput.triggeredScopeVariables`), which the begin installs as the new occurrence's own (`step/begin.ts#installLocals`);
- * only `fireEventStart` in `feature/subscriptions.ts` sets them. `offers` are the writes a raising listener left unoffered
- * that an Error Event Sub-Process it began offers at its outer dispatch (`Proceeds.carried`); only `feature/propagation.ts`
- * sets them. A root start's trigger carries no begin: its values land before the start Event begins (`step.ts#beginRoot`).
+ * only `fireEventStart` in `feature/subscriptions.ts` sets them. `offers` are the writes a raise left unoffered, and for an
+ * interrupting catch its own micro-step's (`carryUnoffered`), that the Event Sub-Process it began offers at its outer
+ * dispatch (`Proceeds.carried`); only `feature/propagation.ts` sets them. A root start's trigger carries no begin: its values land before the start Event begins (`step.ts#beginRoot`).
  */
 export interface BeginRequest {
   readonly element: ElementId;

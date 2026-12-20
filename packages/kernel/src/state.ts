@@ -186,14 +186,25 @@ export function interrupt(state: State, scope: ScopeOccurrenceId): State {
 }
 
 /**
+ * Lean's `State.carryUnoffered`: hand `carried` and after it the micro-step's writes no stage offered yet to a later
+ * dispatch point, and mark them offered, so `conclude` does not offer them first: a raising listener's raise
+ * (`raiseCarrying`) and an interrupting catcher that begins at once (`feature/propagation.ts`), whose begin offers them.
+ * CIB delays such a write's dispatch to the catcher's activity start, after the catch removed the event scope it
+ * interrupts or cancels (`VariableListenerInvocationListener.java:74-80`, `PvmAtomicOperationActivityStart.java:30-34`).
+ */
+export function carryUnoffered(state: State, carried: readonly WriteEvent[]): readonly [State, WriteEvent[]] {
+  return [{ ...state, draft: { ...state.draft, offered: state.writes.length } }, [...carried, ...state.writes.slice(state.draft.offered)]] as const;
+}
+
+/**
  * Lean's `State.raiseCarrying`: queue the raise of `event` from `origin` carrying, after the writes `origin` already
- * carries (a begin's carried ones), the micro-step's writes no stage offered yet (`Origin.offers`), and mark them offered, so `conclude` does not offer them: the raise offers them once its
- * catch is decided (`signalRun`). A raising listener reaches no dispatch point of its own, and CIB offers its writes
- * first at the catcher's begin, after the catch removed the thrower's event scope (R-18's witness 6).
+ * carries (a begin's carried ones), the micro-step's writes no stage offered yet (`carryUnoffered`): the raise offers
+ * them once its catch is decided (`signalRun`). A raising listener reaches no dispatch point of its own, and CIB offers
+ * its writes first at the catcher's begin, after the catch removed the thrower's event scope (R-18's witness 6).
  */
 export function raiseCarrying(state: State, event: Raised, origin: Origin): State {
-  return signal({ ...state, draft: { ...state.draft, offered: state.writes.length } },
-    { tag: SignalTag.Raise, event, origin: { ...origin, offers: [...(origin.offers ?? []), ...state.writes.slice(state.draft.offered)] } });
+  const [marked, offers] = carryUnoffered(state, origin.offers ?? []);
+  return signal(marked, { tag: SignalTag.Raise, event, origin: { ...origin, offers } });
 }
 
 /** Mark the occurrence `id` as one whose end listeners raised (`State.endRaised`). */

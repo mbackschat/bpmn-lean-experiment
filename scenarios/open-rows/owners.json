@@ -219,6 +219,9 @@
   "error-called-child-uncaught": [
     "PC-ERROR-03"
   ],
+  "error-catch-conditional-order": [
+    "PC-ERROR-01"
+  ],
   "error-catch-variables": [
     "PC-ERROR-01"
   ],

@@ -279,8 +279,9 @@ disarmed at once (I18), as CIB's Cancel End interrupt deletes their jobs and sub
 (`ExecutionEntity.java:575-588`); a Multi-Instance body's stay armed while one instance rolls back (D12). An
 interrupting Error or Escalation boundary writes its catch variables from the host, lets a raising Activity leave
 (`catchDecided`), and writes the host's output mappings (`interruptedOutputs`; CIB-EXT-0016 for both, as
-`deleteCascade` destroys the host either way, `PvmAtomicOperationCancelActivity.java:60`). A Call's host is its
-occurrence in the caller, not the called instance: CIB sets the variables on the execution of the boundary's event
+`deleteCascade` destroys the host either way, `PvmAtomicOperationCancelActivity.java:60`); unless it stands as a job, its
+occurrence carries the micro-step's unoffered writes, the catch variables among them, past the host's cancellation
+(`State.carryUnoffered`, CIB-EXT-0028). A Call's host is its occurrence in the caller, not the called instance: CIB sets the variables on the execution of the boundary's event
 scope, the Call's (`BpmnExceptionHandler.java:146-153`, CIB-EXT-0028), so they start from the Call's own frame
 (`State.callerFrame`). Only an Escalation
 boundary is non-interrupting (`boundary.error.nonInterrupting`): it writes its code variable from the host's parent,
@@ -310,7 +311,8 @@ def leaveOccurrence (hooks : PropagationHooks) (ctx : Ctx) (raised : Raised) (or
       uncarried (interruptedOutputs ctx occurrence parent state >>= fun written =>
         standCaught hooks ctx boundary parent (cancelHost occurrence.occurrence written))
     else (interruptedOutputs ctx occurrence parent state).map fun written =>
-      (boundary.fire occurrence.occurrence none parent [] origin.offers written, true)
+      let carried := written.carryUnoffered origin.offers
+      (boundary.fire occurrence.occurrence none parent [] carried.2 carried.1, true)
   else
     let state ← catchDecided hooks ctx origin parent writes none state
     if boundary.envelope.asyncBefore then uncarried (standCaught hooks ctx boundary parent (throwerLeaves ctx origin state))
@@ -376,7 +378,8 @@ Multi-Instance instance's record, the body's, unless `ImplicitCompensation.refus
 Sub-Process without a handler completed; no profile selects both. A Multi-Instance instance contributes no
 boundaries. Each called root it visits passes the Call's outputs (`passCallOutputs`) before any catcher there or further
 out begins, caught or not (CIB registers `tree/OutputVariablesPropagator.java:34-43` as a pre-visitor of both
-searches). -/
+searches). An interrupting Event Sub-Process carries the micro-step's unoffered writes, the catch variables among them, to
+its begin, which offers them once it has withdrawn what it interrupts (`State.carryUnoffered`, CIB-EXT-0028). -/
 def searchScopes (hooks : PropagationHooks) (ctx : Ctx) (raised : Raised) (origin : Origin) (state : State) :
     Nat → Option (Option ElementId) → Option ScopeOccurrenceId → Except Failure (State × Bool)
   | 0, _, _ => uncarried (exhausted hooks ctx raised origin none state)
@@ -410,8 +413,9 @@ def searchScopes (hooks : PropagationHooks) (ctx : Ctx) (raised : Raised) (origi
         | none =>
         let state := if interrupting then (hooks.dropRuns ctx occurrence.id state).withdrawHeld occurrence.id else state
         let decided ← catchDecided hooks ctx origin occurrence.id writes (if interrupting then some occurrence.id else none) state
-        let begun := decided.signal
-          (.begin { element, scope := occurrence.id, handled := handledFailure decided raised origin, offers := origin.offers })
+        let carried := if interrupting then decided.carryUnoffered origin.offers else (decided, origin.offers)
+        let begun := carried.1.signal
+          (.begin { element, scope := occurrence.id, handled := handledFailure decided raised origin, offers := carried.2 })
         .ok (if interrupting then begun else throwerLeaves ctx origin begun, true)
       | none, some (boundary, writes), some parent =>
         leaveOccurrence hooks ctx raised origin occurrence parent boundary writes state
@@ -423,8 +427,9 @@ mapped Error-path outputs, as CIB sets them on the task's execution before destr
 (`BpmnExceptionHandler.java:146-154`, CIB-EXT-0028). Otherwise the search goes on outward with the Activity still
 standing, and it leaves where the search decides (`hostLeaves`). An Error exit's re-raise searches the same way but
 offers only the catch its throw decided (`decidedOnly`). A catcher that continues at once carries the writes the raise
-left unoffered (`Origin.offers`) to its begin (`Boundary.fire`'s `Signal.occur`, an Event Sub-Process's
-`BeginRequest.offers`), where CIB dispatches them, at the catcher's activity start (`PvmAtomicOperationActivityStart.java:30-34`);
+left unoffered (`Origin.offers`), and an interrupting one the micro-step's own (`State.carryUnoffered`), to its begin
+(`Boundary.fire`'s `Signal.occur`, an Event Sub-Process's `BeginRequest.offers`), where CIB dispatches them, at the
+catcher's activity start (`PvmAtomicOperationActivityStart.java:30-34`);
 the answer says whether one did, and any other exit leaves them to the raise (`uncarried`). -/
 def raise (hooks : PropagationHooks) (ctx : Ctx) (raised : Raised) (origin : Origin) (state : State) :
     Except Failure (State × Bool) :=
@@ -439,7 +444,8 @@ def raise (hooks : PropagationHooks) (ctx : Ctx) (raised : Raised) (origin : Ori
         standCaught hooks ctx boundary origin.scope (raisedLeave host written))
     else
       (hooks.mappedErrorOutputs ctx origin (lastWrites writes) state).map fun written =>
-        (boundary.fire none none origin.scope [] origin.offers (raisedLeave host written), true)
+        let carried := written.carryUnoffered origin.offers
+        (boundary.fire none none origin.scope [] carried.2 (raisedLeave host carried.1), true)
   | _, _ => searchScopes hooks ctx raised origin state (state.scopeMap.size + 1) none
       (some ((ownStart? ctx origin state).getD origin.scope))
 

@@ -22,9 +22,9 @@ for an Event Sub-Process, `writes` are the values the start writes outward from 
 then delivered variables; `Step.writeStart`), `inner` the reservation of its start Event and `handled` the Error that
 began it, and `locals` the values a Message delivery sets on the triggered scope (CIB-EXT-0025,
 `DeliveryInput.triggeredScopeVariables`), which the begin installs as the new occurrence's own (`Step.installLocals`);
-only `Feature.Subscriptions.fireEventStart` sets them. `offers` are the writes a raising listener left unoffered
-(`Origin.offers`) that an Error Event Sub-Process it began offers at its outer dispatch (`Proceeds.carried`); only
-`Feature.Propagation` sets them. A root start's trigger carries no begin: its values land before the start Event begins
+only `Feature.Subscriptions.fireEventStart` sets them. `offers` are the writes a raise left unoffered
+(`Origin.offers`), and for an interrupting catch its own micro-step's (`State.carryUnoffered`), that the Event
+Sub-Process it began offers at its outer dispatch (`Proceeds.carried`); only `Feature.Propagation` sets them. A root start's trigger carries no begin: its values land before the start Event begins
 (`Step.beginRoot`). -/
 structure BeginRequest where
   element : ElementId

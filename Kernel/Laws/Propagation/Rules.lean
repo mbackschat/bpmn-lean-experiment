@@ -201,6 +201,8 @@ structure PropagationOps (program : Program) (inv : State → Prop) : Prop where
     Laws.Flow.Anchored inv program state element scope → inv (state.signal (.begin { element, scope, handled, offers }))
   /-- The held entries inside a scope occurrence an interrupting catch has decided to remove, withdrawn at once. -/
   withdrawHeld : ∀ state scope, inv state → inv (state.withdrawHeld scope)
+  /-- The micro-step's unoffered writes an interrupting catcher carries to its begin, marked offered. -/
+  carry : ∀ state carried, inv state → inv (state.carryUnoffered carried).1
   /-- An interrupting boundary's cancellation of its host. -/
   cancel : ∀ state id, inv state → inv (state.signal (.cancel id))
   /-- A caught boundary's fresh occurrence, anchored where it occurs, leaving by flows it lists. -/
@@ -332,6 +334,42 @@ structure QuietSteps (quiet : Signal → Prop) : Prop where
   write : ∀ scope writes writer, quiet (.write scope writes writer)
   fail : ∀ code message occurrence, quiet (.endInstance .failed (some { code, message, occurrence }))
   compensate : ∀ scope activity trigger leave resume, quiet (.compensate scope activity trigger leave resume)
+
+/-- An interrupting catcher's carry (`State.carryUnoffered`) marks only the draft, so a search step keeps it steady. -/
+theorem carryUnoffered_steady (state : State) (carried : List WriteEvent) :
+    Laws.State.Steady state (state.carryUnoffered carried).1 := by
+  rw [Laws.State.carryUnoffered_eq]
+  exact ⟨rfl, rfl, .refl _, rfl, fun _ => id, Laws.State.instanceOf_congr rfl rfl, rfl, fun _ => id,
+    ⟨[], by rw [List.append_nil]; rfl, by simp only [List.not_mem_nil, false_implies, implies_true]⟩, .refl _⟩
+
+theorem carryUnoffered_allSignals (state : State) (carried : List WriteEvent) :
+    Laws.State.allSignals (state.carryUnoffered carried).1 = Laws.State.allSignals state := by
+  rw [Laws.State.carryUnoffered_eq]; rfl
+
+/-- An Event Sub-Process's catch queues nothing by its carry, which it makes only if it interrupts. -/
+theorem carriedIf_allSignals (interrupting : Bool) (offers : List WriteEvent) (state : State) :
+    Laws.State.allSignals (if interrupting then state.carryUnoffered offers else (state, offers)).1 =
+      Laws.State.allSignals state := by
+  cases interrupting
+  · rfl
+  · exact carryUnoffered_allSignals state offers
+
+/-- An interrupting catch's carry keeps `inv`, is steady and keeps the instances. -/
+theorem carryUnoffered_keeps {program : Program} {inv : State → Prop} (ops : PropagationOps program inv)
+    (offers : List WriteEvent) {state : State} (holds : inv state) :
+    inv (state.carryUnoffered offers).1 ∧ Laws.State.Steady state (state.carryUnoffered offers).1 ∧
+      (state.carryUnoffered offers).1.slots.instances = state.slots.instances :=
+  ⟨ops.carry _ _ holds, carryUnoffered_steady _ _, by rw [Laws.State.carryUnoffered_eq]⟩
+
+/-- An Event Sub-Process's catch keeps `inv` and is steady by its carry, which it makes only if it interrupts. -/
+theorem carriedIf_keeps {program : Program} {inv : State → Prop} (ops : PropagationOps program inv) (interrupting : Bool)
+    (offers : List WriteEvent) {state : State} (holds : inv state) :
+    inv (if interrupting then state.carryUnoffered offers else (state, offers)).1 ∧
+      Laws.State.Steady state (if interrupting then state.carryUnoffered offers else (state, offers)).1 ∧
+      (if interrupting then state.carryUnoffered offers else (state, offers)).1.slots.instances = state.slots.instances := by
+  cases interrupting
+  · exact ⟨holds, .refl _, rfl⟩
+  · exact carryUnoffered_keeps ops offers holds
 
 /-- A caught boundary, anchored where it occurs and listing its outgoing flows, fires: it cancels its host if it
 interrupts one, and a fresh occurrence occurs. -/
