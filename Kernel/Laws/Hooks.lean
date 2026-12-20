@@ -220,7 +220,7 @@ theorem item?_view {α : Type} {ctx : Ctx} {state : State} {occurrence : Occurre
   cases same
   simp [itemDetail?_view made]
 
-/-- A delivery's frame write (`Ctx.frameWrite`) leaves the state as it was or queues one write. -/
+/-- A delivery's frame write (`Ctx.frameWrite`) leaves the state as it was, for no values, or queues one write. -/
 theorem frameWrite_ok {ctx : Ctx} {owner : OccurrenceId} {values : List (String × Value)} {state after : State}
     (ran : ctx.frameWrite owner values state = .ok after) :
     after = state ∨ ∃ frame writer, after = state.signal (.write frame values writer) := by
@@ -231,7 +231,7 @@ theorem frameWrite_ok {ctx : Ctx} {owner : OccurrenceId} {values : List (String 
     · cases ran
     · split at ran
       · exact .inr ⟨_, _, (Except.ok.inj ran).symm⟩
-      · exact .inl (Except.ok.inj ran).symm
+      · cases ran
 
 /-- A delivery's frame write keeps an invariant every queued write keeps, and the open items. -/
 theorem frameWrite_keeps {inv : State → Prop}

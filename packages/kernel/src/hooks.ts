@@ -654,9 +654,11 @@ export function ctxLastPath(ctx: Ctx, state: State, scope: ScopeOccurrenceId, id
  * Lean's `Ctx.frameWrite`: a delivery's values that CIB sets on its receiver's own execution (CIB-EXT-0025,
  * `setVariablesLocal`), queued as a write into the frame of the receiving occurrence `owner` (`localScope`): CIB parses a
  * catch outside an Event-Based Gateway, a Receive Task with a Message and a boundary's host as a scope (R-49), so the
- * values end with it. Under `LocalValues.OutputSet` no receiver keeps a frame, so they are refused, never moved outward;
- * under `ActivityLocals` a frame that does not stand takes none, which rests on R-49's unproved fact that a begun
- * occurrence's frame stands.
+ * values end with it, a Multi-Instance host's in its body's scope occurrence. Under `LocalValues.OutputSet` no receiver
+ * keeps a frame, so they are refused, never moved outward. Under `ActivityLocals` every receiver given values is one of
+ * those, since a delivery on the unspecified channel, the one an addressless Receive Task takes, carries none
+ * (`delivered`), so a receiver without its frame fails as an invariant: a begun receiver keeps its frame until its
+ * removal (R-49).
  */
 export function ctxFrameWrite(ctx: Ctx, owner: OccurrenceId, values: readonly Binding[], state: State): Result<State> {
   if (values.length === 0) return committed(state);
@@ -667,7 +669,7 @@ export function ctxFrameWrite(ctx: Ctx, owner: OccurrenceId, values: readonly Bi
       return failed(FailureTag.Unsupported, "delivery-variables-without-frame");
     case LocalValues.ActivityLocals: {
       const frame = localScope(state, owner);
-      if (frame === null) return committed(state);
+      if (frame === null) return semanticFailure(SemanticCause.Invariant, "delivery-frame-gone");
       return committed(signal(state, {
         tag: SignalTag.Write, scope: frame, writes: values, writer: { rule: WriteRule.Own, source: occurrenceSource(state, owner) },
       }));

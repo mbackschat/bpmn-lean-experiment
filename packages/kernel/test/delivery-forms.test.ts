@@ -130,6 +130,25 @@ test("an interrupting boundary on the host's last path sets its triggered-scope 
   assert.deepEqual(rootValues(after), { t: { tag: "string", value: "T" } });
 });
 
+test("a non-interrupting boundary on a Multi-Instance host keeps its local values in the body's scope occurrence", () => {
+  const program = admitted(withOptions({
+    ...base(),
+    elements: [start("S"), activity("H", userWork(), {
+      multiInstance: loop(),
+      boundaries: [boundary("B", messageOf, { interrupting: false })],
+    }), end("E"), end("BE")],
+    flows: [flow("f1", "S", "H"), flow("f2", "H", "E"), flow("fb", "B", "BE")],
+  }, framing));
+  const items = [{ name: "items", value: { kind: "stringList", value: ["a", "b"] } }];
+  const begun = committedState(step(program, null, stimulus({ kind: "start", instanceId: "I", variables: items })));
+  const after = committedState(step(program, begun, stimulus({
+    kind: "deliver", occurrence: { processInstanceId: "I", elementId: "B", activation: 1 }, trigger: messageTrigger, localVariables: note,
+  })));
+  const holders = variablesOf(after.variables).filter(([, entries]) => entries.some(([name]) => name === "note"));
+  assert.equal(holders.length, 1);
+  assert.notEqual(holders[0]?.[0], rootScope);
+});
+
 // CIB-INT-0004: CIB resumes an addressless Receive Task by an execution signal whose variables the profile leaves out,
 // so a delivery on the unspecified channel carries none, under every list; the empty delivery still resumes the task.
 test("a delivery on the unspecified Message channel refuses every variable list", () => {

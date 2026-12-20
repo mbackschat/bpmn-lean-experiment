@@ -362,10 +362,11 @@ def Ctx.lastPath (ctx : Ctx) (state : State) (scope : ScopeOccurrenceId) (id : O
 
 /-- A delivery's values that CIB sets on its receiver's own execution (CIB-EXT-0025, `setVariablesLocal`), queued as a
 write into the frame of the receiving occurrence `owner` (`State.localScope?`): CIB parses a catch outside an
-Event-Based Gateway, a Receive Task with a Message and a boundary's host as a scope (R-49), so the values end with it.
-Under `LocalValues.outputSet` no receiver keeps a frame, so they are refused, never moved outward; under
-`activityLocals` a frame that does not stand takes none, which rests on R-49's unproved fact that a begun occurrence's
-frame stands. -/
+Event-Based Gateway, a Receive Task with a Message and a boundary's host as a scope (R-49), so the values end with it, a
+Multi-Instance host's in its body's scope occurrence. Under `LocalValues.outputSet` no receiver keeps a frame, so they
+are refused, never moved outward. Under `activityLocals` every receiver given values is one of those, since a delivery
+on the unspecified channel, the one an addressless Receive Task takes, carries none (`Feature.Subscriptions.delivered`),
+so a receiver without its frame fails as an invariant: a begun receiver keeps its frame until its removal (R-49). -/
 def Ctx.frameWrite (ctx : Ctx) (owner : OccurrenceId) (values : List (String × Value)) (state : State) :
     Except Failure State :=
   if values.isEmpty then .ok state else
@@ -375,7 +376,7 @@ def Ctx.frameWrite (ctx : Ctx) (owner : OccurrenceId) (values : List (String × 
   | .activityLocals =>
     match state.localScope? owner with
     | some frame => .ok (state.signal (.write frame values { rule := .own, source := state.occurrenceSource owner }))
-    | none => .ok state
+    | none => .error (.semanticFailure .invariant "delivery-frame-gone")
 
 /-- The check every site that writes from the frame of the occurrence `occurrence` of `element` runs first, where a
 missing frame would send the values outside it (R-49): a framed element (`Program.framesElement`) whose frame does not
