@@ -870,7 +870,7 @@ theorem registered_contract_of {inv : Program → State → Prop} (ops : Feature
     subst disarmed
     exact ⟨kept, disarm_frame (ops.indexed _ _ holds).1 (ops.indexed _ _ holds).2 occurrence.id
       ((Laws.Subscriptions.leave_keptOutside ran).mono registeredWrites_leave)⟩
-  listen ctx occurrence _ _ _ _ holds member begun ran := by
+  listen ctx occurrence _ _ _ _ _ holds member begun ran := by
     rw [Laws.Registry.hooks_listen] at ran
     exact Laws.Listeners.listen_keeps (ops.listeners _) listenerFrames (fun _ _ _ _ _ _ _ kept _ wrote =>
       listenerWrites ops facts kept (Laws.Registry.listenersHooks_apply ▸ wrote)) holds member begun ran

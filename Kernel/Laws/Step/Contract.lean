@@ -912,8 +912,8 @@ structure HookContract (hooks : Hooks) (hookWrites : PipelineWrites) (inv : Prog
     inv ctx.program after ∧ PipelineFrame hookWrites state after ∧
       ∀ item ∈ itemList after.openItems, item.attachedTo ≠ some occurrence.id
   /-- The end listeners of a begun occurrence: their writes keep the begin's frame and every item; a raise ends the run. -/
-  listen : ∀ ctx occurrence leave state after outcome, inv ctx.program state → occurrence ∈ state.occurrences →
-    occurrence.begun = true → hooks.listen ctx occurrence leave state = .ok (after, outcome) →
+  listen : ∀ ctx occurrence leave carried state after outcome, inv ctx.program state → occurrence ∈ state.occurrences →
+    occurrence.begun = true → hooks.listen ctx occurrence leave carried state = .ok (after, outcome) →
     inv ctx.program after ∧ (outcome ≠ .raised → BeginFrame state after ∧ Hung state after)
   /-- The take listeners of a flow whose token the closure took off a queue that kept `inv`, before it reaches its
   target: their writes keep the begin's frame; a raise ends the arrival. -/

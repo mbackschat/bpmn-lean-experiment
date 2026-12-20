@@ -659,14 +659,14 @@ def startReserved (state : State) (occurrence : Occurrence) (sourceType : String
       reporting := state.reachReported [] [begun.id] }
     (recordStart entered begun (state.parentKey occurrence.scope) sourceType, begun)
 
-/-- Queue the raise of `event` from `origin` carrying the micro-step's writes no stage offered yet (`Origin.offers`), and
-mark them offered, so `Step.conclude` does not offer them: the raise offers them once its catch is decided
-(`Step.signalWork`). A raising listener reaches no dispatch point of its own, and CIB offers its writes first at the
+/-- Queue the raise of `event` from `origin` carrying, after the writes `origin` already carries (a begin's carried ones,
+`Step.Proceeds.carried`), the micro-step's writes no stage offered yet (`Origin.offers`), and mark them offered, so
+`Step.conclude` does not offer them: the raise offers them once its catch is decided (`Step.signalWork`). A raising listener reaches no dispatch point of its own, and CIB offers its writes first at the
 catcher's begin, after the catch removed the thrower's event scope (`AbstractEventAtomicOperation.java:58-64`,
 `BpmnExceptionHandler.java:154`, `PvmAtomicOperationActivityStart.java:33`; R-18's witness 6). -/
 def raiseCarrying (state : State) (event : Raised) (origin : Origin) : State :=
   { state with draft := { state.draft with offered := state.writes.length } }.signal
-    (.raise event { origin with offers := state.writes.drop state.draft.offered })
+    (.raise event { origin with offers := origin.offers ++ state.writes.drop state.draft.offered })
 
 /-- Mark the occurrence `id` as one whose end listeners raised (`State.endRaised`). -/
 def markEndRaised (state : State) (id : OccurrenceId) : State :=

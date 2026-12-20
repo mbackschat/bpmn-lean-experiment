@@ -185,17 +185,18 @@ theorem raiseFrom_wellFormed {state : State} (formed : Laws.State.WellFormed pro
   · obtain ⟨entry, inside, entryNamed⟩ := List.mem_map.mp (formed.owned.occurrenceScopes occurrence present)
     exact ⟨entryNamed ▸ formed.issued.scopes entry inside, fun _ => thrower_counted formed present (role cancel)⟩
 
-/-- A listener's raise from a begun occurrence that stands, carrying the writes no stage offered
+/-- A listener's raise from a begun occurrence that stands, carrying `carried` and the writes no stage offered
 (`Kernel.State.raiseCarrying`), keeps `WellFormed`: the mark is the draft's alone. -/
 theorem raiseCarrying_wellFormed {state : State} (formed : Laws.State.WellFormed program state) {occurrence : Occurrence}
-    (present : occurrence ∈ state.occurrences) (begun : occurrence.begun = true) (code : String) (message : Option String) :
+    (present : occurrence ∈ state.occurrences) (begun : occurrence.begun = true) (code : String) (message : Option String)
+    (carried : List WriteEvent) :
     Laws.State.WellFormed program (state.raiseCarrying (.error code message)
       { element := occurrence.element, scope := occurrence.scope, activation := occurrence.activation,
-        thrower := some occurrence.id, host := some occurrence.id }) := by
+        thrower := some occurrence.id, host := some occurrence.id, offers := carried }) := by
   rw [Laws.State.raiseCarrying_eq]
   exact raiseFrom_wellFormed (Laws.State.offered_wellFormed formed state.writes.length) present begun _
     (fun _ same => (Option.some.inj same).symm) [] (fun cancel => by rw [Laws.State.isCancel_error] at cancel; cases cancel)
-    (state.writes.drop state.draft.offered)
+    (carried ++ state.writes.drop state.draft.offered)
 
 /-- A business Error raised from an effect item's occurrence, queued, keeps `WellFormed`: the item waits for work, so its
 occurrence has begun (`Laws.State.Worked`), and the item lies in its occurrence's scope occurrence. -/

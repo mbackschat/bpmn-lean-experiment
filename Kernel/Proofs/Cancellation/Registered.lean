@@ -874,8 +874,8 @@ theorem featureOps_frame {rel : Program → State → Prop} (ops : Proofs.Step.F
   subscriptions _ := subscriptionsOps_alongside (side _) (occurs _) (ops.subscriptions _)
   propagation _ := propagationOps_alongside (side _) (occurs _) (ops.propagation _)
   listeners program := {
-    raise := fun s occurrence code message marked holds member begun =>
-      ⟨(ops.listeners program).raise s occurrence code message marked holds.1 member begun, by
+    raise := fun s occurrence code message marked carried holds member begun =>
+      ⟨(ops.listeners program).raise s occurrence code message marked carried holds.1 member begun, by
         rw [Laws.State.raiseCarrying_eq]
         cases marked
         · exact (side program).raise _ _ _ (Laws.State.offered_wellFormed holds.1 _) (Laws.State.isCancel_error _ _)

@@ -364,20 +364,23 @@ def calledStartWrites (ctx : Ctx) (state : State) (scope : ScopeOccurrenceId) (i
     .error (.unsupported "call-start-conditional-writes")
   else .ok ()
 
-/-- `Hooks.evaluateBegun`: the first evaluation (R-69's stage 4b) of the Conditionals the begin of `host` opened, its
-boundaries or arms when `boundaries` asks and the Event Sub-Process starts of the scope occurrence `opened`; the answer
-is whether a firing interrupts `host` (`interrupts`). The host's items and those starts are enabled together (BPMN 2.0.2
-§13.5.3, §13.5.4), so it is one evaluation, whose contests join (SUBSCRIPTIONS-SPEC "Conditions", CIB-LIM-0053). An
+/-- `Hooks.evaluateBegun`: R-69's outer dispatch and stage 4b of the begin of `host`. The `writes` it has not offered
+(a caught raise's carried writes, the entry's and the start listeners') are offered first to every open item but those
+the begin opened (`offerBeside`, `opensItem`), which CIB skips as starting (`ExecutionEntity.java:1741-1756`); a firing of
+that offer that interrupts `host` (`interrupts`) ends it there, as CIB runs no `ACTIVITY_EXECUTE`, and so no evaluation of
+the scope's own subscriptions, for an execution the dispatch cancelled (`PvmExecutionImpl.java:2093-2111`). Otherwise the
+first evaluation of the Conditionals the begin opened follows: its boundaries or arms when `boundaries` asks and the Event
+Sub-Process starts of the scope occurrence `opened`, which read the writes instead, so no item is evaluated twice for one
+write; the answer is whether a firing interrupts `host`. The host's items and those starts are enabled together (BPMN
+2.0.2 §13.5.3, §13.5.4), so it is one evaluation, whose contests join (SUBSCRIPTIONS-SPEC "Conditions", CIB-LIM-0053). An
 instance root's starts are not among them: its Call or its root start opens them, and the instance-start unit evaluates
 them first (`evaluateRoot`); nor does a Multi-Instance body open any, whose instances' scopes open as they begin. The
-items are read off the state (`State.attachedItems`, DC21) and ordered as they were opened.
-The start listeners' `writes` are offered first to every open item but these (`offerBeside`, `opensItem`), which their
-evaluation reads instead, so no item is evaluated twice for one write; a firing of that offer interrupts `host` too. A
-completion's end listeners' writes come here with nothing to open or evaluate (`Step.listenEnd`), so they reach every open
-item. -/
+items are read off the state (`State.attachedItems`, DC21) and ordered as they were opened. A completion's end
+listeners' writes come here with nothing to open or evaluate (`Step.listenEnd`), so they reach every open item. -/
 def evaluateBegun (ctx : Ctx) (host : Occurrence) (boundaries : Bool) (opened : Option ScopeOccurrenceId)
     (writes : List WriteEvent) (state : State) : Except Failure (State × Bool) := do
   let (state, wrote) ← offerBeside (opensItem host opened) ctx writes state
+  if wrote.any (interrupts ctx state host opened) then return (state, true)
   let attached := if boundaries then inOpenOrder ctx.positionLe (state.attachedItems host.id) else []
   let (state, fired) ← evaluateItems ctx (attached ++ (opened.map (standingStarts ctx state)).getD []) state
   let (firings, dropped) ← resolveContests ctx state [] fired

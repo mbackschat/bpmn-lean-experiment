@@ -3,12 +3,13 @@
  * order, one unit for every element kind (`runStages`). The counter it numbers on (`roleOf`), then its element's entry
  * (`entryOf`), which evaluates the inputs, enters the scope occurrence the element has, writes an Event Sub-Process start's
  * values (`writeStart`) and opens a catch Event's own item, or holds the occurrence; then what the entry leaves
- * (`Proceeds`, `afterEntry`): the offer of the writes made so far to the items already open (`offerEntry`), the opening of
- * everything else the begin opens, subscriptions first and an Activity's own Timers after its boundaries
- * (`Hooks.openBegun`, `Hooks.openTimers`), the start listeners (R-18, `Hooks.listen`), the first evaluation of the
- * Conditionals it opened (`Hooks.evaluateBegun`), and the behaviour, which runs only while no firing of either offer
- * interrupts the occurrence. CIB runs the start listeners once the scope's subscriptions and Timers stand and before it
- * dispatches the delayed events (`PvmAtomicOperationActivityExecute.java:42-61`). Every begin, queued, deferred or a
+ * (`Proceeds`, `afterEntry`): the opening of everything else the begin opens, subscriptions first and an Activity's own
+ * Timers after its boundaries (`Hooks.openBegun`, `Hooks.openTimers`), the start listeners (R-18, `Hooks.listen`), the
+ * outer dispatch of every write not yet offered to the items the begin did not open and the first evaluation of those it
+ * opened (`Hooks.evaluateBegun`), and the behaviour, which runs only while no firing of either interrupts the occurrence.
+ * CIB runs the start listeners once the scope's subscriptions and Timers stand, then dispatches the delayed events
+ * (`PvmAtomicOperationActivityStart.java:30-34`), then evaluates the scope's own subscriptions and runs the behaviour
+ * (`PvmAtomicOperationActivityExecute.java:42-61`). Every begin, queued, deferred or a
  * held occurrence's release (`step/release.ts#rearrive`), runs through here, and so does a staged instance's release
  * (R-01), whose staging opened nothing. The one module besides `step.ts` that calls pipeline hooks
  * (`Hooks.writeOutputs`, `Hooks.written`, guard 17).
@@ -56,8 +57,9 @@ export function writeStart(hooks: Hooks, ctx: Ctx, occurrence: OccurrenceId, wri
 /**
  * Lean's `offerBegun`: offer the micro-step's writes no stage offered yet to the open Conditional items (`Hooks.written`),
  * and mark them offered (`Draft.offered`), so `step.ts#conclude` does not offer them again: an effect result's writes
- * (`step/inputs.ts`). A begin's stage 4a, which also answers an interruption of the occurrence, is `offerEntry`. The
- * releases those writes make stay `conclude`'s (`queueReleases`), which reads every write.
+ * (`step/inputs.ts`). A begin's outer dispatch, which also answers an interruption of the occurrence, is
+ * `Hooks.evaluateBegun` (`afterEntry`). The releases those writes make stay `conclude`'s (`queueReleases`), which reads
+ * every write.
  */
 export function offerBegun(hooks: Hooks, ctx: Ctx, state: State): Outcome {
   const offered = hooks.written(ctx, state.writes.slice(state.draft.offered), state);
@@ -75,7 +77,7 @@ export function offerBegun(hooks: Hooks, ctx: Ctx, state: State): Outcome {
  * before its outputs (`end-listener-true-outputs`).
  */
 export function listenEnd(hooks: Hooks, ctx: Ctx, occurrence: Occurrence, leave: Leave, state: State): Result<readonly [State, boolean]> {
-  const listening = hooks.listen(ctx, occurrence, leave, state);
+  const listening = hooks.listen(ctx, occurrence, leave, [], state);
   if (!listening.ok) return listening;
   const [heard, listened] = listening.value;
   if (listened === Listened.Raised) return committed([heard, false] as const);
@@ -128,7 +130,10 @@ export function takeFlow(
  */
 export type Proceeds = Readonly<{
   boundaries: boolean;
-  /** The writes a caught raise left unoffered, which an Event Sub-Process it began offers at stage 4a (`ScopeEntry.offers`). */
+  /**
+   * The writes a caught raise left unoffered, which an Event Sub-Process it began offers at its outer dispatch, after its
+   * start listeners, or a raise of those listeners carries on (`ScopeEntry.offers`).
+   */
   carried: readonly WriteEvent[];
   opened: ScopeOccurrenceId | null;
   timers: (state: State) => Outcome;
@@ -143,38 +148,23 @@ const proceeds = (behave: (state: State) => Outcome, over: Partial<Proceeds> = {
   ({ boundaries: false, carried: [], opened: null, timers: committed, behave, ...over });
 
 /**
- * Lean's `offerEntry`, R-69's stage 4a of a begin: offer the micro-step's writes no stage offered yet, an Event
- * Sub-Process's start values among them (`writeStart`), to the items already open, and mark them offered, with whether a
- * firing of that offer interrupts the begun occurrence (`Hooks.evaluateBegun`, asked to open and evaluate nothing of the
- * occurrence's own, none of which is open yet). It runs before the begin opens its own items, which see those writes at
- * their first evaluation instead (`Hooks.armBegun`): a write is offered only to the items open when it was made, but for
- * an instance's delayed writes, which its root start Event's begin offers to the root's Event Sub-Process starts opened
- * after them (`offerDelayed`). CIB
- * dispatches the variable events it delayed to the Conditionals outside the begun scope, skipped as starting, before it
- * evaluates the begun scope's own (`PvmExecutionImpl.java:2215-2223`), and runs no behaviour of an execution that
- * dispatch cancelled (`PvmExecutionImpl.java:2093-2111`).
+ * Lean's `offerEntry`: an instance's delayed writes offered at its start Event's begin (`offerDelayed`), the micro-step's
+ * writes no stage offered yet offered to the open items and marked offered, with whether a firing of that offer
+ * interrupts the begun occurrence (`Hooks.evaluateBegun`, asked to open and evaluate nothing of the occurrence's own). A
+ * write is offered only to the items open when it was made, but for these, which reach the root's Event Sub-Process starts
+ * opened after them.
  */
-export function offerEntry(
-  hooks: Hooks, ctx: Ctx, occurrence: Occurrence, carried: readonly WriteEvent[], state: State,
-): Result<readonly [State, boolean]> {
-  const evaluated = hooks.evaluateBegun(ctx, occurrence, false, null, [...carried, ...state.writes.slice(state.draft.offered)], state);
+export function offerEntry(hooks: Hooks, ctx: Ctx, occurrence: Occurrence, state: State): Result<readonly [State, boolean]> {
+  const evaluated = hooks.evaluateBegun(ctx, occurrence, false, null, state.writes.slice(state.draft.offered), state);
   if (!evaluated.ok) return evaluated;
   const [after, interrupted] = evaluated.value;
   return committed([{ ...after, draft: { ...after.draft, offered: state.writes.length } }, interrupted] as const);
 }
 
-/**
- * Stages 4a and 2 of a begin: offer the writes a caught raise carried (`Proceeds.carried`) and those made so far, then
- * open what the begin opens, with whether the offer interrupted the occurrence; nothing where it opens and carries
- * nothing, whose entry writes are frame-local and reach no open item, and which `step.ts#conclude` offers.
- */
-export function openStage(hooks: Hooks, ctx: Ctx, occurrence: Occurrence, next: Proceeds, state: State): Result<readonly [State, boolean]> {
-  if (!next.boundaries && next.opened === null && next.carried.length === 0) return committed([state, false] as const);
-  const offered = offerEntry(hooks, ctx, occurrence, next.carried, state);
-  if (!offered.ok) return offered;
-  const [entered, cut] = offered.value;
-  const opened = hooks.openBegun(ctx, occurrence, next.boundaries, next.opened, entered);
-  return opened.ok ? committed([opened.value, cut] as const) : opened;
+/** Lean's `openStage`, stage 2 of a begin: open what the begin opens, unevaluated (`Hooks.openBegun`); nothing where it opens nothing. */
+export function openStage(hooks: Hooks, ctx: Ctx, occurrence: Occurrence, next: Proceeds, state: State): Outcome {
+  if (!next.boundaries && next.opened === null) return committed(state);
+  return hooks.openBegun(ctx, occurrence, next.boundaries, next.opened, state);
 }
 
 /** `state` with every write of `heard` marked offered, where a listener ran: the evaluation after it offered them. */
@@ -183,32 +173,34 @@ export function markOffered(listened: Listened, heard: State, state: State): Sta
 }
 
 /**
- * Stages 2 to 5 of a begin whose entry proceeded: offer the writes made so far to the items already open (stage 4a,
- * `offerEntry`); open what the begin opens, unevaluated (stage 2, `Hooks.openBegun`, then `next.timers`); run the start
- * listeners (`Hooks.listen`), as CIB does once the scope's subscriptions and Timers stand and before it dispatches the
- * delayed events, a raise ending the begin; evaluate the Conditionals it opened once, the listeners' writes offered to the
- * other open items first (stage 4b, `Hooks.evaluateBegun`); then the behaviour, unless a firing of either offer
- * interrupts the occurrence (`PvmAtomicOperationActivityExecute.java:42-61`). So an interrupted task has spent the numbers
- * of the Timers it opened, as CIB has created and deleted their jobs. Where stage 4a interrupted, the listeners' writes
- * are left to `step.ts#conclude`, behind the interruption, which withdraws the items they would reach in the occurrence.
- * With no Conditional to open and no listener that ran nothing is evaluated, and `step.ts#conclude` offers the writes.
+ * Lean's `afterEntry`, stages 2 to 5 of a begin whose entry proceeded, in CIB's order
+ * (`PvmAtomicOperationActivityStart.java:30-34`, `PvmAtomicOperationActivityExecute.java:42-61`): open what the begin
+ * opens, unevaluated (stage 2, `openStage`, then `next.timers`); run the start listeners (`Hooks.listen`), whose raise ends
+ * the begin and carries every write not yet offered, a caught raise's (`Proceeds.carried`) and the entry's among them, to
+ * its catch, as CIB dispatches no delayed event where a start listener fails (`AbstractEventAtomicOperation.java:58-64`);
+ * then the one outer dispatch of those writes and the listeners' to every open item the begin did not open, which CIB skips
+ * as starting (`PvmExecutionImpl.java:2200`, `ExecutionEntity.java:1741-1756`), followed, unless a firing of it interrupts
+ * the occurrence, by the first evaluation of the Conditionals the begin opened (stage 4b, `Hooks.evaluateBegun`); then the
+ * behaviour, unless a firing of either interrupts the occurrence (`PvmExecutionImpl.java:2093-2111`). So an interrupted
+ * task has spent the numbers of the Timers it opened, as CIB has created and deleted their jobs. With nothing to open,
+ * nothing carried and no listener that ran nothing is evaluated, and `step.ts#conclude` offers the entry's frame-local
+ * writes.
  */
 export function afterEntry(hooks: Hooks, ctx: Ctx, occurrence: Occurrence, next: Proceeds, state: State): Outcome {
   const opened = openStage(hooks, ctx, occurrence, next, state);
   if (!opened.ok) return opened;
-  const [entered, cut] = opened.value;
-  const timed = next.timers(entered);
+  const timed = next.timers(opened.value);
   if (!timed.ok) return timed;
-  const listening = hooks.listen(ctx, occurrence, null, timed.value);
+  const listening = hooks.listen(ctx, occurrence, null, next.carried, timed.value);
   if (!listening.ok) return failedWith(listening.failure);
   const [heard, listened] = listening.value;
-  if (listened === Listened.Raised || cut) return committed(heard);
-  if (!next.boundaries && next.opened === null && listened === Listened.Silent) return next.behave(heard);
-  const fresh = listened === Listened.Ran ? heard.writes.slice(heard.draft.offered) : [];
-  const evaluated = hooks.evaluateBegun(ctx, occurrence, next.boundaries, next.opened, fresh, heard);
+  if (listened === Listened.Raised) return committed(heard);
+  if (!next.boundaries && next.opened === null && next.carried.length === 0 && listened === Listened.Silent) return next.behave(heard);
+  const evaluated = hooks.evaluateBegun(ctx, occurrence, next.boundaries, next.opened,
+    [...next.carried, ...heard.writes.slice(heard.draft.offered)], heard);
   if (!evaluated.ok) return failedWith(evaluated.failure);
   const [after, interrupted] = evaluated.value;
-  const marked = markOffered(listened, heard, after);
+  const marked = { ...after, draft: { ...after.draft, offered: heard.writes.length } };
   return interrupted ? committed(marked) : next.behave(marked);
 }
 
@@ -260,10 +252,10 @@ export function openRootStart(hooks: Hooks, ctx: Ctx, payload: StartPayload, tri
  * writes (`offerEntry`), unless a firing of that offer interrupts the start. CIB dispatches them at the start Event's
  * activity start, after its start listeners (`PvmAtomicOperationActivityStart.java:30-34`), so under `eachWrite` a
  * non-interrupting Conditional start of its root fires again for each that passes its filters (CIB-INT-0100); where a listener
- * ran, stage 4b offered them already.
+ * ran, the begin's outer dispatch offered them already (`afterEntry`).
  */
 export function offerDelayed(hooks: Hooks, ctx: Ctx, occurrence: Occurrence, arrive: (state: State) => Outcome, state: State): Outcome {
-  const offered = offerEntry(hooks, ctx, occurrence, [], state);
+  const offered = offerEntry(hooks, ctx, occurrence, state);
   if (!offered.ok) return failedWith(offered.failure);
   const [after, cut] = offered.value;
   return cut ? committed(after) : arrive(after);
@@ -325,7 +317,7 @@ export function activityEntry(hooks: Hooks, ctx: Ctx, header: Header, payload: A
 
 /**
  * Lean's `scopeEntry`: the entry of a Scope occurrence, with an Event Sub-Process start's values (`writeStart`) and the
- * writes a raise it caught left unoffered (`ScopeEntry.offers`), left to its stage 4a (`carried`). A held occurrence
+ * writes a raise it caught left unoffered (`ScopeEntry.offers`), left to its outer dispatch (`carried`). A held occurrence
  * offers none, a case no admitted model reaches (Lean's `scopeEntry` says why).
  */
 export function scopeEntry(

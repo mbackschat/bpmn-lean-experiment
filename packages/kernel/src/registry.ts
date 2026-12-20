@@ -118,7 +118,7 @@ export const hooks: Hooks = {
   leave: Subscriptions.leave,
   written: Subscriptions.offerWrites,
   select: Flow.select,
-  listen: (ctx, occurrence, leave, state) => Listeners.listen(listenersHooks, ctx, occurrence, leave, state),
+  listen: (ctx, occurrence, leave, carried, state) => Listeners.listen(listenersHooks, ctx, occurrence, leave, carried, state),
   take: (ctx, flow, scope, source, state) => Listeners.take(listenersHooks, ctx, flow, scope, source, state),
   processListen: (ctx, event, at, state) => Listeners.processListen(listenersHooks, ctx, event, at, state),
   cancelled: (ctx, occurrence, state) => Listeners.cancelledEnds(listenersHooks, ctx, occurrence, state),

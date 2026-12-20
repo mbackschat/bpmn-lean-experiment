@@ -22,11 +22,12 @@ section Listens
 
 variable {hooks : Hooks} {hookWrites : PipelineWrites} {inv : Program → State → Prop}
 
-/-- A begin's stage 4a keeps `inv` and the begin's frame, as the first evaluation does (`HookContract.evaluateBegun`). -/
+/-- The offer of an instance's delayed writes keeps `inv` and the begin's frame, as the first evaluation does
+(`HookContract.evaluateBegun`). -/
 theorem offerEntry_keeps {src : Program → State → Prop} (contract : HookContract hooks hookWrites inv src)
     (offers : ∀ program state count, inv program state → inv program { state with draft := { state.draft with offered := count } })
-    {ctx : Ctx} {occurrence : Occurrence} {carried : List WriteEvent} {state after : State} {interrupted : Bool}
-    (holds : inv ctx.program state) (ran : offerEntry hooks ctx occurrence carried state = .ok (after, interrupted)) :
+    {ctx : Ctx} {occurrence : Occurrence} {state after : State} {interrupted : Bool}
+    (holds : inv ctx.program state) (ran : offerEntry hooks ctx occurrence state = .ok (after, interrupted)) :
     inv ctx.program after ∧ BeginFrame state after := by
   obtain ⟨offered, offering, rfl⟩ := offerEntry_ok ran
   obtain ⟨made, frame, -⟩ := contract.evaluateBegun _ _ _ _ _ _ _ _ holds offering
@@ -49,9 +50,9 @@ theorem listensOut_keeps {src : Program → State → Prop} (contract : HookCont
     (member : occurrence ∈ left.occurrences) (begun : occurrence.begun = true)
     (out : ListensOut hooks ctx occurrence leave left after) : inv ctx.program after := by
   rcases out with raised | ⟨heard, evaluated, rest⟩
-  · exact (contract.listen _ _ _ _ _ _ holds member begun raised).1
+  · exact (contract.listen _ _ _ _ _ _ _ holds member begun raised).1
   obtain ⟨listening, evaluation, rfl⟩ := rest
-  obtain ⟨kept, -⟩ := contract.listen _ _ _ _ _ _ holds member begun listening
+  obtain ⟨kept, -⟩ := contract.listen _ _ _ _ _ _ _ holds member begun listening
   rw [markOffered_ran]
   exact offers _ _ _ (contract.evaluateBegun _ _ _ _ _ _ _ _ kept evaluation).1
 
@@ -64,10 +65,10 @@ theorem listensThrough_keeps {src : Program → State → Prop} (contract : Hook
     (through : ListensThrough hooks ctx occurrence leave left offered) :
     inv ctx.program offered ∧ BeginFrame left offered ∧ Hung left offered := by
   rcases through with silent | ⟨heard, evaluated, rest⟩
-  · obtain ⟨kept, frame⟩ := contract.listen _ _ _ _ _ _ holds member begun silent
+  · obtain ⟨kept, frame⟩ := contract.listen _ _ _ _ _ _ _ holds member begun silent
     exact ⟨kept, frame nofun⟩
   obtain ⟨listening, evaluation, rfl⟩ := rest
-  obtain ⟨kept, frame⟩ := contract.listen _ _ _ _ _ _ holds member begun listening
+  obtain ⟨kept, frame⟩ := contract.listen _ _ _ _ _ _ _ holds member begun listening
   obtain ⟨frame, hung⟩ := frame nofun
   obtain ⟨made, more, moreHung⟩ := contract.evaluateBegun _ _ _ _ _ _ _ _ kept evaluation
   rw [markOffered_ran]

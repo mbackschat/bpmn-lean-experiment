@@ -1199,8 +1199,8 @@ theorem offerWrites_keeps {inv : State → Prop} (ops : SubscriptionsOps program
   cases ran
   exact offerBeside_keeps ops holds folded
 
-/-- `Hooks.evaluateBegun` keeps `inv` and an arming's frame from any state that keeps it: it evaluates and fires items the
-state stores. -/
+/-- `Hooks.evaluateBegun` keeps `inv` and an arming's frame from any state that keeps it: it offers to, evaluates and fires
+items the state stores, its evaluation skipped where the offer interrupted. -/
 theorem evaluateBegun_frame {inv : State → Prop} {ctx : Ctx} (ops : SubscriptionsOps ctx.program inv) {host : Occurrence}
     {boundaries : Bool} {opened : Option ScopeOccurrenceId} {writes : List WriteEvent} {entered after : State}
     {interrupted : Bool} (enteredHolds : inv entered)
@@ -1210,6 +1210,10 @@ theorem evaluateBegun_frame {inv : State → Prop} {ctx : Ctx} (ops : Subscripti
   obtain ⟨⟨state, wrote⟩, offered, ran⟩ := ok_bind ran
   have holds := offerBeside_keeps ops enteredHolds offered
   have before := offerBeside_armFrame offered
+  dsimp only at ran
+  split at ran
+  · cases ran
+    exact ⟨holds, before⟩
   obtain ⟨⟨evaluated, fired⟩, evaluation, ran⟩ := ok_bind ran
   obtain ⟨⟨firings, dropped⟩, resolved, ran⟩ := ok_bind ran
   cases ran
@@ -1274,6 +1278,10 @@ theorem evaluateBegun_hung {ctx : Ctx} {host : Occurrence} {boundaries : Bool} {
     Laws.Step.Hung entered after := by
   unfold Feature.Subscriptions.evaluateBegun at ran
   obtain ⟨⟨state, wrote⟩, offered, ran⟩ := ok_bind ran
+  dsimp only at ran
+  split at ran
+  · cases ran
+    exact offerBeside_hung offered
   obtain ⟨⟨evaluated, fired⟩, evaluation, ran⟩ := ok_bind ran
   obtain ⟨⟨firings, dropped⟩, resolved, ran⟩ := ok_bind ran
   cases ran

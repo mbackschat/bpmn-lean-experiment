@@ -265,6 +265,44 @@ test("an end listener whose raise an enclosing Sub-Process's Error boundary catc
 });
 
 /**
+ * `ownHandler` whose Error Event Sub-Process `X` has a start listener, beside the root's non-interrupting Conditional
+ * Event Sub-Process `R` (`${hit}`): `T`'s raising start listener writes `hit` and `X` carries that write to its begin.
+ * `boundaries` hang on `T`.
+ */
+function caughtBesideOuter(boundaries: Json[] = []): Program {
+  const json = withEventSubProcessStart(endAfter(append(task(scope("T", "embedded", {}, { listeners: [handler("start")], boundaries }))(base()),
+    start("TS", null, [], "T"), scope("X", eventSubProcess(errorTrigger({ code: "C" }), true), {}, { listeners: [handler("start")] }, "T"),
+    scope("R", eventSubProcess(hitCondition, false))), "TS"), "X", "R");
+  return decodedCib(boundaries.length === 0 ? json : withFlows(append(json, end("BE")), flow("b1", "B", "BE")));
+}
+/** `T`'s start listener's answer: it writes `hit = true` and raises `C`, which `X` catches. */
+const raiseHitC: Json = { kind: "raised", code: "C", message: "m", operations: [setOp("hit", { kind: "boolean", value: true })] };
+/** The answer `reply` to `X`'s start listener, begun from `T`'s raise in the start of `I`. */
+const xStartAnswer = (reply: Json): Json =>
+  ({ kind: "listener", answer: reply, request: { key: "on1:I1:XfI3;s0;s0;t0;1;0;s0;", holder: "X", event: "start", position: 0, bindings: [] } });
+
+test("a begin offers a caught raise's carried write outward only after its start listeners, which see it superseded", () => {
+  // CIB keeps the variable events delayed across the error's catch and dispatches them at the catcher's activity start,
+  // after its start listeners (`PvmAtomicOperationActivityStart.java:30-34`, `PvmExecutionImpl.java:2124-2145`), so `R`
+  // reads `hit` as `X`'s start listener left it.
+  const keyed = caughtBesideOuter();
+  const unset = xStartAnswer({ kind: "ran", operations: [setOp("hit", { kind: "boolean", value: false })] });
+  const outcome = step(keyed, null, startWith([startAnswer(0, raiseHitC), unset]));
+  assert.ok(outcome.ok, JSON.stringify(outcome));
+  assert.deepEqual([began(outcome.value, "XS"), began(outcome.value, "RS"), rootVariables(outcome.value).get("hit")],
+    [true, false, { tag: "bool", value: false }]);
+});
+
+test("a begin's start listener that raises carries the write its begin was carrying on to the next catch", () => {
+  // CIB dispatches no delayed event where a start listener fails (`AbstractEventAtomicOperation.java:58-64`), so the
+  // write `T`'s raise left stays delayed through `X`'s raise to `T`'s Error boundary `B` (to `BE`), whose start offers it to `R`.
+  const keyed = caughtBesideOuter([boundary("B", errorTrigger({ code: "D" }), { outgoing: ["b1"] })]);
+  const outcome = step(keyed, null, startWith([startAnswer(0, raiseHitC), xStartAnswer(raising("D"))]));
+  assert.ok(outcome.ok, JSON.stringify(outcome));
+  assert.deepEqual([began(outcome.value, "B"), began(outcome.value, "RS")], [true, true]);
+});
+
+/**
  * `T` in the Sub-Process `P` (`PS -> T -> PE`), `T` with an end listener, `P` with the interrupting Conditional boundary
  * `Hit` (`${hit}`) to `HE`, and the Error boundary `B` on `E1` to `BE`: on `T` (`inner`, witness 6's shape, `BE` in `P`)
  * or on `P` beside `Hit`.

@@ -692,11 +692,11 @@ theorem registeredOps_wellFormed : RegisteredOps Laws.State.WellFormed where
   compensation _ := compensationOps
   propagation _ := propagationOps
   listeners _ := {
-    raise := fun s _ code message marked formed member begun => by
+    raise := fun s _ code message marked carried formed member begun => by
       cases marked
-      · exact raiseCarrying_wellFormed formed member begun code message
+      · exact raiseCarrying_wellFormed formed member begun code message carried
       · exact raiseCarrying_wellFormed (Laws.State.markEndRaised_wellFormed formed _)
-          ((Laws.State.markEndRaised_occurrences s _).symm ▸ member) begun code message
+          ((Laws.State.markEndRaised_occurrences s _).symm ▸ member) begun code message carried
     raiseTaken := fun _ _ _ _ _ _ _ formed _ ⟨⟨entry, inside, named⟩, _⟩ => Laws.State.raiseCarrying_eq _ _ _ ▸
       queue_wellFormed (Laws.State.offered_wellFormed formed _) ⟨fun _ => ⟨named ▸ formed.issued.scopes entry inside, fun _ same => (by cases same),
         fun _ _ same => (by cases same)⟩, fun _ same => (by cases same),

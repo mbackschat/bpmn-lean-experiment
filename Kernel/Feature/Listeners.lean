@@ -140,12 +140,13 @@ def listenersAt (ctx : Ctx) (occurrence : Occurrence) (leave : Option Leave) : L
   | some .raised => (.end false, [])
   | some .outgoing | some (.flows _) => (.end false, declared "end")
 
-/-- `Hooks.listen`. A compensation handler's end listener that raises rolls the input back
+/-- `Hooks.listen`, whose raise carries `carried` before the micro-step's unoffered writes. A compensation handler's end
+listener that raises rolls the input back
 (`listener-compensation-raised`): CIB ends a handler its compensation throw ran by `endCompensation`
 (`BpmnActivityBehavior.java:120-122`), whose `FIRE_ACTIVITY_END` handles no listener failure as a BPMN error
 (`AbstractPvmEventAtomicOperation.java:43,62`). -/
-def listen (hooks : ListenersHooks) (ctx : Ctx) (occurrence : Occurrence) (leave : Option Leave) (state : State) :
-    Except Failure (State × Listened) :=
+def listen (hooks : ListenersHooks) (ctx : Ctx) (occurrence : Occurrence) (leave : Option Leave)
+    (carried : List WriteEvent) (state : State) : Except Failure (State × Listened) :=
   match listenersAt ctx occurrence leave with
   | (_, []) => .ok (state, .silent)
   | (event, listeners) => do
@@ -156,7 +157,7 @@ def listen (hooks : ListenersHooks) (ctx : Ctx) (occurrence : Occurrence) (leave
       let state := if event matches .end _ then state.markEndRaised occurrence.id else state
       .ok (state.raiseCarrying (.error code message)
         { element := occurrence.element, scope := occurrence.scope, activation := occurrence.activation,
-          thrower := some occurrence.id, host := some occurrence.id }, .raised)
+          thrower := some occurrence.id, host := some occurrence.id, offers := carried }, .raised)
 
 /-- A flow's take listeners run in the scope occurrence `scope` its token stands in, written from it, under the name of
 the occurrence `source` that left by it, an element occurrence or a Multi-Instance body. -/

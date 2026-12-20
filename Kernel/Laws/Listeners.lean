@@ -25,12 +25,13 @@ open Kernel
 a state in which a flow's token, left by an occurrence it names (`FlowSource`), was taken in a scope occurrence. -/
 structure ListenersOps (program : Program) (inv : State → Prop)
     (taken : FlowId → ScopeOccurrenceId → Option FlowSource → State → Prop) : Prop where
-  /-- A BPMN error raised from a begun occurrence that stands, its own host. -/
-  raise : ∀ state occurrence code message (marked : Bool), inv state → occurrence ∈ state.occurrences →
-    occurrence.begun = true →
+  /-- A BPMN error raised from a begun occurrence that stands, its own host, carrying `carried` before the writes no
+  stage offered. -/
+  raise : ∀ state occurrence code message (marked : Bool) (carried : List WriteEvent), inv state →
+    occurrence ∈ state.occurrences → occurrence.begun = true →
     inv ((if marked then state.markEndRaised occurrence.id else state).raiseCarrying (.error code message)
       { element := occurrence.element, scope := occurrence.scope, activation := occurrence.activation,
-        thrower := some occurrence.id, host := some occurrence.id })
+        thrower := some occurrence.id, host := some occurrence.id, offers := carried })
   /-- A BPMN error a flow's take listener raised where the flow's token stood: the occurrence that left by the flow is
   gone, so the raise has no host and no thrower. -/
   raiseTaken : ∀ state flow record scope (source : FlowSource) code message, inv state → program.flow? flow = some record →
@@ -98,9 +99,9 @@ theorem runListeners_keeps {inv : State → Prop} {frame : State → State → P
 theorem listen_keeps {program : Program} {inv : State → Prop} {taken : FlowId → ScopeOccurrenceId → Option FlowSource → State → Prop}
     {frame : State → State → Prop} {ctx : Ctx}
     {hooks : Feature.Listeners.ListenersHooks} {occurrence : Occurrence} (ops : ListenersOps program inv taken) (frames : Frames frame)
-    (writes : Writes inv frame ctx hooks occurrence) {leave : Option Leave} {state after : State} {outcome : Listened}
-    (holds : inv state) (member : occurrence ∈ state.occurrences) (begun : occurrence.begun = true)
-    (ran : Feature.Listeners.listen hooks ctx occurrence leave state = .ok (after, outcome)) :
+    (writes : Writes inv frame ctx hooks occurrence) {leave : Option Leave} {carried : List WriteEvent} {state after : State}
+    {outcome : Listened} (holds : inv state) (member : occurrence ∈ state.occurrences) (begun : occurrence.begun = true)
+    (ran : Feature.Listeners.listen hooks ctx occurrence leave carried state = .ok (after, outcome)) :
     inv after ∧ (outcome ≠ .raised → frame state after) := by
   unfold Feature.Listeners.listen at ran
   split at ran
@@ -114,11 +115,11 @@ theorem listen_keeps {program : Program} {inv : State → Prop} {taken : FlowId 
     cases home : occurrence.continuation.home?.isSome
     · simp only [home, Bool.and_false, Bool.false_eq_true, ↓reduceIte] at ran
       cases ran
-      exact ⟨ops.raise _ _ _ _ _ kept (frames.occurrences moved _ member) begun, fun not => (not rfl).elim⟩
+      exact ⟨ops.raise _ _ _ _ _ _ kept (frames.occurrences moved _ member) begun, fun not => (not rfl).elim⟩
     · revert ran
       simp only [home, Bool.and_true]
       split <;> simp only [Bool.false_eq_true, ↓reduceIte] <;> intro ran <;> cases ran
-      exact ⟨ops.raise _ _ _ _ false kept (frames.occurrences moved _ member) begun, fun not => (not rfl).elim⟩
+      exact ⟨ops.raise _ _ _ _ false _ kept (frames.occurrences moved _ member) begun, fun not => (not rfl).elim⟩
 
 /-- A flow's take listeners keep `inv`, and where none raised `frame`, from a state the caller's `taken` describes, which
 their writes keep: they write at the token's scope occurrence, and a raise is `ListenersOps.raiseTaken`'s. -/
@@ -278,8 +279,8 @@ theorem take_silent {ctx : Ctx} {hooks : Feature.Listeners.ListenersHooks} {flow
 /-- Listeners is silent for a program that declares no listener: the premise K5b states its units under (D9), which
 each begin and completion discharges here. -/
 theorem listen_silent {ctx : Ctx} {hooks : Feature.Listeners.ListenersHooks} {occurrence : Occurrence}
-    {leave : Option Leave} {state : State} (none : ∀ id, ctx.program.executionListeners id = []) :
-    Feature.Listeners.listen hooks ctx occurrence leave state = .ok (state, .silent) := by
+    {leave : Option Leave} {carried : List WriteEvent} {state : State} (none : ∀ id, ctx.program.executionListeners id = []) :
+    Feature.Listeners.listen hooks ctx occurrence leave carried state = .ok (state, .silent) := by
   unfold Feature.Listeners.listen Feature.Listeners.listenersAt
   split
   · rfl

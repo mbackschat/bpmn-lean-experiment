@@ -9,7 +9,8 @@ import all Kernel.Step.Begin
 /-! # Laws of the begin pipeline
 
 What a committed stage of R-69's begin pipeline (`Kernel.Step.Begin`) ran: an entry, then, unless it held, the opening of
-what the begun occurrence opens (`Hooks.openBegun`, `Hooks.openTimers`), its first evaluation (`Hooks.evaluateBegun`) and its
+what the begun occurrence opens (`Hooks.openBegun`, `Hooks.openTimers`), its start listeners, its outer dispatch and first
+evaluation (`Hooks.evaluateBegun`) and its
 behaviour. `Kernel.Laws.Step` reads a begin through
 these. Nothing executable imports this module.
 -/
@@ -24,8 +25,8 @@ open Kernel.Step
 /-- The end listeners ended the completion at `after`: one raised, or a firing of their writes' offer interrupts the
 completing occurrence. -/
 def ListensOut (hooks : Hooks) (ctx : Ctx) (occurrence : Occurrence) (leave : Leave) (left after : State) : Prop :=
-  hooks.listen ctx occurrence (some leave) left = .ok (after, .raised) ∨
-    ∃ heard evaluated, hooks.listen ctx occurrence (some leave) left = .ok (heard, .ran) ∧
+  hooks.listen ctx occurrence (some leave) [] left = .ok (after, .raised) ∨
+    ∃ heard evaluated, hooks.listen ctx occurrence (some leave) [] left = .ok (heard, .ran) ∧
       hooks.evaluateBegun ctx occurrence false none (heard.writes.drop heard.draft.offered) heard = .ok (evaluated, true) ∧
       after = markOffered .ran heard evaluated
 
@@ -33,8 +34,8 @@ def ListensOut (hooks : Hooks) (ctx : Ctx) (occurrence : Occurrence) (leave : Le
 fired nothing that interrupts the completing occurrence. -/
 def ListensThrough (hooks : Hooks) (ctx : Ctx) (occurrence : Occurrence) (leave : Leave) (left offered : State) :
     Prop :=
-  hooks.listen ctx occurrence (some leave) left = .ok (offered, .silent) ∨
-    ∃ heard evaluated, hooks.listen ctx occurrence (some leave) left = .ok (heard, .ran) ∧
+  hooks.listen ctx occurrence (some leave) [] left = .ok (offered, .silent) ∨
+    ∃ heard evaluated, hooks.listen ctx occurrence (some leave) [] left = .ok (heard, .ran) ∧
       hooks.evaluateBegun ctx occurrence false none (heard.writes.drop heard.draft.offered) heard = .ok (evaluated, false) ∧
       offered = markOffered .ran heard evaluated
 
@@ -125,52 +126,43 @@ theorem offerBegun_ok {hooks : Hooks} {ctx : Ctx} {state after : State} (ran : o
   obtain ⟨offered, offering, ran⟩ := bind_ok ran
   exact ⟨offered, offering, (Except.ok.inj ran).symm⟩
 
-/-- What a committed `offerEntry` ran: `Hooks.evaluateBegun` asked to offer the carried writes and those no stage
-offered and to open nothing, then the marker. -/
-theorem offerEntry_ok {hooks : Hooks} {ctx : Ctx} {occurrence : Occurrence} {carried : List WriteEvent} {state after : State}
-    {interrupted : Bool} (ran : offerEntry hooks ctx occurrence carried state = .ok (after, interrupted)) :
-    ∃ offered, hooks.evaluateBegun ctx occurrence false none (carried ++ state.writes.drop state.draft.offered) state =
+/-- What a committed `offerEntry` ran: `Hooks.evaluateBegun` asked to offer the writes no stage offered and to open
+nothing, then the marker. -/
+theorem offerEntry_ok {hooks : Hooks} {ctx : Ctx} {occurrence : Occurrence} {state after : State}
+    {interrupted : Bool} (ran : offerEntry hooks ctx occurrence state = .ok (after, interrupted)) :
+    ∃ offered, hooks.evaluateBegun ctx occurrence false none (state.writes.drop state.draft.offered) state =
       .ok (offered, interrupted) ∧ after = { offered with draft := { offered.draft with offered := state.writes.length } } := by
   unfold offerEntry at ran
   obtain ⟨⟨offered, cut⟩, offering, ran⟩ := bind_ok ran
   obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Except.ok.inj ran)
   exact ⟨offered, offering, rfl⟩
 
-/-- What a committed `afterEntry` ran: the opening after the offer, which answers whether it cut the begin, or nothing
-to open; the Timers; the start listeners, a raise of which ends it, as the cut does; then the behaviour, or the first
-evaluation and the behaviour unless a firing of it interrupts the occurrence. -/
+/-- What a committed `afterEntry` ran: the opening, or nothing to open; the Timers; the start listeners, a raise of
+which ends it; then the behaviour, or the outer dispatch and first evaluation, the writes then marked offered, and the
+behaviour unless a firing of it interrupts the occurrence. -/
 theorem afterEntry_ok {hooks : Hooks} {ctx : Ctx} {occurrence : Occurrence} {next : Proceeds} {state after : State}
     (ran : afterEntry hooks ctx occurrence next state = .ok after) :
-    ∃ opened cut timed heard listened,
-      ((opened = state ∧ cut = false) ∨ ∃ entered, offerEntry hooks ctx occurrence next.carried state = .ok (entered, cut) ∧
-        hooks.openBegun ctx occurrence next.boundaries next.opened entered = .ok opened) ∧
-      next.timers opened = .ok timed ∧ hooks.listen ctx occurrence none timed = .ok (heard, listened) ∧
-      (((listened = .raised ∨ cut = true) ∧ after = heard) ∨ (listened ≠ .raised ∧ (next.behave heard = .ok after ∨
+    ∃ opened timed heard listened,
+      (opened = state ∨ hooks.openBegun ctx occurrence next.boundaries next.opened state = .ok opened) ∧
+      next.timers opened = .ok timed ∧ hooks.listen ctx occurrence none next.carried timed = .ok (heard, listened) ∧
+      ((listened = .raised ∧ after = heard) ∨ (listened ≠ .raised ∧ (next.behave heard = .ok after ∨
         ∃ evaluated interrupted, hooks.evaluateBegun ctx occurrence next.boundaries next.opened
-            (if listened == .ran then heard.writes.drop heard.draft.offered else []) heard = .ok (evaluated, interrupted) ∧
-          (after = markOffered listened heard evaluated ∨ next.behave (markOffered listened heard evaluated) = .ok after)))) := by
+            (next.carried ++ heard.writes.drop heard.draft.offered) heard = .ok (evaluated, interrupted) ∧
+          (after = { evaluated with draft := { evaluated.draft with offered := heard.writes.length } } ∨
+            next.behave { evaluated with draft := { evaluated.draft with offered := heard.writes.length } } = .ok after)))) := by
   unfold afterEntry at ran
-  obtain ⟨⟨opened, cut⟩, staging, ran⟩ := bind_ok ran
+  obtain ⟨opened, staging, ran⟩ := bind_ok ran
   obtain ⟨timed, timing, ran⟩ := bind_ok ran
   obtain ⟨⟨heard, listened⟩, listening, ran⟩ := bind_ok ran
-  refine ⟨opened, cut, timed, heard, listened, ?_, timing, listening, ?_⟩
+  refine ⟨opened, timed, heard, listened, ?_, timing, listening, ?_⟩
   · unfold openStage at staging
     split at staging
-    · obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Except.ok.inj staging)
-      exact .inl ⟨rfl, rfl⟩
-    · obtain ⟨⟨entered, cut'⟩, offering, staging⟩ := bind_ok staging
-      obtain ⟨made, opening, staging⟩ := bind_ok staging
-      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Except.ok.inj staging)
-      exact .inr ⟨entered, offering, opening⟩
-  cases cut
-  case true =>
-    simp only [Bool.or_true, ↓reduceIte] at ran
-    exact .inl ⟨.inr rfl, (Except.ok.inj ran).symm⟩
-  simp only [Bool.or_false] at ran
+    · exact .inl (Except.ok.inj staging).symm
+    · exact .inr staging
   cases listened with
   | raised =>
     simp only [beq_iff_eq, ↓reduceIte] at ran
-    exact .inl ⟨.inl rfl, (Except.ok.inj ran).symm⟩
+    exact .inl ⟨rfl, (Except.ok.inj ran).symm⟩
   | silent =>
     refine .inr ⟨nofun, ?_⟩
     simp only [beq_iff_eq, reduceCtorEq, ↓reduceIte] at ran
@@ -236,7 +228,7 @@ theorem openRootStart_eq {hooks : Hooks} {ctx : Ctx} {payload : StartPayload} {t
 /-- `Step.offerDelayed` restated. -/
 theorem offerDelayed_eq {hooks : Hooks} {ctx : Ctx} {occurrence : Occurrence} {arrive : State → Outcome} {state : State} :
     offerDelayed hooks ctx occurrence arrive state =
-      (offerEntry hooks ctx occurrence [] state >>= fun (offered, cut) => if cut then .ok offered else arrive offered) := by
+      (offerEntry hooks ctx occurrence state >>= fun (offered, cut) => if cut then .ok offered else arrive offered) := by
   rfl
 
 /-- A start Event that starts its instance (`startsInstance`) begins in a scope occurrence the state finds. -/
@@ -273,7 +265,7 @@ theorem gatewayEntry_eq (hooks : Hooks) (ctx : Ctx) (header : Header) (payload :
 /-- A Gateway's begin that opens nothing and whose start listeners are silent is its behaviour. -/
 theorem gatewayBegin_idle {hooks : Hooks} {ctx : Ctx} {header : Header} {payload : GatewayPayload} {occurrence : Occurrence}
     {state after : State} (idle : hooks.opensArms ctx header payload occurrence = false)
-    (unheard : hooks.listen ctx occurrence none state = .ok (state, .silent))
+    (unheard : hooks.listen ctx occurrence none [] state = .ok (state, .silent))
     (ran : runStages hooks ctx occurrence (gatewayEntry hooks ctx header payload occurrence) state = .ok after) :
     hooks.arriveGateway ctx header payload occurrence state = .ok after := by
   unfold runStages gatewayEntry afterEntry openStage at ran

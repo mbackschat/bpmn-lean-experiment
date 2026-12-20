@@ -1101,7 +1101,7 @@ export function boundaryFire(
  * What a Scope begins with besides its evaluated inputs. `inner` is the reservation of an Event Sub-Process's start
  * Event, when a subscription triggered it, `handled` the Error that began it, when one did, `locals` the values a
  * Message delivery sets on the triggered scope (`BeginRequest.locals`), and `offers` the writes a raise it caught left
- * unoffered (`BeginRequest.offers`), which its stage 4a offers (`step/begin.ts#Proceeds.carried`).
+ * unoffered (`BeginRequest.offers`), which its outer dispatch offers (`step/begin.ts#Proceeds.carried`).
  */
 export interface ScopeEntry {
   readonly inner: OccurrenceId | null;
@@ -1210,9 +1210,10 @@ export interface Hooks {
   /** Work: open the Timers an Activity's begin opens itself, the last of R-69's stage 2: a User Task's timeouts. */
   readonly openTimers: (ctx: Ctx, payload: ActivityPayload, occurrence: Occurrence, state: State) => Outcome;
   /**
-   * Subscriptions: the first evaluation, inside a begin (R-69 stage 4b), of the Conditionals `openBegun` opened, after
-   * the start listeners' writes are offered to the other open items, and whether a firing it queued interrupts the begun
-   * occurrence, whose behaviour then does not run.
+   * Subscriptions: a begin's outer dispatch of the writes given, after its start listeners, to the open items it did not
+   * open, then, unless a firing of that dispatch interrupts the begun occurrence, the first evaluation (R-69 stage 4b) of
+   * the Conditionals `openBegun` opened; and whether a firing either queued interrupts the begun occurrence, whose
+   * behaviour then does not run.
    */
   readonly evaluateBegun: (
     ctx: Ctx, host: Occurrence, boundaries: boolean, opened: ScopeOccurrenceId | null, writes: readonly WriteEvent[],
@@ -1259,10 +1260,13 @@ export interface Hooks {
   readonly select: (ctx: Ctx, occurrence: Occurrence, leave: Leave, state: State) => Result<Leave>;
   /**
    * Listeners: run a begun occurrence's start listeners (`leave` null) or a completing one's end listeners in order, each
-   * asked of the host and its writes landing at once; a listener that throws a BPMN error queues its raise and ends the
-   * run. A site that declares none answers `Silent` and changes nothing.
+   * asked of the host and its writes landing at once; a listener that throws a BPMN error queues its raise, carrying the
+   * given writes an earlier raise left unoffered (a begin's `step/begin.ts#Proceeds.carried`) before the micro-step's own
+   * (`raiseCarrying`), and ends the run. A site that declares none answers `Silent` and changes nothing.
    */
-  readonly listen: (ctx: Ctx, occurrence: Occurrence, leave: Leave | null, state: State) => Result<readonly [State, Listened]>;
+  readonly listen: (
+    ctx: Ctx, occurrence: Occurrence, leave: Leave | null, carried: readonly WriteEvent[], state: State,
+  ) => Result<readonly [State, Listened]>;
   /**
    * Listeners: run the take listeners of a flow whose token stands in the scope occurrence, left by the element
    * occurrence of the activation the token carries (`Token.flow`), as `listen` runs a site's.

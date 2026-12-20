@@ -186,14 +186,14 @@ export function interrupt(state: State, scope: ScopeOccurrenceId): State {
 }
 
 /**
- * Lean's `State.raiseCarrying`: queue the raise of `event` from `origin` carrying the micro-step's writes no stage
- * offered yet (`Origin.offers`), and mark them offered, so `conclude` does not offer them: the raise offers them once its
+ * Lean's `State.raiseCarrying`: queue the raise of `event` from `origin` carrying, after the writes `origin` already
+ * carries (a begin's carried ones), the micro-step's writes no stage offered yet (`Origin.offers`), and mark them offered, so `conclude` does not offer them: the raise offers them once its
  * catch is decided (`signalRun`). A raising listener reaches no dispatch point of its own, and CIB offers its writes
  * first at the catcher's begin, after the catch removed the thrower's event scope (R-18's witness 6).
  */
 export function raiseCarrying(state: State, event: Raised, origin: Origin): State {
   return signal({ ...state, draft: { ...state.draft, offered: state.writes.length } },
-    { tag: SignalTag.Raise, event, origin: { ...origin, offers: state.writes.slice(state.draft.offered) } });
+    { tag: SignalTag.Raise, event, origin: { ...origin, offers: [...(origin.offers ?? []), ...state.writes.slice(state.draft.offered)] } });
 }
 
 /** Mark the occurrence `id` as one whose end listeners raised (`State.endRaised`). */

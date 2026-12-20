@@ -18,7 +18,7 @@ import {
   raiseCarrying, requested, roleMember, root, scopeSource, type State, visible, type WriteSource,
   WriteSourceTag, keyOf, markEndRaised, orderedEntries, orderedErase, orderedHas, orderedInsert, type RemovedFrame, scopeParent, stands,
   type OccurrenceId, type VariableOp,
-  type FlowSource, SemanticCause, semanticFailure,
+  type FlowSource, SemanticCause, semanticFailure, type WriteEvent,
 } from "../state.js";
 
 /**
@@ -209,12 +209,13 @@ export function listenersAt(ctx: Ctx, occurrence: Occurrence, leave: Leave | nul
 }
 
 /**
- * Lean's `listen`: `Hooks.listen`. A compensation handler's end listener that raises rolls the input back
+ * Lean's `listen`: `Hooks.listen`, whose raise carries `carried` before the micro-step's unoffered writes. A compensation
+ * handler's end listener that raises rolls the input back
  * (`listener-compensation-raised`): CIB ends a handler its compensation throw ran by `endCompensation`, whose
  * `FIRE_ACTIVITY_END` handles no listener failure as a BPMN error.
  */
 export function listen(
-  hooks: ListenersHooks, ctx: Ctx, occurrence: Occurrence, leave: Leave | null, state: State,
+  hooks: ListenersHooks, ctx: Ctx, occurrence: Occurrence, leave: Leave | null, carried: readonly WriteEvent[], state: State,
 ): Result<readonly [State, Listened]> {
   const [event, listeners] = listenersAt(ctx, occurrence, leave);
   if (listeners.length === 0) return committed([state, Listened.Silent] as const);
@@ -227,7 +228,7 @@ export function listen(
   if (ended && continuationHome(occurrence.continuation) !== null) return failed(FailureTag.RolledBack, "listener-compensation-raised");
   return committed([raiseCarrying(ended ? markEndRaised(after, occurrence.id) : after, { tag: RaisedTag.Error, code, message }, {
     element: occurrence.element, scope: occurrence.scope, activation: occurrence.activation, thrower: occurrence.id,
-    host: occurrence.id, patch: [], decided: null,
+    host: occurrence.id, patch: [], decided: null, offers: carried,
   }), Listened.Raised] as const);
 }
 
