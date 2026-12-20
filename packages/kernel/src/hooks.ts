@@ -35,6 +35,7 @@ import {
   InterruptedScopeEnd,
   elementParameters,
   programElement,
+  programFramesElement,
   programPublicId, programPublicNamed,
   utf8ByteSize,
   type ActivityPayload,
@@ -673,6 +674,20 @@ export function ctxFrameWrite(ctx: Ctx, owner: OccurrenceId, values: readonly Bi
     }
   }
   return assertNever(selected);
+}
+
+/**
+ * Lean's `Ctx.requireFrame`: the check every site that writes from the frame of the occurrence `occurrence` of `element`
+ * runs first, where a missing frame would send the values outside it (R-49): a framed element (`programFramesElement`)
+ * whose frame does not stand fails as an invariant, a begun occurrence of a framed element keeping its frame until its
+ * removal. An element without a frame passes, since its enclosing scope occurrence is its own (clause 6).
+ */
+export function ctxRequireFrame(ctx: Ctx, state: State, element: ElementId, occurrence: OccurrenceId): Result<null> {
+  const entry = programElement(ctx.program, element);
+  if (entry !== null && programFramesElement(ctx.program, entry) && localScope(state, occurrence) === null) {
+    return semanticFailure(SemanticCause.Invariant, "own-frame-gone");
+  }
+  return committed(null);
 }
 
 /**

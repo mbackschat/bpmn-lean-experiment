@@ -1682,6 +1682,7 @@ theorem trigger_keeps {inv : State → Prop} {ctx : Ctx} (ops : SubscriptionsOps
       cases admitFiring_state admission
       obtain ⟨written, writing, ran⟩ := ok_bind ran
       cases catchTargets_arm writing
+      obtain ⟨_, _, ran⟩ := ok_bind ran
       cases ran
       exact ops.gatewayComplete _ _ _ _ _ holds member (by rw [Laws.State.openItem_attachedTo_def, sited]; simp)
         fun _ same => by cases same
@@ -1695,6 +1696,7 @@ theorem trigger_keeps {inv : State → Prop} {ctx : Ctx} (ops : SubscriptionsOps
       obtain ⟨written, writing, ran⟩ := ok_bind ran
       obtain ⟨_, writes⟩ := catchTargets_wait writing
       obtain ⟨writtenHolds, items⟩ := Laws.Hooks.frameWrite_keeps ops.write holds writes
+      obtain ⟨_, _, ran⟩ := ok_bind ran
       cases ran
       exact ops.closeComplete _ _ _ _ writtenHolds (items ▸ member) (by simp [‹item.site = _›]) fun _ same => by cases same
     · cases ran
@@ -2514,6 +2516,7 @@ theorem trigger_takes {hooks : Feature.Subscriptions.SubscriptionsHooks} {ctx : 
       cases admitFiring_state admission
       obtain ⟨written, writing, ran⟩ := ok_bind ran
       cases catchTargets_arm writing
+      obtain ⟨_, _, ran⟩ := ok_bind ran
       cases ran
       refine .inr fun left inside => ?_
       have kept := itemsWithin_signal _ _ left (itemsWithin_signal _ _ left inside)
@@ -2538,6 +2541,7 @@ theorem trigger_takes {hooks : Feature.Subscriptions.SubscriptionsHooks} {ctx : 
         rcases Laws.Hooks.frameWrite_ok writes with rfl | ⟨_, _, rfl⟩
         · rfl
         · rw [Laws.State.signal_eq]
+      obtain ⟨_, _, ran⟩ := ok_bind ran
       cases ran
       refine .inr fun left inside => ?_
       have was := itemsWithin_signal _ _ left inside

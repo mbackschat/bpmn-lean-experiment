@@ -125,7 +125,7 @@ import {
 import { jobPriority,
   EvaluationTag, admitValues, boundaryFire, deliveryTriggerChannel, evalContext,
   messageTriggerChannel, ctxInterruptInside, disarm, ownItems, rekindItem, withdrawHeld, withdrawHeldOf, withdrawHost, withdrawInside, withdrawOccurrence, type Catch, type Ctx,
-  ClassifiedTag, TimerKind, armAt as armTimer, classify, dynamicCode, nameWithinBound,
+  ClassifiedTag, TimerKind, armAt as armTimer, classify, ctxRequireFrame, dynamicCode, nameWithinBound,
 } from "../hooks.js";
 import {
   conditionOf, evaluateItem, evaluateItems, fireAll, predicateHolds, startEvent, withdrawal,
@@ -735,6 +735,8 @@ function fireCatch(
   const disarmed = gateway === null
     ? closed
     : signal(disarm(closed, gateway), completeSignal(gateway, leaveFlows([]), outputValues([]), WriteRule.Outward));
+  const framed = ctxRequireFrame(ctx, state, item.element, item.id.occurrence);
+  if (!framed.ok) return failedWith(framed.failure);
   const frame = localScope(state, item.id.occurrence);
   const held = frame === null ? [] : ownVariables(state, frame).map(([name]) => name);
   const outward = values.filter(([name]) => !held.includes(name));

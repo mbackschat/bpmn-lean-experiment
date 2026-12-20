@@ -94,6 +94,7 @@ the result where that write left it, behind an earlier output's write of its nam
 (`Ctx.outputReads`), and a result no output reads is no error. -/
 def evaluateDecision (hooks : WorkHooks) (ctx : Ctx) (header : Header) (work : RuleWork) (occurrence : Occurrence)
     (state : State) : Outcome := do
+  ctx.requireFrame state occurrence.element occurrence.id
   let scope := state.ownScope occurrence.id occurrence.scope
   let (writes, evaluation) ←
     hooks.runDecision ctx.program (ctx.program.caller header) work (state.evalContext ctx.program scope).variables
@@ -284,6 +285,7 @@ def completeUserTask (ctx : Ctx) (_ : Header) (payload : ActivityPayload) (item 
     | .installsVariables =>
       -- dynamic-only(extension CIB-LIM-0020): a submission's names are the run's data.
       if shadowsCounter ctx payload.envelope values then .error (.unsupported "multiInstance.resultShadowsInstance")
+      ctx.requireFrame state item.element item.id.occurrence
       let installed := state.signal (.write (state.ownScope item.id.occurrence item.scope) values
         { rule := .outward, source := state.occurrenceSource item.id.occurrence })
       .ok (installed.signal (.complete item.id.occurrence .outgoing (.activity .activityLocals values []) .outward))
@@ -439,6 +441,7 @@ queue (`hostLeaves`). -/
 def mappedErrorOutputs (write : Ctx → ScopeOccurrenceId → List (String × Value) → Writer → State → Outcome)
     (ctx : Ctx) (origin : Origin) (installed : List (String × Value)) (state : State) : Outcome := do
   let some host := origin.host | .error (.semanticFailure .invariant "error-exit-without-host")
+  ctx.requireFrame state origin.element host
   let envelope := (ctx.program.element? origin.element).bind (·.envelope?)
   let frame := state.localScope? host
   let held := (origin.patch ++ (frame.map state.ownVariables).getD []).map (·.1)
@@ -463,6 +466,7 @@ def raiseFrom (ctx : Ctx) (item : OpenItem) (place : LocalPlace) (code : String)
   | .none => if !patch.isEmpty then .error (.rejected "error-path-outputs-not-accepted")
   let some owner := state.occurrence? item.id.occurrence
     | .error (.semanticFailure .invariant "effect-result-without-occurrence")
+  ctx.requireFrame state item.element item.id.occurrence
   let source := state.occurrenceSource item.id.occurrence
   let written := if variables.isEmpty then state
     else state.signal (.write (state.ownScope item.id.occurrence item.scope) variables { rule := .outward, source })
@@ -587,6 +591,7 @@ def effectResult (apply : Ctx → ScopeOccurrenceId → (Unit → Except Failure
     if (place matches .instance) && rule == .activityLocals then
       discard <| ctx.completionOutputs state.logicalTimeMs rule mappings (outputScope ctx state item) own rest
     let source := state.occurrenceSource item.id.occurrence
+    ctx.requireFrame state item.element item.id.occurrence
     let start := state.ownScope item.id.occurrence item.scope
     let installed ← installResult apply ctx script start (fun _ => localTarget place item.scope .operation) source
       operations own state
@@ -610,6 +615,7 @@ def effectResult (apply : Ctx → ScopeOccurrenceId → (Unit → Except Failure
       if let some code ← definedError ctx (workerReads ctx state item worker.variables worker.locals) true definitions then
         return ← raiseFrom ctx item place code (message.map cutCause) worker.variables worker.locals state
       let source := state.occurrenceSource item.id.occurrence
+      ctx.requireFrame state item.element item.id.occurrence
       let written := if worker.variables.isEmpty then state
         else state.signal (.write (state.ownScope item.id.occurrence item.scope) worker.variables
           { rule := .outward, source, offered := false })

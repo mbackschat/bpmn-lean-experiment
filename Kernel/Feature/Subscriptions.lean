@@ -397,6 +397,7 @@ def fireCatch (hooks : SubscriptionsHooks) (ctx : Ctx) (subscription : Subscript
   let state := match gateway with
     | some gateway => (state.disarm gateway).signal (.complete gateway (.flows []) (.values []) .outward)
     | none => state
+  ctx.requireFrame state item.element item.id.occurrence
   let held := ((state.localScope? item.id.occurrence).map state.ownVariables).getD []
   let outward := values.filter fun (name, _) => !held.any (·.1 == name)
   .ok (state.signal (.complete item.id.occurrence .outgoing (.values outward) .outward))

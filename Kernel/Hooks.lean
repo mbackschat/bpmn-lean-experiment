@@ -377,6 +377,15 @@ def Ctx.frameWrite (ctx : Ctx) (owner : OccurrenceId) (values : List (String × 
     | some frame => .ok (state.signal (.write frame values { rule := .own, source := state.occurrenceSource owner }))
     | none => .ok state
 
+/-- The check every site that writes from the frame of the occurrence `occurrence` of `element` runs first, where a
+missing frame would send the values outside it (R-49): a framed element (`Program.framesElement`) whose frame does not
+stand fails as an invariant, a begun occurrence of a framed element keeping its frame until its removal. An element
+without a frame passes, since its enclosing scope occurrence is its own (clause 6). -/
+def Ctx.requireFrame (ctx : Ctx) (state : State) (element : ElementId) (occurrence : OccurrenceId) : Except Failure Unit :=
+  if (ctx.program.element? element).any ctx.program.framesElement && (state.localScope? occurrence).isNone then
+    .error (.semanticFailure .invariant "own-frame-gone")
+  else .ok ()
+
 /-- Whether a Terminate End in `scope` ends the process instance abnormally (CIB-INT-0007): the instance's own root under
 `AbnormalScopeEnd.withoutOutflow`, since "the entire Process is abnormally terminated" (BPMN 2.0.2 §13.5.6). CIB completes
 the instance. -/

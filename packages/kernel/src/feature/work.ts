@@ -121,7 +121,7 @@ import {
 } from "../state.js";
 import {
   jobPriority,
-  EvaluationTag, ScopeRole, admitValues, ctxEvaluateMappings, ctxFrameWrite, ctxLastPath, ctxRecordedIssuer, ctxRequireMappings, deliveryTriggerChannel, evalContext, hold,
+  EvaluationTag, ScopeRole, admitValues, ctxEvaluateMappings, ctxFrameWrite, ctxLastPath, ctxRecordedIssuer, ctxRequireFrame, ctxRequireMappings, deliveryTriggerChannel, evalContext, hold,
   behind, cutCause, failedRun, inValueDomain, messageTriggerChannel, retryCycleOf, stateCrossJob, type Ctx,
   ctxActivityScope, ctxCompletionOutputs,
 } from "../hooks.js";
@@ -424,6 +424,8 @@ export function behaveActivity(hooks: WorkHooks, ctx: Ctx, header: Header, paylo
  */
 function evaluateDecision(hooks: WorkHooks, ctx: Ctx, header: Header, work: RuleWork, occurrence: Occurrence,
   begun: State): Outcome {
+  const framed = ctxRequireFrame(ctx, begun, occurrence.element, occurrence.id);
+  if (!framed.ok) return failedWith(framed.failure);
   const scope = ownScope(begun, occurrence.id, occurrence.scope);
   const decided = hooks.runDecision(ctx.program, programCaller(ctx.program, header), work, evalContext(begun, ctx.program, scope).variables);
   if (!decided.ok) return decided;
@@ -522,6 +524,8 @@ export function completeUserTask(
     case SubmissionRule.InstallsVariables: {
       // dynamic-only(extension CIB-LIM-0020): a submission's names are the run's data.
       if (shadowsCounter(ctx, payload.envelope, values)) return failed(FailureTag.Unsupported, "multiInstance.resultShadowsInstance");
+      const framed = ctxRequireFrame(ctx, state, item.element, item.id.occurrence);
+      if (!framed.ok) return failedWith(framed.failure);
       const installed = signal(state, {
         tag: SignalTag.Write, scope: ownScope(state, item.id.occurrence, item.scope), writes: values,
         writer: { rule: WriteRule.Outward, source: occurrenceSource(state, item.id.occurrence) },
@@ -788,6 +792,8 @@ export function effectResult(
         if (!written.ok) return failedWith(written.failure);
       }
       const source = occurrenceSource(state, item.id.occurrence);
+      const framed = ctxRequireFrame(ctx, state, item.element, item.id.occurrence);
+      if (!framed.ok) return failedWith(framed.failure);
       const installed = installResult(
         apply, ctx, script, ownScope(state, item.id.occurrence, item.scope),
         () => localTarget(place, item.scope, LocalUse.Operation), source, outcome.operations, own, state,
@@ -823,6 +829,8 @@ export function effectResult(
             const message = outcome.message === null ? null : cutCause(outcome.message);
             if (defined.value !== null) return raiseFrom(ctx, item, place, defined.value, message, worker.variables, worker.locals, state);
             const source = occurrenceSource(state, item.id.occurrence);
+            const framed = ctxRequireFrame(ctx, state, item.element, item.id.occurrence);
+            if (!framed.ok) return failedWith(framed.failure);
             const variables = worker.variables.length === 0 ? state : signal(state, { tag: SignalTag.Write,
               scope: ownScope(state, item.id.occurrence, item.scope), writes: worker.variables, writer: { rule: WriteRule.Outward, source, offered: false } });
             // A loop instance that is its own frame takes the locals the completion would carry (`effectCompletion`).
@@ -902,6 +910,8 @@ export type WriteOutputs = (ctx: Ctx, scope: ScopeOccurrenceId, writes: readonly
 export function mappedErrorOutputs(write: WriteOutputs, ctx: Ctx, origin: Origin, installed: readonly Binding[], state: State): Outcome {
   const host = origin.host;
   if (host === null) return semanticFailure(SemanticCause.Invariant, "error-exit-without-host");
+  const framed = ctxRequireFrame(ctx, state, origin.element, host);
+  if (!framed.ok) return failedWith(framed.failure);
   const element = programElement(ctx.program, origin.element);
   const envelope = element === null ? null : elementEnvelope(element);
   const frame = localScope(state, host);
@@ -922,6 +932,8 @@ function raiseFrom(ctx: Ctx, item: OpenItem, place: LocalPlace, code: string, me
   if (!accepted.ok) return failedWith(accepted.failure);
   const owner = occurrenceOf(state, item.id.occurrence);
   if (owner === null) return semanticFailure(SemanticCause.Invariant, "effect-result-without-occurrence");
+  const framed = ctxRequireFrame(ctx, state, item.element, item.id.occurrence);
+  if (!framed.ok) return failedWith(framed.failure);
   const source = occurrenceSource(state, item.id.occurrence);
   const written = variables.length === 0 ? state : signal(state,
     { tag: SignalTag.Write, scope: ownScope(state, item.id.occurrence, item.scope), writes: variables, writer: { rule: WriteRule.Outward, source } });
