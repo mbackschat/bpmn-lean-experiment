@@ -4,15 +4,13 @@ K5b proves settle agreement (P6): every schedule of a closure's units that settl
 
 ## Status (2026-12-20)
 
-The main proof campaign is blocked by three external reviews until the availability fix (B5), the statement corrections and the two costliest calibrations are done, then K5b is repriced by proof dependency for one owner-approved budget. The draft rebase is projected (unmeasured) at 14-30 h against PLAN's 4-10 h; the owner was told at once and approved no new figure until the repricing.
+The main proof campaign is blocked by the external reviews until the statement corrections and the two costliest calibrations are done (the availability fix B5 landed on `tracks-c` with the B1 and B2 fixes), then K5b is repriced by proof dependency for one owner-approved budget. The draft rebase is projected (unmeasured) at 14-30 h against PLAN's 4-10 h; the owner was told at once and approved no new figure until the repricing.
 
 | Branch | Tip | Content | State |
 |---|---|---|---|
-| `tracks-c` | `2a379666b5e7337eb4aa5e7958292c43f9190d8d` | stack63: `compensation-exit-owner-missing` proved, guard 3 fix | green on all four hosted lanes |
+| `tracks-c` | `cf0589f31fbfd4122af05edd6590eedf6df46a2a` | stack66: the B1, B2 and B5-B7 fixes, their CIB evidence, the review records | green on all four hosted lanes (Verify run 50660395516) |
 | `docs/k5b-x-reclass` | `0e38321506e3a1f1402ee6966f0be63cf63e73a5` | two invariant checks reclassified S to X | on origin |
-| `integrate/stack64` | `66801ce3a65bee5c804555154c63c78e45d8be69` | B1 fix, review rules, this record | evidence retaken by Verify run 50634328781 (`evidence/run-50634328781`) |
-| `integrate/stack65` | `9eaaa4049362d4f599a74dc281694aaba7964353` | stack64, its evidence, the metered decision, the B2 fix | must not land before the B5 fix: `held-carried-offers` is reachable (class R) on admitted mixed-option programs |
-| `docs/k5b-review3` | this record's branch | the third review's findings and decisions | lands with the B5 fix |
+| `spike/k5b-relation` | archive only | the corrected closure relation, `Pending` with `Before`, the parentless-root proofs | calibration, not for landing: its `resumed` default repeats M4's smell, so task #411 lands first |
 | `spike/k5b-final` | `6248bceee` | the K5b proof draft, about 334 commits behind | pushed for resume; port or restate per the repricing |
 
 ## External review findings
@@ -74,10 +72,10 @@ These constrain K5b's statements beside the [register's constraints](../CONFORMA
 
 ## Next steps, in order
 
-1. B5, B6 and B7 are fixed in `85b6bc90e` (stack66): the loop-item exemption is removed from entry and release, own-instance inputs count, laws only lost premises, no hub; no corpus program changed admission (2,447 programs, each profile and `orderInvariant`); a runtime probe found every held occurrence and release candidate covered (0 violations in 2.78 million checks); the reviewers' probes are refused or report `mayHold`. Left: land stack64-66 after their CIB retake.
-2. Land stack64, stack65 and the B5 fix together once the B2 and B5 witnesses' CIB evidence is retaken, then rerun the four lanes.
+1. Done: B5, B6 and B7 (`85b6bc90e`), B1 and B2 landed on `tracks-c` (`cf0589f31`). No corpus program changed admission (2,447 programs, each profile and `orderInvariant`); a runtime probe found every held occurrence and release candidate covered (0 violations in 2.78 million checks).
+2. Move `queue_wellFormed`'s `exits` default into the owning queueability contract (M4), with the relation spike's `resumed` default, before any relation work lands.
 3. D2's metered relation is designed and elaborated ([decision](METERED-CAPACITY-DECISION.md)); left to land: `Laws.Step.settle_eq`, `journal_count` (1-4 h unmeasured) and the port to house style.
-4. Correct the closure relation to admit the kernel's actual picks (B8 scheduling contract, under M14-M16: the arbitrary-choice domain plus the default schedule with the policy fixed per closure, group roots as singleton work followed by global breadth, tested against `Shape`, `enabled_write` and `Pending` with a hub census), passing the B8 capacity witness and proving `PicksAlong`; then calibrate a weighted, charged-length-preserving exchange against B9 and the B8 witness, the finish ordinal allocations (M12), and the begin unit restated over R-69's stage order; reprice M1 only after these.
+4. Correct the closure relation to admit the kernel's actual picks (B8 scheduling contract, under M14-M16: the arbitrary-choice domain plus the default schedule with the policy fixed per closure, group roots as singleton work followed by global breadth, tested against `Shape`, `enabled_write` and `Pending` with a hub census), passing the B8 capacity witness and proving `PicksAlong`; then calibrate a weighted, charged-length-preserving exchange against B9 and the B8 witness, the finish ordinal allocations (M12), and the begin unit restated over R-69's stage order; reprice M1 only after these. The relation spike (`spike/k5b-relation`, 2026-12-20, about 1.5 h measured) reproduced B8 in Lean and kept it as a regression, found that the interrupted batch does not resume after a group root (the kernel takes the global breadth minimum), proved the corrected relation's pick half and `Pending` with `Before` (uniqueness and item ownership kept), and proved that a parentless root's resumed or body completion names no waiting Task with no hub (`ResumesEvent`, `MultiInstance.Owned.body`); M12 holds (fresh finish keys are the same whichever instance runs first, 3,000 runs). Left: the readiness and finish roots' direct-completion enumeration (unmeasured, 20-55 min) and the concrete exchange, being calibrated; `RunBounded` covers fuel only, since the work charge depends on the schedule even under `choose` (KD8).
 5. Calibrate frame presence (M3) against the B5 deletion witness.
 6. Reprice K5b by proof dependency, comparing porting `spike/k5b-final` with restating on the base, and bring one budget to the owner.
 7. Port or restate, then the proof campaign.
