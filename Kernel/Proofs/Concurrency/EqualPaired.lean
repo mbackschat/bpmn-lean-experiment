@@ -216,14 +216,14 @@ theorem burst_all {one : State → Act → Prop} {b m : State} {us : List Act} (
 /-- What a burst runs, the ghost's derivation runs. -/
 theorem trail_of_goes (pre : Derived Registry.hooks ctx rule none first start (rule.start start) d log s g)
     (distinct : ∀ {d' log' a ga}, Derived Registry.hooks ctx rule none first start (rule.start start) d' log' a ga → Distinct a)
-    (rootless : ∀ {d' log' a ga}, Derived Registry.hooks ctx rule none first start (rule.start start) d' log' a ga → Rootless a) {us : List Act} {a : State} (goes : Goes (reg ctx) d s us a)
+    (alone : ∀ {d' log' a ga}, Derived Registry.hooks ctx rule none first start (rule.start start) d' log' a ga → RootAlone a) {us : List Act} {a : State} (goes : Goes (reg ctx) d s us a)
     (within : ∀ u ∈ us, ∃ work, u = .unit work ∧ own (itemAt work)) : ∃ log' ga, Trail ctx rule own d log s g (after (reg ctx) d us) log' a ga := by
   induction goes with
   | nil => exact ⟨_, _, .refl⟩
   | snoc _ enabled ran ih =>
     obtain ⟨log', ga, trail⟩ := ih fun u member => within u (List.mem_append_left _ member)
     obtain ⟨work, rfl, owned⟩ := within _ (List.mem_append_right _ List.mem_cons_self)
-    obtain ⟨unit, keys, fired, drains, named⟩ := fire_of_act (ctx := ctx) (act := .unit work) (distinct (trail.derived pre)) (rootless (trail.derived pre)) enabled ran
+    obtain ⟨unit, keys, fired, drains, named⟩ := fire_of_act (ctx := ctx) (act := .unit work) (distinct (trail.derived pre)) (alone (trail.derived pre)) enabled ran
     rw [Confluent.after_snoc]
     exact ⟨_, _, drains ▸ trail.snoc enabled.1 fired (named work rfl) owned⟩
 
@@ -231,7 +231,7 @@ theorem trail_of_goes (pre : Derived Registry.hooks ctx rule none first start (r
 theorem bursting_of_spots (steps : Steps Registry.hooks ctx (Covering K) rule first start) (started : StartHolds ctx (Covering K) rule start) (sorted : Sorted K)
     (kinds : ∀ i, UnitKind ctx inv (K i)) (pre : Derived Registry.hooks ctx rule none first start (rule.start start) d log s g)
     (distinct : ∀ {d' log' a ga}, Derived Registry.hooks ctx rule none first start (rule.start start) d' log' a ga → Distinct a)
-    (rootless : ∀ {d' log' a ga}, Derived Registry.hooks ctx rule none first start (rule.start start) d' log' a ga → Rootless a)
+    (alone : ∀ {d' log' a ga}, Derived Registry.hooks ctx rule none first start (rule.start start) d' log' a ga → RootAlone a)
     {own own' : Item → Prop} {spot : Item → Item → Spot ctx.program} (spotted : Spotted ctx rule first start (Covering K) own own' d log s g spot) {work : Enabled} {x y : Item}
     (runs : itemAt work = x) (bursts : Bursts s x own) (enabled : actEnabled Registry.hooks ctx d (.unit work) s) (unrun : EnabledUnrun s d) (comes : Comes ctx rule own' d log s g y)
     (foreign : ∀ {vs b us m u t}, Goes (reg ctx) d s vs b →
@@ -251,7 +251,7 @@ theorem bursting_of_spots (steps : Steps Registry.hooks ctx (Covering K) rule fi
   have trails : ∀ {us a}, Goes (reg ctx) d s us a →
       Confluent.Burst (reg ctx) ((sideOf ctx rule own d log s g spot).Mine K (sideOf ctx rule own' d log s g fun y x => (spot x y).swap)) s us a →
       ∃ log' ga, Trail ctx rule own d log s g (after (reg ctx) d us) log' a ga := fun goes burst =>
-    trail_of_goes pre distinct rootless goes fun u member => by
+    trail_of_goes pre distinct alone goes fun u member => by
       obtain ⟨_, _, work, _, rfl, _, ⟨inside, _⟩, _⟩ := burst_all burst u member
       exact ⟨work, rfl, inside.1⟩
   have signalled : ∀ {d' log' a ga k signal}, Trail ctx rule own d log s g d' log' a ga → a.queuedSignals[k]? = some signal → own (.signal k) →
@@ -519,7 +519,7 @@ theorem active_of_enabled {work : Enabled} (enabled : actEnabled Registry.hooks 
 theorem pairing_of_spotted (steps : Steps Registry.hooks ctx (Covering K) rule first start) (started : StartHolds ctx (Covering K) rule start) (sorted : Sorted K)
     (fit : ∀ s, inv s → Fit ctx.program s) (kinds : ∀ i, UnitKind ctx inv (K i)) (pre : Derived Registry.hooks ctx rule none first start (rule.start start) d log s g)
     (distinct : ∀ {d' log' a ga}, Derived Registry.hooks ctx rule none first start (rule.start start) d' log' a ga → Distinct a)
-    (rootless : ∀ {d' log' a ga}, Derived Registry.hooks ctx rule none first start (rule.start start) d' log' a ga → Rootless a)
+    (alone : ∀ {d' log' a ga}, Derived Registry.hooks ctx rule none first start (rule.start start) d' log' a ga → RootAlone a)
     {own own' : Item → Prop} {spot : Item → Item → Spot ctx.program} (spotted : Spotted ctx rule first start (Covering K) own own' d log s g spot) {work work' : Enabled}
     {x y : Item} (runs : itemAt work = x) (runs' : itemAt work' = y) (bursts : Bursts s x own) (bursts' : Bursts s y own')
     (enabled : actEnabled Registry.hooks ctx d (.unit work) s) (enabled' : actEnabled Registry.hooks ctx d (.unit work') s) (unrun : EnabledUnrun s d)
@@ -528,17 +528,17 @@ theorem pairing_of_spotted (steps : Steps Registry.hooks ctx (Covering K) rule f
   have comes : Comes ctx rule own d log s g x := ⟨bursts.begins, _, _, _, _, .refl, runs ▸ active_of_enabled enabled unrun⟩
   have comes' : Comes ctx rule own' d log s g y := ⟨bursts'.begins, _, _, _, _, .refl, runs' ▸ active_of_enabled enabled' unrun⟩
   exact ⟨_, _, ⟨fun _ _ one other => spotted.beside one other, strangers.keys, strangers.batches⟩,
-    bursting_of_spots steps started sorted kinds pre distinct rootless spotted runs bursts enabled unrun comes'
+    bursting_of_spots steps started sorted kinds pre distinct alone spotted runs bursts enabled unrun comes'
       fun _ _ _ at_ mine ran k theirs => foreign_of_strangers fit kinds ⟨_, comes'⟩ strangers.first at_ mine ran k theirs,
-    bursting_of_spots steps started sorted kinds pre distinct rootless spotted.symm runs' bursts' enabled' unrun comes
+    bursting_of_spots steps started sorted kinds pre distinct alone spotted.symm runs' bursts' enabled' unrun comes
       fun _ _ _ at_ mine ran k theirs => foreign_of_strangers fit kinds ⟨_, comes⟩ strangers.second at_ mine ran k theirs⟩
 
 /-- Two signals enabled together are the heads of two batches. -/
-theorem heads_apart (rootless : Rootless s) {k k' batch batch' : UnitKey} {signal signal' : Signal} (one : actEnabled Registry.hooks ctx d (.unit (.signal k signal batch)) s)
+theorem heads_apart (alone : RootAlone s) {k k' batch batch' : UnitKey} {signal signal' : Signal} (one : actEnabled Registry.hooks ctx d (.unit (.signal k signal batch)) s)
     (other : actEnabled Registry.hooks ctx d (.unit (.signal k' signal' batch')) s) (apart : k ≠ k') : batchOf k ≠ batchOf k' := by
   intro same
-  obtain ⟨_, _, named, head, _⟩ := (mem_enabled_signal (mem_enabledUnits (rootless.listed one))).mp (rootless.listed one)
-  obtain ⟨_, _, named', head', _⟩ := (mem_enabled_signal (mem_enabledUnits (rootless.listed other))).mp (rootless.listed other)
+  obtain ⟨_, _, named, head, _⟩ := (mem_enabled_signal (mem_enabledUnits (alone.listed one))).mp (alone.listed one)
+  obtain ⟨_, _, named', head', _⟩ := (mem_enabled_signal (mem_enabledUnits (alone.listed other))).mp (alone.listed other)
   cases named
   cases named'
   rcases UnitKey.breadth_total apart with before | after_
@@ -567,34 +567,34 @@ theorem supplied_of_ghost (fit : ∀ s, inv s → Fit ctx.program s) (kinds : �
   obtain ⟨g, pre⟩ := derived_of_reaches (rule := rule) reach (rule.start _)
   have distinct : ∀ {d' log' a ga}, Derived Registry.hooks ctx rule none log { start with reporting := [] } (rule.start { start with reporting := [] }) d' log' a ga → Distinct a :=
     fun derived => (fit _ (holds _ _ ⟨_, derived.reaches⟩)).settled.formed.distinct
-  have rootless : ∀ {d' log' a ga}, Derived Registry.hooks ctx rule none log { start with reporting := [] } (rule.start { start with reporting := [] }) d' log' a ga → Rootless a :=
-    fun derived => (fit _ (holds _ _ ⟨_, derived.reaches⟩)).rootless
-  have rootlessS : Rootless s := (fit s (holds d s ⟨log', reach⟩)).rootless
+  have alone : ∀ {d' log' a ga}, Derived Registry.hooks ctx rule none log { start with reporting := [] } (rule.start { start with reporting := [] }) d' log' a ga → RootAlone a :=
+    fun derived => (fit _ (holds _ _ ⟨_, derived.reaches⟩)).alone
+  have aloneS : RootAlone s := (fit s (holds d s ⟨log', reach⟩)).alone
   by_cases quiet : ∀ k : UnitKey, s.queuedSignals[k]? = none
   · obtain ⟨spot, spotted⟩ := drains pre quiet apart enabled enabled'
-    exact pairing_of_spotted steps started sorted fit kinds pre distinct rootless spotted rfl rfl (.drain quiet) (.drain quiet) enabled enabled' (unrun d s ⟨log', reach⟩)
+    exact pairing_of_spotted steps started sorted fit kinds pre distinct alone spotted rfl rfl (.drain quiet) (.drain quiet) enabled enabled' (unrun d s ⟨log', reach⟩)
       (strangers pre apart enabled enabled' (.drain quiet) (.drain quiet))
   · have signal_ : ∀ {work}, actEnabled Registry.hooks ctx d (.unit work) s → ∃ k signal batch, work = .signal k signal batch := by
       intro work enabled
       obtain ⟨k, some_⟩ := Classical.not_forall.mp quiet
       obtain ⟨signal, queued⟩ := Option.ne_none_iff_exists'.mp some_
-      obtain ⟨k, signal, rfl, _⟩ := (mem_enabled_signal queued).mp (rootlessS.listed enabled)
+      obtain ⟨k, signal, rfl, _⟩ := (mem_enabled_signal queued).mp (aloneS.listed enabled)
       exact ⟨_, _, _, rfl⟩
     obtain ⟨k, signal, batch, rfl⟩ := signal_ enabled
     obtain ⟨k', signal', batch', rfl⟩ := signal_ enabled'
-    have queued := mem_enabledUnits (rootlessS.listed enabled)
-    have queued' := mem_enabledUnits (rootlessS.listed enabled')
+    have queued := mem_enabledUnits (aloneS.listed enabled)
+    have queued' := mem_enabledUnits (aloneS.listed enabled')
     have keys : k ≠ k' := by
       rintro rfl
-      obtain ⟨_, _, named, _⟩ := (mem_enabled_signal queued).mp (rootlessS.listed enabled)
-      obtain ⟨_, _, named', _⟩ := (mem_enabled_signal queued').mp (rootlessS.listed enabled')
+      obtain ⟨_, _, named, _⟩ := (mem_enabled_signal queued).mp (aloneS.listed enabled)
+      obtain ⟨_, _, named', _⟩ := (mem_enabled_signal queued').mp (aloneS.listed enabled')
       cases named; cases named'
       cases Option.some.inj (queued.symm.trans queued')
       exact apart rfl
-    have batches := heads_apart rootlessS enabled enabled' keys
+    have batches := heads_apart aloneS enabled enabled' keys
     obtain ⟨spot, spotted⟩ := spotted_batches steps started batched pre (free pre batches ⟨_, _, _, enabled, rfl⟩ ⟨_, _, _, enabled', rfl⟩)
       ⟨_, _, ⟨⟨k, rfl, rfl⟩, _, queued⟩, ⟨k', rfl, rfl⟩, _, queued'⟩
-    exact pairing_of_spotted steps started sorted fit kinds pre distinct rootless spotted rfl rfl (.batch queued) (.batch queued') enabled enabled' (unrun d s ⟨log', reach⟩)
+    exact pairing_of_spotted steps started sorted fit kinds pre distinct alone spotted rfl rfl (.batch queued) (.batch queued') enabled enabled' (unrun d s ⟨log', reach⟩)
       (strangers pre apart enabled enabled' (.batch queued) (.batch queued'))
 
 end Kernel.Proofs.Concurrency.Equal

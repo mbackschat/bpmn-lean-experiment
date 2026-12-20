@@ -189,7 +189,7 @@ theorem supplied_of_sown {inv : State → Prop} {ι : Type} {K : ι → Cover} {
   refine supplied_of_turns lawful fit kinds sorted holds turns keyed rivals unrun ?_
   intro d log' s g own own' spot work work' pre apart enabled enabled' bursts bursts'
   have unrunS : EnabledUnrun s d := unrun _ _ ⟨_, pre.reaches⟩
-  obtain ⟨one, other, oneBurst, otherBurst, foes⟩ := bursts_of_enabled enabled enabled' apart (fit _ (held pre)).settled.formed.distinct (fit _ (held pre)).rootless
+  obtain ⟨one, other, oneBurst, otherBurst, foes⟩ := bursts_of_enabled enabled enabled' apart (fit _ (held pre)).settled.formed.distinct (fit _ (held pre)).alone
   cases oneBurst.unique bursts
   cases otherBurst.unique bursts'
   exact sown.strangers turns keyed pre bursts bursts' (active_of_enabled enabled unrunS) (active_of_enabled enabled' unrunS) foes

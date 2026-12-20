@@ -38,26 +38,6 @@ theorem Ready.stands {work : Enabled} {s : State} (ready : Ready work s) : Stand
   | token => exact ready
   | idle => exact ready.2.1
 
-/-- No group root is queued (DC30: a Multi-Instance body's finish or a compensation run's readiness). The closure relation
-offers a queued group root beside a draining batch (`rootFirst`, B8) and drains no batch after one (`ClosureUnit.draining`,
-M15); a burst here runs its batch uninterrupted, which the relation does only where no group root is queued. -/
-def Rootless (s : State) : Prop := ∀ k signal, s.queuedSignals[k]? = some signal → Laws.Step.groupRoot k = false
-
-theorem rootFirst_rootless {s : State} (rootless : Rootless s) : rootFirst s = [] := by
-  unfold rootFirst
-  split
-  · rename_i u sig first
-    rw [rootless u sig (Laws.Step.firstBreadth_mem first)]; rfl
-  · rfl
-
-theorem offered_rootless {s : State} (rootless : Rootless s) {d : Option UnitKey} {idle : List ScopeOccurrence} {work : Enabled} :
-    work ∈ enabledUnits s d idle ++ rootFirst s ↔ work ∈ enabledUnits s d idle := by
-  rw [rootFirst_rootless rootless, List.append_nil]
-
-theorem Rootless.listed {ctx : Ctx} {s : State} (rootless : Rootless s) {d : Option UnitKey} {work : Enabled}
-    (enabled : actEnabled Registry.hooks ctx d (.unit work) s) : work ∈ enabledUnits s d (idleChecks s) :=
-  (offered_rootless rootless).mp enabled.2
-
 /-- A unit `fire` offers that is no signal is one `Step.enabledUnits` lists: `rootFirst` offers only a signal. -/
 theorem listed_unsignalled {s : State} {d : Option UnitKey} {idle : List ScopeOccurrence} {work : Enabled}
     (member : work ∈ enabledUnits s d idle ++ rootFirst s) (unsignalled : ∀ k signal b, work ≠ .signal k signal b) :
@@ -79,6 +59,48 @@ theorem offered_signal {s : State} {d : Option UnitKey} {idle : List ScopeOccurr
     cases named
     exact ⟨mem_offered member, rfl⟩
 
+/-- A queued group root (DC30: a Multi-Instance body's finish or a compensation run's readiness) is the only queued signal.
+The closure relation offers a queued group root beside a draining batch (`rootFirst`, B8) and drains no batch after one
+(`ClosureUnit.draining`, M15); a burst here runs its batch uninterrupted, which the relation does where a root stands alone, since
+then the root it offers is one `Step.enabledUnits` lists and no root stands beside a signal of another burst. A compensation
+run's readiness breaks it: it is queued beside the rest of a batch of handler begins and preempts it. -/
+def RootAlone (s : State) : Prop :=
+  ∀ k signal, s.queuedSignals[k]? = some signal → Laws.Step.groupRoot k = true → ∀ k' signal', s.queuedSignals[k']? = some signal' → k' = k
+
+theorem rootFirst_listed {s : State} (alone : RootAlone s) {d : Option UnitKey} {idle : List ScopeOccurrence} {work : Enabled}
+    (rooted : work ∈ rootFirst s) : work ∈ enabledUnits s d idle := by
+  obtain ⟨u, sig, rfl, first, root⟩ := mem_rootFirst rooted
+  have queued := Laws.Step.firstBreadth_mem first
+  refine (mem_enabled_signal queued).mpr ⟨u, sig, rfl, ⟨queued, fun k other queued' _ => ?_⟩, fun b same unspent => ?_⟩
+  · rw [alone u sig queued root k other queued']; exact Laws.Step.breadth_irrefl u
+  · simp only [Spent, Classical.not_forall, Classical.not_not] at unspent
+    obtain ⟨k, other, queued', named⟩ := unspent
+    rw [alone u sig queued root k other queued'] at named; exact named
+
+theorem offered_alone {s : State} (alone : RootAlone s) {d : Option UnitKey} {idle : List ScopeOccurrence} {work : Enabled} :
+    work ∈ enabledUnits s d idle ++ rootFirst s ↔ work ∈ enabledUnits s d idle :=
+  ⟨fun member => (List.mem_append.mp member).elim id (rootFirst_listed alone), List.mem_append_left _⟩
+
+theorem RootAlone.listed {ctx : Ctx} {s : State} (alone : RootAlone s) {d : Option UnitKey} {work : Enabled}
+    (enabled : actEnabled Registry.hooks ctx d (.unit work) s) : work ∈ enabledUnits s d (idleChecks s) :=
+  (offered_alone alone).mp enabled.2
+
+theorem find_alone {s : State} (alone : RootAlone s) {d : Option UnitKey} {idle : List ScopeOccurrence} (p : Enabled → Bool) :
+    (enabledUnits s d idle ++ rootFirst s).find? p = (enabledUnits s d idle).find? p := by
+  rw [List.find?_append]
+  cases found : (enabledUnits s d idle).find? p with
+  | some _ => rfl
+  | none =>
+    simp only [Option.none_or]
+    exact List.find?_eq_none.mpr fun work rooted named => List.find?_eq_none.mp found work (rootFirst_listed alone rooted) named
+
+/-- A signal queued beside another is no group root. -/
+theorem unrooted_beside {s : State} (alone : RootAlone s) {k k' : UnitKey} {signal signal' : Signal} (queued : s.queuedSignals[k]? = some signal)
+    (queued' : s.queuedSignals[k']? = some signal') (apart : k' ≠ k) : Laws.Step.groupRoot k = false := by
+  cases root : Laws.Step.groupRoot k with
+  | false => rfl
+  | true => exact absurd (alone k signal queued root k' signal' queued') apart
+
 /-- Only a signal drains, and the batch it drains is its key's. -/
 theorem act_drains {work : Enabled} {batch : UnitKey} (drains : Act.drains (.unit work) = some batch) :
     ∃ key signal b, work = .signal key signal b ∧ batch = batchOf key := by
@@ -91,17 +113,17 @@ theorem act_drains {work : Enabled} {batch : UnitKey} (drains : Act.drains (.uni
   | token => cases drains
   | idle => cases drains
 
-/-- A queued signal that is no group root drains its batch. -/
-theorem drains_rootless {s : State} (rootless : Rootless s) {key : UnitKey} {signal : Signal} (queued : s.queuedSignals[key]? = some signal) :
+/-- A signal that is no group root drains its batch. -/
+theorem drains_unrooted {key : UnitKey} {signal : Signal} (unrooted : Laws.Step.groupRoot key = false) :
     Act.drains (.unit (.signal key signal (batchOf key))) = some (batchOf key) := by
-  simp only [Act.drains, ClosureUnit.draining, rootless key signal queued, Bool.false_eq_true, ite_false]
+  simp only [Act.drains, ClosureUnit.draining, unrooted, Bool.false_eq_true, ite_false]
 
 /-- What every state of two bursts holds. -/
 structure Fit (program : Program) (s : State) : Prop where
   settled : Settled program s
   nested : NestedKey program s
   called : CalledOnce s
-  rootless : Rootless s
+  alone : RootAlone s
 
 /-- **What one unit owes**, of itself: what it runs is local at a footprint its effect tells of, sound and exposed against every
 account it lies in; where it reads the same it lies and ends the same; it goes on, or removes everything that stands. -/
@@ -345,7 +367,7 @@ theorem enabled_ready {work : Enabled} {a : State} (kinds : ∀ i, UnitKind ctx 
 
 theorem bursts_side (lawful : Lawful ctx.program) (fit : ∀ s, inv s → Fit ctx.program s) (kinds : ∀ i, UnitKind ctx inv (K i)) (at_ : inv s)
     (parted : Parted' ctx.program one other) (first : Bursting ctx inv K d s x one other) (two : Bursting ctx inv K d s y other one)
-    (enabledX : actEnabled Registry.hooks ctx d x s) :
+    (enabledX : actEnabled Registry.hooks ctx d x s) (enabledY : actEnabled Registry.hooks ctx d y s) :
     Confluent.Side (reg ctx) d s inv (one.Mine K other) (other.Mine K one) (Drained one.batches) (Drained other.batches) where
   keeps := by
     rintro m u a at' ⟨i, work, key, rfl, lies, _⟩ ran
@@ -364,7 +386,7 @@ theorem bursts_side (lawful : Lawful ctx.program) (fit : ∀ s, inv s → Fit ct
       intro work member
       obtain ⟨key, sig, rfl, head, drains⟩ := (mem_enabled_signal queued).mp member
       have inside : one.batches (batchOf key) := by
-        rcases first.whole with all | ⟨k0, _, _, only, batch⟩
+        rcases first.whole with all | ⟨k0, _, queued0, only, batch⟩
         · exact all some_ goes burst _ _ head.queued
         · have last : after (reg ctx) d us = some (batchOf k0) := by
             cases burst with
@@ -375,26 +397,35 @@ theorem bursts_side (lawful : Lawful ctx.program) (fit : ∀ s, inv s → Fit ct
               have batched := batch ⟨i, work, key, rfl, rest⟩
               obtain ⟨k', theirs⟩ := two.some_
               have ready := (kinds i).ready (rest.1 k' theirs)
-              have rootless := (fit _ (burst_keeps kinds before two.some_ at_)).rootless
+              have keyed := (kinds i).keyed (rest.1 k' theirs)
+              have alone := (fit _ (burst_keeps kinds before two.some_ at_)).alone
               cases work with
               | signal key' sig b =>
                 obtain ⟨queuedW, named⟩ := ready
                 subst named
                 simp only [Enabled.batch?] at batched
                 simp only [reg, system]
-                rw [drains_rootless rootless queuedW, batched]
+                -- The other burst's signal stands queued beside this one, which is therefore no group root.
+                obtain ⟨j, workY, keyY, rfl, liesY, ⟨-, keysY⟩, batchesY⟩ := two.first
+                obtain ⟨ky, sy, rfl, headY, -⟩ := (mem_enabled_signal queued0).mp ((offered_alone (fit s at_).alone).mp enabledY.2)
+                have keyedY := (kinds j).keyed (liesY _ rest.2.1.1)
+                have stays := burst_foreign kinds first two.some_ .nil .nil before at_ ky (batchesY _ rfl)
+                have unrooted := unrooted_beside alone queuedW (stays.trans headY.queued) fun same => by
+                  simp only [Keyed] at keyed keyedY
+                  exact parted.keys _ rest.2.1.2 (keyed ▸ same ▸ keyedY ▸ keysY)
+                rw [drains_unrooted unrooted, batched]
               | token => cases batched
               | idle => cases batched
           have same := only _ within
           rw [drains _ last fun spent => spent _ _ queued same, ← same]; exact within
       obtain ⟨inK, i, lies⟩ := first.lies some_ goes burst _ _ head.queued inside
       exact ⟨i, _, key, rfl, lies, inK, fun batch same => by cases same; exact inside⟩
-    have rootless := (fit a (burst_keeps kinds burst two.some_ at_)).rootless
+    have alone := (fit a (burst_keeps kinds burst two.some_ at_)).alone
     refine ⟨?_, fun u enabled => ?_⟩
     · obtain ⟨work, member⟩ := List.exists_mem_of_ne_nil _ nonempty
       exact ⟨.unit work, running, List.mem_append_left _ member⟩
     · cases u with
-      | unit work => exact mine _ ((offered_rootless rootless).mp enabled.2)
+      | unit work => exact mine _ ((offered_alone alone).mp enabled.2)
       | round | finish => exact absurd enabled.2.1 nonempty
   lifts := by
     intro us a vs b m v some_ open_ goes burst over goes' burst' across along theirs enabled
@@ -406,7 +437,7 @@ theorem bursts_side (lawful : Lawful ctx.program) (fit : ∀ s, inv s → Fit ct
     by_cases signalled : ∃ (k : UnitKey) (signal : Signal), b.queuedSignals[k]? = some signal
     · -- A signal is a head where it was one: no signal of its batch came or went.
       obtain ⟨_, _, queued⟩ := signalled
-      obtain ⟨k, signal, rfl, head, drains⟩ := (mem_enabled_signal queued).mp ((offered_rootless (fit b atB).rootless).mp enabled.2)
+      obtain ⟨k, signal, rfl, head, drains⟩ := (mem_enabled_signal queued).mp ((offered_alone (fit b atB).alone).mp enabled.2)
       have within : other.batches (batchOf k) := inB _ rfl
       have there : m.queuedSignals[k]? = some signal := (same k within).trans head.queued
       refine ⟨running, List.mem_append_left _ ((mem_enabled_signal there).mpr ⟨k, signal, rfl, ⟨there, fun k' other queued' sibling =>
@@ -444,7 +475,7 @@ theorem duel_of_pairing (lawful : Lawful ctx.program) (fit : ∀ s, inv s → Fi
     ∃ mixed mine theirs rested rested', Confluent.Duel (reg ctx) d s x y mixed mine theirs rested rested' := by
   obtain ⟨one, other, parted, first, two⟩ := pairing
   refine ⟨inv, one.Mine K other, other.Mine K one, Drained one.batches, Drained other.batches, at_, first.first, two.first,
-    bursts_side lawful fit kinds at_ parted first two enabledX, bursts_side lawful fit kinds at_ parted.symm two first enabledY, ?_⟩
+    bursts_side lawful fit kinds at_ parted first two enabledX enabledY, bursts_side lawful fit kinds at_ parted.symm two first enabledY enabledX, ?_⟩
   intro us a vs b m some_ some' goes goes' burst burst' over over' across along u
   have atA := burst_keeps kinds burst two.some_ at_
   have atB := burst_keeps kinds burst' first.some_ at_
@@ -490,7 +521,7 @@ section Schedules
 variable {ctx : Ctx} {inv : State → Prop} {ι : Type} {K : ι → Cover}
 
 /-- What the system runs, the closure relation runs. -/
-theorem fire_of_act {d : Option UnitKey} {act : Act} {s t : State} (distinct : Distinct s) (rootless : Rootless s) (enabled : actEnabled Registry.hooks ctx d act s)
+theorem fire_of_act {d : Option UnitKey} {act : Act} {s t : State} (distinct : Distinct s) (alone : RootAlone s) (enabled : actEnabled Registry.hooks ctx d act s)
     (ran : actRun Registry.hooks ctx act s = some t) :
     ∃ unit keys, fire Registry.hooks ctx d unit s = some (.ok (keys, t)) ∧ unit.draining = act.drains ∧ ∀ work, act = .unit work → Paired.itemOf unit = some (itemAt work) := by
   have worked : ∀ (unit : ClosureUnit) work, act = .unit work → unit.names work = true → unit.draining = act.drains → Paired.itemOf unit = some (itemAt work) →
@@ -499,9 +530,9 @@ theorem fire_of_act {d : Option UnitKey} {act : Act} {s t : State} (distinct : D
         (runEnabled Registry.hooks ctx found s).map fun (key, after) => ([key], { after with reporting := [] })) →
       ∃ unit keys, fire Registry.hooks ctx d unit s = some (.ok (keys, t)) ∧ unit.draining = act.drains ∧ ∀ work, act = .unit work → Paired.itemOf unit = some (itemAt work) := by
     rintro unit work rfl named drains itemed only fires
-    rw [rootFirst_rootless rootless, List.append_nil] at fires
+    rw [find_alone alone] at fires
     cases found : (enabledUnits s d (idleChecks s)).find? unit.names with
-    | none => exact absurd named (by simpa using List.find?_eq_none.mp found work ((offered_rootless rootless).mp enabled.2))
+    | none => exact absurd named (by simpa using List.find?_eq_none.mp found work ((offered_alone alone).mp enabled.2))
     | some other =>
       obtain rfl := only other (List.mem_of_find?_eq_some found) (List.find?_some found)
       simp only [actRun, unitRun] at ran
@@ -511,7 +542,7 @@ theorem fire_of_act {d : Option UnitKey} {act : Act} {s t : State} (distinct : D
       | ok pair => rw [made] at ran fires; cases ran; exact ⟨unit, _, fires, drains, fun _ same => by cases same; exact itemed⟩
   cases act with
   | unit work =>
-    have member := (offered_rootless rootless).mp enabled.2
+    have member := (offered_alone alone).mp enabled.2
     cases work with
     | signal key signal batch =>
       have queued := mem_enabledUnits member
@@ -555,11 +586,11 @@ theorem fire_of_act {d : Option UnitKey} {act : Act} {s t : State} (distinct : D
         | error => rw [fired] at ran; cases ran
         | ok pair =>
           rw [fired] at ran; cases ran
-          exact ⟨.round, pair.1, by simp [fire, enabled.2.1, rootFirst_rootless rootless, ready, fired], rfl, fun _ same => by cases same⟩
+          exact ⟨.round, pair.1, by simp [fire, enabled.2.1, rootFirst_nil enabled.2.1, ready, fired], rfl, fun _ same => by cases same⟩
   | finish =>
     simp only [actRun] at ran
     have ran := toOption_some ran
-    exact ⟨.finish, _, by simp only [fire, enabled.2.1, rootFirst_rootless rootless, List.append_nil, enabled.2.2.1, enabled.2.2.2, List.isEmpty_nil, Bool.and_true, ite_true, ran]; rfl, rfl, fun _ same => by cases same⟩
+    exact ⟨.finish, _, by simp only [fire, enabled.2.1, rootFirst_nil enabled.2.1, List.append_nil, enabled.2.2.1, enabled.2.2.2, List.isEmpty_nil, Bool.and_true, ite_true, ran]; rfl, rfl, fun _ same => by cases same⟩
 
 /-- A state the closure relation reaches, under what drains there. -/
 def Reached (ctx : Ctx) (log : RunLog) (start : State) (d : Option UnitKey) (s : State) : Prop :=
@@ -589,7 +620,7 @@ theorem schedules_agree (lawful : Lawful ctx.program) (fit : ∀ s, inv s → Fi
     ∃ last, outcome = .ok (committed.1, last) := by
   refine runs_agree (good := Reached ctx log start) ?_ ?_ ⟨_, .refl _ _ _⟩ run other
   · rintro d u s m ⟨log', reach⟩ enabled ran
-    obtain ⟨unit, keys, fired, drains, _⟩ := fire_of_act (fit s (holds _ _ ⟨_, reach⟩)).settled.formed.distinct (fit s (holds _ _ ⟨_, reach⟩)).rootless enabled ran
+    obtain ⟨unit, keys, fired, drains, _⟩ := fire_of_act (fit s (holds _ _ ⟨_, reach⟩)).settled.formed.distinct (fit s (holds _ _ ⟨_, reach⟩)).alone enabled ran
     exact ⟨_, drains ▸ reaches_snoc reach enabled.1 fired⟩
   · intro d s x y reached enabledX enabledY apart
     obtain ⟨work, work', rfl, rfl⟩ := works_of_both enabledX enabledY apart

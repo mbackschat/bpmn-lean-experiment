@@ -310,28 +310,28 @@ theorem enabled_unique {work work' : Enabled} (distinct : Distinct s) (one : wor
 
 /-- Two units enabled together start two bursts that share no item and no batch. -/
 theorem bursts_of_enabled {work work' : Enabled} (enabled : actEnabled Registry.hooks ctx d (.unit work) s) (enabled' : actEnabled Registry.hooks ctx d (.unit work') s) (apart : work ≠ work')
-    (distinct : Distinct s) (rootless : Rootless s) :
+    (distinct : Distinct s) (alone : RootAlone s) :
     ∃ own own', Bursts s (itemAt work) own ∧ Bursts s (itemAt work') own' ∧ ∀ x y, own x → own' y → Active s x → Active s y → x ≠ y ∧ ¬ Mates s x y := by
   by_cases quiet : ∀ k : UnitKey, s.queuedSignals[k]? = none
   · refine ⟨_, _, .drain quiet, .drain quiet, fun x y inX inY activeX activeY => ?_⟩
     have dead : ∀ k, ¬ Active s (.signal k) := fun k ⟨_, queued⟩ => by rw [quiet k] at queued; cases queued
     obtain rfl := inX.resolve_right fun ⟨k, same⟩ => dead k (same ▸ activeX)
     obtain rfl := inY.resolve_right fun ⟨k, same⟩ => dead k (same ▸ activeY)
-    exact ⟨fun same => apart (enabled_unique distinct (rootless.listed enabled) (rootless.listed enabled') same), fun ⟨_, _, _, ⟨k, same, _⟩, _⟩ => dead k (same ▸ activeX)⟩
+    exact ⟨fun same => apart (enabled_unique distinct (alone.listed enabled) (alone.listed enabled') same), fun ⟨_, _, _, ⟨k, same, _⟩, _⟩ => dead k (same ▸ activeX)⟩
   · have signal_ : ∀ {work}, actEnabled Registry.hooks ctx d (.unit work) s → ∃ k signal batch, work = .signal k signal batch := by
       intro work enabled
       obtain ⟨k, some_⟩ := Classical.not_forall.mp quiet
       obtain ⟨signal, queued⟩ := Option.ne_none_iff_exists'.mp some_
-      obtain ⟨k, signal, rfl, _⟩ := (mem_enabled_signal queued).mp (rootless.listed enabled)
+      obtain ⟨k, signal, rfl, _⟩ := (mem_enabled_signal queued).mp (alone.listed enabled)
       exact ⟨_, _, _, rfl⟩
     obtain ⟨k, signal, batch, rfl⟩ := signal_ enabled
     obtain ⟨k', signal', batch', rfl⟩ := signal_ enabled'
-    have queued := mem_enabledUnits (rootless.listed enabled)
-    have queued' := mem_enabledUnits (rootless.listed enabled')
-    have batches := heads_apart rootless enabled enabled' fun same => by
+    have queued := mem_enabledUnits (alone.listed enabled)
+    have queued' := mem_enabledUnits (alone.listed enabled')
+    have batches := heads_apart alone enabled enabled' fun same => by
       subst same
-      obtain ⟨_, _, named, _⟩ := (mem_enabled_signal queued).mp (rootless.listed enabled)
-      obtain ⟨_, _, named', _⟩ := (mem_enabled_signal queued').mp (rootless.listed enabled')
+      obtain ⟨_, _, named, _⟩ := (mem_enabled_signal queued).mp (alone.listed enabled)
+      obtain ⟨_, _, named', _⟩ := (mem_enabled_signal queued').mp (alone.listed enabled')
       cases named; cases named'
       cases Option.some.inj (queued.symm.trans queued')
       exact apart rfl
@@ -358,11 +358,11 @@ theorem supplied_of_turns (lawful : Lawful ctx.program) (fit : ∀ s, inv s → 
     fun derived => holds _ _ ⟨_, derived.reaches⟩
   have distinct : ∀ {d' log' a ga}, Derived Registry.hooks ctx (gathered fans base) none log { start with reporting := [] } ((gathered fans base).start { start with reporting := [] }) d' log' a ga → Distinct a :=
     fun derived => (fit _ (holds' derived)).settled.formed.distinct
-  have rootless : ∀ {d' log' a ga}, Derived Registry.hooks ctx (gathered fans base) none log { start with reporting := [] } ((gathered fans base).start { start with reporting := [] }) d' log' a ga → Rootless a :=
-    fun derived => (fit _ (holds' derived)).rootless
-  obtain ⟨own, own', bursts, bursts', foes⟩ := bursts_of_enabled enabled enabled' apart (distinct pre) (rootless pre)
+  have alone : ∀ {d' log' a ga}, Derived Registry.hooks ctx (gathered fans base) none log { start with reporting := [] } ((gathered fans base).start { start with reporting := [] }) d' log' a ga → RootAlone a :=
+    fun derived => (fit _ (holds' derived)).alone
+  obtain ⟨own, own', bursts, bursts', foes⟩ := bursts_of_enabled enabled enabled' apart (distinct pre) (alone pre)
   obtain ⟨spot, spotted⟩ := turns.spotted lawful fit kinds sorted keyed rivals holds' pre bursts bursts' (active_of_enabled enabled unrunS) (active_of_enabled enabled' unrunS) foes
-  exact pairing_of_spotted turns.steps turns.started sorted fit kinds pre distinct rootless spotted rfl rfl bursts bursts' enabled enabled' unrunS (strangers pre apart enabled enabled' bursts bursts')
+  exact pairing_of_spotted turns.steps turns.started sorted fit kinds pre distinct alone spotted rfl rfl bursts bursts' enabled enabled' unrunS (strangers pre apart enabled enabled' bursts bursts')
 
 end Drain
 
