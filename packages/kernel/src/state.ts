@@ -110,7 +110,7 @@ export { busyMark, busyUnmark, idleReport, idleReportedScopes, idleSeedOf, occur
 import { reachKey, ReachKeyTag, type ReachEntry, type ReachIndex, reachMark, reachUnmark } from "./state/reach.js";
 export { reachKey, reachKeyParts, reachKeys, ReachKeyTag, type ReachEntry, type ReachIndex, type ReachKey, reachMark, reachUnmark } from "./state/reach.js";
 export { heldReach, parkedReach, runReach, suspendedReach } from "./state/slots.js";
-import { type ActivationSlot, type ClaimSlot, ClaimSlotTag, compareActivationSlot, compareOccurrenceKey, type IssuingUnit, type IssueTable, issuerFor, issuerUnit, seedUnit } from "./state/issue.js";
+import { type ActivationSlot, type ClaimSlot, ClaimSlotTag, compareActivationSlot, compareOccurrenceKey, type IssuingUnit, type IssueTable, issuerOfRun, seedUnit } from "./state/issue.js";
 import {
   compareItemKey, insertItem, type ItemKey, itemAt, itemKeyText, inOpenOrder, itemList, ItemRole, itemsInOrder, type OpenItem, type OpenItems, openItemsOf, sameItemKey,
   type ItemSite, ItemSiteTag, siteRole, waitSite,
@@ -133,7 +133,7 @@ export {
   activationRoleSpelled,
 } from "./state/key.js";
 export {
-  type ActivationSlot, type ClaimSlot, ClaimSlotTag, compareActivationSlot, compareClaimSlot, compareIssuePlace, compareOccurrenceKey, committedScope, finishUnit, idleUnit, type Issued, type IssuingUnit, issuerFor, issuerUnit,
+  type ActivationSlot, type ClaimSlot, ClaimSlotTag, compareActivationSlot, compareClaimSlot, compareIssuePlace, compareOccurrenceKey, committedScope, finishUnit, idleUnit, type Issued, type IssuingUnit,
   type IssueTable, issueNotAfter, issuerOf, type ListenerHolder, ListenerHolderTag, listenerKey, occurrenceFresh, positionOutsideIssueTable, positionUnit, offerBase, offerUnit, readyUnit, scopeFresh, seedUnit,
 } from "./state/issue.js";
 export {
@@ -160,6 +160,22 @@ export {
 } from "./state/signal.js";
 
 /** Record the Error that began the handler the root now ends with, or that none did: the one writer of `handledError`. */
+/**
+ * The unit `state` issues under: the running micro-step's, the seed's between micro-steps (Lean's `State.issuing`).
+ * Declared beside `State`, not in `state/issue.ts`, since Lean's `Kernel.State.Issue` sits below `Kernel.State`.
+ */
+export function issuerUnit(state: State): UnitKey {
+  return state.issuing?.unit ?? seedUnit;
+}
+
+/**
+ * The issuer of the micro-step of `unit` that starts on `state`: its run ordinal in the closure is the number of
+ * transitions the closure journalled before it, since every unit that ran journalled one (`journalDraft`).
+ */
+export function issuerFor(state: State, unit: UnitKey): IssuingUnit {
+  return issuerOfRun(unit, orderedSize(state.transitions));
+}
+
 export function handling(state: State, failure: InstanceFailure | null): State {
   return { ...state, handledError: failure };
 }

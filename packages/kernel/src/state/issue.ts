@@ -14,13 +14,12 @@ import {
   type ScopeSlot, spelledRole, type UnitKey, unitRoot, type UnitRoot, UnitRootTag, type UnitStep, UnitStepTag,
 } from "./key.js";
 import { ListenerEvent } from "./request.js";
-import { orderedGet, type OrderedMap, orderedOfSortedChecked, orderedSize } from "./map.js";
+import { orderedGet, type OrderedMap, orderedOfSortedChecked } from "./map.js";
 /** Re-exported for `parked-order.ts`, as Lean's `Kernel.State.ParkedOrder` sees `Kernel.State.Key` only through this module. */
 export {
   breadthUnitKey, compareOccurrenceId, compareScopeOccurrenceId, type FreshIssue, freshIssue, issueNumber, occurrenceAnchor,
   occurrenceIdParts, type OccurrenceId, type ScopeOccurrenceId, type UnitKey,
 } from "./key.js";
-import type { State } from "../state.js";
 
 /**
  * Lean's `ScopeOccurrenceId.committed?`: `scope` itself, the text of its committed path, when every segment is
@@ -291,19 +290,6 @@ export function positionUnit(issued: IssueTable, issue: Issue): UnitKey {
 
 /** The seed's unit key, which no micro-step runs under: the issuer between micro-steps (`State.issuing`). */
 export const seedUnit: UnitKey = unitRoot({ tag: UnitRootTag.Seed });
-
-/** The unit `state` issues under: the running micro-step's, the seed's between micro-steps (Lean's `State.issuing`). */
-export function issuerUnit(state: State): UnitKey {
-  return state.issuing?.unit ?? seedUnit;
-}
-
-/**
- * The issuer of the micro-step of `unit` that starts on `state`: its run ordinal in the closure is the number of
- * transitions the closure journalled before it, since every unit that ran journalled one (`journalDraft`).
- */
-export function issuerFor(state: State, unit: UnitKey): IssuingUnit {
-  return issuerOfRun(unit, orderedSize(state.transitions));
-}
 
 /** The issuer of the unit `unit`, the `run`th unit its closure ran. */
 export function issuerOfRun(unit: UnitKey, run: number): IssuingUnit {
