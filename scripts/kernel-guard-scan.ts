@@ -79,12 +79,15 @@ export function tokenizeTypeScript(text: string): { tokens: Token[]; comments: M
         i = stopAt;
         continue;
       }
+      // A quote or a regular expression ends at its line's end at the latest, which only JSX text reaches (`Don't`,
+      // `</p>`); the newline is left to the loop, so the line count holds.
       if (c === '"' || c === "'") {
         const start = i;
+        const startLine = line;
         i += 1;
-        while (i < text.length && text[i] !== c) { if (text[i] === "\\") i += 1; i += 1; }
-        tokens.push({ kind: TokenKind.String, text: text.slice(start + 1, i), line, column });
-        i += 1;
+        while (i < text.length && text[i] !== c && text[i] !== "\n") { if (text[i] === "\\") { advanceLines(i + 1, i + 2); i += 1; } i += 1; }
+        tokens.push({ kind: TokenKind.String, text: text.slice(start + 1, i), line: startLine, column });
+        if (text[i] === c) i += 1;
         continue;
       }
       if (c === "`") {
@@ -119,13 +122,15 @@ export function tokenizeTypeScript(text: string): { tokens: Token[]; comments: M
         i += 1;
         let inClass = false;
         while (i < text.length && (text[i] !== "/" || inClass) && text[i] !== "\n") {
-          if (text[i] === "\\") i += 1;
+          if (text[i] === "\\" && text[i + 1] !== "\n") i += 1;
           else if (text[i] === "[") inClass = true;
           else if (text[i] === "]") inClass = false;
           i += 1;
         }
-        i += 1;
-        while (i < text.length && /[a-z]/iu.test(text[i] ?? "")) i += 1;
+        if (text[i] === "/") {
+          i += 1;
+          while (i < text.length && /[a-z]/iu.test(text[i] ?? "")) i += 1;
+        }
         tokens.push({ kind: TokenKind.String, text: text.slice(start, i), line, column });
         continue;
       }

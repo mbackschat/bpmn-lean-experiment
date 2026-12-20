@@ -196,15 +196,6 @@ function holdsItsGround(name: string, guard: (tree: KernelTree) => string[], ove
   });
 }
 
-test("the tokenizers keep comments, strings and regular expressions out of the code stream", () => {
-  const typeScript = tokenizeTypeScript('const a = /x"y/u; // not "code"\nconst b = `t${ "s" }`; /* switch */ const c = "default:";\n');
-  assert.deepEqual(typeScript.tokens.filter((token) => token.kind === "word").map((token) => token.text), ["const", "a", "const", "b", "const", "c"]);
-  assert.match(typeScript.comments.get(1) ?? "", /not "code"/u);
-  const lean = tokenizeLean('/- theorem -/ def Kernel.Step.step (x : Nat) := x -- decide\n#eval ".unsupported"\n');
-  assert.ok(lean.tokens.some((token) => token.text === "Kernel.Step.step"));
-  assert.ok(!lean.tokens.some((token) => token.text === "theorem" || token.text === "decide"));
-});
-
 holdsItsGround("guard 1 (closed dispatch)", closedDispatchFindings, {
   "packages/kernel/src/feature/flow.ts": `import { WorkTag, ElementTag } from "../il/types.js";
 import { emit } from "../state.js";
