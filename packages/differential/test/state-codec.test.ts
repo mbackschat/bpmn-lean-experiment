@@ -8,6 +8,7 @@
 import assert from "node:assert/strict";
 import { after, test } from "node:test";
 
+// guard-exception(16): harness: the TypeScript State codec's round trip (guard 8's exemption); `runStep` only makes states.
 import {
   FailureTag, decodeProgram, decodeState, encodeState, firingStimulusFromJson, runStep,
   type Program, type State, type WireState,

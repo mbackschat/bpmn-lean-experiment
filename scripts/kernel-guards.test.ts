@@ -1001,6 +1001,37 @@ test("guard 16 reads the differential package's unit tests as kernel unit tests,
     /G16: read no unit test of packages\/differential\/test/u);
 });
 
+test("guard 16 lets a differential unit test reach the kernel only under a well-formed mark whose citation exists", () => {
+  const reach = `import { hooks, step } from "@bpmn-lean/kernel";\nstep(hooks);\n`;
+  const marked = (mark: string): string => `// What the test holds.\n// guard-exception(16): ${mark}\n${reach}`;
+  const cited = {
+    "Kernel/Step/Commit.lean": "module\nnamespace Kernel.Step\ndef compact (n : Nat) : Nat := n\nend Kernel.Step\n",
+    "docs/kernel/INVARIANT-CHECK-REGISTER.md": "| code | file |\n|---|---|\n| `ready-run-missing` | `Kernel/Step/Finish.lean` |\n",
+  };
+  const findings = (file: string, text: string): string => unitPairingFindings(fixture({ ...cited, [file]: text })).join("\n");
+  const differential = "packages/differential/test/seeded.test.ts";
+  for (const mark of [
+    "harness: the oracle notices each seeded mutant of a retained witness",
+    "invariant-check `ready-run-missing`: the defensive check against a hook that drops the run",
+    "lean-law Kernel.Step.compact: the commit's compaction of hand-built states",
+  ]) assert.equal(findings(differential, marked(mark)), "", mark);
+  for (const [mark, why] of [
+    ["", /G16 packages\/differential\/test\/seeded\.test\.ts:3: reaches the TypeScript kernel outside[^\n]*malformed guard-exception\(16\) mark/u],
+    ["mutation: the oracle notices each seeded mutant", /malformed guard-exception\(16\) mark/u],
+    ["harness: short", /malformed guard-exception\(16\) mark/u],
+    ["harness Kernel.Step.compact: the oracle notices each seeded mutant", /cites Kernel\.Step\.compact, but a harness mark cites nothing/u],
+    ["invariant-check `no-such-check`: the defensive check against a hook", /cites invariant check "no-such-check", which docs\/kernel\/INVARIANT-CHECK-REGISTER\.md has no row for/u],
+    ["invariant-check: the defensive check against a hook that drops the run", /cites invariant check "", which/u],
+    ["lean-law Kernel.Step.missing: the commit's compaction of hand-built states", /cites Lean law Kernel\.Step\.missing, which no Lean declaration under Kernel carries/u],
+    ["lean-law Step.compact: the commit's compaction of hand-built states", /cites Lean law Step\.compact, which no Lean declaration/u],
+  ] as const) assert.match(findings(differential, marked(mark)), why, mark);
+  assert.match(findings(differential, reach), /seeded\.test\.ts:1: reaches the TypeScript kernel outside[^\n]*cases$/mu, "an unmarked reach");
+  assert.match(findings(differential, `// guard-exception(16): harness: the oracle notices each seeded mutant\n\n${reach}`),
+    /seeded\.test\.ts:3: reaches/u, "a mark parted from the statement by a blank line");
+  assert.match(findings("packages/kernel/test/seeded.test.ts", marked("harness: the oracle notices each seeded mutant of a witness")),
+    /kernel\/test\/seeded\.test\.ts:3: [^\n]*a kernel unit test takes no guard-exception\(16\) mark/u);
+});
+
 holdsItsGround("guard 24 (justified rules)", justifiedRuleFindings, {
   "packages/kernel/src/feature/flow.ts": `// The frozen evaluator orders the arrivals this way.\nexport function gateway(state) { return state; }\n`,
 }, /rule justified by "frozen evaluator"/u);

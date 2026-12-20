@@ -22,6 +22,7 @@ import {
   compareTargetResults,
   foldSynchronousEffects,
 } from "@bpmn-lean/differential";
+// guard-exception(16): harness: the seeded hook and state mutants test that the retained witnesses notice them.
 import {
   FailureTag, recorded, compareScopeOccurrenceId, decodeProgram, elementHeader, failureCode, failureName, hooks, itemKeyText, observationJson,
   insertItem, insertOccurrence, insertScope, itemList, occurrenceList, orderedEntries, orderedInsert, orderedFilter, orderedFind, recountBusy, scopeList, restoreIndexes, scopeParent, step, stimulusFromJson,

@@ -7,6 +7,8 @@ import assert from "node:assert/strict";
 import path from "node:path";
 import { test } from "node:test";
 
+// guard-exception(16): lean-law Kernel.Admission.Flow.broadcasts: the internal function, read from the built kernel;
+// signal-subscriptions/event-subprocess-modes drives it end to end in the paired corpus.
 import { decodeProgram } from "@bpmn-lean/kernel";
 
 import type * as Walk from "../../kernel/src/admission/flow/closure.ts";

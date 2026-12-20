@@ -27,6 +27,8 @@ import {
   compareTargetResults,
   foldSynchronousEffects,
 } from "@bpmn-lean/differential";
+// guard-exception(16): harness: the seeded hook and state mutants test that the retained witnesses notice them; the
+// registered hooks' runs are corpus scenarios the behavior oracle pairs.
 import {
   FailureTag, recorded, LeaveTag, decodeProgram, elementActivity, failureCode, failureName, hooks, leaveFlows, observationJson, occurrenceList,
   itemList, orderedEntries, parkedList, programElement, step, stimulusFromJson,

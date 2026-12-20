@@ -15,6 +15,8 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { test } from "node:test";
 
+// guard-exception(16): lean-law Kernel.Feature.Work.Call.raisedOutputs: the internal function, read from the built kernel;
+// call-exceptional-return/no-carrier-skips-nested-boundary drives it end to end in the paired corpus.
 import { decodeProgram, hooks, scopeList, step, stimulusFromJson } from "@bpmn-lean/kernel";
 import type { State } from "@bpmn-lean/kernel";
 

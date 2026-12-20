@@ -9,6 +9,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+// guard-exception(16): harness: the hosted ingress driver's own kernel binding, the subject compared with the paired
+// `runPopulation` answer.
 import {
   DeploymentOutcomeTag,
   cascadeBound,
