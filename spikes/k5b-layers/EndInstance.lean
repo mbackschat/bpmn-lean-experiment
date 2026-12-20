@@ -386,13 +386,16 @@ theorem endInstance_fits {ctx : Ctx} (unmarked : Laws.State.Unmarked ctx.program
   rw [unitRun_endInstance at_.toResting unmarked unoffered silent unseeded fresh] at ran
   cases ran
   obtain ⟨compact, bound, running⟩ := endRun_indexes (w := w) (status := status) (failure := failure) at_.toResting
-  refine ⟨{ formed, compact, quiet, running, bound, between }, fun child member holder held parent => ?_, fun x y one two name found found' called called' => ?_, fun k signal found => ?_⟩
+  refine ⟨{ formed, compact, quiet, running, bound, between }, fun child member holder held parent => ?_, fun x y one two name found found' called called' => ?_, fun k signal found root k' signal' found' => ?_⟩
   · exact fit.nested child (ended_scopes member) holder (ended_scopes held) parent
   · exact fit.called x y one two name (ended_found found) (ended_found found') called called'
-  · rw [ended_queued signals, Std.ExtTreeMap.getElem?_erase] at found
+  · -- The run only takes its own signal off the queue, so a root it leaves stood alone before.
+    rw [ended_queued signals, Std.ExtTreeMap.getElem?_erase] at found found'
     split at found
     · cases found
-    · exact fit.rootless k signal found
+    split at found'
+    · cases found'
+    exact fit.alone k signal found root k' signal' found'
 
 end K5bLayers.EndInstance
 
