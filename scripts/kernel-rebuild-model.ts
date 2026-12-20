@@ -247,6 +247,23 @@ export const ilRecordPaths: readonly string[] = [
   "Kernel/IL/Types.lean", "Kernel/IL/Types/", "packages/kernel/src/il/types.ts", "packages/kernel/src/il/types/",
 ];
 
+/** The hub modules of guard 15 and their sub-modules, by path, in both languages: `IL.Types`, `State`, `Hooks`, and the
+ * laws modules of `State` and `Hooks`. */
+export const hubPaths: readonly string[] = ["Kernel/IL/Types", "Kernel/State", "Kernel/Hooks", "Kernel/Laws/State", "Kernel/Laws/Hooks",
+  "packages/kernel/src/il/types", "packages/kernel/src/state", "packages/kernel/src/hooks"];
+
+/**
+ * Guard 15's hub clause: every edit to a hub is a shape edit (owner decision, 2026-12-05), so a commit that touches a hub
+ * module or one of its sub-modules is scoped `kernel-shape`, an edit to a comment alone included.
+ */
+export function hubEditScopeFindings(commits: readonly Commit[]): string[] {
+  return commits.flatMap((commit) => {
+    if (commitScope(commit.subject) === "kernel-shape") return [];
+    const edited = commit.files.filter((file) => hubPaths.some((hub) => file === `${hub}.lean` || file === `${hub}.ts` || file.startsWith(`${hub}/`)));
+    return edited.length === 0 ? [] : [`G15 ${commit.sha.slice(0, 8)} ${commit.subject}: edits a hub outside a kernel-shape commit (${edited.join(", ")})`];
+  });
+}
+
 /** Guard 9's failing half: a commit that edits an IL record file and is not scoped `kernel-shape`, with no exemption. */
 export function ilRecordScopeFindings(commits: readonly Commit[]): string[] {
   return commits.flatMap((commit) => {

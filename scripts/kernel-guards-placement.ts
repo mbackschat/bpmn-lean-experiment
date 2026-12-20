@@ -631,8 +631,15 @@ export function kernelOptionFindings(tree: KernelTree): string[] {
   return findings;
 }
 
-const pastAuthority = /\bbaselines?\b|frozen evaluator|old (?:evaluator|implementation)|previous implementation|legacy\b/iu;
-const citedAuthority = /§\s?\d|BPMN 2\.0\.2|\bCIB-[A-Z]+-\d+\b/u;
+// A past implementation or a past answer as the reason: the nouns exclude "version" and "run", which name deployments
+// and job runs in the kernel's own domain.
+const pastAuthority = new RegExp([
+  String.raw`\bbaselines?\b|frozen evaluator|\blegacy\b|\bused to\b`,
+  String.raw`\b(?:earlier|former|previous|old|prior|original)\s+(?:kernel|evaluator|implementation|engine|core|code|behaviou?r|interpreter|runtime|answer|result)s?\b`,
+  String.raw`\bas (?:the )?(?:earlier|former|previous|old|prior) \w+ (?:did|does)\b`,
+  String.raw`\bmatch(?:es|ed|ing)? (?:CIB(?:'s|’s)? |the oracle(?:'s|’s)? |the retained |the recorded |a past |the past )(?:answer|result|output|observation|run)s?\b`,
+].join("|"), "iu");
+const citedAuthority = /§\s?\d|BPMN 2\.0\.2|\bCIB-[A-Z]+-\d+\b|\b(?:R-\d+|PD\d+|DC\d+|KD\d+)\b/u;
 
 /** The contiguous comment block holding `line`, so a citation on a neighbouring comment line still counts. */
 function commentBlock(source: Source, line: number): string {
