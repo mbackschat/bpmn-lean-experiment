@@ -28,14 +28,12 @@ import {
   programProcessChildren,
   programElement,
   programInCalledProcess,
-  programItemScope,
   programProcessOf,
   programSiblings,
   scopeKindStart,
   throwView,
   triggerCondition,
   triggerView,
-  UndeclaredWrite,
   UnhandledError,
   workCall,
   type Boundary,
@@ -49,7 +47,7 @@ import {
 } from "../../il/types.js";
 import { conditionNames, footprint, joined, type Footprint } from "../../il/footprint.js";
 import {
-  armingReads, beginReads, callInputs, expressionReads, heldLoopReads, mappingReads, meets, multiInstanceItemUnder, noNames, releaseReads, sourceReads,
+  armingReads, beginReads, callInputs, expressionReads, heldLoopReads, mappingReads, meets, noNames, releaseReads, sourceReads,
   union, type NameSet,
 } from "../../il/reads.js";
 import { begunInside, continuing, flowTargets, leaving, routing } from "../flow.js";
@@ -598,34 +596,20 @@ export function mayMakeTrue(program: Program, written: NameSet, visit: Visit): b
 }
 
 /**
- * The name a loop of `element` installs in each instance before its work arrives and no later write can supply again: its
- * item local under the profile's binding (`multiInstanceItemUnder`). A command may delete that local, and a later write of
- * its name lands at the instance root under `UndeclaredWrite.AtInstanceRoot`, or under `refused` at the nearest Scope or
- * process declaring it, making it available again; so the item counts only under `refused` where no process or Scope
- * declares its name.
- */
-export function instanceItems(program: Program, element: Element): string[] {
-  if (program.options.undeclaredWrite === UndeclaredWrite.AtInstanceRoot) return [];
-  const loop = elementEnvelope(element)?.multiInstance ?? null;
-  const item = loop === null ? null : multiInstanceItemUnder(loop, program.options.multiInstanceBinding);
-  return item === null || redeclared(program, item) ? [] : [item];
-}
-
-/** Whether a process or a Scope of `program` declares `name`, so that a write may supply it again once deleted. */
-function redeclared(program: Program, name: string): boolean {
-  return program.variables.includes(name) || program.processes.some((process) => process.variables.includes(name))
-    || programItemScope(program, name) !== null;
-}
-
-/**
  * Whether `element` has a Data Input Association, its envelope's or a Call's, whose source may be unavailable: one that
- * reads a name no loop around it, or of it, installs in every instance before the instance's work arrives (`instanceItems`).
+ * reads a name, since a literal never leaves it unavailable. This is whether an instance's input may hold, distinct
+ * from a held Multi-Instance body's count or collection (`heldLoopReads`). No name counts as present, a loop's item
+ * included, the element's own instance's too: a command may delete it (`removeVariables`) at any wait before the read,
+ * an instance's own `asyncBefore` job included, so the reader may enter the held state; and a write with
+ * `WriteRule.own`, which no `UndeclaredWrite` restricts (`landing`: a delivery's locals through `ctxFrameWrite`, a
+ * Script's `setLocal`, a worker's locals), may land it again, so a write of it may release the reader (third and fourth
+ * K5b reviews, B5-B7: `held-carried-offers` reached, a held framed occurrence without its frame, and a release outside
+ * `holders`, on admitted models; `packages/kernel/test/held-loop-item.test.ts`).
  */
-export function holdsInput(program: Program, element: Element): boolean {
-  const provided = [element, ...ancestors(program, elementHeader(element).parent)].flatMap((scope) => instanceItems(program, scope));
+export function holdsInput(element: Element): boolean {
   return [...(elementEnvelope(element)?.inputs ?? []), ...callInputs(element)].some((mapping) => {
     const reads = sourceReads(mapping.source);
-    return mapping.dialect === MappingDialect.DataAssociation && (reads.all || reads.names.some((name) => !provided.includes(name)));
+    return mapping.dialect === MappingDialect.DataAssociation && (reads.all || reads.names.length > 0);
   });
 }
 
@@ -639,7 +623,7 @@ export function holdsInput(program: Program, element: Element): boolean {
 export function mayHold(program: Program, element: Element): boolean {
   if (elementEnvelope(element) === null) return false;
   const loop = heldLoopReads(program, element);
-  return holdsInput(program, element) || loop.all || loop.names.length > 0;
+  return holdsInput(element) || loop.all || loop.names.length > 0;
 }
 
 /** Every element that may hold (`mayHold`). It reads the program alone, so a walk settles it once and not per visit. */

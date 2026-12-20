@@ -342,7 +342,7 @@ def heldBeside (reading : Reading) (program : Program) (source : ElementId) (ele
         let level := program.siblings fired.header
         !level.any (·.header.id == held.header.id) ||
           (held.header.id == fired.header.id &&
-            (!inner.isEmpty || (((held.envelope?).bind (·.multiInstance)).isSome && holdsInput program held))) ||
+            (!inner.isEmpty || (((held.envelope?).bind (·.multiInstance)).isSome && holdsInput held))) ||
           !levelOnce reading program fired || besideIn program level fired held
     | _, _ => true
   match program.element? source <|> (program.boundary? source).map (·.1) with
@@ -544,7 +544,7 @@ own boundaries are armed while an instance is held. A held occurrence has entere
 which its release does. -/
 def holdsAlone (reading : Reading) (program : Program) (element : Element) : Bool :=
   !runsTwice reading program (program.elements.length + 1) element &&
-    !(((element.envelope?).bind (·.multiInstance)).isSome && holdsInput program element)
+    !(((element.envelope?).bind (·.multiInstance)).isSome && holdsInput element)
 
 /-- Whether `element` is `anchor` or encloses it. -/
 def atOrAround (program : Program) (element anchor : Element) : Bool :=
@@ -555,7 +555,7 @@ def atOrAround (program : Program) (element anchor : Element) : Bool :=
 (`solitary`) and it holds no looping instance apart from its body, so its one occurrence that could hold runs the
 writer instead. -/
 def holdsWriter (reading : Reading) (program : Program) (writer element : Element) : Bool :=
-  solitary reading program element && !(((element.envelope?).bind (·.multiInstance)).isSome && holdsInput program element) &&
+  solitary reading program element && !(((element.envelope?).bind (·.multiInstance)).isSome && holdsInput element) &&
     (ancestors program program.elements.length writer.header.parent).any (·.header.id == element.header.id)
 
 /-- Whether the wakes `left` and `right` can never be pending together, so that no write wakes both, whatever names it

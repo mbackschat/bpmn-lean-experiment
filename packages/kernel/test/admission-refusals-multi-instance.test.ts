@@ -68,9 +68,13 @@ const writesX: [Json[], Json[]] = [[
   scope("N", "embedded", {}, { outputs: [mapping("x", variable("item"), "dataAssociation")] }, "T"),
   start("NS", null, [], "N"), end("NE", "none", "N"),
 ], [flow("n1", "NS", "NE")]];
-/** The Call `C` writing `x` from the item through the called process `Q`, `QS → QE`, which returns in the same closure. */
+/**
+ * The Call `C` writing `x` from a literal copied through the called process `Q`, `QS → QE`, which returns in the same
+ * closure. Its input reads no name: one that reads a name, the instance's item included, may hold (B5,
+ * `held-loop-item.test.ts`), and its release would race the other instances' writes whatever wait precedes it.
+ */
 const callsQ: [Json[], Json[]] = [[
-  activity("C", callWork({ calledElement: text("Q"), inputs: [mapping("din", variable("item"), "dataAssociation")],
+  activity("C", callWork({ calledElement: text("Q"), inputs: [mapping("din", literalValue({ kind: "string", value: "a" }), "dataAssociation")],
     outputs: [mapping("x", variable("din"), "dataAssociation")] }), {}, "T"),
   start("QS"), end("QE"),
 ], [flow("q1", "QS", "QE")]];

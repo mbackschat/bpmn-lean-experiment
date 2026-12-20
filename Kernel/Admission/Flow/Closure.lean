@@ -453,27 +453,19 @@ def mayMakeTrue (program : Program) (written : NameSet) (visit : Visit) : Bool :
     trigger.variableName.all (fun name => written.all || written.names.contains name) &&
       (program.options.conditionalRetrigger == .eachWrite || (expressionReads trigger.condition).meets written)
 
-/-- Whether a process or a Scope of `program` declares `name`, so that a write may supply it again once deleted. -/
-def redeclared (program : Program) (name : String) : Bool :=
-  program.variables.contains name || program.processes.any (·.variables.contains name) || (program.itemScope? name).isSome
-
-/-- The name a loop of `element` installs in each instance before its work arrives and no later write can supply again:
-its item local under the profile's binding (`MultiInstance.itemUnder`). A command may delete that local, and a later
-write of its name lands at the instance root under `UndeclaredWrite.atInstanceRoot`, or under `refused` at the nearest
-Scope or process declaring it, making it available again; so the item counts only under `refused` where no process or
-Scope declares its name. -/
-def instanceItems (program : Program) (element : Element) : List String :=
-  if program.options.undeclaredWrite = .atInstanceRoot then []
-  else ((((element.envelope?).bind (·.multiInstance)).bind (·.itemUnder program.options.multiInstanceBinding))).toList.filter
-    (!redeclared program ·)
-
 /-- Whether `element` has a Data Input Association, its envelope's or a Call's, whose source may be unavailable: one that
-reads a name no loop around it, or of it, installs in every instance before the instance's work arrives (`instanceItems`). -/
-def holdsInput (program : Program) (element : Element) : Bool :=
-  let provided := (element :: ancestors program program.elements.length element.header.parent).flatMap (instanceItems program)
+reads a name, since a literal never leaves it unavailable. This is whether an instance's input may hold, distinct from a
+held Multi-Instance body's count or collection (`heldLoopReads`). No name counts as present, a loop's item included, the
+element's own instance's too: a command may delete it (`removeVariables`) at any wait before the read, an instance's own
+`asyncBefore` job included, so the reader may enter the held state; and a write with `WriteRule.own`, which no
+`UndeclaredWrite` restricts (`Feature.Data.landing`: a delivery's locals through `Ctx.frameWrite`, a Script's
+`setLocal`, a worker's locals), may land it again, so a write of it may release the reader (third and fourth K5b reviews, B5-B7:
+`held-carried-offers` reached, a held framed occurrence without its frame, and a release outside `holders`, on admitted
+models; `packages/kernel/test/held-loop-item.test.ts`). -/
+def holdsInput (element : Element) : Bool :=
   (((element.envelope?.map (·.inputs)).getD []) ++ callInputs element).any fun mapping =>
     decide (mapping.dialect = .dataAssociation) &&
-      ((sourceReads mapping.source).all || (sourceReads mapping.source).names.any (!provided.contains ·))
+      ((sourceReads mapping.source).all || !(sourceReads mapping.source).names.isEmpty)
 
 /-- Whether an occurrence of `element` may wait in the Ready state for an unavailable InputSet (BPMN 2.0.2 §10.4.2), so
 that a later write may release it: an Activity, embedded Sub-Process or Transaction with a Data Input Association whose
@@ -482,7 +474,7 @@ collection reads a name (`heldLoopReads`), since a literal never leaves it unava
 an Activity does (R-24): its interruption ran at its trigger, so its release enters it. -/
 def mayHold (program : Program) (element : Element) : Bool :=
   let loop := heldLoopReads program element
-  element.envelope?.isSome && (holdsInput program element || loop.all || !loop.names.isEmpty)
+  element.envelope?.isSome && (holdsInput element || loop.all || !loop.names.isEmpty)
 
 /-- Every element that may hold (`mayHold`). It reads the program alone, so a walk settles it once and not per visit. -/
 def holders (program : Program) : List Element := program.elements.filter (mayHold program)

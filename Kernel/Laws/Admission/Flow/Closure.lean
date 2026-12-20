@@ -594,52 +594,26 @@ theorem firedVisits_eq {program : Program} {boundary : Boundary} :
 
 /-! ## Releases -/
 
-/-- A name `instanceItems` installs is a loop item by the law (`Laws.Flow.LoopItem`). -/
-theorem loopItem_of_instanceItems {program : Program} {element : Element} {name : String}
-    (installed : name ∈ Kernel.Admission.Flow.instanceItems program element) : Laws.Flow.LoopItem program element name := by
-  unfold Kernel.Admission.Flow.instanceItems at installed
-  split at installed
-  · cases installed
-  · rename_i refused
-    obtain ⟨listed, kept⟩ := List.mem_filter.mp installed
-    obtain ⟨loop, has, item⟩ := Option.bind_eq_some_iff.mp (Option.mem_toList.mp listed)
-    simp only [Kernel.Admission.Flow.redeclared, Bool.not_eq_eq_eq_not, Bool.not_true, Bool.or_eq_false_iff,
-      List.any_eq_false, List.contains_iff_mem, Option.isSome_eq_false_iff, Option.isNone_iff_eq_none] at kept
-    refine ⟨refused, loop, has, item, fun inside => ?_, fun process held inside => ?_, kept.2⟩
-    · have absent := kept.1.1
-      rw [List.contains_iff_mem.mpr inside] at absent
-      cases absent
-    · exact kept.1.2 process held inside
-
 /-- A Data Input Association the law says may be unavailable, `holdsInput` counts. -/
-theorem holdsInput_of {program : Program} (canonical : Canonical program) {element : Element}
-    (seated : element ∈ program.elements) (reads : Laws.Flow.Associated program element) :
-    Kernel.Admission.Flow.holdsInput program element = true := by
-  obtain ⟨mapping, listed, dialect, every | ⟨name, named, uninstalled⟩⟩ := reads
+theorem holdsInput_of {element : Element} (reads : Laws.Flow.Associated element) :
+    Kernel.Admission.Flow.holdsInput element = true := by
+  obtain ⟨mapping, listed, dialect, every | named⟩ := reads
   · refine List.any_eq_true.mpr ⟨mapping, List.mem_append.mpr listed, ?_⟩
     simp only [dialect, every, decide_true, Bool.true_or, Bool.and_self]
   · refine List.any_eq_true.mpr ⟨mapping, List.mem_append.mpr listed, ?_⟩
-    simp only [dialect, decide_true, Bool.true_and, Bool.or_eq_true, List.any_eq_true]
-    refine .inr ⟨name, named, ?_⟩
-    simp only [Bool.not_eq_eq_eq_not, Bool.not_true, Bool.eq_false_iff, ne_eq, List.contains_iff_mem]
-    intro provided
-    obtain ⟨scope, inside, installed⟩ := List.mem_flatMap.mp provided
-    refine uninstalled scope ?_ (loopItem_of_instanceItems installed)
-    rcases List.mem_cons.mp inside with same | above
-    · exact .inl same
-    · refine .inr ⟨?_, ancestors_found above⟩
-      cases parent : element.header.parent with
-      | none => rw [parent, ancestors_none] at above; cases above
-      | some id => exact ancestors_within (canonical.element element seated) parent (parent ▸ above)
+    have read : (sourceReads mapping.source).names.isEmpty = false := by
+      cases names : (sourceReads mapping.source).names with
+      | nil => exact absurd names named
+      | cons _ _ => rfl
+    simp only [dialect, read, decide_true, Bool.not_false, Bool.or_true, Bool.and_self]
 
 /-- An element the law says may hold, `mayHold` does. -/
-theorem mayHold_of {program : Program} (canonical : Canonical program) {element : Element}
-    (seated : element ∈ program.elements) (holds : Laws.Flow.MayHold program element) :
+theorem mayHold_of {program : Program} {element : Element} (holds : Laws.Flow.MayHold program element) :
     Kernel.Admission.Flow.mayHold program element = true := by
   obtain ⟨enveloped, reads⟩ := holds
   simp only [Kernel.Admission.Flow.mayHold, enveloped, Bool.true_and, Bool.or_eq_true]
   rcases reads with associated | every | named
-  · exact .inl (.inl (holdsInput_of canonical seated associated))
+  · exact .inl (.inl (holdsInput_of associated))
   · exact .inl (.inr every)
   · refine .inr ?_
     cases names : (heldLoopReads program element).names with
@@ -647,12 +621,12 @@ theorem mayHold_of {program : Program} (canonical : Canonical program) {element 
     | cons _ _ => rfl
 
 /-- A release the law makes of a write is among those `releasedBy` lists for it. -/
-theorem releasedBy_mem {program : Program} (canonical : Canonical program) {written : NameSet} {element : Element}
+theorem releasedBy_mem {program : Program} {written : NameSet} {element : Element}
     {mayWait : Element → Bool} (seated : element ∈ program.elements) (holds : Laws.Flow.MayHold program element)
     (reads : (Laws.Flow.ReleaseReads program element).meets written = true) (waits : mayWait element = true) :
     ofLaw (.released element) ∈ Kernel.Admission.Flow.releasedBy program (Kernel.Admission.Flow.holders program) written mayWait := by
   unfold Kernel.Admission.Flow.releasedBy Kernel.Admission.Flow.holders
-  refine List.mem_map.mpr ⟨element, List.mem_filter.mpr ⟨List.mem_filter.mpr ⟨seated, mayHold_of canonical seated holds⟩, ?_⟩, rfl⟩
+  refine List.mem_map.mpr ⟨element, List.mem_filter.mpr ⟨List.mem_filter.mpr ⟨seated, mayHold_of holds⟩, ?_⟩, rfl⟩
   have same : releaseReads program element = Laws.Flow.ReleaseReads program element := by
     rw [Laws.IL.releaseReads_eq, Laws.Flow.ReleaseReads]
   simp only [same, reads, waits, Bool.and_self]
@@ -2225,34 +2199,34 @@ theorem queuedBeside_eq {reading : Reading} {program : Program} {element : Eleme
   rfl
 
 /-- A wake the law says a write may cause, `writeWakes` lists. -/
-theorem writeWakes_mem {program : Program} (canonical : Canonical program) {written : NameSet} {visit : Laws.Flow.Visit}
+theorem writeWakes_mem {program : Program} {written : NameSet} {visit : Laws.Flow.Visit}
     (wakes : Laws.Flow.WriteWakes program written visit) : ofLaw visit ∈ Kernel.Admission.Flow.writeWakes program written := by
   unfold Kernel.Admission.Flow.writeWakes
   cases wakes with
   | conditional caught makes =>
     exact List.mem_append_left _ (List.mem_filter.mpr ⟨conditionalCatches_mem caught, mayMakeTrue_of (fun _ => id) id makes⟩)
-  | release seated holds reads => exact List.mem_append_right _ (releasedBy_mem canonical seated holds reads rfl)
+  | release seated holds reads => exact List.mem_append_right _ (releasedBy_mem seated holds reads rfl)
 
 /-- A visit some write may wake is a Conditional resumption or the release of an element that may hold. -/
-theorem wakeable_mem {program : Program} (canonical : Canonical program) {visit : Laws.Flow.Visit}
+theorem wakeable_mem {program : Program} {visit : Laws.Flow.Visit}
     (wakes : Laws.Flow.Wakeable program visit) :
     ofLaw visit ∈ Kernel.Admission.Flow.conditionalCatches program ++ Kernel.Admission.Flow.releasable program := by
   obtain ⟨written, wakes⟩ := wakes
   cases wakes with
   | conditional caught _ => exact List.mem_append_left _ (conditionalCatches_mem caught)
   | release seated holds _ =>
-    exact List.mem_append_right _ (List.mem_map.mpr ⟨_, List.mem_filter.mpr ⟨seated, mayHold_of canonical seated holds⟩, rfl⟩)
+    exact List.mem_append_right _ (List.mem_map.mpr ⟨_, List.mem_filter.mpr ⟨seated, mayHold_of holds⟩, rfl⟩)
 
 /-- A wake the law says `element` holds is a Conditional resumption of its own or its own release. -/
-theorem owns_mem {program : Program} (canonical : Canonical program) {element : Element}
-    (seated : element ∈ program.elements) {visit : Laws.Flow.Visit} (owns : Laws.Flow.Owns program element visit) :
+theorem owns_mem {program : Program} {element : Element} {visit : Laws.Flow.Visit}
+    (owns : Laws.Flow.Owns program element visit) :
     ofLaw visit ∈ Kernel.Admission.Flow.catching Kernel.Admission.Flow.conditional element ++
       if Kernel.Admission.Flow.mayHold program element then [.released element] else [] := by
   cases owns with
   | conditional caught => exact List.mem_append_left _ (catching_mem (picks := Kernel.Admission.Flow.conditional) caught)
   | release holds =>
     refine List.mem_append_right _ ?_
-    rw [ite_eq_left (mayHold_of canonical seated holds)]
+    rw [ite_eq_left (mayHold_of holds)]
     exact List.mem_cons_self
 
 theorem conditional_of {subscription : Subscription} (picked : Laws.Flow.Conditional subscription) :

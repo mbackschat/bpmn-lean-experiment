@@ -640,7 +640,7 @@ def HeldBeside (program : Program) (source : ElementId) (element : Element) : Pr
   ¬ ∃ origin held fired, OriginOf program source origin ∧ (held = element ∨ Ancestor program element held) ∧
     (fired = origin ∨ Ancestor program origin fired) ∧ held ∈ program.siblings fired.header ∧
     (held.header.id = fired.header.id →
-      held = element ∧ ¬ ((element.envelope?).bind (·.multiInstance) ≠ none ∧ Associated program element)) ∧ ¬ LevelTwice program fired ∧
+      held = element ∧ ¬ ((element.envelope?).bind (·.multiInstance) ≠ none ∧ Associated element)) ∧ ¬ LevelTwice program fired ∧
     ¬ Beside program (program.siblings fired.header) (.inl held.header.id) (.inl fired.header.id)
 
 /-- The branch of a split from `source` that a token on `flow` runs, stopping at the join `closing` its block and releasing
@@ -775,14 +775,14 @@ level holds its one token elsewhere (`ClosedAt`), or the writer runs inside the 
 looping instance apart from its body. -/
 def ClosedRelease (program : Program) (writer : Element) (visit : Visit) : Prop :=
   ∃ element, visit = .released element ∧ (ClosedAt program writer visit ∨
-    (Solitary program element ∧ ¬ ((element.envelope?).bind (·.multiInstance) ≠ none ∧ Associated program element) ∧
+    (Solitary program element ∧ ¬ ((element.envelope?).bind (·.multiInstance) ≠ none ∧ Associated element) ∧
       Ancestor program writer element))
 
 /-- At most one occurrence of `element` stands at a time, and while it is held nothing in it or on it is open: no two of
 its occurrences are open at once (`RunsTwice`), and it holds no looping instance apart from its body, whose boundaries
 are armed while an instance is held. -/
 def HoldsAlone (program : Program) (element : Element) : Prop :=
-  ¬ RunsTwice program element ∧ ¬ ((element.envelope?).bind (·.multiInstance) ≠ none ∧ Associated program element)
+  ¬ RunsTwice program element ∧ ¬ ((element.envelope?).bind (·.multiInstance) ≠ none ∧ Associated element)
 
 /-- The release of a held element that holds alone (`HoldsAlone`) beside a wake hanging at it or inside it: a held
 occurrence has armed no boundary and entered no interior, which its release does (BPMN 2.0.2 §10.4.2). -/

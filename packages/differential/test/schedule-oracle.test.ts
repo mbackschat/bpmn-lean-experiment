@@ -2,7 +2,7 @@
  * The schedule oracle's fast lane: admission's `flow.concurrentWrite` and `flow.concurrentInterference` refusals under
  * `BranchSchedule.orderInvariant` against every queue order of the closures they judge (`schedule-oracle.ts`), read
  * through the gate policy (`schedule-oracle-gate.ts`). Fixed rows pin the A5 review's five witness pairs, issue #211's
- * pair, two races only the adaptive Signal broadcast and removal reach, the B1 loop-item twin, the two over-refusal
+ * pair, two races only the adaptive Signal broadcast and removal reach, the B1 loop-item twin and the over-refusal B5 makes of its undeclared control, the two over-refusal
  * classes R1 and R2 the spike found after the A5 correction, the documented Signal-resumption bound the first hosted
  * hunt drew (seed 1008), the documented bounds the widened generator's hunts drew (a Call's output while its called
  * instance waits, the work after an Inclusive join, a value-blind equality or opening), and two refusals the narrowed entries "work
@@ -201,10 +201,15 @@ const b1Script: readonly Stimulus[] = [
   { kind: "command", occurrence: at("B"), action: { kind: "setVariables", values: [{ name: "go", value: text("cmd") }, { name: "item", value: text("x") }] } },
 ];
 
-test("schedule oracle: B1, a loop item no declaration supplies again, is admitted and races in no order", () => {
-  const { code, verdict } = judged(wired(loopItemRedeclared(false)(base())), { depth: 1, cap: 5040, total: 50_000 }, [b1Script]);
-  assert.equal(code, null);
+// B5 of the third K5b review: admission counts a loop's item as one a command may delete and a write may supply again
+// (`packages/kernel/test/held-loop-item.test.ts`), declared or not, so it refuses the undeclared twin too, though under
+// this profile's options no write lands a deleted undeclared item again and no scripted order races. No allowlist entry
+// names the class: every generated shape declares its names (`declaringAll`), so this row is its one witness.
+test("schedule oracle: B1, a loop item no declaration supplies again, is refused though no order races", () => {
+  const { code, verdict, classified } = judged(wired(loopItemRedeclared(false)(base())), { depth: 1, cap: 5040, total: 50_000 }, [b1Script]);
+  assert.equal(code, "flow.concurrentWrite");
   assert.equal(verdict.tier, RaceTier.None, verdict.racing ?? "");
+  assert.equal(classified.action, Action.Report);
 });
 
 test("schedule oracle: B1, a loop item a process declares, is refused and its release races", () => {

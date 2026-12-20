@@ -78,7 +78,7 @@ theorem heldBeside_sound {reading : Reading} {program : Program} (canonical : Ca
                   (held = element ∨ Laws.Flow.Ancestor program element held) ∧
                   (fired = origin ∨ Laws.Flow.Ancestor program origin fired) ∧ held ∈ program.siblings fired.header ∧
                   (held.header.id = fired.header.id → held = element ∧
-                    ¬ ((element.envelope?).bind (·.multiInstance) ≠ none ∧ Laws.Flow.Associated program element)) ∧
+                    ¬ ((element.envelope?).bind (·.multiInstance) ≠ none ∧ Laws.Flow.Associated element)) ∧
                   ¬ Laws.Flow.LevelTwice program fired ∧
                   ¬ Laws.Flow.Beside program (program.siblings fired.header) (.inl held.header.id) (.inl fired.header.id) by
       refine go (fun member inside => around_encloses canonical seated (List.mem_reverse.mp inside))
@@ -120,7 +120,7 @@ theorem heldBeside_sound {reading : Reading} {program : Program} (canonical : Ca
             rw [List.getLast?_singleton] at last
             obtain rfl := Option.some.inj last
             refine ⟨rfl, fun ⟨loops, associated⟩ => ?_⟩
-            rw [holdsInput_of canonical seated associated, Bool.and_true, Option.isSome_eq_false_iff,
+            rw [holdsInput_of associated, Bool.and_true, Option.isSome_eq_false_iff,
               Option.isNone_iff_eq_none] at whole
             exact loops whole
           · rw [twice fired firedIn open_] at once
@@ -1165,20 +1165,19 @@ theorem contested_sound {reading : Reading} {program : Program} (ground : Ground
     exact .inr (.inr (.inr (.inr ⟨id, element, anchors_of one, anchors_of (List.contains_iff_mem.mp two), located,
       waits_of_routing waits⟩)))
 
-theorem loopless_sound {program : Program} (canonical : Canonical program) {element : Element}
-    (seated : element ∈ program.elements)
-    (loopless : (!(((element.envelope?).bind (·.multiInstance)).isSome && Kernel.Admission.Flow.holdsInput program element)) = true) :
-    ¬ ((element.envelope?).bind (·.multiInstance) ≠ none ∧ Laws.Flow.Associated program element) := by
+theorem loopless_sound {element : Element}
+    (loopless : (!(((element.envelope?).bind (·.multiInstance)).isSome && Kernel.Admission.Flow.holdsInput element)) = true) :
+    ¬ ((element.envelope?).bind (·.multiInstance) ≠ none ∧ Laws.Flow.Associated element) := by
   rintro ⟨loops, associated⟩
-  rw [holdsInput_of canonical seated associated, Option.isSome_iff_ne_none.mpr loops] at loopless
+  rw [holdsInput_of associated, Option.isSome_iff_ne_none.mpr loops] at loopless
   cases loopless
 
 theorem holdsAlone_sound {reading : Reading} {program : Program} (resolve : TargetsResolve program)
-    (ground : Grounded reading program) {element : Element} (seated : element ∈ program.elements)
+    (ground : Grounded reading program) {element : Element}
     (alone : holdsAlone reading program element = true) : Laws.Flow.HoldsAlone program element := by
   unfold Kernel.Admission.Flow.Concurrency.holdsAlone at alone
   obtain ⟨once, loopless⟩ := Bool.and_eq_true_iff.mp alone
-  refine ⟨fun twice => ?_, loopless_sound ground.canonical seated loopless⟩
+  refine ⟨fun twice => ?_, loopless_sound loopless⟩
   rw [runsTwice_of resolve ground.faithful ground.errors twice] at once
   cases once
 
@@ -1216,7 +1215,7 @@ theorem pendingApart_sound {reading : Reading} {program : Program} (resolve : Ta
       obtain ⟨alone, holds⟩ := Bool.and_eq_true_iff.mp holds
       obtain ⟨anchor, found, holds⟩ := (Option.any_eq_true _ _).mp holds
       obtain ⟨anchored, inside⟩ := anchorOf_anchor seated' found
-      exact ⟨held, anchor, rfl, holdsAlone_sound resolve ground seated alone, anchored,
+      exact ⟨held, anchor, rfl, holdsAlone_sound resolve ground alone, anchored,
         (Bool.or_eq_true_iff.mp holds).imp beq_iff_eq.mp (around_sound ground inside seated)⟩
     | enters _ => cases holds
     | completes _ => cases holds
@@ -1239,7 +1238,7 @@ theorem closedRelease_sound {reading : Reading} {program : Program} (ground : Gr
     (closedAt_sound ground seated (visit := .released held) seated') fun holds => ?_⟩
   unfold Kernel.Admission.Flow.Concurrency.holdsWriter at holds
   simp only [Bool.and_eq_true] at holds
-  exact ⟨solitary_sound ground seated' holds.1.1, loopless_sound ground.canonical seated' holds.1.2,
+  exact ⟨solitary_sound ground seated' holds.1.1, loopless_sound holds.1.2,
     around_sound ground seated seated' holds.2⟩
 
 /-- A handler admission takes to run once per trigger, the law does. -/
@@ -2232,7 +2231,7 @@ theorem written_apart {reading : Reading} {program : Program} (ground : Grounded
           | _ => true := by
     intro written visit wakes open_
     have seated' := writeWakes_seated wakes
-    have listed := writeWakes_mem ground.canonical wakes
+    have listed := writeWakes_mem wakes
     refine ⟨seated', List.mem_filter.mpr ⟨listed, ?_⟩⟩
     cases visit with
     | released held =>
@@ -2292,19 +2291,19 @@ theorem written_apart {reading : Reading} {program : Program} (ground : Grounded
       exact .enters (flowTargets_own target listed)
   | @itself visit holder owns holds =>
     have seated' := owns_seated seated owns
-    have listed := owns_mem ground.canonical seated owns
+    have listed := owns_mem owns
     exact (itself_free ground placed seated' (held := []) (fun _ inside => nomatch inside)
       (Option.or_eq_none_iff.mp (List.findSome?_eq_none_iff.mp rivals _ listed)).1).1 holder holds
   | @together visit owns twice =>
     have seated' := owns_seated seated owns
-    have listed := owns_mem ground.canonical seated owns
+    have listed := owns_mem owns
     exact (itself_free ground placed seated' (held := []) (fun _ inside => nomatch inside)
       (Option.or_eq_none_iff.mp (List.findSome?_eq_none_iff.mp rivals _ listed)).1).2 twice
   | @rivals visit other join owns wakes together open_ parted =>
     have seated' := owns_seated seated owns
-    have listed := owns_mem ground.canonical seated owns
+    have listed := owns_mem owns
     have seated'' := let ⟨_, wakes⟩ := wakes; writeWakes_seated wakes
-    have listed' := wakeable_mem ground.canonical wakes
+    have listed' := wakeable_mem wakes
     have free := List.findSome?_eq_none_iff.mp (Option.or_eq_none_iff.mp (List.findSome?_eq_none_iff.mp rivals _ listed)).2
       (ofLaw other) (List.mem_filter.mpr ⟨listed', ?_⟩)
     · have apart := rivals_free ground placed seated' seated'' (held := []) (taken := fun _ => False) (fun _ inside => nomatch inside) free parted

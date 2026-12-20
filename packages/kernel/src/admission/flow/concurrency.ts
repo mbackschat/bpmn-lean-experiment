@@ -400,7 +400,7 @@ function heldBeside(reading: Reading, program: Program, source: ElementId): (ele
     const [held, fired] = [inner[depth]!, outer[depth]!];
     const level = programSiblings(program, elementHeader(fired));
     if (!level.some((other) => id(other) === id(held)) ||
-      (id(held) === id(fired) && (depth + 1 < inner.length || ((elementEnvelope(held)?.multiInstance ?? null) !== null && holdsInput(program, held)))) ||
+      (id(held) === id(fired) && (depth + 1 < inner.length || ((elementEnvelope(held)?.multiInstance ?? null) !== null && holdsInput(held)))) ||
       !levelOnce(reading, program, fired)) return true;
     const key = elementHeader(fired).id;
     const beside = levels.get(key) ?? besideIn(program, level, fired);
@@ -816,7 +816,7 @@ function armingFanOut(reading: Reading, program: Program, element: Element): str
  */
 function holdsAlone(reading: Reading, program: Program, element: Element): boolean {
   return !runsTwice(reading, program, program.elements.length + 1, element) &&
-    !(elementEnvelope(element)?.multiInstance != null && holdsInput(program, element));
+    !(elementEnvelope(element)?.multiInstance != null && holdsInput(element));
 }
 
 /** Whether `element` is `anchor` or encloses it. */
@@ -832,7 +832,7 @@ function atOrAround(program: Program, element: Element, anchor: Element): boolea
  */
 function holdsWriter(reading: Reading, program: Program, writer: Element, element: Element): boolean {
   const id = elementHeader(element).id;
-  return solitary(reading, program, element) && !(elementEnvelope(element)?.multiInstance != null && holdsInput(program, element)) &&
+  return solitary(reading, program, element) && !(elementEnvelope(element)?.multiInstance != null && holdsInput(element)) &&
     ancestors(program, elementHeader(writer).parent).some((scope) => elementHeader(scope).id === id);
 }
 

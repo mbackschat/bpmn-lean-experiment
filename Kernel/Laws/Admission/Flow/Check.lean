@@ -534,7 +534,7 @@ theorem walkChecked_sound {reading : Reading} {program : Program} (canonical : C
     exact ⟨held (visit := (ofLaw (.released element), none)) (every _ (visiting_mem
       (releasedBy_mem (mayWait := fun element => walk.mayWait element ||
         found.taken.any fun other => Kernel.Admission.Flow.entered other.1 == some element.header.id)
-          canonical hosted holds reads allowed))), trivial⟩
+          hosted holds reads allowed))), trivial⟩
   induction reached with
   | start begins =>
     obtain ⟨_, first, inside, same⟩ := started _ begins

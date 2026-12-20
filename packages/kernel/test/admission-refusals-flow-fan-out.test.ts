@@ -893,10 +893,10 @@ test("flow fan-out: an Inclusive join a level entered twice at once parks twice 
   assert.equal(refusalOf(shape(true)(base())), "flow.concurrentWrite");
 });
 
-// Audit B1 of the A5 correction: under `UndeclaredWrite.refused` a command may delete a loop instance's item, and a
-// later write of its name lands at the nearest Scope or process declaring it, so a Data Input Association reading the
-// item holds and is released only where such a declaration exists; without one the item never returns.
-test("flow fan-out: a loop item a process also declares may be deleted and written again, so its reader's release races", () => {
-  assert.equal(refusalOf(loopItemRedeclared(false)(base())), null);
+// Audit B1 of the A5 correction, widened by B5 of the third K5b review: a command may delete a loop instance's item, so
+// a Data Input Association reading it may hold, and a write may supply it again, declared or not (`held-loop-item.test.ts`),
+// so its reader's release races `C`'s firing either way.
+test("flow fan-out: a loop item may be deleted and written again, declared or not, so its reader's release races", () => {
+  assert.equal(refusalOf(loopItemRedeclared(false)(base())), "flow.concurrentWrite");
   assert.equal(refusalOf(loopItemRedeclared(true)(base())), "flow.concurrentWrite");
 });
