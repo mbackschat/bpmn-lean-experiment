@@ -272,6 +272,7 @@ theorem throw_born (declared : Declared ctx) (unmarked : Unmarked ctx.program) (
   | taken takes _ _ => obtain ⟨_, _, used⟩ := takes.hangs; cases used.1
   | closed takes _ => obtain ⟨_, _, used⟩ := takes.hangs; cases used.1
   | removed reaches _ _ _ => obtain ⟨_, _, _, _, removes, _⟩ := reaches; exact removes
+  | ended removes _ _ _ _ => exact removes
 
 /-- What an item reads of the state to lie in its unit of work, a unit of a concurrent account leaves. -/
 theorem Lies.beside {unit unit' : Laws.Flow.WorkUnit}

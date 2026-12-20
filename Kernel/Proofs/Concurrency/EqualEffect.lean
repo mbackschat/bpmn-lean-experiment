@@ -96,6 +96,9 @@ inductive Wrote (program : Program) (unit : UnitKey) (s : State) (effect : Effec
   | taken {item occurrence c} : Takes program s effect item occurrence → ¬ c.Scan → Held s item occurrence c → Wrote program unit s effect c
   | closed {item occurrence p} : Takes program s effect item occurrence → p item = true → Wrote program unit s effect (.itemsWhere p)
   | removed {base c} : Reaches program s effect base → c ≠ .idled s.issuing → c ≠ .parkedBy s.issuing → Clears base s c → Wrote program unit s effect c
+  /-- The instance's status and failure, which only a removal of everything writes (`Step.endInstance`). -/
+  | ended {c removed place} : effect.removes removed → (∀ place : Place, place.scope ∈ s.scopeMap → removed place) → effect.places place →
+      place.scope ∈ s.scopeMap → c = .status ∨ c = .failure → Wrote program unit s effect c
 
 /-- The cells a unit reads, as its effect tells: its own, what no unit of a closure writes, the place its work lies at with
 what names it, a name, a scan of the items whose openings its uses cover, what an occurrence whose item it takes holds, and
@@ -111,6 +114,8 @@ inductive Read (program : Program) (unit : UnitKey) (s : State) (effect : Effect
   | held {item occurrence c} : Takes program s effect item occurrence → Held s item occurrence c → Read program unit s effect c
   | removing {base c} : Reaches program s effect base → ¬ c.Scan → c ≠ .idled s.issuing → c ≠ .parkedBy s.issuing → Clears base s c →
       Read program unit s effect c
+  | ended {c removed place} : effect.removes removed → (∀ place : Place, place.scope ∈ s.scopeMap → removed place) → effect.places place →
+      place.scope ∈ s.scopeMap → c = .status ∨ c = .failure → Read program unit s effect c
 
 /-- **What one unit owes**: its effect tells of every cell its footprint touches. -/
 structure Told (program : Program) (unit : UnitKey) (s : State) (effect : Effect) (footprint : Footprint) : Prop where
@@ -481,6 +486,7 @@ theorem wrote_unread {program : Program} {s : State} (formed : WellFormed progra
       refine clears_unowned formed idle freshU clears shared (fun token queued => ?_) owned
       obtain ⟨place, places, same⟩ := beside.seat token queued
       exact same ▸ beside_clear beside withdraws' reaches places
+    | ended _ _ _ _ is => rcases is with rfl | rfl <;> cases owned
   | binding stands above writes =>
     cases read with
     | own owned' => exact above_unowned formed newV stands above (.inr (.inl ⟨_, rfl⟩)) owned'
@@ -492,6 +498,7 @@ theorem wrote_unread {program : Program} {s : State} (formed : WellFormed progra
       obtain ⟨place, places, above⟩ := beside.named _ (.inr writes)
       cases clears with
       | binding _ inside _ => exact beside_clear beside withdraws' reaches places ((above_of_below inside).trans above)
+    | ended _ _ _ _ is => rcases is with h | h <;> cases h
   | opened anchored addressed opens hit =>
     obtain ⟨id, hangs, opens⟩ := opens
     cases read with
@@ -502,6 +509,7 @@ theorem wrote_unread {program : Program} {s : State} (formed : WellFormed progra
       exact handling used uses (.inr ⟨unnamed, .inl (thing ▸ opens)⟩)
     | held takes held => exact record_untabled formed newU takes.record (held_scan held hit ▸ anchored)
     | removing _ keyed => exact keyed trivial
+    | ended _ _ _ _ is => rcases is with h | h <;> cases h
   | taken takes keyed held =>
     cases read with
     | own owned' => exact held_unowned formed takes newV held owned'
@@ -514,6 +522,7 @@ theorem wrote_unread {program : Program} {s : State} (formed : WellFormed progra
     | removing reaches _ _ _ clears =>
       obtain ⟨place, places, same⟩ := takes.placed
       exact beside_clear (besideU ⟨_, reaches⟩) withdraws' reaches places (same ▸ clears_held formed takes clears held)
+    | ended _ _ _ _ is => rcases is with rfl | rfl <;> cases held
   | closed takes hit =>
     cases read with
     | own owned' => cases owned'
@@ -527,6 +536,7 @@ theorem wrote_unread {program : Program} {s : State} (formed : WellFormed progra
       obtain rfl := Option.some.inj (takes.stands.symm.trans (one ▸ takes'.stands))
       exact held_apart formed handling takes takes' .item .item
     | removing _ keyed => exact keyed trivial
+    | ended _ _ _ _ is => rcases is with h | h <;> cases h
   | removed reaches idled reported clears =>
     have beside := besideV ⟨_, reaches⟩
     cases read with
@@ -551,6 +561,18 @@ theorem wrote_unread {program : Program} {s : State} (formed : WellFormed progra
       exact beside_clear beside withdraws reaches places (same ▸ clears_held formed takes clears held)
     | removing reaches' keyed _ _ clears' =>
       exact clears_apart formed (called ⟨_, reaches⟩ ⟨_, reaches'⟩) (removals_apart (besideU ⟨_, reaches'⟩) beside withdraws withdraws' reaches reaches') shared idled reported keyed clears clears'
+    | ended _ _ _ _ is => rcases is with rfl | rfl <;> cases clears
+  | ended removes all places stands is =>
+    cases read with
+    | own owned' => rcases is with rfl | rfl <;> cases owned'
+    | clock => rcases is with h | h <;> cases h
+    | handledError => rcases is with h | h <;> cases h
+    | placed _ _ placed => rcases is with rfl | rfl <;> cases placed
+    | binding => rcases is with h | h <;> cases h
+    | scanned => rcases is with h | h <;> cases h
+    | held _ held => rcases is with rfl | rfl <;> cases held
+    | removing _ _ _ _ clears => rcases is with rfl | rfl <;> cases clears
+    | ended removes' all' _ _ _ => exact withdraws' _ _ ⟨removes', places, all' _ stands⟩
 
 /-- A keyed cell one unit writes is none an effect apart from its own writes. -/
 theorem wrote_unwritten {program : Program} {s : State} (formed : WellFormed program s) (idle : s.issuing = .ofRoot .seed) {u v : UnitKey}
@@ -576,6 +598,7 @@ theorem wrote_unwritten {program : Program} {s : State} (formed : WellFormed pro
       refine clears_unowned formed idle freshU clears shared (fun token queued => ?_) owned
       obtain ⟨place, places, same⟩ := beside.seat token queued
       exact same ▸ beside_clear beside withdraws' reaches places
+    | ended _ _ _ _ is => rcases is with rfl | rfl <;> cases owned
   | binding stands above writes =>
     cases wrote' with
     | own owned' => exact above_unowned formed newV stands above (.inr (.inl ⟨_, rfl⟩)) owned'
@@ -586,6 +609,7 @@ theorem wrote_unwritten {program : Program} {s : State} (formed : WellFormed pro
       obtain ⟨place, places, above⟩ := beside.named _ (.inr writes)
       cases clears with
       | binding _ inside _ => exact beside_clear beside withdraws' reaches places ((above_of_below inside).trans above)
+    | ended _ _ _ _ is => rcases is with h | h <;> cases h
   | opened | closed => exact keyed trivial
   | taken takes _ held =>
     cases wrote' with
@@ -596,6 +620,7 @@ theorem wrote_unwritten {program : Program} {s : State} (formed : WellFormed pro
     | removed reaches _ _ clears =>
       obtain ⟨place, places, same⟩ := takes.placed
       exact beside_clear (besideU ⟨_, reaches⟩) withdraws' reaches places (same ▸ clears_held formed takes clears held)
+    | ended _ _ _ _ is => rcases is with rfl | rfl <;> cases held
   | removed reaches idled reported clears =>
     have beside := besideV ⟨_, reaches⟩
     cases wrote' with
@@ -613,6 +638,15 @@ theorem wrote_unwritten {program : Program} {s : State} (formed : WellFormed pro
       exact beside_clear beside withdraws reaches places (same ▸ clears_held formed takes clears held)
     | removed reaches' _ _ clears' =>
       exact clears_apart formed (called ⟨_, reaches⟩ ⟨_, reaches'⟩) (removals_apart (besideU ⟨_, reaches'⟩) beside withdraws withdraws' reaches reaches') shared idled reported keyed clears clears'
+    | ended _ _ _ _ is => rcases is with rfl | rfl <;> cases clears
+  | ended removes all places stands is =>
+    cases wrote' with
+    | own owned' => rcases is with rfl | rfl <;> cases owned'
+    | binding => rcases is with h | h <;> cases h
+    | opened | closed => exact keyed trivial
+    | taken _ _ held => rcases is with rfl | rfl <;> cases held
+    | removed _ _ _ clears => rcases is with rfl | rfl <;> cases clears
+    | ended removes' all' _ _ _ => exact withdraws' _ _ ⟨removes', places, all' _ stands⟩
 
 /-- **Effects apart, footprints apart**: for any two units, what the diamond's premise says of their effects keeps every cell
 one writes out of what the other touches. A unit that removes asks the other how it lies beside a removal (`Beside`); two

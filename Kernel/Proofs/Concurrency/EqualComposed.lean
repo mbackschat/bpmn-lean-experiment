@@ -104,7 +104,7 @@ structure Fit (program : Program) (s : State) : Prop where
   rootless : Rootless s
 
 /-- **What one unit owes**, of itself: what it runs is local at a footprint its effect tells of, sound and exposed against every
-account it lies in; where it reads the same it lies and ends the same; it goes on, or removes everything. -/
+account it lies in; where it reads the same it lies and ends the same; it goes on, or removes everything that stands. -/
 structure Owing (ctx : Ctx) (inv : State → Prop) (K : Cover) (s : State) (work : Enabled) (key : UnitKey) (effect : Bridge.Effect)
     (F : Footprint) : Prop where
   local_ : LocalAt (Keeping ctx.program s effect) (lift (unitRun Registry.hooks ctx work)) F s
@@ -120,7 +120,8 @@ structure Owing (ctx : Ctx) (inv : State → Prop) (K : Cover) (s : State) (work
   placed : ∃ place, effect.places place
   again : ∀ {s'}, inv s' → (∀ c, F.reads c → c ≠ .running → c.Agree s s') → (∀ account, K account s work key → K account s' work key) ∧
     ((unitRun Registry.hooks ctx work s).toOption = none → (unitRun Registry.hooks ctx work s').toOption = none)
-  ends : ∀ {t}, unitRun Registry.hooks ctx work s = .ok t → t.status = s.status ∨ ∃ removed, effect.removes removed ∧ ∀ place, removed place
+  ends : ∀ {t}, unitRun Registry.hooks ctx work s = .ok t → t.status = s.status ∨
+    ∃ removed, effect.removes removed ∧ ∀ place : Bridge.Place, place.scope ∈ s.scopeMap → removed place
 
 /-- **A unit kind**: what its items owe, wherever they lie. -/
 structure UnitKind (ctx : Ctx) (inv : State → Prop) (K : Cover) : Prop where
@@ -189,7 +190,7 @@ theorem kinds_commute (lawful : Lawful ctx.program) (fit : ∀ s, inv s → Fit 
   refine ⟨again.1, again.2, ?_, fun t' ran' => ?_⟩
   · refine (owing.ends ran).resolve_right fun ⟨removed, removes, whole⟩ => ?_
     obtain ⟨place, places⟩ := owing'.placed
-    exact (apart.withdraws removed place).1 ⟨removes, places, whole place⟩
+    exact (apart.withdraws removed place).1 ⟨removes, places, whole place (owing'.beside.stands place places)⟩
   · have right_ : ∀ c, F.reads c → c ≠ .running → c.Agree s t' := fun c reads shared => by
       obtain ⟨_, _, kept⟩ := owing'.local_ s (here _) (fun c _ => .refl c s) _ () (lift_ok.mpr ran')
       exact ((kept c).2 fun writes => two c writes shared reads).1

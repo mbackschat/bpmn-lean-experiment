@@ -490,6 +490,7 @@ theorem Owing.signals {s t : State} {work : Enabled} {key : UnitKey} {effect : B
     | signal index => exact batch (batchOf_signalUnit key index)
   | taken _ _ held => cases held
   | removed _ _ _ clears => cases clears
+  | ended _ _ _ _ is => rcases is with h | h <;> cases h
 
 /-- So no unit of one burst touches a batch of the other. -/
 theorem foreign_of_strangers (fit : ∀ s, inv s → Fit ctx.program s) (kinds : ∀ i, UnitKind ctx inv (K i)) {one other : Side'} (filled : ∃ k, other.items k)
