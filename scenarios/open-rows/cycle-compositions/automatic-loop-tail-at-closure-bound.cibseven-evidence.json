@@ -2,7 +2,7 @@
   "kind": "cibSevenScenarioEvidence",
   "scenario": {
     "id": "cycle-compositions-automatic-loop-tail-at-closure-bound",
-    "sha256": "6c2aac7fdab6ff6287b22738aa90418d167779973b37639f3d09cbfcb37dfa59"
+    "sha256": "f36dd741e6ad9e821230b76e65d8dc08b6ca33fa1dcf48d5cc7f3e830aa312e0"
   },
   "profile": {
     "id": "cibseven-2.2.0",
@@ -42,7 +42,7 @@
             "name": "tail",
             "value": {
               "kind": "integer",
-              "value": 0
+              "value": 1
             }
           }
         ]
@@ -70,7 +70,7 @@
             "name": "tail",
             "value": {
               "kind": "integer",
-              "value": 0
+              "value": 1
             }
           }
         ]
@@ -154,7 +154,7 @@
             "name": "tail",
             "value": {
               "kind": "integer",
-              "value": 0
+              "value": 1
             }
           }
         ],
@@ -212,7 +212,7 @@
             "name": "tail",
             "value": {
               "kind": "integer",
-              "value": 0
+              "value": 1
             }
           }
         ],
