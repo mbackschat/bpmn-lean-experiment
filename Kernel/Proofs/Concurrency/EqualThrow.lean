@@ -251,10 +251,6 @@ theorem throwSignal_heard {ctx : Ctx} (unmarked : Unmarked ctx.program) {payload
           | nil => simp [noted, signal_eq, unbatched]
           | cons first rest => simp [noted, signal_eq, unbatched]
 
-/-- Where a unit's failure is located (`Step.microStep`): its element, else the element of the unit that queued it. -/
-def located (element : Option ElementId) (u : UnitKey) (s : State) : Failure → Failure :=
-  locate (element <|> u.parent?.bind fun (parent, _) => s.transitions[parent]?.bind (·.element))
-
 theorem tokenUnit_throw {ctx : Ctx} {s : State} (at_ : Resting ctx.program s) (unmarked : Unmarked ctx.program)
     (unoffered : Unoffered Registry.hooks ctx) (silent : Unlistened ctx) {u : UnitKey} (unseeded : u ≠ .ofRoot .seed) (fresh : s.transitions.contains u = false) (absorbs : Absorbs ctx u)
     {f : FlowId} {σ : ScopeOccurrenceId} {d : ElementId} {header : Header} {payload : EventPayload} {record : SignalThrow} {out : FlowId}

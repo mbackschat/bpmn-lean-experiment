@@ -695,10 +695,19 @@ structure Keeps {program : Program} (birth : Birth program Item) (live : Item �
 
 /-- The items the ghost tracks: every live item but a parked arrival, which no unit runs alone: its join fires in a round,
 once nothing active is live (`quiet_of_rest`). A birth may still give a parked arrival a lineage, for the round to read
-(`Rule.rest`). -/
+(`Rule.rest`). An idle check is active only while its unit has not run: a Multi-Instance body's completion is queued as a
+signal its idle check does not absorb (`Step.absorb` skips a body's finish), and an Event Sub-Process start that ends
+the instance signals twice (`Feature.Scopes.completeScope`), so the scope occurrence stands idle after its check ran. -/
 def Active (state : State) : Item → Prop
   | .parked _ => False
+  | .idle scope => Live state (.idle scope) ∧ ∀ unit, UnitKey.idleUnit? scope = some unit → state.transitions.contains unit = false
   | x => Live state x
+
+/-- **An enabled idle check has not run** (K5b, the obligation `Active`'s idle arm adds): a state that lists an idle
+check whose unit ran holds the signal that check queued, which runs first (`Step.enabledUnits`). -/
+def EnabledUnrun (s : State) (d : Option UnitKey) : Prop :=
+  ∀ scope, Kernel.Step.Enabled.idle scope ∈ Step.enabledUnits s d (Step.idleChecks s) → ∀ u, UnitKey.idleUnit? scope.id = some u →
+    s.transitions.contains u = false
 
 /-- A ghost: the lineages of each item. -/
 abbrev Lineage (program : Program) := Item → List (Branch program) → Prop
@@ -864,7 +873,7 @@ theorem quiet_of_empty {d : Option UnitKey} {s : State}
       have listed := Std.ExtTreeMap.mem_toList_iff_getElem?_eq_some.mpr queued
       cases d <;> simp_all [Option.bind, List.isEmpty_iff]
   | idle scope =>
-    obtain ⟨checked, listed, _⟩ := active
+    obtain ⟨⟨checked, listed, _⟩, -⟩ := active
     rw [Laws.Step.enabledUnits_eq] at empty
     unfold Laws.Step.enabledTail at empty
     cases signals : Laws.Step.signalsOf (Laws.Step.headsOf s) with

@@ -207,4 +207,8 @@ theorem exposed_apart {program : Program} (il : Laws.IL.ILNested program) {s : S
     let ⟨exposed, known, _, held, at_, placed⟩ := exposes place places
     ⟨place.element, exposed, .removes (Removal.removes_of_run il nested formed.distinct bounded held at_ placed known reached)⟩
 
+/-- Where a unit's failure is located (`Step.microStep`): its element, else the element of the unit that queued it. -/
+def located (element : Option ElementId) (u : UnitKey) (s : State) : Failure → Failure :=
+  locate (element <|> u.parent?.bind fun (parent, _) => s.transitions[parent]?.bind (·.element))
+
 end Kernel.Proofs.Concurrency.Equal
