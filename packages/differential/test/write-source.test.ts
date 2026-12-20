@@ -1,13 +1,12 @@
 /**
  * Every variable write names its writer (`WriteSource`, R-33), as CIB's history names the activity instance of a variable
- * event (`DefaultHistoryEventProducer.java:416-421`). The test reads what the kernel hands `Hooks.writeOutputs`, whose
- * body applies the write.
+ * event (`DefaultHistoryEventProducer.java:416-421`). The test reads the writes each committed input publishes, each
+ * with its writer (`writeSourceJson`).
  */
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { decodeProgram, hooks, step, stimulusFromJson } from "@bpmn-lean/kernel";
-import type { State } from "@bpmn-lean/kernel";
+import { decodeProgram, runStimuli } from "../../kernel/test/lean-paired.ts";
 
 import {
   activity, append, base, end, flow, literalValue, mapping, message, replace, scope, start, subscription, text, userWork, variable, withFlows,
@@ -20,27 +19,16 @@ const str = (value: string): Json => ({ kind: "string", value });
 const undeclared = { undeclaredWrite: "atInstanceRoot" };
 const begin: Json = { kind: "start", instanceId: instance, variables: [] };
 
-/** `[name, writer]` of every write of the run, in order: an occurrence by its element, any other by its tag. */
+/** `[name, writer]` of every write the run publishes, in order: an occurrence by its element, any other by its kind. */
 function writers(json: Json, ...stimuli: Json[]): (readonly [string, string])[] {
   const decoded = decodeProgram(json);
   assert.ok(decoded.ok, decoded.ok ? "" : decoded.refusal);
-  const written: (readonly [string, string])[] = [];
-  const observed: typeof hooks = { ...hooks,
-    writeOutputs: (ctx, target, writes, writer, state) => {
-      const source = writer.source as Record<string, any>;
-      const named = source.tag === "occurrence" ? source.key.element : source.tag;
-      written.push(...writes.map(([name]) => [name, named] as const));
-      return hooks.writeOutputs(ctx, target, writes, writer, state);
-    } };
-  let state: State | null = null;
-  for (const [index, raw] of [begin, ...stimuli].entries()) {
-    const parsed = stimulusFromJson({ commandId: `c${index}`, ...raw });
-    assert.ok(parsed.ok, parsed.ok ? "" : parsed.refusal);
-    const stepped = step(observed, decoded.value, state, parsed.value[1]);
-    assert.ok(stepped.ok, JSON.stringify(stepped));
-    state = stepped.value;
-  }
-  return written;
+  const run = runStimuli(decoded.value, [begin, ...stimuli].map((raw, index) => ({ commandId: `c${index}`, ...raw }))) as Json;
+  const commands = (run.trace as Json[]).filter((entry) => entry.kind === "command");
+  assert.deepEqual(commands.map((entry) => entry.outcome), commands.map(() => "committed"), JSON.stringify(run.trace));
+  type Published = Readonly<{ name: string; source: Readonly<{ kind: string; occurrence?: Readonly<{ elementId: string }> }> }>;
+  return (run.hostViews as ReadonlyArray<Readonly<{ writes?: readonly Published[] }>>).flatMap((view) => (view.writes ?? []).map((write) =>
+    [write.name, write.source.occurrence?.elementId ?? write.source.kind] as const));
 }
 
 test("a Task's output names the Task", () => {

@@ -15,6 +15,7 @@ import { decodeProgram, hooks, step, stimulusFromJson } from "@bpmn-lean/kernel"
 import type { Outcome, State } from "@bpmn-lean/kernel";
 
 import type { Json } from "../../kernel/test/admission-refusal-support.ts";
+import * as paired from "../../kernel/test/lean-paired.ts";
 import { chain, compensateAll, complete, handlerTask, instance, parts, userTask } from "../../kernel/test/compensation-support.ts";
 
 type Hooks = typeof hooks;
@@ -22,13 +23,15 @@ type Hooks = typeof hooks;
 /** `S -> A -> E`, where `E` compensates `A` by the User Task `HA`. */
 const program = chain([userTask("A", "HA")], compensateAll, parts({ elements: [handlerTask("HA")], flows: [] }));
 
-/** The outcome of completing `A`, which begins the handler, and then `HA`, under `under`. */
+/** Starting the instance, completing `A`, which begins the handler, and then `HA`. */
+const stimuli: readonly Json[] = [{ kind: "start", instanceId: instance, variables: [] }, complete("A"), complete("HA")];
+
+/** The outcome of `stimuli` under `under`. */
 function compensated(under: Hooks): Outcome {
   const decoded = decodeProgram(program);
   assert.ok(decoded.ok, decoded.ok ? "" : decoded.refusal);
-  const start: Json = { kind: "start", instanceId: instance, variables: [] };
   let state: State | null = null;
-  for (const stimulus of [start, complete("A"), complete("HA")]) {
+  for (const stimulus of stimuli) {
     const parsed = stimulusFromJson({ commandId: "c", ...stimulus });
     assert.ok(parsed.ok, parsed.ok ? "" : parsed.refusal);
     const outcome: Outcome = step(under, decoded.value, state, parsed.value[1]);
@@ -47,9 +50,19 @@ const withoutRuns = (state: State): State => ({
 
 const overtaken = { ok: false, failure: { tag: "unsupported", code: "interrupted-before-wait" } };
 
+// The registered hooks' run, through the Lean-paired helper, so Lean answers it too.
 test("a handler's completion and the run's end find the run while it stands", () => {
-  const outcome = compensated(hooks);
-  assert.ok(outcome.ok && outcome.value.status === "completed");
+  const decoded = paired.decodeProgram(program);
+  assert.ok(decoded.ok, decoded.ok ? "" : decoded.refusal);
+  let state: State | null = null;
+  for (const stimulus of stimuli) {
+    const parsed = paired.stimulusFromJson({ commandId: "c", ...stimulus });
+    assert.ok(parsed.ok, parsed.ok ? "" : parsed.refusal);
+    const outcome = paired.step(decoded.value, state, parsed.value[1]);
+    assert.ok(outcome.ok, JSON.stringify(outcome));
+    state = outcome.value;
+  }
+  assert.equal(state?.status, "completed");
 });
 
 // No admitted model under the standards profile leaves a handler this way yet, so the mutant ends the one that completes.

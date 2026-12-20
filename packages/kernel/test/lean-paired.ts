@@ -26,9 +26,9 @@ import type {
 
 export {
   CodecRefusalCode, CommandTag, DefinitionSelectorTag, DeliveryTriggerTag, DeploymentOutcomeTag, EffectOutcomeTag,
-  FailureTag, FanOutEntryTag, FanOutNextTag, InputTag, MessageAddressTag, PendingTag, PublishMode, ReceiverTag,
-  ResolutionTag, ScopeKindTag, SignalAddressTag, SignalReach, StartTriggerTag, StimulusTag, ThrowTag, UnlistedThrow,
-  UnlistedTrigger, VisitTag, WorkTag,
+  ElementTag, EventRoleTag, FailureTag, FanOutEntryTag, FanOutNextTag, HaltTag, InputTag, MessageAddressTag, PendingTag,
+  PublishMode, ReceiverTag, ResolutionTag, ScopeKindTag, SignalAddressTag, SignalReach, StartTriggerTag, StimulusTag,
+  ThrowTag, UnlistedThrow, UnlistedTrigger, VisitTag, WorkTag,
 } from "@bpmn-lean/kernel";
 export { Check } from "@bpmn-lean/kernel";
 export { ShapeTag } from "@bpmn-lean/kernel/testing";

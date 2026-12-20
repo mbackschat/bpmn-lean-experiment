@@ -14,7 +14,7 @@ import path from "node:path";
 import { test } from "node:test";
 
 import { defaultKernelProfileOptions } from "@bpmn-lean/bpmn-source";
-import { runScenario } from "@bpmn-lean/kernel";
+import { runScenario } from "../../kernel/test/lean-paired.ts";
 
 import { readSourceFor } from "./scenario-discovery.ts";
 import type { ScenarioDocument } from "./scenario-discovery.ts";

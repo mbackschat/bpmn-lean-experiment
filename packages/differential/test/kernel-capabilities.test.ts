@@ -8,7 +8,8 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 
-import { ElementTag, EventRoleTag, ThrowTag, type Program } from "@bpmn-lean/kernel";
+import type { Program } from "@bpmn-lean/kernel";
+import { ElementTag, EventRoleTag, ThrowTag } from "../../kernel/test/lean-paired.ts";
 
 import { UnclassifiedProgramError, programCapabilities } from "./kernel-capabilities.ts";
 import { kernelAdmittedProgram, readCaseSource } from "./kernel-program.ts";

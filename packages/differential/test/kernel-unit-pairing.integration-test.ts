@@ -1,9 +1,11 @@
 /**
  * Guard 16 over the TypeScript kernel's unit cases (#108): every kernel unit test reaches the kernel through
  * `packages/kernel/test/lean-paired.ts`, which records each case it runs as a `kernelRun --batch` case with the TypeScript
- * answer. This test runs the unit suite with recording on, replays every recorded case through the Lean kernel and
- * requires Lean's answer to equal the TypeScript one, so kernel behavior that only a unit test reaches is still held to
- * Lean. A disagreement is listed with the unit test that recorded it and the first differing path, never adjusted away.
+ * answer. The kernel's unit tests are those of `packages/kernel/test` and the unit tests of this package that import the
+ * helper; guard 16 lets no other unit test reach the kernel but under a `guard-exception(16)` mark. This test runs them
+ * with recording on, replays every recorded case through the Lean kernel and requires Lean's answer to equal the
+ * TypeScript one, so kernel behavior that only a unit test reaches is still held to Lean. A disagreement is listed with
+ * the unit test that recorded it and the first differing path, never adjusted away.
  */
 import assert from "node:assert/strict";
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
@@ -24,16 +26,30 @@ type Recorded = Readonly<{ file: string; test: string; case: Readonly<{ entry: s
 const batchSize = 500;
 
 const unitTests = path.join(projectRoot, "packages/kernel/test");
+const differentialTests = path.join(projectRoot, "packages/differential/test");
 
-/** Every case the unit suite records, once each, in recording order. */
-async function recordedCases(directory: string): Promise<ReadonlyArray<Recorded>> {
+/** The unit test files that run kernel cases: every one of `packages/kernel/test`, and this package's that import the helper. */
+async function unitTestFiles(): Promise<ReadonlyArray<string>> {
   // Guard 15 times the capacity witnesses apart (`kernelTestGroups`); Lean answers them as it answers the rest.
-  const files = (await readdir(unitTests)).filter((file) => file.endsWith(".test.ts") || file.endsWith(".capacity-test.ts")).sort();
+  const kernel = (await readdir(unitTests)).filter((file) => file.endsWith(".test.ts") || file.endsWith(".capacity-test.ts")).sort()
+    .map((file) => path.join(unitTests, file));
+  const differential: string[] = [];
+  for (const file of (await readdir(differentialTests)).filter((name) => name.endsWith(".test.ts")).sort()) {
+    const full = path.join(differentialTests, file);
+    if ((await readFile(full, "utf8")).includes("../../kernel/test/lean-paired.ts")) differential.push(full);
+  }
+  assert.ok(kernel.length > 0 && differential.length > 0, "no kernel unit test or no differential unit test imports the helper");
+  return [...kernel, ...differential];
+}
+
+/** Every case the unit tests record, once each, in recording order. */
+async function recordedCases(directory: string): Promise<ReadonlyArray<Recorded>> {
+  const files = await unitTestFiles();
   await mkdir(directory, { recursive: true });
   // The runner marks its own children with NODE_TEST_CONTEXT; a nested `node --test` that inherits it reports to this
   // runner instead of running its files.
   const { NODE_TEST_CONTEXT: _context, ...environment } = process.env;
-  await runCommand(process.execPath, ["--test", "--test-concurrency=1", ...files.map((file) => path.join(unitTests, file))], {
+  await runCommand(process.execPath, ["--test", "--test-concurrency=1", ...files], {
     cwd: projectRoot,
     env: { ...environment, KERNEL_LEAN_PAIRS: directory },
     timeoutMs: pipelineTestTimeoutMs(),

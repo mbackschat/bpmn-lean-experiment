@@ -10,7 +10,7 @@ import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 
-import { decodeProgram, hooks, itemList, step, stimulusFromJson } from "@bpmn-lean/kernel";
+import { decodeProgram, step, stimulusFromJson, valuesOf } from "../../kernel/test/lean-paired.ts";
 
 import { kernelAdmission, readCaseSource } from "./kernel-program.ts";
 
@@ -36,7 +36,7 @@ test("a Task with the task-definition extension opens its configured work under 
   assert.ok(decoded.ok, decoded.ok ? "" : decoded.refusal);
   const stimulus = stimulusFromJson({ kind: "start", commandId: "s01", instanceId: "Instance_1", variables: [] });
   assert.ok(stimulus.ok, stimulus.ok ? "" : stimulus.refusal);
-  const outcome = step(hooks, decoded.value, null, stimulus.value[1]);
+  const outcome = step(decoded.value, null, stimulus.value[1]);
   assert.ok(outcome.ok, outcome.ok ? "" : JSON.stringify(outcome.failure));
-  assert.deepEqual(itemList(outcome.value.openItems).map((item) => item.element), ["ConfiguredTask_Probe"]);
+  assert.deepEqual(valuesOf(outcome.value.openItems).map((item) => item.element), ["ConfiguredTask_Probe"]);
 });

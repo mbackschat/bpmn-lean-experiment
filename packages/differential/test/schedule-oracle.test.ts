@@ -26,7 +26,8 @@ import {
   whenPresent,
 } from "../../kernel/test/a5-pairing-witnesses.ts";
 import { arrivalBesideRound, jobReachesJoin, writeBesideCondition } from "../../kernel/test/join-round-witnesses.ts";
-import { FailureTag, HaltTag, type Program } from "@bpmn-lean/kernel";
+import type { Program } from "@bpmn-lean/kernel";
+import { FailureTag, HaltTag } from "../../kernel/test/lean-paired.ts";
 import { Action, admissionOf, checkedCodes, classify, type Classified } from "./schedule-oracle-gate.ts";
 import { checkModel, declaringAll, everyOrder, outcomeUnder, programOf, RaceTier, type Bounds, type ModelVerdict, type Stimulus } from "./schedule-oracle.ts";
 import { openedBounds, openedShapes, roundShapes, shapes, undoneShapes, type Shape } from "./schedule-oracle-shapes.ts";

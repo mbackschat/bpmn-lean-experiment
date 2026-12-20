@@ -11,7 +11,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { test } from "node:test";
 
-import { admit, decodeProgram, hooks, step, stimulusFromJson } from "@bpmn-lean/kernel";
+import { admit, decodeProgram, step, stimulusFromJson } from "../../kernel/test/lean-paired.ts";
 import type { Program, State } from "@bpmn-lean/kernel";
 
 import { readCaseSource } from "./kernel-program.ts";
@@ -60,7 +60,7 @@ function run(target: Program, stimuli: ReadonlyArray<Record<string, unknown>>): 
   for (const [index, json] of stimuli.entries()) {
     const stimulus = stimulusFromJson({ commandId: `c${String(index)}`, ...json });
     assert.ok(stimulus.ok, stimulus.ok ? "" : stimulus.refusal);
-    const outcome = step(hooks, target, state, stimulus.value[1]);
+    const outcome = step(target, state, stimulus.value[1]);
     assert.ok(outcome.ok, JSON.stringify(outcome));
     state = outcome.value;
   }
