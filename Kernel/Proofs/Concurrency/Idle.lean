@@ -55,12 +55,12 @@ variable {hooks : Hooks} {ctx : Ctx} {effect : State → Item → Effect}
 /-- **A round of joins never runs beside an enabled unit**: `fire` fires the joins ready only once none is enabled. -/
 theorem round_blocked {d : Option UnitKey} {s : State}
     (enabled : (Step.enabledUnits s d (Step.idleChecks s)).isEmpty = false) : fire hooks ctx d .round s = none := by
-  simp only [fire, enabled, Bool.false_eq_true, ite_false]
+  simp only [fire, offered_isEmpty, enabled, Bool.false_eq_true, ite_false]
 
 /-- **The instance's completion never runs beside an enabled unit**: `fire` completes it only once none is enabled. -/
 theorem finish_blocked {d : Option UnitKey} {s : State}
     (enabled : (Step.enabledUnits s d (Step.idleChecks s)).isEmpty = false) : fire hooks ctx d .finish s = none := by
-  simp only [fire, enabled, Bool.false_and, Bool.false_eq_true, ite_false]
+  simp only [fire, offered_isEmpty, enabled, Bool.false_and, Bool.false_eq_true, ite_false]
 
 /-- **No idle check is enabled while a signal is queued** (K3): an idle check beside a queued signal would complete a
 scope occurrence the signal still needs. -/
@@ -130,7 +130,11 @@ theorem unsignalled_of_idle {d : Option UnitKey} {s : State} {scope : ScopeOccur
     have listed := List.mem_of_find?_eq_some found
     have names := List.find?_some found
     cases e with
-    | idle inside => exact idle_not_enabled_of_signal queued inside listed
+    | idle inside =>
+      rcases List.mem_append.mp listed with listed | root
+      · exact idle_not_enabled_of_signal queued inside listed
+      · obtain ⟨_, _, same, -⟩ := mem_rootFirst root
+        cases same
     | signal => simp [ClosureUnit.names] at names
     | token => simp [ClosureUnit.names] at names
   | round => cases named
@@ -144,14 +148,14 @@ inductive Drains (hooks : Hooks) (ctx : Ctx) :
   | refl (draining : Option UnitKey) (log : Step.RunLog) (state : State) : Drains hooks ctx draining log state draining log state
   | step {draining draining' : Option UnitKey} {log log' : Step.RunLog} {key : UnitKey} {keys : List UnitKey} {state middle after : State} :
       state.status = .running → fire hooks ctx draining (.signal key) state = some (.ok (keys, middle)) →
-      Drains hooks ctx (some (Step.batchOf key)) (recorded log keys) middle draining' log' after →
+      Drains hooks ctx (ClosureUnit.signal key).draining (recorded log keys) middle draining' log' after →
       Drains hooks ctx draining log state draining' log' after
 
 /-- A drain extended by one more signal unit. -/
 theorem Drains.snoc {d d' : Option UnitKey} {log log' : Step.RunLog} {s s' middle : State} {key : UnitKey} {keys : List UnitKey}
     (drains : Drains hooks ctx d log s d' log' s') (running : s'.status = .running)
     (fired : fire hooks ctx d' (.signal key) s' = some (.ok (keys, middle))) :
-    Drains hooks ctx d log s (some (Step.batchOf key)) (recorded log' keys) middle := by
+    Drains hooks ctx d log s (ClosureUnit.signal key).draining (recorded log' keys) middle := by
   induction drains with
   | refl => exact .step running fired (.refl _ _ _)
   | step running' fired' _ ih => exact .step running' fired' (ih running fired)
@@ -175,7 +179,7 @@ inductive GhostDrains (hooks : Hooks) (ctx : Ctx) (rule : Rule ctx.program) :
   | step {draining draining' : Option UnitKey} {log log' : Step.RunLog} {key : UnitKey} {keys : List UnitKey} {state middle after : State}
       {g g' : Lineage ctx.program} :
       state.status = .running → fire hooks ctx draining (.signal key) state = some (.ok (keys, middle)) →
-      GhostDrains hooks ctx rule (some (Step.batchOf key)) (recorded log keys) middle
+      GhostDrains hooks ctx rule (ClosureUnit.signal key).draining (recorded log keys) middle
         (rule.next draining (.signal key) state middle g) draining' log' after g' →
       GhostDrains hooks ctx rule draining log state g draining' log' after g'
 
@@ -183,7 +187,7 @@ inductive GhostDrains (hooks : Hooks) (ctx : Ctx) (rule : Rule ctx.program) :
 theorem GhostDrains.snoc {d d' : Option UnitKey} {log log' : Step.RunLog} {s s' middle : State}
     {g g' : Lineage ctx.program} {key : UnitKey} {keys : List UnitKey} (drains : GhostDrains hooks ctx rule d log s g d' log' s' g')
     (running : s'.status = .running) (fired : fire hooks ctx d' (.signal key) s' = some (.ok (keys, middle))) :
-    GhostDrains hooks ctx rule d log s g (some (Step.batchOf key)) (recorded log' keys) middle
+    GhostDrains hooks ctx rule d log s g (ClosureUnit.signal key).draining (recorded log' keys) middle
       (rule.next d' (.signal key) s' middle g') := by
   induction drains with
   | refl => exact .step running fired (.refl _ _ _ _)

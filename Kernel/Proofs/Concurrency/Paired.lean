@@ -641,7 +641,7 @@ theorem live_of_fire {hooks : Hooks} {ctx : Ctx} {d : Option UnitKey} {unit : Cl
     cases named
     dsimp only [fire] at fired
     obtain ⟨e, found, _⟩ := Option.map_eq_some_iff.mp fired
-    have listed := Laws.Step.mem_enabledUnits (List.mem_of_find?_eq_some found)
+    have listed := mem_offered (List.mem_of_find?_eq_some found)
     have names := List.find?_some found
     cases e with
     | signal other next _ =>
@@ -654,7 +654,7 @@ theorem live_of_fire {hooks : Hooks} {ctx : Ctx} {d : Option UnitKey} {unit : Cl
     cases named
     dsimp only [fire] at fired
     obtain ⟨e, found, _⟩ := Option.map_eq_some_iff.mp fired
-    have listed := Laws.Step.mem_enabledUnits (List.mem_of_find?_eq_some found)
+    have listed := mem_offered (List.mem_of_find?_eq_some found)
     have names := List.find?_some found
     cases e with
     | token other token =>
@@ -667,7 +667,7 @@ theorem live_of_fire {hooks : Hooks} {ctx : Ctx} {d : Option UnitKey} {unit : Cl
     cases named
     dsimp only [fire] at fired
     obtain ⟨e, found, _⟩ := Option.map_eq_some_iff.mp fired
-    have listed := Laws.Step.mem_enabledUnits (List.mem_of_find?_eq_some found)
+    have listed := mem_offered (List.mem_of_find?_eq_some found)
     have names := List.find?_some found
     cases e with
     | idle checked =>
@@ -884,7 +884,9 @@ theorem quiet_of_rest {d : Option UnitKey} {s : State} {unit : ClosureUnit}
   by_cases empty : (Step.enabledUnits s d (Step.idleChecks s)).isEmpty = true
   · exact empty
   · cases unit with
-    | round | finish => simp [fire, empty] at fired
+    | round | finish =>
+      simp [fire] at fired
+      simp_all
     | signal | token | idle => cases none_
 
 /-! ## L0's pairing, over the active items -/

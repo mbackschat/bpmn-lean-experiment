@@ -1,31 +1,17 @@
 import Kernel.Laws.Step.Waiting
 import Kernel.Laws.Step.Indexed
+import Kernel.Proofs.Concurrency.Settles
 
 /-! Scratch (K5b relation spike): the corrected closure relation that admits the kernel's default picks (B8, M14-M16),
 the invariant that makes the kernel's pick an offered one (`Whole`), and the stronger waiting-completion invariant of
-M16 (`Before`), with the hardest scheduling lemmas proved. -/
+M16 (`Before`), with the hardest scheduling lemmas proved. `grouped`, `rootFirst`, `Before`, `before_write` and the
+relation's corrected `fire` live in the ported proof modules (`Kernel.Laws.Step.Waiting`, `Kernel.Proofs.Concurrency`). -/
 
 namespace K5bRel
 
-open Kernel Kernel.Step Kernel.Laws.Step Kernel.Laws.State
+open Kernel Kernel.Step Kernel.Laws.Step Kernel.Laws.State Kernel.Proofs.Concurrency
 
 /-! ## The relation -/
-
-/-- A group root's key (DC30): a body's finish or a compensation run's readiness, fresh (last step) or committed
-(a parentless root). -/
-def grouped (k : UnitKey) : Bool :=
-  match k.path with
-  | .finish _ _ :: _ | .ready _ _ :: _ => true
-  | _ :: _ => false
-  | [] => match k.root with
-    | .finish _ _ _ | .ready _ _ _ => true
-    | _ => false
-
-/-- The global breadth minimum when it is a group root: the kernel's interruption of a draining batch. -/
-def rootFirst (s : State) : List Enabled :=
-  match firstBreadth s.queuedSignals with
-  | some (u, sig) => if grouped u then [.signal u sig (batchOf u)] else []
-  | none => []
 
 /-- **The corrected offer (fixed variant)**: `enabledUnits` under the draining batch, plus a group root that is the
 global breadth minimum. -/
@@ -183,25 +169,8 @@ theorem picks_fixed {s : State} {d : Option UnitKey} {idle : List ScopeOccurrenc
 
 /-! ## `Whole` holds wherever the corrected relation's draining batch is the kernel's -/
 
-theorem breadth_shallower {a x : UnitKey} (shallower : a.path.length < x.path.length) : UnitKey.breadth.val a x = .lt := by
-  rw [UnitKey.breadth_eq]
-  have : compare a.path.length x.path.length = .lt := Nat.compare_eq_lt.mpr shallower
-  simp [compareLex, compareOn, this, Ordering.then]
-
 theorem not_grouped_push {p : UnitKey} {i : Nat} : grouped (p.signalUnit i) = false := by
   simp [grouped]
-
-theorem eq_push_of_parent {b P : UnitKey} {st : UnitStep} (up : b.parent? = some (P, st)) : b = P.push st := by
-  unfold UnitKey.parent? at up
-  split at up
-  · cases up
-  · rename_i st' rest same
-    simp only [Option.some.injEq, Prod.mk.injEq] at up
-    obtain ⟨hP, rfl⟩ := up
-    subst hP
-    refine UnitKey.ext ?_ ?_
-    · rfl
-    · simpa using same
 
 /-- **`Whole` after a signal unit**: once the kernel runs the global breadth minimum `g`, an ungrouped signal, its batch
 precedes every ungrouped signal outside it, whatever drained before. Needs only that every key the unit leaves queued
@@ -268,17 +237,6 @@ theorem keyed_step {s t : State} {unit : UnitKey} (keyed : Keyed s)
 
 /-! ## M16: the stronger waiting-completion invariant -/
 
-/-- **`Before`** (M16, the reviewer-agreed invariant): every queued signal before the completion at `k` in breadth order
-is a `write` keyed below the root of `k`'s batch, in that batch, and no group root. -/
-def Before (s : State) (k : UnitKey) : Prop :=
-  ∀ k' sig, s.queuedSignals[k']? = some sig → k' ≠ k → UnitKey.breadth.val k' k = .lt →
-    batchOf k' = batchOf k ∧ k' ≠ batchOf k ∧ grouped k' = false ∧ ∃ scope writes rule, sig = .write scope writes rule
-
-/-- `Pending` supplemented: the item, `Shape` (which `enabled_write` reads for `choose`) and `Before` (which the kernel's
-pick reads). -/
-def PendingPlus (waits : Work → Bool) (program : Program) (s : State) (d : Option UnitKey) : Prop :=
-  ∀ k o, CompletionAt s k o → WaitingTask waits program s o → HoldsItem s o ∧ Shape s d k ∧ Before s k
-
 /-- (C) from `Before` alone: two queued completions in `Before` share their key, the earlier being no `write`. -/
 theorem before_unique {s : State} {k k' : UnitKey} {o o' : OccurrenceId} (queued : CompletionAt s k o)
     (queued' : CompletionAt s k' o') (before : Before s k) (before' : Before s k') : k = k' := by
@@ -312,7 +270,8 @@ theorem fixed_write {hooks : Hooks} {ctx : Ctx} {s after : State} {d : Option Un
       key ≠ batchOf k := by
   unfold enabledFixed at enabled
   rcases List.mem_append.mp enabled with listed | root
-  · exact enabled_write queued shape listed ran other
+  · obtain ⟨isWrite, same, below, -⟩ := enabled_write queued shape listed ran other
+    exact ⟨isWrite, same, below⟩
   · unfold rootFirst at root
     cases next : firstBreadth s.queuedSignals with
     | none => rw [next] at root; cases root
@@ -329,51 +288,20 @@ theorem fixed_write {hooks : Hooks} {ctx : Ctx} {s after : State} {d : Option Un
         rw [g] at ungrouped
         cases ungrouped
 
-/-- A key's batch is no deeper than the key, and strictly shallower when the key has a parent. -/
-theorem batch_depth (k : UnitKey) : (batchOf k).path.length ≤ k.path.length ∧
-    (batchOf k ≠ k → (batchOf k).path.length + 1 = k.path.length) := by
-  unfold batchOf
-  split
-  · rename_i P st up
-    rw [eq_push_of_parent up]
-    simp
-  · exact ⟨Nat.le_refl _, fun h => absurd rfl h⟩
-
-/-- **A `write` keeps `Before`**: what it queues is keyed below it, deeper than the completion, and the rest was queued. -/
-theorem before_write {s after : State} {k g : UnitKey} (before : Before s k) (leaves : WriteLeaves g s after)
-    (batch : batchOf g = batchOf k) (below : g ≠ batchOf k) : Before after k := by
-  intro k' sig found apart lt
-  rcases leaves.found k' sig found with ⟨_, old⟩ | ⟨keyed, _⟩
-  · exact before k' sig old apart lt
-  · exfalso
-    -- `g` has a parent (its batch is not itself), so `k'` is one of `g`'s steps: deeper than `k`
-    have gParent : batchOf g ≠ g := fun same => below (batch ▸ same.symm)
-    have gDepth := (batch_depth g).2 gParent
-    have k'Parent : batchOf k' ≠ k' := by
-      intro same
-      rw [same] at keyed
-      subst keyed
-      exact gParent same
-    have k'Depth := (batch_depth k').2 k'Parent
-    rw [keyed] at k'Depth
-    have kDepth : k.path.length ≤ (batchOf k).path.length + 1 := by
-      by_cases kp : batchOf k = k
-      · rw [kp]; omega
-      · have := (batch_depth k).2 kp; omega
-    rw [← batch] at kDepth
-    exact breadth_asymm lt (breadth_shallower (by omega))
-
-/-- **`Before` where the closure starts** (the input's micro-step, no batch draining): `Shape` under `none` puts every
-other queued signal in `k`'s batch, after it or a `write` below the batch's root before it; the input's batch keys its
-writes as its own signals (`GroupsRoots`: group roots key completions and readinesses only), so none is a group root. -/
-theorem before_of_shape_start {s : State} {k : UnitKey} (shape : Shape s none k)
+/-- **`Before` from `Shape` wherever the completion's batch is not the one draining**: `Shape` then puts every other
+queued signal in `k`'s batch, after it or a `write` below the batch's root before it, and a `write` is queued at no group
+root (`GroupsRoots`: group roots key completions and readinesses only). Covers the closure's start (`none`) and every
+completion an ungrouped signal unit with a parent queues (its batch is the unit, the draining batch the unit's parent's,
+`batchOf_signalUnit`). The one case left is a parentless unit, by `Keyed` a committed group root. -/
+theorem before_of_shape {s : State} {d : Option UnitKey} {k : UnitKey} (shape : Shape s d k)
+    (apartFrom : d ≠ some (batchOf k))
     (writesUngrouped : ∀ k' scope writes rule, s.queuedSignals[k']? = some (.write scope writes rule) → grouped k' = false) :
     Before s k := by
   intro k' sig found apart lt
   rcases shape k' sig found apart with ⟨same, later | ⟨_, below, scope, writes, rule, rfl⟩⟩ | ⟨_, dk⟩
   · exact absurd lt (breadth_asymm later)
   · exact ⟨same, below, writesUngrouped k' scope writes rule found, scope, writes, rule, rfl⟩
-  · cases dk
+  · exact absurd dk apartFrom
 
 /-! ## The corrected relation holds the arbitrary-choice domain -/
 
@@ -544,13 +472,60 @@ theorem kernel_step_whole {inv : Program → State → Prop} (contract : HookCon
   · intro b x sb sx _ _ dB
     simp [drainsFixed, g] at dB
 
+/-- **`PicksAlong`'s signal clause is kept by every kernel closure step** (`settle_runs`'s `kept`, its `Keyed`/`Whole`
+part): after any step, where the run's key was queued, `Settles.drains` is `drainsFixed` and `Whole` follows; where it
+was not, no batch drains and `Whole` holds vacuously. A join's key is the one step whose key may be neither; `Picks.joins`
+says it is unqueued. -/
+theorem whole_kept {inv : Program → State → Prop} (contract : HookContract hooks hookWrites inv)
+    (phases : ClosurePhases inv) (facts : StateFacts) (pipeline : PipelineKeeps hooks inv)
+    (framing : Framing hooks hookWrites base) (based : ∀ program s, inv program s → base program s) {ctx : Ctx}
+    {log : RunLog} {key : UnitKey} {state after : State} (holds : inv ctx.program state) (between : Between state)
+    (keyed : Keyed state) (step : ClosureStep hooks ctx log key state after)
+    (fresh : (∃ next, firstBreadth state.queuedSignals = some (key, next)) ∨ state.queuedSignals[key]? = none) :
+    Keyed after ∧ Whole after (drains state key) := by
+  obtain ⟨keyedAfter, whole⟩ := kernel_step_whole contract phases facts pipeline framing based holds between keyed step
+  refine ⟨keyedAfter, ?_⟩
+  rcases fresh with ⟨next, first⟩ | unqueued
+  · have queued := firstBreadth_mem first
+    have same : drains state key = drainsFixed key := by
+      simp [drains, drainsFixed, queued]
+    rw [same]
+    exact whole next first
+  · intro b x sb sx _ _ dB
+    simp [drains, unqueued] at dB
+
+/-- Every closure step but a join's runs the queued minimum or a key no signal is queued at; a join's key, where a
+signal is queued, is unqueued as `Picks.joins` says (`joinFresh`). -/
+theorem closureStep_fresh {ctx : Ctx} {log : RunLog} {unit : UnitKey} {state after : State}
+    (step : ClosureStep hooks ctx log unit state after)
+    (joinFresh : firstBreadth state.queuedSignals = none ∨ state.queuedSignals[unit]? = none) :
+    (∃ next, firstBreadth state.queuedSignals = some (unit, next)) ∨ state.queuedSignals[unit]? = none := by
+  cases step with
+  | signal _ first _ => exact .inl ⟨_, first⟩
+  | token _ unsignalled _ _ | idle _ unsignalled _ _ _ _ | finish _ unsignalled _ _ _ _ _ _ =>
+    exact .inr (unsignalled_key unsignalled _)
+  | join =>
+    rcases joinFresh with none_ | unq
+    · exact .inr (unsignalled_key none_ _)
+    · exact .inr unq
+
+/-- **The kernel's pick is offered along every closure step** (`Picks.signal`, the relation half of `PicksAlong`): where
+`Keyed` and `Whole` hold under the batch the relation drains, `Step.settle`'s next signal is in the corrected offer. -/
+theorem picks_signal {s : State} {d : Option UnitKey} (whole : Whole s d) {u : UnitKey} {sig : Signal}
+    (first : firstBreadth s.queuedSignals = some (u, sig)) :
+    .signal u sig (batchOf u) ∈ enabledUnits s d (idleChecks s) ++ Kernel.Proofs.Concurrency.rootFirst s := by
+  have := picks_fixed (idle := idleChecks s) whole first
+  simpa [enabledFixed] using this
+
 end Frame
 
+#print axioms K5bRel.whole_kept
+#print axioms K5bRel.picks_signal
+#print axioms K5bRel.before_of_shape
 #print axioms K5bRel.picks_fixed
 #print axioms K5bRel.whole_step
 #print axioms K5bRel.kernel_step_whole
 #print axioms K5bRel.fixed_write
-#print axioms K5bRel.before_write
 #print axioms K5bRel.before_unique
 #print axioms K5bRel.choose_fixed
 

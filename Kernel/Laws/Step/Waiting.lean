@@ -1,6 +1,7 @@
 module
 
 public import Kernel.Laws.Step.Inputs
+import all Kernel.Step.Order
 
 /-! # Laws of the step function: a waiting Task holds its item (DC18)
 
@@ -14,7 +15,10 @@ completion is queued, and (E) the unit that queues one leaves the Task holding i
 item, yet while the completion waits at `k` with the queue in the provenance shape `Shape` (every other queued signal
 lies in `k`'s batch after it, or before it as a `write`, or in another batch while `k`'s batch drains), the only unit
 other than `k` that `Step.enabledUnits` offers is a `write` of `k`'s batch (`enabled_write`), and a `write` keeps every
-item and the shape (`writeUnit_waits`). So the waiting completions with their items and shape
+item and the shape (`writeUnit_waits`). The kernel's own order also runs a group root that is the global breadth
+minimum while another batch drains (B8), so `Pending` also carries `Before` (M16): every queued signal before the
+completion in breadth order is a `write` of its batch below the batch's root, so no group root runs while it waits, and
+a `write` keeps `Before` (`before_write`). So the waiting completions with their items, shape and order
 (`Pending`) carry over every unit the closure relation runs but the ones that queue a waiting completion, which
 establish it (`pending_runEnabled`); two waiting completions in that shape share their key (`pending_one`, (C)). The
 schedule core reads `Step`'s order only; the `write` unit's hooks are premises, one per `Hooks` field
@@ -65,9 +69,27 @@ def Shape (s : State) (d : Option UnitKey) (k : UnitKey) : Prop :=
       ∃ scope writes rule, signal = .write scope writes rule))) ∨
     (batchOf k' ≠ batchOf k ∧ d = some (batchOf k))
 
-/-- Every waiting Task whose completion is queued holds its item, its completion in `Shape`, while `d` drains. -/
+/-- A group root's key (DC30): a body's finish or a compensation run's readiness, fresh (its last step) or committed (a
+parentless root). The kernel's order runs one as the global breadth minimum wherever it stands (B8). -/
+def grouped (k : UnitKey) : Bool :=
+  match k.path with
+  | .finish _ _ :: _ | .ready _ _ :: _ => true
+  | _ :: _ => false
+  | [] => match k.root with
+    | .finish _ _ _ | .ready _ _ _ => true
+    | _ => false
+
+/-- **The order around a completion queued at `k`** (M16): every queued signal before it in breadth order is a `write`
+keyed below the root of `k`'s batch, in that batch, and no group root, so the kernel's order, which runs the global
+breadth minimum, runs only such a `write` while the completion waits. -/
+def Before (s : State) (k : UnitKey) : Prop :=
+  ∀ k' sig, s.queuedSignals[k']? = some sig → k' ≠ k → UnitKey.breadth.val k' k = .lt →
+    batchOf k' = batchOf k ∧ k' ≠ batchOf k ∧ grouped k' = false ∧ ∃ scope writes rule, sig = .write scope writes rule
+
+/-- Every waiting Task whose completion is queued holds its item, its completion in `Shape` while `d` drains and in
+`Before`. -/
 def Pending (waits : Work → Bool) (program : Program) (s : State) (d : Option UnitKey) : Prop :=
-  ∀ k o, CompletionAt s k o → WaitingTask waits program s o → HoldsItem s o ∧ Shape s d k
+  ∀ k o, CompletionAt s k o → WaitingTask waits program s o → HoldsItem s o ∧ Shape s d k ∧ Before s k
 
 /-- What every micro-step leaves (`microStep_quiet`): no cancellation noted in the draft and no running batch. -/
 def Quiet (s : State) : Prop := s.draft.cancelled = [] ∧ s.batchSignals = []
@@ -78,7 +100,7 @@ other than its own, of a Task waiting then. -/
 def Establishes (waits : Work → Bool) (program : Program) (s : State) (key : UnitKey) (d : Option UnitKey)
     (after : State) : Prop :=
   ∀ k o, CompletionAt after k o → WaitingTask waits program after o →
-    ¬ (CompletionAt s k o ∧ WaitingTask waits program s o ∧ k ≠ key) → HoldsItem after o ∧ Shape after d k
+    ¬ (CompletionAt s k o ∧ WaitingTask waits program s o ∧ k ≠ key) → HoldsItem after o ∧ Shape after d k ∧ Before after k
 
 /-! ## What the hooks must keep -/
 
@@ -151,12 +173,13 @@ theorem runEnabled_quiet {hooks : Hooks} (obligations : WaitingHooks hooks) {ctx
 /-! ## The schedule: while a completion waits in `Shape`, only a `write` of its batch runs -/
 
 /-- **The schedule argument**: while a completion is queued at `k` in `Shape`, every unit `Step.enabledUnits` lists that
-runs under another key is a `write` of `k`'s batch, keyed below its root. Reads `Step`'s order only. -/
+runs under another key is a `write` of `k`'s batch, keyed below its root and before `k` in breadth order. Reads `Step`'s
+order only. -/
 theorem enabled_write {hooks : Hooks} {ctx : Ctx} {s after : State} {d : Option UnitKey} {idle : List ScopeOccurrence}
     {e : Enabled} {key k : UnitKey} {o : OccurrenceId} (queued : CompletionAt s k o) (shape : Shape s d k)
     (enabled : e ∈ enabledUnits s d idle) (ran : runEnabled hooks ctx e s = .ok (key, after)) (other : k ≠ key) :
     (∃ scope writes writer, e = .signal key (.write scope writes writer) (batchOf key)) ∧ batchOf key = batchOf k ∧
-      key ≠ batchOf k := by
+      key ≠ batchOf k ∧ UnitKey.breadth.val key k = .lt := by
   obtain ⟨leave, writes, rule, found⟩ := queued
   obtain ⟨allHeads, -, draining⟩ := enabled_heads (d := d) (idle := idle) found
   have spec := headsOf_spec s
@@ -167,9 +190,9 @@ theorem enabled_write {hooks : Hooks} {ctx : Ctx} {s after : State} {d : Option 
   subst keyEq
   have queuedP : s.queuedSignals[p.1]? = some p.2 :=
     Std.ExtTreeMap.mem_toList_iff_getElem?_eq_some.mp (spec.within p pIn)
-  rcases shape p.1 p.2 queuedP (Ne.symm other) with ⟨sameBatch, later | ⟨_, below, ⟨scope, ws, r, isWrite⟩⟩⟩ | ⟨apart, dk⟩
+  rcases shape p.1 p.2 queuedP (Ne.symm other) with ⟨sameBatch, later | ⟨lt, below, ⟨scope, ws, r, isWrite⟩⟩⟩ | ⟨apart, dk⟩
   · exact absurd later (spec.least p pIn _ kIn sameBatch.symm)
-  · exact ⟨⟨scope, ws, r, by rw [← isWrite]⟩, sameBatch, below⟩
+  · exact ⟨⟨scope, ws, r, by rw [← isWrite]⟩, sameBatch, below, lt⟩
   · obtain ⟨p', _, same, batch'⟩ := draining dk _ enabled
     simp only [Enabled.signal.injEq] at same
     exact absurd (same.1 ▸ batch') apart
@@ -197,7 +220,7 @@ theorem shape_unique {s : State} {d : Option UnitKey} {k k' : UnitKey} {o o' : O
 theorem pending_one {waits : Work → Bool} {program : Program} {s : State} {d : Option UnitKey}
     (pending : Pending waits program s d) : OneCompletion waits program s :=
   fun _ _ _ queued queued' waiting =>
-    shape_unique queued queued' (pending _ _ queued waiting).2 (pending _ _ queued' waiting).2
+    shape_unique queued queued' (pending _ _ queued waiting).2.1 (pending _ _ queued' waiting).2.1
 
 /-- `HoldsItem` reads only the open items. -/
 theorem HoldsItem.of_items {s t : State} {o : OccurrenceId} (same : t.openItems = s.openItems) (holds : HoldsItem s o) :
@@ -372,21 +395,79 @@ theorem writeUnit_establishes {waits : Work → Bool} {program : Program} {hooks
     · cases isFire
     · cases isRelease
 
+theorem breadth_shallower {a x : UnitKey} (shallower : a.path.length < x.path.length) : UnitKey.breadth.val a x = .lt := by
+  rw [UnitKey.breadth_eq]
+  have : compare a.path.length x.path.length = .lt := Nat.compare_eq_lt.mpr shallower
+  simp [compareLex, compareOn, this, Ordering.then]
+
+theorem eq_push_of_parent {b P : UnitKey} {st : UnitStep} (up : b.parent? = some (P, st)) : b = P.push st := by
+  unfold UnitKey.parent? at up
+  split at up
+  · cases up
+  · rename_i st' rest same
+    simp only [Option.some.injEq, Prod.mk.injEq] at up
+    obtain ⟨hP, rfl⟩ := up
+    subst hP
+    refine UnitKey.ext ?_ ?_
+    · rfl
+    · simpa using same
+
+/-- A key's batch is no deeper than the key, and strictly shallower when the key has a parent. -/
+theorem batch_depth (k : UnitKey) : (batchOf k).path.length ≤ k.path.length ∧
+    (batchOf k ≠ k → (batchOf k).path.length + 1 = k.path.length) := by
+  unfold batchOf
+  split
+  · rename_i P st up
+    rw [eq_push_of_parent up]
+    simp
+  · exact ⟨Nat.le_refl _, fun h => absurd rfl h⟩
+
+/-- **A `write` keeps `Before`**: what it queues is keyed below it, deeper than the completion, and the rest was queued. -/
+theorem before_write {s after : State} {k g : UnitKey} (before : Before s k) (leaves : WriteLeaves g s after)
+    (batch : batchOf g = batchOf k) (below : g ≠ batchOf k) : Before after k := by
+  intro k' sig found apart lt
+  rcases leaves.found k' sig found with ⟨_, old⟩ | ⟨keyed, _⟩
+  · exact before k' sig old apart lt
+  · exfalso
+    have gParent : batchOf g ≠ g := fun same => below (batch ▸ same.symm)
+    have gDepth := (batch_depth g).2 gParent
+    have k'Parent : batchOf k' ≠ k' := by
+      intro same
+      rw [same] at keyed
+      subst keyed
+      exact gParent same
+    have k'Depth := (batch_depth k').2 k'Parent
+    rw [keyed] at k'Depth
+    have kDepth : k.path.length ≤ (batchOf k).path.length + 1 := by
+      by_cases kp : batchOf k = k
+      · rw [kp]; omega
+      · have := (batch_depth k).2 kp; omega
+    rw [← batch] at kDepth
+    exact breadth_asymm lt (breadth_shallower (by omega))
+
 /-- **(D) at one unit**: a unit `Step.enabledUnits` lists, run while a waiting Task's completion is queued at another key
-with its item and in `Shape` (`Pending`) on a quiet state, is a `write` of the completion's batch, so the completion
-stays queued, the Task holds its item and the completion stays in `Shape` while its batch drains. -/
+with its item, in `Shape` and in `Before` (`Pending`) on a quiet state, is an ungrouped `write` of the completion's
+batch, so the completion stays queued, the Task holds its item and the completion stays in `Shape` while its batch
+drains, and in `Before`. -/
 theorem pending_runEnabled {waits : Work → Bool} {program : Program} {hooks : Hooks} (obligations : WaitingHooks hooks)
     {ctx : Ctx} {s after : State} {d : Option UnitKey} {idle : List ScopeOccurrence} {e : Enabled} {key k : UnitKey}
     {o : OccurrenceId} (pending : Pending waits program s d) (quiet : Quiet s) (enabled : e ∈ enabledUnits s d idle)
     (ran : runEnabled hooks ctx e s = .ok (key, after)) (queued : CompletionAt s k o)
     (waiting : WaitingTask waits program s o) (other : k ≠ key) :
-    ((∃ signal, e = .signal key signal (batchOf key)) ∧ batchOf key = batchOf k) ∧ CompletionAt after k o ∧
-      HoldsItem after o ∧ Shape after (some (batchOf k)) k := by
-  obtain ⟨holds, shape⟩ := pending k o queued waiting
-  obtain ⟨⟨scope, ws, r, rfl⟩, sameBatch, below⟩ := enabled_write queued shape enabled ran other
+    ((∃ signal, e = .signal key signal (batchOf key)) ∧ batchOf key = batchOf k ∧ grouped key = false) ∧
+      CompletionAt after k o ∧ HoldsItem after o ∧ Shape after (some (batchOf k)) k ∧ Before after k := by
+  obtain ⟨holds, shape, before⟩ := pending k o queued waiting
+  obtain ⟨⟨scope, ws, r, rfl⟩, sameBatch, below, lt⟩ := enabled_write queued shape enabled ran other
   obtain ⟨-, leaves⟩ := writeUnit_waits obligations quiet ran
   have outside : batchOf k ≠ key := fun same => below same.symm
-  refine ⟨⟨⟨_, rfl⟩, sameBatch⟩, ?_, leaves.holds o holds, fun k' signal found apart => ?_⟩
+  have ungrouped : grouped key = false := by
+    obtain ⟨_, _, _, found⟩ := queued
+    obtain ⟨-, -, ungrouped, -⟩ := before key _ (by
+      obtain ⟨same, stepped⟩ := runEnabled_signal ran
+      exact (mem_enabledUnits enabled : _)) (Ne.symm other) lt
+    exact ungrouped
+  refine ⟨⟨⟨_, rfl⟩, sameBatch, ungrouped⟩, ?_, leaves.holds o holds, fun k' signal found apart => ?_,
+    before_write before leaves sameBatch below⟩
   · obtain ⟨leave, ws', r', old⟩ := queued
     exact ⟨leave, ws', r', by rw [leaves.kept k other outside]; exact old⟩
   · rcases leaves.found k' signal found with ⟨_, old⟩ | ⟨keyed, _⟩
