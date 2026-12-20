@@ -7,15 +7,15 @@ import assert from "node:assert/strict";
 import path from "node:path";
 import { test } from "node:test";
 
-// guard-exception(16): lean-law Kernel.Admission.Flow.broadcasts: the internal function, read from the built kernel;
-// signal-subscriptions/event-subprocess-modes drives it end to end in the paired corpus.
-import { decodeProgram } from "@bpmn-lean/kernel";
 
 import type * as Walk from "../../kernel/src/admission/flow/closure.ts";
 import { base, catchEvent, qName, signal, wired } from "../../kernel/test/admission-refusal-support.ts";
+import { decodeProgram } from "../../kernel/test/lean-paired.ts";
 import type { Json } from "../../kernel/test/admission-refusal-support.ts";
 import { projectRoot } from "./pipeline-target-support.ts";
 
+// guard-exception(16): lean-law Kernel.Admission.Flow.broadcasts: the internal function, read from the built kernel;
+// signal-subscriptions/event-subprocess-modes drives it end to end in the paired corpus.
 const { broadcasts, catching, signalled } = await import(path.join(projectRoot, "packages/kernel/dist/admission/flow/closure.js")) as typeof Walk;
 
 /** The batches of one catch Event per entry of `names`, each shown by the Signal it names, `null` for none. */

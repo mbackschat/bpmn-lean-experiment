@@ -28,6 +28,7 @@ type Json = Record<string, any>;
 type Module = Readonly<Record<string, (...args: any[]) => any>>;
 
 const kernelModule = async (relative: string): Promise<Module> =>
+  // guard-exception(16): lean-law Kernel.Feature.Work.Call.raisedOutputs: the module that holds the internal function.
   await import(path.join(projectRoot, "packages/kernel/dist", relative)) as Module;
 
 test("a raised event that reaches a called root writes its Call's outputs outward from the Call's frame", async () => {

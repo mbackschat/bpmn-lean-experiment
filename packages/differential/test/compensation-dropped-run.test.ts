@@ -11,6 +11,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+// guard-exception(16): dynamic-only interrupted-before-wait: the mutant hooks drop the run before the kernel reads it,
+// which no admitted model's schedule does (measured 2026-12-16); the registered hooks' test 1 runs through the helper.
 import { decodeProgram, hooks, step, stimulusFromJson } from "@bpmn-lean/kernel";
 import type { Outcome, State } from "@bpmn-lean/kernel";
 

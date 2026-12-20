@@ -8,6 +8,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+// guard-exception(16): dynamic-only deferred-fire: a mutant Hooks.outflow queues deferred work, refused as deferred-fire,
+// deferred-cancel or deferred-place, which no admitted model queues.
 import { decodeProgram, hooks, recountBusy, rootScope, step, stimulusFromJson } from "@bpmn-lean/kernel";
 import type { Outcome, State } from "@bpmn-lean/kernel";
 

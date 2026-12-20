@@ -20,6 +20,7 @@ import { projectRoot } from "./pipeline-target-support.ts";
 type Module = Readonly<Record<string, any>>;
 
 const kernelModule = async (relative: string): Promise<Module> =>
+  // guard-exception(16): lean-law Kernel.Step.compact: the modules that build and compact the hand-built issue tables.
   await import(path.join(projectRoot, "packages/kernel/dist", relative)) as Module;
 
 const root = "" as ScopeOccurrenceId;

@@ -9,6 +9,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+// guard-exception(16): lean-law Kernel.Laws.MultiInstance.instanceEnded_spec: the mutants hand instances to
+// Hooks.instanceEnded, whose law states it; no admitted model ends an instance this way (R-12), so no scenario pairs it.
 import { decodeProgram, hooks, step, stimulusFromJson } from "@bpmn-lean/kernel";
 import type { Outcome, State } from "@bpmn-lean/kernel";
 

@@ -1006,13 +1006,16 @@ test("guard 16 lets a differential unit test reach the kernel only under a well-
   const marked = (mark: string): string => `// What the test holds.\n// guard-exception(16): ${mark}\n${reach}`;
   const cited = {
     "Kernel/Step/Commit.lean": "module\nnamespace Kernel.Step\ndef compact (n : Nat) : Nat := n\nend Kernel.Step\n",
-    "docs/kernel/INVARIANT-CHECK-REGISTER.md": "| code | file |\n|---|---|\n| `ready-run-missing` | `Kernel/Step/Finish.lean` |\n",
+    "Kernel/Step/Seeded.lean": `module
+def h : Except Failure Nat := .error (.unsupported "unmarked-refusal")
+def g : Except Failure Nat := .error (.unsupported "seeded-refusal") -- dynamic-only(capacity): the host answers this after admission.
+`,
   };
   const findings = (file: string, text: string): string => unitPairingFindings(fixture({ ...cited, [file]: text })).join("\n");
   const differential = "packages/differential/test/seeded.test.ts";
   for (const mark of [
     "harness: the oracle notices each seeded mutant of a retained witness",
-    "invariant-check `ready-run-missing`: the defensive check against a hook that drops the run",
+    "dynamic-only `seeded-refusal`: a mutant hook drives the kernel into the refusal",
     "lean-law Kernel.Step.compact: the commit's compaction of hand-built states",
   ]) assert.equal(findings(differential, marked(mark)), "", mark);
   for (const [mark, why] of [
@@ -1020,8 +1023,10 @@ test("guard 16 lets a differential unit test reach the kernel only under a well-
     ["mutation: the oracle notices each seeded mutant", /malformed guard-exception\(16\) mark/u],
     ["harness: short", /malformed guard-exception\(16\) mark/u],
     ["harness Kernel.Step.compact: the oracle notices each seeded mutant", /cites Kernel\.Step\.compact, but a harness mark cites nothing/u],
-    ["invariant-check `no-such-check`: the defensive check against a hook", /cites invariant check "no-such-check", which docs\/kernel\/INVARIANT-CHECK-REGISTER\.md has no row for/u],
-    ["invariant-check: the defensive check against a hook that drops the run", /cites invariant check "", which/u],
+    ["dynamic-only `no-such-refusal`: a mutant hook drives the kernel into it", /cites runtime refusal "no-such-refusal", which guard 20 classifies at no dynamic-only site/u],
+    ["dynamic-only `unmarked-refusal`: a mutant hook drives the kernel into it", /cites runtime refusal "unmarked-refusal", which guard 20/u],
+    ["dynamic-only: a mutant hook drives the kernel into the refusal", /cites runtime refusal "", which guard 20/u],
+    ["invariant-check `seeded-refusal`: a mutant hook drives the kernel into it", /malformed guard-exception\(16\) mark/u],
     ["lean-law Kernel.Step.missing: the commit's compaction of hand-built states", /cites Lean law Kernel\.Step\.missing, which no Lean declaration under Kernel carries/u],
     ["lean-law Step.compact: the commit's compaction of hand-built states", /cites Lean law Step\.compact, which no Lean declaration/u],
   ] as const) assert.match(findings(differential, marked(mark)), why, mark);
@@ -1030,6 +1035,27 @@ test("guard 16 lets a differential unit test reach the kernel only under a well-
     /seeded\.test\.ts:3: reaches/u, "a mark parted from the statement by a blank line");
   assert.match(findings("packages/kernel/test/seeded.test.ts", marked("harness: the oracle notices each seeded mutant of a witness")),
     /kernel\/test\/seeded\.test\.ts:3: [^\n]*a kernel unit test takes no guard-exception\(16\) mark/u);
+});
+
+test("guard 16 sees a computed import of the kernel and a string naming its build, and lets a mark excuse them", () => {
+  const findings = (text: string): string => unitPairingFindings(fixture({ "packages/differential/test/seeded.test.ts": text })).join("\n");
+  const computed = [
+    `const m = await import(path.join(projectRoot, "packages/kernel/dist", relative));\n`,
+    `const m = await import(path.join(root, \`packages/kernel/dist/\${name}.js\`));\n`,
+    `const m = await import(new URL("./state/map.js", import.meta.resolve("@bpmn-lean/kernel")).href);\n`,
+    `const m = require(path.resolve("../../kernel/src/step.ts"));\n`,
+  ];
+  for (const text of computed) assert.match(findings(text), /seeded\.test\.ts:1: reaches the kernel by a computed import/u, text);
+  assert.match(findings(`import { step } from "../../kernel/src/step.ts";\n`), /seeded\.test\.ts:1: reaches the TypeScript kernel outside/u);
+  // Each seed on a line of its own: the script-test scan of build-output loads skips a line that opens with a string.
+  const [named, elsewhere] = [
+    `const dist = "packages/kernel/dist";\nconst m = await import(path.join(dist, "step.js"));\n`,
+    `const m = await import(path.join(projectRoot, "packages/engine-api/dist/index.js"));\nimport.meta.resolve("@bpmn-lean/kernel");\n`,
+  ];
+  assert.match(findings(named), /seeded\.test\.ts:1: names the built kernel, which a computed import can load/u);
+  assert.equal(findings(elsewhere), "");
+  assert.equal(findings(`// guard-exception(16): harness: the loader's own module table, compared with the kernel's exports\n${computed[2]}`), "");
+  assert.match(findings(`const url = "file:///x/packages/kernel/dist/a.js"; // a comment\n`), /seeded\.test\.ts:1: names the built kernel/u);
 });
 
 holdsItsGround("guard 24 (justified rules)", justifiedRuleFindings, {

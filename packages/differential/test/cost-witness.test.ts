@@ -161,6 +161,7 @@ test("a witness process counts the same operations on every run", { timeout: pip
 });
 
 test("the counting map module covers every export of the kernel's map module and wraps each", async () => {
+  // guard-exception(16): harness: the counting map must wrap every export of the kernel's map module, not answer for it.
   const real = await import(new URL("./state/map.js", import.meta.resolve("@bpmn-lean/kernel")).href) as typeof RealMap;
   const names = Object.keys(real).sort();
   assert.deepEqual(Object.keys(countingMap).filter((name) => name !== "exportCoverage").sort(), names, "the counting module exports other names than the kernel's");
@@ -190,6 +191,7 @@ test("the counting map module counts a comparator call, a traversal callback and
 
 test("an edit of a built module whose text is not there once fails the load", () => {
   const edit = Object.values(mutants).flatMap((mutant) => mutant.edits)[0]!;
+  // guard-exception(16): harness: a made-up URL of a built module for the mutant loader's text edit; nothing loads it.
   const url = "file:///x/packages/kernel/dist/state/range.js";
   const edits = [{ ...edit, module: /range\.js$/u, from: "needle", to: "(replaced)" }];
   assert.throws(() => editedText(url, edits, "no such stretch"), /matches 0 places, not one/u);

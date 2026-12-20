@@ -558,6 +558,11 @@ export function refusalParityFindings(tree: KernelTree): string[] {
   return dynamicOnlyAnalysis(tree).findings;
 }
 
+/** The runtime `unsupported` codes guard 20 classifies at a `dynamic-only` site, which guard 16's `dynamic-only` marks cite. */
+export function dynamicOnlyCodes(tree: KernelTree): ReadonlySet<string> {
+  return new Set(dynamicOnlyAnalysis(tree).classified.map((site) => site.code));
+}
+
 /** Guard 20's report: the dynamic-only inventory, one line per code with its class, owners and site count. */
 export function dynamicOnlyReport(tree: KernelTree): string[] {
   const { classified } = dynamicOnlyAnalysis(tree);
