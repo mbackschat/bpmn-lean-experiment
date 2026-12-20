@@ -8,7 +8,7 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { emptyInputFinding, TokenKind, tokenizeLean, tokenizeTypeScript } from "./kernel-guard-scan.ts";
+import { emptyInputFinding, normalizeSegment, pairKeyOf, TokenKind, tokenizeLean, tokenizeTypeScript } from "./kernel-guard-scan.ts";
 import { analyzeLeanSource } from "./lean-source-analysis.ts";
 import { sizeFindings } from "./source-measure.ts";
 import { typeScriptModuleSpecifiersFromSource } from "./platform-product-boundary.ts";
@@ -347,6 +347,27 @@ export function pairingFindings(root = projectRoot): string[] {
     ...[...lean].filter((key) => !typeScript.has(key)).map((key) => `Lean module without a TypeScript pair: ${key}`),
     ...[...typeScript].filter((key) => !lean.has(key)).map((key) => `TypeScript module without a Lean pair: ${key}`),
   ].sort();
+}
+
+/**
+ * Guard 8's same-commit half: a commit that changes one half of a paired executable module changes the other in the
+ * same commit, or its message names the half that needs no change, one line per module:
+ * `guard-exception(8): <module>: <reason>`, the module spelled as its TypeScript path under `packages/kernel/src` without
+ * the extension. Whether an edit changes behaviour is not decidable from text, so every edit of one half counts, a
+ * comment's included; the State codec has no other half.
+ */
+export function pairedChangeFindings(commits: ReadonlyArray<Readonly<{ sha: string; subject: string; message: string; files: readonly string[] }>>): string[] {
+  return commits.flatMap((commit) => {
+    const keys = (extension: string): Set<string> => new Set(commit.files.filter((file) => file.endsWith(extension))
+      .map(pairKeyOf).filter((key): key is string => key !== null && key !== stateCodecModule));
+    const [lean, typeScript] = [keys(".lean"), keys(".ts")];
+    const marked = new Set([...commit.message.matchAll(/^guard-exception\(8\): ([\w/.-]+): .{10,}$/gmu)]
+      .map((mark) => (mark[1] ?? "").split("/").map(normalizeSegment).join("/")));
+    const alone = [...[...lean].filter((key) => !typeScript.has(key)).map((key) => `${key} changes in Lean alone`),
+      ...[...typeScript].filter((key) => !lean.has(key)).map((key) => `${key} changes in TypeScript alone`)];
+    return alone.filter((line) => !marked.has(line.split(" ")[0] ?? ""))
+      .map((line) => `G8 ${commit.sha.slice(0, 8)} ${commit.subject}: ${line}, with no guard-exception(8) line naming it`);
+  });
 }
 
 /** Guard 5: every feature module `Kernel/Feature/<F>.lean` has its declarative `Kernel/Laws/<F>.lean`, written with the

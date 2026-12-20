@@ -51,6 +51,24 @@ export function ilRecordCommits(root: string = repositoryRoot, mainRef = "origin
   return parseCommits(commitsOutput(root, [`${base}..HEAD`, "--", ...ilRecordPaths.map((prefix) => prefix.replace(/\/$/u, ""))]));
 }
 
+/** A commit with its whole message, for the history rules that read a mark in it. */
+export type MessageCommit = Commit & Readonly<{ message: string }>;
+
+/**
+ * The commits after main's merge base that touch the kernel, with only their kernel files and their whole messages, for
+ * guard 8's same-commit pairing and guard 15's hub-edit scope. Empty on main itself, whose history no branch rule reads.
+ */
+export function kernelHistoryCommits(root: string = repositoryRoot, mainRef = "origin/main"): MessageCommit[] {
+  const base = execFileSync("git", ["merge-base", "HEAD", mainRef], { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+  const output = execFileSync("git", ["log", "--format=%x00%H%x01%B%x02", "--name-only", `${base}..HEAD`, "--", "Kernel", "packages/kernel/src"],
+    { cwd: root, encoding: "utf8", maxBuffer: 1 << 28, stdio: ["ignore", "pipe", "ignore"] });
+  return output.split("\0").slice(1).map((entry) => {
+    const [header = "", list = ""] = entry.split("\x02");
+    const [sha = "", message = ""] = header.split("\x01");
+    return { sha, subject: message.split("\n")[0] ?? "", message, files: list.split("\n").filter((file) => file !== "") };
+  });
+}
+
 /**
  * The commits after main's merge base that touch a file declaring `State`, `FeatureSlots` or `Hooks`, each with those
  * files' text before and after it, for guard 9's field half. The texts come from one `git cat-file --batch` read.
