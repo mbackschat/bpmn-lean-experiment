@@ -151,7 +151,7 @@ test("the closure budget is the program's: lowered step or work bounds refuse th
 /** The start of `program` under its bounds with `over` in place: the committed journal's length, or the failure. */
 function started(program: Json, over: Json = {}): Readonly<{ journal: number } | { failure: unknown }> {
   const json = structuredClone(wired(program));
-  Object.assign(json.options.bounds, over);
+  Object.assign((json as { options: { bounds: Json } }).options.bounds, over);
   const decoded = decodeProgram(json);
   assert.ok(decoded.ok, JSON.stringify(decoded));
   const input = stimulusFromJson({ commandId: "s", kind: "start", instanceId: "I", variables: [] });
