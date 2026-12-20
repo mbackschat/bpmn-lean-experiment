@@ -2,6 +2,7 @@ module
 
 public import Kernel.Proofs.Concurrency.EqualTerminate
 public import Kernel.Proofs.Concurrency.EqualFire
+public import Kernel.Proofs.Concurrency.EqualComposed
 import all Kernel.Step
 import all Kernel.Step.Stale
 import all Kernel.State
@@ -280,6 +281,119 @@ theorem endInstance_owed {ctx : Ctx} (unmarked : Laws.State.Unmarked ctx.program
   fresh ran := ⟨fresh, unseeded⟩
   confined := False.elim
 
+/-! ## What it owes the composition
+
+`Owing` for the `endInstance` unit, with the facts a cover of this kind must supply taken as premises: the one account
+that covers it (`cover`), where that account's Terminate End lies (`exposed`, `lies`), that the cover holds wherever the
+unit reads the same (`stable`), and that no token stands under the signal's key (`untokened`). -/
+
+theorem end_beside {program : Program} {w : UnitKey} {s : State} (formed : Laws.State.WellFormed program s) {entry : ScopeOccurrence}
+    (found : s.scopeMap[State.root]? = some entry) (rootless : entry.element = none) {header : Header}
+    (anchors : Removal.Anchors program (terminated header) entry) (d : ElementId) (untokened : s.queuedTokens[w]? = none) :
+    Beside program w s (terminateEffect State.root d entry s) ⟨EndReads w s, EndWrites w s⟩ where
+  stands _ places := by cases places; exact scopeMap_of_ids formed.distinct formed.rooted.1
+  seat _ seated := by rw [untokened] at seated; cases seated
+  named _ names := names.elim False.elim False.elim
+  seen _ _ _ reads := by
+    cases reads with
+    | own owned => cases owned
+    | cleared _ keyed => exact (keyed trivial).elim
+    | ended is => rcases is with h | h <;> cases h
+  outside _ places x _ above named _ := by
+    cases places
+    have root : x = State.root := by
+      have none : x.segments <:+ [] := by simpa only [Above, State.root, ScopeOccurrenceId.ofSegments_segments] using above
+      exact ScopeOccurrenceId.ext (by rw [List.suffix_nil.mp none, State.root, ScopeOccurrenceId.ofSegments_segments])
+    subst root; rw [found] at named; cases named; rw [rootless]; nofun
+  rooted _ _ := ⟨⟨State.root, d⟩, rfl, terminate_reaches formed found anchors, above_root⟩
+
+theorem endInstance_owing {ctx : Ctx} {inv : State → Prop} {K : Cover} (unmarked : Laws.State.Unmarked ctx.program)
+    (unoffered : Unoffered Registry.hooks ctx) (silent : Unlistened ctx) {w batch : UnitKey} (unseeded : w ≠ .ofRoot .seed)
+    {status : InstanceStatus} {failure : Option InstanceFailure} {s : State} (at_ : Settled ctx.program s)
+    (fresh : s.transitions.contains w = false) {entry : ScopeOccurrence} (found : s.scopeMap[State.root]? = some entry)
+    (rootless : entry.element = none) {unit : Laws.Flow.WorkUnit} {header : Header} {payload : EventPayload}
+    (role : payload.role = .throw .terminate) {chain : List ElementId}
+    (walked : Laws.Flow.Walked ctx.program unit (.enters (.event header payload)) chain)
+    (anchors : Removal.Anchors ctx.program (terminated header) entry) (d : ElementId) (untokened : s.queuedTokens[w]? = none)
+    (cover : ∀ {account}, K account s (.signal w (.endInstance status failure) batch) w → account = unit.account ctx.program)
+    (exposed : (unit.account ctx.program).exposed d) (element : (ctx.program.element? d).isSome = true)
+    (lies : Laws.State.PlacedIn ctx.program entry d)
+    (stable : ∀ {s'}, inv s' → (∀ c, EndReads w s c → c ≠ .running → c.Agree s s') →
+      ∀ account, K account s (.signal w (.endInstance status failure) batch) w → K account s' (.signal w (.endInstance status failure) batch) w) :
+    Owing ctx inv K s (.signal w (.endInstance status failure) batch) w (terminateEffect State.root d entry s) ⟨EndReads w s, EndWrites w s⟩ where
+  local_ := (endInstance_local unmarked unoffered silent unseeded at_.toResting fresh).weaken
+    fun _ keeping => ⟨keeping.1, keeping.2 State.root (terminate_reaches at_.formed found anchors)⟩
+  told := end_told at_.formed found rootless anchors d
+  seat := .own .taking
+  beside := end_beside at_.formed found rootless anchors d untokened
+  settles {s' t} at' stands _ ran := by
+    obtain ⟨⟨formed, between, quiet⟩, fresh', unseeded'⟩ := signalRun_formed at'.formed at'.between stands ran
+    rw [unitRun_endInstance at'.toResting unmarked unoffered silent unseeded' fresh'] at ran
+    cases ran
+    obtain ⟨compact, bound, running⟩ := endRun_indexes (w := w) (status := status) (failure := failure) at'.toResting
+    exact { formed, compact, quiet, running, bound, between }
+  unrun := ⟨fresh, unseeded⟩
+  confined _ _ _ _ gone := ((gone State.root (terminate_reaches at_.formed found anchors)) above_root).elim
+  sound covers := by
+    rw [cover covers]; exact end_sound role walked at_.formed d found anchors
+  exposes covers := by
+    rw [cover covers]
+    intro place places
+    cases places
+    exact ⟨d, exposed, element, entry, by rw [scopes_eq]; exact mem_scopeList.mpr ⟨_, found⟩,
+      at_.formed.distinct.scopesKeyed _ _ found, .inl ⟨rfl, lies⟩⟩
+  placed := ⟨⟨State.root, d⟩, rfl⟩
+  again inv' agree := ⟨stable inv' agree, fun failed => by
+    rw [unitRun_endInstance at_.toResting unmarked unoffered silent unseeded fresh] at failed; cases failed⟩
+  ends _ := .inr (end_removes at_.formed rootless d)
+
+/-! ## What it keeps: the composition's fit -/
+
+theorem ended_scopeMap {ctx : Ctx} {w : UnitKey} {status : InstanceStatus} {failure : Option InstanceFailure} (s : State) :
+    (ended ctx w status failure s).scopeMap = s.scopeMap.filter fun key _ => !State.below State.root.segments key.segments := by
+  obtain ⟨_, made⟩ := Laws.State.clearInside_eq (le := ctx.positionLe) (entered w s) State.root []
+  simp only [ended, batchEnded, endInstance, made, queueBatch_grouped_eq, journalDraft_eq]
+  rfl
+
+theorem ended_found {ctx : Ctx} {w : UnitKey} {status : InstanceStatus} {failure : Option InstanceFailure} {s : State} {x : ScopeOccurrenceId}
+    {entry : ScopeOccurrence} (found : (ended ctx w status failure s).scopeMap[x]? = some entry) : s.scopeMap[x]? = some entry := by
+  rw [ended_scopeMap, Std.ExtTreeMap.getElem?_filter'] at found
+  exact (Option.filter_eq_some_iff.mp found).1
+
+theorem ended_scopes {ctx : Ctx} {w : UnitKey} {status : InstanceStatus} {failure : Option InstanceFailure} {s : State} {entry : ScopeOccurrence}
+    (member : entry ∈ (ended ctx w status failure s).scopes) : entry ∈ s.scopes := by
+  rw [scopes_eq] at member ⊢
+  obtain ⟨k, found⟩ := mem_scopeList.mp member
+  exact mem_scopeList.mpr ⟨k, ended_found found⟩
+
+theorem ended_queued {ctx : Ctx} {w : UnitKey} {status : InstanceStatus} {failure : Option InstanceFailure} {s : State}
+    (signals : s.batchSignals = []) : (ended ctx w status failure s).queuedSignals = s.queuedSignals.erase w := by
+  obtain ⟨_, made⟩ := Laws.State.clearInside_eq (le := ctx.positionLe) (entered w s) State.root []
+  have signals' : (entered w s).batchSignals = [] := signals
+  simp only [ended, batchEnded, endInstance, made, queueBatch_grouped_eq, journalDraft_eq, signals', List.zipIdx_nil, List.foldl_nil]
+  rfl
+
+theorem endInstance_fits {ctx : Ctx} (unmarked : Laws.State.Unmarked ctx.program) (unoffered : Unoffered Registry.hooks ctx)
+    (silent : Unlistened ctx) {w batch : UnitKey} {status : InstanceStatus} {failure : Option InstanceFailure} {s t : State}
+    (fit : Fit ctx.program s) (queued : s.queuedSignals[w]? = some (.endInstance status failure))
+    (ran : unitRun Registry.hooks ctx (.signal w (.endInstance status failure) batch) s = .ok t) : Fit ctx.program t := by
+  have at_ := fit.settled
+  obtain ⟨⟨formed, between, quiet⟩, fresh, unseeded⟩ := signalRun_formed at_.formed at_.between queued ran
+  have signals : s.batchSignals = [] := by
+    have run := at_.running
+    simp only [runningOf, Prod.mk.injEq] at run
+    exact run.2.2.2.1
+  rw [unitRun_endInstance at_.toResting unmarked unoffered silent unseeded fresh] at ran
+  cases ran
+  obtain ⟨compact, bound, running⟩ := endRun_indexes (w := w) (status := status) (failure := failure) at_.toResting
+  refine ⟨{ formed, compact, quiet, running, bound, between }, fun child member holder held parent => ?_, fun x y one two name found found' called called' => ?_, fun k signal found => ?_⟩
+  · exact fit.nested child (ended_scopes member) holder (ended_scopes held) parent
+  · exact fit.called x y one two name (ended_found found) (ended_found found') called called'
+  · rw [ended_queued signals, Std.ExtTreeMap.getElem?_erase] at found
+    split at found
+    · cases found
+    · exact fit.rootless k signal found
+
 end K5bLayers.EndInstance
 
 #print axioms K5bLayers.EndInstance.unitRun_endInstance
@@ -287,3 +401,5 @@ end K5bLayers.EndInstance
 #print axioms K5bLayers.EndInstance.endInstance_owed
 #print axioms K5bLayers.EndInstance.end_sound
 #print axioms K5bLayers.EndInstance.end_removes
+#print axioms K5bLayers.EndInstance.endInstance_owing
+#print axioms K5bLayers.EndInstance.endInstance_fits
