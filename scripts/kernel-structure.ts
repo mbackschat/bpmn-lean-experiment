@@ -317,8 +317,21 @@ function exposeFindings(relative: string, source: string): string[] {
     });
 }
 
+/** Guard 5's private clause: no declaration of an executable module is `private`, so its `Laws` module, which opens the
+ * body, can state a law about every helper (no private-equation helpers). The codec (`Kernel/IL/Codec`), which has no
+ * `Laws` module, keeps its private decoders; the modifier counts on any declaration and nowhere in a comment or literal. */
+function privateFindings(relative: string, source: string): string[] {
+  const file = relative.split(path.sep).join("/");
+  if (!/^Kernel(?:\/.*)?\.lean$/u.test(file) || /^Kernel\/(?:Laws|Proofs|IL\/Codec)(?:\/|\.lean$)/u.test(file)) return [];
+  const code = analyzeLeanSource(source).code;
+  return [...code.matchAll(/\bprivate\s+(?:(?:noncomputable|partial|protected|unsafe|nonrec)\s+)*(\w+)\s*([^\s(:]*)/gu)].map((match) => {
+    const line = code.slice(0, match.index).split("\n").length;
+    return `${file}:${line}: private ${match[1] ?? ""} in an executable module (${match[2] ?? ""})`;
+  });
+}
+
 /** Guards 5, 9 and 10: a file above the source-size ceiling, `Step` above 600, `import all` outside a module's own `Laws`
- * module, `@[expose]` in an executable module, `export *`. */
+ * module, `@[expose]` or a `private` declaration in an executable module, `export *`. */
 export function shapeFindings(root = projectRoot): string[] {
   const scanned = [
     path.join(root, "Kernel.lean"),
@@ -340,6 +353,7 @@ export function shapeFindings(root = projectRoot): string[] {
     }
     findings.push(...importAllFindings(relative, source, openers));
     findings.push(...exposeFindings(relative, source));
+    findings.push(...privateFindings(relative, source));
     if (/^export \*/mu.test(source) && relative.startsWith(path.join("packages", "kernel"))) {
       findings.push(`${relative}: export *`);
     }

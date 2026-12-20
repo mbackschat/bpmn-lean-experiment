@@ -419,3 +419,40 @@ test("pairing rejects a Lean module without a TypeScript pair and the reverse", 
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test("guard 5 fails a private declaration in an executable module, outside a comment, a string, Laws, Proofs and the codec", () => {
+  const root = mkdtempSync(path.join(tmpdir(), "private-declaration-"));
+  try {
+    for (const [file, text] of Object.entries({
+      "Kernel.lean": "module\npublic import Kernel.State\n",
+      "Kernel/State.lean": [
+        "module",
+        "-- private def quoted : Nat := 0",
+        "/-- A helper. -/",
+        "private def recordStart (x : Nat) : Nat := x",
+        "@[simp] private theorem start_eq : recordStart 1 = 1 := rfl",
+        'def label : String := "private def inString"',
+        "private noncomputable instance breadth : Inhabited Nat := ⟨0⟩",
+        "",
+      ].join("\n"),
+      "Kernel/Laws/State.lean": "module\nprivate theorem helper : True := trivial\n",
+      "Kernel/Proofs/Step.lean": "module\nprivate theorem helper : True := trivial\n",
+      "Kernel/IL/Codec.lean": "module\nprivate def decodeTag (x : Nat) : Nat := x\n",
+      "Kernel/IL/Codec/Value.lean": "module\nprivate def decodeValue (x : Nat) : Nat := x\n",
+      "Kernel/IL/CodecShape.lean": "module\nprivate def shape (x : Nat) : Nat := x\n",
+      "packages/kernel/src/state.ts": "export const state = 1;\n",
+      "packages/bpmn-source/src/index.ts": "export const source = 1;\n",
+    })) {
+      mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
+      writeFileSync(path.join(root, file), text);
+    }
+    assert.deepEqual(shapeFindings(root).filter((finding) => / private /u.test(finding)), [
+      "Kernel/IL/CodecShape.lean:2: private def in an executable module (shape)",
+      "Kernel/State.lean:4: private def in an executable module (recordStart)",
+      "Kernel/State.lean:5: private theorem in an executable module (start_eq)",
+      "Kernel/State.lean:7: private instance in an executable module (breadth)",
+    ]);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
