@@ -730,11 +730,15 @@ export function cancelOccurrence(state, id) { return removeOccurrence(state, id)
   }, /cancelOccurrence called outside its writer/u);
 });
 
-test("guard 17 admits a pipeline hook call in the begin pipeline, as the Lean rule admits Kernel.Step.Begin, and no other module", () => {
+test("guard 17 admits a pipeline hook call in the begin pipeline and the join offer, as the Lean rule admits Kernel.Step.Begin and Kernel.Step.Offer, and no other module", () => {
   const call = "export function writeStart(hooks, ctx, scope, writes, state) { return hooks.writeOutputs(ctx, scope, writes, 0, state); }\n";
+  const offer = "export function offerParked(hooks, ctx, state) { return hooks.arriveGateway(ctx, state); }\n";
   assert.deepEqual(effectWriterFindings(fixture({ "packages/kernel/src/step/begin.ts": call })).filter((line) => line.includes("pipeline hook")), []);
-  seeded(effectWriterFindings, { "packages/kernel/src/step/offer.ts": call },
-    /G17 packages\/kernel\/src\/step\/offer\.ts:1: pipeline hook writeOutputs called outside Step's one pipeline/u);
+  assert.deepEqual(effectWriterFindings(fixture({ "packages/kernel/src/step/offer.ts": offer })).filter((line) => line.includes("pipeline hook")), []);
+  seeded(effectWriterFindings, { "packages/kernel/src/step/offer-queue.ts": call },
+    /G17 packages\/kernel\/src\/step\/offer-queue\.ts:1: pipeline hook writeOutputs called outside Step's one pipeline/u);
+  seeded(effectWriterFindings, { "packages/kernel/src/feature/flow.ts": offer },
+    /G17 packages\/kernel\/src\/feature\/flow\.ts:1: pipeline hook arriveGateway called outside Step's one pipeline/u);
 });
 
 const hookFiles = (leanRegistry: string, tsRegistry: string): Readonly<Record<string, string>> => ({

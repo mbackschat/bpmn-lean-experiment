@@ -55,8 +55,9 @@ const callRules: readonly CallRule[] = [
   { name: "ctxNameFits", callers: ["feature/work/call"], label: prospective },
 ];
 
-/** The completion and begin pipelines, idle completion and the lifecycle notifications: only `Step` and its begin
- * pipeline `step/begin` call these hooks, as `pipelineHooks` in scripts/kernel-effects.lean admits `Kernel.Step.Begin`. */
+/** The completion and begin pipelines, the join offer, idle completion and the lifecycle notifications: only the Step
+ * family (`pipelineCallers` in scripts/kernel-effects.lean) calls these hooks, named, not a prefix. */
+const pipelineCallers = new Set(["step", "step/begin", "step/offer"]);
 const pipelineHooks = new Set(["leave", "writeOutputs", "completed", "outflow", "instanceCompleted", "instanceEnded",
   "handlerCompleted", "handlerEnded", "completeScope", "completeCall", "completeBody", "cancelled", "written",
   "arriveStart", "startValues", "enterActivity", "behaveActivity", "enterBody", "behaveBody", "enterSubProcess",
@@ -249,7 +250,7 @@ export function effectWriterFindings(tree: KernelTree): string[] {
         }
       }
       if (token.text === "hooks" && tokens[i + 1]?.text === "." && tokens[i + 3]?.text === "(" && pipelineHooks.has(tokens[i + 2]?.text ?? "") &&
-        module !== "step" && module !== "step/begin" && !isJustified(source, token.line, 17)) {
+        !pipelineCallers.has(module) && !isJustified(source, token.line, 17)) {
         findings.push(finding(17, source, token.line, `pipeline hook ${tokens[i + 2]?.text} called outside Step's one pipeline`));
       }
       const update = token.text === "..." ? spreadUpdate(tokens, i, aliases)

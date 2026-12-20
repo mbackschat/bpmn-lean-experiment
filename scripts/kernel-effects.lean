@@ -11,7 +11,7 @@ matches.
 - One writer per effect (17): one writer per `Token` case, flow tokens emitted only by `Feature.Flow`, deferred begins
   stacked only by `Feature.MultiInstance` and deferred actions (`Token.deferred`) built by no executable module but the
   one defining `Token` until a producer is built (R-15, `unbuiltConstructors` below); variables are written only by `Feature.Data`; occurrences and activations are created and removed only by `Step` and `State`; the completion pipeline's hooks are
-  called only by `Step`, and the begin pipeline's only by `Step` and `Step.Begin`; each `Token` case is built by its one
+  called only by `Step`, and the begin pipeline's and the join offer's only by `Step`, `Step.Begin` and `Step.Offer`; each `Token` case is built by its one
   writer declaration (`tokenWriters`), and a held occurrence's Ready entry by `State.hold` alone (`declarationWriters`);
   a called instance's identifier is spelled only by the commit, publication and the readers of committed names (KD5). A
   rule that sees no permitted caller fails, so a renamed primitive cannot read as clean.
@@ -94,9 +94,14 @@ def callRules : List CallRule :=
     ⟨`Kernel.Ctx.nameText, [`Kernel.Feature.Propagation.Throws], prospective⟩,
     ⟨`Kernel.Ctx.nameFits, [`Kernel.Feature.Work.Call], prospective⟩ ]
 
-/-- The hooks of the completion and begin pipelines, idle completion and the lifecycle notifications, which only
-`Kernel.Step` and its begin pipeline `Kernel.Step.Begin` call (guard 17): a module calling a begin stage would be a
-second begin pipeline. Each must have a caller there, so a renamed hook fails rather than leaving its rule empty. -/
+/-- The Step family, the only modules that call `pipelineHooks` (guard 17): `Kernel.Step`, its begin pipeline
+`Kernel.Step.Begin` and its join offer `Kernel.Step.Offer`, which offers a parked arrival to its join through
+`Hooks.arriveGateway`. Named, not a prefix: no other Step submodule calls a pipeline hook. -/
+def pipelineCallers : List Name := [`Kernel.Step, `Kernel.Step.Begin, `Kernel.Step.Offer]
+
+/-- The hooks of the completion and begin pipelines, the join offer, idle completion and the lifecycle notifications,
+which only `pipelineCallers` call: a module calling a begin stage would be a second begin pipeline. Each must have a
+caller there, so a renamed hook fails rather than leaving its rule empty. -/
 def pipelineHooks : List Name :=
   [`Kernel.Hooks.leave, `Kernel.Hooks.writeOutputs, `Kernel.Hooks.completed, `Kernel.Hooks.outflow,
    `Kernel.Hooks.instanceCompleted, `Kernel.Hooks.instanceEnded, `Kernel.Hooks.handlerCompleted,
@@ -519,7 +524,7 @@ def scan (config : Config) : MetaM Report := do
           findings := findings.push s!"G17 {module} {declaration}: applies {constructor}, which only {writer} builds"
     for hook in pipelineHooks do
       if uses.constants.contains hook then
-        if module == `Kernel.Step || module == `Kernel.Step.Begin then sawHookCaller := sawHookCaller.insert hook
+        if pipelineCallers.contains module then sawHookCaller := sawHookCaller.insert hook
         else if config.moduleOf hook != some module then
           findings := findings.push s!"G17 {module} {declaration}: calls pipeline hook {hook} outside Step"
     for field in uses.writtenFields do
@@ -562,7 +567,7 @@ def scan (config : Config) : MetaM Report := do
       findings := findings.push s!"G17: {constructor} is not in the environment, so its rule read nothing"
   for hook in pipelineHooks do
     unless sawHookCaller.contains hook do
-      findings := findings.push s!"G17: {hook} is not called from Kernel.Step, so its rule read nothing"
+      findings := findings.push s!"G17: {hook} is not called from the Step family, so its rule read nothing"
   for (field, _) in fieldWriters do
     unless sawFieldWriter.contains field do
       findings := findings.push s!"G17: {field} has no permitted writer, so its rule read nothing"
@@ -861,6 +866,7 @@ structure Hooks where
   cancelled : State → State := id
   written : State → State := id
   enterActivity : State → State := id
+  arriveGateway : State → State := id
 namespace State
 def emit (state : State) : State := { state with batchTokens := 1 :: state.batchTokens }
 def deferBegins (state : State) : State := { state with batchTokens := 2 :: state.batchTokens }
@@ -946,6 +952,9 @@ end Feature.Work
 namespace Step.Begin
 def stage (hooks : Hooks) (state : State) : State := hooks.enterActivity state
 end Step.Begin
+def Step.Offer.offerParked (hooks : Hooks) (state : State) : State := hooks.arriveGateway state
+def Step.OfferQueue.seededOffer (hooks : Hooks) (state : State) : State := hooks.arriveGateway state
+def Feature.Flow.seededGateway (hooks : Hooks) (state : State) : State := hooks.arriveGateway state
 namespace Feature.Data
 def seededVariablesField (state : State) : State := { state with variables := [] }
 end Feature.Data
@@ -1071,7 +1080,8 @@ end Kernel
 def fixtureModuleOf (declaration : Name) : Option Name :=
   let declaration := privateToUserName declaration
   let modules := [`Kernel.Step, `Kernel.Feature.Flow, `Kernel.Feature.Data, `Kernel.Feature.MultiInstance,
-    `Kernel.Feature.Work, `Kernel.IL.Types, `Kernel.Hooks, `Kernel.State, `Kernel.Laws.State, `Kernel.Step.Begin, `Kernel.Feature.Scopes,
+    `Kernel.Feature.Work, `Kernel.IL.Types, `Kernel.Hooks, `Kernel.State, `Kernel.Laws.State, `Kernel.Step.Begin, `Kernel.Step.Offer,
+    `Kernel.Step.OfferQueue, `Kernel.Feature.Scopes,
     `Kernel.Admission.Scopes, `Kernel.Laws.Scopes, `Kernel.Laws.Flow, `Kernel.Laws.Admission.Subscriptions]
   match modules.filter (·.isPrefixOf declaration) with
   | [] => if (`Kernel).isPrefixOf declaration then some `Kernel.IL.Types else none
@@ -1092,6 +1102,8 @@ def expectedInFixture : List String := [
   "Kernel.Feature.Work.seededDeferred: applies Kernel.Token.deferred (deferred actions are queued by none",
   "Kernel.Spine.seededNode: builds a Kernel.Spine.node outside Kernel.Spine.push",
   "Kernel.Feature.Work.seededBeginStage: calls pipeline hook Kernel.Hooks.enterActivity outside Step",
+  "Kernel.Step.OfferQueue.seededOffer: calls pipeline hook Kernel.Hooks.arriveGateway outside Step",
+  "Kernel.Feature.Flow.seededGateway: calls pipeline hook Kernel.Hooks.arriveGateway outside Step",
   "Kernel.Feature.Work.seededVariables: calls Kernel.State.setVariableAs (variables are written only by Data)",
   "Kernel.Feature.Work.seededOccurrence: calls Kernel.State.beginOccurrence (occurrences are created and removed only",
   "Kernel.Feature.Work.seededOccurrence: calls Kernel.State.activate (occurrences are created and removed only",
@@ -1152,7 +1164,7 @@ def selfTest : IO UInt32 := do
   for clean in ["Kernel.Spine.same", "Kernel.instBEqKeyed", "Kernel.Spine.push", "Kernel.Spine.nodeDepth", "Kernel.Step.orderKey",
       "Kernel.Step.RunLog.record", "Kernel.Step.byRun", "Kernel.Step.keyFree", "Kernel.Step.otherKeyOrder",
       "Kernel.Feature.MultiInstance.goodSlots", "Kernel.Token.idle", "Kernel.Step.runToken", "Kernel.State.hold",
-      "Kernel.Step.resetDraft", "Kernel.Step.Begin.stage", "Kernel.State.emitToken", "Kernel.State.deferToken",
+      "Kernel.Step.resetDraft", "Kernel.Step.Begin.stage", "Kernel.Step.Offer.offerParked", "Kernel.State.emitToken", "Kernel.State.deferToken",
       "Kernel.Token.flow.", "Kernel.Token.begin."] do
     if (joined.splitOn (clean ++ ":")).length > 1 then
       IO.eprintln s!"self-test: {clean}, which keeps the spine, run-log and writer rules, was reported"
