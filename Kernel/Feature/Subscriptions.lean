@@ -379,11 +379,11 @@ def fireBoundary (hooks : SubscriptionsHooks) (ctx : Ctx) (boundary : Boundary) 
   else if boundary.interrupting then
     if (state.occurrence? host).isNone then .error (.semanticFailure .invariant "boundary-host-gone")
     else
-      .ok (boundary.fire (some host) (some item.id.occurrence) item.scope values
+      .ok (boundary.fire (some host) (some item.id.occurrence) item.scope values []
         (((state.closeItem item.id).withdrawOccurrence host).withdrawHeldOf host))
   else
     let (state, reserved) := afterFiring state item
-    .ok (boundary.fire none reserved item.scope values state)
+    .ok (boundary.fire none reserved item.scope values [] state)
 
 /-- A catch Event fired; an Event-Based Gateway arm (`ItemSite.arm`) also completes its `gateway`, which disarms the other
 arms. CIB sets the values on the catch's own execution (`EventHandlerImpl.java:56-58`), so one of a name the catch's
@@ -490,7 +490,7 @@ def fireJob (ctx : Ctx) (item : OpenItem) (job : JobDetail) (state : State) : Ou
       match ctx.program.boundary? item.element with
       -- A boundary's job (R-37, `standBoundary`) runs the boundary afresh in its host's scope occurrence, leaving by
       -- its flows, as its firing would have without the mark.
-      | some (_, boundary) => .ok (completed.signal (.occur item.element item.scope (.flows boundary.outgoing) [] .outward))
+      | some (_, boundary) => .ok (completed.signal (.occur item.element item.scope (.flows boundary.outgoing) [] .outward []))
       | none => .ok (completed.signal (.begin { element := item.element, scope := item.scope, incoming }))
     else .error (.semanticFailure .invariant "job-arrival-elsewhere")
   | .finish =>

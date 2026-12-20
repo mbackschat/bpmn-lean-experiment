@@ -140,7 +140,7 @@ def staleKey : OccurrenceId := { scope := State.root, element := ⟨"E"⟩, ordi
 def staleComplete (f : FlowId) : State :=
   { instanceId := "I", scopeMap := (∅ : ScopeMap).insert State.root { id := State.root, element := none, position := 0 }
     occurrenceOrdinals := (∅ : TreeMap ScopeSlot Nat compare).insert { parent := State.root, element := ⟨"E"⟩ } 1
-    batchSignals := [.occur ⟨"E"⟩ State.root .outgoing [] .outward, .complete staleKey (.flows [f]) (.values []) .outward]
+    batchSignals := [.occur ⟨"E"⟩ State.root .outgoing [] .outward [], .complete staleKey (.flows [f]) (.values []) .outward]
     slots := { instances := rootInstances } }
 
 /-- The removed occurrence's number, the reservation's element and scope occurrence. -/
@@ -149,11 +149,11 @@ def staleOccurrence : Occurrence := { id := staleKey, element := ⟨"E"⟩, scop
 /-- Read independently, as `Laws.Flow.LeavesFrom` read them before it paired them, the queued reservation justifies the
 occurrence and the stale completion the flow `f` to `T`, and the token queued breaks `PlacedLane.tokens`. -/
 theorem unpaired_emit_rejected (f : FlowId) (ends : (topCalled program definition).target? f = some ⟨"T"⟩) :
-    (∃ named writes rule, Signal.occur staleOccurrence.element staleOccurrence.scope named writes rule ∈
+    (∃ named writes rule offers, Signal.occur staleOccurrence.element staleOccurrence.scope named writes rule offers ∈
         (staleComplete f).batchSignals) ∧
       (∃ writes rule, Signal.complete staleOccurrence.id (.flows [f]) writes rule ∈ (staleComplete f).batchSignals) ∧
       ¬ PlacedLane (topCalled program definition) ((staleComplete f).emit [f] staleOccurrence.scope none) := by
-  refine ⟨⟨.outgoing, [], .outward, List.mem_cons_self ..⟩,
+  refine ⟨⟨.outgoing, [], .outward, [], List.mem_cons_self ..⟩,
     ⟨(.values []), .outward, List.mem_cons_of_mem _ (List.mem_singleton_self _)⟩,
     fun lane => ?_⟩
   rw [Laws.State.emit_eq] at lane
@@ -171,7 +171,7 @@ def pendingFresh : State :=
     occurrenceOrdinals := (∅ : TreeMap ScopeSlot Nat compare).insert { parent := State.root, element := ⟨"Y"⟩ } 1
     occurrenceMap := Laws.State.ofOccurrences
       [{ id := ⟨State.root, ⟨"Y"⟩, 0⟩, element := ⟨"Y"⟩, scope := State.root, activation := 1, position := 1 }]
-    batchSignals := [.occur ⟨"T"⟩ freshKey .outgoing [] .outward]
+    batchSignals := [.occur ⟨"T"⟩ freshKey .outgoing [] .outward []]
     slots := { instances := rootInstances } }
 
 /-- `Y` is anchored at the process root by its occurrence there. -/
@@ -200,7 +200,7 @@ theorem unissued_enter_rejected :
       (by simp [Laws.State.root_eq, Laws.State.child_eq])
   have freshHeld : freshEntry ∈ (pendingFresh.enterScope ⟨"Y"⟩ State.root [] none).1.scopes := by
     rw [entered]; exact Laws.State.mem_scopeList_insert_self
-  have placed := (lane.occurs ⟨"T"⟩ freshKey .outgoing (.inl ⟨[], .outward, by rw [entered]; simp [Laws.State.allSignals, pendingFresh]⟩)).1
+  have placed := (lane.occurs ⟨"T"⟩ freshKey .outgoing (.inl ⟨[], .outward, [], by rw [entered]; simp [Laws.State.allSignals, pendingFresh]⟩)).1
     (List.mem_map.mpr ⟨freshEntry, freshHeld, rfl⟩)
   have reading : Laws.State.InstanceIn (pendingFresh.enterScope ⟨"Y"⟩ State.root [] none).1 freshKey
       (.named (pendingFresh.enterScope ⟨"Y"⟩ State.root [] none).1.instanceId)
@@ -214,7 +214,8 @@ theorem unissued_enter_rejected :
 /-- A queued reservation, read through `Laws.Step`'s projections, which tell it from every other signal without matching
 one here: it resumes nothing and reserves its element. -/
 theorem occur_apart {signal : Signal} {element : ElementId} {scope : ScopeOccurrenceId} {leave : Leave}
-    {writes : List (String × Value)} {rule : WriteRule} (same : signal = .occur element scope leave writes rule) :
+    {writes : List (String × Value)} {rule : WriteRule} {offers : List WriteEvent}
+    (same : signal = .occur element scope leave writes rule offers) :
     Laws.Step.resumesOf [signal] = [] ∧ Laws.Step.occursOf [signal] = [element] := by
   subst same
   exact ⟨rfl, rfl⟩
@@ -224,7 +225,7 @@ stand and Multi-Instance runs held in such, keeps the lane: each clause reads it
 theorem rootOnly_lane {s : State} (scopes : s.scopes = [{ id := State.root, element := none, position := 0 }])
     (instances : s.slots.instances = rootInstances) (occurrences : s.occurrences = [])
     (tokens : Laws.State.allQueuedTokens s = []) (parked : s.slots.parked = []) (compensation : s.slots.compensation = {})
-    (signals : ∀ signal ∈ (Laws.State.allSignals s), ∃ element scope, signal = .occur element scope .outgoing [] .outward ∧
+    (signals : ∀ signal ∈ (Laws.State.allSignals s), ∃ element scope, signal = .occur element scope .outgoing [] .outward [] ∧
       scope ≠ State.root ∧ Laws.State.ScopeIssued s scope)
     (runs : ∀ run ∈ s.slots.multiInstances, run.scope ≠ State.root ∧ Laws.State.ScopeIssued s run.scope) :
     PlacedLane (topCalled program definition) s := by
@@ -258,7 +259,7 @@ theorem rootOnly_lane {s : State} (scopes : s.scopes = [{ id := State.root, elem
       cases reserves
     · simp [tokens] at queued
   · intro element scope leave pending
-    rcases pending with ⟨writes, rule, queued⟩ | queued | ⟨run, member, _⟩
+    rcases pending with ⟨writes, rule, offers, queued⟩ | queued | ⟨run, member, _⟩
     · obtain ⟨_, _, same, apart⟩ := signals _ queued
       cases same
       exact ⟨fun stands => absurd (only _ stands) apart.1, fun _ named => by cases named⟩
@@ -286,7 +287,7 @@ theorem rootOnly_lane {s : State} (scopes : s.scopes = [{ id := State.root, elem
   · intro x work
     rcases work with ⟨element, leave, pending⟩ | ⟨raised, origin, queued, _⟩ | ⟨record, member, _⟩ | ⟨run, member, _⟩ |
         ⟨run, member, rfl⟩
-    · rcases pending with ⟨writes, rule, queued⟩ | queued | ⟨run, member, _⟩
+    · rcases pending with ⟨writes, rule, offers, queued⟩ | queued | ⟨run, member, _⟩
       · obtain ⟨_, _, same, apart⟩ := signals _ queued
         cases same
         exact apart.2
@@ -322,7 +323,7 @@ theorem leftKey_issued {s : State} (scopes : s.scopes = [{ id := State.root, ele
 def leftReservation : State :=
   { instanceId := "I", scopeMap := (∅ : ScopeMap).insert State.root { id := State.root, element := none, position := 0 }
     scopeOrdinals := leftOrdinals
-    queuedSignals := (∅ : TreeMap UnitKey Signal compare).insert (.ofRoot .input) (.occur ⟨"T"⟩ leftKey .outgoing [] .outward)
+    queuedSignals := (∅ : TreeMap UnitKey Signal compare).insert (.ofRoot .input) (.occur ⟨"T"⟩ leftKey .outgoing [] .outward [])
     slots := { instances := rootInstances } }
 
 /-- `leftReservation` with its reservation taken off the queue. -/
@@ -332,7 +333,7 @@ def leftTaken : State := { leftReservation with queuedSignals := leftReservation
 process under the process root, although the lane held, the reservation was pending and the queue kept the lane. -/
 theorem unstood_reserve_rejected :
     PlacedLane (topCalled program definition) leftReservation ∧ ¬ Laws.Step.ScopeStands leftReservation leftKey ∧
-      Laws.State.Popped (PlacedLane (topCalled program definition)) (.occur ⟨"T"⟩ leftKey .outgoing [] .outward)
+      Laws.State.Popped (PlacedLane (topCalled program definition)) (.occur ⟨"T"⟩ leftKey .outgoing [] .outward [])
         leftTaken ∧
       ¬ PlacedLane (topCalled program definition) (leftTaken.reserve ⟨"T"⟩ leftKey).1 := by
   have lane : PlacedLane (topCalled program definition) leftReservation :=

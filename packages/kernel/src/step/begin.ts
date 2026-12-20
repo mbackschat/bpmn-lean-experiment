@@ -23,7 +23,7 @@ import {
   ActivationRole, ListenerEvent, SemanticCause, WriteRule, activationRoleIsBody, beginOccurrence, committed, continuationBody, failedWith,
   localScope, occurrenceSource, root, scopeOf, semanticFailure, type BeginRequest, type Binding, type Occurrence, type OccurrenceId,
   scopeSource, type Issue, type Leave, type Outcome, type Result, type ScopeOccurrenceId, type StartTrigger, type State,
-  type FlowSource,
+  type FlowSource, type WriteEvent,
 } from "../state.js";
 import { Listened, holdWrites, type Ctx, type Hooks, type ScopeEntry } from "../hooks.js";
 import { deferred } from "./jobs.js";
@@ -87,6 +87,17 @@ export function listenEnd(hooks: Hooks, ctx: Ctx, occurrence: Occurrence, leave:
 }
 
 /**
+ * Lean's `offerCaught`: a caught boundary's start offers the writes the raise it caught left unoffered
+ * (`Hooks.evaluateBegun`, nothing of its own to open), with whether a firing interrupts it; nothing where it carries none.
+ */
+export function offerCaught(
+  hooks: Hooks, ctx: Ctx, occurrence: Occurrence, offers: readonly WriteEvent[], state: State,
+): Result<readonly [State, boolean]> {
+  if (offers.length === 0) return committed([state, false] as const);
+  return hooks.evaluateBegun(ctx, occurrence, false, null, offers, state);
+}
+
+/**
  * A flow's take listeners (`Hooks.take`) before its token reaches its target: the state, and whether the arrival goes
  * on. CIB runs them after the source's scope is destroyed and before the target's scope or its `asyncBefore` job
  * (`PvmAtomicOperationTransitionDestroyScope.java:49-135`), and behind the source's `asyncAfter` job, which is where the
@@ -117,6 +128,8 @@ export function takeFlow(
  */
 export type Proceeds = Readonly<{
   boundaries: boolean;
+  /** The writes a caught raise left unoffered, which an Event Sub-Process it began offers at stage 4a (`ScopeEntry.offers`). */
+  carried: readonly WriteEvent[];
   opened: ScopeOccurrenceId | null;
   timers: (state: State) => Outcome;
   behave: (state: State) => Outcome;
@@ -127,7 +140,7 @@ type Entered = Result<readonly [State, Proceeds | null]>;
 
 /** Lean's defaults of `Proceeds`: an entry that leaves nothing to open but what `over` names. */
 const proceeds = (behave: (state: State) => Outcome, over: Partial<Proceeds> = {}): Proceeds =>
-  ({ boundaries: false, opened: null, timers: committed, behave, ...over });
+  ({ boundaries: false, carried: [], opened: null, timers: committed, behave, ...over });
 
 /**
  * Lean's `offerEntry`, R-69's stage 4a of a begin: offer the micro-step's writes no stage offered yet, an Event
@@ -141,21 +154,23 @@ const proceeds = (behave: (state: State) => Outcome, over: Partial<Proceeds> = {
  * evaluates the begun scope's own (`PvmExecutionImpl.java:2215-2223`), and runs no behaviour of an execution that
  * dispatch cancelled (`PvmExecutionImpl.java:2093-2111`).
  */
-export function offerEntry(hooks: Hooks, ctx: Ctx, occurrence: Occurrence, state: State): Result<readonly [State, boolean]> {
-  const evaluated = hooks.evaluateBegun(ctx, occurrence, false, null, state.writes.slice(state.draft.offered), state);
+export function offerEntry(
+  hooks: Hooks, ctx: Ctx, occurrence: Occurrence, carried: readonly WriteEvent[], state: State,
+): Result<readonly [State, boolean]> {
+  const evaluated = hooks.evaluateBegun(ctx, occurrence, false, null, [...carried, ...state.writes.slice(state.draft.offered)], state);
   if (!evaluated.ok) return evaluated;
   const [after, interrupted] = evaluated.value;
   return committed([{ ...after, draft: { ...after.draft, offered: state.writes.length } }, interrupted] as const);
 }
 
 /**
- * Stages 4a and 2 of a begin: offer the writes made so far, then open what the begin opens, with whether the offer
- * interrupted the occurrence; nothing where it opens nothing, whose entry writes are frame-local and reach no open item,
- * and which `step.ts#conclude` offers.
+ * Stages 4a and 2 of a begin: offer the writes a caught raise carried (`Proceeds.carried`) and those made so far, then
+ * open what the begin opens, with whether the offer interrupted the occurrence; nothing where it opens and carries
+ * nothing, whose entry writes are frame-local and reach no open item, and which `step.ts#conclude` offers.
  */
 export function openStage(hooks: Hooks, ctx: Ctx, occurrence: Occurrence, next: Proceeds, state: State): Result<readonly [State, boolean]> {
-  if (!next.boundaries && next.opened === null) return committed([state, false] as const);
-  const offered = offerEntry(hooks, ctx, occurrence, state);
+  if (!next.boundaries && next.opened === null && next.carried.length === 0) return committed([state, false] as const);
+  const offered = offerEntry(hooks, ctx, occurrence, next.carried, state);
   if (!offered.ok) return offered;
   const [entered, cut] = offered.value;
   const opened = hooks.openBegun(ctx, occurrence, next.boundaries, next.opened, entered);
@@ -248,7 +263,7 @@ export function openRootStart(hooks: Hooks, ctx: Ctx, payload: StartPayload, tri
  * ran, stage 4b offered them already.
  */
 export function offerDelayed(hooks: Hooks, ctx: Ctx, occurrence: Occurrence, arrive: (state: State) => Outcome, state: State): Outcome {
-  const offered = offerEntry(hooks, ctx, occurrence, state);
+  const offered = offerEntry(hooks, ctx, occurrence, [], state);
   if (!offered.ok) return failedWith(offered.failure);
   const [after, cut] = offered.value;
   return cut ? committed(after) : arrive(after);
@@ -308,7 +323,11 @@ export function activityEntry(hooks: Hooks, ctx: Ctx, header: Header, payload: A
       { boundaries: opensBoundaries(payload.envelope), timers: (current) => hooks.openTimers(ctx, payload, occurrence, current) })]);
 }
 
-/** The entry of a Scope occurrence, with an Event Sub-Process start's values (`writeStart`). */
+/**
+ * Lean's `scopeEntry`: the entry of a Scope occurrence, with an Event Sub-Process start's values (`writeStart`) and the
+ * writes a raise it caught left unoffered (`ScopeEntry.offers`), left to its stage 4a (`carried`). A held occurrence
+ * offers none, a case no admitted model reaches (Lean's `scopeEntry` says why).
+ */
 export function scopeEntry(
   hooks: Hooks, ctx: Ctx, header: Header, payload: ScopePayload, occurrence: Occurrence, entry: ScopeEntry,
   writes: readonly Binding[], state: State,
@@ -320,7 +339,7 @@ export function scopeEntry(
   const written = writeStart(hooks, ctx, occurrence.id, writes, after);
   if (!written.ok) return failedWith(written.failure);
   return committed([written.value, proceeds(scopeBehave(hooks, ctx, header, payload, entry, scope),
-    { boundaries: opensBoundaries(payload.envelope), opened: scope })]);
+    { boundaries: opensBoundaries(payload.envelope), opened: scope, carried: entry.offers ?? [] })]);
 }
 
 /**
@@ -456,5 +475,6 @@ export function begin(hooks: Hooks, ctx: Ctx, request: BeginRequest, state: Stat
   const missing = requireScope(state, request.scope);
   if (missing !== null) return missing;
   const [begun, occurrence] = beginOccurrence(state, request, roleOf(ctx.program, request), sourceType);
-  return deferred(ctx.program, begun, dispatch(hooks, ctx, occurrence, { inner: request.inner, handled: request.handled, locals: request.locals }, request.writes, begun));
+  return deferred(ctx.program, begun, dispatch(hooks, ctx, occurrence,
+    { inner: request.inner, handled: request.handled, locals: request.locals, offers: request.offers ?? [] }, request.writes, begun));
 }

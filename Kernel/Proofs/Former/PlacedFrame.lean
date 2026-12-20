@@ -307,7 +307,7 @@ theorem orderJournal_placedLane (formed : WellFormed program state) (counted : C
   case tokens => intro _ _ _ _ queued; rw [quiet.2] at queued; cases queued
   case begins => intro request queued; exact absurd queued (quiet_queued quiet)
   case occurs =>
-    rintro element scope leave (⟨_, _, signal⟩ | resumed | ⟨run, member, resumed⟩)
+    rintro element scope leave (⟨_, _, _, signal⟩ | resumed | ⟨run, member, resumed⟩)
     · rw [quiet.1] at signal; cases signal
     · rw [resumes] at resumed; cases resumed
     obtain ⟨run, runIn, rfl⟩ := compact_runs_of ran moved member
@@ -366,7 +366,7 @@ theorem orderJournal_placedLane (formed : WellFormed program state) (counted : C
   case issued =>
     rintro x (⟨element, leave, at'⟩ | ⟨_, _, signal, -⟩ | ⟨record, member, rfl⟩ | ⟨run, member, rfl, pending⟩ |
       ⟨run, member, rfl⟩)
-    · rcases at' with ⟨_, _, signal⟩ | resumed | ⟨run, member, resumed⟩
+    · rcases at' with ⟨_, _, _, signal⟩ | resumed | ⟨run, member, resumed⟩
       · rw [quiet.1] at signal; cases signal
       · rw [resumes] at resumed; cases resumed
       obtain ⟨run, runIn, rfl⟩ := compact_runs_of ran moved member
@@ -500,16 +500,17 @@ theorem PlacedLane.parkedAt (formed : WellFormed program s) (lane : PlacedLane p
 
 /-- A reservation taken off a queue that kept the lane is placed where it reserves (`Laws.State.Popped`). -/
 theorem popped_placed (refs : ReferencesPlaced program) {element : ElementId} {scope : ScopeOccurrenceId}
-    (popped : ∃ leave writes rule, Laws.State.Popped (fun t => WellFormed program t ∧ Placing program t)
-      (.occur element scope leave writes rule) s) (stands : scope ∈ scopeIds s) : PlacedIn program s element scope := by
+    (popped : ∃ leave writes rule offers, Laws.State.Popped (fun t => WellFormed program t ∧ Placing program t)
+      (.occur element scope leave writes rule offers) s) (stands : scope ∈ scopeIds s) : PlacedIn program s element scope := by
   obtain ⟨leave, writes, rule, popped⟩ := popped
+  obtain ⟨offers, popped⟩ := popped
   obtain ⟨queue, _, held, rest₁⟩ := popped
   obtain ⟨found, same⟩ := rest₁
   have scopes : s.scopeMap = queue.scopeMap := by rw [same]
   have instances : s.slots.instances = queue.slots.instances := by rw [same]
-  have queued : Signal.occur element scope leave writes rule ∈ (Laws.State.allSignals queue) :=
+  have queued : Signal.occur element scope leave writes rule offers ∈ (Laws.State.allSignals queue) :=
     Laws.State.mem_allSignals_of found
-  exact (((held.2 refs).occurs element scope leave (.inl ⟨writes, rule, queued⟩)).1
+  exact (((held.2 refs).occurs element scope leave (.inl ⟨writes, rule, offers, queued⟩)).1
     (scopeIds_congr (Laws.State.scopes_congr scopes) ▸ stands)).same
     scopes fun _ _ found => instances ▸ found
 
@@ -902,7 +903,7 @@ its premise. -/
 theorem placedOccursAlongside (program : Program) : OccursAlongside program (Placing program) where
   reserve _ _ _ role continuation released formed stands _ anchored held refs := (held refs).reserved formed (stands_present stands)
     (anchored_placed refs formed (held refs) (anchored.mono (placing_held refs)) (stands_present stands)) role continuation released
-  occur _ _ _ _ _ _ formed _ anchored held refs :=
+  occur _ _ _ _ _ _ _ formed _ anchored held refs :=
     (held refs).signalled (.ofOccur (occurAnchored_placed refs formed (held refs) anchored))
   compensate s _ _ _ _ _ _ _ _ cleared anchored held refs := by
     obtain ⟨before, le, same, rest⟩ := cleared

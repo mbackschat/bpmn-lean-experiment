@@ -351,7 +351,7 @@ theorem bodyPhases_queued (phases : Laws.Step.BodyPhases WellFormed) : Laws.Step
   reserve _ _ element scope holds stands pending popped :=
     have reserved := phases.reserve _ _ element scope holds.1 stands
       (let ⟨held, kept, waiting⟩ := pending; ⟨held, kept.1, waiting⟩)
-      (let ⟨leave, writes, rule, queued⟩ := popped; ⟨leave, writes, rule, queued.imp fun _ held => held.1⟩)
+      (let ⟨leave, writes, rule, rest⟩ := popped; ⟨leave, writes, rule, rest.imp fun _ queued => queued.imp fun _ held => held.1⟩)
     ⟨⟨reserved.1, holds.2.reserve element scope⟩, reserved.2⟩
   cancel _ le _ id holds _ := ⟨Laws.State.cancel_wellFormed holds.1 id, holds.2.cancelOccurrence le holds.1⟩
 

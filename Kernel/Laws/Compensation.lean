@@ -224,7 +224,7 @@ theorem advance_spec {ctx : Ctx} {scope : ScopeOccurrenceId} {trigger : Occurren
           (∀ occurrence leave, run.onEnd = .resume (some (.complete occurrence leave)) →
             after = ended.signal (.complete occurrence leave (.values []) .outward)) ∧
           (∀ element at_ leave, run.onEnd = .resume (some (.occur element at_ leave)) →
-            after = ended.signal (.occur element at_ leave [] .outward)) ∧
+            after = ended.signal (.occur element at_ leave [] .outward [])) ∧
           (run.onEnd = .group →
             ∃ owner, ended.slots.compensation.holder? scope = some owner ∧
               Feature.Compensation.release ctx scope owner ended less = .ok after) ∧

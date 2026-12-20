@@ -197,16 +197,16 @@ structure PropagationOps (program : Program) (inv : State → Prop) : Prop where
   signalFrame : ∀ (state : State) signal, (state.signal signal).scopes = state.scopes ∧
     (state.signal signal).slots.instances = state.slots.instances
   /-- A caught Event Sub-Process's begin, naming no reservation, in a scope occurrence that stands and declares it. -/
-  begin : ∀ state element scope handled, inv state → (∃ entry ∈ state.scopes, entry.id = scope) →
-    Laws.Flow.Anchored inv program state element scope → inv (state.signal (.begin { element, scope, handled }))
+  begin : ∀ state element scope handled offers, inv state → (∃ entry ∈ state.scopes, entry.id = scope) →
+    Laws.Flow.Anchored inv program state element scope → inv (state.signal (.begin { element, scope, handled, offers }))
   /-- The held entries inside a scope occurrence an interrupting catch has decided to remove, withdrawn at once. -/
   withdrawHeld : ∀ state scope, inv state → inv (state.withdrawHeld scope)
   /-- An interrupting boundary's cancellation of its host. -/
   cancel : ∀ state id, inv state → inv (state.signal (.cancel id))
   /-- A caught boundary's fresh occurrence, anchored where it occurs, leaving by flows it lists. -/
-  occur : ∀ state element scope leave writes rule, inv state → Laws.IL.BoundaryOf program element →
+  occur : ∀ state element scope leave writes rule offers, inv state → Laws.IL.BoundaryOf program element →
     Laws.Flow.OccurAnchored inv program state element scope leave →
-    inv (state.signal (.occur element scope leave writes rule))
+    inv (state.signal (.occur element scope leave writes rule offers))
   /-- An interrupted Scope's output mappings. -/
   write : ∀ state scope writes writer, inv state → inv (state.signal (.write scope writes writer))
   /-- An instance end, with a failure exactly when the instance fails: an Error no catcher takes, at its instance's root or
@@ -328,7 +328,7 @@ structure QuietSteps (quiet : Signal → Prop) : Prop where
   complete : ∀ occurrence leave writes rule, quiet (.complete occurrence leave writes rule)
   begin : ∀ request, quiet (.begin request)
   cancel : ∀ occurrence, quiet (.cancel occurrence)
-  occur : ∀ element scope leave writes rule, quiet (.occur element scope leave writes rule)
+  occur : ∀ element scope leave writes rule offers, quiet (.occur element scope leave writes rule offers)
   write : ∀ scope writes writer, quiet (.write scope writes writer)
   fail : ∀ code message occurrence, quiet (.endInstance .failed (some { code, message, occurrence }))
   compensate : ∀ scope activity trigger leave resume, quiet (.compensate scope activity trigger leave resume)
@@ -336,10 +336,11 @@ structure QuietSteps (quiet : Signal → Prop) : Prop where
 /-- A caught boundary, anchored where it occurs and listing its outgoing flows, fires: it cancels its host if it
 interrupts one, and a fresh occurrence occurs. -/
 theorem boundaryFire_keeps {program : Program} {inv : State → Prop} (ops : PropagationOps program inv) (boundary : Boundary)
-    (host : Option OccurrenceId) (scope : ScopeOccurrenceId) (writes : List (String × Value)) {state : State} (holds : inv state)
+    (host : Option OccurrenceId) (scope : ScopeOccurrenceId) (writes : List (String × Value)) (offers : List WriteEvent)
+    {state : State} (holds : inv state)
     (bounded : Laws.IL.BoundaryOf program boundary.id) (anchored : Laws.Flow.Anchored inv program state boundary.id scope)
     (listed : ∀ flow ∈ boundary.outgoing, Laws.Flow.Lists program boundary.id flow) :
-    inv (boundary.fire host none scope writes state) ∧ (boundary.fire host none scope writes state).occurrences =
+    inv (boundary.fire host none scope writes offers state) ∧ (boundary.fire host none scope writes offers state).occurrences =
       state.occurrences := by
   rw [Laws.Hooks.fire_eq]
   have interrupted : inv (if boundary.interrupting then host.elim state (state.signal <| .cancel ·) else state) ∧
@@ -355,7 +356,7 @@ theorem boundaryFire_keeps {program : Program} {inv : State → Prop} (ops : Pro
           (fun _ inside => by rwa [Option.elim_some, (ops.signalFrame _ _).1] at inside)
           (fun _ _ inside => by rwa [Option.elim_some, (ops.signalFrame _ _).2] at inside)⟩
     · exact ⟨holds, rfl, anchored⟩
-  exact ⟨ops.occur _ _ _ _ _ _ interrupted.1 bounded
+  exact ⟨ops.occur _ _ _ _ _ _ _ interrupted.1 bounded
       (.inl ⟨interrupted.2.2, fun _ same flow inside => by cases same; exact listed flow inside⟩),
     (ops.signalOccurrences _ _).trans interrupted.2.1⟩
 

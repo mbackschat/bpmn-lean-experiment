@@ -38,7 +38,7 @@ def Queueable (program : Program) (s : State) : Signal → Prop
       (∀ host, origin.host = some host → Laws.State.Settled s host) ∧ Laws.State.CancelCounted s raised origin
   | .write _ _ _ => True
   | .remove _ _ _ => True
-  | .occur _ _ _ _ _ => True
+  | .occur _ _ _ _ _ _ => True
   | .cancel _ => True
   | .fire id fired => Laws.State.FireSound s id fired ∧ ∀ at_, fired ≠ .timer at_
   | .compensationReady _ _ _ => True

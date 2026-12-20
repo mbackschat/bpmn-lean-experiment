@@ -252,7 +252,7 @@ theorem since_occursAlongside (b : State) (program : Program) :
     OccursAlongside program fun s => Unstarted b s ∧ Snapshots b s where
   reserve _ element scope role continuation released formed stands _ _ kept :=
     ⟨kept.1.reserve formed stands.mem role continuation released, kept.2.reserve element scope role continuation released⟩
-  occur s _ _ _ _ _ _ _ _ kept := by
+  occur s _ _ _ _ _ _ _ _ _ kept := by
     rw [Laws.State.signal_eq]
     exact ⟨kept.1.move (.same rfl rfl rfl (.refl _) rfl), kept.2.same rfl⟩
   compensate s _ _ _ _ _ _ _ _ _ _ kept := by

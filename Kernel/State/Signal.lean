@@ -88,9 +88,10 @@ inductive Signal where
   /-- Delete variables, as seen from `scope`. -/
   | remove (scope : ScopeOccurrenceId) (names : List String) (source : WriteSource)
   /-- Begin and complete a fresh occurrence of `element` at once: a boundary caught without a reservation, one firing
-  of a subscription that stays open. -/
+  of a subscription that stays open. `offers` are the writes a raising listener left unoffered (`Origin.offers`), which
+  the caught boundary's begin offers before it completes, and none for every other occurrence. -/
   | occur (element : ElementId) (scope : ScopeOccurrenceId) (leave : Leave) (writes : List (String × Value))
-      (rule : WriteRule)
+      (rule : WriteRule) (offers : List WriteEvent)
   /-- Cancel the occurrence wherever it stands. -/
   | cancel (occurrence : OccurrenceId)
   /-- Fire the open item, before anything queued behind this signal: a Signal's receivers run before its thrower leaves

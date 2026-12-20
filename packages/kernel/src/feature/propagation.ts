@@ -165,6 +165,14 @@ function standCaught(hooks: PropagationHooks, ctx: Ctx, boundary: Boundary, scop
     : semanticFailure(SemanticCause.Invariant, "boundary-scope-gone");
 }
 
+/**
+ * Lean's `uncarried`: a catch whose catcher carries none of the raise's unoffered writes (`Origin.offers`) to a begin, so
+ * `Signal.raise` offers them itself (`Hooks.raise`).
+ */
+function uncarried(outcome: Outcome): Result<readonly [State, boolean]> {
+  return outcome.ok ? committed([outcome.value, false] as const) : failedWith(outcome.failure);
+}
+
 /** Lean's `cancelHost`: the cancellation of a caught interrupting boundary's host, as `boundaryFire` cancels it. */
 function cancelHost(host: OccurrenceId | null, state: State): State {
   return host === null ? state : signal(state, { tag: SignalTag.Cancel, occurrence: host });
@@ -440,38 +448,40 @@ function leaveOccurrence(
   boundary: Boundary,
   writes: readonly Binding[],
   state: State,
-): Outcome {
+): Result<readonly [State, boolean]> {
   if (raisedIsCancel(raised)) {
     // dynamic-only(mechanism CIB-LIM-0139): admission refuses every boundary's `asyncBefore` (`job.asynchronous.boundary`);
     // a Cancel boundary takes its flows only as its compensation's resume, which names no job.
     if (boundary.envelope.asyncBefore) return failed(FailureTag.Unsupported, "job.asynchronous.cancelBoundary");
     const rolledBack = cancelledScope(origin, occurrence, state);
     const terminating = occurrence.occurrence !== null && rolledBack === occurrence.id ? disarm(state, occurrence.occurrence) : state;
-    return committed(signal(clearInside(terminating, ctxPositionLe(ctx, terminating), rolledBack), {
+    return committed([signal(clearInside(terminating, ctxPositionLe(ctx, terminating), rolledBack), {
       tag: SignalTag.Compensate,
       scope: rolledBack,
       activity: null,
       trigger: throwerRef(state, origin),
       leave: occurrence.occurrence,
       resume: { tag: ResumeTag.Occur, element: boundary.id, scope: parent, leave: leaveFlows(boundary.outgoing) },
-    }));
+    }), false] as const);
   }
   if (boundary.interrupting) {
     const detoured = exitDetour(hooks, ctx, raised, origin, occurrence.id, boundary.id, true, state);
-    if (detoured !== null) return committed(detoured);
+    if (detoured !== null) return committed([detoured, false] as const);
     const host = calledRoot(state, occurrence.id) ? callerFrame(state, occurrence, parent) : occurrence.id;
     const decided = catchDecided(hooks, ctx, origin, host, writes, occurrence.id,
       withdrawHeld(hooks.dropRuns(ctx, occurrence.id, state), occurrence.id));
-    if (!decided.ok) return decided;
+    if (!decided.ok) return failedWith(decided.failure);
     const written = interruptedOutputs(ctx, occurrence, parent, decided.value);
-    if (!written.ok) return written;
-    return boundary.envelope.asyncBefore ? standCaught(hooks, ctx, boundary, parent, cancelHost(occurrence.occurrence, written.value))
-      : committed(boundaryFire(boundary, occurrence.occurrence, null, parent, [], written.value));
+    if (!written.ok) return failedWith(written.failure);
+    return boundary.envelope.asyncBefore
+      ? uncarried(standCaught(hooks, ctx, boundary, parent, cancelHost(occurrence.occurrence, written.value)))
+      : committed([boundaryFire(boundary, occurrence.occurrence, null, parent, [], origin.offers ?? [], written.value), true] as const);
   }
   const decided = catchDecided(hooks, ctx, origin, parent, writes, null, state);
-  if (!decided.ok) return decided;
-  return boundary.envelope.asyncBefore ? standCaught(hooks, ctx, boundary, parent, throwerLeaves(ctx, origin, decided.value))
-    : committed(throwerLeaves(ctx, origin, boundaryFire(boundary, occurrence.occurrence, null, parent, [], decided.value)));
+  if (!decided.ok) return failedWith(decided.failure);
+  return boundary.envelope.asyncBefore ? uncarried(standCaught(hooks, ctx, boundary, parent, throwerLeaves(ctx, origin, decided.value)))
+    : committed([throwerLeaves(ctx, origin, boundaryFire(boundary, occurrence.occurrence, null, parent, [], origin.offers ?? [], decided.value)),
+      true] as const);
 }
 
 /**
@@ -541,11 +551,11 @@ function propagatesFromHandler(ctx: Ctx): boolean {
  * into its host's parent.
  */
 function contextFires(hooks: PropagationHooks, ctx: Ctx, origin: Origin, scope: ScopeOccurrenceId, boundary: Boundary,
-  writes: readonly Binding[], state: State): Outcome {
+  writes: readonly Binding[], state: State): Result<readonly [State, boolean]> {
   const decided = catchDecided(hooks, ctx, origin, scope, writes, null, state);
-  if (!decided.ok) return decided;
-  return boundary.envelope.asyncBefore ? standCaught(hooks, ctx, boundary, scope, throwerLeaves(ctx, origin, decided.value))
-    : committed(throwerLeaves(ctx, origin, boundaryFire(boundary, null, null, scope, [], decided.value)));
+  if (!decided.ok) return failedWith(decided.failure);
+  return boundary.envelope.asyncBefore ? uncarried(standCaught(hooks, ctx, boundary, scope, throwerLeaves(ctx, origin, decided.value)))
+    : committed([throwerLeaves(ctx, origin, boundaryFire(boundary, null, null, scope, [], origin.offers ?? [], decided.value)), true] as const);
 }
 
 /**
@@ -573,7 +583,7 @@ function searchScopes(
   start: State,
   bound: number,
   from: ScopeOccurrenceId | null,
-): Outcome {
+): Result<readonly [State, boolean]> {
   let state = start;
   let current = from;
   let jumped = false;
@@ -584,7 +594,7 @@ function searchScopes(
     if (occurrence === undefined) return semanticFailure(SemanticCause.Invariant, "raise-from-missing-scope");
     const role = ctx.scopeRole(state, occurrence.id);
     if (role === ScopeRole.CompensationHandler) {
-      if (!propagatesFromHandler(ctx)) return exhausted(hooks, ctx, raised, origin, occurrence.id, state);
+      if (!propagatesFromHandler(ctx)) return uncarried(exhausted(hooks, ctx, raised, origin, occurrence.id, state));
       const record = hooks.handlerRecord(ctx, occurrence.id, state);
       if (record === null) return semanticFailure(SemanticCause.Invariant, "compensation-context-without-record");
       const raising: ElementId | null = record.handler ?? (jumped ? carried : null);
@@ -604,17 +614,20 @@ function searchScopes(
         : boundariesOf(ctx, occurrence.element));
     const caught = best(ctx, raised, (boundary) => boundary.subscription.trigger, attached);
     const passed = passCallOutputs(hooks, ctx, origin, handled !== null, occurrence, state);
-    if (!passed.ok) return passed;
+    if (!passed.ok) return failedWith(passed.failure);
     state = passed.value;
     if (handled !== null) {
       const [[element, , interrupting], writes] = handled;
       const detoured = interrupting ? exitDetour(hooks, ctx, raised, origin, occurrence.id, element, false, state) : null;
-      if (detoured !== null) return committed(detoured);
+      if (detoured !== null) return committed([detoured, false] as const);
       const dropped = interrupting ? withdrawHeld(hooks.dropRuns(ctx, occurrence.id, state), occurrence.id) : state;
       const decided = catchDecided(hooks, ctx, origin, occurrence.id, writes, interrupting ? occurrence.id : null, dropped);
-      if (!decided.ok) return decided;
-      const begun = signal(decided.value, { tag: SignalTag.Begin, request: beginRequest({ element, scope: occurrence.id, handled: handledFailure(decided.value, raised, origin) }) });
-      return committed(interrupting ? begun : throwerLeaves(ctx, origin, begun));
+      if (!decided.ok) return failedWith(decided.failure);
+      const begun = signal(decided.value, {
+        tag: SignalTag.Begin,
+        request: beginRequest({ element, scope: occurrence.id, handled: handledFailure(decided.value, raised, origin), offers: origin.offers ?? [] }),
+      });
+      return committed([interrupting ? begun : throwerLeaves(ctx, origin, begun), true] as const);
     }
     const parent = scopeOccurrenceParent(occurrence);
     if (caught !== null && parent !== null) {
@@ -623,7 +636,7 @@ function searchScopes(
     jumped = false;
     current = scopeOccurrenceParent(occurrence);
   }
-  return exhausted(hooks, ctx, raised, origin, null, state);
+  return uncarried(exhausted(hooks, ctx, raised, origin, null, state));
 }
 
 /**
@@ -631,9 +644,10 @@ function searchScopes(
  * first, and a catching one installs its variables through the Activity's frame before the Activity leaves with its
  * mapped Error-path outputs, as CIB sets them on the task's execution before destroying it
  * (`BpmnExceptionHandler.java:146-154`, CIB-EXT-0028). Otherwise the search goes on outward with the Activity still
- * standing, and it leaves where the search decides (`hostLeaves`).
+ * standing, and it leaves where the search decides (`hostLeaves`). A catcher that continues at once carries the writes the
+ * raise left unoffered (`Origin.offers`) to its begin; the answer says whether one did (`uncarried`).
  */
-export function raise(hooks: PropagationHooks, ctx: Ctx, raised: Raised, origin: Origin, state: State): Outcome {
+export function raise(hooks: PropagationHooks, ctx: Ctx, raised: Raised, origin: Origin, state: State): Result<readonly [State, boolean]> {
   const own = ownStart(ctx, origin, state);
   const hostBoundaries = decidedOnly(origin, (scope) => origin.host !== null && exitOwner(state, scope)?.id === origin.host,
     (boundary) => boundary.id,
@@ -641,9 +655,10 @@ export function raise(hooks: PropagationHooks, ctx: Ctx, raised: Raised, origin:
   const caught = origin.host === null ? null : best(ctx, raised, (boundary) => boundary.subscription.trigger, hostBoundaries);
   if (caught !== null && origin.host !== null) {
     const written = hooks.mappedErrorOutputs(ctx, origin, lastWrites(caught[1]), state);
-    if (!written.ok) return written;
-    return caught[0].envelope.asyncBefore ? standCaught(hooks, ctx, caught[0], origin.scope, raisedLeave(origin.host, written.value))
-      : committed(boundaryFire(caught[0], null, null, origin.scope, [], raisedLeave(origin.host, written.value)));
+    if (!written.ok) return failedWith(written.failure);
+    return caught[0].envelope.asyncBefore
+      ? uncarried(standCaught(hooks, ctx, caught[0], origin.scope, raisedLeave(origin.host, written.value)))
+      : committed([boundaryFire(caught[0], null, null, origin.scope, [], origin.offers ?? [], raisedLeave(origin.host, written.value)), true] as const);
   }
   return searchScopes(hooks, ctx, raised, origin, state, orderedSize(state.scopes) + 1, own ?? origin.scope);
 }

@@ -65,7 +65,7 @@ def beginsOf (signals : List Signal) : List BeginRequest :=
   signals.filterMap fun
     | .begin request => some request
     | .raise _ _ | .complete _ _ _ _ | .write _ _ _ | .remove _ _ _
-    | .occur _ _ _ _ _ | .cancel _ | .fire _ _ | .endInstance _ _ | .compensate _ _ _ _ _
+    | .occur _ _ _ _ _ _ | .cancel _ | .fire _ _ | .endInstance _ _ | .compensate _ _ _ _ _
     | .compensationReady _ _ _ | .release _ => none
 
 /-- The requests of the deferred begins of `tokens`, in stack order. -/
@@ -207,7 +207,7 @@ compensations that resume by one, each in queue order, which with the compensati
 /-- A reservation of `element` still to be made: a queued `Signal.occur`, or the resume of a queued compensation or of a
 compensation run that ends by reserving it (`Compensation.advance`). -/
 def OccurPending (s : State) (element : ElementId) : Prop :=
-  (∃ scope leave writes rule, Signal.occur element scope leave writes rule ∈ Laws.State.allSignals s) ∨
+  (∃ scope leave writes rule offers, Signal.occur element scope leave writes rule offers ∈ Laws.State.allSignals s) ∨
     (∃ scope activity trigger leave at_ resumed,
       Signal.compensate scope activity trigger leave (some (.occur element at_ resumed)) ∈ Laws.State.allSignals s) ∨
     ∃ run ∈ s.slots.compensation.runs, ∃ at_ leave, run.resume = some (.occur element at_ leave)
@@ -220,7 +220,7 @@ def PendingIn (rel : State → Prop) (element : ElementId) : Prop :=
 /-- The elements the queued `occur` signals and the queued compensations that resume by one reserve, in queue order. -/
 def occursOf (signals : List Signal) : List ElementId :=
   signals.filterMap fun
-    | .occur element _ _ _ _ => some element
+    | .occur element _ _ _ _ _ => some element
     | .compensate _ _ _ _ resume => resume.bind Resume.occurs?
     | .raise _ _ | .begin _ | .complete _ _ _ _ | .write _ _ _
     | .remove _ _ _ | .cancel _ | .fire _ _ | .endInstance _ _ | .compensationReady _ _ _ | .release _ => none
@@ -231,14 +231,14 @@ theorem occursOf_release (occurrence : OccurrenceId) : occursOf [Signal.release 
 /-- An element is among the queued reservations exactly when an `occur` signal or a compensation that resumes by
 one reserves it. -/
 theorem mem_occursOf {signals : List Signal} {element : ElementId} :
-    element ∈ occursOf signals ↔ (∃ scope leave writes rule, Signal.occur element scope leave writes rule ∈ signals) ∨
+    element ∈ occursOf signals ↔ (∃ scope leave writes rule offers, Signal.occur element scope leave writes rule offers ∈ signals) ∨
       ∃ scope activity trigger leave at_ resumed,
         Signal.compensate scope activity trigger leave (some (.occur element at_ resumed)) ∈ signals := by
   simp only [occursOf, List.mem_filterMap]
   constructor
   · rintro ⟨signal, member, made⟩
     cases signal with
-    | occur => cases made; exact .inl ⟨_, _, _, _, member⟩
+    | occur => cases made; exact .inl ⟨_, _, _, _, _, member⟩
     | compensate scope activity trigger leave resume =>
       obtain ⟨waiting, held, reserved⟩ := Option.bind_eq_some_iff.mp made
       obtain ⟨_, _, resumes⟩ := Laws.State.occurs?_eq.mp reserved
@@ -246,7 +246,7 @@ theorem mem_occursOf {signals : List Signal} {element : ElementId} :
     | _ => cases made
   · rintro (queued | resumed)
     · obtain ⟨_, _, _, rest⟩ := queued
-      obtain ⟨_, member⟩ := rest
+      obtain ⟨_, _, member⟩ := rest
       exact ⟨_, member, rfl⟩
     · obtain ⟨_, _, _, rest⟩ := resumed
       obtain ⟨_, _, _, member⟩ := rest
@@ -307,7 +307,7 @@ theorem occurPending_append {s : State} {more : List Signal} {element : ElementI
 /-- A queued signal that places work: a `Signal.occur`, which reserves its element in its scope occurrence, a raise, whose catch reads its origin there, and
 a completion by named flows, whose tokens it queues there. An invariant over where queued work lies reads them. -/
 def placing : Signal → Bool
-  | .occur _ _ _ _ _ | .raise _ _ => true
+  | .occur _ _ _ _ _ _ | .raise _ _ => true
   | .complete _ (.flows selected) _ _ => !selected.isEmpty
   | .complete _ .outgoing _ _ | .complete _ .raised _ _ | .begin _ | .write _ _ _
   | .remove _ _ _ | .cancel _ | .fire _ _ | .endInstance _ _ | .compensate _ _ _ _ _ | .compensationReady _ _ _ | .release _ => false
@@ -891,9 +891,9 @@ structure HookContract (hooks : Hooks) (hookWrites : PipelineWrites) (inv : Prog
   trigger : ∀ ctx item fired state after, inv ctx.program state → item ∈ itemList state.openItems →
     (∀ at_, fired = .timer at_ → Laws.State.InputStart state) → hooks.trigger ctx item fired state = .ok after → inv ctx.program after
   /-- A raise finds what its origin names and a settled host, as the closure takes it off a queue that kept `inv`. -/
-  raise : ∀ ctx event origin state after, inv ctx.program state → Laws.State.Raisable ctx.program state origin →
+  raise : ∀ ctx event origin state after carried, inv ctx.program state → Laws.State.Raisable ctx.program state origin →
     (∀ host, origin.host = some host → Laws.State.Settled state host) →
-    Laws.State.Popped (inv ctx.program) (.raise event origin) state → hooks.raise ctx event origin state = .ok after →
+    Laws.State.Popped (inv ctx.program) (.raise event origin) state → hooks.raise ctx event origin state = .ok (after, carried) →
     inv ctx.program after
   /-- A compensation is taken off a queue that kept `inv`. -/
   compensate : ∀ ctx scope activity trigger leave resume state after, inv ctx.program state → ScopeStands state scope →
@@ -1105,7 +1105,7 @@ structure BodyPhases (inv : Program → State → Prop) (pick : Pick := .free) :
   state that kept `inv`, taken off a queue that kept it; nothing queued names the reservation. -/
   reserve : ∀ program state element scope, inv program state → ScopeStands state scope →
     PendingIn (inv program) element →
-    (∃ leave writes rule, Laws.State.Popped (inv program) (.occur element scope leave writes rule) state) →
+    (∃ leave writes rule offers, Laws.State.Popped (inv program) (.occur element scope leave writes rule offers) state) →
     inv program (state.reserve element scope).1 ∧
     ∀ request, Laws.State.Queued (state.reserve element scope).1 request →
       (state.reserve element scope).2.id ∉ Laws.State.names request
@@ -1176,7 +1176,7 @@ def CompletionFrom (inv : State → Prop) (state : State) (id : OccurrenceId) : 
     ∃ queued batch, state = { held with queuedSignals := queued, batchSignals := batch }) ∨
   ∃ held element scope, inv held ∧ ScopeStands held scope ∧ (held.reserve element scope).1 = state ∧
     (held.reserve element scope).2.id = id ∧
-    ∃ leave writes rule, Laws.State.Popped inv (.occur element scope leave writes rule) held
+    ∃ leave writes rule offers, Laws.State.Popped inv (.occur element scope leave writes rule offers) held
 
 /-- A completion's origin from states that keep `inv` is one from states that keep what `inv` implies. -/
 theorem CompletionFrom.mono {inv weaker : State → Prop} (implies : ∀ s, inv s → weaker s) {state : State}
@@ -1184,7 +1184,7 @@ theorem CompletionFrom.mono {inv weaker : State → Prop} (implies : ∀ s, inv 
   rcases origin with ⟨held, holds, queued, kept⟩ | ⟨held, element, scope, facts⟩
   · exact .inl ⟨held, implies _ holds, queued, kept⟩
   · exact .inr ⟨held, element, scope, implies _ facts.1, facts.2.imp_right <| And.imp_right <| And.imp_right
-      fun ⟨leave, writes, rule, popped⟩ => ⟨leave, writes, rule, popped.imp implies⟩⟩
+      fun ⟨leave, writes, rule, rest⟩ => ⟨leave, writes, rule, rest.imp fun _ popped => popped.imp implies⟩⟩
 
 /-- What the completion pipeline's own phases must keep of `inv` (`Step.complete`): starting the completing reservation
 and closing its items, removing its record and journalling its end. -/
@@ -1207,13 +1207,14 @@ which says where it comes from (`Laws.Flow.LeavesFrom`, `CompletionFrom`):
 `Laws.Step.complete_keeps` gives it from the hook contract, `Phases` and `PipelinePhases`, and the walk of
 `Laws.Step.Keeps` takes it as a premise. -/
 def PipelineKeeps (hooks : Hooks) (inv : Program → State → Prop) : Prop :=
-  ∀ (ctx : Ctx) (id : OccurrenceId) (leave : Leave) (writes : Outputs) (rule : WriteRule) (state after : State),
+  ∀ (ctx : Ctx) (id : OccurrenceId) (leave : Leave) (writes : Outputs) (rule : WriteRule) (offers : List WriteEvent)
+    (state after : State),
     inv ctx.program state → (∀ request, Laws.State.Queued state request → id ∉ Laws.State.names request) →
     (∀ occurrence ∈ state.occurrences, occurrence.id = id → ¬ Laws.State.StagedInstance occurrence) →
     (∀ occurrence ∈ state.occurrences, occurrence.id = id →
       Laws.Flow.LeavesFrom (inv ctx.program) ctx.program state occurrence leave) →
     CompletionFrom (inv ctx.program) state id →
-    complete hooks ctx id leave writes rule state = .ok after → inv ctx.program after
+    complete hooks ctx id leave writes rule offers state = .ok after → inv ctx.program after
 
 /-- What the state operations `Step` applies do to the fields it reads, whatever the invariant (`Laws.State`). -/
 structure StateFacts : Prop where

@@ -426,7 +426,8 @@ theorem begins_queued {program : Program} {loop : MultiInstance} (looping : Loop
   occurs _ pending := by
     rcases pending with signal | compensate | resumed
     · obtain ⟨_, rest⟩ := signal
-      obtain ⟨_, _, _, member⟩ := rest
+      obtain ⟨_, _, _, rest⟩ := rest
+      obtain ⟨_, member⟩ := rest
       exact absurd (List.mem_singleton.mp member) Laws.Step.occur_ne_begin
     · obtain ⟨_, _, _, rest⟩ := compensate
       obtain ⟨_, _, _, member⟩ := rest
@@ -473,8 +474,8 @@ theorem begins_queued {program : Program} {loop : MultiInstance} (looping : Loop
 
 /-- A pending reservation of a looping element breaks `BeginsQueued`. -/
 theorem looping_occur_rejected {program : Program} {loop : MultiInstance} (looping : LoopOf program review loop) :
-    ¬ BeginsQueued program { queuing with batchSignals := [.occur review firstScope .outgoing [] .outward] } :=
-  fun queued => queued.occurs review (.inl ⟨firstScope, .outgoing, [], .outward, List.mem_singleton_self _⟩) loop looping
+    ¬ BeginsQueued program { queuing with batchSignals := [.occur review firstScope .outgoing [] .outward []] } :=
+  fun queued => queued.occurs review (.inl ⟨firstScope, .outgoing, [], .outward, [], List.mem_singleton_self _⟩) loop looping
 
 /-- Begun occurrences alone name no looping element unbegun. -/
 theorem entered_unbegun (program : Program) : UnbegunUnlooped program entered := fun o member unbegun => by

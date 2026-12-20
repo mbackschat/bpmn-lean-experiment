@@ -266,7 +266,7 @@ theorem anchorsAwait_occursAlongside (program : Program) : OccursAlongside progr
     · rw [same] at into
       cases into
       exact reserved.awaits job
-  occur s _ _ _ _ _ _ _ _ held := held.same (by rw [Laws.State.signal_eq]) (by rw [Laws.State.signal_eq])
+  occur s _ _ _ _ _ _ _ _ _ held := held.same (by rw [Laws.State.signal_eq]) (by rw [Laws.State.signal_eq])
   compensate s _ _ _ _ _ _ _ _ _ _ held := held.same (by rw [Laws.State.signal_eq]) (by rw [Laws.State.signal_eq])
   throwCompensate s _ _ _ _ _ _ _ _ _ held := held.same (by rw [Laws.State.signal_eq]) (by rw [Laws.State.signal_eq])
   errorCompensate s _ _ _ _ _ _ _ held := held.same (by rw [Laws.State.signal_eq]) (by rw [Laws.State.signal_eq])

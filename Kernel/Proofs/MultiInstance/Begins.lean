@@ -830,7 +830,7 @@ theorem beginsKept_occursAlongside (program : Program) (T : TreeMap UnitKey Tran
     (unit : UnitKey) :
     OccursAlongside program (BeginsKept program T log unit) where
   reserve s _ scope role continuation _ _ _ on _ held := held.reserve (fun apart => reserve_fits apart on) scope
-  occur s element scope leave writes rule _ named _ held := held.signal _ fun apart other inside => by
+  occur s element scope leave writes rule offers _ named _ held := held.signal _ fun apart other inside => by
     rw [List.mem_singleton.mp inside]
     exact named.elim (boundaryOf_unlooped apart) (PendingIn.unlooped fun _ kept => (kept apart).1.occurs)
   compensate s scope activity trigger leave element at_ resumed named _ _ held := held.signal _ fun apart other inside => by

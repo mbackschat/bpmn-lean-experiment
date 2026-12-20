@@ -18,8 +18,8 @@ open Kernel
 
 /-- A queued reservation is no begin. -/
 theorem occur_ne_begin {element : ElementId} {scope : ScopeOccurrenceId} {leave : Leave}
-    {writes : List (String × Value)} {rule : WriteRule} {request : BeginRequest} :
-    Signal.occur element scope leave writes rule ≠ .begin request := nofun
+    {writes : List (String × Value)} {rule : WriteRule} {offers : List WriteEvent} {request : BeginRequest} :
+    Signal.occur element scope leave writes rule offers ≠ .begin request := nofun
 
 /-- A queued compensation is no begin. -/
 theorem compensate_ne_begin {scope : ScopeOccurrenceId} {activity : Option ElementId} {trigger : OccurrenceName}
@@ -44,16 +44,16 @@ theorem write_ne_complete {scope : ScopeOccurrenceId} {written : List (String ×
 /-- A queued completion is no begin, reservation or compensation. -/
 theorem complete_apart {id : OccurrenceId} {leave : Leave} {writes : Outputs} {rule : WriteRule} :
     (∀ request, Signal.begin request ≠ .complete id leave writes rule) ∧
-      (∀ element scope leave' writes' rule', Signal.occur element scope leave' writes' rule' ≠ .complete id leave writes rule) ∧
+      (∀ element scope leave' writes' rule' offers, Signal.occur element scope leave' writes' rule' offers ≠ .complete id leave writes rule) ∧
       ∀ scope activity trigger leave' resume, Signal.compensate scope activity trigger leave' resume ≠ .complete id leave writes rule :=
-  ⟨fun _ => nofun, fun _ _ _ _ _ => nofun, fun _ _ _ _ _ => nofun⟩
+  ⟨fun _ => nofun, fun _ _ _ _ _ _ => nofun, fun _ _ _ _ _ => nofun⟩
 
 /-- A queued variable write is no begin, reservation or compensation. -/
 theorem write_apart {scope : ScopeOccurrenceId} {writes : List (String × Value)} {writer : Writer} :
     (∀ request, Signal.begin request ≠ .write scope writes writer) ∧
-      (∀ element scope' leave writes' rule', Signal.occur element scope' leave writes' rule' ≠ .write scope writes writer) ∧
+      (∀ element scope' leave writes' rule' offers, Signal.occur element scope' leave writes' rule' offers ≠ .write scope writes writer) ∧
       ∀ scope' activity trigger leave resume, Signal.compensate scope' activity trigger leave resume ≠ .write scope writes writer :=
-  ⟨fun _ => nofun, fun _ _ _ _ _ => nofun, fun _ _ _ _ _ => nofun⟩
+  ⟨fun _ => nofun, fun _ _ _ _ _ _ => nofun, fun _ _ _ _ _ => nofun⟩
 
 /-- The begins of the requests' begin signals are the requests. -/
 theorem beginsOf_map (requests : List BeginRequest) : beginsOf (requests.map Signal.begin) = requests := by

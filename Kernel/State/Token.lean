@@ -22,8 +22,10 @@ for an Event Sub-Process, `writes` are the values the start writes outward from 
 then delivered variables; `Step.writeStart`), `inner` the reservation of its start Event and `handled` the Error that
 began it, and `locals` the values a Message delivery sets on the triggered scope (CIB-EXT-0025,
 `DeliveryInput.triggeredScopeVariables`), which the begin installs as the new occurrence's own (`Step.installLocals`);
-only `Feature.Subscriptions.fireEventStart` sets them. A root start's trigger carries no
-begin: its values land before the start Event begins (`Step.beginRoot`). -/
+only `Feature.Subscriptions.fireEventStart` sets them. `offers` are the writes a raising listener left unoffered
+(`Origin.offers`) that an Error Event Sub-Process it began offers at its stage 4a (`Proceeds.carried`); only
+`Feature.Propagation` sets them. A root start's trigger carries no begin: its values land before the start Event begins
+(`Step.beginRoot`). -/
 structure BeginRequest where
   element : ElementId
   scope : ScopeOccurrenceId
@@ -34,6 +36,7 @@ structure BeginRequest where
   inner : Option OccurrenceId := none
   handled : Option InstanceFailure := none
   locals : List (String × Value) := []
+  offers : List WriteEvent := []
 
 /-- What a deferred cancel removes: one occurrence, or every one of an element, named when the cancel runs. -/
 inductive CancelTarget where

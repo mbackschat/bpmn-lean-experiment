@@ -78,7 +78,7 @@ def LeavesFrom (inv : State → Prop) (program : Program) (state : State) (occur
         kept.scope = occurrence.scope) ∧
       ∀ selected, leave = .flows selected → ∀ flow ∈ selected, Lists program occurrence.element flow ∨
         ∃ named writes rule, flow ∈ named ∧ Signal.complete occurrence.id (.flows named) writes rule ∈ Laws.State.allSignals held) ∨
-      ∃ named writes rule, Signal.occur occurrence.element occurrence.scope named writes rule ∈ Laws.State.allSignals held ∧
+      ∃ named writes rule offers, Signal.occur occurrence.element occurrence.scope named writes rule offers ∈ Laws.State.allSignals held ∧
         ∀ selected, leave = .flows selected → ∀ flow ∈ selected, Lists program occurrence.element flow ∨
           ∃ flows, named = .flows flows ∧ flow ∈ flows)
 
@@ -225,8 +225,9 @@ theorem LeavesFrom.flows {inv : State → Prop} {program : Program} {state : Sta
   · intro _ same flow member
     cases same
     exact named selected rfl flow (among flow member)
-  · obtain ⟨writes, rule, queued, named⟩ := rest
-    exact ⟨signalled, writes, rule, queued, fun _ same flow member => by
+  · obtain ⟨writes, rule, offers, rest⟩ := rest
+    obtain ⟨queued, named⟩ := rest
+    exact ⟨signalled, writes, rule, offers, queued, fun _ same flow member => by
       cases same
       exact named selected rfl flow (among flow member)⟩
 
@@ -243,8 +244,9 @@ theorem LeavesFrom.listed {inv : State → Prop} {program : Program} {state : St
     exact listed flow member
   refine ⟨held, holds, instances, scopes, source.imp (fun ⟨occurs, _⟩ => ⟨occurs, ?_⟩) fun ⟨signalled, rest⟩ => ?_⟩
   · exact fun selected same flow member => .inl (each selected same flow member)
-  · obtain ⟨writes, rule, queued, _⟩ := rest
-    exact ⟨signalled, writes, rule, queued, fun selected same flow member => .inl (each selected same flow member)⟩
+  · obtain ⟨writes, rule, offers, rest⟩ := rest
+    obtain ⟨queued, _⟩ := rest
+    exact ⟨signalled, writes, rule, offers, queued, fun selected same flow member => .inl (each selected same flow member)⟩
 
 /-- A source covers a later state whose instance entries and scope occurrences are among the state's, and an
 occurrence with the same number, element and scope occurrence. -/

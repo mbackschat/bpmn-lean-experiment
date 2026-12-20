@@ -871,7 +871,7 @@ the thrower's, was issued. -/
 theorem formed_occursAlongside (program : Program) (precedes : Compensable → Compensable → Prop) :
     OccursAlongside program (Formed precedes) where
   reserve s element scope role continuation released well _ _ _ kept := kept.reserve well element scope role continuation released
-  occur _ _ _ _ _ _ _ _ _ kept := kept.signal _
+  occur _ _ _ _ _ _ _ _ _ _ kept := kept.signal _
   compensate s scope activity trigger leave element at_ resumed _ source _ kept :=
     formed_compensate program precedes s scope activity trigger leave element at_ resumed source kept
   throwCompensate s occurrence scope activity trigger leave well begun named _ kept := by
@@ -991,7 +991,7 @@ theorem groupsHeld_alongside (program : Program) : Alongside program GroupsHeld 
 theorem groupsHeld_occurs (program : Program) : OccursAlongside program GroupsHeld where
   reserve s element scope role continuation released _ _ _ _ held :=
     held.same (by rw [(Laws.State.reserve_reserves s element scope role continuation released).slots])
-  occur _ _ _ _ _ _ _ _ _ held := by rw [Laws.State.signal_eq]; exact held
+  occur _ _ _ _ _ _ _ _ _ _ held := by rw [Laws.State.signal_eq]; exact held
   compensate _ _ _ _ _ _ _ _ _ _ _ held := by rw [Laws.State.signal_eq]; exact held
   throwCompensate _ _ _ _ _ _ _ _ _ _ held := by rw [Laws.State.signal_eq]; exact held
   errorCompensate _ _ _ _ _ _ _ _ held := by rw [Laws.State.signal_eq]; exact held

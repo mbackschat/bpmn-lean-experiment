@@ -444,8 +444,8 @@ theorem numbering_occursAlongside {below : Issue → Issue → Prop} (program : 
         · exact .inl ⟨flows, reservableOn_unlooped apart (.inl ⟨roled, reservable⟩)⟩
         · exact .inl ⟨flows, reservableOn_unlooped apart (.inr job)⟩
         · exact .inr ⟨⟨body, into⟩, reserved.unslotted⟩) stands.mem⟩
-  occur s element scope leave writes rule formed source anchored kept :=
-    ⟨(runsFramed_occursAlongside program).occur s element scope leave writes rule formed
+  occur s element scope leave writes rule offers formed source anchored kept :=
+    ⟨(runsFramed_occursAlongside program).occur s element scope leave writes rule offers formed
       (source.imp_right fun ⟨held, kept, queued⟩ => ⟨held, kept.1, queued⟩) (anchored.mono fun _ held => ⟨held.1, held.2.1⟩) kept.1, fun apart =>
       (kept.2 apart).signalPending rfl fun named inside => by
         rw [List.mem_singleton.mp inside]
@@ -816,10 +816,10 @@ theorem sided_bodyPhases (T : TreeMap UnitKey Transition compare) (log : RunLog)
   reserve _ s element scope holds stands pending popped :=
     have reserved := (beginsKept_phases T log unit).reserve _ _ element scope ⟨holds.1, holds.2.1⟩ stands
       (pending.imp fun _ => And.imp_left fun held => ⟨held.1, held.2.1⟩)
-      (popped.imp fun _ => Exists.imp fun _ => Exists.imp fun _ queued => queued.imp fun _ held => ⟨held.1, held.2.1⟩)
+      (popped.imp fun _ => Exists.imp fun _ => Exists.imp fun _ => Exists.imp fun _ queued => queued.imp fun _ held => ⟨held.1, held.2.1⟩)
     ⟨⟨reserved.1.1, reserved.1.2, (framedNumbered_frameAlongside _).reserve s element scope holds.1 stands
       (pending.imp fun _ => And.imp_left fun held => held.2.2)
-      (popped.imp fun _ => Exists.imp fun _ => Exists.imp fun _ queued => queued.imp fun _ held => ⟨held.1, held.2.2⟩)
+      (popped.imp fun _ => Exists.imp fun _ => Exists.imp fun _ => Exists.imp fun _ queued => queued.imp fun _ held => ⟨held.1, held.2.2⟩)
       holds.2.2⟩, reserved.2⟩
   cancel _ le s id holds popped :=
     have left := (beginsKept_phases T log unit).cancel _ le _ id ⟨holds.1, holds.2.1⟩

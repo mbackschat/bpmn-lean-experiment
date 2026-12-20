@@ -29,7 +29,7 @@ def triggersOf (signals : List Signal) : List (OccurrenceName ⊕ Origin) :=
     | .compensate _ _ trigger _ _ => some (.inl trigger)
     | .raise event origin => if event.isCancel then some (.inr origin) else none
     | .begin _ | .complete _ _ _ _ | .write _ _ _ | .remove _ _ _
-    | .occur _ _ _ _ _ | .cancel _ | .fire _ _ | .endInstance _ _ | .compensationReady _ _ _ | .release _ => none
+    | .occur _ _ _ _ _ _ | .cancel _ | .fire _ _ | .endInstance _ _ | .compensationReady _ _ _ | .release _ => none
 
 /-- An origin a queue carries is a queued Cancel raise's. -/
 theorem origin_triggersOf {signals : List Signal} {origin : Origin} (inside : .inr origin ∈ triggersOf signals) :
@@ -66,7 +66,7 @@ proofs that read it match no `Signal` (guard 1). -/
 def readiness? : Signal → Option (RunKey × Nat)
   | .compensationReady scope trigger ordinal => some ({ scope, trigger }, ordinal)
   | .raise _ _ | .begin _ | .complete _ _ _ _ | .write _ _ _ | .remove _ _ _
-  | .occur _ _ _ _ _ | .cancel _ | .fire _ _ | .endInstance _ _ | .compensate _ _ _ _ _ | .release _ => none
+  | .occur _ _ _ _ _ _ | .cancel _ | .fire _ _ | .endInstance _ _ | .compensate _ _ _ _ _ | .release _ => none
 
 @[simp] theorem readiness?_compensationReady (scope : ScopeOccurrenceId) (trigger : OccurrenceName) (ordinal : Nat) :
     readiness? (.compensationReady scope trigger ordinal) = some ({ scope, trigger }, ordinal) := rfl
@@ -92,7 +92,7 @@ invariant over the bodies a batch finishes reads (#196 L2), kept here so the pro
 def completed? : Signal → Option OccurrenceId
   | .complete occurrence _ _ _ => some occurrence
   | .raise _ _ | .begin _ | .write _ _ _ | .remove _ _ _
-  | .occur _ _ _ _ _ | .cancel _ | .fire _ _ | .endInstance _ _ | .compensate _ _ _ _ _
+  | .occur _ _ _ _ _ _ | .cancel _ | .fire _ _ | .endInstance _ _ | .compensate _ _ _ _ _
   | .compensationReady _ _ _ | .release _ => none
 
 @[simp] theorem completed?_complete (occurrence : OccurrenceId) (leave : Leave) (writes : Outputs)
@@ -109,7 +109,7 @@ def resumesOf (signals : List Signal) : List (Option Resume) :=
   signals.filterMap fun
     | .compensate _ _ _ _ resume => some resume
     | .raise _ _ | .begin _ | .complete _ _ _ _ | .write _ _ _
-    | .remove _ _ _ | .occur _ _ _ _ _ | .cancel _ | .fire _ _ | .endInstance _ _ | .compensationReady _ _ _ | .release _ => none
+    | .remove _ _ _ | .occur _ _ _ _ _ _ | .cancel _ | .fire _ _ | .endInstance _ _ | .compensationReady _ _ _ | .release _ => none
 
 /-- Queuing signals adds the resumes they carry to the queued ones. -/
 theorem resumesOf_append (signals more : List Signal) :
@@ -218,7 +218,8 @@ theorem steady_complete (state : State) (occurrence : OccurrenceId) (leave : Lea
     fun signal inside => List.mem_singleton.mp inside ▸ untriggered_complete _ _ _ _⟩, .of_eq rfl⟩, rfl⟩
 
 theorem untriggered_occur (element : ElementId) (scope : ScopeOccurrenceId) (leave : Leave)
-    (writes : List (String × Value)) (rule : WriteRule) : Laws.State.Untriggered (.occur element scope leave writes rule) :=
+    (writes : List (String × Value)) (rule : WriteRule) (offers : List WriteEvent) :
+    Laws.State.Untriggered (.occur element scope leave writes rule offers) :=
   ⟨fun _ _ _ _ _ => nofun, fun _ _ => nofun⟩
 
 theorem untriggered_raiseError (code : String) (message : Option String) (origin : Origin) :

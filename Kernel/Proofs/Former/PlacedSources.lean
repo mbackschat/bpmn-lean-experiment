@@ -138,8 +138,8 @@ theorem leavesFrom_placed (refs : ReferencesPlaced program) (formed : WellFormed
     · exact listsPlaced refs here lists ends
     · exact scope ▸ heldLane.completes occurrence.id selected writes rule completes.2 kept member id flow completes.1
         target ends
-  · obtain ⟨queued, listed⟩ := queued
-    obtain ⟨placed, listing⟩ := heldLane.occurs occurrence.element occurrence.scope leave (.inl ⟨writes, rule, queued⟩)
+  · obtain ⟨offers, queued, listed⟩ := queued
+    obtain ⟨placed, listing⟩ := heldLane.occurs occurrence.element occurrence.scope leave (.inl ⟨writes, rule, offers, queued⟩)
     rcases listed flows rfl flow inside with lists | ⟨named, same, member⟩
     · exact listsPlaced refs (placed presentHeld) lists ends
     · exact listsPlaced refs (placed presentHeld) (listing named same flow member) ends

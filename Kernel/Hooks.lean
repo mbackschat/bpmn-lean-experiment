@@ -614,9 +614,10 @@ def subscription? (ctx : Ctx) (id : ElementId) : Option Subscription :=
 
 /-- The one way a boundary fires: an interrupting boundary first cancels the occurrence `host` it hangs on, if any; then
 the boundary's occurrence, the reservation `reserved` or a fresh one, begins and leaves on its flows in `scope`
-(BPMN 2.0.2 §13.5.3, §10.5.6). -/
+(BPMN 2.0.2 §13.5.3, §10.5.6). A fresh one's begin offers `offers`, a caught raise's (`Signal.occur`); a reservation is a
+subscription's, whose firing carries none. -/
 def Boundary.fire (boundary : Boundary) (host reserved : Option OccurrenceId) (scope : ScopeOccurrenceId)
-    (writes : List (String × Value)) (state : State) : State :=
+    (writes : List (String × Value)) (offers : List WriteEvent) (state : State) : State :=
   let interrupted := match boundary.interrupting, host with
     | true, some owner => state.signal (.cancel owner)
     | true, none => state
@@ -624,15 +625,17 @@ def Boundary.fire (boundary : Boundary) (host reserved : Option OccurrenceId) (s
   let leave : Leave := .flows boundary.outgoing
   interrupted.signal <| match reserved with
     | some id => .complete id leave (.values writes) .outward
-    | none => .occur boundary.id scope leave writes .outward
+    | none => .occur boundary.id scope leave writes .outward offers
 
 /-- What a Scope begins with besides its evaluated inputs. `inner` is the reservation of an Event Sub-Process's start
-Event, when a subscription triggered it, `handled` the Error that began it, when one did, and `locals` the values a
-Message delivery sets on the triggered scope (`BeginRequest.locals`). -/
+Event, when a subscription triggered it, `handled` the Error that began it, when one did, `locals` the values a
+Message delivery sets on the triggered scope (`BeginRequest.locals`), and `offers` the writes a raise it caught left
+unoffered (`BeginRequest.offers`), which its stage 4a offers (`Step.Proceeds.carried`). -/
 structure ScopeEntry where
   inner : Option OccurrenceId := none
   handled : Option InstanceFailure := none
   locals : List (String × Value) := []
+  offers : List WriteEvent := []
 
 /-- The default of every lifecycle hook: the mechanism is not registered, a wiring defect `Registry.hooks` excludes. -/
 def refuse {α : Type} (code : String) : α → Outcome := fun _ => .error (.semanticFailure .invariant code)
@@ -740,8 +743,10 @@ structure Hooks where
   /-- Subscriptions: open the root's Event Sub-Process starts, evaluating none, before a root start begins or stands as
   its job (`Step.openRootStart`); the instance-start unit evaluates them first (`evaluateRoot`, `Step.openInstance`). -/
   openRoot : Ctx → State → Outcome := fun _ => refuse "openRoot"
-  /-- Propagation: `Signal.raise`. -/
-  raise : Ctx → Raised → Origin → State → Outcome := fun _ _ _ => refuse "raise"
+  /-- Propagation: `Signal.raise`, with whether a catcher it queued carries the raise's unoffered writes (`Origin.offers`)
+  to its begin, which then offers them in the raise's place. -/
+  raise : Ctx → Raised → Origin → State → Except Failure (State × Bool) :=
+    fun _ _ _ _ => .error (.semanticFailure .invariant "raise")
   /-- Compensation: `Signal.compensate`. -/
   compensate : Ctx → ScopeOccurrenceId → Option ElementId → OccurrenceName → Option OccurrenceId → Option Resume → State → Outcome :=
     fun _ _ _ _ _ _ => refuse "compensate"

@@ -709,10 +709,10 @@ function fireBoundary(
   if (boundary.interrupting) {
     if (occurrenceOf(current, host) === null) return semanticFailure(SemanticCause.Invariant, "boundary-host-gone");
     const withdrawn = withdrawHeldOf(withdrawOccurrence(closeItem(current, item.id), host), host);
-    return committed(boundaryFire(boundary, host, item.id.occurrence, item.scope, values, withdrawn));
+    return committed(boundaryFire(boundary, host, item.id.occurrence, item.scope, values, [], withdrawn));
   }
   const [after, reserved] = afterFiring(current, item);
-  return committed(boundaryFire(boundary, null, reserved, item.scope, values, after));
+  return committed(boundaryFire(boundary, null, reserved, item.scope, values, [], after));
 }
 
 /**

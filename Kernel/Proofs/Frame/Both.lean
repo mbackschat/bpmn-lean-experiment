@@ -92,7 +92,7 @@ theorem keyed_alongside : Alongside program Keyed :=
 
 theorem keyed_occurs : OccursAlongside program Keyed where
   reserve _ element scope role continuation released _ _ _ _ held := keyed_reserve held element scope role continuation released
-  occur _ _ _ _ _ _ _ _ _ held := by rw [Laws.State.signal_eq]; exact held
+  occur _ _ _ _ _ _ _ _ _ _ held := by rw [Laws.State.signal_eq]; exact held
   compensate _ _ _ _ _ _ _ _ _ _ _ held := by rw [Laws.State.signal_eq]; exact held
   throwCompensate _ _ _ _ _ _ _ _ _ _ held := by rw [Laws.State.signal_eq]; exact held
   errorCompensate _ _ _ _ _ _ _ _ held := by rw [Laws.State.signal_eq]; exact held
@@ -229,9 +229,9 @@ theorem frameAlongside_both (a : FrameAlongside program A) (b : FrameAlongside p
       b.enterScope s element parent locals owner formed stands (anchored.mono right) held.2⟩
   reserve s element scope formed stands pending popped held :=
     ⟨a.reserve s element scope formed stands (pendingIn_mono (fun _ both => both.1) pending)
-        (popped.imp fun _ => .imp fun _ => .imp fun _ => popped_mono left) held.1,
+        (popped.imp fun _ => .imp fun _ => .imp fun _ => .imp fun _ => popped_mono left) held.1,
       b.reserve s element scope formed stands (pendingIn_mono (fun _ both => both.2) pending)
-        (popped.imp fun _ => .imp fun _ => .imp fun _ => popped_mono right) held.2⟩
+        (popped.imp fun _ => .imp fun _ => .imp fun _ => .imp fun _ => popped_mono right) held.2⟩
   leaveScope le s scope formed stands owned held :=
     ⟨a.leaveScope le s scope formed stands owned held.1, b.leaveScope le s scope formed stands owned held.2⟩
   clearInside le s scope keep formed stands outside held :=
@@ -274,10 +274,10 @@ theorem occursAlongside_both (a : OccursAlongside program A) (b : OccursAlongsid
   reserve s element scope role continuation released formed stands on anchored held :=
     ⟨a.reserve s element scope role continuation released formed stands on (anchored.mono left) held.1,
       b.reserve s element scope role continuation released formed stands on (anchored.mono right) held.2⟩
-  occur s element scope leave writes rule formed origin anchored held :=
-    ⟨a.occur s element scope leave writes rule formed (origin.imp_right (pendingIn_mono fun _ both => both.1))
+  occur s element scope leave writes rule offers formed origin anchored held :=
+    ⟨a.occur s element scope leave writes rule offers formed (origin.imp_right (pendingIn_mono fun _ both => both.1))
         (anchored.mono left) held.1,
-      b.occur s element scope leave writes rule formed (origin.imp_right (pendingIn_mono fun _ both => both.2))
+      b.occur s element scope leave writes rule offers formed (origin.imp_right (pendingIn_mono fun _ both => both.2))
         (anchored.mono right) held.2⟩
   compensate s scope activity trigger leave element at_ resumed origin rolled anchored held :=
     ⟨a.compensate s scope activity trigger leave element at_ resumed

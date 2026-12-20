@@ -1076,7 +1076,8 @@ export function subscriptionOf(ctx: Ctx, id: ElementId): Subscription | null {
 /**
  * The one way a boundary fires: an interrupting boundary first cancels the occurrence `host` it hangs on, if any; then
  * the boundary's occurrence, the reservation `reserved` or a fresh one, begins and leaves on its flows in `scope`
- * (BPMN 2.0.2 §13.5.3, §10.5.6).
+ * (BPMN 2.0.2 §13.5.3, §10.5.6). A fresh one's begin offers `offers`, a caught raise's (`SignalTag.Occur`); a reservation
+ * is a subscription's, whose firing carries none.
  */
 export function boundaryFire(
   boundary: Boundary,
@@ -1084,6 +1085,7 @@ export function boundaryFire(
   reserved: OccurrenceId | null,
   scope: ScopeOccurrenceId,
   writes: readonly Binding[],
+  offers: readonly WriteEvent[],
   state: State,
 ): State {
   const interrupted = boundary.interrupting && host !== null
@@ -1092,18 +1094,20 @@ export function boundaryFire(
   const leave = leaveFlows(boundary.outgoing);
   return signal(interrupted, reserved !== null
     ? { tag: SignalTag.Complete, occurrence: reserved, leave, outputs: outputValues(writes), rule: WriteRule.Outward }
-    : { tag: SignalTag.Occur, element: boundary.id, scope, leave, writes, rule: WriteRule.Outward });
+    : { tag: SignalTag.Occur, element: boundary.id, scope, leave, writes, rule: WriteRule.Outward, offers });
 }
 
 /**
  * What a Scope begins with besides its evaluated inputs. `inner` is the reservation of an Event Sub-Process's start
- * Event, when a subscription triggered it, `handled` the Error that began it, when one did, and `locals` the values a
- * Message delivery sets on the triggered scope (`BeginRequest.locals`).
+ * Event, when a subscription triggered it, `handled` the Error that began it, when one did, `locals` the values a
+ * Message delivery sets on the triggered scope (`BeginRequest.locals`), and `offers` the writes a raise it caught left
+ * unoffered (`BeginRequest.offers`), which its stage 4a offers (`step/begin.ts#Proceeds.carried`).
  */
 export interface ScopeEntry {
   readonly inner: OccurrenceId | null;
   readonly handled: InstanceFailure | null;
   readonly locals: readonly Binding[];
+  readonly offers?: readonly WriteEvent[];
 }
 
 /** The default of every lifecycle hook: the mechanism is not registered, a wiring defect `registry.ts#hooks` excludes. */
@@ -1231,7 +1235,7 @@ export interface Hooks {
    */
   readonly openRoot: (ctx: Ctx, state: State) => Outcome;
   /** Propagation: `Signal.raise`. */
-  readonly raise: (ctx: Ctx, raised: Raised, origin: Origin, state: State) => Outcome;
+  readonly raise: (ctx: Ctx, raised: Raised, origin: Origin, state: State) => Result<readonly [State, boolean]>;
   /** Compensation: `Signal.compensate`. */
   readonly compensate: (
     ctx: Ctx,
@@ -1371,7 +1375,7 @@ export const defaultHooks: Hooks = {
   evaluateTaken: () => semanticFailure(SemanticCause.Invariant, "evaluateTaken"),
   evaluateRoot: () => semanticFailure(SemanticCause.Invariant, "evaluateRoot"),
   openRoot: () => refuse("openRoot"),
-  raise: () => refuse("raise"),
+  raise: () => semanticFailure(SemanticCause.Invariant, "raise"),
   compensate: () => refuse("compensate"),
   compensationReady: () => refuse("compensationReady"),
   leave: () => refuse("leave"),

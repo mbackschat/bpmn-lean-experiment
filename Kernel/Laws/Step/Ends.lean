@@ -280,11 +280,10 @@ theorem complete_ends {hooks : Hooks} {hookWrites : Laws.Step.PipelineWrites} {b
     (contract : ∀ x, HookContract hooks hookWrites (EndsInv b x) src) (sourced : ∀ program s, EndsInv b none program s → src program s)
     (phases : Phases WellFormed) (pipeline : PipelinePhases WellFormed) (facts : StateFacts) :
     PipelineKeeps hooks (EndsInv b none) := by
-  intro ctx id leave writes rule state after holds free unstaged source origin ran
-  obtain ⟨occurrence, sourceType, begun, pipeline⟩ := complete_ok ran
-  obtain ⟨left, selected, pipeline⟩ := pipeline
-  obtain ⟨found, _, leaving, pipeline⟩ := pipeline
-  obtain ⟨made, choosing, heard⟩ := pipeline
+  intro ctx id leave writes rule offers state after holds free unstaged source origin ran
+  obtain ⟨occurrence, sourceType, caught, rest₀⟩ := complete_ok ran
+  obtain ⟨cut, found, _, rest₀⟩ := rest₀
+  obtain ⟨catching, steps⟩ := rest₀
   obtain ⟨member, named⟩ := facts.found _ _ _ found
   obtain ⟨begunMember, begunFlag, begunId, reservation⟩ := facts.startReserved state occurrence sourceType member
   obtain ⟨begunScope, reservedScopes, begunElement, reservedInstances⟩ := reservation
@@ -297,10 +296,20 @@ theorem complete_ends {hooks : Hooks} {hookWrites : Laws.Step.PipelineWrites} {b
     exact startedKept.unmoved rfl rfl ⟨rfl, rfl⟩ (.refl _) (.refl _)
   obtain ⟨closedFrame, closedFree⟩ := facts.closeOwnItems (state.startReserved occurrence sourceType).1 id
     (Laws.State.startReserved_openItems state occurrence sourceType ▸ phases.keyed _ _ holds.1)
-  subst made
   have inClosed := closedFrame.begun _ begunMember begunFlag
-  obtain ⟨leftHolds, leftFrame, detached⟩ := (contract none).leave _ _ _ _ ⟨closedFormed, closedKept⟩ inClosed leaving
-  have begunLeft := leftFrame.begun _ inClosed begunFlag
+  obtain ⟨caughtHolds, caughtFrame, caughtHung⟩ : EndsInv b none ctx.program caught ∧
+      BeginFrame ((state.startReserved occurrence sourceType).1.closeOwnItems id) caught ∧
+      Hung ((state.startReserved occurrence sourceType).1.closeOwnItems id) caught := by
+    rcases offerCaught_ok catching with ⟨-, rfl, -⟩ | evaluated
+    · exact ⟨⟨closedFormed, closedKept⟩, .refl _, fun item inside => ⟨item, inside, rfl, rfl⟩⟩
+    · exact (contract none).evaluateBegun _ _ _ _ _ _ _ _ ⟨closedFormed, closedKept⟩ evaluated
+  rcases steps with ⟨-, rfl⟩ | ⟨begun, left, selected, rest⟩
+  · exact caughtHolds
+  obtain ⟨leaving, made, choosing, heard⟩ := rest
+  subst made
+  have inCaught := caughtFrame.occurrences _ inClosed
+  obtain ⟨leftHolds, leftFrame, detached⟩ := (contract none).leave _ _ _ _ caughtHolds inCaught leaving
+  have begunLeft := leftFrame.begun _ inCaught begunFlag
   have offers : ∀ program s count, EndsInv b none program s →
       EndsInv b none program { s with draft := { s.draft with offered := count } } := fun _ _ count held =>
     ⟨phases.offered _ _ count held.1, held.2.unmoved rfl rfl ⟨rfl, rfl⟩ (.refl _) (.refl _)⟩
@@ -312,7 +321,7 @@ theorem complete_ends {hooks : Hooks} {hookWrites : Laws.Step.PipelineWrites} {b
   have stands : ScopeStands offered (state.startReserved occurrence sourceType).2.scope := by
     obtain ⟨entry, inside, same⟩ := phases.housed _ state occurrence holds.1 member
     refine ⟨entry, ?_, same.trans begunScope.symm⟩
-    rw [offeredFrame.scopes, leftFrame.scopes, closedFrame.scopes, reservedScopes]
+    rw [offeredFrame.scopes, leftFrame.scopes, caughtFrame.scopes, closedFrame.scopes, reservedScopes]
     exact inside
   obtain ⟨writtenHolds, writtenFrame⟩ := (contract none).writeOutputs _ _ _ _ _ _ offeredHolds stands writing
   have identity : (state.startReserved occurrence sourceType).2.id = id := begunId.trans named
@@ -322,7 +331,8 @@ theorem complete_ends {hooks : Hooks} {hookWrites : Laws.Step.PipelineWrites} {b
     rw [identity]
     obtain ⟨old, inLeft, same, on⟩ := hung item (within item member)
     rw [← same, ← on]
-    exact ⟨closedFree old (leftFrame.items old inLeft), identity ▸ detached old inLeft⟩
+    obtain ⟨older, inClosed, same', -⟩ := caughtHung old (leftFrame.items old inLeft)
+    exact ⟨by rw [← same']; exact closedFree older inClosed, identity ▸ detached old inLeft⟩
   have inWritten := writtenFrame.begun _ (offeredFrame.occurrences _ begunLeft) begunFlag
   -- The source, carried from the state the completion ran on to every later state of the pipeline.
   have toWritten : ∀ (later : State), (Laws.State.Keyed.Sub later.slots.instances written.slots.instances) →
@@ -331,11 +341,13 @@ theorem complete_ends {hooks : Hooks} {hookWrites : Laws.Step.PipelineWrites} {b
     fun later instances scopes => (((source occurrence member named).chosen
       (by rw [← begunElement]; exact (contract none).select _ _ _ _ _ choosing)).shrink
       (by
-        have := closedFrame.instances.trans (leftFrame.instances.trans ((offeredFrame.slots ▸ writtenFrame.instances).trans instances))
+        have := closedFrame.instances.trans ((caughtFrame.slots ▸ leftFrame.instances).trans
+          ((offeredFrame.slots ▸ writtenFrame.instances).trans instances))
         rwa [reservedInstances] at this)
       (fun entry inside => by
         have := scopes entry inside
-        rwa [writtenFrame.scopes, offeredFrame.scopes, leftFrame.scopes, closedFrame.scopes, reservedScopes] at this)
+        rwa [writtenFrame.scopes, offeredFrame.scopes, leftFrame.scopes, caughtFrame.scopes, closedFrame.scopes,
+          reservedScopes] at this)
       begunId begunElement begunScope).mono (sourced ctx.program)
   cases finishes with
   | raised continuing =>

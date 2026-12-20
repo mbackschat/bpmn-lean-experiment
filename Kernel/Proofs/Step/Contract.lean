@@ -573,10 +573,10 @@ theorem registeredSearch (ops : FeatureOps inv) (compensation : CompensationKeep
 taken off a queue that kept `inv`. -/
 theorem raise_keeps {inv : State → Prop} {ctx : Ctx} {hooks : Feature.Propagation.PropagationHooks}
     (ops : Laws.Propagation.PropagationOps ctx.program inv) (search : Laws.Propagation.SearchHooks ctx inv hooks)
-    {raised : Raised} {origin : Origin} {state after : State} (holds : inv state)
+    {raised : Raised} {origin : Origin} {state after : State} {carried : Bool} (holds : inv state)
     (settled : Laws.Propagation.HostSettled origin state) (thrown : Laws.Propagation.Thrown ctx.program origin state)
     (popped : Laws.State.Popped inv (.raise raised origin) state)
-    (ran : Feature.Propagation.raise hooks ctx raised origin state = .ok after) : inv after := by
+    (ran : Feature.Propagation.raise hooks ctx raised origin state = .ok (after, carried)) : inv after := by
   rcases Laws.Propagation.raise_spec ran with ⟨boundary, writes, host, rest⟩ | searched
   · obtain ⟨written, ⟨hosted, inside⟩, wrote, made⟩ := rest
     obtain ⟨kept, steady, instances⟩ := search.mappedErrorOutputs _ _ _ _ holds wrote
@@ -591,7 +591,7 @@ theorem raise_keeps {inv : State → Prop} {ctx : Ctx} {hooks : Feature.Propagat
     have scopes : state.scopes = queue.scopes := by rw [shape]
     have entries : state.slots.instances = queue.slots.instances := by rw [shape]
     obtain ⟨linked, listed⟩ := Laws.Propagation.boundariesOf_sourced inside
-    exact (Laws.Propagation.boundaryFire_keeps ops _ _ _ _ kept (Laws.Propagation.boundariesOf_boundaryOf inside)
+    exact (Laws.Propagation.boundaryFire_keeps ops _ _ _ _ _ kept (Laws.Propagation.boundariesOf_boundaryOf inside)
       (Laws.Flow.Anchored.held queued
         ((show Laws.State.ScopeGrows queue state by rw [shape]; exact .of_same rfl rfl (.of_eq rfl)).trans steady.grows)
         (fun _ member => by rw [steady.scopes, scopes] at member; exact member)
@@ -852,7 +852,7 @@ theorem registered_contract_of {inv : Program → State → Prop} (ops : Feature
       rw [Laws.Registry.subscriptionsHooks_standBefore] at stood
       exact Laws.Flow.standBefore_keeps (ops.flow _) held stands (fun _ same => by cases same) stood)
       (fun _ _ held present => Laws.Scopes.interruptInside_keeps (ops.scopes _) held present) ran
-  raise ctx _ _ _ _ holds raisable settled popped ran := by
+  raise ctx _ _ _ _ _ holds raisable settled popped ran := by
     rw [Laws.Registry.hooks_raise] at ran
     exact raise_keeps (ops.propagation _) (registeredSearch ops compensation facts ctx (by simp only)
       (fun _ _ _ _ => by simp only) (by simp only) (by simp only) (by simp only)) holds settled

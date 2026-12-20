@@ -716,7 +716,7 @@ off the queue. -/
 theorem absorb_ok {hooks : Hooks} {ctx : Ctx} {before : Nat} {state after : State}
     (ran : absorb hooks ctx before state = .ok after) :
     after = state ∨ ∃ occurrence leave writes rule, state.batchSignals.drop before = [.complete occurrence leave writes rule] ∧
-      complete hooks ctx occurrence leave writes rule { state with batchSignals := state.batchSignals.take before } = .ok after := by
+      complete hooks ctx occurrence leave writes rule [] { state with batchSignals := state.batchSignals.take before } = .ok after := by
   unfold absorb at ran
   split at ran
   · rename_i sole queued
@@ -982,18 +982,21 @@ end listeners run (`Hooks.listen`) and either end it (`ListensOut`) or let it go
 resolve (`Step.resolveOutputs`), which changes no state, `Hooks.writeOutputs` makes its writes, and it finishes
 (`Finishes`). -/
 theorem complete_ok {hooks : Hooks} {ctx : Ctx} {id : OccurrenceId} {leave : Leave} {outputs : Outputs}
-    {rule : WriteRule} {state after : State} (ran : complete hooks ctx id leave outputs rule state = .ok after) :
-    ∃ occurrence sourceType begun left selected,
-        state.occurrence? id = some occurrence ∧ ctx.program.sourceType? occurrence.element = some sourceType ∧
-        hooks.leave ctx (state.startReserved occurrence sourceType).2
-          ((state.startReserved occurrence sourceType).1.closeOwnItems id) = .ok left ∧
+    {rule : WriteRule} {offers : List WriteEvent} {state after : State}
+    (ran : complete hooks ctx id leave outputs rule offers state = .ok after) :
+    ∃ occurrence sourceType caught cut,
+      state.occurrence? id = some occurrence ∧ ctx.program.sourceType? occurrence.element = some sourceType ∧
+      offerCaught hooks ctx (state.startReserved occurrence sourceType).2 offers
+        ((state.startReserved occurrence sourceType).1.closeOwnItems id) = .ok (caught, cut) ∧
+      (cut = true ∧ after = caught ∨ ∃ begun left selected,
+        hooks.leave ctx (state.startReserved occurrence sourceType).2 caught = .ok left ∧
         begun = (state.startReserved occurrence sourceType).2 ∧
         hooks.select ctx begun leave left = .ok selected ∧
         (ListensOut hooks ctx begun selected left after ∨ ∃ offered writes written,
           ListensThrough hooks ctx begun selected left offered ∧
           resolveOutputs ctx begun outputs offered = .ok writes ∧
           hooks.writeOutputs ctx begun.scope writes { rule, source := .occurrence (offered.keyOf begun) } offered = .ok written ∧
-          Finishes hooks ctx id begun writes selected written after) := by
+          Finishes hooks ctx id begun writes selected written after)) := by
   unfold complete at ran
   cases found : state.occurrence? id with
   | none => simp [found] at ran
@@ -1005,11 +1008,16 @@ theorem complete_ok {hooks : Hooks} {ctx : Ctx} {id : OccurrenceId} {leave : Lea
       simp only [known] at ran
       rcases reserved : state.startReserved occurrence sourceType with ⟨started, begun⟩
       simp only [reserved] at ran
+      obtain ⟨⟨caught, cut⟩, catching, ran⟩ := bind_ok ran
+      refine ⟨occurrence, sourceType, caught, cut, rfl, known, by rw [reserved]; exact catching, ?_⟩
+      cases cut
+      case true => exact .inl ⟨rfl, (Except.ok.inj ran).symm⟩
+      refine .inr ?_
+      simp only [Bool.false_eq_true, ↓reduceIte] at ran
       obtain ⟨left, leaving, ran⟩ := bind_ok ran
       obtain ⟨selected, selecting, ran⟩ := bind_ok ran
       obtain ⟨⟨offered, through⟩, listening, ran⟩ := bind_ok ran
-      refine ⟨occurrence, sourceType, begun, left, selected, rfl, known, by simpa [reserved] using leaving,
-        by simp [reserved], selecting, ?_⟩
+      refine ⟨begun, left, selected, by rw [reserved]; exact leaving, by simp [reserved], selecting, ?_⟩
       rcases listenEnd_ok listening with ⟨rfl, out⟩ | ⟨rfl, through⟩
       · cases ran; exact .inl out
       refine .inr ?_
@@ -1064,7 +1072,7 @@ theorem complete_continues {hooks : Hooks} {ctx : Ctx} {id : OccurrenceId} {leav
     {left offered written retained : State} {selected : Leave} {mid : State}
     (reaches : Continues hooks ctx id leave outputs writes rule state occurrence sourceType left offered written retained
       selected mid) :
-    complete hooks ctx id leave outputs rule state =
+    complete hooks ctx id leave outputs rule [] state =
       (deferred ctx.program (mid.recordEnd (written.keyOf { occurrence with begun := true })
           (if written.interruptedIn id then .cancelled else .completed))
         (continueAfter hooks ctx { occurrence with begun := true } selected writes mid)).bind
@@ -1083,14 +1091,14 @@ theorem complete_continues {hooks : Hooks} {ctx : Ctx} {id : OccurrenceId} {leav
   rcases reserved : state.startReserved occurrence sourceType with ⟨started, starting⟩
   rw [reserved] at resolves departs selects listens wrote retains begun
   subst begun
-  simp only [departs, selects, listenEnd_through listens, resolves, wrote, bind, Except.bind]
+  simp only [offerCaught_nil, departs, selects, listenEnd_through listens, resolves, wrote, bind, Except.bind]
   cases selected with
   | raised => exact (reaches.unraised (Eq.refl _)).elim
   | outgoing | flows _ => simp [retains]
 
 theorem complete_absent {hooks : Hooks} {ctx : Ctx} {id : OccurrenceId} {leave : Leave} {writes : Outputs}
-    {rule : WriteRule} {state : State} (absent : state.occurrence? id = none) :
-    complete hooks ctx id leave writes rule state = .error (.semanticFailure .invariant "queued-work-occurrence-gone") := by
+    {rule : WriteRule} {offers : List WriteEvent} {state : State} (absent : state.occurrence? id = none) :
+    complete hooks ctx id leave writes rule offers state = .error (.semanticFailure .invariant "queued-work-occurrence-gone") := by
   simp [complete, absent]
 
 theorem complete_occurrence_gone {hooks : Hooks} {ctx : Ctx} {id : OccurrenceId} {leave : Leave} {writes : Outputs}
@@ -1296,14 +1304,17 @@ theorem dispatchSignal_ok {hooks : Hooks} {ctx : Ctx} {signal : Signal} {state a
   obtain ⟨fresh, present, ran⟩ := perform_ok (dispatchSignal_eq ▸ ran)
   cases signal with
   | raise event origin =>
-    obtain ⟨raised, raisedRan, wrote⟩ := bind_ok ran
-    exact .onRaise raisedRan wrote
+    obtain ⟨⟨raised, carried⟩, raisedRan, wrote⟩ := bind_ok ran
+    dsimp only at wrote
+    split at wrote
+    · exact .onRaise raisedRan (.inl (Except.ok.inj wrote).symm)
+    · exact .onRaise raisedRan (.inr wrote)
   | begin request => exact .onBegin ran
   | release id => exact .onRelease ran
   | complete occurrence leave writes rule => exact .onComplete ran
   | write scope writes writer => exact .onWrite (scope_of_present present (by simp [signalWork])) ran
   | remove scope names source => exact .onRemove (scope_of_present present (by simp [signalWork])) ran
-  | occur element scope leave writes rule =>
+  | occur element scope leave writes rule offers =>
     simp only [signalWork] at ran
     obtain ⟨_, required, ran⟩ := bind_ok ran
     exact .onOccur (requireScope_stands required) ran

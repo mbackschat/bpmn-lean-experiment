@@ -397,7 +397,7 @@ theorem bodyPhases_parked (phases : BodyPhases WellFormed) : BodyPhases ParkedIn
   reserve _ _ element scope holds stands pending popped :=
     have reserved := phases.reserve _ _ element scope holds.1 stands
       (let ⟨held, kept, waiting⟩ := pending; ⟨held, kept.1, waiting⟩)
-      (let ⟨leave, writes, rule, queued⟩ := popped; ⟨leave, writes, rule, queued.imp fun _ held => held.1⟩)
+      (let ⟨leave, writes, rule, rest⟩ := popped; ⟨leave, writes, rule, rest.imp fun _ queued => queued.imp fun _ held => held.1⟩)
     ⟨⟨reserved.1, reserve_parkedSound holds.2 element scope⟩, reserved.2⟩
   cancel _ _ _ _ holds popped := cancel_parkedSound holds popped
 
@@ -451,12 +451,11 @@ completing occurrence is no parked arrival (`completion_unparked`) to its remova
 (`ParkedHooks`). -/
 theorem complete_parkedSound {hooks : Hooks} {hookWrites : Laws.Step.PipelineWrites} (parks : ParkedHooks hooks hookWrites) (phases : BodyPhases WellFormed)
     (pipeline : PipelinePhases WellFormed) (facts : StateFacts) : PipelineKeeps hooks ParkedInv := by
-  intro ctx id leave writes rule state after holds free unstaged source origin ran
+  intro ctx id leave writes rule offers state after holds free unstaged source origin ran
   have unparked := completion_unparked origin
-  obtain ⟨occurrence, sourceType, begun, steps⟩ := complete_ok ran
-  obtain ⟨left, selected, steps⟩ := steps
-  obtain ⟨found, _, leaving, steps⟩ := steps
-  obtain ⟨made, choosing, heard⟩ := steps
+  obtain ⟨occurrence, sourceType, caught, rest₀⟩ := complete_ok ran
+  obtain ⟨cut, found, _, rest₀⟩ := rest₀
+  obtain ⟨catching, steps⟩ := rest₀
   obtain ⟨member, named⟩ := facts.found _ _ _ found
   obtain ⟨begunMember, begunFlag, begunId, reservation⟩ := facts.startReserved state occurrence sourceType member
   obtain ⟨begunScope, reservedScopes, begunElement, reservedInstances⟩ := reservation
@@ -469,10 +468,20 @@ theorem complete_parkedSound {hooks : Hooks} {hookWrites : Laws.Step.PipelineWri
       closeOwnItems_parkedSound (startReserved_parkedSound holds.1.distinct.occurrencesKeyed holds.2 member sourceType) _⟩
   obtain ⟨closedFrame, closedFree⟩ := facts.closeOwnItems (state.startReserved occurrence sourceType).1 id
     (startReserved_openItems state occurrence sourceType ▸ phases.keyed _ _ holds.1)
-  subst made
   have inClosed := closedFrame.begun _ begunMember begunFlag
-  obtain ⟨leftHolds, leftFrame, detached⟩ := parks.contract.leave _ _ _ _ closedHolds inClosed leaving
-  have begunLeft := leftFrame.begun _ inClosed begunFlag
+  obtain ⟨caughtHolds, caughtFrame, caughtHung⟩ : ParkedInv ctx.program caught ∧
+      BeginFrame ((state.startReserved occurrence sourceType).1.closeOwnItems id) caught ∧
+      Hung ((state.startReserved occurrence sourceType).1.closeOwnItems id) caught := by
+    rcases offerCaught_ok catching with ⟨-, rfl, -⟩ | evaluated
+    · exact ⟨closedHolds, .refl _, fun item inside => ⟨item, inside, rfl, rfl⟩⟩
+    · exact parks.contract.evaluateBegun _ _ _ _ _ _ _ _ closedHolds evaluated
+  rcases steps with ⟨-, rfl⟩ | ⟨begun, left, selected, rest⟩
+  · exact caughtHolds
+  obtain ⟨leaving, made, choosing, heard⟩ := rest
+  subst made
+  have inCaught := caughtFrame.occurrences _ inClosed
+  obtain ⟨leftHolds, leftFrame, detached⟩ := parks.contract.leave _ _ _ _ caughtHolds inCaught leaving
+  have begunLeft := leftFrame.begun _ inCaught begunFlag
   rcases heard with out | ⟨offered, heard⟩
   · exact listensOut_keeps parks.contract (fun _ _ count held =>
       ⟨phases.offered _ _ count held.1, held.2.same rfl rfl fun _ inside => inside⟩) leftHolds begunLeft begunFlag out
@@ -481,11 +490,11 @@ theorem complete_parkedSound {hooks : Hooks} {hookWrites : Laws.Step.PipelineWri
   obtain ⟨offeredHolds, offeredFrame, hung⟩ := listensThrough_keeps parks.contract (fun _ _ count held =>
       ⟨phases.offered _ _ count held.1, held.2.same rfl rfl fun _ inside => inside⟩) leftHolds begunLeft begunFlag through
   have leftUnparked : ∀ w ∈ left.slots.parked, w.occurrence ≠ id := fun w inside =>
-    unparked w (closedSlots ▸ parks.leave _ _ _ _ closedHolds leaving w inside)
+    unparked w (closedSlots ▸ caughtFrame.slots ▸ parks.leave _ _ _ _ caughtHolds leaving w inside)
   have stands : ScopeStands offered (state.startReserved occurrence sourceType).2.scope := by
     obtain ⟨entry, inside, same⟩ := phases.housed _ state occurrence holds.1 member
     refine ⟨entry, ?_, same.trans begunScope.symm⟩
-    rw [offeredFrame.scopes, leftFrame.scopes, closedFrame.scopes, reservedScopes]
+    rw [offeredFrame.scopes, leftFrame.scopes, caughtFrame.scopes, closedFrame.scopes, reservedScopes]
     exact inside
   have offeredUnparked : ∀ w ∈ offered.slots.parked, w.occurrence ≠ id := fun w inside =>
     leftUnparked w (offeredFrame.slots ▸ inside)
@@ -499,7 +508,8 @@ theorem complete_parkedSound {hooks : Hooks} {hookWrites : Laws.Step.PipelineWri
     rw [identity]
     obtain ⟨old, inLeft, same, on⟩ := hung item (within item member)
     rw [← same, ← on]
-    exact ⟨closedFree old (leftFrame.items old inLeft), identity ▸ detached old inLeft⟩
+    obtain ⟨older, inClosed, same', -⟩ := caughtHung old (leftFrame.items old inLeft)
+    exact ⟨by rw [← same']; exact closedFree older inClosed, identity ▸ detached old inLeft⟩
   have inWritten := writtenFrame.begun _ (offeredFrame.occurrences _ begunLeft) begunFlag
   have toWritten : ∀ (later : State), (Laws.State.Keyed.Sub later.slots.instances written.slots.instances) →
       (∀ entry ∈ later.scopes, entry ∈ written.scopes) →
@@ -507,11 +517,13 @@ theorem complete_parkedSound {hooks : Hooks} {hookWrites : Laws.Step.PipelineWri
     fun later instances scopes => ((source occurrence member named).chosen
       (by rw [← begunElement]; exact parks.contract.select _ _ _ _ _ choosing)).shrink
       (by
-        have := closedFrame.instances.trans (leftFrame.instances.trans ((offeredFrame.slots ▸ writtenFrame.instances).trans instances))
+        have := closedFrame.instances.trans ((caughtFrame.slots ▸ leftFrame.instances).trans
+          ((offeredFrame.slots ▸ writtenFrame.instances).trans instances))
         rwa [reservedInstances] at this)
       (fun entry inside => by
         have := scopes entry inside
-        rwa [writtenFrame.scopes, offeredFrame.scopes, leftFrame.scopes, closedFrame.scopes, reservedScopes] at this)
+        rwa [writtenFrame.scopes, offeredFrame.scopes, leftFrame.scopes, caughtFrame.scopes, closedFrame.scopes,
+          reservedScopes] at this)
       begunId begunElement begunScope
   cases finishes with
   | raised continuing =>

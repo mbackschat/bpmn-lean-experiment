@@ -36,7 +36,7 @@ import {
   type Result, type ScopeOccurrence, type ScopeOccurrenceId, type Signal, type StartInput, type State,
   SemanticCause, semanticFailure, itemAt, openKindView, type OccurrenceId, compareUnitKey, idleUnit, occurrenceIdParts, orderedErase, orderedGet, orderedHas,
   orderedSize, issuerFor, type UnitKey, unitRoot, UnitRootTag, type TransientMark, type Outputs, outputValues, type Issue,
-  type FlowSource,
+  type FlowSource, type WriteEvent,
 } from "./state.js";
 import {
   admitThen, cancelOccurrence, chooseStart, clearInside, closeOwnItems, ctxPositionLe, interruptedIn, removeOccurrence, takeToken, type Ctx, type Hooks,
@@ -57,7 +57,7 @@ import { type IdleRanked, idleRankedPick, idleRankedReported, idleRankedSeeded }
 import { finishOf, groupKey, groupsFresh, offerFiring } from "./step/finish.js";
 import { commandResumed, deliveredResumed, effectResumed, firedResumed, issuerContext, timerItem, withTakeOrder } from "./step/context.js";
 import { queueReleases, releaseHeld } from "./step/release.js";
-import { begin, beginActs, bodyLoop, listenEnd, takeFlow } from "./step/begin.js";
+import { begin, beginActs, bodyLoop, listenEnd, offerCaught, takeFlow } from "./step/begin.js";
 import { resolveOutputs } from "./step/outputs.js";
 import { beginRoot } from "./step/root.js";
 
@@ -101,14 +101,18 @@ function continueAfter(hooks: Hooks, ctx: Ctx, occurrence: Occurrence, leave: Le
  * (`ThrowSignalEventActivityBehavior#execute`); the order matters only once a per-activity end state is observed.
  */
 function complete(
-  hooks: Hooks, ctx: Ctx, id: OccurrenceId, requested: Leave, outputs: Outputs, rule: WriteRule, before: State,
+  hooks: Hooks, ctx: Ctx, id: OccurrenceId, requested: Leave, outputs: Outputs, rule: WriteRule, offers: readonly WriteEvent[], before: State,
 ): Outcome {
   const found = occurrenceOf(before, id);
   if (found === null) return semanticFailure(SemanticCause.Invariant, "queued-work-occurrence-gone");
   const sourceType = programSourceType(ctx.program, found.element);
   if (sourceType === null) return semanticFailure(SemanticCause.Invariant, "complete-without-element");
   const [started, occurrence] = startReserved(before, found, sourceType);
-  const left = hooks.leave(ctx, occurrence, closeOwnItems(started, id));
+  const caught = offerCaught(hooks, ctx, occurrence, offers, closeOwnItems(started, id));
+  if (!caught.ok) return caught;
+  const [offeredCaught, cut] = caught.value;
+  if (cut) return committed(offeredCaught);
+  const left = hooks.leave(ctx, occurrence, offeredCaught);
   if (!left.ok) return left;
   const selected = hooks.select(ctx, occurrence, requested, left.value);
   if (!selected.ok) return selected;
@@ -184,7 +188,8 @@ function signalRun(hooks: Hooks, ctx: Ctx, next: Signal): SignalRun {
       return {
         ...other((state) => {
           const raised = hooks.raise(ctx, next.event, next.origin, state);
-          return raised.ok ? hooks.written(ctx, next.origin.offers ?? [], raised.value) : raised;
+          if (!raised.ok) return raised;
+          return raised.value[1] ? committed(raised.value[0]) : hooks.written(ctx, next.origin.offers ?? [], raised.value[0]);
         }),
         subject: () => next.origin.element,
       };
@@ -193,7 +198,7 @@ function signalRun(hooks: Hooks, ctx: Ctx, next: Signal): SignalRun {
         subject: () => next.request.element };
     case SignalTag.Complete:
       return {
-        completion: true, run: (state) => complete(hooks, ctx, next.occurrence, next.leave, next.outputs, next.rule, state), scopes: [],
+        completion: true, run: (state) => complete(hooks, ctx, next.occurrence, next.leave, next.outputs, next.rule, [], state), scopes: [],
         occurrences: [], requires: [], acts: [next.occurrence], ready: null, subject: (state) => occurrenceOf(state, next.occurrence)?.element ?? null,
       };
     case SignalTag.Write:
@@ -205,7 +210,7 @@ function signalRun(hooks: Hooks, ctx: Ctx, next: Signal): SignalRun {
         const missing = requireScope(state, next.scope);
         if (missing !== null) return missing;
         const [reserved, occurrence] = reserve(state, next.element, next.scope);
-        return complete(hooks, ctx, occurrence.id, next.leave, outputValues(next.writes), next.rule, reserved);
+        return complete(hooks, ctx, occurrence.id, next.leave, outputValues(next.writes), next.rule, next.offers ?? [], reserved);
       }, [next.scope]), subject: () => next.element };
     case SignalTag.Cancel:
       return other((state) => committed(cancelOccurrence(state, ctxPositionLe(ctx, state), next.occurrence)), [], [], [], [next.occurrence]);

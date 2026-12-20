@@ -933,7 +933,7 @@ theorem callsFormed_stores (program : Program) : StoresAlongside program (CallsF
 theorem callsFormed_occursAlongside (program : Program) : OccursAlongside program (CallsFormed program) where
   reserve _ element _ role continuation released formed stands _ _ held :=
     held.reserved formed element stands.mem role continuation released
-  occur _ element scope leave writes rule _ _ _ held := held.signal (.occur element scope leave writes rule)
+  occur _ element scope leave writes rule offers _ _ _ held := held.signal (.occur element scope leave writes rule offers)
   compensate _ _ _ _ _ _ _ _ _ _ _ held := held.signal _
   throwCompensate _ _ _ _ _ _ _ _ _ _ held := held.signal _
   errorCompensate _ _ _ _ _ _ _ _ held := held.signal _

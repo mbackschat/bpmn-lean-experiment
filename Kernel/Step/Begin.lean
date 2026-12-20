@@ -73,6 +73,14 @@ def listenEnd (hooks : Hooks) (ctx : Ctx) (occurrence : Occurrence) (leave : Lea
   let (evaluated, interrupted) ← hooks.evaluateBegun ctx occurrence false none (heard.writes.drop heard.draft.offered) heard
   return (markOffered .ran heard evaluated, !interrupted)
 
+/-- A caught boundary's offer (`Signal.occur`, `complete`): the writes the raise it caught left unoffered offered at its
+start (`Hooks.evaluateBegun`, with nothing of its own to open or evaluate), as CIB dispatches them at the catcher's
+activity start (`PvmAtomicOperationActivityStart.java:30-34`), with whether a firing interrupts it, which runs no
+continuation of a catcher that dispatch cancelled (`PvmExecutionImpl.java:2093-2111`). Nothing where it carries none. -/
+def offerCaught (hooks : Hooks) (ctx : Ctx) (occurrence : Occurrence) (offers : List WriteEvent) (state : State) :
+    Except Failure (State × Bool) :=
+  if offers.isEmpty then .ok (state, false) else hooks.evaluateBegun ctx occurrence false none offers state
+
 /-- A flow's take listeners (`Hooks.take`) before its token reaches its target: the state, and whether the arrival goes
 on. CIB runs them after the source's scope is destroyed and before the target's scope or its `asyncBefore` job
 (`PvmAtomicOperationTransitionDestroyScope.java:49-135`), and behind the source's `asyncAfter` job, which is where the
@@ -93,6 +101,9 @@ arms, the scope occurrence whose Event Sub-Process starts it opens, the Timers o
 behaviour. -/
 structure Proceeds where
   boundaries : Bool := false
+  /-- The writes a caught raise left unoffered, which an Event Sub-Process it began offers at stage 4a
+  (`ScopeEntry.offers`). -/
+  carried : List WriteEvent := []
   opened : Option ScopeOccurrenceId := none
   timers : State → Outcome := .ok
   behave : State → Outcome
@@ -106,18 +117,19 @@ start Event's begin offers to its root's Event Sub-Process starts, open before t
 Conditionals outside the begun scope, skipped as starting, before it evaluates the begun scope's own
 (`PvmExecutionImpl.java:2215-2223`), and runs no behaviour of an execution that dispatch cancelled
 (`PvmExecutionImpl.java:2093-2111`). -/
-def offerEntry (hooks : Hooks) (ctx : Ctx) (occurrence : Occurrence) (state : State) : Except Failure (State × Bool) := do
-  let (offered, interrupted) ← hooks.evaluateBegun ctx occurrence false none (state.writes.drop state.draft.offered) state
+def offerEntry (hooks : Hooks) (ctx : Ctx) (occurrence : Occurrence) (carried : List WriteEvent) (state : State) :
+    Except Failure (State × Bool) := do
+  let (offered, interrupted) ← hooks.evaluateBegun ctx occurrence false none (carried ++ state.writes.drop state.draft.offered) state
   .ok ({ offered with draft := { offered.draft with offered := state.writes.length } }, interrupted)
 
-/-- Stages 4a and 2 of a begin: offer the writes made so far, then open what the begin opens, with whether the offer
-interrupted the occurrence; nothing where it opens nothing, whose entry writes are frame-local and reach no open item, and
-which `Step.conclude` offers. -/
+/-- Stages 4a and 2 of a begin: offer the writes a caught raise carried (`Proceeds.carried`) and those made so far, then
+open what the begin opens, with whether the offer interrupted the occurrence; nothing where it opens and carries nothing,
+whose entry writes are frame-local and reach no open item, and which `Step.conclude` offers. -/
 def openStage (hooks : Hooks) (ctx : Ctx) (occurrence : Occurrence) (next : Proceeds) (state : State) :
     Except Failure (State × Bool) :=
-  if !next.boundaries && next.opened.isNone then .ok (state, false)
+  if !next.boundaries && next.opened.isNone && next.carried.isEmpty then .ok (state, false)
   else do
-    let (entered, cut) ← offerEntry hooks ctx occurrence state
+    let (entered, cut) ← offerEntry hooks ctx occurrence next.carried state
     .ok (← hooks.openBegun ctx occurrence next.boundaries next.opened entered, cut)
 
 /-- Stages 2 to 5 of a begin whose entry proceeded: offer the writes made so far to the items already open (stage 4a,
@@ -180,7 +192,7 @@ Conditional start of its root fires again for each that passes its filters (CIB-
 offered them already. -/
 def offerDelayed (hooks : Hooks) (ctx : Ctx) (occurrence : Occurrence) (arrive : State → Outcome) (state : State) :
     Outcome := do
-  let (offered, cut) ← offerEntry hooks ctx occurrence state
+  let (offered, cut) ← offerEntry hooks ctx occurrence [] state
   if cut then .ok offered else arrive offered
 
 /-- The instance-start unit's head, behind every instance start (R-18): the process's start listeners at the instance
@@ -244,14 +256,18 @@ def scopeBehave (hooks : Hooks) (ctx : Ctx) (header : Header) (payload : ScopePa
   | some start => hooks.standBefore ctx start none scope installed
   | none => hooks.behaveSubProcess ctx header payload entry scope installed
 
-/-- The entry of a Scope occurrence, with an Event Sub-Process start's values (`writeStart`). -/
+/-- The entry of a Scope occurrence, with an Event Sub-Process start's values (`writeStart`) and the writes a raise it
+caught left unoffered (`ScopeEntry.offers`), left to its stage 4a (`Proceeds.carried`). A held occurrence offers none, a
+case no admitted model reaches, not a meaning: only listeners leave a raise's writes unoffered (`State.raiseCarrying`),
+which only a CIB profile admits, and its `activityLocals` refuses an Event Sub-Process that may hold (`flow.heldFrame`,
+CIB-LIM-0194). -/
 def scopeEntry (hooks : Hooks) (ctx : Ctx) (header : Header) (payload : ScopePayload) (occurrence : Occurrence)
     (entry : ScopeEntry) (writes : List (String × Value)) (state : State) : Except Failure (State × Option Proceeds) := do
   match ← hooks.enterSubProcess ctx header payload occurrence entry state with
   | (held, none) => .ok (held.holdWrites occurrence.id writes, none)
   | (entered, some scope) =>
     .ok (← writeStart hooks ctx occurrence.id writes entered,
-      some { boundaries := opensBoundaries payload.envelope, opened := some scope
+      some { boundaries := opensBoundaries payload.envelope, opened := some scope, carried := entry.offers
              behave := scopeBehave hooks ctx header payload entry scope })
 
 /-- The entry of a Multi-Instance body. -/
@@ -322,6 +338,7 @@ def begin (hooks : Hooks) (ctx : Ctx) (request : BeginRequest) (state : State) :
   let some sourceType := ctx.program.sourceType? request.element | .error (.semanticFailure .invariant "begin-without-element")
   requireScope state request.scope
   let (state, occurrence) := state.beginOccurrence request (roleOf ctx.program request) sourceType
-  deferred ctx.program state (dispatch hooks ctx occurrence { inner := request.inner, handled := request.handled, locals := request.locals } request.writes state)
+  deferred ctx.program state (dispatch hooks ctx occurrence
+    { inner := request.inner, handled := request.handled, locals := request.locals, offers := request.offers } request.writes state)
 
 end Kernel.Step

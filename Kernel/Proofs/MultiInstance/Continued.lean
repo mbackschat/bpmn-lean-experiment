@@ -227,7 +227,7 @@ theorem continued_stores (program : Program) : StoresAlongside program Continued
 theorem continued_occursAlongside (program : Program) : OccursAlongside program Continued where
   reserve _ element scope role continuation released formed _ on _ kept :=
     kept.reserve formed element scope role continuation released (Frame.reserve_continues on)
-  occur _ _ _ _ _ _ _ _ _ kept := kept.signal _
+  occur _ _ _ _ _ _ _ _ _ _ kept := kept.signal _
   compensate _ _ _ _ _ _ _ _ _ _ _ kept := kept.signal _
   throwCompensate _ _ _ _ _ _ _ _ _ _ kept := kept.signal _
   errorCompensate _ _ _ _ _ _ _ _ kept := kept.signal _

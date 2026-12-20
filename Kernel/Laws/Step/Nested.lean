@@ -62,13 +62,13 @@ theorem origin_placed {pick : Pick} {program : Program} {state : State} {request
 
 /-- Where a reservation's work lies, read off the queued occurrence it was taken from (`Laws.State.Popped`). -/
 theorem popped_placed {program : Program} {state : State} {element : ElementId} {scope : ScopeOccurrenceId}
-    {leave : Leave} {writes : List (String × Value)} {rule : WriteRule}
-    (popped : Popped (NestedInv program) (.occur element scope leave writes rule) state) :
+    {leave : Leave} {writes : List (String × Value)} {rule : WriteRule} {offers : List WriteEvent}
+    (popped : Popped (NestedInv program) (.occur element scope leave writes rule offers) state) :
     PlacedAt program state scope element := by
   obtain ⟨queue, unit, rest⟩ := popped
   obtain ⟨held, found, made⟩ := rest
   subst made
-  exact (held.2.2.occurs element scope leave writes rule (mem_allSignals_of found)).shrink fun _ inside => inside
+  exact (held.2.2.occurs element scope leave writes rule offers (mem_allSignals_of found)).shrink fun _ inside => inside
 
 /-! ## `Step`'s own phases -/
 
@@ -86,11 +86,11 @@ theorem bodyPhases_nested (phases : BodyPhases WellFormed) : BodyPhases NestedIn
       fun _ inside => allSignals_unqueue _ inside)⟩
   untoken _ state unit issuer holds := ⟨phases.untoken _ _ unit issuer holds.1, holds.2.shrink (takeToken_shrinks state unit)⟩
   queueWrite _ _ scope writes writer holds := ⟨phases.queueWrite _ _ scope writes writer holds.1,
-    signal_nests holds.2 (fun _ made => by cases made) fun _ _ _ _ _ made => by cases made⟩
+    signal_nests holds.2 (fun _ made => by cases made) fun _ _ _ _ _ _ made => by cases made⟩
   queueRemove _ _ scope names source holds := ⟨phases.queueRemove _ _ scope names source holds.1,
-    signal_nests holds.2 (fun _ made => by cases made) fun _ _ _ _ _ made => by cases made⟩
+    signal_nests holds.2 (fun _ made => by cases made) fun _ _ _ _ _ _ made => by cases made⟩
   queueRelease _ _ occurrence holds := ⟨phases.queueRelease _ _ occurrence holds.1,
-    signal_nests holds.2 (fun _ made => by cases made) fun _ _ _ _ _ made => by cases made⟩
+    signal_nests holds.2 (fun _ made => by cases made) fun _ _ _ _ _ _ made => by cases made⟩
   takeHeld _ _ id holds :=
     ⟨phases.takeHeld _ _ id holds.1, by rw [takeHeld_def, dropHeld_eq]; exact holds.2.same rfl rfl rfl rfl⟩
   holdWrites _ _ id writes holds :=
@@ -129,8 +129,8 @@ theorem bodyPhases_nested (phases : BodyPhases WellFormed) : BodyPhases NestedIn
   reserve _ _ element scope holds stands pending popped :=
     have reserved := phases.reserve _ _ element scope holds.1 stands
       (let ⟨held, kept, waiting⟩ := pending; ⟨held, kept.1, waiting⟩)
-      (let ⟨leave, writes, rule, queued⟩ := popped; ⟨leave, writes, rule, queued.imp fun _ held => held.1⟩)
-    have placed := let ⟨_, _, _, queued⟩ := popped; popped_placed queued
+      (let ⟨leave, writes, rule, rest⟩ := popped; ⟨leave, writes, rule, rest.imp fun _ queued => queued.imp fun _ held => held.1⟩)
+    have placed := let ⟨_, _, _, rest⟩ := popped; let ⟨_, queued⟩ := rest; popped_placed queued
     ⟨⟨reserved.1, reserve_nests holds.1 holds.2 stands.mem placed⟩, reserved.2⟩
   cancel _ _ _ id holds _ := ⟨cancel_wellFormed holds.1 id, cancelOccurrence_nests holds.1 holds.2 id⟩
 
@@ -235,7 +235,7 @@ theorem compact_nests {program : Program} {schedule : BranchSchedule} {start : S
     rcases queued with signal | token
     · rw [quiet'.1] at signal; cases signal
     · rw [quiet'.2] at token; cases token
-  · intro _ _ _ _ _ member
+  · intro _ _ _ _ _ _ member
     rw [quiet'.1] at member
     cases member
 

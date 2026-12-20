@@ -358,7 +358,7 @@ theorem bodyPhases_readied (phases : Laws.Step.BodyPhases WellFormed) : Laws.Ste
   reserve _ _ element scope holds stands pending popped :=
     have reserved := phases.reserve _ _ element scope holds.1 stands
       (let ⟨held, kept, waiting⟩ := pending; ⟨held, kept.1, waiting⟩)
-      (let ⟨leave, writes, rule, queued⟩ := popped; ⟨leave, writes, rule, queued.imp fun _ held => held.1⟩)
+      (let ⟨leave, writes, rule, rest⟩ := popped; ⟨leave, writes, rule, rest.imp fun _ queued => queued.imp fun _ held => held.1⟩)
     ⟨⟨reserved.1, holds.2.reserve holds.1 element scope⟩, reserved.2⟩
   cancel _ le _ id holds _ := ⟨Laws.State.cancel_wellFormed holds.1 id, holds.2.cancelOccurrence le holds.1⟩
 
@@ -764,7 +764,7 @@ theorem bodyPhases_rooted (phases : Laws.Step.BodyPhases WellFormed) : Laws.Step
   reserve _ _ element scope holds stands pending popped :=
     have reserved := phases.reserve _ _ element scope holds.1 stands
       (let ⟨held, kept, waiting⟩ := pending; ⟨held, kept.1, waiting⟩)
-      (let ⟨leave, writes, rule, queued⟩ := popped; ⟨leave, writes, rule, queued.imp fun _ held => held.1⟩)
+      (let ⟨leave, writes, rule, rest⟩ := popped; ⟨leave, writes, rule, rest.imp fun _ queued => queued.imp fun _ held => held.1⟩)
     ⟨⟨reserved.1, holds.2.reserve element scope⟩, reserved.2⟩
   cancel _ le _ id holds _ := ⟨Laws.State.cancel_wellFormed holds.1 id, holds.2.cancelOccurrence le holds.1⟩
 
@@ -1062,7 +1062,7 @@ theorem bodyPhases_finished (phases : Laws.Step.BodyPhases WellFormed) : Laws.St
   reserve _ s element scope holds stands pending popped :=
     have reserved := phases.reserve _ _ element scope holds.1 stands
       (let ⟨held, kept, waiting⟩ := pending; ⟨held, kept.1, waiting⟩)
-      (let ⟨leave, writes, rule, queued⟩ := popped; ⟨leave, writes, rule, queued.imp fun _ held => held.1⟩)
+      (let ⟨leave, writes, rule, rest⟩ := popped; ⟨leave, writes, rule, rest.imp fun _ queued => queued.imp fun _ held => held.1⟩)
     have made := Laws.State.reserve_reserves s element scope
     ⟨⟨reserved.1, holds.2.shrink made.queues.signals fun _ _ found => by rwa [made.slots] at found⟩, reserved.2⟩
   cancel _ le _ id holds _ := ⟨Laws.State.cancel_wellFormed holds.1 id, holds.2.cancelOccurrence le holds.1⟩

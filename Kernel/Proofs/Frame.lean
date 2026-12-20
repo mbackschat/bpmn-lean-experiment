@@ -77,7 +77,7 @@ theorem bodyPhases_alongside {rel : Program → State → Prop} (phases : Laws.S
     ⟨⟨begun.1, (side _).begin s request role sourceType holds.1 stands admitted assigned origin holds.2⟩, begun.2⟩
   reserve _ s element scope holds stands pending popped :=
     have reserved := phases.reserve _ _ element scope holds.1 stands (pending.imp fun _ => And.imp_left And.left)
-      (popped.imp fun _ => Exists.imp fun _ => Exists.imp fun _ queued => queued.imp fun _ held => held.1)
+      (popped.imp fun _ => Exists.imp fun _ => Exists.imp fun _ => Exists.imp fun _ queued => queued.imp fun _ held => held.1)
     ⟨⟨reserved.1, (side _).reserve s element scope holds.1 stands (pending.imp fun _ => And.imp_left And.right) popped
       holds.2⟩, reserved.2⟩
   cancel _ le s id holds popped :=
@@ -153,7 +153,7 @@ theorem countersFrom_occurs : OccursAlongside program (Laws.State.CountersFrom s
     have reserves := Laws.State.reserve_reserves s element scope role continuation released
     held.same reserves.scopeOrdinals reserves.occurrenceOrdinals reserves.itemMap.2
       ((Laws.State.orders_kept s).1 element scope role continuation released) (reserves.activated formed.activations).activations
-  occur _ _ _ _ _ _ _ _ _ held := by rw [Laws.State.signal_eq]; exact held.same rfl rfl rfl
+  occur _ _ _ _ _ _ _ _ _ _ held := by rw [Laws.State.signal_eq]; exact held.same rfl rfl rfl
   compensate _ _ _ _ _ _ _ _ _ _ _ held := by rw [Laws.State.signal_eq]; exact held.same rfl rfl rfl
   throwCompensate _ _ _ _ _ _ _ _ _ _ held := by rw [Laws.State.signal_eq]; exact held.same rfl rfl rfl
   errorCompensate _ _ _ _ _ _ _ _ held := by rw [Laws.State.signal_eq]; exact held.same rfl rfl rfl
@@ -250,7 +250,7 @@ theorem noDeferred_alongside : Alongside program (NoDeferred program) :=
 theorem noDeferred_occurs : OccursAlongside program (NoDeferred program) where
   reserve s element scope role continuation released _ _ _ _ held :=
     held.shrink fun _ inside _ => (Laws.State.reserve_reserves s element scope role continuation released).tokens ▸ inside
-  occur _ _ _ _ _ _ _ _ _ held := by rw [Laws.State.signal_eq]; exact held
+  occur _ _ _ _ _ _ _ _ _ _ held := by rw [Laws.State.signal_eq]; exact held
   compensate _ _ _ _ _ _ _ _ _ _ _ held := by rw [Laws.State.signal_eq]; exact held
   throwCompensate _ _ _ _ _ _ _ _ _ _ held := by rw [Laws.State.signal_eq]; exact held
   errorCompensate _ _ _ _ _ _ _ _ held := by rw [Laws.State.signal_eq]; exact held
@@ -337,7 +337,7 @@ theorem issuerOf_occurs : OccursAlongside program (IssuerOf b) where
   reserve s element scope role continuation released _ _ _ _ held :=
     have reserves := Laws.State.reserve_reserves s element scope role continuation released
     held.kept ⟨reserves.transitions, reserves.issuing⟩
-  occur _ _ _ _ _ _ _ _ _ held := by rw [Laws.State.signal_eq]; exact held
+  occur _ _ _ _ _ _ _ _ _ _ held := by rw [Laws.State.signal_eq]; exact held
   compensate _ _ _ _ _ _ _ _ _ _ _ held := by rw [Laws.State.signal_eq]; exact held
   throwCompensate _ _ _ _ _ _ _ _ _ _ held := by rw [Laws.State.signal_eq]; exact held
   errorCompensate _ _ _ _ _ _ _ _ held := by rw [Laws.State.signal_eq]; exact held
@@ -421,7 +421,7 @@ theorem queuedFrom_alongside : Alongside program (QueuedFrom b) :=
 theorem queuedFrom_occurs : OccursAlongside program (QueuedFrom b) where
   reserve s element scope role continuation released _ _ _ _ held :=
     held.kept (Laws.State.reserve_reserves s element scope role continuation released).queues (Laws.State.reserve_reserves s element scope role continuation released).outboxes
-  occur _ _ _ _ _ _ _ _ _ held := by rw [Laws.State.signal_eq]; exact held
+  occur _ _ _ _ _ _ _ _ _ _ held := by rw [Laws.State.signal_eq]; exact held
   compensate _ _ _ _ _ _ _ _ _ _ _ held := by rw [Laws.State.signal_eq]; exact held
   throwCompensate _ _ _ _ _ _ _ _ _ _ held := by rw [Laws.State.signal_eq]; exact held
   errorCompensate _ _ _ _ _ _ _ _ held := by rw [Laws.State.signal_eq]; exact held
@@ -570,7 +570,7 @@ theorem idleReported_occurs : OccursAlongside program (IdleReported b) where
   reserve s element scope role continuation released _ _ _ _ held :=
     have kept := Laws.State.reserve_reserves s element scope role continuation released
     held.kept kept.scopes kept.issuing (.same kept.busyCount kept.idled)
-  occur _ _ _ _ _ _ _ _ _ held := by rw [Laws.State.signal_eq]; exact held.kept rfl rfl (.same rfl rfl)
+  occur _ _ _ _ _ _ _ _ _ _ held := by rw [Laws.State.signal_eq]; exact held.kept rfl rfl (.same rfl rfl)
   compensate _ _ _ _ _ _ _ _ _ _ _ held := by rw [Laws.State.signal_eq]; exact held.kept rfl rfl (.same rfl rfl)
   throwCompensate _ _ _ _ _ _ _ _ _ _ held := by rw [Laws.State.signal_eq]; exact held.kept rfl rfl (.same rfl rfl)
   errorCompensate _ _ _ _ _ _ _ _ held := by rw [Laws.State.signal_eq]; exact held.kept rfl rfl (.same rfl rfl)
@@ -764,7 +764,7 @@ theorem reported_occurs : OccursAlongside program (Reported b) where
   reserve s element scope role continuation released _ _ _ _ held :=
     have kept := Laws.State.reserve_reserves s element scope role continuation released
     held.kept kept.issuing (parkedStep_slots kept.slots) (reserve_reachStep s element scope role continuation released)
-  occur _ _ _ _ _ _ _ _ _ held := by
+  occur _ _ _ _ _ _ _ _ _ _ held := by
     rw [Laws.State.signal_eq]; exact held.kept rfl (.same rfl rfl) (.same rfl rfl rfl)
   compensate _ _ _ _ _ _ _ _ _ _ _ held := by
     rw [Laws.State.signal_eq]; exact held.kept rfl (.same rfl rfl) (.same rfl rfl rfl)

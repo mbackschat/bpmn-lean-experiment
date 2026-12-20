@@ -2515,7 +2515,7 @@ theorem ended_fits {precedes : Compensable → Compensable → Prop} {ctx : Ctx}
       (∀ occurrence leave, run.onEnd = .resume (some (.complete occurrence leave)) →
         t = ended.signal (.complete occurrence leave (.values []) .outward)) ∧
       (∀ element at_ leave, run.onEnd = .resume (some (.occur element at_ leave)) →
-        t = ended.signal (.occur element at_ leave [] .outward)) ∧
+        t = ended.signal (.occur element at_ leave [] .outward [])) ∧
       (run.onEnd = .group →
         ∃ owner, ended.slots.compensation.holder? scope = some owner ∧
           Feature.Compensation.release ctx scope owner ended less = .ok t) ∧

@@ -245,9 +245,10 @@ theorem frameWrite_keeps {inv : State → Prop}
 /-- How a boundary fires (`Boundary.fire`): an interrupting one cancels its host first, if it names one; then the
 reservation completes, or a fresh occurrence occurs. -/
 theorem fire_eq (boundary : Boundary) (host reserved : Option OccurrenceId) (scope : ScopeOccurrenceId)
-    (writes : List (String × Value)) (state : State) : boundary.fire host reserved scope writes state =
+    (writes : List (String × Value)) (offers : List WriteEvent) (state : State) :
+    boundary.fire host reserved scope writes offers state =
       (if boundary.interrupting then host.elim state (state.signal <| .cancel ·) else state).signal
-        (reserved.elim (.occur boundary.id scope (.flows boundary.outgoing) writes .outward)
+        (reserved.elim (.occur boundary.id scope (.flows boundary.outgoing) writes .outward offers)
           (.complete · (.flows boundary.outgoing) (.values writes) .outward)) := by
   unfold Boundary.fire
   cases boundary.interrupting <;> cases host <;> cases reserved <;> rfl

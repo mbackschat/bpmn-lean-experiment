@@ -9,6 +9,7 @@ import { assertNever, type ElementId, type LocalValues } from "../il/types.js";
 import type { WriteSource } from "./journal.js";
 import type {
   BeginRequest, Binding, Fired, InstanceFailure, ItemKey, Leave, OccurrenceId, OccurrenceName, Origin, Raised, Resume, ScopeOccurrenceId,
+  WriteEvent,
 } from "./token.js";
 
 export enum InstanceStatus { Running = "running", Completed = "completed", Cancelled = "cancelled", Failed = "failed", Terminated = "terminated" }
@@ -162,6 +163,8 @@ export type Signal =
       readonly leave: Leave;
       readonly writes: readonly Binding[];
       readonly rule: WriteRule;
+      /** The writes a raising listener left unoffered (`Origin.offers`), which the caught boundary's begin offers; none elsewhere. */
+      readonly offers?: readonly WriteEvent[];
     }
   | { readonly tag: SignalTag.Cancel; readonly occurrence: OccurrenceId }
   | { readonly tag: SignalTag.Fire; readonly item: ItemKey; readonly fired: Fired }

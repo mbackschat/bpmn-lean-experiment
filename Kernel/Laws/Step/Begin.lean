@@ -66,6 +66,23 @@ theorem listenEnd_through {hooks : Hooks} {ctx : Ctx} {occurrence : Occurrence} 
   obtain ⟨listening, evaluation, rfl⟩ := rest
   simp [listening, evaluation, bind, Except.bind]; rfl
 
+/-- A caught boundary's offer (`Step.offerCaught`) offers nothing where it carries none, else is `Hooks.evaluateBegun`'s
+offer of what it carries. -/
+theorem offerCaught_ok {hooks : Hooks} {ctx : Ctx} {occurrence : Occurrence} {offers : List WriteEvent}
+    {state after : State} {cut : Bool} (ran : offerCaught hooks ctx occurrence offers state = .ok (after, cut)) :
+    (offers = [] ∧ after = state ∧ cut = false) ∨ hooks.evaluateBegun ctx occurrence false none offers state = .ok (after, cut) := by
+  unfold offerCaught at ran
+  split at ran
+  · rename_i empty
+    cases ran
+    exact .inl ⟨List.isEmpty_iff.mp empty, rfl, rfl⟩
+  · exact .inr ran
+
+/-- A completion that carries no offer offers nothing (`Step.offerCaught`). -/
+theorem offerCaught_nil (hooks : Hooks) (ctx : Ctx) (occurrence : Occurrence) (state : State) :
+    offerCaught hooks ctx occurrence [] state = .ok (state, false) := by
+  simp [offerCaught]
+
 /-- What a flow's take did (`Step.takeFlow`): the token's scope occurrence stood, and the take listeners raised, which
 ends the arrival, were silent, or ran and the offer of their writes (`Hooks.evaluateTaken`) decided whether it goes on. -/
 def TookTo (hooks : Hooks) (ctx : Ctx) (flow : FlowId) (scope : ScopeOccurrenceId) (source : Option FlowSource)
@@ -108,11 +125,11 @@ theorem offerBegun_ok {hooks : Hooks} {ctx : Ctx} {state after : State} (ran : o
   obtain ⟨offered, offering, ran⟩ := bind_ok ran
   exact ⟨offered, offering, (Except.ok.inj ran).symm⟩
 
-/-- What a committed `offerEntry` ran: `Hooks.evaluateBegun` asked to offer the writes no stage offered and to open
-nothing, then the marker. -/
-theorem offerEntry_ok {hooks : Hooks} {ctx : Ctx} {occurrence : Occurrence} {state after : State} {interrupted : Bool}
-    (ran : offerEntry hooks ctx occurrence state = .ok (after, interrupted)) :
-    ∃ offered, hooks.evaluateBegun ctx occurrence false none (state.writes.drop state.draft.offered) state =
+/-- What a committed `offerEntry` ran: `Hooks.evaluateBegun` asked to offer the carried writes and those no stage
+offered and to open nothing, then the marker. -/
+theorem offerEntry_ok {hooks : Hooks} {ctx : Ctx} {occurrence : Occurrence} {carried : List WriteEvent} {state after : State}
+    {interrupted : Bool} (ran : offerEntry hooks ctx occurrence carried state = .ok (after, interrupted)) :
+    ∃ offered, hooks.evaluateBegun ctx occurrence false none (carried ++ state.writes.drop state.draft.offered) state =
       .ok (offered, interrupted) ∧ after = { offered with draft := { offered.draft with offered := state.writes.length } } := by
   unfold offerEntry at ran
   obtain ⟨⟨offered, cut⟩, offering, ran⟩ := bind_ok ran
@@ -125,7 +142,7 @@ evaluation and the behaviour unless a firing of it interrupts the occurrence. -/
 theorem afterEntry_ok {hooks : Hooks} {ctx : Ctx} {occurrence : Occurrence} {next : Proceeds} {state after : State}
     (ran : afterEntry hooks ctx occurrence next state = .ok after) :
     ∃ opened cut timed heard listened,
-      ((opened = state ∧ cut = false) ∨ ∃ entered, offerEntry hooks ctx occurrence state = .ok (entered, cut) ∧
+      ((opened = state ∧ cut = false) ∨ ∃ entered, offerEntry hooks ctx occurrence next.carried state = .ok (entered, cut) ∧
         hooks.openBegun ctx occurrence next.boundaries next.opened entered = .ok opened) ∧
       next.timers opened = .ok timed ∧ hooks.listen ctx occurrence none timed = .ok (heard, listened) ∧
       (((listened = .raised ∨ cut = true) ∧ after = heard) ∨ (listened ≠ .raised ∧ (next.behave heard = .ok after ∨
@@ -219,7 +236,7 @@ theorem openRootStart_eq {hooks : Hooks} {ctx : Ctx} {payload : StartPayload} {t
 /-- `Step.offerDelayed` restated. -/
 theorem offerDelayed_eq {hooks : Hooks} {ctx : Ctx} {occurrence : Occurrence} {arrive : State → Outcome} {state : State} :
     offerDelayed hooks ctx occurrence arrive state =
-      (offerEntry hooks ctx occurrence state >>= fun (offered, cut) => if cut then .ok offered else arrive offered) := by
+      (offerEntry hooks ctx occurrence [] state >>= fun (offered, cut) => if cut then .ok offered else arrive offered) := by
   rfl
 
 /-- A start Event that starts its instance (`startsInstance`) begins in a scope occurrence the state finds. -/
@@ -302,7 +319,7 @@ theorem scopeEntry_ok {hooks : Hooks} {ctx : Ctx} {header : Header} {payload : S
     ∃ entered scope?, hooks.enterSubProcess ctx header payload occurrence entry state = .ok (entered, scope?) ∧
       ((scope? = none ∧ result = none ∧ after = entered.holdWrites occurrence.id writes) ∨ ∃ scope, scope? = some scope ∧
         writeStart hooks ctx occurrence.id writes entered = .ok after ∧
-        result = some { boundaries := opensBoundaries payload.envelope, opened := some scope
+        result = some { boundaries := opensBoundaries payload.envelope, opened := some scope, carried := entry.offers
                         behave := scopeBehave hooks ctx header payload entry scope }) := by
   unfold scopeEntry at ran
   obtain ⟨⟨entered, scope?⟩, entering, ran⟩ := bind_ok ran
@@ -369,7 +386,8 @@ theorem begin_ok {hooks : Hooks} {ctx : Ctx} {request : BeginRequest} {state nex
     (ran : begin hooks ctx request state = .ok next) :
     ∃ sourceType begun occurrence, ctx.program.sourceType? request.element = some sourceType ∧
       state.beginOccurrence request (roleOf ctx.program request) sourceType = (begun, occurrence) ∧
-      dispatch hooks ctx occurrence { inner := request.inner, handled := request.handled, locals := request.locals }
+      dispatch hooks ctx occurrence
+        { inner := request.inner, handled := request.handled, locals := request.locals, offers := request.offers }
         request.writes begun = .ok next := by
   unfold begin at ran
   split at ran

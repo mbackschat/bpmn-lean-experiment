@@ -122,8 +122,8 @@ structure RunsOps (program : Program) (inv : State → Prop) (settled : State �
   /-- An ended run's resume, pending in a state that kept `inv`, which held the run (`Laws.Flow.ResumedBy`). -/
   occur : ∀ state element scope leave writes rule, inv state → Laws.Step.PendingIn inv element →
     Laws.Flow.ResumedBy inv state element scope leave →
-    inv (state.signal (.occur element scope leave writes rule)) ∧
-    ∀ other, settled state other → settled (state.signal (.occur element scope leave writes rule)) other
+    inv (state.signal (.occur element scope leave writes rule [])) ∧
+    ∀ other, settled state other → settled (state.signal (.occur element scope leave writes rule [])) other
   /-- An Error exit's run raising its Error again from the occurrence owning its scope occurrence (`State.exitOwner?`),
   which a standing scope occurrence's owner is, begun (`Laws.State.WellFormed.scopeOwners`). -/
   raise : ∀ state scope owner code message decided, inv state → state.exitOwner? scope = some owner →
@@ -636,14 +636,14 @@ theorem resumed_untriggered {onEnd : RunEnd} {ended after : State}
     (completes : ∀ occurrence leave, onEnd = .resume (some (.complete occurrence leave)) →
       after = ended.signal (.complete occurrence leave (.values []) .outward))
     (occurs : ∀ element at_ leave, onEnd = .resume (some (.occur element at_ leave)) →
-      after = ended.signal (.occur element at_ leave [] .outward))
+      after = ended.signal (.occur element at_ leave [] .outward []))
     (raises : ∀ code message decided, onEnd = .resume (some (.raise code message decided)) →
       ∃ origin, after = ended.signal (.raise (.error code message) origin))
     {resume : Resume} (resumed : onEnd = .resume (some resume)) :
     ∃ signal, Laws.State.Untriggered signal ∧ after = ended.signal signal := by
   cases resume with
   | complete occurrence leave => exact ⟨_, Laws.Step.untriggered_complete _ _ _ _, completes _ _ resumed⟩
-  | occur element at_ leave => exact ⟨_, Laws.Step.untriggered_occur _ _ _ _ _, occurs _ _ _ resumed⟩
+  | occur element at_ leave => exact ⟨_, Laws.Step.untriggered_occur _ _ _ _ _ _, occurs _ _ _ resumed⟩
   | raise code message decided =>
     obtain ⟨origin, raised⟩ := raises _ _ _ resumed
     exact ⟨_, Laws.Step.untriggered_raiseError _ _ _, raised⟩

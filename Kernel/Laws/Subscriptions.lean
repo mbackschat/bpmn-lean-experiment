@@ -184,7 +184,7 @@ structure SubscriptionsOps (program : Program) (inv : State → Prop) : Prop whe
   occur : ∀ state item element leave writes, inv state → item ∈ itemList state.openItems → Laws.IL.BoundaryOf program element →
     element = item.element →
     (∀ selected, leave = .flows selected → ∀ flow ∈ selected, Laws.Flow.Lists program item.element flow) →
-    inv (state.signal (.occur element item.scope leave writes .outward))
+    inv (state.signal (.occur element item.scope leave writes .outward []))
   /-- A start Event's item closed, then its Event Sub-Process, the start's parent (`Laws.Flow.Linked`), begun with the
   item's reservation; an interrupting start withdraws the boundaries of the Sub-Process it interrupts and the items of
   its scope occurrence first (CIB-INT-0044), a cycle Timer reopens first. -/
@@ -235,7 +235,7 @@ structure SubscriptionsOps (program : Program) (inv : State → Prop) : Prop whe
   jobOccur : ∀ state item (host : Element) (boundary : Boundary), inv state → item ∈ itemList state.openItems →
     item.site = .job → program.boundary? item.element = some (host, boundary) →
     inv ((((state.closeItem item.id).signal (.complete item.id.occurrence (.flows []) (.values []) .outward)).signal
-      (.occur item.element item.scope (.flows boundary.outgoing) [] .outward)))
+      (.occur item.element item.scope (.flows boundary.outgoing) [] .outward [])))
   /-- A marked interrupting boundary's firing (R-37, `Feature.Subscriptions.standBoundary`): its host's items and
   subscriptions withdrawn, the fired item with them, and its host's cancellation queued. -/
   withdrawCancel : ∀ state host, inv state →

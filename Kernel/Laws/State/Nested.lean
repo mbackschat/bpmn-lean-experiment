@@ -118,7 +118,7 @@ structure ScopePlaced (program : Program) (s : State) : Prop where
   flows : ∀ flow scope source, Token.flow flow scope source ∈ allQueuedTokens s → ∀ target, program.target? flow = some target →
     PlacedAt program s scope target
   queued : ∀ request, Queued s request → BeginPlaced program s request
-  occurs : ∀ element scope leave writes rule, Signal.occur element scope leave writes rule ∈ allSignals s →
+  occurs : ∀ element scope leave writes rule offers, Signal.occur element scope leave writes rule offers ∈ allSignals s →
     PlacedAt program s scope element
 
 /-- The scope tree and the work in it follow the IL nesting. -/
@@ -142,8 +142,8 @@ structure Shrinks (s t : State) : Prop where
   occurrences : ∀ o ∈ t.occurrences, o ∈ s.occurrences
   flows : ∀ flow scope source, Token.flow flow scope source ∈ allQueuedTokens t → Token.flow flow scope source ∈ allQueuedTokens s
   queued : ∀ request, Queued t request → Queued s request
-  occurs : ∀ element scope leave writes rule, Signal.occur element scope leave writes rule ∈ allSignals t →
-    Signal.occur element scope leave writes rule ∈ allSignals s
+  occurs : ∀ element scope leave writes rule offers, Signal.occur element scope leave writes rule offers ∈ allSignals t →
+    Signal.occur element scope leave writes rule offers ∈ allSignals s
 
 /-- A change that keeps a subset of each list shrinks. -/
 theorem Shrinks.of_lists {s t : State} (scopes : ∀ entry ∈ t.scopes, entry ∈ s.scopes)
@@ -154,7 +154,7 @@ theorem Shrinks.of_lists {s t : State} (scopes : ∀ entry ∈ t.scopes, entry �
   occurrences := occurrences
   flows _ _ _ inside := tokens _ inside
   queued _ queued := queued.imp (signals _ ·) (tokens _ ·)
-  occurs _ _ _ _ _ inside := signals _ inside
+  occurs _ _ _ _ _ _ inside := signals _ inside
 
 /-- A change of neither the scope occurrences, the occurrences nor the queues shrinks. -/
 theorem Shrinks.same {s t : State} (scopes : t.scopeMap = s.scopeMap) (occurrences : t.occurrenceMap = s.occurrenceMap)
@@ -167,11 +167,11 @@ theorem Nests.shrink {s t : State} (nests : Nests program s) (shrinks : Shrinks 
   obtain ⟨key, placed⟩ := nests
   refine ⟨fun child inside holder held linked => key child (shrinks.scopes child inside) holder (shrinks.scopes holder held)
     linked, ⟨fun holder held named => placed.root holder (shrinks.scopes holder held) named, fun o inside => ?_,
-    fun flow scope source inside target found => ?_, fun request queued => ?_, fun element scope leave writes rule inside => ?_⟩⟩
+    fun flow scope source inside target found => ?_, fun request queued => ?_, fun element scope leave writes rule offers inside => ?_⟩⟩
   · exact (placed.occurrences o (shrinks.occurrences o inside)).shrink shrinks.scopes
   · exact (placed.flows flow scope source (shrinks.flows flow scope source inside) target found).shrink shrinks.scopes
   · exact (placed.queued request (shrinks.queued request queued)).shrink shrinks.scopes shrinks.occurrences
-  · exact (placed.occurs element scope leave writes rule (shrinks.occurs element scope leave writes rule inside)).shrink
+  · exact (placed.occurs element scope leave writes rule offers (shrinks.occurs element scope leave writes rule offers inside)).shrink
       shrinks.scopes
 
 /-- A change of neither the scope occurrences, the occurrences nor the queues keeps the pair. -/
@@ -200,7 +200,7 @@ theorem Nests.put {s t : State} (nests : Nests program s) (scopes : t.scopeMap =
     ⟨fun holder held => placed.root holder (same ▸ held), fun o inside => ?_,
     fun flow scope source inside target found => at_ (placed.flows flow scope source (tokens ▸ inside) target found),
     fun request queued => ?_,
-    fun element scope leave writes rule inside => at_ (placed.occurs element scope leave writes rule (signals ▸ inside))⟩⟩
+    fun element scope leave writes rule offers inside => at_ (placed.occurs element scope leave writes rule offers (signals ▸ inside))⟩⟩
   · rcases occurrences o inside with old | ⟨new, _⟩
     · exact at_ (placed.occurrences o old)
     · exact at_ new
@@ -290,7 +290,7 @@ theorem Nests.queue {s t : State} (nests : Nests program s) (scopes : t.scopeMap
     (flows : ∀ flow scope source, Token.flow flow scope source ∈ tokens → ∀ target, program.target? flow = some target →
       PlacedAt program s scope target)
     (begins : ∀ request, (Signal.begin request ∈ signals ∨ Token.begin request ∈ tokens) → BeginPlaced program s request)
-    (occurs : ∀ element scope leave writes rule, Signal.occur element scope leave writes rule ∈ signals →
+    (occurs : ∀ element scope leave writes rule offers, Signal.occur element scope leave writes rule offers ∈ signals →
       PlacedAt program s scope element) : Nests program t := by
   obtain ⟨key, placed⟩ := nests
   have same := scopes_congr scopes
@@ -302,7 +302,7 @@ theorem Nests.queue {s t : State} (nests : Nests program s) (scopes : t.scopeMap
   refine ⟨fun child inside holder held => key child (same ▸ inside) holder (same ▸ held),
     ⟨fun holder held => placed.root holder (same ▸ held),
     fun o inside => at_ (placed.occurrences o (sameOccurrences ▸ inside)), fun flow scope source inside target found => ?_,
-    fun request queued => ?_, fun element scope leave writes rule inside => ?_⟩⟩
+    fun request queued => ?_, fun element scope leave writes rule offers inside => ?_⟩⟩
   · rw [queuedTokens] at inside
     rcases List.mem_append.mp inside with old | new
     · exact at_ (placed.flows flow scope source old target found)
@@ -318,8 +318,8 @@ theorem Nests.queue {s t : State} (nests : Nests program s) (scopes : t.scopeMap
       · exact request_ (begins request (.inr new))
   · rw [queuedSignals] at inside
     rcases List.mem_append.mp inside with old | new
-    · exact at_ (placed.occurs element scope leave writes rule old)
-    · exact at_ (occurs element scope leave writes rule new)
+    · exact at_ (placed.occurs element scope leave writes rule offers old)
+    · exact at_ (occurs element scope leave writes rule offers new)
 
 /-- **Emitting flow tokens** (`State.emit`) whose targets lie in the scope occurrence. -/
 theorem emit_nests {s : State} (nests : Nests program s) {flows : List FlowId} {scope : ScopeOccurrenceId} {source : Option FlowSource}
@@ -328,7 +328,7 @@ theorem emit_nests {s : State} (nests : Nests program s) {flows : List FlowId} {
   rw [emit_eq]
   refine nests.queue (tokens := flows.map (Token.flow · scope source)) (signals := []) rfl rfl
     (by simp [allQueuedTokens]) (by simp [allSignals]) (fun flow at_ _ inside target found => ?_) (fun request new => ?_)
-    (fun _ _ _ _ _ inside => by cases inside)
+    (fun _ _ _ _ _ _ inside => by cases inside)
   · obtain ⟨emitted, member, made⟩ := List.mem_map.mp inside
     cases made
     exact placed flow member target found
@@ -343,7 +343,7 @@ theorem deferBegins_nests {s : State} (nests : Nests program s) {requests : List
   rw [deferBegins_eq]
   refine nests.queue (tokens := (requests.map Token.begin).reverse) (signals := []) rfl rfl
     (by simp [allQueuedTokens]) (by simp [allSignals]) (fun flow at_ _ inside target found => ?_) (fun request new => ?_)
-    (fun _ _ _ _ _ inside => by cases inside)
+    (fun _ _ _ _ _ _ inside => by cases inside)
   · obtain ⟨_, _, made⟩ := List.mem_map.mp (List.mem_reverse.mp inside)
     cases made
   · rcases new with signal | token
@@ -356,12 +356,12 @@ theorem deferBegins_nests {s : State} (nests : Nests program s) {requests : List
 scope occurrence, or any other signal. -/
 theorem signal_nests {s : State} (nests : Nests program s) {signal : Signal}
     (begins : ∀ request, signal = .begin request → BeginPlaced program s request)
-    (occurs : ∀ element scope leave writes rule, signal = .occur element scope leave writes rule →
+    (occurs : ∀ element scope leave writes rule offers, signal = .occur element scope leave writes rule offers →
       PlacedAt program s scope element) : Nests program (s.signal signal) := by
   rw [signal_eq]
   refine nests.queue (tokens := []) (signals := [signal]) rfl rfl (by simp [allQueuedTokens]) (by simp [allSignals])
     (fun _ _ _ inside => by cases inside) (fun request new => ?_)
-    (fun element scope leave writes rule inside => occurs element scope leave writes rule (List.mem_singleton.mp inside).symm)
+    (fun element scope leave writes rule offers inside => occurs element scope leave writes rule offers (List.mem_singleton.mp inside).symm)
   rcases new with signalled | token
   · exact begins request (List.mem_singleton.mp signalled).symm
   · cases token
@@ -396,7 +396,7 @@ theorem enter_nests {s t : State} (formed : WellFormed program s) (nests : Nests
     (occurrences : t.occurrenceMap = s.occurrenceMap) (tokens : allQueuedTokens t = allQueuedTokens s)
     (signals : allSignals t = allSignals s) (parentStands : ∀ parent, entry.parent = some parent → parent ∈ scopeIds s)
     (enters : ∀ holder ∈ s.scopes, entry.parent = some holder.id → EnteredUnder program holder entry)
-    (occursIssued : ∀ element scope leave writes rule, Signal.occur element scope leave writes rule ∈ allSignals s →
+    (occursIssued : ∀ element scope leave writes rule offers, Signal.occur element scope leave writes rule offers ∈ allSignals s →
       ScopeIssued s scope) : Nests program t := by
   obtain ⟨key, placed⟩ := nests
   have absent : entry.id ∉ scopeIds s := fun standing => by
@@ -418,7 +418,7 @@ theorem enter_nests {s t : State} (formed : WellFormed program s) (nests : Nests
   have same := occurrences_congr occurrences
   refine ⟨fun child inside holder held linked => ?_, ⟨fun holder held named => ?_, fun o inside => ?_,
     fun flow scope source inside target found => ?_, fun request queued => ?_,
-    fun element scope leave writes rule inside => ?_⟩⟩
+    fun element scope leave writes rule offers inside => ?_⟩⟩
   · rcases cases_ child inside with rfl | childOld <;> rcases cases_ holder held with rfl | holderOld
     · exact absurd (parentStands _ linked) absent
     · exact enters holder holderOld linked
@@ -435,14 +435,14 @@ theorem enter_nests {s t : State} (formed : WellFormed program s) (nests : Nests
     exact ⟨issued (placed.queued request before).1 (formed.claimed.scopesIssued request before),
       fun reserved member named => (placed.queued request before).2 reserved (same ▸ member) named⟩
   · rw [signals] at inside
-    exact issued (placed.occurs element scope leave writes rule inside) (occursIssued element scope leave writes rule inside)
+    exact issued (placed.occurs element scope leave writes rule offers inside) (occursIssued element scope leave writes rule offers inside)
 
 /-- **Entering a scope occurrence of `element`** (`State.enterScope`) below a standing one in which work of the element
 is placed. -/
 theorem enterScope_nests {frame : Bool} {s : State} (formed : WellFormed program s) (nests : Nests program s) {element : ElementId}
     {parent : ScopeOccurrenceId} (stands : parent ∈ scopeIds s) (known : (program.element? element).isSome = true)
     (placed : ∀ holder ∈ s.scopes, holder.id = parent → PlacedIn program holder element)
-    (occursIssued : ∀ element scope leave writes rule, Signal.occur element scope leave writes rule ∈ allSignals s →
+    (occursIssued : ∀ element scope leave writes rule offers, Signal.occur element scope leave writes rule offers ∈ allSignals s →
       ScopeIssued s scope) (locals : List (String × Value)) (owner : Option OccurrenceId) :
     Nests program (s.enterScope element parent locals owner frame).1 := by
   rw [enterScope_eq]
@@ -461,7 +461,7 @@ theorem enterScope_nests {frame : Bool} {s : State} (formed : WellFormed program
 places work of its element. -/
 theorem enterCalled_nests {s : State} (formed : WellFormed program s) (nests : Nests program s) (called : Program)
     {call : Occurrence} (member : call ∈ s.occurrences) (known : (program.element? call.element).isSome = true)
-    (occursIssued : ∀ element scope leave writes rule, Signal.occur element scope leave writes rule ∈ allSignals s →
+    (occursIssued : ∀ element scope leave writes rule offers, Signal.occur element scope leave writes rule offers ∈ allSignals s →
       ScopeIssued s scope) (variables : List (String × Value)) (definition : DefinitionRef) (businessKey : Option String) :
     Nests program (s.enterCalled called call variables definition businessKey).1 := by
   rw [enterCalled_eq _ _ _ _ _]
@@ -538,7 +538,7 @@ theorem initial_nests (instanceId : String) (variables : List (String × Value))
       x = { id := State.root, element := none, position := 0 } := fun x inside => by
     simpa only [initial_eq, scopes_eq, mem_scopeList_single] using inside
   refine ⟨fun child inside _ _ linked => ?_, ⟨fun holder held _ => by rw [only holder held], fun o inside => ?_,
-    fun _ _ _ inside => ?_, fun request queued => ?_, fun _ _ _ _ _ inside => ?_⟩⟩
+    fun _ _ _ inside => ?_, fun request queued => ?_, fun _ _ _ _ _ _ inside => ?_⟩⟩
   · rw [only child inside] at linked
     simp only [ScopeOccurrence.parent_eq, root_eq, ScopeOccurrenceId.parent?_nil, reduceCtorEq] at linked
   · simp only [initial_eq, occurrences_eq, occurrenceList_empty, List.not_mem_nil] at inside

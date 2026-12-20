@@ -4,14 +4,14 @@
  * the scope occurrence each keeps busy, the reach position it holds and the flow it arrives on.
  */
 import { assertNever, type ElementId, type FlowId } from "../il/types.js";
-import type { Fired } from "./fired.js";
+import type { Fired, WriteEvent } from "./fired.js";
 import { type Binding, type PlacementSite } from "./input.js";
 import type { ItemKey } from "./items.js";
 import { type Continuation, type FlowSource, flowContinuation, type OccurrenceId, type ScopeOccurrenceId } from "./occurrence.js";
 import type { InstanceFailure } from "./raise.js";
 import { type ActivationRole, type Issue, type OccurrenceName, reachKey, ReachKeyTag, type ReachEntry } from "./reach.js";
 /** Re-exported for `signal.ts`, as Lean's `Kernel.State.Signal` sees these modules only through this one. */
-export type { Binding, Fired, InstanceFailure, ItemKey, OccurrenceId, OccurrenceName, ScopeOccurrenceId };
+export type { Binding, Fired, InstanceFailure, ItemKey, OccurrenceId, OccurrenceName, ScopeOccurrenceId, WriteEvent };
 export type { Leave, Resume } from "./items.js";
 export type { Origin, Raised } from "./raise.js";
 
@@ -21,8 +21,9 @@ export type { Origin, Raised } from "./raise.js";
  * delivered variables; `step.ts#writeStart`), `inner` the reservation of its start Event and `handled` the Error that
  * began it, and `locals` the values a Message delivery sets on the triggered scope (CIB-EXT-0025,
  * `DeliveryInput.triggeredScopeVariables`), which the begin installs as the new occurrence's own (`step/begin.ts#installLocals`);
- * only `fireEventStart` in `feature/subscriptions.ts` sets them. A root start's trigger carries no
- * begin: its values land before the start Event begins (`step.ts#beginRoot`).
+ * only `fireEventStart` in `feature/subscriptions.ts` sets them. `offers` are the writes a raising listener left unoffered
+ * that an Error Event Sub-Process it began offers at its stage 4a (`Proceeds.carried`); only `feature/propagation.ts`
+ * sets them. A root start's trigger carries no begin: its values land before the start Event begins (`step.ts#beginRoot`).
  */
 export interface BeginRequest {
   readonly element: ElementId;
@@ -34,6 +35,7 @@ export interface BeginRequest {
   readonly inner: OccurrenceId | null;
   readonly handled: InstanceFailure | null;
   readonly locals: readonly Binding[];
+  readonly offers?: readonly WriteEvent[];
 }
 
 export enum CancelTargetTag { Occurrence = "occurrence", Element = "element" }

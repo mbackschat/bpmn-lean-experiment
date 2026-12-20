@@ -365,8 +365,8 @@ theorem FrameAlongside.derive {program : Program} {rel srel : State → Prop} (r
       parent ∈ Laws.State.scopeIds s → Laws.Flow.Anchored (fun t => WellFormed program t ∧ rel t) program s element parent →
       rel s → rel (s.enterScope element parent locals owner frame).1) := by exact .derived (Clause.apart (by decide +kernel)))
     (reserve : Fill reads WriteSet.reserve (∀ s element scope, WellFormed program s → Laws.Step.ScopeStands s scope →
-      Laws.Step.PendingIn rel element → (∃ leave writes rule, Laws.State.Popped (fun t => WellFormed program t ∧ rel t)
-        (.occur element scope leave writes rule) s) → rel s → rel (s.reserve element scope).1) :=
+      Laws.Step.PendingIn rel element → (∃ leave writes rule offers, Laws.State.Popped (fun t => WellFormed program t ∧ rel t)
+        (.occur element scope leave writes rule offers) s) → rel s → rel (s.reserve element scope).1) :=
       by exact .derived (Clause.apart (by decide +kernel)))
     (leaveScope : Fill reads WriteSet.leaveScope (∀ le s scope, WellFormed program s → scope ∈ scopeIds s →
       LeavesOwned s scope → rel s → rel (s.leaveScope le scope)) := by exact .derived (Clause.apart (by decide +kernel)))

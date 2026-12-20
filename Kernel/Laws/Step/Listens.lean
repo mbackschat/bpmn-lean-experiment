@@ -25,8 +25,8 @@ variable {hooks : Hooks} {hookWrites : PipelineWrites} {inv : Program → State 
 /-- A begin's stage 4a keeps `inv` and the begin's frame, as the first evaluation does (`HookContract.evaluateBegun`). -/
 theorem offerEntry_keeps {src : Program → State → Prop} (contract : HookContract hooks hookWrites inv src)
     (offers : ∀ program state count, inv program state → inv program { state with draft := { state.draft with offered := count } })
-    {ctx : Ctx} {occurrence : Occurrence} {state after : State} {interrupted : Bool} (holds : inv ctx.program state)
-    (ran : offerEntry hooks ctx occurrence state = .ok (after, interrupted)) :
+    {ctx : Ctx} {occurrence : Occurrence} {carried : List WriteEvent} {state after : State} {interrupted : Bool}
+    (holds : inv ctx.program state) (ran : offerEntry hooks ctx occurrence carried state = .ok (after, interrupted)) :
     inv ctx.program after ∧ BeginFrame state after := by
   obtain ⟨offered, offering, rfl⟩ := offerEntry_ok ran
   obtain ⟨made, frame, -⟩ := contract.evaluateBegun _ _ _ _ _ _ _ _ holds offering

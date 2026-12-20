@@ -357,7 +357,7 @@ def ResumePlaced (program : Program) (s : State) (resume : Option Resume) : Prop
 /-- A queued signal as the lane reads one. -/
 structure SignalPlaced (program : Program) (s : State) (signal : Signal) : Prop where
   begin : ∀ request, signal = .begin request → request.scope ∈ scopeIds s → BeginPlaced program s request
-  occur : ∀ element scope leave writes rule, signal = .occur element scope leave writes rule →
+  occur : ∀ element scope leave writes rule offers, signal = .occur element scope leave writes rule offers →
     OccurPlaced program s element scope leave
   compensate : ∀ scope activity trigger leave resume, signal = .compensate scope activity trigger leave resume →
     ResumePlaced program s resume
@@ -460,8 +460,8 @@ theorem occurAt_carry (signals : ∀ signal ∈ (Laws.State.allSignals t), signa
     (runs : ∀ run ∈ t.slots.compensation.runs, run ∈ s.slots.compensation.runs ∨ RunHeldPlaced program t run)
     {element : ElementId} {scope : ScopeOccurrenceId} {leave : Leave} (pending : OccurAt t element scope leave) :
     OccurAt s element scope leave ∨ OccurPlaced program t element scope leave := by
-  rcases pending with ⟨writes, rule, queued⟩ | resumed | ⟨run, member, resumes⟩
-  · exact (signals _ queued).imp (fun old => .inl ⟨writes, rule, old⟩) fun placed => placed.occur _ _ _ _ _ rfl
+  rcases pending with ⟨writes, rule, offers, queued⟩ | resumed | ⟨run, member, resumes⟩
+  · exact (signals _ queued).imp (fun old => .inl ⟨writes, rule, offers, old⟩) fun placed => placed.occur _ _ _ _ _ _ rfl
   · obtain ⟨scope', rest⟩ := Laws.Step.mem_resumesOf.mp resumed
     obtain ⟨activity, trigger, leave', queued⟩ := rest
     exact (signals _ queued).imp (fun old => .inr (.inl (Laws.Step.mem_resumesOf.mpr ⟨_, _, _, _, old⟩)))
@@ -852,23 +852,23 @@ theorem PlacedLane.grown (formed : WellFormed program s) (lane : PlacedLane prog
 theorem SignalPlaced.ofRaise {raised : Raised} {origin : Origin}
     (placed : (origin.scope ∈ scopeIds s → PlacedIn program s origin.element origin.scope) ∧
       Laws.State.ScopeIssued s origin.scope) : SignalPlaced program s (.raise raised origin) :=
-  ⟨fun _ same => Signal.noConfusion same, fun _ _ _ _ _ same => Signal.noConfusion same,
+  ⟨fun _ same => Signal.noConfusion same, fun _ _ _ _ _ _ same => Signal.noConfusion same,
     fun _ _ _ _ _ same => Signal.noConfusion same, fun _ _ _ _ same => Signal.noConfusion same,
     fun _ _ same => by obtain ⟨-, rfl⟩ := Signal.raise.inj same; exact placed⟩
 
 /-- A queued begin placed where it begins. -/
 theorem SignalPlaced.ofBegin {request : BeginRequest}
     (placed : request.scope ∈ scopeIds s → BeginPlaced program s request) : SignalPlaced program s (.begin request) :=
-  ⟨fun _ same => by cases Signal.begin.inj same; exact placed, fun _ _ _ _ _ same => Signal.noConfusion same,
+  ⟨fun _ same => by cases Signal.begin.inj same; exact placed, fun _ _ _ _ _ _ same => Signal.noConfusion same,
     fun _ _ _ _ _ same => Signal.noConfusion same, fun _ _ _ _ same => Signal.noConfusion same,
     fun _ _ same => Signal.noConfusion same⟩
 
 /-- A queued reservation placed where it reserves. -/
 theorem SignalPlaced.ofOccur {element : ElementId} {scope : ScopeOccurrenceId} {leave : Leave}
-    {writes : List (String × Value)} {rule : WriteRule} (placed : OccurPlaced program s element scope leave) :
-    SignalPlaced program s (.occur element scope leave writes rule) :=
+    {writes : List (String × Value)} {rule : WriteRule} {offers : List WriteEvent} (placed : OccurPlaced program s element scope leave) :
+    SignalPlaced program s (.occur element scope leave writes rule offers) :=
   ⟨fun _ same => Signal.noConfusion same,
-    fun _ _ _ _ _ same => by obtain ⟨rfl, rfl, rfl, -⟩ := Signal.occur.inj same; exact placed,
+    fun _ _ _ _ _ _ same => by obtain ⟨rfl, rfl, rfl, -⟩ := Signal.occur.inj same; exact placed,
     fun _ _ _ _ _ same => Signal.noConfusion same, fun _ _ _ _ same => Signal.noConfusion same,
     fun _ _ same => Signal.noConfusion same⟩
 
@@ -876,7 +876,7 @@ theorem SignalPlaced.ofOccur {element : ElementId} {scope : ScopeOccurrenceId} {
 theorem SignalPlaced.ofCompensate {scope : ScopeOccurrenceId} {activity : Option ElementId} {trigger : OccurrenceName}
     {leave : Option OccurrenceId} {resume : Option Resume} (placed : ResumePlaced program s resume) :
     SignalPlaced program s (.compensate scope activity trigger leave resume) :=
-  ⟨fun _ same => Signal.noConfusion same, fun _ _ _ _ _ same => Signal.noConfusion same,
+  ⟨fun _ same => Signal.noConfusion same, fun _ _ _ _ _ _ same => Signal.noConfusion same,
     fun _ _ _ _ _ same => by
       obtain ⟨-, -, -, rest⟩ := Signal.compensate.inj same
       obtain ⟨-, rfl⟩ := rest
@@ -888,7 +888,7 @@ theorem SignalPlaced.ofComplete {id : OccurrenceId} {leave : Leave} {writes : Ou
     (placed : ∀ selected, leave = .flows selected → ∀ occurrence ∈ s.occurrences, occurrence.id = id →
       ∀ flow ∈ selected, ∀ target, program.target? flow = some target → PlacedIn program s target occurrence.scope) :
     SignalPlaced program s (.complete id leave writes rule) :=
-  ⟨fun _ same => Signal.noConfusion same, fun _ _ _ _ _ same => Signal.noConfusion same,
+  ⟨fun _ same => Signal.noConfusion same, fun _ _ _ _ _ _ same => Signal.noConfusion same,
     fun _ _ _ _ _ same => Signal.noConfusion same, fun _ selected _ _ same => by obtain ⟨rfl, rfl, -, -⟩ := Signal.complete.inj same; exact placed selected rfl,
     fun _ _ same => Signal.noConfusion same⟩
 
@@ -972,7 +972,7 @@ theorem SignalPlaced.same {signal : Signal} (placed : SignalPlaced program s sig
     (Laws.State.ScopeGrows.of_same ids ordinals table).issued
   have occur : ∀ {element x leave}, OccurPlaced program s element x leave → OccurPlaced program t element x leave :=
     fun ⟨⟨placed, listed⟩, below⟩ => ⟨⟨fun stands => place (placed (ids ▸ stands)), listed⟩, issued below⟩
-  refine ⟨fun request same stands => ?_, fun _ _ _ _ _ same => occur (placed.occur _ _ _ _ _ same),
+  refine ⟨fun request same stands => ?_, fun _ _ _ _ _ _ same => occur (placed.occur _ _ _ _ _ _ same),
     fun _ _ _ _ _ same => ?_,
     fun _ _ _ _ same o member named flow inside target ends => place (placed.complete _ _ _ _ same o
       (occurrences ▸ member) named flow inside target ends), fun _ _ same => ?_⟩

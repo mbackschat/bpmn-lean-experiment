@@ -156,7 +156,7 @@ theorem bodyPhases_held (phases : BodyPhases WellFormed) : BodyPhases HeldInv wh
   reserve _ _ element scope holds stands pending popped :=
     have reserved := phases.reserve _ _ element scope holds.1 stands
       (let ⟨held, kept, waiting⟩ := pending; ⟨held, kept.1, waiting⟩)
-      (let ⟨leave, writes, rule, queued⟩ := popped; ⟨leave, writes, rule, queued.imp fun _ held => held.1⟩)
+      (let ⟨leave, writes, rule, rest⟩ := popped; ⟨leave, writes, rule, rest.imp fun _ queued => queued.imp fun _ held => held.1⟩)
     ⟨⟨reserved.1, reserve_heldBegun holds.1 holds.2 element stands.mem⟩, reserved.2⟩
   cancel _ _ _ id holds _ := ⟨cancel_wellFormed holds.1 id, cancelOccurrence_heldBegun holds.1 holds.2 id⟩
 

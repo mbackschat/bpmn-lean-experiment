@@ -68,10 +68,10 @@ structure OccursAlongside (program : Program) (rel : State → Prop) : Prop wher
     ReservationAdmitted program s element scope role continuation →
     Laws.Flow.Anchored (fun t => WellFormed program t ∧ rel t) program s element scope → rel s →
     rel (s.reserve element scope role continuation released).1
-  occur : ∀ s element scope leave writes rule, WellFormed program s →
+  occur : ∀ s element scope leave writes rule offers, WellFormed program s →
     (BoundaryOf program element ∨ PendingIn rel element) →
     Laws.Flow.OccurAnchored (fun t => WellFormed program t ∧ rel t) program s element scope leave → rel s →
-    rel (s.signal (.occur element scope leave writes rule))
+    rel (s.signal (.occur element scope leave writes rule offers))
   compensate : ∀ s scope activity trigger leave element at_ resumed,
     (BoundaryOf program element ∨ PendingIn rel element) →
     (∃ before le, s = before.clearInside le scope ∧ WellFormed program before ∧ scope ∈ scopeIds before ∧
@@ -423,8 +423,8 @@ structure FrameAlongside (program : Program) (rel : State → Prop) (srel : Stat
     rel (s.enterScope element parent locals owner frame).1
   /-- The reservation a `Signal.occur` taken off a queue that kept `rel` asks for (`Laws.State.Popped`). -/
   reserve : ∀ s element scope, WellFormed program s → Laws.Step.ScopeStands s scope → Laws.Step.PendingIn rel element →
-    (∃ leave writes rule, Laws.State.Popped (fun t => WellFormed program t ∧ rel t)
-      (.occur element scope leave writes rule) s) → rel s →
+    (∃ leave writes rule offers, Laws.State.Popped (fun t => WellFormed program t ∧ rel t)
+      (.occur element scope leave writes rule offers) s) → rel s →
     rel (s.reserve element scope).1
   leaveScope : ∀ le s scope, WellFormed program s → scope ∈ scopeIds s → LeavesOwned s scope → rel s →
     rel (s.leaveScope le scope)

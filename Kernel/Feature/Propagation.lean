@@ -89,6 +89,10 @@ def standCaught (hooks : PropagationHooks) (ctx : Ctx) (boundary : Boundary) (sc
   if state.stands scope then hooks.standBefore ctx boundary.id none scope state
   else .error (.semanticFailure .invariant "boundary-scope-gone")
 
+/-- A catch whose catcher carries none of the raise's unoffered writes (`Origin.offers`) to a begin: it stands as a job, waits
+for a detour's re-raise or ends uncaught, so `Signal.raise` offers them itself (`Hooks.raise`). -/
+def uncarried (outcome : Outcome) : Except Failure (State × Bool) := outcome.map (·, false)
+
 /-- The cancellation of a caught interrupting boundary's host, as `Boundary.fire` cancels it. -/
 def cancelHost (host : Option OccurrenceId) (state : State) : State :=
   match host with
@@ -283,7 +287,7 @@ boundary is non-interrupting (`boundary.error.nonInterrupting`): it writes its c
 CIB's flow scope of the boundary (`EscalationHandler.java:80-97`), and its thrower then leaves. -/
 def leaveOccurrence (hooks : PropagationHooks) (ctx : Ctx) (raised : Raised) (origin : Origin)
     (occurrence : ScopeOccurrence) (parent : ScopeOccurrenceId) (boundary : Boundary) (writes : List (String × Value))
-    (state : State) : Outcome := do
+    (state : State) : Except Failure (State × Bool) := do
   if raised.isCancel then
     -- dynamic-only(mechanism CIB-LIM-0139): admission refuses every boundary's `asyncBefore` (`job.asynchronous.boundary`);
     -- a Cancel boundary takes its flows only as its compensation's resume, which names no job.
@@ -294,22 +298,23 @@ def leaveOccurrence (hooks : PropagationHooks) (ctx : Ctx) (raised : Raised) (or
       | some activity => if rolledBack == occurrence.id then state.disarm activity else state
       | none => state
     .ok ((terminating.clearInside ctx.positionLe rolledBack).signal (.compensate rolledBack none thrown occurrence.occurrence
-      (some (.occur boundary.id parent (.flows boundary.outgoing)))))
+      (some (.occur boundary.id parent (.flows boundary.outgoing)))), false)
   else if boundary.interrupting then
     match exitDetour hooks ctx raised origin occurrence.id boundary.id true state with
-    | some detoured => .ok detoured
+    | some detoured => .ok (detoured, false)
     | none =>
     let host := if state.calledRoot occurrence.id then state.callerFrame occurrence parent else occurrence.id
     let state ← catchDecided hooks ctx origin host writes (some occurrence.id)
       ((hooks.dropRuns ctx occurrence.id state).withdrawHeld occurrence.id)
     if boundary.envelope.asyncBefore then
-      interruptedOutputs ctx occurrence parent state >>= fun written =>
-        standCaught hooks ctx boundary parent (cancelHost occurrence.occurrence written)
-    else (interruptedOutputs ctx occurrence parent state).map (boundary.fire occurrence.occurrence none parent [])
+      uncarried (interruptedOutputs ctx occurrence parent state >>= fun written =>
+        standCaught hooks ctx boundary parent (cancelHost occurrence.occurrence written))
+    else (interruptedOutputs ctx occurrence parent state).map fun written =>
+      (boundary.fire occurrence.occurrence none parent [] origin.offers written, true)
   else
     let state ← catchDecided hooks ctx origin parent writes none state
-    if boundary.envelope.asyncBefore then standCaught hooks ctx boundary parent (throwerLeaves ctx origin state)
-    else .ok (throwerLeaves ctx origin (boundary.fire occurrence.occurrence none parent [] state))
+    if boundary.envelope.asyncBefore then uncarried (standCaught hooks ctx boundary parent (throwerLeaves ctx origin state))
+    else .ok (throwerLeaves ctx origin (boundary.fire occurrence.occurrence none parent [] origin.offers state), true)
 
 /-- Whether the thrower of `origin` is one CIB makes a scope, read off its own IL facts (CIB-EXT-0034): it carries
 `camunda:inputOutput` parameters of any kind (`Element.parameters`, `BpmnParse.java:4799-4814`) or a boundary other than
@@ -352,10 +357,10 @@ variables from `scope`, the scope occurrence holding the subject's record, which
 compensation context (`contextCatcher`), fires into it, and the thrower leaves, as `leaveOccurrence` lets one write from
 and leave into its host's parent. -/
 def contextFires (hooks : PropagationHooks) (ctx : Ctx) (origin : Origin) (scope : ScopeOccurrenceId)
-    (boundary : Boundary) (writes : List (String × Value)) (state : State) : Outcome := do
+    (boundary : Boundary) (writes : List (String × Value)) (state : State) : Except Failure (State × Bool) := do
   let state ← catchDecided hooks ctx origin scope writes none state
-  if boundary.envelope.asyncBefore then standCaught hooks ctx boundary scope (throwerLeaves ctx origin state)
-  else .ok (throwerLeaves ctx origin (boundary.fire none none scope [] state))
+  if boundary.envelope.asyncBefore then uncarried (standCaught hooks ctx boundary scope (throwerLeaves ctx origin state))
+  else .ok (throwerLeaves ctx origin (boundary.fire none none scope [] origin.offers state), true)
 
 /-- Search outward from `current`; `fuel` bounds the walk by the number of scope occurrences, and `jumped` is
 `some raising` when the search reached `current` from a compensation handler's context, with the handler the raise runs
@@ -373,16 +378,16 @@ boundaries. Each called root it visits passes the Call's outputs (`passCallOutpu
 out begins, caught or not (CIB registers `tree/OutputVariablesPropagator.java:34-43` as a pre-visitor of both
 searches). -/
 def searchScopes (hooks : PropagationHooks) (ctx : Ctx) (raised : Raised) (origin : Origin) (state : State) :
-    Nat → Option (Option ElementId) → Option ScopeOccurrenceId → Outcome
-  | 0, _, _ => exhausted hooks ctx raised origin none state
-  | _, _, none => exhausted hooks ctx raised origin none state
+    Nat → Option (Option ElementId) → Option ScopeOccurrenceId → Except Failure (State × Bool)
+  | 0, _, _ => uncarried (exhausted hooks ctx raised origin none state)
+  | _, _, none => uncarried (exhausted hooks ctx raised origin none state)
   | fuel + 1, jumped, some current =>
     match state.scopeOf? current with
     | none => .error (.semanticFailure .invariant "raise-from-missing-scope")
     | some occurrence =>
       let role := ctx.scopeRole state occurrence.id
       if role == .compensationHandler then
-        if !propagatesFromHandler ctx then exhausted hooks ctx raised origin (some occurrence.id) state
+        if !propagatesFromHandler ctx then uncarried (exhausted hooks ctx raised origin (some occurrence.id) state)
         else match hooks.handlerRecord ctx occurrence.id state with
           | none => .error (.semanticFailure .invariant "compensation-context-without-record")
           | some record => do
@@ -401,12 +406,13 @@ def searchScopes (hooks : PropagationHooks) (ctx : Ctx) (raised : Raised) (origi
       match handled, bounded, occurrence.parent with
       | some ((element, _, interrupting), writes), _, _ =>
         match (if interrupting then exitDetour hooks ctx raised origin occurrence.id element false state else none) with
-        | some detoured => .ok detoured
+        | some detoured => .ok (detoured, false)
         | none =>
         let state := if interrupting then (hooks.dropRuns ctx occurrence.id state).withdrawHeld occurrence.id else state
         let decided ← catchDecided hooks ctx origin occurrence.id writes (if interrupting then some occurrence.id else none) state
-        let begun := decided.signal (.begin { element, scope := occurrence.id, handled := handledFailure decided raised origin })
-        .ok (if interrupting then begun else throwerLeaves ctx origin begun)
+        let begun := decided.signal
+          (.begin { element, scope := occurrence.id, handled := handledFailure decided raised origin, offers := origin.offers })
+        .ok (if interrupting then begun else throwerLeaves ctx origin begun, true)
       | none, some (boundary, writes), some parent =>
         leaveOccurrence hooks ctx raised origin occurrence parent boundary writes state
       | none, _, _ => searchScopes hooks ctx raised origin state fuel none occurrence.parent
@@ -416,8 +422,12 @@ first, and a catching one installs its variables through the Activity's frame be
 mapped Error-path outputs, as CIB sets them on the task's execution before destroying it
 (`BpmnExceptionHandler.java:146-154`, CIB-EXT-0028). Otherwise the search goes on outward with the Activity still
 standing, and it leaves where the search decides (`hostLeaves`). An Error exit's re-raise searches the same way but
-offers only the catch its throw decided (`decidedOnly`). -/
-def raise (hooks : PropagationHooks) (ctx : Ctx) (raised : Raised) (origin : Origin) (state : State) : Outcome :=
+offers only the catch its throw decided (`decidedOnly`). A catcher that continues at once carries the writes the raise
+left unoffered (`Origin.offers`) to its begin (`Boundary.fire`'s `Signal.occur`, an Event Sub-Process's
+`BeginRequest.offers`), where CIB dispatches them, at the catcher's activity start (`PvmAtomicOperationActivityStart.java:30-34`);
+the answer says whether one did, and any other exit leaves them to the raise (`uncarried`). -/
+def raise (hooks : PropagationHooks) (ctx : Ctx) (raised : Raised) (origin : Origin) (state : State) :
+    Except Failure (State × Bool) :=
   let hostBoundaries := decidedOnly origin (fun scope => (state.exitOwner? scope).any fun owner => origin.host == some owner.id)
     (·.id) <|
     if ctx.runsAsInstance state origin.element origin.scope || (ownStart? ctx origin state).isSome then []
@@ -425,11 +435,11 @@ def raise (hooks : PropagationHooks) (ctx : Ctx) (raised : Raised) (origin : Ori
   match origin.host, best? ctx raised (·.subscription.trigger) hostBoundaries with
   | some host, some (boundary, writes) =>
     if boundary.envelope.asyncBefore then
-      hooks.mappedErrorOutputs ctx origin (lastWrites writes) state >>= fun written =>
-        standCaught hooks ctx boundary origin.scope (raisedLeave host written)
+      uncarried (hooks.mappedErrorOutputs ctx origin (lastWrites writes) state >>= fun written =>
+        standCaught hooks ctx boundary origin.scope (raisedLeave host written))
     else
       (hooks.mappedErrorOutputs ctx origin (lastWrites writes) state).map fun written =>
-        boundary.fire none none origin.scope [] (raisedLeave host written)
+        (boundary.fire none none origin.scope [] origin.offers (raisedLeave host written), true)
   | _, _ => searchScopes hooks ctx raised origin state (state.scopeMap.size + 1) none
       (some ((ownStart? ctx origin state).getD origin.scope))
 

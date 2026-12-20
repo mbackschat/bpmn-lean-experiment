@@ -548,12 +548,12 @@ theorem propagationOps : Laws.Propagation.PropagationOps program (Laws.State.Wel
   signalOccurrences _ _ := by rw [Laws.State.signal_eq]
   signalItems _ _ := by rw [Laws.State.signal_eq]
   signalFrame _ _ := by rw [Laws.State.signal_eq]; exact ⟨rfl, rfl⟩
-  begin _ _ _ _ formed stands _ := by
+  begin _ _ _ _ _ formed stands _ := by
     obtain ⟨entry, inside, named⟩ := stands
     exact bareBegin_wellFormed formed (by simp [Laws.State.names]) (List.mem_map.mpr ⟨entry, inside, named⟩) .flow
   cancel _ _ formed := queue_wellFormed formed trivial
   withdrawHeld _ scope formed := Laws.State.withdrawHeld_wellFormed formed scope
-  occur _ _ _ _ _ _ formed _ _ := queue_wellFormed formed trivial
+  occur _ _ _ _ _ _ _ formed _ _ := queue_wellFormed formed trivial
   write _ _ _ _ formed := queue_wellFormed formed trivial
   endInstance _ _ _ formed recorded := queue_wellFormed formed recorded
   disarm _ host formed := ⟨Laws.State.disarm_wellFormed formed host, by rw [Laws.State.disarm_def]⟩

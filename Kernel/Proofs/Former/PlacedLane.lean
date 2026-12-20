@@ -230,7 +230,7 @@ def Unnamed (leave : Leave) : Prop := ∀ selected, leave = .flows selected → 
 /-- A reservation of `element` still to be made in `scope`, leaving by `leave`: a queued `Signal.occur`, or the resume
 of a queued compensation or of a compensation run that reserves it there. -/
 def OccurAt (s : State) (element : ElementId) (scope : ScopeOccurrenceId) (leave : Leave) : Prop :=
-  (∃ writes rule, Signal.occur element scope leave writes rule ∈ (Laws.State.allSignals s)) ∨
+  (∃ writes rule offers, Signal.occur element scope leave writes rule offers ∈ (Laws.State.allSignals s)) ∨
     some (Resume.occur element scope leave) ∈ Laws.Step.resumesOf (Laws.State.allSignals s) ∨
     ∃ run ∈ s.slots.compensation.runs, run.resume = some (.occur element scope leave)
 
@@ -355,8 +355,8 @@ theorem PlacedLane.frame {program : Program} {s t : State} (moved : Proofs.Frame
       place (placed.reserved occurrence (moved.occurrences ▸ member) same), placed.incoming⟩
   · intro element scope leave pending
     have old : OccurAt s element scope leave := by
-      rcases pending with ⟨writes, rule, queued⟩ | queued | ⟨run, member, resumes⟩
-      · exact .inl ⟨writes, rule, signal _ queued rfl⟩
+      rcases pending with ⟨writes, rule, offers, queued⟩ | queued | ⟨run, member, resumes⟩
+      · exact .inl ⟨writes, rule, offers, signal _ queued rfl⟩
       · exact .inr (.inl (resumed _ queued))
       · exact .inr (.inr ⟨run, moved.compensation ▸ member, resumes⟩)
     obtain ⟨placed, listed⟩ := held.occurs element scope leave old
@@ -386,8 +386,8 @@ theorem PlacedLane.frame {program : Program} {s t : State} (moved : Proofs.Frame
       (Or.imp (fun ⟨record, member, same⟩ => ⟨record, moved.compensation ▸ member, same⟩)
         (Or.imp (fun ⟨run, member, same⟩ => ⟨run, moved.compensation ▸ member, same⟩)
           fun ⟨run, member, same⟩ => ⟨run, moved.multiInstances ▸ member, same⟩)))))
-    rcases pending with ⟨writes, rule, queued⟩ | queued | ⟨run, member, resumes⟩
-    · exact .inl ⟨writes, rule, signal _ queued rfl⟩
+    rcases pending with ⟨writes, rule, offers, queued⟩ | queued | ⟨run, member, resumes⟩
+    · exact .inl ⟨writes, rule, offers, signal _ queued rfl⟩
     · exact .inr (.inl (resumed _ queued))
     · exact .inr (.inr ⟨run, moved.compensation ▸ member, resumes⟩)
 
@@ -630,17 +630,17 @@ theorem misplaced_parked_rejected (flow : FlowId) (target : ElementId)
 /-- A queued reservation of the root process inside a called instance breaks `PlacedLane.occurs`. -/
 theorem misplaced_occur_rejected :
     ¬ PlacedLane { program with elements := [] } { placedState definition with
-        batchSignals := [.occur ⟨"A"⟩ calledKey .outgoing [] .outward] } := fun lane =>
+        batchSignals := [.occur ⟨"A"⟩ calledKey .outgoing [] .outward []] } := fun lane =>
   placed_misplaced (definition := definition)
-    ((lane.occurs _ _ _ (.inl ⟨_, _, List.mem_singleton_self _⟩)).1 (placed_present definition))
+    ((lane.occurs _ _ _ (.inl ⟨_, _, _, List.mem_singleton_self _⟩)).1 (placed_present definition))
     (placed_calledRoot (definition := definition) rfl) (by simp [placedState])
 
 /-- A queued reservation leaving by a flow its element does not list breaks `PlacedLane.occurs`. -/
 theorem unlisted_occur_rejected (flow : FlowId) :
     ¬ PlacedLane { program with elements := [] } { placedState definition with
-        batchSignals := [.occur ⟨"A"⟩ State.root (.flows [flow]) [] .outward] } := fun lane =>
+        batchSignals := [.occur ⟨"A"⟩ State.root (.flows [flow]) [] .outward []] } := fun lane =>
   empty_lists program _ flow
-    ((lane.occurs _ _ _ (.inl ⟨_, _, List.mem_singleton_self _⟩)).2 _ rfl flow (List.mem_singleton_self _))
+    ((lane.occurs _ _ _ (.inl ⟨_, _, _, List.mem_singleton_self _⟩)).2 _ rfl flow (List.mem_singleton_self _))
 
 /-- A queued completion of an occurrence in the called root by a flow ending at an element of the root process breaks
 `PlacedLane.completes`. -/
@@ -656,9 +656,9 @@ theorem misplaced_complete_rejected (flow : FlowId) (target : ElementId)
 
 /-- A reservation queued for a scope occurrence not yet issued breaks `PlacedLane.issued`. -/
 theorem unissued_occur_rejected :
-    ¬ PlacedLane program { placedState definition with batchSignals := [.occur ⟨"A"⟩ strayKey .outgoing [] .outward] } :=
+    ¬ PlacedLane program { placedState definition with batchSignals := [.occur ⟨"A"⟩ strayKey .outgoing [] .outward []] } :=
   fun lane => by
-    have issued := lane.issued strayKey (.inl ⟨⟨"A"⟩, .outgoing, .inl ⟨[], .outward, List.mem_singleton_self _⟩⟩)
+    have issued := lane.issued strayKey (.inl ⟨⟨"A"⟩, .outgoing, .inl ⟨[], .outward, [], List.mem_singleton_self _⟩⟩)
     rw [stray_child] at issued
     exact Laws.State.unissued_of_count (parent := .ofSegments []) (element := ⟨"A"⟩) (ordinal := 0)
       (by simp [placedState, Laws.State.root_eq]) (by simp [Laws.State.slotCount, placedState, Std.ExtTreeMap.getD_insert, Laws.State.root_eq])

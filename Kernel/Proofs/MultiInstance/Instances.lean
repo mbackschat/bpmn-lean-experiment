@@ -512,7 +512,7 @@ theorem SlotsOwned.recordWrites {s : State} (owns : SlotsOwned s) (facts : List 
 
 theorem NumberedBy.signalOther {below : Issue → Issue → Prop} {program : Program} {s : State} {signal : Signal}
     (apart : (∀ request, Signal.begin request ≠ signal) ∧
-      (∀ element scope leave writes rule, Signal.occur element scope leave writes rule ≠ signal) ∧
+      (∀ element scope leave writes rule offers, Signal.occur element scope leave writes rule offers ≠ signal) ∧
       ∀ scope activity trigger leave resume, Signal.compensate scope activity trigger leave resume ≠ signal)
     (held : NumberedBy below program s) : NumberedBy below program (s.signal signal) := by
   rw [Laws.State.signal_eq]
@@ -520,8 +520,8 @@ theorem NumberedBy.signalOther {below : Issue → Issue → Prop} {program : Pro
     apart.1 request (List.mem_singleton.mp (Laws.Step.mem_beginsOf.mp inside))
   have reserves : Laws.Step.occursOf [signal] = [] := List.eq_nil_iff_forall_not_mem.mpr fun element inside =>
     (Laws.Step.mem_occursOf.mp inside).elim
-      (fun ⟨scope, leave, writes, rest⟩ => rest.elim fun rule member =>
-        apart.2.1 element scope leave writes rule (List.mem_singleton.mp member))
+      (fun ⟨scope, leave, writes, rest⟩ => rest.elim fun rule rest => rest.elim fun offers member =>
+        apart.2.1 element scope leave writes rule offers (List.mem_singleton.mp member))
       fun ⟨scope, activity, trigger, rest⟩ => rest.elim fun leave rest => rest.elim fun _ rest => rest.elim fun _ member =>
         apart.2.2 scope activity trigger leave _ (List.mem_singleton.mp member)
   exact held.unmoved rfl rfl rfl (by rw [Laws.Step.beginsOf_append, none, List.append_nil]) rfl rfl rfl
