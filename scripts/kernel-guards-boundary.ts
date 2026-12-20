@@ -77,3 +77,60 @@ function catchAllFindings(source: Source, sites: ReturnType<typeof switchSites>)
   });
 }
 
+
+/**
+ * Guard 1's string literals of vocabulary values, read narrowly: a guarded enum's value written as a string and compared
+ * with, or switched on, a `.tag` read (`String(work.tag) === "user"`, `switch (work.tag as string)`), outside the kernel's
+ * owners and the boundary owners, in the kernel, the reader and every boundary source. The published engine contract
+ * carries no `tag` discriminant, so a platform or engine-api comparison against its strings is not read; the vocabulary
+ * is the kernel's enums of the guarded types.
+ */
+export function vocabularyLiteralFindings(tree: KernelTree, owners: readonly BoundaryOwner[] = boundaryOwners): string[] {
+  const { types, findings } = guardedTypes(tree);
+  if (types.length === 0) return findings;
+  const enums = typeScriptEnums(tree.typeScript);
+  const vocabulary = new Map<string, string[]>();
+  for (const type of types) {
+    const definition = type.enumName === null ? undefined : enums.get(type.enumName);
+    for (const value of definition?.members.values() ?? []) {
+      vocabulary.set(value.replace(/^"|"$/gu, ""), [...(vocabulary.get(value.replace(/^"|"$/gu, "")) ?? []), type.lean]);
+    }
+  }
+  if (vocabulary.size === 0) return [emptyInputFinding(1, "vocabulary values of the guarded types")];
+  const comparison = new Set(["===", "!==", "==", "!="]);
+  const ownedBy = (file: string, lean: readonly string[]): boolean =>
+    owners.some((owner) => owner.module === file && (owner.types === null || lean.some((name) => owner.types?.includes(name))))
+    || lean.some((name) => {
+      const type = types.find((candidate) => candidate.lean === name);
+      const key = file.replace(/^packages\/kernel\/src\//u, "").replace(/\.ts$/u, "");
+      return file.startsWith("packages/kernel/src/") && type !== undefined && [...type.owners, "il/codec"].some((owner) => key === owner || key.startsWith(`${owner}/`));
+    });
+  const readsTag = (tokens: Source["tokens"], from: number, to: number): boolean =>
+    tokens.slice(Math.max(0, from), Math.max(0, to)).some((token, index, slice) => token.text === "tag" && slice[index - 1]?.text === ".");
+  for (const source of [...tree.typeScript, ...tree.reader, ...tree.boundary]) {
+    const { tokens } = source;
+    for (let i = 0; i < tokens.length; i += 1) {
+      const token = tokens[i];
+      if (token?.kind !== "string") continue;
+      const lean = vocabulary.get(token.text);
+      if (lean === undefined || ownedBy(source.file, lean) || isJustified(source, token.line, 1)) continue;
+      const before = tokens[i - 1]?.text ?? "";
+      const after = tokens[i + 1]?.text ?? "";
+      let matched = false;
+      if (comparison.has(before)) matched = readsTag(tokens, i - 8, i - 1);
+      else if (comparison.has(after)) matched = readsTag(tokens, i + 2, i + 10);
+      else if (before === "case") {
+        let depth = 0;
+        let k = i - 1;
+        for (; k >= 0; k -= 1) {
+          const text = tokens[k]?.text;
+          if (text === "}") depth += 1;
+          if (text === "{") { if (depth === 0) break; depth -= 1; }
+        }
+        matched = tokens[k - 1]?.text === ")" && readsTag(tokens, k - 10, k - 1);
+      }
+      if (matched) findings.push(finding(1, source, token.line, `string literal "${token.text}" matches a guarded ${lean.join("/")} tag outside its owner`));
+    }
+  }
+  return findings;
+}

@@ -8,7 +8,7 @@ import path from "node:path";
 import { after, test } from "node:test";
 
 import { loadTree, type KernelTree } from "./kernel-guard-scan.ts";
-import { boundaryDispatchFindings, boundaryOwners } from "./kernel-guards-boundary.ts";
+import { boundaryDispatchFindings, boundaryOwners, vocabularyLiteralFindings } from "./kernel-guards-boundary.ts";
 
 const roots: string[] = [];
 after(() => { for (const root of roots) rmSync(root, { recursive: true, force: true }); });
@@ -127,4 +127,19 @@ test("guard 1 fails a missing boundary owner and a second owner of every guarded
 
 test("the tree passes guards 1 and 2 at the boundary", () => {
   assert.deepEqual(boundaryDispatchFindings(loadTree()), []);
+});
+
+test("guard 1 fails a guarded vocabulary value matched as a string against a kernel tag outside its owners", () => {
+  const findings = vocabularyLiteralFindings(fixture({
+    "packages/kernel/src/feature/flow.ts": "export const waits = (work) => String(work.tag) === \"user\";\n",
+    "platform/modules/work/src/tasks.ts": "export function kind(work) {\n  switch (work.tag as string) {\n    case \"script\": return 1;\n  }\n  return 0;\n}\nexport const typed = (value) => typeof value === \"user\";\n",
+  }));
+  assert.deepEqual(findings, [
+    "G1 packages/kernel/src/feature/flow.ts:1: string literal \"user\" matches a guarded Work tag outside its owner",
+    "G1 platform/modules/work/src/tasks.ts:3: string literal \"script\" matches a guarded Work tag outside its owner",
+  ]);
+});
+
+test("the tree passes guard 1's narrow vocabulary-literal reading", () => {
+  assert.deepEqual(vocabularyLiteralFindings(loadTree()), []);
 });
