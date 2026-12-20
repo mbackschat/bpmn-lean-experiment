@@ -32,8 +32,10 @@ def rewriteFrames (state : State) (chain : List RemovedFrame) : State :=
       (chain.find? (·.entry.id == frame.entry.id)).getD frame) } }
 
 /-- The journal facts of removing the begun `occurrences`, cancelled, and those whose end listeners did not raise
-(`marks`, `State.endRaised` before the removal), for their cancellation's listeners. -/
-private def recordCancelled (state : State) (marks : TreeMap OccurrenceId Unit compare) (occurrences : List Occurrence) :
+(`marks`, `State.endRaised` before the removal), for their cancellation's listeners: each begun occurrence's
+cancelled end, keyed by `state.keyOf`, appended to the draft's `ended` facts in list order, each of those not in
+`marks` to its `cancelled` facts, and nothing else of `state` changed. -/
+def recordCancelled (state : State) (marks : TreeMap OccurrenceId Unit compare) (occurrences : List Occurrence) :
     State :=
   let begun := occurrences.filter (·.begun)
   let ended := begun.map fun occurrence => (state.keyOf occurrence, Terminal.cancelled)

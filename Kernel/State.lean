@@ -598,8 +598,9 @@ def bindingFacts (state : State) (scope : ScopeOccurrenceId) (bindings : List (S
     List WriteFact :=
   entryFacts (state.scopeName scope) source (state.variables.getD scope ∅) bindings
 
-/-- The journal fact that `occurrence` started under `parent`, at the moment it begins. -/
-private def recordStart (state : State) (occurrence : Occurrence) (parent : Option OccurrenceKey) (sourceType : String) :
+/-- The journal fact that `occurrence` started under `parent`, at the moment it begins: one entry, keyed by
+`state.keyOf occurrence`, appended to the draft's `started` facts, and nothing else of `state` changed. -/
+def recordStart (state : State) (occurrence : Occurrence) (parent : Option OccurrenceKey) (sourceType : String) :
     State :=
   { state with draft := { state.draft with
       started := state.draft.started ++ [{ occurrence := state.keyOf occurrence, parent, sourceType }] } }

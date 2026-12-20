@@ -29,7 +29,9 @@ structure ParkedTie where
   number : Nat
   deriving DecidableEq
 
-private instance parkedBreadthTrans : Std.TransCmp UnitKey.breadth.val := by
+/-- `UnitKey.breadth` is transitive, so an order that ties by it is: the parked arrivals' here and the idle places'
+(`Step.idleOrder`). -/
+instance UnitKey.breadthTrans : Std.TransCmp UnitKey.breadth.val := by
   rw [UnitKey.breadth.property]
   exact inferInstanceAs <| Std.TransCmp (compareLex _ _)
 
