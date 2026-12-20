@@ -267,19 +267,15 @@ theorem keyed_step {s t : State} {unit : UnitKey} (keyed : Keyed s)
 /-! ## M16: the stronger waiting-completion invariant -/
 
 /-- **`Before`** (M16, the reviewer-agreed invariant): every queued signal before the completion at `k` in breadth order
-is a `write` keyed below the root of `k`'s batch, in that batch. -/
+is a `write` keyed below the root of `k`'s batch, in that batch, and no group root. -/
 def Before (s : State) (k : UnitKey) : Prop :=
   ∀ k' sig, s.queuedSignals[k']? = some sig → k' ≠ k → UnitKey.breadth.val k' k = .lt →
-    batchOf k' = batchOf k ∧ k' ≠ batchOf k ∧ ∃ scope writes rule, sig = .write scope writes rule
+    batchOf k' = batchOf k ∧ k' ≠ batchOf k ∧ grouped k' = false ∧ ∃ scope writes rule, sig = .write scope writes rule
 
 /-- `Pending` supplemented: the item, `Shape` (which `enabled_write` reads for `choose`) and `Before` (which the kernel's
 pick reads). -/
 def PendingPlus (waits : Work → Bool) (program : Program) (s : State) (d : Option UnitKey) : Prop :=
   ∀ k o, CompletionAt s k o → WaitingTask waits program s o → HoldsItem s o ∧ Shape s d k ∧ Before s k
-
-/-- Queued group roots hold no `write` (`GroupsRoots`: completions and readinesses only). -/
-def RootsNotWrites (s : State) : Prop :=
-  ∀ g sig, s.queuedSignals[g]? = some sig → grouped g = true → ∀ scope writes rule, sig ≠ .write scope writes rule
 
 /-- (C) from `Before` alone: two queued completions in `Before` share their key, the earlier being no `write`. -/
 theorem before_unique {s : State} {k k' : UnitKey} {o o' : OccurrenceId} (queued : CompletionAt s k o)
@@ -289,25 +285,26 @@ theorem before_unique {s : State} {k k' : UnitKey} {o o' : OccurrenceId} (queued
   obtain ⟨_, _, _, found⟩ := queued
   obtain ⟨_, _, _, found'⟩ := queued'
   rcases UnitKey.breadth_total apart with lt | lt
-  · obtain ⟨-, -, _, _, _, isWrite⟩ := before' k _ found apart lt
+  · obtain ⟨_, _, _, _, _, _, isWrite⟩ := before' k _ found apart lt
     cases isWrite
-  · obtain ⟨-, -, _, _, _, isWrite⟩ := before k' _ found' (Ne.symm apart) lt
+  · obtain ⟨_, _, _, _, _, _, isWrite⟩ := before k' _ found' (Ne.symm apart) lt
     cases isWrite
 
 /-- **`enabled_write`'s production counterpart**: while a completion waits at `k` in `Before`, the kernel's pick
 (`firstBreadth`) under another key is a `write` of `k`'s batch, keyed below its root. -/
 theorem prod_write {s : State} {k g : UnitKey} {o : OccurrenceId} {sg : Signal} (queued : CompletionAt s k o)
     (before : Before s k) (next : firstBreadth s.queuedSignals = some (g, sg)) (other : g ≠ k) :
-    (∃ scope writes rule, sg = .write scope writes rule) ∧ batchOf g = batchOf k ∧ g ≠ batchOf k := by
+    (∃ scope writes rule, sg = .write scope writes rule) ∧ batchOf g = batchOf k ∧ g ≠ batchOf k ∧ grouped g = false := by
   obtain ⟨_, _, _, found⟩ := queued
-  obtain ⟨batch, below, isWrite⟩ := before g sg (firstBreadth_mem next) other (firstBreadth_least next found (Ne.symm other))
-  exact ⟨isWrite, batch, below⟩
+  obtain ⟨batch, below, ungrouped, isWrite⟩ :=
+    before g sg (firstBreadth_mem next) other (firstBreadth_least next found (Ne.symm other))
+  exact ⟨isWrite, batch, below, ungrouped⟩
 
 /-- **The corrected relation's offers while a completion waits**: an offered unit under another key is a `write` of
-`k`'s batch; `enabled_write` covers `enabledUnits`, and `Before` with `RootsNotWrites` rules out the group root. -/
+`k`'s batch; `enabled_write` covers `enabledUnits`, and `Before` rules out the group root. -/
 theorem fixed_write {hooks : Hooks} {ctx : Ctx} {s after : State} {d : Option UnitKey} {idle : List ScopeOccurrence}
     {e : Enabled} {key k : UnitKey} {o : OccurrenceId} (queued : CompletionAt s k o) (shape : Shape s d k)
-    (before : Before s k) (roots : RootsNotWrites s) (enabled : e ∈ enabledFixed s d idle)
+    (before : Before s k) (enabled : e ∈ enabledFixed s d idle)
     (ran : runEnabled hooks ctx e s = .ok (key, after)) (other : k ≠ key) :
     (∃ scope writes writer, e = .signal key (.write scope writes writer) (batchOf key)) ∧ batchOf key = batchOf k ∧
       key ≠ batchOf k := by
@@ -326,8 +323,9 @@ theorem fixed_write {hooks : Hooks} {ctx : Ctx} {s after : State} {d : Option Un
         subst root
         obtain ⟨keyEq, -⟩ := runEnabled_signal ran
         subst keyEq
-        obtain ⟨⟨scope, ws, r, isWrite⟩, -⟩ := prod_write queued before next (Ne.symm other)
-        exact absurd isWrite (roots _ sig (firstBreadth_mem next) g scope ws r)
+        obtain ⟨-, -, -, ungrouped⟩ := prod_write queued before next (Ne.symm other)
+        rw [g] at ungrouped
+        cases ungrouped
 
 /-- A key's batch is no deeper than the key, and strictly shallower when the key has a parent. -/
 theorem batch_depth (k : UnitKey) : (batchOf k).path.length ≤ k.path.length ∧
@@ -362,6 +360,50 @@ theorem before_write {s after : State} {k g : UnitKey} (before : Before s k) (le
       · have := (batch_depth k).2 kp; omega
     rw [← batch] at kDepth
     exact breadth_asymm lt (breadth_shallower (by omega))
+
+/-- **`Before` where the closure starts** (the input's micro-step, no batch draining): `Shape` under `none` puts every
+other queued signal in `k`'s batch, after it or a `write` below the batch's root before it; the input's batch keys its
+writes as its own signals (`GroupsRoots`: group roots key completions and readinesses only), so none is a group root. -/
+theorem before_of_shape_start {s : State} {k : UnitKey} (shape : Shape s none k)
+    (writesUngrouped : ∀ k' scope writes rule, s.queuedSignals[k']? = some (.write scope writes rule) → grouped k' = false) :
+    Before s k := by
+  intro k' sig found apart lt
+  rcases shape k' sig found apart with ⟨same, later | ⟨_, below, scope, writes, rule, rfl⟩⟩ | ⟨_, dk⟩
+  · exact absurd lt (breadth_asymm later)
+  · exact ⟨same, below, writesUngrouped k' scope writes rule found, scope, writes, rule, rfl⟩
+  · cases dk
+
+/-! ## The corrected relation holds the arbitrary-choice domain -/
+
+/-- What `enabledUnits` offers while a batch drains it offers with none draining. -/
+theorem enabled_none {s : State} {d : Option UnitKey} {idle : List ScopeOccurrence} {e : Enabled}
+    (member : e ∈ enabledUnits s d idle) : e ∈ enabledUnits s none idle := by
+  rw [enabledUnits_eq] at member ⊢
+  unfold enabledTail at member ⊢
+  simp only [Option.bind_none] at ⊢
+  split at member
+  · rename_i nx found
+    rw [List.mem_singleton] at member
+    subst member
+    obtain ⟨B, -, found⟩ := Option.bind_eq_some_iff.mp found
+    have listed := List.mem_of_find?_eq_some found
+    have nonempty : (signalsOf (headsOf s)).isEmpty = false := by
+      cases h : signalsOf (headsOf s) with
+      | nil => rw [h] at listed; cases listed
+      | cons _ _ => rfl
+    simp only [nonempty, Bool.not_false, ↓reduceIte]
+    exact listed
+  · exact member
+
+/-- **`choose` runs are runs of the corrected relation**: every unit `enabledUnits` offers under `ClosureUnit.draining`'s
+batch is offered by `enabledFixed` under `drainsFixed`'s, which differs only after a group root, where it drains none. -/
+theorem choose_fixed {s : State} {key : UnitKey} {idle : List ScopeOccurrence} {e : Enabled}
+    (member : e ∈ enabledUnits s (some (batchOf key)) idle) : e ∈ enabledFixed s (drainsFixed key) idle := by
+  unfold enabledFixed drainsFixed
+  apply List.mem_append_left
+  split
+  · exact enabled_none member
+  · exact member
 
 end K5bRel
 
