@@ -204,12 +204,23 @@ def LeaveBatch (le : Issue → Issue → Bool) : Prop :=
 
 /-! ## The square of the two counts -/
 
+/-- A state without what a unit's micro-step keeps to itself: its draft, which the micro-step's conclusion records under
+the unit's key and empties (`Step.Commit`), and its reach reports, which the closure takes after each unit. Two removals
+back to back append their removed frames (`Draft.frames`) in their order, so the two orders differ there; within units,
+each removal's frames go to its own unit's transition record. -/
+def unitLocal (t : State) : State := { t with draft := {}, reporting := [] }
+
+theorem unitLocal_setRun (t : State) (run : MultiInstanceRun) :
+    unitLocal (Feature.MultiInstance.setRun t run) = Feature.MultiInstance.setRun (unitLocal t) run := rfl
+
+theorem unitLocal_withFinish (t : State) (g : Signal) : unitLocal (withFinish t g) = withFinish (unitLocal t) g := rfl
+
 /-- **The removal facts `counts_commute` takes as premises** (open): two instance scope occurrences of two bodies left in
 either order leave one state, leaving one commutes with the other body's run store, and leaving one keeps the other
 body's run entry. Each is a fact of `State.leaveScope` (owner: `Kernel.State.Removal`) at the two states of the pair. -/
 structure LeaveFacts (le : Issue → Issue → Bool) (s : State) (si sj : ScopeOccurrenceId) (RA RB : MultiInstanceRun)
     (oA oB : OccurrenceId) : Prop where
-  comm : (s.leaveScope le si).leaveScope le sj = (s.leaveScope le sj).leaveScope le si
+  comm : unitLocal ((s.leaveScope le si).leaveScope le sj) = unitLocal ((s.leaveScope le sj).leaveScope le si)
   storeA : (Feature.MultiInstance.setRun (s.leaveScope le si) RA).leaveScope le sj =
     Feature.MultiInstance.setRun ((s.leaveScope le si).leaveScope le sj) RA
   storeB : (Feature.MultiInstance.setRun (s.leaveScope le sj) RB).leaveScope le si =
@@ -244,15 +255,16 @@ def countAt (ctx : Ctx) (loop : MultiInstance) (o : OccurrenceId) (i : Nat) (sco
   | none => .error (.semanticFailure .invariant "instance-without-multi-instance")
 
 /-- **`x` and `y` commute at the hook** (`x;y` being no run, as transformers): the last member of `A` and a member of
-`B` counted in either order, each reading its run where it then stands, leave one state, with `A`'s finish queued; and
-`y` queues nothing, before or after `x`. Every fact is proved but `LeaveFacts`, the removal's. -/
+`B` counted in either order, each reading its run where it then stands, leave one state up to what each unit keeps to
+itself (`unitLocal`), with `A`'s finish queued; and `y` queues nothing, before or after `x`. Every fact is proved but the
+removal's (`LeaveFacts`, `LeaveBatch`). -/
 theorem counts_commute {ctx : Ctx} {s : State} (p : Pair ctx s) (admitted : AdmissionRegistry.admit ctx.program = none)
     (invariant : ctx.program.options.branchSchedule = .orderInvariant)
     (leave : LeaveFacts ctx.positionLe s p.si p.sj (countRun p.runA p.i) (countRun p.runB p.j) p.runA.occurrence
       p.runB.occurrence) (leaveBatch : LeaveBatch ctx.positionLe) :
-    ∃ e, ((countAt ctx p.loopA p.runA.occurrence p.i p.si s).bind (countAt ctx p.loopB p.runB.occurrence p.j p.sj) = .ok e ∧
-      (countAt ctx p.loopB p.runB.occurrence p.j p.sj s).bind (countAt ctx p.loopA p.runA.occurrence p.i p.si) = .ok e) ∧
-      e.batchSignals = s.batchSignals ++ [finishSignal ctx p.loopA (countRun p.runA p.i)] := by
+    ∃ e e', ((countAt ctx p.loopA p.runA.occurrence p.i p.si s).bind (countAt ctx p.loopB p.runB.occurrence p.j p.sj) = .ok e ∧
+      (countAt ctx p.loopB p.runB.occurrence p.j p.sj s).bind (countAt ctx p.loopA p.runA.occurrence p.i p.si) = .ok e') ∧
+      unitLocal e = unitLocal e' ∧ e'.batchSignals = s.batchSignals ++ [finishSignal ctx p.loopA (countRun p.runA p.i)] := by
   let le := ctx.positionLe
   let RA := countRun p.runA p.i
   let RB := countRun p.runB p.j
@@ -278,14 +290,16 @@ theorem counts_commute {ctx : Ctx} {s : State} (p : Pair ctx s) (admitted : Admi
   have yx : countAt ctx p.loopA p.runA.occurrence p.i p.si (Feature.MultiInstance.setRun (s.leaveScope le p.sj) RB) =
       .ok (lastResult ctx p.loopA p.runA p.i p.si (Feature.MultiInstance.setRun (s.leaveScope le p.sj) RB)) := by
     unfold countAt; rw [readA]; exact count_last p.si _ admitted invariant p.countedA p.last
-  -- Both orders' states.
-  have same : Feature.MultiInstance.setRun ((lastResult ctx p.loopA p.runA p.i p.si s).leaveScope le p.sj) RB =
-      lastResult ctx p.loopA p.runA p.i p.si (Feature.MultiInstance.setRun (s.leaveScope le p.sj) RB) := by
+  -- Both orders' states, up to what each unit keeps to itself.
+  have same : unitLocal (Feature.MultiInstance.setRun ((lastResult ctx p.loopA p.runA p.i p.si s).leaveScope le p.sj) RB) =
+      unitLocal (lastResult ctx p.loopA p.runA p.i p.si (Feature.MultiInstance.setRun (s.leaveScope le p.sj) RB)) := by
     unfold lastResult
-    rw [leaveBatch, setRun_withFinish]
-    exact congrArg (withFinish · _) (by rw [leave.storeA, leave.storeB, setRun_comm _ apartR, leave.comm])
-  refine ⟨lastResult ctx p.loopA p.runA p.i p.si (Feature.MultiInstance.setRun (s.leaveScope le p.sj) RB), ⟨?_, ?_⟩, ?_⟩
-  · rw [xFirst]; exact xy.trans (congrArg Except.ok same)
+    rw [leaveBatch, setRun_withFinish, unitLocal_withFinish, unitLocal_withFinish]
+    refine congrArg (withFinish · _) ?_
+    rw [leave.storeA, leave.storeB, setRun_comm _ apartR, unitLocal_setRun, unitLocal_setRun, unitLocal_setRun,
+      unitLocal_setRun, leave.comm]
+  refine ⟨_, lastResult ctx p.loopA p.runA p.i p.si (Feature.MultiInstance.setRun (s.leaveScope le p.sj) RB), ⟨?_, ?_⟩, same, ?_⟩
+  · rw [xFirst]; exact xy
   · rw [yFirst]; exact yx
   · show (Feature.MultiInstance.setRun _ _).batchSignals ++ [_] = _
     exact congrArg (· ++ [_]) ((member_quiet ctx.positionLe _ p.si _).2.trans (member_quiet ctx.positionLe s p.sj _).2)
