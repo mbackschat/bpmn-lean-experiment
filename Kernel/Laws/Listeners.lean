@@ -299,4 +299,15 @@ theorem listen_silent_body {ctx : Ctx} {hooks : Feature.Listeners.ListenersHooks
   unfold Feature.Listeners.listen Feature.Listeners.listenersAt
   simp [body]
 
+/-- A process that declares no end listener runs none at its root as its instance ends: `Step.processEnd`'s silence, the
+premise of the proofs that rest on today's admission (D9, `Laws.AdmissionRegistry.rootSilent_of_admit`). -/
+theorem rootEnd_silent {ctx : Ctx} {hooks : Feature.Listeners.ListenersHooks} {cancelled : Bool} {state : State}
+    (none : ∀ listener ∈ ctx.program.listeners, listener.event ≠ some "end") :
+    Feature.Listeners.processListen hooks ctx (.end cancelled) State.root state = .ok state := by
+  have empty : ctx.program.listeners.filter (·.event == some "end") = [] :=
+    List.filter_eq_nil_iff.mpr fun listener member => by simpa using none listener member
+  simp only [Feature.Listeners.processListen, beq_self_eq_true, ite_true, Feature.Listeners.listenProcess, empty,
+    Feature.Listeners.runAt]
+  rfl
+
 end Kernel.Laws.Listeners
