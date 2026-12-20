@@ -132,6 +132,36 @@ export function typeScriptModules(root = projectRoot): Module[] {
   });
 }
 
+/**
+ * Guard 4's acyclic clause for the TypeScript kernel, whose layer table admits imports within a layer and a family: each
+ * import cycle among `modules`, type-only imports included, since a Lean module can name no type of a module importing
+ * it, as its sorted member names. Lean's compiler refuses a cycle itself.
+ */
+export function importCycleFindings(modules: readonly Module[]): string[] {
+  const edges = new Map(modules.map((module) => [module.name, module.imports]));
+  const order = new Map<string, number>();
+  const low = new Map<string, number>();
+  const open: string[] = [];
+  const findings: string[] = [];
+  const visit = (name: string): void => {
+    order.set(name, order.size);
+    low.set(name, order.get(name) ?? 0);
+    open.push(name);
+    for (const next of edges.get(name) ?? []) {
+      if (!edges.has(next)) continue;
+      if (!order.has(next)) visit(next);
+      if (open.includes(next)) low.set(name, Math.min(low.get(name) ?? 0, low.get(next) ?? 0));
+    }
+    if (low.get(name) !== order.get(name)) return;
+    const members = open.splice(open.indexOf(name));
+    if (members.length > 1 || (edges.get(name) ?? []).includes(name)) {
+      findings.push(`import cycle: ${members.sort((left, right) => (left < right ? -1 : left > right ? 1 : 0)).join(" -> ")}`);
+    }
+  };
+  for (const name of edges.keys()) if (!order.has(name)) visit(name);
+  return findings.sort();
+}
+
 /** Guard 4: every import follows the layer table, features, admissions and dispatch modules import no other family
  * (population may import step), only the codec and the runner reach outside the kernel, no executable module imports
  * `Laws`, and the TypeScript kernel has no laws layer. */
@@ -310,7 +340,7 @@ export function shapeFindings(root = projectRoot): string[] {
     }
     findings.push(...importAllFindings(relative, source, openers));
     findings.push(...exposeFindings(relative, source));
-    if (/^export \* from/mu.test(source) && relative.startsWith(path.join("packages", "kernel"))) {
+    if (/^export \*/mu.test(source) && relative.startsWith(path.join("packages", "kernel"))) {
       findings.push(`${relative}: export *`);
     }
     return findings;

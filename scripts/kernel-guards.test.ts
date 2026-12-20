@@ -1117,6 +1117,7 @@ test("the structural guards of kernel-structure.ts reject seeded violations and 
     "Kernel/Feature/Huge.lean": `module\n${"def y := 1\n".repeat(1600)}`,
     "Kernel/Feature/Marked.lean": `module\n-- guard-exception(10): a split would cycle through the owning feature\n${"def z := 1\n".repeat(1600)}`,
     "packages/kernel/src/index.ts": `export * from "./run.js";\n`,
+    "packages/kernel/src/run.ts": `export * as kernel from "./step.js";\n`,
   });
   const shape = shapeFindings(seededTree.root).join("\n");
   assert.match(shape, /Kernel\/Step\.lean: \d+ nonblank lines, above Step's 600/u);
@@ -1124,6 +1125,7 @@ test("the structural guards of kernel-structure.ts reject seeded violations and 
   assert.doesNotMatch(shape, /Marked\.lean/u, "a file above the ceiling with a size-exception mark passes guard 10");
   assert.match(shape, /Kernel\/Hooks\.lean: import all outside Laws/u);
   assert.match(shape, /index\.ts: export \*/u);
+  assert.match(shape, /run\.ts: export \*/u);
   assert.match(pairingFindings(fixture({ "packages/kernel/src/feature/orphan.ts": "export const o = 1;\n" }).root).join("\n"), /TypeScript module without a Lean pair: feature\/orphan/u);
   const codecTree = fixture({ "packages/kernel/src/state/codec.ts": "export const c = 1;\n" }).root;
   assert.doesNotMatch(pairingFindings(codecTree).join("\n"), /state\/codec/u, "the State codec is guard 8's one named exemption");

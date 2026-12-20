@@ -9,6 +9,7 @@ import {
   duplicateNameFindings,
   kernelManifestFindings,
   featureFileFindings,
+  importCycleFindings,
   Layer,
   layeringFindings,
   lawsFindings,
@@ -23,6 +24,27 @@ import {
 
 test("the Lean kernel follows the layer table", () => {
   assert.deepEqual(layeringFindings(leanModules(), (name) => name === "Kernel" || name.startsWith("Kernel.")), []);
+});
+
+test("the TypeScript kernel's imports are acyclic", () => {
+  assert.deepEqual(importCycleFindings(typeScriptModules()), []);
+});
+
+test("guard 4 fails an import cycle within a layer, a type-only one and a self-import included, and passes a chain", () => {
+  const module = (name: string, imports: string[]): Module => ({ name, layer: Layer.State, family: "state", file: `${name}.ts`, imports });
+  assert.deepEqual(importCycleFindings([
+    module("state", ["state/slots", "node:fs"]), module("state/slots", ["state/issue"]), module("state/issue", ["state"]),
+    module("state/key", ["state/key"]), module("state/tree", ["state/key"]), module("il/types", []),
+  ]), ["import cycle: state -> state/issue -> state/slots", "import cycle: state/key"]);
+  const root = mkdtempSync(path.join(tmpdir(), "import-cycle-"));
+  try {
+    mkdirSync(path.join(root, "packages", "kernel", "src", "state"), { recursive: true });
+    writeFileSync(path.join(root, "packages", "kernel", "src", "state.ts"), 'import { slot } from "./state/slots.js";\nexport const s = slot;\n');
+    writeFileSync(path.join(root, "packages", "kernel", "src", "state", "slots.ts"), 'import type { State } from "../state.js";\nexport const slot = 1;\n');
+    assert.deepEqual(importCycleFindings(typeScriptModules(root)), ["import cycle: state -> state/slots"]);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });
 
 test("the TypeScript kernel follows the layer table", () => {
