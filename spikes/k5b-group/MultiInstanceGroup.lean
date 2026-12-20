@@ -528,6 +528,16 @@ theorem ce2_hook_square (u : UnitKey) (p : ScopeOccurrenceId) (e : ElementId) (o
   @hook_square ctx loop (ce2Run u p e o) 0 1 (instScope u p e 0) (instScope u p e 1) state admitted orderInvariant noCond
     parallel noOut (by decide) (ce2_mem0 u p e o) (ce2_mem1 u p e o) (ce2_two u p e o) (ce2_begunAll u p e o)
 
+/-- CE2's loop: parallel over the variable `items`, no completion condition, no output data item. -/
+def ce2Loop : MultiInstance := { mode := .parallel, count := .collection (.variable "items") }
+
+/-- `hook_square` on CE2's run and loop: every premise but the program's admission discharged. -/
+theorem ce2_hook_square_loop (u : UnitKey) (p : ScopeOccurrenceId) (e : ElementId) (o : OccurrenceId) (ctx : Ctx)
+    (state : State) (admitted : AdmissionRegistry.admit ctx.program = none)
+    (orderInvariant : ctx.program.options.branchSchedule = .orderInvariant) :
+    type_of% (ce2_hook_square u p e o ctx ce2Loop state admitted orderInvariant rfl rfl rfl) :=
+  ce2_hook_square u p e o ctx ce2Loop state admitted orderInvariant rfl rfl rfl
+
 /-- `queueBatch_frame` on CE2's first member: `…/signal0/idle2` queuing the finish as its batch's group root (`grouped 0`)
 leaves every key of the other member's own signals where it was. -/
 theorem ce2_frame (state : State) (n : Nat) :
