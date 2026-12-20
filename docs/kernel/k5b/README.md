@@ -4,14 +4,15 @@ K5b proves settle agreement (P6): every schedule of a closure's units that settl
 
 ## Status (2026-12-20)
 
-The main proof campaign is blocked by two external reviews until the statement corrections and the two costliest calibrations are done, then K5b is repriced by proof dependency for one owner-approved budget. The draft rebase is projected (unmeasured) at 14-30 h against PLAN's 4-10 h; the owner was told at once and approved no new figure until the repricing.
+The main proof campaign is blocked by three external reviews until the availability fix (B5), the statement corrections and the two costliest calibrations are done, then K5b is repriced by proof dependency for one owner-approved budget. The draft rebase is projected (unmeasured) at 14-30 h against PLAN's 4-10 h; the owner was told at once and approved no new figure until the repricing.
 
 | Branch | Tip | Content | State |
 |---|---|---|---|
 | `tracks-c` | `2a379666b5e7337eb4aa5e7958292c43f9190d8d` | stack63: `compensation-exit-owner-missing` proved, guard 3 fix | green on all four hosted lanes |
 | `docs/k5b-x-reclass` | `0e38321506e3a1f1402ee6966f0be63cf63e73a5` | two invariant checks reclassified S to X | on origin |
-| `integrate/stack64` | `11a44de3b12ad6a3abadb6b972ab754c08ed96ee` | closure bound counted in closure units (finding B1) | local gate green; Verify run 50631406542 retakes its CIB evidence |
-| `docs/review-probes` | this record's branch | review and claim-verification rules, this record | lands with the next stack |
+| `integrate/stack64` | `66801ce3a65bee5c804555154c63c78e45d8be69` | B1 fix, review rules, this record | evidence retaken by Verify run 50634328781 (`evidence/run-50634328781`) |
+| `integrate/stack65` | `9eaaa4049362d4f599a74dc281694aaba7964353` | stack64, its evidence, the metered decision, the B2 fix | must not land before the B5 fix: `held-carried-offers` is reachable (class R) on admitted mixed-option programs |
+| `docs/k5b-review3` | this record's branch | the third review's findings and decisions | lands with the B5 fix |
 | `spike/k5b-final` | `6248bceee` | the K5b proof draft, about 334 commits behind | pushed for resume; port or restate per the repricing |
 
 ## External review findings
@@ -25,6 +26,9 @@ The main proof campaign is blocked by two external reviews until the statement c
 | B4 | the revised `CapacityStop` cannot name joins or the root completion (`Enabled` has signal, token and idle only), the log counts the input, a join round hides intermediate exhaustion, work needs the execution prefix | accepted | metered relation designed before any calibration against it |
 | M1 | cross-batch preservation needs every pending descendant and hidden tail, not the exposed heads | accepted | calibration on an admitted witness with removal, queued descendant and regrouped signal, building the real `StartHolds`, `Unordered` and exposure evidence (`Kernel/Proofs/Concurrency/Paired.lean`, `Bridge.lean`) |
 | M2 | the draft's `Attempt` over-approximates executable inputs | accepted | define `Attempt` from a pre-settlement `openWith` factored out of `stepWith` (unmeasured 2-4 h) |
+| B5 | `instanceItems` exempts an ancestor loop's item from `holdsInput`, so `mayHold` answers false for a catcher whose Data Input Association reads it, though a command may delete the item (`removeVariables`); the exemption settles only whether a later write can release the hold. Reproduced on 8 of 8 admitted variants (Error and Escalation, both bindings, both loop modes, `undeclaredWrite=refused`): `held-carried-offers` fires; under `activityLocals` the kernel commits a held, begun, framed Event Sub-Process with no local scope, falsifying R-49's frame-presence premise | confirmed by root reproduction on stack65 | split the availability analysis: whether an occurrence may enter the held state (conservative: a deletable ancestor item is a possible missing input) and which writes may release it; probe every consumer of `mayHold` and `holdsInput`; rerun frame presence against the deletion witness |
+| M7 | uniform fuel exhaustion left outside acceptance contradicts PLAN's K5b row (only the state-size work measure is exempt; the step bound is not) | accepted | decision 3 reversed: `RunBounded`, or the weaker result that where one schedule commits within fuel F no schedule stops on fuel at F, is in acceptance and priced with the cross-batch diamond |
+| M8 | the catch-order fix's third site is justified; non-interrupting catchers stay unverified against CIB | accepted | no equivalence is claimed for non-interrupting catchers until a separating oracle witness exists; non-interrupting Escalation Event Sub-Process and boundary witnesses join the next evidence retake |
 | M3 | frame presence unproved | accepted | calibrate one frame-presence result before `HookSound` fills; X if it needs foreign premises |
 | M4 | hub verdicts (a)-(d) agreed; `queue_wellFormed`'s `exits` default elaborates at callers | accepted | move the obligation into the owning queueability contract |
 | M5 | price unreliable for missing invariants | accepted | reprice by proof dependency, comparing porting the draft with restating on the base |
@@ -38,7 +42,7 @@ These constrain K5b's statements beside the [register's constraints](../CONFORMA
 | ID | Decision |
 |---|---|
 | D1 | Withdrawn. `SameCommit` stays literal; the failure-record difference is an admission-premise discharge (`standards_of_admit` gives `continuationFailure=.rolledBack`). The record is observable through the host's open-wait view (`Kernel/Run.lean`). |
-| D2 | Designed and elaborated in the [metered capacity decision](METERED-CAPACITY-DECISION.md) (branch `spike/k5b-metered`). `CapacityStop` is a metered refinement of the closure relation carrying remaining fuel and work, the active signal batch, the outstanding join-round suffix and the actual execution prefix; its next action is an enabled unit, a join firing or the root completion; capacity is checked once such an action exists; `RunLog` counts the input unit, so the count subtracts it; erasure to the unmetered relation and the equal-length result are separate lemmas. |
+| D2 | Designed and elaborated in the [metered capacity decision](METERED-CAPACITY-DECISION.md) (branch `spike/k5b-metered`). `CapacityStop` is a metered refinement of the closure relation carrying remaining fuel and work, the active signal batch, the outstanding join-round suffix and the actual execution prefix; its next action is an enabled unit, a join firing or the root completion; capacity is checked once such an action exists; `RunLog` counts the input unit, so the count subtracts it; erasure to the unmetered relation and the equal-length result are separate lemmas. The work stop is existential (the work charge is schedule-dependent); uniform fuel exhaustion is in acceptance (M7). |
 | D3 | `KernelScheduled` covers the kernel's own settler; `Schedule.choose`'s join permutation is outside the claim, its commutation bridge priced debt (3-6 h). |
 | D4 | `ClosureAgrees` stays strict, with no `Refused` escape; the cross-batch exclusion lemma is paid. |
 | D5 | Adopt draft commit `a58231d4a` (`TokenTaken` quiet only under `.settle`) after rechecking its 8 `TakenFlow` consumers, keeping auxiliary `.free` reasoning apart from executable scheduling. |
@@ -56,11 +60,11 @@ These constrain K5b's statements beside the [register's constraints](../CONFORMA
 
 ## Next steps, in order
 
-1. Land stack64 once its evidence retake is green: dispatch the CIB evidence branch workflow with the Verify run's ID, merge its commit, rerun the four lanes.
-2. Land the B2 fix with its register entry and witness scenarios, then retake their CIB evidence in the hosted lane.
+1. Fix B5: split the availability analysis into entry and release, probe every consumer with command sequences that delete what the analysis assumed, add the deletion regressions and their controls, restore `held-carried-offers` to class S.
+2. Land stack64, stack65 and the B5 fix together once the B2 and B5 witnesses' CIB evidence is retaken, then rerun the four lanes.
 3. D2's metered relation is designed and elaborated ([decision](METERED-CAPACITY-DECISION.md)); left to land: `Laws.Step.settle_eq`, `journal_count` (1-4 h unmeasured) and the port to house style.
-4. Calibrate the cross-batch preservation lemma (M1) and the begin unit restated over R-69's stage order.
-5. Calibrate frame presence (M3).
+4. Calibrate the cross-batch preservation lemma (M1) with the uniform fuel result (M7), and the begin unit restated over R-69's stage order.
+5. Calibrate frame presence (M3) against the B5 deletion witness.
 6. Reprice K5b by proof dependency, comparing porting `spike/k5b-final` with restating on the base, and bring one budget to the owner.
 7. Port or restate, then the proof campaign.
 
@@ -84,4 +88,4 @@ These constrain K5b's statements beside the [register's constraints](../CONFORMA
 | Guard audit tier 2: the remaining partial guard clauses | after K5b's calibration |
 | Move `queue_wellFormed`'s `exits` default into the owning queueability contract (M4) | before further resume extensions |
 | Narrow `flow.heldFrame`'s carry clause to catchers that can receive carried offers: it now also refuses a non-interrupting raise-catching Event Sub-Process that may hold under the standards profile, possibly a model without the defect | off the K5b path |
-| Property-based test over small generated models and admitted option mixes: every write offered exactly once, no carried notification dropped | price by calibration first |
+| Property-based test over small generated models, admitted option mixes and generated command sequences that invalidate earlier facts (delete a loop item before a dependent catcher, remove a subscription's host before a pending notification, withdraw a held occurrence before a releasing write, a join round with one unit of fuel left); the notification property is stated over eligible dispatches, allowing legitimate cancellation and refusal | price by calibration first |
