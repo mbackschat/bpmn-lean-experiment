@@ -38,7 +38,7 @@ These constrain K5b's statements beside the [register's constraints](../CONFORMA
 | ID | Decision |
 |---|---|
 | D1 | Withdrawn. `SameCommit` stays literal; the failure-record difference is an admission-premise discharge (`standards_of_admit` gives `continuationFailure=.rolledBack`). The record is observable through the host's open-wait view (`Kernel/Run.lean`). |
-| D2 | `CapacityStop` is a metered refinement of the closure relation carrying remaining fuel and work, the active signal batch, the outstanding join-round suffix and the actual execution prefix; its next action is an enabled unit, a join firing or the root completion; capacity is checked once such an action exists; `RunLog` counts the input unit, so the count subtracts it; erasure to the unmetered relation and the equal-length result are separate lemmas. |
+| D2 | Designed and elaborated in the [metered capacity decision](METERED-CAPACITY-DECISION.md) (branch `spike/k5b-metered`). `CapacityStop` is a metered refinement of the closure relation carrying remaining fuel and work, the active signal batch, the outstanding join-round suffix and the actual execution prefix; its next action is an enabled unit, a join firing or the root completion; capacity is checked once such an action exists; `RunLog` counts the input unit, so the count subtracts it; erasure to the unmetered relation and the equal-length result are separate lemmas. |
 | D3 | `KernelScheduled` covers the kernel's own settler; `Schedule.choose`'s join permutation is outside the claim, its commutation bridge priced debt (3-6 h). |
 | D4 | `ClosureAgrees` stays strict, with no `Refused` escape; the cross-batch exclusion lemma is paid. |
 | D5 | Adopt draft commit `a58231d4a` (`TokenTaken` quiet only under `.settle`) after rechecking its 8 `TakenFlow` consumers, keeping auxiliary `.free` reasoning apart from executable scheduling. |
@@ -58,7 +58,7 @@ These constrain K5b's statements beside the [register's constraints](../CONFORMA
 
 1. Land stack64 once its evidence retake is green: dispatch the CIB evidence branch workflow with the Verify run's ID, merge its commit, rerun the four lanes.
 2. Land the B2 fix with its register entry and witness scenarios, then retake their CIB evidence in the hosted lane.
-3. Settle D2's metered relation as an elaborated statement design, probed against the executable before adoption.
+3. D2's metered relation is designed and elaborated ([decision](METERED-CAPACITY-DECISION.md)); left to land: `Laws.Step.settle_eq`, `journal_count` (1-4 h unmeasured) and the port to house style.
 4. Calibrate the cross-batch preservation lemma (M1) and the begin unit restated over R-69's stage order.
 5. Calibrate frame presence (M3).
 6. Reprice K5b by proof dependency, comparing porting `spike/k5b-final` with restating on the base, and bring one budget to the owner.

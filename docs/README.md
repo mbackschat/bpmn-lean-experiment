@@ -48,6 +48,7 @@ The sole documentation registry. Every maintained document under `docs/` is list
 | [kernel/KERNEL-STATUS-MAP.md](kernel/KERNEL-STATUS-MAP.md) | Owner, contributors and reviewers; per row what the kernel implements and what is absent, open proof lanes, assurance and adoption state |
 | [kernel/ENGINEERING-POLICY.md](kernel/ENGINEERING-POLICY.md) | Contributors and agents; review, verification, documentation, code style and setup procedure |
 | [kernel/k5b/README.md](kernel/k5b/README.md) | Root and K5b agents on any computer; K5b's working state between PLAN checkpoints: external review findings, statement decisions, calibration results, branches, next steps and open work |
+| [kernel/k5b/METERED-CAPACITY-DECISION.md](kernel/k5b/METERED-CAPACITY-DECISION.md) | K5b agents; the metered refinement of the closure relation that K5b's capacity statement uses, its elaborated statements, hub check, price and the root's decisions |
 | [kernel/k5b/REBASE-INVENTORY-LEDGER.md](kernel/k5b/REBASE-INVENTORY-LEDGER.md) | K5b agents; every K5b draft statement classified against the base (ports, new obligations, contradictions), with the root's decisions |
 | [kernel/k5b/CALIBRATION-QUEUE-ORDER-EXPERIMENT.md](kernel/k5b/CALIBRATION-QUEUE-ORDER-EXPERIMENT.md) | K5b agents; calibration of compose-existing-fact invariant checks and the queue-order invariant found a hub |
 | [kernel/k5b/CALIBRATION-NEW-CLAUSES-EXPERIMENT.md](kernel/k5b/CALIBRATION-NEW-CLAUSES-EXPERIMENT.md) | K5b agents; calibration of invariant checks needing a new well-formedness clause |
