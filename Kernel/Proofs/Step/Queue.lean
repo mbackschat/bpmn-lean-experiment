@@ -73,7 +73,9 @@ theorem queue_wellFormed {state : State} (formed : Laws.State.WellFormed program
         first
         | exact absurd (Option.some.inj (Signal.compensate.inj same).2.2.2.2) Laws.State.complete_ne_raise
         | exact absurd (Option.some.inj (Signal.compensate.inj same).2.2.2.2) Laws.State.occur_ne_raise
-        | cases same) :
+        | cases same)
+    (resumed : Laws.State.SignalResumeEvent program signal := by
+      exact fun _ _ _ _ _ same => by first | (cases same; done) | (cases same; intro _ _ completes; cases completes)) :
     Laws.State.WellFormed program (state.signal signal) := by
   cases signal
   case begin request =>
@@ -88,7 +90,7 @@ theorem queue_wellFormed {state : State} (formed : Laws.State.WellFormed program
         refine ⟨ready.2.2, fun reserved => ?_⟩
         have unnamed : Laws.State.names request = [] := ready.1
         simp only [Laws.State.names, List.append_eq_nil_iff, Option.toList_eq_nil_iff] at unnamed
-        simp [unnamed.1] at reserved) exits
+        simp [unnamed.1] at reserved) exits resumed
   all_goals
     refine Laws.State.signal_wellFormed formed (Laws.State.signal_queueSound formed (fun _ _ same => ?_)
         (fun _ _ _ _ same => ?_) (fun _ _ _ _ _ same => ?_)
@@ -96,7 +98,7 @@ theorem queue_wellFormed {state : State} (formed : Laws.State.WellFormed program
       (Laws.State.signal_claimed formed (fun _ same => by simp at same) fun _ _ _ _ same => ?_)
       (Laws.State.signal_settled formed (fun _ same => by simp at same) (fun _ _ _ _ _ same => ?_)
         fun _ _ _ same named => ?_)
-      (fun _ _ _ _ same => ?_) (fun _ _ same => ?_) (fun _ same => ?_) exits <;>
+      (fun _ _ _ _ same => ?_) (fun _ _ same => ?_) (fun _ same => ?_) exits resumed <;>
     first | (simp at same; done) | (cases same; exact ready) | (cases same; exact ready _ rfl) |
       (cases same; exact ready.1) | (cases same; exact ready.2.1) | (cases same; exact ready.2.2) |
       (cases same; exact ready.1 _ rfl) | (cases same; exact ⟨resumeIssued_of ready.1, ready.2.1, ready.2.2⟩) |

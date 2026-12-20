@@ -1128,7 +1128,8 @@ theorem WellFormed.reshape {before after : State} (formed : WellFormed program b
   sited := formed.sited.shrink (fun _ member => items member) fun _ member => narrows.occurrences ▸ member
   stagedItems := formed.stagedItems.shrink (fun _ member => narrows.occurrences ▸ member) items
   startsPlaced := formed.startsPlaced.congr narrows.scopeMap narrows.instanceSlots items
-  instancesStand := formed.instancesStand.congr narrows.scopeMap narrows.instanceSlots }
+  instancesStand := formed.instancesStand.congr narrows.scopeMap narrows.instanceSlots
+  resumesEvent := formed.resumesEvent.shrink (fun _ member => narrows.signals.subset member) narrows.slots.runs }
   case covered =>
     exact formed.covered.within narrows.slots narrows.scopes (fun _ member => narrows.occurrences ▸ member) items
       (.of_eq narrows.issued) grows issued (fun _ queued => queued.shrink narrows.signals.subset narrows.tokens.subset)

@@ -387,9 +387,9 @@ theorem propagationOps_alongside {program : Program} (side : FrameAlongside prog
     ⟨ops.fire s item address reach variables holds.1 member signalled, side.signal holds.2 _⟩
   batchIntents s batchIntents holds :=
     ⟨ops.batchIntents s batchIntents holds.1, side.frame s _ .same holds.2⟩
-  compensate s occurrence scope activity trigger leave holds member begun begunFrom unnamed named :=
+  compensate s occurrence scope activity trigger leave holds member begun begunFrom unnamed named event :=
     ⟨ops.compensate s occurrence scope activity trigger leave holds.1 member begun (begunFrom.imp fun _ => And.left)
-      unnamed named, occurs.throwCompensate s occurrence scope activity trigger leave holds.1 begunFrom named unnamed
+      unnamed named event, occurs.throwCompensate s occurrence scope activity trigger leave holds.1 begunFrom named unnamed
         holds.2⟩
   failScope le s level owner code message decided holds found standing :=
     ⟨ops.failScope le s level owner code message decided holds.1 found standing, by
