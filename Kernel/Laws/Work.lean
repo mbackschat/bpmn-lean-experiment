@@ -1279,4 +1279,33 @@ theorem enterActivity_callAvailable {write : Ctx → ScopeOccurrenceId → List 
   all_goals cases ran
   all_goals simp_all
 
+/-- Where a raised Call's pass writes its local map (`Feature.Work.raisedLocalTarget`) is the Call's own frame, looked
+up, or the called root's parent. -/
+theorem raisedLocalTarget_some {ctx : Ctx} {root : ScopeOccurrence} {own : List (String × Value)} {state : State}
+    {target : ScopeOccurrenceId} (ran : Feature.Work.raisedLocalTarget ctx root own state = .ok (some target)) :
+    (∃ call, root.occurrence = some call ∧ state.localScope? call = some target) ∨ root.parent = some target := by
+  unfold Feature.Work.raisedLocalTarget at ran
+  split at ran
+  · rename_i element call caller _ owned parent
+    split at ran
+    · cases ran
+    generalize placed : Feature.Work.localPlace ctx element call caller state = place at ran
+    cases place with
+    | «instance» | besidePath => simp [Feature.Work.localTarget] at ran
+    | enclosing =>
+      simp only [Feature.Work.localTarget, Except.ok.injEq, Option.some.injEq] at ran
+      exact .inr (ran ▸ parent)
+    | frame frame =>
+      cases frame with
+      | none => simp [Feature.Work.localTarget] at ran
+      | some frame =>
+      simp only [Feature.Work.localTarget, Except.ok.injEq, Option.some.injEq] at ran
+      subst ran
+      refine .inl ⟨call, owned, ?_⟩
+      simp only [Feature.Work.localPlace] at placed
+      split at placed
+      · injection placed
+      · split at placed <;> (try split at placed) <;> cases placed
+  · cases ran
+
 end Kernel.Laws.Work

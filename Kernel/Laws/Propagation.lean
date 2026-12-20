@@ -43,14 +43,15 @@ caught Cancel's rollback) are handed where it comes from (`Laws.State.BegunFrom`
 invariant over the queued triggers reads. -/
 
 /-- What a raise needs of the hooks its search takes (`Feature.Propagation.PropagationHooks`), for an invariant `inv` of
-an instance under `ctx`: each keeps `inv` and is `Steady`. -/
+an instance under `ctx`: each keeps `inv` and is `Steady`. A Call's outputs pass at a called root the search found
+standing (`Feature.Propagation.passCallOutputs`). -/
 structure SearchHooks (ctx : Ctx) (inv : State → Prop) (hooks : Feature.Propagation.PropagationHooks) : Prop where
   mappedErrorOutputs : ∀ origin installed state after, inv state →
     hooks.mappedErrorOutputs ctx origin installed state = .ok after → inv after ∧ Steady state after ∧
       after.slots.instances = state.slots.instances
   writeCaught : ∀ scope writes state after, inv state → hooks.writeCaught ctx scope writes state = .ok after →
     inv after ∧ Steady state after ∧ after.slots.instances = state.slots.instances
-  callOutputs : ∀ root state after, inv state → hooks.callOutputs ctx root state = .ok after →
+  callOutputs : ∀ root state after, inv state → root ∈ state.scopes → hooks.callOutputs ctx root state = .ok after →
     inv after ∧ Steady state after ∧ after.slots.instances = state.slots.instances
   dropRuns : ∀ scope state, inv state →
     inv (hooks.dropRuns ctx scope state) ∧ Steady state (hooks.dropRuns ctx scope state) ∧
@@ -242,13 +243,13 @@ theorem catchDecided_keeps {inv : State → Prop} {ctx : Ctx} {hooks : Feature.P
 
 theorem passCallOutputs_keeps {inv : State → Prop} {ctx : Ctx} {hooks : Feature.Propagation.PropagationHooks}
     (search : SearchHooks ctx inv hooks) {origin : Origin} {catches : Bool} {occurrence : ScopeOccurrence}
-    {state after : State} (holds : inv state)
+    {state after : State} (holds : inv state) (present : occurrence ∈ state.scopes)
     (ran : Feature.Propagation.passCallOutputs hooks ctx origin catches occurrence state = .ok after) :
     inv after ∧ Steady state after ∧ after.slots.instances = state.slots.instances := by
   unfold Feature.Propagation.passCallOutputs at ran
   repeat' split at ran
   all_goals first | (simp at ran; done) | (cases ran; exact ⟨holds, .refl _, rfl⟩) |
-    exact search.callOutputs _ _ _ holds ran
+    exact search.callOutputs _ _ _ holds present ran
 
 theorem exhausted_keeps {inv : State → Prop} {ctx : Ctx} {hooks : Feature.Propagation.PropagationHooks}
     (ops : PropagationOps ctx.program inv) (search : SearchHooks ctx inv hooks) {raised : Raised} {origin : Origin}
@@ -621,7 +622,7 @@ theorem searchScopes_keeps {inv : State → Prop} {ctx : Ctx} {hooks : Feature.P
               exact contextFires_keeps ops search holds settled thrown member placed.1 placed.2.1 ran
             | none => exact searchScopes_keeps ops search popped fuel _ _ _ _ holds settled thrown walked (.inr standing) ran
       · obtain ⟨passed, pass, ran⟩ := ok_bind ran
-        obtain ⟨kept, steady, passedInstances⟩ := passCallOutputs_keeps search holds pass
+        obtain ⟨kept, steady, passedInstances⟩ := passCallOutputs_keeps search holds present pass
         split at ran
         · rename_i element start interrupting writes handled
           cases detourCase : (if interrupting then Feature.Propagation.exitDetour hooks ctx raised origin occurrence.id element

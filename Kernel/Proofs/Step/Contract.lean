@@ -556,7 +556,7 @@ theorem registeredSearch (ops : FeatureOps inv) (compensation : CompensationKeep
       obtain ⟨kept, more, moreInstances⟩ := written _ _ _ _ _ kept (fun same => by cases same) wrote
       exact ⟨kept, steady.trans more, moreInstances.trans instances⟩
     writeCaught := fun _ _ _ _ holds ran => written _ _ _ _ _ holds (fun same => by cases same) (caught _ _ _ _ ▸ ran)
-    callOutputs := fun _ state _ holds ran => by
+    callOutputs := fun _ state _ holds _ ran => by
       rw [call] at ran
       refine Laws.Work.raisedCallOutputs_keeps (motive := fun s => inv ctx.program s ∧ Laws.State.Steady state s ∧
           s.slots.instances = state.slots.instances)

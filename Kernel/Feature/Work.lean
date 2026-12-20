@@ -384,7 +384,8 @@ def raisedLocalTarget (ctx : Ctx) (root : ScopeOccurrence) (own : List (String �
 pass sets the two on the Call's execution in that order (`OutputVariablesPropagator.java:36-42`,
 `CallableElementActivityBehavior.java:138-139`). Both apply at once through `write`, instead of a queued `Signal.write`,
 since an outer Call's outputs read what an inner pass wrote; the local map's scope occurrence is looked up, as a queued
-write's `requires` would check it stands. -/
+write's `requires` would check it stands, which the pass at a standing called root ensures
+(`Proofs.Step.raisedCallLocals_stand`). -/
 def raisedCallOutputs (write : Ctx → ScopeOccurrenceId → List (String × Value) → Writer → State → Outcome)
     (ctx : Ctx) (root : ScopeOccurrence) (state : State) : Outcome := do
   let ((scope, outward, source), own) ← Call.raisedOutputs ctx root state

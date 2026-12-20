@@ -3,6 +3,7 @@ module
 public import Kernel.Laws.Work
 public import Kernel.Laws.State.Variables
 public import Kernel.Proofs.Step.Queue
+import Kernel.Laws.State.Nested
 
 /-! # Proofs: Work's operations record of `WellFormed`
 
@@ -189,5 +190,20 @@ theorem workOps : Laws.Work.WorkOps program (Laws.State.WellFormed program) wher
   begin _ _ _ formed stands _ := by
     obtain ⟨entry, inside, named⟩ := stands
     exact bareBegin_wellFormed formed (by simp [Laws.State.names]) (List.mem_map.mpr ⟨entry, inside, named⟩) .flow
+
+/-- **A raised Call's local map lands in a scope occurrence that stands** (`raised-call-locals-without-scope`): the
+search passes the Call's outputs at a called root it found standing (`Laws.Propagation.SearchHooks.callOutputs`), and the
+map lands in the Call's frame, which a lookup found, or the root's parent, which stands in a rooted state
+(`Laws.State.parent_mem`). -/
+theorem raisedCallLocals_stand {s : State} (formed : Laws.State.WellFormed program s) {ctx : Ctx} {root : ScopeOccurrence}
+    {own : List (String × Value)} {target : ScopeOccurrenceId} (present : root ∈ s.scopes)
+    (ran : Feature.Work.raisedLocalTarget ctx root own s = .ok (some target)) : (s.scopeOf? target).isSome := by
+  have stands : ∃ entry ∈ s.scopes, entry.id = target := by
+    rcases Laws.Work.raisedLocalTarget_some ran with ⟨_, -, found⟩ | parent
+    · exact Laws.State.localScope?_stands found
+    · exact List.mem_map.mp (Laws.State.parent_mem formed.rooted present parent)
+  obtain ⟨entry, member, rfl⟩ := stands
+  rw [Laws.State.scopeOf?_of_mem formed.distinct.scopesKeyed member]
+  rfl
 
 end Kernel.Proofs.Step
