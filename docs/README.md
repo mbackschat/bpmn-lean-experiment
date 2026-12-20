@@ -10,6 +10,7 @@ The sole documentation registry. Every maintained document under `docs/` is list
 | Change the kernel's design, a guardrail or the build shape | [kernel architecture](kernel/ARCHITECTURE-SPEC.md) |
 | Work on a coverage row | its row in the [coverage target](PRACTICAL-CIB7-COVERAGE-TARGET.md#delivery-task-list), the [row traceability map](kernel/ROW-TRACEABILITY-MAP.md), the [kernel status map](kernel/KERNEL-STATUS-MAP.md) and the semantics document of its feature |
 | Change what a BPMN construct means, or a CIB relation | the [semantics documents](#kernel), the [CIB–BPMN relation register](CIB-BPMN-RELATION-REGISTER.md) and the [requirement ledger](BPMN-REQUIREMENT-LEDGER.md) |
+| Resume K5b on any computer | the [K5b opening record](kernel/k5b/README.md) and [PLAN's resume point](PLAN.md#exact-resume-point) |
 | Review, verify, write documentation or code, set up a machine | [engineering rules](kernel/ENGINEERING-POLICY.md) and the [contributor setup guide](CONTRIBUTOR-SETUP-GUIDE.md) |
 | Change BPMN import or source preservation | [XML ingestion decision](BPMN-XML-INGESTION-DECISION.md), [interchange admission](INTERCHANGE-ADMISSION-SPEC.md), [preserve-only admission](PRESERVE-ONLY-ADMISSION-SPEC.md) |
 | Change Temporal hosting | [Temporal lifecycle](TEMPORAL-PROCESS-LIFECYCLE-SPEC.md), [Temporal defects ledger](TEMPORAL-DEFECTS-LEDGER.md) |
@@ -46,6 +47,13 @@ The sole documentation registry. Every maintained document under `docs/` is list
 | [kernel/ROW-TRACEABILITY-MAP.md](kernel/ROW-TRACEABILITY-MAP.md) | Kernel contributors and reviewers; guard 21 data mapping every coverage row onto the kernel shape, with the rule basis of each kernel rule |
 | [kernel/KERNEL-STATUS-MAP.md](kernel/KERNEL-STATUS-MAP.md) | Owner, contributors and reviewers; per row what the kernel implements and what is absent, open proof lanes, assurance and adoption state |
 | [kernel/ENGINEERING-POLICY.md](kernel/ENGINEERING-POLICY.md) | Contributors and agents; review, verification, documentation, code style and setup procedure |
+| [kernel/k5b/README.md](kernel/k5b/README.md) | Root and K5b agents on any computer; K5b's working state between PLAN checkpoints: external review findings, statement decisions, calibration results, branches, next steps and open work |
+| [kernel/k5b/REBASE-INVENTORY-LEDGER.md](kernel/k5b/REBASE-INVENTORY-LEDGER.md) | K5b agents; every K5b draft statement classified against the base (ports, new obligations, contradictions), with the root's decisions |
+| [kernel/k5b/CALIBRATION-QUEUE-ORDER-EXPERIMENT.md](kernel/k5b/CALIBRATION-QUEUE-ORDER-EXPERIMENT.md) | K5b agents; calibration of compose-existing-fact invariant checks and the queue-order invariant found a hub |
+| [kernel/k5b/CALIBRATION-NEW-CLAUSES-EXPERIMENT.md](kernel/k5b/CALIBRATION-NEW-CLAUSES-EXPERIMENT.md) | K5b agents; calibration of invariant checks needing a new well-formedness clause |
+| [kernel/k5b/CALIBRATION-SPLIT-CLAUSE-EXPERIMENT.md](kernel/k5b/CALIBRATION-SPLIT-CLAUSE-EXPERIMENT.md) | K5b agents; the split-clause design for the occurrence element check, stopped as a hub |
+| [kernel/k5b/ERROR-CATCH-ORDER-ORACLE-EXPERIMENT.md](kernel/k5b/ERROR-CATCH-ORDER-ORACLE-EXPERIMENT.md) | Kernel contributors; CIB oracle probes of when an Error catch's variables reach Conditional subscriptions |
+| [kernel/k5b/REVIEW-MISSES-LEDGER.md](kernel/k5b/REVIEW-MISSES-LEDGER.md) | Root and reviewers; why our reviews missed the 2026-12-20 external review's findings, and the countermeasures |
 | [kernel/semantics/FLOW-SEMANTICS-SPEC.md](kernel/semantics/FLOW-SEMANTICS-SPEC.md) | Semantic contributors and reviewers; meaning, CIB relations and restrictions of the Flow feature (sequence flow, gateways, Link events) |
 | [kernel/semantics/DATA-SEMANTICS-SPEC.md](kernel/semantics/DATA-SEMANTICS-SPEC.md) | Semantic contributors and reviewers; meaning, CIB relations and restrictions of the Data feature (values, variables, mappings, expressions) |
 | [kernel/semantics/EXPRESSION-SEMANTICS-SPEC.md](kernel/semantics/EXPRESSION-SEMANTICS-SPEC.md) | Semantic contributors and reviewers; JUEL levels: which text is JUEL, grammar, evaluation, failure outcomes and admission refusals |

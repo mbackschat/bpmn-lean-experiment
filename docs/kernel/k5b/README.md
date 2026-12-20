@@ -1,0 +1,86 @@
+# K5b opening record
+
+K5b proves settle agreement (P6): every schedule of a closure's units that settles commits the same state, journal and intents as the kernel's own order. [PLAN](../../PLAN.md#exact-resume-point) owns the plan and its budget; this record holds the working state an agent on any machine needs to resume K5b between PLAN's checkpoints: the decisions taken, the measured results, the branches and the next steps. Session scratch files are not retained; everything a resume needs is here or on a pushed branch.
+
+## Status (2026-12-20)
+
+The main proof campaign is blocked by two external reviews until the statement corrections and the two costliest calibrations are done, then K5b is repriced by proof dependency for one owner-approved budget. The draft rebase is projected (unmeasured) at 14-30 h against PLAN's 4-10 h; the owner was told at once and approved no new figure until the repricing.
+
+| Branch | Tip | Content | State |
+|---|---|---|---|
+| `tracks-c` | `2a379666b5e7337eb4aa5e7958292c43f9190d8d` | stack63: `compensation-exit-owner-missing` proved, guard 3 fix | green on all four hosted lanes |
+| `docs/k5b-x-reclass` | `0e38321506e3a1f1402ee6966f0be63cf63e73a5` | two invariant checks reclassified S to X | on origin |
+| `integrate/stack64` | `11a44de3b12ad6a3abadb6b972ab754c08ed96ee` | closure bound counted in closure units (finding B1) | local gate green; Verify run 50631406542 retakes its CIB evidence |
+| `docs/review-probes` | this record's branch | review and claim-verification rules, this record | lands with the next stack |
+| `spike/k5b-final` | `6248bceee` | the K5b proof draft, about 334 commits behind | pushed for resume; port or restate per the repricing |
+
+## External review findings
+
+| ID | Finding | Verdict | State |
+|---|---|---|---|
+| B1 | `settle` refused `closure-bound` before checking for a remaining unit: an off-by-one, and a false draft `CapacityStop` | confirmed | fixed in `11a44de3b` (closure units after the input's micro-step, capacity spent only in front of a unit); tail witness pair re-cut, evidence retake running |
+| B2 | an Error catch's variables were offered to Conditional subscriptions before the interrupt removed them | confirmed by the CIB oracle, see [the oracle report](ERROR-CATCH-ORDER-ORACLE-EXPERIMENT.md) | fix in progress on `fix/catch-write-carry`: carry the unoffered writes to the interrupting catcher through the carried-offers channel |
+| M6 | the B2 prototype dropped carried notifications when the catcher holds (admitted under `localValues=outputSet`) | confirmed | the fix refuses at admission a catcher that may hold while its catch writes are carried, and fails closed on the held branch; non-interrupting catchers keep today's order |
+| B3 | the inventory's failure-record contradiction (D1) | accepted: `continuationFailure=.incident` is unclaimed by `orderInvariant` (`Kernel/Admission/Profile.lean`), so `standards_of_admit` excludes it | D1 withdrawn; literal `SameCommit` stays |
+| B4 | the revised `CapacityStop` cannot name joins or the root completion (`Enabled` has signal, token and idle only), the log counts the input, a join round hides intermediate exhaustion, work needs the execution prefix | accepted | metered relation designed before any calibration against it |
+| M1 | cross-batch preservation needs every pending descendant and hidden tail, not the exposed heads | accepted | calibration on an admitted witness with removal, queued descendant and regrouped signal, building the real `StartHolds`, `Unordered` and exposure evidence (`Kernel/Proofs/Concurrency/Paired.lean`, `Bridge.lean`) |
+| M2 | the draft's `Attempt` over-approximates executable inputs | accepted | define `Attempt` from a pre-settlement `openWith` factored out of `stepWith` (unmeasured 2-4 h) |
+| M3 | frame presence unproved | accepted | calibrate one frame-presence result before `HookSound` fills; X if it needs foreign premises |
+| M4 | hub verdicts (a)-(d) agreed; `queue_wellFormed`'s `exits` default elaborates at callers | accepted | move the obligation into the owning queueability contract |
+| M5 | price unreliable for missing invariants | accepted | reprice by proof dependency, comparing porting the draft with restating on the base |
+
+Why our own reviews missed these, and the countermeasures now in [CLAUDE.md](../../../CLAUDE.md) and the [engineering policy](../ENGINEERING-POLICY.md#reviews): [review misses](REVIEW-MISSES-LEDGER.md).
+
+## Statement decisions
+
+These constrain K5b's statements beside the [register's constraints](../CONFORMANCE-RISK-REGISTER.md#constraints-on-k5bs-statements); the full statement table is the [rebase inventory](REBASE-INVENTORY-LEDGER.md).
+
+| ID | Decision |
+|---|---|
+| D1 | Withdrawn. `SameCommit` stays literal; the failure-record difference is an admission-premise discharge (`standards_of_admit` gives `continuationFailure=.rolledBack`). The record is observable through the host's open-wait view (`Kernel/Run.lean`). |
+| D2 | `CapacityStop` is a metered refinement of the closure relation carrying remaining fuel and work, the active signal batch, the outstanding join-round suffix and the actual execution prefix; its next action is an enabled unit, a join firing or the root completion; capacity is checked once such an action exists; `RunLog` counts the input unit, so the count subtracts it; erasure to the unmetered relation and the equal-length result are separate lemmas. |
+| D3 | `KernelScheduled` covers the kernel's own settler; `Schedule.choose`'s join permutation is outside the claim, its commutation bridge priced debt (3-6 h). |
+| D4 | `ClosureAgrees` stays strict, with no `Refused` escape; the cross-batch exclusion lemma is paid. |
+| D5 | Adopt draft commit `a58231d4a` (`TokenTaken` quiet only under `.settle`) after rechecking its 8 `TakenFlow` consumers, keeping auxiliary `.free` reasoning apart from executable scheduling. |
+| D6 | The witness modules (`EqualWitness`, `EqualFanWitness`, `EqualSeatWitness`) move out of the library, stay executable and are checked for non-vacuity. |
+| D7 | Derive a dedicated signal placement view at `signalWork`'s owner; `SignalWork.scopes` does not serve raise, fire and release, and stale-target semantics stay unchanged. |
+| D8 | Generalise the unit lemmas over the actual offer fold and selected listener lists, including the corrected B2 handoff, instead of carrying the draft's `Unoffered` restriction. |
+
+## Calibrations
+
+| Report | Result |
+|---|---|
+| [Queue order](CALIBRATION-QUEUE-ORDER-EXPERIMENT.md) | Rows 95 and 76 proved (stack62); the queue-order invariant is a hub (removers would need producers' premises), stopped; compose-existing-fact rows run 6-12 times below register price |
+| [New clauses](CALIBRATION-NEW-CLAUSES-EXPERIMENT.md) | `compensation-exit-owner-missing` proved at 0.43 h against 3-6 h (stack63); `complete-without-element` a hub |
+| [Split clause](CALIBRATION-SPLIT-CLAUSE-EXPERIMENT.md) | The split design is not hub-free (Subscriptions' `scheduleDelivery` needs a premise); `complete-without-element` and `~published-instance-not-begun` reclassified X |
+
+## Next steps, in order
+
+1. Land stack64 once its evidence retake is green: dispatch the CIB evidence branch workflow with the Verify run's ID, merge its commit, rerun the four lanes.
+2. Land the B2 fix with its register entry and witness scenarios, then retake their CIB evidence in the hosted lane.
+3. Settle D2's metered relation as an elaborated statement design, probed against the executable before adoption.
+4. Calibrate the cross-batch preservation lemma (M1) and the begin unit restated over R-69's stage order.
+5. Calibrate frame presence (M3).
+6. Reprice K5b by proof dependency, comparing porting `spike/k5b-final` with restating on the base, and bring one budget to the owner.
+7. Port or restate, then the proof campaign.
+
+## Open work outside the K5b path
+
+| Item | When |
+|---|---|
+| Real job wait for asynchronous effect hosts | after K5b |
+| Move the host's population evaluation into the kernel (host-interface tier 2) | after K5b |
+| Move the pnpm pin to 12.29.0 | on or after 2026-12-24 |
+| Fix the 100 ms lease timing races in the PostgreSQL recovery tests | after K5b |
+| Placement design E; first prove no W cure touches a K5b contract | after K5b |
+| Prove a called process's start placement and admit its asyncBefore (`job.asynchronous.calledStart`) | after K5b |
+| Settle the listener remainder before admitting execution listeners (stage G) | stage G |
+| Build stages A3 (with S21), H1 and H3 | after K5b |
+| Fix guard 6's nine `Laws` definitions defined by feature bodies and enforce the clause with a role test | after K5b |
+| Stop differential tests from rebuilding `kernelRun` silently (`prepareNativeLeanDriver`) | open |
+| Split the files at their line ceiling along an owned contract before their next edit (`Laws/Work.lean`, `Proofs/Step/Contract.lean`, `Laws/State/Rename.lean`, `scripts/kernel-effects.lean`, `packages/kernel/src/step.ts`) | before their next edit |
+| Owner decision: guard 18's budgets over `Laws` and `Proofs` (recommendation: measured counts, no headroom) | owner |
+| R-49 remainder: prove frame-stands, retire the frame-gone checks and the read-only debt | after K5b |
+| Guard audit tier 2: the remaining partial guard clauses | after K5b's calibration |
+| Move `queue_wellFormed`'s `exits` default into the owning queueability contract (M4) | before further resume extensions |
+| Property-based test over small generated models and admitted option mixes: every write offered exactly once, no carried notification dropped | price by calibration first |
