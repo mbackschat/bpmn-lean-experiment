@@ -20,7 +20,9 @@ namespace Kernel.Feature.Subscriptions
 them (`MessageCorrelationBuilder#setVariablesLocal`, `#setVariablesToTriggeredScope`); where they land is the receiver's
 (`Feature.Subscriptions.firedTargets`). CIB sets a correlation's own variables first and its local ones after
 (`EventHandlerImpl.java:56-70`), where the kernel writes the own ones outward when the firing completes, after the local
-ones, so a name in both is refused rather than given the opposite value (`delivery-variables-target-clash`). -/
+ones, so a name in both is refused rather than given the opposite value (`delivery-variables-target-clash`). A delivery
+on the unspecified channel carries no variables: CIB resumes an addressless Receive Task by an execution signal, whose
+variables the profile leaves out (CIB-INT-0004). -/
 def delivered (ctx : Ctx) (data : DeliveryInput) (state : State) : Except Failure (OpenItem × Fired) :=
   let carries := match data.trigger with
     | .message _ => ctx.program.options.deliveryVariables == .installs
@@ -28,8 +30,11 @@ def delivered (ctx : Ctx) (data : DeliveryInput) (state : State) : Except Failur
   let otherTargets := !data.localVariables.isEmpty || !data.triggeredScopeVariables.isEmpty
   if !data.variables.isEmpty && !carries then .error (.rejected "delivery-variables-not-admitted") else
   match data.trigger with
-  | .message _ =>
+  | .message channel =>
     if otherTargets && !carries then .error (.rejected "delivery-variables-not-admitted") else
+    if channel.messageId.isNone && (otherTargets || !data.variables.isEmpty) then
+      -- dynamic-only(interpretation CIB-INT-0004): a delivery's lists are its caller's
+      .error (.unsupported "delivery-variables-unspecified-message") else
     match item? ctx state data.occurrence (·.channel) with
     | none => .error (.rejected "unknown-message-subscription")
     | some item =>

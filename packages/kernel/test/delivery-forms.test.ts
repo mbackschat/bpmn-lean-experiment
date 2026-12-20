@@ -15,7 +15,7 @@ import { admit, decodeProgram, rootScope, runPopulation, step, stimulusFromJson,
 import type { Program, State } from "@bpmn-lean/kernel";
 
 import {
-  activity, base, boundary, catchEvent, end, flow, mapping, message, receiveWork, scope, signal, start, subscription, task, text,
+  activity, base, boundary, catchEvent, end, flow, loop, mapping, message, receiveWork, scope, signal, start, subscription, task, text,
   userWork, variable, wired, withOptions,
 } from "./admission-refusal-support.ts";
 import type { Json } from "./admission-refusal-support.ts";
@@ -128,6 +128,26 @@ test("an interrupting boundary on the host's last path sets its triggered-scope 
   const program = bounded(true, framing);
   const after = committedState(deliver(program, "B", messageTrigger, { localVariables: note, triggeredScopeVariables: marked }));
   assert.deepEqual(rootValues(after), { t: { tag: "string", value: "T" } });
+});
+
+// CIB-INT-0004: CIB resumes an addressless Receive Task by an execution signal whose variables the profile leaves out,
+// so a delivery on the unspecified channel carries none, under every list; the empty delivery still resumes the task.
+test("a delivery on the unspecified Message channel refuses every variable list", () => {
+  const unspecified = { kind: "message", channel: { kind: "unspecifiedMessage" } };
+  const addressless = admitted(withOptions(task(activity("T", receiveWork()))(base()), framing));
+  const refusal = refused("unsupported", "delivery-variables-unspecified-message");
+  assert.deepEqual(deliver(addressless, "T", unspecified, { localVariables: note }), refusal);
+  assert.deepEqual(deliver(addressless, "T", unspecified, { variables: note }), refusal);
+  assert.deepEqual(deliver(addressless, "T", unspecified, { triggeredScopeVariables: note }), refusal);
+  assert.ok(deliver(addressless, "T", unspecified, {}).ok);
+  const looping = admitted(withOptions(task(activity("T", receiveWork(), {
+    multiInstance: loop({ mode: "parallel", outputDataItem: null }),
+  }))(base()), framing));
+  const items = [{ name: "items", value: { kind: "stringList", value: ["a", "b"] } }];
+  const begun = committedState(step(looping, null, stimulus({ kind: "start", instanceId: "I", variables: items })));
+  assert.deepEqual(step(looping, begun, stimulus({
+    kind: "deliver", occurrence: { processInstanceId: "I", elementId: "T", activation: 2 }, trigger: unspecified, localVariables: note,
+  })), refusal);
 });
 
 test("a non-interrupting boundary keeps its local values in the host's frame and refuses triggered-scope ones beside the host", () => {

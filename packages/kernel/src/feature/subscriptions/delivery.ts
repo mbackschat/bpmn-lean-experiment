@@ -43,7 +43,8 @@ import { admitValues, ctxFrameWrite, ctxLastPath, ctxRequireMappings, itemOf, ty
  * receiver's (`firedTargets` below). CIB sets a correlation's own variables first and its local
  * ones after (`EventHandlerImpl.java:56-70`), where the kernel writes the own ones outward when the firing completes,
  * after the local ones, so a name in both is refused rather than given the opposite value
- * (`delivery-variables-target-clash`).
+ * (`delivery-variables-target-clash`). A delivery on the unspecified channel carries no variables: CIB resumes an
+ * addressless Receive Task by an execution signal, whose variables the profile leaves out (CIB-INT-0004).
  */
 export function delivered(ctx: Ctx, data: DeliveryInput, state: State): Result<readonly [OpenItem, Fired]> {
   const carries = data.trigger.tag === DeliveryTriggerTag.Message
@@ -54,6 +55,10 @@ export function delivered(ctx: Ctx, data: DeliveryInput, state: State): Result<r
   switch (data.trigger.tag) {
     case DeliveryTriggerTag.Message: {
       if (otherTargets && !carries) return failed(FailureTag.Rejected, "delivery-variables-not-admitted");
+      if (data.trigger.channel.messageId === null && (otherTargets || data.variables.length > 0)) {
+        // dynamic-only(interpretation CIB-INT-0004): a delivery's lists are its caller's
+        return failed(FailureTag.Unsupported, "delivery-variables-unspecified-message");
+      }
       const item = itemOf(ctx, state, data.occurrence, (view) => view.channel);
       if (item === null) return failed(FailureTag.Rejected, "unknown-message-subscription");
       const targeted = [...data.localVariables, ...data.triggeredScopeVariables];
