@@ -67,9 +67,15 @@ type Json = Record<string, unknown>;
 const sink = process.env["KERNEL_LEAN_PAIRS"];
 const recorded = new Set<string>();
 let currentTest = "<module>";
+/**
+ * Whether this process runs a test file. A program a test spawns (the cost witness, the key-order cases) imports this
+ * helper too, and `beforeEach` there would start node:test's harness, whose report on exit corrupts the JSON the program
+ * writes to its parent (stack55's Verify run 50578901600); such a program records under its own file name instead.
+ */
+const runsTestFile = /\.(?:[a-z-]+-)?test\.ts$/u.test(process.argv[1] ?? "");
 if (sink !== undefined) {
   mkdirSync(sink, { recursive: true });
-  beforeEach((context) => { currentTest = context.fullName; });
+  if (runsTestFile) beforeEach((context) => { currentTest = context.fullName; });
 }
 
 /** The TypeScript answer to a batch case, in the form `kernelRun --batch` prints it. */
