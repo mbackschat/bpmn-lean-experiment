@@ -489,7 +489,7 @@ const valueKinds: ReadonlyMap<string, (json: unknown) => Decoded<Value>> = new M
       const digest = string.decode(objValD(json, "digest"));
       if (!digest.ok) return digest;
       return mapDecoded(nat.decode(objValD(json, "size")), (size): Value =>
-        ({ tag: ValueTag.Opaque, type: type.value, digest: digest.value, size }));
+        ({ tag: ValueTag.Opaque, value: { type: type.value, digest: digest.value, size } }));
     },
   ],
 ]);
@@ -519,7 +519,7 @@ function valueToJson(value: Value): JsonValue {
     case ValueTag.Map:
       return { kind: "map", value: value.entries.map(entryToJson) };
     case ValueTag.Opaque:
-      return { kind: "opaque", type: value.type, digest: value.digest, size: value.size };
+      return { kind: "opaque", type: value.value.type, digest: value.value.digest, size: value.value.size };
   }
   return assertNever(value);
 }

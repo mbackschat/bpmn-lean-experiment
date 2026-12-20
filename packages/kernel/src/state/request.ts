@@ -50,7 +50,8 @@ export function valueIdentical(left: Value, right: Value): boolean {
     case ValueTag.Map:
       return right.tag === left.tag && bindingsIdentical(left.entries, right.entries);
     case ValueTag.Opaque:
-      return right.tag === left.tag && right.type === left.type && right.digest === left.digest && right.size === left.size;
+      return right.tag === left.tag && right.value.type === left.value.type && right.value.digest === left.value.digest &&
+        right.value.size === left.value.size;
   }
   return assertNever(left);
 }

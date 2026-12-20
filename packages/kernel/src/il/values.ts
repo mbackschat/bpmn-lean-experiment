@@ -72,8 +72,8 @@ export function valueBytes(value: Value): number | null {
     }
     case ValueTag.Opaque:
       // The digest and size, never the content, which the host holds and bounds (CIB stores a value of any size).
-      return shellBytes("{\"kind\":\"opaque\",\"type\":,\"digest\":,\"size\":}") + stringBytes(value.type) +
-        stringBytes(value.digest) + utf8ByteSize(String(value.size));
+      return shellBytes("{\"kind\":\"opaque\",\"type\":,\"digest\":,\"size\":}") + stringBytes(value.value.type) +
+        stringBytes(value.value.digest) + utf8ByteSize(String(value.value.size));
   }
   return assertNever(value);
 }
@@ -146,7 +146,7 @@ function domainNodes(bounds: Bounds, value: Value, depth: number): number | null
         ? memberNodes(bounds, value.entries.map(([, member]) => member), depth + 1)
         : null;
     case ValueTag.Opaque:
-      return utf8ByteSize(value.digest) <= bounds.textBytes ? 1 : null;
+      return utf8ByteSize(value.value.digest) <= bounds.textBytes ? 1 : null;
   }
   return assertNever(value);
 }

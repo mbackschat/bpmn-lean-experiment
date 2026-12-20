@@ -118,11 +118,14 @@ export type Value =
   | { readonly tag: ValueTag.List; readonly items: readonly Value[] }
   | { readonly tag: ValueTag.Map; readonly entries: readonly (readonly [string, Value])[] }
   /**
-   * A File, Bytes, JSON or XML value by its type, its content's digest and its content's size in bytes. The host holds
-   * the content and no kernel site reads it: a site that expects a kind takes it as another Java object, as it takes a
-   * List or a Map, and a read of its content is refused (`value-opaque`, CIB-LIM-0196).
+   * A File, Bytes, JSON or XML value (`OpaqueValue`). The host holds the content and no kernel site reads it: a site that
+   * expects a kind takes it as another Java object, as it takes a List or a Map, and a read of its content is refused
+   * (`value-opaque`, CIB-LIM-0196).
    */
-  | { readonly tag: ValueTag.Opaque; readonly type: OpaqueType; readonly digest: string; readonly size: number };
+  | { readonly tag: ValueTag.Opaque; readonly value: OpaqueValue };
+
+/** Lean's `OpaqueValue`: an opaque value's type, its content's digest and its content's size in bytes. */
+export type OpaqueValue = { readonly type: OpaqueType; readonly digest: string; readonly size: number };
 
 /** The untyped null (`.null .untyped` in Lean), the null every source but a typed one writes. */
 export const untypedNull: Value = { tag: ValueTag.Null };

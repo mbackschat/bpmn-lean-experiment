@@ -64,10 +64,10 @@ test("the codec refuses an unknown opaque type, a size past 2^53 − 1 and a mis
 
 test("a Start installs an opaque value at any depth, kept as its type, digest and size", () => {
   for (const type of ["file", "bytes", "json", "xml"]) {
-    assert.deepEqual(payloadOf(startWith(userTask(), opaque(type))), { tag: "opaque", type, digest: "sha256:00", size: 12 });
+    assert.deepEqual(payloadOf(startWith(userTask(), opaque(type))), { tag: "opaque", value: { type, digest: "sha256:00", size: 12 } });
   }
   assert.deepEqual(payloadOf(startWith(userTask(), map(["doc", opaque("file")]))),
-    { tag: "map", entries: [["doc", { tag: "opaque", type: "file", digest: "sha256:00", size: 12 }]] });
+    { tag: "map", entries: [["doc", { tag: "opaque", value: { type: "file", digest: "sha256:00", size: 12 } }]] });
 });
 
 test("the domain counts an opaque value's wire bytes, never its content's size", () => {
