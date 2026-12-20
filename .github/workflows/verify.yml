@@ -947,6 +947,9 @@ jobs:
     # Derived by the classify job from `scripts/pipeline-budget.ts` (scenario count × the per-scenario bound, plus
     # setup), so a pathological run ends as that budget failure; the bound itself is unchanged.
     timeout-minutes: ${{ fromJSON(needs.changes.outputs.pipeline_minutes) }}
+    permissions:
+      contents: read
+      actions: read
     steps:
       - name: Record the job's start
         run: echo "JOB_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
@@ -1025,6 +1028,17 @@ jobs:
 
       - name: Require clean committed HEAD
         run: node scripts/clean-committed-head.ts
+
+      # The pipeline compares the kernel with the retained answers, so a replay's own run compares the new set.
+      - name: Download the replaced CIB evidence
+        if: github.event_name == 'workflow_dispatch' && inputs.replace_cib_evidence == true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --pattern 'replaced-cib-evidence-*' --dir "$RUNNER_TEMP/replaced-cib-evidence"
+
+      - name: Install the replaced CIB evidence
+        if: github.event_name == 'workflow_dispatch' && inputs.replace_cib_evidence == true
+        run: node scripts/cib-evidence-shards.ts install "$RUNNER_TEMP/replaced-cib-evidence"
 
       - name: Verify integration pipeline
         env:

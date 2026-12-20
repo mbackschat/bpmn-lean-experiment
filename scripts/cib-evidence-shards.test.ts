@@ -204,16 +204,20 @@ test("the hosted replay runs one bounded job per shard and verifies the runtime 
     "every shard uploads its own staged evidence under its own artifact name",
   );
 
-  // Both jobs that read retained evidence verify it after any replay installed the new set (the differential suite left
+  // Every job that reads retained evidence verifies it after any replay installed the new set (the differential suite left
   // the runtime job, which ran at 90-99% of its 20-minute limit in Verify runs 47607848918-47616223239, ENGINEERING-POLICY:55).
-  for (const [job, lane] of [["verify_runtime", "runtime"], ["verify_differential", "differential"]] as const) {
+  // The pipeline compares the kernel with the retained answers; without the new set a replay's own run compared none of
+  // a new witness's answers and passed (Verify runs 50634328781 and 50650836674; the next run found the disagreements).
+  for (const [job, lane] of [["verify_runtime", "runtime"], ["verify_differential", "differential"], ["verify_pipeline", "pipeline"]] as const) {
     const runtime = jobBlock(workflow, job);
-    assert.match(runtime, /^ {4}needs:\n {6}- changes\n {6}- replace_cib_evidence$/mu);
-    assert.match(
-      runtime,
-      /^ {4}if: needs\.changes\.outputs\.product1 == 'true' && !cancelled\(\) && \(needs\.replace_cib_evidence\.result == 'success' \|\| needs\.replace_cib_evidence\.result == 'skipped'\)$/mu,
-      `a failed or cancelled replay never lets ${job} pass; a skipped one means no replay was requested`,
-    );
+    if (job !== "verify_pipeline") {
+      assert.match(runtime, /^ {4}needs:\n {6}- changes\n {6}- replace_cib_evidence$/mu);
+      assert.match(
+        runtime,
+        /^ {4}if: needs\.changes\.outputs\.product1 == 'true' && !cancelled\(\) && \(needs\.replace_cib_evidence\.result == 'success' \|\| needs\.replace_cib_evidence\.result == 'skipped'\)$/mu,
+        `a failed or cancelled replay never lets ${job} pass; a skipped one means no replay was requested`,
+      );
+    } else assert.match(runtime, /^ {6}- verify_runtime$/mu, "the pipeline runs after the runtime job, so after the replay it waits for");
     assert.doesNotMatch(runtime, /replace:cib-evidence/u, `${job} never replays evidence itself`);
     const verify = `run: ./scripts/verify.sh ${lane}`;
     assert.equal(runtime.split(verify).length - 1, 1, `${job} runs its lane once`);
