@@ -4,9 +4,9 @@
  * It owns dispatch on element kind, event role, input kind, signal and continuation, the one completion pipeline, and
  * the order in which hooks run. An input's own transition comes first, then the closure: hand the next signal to its
  * hook; else route the next token to the element at the end of its flow, or dispatch the deferred begin it is as its
- * `begin` signal; else complete one idle scope occurrence; until none is left. A closure that does not settle within
- * `closureBound` steps, or whose steps together run over more than `closureWorkBound` state entries, is `unsupported`,
- * never silently truncated. Each of those is one micro-step and appends one `Transition` to the journal; a completion
+ * `begin` signal; else complete one idle scope occurrence; until none is left. A closure that would run a unit beyond
+ * `closureBound` units after the input's own micro-step, or beyond `closureWorkBound` state entries its units scan
+ * together (`step/budget.ts`), is `unsupported`, never silently truncated. Each of those is one micro-step and appends one `Transition` to the journal; a completion
  * that is the only signal a micro-step enqueued runs inside that micro-step, so a pass-through element begins and
  * completes in one transition.
  *
@@ -31,7 +31,7 @@ import {
 import {
   CauseTag, ContinuationTag, FailureTag, FiredTag, InputTag,
   InstanceStatus, instanceStatusEndMark, instanceStatusIsRunning, LeaveTag, ListenerEvent, SignalTag, Terminal, TokenTag, WriteRule, WriteSourceTag, beginOccurrence, beginRequest,
-  queueBatch, committed, emptyDraft, entryCount, failed, failedWith, idle, initial, keyOf, localScope, occurrenceOf, recordEnd, reserve, root, signal as enqueue, startReserved, type BeginRequest,
+  queueBatch, committed, emptyDraft, failed, failedWith, idle, initial, keyOf, localScope, occurrenceOf, recordEnd, reserve, root, signal as enqueue, startReserved, type BeginRequest,
   type Binding, type Cause, type Fired, type Input, type Token, type InstanceFailure, type Leave, type Occurrence, type OpenItem, type Outcome,
   type Result, type ScopeOccurrence, type ScopeOccurrenceId, type Signal, type StartInput, type State,
   SemanticCause, semanticFailure, itemAt, openKindView, type OccurrenceId, compareUnitKey, idleUnit, occurrenceIdParts, orderedErase, orderedGet, orderedHas,
@@ -60,6 +60,7 @@ import { queueReleases, releaseHeld } from "./step/release.js";
 import { begin, beginActs, bodyLoop, listenEnd, offerCaught, takeFlow } from "./step/begin.js";
 import { resolveOutputs } from "./step/outputs.js";
 import { beginRoot } from "./step/root.js";
+import { closureBound, closureWorkBound, spend } from "./step/budget.js";
 
 /** The name a transition records for a signal: its tag, which spells the Lean constructor. */
 export function signalName(next: Signal): string {
@@ -360,12 +361,6 @@ function completeIdleScope(hooks: Hooks, ctx: Ctx, scope: ScopeOccurrence, state
   return assertNever(element);
 }
 
-/** Lean's `closureBound`: the micro-steps an input's closure runs at most, its program's `Bounds.closureSteps` (O-T65). */
-export const closureBound = (ctx: Ctx): number => ctx.program.options.bounds.closureSteps;
-
-/** Lean's `closureWorkBound`: the state entries (`entryCount`) a closure may run over together, `Bounds.closureWork`. */
-export const closureWorkBound = (ctx: Ctx): number => ctx.program.options.bounds.closureWork;
-
 /**
  * Lean's `nextIndexed`: the token the closure moves next, read off the token schedule index `queue` (DC21), and the index
  * without the places of tokens gone it skipped: the oldest under `BranchSchedule.orderInvariant`, whose admitted models
@@ -456,9 +451,6 @@ function settle(hooks: Hooks, ctx: Ctx, bound: number, opening: State, start: St
   let batch: UnitKey | null = null;
   let round: readonly SlotKey[] = [];
   for (let fuel = bound; ; fuel -= 1) {
-    if (fuel === 0) return failed(FailureTag.Unsupported, "closure-bound"); // dynamic-only(capacity CIB-LIM-0016): a closure's length depends on the run
-    work -= entryCount(state);
-    if (work < 0) return failed(FailureTag.Unsupported, "closure-bound"); // dynamic-only(capacity CIB-LIM-0016): so does its size
     const schedule = ctx.program.options.branchSchedule;
     if (!instanceStatusIsRunning(state.status)) return orderJournal(schedule, opening, state, log);
     // every unit's body orders the closure's pending positions by the units `log` records (DC13)
@@ -478,13 +470,8 @@ function settle(hooks: Hooks, ctx: Ctx, bound: number, opening: State, start: St
         : ready !== undefined ? { tag: EnabledTag.Idle, scope: ready } : undefined;
     }
     batch = chosen !== undefined && next?.tag === EnabledTag.Signal ? next.batch : null;
-    let stepped: Outcome;
-    let ran: UnitKey;
-    if (next !== undefined) {
-      const run = runEnabled(hooks, body, next, state);
-      if (run === null) return semanticFailure(SemanticCause.Invariant, "idle-unit-unkeyed");
-      [ran, stepped] = run;
-    } else {
+    let slot: SlotKey | undefined;
+    if (next === undefined) {
       if (!firing) {
         const [ready, kept] = readyIndexed(hooks, body, log, state, offers);
         offers = kept;
@@ -492,14 +479,25 @@ function settle(hooks: Hooks, ctx: Ctx, bound: number, opening: State, start: St
         round = ready.value;
       }
       round = drawnRound(choice, fuel, round);
-      const slot = round[0];
-      if (slot === undefined) {
-        if (!idle(state, root) || orderedSize(state.queuedSignals) > 0) return orderJournal(schedule, opening, state, log);
-        const finish = unitRoot({ tag: UnitRootTag.Idle, scope: root });
-        const finished = microStep(hooks, body, finish, { tag: CauseTag.Idle, scope: root }, null, root,
-          (current) => committed(endInstance(body, InstanceStatus.Completed, null, current)), state);
-        return finished.ok ? orderJournal(schedule, opening, finished.value, runRecord(log, finish)) : finished;
-      }
+      slot = round[0];
+      if (slot === undefined && (!idle(state, root) || orderedSize(state.queuedSignals) > 0)) return orderJournal(schedule, opening, state, log);
+    }
+    // A unit runs: the signal, token or idle check picked, the instance's completion or the round's next join.
+    const spent = spend(fuel, work, state);
+    if (!spent.ok) return failedWith(spent.failure);
+    work = spent.value;
+    let stepped: Outcome;
+    let ran: UnitKey;
+    if (next !== undefined) {
+      const run = runEnabled(hooks, body, next, state);
+      if (run === null) return semanticFailure(SemanticCause.Invariant, "idle-unit-unkeyed");
+      [ran, stepped] = run;
+    } else if (slot === undefined) {
+      const finish = unitRoot({ tag: UnitRootTag.Idle, scope: root });
+      const finished = microStep(hooks, body, finish, { tag: CauseTag.Idle, scope: root }, null, root,
+        (current) => committed(endInstance(body, InstanceStatus.Completed, null, current)), state);
+      return finished.ok ? orderJournal(schedule, opening, finished.value, runRecord(log, finish)) : finished;
+    } else {
       round = round.slice(1);
       const fired = fireJoin(hooks, body, slot, state);
       if (!fired.ok) return failedWith(fired.failure);

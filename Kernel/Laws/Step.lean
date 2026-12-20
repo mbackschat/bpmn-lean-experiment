@@ -13,6 +13,7 @@ public import Kernel.Laws.Step.Offer
 public import Kernel.Laws.Step.Finish
 public import Kernel.Laws.Step.Begin
 public import Kernel.Laws.Step.Listens
+public import Kernel.Laws.Step.Budget
 import all Kernel.Step
 
 /-! # Laws of the step function
@@ -145,51 +146,57 @@ theorem settle_entry {hooks : Hooks} {ctx : Ctx} {fuel work : Nat} {log : RunLog
             fireJoin hooks (settleCtx ctx log state) slot state = .ok (unit, after)) ∨
           round = [] ∧ later = [] ∧ ∃ enabled, Picked ctx log state enabled ∧
             runEnabled hooks (settleCtx ctx log state) enabled state = .ok (unit, after))) := by
-  cases fuel with
-  | zero => simp [settle] at ran
-  | succ fuel =>
-    unfold settle at ran
-    rw [← emptied] at ran
-    dsimp only at ran
-    split at ran
-    · simp at ran
-    split at ran
-    · cases ran; exact .inl ⟨rfl, .inl (by simpa using ‹(!state.status.isRunning) = true›)⟩
-    have running : state.status = .running := by simpa using ‹¬(!state.status.isRunning) = true›
-    split at ran
-    · obtain ⟨⟨unit, mid⟩, fired, ran⟩ := bind_ok ran
-      exact .inr ⟨unit, mid, closureStep_join running fired, .inr ⟨_, _, _, rfl, ran, .inl ⟨_, .inl rfl, fired⟩⟩⟩
-    split at ran
-    · obtain ⟨mid, stepped, ran⟩ := bind_ok ran
-      exact .inr ⟨_, mid, .signal running (by assumption) stepped, .inr ⟨_, _, _, rfl, ran, .inr ⟨rfl, rfl, .signal _ _ _,
-        ⟨rfl, by assumption⟩, by simp only [runEnabled, stepped]; rfl⟩⟩⟩
+  unfold settle at ran
+  rw [← emptied] at ran
+  dsimp only at ran
+  split at ran
+  · cases ran; exact .inl ⟨rfl, .inl (by simpa using ‹(!state.status.isRunning) = true›)⟩
+  have running : state.status = .running := by simpa using ‹¬(!state.status.isRunning) = true›
+  split at ran
+  · obtain ⟨_, more, ran⟩ := spend_ok ran
+    cases fuel <;> cases more
+    obtain ⟨⟨unit, mid⟩, fired, ran⟩ := bind_ok ran
+    exact .inr ⟨unit, mid, closureStep_join running fired, .inr ⟨_, _, _, rfl, ran, .inl ⟨_, .inl rfl, fired⟩⟩⟩
+  split at ran
+  · obtain ⟨_, more, ran⟩ := spend_ok ran
+    cases fuel <;> cases more
+    obtain ⟨mid, stepped, ran⟩ := bind_ok ran
+    exact .inr ⟨_, mid, .signal running (by assumption) stepped, .inr ⟨_, _, _, rfl, ran, .inr ⟨rfl, rfl, .signal _ _ _,
+      ⟨rfl, by assumption⟩, by simp only [runEnabled, stepped]; rfl⟩⟩⟩
+  · split at ran
+    · obtain ⟨_, more, ran⟩ := spend_ok ran
+      cases fuel <;> cases more
+      obtain ⟨mid, stepped, ran⟩ := bind_ok ran
+      exact .inr ⟨_, mid, .token running (by assumption) (by assumption) stepped, .inr ⟨_, _, _, rfl, ran,
+        .inr ⟨rfl, rfl, .token _ _, ⟨by assumption, by assumption⟩, by simp only [runEnabled, stepped]; rfl⟩⟩⟩
     · split at ran
-      · obtain ⟨mid, stepped, ran⟩ := bind_ok ran
-        exact .inr ⟨_, mid, .token running (by assumption) (by assumption) stepped, .inr ⟨_, _, _, rfl, ran,
-          .inr ⟨rfl, rfl, .token _ _, ⟨by assumption, by assumption⟩, by simp only [runEnabled, stepped]; rfl⟩⟩⟩
-      · split at ran
-        · split at ran
-          · simp at ran
-          · obtain ⟨mid, stepped, ran⟩ := bind_ok ran
-            exact .inr ⟨_, mid, .idle running (by assumption) (by assumption) (by assumption) (by assumption) stepped,
-              .inr ⟨_, _, _, rfl, ran, .inr ⟨rfl, rfl, .idle _, ⟨by assumption, by assumption, by assumption⟩, by
-                rename_i keyed _
-                simp only [runEnabled, keyed, stepped]; rfl⟩⟩⟩
-        · obtain ⟨found, offered, ran⟩ := bind_ok ran
+      · obtain ⟨_, more, ran⟩ := spend_ok ran
+        cases fuel <;> cases more
+        split at ran
+        · simp at ran
+        · obtain ⟨mid, stepped, ran⟩ := bind_ok ran
+          exact .inr ⟨_, mid, .idle running (by assumption) (by assumption) (by assumption) (by assumption) stepped,
+            .inr ⟨_, _, _, rfl, ran, .inr ⟨rfl, rfl, .idle _, ⟨by assumption, by assumption, by assumption⟩, by
+              rename_i keyed _
+              simp only [runEnabled, keyed, stepped]; rfl⟩⟩⟩
+      · obtain ⟨found, offered, ran⟩ := bind_ok ran
+        split at ran
+        · obtain ⟨_, more, ran⟩ := spend_ok ran
+          cases fuel <;> cases more
+          obtain ⟨⟨unit, mid⟩, fired, ran⟩ := bind_ok ran
+          exact .inr ⟨unit, mid, closureStep_join running fired, .inr ⟨_, _, _, rfl, ran,
+            .inl ⟨_, .inr ⟨rfl, by assumption, by assumption, by assumption, offered⟩, fired⟩⟩⟩
+        · have quiet : Quiescent hooks ctx log state := ⟨by assumption, by assumption, by assumption, offered⟩
           split at ran
-          · obtain ⟨⟨unit, mid⟩, fired, ran⟩ := bind_ok ran
-            exact .inr ⟨unit, mid, closureStep_join running fired, .inr ⟨_, _, _, rfl, ran,
-              .inl ⟨_, .inr ⟨rfl, by assumption, by assumption, by assumption, offered⟩, fired⟩⟩⟩
-          · have quiet : Quiescent hooks ctx log state := ⟨by assumption, by assumption, by assumption, offered⟩
-            split at ran
-            · obtain ⟨mid, stepped, ran⟩ := bind_ok ran
-              cases ran
-              have idle := ‹(state.idle State.root && state.queuedSignals.isEmpty) = true›
-              simp only [Bool.and_eq_true] at idle
-              exact .inr ⟨_, mid, .finish running quiet.1 quiet.2.1 quiet.2.2.1 offered idle.1 idle.2 stepped,
-                .inl ⟨rfl, rfl, rfl, quiet, idle.1, idle.2, stepped⟩⟩
-            · cases ran
-              exact .inl ⟨rfl, .inr ⟨rfl, quiet, by simpa using ‹¬(state.idle State.root && state.queuedSignals.isEmpty) = true›⟩⟩
+          · obtain ⟨_, _, ran⟩ := spend_ok ran
+            obtain ⟨mid, stepped, ran⟩ := bind_ok ran
+            cases ran
+            have idle := ‹(state.idle State.root && state.queuedSignals.isEmpty) = true›
+            simp only [Bool.and_eq_true] at idle
+            exact .inr ⟨_, mid, .finish running quiet.1 quiet.2.1 quiet.2.2.1 offered idle.1 idle.2 stepped,
+              .inl ⟨rfl, rfl, rfl, quiet, idle.1, idle.2, stepped⟩⟩
+          · cases ran
+            exact .inl ⟨rfl, .inr ⟨rfl, quiet, by simpa using ‹¬(state.idle State.root && state.queuedSignals.isEmpty) = true›⟩⟩
 
 /-- **A closure fails on a bound, or at an entry of its loop as the unit it runs there does.** -/
 theorem settle_error {hooks : Hooks} {ctx : Ctx} {failure : Failure} : ∀ {fuel work : Nat} {log : RunLog}
@@ -198,9 +205,8 @@ theorem settle_error {hooks : Hooks} {ctx : Ctx} {failure : Failure} : ∀ {fuel
       Enters hooks ctx log round { entered with reporting := [] } log' round' state ∧ state.status = .running ∧
         EntryFails hooks ctx log' round' state failure := by
   intro fuel
-  induction fuel with
-  | zero => intro _ _ _ _ ran; simp only [settle] at ran; cases ran; exact .inl rfl
-  | succ fuel ih =>
+  induction fuel using Nat.strongRecOn with
+  | ind fuel ih =>
     intro work log round entered ran
     unfold settle at ran
     generalize ({ entered with reporting := [] } : State) = state at ran ⊢
@@ -208,39 +214,45 @@ theorem settle_error {hooks : Hooks} {ctx : Ctx} {failure : Failure} : ∀ {fuel
     have stops (running : state.status = .running) (fails : EntryFails hooks ctx log round state failure) :
         ∃ log' round' s, Enters hooks ctx log round state log' round' s ∧ State.status s = .running ∧
           EntryFails hooks ctx log' round' s failure := ⟨_, _, _, .refl _ _ _, running, fails⟩
-    have goes {work : Nat} {later : List SlotKey} {unit : UnitKey} {mid : State}
+    have goes {fuel' work : Nat} {later : List SlotKey} {unit : UnitKey} {mid : State} (fewer : fuel' < fuel)
         (enter : ∀ {log' round' s}, Enters hooks ctx (log.record unit) later { mid with reporting := [] } log' round' s →
           Enters hooks ctx log round state log' round' s)
-        (ran : settle hooks ctx fuel work (log.record unit) later mid = .error failure) :
+        (ran : settle hooks ctx fuel' work (log.record unit) later mid = .error failure) :
         failure = .unsupported "closure-bound" ∨ ∃ log' round' s, Enters hooks ctx log round state log' round' s ∧
           State.status s = .running ∧ EntryFails hooks ctx log' round' s failure :=
-      (ih ran).imp id fun ⟨log', round', s, rest⟩ => ⟨log', round', s, enter rest.1, rest.2⟩
+      (ih fuel' fewer ran).imp id fun ⟨log', round', s, rest⟩ => ⟨log', round', s, enter rest.1, rest.2⟩
     dsimp only at ran
-    split at ran
-    · cases ran; exact .inl rfl
     split at ran
     · cases ran
     have running : state.status = .running := by simpa using ‹¬(!state.status.isRunning) = true›
     split at ran
-    · rcases bind_error ran with fails | ⟨⟨unit, mid⟩, fired, ran⟩
+    · refine spend_error_or ran fun _ more ran => ?_
+      cases fuel <;> cases more
+      rcases bind_error ran with fails | ⟨⟨unit, mid⟩, fired, ran⟩
       · exact .inr (stops running (.join (.inl rfl) fails))
-      · exact goes (.join running (.inl rfl) fired) ran
+      · exact goes (Nat.lt_succ_self _) (.join running (.inl rfl) fired) ran
     split at ran
     · rename_i first
+      refine spend_error_or ran fun _ more ran => ?_
+      cases fuel <;> cases more
       rcases bind_error ran with fails | ⟨mid, stepped, ran⟩
       · exact .inr (stops running (.pick (enabled := .signal _ _ _) ⟨rfl, first⟩ (by simp only [runEnabled, fails]; rfl)))
-      · exact goes (.pick (enabled := .signal _ _ _) running ⟨rfl, first⟩ (.signal running first stepped)
+      · exact goes (Nat.lt_succ_self _) (.pick (enabled := .signal _ _ _) running ⟨rfl, first⟩ (.signal running first stepped)
           (by simp only [runEnabled, stepped]; rfl)) ran
     · rename_i unsignalled
       split at ran
       · rename_i next
+        refine spend_error_or ran fun _ more ran => ?_
+        cases fuel <;> cases more
         rcases bind_error ran with fails | ⟨mid, stepped, ran⟩
         · exact .inr (stops running (.pick (enabled := .token _ _) ⟨unsignalled, next⟩ (by simp only [runEnabled, fails]; rfl)))
-        · exact goes (.pick (enabled := .token _ _) running ⟨unsignalled, next⟩ (.token running unsignalled next stepped)
-            (by simp only [runEnabled, stepped]; rfl)) ran
+        · exact goes (Nat.lt_succ_self _) (.pick (enabled := .token _ _) running ⟨unsignalled, next⟩
+            (.token running unsignalled next stepped) (by simp only [runEnabled, stepped]; rfl)) ran
       · rename_i untokened
         split at ran
         · rename_i idle
+          refine spend_error_or ran fun _ more ran => ?_
+          cases fuel <;> cases more
           split at ran
           · rename_i unkeyed
             cases ran
@@ -250,18 +262,21 @@ theorem settle_error {hooks : Hooks} {ctx : Ctx} {failure : Failure} : ∀ {fuel
             rcases bind_error ran with fails | ⟨mid, stepped, ran⟩
             · exact .inr (stops running (.pick (enabled := .idle _) ⟨unsignalled, untokened, idle⟩ (by
                 simp only [runEnabled, keyed, fails]; rfl)))
-            · exact goes (.pick (enabled := .idle _) running ⟨unsignalled, untokened, idle⟩
+            · exact goes (Nat.lt_succ_self _) (.pick (enabled := .idle _) running ⟨unsignalled, untokened, idle⟩
                 (.idle running unsignalled untokened idle keyed stepped) (by simp only [runEnabled, keyed, stepped]; rfl)) ran
         · rename_i unidle
           rcases bind_error ran with fails | ⟨found, offered, ran⟩
           · exact .inr (stops running (.ready fails))
           · split at ran
             · have fires : Fires hooks ctx log [] state (_ :: _) := .inr ⟨rfl, unsignalled, untokened, unidle, offered⟩
+              refine spend_error_or ran fun _ more ran => ?_
+              cases fuel <;> cases more
               rcases bind_error ran with fails | ⟨⟨unit, mid⟩, fired, ran⟩
               · exact .inr (stops running (.join fires fails))
-              · exact goes (.join running fires fired) ran
+              · exact goes (Nat.lt_succ_self _) (.join running fires fired) ran
             · split at ran
-              · rcases bind_error ran with fails | ⟨_, _, ran⟩
+              · refine spend_error_or ran fun _ _ ran => ?_
+                rcases bind_error ran with fails | ⟨_, _, ran⟩
                 · exact .inr (stops running (.finish ⟨unsignalled, untokened, unidle, offered⟩ fails))
                 · cases ran
               · cases ran
@@ -277,16 +292,15 @@ theorem settle_induction_log {hooks : Hooks} {ctx : Ctx} (invariant : RunLog →
     ∀ (fuel work : Nat) (log : RunLog) (round : List SlotKey) (state : State) (after : State × RunLog), invariant log state →
       settle hooks ctx fuel work log round state = .ok after → invariant after.2 after.1 := by
   intro fuel
-  induction fuel with
-  | zero => intro work log round state after _ ran; simp [settle] at ran
-  | succ fuel ih =>
+  induction fuel using Nat.strongRecOn with
+  | ind fuel ih =>
     intro work log round entered after entering ran
     have holds := cleared _ _ entering
     rcases settle_entry rfl ran with ⟨rfl, _⟩ | ⟨unit, mid, stepped, ⟨_, rfl, _⟩ | ⟨_, _, _, next⟩⟩
     · exact holds
     · exact preserved _ _ _ _ holds stepped
-    · obtain ⟨more, ran, _⟩ := next
-      cases more; exact ih _ _ _ _ _ (preserved _ _ _ _ holds stepped) ran
+    · obtain ⟨more, later, _⟩ := next
+      subst more; exact ih _ (Nat.lt_succ_self _) _ _ _ _ _ (preserved _ _ _ _ holds stepped) later
 
 /-- The induction principle of a closure: an invariant that every closure micro-step preserves, and that emptying the
 reach reports keeps, is preserved by `Step.settle`, whatever its run log, fuel and work bounds and the joins of a round it
@@ -311,9 +325,8 @@ theorem settle_ok_settled {hooks : Hooks} {ctx : Ctx} : ∀ {fuel work : Nat} {l
           (fun state => .ok (endInstance (settleCtx ctx earlier last).positionLe .completed none state)) last = .ok after.1 ∧
         after.2 = earlier.record (.ofRoot (.idle [])) := by
   intro fuel
-  induction fuel with
-  | zero => intro _ _ _ _ _ ran; simp [settle] at ran
-  | succ fuel ih =>
+  induction fuel using Nat.strongRecOn with
+  | ind fuel ih =>
     intro work log round entered after ran
     rcases settle_entry rfl ran with
       ⟨rfl, stopped | ⟨_, quiet⟩⟩ | ⟨_, _, _, ⟨rfl, rfl, _, ends⟩ | ⟨_, _, _, next⟩⟩
@@ -321,8 +334,8 @@ theorem settle_ok_settled {hooks : Hooks} {ctx : Ctx} : ∀ {fuel work : Nat} {l
     · exact .inr (.inl quiet)
     · obtain ⟨quiet, idle, unsignalled, stepped⟩ := ends
       exact .inr (.inr ⟨_, log, quiet, idle, unsignalled, stepped, rfl⟩)
-    · obtain ⟨more, ran, _⟩ := next
-      cases more; exact ih ran
+    · obtain ⟨more, later, _⟩ := next
+      subst more; exact ih _ (Nat.lt_succ_self _) later
 
 /-- `Step.nextToken` restated: the earliest queued token, or the latest under `declarationDepthFirst` once no scope
 occurrence is idle. -/
@@ -401,25 +414,30 @@ theorem settleIndexed_eq_of {hooks : Hooks} {ctx : Ctx}
       (offers : OfferQueue) (state : State), R log queue idle runs offers state →
       settleIndexed hooks ctx fuel work log round queue idle runs offers state = settle hooks ctx fuel work log round state := by
   intro fuel
-  induction fuel with
-  | zero => intros; simp [settle, settleIndexed]
-  | succ fuel ih =>
+  induction fuel using Nat.strongRecOn with
+  | ind fuel ih =>
     intro work log round queue idle runs offers state holds
+    -- both closures run a unit with one fewer left, or neither
+    have bounded : (match fuel with | 0 => none | fuel + 1 => some (settleIndexed hooks ctx fuel)) = none ↔
+        (match fuel with | 0 => none | fuel + 1 => some (settle hooks ctx fuel)) = none := by
+      cases fuel <;> simp
     unfold settle settleIndexed
     rw [unreported_eq (unreported _ _ _ _ _ _ holds)]
     dsimp only
     split
     · rfl
-    split
-    · rfl
     have running : state.status = .running := by simpa using ‹¬(!state.status.isRunning) = true›
     rw [agree _ _ _ _ _ _ holds]
     split
-    · exact bind_congr_ok fun (unit, after) ran =>
-        (settle_unreport _ _ _ _ _).symm ▸ ih _ _ _ _ _ _ _ _ (preserved _ _ _ _ _ _ _ _ holds (closureStep_join running ran))
+    · refine spend_congr bounded fun _ _ _ more more' => ?_
+      cases fuel <;> cases more <;> cases more'
+      exact bind_congr_ok fun (unit, after) ran => (settle_unreport _ _ _ _ _).symm ▸
+        ih _ (Nat.lt_succ_self _) _ _ _ _ _ _ _ _ (preserved _ _ _ _ _ _ _ _ holds (closureStep_join running ran))
     split
     · next unit signal heads =>
-      exact bind_congr_ok fun after ran => (settle_unreport _ _ _ _ _).symm ▸ ih _ _ _ _ _ _ _ _ (preserved _ _ _ _ _ _ _ _ holds (.signal running heads ran))
+      refine spend_congr bounded fun _ _ _ more more' => ?_
+      cases fuel <;> cases more <;> cases more'
+      exact bind_congr_ok fun after ran => (settle_unreport _ _ _ _ _).symm ▸ ih _ (Nat.lt_succ_self _) _ _ _ _ _ _ _ _ (preserved _ _ _ _ _ _ _ _ holds (.signal running heads ran))
     · next quiet =>
       obtain ⟨agree, kept⟩ := next log queue idle runs offers state holds running
       revert agree kept
@@ -432,8 +450,10 @@ theorem settleIndexed_eq_of {hooks : Hooks} {ctx : Ctx}
       | some pick =>
         obtain ⟨unit, token⟩ := pick
         dsimp only
-        exact bind_congr_ok fun after ran =>
-          (settle_unreport _ _ _ _ _).symm ▸ ih _ _ _ _ _ _ _ _ (preserved _ _ _ _ _ _ _ _ kept (.token running quiet chosen ran))
+        refine spend_congr bounded fun _ _ _ more more' => ?_
+        cases fuel <;> cases more <;> cases more'
+        exact bind_congr_ok fun after ran => (settle_unreport _ _ _ _ _).symm ▸
+          ih _ (Nat.lt_succ_self _) _ _ _ _ _ _ _ _ (preserved _ _ _ _ _ _ _ _ kept (.token running quiet chosen ran))
       | none =>
         dsimp only
         obtain ⟨agreeIdle, keptIdle⟩ := idleNext log queue' idle' runs offers state kept running
@@ -446,11 +466,13 @@ theorem settleIndexed_eq_of {hooks : Hooks} {ctx : Ctx}
         cases idle : idleScope? (settleCtx ctx log state) state with
         | some scope =>
           dsimp only
+          refine spend_congr bounded fun _ _ _ more more' => ?_
+          cases fuel <;> cases more <;> cases more'
           split
           · rfl
           · next unit keyed =>
-            exact bind_congr_ok fun after ran =>
-              (settle_unreport _ _ _ _ _).symm ▸ ih _ _ _ _ _ _ _ _ (preserved _ _ _ _ _ _ _ _ keptIdle (.idle running quiet chosen idle keyed ran))
+            exact bind_congr_ok fun after ran => (settle_unreport _ _ _ _ _).symm ▸
+              ih _ (Nat.lt_succ_self _) _ _ _ _ _ _ _ _ (preserved _ _ _ _ _ _ _ _ keptIdle (.idle running quiet chosen idle keyed ran))
         | none =>
           dsimp only
           obtain ⟨agreeOffer, keptOffer⟩ := offer log queue' idle'' runs offers state keptIdle running
@@ -463,9 +485,11 @@ theorem settleIndexed_eq_of {hooks : Hooks} {ctx : Ctx}
           dsimp only
           refine bind_congr_ok fun found offered => ?_
           split
-          · exact bind_congr_ok fun (unit, after) ran =>
-              (settle_unreport _ _ _ _ _).symm ▸ ih _ _ _ _ _ _ _ _ (preserved _ _ _ _ _ _ _ _ keptOffer (closureStep_join running ran))
-          · rfl
+          · refine spend_congr bounded fun _ _ _ more more' => ?_
+            cases fuel <;> cases more <;> cases more'
+            exact bind_congr_ok fun (unit, after) ran => (settle_unreport _ _ _ _ _).symm ▸
+              ih _ (Nat.lt_succ_self _) _ _ _ _ _ _ _ _ (preserved _ _ _ _ _ _ _ _ keptOffer (closureStep_join running ran))
+          · split <;> first | rfl | exact spend_congr bounded fun _ _ _ _ _ => rfl
 
 /-! ## Routing a flow token -/
 
@@ -1362,11 +1386,12 @@ theorem settleUnder_default (hooks : Hooks) (ctx : Ctx) :
     ∀ (fuel : Nat) (batch : Option UnitKey) (work : Nat) (log : RunLog) (round : List SlotKey) (state : State),
       settleUnder hooks ctx .default batch fuel work log round state = settle hooks ctx fuel work log round state := by
   intro fuel
-  induction fuel with
-  | zero => intros; simp [settle, settleUnder]
-  | succ fuel ih =>
+  induction fuel using Nat.strongRecOn with
+  | ind fuel ih =>
     intro batch work log round state
     unfold settleUnder settle
-    simp only [chosenUnit_default, drawnRound_default, ih]
+    cases fuel with
+    | zero => simp only [chosenUnit_default, drawnRound_default, spend_none]
+    | succ fuel => simp only [chosenUnit_default, drawnRound_default, spend_some, ih fuel (Nat.lt_succ_self fuel)]
 
 end Kernel.Laws.Step

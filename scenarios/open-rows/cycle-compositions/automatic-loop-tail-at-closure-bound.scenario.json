@@ -32,7 +32,7 @@
           "name": "tail",
           "value": {
             "kind": "integer",
-            "value": 0
+            "value": 1
           }
         }
       ]

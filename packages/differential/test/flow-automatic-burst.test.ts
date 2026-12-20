@@ -1,6 +1,6 @@
 /**
  * PC-CF-06: an automatic Sequence Flow cycle with no wait runs within one closure, and a burst beyond the row's declared
- * limit, `Step.closureBound` micro-steps, is `unsupported "closure-bound"` and commits nothing. The model is the
+ * limit, `Step.closureBound` units after the input's own micro-step, is `unsupported "closure-bound"` and commits nothing. The model is the
  * retained `automatic-loop` witness, whose plain Task counts with a `camunda:outputParameter` read in its own scope
  * (CIB-EXT-0031). The beyond-bound schedule (`limit` 50000, about 3 micro-steps an iteration, measured 2026-11-10)
  * separates a kernel that truncates the closure or commits its prefix from one that refuses it; CIB runs it to the end
@@ -45,14 +45,15 @@ test("an automatic cycle under the closure bound counts to its limit in one star
   assert.deepEqual(state.openWaits.map((wait: Json) => `${wait.id.elementId}#${wait.id.activation}`), ["Report#1"]);
 });
 
-// The `automatic-loop-tail` start runs 3 micro-steps an iteration, 4 around the cycle and `tail` (0 to 2) after it,
-// so `limit` 33332 with `tail` 0 takes exactly `closureBound` micro-steps and with `tail` 1 one more. Each schedule is
-// also run under a bound one lower, so the pair's counts are the kernel's, not the arithmetic's.
-test("a closure of exactly the closure bound commits, and one micro-step more is unsupported", async () => {
+// The `automatic-loop-tail` start runs 3 micro-steps an iteration, 4 around the cycle, the start's own among them, and
+// `tail` (0 to 2) after it, so `limit` 33332 with `tail` 1 leaves a closure of exactly `closureBound` units after the
+// start's own micro-step and with `tail` 2 one more. Each schedule is also run under a bound one lower, so the pair's
+// counts are the kernel's, not the arithmetic's.
+test("a closure of exactly the closure bound commits, and one unit more is unsupported", async () => {
   const fits = await run("automatic-loop-tail-at-closure-bound");
   assert.deepEqual(fits.outcome, { kind: "semantic", outcome: "committed" });
   const [state] = fits.trace.filter((entry: Json) => entry.kind === "state");
-  assert.deepEqual(variables(state), { limit: 33332, n: 33332, tail: 0 });
+  assert.deepEqual(variables(state), { limit: 33332, n: 33332, tail: 1 });
   assert.deepEqual(state.openWaits.map((wait: Json) => `${wait.id.elementId}#${wait.id.activation}`), ["Report#1"]);
   assert.deepEqual(startOf(await run("automatic-loop-tail-at-closure-bound", -1)), refused);
 

@@ -218,6 +218,7 @@ public import Kernel.Laws.Step.Arm
 public import Kernel.Laws.Step.Assign
 public import Kernel.Laws.Step.Begin
 public import Kernel.Laws.Step.Bodied
+public import Kernel.Laws.Step.Budget
 public import Kernel.Laws.Step.Commit
 public import Kernel.Laws.Step.Commit.Derived
 public import Kernel.Laws.Step.Commits
@@ -384,6 +385,7 @@ public import Kernel.State.Variables
 public import Kernel.State.Wait
 public import Kernel.Step
 public import Kernel.Step.Begin
+public import Kernel.Step.Budget
 public import Kernel.Step.Commit
 public import Kernel.Step.Context
 public import Kernel.Step.Deferred
