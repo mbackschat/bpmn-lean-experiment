@@ -21,7 +21,7 @@ import { counted, type Count, operations, restart } from "./cost-witness-count.t
 import * as models from "./cost-witness-models.ts";
 import { activate, loadRecount } from "./cost-witness-scan.ts";
 import { mutants, type WitnessId, witnesses } from "./cost-witness-table.ts";
-import { readCaseKernelProgram } from "./kernel-program.ts";
+import { catalogProfile, cibCumulativeProfile, readCaseKernelProgram } from "./kernel-program.ts";
 
 /** What one probe counted: the count, its `operations`, and the micro-steps the probe's input committed. */
 export type Measured = Readonly<{ count: Count; operations: number; microSteps: number }>;
@@ -31,7 +31,7 @@ export type Probe = Readonly<{ n: number; sizes: Readonly<Record<string, number>
 
 export type Run = Readonly<{ witness: WitnessId; probes: readonly Probe[] }>;
 
-const defaultProfile = "cibseven-2.2.0";
+const defaultProfile = cibCumulativeProfile();
 
 const integer = (name: string, value: number): unknown => ({ name, value: { kind: "integer", value } });
 const start = (n: number): unknown => ({ kind: "start", commandId: "start", instanceId: "Instance_1", variables: [integer("n", n)] });
@@ -61,7 +61,7 @@ const scripts: Readonly<Record<WitnessId, Script>> = {
   items: { model: models.itemsModel, perAdd: 1, probe: complete("probe", "Instance_1", "Spawn", 1) },
   frames: { model: models.framesModel, perAdd: 1, probe: complete("probe", "Instance_1", "Cell", 1) },
   release: { model: models.releaseModel, perAdd: 16, probe: setValue("probe", "Instance_1", "CWork", 1, "Property_Ctx", 1) },
-  ordered: { model: models.orderedModel, perAdd: 16, probe: complete("probe", "Instance_1", "SWork", 1), profile: "bpmn-2.0.2" },
+  ordered: { model: models.orderedModel, perAdd: 16, probe: complete("probe", "Instance_1", "SWork", 1), profile: catalogProfile([], ["CIB-OP-0016"]) },
   rekind: { model: models.rekindModel, perAdd: 1, probe: fail("probe", "Instance_1", "Cell", 1) },
   elements: { model: models.elementsModel, perAdd: 16, probe: setValue("probe", "Instance_1", "SWait", 1, "loopCounter", 5) },
   reach: { model: models.reachModel, perAdd: 1, probe: complete("probe", "Instance_1", "Cell", 1) },

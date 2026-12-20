@@ -429,9 +429,31 @@ function profileCatalog(root: string): Readonly<{ identifiers: ReadonlySet<strin
 }
 
 /**
- * Guard 7: no profile identifier literal in the kernel; profiles are data the catalog owns. A string literal in code
- * (the tokenizers drop comments, so prose naming a profile is not one) that equals an identifier the catalog declares fails.
- * A catalog that yields no identifier fails too (guard 23), so the guard cannot pass by matching nothing.
+ * The code guard 7 reads beyond the kernel: every other package's `src`, the differential package's tests, any `testkit`
+ * directory of a package, and the CIB runner's production Java, whose strings and comments the TypeScript tokenizer
+ * reads alike. The platform is not read yet: it compares a profile identifier to decide a feature
+ * (`definition-deployment-service.ts`), which needs a catalog property the profile documents do not carry (PLAN P1,
+ * after PD3).
+ */
+function profileLiteralSources(root: string): string[] {
+  const within = (directory: string, extension: string): string[] => (existsSync(directory) ? files(directory, extension) : []);
+  const packages = path.join(root, "packages");
+  const names = existsSync(packages) ? readdirSync(packages).filter((name) => name !== "kernel").sort() : [];
+  const typeScript = (directory: string): string[] =>
+    [...within(directory, ".ts"), ...within(directory, ".tsx")].filter((file) => !file.endsWith(".d.ts"));
+  const runners = path.join(root, "runners");
+  return [
+    ...names.flatMap((name) => [...typeScript(path.join(packages, name, "src")), ...typeScript(path.join(packages, name, "testkit"))]),
+    ...typeScript(path.join(packages, "differential", "test")),
+    ...(existsSync(runners) ? readdirSync(runners).sort().flatMap((name) => within(path.join(runners, name, "src", "main", "java"), ".java")) : []),
+  ];
+}
+
+/**
+ * Guard 7: no profile identifier literal outside the catalog; profiles are data the catalog owns. A string literal in code
+ * (the tokenizers drop comments, so prose naming a profile is not one) that equals an identifier the catalog declares
+ * fails, in the kernel and in the code `profileLiteralSources` lists. A catalog that yields no identifier fails too
+ * (guard 23), so the guard cannot pass by matching nothing.
  */
 export function profileLiteralFindings(root = projectRoot): string[] {
   const { identifiers, problems } = profileCatalog(root);
@@ -442,6 +464,7 @@ export function profileLiteralFindings(root = projectRoot): string[] {
   const scanned: ReadonlyArray<readonly [string, typeof tokenizeLean]> = [
     ...within(path.join(root, "Kernel"), ".lean").map((file) => [file, tokenizeLean] as const),
     ...within(path.join(root, "packages", "kernel", "src"), ".ts").map((file) => [file, tokenizeTypeScript] as const),
+    ...profileLiteralSources(root).map((file) => [file, tokenizeTypeScript] as const),
   ];
   const literalFindings = scanned.flatMap(([file, tokenize]) =>
     tokenize(readFileSync(file, "utf8")).tokens

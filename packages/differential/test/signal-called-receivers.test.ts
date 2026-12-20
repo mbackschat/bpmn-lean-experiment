@@ -14,7 +14,7 @@ import { test } from "node:test";
 import { admit, decodeProgram, step, stimulusFromJson } from "../../kernel/test/lean-paired.ts";
 import type { Program, State } from "@bpmn-lean/kernel";
 
-import { readCaseSource } from "./kernel-program.ts";
+import { cibCumulativeProfile, readCaseSource } from "./kernel-program.ts";
 
 const model = new TextEncoder().encode(`<?xml version="1.0" encoding="UTF-8"?>
 <bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" id="Definitions_SignalCalled"
@@ -47,7 +47,7 @@ const model = new TextEncoder().encode(`<?xml version="1.0" encoding="UTF-8"?>
 
 async function program(): Promise<Program> {
   const sha256 = createHash("sha256").update(model).digest("hex");
-  const read = await readCaseSource({ relativePath: "inline.bpmn", bytes: model, sha256, overlay: null }, "cibseven-2.2.0");
+  const read = await readCaseSource({ relativePath: "inline.bpmn", bytes: model, sha256, overlay: null }, cibCumulativeProfile());
   assert.equal(read.kind, "read", JSON.stringify(read));
   const decoded = decodeProgram((read as Extract<typeof read, { kind: "read" }>).program);
   assert.ok(decoded.ok, decoded.ok ? "" : decoded.refusal);

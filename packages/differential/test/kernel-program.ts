@@ -1,5 +1,5 @@
 /** The kernel IL a differential case feeds both kernels. */
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
 
 import { kernelProfileOptions, readKernelProgram } from "@bpmn-lean/bpmn-source";
@@ -20,6 +20,50 @@ export type CaseSource = Readonly<{
   overlay: KernelSource["overlay"];
   decisions?: KernelSource["decisions"];
 }>;
+
+/**
+ * A catalog profile's identifier and the relationships it selects, read from `profiles/<id>/profile.json`: a test names
+ * a profile by what it selects, never by its identifier (guard 7).
+ */
+export type CatalogProfile = Readonly<{ id: string; relationships: readonly string[] }>;
+
+export function catalogProfiles(root: string = projectRoot): CatalogProfile[] {
+  const directory = path.join(root, "profiles");
+  return readdirSync(directory, { withFileTypes: true }).filter((entry) => entry.isDirectory()).map((entry) => entry.name)
+    .sort((left, right) => (left < right ? -1 : left > right ? 1 : 0))
+    .map((name) => {
+      const file = path.join(directory, name, "profile.json");
+      const profile = parseWireJson<ProfileDocument & Readonly<{ id: string }>>(readFileSync(file, "utf8"), file);
+      return { id: profile.id, relationships: profile.bpmn?.relationships ?? [] };
+    });
+}
+
+/** The catalog profiles that select `relation`, or with `selected` false, those that do not. */
+export function profilesSelecting(relation: string, selected = true): string[] {
+  return catalogProfiles().filter((profile) => profile.relationships.includes(relation) === selected).map((profile) => profile.id);
+}
+
+/**
+ * The one catalog profile that selects every relationship of `selects` and none of `omits`: a test names the relations
+ * its expectation rests on.
+ */
+export function catalogProfile(selects: readonly string[], omits: readonly string[] = []): string {
+  const matching = catalogProfiles().filter((profile) =>
+    selects.every((relation) => profile.relationships.includes(relation)) && !omits.some((relation) => profile.relationships.includes(relation)));
+  const [only, ...others] = matching;
+  if (only === undefined || others.length > 0) {
+    throw new Error(`${matching.length} catalog profiles select ${selects.join(", ") || "anything"} without ${omits.join(", ") || "nothing"}, not one`);
+  }
+  return only.id;
+}
+
+/**
+ * The CIB cumulative profile as `profiles/README.md` sets it apart: it selects `CIB-INT-0007`, which the standards
+ * profile does not, and not the scope-chain restriction `CIB-EXT-0020`, which its sibling adds.
+ */
+export function cibCumulativeProfile(): string {
+  return catalogProfile(["CIB-INT-0007"], ["CIB-EXT-0020"]);
+}
 
 /** The kernel options profile `profileId` selects, derived from its CIB relations. */
 export function profileKernelOptions(profileId: string, root: string = projectRoot): KernelProfileOptions {

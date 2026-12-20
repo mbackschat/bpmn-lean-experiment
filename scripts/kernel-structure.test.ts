@@ -56,8 +56,32 @@ test("the feature file limit rejects a fourth file of one feature, counts a sub-
   assert.notDeepEqual(featureFileFindings([]), []);
 });
 
-test("no profile identifier appears in the kernel", () => {
+test("no profile identifier appears in the kernel, a boundary package, the differential tests or the CIB runner", () => {
   assert.deepEqual(profileLiteralFindings(), []);
+});
+
+test("guard 7 reads a boundary package, the differential tests, a testkit and the CIB runner, never a comment or a JSON fixture", () => {
+  const root = mkdtempSync(path.join(tmpdir(), "profile-literals-"));
+  const write = (file: string, text: string): void => {
+    mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
+    writeFileSync(path.join(root, file), text);
+  };
+  try {
+    write("profiles/standard/profile.json", '{"id": "standard-1"}\n');
+    write("packages/engine-api/src/deploy.ts", 'export const profile = "standard-1";\n');
+    write("packages/differential/test/witness-run.ts", "// the standard-1 profile\nexport const p = `standard-1`;\n");
+    write("packages/differential/test/fixtures/case.scenario.json", '{"profile": "standard-1"}\n');
+    write("packages/temporal-host/testkit/fixture.ts", "export const p = 'standard-1';\n");
+    write("runners/cibseven/src/main/java/Profiles.java", 'final class Profiles {\n  // "standard-1"\n  static final String P = "standard-1";\n}\n');
+    assert.deepEqual(profileLiteralFindings(root).sort(), [
+      "packages/differential/test/witness-run.ts:2: profile identifier standard-1",
+      "packages/engine-api/src/deploy.ts:1: profile identifier standard-1",
+      "packages/temporal-host/testkit/fixture.ts:1: profile identifier standard-1",
+      "runners/cibseven/src/main/java/Profiles.java:3: profile identifier standard-1",
+    ]);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });
 
 // The scans must reject what they exist to reject, so each is checked against a minimal violating module set.

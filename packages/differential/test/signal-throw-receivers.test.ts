@@ -15,7 +15,7 @@ import { test } from "node:test";
 import { admit, decodeProgram, rootScope, step, stimulusFromJson, valuesOf, variablesOf } from "../../kernel/test/lean-paired.ts";
 import type { Program, State } from "@bpmn-lean/kernel";
 
-import { readCaseSource } from "./kernel-program.ts";
+import { catalogProfile, readCaseSource } from "./kernel-program.ts";
 
 const namespace = "urn:bpmn-lean:test:signal-throw";
 
@@ -53,7 +53,7 @@ const withPayload = (payload: string): Uint8Array =>
 /** The model read under the standards profile, with `options` replacing the Signal readings it selects. */
 async function program(bytes: Uint8Array, options: Record<string, unknown>): Promise<Program> {
   const sha256 = createHash("sha256").update(bytes).digest("hex");
-  const read = await readCaseSource({ relativePath: "inline.bpmn", bytes, sha256, overlay: null }, "bpmn-2.0.2");
+  const read = await readCaseSource({ relativePath: "inline.bpmn", bytes, sha256, overlay: null }, catalogProfile([], ["CIB-INT-0028"]));
   assert.equal(read.kind, "read", JSON.stringify(read));
   const json = (read as Extract<typeof read, { kind: "read" }>).program as Record<string, unknown>;
   const decoded = decodeProgram({ ...json, options: { ...(json.options as Record<string, unknown>), ...options } });

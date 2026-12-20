@@ -13,7 +13,9 @@ import { test } from "node:test";
 
 import { decodeProgram, step, stimulusFromJson, valuesOf } from "../../kernel/test/lean-paired.ts";
 
-import { kernelAdmission, readCaseSource } from "./kernel-program.ts";
+import { catalogProfile, kernelAdmission, profilesSelecting, readCaseSource } from "./kernel-program.ts";
+
+const implicitStart = catalogProfile([], ["CIB-LIM-0024"]);
 
 const definitions = (body: string): Uint8Array => new TextEncoder().encode(`<?xml version="1.0" encoding="UTF-8"?>
 <bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" id="Definitions_ScopeStart"
@@ -45,21 +47,21 @@ async function read(bytes: Uint8Array, profile: string) {
 }
 
 for (const tag of ["subProcess", "transaction"] as const) {
-  for (const profile of ["cibseven-2.2.0", "cibseven-2.2.0-scope-chain"]) {
+  for (const profile of profilesSelecting("CIB-LIM-0024")) {
     test(`a ${tag} without a start Event is refused under ${profile}`, async () => {
       assert.deepEqual(kernelAdmission(await read(startless(tag), profile)), { status: "rejected", refusal: "scope.withoutStart" });
       assert.deepEqual(kernelAdmission(await read(started(tag), profile)), { status: "accepted" }, "the control has a start Event");
     });
   }
 
-  test(`a ${tag} with an End Event and no start Event is refused under bpmn-2.0.2`, async () => {
-    assert.deepEqual(kernelAdmission(await read(endedStartless(tag), "bpmn-2.0.2")),
+  test(`a ${tag} with an End Event and no start Event is refused under ${implicitStart}`, async () => {
+    assert.deepEqual(kernelAdmission(await read(endedStartless(tag), implicitStart)),
       { status: "rejected", refusal: "scope.endWithoutStart" });
-    assert.deepEqual(kernelAdmission(await read(startless(tag), "bpmn-2.0.2")), { status: "accepted" }, "the control has no End Event");
+    assert.deepEqual(kernelAdmission(await read(startless(tag), implicitStart)), { status: "accepted" }, "the control has no End Event");
   });
 
-  test(`a ${tag} without a start Event begins its Activities under bpmn-2.0.2`, async () => {
-    const program = await read(startless(tag), "bpmn-2.0.2");
+  test(`a ${tag} without a start Event begins its Activities under ${implicitStart}`, async () => {
+    const program = await read(startless(tag), implicitStart);
     assert.deepEqual(kernelAdmission(program), { status: "accepted" });
     assert.equal(program.kind, "read");
     const decoded = decodeProgram((program as Extract<typeof program, { kind: "read" }>).program);

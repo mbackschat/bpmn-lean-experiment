@@ -23,7 +23,7 @@ import type { Compensable, CompensationRun, MultiInstanceRun, ScopeOccurrenceId,
 import type * as Summarized from "../../kernel/src/state/summarized.ts";
 import type * as OfferQueue from "../../kernel/src/step/offer-queue.ts";
 import { checkWhole } from "./checked-cache-check.ts";
-import { readCaseKernelProgram } from "./kernel-program.ts";
+import { cibCumulativeProfile, readCaseKernelProgram } from "./kernel-program.ts";
 import { state as kernel, slots } from "./checked-cache-kernel.ts";
 import { takeReport } from "./checked-cache-observe.ts";
 import { type KeyOrderCase, typeScriptAnswer } from "./key-order-cases.ts";
@@ -197,9 +197,9 @@ async function offerWitness(): Promise<{ offers: number; found: ReadonlyArray<Re
   const bytes = new TextEncoder().encode(offerWitnessModel);
   const sha256 = createHash("sha256").update(bytes).digest("hex");
   const relativePath = "offer-witness.bpmn";
-  const program = JSON.parse(JSON.stringify(await readCaseKernelProgram({ relativePath, bytes, sha256, overlay: null }, "cibseven-2.2.0"))) as unknown;
+  const program = JSON.parse(JSON.stringify(await readCaseKernelProgram({ relativePath, bytes, sha256, overlay: null }, cibCumulativeProfile()))) as unknown;
   const scenario = {
-    kind: "scenario", id: "offer-witness", profile: "cibseven-2.2.0",
+    kind: "scenario", id: "offer-witness", profile: cibCumulativeProfile(),
     bpmn: { id: "offer-witness", relativePath, sha256, sourceOverlay: null },
     stimuli: [{ kind: "start", commandId: "s01-start", instanceId: "Instance_1", variables: [] }],
   };

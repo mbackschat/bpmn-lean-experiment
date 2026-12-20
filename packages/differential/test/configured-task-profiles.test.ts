@@ -12,7 +12,7 @@ import { test } from "node:test";
 
 import { decodeProgram, step, stimulusFromJson, valuesOf } from "../../kernel/test/lean-paired.ts";
 
-import { kernelAdmission, readCaseSource } from "./kernel-program.ts";
+import { catalogProfile, kernelAdmission, profilesSelecting, readCaseSource } from "./kernel-program.ts";
 
 const relativePath = "scenarios/configured-task/process.bpmn";
 
@@ -22,14 +22,14 @@ async function read(profile: string) {
   return readCaseSource({ relativePath, bytes, sha256, overlay: null }, profile);
 }
 
-for (const profile of ["cibseven-2.2.0", "cibseven-2.2.0-scope-chain"]) {
+for (const profile of profilesSelecting("CIB-LIM-0011")) {
   test(`a Task with the task-definition extension is refused under ${profile}`, async () => {
     assert.deepEqual(kernelAdmission(await read(profile)), { status: "rejected", refusal: "work.configuredTask" });
   });
 }
 
 test("a Task with the task-definition extension opens its configured work under bpmn-2.0.2", async () => {
-  const program = await read("bpmn-2.0.2");
+  const program = await read(catalogProfile([], ["CIB-LIM-0011"]));
   assert.deepEqual(kernelAdmission(program), { status: "accepted" });
   assert.equal(program.kind, "read");
   const decoded = decodeProgram((program as Extract<typeof program, { kind: "read" }>).program);

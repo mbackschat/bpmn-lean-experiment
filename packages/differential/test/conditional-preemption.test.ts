@@ -19,7 +19,7 @@ import { test } from "node:test";
 import { decodeProgram, step, stimulusFromJson } from "../../kernel/test/lean-paired.ts";
 import type { Program, State } from "@bpmn-lean/kernel";
 
-import { readCaseSource } from "./kernel-program.ts";
+import { cibCumulativeProfile, readCaseSource } from "./kernel-program.ts";
 import { projectRoot } from "./pipeline-target-support.ts";
 
 type Json = Record<string, any>;
@@ -52,7 +52,7 @@ const setGo = (element: string, choices: readonly string[] = []): Json => ({
 /** `bytes` read and decoded under the CIB profile. */
 async function programOf(bytes: Uint8Array): Promise<Program> {
   const sha256 = createHash("sha256").update(bytes).digest("hex");
-  const read = await readCaseSource({ relativePath: "inline.bpmn", bytes, sha256, overlay: null }, "cibseven-2.2.0");
+  const read = await readCaseSource({ relativePath: "inline.bpmn", bytes, sha256, overlay: null }, cibCumulativeProfile());
   assert.equal(read.kind, "read", JSON.stringify(read));
   const decoded = decodeProgram((read as Extract<typeof read, { kind: "read" }>).program);
   assert.ok(decoded.ok, decoded.ok ? "" : decoded.refusal);
