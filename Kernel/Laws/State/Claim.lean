@@ -198,7 +198,8 @@ theorem signal_named_wellFormed {s : State} {request : BeginRequest} (formed : W
   signal_wellFormed formed queue (signal_claimed_named formed stands nodup admitted placed fits notComplete)
     (signal_settled_named formed (fun id named => (admitted id named).2) notCompensate notRaise)
     (fun id leave writes rule same => absurd same (notComplete id leave writes rule))
-    (fun raised origin same => absurd same (notRaise raised origin)) fun _ same => by cases same; exact continued
+    (fun raised origin same => absurd same (notRaise raised origin)) (fun _ same => by cases same; exact continued)
+    fun _ ⟨_, _, _, _, _, _, same⟩ => absurd same (notCompensate _ _ _ _ _)
 
 /-! ## An Event Sub-Process's start Event reservation through its entry -/
 

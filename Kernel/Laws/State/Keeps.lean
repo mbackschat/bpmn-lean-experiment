@@ -473,8 +473,7 @@ theorem signal_wellFormed {s : State} {signal : Signal} (formed : WellFormed pro
       ((program.element? item.element).bind (·.start?)).isSome = true → item.id.occurrence ≠ id)
     (raisable : ∀ raised origin, signal = .raise raised origin → Raisable program s origin)
     (covers : ∀ request, signal = .begin request → BeginCovered s request)
-    (exits : ∀ scope, ExitsAt signal scope → ExitLevel s scope := by
-      exact fun _ ⟨_, _, _, _, _, _, same⟩ => by cases same) :
+    (exits : ∀ scope, ExitsAt signal scope → ExitLevel s scope) :
     WellFormed program (s.signal signal) := by
   rw [signal_eq] at *
   have keys : key { s with batchSignals := s.batchSignals ++ [signal] } = key s :=

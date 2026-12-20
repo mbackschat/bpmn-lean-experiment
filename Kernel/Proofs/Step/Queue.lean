@@ -63,11 +63,17 @@ theorem fireSound_of_open {state : State} (formed : Laws.State.WellFormed progra
     rw [formed.distinct.items.eq_of_id inside member same]
     exact fits⟩
 
-/-- Queuing a signal a well-formed state is ready for keeps it well-formed. -/
+/-- Queuing a signal a well-formed state is ready for keeps it well-formed. The default `exits` refutes a non-raising
+resume through `Laws.State`'s `Resume` lemmas, never a split here: it elaborates at each caller, and this module does not
+own `Resume` (guard 3). -/
 theorem queue_wellFormed {state : State} (formed : Laws.State.WellFormed program state) {signal : Signal}
     (ready : Queueable program state signal)
     (exits : ∀ scope, Laws.State.ExitsAt signal scope → Laws.State.ExitLevel state scope := by
-      exact fun _ ⟨_, _, _, _, _, _, same⟩ => by cases same) :
+      exact fun _ ⟨_, _, _, _, _, _, same⟩ => by
+        first
+        | exact absurd (Option.some.inj (Signal.compensate.inj same).2.2.2.2) Laws.State.complete_ne_raise
+        | exact absurd (Option.some.inj (Signal.compensate.inj same).2.2.2.2) Laws.State.occur_ne_raise
+        | cases same) :
     Laws.State.WellFormed program (state.signal signal) := by
   cases signal
   case begin request =>
@@ -77,12 +83,12 @@ theorem queue_wellFormed {state : State} (formed : Laws.State.WellFormed program
       (Laws.State.signal_claimed_begin formed ready.1 ready.2.1 fun _ _ _ _ same => by simp at same)
       (Laws.State.signal_settled_begin formed ready.1 (fun _ _ _ _ _ same => by simp at same) fun _ _ same => by
         simp at same)
-      (fun _ _ _ _ same => by simp at same) (fun _ _ same => by simp at same) fun _ same => by
+      (fun _ _ _ _ same => by simp at same) (fun _ _ same => by simp at same) (fun _ same => by
         cases same
         refine ⟨ready.2.2, fun reserved => ?_⟩
         have unnamed : Laws.State.names request = [] := ready.1
         simp only [Laws.State.names, List.append_eq_nil_iff, Option.toList_eq_nil_iff] at unnamed
-        simp [unnamed.1] at reserved
+        simp [unnamed.1] at reserved) exits
   all_goals
     refine Laws.State.signal_wellFormed formed (Laws.State.signal_queueSound formed (fun _ _ same => ?_)
         (fun _ _ _ _ same => ?_) (fun _ _ _ _ _ same => ?_)
