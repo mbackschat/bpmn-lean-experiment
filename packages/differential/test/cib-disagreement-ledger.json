@@ -220,6 +220,34 @@
     ]
   },
   {
+    "evidence": "scenarios/open-rows/after-flow-order/message-catch-plain.cibseven-evidence.json",
+    "firstDifference": "trace[0].outcome",
+    "owners": [
+      "CIB-EXT-0027"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/after-flow-order/signal-catch-plain.cibseven-evidence.json",
+    "firstDifference": "trace[0].outcome",
+    "owners": [
+      "CIB-EXT-0027"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/after-flow-order/signal-catch-thrown.cibseven-evidence.json",
+    "firstDifference": "trace[0].outcome",
+    "owners": [
+      "CIB-EXT-0027"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/after-flow-order/timer-catch-plain.cibseven-evidence.json",
+    "firstDifference": "trace[0].outcome",
+    "owners": [
+      "CIB-EXT-0027"
+    ]
+  },
+  {
     "evidence": "scenarios/open-rows/automation-handler-reuse/unknown-delegate-standards.cibseven-evidence.json",
     "firstDifference": "trace[0].outcome",
     "owners": [
@@ -3341,6 +3369,20 @@
   },
   {
     "evidence": "scenarios/open-rows/take-listeners/take-write-conditional-true.cibseven-evidence.json",
+    "firstDifference": "trace[0].outcome",
+    "owners": [
+      "CIB-LIM-0178"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/task-listener-events/assignment-script-listener.cibseven-evidence.json",
+    "firstDifference": "trace[0].outcome",
+    "owners": [
+      "CIB-LIM-0178"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/task-listener-events/create-listener.cibseven-evidence.json",
     "firstDifference": "trace[0].outcome",
     "owners": [
       "CIB-LIM-0178"
