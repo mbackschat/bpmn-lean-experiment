@@ -194,6 +194,11 @@ theorem perform_absent {work : SignalWork} {state : State} {scope : ScopeOccurre
 
 /-! ## What work that ran found standing -/
 
+/-- A scope occurrence that stands passes `requireScope`. -/
+theorem requireScope_of_stands {state : State} {scope : ScopeOccurrenceId} (standing : state.stands scope = true) :
+    requireScope state scope = .ok () := by
+  simp [requireScope, standing]
+
 theorem requireScope_stands {state : State} {scope : ScopeOccurrenceId} {done : Unit}
     (ran : requireScope state scope = .ok done) : ScopeStands state scope := by
   unfold requireScope at ran

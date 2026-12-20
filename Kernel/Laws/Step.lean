@@ -577,6 +577,16 @@ theorem beginWork_run {hooks : Hooks} {ctx : Ctx} {request : BeginRequest} :
     (signalWork hooks ctx (.begin request)).run = begin hooks ctx request := by
   simp [signalWork]
 
+/-- A `begin` signal and an `occur` signal name the scope occurrence they begin in, which `Step.stale` reads. -/
+theorem beginWork_scopes {hooks : Hooks} {ctx : Ctx} {request : BeginRequest} :
+    (signalWork hooks ctx (.begin request)).scopes = [request.scope] := by
+  simp [signalWork]
+
+theorem occurWork_scopes {hooks : Hooks} {ctx : Ctx} {element : ElementId} {scope : ScopeOccurrenceId} {leave : Leave}
+    {writes : List (String × Value)} {rule : WriteRule} {offers : List WriteEvent} :
+    (signalWork hooks ctx (.occur element scope leave writes rule offers)).scopes = [scope] := by
+  simp [signalWork]
+
 /-- A committed arrival at the element at the end of the flow runs the flow's take (`TookTo`), which ends it or lets it
 go on from `taken`; then it opens the element's `before` job in the token's scope occurrence, which stands, where the
 element stands its `asyncBefore` as a job (`Element.jobBefore`), and otherwise begins an occurrence of the element
