@@ -10,6 +10,8 @@ import all Kernel.State.Removal
 import all Kernel.Hooks
 import all Kernel.IL.Types.Work
 import all Kernel.Step
+import all Kernel.Registry
+import all Kernel.Feature.Listeners
 import all Kernel.Step.Begin
 import all Kernel.Step.Jobs
 import all Kernel.Step.Finish
@@ -138,13 +140,17 @@ structure Unlistened (ctx : Ctx) : Prop where
   listen : ∀ occurrence leave carried t, Registry.hooks.listen ctx occurrence leave carried t = .ok (t, .silent)
   take : ∀ flow scope source t, Registry.hooks.take ctx flow scope source t = .ok (t, .silent)
   processEnd : ∀ t, processEnd Registry.hooks ctx t = .ok t
+  /-- A cancellation runs no end listener, its own or its called process's, and leaves all but the draft's removed
+  frames: an empty listener run still writes its chain back (`State.rewriteFrames`). -/
+  cancelled : ∀ occurrence t, ∃ frames, Registry.hooks.cancelled ctx occurrence t = .ok { t with draft := { t.draft with frames } }
 
 /-- **The listeners are silent where admission leaves none** (D9): no execution listener, no take listener and no end
 listener of the root process, which admission's `listener.*` refusals give, discharge `Unlistened` through Listeners'
 own laws. -/
 theorem unlistened_of {ctx : Ctx} (executions : ∀ id, ctx.program.executionListeners id = [])
     (takes : ∀ flow record, ctx.program.flow? flow = some record → record.listeners = [])
-    (ends : ∀ listener ∈ ctx.program.listeners, listener.event ≠ some "end") : Unlistened ctx where
+    (ends : ∀ listener ∈ ctx.program.listeners, listener.event ≠ some "end")
+    (called : ∀ process ∈ ctx.program.processes, ∀ listener ∈ process.listeners, listener.event ≠ some "end") : Unlistened ctx where
   listen _ _ _ _ := by rw [Laws.Registry.hooks_listen]; exact Laws.Listeners.listen_silent executions
   take _ _ _ _ := by rw [Laws.Registry.hooks_take]; exact Laws.Listeners.take_silent takes
   processEnd t := by
@@ -153,6 +159,28 @@ theorem unlistened_of {ctx : Ctx} (executions : ∀ id, ctx.program.executionLis
     · rfl
     · rw [Laws.Registry.hooks_processListen]
       exact Laws.Listeners.rootEnd_silent ends
+  cancelled occurrence t := by
+    have endless : ∀ (ls : List ExecutionListener), (∀ l ∈ ls, l.event ≠ some "end") → ls.filter (·.event == some "end") = [] :=
+      fun ls none => List.filter_eq_nil_iff.mpr fun l m => by simpa using none l m
+    have own : (ctx.program.executionListeners occurrence.element).filter (·.event == some "end") = [] := by
+      rw [executions]; rfl
+    rw [Laws.Registry.hooks_cancelled]
+    unfold Feature.Listeners.cancelledEnds Feature.Listeners.calledEnds
+    split
+    · rename_i frame name process _ resolved
+      have member : process ∈ ctx.program.processes := by
+        simp only [Registry.listenersHooks, Registry.callProcessOf, Option.bind_eq_some_iff] at resolved
+        obtain ⟨_, _, work, _, made⟩ := resolved
+        cases resolvedIs : Feature.Work.Call.calledProcess ctx _ work with
+        | error => rw [resolvedIs] at made; cases made
+        | ok found => rw [resolvedIs] at made; cases made; exact Laws.Work.calledProcess_mem resolvedIs
+      have none' := endless _ (called process member)
+      refine ⟨(t.rewriteFrames [frame]).draft.frames, ?_⟩
+      simp only [none', Feature.Listeners.runAt, bind, Except.bind, own]
+      split <;> simp [Laws.State.rewriteFrames_eq]
+    · refine ⟨t.draft.frames, ?_⟩
+      simp only [bind, Except.bind, own]
+      split <;> rfl
 
 /-- `unit` is no join firing's, whose lone completion runs as a unit of its own: a queued token's never is. -/
 def Absorbs (ctx : Ctx) (unit : UnitKey) : Prop := ∀ t : State, t.issuing = unit → offerFiring ctx t = false
