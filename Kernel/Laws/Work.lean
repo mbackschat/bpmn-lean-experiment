@@ -757,6 +757,12 @@ theorem enterLocal_keeps {inv : State → Prop} (ops : WorkOps program inv) {hea
   · obtain ⟨entered, same, called, _⟩ := enterRecorded_keeps ops holds member begun named inputs _
     exact ⟨entered, same ▸ member, called⟩
 
+/-- An Event without inputs that enters no frame is entered by nothing. -/
+theorem enterEvent_unframed {ctx : Ctx} {header : Header} {payload : EventPayload} {occurrence : Occurrence} {state : State}
+    (unframed : payload.envelope.inputs = [] ∧ ctx.program.framesElement (.event header payload) = false) :
+    Feature.Work.enterEvent ctx header payload occurrence state = .ok state := by
+  simp [Feature.Work.enterEvent, Laws.Hooks.requireMappings_nil, Laws.Hooks.lastWrites_eq, Laws.State.keyed_eq.1, Feature.Work.enterInputs, unframed.1, unframed.2, bind, Except.bind]
+
 /-- An Event's frame with its inputs keeps `inv`, its begun occurrence and what a throw's trigger reads. -/
 theorem enterEvent_keeps {inv : State → Prop} {ctx : Ctx} (ops : WorkOps ctx.program inv) {header : Header} {payload : EventPayload}
     {occurrence : Occurrence} {state after : State} (holds : inv state) (member : occurrence ∈ state.occurrences)

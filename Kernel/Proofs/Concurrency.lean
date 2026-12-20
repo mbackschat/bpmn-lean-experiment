@@ -269,9 +269,9 @@ under the run log that records the input's micro-step, and the closure context `
 under `orderInvariant` reads no before-state (`Laws.Step.inputCtx_orderInvariant`), so `none` names it here. Schedules
 are runs of the closure relation (probe P18), so no bijection of unit keys renames one schedule's queues into another's;
 the results are compared once committed (`Step.orderJournal`). -/
-def CommitsAgree (hooks : Hooks) : Prop :=
+def CommitsAgree (admitted : Program → Prop) (hooks : Hooks) : Prop :=
   ∀ (program : Program) (input : Input) (start left right : State)
-    (outcome outcome' : Except Failure (State × Step.RunLog)),
+    (outcome outcome' : Except Failure (State × Step.RunLog)), admitted program →
     program.options.branchSchedule = .orderInvariant → Laws.Flow.Apart program → OpensAttempt hooks program input start →
     Runs hooks (Laws.Step.inputCtx hooks program none input) (Step.RunLog.record {} (.ofRoot .input)) start outcome →
     Runs hooks (Laws.Step.inputCtx hooks program none input) (Step.RunLog.record {} (.ofRoot .input)) start outcome' →
@@ -295,9 +295,9 @@ unit fails can depend on which boundary the schedule crossed first (probes P01 a
 admission refuses every crossed mark (DC8 and root decision OD-1, `Admission.Work.deferredContinuation`), so on an
 admitted program `deferred` is the identity (`Laws.AdmissionRegistry.unmarked_of_admit`, `Laws.Step.deferred_unmarked`),
 which K5b's proof takes from admission (T53). -/
-def FailureSideAgrees (hooks : Hooks) : Prop :=
+def FailureSideAgrees (admitted : Program → Prop) (hooks : Hooks) : Prop :=
   ∀ (program : Program) (input : Input) (start : State) (committed : State × Step.RunLog)
-    (outcome : Except Failure (State × Step.RunLog)),
+    (outcome : Except Failure (State × Step.RunLog)), admitted program →
     program.options.branchSchedule = .orderInvariant → Laws.Flow.Apart program → OpensAttempt hooks program input start →
     Runs hooks (Laws.Step.inputCtx hooks program none input) (Step.RunLog.record {} (.ofRoot .input)) start (.ok committed) →
     Runs hooks (Laws.Step.inputCtx hooks program none input) (Step.RunLog.record {} (.ofRoot .input)) start outcome →
@@ -321,15 +321,19 @@ def SettleRuns (hooks : Hooks) : Prop :=
 
 /-- P6: under `orderInvariant` and the order-invariance premise, the schedules of the closure of every attempted input
 agree: those that commit commit results alike (`CommitsAgree`), and if one commits every one commits
-(`FailureSideAgrees`). With `SettleRuns`, `Step.settle`'s fixed order is immaterial. Statement only: open (#163). -/
-def SchedulesAgree (hooks : Hooks) : Prop := CommitsAgree hooks ∧ FailureSideAgrees hooks
+(`FailureSideAgrees`). With `SettleRuns`, `Step.settle`'s fixed order is immaterial. Statement only: open (#163).
+
+Both halves speak of the programs `admitted` holds of, which the registry instance takes as the admitted ones: only those run. Without it the
+statement is not shown false. It is not provable this way, since the proof reads facts only admission gives, that the IL nests and that the
+roots an account removes are whole (`Equal.Lawful`), which `Laws.Flow.Apart` does not say. -/
+def SchedulesAgree (admitted : Program → Prop) (hooks : Hooks) : Prop := CommitsAgree admitted hooks ∧ FailureSideAgrees admitted hooks
 
 /-- PC-HUM-04 (`DTB-COMMUTE-01`): a token to a None End beside a token entering an embedded Sub-Process commute under
 `orderInvariant` (BPMN 2.0.2 §10.5.3, §13.5.6). Running either token first from a state that queues both, which a run
 of the closure of a committed input reaches, extends to a complete run, so the former theorem is this lane under
 `Laws.Flow.Apart` between `Step.settle`'s run and any other, with no premise about the pair's elements. -/
-theorem endBesideEntry {hooks : Hooks} (agree : SchedulesAgree hooks) (bridge : SettleRuns hooks)
-    (program : Program) (input : Input) (start state left right : State) (log : Step.RunLog)
+theorem endBesideEntry {hooks : Hooks} {admitted : Program → Prop} (agree : SchedulesAgree admitted hooks) (bridge : SettleRuns hooks)
+    (program : Program) (admits : admitted program) (input : Input) (start state left right : State) (log : Step.RunLog)
     (committed : State × Step.RunLog) (outcome : Except Failure (State × Step.RunLog)) (fuel work : Nat)
     (toEnd toEntry : FlowId) (scope : ScopeOccurrenceId) (endSource entrySource : Option FlowSource) (split : UnitKey)
     (_pair : ∃ draining, Reaches hooks (Laws.Step.inputCtx hooks program none input) none (Step.RunLog.record {} (.ofRoot .input))
@@ -344,7 +348,7 @@ theorem endBesideEntry {hooks : Hooks} (agree : SchedulesAgree hooks) (bridge : 
     (journalled : Step.orderJournal program.options.branchSchedule start (.ok committed) = .ok left)
     (journalled' : Step.orderJournal program.options.branchSchedule start outcome = .ok right) :
     ∃ ids keys, ScopesRenamed start ids ∧ Activations start keys ∧ Alike ids keys left right :=
-  agree.1 program input start left right (.ok committed) outcome invariant separate (opensAttempt_of_opens opens)
+  agree.1 program input start left right (.ok committed) outcome admits invariant separate (opensAttempt_of_opens opens)
     ((bridge program input start fuel work invariant (opensAttempt_of_opens opens)).1 committed settled) other journalled
     journalled'
 
@@ -546,7 +550,7 @@ theorem fire_keeps {hooks : Hooks} {ctx : Ctx} {P : State → Prop}
     | token =>
       obtain ⟨same, moved⟩ := Laws.Step.runEnabled_token ran
       subst same
-      exact .token listed.2 listed.1 moved
+      exact .token (fun _ => listed.2) listed.1 moved
     | idle scope =>
       obtain ⟨keyed, stepped⟩ := Laws.Step.runEnabled_idle ran
       simp only [Laws.Step.idleChecks_eq] at listed

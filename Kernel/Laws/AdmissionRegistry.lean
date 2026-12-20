@@ -149,6 +149,21 @@ theorem processSilent_of_admit {program : Program} (admitted : AdmissionRegistry
   rw [none] at declared
   cases declared
 
+/-- **D9's premise for the root process of an admitted program.** It declares no end listener, as `listener.execution.process`
+refuses every process's, so `Step.processEnd` is silent (`Laws.Listeners.rootEnd_silent`). -/
+theorem rootSilent_of_admit {program : Program} (admitted : AdmissionRegistry.admit program = none) :
+    ∀ listener ∈ program.listeners, listener.event ≠ some "end" := by
+  have passed := findings_nil_of_admit admitted .listeners (by simp [Check.sequence])
+  simp only [Check.findings, List.filterMap_eq_nil_iff, Option.map_eq_none_iff] at passed
+  have holds : ∀ entry ∈ listenerHolders program, entry.2.2 = [] := fun _ member =>
+    Laws.Admission.Listeners.siteRefusal_none (passed _ member)
+  unfold listenerHolders at holds
+  intro listener declared
+  have none : program.listeners = [] := holds _ (List.mem_append_left _ (List.mem_append_left _
+    (List.mem_map_of_mem List.mem_cons_self)))
+  rw [none] at declared
+  cases declared
+
 /-- **The identifier bridge.** An admitted program's elements and boundaries are the ones their identifiers look up. -/
 theorem canonical_of_admit {program : Program} (admitted : AdmissionRegistry.admit program = none) :
     Laws.Admission.Flow.Canonical program :=

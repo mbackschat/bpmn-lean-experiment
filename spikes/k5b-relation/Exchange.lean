@@ -441,6 +441,108 @@ theorem replays_of {Sh : Cl → Cl → Prop}
 
 end Hardest
 
+/-! ## Shift form from the draft's unit diamond (calibration: restatement cost)
+
+The draft K5b states its unit diamond over bare states (`Commute`, `strip`, `runs_commute` in
+`Proofs/Concurrency/EqualRuns.lean` of the draft): one step each, literal state equality, each unit standing after the
+other. Here that form is instantiated at `Kernel.Step` units and lifted to `Cl`, to read off round 3's `Replays`,
+`quiets` and the token square. -/
+
+section Shift
+
+open Kernel
+
+variable {σ α : Type} {step : α → σ → σ → Prop} {good : σ → Prop}
+
+inductive Run (step : α → σ → σ → Prop) (mine : σ → α → Prop) : σ → List α → σ → Prop where
+  | nil {s} : Run step mine s [] s
+  | cons {s m t a as} : mine s a → step a s m → Run step mine m as t → Run step mine s (a :: as) t
+
+def Commute (step : α → σ → σ → Prop) (good : σ → Prop) (mine theirs : σ → α → Prop) : Prop :=
+  ∀ s t t' a b, good s → mine s a → theirs s b → step a s t → step b s t' → theirs t b ∧ mine t' a ∧ ∃ x, step b t x ∧ step a t' x
+
+def Keeps (step : α → σ → σ → Prop) (good : σ → Prop) (mine : σ → α → Prop) : Prop := ∀ s t a, good s → mine s a → step a s t → good t
+
+theorem strip {mine theirs : σ → α → Prop} (commute : Commute step good mine theirs) (keeps : Keeps step good mine) {s t : σ} {as : List α}
+    (run : Run step mine s as t) : ∀ {b t'}, good s → theirs s b → step b s t' → ∃ x, step b t x ∧ Run step mine t' as x ∧ theirs t b := by
+  induction run with
+  | nil => exact fun _ stands ran => ⟨_, ran, .nil, stands⟩
+  | cons first ran rest ih =>
+    intro b t' good_ stands ran'
+    obtain ⟨standsM, first', x, one, two⟩ := commute _ _ _ _ _ good_ first stands ran ran'
+    obtain ⟨y, last, rest', standsT⟩ := ih (keeps _ _ _ good_ first ran) standsM one
+    exact ⟨y, last, .cons first' two rest', standsT⟩
+
+variable {hooks : Hooks} {ctx : Ctx}
+
+/-- The draft's unit step on bare states (`Equal.unitRun`). -/
+def Ran (hooks : Hooks) (ctx : Ctx) (e : Step.Enabled) (s t : State) : Prop :=
+  (Step.runEnabled hooks ctx e s).map (fun ran => { ran.2 with reporting := [] }) = .ok t
+
+theorem Ran.of {e : Step.Enabled} {s : State} {key : UnitKey} {after : State} (ran : Step.runEnabled hooks ctx e s = .ok (key, after)) :
+    Ran hooks ctx e s { after with reporting := [] } := by
+  simp [Ran, ran, Except.map]
+
+theorem Ran.to {e : Step.Enabled} {s t : State} (ran : Ran hooks ctx e s t) :
+    ∃ key after, Step.runEnabled hooks ctx e s = .ok (key, after) ∧ t = { after with reporting := [] } := by
+  unfold Ran at ran
+  cases h : Step.runEnabled hooks ctx e s with
+  | error _ => simp [h, Except.map] at ran
+  | ok r => simp [h, Except.map] at ran; exact ⟨r.1, r.2, rfl, ran.symm⟩
+
+theorem Ran.det {e : Step.Enabled} {s t t' : State} (one : Ran hooks ctx e s t) (two : Ran hooks ctx e s t') : t = t' := by
+  unfold Ran at one two; rw [one] at two; cases two; rfl
+
+/-- `y` is `x` with the other side's units `es` (a token and its whole stretch) also run: round 3's shift. -/
+def Shift (hooks : Hooks) (ctx : Ctx) (good : State → Prop) (mine : State → Step.Enabled → Prop) (x y : Cl) : Prop :=
+  x.draining = y.draining ∧ x.state.queuedSignals = y.state.queuedSignals ∧ y.round = [] ∧ y.state.status = .running ∧
+    good x.state ∧ ∃ es, Run (Ran hooks ctx) mine x.state es y.state
+
+/-- **`Replays` from the draft's diamond**: the shift replays every signal step, given the diamond (`Commute`, `Keeps`)
+and two frames the draft's form does not carry: the signal queue agrees after the same step on both sides (`queue`),
+and the other side's run keeps the instance running (`alive`). -/
+theorem shift_replays {good : State → Prop} {mine theirs : State → Step.Enabled → Prop} (commute : Commute (Ran hooks ctx) good mine theirs)
+    (keeps : Keeps (Ran hooks ctx) good mine) (keeps' : Keeps (Ran hooks ctx) good theirs)
+    (signals : ∀ s u next batch, good s → s.queuedSignals[u]? = some next → theirs s (.signal u next batch))
+    (queue : ∀ s t e s' t' es, Run (Ran hooks ctx) mine s es t → Ran hooks ctx e s s' → Ran hooks ctx e t t' →
+      s.queuedSignals = t.queuedSignals → s'.queuedSignals = t'.queuedSignals)
+    (alive : ∀ s es t, good s → Run (Ran hooks ctx) mine s es t → t.status = .running) :
+    Replays hooks ctx (Shift hooks ctx good mine) := by
+  refine replays_of (fun x y shifted => ⟨shifted.1, shifted.2.1, shifted.2.2.1, shifted.2.2.2.1⟩) ?_
+  intro x y u next batch key after shifted queued ran
+  obtain ⟨_, same, _, _, good_, es, run⟩ := shifted
+  obtain ⟨z, ran', run', _⟩ := strip commute keeps run good_ (signals _ _ _ batch good_ queued) (Ran.of ran)
+  obtain ⟨key', after', ran'', rfl⟩ := Ran.to ran'
+  have good' := keeps' _ _ _ good_ (signals _ _ _ batch good_ queued) (Ran.of ran)
+  exact ⟨key', after', ran'', rfl, queue _ _ _ _ _ es run (Ran.of ran) (Ran.of ran'') same, rfl, alive _ _ _ good' run', good', es, run'⟩
+
+theorem shift_quiets {good : State → Prop} {mine : State → Step.Enabled → Prop} (x y : Cl)
+    (shifted : Shift hooks ctx good mine x y) (still : Quiet x) : Quiet y := fun k => shifted.2.1 ▸ still k
+
+/-- **The token square from the draft's diamond**: running the first token after the other side's whole run lands in
+the shift of running it first. -/
+theorem shift_start {good : State → Prop} {mine theirs : State → Step.Enabled → Prop} (commute : Commute (Ran hooks ctx) good mine theirs)
+    (keeps : Keeps (Ran hooks ctx) good mine) (keeps' : Keeps (Ran hooks ctx) good theirs)
+    (alive : ∀ s es t, good s → Run (Ran hooks ctx) mine s es t → t.status = .running)
+    {s : State} {a b1 : Cl} {t1 : UnitKey} {k1 : Token} (good_ : good s) (stands : theirs s (.token t1 k1))
+    (first : Ran hooks ctx (.token t1 k1) s a.state) (drains : a.draining = (unitOf (.token t1 k1)).draining)
+    {es : List Step.Enabled} (run : Run (Ran hooks ctx) mine s es b1.state)
+    (queues : a.state.queuedSignals = b1.state.queuedSignals → ∀ b2 : Cl, Ran hooks ctx (.token t1 k1) b1.state b2.state →
+      a.state.queuedSignals = b2.state.queuedSignals)
+    (quietA : a.state.queuedSignals = b1.state.queuedSignals) :
+    ∀ b2, UnitStep hooks ctx b1 (.token t1 k1) b2 → Shift hooks ctx good mine a b2 := by
+  intro b2 step
+  obtain ⟨_, _, _, key, after, ran, rfl⟩ := step
+  obtain ⟨z, ran', run', _⟩ := strip commute keeps run good_ stands first
+  have := Ran.det ran' (Ran.of ran)
+  subst this
+  have good' := keeps' _ _ _ good_ stands first
+  exact ⟨drains, queues quietA _ ran', rfl, alive _ _ _ good' run', good', es, run'⟩
+
+end Shift
+
+#print axioms shift_replays
+#print axioms shift_start
 #print axioms token_exchange
 #print axioms replays_of
 

@@ -225,6 +225,8 @@ theorem job_unworked (detail : JobDetail) : (OpenKind.job detail).view.userTask 
   simp [OpenKind.view]
 @[simp] theorem userTask_unsignalled (detail : UserTaskDetail) : (OpenKind.userTask detail).view.signal = none := by
   simp [OpenKind.view]
+/-- What a Signal wait's view reads is the Signal; no other wait a catch opens is one. -/
+theorem signal_view (detail : SignalWaitDetail) : (OpenKind.signal detail).view.signal = some detail := by rfl
 
 /-- What a Conditional's view reads is the Conditional. -/
 theorem conditional_view (detail : ConditionalWaitDetail) : (OpenKind.conditional detail).view.conditional = some detail := by

@@ -411,9 +411,9 @@ theorem Pick.MovesToken.queued {pick : Pick} {program : Program} {queued : TreeM
     · exact latest_mem last
   | free => exact picked
 
-/-- With no signal queued, the closure under `pick` took the queued `token` off `queue`, leaving `popped`. -/
+/-- The closure under `pick` took the queued `token` off `queue`, leaving `popped`, under `settle` with no signal queued. -/
 def TokenTaken (pick : Pick) (program : Program) (queue : State) (token : Token) (popped : State) : Prop :=
-  firstBreadth queue.queuedSignals = none ∧
+  (pick = .settle → firstBreadth queue.queuedSignals = none) ∧
     ∃ unit, pick.MovesToken program queue.queuedTokens unit token ∧ popped = queue.takeToken unit
 
 /-- The closure under `pick` took the queued begin `request` off `queue`, leaving `popped`: a `begin` signal, or a
@@ -433,8 +433,8 @@ theorem TokenTaken.found {pick : Pick} {program : Program} {queue : State} {toke
 /-- A token taken under any pick is one taken under `free`. -/
 theorem TokenTaken.free {pick : Pick} {program : Program} {queue : State} {token : Token} {popped : State}
     (taken : TokenTaken pick program queue token popped) : TokenTaken .free program queue token popped :=
-  let ⟨quiet, unit, picked, same⟩ := taken
-  ⟨quiet, unit, picked.queued, same⟩
+  let ⟨_, unit, picked, same⟩ := taken
+  ⟨(nomatch ·), unit, picked.queued, same⟩
 
 /-- A begin the closure took off a queue was queued there: as a signal or as a deferred token. -/
 theorem Dequeued.queued {pick : Pick} {program : Program} {queue : State} {request : BeginRequest} {popped : State}

@@ -15,6 +15,7 @@ public import Kernel.Laws.Step.Begin
 public import Kernel.Laws.Step.Listens
 public import Kernel.Laws.Step.Budget
 import all Kernel.Step
+import all Kernel.Step.Begin
 
 /-! # Laws of the step function
 
@@ -1393,5 +1394,21 @@ theorem settleUnder_default (hooks : Hooks) (ctx : Ctx) :
     cases fuel with
     | zero => simp only [chosenUnit_default, drawnRound_default, spend_none]
     | succ fuel => simp only [chosenUnit_default, drawnRound_default, spend_some, ih fuel (Nat.lt_succ_self fuel)]
+
+/-- A token of a fresh unit on a flow to an element that stands no job first runs that element's begin, absorbs and concludes. -/
+theorem moveToken_begins {hooks : Hooks} {ctx : Ctx} {unit : UnitKey} {flow : FlowId} {scope : ScopeOccurrenceId} {id : ElementId} {element : Element} {state : State}
+    (target : ctx.program.target? flow = some id) (found : ctx.program.element? id = some element) (before : element.jobBefore = false)
+    (fresh : state.transitions.contains unit = false) (unseeded : unit ≠ .ofRoot .seed) {source : Option FlowSource}
+    (stands : ({ state with issuing := unit, issueNext := 0 } : State).stands scope = true) (taken : ∀ t, hooks.take ctx flow scope source t = .ok (t, .silent)) :
+    moveToken hooks ctx unit (.flow flow scope source) state = Except.mapError (locate (some id <|> unit.parent?.bind fun x => state.transitions[x.fst]?.bind (·.element)))
+      ((deferred ctx.program { state with issuing := unit, issueNext := 0 }
+      (begin hooks ctx { element := id, scope, incoming := some flow } { state with issuing := unit, issueNext := 0 })).bind fun next =>
+        (deferred ctx.program next (absorb hooks ctx state.batchSignals.length next)).bind fun absorbed =>
+          deferred ctx.program absorbed (conclude hooks ctx unit (.arrive flow) (some id) scope absorbed)) := by
+  have seed : (unit == UnitKey.ofRoot .seed) = false := by simpa using unseeded
+  simp only [moveToken, microStep, arrive, takeFlow, Laws.Step.requireScope_of_stands stands, taken, target, found, Option.any_some, before, fresh, seed,
+    Bool.or_self, Bool.false_eq_true, ite_false, bind, Except.bind, pure, Except.pure]
+  simp only [show (Listened.silent == Listened.raised) = false from rfl, show (Listened.silent == Listened.silent) = true from rfl,
+    Bool.false_eq_true, ite_false, ite_true, Bool.not_false, Bool.not_true]
 
 end Kernel.Laws.Step

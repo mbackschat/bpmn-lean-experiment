@@ -1279,4 +1279,19 @@ theorem fires_after {ctx : Ctx} {fired : SlotKey → Prop} {header : Header} {pa
 
 end Turn
 
+/-- The completion a Link throw's arrival queues (`arriveLink`), read off the program alone. -/
+def linkSignal (ctx : Ctx) (header : Header) (payload : EventPayload) (occurrence : Occurrence) : Except Failure Signal :=
+  match payload.linkThrow? with
+  | some name =>
+    match Feature.Flow.linkCatches ctx.program header name with
+    | [(_, target)] => .ok (.complete occurrence.id (.flows target.outgoing) (.values []) .outward)
+    | [] => .error (.semanticFailure .invariant "link-without-catch")
+    | _ :: _ :: _ => .error (.semanticFailure .invariant "link-ambiguous-catch")
+  | none => .ok (.complete occurrence.id .outgoing (.values []) .outward)
+
+theorem arriveLink_signal (ctx : Ctx) (header : Header) (payload : EventPayload) (occurrence : Occurrence) (s : State) :
+    Feature.Flow.arriveLink ctx header payload occurrence s = (linkSignal ctx header payload occurrence).map s.signal := by
+  unfold Feature.Flow.arriveLink linkSignal Feature.Flow.signalComplete
+  split <;> (try split) <;> simp_all [Except.map]
+
 end Kernel.Laws.Flow
