@@ -30,10 +30,10 @@
  *
  * [#216]: https://github.com/mbackschat/bpmn-lean-experiment/issues/216
  */
-// guard-exception(16): harness: pending Lean schedule pairing, row 4
+// guard-exception(16): lean-law Kernel.Step.Schedule: the oracle runs and observes the closure under every schedule choice, which Lean states over its K3 schedule but its runner never runs beyond the default, so no batch entry can replay these
 import { encodeState, firingStimulusFromJson, hostView, hostViewJson, observationJson } from "@bpmn-lean/kernel";
 import type { Input, Outcome, Program, State, TimerFiring } from "@bpmn-lean/kernel";
-// guard-exception(16): harness: pending Lean schedule pairing, row 4
+// guard-exception(16): lean-law Kernel.Step.Schedule: the oracle runs and observes the closure under every schedule choice, which Lean states over its K3 schedule but its runner never runs beyond the default, so no batch entry can replay these
 import { runStepScheduled, runViewJson, runViewOf, ScheduleTag, type Schedule } from "@bpmn-lean/kernel/testing";
 
 import { decodeProgram, DeliveryTriggerTag, HaltTag, InputTag, SignalReach } from "../../kernel/test/lean-paired.ts";
