@@ -1,3 +1,4 @@
+import Lean
 import Kernel.Proofs.Concurrency
 import Kernel.Laws.Work.Waits
 import Kernel.Laws.Listeners
@@ -7,6 +8,7 @@ import Kernel.Laws.Subscriptions
 import Kernel.Laws.Propagation
 import Kernel.Feature.Work
 import Kernel.Laws.Step.Bodied
+import Kernel.Run
 
 /-! # Spike (K5b gate 2c): two non-write kinds' (E) at the micro-step, `cancel` and `raise`, and `WaitingHooks Registry.hooks`
 
@@ -27,15 +29,18 @@ names", establishes (E) vacuously (`cancelUnit_establishes`). What it needs beyo
 (`registered_waitingHooks`), so the base's `write` kind holds for the registered hooks (`registered_writeUnit_establishes`)
 and so does `cancel` (`registered_cancelUnit_establishes`).
 
-**`raise`**, the riskiest kind and the one unit the monitor saw queue a waiting Task's completion (`eff-err`), on the
-branch its host's own boundary catches, not `asyncBefore`: the body keeps the frame and appends the host's raised
-completion and the boundary's occurrence (`raise_hostCaught`, its Error-path writer's premise discharged for the
-registered hooks in `registered_raise_hostCaught`), and the unit establishes (E) (`raiseUnit_establishes`) under four
-closure-level premises: a quiet start, the raise alone in the queue, the host holding its item, and `RunsBodied` at the
-state the unit leaves (T84's premise 2, through `Laws.Step.waiting_unkeyed`). `registered_raiseUnit_establishes` applies
-it to the registered hooks; the `standCaught` and `searchScopes` branches stay open, named in its conclusion. The
-`alone` premise is the one the gate-2c counterexample breaks (`ext-def-bnd`: a `write` queued ahead of the raise fires
-a Conditional catch first).
+**`raise`**, the riskiest kind and the one unit the monitor saw queue a waiting Task's completion (`eff-err`). The state
+the unit hands the raise hook is a definition (`unitStart`: the signal dequeued, the unit the issuer), and the branch
+`Propagation.raise` takes there is a function of it (`raiseBranch`, checked against the body by `raise_selected`). On
+the `fires` branch (the host's own boundary catches, not `asyncBefore`) the body keeps the frame and appends the host's
+raised completion and the boundary's occurrence (`raise_fires_hostCaught`), and the unit establishes (E) outright
+(`registered_raiseUnit_fires`) under four closure-level premises: a quiet start, the raise alone in the queue, the host
+holding its item, and `RunsBodied` at the state the unit leaves (T84's premise 2, through `Laws.Step.waiting_unkeyed`).
+`registered_raiseUnit_establishes` concludes (E) or that the run's own branch at that state was `stands` or `searches`;
+`registered_raiseUnit_stands` and `registered_raiseUnit_searches` give what the run did there, (E) on both still open.
+`raise_hostCaught` and `registered_raise_hostCaught` (gate 2c) classify a raise at any state, their alternatives not
+pinned to a run; the registered unit theorems no longer use them. `K5bInd3.EffErr` applies `registered_raiseUnit_fires`
+on the reachable `eff-err` pair with every premise read off the actual state (C9), with controls.
 
 Run from the repository root: `./scripts/lake.sh env lean spikes/k5b-induction3/EstablishKinds.lean`. -/
 
@@ -907,6 +912,335 @@ theorem registered_raiseUnit_searches {ctx : Ctx} {key batch key' : UnitKey} {ev
 
 end K5bInd3
 
+/-! The derived `Repr` of `Kernel.State` that `agrees` compares by (gate 2c's `Monitor.lean`, copied verbatim, since a
+spike is not importable). -/
+
+section DeriveRepr
+open Lean Elab Command Meta
+
+/-- Every `Kernel` inductive reachable from `roots`' constructor fields (through type aliases), dependencies first. -/
+partial def reachableTypesFrom (env : Environment) (roots : List Lean.Name) : Array Lean.Name := Id.run do
+  let mut visited : NameSet := {}
+  let mut order : Array Lean.Name := #[]
+  let mut stack : List (Lean.Name × Bool) := roots.map (·, false)
+  while true do
+    match stack with
+    | [] => break
+    | (n, true) :: rest => stack := rest; order := order.push n
+    | (n, false) :: rest =>
+      stack := rest
+      if visited.contains n then continue
+      visited := visited.insert n
+      let deps : Array Lean.Name := match env.find? n with
+        | some (.inductInfo info) => info.ctors.toArray.flatMap fun c => match env.find? c with
+          | some ci => ci.type.getUsedConstants
+          | none => #[]
+        | some (.defnInfo d) => d.value.getUsedConstants
+        | _ => #[]
+      let isInd := match env.find? n with | some (.inductInfo _) => true | _ => false
+      if isInd then stack := (n, true) :: stack
+      for d in deps do
+        if (`Kernel : Lean.Name).isPrefixOf d && !visited.contains d then stack := (d, false) :: stack
+  return order
+
+/-- Derive `Repr` for `Kernel.State` and every `Kernel` type its fields reach that has none: the candidate key's text. -/
+elab "#derive_state_repr" : command => do
+  let env ← getEnv
+  for n in reachableTypesFrom env [`Kernel.State] do
+    let has ← liftTermElabM do
+      try pure (← synthInstance? (mkApp (mkConst ``Repr [Level.zero]) (mkConst n))).isSome
+      catch _ => pure true
+    unless has do
+      -- A type whose derivation fails (one carrying a function) is reported, not an error: `State` needs none of them.
+      let before := (← get).messages
+      try elabCommand (← `(deriving instance Repr for $(mkIdent n)))
+      catch e => logWarning m!"derive {n} failed: {e.toMessageData}"
+      if (← get).messages.hasErrors && !before.hasErrors then
+        modify fun st => { st with messages := before }
+        logInfo m!"no Repr derived for {n} (a field without one)"
+
+#derive_state_repr
+
+end DeriveRepr
+
+/-! ## C9: the registered `fires` theorem applied on the reachable `eff-err` pair
+
+Gate 2c's fixture `eff-err` (an external Task `V` whose business failure `E1` its own Error boundary catches) at its
+second stimulus. `opening` computes the state the kernel's own schedule reaches: stimulus 0 through `Step.step`, then
+stimulus 1's opening as `Step.step`'s `effectResult` path runs it (`Step.onRunning` before `settleFrom`, transcribed as
+gate 2c's `Monitor.opened` transcribes it; `Step.effectContinuation` passes a committed run through unchanged). The
+unit is the one `Step.settle` runs first there (`firstBreadth`), under the context `settle` gives it (`settleCtx`).
+
+Every premise of `registered_raiseUnit_fires` is read off that actual state by `Bool` transcriptions whose soundness is
+proved here (`facts_sound`); only their evaluation on the concrete state is `native_decide`'s, so the application rests
+on the compiler's evaluation of the kernel (`#print axioms` names that axiom). Guard 6 forbids that reduction in
+`Kernel`; this is spike evidence for C9, not a landing. -/
+
+namespace K5bInd3.EffErr
+
+open Kernel Kernel.Step Kernel.Laws Kernel.Laws.Step Kernel.Laws.State
+
+/-- `HoldsItem` as a `Bool` (gate 2c's `Monitor.holdsItem`). -/
+def holdsItemB (s : State) (o : OccurrenceId) : Bool :=
+  (itemList s.openItems).any fun item => decide (item.id.occurrence = o) && item.attachedTo.isNone && !item.passive
+
+theorem holdsItemB_sound {s : State} {o : OccurrenceId} (h : holdsItemB s o = true) : HoldsItem s o := by
+  unfold holdsItemB at h
+  obtain ⟨item, inside, holds⟩ := List.any_eq_true.mp h
+  simp only [Bool.and_eq_true, decide_eq_true_eq, Option.isNone_iff_eq_none, Bool.not_eq_true'] at holds
+  exact ⟨item, inside, holds.1.1, holds.1.2, holds.2⟩
+
+def hostHoldsB (s : State) (origin : Origin) : Bool :=
+  match origin.host with
+  | some host => holdsItemB s host
+  | none => true
+
+theorem hostHoldsB_sound {s : State} {origin : Origin} (h : hostHoldsB s origin = true) :
+    ∀ host, origin.host = some host → HoldsItem s host := by
+  intro host named
+  unfold hostHoldsB at h
+  rw [named] at h
+  exact holdsItemB_sound h
+
+/-- `RunsBodied` as a `Bool`. -/
+def runsBodiedB (s : State) : Bool :=
+  s.slots.multiInstances.all fun run => s.occurrences.all fun occurrence =>
+    !decide (occurrence.id = run.occurrence) || decide (occurrence.role = .multiInstanceBody)
+
+theorem runsBodiedB_sound {s : State} (h : runsBodiedB s = true) : RunsBodied s := by
+  intro run member occurrence present named
+  unfold runsBodiedB at h
+  have each := List.all_eq_true.mp (List.all_eq_true.mp h run member) occurrence present
+  simpa [named] using each
+
+/-- The raise alone in the queue, read off the actual queue. -/
+theorem alone_of_erase {s : State} {key : UnitKey} (h : (s.queuedSignals.erase key).isEmpty = true) :
+    ∀ k', k' ≠ key → s.queuedSignals[k']? = none := by
+  intro k' apart
+  have empty := Std.ExtTreeMap.isEmpty_iff.mp h
+  have gone : (s.queuedSignals.erase key)[k']? = none := by rw [empty]; simp
+  rw [Std.ExtTreeMap.getElem?_erase] at gone
+  split at gone
+  · rename_i same
+    exact absurd (Std.LawfulEqOrd.eq_of_compare same).symm apart
+  · exact gone
+
+/-- `WaitingTask` as a `Bool` (gate 2c's `Monitor.waitingTask`). -/
+def waitingTaskB (program : Program) (s : State) (o : OccurrenceId) : Bool :=
+  s.occurrences.any fun occurrence => decide (occurrence.id = o) && decide (occurrence.role = .element) &&
+    match program.element? occurrence.element with
+    | some (.activity _ payload) => Laws.Work.Waits payload.work
+    | _ => false
+
+theorem waitingTaskB_sound {program : Program} {s : State} {o : OccurrenceId} (h : waitingTaskB program s o = true) :
+    WaitingTask Laws.Work.Waits program s o := by
+  unfold waitingTaskB at h
+  obtain ⟨occurrence, present, holds⟩ := List.any_eq_true.mp h
+  simp only [Bool.and_eq_true, decide_eq_true_eq] at holds
+  obtain ⟨⟨named, role⟩, waits⟩ := holds
+  split at waits
+  · rename_i header payload found
+    exact ⟨occurrence, present, named, role, header, payload, found, waits⟩
+  · cases waits
+
+/-- A waiting Task's completion the unit left queued at a key the state it ran from held nothing at: a question (E)
+answers, so the application is not vacuous. -/
+def asksB (program : Program) (s after : State) : Bool :=
+  after.queuedSignals.toList.any fun (k, signal) => match signal with
+    | .complete o _ _ _ => waitingTaskB program after o && (s.queuedSignals[k]?).isNone
+    | _ => false
+
+theorem asksB_sound {program : Program} {s after : State} (h : asksB program s after = true) :
+    ∃ k o, CompletionAt after k o ∧ WaitingTask Laws.Work.Waits program after o ∧ s.queuedSignals[k]? = none := by
+  unfold asksB at h
+  obtain ⟨⟨k, signal⟩, inside, holds⟩ := List.any_eq_true.mp h
+  have found := Std.ExtTreeMap.mem_toList_iff_getElem?_eq_some.mp inside
+  cases signal with
+  | complete o leave outputs rule =>
+    simp only [Bool.and_eq_true, Option.isNone_iff_eq_none] at holds
+    exact ⟨k, o, ⟨leave, outputs, rule, found⟩, waitingTaskB_sound holds.1, holds.2⟩
+  | _ => cases holds
+
+/-- Every premise of `registered_raiseUnit_fires` and the question (E) answers, at the unit `settle` runs first from
+`s` under the run log `log`. -/
+def facts (ctx : Ctx) (log : RunLog) (s : State) : Bool :=
+  match firstBreadth s.queuedSignals with
+  | some (key, .raise event origin) =>
+    s.draft.cancelled.isEmpty && s.batchSignals.isEmpty && (s.queuedSignals.erase key).isEmpty &&
+      hostHoldsB s origin && decide (raiseBranch (settleCtx ctx log s) event origin (unitStart s key) = .fires) &&
+      match runEnabled Registry.hooks (settleCtx ctx log s) (.signal key (.raise event origin) key) s with
+      | .ok (_, after) => runsBodiedB after && asksB (settleCtx ctx log s).program s after
+      | .error _ => false
+  | _ => false
+
+/-- **The application, for any state the facts hold at**: `registered_raiseUnit_fires` with every premise discharged
+from the facts, and (E)'s conclusion for a waiting Task's completion the unit queued. -/
+theorem facts_sound {ctx : Ctx} {log : RunLog} {s : State} (h : facts ctx log s = true) :
+    ∃ key event origin after, firstBreadth s.queuedSignals = some (key, .raise event origin) ∧
+      runEnabled Registry.hooks (settleCtx ctx log s) (.signal key (.raise event origin) key) s = .ok (key, after) ∧
+      Quiet s ∧ (∀ k', k' ≠ key → s.queuedSignals[k']? = none) ∧ (∀ host, origin.host = some host → HoldsItem s host) ∧
+      RunsBodied after ∧ raiseBranch (settleCtx ctx log s) event origin (unitStart s key) = .fires ∧
+      Establishes Laws.Work.Waits (settleCtx ctx log s).program s key
+        (Proofs.Concurrency.ClosureUnit.draining (.signal key)) after ∧
+      ∃ k o, CompletionAt after k o ∧ WaitingTask Laws.Work.Waits (settleCtx ctx log s).program after o ∧
+        s.queuedSignals[k]? = none ∧ HoldsItem after o ∧
+        Shape after (Proofs.Concurrency.ClosureUnit.draining (.signal key)) k ∧ Before after k := by
+  unfold facts at h
+  split at h
+  · rename_i key event origin first
+    simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+    obtain ⟨⟨⟨⟨⟨cancelled, batch⟩, erased⟩, holds⟩, branch⟩, run⟩ := h
+    split at run
+    · rename_i key' after ran
+      simp only [Bool.and_eq_true] at run
+      obtain ⟨bodiedB, asks⟩ := run
+      obtain ⟨same, -⟩ := runEnabled_signal ran
+      subst same
+      have quiet : Quiet s := ⟨List.isEmpty_iff.mp cancelled, List.isEmpty_iff.mp batch⟩
+      have alone := alone_of_erase erased
+      have hostHolds := hostHoldsB_sound holds
+      have bodied := runsBodiedB_sound bodiedB
+      have established := registered_raiseUnit_fires (waits := Laws.Work.Waits) quiet alone hostHolds bodied
+        (Proofs.Concurrency.ClosureUnit.draining (.signal key')) branch ran
+      obtain ⟨k, o, at_, waiting, fresh⟩ := asksB_sound asks
+      obtain ⟨held, shape, before⟩ := established k o at_ waiting (by
+        rintro ⟨⟨leave, outputs, rule, old⟩, -, -⟩
+        rw [fresh] at old
+        cases old)
+      exact ⟨key', event, origin, after, first, ran, quiet, alone, hostHolds, bodied, branch, established, k, o, at_,
+        waiting, fresh, held, shape, before⟩
+    · cases run
+  · cases h
+
+def programText : String := include_str "fixtures/eff-err.program.json"
+def scenarioText : String := include_str "fixtures/eff-err.scenario.json"
+
+/-- A two-stimulus fixture's second closure as `Step.step` opens it for an effect result: its context, the state the
+input micro-step starts from and the one it leaves, and `Step.step`'s own answer for the same input. -/
+structure Opened where
+  ctx : Ctx
+  start : State
+  after : State
+  kernel : Outcome
+
+def openedOf (programText scenarioText : String) : Except String Opened := do
+  let program ← Codec.programFromJson (← Codec.parseStrict programText)
+  let stimuli ← Run.stimuliFromJson (← Codec.parseStrict scenarioText)
+  let [first, second] := stimuli.map (·.2.1) | .error "two stimuli expected"
+  let before ← (Step.step Registry.hooks program none first).mapError fun _ => "the start failed"
+  match second with
+  | .effectResult data =>
+    let hooks := Registry.hooks
+    let ctx : Ctx := { issuerContext hooks program (inputHead second).2.2.2.1 (inputAnswers second) with
+      conditionChoices := (inputHead second).2.2.1 }
+    let ctx := { withTakeOrder ctx (some before) .declared (effectResumed? ctx · data) with userUnknown := true }
+    let (tag, at?, _, _, transients) := inputHead second
+    let cleared : State :=
+      { before with journal := [], intents := [], transitions := ∅, offerRounds := ∅, outboxes := ∅, draft := {},
+                    writes := [], completionBase := before.nextOrder }
+    let unit := UnitKey.ofRoot .input
+    (do
+      let start ← advanceClock at? cleared
+      admitHead hooks ctx tag transients
+      let after ← microStep hooks ctx unit (.input tag) none State.root (deliverEffectResult hooks ctx data) start
+      pure { ctx, start, after, kernel := Step.step hooks program (some before) second } : Except Failure _).mapError
+        fun _ => "the opening failed"
+  | _ => .error "an effect result expected"
+
+/-- The closure where it opens: its context, the run log `settle` starts from (the input unit) and the state after the
+input's own micro-step, its reach reports emptied as `settle` empties them first. -/
+def openingOf (programText scenarioText : String) : Except String (Ctx × RunLog × State) := do
+  let opened ← openedOf programText scenarioText
+  pure (opened.ctx, RunLog.record {} (UnitKey.ofRoot .input), { opened.after with reporting := [] })
+
+/-- The transcription's check: `Step.onRunning`'s own remaining steps (`settleFrom`, `orderJournal`, `boundIdentities`)
+from the opened state commit exactly the state `Step.step` commits, compared by derived representation. -/
+def agrees (opened : Except String Opened) : Bool :=
+  match opened with
+  | .ok o =>
+    let rest := boundIdentities o.ctx.program.options.bounds.instanceIdentityBytes =<<
+      orderJournal o.ctx.program.options.branchSchedule o.start
+        (settleFrom Registry.hooks o.ctx (closureBound o.ctx) (closureWorkBound o.ctx) (UnitKey.ofRoot .input) o.start o.after)
+    match rest, o.kernel with
+    | .ok mine, .ok theirs => (repr mine).pretty 1000000 == (repr theirs).pretty 1000000
+    | _, _ => false
+  | .error _ => false
+
+/-- `eff-err`'s second closure where it opens. -/
+def opening : Except String (Ctx × RunLog × State) := openingOf programText scenarioText
+
+/-- The facts at `eff-err`'s opening, evaluated by the compiled kernel. -/
+theorem opening_facts : (match opening with
+    | .ok (ctx, log, s) => facts ctx log s
+    | .error _ => false) = true := by
+  native_decide
+
+/-- **C9 for the `raise` kind on `eff-err`**: at the state the kernel's schedule reaches, the raise unit `settle` runs
+first takes the `fires` branch, every premise of `registered_raiseUnit_fires` holds, and the unit's (E) gives the
+waiting Task's completion it queued its item, `Shape` and `Before`. -/
+theorem effErr_raise_establishes :
+    ∃ ctx log s key event origin after, opening = .ok (ctx, log, s) ∧
+      firstBreadth s.queuedSignals = some (key, .raise event origin) ∧
+      runEnabled Registry.hooks (settleCtx ctx log s) (.signal key (.raise event origin) key) s = .ok (key, after) ∧
+      Quiet s ∧ (∀ k', k' ≠ key → s.queuedSignals[k']? = none) ∧ (∀ host, origin.host = some host → HoldsItem s host) ∧
+      RunsBodied after ∧ raiseBranch (settleCtx ctx log s) event origin (unitStart s key) = .fires ∧
+      Establishes Laws.Work.Waits (settleCtx ctx log s).program s key
+        (Proofs.Concurrency.ClosureUnit.draining (.signal key)) after ∧
+      ∃ k o, CompletionAt after k o ∧ WaitingTask Laws.Work.Waits (settleCtx ctx log s).program after o ∧
+        s.queuedSignals[k]? = none ∧ HoldsItem after o ∧
+        Shape after (Proofs.Concurrency.ClosureUnit.draining (.signal key)) k ∧ Before after k := by
+  have computed := opening_facts
+  split at computed
+  · rename_i ctx log s opened
+    obtain ⟨key, event, origin, after, rest⟩ := facts_sound computed
+    exact ⟨ctx, log, s, key, event, origin, after, opened, rest⟩
+  · cases computed
+
+/-! ### Controls: the facts are not constant
+
+The same reading on gate 2c's other effect-result raise witnesses, whose catch is not the host's own boundary, and on
+`eff-err` with one premise broken by hand; each must make `facts` false at the conjunct named. -/
+
+/-- Each conjunct of `facts` at the unit `settle` runs first, with the premises read under `key`. -/
+def breakdown (ctx : Ctx) (log : RunLog) (s : State) : String :=
+  match firstBreadth s.queuedSignals with
+  | some (key, .raise event origin) =>
+    let body := settleCtx ctx log s
+    let run := match runEnabled Registry.hooks body (.signal key (.raise event origin) key) s with
+      | .ok (_, after) => s!"bodied {runsBodiedB after}, asks {asksB body.program s after}"
+      | .error _ => "run failed"
+    s!"quiet {s.draft.cancelled.isEmpty && s.batchSignals.isEmpty}, alone {(s.queuedSignals.erase key).isEmpty}, " ++
+      s!"hostHolds {hostHoldsB s origin}, branch {repr (raiseBranch body event origin (unitStart s key))}, {run}, " ++
+      s!"facts {facts ctx log s}"
+  | some _ => "first unit not a raise"
+  | none => "no signal queued"
+
+def upText := (include_str "fixtures/eff-err-up.program.json", include_str "fixtures/eff-err-up.scenario.json")
+def espText := (include_str "fixtures/eff-err-esp.program.json", include_str "fixtures/eff-err-esp.scenario.json")
+def noneText := (include_str "fixtures/eff-err-none.program.json", include_str "fixtures/eff-err-none.scenario.json")
+def bndText := (include_str "fixtures/ext-def-bnd.program.json", include_str "fixtures/ext-def-bnd.scenario.json")
+
+def report (opened : Except String (Ctx × RunLog × State)) : String :=
+  match opened with
+  | .ok (ctx, log, s) => breakdown ctx log s
+  | .error e => e
+
+/-- `eff-err` with its items dropped (`hostHolds` broken), and with a second signal queued beside the raise (`alone`
+broken); the factual run is unchanged in both, so only the named conjunct can turn `facts` false. -/
+def injected (opened : Except String (Ctx × RunLog × State)) : Bool × Bool × Bool × Bool :=
+  match opened with
+  | .ok (ctx, log, s) =>
+    match firstBreadth s.queuedSignals with
+    | some (key, .raise _ origin) =>
+      let noItems : State := { s with openItems := ∅ }
+      let crowded : State := { s with queuedSignals := s.queuedSignals.insert (key.signalUnit 7) (.endInstance .completed none) }
+      (hostHoldsB noItems origin, facts ctx log noItems, (crowded.queuedSignals.erase key).isEmpty, facts ctx log crowded)
+    | _ => (true, true, true, true)
+  | .error _ => (true, true, true, true)
+
+end K5bInd3.EffErr
+
+
 #print axioms K5bInd3.cancelUnit_establishes
 #print axioms K5bInd3.cancelFrame
 #print axioms K5bInd3.registered_cancelledFrame
@@ -927,3 +1261,34 @@ end K5bInd3
 #print axioms K5bInd3.registered_raiseUnit_fires
 #print axioms K5bInd3.registered_raiseUnit_stands
 #print axioms K5bInd3.registered_raiseUnit_searches
+#print axioms K5bInd3.EffErr.facts_sound
+#print axioms K5bInd3.EffErr.opening_facts
+#print axioms K5bInd3.EffErr.effErr_raise_establishes
+
+#eval match K5bInd3.EffErr.opening with
+  | .ok (ctx, log, s) =>
+    let unit := Kernel.Step.firstBreadth s.queuedSignals
+    let named := match unit with
+      | some (key, .raise event origin) =>
+        s!"raise, host {origin.host.isSome}, branch {repr (K5bInd3.raiseBranch (Kernel.Step.settleCtx ctx log s) event origin (K5bInd3.unitStart s key))}"
+      | some _ => "another signal"
+      | none => "no signal"
+    s!"queued {s.queuedSignals.size}, first unit: {named}, facts {K5bInd3.EffErr.facts ctx log s}"
+  | .error e => e
+
+#eval s!"eff-err:      {K5bInd3.EffErr.report K5bInd3.EffErr.opening}"
+#eval s!"eff-err-up:   {K5bInd3.EffErr.report (K5bInd3.EffErr.openingOf K5bInd3.EffErr.upText.1 K5bInd3.EffErr.upText.2)}"
+#eval s!"eff-err-esp:  {K5bInd3.EffErr.report (K5bInd3.EffErr.openingOf K5bInd3.EffErr.espText.1 K5bInd3.EffErr.espText.2)}"
+#eval s!"eff-err-none: {K5bInd3.EffErr.report (K5bInd3.EffErr.openingOf K5bInd3.EffErr.noneText.1 K5bInd3.EffErr.noneText.2)}"
+#eval s!"ext-def-bnd:  {K5bInd3.EffErr.report (K5bInd3.EffErr.openingOf K5bInd3.EffErr.bndText.1 K5bInd3.EffErr.bndText.2)}"
+#eval s!"injected (hostHolds, facts, alone, facts): {K5bInd3.EffErr.injected K5bInd3.EffErr.opening}"
+-- the controls fail the file: each other witness must leave `facts` false, and each injection must break its conjunct
+#guard K5bInd3.EffErr.injected K5bInd3.EffErr.opening == (false, false, false, false)
+#guard K5bInd3.EffErr.agrees (K5bInd3.EffErr.openedOf K5bInd3.EffErr.programText K5bInd3.EffErr.scenarioText)
+#guard K5bInd3.EffErr.agrees (K5bInd3.EffErr.openedOf K5bInd3.EffErr.bndText.1 K5bInd3.EffErr.bndText.2)
+-- the agreement's own control: an opened state renamed by hand no longer agrees
+#guard !K5bInd3.EffErr.agrees ((K5bInd3.EffErr.openedOf K5bInd3.EffErr.programText K5bInd3.EffErr.scenarioText).map
+  fun o => { o with after := { o.after with instanceId := "J" } })
+#guard !(K5bInd3.EffErr.report (K5bInd3.EffErr.openingOf K5bInd3.EffErr.upText.1 K5bInd3.EffErr.upText.2)).endsWith "facts true"
+#guard !(K5bInd3.EffErr.report (K5bInd3.EffErr.openingOf K5bInd3.EffErr.espText.1 K5bInd3.EffErr.espText.2)).endsWith "facts true"
+#guard !(K5bInd3.EffErr.report (K5bInd3.EffErr.openingOf K5bInd3.EffErr.noneText.1 K5bInd3.EffErr.noneText.2)).endsWith "facts true"
