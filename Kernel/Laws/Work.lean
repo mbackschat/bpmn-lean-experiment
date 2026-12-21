@@ -34,8 +34,10 @@ Each law is followed by its non-vacuity witness: values that satisfy it and, whe
 everything, values that violate it.
 -/
 
--- guard-exception(10): the laws read `Feature.Work`'s bodies, which only this module may open (guard 5); 2026-12-21: the
--- write-versus-interrupt fix took it past the ceiling, and a split-off `Laws.Work.Effect` drew a guard-5 and seven guard-15 findings.
+-- guard-exception(10): the laws read `Feature.Work`'s bodies, which only this module may open (guard 5), so a split of the
+-- laws alone breaks guard 5 (2026-12-21: a split-off `Laws.Work.Effect` drew a guard-5 and seven guard-15 findings). The owned
+-- boundary is the effect-result contract; splitting there needs a `Feature.Work.Effect`/`Laws.Work.Effect` pair, tracked as
+-- #403. The write-versus-interrupt fix (2026-12-21) took the file past the ceiling.
 
 @[expose] public section
 
