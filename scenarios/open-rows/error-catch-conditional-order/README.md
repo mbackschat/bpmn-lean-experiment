@@ -42,7 +42,7 @@ The model starts with `err` and `flag` the Boolean `false`. The Service Task `W`
 
 | Scenario | Model | Case it separates |
 |---|---|---|
-| [business-failure-enclosing](business-failure-enclosing.scenario.json) | business-failure-enclosing | Whether CIB dispatches the `flag` write of `W`'s business failure (`E1`, message `e`, `flag = true`) to `QC` before the Error catch on `QB` interrupts `Q`, or only at the catcher's activity start, after `QC` is gone. |
+| [business-failure-enclosing](business-failure-enclosing.scenario.json) | business-failure-enclosing | Whether CIB dispatches the `flag` write of `W`'s business failure (`E1`, message `e`, `flag = true`) to `QC` before the Error catch on `QB` interrupts `Q`, or only at the catcher's activity start, after `QC` is gone: `QCW` waits only if `QC` wins. The result does not separate the Error catch's end `QBE` from the ordinary end `QE`; the runner's throw rules out the latter. |
 
 The schedule carries no expected variables, route or Process state; the retained CIB evidence is the answer.
 
