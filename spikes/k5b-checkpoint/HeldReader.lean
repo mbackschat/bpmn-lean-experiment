@@ -161,6 +161,113 @@ theorem admitted_effectRaise_alone {ctx : Ctx} (admitted : AdmissionRegistry.adm
       ∀ k : UnitKey, k ≠ key → s.queuedSignals[k]? = none :=
   effectRaise_alone (std_of_admit admitted invariant) failure unsignalled unbatched unwritten uncancelled running ran
 
+/-! ## The domain's other effect raises
+
+An effect result raises in three places (`Feature.Work.effectResult`): a business Error (above), a worker's success or
+failure report that an external task's error definition turns into an Error (`definedError`), and nowhere else. On the
+admitted `orderInvariant` domain the second never fires: the evaluator is Simple Boolean (the standards reading), under
+which admission refuses every error definition's expression (`Admission.Work.errorDefinition`), and a definition without
+one never holds. A worker's failure report reaches `definedError` only under `technicalFailure = .incident`, which the
+standards reading excludes too. -/
+
+/-- A definition list with no expression holds no Error. -/
+theorem definedError_unexpressed {ctx : Ctx} {context : EvalContext} {lenient : Bool} :
+    ∀ definitions : List ExternalErrorDefinition, (∀ d ∈ definitions, d.expression = none) →
+      Feature.Work.definedError ctx context lenient definitions = .ok none
+  | [], _ => by simp [Feature.Work.definedError]
+  | d :: rest, none' => by
+    unfold Feature.Work.definedError
+    have mine := none' d (List.mem_cons_self ..)
+    have later := definedError_unexpressed (ctx := ctx) (context := context) (lenient := lenient) rest
+      fun e member => none' e (List.mem_cons_of_mem _ member)
+    rw [mine]
+    cases d.errorRef <;> exact later
+
+/-- **On the admitted `orderInvariant` domain no external task's error definition has an expression.** -/
+theorem unexpressed_of_admit {program : Program} (admitted : AdmissionRegistry.admit program = none)
+    (invariant : program.options.branchSchedule = .orderInvariant) {id : ElementId} {element : Element}
+    (found : program.element? id = some element) {header : Header} {payload : ActivityPayload}
+    (act : element.activity? = some (header, payload)) {work : ServiceWork} (svc : payload.work.service? = some work)
+    {declared : DeclaredImplementation} (named : work.declared = some declared) :
+    ∀ d ∈ declared.errorDefinitions, d.expression = none := by
+  have evaluator : program.options.evaluator = .simpleBoolean := by
+    rw [Laws.AdmissionRegistry.standards_of_admit admitted invariant]; rfl
+  cases element with
+  | activity h p =>
+    rw [Laws.IL.activity?_activity] at act
+    cases act
+    have passed := Laws.AdmissionRegistry.work_of_activity (Laws.AdmissionRegistry.element_of_admit admitted (Laws.IL.element?_mem found))
+    unfold Admission.Work.activity at passed
+    cases hw : payload.work with
+    | service w =>
+      rw [hw] at svc
+      simp only [Work.service?, Option.some.injEq] at svc
+      subst svc
+      simp only [hw, Option.orElse_eq_orElse, Option.orElse_eq_or, Option.or_eq_none_iff] at passed
+      have serviced := passed.1.1
+      unfold Admission.Work.service at serviced
+      simp only [Option.orElse_eq_orElse, Option.orElse_eq_or, Option.or_eq_none_iff, named, Option.bind_some] at serviced
+      split at serviced
+      · cases serviced
+      split at serviced
+      · cases serviced
+      split at serviced
+      · cases serviced
+      rw [Option.or_eq_none_iff, Option.or_eq_none_iff] at serviced
+      have none' := List.findSome?_eq_none_iff.mp serviced.2.1
+      intro d member
+      have checked := none' d member
+      unfold Admission.Work.errorDefinition at checked
+      split at checked
+      · cases checked
+      cases hx : d.expression with
+      | none => rfl
+      | some body => simp [hx, evaluator] at checked
+    | _ => rw [hw] at svc; simp [Work.service?] at svc
+  | _ => simp [Element.activity?] at act
+
+/-- **No error definition fires on the domain**: the list `Feature.Work.effectResult` reads for an item's element holds
+no Error, on either report. -/
+theorem definitions_quiet {program : Program} (admitted : AdmissionRegistry.admit program = none)
+    (invariant : program.options.branchSchedule = .orderInvariant) {ctx : Ctx} {context : EvalContext} {lenient : Bool}
+    (id : ElementId) :
+    Feature.Work.definedError ctx context lenient
+      (Option.elim (((((program.element? id).bind (·.activity?)).map (·.2)).bind (·.work.service?)).bind (·.declared)) []
+        (·.errorDefinitions)) = .ok none := by
+  apply definedError_unexpressed
+  intro d member
+  cases found : program.element? id with
+  | none => simp [found] at member
+  | some element =>
+    cases act : element.activity? with
+    | none => simp [found, act] at member
+    | some pair =>
+      obtain ⟨header, payload⟩ := pair
+      cases svc : payload.work.service? with
+      | none => simp [found, act, svc] at member
+      | some work =>
+        cases named : work.declared with
+        | none => simp [found, act, svc, named] at member
+        | some declared =>
+          simp only [found, act, svc, named, Option.bind_some, Option.map_some, Option.elim] at member
+          exact unexpressed_of_admit admitted invariant found act svc named d member
+
+/-- **A worker's failure report raises nothing on the domain**: `technicalFailure` is the standards reading
+`.hostFailure`, so the report is unsupported before `definedError` is read. -/
+theorem workerFailure_unsupported {ctx : Ctx} (admitted : AdmissionRegistry.admit ctx.program = none)
+    (invariant : ctx.program.options.branchSchedule = .orderInvariant) {item : OpenItem} {message : Option String}
+    {worker : WorkerReport} {cause : FailureCause} {state : State} :
+    Registry.hooks.effectResult ctx item (.technicalFailure message (some worker) cause) state =
+      .error (.unsupported "effect-technical-failure") ∨
+    Registry.hooks.effectResult ctx item (.technicalFailure message (some worker) cause) state =
+      .error (.rejected "effect-worker-report-not-external") := by
+  have host : ctx.program.options.technicalFailure = .hostFailure := by
+    rw [Laws.AdmissionRegistry.standards_of_admit admitted invariant]; rfl
+  rw [Laws.Registry.hooks_effectResult]
+  unfold Feature.Work.effectResult
+  simp only [host, bind, Except.bind]
+  split <;> simp
+
 /-! ## C9: the application on reachable admitted witnesses -/
 
 def parse (programText scenarioText : String) : Except String (Program × List Input) := do
@@ -322,6 +429,10 @@ end K5bCPH
 #print axioms K5bCPH.effectRaise_alone
 #print axioms K5bCPH.admitted_effectRaise_alone
 #print axioms K5bCPH.opening_alone
+#print axioms K5bCPH.definedError_unexpressed
+#print axioms K5bCPH.unexpressed_of_admit
+#print axioms K5bCPH.definitions_quiet
+#print axioms K5bCPH.workerFailure_unsupported
 #print axioms K5bCPH.effErr_alone
 #print axioms K5bCPH.relBf_alone
 #print axioms K5bCPH.relBf_held
