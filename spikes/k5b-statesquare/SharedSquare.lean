@@ -1879,6 +1879,154 @@ theorem handler_ready_commute {ctx : Ctx} (unmarked : Unmarked ctx.program) (uno
     xs xs.rest atT atU xs.rest atT atU.rest endsY endsX ranX ranY apart apart' found qX qY qX' qY'
     (φ_comm _ contexts c record r)
 
+/-! ### Apart: the two units' footprints, beside their shared run -/
+
+/-- An issue of `uY`'s: the unit `uX` owns no cell keyed by it. -/
+theorem owns_fresh_other {uX uY : UnitKey} (unrelated : Unrelated uX uY) {n : Nat} {i : Issue} (same : Issue.fresh uY n = i)
+    (own : Of uX i) : False :=
+  unrelated.1 (Of.apart own ⟨n, same.symm⟩)
+
+/-- **A unit owns nothing another unit's scope entry writes** but the running micro-step, where the entered scope has no
+owner yet. -/
+theorem owns_enter {uX uY : UnitKey} (unrelated : Unrelated uX uY) {handler : ElementId} {scope : ScopeOccurrenceId}
+    {e : State} (issuing : e.issuing = uY) {c : Cell} (own : Owns uX c) (enter : EnterWrites handler scope none e c)
+    (free : ownerIn e.scopeMap (entered handler scope e) = none) : c = .running := by
+  cases enter with
+  | running => rfl
+  | scope =>
+    generalize h : Cell.scope (entered handler scope e) = c' at own
+    cases own <;> try (cases h; done)
+    rename_i mine; exact (owns_fresh_other unrelated (by have := child_inj (Cell.scope.inj h); rw [issuing] at this; exact this) mine).elim
+  | binding name =>
+    generalize h : Cell.binding (entered handler scope e) name = c' at own
+    cases own <;> try (cases h; done)
+    rename_i mine; exact (owns_fresh_other unrelated (by have := child_inj (Cell.binding.inj h).1; rw [issuing] at this; exact this) mine).elim
+  | bound =>
+    generalize h : Cell.bound (entered handler scope e) = c' at own
+    cases own <;> try (cases h; done)
+    rename_i mine; exact (owns_fresh_other unrelated (by have := child_inj (Cell.bound.inj h); rw [issuing] at this; exact this) mine).elim
+  | issue =>
+    generalize h : Cell.issued (.fresh e.issuing e.issueNext) = c' at own
+    cases own <;> try (cases h; done)
+    rename_i mine; exact (owns_fresh_other unrelated (by rw [issuing] at h; exact Cell.issued.inj h) mine).elim
+  | position =>
+    generalize h : Cell.issued (.fresh e.issuing (e.issueNext + 1)) = c' at own
+    cases own <;> try (cases h; done)
+    rename_i mine; exact (owns_fresh_other unrelated (by rw [issuing] at h; exact Cell.issued.inj h) mine).elim
+  | idled =>
+    generalize h : Cell.idled e.issuing = c' at own
+    cases own <;> try (cases h; done)
+    exact (unrelated.1 (by rw [issuing] at h; exact (Cell.idled.inj h).symm)).elim
+  | owners moved =>
+    rw [free] at moved
+    rcases moved with moved | moved <;> cases moved
+  | left => cases own
+
+/-- **Leaving `X` writes nothing another unit owns or its scope entry writes**, where `X` is not that unit's and the
+entered scope is not `X`. -/
+theorem leave_owns {uX uY : UnitKey} (unrelated : Unrelated uX uY) {X : ScopeOccurrenceId} {w : State} (issuing : w.issuing = uX)
+    (notY : ∀ (p : ScopeOccurrenceId) el i, X = p.child el i → ¬ Of uY i) {c : Cell} (leave : LeaveCells X w c) (own : Owns uY c) : c = .running := by
+  cases leave with
+  | running => rfl
+  | scope =>
+    generalize h : Cell.scope X = c' at own
+    cases own <;> try (cases h; done)
+    rename_i mine; exact (notY _ _ _ (Cell.scope.inj h) mine).elim
+  | idled =>
+    generalize h : Cell.idled w.issuing = c' at own
+    cases own <;> try (cases h; done)
+    exact (unrelated.1 (by rw [issuing] at h; exact Cell.idled.inj h)).elim
+  | binding name =>
+    generalize h : Cell.binding X name = c' at own
+    cases own <;> try (cases h; done)
+    rename_i mine; exact (notY _ _ _ (Cell.binding.inj h).1 mine).elim
+  | bound =>
+    generalize h : Cell.bound X = c' at own
+    cases own <;> try (cases h; done)
+    rename_i mine; exact (notY _ _ _ (Cell.bound.inj h) mine).elim
+  | scopeOrdinal => cases own
+  | occurrenceOrdinal => cases own
+  | interrupted => cases own
+  | calls => cases own
+
+theorem leave_enter {uX uY : UnitKey} (unrelated : Unrelated uX uY) {X : ScopeOccurrenceId} {w e : State}
+    (issuingW : w.issuing = uX) (issuingE : e.issuing = uY) {handler : ElementId} {scope : ScopeOccurrenceId}
+    (contexts : entered handler scope e ≠ X) {c : Cell} (leave : LeaveCells X w c) (enter : EnterWrites handler scope none e c) :
+    c = .running := by
+  cases enter with
+  | running => rfl
+  | scope =>
+    generalize h : Cell.scope (entered handler scope e) = c' at leave
+    cases leave <;> try (cases h; done)
+    exact (contexts (Cell.scope.inj h)).elim
+  | binding name =>
+    generalize h : Cell.binding (entered handler scope e) name = c' at leave
+    cases leave <;> try (cases h; done)
+    exact (contexts (Cell.binding.inj h).1).elim
+  | bound =>
+    generalize h : Cell.bound (entered handler scope e) = c' at leave
+    cases leave <;> try (cases h; done)
+    exact (contexts (Cell.bound.inj h)).elim
+  | issue => cases leave
+  | position => cases leave
+  | idled =>
+    generalize h : Cell.idled e.issuing = c' at leave
+    cases leave <;> try (cases h; done)
+    exact (unrelated.1 (by rw [issuingE, issuingW] at h; exact (Cell.idled.inj h).symm)).elim
+  | owners => cases leave
+  | left => cases leave
+
+theorem xWrites_cases {ctx : Ctx} {u : UnitKey} {request : BeginRequest} {home : ScopeOccurrenceId} {type_ : String} {s : State}
+    {c : Cell} (writes : (xFoot ctx u request home type_ s).writes c) :
+    Owns u c ∨ LeaveCells request.scope ((begun request type_ (opened u s)).1.withoutRecord
+      ⟨request.scope, request.element, .fresh u 0⟩) c ∨ c = .running := by
+  simp only [xFoot, Kernel.Proofs.Concurrency.Equal.Footprint.seq] at writes
+  rcases writes with (((((own | own) | own) | leave) | run) | own) | none
+  all_goals first | exact .inl own | exact .inr (.inl leave) | exact .inr (.inr run) | exact none.elim
+
+theorem xReads_cases {ctx : Ctx} {u : UnitKey} {request : BeginRequest} {home : ScopeOccurrenceId} {type_ : String} {s : State}
+    {c : Cell} (reads : (xFoot ctx u request home type_ s).reads c) :
+    Owns u c ∨ Placed (opened u s) request.scope c ∨ Placed (opened u s) home c ∨
+      Placed (begun request type_ (opened u s)).1 request.scope c ∨
+      LeaveCells request.scope ((begun request type_ (opened u s)).1.withoutRecord ⟨request.scope, request.element, .fresh u 0⟩) c ∨
+      c = .running ∨ c = .scope request.scope := by
+  simp only [xFoot, Kernel.Proofs.Concurrency.Equal.Footprint.seq] at reads
+  rcases reads with ((((((own | ⟨_, begin⟩) | ⟨_, open_⟩) | ⟨_, leave⟩) | ⟨_, run⟩) | ⟨_, own⟩) | ⟨_, none⟩) | here
+  · exact .inl own
+  · cases begin with
+    | own own => exact .inl own
+    | placed placed => exact .inr (.inl placed)
+    | home placed => exact .inr (.inr (.inl placed))
+  · cases open_ with
+    | own own => exact .inl own
+    | placed placed => exact .inr (.inr (.inr (.inl placed)))
+  · exact .inr (.inr (.inr (.inr (.inl leave))))
+  · exact .inr (.inr (.inr (.inr (.inr (.inl run)))))
+  · exact .inl own
+  · exact none.elim
+  · exact .inr (.inr (.inr (.inr (.inr (.inr here)))))
+
+theorem yWrites_cases {u : UnitKey} {handler : ElementId} {scope : ScopeOccurrenceId} {record : Compensable} {s : State}
+    {c : Cell} (writes : (plainFoot u handler scope record s).writes c) :
+    Owns u c ∨ EnterWrites handler scope none (opened u s) c ∨ c = .running := by
+  simp only [plainFoot, Kernel.Proofs.Concurrency.Equal.Footprint.seq] at writes
+  rcases writes with ((((own | enter) | run) | own) | none)
+  all_goals first | exact .inl own | exact .inr (.inl enter) | exact .inr (.inr run) | exact none.elim
+
+theorem yReads_cases {u : UnitKey} {handler : ElementId} {scope : ScopeOccurrenceId} {record : Compensable} {s : State}
+    {c : Cell} (reads : (plainFoot u handler scope record s).reads c) :
+    Owns u c ∨ EnterWrites handler scope none (opened u s) c ∨ c = .running ∨
+      Placed ((opened u s).enterScope handler scope record.snapshot.toList none).1 scope c ∨ c = .scope scope := by
+  simp only [plainFoot, Kernel.Proofs.Concurrency.Equal.Footprint.seq] at reads
+  rcases reads with ((((own | ⟨_, enter⟩) | ⟨_, run | placed⟩) | ⟨_, own⟩) | ⟨_, none⟩) | here
+  · exact .inl own
+  · exact .inr (.inl enter)
+  · exact .inr (.inr (.inl run))
+  · exact .inr (.inr (.inr (.inl placed)))
+  · exact .inl own
+  · exact none.elim
+  · exact .inr (.inr (.inr (.inr here)))
+
 end K5bStateSquare.Pair
 
 /-! ## The closure graph: a square of unit runs is gate 3's `StateSquare` -/
