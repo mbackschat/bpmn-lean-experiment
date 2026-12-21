@@ -6,6 +6,8 @@ public import Kernel.Laws.Registry
 public import Kernel.Feature.Compensation
 public import Kernel.Laws.State
 public import Kernel.Proofs.Concurrency.EqualTerminate
+public import Kernel.Run
+public import Kernel.Proofs.Step
 import all Kernel.State
 import all Kernel.State.Summarized
 import all Kernel.State.Slots
@@ -2269,6 +2271,87 @@ theorem stateSquare_of_units {ctx : Ctx} (invariant : ctx.program.options.branch
 
 end K5bStateSquare.Graph
 
+/-! ## Step 3: `WellFormed` and `Between` at gate 3's `c1` -/
+
+namespace K5bStateSquare.Reached
+
+open Kernel Kernel.Step K5bStateSquare.Graph
+
+/-- The registered contract, `Proofs.Step`'s instance. -/
+theorem contract : Laws.Step.HookContract Registry.hooks Proofs.Step.registeredWrites Laws.State.WellFormed :=
+  Proofs.Step.registered_contract Proofs.Step.registeredOps_wellFormed Proofs.State.stateFacts
+
+theorem pipeline : Laws.Step.PipelineKeeps Registry.hooks Laws.State.WellFormed :=
+  Laws.Step.complete_keeps contract Proofs.Step.phases.toBodyPhases Proofs.Step.pipelinePhases Proofs.State.stateFacts
+
+/-- Every state a prefix of committed inputs leaves is at rest (`registered_startIs`, `registered_stepKeeps`). -/
+theorem prefix_atRest {program : Program} : ∀ (inputs : List Input) (init out : Option State),
+    (∀ st, init = some st → Laws.Step.AtRest Registry.hooks program st) →
+    inputs.foldlM (init := init) (fun before input => match Step.step Registry.hooks program before input with
+      | .ok s => .ok (some s)
+      | .error _ => (.error "a prefix stimulus failed" : Except String (Option State))) = (.ok out : Except String (Option State)) →
+    ∀ st, out = some st → Laws.Step.AtRest Registry.hooks program st
+  | [], init, out, held, ran => by
+    simp only [List.foldlM_nil] at ran
+    cases ran
+    exact held
+  | input :: rest, init, out, held, ran => by
+    simp only [List.foldlM_cons] at ran
+    cases stepped : Step.step Registry.hooks program init input with
+    | error e => rw [stepped] at ran; cases ran
+    | ok s =>
+      rw [stepped] at ran
+      refine prefix_atRest rest (some s) out (fun st same => ?_) ran
+      cases same
+      cases init with
+      | none => exact Proofs.Step.registered_startIs _ _ _ stepped
+      | some b => exact Proofs.Step.registered_stepKeeps _ _ _ _ (held b rfl) stepped
+
+/-- **An opened command's state is well-formed between micro-steps**: from a state at rest, its reset, clock and the
+command's micro-step keep `WellFormed` (`microStep_carries` with `transition_keeps`), as `running_settles` does. -/
+theorem opened_holds {program : Program} {before : State} (rest : Laws.Step.AtRest Registry.hooks program before)
+    {ctx : Ctx} (prog : ctx.program = program) {at? : Option Nat} {start moved : State} {tag : Cause} {data : CommandInput}
+    (clocked : advanceClock at? { before with journal := [], intents := [], transitions := ∅, offerRounds := ∅, outboxes := ∅, draft := {}, writes := [], completionBase := before.nextOrder } = .ok start)
+    (stepped : microStep Registry.hooks ctx (UnitKey.ofRoot .input) tag none State.root (command Registry.hooks ctx data) start = .ok moved) :
+    Laws.State.WellFormed program { moved with reporting := [] } ∧ Laws.Step.Between { moved with reporting := [] } := by
+  have entered : Laws.State.WellFormed ctx.program { before with journal := [], intents := [], transitions := ∅, offerRounds := ∅, outboxes := ∅, draft := {}, writes := [], completionBase := before.nextOrder } := by
+    rw [prog]; exact Laws.State.reset_wellFormed rest.formed rest.committed
+  have started := Laws.Step.advanceClock_keeps Proofs.Step.phases.toBodyPhases entered clocked
+  have between := Laws.Step.advanceClock_between (Laws.Step.reset_between rest.committed) clocked
+  have first := Laws.Step.reset_inputStart rest.committed rest.rested clocked
+  have done := Laws.Step.microStep_carries contract Proofs.Step.phases.toClosurePhases pipeline Proofs.Step.registered_framing
+    (fun _ _ => id) started between
+    (fun _ keeps keepPhases kept _ transitioned => Laws.Step.transition_keeps keeps keepPhases (.inl ⟨data, rfl⟩) kept first transitioned)
+    stepped
+  rw [prog] at done
+  exact ⟨Proofs.Step.phases.toClosurePhases.unreport _ _ done.1, done.2.untabled, done.2.seed, done.2.seeded⟩
+
+/-- **A signal unit's run keeps `WellFormed` between micro-steps** (`fireStep_carries` at the unit context). -/
+theorem signal_holds {ctx : Ctx} {c c' : Cl} {k : UnitKey} (holds : Laws.State.WellFormed ctx.program c.state)
+    (between : Laws.Step.Between c.state) (ran : run Registry.hooks ctx (sigAct c k) c = some c') :
+    Laws.State.WellFormed ctx.program c'.state ∧ Laws.Step.Between c'.state := by
+  unfold sigAct at ran
+  split at ran
+  · rename_i sig queued
+    simp only [run] at ran
+    split at ran
+    · rename_i key after enabled
+      cases ran
+      simp only [runEnabled, bind, Except.bind] at enabled
+      split at enabled
+      · cases enabled
+      · rename_i mid micro
+        simp only [pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at enabled
+        obtain ⟨-, rfl⟩ := enabled
+        have step : Laws.Step.FireStep .free Registry.hooks (body ctx c) k c.state mid := .signal queued micro
+        have done := Laws.Step.fireStep_carries (ctx := body ctx c) contract Proofs.Step.phases.toClosurePhases Proofs.State.stateFacts
+          pipeline Proofs.Step.registered_framing (fun _ _ => id) holds between step
+        exact ⟨Proofs.Step.phases.toClosurePhases.unreport _ _ done.1, done.2.untabled, done.2.seed, done.2.seeded⟩
+    · cases ran
+  · simp [run] at ran
+
+end K5bStateSquare.Reached
+
 #print axioms K5bStateSquare.RunSquare.comp_square
 #print axioms K5bStateSquare.RunSquare.advance_quiet
 #print axioms K5bStateSquare.RunSquare.quiet_readyEdit
@@ -2289,3 +2372,6 @@ end K5bStateSquare.Graph
 #print axioms K5bStateSquare.Pair.xq_ready
 #print axioms K5bStateSquare.Pair.readyq_x
 #print axioms K5bStateSquare.Graph.stateSquare_of_units
+#print axioms K5bStateSquare.Reached.prefix_atRest
+#print axioms K5bStateSquare.Reached.opened_holds
+#print axioms K5bStateSquare.Reached.signal_holds
