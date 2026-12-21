@@ -95,7 +95,7 @@ body of a `write` signal (`Hooks.writeOutputs`) and the two notifications a micr
 (`Hooks.cancelled`, `Hooks.written`), the only hooks a `write` unit runs. The body keeps the frame and queues nothing;
 the cancellation notice notes no cancellation; the write notice keeps the frame and queues only Conditional firings.
 Apart from `HookContract`, so the registered hooks' contract stands unchanged; the registered hooks discharge it with
-the feature bodies (K5b): `Data.writeOutputs` only sets variables, `Hooks.cancelled` is the default, and
+the feature bodies (K5b): `Data.writeOutputs` only sets variables, `Hooks.cancelled` is `Listeners.cancelledEnds` (`Laws.Registry.hooks_cancelled`), and
 `Subscriptions.offerWrites` rekinds items and queues firings. -/
 structure WaitingHooks (hooks : Hooks) : Prop where
   writeOutputs : ∀ ctx scope writes writer state after, hooks.writeOutputs ctx scope writes writer state = .ok after →

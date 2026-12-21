@@ -355,7 +355,7 @@ the closure relation reaches from where an attempted input's closure begins, whi
 The hooks enter only through `Laws.Step.WaitingHooks`, the obligations of the hooks a `write` unit runs.
 
 **What K5b discharges** for the registered hooks and `Laws.Work.Waits`: `WaitingHooks Registry.hooks` per field
-(`writeOutputs` from `Data.writeOutputs`, `cancelled` by the default, `written` from `Subscriptions.offerWrites`), and
+(`writeOutputs` from `Data.writeOutputs`, `cancelled` from `Listeners.cancelledEnds`, `written` from `Subscriptions.offerWrites`), and
 `Establishing` on the closures L1 reads: at the start, the input hooks `Hooks.completeUserTask` and
 `Hooks.effectResult`, which queue a waiting Task's completion behind its writes on the empty queue a committed state
 holds (`Laws.State.Committed.unsignalled`), while `Hooks.updateUserTask` queues nothing, only rekinding the task's item; after it, the units that queue one, `Hooks.raise` for an effect's business
