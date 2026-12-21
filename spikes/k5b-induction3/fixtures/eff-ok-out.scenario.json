@@ -1,0 +1,1 @@
+{"stimuli":[{"kind":"start","instanceId":"I","variables":[],"commandId":"s0"},{"kind":"effectResult","occurrence":{"processInstanceId":"I","elementId":"V","activation":1},"outcome":{"kind":"success","outputs":[{"name":"x","value":{"kind":"integer","value":1}}]},"commandId":"s1"}]}
