@@ -24,7 +24,7 @@ Models for [PC-AUTO-03](../../../docs/PRACTICAL-CIB7-COVERAGE-TARGET.md#delivery
 
 ## Finish jobs
 
-Models for R-03 of the [conformance risk register](../../../docs/kernel/CONFORMANCE-RISK-REGISTER.md#verdicts): an `asyncAfter` on an element with no outgoing flow leaves one `finish` job, CIB's `activity-end` job, which stores no transition and whose run ends the path ([CIB-EXT-0027](../../../docs/CIB-BPMN-RELATION-REGISTER.md#cib-ext-0027--an-asynchronous-continuation-commits-the-input-at-its-boundary)). Each is answer-free: the hosted lane's single-scenario runs against CIB Seven `2.2.0` supply the answers. The scoped models are refused by admission (`job.asynchronous.noOutflowScope`), or by the reader for the timeout listener, and their schedules hold the start only, since the interest is whether CIB keeps the element's scope until the job runs.
+Models for R-03 of the [conformance risk register](../../../docs/kernel/CONFORMANCE-RISK-REGISTER.md#verdicts): an `asyncAfter` on an element with no outgoing flow leaves one `finish` job, CIB's `activity-end` job, which stores no transition and whose run ends the path ([CIB-EXT-0027](../../../docs/CIB-BPMN-RELATION-REGISTER.md#cib-ext-0027--an-asynchronous-continuation-commits-the-input-at-its-boundary)). Each has a retained CIB Seven `2.2.0` answer. The scoped models are refused by admission (`job.asynchronous.noOutflowScope`), or by the reader for the timeout listener, and their schedules hold the start only, since the interest is whether CIB keeps the element's scope until the job runs.
 
 | Model | Scenario | What it holds |
 |---|---|---|
@@ -45,7 +45,7 @@ Models for R-03 of the [conformance risk register](../../../docs/kernel/CONFORMA
 
 ## Multi-Instance body `asyncAfter` jobs
 
-Models for R-02 of the [conformance risk register](../../../docs/kernel/CONFORMANCE-RISK-REGISTER.md#verdicts): a looping User Task's own `asyncAfter` marks its Multi-Instance body, CIB's `<id>#multiInstanceBody` (`BpmnParse.java:2412-2426`), so the body's completion leaves one job per flow it leaves by, whose run takes the flow. Each is answer-free for the hosted lane. The job's number on the element's job counter is CIB's only while no instance job stands at the element (R-01, R-04 not landed).
+Models for R-02 of the [conformance risk register](../../../docs/kernel/CONFORMANCE-RISK-REGISTER.md#verdicts): a looping User Task's own `asyncAfter` marks its Multi-Instance body, CIB's `<id>#multiInstanceBody` (`BpmnParse.java:2412-2426`), so the body's completion leaves one job per flow it leaves by, whose run takes the flow. Each has a retained CIB Seven `2.2.0` answer. The job's number on the element's job counter is CIB's only while no instance job stands at the element (R-01, R-04 not landed).
 
 | Model | Scenario | What it holds |
 |---|---|---|

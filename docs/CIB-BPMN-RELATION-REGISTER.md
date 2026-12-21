@@ -1009,7 +1009,7 @@ BPMN 2.0.2 §10.4.2 holds an Activity whose InputSet is unavailable until it bec
 
 ### CIB-INT-0020 — a converging Inclusive Gateway's reach does not follow a host's Boundary Events
 
-**Status:** Selected bounded interpretation; selected by `ProfileOptions.inclusiveJoinReach = outgoingOnly` through both CIB profiles. The standards profile reads `withBoundaries`. The CIB side is a source prediction until the `boundary-path` evidence is retained.
+**Status:** Selected bounded interpretation; selected by `ProfileOptions.inclusiveJoinReach = outgoingOnly` through both CIB profiles. The standards profile reads `withBoundaries`. The pinned source and the retained `boundary-path` evidence fix the CIB side.
 
 Table 13.3 follows "directed path[s] formed by sequence flow" from a Sequence Flow that holds a token. It defines no continuation for a token held by an active Activity, a waiting Event or a child scope (CIB-INT-0016).
 
@@ -1017,7 +1017,7 @@ Table 13.3 follows "directed path[s] formed by sequence flow" from a Sequence Fl
 - **CIB reading:** `InclusiveGatewayActivityBehavior#isReachable` (`:141-199`) follows outgoing transitions, an Event-Based Gateway's event activities and the flow scope of an activity without outgoing transitions. It never follows a Boundary Event, which is no outgoing transition of its host.
 - **Consequence of `outgoingOnly`:** a join can fire while a Boundary Event that reaches it is still armed. That Event's later token arrives alone and fires the join again.
 
-**Evidence:** Pinned `InclusiveGatewayActivityBehavior.java` `isReachable`. Pending [`boundary-path-parked-then-closed` and `boundary-path-parked-then-escalated`](../scenarios/open-rows/inclusive-join-activation/README.md); `parked-then-escalated` decides. Kernel tests: `packages/differential/test/flow-inclusive-join-activation.test.ts`.
+**Evidence:** Pinned `InclusiveGatewayActivityBehavior.java` `isReachable`. Retained CIB Seven `2.2.0` answers of [`boundary-path-parked-then-closed` and `boundary-path-parked-then-escalated`](../scenarios/open-rows/inclusive-join-activation/README.md): once *Review A* has arrived the join fires with *Review B*'s Boundary Event still armed; the Event's later token fires it again (two `Decide` waits), and when *Review B* completes instead no second `Decide` opens. Kernel tests: `packages/differential/test/flow-inclusive-join-activation.test.ts`.
 
 **Boundary:** Boundary Events of a host inside the join's scope occurrence. Event Sub-Processes, and reach across scope occurrences, are outside it.
 
