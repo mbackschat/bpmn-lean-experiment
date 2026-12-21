@@ -2027,6 +2027,75 @@ theorem yReads_cases {u : UnitKey} {handler : ElementId} {scope : ScopeOccurrenc
   · exact none.elim
   · exact .inr (.inr (.inr (.inr here)))
 
+/-- **The pair's footprints are apart beside the shared run**, from the units' unrelated keys, `X` not `uY`'s, the
+entered context not `X` and not yet owned, and each unit's chain free of the other's writes. -/
+theorem footprints_apart {ctx : Ctx} {uX uY : UnitKey} (unrelated : Unrelated uX uY) {request : BeginRequest}
+    {header : Header} {payload : ActivityPayload} (plain : PlainHandler ctx request header payload) {home : ScopeOccurrenceId}
+    (continued : request.continuation = .compensation home) {type_ : String} {s : State} (xs : XHolds ctx uX request type_ s)
+    {handler : ElementId} {scope : ScopeOccurrenceId} {record : Compensable} {K : RunKey}
+    (notY : ∀ (p : ScopeOccurrenceId) el i, request.scope = p.child el i → ¬ Of uY i)
+    (contexts : entered handler scope (opened uY s) ≠ request.scope)
+    (free : ownerIn (opened uY s).scopeMap (entered handler scope (opened uY s)) = none)
+    (chainX : ∀ c, Placed ((opened uY s).enterScope handler scope record.snapshot.toList none).1 scope c →
+      ¬ Owns uX c ∧ ¬ LeaveCells request.scope
+        ((begun request type_ (opened uX s)).1.withoutRecord ⟨request.scope, request.element, .fresh uX 0⟩) c)
+    (chainY : ∀ c, (Placed (opened uX s) request.scope c ∨ Placed (opened uX s) home c ∨
+      Placed (begun request type_ (opened uX s)).1 request.scope c) →
+      ¬ Owns uY c ∧ ¬ EnterWrites handler scope none (opened uY s) c) :
+    (∀ c, (xFoot ctx uX request home type_ s).writes c → c ≠ .running → ¬ Shared K c →
+      ¬ (plainFoot uY handler scope record s).reads c ∧ (¬ c.Scan → ¬ (plainFoot uY handler scope record s).writes c)) ∧
+    (∀ c, (plainFoot uY handler scope record s).writes c → c ≠ .running → ¬ Shared K c →
+      ¬ (xFoot ctx uX request home type_ s).reads c) := by
+  have issuingE : (opened uY s).issuing = uY := by simp [opened]
+  have issuingW : ((begun request type_ (opened uX s)).1.withoutRecord ⟨request.scope, request.element, .fresh uX 0⟩).issuing = uX := by
+    rw [withoutRecord_eq]
+    exact (begun_stands (type_ := type_) plain continued (by simp [Opened, opened]) (opened_absent xs.absent)).2.issuing
+  have self : Placed ((opened uY s).enterScope handler scope record.snapshot.toList none).1 scope (.scope scope) :=
+    .scope (List.suffix_refl _)
+  refine ⟨fun c writes notRun _ => ?_, fun c writes notRun _ reads => ?_⟩
+  · rcases xWrites_cases writes with own | leave | run
+    · refine ⟨fun reads => ?_, fun _ yw => ?_⟩
+      · rcases yReads_cases reads with own' | enter | run | placed | rfl
+        · exact notRun (owns_apart unrelated own own')
+        · exact notRun (owns_enter unrelated issuingE own enter free)
+        · exact notRun run
+        · exact (chainX c placed).1 own
+        · exact (chainX _ self).1 own
+      · rcases yWrites_cases yw with own' | enter | run
+        · exact notRun (owns_apart unrelated own own')
+        · exact notRun (owns_enter unrelated issuingE own enter free)
+        · exact notRun run
+    · refine ⟨fun reads => ?_, fun _ yw => ?_⟩
+      · rcases yReads_cases reads with own' | enter | run | placed | rfl
+        · exact notRun (leave_owns unrelated issuingW notY leave own')
+        · exact notRun (leave_enter unrelated issuingW issuingE contexts leave enter)
+        · exact notRun run
+        · exact (chainX c placed).2 leave
+        · exact (chainX _ self).2 leave
+      · rcases yWrites_cases yw with own' | enter | run
+        · exact notRun (leave_owns unrelated issuingW notY leave own')
+        · exact notRun (leave_enter unrelated issuingW issuingE contexts leave enter)
+        · exact notRun run
+    · exact (notRun run).elim
+  · rcases yWrites_cases writes with own | enter | run
+    · rcases xReads_cases reads with own' | p | p | p | leave | run | rfl
+      · exact notRun (owns_apart unrelated own' own)
+      · exact (chainY c (.inl p)).1 own
+      · exact (chainY c (.inr (.inl p))).1 own
+      · exact (chainY c (.inr (.inr p))).1 own
+      · exact notRun (leave_owns unrelated issuingW notY leave own)
+      · exact notRun run
+      · exact Cell.noConfusion (leave_owns unrelated issuingW notY .scope own)
+    · rcases xReads_cases reads with own' | p | p | p | leave | run | rfl
+      · exact notRun (owns_enter unrelated issuingE own' enter free)
+      · exact (chainY c (.inl p)).2 enter
+      · exact (chainY c (.inr (.inl p))).2 enter
+      · exact (chainY c (.inr (.inr p))).2 enter
+      · exact notRun (leave_enter unrelated issuingW issuingE contexts leave enter)
+      · exact notRun run
+      · exact Cell.noConfusion (leave_enter unrelated issuingW issuingE contexts .scope enter)
+    · exact notRun run
+
 end K5bStateSquare.Pair
 
 /-! ## The closure graph: a square of unit runs is gate 3's `StateSquare` -/
@@ -2144,4 +2213,5 @@ end K5bStateSquare.Graph
 #print axioms K5bStateSquare.HandlerUnit.x_local
 #print axioms K5bStateSquare.HandlerUnit.x_localShared
 #print axioms K5bStateSquare.Pair.handler_ready_commute
+#print axioms K5bStateSquare.Pair.footprints_apart
 #print axioms K5bStateSquare.Graph.stateSquare_of_units
