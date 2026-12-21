@@ -884,8 +884,8 @@ def runAll (runs : List (String × IO Row)) : IO Unit := do
     ("eff-ok@1", monitor mine "eff-ok" 1),
     ("eff-ok@2", monitor mine "eff-ok" 2),
     -- `declarationDepthFirst`: the nodes keep the run log, and log erasure is checked. No finding: CE-2 (a write unit
-    -- queued ahead of the raise) and CE-1's failing edges are gone since tracks-c 330767a75, where the raise carries its
-    -- producer's writes and `Step.conclude` refuses a batch that queues a change ahead of a raise
+    -- queued ahead of the raise) and CE-1's failing edges are gone on tracks-c, where the raise carries its producer's
+    -- writes to its catcher (339371f52) and `Step.conclude` refuses a batch that queues a change ahead of a raise (330767a75)
     ("ext-def-par@1", monitor mine "ext-def-par" 1),
     ("ext-def-bnd@1", monitor mine "ext-def-bnd" 1),
     ("ext-def-bnd-par@1", monitor mine "ext-def-bnd-par" 1),
@@ -914,7 +914,7 @@ def runAll (runs : List (String × IO Row)) : IO Unit := do
     ("term-sub@0", monitor new "term-sub" 0),
     ("term-mi@0", monitor new "term-mi" 0),
     -- The kernel's own schedule commits both stimuli of every witness: CE-1's stimulus-1 failure on the two boundary
-    -- witnesses is gone since tracks-c 330767a75
+    -- witnesses is gone on tracks-c (339371f52, 330767a75)
     ("kernel ext-def-par", kernelRow mine "ext-def-par" ["ok", "ok"]),
     ("kernel ext-def-bnd", kernelRow mine "ext-def-bnd" ["ok", "ok"]),
     ("kernel ext-def-bnd-par", kernelRow mine "ext-def-bnd-par" ["ok", "ok"])]
