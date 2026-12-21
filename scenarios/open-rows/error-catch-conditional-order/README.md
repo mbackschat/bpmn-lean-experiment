@@ -54,4 +54,4 @@ A second model separates when the output mapping of an Activity that an Error in
 
 | Scenario | Model | Case it separates |
 |---|---|---|
-| [interrupted-outputs-outer-conditional](interrupted-outputs-outer-conditional.scenario.json) | interrupted-outputs-outer-conditional | Whether CIB dispatches the `flag = true` that `T`'s output mapping writes as the Error interrupts `T` to `OB` before the catch on `EB` begins, or only at `EB`'s activity start, which decides whether `EB` ends completed or is cancelled with `O`. The schedule is the start alone. CIB's answer is not yet retained. |
+| [interrupted-outputs-outer-conditional](interrupted-outputs-outer-conditional.scenario.json) | interrupted-outputs-outer-conditional | Whether CIB dispatches the `flag = true` that `T`'s output mapping writes as the Error interrupts `T` to `OB` before the catch on `EB` begins, or only at `EB`'s activity start, which decides whether `EB` ends completed or is cancelled with `O`. The schedule is the start alone. The canonical result does not separate the two: either way the Process ends with no wait, and `EB`'s end is history the result does not carry. |
