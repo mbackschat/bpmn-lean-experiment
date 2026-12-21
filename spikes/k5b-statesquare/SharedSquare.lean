@@ -26,6 +26,7 @@ import all Kernel.Feature.Work
 import all Kernel.Feature.Flow
 import all Kernel.Feature.Data
 import all Kernel.Feature.Subscriptions
+import all Kernel.Step.Order
 
 /-! # Spike (K5b StateSquare calibration): gate 3's B8 pair as two units sharing one compensation run
 
@@ -1824,6 +1825,162 @@ theorem x_localShared {ctx : Ctx} (unmarked : Unmarked ctx.program) (unoffered :
 
 end K5bStateSquare.HandlerUnit
 
+
+/-! ## The pair: the handler unit against the readiness unit on one run -/
+
+namespace K5bStateSquare.Pair
+
+open Kernel Kernel.Step Kernel.Laws.State Kernel.Proofs.Concurrency.Equal K5bStateSquare.Shared
+open K5bStateSquare.ReadyUnit K5bStateSquare.HandlerUnit
+
+/-- **The two record transformers commute**: taking `X` off the running contexts and moving the join into `Y` commute
+when `Y ≠ X`. -/
+theorem φ_comm (K : RunKey) {X Y : ScopeOccurrenceId} (apart : Y ≠ X) (c : Issue) (record : Compensable) (r : RunRecord) :
+    readyφ K c Y record (xφ K X r) = xφ K X (readyφ K c Y record r) := by
+  simp only [readyφ, xφ, RunSquare.without, readied, RunRecord.toRun, CompensationRun.toRecord,
+    RunSquare.erase_insert_comm _ _ apart]
+
+/-- **The handler unit and the readiness unit sharing one run commute** (the general B8 shape): `x` begins and completes
+a plain handler in the context `X` the run holds, `y` readies the join at `ordinal` into a fresh context; each is local
+but for the run, they are apart elsewhere, and each keeps the other's record premise. -/
+theorem handler_ready_commute {ctx : Ctx} (unmarked : Unmarked ctx.program) (unoffered : Unoffered Registry.hooks ctx)
+    (silent : Unlistened ctx) (schedule : ctx.program.options.branchSchedule = .orderInvariant)
+    {uX uY : UnitKey} (unseededX : uX ≠ .ofRoot .seed) (unseededY : uY ≠ .ofRoot .seed) (absorbs : Absorbs ctx uX)
+    {request : BeginRequest} {header : Header} {payload : ActivityPayload} (plain : PlainHandler ctx request header payload)
+    {home : ScopeOccurrenceId} (continued : request.continuation = .compensation home) {type_ : String}
+    (typed : ctx.program.sourceType? request.element = some type_) (batchX batchY : UnitKey)
+    {scope : ScopeOccurrenceId} {trigger : OccurrenceName} {ordinal : Nat} {c : Issue} {record : Compensable}
+    {handler : ElementId} (handled : record.handler = some handler)
+    (activity : ∃ element, ctx.program.element? handler = some element ∧ (element.activity?.isSome ∨ element.scope?.isSome))
+    (unstood : ctx.program.standsHandler handler = false)
+    (childless : Feature.Compensation.begunChildren record (contextOf uY handler scope) = [])
+    (contexts : contextOf uY handler scope ≠ request.scope)
+    {s t u : State} (xs : XRun ctx uX request type_ { scope, trigger } s) (freshX : s.transitions.contains uX = false)
+    (standsX : s.stands request.scope = true) (freshY : s.transitions.contains uY = false) (standsY : s.stands scope = true)
+    {r : RunRecord} (found : runOf { scope, trigger } s = some r)
+    (qX : XQ ctx { scope, trigger } request.scope r) (qY : ReadyQ ctx { scope, trigger } ordinal c record r)
+    (qX' : XQ ctx { scope, trigger } request.scope (readyφ { scope, trigger } c (contextOf uY handler scope) record r))
+    (qY' : ReadyQ ctx { scope, trigger } ordinal c record (xφ { scope, trigger } request.scope r))
+    (atT : Rested ctx.program t) (atU : XRun ctx uX request type_ { scope, trigger } u)
+    (endsY : ∀ x b, lift (unitRun Registry.hooks ctx (.signal uY (.compensationReady scope trigger ordinal) batchY)) t = .ok (x, b) →
+      Rested ctx.program x)
+    (endsX : ∀ x a, lift (unitRun Registry.hooks ctx (.signal uX (.begin request) batchX)) u = .ok (x, a) → Rested ctx.program x)
+    (ranX : lift (unitRun Registry.hooks ctx (.signal uX (.begin request) batchX)) s = .ok (t, ()))
+    (ranY : lift (unitRun Registry.hooks ctx (.signal uY (.compensationReady scope trigger ordinal) batchY)) s = .ok (u, ()))
+    (apart : ∀ c, (xFoot ctx uX request home type_ s).writes c → c ≠ .running → ¬ Shared { scope, trigger } c →
+      ¬ (plainFoot uY handler scope record s).reads c ∧ (¬ c.Scan → ¬ (plainFoot uY handler scope record s).writes c))
+    (apart' : ∀ c, (plainFoot uY handler scope record s).writes c → c ≠ .running → ¬ Shared { scope, trigger } c →
+      ¬ (xFoot ctx uX request home type_ s).reads c) :
+    ∃ x, lift (unitRun Registry.hooks ctx (.signal uY (.compensationReady scope trigger ordinal) batchY)) t = .ok (x, ()) ∧
+      lift (unitRun Registry.hooks ctx (.signal uX (.begin request) batchX)) u = .ok (x, ()) :=
+  units_commute_shared
+    (x_localShared unmarked unoffered silent unseededX absorbs plain continued typed schedule batchX xs freshX standsX found qX)
+    (ready_localShared unmarked unoffered silent unseededY handled activity unstood childless batchY xs.rest freshY standsY found qY)
+    xs xs.rest atT atU xs.rest atT atU.rest endsY endsX ranX ranY apart apart' found qX qY qX' qY'
+    (φ_comm _ contexts c record r)
+
+end K5bStateSquare.Pair
+
+/-! ## The closure graph: a square of unit runs is gate 3's `StateSquare` -/
+
+namespace K5bStateSquare.Graph
+
+open Kernel Kernel.Step Kernel.Proofs.Concurrency.Equal
+
+/-! Gate 3's closure graph, verbatim from `spikes/k5b-gate3/B8Square.lean` (not a module, so not importable here). -/
+
+structure Cl where
+  draining : Option UnitKey
+  round : List SlotKey
+  log : Step.RunLog
+  state : State
+
+inductive Action where
+  | unit (enabled : Step.Enabled)
+  | slot (slot : SlotKey)
+  | read
+  | finish
+
+def unitOf : Step.Enabled → Proofs.Concurrency.ClosureUnit
+  | .signal unit _ _ => .signal unit
+  | .token unit _ => .token unit
+  | .idle scope => .idle scope.id
+
+abbrev body (ctx : Ctx) (c : Cl) : Ctx := Step.settleCtx ctx c.log c.state
+
+def later (hooks : Hooks) (ctx : Ctx) (c : Cl) : List SlotKey :=
+  match c.round with
+  | _ :: rest => rest
+  | [] => match Step.readyJoins hooks (body ctx c) c.state with
+    | .ok (_ :: rest) => rest
+    | _ => []
+
+def run (hooks : Hooks) (ctx : Ctx) : Action → Cl → Option Cl
+  | .unit e, c => match Step.runEnabled hooks (body ctx c) e c.state with
+    | .ok (key, after) => some ⟨(unitOf e).draining, [], c.log.record key, { after with reporting := [] }⟩
+    | .error _ => none
+  | .slot s, c => match Step.fireJoin hooks (body ctx c) s c.state with
+    | .ok (key, after) => some ⟨none, later hooks ctx c, c.log.record key, { after with reporting := [] }⟩
+    | .error _ => none
+  | .read, _ => none
+  | .finish, c => match Step.microStep hooks (body ctx c) (.ofRoot (.idle [])) (.idle State.root) none State.root
+      (fun s => .ok (Step.endInstance (body ctx c).positionLe .completed none s)) c.state with
+    | .ok after => some ⟨none, [], c.log.record (.ofRoot (.idle [])), after⟩
+    | .error _ => none
+
+theorem body_log (ctx : Ctx) (invariant : ctx.program.options.branchSchedule = .orderInvariant) (c c' : Cl) :
+    body ctx c = body ctx c' := by
+  simp only [body, Step.settleCtx, Step.unitCtx, Step.issuerOrder, Step.issueRanks, Step.scheduledRuns, invariant]
+
+def sigAct (c : Cl) (k : UnitKey) : Action :=
+  match c.state.queuedSignals[k]? with
+  | some sig => .unit (.signal k sig (Step.batchOf k))
+  | none => .read
+
+def trigger : CommittedOccurrence := { scope := [], element := ⟨"E"⟩, ordinal := 0 }
+def R (n : Nat) : UnitKey := .ofRoot (.ready [] (some trigger) n)
+def kx : UnitKey := (R 0).signalUnit 0
+def ky : UnitKey := R 1
+
+def StateSquare (ctx : Ctx) (c1 : Cl) : Prop :=
+  ∀ a a' b b', run Registry.hooks ctx (sigAct c1 kx) c1 = some a → run Registry.hooks ctx (sigAct c1 ky) a = some a' →
+    run Registry.hooks ctx (sigAct c1 ky) c1 = some b → run Registry.hooks ctx (sigAct c1 kx) b = some b' → a'.state = b'.state
+
+theorem run_unit_ok {hooks : Hooks} {ctx : Ctx} {e : Enabled} {c a : Cl} (ran : run hooks ctx (.unit e) c = some a) :
+    lift (unitRun hooks (body ctx c) e) c.state = .ok (a.state, ()) := by
+  simp only [run] at ran
+  split at ran
+  · rename_i key after stepped
+    cases ran
+    simp [lift, unitRun, stepped, Except.map]
+  · cases ran
+
+/-- **A square of unit runs at `c1` is the closure graph's state square**: under `orderInvariant` the unit context does
+not read the log, so the two orders' runs at `c1`'s successors are the units' runs from their end states. -/
+theorem stateSquare_of_units {ctx : Ctx} (invariant : ctx.program.options.branchSchedule = .orderInvariant) {c1 : Cl}
+    {ex ey : Enabled} (sx : sigAct c1 kx = .unit ex) (sy : sigAct c1 ky = .unit ey)
+    (commute : ∀ t u, lift (unitRun Registry.hooks (body ctx c1) ex) c1.state = .ok (t, ()) →
+      lift (unitRun Registry.hooks (body ctx c1) ey) c1.state = .ok (u, ()) →
+      ∃ x, lift (unitRun Registry.hooks (body ctx c1) ey) t = .ok (x, ()) ∧
+        lift (unitRun Registry.hooks (body ctx c1) ex) u = .ok (x, ())) :
+    StateSquare ctx c1 := by
+  intro a a' b b' ranX ranYa ranY ranXb
+  rw [sx] at ranX ranXb
+  rw [sy] at ranY ranYa
+  have x1 := run_unit_ok ranX
+  have y1 := run_unit_ok ranY
+  have y2 := run_unit_ok ranYa
+  have x2 := run_unit_ok ranXb
+  rw [body_log ctx invariant a c1] at y2
+  rw [body_log ctx invariant b c1] at x2
+  obtain ⟨x, yx, xy⟩ := commute _ _ x1 y1
+  rw [yx] at y2
+  rw [xy] at x2
+  simp only [Except.ok.injEq, Prod.mk.injEq, and_true] at y2 x2
+  rw [← y2, ← x2]
+
+end K5bStateSquare.Graph
+
 #print axioms K5bStateSquare.RunSquare.comp_square
 #print axioms K5bStateSquare.RunSquare.advance_quiet
 #print axioms K5bStateSquare.RunSquare.quiet_readyEdit
@@ -1838,3 +1995,5 @@ end K5bStateSquare.HandlerUnit
 #print axioms K5bStateSquare.HandlerUnit.begun_local
 #print axioms K5bStateSquare.HandlerUnit.x_local
 #print axioms K5bStateSquare.HandlerUnit.x_localShared
+#print axioms K5bStateSquare.Pair.handler_ready_commute
+#print axioms K5bStateSquare.Graph.stateSquare_of_units
