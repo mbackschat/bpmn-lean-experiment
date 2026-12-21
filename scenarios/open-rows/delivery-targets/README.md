@@ -23,7 +23,7 @@ These models read only with plain `${name}` at sites the kernel admits, and each
 |---|---|---|
 | [catch-local-and-triggered](catch-local-and-triggered.scenario.json) | catch | `l` and `t` delivered to `Catch`, then `Wait` completes: whether either reaches the root. |
 | [receive-local](receive-local.scenario.json) | receive | `l` delivered to `Receive`, then `After` completes. |
-| [host-non-interrupting-local](host-non-interrupting-local.scenario.json) | host-non-interrupting | `l` delivered to `Nudge`, then `Host` completes: `hostSaw` reads the host's local. |
+| [host-non-interrupting-local](host-non-interrupting-local.scenario.json) | host-non-interrupting | `l` delivered to `Nudge`, then `Host` completes: `hostSaw` reads the host's local. The delivery commits and `hostSaw` is `"L"`, which a delivery that installs no variable on the host would not give (it ends with another command outcome). Which End the Process reaches, `End` or `NudgeEnd`, is not carried. |
 | [host-interrupting-triggered](host-interrupting-triggered.scenario.json) | host-interrupting | `t` delivered to `Stop`, then `After` completes: whether `t` lands at the root. |
 | [multi-instance-boundary-local](multi-instance-boundary-local.scenario.json) | multi-instance-boundary | `stop = true` delivered to `Halt` as a local, then the first `Review` instance completes: whether the completion condition reads the body's local. |
 | [event-subprocess-non-interrupting-triggered](event-subprocess-non-interrupting-triggered.scenario.json) | event-subprocess-triggered | `payload` delivered to `Watch`'s start on the triggered scope, then `InspectAlert` and `Wait` complete. |

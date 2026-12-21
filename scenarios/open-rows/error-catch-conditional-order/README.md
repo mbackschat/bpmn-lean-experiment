@@ -20,7 +20,7 @@ Every model starts with `tag` the Boolean `false`. Each Conditional reads `${tag
 |---|---|---|
 | [esp-sibling-code](esp-sibling-code.scenario.json) | esp-sibling-code | Whether `R`, which the interrupt of `T` removes, evaluates the caught code before it is removed. |
 | [esp-sibling-nocode](esp-sibling-nocode.scenario.json) | esp-sibling-nocode | The control: no write reaches `R`, and the start commits with `Handle` open. |
-| [esp-boundary-code](esp-boundary-code.scenario.json) | esp-boundary-code | Whether `B`, whose subscription lives on `T`'s scope execution, evaluates the caught code before the interrupt removes it. |
+| [esp-boundary-code](esp-boundary-code.scenario.json) | esp-boundary-code | Whether `B`, whose subscription lives on `T`'s scope execution, evaluates the caught code before the interrupt removes it. The start's command outcome answers it: `committed` with `Handle` open and `tag` `"C"`, where an evaluation of the non-Boolean `tag` would roll the start back, as in [esp-outer-code](esp-outer-code.scenario.json). Where `T` ends is not carried. |
 | [esp-outer-code](esp-outer-code.scenario.json) | esp-outer-code | The positive control: `B` on `O` survives the interrupt, so it shows that the caught code is dispatched at all. |
 | [async-boundary-code](async-boundary-code.scenario.json) | async-boundary-code | Whether the cancel of `T` and the dispatch of the caught code stand on either side of the catcher's job, which the second stimulus runs. |
 | [escalation-sibling-code](escalation-sibling-code.scenario.json) | escalation-sibling-code | Whether an Escalation catcher orders its code variable against the interrupt as an Error catcher does. |
