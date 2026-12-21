@@ -108,10 +108,11 @@ def gone (state : State) (work : SignalWork) : Option String :=
 Conditional firing may still need standing (`SignalWork.ends`): a raise, whose catch removes the scopes it leaves, or a
 loop instance's completion, whose loop goes on in the body the firing claims. The change's own micro-step offers it and
 queues the firing's cancellation behind that work, which then overtakes it: the cancellation's target is gone
-(`gone`), or the loop runs on into a body the firing cancelled. No producer queues the shape: a raise carries its
-producer's writes (`State.raiseCarrying`) and a loop instance's producer writes in place, its completion offering them
-(`Step.continueAfter`), so a batch with it is an invariant failure (`queued-write-ahead-of-end`) whether or not a
-Conditional would hear the change, and the ordinary scenarios find a producer that does without a witness of its own. -/
+(`gone`), or the loop runs on into a body the firing cancelled. No producer may queue the shape: a raise carries its
+producer's writes (`State.raiseCarrying`), and a loop instance's producers, a delivery's locals included
+(`Feature.Work.deliveryLocals`), write in place for its completion to offer (`Step.continueAfter`). A batch with it is
+therefore an invariant failure (`queued-write-ahead-of-end`) whether or not a Conditional would hear the change, so the
+check refuses such a producer on any model that runs it, not only where a firing would overtake the end. -/
 def writeAheadOfEnd (state : State) : List SignalWork → Bool
   | [] => false
   | work :: rest => (work.changes && rest.any (·.ends state)) || writeAheadOfEnd state rest

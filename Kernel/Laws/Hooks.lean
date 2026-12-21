@@ -227,11 +227,21 @@ theorem frameWrite_ok {ctx : Ctx} {owner : OccurrenceId} {values : List (String 
   unfold Ctx.frameWrite at ran
   split at ran
   · exact .inl (Except.ok.inj ran).symm
-  · split at ran
+  · simp only [bind, Except.bind] at ran
+    split at ran
     · cases ran
-    · split at ran
-      · exact .inr ⟨_, _, (Except.ok.inj ran).symm⟩
-      · cases ran
+    · exact .inr ⟨_, _, (Except.ok.inj ran).symm⟩
+
+/-- The frame a delivery's local values land in (`Ctx.deliveryFrame`) stands. -/
+theorem deliveryFrame_stands {ctx : Ctx} {owner : OccurrenceId} {state : State} {frame : ScopeOccurrenceId}
+    (found : ctx.deliveryFrame owner state = .ok frame) : ∃ entry ∈ state.scopes, entry.id = frame := by
+  unfold Ctx.deliveryFrame at found
+  split at found
+  · cases found
+  · split at found
+    · cases found
+      exact Laws.State.localScope?_stands ‹_›
+    · cases found
 
 /-- A delivery's frame write keeps an invariant every queued write keeps, and the open items. -/
 theorem frameWrite_keeps {inv : State → Prop}

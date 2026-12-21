@@ -847,7 +847,7 @@ theorem registered_contract_of {inv : Program → State → Prop} (ops : Feature
     exact Laws.Subscriptions.setJobRetries_keeps (ops.subscriptions _) holds member ran
   triggerActivity _ _ _ _ _ _ _ holds member activity ran := by
     rw [Laws.Registry.hooks_triggerActivity] at ran
-    exact Laws.Work.triggerActivity_keeps (ops.work _) holds member activity ran
+    exact Laws.Work.triggerActivity_keeps (ops.work _) (Laws.Data.writeOutputs_keeps (dataOps ops.operations facts _)) holds member activity ran
   trigger _ _ _ _ _ holds member first ran := by
     rw [Laws.Registry.hooks_trigger] at ran
     exact Laws.Subscriptions.trigger_keeps (ops.subscriptions _) holds member first (fun _ _ _ _ held stands stood => by

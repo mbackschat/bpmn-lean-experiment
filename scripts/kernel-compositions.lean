@@ -451,7 +451,7 @@ theorem registered_countersEnteredOnEnd {ctx : Ctx} (admitted : AdmissionRegistr
     {body : OccurrenceId} {occurrence : Occurrence} {state after : State}
     (formed : Laws.State.WellFormed ctx.program state) (stands : occurrence.scope ∈ Laws.State.scopeIds state)
     (cib : ctx.program.options.multiInstanceCounters = .cibLocals)
-    (ran : (∃ writes, Registry.hooks.instanceCompleted ctx body occurrence writes state = .ok after) ∨
+    (ran : (∃ writes, Registry.hooks.instanceCompleted ctx body occurrence writes .counted state = .ok after) ∨
       Registry.hooks.instanceEnded ctx body occurrence state = .ok after) :
     Laws.MultiInstance.SlotsCounted state after :=
   Proofs.Step.registered_countersEntered.2 ctx body occurrence state after formed stands cib
@@ -487,7 +487,7 @@ theorem registered_collectsOnInstanceCompletion {ctx : Ctx} (admitted : Admissio
     (formed : Proofs.MultiInstance.RunsFormed ctx.program state)
     (looped : Laws.MultiInstance.LoopOf ctx.program run.element loop) (member : run ∈ after.slots.multiInstances)
     (owns : run.occurrence = body) (collection : loop.outputCollection = some name)
-    (ran : Registry.hooks.instanceCompleted ctx body occurrence writes state = .ok after) :
+    (ran : Registry.hooks.instanceCompleted ctx body occurrence writes .counted state = .ok after) :
     ∃ new, Laws.State.Queues state after new ∧ ∀ id leave outputs rule, Signal.complete id leave outputs rule ∈ new →
       ∃ written, outputs = .values written ∧ ∀ value, (name, value) ∈ written →
         ∃ outputs, collectionItems value = some outputs ∧ Laws.MultiInstance.Collects run (some outputs) :=

@@ -217,7 +217,8 @@ theorem hooks_opensArms : Registry.hooks.opensArms = Feature.Flow.opensArms := b
   simp only [Registry.hooks]
 
 /-- Work answers every delivery to an Activity. -/
-theorem hooks_triggerActivity : Registry.hooks.triggerActivity = Feature.Work.triggerActivity Registry.workHooks := by
+theorem hooks_triggerActivity :
+    Registry.hooks.triggerActivity = Feature.Work.triggerActivity Registry.workHooks Feature.Data.writeOutputs := by
   simp only [Registry.hooks]
 
 /-- Subscriptions fires every other item. -/

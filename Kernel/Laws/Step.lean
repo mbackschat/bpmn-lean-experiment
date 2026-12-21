@@ -998,18 +998,26 @@ abbrev InstanceOffered (hooks : Hooks) (ctx : Ctx) (occurrence : Occurrence) (st
   ∃ evaluated, hooks.evaluateTaken ctx occurrence.scope (state.writes.drop state.draft.offered) state = .ok (evaluated, interrupted) ∧
     offered = markOffered .ran state evaluated
 
+/-- A constant map that succeeded mapped a success to its constant. -/
+private theorem ok_const_map {α β ε : Type} {x : Except ε α} {b c : β} (ran : (fun _ => b) <$> x = .ok c) :
+    c = b ∧ ∃ a, x = .ok a := by
+  cases x with
+  | error _ => cases ran
+  | ok a => exact ⟨(Except.ok.inj ran).symm, a, rfl⟩
+
 /-- How a completed occurrence goes on (`Step.continueAfter`): by its continuation's hook, or, raised away, not at all
 unless it was a Multi-Instance instance (`Hooks.instanceEnded`) or a compensation handler; a completed instance goes on
-only past the offer of its writes, and only where that offer interrupted nothing. The outflow never takes a raised
-leave, so `Feature.Flow.outflow`'s `outflow-of-raised-occurrence` failure is unreachable, though the code keeps the
-check. -/
+only past the offer of its writes, and only where that offer interrupted nothing, else leaving the offer once its
+completion passed its check. The outflow never takes a raised leave, so `Feature.Flow.outflow`'s
+`outflow-of-raised-occurrence` failure is unreachable, though the code keeps the check. -/
 theorem continueAfter_ok {hooks : Hooks} {ctx : Ctx} {occurrence : Occurrence} {leave : Leave}
     {writes : List (String × Value)} {state after : State}
     (ran : continueAfter hooks ctx occurrence leave writes state = .ok after) :
     after = state ∨ (leave ≠ .raised ∧ hooks.outflow ctx occurrence leave state = .ok after) ∨
-      (∃ body offered, (InstanceOffered hooks ctx occurrence state offered true ∧ after = offered ∨
+      (∃ body offered, (InstanceOffered hooks ctx occurrence state offered true ∧ after = offered ∧
+          (∃ checked, hooks.instanceCompleted ctx body occurrence writes .interrupted offered = .ok checked) ∨
         InstanceOffered hooks ctx occurrence state offered false ∧
-          hooks.instanceCompleted ctx body occurrence writes offered = .ok after)) ∨
+          hooks.instanceCompleted ctx body occurrence writes .counted offered = .ok after)) ∨
       (∃ body, hooks.instanceEnded ctx body occurrence state = .ok after) ∨
       hooks.handlerCompleted ctx occurrence state = .ok after ∨
         hooks.handlerEnded ctx occurrence state = .ok after := by
@@ -1027,17 +1035,20 @@ theorem continueAfter_ok {hooks : Hooks} {ctx : Ctx} {occurrence : Occurrence} {
     obtain ⟨⟨evaluated, interrupted⟩, evaluation, ran⟩ := bind_ok ran
     cases interrupted
     · exact .inr (.inr (.inl ⟨_, _, .inr ⟨⟨evaluated, evaluation, rfl⟩, ran⟩⟩))
-    · exact .inr (.inr (.inl ⟨‹OccurrenceId›, _, .inl ⟨⟨evaluated, evaluation, rfl⟩, (Except.ok.inj ran).symm⟩⟩))
+    · obtain ⟨same, checked⟩ := ok_const_map ran
+      exact .inr (.inr (.inl ⟨‹OccurrenceId›, _, .inl ⟨⟨evaluated, evaluation, rfl⟩, same, checked⟩⟩))
 
 /-- A completed Multi-Instance instance whose writes' offer interrupts its scope occurrence takes none of the loop's
-continuation (`Hooks.instanceCompleted`: the count, the completion condition, the next instance or the finish): the
-step leaves only the offer, and the body is left to the cancellation the interrupting firing queued (CIB-INT-0042,
-CIB-OP-0016). -/
+continuation (the count, the completion condition, the next instance or the finish): `Hooks.instanceCompleted`, told
+the interruption, only checks the completion, whose state the step discards, leaving only the offer, and the body is
+left to the cancellation the interrupting firing queued (CIB-INT-0042, CIB-OP-0016). A completion the check rejects
+fails the step, whether or not its writes interrupt. -/
 theorem continueAfter_interrupted {hooks : Hooks} {ctx : Ctx} {occurrence : Occurrence} {body : OccurrenceId}
     {leave : Leave} {writes : List (String × Value)} {state evaluated : State}
     (loop : occurrence.continuation = .multiInstance body) (unraised : leave ≠ .raised)
     (evaluation : hooks.evaluateTaken ctx occurrence.scope (state.writes.drop state.draft.offered) state = .ok (evaluated, true)) :
-    continueAfter hooks ctx occurrence leave writes state = .ok (markOffered .ran state evaluated) := by
+    continueAfter hooks ctx occurrence leave writes state = (fun _ => markOffered .ran state evaluated) <$>
+      hooks.instanceCompleted ctx body occurrence writes .interrupted (markOffered .ran state evaluated) := by
   unfold continueAfter
   cases leave <;> simp_all [bind, Except.bind]
 

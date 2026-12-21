@@ -697,12 +697,27 @@ theorem raisedCallOutputs_keeps {motive : State → Prop}
     · exact writes _ _ _ _ _ first (fun _ => ⟨_, (Laws.State.scopeOf?_some ‹_›).1, rfl⟩) ran
     · cases ran
 
+/-- A delivery's local values (`Feature.Work.deliveryLocals`), queued or, for a loop instance, applied at once into its
+receiver's standing frame, keep `inv` and the open items. -/
+theorem deliveryLocals_keeps {inv : State → Prop} (ops : WorkOps program inv)
+    {write : Ctx → ScopeOccurrenceId → List (String × Value) → Writer → State → Outcome} (writes : WritesKeep inv write)
+    {ctx : Ctx} {owner : OccurrenceId} {values : List (String × Value)} {state after : State} (holds : inv state)
+    (ran : Feature.Work.deliveryLocals write ctx owner values state = .ok after) :
+    inv after ∧ after.openItems = state.openItems := by
+  unfold Feature.Work.deliveryLocals at ran
+  split at ran
+  · exact Laws.Hooks.frameWrite_keeps ops.write holds ran
+  · obtain ⟨_, found, wrote⟩ := ok_bind ran
+    obtain ⟨kept, -, -, items⟩ := writes holds (fun _ => Laws.Hooks.deliveryFrame_stands found) wrote
+    exact ⟨kept, items⟩
+
 /-- `Hooks.triggerActivity` keeps `inv` for an open item: a delivery completes the Receive Task its item waits for. -/
-theorem triggerActivity_keeps {inv : State → Prop} (ops : WorkOps program inv) {hooks : Feature.Work.WorkHooks} {ctx : Ctx}
+theorem triggerActivity_keeps {inv : State → Prop} (ops : WorkOps program inv) {hooks : Feature.Work.WorkHooks}
+    {write : Ctx → ScopeOccurrenceId → List (String × Value) → Writer → State → Outcome} (writes : WritesKeep inv write) {ctx : Ctx}
     {header : Header} {payload : ActivityPayload} {item : OpenItem} {fired : Fired} {state after : State}
     (holds : inv state) (member : item ∈ itemList state.openItems)
     (activity : (program.element? item.element).bind (·.activity?) = some (header, payload))
-    (ran : Feature.Work.triggerActivity hooks ctx header payload item fired state = .ok after) : inv after := by
+    (ran : Feature.Work.triggerActivity hooks write ctx header payload item fired state = .ok after) : inv after := by
   unfold Feature.Work.triggerActivity at ran
   split at ran
   · split at ran
@@ -722,7 +737,7 @@ theorem triggerActivity_keeps {inv : State → Prop} (ops : WorkOps program inv)
   all_goals repeat' split at ran
   all_goals cases ran
   all_goals
-    obtain ⟨written, items⟩ := Laws.Hooks.frameWrite_keeps ops.write holds ‹ctx.frameWrite _ _ _ = .ok _›
+    obtain ⟨written, items⟩ := deliveryLocals_keeps ops writes holds ‹Feature.Work.deliveryLocals _ _ _ _ _ = .ok _›
     exact ops.complete _ _ _ _ _ written (items ▸ member) (.inr (.inl (by simp_all))) (ops.activity _ _ _ activity)
       fun _ same => by cases same
 
@@ -1099,10 +1114,11 @@ so `triggerActivity` finds its channel: `activity-message-without-message` is un
 code keeps the check. -/
 
 /-- A Message's delivery on an Activity's item that waits for a Message checks its channel, correlation and payload. -/
-theorem triggerActivity_message {hooks : Feature.Work.WorkHooks} {ctx : Ctx} {header : Header} {payload : ActivityPayload}
-    {item : OpenItem} {state : State} {delivery : DeliveryInput} {channel : MessageChannel}
+theorem triggerActivity_message {hooks : Feature.Work.WorkHooks}
+    {write : Ctx → ScopeOccurrenceId → List (String × Value) → Writer → State → Outcome} {ctx : Ctx} {header : Header}
+    {payload : ActivityPayload} {item : OpenItem} {state : State} {delivery : DeliveryInput} {channel : MessageChannel}
     (waits : item.kind.view.channel = some channel) :
-    Feature.Work.triggerActivity hooks ctx header payload item (.message delivery) state =
+    Feature.Work.triggerActivity hooks write ctx header payload item (.message delivery) state =
       (if delivery.payload.any (!inValueDomain ctx.program.options.bounds ·) then .error (.rejected "value-outside-domain")
       else if delivery.trigger.channel? != some channel then .error (.rejected "message-channel-mismatch")
       else do
@@ -1121,7 +1137,7 @@ theorem triggerActivity_message {hooks : Feature.Work.WorkHooks} {ctx : Ctx} {he
           if !delivery.triggeredScopeVariables.isEmpty then
             .error (.unsupported "delivery-variables-triggered-scope-receive-task")
           else
-            let state ← ctx.frameWrite item.id.occurrence delivery.localVariables state
+            let state ← Feature.Work.deliveryLocals write ctx item.id.occurrence delivery.localVariables state
             .ok (state.signal (.complete item.id.occurrence .outgoing (.values (mapped ++ delivery.variables)) .outward))) := by
   unfold Feature.Work.triggerActivity
   simp only [waits]
@@ -1129,10 +1145,11 @@ theorem triggerActivity_message {hooks : Feature.Work.WorkHooks} {ctx : Ctx} {he
 
 /-- A Timer's fire on an Activity's item that is no job (`Step.fireItem`) finds the item's Timer (`Laws.State.FiredFits`):
 `activity-timer-without-timer` is unreachable from a well-formed state. -/
-theorem triggerActivity_timer {hooks : Feature.Work.WorkHooks} {ctx : Ctx} {header : Header} {payload : ActivityPayload}
-    {item : OpenItem} {state : State} {at_ : Nat} (fits : Laws.State.FiredFits (.timer at_) item.kind)
+theorem triggerActivity_timer {hooks : Feature.Work.WorkHooks}
+    {write : Ctx → ScopeOccurrenceId → List (String × Value) → Writer → State → Outcome} {ctx : Ctx} {header : Header}
+    {payload : ActivityPayload} {item : OpenItem} {state : State} {at_ : Nat} (fits : Laws.State.FiredFits (.timer at_) item.kind)
     (unjobbed : item.kind.view.job = none) : ∃ timer, item.kind.view.timer = some timer ∧
-      Feature.Work.triggerActivity hooks ctx header payload item (.timer at_) state = Feature.Work.fireTimeout item timer at_ state := by
+      Feature.Work.triggerActivity hooks write ctx header payload item (.timer at_) state = Feature.Work.fireTimeout item timer at_ state := by
   rcases fits with timed | job
   · obtain ⟨timer, found⟩ := Option.isSome_iff_exists.mp timed
     refine ⟨timer, found, ?_⟩

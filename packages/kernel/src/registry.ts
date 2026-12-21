@@ -104,7 +104,7 @@ export const hooks: Hooks = {
   retryIncident: Work.retryIncident,
   cancelIncidentProcess: Work.cancelIncidentProcess,
   setJobRetries: Subscriptions.setJobRetries,
-  triggerActivity: (ctx, header, payload, item, fired, state) => Work.triggerActivity(workHooks, ctx, header, payload, item, fired, state),
+  triggerActivity: (ctx, header, payload, item, fired, state) => Work.triggerActivity(workHooks, Data.writeOutputs, ctx, header, payload, item, fired, state),
   trigger: (ctx, item, fired, state) => Subscriptions.trigger(subscriptionsHooks, ctx, item, fired, state),
   openBegun: Subscriptions.openBegun,
   openTimers: (ctx, payload, occurrence, state) => Work.openTimers(workHooks, ctx, payload, occurrence, state),

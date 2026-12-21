@@ -191,7 +191,7 @@ def CountersEntered (hooks : Hooks) : Prop :=
       WellFormed ctx.program state → occurrence.scope ∈ scopeIds state →
       ctx.program.options.multiInstanceCounters = .cibLocals →
       (∀ element loop, LoopOf ctx.program element loop → ItemApart loop) →
-      ((∃ writes, hooks.instanceCompleted ctx body occurrence writes state = .ok after) ∨
+      ((∃ writes, hooks.instanceCompleted ctx body occurrence writes .counted state = .ok after) ∨
         hooks.instanceEnded ctx body occurrence state = .ok after) → SlotsCounted state after
 
 /-- Under `MultiInstanceCounters.cibLocals` a committed instance completion found CIB's counters held: its instance's
@@ -202,7 +202,7 @@ def CountersRead (hooks : Hooks) : Prop :=
   ∀ (ctx : Ctx) (body : OccurrenceId) (occurrence : Occurrence) (writes : List (String × Value)) (state after : State)
     (run : MultiInstanceRun) (loop : MultiInstance) (index : Nat),
     RunsFormed ctx.program state → ctx.program.options.multiInstanceCounters = .cibLocals →
-    hooks.instanceCompleted ctx body occurrence writes state = .ok after → run ∈ state.slots.multiInstances →
+    hooks.instanceCompleted ctx body occurrence writes .counted state = .ok after → run ∈ state.slots.multiInstances →
     run.occurrence = body → LoopOf ctx.program run.element loop → run.instances[index]? = some (.active occurrence.scope) →
     CountersHeld (state.ownVariables occurrence.scope) (state.ownVariables run.scope) run loop index ∨
       Awaits after body index
@@ -227,7 +227,7 @@ def CollectsOnCompletion (hooks : Hooks) : Prop :=
       (run : MultiInstanceRun) (loop : MultiInstance) (name : String),
       RunsFormed ctx.program state → OutputsNamed ctx.program loop → LoopOf ctx.program run.element loop →
       run ∈ after.slots.multiInstances → run.occurrence = body → loop.outputCollection = some name →
-      hooks.instanceCompleted ctx body occurrence writes state = .ok after →
+      hooks.instanceCompleted ctx body occurrence writes .counted state = .ok after →
       ∃ new, Queues state after new ∧ ∀ id leave outputs rule, Signal.complete id leave outputs rule ∈ new →
         ∃ written, outputs = .values written ∧
           ∀ value, (name, value) ∈ written → ∃ outputs, collectionItems value = some outputs ∧ Collects run (some outputs)
@@ -253,7 +253,7 @@ def CollectionWritten (hooks : Hooks) : Prop :=
       run.occurrence = body → run.instances[index]? = some (.active occurrence.scope) →
       (∀ other slot, run.instances[other]? = some slot → other ≠ index → ∃ output, slot = .completed output) →
       ctx.program.options.multiInstanceOutputs = .aggregates → loop.outputCollection = some name →
-      hooks.instanceCompleted ctx body occurrence writes state = .ok after →
+      hooks.instanceCompleted ctx body occurrence writes .counted state = .ok after →
       (∃ new, Queues state after new ∧
         ∃ written value, Signal.complete body .outgoing (.values written) .outward ∈ new ∧ (name, value) ∈ written) ∨
         Awaits after body index
@@ -266,7 +266,7 @@ state clause that a value another write left under the collection's name falsifi
 def StopsUncollected (hooks : Hooks) : Prop :=
   ∀ (ctx : Ctx) (body : OccurrenceId) (occurrence : Occurrence) (writes : List (String × Value)) (state after : State)
     (run : MultiInstanceRun) (loop : MultiInstance) (name : String),
-    hooks.instanceCompleted ctx body occurrence writes state = .ok after → run ∈ after.slots.multiInstances →
+    hooks.instanceCompleted ctx body occurrence writes .counted state = .ok after → run ∈ after.slots.multiInstances →
     run.occurrence = body → (∃ slot ∈ run.instances, ∀ output, slot ≠ .completed output) →
     LoopOf ctx.program run.element loop → loop.outputCollection = some name →
     ∃ new, Queues state after new ∧ ∀ id leave outputs rule, Signal.complete id leave outputs rule ∈ new →
