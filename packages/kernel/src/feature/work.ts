@@ -115,6 +115,7 @@ import {
   type UserTaskDetail,
   SemanticCause,
   semanticFailure,
+  stands,
   type OccurrenceId, ownVariables, insertVariableIfNew, type Variables, variableList, keyOf,
   requested,
   recordDecision, type DecisionEvaluation,
@@ -655,6 +656,23 @@ function localWrites(
 }
 
 /**
+ * `localWrites`, but a loop instance's (`inLoop`) apply at once through `write` (`Data.writeOutputs`), so its completion
+ * offers them before the loop goes on (`continueAfter` in `step.ts`, CIB-INT-0042). Their target stands as `localTarget`'s
+ * does for a completion (`completion-frame-gone`).
+ */
+function completionLocals(
+  write: WriteOutputs, ctx: Ctx, inLoop: boolean, place: LocalPlace, source: WriteSource, scope: ScopeOccurrenceId, locals: readonly Binding[],
+  state: State,
+): Outcome {
+  if (!inLoop || locals.length === 0) return localWrites(place, source, scope, locals, state);
+  const target = localTarget(place, scope);
+  if (!target.ok) return target;
+  if (target.value === null) return committed(state);
+  if (!stands(state, target.value)) return semanticFailure(SemanticCause.Invariant, "completion-frame-gone");
+  return write(ctx, target.value, locals, { rule: WriteRule.Own, source }, state);
+}
+
+/**
  * The local writes an Activity in `scope` makes before it raises a business Error, as CIB's delegate sets them on the
  * execution it throws on: without a frame, into the enclosing scope occurrence, where an Event Sub-Process that catches the
  * Error, the outputs of the Sub-Process it leaves and the path's unhandled end read them. Beside another path they go with
@@ -812,7 +830,7 @@ export function effectResult(
         () => localTarget(place, item.scope, LocalUse.Operation), source, outcome.operations, own, state,
       );
       if (!installed.ok) return installed;
-      const kept = localWrites(place, source, item.scope, locals(rest), installed.value);
+      const kept = completionLocals(write, ctx, owner !== null && continuationBody(owner.continuation) !== null, place, source, item.scope, locals(rest), installed.value);
       if (!kept.ok) return kept;
       return committed(signal(kept.value, effectCompletion(place, rule, item.id.occurrence, own, rest)));
     }
@@ -1132,6 +1150,7 @@ export function triggerActivity(
 /** `Hooks.completeCall`: only a Call Activity starts a called instance. */
 export function completeCall(
   hooks: WorkHooks,
+  write: WriteOutputs,
   ctx: Ctx,
   header: Header,
   payload: ActivityPayload,
@@ -1142,9 +1161,10 @@ export function completeCall(
   const work = payload.work;
   switch (work.tag) {
     case WorkTag.Call:
-      return Call.returnFromCall(ctx, header, payload, work.payload, calledRoot, owner, (process, event, at, current) =>
+      return Call.returnFromCall(write, ctx, header, payload, work.payload, calledRoot, owner, (process, event, at, current) =>
         hooks.calledListen(ctx, process, event, at, current), (own, passed) =>
-        localWrites(localPlace(ctx, owner.element, owner.id, owner.scope, passed), occurrenceSource(passed, owner.id), owner.scope, own, passed), state);
+        completionLocals(write, ctx, continuationBody(owner.continuation) !== null, localPlace(ctx, owner.element, owner.id, owner.scope, passed),
+          occurrenceSource(passed, owner.id), owner.scope, own, passed), state);
     case WorkTag.None:
     case WorkTag.Manual:
     case WorkTag.User:

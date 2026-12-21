@@ -89,7 +89,7 @@ def hooks : Hooks :=
     openCatch := Feature.Subscriptions.openCatch, behaveCatch := Feature.Subscriptions.behaveCatch
     arriveThrow := Feature.Propagation.arriveThrow
     completeScope := Feature.Scopes.completeScope
-    completeCall := Feature.Work.completeCall workHooks
+    completeCall := Feature.Work.completeCall workHooks Feature.Data.writeOutputs
     completeBody := Feature.MultiInstance.completeBody
     completeUserTask := Feature.Work.completeUserTask Feature.Data.writeOutputs, updateUserTask := Feature.Work.updateUserTask
     effectResult := Feature.Work.effectResult Feature.Data.applyOpsAt Feature.Data.writeOutputs

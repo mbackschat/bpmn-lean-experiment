@@ -96,7 +96,7 @@ export const hooks: Hooks = {
   behaveCatch: Subscriptions.behaveCatch,
   arriveThrow: Propagation.arriveThrow,
   completeScope: Scopes.completeScope,
-  completeCall: (ctx, header, payload, calledRoot, owner, state) => Work.completeCall(workHooks, ctx, header, payload, calledRoot, owner, state),
+  completeCall: (ctx, header, payload, calledRoot, owner, state) => Work.completeCall(workHooks, Data.writeOutputs, ctx, header, payload, calledRoot, owner, state),
   completeBody: MultiInstance.completeBody,
   completeUserTask: (ctx, header, payload, item, values, state) => Work.completeUserTask(Data.writeOutputs, ctx, header, payload, item, values, state),
   updateUserTask: Work.updateUserTask,

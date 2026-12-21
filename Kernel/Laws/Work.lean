@@ -564,6 +564,51 @@ theorem installResult_keeps {inv : State → Prop} (ops : WorkOps program inv)
         exact ⟨wrote.1, Laws.State.items_same member wrote.2.2.2.symm⟩
       · cases ran; exact ⟨ops.write _ _ _ _ holds, Laws.State.items_same member (ops.queued _ _).symm⟩
 
+/-- An occurrence's local writes queue at most one write. -/
+theorem localWrites_queues {place : Feature.Work.LocalPlace} {source : WriteSource} {scope : ScopeOccurrenceId}
+    {locals : List (String × Value)} {state after : State} {offered : Bool}
+    (ran : Feature.Work.localWrites place source scope locals state offered = .ok after) :
+    after = state ∨ ∃ target writes writer, after = state.signal (.write target writes writer) := by
+  unfold Feature.Work.localWrites Feature.Work.localTarget at ran
+  simp only [bind, Except.bind] at ran
+  repeat' split at ran
+  all_goals cases ran
+  all_goals first | exact .inl rfl | exact .inr ⟨_, _, _, rfl⟩
+
+/-- What a completion's local writes (`Feature.Work.completionLocals`) leave: the state or one queued write, as
+`localWrites`, or `write`'s own write into a target that stands. -/
+theorem completionLocals_cases {write : Ctx → ScopeOccurrenceId → List (String × Value) → Writer → State → Outcome}
+    {ctx : Ctx} {inLoop : Bool} {place : Feature.Work.LocalPlace} {source : WriteSource} {scope : ScopeOccurrenceId}
+    {locals : List (String × Value)} {state after : State}
+    (ran : Feature.Work.completionLocals write ctx inLoop place source scope locals state = .ok after) :
+    (after = state ∨ ∃ target writes writer, after = state.signal (.write target writes writer)) ∨
+      ∃ target writer, (∃ entry ∈ state.scopes, entry.id = target) ∧ write ctx target locals writer state = .ok after := by
+  unfold Feature.Work.completionLocals at ran
+  split at ran
+  · exact .inl (localWrites_queues ran)
+  simp only [bind, Except.bind] at ran
+  repeat' split at ran
+  all_goals first
+    | (cases ran; done)
+    | (cases ran; exact .inl (.inl rfl))
+    | exact .inr ⟨_, _, Laws.State.mem_of_stands ‹_›, ran⟩
+
+/-- A completion's local writes (`Feature.Work.completionLocals`) keep `inv`, the scope occurrences, the occurrences and
+every open item. -/
+theorem completionLocals_keeps {inv : State → Prop} (ops : WorkOps program inv)
+    {write : Ctx → ScopeOccurrenceId → List (String × Value) → Writer → State → Outcome} (writes : WritesKeep inv write)
+    {ctx : Ctx} {inLoop : Bool} {place : Feature.Work.LocalPlace} {source : WriteSource} {scope : ScopeOccurrenceId}
+    {locals : List (String × Value)} {state after : State} (holds : inv state)
+    (ran : Feature.Work.completionLocals write ctx inLoop place source scope locals state = .ok after) :
+    inv after ∧ after.scopes = state.scopes ∧ after.occurrences = state.occurrences ∧
+      ∀ item ∈ itemList state.openItems, item ∈ itemList after.openItems := by
+  rcases completionLocals_cases ran with (rfl | ⟨_, _, _, rfl⟩) | ⟨_, _, standing, wrote⟩
+  · exact ⟨holds, rfl, rfl, fun _ inside => inside⟩
+  · exact ⟨ops.write _ _ _ _ holds, (ops.kept _ _).2, (ops.kept _ _).1,
+      fun _ inside => Laws.State.items_same inside (ops.queued _ _).symm⟩
+  · obtain ⟨kept, scopes, occurrences, items⟩ := writes holds (fun _ => standing) wrote
+    exact ⟨kept, scopes, occurrences, fun _ inside => by rw [items]; exact inside⟩
+
 /-- `Hooks.effectResult` keeps `inv` for an open item, with an applier of a script's operations (`Feature.Data.applyOps`)
 that keeps `inv` and every open item. -/
 theorem effectResult_keeps {inv : State → Prop} (ops : WorkOps program inv)
@@ -584,8 +629,8 @@ theorem effectResult_keeps {inv : State → Prop} (ops : WorkOps program inv)
   all_goals (try cases ran)
   all_goals first
     | (have installed := installResult_keeps ops applies writes holds member (by assumption)
-       have wrote := localWrites_keeps ops installed.1 (by assumption)
-       exact ops.complete _ _ _ _ _ wrote.1 (wrote.2 _ installed.2) (.inr (.inr effect)) unstarted
+       have wrote := completionLocals_keeps ops writes installed.1 (by assumption)
+       exact ops.complete _ _ _ _ _ wrote.1 (wrote.2.2.2 _ installed.2) (.inr (.inr effect)) unstarted
          fun _ same => by cases same)
     | exact raiseFrom_keeps ops writes holds member effect (by assumption)
     | exact raiseFrom_keeps ops writes holds member effect ran
@@ -679,17 +724,6 @@ theorem triggerActivity_keeps {inv : State → Prop} (ops : WorkOps program inv)
     exact ops.complete _ _ _ _ _ written (items ▸ member) (.inr (.inl (by simp_all))) (ops.activity _ _ _ activity)
       fun _ same => by cases same
 
-/-- An occurrence's local writes queue at most one write. -/
-theorem localWrites_queues {place : Feature.Work.LocalPlace} {source : WriteSource} {scope : ScopeOccurrenceId}
-    {locals : List (String × Value)} {state after : State} {offered : Bool}
-    (ran : Feature.Work.localWrites place source scope locals state offered = .ok after) :
-    after = state ∨ ∃ target writes writer, after = state.signal (.write target writes writer) := by
-  unfold Feature.Work.localWrites Feature.Work.localTarget at ran
-  simp only [bind, Except.bind] at ran
-  repeat' split at ran
-  all_goals cases ran
-  all_goals first | exact .inl rfl | exact .inr ⟨_, _, _, rfl⟩
-
 /-- What a called process's start and end listeners keep of a state (`WorkHooks.calledListen`): its scope occurrences,
 occurrences and slots, as they only write variables. -/
 def CalledFrame (s t : State) : Prop := t.scopes = s.scopes ∧ t.occurrences = s.occurrences ∧ t.slots = s.slots
@@ -710,18 +744,20 @@ def CalledOpened (inv : State → Prop) (openStarts : ScopeOccurrenceId → Stat
   ∀ root s s', inv s → (∃ entry ∈ s.scopes, entry.id = root) → openStarts root s = .ok s' →
     inv s' ∧ s'.scopes = s.scopes ∧ s'.slots = s.slots
 
-/-- What a Call's return queues ahead of its completion, on the state its called process's end listeners left: its
-outward output copies' write, if any, then its local ones' (R-50), each at most one write. -/
-private theorem returnFromCall_passed {ctx : Ctx} {header : Header} {payload : ActivityPayload} {work : CallWork}
+/-- What a Call's return does ahead of its completion, on the state its called process's end listeners left: its outward
+output copies' write, queued or, for a loop instance, applied through `write`, if any, then its local ones' (`locals`,
+R-50). -/
+private theorem returnFromCall_passed {write : Ctx → ScopeOccurrenceId → List (String × Value) → Writer → State → Outcome}
+    {ctx : Ctx} {header : Header} {payload : ActivityPayload} {work : CallWork}
     {root : ScopeOccurrence} {owner : Occurrence}
-    {listen : CalledProcess → ListenerEvent → ScopeOccurrenceId → State → Outcome} {state after : State}
-    (ran : Feature.Work.Call.returnFromCall ctx header payload work root owner listen
-      (fun own passed => Feature.Work.localWrites (Feature.Work.localPlace ctx owner.element owner.id owner.scope passed)
-        (passed.occurrenceSource owner.id) owner.scope own passed) state = .ok after) :
+    {listen : CalledProcess → ListenerEvent → ScopeOccurrenceId → State → Outcome}
+    {locals : List (String × Value) → State → Outcome} {state after : State}
+    (ran : Feature.Work.Call.returnFromCall write ctx header payload work root owner listen locals state = .ok after) :
     ∃ process heard, Feature.Work.Call.calledProcess ctx header work = .ok process ∧
       listen process (.end false) root.id state = .ok heard ∧
-    ∃ first passed, (first = heard ∨ ∃ target writes writer, first = heard.signal (.write target writes writer)) ∧
-      (passed = first ∨ ∃ target writes writer, passed = first.signal (.write target writes writer)) ∧
+    ∃ first passed, (first = heard ∨ (∃ target writes writer, first = heard.signal (.write target writes writer)) ∨
+        ∃ target writes writer, writer.rule = .outward ∧ write ctx target writes writer heard = .ok first) ∧
+      (∃ own, locals own first = .ok passed) ∧
       after = passed.signal (.complete owner.id .outgoing (.activity .outputSet [] []) .outward) := by
   unfold Feature.Work.Call.returnFromCall at ran
   obtain ⟨process, selected, ran⟩ := ok_bind ran
@@ -730,35 +766,39 @@ private theorem returnFromCall_passed {ctx : Ctx} {header : Header} {payload : A
   obtain ⟨_, _, ran⟩ := ok_bind ran
   split at ran
   case h_2 => cases ran
+  obtain ⟨first, made, ran⟩ := ok_bind ran
   obtain ⟨passed, wrote, ran⟩ := ok_bind ran
   cases ran
-  refine ⟨_, passed, ?_, localWrites_queues wrote, rfl⟩
-  split
-  · exact .inl rfl
-  · exact .inr ⟨_, _, _, rfl⟩
+  refine ⟨first, passed, ?_, ⟨_, wrote⟩, rfl⟩
+  split at made
+  · cases made; exact .inl rfl
+  · split at made
+    · exact .inr (.inr ⟨_, _, _, rfl, made⟩)
+    · cases made; exact .inr (.inl ⟨_, _, _, rfl⟩)
 
 /-- `Hooks.completeCall` keeps `inv`: a called instance's end completes the Call that owns its root. -/
-theorem completeCall_keeps {inv : State → Prop} (ops : WorkOps program inv) {hooks : Feature.Work.WorkHooks} {ctx : Ctx}
+theorem completeCall_keeps {inv : State → Prop} (ops : WorkOps program inv) {hooks : Feature.Work.WorkHooks}
+    {write : Ctx → ScopeOccurrenceId → List (String × Value) → Writer → State → Outcome} (writes : WritesKeep inv write) {ctx : Ctx}
     {header : Header} {payload : ActivityPayload} {root : ScopeOccurrence} {owner : Occurrence} {state after : State}
     (holds : inv state) (member : root ∈ state.scopes) (owned : owner ∈ state.occurrences)
     (link : root.occurrence = some owner.id) (listened : CalledListened inv (hooks.calledListen ctx))
-    (ran : Feature.Work.completeCall hooks ctx header payload root owner state = .ok after) : inv after := by
+    (ran : Feature.Work.completeCall hooks write ctx header payload root owner state = .ok after) : inv after := by
   unfold Feature.Work.completeCall at ran
   split at ran
-  · obtain ⟨_, _, _, returned⟩ := returnFromCall_passed ran
+  · obtain ⟨_, listenedState, _, returned⟩ := returnFromCall_passed ran
     obtain ⟨heard, returned⟩ := returned
-    obtain ⟨first, passed, made, rest⟩ := returned
+    obtain ⟨first, passed, made, ⟨⟨_, wrote⟩, rfl⟩⟩ := returned
     obtain ⟨holds, heardScopes, heardOccurrences, _⟩ := listened _ _ _ _ _ holds heard
     rw [← heardScopes] at member
     rw [← heardOccurrences] at owned
-    obtain ⟨wrote, rfl⟩ := rest
-    have written : ∀ s t, inv s → (t = s ∨ ∃ target writes writer, t = s.signal (.write target writes writer)) →
-        inv t ∧ t.scopes = s.scopes ∧ t.occurrences = s.occurrences := by
-      rintro s t holds (rfl | ⟨_, _, _, rfl⟩)
+    have firstKept : inv first ∧ first.scopes = listenedState.scopes ∧ first.occurrences = listenedState.occurrences := by
+      rcases made with rfl | ⟨_, _, _, rfl⟩ | ⟨_, _, _, ⟨outward, wrote'⟩⟩
       · exact ⟨holds, rfl, rfl⟩
       · exact ⟨ops.write _ _ _ _ holds, (ops.kept _ _).2, (ops.kept _ _).1⟩
-    obtain ⟨holds, scopes, occurrences⟩ := written _ _ holds made
-    obtain ⟨holds, scopes', occurrences'⟩ := written _ _ holds wrote
+      · obtain ⟨kept, scopes, occurrences, -⟩ := writes holds (fun own => by rw [outward] at own; cases own) wrote'
+        exact ⟨kept, scopes, occurrences⟩
+    obtain ⟨holds, scopes, occurrences⟩ := firstKept
+    obtain ⟨holds, scopes', occurrences', -⟩ := completionLocals_keeps ops writes holds wrote
     exact ops.completeOwner _ _ _ _ _ _ holds (by rw [scopes', scopes]; exact member)
       (by rw [occurrences', occurrences]; exact owned) link fun _ same => by cases same
   all_goals cases ran
@@ -1217,27 +1257,65 @@ theorem beginCall_eq {hooks : Feature.Work.WorkHooks}
   exact ⟨_, _, process, initiator, installed, start, key, enterLocal_call called, selected, initiated, evaluated, heard,
     listened, ended⟩
 
-/-- A return from a called instance runs its called process's end listeners (`WorkHooks.calledListen`), then queues
-the writes of the Call's output copies, outward and then local, if it has any, and then the completion of the Call
-occurrence `owner`, and changes nothing else. -/
-theorem completeCall_queues {hooks : Feature.Work.WorkHooks} {ctx : Ctx} {header : Header} {payload : ActivityPayload}
+/-- A writer that applies its writes in place and keeps every queue, scope occurrence and open item
+(`Laws.Data.writeOutputs_inPlace`). -/
+def WritesInPlace (write : Ctx → ScopeOccurrenceId → List (String × Value) → Writer → State → Outcome) : Prop :=
+  ∀ {ctx scope values writer state after}, write ctx scope values writer state = .ok after →
+    after.batchSignals = state.batchSignals ∧ after.queuedSignals = state.queuedSignals ∧
+      after.queuedTokens = state.queuedTokens ∧ after.batchTokens = state.batchTokens ∧ after.scopeMap = state.scopeMap ∧
+      after.openItems = state.openItems
+
+/-- A return from a called instance runs its called process's end listeners (`WorkHooks.calledListen`), then writes the
+Call's output copies, outward and then local, if it has any, queued or, for a loop instance, in place through a `write`
+that keeps every queue, scope occurrence and open item (`mid`), and then queues the completion of the Call occurrence
+`owner`. -/
+theorem completeCall_queues {hooks : Feature.Work.WorkHooks}
+    {write : Ctx → ScopeOccurrenceId → List (String × Value) → Writer → State → Outcome} (inPlace : WritesInPlace write)
+    {ctx : Ctx} {header : Header} {payload : ActivityPayload}
     {root : ScopeOccurrence} {owner : Occurrence} {state after : State}
-    (ran : Feature.Work.completeCall hooks ctx header payload root owner state = .ok after) :
+    (ran : Feature.Work.completeCall hooks write ctx header payload root owner state = .ok after) :
     ∃ process heard, process ∈ ctx.program.processes ∧ hooks.calledListen ctx process (.end false) root.id state = .ok heard ∧
-    ∃ queued : List Signal, (∀ signal ∈ queued, ∃ scope outputs writer, signal = .write scope outputs writer) ∧
-      after = { heard with batchSignals := heard.batchSignals ++ (queued ++ [.complete owner.id .outgoing (.activity .outputSet [] []) .outward]) } := by
+    ∃ (mid : State) (queued : List Signal), (mid.queuedSignals = heard.queuedSignals ∧ mid.queuedTokens = heard.queuedTokens ∧
+        mid.batchTokens = heard.batchTokens ∧ mid.scopeMap = heard.scopeMap ∧ mid.openItems = heard.openItems) ∧
+      (∀ signal ∈ queued, ∃ scope outputs writer, signal = .write scope outputs writer) ∧
+      after = { mid with batchSignals := heard.batchSignals ++ (queued ++ [.complete owner.id .outgoing (.activity .outputSet [] []) .outward]) } := by
   unfold Feature.Work.completeCall at ran
   split at ran
   · obtain ⟨process, heard, selected, returned⟩ := returnFromCall_passed ran
     obtain ⟨listened, returned⟩ := returned
-    obtain ⟨first, passed, made, rest⟩ := returned
+    obtain ⟨first, passed, made, ⟨⟨_, wrote⟩, rfl⟩⟩ := returned
     refine ⟨process, heard, calledProcess_mem selected, listened, ?_⟩
-    obtain ⟨wrote, rfl⟩ := rest
-    rcases made with rfl | ⟨target, writes, writer, rfl⟩ <;> rcases wrote with rfl | ⟨target', writes', writer', rfl⟩
-    · exact ⟨[], by simp, by simp [Laws.State.signal_eq]⟩
-    · exact ⟨[.write target' writes' writer'], by simp, by simp [Laws.State.signal_eq]⟩
-    · exact ⟨[.write target writes writer], by simp, by simp [Laws.State.signal_eq]⟩
-    · exact ⟨[.write target writes writer, .write target' writes' writer'], by simp, by simp [Laws.State.signal_eq]⟩
+    -- Each stage is the state, one queued write, or an in-place write that keeps the queues.
+    have stage : ∀ s t, (t = s ∨ (∃ target writes writer, t = s.signal (.write target writes writer)) ∨
+        ∃ target writes writer, write ctx target writes writer s = .ok t) →
+        ∃ queued : List Signal, (∀ signal ∈ queued, ∃ scope outputs writer, signal = .write scope outputs writer) ∧
+          t.batchSignals = s.batchSignals ++ queued ∧ t.queuedSignals = s.queuedSignals ∧ t.queuedTokens = s.queuedTokens ∧
+          t.batchTokens = s.batchTokens ∧ t.scopeMap = s.scopeMap ∧ t.openItems = s.openItems := by
+      rintro s t (rfl | ⟨target, writes, writer, rfl⟩ | ⟨_, _, _, wrote⟩)
+      · exact ⟨[], by simp, by simp, rfl, rfl, rfl, rfl, rfl⟩
+      · exact ⟨[.write target writes writer], by simp, by simp [Laws.State.signal_eq], by simp [Laws.State.signal_eq],
+          by simp [Laws.State.signal_eq], by simp [Laws.State.signal_eq], by simp [Laws.State.signal_eq],
+          by simp [Laws.State.signal_eq]⟩
+      · obtain ⟨b, q, t, ⟨bt, m, i⟩⟩ := inPlace wrote
+        exact ⟨[], by simp, by simp [b], q, t, bt, m, i⟩
+    obtain ⟨queued, isWrite, batch, ⟨q, t, bt, ⟨m, i⟩⟩⟩ := stage _ _ (by
+      rcases made with same | queued | ⟨target, writes, writer, ⟨-, wrote⟩⟩
+      · exact .inl same
+      · exact .inr (.inl queued)
+      · exact .inr (.inr ⟨target, writes, writer, wrote⟩))
+    have locals : passed = first ∨ (∃ target writes writer, passed = first.signal (.write target writes writer)) ∨
+        ∃ target writes writer, write ctx target writes writer first = .ok passed := by
+      rcases completionLocals_cases wrote with (same | queued) | ⟨_, _, -, wrote⟩
+      · exact .inl same
+      · exact .inr (.inl queued)
+      · exact .inr (.inr ⟨_, _, _, wrote⟩)
+    obtain ⟨queued', isWrite', batch', ⟨q', t', bt', ⟨m', i'⟩⟩⟩ := stage _ _ locals
+    refine ⟨{ passed with batchSignals := heard.batchSignals }, queued ++ queued', ⟨q'.trans q, t'.trans t, bt'.trans bt,
+      m'.trans m, i'.trans i⟩, fun signal member => ?_, ?_⟩
+    · rcases List.mem_append.mp member with member | member
+      · exact isWrite signal member
+      · exact isWrite' signal member
+    · simp only [Laws.State.signal_eq, batch', batch, List.append_assoc]
   all_goals cases ran
 
 /-! ## A User Task's fields read only the names its element declares -/

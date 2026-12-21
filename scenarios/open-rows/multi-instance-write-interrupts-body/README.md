@@ -11,6 +11,10 @@ Every model is `S → H → HE`, where `H` is a Multi-Instance Activity over the
 | [user-sequential](user-sequential.bpmn) | User Task | sequential | the completion's submitted values |
 | [user-parallel](user-parallel.bpmn) | User Task | parallel | the completion's submitted values |
 | [script-parallel](script-parallel.bpmn) | Script Task, `scriptFormat="javascript"`, script `true` | parallel | `camunda:resultVariable="flag"` |
+| [call-sequential](call-sequential.bpmn) | Call Activity of the process `CS → CU → CE` (`CU` a User Task), `<camunda:out source="cv" target="flag" />` | sequential | the called instance's `cv`, written back by the Call's output mapping when the called instance ends |
+| [call-parallel](call-parallel.bpmn) | the same Call Activity | parallel | the same |
+
+The Call Activity models hold the called process in the same file; the called instances are `call:10:Instance_1:1:H:1` and `call:10:Instance_1:1:H:2`, whose `CU` is activation 1. The called instance's `cv` reaches `flag` only through the output mapping, so the write that fires `BC` happens in the calling instance after the called instance has ended.
 
 The Script Task's result is recorded once by the host evaluator and folded into the start command, as in [script-task-javascript](../script-task-javascript/README.md), so the schedule has no input beyond the start. A Multi-Instance Business Rule Task has no witness here: admission refuses it (`activity.multiInstanceBody`).
 
@@ -26,3 +30,10 @@ The Script Task's result is recorded once by the host evaluator and folded into 
 | [parallel-script-instance](parallel-script-instance.scenario.json) | script-parallel | `[0]` | none | Whether a Script instance's result variable that fires `BC` completes the instance and cancels the body, or lets the body finish. |
 
 The schedules carry no expected variables, route or Process state; the retained CIB evidence is the answer.
+
+| Scenario | Model | Items | Stimuli after the start | Case it separates |
+|---|---|---|---|---|
+| [call-sequential-first-instance](call-sequential-first-instance.scenario.json) | call-sequential | `[0, 1]` | complete `CU` of called instance 1 with `cv = true` | Whether the first sequential Call instance's output-mapping write of `flag` completes the instance and cancels the body, or lets the loop begin instance 2 and write its counters first. CIB's answer is not yet retained. |
+| [call-sequential-last-instance](call-sequential-last-instance.scenario.json) | call-sequential | `[0, 1]` | complete `CU` of called instance 1 with `cv = false`, complete `CU` of called instance 2 with `cv = true` | The same for the last sequential Call instance, whose completion would otherwise finish the body. CIB's answer is not yet retained. |
+| [call-parallel-first-instance](call-parallel-first-instance.scenario.json) | call-parallel | `[0, 1]` | complete `CU` of called instance 1 with `cv = true` | Whether the first parallel Call instance's write cancels the other instance and its called instance with the body, and whether the counters are written before the interrupt. CIB's answer is not yet retained. |
+| [call-parallel-last-instance](call-parallel-last-instance.scenario.json) | call-parallel | `[0, 1]` | complete `CU` of called instance 1 with `cv = false`, complete `CU` of called instance 2 with `cv = true` | The same for the last parallel Call instance. CIB's answer is not yet retained. |

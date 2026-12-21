@@ -247,8 +247,7 @@ theorem completed_keeps {inv : State → Prop} {ctx : Ctx} (ops : Laws.Compensat
   have keptAt : ∀ {taken : List Issue} {k : Issue} {record : Compensable},
       (state.slots.compensation.retained.without taken)[k]? = some record → state.slots.compensation.retained[k]? = some record :=
     fun found => by
-      rw [Laws.State.without_getElem?] at found
-      split at found
+      rw [Laws.State.without_getElem?] at found; split at found
       · cases found
       · exact found
   have runs : ∀ run ∈ state.slots.compensation.runs, (∀ record ∈ run.pending.values,
@@ -819,7 +818,8 @@ theorem registered_contract_of {inv : Program → State → Prop} (ops : Feature
     exact Laws.Scopes.completeScope_keeps (ops.scopes _) holds member owned link ran
   completeCall _ _ _ _ _ _ _ holds member owned link ran := by
     rw [Laws.Registry.hooks_completeCall] at ran
-    exact Laws.Work.completeCall_keeps (ops.work _) holds member owned link (registered_calledListened ops facts _) ran
+    exact Laws.Work.completeCall_keeps (ops.work _) (Laws.Data.writeOutputs_keeps (dataOps ops.operations facts _)) holds
+      member owned link (registered_calledListened ops facts _) ran
   completeBody _ _ _ _ _ _ _ holds member ran := by
     rw [Laws.Registry.hooks_completeBody] at ran
     exact multiInstance.completeBody _ _ _ _ _ _ _ holds member ran

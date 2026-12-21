@@ -379,6 +379,20 @@ def localWrites (place : LocalPlace) (source : WriteSource) (scope : ScopeOccurr
     | none => .ok state
     | some target => .ok (state.signal (.write target locals { rule := .own, source, offered }))
 
+/-- `localWrites`, but a loop instance's (`inLoop`) apply at once through `write` (`Data.writeOutputs`), so its completion
+offers them before the loop goes on (`Step.continueAfter`, CIB-INT-0042). Their target stands as `localTarget`'s does for
+a completion, the frame of a begun occurrence or its enclosing scope occurrence (`completion-frame-gone`). -/
+def completionLocals (write : Ctx → ScopeOccurrenceId → List (String × Value) → Writer → State → Outcome) (ctx : Ctx)
+    (inLoop : Bool) (place : LocalPlace) (source : WriteSource) (scope : ScopeOccurrenceId) (locals : List (String × Value))
+    (state : State) : Outcome :=
+  if !inLoop || locals.isEmpty then localWrites place source scope locals state
+  else do
+    match ← localTarget place scope with
+    | none => .ok state
+    | some target =>
+      if state.stands target then write ctx target locals { rule := .own, source } state
+      else .error (.semanticFailure .invariant "completion-frame-gone")
+
 /-- Where a raised Call's pass writes the local map `own` that reached the called root `root`: where the Call's return
 writes it (`localPlace`, `localTarget`, R-50), a frame's staying with the Call, which a non-interrupting catch keeps;
 `none` for nothing to write. -/
@@ -615,7 +629,7 @@ def effectResult (apply : Ctx → ScopeOccurrenceId → (Unit → Except Failure
     let inLoop := (state.occurrence? item.id.occurrence).any (·.continuation.body?.isSome)
     let installed ← installResult apply write ctx script inLoop start (fun _ => localTarget place item.scope .operation) source
       operations own state
-    let installed ← localWrites place source item.scope (locals rest) installed
+    let installed ← completionLocals write ctx inLoop place source item.scope (locals rest) installed
     .ok (installed.signal (effectCompletion place rule item.id.occurrence own rest))
   | .businessFailure code message patch => do
     admitValues ctx.program.options.bounds (patch.map (·.2))
@@ -727,13 +741,14 @@ def triggerActivity (hooks : WorkHooks) (ctx : Ctx) (_ : Header) (payload : Acti
             .ok (state.signal (.complete item.id.occurrence .outgoing (.values (mapped ++ delivery.variables)) .outward))
 
 /-- `Hooks.completeCall`: only a Call Activity starts a called instance. -/
-def completeCall (hooks : WorkHooks) (ctx : Ctx) (header : Header) (payload : ActivityPayload) (root : ScopeOccurrence)
+def completeCall (hooks : WorkHooks) (write : Ctx → ScopeOccurrenceId → List (String × Value) → Writer → State → Outcome)
+    (ctx : Ctx) (header : Header) (payload : ActivityPayload) (root : ScopeOccurrence)
     (owner : Occurrence) (state : State) : Outcome :=
   let notCall : Outcome := .error (.semanticFailure .invariant "called-instance-without-call")
   match payload.work with
   | .call work =>
-    Call.returnFromCall ctx header payload work root owner (hooks.calledListen ctx)
-      (fun own passed => localWrites (localPlace ctx owner.element owner.id owner.scope passed)
+    Call.returnFromCall write ctx header payload work root owner (hooks.calledListen ctx)
+      (fun own passed => completionLocals write ctx owner.continuation.body?.isSome (localPlace ctx owner.element owner.id owner.scope passed)
         (passed.occurrenceSource owner.id) owner.scope own passed) state
   | .none => notCall
   | .manual => notCall

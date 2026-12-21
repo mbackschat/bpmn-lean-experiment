@@ -137,15 +137,20 @@ condition order, as CIB passes them to the Call's execution before it leaves (`P
 `CallableElementActivityBehavior.java:132-159`): the outward ones first, then those marked local, which `locals` places
 where the Call's own locals live (R-50), as CIB evaluates and sets the two lists in that order (`:135-139`). The Call
 then completes with the empty submission, so its output parameters run as any Activity's do as it leaves (R-56,
-CIB-EXT-0031, `ExecutionEntity.java:518-525`). -/
-def returnFromCall (ctx : Ctx) (header : Header) (_ : ActivityPayload) (work : CallWork) (root : ScopeOccurrence)
+CIB-EXT-0031, `ExecutionEntity.java:518-525`). A loop instance's copies apply at once through `write`
+(`Data.writeOutputs`), its local ones too (`Feature.Work.completionLocals`), so its completion is the only signal and offers them
+before the loop goes on (`Step.continueAfter`, CIB-INT-0042). -/
+def returnFromCall (write : Ctx → ScopeOccurrenceId → List (String × Value) → Writer → State → Outcome) (ctx : Ctx)
+    (header : Header) (_ : ActivityPayload) (work : CallWork) (root : ScopeOccurrence)
     (owner : Occurrence) (listen : CalledProcess → ListenerEvent → ScopeOccurrenceId → State → Outcome)
     (locals : List (String × Value) → State → Outcome) (state : State) : Outcome := do
   let state ← listen (← calledProcess ctx header work) (.end false) root.id state
   let some (outputs, own) ← outputCopies ctx state root.id work.outputs
     | .error (.semanticFailure .model "mapping-source-unavailable")
-  let passed := if outputs.isEmpty then state else state.signal
-    (.write (state.ownScope owner.id owner.scope) outputs { rule := .outward, source := .occurrence (state.keyOf owner) })
+  let writer : Writer := { rule := .outward, source := .occurrence (state.keyOf owner) }
+  let passed ← (if outputs.isEmpty then .ok state
+    else if owner.continuation.body?.isSome then write ctx (state.ownScope owner.id owner.scope) outputs writer state
+    else .ok (state.signal (.write (state.ownScope owner.id owner.scope) outputs writer)) : Outcome)
   let passed ← locals own passed
   .ok (passed.signal (.complete owner.id .outgoing (.activity .outputSet [] []) .outward))
 

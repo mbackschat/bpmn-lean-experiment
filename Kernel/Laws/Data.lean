@@ -305,6 +305,23 @@ theorem writeOutputs_batchSignals {ctx : Ctx} {scope : ScopeOccurrenceId} {write
     (fun _ _ same => by rw [Laws.State.recordWrites_eq]; exact same)
     (fun _ _ _ same => by rw [Laws.State.holdTransient_eq]; exact same) rfl ran
 
+/-- `Feature.Data.writeOutputs` keeps every queue, scope occurrence and open item: a loop instance's producer that writes
+through it in place leaves its completion the only signal it queues (`Laws.Work.WritesInPlace`). -/
+theorem writeOutputs_inPlace {ctx : Ctx} {scope : ScopeOccurrenceId} {writes : List (String × Value)} {writer : Writer}
+    {state after : State} (ran : Feature.Data.writeOutputs ctx scope writes writer state = .ok after) :
+    after.batchSignals = state.batchSignals ∧ after.queuedSignals = state.queuedSignals ∧
+      after.queuedTokens = state.queuedTokens ∧ after.batchTokens = state.batchTokens ∧ after.scopeMap = state.scopeMap ∧
+      after.openItems = state.openItems :=
+  writeOutputs_induction (fun s => s.batchSignals = state.batchSignals ∧ s.queuedSignals = state.queuedSignals ∧
+      s.queuedTokens = state.queuedTokens ∧ s.batchTokens = state.batchTokens ∧ s.scopeMap = state.scopeMap ∧
+      s.openItems = state.openItems)
+    (fun s offered target name value same => by
+      rcases Laws.State.setVariableAs_cases s offered target name value with set | set <;> rw [set]
+      · rw [Laws.State.setVariable_eq]; exact same
+      · rw [Laws.State.setUnoffered_eq]; exact same)
+    (fun _ _ same => by rw [Laws.State.recordWrites_eq]; exact same)
+    (fun _ _ _ same => by rw [Laws.State.holdTransient_eq]; exact same) ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ ran
+
 /-- `Hooks.writeOutputs` of Data changes no slot. -/
 theorem writeOutputs_slots {ctx : Ctx} {scope : ScopeOccurrenceId} {writes : List (String × Value)} {writer : Writer}
     {state after : State} (ran : Feature.Data.writeOutputs ctx scope writes writer state = .ok after) :

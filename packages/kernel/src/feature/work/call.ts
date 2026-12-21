@@ -63,6 +63,8 @@ import {
   type ScopeOccurrence,
   type ScopeOccurrenceId,
   type State,
+  type Writer,
+  continuationBody,
   ListenerEvent,
   SemanticCause,
   semanticFailure,
@@ -240,9 +242,12 @@ export function invoke(
  * `CallableElementActivityBehavior.java:132-159`): the outward ones first, then those marked local, which `locals`
  * places where the Call's own locals live (R-50), as CIB evaluates and sets the two lists in that order (`:135-139`).
  * The Call then completes with the empty submission, so its output parameters run as any Activity's do as it leaves
- * (R-56, CIB-EXT-0031, `ExecutionEntity.java:518-525`).
+ * (R-56, CIB-EXT-0031, `ExecutionEntity.java:518-525`). A loop instance's copies apply at once through `write`
+ * (`Data.writeOutputs`), its local ones too (`completionLocals` in `work.ts`), so its completion is the only signal and
+ * offers them before the loop goes on (`continueAfter` in `step.ts`, CIB-INT-0042).
  */
 export function returnFromCall(
+  write: (ctx: Ctx, scope: ScopeOccurrenceId, writes: readonly Binding[], writer: Writer, state: State) => Outcome,
   ctx: Ctx,
   header: Header,
   _payload: ActivityPayload,
@@ -262,10 +267,13 @@ export function returnFromCall(
   if (!copied.ok) return copied;
   if (copied.value === null) return semanticFailure(SemanticCause.Model, "mapping-source-unavailable");
   const [outputs, own] = copied.value;
-  const outward = outputs.length === 0 ? state : signal(state, {
-    tag: SignalTag.Write, scope: ownScope(state, owner.id, owner.scope), writes: outputs,
-    writer: { rule: WriteRule.Outward, source: { tag: WriteSourceTag.Occurrence, key: keyOf(state, owner) } } });
-  const passed = locals(own, outward);
+  const writer: Writer = { rule: WriteRule.Outward, source: { tag: WriteSourceTag.Occurrence, key: keyOf(state, owner) } };
+  const target = ownScope(state, owner.id, owner.scope);
+  const outward = outputs.length === 0 ? committed(state)
+    : continuationBody(owner.continuation) !== null ? write(ctx, target, outputs, writer, state)
+    : committed(signal(state, { tag: SignalTag.Write, scope: target, writes: outputs, writer }));
+  if (!outward.ok) return outward;
+  const passed = locals(own, outward.value);
   if (!passed.ok) return passed;
   return committed(signal(passed.value, completeSignal(owner.id, leaveOutgoing, activityOutputs(LocalValues.OutputSet, [], []), WriteRule.Outward)));
 }

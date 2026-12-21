@@ -654,19 +654,22 @@ theorem callInstallsSnapshot {hooks : Hooks} {workHooks : Feature.Work.WorkHooks
     exact Std.ExtTreeMap.getElem?_insert_self
 
 theorem returnContinuesCaller {hooks : Hooks} {workHooks : Feature.Work.WorkHooks}
-    (call : hooks.completeCall = Feature.Work.completeCall workHooks)
+    {write : Ctx → ScopeOccurrenceId → List (String × Value) → Writer → State → Outcome}
+    (call : hooks.completeCall = Feature.Work.completeCall workHooks write) (inPlace : Laws.Work.WritesInPlace write)
     (silent : ∀ ctx process root state, (∀ listener ∈ process.listeners, listener.event ≠ some "end") →
       workHooks.calledListen ctx process (.end false) root state = .ok state) : ReturnContinuesCaller hooks := by
   intro ctx header payload root occurrence state after quiet _ ran
   rw [call] at ran
-  obtain ⟨process, heard, listed, returned⟩ := Laws.Work.completeCall_queues ran
+  obtain ⟨process, heard, listed, returned⟩ := Laws.Work.completeCall_queues inPlace ran
   obtain ⟨listened, returned⟩ := returned
-  obtain ⟨queued, written, rfl⟩ := returned
+  obtain ⟨mid, queued, ⟨signals, tokens, batchTokens, ⟨scopeMap, items⟩⟩, ⟨written, rfl⟩⟩ := returned
   cases (silent _ _ _ _ (quiet process listed)).symm.trans listened
   refine ⟨⟨queued ++ [.complete occurrence.id .outgoing (.activity .outputSet [] []) .outward],
-    by unfold Laws.State.Queues; exact Laws.State.allSignals_append _ _,
+    by unfold Laws.State.Queues Laws.State.allSignals; simp [signals],
     fun signal member id leave writes rule same => ?_⟩,
-    fun other inside _ => inside, fun item inside _ => Laws.State.items_same inside rfl, rfl⟩
+    fun other inside _ => by rw [Laws.State.scopes_eq] at inside ⊢; simpa [scopeMap] using inside,
+    fun item inside _ => Laws.State.items_same inside (by simp [items]),
+    by unfold Laws.State.allQueuedTokens; simp [tokens, batchTokens]⟩
   rcases List.mem_append.mp member with member | member
   · obtain ⟨_, _, _, rfl⟩ := written signal member
     exact absurd same Laws.Step.write_ne_complete

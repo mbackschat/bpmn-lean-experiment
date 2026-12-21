@@ -14,7 +14,10 @@ import { test } from "node:test";
 import { decodeProgram, step, stimulusFromJson } from "./lean-paired.ts";
 import type { Program, State } from "./lean-paired.ts";
 
-import { activity, base, boundary, end, errorTrigger, externalWork, flow, loop, ruleWork, scope, serviceWork, start, text, userWork, wired, withOptions } from "./admission-refusal-support.ts";
+import {
+  activity, base, boundary, callWork, definitionRef, end, errorTrigger, externalWork, flow, loop, mapping, ruleWork, scope, serviceWork, start, text, userWork, variable, wired,
+  withOptions,
+} from "./admission-refusal-support.ts";
 import type { Json } from "./admission-refusal-support.ts";
 import { decision, lit, output, resource, rule, table } from "./decision-support.ts";
 
@@ -29,8 +32,8 @@ const cibLoop = {
 
 const definition = (code: string, name: string): Json => ({ errorRef: "Err", code, expression: { variable: { name } }, codeVariable: null, messageVariable: null });
 
-function program(elements: Json[], flows: Json[], variables: string[], options: Json, decisionResources: Json[] = []): Program {
-  const decoded = decodeProgram(wired(withOptions({ ...base(), variables, elements, flows, decisionResources }, options)));
+function program(elements: Json[], flows: Json[], variables: string[], options: Json, extra: Json = {}): Program {
+  const decoded = decodeProgram(wired(withOptions({ ...base(), variables, elements, flows, ...extra }, options)));
   assert.ok(decoded.ok, decoded.ok ? "" : decoded.refusal);
   return decoded.value;
 }
@@ -55,7 +58,7 @@ const enclosingCatch = (work: Json = externalWork([definition("E1", "err")])): P
  * (`BC → BCE`). */
 const looping = (mode: string, work: Json = userWork(), options: Json = {}, resources: Json[] = []): Program => program(
   [start("S"), activity("H", work, { boundaries: [boundary("BC", condition("flag"))], multiInstance: loop({ mode, outputDataItem: null }) }), end("HE"), end("BCE")],
-  [flow("f0", "S", "H"), flow("f1", "H", "HE"), flow("f2", "BC", "BCE")], ["flag", "items"], { ...cibLoop, ...options }, resources);
+  [flow("f0", "S", "H"), flow("f1", "H", "HE"), flow("f2", "BC", "BCE")], ["flag", "items"], { ...cibLoop, ...options }, { decisionResources: resources });
 
 const boolean = (value: boolean): Json => ({ kind: "boolean", value });
 const integers = (count: number): Json => ({ kind: "list", value: Array.from({ length: count }, (_, value) => ({ kind: "integer", value })) });
@@ -176,4 +179,38 @@ for (const count of [1, 2]) {
     assert.ok(begun.includes("BCE#1:element") && !begun.includes("HE#1:element") && !begun.includes("H#2:element"), begun.join());
     assert.equal((after as unknown as { status: string }).status, "completed");
   });
+}
+
+/** `S → H → HE`; `H` a Multi-Instance Call Activity over `items` whose `camunda:out` sets `flag` from the called `cv`,
+ * with the interrupting Conditional boundary `BC` on `flag` (`BC → BCE`); the called process is `CS → CU → CE`, `CU` a
+ * User Task. */
+const calling = (mode: string): Program => program(
+  [start("S"), activity("H", callWork({ outputs: [mapping("flag", variable("cv"), "callVariable")] }), { boundaries: [boundary("BC", condition("flag"))], multiInstance: loop({ mode, outputDataItem: null }) }),
+    end("HE"), end("BCE"), start("CS"), activity("CU", userWork()), end("CE")],
+  [flow("f0", "S", "H"), flow("f1", "H", "HE"), flow("f2", "BC", "BCE"), flow("f3", "CS", "CU"), flow("f4", "CU", "CE")], ["flag", "items"], cibLoop,
+  { processes: [{ definition: definitionRef("Called"), children: ["CS", "CU", "CE"], variables: [], executable: true, declarations: [], priorities: { job: null, task: null }, listeners: [] }] });
+
+const answer = (instance: number, cv: boolean): Json => ({
+  kind: "command", occurrence: { processInstanceId: `call:1:I:1:H:${instance}`, elementId: "CU", activation: 1 },
+  action: { kind: "completeUserTask", values: [{ name: "cv", value: boolean(cv) }] },
+});
+
+for (const mode of ["sequential", "parallel"]) {
+  for (const final of [false, true]) {
+    test(`a ${final ? "last" : "first"} ${mode} Call instance's output that interrupts the body completes the instance and takes none of the loop's continuation`, () => {
+      const answers = final ? [answer(1, false), answer(2, true)] : [answer(1, true)];
+      const after = run(calling(mode), [started([{ name: "flag", value: boolean(false) }, { name: "items", value: integers(2) }]), ...answers]);
+      const instance = final ? 2 : 1;
+      const ended = endedIn(after);
+      for (const id of [`H#${instance}:element=completed`, "H#1:multiInstanceBody=cancelled"]) assert.ok(ended.includes(id), `${id} in ${ended.join()}`);
+      if (!final && mode === "parallel") assert.ok(ended.includes("H#2:element=cancelled"), ended.join());
+      assert.ok(!ended.some((entry) => entry.startsWith("H#1:multiInstanceBody=completed")), ended.join());
+      const begun = startedIn(after);
+      assert.ok(begun.includes("BCE#1:element") && !begun.includes("HE#1:element"), begun.join());
+      if (!final && mode === "sequential") assert.ok(!begun.some((entry) => entry.startsWith("H#2")), begun.join());
+      // The step's only writes are the called answer and the Call's output: no loop counter follows the output.
+      assert.deepEqual(writtenIn(after), ["cv", "flag"]);
+      assert.equal((after as unknown as { status: string }).status, "completed");
+    });
+  }
 }
