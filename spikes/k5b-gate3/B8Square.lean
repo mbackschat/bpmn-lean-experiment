@@ -3,6 +3,9 @@ import Kernel.Proofs.Concurrency
 import Kernel.Proofs.Concurrency.EqualSchedule
 import Kernel.Proofs.Concurrency.EqualComposed
 import Kernel.Run
+import Kernel.Proofs.Frame
+import Kernel.Proofs.Step
+import Kernel.Proofs.Cancellation.Registered
 
 /-! # Spike (K5b gate 3, piece 1): B8's square at a reached configuration
 
@@ -74,6 +77,286 @@ elab "#derive_state_repr" : command => do
 #derive_state_repr
 
 end DeriveRepr
+
+/-!
+Spike (K5b gate 3, piece 1 slice): what a unit's run keeps of another unit's queue entry.
+
+`EntryAt k sig s`: the queue holds `sig` under `k`, and the running issuer is not `k`. A Frame-lane property beside
+`WellFormed`, as `Proofs.Frame.queuedFrom_*` carries `QueuedFrom`: it reads two clauses, so most operations keep it by
+derivation; the rest are given here.
+-/
+
+namespace K5bGate3.QueueFrame
+
+open Kernel Kernel.Proofs.Frame Kernel.Laws.State
+
+def EntryAt (k : UnitKey) (sig : Signal) (s : State) : Prop := s.queuedSignals[k]? = some sig ∧ s.issuing ≠ k
+
+def entryReads : List Clause := [.queuedSignals, .issuing]
+
+theorem entry_transfers (k : UnitKey) (sig : Signal) : Transfers entryReads (EntryAt k sig) :=
+  fun _ _ agree held => by
+    have q := agree .queuedSignals (by decide +kernel)
+    have i := agree .issuing (by decide +kernel)
+    exact ⟨by rw [show _ = _ from q]; exact held.1, by rw [show _ = _ from i]; exact held.2⟩
+
+theorem entry_frame (k : UnitKey) (sig : Signal) (program : Program) : FrameAlongside program (EntryAt k sig) :=
+  .derive entryReads (entry_transfers k sig) (removeVariable := .given fun _ _ _ _ held => held)
+
+theorem entry_stores (k : UnitKey) (sig : Signal) (program : Program) : StoresAlongside program (EntryAt k sig) :=
+  { entry_frame k sig program with storeRuns := fun _ _ _ _ _ held _ _ => held }
+
+theorem entry_alongside (k : UnitKey) (sig : Signal) (program : Program) : Alongside program (EntryAt k sig) :=
+  { entry_frame k sig program with
+    instanceBegin := fun _ _ _ _ _ held => by rw [Laws.State.signal_eq]; exact held
+    defer := fun _ _ _ _ _ held => by rw [Laws.State.deferBegins_eq]; exact held
+    leaveInstance := fun le _ _ _ formed _ _ present held =>
+      (entry_transfers k sig).across (leaveScope_keptBut le formed present) (Clause.apart (by decide +kernel)) held
+    runs := fun _ _ _ _ _ held => held }
+
+theorem entry_occurs (k : UnitKey) (sig : Signal) (program : Program) : OccursAlongside program (EntryAt k sig) where
+  reserve _ element scope role continuation released formed _ _ _ held :=
+    (entry_transfers k sig).across (reserve_keptBut formed element scope role continuation released)
+      (Clause.apart (by decide +kernel)) held
+  occur _ _ _ _ _ _ _ _ _ _ held := by rw [Laws.State.signal_eq]; exact held
+  compensate _ _ _ _ _ _ _ _ _ _ _ held := by rw [Laws.State.signal_eq]; exact held
+  throwCompensate _ _ _ _ _ _ _ _ _ _ held := by rw [Laws.State.signal_eq]; exact held
+  errorCompensate _ _ _ _ _ _ _ _ held := by rw [Laws.State.signal_eq]; exact held
+  raise _ _ _ _ _ held := by rw [Laws.State.signal_eq]; exact held
+  enterCalled _ _ _ _ _ formed _ _ _ _ _ held := by
+    rw [Laws.State.enterCalled_eq _ _ _ _ _]; exact held
+
+end K5bGate3.QueueFrame
+
+namespace K5bGate3.QueueFrame
+open Kernel
+
+/-- **The registered hooks keep another unit's queue entry**: every field of `HookContract`, for `WellFormed` beside
+`EntryAt k sig`, from the Frame-lane records above (`registeredOps_alongside`, as `framing_registered` builds
+`FramedBy`'s). -/
+theorem registered_entry (k : UnitKey) (sig : Signal) :
+    Laws.Step.HookContract Registry.hooks Proofs.Step.registeredWrites
+      fun program s => Laws.State.WellFormed program s ∧ EntryAt k sig s :=
+  Proofs.Step.registered_contract (Proofs.Cancellation.registeredOps_alongside Proofs.Step.registeredOps_wellFormed
+    (entry_alongside k sig) (entry_stores k sig) (entry_occurs k sig)) Proofs.State.stateFacts
+
+end K5bGate3.QueueFrame
+
+namespace K5bGate3.QueueFrame
+open Kernel
+
+/-- Inserting under keys other than `k` keeps the entry at `k`. -/
+theorem foldl_insert_keeps (unit : UnitKey) (grouped : Nat → Option UnitKey) (k : UnitKey) :
+    ∀ (entries : List (Signal × Nat)) (queued : Std.ExtTreeMap UnitKey Signal compare),
+      (∀ e ∈ entries, Laws.State.batchKey unit grouped e.2 ≠ k) →
+      (entries.foldl (fun queued (signal, index) => queued.insert (Laws.State.batchKey unit grouped index) signal) queued)[k]? =
+        queued[k]?
+  | [], _, _ => rfl
+  | e :: rest, queued, apart => by
+    rw [List.foldl_cons, foldl_insert_keeps unit grouped k rest _ fun e' inside => apart e' (List.mem_cons_of_mem _ inside),
+      Std.ExtTreeMap.getElem?_insert]
+    have ne := apart e List.mem_cons_self
+    simp only [Std.LawfulEqCmp.compare_eq_iff_eq, ne, ↓reduceIte]
+
+/-- **`State.queueBatch` keeps a queued entry** at a key that is no group root it assigns and no signal key of `unit`.
+(`k` queued already makes it no fresh group root under `GroupsFresh`; a root key is no `signalUnit`.) -/
+theorem queueBatch_keeps {s : State} {unit k : UnitKey} {grouped : Nat → Option UnitKey}
+    (notRoot : ∀ index root, grouped index = some root → root ≠ k) (notChild : ∀ place, unit.signalUnit place ≠ k) :
+    (s.queueBatch unit grouped).queuedSignals[k]? = s.queuedSignals[k]? := by
+  rw [Laws.State.queueBatch_grouped_eq]
+  refine foldl_insert_keeps unit grouped k _ _ fun e _ => ?_
+  cases found : grouped e.2 with
+  | none => rw [Laws.State.batchKey_none found]; exact notChild _
+  | some root => rw [Laws.State.batchKey_some found]; exact notRoot _ _ found
+
+end K5bGate3.QueueFrame
+
+
+namespace K5bGate3.QueueFrame
+open Kernel Kernel.Proofs.Frame Kernel.Laws.State
+
+/-! ### Removal and begin keep the queue and the issuer
+
+`State.cancelOccurrence` and `State.beginOccurrence` write no queued signal and no issuer; their law records state the
+queue only as kept from after to before (`QueuesKept`), so the entry needs the equation. -/
+
+def QI (s t : State) : Prop := t.queuedSignals = s.queuedSignals ∧ t.issuing = s.issuing
+
+theorem fold_qi {α : Type} (f : State → α → State) (step : ∀ t x, QI t (f t x)) :
+    ∀ (xs : List α) (s : State), QI s (xs.foldl f s)
+  | [], _ => ⟨rfl, rfl⟩
+  | x :: rest, s => by
+    obtain ⟨q, i⟩ := fold_qi f step rest (f s x)
+    exact ⟨q.trans (step s x).1, i.trans (step s x).2⟩
+
+theorem qi_of_outside {writes : List Laws.State.Part} {s t : State} (kept : Laws.State.KeptOutside writes s t)
+    (q : Laws.State.Part.queuedSignals ∉ writes) (i : Laws.State.Part.issuing ∉ writes) : QI s t :=
+  ⟨kept _ q, kept _ i⟩
+
+theorem cancel_qi (s : State) (le : Issue → Issue → Bool) (id : OccurrenceId) : QI s (s.cancelOccurrence le id) := by
+  unfold State.cancelOccurrence
+  split
+  · exact ⟨rfl, rfl⟩
+  · have withdrawn : QI s (s.withdrawOccurrence id) := by
+      unfold State.withdrawOccurrence
+      have closed : QI s ((s.closeOwnItems id).disarm id) := by
+        have a := qi_of_outside (Laws.State.closeOwnItems_keptOutside s id) (by decide) (by decide)
+        have b := qi_of_outside (Laws.State.disarm_keptOutside (s.closeOwnItems id) id) (by decide) (by decide)
+        exact ⟨b.1.trans a.1, b.2.trans a.2⟩
+      have f := fold_qi (fun t (scope : ScopeOccurrence) => t.withdrawInside scope.id)
+        (fun t _ => by rw [Laws.State.withdrawInside_eq]; exact ⟨rfl, rfl⟩) (((s.closeOwnItems id).disarm id).ownedBy id) ((s.closeOwnItems id).disarm id)
+      exact ⟨f.1.trans closed.1, f.2.trans closed.2⟩
+    have removed : QI (s.withdrawOccurrence id) ((s.withdrawOccurrence id).removeOccurrence le id) := by
+      unfold State.removeOccurrence
+      have f := fold_qi (fun t (scope : ScopeOccurrence) => t.leaveScope le scope.id)
+        (fun t scope => qi_of_outside (Laws.State.leaveScope_keptOutside le t scope.id) (by decide) (by decide))
+        (((s.withdrawOccurrence id).withoutRecord id).ownedBy id |>.mergeSort fun a b => le a.position b.position) ((s.withdrawOccurrence id).withoutRecord id)
+      exact ⟨f.1, f.2⟩
+    exact ⟨removed.1.trans withdrawn.1, removed.2.trans withdrawn.2⟩
+
+theorem begin_qi (s : State) (request : BeginRequest) role sourceType : QI s (s.beginOccurrence request role sourceType).1 := by
+  unfold State.beginOccurrence
+  simp only
+  split <;> (try split) <;> exact ⟨rfl, rfl⟩
+
+
+/-- The phases a micro-step's body runs keep `EntryAt` beside `WellFormed`: `bodyPhases_alongside` but for the
+closure's own unqueue, which keeps the entry because it erases only the running issuer's key (`BodyPhases.unqueue`). -/
+theorem entry_bodyPhases (k : UnitKey) (sig : Signal) (phases : Laws.Step.BodyPhases WellFormed) :
+    Laws.Step.BodyPhases fun program s => WellFormed program s ∧ EntryAt k sig s where
+  clock _ s atMs holds :=
+    ⟨phases.clock _ _ atMs holds.1,
+      (entry_frame k sig ‹Program›).frame s _ .same holds.2⟩
+  offered _ s count holds :=
+    ⟨phases.offered _ _ count holds.1, (entry_frame k sig ‹Program›).frame s _ .same holds.2⟩
+  dequeue _ s signals holds fewer := ⟨phases.dequeue _ _ signals holds.1 fewer, holds.2⟩
+  unqueue _ s unit issuer holds := by
+    refine ⟨phases.unqueue _ _ unit issuer holds.1, ?_, holds.2.2⟩
+    have apart : unit ≠ k := issuer ▸ holds.2.2
+    show (s.queuedSignals.erase unit)[k]? = some sig
+    rw [Std.ExtTreeMap.getElem?_erase]
+    simp only [Std.LawfulEqCmp.compare_eq_iff_eq, apart, ↓reduceIte]
+    exact holds.2.1
+  untoken _ s unit issuer holds := ⟨phases.untoken _ _ unit issuer holds.1, by rw [Laws.State.takeToken_eq]; exact holds.2⟩
+  queueWrite _ _ scope writes writer holds :=
+    ⟨phases.queueWrite _ _ scope writes writer holds.1, (entry_frame k sig ‹Program›).signal holds.2 _⟩
+  queueRemove _ _ scope names source holds :=
+    ⟨phases.queueRemove _ _ scope names source holds.1, (entry_frame k sig ‹Program›).signal holds.2 _⟩
+  queueRelease _ _ occurrence holds :=
+    ⟨phases.queueRelease _ _ occurrence holds.1, (entry_frame k sig ‹Program›).signal holds.2 _⟩
+  takeHeld _ _ id holds := ⟨phases.takeHeld _ _ id holds.1, (entry_frame k sig ‹Program›).takeHeld holds.2 id⟩
+  holdWrites _ s id writes holds :=
+    ⟨phases.holdWrites _ _ id writes holds.1, by rw [Laws.State.holdWrites_eq]; exact holds.2⟩
+  recordActivation _ _ occurrence holds :=
+    ⟨phases.recordActivation _ _ occurrence holds.1, (entry_frame k sig ‹Program›).recordActivation holds.2 occurrence⟩
+  fireUntimed _ _ key fired holds := phases.fireUntimed _ _ key fired holds.1
+  ownsListed _ _ id holds := phases.ownsListed _ _ id holds.1
+  endRecorded _ _ status failure holds := phases.endRecorded _ _ status failure holds.1
+  admittedSignal _ _ unit request holds := phases.admittedSignal _ _ unit request holds.1
+  admittedToken _ _ request popped holds := phases.admittedToken _ _ request popped holds.1
+  completeQueued _ _ id leave writes rule holds := phases.completeQueued _ _ id leave writes rule holds.1
+  resumable _ _ scope activity trigger leave resume unit holds :=
+    phases.resumable _ _ scope activity trigger leave resume unit holds.1
+  raisable _ _ raised origin unit holds := phases.raisable _ _ raised origin unit holds.1
+  housed _ _ occurrence holds := phases.housed _ _ occurrence holds.1
+  issued _ _ occurrence holds := phases.issued _ _ occurrence holds.1
+  keyed _ _ holds := phases.keyed _ _ holds.1
+  issuer _ _ holds := phases.issuer _ _ holds.1
+  bodied _ _ occurrence holds := phases.bodied _ _ occurrence holds.1
+  newest _ _ request role sourceType holds := phases.newest _ _ request role sourceType holds.1
+  unrun _ _ request role sourceType holds := phases.unrun _ _ request role sourceType holds.1
+  unowned _ _ request role sourceType holds := phases.unowned _ _ request role sourceType holds.1
+  parkedBegun _ _ waiting occurrence holds := phases.parkedBegun _ _ waiting occurrence holds.1
+  endInstance _ le s status failure holds recorded := by
+    refine ⟨phases.endInstance _ le _ status failure holds.1 recorded, ?_⟩
+    rw [Laws.Step.endInstance_eq]
+    have c := qi_of_outside (Laws.State.clearInside_keptOutside le s State.root []) (by decide) (by decide)
+    exact ⟨by show (s.clearInside le State.root).queuedSignals[k]? = _; rw [c.1]; exact holds.2.1,
+      by show (s.clearInside le State.root).issuing ≠ k; rw [c.2]; exact holds.2.2⟩
+  begin _ s request role sourceType holds stands admitted roled bodied assigned origin :=
+    have begun := phases.begin _ _ request role sourceType holds.1 stands admitted roled bodied assigned
+      (origin.mono fun _ held => held.1)
+    ⟨⟨begun.1, ⟨by rw [(begin_qi s request role sourceType).1]; exact holds.2.1, by rw [(begin_qi s request role sourceType).2]; exact holds.2.2⟩⟩, begun.2⟩
+  reserve _ s element scope holds stands pending popped :=
+    have reserved := phases.reserve _ _ element scope holds.1 stands (pending.imp fun _ => And.imp_left And.left)
+      (popped.imp fun _ => Exists.imp fun _ => Exists.imp fun _ => Exists.imp fun _ queued => queued.imp fun _ held => held.1)
+    ⟨⟨reserved.1, (entry_frame k sig ‹Program›).reserve s element scope holds.1 stands (pending.imp fun _ => And.imp_left And.right) popped
+      holds.2⟩, reserved.2⟩
+  cancel _ le s id holds popped :=
+    ⟨phases.cancel _ le _ id holds.1 (popped.imp fun _ held => held.1), ⟨by rw [(cancel_qi s le id).1]; exact holds.2.1, by rw [(cancel_qi s le id).2]; exact holds.2.2⟩⟩
+
+
+/-- The completion pipeline's phases keep it (as `queuedFrom_pipelinePhases`). -/
+theorem entry_pipelinePhases (k : UnitKey) (sig : Signal) (pipeline : Laws.Step.PipelinePhases WellFormed) :
+    Laws.Step.PipelinePhases fun program s => WellFormed program s ∧ EntryAt k sig s where
+  startReserved _ s occurrence sourceType holds member unnamed origin := by
+    refine ⟨pipeline.startReserved _ _ occurrence sourceType holds.1 member unnamed (origin.mono fun _ held => held.1), ?_⟩
+    have started : QI s (s.startReserved occurrence sourceType).1 :=
+      qi_of_outside (Laws.State.startReserved_keptOutside s occurrence sourceType) (by decide) (by decide)
+    rw [Laws.State.closeOwnItems_def]
+    exact ⟨by rw [started.1]; exact holds.2.1, by rw [started.2]; exact holds.2.2⟩
+  removeOccurrence _ le s occurrence holds member free :=
+    have removed := pipeline.removeOccurrence _ le _ occurrence holds.1 member free
+    ⟨⟨removed.1, (entry_frame k sig ‹Program›).removeOccurrence le
+      (fun t id _ _ kept => by rw [Laws.State.withoutRecord_eq]; exact kept) holds.1 holds.2⟩, removed.2⟩
+  recordEnd _ _ key terminal holds := ⟨pipeline.recordEnd _ _ key terminal holds.1, by
+    rw [Laws.State.recordEnd_eq]
+    exact holds.2⟩
+
+/-- What the registered completion pipeline keeps of it. -/
+theorem registered_entryPipeline (k : UnitKey) (sig : Signal) :
+    Laws.Step.PipelineKeeps Registry.hooks fun program s => WellFormed program s ∧ EntryAt k sig s :=
+  Laws.Step.complete_keeps (registered_entry k sig) (entry_bodyPhases k sig Proofs.Step.phases.toBodyPhases)
+    (entry_pipelinePhases k sig Proofs.Step.pipelinePhases) Proofs.State.stateFacts
+
+end K5bGate3.QueueFrame
+
+
+namespace K5bGate3.QueueFrame
+open Kernel Kernel.Step
+open Kernel.Laws.State (WellFormed)
+
+/-- **A signal unit's micro-step keeps every other queued signal** (FrameX and FrameY of the B8 square, for every
+signal pair): run from a well-formed state between micro-steps, the unit `unit` leaves the signal queued under `k`
+where it was, when `k` is neither `unit` nor one of `unit`'s own signal keys. The body erases only the issuer's key, no
+operation the hooks or the pipeline apply writes the queue (`registered_entry`, `entry_bodyPhases`), and
+`State.queueBatch` inserts only under `unit`'s signal keys and fresh group roots (`queueBatch_keeps`). -/
+theorem signal_keeps_entry {ctx : Ctx} {unit k : UnitKey} {next sig : Signal} {s after : State}
+    (formed : WellFormed ctx.program s) (between : Laws.Step.Between s) (queued : s.queuedSignals[unit]? = some next)
+    (entry : s.queuedSignals[k]? = some sig) (apart : unit ≠ k) (notChild : ∀ place, unit.signalUnit place ≠ k)
+    (ran : microStep Registry.hooks ctx unit (.signal (signalName next)) none State.root (dispatchSignal Registry.hooks ctx next)
+      { s with queuedSignals := s.queuedSignals.erase unit } = .ok after) :
+    after.queuedSignals[k]? = some sig := by
+  have step : Laws.Step.FireStep .free Registry.hooks ctx unit s after := .signal queued ran
+  obtain ⟨unrun, unseeded⟩ := Laws.Step.fireStep_fresh step
+  let b : State := { s with issuing := unit, issueNext := 0 }
+  have framing := Proofs.Step.registered_framing
+  have framed : Laws.Step.Framed WellFormed b ctx.program b :=
+    ⟨framing.phases.enterUnit _ _ _ formed unrun unseeded between, ⟨rfl, rfl⟩, .refl _, .refl _, .refl _⟩
+  have entered : WellFormed ctx.program b ∧ EntryAt k sig b := ⟨framed.1, entry, apart⟩
+  have bodyPhases := entry_bodyPhases k sig Proofs.Step.phases.toBodyPhases
+  obtain ⟨mid, cause, element, owner, ⟨held, framedMid⟩, concluded⟩ := Laws.Step.fireStep_concludes
+    (registered_entry k sig) bodyPhases (registered_entryPipeline k sig) (framing.contract b) (framing.body b)
+    (framing.pipeline b) Proofs.State.stateFacts entered framed step
+  obtain ⟨folded, written, grouped, ⟨fold, writing, ⟨-, grouping⟩, rfl⟩⟩ := Laws.Step.conclude_ok concluded
+  have foldKept := Laws.Step.notified_keeps (fun _ _ _ kept ran => (registered_entry k sig).cancelled _ _ _ _ kept ran)
+    (fun _ _ _ kept ran => ((registered_entry k sig).processListen _ _ _ _ _ kept ran).1) held fold
+  obtain ⟨-, ⟨transitions, -⟩, -⟩ := Laws.Step.notified_keeps (P := Laws.Step.Framed WellFormed b ctx.program)
+    (fun _ _ _ kept ran => (framing.contract b).cancelled _ _ _ _ kept ran)
+    (fun _ _ _ kept ran => ((framing.contract b).processListen _ _ _ _ _ kept ran).1) framedMid fold
+  have fresh : folded.transitions.contains unit = false := by rw [transitions]; exact unrun
+  let transition : Transition := folded.draft.transition cause element owner
+  have journalWF := framing.phases.journal _ folded unit transition foldKept.1 (Laws.State.getElem?_of_contains fresh)
+    (by simp [transition]) (by simp [transition])
+  have kept := writing.keeps (P := fun t => WellFormed ctx.program t ∧ EntryAt k sig t)
+    (fun _ wrote => (registered_entry k sig).written _ _ _ _ ⟨journalWF, foldKept.2⟩ wrote)
+    fun _ _ kept => bodyPhases.queueRelease _ _ _ kept
+  show (written.queueBatch unit grouped).queuedSignals[k]? = some sig
+  rw [queueBatch_keeps (fun index root found same => grouping.fresh.1 index root found
+    (same ▸ Std.ExtTreeMap.isSome_getElem?_iff_mem.mp (by rw [kept.2.1]; rfl))) notChild]
+  exact kept.2.1
+
+end K5bGate3.QueueFrame
 
 namespace K5bGate3
 
@@ -602,6 +885,7 @@ theorem b8_square : match opening with
         run Registry.hooks ctx (sigAct c0 (R 0)) c0 = some c1 ∧
         sigAct c1 kx ∈ offers Registry.hooks ctx c1 ∧ sigAct c1 ky ∈ offers Registry.hooks ctx c1 ∧
         sigAct c1 kx ≠ sigAct c1 ky ∧
+        c1.state.queuedSignals.contains kx = true ∧ c1.state.queuedSignals.contains ky = true ∧
         (∀ kx' ky' sx sy bx by_, sigAct c1 kx = .unit (.signal kx' sx bx) → sigAct c1 ky = .unit (.signal ky' sy by_) → kx' ≠ ky') ∧
         (FrameY ctx c1 → FrameX ctx c1 → StateSquare ctx c1 →
           SquareAt (sys Registry.hooks ctx) Inert c1 (sigAct c1 kx) (sigAct c1 ky))
@@ -639,7 +923,7 @@ theorem b8_square : match opening with
           rw [same] at hx
           exact kne (k1.symm.trans (keyOf hx))
         all_goals (unfold sigAct at hx; split at hx <;> cases hx)
-      refine ⟨c1, offeredSig_sound off0, ran0, offX', offY', apart, ?_, ?_⟩
+      refine ⟨c1, offeredSig_sound off0, ran0, offX', offY', apart, containsX, containsY, ?_, ?_⟩
       · -- distinct issuers, from the two offered units (`keys_ne_of_offered`)
         intro kx' ky' sx sy bx by_ ex' ey'
         rw [ex'] at offX' apart; rw [ey'] at offY' apart
@@ -691,6 +975,73 @@ theorem b8_square : match opening with
           · cases rest
         · cases rest
 
+
+/-! ### The queue frames, from the general signal-unit frame (`QueueFrame.signal_keeps_entry`) -/
+
+/-- A signal unit's run in the closure graph keeps the entry under another key `k` that is none of its own signal keys,
+from a well-formed configuration between micro-steps. -/
+theorem run_keeps_entry {ctx : Ctx} {c a : Cl} {k0 k : UnitKey}
+    (formed : Laws.State.WellFormed (body ctx c).program c.state) (between : Laws.Step.Between c.state)
+    (present : c.state.queuedSignals.contains k = true) (apart : k0 ≠ k) (notChild : ∀ place, k0.signalUnit place ≠ k)
+    (ran : run Registry.hooks ctx (sigAct c k0) c = some a) : a.state.queuedSignals[k]? = c.state.queuedSignals[k]? := by
+  obtain ⟨sig, entry⟩ : ∃ sig, c.state.queuedSignals[k]? = some sig := by
+    have := Std.ExtTreeMap.contains_eq_isSome_getElem? (t := c.state.queuedSignals) (a := k)
+    rw [present] at this
+    exact Option.isSome_iff_exists.mp this.symm
+  rw [entry]
+  unfold sigAct at ran
+  split at ran
+  · rename_i next queued
+    simp only [run, Step.runEnabled] at ran
+    split at ran
+    · rename_i key after stepped
+      cases ran
+      obtain ⟨after', ran', same⟩ : ∃ after', microStep Registry.hooks (body ctx c) k0 (.signal (signalName next)) none
+          State.root (dispatchSignal Registry.hooks (body ctx c) next)
+          { c.state with queuedSignals := c.state.queuedSignals.erase k0 } = .ok after' ∧ after' = after := by
+        revert stepped
+        cases h : microStep Registry.hooks (body ctx c) k0 (.signal (signalName next)) none State.root
+          (dispatchSignal Registry.hooks (body ctx c) next) { c.state with queuedSignals := c.state.queuedSignals.erase k0 } with
+        | error e => intro stepped; cases stepped
+        | ok after' => intro stepped; cases stepped; exact ⟨_, rfl, rfl⟩
+      subst same
+      exact QueueFrame.signal_keeps_entry (after := after') formed between queued entry apart notChild ran'
+    · cases ran
+  · cases ran
+
+theorem root_not_child (r : UnitRoot) (u : UnitKey) (place : Nat) : u.signalUnit place ≠ UnitKey.ofRoot r := fun same => by
+  have := congrArg UnitKey.path same
+  simp [UnitKey.signalUnit, UnitKey.ofRoot] at this
+
+/-- **B8's queue frames, discharged** from the configuration's well-formedness between micro-steps: `x`'s run keeps
+`y`'s entry (a root key is no signal key) and `y`'s keeps `x`'s (`R 1`'s signal keys are not `R 0`'s). -/
+theorem frames {ctx : Ctx} {c1 : Cl} (formed : Laws.State.WellFormed (body ctx c1).program c1.state)
+    (between : Laws.Step.Between c1.state) (containsX : c1.state.queuedSignals.contains kx = true)
+    (containsY : c1.state.queuedSignals.contains ky = true) : FrameY ctx c1 ∧ FrameX ctx c1 :=
+  ⟨fun _ ran => run_keeps_entry formed between containsY (by decide) (root_not_child _ _) ran,
+   fun _ ran => run_keeps_entry formed between containsX (by decide)
+     (fun place same => by
+        have := (Laws.State.UnitKey.signalUnit_inj.mp same).1
+        exact absurd this (by decide)) ran⟩
+
+
+/-- **B8's square with its queue frames discharged**: at the configuration `c1` the opening reaches by the first
+readiness, the square holds through `SquareAt.ofCommonTail` given only that `c1` is well-formed between micro-steps
+(what `Laws.Step.closureStep_carries` keeps along the closure, applied here as a premise) and the two orders' state
+equality. -/
+theorem b8_square_wf : match opening with
+    | .ok (ctx, c0, _, _) => ∃ c1, run Registry.hooks ctx (sigAct c0 (R 0)) c0 = some c1 ∧
+        (Laws.State.WellFormed (body ctx c1).program c1.state → Laws.Step.Between c1.state → StateSquare ctx c1 →
+          SquareAt (sys Registry.hooks ctx) Inert c1 (sigAct c1 kx) (sigAct c1 ky))
+    | .error _ => False := by
+  have reduced := b8_square
+  split at reduced
+  · obtain ⟨c1, -, ran0, -, -, -, containsX, containsY, -, square⟩ := reduced
+    refine ⟨c1, ran0, fun formed between equal => ?_⟩
+    obtain ⟨frameY, frameX⟩ := frames formed between containsX containsY
+    exact square frameY frameX equal
+  · exact reduced
+
 end B8
 end K5bGate3
 
@@ -704,3 +1055,10 @@ end K5bGate3
 #guard K5bGate3.B8.agrees
 #guard K5bGate3.B8.controls == [false, false, false, false]
 #guard !K5bGate3.B8.renamedAgrees
+#print axioms K5bGate3.QueueFrame.registered_entry
+#print axioms K5bGate3.QueueFrame.queueBatch_keeps
+#print axioms K5bGate3.QueueFrame.entry_bodyPhases
+#print axioms K5bGate3.QueueFrame.registered_entryPipeline
+#print axioms K5bGate3.QueueFrame.signal_keeps_entry
+#print axioms K5bGate3.B8.frames
+#print axioms K5bGate3.B8.b8_square_wf
