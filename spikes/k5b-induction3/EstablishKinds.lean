@@ -547,6 +547,8 @@ theorem raiseUnit_establishes {waits : Work → Bool} {hooks : Hooks} (obligatio
   generalize hW : queueReleases ctx notified.writes offered = W at keyed ran1
   split at ran1
   · cases ran1
+  split at ran1
+  · cases ran1
   have made := (Except.ok.inj ran1).symm
   subst made
   have clean : next.draft.cancelled = [] := by rw [frame2.cancelled, frame.cancelled, stDraft]; exact quiet.1

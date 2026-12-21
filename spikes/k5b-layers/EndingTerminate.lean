@@ -63,10 +63,12 @@ def endingRun (ctx : Ctx) (u : UnitKey) (f : FlowId) (d : ElementId) (σ : Scope
   andThen (fun s => .ok (batchEnded u (.arrive f) (some d) σ s, ())) fun _ =>
   fun s => .ok ({ s with reporting := [] }, ())
 
-/-- `conclude_cancelled` for a micro-step whose batch is two ungrouped signals. -/
+/-- `conclude_cancelled` for a micro-step whose batch is two ungrouped signals that queue no change ahead of what they
+end (`ordered`, `writeAheadOfEnd`). -/
 theorem conclude_two {ctx : Ctx} (unoffered : Unoffered Registry.hooks ctx) (silent : Unlistened ctx) {unit : UnitKey} {cause : Cause}
     {element : Option ElementId} {owner : ScopeOccurrenceId} {s : State} (unwritten : s.writes = []) {one two : Signal}
     (batched : s.batchSignals = [one, two])
+    (ordered : writeAheadOfEnd (journalDraft unit cause element owner s) ([one, two].map (signalWork Registry.hooks ctx)) = false)
     (ungrouped : ∀ t : State, t.batchSignals = s.batchSignals → t.slots = s.slots → t.scopeMap = s.scopeMap → t.occurrenceMap = s.occurrenceMap →
       (groupKey? ctx t (signalWork Registry.hooks ctx one) = .ok none ∧ groupKey? ctx t (signalWork Registry.hooks ctx two) = .ok none)) :
     conclude Registry.hooks ctx unit cause element owner s = .ok (batchEnded unit cause element owner s) := by
@@ -98,7 +100,7 @@ theorem conclude_two {ctx : Ctx} (unoffered : Unoffered Registry.hooks ctx) (sil
   rw [same]
   simp only [written, unwritten, queueReleases_nil, signals, List.mapM_cons, List.mapM_nil, first, second, pure, Except.pure]
   show (if (!groupsFresh (journalDraft unit cause element owner s) [none, none]) = true then _ else _) = _
-  simp only [groupsFresh, Bool.not_true, Bool.false_eq_true, ite_false, none_, batchEnded]
+  simp only [groupsFresh, Bool.not_true, Bool.false_eq_true, ite_false, ordered, none_, batchEnded]
 
 /-- **The unit is its stages**: open the occurrence, clear around it, queue its completion and `endInstance`, end the
 micro-step with neither grouped. -/
@@ -164,7 +166,7 @@ theorem tokenUnit_ending {ctx : Ctx} {s : State} (at_ : Resting ctx.program s) (
   unfold lift tokenUnit moveToken microStep endingRun
   simp only [unrun, seed, Bool.or_self, Bool.false_eq_true, ite_false, bind, Except.bind, deferred_unmarked unmarked, ran, andThen,
     opened, empty, kept, cleared, Except.mapError]
-  rw [plain.target, conclude_two unoffered silent (by simp [signal_eq, writes'', writes', unwritten]) two fun t batch slots' _ _ => by
+  rw [plain.target, conclude_two unoffered silent (by simp [signal_eq, writes'', writes', unwritten]) two rfl fun t batch slots' _ _ => by
     have finish : ∀ work : SignalWork, work.acts = [⟨σ, d, .fresh u 0⟩] ∨ work.completion = false → work.ready = none →
         groupKey? ctx t work = .ok none := fun work acts ready' => by
       have fin : finishOf? ctx t work = none := by

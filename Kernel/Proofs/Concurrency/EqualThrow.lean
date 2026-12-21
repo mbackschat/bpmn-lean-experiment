@@ -160,12 +160,22 @@ theorem complete_throw {ctx : Ctx} {s : State} (formed : WellFormed ctx.program 
 
 /-! ## Its end -/
 
+/-- A batch none of whose work changes a variable queues no change ahead of what it ends (`writeAheadOfEnd`). -/
+theorem writeAheadOfEnd_unchanging {s : State} : ∀ {works : List SignalWork}, (∀ work ∈ works, work.changes = false) →
+    writeAheadOfEnd s works = false
+  | [], _ => rfl
+  | work :: rest, unchanged => by
+    simp only [writeAheadOfEnd, unchanged work (.head _), Bool.false_and, Bool.false_or]
+    exact writeAheadOfEnd_unchanging fun other inside => unchanged other (.tail _ inside)
+
 /-- `Laws.Step.conclude_ungrouped` with the process end listeners silent in place of a running instance: a unit may end
-its instance, and admission refuses every process listener. -/
+its instance, and admission refuses every process listener. Like it, the batch queues no change ahead of what it ends
+(`ordered`). -/
 theorem conclude_batched {ctx : Ctx} (unoffered : Unoffered Registry.hooks ctx) (silent : Unlistened ctx) {unit : UnitKey} {cause : Cause}
     {element : Option ElementId} {owner : ScopeOccurrenceId} {s : State} (unwritten : s.writes = []) (clean : s.draft.cancelled = [])
     (ungrouped : ∀ signal ∈ s.batchSignals,
-      groupKey? ctx (journalDraft unit cause element owner s) (signalWork Registry.hooks ctx signal) = .ok none) :
+      groupKey? ctx (journalDraft unit cause element owner s) (signalWork Registry.hooks ctx signal) = .ok none)
+    (ordered : writeAheadOfEnd (journalDraft unit cause element owner s) (s.batchSignals.map (signalWork Registry.hooks ctx)) = false) :
     conclude Registry.hooks ctx unit cause element owner s = .ok (batchEnded unit cause element owner s) := by
   have signals : (journalDraft unit cause element owner s).batchSignals = s.batchSignals := by rw [journalDraft_eq]
   have keyed : ∀ l : List Signal, (∀ signal ∈ l,
@@ -186,7 +196,7 @@ theorem conclude_batched {ctx : Ctx} (unoffered : Unoffered Registry.hooks ctx) 
     | cons _ _ ih => simp only [List.map_cons, groupsFresh_none, ih]
   unfold conclude batchEnded
   simp only [clean, List.foldlM_nil, silent.processEnd, pure, Except.pure, bind, Except.bind, unoffered _ _, unwritten,
-    queueReleases_nil, signals, keyed _ ungrouped, fresh, Bool.not_true, Bool.false_eq_true, ite_false]
+    queueReleases_nil, signals, keyed _ ungrouped, fresh, Bool.not_true, Bool.false_eq_true, ite_false, ordered]
   have grouped : (fun (index : Nat) => (s.batchSignals.map fun _ => (none : Option UnitKey))[index]?.join) = fun _ => none := by
     funext index
     cases found : s.batchSignals[index]? <;> simp [found]
@@ -338,7 +348,8 @@ theorem tokenUnit_throw {ctx : Ctx} {s : State} (at_ : Resting ctx.program s) (u
       rw [absorbed]
       dsimp only
       rw [conclude_batched unoffered silent (by rw [shape]; simp [leftTask, recordEnd_eq, emit_eq, withoutRecord_eq, writes', unwritten])
-        (by rw [shape]; simp [leftTask, recordEnd_eq, emit_eq, withoutRecord_eq, cancelled, draft]) (by rw [signals'']; exact fun _ h => (nomatch h))]
+        (by rw [shape]; simp [leftTask, recordEnd_eq, emit_eq, withoutRecord_eq, cancelled, draft]) (by rw [signals'']; exact fun _ h => (nomatch h))
+        (by rw [signals'']; rfl)]
       rfl
     · have queued : (noted (begunTask u f d σ) heard t).batchSignals = heard.receivers.map (fun item => .fire item.id (.signal (thrownFiring heard.address heard.variables heard.asynchronous))) ++
           [.complete (begunTask u f d σ).id .outgoing (.values []) .outward] := by simp [noted, alone, unbatched]
@@ -363,7 +374,15 @@ theorem tokenUnit_throw {ctx : Ctx} {s : State} (at_ : Resting ctx.program s) (u
           have none_' : (journalDraft u (.arrive f) (some d) σ (noted (begunTask u f d σ) heard t)).slots.multiInstanceMap[(⟨σ, d, .fresh u 0⟩ : OccurrenceId)]? = none := by
             rw [← none_]; simp [journalDraft_eq, noted]
           simp [groupKey?, finishKey?, finishOf?, readyKey?, signalWork, plain.schedule, none_', bind, Except.bind]
-      rw [conclude_batched unoffered silent (by simp [noted, writes', unwritten]) (by simp [noted, cancelled, draft]) ungrouped]
+      have ordered : writeAheadOfEnd (journalDraft u (.arrive f) (some d) σ (noted (begunTask u f d σ) heard t))
+          ((noted (begunTask u f d σ) heard t).batchSignals.map (signalWork Registry.hooks ctx)) = false := by
+        rw [queued]
+        refine writeAheadOfEnd_unchanging fun work inside => ?_
+        obtain ⟨signal, member, rfl⟩ := List.mem_map.1 inside
+        rcases List.mem_append.1 member with fires | completes
+        · obtain ⟨item, _, rfl⟩ := List.mem_map.1 fires; rfl
+        · rw [List.mem_singleton.1 completes]; rfl
+      rw [conclude_batched unoffered silent (by simp [noted, writes', unwritten]) (by simp [noted, cancelled, draft]) ungrouped ordered]
       rfl
 
 /-! ## It is local -/

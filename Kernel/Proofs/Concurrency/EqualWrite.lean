@@ -205,6 +205,13 @@ theorem groupKey_release {hooks : Hooks} (ctx : Ctx) (s : State) (id : Occurrenc
   have quiet : readyKey? s (signalWork hooks ctx (.release id)) = .ok none := by unfold readyKey? signalWork; rfl
   simp only [groupKey?, finishKey?, this, quiet, bind, Except.bind]
 
+/-- A batch of releases changes no variable, so it never queues a change ahead of an end (`writeAheadOfEnd`). -/
+theorem writeAheadOfEnd_releases {hooks : Hooks} (ctx : Ctx) (t : State) (found : List Occurrence) :
+    writeAheadOfEnd t ((found.map fun o => Signal.release o.id).map (signalWork hooks ctx)) = false := by
+  induction found with
+  | nil => rfl
+  | cons first rest ih => simp only [List.map_cons, writeAheadOfEnd, ih, Bool.or_false]; rfl
+
 theorem conclude_written {hooks : Hooks} {ctx : Ctx} (unoffered : Unoffered hooks ctx) (unended : ∀ s, processEnd hooks ctx s = .ok s) {unit : UnitKey} {cause : Cause} {element : Option ElementId}
     {owner : ScopeOccurrenceId} {s : State} (written : Written s) :
     conclude hooks ctx unit cause element owner s = .ok (writeEnded ctx unit cause element owner s) := by
@@ -227,7 +234,7 @@ theorem conclude_written {hooks : Hooks} {ctx : Ctx} (unoffered : Unoffered hook
   have batch : (journalDraft unit cause element owner s).batchSignals = [] := by simp [journalDraft_eq, signals]
   unfold conclude
   simp only [cancelled, List.foldlM_nil, pure, Except.pure, bind, Except.bind, unended, unoffered _ _, queueReleases_eq, same, batch,
-    List.nil_append, grouped, fresh, Bool.not_true, Bool.false_eq_true, ite_false, none_, writeEnded]
+    List.nil_append, grouped, fresh, Bool.not_true, Bool.false_eq_true, ite_false, writeAheadOfEnd_releases, none_, writeEnded]
 
 /-- The end of a writing unit writes its transition, the releases and the tokens under its own keys, its idle reports and
 the running parts. -/

@@ -8,6 +8,7 @@ import all Kernel.State.Busy
 import all Kernel.Step
 import all Kernel.Step.Commit
 import all Kernel.Step.Release
+import all Kernel.Step.Stale
 
 /-! # Spike: a unit is a local step where its hooks are
 
@@ -156,6 +157,54 @@ def grouping (hooks : Hooks) (ctx : Ctx) (s : State) : Except Failure (List (Opt
   | .error e => .error e
   | .ok groups => if !groupsFresh s groups then .error (.semanticFailure .invariant "group-key-collision") else .ok groups
 
+/-- The batch refused when it queues a variable change ahead of a raise or a loop instance's completion
+(`writeAheadOfEnd`). -/
+def guarding (hooks : Hooks) (ctx : Ctx) (s : State) : Except Failure Unit :=
+  if writeAheadOfEnd s (s.batchSignals.map (signalWork hooks ctx)) then .error (.semanticFailure .invariant "queued-write-ahead-of-end")
+  else .ok ()
+
+/-- What the guard reads: the batch, and the record of each occurrence a queued completion names (`SignalWork.ends`). -/
+inductive GuardReads (s : State) : Cell → Prop where
+  | running : GuardReads s .running
+  | record {occurrence : OccurrenceId} {leave : Leave} {outputs : Outputs} {rule : WriteRule} :
+      Signal.complete occurrence leave outputs rule ∈ s.batchSignals → GuardReads s (.record occurrence)
+
+/-- A queued signal's `ends` reads at most the record of the occurrence a completion names; no hook is consulted. -/
+theorem signalWork_ends_congr (hooks : Hooks) (ctx : Ctx) {s s' : State} (signal : Signal)
+    (record : ∀ occurrence leave outputs rule, signal = .complete occurrence leave outputs rule → (Cell.record occurrence).Agree s s') :
+    (signalWork hooks ctx signal).ends s' = (signalWork hooks ctx signal).ends s := by
+  cases signal with
+  | complete occurrence leave outputs rule =>
+    have agree := record occurrence leave outputs rule rfl
+    simp only [Cell.Agree] at agree
+    simp only [signalWork, State.occurrence?, agree]
+  | _ => rfl
+
+theorem writeAheadOfEnd_congr {s s' : State} : ∀ {works : List SignalWork}, (∀ work ∈ works, work.ends s' = work.ends s) →
+    writeAheadOfEnd s' works = writeAheadOfEnd s works
+  | [], _ => rfl
+  | work :: rest, same => by
+    have tail : ∀ x ∈ rest, x.ends s' = x.ends s := fun x inside => same x (.tail _ inside)
+    have any : rest.any (·.ends s') = rest.any (·.ends s) := by
+      clear same
+      induction rest with
+      | nil => rfl
+      | cons x xs ih =>
+        simp only [List.any_cons, tail x (.head _), ih fun y inside => tail y (.tail _ inside)]
+    simp only [writeAheadOfEnd, any, writeAheadOfEnd_congr tail]
+
+/-- **The guard is a read of `Step`'s own**, determined by the batch and the records its completions name. -/
+theorem guarding_read (hooks : Hooks) (ctx : Ctx) (s s' : State) (agree : ∀ c, GuardReads s c → c.Agree s s') :
+    guarding hooks ctx s' = guarding hooks ctx s := by
+  have run := agree .running .running
+  simp only [Cell.Agree, runningOf, Prod.mk.injEq] at run
+  obtain ⟨-, -, -, batch, -, -, -⟩ := run
+  have ends : ∀ work ∈ s.batchSignals.map (signalWork hooks ctx), work.ends s' = work.ends s := by
+    intro work inside
+    obtain ⟨signal, queued, rfl⟩ := List.mem_map.1 inside
+    exact signalWork_ends_congr hooks ctx signal fun occurrence leave outputs rule eq => agree _ (.record (eq ▸ queued))
+  simp only [guarding, batch, writeAheadOfEnd_congr ends]
+
 /-- The batches moved under the unit, and the unit closed. -/
 def closing (unit : UnitKey) (groups : List (Option UnitKey)) (s : State) : State :=
   { s.queueBatch unit (fun index => groups[index]?.join) with issuing := .ofRoot .seed, issueNext := 0 }
@@ -232,10 +281,12 @@ def concludeCells (hooks : Hooks) (ctx : Ctx) (unit : UnitKey) (cause : Cause) (
     Footprint.then (W (draft.1.drop draft.2.1)) (lift (hooks.written ctx (draft.1.drop draft.2.1))) fun _ =>
       Footprint.then (fun s => ⟨fun c => R draft.1 s c ∨ c = .running, (· = .running)⟩) (fun s => .ok (releasing ctx draft.1 s, ())) fun _ =>
         Footprint.then (fun s => ⟨G s, fun _ => False⟩) (fun s => (grouping hooks ctx s).map (s, ·)) fun groups =>
-          fun s => ⟨ClosingWrites unit groups s, ClosingWrites unit groups s⟩
+          Footprint.then (fun s => ⟨GuardReads s, fun _ => False⟩) (fun s => (guarding hooks ctx s).map (s, ·)) fun _ =>
+            fun s => ⟨ClosingWrites unit groups s, ClosingWrites unit groups s⟩
 
 /-- **`conclude` is local where the `written` hook is**, the hook that is told of a cancelled occurrence doing nothing, as
-the registry keeps it (`Laws.Registry.hooks_cancelled`). `R` and `G` are the cells two reads of `Step`'s own depend on. -/
+the registry keeps it (`Laws.Registry.hooks_cancelled`). `R` and `G` are the cells two reads of `Step`'s own depend on; the third, the
+write-ahead-of-end guard, reads only the batch and its completions' records (`guarding_read`). -/
 theorem conclude_local {Holds : State → Prop} {hooks : Hooks} {ctx : Ctx} {unit : UnitKey} {cause : Cause} {element : Option ElementId}
     {owner : ScopeOccurrenceId} {W : List WriteEvent → State → Footprint} {R : List WriteEvent → State → Cell → Prop}
     {G : State → Cell → Prop} (uncancelled : ∀ occurrence s, hooks.cancelled ctx occurrence s = .ok s)
@@ -252,7 +303,8 @@ theorem conclude_local {Holds : State → Prop} {hooks : Hooks} {ctx : Ctx} {uni
   have same : lift (conclude hooks ctx unit cause element owner) =
       andThen (journal unit cause element owner) fun draft => andThen (lift (hooks.written ctx (draft.1.drop draft.2.1))) fun _ =>
         andThen (fun s => .ok (releasing ctx draft.1 s, ())) fun _ =>
-          andThen (fun s => (grouping hooks ctx s).map (s, ·)) fun groups => fun s => .ok (closing unit groups s, ()) := by
+          andThen (fun s => (grouping hooks ctx s).map (s, ·)) fun groups =>
+            andThen (fun s => (guarding hooks ctx s).map (s, ·)) fun _ => fun s => .ok (closing unit groups s, ()) := by
     funext s
     simp only [lift, conclude, andThen, journal, quiet, unended, bind, Except.bind]
     cases hooks.written ctx (s.writes.drop s.draft.offered) (journalDraft unit cause element owner s) with
@@ -264,11 +316,16 @@ theorem conclude_local {Holds : State → Prop} {hooks : Hooks} {ctx : Ctx} {uni
       | error e => rfl
       | ok groups =>
         by_cases fresh : groupsFresh (queueReleases ctx s.writes offered) groups = true
-        · simp only [fresh, Bool.not_true, Bool.false_eq_true, ite_false]; rfl
+        · simp only [fresh, Bool.not_true, Bool.false_eq_true, ite_false, guarding]
+          by_cases ahead : writeAheadOfEnd (queueReleases ctx s.writes offered)
+              ((queueReleases ctx s.writes offered).batchSignals.map (signalWork hooks ctx)) = true
+          · simp only [ahead, ite_true]
+          · simp only [ahead, Bool.false_eq_true, ite_false]; rfl
         · simp only [fresh, Bool.not_false, ite_true]
   rw [same]
   refine local_bind (journal_local unit cause element owner) fun draft => local_bind (ofWritten _) fun _ => local_bind ?_ fun _ =>
-    local_bind (Local.read fun s s' _ _ agree => ofGroups s s' agree) fun groups => closing_local unit groups
+    local_bind (Local.read fun s s' _ _ agree => ofGroups s s' agree) fun groups =>
+      local_bind (Local.read fun s s' _ _ agree => guarding_read hooks ctx s s' agree) fun _ => closing_local unit groups
   refine Local.write fun s s' _ _ agree => ?_
   have run := agree .running (.inr rfl)
   simp only [Cell.Agree, runningOf, Prod.mk.injEq] at run

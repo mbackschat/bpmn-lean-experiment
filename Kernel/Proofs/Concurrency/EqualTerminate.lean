@@ -234,7 +234,8 @@ theorem conclude_cancelled {ctx : Ctx} (unoffered : Unoffered Registry.hooks ctx
   simp only [removed, silent.processEnd, bind, Except.bind]
   rw [same]
   simp only [written, unwritten, queueReleases_nil, signals, List.mapM_nil, pure,
-    Except.pure, groupsFresh_nil, batchEnded, Bool.not_true, Bool.false_eq_true, ite_false, List.getElem?_nil, Option.join_none]
+    Except.pure, groupsFresh_nil, batchEnded, Bool.not_true, Bool.false_eq_true, ite_false, List.getElem?_nil, Option.join_none,
+    List.map_nil, writeAheadOfEnd]
 
 /-! ## The unit is its stages -/
 

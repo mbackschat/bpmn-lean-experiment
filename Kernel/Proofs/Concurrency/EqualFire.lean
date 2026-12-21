@@ -272,7 +272,8 @@ theorem unitRun_fire {ctx : Ctx} {s : State} (at_ : Resting ctx.program s) (unma
   dsimp only
   rw [conclude_batched unoffered silent (by simp [leftTask, recordEnd_eq, emit_eq, withoutRecord_eq, writes'])
     (by simp [leftTask, recordEnd_eq, emit_eq, withoutRecord_eq, drafted'])
-    (by rw [show (leftTask occurrence out a).batchSignals = [] by simp [leftTask, recordEnd_eq, emit_eq, withoutRecord_eq, unbatched']]; exact fun _ h => nomatch h), shut]
+    (by rw [show (leftTask occurrence out a).batchSignals = [] by simp [leftTask, recordEnd_eq, emit_eq, withoutRecord_eq, unbatched']]; exact fun _ h => nomatch h)
+    (by rw [show (leftTask occurrence out a).batchSignals = [] by simp [leftTask, recordEnd_eq, emit_eq, withoutRecord_eq, unbatched']]; rfl), shut]
   rfl
 
 /-! ## It is local -/
