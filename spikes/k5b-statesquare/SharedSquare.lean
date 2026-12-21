@@ -1485,6 +1485,60 @@ theorem ended_local {occ : Occurrence} {u : UnitKey} {s : State} (own : Of u occ
     · exact .inr ⟨idleReport_other _ _ same, idleReport_other _ _ same⟩
   all_goals exact .inr ⟨by simp [Cell.Agree], by simp [Cell.Agree]⟩
 
+/-! ## The release's registry writes touch only the run -/
+
+open K5bStateSquare.Shared in
+theorem unholdRun_unshared (K : RunKey) (X : ScopeOccurrenceId) (x : State) (c : Cell) (unshared : ¬ Shared K c) :
+    c.Agree x (x.unholdRun K X) := by
+  cases c with
+  | run k =>
+    have apart : compare K k ≠ .eq := fun h => unshared (.inl (by rw [Std.LawfulEqCmp.eq_of_compare h]))
+    simp only [Cell.Agree, unholdRun_eq, unholdContext_def, Std.ExtTreeMap.getElem?_modify, apart, ite_false]
+  | touchedRun k =>
+    have apart : compare K k ≠ .eq := fun h => unshared (.inr (.inl (by rw [Std.LawfulEqCmp.eq_of_compare h])))
+    simp only [Cell.Agree, unholdRun_eq, unholdContext_def, Std.ExtTreeMap.getElem?_insert, apart, ite_false]
+  | holder context k =>
+    have apart : k ≠ K := fun h => unshared (.inr (.inr ⟨context, by rw [h]⟩))
+    simp only [Cell.Agree, unholdRun_eq, unholdContext_def]
+    rw [Bool.eq_iff_iff, Std.ExtTreeMap.contains_iff_mem, Std.ExtTreeMap.contains_iff_mem, mem_holdersUnmark]
+    simp [apart]
+  | _ => rfl
+
+/-- The release's registry writes: `X` no longer held, then the run stored, without the store's reach report, which the
+unit's end empties. -/
+def releaseOnly (K : RunKey) (X : ScopeOccurrenceId) (run : CompensationRun) (st : State) : State :=
+  ReadyUnit.storeOnly run (st.unholdRun K X)
+
+open K5bStateSquare.Shared in
+theorem releaseOnly_unshared {K : RunKey} (X : ScopeOccurrenceId) {run : CompensationRun} (keyed : run.key = K) (x : State)
+    (c : Cell) (unshared : ¬ Shared K c) : c.Agree x (releaseOnly K X run x) :=
+  (unholdRun_unshared K X x c unshared).trans (ReadyUnit.storeOnly_unshared run _ c (keyed ▸ unshared))
+
+/-! ## The end record is local -/
+
+theorem recordEnd_local (key : OccurrenceKey) (s : State) :
+    LocalAt Any (fun t => .ok (t.recordEnd key .completed, ())) ⟨(· = .running), (· = .running)⟩ s := by
+  refine LocalAt.step (w := fun t : State => (t.recordEnd key .completed, ())) (fun _ h _ => h) fun s' _ agree => ⟨rfl, fun c => ?_⟩
+  have run := agree _ rfl
+  simp only [Cell.Agree, runningOf, Prod.mk.injEq] at run
+  obtain ⟨r1, r2, r3, r4, r5, r6, r7⟩ := run
+  cases c
+  case running => exact .inl ⟨rfl, fun _ => by simp [Cell.Agree, runningOf, recordEnd_eq, r1, r2, r3, r4, r5, r6, r7]⟩
+  all_goals exact .inr ⟨by simp [Cell.Agree, recordEnd_eq], by simp [Cell.Agree, recordEnd_eq]⟩
+
+theorem leaveKey_local {le : Issue → Issue → Bool} {X : ScopeOccurrenceId} {st : State} (key : OccurrenceKey) (empty : Emptied le X st) :
+    LocalAt (Emptied le X) (fun t => .ok (t.leaveScope le X, key)) ⟨LeaveCells X st, LeaveCells X st⟩ st := by
+  intro s' h agree t a ran
+  cases ran
+  obtain ⟨t', ran', cells⟩ := leaveScope_local empty s' h agree _ () rfl
+  cases ran'
+  exact ⟨_, rfl, cells⟩
+
+theorem leaveScope_issuing {le : Issue → Issue → Bool} {X : ScopeOccurrenceId} {st : State} (empty : Emptied le X st) :
+    (st.leaveScope le X).issuing = st.issuing := by
+  obtain ⟨_, _, _, _, shape⟩ := leaveScope_shape empty
+  rw [shape]
+
 end K5bStateSquare.HandlerUnit
 
 #print axioms K5bStateSquare.RunSquare.comp_square
