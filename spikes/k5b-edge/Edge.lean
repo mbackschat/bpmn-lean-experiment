@@ -4,6 +4,14 @@ public import Kernel.Proofs.Concurrency.EqualClimb
 public import Kernel.Laws.Subscriptions
 public import Kernel.Laws.Data
 public import Kernel.Laws.Admission.Profile
+public import Kernel.Proofs.Concurrency.EqualPair
+public import Kernel.Laws.Step.Jobs
+import all Kernel.Step
+import all Kernel.Step.Begin
+import all Kernel.Step.Stale
+import all Kernel.Step.Commit
+import all Kernel.Step.Release
+import all Kernel.Proofs.Concurrency.EqualPair
 import all Kernel.State
 import all Kernel.State.Summarized
 import all Kernel.State.Tree
@@ -23,7 +31,7 @@ the pending writes turns the mid-unit form (`Pending`) into `EdgeRecorded`. -/
 
 namespace K5bEdge
 
-open Kernel Kernel.Feature.Subscriptions Kernel.Laws.State
+open Kernel Kernel.Feature.Subscriptions Kernel.Laws.State Kernel.Step
 
 /-! ## The Data gate -/
 
@@ -442,6 +450,205 @@ theorem offerBeside_closes {program : Program} {ctx : Ctx} (edge : ctx.program.o
   · cases condition : itemCondition? ctx before with
     | none => exact pick (Done.untriggered found (by rw [itemCondition_shape same.symm]; exact condition)) found
     | some trigger => exact pick (covers w inside k before trigger found0 condition unskipped within) found
+
+/-! ## The arrival unit keeps `EdgeRecorded` -/
+
+/-- **The mid-unit form**: a well-formed state each of whose items holds its edge record or is reached by a write of the
+micro-step that no stage offered yet. -/
+def Pending (ctx : Ctx) (program : Program) (s : State) : Prop :=
+  WellFormed program s ∧ ∀ (k : ItemKey) item, s.openItems[k]? = some item →
+    Covered ctx (fun _ => false) (s.writes.drop s.draft.offered) s item
+
+/-- A stage that keeps the mid-unit form: the premise each stage the unit runs but does not own supplies. -/
+def KeepsPending (ctx : Ctx) (program : Program) (f : State → Outcome) : Prop :=
+  ∀ s t, Pending ctx program s → f s = .ok t → Pending ctx program t
+
+theorem Covered.base {ctx : Ctx} {skip : OpenItem → Bool} {writes : List WriteEvent} {s t : State} {item : OpenItem}
+    (base : Base s t) (covered : Covered ctx skip writes s item) : Covered ctx skip writes t item := by
+  rcases covered with recorded | ⟨unskipped, w, inside, within⟩
+  · exact .inl (recorded.base base)
+  · exact .inr ⟨unskipped, w, inside, by rw [homeScope_base base, inSubtree_base base]; exact within⟩
+
+/-- A state edit that keeps what records read, the items, the writes and how many are offered keeps the mid-unit form. -/
+theorem Pending.frame {ctx : Ctx} {program : Program} {s t : State} (pending : Pending ctx program s) (formed : WellFormed program t)
+    (base : Base s t) (items : t.openItems = s.openItems) (writes : t.writes = s.writes) (offered : t.draft.offered = s.draft.offered) :
+    Pending ctx program t :=
+  ⟨formed, fun k item found => by
+    rw [items] at found
+    have := pending.2 k item found
+    rw [writes, offered]
+    exact this.base base⟩
+
+theorem EdgeRecorded.pending {ctx : Ctx} {program : Program} {s : State} (formed : WellFormed program s)
+    (recorded : EdgeRecorded ctx s) : Pending ctx program s :=
+  ⟨formed, fun k item found => .inl (recorded k item found)⟩
+
+theorem EdgeRecorded.frame {ctx : Ctx} {s t : State} (recorded : EdgeRecorded ctx s) (base : Base s t)
+    (items : t.openItems = s.openItems) : EdgeRecorded ctx t := fun k item found =>
+  (recorded k item (items ▸ found)).base base
+
+theorem skipNothing (a b : OpenItem) (_ : Shape a = Shape b) : (fun _ => false : OpenItem → Bool) a = (fun _ => false : OpenItem → Bool) b := rfl
+
+/-- **The take stage keeps the mid-unit form, and where its listeners ran leaves every record held**, for the
+registered offer of their writes (`Feature.Subscriptions.evaluateTaken`). -/
+theorem takeFlow_keeps {program : Program} {hooks : Hooks} {ctx : Ctx} (edge : ctx.program.options.conditionalRetrigger = .edge)
+    (ops : Laws.Subscriptions.SubscriptionsOps program (WellFormed program))
+    (unfiltered : ∀ item trigger write, itemCondition? ctx item = some trigger → passes trigger write = true)
+    (evaluated : hooks.evaluateTaken = Feature.Subscriptions.evaluateTaken)
+    (marked : ∀ s n, WellFormed program s → WellFormed program { s with draft := { s.draft with offered := n } })
+    {flow : FlowId} {scope : ScopeOccurrenceId} {source : Option FlowSource}
+    (take : ∀ s t listened, Pending ctx program s → hooks.take ctx flow scope source s = .ok (t, listened) → Pending ctx program t)
+    {s t : State} {goes : Bool} (pending : Pending ctx program s) (ran : takeFlow hooks ctx flow scope source s = .ok (t, goes)) :
+    Pending ctx program t := by
+  unfold takeFlow at ran
+  obtain ⟨_, -, ran⟩ := Laws.ok_bind ran
+  obtain ⟨⟨heard, listened⟩, took, ran⟩ := Laws.ok_bind ran
+  have heardPending := take _ _ _ pending took
+  dsimp only at ran
+  split at ran
+  · cases ran; exact heardPending
+  · split at ran
+    · cases ran; exact heardPending
+    · obtain ⟨⟨after, interrupted⟩, offered, ran⟩ := Laws.ok_bind ran
+      cases ran
+      rw [evaluated] at offered
+      unfold Feature.Subscriptions.evaluateTaken at offered
+      obtain ⟨⟨u, wrote⟩, folded, offered⟩ := Laws.ok_bind offered
+      cases offered
+      obtain ⟨kept, recorded⟩ := offerBeside_closes edge ops skipNothing unfiltered heardPending.1
+        (fun k item found => heardPending.2 k item found) folded
+      have formed := Laws.Subscriptions.offerBeside_keeps ops heardPending.1 folded
+      rename_i notRaised notSilent
+      have ran' : listened = .ran := by cases listened <;> simp_all
+      subst ran'
+      simp only [markOffered]
+      exact (EdgeRecorded.pending (marked _ _ formed) (recorded.frame ⟨rfl, rfl, rfl, rfl⟩ rfl))
+
+/-- `Hooks.written` of the registered offer, from the journalled state, closes every record the pending writes reach. -/
+theorem written_closes {program : Program} {ctx : Ctx} (edge : ctx.program.options.conditionalRetrigger = .edge)
+    (ops : Laws.Subscriptions.SubscriptionsOps program (WellFormed program))
+    (unfiltered : ∀ item trigger write, itemCondition? ctx item = some trigger → passes trigger write = true)
+    {writes : List WriteEvent} {s t : State} (formed : WellFormed program s)
+    (covered : ∀ (k : ItemKey) item, s.openItems[k]? = some item → Covered ctx (fun _ => false) writes s item)
+    (ran : Feature.Subscriptions.offerWrites ctx writes s = .ok t) : EdgeRecorded ctx t := by
+  unfold Feature.Subscriptions.offerWrites at ran
+  obtain ⟨⟨u, fired⟩, folded, ran⟩ := Laws.ok_bind ran
+  cases ran
+  exact (offerBeside_closes edge ops skipNothing unfiltered formed covered folded).2
+
+theorem queueReleases_frame (ctx : Ctx) (writes : List WriteEvent) (s : State) :
+    Base s (queueReleases ctx writes s) ∧ (queueReleases ctx writes s).openItems = s.openItems := by
+  unfold queueReleases
+  generalize releases ctx writes s = found
+  induction found generalizing s with
+  | nil => exact ⟨.refl s, rfl⟩
+  | cons o rest ih =>
+    simp only [List.foldl_cons]
+    obtain ⟨base, items⟩ := ih (s.signal (.release o.id))
+    exact ⟨(⟨rfl, rfl, rfl, rfl⟩ : Base s (s.signal (.release o.id))).trans base, items⟩
+
+/-- **`conclude` turns the mid-unit form into `EdgeRecorded`**, given that the cancelled occurrences' end listeners and the
+process end keep the mid-unit form and the journal keeps the state well-formed. -/
+theorem conclude_records {program : Program} {hooks : Hooks} {ctx : Ctx} (edge : ctx.program.options.conditionalRetrigger = .edge)
+    (ops : Laws.Subscriptions.SubscriptionsOps program (WellFormed program))
+    (unfiltered : ∀ item trigger write, itemCondition? ctx item = some trigger → passes trigger write = true)
+    (written : hooks.written = Feature.Subscriptions.offerWrites)
+    {unit : UnitKey} {cause : Cause} {element : Option ElementId} {owner : ScopeOccurrenceId}
+    (journalled : ∀ s, WellFormed program s → WellFormed program (journalDraft unit cause element owner s))
+    (cancelled : ∀ o, KeepsPending ctx program (hooks.cancelled ctx o)) (ended : KeepsPending ctx program (processEnd hooks ctx))
+    {s t : State} (pending : Pending ctx program s) (ran : conclude hooks ctx unit cause element owner s = .ok t) :
+    EdgeRecorded ctx t := by
+  unfold conclude at ran
+  obtain ⟨s1, told, ran⟩ := Laws.ok_bind ran
+  have pending1 : Pending ctx program s1 :=
+    Laws.foldlM_holds (holds := Pending ctx program) _ (fun b o after _ holds stepped => cancelled o b after holds stepped) _ _ pending told
+  obtain ⟨s2, endRan, ran⟩ := Laws.ok_bind ran
+  have pending2 := ended _ _ pending1 endRan
+  obtain ⟨s3, offered, ran⟩ := Laws.ok_bind ran
+  rw [written] at offered
+  have journalBase : Base s2 (journalDraft unit cause element owner s2) := ⟨rfl, rfl, rfl, rfl⟩
+  have recorded := written_closes edge ops unfiltered (journalled _ pending2.1)
+    (fun k item found => (pending2.2 k item found).base journalBase) offered
+  obtain ⟨releasedBase, releasedItems⟩ := queueReleases_frame ctx s2.writes s3
+  have released := recorded.frame releasedBase releasedItems
+  obtain ⟨groups, -, ran⟩ := Laws.ok_bind ran
+  split at ran
+  · cases ran
+  · split at ran
+    · cases ran
+    · cases ran
+      exact released.frame ⟨rfl, rfl, rfl, rfl⟩ rfl
+
+/-- What an arrival that goes on does at the flow's target: stand its `asyncBefore` job, or begin it. -/
+def arriveTarget (hooks : Hooks) (ctx : Ctx) (flow : FlowId) (scope : ScopeOccurrenceId) (element : ElementId) (state : State) :
+    Outcome :=
+  if (ctx.program.element? element).any (·.jobBefore) then do
+    requireScope state scope
+    hooks.standBefore ctx element (some flow) scope state
+  else begin hooks ctx { element, scope, incoming := some flow } state
+
+theorem mapError_ok {ε ε' α : Type} {f : ε → ε'} {x : Except ε α} {a : α} (ran : x.mapError f = .ok a) : x = .ok a := by
+  cases x with
+  | error e => cases ran
+  | ok b => cases ran; rfl
+
+/-- **The arrival unit keeps `EdgeRecorded`.** From a well-formed state whose every item holds its edge record, the unit
+of a flow token leaves every item holding its edge record, given the premises each stage it does not own supplies in
+its owner's vocabulary: the take listeners, the target's begin or job, the absorbed completion, the cancelled
+occurrences' end listeners and the process end keep the mid-unit form (`Pending`); the plain edits keep `WellFormed`. -/
+theorem arrivalUnit_keeps {program : Program} {hooks : Hooks} {ctx : Ctx} (edge : ctx.program.options.conditionalRetrigger = .edge)
+    (ops : Laws.Subscriptions.SubscriptionsOps program (WellFormed program))
+    (unfiltered : ∀ item trigger write, itemCondition? ctx item = some trigger → passes trigger write = true)
+    (written : hooks.written = Feature.Subscriptions.offerWrites)
+    (evaluated : hooks.evaluateTaken = Feature.Subscriptions.evaluateTaken)
+    {unit : UnitKey} {flow : FlowId} {scope : ScopeOccurrenceId} {source : Option FlowSource} {element : ElementId}
+    (target : ctx.program.target? flow = some element)
+    (taken : ∀ s, WellFormed program s → WellFormed program (s.takeToken unit))
+    (opened : ∀ s, WellFormed program s → WellFormed program { s with issuing := unit, issueNext := 0 })
+    (marked : ∀ s n, WellFormed program s → WellFormed program { s with draft := { s.draft with offered := n } })
+    (journalled : ∀ s, WellFormed program s →
+      WellFormed program (journalDraft unit (.arrive flow) (ctx.program.target? flow) scope s))
+    (take : ∀ s t listened, Pending ctx program s → hooks.take ctx flow scope source s = .ok (t, listened) → Pending ctx program t)
+    (ofTarget : KeepsPending ctx program (arriveTarget hooks ctx flow scope element))
+    (ofAbsorb : ∀ before, KeepsPending ctx program (absorb hooks ctx before))
+    (cancelled : ∀ o, KeepsPending ctx program (hooks.cancelled ctx o)) (ended : KeepsPending ctx program (processEnd hooks ctx))
+    {s t : State} (formed : WellFormed program s) (recorded : EdgeRecorded ctx s)
+    (ran : Kernel.Proofs.Concurrency.Equal.tokenUnit hooks ctx unit (.flow flow scope source) s = .ok t) : EdgeRecorded ctx t := by
+  unfold Kernel.Proofs.Concurrency.Equal.tokenUnit moveToken at ran
+  dsimp only at ran
+  cases moved : microStep hooks ctx unit (.arrive flow) (ctx.program.target? flow) scope (arrive hooks ctx flow scope source)
+    (s.takeToken unit) with
+  | error e => rw [moved] at ran; cases ran
+  | ok m =>
+    rw [moved] at ran
+    simp only [Except.map, Except.ok.injEq] at ran
+    subst ran
+    refine EdgeRecorded.frame (s := m) ?_ ⟨rfl, rfl, rfl, rfl⟩ rfl
+    have start : Pending ctx program (s.takeToken unit) :=
+      EdgeRecorded.pending (taken s formed) (recorded.frame ⟨rfl, rfl, rfl, rfl⟩ rfl)
+    unfold microStep at moved
+    have inner := mapError_ok moved
+    split at inner
+    · cases inner
+    · dsimp only at inner
+      have issuing : Pending ctx program { s.takeToken unit with issuing := unit, issueNext := 0 } :=
+        start.frame (opened _ start.1) ⟨rfl, rfl, rfl, rfl⟩ rfl rfl rfl
+      obtain ⟨next, body, inner⟩ := Laws.ok_bind inner
+      have body := Laws.Step.deferred_ok body
+      have afterBody : Pending ctx program next := by
+        unfold arrive at body
+        rw [target] at body
+        dsimp only at body
+        obtain ⟨⟨heard, goes⟩, took, body⟩ := Laws.ok_bind body
+        have heardPending := takeFlow_keeps edge ops unfiltered evaluated marked take issuing took
+        dsimp only at body
+        split at body
+        · cases body; exact heardPending
+        · exact ofTarget _ _ heardPending (by unfold arriveTarget; exact body)
+      obtain ⟨absorbed, absorbRan, inner⟩ := Laws.ok_bind inner
+      have absorbRan := Laws.Step.deferred_ok absorbRan
+      have afterAbsorb := ofAbsorb _ _ _ afterBody absorbRan
+      exact conclude_records edge ops unfiltered written journalled cancelled ended afterAbsorb (Laws.Step.deferred_ok inner)
 
 end Edge
 
