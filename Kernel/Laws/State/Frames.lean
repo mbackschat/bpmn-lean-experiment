@@ -969,6 +969,9 @@ structure Narrows (before after : State) : Prop where
   /-- The offer index stays counted (`RoundsCounted`); a change that leaves it and the transitions alone proves it by
   default. -/
   rounds : RoundsCounted before → RoundsCounted after := by exact id
+  /-- The token, called-instance and offer-round indexes stay compact (`IndexesCompact`). -/
+  indexes : IndexesCompact before → IndexesCompact after := by
+    exact fun held => ⟨held.tokensIn, held.calledIn, held.offerRounds⟩
   /-- The queues' keys stay their units' (`QueuesKeyed`); a change that leaves the queues and the transitions alone proves
   it by default. -/
   queues : QueuesKeyed before → QueuesKeyed after := by exact id
@@ -1088,6 +1091,7 @@ theorem WellFormed.reshape {before after : State} (formed : WellFormed program b
   issuer := issuer
   busy := busy
   busyCompact := busyCompact
+  indexes := narrows.indexes formed.indexes
   tokensIn := narrows.tokensIn formed.tokensIn
   owners := by rw [OwnersIndexed, narrows.owners, narrows.scopeMap]; exact formed.owners
   attached := narrows.attached formed.attached
@@ -1246,6 +1250,7 @@ theorem WellFormed.ofVariables {before after : State} (formed : WellFormed progr
       ran := fun _ held => same.transitions ▸ held, rounds := fun held => held.frame same.offerRounds same.transitions,
       holders := fun held => same.slots ▸ held, retainedIn := fun held => same.slots ▸ held,
       registry := fun held => same.slots ▸ held,
+      indexes := fun held => held.frame same.index same.calledIn same.offerRounds,
       resumes := fun held => same.slots ▸ held, triggers := fun held => same.slots ▸ held, calledIn := same.calledIn, refs := same.refs,
       tokensIn := fun held => by rw [same.queued, same.index]; exact held, owners := same.owners,
       attached := fun held => by rw [same.attached, same.items]; exact held,

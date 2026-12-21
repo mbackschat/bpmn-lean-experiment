@@ -119,6 +119,12 @@ theorem gathered_of {program : Program} {s t : State} (formed : WellFormed progr
   · refine nested_unique compact'.registry.retainedIn compact.registry.retainedIn fun k => Std.ExtTreeMap.ext_mem_unit fun key => ?_
     rw [formed'.retainedIn k key, formed.retainedIn k key, retained]
 
+/-- Every well-formed state is compact: `WellFormed` carries each clause. -/
+theorem WellFormed.compact {program : Program} {s : State} (formed : WellFormed program s) : Compact s :=
+  ⟨formed.busyCompact, formed.indexes.calledIn, formed.indexes.offerRounds, formed.indexes.tokensIn,
+    formed.reach.nonEmpty, ⟨formed.registryCompact.holders, formed.registryCompact.resumes, formed.registryCompact.triggers,
+      formed.registryCompact.retainedIn⟩⟩
+
 /-! ## The frame law to equality -/
 
 /-- What holds between two micro-steps of a closure, and what its proof needs: the state's invariant, no zero count or

@@ -691,6 +691,17 @@ theorem compact_busyCompact {start : State} {log : RunLog} {s t : State} (ran : 
   rw [same]
   exact renameState_busyCompact compact
 
+theorem compact_indexes {start : State} {log : RunLog} {s t : State} (ran : compactSpec schedule start log s = .ok t)
+    (compact : IndexesCompact s) : IndexesCompact t := by
+  rcases compact_cases ran with ⟨_, rfl⟩ | ⟨_, rfl⟩
+  · exact compact
+  have same := advance_frame (commitRenaming schedule start log s) (assign schedule start log s).2
+    (renameState (commitRenaming schedule start log s) (commitPositioning schedule start log s) (commitRekey schedule start log s) s)
+  unfold compacted
+  rw [same]
+  exact ⟨by rw [renameState_eq]; exact compact.tokensIn, renameState_calledCompact compact.calledIn,
+    by rw [renameState_eq]; exact compact.offerRounds⟩
+
 /-- A commit keeps the reach index counted: an empty closure's state as it is, a renamed one shifted or recounted
 (`Laws.State.renameState_reach`). -/
 theorem compact_reachCounted {start : State} {log : RunLog} {s t : State} (ran : compactSpec schedule start log s = .ok t)
@@ -919,6 +930,7 @@ theorem compact_wellFormed {program : Program} {start state : State} {log : RunL
     exits := exitsAfter, resumesEvent := resumesAfter, issuer := compact_issuerFresh ran
     busy := compact_busy ran covers (unqueueAll_busy formed.busy rfl rfl rfl rfl rfl rfl rfl)
     busyCompact := compact_busyCompact ran (unqueueAll_busyCompact formed.busyCompact rfl)
+    indexes := compact_indexes ran ⟨fun _ _ => by simp, formed.indexes.calledIn, fun _ => by simp⟩
     tokensIn := compact_tokensIn ran fun _ _ => by simp
     owners := compact_owners ran covers distinct.scopesKeyed formed.owners
     attached := compact_attached ran covers distinct.items formed.attached

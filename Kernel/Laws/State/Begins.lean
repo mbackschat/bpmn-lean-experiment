@@ -597,7 +597,7 @@ theorem Begins.wellFormed {before after : State} {request : BeginRequest} {role 
       exact keyNew occurrence member differs.1 differs.2
   refine ⟨?issued, ?distinct, ?startedOnce, ?activations, ?reservations, ?owned, ?rooted,
     ?failure, ?queue, ?counted, ?occurrencesCounted, ?ownedBelow, ?claimed, ?settled, ?attachedReserved, ?typed,
-    ?worked, ?roles, ?raises, ?bodyRoles, ?itemRoles, ?issuer, ?busy, ?busyCompact, ?tokensIn, ?owners, ?attached, ?elements, ?holders, ?registryCompact,
+    ?worked, ?roles, ?raises, ?bodyRoles, ?itemRoles, ?issuer, ?busy, ?busyCompact, ?indexes, ?tokensIn, ?owners, ?attached, ?elements, ?holders, ?registryCompact,
     ?retainedIn, ?resumes, ?reach, ?called, ?refs, ?triggers, ?parkedTargets, ?parkedArrived, ?parkedIndexed, ?rounds, ?queues, ?covered, ?sited, ?stagedItems, ?startsPlaced, ?instancesStand, ?exits, ?resumesEvent⟩
   case startsPlaced =>
     exact formed.startsPlaced.congr begins.scopeMap (by rw [begins.slots]) fun _ member => items_same member begins.itemMap.1
@@ -907,6 +907,7 @@ theorem Begins.wellFormed {before after : State} {request : BeginRequest} {role 
     · exact formed.parkedArrived waiting parked occurrence old named
   case parkedIndexed => exact (SlotsWithin.same begins.slots).indexed formed.parkedIndexed
   case rounds => exact formed.rounds.frame begins.offerRounds begins.transitions
+  case indexes => exact formed.indexes.frame begins.index begins.calledIndex begins.offerRounds
   case reach => exact reach
   case tokensIn => exact by rw [TokensIndexed, begins.queued, begins.index]; exact formed.tokensIn
   case owners => exact by rw [OwnersIndexed, begins.ownersIndex, begins.scopeMap]; exact formed.owners

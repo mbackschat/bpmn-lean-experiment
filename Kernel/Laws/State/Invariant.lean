@@ -815,6 +815,44 @@ theorem BusyCompact.shift {s t : State} (compact : BusyCompact s) (added removed
   rw [BusyCompact, index]
   exact countUnmark_noZero (countMark_noZero compact added) removed
 
+/-- The token index keeps no empty entry and the called-instance and offer-round counts no zero: each writer erases what
+it empties (`tokensDrop`, `countUnmark`), so with their coherence laws these indexes are the literal maps of their
+content. -/
+structure IndexesCompact (s : State) : Prop where
+  tokensIn : NoEmptyEntries s.tokensIn
+  calledIn : ∀ name : InstanceName, s.calledIn[name]? ≠ some 0
+  offerRounds : ∀ unit : UnitKey, s.offerRounds[unit]? ≠ some 0
+
+theorem NoEmptyEntries.tokensAdd {m : TokenIndex} (full : NoEmptyEntries m) (scope : ScopeOccurrenceId) (unit : UnitKey) :
+    NoEmptyEntries (tokensAdd m scope unit) := by
+  rw [tokensAdd_def]; exact full.insert _ (insert_ne_empty _ _ _)
+
+theorem NoEmptyEntries.tokensDrop {m : TokenIndex} (full : NoEmptyEntries m) (scope : ScopeOccurrenceId) (unit : UnitKey) :
+    NoEmptyEntries (tokensDrop m scope unit) := by
+  rw [tokensDrop_def]; exact full.rest _ _
+
+theorem NoEmptyEntries.tokensReplaced {m : TokenIndex} (full : NoEmptyEntries m) (old : Option ScopeOccurrenceId)
+    (unit : UnitKey) : NoEmptyEntries (tokensReplaced m old unit) := by
+  rw [tokensReplaced_def]
+  cases old with
+  | none => exact full
+  | some scope => exact full.tokensDrop scope unit
+
+theorem NoEmptyEntries.tokensTake {index : TokenIndex} (full : NoEmptyEntries index) (scopes : List ScopeOccurrenceId) :
+    NoEmptyEntries (tokensTake index scopes).1 := by
+  rw [tokensTake_def]
+  suffices ∀ (xs : List ScopeOccurrenceId) (acc : TokenIndex × List UnitKey × List ScopeOccurrenceId),
+      NoEmptyEntries acc.1 → NoEmptyEntries (xs.foldl tokensTakeOne acc).1 from this _ _ full
+  intro xs
+  induction xs with
+  | nil => intro _ held; exact held
+  | cons x rest ih => intro acc held; exact ih _ (by rw [tokensTakeOne_def]; exact held.erase x)
+
+theorem IndexesCompact.frame {s t : State} (compact : IndexesCompact s) (tokens : t.tokensIn = s.tokensIn)
+    (called : t.calledIn = s.calledIn) (rounds : t.offerRounds = s.offerRounds) : IndexesCompact t := by
+  exact ⟨by rw [tokens]; exact compact.tokensIn, by rw [called]; exact compact.calledIn,
+    by rw [rounds]; exact compact.offerRounds⟩
+
 /-- The called-instance index counts the instances the scope occurrences call (DC21, DC29): each name's count is how
 many standing scope occurrences call it, zero when absent, so the commit's liveness read (`Step.instanceLive`) takes the
 index for the scope occurrences. Every writer of the scope occurrences moves it with them
@@ -983,6 +1021,7 @@ structure WellFormed (program : Program) (s : State) : Prop where
   issuer : IssuerFresh s
   busy : BusyCounted s
   busyCompact : BusyCompact s
+  indexes : IndexesCompact s
   tokensIn : TokensIndexed s
   owners : OwnersIndexed s
   attached : AttachedIndexed s

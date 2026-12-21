@@ -99,7 +99,7 @@ theorem addItem_wellFormed {s : State} (formed : WellFormed program s) {item : O
     by unfold OccurrencesCounted; rw [keys]; exact formed.occurrencesCounted, formed.ownedBelow, ?claimed,
     formed.settled.transport (.same rfl) (.refl _) (.refl _) (fun _ member _ => .inl member) (fun _ queued => queued)
       (fun _ member => member) (fun _ member => .inl member), ?attachedReserved, ?typed, ?worked, formed.roles,
-    formed.raises.same rfl rfl rfl rfl rfl rfl, formed.bodyRoles, ?itemRoles, formed.issuer.same rfl rfl rfl rfl, busy, busyCompact, formed.tokensIn, formed.owners, formed.attached.put item, formed.elements.put item, formed.holders, formed.registryCompact,
+    formed.raises.same rfl rfl rfl rfl rfl rfl, formed.bodyRoles, ?itemRoles, formed.issuer.same rfl rfl rfl rfl, busy, busyCompact, ⟨formed.indexes.tokensIn, formed.indexes.calledIn, formed.indexes.offerRounds⟩, formed.tokensIn, formed.owners, formed.attached.put item, formed.elements.put item, formed.holders, formed.registryCompact,
     formed.retainedIn, formed.resumes, reach, formed.called, (by unfold RefsIndexed; rw [keys]; exact formed.refs), formed.triggers, formed.parkedTargets, formed.parkedArrived, formed.parkedIndexed, formed.rounds, formed.queues,
     formed.covered.putItem formed.distinct.items fresh positioned committed rfl, ?sited, ?stagedItems,
     formed.startsPlaced.extend rfl rfl fun found inside => (members found inside).imp id fun same => by subst same; exact placed,

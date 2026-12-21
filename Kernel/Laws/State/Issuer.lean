@@ -79,7 +79,7 @@ theorem issuer_wellFormed {s : State} (formed : WellFormed program s) (unit : Un
   instancesStand := formed.instancesStand.congr rfl rfl
   exits := formed.exits.same rfl rfl rfl grows, resumesEvent := formed.resumesEvent.same rfl rfl
   raises := formed.raises.transport (fun _ _ queued => queued) grows issuedGrows fun _ member _ => member
-  busy := formed.busy.frame rfl (busyScopes_congr rfl rfl rfl rfl rfl), busyCompact := formed.busyCompact, tokensIn := formed.tokensIn, owners := formed.owners, attached := formed.attached, elements := formed.elements, holders := formed.holders, registryCompact := formed.registryCompact, retainedIn := formed.retainedIn
+  busy := formed.busy.frame rfl (busyScopes_congr rfl rfl rfl rfl rfl), busyCompact := formed.busyCompact, indexes := ⟨formed.indexes.tokensIn, formed.indexes.calledIn, formed.indexes.offerRounds⟩, tokensIn := formed.tokensIn, owners := formed.owners, attached := formed.attached, elements := formed.elements, holders := formed.holders, registryCompact := formed.registryCompact, retainedIn := formed.retainedIn
   resumes := formed.resumes, reach := formed.reach.kept rfl rfl rfl rfl rfl rfl, called := formed.called
   refs := by unfold RefsIndexed; rw [keys]; exact formed.refs
   triggers := formed.triggers, parkedTargets := formed.parkedTargets,

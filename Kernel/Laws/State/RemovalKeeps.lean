@@ -185,7 +185,7 @@ theorem leaveChild_wellFormed {s : State} (formed : WellFormed program s) {child
   obtain ⟨n, depth⟩ := (formed.rooted.2.2 child member).depth
   obtain ⟨_, _, parentDepth⟩ := Depth.parent formed member link depth
   obtain ⟨entry, inside, named⟩ := List.mem_map.mp (parentDepth.present formed)
-  refine ⟨left.wellFormed formed present notRoot (leaveScope_busy formed.busy formed.tokensIn formed.rangeKeyed child.id) (leaveScope_busyCompact formed.busyCompact formed.rangeKeyed child.id) (leaveScope_indexed formed.holders child.id) (leaveScope_registry formed.registryCompact child.id) (leaveScope_retainedIn formed.retainedIn child.id)
+  refine ⟨left.wellFormed formed present notRoot (leaveScope_busy formed.busy formed.tokensIn formed.rangeKeyed child.id) (leaveScope_busyCompact formed.busyCompact formed.rangeKeyed child.id) (leaveScope_indexes formed.indexes child.id) (leaveScope_indexed formed.holders child.id) (leaveScope_registry formed.registryCompact child.id) (leaveScope_retainedIn formed.retainedIn child.id)
         (leaveScope_tokensIn formed.tokensIn child.id) (leaveScope_owners formed.rangeKeyed formed.owners child.id)
         (leaveScope_attached formed.rangeKeyed formed.attached child.id)
         (leaveScope_elements formed.rangeKeyed formed.elements child.id) (leaveScope_resumes formed.resumes child.id)
@@ -287,7 +287,7 @@ private theorem leaveOwned {id : OccurrenceId} {record : Occurrence} :
         · exact absurd (.refl _) away
         · exact later
     obtain ⟨commutes, kept, stands, rest⟩ := ih (t.leaveScope le first.id)
-      (left.wellFormed formed present notRoot (leaveScope_busy formed.busy formed.tokensIn formed.rangeKeyed first.id) (leaveScope_busyCompact formed.busyCompact formed.rangeKeyed first.id) (leaveScope_indexed formed.holders first.id) (leaveScope_registry formed.registryCompact first.id) (leaveScope_retainedIn formed.retainedIn first.id)
+      (left.wellFormed formed present notRoot (leaveScope_busy formed.busy formed.tokensIn formed.rangeKeyed first.id) (leaveScope_busyCompact formed.busyCompact formed.rangeKeyed first.id) (leaveScope_indexes formed.indexes first.id) (leaveScope_indexed formed.holders first.id) (leaveScope_registry formed.registryCompact first.id) (leaveScope_retainedIn formed.retainedIn first.id)
         (leaveScope_tokensIn formed.tokensIn first.id) (leaveScope_owners formed.rangeKeyed formed.owners first.id)
         (leaveScope_attached formed.rangeKeyed formed.attached first.id)
         (leaveScope_elements formed.rangeKeyed formed.elements first.id) (leaveScope_resumes formed.resumes first.id)
@@ -400,7 +400,7 @@ theorem removeOccurrence_kept {P : State → Prop} {s : State} {id : OccurrenceI
           · exact later
       obtain ⟨commutes, kept, none⟩ := ih (t.leaveScope le first.id)
         (left.wellFormed formed present notRoot (leaveScope_busy formed.busy formed.tokensIn formed.rangeKeyed first.id) (leaveScope_busyCompact formed.busyCompact formed.rangeKeyed first.id)
-        (leaveScope_indexed formed.holders first.id) (leaveScope_registry formed.registryCompact first.id) (leaveScope_retainedIn formed.retainedIn first.id) (leaveScope_tokensIn formed.tokensIn first.id)
+        (leaveScope_indexes formed.indexes first.id) (leaveScope_indexed formed.holders first.id) (leaveScope_registry formed.registryCompact first.id) (leaveScope_retainedIn formed.retainedIn first.id) (leaveScope_tokensIn formed.tokensIn first.id)
         (leaveScope_owners formed.rangeKeyed formed.owners first.id)
         (leaveScope_attached formed.rangeKeyed formed.attached first.id)
         (leaveScope_elements formed.rangeKeyed formed.elements first.id) (leaveScope_resumes formed.resumes first.id)

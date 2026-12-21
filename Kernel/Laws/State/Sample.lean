@@ -572,6 +572,7 @@ theorem sample_wellFormed (kind : OpenKind) {program : Program}
     · by_cases root : ScopeOccurrenceId.ofSegments [] = x
       · subst root; simp
       · simp [sub, root]
+  indexes := ⟨fun _ _ => by simp [sample], fun _ => by simp [sample], fun _ => by simp [sample]⟩
   busyCompact := by
     intro x found
     simp only [sample, Std.ExtTreeMap.getElem?_insert] at found

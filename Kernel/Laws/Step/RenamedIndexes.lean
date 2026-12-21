@@ -67,6 +67,18 @@ theorem renameState_busyCompact (compact : BusyCompact s) : BusyCompact (renameS
   obtain ⟨index, -⟩ := renameState_indexes r p c bulk
   exact compact.shift _ _ index
 
+/-- The renaming keeps the called-instance counts free of zeros: it recounts them, or moves them by marks and unmarks. -/
+theorem renameState_calledCompact (full : ∀ name : InstanceName, s.calledIn[name]? ≠ some 0) :
+    ∀ name : InstanceName, (renameState r p c s).calledIn[name]? ≠ some 0 := by
+  cases bulk : bulkRename s
+  case true =>
+    obtain ⟨renamed, made⟩ := renameState_recounted r p c bulk
+    rw [made]
+    exact countMark_noZero (fun _ => by simp) _
+  obtain ⟨-, -, index, -⟩ := renameState_indexes r p c bulk
+  rw [index]
+  exact countUnmark_noZero (countMark_noZero full _) _
+
 /-- **The renaming keeps the reach index counted** wherever the touched keys cover the state. -/
 theorem renameState_reach (covers : RenameCovers r p c s) (counted : ReachCounted s) : ReachCounted (renameState r p c s) := by
   cases bulk : bulkRename s

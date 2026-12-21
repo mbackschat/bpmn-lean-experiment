@@ -106,7 +106,7 @@ theorem Enters.items {before after : State} {entry : ScopeOccurrence} {locals : 
 /-- Entering a scope occurrence below one that stands, owned, if at all, by a begun occurrence running there, keeps a
 state well-formed. -/
 theorem Enters.wellFormed {s after : State} {entry : ScopeOccurrence} {locals : List (String × Value)}
-    (formed : WellFormed program s) (enters : Enters s after entry locals) (busy : BusyCounted after) (busyCompact : BusyCompact after)
+    (formed : WellFormed program s) (enters : Enters s after entry locals) (busy : BusyCounted after) (busyCompact : BusyCompact after) (indexes : IndexesCompact after)
     (reach : ReachCounted after) (indexed : TokensIndexed after) (owners : OwnersIndexed after)
     (holders : HoldersIndexed after.slots.compensation) (registry : RegistryCompact after.slots.compensation) (retainedIn : RetainedIndexed after.slots.compensation)
     (resumes : ResumesCounted after.slots.compensation) (called : CalledIndexed after) (triggers : TriggersCounted after.slots.compensation) {parent : ScopeOccurrenceId}
@@ -328,7 +328,7 @@ theorem Enters.wellFormed {s after : State} {entry : ScopeOccurrence} {locals : 
       fun _ member _ => hOcc ▸ member,
     formed.bodyRoles.shrink fun _ member => hOcc ▸ member,
     formed.itemRoles.shrink (fun _ member => enters.items ▸ member) fun _ member => hOcc ▸ member,
-    enters.issuer formed.issuer, busy, busyCompact, indexed, owners,
+    enters.issuer formed.issuer, busy, busyCompact, indexes, indexed, owners,
     by rw [AttachedIndexed, enters.attachedIndex, enters.itemMap.1]; exact formed.attached,
     by rw [ElementsIndexed, enters.elementsIndex, enters.itemMap.1]; exact formed.elements, holders, registry, retainedIn, resumes, reach, called,
     formed.refs.frame enters.refsIndex enters.occurrenceMap keys, triggers, formed.parkedTargets.sub enters.slots.parked,
@@ -415,7 +415,7 @@ theorem enterScope_wellFormed {frame : Bool} {s : State} (formed : WellFormed pr
       slotsFrom := fun _ _ held => entered_slots held,
       variables := rfl, occurrenceMap := rfl, itemMap := ⟨rfl, rfl⟩, tokens := rfl, signals := rfl, activations := rfl, journal := rfl, transitions := rfl, started := rfl, ended := rfl, status := rfl, failure := rfl,
       instanceId := rfl, slots := .same rfl, instanceSlots := fun _ _ => rfl,
-      instanceKeys := fun _ _ found => .inl found } busy busyCompact reach formed.tokensIn owners formed.holders formed.registryCompact
+      instanceKeys := fun _ _ found => .inl found } busy busyCompact ⟨formed.indexes.tokensIn, (by first | exact countUnmark_noZero formed.indexes.calledIn _ | exact countMark_noZero (countUnmark_noZero formed.indexes.calledIn _) _), formed.indexes.offerRounds⟩ reach formed.tokensIn owners formed.holders formed.registryCompact
       formed.retainedIn formed.resumes
     called formed.triggers stands (ScopeOccurrenceId.parent?_child _ _ _) ownerBegun fun _ none => nomatch none
 
@@ -542,7 +542,7 @@ theorem enterCalled_wellFormed {s : State} (formed : WellFormed program s) (call
         split at found
         · rename_i same
           exact .inr same.symm
-        · exact .inl found } busy busyCompact reach formed.tokensIn owners formed.holders formed.registryCompact
+        · exact .inl found } busy busyCompact ⟨formed.indexes.tokensIn, (by first | exact countUnmark_noZero formed.indexes.calledIn _ | exact countMark_noZero (countUnmark_noZero formed.indexes.calledIn _) _), formed.indexes.offerRounds⟩ reach formed.tokensIn owners formed.holders formed.registryCompact
       formed.retainedIn formed.resumes indexed formed.triggers stands
     (ScopeOccurrenceId.parent?_child _ _ _) (fun id named => ⟨call, member, Option.some.inj named, begun, rfl⟩)
     fun name same => by
@@ -802,7 +802,7 @@ theorem deferBegins_wellFormed {s : State} (formed : WellFormed program s) {requ
   exits := formed.exits.same rfl rfl rfl, resumesEvent := formed.resumesEvent.same rfl rfl
   raises := formed.raises.same rfl rfl rfl rfl rfl rfl
   issuer := formed.issuer.same rfl rfl rfl rfl
-  busy := busy, busyCompact := busyCompact, tokensIn := formed.tokensIn
+  busy := busy, busyCompact := busyCompact, indexes := ⟨formed.indexes.tokensIn, formed.indexes.calledIn, formed.indexes.offerRounds⟩, tokensIn := formed.tokensIn
   owners := formed.owners, attached := formed.attached
   elements := formed.elements
   holders := formed.holders, registryCompact := formed.registryCompact, retainedIn := formed.retainedIn, resumes := formed.resumes

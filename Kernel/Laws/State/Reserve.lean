@@ -217,7 +217,7 @@ theorem Reserves.wellFormed {before after : State} {element : ElementId} {scope 
       exact keyFresh _ (formed.occurrencesCounted occurrence inside)
   refine ⟨?issued, ?distinct, ?startedOnce, ?activations, ?reservations, ?owned, ?rooted,
     ?failure, ?queue, ?counted, ?occurrencesCounted, ?ownedBelow, ?claimed, ?settled, ?attachedReserved, ?typed,
-    ?worked, ?roles, ?raises, ?bodyRoles, ?itemRoles, ?issuer, ?busy, ?busyCompact, ?tokensIn, ?owners, ?attached, ?elements, ?holders, ?registryCompact,
+    ?worked, ?roles, ?raises, ?bodyRoles, ?itemRoles, ?issuer, ?busy, ?busyCompact, ?indexes, ?tokensIn, ?owners, ?attached, ?elements, ?holders, ?registryCompact,
     ?retainedIn, ?resumes, ?reach, ?called, ?refs, ?triggers, ?parkedTargets, ?parkedArrived, ?parkedIndexed, ?rounds, ?queues, ?covered, ?sited, ?stagedItems, ?startsPlaced, ?instancesStand, ?exits, ?resumesEvent⟩
   case startsPlaced =>
     exact formed.startsPlaced.congr reserves.scopeMap (by rw [reserves.slots]) fun _ member => reserves.items ▸ member
@@ -470,6 +470,7 @@ theorem Reserves.wellFormed {before after : State} {element : ElementId} {scope 
     · exact formed.parkedArrived waiting parked occurrence old named
   case parkedIndexed => exact (SlotsWithin.same reserves.slots).indexed formed.parkedIndexed
   case rounds => exact formed.rounds.frame reserves.offerRounds reserves.transitions
+  case indexes => exact formed.indexes.frame reserves.index reserves.calledIndex reserves.offerRounds
   case reach => exact reach
   case tokensIn => exact by rw [TokensIndexed, reserves.queued, reserves.index]; exact formed.tokensIn
   case owners => exact by rw [OwnersIndexed, reserves.ownersIndex, reserves.scopeMap]; exact formed.owners
@@ -616,7 +617,7 @@ theorem StartsReserved.wellFormed {before after : State} {occurrence : Occurrenc
       · simp only [Function.comp_apply, same, ↓reduceIte]
   refine ⟨?issued, ?distinct, ?startedOnce, ?activations, ?reservations, ?owned, ?rooted,
     ?failure, ?queue, ?counted, ?occurrencesCounted, ?ownedBelow, ?claimed, ?settled, ?attachedReserved, ?typed,
-    ?worked, ?roles, ?raises, ?bodyRoles, ?itemRoles, ?issuer, ?busy, ?busyCompact, ?tokensIn, ?owners, ?attached, ?elements, ?holders, ?registryCompact,
+    ?worked, ?roles, ?raises, ?bodyRoles, ?itemRoles, ?issuer, ?busy, ?busyCompact, ?indexes, ?tokensIn, ?owners, ?attached, ?elements, ?holders, ?registryCompact,
     ?retainedIn, ?resumes, ?reach, ?called, ?refs, ?triggers, ?parkedTargets, ?parkedArrived, ?parkedIndexed, ?rounds, ?queues, ?covered, ?sited, ?stagedItems, ?startsPlaced, ?instancesStand, ?exits, ?resumesEvent⟩
   case startsPlaced =>
     exact formed.startsPlaced.congr starts_.scopeMap (by rw [starts_.slots]) fun _ member => starts_.items ▸ member
@@ -893,6 +894,7 @@ theorem StartsReserved.wellFormed {before after : State} {occurrence : Occurrenc
     · exact formed.parkedArrived waiting parked found old named
   case parkedIndexed => exact (SlotsWithin.same starts_.slots).indexed formed.parkedIndexed
   case rounds => exact formed.rounds.frame starts_.offerRounds starts_.transitions
+  case indexes => exact formed.indexes.frame starts_.index starts_.calledIndex starts_.offerRounds
   case reach => exact reach
   case tokensIn => exact by rw [TokensIndexed, starts_.queued, starts_.index]; exact formed.tokensIn
   case owners => exact by rw [OwnersIndexed, starts_.ownersIndex, starts_.scopeMap]; exact formed.owners

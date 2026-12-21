@@ -30,6 +30,9 @@ def ReachPositive (index : ReachIndex) : Prop :=
 structure ReachCounts (index : ReachIndex) (entries : List (ScopeOccurrenceId × ReachKey)) : Prop where
   count : ∀ scope key, reachCount index scope key = entries.count (scope, key)
   positive : ReachPositive index
+  /-- No scope occurrence keeps an empty entry: `reachUnmark` erases the entry it empties, so the index is the literal
+  map of its counts. -/
+  nonEmpty : NoEmptyEntries index
 
 /-- The reach index counts the positions of the state's entries (`State.reachEntries`). -/
 abbrev ReachCounted (s : State) : Prop := ReachCounts s.reachIn s.reachEntries
@@ -254,12 +257,27 @@ theorem reachMark_swap (index : ReachIndex) (first second : List (ScopeOccurrenc
     rw [ih, reachMark_one_swap]
     rfl
 
+theorem NoEmptyEntries.reachMark {index : ReachIndex} (full : NoEmptyEntries index)
+    (entries : List (ScopeOccurrenceId × ReachKey)) : NoEmptyEntries (reachMark index entries) := by
+  unfold Kernel.reachMark
+  induction entries generalizing index with
+  | nil => exact full
+  | cons entry rest ih => exact ih (full.insert _ (insert_ne_empty _ _ _))
+
+theorem NoEmptyEntries.reachUnmark {index : ReachIndex} (full : NoEmptyEntries index)
+    (entries : List (ScopeOccurrenceId × ReachKey)) : NoEmptyEntries (reachUnmark index entries) := by
+  unfold Kernel.reachUnmark
+  induction entries generalizing index with
+  | nil => exact full
+  | cons entry rest ih => exact ih (full.rest _ _)
+
 /-- A writer that adds the positions `added` and removes `removed`, and moves the index by them, keeps it counted. -/
 theorem ReachCounts.shift {index : ReachIndex} {entries after : List (ScopeOccurrenceId × ReachKey)}
     (counted : ReachCounts index entries) (added removed : List (ScopeOccurrenceId × ReachKey))
     (moved : ∀ x, after.count x + removed.count x = entries.count x + added.count x) :
     ReachCounts (reachUnmark (reachMark index added) removed) after := by
-  refine ⟨fun scope key => ?_, reachUnmark_positive (reachMark_positive counted.positive added) removed⟩
+  refine ⟨fun scope key => ?_, reachUnmark_positive (reachMark_positive counted.positive added) removed,
+    (counted.nonEmpty.reachMark added).reachUnmark removed⟩
   rw [reachUnmark_count, reachMark_count, counted.count]
   have := moved (scope, key)
   omega
@@ -267,11 +285,12 @@ theorem ReachCounts.shift {index : ReachIndex} {entries after : List (ScopeOccur
 /-- Positions counted alike are counted by one index. -/
 theorem ReachCounts.congr {index : ReachIndex} {entries after : List (ScopeOccurrenceId × ReachKey)}
     (counted : ReachCounts index entries) (same : ∀ x, after.count x = entries.count x) : ReachCounts index after :=
-  ⟨fun scope key => by rw [same]; exact counted.count scope key, counted.positive⟩
+  ⟨fun scope key => by rw [same]; exact counted.count scope key, counted.positive, counted.nonEmpty⟩
 
 /-- A recount of `entries` counts them (`State.renameState`, and the host's decode in TypeScript). -/
 theorem ReachCounts.recount (entries : List (ScopeOccurrenceId × ReachKey)) : ReachCounts (reachMark ∅ entries) entries :=
-  ⟨fun scope key => by rw [reachMark_count]; simp [reachCount], reachMark_positive (fun _ _ held => by simp at held) _⟩
+  ⟨fun scope key => by rw [reachMark_count]; simp [reachCount], reachMark_positive (fun _ _ held => by simp at held) _,
+    NoEmptyEntries.reachMark (fun _ _ found => by simp at found) _⟩
 
 /-- A writer that moves the reach index by the positions it adds and removes keeps it counted. -/
 theorem ReachCounted.shift {s t : State} (counted : ReachCounted s) (added removed : List (ScopeOccurrenceId × ReachKey))
@@ -291,19 +310,5 @@ theorem ReachCounts.none : ReachCounts (∅ : ReachIndex) (resumeEntries ∅) :=
   have empty : resumeEntries (∅ : RunMap) = [] := by simp [resumeEntries]
   rw [empty]
   exact ReachCounts.recount []
-
-theorem NoEmptyEntries.reachMark {index : ReachIndex} (full : NoEmptyEntries index)
-    (entries : List (ScopeOccurrenceId × ReachKey)) : NoEmptyEntries (reachMark index entries) := by
-  unfold Kernel.reachMark
-  induction entries generalizing index with
-  | nil => exact full
-  | cons entry rest ih => exact ih (full.insert _ (insert_ne_empty _ _ _))
-
-theorem NoEmptyEntries.reachUnmark {index : ReachIndex} (full : NoEmptyEntries index)
-    (entries : List (ScopeOccurrenceId × ReachKey)) : NoEmptyEntries (reachUnmark index entries) := by
-  unfold Kernel.reachUnmark
-  induction entries generalizing index with
-  | nil => exact full
-  | cons entry rest ih => exact ih (full.rest _ _)
 
 end Kernel.Laws.State

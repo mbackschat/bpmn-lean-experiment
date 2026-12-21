@@ -685,6 +685,12 @@ theorem clearInside_registry {s : State} (at_ : RegistryCompact s.slots.compensa
   have retained := (at_.dropRetainedIn ((s.subtree le scope).filter (· != scope))).retainedIn
   exact ⟨dropped.holders, dropped.resumes, dropped.triggers, retained⟩
 
+theorem clearInside_indexes {s : State} (at_ : IndexesCompact s) (scope : ScopeOccurrenceId) (keep : List OccurrenceId) :
+    IndexesCompact (s.clearInside le scope keep) := by
+  obtain ⟨_, made⟩ := clearInside_eq s scope keep
+  rw [made]
+  exact ⟨at_.tokensIn.tokensTake _, countUnmark_noZero at_.calledIn _, at_.offerRounds⟩
+
 theorem leaveScope_registry {s : State} (at_ : RegistryCompact s.slots.compensation) (scope : ScopeOccurrenceId) :
     RegistryCompact (s.leaveScope le scope).slots.compensation := by
   rw [leaveScope_slots_eq]
@@ -714,6 +720,12 @@ theorem leaveScope_eq (s : State) (scope : ScopeOccurrenceId) :
       leftInstances := leftRecord (s.clearInside le scope).leftInstances ((s.clearInside le scope).calledAt scope) } ∧
     (s.leaveScope le scope).instanceId = s.instanceId := by
   simp [State.leaveScope, State.clearInside, State.recordCancelled, eraseCounters_eq, ownerIn]
+
+theorem leaveScope_indexes {s : State} (at_ : IndexesCompact s) (scope : ScopeOccurrenceId) :
+    IndexesCompact (s.leaveScope le scope) := by
+  have cleared := clearInside_indexes (le := le) at_ scope []
+  rw [(leaveScope_eq s scope).1]
+  exact ⟨cleared.tokensIn, countUnmark_noZero cleared.calledIn _, cleared.offerRounds⟩
 
 /-- Leaving keeps the scope occurrences keyed. -/
 theorem leaveScope_keyed {s : State} (keyed : ScopesKeyed s.scopeMap) (scope : ScopeOccurrenceId) :
