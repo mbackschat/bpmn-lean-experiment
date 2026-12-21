@@ -3,6 +3,7 @@ module
 public import Kernel.Step.Stale
 public import Kernel.Laws.Step.Ran
 import all Kernel.Step.Stale
+import all Kernel.Step
 import Kernel.Laws.State
 
 /-! # Laws of the step function: queued work whose target is gone
@@ -259,5 +260,14 @@ theorem scope_of_present {state : State} {work : SignalWork} {scope : ScopeOccur
 /-- An empty batch queues no change ahead of what it ends. -/
 @[simp] theorem writeAheadOfEnd_nil (state : State) : writeAheadOfEnd state [] = false := by
   unfold writeAheadOfEnd; rfl
+
+/-- What `writeAheadOfEnd` reads of a queued signal's work, its `ends`, reads at most the occurrence a completion names
+and consults no hook. -/
+theorem signalWork_ends_congr (hooks : Hooks) (ctx : Ctx) {s s' : State} (signal : Signal)
+    (record : ∀ occurrence leave outputs rule, signal = .complete occurrence leave outputs rule →
+      s'.occurrence? occurrence = s.occurrence? occurrence) :
+    (signalWork hooks ctx signal).ends s' = (signalWork hooks ctx signal).ends s := by
+  cases signal <;> simp only [signalWork]
+  case complete occurrence leave outputs rule => rw [record occurrence leave outputs rule rfl]
 
 end Kernel.Laws.Step

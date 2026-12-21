@@ -169,17 +169,6 @@ inductive GuardReads (s : State) : Cell → Prop where
   | record {occurrence : OccurrenceId} {leave : Leave} {outputs : Outputs} {rule : WriteRule} :
       Signal.complete occurrence leave outputs rule ∈ s.batchSignals → GuardReads s (.record occurrence)
 
-/-- A queued signal's `ends` reads at most the record of the occurrence a completion names; no hook is consulted. -/
-theorem signalWork_ends_congr (hooks : Hooks) (ctx : Ctx) {s s' : State} (signal : Signal)
-    (record : ∀ occurrence leave outputs rule, signal = .complete occurrence leave outputs rule → (Cell.record occurrence).Agree s s') :
-    (signalWork hooks ctx signal).ends s' = (signalWork hooks ctx signal).ends s := by
-  cases signal with
-  | complete occurrence leave outputs rule =>
-    have agree := record occurrence leave outputs rule rfl
-    simp only [Cell.Agree] at agree
-    simp only [signalWork, State.occurrence?, agree]
-  | _ => rfl
-
 theorem writeAheadOfEnd_congr {s s' : State} : ∀ {works : List SignalWork}, (∀ work ∈ works, work.ends s' = work.ends s) →
     writeAheadOfEnd s' works = writeAheadOfEnd s works
   | [], _ => rfl
@@ -202,7 +191,10 @@ theorem guarding_read (hooks : Hooks) (ctx : Ctx) (s s' : State) (agree : ∀ c,
   have ends : ∀ work ∈ s.batchSignals.map (signalWork hooks ctx), work.ends s' = work.ends s := by
     intro work inside
     obtain ⟨signal, queued, rfl⟩ := List.mem_map.1 inside
-    exact signalWork_ends_congr hooks ctx signal fun occurrence leave outputs rule eq => agree _ (.record (eq ▸ queued))
+    refine Laws.Step.signalWork_ends_congr hooks ctx signal fun occurrence leave outputs rule eq => ?_
+    have record := agree _ (.record (eq ▸ queued))
+    simp only [Cell.Agree] at record
+    simp only [State.occurrence?, record]
   simp only [guarding, batch, writeAheadOfEnd_congr ends]
 
 /-- The batches moved under the unit, and the unit closed. -/
