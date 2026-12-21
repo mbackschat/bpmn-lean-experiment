@@ -1061,6 +1061,86 @@ theorem b8_square_wf : match opening with
     exact square frameY frameX equal
   · exact reduced
 
+
+
+/-! ### The commit boundary under `orderInvariant`: only the run order of the journal and intents reads the log -/
+
+theorem issueRank_invariant (log log' : RunLog) : issueRank .orderInvariant log = issueRank .orderInvariant log' := by
+  funext issue; cases issue <;> rfl
+
+theorem issueOrder_invariant (log log' : RunLog) (state : State) :
+    issueOrder .orderInvariant log state = issueOrder .orderInvariant log' state := by
+  unfold issueOrder; rw [issueRank_invariant log log']
+
+/-- **Compaction reads no run log under `orderInvariant`** (KD1): `assign` and `positionsOf` read it only through
+`issueOrder`. -/
+theorem compact_invariant (start : State) (log log' : RunLog) (state : State) :
+    compact .orderInvariant start log state = compact .orderInvariant start log' state := by
+  unfold compact assign positionsOf
+  rw [issueOrder_invariant log log']
+
+/-- **The commit of a settled state depends on the run log only through the journal's and the intents' run order**:
+two ends with one settled state commit alike once `byRun` orders their transitions and outboxes alike. -/
+theorem orderJournal_of_byRun {start s : State} {log log' : RunLog}
+    (journal : byRun log s.transitions = byRun log' s.transitions) (intents : byRun log s.outboxes = byRun log' s.outboxes) :
+    orderJournal .orderInvariant start (.ok (s, log)) = orderJournal .orderInvariant start (.ok (s, log')) := by
+  simp only [orderJournal, bind, Except.bind, journal, intents]
+  exact compact_invariant start log log' _
+
+/-- A failed input commits nothing: `Step.onRunning`'s refusal carries a `Failure` and no state (the type says so; this
+names the instance the induction's `MRun.fail` and `stop` refine). -/
+theorem onRunning_error_no_state {hooks : Hooks} {ctx : Ctx} {input : Input} {before : Option State}
+    {transition : State → Outcome} {failure : Failure}
+    (failed : onRunning hooks ctx input before transition = .error failure) :
+    ∀ s, onRunning hooks ctx input before transition ≠ .ok s := by
+  intro s same; rw [failed] at same; cases same
+
+/-! ## Part 6 (piece 2): from the closure graph to the commit boundary, on B8
+
+Every complete schedule of the closure graph, each end committed through the kernel's own `orderJournal` and
+`boundIdentities` (the remaining steps of `Step.onRunning`), compared with what `Step.step` commits. Evidence by
+derived representation. -/
+
+/-- Every complete path from `c` within `depth` actions, with its end; `none` marks a failed action or a path cut by
+depth (both reported as such). -/
+partial def schedules (ctx : Ctx) : Nat → Cl → List (List Action × Option Cl)
+  | 0, _ => [([], none)]
+  | depth + 1, c =>
+    match offers Registry.hooks ctx c with
+    | [] => [([], some c)]
+    | acts => acts.flatMap fun a =>
+      match run Registry.hooks ctx a c with
+      | none => [([a], none)]
+      | some c' => (schedules ctx depth c').map fun (as, e) => (a :: as, e)
+
+/-- The commit of a settled end, as `Step.onRunning` makes it. -/
+def commitOf (ctx : Ctx) (start : State) (e : Cl) : Outcome :=
+  boundIdentities ctx.program.options.bounds.instanceIdentityBytes =<<
+    orderJournal ctx.program.options.branchSchedule start (.ok (e.state, e.log))
+
+/-- Per schedule: (ended, commit printed equal to `Step.step`'s, commit equal but for the journal's order, settled
+state equal to the first schedule's, charged length). -/
+def commitTable : List (Bool × Bool × Bool × Bool × Nat) :=
+  match opening with
+  | .ok (ctx, c0, kernel, start) =>
+    let all := schedules ctx 40 c0
+    let print (o : Outcome) := match o with | .ok t => (repr t).pretty 1000000 | .error _ => "error"
+    let unjournal (o : Outcome) : Outcome := o.map fun t => { t with journal := [] }
+    let journalSorted (o : Outcome) : List String := match o with
+      | .ok t => (t.journal.map fun j => (repr j).pretty 1000000).mergeSort (· ≤ ·)
+      | .error _ => []
+    let firstState := match all.head? with | some (_, some e) => (repr e.state).pretty 1000000 | _ => ""
+    all.map fun (as, e?) => match e? with
+      | none => (false, false, false, false, as.length)
+      | some e =>
+        let mine := commitOf ctx start e
+        (true, print mine == print kernel,
+          print (unjournal mine) == print (unjournal kernel) && journalSorted mine == journalSorted kernel,
+          (repr e.state).pretty 1000000 == firstState, as.length)
+  | .error _ => []
+
+#eval commitTable.length
+#eval commitTable
 end B8
 end K5bGate3
 
@@ -1082,3 +1162,5 @@ end K5bGate3
 #print axioms K5bGate3.B8.frames
 #print axioms K5bGate3.B8.b8_square_wf
 #guard K5bGate3.B8.squareEvidence == [true, false, false]
+#print axioms K5bGate3.B8.compact_invariant
+#print axioms K5bGate3.B8.orderJournal_of_byRun
