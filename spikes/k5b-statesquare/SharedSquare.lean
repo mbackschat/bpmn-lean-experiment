@@ -1324,6 +1324,89 @@ theorem leaveScope_local {le : Issue → Issue → Bool} {X : ScopeOccurrenceId}
     · refine .inr ⟨?_, ?_⟩ <;> simp [Cell.Agree, Std.ExtTreeMap.getElem?_erase, same]
   all_goals exact .inr ⟨by simp [Cell.Agree], by simp [Cell.Agree]⟩
 
+/-! ## The begin is local -/
+
+/-- What the handler's begin reads: its own cells and the places of its scope and of the scope it is published in. -/
+inductive BeginReads (u : UnitKey) (σ home : ScopeOccurrenceId) (t : State) : Cell → Prop where
+  | own {c} : Owns u c → BeginReads u σ home t c
+  | placed {c} : Placed t σ c → BeginReads u σ home t c
+  | home {c} : Placed t home c → BeginReads u σ home t c
+
+/-- The unit opened: it issues from its first number. -/
+def Opened (u : UnitKey) (t : State) : Prop := t.issuing = u ∧ t.issueNext = 0
+
+theorem begun_local {ctx : Ctx} {request : BeginRequest} {header : Header} {payload : ActivityPayload}
+    (plain : PlainHandler ctx request header payload) {home : ScopeOccurrenceId} (continued : request.continuation = .compensation home)
+    {type_ : String} {u : UnitKey} {t : State} (opens : Opened u t)
+    (absent : t.occurrenceMap[(⟨request.scope, request.element, .fresh u 0⟩ : OccurrenceId)]? = none) :
+    LocalAt (Opened u) (fun t => .ok (begun request type_ t)) ⟨BeginReads u request.scope home t, Owns u⟩ t := by
+  refine LocalAt.step (fun _ owned _ => .own owned) fun t' opens' agree => ?_
+  have run := agree _ (.own .running)
+  simp only [Cell.Agree, runningOf, Prod.mk.injEq] at run
+  obtain ⟨r1, r2, r3, r4, r5, r6, r7⟩ := run
+  have report := agree _ (.own .idled)
+  have absent' : t'.occurrenceMap[(⟨request.scope, request.element, .fresh u 0⟩ : OccurrenceId)]? = none := by
+    have := agree (.record ⟨request.scope, request.element, .fresh u 0⟩) (.own (.record ⟨0, rfl⟩))
+    simp only [Cell.Agree] at this
+    exact this.trans absent
+  simp only [Cell.Agree] at report
+  have place := instanceOf_seen (base := request.scope)
+    (fun c seen => by cases seen with | scope at_ => exact agree _ (.placed (.scope at_))) (agree _ (.placed .instanceId))
+  have parent := parentKey_seen (base := home) fun c placed => agree c (.home placed)
+  have shape : ∀ x : State, Opened u x → x.occurrenceMap[(⟨request.scope, request.element, .fresh u 0⟩ : OccurrenceId)]? = none →
+      ∃ busy reported, begun request type_ x = ({ x with
+        issued := (x.issued.insert (.fresh u 0) (.occurrence ⟨request.scope, request.element⟩)).insert (.fresh u 1)
+          (.activation ⟨x.instanceOf request.scope, request.element, .element⟩)
+        issueNext := 2
+        occurrenceMap := x.occurrenceMap.insert ⟨request.scope, request.element, .fresh u 0⟩
+          ⟨⟨request.scope, request.element, .fresh u 0⟩, request.element, request.scope, .fresh u 1, .fresh u 0, .element,
+            .compensation home, request.incoming, true, none⟩
+        busyCount := busy
+        idled := idleReport x.idled u []
+        reporting := reported
+        refs := x.refs.insert ⟨x.instanceOf request.scope, request.element, .fresh u 1, .element⟩
+          ⟨request.scope, request.element, .fresh u 0⟩
+        draft := { x.draft with started := x.draft.started ++
+          [{ occurrence := ⟨x.instanceOf request.scope, request.element, .fresh u 1, .element⟩, parent := x.parentKey home,
+             sourceType := type_ }] } },
+        ⟨⟨request.scope, request.element, .fresh u 0⟩, request.element, request.scope, .fresh u 1, .fresh u 0, .element,
+          .compensation home, request.incoming, true, none⟩) := by
+    intro x ⟨issuing, next⟩ none_
+    apply Exists.intro; apply Exists.intro
+    rw [begun, beginOccurrence_eq plain.plain]
+    simp only [issuing, next, Nat.zero_add, keyOf_eq, State.refsErase, State.idlePut, none_, Option.toList_none,
+      List.flatMap_nil, continued, Continuation.home?, Option.getD_some]
+    rfl
+  obtain ⟨_, _, here⟩ := shape t opens absent
+  obtain ⟨_, _, there⟩ := shape t' opens' absent'
+  rw [here, there]
+  refine ⟨by simp only [place], fun c => ?_⟩
+  simp only [place, parent]
+  cases c
+  case running =>
+    exact .inl ⟨.running, fun _ => by simp [Cell.Agree, runningOf, r1, r3, r4, r5, r6, r7]⟩
+  case record id =>
+    by_cases same : (⟨request.scope, request.element, .fresh u 0⟩ : OccurrenceId) = id
+    · subst same; exact .inl ⟨.record ⟨0, rfl⟩, fun _ => by simp [Cell.Agree]⟩
+    · refine .inr ⟨?_, ?_⟩ <;> simp [Cell.Agree, Std.ExtTreeMap.getElem?_insert, same]
+  case ref key =>
+    by_cases same : (⟨t.instanceOf request.scope, request.element, .fresh u 1, .element⟩ : OccurrenceKey) = key
+    · subst same; exact .inl ⟨.ref ⟨1, rfl⟩, fun _ => by simp [Cell.Agree]⟩
+    · refine .inr ⟨?_, ?_⟩ <;> simp [Cell.Agree, Std.ExtTreeMap.getElem?_insert, same]
+  case issued issue =>
+    by_cases one : Issue.fresh u 1 = issue
+    · subst one; exact .inl ⟨.issued ⟨1, rfl⟩, fun _ => by simp [Cell.Agree]⟩
+    · by_cases two : Issue.fresh u 0 = issue
+      · subst two
+        exact .inl ⟨.issued ⟨0, rfl⟩, fun _ => by
+          simp only [Cell.Agree, Std.ExtTreeMap.getElem?_insert, Std.ReflCmp.compare_self, ite_true]⟩
+      · refine .inr ⟨?_, ?_⟩ <;> simp [Cell.Agree, Std.ExtTreeMap.getElem?_insert, one, two]
+  case idled key =>
+    by_cases same : u = key
+    · subst same; exact .inl ⟨.idled, fun _ => idleReport_congr _ report⟩
+    · exact .inr ⟨idleReport_other _ _ same, idleReport_other _ _ same⟩
+  all_goals exact .inr ⟨by simp [Cell.Agree], by simp [Cell.Agree]⟩
+
 end K5bStateSquare.HandlerUnit
 
 #print axioms K5bStateSquare.RunSquare.comp_square
@@ -1337,3 +1420,4 @@ end K5bStateSquare.HandlerUnit
 #print axioms K5bStateSquare.HandlerUnit.complete_handler
 #print axioms K5bStateSquare.HandlerUnit.unitRun_handler
 #print axioms K5bStateSquare.HandlerUnit.leaveScope_local
+#print axioms K5bStateSquare.HandlerUnit.begun_local
