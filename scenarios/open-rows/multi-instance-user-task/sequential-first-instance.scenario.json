@@ -5,7 +5,7 @@
   "bpmn": {
     "id": "multi-instance-user-task-user-sequential",
     "relativePath": "scenarios/open-rows/multi-instance-user-task/user-sequential.bpmn",
-    "sha256": "2bdc35fa0a64c7b30739d386e914b6700216a21d0acef6fece41c016272adccd",
+    "sha256": "93af4faaaa70b33608d1ef366929e28dfb38287df11fffff8fd2c9678f313f4e",
     "sourceOverlay": null
   },
   "stimuli": [
