@@ -9,6 +9,7 @@ import all Kernel.State
 import all Kernel.State.Removal
 import all Kernel.State.Occurrence
 import all Kernel.State.Summarized
+import all Kernel.State.Busy
 import all Kernel.Hooks
 import all Kernel.Step
 import all Kernel.Step.Begin
@@ -244,8 +245,129 @@ theorem unitRun_handler {ctx : Ctx} {s : State} (at_ : Rested ctx.program s) (un
     (by simp [recordEnd_eq, quietD]) (by simp [recordEnd_eq, quietD, writeAheadOfEnd])]
   rfl
 
+/-! ## Leaving an emptied context is local -/
+
+/-- A context left with nothing in it: no scope occurrence, occurrence, item or token inside to clear, no retained
+record in it, no called instance and no owning occurrence. -/
+structure Emptied (le : Issue → Issue → Bool) (X : ScopeOccurrenceId) (st : State) : Prop where
+  cleared : st.clearInside le X = st
+  unretained : st.slots.compensation.dropRetainedIn [X] = st.slots.compensation
+  uncalled : st.calledAt X = []
+  ownerless : (st.scopeMap[X]?).bind (·.occurrence) = none
+
+/-- What leaving `X` writes, which it reads as well. -/
+inductive LeaveCells (X : ScopeOccurrenceId) (st : State) : Cell → Prop where
+  | running : LeaveCells X st .running
+  | scope : LeaveCells X st (.scope X)
+  | idled : LeaveCells X st (.idled st.issuing)
+  | scopeOrdinal {slot : ScopeSlot} : slot.parent = X → LeaveCells X st (.scopeOrdinal slot)
+  | occurrenceOrdinal {slot : ScopeSlot} : slot.parent = X → LeaveCells X st (.occurrenceOrdinal slot)
+  | binding (name) : LeaveCells X st (.binding X name)
+  | bound : LeaveCells X st (.bound X)
+  | interrupted : LeaveCells X st (.interrupted X)
+  | calls : LeaveCells X st (.calls X)
+
+theorem leaveScope_shape {le : Issue → Issue → Bool} {X : ScopeOccurrenceId} {st : State} (empty : Emptied le X st) :
+    ∃ busy reach reported called, st.leaveScope le X = { st with
+      scopeMap := st.scopeMap.erase X
+      busyCount := busy, reachIn := reach, reporting := reported, calledIn := called
+      idled := idleReport st.idled st.issuing ((st.scopeMap[X]?).toList.filterMap (·.parent))
+      scopeOrdinals := st.scopeOrdinals.filter fun slot _ => slot.parent != X
+      occurrenceOrdinals := st.occurrenceOrdinals.filter fun slot _ => slot.parent != X
+      variables := st.variables.erase X
+      draft := { st.draft with frames := st.draft.frames ++ st.framesOf [X] }
+      interrupted := st.interrupted.erase X
+      slots := { st.slots with instances := st.slots.instances.erase X } } := by
+  have dropped := empty.unretained
+  have owned := empty.ownerless
+  apply Exists.intro; apply Exists.intro; apply Exists.intro; apply Exists.intro
+  unfold State.leaveScope
+  simp only [empty.cleared, empty.uncalled, owned, ownersDrop, eraseCounters_eq, dropped]
+  rfl
+
+theorem framesOf_seen {X : ScopeOccurrenceId} {s s' : State} (scopeAgree : (Cell.scope X).Agree s s')
+    (bound : (Cell.bound X).Agree s s') (names : ∀ name, (Cell.binding X name).Agree s s') :
+    s'.framesOf [X] = s.framesOf [X] := by
+  simp only [Cell.Agree] at scopeAgree bound names
+  have vars : s'.variables.getD X ∅ = s.variables.getD X ∅ := by
+    rw [Std.ExtTreeMap.getD_eq_getD_getElem?, Std.ExtTreeMap.getD_eq_getD_getElem?]
+    cases h : s.variables[X]? with
+    | none =>
+      have : s'.variables[X]? = none := by
+        cases h' : s'.variables[X]? with
+        | none => rfl
+        | some _ => rw [h, h'] at bound; cases bound
+      rw [this]
+    | some v =>
+      cases h' : s'.variables[X]? with
+      | none => rw [h, h'] at bound; cases bound
+      | some v' =>
+        simp only [Option.getD_some]
+        exact Std.ExtTreeMap.ext_getElem? fun name => by simpa [h, h'] using names name
+  simp only [State.framesOf, List.filterMap_cons, List.filterMap_nil, State.scopeOf?, scopeAgree, vars]
+
+theorem filter_kept {α : Type} (o : Option α) : o.filter (fun _ => true) = o := by cases o <;> rfl
+
+theorem leaveScope_local {le : Issue → Issue → Bool} {X : ScopeOccurrenceId} {st : State} (empty : Emptied le X st) :
+    LocalAt (Emptied le X) (fun t => .ok (t.leaveScope le X, ())) ⟨LeaveCells X st, LeaveCells X st⟩ st := by
+  refine LocalAt.step (w := fun t : State => (t.leaveScope le X, ())) (fun _ h _ => h) fun s' empty' agree => ⟨rfl, fun c => ?_⟩
+  have run := agree _ .running
+  simp only [Cell.Agree, runningOf, Prod.mk.injEq] at run
+  obtain ⟨r1, r2, r3, r4, r5, r6, r7⟩ := run
+  have here := agree _ .scope
+  have report := agree _ .idled
+  simp only [Cell.Agree] at here report
+  have frames := framesOf_seen (agree _ .scope) (agree _ .bound) fun name => agree _ (.binding name)
+  dsimp only
+  obtain ⟨_, _, _, _, shape⟩ := leaveScope_shape empty
+  obtain ⟨_, _, _, _, shape'⟩ := leaveScope_shape empty'
+  rw [shape, shape']
+  cases c
+  case running => exact .inl ⟨.running, fun _ => by simp [Cell.Agree, runningOf, r1, r2, r3, r4, r5, r6, r7, frames]⟩
+  case scope x =>
+    by_cases same : X = x
+    · subst same; exact .inl ⟨.scope, fun _ => by simp [Cell.Agree]⟩
+    · refine .inr ⟨?_, ?_⟩ <;> simp [Cell.Agree, Std.ExtTreeMap.getElem?_erase, same]
+  case idled unit =>
+    by_cases same : st.issuing = unit
+    · subst same
+      exact .inl ⟨.idled, fun _ => by
+        simp only [Cell.Agree, r1, here]
+        exact idleReport_congr _ report⟩
+    · refine .inr ⟨?_, ?_⟩
+      · simp only [Cell.Agree]; exact idleReport_other _ _ same
+      · simp only [Cell.Agree]; exact idleReport_other _ _ (r1 ▸ same)
+  case scopeOrdinal slot =>
+    by_cases same : slot.parent = X
+    · exact .inl ⟨.scopeOrdinal same, fun _ => by simp [Cell.Agree, Std.ExtTreeMap.getElem?_filter, same]⟩
+    · have keep : (slot.parent != X) = true := by simp [same]
+      refine .inr ⟨?_, ?_⟩ <;> simp only [Cell.Agree, Std.ExtTreeMap.getElem?_filter', keep, filter_kept]
+  case occurrenceOrdinal slot =>
+    by_cases same : slot.parent = X
+    · exact .inl ⟨.occurrenceOrdinal same, fun _ => by simp [Cell.Agree, Std.ExtTreeMap.getElem?_filter, same]⟩
+    · have keep : (slot.parent != X) = true := by simp [same]
+      refine .inr ⟨?_, ?_⟩ <;> simp only [Cell.Agree, Std.ExtTreeMap.getElem?_filter', keep, filter_kept]
+  case binding x name =>
+    by_cases same : X = x
+    · subst same; exact .inl ⟨.binding name, fun _ => by simp [Cell.Agree]⟩
+    · refine .inr ⟨?_, ?_⟩ <;> simp [Cell.Agree, Std.ExtTreeMap.getElem?_erase, same]
+  case bound x =>
+    by_cases same : X = x
+    · subst same; exact .inl ⟨.bound, fun _ => by simp [Cell.Agree]⟩
+    · refine .inr ⟨?_, ?_⟩ <;> simp [Cell.Agree, Std.ExtTreeMap.getElem?_erase, same]
+  case interrupted x =>
+    by_cases same : X = x
+    · subst same; exact .inl ⟨.interrupted, fun _ => by simp [Cell.Agree]⟩
+    · refine .inr ⟨?_, ?_⟩ <;> simp [Cell.Agree, Std.ExtTreeMap.getElem?_erase, same]
+  case calls x =>
+    by_cases same : X = x
+    · subst same; exact .inl ⟨.calls, fun _ => by simp [Cell.Agree]⟩
+    · refine .inr ⟨?_, ?_⟩ <;> simp [Cell.Agree, Std.ExtTreeMap.getElem?_erase, same]
+  all_goals exact .inr ⟨by simp [Cell.Agree], by simp [Cell.Agree]⟩
+
 end K5bStateSquare.HandlerUnit
 
 #print axioms K5bStateSquare.HandlerUnit.begin_handler
 #print axioms K5bStateSquare.HandlerUnit.complete_handler
 #print axioms K5bStateSquare.HandlerUnit.unitRun_handler
+#print axioms K5bStateSquare.HandlerUnit.leaveScope_local
