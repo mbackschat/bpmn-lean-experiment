@@ -1,0 +1,448 @@
+module
+
+public import Kernel.Proofs.Concurrency.EqualClimb
+public import Kernel.Laws.Subscriptions
+public import Kernel.Laws.Data
+public import Kernel.Laws.Admission.Profile
+import all Kernel.State
+import all Kernel.State.Summarized
+import all Kernel.State.Tree
+import all Kernel.State.Wait
+import all Kernel.State.Variables
+import all Kernel.State.Items
+import all Kernel.Hooks
+import all Kernel.Feature.Data
+import all Kernel.Feature.Subscriptions.Conditions
+import all Kernel.Laws.Admission.Profile
+
+/-! Scratch (K5b option A calibration): the Data gate's Data-local lemma, the unit-boundary invariant `EdgeRecorded` that
+the `sound` half of the Conditional offer clauses needs under `ConditionalRetrigger.edge`, and its closing law: an offer of
+the pending writes turns the mid-unit form (`Pending`) into `EdgeRecorded`. -/
+
+@[expose] public section
+
+namespace K5bEdge
+
+open Kernel Kernel.Feature.Subscriptions Kernel.Laws.State
+
+/-! ## The Data gate -/
+
+namespace Gate
+
+/-- Outside `TechnicalFailure.incident` Data offers every writer's writes. -/
+theorem offers_of_ne {ctx : Ctx} (writer : Writer) (other : ctx.program.options.technicalFailure ≠ .incident) :
+    Feature.Data.offers ctx writer = true := by
+  unfold Feature.Data.offers
+  cases h : ctx.program.options.technicalFailure with
+  | hostFailure => simp
+  | incident => exact absurd h other
+
+/-- **Under `orderInvariant` every write Data makes is offered**: profile admission leaves `technicalFailure` at its
+standards reading (`Laws.Admission.Profile.standards_of_options`), so the gate never honours `Writer.offered = false`. -/
+theorem offers_of_orderInvariant {reach : Admission.Profile.Reach} {ctx : Ctx}
+    (admitted : Admission.Profile.options reach ctx.program.options = none)
+    (invariant : ctx.program.options.branchSchedule = .orderInvariant) (writer : Writer) :
+    Feature.Data.offers ctx writer = true := by
+  apply offers_of_ne
+  rw [Laws.Admission.Profile.standards_of_options admitted invariant]
+  simp [Laws.Admission.Profile.standards]
+
+/-- **A write Data makes under the gate is logged**: it sets its variable through `State.setVariable`, which appends its
+write event to `State.writes`, never through `State.setUnoffered`. -/
+theorem write_logged {ctx : Ctx} {writer : Writer} {scope : ScopeOccurrenceId} {state after : State}
+    {binding : String × Value} (offered : Feature.Data.offers ctx writer = true)
+    (ran : Feature.Data.write ctx writer scope state binding = .ok after) :
+    ∃ target noted, after = noted.setVariable target binding.1 binding.2 ∧
+      (noted = state.holdTransient target binding.1 ∨ noted = state.recordWrite target binding.1 (some binding.2) writer.source) := by
+  obtain ⟨name, value⟩ := binding
+  unfold Feature.Data.write at ran
+  dsimp only at ran
+  cases lands : Feature.Data.landing ctx writer.rule scope state name with
+  | error failure =>
+    simp only [lands, bind, Except.bind] at ran
+    split at ran <;> cases ran
+  | ok target =>
+    simp only [lands, bind, Except.bind] at ran
+    split at ran
+    · cases ran
+    · split at ran
+      · cases ran
+      · cases ran
+        refine ⟨target, if writer.transients.contains name then state.holdTransient target name
+          else state.recordWrite target name (some value) writer.source, ?_, ?_⟩
+        · simp only [offered, State.setVariableAs, ↓reduceIte]
+        · dsimp only
+          split
+          · exact .inl rfl
+          · exact .inr rfl
+
+end Gate
+
+/-! ## The invariant -/
+
+namespace Edge
+
+/-- **An open item's edge record holds at `s`**: a Conditional item records, as its last value, its predicate's value at
+`s`, read where its condition reads from (`homeScope`). -/
+def Recorded (ctx : Ctx) (s : State) (item : OpenItem) : Prop :=
+  ∀ detail trigger, item.kind.view.conditional = some detail → itemCondition? ctx item = some trigger →
+    ∃ value, predicateHolds ctx s (homeScope s item) trigger.condition = .ok value ∧ detail.lastValue = some value
+
+/-- **`EdgeRecorded`**: every open item's edge record holds. The unit-boundary invariant the `sound` half of the
+`written`, `evaluateTaken` and `evaluateBegun` clauses needs under `ConditionalRetrigger.edge`: an offer then changes an
+item, and fires it, only where the write changed its predicate's value. -/
+def EdgeRecorded (ctx : Ctx) (s : State) : Prop :=
+  ∀ (key : ItemKey) item, s.openItems[key]? = some item → Recorded ctx s item
+
+/-- What an edge record reads of the state besides the item: the scope tree, the owner index, the variables and the
+clock. -/
+structure Base (s t : State) : Prop where
+  scopes : t.scopeMap = s.scopeMap
+  owners : t.owners = s.owners
+  variables : t.variables = s.variables
+  clock : t.logicalTimeMs = s.logicalTimeMs
+
+theorem Base.refl (s : State) : Base s s := ⟨rfl, rfl, rfl, rfl⟩
+
+theorem Base.trans {s t u : State} (first : Base s t) (second : Base t u) : Base s u :=
+  ⟨second.scopes.trans first.scopes, second.owners.trans first.owners, second.variables.trans first.variables,
+    second.clock.trans first.clock⟩
+
+theorem visible_base {s t : State} (base : Base s t) (program : Program) (x : ScopeOccurrenceId) :
+    t.visible program x = s.visible program x := by
+  have frame : ∀ y, t.frame program y = s.frame program y := by
+    intro y; simp only [State.frame, State.ownVariables, State.shows, State.scopeOf?, base.scopes, base.variables]
+  unfold State.visible
+  suffices walk : ∀ segments (y : ScopeOccurrenceId) (same : y.segments = segments),
+      State.visible.go t program segments y same = State.visible.go s program segments y same from walk _ _ rfl
+  intro segments
+  induction segments with
+  | nil => intro y same; simp only [State.visible.go, frame]
+  | cons segment rest ih =>
+    intro y same
+    simp only [State.visible.go, frame, State.calledRoot, State.stands, State.scopeOf?, base.scopes, ih] <;> rfl
+
+theorem predicateHolds_base {ctx : Ctx} {s t : State} (base : Base s t) (x : ScopeOccurrenceId) (condition : Expression) :
+    predicateHolds ctx t x condition = predicateHolds ctx s x condition := by
+  unfold predicateHolds
+  simp only [State.evalContext, visible_base base, base.clock]
+
+theorem homeScope_base {s t : State} (base : Base s t) (item : OpenItem) : homeScope t item = homeScope s item := by
+  simp only [homeScope, State.ownScope, State.localScope?, State.ownedBy, base.owners, base.scopes]
+
+theorem inSubtree_base {s t : State} (base : Base s t) (owner x : ScopeOccurrenceId) :
+    t.inSubtree owner x = s.inSubtree owner x :=
+  Kernel.Proofs.Concurrency.Equal.inSubtree_seen (fun y _ => by
+    simp only [Kernel.Proofs.Concurrency.Equal.Cell.Agree, base.scopes]) owner
+
+theorem Recorded.base {ctx : Ctx} {s t : State} {item : OpenItem} (base : Base s t) (recorded : Recorded ctx s item) :
+    Recorded ctx t item := by
+  intro detail trigger conditional condition
+  obtain ⟨value, holds, last⟩ := recorded detail trigger conditional condition
+  exact ⟨value, by rw [homeScope_base base, predicateHolds_base base]; exact holds, last⟩
+
+/-- What an offer keeps of an item: everything but its kind's payload. -/
+def Shape (item : OpenItem) : ItemKey × ElementId × ScopeOccurrenceId × ItemSite × Bool :=
+  (item.id, item.element, item.scope, item.site, item.kind.view.conditional.isSome)
+
+theorem itemCondition_shape {ctx : Ctx} {a b : OpenItem} (same : Shape a = Shape b) : itemCondition? ctx a = itemCondition? ctx b := by
+  simp only [Shape, Prod.mk.injEq] at same
+  simp only [itemCondition?, same.2.1]
+
+theorem homeScope_shape {s : State} {a b : OpenItem} (same : Shape a = Shape b) : homeScope s a = homeScope s b := by
+  simp only [Shape, Prod.mk.injEq] at same
+  simp only [homeScope, homeOwner, OpenItem.attachedTo, same.1, same.2.2.1, same.2.2.2.1]
+
+/-! ## One item's evaluation under `edge` -/
+
+/-- An edge evaluation leaves the state, for an item that is not Conditional, or records the predicate's value. -/
+theorem evaluateItem_edge {ctx : Ctx} (edge : ctx.program.options.conditionalRetrigger = .edge) {item : OpenItem}
+    {trigger : ConditionTrigger} {s t : State} {fires : Bool} (ran : evaluateItem ctx item trigger s = .ok (t, fires)) :
+    (item.kind.view.conditional = none ∧ t = s) ∨ ∃ detail value, item.kind.view.conditional = some detail ∧
+      predicateHolds ctx s (homeScope s item) trigger.condition = .ok value ∧
+        t = s.rekindItem item.id (.conditional { detail with lastValue := some value }) := by
+  unfold evaluateItem at ran
+  cases conditional : item.kind.view.conditional with
+  | none => simp only [conditional] at ran; cases ran; exact .inl ⟨rfl, rfl⟩
+  | some detail =>
+    simp only [conditional, bind, Except.bind] at ran
+    cases holds : predicateHolds ctx s (homeScope s item) trigger.condition with
+    | error e => rw [holds] at ran; cases ran
+    | ok value =>
+      rw [holds] at ran
+      dsimp only at ran
+      rw [edge] at ran
+      cases ran
+      exact .inr ⟨detail, value, rfl, rfl, rfl⟩
+
+theorem rekind_base (s : State) (id : ItemKey) (kind : OpenKind) : Base s (s.rekindItem id kind) := ⟨rfl, rfl, rfl, rfl⟩
+
+theorem rekind_self (s : State) (id : ItemKey) (kind : OpenKind) :
+    (s.rekindItem id kind).openItems[id]? = (s.openItems[id]?).map fun item => { item with kind } := by
+  simp only [State.rekindItem, Std.ExtTreeMap.getElem?_modify_self]
+
+theorem rekind_other (s : State) {id k : ItemKey} (kind : OpenKind) (other : id ≠ k) :
+    (s.rekindItem id kind).openItems[k]? = s.openItems[k]? := by
+  simp only [State.rekindItem, Std.ExtTreeMap.getElem?_modify]
+  split
+  · rename_i same; exact absurd (Std.LawfulEqCmp.eq_of_compare same) other
+  · rfl
+
+/-! ## The offer of a list of writes closes the edge records it reaches -/
+
+/-- The key `k` holds an item whose edge record holds. -/
+def Done (ctx : Ctx) (s : State) (k : ItemKey) : Prop := ∃ item, s.openItems[k]? = some item ∧ Recorded ctx s item
+
+/-- What an offer keeps of the state it starts from: what edge records read, every item but its kind's payload, and the
+micro-step's writes and how many of them are offered. -/
+structure Kept (s t : State) : Prop where
+  base : Base s t
+  shape : ∀ k : ItemKey, (t.openItems[k]?).map Shape = (s.openItems[k]?).map Shape
+  writes : t.writes = s.writes
+  offered : t.draft.offered = s.draft.offered
+
+theorem Kept.refl (s : State) : Kept s s := ⟨.refl s, fun _ => rfl, rfl, rfl⟩
+
+theorem Kept.trans {s t u : State} (first : Kept s t) (second : Kept t u) : Kept s u :=
+  ⟨first.base.trans second.base, fun k => (second.shape k).trans (first.shape k), second.writes.trans first.writes,
+    second.offered.trans first.offered⟩
+
+theorem Done.base {ctx : Ctx} {s t : State} {k : ItemKey} (base : Base s t) (same : t.openItems[k]? = s.openItems[k]?)
+    (done : Done ctx s k) : Done ctx t k := by
+  obtain ⟨item, found, recorded⟩ := done
+  exact ⟨item, same.trans found, recorded.base base⟩
+
+/-- A key whose item is not Conditional holds its edge record vacuously. -/
+theorem Done.unconditional {ctx : Ctx} {s : State} {k : ItemKey} {item : OpenItem} (found : s.openItems[k]? = some item)
+    (plain : item.kind.view.conditional.isSome = false) : Done ctx s k :=
+  ⟨item, found, fun detail _ conditional _ => by rw [conditional] at plain; cases plain⟩
+
+/-- A key whose item has no Conditional trigger holds its edge record vacuously. -/
+theorem Done.untriggered {ctx : Ctx} {s : State} {k : ItemKey} {item : OpenItem} (found : s.openItems[k]? = some item)
+    (none_ : itemCondition? ctx item = none) : Done ctx s k :=
+  ⟨item, found, fun _ _ _ condition => by rw [condition] at none_; cases none_⟩
+
+theorem found_of_shape {s : State} {k : ItemKey} {item : OpenItem} (shape : (s.openItems[k]?).map Shape = some (Shape item)) :
+    ∃ current, s.openItems[k]? = some current ∧ Shape current = Shape item := by
+  cases found : s.openItems[k]? with
+  | none => rw [found] at shape; cases shape
+  | some current => rw [found] at shape; exact ⟨current, rfl, Option.some.inj shape⟩
+
+/-- **One edge evaluation keeps every edge record and records the evaluated item's**, from the state whose item at the
+evaluated key has the evaluated item's shape. -/
+theorem evaluateItem_done {ctx : Ctx} (edge : ctx.program.options.conditionalRetrigger = .edge) {item : OpenItem}
+    {trigger : ConditionTrigger} {s t : State} {fires : Bool}
+    (shape : (s.openItems[item.id]?).map Shape = some (Shape item)) (condition : itemCondition? ctx item = some trigger)
+    (ran : evaluateItem ctx item trigger s = .ok (t, fires)) :
+    Kept s t ∧ (∀ k, Done ctx s k → Done ctx t k) ∧ Done ctx t item.id := by
+  obtain ⟨current, found, same⟩ := found_of_shape shape
+  rcases evaluateItem_edge edge ran with ⟨plain, rfl⟩ | ⟨detail, value, conditional, holds, rfl⟩
+  · refine ⟨.refl _, fun _ done => done, Done.unconditional found ?_⟩
+    have := congrArg (fun x => x.2.2.2.2) same
+    simp only [Shape] at this
+    rw [this, plain]; rfl
+  · have base := rekind_base s item.id (.conditional { detail with lastValue := some value })
+    have currentConditional : current.kind.view.conditional.isSome = true := by
+      have := congrArg (fun x => x.2.2.2.2) same
+      simp only [Shape] at this
+      rw [this, conditional]; rfl
+    refine ⟨⟨base, fun k => ?_, rfl, rfl⟩, fun k done => ?_, ?_⟩
+    · by_cases other : item.id = k
+      · subst other
+        rw [rekind_self, found]
+        simp only [Option.map_some, Shape, Laws.State.conditional_view, Option.isSome_some, currentConditional]
+      · rw [rekind_other s _ other]
+    · by_cases other : item.id = k
+      · subst other
+        refine ⟨_, by rw [rekind_self, found]; rfl, fun detail' trigger' kind condition' => ?_⟩
+        rw [Laws.State.conditional_view] at kind
+        cases kind
+        have newShape : Shape { current with kind := .conditional { detail with lastValue := some value } } = Shape item := by
+          rw [← same]; simp only [Shape, Laws.State.conditional_view, Option.isSome_some, currentConditional]
+        rw [itemCondition_shape newShape, condition] at condition'
+        cases condition'
+        exact ⟨value, by rw [homeScope_shape newShape, homeScope_base base, predicateHolds_base base]; exact holds, rfl⟩
+      · exact done.base base (rekind_other s _ other)
+    · refine ⟨_, by rw [rekind_self, found]; rfl, fun detail' trigger' kind condition' => ?_⟩
+      rw [Laws.State.conditional_view] at kind
+      cases kind
+      have newShape : Shape { current with kind := .conditional { detail with lastValue := some value } } = Shape item := by
+        rw [← same]; simp only [Shape, Laws.State.conditional_view, Option.isSome_some, currentConditional]
+      rw [itemCondition_shape newShape, condition] at condition'
+      cases condition'
+      exact ⟨value, by rw [homeScope_shape newShape, homeScope_base base, predicateHolds_base base]; exact holds, rfl⟩
+
+/-- One write's evaluation chain, as `offerBeside` folds it. -/
+def chainStep (ctx : Ctx) : State × List OpenItem → OpenItem × ConditionTrigger → Except Failure (State × List OpenItem) :=
+  fun (state, fired) (item, trigger) => do
+    let (state, fires) ← evaluateItem ctx item trigger state
+    pure (state, if fires then fired ++ [item] else fired)
+
+/-- **The chain records every item it evaluates and keeps every record.** -/
+theorem chain_done {ctx : Ctx} (edge : ctx.program.options.conditionalRetrigger = .edge) :
+    ∀ (l : List (OpenItem × ConditionTrigger)) (s t : State) (fired fired' : List OpenItem),
+      (∀ p ∈ l, (s.openItems[p.1.id]?).map Shape = some (Shape p.1) ∧ itemCondition? ctx p.1 = some p.2) →
+      l.foldlM (chainStep ctx) (s, fired) = .ok (t, fired') →
+      Kept s t ∧ (∀ k, Done ctx s k → Done ctx t k) ∧ ∀ p ∈ l, Done ctx t p.1.id
+  | [], s, t, fired, fired', _, ran => by
+    simp only [List.foldlM_nil, pure, Except.pure] at ran
+    cases ran
+    exact ⟨.refl s, fun _ done => done, fun _ inside => by cases inside⟩
+  | (item, trigger) :: rest, s, t, fired, fired', each, ran => by
+    simp only [List.foldlM_cons] at ran
+    obtain ⟨⟨u, more⟩, stepped, ran⟩ := Laws.ok_bind ran
+    simp only [chainStep] at stepped
+    obtain ⟨⟨u', fires⟩, evaluated, stepped⟩ := Laws.ok_bind stepped
+    simp only [pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at stepped
+    obtain ⟨rfl, -⟩ := stepped
+    have head := each (item, trigger) (List.mem_cons_self ..)
+    obtain ⟨kept, keeps, own⟩ := evaluateItem_done edge head.1 head.2 evaluated
+    have tail := chain_done edge rest u' t _ fired' (fun p inside => by
+      refine ⟨?_, (each p (List.mem_cons_of_mem _ inside)).2⟩
+      rw [kept.shape]; exact (each p (List.mem_cons_of_mem _ inside)).1) ran
+    refine ⟨kept.trans tail.1, fun k done => tail.2.1 k (keeps k done), fun p inside => ?_⟩
+    rcases List.mem_cons.mp inside with rfl | later
+    · exact tail.2.1 _ own
+    · exact tail.2.2 p later
+
+/-- One write's offer, as `offerBeside` folds it. -/
+def writeStep (skip : OpenItem → Bool) (ctx : Ctx) : State × List OpenItem → WriteEvent → Except Failure (State × List OpenItem) :=
+  fun (state, earlier) write => do
+    let offered := (writeCandidates ctx state write).filter fun offer => !skip offer.1
+    let ordered := offered.mergeSort fun (left, _) (right, _) =>
+      depth state left < depth state right || (depth state left == depth state right && ctx.positionLe left.position right.position)
+    let (state, fired) ← ordered.foldlM (chainStep ctx) (state, [])
+    let (firings, dropped) ← resolveContests ctx state earlier fired
+    pure (fireAll (some write) firings (state.recordDropped dropped), earlier ++ firings)
+
+theorem offerBeside_fold (skip : OpenItem → Bool) (ctx : Ctx) (writes : List WriteEvent) (s : State) :
+    offerBeside skip ctx writes s = writes.foldlM (writeStep skip ctx) (s, []) := by
+  unfold offerBeside writeStep chainStep
+  rfl
+
+theorem offer_some {ctx : Ctx} {s : State} {write : WriteEvent} {item : OpenItem} {p : OpenItem × ConditionTrigger}
+    (found : offer ctx s write item = some p) : p.1 = item ∧ itemCondition? ctx item = some p.2 := by
+  unfold offer at found
+  cases condition : itemCondition? ctx item with
+  | none => rw [condition] at found; cases found
+  | some trigger =>
+    rw [condition] at found
+    simp only [Option.bind_some] at found
+    split at found
+    · cases found; exact ⟨rfl, rfl⟩
+    · cases found
+
+theorem offer_of {ctx : Ctx} {s : State} {write : WriteEvent} {item : OpenItem} {trigger : ConditionTrigger}
+    (condition : itemCondition? ctx item = some trigger) (passed : passes trigger write = true)
+    (inside : s.inSubtree write.scope (homeScope s item) = true) : offer ctx s write item = some (item, trigger) := by
+  unfold offer
+  simp [condition, passed, inside]
+
+theorem fireAll_eq (w : Option WriteEvent) (items : List OpenItem) (s : State) :
+    fireAll w items s = { s with batchSignals := s.batchSignals ++ items.map fun item => Signal.fire item.id (.condition w) } := by
+  unfold fireAll
+  induction items generalizing s with
+  | nil => simp
+  | cons item rest ih => rw [List.foldl_cons, ih]; simp [State.signal]
+
+/-- **One write's offer records every item it reaches and keeps every record**, from a well-formed state. -/
+theorem writeStep_done {program : Program} {ctx : Ctx} (edge : ctx.program.options.conditionalRetrigger = .edge)
+    {skip : OpenItem → Bool} {sw t : State} {earlier later : List OpenItem} {write : WriteEvent} (formed : WellFormed program sw)
+    (ran : writeStep skip ctx (sw, earlier) write = .ok (t, later)) :
+    Kept sw t ∧ (∀ k, Done ctx sw k → Done ctx t k) ∧ ∀ k item trigger, sw.openItems[k]? = some item →
+      itemCondition? ctx item = some trigger → skip item = false → passes trigger write = true →
+        sw.inSubtree write.scope (homeScope sw item) = true → Done ctx t k := by
+  unfold writeStep at ran
+  obtain ⟨⟨u, fired⟩, chained, ran⟩ := Laws.ok_bind ran
+  obtain ⟨⟨firings, dropped⟩, -, ran⟩ := Laws.ok_bind ran
+  simp only [pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at ran
+  obtain ⟨rfl, -⟩ := ran
+  have candidates : ∀ p, p ∈ writeCandidates ctx sw write ↔ ∃ a ∈ itemList sw.openItems, offer ctx sw write a = some p := by
+    intro p; rw [Laws.Subscriptions.offered_eq ctx formed]; exact List.mem_filterMap
+  have chain := chain_done edge _ sw u [] fired (fun p inside => by
+    have candidate := (List.mem_filter.mp (List.mem_mergeSort.mp inside)).1
+    obtain ⟨a, listed, offered⟩ := (candidates p).mp candidate
+    obtain ⟨same, condition⟩ := offer_some offered
+    obtain ⟨k, found⟩ := Laws.State.mem_itemList.mp listed
+    have keyed := formed.distinct.items k a found
+    subst keyed
+    rw [same, found]
+    exact ⟨rfl, condition⟩) chained
+  have last : Kept u (fireAll (some write) firings (u.recordDropped dropped)) := by
+    rw [fireAll_eq]; exact ⟨⟨rfl, rfl, rfl, rfl⟩, fun _ => rfl, rfl, rfl⟩
+  refine ⟨chain.1.trans last, fun k done => (chain.2.1 k done).base last.base (by rw [fireAll_eq]; rfl), ?_⟩
+  intro k item trigger found condition unskipped passed inside
+  have keyed := formed.distinct.items k item found
+  subst keyed
+  have member : (item, trigger) ∈ (writeCandidates ctx sw write).filter fun offer => !skip offer.1 :=
+    List.mem_filter.mpr ⟨(candidates _).mpr ⟨item, Laws.State.mem_itemList.mpr ⟨_, found⟩, offer_of condition passed inside⟩,
+      by simp [unskipped]⟩
+  exact (chain.2.2 _ (List.mem_mergeSort.mpr member)).base last.base (by rw [fireAll_eq]; rfl)
+
+/-- **The offer of a list of writes records every item one of them reaches**, from a well-formed state, every state
+the fold passes being well-formed by `Laws.Subscriptions.offerBeside_keeps`. -/
+theorem fold_done {program : Program} {ctx : Ctx} (edge : ctx.program.options.conditionalRetrigger = .edge)
+    (ops : Laws.Subscriptions.SubscriptionsOps program (WellFormed program)) {skip : OpenItem → Bool}
+    (skipShape : ∀ a b, Shape a = Shape b → skip a = skip b)
+    (unfiltered : ∀ item trigger write, itemCondition? ctx item = some trigger → passes trigger write = true)
+    {s0 : State} (formed0 : WellFormed program s0) :
+    ∀ (ws pre : List WriteEvent) (sw t : State) (earlier later : List OpenItem), offerBeside skip ctx pre s0 = .ok (sw, earlier) →
+      ws.foldlM (writeStep skip ctx) (sw, earlier) = .ok (t, later) →
+      Kept sw t ∧ (∀ k, Done ctx sw k → Done ctx t k) ∧ ∀ w ∈ ws, ∀ k item trigger, sw.openItems[k]? = some item →
+        itemCondition? ctx item = some trigger → skip item = false → sw.inSubtree w.scope (homeScope sw item) = true → Done ctx t k
+  | [], _, sw, t, earlier, later, _, ran => by
+    simp only [List.foldlM_nil, pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at ran
+    obtain ⟨rfl, -⟩ := ran
+    exact ⟨.refl _, fun _ done => done, fun _ inside => by cases inside⟩
+  | w :: ws, pre, sw, t, earlier, later, reached, ran => by
+    simp only [List.foldlM_cons] at ran
+    obtain ⟨⟨sw', earlier'⟩, stepped, ran⟩ := Laws.ok_bind ran
+    have formed : WellFormed program sw := Laws.Subscriptions.offerBeside_keeps ops formed0 reached
+    have reached' : offerBeside skip ctx (pre ++ [w]) s0 = .ok (sw', earlier') := by
+      rw [offerBeside_fold, List.foldlM_append, ← offerBeside_fold, reached]
+      simp only [bind, Except.bind, List.foldlM_cons, List.foldlM_nil, stepped]; rfl
+    obtain ⟨kept, keeps, covers⟩ := writeStep_done edge formed stepped
+    obtain ⟨kept', keeps', covers'⟩ := fold_done edge ops skipShape unfiltered formed0 ws (pre ++ [w]) sw' t earlier' later reached' ran
+    refine ⟨kept.trans kept', fun k done => keeps' k (keeps k done), fun w' inside k item trigger found condition unskipped within => ?_⟩
+    rcases List.mem_cons.mp inside with rfl | later
+    · exact keeps' k (covers k item trigger found condition unskipped (unfiltered _ _ _ condition) within)
+    · have shape := kept.shape k
+      rw [found] at shape
+      obtain ⟨current, found', same⟩ := found_of_shape shape
+      refine covers' w' later k current trigger found' (by rw [itemCondition_shape same]; exact condition)
+        (by rw [skipShape _ _ same]; exact unskipped) ?_
+      rw [homeScope_shape same, homeScope_base kept.base, inSubtree_base kept.base]; exact within
+
+/-- What an item needs at the offer's start to hold its edge record after it: a record already, or a write of the
+offered list that reaches it and an offer that does not skip it. -/
+def Covered (ctx : Ctx) (skip : OpenItem → Bool) (writes : List WriteEvent) (s : State) (item : OpenItem) : Prop :=
+  Recorded ctx s item ∨ (skip item = false ∧ ∃ w ∈ writes, s.inSubtree w.scope (homeScope s item) = true)
+
+/-- **The closing law: an offer that reaches every stale item leaves `EdgeRecorded`**, and keeps what records read, the
+items' shapes and the micro-step's writes. -/
+theorem offerBeside_closes {program : Program} {ctx : Ctx} (edge : ctx.program.options.conditionalRetrigger = .edge)
+    (ops : Laws.Subscriptions.SubscriptionsOps program (WellFormed program)) {skip : OpenItem → Bool}
+    (skipShape : ∀ a b, Shape a = Shape b → skip a = skip b)
+    (unfiltered : ∀ item trigger write, itemCondition? ctx item = some trigger → passes trigger write = true)
+    {writes : List WriteEvent} {s t : State} {fired : List OpenItem} (formed : WellFormed program s)
+    (covered : ∀ (k : ItemKey) item, s.openItems[k]? = some item → Covered ctx skip writes s item)
+    (ran : offerBeside skip ctx writes s = .ok (t, fired)) : Kept s t ∧ EdgeRecorded ctx t := by
+  rw [offerBeside_fold] at ran
+  obtain ⟨kept, keeps, covers⟩ := fold_done edge ops skipShape unfiltered formed writes [] s t [] fired rfl ran
+  refine ⟨kept, fun k item found => ?_⟩
+  have shape := kept.shape k
+  rw [found] at shape
+  obtain ⟨before, found0, same⟩ := found_of_shape shape.symm
+  have pick : ∀ {it}, Done ctx t k → t.openItems[k]? = some it → Recorded ctx t it := by
+    intro it done at_
+    obtain ⟨it', at', recorded⟩ := done
+    rw [at_] at at'; cases at'; exact recorded
+  rcases covered k before found0 with recorded | ⟨unskipped, w, inside, within⟩
+  · exact pick (keeps k ⟨before, found0, recorded⟩) found
+  · cases condition : itemCondition? ctx before with
+    | none => exact pick (Done.untriggered found (by rw [itemCondition_shape same.symm]; exact condition)) found
+    | some trigger => exact pick (covers w inside k before trigger found0 condition unskipped within) found
+
+end Edge
+
+end K5bEdge

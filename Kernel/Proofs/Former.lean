@@ -224,7 +224,7 @@ theorem calledWritesIsolated {hooks : Hooks} (data : hooks.writeOutputs = Featur
   intro ctx scope root writes writer state after formed called within ran x entries member outside
   rw [data] at ran
   rw [Laws.Data.write_outward ran]
-  refine outside_kept writer.offered (fun s binding => match writer.rule with
+  refine outside_kept (Feature.Data.offers ctx writer) (fun s binding => match writer.rule with
     | .own => scope
     | .outward => ((ctx.program.itemScope? binding.1).bind (s.declaring? scope) <|> s.owner? scope binding.1).getD
         (s.instanceRoot scope)) _ (fun s binding => by split <;> first | exact .held _ _ | exact .recorded _)

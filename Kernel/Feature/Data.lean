@@ -204,6 +204,13 @@ def landing (ctx : Ctx) (rule : WriteRule) (scope : ScopeOccurrenceId) (state : 
         | .refused => .error (.semanticFailure .model "undeclared-write")
         | .atInstanceRoot => .ok root
 
+/-- Whether `writer`'s writes are offered to Conditional items (`Hooks.written`). Data honours `Writer.offered = false`
+only under `TechnicalFailure.incident`, whose worker failure report alone sets it (`Feature.Work.effectResult`); under
+every other option each logged write is offered, which keeps the fact that every variable change reaches the open
+Conditional items Data's own. -/
+def offers (ctx : Ctx) (writer : Writer) : Bool :=
+  writer.offered || ctx.program.options.technicalFailure != .incident
+
 /-- One write, in the scope occurrence it lands in (`landing`). The journal names that scope and the writer
 (`State.recordWrite`), but holds no write of a variable the writer sets for its transaction alone (`Writer.transients`),
 for which CIB writes no history (`VariableInstanceHistoryListener.java:38,50,62`). A variable keeps its transience for the
@@ -226,7 +233,7 @@ def write (ctx : Ctx) (writer : Writer) (scope : ScopeOccurrenceId) (state : Sta
   else
     let noted := if transient then state.holdTransient target name
       else state.recordWrite target name (some value) writer.source
-    .ok (noted.setVariableAs writer.offered target name value)
+    .ok (noted.setVariableAs (offers ctx writer) target name value)
 
 /-- `Hooks.writeOutputs`: apply writes from a scope occurrence, under the writing feature's rule. -/
 def writeOutputs (ctx : Ctx) (scope : ScopeOccurrenceId) (writes : List (String × Value)) (writer : Writer) (state : State) :

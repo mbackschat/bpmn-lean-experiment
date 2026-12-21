@@ -163,7 +163,7 @@ theorem write_landing (ctx : Ctx) {writer : Writer} (plain : Plain writer) (base
   have lands : Feature.Data.landing ctx writer.rule base s name = landing ctx base name s := by
     rw [plain.rule]; unfold Feature.Data.landing landing; rfl
   unfold Feature.Data.write
-  simp only [lands, plain.durable, List.contains_nil, plain.offered, State.setVariableAs, ite_true]
+  simp only [lands, plain.durable, List.contains_nil, Feature.Data.offers, plain.offered, Bool.true_or, State.setVariableAs, ite_true]
   split
   · rfl
   · cases landing ctx base name s with
