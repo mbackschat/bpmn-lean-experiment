@@ -1,0 +1,1 @@
+{"stimuli":[{"kind":"start","instanceId":"I","variables":[{"name":"items","value":{"kind":"list","value":[{"kind":"integer","value":0},{"kind":"integer","value":1}]}}],"commandId":"s0"},{"kind":"effectResult","occurrence":{"processInstanceId":"I","elementId":"V","activation":1},"outcome":{"kind":"businessFailure","code":"E1","outputs":[]},"commandId":"s1"}]}
