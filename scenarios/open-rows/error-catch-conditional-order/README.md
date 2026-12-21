@@ -38,7 +38,7 @@ The model starts with `err` and `flag` the Boolean `false`. The Service Task `W`
 
 | Model | Failing Activity | Boundary events on `Q` |
 |---|---|---|
-| [business-failure-enclosing](business-failure-enclosing.bpmn) | Service Task `W` in the Sub-Process `Q`, answered by `effectResult` | interrupting Conditional `QC` on `${flag}` (`QC → QCE`), then Error boundary `QB` on `E1` (`QB → QBE`) |
+| [business-failure-enclosing](business-failure-enclosing.bpmn) | Service Task `W` in the Sub-Process `Q`, answered by `effectResult` | interrupting Conditional `QC` on `${flag}` (`QC → QCW → QCE`, where the User Task `QCW` leaves the interrupt's path visible as an open wait), then Error boundary `QB` on `E1` (`QB → QBE`) |
 
 | Scenario | Model | Case it separates |
 |---|---|---|

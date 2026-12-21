@@ -5,7 +5,7 @@
   "bpmn": {
     "id": "multi-instance-user-task-user-parallel",
     "relativePath": "scenarios/open-rows/multi-instance-user-task/user-parallel.bpmn",
-    "sha256": "83e42c4a904bb2933739f07f71450d2fa801f99ed1933de6ec48c7f964a08ea9",
+    "sha256": "7f6dcc8eb103d6d876096e17abdd55c7f0b4839b5810fff52ee9ac9da8e6b9bd",
     "sourceOverlay": null
   },
   "stimuli": [

@@ -5,7 +5,7 @@
   "bpmn": {
     "id": "error-catch-conditional-order-business-failure-enclosing",
     "relativePath": "scenarios/open-rows/error-catch-conditional-order/business-failure-enclosing.bpmn",
-    "sha256": "9cd9dbe0ceaab894dd634e96a351d57751217e0e42227763c83846958cd48609",
+    "sha256": "08e53c75aafc94846f32f74f3c8979adaf070b3e65c2dd4b597f361a7d60e889",
     "sourceOverlay": null
   },
   "stimuli": [

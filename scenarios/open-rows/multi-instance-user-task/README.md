@@ -114,7 +114,7 @@ The witnesses of this section serve [PC-MI-01](../../../docs/PRACTICAL-CIB7-COVE
 
 ### Models
 
-Every model is `S → H → HE`, where `H` is a Multi-Instance Activity over the start variable `items` (`camunda:collection="${items}"`, element variable `item`) with the interrupting Conditional boundary `BC` on `${flag}` (`camunda:variableName="flag"`, `BC → BCE`). Every schedule starts with `flag` the Boolean `false` and `items` a list of Integers, whose length is the instance count; no expression reads `item`. Task completions address `H` by activation, so instance 1 is activation 1.
+Every model is `S → H → HE`, where `H` is a Multi-Instance Activity over the start variable `items` (`camunda:collection="${items}"`, element variable `item`) with the interrupting Conditional boundary `BC` on `${flag}` (`camunda:variableName="flag"`, `BC → BCW → BCE`, where the User Task `BCW` leaves the interrupt's path visible as an open wait). Every schedule starts with `flag` the Boolean `false` and `items` a list of Integers, whose length is the instance count; no expression reads `item`. Task completions address `H` by activation, so instance 1 is activation 1.
 
 | Model | `H` | Mode | How the instance writes `flag` |
 |---|---|---|---|

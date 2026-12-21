@@ -15,7 +15,9 @@
     </subProcess>
     <boundaryEvent id="QC" attachedToRef="Q"><conditionalEventDefinition id="QC_Ced" camunda:variableName="flag"><condition xsi:type="tFormalExpression">${flag}</condition></conditionalEventDefinition></boundaryEvent>
     <endEvent id="QCE" />
-    <sequenceFlow id="c1" sourceRef="QC" targetRef="QCE" />
+    <userTask id="QCW" />
+    <sequenceFlow id="c1" sourceRef="QC" targetRef="QCW" />
+    <sequenceFlow id="c2" sourceRef="QCW" targetRef="QCE" />
     <boundaryEvent id="QB" attachedToRef="Q"><errorEventDefinition id="QB_Def" errorRef="Err_E1" /></boundaryEvent>
     <endEvent id="QBE" />
     <sequenceFlow id="b1" sourceRef="QB" targetRef="QBE" />

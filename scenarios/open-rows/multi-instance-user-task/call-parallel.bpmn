@@ -14,7 +14,9 @@
     <sequenceFlow id="f2" sourceRef="H" targetRef="HE" />
     <boundaryEvent id="BC" attachedToRef="H"><conditionalEventDefinition id="BC_Ced" camunda:variableName="flag"><condition xsi:type="tFormalExpression">${flag}</condition></conditionalEventDefinition></boundaryEvent>
     <endEvent id="BCE" />
-    <sequenceFlow id="b1" sourceRef="BC" targetRef="BCE" />
+    <userTask id="BCW" />
+    <sequenceFlow id="b1" sourceRef="BC" targetRef="BCW" />
+    <sequenceFlow id="b2" sourceRef="BCW" targetRef="BCE" />
   </process>
   <process id="Process_call_parallel_called" isExecutable="true">
     <startEvent id="CS" />
