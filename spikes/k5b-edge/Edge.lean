@@ -6,6 +6,8 @@ public import Kernel.Laws.Data
 public import Kernel.Laws.Admission.Profile
 public import Kernel.Proofs.Concurrency.EqualPair
 public import Kernel.Laws.Step.Jobs
+public import Kernel.Laws.Registry
+import all Kernel.Feature.Listeners
 import all Kernel.Step
 import all Kernel.Step.Begin
 import all Kernel.Step.Stale
@@ -649,6 +651,45 @@ theorem arrivalUnit_keeps {program : Program} {hooks : Hooks} {ctx : Ctx} (edge 
       have absorbRan := Laws.Step.deferred_ok absorbRan
       have afterAbsorb := ofAbsorb _ _ _ afterBody absorbRan
       exact conclude_records edge ops unfiltered written journalled cancelled ended afterAbsorb (Laws.Step.deferred_ok inner)
+
+/-- **The registered take keeps the mid-unit form on a flow with no take listener**, which admission makes every flow
+(`Admission/Listeners.lean` `siteRefusal`): it changes nothing. -/
+theorem take_keeps {program : Program} {ctx : Ctx} {listeners : Feature.Listeners.ListenersHooks} {flow : FlowId} {scope : ScopeOccurrenceId}
+    {source : Option FlowSource} (silent : ∀ taken, ctx.program.flow? flow = some taken → taken.listeners = []) :
+    ∀ s t listened, Pending ctx program s → Feature.Listeners.take listeners ctx flow scope source s = .ok (t, listened) →
+      Pending ctx program t := by
+  intro s t listened pending ran
+  unfold Feature.Listeners.take at ran
+  split at ran
+  · cases ran; exact pending
+  · rename_i taken found
+    rw [silent taken found] at ran
+    simp only [List.isEmpty_nil, ite_true] at ran
+    cases ran; exact pending
+
+/-- **The registered arrival unit keeps `EdgeRecorded`**: `arrivalUnit_keeps` for `Registry.hooks`, its take and both
+offers filled, on a flow with no take listener. -/
+theorem arrivalUnit_registered {program : Program} {ctx : Ctx} (edge : ctx.program.options.conditionalRetrigger = .edge)
+    (ops : Laws.Subscriptions.SubscriptionsOps program (WellFormed program))
+    (unfiltered : ∀ item trigger write, itemCondition? ctx item = some trigger → passes trigger write = true)
+    {unit : UnitKey} {flow : FlowId} {scope : ScopeOccurrenceId} {source : Option FlowSource} {element : ElementId}
+    (target : ctx.program.target? flow = some element)
+    (silent : ∀ taken, ctx.program.flow? flow = some taken → taken.listeners = [])
+    (taken : ∀ s, WellFormed program s → WellFormed program (s.takeToken unit))
+    (opened : ∀ s, WellFormed program s → WellFormed program { s with issuing := unit, issueNext := 0 })
+    (marked : ∀ s n, WellFormed program s → WellFormed program { s with draft := { s.draft with offered := n } })
+    (journalled : ∀ s, WellFormed program s →
+      WellFormed program (journalDraft unit (.arrive flow) (ctx.program.target? flow) scope s))
+    (ofTarget : KeepsPending ctx program (arriveTarget Registry.hooks ctx flow scope element))
+    (ofAbsorb : ∀ before, KeepsPending ctx program (absorb Registry.hooks ctx before))
+    (cancelled : ∀ o, KeepsPending ctx program (Registry.hooks.cancelled ctx o))
+    (ended : KeepsPending ctx program (processEnd Registry.hooks ctx))
+    {s t : State} (formed : WellFormed program s) (recorded : EdgeRecorded ctx s)
+    (ran : Kernel.Proofs.Concurrency.Equal.tokenUnit Registry.hooks ctx unit (.flow flow scope source) s = .ok t) :
+    EdgeRecorded ctx t :=
+  arrivalUnit_keeps edge ops unfiltered Laws.Registry.hooks_written Laws.Registry.hooks_evaluateTaken target taken opened
+    marked journalled (by rw [Laws.Registry.hooks_take]; exact take_keeps silent) ofTarget ofAbsorb cancelled ended formed
+    recorded ran
 
 end Edge
 
