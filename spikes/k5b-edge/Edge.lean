@@ -691,6 +691,214 @@ theorem arrivalUnit_registered {program : Program} {ctx : Ctx} (edge : ctx.progr
     marked journalled (by rw [Laws.Registry.hooks_take]; exact take_keeps silent) ofTarget ofAbsorb cancelled ended formed
     recorded ran
 
+/-! ## The Data-local fact: a write changes what an item sees only below its scope -/
+
+theorem climbsTo_mono (s : State) (owner : ScopeOccurrenceId) :
+    ∀ fuel more x, s.climbsTo owner fuel x = true → s.climbsTo owner (fuel + more) x = true := by
+  intro fuel
+  induction fuel with
+  | zero => intro more x found; rw [Laws.State.climbsTo_zero] at found; cases found
+  | succ fuel ih =>
+    intro more x found
+    rw [show fuel + 1 + more = (fuel + more) + 1 by omega, Laws.State.climbsTo_succ]
+    rw [Laws.State.climbsTo_succ] at found
+    split at found
+    · simp only [*, ite_true]
+    · rename_i other
+      simp only [other, Bool.false_eq_true, ite_false]
+      split at found
+      · cases found
+      · rename_i opened
+        simp only [opened, Bool.false_eq_true, ite_false]
+        split at found
+        · rename_i parent _
+          exact ih more parent found
+        · cases found
+
+/-- Outside `target`'s subtree every fuel's walk misses it. -/
+theorem climbsTo_false {s : State} {target x : ScopeOccurrenceId} (outside : s.inSubtree target x = false) (fuel : Nat) :
+    s.climbsTo target fuel x = false := by
+  cases found : s.climbsTo target fuel x with
+  | false => rfl
+  | true =>
+    have more := climbsTo_mono s target fuel (s.scopeMap.size + 1) x found
+    rw [Nat.add_comm, Kernel.Proofs.Concurrency.Equal.climbsTo_enough] at more
+    rw [more] at outside; cases outside
+
+/-- **A logged write at `target` leaves what every scope occurrence outside `target`'s subtree sees**: the visible chain
+from `x` climbs the same parents the subtree walk does and stops at the same called root, so it never reads `target`'s
+frame. The fact the Data-owned stages need to keep `Pending`: an item the write may change lies in its subtree, which its
+logged event covers. -/
+theorem visible_setVariable_far {s : State} {program : Program} {target x : ScopeOccurrenceId} {name : String} {value : Value}
+    (outside : s.inSubtree target x = false) :
+    (s.setVariable target name value).visible program x = s.visible program x := by
+  obtain ⟨go, start, zero, ended, step⟩ := Laws.State.visible_go s program
+  obtain ⟨go', start', zero', ended', step'⟩ := Laws.State.visible_go (s.setVariable target name value) program
+  have found : ∀ y, (s.setVariable target name value).scopeOf? y = s.scopeOf? y := fun _ => rfl
+  have walk : ∀ fuel y, s.climbsTo target (fuel + 1) y = false → go' fuel (some y) = go fuel (some y) := by
+    intro fuel
+    induction fuel with
+    | zero => intro y _; rw [zero, zero']
+    | succ fuel ih =>
+      intro y missed
+      rw [step, step']
+      rw [Laws.State.climbsTo_succ] at missed
+      have other : (y == target) = false := by
+        cases same : (y == target) with
+        | false => rfl
+        | true => simp only [same, ite_true] at missed; cases missed
+      have own : (s.setVariable target name value).ownVariables y = s.ownVariables y := by
+        simp only [State.ownVariables, State.setVariable]
+        rw [Std.ExtTreeMap.getD_insert]
+        have : compare target y ≠ .eq := by
+          intro eq
+          have := Std.LawfulEqCmp.eq_of_compare eq
+          subst this
+          simp at other
+        simp only [this, ite_false]
+      have calledSame : (s.setVariable target name value).calledRoot y = s.calledRoot y := rfl
+      simp only [own, calledSame]
+      have showsSame : (s.setVariable target name value).shows program y = s.shows program y := rfl
+      simp only [showsSame]
+      congr 1
+      simp only [other, Bool.false_eq_true, ite_false] at missed
+      split
+      · rfl
+      · rename_i opened
+        simp only [opened, Bool.false_eq_true, ite_false] at missed
+        rw [found y]
+        cases link : (s.scopeOf? y).bind (·.parent) with
+        | none => cases fuel with
+          | zero => rw [zero, zero']
+          | succ fuel => rw [ended, ended']
+        | some parent =>
+          rw [link] at missed
+          exact ih parent missed
+  rw [start, start']
+  exact walk _ x (climbsTo_false outside _)
+
+/-! ## Removal: clearing a scope occurrence leaves what an item outside it sees -/
+
+/-- **A clearing leaves the variables every scope occurrence whose chain avoids the cleared interior sees** (the visible
+half of Q3's removal point for `State.clearInside`, stated over its transition law `ClearsInside`): the chain from
+`home` climbs the same parents, and every frame on it, the cleared scope occurrence's own included, keeps its bindings.
+Which items have such a chain, and that the others are removed or kept with their own frames, is the rest of the point. -/
+theorem clears_visible {before after : State} {scope : ScopeOccurrenceId} {keep : List OccurrenceId} {program : Program}
+    (keyedBefore : ScopesKeyed before.scopeMap) (keyedAfter : ScopesKeyed after.scopeMap)
+    (clears : ClearsInside before after scope keep) {home : ScopeOccurrenceId}
+    (outside : ∀ y, Within before home y → ¬ StrictlyWithin before y scope) :
+    after.visible program home = before.visible program home := by
+  have found : ∀ y, Within before home y → after.scopeOf? y = before.scopeOf? y := by
+    intro y within
+    cases hb : before.scopeOf? y with
+    | some e =>
+      obtain ⟨member, named⟩ := scopeOf?_some hb
+      have kept : e ∈ after.scopes := by
+        by_cases same : e.id = scope
+        · exact clears.scopeStays e member same
+        · exact clears.scopesOutside e member fun strict => outside y within (named ▸ strict)
+      rw [← named]; exact find?_record keyedAfter kept
+    | none =>
+      cases ha : after.scopeOf? y with
+      | none => rfl
+      | some e =>
+        obtain ⟨member, named⟩ := scopeOf?_some ha
+        have := find?_record keyedBefore (clears.noNewScopes e member)
+        rw [named, hb] at this; cases this
+  have own : ∀ y, Within before home y → after.variables.getD y ∅ = before.variables.getD y ∅ := by
+    intro y within
+    simp only [Std.ExtTreeMap.getD_eq_getD_getElem?]
+    cases hb : before.variables[y]? with
+    | some entries =>
+      by_cases same : y = scope
+      · subst same; rw [clears.variablesOwn entries hb]
+      · rw [clears.variablesOutside y entries hb fun inside => outside y within ⟨inside, same⟩]
+    | none =>
+      cases ha : after.variables[y]? with
+      | none => rfl
+      | some entries => rw [clears.noNewVariables y entries ha] at hb; cases hb
+  obtain ⟨go, start, zero, ended, step⟩ := Laws.State.visible_go before program
+  obtain ⟨go', start', zero', ended', step'⟩ := Laws.State.visible_go after program
+  have walk : ∀ fuel y, Within before home y → go' fuel (some y) = go fuel (some y) := by
+    intro fuel
+    induction fuel with
+    | zero => intro y _; rw [zero, zero']
+    | succ fuel ih =>
+      intro y within
+      rw [step, step']
+      have ownY : after.ownVariables y = before.ownVariables y := by
+        simp only [State.ownVariables, own y within]
+      have showsY : after.shows program y = before.shows program y := by
+        funext name; simp only [State.shows, found y within]
+      have calledY : after.calledRoot y = before.calledRoot y := by
+        simp only [State.calledRoot, found y within]
+      rw [ownY, showsY, calledY, found y within]
+      congr 1
+      split
+      · rfl
+      · cases link : (before.scopeOf? y).bind (·.parent) with
+        | none => cases fuel with
+          | zero => rw [zero, zero']
+          | succ fuel => rw [ended, ended']
+        | some parent => exact ih parent (within.trans (within_parent link))
+  rw [start, start']
+  exact walk _ home (.refl _)
+
+/-! ## The begin's first evaluation -/
+
+/-- One item of a begin's first evaluation, as `evaluateItems` folds it. -/
+def itemsStep (ctx : Ctx) : State × List OpenItem → OpenItem → Except Failure (State × List OpenItem) :=
+  fun (state, fired) item =>
+    match itemCondition? ctx item with
+    | none => pure (state, fired)
+    | some trigger => do
+      let (state, fires) ← evaluateItem ctx item trigger state
+      pure (state, if fires then fired ++ [item] else fired)
+
+theorem evaluateItems_fold (ctx : Ctx) (items : List OpenItem) (s : State) :
+    evaluateItems ctx items s = items.foldlM (itemsStep ctx) (s, []) := by
+  unfold evaluateItems itemsStep; rfl
+
+/-- **A begin's first evaluation records every item it is given and keeps every record** (stage 4b on the path no
+outer-dispatch firing interrupted): what restores `EdgeRecorded` for the items the begin armed, once they are among those
+given (`State.attachedItems` of the host, `standingStarts` of the scope occurrence it opened). -/
+theorem evaluateItems_done {ctx : Ctx} (edge : ctx.program.options.conditionalRetrigger = .edge) :
+    ∀ (l : List OpenItem) (s t : State) (fired fired' : List OpenItem),
+      (∀ item ∈ l, (s.openItems[item.id]?).map Shape = some (Shape item)) →
+      l.foldlM (itemsStep ctx) (s, fired) = .ok (t, fired') →
+      Kept s t ∧ (∀ k, Done ctx s k → Done ctx t k) ∧ ∀ item ∈ l, Done ctx t item.id
+  | [], s, t, fired, fired', _, ran => by
+    simp only [List.foldlM_nil, pure, Except.pure] at ran
+    cases ran
+    exact ⟨.refl s, fun _ done => done, fun _ inside => by cases inside⟩
+  | item :: rest, s, t, fired, fired', each, ran => by
+    simp only [List.foldlM_cons] at ran
+    obtain ⟨⟨u, more⟩, stepped, ran⟩ := Laws.ok_bind ran
+    have head := each item (List.mem_cons_self ..)
+    have later : ∀ u, Kept s u → ∀ p ∈ rest, (u.openItems[p.id]?).map Shape = some (Shape p) := fun u kept p inside => by
+      rw [kept.shape]; exact each p (List.mem_cons_of_mem _ inside)
+    simp only [itemsStep] at stepped
+    split at stepped
+    · rename_i none_
+      simp only [pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at stepped
+      obtain ⟨rfl, -⟩ := stepped
+      have tail := evaluateItems_done edge rest s t _ fired' (later s (.refl s)) ran
+      refine ⟨tail.1, tail.2.1, fun p inside => ?_⟩
+      rcases List.mem_cons.mp inside with rfl | other
+      · obtain ⟨current, found, same⟩ := found_of_shape (by rw [tail.1.shape]; exact head)
+        exact Done.untriggered found (by rw [itemCondition_shape same]; exact none_)
+      · exact tail.2.2 p other
+    · rename_i trigger condition
+      obtain ⟨⟨u', fires⟩, evaluated, stepped⟩ := Laws.ok_bind stepped
+      simp only [pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at stepped
+      obtain ⟨rfl, -⟩ := stepped
+      obtain ⟨kept, keeps, own⟩ := evaluateItem_done edge head condition evaluated
+      have tail := evaluateItems_done edge rest u' t _ fired' (later u' kept) ran
+      refine ⟨kept.trans tail.1, fun k done => tail.2.1 k (keeps k done), fun p inside => ?_⟩
+      rcases List.mem_cons.mp inside with rfl | other
+      · exact tail.2.1 _ own
+      · exact tail.2.2 p other
+
 end Edge
 
 end K5bEdge
