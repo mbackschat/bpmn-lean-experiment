@@ -1141,6 +1141,28 @@ def commitTable : List (Bool × Bool × Bool × Bool × Nat) :=
 
 #eval commitTable.length
 #eval commitTable
+
+/-! ## Part 7 (piece 3): RootY's survival, first link
+
+The shifted square's `y` is offered beside `x` at `c`; `x`, an idle check of the body scope `s`, queues the finish root
+`r` that completes the occurrence owning `s`. `y` survives `r` when `y` lies outside that occurrence's subtree. The first
+link: an idle scope (`WellFormed.busy`) holds no token, no begun occurrence and no child scope occurrence, so the subtree
+of the occurrence owning `s` is `s` alone, and any other offered unit lies outside it. -/
+
+theorem idle_empty {program : Program} {s : State} (formed : Laws.State.WellFormed program s) {scope : ScopeOccurrenceId}
+    (idle : s.idle scope = true) :
+    (∀ token ∈ s.allTokens, token.busyScope ≠ scope) ∧
+    (∀ occurrence ∈ s.occurrences, occurrence.begun = true → occurrence.scope ≠ scope) ∧
+    (∀ entry ∈ s.scopes, entry.parent ≠ some scope) := by
+  rw [Laws.State.idle_busyScopes formed.busy] at idle
+  have absent : scope ∉ s.busyScopes := fun inside => by simp at idle; exact idle inside
+  unfold State.busyScopes at absent
+  simp only [List.mem_append, List.mem_map, List.mem_filter, List.mem_filterMap, not_or, not_exists, not_and] at absent
+  obtain ⟨⟨⟨⟨tokens, -⟩, occurrences⟩, scopes⟩, -⟩ := absent
+  exact ⟨fun token inside same => tokens token inside same,
+    fun occurrence inside begun same => occurrences occurrence ⟨inside, by simpa using begun⟩ same,
+    fun entry inside same => scopes entry inside same⟩
+
 end B8
 end K5bGate3
 
@@ -1164,3 +1186,4 @@ end K5bGate3
 #guard K5bGate3.B8.squareEvidence == [true, false, false]
 #print axioms K5bGate3.B8.compact_invariant
 #print axioms K5bGate3.B8.orderJournal_of_byRun
+#print axioms K5bGate3.B8.idle_empty
