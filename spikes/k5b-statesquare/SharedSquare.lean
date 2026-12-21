@@ -1407,6 +1407,84 @@ theorem begun_local {ctx : Ctx} {request : BeginRequest} {header : Header} {payl
     · exact .inr ⟨idleReport_other _ _ same, idleReport_other _ _ same⟩
   all_goals exact .inr ⟨by simp [Cell.Agree], by simp [Cell.Agree]⟩
 
+/-- The handler's occurrence, as its begin makes it from an opened state. -/
+def handlerOcc (u : UnitKey) (request : BeginRequest) (home : ScopeOccurrenceId) : Occurrence :=
+  ⟨⟨request.scope, request.element, .fresh u 0⟩, request.element, request.scope, .fresh u 1, .fresh u 0, .element,
+    .compensation home, request.incoming, true, none⟩
+
+theorem begun_stands {ctx : Ctx} {request : BeginRequest} {header : Header} {payload : ActivityPayload}
+    (plain : PlainHandler ctx request header payload) {home : ScopeOccurrenceId} (continued : request.continuation = .compensation home)
+    {type_ : String} {u : UnitKey} {x : State} (opens : Opened u x)
+    (absent : x.occurrenceMap[(⟨request.scope, request.element, .fresh u 0⟩ : OccurrenceId)]? = none) :
+    (begun request type_ x).2 = handlerOcc u request home ∧ Standing (handlerOcc u request home) u (begun request type_ x).1 := by
+  obtain ⟨issuing, next⟩ := opens
+  rw [begun, beginOccurrence_eq plain.plain]
+  refine ⟨?_, ⟨?_, ?_⟩⟩
+  · simp only [issuing, next, Nat.zero_add, continued]; rfl
+  · simp [issuing]
+  · simp [issuing, next, handlerOcc, continued]
+
+/-! ## The completion's record removal and end record are local -/
+
+/-- The record removal, returning the key the end is recorded under. -/
+def ended (occ : Occurrence) (t : State) : State × OccurrenceKey := (t.withoutRecord occ.id, t.keyOf occ)
+
+theorem ended_local {occ : Occurrence} {u : UnitKey} {s : State} (own : Of u occ.id.ordinal)
+    (activated : Of u occ.activation) (at_ : Standing occ u s) :
+    LocalAt (Standing occ u) (fun t => .ok (ended occ t)) ⟨OpenReads u occ.scope s, Owns u⟩ s := by
+  refine LocalAt.step (fun _ owned _ => .own owned) fun s' at' agree => ?_
+  have run := agree _ (.own .running)
+  simp only [Cell.Agree, runningOf, Prod.mk.injEq] at run
+  obtain ⟨r1, r2, r3, r4, r5, r6, r7⟩ := run
+  have report := agree _ (.own .idled)
+  simp only [Cell.Agree] at report
+  have place := instanceOf_seen (base := occ.scope)
+    (fun c seen => by cases seen with | scope at_ => exact agree _ (.placed (.scope at_))) (agree _ (.placed .instanceId))
+  have keys : s'.keyOf occ = s.keyOf occ := by simp only [keyOf_eq, key, place]
+  have shape : ∀ t : State, Standing occ u t → ∃ busy, t.withoutRecord occ.id = { t with
+      occurrenceMap := t.occurrenceMap.erase occ.id
+      refs := t.refs.erase (t.keyOf occ)
+      itemOrdinals := t.itemOrdinals.erase occ.id
+      endRaised := t.endRaised.erase occ.id
+      reporting := occ.id.scope :: t.reporting
+      busyCount := busy
+      idled := idleReport t.idled u occ.busy } := by
+    intro t at_
+    apply Exists.intro
+    simp only [withoutRecord_eq, State.refsErase, at_.stands, at_.issuing, Option.toList_some, List.flatMap_singleton,
+      List.map_cons, List.map_nil]
+    rfl
+  obtain ⟨_, here⟩ := shape s at_
+  obtain ⟨_, there⟩ := shape s' at'
+  refine ⟨by simp only [ended, keys], fun c => ?_⟩
+  simp only [ended]
+  rw [here, there, keys]
+  cases c
+  case running => exact .inl ⟨.running, fun _ => by simp [Cell.Agree, runningOf, r1, r2, r3, r4, r5, r6, r7]⟩
+  case record id =>
+    by_cases same : occ.id = id
+    · subst same; exact .inl ⟨.record own, fun _ => by simp [Cell.Agree]⟩
+    · refine .inr ⟨?_, ?_⟩ <;> simp [Cell.Agree, Std.ExtTreeMap.getElem?_erase, same]
+  case itemOrdinal id =>
+    by_cases same : occ.id = id
+    · subst same; exact .inl ⟨.itemOrdinal own, fun _ => by simp [Cell.Agree]⟩
+    · refine .inr ⟨?_, ?_⟩ <;> simp [Cell.Agree, Std.ExtTreeMap.getElem?_erase, same]
+  case endRaised id =>
+    by_cases same : occ.id = id
+    · subst same; exact .inl ⟨.endRaised own, fun _ => by simp [Cell.Agree]⟩
+    · refine .inr ⟨?_, ?_⟩ <;> simp [Cell.Agree, Std.ExtTreeMap.getElem?_erase, same]
+  case ref ref =>
+    by_cases same : s.keyOf occ = ref
+    · subst same
+      have mine : Of u (s.keyOf occ).activation := by simpa [keyOf_eq, key] using activated
+      exact .inl ⟨.ref mine, fun _ => by simp [Cell.Agree]⟩
+    · refine .inr ⟨?_, ?_⟩ <;> simp [Cell.Agree, Std.ExtTreeMap.getElem?_erase, same]
+  case idled unit =>
+    by_cases same : u = unit
+    · subst same; exact .inl ⟨.idled, fun _ => idleReport_congr _ report⟩
+    · exact .inr ⟨idleReport_other _ _ same, idleReport_other _ _ same⟩
+  all_goals exact .inr ⟨by simp [Cell.Agree], by simp [Cell.Agree]⟩
+
 end K5bStateSquare.HandlerUnit
 
 #print axioms K5bStateSquare.RunSquare.comp_square
