@@ -842,9 +842,6 @@ def expectThrow (name what : String) (run : IO Row) : IO Row := do
 /-- `lis-own` and `lis-own-par` (CE-3, unadmitted): the raise caught by its own listener's boundary. -/
 def raiseCaughtByOwnListener : List String := ["ESTABLISHES-FAIL.raise", "node.PendingFails", "target.PendingFails.raise"]
 
-/-- `ext-def-*` (CE-2): a Conditional firing the write unit queued sits before the host's raised completion. -/
-def writeAheadOfRaise : List String := ["ESTABLISHES-FAIL.raise", "node.PendingFails", "target.PendingFails.raise"]
-
 /-- The kernel's own schedule through a fixture, as a row. -/
 def kernelRow (dir name : String) (expected : List String) : IO Row := do
   return { name := s!"kernel {name}", failures := ← kernelRuns dir name expected }
@@ -886,11 +883,12 @@ def runAll (runs : List (String × IO Row)) : IO Unit := do
     ("eff-err-none@1", monitor mine "eff-err-none" 1),
     ("eff-ok@1", monitor mine "eff-ok" 1),
     ("eff-ok@2", monitor mine "eff-ok" 2),
-    -- `declarationDepthFirst`: the nodes keep the run log, and log erasure is checked; CE-2 (a write unit ahead of the
-    -- raise) and, on the two boundary witnesses, CE-1's failing edges
-    ("ext-def-par@1", monitor mine "ext-def-par" 1 writeAheadOfRaise),
-    ("ext-def-bnd@1", monitor mine "ext-def-bnd" 1 (writeAheadOfRaise ++ ["edge.failed", "target.PendingFails.fire"])),
-    ("ext-def-bnd-par@1", monitor mine "ext-def-bnd-par" 1 (writeAheadOfRaise ++ ["edge.failed", "target.PendingFails.fire"])),
+    -- `declarationDepthFirst`: the nodes keep the run log, and log erasure is checked. No finding: CE-2 (a write unit
+    -- queued ahead of the raise) and CE-1's failing edges are gone since tracks-c 330767a75, where the raise carries its
+    -- producer's writes and `Step.conclude` refuses a batch that queues a change ahead of a raise
+    ("ext-def-par@1", monitor mine "ext-def-par" 1),
+    ("ext-def-bnd@1", monitor mine "ext-def-bnd" 1),
+    ("ext-def-bnd-par@1", monitor mine "ext-def-bnd-par" 1),
     ("lis-own@1", monitor mine "lis-own" 1 raiseCaughtByOwnListener (unadmitted := true)),
     ("lis-own-par@1", monitor mine "lis-own-par" 1 raiseCaughtByOwnListener (unadmitted := true)),
     ("RootY m12-two@1", rootY old "m12-two" 1),
@@ -915,7 +913,8 @@ def runAll (runs : List (String × IO Row)) : IO Unit := do
     ("root-two@0", monitor new "root-two" 0),
     ("term-sub@0", monitor new "term-sub" 0),
     ("term-mi@0", monitor new "term-mi" 0),
-    -- CE-1: the kernel's own schedule fails at stimulus 1 of the two boundary witnesses
+    -- The kernel's own schedule commits both stimuli of every witness: CE-1's stimulus-1 failure on the two boundary
+    -- witnesses is gone since tracks-c 330767a75
     ("kernel ext-def-par", kernelRow mine "ext-def-par" ["ok", "ok"]),
-    ("kernel ext-def-bnd", kernelRow mine "ext-def-bnd" ["ok", "semanticFailure queued-work-occurrence-gone"]),
-    ("kernel ext-def-bnd-par", kernelRow mine "ext-def-bnd-par" ["ok", "semanticFailure queued-work-occurrence-gone"])]
+    ("kernel ext-def-bnd", kernelRow mine "ext-def-bnd" ["ok", "ok"]),
+    ("kernel ext-def-bnd-par", kernelRow mine "ext-def-bnd-par" ["ok", "ok"])]
