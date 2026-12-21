@@ -32,7 +32,7 @@ theorem openInstanceAfterJob_wellFormed {s : State} (formed : WellFormed program
   rw [created]
   have reserves := reserve_reserves s element scope .job (.multiInstance body)
   obtain ⟨reserved, unnamed⟩ := reserves.wellFormed formed ⟨fun _ same => by cases same; exact issuedBody, nofun⟩ stands
-    (reserves.busy formed.busy formed.distinct.occurrencesKeyed) (reserves.reach formed.reach)
+    (reserves.busy formed.busy formed.distinct.occurrencesKeyed) (reserves.busyCompact formed.busyCompact) (reserves.reach formed.reach)
     (reserve_refs formed.refs element scope .job (.multiInstance body)) (fun _ => .inr rfl) nofun
   generalize s.reserve element scope .job (.multiInstance body) = pair at reserves reserved unnamed
   obtain ⟨t, reservation⟩ := pair

@@ -169,7 +169,7 @@ theorem Reserves.wellFormed {before after : State} {element : ElementId} {scope 
     {reserved : Occurrence} {counter : ActivationRole} {continuation : Continuation} {released : Option FlowSource} (formed : WellFormed program before)
     (reserves : Reserves before after element scope reserved counter continuation released)
     (continues : ContinuationIssued before continuation)
-    (stands : scope ∈ scopeIds before) (busy : BusyCounted after) (reach : ReachCounted after)
+    (stands : scope ∈ scopeIds before) (busy : BusyCounted after) (busyCompact : BusyCompact after) (reach : ReachCounted after)
     (refs : KeysApart (key before) after.occurrenceMap → RefsBy (key before) after.refs after.occurrenceMap)
     (roled : ((program.element? element).bind (·.event?)).isSome = true → counter = .element ∨ counter = .job)
     (unbodied : counter ≠ .multiInstanceBody)
@@ -217,7 +217,7 @@ theorem Reserves.wellFormed {before after : State} {element : ElementId} {scope 
       exact keyFresh _ (formed.occurrencesCounted occurrence inside)
   refine ⟨?issued, ?distinct, ?startedOnce, ?activations, ?reservations, ?owned, ?rooted,
     ?failure, ?queue, ?counted, ?occurrencesCounted, ?ownedBelow, ?claimed, ?settled, ?attachedReserved, ?typed,
-    ?worked, ?roles, ?raises, ?bodyRoles, ?itemRoles, ?issuer, ?busy, ?tokensIn, ?owners, ?attached, ?elements, ?holders,
+    ?worked, ?roles, ?raises, ?bodyRoles, ?itemRoles, ?issuer, ?busy, ?busyCompact, ?tokensIn, ?owners, ?attached, ?elements, ?holders,
     ?retainedIn, ?resumes, ?reach, ?called, ?refs, ?triggers, ?parkedTargets, ?parkedArrived, ?parkedIndexed, ?rounds, ?queues, ?covered, ?sited, ?stagedItems, ?startsPlaced, ?instancesStand, ?exits, ?resumesEvent⟩
   case startsPlaced =>
     exact formed.startsPlaced.congr reserves.scopeMap (by rw [reserves.slots]) fun _ member => reserves.items ▸ member
@@ -453,6 +453,7 @@ theorem Reserves.wellFormed {before after : State} {element : ElementId} {scope 
     · exact .inr ⟨found, old, rfl, rfl⟩
   case issuer => exact reserves.issuer formed.issuer
   case busy => exact busy
+  case busyCompact => exact busyCompact
   case holders => exact reserves.slots ▸ formed.holders
   case retainedIn => exact reserves.slots ▸ formed.retainedIn
   case resumes => exact reserves.slots ▸ formed.resumes
@@ -569,7 +570,7 @@ theorem StartsReserved.wellFormed {before after : State} {occurrence : Occurrenc
     (formed : WellFormed program before) (starts_ : StartsReserved before after occurrence sourceType)
     (member : occurrence ∈ before.occurrences) (unbegun : occurrence.begun = false)
     (unnamed : ∀ request, Queued before request → occurrence.id ∉ names request)
-    (waitless : ∀ item ∈ itemList before.openItems, item.id.occurrence ≠ occurrence.id) (busy : BusyCounted after)
+    (waitless : ∀ item ∈ itemList before.openItems, item.id.occurrence ≠ occurrence.id) (busy : BusyCounted after) (busyCompact : BusyCompact after)
     (reach : ReachCounted after) : WellFormed program after := by
   have keys : ∀ other, key after other = key before other := fun _ => key_congr (starts_.instances _)
   have refs : KeysApart (key before) after.occurrenceMap → RefsBy (key before) after.refs after.occurrenceMap := fun _ => by
@@ -614,7 +615,7 @@ theorem StartsReserved.wellFormed {before after : State} {occurrence : Occurrenc
       · simp only [Function.comp_apply, same, ↓reduceIte]
   refine ⟨?issued, ?distinct, ?startedOnce, ?activations, ?reservations, ?owned, ?rooted,
     ?failure, ?queue, ?counted, ?occurrencesCounted, ?ownedBelow, ?claimed, ?settled, ?attachedReserved, ?typed,
-    ?worked, ?roles, ?raises, ?bodyRoles, ?itemRoles, ?issuer, ?busy, ?tokensIn, ?owners, ?attached, ?elements, ?holders,
+    ?worked, ?roles, ?raises, ?bodyRoles, ?itemRoles, ?issuer, ?busy, ?busyCompact, ?tokensIn, ?owners, ?attached, ?elements, ?holders,
     ?retainedIn, ?resumes, ?reach, ?called, ?refs, ?triggers, ?parkedTargets, ?parkedArrived, ?parkedIndexed, ?rounds, ?queues, ?covered, ?sited, ?stagedItems, ?startsPlaced, ?instancesStand, ?exits, ?resumesEvent⟩
   case startsPlaced =>
     exact formed.startsPlaced.congr starts_.scopeMap (by rw [starts_.slots]) fun _ member => starts_.items ▸ member
@@ -874,6 +875,7 @@ theorem StartsReserved.wellFormed {before after : State} {occurrence : Occurrenc
     · exact .inr ⟨found, old, rfl, rfl⟩
   case issuer => exact formed.issuer.same starts_.issued starts_.issuing starts_.issueNext starts_.transitions
   case busy => exact busy
+  case busyCompact => exact busyCompact
   case holders => exact starts_.slots ▸ formed.holders
   case retainedIn => exact starts_.slots ▸ formed.retainedIn
   case resumes => exact starts_.slots ▸ formed.resumes

@@ -571,6 +571,14 @@ theorem sample_wellFormed (kind : OpenKind) {program : Program}
     · by_cases root : ScopeOccurrenceId.ofSegments [] = x
       · subst root; simp
       · simp [sub, root]
+  busyCompact := by
+    intro x found
+    simp only [sample, Std.ExtTreeMap.getElem?_insert] at found
+    split at found
+    · cases found
+    · split at found
+      · cases found
+      · simp at found
 
 /-- A start fact carrying the reservation's key breaks `ReservationsUnstarted`. -/
 theorem early_start_rejected (kind : OpenKind) :

@@ -300,7 +300,7 @@ theorem hold_wellFormed {state : State} (formed : Laws.State.WellFormed program 
       scopeMap := rfl, scopeOrdinals := rfl, occurrenceMap := rfl, activations := rfl, occurrenceOrdinals := rfl,
       instances := fun _ => by apply Laws.State.instanceOf_congr <;> rfl, recorded := id, items := .refl _,
       tokens := .refl _, signals := .refl _, starts := fun _ => id, slots := .same rfl, issued := rfl, issuing := rfl, issueNext := rfl } rfl slotted.startedOnce
-    (slotted.busy.frame rfl (Laws.State.busyScopes_congr rfl rfl rfl rfl rfl)) (slotted.reach.kept rfl rfl rfl rfl rfl rfl)
+    (slotted.busy.frame rfl (Laws.State.busyScopes_congr rfl rfl rfl rfl rfl)) slotted.busyCompact (slotted.reach.kept rfl rfl rfl rfl rfl rfl)
 
 /-- Keeping a held occurrence's start values keeps a state well-formed: no clause reads them (R-24). -/
 theorem holdWrites_wellFormed {state : State} (formed : Laws.State.WellFormed program state) (id : OccurrenceId)
@@ -315,7 +315,7 @@ theorem holdWrites_wellFormed {state : State} (formed : Laws.State.WellFormed pr
   rw [Laws.State.holdWrites_eq] at busy reach ⊢
   exact Laws.State.slots_wellFormed formed ⟨formed.settled.parked, formed.settled.bodies, formed.settled.resumed,
     formed.settled.queued, formed.settled.placed, formed.settled.coherent, formed.settled.runsPlaced,
-    formed.settled.raised, formed.settled.apart⟩ (formed.busy.frame rfl busy) (formed.reach.frame rfl reach)
+    formed.settled.raised, formed.settled.apart⟩ (formed.busy.frame rfl busy) formed.busyCompact (formed.reach.frame rfl reach)
     formed.holders formed.retainedIn formed.resumes formed.triggers formed.owned.parkedScopes formed.parkedTargets
     formed.parkedArrived formed.parkedIndexed slots
 

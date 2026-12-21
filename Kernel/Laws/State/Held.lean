@@ -283,6 +283,11 @@ theorem dropHeld_filter_eq (s : State) (q : Held → Bool) :
   rw [dropHeld_eq, heldCutBy_eq]
 
 /-- Dropping filtered held entries keeps the busy index counted. -/
+theorem dropFiltered_busyCompact {s : State} (compact : BusyCompact s) (q : Held → Bool) :
+    BusyCompact (s.dropHeld ((heldList s.slots.heldMap).filter q)) := by
+  rw [dropHeld_filter_eq]
+  exact compact.shift [] (((heldList s.slots.heldMap).filter q).map (·.scope)) (by rw [busyMark_nil])
+
 theorem dropFiltered_busy {s : State} (counted : BusyCounted s) (q : Held → Bool) :
     BusyCounted (s.dropHeld ((heldList s.slots.heldMap).filter q)) := by
   rw [dropHeld_filter_eq]
@@ -319,13 +324,14 @@ theorem dropFiltered_wellFormed {s : State} (formed : WellFormed program s) (q :
     WellFormed program (s.dropHeld ((heldList s.slots.heldMap).filter q)) := by
   have slots := dropFiltered_slots s q
   have busy := dropFiltered_busy formed.busy q
+  have busyCompact := dropFiltered_busyCompact formed.busyCompact q
   have reach := dropFiltered_reach formed.reach q
-  rw [dropHeld_filter_eq] at slots busy reach ⊢
+  rw [dropHeld_filter_eq] at slots busy busyCompact reach ⊢
   exact formed.narrow {
       scopeMap := rfl, scopeOrdinals := rfl, occurrenceMap := rfl, activations := rfl, occurrenceOrdinals := rfl,
       instances := instanceOf_congr rfl rfl,
       recorded := id, items := .refl _, tokens := .refl _, signals := .refl _, starts := fun _ => id,
-      slots := slots, issued := rfl, issuing := rfl, issueNext := rfl } rfl formed.startedOnce busy reach
+      slots := slots, issued := rfl, issuing := rfl, issueNext := rfl } rfl formed.startedOnce busy busyCompact reach
 
 /-- Dropping held entries is `Steady`: it changes no occurrence, scope occurrence, queue, run or table. -/
 theorem dropHeld_steady (s : State) (gone : List Held) : Steady s (s.dropHeld gone) := by
@@ -429,6 +435,10 @@ theorem withdrawHeld_eq_of {s : State} (keyed : HeldKeyed s.slots.heldMap) (scop
 theorem withdrawHeld_busy {s : State} (counted : BusyCounted s) (keyed : HeldKeyed s.slots.heldMap)
     (scope : ScopeOccurrenceId) : BusyCounted (s.withdrawHeld scope) := by
   rw [withdrawHeld_def, heldInside_eq keyed]; exact dropFiltered_busy counted _
+
+theorem withdrawHeld_busyCompact {s : State} (compact : BusyCompact s) (keyed : HeldKeyed s.slots.heldMap)
+    (scope : ScopeOccurrenceId) : BusyCompact (s.withdrawHeld scope) := by
+  rw [withdrawHeld_def, heldInside_eq keyed]; exact dropFiltered_busyCompact compact _
 
 /-- Withdrawing held entries keeps the reach index counted. -/
 theorem withdrawHeld_reach {s : State} (counted : ReachCounted s) (keyed : HeldKeyed s.slots.heldMap)

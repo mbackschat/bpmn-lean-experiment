@@ -27,7 +27,7 @@ theorem bumpItem_wellFormed {s : State} (formed : WellFormed program s) (occurre
       instances := fun _ => by apply instanceOf_congr <;> rfl, recorded := id,
       items := ⟨fun _ _ h => h, fun o => getD_bump s.itemOrdinals occurrence o⟩, tokens := .refl _, signals := .refl _,
       starts := fun _ => id, slots := .same rfl, issued := rfl, issuing := rfl, issueNext := rfl } rfl
-    formed.startedOnce (formed.busy.frame rfl (busyScopes_congr rfl rfl rfl rfl rfl)) (formed.reach.kept rfl rfl rfl rfl rfl rfl)
+    formed.startedOnce (formed.busy.frame rfl (busyScopes_congr rfl rfl rfl rfl rfl)) formed.busyCompact (formed.reach.kept rfl rfl rfl rfl rfl rfl)
 
 /-- An item added under an issued key no open item has, waiting for an occurrence that stands in its own scope
 occurrence and hanging, if at all, on a begun occurrence there, keeps a state well-formed when nothing queued begins
@@ -82,8 +82,9 @@ theorem addItem_wellFormed {s : State} (formed : WellFormed program s) {item : O
     · simp [apart second secondOld same.symm occurrence present named] at unbegun
     · exact differ rfl
   have busy := putItem_busy formed.busy formed.distinct.items item occurrence
+  have busyCompact := putItem_busyCompact formed.busyCompact item occurrence
   have reach := putItem_reach formed.reach formed.distinct.items item occurrence
-  rw [putItem_eq] at members instances keys shared busy reach ⊢
+  rw [putItem_eq] at members instances keys shared busy busyCompact reach ⊢
   refine ⟨?issued, ?distinct, formed.startedOnce, formed.activations.congr rfl,
     by unfold ReservationsUnstarted; rw [keys]; exact formed.reservations, ?owned, ?rooted,
     formed.failure,
@@ -98,7 +99,7 @@ theorem addItem_wellFormed {s : State} (formed : WellFormed program s) {item : O
     by unfold OccurrencesCounted; rw [keys]; exact formed.occurrencesCounted, formed.ownedBelow, ?claimed,
     formed.settled.transport (.same rfl) (.refl _) (.refl _) (fun _ member _ => .inl member) (fun _ queued => queued)
       (fun _ member => member) (fun _ member => .inl member), ?attachedReserved, ?typed, ?worked, formed.roles,
-    formed.raises.same rfl rfl rfl rfl rfl rfl, formed.bodyRoles, ?itemRoles, formed.issuer.same rfl rfl rfl rfl, busy, formed.tokensIn, formed.owners, formed.attached.put item, formed.elements.put item, formed.holders,
+    formed.raises.same rfl rfl rfl rfl rfl rfl, formed.bodyRoles, ?itemRoles, formed.issuer.same rfl rfl rfl rfl, busy, busyCompact, formed.tokensIn, formed.owners, formed.attached.put item, formed.elements.put item, formed.holders,
     formed.retainedIn, formed.resumes, reach, formed.called, (by unfold RefsIndexed; rw [keys]; exact formed.refs), formed.triggers, formed.parkedTargets, formed.parkedArrived, formed.parkedIndexed, formed.rounds, formed.queues,
     formed.covered.putItem formed.distinct.items fresh positioned committed rfl, ?sited, ?stagedItems,
     formed.startsPlaced.extend rfl rfl fun found inside => (members found inside).imp id fun same => by subst same; exact placed,
@@ -325,7 +326,7 @@ theorem openSubscription_wellFormed {s : State} (formed : WellFormed program s) 
   generalize kind.created (s.definitionSuspended scope) element = kind at waits sited timedRole jobStands fits unwaited
   have reserves := reserve_reserves s element scope site.role .flow released
   have unbodied : site.role ≠ .multiInstanceBody := role_ne_body site
-  obtain ⟨reserved, unnamed⟩ := reserves.wellFormed formed .flow stands (reserves.busy formed.busy formed.distinct.occurrencesKeyed)
+  obtain ⟨reserved, unnamed⟩ := reserves.wellFormed formed .flow stands (reserves.busy formed.busy formed.distinct.occurrencesKeyed) (reserves.busyCompact formed.busyCompact)
     (reserves.reach formed.reach) (reserve_refs formed.refs element scope site.role .flow released) (fun _ => role_cases site)
     unbodied numbered
   generalize s.reserve element scope site.role .flow released = pair at reserves reserved unnamed
@@ -407,7 +408,7 @@ theorem openInstanceJob_wellFormed {s : State} (formed : WellFormed program s) (
   rw [created]
   have reserves := reserve_reserves s element scope .element (.multiInstance body)
   obtain ⟨reserved, unnamed⟩ := reserves.wellFormed formed ⟨fun _ same => by cases same; exact issuedBody, nofun⟩ stands
-    (reserves.busy formed.busy formed.distinct.occurrencesKeyed) (reserves.reach formed.reach)
+    (reserves.busy formed.busy formed.distinct.occurrencesKeyed) (reserves.busyCompact formed.busyCompact) (reserves.reach formed.reach)
     (reserve_refs formed.refs element scope .element (.multiInstance body)) (fun _ => .inl rfl) nofun
   generalize s.reserve element scope .element (.multiInstance body) = pair at reserves reserved unnamed
   obtain ⟨t, reservation⟩ := pair

@@ -35,6 +35,7 @@ theorem begin_wellFormed {state : State} (formed : WellFormed program state) (re
   (beginOccurrence_begins (state := state) request (fun _ => formed.distinct.occurrencesKeyed) role sourceType).wellFormed formed stands admitted roled bodied
     covered
     (beginOccurrence_busy formed.busy formed.distinct.occurrencesKeyed request role sourceType)
+    (beginOccurrence_busyCompact formed.busyCompact formed.distinct.occurrencesKeyed request role sourceType)
     (beginOccurrence_reach formed.reach request role sourceType)
     (beginOccurrence_refs formed.refs formed.distinct.apart request role sourceType)
 
@@ -125,6 +126,7 @@ theorem reserve_wellFormed {state : State} (formed : WellFormed program state) (
       ∀ request, Queued (state.reserve element scope).1 request → (state.reserve element scope).2.id ∉ names request :=
   (reserve_reserves state element scope).wellFormed formed .flow stands
     ((reserve_reserves state element scope).busy formed.busy formed.distinct.occurrencesKeyed)
+    ((reserve_reserves state element scope).busyCompact formed.busyCompact)
     ((reserve_reserves state element scope).reach formed.reach) (reserve_refs formed.refs element scope)
     (fun _ => .inl rfl) nofun
 
@@ -137,6 +139,7 @@ theorem startReserved_wellFormed {state : State} (formed : WellFormed program st
   cases begun : occurrence.begun
   · exact (startReserved_starts state sourceType begun).wellFormed formed member begun unnamed waitless
       (startReserved_busy formed.busy formed.distinct.occurrencesKeyed occurrence sourceType)
+      (startReserved_busyCompact formed.busyCompact occurrence sourceType)
       (startReserved_reach formed.reach occurrence sourceType)
   · rw [startReserved_begun state sourceType begun]
     exact formed
@@ -179,6 +182,8 @@ theorem startReserved_closeOwnItems_wellFormed {state : State} (formed : WellFor
   · refine ((startReserved_starts state sourceType begun).closeOwnItems occurrence.id).wellFormed closed
       (occurrences ▸ member) begun (fun request queued => unnamed request ?_) waitless
       (closeOwnItems_busy (startReserved_busy formed.busy formed.distinct.occurrencesKeyed occurrence sourceType)
+        (by rw [(startReserved_starts state sourceType begun).itemMap.1]; exact formed.distinct.items) _)
+      (closeOwnItems_busyCompact (startReserved_busyCompact formed.busyCompact occurrence sourceType)
         (by rw [(startReserved_starts state sourceType begun).itemMap.1]; exact formed.distinct.items) _)
       (closeOwnItems_reach (startReserved_reach formed.reach occurrence sourceType)
         (by rw [(startReserved_starts state sourceType begun).itemMap.1]; exact formed.distinct.items) _)
@@ -301,6 +306,7 @@ theorem clearInside_wellFormed {s : State} (formed : WellFormed program s) {scop
         ¬ Within s occurrence.scope scope ∨ host ∈ keep) :
     WellFormed program (s.clearInside le scope keep) :=
   (clearInside_cleared formed present keep).wellFormed formed present kept attached (clearInside_busy formed.busy formed.tokensIn formed.rangeKeyed scope keep)
+    (clearInside_busyCompact formed.busyCompact formed.rangeKeyed scope keep)
     (clearInside_indexed formed.holders scope keep) (clearInside_retainedIn formed.retainedIn scope keep) (clearInside_tokensIn formed.tokensIn scope keep)
     (clearInside_owners formed.rangeKeyed formed.owners scope keep)
     (clearInside_attached formed.rangeKeyed formed.attached scope keep)

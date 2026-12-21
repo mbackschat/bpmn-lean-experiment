@@ -129,7 +129,7 @@ theorem draftActivated_wellFormed {state : State} (formed : Laws.State.WellForme
       instances := fun _ => by apply Laws.State.instanceOf_congr <;> rfl, recorded := id, items := .refl _,
       tokens := .refl _, signals := .refl _, starts := fun _ => id, slots := .same rfl, issued := rfl, issuing := rfl,
       issueNext := rfl } rfl formed.startedOnce
-    (formed.busy.frame rfl (Laws.State.busyScopes_congr rfl rfl rfl rfl rfl)) (formed.reach.kept rfl rfl rfl rfl rfl rfl)
+    (formed.busy.frame rfl (Laws.State.busyScopes_congr rfl rfl rfl rfl rfl)) formed.busyCompact (formed.reach.kept rfl rfl rfl rfl rfl rfl)
 
 /-- Recording an activation (`Step.recordActivation`) changes only the draft's activations. -/
 theorem recordActivation_wellFormed {state : State} (formed : Laws.State.WellFormed program state) (occurrence : Occurrence) :
@@ -261,6 +261,7 @@ theorem joinOps : Laws.Flow.JoinOps program (Laws.State.WellFormed program) Laws
     refine Laws.State.slots_wellFormed formed ⟨fun found inside => ?_, formed.settled.bodies, formed.settled.resumed,
       formed.settled.queued, formed.settled.placed, formed.settled.coherent, formed.settled.runsPlaced,
       formed.settled.raised, formed.settled.apart⟩ (by have b := Laws.State.park_busy formed.busy waiting; rw [Laws.State.park_eq] at b; exact b)
+      (by have c := Laws.State.park_busyCompact formed.busyCompact waiting; rw [Laws.State.park_eq] at c; exact c)
       (by have r := Laws.State.park_reach formed.reach waiting; rw [Laws.State.park_eq] at r; exact r)
       formed.holders formed.retainedIn formed.resumes formed.triggers (fun found inside => ?_) (formed.parkedTargets.insert target) ?_ (by have i := Laws.State.park_indexed formed.parkedIndexed waiting; rw [Laws.State.park_eq] at i; exact i)
       (by exact formed.covered.slots.same rfl rfl rfl)
@@ -281,12 +282,13 @@ theorem joinOps : Laws.Flow.JoinOps program (Laws.State.WellFormed program) Laws
       · exact formed.parkedArrived found old record present same
   unpark state consumed formed := by
     have b := Laws.State.unpark_busy formed.busy consumed
+    have c := Laws.State.unpark_busyCompact formed.busyCompact consumed
     have r := Laws.State.unpark_reach formed.reach consumed
-    rw [Laws.State.unpark_eq] at b r ⊢
+    rw [Laws.State.unpark_eq] at b c r ⊢
     have sub := @Laws.State.mem_parkedList_unconsumed state.slots.parkedMap consumed
     exact Laws.State.slots_wellFormed formed ⟨fun found inside => formed.settled.parked found (sub inside),
       formed.settled.bodies, formed.settled.resumed, formed.settled.queued, formed.settled.placed, formed.settled.coherent,
-      formed.settled.runsPlaced, formed.settled.raised, formed.settled.apart⟩ b r formed.holders formed.retainedIn formed.resumes formed.triggers
+      formed.settled.runsPlaced, formed.settled.raised, formed.settled.apart⟩ b c r formed.holders formed.retainedIn formed.resumes formed.triggers
       (fun found inside => formed.owned.parkedScopes found (sub inside)) (formed.parkedTargets.sub fun _ inside => sub inside)
       (formed.parkedArrived.sub (fun _ inside => sub inside) fun _ member => member)
       (by have i := Laws.State.unpark_indexed formed.parkedIndexed consumed; rw [Laws.State.unpark_eq] at i; exact i)
@@ -376,7 +378,7 @@ theorem multiInstanceOps : Laws.MultiInstance.MultiInstanceOps program (Laws.Sta
         (Feature.MultiInstance.setRun state { run with awaiting := run.awaiting.insert index writes }) := by
       rw [Laws.MultiInstance.setRun_eq] at kept slots ⊢
       exact Laws.State.slots_wellFormed formed kept (formed.busy.kept rfl rfl rfl rfl rfl
-        (by simp only [Laws.State.keptAlive_eq])) (formed.reach.kept rfl rfl rfl rfl rfl rfl) formed.holders
+        (by simp only [Laws.State.keptAlive_eq])) formed.busyCompact (formed.reach.kept rfl rfl rfl rfl rfl rfl) formed.holders
         formed.retainedIn formed.resumes formed.triggers formed.owned.parkedScopes formed.parkedTargets
         formed.parkedArrived formed.parkedIndexed slots
     have standsSet : scope ∈ Laws.State.scopeIds
@@ -439,7 +441,7 @@ theorem multiInstanceOps : Laws.MultiInstance.MultiInstanceOps program (Laws.Sta
     have slots := setRun_slots left parented
     rw [Laws.MultiInstance.leftWith, Laws.MultiInstance.setRun_eq] at *
     exact ⟨Laws.State.slots_wellFormed left kept (left.busy.kept rfl rfl rfl rfl rfl
-      (by simp only [Laws.State.keptAlive_eq])) (left.reach.kept rfl rfl rfl rfl rfl rfl) left.holders left.retainedIn left.resumes left.triggers
+      (by simp only [Laws.State.keptAlive_eq])) left.busyCompact (left.reach.kept rfl rfl rfl rfl rfl rfl) left.holders left.retainedIn left.resumes left.triggers
       left.owned.parkedScopes left.parkedTargets left.parkedArrived left.parkedIndexed slots, body, standing, placed⟩
   runs state _ next _ formed settledNext placedNext coherentNext opens _ held parented _ := by
     have kept := Proofs.MultiInstance.settled_setRun formed.settled settledNext placedNext coherentNext
@@ -447,7 +449,7 @@ theorem multiInstanceOps : Laws.MultiInstance.MultiInstanceOps program (Laws.Sta
     have slots := setRun_slots formed parented
     rw [Laws.MultiInstance.setRun_eq] at *
     exact ⟨Laws.State.slots_wellFormed formed kept (formed.busy.kept rfl rfl rfl rfl rfl
-      (by simp only [Laws.State.keptAlive_eq])) (formed.reach.kept rfl rfl rfl rfl rfl rfl) formed.holders formed.retainedIn formed.resumes
+      (by simp only [Laws.State.keptAlive_eq])) formed.busyCompact (formed.reach.kept rfl rfl rfl rfl rfl rfl) formed.holders formed.retainedIn formed.resumes
       formed.triggers formed.owned.parkedScopes formed.parkedTargets formed.parkedArrived formed.parkedIndexed slots, fun _ settled => settled⟩
   write _ scope writes writer formed :=
     ⟨queueWrite_wellFormed formed scope writes writer, fun _ settled => settled.signal fun _ same => by simp at same⟩
@@ -501,7 +503,7 @@ theorem propagationOps : Laws.Propagation.PropagationOps program (Laws.State.Wel
       scopeMap := rfl, scopeOrdinals := rfl, occurrenceMap := rfl, activations := rfl, occurrenceOrdinals := rfl,
       instances := fun _ => by apply Laws.State.instanceOf_congr <;> rfl, recorded := id, items := .refl _,
       tokens := .refl _, signals := .refl _, starts := fun _ => id, slots := .same rfl, issued := rfl, issuing := rfl, issueNext := rfl } rfl formed.startedOnce
-      (formed.busy.frame rfl (Laws.State.busyScopes_congr rfl rfl rfl rfl rfl)) (formed.reach.kept rfl rfl rfl rfl rfl rfl)
+      (formed.busy.frame rfl (Laws.State.busyScopes_congr rfl rfl rfl rfl rfl)) formed.busyCompact (formed.reach.kept rfl rfl rfl rfl rfl rfl)
   compensate _ occurrence _ _ _ _ formed member begun begunFrom _ named event := queue_wellFormed formed (ready := ⟨fun _ same => by
     cases same
     refine ⟨fun _ _ same => by cases same; exact begun_settled formed member begun,
@@ -565,7 +567,7 @@ theorem compensationOps : Laws.Compensation.CompensationOps program (Laws.State.
       fun run member => formed.settled.resumed run (runs run member), formed.settled.queued, formed.settled.placed,
       formed.settled.coherent, fun run member => formed.settled.runsPlaced run (runs run member),
       formed.settled.raised, formed.settled.apart_store fun run member _ running => .inl ⟨run, runs run member, running⟩⟩
-      (formed.busy.kept rfl rfl rfl rfl rfl (by simp only [Laws.State.keptAlive_eq]))
+      (formed.busy.kept rfl rfl rfl rfl rfl (by simp only [Laws.State.keptAlive_eq])) formed.busyCompact
       (formed.reach.kept rfl rfl rfl rfl rfl rfl) (indexed formed.holders) (retainedIn formed.retainedIn) (counted formed.resumes) (triggered formed.triggers)
       formed.owned.parkedScopes formed.parkedTargets formed.parkedArrived formed.parkedIndexed
       (formed.covered.slots.runs rfl rfl rfl (fun run member => .inl (runs run member)) tabled
@@ -612,7 +614,7 @@ theorem runsOps : Laws.Compensation.RunsOps program (Laws.State.WellFormed progr
   store _ _ _ formed kept fresh _ stored indexed retainedIn counted triggered tabled committed _ := ⟨Laws.State.slots_wellFormed formed ⟨formed.settled.parked, formed.settled.bodies,
     fun run member => (kept run member).elim (formed.settled.resumed run) (·.1.1), formed.settled.queued,
     formed.settled.placed, formed.settled.coherent, fun run member => (kept run member).elim (formed.settled.runsPlaced run) (·.1.2),
-    formed.settled.raised, formed.settled.apart_store fresh⟩ (formed.busy.kept rfl rfl rfl rfl rfl (by simp only [Laws.State.keptAlive_eq]))
+    formed.settled.raised, formed.settled.apart_store fresh⟩ (formed.busy.kept rfl rfl rfl rfl rfl (by simp only [Laws.State.keptAlive_eq])) formed.busyCompact
     (formed.reach.kept rfl rfl rfl rfl rfl rfl) (indexed formed.holders) (retainedIn formed.retainedIn) (counted formed.resumes) (triggered formed.triggers) formed.owned.parkedScopes formed.parkedTargets formed.parkedArrived formed.parkedIndexed
     (formed.covered.slots.runs rfl rfl rfl
       (fun run member => (kept run member).imp id fun fit => ⟨fit.2.1, fit.2.2.1, fit.2.2.2.1⟩) tabled

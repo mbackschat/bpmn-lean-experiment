@@ -106,7 +106,7 @@ theorem Enters.items {before after : State} {entry : ScopeOccurrence} {locals : 
 /-- Entering a scope occurrence below one that stands, owned, if at all, by a begun occurrence running there, keeps a
 state well-formed. -/
 theorem Enters.wellFormed {s after : State} {entry : ScopeOccurrence} {locals : List (String × Value)}
-    (formed : WellFormed program s) (enters : Enters s after entry locals) (busy : BusyCounted after)
+    (formed : WellFormed program s) (enters : Enters s after entry locals) (busy : BusyCounted after) (busyCompact : BusyCompact after)
     (reach : ReachCounted after) (indexed : TokensIndexed after) (owners : OwnersIndexed after)
     (holders : HoldersIndexed after.slots.compensation) (retainedIn : RetainedIndexed after.slots.compensation)
     (resumes : ResumesCounted after.slots.compensation) (called : CalledIndexed after) (triggers : TriggersCounted after.slots.compensation) {parent : ScopeOccurrenceId}
@@ -328,7 +328,7 @@ theorem Enters.wellFormed {s after : State} {entry : ScopeOccurrence} {locals : 
       fun _ member _ => hOcc ▸ member,
     formed.bodyRoles.shrink fun _ member => hOcc ▸ member,
     formed.itemRoles.shrink (fun _ member => enters.items ▸ member) fun _ member => hOcc ▸ member,
-    enters.issuer formed.issuer, busy, indexed, owners,
+    enters.issuer formed.issuer, busy, busyCompact, indexed, owners,
     by rw [AttachedIndexed, enters.attachedIndex, enters.itemMap.1]; exact formed.attached,
     by rw [ElementsIndexed, enters.elementsIndex, enters.itemMap.1]; exact formed.elements, holders, retainedIn, resumes, reach, called,
     formed.refs.frame enters.refsIndex enters.occurrenceMap keys, triggers, formed.parkedTargets.sub enters.slots.parked,
@@ -403,10 +403,11 @@ theorem enterScope_wellFormed {frame : Bool} {s : State} (formed : WellFormed pr
     (by rw [enterScope_eq]; exact getElem?_insert_insert_first _ _ _ _ _)
   have table := enterScope_table (frame := frame) formed.issuer element parent locals owner
   have busy := enterScope_busy (frame := frame) formed.busy formed.distinct.scopesKeyed element parent locals owner
+  have busyCompact := enterScope_busyCompact (frame := frame) formed.busyCompact element parent locals owner
   have reach := enterScope_reach (frame := frame) formed.reach formed.distinct.scopesKeyed element parent locals owner
   have owners := enterScope_owners (frame := frame) formed.owners element parent locals owner
   have called := enterScope_called (frame := frame) formed.called formed.distinct.scopesKeyed element parent locals owner
-  rw [enterScope_eq] at grows entered table busy reach owners called ⊢
+  rw [enterScope_eq] at grows entered table busy busyCompact reach owners called ⊢
   exact Enters.wellFormed (entry := { id := parent.child element (.fresh s.issuing s.issueNext), element := some element, position := .fresh s.issuing (s.issueNext + 1), occurrence := owner, frame }) formed {
       unissued := entered_unissued parent element formed.issuer.next, freshId := by simp, scopeGrows := grows, entered, table,
       issuer := fun fresh => fresh.issue_issue rfl rfl rfl rfl, occurrenceOrdinals := rfl, scopeMap := rfl,
@@ -414,7 +415,7 @@ theorem enterScope_wellFormed {frame : Bool} {s : State} (formed : WellFormed pr
       slotsFrom := fun _ _ held => entered_slots held,
       variables := rfl, occurrenceMap := rfl, itemMap := ⟨rfl, rfl⟩, tokens := rfl, signals := rfl, activations := rfl, journal := rfl, transitions := rfl, started := rfl, ended := rfl, status := rfl, failure := rfl,
       instanceId := rfl, slots := .same rfl, instanceSlots := fun _ _ => rfl,
-      instanceKeys := fun _ _ found => .inl found } busy reach formed.tokensIn owners formed.holders
+      instanceKeys := fun _ _ found => .inl found } busy busyCompact reach formed.tokensIn owners formed.holders
       formed.retainedIn formed.resumes
     called formed.triggers stands (ScopeOccurrenceId.parent?_child _ _ _) ownerBegun fun _ none => nomatch none
 
@@ -515,10 +516,11 @@ theorem enterCalled_wellFormed {s : State} (formed : WellFormed program s) (call
       (by simp [enterCalled_eq _ _ _ _ _]))
     (by rw [enterCalled_eq _ _ _ _ _]; exact getElem?_insert_insert_first _ _ _ _ _)
   have busy := enterCalled_busy formed.busy formed.distinct.scopesKeyed called call variables definition businessKey
+  have busyCompact := enterCalled_busyCompact formed.busyCompact called call variables definition businessKey
   have reach := enterCalled_reach formed.reach formed.distinct.scopesKeyed called call variables definition businessKey
   have owners := enterCalled_owners formed.owners called call variables definition businessKey
   have indexed := enterCalled_called formed.called formed.distinct.scopesKeyed called call variables definition businessKey
-  rw [enterCalled_eq _ _ _ _ _] at grows entered busy reach owners indexed ⊢
+  rw [enterCalled_eq _ _ _ _ _] at grows entered busy busyCompact reach owners indexed ⊢
   exact Enters.wellFormed (entry := { id := call.scope.child call.element (.fresh s.issuing s.issueNext), element := some call.element, position := .fresh s.issuing (s.issueNext + 1), occurrence := some call.id, calledInstance := some ((s.instanceOf call.scope).calledBy (called.publicId call.element) call.activation) }) formed {
       unissued := entered_unissued call.scope call.element formed.issuer.next, freshId := by simp, scopeGrows := grows,
       entered,
@@ -540,7 +542,7 @@ theorem enterCalled_wellFormed {s : State} (formed : WellFormed program s) (call
         split at found
         · rename_i same
           exact .inr same.symm
-        · exact .inl found } busy reach formed.tokensIn owners formed.holders
+        · exact .inl found } busy busyCompact reach formed.tokensIn owners formed.holders
       formed.retainedIn formed.resumes indexed formed.triggers stands
     (ScopeOccurrenceId.parent?_child _ _ _) (fun id named => ⟨call, member, Option.some.inj named, begun, rfl⟩)
     fun name same => by
@@ -758,9 +760,10 @@ theorem deferBegins_wellFormed {s : State} (formed : WellFormed program s) {requ
   have keys : key (s.deferBegins requests) = key s := funext fun _ =>
     key_congr (instanceOf_congr (s := s) (t := s.deferBegins requests) (by rw [deferBegins_eq]) (by rw [deferBegins_eq]) _)
   have busy := deferBegins_busy formed.busy requests
+  have busyCompact := deferBegins_busyCompact formed.busyCompact requests
   have reach := deferBegins_reach formed.reach requests
-  rw [deferBegins_eq] at tokens queued keys busy reach ⊢
-  generalize (requests.map Token.begin).reverse = added at fresh housed tokens queued keys busy reach ⊢
+  rw [deferBegins_eq] at tokens queued keys busy busyCompact reach ⊢
+  generalize (requests.map Token.begin).reverse = added at fresh housed tokens queued keys busy busyCompact reach ⊢
   refine {
   claimed := ?claimed
   issued := ⟨formed.issued.occurrences, (fun item member => formed.issued.items item (items_same member rfl)), formed.issued.scopes,
@@ -799,7 +802,7 @@ theorem deferBegins_wellFormed {s : State} (formed : WellFormed program s) {requ
   exits := formed.exits.same rfl rfl rfl, resumesEvent := formed.resumesEvent.same rfl rfl
   raises := formed.raises.same rfl rfl rfl rfl rfl rfl
   issuer := formed.issuer.same rfl rfl rfl rfl
-  busy := busy, tokensIn := formed.tokensIn
+  busy := busy, busyCompact := busyCompact, tokensIn := formed.tokensIn
   owners := formed.owners, attached := formed.attached
   elements := formed.elements
   holders := formed.holders, retainedIn := formed.retainedIn, resumes := formed.resumes

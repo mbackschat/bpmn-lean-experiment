@@ -512,7 +512,7 @@ theorem Begins.wellFormed {before after : State} {request : BeginRequest} {role 
     (roled : ((program.element? request.element).bind (·.event?)).isSome = true → role = .element ∨ role = .job)
     (bodied : role = .multiInstanceBody →
       (((program.element? request.element).bind (·.envelope?)).bind (·.multiInstance)).isSome = true)
-    (covered : BeginCovered before request) (busy : BusyCounted after) (reach : ReachCounted after)
+    (covered : BeginCovered before request) (busy : BusyCounted after) (busyCompact : BusyCompact after) (reach : ReachCounted after)
     (refs : KeysApart (key before) after.occurrenceMap → RefsBy (key before) after.refs after.occurrenceMap) :
     WellFormed program after := by
   have keys : ∀ occurrence, key after occurrence = key before occurrence := fun _ => key_congr (begins.instances _)
@@ -597,7 +597,7 @@ theorem Begins.wellFormed {before after : State} {request : BeginRequest} {role 
       exact keyNew occurrence member differs.1 differs.2
   refine ⟨?issued, ?distinct, ?startedOnce, ?activations, ?reservations, ?owned, ?rooted,
     ?failure, ?queue, ?counted, ?occurrencesCounted, ?ownedBelow, ?claimed, ?settled, ?attachedReserved, ?typed,
-    ?worked, ?roles, ?raises, ?bodyRoles, ?itemRoles, ?issuer, ?busy, ?tokensIn, ?owners, ?attached, ?elements, ?holders,
+    ?worked, ?roles, ?raises, ?bodyRoles, ?itemRoles, ?issuer, ?busy, ?busyCompact, ?tokensIn, ?owners, ?attached, ?elements, ?holders,
     ?retainedIn, ?resumes, ?reach, ?called, ?refs, ?triggers, ?parkedTargets, ?parkedArrived, ?parkedIndexed, ?rounds, ?queues, ?covered, ?sited, ?stagedItems, ?startsPlaced, ?instancesStand, ?exits, ?resumesEvent⟩
   case startsPlaced =>
     exact formed.startsPlaced.congr begins.scopeMap (by rw [begins.slots]) fun _ member => items_same member begins.itemMap.1
@@ -889,6 +889,7 @@ theorem Begins.wellFormed {before after : State} {request : BeginRequest} {role 
   -- No open item waits on the begun occurrence, as for `AttachedReserved`.
   case issuer => exact begins.issuer formed.issuer
   case busy => exact busy
+  case busyCompact => exact busyCompact
   case holders => exact begins.slots ▸ formed.holders
   case retainedIn => exact begins.slots ▸ formed.retainedIn
   case resumes => exact begins.slots ▸ formed.resumes

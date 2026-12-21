@@ -1016,7 +1016,7 @@ belong to scope occurrences that stand, and its busy index counts it: narrowing 
 writer that dropped them unmarks (`Kernel.Laws.State.BusyIndex`, `Kernel.Laws.State.ReachKept`). -/
 theorem WellFormed.reshape {before after : State} (formed : WellFormed program before) (narrows : Narrows before after)
     (once : StartedOnce after) (located : ∀ x ∈ after.variables, x ∈ scopeIds after) (busy : BusyCounted after)
-    (reach : ReachCounted after) : WellFormed program after := by
+    (busyCompact : BusyCompact after) (reach : ReachCounted after) : WellFormed program after := by
   have keys : ∀ occurrence, key after occurrence = key before occurrence := fun _ => key_congr (narrows.instances _)
   have items : itemList after.openItems ⊆ itemList before.openItems := by exact narrows.items.subset
   have grows : ScopeGrows before after :=
@@ -1085,6 +1085,7 @@ theorem WellFormed.reshape {before after : State} (formed : WellFormed program b
   issued := issuedAfter
   issuer := issuer
   busy := busy
+  busyCompact := busyCompact
   tokensIn := narrows.tokensIn formed.tokensIn
   owners := by rw [OwnersIndexed, narrows.owners, narrows.scopeMap]; exact formed.owners
   attached := narrows.attached formed.attached
@@ -1155,15 +1156,16 @@ theorem WellFormed.reshape {before after : State} (formed : WellFormed program b
 twice. -/
 theorem WellFormed.narrow {before after : State} (formed : WellFormed program before) (narrows : Narrows before after)
     (variables : after.variables = before.variables) (once : StartedOnce after) (busy : BusyCounted after)
-    (reach : ReachCounted after) : WellFormed program after :=
-  formed.reshape narrows once (by simpa only [variables, scopeIds, narrows.scopes, List.mem_map] using formed.owned.variableScopes) busy reach
+    (busyCompact : BusyCompact after) (reach : ReachCounted after) : WellFormed program after :=
+  formed.reshape narrows once (by simpa only [variables, scopeIds, narrows.scopes, List.mem_map] using formed.owned.variableScopes) busy
+    busyCompact reach
 
 /-- Start facts that are a permutation of a well-formed state's, with nothing else but the journal and the draft
 changed, keep it well-formed. -/
 theorem WellFormed.permuted {before after : State} (formed : WellFormed program before) (narrows : Narrows before after)
     (variables : after.variables = before.variables) (perm : (starts after).Perm (starts before)) (busy : BusyCounted after)
-    (reach : ReachCounted after) : WellFormed program after :=
-  formed.narrow narrows variables ((perm.map _).nodup_iff.mpr formed.startedOnce) busy reach
+    (busyCompact : BusyCompact after) (reach : ReachCounted after) : WellFormed program after :=
+  formed.narrow narrows variables ((perm.map _).nodup_iff.mpr formed.startedOnce) busy busyCompact reach
 
 /-- A well-formed state with its status and failure changed together stays well-formed; changing them keeps every
 process instance (`Laws.State`). -/
@@ -1176,7 +1178,7 @@ theorem WellFormed.withStatus {s : State} (formed : WellFormed program s) {statu
       instances := instances,
       recorded := fun _ => recorded, items := .refl _, tokens := .refl _, signals := .refl _, starts := fun _ => id,
       slots := .same rfl, issued := rfl, issuing := rfl, issueNext := rfl } rfl
-    formed.startedOnce busy reach
+    formed.startedOnce busy formed.busyCompact reach
 
 /-- What `WellFormed` reads besides the variable sets: `setVariable` and `removeVariable` keep all of it. -/
 structure SameButVariables (before after : State) : Prop where
@@ -1245,6 +1247,7 @@ theorem WellFormed.ofVariables {before after : State} (formed : WellFormed progr
       attached := fun held => by rw [same.attached, same.items]; exact held,
       elements := fun held => by rw [same.elements, same.items]; exact held
       queues := fun keyed => keyed.ofKept same.queues same.outboxes same.transitions }
-    (by simpa only [StartedOnce, starts, same.transitions, same.draft, List.map_append] using formed.startedOnce) located busy reach
+    (by simpa only [StartedOnce, starts, same.transitions, same.draft, List.map_append] using formed.startedOnce) located busy
+    (formed.busyCompact.frame same.busyCount) reach
 
 end Kernel.Laws.State

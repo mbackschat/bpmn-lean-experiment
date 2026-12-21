@@ -57,6 +57,16 @@ theorem renameState_busy (covers : RenameCovers r p c s) (counted : BusyCounted 
   simp only [List.map_eq_flatMap] at pa he ⊢
   omega
 
+/-- The renaming keeps the busy index compact: it recounts it, or moves it by marks and unmarks. -/
+theorem renameState_busyCompact (compact : BusyCompact s) : BusyCompact (renameState r p c s) := by
+  cases bulk : bulkRename s
+  case true =>
+    obtain ⟨renamed, made⟩ := renameState_recounted r p c bulk
+    rw [made]
+    exact (BusyCompact.recount renamed).frame rfl
+  obtain ⟨index, -⟩ := renameState_indexes r p c bulk
+  exact compact.shift _ _ index
+
 /-- **The renaming keeps the reach index counted** wherever the touched keys cover the state. -/
 theorem renameState_reach (covers : RenameCovers r p c s) (counted : ReachCounted s) : ReachCounted (renameState r p c s) := by
   cases bulk : bulkRename s

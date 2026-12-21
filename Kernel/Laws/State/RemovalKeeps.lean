@@ -185,7 +185,7 @@ theorem leaveChild_wellFormed {s : State} (formed : WellFormed program s) {child
   obtain ⟨n, depth⟩ := (formed.rooted.2.2 child member).depth
   obtain ⟨_, _, parentDepth⟩ := Depth.parent formed member link depth
   obtain ⟨entry, inside, named⟩ := List.mem_map.mp (parentDepth.present formed)
-  refine ⟨left.wellFormed formed present notRoot (leaveScope_busy formed.busy formed.tokensIn formed.rangeKeyed child.id) (leaveScope_indexed formed.holders child.id) (leaveScope_retainedIn formed.retainedIn child.id)
+  refine ⟨left.wellFormed formed present notRoot (leaveScope_busy formed.busy formed.tokensIn formed.rangeKeyed child.id) (leaveScope_busyCompact formed.busyCompact formed.rangeKeyed child.id) (leaveScope_indexed formed.holders child.id) (leaveScope_retainedIn formed.retainedIn child.id)
         (leaveScope_tokensIn formed.tokensIn child.id) (leaveScope_owners formed.rangeKeyed formed.owners child.id)
         (leaveScope_attached formed.rangeKeyed formed.attached child.id)
         (leaveScope_elements formed.rangeKeyed formed.elements child.id) (leaveScope_resumes formed.resumes child.id)
@@ -224,16 +224,17 @@ theorem withoutRecord_wellFormed {s : State} (formed : WellFormed program s) {id
       rw [withoutRecord_eq] at member ⊢
       exact getD_erase_ne ((mem_occurrenceList_erase formed.distinct.occurrencesKeyed).mp member).2
   have busy := withoutRecord_busy formed.busy formed.distinct.occurrencesKeyed id
+  have busyCompact := withoutRecord_busyCompact formed.busyCompact formed.distinct.occurrencesKeyed id
   have reach := withoutRecord_reach formed.reach id
   have refs := withoutRecord_refs formed.refs formed.distinct.apart id
-  rw [withoutRecord_eq] at kept ordinals busy reach refs ⊢
+  rw [withoutRecord_eq] at kept ordinals busy busyCompact reach refs ⊢
   refine Prunes.wellFormed formed {
       scopeMap := rfl, scopeOrdinals := rfl, instances := instanceOf_congr rfl rfl,
       occurrencesSub := Keyed.Sub.erase _ _, occurrences := by
         simpa only [withoutRecord_eq, occurrences_eq] using withoutRecord_occurrences_sublist s id, items := ItemsSub.refl _, ordinals := ordinals, tokens := rfl, signals := rfl, variables := rfl,
       activations := rfl, occurrenceGrows := .refl _, journal := rfl, transitions := rfl, started := rfl, status := rfl, failure := rfl,
       slots := rfl, issued := rfl, issuing := rfl, issueNext := rfl, waited := fun item member occurrence inside link => ?_,
-      owners := fun entry member occurrence inside owned => ?_ } busy formed.attached formed.elements reach refs
+      owners := fun entry member occurrence inside owned => ?_ } busy busyCompact formed.attached formed.elements reach refs
   · refine kept occurrence inside fun same => ?_
     rcases link with waits | hangs
     · exact (free item (items_same member rfl)).1 (waits ▸ same)
@@ -286,7 +287,7 @@ private theorem leaveOwned {id : OccurrenceId} {record : Occurrence} :
         · exact absurd (.refl _) away
         · exact later
     obtain ⟨commutes, kept, stands, rest⟩ := ih (t.leaveScope le first.id)
-      (left.wellFormed formed present notRoot (leaveScope_busy formed.busy formed.tokensIn formed.rangeKeyed first.id) (leaveScope_indexed formed.holders first.id) (leaveScope_retainedIn formed.retainedIn first.id)
+      (left.wellFormed formed present notRoot (leaveScope_busy formed.busy formed.tokensIn formed.rangeKeyed first.id) (leaveScope_busyCompact formed.busyCompact formed.rangeKeyed first.id) (leaveScope_indexed formed.holders first.id) (leaveScope_retainedIn formed.retainedIn first.id)
         (leaveScope_tokensIn formed.tokensIn first.id) (leaveScope_owners formed.rangeKeyed formed.owners first.id)
         (leaveScope_attached formed.rangeKeyed formed.attached first.id)
         (leaveScope_elements formed.rangeKeyed formed.elements first.id) (leaveScope_resumes formed.resumes first.id)
@@ -313,7 +314,7 @@ theorem reports_wellFormed {s : State} (formed : WellFormed program s) (reports 
   formed.narrow {
       scopeMap := rfl, scopeOrdinals := rfl, occurrenceMap := rfl, activations := rfl, occurrenceOrdinals := rfl,
       instances := fun _ => by apply instanceOf_congr <;> rfl, recorded := id, items := .refl _, tokens := .refl _,
-      signals := .refl _, starts := fun _ => id, slots := .same rfl, issued := rfl, issuing := rfl, issueNext := rfl } rfl formed.startedOnce (formed.busy.frame rfl (busyScopes_congr rfl rfl rfl rfl rfl)) (formed.reach.kept rfl rfl rfl rfl rfl rfl)
+      signals := .refl _, starts := fun _ => id, slots := .same rfl, issued := rfl, issuing := rfl, issueNext := rfl } rfl formed.startedOnce (formed.busy.frame rfl (busyScopes_congr rfl rfl rfl rfl rfl)) formed.busyCompact (formed.reach.kept rfl rfl rfl rfl rfl rfl)
 
 /-- Removing an occurrence on which no item waits or hangs keeps a state well-formed and leaves its scope occurrence
 standing. -/
@@ -398,7 +399,7 @@ theorem removeOccurrence_kept {P : State → Prop} {s : State} {id : OccurrenceI
           · exact absurd (.refl _) away
           · exact later
       obtain ⟨commutes, kept, none⟩ := ih (t.leaveScope le first.id)
-        (left.wellFormed formed present notRoot (leaveScope_busy formed.busy formed.tokensIn formed.rangeKeyed first.id)
+        (left.wellFormed formed present notRoot (leaveScope_busy formed.busy formed.tokensIn formed.rangeKeyed first.id) (leaveScope_busyCompact formed.busyCompact formed.rangeKeyed first.id)
         (leaveScope_indexed formed.holders first.id) (leaveScope_retainedIn formed.retainedIn first.id) (leaveScope_tokensIn formed.tokensIn first.id)
         (leaveScope_owners formed.rangeKeyed formed.owners first.id)
         (leaveScope_attached formed.rangeKeyed formed.attached first.id)
@@ -432,17 +433,18 @@ theorem removeOccurrence_kept {P : State → Prop} {s : State} {id : OccurrenceI
 reservation hosts no item and owns no scope occurrence, so what stays refers only to occurrences that stay. -/
 theorem disarm_wellFormed {s : State} (formed : WellFormed program s) (host : OccurrenceId) : WellFormed program (s.disarm host) := by
   have busy := disarm_busy formed.busy formed.rangeKeyed formed.attached host
+  have busyCompact := disarm_busyCompact formed.busyCompact formed.rangeKeyed formed.attached host
   have reach := disarm_reach formed.reach formed.rangeKeyed formed.attached host
   have attached := disarm_attached formed.rangeKeyed formed.attached host
   have elements := disarm_elements formed.rangeKeyed formed.attached formed.elements host
   have refs := disarm_refs formed.refs formed.distinct.apart host
-  rw [disarm_eq formed.rangeKeyed formed.attached] at busy reach attached elements refs ⊢
+  rw [disarm_eq formed.rangeKeyed formed.attached] at busy busyCompact reach attached elements refs ⊢
   refine Prunes.wellFormed formed {
       scopeMap := rfl, scopeOrdinals := rfl, instances := instanceOf_congr rfl rfl,
       occurrencesSub := OccurrencesSub.filter _ _, occurrences := occurrenceList_filter_val_sublist _ _, items := ItemsSub.filter _ _, ordinals := fun occurrence member => getD_filter_keep fun _ => ?_, tokens := rfl,
       signals := rfl, variables := rfl, activations := rfl, occurrenceGrows := .refl _, journal := rfl, transitions := rfl, started := rfl,
       status := rfl, failure := rfl, slots := rfl, issued := rfl, issuing := rfl, issueNext := rfl, waited := fun item member occurrence inside link => ?_,
-      owners := fun entry _ occurrence inside owned => ?_ } busy attached elements reach refs
+      owners := fun entry _ occurrence inside owned => ?_ } busy busyCompact attached elements reach refs
   · obtain ⟨present, kept⟩ := mem_occurrenceList_filter_val.mp member
     simp only [Bool.not_eq_eq_eq_not, Bool.not_true, List.any_eq_false, Bool.and_eq_true, beq_iff_eq]
     rintro other held ⟨⟨same, unbegun⟩, attached⟩
@@ -495,7 +497,7 @@ theorem withdrawAll : ∀ (scopes : List ScopeOccurrence) (t : State), WellForme
           elements := fun _ => by
             have a := withdrawInside_elements formed.rangeKeyed formed.elements first.id
             rw [withdrawInside_eq] at a; exact a } rfl formed.startedOnce
-        (by have b := withdrawInside_busy formed.busy formed.rangeKeyed first.id; rw [withdrawInside_eq] at b; exact b)
+        (by have b := withdrawInside_busy formed.busy formed.rangeKeyed first.id; rw [withdrawInside_eq] at b; exact b) (by have c := withdrawInside_busyCompact formed.busyCompact formed.rangeKeyed first.id; rw [withdrawInside_eq] at c; exact c)
         (by have r := withdrawInside_reach formed.reach formed.rangeKeyed first.id; rw [withdrawInside_eq] at r; exact r)
     obtain ⟨kept, fewer, same⟩ := withdrawAll rest _ step
     refine ⟨kept, ItemsSub.trans ?_ fewer, same.trans ?_⟩
@@ -510,7 +512,7 @@ theorem draftEnds_wellFormed {s : State} (formed : WellFormed program s) (ended 
       scopeMap := rfl, scopeOrdinals := rfl, occurrenceMap := rfl, activations := rfl, occurrenceOrdinals := rfl, instances := instanceOf_congr rfl rfl,
       recorded := id, items := .refl _, tokens := .refl _, signals := .refl _, starts := fun _ => id,
       slots := .same rfl, issued := rfl, issuing := rfl, issueNext := rfl }
-    rfl formed.startedOnce (formed.busy.frame rfl (busyScopes_congr rfl rfl rfl rfl rfl)) (formed.reach.kept rfl rfl rfl rfl rfl rfl)
+    rfl formed.startedOnce (formed.busy.frame rfl (busyScopes_congr rfl rfl rfl rfl rfl)) formed.busyCompact (formed.reach.kept rfl rfl rfl rfl rfl rfl)
 
 /-- Marking an occurrence whose end listeners raised keeps a state well-formed: no invariant reads `State.endRaised`. -/
 theorem markEndRaised_wellFormed {s : State} (formed : WellFormed program s) (occurrence : OccurrenceId) :
@@ -520,7 +522,7 @@ theorem markEndRaised_wellFormed {s : State} (formed : WellFormed program s) (oc
       scopeMap := rfl, scopeOrdinals := rfl, occurrenceMap := rfl, activations := rfl, occurrenceOrdinals := rfl, instances := instanceOf_congr rfl rfl,
       recorded := id, items := .refl _, tokens := .refl _, signals := .refl _, starts := fun _ => id,
       slots := .same rfl, issued := rfl, issuing := rfl, issueNext := rfl }
-    rfl formed.startedOnce (formed.busy.frame rfl (busyScopes_congr rfl rfl rfl rfl rfl)) (formed.reach.kept rfl rfl rfl rfl rfl rfl)
+    rfl formed.startedOnce (formed.busy.frame rfl (busyScopes_congr rfl rfl rfl rfl rfl)) formed.busyCompact (formed.reach.kept rfl rfl rfl rfl rfl rfl)
 
 /-- Rewriting the removed frames keeps a state well-formed: no invariant reads `Draft.frames`. -/
 theorem rewriteFrames_wellFormed {s : State} (formed : WellFormed program s) (chain : List RemovedFrame) :
@@ -530,7 +532,7 @@ theorem rewriteFrames_wellFormed {s : State} (formed : WellFormed program s) (ch
       scopeMap := rfl, scopeOrdinals := rfl, occurrenceMap := rfl, activations := rfl, occurrenceOrdinals := rfl, instances := instanceOf_congr rfl rfl,
       recorded := id, items := .refl _, tokens := .refl _, signals := .refl _, starts := fun _ => id,
       slots := .same rfl, issued := rfl, issuing := rfl, issueNext := rfl }
-    rfl formed.startedOnce (formed.busy.frame rfl (busyScopes_congr rfl rfl rfl rfl rfl)) (formed.reach.kept rfl rfl rfl rfl rfl rfl)
+    rfl formed.startedOnce (formed.busy.frame rfl (busyScopes_congr rfl rfl rfl rfl rfl)) formed.busyCompact (formed.reach.kept rfl rfl rfl rfl rfl rfl)
 
 /-- Cancelling an occurrence keeps a state well-formed: its items and the subscriptions on it are withdrawn first, so
 its record goes with nothing left waiting for it or hanging on it. -/

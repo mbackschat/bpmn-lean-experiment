@@ -156,6 +156,7 @@ theorem initial_wellFormed (instanceId : String) (variables : List (String × Va
   raises := by simp only [RaisesSound, allSignals, initial_eq, Keyed.toList_empty, List.map_nil, List.append_nil,
       List.not_mem_nil, false_implies, implies_true]
   busy := initial_busy instanceId variables businessKey
+  busyCompact := initial_busyCompact instanceId variables businessKey
   holders := fun _ _ => by simp only [initial_eq, Std.ExtTreeMap.getD_empty, Std.ExtTreeMap.not_mem_empty,
       not_false_eq_true, getElem?_neg, reduceCtorEq, false_and, exists_false]
   retainedIn := by rw [initial_eq]; exact RetainedIndexedBy.empty

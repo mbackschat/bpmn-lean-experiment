@@ -569,6 +569,157 @@ theorem removeOccurrence_busy {s : State} (counted : BusyCounted s) (indexed : T
 
 end Clearing
 
+/-! ## Compactness by each owner primitive
+
+Each primitive moves the index by marks and unmarks alone (`BusyCompact.shift`), the same moves its count law names. -/
+
+theorem SameButVariables.busyCompact {s t : State} (same : SameButVariables s t) (compact : BusyCompact s) : BusyCompact t :=
+  compact.frame same.busyCount
+
+theorem emit_busyCompact {s : State} (compact : BusyCompact s) (flows : List FlowId) (scope : ScopeOccurrenceId)
+    (source : Option FlowSource) : BusyCompact (s.emit flows scope source) :=
+  compact.shift ((flows.map (Token.flow · scope source)).map (·.busyScope)) [] (by rw [emit_eq, busyUnmark_nil])
+
+theorem deferBegins_busyCompact {s : State} (compact : BusyCompact s) (requests : List BeginRequest) :
+    BusyCompact (s.deferBegins requests) :=
+  compact.shift (((requests.map Token.begin).reverse).map (·.busyScope)) [] (by rw [deferBegins_eq, busyUnmark_nil])
+
+theorem closeItem_busyCompact {s : State} (compact : BusyCompact s) (id : ItemKey) : BusyCompact (s.closeItem id) :=
+  compact.shift [] ((s.openItems[id]?).toList.flatMap OpenItem.busy) (by rw [closeItem_eq, busyMark_nil])
+
+theorem closeOwnItems_busyCompact {s : State} (compact : BusyCompact s) (keyed : KeyedBy s.openItems) (id : OccurrenceId) :
+    BusyCompact (s.closeOwnItems id) :=
+  compact.shift [] (((itemList s.openItems).filter (·.id.occurrence == id)).flatMap OpenItem.busy)
+    (by rw [closeOwnItems_eq _ _ keyed, busyMark_nil])
+
+theorem putItem_busyCompact {s : State} (compact : BusyCompact s) (item : OpenItem) (occurrence : Occurrence) :
+    BusyCompact (s.putItem item occurrence) :=
+  compact.shift item.busy ((s.openItems[item.id]?).toList.flatMap OpenItem.busy) (by rw [putItem_eq])
+
+theorem park_busyCompact {s : State} (compact : BusyCompact s) (waiting : Parked) : BusyCompact (s.park waiting) :=
+  compact.shift [waiting.occurrence.scope] ((s.slots.parkedMap[waiting.occurrence]?).toList.map fun _ => waiting.occurrence.scope)
+    (by rw [park_eq])
+
+theorem unpark_busyCompact {s : State} (compact : BusyCompact s) (consumed : List Parked) : BusyCompact (s.unpark consumed) :=
+  compact.shift [] ((State.unparkedOf s.slots.parkedMap consumed).map (·.occurrence.scope)) (by rw [unpark_eq, busyMark_nil])
+
+theorem BusyCompact.recount (t : State) : BusyCompact { t with busyCount := busyMark ∅ t.busyScopes } :=
+  countMark_noZero (fun _ => by simp) t.busyScopes
+
+theorem take_busyCompact {s : State} (compact : BusyCompact s) (unit : UnitKey) (reports : IdleReports) (index : TokenIndex)
+    (reach : ReachIndex) (reached : List ScopeOccurrenceId) :
+    BusyCompact { s with queuedTokens := s.queuedTokens.erase unit, idled := reports, tokensIn := index, reachIn := reach, reporting := reached
+                         busyCount := busyUnmark s.busyCount ((s.queuedTokens[unit]?).toList.map (·.busyScope)) } :=
+  compact.shift [] ((s.queuedTokens[unit]?).toList.map (·.busyScope)) (by rw [busyMark_nil])
+
+theorem unqueueAll_busyCompact {s t : State} (compact : BusyCompact s)
+    (index : t.busyCount = busyUnmark s.busyCount ((s.allTokens.take s.queuedTokens.size).map (·.busyScope))) :
+    BusyCompact t :=
+  compact.shift [] _ (by rw [index, busyMark_nil])
+
+theorem putOccurrence_busyCompact {s : State} (compact : BusyCompact s) (occurrence : Occurrence) :
+    BusyCompact { s with occurrenceMap := s.occurrenceMap.insert occurrence.id occurrence, busyCount := s.busyPut occurrence } :=
+  compact.shift occurrence.busy ((s.occurrenceMap[occurrence.id]?).toList.flatMap Occurrence.busy) (busyPut_def s occurrence)
+
+theorem enterScope_busyCompact {frame : Bool} {s : State} (compact : BusyCompact s) (element : ElementId)
+    (parent : ScopeOccurrenceId) (locals : List (String × Value)) (occurrence : Option OccurrenceId) :
+    BusyCompact (s.enterScope element parent locals occurrence frame).1 := by
+  rw [enterScope_eq]
+  exact compact.shift _ _ rfl
+
+theorem putHeld_busyCompact {s : State} (compact : BusyCompact s) (occurrence : Occurrence) : BusyCompact (s.putHeld occurrence) :=
+  compact.shift [occurrence.scope] (((s.slots.heldMap[occurrence.id]?).map (·.scope)).toList) (by rw [putHeld_eq])
+
+theorem disarm_busyCompact {s : State} (compact : BusyCompact s) (ready : RangeKeyed s) (indexed : AttachedIndexed s)
+    (host : OccurrenceId) : BusyCompact (s.disarm host) :=
+  compact.shift [] (((itemList s.openItems).filter (·.attachedTo == some host)).flatMap OpenItem.busy)
+    (by rw [disarm_eq ready indexed, busyMark_nil])
+
+theorem withdrawInside_busyCompact {s : State} (compact : BusyCompact s) (ready : RangeKeyed s) (scope : ScopeOccurrenceId) :
+    BusyCompact (s.withdrawInside scope) :=
+  compact.shift [] (((itemList s.openItems).filter fun item => (s.inside scope).contains item.scope).flatMap OpenItem.busy)
+    (by rw [withdrawInside_eq_of ready, busyMark_nil])
+
+theorem withoutRecord_busyCompact {s : State} (compact : BusyCompact s) (keyed : OccurrencesKeyed s.occurrenceMap) (id : OccurrenceId) :
+    BusyCompact (s.withoutRecord id) :=
+  compact.shift [] ((s.occurrences.filter fun (other : Occurrence) => other.id == id).flatMap Occurrence.busy)
+    (by rw [withoutRecord_eq_filter keyed, busyMark_nil])
+
+theorem takeToken_busyCompact {s : State} (compact : BusyCompact s) (unit : UnitKey) : BusyCompact (s.takeToken unit) := by
+  rw [takeToken_eq]
+  exact take_busyCompact compact unit _ _ _ _
+
+theorem queueBatch_busyCompact {s : State} (compact : BusyCompact s) (unit : UnitKey) (grouped : Nat → Option UnitKey) :
+    BusyCompact (s.queueBatch unit grouped) :=
+  compact.shift [] ((s.batchTokens.zipIdx.filterMap fun (entry : Token × Nat) =>
+    s.queuedTokens[unit.tokenUnit entry.2]?).map (·.busyScope)) (by rw [queueBatch_grouped_eq, List.map_filterMap, busyMark_nil])
+
+theorem beginOccurrence_busyCompact {s : State} (compact : BusyCompact s) (keyed : OccurrencesKeyed s.occurrenceMap)
+    (request : BeginRequest) (role : ActivationRole) (sourceType : String) :
+    BusyCompact (s.beginOccurrence request role sourceType).1 := by
+  obtain ⟨base, issued, placed⟩ := beginOccurrence_placed s request role sourceType
+  obtain ⟨issueNext, draft, based, made⟩ := placed
+  have based' : BusyCompact base := by
+    rcases based with rfl | ⟨id, rfl⟩
+    · exact compact
+    · have busy := withoutRecord_busyCompact compact keyed id
+      rw [withoutRecord_eq] at busy
+      exact busy.frame rfl
+  rw [made]
+  exact (putOccurrence_busyCompact based' _).frame rfl
+
+theorem enterCalled_busyCompact {s : State} (compact : BusyCompact s) (program : Program)
+    (call : Occurrence) (variables : List (String × Value)) (definition : DefinitionRef) (businessKey : Option String) :
+    BusyCompact (s.enterCalled program call variables definition businessKey).1 := by
+  rw [enterCalled_eq]
+  exact compact.shift _ _ rfl
+
+theorem initial_busyCompact (instanceId : String) (variables : List (String × Value)) (businessKey : Option String) :
+    BusyCompact (State.initial instanceId variables businessKey) := by
+  rw [initial_eq]
+  intro x
+  simp
+
+theorem Reserves.busyCompact {before after : State} {element : ElementId} {scope : ScopeOccurrenceId} {reserved : Occurrence}
+    (compact : BusyCompact before) {counter : ActivationRole} {continuation : Continuation} {released : Option FlowSource}
+    (reserves : Reserves before after element scope reserved counter continuation released) : BusyCompact after :=
+  compact.shift [] [] (by rw [reserves.busyCount, busyMark_nil, busyUnmark_nil])
+
+theorem startReserved_busyCompact {s : State} (compact : BusyCompact s) (occurrence : Occurrence) (sourceType : String) :
+    BusyCompact (s.startReserved occurrence sourceType).1 := by
+  cases begun : occurrence.begun
+  · obtain ⟨draft, made⟩ := startReserved_placed s occurrence sourceType begun
+    rw [made]
+    exact (putOccurrence_busyCompact compact _).frame rfl
+  · rw [startReserved_begun s sourceType begun]
+    exact compact
+
+section ClearingCompact
+
+variable {le : Issue → Issue → Bool}
+
+theorem clearInside_busyCompact {s : State} (compact : BusyCompact s) (ready : RangeKeyed s)
+    (scope : ScopeOccurrenceId) (keep : List OccurrenceId) : BusyCompact (s.clearInside le scope keep) :=
+  compact.shift [] _ ((clearInside_busyCount (le := le) ready scope keep).trans (by rw [busyMark_nil]))
+
+theorem leaveScope_busyCompact {s : State} (compact : BusyCompact s) (ready : RangeKeyed s)
+    (scope : ScopeOccurrenceId) : BusyCompact (s.leaveScope le scope) :=
+  (clearInside_busyCompact (le := le) compact ready scope []).shift [] _
+    ((leaveScope_busyCount ready.scopes scope).trans (by rw [busyMark_nil]))
+
+theorem leaveAll_busyCompact : ∀ (scopes : List ScopeOccurrence) (t : State), BusyCompact t →
+    RangeKeyed t → BusyCompact (scopes.foldl (fun state entry => state.leaveScope le entry.id) t)
+  | [], _, compact, _ => compact
+  | entry :: rest, _, compact, ready =>
+    leaveAll_busyCompact rest _ (leaveScope_busyCompact compact ready entry.id) (leaveScope_rangeKeyed ready entry.id)
+
+theorem removeOccurrence_busyCompact {s : State} (compact : BusyCompact s) (ready : RangeKeyed s)
+    (id : OccurrenceId) : BusyCompact (s.removeOccurrence le id) := by
+  rw [removeOccurrence_def]
+  exact leaveAll_busyCompact _ _ (withoutRecord_busyCompact compact ready.occurrences id) (withoutRecord_rangeKeyed ready id)
+
+end ClearingCompact
+
 /-- `State.idle` reads the index as the content it summarizes (DC29): where the index counts the busy list, idleness is
 the absence from it. -/
 theorem idle_busyScopes {s : State} (counted : BusyCounted s) (scope : ScopeOccurrenceId) :

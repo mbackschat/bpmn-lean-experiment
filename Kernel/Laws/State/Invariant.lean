@@ -799,6 +799,57 @@ absent, so a reader may take the index for the list. Every writer of a family th
 (`Kernel.Laws.State.BusyIndex`). -/
 def BusyCounted (s : State) : Prop := ∀ scope, s.busyCount.getD scope 0 = s.busyScopes.count scope
 
+/-- The busy index stores no zero: `busyUnmark` erases the entry its last mark leaves, so with `BusyCounted` the index
+is the literal map of `busyScopes`' multiplicities, which a frame law comparing states literally needs
+(`Kernel.Proofs.Concurrency.Equal.Compact`). -/
+def BusyCompact (s : State) : Prop := ∀ scope : ScopeOccurrenceId, s.busyCount[scope]? ≠ some 0
+
+section Compact
+
+variable {κ : Type} [Ord κ] [Std.TransOrd κ]
+
+theorem countMark_noZero {m : TreeMap κ Nat compare} (full : ∀ k : κ, m[k]? ≠ some 0) (keys : List κ) :
+    ∀ k : κ, (countMark m keys)[k]? ≠ some 0 := by
+  induction keys generalizing m with
+  | nil => rwa [countMark_nil]
+  | cons key rest ih =>
+    rw [countMark_cons]
+    refine ih fun x found => ?_
+    rw [Std.ExtTreeMap.getElem?_insert] at found
+    split at found
+    · exact Nat.succ_ne_zero _ (Option.some.inj found)
+    · exact full x found
+
+theorem countUnmark_noZero {m : TreeMap κ Nat compare} (full : ∀ k : κ, m[k]? ≠ some 0) (keys : List κ) :
+    ∀ k : κ, (countUnmark m keys)[k]? ≠ some 0 := by
+  induction keys generalizing m with
+  | nil => rwa [countUnmark_nil]
+  | cons key rest ih =>
+    rw [countUnmark_cons]
+    refine ih fun x found => ?_
+    split at found
+    · rw [Std.ExtTreeMap.getElem?_erase] at found
+      split at found
+      · cases found
+      · exact full x found
+    · rw [Std.ExtTreeMap.getElem?_insert] at found
+      split at found
+      · have := Option.some.inj found
+        omega
+      · exact full x found
+
+end Compact
+
+/-- A writer that leaves the busy index alone keeps it compact. -/
+theorem BusyCompact.frame {s t : State} (compact : BusyCompact s) (index : t.busyCount = s.busyCount) : BusyCompact t :=
+  fun x => by rw [index]; exact compact x
+
+/-- A writer that moves the busy index by marks and unmarks keeps it compact. -/
+theorem BusyCompact.shift {s t : State} (compact : BusyCompact s) (added removed : List ScopeOccurrenceId)
+    (index : t.busyCount = busyUnmark (busyMark s.busyCount added) removed) : BusyCompact t := by
+  rw [BusyCompact, index]
+  exact countUnmark_noZero (countMark_noZero compact added) removed
+
 /-- The called-instance index counts the instances the scope occurrences call (DC21, DC29): each name's count is how
 many standing scope occurrences call it, zero when absent, so the commit's liveness read (`Step.instanceLive`) takes the
 index for the scope occurrences. Every writer of the scope occurrences moves it with them
@@ -966,6 +1017,7 @@ structure WellFormed (program : Program) (s : State) : Prop where
   itemRoles : ItemRoles s
   issuer : IssuerFresh s
   busy : BusyCounted s
+  busyCompact : BusyCompact s
   tokensIn : TokensIndexed s
   owners : OwnersIndexed s
   attached : AttachedIndexed s
