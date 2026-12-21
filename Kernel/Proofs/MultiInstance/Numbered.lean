@@ -609,7 +609,7 @@ theorem NumberedBy.beginInstance {below : Issue → Issue → Prop} {program : P
       rcases inQueue with signal | token
       · rcases List.mem_append.mp signal with keyed | batch
         · obtain ⟨other, found'⟩ := Laws.State.mem_values.mp keyed
-          have empty := Laws.Step.firstBreadth_eq_none.mp none
+          have empty := Laws.Step.firstBreadth_eq_none.mp (none rfl)
           have := Std.ExtTreeMap.mem_toList_iff_getElem?_eq_some.mpr found'
           rw [empty] at this
           cases this

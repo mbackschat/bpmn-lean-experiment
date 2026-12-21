@@ -587,12 +587,19 @@ theorem compact_holders {start : State} {log : RunLog} {s t : State} (ran : comp
   exact renameSlots_keeps HoldersIndexed (fun _ run held => putRun_indexed held run) (fun _ key held => removeRun_indexed held key)
     (fun _ _ runs index _ _ held => by unfold HoldersIndexed at *; rw [runs, index]; exact held) _ indexed
 
+/-- A commit keeps the registry compact: renaming moves the runs through `removeRun` and `putRun` (`moveRuns_keeps`)
+and the retained records' index by `retainedReindex`. -/
 theorem compact_registry {start : State} {log : RunLog} {s t : State} (ran : compactSpec schedule start log s = .ok t)
     (at_ : RegistryCompact s.slots.compensation) : RegistryCompact t.slots.compensation := by
   rcases compact_compensation ran with ⟨-, rfl⟩ | same
   · exact at_
   rw [same]
-  exact renameSlots_registry at_
+  suffices keeps : ∀ r, RegistryCompact (renameSlots r s.slots).compensation from keeps _
+  intro r
+  have moved := moveRuns_keeps RegistryCompact (fun _ run held => held.putRun run) (fun _ key held => held.removeRun key)
+    (touchedRunsOf s.slots.compensation) ((touchedRunsOf s.slots.compensation).map (renameRun r)) at_
+  rw [renameSlots_eq]
+  exact ⟨moved.holders, moved.resumes, moved.triggers, at_.retainedIn.retainedReindex _ _ _⟩
 
 /-- A commit keeps the retained-record index coherent: renaming moves it with the records it moves
 (`renameSlots_retainedIn`). -/

@@ -755,15 +755,6 @@ theorem renameSlots_keeps (P : Compensations → Prop) (put : ∀ c run, P c →
   rw [renameSlots_eq]
   exact reads (slots.compensation.moveRuns _ _) _ rfl rfl rfl rfl (moveRuns_keeps P put remove _ _ holds)
 
-/-- The commit's renaming keeps the registry compact: it moves the runs through `removeRun` and `putRun` and the
-retained records' index by `retainedReindex`. -/
-theorem renameSlots_registry {r : Issue → Issue} {slots : FeatureSlots} (at_ : RegistryCompact slots.compensation) :
-    RegistryCompact (renameSlots r slots).compensation := by
-  have moved := moveRuns_keeps RegistryCompact (fun _ run held => held.putRun run) (fun _ key held => held.removeRun key)
-    (touchedRunsOf slots.compensation) ((touchedRunsOf slots.compensation).map (renameRun r)) at_
-  rw [renameSlots_eq]
-  exact ⟨moved.holders, moved.resumes, moved.triggers, at_.retainedIn.retainedReindex _ _ _⟩
-
 /-- A retained record's completion and record moved by `r`, as the commit moves the records the closure wrote. -/
 abbrev retainedMove (r : Issue → Issue) (completion : Issue) (record : Compensable) : Issue × Compensable :=
   (r completion, renameCompensable r record)

@@ -416,8 +416,7 @@ theorem compensate_keeps {inv : State → Prop} {settled : State → OccurrenceI
       (fun record kept => ?_) fun run member => ⟨run, member, rfl, rfl, fun _ => id⟩)
       (fun record selected => ?_) fun next same => queued next same)
     (fun indexed => Laws.State.startRun_indexed indexed _ _) (fun formed => Laws.State.startRun_retainedIn formed _) (fun counted => Laws.State.startRun_resumes counted _ _)
-    (fun counted => Laws.State.startRun_triggers counted _ _)
-    (fun at_ => ⟨(at_.putRun _).holders, (at_.putRun _).resumes, (at_.putRun _).triggers, at_.retainedIn.retainedReindex _ _ _⟩)
+    (fun counted => Laws.State.startRun_triggers counted _ _) (·.startRun _ _ _)
     ((tabled.put (fun k held found => by
         obtain ⟨member, rfl⟩ := listed k held found
         exact ⟨(tab held member).2.2.1, tab held member⟩)

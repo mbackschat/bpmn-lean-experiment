@@ -431,6 +431,14 @@ theorem RegistryCompact.dropRetainedIn {c : Compensations} (at_ : RegistryCompac
   rw [dropRetainedIn_eq]
   exact ⟨at_.holders, at_.resumes, at_.triggers, at_.retainedIn.retainedReindex _ _ _⟩
 
+/-- Starting a run keeps the registry compact: `putRun` moves the run's indexes and the retained index moves at the
+keys the run takes (`State.startRun`). -/
+theorem RegistryCompact.startRun {c : Compensations} (at_ : RegistryCompact c) (run : CompensationRun)
+    (kept : Records Compensable) (keys : List Issue) {marked : Records Unit} :
+    RegistryCompact { c.putRun run with
+      retained := kept, touchedRetained := marked, retainedIn := retainedReindex c.retainedIn c.retained kept keys } :=
+  ⟨(at_.putRun run).holders, (at_.putRun run).resumes, (at_.putRun run).triggers, at_.retainedIn.retainedReindex _ _ _⟩
+
 /-- Replacing the retained records and moving their index at some keys keeps the registry compact (`State.retain`,
 `State.startRun`, `State.renameSlots`). -/
 theorem RegistryCompact.reindex {c : Compensations} (at_ : RegistryCompact c) (retained : Records Compensable)
