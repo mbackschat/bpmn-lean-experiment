@@ -1282,6 +1282,13 @@ end K5bInd3.EffErr
 #eval s!"eff-err-none: {K5bInd3.EffErr.report (K5bInd3.EffErr.openingOf K5bInd3.EffErr.noneText.1 K5bInd3.EffErr.noneText.2)}"
 #eval s!"ext-def-bnd:  {K5bInd3.EffErr.report (K5bInd3.EffErr.openingOf K5bInd3.EffErr.bndText.1 K5bInd3.EffErr.bndText.2)}"
 #eval s!"injected (hostHolds, facts, alone, facts): {K5bInd3.EffErr.injected K5bInd3.EffErr.opening}"
+-- `eff-err` is admitted, and its schedule
+#eval match Kernel.Codec.parseStrict K5bInd3.EffErr.programText >>= Kernel.Codec.programFromJson with
+  | .ok program => s!"eff-err admission {(Kernel.AdmissionRegistry.admit program).getD "admitted"}, orderInvariant {program.options.branchSchedule matches .orderInvariant}"
+  | .error e => e
+#guard match Kernel.Codec.parseStrict K5bInd3.EffErr.programText >>= Kernel.Codec.programFromJson with
+  | .ok program => (Kernel.AdmissionRegistry.admit program).isNone
+  | .error _ => false
 -- the controls fail the file: each other witness must leave `facts` false, and each injection must break its conjunct
 #guard K5bInd3.EffErr.injected K5bInd3.EffErr.opening == (false, false, false, false)
 #guard K5bInd3.EffErr.agrees (K5bInd3.EffErr.openedOf K5bInd3.EffErr.programText K5bInd3.EffErr.scenarioText)
