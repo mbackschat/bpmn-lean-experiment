@@ -1110,6 +1110,15 @@ theorem registered_returnContinuesCaller : Former.ReturnContinuesCaller Registry
     fun _ _ _ _ none => by
     rw [Laws.Registry.workHooks_calledListen]; exact Laws.Listeners.calledEnd_silent none
 
+/-- Under the registered hooks an effect's raise (`Feature.Work.raiseFrom` with `Data.writeOutputs`, the raise path of
+`Registry.hooks.effectResult`, `Laws.Registry.hooks_effectResult`) queues its raise and nothing else: the writer queues
+nothing (`Laws.Data.writeOutputs_batchSignals`), so `Laws.Work.raiseFrom_queue`'s premise holds (C9). -/
+theorem registered_raiseFrom_queue {ctx : Ctx} {item : OpenItem} {place : Feature.Work.LocalPlace} {code : String}
+    {message : Option String} {variables patch : List (String × Value)} {state after : State}
+    (ran : Feature.Work.raiseFrom Feature.Data.writeOutputs ctx item place code message variables patch state = .ok after) :
+    ∃ event origin, after.batchSignals = state.batchSignals ++ [.raise event origin] :=
+  Laws.Work.raiseFrom_queue (fun wrote => Laws.Data.writeOutputs_batchSignals wrote) ran
+
 /-- A Call installs its evaluated inputs as its called root's variables under the registered hooks. -/
 theorem registered_callInstallsSnapshot : Former.CallInstallsSnapshot Registry.hooks :=
   Former.callInstallsSnapshot Laws.Registry.hooks_enterActivity Laws.Registry.hooks_behaveActivity
