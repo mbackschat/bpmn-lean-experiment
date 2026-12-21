@@ -1667,6 +1667,23 @@ theorem x_local {ctx : Ctx} {request : BeginRequest} {header : Header} {payload 
   exact six.widen (fun c h => .inl (by simpa [xFoot] using h)) (fun c h => by simpa [xFoot] using h)
     fun c h _ => .inl (by simpa [xFoot] using h)
 
+/-- **The handler's begun occurrence stands alone** in a well-formed state it was absent from: no open item waits on it
+and no scope occurrence names it as owner, since the begin writes neither index. -/
+theorem begun_lone {program : Program} {s : State} (formed : Laws.State.WellFormed program s) {ctx : Ctx} {request : BeginRequest}
+    {header : Header} {payload : ActivityPayload} (plain : PlainHandler ctx request header payload) {home : ScopeOccurrenceId}
+    (continued : request.continuation = .compensation home) {type_ : String} {u : UnitKey}
+    (absent : s.occurrenceMap[(⟨request.scope, request.element, .fresh u 0⟩ : OccurrenceId)]? = none) :
+    Lone (begun request type_ (opened u s)).2.id (begun request type_ (opened u s)).1 := by
+  have occ := (begun_stands (type_ := type_) (u := u) plain continued (by simp [Opened, opened]) (opened_absent (u := u) absent)).1
+  have kept : (begun request type_ (opened u s)).1.openItems = s.openItems ∧
+      (begun request type_ (opened u s)).1.scopeMap = s.scopeMap := by
+    rw [begun, beginOccurrence_eq plain.plain]; simp [opened]
+  rw [occ]
+  refine ⟨kept.1 ▸ formed.distinct.items, fun item inside => unwaited formed absent item (kept.1 ▸ inside),
+    fun x entry found => ?_⟩
+  rw [kept.2] at found
+  exact Proofs.Concurrency.ownerless formed absent entry (Laws.State.mem_scopeList.mpr ⟨_, found⟩)
+
 /-! ## The handler unit is local but for its run -/
 
 /-- **The handler unit is its store-free run, then the release's registry writes**: nothing after the release reads or
@@ -2266,6 +2283,7 @@ end K5bStateSquare.Graph
 #print axioms K5bStateSquare.HandlerUnit.begun_local
 #print axioms K5bStateSquare.HandlerUnit.x_local
 #print axioms K5bStateSquare.HandlerUnit.x_localShared
+#print axioms K5bStateSquare.HandlerUnit.begun_lone
 #print axioms K5bStateSquare.Pair.handler_ready_commute
 #print axioms K5bStateSquare.Pair.footprints_apart
 #print axioms K5bStateSquare.Pair.xq_ready
