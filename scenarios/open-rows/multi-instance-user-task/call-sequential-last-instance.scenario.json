@@ -1,11 +1,11 @@
 {
   "kind": "scenario",
-  "id": "multi-instance-write-interrupts-body-sequential-only-instance",
+  "id": "multi-instance-user-task-call-sequential-last-instance",
   "profile": "cibseven-2.2.0",
   "bpmn": {
-    "id": "multi-instance-write-interrupts-body-user-sequential",
-    "relativePath": "scenarios/open-rows/multi-instance-write-interrupts-body/user-sequential.bpmn",
-    "sha256": "2bdc35fa0a64c7b30739d386e914b6700216a21d0acef6fece41c016272adccd",
+    "id": "multi-instance-user-task-call-sequential",
+    "relativePath": "scenarios/open-rows/multi-instance-user-task/call-sequential.bpmn",
+    "sha256": "4933cd4ae9c9b7150ad1e80df0641dbe732037223ee4ffb95910ee26c7fe0f67",
     "sourceOverlay": null
   },
   "stimuli": [
@@ -29,6 +29,10 @@
               {
                 "kind": "integer",
                 "value": 0
+              },
+              {
+                "kind": "integer",
+                "value": 1
               }
             ]
           }
@@ -37,17 +41,38 @@
     },
     {
       "kind": "command",
-      "commandId": "s02-complete-H-1",
+      "commandId": "s02-complete-CU-1",
       "occurrence": {
-        "processInstanceId": "Instance_1",
-        "elementId": "H",
+        "processInstanceId": "call:10:Instance_1:1:H:1",
+        "elementId": "CU",
         "activation": 1
       },
       "action": {
         "kind": "completeUserTask",
         "values": [
           {
-            "name": "flag",
+            "name": "cv",
+            "value": {
+              "kind": "boolean",
+              "value": false
+            }
+          }
+        ]
+      }
+    },
+    {
+      "kind": "command",
+      "commandId": "s03-complete-CU-2",
+      "occurrence": {
+        "processInstanceId": "call:10:Instance_1:1:H:2",
+        "elementId": "CU",
+        "activation": 1
+      },
+      "action": {
+        "kind": "completeUserTask",
+        "values": [
+          {
+            "name": "cv",
             "value": {
               "kind": "boolean",
               "value": true
@@ -70,6 +95,7 @@
       "engine/src/main/java/org/cibseven/bpm/engine/impl/bpmn/behavior/MultiInstanceActivityBehavior.java",
       "engine/src/main/java/org/cibseven/bpm/engine/impl/bpmn/behavior/ParallelMultiInstanceActivityBehavior.java",
       "engine/src/main/java/org/cibseven/bpm/engine/impl/bpmn/behavior/SequentialMultiInstanceActivityBehavior.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/bpmn/behavior/CallActivityBehavior.java",
       "engine/src/main/java/org/cibseven/bpm/engine/impl/bpmn/behavior/BoundaryConditionalEventActivityBehavior.java",
       "engine/src/main/java/org/cibseven/bpm/engine/impl/pvm/runtime/PvmExecutionImpl.java"
     ]
