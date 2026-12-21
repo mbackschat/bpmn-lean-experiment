@@ -2096,6 +2096,60 @@ theorem footprints_apart {ctx : Ctx} {uX uY : UnitKey} (unrelated : Unrelated uX
       · exact Cell.noConfusion (leave_enter unrelated issuingW issuingE contexts .scope enter)
     · exact notRun run
 
+/-! ### Each unit keeps the other's record premise -/
+
+theorem toRun_readyφ (K : RunKey) (c : Issue) (Y : ScopeOccurrenceId) (record : Compensable) (r : RunRecord) :
+    (readyφ K c Y record r).toRun K = RunSquare.readyEdit (r.toRun K) c Y record := by
+  simp only [readyφ, readied, RunSquare.readyEdit, RunRecord.toRun, CompensationRun.toRecord]
+
+theorem toRun_xφ (K : RunKey) (X : ScopeOccurrenceId) (r : RunRecord) :
+    (xφ K X r).toRun K = RunSquare.without (r.toRun K) X := by
+  simp only [xφ, RunSquare.without, RunRecord.toRun, CompensationRun.toRecord]
+
+/-- **The readiness unit keeps the handler unit's premise**: the join moves into the fresh context `Y ≠ X`, so the run
+stays quiet, live and progressing once `X` leaves, and `Y` still runs, so leaving `X` does not end it. -/
+theorem xq_ready {ctx : Ctx} {K : RunKey} {X Y : ScopeOccurrenceId} (apart : X ≠ Y) {c : Issue} {record : Compensable}
+    {r : RunRecord} (fresh : Y ∉ (r.toRun K).running) (pending : (r.toRun K).pending[c]? = some record)
+    (keyed : ∀ (k : Issue) (v : Compensable), (r.toRun K).pending[k]? = some v → v.completion = k) (q : XQ ctx K X r) :
+    XQ ctx K X (readyφ K c Y record r) := by
+  have runs : ((RunSquare.without (RunSquare.readyEdit (r.toRun K) c Y record) X).running).contains Y = true := by
+    simp [RunSquare.without, RunSquare.readyEdit, Std.ExtTreeMap.contains_erase, Ne.symm apart, apart]
+  have nonempty : (RunSquare.without (RunSquare.readyEdit (r.toRun K) c Y record) X).running.isEmpty = false := by
+    rw [Std.ExtTreeMap.isEmpty_eq_false_iff]
+    intro empty
+    rw [empty] at runs
+    simp at runs
+  refine ⟨?_, ?_, ?_, ?_⟩
+  · rw [toRun_readyφ]; exact RunSquare.quiet_readyEdit apart fresh pending keyed q.quiet
+  · rw [toRun_readyφ]; exact .inr nonempty
+  · rw [toRun_readyφ]; exact .inl nonempty
+  · rw [toRun_readyφ]
+    unfold Feature.Compensation.endsRun
+    split
+    · rfl
+    · have := nonempty
+      simp only [RunSquare.without] at this
+      simp [this]
+
+/-- **The handler unit keeps the readiness unit's premise**: taking `X` off the running contexts leaves the joins,
+the pending and readied records alone and blocks no more than before. -/
+theorem readyq_x {ctx : Ctx} {K : RunKey} {X : ScopeOccurrenceId} {ordinal : Nat} {c : Issue} {record : Compensable}
+    {r : RunRecord} (q : ReadyQ ctx K ordinal c record r) : ReadyQ ctx K ordinal c record (xφ K X r) := by
+  rw [show (xφ K X r) = { r with running := r.running.erase X } from by simp [xφ, RunSquare.without, RunRecord.toRun, CompensationRun.toRecord]]
+  refine ⟨q.joined, q.pending, q.readied, ?_⟩
+  have un := q.unblocked
+  simp only [List.any_eq_false, List.mem_append] at un ⊢
+  intro o inside
+  apply un o
+  rcases inside with p | p
+  · exact .inl p
+  · refine .inr ?_
+    obtain ⟨k, at_⟩ := Laws.State.Keyed.mem_values_iff.mp p
+    simp only [RunRecord.toRun, Std.ExtTreeMap.getElem?_erase] at at_
+    split at at_
+    · cases at_
+    · exact Laws.State.Keyed.mem_values_iff.mpr ⟨k, at_⟩
+
 end K5bStateSquare.Pair
 
 /-! ## The closure graph: a square of unit runs is gate 3's `StateSquare` -/
@@ -2214,4 +2268,6 @@ end K5bStateSquare.Graph
 #print axioms K5bStateSquare.HandlerUnit.x_localShared
 #print axioms K5bStateSquare.Pair.handler_ready_commute
 #print axioms K5bStateSquare.Pair.footprints_apart
+#print axioms K5bStateSquare.Pair.xq_ready
+#print axioms K5bStateSquare.Pair.readyq_x
 #print axioms K5bStateSquare.Graph.stateSquare_of_units
