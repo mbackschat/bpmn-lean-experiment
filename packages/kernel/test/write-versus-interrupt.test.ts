@@ -15,8 +15,8 @@ import { decodeProgram, step, stimulusFromJson } from "./lean-paired.ts";
 import type { Program, State } from "./lean-paired.ts";
 
 import {
-  activity, base, boundary, callWork, definitionRef, end, errorTrigger, externalWork, flow, loop, mapping, ruleWork, scope, serviceWork, start, text, userWork, variable, wired,
-  withOptions,
+  activity, base, boundary, callWork, definitionRef, end, errorTrigger, eventSubProcess, externalWork, flow, loop, mapping, ruleWork, scope, serviceWork, start, text, userWork,
+  variable, wired, withOptions,
 } from "./admission-refusal-support.ts";
 import type { Json } from "./admission-refusal-support.ts";
 import { decision, lit, output, resource, rule, table } from "./decision-support.ts";
@@ -114,6 +114,29 @@ test("a business failure's values, locals of the enclosing Sub-Process beside an
   assert.deepEqual(startedIn(after), ["QB#1:element", "QBE#1:element"]);
   assert.equal((after as unknown as { status: string }).status, "completed");
 });
+
+/** `enclosingCatch` with the Error caught by the interrupting Error Event Sub-Process `QX` of `Q` (`QXS → QXSEnd`) instead
+ * of a boundary of `Q`. */
+const subProcessCatch = (options: Json): Program => program(
+  [start("S"), scope("Q", "embedded", {}, { boundaries: [boundary("QC", condition("flag"))] }), start("QS", null, [], "Q"),
+    activity("W", externalWork([definition("E1", "err")]), {}, "Q"), end("WE", "none", "Q"), scope("QX", eventSubProcess(errorTrigger({ code: "E1" }), true), {}, {}, "Q"),
+    start("QXS", errorTrigger({ code: "E1" }), [], "QX"), end("QXSEnd", "none", "QX"), end("QE"), end("QCE")],
+  [flow("f0", "S", "Q"), flow("f1", "QS", "W"), flow("f2", "W", "WE"), flow("f3", "Q", "QE"), flow("f4", "QC", "QCE"), flow("x1", "QXS", "QXSEnd")],
+  ["err", "flag"], options);
+
+// The Event Sub-Process interrupts `Q`'s scope, which withdraws `QC` before the carried writes are offered at `QXS`'s
+// begin, as CIB's interrupt removes the scope execution's event subscriptions (`ExecutionEntity.java:575-587`).
+for (const [profile, options] of [["CIB", cibWorker], ["the scope-chain CIB", { ...cibWorker, submission: "installsVariables", scopeChainSubmissionBytes: 16384 }]] as const) {
+  test(`a worker report whose error definition holds is caught by an interrupting Error Event Sub-Process, not the Sub-Process's Conditional boundary, under ${profile}`, () => {
+    const after = run(subProcessCatch(options), [
+      started([{ name: "err", value: boolean(false) }, { name: "flag", value: boolean(false) }]),
+      report([{ name: "err", value: boolean(true) }, { name: "flag", value: boolean(true) }]),
+    ]);
+    assert.deepEqual(startedIn(after), ["QX#1:element", "QXS#1:element", "QXSEnd#1:element", "QE#1:element"]);
+    assert.ok(endedIn(after).includes("W#1:element=cancelled"), endedIn(after).join());
+    assert.equal((after as unknown as { status: string }).status, "completed");
+  });
+}
 
 /** The step's facts once an instance's submission sets `flag`: the instance completed, the body cancelled through `BC`. */
 function interrupted(after: State, instance: number, cancelled: string[]): void {

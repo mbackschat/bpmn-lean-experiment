@@ -13,3 +13,13 @@ The model starts with `err` and `flag` the Boolean `false`. The Service Task `W`
 | [business-failure-enclosing](business-failure-enclosing.scenario.json) | business-failure-enclosing | Whether CIB dispatches the `flag` write of `W`'s business failure (`E1`, message `e`, `flag = true`) to `QC` before the Error catch on `QB` interrupts `Q`, or only at the catcher's activity start, after `QC` is gone. |
 
 The schedule carries no expected variables, route or Process state; the retained CIB evidence is the answer.
+
+A second model separates when the output mapping of an Activity that an Error interrupts reaches a Conditional on an outer scope. The Sub-Process `O` carries the interrupting Conditional `OB` on `${flag}` (`OB → BE`). Inside `O`, the Sub-Process `T` (`TS → ERR`, `ERR` an Error End Event throwing `C`) has the output parameter `flag = ${true}`, which the `cibseven-2.2.0` profile runs when an Error interrupts `T` (`errorPathOutputs: mapped`, CIB-EXT-0016), and the Error boundary `EB` on `T` catches `C` and leads to the User Task `Handle` (`Handle → HE`). The model starts with `flag` the Boolean `false`.
+
+| Model | Interrupted Activity | Boundary events |
+|---|---|---|
+| [interrupted-outputs-outer-conditional](interrupted-outputs-outer-conditional.bpmn) | Sub-Process `T` in `O`, with the output parameter `flag = ${true}` | Error boundary `EB` on `T` (`EB → Handle → HE`), interrupting Conditional `OB` on `O` (`OB → BE`) |
+
+| Scenario | Model | Case it separates |
+|---|---|---|
+| [interrupted-outputs-outer-conditional](interrupted-outputs-outer-conditional.scenario.json) | interrupted-outputs-outer-conditional | Whether CIB dispatches the `flag = true` that `T`'s output mapping writes as the Error interrupts `T` to `OB` before the catch on `EB` begins, or only at `EB`'s activity start, which decides whether `EB` ends completed or is cancelled with `O`. The schedule is the start alone. CIB's answer is not yet retained. |
