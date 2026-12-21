@@ -50,7 +50,7 @@ import {
 import { runDeferred } from "./step/deferred.js";
 import { deferred, effectContinuation, jobFailure, jobRun, locate } from "./step/jobs.js";
 import { advanceClock, admitHeadThen, cancelInstance, command, deliverEffectResult, startForm, startVariables } from "./step/inputs.js";
-import { perform, requireScope, type SignalRun } from "./step/stale.js";
+import { loopInstance, perform, requireScope, writeAheadOfEnd, type SignalRun } from "./step/stale.js";
 import { offerQueueMarkReported, offerQueuePending, readyIndexed } from "./step/offer-queue.js";
 import { offerSlot, type SlotKey } from "./step/offer.js";
 import { type IdleRanked, idleRankedPick, idleRankedReported, idleRankedSeeded } from "./step/idle.js";
@@ -180,7 +180,7 @@ function endInstance(ctx: Ctx, status: InstanceStatus, failure: InstanceFailure 
 const other = (
   run: (state: State) => Outcome, scopes: readonly ScopeOccurrenceId[] = [], occurrences: readonly OccurrenceId[] = [],
   requires: readonly ScopeOccurrenceId[] = [], acts: readonly OccurrenceId[] = [],
-): SignalRun => ({ completion: false, run, scopes, occurrences, requires, acts, ready: null, subject: () => null });
+): SignalRun => ({ completion: false, run, scopes, occurrences, requires, acts, ready: null, subject: () => null, changes: false, ends: () => false });
 
 /** `Kernel.Step.signalWork`: what a queued signal does, the targets it names and the element it runs for (`step/stale.ts`). */
 function signalRun(hooks: Hooks, ctx: Ctx, next: Signal): SignalRun {
@@ -192,20 +192,18 @@ function signalRun(hooks: Hooks, ctx: Ctx, next: Signal): SignalRun {
           if (!raised.ok) return raised;
           return raised.value[1] ? committed(raised.value[0]) : hooks.written(ctx, next.origin.offers ?? [], raised.value[0]);
         }),
-        subject: () => next.origin.element,
+        subject: () => next.origin.element, ends: () => true,
       };
     case SignalTag.Begin:
       return { ...other((state) => begin(hooks, ctx, next.request, state), [next.request.scope], [], [], beginActs(next.request)),
         subject: () => next.request.element };
     case SignalTag.Complete:
-      return {
-        completion: true, run: (state) => complete(hooks, ctx, next.occurrence, next.leave, next.outputs, next.rule, [], state), scopes: [],
-        occurrences: [], requires: [], acts: [next.occurrence], ready: null, subject: (state) => occurrenceOf(state, next.occurrence)?.element ?? null,
-      };
+      return { ...other((state) => complete(hooks, ctx, next.occurrence, next.leave, next.outputs, next.rule, [], state), [], [], [], [next.occurrence]),
+        completion: true, subject: (state) => occurrenceOf(state, next.occurrence)?.element ?? null, ends: (state) => loopInstance(state, next.occurrence) };
     case SignalTag.Write:
-      return other((state) => hooks.writeOutputs(ctx, next.scope, next.writes, next.writer, state), [], [], [next.scope]);
+      return { ...other((state) => hooks.writeOutputs(ctx, next.scope, next.writes, next.writer, state), [], [], [next.scope]), changes: true };
     case SignalTag.Remove:
-      return other((state) => hooks.removeVariables(ctx, next.scope, next.names, next.source, state), [], [], [next.scope]);
+      return { ...other((state) => hooks.removeVariables(ctx, next.scope, next.names, next.source, state), [], [], [next.scope]), changes: true };
     case SignalTag.Occur:
       return { ...other((state) => {
         const missing = requireScope(state, next.scope);
@@ -252,7 +250,8 @@ function absorb(hooks: Hooks, ctx: Ctx, before: number, state: State): Outcome {
 /**
  * Turn the draft into the transition of the unit `unit` (`journalDraft`), tell the features what the micro-step removed
  * and wrote, and queue the micro-step's batches under `unit` (`queueBatch`), a body's finish and a compensation run's
- * readiness under their group roots (`groupKey`), each fresh (`groupsFresh`).
+ * readiness under their group roots (`groupKey`), each fresh (`groupsFresh`), refusing a batch that queues a variable change
+ * ahead of a raise or a loop instance's completion (`writeAheadOfEnd`).
  */
 function conclude(hooks: Hooks, ctx: Ctx, unit: UnitKey, cause: Cause, element: ElementId | null, owner: ScopeOccurrenceId, state: State): Outcome {
   let folded = state;
@@ -274,6 +273,7 @@ function conclude(hooks: Hooks, ctx: Ctx, unit: UnitKey, cause: Cause, element: 
     groups.push(key.value);
   }
   if (!groupsFresh(written, groups)) return semanticFailure(SemanticCause.Invariant, "group-key-collision");
+  if (writeAheadOfEnd(written, written.batchSignals.map((next) => signalRun(hooks, ctx, next)))) return semanticFailure(SemanticCause.Invariant, "queued-write-ahead-of-end");
   return committed({ ...queueBatch(written, unit, (index) => groups[index] ?? null), issuing: null, issueNext: 0 });
 }
 

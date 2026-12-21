@@ -252,4 +252,8 @@ theorem scope_of_present {state : State} {work : SignalWork} {scope : ScopeOccur
       List.any_eq_true.mpr ⟨scope, named, by simp [standing]⟩
     simp [gone, scopeGone] at present
 
+/-- An empty batch queues no change ahead of what it ends. -/
+@[simp] theorem writeAheadOfEnd_nil (state : State) : writeAheadOfEnd state [] = false := by
+  unfold writeAheadOfEnd; rfl
+
 end Kernel.Laws.Step

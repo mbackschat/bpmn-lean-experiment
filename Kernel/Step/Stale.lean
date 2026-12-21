@@ -59,6 +59,11 @@ structure SignalWork where
   work's ordinal in the run (DC30, `Step.readyKey?`). -/
   ready : Option (ScopeOccurrenceId × OccurrenceName × Nat) := none
   subject : State → Option ElementId := fun _ => none
+  /-- Whether the signal changes variables, a write or a removal, which a Conditional hears (`writeAheadOfEnd`). -/
+  changes : Bool := false
+  /-- Whether the signal ends work a firing of a change queued ahead of it may still need standing: a raise, or a loop
+  instance's completion, whose body outlives it (`writeAheadOfEnd`). -/
+  ends : State → Bool := fun _ => false
   run : State → Outcome
 
 /-- Whether `work` names a scope occurrence or an occurrence that was issued and has since been removed. Signals run
@@ -86,17 +91,30 @@ interrupting firing withdraws what it ends at once and queues the removal behind
 not keep a cancellation's occurrence standing: work queued ahead of the cancellation may remove it first. A write queued
 ahead of its producer's raise or of a loop instance's continuation did, under `declarationDepthFirst`: its offer fired an
 interrupting boundary whose cancellation the raise's catch or the body's finish then overtook. A raise therefore carries
-its producer's writes to its catcher's begin (`Feature.Work.raiseFrom`, `State.raiseCarrying`), and a completed loop
-instance offers its writes before the loop goes on (`Step.continueAfter`, `Laws.Step.continueAfter_interrupted`), so no
-producer's write is left queued ahead of work that ends the occurrence its firing cancels. This is an argued invariant,
-not a proved one (INVARIANT-CHECK-REGISTER). One that runs after its target's removal, or names one never issued, is a
-kernel defect: never a write that lands at the instance root or in a variable set of a removed scope
+its producer's writes to its catcher's begin (`Feature.Work.raiseFrom`, `State.raiseCarrying`), a loop instance's
+producers write in place and its completion offers the writes before the loop goes on (`Step.continueAfter`), and
+`Step.conclude` refuses any batch that still queues a change ahead of a raise or a loop instance's completion
+(`writeAheadOfEnd`, `queued-write-ahead-of-end`). That check covers the queued shape only: that no other order lets work
+overtake a cancellation is argued, not proved (INVARIANT-CHECK-REGISTER). One that runs after its target's removal, or
+names one never issued, is a kernel defect: never a write that lands at the instance root or in a variable set of a removed scope
 occurrence, never dropped, which would commit without a write or a continuation CIB makes, and never `unsupported`,
 which would claim CIB-LIM-0055. -/
 def gone (state : State) (work : SignalWork) : Option String :=
   if work.requires.any (fun scope => !state.stands scope) then some "queued-work-scope-gone"
   else if work.acts.any (fun id => (state.occurrence? id).isNone) then some "queued-work-occurrence-gone"
   else none
+
+/-- Whether the batch `works` of one micro-step queues a variable change ahead of work that ends what the change's
+Conditional firing may still need standing (`SignalWork.ends`): a raise, whose catch removes the scopes it leaves, or a
+loop instance's completion, whose loop goes on in the body the firing claims. The change's own micro-step offers it and
+queues the firing's cancellation behind that work, which then overtakes it: the cancellation's target is gone
+(`gone`), or the loop runs on into a body the firing cancelled. No producer queues the shape: a raise carries its
+producer's writes (`State.raiseCarrying`) and a loop instance's producer writes in place, its completion offering them
+(`Step.continueAfter`), so a batch with it is an invariant failure (`queued-write-ahead-of-end`) whether or not a
+Conditional would hear the change, and the ordinary scenarios find a producer that does without a witness of its own. -/
+def writeAheadOfEnd (state : State) : List SignalWork → Bool
+  | [] => false
+  | work :: rest => (work.changes && rest.any (·.ends state)) || writeAheadOfEnd state rest
 
 /-- Run a queued signal's work, unless an interruption removed what it names first (`stale`): then work an earlier
 firing of the input started never reaches its first wait, where CIB runs it there before the interruption

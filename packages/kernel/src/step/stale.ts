@@ -6,7 +6,7 @@
 import {
   FailureTag, SemanticCause, failed, semanticFailure, stands, type OccurrenceName, type Outcome, type ScopeOccurrenceId, type State,
   committedOrdinal, compareIssue, compareScopeSlot, occurrenceIdParts, type OccurrenceId, scopeHead, orderedHas, orderedGetD,
-  occurrenceOf,
+  occurrenceOf, continuationBody,
 } from "../state.js";
 import { type ElementId } from "../il/types.js";
 import { locate } from "./jobs.js";
@@ -61,7 +61,26 @@ export type SignalRun = Readonly<{
   requires: readonly ScopeOccurrenceId[]; acts: readonly OccurrenceId[]; subject: (state: State) => ElementId | null;
   /** The key of the compensation run whose readiness work the signal is and the work's ordinal in it (DC30). */
   ready: readonly [ScopeOccurrenceId, OccurrenceName, number] | null;
+  /** Whether the signal changes variables, a write or a removal, which a Conditional hears (`writeAheadOfEnd`). */
+  changes: boolean;
+  /** Whether the signal ends work a firing of a change queued ahead of it may still need: a raise, or a loop instance's completion. */
+  ends: (state: State) => boolean;
 }>;
+
+/** Lean's `loopInstance`: whether the occurrence `id` stands as an instance of a Multi-Instance body, which outlives it. */
+export function loopInstance(state: State, id: OccurrenceId): boolean {
+  const occurrence = occurrenceOf(state, id);
+  return occurrence !== null && continuationBody(occurrence.continuation) !== null;
+}
+
+/**
+ * `Kernel.Step.writeAheadOfEnd`: whether a micro-step's batch `works` queues a variable change ahead of a signal that ends
+ * work the change's Conditional firing may still need standing, a raise or a loop instance's completion
+ * (`queued-write-ahead-of-end`, INVARIANT-CHECK-REGISTER).
+ */
+export function writeAheadOfEnd(state: State, works: readonly SignalRun[]): boolean {
+  return works.some((work, index) => work.changes && works.slice(index + 1).some((later) => later.ends(state)));
+}
 
 /**
  * `Kernel.Step.stale`: whether a queued signal names a scope occurrence or an occurrence issued and since removed, which
@@ -82,9 +101,11 @@ function stale(state: State, work: SignalRun): boolean {
  * occurrence a completion or a cancellation acts on (`queued-work-occurrence-gone`). The closure order runs each while its
  * target stands (#121, #151), as CIB writes an output before it destroys the execution (`ExecutionEntity.java:518-528`),
  * provided no producer's write is left queued ahead of work that ends the occurrence its firing cancels: a raise carries
- * its producer's writes to its catcher's begin (`raiseFrom` in `feature/work.ts`), and a completed loop instance offers its
- * writes before the loop goes on (`continueAfter` in `step.ts`). This is argued, not proved (INVARIANT-CHECK-REGISTER),
- * so one that runs after its target's removal, or names one never issued, is a kernel defect: never a write at the
+ * its producer's writes to its catcher's begin (`raiseFrom` in `feature/work.ts`), a loop instance's producers write in
+ * place and its completion offers them before the loop goes on (`continueAfter` in `step.ts`), and `conclude` refuses a
+ * batch that still queues a change ahead of a raise or a loop instance's completion (`writeAheadOfEnd`). That check covers
+ * the queued shape only; the rest is argued, not proved (INVARIANT-CHECK-REGISTER), so one that runs after its target's
+ * removal, or names one never issued, is a kernel defect: never a write at the
  * instance root or in a removed scope occurrence's variable set, never dropped, and never `unsupported`, which would
  * claim CIB-LIM-0055. `null` when every target stands.
  */

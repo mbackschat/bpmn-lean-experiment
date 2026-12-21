@@ -81,7 +81,8 @@ absorb (`absorb_unsole`). -/
 theorem signalStep_ok {hooks : Hooks} {ctx : Ctx} (quiet : ∀ writes t, hooks.written ctx writes t = .ok t) {unit : UnitKey}
     (target : ScopeOccurrenceId) (name : String) (value : Value) {x y : Signal}
     (ungroupedX : ∀ t, groupKey? ctx t (signalWork hooks ctx x) = .ok none)
-    (ungroupedY : ∀ t, groupKey? ctx t (signalWork hooks ctx y) = .ok none) (flow : FlowId) (scope : ScopeOccurrenceId)
+    (ungroupedY : ∀ t, groupKey? ctx t (signalWork hooks ctx y) = .ok none)
+    (ordered : ∀ t, writeAheadOfEnd t [signalWork hooks ctx x, signalWork hooks ctx y] = false) (flow : FlowId) (scope : ScopeOccurrenceId)
     {s : State} (unbatched : Unbatched s) (clean : s.draft.cancelled = []) (unheld : s.slots.heldMap = ∅)
     (fresh : s.transitions.contains unit = false) (unseeded : unit ≠ .ofRoot .seed) (running : s.status = .running) :
     signalStep hooks ctx unit target name value x y flow scope s = .ok (signalRan unit target name value x y flow scope s) := by
@@ -90,6 +91,7 @@ theorem signalStep_ok {hooks : Hooks} {ctx : Ctx} (quiet : ∀ writes t, hooks.w
     (absorb_unsole (by simp [setVariable_eq, signal_eq, emit_eq, signals]))
     ((conclude_ungrouped quiet (by simp [setVariable_eq, signal_eq, emit_eq, clean])
       (by simp [setVariable_eq, signal_eq, emit_eq, running])
+      (by simpa [setVariable_eq, signal_eq, emit_eq, signals] using ordered _)
       (by rw [queueReleases_eq, releases_unheld (by simp [journalDraft_eq, setVariable_eq, signal_eq, emit_eq, unheld])]
           simp)
       (by
@@ -143,13 +145,15 @@ theorem signalRan_contains {unit other : UnitKey} (target : ScopeOccurrenceId) (
 one moving a token into a waiting Activity and the other writing, signalling twice and emitting, run in either order
 through the real micro-step, each one's reach reports emptied once it ran (`Step.settle`), to exactly equal states.
 Premises beyond a state between micro-steps: the token unit's occurrence and item keys are fresh, the signal unit's
-token key is not yet queued, and its signals take no group root. -/
+token key is not yet queued, and its signals take no group root and queue no change ahead of what they end
+(`Step.writeAheadOfEnd`). -/
 theorem closure_units_commute {hooks : Hooks} {ctx : Ctx} (quiet : ∀ writes t, hooks.written ctx writes t = .ok t)
     {u v : UnitKey} (distinct : u ≠ v) (seedU : u ≠ .ofRoot .seed) (seedV : v ≠ .ofRoot .seed) (flow : FlowId)
     {request : BeginRequest} (unreserved : request.reserved = none) (role : ActivationRole) (sourceType : String)
     (kind : OpenKind) (target : ScopeOccurrenceId) (name : String) (value : Value) {x y : Signal}
     (ungroupedX : ∀ t, groupKey? ctx t (signalWork hooks ctx x) = .ok none)
-    (ungroupedY : ∀ t, groupKey? ctx t (signalWork hooks ctx y) = .ok none) (flow' : FlowId) (scope : ScopeOccurrenceId)
+    (ungroupedY : ∀ t, groupKey? ctx t (signalWork hooks ctx y) = .ok none)
+    (ordered : ∀ t, writeAheadOfEnd t [signalWork hooks ctx x, signalWork hooks ctx y] = false) (flow' : FlowId) (scope : ScopeOccurrenceId)
     {s : State} (unbatched : Unbatched s) (clean : s.draft = {}) (unwritten : s.writes = [])
     (unheld : s.slots.heldMap = ∅) (newU : s.transitions.contains u = false)
     (newV : s.transitions.contains v = false)
@@ -164,10 +168,10 @@ theorem closure_units_commute {hooks : Hooks} {ctx : Ctx} (quiet : ∀ writes t,
           ({ · with reporting := [] })) := by
   have cancelled : s.draft.cancelled = [] := by simp [clean]
   rw [tokenStep_ok quiet flow unreserved role sourceType kind unbatched cancelled unwritten newU seedU running,
-    signalStep_ok quiet target name value ungroupedX ungroupedY flow' scope unbatched cancelled unheld newV seedV running]
+    signalStep_ok quiet target name value ungroupedX ungroupedY ordered flow' scope unbatched cancelled unheld newV seedV running]
   simp only [Except.bind]
   rw [signalStep_ok (s := { tokenRan u flow request role sourceType kind s with reporting := [] }) quiet target name value
-      ungroupedX ungroupedY flow' scope (tokenRan_unbatched ..) (tokenRan_cancelled ..)
+      ungroupedX ungroupedY ordered flow' scope (tokenRan_unbatched ..) (tokenRan_cancelled ..)
       (by simp [tokenRan, journalDraft_eq, beginOccurrence_eq unreserved, openItem_eq, putItem_eq, queueBatch_grouped_eq,
         unheld])
       ((tokenRan_contains flow unreserved role sourceType kind s distinct).trans newV) seedV
@@ -214,7 +218,8 @@ theorem closure_units_commute_strip {hooks : Hooks} {ctx : Ctx} (quiet : ∀ wri
     {request : BeginRequest} (unreserved : request.reserved = none) (role : ActivationRole) (sourceType : String)
     (kind : OpenKind) (target : ScopeOccurrenceId) (name : String) (value : Value) {x y : Signal}
     (ungroupedX : ∀ t, groupKey? ctx t (signalWork hooks ctx x) = .ok none)
-    (ungroupedY : ∀ t, groupKey? ctx t (signalWork hooks ctx y) = .ok none) (flow' : FlowId) (scope : ScopeOccurrenceId)
+    (ungroupedY : ∀ t, groupKey? ctx t (signalWork hooks ctx y) = .ok none)
+    (ordered : ∀ t, writeAheadOfEnd t [signalWork hooks ctx x, signalWork hooks ctx y] = false) (flow' : FlowId) (scope : ScopeOccurrenceId)
     {s : State} (unbatched : Unbatched s) (clean : s.draft = {}) (unwritten : s.writes = [])
     (unheld : s.slots.heldMap = ∅) (newU : s.transitions.contains u = false)
     (newV : s.transitions.contains v = false)
@@ -228,6 +233,6 @@ theorem closure_units_commute_strip {hooks : Hooks} {ctx : Ctx} (quiet : ∀ wri
         (tokenStep hooks ctx u flow request role sourceType kind { t with reporting := [] }).map
           ({ · with reporting := [] }))).map strip := by
   rw [closure_units_commute quiet distinct seedU seedV flow unreserved role sourceType kind target name value ungroupedX
-    ungroupedY flow' scope unbatched clean unwritten unheld newU newV freshOccurrence freshItem unqueued running]
+    ungroupedY ordered flow' scope unbatched clean unwritten unheld newU newV freshOccurrence freshItem unqueued running]
 
 end Kernel.Proofs.Concurrency

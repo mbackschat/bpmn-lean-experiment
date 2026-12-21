@@ -154,16 +154,17 @@ continuation, so a firing they cause runs behind them, unless a catcher it queue
 def signalWork (hooks : Hooks) (ctx : Ctx) : Signal → SignalWork
   | .raise event origin =>
     { subject := fun _ => some origin.element
-      run := fun state => do
+      ends := fun _ => true, run := fun state => do
         let (raised, carried) ← hooks.raise ctx event origin state
         if carried then .ok raised else hooks.written ctx origin.offers raised }
   | .begin request =>
     { scopes := [request.scope], acts := beginActs request, subject := fun _ => some request.element, run := begin hooks ctx request }
   | .complete occurrence leave outputs rule =>
     { completion := true, acts := [occurrence], subject := fun state => (state.occurrence? occurrence).map (·.element)
+      ends := fun state => (state.occurrence? occurrence).any (·.continuation.body?.isSome)
       run := complete hooks ctx occurrence leave outputs rule [] }
-  | .write scope writes writer => { requires := [scope], run := hooks.writeOutputs ctx scope writes writer }
-  | .remove scope names source => { requires := [scope], run := hooks.removeVariables ctx scope names source }
+  | .write scope writes writer => { requires := [scope], changes := true, run := hooks.writeOutputs ctx scope writes writer }
+  | .remove scope names source => { requires := [scope], changes := true, run := hooks.removeVariables ctx scope names source }
   | .occur element scope leave writes rule offers => { scopes := [scope], subject := fun _ => some element, run := fun state => do
     requireScope state scope
     let (state, occurrence) := state.reserve element scope
@@ -204,7 +205,8 @@ def absorb (hooks : Hooks) (ctx : Ctx) (before : Nat) (state : State) : Outcome 
 /-- Turn the draft into the transition of the unit `unit` (`journalDraft`), tell the features what the micro-step
 removed and wrote, queue the releases its writes make (`queueReleases`, behind the Conditional firings they offered), and
 queue the micro-step's batches under `unit` (`State.queueBatch`), a body's finish and a
-compensation run's readiness under their group roots (`groupKey?`), each fresh (`groupsFresh`). `microStep` refused a unit key the closure already ran before its body, and nothing the body
+compensation run's readiness under their group roots (`groupKey?`), each fresh (`groupsFresh`), and refuse a batch that queues a
+variable change ahead of a raise or a loop instance's completion (`writeAheadOfEnd`). `microStep` refused a unit key the closure already ran before its body, and nothing the body
 or the absorbed completion runs writes a transition, so the journalled key is new (DC4). -/
 def conclude (hooks : Hooks) (ctx : Ctx) (unit : UnitKey) (cause : Cause) (element : Option ElementId)
     (owner : ScopeOccurrenceId) (state : State) : Outcome := do
@@ -215,6 +217,7 @@ def conclude (hooks : Hooks) (ctx : Ctx) (unit : UnitKey) (cause : Cause) (eleme
   let written := queueReleases ctx state.writes offered
   let groups ← written.batchSignals.mapM fun signal => groupKey? ctx written (signalWork hooks ctx signal)
   if !groupsFresh written groups then .error (.semanticFailure .invariant "group-key-collision") else
+  if writeAheadOfEnd written (written.batchSignals.map (signalWork hooks ctx)) then .error (.semanticFailure .invariant "queued-write-ahead-of-end") else
   .ok { written.queueBatch unit (fun index => groups[index]?.join) with issuing := .ofRoot .seed, issueNext := 0 }
 
 /-- One micro-step: run `body`, absorb its sole completion and record the transition. Each stage's failure is

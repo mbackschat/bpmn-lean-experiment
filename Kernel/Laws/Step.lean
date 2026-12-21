@@ -844,6 +844,8 @@ theorem conclude_ok {hooks : Hooks} {ctx : Ctx} {unit : UnitKey} {cause : Cause}
   split at ran
   · cases ran
   rename_i passed
+  split at ran
+  · cases ran
   obtain ⟨unqueued, apart⟩ := groupsFresh_spec (by simpa using passed)
   refine ⟨folded, _, _, ⟨cancelled, fold, ended⟩, ⟨offered, wrote, rfl⟩, ⟨groupsRoots_of keyed, ⟨fun index key found => ?_,
     ⟨fun index key found inside => ?_, apart⟩, groupsReadied_of keyed⟩⟩, (Except.ok.inj ran).symm⟩
@@ -914,15 +916,16 @@ theorem conclude_quiet {hooks : Hooks} {ctx : Ctx} {unit : UnitKey} {cause : Cau
   have quiet : ∀ t, hooks.written ctx [] t = .ok t := unwritten ▸ quiet
   simp only [journalDraft_eq, clean, List.foldlM_nil, processEnd, running, Laws.State.endMark?_running, pure, Except.pure, bind, Except.bind, unwritten, List.drop_nil, quiet,
     queueReleases_nil, unsignalled, List.mapM_nil, List.getElem?_nil, Option.join_none, groupsFresh_nil,
-    Bool.not_true, Bool.false_eq_true, ite_false]
+    Bool.not_true, Bool.false_eq_true, ite_false, List.map_nil, writeAheadOfEnd_nil]
 
 /-- A transition that cancelled nothing and left the instance running, under hooks whose write notification changes
 nothing, whose batch's signals take no group root (`groupKey?`: no body's finish and no compensation readiness, DC30),
 is its journalled draft with the batches queued under its unit, each signal at its index, and the issuer reset
-(`conclude_quiet` for a batch with signals). -/
+(`conclude_quiet` for a batch with signals), which queues no change ahead of what it ends (`ordered`, `writeAheadOfEnd`). -/
 theorem conclude_ungrouped {hooks : Hooks} {ctx : Ctx} {unit : UnitKey} {cause : Cause} {element : Option ElementId}
     {owner : ScopeOccurrenceId} {state : State} (quiet : ∀ writes t, hooks.written ctx writes t = .ok t)
     (clean : state.draft.cancelled = []) (running : state.status = .running)
+    (ordered : writeAheadOfEnd (journalDraft unit cause element owner state) (state.batchSignals.map (signalWork hooks ctx)) = false)
     (unreleased : queueReleases ctx state.writes (journalDraft unit cause element owner state) =
       journalDraft unit cause element owner state)
     (ungrouped : ∀ signal ∈ state.batchSignals,
@@ -949,7 +952,7 @@ theorem conclude_ungrouped {hooks : Hooks} {ctx : Ctx} {unit : UnitKey} {cause :
     | cons _ _ ih => simp only [List.map_cons, groupsFresh_none, ih]
   unfold conclude
   simp only [clean, List.foldlM_nil, processEnd, running, Laws.State.endMark?_running, pure, Except.pure, bind, Except.bind, quiet, unreleased, signals,
-    keyed _ ungrouped, fresh, Bool.not_true, Bool.false_eq_true, ite_false]
+    keyed _ ungrouped, fresh, Bool.not_true, Bool.false_eq_true, ite_false, ordered]
   have grouped : (fun (index : Nat) => (state.batchSignals.map fun _ => (none : Option UnitKey))[index]?.join) =
       fun _ => none := by
     funext index
