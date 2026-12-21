@@ -292,6 +292,19 @@ theorem writeOutputs_induction {ctx : Ctx} {scope : ScopeOccurrenceId} {writes :
       | recorded facts => exact record _ _ holds
       | held target name => exact hold _ _ _ holds
 
+/-- `Feature.Data.writeOutputs` queues nothing: it sets, records and holds in place, so a raise behind it is queued alone
+(`Laws.Work.WritesUnqueued`, `Laws.Work.raiseFrom_queue`). -/
+theorem writeOutputs_batchSignals {ctx : Ctx} {scope : ScopeOccurrenceId} {writes : List (String × Value)} {writer : Writer}
+    {state after : State} (ran : Feature.Data.writeOutputs ctx scope writes writer state = .ok after) :
+    after.batchSignals = state.batchSignals :=
+  writeOutputs_induction (fun s => s.batchSignals = state.batchSignals)
+    (fun s offered target name value same => by
+      rcases Laws.State.setVariableAs_cases s offered target name value with set | set <;> rw [set]
+      · rw [Laws.State.setVariable_eq]; exact same
+      · rw [Laws.State.setUnoffered_eq]; exact same)
+    (fun _ _ same => by rw [Laws.State.recordWrites_eq]; exact same)
+    (fun _ _ _ same => by rw [Laws.State.holdTransient_eq]; exact same) rfl ran
+
 /-- `Hooks.writeOutputs` of Data changes no slot. -/
 theorem writeOutputs_slots {ctx : Ctx} {scope : ScopeOccurrenceId} {writes : List (String × Value)} {writer : Writer}
     {state after : State} (ran : Feature.Data.writeOutputs ctx scope writes writer state = .ok after) :

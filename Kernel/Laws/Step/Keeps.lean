@@ -58,15 +58,22 @@ theorem advanceClock_keeps (phases : BodyPhases inv pick) {program : Program} {a
   · exact same ▸ holds
   · exact moved ▸ phases.clock _ _ _ holds
 
-theorem continueAfter_keeps {src : Program → State → Prop} (contract : HookContract hooks hookWrites inv src) {ctx : Ctx}
-    {occurrence : Occurrence} {leave : Leave} {writes : List (String × Value)} {state after : State}
+theorem continueAfter_keeps {src : Program → State → Prop} (contract : HookContract hooks hookWrites inv src)
+    (offers : ∀ program state count, inv program state → inv program { state with draft := { state.draft with offered := count } })
+    {ctx : Ctx} {occurrence : Occurrence} {leave : Leave} {writes : List (String × Value)} {state after : State}
     (holds : inv ctx.program state) (stands : ScopeStands state occurrence.scope)
     (continues : Laws.Flow.LeavesFrom (src ctx.program) ctx.program state occurrence leave)
     (ran : continueAfter hooks ctx occurrence leave writes state = .ok after) : inv ctx.program after := by
-  rcases continueAfter_ok ran with same | ⟨unraised, flowed⟩ | ⟨_, done⟩ | ⟨_, ended⟩ | done | ended
+  have offered : ∀ {interrupted offered}, InstanceOffered hooks ctx occurrence state offered interrupted →
+      inv ctx.program offered ∧ ScopeStands offered occurrence.scope := fun ⟨_, evaluation, marked⟩ => by
+    obtain ⟨made, frame⟩ := contract.evaluateTaken _ _ _ _ _ _ holds evaluation
+    obtain ⟨entry, inside, named⟩ := stands
+    exact marked ▸ by rw [markOffered_ran]; exact ⟨offers _ _ _ made, entry, by simpa [frame.scopes] using inside, named⟩
+  rcases continueAfter_ok ran with same | ⟨unraised, flowed⟩ | ⟨_, _, ⟨made, rfl⟩ | ⟨made, done⟩⟩ | ⟨_, ended⟩ | done | ended
   · exact same ▸ holds
   · exact contract.outflow _ _ _ _ _ holds stands unraised continues flowed
-  · exact contract.instanceCompleted _ _ _ _ _ _ holds stands done
+  · exact (offered made).1
+  · exact contract.instanceCompleted _ _ _ _ _ _ (offered made).1 (offered made).2 done
   · exact contract.instanceEnded _ _ _ _ _ holds stands ended
   · exact contract.handlerCompleted _ _ _ _ holds stands done
   · exact contract.handlerEnded _ _ _ _ holds stands ended
@@ -147,7 +154,7 @@ theorem complete_keeps (contract : HookContract hooks hookWrites inv) (phases : 
     obtain ⟨removedScopes, removedInstances⟩ := facts.removeOccurrence written ctx.positionLe id
     obtain ⟨endedScopes, endedInstances⟩ := facts.recordEnd (written.removeOccurrence ctx.positionLe id) (written.keyOf
       (state.startReserved occurrence sourceType).2) .cancelled
-    exact continueAfter_keeps contract (pipeline.recordEnd _ _ _ _ removedHolds)
+    exact continueAfter_keeps contract phases.offered (pipeline.recordEnd _ _ _ _ removedHolds)
       ⟨entry, endedScopes.symm ▸ inside, named⟩
       (toWritten _ (fun k v found => removedInstances k v (endedInstances ▸ found))
         (fun entry member => removedScopes entry (endedScopes ▸ member))) continuing
@@ -158,7 +165,7 @@ theorem complete_keeps (contract : HookContract hooks hookWrites inv) (phases : 
       (free _ fun item member => writtenFrame.items item (retainedFrame.items item member))
     rw [identity] at removedHolds removedStands
     obtain ⟨removedScopes, removedInstances⟩ := facts.removeOccurrence _ ctx.positionLe id
-    exact pipeline.recordEnd _ _ _ _ (continueAfter_keeps contract removedHolds removedStands
+    exact pipeline.recordEnd _ _ _ _ (continueAfter_keeps contract phases.offered removedHolds removedStands
       (toWritten _ (retainedFrame.instances.trans removedInstances)
         (fun entry member => retainedFrame.scopes ▸ removedScopes entry member)) continuing)
 
@@ -652,7 +659,8 @@ theorem transition_keeps (contract : HookContract hooks hookWrites inv) (phases 
     | remove queued => exact queued ▸ phases.queueRemove _ _ _ _ _ holds
   · subst same
     obtain ⟨_, open_, effect, resulted⟩ := deliverEffectResult_ok ran
-    obtain ⟨_, ran, offering⟩ := resulted
+    obtain ⟨_, ran, same | offering⟩ := resulted
+    · exact same ▸ contract.effectResult _ _ _ _ _ holds open_ effect ran
     exact (offerBegun_keeps contract phases.offered (contract.effectResult _ _ _ _ _ holds open_ effect ran) offering).1
   · subst same
     obtain ⟨item, _, failure⟩ := jobFailure_ok ran

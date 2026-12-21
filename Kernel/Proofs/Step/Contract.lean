@@ -739,14 +739,13 @@ theorem registered_contract_of {inv : Program → State → Prop} (ops : Feature
     rw [Laws.Registry.hooks_enterActivity] at ran
     obtain ⟨kept, proceeds⟩ := Laws.Work.enterActivity_keeps (ops.work _)
       (fun _ _ _ _ _ held wrote =>
-        have made := Laws.Data.writeOutputs_keeps (dataOps ops.operations facts ctx.program) held (fun same => by cases same)
-          wrote
+        have made := Laws.Data.writeOutputs_keeps (dataOps ops.operations facts ctx.program) held (fun same => by cases same) wrote
         ⟨made.1, made.2.2.1, made.2.1⟩) holds member begun named ran
     exact ⟨kept, fun some_ => ⟨(proceeds some_).1, (ops.work _).housed _ _ kept (proceeds some_).1, (proceeds some_).2⟩⟩
   behaveActivity _ _ _ _ _ _ _ _ holds member begun unstarted role unowned _ activity ran := by
     rw [Laws.Registry.hooks_behaveActivity] at ran
-    exact Laws.Work.behaveActivity_keeps (ops.work _) holds member begun unstarted role unowned activity
-      (registered_calledOpened ops _) (registered_calledStood ops _) ran
+    exact Laws.Work.behaveActivity_keeps (ops.work _) (Laws.Data.writeOutputs_keeps (dataOps ops.operations facts _)) holds
+      member begun unstarted role unowned activity (registered_calledOpened ops _) (registered_calledStood ops _) ran
   enterBody _ _ _ _ occurrence _ _ _ holds member begun body named looped newest unrun ran := by
     rw [Laws.Registry.hooks_enterBody] at ran
     have kept := multiInstance.enter _ _ _ _ _ _ _ _ holds member begun body named looped newest unrun ran
@@ -826,7 +825,8 @@ theorem registered_contract_of {inv : Program → State → Prop} (ops : Feature
     exact multiInstance.completeBody _ _ _ _ _ _ _ holds member ran
   completeUserTask _ _ _ _ _ _ _ holds member task activity ran := by
     rw [Laws.Registry.hooks_completeUserTask] at ran
-    exact Laws.Work.completeUserTask_keeps (ops.work _) holds member task activity ran
+    exact Laws.Work.completeUserTask_keeps (ops.work _) (Laws.Data.writeOutputs_keeps (dataOps ops.operations facts _))
+      holds member task activity ran
   updateUserTask _ _ _ _ _ _ holds member task ran := by
     rw [Laws.Registry.hooks_updateUserTask] at ran
     exact Laws.Work.updateUserTask_keeps (ops.work _) holds member task ran
@@ -835,7 +835,7 @@ theorem registered_contract_of {inv : Program → State → Prop} (ops : Feature
     exact Laws.Work.effectResult_keeps (ops.work _) (fun _ _ _ _ _ _ _ kept wrote =>
       have applied := Laws.Data.applyOpsAt_keeps (dataOps ops.operations facts _) kept wrote
       ⟨applied.1, fun _ inside => Laws.State.items_same inside applied.2.2.2.symm⟩)
-      (fun _ _ _ _ _ _ kept stands wrote => Laws.Data.writeOutputs_keeps (dataOps ops.operations facts _) kept stands wrote) holds member effect ran
+      (Laws.Data.writeOutputs_keeps (dataOps ops.operations facts _)) holds member effect ran
   retryIncident _ _ _ _ _ holds member incident ran := by
     rw [Laws.Registry.hooks_retryIncident] at ran
     exact Laws.Work.retryIncident_keeps (ops.work _) holds member incident ran

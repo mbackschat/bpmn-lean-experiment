@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL"
+             xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+             xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+             id="Definitions_user_sequential" targetNamespace="urn:bpmn-lean:scenario:multi-instance-write-interrupts-body:user-sequential">
+  <process id="Process_user_sequential" isExecutable="true">
+    <startEvent id="S" />
+    <userTask id="H">
+      <multiInstanceLoopCharacteristics isSequential="true" camunda:collection="${items}" camunda:elementVariable="item" />
+    </userTask>
+    <endEvent id="HE" />
+    <sequenceFlow id="f1" sourceRef="S" targetRef="H" />
+    <sequenceFlow id="f2" sourceRef="H" targetRef="HE" />
+    <boundaryEvent id="BC" attachedToRef="H"><conditionalEventDefinition id="BC_Ced" camunda:variableName="flag"><condition xsi:type="tFormalExpression">${flag}</condition></conditionalEventDefinition></boundaryEvent>
+    <endEvent id="BCE" />
+    <sequenceFlow id="b1" sourceRef="BC" targetRef="BCE" />
+  </process>
+</definitions>

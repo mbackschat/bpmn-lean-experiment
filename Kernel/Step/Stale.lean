@@ -82,9 +82,15 @@ def stale (state : State) (work : SignalWork) : Bool :=
 compensation and a compensation's failure are queued in the micro-step that queues their scope occurrence's removal, or
 in one before it, so the closure order runs each before that removal (#121), as CIB writes an output before it destroys
 the execution (`ExecutionEntity.java:518-528`). A completion is queued by its occurrence's own micro-step, and an
-interrupting firing withdraws what it ends at once and queues the removal behind what is queued, so a completion and a
-cancellation run while their occurrence stands (#151). One that runs after its target's removal, or names one never
-issued, is a kernel defect: never a write that lands at the instance root or in a variable set of a removed scope
+interrupting firing withdraws what it ends at once and queues the removal behind what is queued (#151). That alone does
+not keep a cancellation's occurrence standing: work queued ahead of the cancellation may remove it first. A write queued
+ahead of its producer's raise or of a loop instance's continuation did, under `declarationDepthFirst`: its offer fired an
+interrupting boundary whose cancellation the raise's catch or the body's finish then overtook. A raise therefore carries
+its producer's writes to its catcher's begin (`Feature.Work.raiseFrom`, `State.raiseCarrying`), and a completed loop
+instance offers its writes before the loop goes on (`Step.continueAfter`, `Laws.Step.continueAfter_interrupted`), so no
+producer's write is left queued ahead of work that ends the occurrence its firing cancels. This is an argued invariant,
+not a proved one (INVARIANT-CHECK-REGISTER). One that runs after its target's removal, or names one never issued, is a
+kernel defect: never a write that lands at the instance root or in a variable set of a removed scope
 occurrence, never dropped, which would commit without a write or a continuation CIB makes, and never `unsupported`,
 which would claim CIB-LIM-0055. -/
 def gone (state : State) (work : SignalWork) : Option String :=

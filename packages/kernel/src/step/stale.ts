@@ -81,6 +81,9 @@ function stale(state: State, work: SignalRun): boolean {
  * a write, a removal, a compensation or a compensation's failure acts from (`queued-work-scope-gone`), else the
  * occurrence a completion or a cancellation acts on (`queued-work-occurrence-gone`). The closure order runs each while its
  * target stands (#121, #151), as CIB writes an output before it destroys the execution (`ExecutionEntity.java:518-528`),
+ * provided no producer's write is left queued ahead of work that ends the occurrence its firing cancels: a raise carries
+ * its producer's writes to its catcher's begin (`raiseFrom` in `feature/work.ts`), and a completed loop instance offers its
+ * writes before the loop goes on (`continueAfter` in `step.ts`). This is argued, not proved (INVARIANT-CHECK-REGISTER),
  * so one that runs after its target's removal, or names one never issued, is a kernel defect: never a write at the
  * instance root or in a removed scope occurrence's variable set, never dropped, and never `unsupported`, which would
  * claim CIB-LIM-0055. `null` when every target stands.

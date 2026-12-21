@@ -138,6 +138,8 @@ theorem deliverEffectResult_eq {hooks : Hooks} {ctx : Ctx} {data : EffectInput} 
       | none => .error (.rejected "unknown-effect")
       | some item =>
         if ((item.kind.view.effect.bind (·.dueMs)).any (state.logicalTimeMs < ·)) then .error (.rejected "job-not-due")
+        else if (state.occurrence? item.id.occurrence).any (·.continuation.body?.isSome) then
+          hooks.effectResult ctx item data.outcome state
         else hooks.effectResult ctx item data.outcome state >>= offerBegun hooks ctx := by
   unfold deliverEffectResult; rfl
 
@@ -559,18 +561,21 @@ theorem command_ok {hooks : Hooks} {ctx : Ctx} {data : CommandInput} {state afte
 theorem deliverEffectResult_ok {hooks : Hooks} {ctx : Ctx} {data : EffectInput} {state after : State}
     (ran : deliverEffectResult hooks ctx data state = .ok after) :
     ∃ item ∈ itemList state.openItems, item.kind.view.effect.isSome = true ∧ ∃ result,
-      hooks.effectResult ctx item data.outcome state = .ok result ∧ offerBegun hooks ctx result = .ok after := by
+      hooks.effectResult ctx item data.outcome state = .ok result ∧
+        (after = result ∨ offerBegun hooks ctx result = .ok after) := by
   rw [deliverEffectResult_eq] at ran
   split at ran
   · simp at ran
   · split at ran
     · simp at ran
     · rename_i item found _
+      split at ran
+      · exact ⟨_, Laws.Hooks.item?_mem found, Laws.Hooks.item?_view found, after, ran, .inl rfl⟩
       cases resulted : hooks.effectResult ctx item data.outcome state with
       | error => simp [resulted, bind, Except.bind] at ran
       | ok result =>
         simp only [resulted, bind, Except.bind] at ran
-        exact ⟨_, Laws.Hooks.item?_mem found, Laws.Hooks.item?_view found, result, resulted, ran⟩
+        exact ⟨_, Laws.Hooks.item?_mem found, Laws.Hooks.item?_view found, result, resulted, .inr ran⟩
 
 /-! ## Which hook a fired item goes to -/
 

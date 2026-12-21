@@ -40,7 +40,7 @@ import {
 } from "./state.js";
 import {
   admitThen, cancelOccurrence, chooseStart, clearInside, closeOwnItems, ctxPositionLe, interruptedIn, removeOccurrence, takeToken, type Ctx, type Hooks,
-  TakeOrder,
+  Listened, TakeOrder,
 } from "./hooks.js";
 import { boundIdentities, journalDraft, orderJournal } from "./step/commit.js";
 import {
@@ -57,7 +57,7 @@ import { type IdleRanked, idleRankedPick, idleRankedReported, idleRankedSeeded }
 import { finishOf, groupKey, groupsFresh, offerFiring } from "./step/finish.js";
 import { commandResumed, deliveredResumed, effectResumed, firedResumed, issuerContext, timerItem, withTakeOrder } from "./step/context.js";
 import { queueReleases, releaseHeld } from "./step/release.js";
-import { begin, beginActs, bodyLoop, listenEnd, offerCaught, takeFlow } from "./step/begin.js";
+import { begin, beginActs, bodyLoop, listenEnd, markOffered, offerCaught, takeFlow } from "./step/begin.js";
 import { resolveOutputs } from "./step/outputs.js";
 import { beginRoot } from "./step/root.js";
 import { closureBound, closureWorkBound, spend } from "./step/budget.js";
@@ -70,7 +70,7 @@ export function signalName(next: Signal): string {
 /**
  * What follows an occurrence that left: its continuation, or, for one raised away, only a Multi-Instance body or a
  * compensation run, which learns that its instance or handler ended without completing (`Hooks.instanceEnded`,
- * `Hooks.handlerEnded`).
+ * `Hooks.handlerEnded`). A completed instance goes on only once its writes' offer (`Hooks.evaluateTaken`) removed nothing of it (CIB-INT-0042).
  */
 function continueAfter(hooks: Hooks, ctx: Ctx, occurrence: Occurrence, leave: Leave, writes: readonly Binding[], state: State): Outcome {
   const raised = leave.tag === LeaveTag.Raised;
@@ -78,9 +78,12 @@ function continueAfter(hooks: Hooks, ctx: Ctx, occurrence: Occurrence, leave: Le
   switch (continuation.tag) {
     case ContinuationTag.Flow:
       return raised ? committed(state) : hooks.outflow(ctx, occurrence, leave, state);
-    case ContinuationTag.MultiInstance:
-      return raised ? hooks.instanceEnded(ctx, continuation.body, occurrence, state)
-        : hooks.instanceCompleted(ctx, continuation.body, occurrence, writes, state);
+    case ContinuationTag.MultiInstance: {
+      if (raised) return hooks.instanceEnded(ctx, continuation.body, occurrence, state);
+      const offer = hooks.evaluateTaken(ctx, occurrence.scope, state.writes.slice(state.draft.offered), state);
+      const marked = offer.ok ? markOffered(Listened.Ran, state, offer.value[0]) : state;
+      return !offer.ok ? offer : offer.value[1] ? committed(marked) : hooks.instanceCompleted(ctx, continuation.body, occurrence, writes, marked);
+    }
     case ContinuationTag.Compensation:
       return raised ? hooks.handlerEnded(ctx, occurrence, state) : hooks.handlerCompleted(ctx, occurrence, state);
   }
@@ -94,12 +97,9 @@ function continueAfter(hooks: Hooks, ctx: Ctx, occurrence: Occurrence, leave: Le
  * occurrence raised away gets no retention, outflow or continuation, only a body's or a compensation run's notice
  * (`continueAfter`). A Sub-Process an interrupting Event Sub-Process ended (`interruptedIn`) is journalled cancelled
  * although its flow goes on, since it never completed (CIB-INT-0007). A completion naming an occurrence that is gone is
- * an invariant failure (`queued-work-occurrence-gone`, as `gone` refuses it first), never dropped, and no admitted
- * schedule reaches it (a 2026-11-11 probe catching one throw at interrupting Signal boundaries on a Sub-Process and on
- * a task inside it did not): signals run first in, first out, and an interrupting firing withdraws the items inside at
- * once, so a thrower's completion runs before any cancellation its receivers queue. The kernel thus completes a thrower
- * its receiver then removes, where CIB leaves it only after its receivers ran
- * (`ThrowSignalEventActivityBehavior#execute`); the order matters only once a per-activity end state is observed.
+ * an invariant failure (`queued-work-occurrence-gone`), never dropped, which `gone` refuses first and argues no admitted
+ * schedule reaches. Signals run first in, first out, so a thrower's completion runs before any cancellation its receivers
+ * queue: the kernel completes a thrower its receiver then removes, where CIB leaves it only after its receivers ran (`ThrowSignalEventActivityBehavior#execute`); the order matters only once a per-activity end state is observed.
  */
 function complete(
   hooks: Hooks, ctx: Ctx, id: OccurrenceId, requested: Leave, outputs: Outputs, rule: WriteRule, offers: readonly WriteEvent[], before: State,

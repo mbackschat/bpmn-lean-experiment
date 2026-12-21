@@ -988,14 +988,25 @@ theorem settle_unbatched (queued : ∀ (state : State) unit grouped, Unbatched (
   settle_induction Unbatched (fun _ _ _ _ _ step => closureStep_unbatched queued step) (fun _ held => held) fuel work log
     round state after unbatched ran
 
+/-- The offer a completed Multi-Instance instance makes of its micro-step's unoffered writes (`Step.continueAfter`):
+the take's offer (`Hooks.evaluateTaken`) on the instance's scope occurrence, marked offered. -/
+abbrev InstanceOffered (hooks : Hooks) (ctx : Ctx) (occurrence : Occurrence) (state offered : State) (interrupted : Bool) :
+    Prop :=
+  ∃ evaluated, hooks.evaluateTaken ctx occurrence.scope (state.writes.drop state.draft.offered) state = .ok (evaluated, interrupted) ∧
+    offered = markOffered .ran state evaluated
+
 /-- How a completed occurrence goes on (`Step.continueAfter`): by its continuation's hook, or, raised away, not at all
-unless it was a Multi-Instance instance (`Hooks.instanceEnded`) or a compensation handler. The outflow never takes a raised leave, so `Feature.Flow.outflow`'s
-`outflow-of-raised-occurrence` failure is unreachable, though the code keeps the check. -/
+unless it was a Multi-Instance instance (`Hooks.instanceEnded`) or a compensation handler; a completed instance goes on
+only past the offer of its writes, and only where that offer interrupted nothing. The outflow never takes a raised
+leave, so `Feature.Flow.outflow`'s `outflow-of-raised-occurrence` failure is unreachable, though the code keeps the
+check. -/
 theorem continueAfter_ok {hooks : Hooks} {ctx : Ctx} {occurrence : Occurrence} {leave : Leave}
     {writes : List (String × Value)} {state after : State}
     (ran : continueAfter hooks ctx occurrence leave writes state = .ok after) :
     after = state ∨ (leave ≠ .raised ∧ hooks.outflow ctx occurrence leave state = .ok after) ∨
-      (∃ body, hooks.instanceCompleted ctx body occurrence writes state = .ok after) ∨
+      (∃ body offered, (InstanceOffered hooks ctx occurrence state offered true ∧ after = offered ∨
+        InstanceOffered hooks ctx occurrence state offered false ∧
+          hooks.instanceCompleted ctx body occurrence writes offered = .ok after)) ∨
       (∃ body, hooks.instanceEnded ctx body occurrence state = .ok after) ∨
       hooks.handlerCompleted ctx occurrence state = .ok after ∨
         hooks.handlerEnded ctx occurrence state = .ok after := by
@@ -1005,10 +1016,27 @@ theorem continueAfter_ok {hooks : Hooks} {ctx : Ctx} {occurrence : Occurrence} {
   all_goals first
     | exact .inl (Except.ok.inj ran).symm
     | exact .inr (.inl ⟨nofun, ran⟩)
-    | exact .inr (.inr (.inl ⟨_, ran⟩))
     | exact .inr (.inr (.inr (.inl ⟨_, ran⟩)))
     | exact .inr (.inr (.inr (.inr (.inl ran))))
     | exact .inr (.inr (.inr (.inr (.inr ran))))
+    | skip
+  all_goals
+    obtain ⟨⟨evaluated, interrupted⟩, evaluation, ran⟩ := bind_ok ran
+    cases interrupted
+    · exact .inr (.inr (.inl ⟨_, _, .inr ⟨⟨evaluated, evaluation, rfl⟩, ran⟩⟩))
+    · exact .inr (.inr (.inl ⟨‹OccurrenceId›, _, .inl ⟨⟨evaluated, evaluation, rfl⟩, (Except.ok.inj ran).symm⟩⟩))
+
+/-- A completed Multi-Instance instance whose writes' offer interrupts its scope occurrence takes none of the loop's
+continuation (`Hooks.instanceCompleted`: the count, the completion condition, the next instance or the finish): the
+step leaves only the offer, and the body is left to the cancellation the interrupting firing queued (CIB-INT-0042,
+CIB-OP-0016). -/
+theorem continueAfter_interrupted {hooks : Hooks} {ctx : Ctx} {occurrence : Occurrence} {body : OccurrenceId}
+    {leave : Leave} {writes : List (String × Value)} {state evaluated : State}
+    (loop : occurrence.continuation = .multiInstance body) (unraised : leave ≠ .raised)
+    (evaluation : hooks.evaluateTaken ctx occurrence.scope (state.writes.drop state.draft.offered) state = .ok (evaluated, true)) :
+    continueAfter hooks ctx occurrence leave writes state = .ok (markOffered .ran state evaluated) := by
+  unfold continueAfter
+  cases leave <;> simp_all [bind, Except.bind]
 
 /-- The completion pipeline (`Step.complete`): a committed completion found its occurrence; its reservation, if it
 is one, starts, its own items close, `Hooks.leave` disarms what hangs on it, `Hooks.select` resolves how it leaves, its

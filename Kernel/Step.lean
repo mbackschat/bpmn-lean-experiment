@@ -64,7 +64,9 @@ def signalName : Signal → String
 
 /-- What follows an occurrence that left: its continuation, or, for one raised away, only a Multi-Instance body or a
 compensation run, which learns that its instance or handler ended without completing (`Hooks.instanceEnded`,
-`Hooks.handlerEnded`). -/
+`Hooks.handlerEnded`). A completed instance goes on only once its writes' offer (`Hooks.evaluateTaken`) removed nothing
+of it: the body's interrupt then ends the loop, the instance stays completed (CIB-INT-0042, the multi-instance
+semantics' Interruption), as CIB dispatches them before the instance's leave goes on (`PvmExecutionImpl.java:2093-2111`). -/
 def continueAfter (hooks : Hooks) (ctx : Ctx) (occurrence : Occurrence) (leave : Leave) (writes : List (String × Value))
     (state : State) : Outcome :=
   let raised := match leave with
@@ -73,8 +75,10 @@ def continueAfter (hooks : Hooks) (ctx : Ctx) (occurrence : Occurrence) (leave :
   match occurrence.continuation with
   | .flow => if raised then .ok state else hooks.outflow ctx occurrence leave state
   | .multiInstance body =>
-    if raised then hooks.instanceEnded ctx body occurrence state
-    else hooks.instanceCompleted ctx body occurrence writes state
+    if raised then hooks.instanceEnded ctx body occurrence state else do
+    let (offered, interrupted) ← hooks.evaluateTaken ctx occurrence.scope (state.writes.drop state.draft.offered) state
+    let marked := markOffered .ran state offered
+    if interrupted then .ok marked else hooks.instanceCompleted ctx body occurrence writes marked
   | .compensation _ =>
     if raised then hooks.handlerEnded ctx occurrence state else hooks.handlerCompleted ctx occurrence state
 
@@ -87,10 +91,10 @@ record and owned scope go before its continuation runs, so that a continuation l
 does not cancel the occurrence that just completed. An occurrence raised away gets no retention, outflow or
 continuation, only a body's or a compensation run's notice (`continueAfter`). A Sub-Process an interrupting Event
 Sub-Process ended (`State.interruptedIn`) is journalled cancelled although its flow goes on, since it never completed
-(CIB-INT-0007). A completion naming an occurrence that is gone is an invariant failure (`queued-work-occurrence-gone`, as
-`Step.gone` refuses it first), never dropped, and no admitted schedule reaches it (a 2026-11-11 probe catching one throw at interrupting Signal boundaries on a Sub-Process and on a
-task inside it did not): signals run first in, first out, and an interrupting firing withdraws the items inside at once,
-so a thrower's completion runs before any cancellation its receivers queue. The kernel thus completes a thrower its receiver then
+(CIB-INT-0007). A completion naming an occurrence that is gone is an invariant failure (`queued-work-occurrence-gone`),
+never dropped, which `Step.gone` refuses first and argues no admitted schedule reaches (a 2026-11-11 probe catching one
+throw at interrupting Signal boundaries on a Sub-Process and on a task inside it did not). Signals run first in, first
+out, so a thrower's completion runs before any cancellation its receivers queue. The kernel thus completes a thrower its receiver then
 removes, where CIB leaves it only after its receivers ran (`ThrowSignalEventActivityBehavior#execute`); the order
 matters only once a per-activity end state is observed. A caught boundary's completion first offers the writes the raise it
 caught left unoffered (`offers`, `offerCaught`), and leaves nothing where a firing they cause interrupts it. -/

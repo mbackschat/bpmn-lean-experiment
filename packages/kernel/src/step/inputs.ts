@@ -11,7 +11,7 @@ import {
 } from "../il/types.js";
 import {
   ActivationRole, CommandActionTag, CommandSubjectTag, FailureTag, SignalTag, WriteRule, WriteSourceTag, committed, failed, failedWith,
-  instanceOf, instanceText, localScope, ownScope,
+  continuationBody, instanceOf, instanceText, localScope, occurrenceOf, ownScope,
   semanticFailure, SemanticCause, signal as enqueue, type CancelInstanceInput, type CommandInput, type EffectInput, type Issuer, type TransientMark, type Occurrence, type OccurrenceRef,
   type Binding, type StartInput,
   type OpenItem, jobSuspension, openIncident, openKindView, type Outcome, type Result, type ScopeOccurrenceId, type Signal, type State,
@@ -200,7 +200,9 @@ export function command(hooks: Hooks, ctx: Ctx, input: CommandInput, state: Stat
  * operations and result (R-48), is offered to the open Conditional items at once (`offerBegun`), before its queued
  * completion runs, as CIB dispatches a leaving Activity's variable events before it leaves
  * (`FlowNodeActivityBehavior.java:52`); a firing it queues runs after the completion, CIB-INT-0042's reading. Where it
- * wrote nothing in place this offers nothing.
+ * wrote nothing in place this offers nothing. A loop instance's result is not offered here: its completion, its sole
+ * signal, runs inside the micro-step (`absorb`) and offers it before the loop goes on (`continueAfter`), so a firing that
+ * interrupts the body ends the loop before its next instance or finish.
  */
 export function deliverEffectResult(hooks: Hooks, ctx: Ctx, input: EffectInput, state: State): Outcome {
   const item = itemOf(ctx, state, input.occurrence, (view) => view.effect);
@@ -208,7 +210,9 @@ export function deliverEffectResult(hooks: Hooks, ctx: Ctx, input: EffectInput, 
   const dueMs = openKindView(item.kind).effect?.dueMs ?? null;
   if (dueMs !== null && state.logicalTimeMs < dueMs) return failed(FailureTag.Rejected, "job-not-due");
   const resulted = hooks.effectResult(ctx, item, input.outcome, state);
-  return resulted.ok ? offerBegun(hooks, ctx, resulted.value) : resulted;
+  if (!resulted.ok) return resulted;
+  const owner = occurrenceOf(state, item.id.occurrence);
+  return owner !== null && continuationBody(owner.continuation) !== null ? resulted : offerBegun(hooks, ctx, resulted.value);
 }
 
 /**

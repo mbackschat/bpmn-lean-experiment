@@ -34,6 +34,9 @@ Each law is followed by its non-vacuity witness: values that satisfy it and, whe
 everything, values that violate it.
 -/
 
+-- guard-exception(10): the laws read `Feature.Work`'s bodies, which only this module may open (guard 5); 2026-12-21: the
+-- write-versus-interrupt fix took it past the ceiling, and a split-off `Laws.Work.Effect` drew a guard-5 and seven guard-15 findings.
+
 @[expose] public section
 
 namespace Kernel.Laws.Work
@@ -302,6 +305,12 @@ theorem rekindItem_only {inv : State → Prop} (ops : WorkOps program inv) {stat
   rw [ops.distinct state holds other inside item member same]
   exact waits
 
+/-- A write Work applies at once (`Feature.Data.writeOutputs`) keeps `inv`, every open item, occurrence and scope occurrence. -/
+def WritesKeep (inv : State → Prop) (write : Ctx → ScopeOccurrenceId → List (String × Value) → Writer → State → Outcome) : Prop :=
+  ∀ {ctx scope values writer state after}, inv state → (writer.rule = .own → ∃ entry ∈ state.scopes, entry.id = scope) →
+    write ctx scope values writer state = .ok after →
+    inv after ∧ after.scopes = state.scopes ∧ after.occurrences = state.occurrences ∧ after.openItems = state.openItems
+
 /-- A completion of the item's occurrence after a write. -/
 theorem installed_keeps {inv : State → Prop} (ops : WorkOps program inv) {state : State} {item : OpenItem}
     (holds : inv state) (member : item ∈ itemList state.openItems)
@@ -312,11 +321,12 @@ theorem installed_keeps {inv : State → Prop} (ops : WorkOps program inv) {stat
   ops.complete _ _ _ _ _ (ops.write _ _ _ _ holds) (Laws.State.items_same member (ops.queued _ _).symm) kind unstarted unnamed
 
 /-- `Hooks.completeUserTask` keeps `inv` for an open item. -/
-theorem completeUserTask_keeps {inv : State → Prop} (ops : WorkOps program inv) {ctx : Ctx} {header : Header}
+theorem completeUserTask_keeps {inv : State → Prop} (ops : WorkOps program inv) {write : Ctx → ScopeOccurrenceId → List (String × Value) → Writer → State → Outcome}
+    (writes : WritesKeep inv write) {ctx : Ctx} {header : Header}
     {payload : ActivityPayload} {item : OpenItem} {values : List (String × Value)} {state after : State}
     (holds : inv state) (member : item ∈ itemList state.openItems) (task : item.kind.view.userTask.isSome = true)
     (activity : (program.element? item.element).bind (·.activity?) = some (header, payload))
-    (ran : Feature.Work.completeUserTask ctx header payload item values state = .ok after) : inv after := by
+    (ran : Feature.Work.completeUserTask write ctx header payload item values state = .ok after) : inv after := by
   have unstarted := ops.activity _ _ _ activity
   unfold Feature.Work.completeUserTask at ran
   simp only [bind, Except.bind] at ran
@@ -325,6 +335,9 @@ theorem completeUserTask_keeps {inv : State → Prop} (ops : WorkOps program inv
   all_goals first
     | exact installed_keeps ops holds member (.inl task) unstarted _ _ _ _ _ _ fun _ same => by cases same
     | exact ops.complete _ _ _ _ _ holds member (.inl task) unstarted fun _ same => by cases same
+    | (have wrote := writes holds (fun same => by cases same) (by assumption : write ctx _ values { rule := .outward, source := _ } state = .ok _)
+       exact ops.complete _ _ _ _ _ wrote.1 (Laws.State.items_same member wrote.2.2.2.symm) (.inl task) unstarted
+         fun _ same => by cases same)
 
 /-! ### Where a local value lands (R-49, clauses 5 and 6) -/
 
@@ -434,12 +447,6 @@ theorem installedLocals_keeps {inv : State → Prop} (ops : WorkOps program inv)
   · have wrote := localWrites_keeps ops (ops.write _ _ _ _ holds) ran
     exact ⟨wrote.1, wrote.2 _ (Laws.State.items_same member (ops.queued _ _).symm)⟩
 
-/-- A write Work applies at once (`Feature.Data.writeOutputs`) keeps `inv`, every open item, occurrence and scope occurrence. -/
-def WritesKeep (inv : State → Prop) (write : Ctx → ScopeOccurrenceId → List (String × Value) → Writer → State → Outcome) : Prop :=
-  ∀ ctx scope values writer state after, inv state → (writer.rule = .own → ∃ entry ∈ state.scopes, entry.id = scope) →
-    write ctx scope values writer state = .ok after →
-    inv after ∧ after.scopes = state.scopes ∧ after.occurrences = state.occurrences ∧ after.openItems = state.openItems
-
 /-- The local writes an Activity makes before it raises, into a scope occurrence that stands, keep what `write` keeps. -/
 theorem raisedLocals_keeps {inv : State → Prop} {write : Ctx → ScopeOccurrenceId → List (String × Value) → Writer → State → Outcome}
     (writes : WritesKeep inv write) {ctx : Ctx} {place : Feature.Work.LocalPlace} {state after : State} {scope : ScopeOccurrenceId}
@@ -448,7 +455,7 @@ theorem raisedLocals_keeps {inv : State → Prop} {write : Ctx → ScopeOccurren
     inv after ∧ after.scopes = state.scopes ∧ after.occurrences = state.occurrences ∧ after.openItems = state.openItems := by
   unfold Feature.Work.raisedLocals at ran
   repeat' split at ran
-  all_goals first | (cases ran; exact ⟨holds, rfl, rfl, rfl⟩) | exact writes _ _ _ _ _ _ holds (fun _ => stands) ran
+  all_goals first | (cases ran; exact ⟨holds, rfl, rfl, rfl⟩) | exact writes holds (fun _ => stands) ran
 
 /-- `Hooks.updateUserTask` keeps `inv` for an open User Task item: it only rekinds that item. -/
 theorem updateUserTask_keeps {inv : State → Prop} (ops : WorkOps program inv) {ctx : Ctx} {item : OpenItem}
@@ -478,6 +485,39 @@ theorem updatedTask_suspended {ctx : Ctx} (service : ctx.program.options.taskOpe
       Feature.Work.updatedTask ctx task (.resolve []) true = suspended := by
   cases user <;> simp [Feature.Work.updatedTask, service, unclaimed, SeqRight.seqRight, Except.bind]
 
+/-! ## No write queued ahead of a raise
+
+An effect's write queued ahead of its raise was offered before the raise ran, so an interrupting Conditional boundary it
+made true queued its host's cancel behind the raise, whose catch removed the host first (`queued-work-occurrence-gone`
+under `declarationDepthFirst`, 2026-12-21). These laws fix the raise's queue shape: the raise alone, its writes applied
+in place and carried to its catcher's begin; the registered writer queues nothing (`Laws.Data.writeOutputs_batchSignals`).
+They speak of the effect raise only; a loop instance's completion is `Laws.Step.continueAfter_interrupted`'s. -/
+
+/-- A writer that applies its writes in place and queues nothing. -/
+def WritesUnqueued (write : Ctx → ScopeOccurrenceId → List (String × Value) → Writer → State → Outcome) : Prop :=
+  ∀ {ctx scope values writer state after}, write ctx scope values writer state = .ok after → after.batchSignals = state.batchSignals
+
+/-- A raise from an open effect item queues its raise and nothing else (`State.raiseCarrying`). -/
+theorem raiseFrom_queue {write : Ctx → ScopeOccurrenceId → List (String × Value) → Writer → State → Outcome}
+    (unqueued : WritesUnqueued write) {ctx : Ctx} {item : OpenItem} {place : Feature.Work.LocalPlace} {code : String}
+    {message : Option String} {variables patch : List (String × Value)} {state after : State}
+    (ran : Feature.Work.raiseFrom write ctx item place code message variables patch state = .ok after) :
+    ∃ event origin, after.batchSignals = state.batchSignals ++ [.raise event origin] := by
+  have locals : ∀ {place source scope locals s s'}, Feature.Work.raisedLocals write ctx place source scope locals s = .ok s' →
+      s'.batchSignals = s.batchSignals := fun placed => by
+    unfold Feature.Work.raisedLocals at placed
+    repeat' split at placed
+    all_goals first | (cases placed; rfl) | exact unqueued placed
+  unfold Feature.Work.raiseFrom at ran
+  simp only [bind, Except.bind] at ran
+  repeat' split at ran
+  all_goals (try cases ran)
+  all_goals first
+    | (rename_i wrote _ _ put
+       exact ⟨_, _, by rw [Laws.State.raiseCarrying_eq, Laws.State.signal_eq]; dsimp only; rw [locals put, unqueued wrote]⟩)
+    | (rename_i _ _ _ put
+       exact ⟨_, _, by rw [Laws.State.raiseCarrying_eq, Laws.State.signal_eq]; dsimp only; rw [locals put]⟩)
+
 /-- A raise from an open effect item (`Feature.Work.raiseFrom`) keeps `inv`: its outward write and its local writes,
 applied at once through `write`, and its raise each do. -/
 theorem raiseFrom_keeps {inv : State → Prop} (ops : WorkOps program inv)
@@ -492,7 +532,7 @@ theorem raiseFrom_keeps {inv : State → Prop} (ops : WorkOps program inv)
   all_goals obtain ⟨present, named⟩ := Laws.State.occurrence?_some (by assumption : state.occurrence? item.id.occurrence = some _)
   all_goals first
     | (rename_i wrote _ _ put
-       have first := writes _ _ _ _ _ _ holds (fun same => by cases same) wrote
+       have first := writes holds (fun same => by cases same) wrote
        have second := raisedLocals_keeps writes first.1 (first.2.1 ▸ ops.housed _ _ holds present) put
        exact ops.raise _ _ _ _ _ _ second.1 (Laws.State.items_same member (second.2.2.2.trans first.2.2.2).symm) effect
          (by rw [second.2.2.1, first.2.2.1]; exact present) named)
@@ -500,26 +540,29 @@ theorem raiseFrom_keeps {inv : State → Prop} (ops : WorkOps program inv)
        have second := raisedLocals_keeps writes holds (ops.housed _ _ holds present) put
        exact ops.raise _ _ _ _ _ _ second.1 (Laws.State.items_same member second.2.2.2.symm) effect (by rw [second.2.2.1]; exact present) named)
 
-/-- What a successful result writes before its locals keeps `inv` and an open item, with an applier that does. -/
+/-- What a successful result writes before its locals keeps `inv` and an open item, with an applier and a writer that do. -/
 theorem installResult_keeps {inv : State → Prop} (ops : WorkOps program inv)
     {apply : Ctx → ScopeOccurrenceId → (Unit → Except Failure (Option ScopeOccurrenceId)) → WriteSource →
       List VariableOp → State → Outcome}
     (applies : ∀ ctx start own source operations state after, inv state →
       apply ctx start own source operations state = .ok after →
       inv after ∧ ∀ item ∈ itemList state.openItems, item ∈ itemList after.openItems)
-    {ctx : Ctx} {script : Bool} {start : ScopeOccurrenceId} {own : Unit → Except Failure (Option ScopeOccurrenceId)}
+    {write : Ctx → ScopeOccurrenceId → List (String × Value) → Writer → State → Outcome} (writes : WritesKeep inv write)
+    {ctx : Ctx} {script inLoop : Bool} {start : ScopeOccurrenceId} {own : Unit → Except Failure (Option ScopeOccurrenceId)}
     {source : WriteSource} {operations : List VariableOp} {values : List (String × Value)} {item : OpenItem}
     {state after : State} (holds : inv state) (member : item ∈ itemList state.openItems)
-    (ran : Feature.Work.installResult apply ctx script start own source operations values state = .ok after) :
+    (ran : Feature.Work.installResult apply write ctx script inLoop start own source operations values state = .ok after) :
     inv after ∧ item ∈ itemList after.openItems := by
   unfold Feature.Work.installResult at ran
   split at ran
   · have applied := applies _ _ _ _ _ _ _ holds ran
     exact ⟨applied.1, applied.2 _ member⟩
-  · cases ran
-    split
-    · exact ⟨holds, member⟩
-    · exact ⟨ops.write _ _ _ _ holds, Laws.State.items_same member (ops.queued _ _).symm⟩
+  · split at ran
+    · cases ran; exact ⟨holds, member⟩
+    · split at ran
+      · have wrote := writes holds (fun same => by cases same) ran
+        exact ⟨wrote.1, Laws.State.items_same member wrote.2.2.2.symm⟩
+      · cases ran; exact ⟨ops.write _ _ _ _ holds, Laws.State.items_same member (ops.queued _ _).symm⟩
 
 /-- `Hooks.effectResult` keeps `inv` for an open item, with an applier of a script's operations (`Feature.Data.applyOps`)
 that keeps `inv` and every open item. -/
@@ -540,7 +583,7 @@ theorem effectResult_keeps {inv : State → Prop} (ops : WorkOps program inv)
   repeat' split at ran
   all_goals (try cases ran)
   all_goals first
-    | (have installed := installResult_keeps ops applies holds member (by assumption)
+    | (have installed := installResult_keeps ops applies writes holds member (by assumption)
        have wrote := localWrites_keeps ops installed.1 (by assumption)
        exact ops.complete _ _ _ _ _ wrote.1 (wrote.2 _ installed.2) (.inr (.inr effect)) unstarted
          fun _ same => by cases same)
@@ -792,10 +835,11 @@ theorem crossedEffect_keeps {inv : State → Prop} {ctx : Ctx} (ops : WorkOps ct
   exact (ops.openEffect _ _ _ (ops.crossJob state occurrence holds member) kept begun unstarted role isActivity).1
 
 /-- A decision task's result write and completion keep `inv`. -/
-theorem evaluateDecision_keeps {inv : State → Prop} (ops : WorkOps program inv) {hooks : Feature.Work.WorkHooks} {ctx : Ctx}
+theorem evaluateDecision_keeps {inv : State → Prop} (ops : WorkOps program inv) {hooks : Feature.Work.WorkHooks}
+    {write : Ctx → ScopeOccurrenceId → List (String × Value) → Writer → State → Outcome} (writes : WritesKeep inv write) {ctx : Ctx}
     {header : Header} {work : RuleWork} {occurrence : Occurrence} {state after : State} (holds : inv state)
     (member : occurrence ∈ state.occurrences) (begun : occurrence.begun = true)
-    (ran : Feature.Work.evaluateDecision hooks ctx header work occurrence state = .ok after) : inv after := by
+    (ran : Feature.Work.evaluateDecision hooks write ctx header work occurrence state = .ok after) : inv after := by
   unfold Feature.Work.evaluateDecision at ran
   simp only [bind, Except.bind] at ran
   repeat' split at ran
@@ -805,6 +849,10 @@ theorem evaluateDecision_keeps {inv : State → Prop} (ops : WorkOps program inv
         fun _ same => by cases same
     | exact ops.completeBegun _ _ _ _ _ (ops.write _ _ _ _ (ops.decide _ _ holds))
         (by rw [(ops.kept _ _).1, Laws.State.recordDecision_eq]; exact member) begun fun _ same => by cases same
+    | (have wrote := writes (ops.decide _ _ holds) (fun same => by cases same)
+         (by assumption : write ctx _ _ { rule := .outward, source := _ } _ = .ok _)
+       exact ops.completeBegun _ _ _ _ _ wrote.1 (by rw [wrote.2.2.1, Laws.State.recordDecision_eq]; exact member) begun
+         fun _ same => by cases same)
 
 /-- A begun Call entering its called root and beginning its none start keeps `inv`. -/
 theorem called_keeps {inv : State → Prop} (ops : WorkOps program inv) {occurrence : Occurrence} {state : State}
@@ -978,14 +1026,14 @@ theorem openTimers_frame {inv : State → Prop} {hooks : Feature.Work.WorkHooks}
 /-- `Hooks.behaveActivity` keeps `inv` for a begun occurrence that owns no called root, run on a state that kept `inv`
 and holds the occurrence. -/
 theorem behaveActivity_keeps {inv : State → Prop} {hooks : Feature.Work.WorkHooks} {ctx : Ctx}
-    (ops : WorkOps ctx.program inv) {header : Header} {payload : ActivityPayload} {occurrence : Occurrence}
+    (ops : WorkOps ctx.program inv) {write : Ctx → ScopeOccurrenceId → List (String × Value) → Writer → State → Outcome} (writes : WritesKeep inv write) {header : Header} {payload : ActivityPayload} {occurrence : Occurrence}
     {inputs : List (String × Value)} {arrived state after : State} (holds : inv state) (member : occurrence ∈ state.occurrences)
     (begun : occurrence.begun = true)
     (unstarted : (ctx.program.element? occurrence.element).bind (·.start?) = none) (role : occurrence.role = .element)
     (unowned : ∀ root ∈ state.scopes, root.calledInstance.isSome → root.occurrence ≠ some occurrence.id)
     (activity : (ctx.program.element? occurrence.element).bind (·.activity?) = some (header, payload))
     (opened : CalledOpened inv (hooks.openCalled ctx)) (stood : CalledStood inv (hooks.standCalled ctx))
-    (ran : Feature.Work.behaveActivity hooks ctx header payload occurrence inputs arrived state = .ok after) :
+    (ran : Feature.Work.behaveActivity hooks write ctx header payload occurrence inputs arrived state = .ok after) :
     inv after := by
   have isActivity : ((ctx.program.element? occurrence.element).bind (·.activity?)).isSome = true := by rw [activity]; rfl
   unfold Feature.Work.behaveActivity at ran
@@ -999,7 +1047,7 @@ theorem behaveActivity_keeps {inv : State → Prop} {hooks : Feature.Work.WorkHo
        exact (ops.openUserTask _ detail _ holds member begun unstarted role isActivity).1)
     | (cases ran; exact (ops.openMessage _ _ _ holds member begun unstarted role isActivity).1)
     | (cases ran; exact crossedEffect_keeps ops holds member begun unstarted role isActivity _)
-    | exact evaluateDecision_keeps ops holds member begun ran
+    | exact evaluateDecision_keeps ops writes holds member begun ran
     | exact invoke_keeps ops holds member begun role (by rw [activity]; rfl) unowned opened stood ran
 
 /-! ## A Receive Task's delivery
@@ -1108,10 +1156,11 @@ initiator's binding (`Call.calledInitiator`) ahead of the Call's inputs evaluate
 in `state` (`Call.inputCopies`), opens its Event Sub-Process starts there (`WorkHooks.openCalled`), and queues its none
 start's begin, whose instance start runs the called process's start listeners (`Step.openInstance`), or stands its job
 there (`WorkHooks.standCalled`, R-37). -/
-theorem behaveActivity_call {hooks : Feature.Work.WorkHooks} {ctx : Ctx} {header : Header} {payload : ActivityPayload}
+theorem behaveActivity_call {hooks : Feature.Work.WorkHooks} {behave : Ctx → ScopeOccurrenceId → List (String × Value) → Writer → State → Outcome} {ctx : Ctx} {header : Header}
+    {payload : ActivityPayload}
     {work : CallWork} {occurrence : Occurrence} {inputs : List (String × Value)} {arrived state after : State}
     (called : payload.work.call? = some work)
-    (ran : Feature.Work.behaveActivity hooks ctx header payload occurrence inputs arrived state = .ok after) :
+    (ran : Feature.Work.behaveActivity hooks behave ctx header payload occurrence inputs arrived state = .ok after) :
     ∃ process initiator installed start key, Feature.Work.Call.calledProcess ctx header work = .ok process ∧
       Feature.Work.Call.calledInitiator ctx state occurrence process = .ok initiator ∧
       Feature.Work.Call.inputCopies ctx state occurrence work = .ok (some installed) ∧ ∃ heard,
@@ -1139,11 +1188,11 @@ theorem behaveActivity_call {hooks : Feature.Work.WorkHooks} {ctx : Ctx} {header
 (`Feature.Work.enterInputs`), and its behaviour on the state the entry left invokes the called instance as
 `behaveActivity_call` says. -/
 theorem beginCall_eq {hooks : Feature.Work.WorkHooks}
-    {write : Ctx → ScopeOccurrenceId → List (String × Value) → Writer → State → Outcome} {ctx : Ctx} {header : Header}
+    {write behave : Ctx → ScopeOccurrenceId → List (String × Value) → Writer → State → Outcome} {ctx : Ctx} {header : Header}
     {payload : ActivityPayload} {work : CallWork} {occurrence : Occurrence} {inputs : List (String × Value)}
     {state entered after : State} (called : payload.work.call? = some work)
     (entry : Feature.Work.enterActivity write ctx header payload occurrence state = .ok (entered, some inputs))
-    (ran : Feature.Work.behaveActivity hooks ctx header payload occurrence inputs state entered = .ok after) :
+    (ran : Feature.Work.behaveActivity hooks behave ctx header payload occurrence inputs state entered = .ok after) :
     ∃ framed inputs process initiator installed start key,
       entered = Feature.Work.enterInputs framed header inputs occurrence state ∧
       Feature.Work.Call.calledProcess ctx header work = .ok process ∧

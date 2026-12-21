@@ -264,12 +264,15 @@ which CIB's job executor acquires only once due, so a result before then is refu
 (`Feature.Subscriptions.jobDue`). What the result wrote in place, a Script Task's operations and result (R-48), is
 offered to the open Conditional items at once (`offerBegun`), before its queued completion runs, as CIB dispatches a
 leaving Activity's variable events before it leaves (`FlowNodeActivityBehavior.java:52`); a firing it queues runs after
-the completion, CIB-INT-0042's reading. Where it wrote nothing in place this offers nothing. -/
+the completion, CIB-INT-0042's reading. Where it wrote nothing in place this offers nothing. A loop instance's result is
+not offered here: its completion, its sole signal, runs inside the micro-step (`absorb`) and offers it before the loop
+goes on (`continueAfter`), so a firing that interrupts the body ends the loop before its next instance or finish. -/
 def deliverEffectResult (hooks : Hooks) (ctx : Ctx) (input : EffectInput) (state : State) : Outcome :=
   match item? ctx state input.occurrence (·.effect) with
   | none => .error (.rejected "unknown-effect")
   | some item =>
     if ((item.kind.view.effect.bind (·.dueMs)).any (state.logicalTimeMs < ·)) then .error (.rejected "job-not-due")
+    else if (state.occurrence? item.id.occurrence).any (·.continuation.body?.isSome) then hooks.effectResult ctx item input.outcome state
     else hooks.effectResult ctx item input.outcome state >>= offerBegun hooks ctx
 
 /-- A general cancellation of an instance, refused until its stage fills it (HD4); one that would detach the called

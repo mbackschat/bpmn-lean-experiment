@@ -540,6 +540,9 @@
   "multi-instance-user-task": [
     "PC-MI-01"
   ],
+  "multi-instance-write-interrupts-body": [
+    "PC-MI-01"
+  ],
   "nested-scope-quiescence": [
     "PC-SCOPE-01"
   ],
@@ -563,6 +566,9 @@
     "PC-MESSAGE-03",
     "PC-MESSAGE-04",
     "PC-SCOPE-07"
+  ],
+  "raise-write-conditional-order": [
+    "PC-ERROR-01"
   ],
   "receive-delivery-scopes": [
     "PC-HUM-03"

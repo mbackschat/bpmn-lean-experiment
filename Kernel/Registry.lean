@@ -81,7 +81,7 @@ def hooks : Hooks :=
     startValues := Feature.Starts.startValues startsHooks
     enterActivity := Feature.Work.enterActivity Feature.Data.writeOutputs
     openTimers := Feature.Work.openTimers workHooks
-    behaveActivity := Feature.Work.behaveActivity workHooks
+    behaveActivity := Feature.Work.behaveActivity workHooks Feature.Data.writeOutputs
     enterBody := Feature.MultiInstance.enterBody, behaveBody := Feature.MultiInstance.behaveBody
     enterSubProcess := Feature.Scopes.enterSubProcess, behaveSubProcess := Feature.Scopes.behaveSubProcess
     opensArms := Feature.Flow.opensArms, arriveGateway := Feature.Flow.arriveGateway
@@ -91,7 +91,7 @@ def hooks : Hooks :=
     completeScope := Feature.Scopes.completeScope
     completeCall := Feature.Work.completeCall workHooks
     completeBody := Feature.MultiInstance.completeBody
-    completeUserTask := Feature.Work.completeUserTask, updateUserTask := Feature.Work.updateUserTask
+    completeUserTask := Feature.Work.completeUserTask Feature.Data.writeOutputs, updateUserTask := Feature.Work.updateUserTask
     effectResult := Feature.Work.effectResult Feature.Data.applyOpsAt Feature.Data.writeOutputs
     retryIncident := Feature.Work.retryIncident
     cancelIncidentProcess := Feature.Work.cancelIncidentProcess

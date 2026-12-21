@@ -83,7 +83,7 @@ export const hooks: Hooks = {
   startValues: (ctx, payload, trigger, state) => Starts.startValues(startsHooks, ctx, payload, trigger, state),
   enterActivity: (ctx, header, payload, occurrence, state) => Work.enterActivity(Data.writeOutputs, ctx, header, payload, occurrence, state),
   behaveActivity: (ctx, header, payload, occurrence, inputs, arrived, state) =>
-    Work.behaveActivity(workHooks, ctx, header, payload, occurrence, inputs, arrived, state),
+    Work.behaveActivity(workHooks, Data.writeOutputs, ctx, header, payload, occurrence, inputs, arrived, state),
   enterBody: MultiInstance.enterBody,
   behaveBody: MultiInstance.behaveBody,
   enterSubProcess: Scopes.enterSubProcess,
@@ -98,7 +98,7 @@ export const hooks: Hooks = {
   completeScope: Scopes.completeScope,
   completeCall: (ctx, header, payload, calledRoot, owner, state) => Work.completeCall(workHooks, ctx, header, payload, calledRoot, owner, state),
   completeBody: MultiInstance.completeBody,
-  completeUserTask: Work.completeUserTask,
+  completeUserTask: (ctx, header, payload, item, values, state) => Work.completeUserTask(Data.writeOutputs, ctx, header, payload, item, values, state),
   updateUserTask: Work.updateUserTask,
   effectResult: (ctx, item, outcome, state) => Work.effectResult(Data.applyOpsAt, Data.writeOutputs, ctx, item, outcome, state),
   retryIncident: Work.retryIncident,

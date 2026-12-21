@@ -600,9 +600,9 @@ private theorem enterInputs_facts {program : Program} {framed : Bool} {header : 
         exact absurd same.2 (by omega)
 
 theorem callInstallsSnapshot {hooks : Hooks} {workHooks : Feature.Work.WorkHooks}
-    {write : Ctx → ScopeOccurrenceId → List (String × Value) → Writer → State → Outcome}
+    {write behaving : Ctx → ScopeOccurrenceId → List (String × Value) → Writer → State → Outcome}
     (enter : hooks.enterActivity = Feature.Work.enterActivity write)
-    (behave : hooks.behaveActivity = Feature.Work.behaveActivity workHooks)
+    (behave : hooks.behaveActivity = Feature.Work.behaveActivity workHooks behaving)
     (opens : ∀ ctx root s s', workHooks.openCalled ctx root s = .ok s' →
       s'.scopeMap = s.scopeMap ∧ s'.variables = s.variables)
     (stored : ∀ ctx start root s s', workHooks.standCalled ctx start root s = .ok s' →

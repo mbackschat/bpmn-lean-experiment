@@ -362,7 +362,7 @@ theorem complete_ends {hooks : Hooks} {hookWrites : Laws.Step.PipelineWrites} {b
     obtain ⟨endedScopes, endedInstances⟩ := facts.recordEnd (written.removeOccurrence ctx.positionLe id) (written.keyOf
       (state.startReserved occurrence sourceType).2) .cancelled
     rw [Laws.State.keyOf_eq] at continuing endedScopes endedInstances
-    exact continueAfter_keeps (contract none) ⟨pipeline.recordEnd _ _ _ _ removedFormed, recorded⟩
+    exact continueAfter_keeps (contract none) offers ⟨pipeline.recordEnd _ _ _ _ removedFormed, recorded⟩
       ⟨entry, endedScopes.symm ▸ inside, entryNamed⟩
       (toWritten _ (fun k v found => removedInstances k v (endedInstances ▸ found))
         (fun entry member => removedScopes entry (endedScopes ▸ member))) continuing
@@ -375,7 +375,8 @@ theorem complete_ends {hooks : Hooks} {hookWrites : Laws.Step.PipelineWrites} {b
     have exempt := retainedHolds.2.remove retainedHolds.1 inRetained removing gone
     rw [identity] at removedFormed removedStands exempt
     obtain ⟨removedScopes, removedInstances⟩ := facts.removeOccurrence retained ctx.positionLe id
-    obtain ⟨continuedFormed, continuedKept⟩ := continueAfter_keeps (contract _) ⟨removedFormed, exempt⟩ removedStands
+    obtain ⟨continuedFormed, continuedKept⟩ := continueAfter_keeps (contract _) (fun _ _ count held =>
+        ⟨phases.offered _ _ count held.1, held.2.unmoved rfl rfl ⟨rfl, rfl⟩ (.refl _) (.refl _)⟩) ⟨removedFormed, exempt⟩ removedStands
       (toWritten _ (retainedFrame.instances.trans removedInstances)
         (fun entry member => retainedFrame.scopes ▸ removedScopes entry member)) continuing
     have keyed : key retained (state.startReserved occurrence sourceType).2 =

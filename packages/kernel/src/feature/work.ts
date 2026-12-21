@@ -81,6 +81,7 @@ import {
   leaveFlows,
   leaveOutgoing,
   localScope,
+  continuationBody,
   occurrenceOf,
   scopeOccurrenceParent,
   scopeOf,
@@ -343,7 +344,7 @@ export function enterEvent(ctx: Ctx, header: Header, payload: EventPayload, occu
  * earlier stages left, from the state `arrived` its begin started from, with the inputs `inputs`; its begin opened its
  * boundaries.
  */
-export function behaveActivity(hooks: WorkHooks, ctx: Ctx, header: Header, payload: ActivityPayload, occurrence: Occurrence,
+export function behaveActivity(hooks: WorkHooks, write: WriteOutputs, ctx: Ctx, header: Header, payload: ActivityPayload, occurrence: Occurrence,
   inputs: readonly Binding[], arrived: State, entered: State): Outcome {
   const handler = ctx.scopeRole(arrived, occurrence.scope) === ScopeRole.CompensationHandler;
   // An instance of a Multi-Instance body, the only occurrence of a looping Activity this hook sees, follows the token
@@ -406,7 +407,7 @@ export function behaveActivity(hooks: WorkHooks, ctx: Ctx, header: Header, paylo
       }, occurrence, stateCrossJob(ctx.program, entered, occurrence)));
     }
     case WorkTag.Rule:
-      return evaluateDecision(hooks, ctx, header, work.payload, occurrence, entered);
+      return evaluateDecision(hooks, write, ctx, header, work.payload, occurrence, entered);
     case WorkTag.Call:
       if (!begunByToken) return failed(FailureTag.Unsupported, "scope-implicit-start");
       return Call.invoke(ctx, header, work.payload, occurrence, (root, current) => hooks.openCalled(ctx, root, current),
@@ -421,9 +422,10 @@ export function behaveActivity(hooks: WorkHooks, ctx: Ctx, header: Header, paylo
  * execution does (`DecisionEvaluationUtil.java:86`), so a task-local of the result's name holds it. The write is its
  * own signal ahead of the completion, so the outgoing conditions read it whatever the condition order; the outputs read
  * the result where that write left it, behind an earlier output's write of its name unless a task-local holds it
- * (`ctxOutputReads`), and a result no output reads is no error.
+ * (`ctxOutputReads`), and a result no output reads is no error. A loop instance's write applies at once through `write`
+ * (`Data.writeOutputs`), so its completion offers it before the loop goes on (`continueAfter` in `step.ts`).
  */
-function evaluateDecision(hooks: WorkHooks, ctx: Ctx, header: Header, work: RuleWork, occurrence: Occurrence,
+function evaluateDecision(hooks: WorkHooks, write: WriteOutputs, ctx: Ctx, header: Header, work: RuleWork, occurrence: Occurrence,
   begun: State): Outcome {
   const framed = ctxRequireFrame(ctx, begun, occurrence.element, occurrence.id);
   if (!framed.ok) return failedWith(framed.failure);
@@ -433,9 +435,11 @@ function evaluateDecision(hooks: WorkHooks, ctx: Ctx, header: Header, work: Rule
   const [writes, evaluation] = decided.value;
   const state = recordDecision(begun, { occurrence: keyOf(begun, occurrence), evaluation });
   const source: WriteSource = { tag: WriteSourceTag.Occurrence, key: keyOf(state, occurrence) };
-  const result = writes.length === 0 ? state
-    : signal(state, { tag: SignalTag.Write, scope, writes, writer: { rule: WriteRule.Outward, source } });
-  return committed(signal(result, completeSignal(occurrence.id, leaveOutgoing, activityOutputs(LocalValues.ActivityLocals, writes, []),
+  const writer = { rule: WriteRule.Outward, source };
+  const result = writes.length === 0 ? committed(state) : continuationBody(occurrence.continuation) !== null ? write(ctx, scope, writes, writer, state)
+    : committed(signal(state, { tag: SignalTag.Write, scope, writes, writer }));
+  if (!result.ok) return result;
+  return committed(signal(result.value, completeSignal(occurrence.id, leaveOutgoing, activityOutputs(LocalValues.ActivityLocals, writes, []),
     WriteRule.Outward)));
 }
 
@@ -481,7 +485,9 @@ function shadowsCounter(ctx: Ctx, envelope: Envelope, values: readonly Binding[]
  * read it even when they precede the outputs (CIB-INT-0011). The outputs then read the submitted values where that
  * write left them (`ctxOutputReads`), a value no mapping reads being no error. Otherwise the submission is the task's OutputSet (`completionOutputs`), which for a task without
  * outputs admits only the empty submission. A Multi-Instance instance submits its output data item instead
- * (`submittedItem`); a name its loop's counters own is `unsupported` (`shadowsCounter`). The scope-chain rule, when the profile selects it, applies first, from the task's own frame, so the
+ * (`submittedItem`); a name its loop's counters own is `unsupported` (`shadowsCounter`). A loop instance's write applies
+ * at once through `write` (`Data.writeOutputs`), so the instance's completion offers it before the loop goes on
+ * (`continueAfter` in `step.ts`). The scope-chain rule, when the profile selects it, applies first, from the task's own frame, so the
  * task's own locals are names it may submit (UTL-TASK-01; `user-task.ts`).
  */
 /** Lean's `updateUserTask`: the task's item takes the detail `updatedTask` makes (`rekindItem`). */
@@ -492,6 +498,7 @@ export function updateUserTask(ctx: Ctx, item: OpenItem, task: UserTaskDetail, u
 }
 
 export function completeUserTask(
+  write: WriteOutputs,
   ctx: Ctx,
   _header: Header,
   payload: ActivityPayload,
@@ -513,12 +520,10 @@ export function completeUserTask(
     // CIB reads no `outputDataItem` (CIB-LIM-0001) and sets the submission through the instance's task execution
     // (CIB-EXT-0005), so it also reaches its nearest owner or the root; the slot keeps BPMN 2.0.2 §13.3.7.
     const installed = ctx.program.options.submission === SubmissionRule.InstallsVariables
-      ? signal(state, {
-        tag: SignalTag.Write, scope: item.scope, writes: values,
-        writer: { rule: WriteRule.Outward, source: occurrenceSource(state, item.id.occurrence) },
-      })
-      : state;
-    return committed(signal(installed, completeSignal(item.id.occurrence, leaveOutgoing, outputValues(values), WriteRule.Own)));
+      ? write(ctx, item.scope, values, { rule: WriteRule.Outward, source: occurrenceSource(state, item.id.occurrence) }, state)
+      : committed(state);
+    if (!installed.ok) return installed;
+    return committed(signal(installed.value, completeSignal(item.id.occurrence, leaveOutgoing, outputValues(values), WriteRule.Own)));
   }
   const submission = ctx.program.options.submission;
   switch (submission) {
@@ -527,11 +532,13 @@ export function completeUserTask(
       if (shadowsCounter(ctx, payload.envelope, values)) return failed(FailureTag.Unsupported, "multiInstance.resultShadowsInstance");
       const framed = ctxRequireFrame(ctx, state, item.element, item.id.occurrence);
       if (!framed.ok) return failedWith(framed.failure);
-      const installed = signal(state, {
-        tag: SignalTag.Write, scope: ownScope(state, item.id.occurrence, item.scope), writes: values,
-        writer: { rule: WriteRule.Outward, source: occurrenceSource(state, item.id.occurrence) },
-      });
-      return committed(signal(installed, completeSignal(item.id.occurrence, leaveOutgoing, activityOutputs(LocalValues.ActivityLocals, values, []),
+      const scope = ownScope(state, item.id.occurrence, item.scope);
+      const writer = { rule: WriteRule.Outward, source: occurrenceSource(state, item.id.occurrence) };
+      const owner = occurrenceOf(state, item.id.occurrence);
+      const installed = owner !== null && continuationBody(owner.continuation) !== null ? write(ctx, scope, values, writer, state)
+        : committed(signal(state, { tag: SignalTag.Write, scope, writes: values, writer }));
+      if (!installed.ok) return installed;
+      return committed(signal(installed.value, completeSignal(item.id.occurrence, leaveOutgoing, activityOutputs(LocalValues.ActivityLocals, values, []),
         WriteRule.Outward)));
     }
     case SubmissionRule.OutputSet: {
@@ -716,24 +723,26 @@ function effectCompletion(place: LocalPlace, rule: LocalValues, occurrence: Occu
 
 /**
  * Lean's `installResult`: what a successful result writes before its locals, from the scope occurrence `start`: a Script
- * Task's operations and then its result `values`, applied in place through `apply` (R-48), else the result queued as one
- * outward write.
+ * Task's operations and then its result `values`, applied in place through `apply` (R-48), else the result as one outward
+ * write, applied in place through `write` for a loop instance (`inLoop`), whose completion offers it before the loop goes
+ * on (`continueAfter` in `step.ts`), and queued otherwise.
  */
 function installResult(
   apply: (
     ctx: Ctx, start: ScopeOccurrenceId, own: () => Result<ScopeOccurrenceId | null>, source: WriteSource,
     operations: readonly VariableOp[], state: State,
   ) => Outcome,
-  ctx: Ctx, script: boolean, start: ScopeOccurrenceId, own: () => Result<ScopeOccurrenceId | null>, source: WriteSource,
-  operations: readonly VariableOp[], values: readonly Binding[], state: State,
+  write: WriteOutputs, ctx: Ctx, script: boolean, inLoop: boolean, start: ScopeOccurrenceId, own: () => Result<ScopeOccurrenceId | null>,
+  source: WriteSource, operations: readonly VariableOp[], values: readonly Binding[], state: State,
 ): Outcome {
   if (script) {
     return apply(ctx, start, own, source, [
       ...operations, ...values.map(([name, value]): VariableOp => ({ tag: VariableOpTag.Set, name, value })),
     ], state);
   }
-  return committed(values.length === 0 ? state
-    : signal(state, { tag: SignalTag.Write, scope: start, writes: values, writer: { rule: WriteRule.Outward, source } }));
+  if (values.length === 0) return committed(state);
+  const writer = { rule: WriteRule.Outward, source };
+  return inLoop ? write(ctx, start, values, writer, state) : committed(signal(state, { tag: SignalTag.Write, scope: start, writes: values, writer }));
 }
 
 /**
@@ -797,8 +806,9 @@ export function effectResult(
       const source = occurrenceSource(state, item.id.occurrence);
       const framed = ctxRequireFrame(ctx, state, item.element, item.id.occurrence);
       if (!framed.ok) return failedWith(framed.failure);
+      const owner = occurrenceOf(state, item.id.occurrence);
       const installed = installResult(
-        apply, ctx, script, ownScope(state, item.id.occurrence, item.scope),
+        apply, write, ctx, script, owner !== null && continuationBody(owner.continuation) !== null, ownScope(state, item.id.occurrence, item.scope),
         () => localTarget(place, item.scope, LocalUse.Operation), source, outcome.operations, own, state,
       );
       if (!installed.ok) return installed;

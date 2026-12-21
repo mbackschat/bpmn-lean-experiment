@@ -91,16 +91,19 @@ def enterLocal (program : Program) (header : Header) (payload : ActivityPayload)
 execution does (`DecisionEvaluationUtil.java:86`), so a task-local of the result's name holds it. The write is its
 own signal ahead of the completion, so the outgoing conditions read it whatever the condition order; the outputs read
 the result where that write left it, behind an earlier output's write of its name unless a task-local holds it
-(`Ctx.outputReads`), and a result no output reads is no error. -/
-def evaluateDecision (hooks : WorkHooks) (ctx : Ctx) (header : Header) (work : RuleWork) (occurrence : Occurrence)
+(`Ctx.outputReads`), and a result no output reads is no error. A loop instance's write applies at once through `write`
+(`Data.writeOutputs`), so its completion offers it before the loop goes on (`Step.continueAfter`). -/
+def evaluateDecision (hooks : WorkHooks) (write : Ctx → ScopeOccurrenceId → List (String × Value) → Writer → State → Outcome) (ctx : Ctx) (header : Header) (work : RuleWork) (occurrence : Occurrence)
     (state : State) : Outcome := do
   ctx.requireFrame state occurrence.element occurrence.id
   let scope := state.ownScope occurrence.id occurrence.scope
   let (writes, evaluation) ←
     hooks.runDecision ctx.program (ctx.program.caller header) work (state.evalContext ctx.program scope).variables
   let state := state.recordDecision { occurrence := state.keyOf occurrence, evaluation }
-  let result := if writes.isEmpty then state
-    else state.signal (.write scope writes { rule := .outward, source := .occurrence (state.keyOf occurrence) })
+  let writer : Writer := { rule := .outward, source := .occurrence (state.keyOf occurrence) }
+  let result ← if writes.isEmpty then .ok state
+    else if occurrence.continuation.body?.isSome then write ctx scope writes writer state
+    else .ok (state.signal (.write scope writes writer))
   .ok (result.signal (.complete occurrence.id .outgoing (.activity .activityLocals writes []) .outward))
 
 /-- Whether the Activity occurrence `occurrence` begins past an `asyncBefore` boundary of its own, its loop's for an
@@ -185,7 +188,8 @@ def fireTimeout (item : OpenItem) (timer : TimerDetail) (at_ : Nat) (state : Sta
 /-- `Hooks.behaveActivity`: what an Activity whose entry `enterActivity` made does, run on the state `state` its begin's
 earlier stages left, from the state `arrived` its begin started from, with the inputs `inputs`; its begin opened its
 boundaries. -/
-def behaveActivity (hooks : WorkHooks) (ctx : Ctx) (header : Header) (payload : ActivityPayload)
+def behaveActivity (hooks : WorkHooks) (write : Ctx → ScopeOccurrenceId → List (String × Value) → Writer → State → Outcome)
+    (ctx : Ctx) (header : Header) (payload : ActivityPayload)
     (occurrence : Occurrence) (inputs : List (String × Value)) (arrived state : State) : Outcome := do
   let handler := ctx.scopeRole arrived occurrence.scope == .compensationHandler
   -- An instance of a Multi-Instance body, the only occurrence of a looping Activity this hook sees, follows the token
@@ -225,7 +229,7 @@ def behaveActivity (hooks : WorkHooks) (ctx : Ctx) (header : Header) (payload : 
         scriptSnapshot ctx.program state (state.ownScope occurrence.id occurrence.scope)
         issuer }
     .ok (openWork (.effect detail) occurrence (state.crossJob ctx.program occurrence))
-  | .rule work => evaluateDecision hooks ctx header work occurrence state
+  | .rule work => evaluateDecision hooks write ctx header work occurrence state
   | .call work =>
     if !begunByToken then .error (.unsupported "scope-implicit-start")
     else Call.invoke ctx header work occurrence (hooks.openCalled ctx) (hooks.standCalled ctx) state
@@ -265,9 +269,11 @@ reaches its nearest owner or the root. The write is its own signal ahead of the 
 read it even when they precede the outputs (CIB-INT-0011). The outputs then read the submitted values where that write
 left them (`Ctx.outputReads`), a value no mapping reads being no error. Otherwise the submission is the task's OutputSet (`Ctx.completionOutputs`), which for a task without
 outputs admits only the empty submission. A Multi-Instance instance submits its output data item instead
-(`submittedItem`); a name its loop's counters own is `unsupported` (`shadowsCounter`). The scope-chain rule, when the profile selects it, applies first, from the task's own frame, so
+(`submittedItem`); a name its loop's counters own is `unsupported` (`shadowsCounter`). A loop instance's write applies at
+once through `write` (`Data.writeOutputs`), so the instance's completion offers it before the loop goes on
+(`Step.continueAfter`). The scope-chain rule, when the profile selects it, applies first, from the task's own frame, so
 the task's own locals are names it may submit (UTL-TASK-01; `Submission`). -/
-def completeUserTask (ctx : Ctx) (_ : Header) (payload : ActivityPayload) (item : OpenItem)
+def completeUserTask (write : Ctx → ScopeOccurrenceId → List (String × Value) → Writer → State → Outcome) (ctx : Ctx) (_ : Header) (payload : ActivityPayload) (item : OpenItem)
     (values : List (String × Value)) (state : State) : Outcome := do
   admitValues ctx.program.options.bounds (values.map (·.2))
   if let some limit := ctx.program.options.scopeChainSubmissionBytes then
@@ -277,8 +283,8 @@ def completeUserTask (ctx : Ctx) (_ : Header) (payload : ActivityPayload) (item 
     instanceOutput loop values
     -- CIB reads no `outputDataItem` (CIB-LIM-0001) and sets the submission through the instance's task execution
     -- (CIB-EXT-0005), so it also reaches its nearest owner or the root; the slot keeps BPMN 2.0.2 §13.3.7.
-    let installed := if ctx.program.options.submission == .installsVariables then
-        state.signal (.write item.scope values { rule := .outward, source := state.occurrenceSource item.id.occurrence }) else state
+    let installed ← if ctx.program.options.submission == .installsVariables then
+        write ctx item.scope values { rule := .outward, source := state.occurrenceSource item.id.occurrence } state else .ok state
     .ok (installed.signal (.complete item.id.occurrence .outgoing (.values values) .own))
   | none =>
     match ctx.program.options.submission with
@@ -286,8 +292,10 @@ def completeUserTask (ctx : Ctx) (_ : Header) (payload : ActivityPayload) (item 
       -- dynamic-only(extension CIB-LIM-0020): a submission's names are the run's data.
       if shadowsCounter ctx payload.envelope values then .error (.unsupported "multiInstance.resultShadowsInstance")
       ctx.requireFrame state item.element item.id.occurrence
-      let installed := state.signal (.write (state.ownScope item.id.occurrence item.scope) values
-        { rule := .outward, source := state.occurrenceSource item.id.occurrence })
+      let scope := state.ownScope item.id.occurrence item.scope
+      let writer : Writer := { rule := .outward, source := state.occurrenceSource item.id.occurrence }
+      let installed ← if (state.occurrence? item.id.occurrence).any (·.continuation.body?.isSome) then write ctx scope values writer state
+        else .ok (state.signal (.write scope values writer))
       .ok (installed.signal (.complete item.id.occurrence .outgoing (.activity .activityLocals values []) .outward))
     | .outputSet =>
       .ok (state.signal (.complete item.id.occurrence .outgoing (.activity .outputSet [] values) .outward))
@@ -544,13 +552,17 @@ def technicalFailure (ctx : Ctx) (item : OpenItem) (message : Option String) (st
                    cancellable := ctx.program.options.incidentProcessCancellation, cause := message.map cutCause }))
 
 /-- What a successful result writes before its locals, from the scope occurrence `start`: a Script Task's operations
-and then its result `values`, applied in place through `apply` (R-48), else the result queued as one outward write. -/
+and then its result `values`, applied in place through `apply` (R-48), else the result as one outward write, applied in
+place through `write` for a loop instance (`inLoop`), whose completion offers it before the loop goes on (`Step.continueAfter`),
+and queued otherwise. -/
 def installResult (apply : Ctx → ScopeOccurrenceId → (Unit → Except Failure (Option ScopeOccurrenceId)) → WriteSource →
-      List VariableOp → State → Outcome)
-    (ctx : Ctx) (script : Bool) (start : ScopeOccurrenceId) (own : Unit → Except Failure (Option ScopeOccurrenceId))
+      List VariableOp → State → Outcome) (write : Ctx → ScopeOccurrenceId → List (String × Value) → Writer → State → Outcome)
+    (ctx : Ctx) (script inLoop : Bool) (start : ScopeOccurrenceId) (own : Unit → Except Failure (Option ScopeOccurrenceId))
     (source : WriteSource) (operations : List VariableOp) (values : List (String × Value)) (state : State) : Outcome :=
   if script then apply ctx start own source (operations ++ values.map fun (name, value) => .set name value) state
-  else .ok (if values.isEmpty then state else state.signal (.write start values { rule := .outward, source }))
+  else if values.isEmpty then .ok state
+  else if inLoop then write ctx start values { rule := .outward, source } state
+  else .ok (state.signal (.write start values { rule := .outward, source }))
 
 /-- An effect's result patch is the work's own result, the names `Work.results` gives (a Script Task's result variable),
 which is written to the nearest scope holding each name before the Activity leaves, as `execution.setVariable` does
@@ -600,7 +612,8 @@ def effectResult (apply : Ctx → ScopeOccurrenceId → (Unit → Except Failure
     let source := state.occurrenceSource item.id.occurrence
     ctx.requireFrame state item.element item.id.occurrence
     let start := state.ownScope item.id.occurrence item.scope
-    let installed ← installResult apply ctx script start (fun _ => localTarget place item.scope .operation) source
+    let inLoop := (state.occurrence? item.id.occurrence).any (·.continuation.body?.isSome)
+    let installed ← installResult apply write ctx script inLoop start (fun _ => localTarget place item.scope .operation) source
       operations own state
     let installed ← localWrites place source item.scope (locals rest) installed
     .ok (installed.signal (effectCompletion place rule item.id.occurrence own rest))

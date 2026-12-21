@@ -536,7 +536,8 @@ theorem complete_parkedSound {hooks : Hooks} {hookWrites : Laws.Step.PipelineWri
     obtain ⟨endedScopes, endedInstances⟩ := facts.recordEnd (written.removeOccurrence ctx.positionLe id) (written.keyOf
       (state.startReserved occurrence sourceType).2) .cancelled
     have removedSound := removeOccurrence_parkedSound (le := ctx.positionLe) writtenHolds.1 writtenHolds.2 writtenUnparked
-    exact continueAfter_keeps parks.contract
+    exact continueAfter_keeps parks.contract (fun _ _ count held =>
+        ⟨phases.offered _ _ count held.1, held.2.same rfl rfl fun _ inside => inside⟩)
       ⟨pipeline.recordEnd _ _ _ _ removedFormed, recordEnd_parkedSound removedSound _ _⟩
       ⟨entry, endedScopes.symm ▸ inside, named⟩
       (toWritten _ (fun k v found => removedInstances k v (endedInstances ▸ found))
@@ -552,7 +553,8 @@ theorem complete_parkedSound {hooks : Hooks} {hookWrites : Laws.Step.PipelineWri
     obtain ⟨removedScopes, removedInstances⟩ := facts.removeOccurrence _ ctx.positionLe id
     have removedSound := removeOccurrence_parkedSound (le := ctx.positionLe) retainedHolds.1 retainedHolds.2
       retainedUnparked
-    have continued := continueAfter_keeps parks.contract ⟨removedFormed, removedSound⟩ removedStands
+    have continued := continueAfter_keeps parks.contract (fun _ _ count held =>
+        ⟨phases.offered _ _ count held.1, held.2.same rfl rfl fun _ inside => inside⟩) ⟨removedFormed, removedSound⟩ removedStands
       (toWritten _ (retainedFrame.instances.trans removedInstances)
         (fun entry member => retainedFrame.scopes ▸ removedScopes entry member)) continuing
     exact ⟨pipeline.recordEnd _ _ _ _ continued.1, recordEnd_parkedSound continued.2 _ _⟩

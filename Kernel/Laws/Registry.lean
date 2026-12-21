@@ -148,7 +148,7 @@ theorem hooks_startsFired : Registry.hooks.startsFired = Feature.Starts.startsFi
   simp only [Registry.hooks]
 
 /-- Work completes every User Task. -/
-theorem hooks_completeUserTask : Registry.hooks.completeUserTask = Feature.Work.completeUserTask := by
+theorem hooks_completeUserTask : Registry.hooks.completeUserTask = Feature.Work.completeUserTask Feature.Data.writeOutputs := by
   simp only [Registry.hooks]
 
 /-- Work takes every User Task update. -/
@@ -238,7 +238,8 @@ theorem hooks_enterActivity :
   simp only [Registry.hooks]
 
 /-- Work runs every entered Activity's behaviour, with the registry's decision runner. -/
-theorem hooks_behaveActivity : Registry.hooks.behaveActivity = Feature.Work.behaveActivity Registry.workHooks := by
+theorem hooks_behaveActivity :
+    Registry.hooks.behaveActivity = Feature.Work.behaveActivity Registry.workHooks Feature.Data.writeOutputs := by
   simp only [Registry.hooks]
 
 /-- Multi-Instance enters every body that begins. -/
