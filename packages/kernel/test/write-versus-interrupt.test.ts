@@ -12,7 +12,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { decodeProgram, step, stimulusFromJson } from "./lean-paired.ts";
-import type { Program, State } from "./lean-paired.ts";
+import type { Program, State } from "@bpmn-lean/kernel";
 
 import {
   activity, base, boundary, callWork, definitionRef, end, errorTrigger, eventSubProcess, externalWork, flow, loop, mapping, ruleWork, scope, serviceWork, start, text, userWork,
