@@ -473,8 +473,8 @@ test("PC-CF-04: a join offered again that counts no suspended position upstream 
 });
 
 test("observation limit: the route of the withdrawn or closed path and the direct branch's token are not told apart (inclusive-join-activation/README)", async () => {
-  // The review's substitutions take a flow whose source is the host, not the boundary, so no schedule can take them;
-  // what the pin records is that the compared result carries no route.
+  // The review's substitutions send a token along a flow declared for another source (`Flow_BDone` from the boundary,
+  // `Flow_Escalated` from the host), which no model declares but a hook can take; the compared result still agrees.
   await cannotSeparate(activation, "boundary-exit-withdrawn-then-parked", leavingBy("Withdrawn", ["Flow_BDone"]));
   await cannotSeparate(activation, "boundary-path-closed-then-parked", leavingBy("ReviewB", ["Flow_Escalated"]));
   await cannotSeparate(activation, "compensation-path-undo-then-decide", leavingBy("SplitCase", ["Flow_ToA"]));
