@@ -1345,6 +1345,27 @@ theorem found_occurrence {state : State} {body : OccurrenceId} {run : MultiInsta
   obtain ⟨record, _, rfl⟩ := Option.map_eq_some_iff.mp found
   exact Laws.State.run_occurrence record body
 
+/-- A passed `MultiInstance.checkInstance` found the output its slot takes (`submitted`) and the counters held (its
+`intact` check). -/
+theorem checkInstance_ok {ctx : Ctx} {loop : MultiInstance} {run : MultiInstanceRun} {index : Nat} {scope : ScopeOccurrenceId}
+    {writes : List (String × Value)} {state : State} {output : Option Value}
+    (checked : Feature.MultiInstance.checkInstance ctx loop run index scope writes state = .ok output) :
+    Feature.MultiInstance.submitted loop run writes = .ok output ∧
+      Feature.MultiInstance.holdsCounts ctx (state.ownVariables run.scope)
+        (Feature.MultiInstance.bodyCounts loop run.iterations.size run.completed) = true ∧
+      Feature.MultiInstance.holdsCounts ctx (state.ownVariables scope) (Feature.MultiInstance.instanceCounts index) = true := by
+  unfold Feature.MultiInstance.checkInstance at checked
+  simp only [bind, Except.bind] at checked
+  split at checked
+  · cases checked
+  rename_i submittedOk
+  split at checked
+  · cases checked
+  rename_i passed
+  simp only [Bool.or_eq_true, Bool.not_eq_true', not_or, Bool.not_eq_false] at passed
+  cases checked
+  exact ⟨submittedOk, Bool.and_eq_true _ _ ▸ passed.2⟩
+
 /-- A committed `MultiInstance.countInstance` of the slot `index` the running-scope index reads for `scope`, in the
 body's record `run` with its loop, did what `EndsInstance` says. -/
 theorem count_completes {ctx : Ctx} {body : OccurrenceId} {scope : ScopeOccurrenceId} {writes : List (String × Value)}
@@ -1357,13 +1378,9 @@ theorem count_completes {ctx : Ctx} {body : OccurrenceId} {scope : ScopeOccurren
   simp only [bind, Except.bind] at ran
   split at ran
   · cases ran
-  rename_i output submittedOk
-  split at ran
-  · cases ran
-  rename_i passed
-  simp only [Bool.or_eq_true, Bool.not_eq_true', not_or, Bool.not_eq_false] at passed
-  refine ⟨output, found, looped, indexed, submitted_fits looped submittedOk,
-    fun _ => Bool.and_eq_true _ _ ▸ passed.2, ?ends, fun filled => ?exhausts⟩
+  rename_i output checked
+  obtain ⟨submittedOk, intact⟩ := checkInstance_ok checked
+  refine ⟨output, found, looped, indexed, submitted_fits looped submittedOk, fun _ => intact, ?ends, fun filled => ?exhausts⟩
   case ends =>
     simp only [recorded_eq, Laws.State.endedBy]
     repeat' split at ran
@@ -1407,7 +1424,7 @@ theorem stand_eq (run : MultiInstanceRun) (index : Nat) (scope : ScopeOccurrence
 /-- A committed `Hooks.instanceCompleted` counted its instance (`EndsInstance`), at once or, for an `asyncAfter` job's
 anchor (R-04), with the writes the slot kept, or stood the instance's `asyncAfter` job (`Stands`). -/
 theorem instanceCompleted_spec {ctx : Ctx} {body : OccurrenceId} {occurrence : Occurrence} {writes : List (String × Value)}
-    {state after : State} (ran : Feature.MultiInstance.instanceCompleted ctx body occurrence writes state = .ok after) :
+    {state after : State} (ran : Feature.MultiInstance.instanceCompleted ctx body occurrence writes false state = .ok after) :
     (∃ run loop index output, EndsInstance ctx body occurrence.scope state after run loop index (.completed output)) ∨
       ∃ run loop index, Stands ctx body occurrence.scope state after run loop index := by
   unfold Feature.MultiInstance.instanceCompleted at ran
@@ -1427,7 +1444,7 @@ theorem instanceCompleted_spec {ctx : Ctx} {body : OccurrenceId} {occurrence : O
   rename_i index indexed
   cases job : occurrence.role.isJob
   · cases after_ : loop.asyncAfter
-    · simp only [job, after_, Bool.false_eq_true, ↓reduceIte] at ran
+    · simp only [job, after_, Bool.false_eq_true, ↓reduceIte, Feature.MultiInstance.countOrCheck] at ran
       exact .inl ⟨run, loop, index, count_completes found looped indexed ran⟩
     · simp only [job, after_, Bool.false_eq_true, ↓reduceIte, bind, Except.bind] at ran
       split at ran
@@ -1438,7 +1455,7 @@ theorem instanceCompleted_spec {ctx : Ctx} {body : OccurrenceId} {occurrence : O
     cases kept : run.awaiting[index]? with
     | none => simp only [kept] at ran; cases ran
     | some _ =>
-      simp only [kept] at ran
+      simp only [kept, Feature.MultiInstance.countOrCheck, Bool.false_eq_true, ↓reduceIte] at ran
       exact .inl ⟨run, loop, index, count_completes found looped indexed ran⟩
 
 /-- What a committed `Hooks.instanceCompleted` or `Hooks.instanceEnded` did: it ended the instance (`EndsInstance`) or
@@ -1448,7 +1465,7 @@ def InstanceLeft (ctx : Ctx) (body : OccurrenceId) (scope : ScopeOccurrenceId) (
     ∃ run loop index, Stands ctx body scope state after run loop index
 
 theorem instanceCompleted_left {ctx : Ctx} {body : OccurrenceId} {occurrence : Occurrence} {writes : List (String × Value)}
-    {state after : State} (ran : Feature.MultiInstance.instanceCompleted ctx body occurrence writes state = .ok after) :
+    {state after : State} (ran : Feature.MultiInstance.instanceCompleted ctx body occurrence writes false state = .ok after) :
     InstanceLeft ctx body occurrence.scope state after :=
   (instanceCompleted_spec ran).imp
     (fun ⟨run, loop, index, found⟩ => let ⟨output, done⟩ := found; ⟨run, loop, index, .completed output, done⟩) id
@@ -1498,18 +1515,19 @@ theorem instanceEnded_left {ctx : Ctx} {body : OccurrenceId} {occurrence : Occur
   .inl ⟨run, loop, index, .terminated, done⟩
 
 /-- An `asyncAfter` job's anchor (R-04) whose instance awaits it, as `stand` leaves it (`stand_awaits`), counts the
-instance with the writes its record kept beside its activation, never failing as `instance-anchor-not-awaiting`. `State.openInstanceAfterJob`
+instance with the writes its record kept beside its activation, or, its offer interrupting the body, checks them
+(`countOrCheck`), never failing as `instance-anchor-not-awaiting`. `State.openInstanceAfterJob`
 is the one opener that sets a body continuation on the job role, and only `stand` calls it, after keeping the writes.
 That the anchor's instance still awaits it at its completion is Multi-Instance's anchors invariant (`AnchorsAwait`),
 from which `Proofs.MultiInstance.registered_anchor_counts` discharges this lemma's premises for a completion from a
 well-formed state keeping it, which every registered step keeps (`Proofs.MultiInstance.registered_anchorsAwait`). -/
 theorem instanceCompleted_awaited {ctx : Ctx} {body : OccurrenceId} {occurrence : Occurrence}
-    {writes : List (String × Value)} {kept : List (String × Value)} {state : State} {run : MultiInstanceRun} {loop : MultiInstance} {index : Nat}
-    (job : occurrence.role = .job) (found : Feature.MultiInstance.runOf? state body = some run)
+    {writes : List (String × Value)} {kept : List (String × Value)} {interrupted : Bool} {state : State} {run : MultiInstanceRun}
+    {loop : MultiInstance} {index : Nat} (job : occurrence.role = .job) (found : Feature.MultiInstance.runOf? state body = some run)
     (looped : Feature.MultiInstance.loopOf? ctx run = some loop)
     (indexed : run.activeIndex occurrence.scope = some index) (awaited : run.awaiting[index]? = some kept) :
-    Feature.MultiInstance.instanceCompleted ctx body occurrence writes state =
-      Feature.MultiInstance.countInstance ctx loop run index occurrence.scope kept state := by
+    Feature.MultiInstance.instanceCompleted ctx body occurrence writes interrupted state =
+      Feature.MultiInstance.countOrCheck ctx loop run index occurrence.scope kept interrupted state := by
   unfold Feature.MultiInstance.instanceCompleted
   simp only [found, looped, indexed, job, Laws.State.ActivationRole.isJob_job, ↓reduceIte, awaited]
 

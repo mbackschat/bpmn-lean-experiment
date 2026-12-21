@@ -446,11 +446,13 @@ def nextItems (ctx : Ctx) (loop : MultiInstance) (run : MultiInstanceRun) (next 
         | .bool _ | .int _ _ | .decimal _ _ | .double _ | .date _ | .string _ | .stringList _ | .list _ | .map _
         | .opaque _ => read
 
-/-- Count the instance at `index`, which ran in the scope occurrence `scope` and completed with `writes`: fill its slot,
-evaluate the completion condition in its scope occurrence, leave it, then finish, close early or continue, updating
-the body's counter locals first. -/
-def countInstance (ctx : Ctx) (loop : MultiInstance) (run : MultiInstanceRun) (index : Nat) (scope : ScopeOccurrenceId)
-    (writes : List (String × Value)) (state : State) : Outcome := do
+/-- What the completion of the instance at `index`, which ran in the scope occurrence `scope` with `writes`, must pass
+before it counts, its slot's output (`submitted`) and the counters' names and values
+(`multiInstance.resultShadowsInstance`), answering the output. An instance whose writes' offer interrupted the body
+passes it too (`countOrCheck`), so a completion the count rejects or refuses stays so (the multi-instance semantics'
+Interruption). -/
+def checkInstance (ctx : Ctx) (loop : MultiInstance) (run : MultiInstanceRun) (index : Nat) (scope : ScopeOccurrenceId)
+    (writes : List (String × Value)) (state : State) : Except Failure (Option Value) := do
   let output ← submitted loop run writes
   let results := resultNames ctx loop run writes
   let shadows := results.any fun name => multiInstanceCounterNames.contains name || some name == itemName ctx loop
@@ -459,6 +461,15 @@ def countInstance (ctx : Ctx) (loop : MultiInstance) (run : MultiInstanceRun) (i
   -- dynamic-only(extension CIB-LIM-0020): an effect result's names, and a write that reached a counter local, are the run's data. CIB's next
   -- read of a counter is typed (`MultiInstanceActivityBehavior:200-204`); the kernel decides no other value there.
   if shadows || !intact then .error (.unsupported "multiInstance.resultShadowsInstance")
+  .ok output
+
+/-- Count the instance at `index`, which ran in the scope occurrence `scope` and completed with `writes`: fill its slot,
+evaluate the completion condition in its scope occurrence, leave it, then finish, close early or continue, updating
+the body's counter locals first. -/
+def countInstance (ctx : Ctx) (loop : MultiInstance) (run : MultiInstanceRun) (index : Nat) (scope : ScopeOccurrenceId)
+    (writes : List (String × Value)) (state : State) : Outcome := do
+  let output ← checkInstance ctx loop run index scope writes state
+  let results := resultNames ctx loop run writes
   let run := run.fill index output
   let exhausted := run.allEnded
   let stop ← if exhausted && !evaluatesFinalCondition ctx loop then .ok false
@@ -489,22 +500,33 @@ def stand (run : MultiInstanceRun) (index : Nat) (scope : ScopeOccurrenceId) (ke
   ((setRun state { run with awaiting := run.awaiting.insert index kept }).openInstanceAfterJob state.logicalTimeMs priority
     run.element scope run.occurrence).1
 
+/-- Count the instance (`countInstance`), or, for one whose writes' offer interrupted the body (`interrupted`), only check
+its completion (`checkInstance`), leaving the state as it was: the loop takes none of its continuation (the
+multi-instance semantics' Interruption, CIB-INT-0042). -/
+def countOrCheck (ctx : Ctx) (loop : MultiInstance) (run : MultiInstanceRun) (index : Nat) (scope : ScopeOccurrenceId)
+    (writes : List (String × Value)) (interrupted : Bool) (state : State) : Outcome :=
+  if interrupted then (fun _ => state) <$> checkInstance ctx loop run index scope writes state
+  else countInstance ctx loop run index scope writes state
+
 /-- `Hooks.instanceCompleted`: an instance of a loop marked `asyncAfter` stands its job (`stand`, R-04); the job's
 anchor, completing in the instance's scope occurrence when the job runs, counts the instance with the writes its slot
-kept; any other instance is counted at once (`countInstance`). -/
+kept; any other instance is counted at once (`countInstance`). Where its writes' offer interrupted the body
+(`interrupted`) each is only checked where it would be counted (`countOrCheck`): an `asyncAfter` instance's check is its
+job's, which an interrupted body never runs. -/
 def instanceCompleted (ctx : Ctx) (body : OccurrenceId) (occurrence : Occurrence) (writes : List (String × Value))
-    (state : State) : Outcome := do
+    (interrupted : Bool) (state : State) : Outcome := do
   let some run := runOf? state body | .error (.semanticFailure .invariant "instance-without-multi-instance")
   let some loop := loopOf? ctx run | .error (.semanticFailure .invariant "instance-without-loop")
   let some index := run.activeIndex occurrence.scope
     | .error (.semanticFailure .invariant "instance-without-slot")
   if occurrence.role.isJob then
     let some kept := run.awaiting[index]? | .error (.semanticFailure .invariant "instance-anchor-not-awaiting")
-    countInstance ctx loop run index occurrence.scope kept state
+    countOrCheck ctx loop run index occurrence.scope kept interrupted state
   else if loop.asyncAfter then
+    if interrupted then .ok state else do
     let priority ← jobPriority ctx (state.evalContext ctx.program occurrence.scope) (ctx.program.jobPrioritySource run.element true)
     .ok (stand run index occurrence.scope writes priority state)
-  else countInstance ctx loop run index occurrence.scope writes state
+  else countOrCheck ctx loop run index occurrence.scope writes interrupted state
 
 /-- `Hooks.instanceEnded`: an instance left without completing, raised away from a body that stays. It has reached a
 final state, so it is counted terminated (BPMN 2.0.2 Table 10.30) and the body finishes or begins its next instance as

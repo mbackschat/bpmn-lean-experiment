@@ -109,9 +109,11 @@ Conditional firing may still need standing (`SignalWork.ends`): a raise, whose c
 loop instance's completion, whose loop goes on in the body the firing claims. The change's own micro-step offers it and
 queues the firing's cancellation behind that work, which then overtakes it: the cancellation's target is gone
 (`gone`), or the loop runs on into a body the firing cancelled. No producer queues the shape: a raise carries its
-producer's writes (`State.raiseCarrying`) and a loop instance's producer writes in place, its completion offering them
-(`Step.continueAfter`), so a batch with it is an invariant failure (`queued-write-ahead-of-end`) whether or not a
-Conditional would hear the change, and the ordinary scenarios find a producer that does without a witness of its own. -/
+producer's writes (`State.raiseCarrying`) and a loop instance's producer writes in place, a delivery's locals included
+(`Feature.Work.deliveryLocals`), its completion offering them (`Step.continueAfter`), so a batch with it is an invariant
+failure (`queued-write-ahead-of-end`) whether or not a Conditional would hear the change. The ordinary scenarios caught
+the earlier producers that did; a Multi-Instance Receive Task's delivery with locals, which they never sent, needed a
+witness of its own (2026-12-21, `write-versus-interrupt.test.ts`). -/
 def writeAheadOfEnd (state : State) : List SignalWork → Bool
   | [] => false
   | work :: rest => (work.changes && rest.any (·.ends state)) || writeAheadOfEnd state rest

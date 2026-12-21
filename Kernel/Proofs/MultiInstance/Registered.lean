@@ -1256,8 +1256,8 @@ theorem registeredWrites_multiInstance : Laws.State.Part.multiInstanceMap ∉ Pr
 /-- **`instance-anchor-not-awaiting` is unreachable under the registered hooks**: from a well-formed state keeping
 `AnchorsAwait`, a completion of an `asyncAfter` anchor (R-04) that reaches its continuation (`Laws.Step.Continues`,
 whose outcome `Laws.Step.complete_continues` says the completion's is) finds the anchor's instance awaiting, so
-`Hooks.instanceCompleted` counts it with the writes its slot kept (`Laws.MultiInstance.instanceCompleted_awaited`) and
-never takes the failing branch. Every registered step keeps both (`registered_anchorsAwait`). -/
+`Hooks.instanceCompleted` counts it with the writes its slot kept, or checks them where its offer interrupted the body
+(`Laws.MultiInstance.instanceCompleted_awaited`), and never takes the failing branch. Every registered step keeps both (`registered_anchorsAwait`). -/
 theorem registered_anchor_counts {ctx : Ctx} {id : OccurrenceId} {leave : Leave} {outputs : Outputs} {writes : List (String × Value)}
     {rule : WriteRule} {state : State} {o : Occurrence} {sourceType : String} {left offered written retained : State}
     {selected : Leave} {mid : State} {body : OccurrenceId} (formed : WellFormed ctx.program state)
@@ -1266,9 +1266,9 @@ theorem registered_anchor_counts {ctx : Ctx} {id : OccurrenceId} {leave : Leave}
       selected mid)
     (job : o.role = .job) (into : o.continuation = .multiInstance body) :
     ∃ run index kept, Feature.MultiInstance.runOf? mid body = some run ∧ run.activeIndex o.scope = some index ∧
-      run.awaiting[index]? = some kept ∧ ∀ loop, Feature.MultiInstance.loopOf? ctx run = some loop →
-        Registry.hooks.instanceCompleted ctx body { o with begun := true } writes mid =
-          Feature.MultiInstance.countInstance ctx loop run index o.scope kept mid := by
+      run.awaiting[index]? = some kept ∧ ∀ loop interrupted, Feature.MultiInstance.loopOf? ctx run = some loop →
+        Registry.hooks.instanceCompleted ctx body { o with begun := true } writes interrupted mid =
+          Feature.MultiInstance.countOrCheck ctx loop run index o.scope kept interrupted mid := by
   obtain ⟨run, inRuns, owns, rest⟩ := continues_awaited
     (Proofs.Step.registered_contract Proofs.Step.registeredOps_wellFormed Proofs.State.stateFacts)
     Proofs.Step.phases.toBodyPhases
@@ -1278,7 +1278,7 @@ theorem registered_anchor_counts {ctx : Ctx} {id : OccurrenceId} {leave : Leave}
   obtain ⟨index, indexed, present⟩ := rest
   obtain ⟨kept, awaited⟩ := Option.isSome_iff_exists.mp present
   have found := owns ▸ Laws.MultiInstance.runOf?_of_mem inRuns
-  refine ⟨run, index, kept, found, indexed, awaited, fun loop looped => ?_⟩
+  refine ⟨run, index, kept, found, indexed, awaited, fun loop _ looped => ?_⟩
   rw [Laws.Registry.hooks_instanceCompleted]
   exact Laws.MultiInstance.instanceCompleted_awaited (occurrence := { o with begun := true }) job found looped indexed
     awaited

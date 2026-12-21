@@ -1247,7 +1247,7 @@ theorem fireItem_fireTimeout {ctx : Ctx} {item : OpenItem} {at_ : Nat} {state : 
       Step.fireItem Registry.hooks ctx item (.timer at_) state = Feature.Work.fireTimeout item timer at_ state := by
   obtain ⟨⟨header, payload⟩, activity⟩ := Option.isSome_iff_exists.mp active
   obtain ⟨timer, found, ran⟩ := Laws.Work.triggerActivity_timer (hooks := Registry.workHooks) (ctx := ctx)
-    (header := header) (payload := payload) (state := state) fits unjobbed
+    (write := Feature.Data.writeOutputs) (header := header) (payload := payload) (state := state) fits unjobbed
   exact ⟨timer, found, by rw [Laws.Step.fireItem_activity unjobbed activity, Laws.Registry.hooks_triggerActivity, ran]⟩
 
 /-- What fits an item at a timeout listener's site is a Timer's fire, and runs that timeout, whether the fire runs in the

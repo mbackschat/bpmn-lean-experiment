@@ -652,7 +652,7 @@ export function ctxLastPath(ctx: Ctx, state: State, scope: ScopeOccurrenceId, id
 
 /**
  * Lean's `Ctx.frameWrite`: a delivery's values that CIB sets on its receiver's own execution (CIB-EXT-0025,
- * `setVariablesLocal`), queued as a write into the frame of the receiving occurrence `owner` (`localScope`): CIB parses a
+ * `setVariablesLocal`), queued as a write into the frame of the receiving occurrence `owner` (`ctxDeliveryFrame`): CIB parses a
  * catch outside an Event-Based Gateway, a Receive Task with a Message and a boundary's host as a scope (R-49), so the
  * values end with it, a Multi-Instance host's in its body's scope occurrence. Under `LocalValues.OutputSet` no receiver
  * keeps a frame, so they are refused, never moved outward. Under `ActivityLocals` every receiver given values is one of
@@ -662,6 +662,18 @@ export function ctxLastPath(ctx: Ctx, state: State, scope: ScopeOccurrenceId, id
  */
 export function ctxFrameWrite(ctx: Ctx, owner: OccurrenceId, values: readonly Binding[], state: State): Result<State> {
   if (values.length === 0) return committed(state);
+  const frame = ctxDeliveryFrame(ctx, owner, state);
+  if (!frame.ok) return frame;
+  return committed(signal(state, {
+    tag: SignalTag.Write, scope: frame.value, writes: values, writer: { rule: WriteRule.Own, source: occurrenceSource(state, owner) },
+  }));
+}
+
+/**
+ * Lean's `Ctx.deliveryFrame`: the frame of the receiving occurrence `owner` that a delivery's local values land in
+ * (`ctxFrameWrite`), the one owner of that choice and of its refusal and invariant failure.
+ */
+export function ctxDeliveryFrame(ctx: Ctx, owner: OccurrenceId, state: State): Result<ScopeOccurrenceId> {
   const selected = ctx.program.options.localValues;
   switch (selected) {
     case LocalValues.OutputSet:
@@ -669,10 +681,7 @@ export function ctxFrameWrite(ctx: Ctx, owner: OccurrenceId, values: readonly Bi
       return failed(FailureTag.Unsupported, "delivery-variables-without-frame");
     case LocalValues.ActivityLocals: {
       const frame = localScope(state, owner);
-      if (frame === null) return semanticFailure(SemanticCause.Invariant, "delivery-frame-gone");
-      return committed(signal(state, {
-        tag: SignalTag.Write, scope: frame, writes: values, writer: { rule: WriteRule.Own, source: occurrenceSource(state, owner) },
-      }));
+      return frame === null ? semanticFailure(SemanticCause.Invariant, "delivery-frame-gone") : committed(frame);
     }
   }
   return assertNever(selected);
@@ -1302,8 +1311,11 @@ export interface Hooks {
    * `incoming` reached it (`elementJobBefore`), or no flow did, as for a start Event (`programStandingStart`).
    */
   readonly standBefore: (ctx: Ctx, element: ElementId, incoming: FlowId | null, scope: ScopeOccurrenceId, state: State) => Outcome;
-  /** MultiInstance: one instance of the body occurrence completed. */
-  readonly instanceCompleted: (ctx: Ctx, body: OccurrenceId, occurrence: Occurrence, writes: readonly Binding[], state: State) => Outcome;
+  /**
+   * MultiInstance: one instance of the body occurrence completed; `interrupted` when its writes' offer interrupted the
+   * body, which then only checks the completion (`continueAfter` in `step.ts`).
+   */
+  readonly instanceCompleted: (ctx: Ctx, body: OccurrenceId, occurrence: Occurrence, writes: readonly Binding[], interrupted: boolean, state: State) => Outcome;
   /** MultiInstance: one instance of the body occurrence left without completing, raised away from a body that stays. */
   readonly instanceEnded: (ctx: Ctx, body: OccurrenceId, occurrence: Occurrence, state: State) => Outcome;
   /** Compensation: a compensation handler's occurrence completed. */

@@ -68,9 +68,8 @@ export function signalName(next: Signal): string {
 }
 
 /**
- * What follows an occurrence that left: its continuation, or, for one raised away, only a Multi-Instance body or a
- * compensation run, which learns that its instance or handler ended without completing (`Hooks.instanceEnded`,
- * `Hooks.handlerEnded`). A completed instance goes on only once its writes' offer (`Hooks.evaluateTaken`) removed nothing of it (CIB-INT-0042).
+ * Lean's `continueAfter`: an occurrence's continuation, or a body's or compensation run's notice of one raised away. A completed
+ * instance goes on only once its writes' offer (`Hooks.evaluateTaken`) removed nothing of it, else it is only checked (CIB-INT-0042).
  */
 function continueAfter(hooks: Hooks, ctx: Ctx, occurrence: Occurrence, leave: Leave, writes: readonly Binding[], state: State): Outcome {
   const raised = leave.tag === LeaveTag.Raised;
@@ -82,7 +81,8 @@ function continueAfter(hooks: Hooks, ctx: Ctx, occurrence: Occurrence, leave: Le
       if (raised) return hooks.instanceEnded(ctx, continuation.body, occurrence, state);
       const offer = hooks.evaluateTaken(ctx, occurrence.scope, state.writes.slice(state.draft.offered), state);
       const marked = offer.ok ? markOffered(Listened.Ran, state, offer.value[0]) : state;
-      return !offer.ok ? offer : offer.value[1] ? committed(marked) : hooks.instanceCompleted(ctx, continuation.body, occurrence, writes, marked);
+      const counted = offer.ok ? hooks.instanceCompleted(ctx, continuation.body, occurrence, writes, offer.value[1], marked) : offer;
+      return counted.ok && offer.ok && offer.value[1] ? committed(marked) : counted;
     }
     case ContinuationTag.Compensation:
       return raised ? hooks.handlerEnded(ctx, occurrence, state) : hooks.handlerCompleted(ctx, occurrence, state);

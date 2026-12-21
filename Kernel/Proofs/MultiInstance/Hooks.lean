@@ -614,7 +614,7 @@ theorem instanceCompleted_collects {ctx : Ctx} {body : OccurrenceId} {occurrence
     {state after : State} {run : MultiInstanceRun} {loop : MultiInstance} {index : Nat} {name : String}
     (keyed : Laws.MultiInstance.RunsKeyed state) (owned : Laws.MultiInstance.Owned state run)
     (coherent : Laws.State.Coherent run)
-    (ran : Feature.MultiInstance.instanceCompleted ctx body occurrence writes state = .ok after)
+    (ran : Feature.MultiInstance.instanceCompleted ctx body occurrence writes false state = .ok after)
     (member : run ∈ state.slots.multiInstances) (owns : run.occurrence = body) (looped : LoopOf ctx.program run.element loop)
     (slot : run.instances[index]? = some (.active occurrence.scope))
     (others : ∀ other filled, run.instances[other]? = some filled → other ≠ index → ∃ output, filled = .completed output)
@@ -664,7 +664,7 @@ theorem instanceCompleted_countersHeld {ctx : Ctx} {body : OccurrenceId} {occurr
     {writes : List (String × Value)} {state after : State} {run : MultiInstanceRun} {loop : MultiInstance} {index : Nat}
     (keyed : Laws.MultiInstance.RunsKeyed state) (owned : Laws.MultiInstance.Owned state run)
     (coherent : Laws.State.Coherent run) (cib : ctx.program.options.multiInstanceCounters = .cibLocals)
-    (ran : Feature.MultiInstance.instanceCompleted ctx body occurrence writes state = .ok after)
+    (ran : Feature.MultiInstance.instanceCompleted ctx body occurrence writes false state = .ok after)
     (member : run ∈ state.slots.multiInstances) (owns : run.occurrence = body) (looped : LoopOf ctx.program run.element loop)
     (slot : run.instances[index]? = some (.active occurrence.scope)) :
     Laws.MultiInstance.CountersHeld (state.ownVariables occurrence.scope) (state.ownVariables run.scope) run loop index ∨

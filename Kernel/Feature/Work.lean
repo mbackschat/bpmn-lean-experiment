@@ -393,6 +393,14 @@ def completionLocals (write : Ctx → ScopeOccurrenceId → List (String × Valu
       if state.stands target then write ctx target locals { rule := .own, source } state
       else .error (.semanticFailure .invariant "completion-frame-gone")
 
+/-- A delivery's local values queued into its receiver's frame (`Ctx.frameWrite`), but a loop instance's applied there at
+once through `write` (`Data.writeOutputs`), as its completion locals are (`completionLocals`), so its completion is its
+only signal and offers them before the loop goes on (`Step.continueAfter`, CIB-INT-0042). -/
+def deliveryLocals (write : Ctx → ScopeOccurrenceId → List (String × Value) → Writer → State → Outcome) (ctx : Ctx)
+    (owner : OccurrenceId) (values : List (String × Value)) (state : State) : Outcome :=
+  if !(state.occurrence? owner).any (·.continuation.body?.isSome) || values.isEmpty then ctx.frameWrite owner values state
+  else do write ctx (← ctx.deliveryFrame owner state) values { rule := .own, source := state.occurrenceSource owner } state
+
 /-- Where a raised Call's pass writes the local map `own` that reached the called root `root`: where the Call's return
 writes it (`localPlace`, `localTarget`, R-50), a frame's staying with the Call, which a non-interrupting catch keeps;
 `none` for nothing to write. -/
@@ -697,7 +705,7 @@ restriction. The wait models no key, since admission refuses a Receive Task corr
 a criterion is an API criterion: `unsupported` under `modeledKey`, which does not select one, and checked in the task's
 own scope under `apiCriteria` (`WorkHooks.criteriaHold`), as a Message subscription checks it. The delivery's own
 variables follow the mapped outputs among the completion's writes, as on a catch (CIB-EXT-0025); `Hooks.delivered`
-admits them only under `DeliveryVariables.installs`. Its local ones land in the task's frame first (`Ctx.frameWrite`): a
+admits them only under `DeliveryVariables.installs`. Its local ones land in the task's frame first (`deliveryLocals`): a
 Receive Task with a Message is its own CIB scope and event scope (`BpmnParse.java:2753-2756`). CIB keeps its
 triggered-scope ones in a map no later operation of the task reads (`EventHandlerImpl.java:64-69`, CIB-LIM-0197), so
 they are refused. A delivery waits for its item (`Laws.State.FiredFits`), so `activity-message-without-message` is
@@ -705,8 +713,8 @@ unreachable from a well-formed state (`Laws.Work.triggerActivity_message`); the 
 listener's (`fireTimeout`): its site stands at an Activity and holds a Timer, so neither `activity-timer-without-timer`
 nor `Feature.Subscriptions.trigger`'s arm at that site is reachable on either path a fire takes
 (`Proofs.Step.timerFire_activity`, `Proofs.Step.dispatchFire_activity`). -/
-def triggerActivity (hooks : WorkHooks) (ctx : Ctx) (_ : Header) (payload : ActivityPayload) (item : OpenItem)
-    (fired : Fired) (state : State) : Outcome :=
+def triggerActivity (hooks : WorkHooks) (write : Ctx → ScopeOccurrenceId → List (String × Value) → Writer → State → Outcome)
+    (ctx : Ctx) (_ : Header) (payload : ActivityPayload) (item : OpenItem) (fired : Fired) (state : State) : Outcome :=
   match fired with
   | .timer at_ =>
     match item.kind.view.timer with
@@ -737,7 +745,7 @@ def triggerActivity (hooks : WorkHooks) (ctx : Ctx) (_ : Header) (payload : Acti
             -- dynamic-only(extension CIB-LIM-0197): a delivery's lists are its caller's
             .error (.unsupported "delivery-variables-triggered-scope-receive-task")
           else
-            let state ← ctx.frameWrite item.id.occurrence delivery.localVariables state
+            let state ← deliveryLocals write ctx item.id.occurrence delivery.localVariables state
             .ok (state.signal (.complete item.id.occurrence .outgoing (.values (mapped ++ delivery.variables)) .outward))
 
 /-- `Hooks.completeCall`: only a Call Activity starts a called instance. -/

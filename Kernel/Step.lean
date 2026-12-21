@@ -65,8 +65,8 @@ def signalName : Signal → String
 /-- What follows an occurrence that left: its continuation, or, for one raised away, only a Multi-Instance body or a
 compensation run, which learns that its instance or handler ended without completing (`Hooks.instanceEnded`,
 `Hooks.handlerEnded`). A completed instance goes on only once its writes' offer (`Hooks.evaluateTaken`) removed nothing
-of it: the body's interrupt then ends the loop, the instance stays completed (CIB-INT-0042, the multi-instance
-semantics' Interruption), as CIB dispatches them before the instance's leave goes on (`PvmExecutionImpl.java:2093-2111`). -/
+of it: else the body's interrupt ends the loop, the instance stays completed and is only checked (CIB-INT-0042, the
+multi-instance semantics' Interruption), as CIB dispatches them before the instance's leave goes on (`PvmExecutionImpl.java:2093-2111`). -/
 def continueAfter (hooks : Hooks) (ctx : Ctx) (occurrence : Occurrence) (leave : Leave) (writes : List (String × Value))
     (state : State) : Outcome :=
   let raised := match leave with
@@ -78,7 +78,8 @@ def continueAfter (hooks : Hooks) (ctx : Ctx) (occurrence : Occurrence) (leave :
     if raised then hooks.instanceEnded ctx body occurrence state else do
     let (offered, interrupted) ← hooks.evaluateTaken ctx occurrence.scope (state.writes.drop state.draft.offered) state
     let marked := markOffered .ran state offered
-    if interrupted then .ok marked else hooks.instanceCompleted ctx body occurrence writes marked
+    if interrupted then (fun _ => marked) <$> hooks.instanceCompleted ctx body occurrence writes true marked
+    else hooks.instanceCompleted ctx body occurrence writes false marked
   | .compensation _ =>
     if raised then hooks.handlerEnded ctx occurrence state else hooks.handlerCompleted ctx occurrence state
 

@@ -11,12 +11,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { decodeProgram, step, stimulusFromJson } from "./lean-paired.ts";
+import { admit, decodeProgram, step, stimulusFromJson } from "./lean-paired.ts";
 import type { Program, State } from "@bpmn-lean/kernel";
 
 import {
-  activity, base, boundary, callWork, definitionRef, end, errorTrigger, eventSubProcess, externalWork, flow, loop, mapping, ruleWork, scope, serviceWork, start, text, userWork,
-  variable, wired, withOptions,
+  activity, base, boundary, callWork, definitionRef, end, errorTrigger, eventSubProcess, externalWork, flow, loop, mapping, receiveWork, ruleWork, scope, serviceWork, start,
+  text, userWork, variable, wired, withOptions,
 } from "./admission-refusal-support.ts";
 import type { Json } from "./admission-refusal-support.ts";
 import { decision, lit, output, resource, rule, table } from "./decision-support.ts";
@@ -32,9 +32,11 @@ const cibLoop = {
 
 const definition = (code: string, name: string): Json => ({ errorRef: "Err", code, expression: { variable: { name } }, codeVariable: null, messageVariable: null });
 
-function program(elements: Json[], flows: Json[], variables: string[], options: Json, extra: Json = {}): Program {
+/** The decoded program, which admission admits unless `ungated` marks a future-surface probe that runs past it. */
+function program(elements: Json[], flows: Json[], variables: string[], options: Json, extra: Json = {}, ungated = false): Program {
   const decoded = decodeProgram(wired(withOptions({ ...base(), variables, elements, flows, ...extra }, options)));
   assert.ok(decoded.ok, decoded.ok ? "" : decoded.refusal);
+  if (!ungated) assert.equal(admit(decoded.value), null);
   return decoded.value;
 }
 
@@ -56,9 +58,9 @@ const enclosingCatch = (work: Json = externalWork([definition("E1", "err")])): P
 
 /** `S → H → HE`; `H` a Multi-Instance Task over `items`, by default a User Task, with the interrupting Conditional boundary `BC` on `flag`
  * (`BC → BCE`). */
-const looping = (mode: string, work: Json = userWork(), options: Json = {}, resources: Json[] = []): Program => program(
+const looping = (mode: string, work: Json = userWork(), options: Json = {}, resources: Json[] = [], ungated = false): Program => program(
   [start("S"), activity("H", work, { boundaries: [boundary("BC", condition("flag"))], multiInstance: loop({ mode, outputDataItem: null }) }), end("HE"), end("BCE")],
-  [flow("f0", "S", "H"), flow("f1", "H", "HE"), flow("f2", "BC", "BCE")], ["flag", "items"], { ...cibLoop, ...options }, { decisionResources: resources });
+  [flow("f0", "S", "H"), flow("f1", "H", "HE"), flow("f2", "BC", "BCE")], ["flag", "items"], { ...cibLoop, ...options }, { decisionResources: resources }, ungated);
 
 const boolean = (value: boolean): Json => ({ kind: "boolean", value });
 const integers = (count: number): Json => ({ kind: "list", value: Array.from({ length: count }, (_, value) => ({ kind: "integer", value })) });
@@ -116,13 +118,14 @@ test("a business failure's values, locals of the enclosing Sub-Process beside an
 });
 
 /** `enclosingCatch` with the Error caught by the interrupting Error Event Sub-Process `QX` of `Q` (`QXS → QXSEnd`) instead
- * of a boundary of `Q`. */
+ * of a boundary of `Q`, under CIB's ending of an interrupted Sub-Process (`interruptedScopeEnd=completed`, CIB-INT-0007),
+ * without which admission refuses the interrupting Event Sub-Process (`profile.interruptedScopeEnd.terminated`). */
 const subProcessCatch = (options: Json): Program => program(
   [start("S"), scope("Q", "embedded", {}, { boundaries: [boundary("QC", condition("flag"))] }), start("QS", null, [], "Q"),
     activity("W", externalWork([definition("E1", "err")]), {}, "Q"), end("WE", "none", "Q"), scope("QX", eventSubProcess(errorTrigger({ code: "E1" }), true), {}, {}, "Q"),
     start("QXS", errorTrigger({ code: "E1" }), [], "QX"), end("QXSEnd", "none", "QX"), end("QE"), end("QCE")],
   [flow("f0", "S", "Q"), flow("f1", "QS", "W"), flow("f2", "W", "WE"), flow("f3", "Q", "QE"), flow("f4", "QC", "QCE"), flow("x1", "QXS", "QXSEnd")],
-  ["err", "flag"], options);
+  ["err", "flag"], { ...options, interruptedScopeEnd: "completed" });
 
 // The Event Sub-Process interrupts `Q`'s scope, which withdraws `QC` before the carried writes are offered at `QXS`'s
 // begin, as CIB's interrupt removes the scope execution's event subscriptions (`ExecutionEntity.java:575-587`).
@@ -178,9 +181,11 @@ const delegated = (): Json => {
   const { service } = serviceWork() as { service: { payload: Json } };
   return { service: { payload: { ...service.payload, resultVariable: "flag" } } };
 };
-for (const [kind, work, options] of [["script", script, { scriptTask: "javascript" }], ["service", delegated(), {}]] as const) {
+// Admission refuses a Service Task's `resultVariable` today (`work.service.resultVariable`); the service row runs ungated,
+// a future-surface probe holding its in-place write to the script's shape before admission widens.
+for (const [kind, work, options, ungated] of [["script", script, { scriptTask: "javascript" }, false], ["service", delegated(), {}, true]] as const) {
   test(`a ${kind} instance's result that interrupts the body completes the instance and takes no finish`, () => {
-    interrupted(run(looping("parallel", work, options), [
+    interrupted(run(looping("parallel", work, options, [], ungated), [
       started([{ name: "flag", value: boolean(false) }, { name: "items", value: integers(1) }]),
       { kind: "effectResult", occurrence: at("H", 1), outcome: { kind: "success", outputs: [{ name: "flag", value: boolean(true) }] } },
     ]), 1, []);
@@ -192,7 +197,7 @@ for (const [kind, work, options] of [["script", script, { scriptTask: "javascrip
 for (const count of [1, 2]) {
   test(`a decision instance's result that interrupts a body of ${count} completes the instance and takes no finish`, () => {
     const program = looping("parallel", ruleWork({ decision: text("d"), resultVariable: "flag", resultMapping: "singleEntry" }), { businessRuleTask: "decisionTable" },
-      [resource([decision("d", table("unique", [], [output("flag", "boolean")], [rule("r1", [], [lit.bool(true)])]))])]);
+      [resource([decision("d", table("unique", [], [output("flag", "boolean")], [rule("r1", [], [lit.bool(true)])]))])], true);
     const after = run(program, [started([{ name: "flag", value: boolean(false) }, { name: "items", value: integers(count) }])]);
     const ended = endedIn(after);
     for (const id of ["H#1:element=completed", "H#1:multiInstanceBody=cancelled"]) assert.ok(ended.includes(id), `${id} in ${ended.join()}`);
@@ -235,5 +240,163 @@ for (const mode of ["sequential", "parallel"]) {
       assert.deepEqual(writtenIn(after), ["cv", "flag"]);
       assert.equal((after as unknown as { status: string }).status, "completed");
     });
+  }
+}
+
+/** The state after each of `stimuli`, each committed. */
+function steps(json: Program, stimuli: Json[]): State[] {
+  return stimuli.map((_, index) => run(json, stimuli.slice(0, index + 1)));
+}
+
+/** The outcome of the last of `stimuli`, every earlier one committed. */
+function last(json: Program, stimuli: Json[]): ReturnType<typeof step> {
+  const before = run(json, stimuli.slice(0, -1));
+  const decoded = stimulusFromJson({ commandId: "last", ...stimuli.at(-1) });
+  assert.ok(decoded.ok, decoded.ok ? "" : decoded.refusal);
+  return step(json, before, decoded.value[1]);
+}
+
+const receiving = { ...cibLoop, localValues: "activityLocals", deliveryVariables: "installs" };
+
+/** `S → H → HE`; `H` a Multi-Instance Receive Task on the Message `M` over `items`, by default with the interrupting
+ * Conditional boundary `BC` on `flag` (`BC → BCE`), its closures within the `bounds` given over the defaults. */
+const receiver = (mode: string, over: Json = {}, bounded = true, bounds: Json = {}): Program => program(
+  [start("S"), activity("H", receiveWork({ messageRef: "M", name: text("M") }),
+    { boundaries: bounded ? [boundary("BC", condition("flag"))] : [], multiInstance: loop({ mode, outputDataItem: null, ...over }) }), end("HE"), end("BCE")],
+  [flow("f0", "S", "H"), flow("f1", "H", "HE"), flow("f2", "BC", "BCE")], ["flag", "items"],
+  { ...receiving, bounds: { ...(base().options as Json)["bounds"] as Json, ...bounds } });
+
+const deliver = (activation: number, variables: Json[], localVariables: Json[]): Json => ({
+  kind: "deliver", occurrence: at("H", activation), trigger: { kind: "message", channel: { kind: "directMessage", messageId: "M" } }, variables,
+  localVariables,
+});
+const scratch = [{ name: "scratch", value: boolean(true) }];
+const raised = [{ name: "flag", value: boolean(true) }];
+
+// A Multi-Instance Receive Task's delivery writes its locals into the instance's frame in place, as a loop instance's
+// completion locals do, so its completion is the only signal and is offered with them before the loop goes on; queued
+// ahead of the completion they failed `queued-write-ahead-of-end`.
+for (const mode of ["parallel", "sequential"]) {
+  for (const bounded of [true, false]) {
+    test(`a ${mode} Receive instance's delivery with a local completes the instance and goes on as one without${bounded ? "" : ", with no boundary"}`, () => {
+      const begin = started([{ name: "flag", value: boolean(false) }, { name: "items", value: integers(2) }]);
+      const without = steps(receiver(mode, {}, bounded), [begin, deliver(1, [], []), deliver(2, [], [])]);
+      const framed = steps(receiver(mode, {}, bounded), [begin, deliver(1, [], scratch), deliver(2, [], scratch)]);
+      for (const [index, after] of framed.entries()) {
+        const control = without[index]!;
+        assert.deepEqual(startedIn(after), startedIn(control));
+        assert.deepEqual(endedIn(after), endedIn(control));
+        // The same units run: the in-place write takes no unit of its own.
+        assert.equal(facts(after).length, facts(control).length);
+        assert.deepEqual(writtenIn(after), [...(index === 0 ? [] : ["scratch"]), ...writtenIn(control)]);
+      }
+      assert.ok(endedIn(framed[2]!).includes("H#1:multiInstanceBody=completed"), endedIn(framed[2]!).join());
+      assert.equal((framed[2] as unknown as { status: string }).status, "completed");
+    });
+  }
+  for (const locals of [[], scratch]) {
+    test(`a ${mode} Receive instance's delivery whose outward value interrupts the body, with ${locals.length} local, completes the instance and takes no finish`, () => {
+      const after = run(receiver(mode), [started([{ name: "flag", value: boolean(false) }, { name: "items", value: integers(1) }]), deliver(1, raised, locals)]);
+      const ended = endedIn(after);
+      for (const id of ["H#1:element=completed", "H#1:multiInstanceBody=cancelled"]) assert.ok(ended.includes(id), `${id} in ${ended.join()}`);
+      assert.ok(!ended.some((entry) => entry.startsWith("H#1:multiInstanceBody=completed")), ended.join());
+      assert.deepEqual(startedIn(after), ["BC#1:element", "BCE#1:element"]);
+      // The local lands first, in the instance's frame, then the outward value; no counter write follows them.
+      assert.deepEqual(writtenIn(after), [...locals.map(({ name }) => name), "flag"]);
+      assert.equal((after as unknown as { status: string }).status, "completed");
+    });
+  }
+  // The bounds each closure just fits without a local (scratch measurement, 2026-12-21): the in-place local charges
+  // neither a unit nor a scanned entry, so one less of either refuses both alike.
+  for (const [values, closureSteps, closureWork] of [[[], mode === "parallel" ? 1 : 2, mode === "parallel" ? 10 : 15], [raised, 5, mode === "parallel" ? 27 : 20]] as const) {
+    test(`a ${mode} Receive instance's delivery ${values.length > 0 ? "that interrupts the body " : ""}runs within the closure bounds of one without its local`, () => {
+      const begin = started([{ name: "flag", value: boolean(false) }, { name: "items", value: integers(2) }]);
+      for (const [bounds, expected] of [[{ closureSteps, closureWork }, true], [{ closureSteps: closureSteps - 1 }, false], [{ closureWork: closureWork - 1 }, false]] as const) {
+        for (const locals of [[], scratch]) {
+          const before = run(receiver(mode), [begin]);
+          const input = stimulusFromJson({ commandId: "c1", ...deliver(1, [...values], locals) });
+          assert.ok(input.ok, input.ok ? "" : input.refusal);
+          const outcome = step(receiver(mode, {}, true, bounds), before, input.value[1]);
+          assert.deepEqual(outcome.ok ? "committed" : outcome.failure, expected ? "committed" : { tag: "unsupported", code: "closure-bound" }, `${JSON.stringify(bounds)} with ${locals.length} local`);
+        }
+      }
+    });
+  }
+  test(`an asyncAfter ${mode} Receive instance's delivery with a local whose outward value interrupts the body stands no job`, () => {
+    const after = run(receiver(mode, { asyncAfter: true }), [started([{ name: "flag", value: boolean(false) }, { name: "items", value: integers(1) }]), deliver(1, raised, scratch)]);
+    const ended = endedIn(after);
+    for (const id of ["H#1:element=completed", "H#1:multiInstanceBody=cancelled"]) assert.ok(ended.includes(id), `${id} in ${ended.join()}`);
+    assert.deepEqual(writtenIn(after), ["scratch", "flag"]);
+    assert.equal((after as unknown as { status: string }).status, "completed");
+  });
+}
+
+/** `S → H → HE`; `H` a Multi-Instance User Task over the String List `items` submitting its output data item `flag` into
+ * `results`, with the interrupting Conditional boundary `BC` on `flag` (`BC → BCE`). */
+const stringLoop = (mode: string, over: Json = {}): Program => program(
+  [start("S"), activity("H", userWork(), { boundaries: [boundary("BC", condition("flag"))],
+    multiInstance: loop({ mode, inputDataItem: null, elementVariable: "item", outputDataItem: "flag", outputCollection: "results", ...over }) }), end("HE"), end("BCE")],
+  [flow("f0", "S", "H"), flow("f1", "H", "HE"), flow("f2", "BC", "BCE")], ["flag", "items", "results"], cibLoop);
+const letters = { kind: "stringList", value: ["a"] };
+
+// An instance's completion the count rejects or refuses stays so when its writes interrupt the body: the check runs on the
+// interrupted path too (the multi-instance semantics' Interruption), and only the loop's continuation is skipped.
+for (const mode of ["parallel", "sequential"]) {
+  for (const flag of [true, false]) {
+    test(`a ${mode} String List instance's Boolean output is rejected ${flag ? "though it interrupts" : "when it leaves"} the body`, () => {
+      const outcome = last(stringLoop(mode), [started([{ name: "flag", value: boolean(false) }, { name: "items", value: letters }]), submit(1, [{ name: "flag", value: boolean(flag) }])]);
+      assert.deepEqual(outcome, { ok: false, failure: { tag: "rejected", code: "instance-output-kind" } });
+    });
+  }
+  test(`an asyncAfter ${mode} String List instance's Boolean output that interrupts the body commits, its check being the job's`, () => {
+    const after = run(stringLoop(mode, { asyncAfter: true }), [started([{ name: "flag", value: boolean(false) }, { name: "items", value: letters }]), submit(1, raised)]);
+    assert.ok(endedIn(after).includes("H#1:multiInstanceBody=cancelled"), endedIn(after).join());
+    assert.equal((after as unknown as { status: string }).status, "completed");
+  });
+}
+
+/** `S → Q → QE`; the Sub-Process `Q` holds `QS → H → HE`, `H` a String List Multi-Instance User Task as `stringLoop`'s or
+ * one over integers without an output, interrupted on `flag` by `Q`'s Conditional boundary `QC` (`QC → QCE`) or by its
+ * interrupting Conditional Event Sub-Process `QX` (`QXS → QXSEnd`), under CIB's ending of an interrupted Sub-Process. */
+const enclosedLoop = (mode: string, by: string, output: boolean): Program => {
+  const elements = [start("S"), scope("Q", "embedded", {}, by === "boundary" ? { boundaries: [boundary("QC", condition("flag"))] } : {}), start("QS", null, [], "Q"),
+    activity("H", userWork(), { multiInstance: loop(output ? { mode, inputDataItem: null, elementVariable: "item", outputDataItem: "flag", outputCollection: "results" } : { mode, outputDataItem: null }) }, "Q"),
+    end("HE", "none", "Q"), end("QE"), end("QCE")];
+  const flows = [flow("f0", "S", "Q"), flow("f1", "QS", "H"), flow("f2", "H", "HE"), flow("f3", "Q", "QE")];
+  return by === "boundary"
+    ? program(elements, [...flows, flow("f4", "QC", "QCE")], ["flag", "items", "results"], { ...cibLoop, interruptedScopeEnd: "completed" })
+    : program([...elements, scope("QX", eventSubProcess(condition("flag"), true), {}, {}, "Q"), start("QXS", condition("flag"), [], "QX"), end("QXSEnd", "none", "QX")],
+      [...flows, flow("x1", "QXS", "QXSEnd")], ["flag", "items", "results"], { ...cibLoop, interruptedScopeEnd: "completed" });
+};
+
+// An enclosing scope's interrupt also ends the loop at the instance's offer: the completion hook still finds the instance's
+// run and slot, which the firing only queues to remove, and still checks its output.
+for (const by of ["boundary", "eventSubProcess"]) {
+  for (const mode of ["parallel", "sequential"]) {
+    test(`a ${mode} instance's submission that fires its Sub-Process's interrupting Conditional ${by} ends the loop`, () => {
+      const after = run(enclosedLoop(mode, by, false), [started([{ name: "flag", value: boolean(false) }, { name: "items", value: integers(2) }]), submit(1, raised)]);
+      assert.ok(endedIn(after).includes("H#1:element=completed") && endedIn(after).includes("H#1:multiInstanceBody=cancelled"), endedIn(after).join());
+      assert.ok(!startedIn(after).some((key) => key.startsWith("H#") || key.startsWith("HE#")), startedIn(after).join());
+      assert.equal((after as unknown as { status: string }).status, "completed");
+    });
+    test(`a ${mode} String List instance's Boolean output that fires its Sub-Process's interrupting Conditional ${by} is rejected`, () => {
+      const outcome = last(enclosedLoop(mode, by, true), [started([{ name: "flag", value: boolean(false) }, { name: "items", value: letters }]), submit(1, raised)]);
+      assert.deepEqual(outcome, { ok: false, failure: { tag: "rejected", code: "instance-output-kind" } });
+    });
+  }
+}
+
+const counting = { kind: "set", name: "nrOfInstances", value: { kind: "integer", value: 42 } };
+for (const [profile, options] of [["CIB", cibLoop], ["the scope-chain CIB", { ...cibLoop, scopeChainSubmissionBytes: 16384 }]] as const) {
+  for (const mode of ["parallel", "sequential"]) {
+    for (const flag of [true, false]) {
+      test(`a ${mode} script instance's result that sets a counter is unsupported ${flag ? "though its result interrupts" : "when its result leaves"} the body, under ${profile}`, () => {
+        const outcome = last(looping(mode, script, { ...options, scriptTask: "javascript" }), [
+          started([{ name: "flag", value: boolean(false) }, { name: "items", value: integers(1) }]),
+          { kind: "effectResult", occurrence: at("H", 1), outcome: { kind: "success", operations: [counting], outputs: [{ name: "flag", value: boolean(flag) }] } },
+        ]);
+        assert.deepEqual(outcome, { ok: false, failure: { tag: "unsupported", code: "multiInstance.resultShadowsInstance" } });
+      });
+    }
   }
 }

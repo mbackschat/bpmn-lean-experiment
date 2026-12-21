@@ -360,8 +360,19 @@ interrupting boundary (`Feature.Subscriptions.boundaryTargets`). -/
 def Ctx.lastPath (ctx : Ctx) (state : State) (scope : ScopeOccurrenceId) (id : OccurrenceId) : Bool :=
   state.idleWithout ctx.positionLe scope id
 
+/-- The frame of the receiving occurrence `owner` (`State.localScope?`) a delivery's local values land in
+(`Ctx.frameWrite`), the one owner of that choice, of its refusal and of its invariant failure. -/
+def Ctx.deliveryFrame (ctx : Ctx) (owner : OccurrenceId) (state : State) : Except Failure ScopeOccurrenceId :=
+  match ctx.program.options.localValues with
+  -- dynamic-only(mechanism CIB-EXT-0025): whether a delivery sets local values is its caller's
+  | .outputSet => .error (.unsupported "delivery-variables-without-frame")
+  | .activityLocals =>
+    match state.localScope? owner with
+    | some frame => .ok frame
+    | none => .error (.semanticFailure .invariant "delivery-frame-gone")
+
 /-- A delivery's values that CIB sets on its receiver's own execution (CIB-EXT-0025, `setVariablesLocal`), queued as a
-write into the frame of the receiving occurrence `owner` (`State.localScope?`): CIB parses a catch outside an
+write into the frame of the receiving occurrence `owner` (`Ctx.deliveryFrame`): CIB parses a catch outside an
 Event-Based Gateway, a Receive Task with a Message and a boundary's host as a scope (R-49), so the values end with it, a
 Multi-Instance host's in its body's scope occurrence. Under `LocalValues.outputSet` no receiver keeps a frame, so they
 are refused, never moved outward. Under `activityLocals` every receiver given values is one of those, since a delivery
@@ -369,14 +380,9 @@ on the unspecified channel, the one an addressless Receive Task takes, carries n
 so a receiver without its frame fails as an invariant: a begun receiver keeps its frame until its removal (R-49). -/
 def Ctx.frameWrite (ctx : Ctx) (owner : OccurrenceId) (values : List (String × Value)) (state : State) :
     Except Failure State :=
-  if values.isEmpty then .ok state else
-  match ctx.program.options.localValues with
-  -- dynamic-only(mechanism CIB-EXT-0025): whether a delivery sets local values is its caller's
-  | .outputSet => .error (.unsupported "delivery-variables-without-frame")
-  | .activityLocals =>
-    match state.localScope? owner with
-    | some frame => .ok (state.signal (.write frame values { rule := .own, source := state.occurrenceSource owner }))
-    | none => .error (.semanticFailure .invariant "delivery-frame-gone")
+  if values.isEmpty then .ok state else do
+  let frame ← ctx.deliveryFrame owner state
+  .ok (state.signal (.write frame values { rule := .own, source := state.occurrenceSource owner }))
 
 /-- The check every site that writes from the frame of the occurrence `occurrence` of `element` runs first, where a
 missing frame would send the values outside it (R-49): a framed element (`Program.framesElement`) whose frame does not
@@ -794,9 +800,10 @@ structure Hooks where
   `incoming` reached it (`Element.jobBefore`), or no flow did, as for a start Event (`Program.standingStart?`). -/
   standBefore : Ctx → ElementId → Option FlowId → ScopeOccurrenceId → State → Outcome :=
     fun _ _ _ _ => refuse "standBefore"
-  /-- MultiInstance: one instance of the body occurrence completed. -/
-  instanceCompleted : Ctx → OccurrenceId → Occurrence → List (String × Value) → State → Outcome :=
-    fun _ _ _ _ => refuse "instanceCompleted"
+  /-- MultiInstance: one instance of the body occurrence completed; `true` when its writes' offer interrupted the body,
+  which then only checks the completion (`Step.continueAfter`). -/
+  instanceCompleted : Ctx → OccurrenceId → Occurrence → List (String × Value) → Bool → State → Outcome :=
+    fun _ _ _ _ _ => refuse "instanceCompleted"
   /-- MultiInstance: one instance of the body occurrence left without completing, raised away from a body that stays. -/
   instanceEnded : Ctx → OccurrenceId → Occurrence → State → Outcome := fun _ _ _ => refuse "instanceEnded"
   /-- Compensation: a compensation handler's occurrence completed. -/
