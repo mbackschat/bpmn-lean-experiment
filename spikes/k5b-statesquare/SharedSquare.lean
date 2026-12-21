@@ -1666,6 +1666,23 @@ theorem x_local {ctx : Ctx} {request : BeginRequest} {header : Header} {payload 
   exact six.widen (fun c h => .inl (by simpa [xFoot] using h)) (fun c h => by simpa [xFoot] using h)
     fun c h _ => .inl (by simpa [xFoot] using h)
 
+/-! ## The handler unit is local but for its run -/
+
+/-- **The handler unit is its store-free run, then the release's registry writes**: nothing after the release reads or
+writes the registry, and the unit's end empties the store's reach report. -/
+theorem handlerRun_split (ctx : Ctx) (u : UnitKey) (request : BeginRequest) (type_ : String) (owner run : CompensationRun)
+    (s : State) :
+    handlerRun u (.begin request) ((begun request type_ (opened u s)).1.keyOf (begun request type_ (opened u s)).2)
+        ((Feature.Compensation.leaveContext ctx request.scope owner
+          ((begun request type_ (opened u s)).1.withoutRecord (begun request type_ (opened u s)).2.id)).storeRun run) =
+      releaseOnly owner.key request.scope run (xPlain ctx u (.begin request) request type_ s) := by
+  simp only [handlerRun, xPlain, releaseOnly, ReadyUnit.storeOnly, storeRun_eq, Feature.Compensation.leaveContext,
+    Feature.Compensation.unhold, unholdRun_eq]
+  generalize (((begun request type_ (opened u s)).1.withoutRecord (begun request type_ (opened u s)).2.id).leaveScope
+    ctx.positionLe request.scope) = L
+  simp only [recordEnd_eq, batchEnded, Laws.Step.journalDraft_eq]
+  rfl
+
 end K5bStateSquare.HandlerUnit
 
 #print axioms K5bStateSquare.RunSquare.comp_square
