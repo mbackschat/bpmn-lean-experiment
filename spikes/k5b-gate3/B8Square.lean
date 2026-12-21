@@ -1163,6 +1163,25 @@ theorem idle_empty {program : Program} {s : State} (formed : Laws.State.WellForm
     fun occurrence inside begun same => occurrences occurrence ⟨inside, by simpa using begun⟩ same,
     fun entry inside same => scopes entry inside same⟩
 
+/-- The second link: what lies within an idle scope is the scope itself, since no scope occurrence has it as parent. -/
+theorem within_idle {program : Program} {s : State} (formed : Laws.State.WellFormed program s) {scope : ScopeOccurrenceId}
+    (idle : s.idle scope = true) {inner : ScopeOccurrenceId} (within : Laws.State.Within s inner scope) : inner = scope := by
+  induction within with
+  | refl => rfl
+  | parent child parent outer member link _ ih =>
+    have same := ih idle
+    subst same
+    exact absurd link ((idle_empty formed idle).2.2 child member)
+
+/-- The third link: leaving an idle scope keeps every queued token, since none stands in it. So the finish root's leave
+withdraws no token `y` (the leave's own part of `r`; `r`'s continuation in the parent is the next link). -/
+theorem leave_keeps_tokens {program : Program} {s : State} (formed : Laws.State.WellFormed program s)
+    {scope : ScopeOccurrenceId} (idle : s.idle scope = true) (present : scope ∈ Laws.State.scopeIds s)
+    (le : Issue → Issue → Bool) {token : Token} (held : token ∈ Laws.State.allQueuedTokens s) :
+    token ∈ Laws.State.allQueuedTokens (s.leaveScope le scope) := by
+  refine ((Laws.State.leaveScope_left (le := le) formed present).tokens token).2 ⟨held, fun within => ?_⟩
+  exact (idle_empty formed idle).1 token held (within_idle formed idle within)
+
 end B8
 end K5bGate3
 
@@ -1187,3 +1206,5 @@ end K5bGate3
 #print axioms K5bGate3.B8.compact_invariant
 #print axioms K5bGate3.B8.orderJournal_of_byRun
 #print axioms K5bGate3.B8.idle_empty
+#print axioms K5bGate3.B8.within_idle
+#print axioms K5bGate3.B8.leave_keeps_tokens
