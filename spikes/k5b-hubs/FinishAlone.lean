@@ -78,15 +78,17 @@ theorem instanceEnded_appended {ctx : Ctx} {body : OccurrenceId} {occurrence : O
        exact .inr (.inr ⟨_, _, _, _, _, _, rfl, by rw [recordWrites_signals, setRun_signals, Laws.State.leaveScope_signals]⟩))
 
 /-- **Multi-Instance's half for `Hooks.instanceCompleted`**: counted at once or at its `asyncAfter` job's anchor
-(`countInstance_appended`), or its job stood, which queues nothing. -/
+(`countInstance_appended`), or its job stood, which queues nothing; an `.interrupted` completion only checks the
+instance (`countOrCheck`) or skips its job, and leaves the state as it was. -/
 theorem instanceCompleted_appended {ctx : Ctx} (none_ : ctx.program.options.multiInstanceCounters = .none) {body : OccurrenceId}
-    {occurrence : Occurrence} {writes : List (String × Value)} {state after : State}
-    (ran : Feature.MultiInstance.instanceCompleted ctx body occurrence writes state = .ok after) : Appended state after := by
-  unfold Feature.MultiInstance.instanceCompleted at ran
-  simp only [bind, Except.bind] at ran
+    {occurrence : Occurrence} {writes : List (String × Value)} {completion : InstanceCompletion} {state after : State}
+    (ran : Feature.MultiInstance.instanceCompleted ctx body occurrence writes completion state = .ok after) : Appended state after := by
+  unfold Feature.MultiInstance.instanceCompleted Feature.MultiInstance.countOrCheck at ran
+  simp only [bind, Except.bind, Functor.map, Except.map] at ran
   repeat' split at ran
   all_goals first
     | (cases ran; done)
+    | (cases ran; exact .inl rfl)
     | exact countInstance_appended none_ ran
     | (cases ran
        refine .inl ?_

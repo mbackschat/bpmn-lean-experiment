@@ -111,7 +111,7 @@ theorem countInstance_parallel (ctx : Ctx) (loop : MultiInstance) (run : MultiIn
   unfold Feature.MultiInstance.countInstance
   simp only [countRun] at facts priorities generated next ⊢
   cases hE : (run.fill index none).allEnded <;> simp only [MultiInstanceRun.allEnded] at hE <;>
-    simp [MultiInstanceRun.allEnded, Feature.MultiInstance.submitted, noOut, Feature.MultiInstance.resultNames, Feature.MultiInstance.holdsCounts, noCounters,
+    simp [MultiInstanceRun.allEnded, Feature.MultiInstance.checkInstance, Feature.MultiInstance.submitted, noOut, Feature.MultiInstance.resultNames, Feature.MultiInstance.holdsCounts, noCounters,
       Feature.MultiInstance.stops, noCond, parallel, hE, facts, priorities, generated, next, recordWrites_nil, setRun_idem,
       bind, Except.bind, pure, Except.pure]
 
