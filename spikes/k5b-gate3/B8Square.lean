@@ -1025,6 +1025,25 @@ theorem frames {ctx : Ctx} {c1 : Cl} (formed : Laws.State.WellFormed (body ctx c
         exact absurd this (by decide)) ran⟩
 
 
+
+/-- Spike evidence for `StateSquare` (compared by derived representation, not a proof): the two orders' end states
+print alike, while the one-step states and the two ends' drainings differ (the controls). -/
+def squareEvidence : List Bool :=
+  match opening with
+  | .ok (ctx, c0, _, _) =>
+    match run Registry.hooks ctx (sigAct c0 (R 0)) c0 with
+    | some c1 =>
+      match run Registry.hooks ctx (sigAct c1 kx) c1, run Registry.hooks ctx (sigAct c1 ky) c1 with
+      | some a, some b =>
+        match run Registry.hooks ctx (sigAct c1 ky) a, run Registry.hooks ctx (sigAct c1 kx) b with
+        | some a', some b' =>
+          let print (t : State) := (repr t).pretty 1000000
+          [print a'.state == print b'.state, print a.state == print b.state, a'.draining == b'.draining]
+        | _, _ => []
+      | _, _ => []
+    | none => []
+  | .error _ => []
+
 /-- **B8's square with its queue frames discharged**: at the configuration `c1` the opening reaches by the first
 readiness, the square holds through `SquareAt.ofCommonTail` given only that `c1` is well-formed between micro-steps
 (what `Laws.Step.closureStep_carries` keeps along the closure, applied here as a premise) and the two orders' state
@@ -1062,3 +1081,4 @@ end K5bGate3
 #print axioms K5bGate3.QueueFrame.signal_keeps_entry
 #print axioms K5bGate3.B8.frames
 #print axioms K5bGate3.B8.b8_square_wf
+#guard K5bGate3.B8.squareEvidence == [true, false, false]
