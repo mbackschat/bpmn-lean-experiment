@@ -2284,24 +2284,24 @@ theorem contract : Laws.Step.HookContract Registry.hooks Proofs.Step.registeredW
 theorem pipeline : Laws.Step.PipelineKeeps Registry.hooks Laws.State.WellFormed :=
   Laws.Step.complete_keeps contract Proofs.Step.phases.toBodyPhases Proofs.Step.pipelinePhases Proofs.State.stateFacts
 
-/-- Every state a prefix of committed inputs leaves is at rest (`registered_startIs`, `registered_stepKeeps`). -/
-theorem prefix_atRest {program : Program} : ∀ (inputs : List Input) (init out : Option State),
-    (∀ st, init = some st → Laws.Step.AtRest Registry.hooks program st) →
-    inputs.foldlM (init := init) (fun before input => match Step.step Registry.hooks program before input with
-      | .ok s => .ok (some s)
-      | .error _ => (.error "a prefix stimulus failed" : Except String (Option State))) = (.ok out : Except String (Option State)) →
-    ∀ st, out = some st → Laws.Step.AtRest Registry.hooks program st
+/-- Every state a prefix of committed inputs leaves is at rest (`registered_startIs`, `registered_stepKeeps`), for any
+fold step that answers `Step.step`'s state. -/
+theorem prefix_atRest {program : Program} {f : Option State → Input → Except String (Option State)}
+    (steps : ∀ b i o, f b i = .ok o → ∃ s, o = some s ∧ Step.step Registry.hooks program b i = .ok s) :
+    ∀ (inputs : List Input) (init out : Option State), (∀ st, init = some st → Laws.Step.AtRest Registry.hooks program st) →
+      inputs.foldlM f init = .ok out → ∀ st, out = some st → Laws.Step.AtRest Registry.hooks program st
   | [], init, out, held, ran => by
     simp only [List.foldlM_nil] at ran
     cases ran
     exact held
   | input :: rest, init, out, held, ran => by
     simp only [List.foldlM_cons] at ran
-    cases stepped : Step.step Registry.hooks program init input with
-    | error e => rw [stepped] at ran; cases ran
-    | ok s =>
-      rw [stepped] at ran
-      refine prefix_atRest rest (some s) out (fun st same => ?_) ran
+    cases folded : f init input with
+    | error e => rw [folded] at ran; cases ran
+    | ok o =>
+      rw [folded] at ran
+      obtain ⟨s, rfl, stepped⟩ := steps _ _ _ folded
+      refine prefix_atRest steps rest (some s) out (fun st same => ?_) ran
       cases same
       cases init with
       | none => exact Proofs.Step.registered_startIs _ _ _ stepped
@@ -2313,7 +2313,7 @@ theorem opened_holds {program : Program} {before : State} (rest : Laws.Step.AtRe
     {ctx : Ctx} (prog : ctx.program = program) {at? : Option Nat} {start moved : State} {tag : Cause} {data : CommandInput}
     (clocked : advanceClock at? { before with journal := [], intents := [], transitions := ∅, offerRounds := ∅, outboxes := ∅, draft := {}, writes := [], completionBase := before.nextOrder } = .ok start)
     (stepped : microStep Registry.hooks ctx (UnitKey.ofRoot .input) tag none State.root (command Registry.hooks ctx data) start = .ok moved) :
-    Laws.State.WellFormed program { moved with reporting := [] } ∧ Laws.Step.Between { moved with reporting := [] } := by
+    Laws.State.WellFormed ctx.program { moved with reporting := [] } ∧ Laws.Step.Between { moved with reporting := [] } := by
   have entered : Laws.State.WellFormed ctx.program { before with journal := [], intents := [], transitions := ∅, offerRounds := ∅, outboxes := ∅, draft := {}, writes := [], completionBase := before.nextOrder } := by
     rw [prog]; exact Laws.State.reset_wellFormed rest.formed rest.committed
   have started := Laws.Step.advanceClock_keeps Proofs.Step.phases.toBodyPhases entered clocked
@@ -2323,7 +2323,6 @@ theorem opened_holds {program : Program} {before : State} (rest : Laws.Step.AtRe
     (fun _ _ => id) started between
     (fun _ keeps keepPhases kept _ transitioned => Laws.Step.transition_keeps keeps keepPhases (.inl ⟨data, rfl⟩) kept first transitioned)
     stepped
-  rw [prog] at done
   exact ⟨Proofs.Step.phases.toClosurePhases.unreport _ _ done.1, done.2.untabled, done.2.seed, done.2.seeded⟩
 
 /-- **A signal unit's run keeps `WellFormed` between micro-steps** (`fireStep_carries` at the unit context). -/
@@ -2350,6 +2349,76 @@ theorem signal_holds {ctx : Ctx} {c c' : Cl} {k : UnitKey} (holds : Laws.State.W
     · cases ran
   · simp [run] at ran
 
+/-- Gate 3's `opening` (`spikes/k5b-gate3/B8Square.lean`, `K5bGate3.B8.opening`), verbatim, over its two texts. -/
+def openWith (programText scenarioText : String) : Except String (Ctx × Cl × Outcome × State) := do
+  let program ← Codec.programFromJson (← Codec.parseStrict programText)
+  let stimuli ← Run.stimuliFromJson (← Codec.parseStrict scenarioText)
+  let inputs := stimuli.map (·.2.1)
+  let some last := inputs.getLast? | .error "no stimuli"
+  let before ← (inputs.dropLast).foldlM (init := (none : Option State)) fun before input =>
+    match Step.step Registry.hooks program before input with
+    | .ok s => .ok (some s)
+    | .error _ => .error "a prefix stimulus failed"
+  let some state := before | .error "no state"
+  match last with
+  | .command data =>
+    let hooks := Registry.hooks
+    let ctx : Ctx := { issuerContext hooks program (inputHead last).2.2.2.1 (inputAnswers last) with
+      conditionChoices := (inputHead last).2.2.1 }
+    let ctx := withTakeOrder ctx before .lastFirst (commandResumed? ctx · data)
+    let (tag, at?, _, _, transients) := inputHead last
+    let cleared : State := { state with journal := [], intents := [], transitions := ∅, offerRounds := ∅, outboxes := ∅, draft := {}, writes := [], completionBase := state.nextOrder }
+    (do
+      let start ← advanceClock at? cleared
+      admitHead hooks ctx tag transients
+      let s ← microStep hooks ctx (UnitKey.ofRoot .input) (.input tag) none State.root (command hooks ctx data) start
+      pure (ctx, ⟨none, [], RunLog.record {} (UnitKey.ofRoot .input), { s with reporting := [] }⟩,
+        Step.step hooks program before last, start) : Except Failure _).mapError fun _ => "the opening failed"
+  | _ => .error "a command expected"
+
+/-- **Any opening the transcription makes is well-formed between micro-steps**, whatever its texts. -/
+theorem openWith_holds (pt st : String) : match openWith pt st with
+    | .ok (ctx, c0, _, _) => Laws.State.WellFormed ctx.program c0.state ∧ Laws.Step.Between c0.state
+    | .error _ => True := by
+  split
+  · rename_i ctx c0 o start opened
+    unfold openWith at opened
+    simp only [bind, Except.bind] at opened
+    repeat' split at opened
+    all_goals (first | (simp at opened; done) | (cases opened; done) | skip)
+    simp only [Except.mapError, pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at opened
+    obtain ⟨rfl, rfl, -, -⟩ := opened
+    refine opened_holds (program := ?p) ?rest ?prog ‹_› ‹_›
+    case prog => simp only [Laws.Step.withTakeOrder_program, Laws.Step.issuerContext_program]; rfl
+    case rest =>
+      refine prefix_atRest (fun b i o h => ?_) _ none _ (fun _ h => by cases h) ‹_› _ rfl
+      split at h
+      · cases h; exact ⟨_, rfl, ‹_›⟩
+      · cases h
+  · trivial
+
+def programText : String := include_str "../k5b-induction/fixtures/b8-waitZ-YZW-plain.program.json"
+def scenarioText : String := include_str "../k5b-induction/fixtures/b8-waitZ-YZW-plain.scenario.json"
+
+/-- Gate 3's B8 opening. -/
+def opening : Except String (Ctx × Cl × Outcome × State) := openWith programText scenarioText
+
+/-- **Gate 3's open premise at `c1`**: at B8's opening, the state the first readiness `R 0` leaves is well-formed under
+the unit context's program and lies between micro-steps. -/
+theorem c1_holds : match opening with
+    | .ok (ctx, c0, _, _) => ∀ c1, run Registry.hooks ctx (sigAct c0 (R 0)) c0 = some c1 →
+        Laws.State.WellFormed (body ctx c1).program c1.state ∧ Laws.Step.Between c1.state
+    | .error _ => True := by
+  have opened := openWith_holds programText scenarioText
+  unfold opening
+  split
+  · rename_i ctx c0 o start same
+    rw [same] at opened
+    intro c1 ran
+    have kept := signal_holds opened.1 opened.2 ran
+    exact ⟨by simpa only [body, Step.settleCtx, Laws.Step.unitCtx_program] using kept.1, kept.2⟩
+  · trivial
+
 end K5bStateSquare.Reached
 
 #print axioms K5bStateSquare.RunSquare.comp_square
@@ -2375,3 +2444,5 @@ end K5bStateSquare.Reached
 #print axioms K5bStateSquare.Reached.prefix_atRest
 #print axioms K5bStateSquare.Reached.opened_holds
 #print axioms K5bStateSquare.Reached.signal_holds
+#print axioms K5bStateSquare.Reached.openWith_holds
+#print axioms K5bStateSquare.Reached.c1_holds
