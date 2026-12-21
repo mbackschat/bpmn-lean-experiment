@@ -23,118 +23,25 @@
  *   and `write-versus-interrupt.test.ts` run that order on the kernel; the pins below record only what the results do not carry.
  */
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
-import path from "node:path";
 import { test } from "node:test";
 
-import {
-  ComparisonKind,
-  DifferentialTarget,
-  compareTargetResults,
-  disagreementLocation,
-  foldSynchronousEffects,
-} from "@bpmn-lean/differential";
 // guard-exception(16): harness: the seeded hook and program mutants test that the retained witnesses notice them; the
 // registered hooks' runs are corpus scenarios the behavior oracle pairs.
 import {
-  FailureTag, recorded, GatewayKindTag, LeaveTag, decodeProgram, elementEnvelope, elementHeader, failureCode, failureName, hooks, leaveFlows, observationJson,
-  itemList, parkedList, step, stimulusFromJson,
+  GatewayKindTag, LeaveTag, elementEnvelope, elementHeader, hooks, leaveFlows,
+  itemList, parkedList,
 } from "@bpmn-lean/kernel";
-import type { Binding, Failure, Program, State } from "@bpmn-lean/kernel";
+import type { Binding, Program } from "@bpmn-lean/kernel";
 
-import { projectRoot } from "./pipeline-target-support.ts";
-import { readSourceFor } from "./scenario-discovery.ts";
-import type { CanonicalResult, ScenarioDocument } from "./scenario-discovery.ts";
+import { firstDifference, witness } from "./witness-mutation-support.ts";
+import type { Json, Mutant as Mutation } from "./witness-mutation-support.ts";
 
-type Hooks = typeof hooks;
-type Json = Record<string, any>;
-
-/** What a control runs: hooks, and a rewrite of the decoded program, each applied by `run`; `applied` counts the mutant's effects. */
-type Mutant = Readonly<{ hooks?: Hooks; program?: (program: Program) => Program; applied: () => number }>;
+/** What a control runs: a mutation `run` applies, and `applied` counts the mutant's effects. */
+type Mutant = Mutation & Readonly<{ applied: () => number }>;
 /** A mutant is built per run, so its counters start at zero. */
 type MakeMutant = () => Mutant;
 
-type Witness = Readonly<{
-  label: string;
-  program: Program;
-  stimuli: ReadonlyArray<readonly [string, unknown]>;
-  evidence: CanonicalResult;
-  synchronousAfter: ReadonlySet<string>;
-  effectInputs: ReadonlySet<string>;
-}>;
-
-async function witness(directory: string, name: string): Promise<Witness> {
-  const base = path.join("scenarios/open-rows", directory, name);
-  const scenario = JSON.parse(await readFile(path.join(projectRoot, `${base}.scenario.json`), "utf8")) as ScenarioDocument;
-  const stimuli = scenario.stimuli as ReadonlyArray<Json>;
-  const evidence = JSON.parse(await readFile(path.join(projectRoot, `${base}.cibseven-evidence.json`), "utf8")) as Json;
-  const read = await readSourceFor(`${base}.scenario.json`, scenario.bpmn, scenario.profile);
-  assert.equal(read.kind, "read", JSON.stringify(read));
-  const decoded = decodeProgram((read as Extract<typeof read, { kind: "read" }>).program);
-  assert.ok(decoded.ok, decoded.ok ? "" : decoded.refusal);
-  return {
-    label: `${directory}/${name}`,
-    program: decoded.value,
-    stimuli: stimuli.map((stimulus) => {
-      const parsed = stimulusFromJson(stimulus);
-      assert.ok(parsed.ok, parsed.ok ? "" : parsed.refusal);
-      return parsed.value;
-    }),
-    evidence: evidence["result"] as CanonicalResult,
-    synchronousAfter: new Set(((evidence["producerObservations"]?.["mappingExecutions"] ?? []) as Json[])
-      .map((run) => run["afterCommandId"] as string)),
-    effectInputs: new Set(stimuli.filter((stimulus) => stimulus["kind"] === "effectResult")
-      .map((stimulus) => stimulus["commandId"] as string)),
-  };
-}
-
-/** The canonical result of `run.ts`'s scenario runner under `mutant`. */
-function run(subject: Witness, mutant: Mutant): CanonicalResult {
-  const program = mutant.program === undefined ? subject.program : mutant.program(subject.program);
-  const trace: Json[] = [{ kind: "deployment", outcome: "committed" }];
-  let state: State | null = null;
-  let shown: Json[] = [];
-  let outcome = "committed";
-  for (const [index, [commandId, input]] of subject.stimuli.entries()) {
-    const stepped = step(mutant.hooks ?? hooks, program, state, input as Parameters<typeof step>[3]);
-    let failure: Failure;
-    if (stepped.ok) {
-      // As the runner does, a committed state whose observation fails fails its input.
-      const observed = observationJson(program, stepped.value);
-      if (observed.ok) {
-        state = stepped.value;
-        shown = [observed.value as Json];
-        trace.push({ kind: "command", commandId, outcome: "committed" }, ...shown);
-        continue;
-      }
-      failure = observed.failure;
-    } else failure = stepped.failure;
-    const record = recorded(failure);
-    if (!record.ok) throw new Error(record.error);
-    trace.push({ kind: "command", commandId, outcome: failureName(record.value), code: failureCode(record.value) }, ...shown);
-    if (record.value.tag !== FailureTag.Rejected || index === subject.stimuli.length - 1) {
-      outcome = failureName(record.value);
-      break;
-    }
-  }
-  return JSON.parse(JSON.stringify({ outcome: { kind: "semantic", outcome }, trace })) as CanonicalResult;
-}
-
 const registered: Mutant = { applied: () => 0 };
-
-/** Where the retained evidence and the run under `mutant` first differ, `null` when they agree. */
-function firstDifference(subject: Witness, mutant: Mutant): string | null {
-  const folded = foldSynchronousEffects(run(subject, mutant), subject.evidence, {
-    synchronousAfter: subject.synchronousAfter,
-    effectInputs: subject.effectInputs,
-  });
-  const comparison = compareTargetResults(
-    { target: DifferentialTarget.RetainedCibEvidence, result: subject.evidence },
-    [{ target: DifferentialTarget.KernelTs, result: folded }],
-  );
-  if (comparison.kind === ComparisonKind.Refused) assert.fail(`${subject.label}: ${JSON.stringify(comparison)}`);
-  return comparison.kind === ComparisonKind.Agreement ? null : disagreementLocation(comparison.disagreement);
-}
 
 /** The compared field a disagreement location names: what the README calls the command outcome, status, variable or open wait. */
 function fieldOf(location: string): string {

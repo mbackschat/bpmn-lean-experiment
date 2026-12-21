@@ -12,108 +12,17 @@
  * Event Sub-Process instance (PC-TERMINATE-02).
  */
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
-import path from "node:path";
 import { test } from "node:test";
 
-import {
-  ComparisonKind,
-  DifferentialTarget,
-  compareTargetResults,
-  foldSynchronousEffects,
-} from "@bpmn-lean/differential";
 // guard-exception(16): harness: the seeded hook and state mutants test that the retained witnesses notice them.
 import {
-  FailureTag, recorded, compareScopeOccurrenceId, decodeProgram, elementHeader, failureCode, failureName, hooks, itemKeyText, observationJson,
-  insertItem, insertOccurrence, insertScope, itemList, occurrenceList, orderedEntries, orderedInsert, orderedFilter, orderedFind, recountBusy, scopeList, restoreIndexes, scopeParent, step, stimulusFromJson,
+  compareScopeOccurrenceId, elementHeader, hooks, itemKeyText,
+  insertItem, insertOccurrence, insertScope, itemList, occurrenceList, orderedEntries, orderedInsert, orderedFilter, orderedFind, recountBusy, scopeList, scopeParent,
 } from "@bpmn-lean/kernel";
-import type { Failure, Program, ScopeOccurrenceId, State } from "@bpmn-lean/kernel";
+import type { Program, ScopeOccurrenceId, State } from "@bpmn-lean/kernel";
 
-import { projectRoot } from "./pipeline-target-support.ts";
-import { readSourceFor } from "./scenario-discovery.ts";
-import type { CanonicalResult, ScenarioDocument } from "./scenario-discovery.ts";
-
-type Hooks = typeof hooks;
-type Json = Record<string, any>;
-/** Rewrites the state a committed input left; `before` is the state the input started from. */
-type Surgery = (commandId: string, before: State | null, after: State) => State;
-type Mutant = Readonly<{ hooks?: Hooks; surgery?: Surgery }>;
-
-type Witness = Readonly<{
-  program: Program;
-  stimuli: ReadonlyArray<readonly [string, unknown]>;
-  evidence: CanonicalResult;
-  synchronousAfter: ReadonlySet<string>;
-  effectInputs: ReadonlySet<string>;
-}>;
-
-async function witness(directory: string, name: string): Promise<Witness> {
-  const base = path.join("scenarios/open-rows", directory, name);
-  const scenario = JSON.parse(await readFile(path.join(projectRoot, `${base}.scenario.json`), "utf8")) as ScenarioDocument;
-  const stimuli = scenario.stimuli as ReadonlyArray<Json>;
-  const evidence = JSON.parse(await readFile(path.join(projectRoot, `${base}.cibseven-evidence.json`), "utf8")) as Json;
-  const read = await readSourceFor(`${base}.scenario.json`, scenario.bpmn, scenario.profile);
-  assert.equal(read.kind, "read", JSON.stringify(read));
-  const decoded = decodeProgram((read as Extract<typeof read, { kind: "read" }>).program);
-  assert.ok(decoded.ok, decoded.ok ? "" : decoded.refusal);
-  return {
-    program: decoded.value,
-    stimuli: stimuli.map((stimulus) => {
-      const parsed = stimulusFromJson(stimulus);
-      assert.ok(parsed.ok, parsed.ok ? "" : parsed.refusal);
-      return parsed.value;
-    }),
-    evidence: evidence["result"] as CanonicalResult,
-    synchronousAfter: new Set(((evidence["producerObservations"]?.["mappingExecutions"] ?? []) as Json[])
-      .map((run) => run["afterCommandId"] as string)),
-    effectInputs: new Set(stimuli.filter((stimulus) => stimulus["kind"] === "effectResult")
-      .map((stimulus) => stimulus["commandId"] as string)),
-  };
-}
-
-/** The canonical result of `run.ts`'s scenario runner, under `mutant`. */
-function run(subject: Witness, mutant: Mutant): CanonicalResult {
-  const trace: Json[] = [{ kind: "deployment", outcome: "committed" }];
-  let state: State | null = null;
-  let shown: Json[] = [];
-  let outcome = "committed";
-  for (const [index, [commandId, input]] of subject.stimuli.entries()) {
-    const stepped = step(mutant.hooks ?? hooks, subject.program, state, input as Parameters<typeof step>[3]);
-    let failure: Failure;
-    if (stepped.ok) {
-      // A surgery edits the busy index's content fields by hand; recounting keeps idleness (`State.idle`) reading them.
-      const next: State = mutant.surgery === undefined ? stepped.value : restoreIndexes(mutant.surgery(commandId, state, stepped.value));
-      // As the runner does, a committed state whose observation fails fails its input.
-      const observed = observationJson(subject.program, next);
-      if (observed.ok) {
-        state = next;
-        shown = [observed.value as Json];
-        trace.push({ kind: "command", commandId, outcome: "committed" }, ...shown);
-        continue;
-      }
-      failure = observed.failure;
-    } else failure = stepped.failure;
-    const record = recorded(failure);
-    if (!record.ok) throw new Error(record.error);
-    trace.push({ kind: "command", commandId, outcome: failureName(record.value), code: failureCode(record.value) }, ...shown);
-    if (record.value.tag !== FailureTag.Rejected || index === subject.stimuli.length - 1) {
-      outcome = failureName(record.value);
-      break;
-    }
-  }
-  return JSON.parse(JSON.stringify({ outcome: { kind: "semantic", outcome }, trace })) as CanonicalResult;
-}
-
-function agrees(subject: Witness, mutant: Mutant): boolean {
-  const folded = foldSynchronousEffects(run(subject, mutant), subject.evidence, {
-    synchronousAfter: subject.synchronousAfter,
-    effectInputs: subject.effectInputs,
-  });
-  return compareTargetResults(
-    { target: DifferentialTarget.RetainedCibEvidence, result: subject.evidence },
-    [{ target: DifferentialTarget.KernelTs, result: folded }],
-  ).kind === ComparisonKind.Agreement;
-}
+import { agrees, run, witness } from "./witness-mutation-support.ts";
+import type { Hooks, Json, Mutant, Surgery } from "./witness-mutation-support.ts";
 
 /** The registered kernel agrees with every witness and `mutant` disagrees with at least one. */
 async function noticed(directory: string, names: readonly string[], mutant: Mutant): Promise<void> {
