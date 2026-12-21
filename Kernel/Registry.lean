@@ -92,7 +92,7 @@ def hooks : Hooks :=
     completeCall := Feature.Work.completeCall workHooks
     completeBody := Feature.MultiInstance.completeBody
     completeUserTask := Feature.Work.completeUserTask, updateUserTask := Feature.Work.updateUserTask
-    effectResult := Feature.Work.effectResult Feature.Data.applyOpsAt
+    effectResult := Feature.Work.effectResult Feature.Data.applyOpsAt Feature.Data.writeOutputs
     retryIncident := Feature.Work.retryIncident
     cancelIncidentProcess := Feature.Work.cancelIncidentProcess
     setJobRetries := Feature.Subscriptions.setJobRetries

@@ -185,12 +185,12 @@ structure WorkOps (program : Program) (inv : State → Prop) : Prop where
     occurrence ∈ state.occurrences → scope.occurrence = some occurrence.id →
     (∀ selected, leave = .flows selected → selected = []) → inv (state.signal (.complete occurrence.id leave writes rule))
   /-- A business Error raised from the occurrence an effect item waits for, in the item's scope occurrence and at its
-  occurrence's activation. -/
+  occurrence's activation, carrying the writes no stage offered (`State.raiseCarrying`). -/
   raise : ∀ state item (owner : Occurrence) code message patch, inv state → item ∈ itemList state.openItems →
-    item.kind.view.effect.isSome = true → state.occurrence? item.id.occurrence = some owner →
-    inv (state.signal (.raise (.error code message)
+    item.kind.view.effect.isSome = true → owner ∈ state.occurrences → owner.id = item.id.occurrence →
+    inv (state.raiseCarrying (.error code message)
       { element := item.element, scope := item.scope, thrower := some item.id.occurrence, host := some item.id.occurrence,
-        patch := patch, activation := owner.activation }))
+        patch := patch, activation := owner.activation })
   cancel : ∀ state, inv state → inv (state.signal (.endInstance .cancelled none))
   /-- Journalling a decision's evaluation (`State.recordDecision`). -/
   decide : ∀ state fact, inv state → inv (state.recordDecision fact)
@@ -387,12 +387,12 @@ theorem localWrites_unframed {ctx : Ctx} {element : ElementId} {occurrence : Occ
     · rw [place] at ran; simp only [Feature.Work.localTarget, bind, Except.bind] at ran; cases ran
 
 /-- A business Error's local writes: none of a framed occurrence's, and an unframed one's only as clause 6 says. -/
-theorem raisedLocals_lands {ctx : Ctx} {element : ElementId} {occurrence : OccurrenceId} {scope : ScopeOccurrenceId}
-    {locals : List (String × Value)} {source : WriteSource} {state : State} :
-    Feature.Work.raisedLocals (Feature.Work.localPlace ctx element occurrence scope state) source scope locals state = state ∨
+theorem raisedLocals_lands {write : Ctx → ScopeOccurrenceId → List (String × Value) → Writer → State → Outcome} {ctx : Ctx}
+    {element : ElementId} {occurrence : OccurrenceId} {scope target : ScopeOccurrenceId} {locals : List (String × Value)} {source : WriteSource} {state : State} :
+    Feature.Work.raisedLocals write ctx (Feature.Work.localPlace ctx element occurrence scope state) source target locals state = .ok state ∨
       (ctx.program.element? element).any ctx.program.framesElement = false ∧ ctx.lastPath state scope occurrence = true ∧
-        Feature.Work.raisedLocals (Feature.Work.localPlace ctx element occurrence scope state) source scope locals state =
-          state.signal (.write scope locals { rule := .own, source }) := by
+        Feature.Work.raisedLocals write ctx (Feature.Work.localPlace ctx element occurrence scope state) source target locals state =
+          write ctx target locals { rule := .own, source } state := by
   unfold Feature.Work.raisedLocals
   cases framed : (ctx.program.element? element).any ctx.program.framesElement with
   | true => rw [localPlace_framed framed]; exact .inl rfl
@@ -434,19 +434,21 @@ theorem installedLocals_keeps {inv : State → Prop} (ops : WorkOps program inv)
   · have wrote := localWrites_keeps ops (ops.write _ _ _ _ holds) ran
     exact ⟨wrote.1, wrote.2 _ (Laws.State.items_same member (ops.queued _ _).symm)⟩
 
-/-- The local writes an Activity makes before it raises keep `inv`, an open item and every occurrence lookup. -/
-theorem raisedLocals_keeps {inv : State → Prop} (ops : WorkOps program inv) {place : Feature.Work.LocalPlace} {state : State}
-    {item : OpenItem} {scope : ScopeOccurrenceId} {locals : List (String × Value)} {source : WriteSource} (holds : inv state)
-    (member : item ∈ itemList state.openItems) :
-    inv (Feature.Work.raisedLocals place source scope locals state) ∧
-      item ∈ itemList (Feature.Work.raisedLocals place source scope locals state).openItems ∧
-      ∀ id, (Feature.Work.raisedLocals place source scope locals state).occurrence? id = state.occurrence? id := by
-  unfold Feature.Work.raisedLocals
-  repeat' split
-  all_goals first
-    | exact ⟨holds, member, fun _ => rfl⟩
-    | exact ⟨ops.write _ _ _ _ holds, Laws.State.items_same member (ops.queued _ _).symm,
-        fun _ => by rw [Laws.State.signal_eq, Laws.State.occurrence?_def, Laws.State.occurrence?_def]⟩
+/-- A write Work applies at once (`Feature.Data.writeOutputs`) keeps `inv`, every open item, occurrence and scope occurrence. -/
+def WritesKeep (inv : State → Prop) (write : Ctx → ScopeOccurrenceId → List (String × Value) → Writer → State → Outcome) : Prop :=
+  ∀ ctx scope values writer state after, inv state → (writer.rule = .own → ∃ entry ∈ state.scopes, entry.id = scope) →
+    write ctx scope values writer state = .ok after →
+    inv after ∧ after.scopes = state.scopes ∧ after.occurrences = state.occurrences ∧ after.openItems = state.openItems
+
+/-- The local writes an Activity makes before it raises, into a scope occurrence that stands, keep what `write` keeps. -/
+theorem raisedLocals_keeps {inv : State → Prop} {write : Ctx → ScopeOccurrenceId → List (String × Value) → Writer → State → Outcome}
+    (writes : WritesKeep inv write) {ctx : Ctx} {place : Feature.Work.LocalPlace} {state after : State} {scope : ScopeOccurrenceId}
+    {locals : List (String × Value)} {source : WriteSource} (holds : inv state) (stands : ∃ entry ∈ state.scopes, entry.id = scope)
+    (ran : Feature.Work.raisedLocals write ctx place source scope locals state = .ok after) :
+    inv after ∧ after.scopes = state.scopes ∧ after.occurrences = state.occurrences ∧ after.openItems = state.openItems := by
+  unfold Feature.Work.raisedLocals at ran
+  repeat' split at ran
+  all_goals first | (cases ran; exact ⟨holds, rfl, rfl, rfl⟩) | exact writes _ _ _ _ _ _ holds (fun _ => stands) ran
 
 /-- `Hooks.updateUserTask` keeps `inv` for an open User Task item: it only rekinds that item. -/
 theorem updateUserTask_keeps {inv : State → Prop} (ops : WorkOps program inv) {ctx : Ctx} {item : OpenItem}
@@ -476,30 +478,27 @@ theorem updatedTask_suspended {ctx : Ctx} (service : ctx.program.options.taskOpe
       Feature.Work.updatedTask ctx task (.resolve []) true = suspended := by
   cases user <;> simp [Feature.Work.updatedTask, service, unclaimed, SeqRight.seqRight, Except.bind]
 
-/-- A raise from an open effect item (`Feature.Work.raiseFrom`) keeps `inv`: its outward write, its local writes and its
-raise each do. -/
-theorem raiseFrom_keeps {inv : State → Prop} (ops : WorkOps program inv) {ctx : Ctx} {item : OpenItem}
-    {place : Feature.Work.LocalPlace} {code : String} {message : Option String} {variables patch : List (String × Value)}
-    {state after : State} (holds : inv state) (member : item ∈ itemList state.openItems)
-    (effect : item.kind.view.effect.isSome = true)
-    (ran : Feature.Work.raiseFrom ctx item place code message variables patch state = .ok after) : inv after := by
+/-- A raise from an open effect item (`Feature.Work.raiseFrom`) keeps `inv`: its outward write and its local writes,
+applied at once through `write`, and its raise each do. -/
+theorem raiseFrom_keeps {inv : State → Prop} (ops : WorkOps program inv)
+    {write : Ctx → ScopeOccurrenceId → List (String × Value) → Writer → State → Outcome} (writes : WritesKeep inv write)
+    {ctx : Ctx} {item : OpenItem} {place : Feature.Work.LocalPlace} {code : String} {message : Option String} {variables patch : List (String × Value)}
+    {state after : State} (holds : inv state) (member : item ∈ itemList state.openItems) (effect : item.kind.view.effect.isSome = true)
+    (ran : Feature.Work.raiseFrom write ctx item place code message variables patch state = .ok after) : inv after := by
   unfold Feature.Work.raiseFrom at ran
   simp only [bind, Except.bind] at ran
   repeat' split at ran
   all_goals (try cases ran)
+  all_goals obtain ⟨present, named⟩ := Laws.State.occurrence?_some (by assumption : state.occurrence? item.id.occurrence = some _)
   all_goals first
-    | exact ops.raise _ _ _ _ _ _ (raisedLocals_keeps ops holds member).1 (raisedLocals_keeps ops holds member).2.1 effect
-        (((raisedLocals_keeps ops holds member).2.2 _).trans (by assumption))
-    | (have written := ops.write state (state.ownScope item.id.occurrence item.scope) variables
-         { rule := .outward, source := state.occurrenceSource item.id.occurrence } holds
-       have inside := Laws.State.items_same member (ops.queued state (.write (state.ownScope item.id.occurrence item.scope)
-         variables { rule := .outward, source := state.occurrenceSource item.id.occurrence })).symm
-       have same : (state.signal (.write (state.ownScope item.id.occurrence item.scope) variables
-           { rule := .outward, source := state.occurrenceSource item.id.occurrence })).occurrence? item.id.occurrence =
-           state.occurrence? item.id.occurrence := by
-         rw [Laws.State.signal_eq, Laws.State.occurrence?_def, Laws.State.occurrence?_def]
-       exact ops.raise _ _ _ _ _ _ (raisedLocals_keeps ops written inside).1 (raisedLocals_keeps ops written inside).2.1
-         effect ((((raisedLocals_keeps ops written inside).2.2 _).trans same).trans (by assumption)))
+    | (rename_i wrote _ _ put
+       have first := writes _ _ _ _ _ _ holds (fun same => by cases same) wrote
+       have second := raisedLocals_keeps writes first.1 (first.2.1 ▸ ops.housed _ _ holds present) put
+       exact ops.raise _ _ _ _ _ _ second.1 (Laws.State.items_same member (second.2.2.2.trans first.2.2.2).symm) effect
+         (by rw [second.2.2.1, first.2.2.1]; exact present) named)
+    | (rename_i _ _ _ put
+       have second := raisedLocals_keeps writes holds (ops.housed _ _ holds present) put
+       exact ops.raise _ _ _ _ _ _ second.1 (Laws.State.items_same member second.2.2.2.symm) effect (by rw [second.2.2.1]; exact present) named)
 
 /-- What a successful result writes before its locals keeps `inv` and an open item, with an applier that does. -/
 theorem installResult_keeps {inv : State → Prop} (ops : WorkOps program inv)
@@ -530,10 +529,11 @@ theorem effectResult_keeps {inv : State → Prop} (ops : WorkOps program inv)
     (applies : ∀ ctx start own source operations state after, inv state →
       apply ctx start own source operations state = .ok after →
       inv after ∧ ∀ item ∈ itemList state.openItems, item ∈ itemList after.openItems)
+    {write : Ctx → ScopeOccurrenceId → List (String × Value) → Writer → State → Outcome} (writes : WritesKeep inv write)
     {ctx : Ctx} {item : OpenItem}
     {outcome : EffectOutcome} {state after : State} (holds : inv state) (member : item ∈ itemList state.openItems)
     (effect : item.kind.view.effect.isSome = true)
-    (ran : Feature.Work.effectResult apply ctx item outcome state = .ok after) : inv after := by
+    (ran : Feature.Work.effectResult apply write ctx item outcome state = .ok after) : inv after := by
   have unstarted := ops.workKind _ _ holds member (.inl effect)
   unfold Feature.Work.effectResult Feature.Work.effectCompletion Feature.Work.technicalFailure at ran
   simp only [bind, Except.bind] at ran
@@ -544,8 +544,8 @@ theorem effectResult_keeps {inv : State → Prop} (ops : WorkOps program inv)
        have wrote := localWrites_keeps ops installed.1 (by assumption)
        exact ops.complete _ _ _ _ _ wrote.1 (wrote.2 _ installed.2) (.inr (.inr effect)) unstarted
          fun _ same => by cases same)
-    | exact raiseFrom_keeps ops holds member effect (by assumption)
-    | exact raiseFrom_keeps ops holds member effect ran
+    | exact raiseFrom_keeps ops writes holds member effect (by assumption)
+    | exact raiseFrom_keeps ops writes holds member effect ran
     | exact ops.rekindEffect _ _ _ holds (rekindItem_only ops holds member (.inl effect))
     | exact ops.rekindIncident _ _ _ holds (rekindItem_only ops holds member (.inl effect))
     | (have wrote := installedLocals_keeps ops holds member (by assumption)

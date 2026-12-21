@@ -84,10 +84,12 @@ theorem workOps_alongside {program : Program} (side : FrameAlongside program rel
   completeOwner s scope occurrence leave writes rule holds member owned link unnamed :=
     ⟨ops.completeOwner s scope occurrence leave writes rule holds.1 member owned link unnamed,
       side.signal holds.2 _ (unplacing := Laws.Step.placing_complete unnamed)⟩
-  raise s item owner code message patch holds member effect found :=
-    ⟨ops.raise s item owner code message patch holds.1 member effect found, side.raise s _ _ holds.1
-      (Laws.State.isCancel_error _ _) (.inl ((holds.1.owned.itemOccurrences item member).imp fun _ ⟨inside, _, rest⟩ =>
-        ⟨inside, rest⟩)) holds.2⟩
+  raise s item owner code message patch holds member effect present same :=
+    ⟨ops.raise s item owner code message patch holds.1 member effect present same, by
+      rw [Laws.State.raiseCarrying_eq]
+      exact side.raise _ _ _ (Laws.State.offered_wellFormed holds.1 _) (Laws.State.isCancel_error _ _)
+        (.inl ((holds.1.owned.itemOccurrences item member).imp fun _ ⟨inside, _, rest⟩ => ⟨inside, rest⟩))
+        (side.frame _ _ (Proofs.Frame.offered_unmoved s _) holds.2)⟩
   cancel s holds := ⟨ops.cancel s holds.1, side.signal holds.2 _⟩
   decide s fact holds := ⟨ops.decide s fact holds.1, by rw [Laws.State.recordDecision_eq]; exact side.frame s _ .same holds.2⟩
   rekindEffect s id detail holds keep :=

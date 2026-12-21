@@ -100,7 +100,7 @@ export const hooks: Hooks = {
   completeBody: MultiInstance.completeBody,
   completeUserTask: Work.completeUserTask,
   updateUserTask: Work.updateUserTask,
-  effectResult: (ctx, item, outcome, state) => Work.effectResult(Data.applyOpsAt, ctx, item, outcome, state),
+  effectResult: (ctx, item, outcome, state) => Work.effectResult(Data.applyOpsAt, Data.writeOutputs, ctx, item, outcome, state),
   retryIncident: Work.retryIncident,
   cancelIncidentProcess: Work.cancelIncidentProcess,
   setJobRetries: Subscriptions.setJobRetries,

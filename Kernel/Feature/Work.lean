@@ -405,13 +405,14 @@ Error, the outputs of the Sub-Process it leaves and the path's unhandled end rea
 that path's concurrent execution, which an interruption deletes and `end(true)` removes, merging nothing
 (`BpmnExceptionHandler.java:129-154`). A frame's or an instance's leave with it (`mappedErrorOutputs` reads
 `Origin.patch`). -/
-def raisedLocals (place : LocalPlace) (source : WriteSource) (scope : ScopeOccurrenceId) (locals : List (String × Value))
-    (state : State) : State :=
+def raisedLocals (write : Ctx → ScopeOccurrenceId → List (String × Value) → Writer → State → Outcome) (ctx : Ctx)
+    (place : LocalPlace) (source : WriteSource) (scope : ScopeOccurrenceId) (locals : List (String × Value))
+    (state : State) : Outcome :=
   match place with
-  | .instance => state
-  | .frame _ => state
-  | .enclosing => if locals.isEmpty then state else state.signal (.write scope locals { rule := .own, source })
-  | .besidePath => state
+  | .instance => .ok state
+  | .frame _ => .ok state
+  | .enclosing => if locals.isEmpty then .ok state else write ctx scope locals { rule := .own, source } state
+  | .besidePath => .ok state
 
 /-- An effect's successful completion. Under `LocalValues.activityLocals` an instance that is its own frame
 (`LocalPlace.instance`) writes its result values as locals of its scope occurrence, which stays until its completion
@@ -458,8 +459,13 @@ def mappedErrorOutputs (write : Ctx → ScopeOccurrenceId → List (String × Va
 /-- Raise the business Error `code` from the effect `item`: `variables` written outward from it first, as CIB sets an
 external task worker's report before it raises a matching error definition (`ExternalTaskEntity.java:402-417`,
 `:519-530`, R-N3 E2), then `patch`, the values the Activity holds as it raises, which its frame or instance carries to the
-Error path (`Origin.patch`) and one without them writes beside it (`raisedLocals`). -/
-def raiseFrom (ctx : Ctx) (item : OpenItem) (place : LocalPlace) (code : String) (message : Option String)
+Error path (`Origin.patch`) and one without them writes beside it (`raisedLocals`). Both writes apply at once through
+`write` (`Data.writeOutputs`) and ride on the raise (`State.raiseCarrying`), offered where its catcher begins: CIB
+delays their variable events on the instance (`PvmExecutionImpl.java:1999-2012`) and dispatches them only at the
+catcher's activity start, after the catch has interrupted or cancelled its event scope, whose Conditional subscriptions
+go with it (CIB-EXT-0066, CIB-EXT-0028). Queued ahead of the raise instead, a write's interrupting firing queued the
+host's cancellation behind the raise that removes the host (`queued-work-occurrence-gone`). -/
+def raiseFrom (write : Ctx → ScopeOccurrenceId → List (String × Value) → Writer → State → Outcome) (ctx : Ctx) (item : OpenItem) (place : LocalPlace) (code : String) (message : Option String)
     (variables patch : List (String × Value)) (state : State) : Outcome := do
   match ctx.program.options.errorPathOutputs with
   | .mapped => .ok ()
@@ -468,12 +474,13 @@ def raiseFrom (ctx : Ctx) (item : OpenItem) (place : LocalPlace) (code : String)
     | .error (.semanticFailure .invariant "effect-result-without-occurrence")
   ctx.requireFrame state item.element item.id.occurrence
   let source := state.occurrenceSource item.id.occurrence
-  let written := if variables.isEmpty then state
-    else state.signal (.write (state.ownScope item.id.occurrence item.scope) variables { rule := .outward, source })
+  let written ← if variables.isEmpty then .ok state
+    else write ctx (state.ownScope item.id.occurrence item.scope) variables { rule := .outward, source } state
   let locals := if ctx.program.options.localValues == .outputSet then [] else patch
-  .ok ((raisedLocals place source item.scope locals written).signal (.raise (.error code message)
+  let placed ← raisedLocals write ctx place source owner.scope locals written
+  .ok (placed.raiseCarrying (.error code message)
     { element := item.element, scope := item.scope, activation := owner.activation, thrower := some item.id.occurrence,
-      host := some item.id.occurrence, patch }))
+      host := some item.id.occurrence, patch })
 
 /-- The code of the first of an external task's error definitions that holds, read by `context` (R-N3 E5): one without
 an `errorRef` is skipped, one without an expression never holds, and only `true` holds, as CIB's `Boolean.TRUE.equals`
@@ -558,7 +565,7 @@ runs the script, sets the result variable and leaves (`ScriptTaskActivityBehavio
 of them together, before the leave. A result with operations off a Script Task is rejected. -/
 def effectResult (apply : Ctx → ScopeOccurrenceId → (Unit → Except Failure (Option ScopeOccurrenceId)) → WriteSource →
       List VariableOp → State → Outcome)
-    (ctx : Ctx) (item : OpenItem) (outcome : EffectOutcome) (state : State) : Outcome :=
+    (write : Ctx → ScopeOccurrenceId → List (String × Value) → Writer → State → Outcome) (ctx : Ctx) (item : OpenItem) (outcome : EffectOutcome) (state : State) : Outcome :=
   -- A throw Event's effect has no envelope and so no output mappings (PC-MESSAGE-09): every result value it returns is a
   -- local of the throw, or the OutputSet's and so refused, as the profile says for an Activity's (CIB-EXT-0015, R-16).
   let envelope := (ctx.program.element? item.element).bind (·.envelope?)
@@ -579,7 +586,7 @@ def effectResult (apply : Ctx → ScopeOccurrenceId → (Unit → Except Failure
     if !operations.isEmpty && !script then .error (.rejected "effect-operations-not-script")
     admitValues ctx.program.options.bounds ((patch ++ workerLocals).map (·.2))
     if let some code ← definedError ctx (workerReads ctx state item patch workerLocals) false definitions then
-      return ← raiseFrom ctx item place code (item.kind.view.effect.bind (·.errorMessage)) patch workerLocals state
+      return ← raiseFrom write ctx item place code (item.kind.view.effect.bind (·.errorMessage)) patch workerLocals state
     let results := (activity.map (·.work.results)).getD []
     -- A worker's locals follow the result's other values, which take the same place (`localPlace`), so a local
     -- replaces the value of its name, as CIB writes its `localVariables` after its `variables`
@@ -599,7 +606,7 @@ def effectResult (apply : Ctx → ScopeOccurrenceId → (Unit → Except Failure
     .ok (installed.signal (effectCompletion place rule item.id.occurrence own rest))
   | .businessFailure code message patch => do
     admitValues ctx.program.options.bounds (patch.map (·.2))
-    raiseFrom ctx item place code message [] patch state
+    raiseFrom write ctx item place code message [] patch state
   -- A worker's failure report writes its variables, then its locals, where a success would, but its task stays and no
   -- Conditional item is offered the writes (`Writer.offered`); it stores its message and sets the task's retries to its
   -- absolute count, opening the incident at 0 (`ExternalTaskEntity.java:402-422`, `:443-453`; R-N3 E3, E4, E7).
@@ -613,7 +620,7 @@ def effectResult (apply : Ctx → ScopeOccurrenceId → (Unit → Except Failure
       let some detail := item.kind.view.effect | .error (.semanticFailure .invariant "effect-result-without-effect")
       -- A matching definition raises with the message just stored; its raise runs on, so its writes are offered.
       if let some code ← definedError ctx (workerReads ctx state item worker.variables worker.locals) true definitions then
-        return ← raiseFrom ctx item place code (message.map cutCause) worker.variables worker.locals state
+        return ← raiseFrom write ctx item place code (message.map cutCause) worker.variables worker.locals state
       let source := state.occurrenceSource item.id.occurrence
       ctx.requireFrame state item.element item.id.occurrence
       let written := if worker.variables.isEmpty then state

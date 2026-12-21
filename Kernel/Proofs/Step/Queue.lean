@@ -268,23 +268,25 @@ theorem raiseCarrying_wellFormed {state : State} (formed : Laws.State.WellFormed
     (fun _ same => (Option.some.inj same).symm) [] (fun cancel => by rw [Laws.State.isCancel_error] at cancel; cases cancel)
     (carried ++ state.writes.drop state.draft.offered)
 
-/-- A business Error raised from an effect item's occurrence, queued, keeps `WellFormed`: the item waits for work, so its
-occurrence has begun (`Laws.State.Worked`), and the item lies in its occurrence's scope occurrence. -/
+/-- A business Error raised from an effect item's occurrence, carrying the writes no stage offered
+(`Kernel.State.raiseCarrying`), keeps `WellFormed`: the item waits for work, so its occurrence has begun
+(`Laws.State.Worked`), and the item lies in its occurrence's scope occurrence. -/
 theorem effectRaise_wellFormed {state : State} (formed : Laws.State.WellFormed program state) {item : OpenItem}
-    (member : item ∈ itemList state.openItems) (effect : item.kind.view.effect.isSome = true) (event : Raised)
-    (uncancelled : event.isCancel = false)
-    (patch : List (String × Value)) {owner : Occurrence} (found : state.occurrence? item.id.occurrence = some owner) :
-    Laws.State.WellFormed program (state.signal (.raise event
+    (member : item ∈ itemList state.openItems) (effect : item.kind.view.effect.isSome = true) (code : String)
+    (message : Option String) (patch : List (String × Value)) {owner : Occurrence} (inside : owner ∈ state.occurrences)
+    (same : owner.id = item.id.occurrence) :
+    Laws.State.WellFormed program (state.raiseCarrying (.error code message)
       { element := item.element, scope := item.scope, thrower := some item.id.occurrence, host := some item.id.occurrence,
-        patch := patch, activation := owner.activation })) := by
+        patch := patch, activation := owner.activation }) := by
   obtain ⟨occurrence, present, named, placed⟩ := formed.owned.itemOccurrences item member
   have begun := formed.worked item member (.inl fun waits => by rw [waits.1] at effect; cases effect) occurrence present named
   have activation : owner.activation = occurrence.activation := by
-    obtain ⟨inside, same⟩ := Laws.State.occurrence?_some found
     rw [Laws.State.nodup_map_eq formed.distinct.occurrences inside present (same.trans named.symm)]
-  rw [activation, ← placed.1, ← placed.2, ← named]
-  exact raiseFrom_wellFormed formed present begun event (fun _ same => (Option.some.inj same).symm) patch
-    fun cancel => by rw [uncancelled] at cancel; cases cancel
+  have marked := carryUnoffered_wellFormed formed []
+  rw [Laws.State.carryUnoffered_eq] at marked
+  rw [Laws.State.raiseCarrying_eq, activation, ← placed.1, ← placed.2, ← named]
+  exact raiseFrom_wellFormed marked present begun _ (fun _ same => (Option.some.inj same).symm) patch
+    (fun cancel => by rw [Laws.State.isCancel_error] at cancel; cases cancel) _
 
 /-- Holding an occurrence keeps `WellFormed`: no clause reads the held occurrences or the Ready list. -/
 theorem hold_wellFormed {state : State} (formed : Laws.State.WellFormed program state) {occurrence : Occurrence}

@@ -79,8 +79,7 @@ theorem registered_writeOutputs (ops : Operations inv) (facts : StateFacts) :
         PipelineFrame registeredWrites state after := by
   intro ctx scope writes writer state after holds stands ran
   rw [Laws.Registry.hooks_writeOutputs] at ran
-  obtain ⟨kept, scopes, occurrences, items⟩ := Laws.Data.writeOutputs_keeps (dataOps ops facts ctx.program) holds (fun _ => stands)
-    ran
+  obtain ⟨kept, scopes, occurrences, items⟩ := Laws.Data.writeOutputs_keeps (dataOps ops facts ctx.program) holds (fun _ => stands) ran
   exact ⟨kept, fun occurrence member _ => occurrences ▸ member, fun item member => Laws.State.items_same member items,
     (Laws.Data.writeOutputs_keptOutside ran).mono registeredWrites_writeOutputs⟩
 
@@ -835,7 +834,8 @@ theorem registered_contract_of {inv : Program → State → Prop} (ops : Feature
     rw [Laws.Registry.hooks_effectResult] at ran
     exact Laws.Work.effectResult_keeps (ops.work _) (fun _ _ _ _ _ _ _ kept wrote =>
       have applied := Laws.Data.applyOpsAt_keeps (dataOps ops.operations facts _) kept wrote
-      ⟨applied.1, fun _ inside => Laws.State.items_same inside applied.2.2.2.symm⟩) holds member effect ran
+      ⟨applied.1, fun _ inside => Laws.State.items_same inside applied.2.2.2.symm⟩)
+      (fun _ _ _ _ _ _ kept stands wrote => Laws.Data.writeOutputs_keeps (dataOps ops.operations facts _) kept stands wrote) holds member effect ran
   retryIncident _ _ _ _ _ holds member incident ran := by
     rw [Laws.Registry.hooks_retryIncident] at ran
     exact Laws.Work.retryIncident_keeps (ops.work _) holds member incident ran

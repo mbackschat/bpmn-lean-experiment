@@ -89,6 +89,7 @@ import {
   openSubscription,
   optionalChannelEquals,
   ownScope,
+  raiseCarrying,
   signal,
   visible,
   type Binding,
@@ -654,12 +655,14 @@ function localWrites(
  * (`BpmnExceptionHandler.java:129-154`). A frame's or an instance's leave with it (`mappedErrorOutputs` reads
  * `Origin.patch`).
  */
-function raisedLocals(place: LocalPlace, source: WriteSource, scope: ScopeOccurrenceId, locals: readonly Binding[], state: State): State {
+function raisedLocals(
+  write: WriteOutputs, ctx: Ctx, place: LocalPlace, source: WriteSource, scope: ScopeOccurrenceId, locals: readonly Binding[], state: State,
+): Outcome {
   switch (place.tag) {
     case LocalPlaceTag.Instance: case LocalPlaceTag.Frame: case LocalPlaceTag.BesidePath:
-      return state;
+      return committed(state);
     case LocalPlaceTag.Enclosing:
-      return locals.length === 0 ? state : signal(state, { tag: SignalTag.Write, scope, writes: locals, writer: { rule: WriteRule.Own, source } });
+      return locals.length === 0 ? committed(state) : write(ctx, scope, locals, { rule: WriteRule.Own, source }, state);
   }
   return assertNever(place);
 }
@@ -751,7 +754,7 @@ export function effectResult(
     ctx: Ctx, start: ScopeOccurrenceId, own: () => Result<ScopeOccurrenceId | null>, source: WriteSource,
     operations: readonly VariableOp[], state: State,
   ) => Outcome,
-  ctx: Ctx, item: OpenItem, outcome: EffectOutcome, state: State,
+  write: WriteOutputs, ctx: Ctx, item: OpenItem, outcome: EffectOutcome, state: State,
 ): Outcome {
   // A throw Event's effect has no envelope and so no output mappings (PC-MESSAGE-09): every result value it returns is a
   // local of the throw, or the OutputSet's and so refused, as the profile says for an Activity's (CIB-EXT-0015, R-16).
@@ -777,7 +780,7 @@ export function effectResult(
       const defined = definedError(ctx, workerReads(ctx, state, item, outcome.outputs, outcome.locals), false, definitions);
       if (!defined.ok) return defined;
       const stored = openKindView(item.kind).effect?.errorMessage ?? null;
-      if (defined.value !== null) return raiseFrom(ctx, item, place, defined.value, stored, outcome.outputs, outcome.locals, state);
+      if (defined.value !== null) return raiseFrom(write, ctx, item, place, defined.value, stored, outcome.outputs, outcome.locals, state);
       const results = activity === null ? [] : workResults(activity[1].work);
       const own = outcome.outputs.filter(([name]) => results.includes(name));
       // A worker's locals follow the result's other values, which take the same place (`localPlace`), so a local
@@ -806,7 +809,7 @@ export function effectResult(
     case EffectOutcomeTag.BusinessFailure: {
       const admitted = admitValues(ctx.program.options.bounds, outcome.outputs.map(([, value]) => value));
       if (!admitted.ok) return failedWith(admitted.failure);
-      return raiseFrom(ctx, item, place, outcome.code, outcome.message, [], outcome.outputs, state);
+      return raiseFrom(write, ctx, item, place, outcome.code, outcome.message, [], outcome.outputs, state);
     }
     case EffectOutcomeTag.TechnicalFailure:
       if (outcome.worker !== null) {
@@ -827,7 +830,7 @@ export function effectResult(
             const defined = definedError(ctx, workerReads(ctx, state, item, worker.variables, worker.locals), true, definitions);
             if (!defined.ok) return defined;
             const message = outcome.message === null ? null : cutCause(outcome.message);
-            if (defined.value !== null) return raiseFrom(ctx, item, place, defined.value, message, worker.variables, worker.locals, state);
+            if (defined.value !== null) return raiseFrom(write, ctx, item, place, defined.value, message, worker.variables, worker.locals, state);
             const source = occurrenceSource(state, item.id.occurrence);
             const framed = ctxRequireFrame(ctx, state, item.element, item.id.occurrence);
             if (!framed.ok) return failedWith(framed.failure);
@@ -925,8 +928,11 @@ export function mappedErrorOutputs(write: WriteOutputs, ctx: Ctx, origin: Origin
   return write(ctx, origin.scope, written.value, writer, installedState.value);
 }
 
-/** Lean's `raiseFrom`: the business Error `code` from the effect `item`, `variables` written outward first (R-N3 E2). */
-function raiseFrom(ctx: Ctx, item: OpenItem, place: LocalPlace, code: string, message: string | null,
+/**
+ * Lean's `raiseFrom`: the business Error `code` from the effect `item`, `variables` written outward first (R-N3 E2), both
+ * writes applied at once and carried on the raise to its catcher's begin (`raiseCarrying`, CIB-EXT-0066).
+ */
+function raiseFrom(write: WriteOutputs, ctx: Ctx, item: OpenItem, place: LocalPlace, code: string, message: string | null,
   variables: readonly Binding[], patch: readonly Binding[], state: State): Outcome {
   const accepted = errorPatchAccepted(ctx, patch);
   if (!accepted.ok) return failedWith(accepted.failure);
@@ -935,12 +941,14 @@ function raiseFrom(ctx: Ctx, item: OpenItem, place: LocalPlace, code: string, me
   const framed = ctxRequireFrame(ctx, state, item.element, item.id.occurrence);
   if (!framed.ok) return failedWith(framed.failure);
   const source = occurrenceSource(state, item.id.occurrence);
-  const written = variables.length === 0 ? state : signal(state,
-    { tag: SignalTag.Write, scope: ownScope(state, item.id.occurrence, item.scope), writes: variables, writer: { rule: WriteRule.Outward, source } });
-  return committed(signal(raisedLocals(place, source, item.scope, ctx.program.options.localValues === LocalValues.OutputSet ? [] : patch, written), {
-    tag: SignalTag.Raise, event: { tag: RaisedTag.Error, code, message },
-    origin: { element: item.element, scope: item.scope, activation: owner.activation, thrower: item.id.occurrence, host: item.id.occurrence, patch, decided: null },
-  }));
+  const written = variables.length === 0 ? committed(state)
+    : write(ctx, ownScope(state, item.id.occurrence, item.scope), variables, { rule: WriteRule.Outward, source }, state);
+  if (!written.ok) return written;
+  const locals = ctx.program.options.localValues === LocalValues.OutputSet ? [] : patch;
+  const placed = raisedLocals(write, ctx, place, source, owner.scope, locals, written.value);
+  if (!placed.ok) return placed;
+  return committed(raiseCarrying(placed.value, { tag: RaisedTag.Error, code, message },
+    { element: item.element, scope: item.scope, activation: owner.activation, thrower: item.id.occurrence, host: item.id.occurrence, patch, decided: null }));
 }
 
 /** Lean's `definedError`: the code of the first error definition that holds, a failure no match when `lenient` (R-N3 E5). */

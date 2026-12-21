@@ -78,8 +78,8 @@ theorem workOps : Laws.Work.WorkOps program (Laws.State.WellFormed program) wher
     waited_wellFormed formed member unstarted (Laws.State.kind_unstaged formed member kind) leave writes rule
   completeOwner _ _ _ leave writes rule formed member owned link _ :=
     complete_wellFormed formed owned (owner_begun formed member owned link) leave writes rule
-  raise _ _ _ code message patch formed member effect found :=
-    effectRaise_wellFormed formed member effect (.error code message) (Laws.State.isCancel_error _ _) patch found
+  raise _ _ _ code message patch formed member effect inside same :=
+    effectRaise_wellFormed formed member effect code message patch inside same
   cancel _ formed := queue_wellFormed formed (by simp [Queueable, Laws.State.cancelled_ne_failed])
   decide _ fact formed := Laws.State.recordDecision_wellFormed formed fact
   rekindEffect _ id detail formed only := Laws.State.rekindItem_wellFormed formed id (.effect detail)

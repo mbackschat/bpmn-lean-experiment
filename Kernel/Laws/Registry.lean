@@ -156,7 +156,8 @@ theorem hooks_updateUserTask : Registry.hooks.updateUserTask = Feature.Work.upda
   simp only [Registry.hooks]
 
 /-- Work takes every effect result. -/
-theorem hooks_effectResult : Registry.hooks.effectResult = Feature.Work.effectResult Feature.Data.applyOpsAt := by
+theorem hooks_effectResult :
+    Registry.hooks.effectResult = Feature.Work.effectResult Feature.Data.applyOpsAt Feature.Data.writeOutputs := by
   simp only [Registry.hooks]
 
 /-- Work retries every incident. -/
