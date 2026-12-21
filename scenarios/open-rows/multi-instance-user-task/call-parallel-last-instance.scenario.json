@@ -1,11 +1,11 @@
 {
   "kind": "scenario",
-  "id": "multi-instance-write-interrupts-body-parallel-first-instance",
+  "id": "multi-instance-user-task-call-parallel-last-instance",
   "profile": "cibseven-2.2.0",
   "bpmn": {
-    "id": "multi-instance-write-interrupts-body-user-parallel",
-    "relativePath": "scenarios/open-rows/multi-instance-write-interrupts-body/user-parallel.bpmn",
-    "sha256": "83e42c4a904bb2933739f07f71450d2fa801f99ed1933de6ec48c7f964a08ea9",
+    "id": "multi-instance-user-task-call-parallel",
+    "relativePath": "scenarios/open-rows/multi-instance-user-task/call-parallel.bpmn",
+    "sha256": "4a5a6117fe3a244b39abe89178f79c4dd82ea65f75c20878ad891420565c99f6",
     "sourceOverlay": null
   },
   "stimuli": [
@@ -41,17 +41,38 @@
     },
     {
       "kind": "command",
-      "commandId": "s02-complete-H-1",
+      "commandId": "s02-complete-CU-1",
       "occurrence": {
-        "processInstanceId": "Instance_1",
-        "elementId": "H",
+        "processInstanceId": "call:10:Instance_1:1:H:1",
+        "elementId": "CU",
         "activation": 1
       },
       "action": {
         "kind": "completeUserTask",
         "values": [
           {
-            "name": "flag",
+            "name": "cv",
+            "value": {
+              "kind": "boolean",
+              "value": false
+            }
+          }
+        ]
+      }
+    },
+    {
+      "kind": "command",
+      "commandId": "s03-complete-CU-2",
+      "occurrence": {
+        "processInstanceId": "call:10:Instance_1:1:H:2",
+        "elementId": "CU",
+        "activation": 1
+      },
+      "action": {
+        "kind": "completeUserTask",
+        "values": [
+          {
+            "name": "cv",
             "value": {
               "kind": "boolean",
               "value": true
@@ -74,6 +95,7 @@
       "engine/src/main/java/org/cibseven/bpm/engine/impl/bpmn/behavior/MultiInstanceActivityBehavior.java",
       "engine/src/main/java/org/cibseven/bpm/engine/impl/bpmn/behavior/ParallelMultiInstanceActivityBehavior.java",
       "engine/src/main/java/org/cibseven/bpm/engine/impl/bpmn/behavior/SequentialMultiInstanceActivityBehavior.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/bpmn/behavior/CallActivityBehavior.java",
       "engine/src/main/java/org/cibseven/bpm/engine/impl/bpmn/behavior/BoundaryConditionalEventActivityBehavior.java",
       "engine/src/main/java/org/cibseven/bpm/engine/impl/pvm/runtime/PvmExecutionImpl.java"
     ]

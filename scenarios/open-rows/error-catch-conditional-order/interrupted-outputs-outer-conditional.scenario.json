@@ -1,11 +1,11 @@
 {
   "kind": "scenario",
-  "id": "raise-write-conditional-order-business-failure-enclosing",
+  "id": "error-catch-conditional-order-interrupted-outputs-outer-conditional",
   "profile": "cibseven-2.2.0",
   "bpmn": {
-    "id": "raise-write-conditional-order-business-failure-enclosing",
-    "relativePath": "scenarios/open-rows/raise-write-conditional-order/business-failure-enclosing.bpmn",
-    "sha256": "9cd9dbe0ceaab894dd634e96a351d57751217e0e42227763c83846958cd48609",
+    "id": "error-catch-conditional-order-interrupted-outputs-outer-conditional",
+    "relativePath": "scenarios/open-rows/error-catch-conditional-order/interrupted-outputs-outer-conditional.bpmn",
+    "sha256": "ceba316d1367826d44ac3d3956de8d2d537f628e6e4f220fc4fd0c37fbf7e433",
     "sourceOverlay": null
   },
   "stimuli": [
@@ -15,13 +15,6 @@
       "instanceId": "Instance_1",
       "variables": [
         {
-          "name": "err",
-          "value": {
-            "kind": "boolean",
-            "value": false
-          }
-        },
-        {
           "name": "flag",
           "value": {
             "kind": "boolean",
@@ -29,29 +22,6 @@
           }
         }
       ]
-    },
-    {
-      "kind": "effectResult",
-      "commandId": "s02-fail-work",
-      "occurrence": {
-        "processInstanceId": "Instance_1",
-        "elementId": "W",
-        "activation": 1
-      },
-      "outcome": {
-        "kind": "businessFailure",
-        "code": "E1",
-        "outputs": [
-          {
-            "name": "flag",
-            "value": {
-              "kind": "boolean",
-              "value": true
-            }
-          }
-        ],
-        "message": "e"
-      }
     }
   ],
   "provenance": {

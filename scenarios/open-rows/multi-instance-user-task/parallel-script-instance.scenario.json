@@ -1,10 +1,10 @@
 {
   "kind": "scenario",
-  "id": "multi-instance-write-interrupts-body-parallel-script-instance",
+  "id": "multi-instance-user-task-parallel-script-instance",
   "profile": "cibseven-2.2.0",
   "bpmn": {
-    "id": "multi-instance-write-interrupts-body-script-parallel",
-    "relativePath": "scenarios/open-rows/multi-instance-write-interrupts-body/script-parallel.bpmn",
+    "id": "multi-instance-user-task-script-parallel",
+    "relativePath": "scenarios/open-rows/multi-instance-user-task/script-parallel.bpmn",
     "sha256": "c00658f7c4c8c0f8e0fe1b1412446d46b0ae27fde3f7ccf51a8eed9d4e202099",
     "sourceOverlay": null
   },
