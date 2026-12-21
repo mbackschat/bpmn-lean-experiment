@@ -166,4 +166,30 @@ theorem entered_placed {state : State} {request : BeginRequest} {entry : ScopeOc
   subst same'
   exact .lies (.inside element (by rw [ilParent_of_element lookup, parent]))
 
+/-- **`entered_placed`'s `reserved` half, discharged at the implicit-start site** (`Laws.Scopes.implicitBegins_keeps`):
+its begins name no reservation. -/
+theorem entered_placed_bare {state : State} {request : BeginRequest} {entry : ScopeOccurrence} {anchor : ElementId}
+    (ids : Laws.MultiInstance.IdsUnique program) (formed : WellFormed program state) (member : entry ∈ state.scopes)
+    (named : entry.id = request.scope) (element : entry.element = some anchor)
+    (child : ∃ child ∈ program.children (some anchor), child.header.id = request.element)
+    (unreserved : request.reserved = none) : BeginPlaced program state request :=
+  entered_placed ids formed member named element child fun _ _ same => by rw [unreserved] at same; cases same
+
+/-- **The `reserved` half at the triggered-start site, restated** (`Laws.Scopes.behaveSubProcess_keeps`, the begin
+`{ element := start, scope, reserved := entry.inner }` of `Feature.Scopes.behaveSubProcess`): exactly the fact that the
+occurrence the entry's `inner` names is of the start `innerStart?` chose. Scopes holds no such fact; `entry.inner` is the
+`inner` of the Event Sub-Process's begin request (`Step.Begin`, `ScopeEntry.inner := request.inner`), which only
+`Feature.Subscriptions.fireEventStart` sets (`inner := some item.id.occurrence`, the start subscription's reservation). -/
+def InnerOfStart (state : State) (inner : Option OccurrenceId) (start : ElementId) : Prop :=
+  ∀ occurrence ∈ state.occurrences, inner = some occurrence.id → occurrence.element = start
+
+theorem entered_placed_inner {state : State} {entry : ScopeOccurrence} {anchor start : ElementId}
+    {inner : Option OccurrenceId} {scope : ScopeOccurrenceId}
+    (ids : Laws.MultiInstance.IdsUnique program) (formed : WellFormed program state) (member : entry ∈ state.scopes)
+    (named : entry.id = scope) (element : entry.element = some anchor)
+    (child : ∃ child ∈ program.children (some anchor), child.header.id = start)
+    (innerOf : InnerOfStart state inner start) :
+    BeginPlaced program state { element := start, scope, reserved := inner } :=
+  entered_placed ids formed member named element child innerOf
+
 end K5bQ4.ScopesNested

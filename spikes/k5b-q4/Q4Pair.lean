@@ -6,6 +6,7 @@ import Kernel.Proofs.Concurrency.EqualTerminate
 import Kernel.Proofs.Concurrency.EqualCatch
 import Kernel.Laws.Step.Nested
 import Kernel.Laws.Scopes
+import Kernel.Proofs.Step
 
 /-! # Spike (K5b Q4 calibration): one co-offered pair's disjoint-square applicability on an admitted witness
 
@@ -109,9 +110,47 @@ theorem running_of {s : State} (b : runningB s = true) : s.status = .running := 
 
 theorem opened : opening.toOption.isSome = true := by native_decide
 
-def W : Ctx × State := opening.toOption.get opened
-abbrev ctx : Ctx := W.1
-abbrev start : State := W.2
+/-! The same opening in pieces, each read off once, so that `OpensAttempt` (`Proofs.Concurrency`) names them: the start
+stimulus commits `B`, and the command's transition micro-step on `B`, cleared and clocked, leaves `start`. -/
+
+theorem get_ok {ε α : Type} {e : Except ε α} (h : e.toOption.isSome = true) : e = .ok (e.toOption.get h) := by
+  cases e with
+  | error _ => simp [Except.toOption] at h
+  | ok a => rfl
+
+def parsed : Except String (Program × List Input) := do
+  let program ← Codec.programFromJson (← Codec.parseStrict programText)
+  let stimuli ← Run.stimuliFromJson (← Codec.parseStrict scenarioText)
+  pure (program, stimuli.map (·.2.1))
+
+theorem parsedOk : parsed.toOption.isSome = true := by native_decide
+def P : Program := (parsed.toOption.get parsedOk).1
+def stimulus? : Option (Input × CommandInput) :=
+  match (parsed.toOption.get parsedOk).2 with
+  | [first, .command data] => some (first, data)
+  | _ => none
+theorem stimulusOk : stimulus?.isSome = true := by native_decide
+def i0 : Input := (stimulus?.get stimulusOk).1
+def data : CommandInput := (stimulus?.get stimulusOk).2
+abbrev i1 : Input := .command data
+
+theorem bOk : (Step.step Registry.hooks P none i0).toOption.isSome = true := by native_decide
+/-- The committed state the start stimulus leaves. -/
+def B : State := (Step.step Registry.hooks P none i0).toOption.get bOk
+
+abbrev ctx : Ctx := Laws.Step.inputCtx Registry.hooks P (some B) i1
+
+def clockE : Except Failure State :=
+  advanceClock (inputHead i1).2.1 { B with journal := [], intents := [], transitions := ∅, offerRounds := ∅, outboxes := ∅, draft := {}, writes := [], completionBase := B.nextOrder }
+theorem clockOk : clockE.toOption.isSome = true := by native_decide
+def C : State := clockE.toOption.get clockOk
+
+def startE : Except Failure State :=
+  microStep Registry.hooks ctx (UnitKey.ofRoot .input) (.input (inputHead i1).1) none State.root (command Registry.hooks ctx data) C
+theorem startOk : startE.toOption.isSome = true := by native_decide
+def start : State := startE.toOption.get startOk
+
+theorem bRunning : runningB B = true := by native_decide
 
 theorem ran1 : (s1 ctx start).isSome = true := by native_decide
 def a1 : State := (s1 ctx start).get ran1
@@ -698,6 +737,163 @@ end K5bQ4
 
 namespace K5bQ4
 
+open Kernel Kernel.Step Kernel.Proofs.Concurrency Kernel.Proofs.Concurrency.Ghost Kernel.Proofs.Concurrency.Paired
+
+/-! ## `NestedInv` at `a3`
+
+`WellFormed` from the registered state-invariant lane: `Concurrency.opensAttempt_settles` at the command's opening
+(`OpensAttempt`, its committed-state disjunct, from the pieces read above), then `Kernel.Proofs.Step.reaches_wellFormed` along
+the three `fire` steps. `Nests` by a decidable restatement (`NestsCheck.nestsB`) that implies it (`NestsCheck.nests_of`),
+evaluated on `a3`. -/
+
+theorem opens : Kernel.Proofs.Concurrency.OpensAttempt Registry.hooks P i1 start :=
+  .inr ⟨B, i1, command Registry.hooks ctx data, C, .start (get_ok bOk), running_of bRunning, .inl ⟨data, rfl⟩,
+    get_ok clockOk, get_ok startOk⟩
+
+theorem formed_start : Kernel.Laws.State.WellFormed P start ∧ Kernel.Laws.Step.Between start :=
+  have contract := Kernel.Proofs.Step.registered_contract Kernel.Proofs.Step.registeredOps_wellFormed Kernel.Proofs.State.stateFacts
+  (Kernel.Proofs.Concurrency.opensAttempt_settles contract Kernel.Proofs.Step.phases.toClosurePhases Kernel.Proofs.State.stateFacts
+    (Laws.Step.complete_keeps contract Kernel.Proofs.Step.bodyPhases Kernel.Proofs.Step.pipelinePhases Kernel.Proofs.State.stateFacts)
+    Kernel.Proofs.Step.registered_framing (fun _ run => Kernel.Proofs.Step.committed_atRest run)
+    (fun _ _ _ => ⟨Kernel.Proofs.Step.initial_wellFormed _ _ _ _, (Kernel.Proofs.State.initial_between _ _ _).1⟩) opens).1
+
+theorem formed_a3 : Kernel.Laws.State.WellFormed ctx.program a3 := by
+  obtain ⟨_, chain⟩ := derived
+  have formed : Kernel.Laws.State.WellFormed ctx.program start := by rw [Laws.Step.inputCtx_program]; exact formed_start.1
+  exact (Kernel.Proofs.Step.reaches_wellFormed chain.reaches formed formed_start.2).1
+
+end K5bQ4
+
+namespace K5bQ4.NestsCheck
+
+open Kernel Kernel.Laws.State
+
+def rootProcB (program : Program) (id : ElementId) : Bool :=
+  match program.element? id with
+  | some e => (program.processOf e.header).isNone
+  | none => true
+
+def liesB (program : Program) (holder : ScopeOccurrence) (id : ElementId) : Bool :=
+  (holder.element.isNone && (ilParent program id).isNone && rootProcB program id) ||
+  (holder.element.isNone && (program.children none).any (·.header.id == id)) ||
+  (match holder.element with | some x => ilParent program id == some x | none => false) ||
+  holder.element == some id
+
+theorem lies_of {program : Program} {holder : ScopeOccurrence} {id : ElementId} (b : liesB program holder id = true) :
+    LiesIn program holder id := by
+  unfold liesB at b
+  simp only [Bool.or_eq_true, Bool.and_eq_true, Option.isNone_iff_eq_none, List.any_eq_true, beq_iff_eq] at b
+  rcases b with ((⟨⟨none_, parent⟩, process⟩ | ⟨none_, el, member, named⟩) | inside) | self
+  · refine .root none_ parent fun e found => ?_
+    unfold rootProcB at process
+    rw [found] at process
+    exact Option.isNone_iff_eq_none.mp process
+  · exact .top none_ ⟨el, member, named⟩
+  · split at inside
+    · rename_i x held; exact .inside held (by simpa using inside)
+    · cases inside
+  · exact .self self
+
+def placedB (program : Program) (holder : ScopeOccurrence) (id : ElementId) : Bool :=
+  liesB program holder id || match ilParent program id with
+    | some sub => liesB program holder sub
+    | none => false
+
+theorem placed_of {program : Program} {holder : ScopeOccurrence} {id : ElementId} (b : placedB program holder id = true) :
+    PlacedIn program holder id := by
+  unfold placedB at b
+  rcases Bool.or_eq_true_iff.mp b with lies | below
+  · exact .lies (lies_of lies)
+  · split at below
+    · rename_i sub up; exact .below up (lies_of below)
+    · cases below
+
+def placedAtB (program : Program) (s : State) (scope : ScopeOccurrenceId) (id : ElementId) : Bool :=
+  s.scopes.all fun holder => holder.id != scope || placedB program holder id
+
+theorem placedAt_of {program : Program} {s : State} {scope : ScopeOccurrenceId} {id : ElementId}
+    (b : placedAtB program s scope id = true) : PlacedAt program s scope id := fun holder held named => by
+  have one := List.all_eq_true.mp b holder held
+  simp only [Bool.or_eq_true, bne_iff_ne, ne_eq] at one
+  exact placed_of (one.resolve_left (fun ne => ne named))
+
+def beginB (program : Program) (s : State) (request : BeginRequest) : Bool :=
+  placedAtB program s request.scope request.element &&
+    s.occurrences.all fun o => request.reserved != some o.id || o.element == request.element
+
+theorem begin_of {program : Program} {s : State} {request : BeginRequest} (b : beginB program s request = true) :
+    BeginPlaced program s request := by
+  unfold beginB at b
+  simp only [Bool.and_eq_true] at b
+  refine ⟨placedAt_of b.1, fun o member named => ?_⟩
+  have one := List.all_eq_true.mp b.2 o member
+  simp only [Bool.or_eq_true, bne_iff_ne, ne_eq, beq_iff_eq] at one
+  exact one.resolve_left (fun ne => ne named)
+
+def nestsB (program : Program) (s : State) : Bool :=
+  (s.scopes.all fun child => s.scopes.all fun holder => child.parent != some holder.id ||
+    match child.element with
+    | some id => (program.element? id).isSome && placedB program holder id
+    | none => false) &&
+  (s.scopes.all fun holder => holder.id != State.root || holder.element.isNone) &&
+  (s.occurrences.all fun o => placedAtB program s o.scope o.element) &&
+  ((allQueuedTokens s).all fun token => match token with
+    | .flow flow scope _ => match program.target? flow with
+      | some target => placedAtB program s scope target
+      | none => true
+    | .begin request => beginB program s request
+    | _ => true) &&
+  ((allSignals s).all fun signal => match signal with
+    | .begin request => beginB program s request
+    | .occur element scope _ _ _ _ => placedAtB program s scope element
+    | _ => true)
+
+theorem nests_of {program : Program} {s : State} (b : nestsB program s = true) : Nests program s := by
+  unfold nestsB at b
+  simp only [Bool.and_eq_true] at b
+  obtain ⟨⟨⟨⟨key, root⟩, occurrences⟩, tokens⟩, signals⟩ := b
+  refine ⟨fun child inside holder held linked => ?_, ⟨fun holder held named => ?_, fun o member => ?_,
+    fun flow scope source member target found => ?_, fun request queued => ?_,
+    fun element scope leave writes rule offers member => ?_⟩⟩
+  · have one := List.all_eq_true.mp (List.all_eq_true.mp key child inside) holder held
+    simp only [Bool.or_eq_true, bne_iff_ne, ne_eq] at one
+    have rest := one.resolve_left (fun ne => ne linked)
+    split at rest
+    · rename_i id named
+      simp only [Bool.and_eq_true] at rest
+      exact .intro named rest.1 (placed_of rest.2)
+    · cases rest
+  · have one := List.all_eq_true.mp root holder held
+    simp only [Bool.or_eq_true, bne_iff_ne, ne_eq, Option.isNone_iff_eq_none] at one
+    exact one.resolve_left (fun ne => ne named)
+  · exact placedAt_of (List.all_eq_true.mp occurrences o member)
+  · have one := List.all_eq_true.mp tokens _ member
+    simp only [found] at one
+    exact placedAt_of one
+  · rcases queued with signalled | token
+    · have one := List.all_eq_true.mp signals _ signalled
+      exact begin_of one
+    · have one := List.all_eq_true.mp tokens _ token
+      exact begin_of one
+  · exact placedAt_of (List.all_eq_true.mp signals _ member)
+
+end K5bQ4.NestsCheck
+
+namespace K5bQ4
+
+open Kernel
+
+theorem nests_a3 : Laws.State.Nests ctx.program a3 :=
+  NestsCheck.nests_of (by native_decide)
+
+/-- **`NestedInv` holds at the reachable state `a3`.** -/
+theorem nestedInv_a3 : Laws.Step.NestedInv ctx.program a3 := ⟨formed_a3, nests_a3⟩
+
+end K5bQ4
+
+namespace K5bQ4
+
+
 open Kernel Kernel.Laws.State
 
 /-! ## The `ScopesOps.begin` gap at the witness (step 2's finding)
@@ -785,6 +981,10 @@ theorem scopesOps_nested_false (holds : Laws.Step.NestedInv ctx.program a3) :
   exact unplaced ((after.2.2.queued request queued).shrink (fun _ inside => by rw [signal_eq]; exact inside)
     fun _ inside => by rw [signal_eq]; exact inside)
 
+/-- **No `ScopesOps` for `NestedInv` exists for the witness's program**, unconditionally. -/
+theorem scopesOps_nested_none : ¬ Laws.Scopes.ScopesOps ctx.program (Laws.Step.NestedInv ctx.program) :=
+  scopesOps_nested_false nestedInv_a3
+
 end K5bQ4
 
 #print axioms K5bQ4.started
@@ -795,3 +995,5 @@ end K5bQ4
 #print axioms K5bQ4.control_reaches
 #print axioms K5bQ4.control_apart
 #print axioms K5bQ4.scopesOps_nested_false
+#print axioms K5bQ4.nestedInv_a3
+#print axioms K5bQ4.scopesOps_nested_none
