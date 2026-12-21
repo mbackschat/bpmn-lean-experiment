@@ -252,6 +252,7 @@ theorem clearInside_inner {s : State} (formed : WellFormed program s) {occurrenc
   have busy := clearInside_busy (le := le) formed.busy formed.tokensIn formed.rangeKeyed occurrence.scope (occurrence.id :: inner.toList)
   have busyCompact := clearInside_busyCompact (le := le) formed.busyCompact formed.rangeKeyed occurrence.scope (occurrence.id :: inner.toList)
   have holders := clearInside_indexed (le := le) formed.holders occurrence.scope (occurrence.id :: inner.toList)
+  have registry := clearInside_registry (le := le) formed.registryCompact occurrence.scope (occurrence.id :: inner.toList)
   have retainedIn := clearInside_retainedIn (le := le) formed.retainedIn occurrence.scope (occurrence.id :: inner.toList)
   have resumes := clearInside_resumes (le := le) formed.resumes occurrence.scope (occurrence.id :: inner.toList)
   have reach := clearInside_reach (le := le) formed.reach formed.tokensIn formed.rangeKeyed occurrence.scope (occurrence.id :: inner.toList)
@@ -262,7 +263,7 @@ theorem clearInside_inner {s : State} (formed : WellFormed program s) {occurrenc
   have called := clearInside_called (le := le) formed.called formed.rangeKeyed occurrence.scope (occurrence.id :: inner.toList)
   have triggers := clearInside_triggers (le := le) formed.triggers occurrence.scope (occurrence.id :: inner.toList)
   have refs := clearInside_refs formed.refs formed.distinct.apart le occurrence.scope (occurrence.id :: inner.toList)
-  generalize s.clearInside le occurrence.scope (occurrence.id :: inner.toList) = after at cleared busy busyCompact holders retainedIn tokensIn owners attachedIndex elementsIndex resumes reach called refs triggers ⊢
+  generalize s.clearInside le occurrence.scope (occurrence.id :: inner.toList) = after at cleared busy busyCompact holders registry retainedIn tokensIn owners attachedIndex elementsIndex resumes reach called refs triggers ⊢
   have notStrict : ¬ StrictlyWithin s occurrence.scope occurrence.scope := fun strict => strict.2 rfl
   have kept : ∀ found ∈ s.occurrences, found.id ∈ occurrence.id :: inner.toList →
       ¬ StrictlyWithin s found.scope occurrence.scope := by
@@ -289,7 +290,7 @@ theorem clearInside_inner {s : State} (formed : WellFormed program s) {occurrenc
       · obtain ⟨waited, waitedIn, waitedId, _⟩ := formed.owned.itemOccurrences item inside
         obtain ⟨⟨_, facts⟩, _⟩ := (ready _ innerId).1
         exact ((facts waited waitedIn waitedId).2.1 item inside).1 rfl
-  have formedAfter := cleared.wellFormed formed present kept attached busy busyCompact holders retainedIn tokensIn owners attachedIndex elementsIndex
+  have formedAfter := cleared.wellFormed formed present kept attached busy busyCompact holders registry retainedIn tokensIn owners attachedIndex elementsIndex
     resumes reach called refs triggers
   refine ⟨formedAfter, (cleared.occurrences occurrence).mpr ⟨member, .inr (List.mem_cons_self ..)⟩,
     fun id innerId => ?_⟩

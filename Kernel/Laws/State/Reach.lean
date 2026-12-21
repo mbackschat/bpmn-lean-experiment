@@ -292,4 +292,18 @@ theorem ReachCounts.none : ReachCounts (∅ : ReachIndex) (resumeEntries ∅) :=
   rw [empty]
   exact ReachCounts.recount []
 
+theorem NoEmptyEntries.reachMark {index : ReachIndex} (full : NoEmptyEntries index)
+    (entries : List (ScopeOccurrenceId × ReachKey)) : NoEmptyEntries (reachMark index entries) := by
+  unfold Kernel.reachMark
+  induction entries generalizing index with
+  | nil => exact full
+  | cons entry rest ih => exact ih (full.insert _ (insert_ne_empty _ _ _))
+
+theorem NoEmptyEntries.reachUnmark {index : ReachIndex} (full : NoEmptyEntries index)
+    (entries : List (ScopeOccurrenceId × ReachKey)) : NoEmptyEntries (reachUnmark index entries) := by
+  unfold Kernel.reachUnmark
+  induction entries generalizing index with
+  | nil => exact full
+  | cons entry rest ih => exact ih (full.rest _ _)
+
 end Kernel.Laws.State

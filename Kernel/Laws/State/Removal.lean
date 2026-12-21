@@ -677,6 +677,19 @@ theorem leaveScope_retainedIn {s : State} (indexed : RetainedIndexed s.slots.com
   rw [leaveScope_slots_eq]
   exact dropRetainedIn_indexed (clearInside_retainedIn indexed scope []) [scope]
 
+theorem clearInside_registry {s : State} (at_ : RegistryCompact s.slots.compensation) (scope : ScopeOccurrenceId)
+    (keep : List OccurrenceId) : RegistryCompact (s.clearInside le scope keep).slots.compensation := by
+  obtain ⟨_, made⟩ := clearInside_eq s scope keep
+  rw [made]
+  have dropped := at_.dropScopes (s.subtree le scope)
+  have retained := (at_.dropRetainedIn ((s.subtree le scope).filter (· != scope))).retainedIn
+  exact ⟨dropped.holders, dropped.resumes, dropped.triggers, retained⟩
+
+theorem leaveScope_registry {s : State} (at_ : RegistryCompact s.slots.compensation) (scope : ScopeOccurrenceId) :
+    RegistryCompact (s.leaveScope le scope).slots.compensation := by
+  rw [leaveScope_slots_eq]
+  exact (clearInside_registry at_ scope []).dropRetainedIn [scope]
+
 /-- `State.leaveScope` clears the scope occurrence, then removes it and its variable set, and keeps the instance. -/
 theorem leaveScope_eq (s : State) (scope : ScopeOccurrenceId) :
     s.leaveScope le scope = { s.clearInside le scope with

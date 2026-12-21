@@ -51,10 +51,10 @@ theorem ready_keep {inv : State → Prop} {settled : State → OccurrenceId → 
     rw [Laws.State.storeRun_eq]
     refine ⟨(ops.store began _ _ keptBegun ?fit ?contexts ?resumes ?stored
         (fun indexed => Laws.State.putRun_indexed indexed _) (fun formed => Laws.State.putRun_retainedIndexed formed _) (fun counted => Laws.State.putRun_resumes counted _)
-        (fun counted => Laws.State.putRun_triggers counted _) ?tabled (·.put _) (.putRun _ _)).1,
+        (fun counted => Laws.State.putRun_triggers counted _) (·.putRun _) ?tabled (·.put _) (.putRun _ _)).1,
       followsBegun.trans (.same (ops.store began _ _ keptBegun ?fit ?contexts ?resumes ?stored
         (fun indexed => Laws.State.putRun_indexed indexed _) (fun formed => Laws.State.putRun_retainedIndexed formed _) (fun counted => Laws.State.putRun_resumes counted _)
-        (fun counted => Laws.State.putRun_triggers counted _) ?tabled (·.put _) (.putRun _ _)).2 rfl (.refl _) (.ofCompensation rfl) (.refl _))⟩
+        (fun counted => Laws.State.putRun_triggers counted _) (·.putRun _) ?tabled (·.put _) (.putRun _ _)).2 rfl (.refl _) (.ofCompensation rfl) (.refl _))⟩
     case fit =>
       intro other inside
       rcases Laws.State.mem_putRun_or inside with old | new

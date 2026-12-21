@@ -316,7 +316,7 @@ theorem holdWrites_wellFormed {state : State} (formed : Laws.State.WellFormed pr
   exact Laws.State.slots_wellFormed formed ⟨formed.settled.parked, formed.settled.bodies, formed.settled.resumed,
     formed.settled.queued, formed.settled.placed, formed.settled.coherent, formed.settled.runsPlaced,
     formed.settled.raised, formed.settled.apart⟩ (formed.busy.frame rfl busy) formed.busyCompact (formed.reach.frame rfl reach)
-    formed.holders formed.retainedIn formed.resumes formed.triggers formed.owned.parkedScopes formed.parkedTargets
+    formed.holders formed.registryCompact formed.retainedIn formed.resumes formed.triggers formed.owned.parkedScopes formed.parkedTargets
     formed.parkedArrived formed.parkedIndexed slots
 
 /-- The scope occurrence an occurrence runs in stands. -/

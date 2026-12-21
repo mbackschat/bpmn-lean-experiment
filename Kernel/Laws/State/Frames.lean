@@ -981,6 +981,8 @@ structure Narrows (before after : State) : Prop where
   triggers : TriggersCounted before.slots.compensation → TriggersCounted after.slots.compensation := by exact id
   /-- The retained-record index stays coherent (`RetainedIndexed`), by default as the running-context index does. -/
   retainedIn : RetainedIndexed before.slots.compensation → RetainedIndexed after.slots.compensation := by exact id
+  /-- The registry's indexes stay compact (`RegistryCompact`), by default as the running-context index does. -/
+  registry : RegistryCompact before.slots.compensation → RegistryCompact after.slots.compensation := by exact id
   /-- The called-instance index is kept with the scope map (`CalledIndexed`); a change that leaves it alone proves it
   by default. -/
   calledIn : after.calledIn = before.calledIn := by rfl
@@ -1091,6 +1093,7 @@ theorem WellFormed.reshape {before after : State} (formed : WellFormed program b
   attached := narrows.attached formed.attached
   elements := narrows.elements formed.elements
   holders := narrows.holders formed.holders
+  registryCompact := narrows.registry formed.registryCompact
   retainedIn := narrows.retainedIn formed.retainedIn
   resumes := narrows.resumes formed.resumes
   reach := reach
@@ -1242,6 +1245,7 @@ theorem WellFormed.ofVariables {before after : State} (formed : WellFormed progr
       issueNext := same.issueNext, nextOrder := same.nextOrder,
       ran := fun _ held => same.transitions ▸ held, rounds := fun held => held.frame same.offerRounds same.transitions,
       holders := fun held => same.slots ▸ held, retainedIn := fun held => same.slots ▸ held,
+      registry := fun held => same.slots ▸ held,
       resumes := fun held => same.slots ▸ held, triggers := fun held => same.slots ▸ held, calledIn := same.calledIn, refs := same.refs,
       tokensIn := fun held => by rw [same.queued, same.index]; exact held, owners := same.owners,
       attached := fun held => by rw [same.attached, same.items]; exact held,

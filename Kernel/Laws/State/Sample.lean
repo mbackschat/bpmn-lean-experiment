@@ -477,6 +477,7 @@ theorem sample_wellFormed (kind : OpenKind) {program : Program}
   issuer := ⟨fun _ _ held => by simp [sample] at held, fun _ _ held => by simp [sample] at held,
     fun _ _ _ held => by simp [sample] at held⟩
   holders := fun _ _ => by simp [sample]
+  registryCompact := ⟨fun _ _ => by simp [sample], fun _ _ => by simp [sample], fun _ => by simp [sample], fun _ _ => by simp [sample]⟩
   retainedIn := by simp only [sample]; exact RetainedIndexedBy.empty
   resumes := ReachCounts.none
   reach := by

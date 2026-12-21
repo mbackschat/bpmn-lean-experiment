@@ -198,4 +198,89 @@ theorem countMark_empty (keys : List κ) (x : κ) : (countMark (∅ : TreeMap κ
 
 end Counts
 
+section NoZero
+
+variable {κ : Type} [Ord κ] [Std.TransOrd κ]
+
+theorem countMark_noZero {m : TreeMap κ Nat compare} (full : ∀ k : κ, m[k]? ≠ some 0) (keys : List κ) :
+    ∀ k : κ, (countMark m keys)[k]? ≠ some 0 := by
+  induction keys generalizing m with
+  | nil => rwa [countMark_nil]
+  | cons key rest ih =>
+    rw [countMark_cons]
+    refine ih fun x found => ?_
+    rw [Std.ExtTreeMap.getElem?_insert] at found
+    split at found
+    · exact Nat.succ_ne_zero _ (Option.some.inj found)
+    · exact full x found
+
+theorem countUnmark_noZero {m : TreeMap κ Nat compare} (full : ∀ k : κ, m[k]? ≠ some 0) (keys : List κ) :
+    ∀ k : κ, (countUnmark m keys)[k]? ≠ some 0 := by
+  induction keys generalizing m with
+  | nil => rwa [countUnmark_nil]
+  | cons key rest ih =>
+    rw [countUnmark_cons]
+    refine ih fun x found => ?_
+    split at found
+    · rw [Std.ExtTreeMap.getElem?_erase] at found
+      split at found
+      · cases found
+      · exact full x found
+    · rw [Std.ExtTreeMap.getElem?_insert] at found
+      split at found
+      · have := Option.some.inj found
+        omega
+      · exact full x found
+
+end NoZero
+
+/-! ## Gathering indexes with no empty entry
+
+A nested index stores no empty inner map where each writer erases the entry it empties (`reachUnmark`,
+`holdersUnmark`, `retainedUnmark`), so with its coherence law the index is the literal map of its content. -/
+
+/-- No entry of a gathering index is an empty map. -/
+abbrev NoEmptyEntries {κ ι β : Type} [Ord κ] [Std.TransOrd κ] [Ord ι] [Std.TransOrd ι]
+    (m : TreeMap κ (TreeMap ι β compare) compare) : Prop :=
+  ∀ (k : κ) inner, m[k]? = some inner → inner ≠ ∅
+
+section NoEmpty
+
+variable {κ ι β : Type} [Ord κ] [Std.TransOrd κ] [Ord ι] [Std.TransOrd ι]
+
+theorem NoEmptyEntries.insert {m : TreeMap κ (TreeMap ι β compare) compare} (full : NoEmptyEntries m) (k : κ)
+    {inner : TreeMap ι β compare} (some_ : inner ≠ ∅) : NoEmptyEntries (m.insert k inner) := by
+  intro x found at_
+  rw [Std.ExtTreeMap.getElem?_insert] at at_
+  split at at_
+  · exact Option.some.inj at_ ▸ some_
+  · exact full x _ at_
+
+theorem NoEmptyEntries.erase {m : TreeMap κ (TreeMap ι β compare) compare} (full : NoEmptyEntries m) (k : κ) :
+    NoEmptyEntries (m.erase k) := by
+  intro x found at_
+  rw [Std.ExtTreeMap.getElem?_erase] at at_
+  split at at_
+  · cases at_
+  · exact full x _ at_
+
+theorem insert_ne_empty (m : TreeMap ι β compare) (k : ι) (v : β) : m.insert k v ≠ ∅ := fun none_ => by
+  have : (m.insert k v)[k]? = some v := Std.ExtTreeMap.getElem?_insert_self
+  rw [none_] at this; simp at this
+
+theorem NoEmptyEntries.rest {m : TreeMap κ (TreeMap ι β compare) compare} (full : NoEmptyEntries m) (k : κ)
+    (inner : TreeMap ι β compare) : NoEmptyEntries (if inner.isEmpty then m.erase k else m.insert k inner) := by
+  split
+  · exact full.erase k
+  · rename_i some_
+    exact full.insert k fun none_ => some_ (by rw [none_]; simp)
+
+theorem NoEmptyEntries.fold {α : Type} {f : TreeMap κ (TreeMap ι β compare) compare → α → TreeMap κ (TreeMap ι β compare) compare}
+    (step : ∀ m a, NoEmptyEntries m → NoEmptyEntries (f m a)) :
+    ∀ (xs : List α) {m : TreeMap κ (TreeMap ι β compare) compare}, NoEmptyEntries m → NoEmptyEntries (xs.foldl f m)
+  | [], _, full => full
+  | x :: xs, _, full => NoEmptyEntries.fold step xs (step _ x full)
+
+end NoEmpty
+
 end Kernel.Laws.State

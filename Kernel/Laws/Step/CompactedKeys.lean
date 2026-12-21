@@ -923,7 +923,7 @@ theorem compact_wellFormed {program : Program} {start state : State} {log : RunL
     owners := compact_owners ran covers distinct.scopesKeyed formed.owners
     attached := compact_attached ran covers distinct.items formed.attached
     elements := compact_elements ran covers distinct.items formed.elements
-    holders := compact_holders ran formed.holders, retainedIn := compact_retainedIn ran formed.retainedIn
+    holders := compact_holders ran formed.holders, registryCompact := compact_registry ran ⟨formed.registryCompact.holders, formed.registryCompact.resumes, formed.registryCompact.triggers, formed.registryCompact.retainedIn⟩, retainedIn := compact_retainedIn ran formed.retainedIn
     resumes := compact_resumes ran formed.resumes
     reach := compact_reachCounted ran covers (unqueueAll_reach formed.reach rfl rfl rfl rfl rfl rfl)
     called := compact_called ran covers formed.called

@@ -159,6 +159,7 @@ theorem initial_wellFormed (instanceId : String) (variables : List (String × Va
   busyCompact := initial_busyCompact instanceId variables businessKey
   holders := fun _ _ => by simp only [initial_eq, Std.ExtTreeMap.getD_empty, Std.ExtTreeMap.not_mem_empty,
       not_false_eq_true, getElem?_neg, reduceCtorEq, false_and, exists_false]
+  registryCompact := by rw [initial_eq]; exact ⟨fun _ _ => by simp, fun _ _ => by simp, fun _ => by simp, fun _ _ => by simp⟩
   retainedIn := by rw [initial_eq]; exact RetainedIndexedBy.empty
   resumes := by rw [initial_eq]; exact ReachCounts.none
   reach := initial_reach instanceId variables businessKey

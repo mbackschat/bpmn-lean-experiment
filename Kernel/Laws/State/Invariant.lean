@@ -804,41 +804,6 @@ is the literal map of `busyScopes`' multiplicities, which a frame law comparing 
 (`Kernel.Proofs.Concurrency.Equal.Compact`). -/
 def BusyCompact (s : State) : Prop := ∀ scope : ScopeOccurrenceId, s.busyCount[scope]? ≠ some 0
 
-section Compact
-
-variable {κ : Type} [Ord κ] [Std.TransOrd κ]
-
-theorem countMark_noZero {m : TreeMap κ Nat compare} (full : ∀ k : κ, m[k]? ≠ some 0) (keys : List κ) :
-    ∀ k : κ, (countMark m keys)[k]? ≠ some 0 := by
-  induction keys generalizing m with
-  | nil => rwa [countMark_nil]
-  | cons key rest ih =>
-    rw [countMark_cons]
-    refine ih fun x found => ?_
-    rw [Std.ExtTreeMap.getElem?_insert] at found
-    split at found
-    · exact Nat.succ_ne_zero _ (Option.some.inj found)
-    · exact full x found
-
-theorem countUnmark_noZero {m : TreeMap κ Nat compare} (full : ∀ k : κ, m[k]? ≠ some 0) (keys : List κ) :
-    ∀ k : κ, (countUnmark m keys)[k]? ≠ some 0 := by
-  induction keys generalizing m with
-  | nil => rwa [countUnmark_nil]
-  | cons key rest ih =>
-    rw [countUnmark_cons]
-    refine ih fun x found => ?_
-    split at found
-    · rw [Std.ExtTreeMap.getElem?_erase] at found
-      split at found
-      · cases found
-      · exact full x found
-    · rw [Std.ExtTreeMap.getElem?_insert] at found
-      split at found
-      · have := Option.some.inj found
-        omega
-      · exact full x found
-
-end Compact
 
 /-- A writer that leaves the busy index alone keeps it compact. -/
 theorem BusyCompact.frame {s t : State} (compact : BusyCompact s) (index : t.busyCount = s.busyCount) : BusyCompact t :=
@@ -1023,6 +988,7 @@ structure WellFormed (program : Program) (s : State) : Prop where
   attached : AttachedIndexed s
   elements : ElementsIndexed s
   holders : HoldersIndexed s.slots.compensation
+  registryCompact : RegistryCompact s.slots.compensation
   retainedIn : RetainedIndexed s.slots.compensation
   resumes : ResumesCounted s.slots.compensation
   reach : ReachCounted s

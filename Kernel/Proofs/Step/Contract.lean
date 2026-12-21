@@ -259,7 +259,7 @@ theorem completed_keeps {inv : State → Prop} {ctx : Ctx} (ops : Laws.Compensat
   rcases retained with ⟨-, rfl⟩ | ⟨record, retains, subject, rest⟩
   · rw [Laws.State.retain_eq]
     refine ⟨ops.store _ _ _ holds (fun _ member => member) ⟨fun record held => ?_, runs⟩ id
-      (fun formed => Laws.State.retain_retainedIn formed _ _) id id (tabled.retain (fun k record found => ?_) _) (·.retain _ _) (.same _ rfl), rfl, rfl⟩
+      (fun formed => Laws.State.retain_retainedIn formed _ _) id id (fun at_ => ⟨at_.holders, at_.resumes, at_.triggers, at_.retainedIn.retainedReindex _ _ _⟩) (tabled.retain (fun k record found => ?_) _) (·.retain _ _) (.same _ rfl), rfl, rfl⟩
     · rcases Laws.Compensation.mem_adding held with old | new
       · exact .inl (.retained (kept old))
       obtain ⟨original, inner', rfl⟩ := List.mem_map.mp new
@@ -312,7 +312,7 @@ theorem completed_keeps {inv : State → Prop} {ctx : Ctx} (ops : Laws.Compensat
         rw [← Laws.Compensation.keptRecords_elements]; exact List.mem_flatMap.mpr ⟨child, kept, named⟩) (.refl _)
   rw [Laws.State.retain_eq]
   refine ⟨ops.store _ _ _ fresh (fun _ member => slots ▸ member) (by rw [congrArg (·.compensation) slots]; exact stored)
-      id (fun formed => Laws.State.retain_retainedIn formed _ _) id id (tabledAfter.retain (fun k r found => ?_) _) (·.retain _ _) (.same _ rfl), occurrences, items⟩
+      id (fun formed => Laws.State.retain_retainedIn formed _ _) id id (fun at_ => ⟨at_.holders, at_.resumes, at_.triggers, at_.retainedIn.retainedReindex _ _ _⟩) (tabledAfter.retain (fun k r found => ?_) _) (·.retain _ _) (.same _ rfl), occurrences, items⟩
   rcases Laws.State.adding_getElem?_cases found with old | ⟨entry, inside, named, rfl⟩
   · rw [slots] at old
     exact (tabledAfter.retained k r (by rw [slots]; exact keptAt old))
@@ -339,7 +339,7 @@ theorem dropWithin_keeps {inv : State → Prop} {program : Program} (ops : Laws.
        (.held (fun _ member => by rw [Laws.State.dropScopes_retained] at member; exact member)
          fun run member => ⟨run, runs run member, rfl, rfl, fun _ => id⟩)
        (fun indexed => Laws.State.dropScopes_indexed indexed _) (fun formed => Laws.State.dropScopes_retainedIndexed formed _) (fun counted => Laws.State.dropScopes_resumes counted _)
-       (fun counted => Laws.State.dropScopes_triggers counted _) ((ops.tabled state holds).sub runs retained)
+       (fun counted => Laws.State.dropScopes_triggers counted _) (·.dropScopes _) ((ops.tabled state holds).sub runs retained)
        (fun committed => committed.keep runs ⟨retained, fun _ mark _ => by
          rw [Laws.State.dropScopes_touchedRetained]; exact mark, fun _ mark => by
          rw [Laws.State.dropScopes_touchedRuns]; exact mark⟩)
@@ -417,6 +417,7 @@ theorem compensate_keeps {inv : State → Prop} {settled : State → OccurrenceI
       (fun record selected => ?_) fun next same => queued next same)
     (fun indexed => Laws.State.startRun_indexed indexed _ _) (fun formed => Laws.State.startRun_retainedIn formed _) (fun counted => Laws.State.startRun_resumes counted _ _)
     (fun counted => Laws.State.startRun_triggers counted _ _)
+    (fun at_ => ⟨(at_.putRun _).holders, (at_.putRun _).resumes, (at_.putRun _).triggers, at_.retainedIn.retainedReindex _ _ _⟩)
     ((tabled.put (fun k held found => by
         obtain ⟨member, rfl⟩ := listed k held found
         exact ⟨(tab held member).2.2.1, tab held member⟩)

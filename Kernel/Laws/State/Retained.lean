@@ -376,4 +376,66 @@ theorem dropScopes_retainedIndexed {compensation : Compensations} (indexed : Ret
     (inside : List ScopeOccurrenceId) : RetainedIndexed (compensation.dropScopes inside) := by
   unfold RetainedIndexed; rw [dropScopes_retainedIn, dropScopes_retained]; exact indexed
 
+/-! ## The registry's indexes store no empty entry and no zero count -/
+
+/-- The compensation registry's indexes keep no empty entry and no zero count: each writer erases what it empties
+(`holdersUnmark`, `reachUnmark`, `countUnmark`, `retainedUnmark`), so with their coherence laws the indexes are the
+literal maps of the runs and the retained records (`Kernel.Proofs.Concurrency.Equal.Compact`). -/
+structure RegistryCompact (c : Compensations) : Prop where
+  holders : NoEmptyEntries c.holders
+  resumes : NoEmptyEntries c.resumes
+  triggers : ∀ name : InstanceName, c.triggers[name]? ≠ some 0
+  retainedIn : NoEmptyEntries c.retainedIn
+
+theorem NoEmptyEntries.holdersMark {holders : Holders} (full : NoEmptyEntries holders) (key : RunKey)
+    (contexts : List ScopeOccurrenceId) : NoEmptyEntries (holdersMark holders key contexts) := by
+  rw [holdersMark_def]; exact NoEmptyEntries.fold (fun _ _ full => full.insert _ (insert_ne_empty _ _ _)) _ full
+
+theorem NoEmptyEntries.holdersUnmark {holders : Holders} (full : NoEmptyEntries holders) (key : RunKey)
+    (contexts : List ScopeOccurrenceId) : NoEmptyEntries (holdersUnmark holders key contexts) := by
+  rw [holdersUnmark_def]; exact NoEmptyEntries.fold (fun _ _ full => full.rest _ _) _ full
+
+theorem NoEmptyEntries.retainedReindex {index : RetainedIndex} (full : NoEmptyEntries index)
+    (before after : Records Compensable) (keys : List Issue) : NoEmptyEntries (retainedReindex index before after keys) := by
+  rw [retainedReindex_def]
+  refine NoEmptyEntries.fold (fun m key full => ?_) _ (NoEmptyEntries.fold (fun m key full => ?_) _ full)
+  · cases after[key]? with
+    | none => exact full
+    | some record => rw [Option.elim, retainedMark_def]; exact full.insert _ (insert_ne_empty _ _ _)
+  · cases before[key]? with
+    | none => exact full
+    | some record => rw [Option.elim, retainedUnmark_def]; exact full.rest _ _
+
+theorem RegistryCompact.putRun {c : Compensations} (at_ : RegistryCompact c) (run : CompensationRun) :
+    RegistryCompact (c.putRun run) := by
+  rw [putRun_def]
+  exact ⟨(at_.holders.holdersUnmark _ _).holdersMark _ _, (at_.resumes.reachMark _).reachUnmark _,
+    countUnmark_noZero (countMark_noZero at_.triggers _) _, at_.retainedIn⟩
+
+theorem RegistryCompact.removeRun {c : Compensations} (at_ : RegistryCompact c) (key : RunKey) :
+    RegistryCompact (c.removeRun key) := by
+  rw [removeRun_def]
+  exact ⟨at_.holders.holdersUnmark _ _, at_.resumes.reachUnmark _, countUnmark_noZero at_.triggers _, at_.retainedIn⟩
+
+theorem RegistryCompact.unholdContext {c : Compensations} (at_ : RegistryCompact c) (key : RunKey)
+    (context : ScopeOccurrenceId) : RegistryCompact (c.unholdContext key context) := by
+  rw [unholdContext_def]
+  exact ⟨at_.holders.holdersUnmark _ _, at_.resumes, at_.triggers, at_.retainedIn⟩
+
+theorem RegistryCompact.dropScopes {c : Compensations} (at_ : RegistryCompact c) (inside : List ScopeOccurrenceId) :
+    RegistryCompact (c.dropScopes inside) :=
+  dropScopes_induct RegistryCompact (fun _ key at_ => at_.removeRun key) inside c at_
+
+theorem RegistryCompact.dropRetainedIn {c : Compensations} (at_ : RegistryCompact c) (scopes : List ScopeOccurrenceId) :
+    RegistryCompact (c.dropRetainedIn scopes) := by
+  rw [dropRetainedIn_eq]
+  exact ⟨at_.holders, at_.resumes, at_.triggers, at_.retainedIn.retainedReindex _ _ _⟩
+
+/-- Replacing the retained records and moving their index at some keys keeps the registry compact (`State.retain`,
+`State.startRun`, `State.renameSlots`). -/
+theorem RegistryCompact.reindex {c : Compensations} (at_ : RegistryCompact c) (retained : Records Compensable)
+    (keys : List Issue) {touched : Records Unit} :
+    RegistryCompact { c with retained, touchedRetained := touched, retainedIn := retainedReindex c.retainedIn c.retained retained keys } :=
+  ⟨at_.holders, at_.resumes, at_.triggers, at_.retainedIn.retainedReindex _ _ _⟩
+
 end Kernel.Laws.State

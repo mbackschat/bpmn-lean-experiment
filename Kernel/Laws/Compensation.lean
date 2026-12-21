@@ -1383,7 +1383,7 @@ theorem unhold_keeps {inv : State → Prop} {settled : State → OccurrenceId �
       split <;> exact ⟨rfl, rfl, fun _ => id⟩)
     (fun indexed => Laws.State.unholdContext_indexed indexed owner.key context) (fun formed => Laws.State.unholdContext_retainedIndexed formed owner.key context)
     (fun counted => Laws.State.unholdContext_resumes counted owner.key context)
-    (fun counted => Laws.State.unholdContext_triggers counted owner.key context)
+    (fun counted => Laws.State.unholdContext_triggers counted owner.key context) (·.unholdContext owner.key context)
     ((ops.tabled state holds).unhold owner.key context) (fun committed => committed.unhold owner.key context) (.same state (Laws.State.resumes_unholdContext ..))
   simp only [Feature.Compensation.unhold, Laws.State.unholdRun_eq]
   exact ⟨stored.1, .same stored.2 rfl (.refl _) (.ofCompensation rfl) (.refl _)⟩
@@ -1496,9 +1496,9 @@ theorem runs_keep {inv : State → Prop} {settled : State → OccurrenceId → P
             Laws.State.TriggersCounted (state.slots.compensation.removeRun { scope, trigger }) :=
           fun counted => Laws.State.removeRun_triggers counted { scope, trigger }
         have endedStore := ended_store ops holds scope (state.slots.compensation.removeRun { scope, trigger })
-          erasedHeld erasedKept (Laws.State.removeRun_retained _ _) (Laws.State.removeRun_retainedIn _ _) erasedIndexed erasedCounted erasedTriggered (·.remove _) _ (.removeRun _ _)
+          erasedHeld erasedKept (Laws.State.removeRun_retained _ _) (Laws.State.removeRun_retainedIn _ _) erasedIndexed erasedCounted erasedTriggered (·.removeRun _) (·.remove _) _ (.removeRun _ _)
         have endedCancel := ended_cancel ops holds scope (state.slots.compensation.removeRun { scope, trigger })
-          erasedHeld erasedKept (Laws.State.removeRun_retained _ _) (Laws.State.removeRun_retainedIn _ _) erasedIndexed erasedCounted erasedTriggered (·.remove _) _ (.removeRun _ _)
+          erasedHeld erasedKept (Laws.State.removeRun_retained _ _) (Laws.State.removeRun_retainedIn _ _) erasedIndexed erasedCounted erasedTriggered (·.removeRun _) (·.remove _) _ (.removeRun _ _)
         split at ran
         · simp only [Feature.Compensation.marked] at ran
           rcases resumed : run.onEnd with (_ | (⟨occurrence, leave⟩ | ⟨element, at_, leave⟩ | ⟨code, message, decided⟩)) | _ <;>
@@ -1598,10 +1598,10 @@ theorem runs_keep {inv : State → Prop} {settled : State → OccurrenceId → P
               refine (Advanced.readies ops _ (fun _ => ⟨_, _, _, rfl⟩) _ ?_)
               refine ⟨(ops.store started.1 _ _ keptHolds ?fit ?contexts ?resumes ?stored
                   (fun indexed => Laws.State.putRun_indexed indexed _) (fun formed => Laws.State.putRun_retainedIndexed formed _) (fun counted => Laws.State.putRun_resumes counted _)
-                  (fun counted => Laws.State.putRun_triggers counted _) ?tabled (·.put _) (.putRun _ _)).1, keptFollows.trans
+                  (fun counted => Laws.State.putRun_triggers counted _) (·.putRun _) ?tabled (·.put _) (.putRun _ _)).1, keptFollows.trans
                 (.same (ops.store started.1 _ _ keptHolds ?fit ?contexts ?resumes ?stored
                   (fun indexed => Laws.State.putRun_indexed indexed _) (fun formed => Laws.State.putRun_retainedIndexed formed _) (fun counted => Laws.State.putRun_resumes counted _)
-                  (fun counted => Laws.State.putRun_triggers counted _) ?tabled (·.put _) (.putRun _ _)).2 rfl (.refl _)
+                  (fun counted => Laws.State.putRun_triggers counted _) (·.putRun _) ?tabled (·.put _) (.putRun _ _)).2 rfl (.refl _)
                   (.ofCompensation rfl) (.refl _)), fun _ =>
                 ⟨fun entry member =>
                 keptScopes entry member, fun other member stood differs =>
@@ -1765,7 +1765,7 @@ theorem runs_keep {inv : State → Prop} {settled : State → OccurrenceId → P
                     obtain ⟨k, found⟩ := Laws.State.Keyed.mem_values_iff.mp member
                     exact from_ record (listed k record found).1) fun _ same => by cases same)
                 (fun indexed => Laws.State.putRun_indexed indexed _) (fun formed => Laws.State.putRun_retainedIndexed formed _) (fun counted => Laws.State.putRun_resumes counted _)
-                  (fun counted => Laws.State.putRun_triggers counted _)
+                  (fun counted => Laws.State.putRun_triggers counted _) (·.putRun _)
                 ((ops.tabled entered enter.1).put (fun k held found => by
                     obtain ⟨member, rfl⟩ := listed k held found
                     exact ⟨(tabledPending held member).2.2.1, tabledPending held member⟩)
@@ -1861,6 +1861,7 @@ theorem runs_keep {inv : State → Prop} {settled : State → OccurrenceId → P
               rfl ⟨fun child member => ?_, fun run member =>
                 ⟨fun record pending => .inl (.pending member pending), fun _ same => .inl ⟨run, member, same⟩⟩⟩ id
               (fun formed => Laws.State.retain_retainedIn formed _ _) id id
+              (fun at_ => ⟨at_.holders, at_.resumes, at_.triggers, at_.retainedIn.retainedReindex _ _ _⟩)
               (enteredTabled.retain (fun k child member => ?_) _) (·.retain [] _) (.same _ rfl)
             · rcases mem_adding member with old | new
               · exact .inl (.retained (by rwa [Laws.State.without_nil] at old))

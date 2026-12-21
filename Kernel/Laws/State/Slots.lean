@@ -279,6 +279,17 @@ theorem dropScopes_eq (compensation : Compensations) (inside : List ScopeOccurre
 
 /-! ## The retained-record index's definitions, for `Kernel.Laws.State.Retained`, which may not open them (guard 5) -/
 
+theorem holdersMark_def (holders : Holders) (key : RunKey) (contexts : List ScopeOccurrenceId) :
+    holdersMark holders key contexts =
+      contexts.foldl (fun holders context => holders.insert context ((holders.getD context ∅).insert key ())) holders := by
+  unfold holdersMark; rfl
+
+theorem holdersUnmark_def (holders : Holders) (key : RunKey) (contexts : List ScopeOccurrenceId) :
+    holdersUnmark holders key contexts = contexts.foldl (fun holders context =>
+      let rest := (holders.getD context ∅).erase key
+      if rest.isEmpty then holders.erase context else holders.insert context rest) holders := by
+  unfold holdersUnmark; rfl
+
 theorem retainedMark_def (index : RetainedIndex) (key : Issue) (record : Compensable) :
     retainedMark index key record = index.insert record.scope ((index.getD record.scope ∅).insert key ()) := by
   unfold retainedMark; rfl

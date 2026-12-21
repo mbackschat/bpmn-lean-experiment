@@ -518,6 +518,7 @@ structure CompensationOps (program : Program) (inv : State → Prop) : Prop wher
     (Laws.State.RetainedIndexed state.slots.compensation → Laws.State.RetainedIndexed compensation) →
     (Laws.State.ResumesCounted state.slots.compensation → Laws.State.ResumesCounted compensation) →
     (Laws.State.TriggersCounted state.slots.compensation → Laws.State.TriggersCounted compensation) →
+    (Laws.State.RegistryCompact state.slots.compensation → Laws.State.RegistryCompact compensation) →
     Laws.State.RecordsTabled state compensation →
     (Laws.State.TouchedCommitted state.slots.compensation → Laws.State.TouchedCommitted compensation) →
     Laws.State.ResumesReported state compensation reporting →
