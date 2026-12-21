@@ -493,37 +493,213 @@ theorem groupKey_holds {ctx : Ctx} {state : State} {work : SignalWork} {key : Un
         exact .inl ⟨this.2.1, this.2.2⟩
     | none => exact .inr (readyKey_ready keyed)
 
-/-- **The `raise` unit's (E), host-caught**: a raise its host's own boundary catches, run alone in the queue from a quiet
-state whose host holds its item, leaves the host's completion holding its item, in `Shape` and `Before`, first in its
-batch and ungrouped (`waiting_unkeyed` at the state it leaves). Otherwise the raise ran another branch at some state. -/
+/-! ### The run's own state and branch
+
+Second opinion 3, finding 4: gate 2c's `registered_raiseUnit_establishes` ended in `∃ state raised carried, …`, so its
+escape named some state, boundary and leave, never the run's own. Here the state the run hands to the raise hook is a
+definition (`unitStart`), the branch `Propagation.raise` takes there is a function of it (`raiseBranch`), and each
+branch lemma ties the hook's answer at that state to what the branch does. -/
+
+/-- The state a signal unit's work runs on, as `Step.runEnabled` and `Step.microStep` make it: the signal off the queue,
+its unit the issuer, numbering from 0. -/
+def unitStart (s : State) (key : UnitKey) : State :=
+  { ({ s with queuedSignals := s.queuedSignals.erase key } : State) with issuing := key, issueNext := 0 }
+
+/-- The host catch `Propagation.raise` selects at `state`: the best of the raising host's own boundaries. A
+transcription of the body's `hostBoundaries` and `best?`, checked against the body by `raise_selected`. -/
+def hostCatch? (ctx : Ctx) (raised : Raised) (origin : Origin) (state : State) :
+    Option (Boundary × List (String × Value)) :=
+  Feature.Propagation.best? ctx raised (·.subscription.trigger) <|
+    Feature.Propagation.decidedOnly origin
+      (fun scope => (state.exitOwner? scope).any fun owner => origin.host == some owner.id) (·.id) <|
+      if ctx.runsAsInstance state origin.element origin.scope || (Feature.Propagation.ownStart? ctx origin state).isSome
+      then [] else Feature.Propagation.boundariesOf ctx origin.element
+
+/-- The branch `Propagation.raise` takes: the host's own boundary fires, or stands its job (`asyncBefore`), or the
+search goes outward. -/
+inductive RaiseBranch where
+  | fires
+  | stands
+  | searches
+  deriving DecidableEq, Repr
+
+/-- The branch `Propagation.raise` takes at `state`. -/
+def raiseBranch (ctx : Ctx) (raised : Raised) (origin : Origin) (state : State) : RaiseBranch :=
+  match origin.host, hostCatch? ctx raised origin state with
+  | some _, some (boundary, _) => if boundary.envelope.asyncBefore then .stands else .fires
+  | _, _ => .searches
+
+/-- `Propagation.raise` is its three branches over `hostCatch?` (the transcription's check). -/
+theorem raise_selected {hooks : Feature.Propagation.PropagationHooks} {ctx : Ctx} {raised : Raised} {origin : Origin}
+    {state : State} :
+    Feature.Propagation.raise hooks ctx raised origin state =
+      match origin.host, hostCatch? ctx raised origin state with
+      | some host, some (boundary, writes) =>
+        if boundary.envelope.asyncBefore then
+          Feature.Propagation.uncarried (hooks.mappedErrorOutputs ctx origin (lastWrites writes) state >>= fun written =>
+            Feature.Propagation.standCaught hooks ctx boundary origin.scope (Feature.Propagation.raisedLeave host written))
+        else
+          (hooks.mappedErrorOutputs ctx origin (lastWrites writes) state).map fun written =>
+            let carried := written.carryUnoffered origin.offers
+            (boundary.fire none none origin.scope [] carried.2 (Feature.Propagation.raisedLeave host carried.1), true)
+      | _, _ => Feature.Propagation.searchScopes hooks ctx raised origin state (state.scopeMap.size + 1) none
+          (some ((Feature.Propagation.ownStart? ctx origin state).getD origin.scope)) := by
+  unfold Feature.Propagation.raise
+  dsimp only
+  split
+  · rename_i host boundary writes hh hc
+    have selected : hostCatch? ctx raised origin state = some (boundary, writes) := hc
+    rw [hh, selected]
+  · rename_i hnot
+    split
+    · rename_i host boundary writes hh hc
+      exact absurd hc (hnot host boundary writes hh)
+    · rfl
+
+/-- **The `fires` branch**: the run fired the host's own boundary it selected at `state`, after the host's Error-path
+writes there, and carried the raise's offers to it. -/
+theorem raise_fires {hooks : Feature.Propagation.PropagationHooks} {ctx : Ctx} {raised : Raised} {origin : Origin}
+    {state after : State} {carried : Bool} (branch : raiseBranch ctx raised origin state = .fires)
+    (ran : Feature.Propagation.raise hooks ctx raised origin state = .ok (after, carried)) :
+    ∃ host boundary writes written, origin.host = some host ∧ hostCatch? ctx raised origin state = some (boundary, writes) ∧
+      boundary.envelope.asyncBefore = false ∧ hooks.mappedErrorOutputs ctx origin (lastWrites writes) state = .ok written ∧
+      after = boundary.fire none none origin.scope [] (written.carryUnoffered origin.offers).2
+        (Feature.Propagation.raisedLeave host (written.carryUnoffered origin.offers).1) ∧ carried = true := by
+  rw [raise_selected] at ran
+  unfold raiseBranch at branch
+  cases hh : origin.host with
+  | none => simp only [hh] at branch; cases branch
+  | some host =>
+    cases hc : hostCatch? ctx raised origin state with
+    | none => simp only [hh, hc] at branch; cases branch
+    | some pair =>
+      obtain ⟨boundary, writes⟩ := pair
+      simp only [hh, hc] at branch ran
+      cases ab : boundary.envelope.asyncBefore
+      · simp only [ab, Bool.false_eq_true, ite_false] at ran
+        obtain ⟨written, leaves, made⟩ := Laws.ok_map ran
+        exact ⟨host, boundary, writes, written, rfl, rfl, ab, leaves, (Prod.mk.inj made).1, (Prod.mk.inj made).2⟩
+      · simp [ab] at branch
+
+/-- **The `stands` branch**: the run stood the job of the host's own `asyncBefore` boundary it selected at `state`,
+after the host's Error-path writes and its leave there, carrying nothing. -/
+theorem raise_stands {hooks : Feature.Propagation.PropagationHooks} {ctx : Ctx} {raised : Raised} {origin : Origin}
+    {state after : State} {carried : Bool} (branch : raiseBranch ctx raised origin state = .stands)
+    (ran : Feature.Propagation.raise hooks ctx raised origin state = .ok (after, carried)) :
+    ∃ host boundary writes written, origin.host = some host ∧ hostCatch? ctx raised origin state = some (boundary, writes) ∧
+      boundary.envelope.asyncBefore = true ∧ hooks.mappedErrorOutputs ctx origin (lastWrites writes) state = .ok written ∧
+      Feature.Propagation.standCaught hooks ctx boundary origin.scope (Feature.Propagation.raisedLeave host written) =
+        .ok after ∧ carried = false := by
+  rw [raise_selected] at ran
+  unfold raiseBranch at branch
+  cases hh : origin.host with
+  | none => simp only [hh] at branch; cases branch
+  | some host =>
+    cases hc : hostCatch? ctx raised origin state with
+    | none => simp only [hh, hc] at branch; cases branch
+    | some pair =>
+      obtain ⟨boundary, writes⟩ := pair
+      simp only [hh, hc] at branch ran
+      cases ab : boundary.envelope.asyncBefore
+      · simp [ab] at branch
+      · simp only [ab, ite_true] at ran
+        obtain ⟨stood, none_⟩ := Propagation.uncarried_ok ran
+        obtain ⟨written, leaves, stood⟩ := Laws.ok_bind stood
+        exact ⟨host, boundary, writes, written, rfl, rfl, ab, leaves, stood, none_⟩
+
+/-- **The `searches` branch**: the run searched outward from `state`'s own start. -/
+theorem raise_searches {hooks : Feature.Propagation.PropagationHooks} {ctx : Ctx} {raised : Raised} {origin : Origin}
+    {state after : State} {carried : Bool} (branch : raiseBranch ctx raised origin state = .searches)
+    (ran : Feature.Propagation.raise hooks ctx raised origin state = .ok (after, carried)) :
+    Feature.Propagation.searchScopes hooks ctx raised origin state (state.scopeMap.size + 1) none
+      (some ((Feature.Propagation.ownStart? ctx origin state).getD origin.scope)) = .ok (after, carried) := by
+  rw [raise_selected] at ran
+  unfold raiseBranch at branch
+  cases hh : origin.host with
+  | none => simpa only [hh] using ran
+  | some host =>
+    cases hc : hostCatch? ctx raised origin state with
+    | none => simpa only [hh, hc] using ran
+    | some pair =>
+      obtain ⟨boundary, writes⟩ := pair
+      simp only [hh, hc] at branch
+      split at branch <;> cases branch
+
+/-- On the `fires` branch the run's answer at `state` is host-caught there, given an Error-path writer that keeps the
+frame and the batch. -/
+theorem raise_fires_hostCaught {hooks : Feature.Propagation.PropagationHooks}
+    (mapped : ∀ ctx origin installed state after, hooks.mappedErrorOutputs ctx origin installed state = .ok after →
+      WaitFrame state after ∧ after.batchSignals = state.batchSignals)
+    {ctx : Ctx} {raised : Raised} {origin : Origin} {state after : State} {carried : Bool}
+    (branch : raiseBranch ctx raised origin state = .fires)
+    (ran : Feature.Propagation.raise hooks ctx raised origin state = .ok (after, carried)) :
+    HostCaught origin state after := by
+  obtain ⟨host, boundary, writes, left, named, -, async, leaves, fired, -⟩ := raise_fires branch ran
+  obtain ⟨frame, batched⟩ := mapped _ _ _ _ _ leaves
+  refine ⟨boundary, host, (left.carryUnoffered origin.offers).2, named, ?_, ?_⟩
+  · subst fired
+    have carry : WaitFrame left (left.carryUnoffered origin.offers).1 := ⟨fun _ held => held, fun _ member => member, rfl, rfl⟩
+    refine WaitFrame.trans' frame (WaitFrame.trans' carry
+      (WaitFrame.trans' (WaitFrame.signal _ (.complete host .raised (.values []) .outward)) ?_))
+    unfold Boundary.fire
+    split <;> first | exact WaitFrame.signal _ _ | (exfalso; simp_all)
+  · subst fired
+    unfold Boundary.fire Feature.Propagation.raisedLeave
+    split <;> first | (simp [State.signal, State.carryUnoffered, batched]; done) | (exfalso; simp_all)
+
+/-- The registered Error-path writer keeps the frame and the batch. -/
+theorem registered_mapped : ∀ ctx origin installed state after,
+    Registry.propagationHooks.mappedErrorOutputs ctx origin installed state = .ok after →
+      WaitFrame state after ∧ after.batchSignals = state.batchSignals := by
+  intro _ _ _ _ _ wrote
+  have mapped : Registry.propagationHooks.mappedErrorOutputs =
+      Feature.Work.mappedErrorOutputs Feature.Data.writeOutputs := rfl
+  rw [mapped] at wrote
+  exact mappedErrorOutputs_frame (write := Feature.Data.writeOutputs)
+    (fun _ _ _ _ _ _ w => registered_waiting_writeOutputs (by rw [Laws.Registry.hooks_writeOutputs]; exact w)) wrote
+
+theorem registered_raise_eq : Registry.hooks.raise = Feature.Propagation.raise Registry.propagationHooks := rfl
+
+/-- A committed raise unit ran its hook at `unitStart s key`, under its own key. -/
+theorem raiseUnit_hook {hooks : Hooks} {ctx : Ctx} {key batch key' : UnitKey} {event : Raised} {origin : Origin}
+    {s after : State} (ran : runEnabled hooks ctx (.signal key (.raise event origin) batch) s = .ok (key', after)) :
+    key' = key ∧ ∃ raised carried, hooks.raise ctx event origin (unitStart s key) = .ok (raised, carried) := by
+  obtain ⟨same, stepped⟩ := runEnabled_signal ran
+  obtain ⟨-, -, next, -, body, -⟩ := microStep_ok stepped
+  rw [dispatchSignal_eq] at body
+  obtain ⟨-, -, run⟩ := perform_ok body
+  change (signalWork hooks ctx (.raise event origin)).run (unitStart s key) = .ok next at run
+  cases raisedEq : hooks.raise ctx event origin (unitStart s key) with
+  | error e => simp [signalWork, raisedEq, bind, Except.bind] at run
+  | ok pair => exact ⟨same, pair.1, pair.2, rfl⟩
+
+/-- **The `raise` unit's (E), host-caught**: a raise whose hook answers host-caught at the state the unit hands it
+(`unitStart s key`), run alone in the queue from a quiet state whose host holds its item, leaves the host's completion
+holding its item, in `Shape` and `Before`, first in its batch and ungrouped (`waiting_unkeyed` at the state it leaves). -/
 theorem raiseUnit_establishes {waits : Work → Bool} {hooks : Hooks} (obligations : WaitingHooks hooks) {ctx : Ctx}
     {key batch key' : UnitKey} {event : Raised} {origin : Origin} {s after : State} (quiet : Quiet s)
     (alone : ∀ k', k' ≠ key → s.queuedSignals[k']? = none)
     (hostHolds : ∀ host, origin.host = some host → HoldsItem s host)
     (bodied : RunsBodied after) (d : Option UnitKey)
+    (caught : ∀ raised carried, hooks.raise ctx event origin (unitStart s key) = .ok (raised, carried) →
+      HostCaught origin (unitStart s key) raised)
     (ran : runEnabled hooks ctx (.signal key (.raise event origin) batch) s = .ok (key', after)) :
-    Establishes waits ctx.program s key' d after ∨
-      ∃ state raised carried, hooks.raise ctx event origin state = .ok (raised, carried) ∧
-        ¬ HostCaught origin state raised := by
+    Establishes waits ctx.program s key' d after := by
   obtain ⟨same, stepped⟩ := runEnabled_signal ran
   subst key'
   obtain ⟨-, -, next, absorbed, body, absorbs, concluded⟩ := microStep_ok stepped
   rw [dispatchSignal_eq] at body
   obtain ⟨-, -, run⟩ := perform_ok body
-  obtain ⟨st, stQueue, stBatch, stDraft, stItems, run⟩ : ∃ st : State, st.queuedSignals = s.queuedSignals.erase key ∧
-      st.batchSignals = s.batchSignals ∧ st.draft = s.draft ∧ st.openItems = s.openItems ∧
-      (signalWork hooks ctx (.raise event origin)).run st = .ok next :=
-    ⟨{ ({ s with queuedSignals := s.queuedSignals.erase key } : State) with issuing := key, issueNext := 0 },
-      rfl, rfl, rfl, rfl, run⟩
-  cases raisedEq : hooks.raise ctx event origin st with
+  have stQueue : (unitStart s key).queuedSignals = s.queuedSignals.erase key := rfl
+  have stBatch : (unitStart s key).batchSignals = s.batchSignals := rfl
+  have stDraft : (unitStart s key).draft = s.draft := rfl
+  have stItems : (unitStart s key).openItems = s.openItems := rfl
+  change (signalWork hooks ctx (.raise event origin)).run (unitStart s key) = .ok next at run
+  cases raisedEq : hooks.raise ctx event origin (unitStart s key) with
   | error e => simp [signalWork, raisedEq, bind, Except.bind] at run
   | ok pair =>
   obtain ⟨raised, carried⟩ := pair
-  by_cases escaped : ¬ HostCaught origin st raised
-  · exact .inr ⟨st, raised, carried, raisedEq, escaped⟩
-  have caught : HostCaught origin st raised := Classical.not_not.mp escaped
-  left
-  obtain ⟨boundary, host, offers, named, frame, batched⟩ := caught
+  obtain ⟨boundary, host, offers, named, frame, batched⟩ := caught raised carried raisedEq
   obtain ⟨frame2, fires, batchNext, onlyFires⟩ : WaitFrame raised next ∧ ∃ fires, next.batchSignals = raised.batchSignals ++ fires ∧
       ∀ signal ∈ fires, ∃ item fired, signal = .fire item fired := by
     simp only [signalWork, raisedEq, bind, Except.bind] at run
@@ -663,7 +839,7 @@ theorem raiseUnit_establishes {waits : Work → Bool} {hooks : Hooks} (obligatio
   subst keyedx
   have place0 : signalPlace (fun index => groups[index]?.join) 0 = 0 := rfl
   refine ⟨?_, fun k' sig found2 apart => ?_, fun k' sig found2 apart lt => ?_⟩
-  · have h1 : HoldsItem st host := HoldsItem.of_items stItems (hostHolds host named)
+  · have h1 : HoldsItem (unitStart s key) host := HoldsItem.of_items stItems (hostHolds host named)
     have h5 := notice.holds host (HoldsItem.of_items rfl (heard.holds host (frame2.holds host (frame.holds host h1))))
     refine HoldsItem.of_items ?_ h5
     simp [queueBatch_grouped_eq, shapeW]
@@ -677,25 +853,57 @@ theorem raiseUnit_establishes {waits : Work → Bool} {hooks : Hooks} (obligatio
     · rw [place0, UnitKey.breadth_siblings, UnitKey.compare_signal] at lt
       exact absurd (Nat.compare_eq_lt.mp lt) (by omega)
 
+/-- **C9 at the registered hooks, `fires` branch**: where `Propagation.raise` fires the host's own boundary at the state
+the unit hands it, the `raise` unit's (E) holds outright; the closure-level premises stay. -/
+theorem registered_raiseUnit_fires {waits : Work → Bool} {ctx : Ctx} {key batch key' : UnitKey} {event : Raised}
+    {origin : Origin} {s after : State} (quiet : Quiet s) (alone : ∀ k', k' ≠ key → s.queuedSignals[k']? = none)
+    (hostHolds : ∀ host, origin.host = some host → HoldsItem s host) (bodied : RunsBodied after) (d : Option UnitKey)
+    (fires : raiseBranch ctx event origin (unitStart s key) = .fires)
+    (ran : runEnabled Registry.hooks ctx (.signal key (.raise event origin) batch) s = .ok (key', after)) :
+    Establishes waits ctx.program s key' d after :=
+  raiseUnit_establishes registered_waitingHooks quiet alone hostHolds bodied d
+    (fun _ _ raisedEq => raise_fires_hostCaught registered_mapped fires (by rw [← registered_raise_eq]; exact raisedEq))
+    ran
 
-/-- **C9 at the registered hooks**: the `raise` unit's (E) with every hook premise discharged; the closure-level premises
-stay, and the two branches not proved are named. -/
+/-- **C9 at the registered hooks**: the `raise` unit's (E), or the branch the run's own hook took at the state the unit
+handed it was another one, named there (`registered_raiseUnit_stands`, `registered_raiseUnit_searches` give what it did). -/
 theorem registered_raiseUnit_establishes {waits : Work → Bool} {ctx : Ctx} {key batch key' : UnitKey} {event : Raised}
     {origin : Origin} {s after : State} (quiet : Quiet s) (alone : ∀ k', k' ≠ key → s.queuedSignals[k']? = none)
     (hostHolds : ∀ host, origin.host = some host → HoldsItem s host) (bodied : RunsBodied after) (d : Option UnitKey)
     (ran : runEnabled Registry.hooks ctx (.signal key (.raise event origin) batch) s = .ok (key', after)) :
-    Establishes waits ctx.program s key' d after ∨ ∃ state raised carried,
-      (∃ (boundary : Boundary) (host : OccurrenceId) (left : State), origin.host = some host ∧
-        Feature.Propagation.standCaught Registry.propagationHooks ctx boundary origin.scope
-          (Feature.Propagation.raisedLeave host left) = .ok raised) ∨
-      Feature.Propagation.searchScopes Registry.propagationHooks ctx event origin state (state.scopeMap.size + 1) none
-        (some ((Feature.Propagation.ownStart? ctx origin state).getD origin.scope)) = .ok (raised, carried) := by
-  rcases raiseUnit_establishes registered_waitingHooks quiet alone hostHolds bodied d ran with
-    established | ⟨state, raised, carried, raisedEq, escaped⟩
-  · exact .inl established
-  · rcases registered_raise_hostCaught raisedEq with caught | other
-    · exact absurd caught escaped
-    · exact .inr ⟨state, raised, carried, other⟩
+    Establishes waits ctx.program s key' d after ∨ raiseBranch ctx event origin (unitStart s key) = .stands ∨
+      raiseBranch ctx event origin (unitStart s key) = .searches := by
+  cases branch : raiseBranch ctx event origin (unitStart s key) with
+  | fires => exact .inl (registered_raiseUnit_fires quiet alone hostHolds bodied d branch ran)
+  | stands => exact .inr (.inl rfl)
+  | searches => exact .inr (.inr rfl)
+
+/-- What the run did on the `stands` branch, at the state the unit handed its hook. -/
+theorem registered_raiseUnit_stands {ctx : Ctx} {key batch key' : UnitKey} {event : Raised} {origin : Origin}
+    {s after : State} (branch : raiseBranch ctx event origin (unitStart s key) = .stands)
+    (ran : runEnabled Registry.hooks ctx (.signal key (.raise event origin) batch) s = .ok (key', after)) :
+    ∃ raised host boundary writes written,
+      Registry.hooks.raise ctx event origin (unitStart s key) = .ok (raised, false) ∧ origin.host = some host ∧
+      hostCatch? ctx event origin (unitStart s key) = some (boundary, writes) ∧ boundary.envelope.asyncBefore = true ∧
+      Registry.propagationHooks.mappedErrorOutputs ctx origin (lastWrites writes) (unitStart s key) = .ok written ∧
+      Feature.Propagation.standCaught Registry.propagationHooks ctx boundary origin.scope
+        (Feature.Propagation.raisedLeave host written) = .ok raised := by
+  obtain ⟨-, raised, carried, raisedEq⟩ := raiseUnit_hook ran
+  rw [registered_raise_eq] at raisedEq
+  obtain ⟨host, boundary, writes, written, named, selected, async, leaves, stood, none_⟩ := raise_stands branch raisedEq
+  subst none_
+  exact ⟨raised, host, boundary, writes, written, raisedEq, named, selected, async, leaves, stood⟩
+
+/-- What the run did on the `searches` branch, at the state the unit handed its hook. -/
+theorem registered_raiseUnit_searches {ctx : Ctx} {key batch key' : UnitKey} {event : Raised} {origin : Origin}
+    {s after : State} (branch : raiseBranch ctx event origin (unitStart s key) = .searches)
+    (ran : runEnabled Registry.hooks ctx (.signal key (.raise event origin) batch) s = .ok (key', after)) :
+    ∃ raised carried, Registry.hooks.raise ctx event origin (unitStart s key) = .ok (raised, carried) ∧
+      Feature.Propagation.searchScopes Registry.propagationHooks ctx event origin (unitStart s key)
+        ((unitStart s key).scopeMap.size + 1) none
+        (some ((Feature.Propagation.ownStart? ctx origin (unitStart s key)).getD origin.scope)) = .ok (raised, carried) := by
+  obtain ⟨-, raised, carried, raisedEq⟩ := raiseUnit_hook ran
+  exact ⟨raised, carried, raisedEq, raise_searches branch (by rw [← registered_raise_eq]; exact raisedEq)⟩
 
 end K5bInd3
 
@@ -710,3 +918,12 @@ end K5bInd3
 #print axioms K5bInd3.registered_raise_hostCaught
 #print axioms K5bInd3.raiseUnit_establishes
 #print axioms K5bInd3.registered_raiseUnit_establishes
+#print axioms K5bInd3.raise_selected
+#print axioms K5bInd3.raise_fires
+#print axioms K5bInd3.raise_stands
+#print axioms K5bInd3.raise_searches
+#print axioms K5bInd3.raise_fires_hostCaught
+#print axioms K5bInd3.raiseUnit_hook
+#print axioms K5bInd3.registered_raiseUnit_fires
+#print axioms K5bInd3.registered_raiseUnit_stands
+#print axioms K5bInd3.registered_raiseUnit_searches
