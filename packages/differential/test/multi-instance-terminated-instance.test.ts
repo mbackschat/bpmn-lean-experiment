@@ -24,9 +24,9 @@ type Hooks = typeof hooks;
 /** The registry's hooks, where the instances of the activations `terminated` end terminated instead of completing. */
 const ending = (...terminated: number[]): Hooks => ({
   ...hooks,
-  instanceCompleted: (ctx, body, occurrence, writes, state) => terminated.some((activation) => activation === occurrence.activation)
+  instanceCompleted: (ctx, body, occurrence, writes, completion, state) => terminated.some((activation) => activation === occurrence.activation)
     ? hooks.instanceEnded(ctx, body, occurrence, state)
-    : hooks.instanceCompleted(ctx, body, occurrence, writes, state),
+    : hooks.instanceCompleted(ctx, body, occurrence, writes, completion, state),
 });
 
 const always: Json = { simpleBoolean: { body: { literal: { value: true } } } };

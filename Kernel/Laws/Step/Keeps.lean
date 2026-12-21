@@ -69,7 +69,7 @@ theorem continueAfter_keeps {src : Program → State → Prop} (contract : HookC
     obtain ⟨made, frame⟩ := contract.evaluateTaken _ _ _ _ _ _ holds evaluation
     obtain ⟨entry, inside, named⟩ := stands
     exact marked ▸ by rw [markOffered_ran]; exact ⟨offers _ _ _ made, entry, by simpa [frame.scopes] using inside, named⟩
-  rcases continueAfter_ok ran with same | ⟨unraised, flowed⟩ | ⟨_, _, ⟨made, rfl⟩ | ⟨made, done⟩⟩ | ⟨_, ended⟩ | done | ended
+  rcases continueAfter_ok ran with same | ⟨unraised, flowed⟩ | ⟨_, _, ⟨made, rfl, -⟩ | ⟨made, done⟩⟩ | ⟨_, ended⟩ | done | ended
   · exact same ▸ holds
   · exact contract.outflow _ _ _ _ _ holds stands unraised continues flowed
   · exact (offered made).1

@@ -88,7 +88,7 @@ import {
   outputValues,
 } from "../state.js";
 import {
-  EvaluationTag, collectionItems, ctxPositionLe, evalContext, hold, jobPriority, leaveScope, type Ctx,
+  EvaluationTag, InstanceCompletion, collectionItems, ctxPositionLe, evalContext, hold, jobPriority, leaveScope, type Ctx,
 } from "../hooks.js";
 import { opening, sequential } from "./multi-instance/opening.js";
 
@@ -773,15 +773,15 @@ function nextItems(ctx: Ctx, loop: MultiInstance, run: MultiInstanceRun, next: n
 }
 
 /**
- * Lean's `countInstance`: count the instance at `index`, which ran in the scope occurrence `scope` and completed with
- * `writes`: fill its slot, evaluate the completion condition in its scope occurrence, leave it, then finish, close early
- * or continue, updating the body's counter locals first.
+ * Lean's `checkInstance`: what the completion of the instance at `index`, which ran in the scope occurrence `scope` with
+ * `writes` naming `results` (`resultNames`), must pass before it counts, its slot's output (`submitted`) and the counters' names and values
+ * (`multiInstance.resultShadowsInstance`), answering the output. An instance whose writes' offer interrupted the body
+ * passes it too (`countOrCheck`), so a completion the count rejects or refuses stays so.
  */
-function countInstance(ctx: Ctx, loop: MultiInstance, found: MultiInstanceRun, index: number, scope: ScopeOccurrenceId,
-  writes: readonly Binding[], state: State): Outcome {
+function checkInstance(ctx: Ctx, loop: MultiInstance, found: MultiInstanceRun, index: number, scope: ScopeOccurrenceId,
+  writes: readonly Binding[], results: readonly string[], state: State): Result<Value | null> {
   const value = submitted(loop, found, writes);
   if (!value.ok) return value;
-  const results = resultNames(ctx, loop, found, writes);
   const item = itemName(ctx, loop);
   const shadows = results.some((name) => multiInstanceCounterNames.includes(name) || name === item);
   const intact = holdsCounts(ctx, ownVariables(state, found.scope), bodyCounts(loop, orderedSize(found.iterations), found.completed)) &&
@@ -789,6 +789,19 @@ function countInstance(ctx: Ctx, loop: MultiInstance, found: MultiInstanceRun, i
   // dynamic-only(extension CIB-LIM-0020): an effect result's names, and a write that reached a counter local, are the run's data. CIB's next
   // read of a counter is typed (`MultiInstanceActivityBehavior:200-204`); the kernel decides no other value there.
   if (shadows || !intact) return failed(FailureTag.Unsupported, "multiInstance.resultShadowsInstance");
+  return value;
+}
+
+/**
+ * Lean's `countInstance`: count the instance at `index`, which ran in the scope occurrence `scope` and completed with
+ * `writes`: fill its slot, evaluate the completion condition in its scope occurrence, leave it, then finish, close early
+ * or continue, updating the body's counter locals first.
+ */
+function countInstance(ctx: Ctx, loop: MultiInstance, found: MultiInstanceRun, index: number, scope: ScopeOccurrenceId,
+  writes: readonly Binding[], state: State): Outcome {
+  const results = resultNames(ctx, loop, found, writes);
+  const value = checkInstance(ctx, loop, found, index, scope, writes, results, state);
+  if (!value.ok) return failedWith(value.failure);
   const completed = runFill(found, index, value.value);
   const exhausted = runAllEnded(completed);
   const stop = exhausted && !evaluatesFinalCondition(ctx, loop) ? committed(false) : stops(ctx, loop, completed, index, scope, results, state);
@@ -827,11 +840,33 @@ function stand(
 }
 
 /**
+ * Lean's `countOrCheck`: count the instance (`countInstance`), or, for one whose writes' offer interrupted the body
+ * (`Interrupted`), only check its completion (`checkInstance`), leaving the state as it was: the loop takes none of its
+ * continuation (the multi-instance semantics' Interruption, CIB-INT-0042).
+ */
+function countOrCheck(ctx: Ctx, loop: MultiInstance, found: MultiInstanceRun, index: number, scope: ScopeOccurrenceId,
+  writes: readonly Binding[], completion: InstanceCompletion, state: State): Outcome {
+  switch (completion) {
+    case InstanceCompletion.Counted:
+      return countInstance(ctx, loop, found, index, scope, writes, state);
+    case InstanceCompletion.Interrupted: {
+      const checked = checkInstance(ctx, loop, found, index, scope, writes, resultNames(ctx, loop, found, writes), state);
+      return checked.ok ? committed(state) : failedWith(checked.failure);
+    }
+  }
+  return assertNever(completion);
+}
+
+/**
  * `Hooks.instanceCompleted`: an instance of a loop marked `asyncAfter` stands its job (`stand`, R-04); the job's anchor,
  * completing in the instance's scope occurrence when the job runs, counts the instance with the writes its slot kept;
- * any other instance is counted at once (`countInstance`).
+ * any other instance is counted at once (`countInstance`). Where its writes' offer interrupted the body (`Interrupted`)
+ * each is only checked where it would be counted (`countOrCheck`): an `asyncAfter` instance's check is its job's, which
+ * an interrupted body never runs.
  */
-export function instanceCompleted(ctx: Ctx, body: OccurrenceId, occurrence: Occurrence, writes: readonly Binding[], state: State): Outcome {
+export function instanceCompleted(
+  ctx: Ctx, body: OccurrenceId, occurrence: Occurrence, writes: readonly Binding[], completion: InstanceCompletion, state: State,
+): Outcome {
   const found = runOf(state, body);
   if (found === null) return semanticFailure(SemanticCause.Invariant, "instance-without-multi-instance");
   const loop = loopOf(ctx, found);
@@ -841,14 +876,21 @@ export function instanceCompleted(ctx: Ctx, body: OccurrenceId, occurrence: Occu
   if (activationRoleIsJob(occurrence.role)) {
     const kept = runAwaiting(found, index);
     if (kept === null) return semanticFailure(SemanticCause.Invariant, "instance-anchor-not-awaiting");
-    return countInstance(ctx, loop, found, index, occurrence.scope, kept, state);
+    return countOrCheck(ctx, loop, found, index, occurrence.scope, kept, completion, state);
   }
   if (loop.asyncAfter) {
-    const priority = jobPriority(ctx, evalContext(state, ctx.program, occurrence.scope), programJobPrioritySource(ctx.program, found.element, true));
-    if (!priority.ok) return failedWith(priority.failure);
-    return committed(stand(found, index, occurrence.scope, writes, priority.value, state));
+    switch (completion) {
+      case InstanceCompletion.Interrupted:
+        return committed(state);
+      case InstanceCompletion.Counted: {
+        const priority = jobPriority(ctx, evalContext(state, ctx.program, occurrence.scope), programJobPrioritySource(ctx.program, found.element, true));
+        if (!priority.ok) return failedWith(priority.failure);
+        return committed(stand(found, index, occurrence.scope, writes, priority.value, state));
+      }
+    }
+    return assertNever(completion);
   }
-  return countInstance(ctx, loop, found, index, occurrence.scope, writes, state);
+  return countOrCheck(ctx, loop, found, index, occurrence.scope, writes, completion, state);
 }
 
 /**

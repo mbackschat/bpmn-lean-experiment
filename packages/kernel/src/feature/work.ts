@@ -124,7 +124,7 @@ import {
 } from "../state.js";
 import {
   jobPriority,
-  EvaluationTag, ScopeRole, admitValues, ctxEvaluateMappings, ctxFrameWrite, ctxLastPath, ctxRecordedIssuer, ctxRequireFrame, ctxRequireMappings, deliveryTriggerChannel, evalContext, hold,
+  EvaluationTag, ScopeRole, admitValues, ctxDeliveryFrame, ctxEvaluateMappings, ctxFrameWrite, ctxLastPath, ctxRecordedIssuer, ctxRequireFrame, ctxRequireMappings, deliveryTriggerChannel, evalContext, hold,
   behind, cutCause, failedRun, inValueDomain, messageTriggerChannel, retryCycleOf, stateCrossJob, type Ctx,
   ctxActivityScope, ctxCompletionOutputs,
 } from "../hooks.js";
@@ -673,6 +673,20 @@ function completionLocals(
 }
 
 /**
+ * Lean's `deliveryLocals`: a delivery's local values queued into its receiver's frame (`ctxFrameWrite`), but a loop
+ * instance's applied there at once through `write` (`Data.writeOutputs`), as its completion locals are
+ * (`completionLocals`), so its completion is its only signal and offers them before the loop goes on (`continueAfter` in
+ * `step.ts`, CIB-INT-0042).
+ */
+function deliveryLocals(write: WriteOutputs, ctx: Ctx, owner: OccurrenceId, values: readonly Binding[], state: State): Outcome {
+  const found = occurrenceOf(state, owner);
+  if (found === null || continuationBody(found.continuation) === null || values.length === 0) return ctxFrameWrite(ctx, owner, values, state);
+  const frame = ctxDeliveryFrame(ctx, owner, state);
+  if (!frame.ok) return frame;
+  return write(ctx, frame.value, values, { rule: WriteRule.Own, source: occurrenceSource(state, owner) }, state);
+}
+
+/**
  * The local writes an Activity in `scope` makes before it raises a business Error, as CIB's delegate sets them on the
  * execution it throws on: without a frame, into the enclosing scope occurrence, where an Event Sub-Process that catches the
  * Error, the outputs of the Sub-Process it leaves and the path's unhandled end read them. Beside another path they go with
@@ -1082,7 +1096,7 @@ export function cancelIncidentProcess(_ctx: Ctx, state: State): Outcome {
  * criterion: `unsupported` under `ModeledKey`, which does not select one, and checked in the task's own scope under
  * `ApiCriteria` (`WorkHooks.criteriaHold`), as a Message subscription checks it. The delivery's own variables follow
  * the mapped outputs among the completion's writes, as on a catch (CIB-EXT-0025); `Hooks.delivered` admits them only
- * under `DeliveryVariables.Installs`. Its local ones land in the task's frame first (`ctxFrameWrite`): a Receive Task
+ * under `DeliveryVariables.Installs`. Its local ones land in the task's frame first (`deliveryLocals`): a Receive Task
  * with a Message is its own CIB scope and event scope (`BpmnParse.java:2753-2756`). CIB keeps its triggered-scope ones
  * in a map no later operation of the task reads (`EventHandlerImpl.java:64-69`, CIB-LIM-0197), so they are refused. A
  * Timer's fire is a timeout listener's (`fireTimeout`): its site stands at an Activity and holds a Timer, so neither
@@ -1091,6 +1105,7 @@ export function cancelIncidentProcess(_ctx: Ctx, state: State): Outcome {
  */
 export function triggerActivity(
   hooks: WorkHooks,
+  write: WriteOutputs,
   ctx: Ctx,
   _header: Header,
   payload: ActivityPayload,
@@ -1139,7 +1154,7 @@ export function triggerActivity(
         // dynamic-only(extension CIB-LIM-0197): a delivery's lists are its caller's
         return failed(FailureTag.Unsupported, "delivery-variables-triggered-scope-receive-task");
       }
-      const framed = ctxFrameWrite(ctx, item.id.occurrence, delivery.localVariables, state);
+      const framed = deliveryLocals(write, ctx, item.id.occurrence, delivery.localVariables, state);
       if (!framed.ok) return failedWith(framed.failure);
       return committed(signal(framed.value, completeSignal(item.id.occurrence, leaveOutgoing, outputValues([...mapped, ...delivery.variables]), WriteRule.Outward)));
     }

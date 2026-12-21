@@ -96,7 +96,7 @@ def hooks : Hooks :=
     retryIncident := Feature.Work.retryIncident
     cancelIncidentProcess := Feature.Work.cancelIncidentProcess
     setJobRetries := Feature.Subscriptions.setJobRetries
-    triggerActivity := Feature.Work.triggerActivity workHooks
+    triggerActivity := Feature.Work.triggerActivity workHooks Feature.Data.writeOutputs
     trigger := Feature.Subscriptions.trigger subscriptionsHooks
     openBegun := Feature.Subscriptions.openBegun
     evaluateBegun := Feature.Subscriptions.evaluateBegun, evaluateTaken := Feature.Subscriptions.evaluateTaken

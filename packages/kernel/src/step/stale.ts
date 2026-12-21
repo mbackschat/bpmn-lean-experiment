@@ -76,7 +76,8 @@ export function loopInstance(state: State, id: OccurrenceId): boolean {
 /**
  * `Kernel.Step.writeAheadOfEnd`: whether a micro-step's batch `works` queues a variable change ahead of a signal that ends
  * work the change's Conditional firing may still need standing, a raise or a loop instance's completion
- * (`queued-write-ahead-of-end`, INVARIANT-CHECK-REGISTER).
+ * (`queued-write-ahead-of-end`, INVARIANT-CHECK-REGISTER); a loop instance's producers, a delivery's locals included
+ * (`deliveryLocals` in `feature/work.ts`), write in place instead.
  */
 export function writeAheadOfEnd(state: State, works: readonly SignalRun[]): boolean {
   return works.some((work, index) => work.changes && works.slice(index + 1).some((later) => later.ends(state)));
