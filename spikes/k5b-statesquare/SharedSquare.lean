@@ -1539,6 +1539,133 @@ theorem leaveScope_issuing {le : Issue → Issue → Bool} {X : ScopeOccurrenceI
   obtain ⟨_, _, _, _, shape⟩ := leaveScope_shape empty
   rw [shape]
 
+/-! ## The handler unit without its release is local -/
+
+/-- The handler unit's store-free run as stages: open, begin, remove the record (taking its key), leave the context,
+record the end, end the batch, empty the report. -/
+def xSteps (ctx : Ctx) (u : UnitKey) (sig : Signal) (request : BeginRequest) (type_ : String) :
+    State → Except Failure (State × Unit) :=
+  andThen (andThen (andThen (andThen (andThen (andThen (fun s => .ok (opened u s, ()))
+    fun _ s => .ok (begun request type_ s))
+    fun occ s => .ok (ended occ s))
+    fun key s => .ok (s.leaveScope ctx.positionLe request.scope, key))
+    fun key s => .ok (s.recordEnd key .completed, ()))
+    fun _ s => .ok (batchEnded u (.signal (signalName sig)) none State.root s, ()))
+    fun _ s => .ok ({ s with reporting := [] }, ())
+
+/-- The handler unit's store-free run. -/
+def xPlain (ctx : Ctx) (u : UnitKey) (sig : Signal) (request : BeginRequest) (type_ : String) (s : State) : State :=
+  { batchEnded u (.signal (signalName sig)) none State.root
+      ((((begun request type_ (opened u s)).1.withoutRecord (begun request type_ (opened u s)).2.id).leaveScope
+        ctx.positionLe request.scope).recordEnd
+        ((begun request type_ (opened u s)).1.keyOf (begun request type_ (opened u s)).2) .completed) with reporting := [] }
+
+theorem xSteps_run (ctx : Ctx) (u : UnitKey) (sig : Signal) (request : BeginRequest) (type_ : String) (s : State) :
+    xSteps ctx u sig request type_ s = .ok (xPlain ctx u sig request type_ s, ()) := by
+  simp only [xSteps, andThen, ended, xPlain]
+
+/-- What the store-free run needs of a state: the handler's occurrence not yet there and its context emptied once the
+occurrence's record is gone. -/
+structure XHolds (ctx : Ctx) (u : UnitKey) (request : BeginRequest) (type_ : String) (s : State) : Prop where
+  absent : s.occurrenceMap[(⟨request.scope, request.element, .fresh u 0⟩ : OccurrenceId)]? = none
+  emptied : Emptied ctx.positionLe request.scope
+    ((begun request type_ (opened u s)).1.withoutRecord ⟨request.scope, request.element, .fresh u 0⟩)
+
+/-- The store-free run's footprint, at `s`. -/
+def xFoot (ctx : Ctx) (u : UnitKey) (request : BeginRequest) (home : ScopeOccurrenceId) (type_ : String) (s : State) :
+    Kernel.Proofs.Concurrency.Equal.Footprint :=
+  let e := opened u s
+  let b := (begun request type_ e).1
+  let w := b.withoutRecord ⟨request.scope, request.element, .fresh u 0⟩
+  let F := ((((((⟨Owns u, Owns u⟩ : Kernel.Proofs.Concurrency.Equal.Footprint).seq
+      ⟨BeginReads u request.scope home e, Owns u⟩).seq
+      ⟨OpenReads u request.scope b, Owns u⟩).seq
+      ⟨LeaveCells request.scope w, LeaveCells request.scope w⟩).seq
+      ⟨(· = .running), (· = .running)⟩).seq ⟨Owns u, Owns u⟩).seq ⟨fun _ => False, fun _ => False⟩
+  ⟨fun c => F.reads c ∨ c = .scope request.scope, F.writes⟩
+
+theorem opened_absent {u : UnitKey} {s : State} {id : OccurrenceId} (absent : s.occurrenceMap[id]? = none) :
+    (opened u s).occurrenceMap[id]? = none := by simpa [opened] using absent
+
+theorem x_local {ctx : Ctx} {request : BeginRequest} {header : Header} {payload : ActivityPayload}
+    (plain : PlainHandler ctx request header payload) {home : ScopeOccurrenceId} (continued : request.continuation = .compensation home)
+    {type_ : String} {u : UnitKey} {sig : Signal} {s : State} (holds : XHolds ctx u request type_ s) :
+    LocalAt (XHolds ctx u request type_) (xSteps ctx u sig request type_) (xFoot ctx u request home type_ s) s := by
+  have opens : ∀ x : State, Opened u (opened u x) := fun x => by simp [Opened, opened]
+  have one := (opened_local (Holds := XHolds ctx u request type_) u s).bind (Then := Opened u)
+    (g := fun _ s => .ok (begun request type_ s)) (G := ⟨BeginReads u request.scope home (opened u s), Owns u⟩) holds
+    (fun t _ ran => by
+      cases ran
+      exact begun_local plain continued (opens s) (opened_absent holds.absent))
+    fun s' t _ _ _ ran => by cases ran; exact opens s'
+  have pair : ∀ x : State, XHolds ctx u request type_ x →
+      begun request type_ (opened u x) = ((begun request type_ (opened u x)).1, handlerOcc u request home) := fun x h => by
+    rw [← (begun_stands plain continued (opens x) (opened_absent h.absent)).1]
+  have standsAt : ∀ x : State, XHolds ctx u request type_ x →
+      Standing (handlerOcc u request home) u (begun request type_ (opened u x)).1 := fun x h =>
+    (begun_stands plain continued (opens x) (opened_absent h.absent)).2
+  have twoRan : ∀ x t a, XHolds ctx u request type_ x →
+      andThen (fun s => .ok (opened u s, ())) (fun _ s => .ok (begun request type_ s)) x = .ok (t, a) →
+      t = (begun request type_ (opened u x)).1 ∧ a = handlerOcc u request home := fun x t a h ran => by
+    simp only [andThen] at ran
+    rw [pair x h] at ran
+    cases ran
+    exact ⟨rfl, rfl⟩
+  have two := one.bind (Then := Standing (handlerOcc u request home) u)
+    (g := fun occ s => .ok (ended occ s)) (G := ⟨OpenReads u request.scope (begun request type_ (opened u s)).1, Owns u⟩) holds
+    (fun t a ran => by
+      obtain ⟨rfl, rfl⟩ := twoRan s t a holds ran
+      exact ended_local ⟨0, rfl⟩ ⟨1, rfl⟩ (standsAt s holds))
+    fun s' t a holds' _ ran => by
+      obtain ⟨rfl, rfl⟩ := twoRan s' t a holds' ran
+      exact standsAt s' holds'
+  have threeRan : ∀ x t a, XHolds ctx u request type_ x →
+      andThen (andThen (fun s => .ok (opened u s, ())) (fun _ s => .ok (begun request type_ s))) (fun occ s => .ok (ended occ s)) x
+        = .ok (t, a) →
+      t = (begun request type_ (opened u x)).1.withoutRecord ⟨request.scope, request.element, .fresh u 0⟩ ∧
+        a = (begun request type_ (opened u x)).1.keyOf (handlerOcc u request home) := fun x t a h ran => by
+    simp only [andThen] at ran
+    rw [pair x h] at ran
+    cases ran
+    exact ⟨rfl, rfl⟩
+  have three := two.bind (Then := Emptied ctx.positionLe request.scope)
+    (g := fun key s => .ok (s.leaveScope ctx.positionLe request.scope, key))
+    (G := ⟨LeaveCells request.scope ((begun request type_ (opened u s)).1.withoutRecord ⟨request.scope, request.element, .fresh u 0⟩),
+      LeaveCells request.scope ((begun request type_ (opened u s)).1.withoutRecord ⟨request.scope, request.element, .fresh u 0⟩)⟩) holds
+    (fun t a ran => by
+      obtain ⟨rfl, rfl⟩ := threeRan s t a holds ran
+      exact leaveKey_local _ holds.emptied)
+    fun s' t a holds' _ ran => by
+      obtain ⟨rfl, rfl⟩ := threeRan s' t a holds' ran
+      exact holds'.emptied
+  have issuingAt : ∀ x : State, XHolds ctx u request type_ x → ∀ key,
+      ((((begun request type_ (opened u x)).1.withoutRecord ⟨request.scope, request.element, .fresh u 0⟩).leaveScope
+        ctx.positionLe request.scope).recordEnd key .completed).issuing = u := fun x h key => by
+    rw [recordEnd_eq]
+    simp only
+    rw [leaveScope_issuing h.emptied, withoutRecord_eq]
+    exact (standsAt x h).issuing
+  have fourRan : ∀ x t a, XHolds ctx u request type_ x →
+      andThen (andThen (andThen (andThen (fun s => .ok (opened u s, ())) (fun _ s => .ok (begun request type_ s)))
+        (fun occ s => .ok (ended occ s))) (fun key s => .ok (s.leaveScope ctx.positionLe request.scope, key)))
+        (fun key s => .ok (s.recordEnd key .completed, ())) x = .ok (t, a) → t.issuing = u := fun x t a h ran => by
+    simp only [andThen] at ran
+    rw [pair x h] at ran
+    cases ran
+    exact issuingAt x h _
+  have four := three.bind (Then := Any)
+    (g := fun key s => .ok (s.recordEnd key .completed, ())) (G := ⟨(· = .running), (· = .running)⟩) holds
+    (fun t a _ => recordEnd_local a t) fun _ _ _ _ _ _ => trivial
+  have five := four.bind (Then := fun t => t.issuing = u)
+    (g := fun _ s => .ok (batchEnded u (.signal (signalName sig)) none State.root s, ())) (G := ⟨Owns u, Owns u⟩) holds
+    (fun t a ran => batchEnded_at (cause := .signal (signalName sig)) (element := none) (owner := State.root)
+      (fourRan s t a holds ran) (fourRan s t a holds ran))
+    fun s' t a holds' _ ran => fourRan s' t a holds' ran
+  have six := five.bind (Then := Any)
+    (g := fun _ s => .ok ({ s with reporting := [] }, ())) (G := ⟨fun _ => False, fun _ => False⟩) holds (fun _ _ _ => reported_local) fun _ _ _ _ _ _ => trivial
+  exact six.widen (fun c h => .inl (by simpa [xFoot] using h)) (fun c h => by simpa [xFoot] using h)
+    fun c h _ => .inl (by simpa [xFoot] using h)
+
 end K5bStateSquare.HandlerUnit
 
 #print axioms K5bStateSquare.RunSquare.comp_square
@@ -1553,3 +1680,4 @@ end K5bStateSquare.HandlerUnit
 #print axioms K5bStateSquare.HandlerUnit.unitRun_handler
 #print axioms K5bStateSquare.HandlerUnit.leaveScope_local
 #print axioms K5bStateSquare.HandlerUnit.begun_local
+#print axioms K5bStateSquare.HandlerUnit.x_local
