@@ -1683,6 +1683,145 @@ theorem handlerRun_split (ctx : Ctx) (u : UnitKey) (request : BeginRequest) (typ
   simp only [recordEnd_eq, batchEnded, Laws.Step.journalDraft_eq]
   rfl
 
+theorem withoutRecord_slots {request : BeginRequest} {type_ : String} {u : UnitKey} {x : State} {header : Header}
+    {payload : ActivityPayload} {ctx : Ctx} (plain : PlainHandler ctx request header payload) (id : OccurrenceId) :
+    ((begun request type_ (opened u x)).1.withoutRecord id).slots = x.slots := by
+  rw [begun, beginOccurrence_eq plain.plain, withoutRecord_eq]
+  simp [opened]
+
+theorem left_run (ctx : Ctx) {X : ScopeOccurrenceId} (owner : CompensationRun) {w : State} (empty : Emptied ctx.positionLe X w) :
+    (Feature.Compensation.leaveContext ctx X owner w).slots.compensation.runMap[owner.key]? =
+      (w.slots.compensation.runMap[owner.key]?).map fun r => { r with running := r.running.erase X } := by
+  obtain ⟨_, _, _, _, shape⟩ := leaveScope_shape empty
+  simp only [Feature.Compensation.leaveContext, Feature.Compensation.unhold, unholdRun_eq, unholdContext_def, shape,
+    Std.ExtTreeMap.getElem?_modify_self]
+
+/-- What the handler unit needs of its run's record `r` under `K`: once `X` no longer runs, the run is quiet, live and
+progressing, and leaving `X` does not end it. -/
+structure XQ (ctx : Ctx) (K : RunKey) (X : ScopeOccurrenceId) (r : RunRecord) : Prop where
+  quiet : RunSquare.Quiet ctx (RunSquare.without (r.toRun K) X)
+  live : (RunSquare.without (r.toRun K) X).pending.isEmpty = false ∨ (RunSquare.without (r.toRun K) X).running.isEmpty = false
+  progress : (RunSquare.without (r.toRun K) X).running.isEmpty = false ∨ (RunSquare.without (r.toRun K) X).readied.isEmpty = false
+  going : Feature.Compensation.endsRun ctx X (r.toRun K) = false
+
+/-- What the handler unit does to its run's record. -/
+def xφ (K : RunKey) (X : ScopeOccurrenceId) (r : RunRecord) : RunRecord := (RunSquare.without (r.toRun K) X).toRecord
+
+/-- What the handler unit needs of a state besides its run's record: at rest, the store-free run's premises, the
+completion's readings of the begun state, and `X` held by `K`'s run. -/
+structure XRun (ctx : Ctx) (u : UnitKey) (request : BeginRequest) (type_ : String) (K : RunKey) (s : State) : Prop where
+  rest : Rested ctx.program s
+  holds : XHolds ctx u request type_ s
+  lone : Lone (begun request type_ (opened u s)).2.id (begun request type_ (opened u s)).1
+  idle : ((begun request type_ (opened u s)).1.withoutRecord (begun request type_ (opened u s)).2.id).idle request.scope = true
+  held : ∀ r, s.slots.compensation.runMap[K]? = some r → s.slots.compensation.holder? request.scope = some (r.toRun K)
+  tidy : (((begun request type_ (opened u s)).1.withoutRecord (begun request type_ (opened u s)).2.id).leaveScope
+      ctx.positionLe request.scope).batchSignals = [] ∧
+    (((begun request type_ (opened u s)).1.withoutRecord (begun request type_ (opened u s)).2.id).leaveScope
+      ctx.positionLe request.scope).writes = [] ∧
+    (((begun request type_ (opened u s)).1.withoutRecord (begun request type_ (opened u s)).2.id).leaveScope
+      ctx.positionLe request.scope).draft.cancelled = []
+
+open K5bStateSquare.Shared in
+theorem xFoot_unshared {ctx : Ctx} {u : UnitKey} {request : BeginRequest} {home : ScopeOccurrenceId} {type_ : String} {s : State}
+    {K : RunKey} (c : Cell) (reads : (xFoot ctx u request home type_ s).reads c) : ¬ Shared K c := by
+  have o1 : ∀ k, ¬ Owns u (.run k) := fun _ h => nomatch h
+  have o2 : ∀ k, ¬ Owns u (.touchedRun k) := fun _ h => nomatch h
+  have o3 : ∀ x k, ¬ Owns u (.holder x k) := fun _ _ h => nomatch h
+  have b1 : ∀ e k, ¬ BeginReads u request.scope home e (.run k) := fun _ _ h => by cases h <;> contradiction
+  have b2 : ∀ e k, ¬ BeginReads u request.scope home e (.touchedRun k) := fun _ _ h => by cases h <;> contradiction
+  have b3 : ∀ e x k, ¬ BeginReads u request.scope home e (.holder x k) := fun _ _ _ h => by cases h <;> contradiction
+  have r1 : ∀ e k, ¬ OpenReads u request.scope e (.run k) := fun _ _ h => by cases h <;> contradiction
+  have r2 : ∀ e k, ¬ OpenReads u request.scope e (.touchedRun k) := fun _ _ h => by cases h <;> contradiction
+  have r3 : ∀ e x k, ¬ OpenReads u request.scope e (.holder x k) := fun _ _ _ h => by cases h <;> contradiction
+  have l1 : ∀ e k, ¬ LeaveCells request.scope e (.run k) := fun _ _ h => nomatch h
+  have l2 : ∀ e k, ¬ LeaveCells request.scope e (.touchedRun k) := fun _ _ h => nomatch h
+  have l3 : ∀ e x k, ¬ LeaveCells request.scope e (.holder x k) := fun _ _ _ h => nomatch h
+  rintro (rfl | rfl | ⟨x, rfl⟩) <;>
+    simp [xFoot, Kernel.Proofs.Concurrency.Equal.Footprint.seq, o1, o2, o3, b1, b2, b3, r1, r2, r3, l1, l2, l3] at reads
+
+open K5bStateSquare.Shared in
+/-- **The handler unit is local but for its run**: from any state that holds what it needs, agrees with `s` on what its
+store-free run reads and holds the run with `X` leaving quietly, it runs as from `s`, and it takes `X` off the running
+contexts of the record it finds. -/
+theorem x_localShared {ctx : Ctx} (unmarked : Unmarked ctx.program) (unoffered : Unoffered Registry.hooks ctx)
+    (silent : Unlistened ctx) {u : UnitKey} (unseeded : u ≠ .ofRoot .seed) (absorbs : Absorbs ctx u) {request : BeginRequest}
+    {header : Header} {payload : ActivityPayload} (plain : PlainHandler ctx request header payload) {home : ScopeOccurrenceId}
+    (continued : request.continuation = .compensation home) {type_ : String}
+    (typed : ctx.program.sourceType? request.element = some type_)
+    (schedule : ctx.program.options.branchSchedule = .orderInvariant) (batch : UnitKey) {K : RunKey} {s : State}
+    (run : XRun ctx u request type_ K s) (fresh : s.transitions.contains u = false) (stands : s.stands request.scope = true)
+    {r : RunRecord} (found : runOf K s = some r) (q : XQ ctx K request.scope r) :
+    LocalShared K (XRun ctx u request type_ K) (lift (unitRun Registry.hooks ctx (.signal u (.begin request) batch)))
+      (xFoot ctx u request home type_ s) (XQ ctx K request.scope) (xφ K request.scope) s := by
+  have opens : ∀ x : State, Opened u (opened u x) := fun x => by simp [Opened, opened]
+  have runs : ∀ {x : State} {r : RunRecord}, XRun ctx u request type_ K x → x.transitions.contains u = false →
+      x.stands request.scope = true → runOf K x = some r → XQ ctx K request.scope r →
+      lift (unitRun Registry.hooks ctx (.signal u (.begin request) batch)) x =
+        .ok (releaseOnly K request.scope (RunSquare.without (r.toRun K) request.scope)
+          (xPlain ctx u (.begin request) request type_ x), ()) := by
+    intro x r h fresh stands found q
+    have occ := (begun_stands (type_ := type_) plain continued (opens x) (opened_absent h.holds.absent)).1
+    have emptied : Emptied ctx.positionLe request.scope
+        ((begun request type_ (opened u x)).1.withoutRecord (begun request type_ (opened u x)).2.id) := by
+      rw [occ]; exact h.holds.emptied
+    have left := left_run ctx (r.toRun K) emptied
+    rw [withoutRecord_slots plain, key_toRun] at left
+    simp only [runOf] at found
+    rw [found, Option.map_some] at left
+    have advanced := RunSquare.advance_quiet ctx (r.toRun K).scope (r.toRun K).trigger
+      (Feature.Compensation.leaveContext ctx request.scope (r.toRun K)
+        ((begun request type_ (opened u x)).1.withoutRecord (begun request type_ (opened u x)).2.id))
+      (2 * (ctx.program.elements.length + request.scope.spine.level)) (RunSquare.without (r.toRun K) request.scope)
+      (by
+        rw [scope_toRun, trigger_toRun, show ({ scope := K.scope, trigger := K.trigger } : RunKey) = K from rfl, left,
+          Option.map_some]
+        rfl)
+      q.quiet q.live q.progress
+    have tidy := h.tidy
+    rw [lift, unitRun_handler h.rest unmarked unoffered silent unseeded fresh absorbs plain typed stands schedule h.lone h.idle
+      (h.held r found) q.going advanced
+      (by simpa [storeRun_eq, Feature.Compensation.leaveContext, Feature.Compensation.unhold, unholdRun_eq] using tidy.1)
+      (by simpa [storeRun_eq, Feature.Compensation.leaveContext, Feature.Compensation.unhold, unholdRun_eq] using tidy.2.1)
+      (by simpa [storeRun_eq, Feature.Compensation.leaveContext, Feature.Compensation.unhold, unholdRun_eq] using tidy.2.2)
+      batch, handlerRun_split, key_toRun]
+    rfl
+  intro s' run' agree ⟨r', found', q'⟩ t a ran
+  have agree' : ∀ c, (xFoot ctx u request home type_ s).reads c → c.Agree s s' := fun c reads =>
+    agree c reads (xFoot_unshared c reads)
+  have fresh' : s'.transitions.contains u = false := by
+    have := agree' (.transition u) (.inl (.inl (.inl (.inl (.inl (.inl (.inl .transition)))))))
+    simp only [Cell.Agree] at this
+    rw [← fresh, Std.ExtTreeMap.contains_eq_isSome_getElem?, Std.ExtTreeMap.contains_eq_isSome_getElem?, this]
+  have stands' : s'.stands request.scope = true := by
+    have := agree' (.scope request.scope) (.inr rfl)
+    simp only [Cell.Agree] at this
+    rw [← stands]
+    simp only [State.stands, State.scopeOf?, this]
+  rw [runs run fresh stands found q] at ran
+  cases ran
+  obtain ⟨p', ran', cells⟩ := x_local (sig := .begin request) plain continued run.holds s' run'.holds agree' _ ()
+    (xSteps_run ctx u (.begin request) request type_ s)
+  rw [xSteps_run] at ran'
+  cases ran'
+  have keyed : ∀ r : RunRecord, (RunSquare.without (r.toRun K) request.scope).key = K := fun r => by
+    simp [RunSquare.without, CompensationRun.key]
+  refine ⟨_, runs run' fresh' stands' found' q', fun c unshared => ⟨fun written before => ?_, fun unwritten => ?_⟩, ?_, ?_⟩
+  · exact (releaseOnly_unshared _ (keyed r) _ c unshared).symm.trans
+      (((cells c).1 written before).trans (releaseOnly_unshared _ (keyed r') _ c unshared))
+  · have kept := (cells c).2 unwritten
+    exact ⟨kept.1.trans (releaseOnly_unshared _ (keyed r) _ c unshared),
+      kept.2.trans (releaseOnly_unshared _ (keyed r') _ c unshared)⟩
+  · have := (ReadyUnit.storeOnly_run (RunSquare.without (r'.toRun K) request.scope)
+      ((xPlain ctx u (.begin request) request type_ s').unholdRun K request.scope)).1
+    rw [keyed] at this
+    rw [runOf, found', Option.map_some]
+    simpa [xφ, releaseOnly] using this
+  · have := (ReadyUnit.storeOnly_run (RunSquare.without (r'.toRun K) request.scope)
+      ((xPlain ctx u (.begin request) request type_ s').unholdRun K request.scope)).2
+    rw [keyed] at this
+    simpa [releaseOnly] using this
+
 end K5bStateSquare.HandlerUnit
 
 #print axioms K5bStateSquare.RunSquare.comp_square
@@ -1698,3 +1837,4 @@ end K5bStateSquare.HandlerUnit
 #print axioms K5bStateSquare.HandlerUnit.leaveScope_local
 #print axioms K5bStateSquare.HandlerUnit.begun_local
 #print axioms K5bStateSquare.HandlerUnit.x_local
+#print axioms K5bStateSquare.HandlerUnit.x_localShared
