@@ -1142,12 +1142,14 @@ def commitTable : List (Bool × Bool × Bool × Bool × Nat) :=
 #eval commitTable.length
 #eval commitTable
 
-/-! ## Part 7 (piece 3): RootY's survival, first link
+/-! ## Part 7 (piece 3): RootY's survival, the State-local links
 
-The shifted square's `y` is offered beside `x` at `c`; `x`, an idle check of the body scope `s`, queues the finish root
-`r` that completes the occurrence owning `s`. `y` survives `r` when `y` lies outside that occurrence's subtree. The first
-link: an idle scope (`WellFormed.busy`) holds no token, no begun occurrence and no child scope occurrence, so the subtree
-of the occurrence owning `s` is `s` alone, and any other offered unit lies outside it. -/
+The shifted square's `y` is offered beside `x` at `c`; `x`, the idle check of an instance scope, completes it in place
+and queues the finish root `r`, the `.complete` of the occurrence whose scope `M` held that instance (probe RootYWhere:
+on m12-two and root-mid, `x`'s scope lies strictly inside `r`'s subtree and `y` outside it, at every such pair). The
+links below are State-local: at a well-formed state where `M` is idle, `M`'s subtree is `M` alone (`idle_empty`,
+`within_idle`) and leaving `M` keeps every queued token (`leave_keeps_tokens`). That `M` is idle after `x` is the
+Multi-Instance feature's own fact (its `finish` queues `r` only once every instance ended); see the report. -/
 
 theorem idle_empty {program : Program} {s : State} (formed : Laws.State.WellFormed program s) {scope : ScopeOccurrenceId}
     (idle : s.idle scope = true) :
