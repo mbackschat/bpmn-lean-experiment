@@ -401,10 +401,18 @@ def Collects (ctx : Ctx) (occurrence : Occurrence) (state : State) (owned : Scop
   Feature.Compensation.ownedScope? ctx occurrence state = some owned ∧
     ∃ record ∈ state.slots.compensation.retained.values, owned.id = record.scope
 
+/-- What the scope occurrence `owned` a completing `occurrence` collects from is: its own, of its own element, no called
+instance's root, and a loop's body scope exactly where the element loops and the occurrence is no instance of it. -/
+def OwnsOwn (ctx : Ctx) (occurrence : Occurrence) (state : State) (owned : ScopeOccurrence) : Prop :=
+  state.scopeOf? owned.id = some owned ∧ owned.element = some occurrence.element ∧ owned.calledInstance = none ∧
+    (BodyScope state owned.id ↔
+      (((ctx.program.element? occurrence.element).bind (·.envelope?)).bind (·.multiInstance)).isSome = true ∧
+        Feature.Compensation.isInstance occurrence state = false)
+
 /-- **`Hooks.completed` keeps R** (`Feature.Compensation.completed`), given where the completing work's record goes and that
 the scope occurrence it owns is its own, each asked only of a completion that writes: one with a handler, or one that
 collects a record. Every other completion, a boundary's among them, which no element names, changes no record. `goes`
-speaks of the context Step builds: under another `ctx.scopeRole` an instance's record would go elsewhere. -/
+reads the role the state itself gives (`scopeRole`). -/
 theorem completed_placed {ctx : Ctx} (listed : Listed ctx.program) {occurrence : Occurrence} {state after : State}
     (indexed : Laws.State.RetainedIndexed state.slots.compensation)
     (placed : ∀ record ∈ state.slots.compensation.retained.values, Placed ctx.program state record)
@@ -412,8 +420,7 @@ theorem completed_placed {ctx : Ctx} (listed : Listed ctx.program) {occurrence :
       Feature.Compensation.placement ctx occurrence state = some (handler, target) →
         (handler.isSome = true ∨ ∃ owned, Collects ctx occurrence state owned) → GoesTo ctx.program state element target)
     (owns : ∀ owned, (Feature.Compensation.placement ctx occurrence state).isSome = true → Collects ctx occurrence state owned →
-      state.scopeOf? owned.id = some owned ∧ owned.element = some occurrence.element ∧ owned.calledInstance = none ∧
-        (((ctx.program.element? occurrence.element).bind (·.envelope?)).bind (·.multiInstance) = none → ¬ BodyScope state owned.id))
+      OwnsOwn ctx occurrence state owned)
     (ran : Feature.Compensation.completed ctx occurrence state = .ok after) :
     ∀ record ∈ after.slots.compensation.retained.values, Placed ctx.program after record := by
   have collects_exists : ∀ {owned}, Collects ctx occurrence state owned →
@@ -477,7 +484,11 @@ theorem completed_placed {ctx : Ctx} (listed : Listed ctx.program) {occurrence :
       cases has : element.envelope? with
       | none => rfl
       | some envelope => simpa [has] using first
-    obtain ⟨stands, ownElement, uncalled, notBody⟩ := owns owned (by rw [chosen]; rfl) collects
+    obtain ⟨stands, ownElement, uncalled, bodyIff⟩ := owns owned (by rw [chosen]; rfl) collects
+    have notBody : ((ctx.program.element? occurrence.element).bind (·.envelope?)).bind (·.multiInstance) = none →
+        ¬ BodyScope state owned.id := fun none_ isBody => by
+      have loops := (bodyIff.mp isBody).1
+      rw [none_] at loops; cases loops
     have goesTo' : CompletesAt ctx.program state element target := by
       refine goesTo.resolve_right fun ⟨_, loops, _⟩ => ?_
       simp only [found, Option.bind_some] at notLoop
@@ -631,5 +642,120 @@ theorem restored_placed (listed : Listed program) {s : State} {record begun : Co
     Placed program s begun ∧ ForestKept program begun := by
   obtain ⟨⟨child, _, kept, sameSubject, sameHandler⟩, scope, again⟩ := begunChildren_forest keyed forest member
   exact ⟨begun_placed listed found carries inList kept sameSubject sameHandler (scope ▸ stands) element unowned uncalled, again⟩
+
+/-- **A record that collects others keeps a forest**: it holds each flat, itself and what it keeps, so the rule holds at
+every depth where each collected record keeps a forest and lies under the new record as `KeptUnder` asks. -/
+theorem collected_forest {record : Compensable} {inner : List Compensable}
+    (apart : ((inner.flatMap Feature.Compensation.keptRecords).map (·.completion)).Nodup)
+    (children : record.children = Feature.Compensation.childRecords (inner.flatMap Feature.Compensation.keptRecords))
+    (lies : ∀ source ∈ inner, ∀ child : CompensableChild, child.subject = source.subject → child.handler = source.handler →
+      KeptUnder program record.subject record.handler child)
+    (forests : ∀ source ∈ inner, ForestKept program source) : ForestKept program record := by
+  have values : ∀ child, child ∈ record.children.values ↔
+      ∃ kept ∈ inner, child ∈ Feature.Compensation.keptRecords kept := fun child => by
+    rw [children, Laws.State.Keyed.values_eq, Laws.Compensation.childRecords_eq, Laws.State.Keyed.mem_ofList apart,
+      List.mem_flatMap]
+  intro child inside
+  obtain ⟨source, member, at_⟩ := (values child).mp inside
+  have below : ∀ kept ∈ source.children.values,
+      { kept with group := source.completion :: kept.group } ∈ record.children.values := fun kept keptIn =>
+    (values _).mpr ⟨source, member, List.mem_cons_of_mem _ (List.mem_map.mpr ⟨kept, keptIn, rfl⟩)⟩
+  rcases List.mem_cons.mp at_ with rfl | later
+  · exact ⟨fun _ => lies source member _ rfl rfl, fun deeper => absurd rfl deeper⟩
+  · obtain ⟨old, oldIn, rfl⟩ := List.mem_map.mp later
+    refine ⟨fun none_ => (List.cons_ne_nil _ _ none_).elim, fun _ => ?_⟩
+    by_cases direct : old.group = []
+    · exact ⟨_, ⟨(values _).mpr ⟨source, member, List.mem_cons_self ..⟩, by simp [direct]⟩,
+        ((forests source member old oldIn).1 direct).congr rfl rfl⟩
+    · obtain ⟨holder, ⟨holderIn, within⟩, kept⟩ := (forests source member old oldIn).2 direct
+      exact ⟨_, ⟨below holder holderIn, by simp [within]⟩, kept.congr rfl rfl⟩
+
+/-- **`Hooks.completed` keeps the forest rule** (`Feature.Compensation.completed`): every record retained after a
+completion keeps a forest, given that every one retained before did, that the retained records' positions are apart, and
+what the owned scope occurrence is (`OwnsOwn`). -/
+theorem completed_forest {ctx : Ctx} {occurrence : Occurrence} {state after : State}
+    (indexed : Laws.State.RetainedIndexed state.slots.compensation)
+    (apart : ((state.slots.compensation.retained.values.flatMap Feature.Compensation.keptRecords).map (·.completion)).Nodup)
+    (placed : ∀ record ∈ state.slots.compensation.retained.values, Placed ctx.program state record)
+    (forests : ∀ record ∈ state.slots.compensation.retained.values, ForestKept ctx.program record)
+    (owns : ∀ owned, (Feature.Compensation.placement ctx occurrence state).isSome = true → Collects ctx occurrence state owned →
+      OwnsOwn ctx occurrence state owned)
+    (ran : Feature.Compensation.completed ctx occurrence state = .ok after) :
+    ∀ record ∈ after.slots.compensation.retained.values, ForestKept ctx.program record := by
+  have old : ∀ {taken : List Issue} {record : Compensable},
+      record ∈ (state.slots.compensation.retained.without taken).values → record ∈ state.slots.compensation.retained.values := by
+    intro taken record member
+    obtain ⟨k, at_⟩ := Laws.State.Keyed.mem_values_iff.mp member
+    rw [Laws.State.without_getElem?] at at_
+    split at at_
+    · cases at_
+    · exact Laws.State.Keyed.mem_values_iff.mpr ⟨k, at_⟩
+  rcases Laws.Compensation.completed_spec indexed ran with ⟨_, rfl⟩ | ⟨handler, target, inner, chosen, perm, isInner, rest⟩
+  · exact forests
+  rcases rest with ⟨_, rfl⟩ | ⟨made, retains, subject, _, _, _, children, rfl⟩
+  · intro record member
+    rw [Laws.State.retain_eq] at member
+    rcases Laws.Compensation.mem_adding member with stayed | moved
+    · exact forests record (old stayed)
+    · obtain ⟨source, inside, rfl⟩ := List.mem_map.mp moved
+      exact forests source ((isInner source).mp inside).1
+  · intro record member
+    rw [Laws.State.retain_eq, Laws.State.issuePosition_eq] at member
+    rcases Laws.Compensation.mem_adding member with stayed | new
+    · exact forests record (old stayed)
+    obtain rfl := List.mem_singleton.mp new
+    refine collected_forest ?_ children ?_ fun source inside => forests source ((isInner source).mp inside).1
+    · have part : ((state.slots.compensation.retained.values.filter fun record =>
+          (Feature.Compensation.ownedScope? ctx occurrence state).any (·.id == record.scope)).flatMap
+            Feature.Compensation.keptRecords).Sublist
+          (state.slots.compensation.retained.values.flatMap Feature.Compensation.keptRecords) := by
+        generalize state.slots.compensation.retained.values = all
+        induction all with
+        | nil => exact .slnil
+        | cons first rest more =>
+          simp only [List.filter_cons, List.flatMap_cons]
+          split
+          · exact (List.Sublist.refl _).append more
+          · exact more.trans (List.sublist_append_right _ _)
+      exact ((perm.flatMap_right _).map _).nodup_iff.mpr (apart.sublist (part.map _))
+    · intro source inside child sameSubject sameHandler
+      obtain ⟨kept, owned, isOwned, at_⟩ := (isInner source).mp inside
+      have isScope := (Laws.Compensation.ownedScope_spec owned isOwned).2.2
+      obtain ⟨stands, ownElement, uncalled, bodyIff⟩ := owns owned (by rw [chosen]; rfl) ⟨isOwned, source, kept, at_⟩
+      have carries : record.handler = handler := retains.2.2
+      rw [subject]
+      by_cases isBody : BodyScope state owned.id
+      · obtain ⟨loops, plain⟩ := bodyIff.mp isBody
+        have bare : handler = none := by
+          have at_ := chosen
+          unfold Feature.Compensation.placement at at_
+          simp only [plain, loops, isScope, Bool.and_self, Bool.false_eq_true, ite_true, ite_false] at at_
+          repeat' split at at_
+          all_goals first
+            | exact (Prod.mk.inj (Option.some.inj at_)).1.symm
+            | cases at_
+        rw [carries, bare]
+        exact body_kept (placed source kept) (at_ ▸ isBody) (at_ ▸ stands) ownElement sameSubject sameHandler
+      · rw [carries]
+        refine scope_kept (placed source kept) (at_ ▸ isBody) (at_ ▸ stands) ownElement
+          (by rw [(Laws.Compensation.ownedScope_spec owned isOwned).2.1]; rfl) uncalled ?_ sameSubject sameHandler
+        intro none_ element found
+        have first : (element.envelope?.bind (·.compensationHandlers.head?)) = none := by
+          have at_ := chosen
+          unfold Feature.Compensation.placement at at_
+          have notLoop : ¬ ((((ctx.program.element? occurrence.element).bind (·.envelope?)).bind (·.multiInstance)).isSome = true ∧
+              Feature.Compensation.isInstance occurrence state = false) := fun both => isBody (bodyIff.mpr both)
+          simp only [found, Option.bind_some] at at_ notLoop
+          repeat' split at at_
+          all_goals first
+            | exact (Prod.mk.inj (Option.some.inj at_)).1.trans none_
+            | (cases at_; done)
+            | (rename_i both
+               exact absurd ⟨((Bool.and_eq_true _ _).mp both).1,
+                 by simpa using ‹¬ Feature.Compensation.isInstance occurrence state = true›⟩ notLoop)
+        unfold handlersOf
+        cases has : element.envelope? with
+        | none => rfl
+        | some envelope => simpa [has] using first
 
 end K5b.Retention
