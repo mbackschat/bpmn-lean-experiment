@@ -4,7 +4,7 @@
 // its holder's subject, as HandedUp says, or is an instance of its holder's loop group.
 // Controls, each of which must fail: WITHOUT=context drops HandlerContext from both, WITHOUT=mark reads it from the mark
 // alone, WITHOUT=group drops the loop group from `kept`, CORRUPT=subject evaluates records under a subject no program has,
-// CORRUPT=group cuts a loop group's instances out from above their kept records (and holds with WITHOUT=bare, which drops
+// CORRUPT=parent reads the completed work one level too far out, CORRUPT=group cuts a loop group's instances out from above their kept records (and holds with WITHOUT=bare, which drops
 // the clause that catches it).
 import fs from "node:fs"; import path from "node:path"; import {createHash} from "node:crypto";
 const here="/private/tmp/claude-501/s/905839234664/scratchpad/a2/"; const kd=here+"rev5/"+(process.env.KD??"kd")+"/"; const without=process.env.WITHOUT??""; const corrupt=process.env.CORRUPT??"";
@@ -49,7 +49,13 @@ for(const d of process.argv.slice(2)) for(const f of fs.readdirSync(d).filter(x=
       const V=view(s); const recs=orderedValues(s.slots.compensation.retained) as any[];
       for(const id of visibleScopes(ctx,s,scope)){ add("V: scopes seen"); const h=V.scopes.get(id); if(h===undefined) continue; const n=recs.some(x=>x.scope===id)?"with":"without"; if(V.bodyScope(h)) fail("V: body scope seen",f); if(V.handlerContext(h)) fail(`V: handler context seen, ${n} records`,f);
         for(const l of holds(h)){ if(l===null&&level===null&&processOf(T)!==V.declaredProcess(h)) fail("V: another process",f); if(!(l===T||l===level||(l!==null&&passed.includes(l)))) fail(`V: level neither the throw's nor passed, ${n} records`,f); else add("V: levels as stated"); } } };
-    const w:any={}; for(const [k,fn] of Object.entries(hooks as any)) w[k]=typeof fn==="function"?(...a:any[])=>{ const was=at; at="input of "+k; a.forEach(placed); if(k==="compensate") seen(a[0],a[1],a[3],a[6]); const q=(fn as any)(...a); at="result of "+k; if(q?.ok) (Array.isArray(q.value)?q.value:[q.value]).forEach(placed); at=was; return q; }:fn;
+    // `CompletesAt` at every `completed` that writes a record: where the completed work, or its body's scope, stands.
+    const completes=(occ:any,before:any,after:any)=>{ const old=new Map((orderedValues(before.slots.compensation.retained) as any[]).map(x=>[J(x.completion),x.scope])); const V=view(before); const E=occ.element as string;
+      for(const t of new Set((orderedValues(after.slots.compensation.retained) as any[]).filter(x=>old.get(J(x.completion))!==x.scope).map(x=>x.scope))){ const h=V.scopes.get(t); add("C: completions that retain");
+        if(h===undefined){fail("C: no scope",f);continue;} if(V.bodyScope(h)){ if(h.element===E) add("C: an instance's record to its body"); else fail("C: another element's record to a body",f); continue; }
+        const up=corrupt==="parent"&&parent(E)!==null?parent(parent(E)!):parent(E);
+        if(holds(h).some(l=>l===up&&(l!==null||processOf(E)===V.declaredProcess(h)))) add("C: at the level of its parent"); else if(V.handlerContext(h)) add("C: in a handler context"); else fail("C: the completed work stands elsewhere",f); } };
+    const w:any={}; for(const [k,fn] of Object.entries(hooks as any)) w[k]=typeof fn==="function"?(...a:any[])=>{ const was=at; at="input of "+k; a.forEach(placed); if(k==="compensate") seen(a[0],a[1],a[3],a[6]); const q=(fn as any)(...a); if(k==="completed"&&q?.ok) completes(a[1],a[2],q.value); at="result of "+k; if(q?.ok) (Array.isArray(q.value)?q.value:[q.value]).forEach(placed); at=was; return q; }:fn;
     let budget=Number(process.env.BUDGET??40); const go=(s:any,st:any,depth:number)=>{ if(budget--<=0) return; const o=step(w,p,s,stimuliFromJson({stimuli:[st]},"s")[0][1]); if(!o.ok){add("commands refused");return;} add("commands"); placed(o.value); if(depth>11) return;
       for(const wt of hostView(p,o.value).openWaits){ if(wt.view.input!=="command"&&wt.view.userTask===null) continue; go(o.value,{kind:"command",commandId:"c",occurrence:referenceJson(wt.id),action:{kind:"completeUserTask",values:[]}},depth+1); } };
     go(null,{kind:"start",commandId:"s",instanceId:"I",variables:[{name:"items",value:{kind:"stringList",value:["a","b"]}}]},0); } }

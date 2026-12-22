@@ -253,6 +253,64 @@ theorem scope_kept {s : State} {record : Compensable} {child : CompensableChild}
     | context _ _ unowned => rw [unowned] at owned; cases owned
     | group _ unowned => rw [unowned] at owned; cases owned
 
+/-- Where the work of `element` stands when it completes, or an instance's body scope the instance's record goes to: in no
+loop's body scope, and at the level its IL parent names, or in a boundary handler's context. This is the one fact about
+placement that retaining a completion's record needs; `Laws.State.LiesIn` does not give it, since its `self` and `below`
+cases also admit places no completion has. -/
+def CompletesAt (program : Program) (s : State) (element : Element) (scope : ScopeOccurrenceId) : Prop :=
+  ¬ BodyScope s scope ∧ (HandlerContext program s scope ∨
+    ∃ holder level, s.scopeOf? scope = some holder ∧ HoldsLevel program holder level ∧ element.header.parent = level ∧
+      (level = none → element ∈ declaredAt program s scope))
+
+/-- **The record a completion makes satisfies R** where the completed work stands. -/
+theorem made_placed {s : State} {record : Compensable} {subject : Element} (found : program.element? record.subject = some subject)
+    (lists : ∀ id, record.handler = some id → id ∈ handlersOf subject) (stands : CompletesAt program s subject record.scope) :
+    Placed program s record := by
+  obtain ⟨notBody, place⟩ := stands
+  refine ⟨subject, found, lists, fun body => absurd body notBody, ?_⟩
+  rcases place with context | ⟨holder, level, at_, holds, parent, process⟩
+  · exact .inr (.inl context)
+  · exact .inr (.inr ⟨holder, level, at_, holds, parent ▸ .here, fun none_ =>
+      ⟨subject, .inl ⟨parent.trans none_, rfl⟩, process none_⟩⟩)
+
+/-- What reaches `level` from where a handlerless Scope lies also does from anywhere below it that reaches the Scope. -/
+theorem handed_trans {level : Option ElementId} {id : ElementId} {scope : Element} (found : program.element? id = some scope)
+    (bare : handlersOf scope = []) (reaches : HandedUp program level scope.header.parent) {parent : Option ElementId}
+    (up : HandedUp program (some id) parent) : HandedUp program level parent := by
+  generalize at_ : some id = from_ at up
+  induction up with
+  | here => subst at_; exact .up found bare reaches
+  | up foundScope empty _ ih => exact .up foundScope empty ih
+
+/-- **A handlerless Scope hands its records on where R wants them**: a record that stood in the scope occurrence the
+completing Scope owned satisfies R once moved to where the Scope stood. -/
+theorem moved_placed {s after : State} {record moved : Compensable} {scope : Element} {holder : ScopeOccurrence}
+    (listed : Listed program) (placed : Placed program s record) (notBody : ¬ BodyScope s record.scope)
+    (stood : s.scopeOf? record.scope = some holder) (element : holder.element = some scope.header.id)
+    (owned : holder.occurrence.isSome = true) (uncalled : holder.calledInstance = none)
+    (found : program.element? scope.header.id = some scope) (bare : handlersOf scope = [])
+    (stands : CompletesAt program after scope moved.scope) (sameSubject : moved.subject = record.subject)
+    (sameHandler : moved.handler = record.handler) : Placed program after moved := by
+  obtain ⟨subject, foundSubject, lists, _, place⟩ := placed
+  obtain ⟨notBody', place'⟩ := stands
+  refine ⟨subject, sameSubject ▸ foundSubject, fun id same => lists id (sameHandler ▸ same), fun body => absurd body notBody', ?_⟩
+  have inner : HandedUp program (some scope.header.id) subject.header.parent := by
+    rcases place with body | ⟨other, _, stood', _, _, unowned, _⟩ | ⟨other, level, stood', holds, handed, _⟩
+    · exact absurd body notBody
+    · cases stood.symm.trans stood'; rw [unowned] at owned; cases owned
+    · cases stood.symm.trans stood'
+      cases holds with
+      | root none_ => rw [none_] at element; cases element
+      | called isCalled => rw [uncalled] at isCalled; cases isCalled
+      | own own_ _ _ => cases own_.symm.trans element; exact handed
+      | context _ _ unowned => rw [unowned] at owned; cases owned
+      | group _ unowned => rw [unowned] at owned; cases owned
+  rcases place' with context | ⟨target, level, at_, holds, parent, process⟩
+  · exact .inr (.inl context)
+  refine .inr (.inr ⟨target, level, at_, holds, handed_trans found bare (parent ▸ .here) inner, fun none_ => ?_⟩)
+  have foundSelf : program.element? subject.header.id = some subject := by rw [listed.named _ _ foundSubject]; exact foundSubject
+  exact ⟨scope, .inr ⟨⟨handed_within inner _ rfl _ _ foundSelf rfl, found⟩, parent.trans none_⟩, process none_⟩
+
 /-- **A group keeps the throw's reach**: what reaches a level from where a group's subject lies also does from where a
 child kept directly under that group lies, so the nested run takes under the throw only what the law lets it. -/
 theorem group_handed {level : Option ElementId} {holder : ElementId} {element subject : Element} {child : CompensableChild}
