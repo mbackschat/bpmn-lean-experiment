@@ -1,6 +1,6 @@
 # A Compensation throw whose Event Sub-Process is interrupted
 
-This directory asks what becomes of a running compensation handler when the scope of the throw that started it is interrupted. The [model](nested-esp.bpmn) is project-authored MIT source for the `cibseven-2.2.0` profile; every schedule is answer-free and CIB Seven `2.2.0` supplies the retained answer.
+This directory serves [PC-COMPENSATION-02](../../../docs/PRACTICAL-CIB7-COVERAGE-TARGET.md#delivery-task-list). It asks what becomes of a running compensation handler when the scope of the throw that started it is interrupted. The [model](nested-esp.bpmn) is project-authored MIT source for the `cibseven-2.2.0` profile; every schedule is answer-free and CIB Seven `2.2.0` supplies the retained answer.
 
 ## Model
 
