@@ -488,7 +488,7 @@ def mappedErrorOutputs (write : Ctx → ScopeOccurrenceId → List (String × Va
 
 /-- Raise the business Error `code` from the effect `item`: `variables` written outward from it first, as CIB sets an
 external task worker's report before it raises a matching error definition (`ExternalTaskEntity.java:402-417`,
-`:519-530`, R-N3 E2), then `patch`, the values the Activity holds as it raises, which its frame or instance carries to the
+`:519-530`, R-N3 E2) or the Error the worker names (`:424-441`), then `patch`, the values the Activity holds as it raises, which its frame or instance carries to the
 Error path (`Origin.patch`) and one without them writes beside it (`raisedLocals`). Both writes apply at once through
 `write` (`Data.writeOutputs`) and ride on the raise (`State.raiseCarrying`), offered where its catcher begins: CIB
 delays their variable events on the instance (`PvmExecutionImpl.java:1999-2012`) and dispatches them only at the
@@ -645,7 +645,9 @@ def effectResult (apply : Ctx → ScopeOccurrenceId → (Unit → Except Failure
     .ok (installed.signal (effectCompletion place rule item.id.occurrence shown rest))
   | .businessFailure code message patch => do
     admitValues ctx.program.options.bounds (patch.map (·.2))
-    raiseFrom write ctx item place code message [] patch state
+    -- A worker's Error writes the variables reported with it outward too (`ExternalTaskEntity.java:434-437`).
+    let (variables, held) := if external && rule == .activityLocals then (patch, []) else ([], patch)
+    raiseFrom write ctx item place code message variables held state
   -- A worker's failure report writes its variables, then its locals, where a success would, but its task stays and no
   -- Conditional item is offered the writes (`Writer.offered`); it stores its message and sets the task's retries to its
   -- absolute count, opening the incident at 0 (`ExternalTaskEntity.java:402-422`, `:443-453`; R-N3 E3, E4, E7).

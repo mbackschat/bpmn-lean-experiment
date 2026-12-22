@@ -856,7 +856,9 @@ export function effectResult(
     case EffectOutcomeTag.BusinessFailure: {
       const admitted = admitValues(ctx.program.options.bounds, outcome.outputs.map(([, value]) => value));
       if (!admitted.ok) return failedWith(admitted.failure);
-      return raiseFrom(write, ctx, item, place, outcome.code, outcome.message, [], outcome.outputs, state);
+      // A worker's Error writes the variables reported with it outward too (`ExternalTaskEntity.java:434-437`).
+      const [variables, held] = external && rule === LocalValues.ActivityLocals ? [outcome.outputs, []] : [[], outcome.outputs];
+      return raiseFrom(write, ctx, item, place, outcome.code, outcome.message, variables, held, state);
     }
     case EffectOutcomeTag.TechnicalFailure:
       if (outcome.worker !== null) {

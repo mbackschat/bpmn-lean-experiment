@@ -143,7 +143,24 @@ test("a business Error's values are locals its scope's outputs read where the th
 });
 
 test("a business Error's values end with the thrower's frame", () => {
-  assert.deepEqual(run(guarded(inner(externalWork()), [], direct), failure()), { ok: false, failure: { tag: "rolledBack", code: "unknown-variable" } });
+  const mapped = { inputs: [mapping("order", literalValue({ kind: "string", value: "A-17" }))] };
+  assert.deepEqual(run(guarded(inner(serviceWork(), mapped), [], direct), failure()), { ok: false, failure: { tag: "rolledBack", code: "unknown-variable" } });
+});
+
+// CIB sets the variables a worker reports with a BPMN Error through `setVariables` before it looks for the catcher
+// (`ExternalTaskEntity.java:424-441`; its own `ExternalTaskServiceTest#testHandleBpmnErrorPassVariablesBoundryEvent`).
+test("the variables of a worker's BPMN Error outlive its task, caught there, further out or nowhere, beside another path too", () => {
+  const outside = run(guarded(inner(externalWork()), [], direct), failure());
+  assert.deepEqual(waiting(outside), ["R"]);
+  assert.deepEqual(held(outside), { process: ["receipt", "seen"] });
+  const own = run(chain([activity("T", externalWork(), { boundaries: [boundary("B", errorTrigger({ code: "FAIL" }))] }), userTask("N")], "none",
+    parts({ elements: [userTask("R"), end("RE")], flows: [flow("b1", "B", "R"), flow("b2", "R", "RE")] })), failure());
+  assert.deepEqual(waiting(own), ["R"]);
+  assert.deepEqual(held(own), { process: ["receipt"] });
+  assert.deepEqual(held(run(chain([activity("T", externalWork())], "none"), failure())), { process: ["receipt"] });
+  const beside = run(forked(activity("T", externalWork())), failure());
+  assert.deepEqual(waiting(beside), ["W"]);
+  assert.deepEqual(held(beside), { process: ["receipt"] });
 });
 
 test("an uncaught business Error leaves its values on the last path and drops them beside another", () => {
