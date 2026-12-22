@@ -74,6 +74,7 @@ theorem issuer_wellFormed {s : State} (formed : WellFormed program s) (unit : Un
   roles := formed.roles, bodyRoles := formed.bodyRoles
   itemRoles := by unfold ItemRoles; rw [sameItems]; exact formed.itemRoles
   sited := formed.sited.shrink (fun _ member => items_same member rfl) fun _ member => member
+  innerStarted := formed.innerStarted
   stagedItems := formed.stagedItems.shrink (fun _ member => member) fun _ member => items_same member rfl
   startsPlaced := formed.startsPlaced.congr rfl rfl fun _ member => items_same member rfl
   instancesStand := formed.instancesStand.congr rfl rfl

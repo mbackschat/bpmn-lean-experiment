@@ -344,6 +344,7 @@ theorem Enters.wellFormed {s after : State} {entry : ScopeOccurrence} {locals : 
       enters.marks (fun request queued => formed.covered.begins request ((queuedEq request).mp queued)) countedEq
       enters.compensationMarks (Nat.le_of_eq enters.nextOrder.symm),
     formed.sited.shrink (fun _ member => enters.items ▸ member) fun _ member => hOcc ▸ member,
+    fun request queued => (formed.innerStarted request ((queuedEq request).mp queued)).mono fun _ member _ => hOcc ▸ member,
     formed.stagedItems.shrink (fun _ member => hOcc ▸ member) fun _ member => enters.items ▸ member,
     fun item member site => by
       have old := enters.items ▸ member
@@ -797,6 +798,10 @@ theorem deferBegins_wellFormed {s : State} (formed : WellFormed program s) {requ
   roles := formed.roles, bodyRoles := formed.bodyRoles
   itemRoles := (fun item member => formed.itemRoles item (items_same member rfl))
   sited := formed.sited.shrink (fun _ member => items_same member rfl) fun _ member => member
+  innerStarted := fun request named => by
+    rcases queued request named with old | new
+    · exact formed.innerStarted request old
+    · exact fun id inside => absurd (List.mem_append_right _ inside) (nameless request new id)
   stagedItems := formed.stagedItems.shrink (fun _ member => member) fun _ member => items_same member rfl
   startsPlaced := formed.startsPlaced.congr rfl rfl fun _ member => items_same member rfl, instancesStand := formed.instancesStand.congr rfl rfl
   exits := formed.exits.same rfl rfl rfl, resumesEvent := formed.resumesEvent.same rfl rfl

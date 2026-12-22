@@ -349,7 +349,7 @@ theorem rekind_wellFormed {s : State} (formed : WellFormed program s) {change : 
     formed.holders, formed.registryCompact, formed.retainedIn, formed.resumes, reach, formed.called, (by unfold RefsIndexed; rw [keys]; exact formed.refs), formed.triggers, formed.parkedTargets, formed.parkedArrived, formed.parkedIndexed, formed.rounds, formed.queues,
     formed.covered.reitem (reachIn := index) (reporting := reported) fun item member => by
       obtain ⟨old, inside, rfl⟩ := back item member
-      rw [kept old]; exact ⟨old, inside, rfl, rfl, by simp [openItem_attachedTo_def]⟩, ?sited, ?stagedItems, ?startsPlaced, ?instancesStand, formed.exits.same rfl rfl rfl,
+      rw [kept old]; exact ⟨old, inside, rfl, rfl, by simp [openItem_attachedTo_def]⟩, ?sited, formed.innerStarted, ?stagedItems, ?startsPlaced, ?instancesStand, formed.exits.same rfl rfl rfl,
       formed.resumesEvent.same rfl rfl⟩
   case startsPlaced =>
     intro item member site
@@ -496,7 +496,9 @@ theorem signal_wellFormed {s : State} {signal : Signal} (formed : WellFormed pro
     (covers : ∀ request, signal = .begin request → BeginCovered s request)
     (exits : ∀ scope, ExitsAt signal scope → ExitLevel s scope)
     (resumed : SignalResumeEvent program signal := by
-      exact Kernel.Laws.State.SignalResumeEvent.of_ne fun _ _ _ _ _ same => by cases same) :
+      exact Kernel.Laws.State.SignalResumeEvent.of_ne fun _ _ _ _ _ same => by cases same)
+    (starts : ∀ request, signal = .begin request → InnerStarted program s request := by
+      exact fun _ same => by cases same <;> exact Kernel.Laws.State.InnerStarted.none rfl) :
     WellFormed program (s.signal signal) := by
   rw [signal_eq] at *
   have keys : key { s with batchSignals := s.batchSignals ++ [signal] } = key s :=
@@ -547,6 +549,12 @@ theorem signal_wellFormed {s : State} {signal : Signal} (formed : WellFormed pro
   bodyRoles := formed.bodyRoles
   itemRoles := by unfold ItemRoles; rw [sameItems]; exact formed.itemRoles
   sited := formed.sited.shrink (fun _ member => items_same member rfl) fun _ member => member
+  innerStarted := fun request queued => by
+    rcases queued with signal' | token
+    · rcases List.mem_append.mp (allSignals_append s _ ▸ signal') with old | new
+      · exact formed.innerStarted request (.inl old)
+      · exact starts request (List.mem_singleton.mp new).symm
+    · exact formed.innerStarted request (.inr token)
   stagedItems := formed.stagedItems.shrink (fun _ member => member) fun _ member => items_same member rfl
   startsPlaced := formed.startsPlaced.congr rfl rfl fun _ member => items_same member rfl
   instancesStand := formed.instancesStand.congr rfl rfl, exits := exitsAfter, resumesEvent := resumesAfter
@@ -772,6 +780,7 @@ theorem slots_wellFormed {s t : State} (formed : WellFormed program s) (settled 
   bodyRoles := formed.bodyRoles
   itemRoles := by unfold ItemRoles; rw [sameItems]; exact formed.itemRoles
   sited := formed.sited.shrink (fun _ member => items_same member rfl) fun _ member => member
+  innerStarted := formed.innerStarted
   stagedItems := formed.stagedItems.shrink (fun _ member => member) fun _ member => items_same member rfl
   raises := formed.raises.same rfl rfl rfl rfl rfl rfl
   issuer := formed.issuer.same rfl rfl rfl rfl
@@ -862,6 +871,7 @@ theorem emit_wellFormed {s : State} (formed : WellFormed program s) (flows : Lis
     formed.covered.within (.same rfl) rfl (fun _ member => member) (fun _ member => items_same member rfl) (.refl _)
       (.of_same rfl rfl (.refl _)) (.of_same rfl rfl rfl (.refl _)) queuedOld fun _ => id,
     formed.sited.shrink (fun _ member => items_same member rfl) fun _ member => member,
+    fun request queued => formed.innerStarted request (queuedOld request queued),
     formed.stagedItems.shrink (fun _ member => member) fun _ member => items_same member rfl,
     formed.startsPlaced.congr rfl rfl fun _ member => items_same member rfl, formed.instancesStand.congr rfl rfl,
     formed.exits.same rfl rfl rfl, formed.resumesEvent.same rfl rfl⟩

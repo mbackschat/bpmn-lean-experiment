@@ -231,7 +231,7 @@ theorem subscriptionsOps : Laws.Subscriptions.SubscriptionsOps program (Laws.Sta
     rw [kind, Laws.State.job_untimed] at timed
     cases timed
   occur _ _ _ _ _ formed _ _ _ _ := queue_wellFormed formed trivial
-  insideBegin state item element writes _ formed member site start _ := by
+  insideBegin state item element writes _ formed member site start _ under := by
     obtain ⟨closed, fired⟩ := Laws.State.closeItem_fired formed member
     have hosted : Laws.State.WellFormed program ((state.closeItem item.id).withdrawHost item.scope) ∧
         Laws.State.Fired program ((state.closeItem item.id).withdrawHost item.scope) item := by
@@ -240,7 +240,7 @@ theorem subscriptionsOps : Laws.Subscriptions.SubscriptionsOps program (Laws.Sta
       · exact ⟨Laws.State.disarm_wellFormed closed host, Laws.State.disarm_fired fired host⟩
     obtain ⟨withdrawn, kept⟩ := Laws.State.withdrawInside_fired hosted.1 hosted.2 item.scope
     obtain ⟨withdrawn, kept⟩ := Laws.State.withdrawHeld_fired withdrawn kept item.scope
-    exact fired_begin withdrawn kept site start element writes
+    exact fired_begin withdrawn kept site start element writes under
   insideStand state item _ _ _ formed member _ _ := by
     obtain ⟨closed, fired⟩ := Laws.State.closeItem_fired formed member
     have hosted : Laws.State.WellFormed program ((state.closeItem item.id).withdrawHost item.scope) ∧
@@ -251,10 +251,10 @@ theorem subscriptionsOps : Laws.Subscriptions.SubscriptionsOps program (Laws.Sta
     obtain ⟨withdrawn, kept⟩ := Laws.State.withdrawInside_fired hosted.1 hosted.2 item.scope
     obtain ⟨withdrawn, kept⟩ := Laws.State.withdrawHeld_fired withdrawn kept item.scope
     exact bareBegin_wellFormed withdrawn rfl kept.1 .flow
-  closeBegin _ _ element writes _ formed member site start _ :=
+  closeBegin _ _ element writes _ formed member site start _ under :=
     have ⟨closed, fired⟩ := Laws.State.closeItem_fired formed member
-    fired_begin closed fired site start element writes
-  reopenBegin _ item detail element writes _ formed member timed site start reservable repeatable _ := by
+    fired_begin closed fired site start element writes under
+  reopenBegin _ item detail element writes _ formed member timed site start reservable repeatable _ under := by
     have role : item.site.role = .element := by rw [site, Laws.State.role_start]
     obtain ⟨closed, fired⟩ := Laws.State.closeItem_fired formed member
     have sited := Laws.State.timer_sited detail (.inl reservable) fun _ => repeatable
@@ -262,7 +262,7 @@ theorem subscriptionsOps : Laws.Subscriptions.SubscriptionsOps program (Laws.Sta
       (fired_hangs formed member) (Laws.State.triggers_await.1 detail) sited.1 sited.2
       (fun _ => .inl ⟨role, reservable⟩)
       (Laws.State.SiteFits.rekindTimer (formed.sited item member).2.2.2 timed detail)
-    exact fired_begin reopened kept site start element writes
+    exact fired_begin reopened kept site start element writes under
   bareBegin _ item _ _ _ formed member _ := bareBegin_wellFormed formed rfl (formed.owned.itemScopes item member) .flow
   jobRelease _ _ _ formed member site present named first := released_wellFormed formed member site present named first
   jobBegin _ item _ formed member site _ :=

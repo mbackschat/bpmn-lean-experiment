@@ -144,6 +144,8 @@ theorem initial_wellFormed (instanceId : String) (variables : List (String × Va
   itemRoles := by simp only [ItemRoles, initial_eq, itemList_empty, List.not_mem_nil, occurrences_eq,
       occurrenceList_empty, false_implies, implies_true]
   sited := by simp only [ItemsSited, initial_eq, itemList_empty, List.not_mem_nil, false_implies, implies_true]
+  innerStarted := fun _ _ _ _ _ member _ => by
+    simp only [initial_eq, occurrences_eq, occurrenceList_empty, List.not_mem_nil] at member
   stagedItems := by simp only [StagedItems, initial_eq, itemList_empty, List.not_mem_nil, false_implies, implies_true]
   startsPlaced := by simp only [StartsPlaced, initial_eq, itemList_empty, List.not_mem_nil, false_implies, implies_true]
   instancesStand := fun k v found => by

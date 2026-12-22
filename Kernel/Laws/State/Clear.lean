@@ -305,6 +305,8 @@ theorem Cleared.wellFormed {before after : State} {scope : ScopeOccurrenceId} {k
   · exact covered
   · exact formed.sited.shrink (fun _ member => cleared.openItemsSub.items member)
       fun _ member => cleared.occurrencesSublist.subset member
+  · exact fun request queued => (formed.innerStarted request (queued.shrink (fun _ member => cleared.signals ▸ member)
+      (fun _ member => cleared.tokensSublist.subset member))).mono fun _ member _ => cleared.occurrencesSublist.subset member
   · exact formed.stagedItems.shrink (fun _ member => cleared.occurrencesSublist.subset member)
       fun _ member => cleared.openItemsSub.items member
   · intro item member site
@@ -388,7 +390,7 @@ theorem Prunes.wellFormed {before after : State} (formed : WellFormed program be
   refine ⟨?issued, ?distinct, ?startedOnce, ?activations, ?reservations, ?owned, ?rooted,
     ?failure, ?queue, ?counted, ?occurrencesCounted, ?ownedBelow, ?claimed, ?settled, ?attachedReserved, ?typed,
     ?worked, ?roles, ?raises, ?bodyRoles, ?itemRoles, ?issuer, ?busy, ?busyCompact, ?indexes, ?tokensIn, ?owners, ?attached, ?elements, ?holders, ?registryCompact,
-    ?retainedIn, ?resumes, ?reach, ?called, ?refs, ?triggers, ?parkedTargets, ?parkedArrived, ?parkedIndexed, ?rounds, ?queues, ?covered, ?sited, ?stagedItems, ?startsPlaced, ?instancesStand, ?exits, ?resumesEvent⟩
+    ?retainedIn, ?resumes, ?reach, ?called, ?refs, ?triggers, ?parkedTargets, ?parkedArrived, ?parkedIndexed, ?rounds, ?queues, ?covered, ?sited, ?innerStarted, ?stagedItems, ?startsPlaced, ?instancesStand, ?exits, ?resumesEvent⟩
   case queues =>
     exact formed.queues.kept (fun _ inside => prunes.queued ▸ inside) (fun _ inside => prunes.queuedSignals ▸ inside)
       (fun _ inside => prunes.outboxes ▸ inside) fun _ held => prunes.transitions ▸ held
@@ -480,6 +482,8 @@ theorem Prunes.wellFormed {before after : State} (formed : WellFormed program be
   case bodyRoles => exact formed.bodyRoles.shrink fun _ member => kept member
   case itemRoles => exact formed.itemRoles.shrink (fun _ member => items member) fun _ member => kept member
   case sited => exact formed.sited.shrink (fun _ member => items member) fun _ member => kept member
+  case innerStarted => exact fun request queued => (formed.innerStarted request (queued.shrink
+    (fun _ member => prunes.signals ▸ member) (fun _ member => prunes.tokens ▸ member))).mono fun _ member _ => kept member
   case stagedItems => exact formed.stagedItems.shrink (fun _ member => kept member) fun _ member => items member
   case startsPlaced => exact formed.startsPlaced.congr prunes.scopeMap (by rw [prunes.slots]) items
   case instancesStand => exact formed.instancesStand.congr prunes.scopeMap (by rw [prunes.slots])
@@ -613,7 +617,7 @@ theorem Left.wellFormed {before after : State} {scope : ScopeOccurrenceId} (form
   refine ⟨?issued, ?distinct, ?startedOnce, ?activations, ?reservations, ?owned, ?rooted,
     ?failure, ?queue, ?counted, ?occurrencesCounted, ?ownedBelow, ?claimed, ?settled, ?attachedReserved, ?typed,
     ?worked, ?roles, ?raises, ?bodyRoles, ?itemRoles, ?issuer, ?busy, ?busyCompact, ?indexes, ?tokensIn, ?owners, ?attached, ?elements, ?holders, ?registryCompact,
-    ?retainedIn, ?resumes, ?reach, ?called, ?refs, ?triggers, ?parkedTargets, ?parkedArrived, ?parkedIndexed, ?rounds, ?queues, ?covered, ?sited, ?stagedItems, ?startsPlaced, ?instancesStand, ?exits, ?resumesEvent⟩
+    ?retainedIn, ?resumes, ?reach, ?called, ?refs, ?triggers, ?parkedTargets, ?parkedArrived, ?parkedIndexed, ?rounds, ?queues, ?covered, ?sited, ?innerStarted, ?stagedItems, ?startsPlaced, ?instancesStand, ?exits, ?resumesEvent⟩
   case queues => exact formed.queues.ofKept left.queues left.outboxes left.transitions
   case covered =>
     exact formed.covered.shrink (order := Nat.le_of_eq left.nextOrder.symm) (fun _ member => left.scopesSubset member) (fun _ member => kept member)
@@ -729,6 +733,8 @@ theorem Left.wellFormed {before after : State} {scope : ScopeOccurrenceId} (form
   case itemRoles =>
     exact formed.itemRoles.shrink (fun _ member => left.openItemsSub.items member) fun _ member => kept member
   case sited => exact formed.sited.shrink (fun _ member => left.openItemsSub.items member) fun _ member => kept member
+  case innerStarted => exact fun request queued => (formed.innerStarted request (queued.shrink
+    (fun _ member => left.signals ▸ member) (fun _ member => left.tokensSublist.subset member))).mono fun _ member _ => kept member
   case stagedItems => exact formed.stagedItems.shrink (fun _ member => kept member) fun _ member => left.openItemsSub.items member
   case startsPlaced =>
     intro item member site

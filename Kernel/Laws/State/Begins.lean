@@ -598,7 +598,7 @@ theorem Begins.wellFormed {before after : State} {request : BeginRequest} {role 
   refine ⟨?issued, ?distinct, ?startedOnce, ?activations, ?reservations, ?owned, ?rooted,
     ?failure, ?queue, ?counted, ?occurrencesCounted, ?ownedBelow, ?claimed, ?settled, ?attachedReserved, ?typed,
     ?worked, ?roles, ?raises, ?bodyRoles, ?itemRoles, ?issuer, ?busy, ?busyCompact, ?indexes, ?tokensIn, ?owners, ?attached, ?elements, ?holders, ?registryCompact,
-    ?retainedIn, ?resumes, ?reach, ?called, ?refs, ?triggers, ?parkedTargets, ?parkedArrived, ?parkedIndexed, ?rounds, ?queues, ?covered, ?sited, ?stagedItems, ?startsPlaced, ?instancesStand, ?exits, ?resumesEvent⟩
+    ?retainedIn, ?resumes, ?reach, ?called, ?refs, ?triggers, ?parkedTargets, ?parkedArrived, ?parkedIndexed, ?rounds, ?queues, ?covered, ?sited, ?innerStarted, ?stagedItems, ?startsPlaced, ?instancesStand, ?exits, ?resumesEvent⟩
   case startsPlaced =>
     exact formed.startsPlaced.congr begins.scopeMap (by rw [begins.slots]) fun _ member => items_same member begins.itemMap.1
   case instancesStand => exact formed.instancesStand.congr begins.scopeMap (by rw [begins.slots])
@@ -609,6 +609,12 @@ theorem Begins.wellFormed {before after : State} {request : BeginRequest} {role 
     rcases members occurrence member with rfl | ⟨old, _⟩
     · simp [StagedInstance, begins.isBegun] at holds
     · exact old
+  case innerStarted =>
+    exact fun other queued id named found member same => by
+      have queuedBefore : Queued before other := by simpa only [Queued, begins.signals, begins.tokens] using queued
+      rcases members found member with rfl | ⟨old, _⟩
+      · exact absurd (same ▸ (List.mem_append_right _ named : id ∈ names other)) (unclaimed other queuedBefore)
+      · exact formed.innerStarted other queuedBefore id named found old same
   case queues => exact formed.queues.ofKept begins.queues begins.outboxes begins.transitions
   case covered =>
     have table := begins.table formed.issuer

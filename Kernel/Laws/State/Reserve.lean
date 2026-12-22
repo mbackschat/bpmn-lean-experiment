@@ -218,7 +218,13 @@ theorem Reserves.wellFormed {before after : State} {element : ElementId} {scope 
   refine ⟨?issued, ?distinct, ?startedOnce, ?activations, ?reservations, ?owned, ?rooted,
     ?failure, ?queue, ?counted, ?occurrencesCounted, ?ownedBelow, ?claimed, ?settled, ?attachedReserved, ?typed,
     ?worked, ?roles, ?raises, ?bodyRoles, ?itemRoles, ?issuer, ?busy, ?busyCompact, ?indexes, ?tokensIn, ?owners, ?attached, ?elements, ?holders, ?registryCompact,
-    ?retainedIn, ?resumes, ?reach, ?called, ?refs, ?triggers, ?parkedTargets, ?parkedArrived, ?parkedIndexed, ?rounds, ?queues, ?covered, ?sited, ?stagedItems, ?startsPlaced, ?instancesStand, ?exits, ?resumesEvent⟩
+    ?retainedIn, ?resumes, ?reach, ?called, ?refs, ?triggers, ?parkedTargets, ?parkedArrived, ?parkedIndexed, ?rounds, ?queues, ?covered, ?sited, ?innerStarted, ?stagedItems, ?startsPlaced, ?instancesStand, ?exits, ?resumesEvent⟩
+  case innerStarted =>
+    exact fun request queued id named found member same => by
+      rcases members found member with rfl | old
+      · exact absurd (same ▸ ((formed.claimed.named request (queuedBefore request queued)).2 id
+          (List.mem_append_right _ named : id ∈ names request)).1.1) fresh
+      · exact formed.innerStarted request (queuedBefore request queued) id named found old same
   case startsPlaced =>
     exact formed.startsPlaced.congr reserves.scopeMap (by rw [reserves.slots]) fun _ member => reserves.items ▸ member
   case instancesStand => exact formed.instancesStand.congr reserves.scopeMap (by rw [reserves.slots])
@@ -618,7 +624,12 @@ theorem StartsReserved.wellFormed {before after : State} {occurrence : Occurrenc
   refine ⟨?issued, ?distinct, ?startedOnce, ?activations, ?reservations, ?owned, ?rooted,
     ?failure, ?queue, ?counted, ?occurrencesCounted, ?ownedBelow, ?claimed, ?settled, ?attachedReserved, ?typed,
     ?worked, ?roles, ?raises, ?bodyRoles, ?itemRoles, ?issuer, ?busy, ?busyCompact, ?indexes, ?tokensIn, ?owners, ?attached, ?elements, ?holders, ?registryCompact,
-    ?retainedIn, ?resumes, ?reach, ?called, ?refs, ?triggers, ?parkedTargets, ?parkedArrived, ?parkedIndexed, ?rounds, ?queues, ?covered, ?sited, ?stagedItems, ?startsPlaced, ?instancesStand, ?exits, ?resumesEvent⟩
+    ?retainedIn, ?resumes, ?reach, ?called, ?refs, ?triggers, ?parkedTargets, ?parkedArrived, ?parkedIndexed, ?rounds, ?queues, ?covered, ?sited, ?innerStarted, ?stagedItems, ?startsPlaced, ?instancesStand, ?exits, ?resumesEvent⟩
+  case innerStarted =>
+    exact fun request queued id named found inside same => by
+      rcases members found inside with rfl | ⟨old, _⟩
+      · exact formed.innerStarted request (queuedBefore request queued) id named occurrence member same
+      · exact formed.innerStarted request (queuedBefore request queued) id named found old same
   case startsPlaced =>
     exact formed.startsPlaced.congr starts_.scopeMap (by rw [starts_.slots]) fun _ member => starts_.items ▸ member
   case instancesStand => exact formed.instancesStand.congr starts_.scopeMap (by rw [starts_.slots])

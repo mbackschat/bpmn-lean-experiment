@@ -36,7 +36,7 @@ theorem scopesOps : Laws.Scopes.ScopesOps program (Laws.State.WellFormed program
     Laws.State.enterScope_inner formed element locals member begun claimable
   begin _ request formed stands inner flow _ nodup admitted _ :=
     Laws.State.signal_named_wellFormed formed stands nodup (fun id named => ⟨(admitted id named).1.1, (admitted id named).2⟩)
-      (by simp [Laws.State.InnerPlaced, inner]) (fun id named => (admitted id named).1.fits request)
+      (by simp [Laws.State.InnerPlaced, inner]) (Laws.State.InnerStarted.none inner) (fun id named => (admitted id named).1.fits request)
       ⟨by rw [flow]; exact .flow, fun _ => by rw [flow]; exact .flow⟩
       (Laws.State.signal_queueSound formed
         (fun _ _ same => by simp at same) (fun _ _ _ _ same => by simp at same)

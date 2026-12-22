@@ -1134,6 +1134,9 @@ theorem WellFormed.reshape {before after : State} (formed : WellFormed program b
   bodyRoles := formed.bodyRoles.shrink fun _ member => narrows.occurrences ▸ member
   itemRoles := formed.itemRoles.shrink (fun _ member => items member) fun _ member => narrows.occurrences ▸ member
   sited := formed.sited.shrink (fun _ member => items member) fun _ member => narrows.occurrences ▸ member
+  innerStarted := fun request queued =>
+    (formed.innerStarted request (queued.shrink narrows.signals.subset narrows.tokens.subset)).mono
+      fun _ member _ => narrows.occurrences ▸ member
   stagedItems := formed.stagedItems.shrink (fun _ member => narrows.occurrences ▸ member) items
   startsPlaced := formed.startsPlaced.congr narrows.scopeMap narrows.instanceSlots items
   instancesStand := formed.instancesStand.congr narrows.scopeMap narrows.instanceSlots

@@ -773,6 +773,25 @@ site), read off the program's elements so that no reader assumes distinct identi
 def StartsUnder (program : Program) (element parent : ElementId) : Prop :=
   ∃ start ∈ program.elements, start.header.id = element ∧ start.start?.bind (·.1.parent) = some parent
 
+/-- The Event Sub-Process start reservation a begin request names (`BeginRequest.inner`) is, while it stands, of a start
+Event declared under the element it begins, as the firing that queues the begin reads both off the item that held it
+(`Feature.Subscriptions.fireEventStart`), so the start `Feature.Scopes.innerStart?` chooses inside it is the
+reservation's element where admission allows one start per Sub-Process (`start.subProcessCombination`); such a begin
+names no reservation of its own, so the occurrence it begins is of its element. -/
+def InnerStarted (program : Program) (s : State) (request : BeginRequest) : Prop :=
+  ∀ id ∈ request.inner.toList, ∀ occurrence ∈ s.occurrences, occurrence.id = id →
+    request.reserved = none ∧ StartsUnder program occurrence.element request.element
+
+/-- `InnerStarted` carries to a state whose occurrences of the reservation's identity each stood before. -/
+theorem InnerStarted.mono {program : Program} {s t : State} {request : BeginRequest} (started : InnerStarted program s request)
+    (occurrences : ∀ occurrence ∈ t.occurrences, (∃ id ∈ request.inner.toList, occurrence.id = id) →
+      occurrence ∈ s.occurrences) : InnerStarted program t request := fun id inside occurrence member same =>
+  started id inside occurrence (occurrences occurrence member ⟨id, inside, same⟩) same
+
+/-- A request naming no Event Sub-Process start reservation is `InnerStarted` everywhere. -/
+theorem InnerStarted.none {program : Program} {s : State} {request : BeginRequest} (none_ : request.inner = none) :
+    InnerStarted program s request := fun _ inside => by rw [none_] at inside; cases inside
+
 /-- What the scope occurrence `scope` declares, read off `s`'s scope map and instance slots as `State.childrenOf` reads it
 (`Laws.State.childrenOf_declaredAt`): the laws below `Kernel.Laws.State`, which see no body of `Kernel.State`, keep it
 field by field. -/
@@ -1042,6 +1061,8 @@ structure WellFormed (program : Program) (s : State) : Prop where
   queues : QueuesKeyed s
   covered : RenameCovered s
   sited : ItemsSited program s
+  /-- A queued begin's Event Sub-Process start reservation is of a start Event under its element (`InnerStarted`). -/
+  innerStarted : ∀ request, Queued s request → InnerStarted program s request
   stagedItems : StagedItems s
   startsPlaced : StartsPlaced program s
   instancesStand : InstancesStand s

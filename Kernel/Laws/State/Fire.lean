@@ -31,7 +31,7 @@ def Fired (program : Program) (s : State) (item : OpenItem) : Prop :=
       other.id.occurrence ≠ item.id.occurrence) ∧
     (item.site = .start → ((program.element? item.element).bind (·.start?)).isSome = true →
       Beginnable s item.scope item.id.occurrence ∧ Unclaimed s item.id.occurrence ∧
-        ∀ found ∈ s.occurrences, found.id = item.id.occurrence → found.scope = item.scope) ∧
+        ∀ found ∈ s.occurrences, found.id = item.id.occurrence → found.scope = item.scope ∧ found.element = item.element) ∧
     (item.site ≠ .staged → ∀ found ∈ s.occurrences, found.id = item.id.occurrence → ¬ StagedInstance found) ∧
     (item.site = .start → ∃ child ∈ declaredAt program s item.scope,
       StartsUnder program item.element child.header.id)
@@ -112,7 +112,7 @@ theorem closeItem_fired {s : State} (formed : WellFormed program s) {item : Open
     fun other held => ⟨fun equal => (closed other held).2 (alone other (closed other held).1 equal), fun hangs => ?_⟩,
     fun _ => by rw [atWaited found inside same, placed], unjob found inside same⟩⟩, unstaged⟩,
     ⟨waited_unnamed formed member, uncompleted, fun completes => ?_⟩,
-    fun found inside same => (atWaited found inside same) ▸ placed⟩
+    fun found inside same => (atWaited found inside same) ▸ ⟨placed, elementOf⟩⟩
   · obtain ⟨host, hostIn, hostNamed, ⟨hostBegun, _⟩⟩ := formed.owned.attachments other (closed other held).1 _ hangs
     rw [atWaited host hostIn hostNamed] at hostBegun
     simp [unbegunWaited] at hostBegun

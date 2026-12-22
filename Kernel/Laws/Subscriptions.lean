@@ -190,6 +190,7 @@ structure SubscriptionsOps (program : Program) (inv : State → Prop) : Prop whe
   its scope occurrence first (CIB-INT-0044), a cycle Timer reopens first. -/
   insideBegin : ∀ state item element writes locals, inv state → item ∈ itemList state.openItems →
     item.site = .start → ((program.element? item.element).bind (·.start?)).isSome = true → Laws.Flow.Linked program item.element element →
+    Laws.State.StartsUnder program item.element element →
     inv (((((state.closeItem item.id).withdrawHost item.scope).withdrawInside item.scope).withdrawHeld item.scope).signal
       (.begin { element, scope := item.scope, writes, inner := some item.id.occurrence, locals }))
   /-- An interrupting start that stands its `asyncBefore` as a job (R-37), as `insideBegin`, its Event Sub-Process begun
@@ -200,11 +201,13 @@ structure SubscriptionsOps (program : Program) (inv : State → Prop) : Prop whe
       (.begin { element, scope := item.scope, writes, locals }))
   closeBegin : ∀ state item element writes locals, inv state → item ∈ itemList state.openItems →
     item.site = .start → ((program.element? item.element).bind (·.start?)).isSome = true → Laws.Flow.Linked program item.element element →
+    Laws.State.StartsUnder program item.element element →
     inv ((state.closeItem item.id).signal (.begin { element, scope := item.scope, writes, inner := some item.id.occurrence, locals }))
   reopenBegin : ∀ state item detail element writes locals, inv state → item ∈ itemList state.openItems →
     item.kind.view.timer.isSome = true → item.site = .start → ((program.element? item.element).bind (·.start?)).isSome = true →
     Laws.IL.Reservable program item.element →
     Laws.State.Repeatable program item.element → Laws.Flow.Linked program item.element element →
+    Laws.State.StartsUnder program item.element element →
     inv (((state.closeItem item.id).openSubscription (.timer detail) item.element item.scope item.site).1.signal (.begin { element, scope := item.scope, writes, inner := some item.id.occurrence, locals }))
   /-- An Event Sub-Process, the start's parent, begun without a reservation in the item's scope occurrence, with the
   values a Message delivery set on its triggered scope (`BeginRequest.locals`). -/
@@ -1709,6 +1712,9 @@ theorem trigger_keeps {inv : State → Prop} {ctx : Ctx} (ops : SubscriptionsOps
           Laws.IL.element?_header located⟩))
         rw [(Laws.Step.start?_bare started).1]
         exact parent
+      have under : Laws.State.StartsUnder ctx.program item.element ‹ElementId› := by
+        obtain ⟨found, located, started⟩ := Option.bind_eq_some_iff.mp typed
+        exact ⟨found, Laws.IL.element?_mem located, Laws.IL.element?_header located, by rw [started]; exact parent⟩
       have reservable : Laws.IL.Reservable ctx.program item.element := by
         obtain ⟨found, located, started⟩ := Option.bind_eq_some_iff.mp typed
         exact .inr ⟨found, Laws.IL.element?_mem located, Laws.IL.element?_header located,
@@ -1732,15 +1738,15 @@ theorem trigger_keeps {inv : State → Prop} {ctx : Ctx} (ops : SubscriptionsOps
         · cases ran
           split
           · exact ops.insideStand _ _ _ _ _ holds member ‹item.site = _› linked
-          · exact ops.insideBegin _ _ _ _ _ holds member ‹item.site = _› start linked
+          · exact ops.insideBegin _ _ _ _ _ holds member ‹item.site = _› start linked under
         · rcases afterFiring_cases written item with same | same | ⟨detail, timed, same⟩ <;> rw [same] at ran <;>
             split at ran <;> cases ran
           · exact ops.bareBegin _ _ _ _ _ holds member linked
           · exact ops.bareBegin _ _ _ _ _ holds member linked
           · exact ops.closeCancelBegin _ _ _ _ _ holds member ‹item.site = _› linked
-          · exact ops.closeBegin _ _ _ _ _ holds member ‹item.site = _› start linked
+          · exact ops.closeBegin _ _ _ _ _ holds member ‹item.site = _› start linked under
           · exact ops.reopenCancelBegin _ _ _ _ _ _ holds member timed ‹item.site = _› reservable repeatable linked
-          · exact ops.reopenBegin _ _ _ _ _ _ holds member timed ‹item.site = _› start reservable repeatable linked
+          · exact ops.reopenBegin _ _ _ _ _ _ holds member timed ‹item.site = _› start reservable repeatable linked under
     · cases ran
   · cases ran
   · rename_i host site

@@ -925,6 +925,7 @@ theorem compact_wellFormed {program : Program} {start state : State} {log : RunL
     bodyRoles := compact_bodyRoles ran formed.bodyRoles
     itemRoles := compact_itemRoles' ran counted issued owned rooted keys formed.itemRoles
     sited := compact_sited ran counted issued owned rooted keys formed.sited
+    innerStarted := fun _ queued => absurd queued (quiet_queued quiet)
     stagedItems := compact_stagedItems ran counted issued owned rooted keys formed.stagedItems
     startsPlaced := placedAfter, instancesStand := compact_instancesStand ran counted issued rooted (formed.instancesStand.congr rfl rfl)
     exits := exitsAfter, resumesEvent := resumesAfter, issuer := compact_issuerFresh ran

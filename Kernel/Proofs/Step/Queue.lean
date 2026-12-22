@@ -91,6 +91,11 @@ theorem queue_wellFormed {state : State} (formed : Laws.State.WellFormed program
         have unnamed : Laws.State.names request = [] := ready.1
         simp only [Laws.State.names, List.append_eq_nil_iff, Option.toList_eq_nil_iff] at unnamed
         simp [unnamed.1] at reserved) exits resumed
+      (starts := fun _ same => by
+        cases same
+        have unnamed : Laws.State.names request = [] := ready.1
+        simp only [Laws.State.names, List.append_eq_nil_iff, Option.toList_eq_nil_iff] at unnamed
+        exact Laws.State.InnerStarted.none unnamed.2)
   all_goals
     refine Laws.State.signal_wellFormed formed (Laws.State.signal_queueSound formed (fun _ _ same => ?_)
         (fun _ _ _ _ same => ?_) (fun _ _ _ _ _ same => ?_)
@@ -358,7 +363,8 @@ theorem fired_complete {state : State} (formed : Laws.State.WellFormed program s
 `WellFormed`. -/
 theorem fired_begin {state : State} (formed : Laws.State.WellFormed program state) {item : OpenItem}
     (fired : Laws.State.Fired program state item) (site : item.site = .start) (start : ((program.element? item.element).bind (·.start?)).isSome = true)
-    (element : ElementId) (writes : List (String × Value)) {locals : List (String × Value)} : Laws.State.WellFormed program
+    (element : ElementId) (writes : List (String × Value)) {locals : List (String × Value)}
+    (under : Laws.State.StartsUnder program item.element element) : Laws.State.WellFormed program
       (state.signal (.begin { element, scope := item.scope, writes, inner := some item.id.occurrence, locals })) :=
   have ⟨beginnable, unclaimed, placed⟩ := fired.2.2.2.2.1 site start
   Laws.State.signal_named_wellFormed formed fired.1 (by simp [Laws.State.names])
@@ -368,7 +374,11 @@ theorem fired_begin {state : State} (formed : Laws.State.WellFormed program stat
       exact ⟨beginnable.1, unclaimed⟩)
     (fun id named found inside same => by
       simp only [Option.toList, List.mem_singleton] at named
-      exact placed found inside (same.trans named))
+      exact (placed found inside (same.trans named)).1)
+    (fun id named found inside same => by
+      simp only [Option.toList, List.mem_singleton] at named
+      rw [(placed found inside (same.trans named)).2]
+      exact ⟨rfl, under⟩)
     (fun id named => by
       simp only [Laws.State.names, Option.toList, List.nil_append, List.mem_singleton] at named
       subst named
@@ -411,7 +421,7 @@ theorem released_wellFormed {state : State} (formed : Laws.State.WellFormed prog
       have ⟨old, differ⟩ := (Laws.State.mem_itemList_erase formed.distinct.items).mp inside
       exact ⟨old, fun same => differ (same ▸ rfl)⟩
   refine Laws.State.signal_named_wellFormed closedFormed fired.1 (by simp [Laws.State.names])
-    (fun id inside => ?_) (by simp [Laws.State.InnerPlaced])
+    (fun id inside => ?_) (by simp [Laws.State.InnerPlaced]) (Laws.State.InnerStarted.none rfl)
     (fun id inside found present same _ => by
       simp only [Laws.State.names, Option.toList, List.mem_singleton, List.append_nil] at inside
       subst inside

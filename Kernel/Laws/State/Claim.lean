@@ -188,7 +188,7 @@ theorem signal_settled_named {s : State} {request : BeginRequest} (formed : Well
 theorem signal_named_wellFormed {s : State} {request : BeginRequest} (formed : WellFormed program s)
     (stands : request.scope ∈ scopeIds s) (nodup : (names request).Nodup)
     (admitted : ∀ id ∈ names request, Startable s request.scope id ∧ Unclaimed s id) (placed : InnerPlaced s request)
-    (fits : ∀ id ∈ names request, NamedFits s request id)
+    (started : InnerStarted program s request) (fits : ∀ id ∈ names request, NamedFits s request id)
     (continued : BeginCovered s request) (queue : QueueSound (s.signal (.begin request)))
     (notComplete : ∀ id leave writes rule, Signal.begin request ≠ .complete id leave writes rule)
     (notCompensate : ∀ scope activity trigger leave resume,
@@ -199,7 +199,8 @@ theorem signal_named_wellFormed {s : State} {request : BeginRequest} (formed : W
     (signal_settled_named formed (fun id named => (admitted id named).2) notCompensate notRaise)
     (fun id leave writes rule same => absurd same (notComplete id leave writes rule))
     (fun raised origin same => absurd same (notRaise raised origin)) (fun _ same => by cases same; exact continued)
-    fun _ ⟨_, _, _, _, _, _, same⟩ => absurd same (notCompensate _ _ _ _ _)
+    (fun _ ⟨_, _, _, _, _, _, same⟩ => absurd same (notCompensate _ _ _ _ _))
+    (starts := fun _ same => by cases same; exact started)
 
 /-! ## An Event Sub-Process's start Event reservation through its entry -/
 

@@ -465,6 +465,7 @@ theorem sample_wellFormed (kind : OpenKind) {program : Program}
       rcases member with rfl | rfl <;> rfl
     exact ⟨same ▸ sited item member, fun job found => (by rw [same, unjobbed] at found; cases found),
       fun timer => by rw [waits]; exact .inl ⟨role_wait, timed (same ▸ timer) item member⟩, by rw [waits]; exact ⟨same ▸ unjobbed, fun subscribed => fits item member (same ▸ subscribed)⟩⟩
+  innerStarted := by simp [Queued, sample]
   stagedItems := fun occurrence member holds => by
     simp only [sample, occurrences_eq, mem_sampleOccurrences] at member
     rcases member with rfl | rfl | rfl <;> exact (not_stagedInstance_flow (by rfl) holds).elim
