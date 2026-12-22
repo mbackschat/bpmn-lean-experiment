@@ -268,7 +268,9 @@ def pt : Program := tFour.1
 def t1 : State := (Step.step Registry.hooks pt none tFour.2.1).toOption.get (by native_decide)
 def t2 : State := (Step.step Registry.hooks pt (some t1) tFour.2.2.1).toOption.get (by native_decide)
 
-theorem pt_admitted : AdmissionRegistry.admit pt = none := by native_decide
+/-- Since `0df2561fb` admission refuses `pt`: the handler list names an Event Sub-Process whose start is a Timer. The
+run below is no longer a run of an admitted program, so `reasonC_false_t2` no longer refutes reason C. -/
+theorem pt_refused : AdmissionRegistry.admit pt = some "compensation.handlerEventSubProcessStart" := by native_decide
 theorem t_ran1 : Step.step Registry.hooks pt none tFour.2.1 = .ok t1 := toOption_ok (Option.some_get _).symm
 theorem t_ran2 : Step.step Registry.hooks pt (some t1) tFour.2.2.1 = .ok t2 := toOption_ok (Option.some_get _).symm
 
@@ -321,5 +323,7 @@ theorem t_unplaced : Check.nestsB pt t1 = true âˆ§ (Check.unplaced pt t2).map (Â
 #print axioms reasonC_false_t2
 #print axioms kOcc_shape
 #print axioms t2_formed
+#print axioms pt_refused
+#print axioms r07_admitted
 
 end K5bReasonC
