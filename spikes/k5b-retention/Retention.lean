@@ -26,24 +26,35 @@ inductive HoldsLevel (program : Program) (holder : ScopeOccurrence) : Option Ele
   | group {id : ElementId} : holder.element = some id → holder.occurrence = none → holder.calledInstance = none →
       (∀ element, program.element? id = some element → ¬ Handler element) → HoldsLevel program holder (some id)
 
-/-- The scope occurrence a Multi-Instance body holds its instances in, where an instance's record waits for its group. -/
-def BodyScope (s : State) (scope : ScopeOccurrenceId) : Prop := 
-  ∃ (body : OccurrenceId) (run : MultiInstanceRecord), s.slots.multiInstanceMap[body]? = some run ∧ run.scope = scope
+/-- The scope occurrence a Multi-Instance body holds its instances in, where an instance's record waits for its group. It
+is named by the occurrence owning it, not by its run, which clearing the scope occurrence in place drops
+(`FeatureSlots.clear`) while the records it retains stay. -/
+def BodyScope (s : State) (scope : ScopeOccurrenceId) : Prop :=
+  ∃ holder id body, s.scopeOf? scope = some holder ∧ holder.occurrence = some id ∧ s.occurrence? id = some body ∧
+    body.role = .multiInstanceBody
 
-/-- **R** for one retained record, its handler named: an instance's record in its body's scope, or one handed up to a level
-its scope occurrence holds, at a process level to that of the occurrence's own process (`declaredAt`). -/
+/-- The context a boundary's handler was begun in, which no occurrence owns. What the handler leaves on completing, its own
+record or those inside it, stands here until the context is released (`Feature.Compensation.handlerCompleted`), at no
+level of the program; no throw sees it, since the scope occurrence the handler owns ends the walk before it. -/
+def HandlerContext (program : Program) (s : State) (scope : ScopeOccurrenceId) : Prop :=
+  ∃ holder handler, s.scopeOf? scope = some holder ∧ holder.element = some handler.header.id ∧
+    program.element? handler.header.id = some handler ∧ holder.occurrence = none ∧ holder.calledInstance = none ∧
+    handler.isCompensationActivity = true
+
+/-- **R** for one retained record, its handler named: an instance's record in its body's scope, one a boundary's handler
+leaves in its context, or one handed up to a level its scope occurrence holds, at a process level to that of the occurrence's own process (`declaredAt`). -/
 def Placed (program : Program) (s : State) (record : Compensable) : Prop :=
   ∃ subject, program.element? record.subject = some subject ∧ (∀ id, record.handler = some id → id ∈ handlersOf subject) ∧
-    (BodyScope s record.scope ∨
+    (BodyScope s record.scope ∨ HandlerContext program s record.scope ∨
       ∃ holder level, s.scopeOf? record.scope = some holder ∧ HoldsLevel program holder level ∧
         HandedUp program level subject.header.parent ∧
         (level = none → ∃ top, Top program subject top ∧ top ∈ declaredAt program s record.scope))
 
-/-- **V** for one scope occurrence a throw sees: no body's scope, and every level it holds is that of the throw, or an Event
+/-- **V** for one scope occurrence a throw sees: no body's scope, no boundary handler's context, and every level it holds is that of the throw, or an Event
 Sub-Process passed on the way out to it. -/
 def Seen (program : Program) (s : State) (thrower : Element) (level : Option ElementId) (held : List Element)
     (seen : ScopeOccurrenceId) : Prop :=
-  ¬ BodyScope s seen ∧ (level = none → held = declaredAt program s seen ∨ s.scopeOf? seen = none ∨
+  ¬ BodyScope s seen ∧ ¬ HandlerContext program s seen ∧ (level = none → held = declaredAt program s seen ∨ s.scopeOf? seen = none ∨
       ∃ holder, s.scopeOf? seen = some holder ∧ ¬ HoldsLevel program holder none) ∧
     ∀ holder, s.scopeOf? seen = some holder → ∀ at_, HoldsLevel program holder at_ → at_ = some thrower.header.id ∨ at_ = level ∨
       ∃ passed, Ancestor program thrower passed ∧ EventSubProcess passed ∧
@@ -147,12 +158,13 @@ theorem taken_handlersOf (listed : Listed program) {s : State} {thrower : Elemen
     {h : ElementId} (carries : record.handler = some h) :
     ∃ handler, program.element? h = some handler ∧ HandlersOf program thrower handler := by
   obtain ⟨subject, found, lists, place⟩ := placed
-  obtain ⟨notBody, process, sees⟩ := seen
+  obtain ⟨notBody, notContext, process, sees⟩ := seen
   have inList := lists h carries
   obtain ⟨handler, foundHandler, isHandler, beside⟩ := listed.handlers record.subject subject found h inList
   refine ⟨handler, foundHandler, isHandler, .inl ⟨level, held, atLevel, ?_⟩⟩
-  rcases place with body | ⟨holder, at_, stands, holds, handed, process'⟩
+  rcases place with body | context | ⟨holder, at_, stands, holds, handed, process'⟩
   · exact absurd body notBody
+  · exact absurd context notContext
   have subjectOf : SubjectOf program handler subject.header.id := .inl ⟨subject, Laws.IL.element?_mem found, by
     rw [listed.named h handler foundHandler]; exact inList, rfl⟩
   have isLevel : (∃ l, held = program.children (some l)) ∨ ∃ top : Element, held = program.siblings top.header := by
