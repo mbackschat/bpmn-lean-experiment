@@ -62,7 +62,8 @@ theorem clearInside_shrinks' {le : Issue → Issue → Bool} {state : State} (fo
 theorem clear {le : Issue → Issue → Bool} {state : State} {occurrence : Occurrence} {inner : Option OccurrenceId}
     (holds : NestedInv program state) (member : occurrence ∈ state.occurrences) (begun : occurrence.begun = true)
     (ready : ∀ id ∈ inner.toList, Beginnable state occurrence.scope id ∧ Unclaimed state id ∧
-      ∀ found ∈ state.occurrences, found.id = id → found.scope = occurrence.scope) :
+      ∀ found ∈ state.occurrences, found.id = id → found.scope = occurrence.scope ∧
+        StartsUnder program found.element occurrence.element) :
     NestedInv program (state.clearInside le occurrence.scope (occurrence.id :: inner.toList)) ∧
       occurrence ∈ (state.clearInside le occurrence.scope (occurrence.id :: inner.toList)).occurrences ∧
       ∀ id ∈ inner.toList,
