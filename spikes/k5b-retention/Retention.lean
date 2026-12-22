@@ -514,4 +514,122 @@ theorem completed_placed {ctx : Ctx} (listed : Listed ctx.program) {occurrence :
     · exact made_placed (subject ▸ found) lists (scope ▸ stands)
     · exact ⟨element, subject ▸ found, lists, fun _ => ⟨holder, scope ▸ at_, by rw [own, subject, name]⟩, .inl (scope ▸ isBody)⟩
 
+/-! ## The kept forest, and what a begin hands back of it -/
+
+/-- `child` lies directly within the kept record of `children` that its group key's last position names. -/
+def HeldIn (children : List CompensableChild) (child holder : CompensableChild) : Prop :=
+  holder ∈ children ∧ child.group = holder.group ++ [holder.completion]
+
+/-- Every record `record` keeps, at any depth, lies under what keeps it directly (`KeptUnder`): under `record` itself where
+its group key is empty, else under the kept record that key names. -/
+def ForestKept (program : Program) (record : Compensable) : Prop :=
+  ∀ child ∈ record.children.values,
+    (child.group = [] → KeptUnder program record.subject record.handler child) ∧
+      (child.group ≠ [] → ∃ holder, HeldIn record.children.values child holder ∧
+        KeptUnder program holder.subject holder.handler child)
+
+/-- `KeptUnder` reads a child's subject and handler alone. -/
+theorem KeptUnder.congr {holder : ElementId} {handler : Option ElementId} {child other : CompensableChild}
+    (kept : KeptUnder program holder handler child) (subject : other.subject = child.subject)
+    (sameHandler : other.handler = child.handler) : KeptUnder program holder handler other := by
+  obtain ⟨element, found, lists, place⟩ := kept
+  exact ⟨element, subject ▸ found, fun id same => lists id (sameHandler ▸ same), by rw [subject]; exact place⟩
+
+/-- What `Feature.Compensation.releaseKept` hands back for each direct child: that child's own record, keeping exactly
+the records of `below` whose group key starts with its position, one group shallower. -/
+theorem releaseKept_mem (context : ScopeOccurrenceId) : ∀ (direct below : List CompensableChild) (begun : Compensable),
+    (direct.map (·.completion)).Nodup → begun ∈ Feature.Compensation.releaseKept context direct below →
+    ∃ child ∈ direct, begun.subject = child.subject ∧ begun.handler = child.handler ∧ begun.scope = context ∧
+      begun.children = Feature.Compensation.childRecords
+        ((below.filter (·.group.head? == some child.completion)).map fun record => { record with group := record.group.tail })
+  | [], _, _, _, member => by simp [Feature.Compensation.releaseKept] at member
+  | first :: direct, below, begun, distinct, member => by
+    unfold Feature.Compensation.releaseKept at member
+    simp only [List.partition_eq_filter_filter, List.mem_cons] at member
+    rw [List.map_cons, List.nodup_cons] at distinct
+    rcases member with rfl | later
+    · exact ⟨first, List.mem_cons_self .., rfl, rfl, rfl, rfl⟩
+    · obtain ⟨child, inside, subject, handler, scope, children⟩ := releaseKept_mem context direct _ begun distinct.2 later
+      refine ⟨child, List.mem_cons_of_mem _ inside, subject, handler, scope, children.trans ?_⟩
+      congr 2
+      rw [List.filter_filter]
+      refine List.filter_congr fun record _ => ?_
+      by_cases head : record.group.head? = some child.completion
+      · have apart : child.completion ≠ first.completion := fun same => distinct.1 (same ▸ List.mem_map_of_mem inside)
+        simp [head, apart]
+      · simp [head]
+
+/-- **A begin keeps the forest**: each record it hands back was kept directly under `record` as `KeptUnder` asks, and what
+it keeps in turn is a forest again. -/
+theorem begunChildren_forest {record begun : Compensable} {context : ScopeOccurrenceId}
+    (keyed : Laws.State.Keyed.KeyedOn (·.completion) record.children)
+    (forest : ForestKept program record)
+    (member : begun ∈ Feature.Compensation.begunChildren record context) :
+    (∃ child ∈ record.children.values, KeptUnder program record.subject record.handler child ∧ begun.subject = child.subject ∧
+        begun.handler = child.handler) ∧ begun.scope = context ∧ ForestKept program begun := by
+  have distinct : (record.children.values.map (·.completion)).Nodup := by
+    rw [Laws.State.Keyed.values_eq]; exact Laws.State.Keyed.values_nodup keyed
+  rw [Laws.Compensation.begunChildren_eq] at member
+  obtain ⟨child, inside, subject, handler, scope, children⟩ :=
+    releaseKept_mem context _ _ begun (distinct.sublist (List.filter_sublist.map _)) member
+  obtain ⟨isChild, bare⟩ := List.mem_filter.mp inside
+  have direct : child.group = [] := List.isEmpty_iff.mp bare
+  refine ⟨⟨child, isChild, (forest child isChild).1 direct, subject, handler⟩, scope, ?_⟩
+  generalize listed_ : ((record.children.values.filter fun child => !child.group.isEmpty).filter
+    (·.group.head? == some child.completion)).map (fun record => { record with group := record.group.tail }) = handed at children
+  have distinct' : (handed.map (·.completion)).Nodup := by
+    rw [← listed_, List.map_map]
+    exact distinct.sublist ((List.filter_sublist.trans List.filter_sublist).map _)
+  have members : ∀ {c : CompensableChild}, c ∈ begun.children.values ↔ c ∈ handed := by
+    intro c
+    rw [children, Laws.State.Keyed.values_eq, Laws.Compensation.childRecords_eq]
+    exact Laws.State.Keyed.mem_ofList distinct'
+  have from_ : ∀ {c : CompensableChild}, c ∈ handed ↔ ∃ original ∈ record.children.values, ∃ rest,
+      original.group = child.completion :: rest ∧ c = { original with group := rest } := by
+    intro c
+    rw [← listed_]
+    simp only [List.mem_map, List.mem_filter, beq_iff_eq]
+    constructor
+    · rintro ⟨original, ⟨⟨at_, _⟩, head⟩, rfl⟩
+      obtain ⟨rest, same⟩ := List.head?_eq_some_iff.mp head
+      exact ⟨original, at_, rest, same, by rw [same]; rfl⟩
+    · rintro ⟨original, at_, rest, same, rfl⟩
+      exact ⟨original, ⟨⟨at_, by simp [same]⟩, by simp [same]⟩, by rw [same]; rfl⟩
+  intro c at_
+  obtain ⟨original, isKept, rest, group, rfl⟩ := from_.mp (members.mp at_)
+  obtain ⟨holder, ⟨isHolder, within⟩, kept⟩ := (forest original isKept).2 (by simp [group])
+  rw [group] at within
+  constructor
+  · intro none_
+    subst none_
+    have shape : holder.group = [] ∧ holder.completion = child.completion := by
+      cases at_group : holder.group with
+      | nil => rw [at_group] at within; simpa using within.symm
+      | cons _ _ => rw [at_group] at within; simp at within
+    have same : holder = child := keyed.eq_of_key (by rw [← Laws.State.Keyed.values_eq]; exact isHolder)
+      (by rw [← Laws.State.Keyed.values_eq]; exact isChild) shape.2
+    subst same
+    exact (subject ▸ handler ▸ kept : KeptUnder program begun.subject begun.handler original).congr rfl rfl
+  · intro deeper
+    cases at_group : holder.group with
+    | nil => rw [at_group] at within; simp at within; exact absurd within.2 deeper
+    | cons first above =>
+      rw [at_group] at within
+      simp only [List.cons_append, List.cons.injEq] at within
+      refine ⟨{ holder with group := above }, ⟨members.mpr (from_.mpr ⟨holder, isHolder, above, by rw [at_group, within.1], rfl⟩), within.2⟩, ?_⟩
+      exact kept.congr rfl rfl
+
+/-- **What a handler's begin restores satisfies R and is a forest again**: for the records `beginHandler` retains in the
+context it entered for `record`'s handler `h`. -/
+theorem restored_placed (listed : Listed program) {s : State} {record begun : Compensable} {context : ScopeOccurrenceId}
+    {subject : Element} {h : ElementId} {holder : ScopeOccurrence} (found : program.element? record.subject = some subject)
+    (carries : record.handler = some h) (inList : h ∈ handlersOf subject)
+    (keyed : Laws.State.Keyed.KeyedOn (·.completion) record.children) (forest : ForestKept program record)
+    (stands : s.scopeOf? context = some holder) (element : holder.element = some h)
+    (unowned : holder.occurrence = none) (uncalled : holder.calledInstance = none)
+    (member : begun ∈ Feature.Compensation.begunChildren record context) :
+    Placed program s begun ∧ ForestKept program begun := by
+  obtain ⟨⟨child, _, kept, sameSubject, sameHandler⟩, scope, again⟩ := begunChildren_forest keyed forest member
+  exact ⟨begun_placed listed found carries inList kept sameSubject sameHandler (scope ▸ stands) element unowned uncalled, again⟩
+
 end K5b.Retention
