@@ -458,7 +458,7 @@ theorem complete_parkedSound {hooks : Hooks} {hookWrites : Laws.Step.PipelineWri
   obtain ⟨catching, steps⟩ := rest₀
   obtain ⟨member, named⟩ := facts.found _ _ _ found
   obtain ⟨begunMember, begunFlag, begunId, reservation⟩ := facts.startReserved state occurrence sourceType member
-  obtain ⟨begunScope, reservedScopes, begunElement, reservedInstances⟩ := reservation
+  obtain ⟨begunScope, reservedScopes, begunElement, begunContinuation, reservedInstances⟩ := reservation
   have closedSlots : ((state.startReserved occurrence sourceType).1.closeOwnItems id).slots = state.slots := by
     rw [closeOwnItems_def]; exact (startReserved_facts sourceType member).2.2.2.2.2.2
   have closedHolds : ParkedInv ctx.program ((state.startReserved occurrence sourceType).1.closeOwnItems id) := by
@@ -525,7 +525,7 @@ theorem complete_parkedSound {hooks : Hooks} {hookWrites : Laws.Step.PipelineWri
         have := scopes entry inside
         rwa [writtenFrame.scopes, offeredFrame.scopes, leftFrame.scopes, caughtFrame.scopes, closedFrame.scopes,
           reservedScopes] at this)
-      begunId begunElement begunScope
+      begunId begunElement begunScope begunContinuation
   cases finishes with
   | raised continuing =>
     obtain ⟨removedFormed, removedStands⟩ := pipeline.removeOccurrence _ ctx.positionLe written _ writtenHolds.1 inWritten

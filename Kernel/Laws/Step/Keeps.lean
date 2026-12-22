@@ -71,7 +71,7 @@ theorem continueAfter_keeps {src : Program → State → Prop} (contract : HookC
     exact marked ▸ by rw [markOffered_ran]; exact ⟨offers _ _ _ made, entry, by simpa [frame.scopes] using inside, named⟩
   rcases continueAfter_ok ran with same | ⟨unraised, flowed⟩ | ⟨_, _, ⟨made, rfl, -⟩ | ⟨made, done⟩⟩ | ⟨_, ended⟩ | done | ended
   · exact same ▸ holds
-  · exact contract.outflow _ _ _ _ _ holds stands unraised continues flowed
+  · exact contract.outflow _ _ _ _ _ holds stands unraised.1 unraised.2 continues flowed
   · exact (offered made).1
   · exact contract.instanceCompleted _ _ _ _ _ _ (offered made).1 (offered made).2 done
   · exact contract.instanceEnded _ _ _ _ _ holds stands ended
@@ -88,7 +88,7 @@ theorem complete_keeps (contract : HookContract hooks hookWrites inv) (phases : 
   obtain ⟨catching, rest⟩ := rest₀
   obtain ⟨member, named⟩ := facts.found _ _ _ found
   obtain ⟨begunMember, begunFlag, begunId, reservation⟩ := facts.startReserved state occurrence sourceType member
-  obtain ⟨begunScope, reservedScopes, begunElement, reservedInstances⟩ := reservation
+  obtain ⟨begunScope, reservedScopes, begunElement, begunContinuation, reservedInstances⟩ := reservation
   have closedHolds := pipeline.startReserved _ state occurrence sourceType holds member ⟨named ▸ free, unstaged occurrence member named⟩
     (named ▸ origin)
   rw [named] at closedHolds
@@ -144,7 +144,7 @@ theorem complete_keeps (contract : HookContract hooks hookWrites inv) (phases : 
         have := scopes entry inside
         rwa [writtenFrame.scopes, offeredFrame.scopes, leftFrame.scopes, caughtFrame.scopes, closedFrame.scopes,
           reservedScopes] at this)
-      begunId begunElement begunScope
+      begunId begunElement begunScope begunContinuation
   cases finishes with
   | raised continuing =>
     obtain ⟨removedHolds, removedStands⟩ := pipeline.removeOccurrence _ ctx.positionLe written _ writtenHolds inWritten
@@ -190,7 +190,7 @@ theorem afterEntry_keeps (contract : HookContract hooks hookWrites inv) (phases 
     {ctx : Ctx} {occurrence : Occurrence} {next : Proceeds} {state after : State} (holds : inv ctx.program state)
     (member : occurrence ∈ state.occurrences) (begun : occurrence.begun = true)
     (standing : ScopeStands state occurrence.scope)
-    (entered : ∀ scope, next.opened = some scope → ScopeStands state scope)
+    (opens : Opens ctx.program occurrence state next.boundaries next.opened)
     (times : ∀ opened timed, inv ctx.program opened → BeginFrame state opened → next.timers opened = .ok timed →
       inv ctx.program timed ∧ BeginFrame opened timed)
     (behaves : ∀ armed after, inv ctx.program armed → BeginFrame state armed → next.behave armed = .ok after →
@@ -202,7 +202,7 @@ theorem afterEntry_keeps (contract : HookContract hooks hookWrites inv) (phases 
   have ⟨openedHolds, openedFrame⟩ : inv ctx.program opened ∧ BeginFrame state opened := by
     rcases opening with rfl | opening
     · exact ⟨holds, .refl _⟩
-    exact (contract.openBegun _ _ _ _ _ _ holds member begun standing entered opening).imp_right And.left
+    exact (contract.openBegun _ _ _ _ _ _ holds member begun standing opens opening).imp_right And.left
   obtain ⟨timedHolds, timedFrame⟩ := times _ _ openedHolds openedFrame timing
   have framed := openedFrame.trans timedFrame
   obtain ⟨heardHolds, heardFrame⟩ := contract.listen _ _ _ _ _ _ _ timedHolds (framed.occurrences _ member) begun listening
@@ -261,7 +261,8 @@ theorem beginActivity_keeps (contract : HookContract hooks hookWrites inv) (phas
   obtain ⟨stands, standing, roots⟩ := proceeds rfl
   have calledFree : ∀ root ∈ entered.scopes, root.calledInstance.isSome → root.occurrence ≠ some occurrence.id :=
     fun root inside called => unowned root (roots root inside called)
-  refine afterEntry_keeps contract phases enteredHolds stands begun standing (fun _ none_ => by cases none_)
+  refine afterEntry_keeps contract phases enteredHolds stands begun standing
+    ⟨fun opens => .inr (by rw [Laws.IL.activity_envelope activity]; exact opensBoundaries_single opens), fun _ none_ => by cases none_⟩
     (fun _ _ openedHolds frame timing => (contract.openTimers _ _ _ _ _ _ openedHolds (frame.occurrences _ stands) begun
       (frame.scopeStands standing) activity timing).imp_right And.left)
     (fun armed _ armedHolds frame behaved => ?_) staged
@@ -274,7 +275,8 @@ and the start values and the opening keep it there (`BeginFrame.ready`). -/
 theorem beginScope_keeps (contract : HookContract hooks hookWrites inv) (phases : BodyPhases inv pick) (facts : StateFacts) {ctx : Ctx} {header : Header} {payload : ScopePayload}
     {occurrence : Occurrence} {entry : ScopeEntry} {writes : List (String × Value)} {state after : State}
     (holds : inv ctx.program state) (member : occurrence ∈ state.occurrences) (begun : occurrence.begun = true)
-    (named : header.id = occurrence.element)
+    (role : occurrence.role = .element) (named : header.id = occurrence.element)
+    (enveloped : (ctx.program.element? occurrence.element).bind (·.envelope?) = some payload.envelope)
     (inner : ∀ id ∈ entry.inner.toList, Laws.State.Beginnable state occurrence.scope id ∧ Laws.State.Unclaimed state id ∧
       ∀ found ∈ state.occurrences, found.id = id → found.scope = occurrence.scope)
     (ran : runStages hooks ctx occurrence (scopeEntry hooks ctx header payload occurrence entry writes) state = .ok after) : inv ctx.program after := by
@@ -296,7 +298,9 @@ theorem beginScope_keeps (contract : HookContract hooks hookWrites inv) (phases 
         contract.writeFrame _ _ _ _ _ _ wrote⟩
   obtain ⟨writtenHolds, writtenFrame⟩ := wrote
   refine afterEntry_keeps contract phases writtenHolds (writtenFrame.occurrences _ stands) begun
-    (writtenFrame.scopeStands standing) (fun _ same => by cases same; exact (writtenFrame.entered isEntered).stands) (untimed_keeps _)
+    (writtenFrame.scopeStands standing)
+    ⟨fun opens => .inr (by rw [enveloped]; exact opensBoundaries_single opens),
+      fun _ same => by cases same; exact ⟨role, writtenFrame.entered isEntered⟩⟩ (untimed_keeps _)
     (fun armed _ armedHolds frame behaved => ?_) staged
   dsimp only at behaved
   rw [scopeBehave_eq] at behaved
@@ -309,7 +313,7 @@ theorem beginScope_keeps (contract : HookContract hooks hookWrites inv) (phases 
   split at behaved
   · exact contract.standBefore _ _ _ _ _ _ installedHolds (installFrame.entered armedEntered).stands
       (fun _ same => by cases same) behaved
-  · exact contract.behaveSubProcess _ _ _ _ _ _ _ _ installedHolds named (installFrame.entered armedEntered)
+  · exact contract.behaveSubProcess _ _ _ _ _ _ _ _ installedHolds named role (installFrame.entered armedEntered)
       (installFrame.ready (frame.ready (writtenFrame.ready ready))) behaved
 
 /-- A Multi-Instance body's begin keeps `inv` for a body occurrence `Step.begin` has just begun, its start the draft's
@@ -330,7 +334,7 @@ theorem beginBody_keeps (contract : HookContract hooks hookWrites inv) (phases :
   · exact enteredHolds
   obtain ⟨scope, rfl, rfl⟩ := Option.map_eq_some_iff.mp proceeding
   obtain ⟨stands, standing⟩ := proceeds scope rfl
-  exact afterEntry_keeps contract phases enteredHolds stands begun standing (fun _ none_ => by cases none_) (untimed_keeps _)
+  exact afterEntry_keeps contract phases enteredHolds stands begun standing ⟨fun _ => .inl body, fun _ none_ => by cases none_⟩ (untimed_keeps _)
     (fun armed _ armedHolds frame behaved => contract.behaveBody _ _ _ _ _ _ _ _ _ _ armedHolds
       (frame.occurrences _ stands) begun body named looped holds member newest unrun entry frame behaved) staged
 
@@ -372,7 +376,7 @@ theorem dispatch_keeps (contract : HookContract hooks hookWrites inv) (phases : 
         behave = offerDelayed hooks ctx occurrence (hooks.arriveStart ctx header payload occurrence)) →
         afterEntry hooks ctx occurrence { behave } base = .ok after → inv ctx.program after :=
       fun base _ baseHolds present stands which staged => afterEntry_keeps contract phases baseHolds present begun stands
-        (fun _ none_ => by cases none_) (untimed_keeps _) (arrives base _ which present) staged
+        .nothing (untimed_keeps _) (arrives base _ which present) staged
     split at entering
     · cases entering
       rcases stages with ⟨absent, _⟩ | ⟨_, proceeding, staged⟩
@@ -406,7 +410,8 @@ theorem dispatch_keeps (contract : HookContract hooks hookWrites inv) (phases : 
   cases arrives with
   | atActivity named activity ran =>
     exact beginActivity_keeps contract phases holds member begun unstarted role unowned named activity ran
-  | atScope named ran => exact beginScope_keeps contract phases facts holds member begun named inner ran
+  | atScope named enveloped ran =>
+    exact beginScope_keeps contract phases facts holds member begun role named enveloped inner ran
   | atGateway named ran =>
     obtain ⟨element, found, gateway⟩ := Option.bind_eq_some_iff.mp named
     obtain ⟨_, _, entering, stages⟩ := runStages_ok ran
@@ -415,7 +420,8 @@ theorem dispatch_keeps (contract : HookContract hooks hookWrites inv) (phases : 
     rcases stages with ⟨absent, _⟩ | ⟨_, proceeding, staged⟩
     · cases absent
     cases proceeding
-    exact afterEntry_keeps contract phases holds member begun standing (fun _ none_ => by cases none_) (untimed_keeps _)
+    exact afterEntry_keeps contract phases holds member begun standing
+      ⟨fun _ => .inr (by rw [Laws.IL.gateway_envelope named]; rfl), fun _ none_ => by cases none_⟩ (untimed_keeps _)
       (fun _ _ armedHolds frame arrived => contract.arriveGateway _ _ _ _ _ _ armedHolds
         (frame.occurrences _ member) begun ⟨element, gateway, .inl found⟩ arrived) staged
   | atCatch named reservable caught isCatch ran =>
@@ -438,7 +444,7 @@ theorem dispatch_keeps (contract : HookContract hooks hookWrites inv) (phases : 
     · cases absent
     cases proceeding
     exact afterEntry_keeps contract phases enteredHolds stands begun (List.mem_map.mp still)
-      (fun _ none_ => by cases none_) (untimed_keeps _)
+      .nothing (untimed_keeps _)
       (fun _ _ armedHolds _ behaved => contract.behaveCatch _ _ _ _ armedHolds behaved) staged
   | atThrow named event isThrow ran =>
     obtain ⟨_, _, entering, stages⟩ := runStages_ok ran
@@ -449,7 +455,7 @@ theorem dispatch_keeps (contract : HookContract hooks hookWrites inv) (phases : 
     cases proceeding
     obtain ⟨entry, inside, entryNamed⟩ := standing
     exact afterEntry_keeps contract phases enteredHolds stands begun
-      (List.mem_map.mp (kept.stand _ (List.mem_map.mpr ⟨entry, inside, entryNamed⟩))) (fun _ none_ => by cases none_)
+      (List.mem_map.mp (kept.stand _ (List.mem_map.mpr ⟨entry, inside, entryNamed⟩))) .nothing
       (untimed_keeps _)
       (fun _ _ armedHolds frame thrown => contract.arriveThrow _ _ _ _ _ _ _ armedHolds (frame.occurrences _ stands)
         begun unstarted role named event (((begunFrom role).stages kept stands).stages frame.kept (frame.occurrences _ stands))
@@ -461,7 +467,7 @@ theorem dispatch_keeps (contract : HookContract hooks hookWrites inv) (phases : 
     rcases stages with ⟨absent, _⟩ | ⟨_, proceeding, staged⟩
     · cases absent
     cases proceeding
-    exact afterEntry_keeps contract phases holds member begun standing (fun _ none_ => by cases none_) (untimed_keeps _)
+    exact afterEntry_keeps contract phases holds member begun standing .nothing (untimed_keeps _)
       (fun _ _ armedHolds frame linked => contract.arriveLink _ _ _ _ _ _ armedHolds (frame.occurrences _ member)
         begun named linked) staged
 
@@ -522,7 +528,8 @@ theorem releaseHeld_keeps (contract : HookContract hooks hookWrites inv) (phases
   rcases rearrive_ok arrived with ⟨header, payload, activity, ran⟩ | ⟨header, payload, inScope, ran⟩
   · exact beginActivity_keeps contract phases taken stands begun (activity_named activity).2 role owns
       (activity_named activity).1 activity ran
-  · exact beginScope_keeps contract phases facts taken stands begun (scope_named inScope) (fun _ inner => by cases inner) ran
+  · exact beginScope_keeps contract phases facts taken stands begun role (scope_named inScope) (Laws.IL.scope_envelope inScope)
+      (fun _ inner => by cases inner) ran
 
 /-- A request an arrival or a start makes names no reservation. -/
 theorem admitted_fresh {state : State} {element : ElementId} {scope : ScopeOccurrenceId} {incoming : Option FlowId} :
@@ -572,7 +579,7 @@ theorem signal_keeps (contract : HookContract hooks hookWrites inv) (phases : Bo
         Laws.State.allSignals_unqueue (fun _ inside => inside) queued))
       (phases.completeQueued _ _ _ _ _ _ holds head).2
       (fun occurrence member named => ⟨queue, holds, fun _ _ kept => kept, fun _ kept => kept,
-        .inl ⟨⟨occurrence, member, rfl, rfl, rfl⟩, fun selected same flow inside => .inr ⟨selected, _, _, inside,
+        .inl ⟨⟨occurrence, member, rfl, rfl, rfl, rfl⟩, fun selected same flow inside => .inr ⟨selected, _, _, inside,
           by rw [named, ← same]; exact head⟩⟩⟩) (.inl ⟨queue, holds, ⟨_, _, _, head⟩, _, _, rfl⟩) ran
   | onWrite stands ran => exact (contract.writeOutputs _ _ _ _ _ _ popped stands ran).1
   | onRemove stands ran => exact contract.removeVariables _ _ _ _ _ _ popped stands ran
@@ -597,7 +604,7 @@ theorem signal_keeps (contract : HookContract hooks hookWrites inv) (phases : Bo
       exact (fresh (phases.issuer _ _ popped) stands.mem this).elim
     rw [new]
     exact ⟨queue, holds, fun _ _ kept => instances ▸ kept, fun entry kept => scopes ▸ kept,
-      .inr ⟨_, _, _, _, by rw [element, scope]; exact head, fun selected same flow inside =>
+      .inr ⟨_, _, _, _, by rw [element, scope]; exact head, flows, fun selected same flow inside =>
         .inr ⟨selected, same, inside⟩⟩⟩
   | onCancel => exact phases.cancel _ _ _ _ popped ⟨queue, unit, holds, found, rfl⟩
   | onFire fired =>
@@ -722,7 +729,7 @@ theorem absorb_keeps (phases : BodyPhases inv pick) (pipeline : PipelineKeeps ho
           (Laws.State.allSignals_batch (List.take_sublist _ _)) (fun _ inside => inside) inQueue))
       (phases.completeQueued _ _ _ _ _ _ holds queued).2
       (fun occurrence member named => ⟨state, holds, fun _ _ kept => kept, fun _ kept => kept,
-        .inl ⟨⟨occurrence, member, rfl, rfl, rfl⟩, fun selected same flow inside => .inr ⟨selected, _, _, inside,
+        .inl ⟨⟨occurrence, member, rfl, rfl, rfl, rfl⟩, fun selected same flow inside => .inr ⟨selected, _, _, inside,
           by rw [named, ← same]; exact queued⟩⟩⟩) (.inl ⟨state, holds, ⟨_, _, _, queued⟩, _, _, rfl⟩) completed
 
 /-! ### The issuer between micro-steps (DC12)

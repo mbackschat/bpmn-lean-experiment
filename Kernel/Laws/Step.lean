@@ -1013,7 +1013,7 @@ completion passed its check. The outflow never takes a raised leave, so `Feature
 theorem continueAfter_ok {hooks : Hooks} {ctx : Ctx} {occurrence : Occurrence} {leave : Leave}
     {writes : List (String × Value)} {state after : State}
     (ran : continueAfter hooks ctx occurrence leave writes state = .ok after) :
-    after = state ∨ (leave ≠ .raised ∧ hooks.outflow ctx occurrence leave state = .ok after) ∨
+    after = state ∨ ((leave ≠ .raised ∧ occurrence.continuation = .flow) ∧ hooks.outflow ctx occurrence leave state = .ok after) ∨
       (∃ body offered, (InstanceOffered hooks ctx occurrence state offered true ∧ after = offered ∧
           (∃ checked, hooks.instanceCompleted ctx body occurrence writes .interrupted offered = .ok checked) ∨
         InstanceOffered hooks ctx occurrence state offered false ∧
@@ -1026,7 +1026,7 @@ theorem continueAfter_ok {hooks : Hooks} {ctx : Ctx} {occurrence : Occurrence} {
     simp only [continuation, Bool.false_eq_true, ite_true, ite_false] at ran
   all_goals first
     | exact .inl (Except.ok.inj ran).symm
-    | exact .inr (.inl ⟨nofun, ran⟩)
+    | exact .inr (.inl ⟨⟨nofun, rfl⟩, ran⟩)
     | exact .inr (.inr (.inr (.inl ⟨_, ran⟩)))
     | exact .inr (.inr (.inr (.inr (.inl ran))))
     | exact .inr (.inr (.inr (.inr (.inr ran))))

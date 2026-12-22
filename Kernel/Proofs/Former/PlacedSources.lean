@@ -131,14 +131,14 @@ theorem leavesFrom_placed (refs : ReferencesPlaced program) (formed : WellFormed
     exact List.mem_map.mpr ⟨entry, scopes entry member, named⟩
   refine PlacedIn.ofHeld ?_ formed present holds.1 scopes instances
   rcases source with ⟨⟨kept, member, rest⟩, named⟩ | ⟨leave, writes, rule, queued⟩
-  · obtain ⟨id, element, scope⟩ := rest
+  · obtain ⟨id, element, scope, -⟩ := rest
     have here : PlacedIn program held occurrence.element occurrence.scope :=
       element ▸ scope ▸ heldLane.placed.occurrences kept member
     rcases named flows rfl flow inside with lists | ⟨selected, writes, rule, completes⟩
     · exact listsPlaced refs here lists ends
     · exact scope ▸ heldLane.completes occurrence.id selected writes rule completes.2 kept member id flow completes.1
         target ends
-  · obtain ⟨offers, queued, listed⟩ := queued
+  · obtain ⟨offers, queued, -, listed⟩ := queued
     obtain ⟨placed, listing⟩ := heldLane.occurs occurrence.element occurrence.scope leave (.inl ⟨writes, rule, offers, queued⟩)
     rcases listed flows rfl flow inside with lists | ⟨named, same, member⟩
     · exact listsPlaced refs (placed presentHeld) lists ends

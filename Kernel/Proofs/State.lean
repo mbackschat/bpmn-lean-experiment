@@ -87,7 +87,8 @@ theorem stateFacts : Laws.Step.StateFacts where
   startReserved _ _ sourceType member := by
     obtain ⟨inside, begun, id, facts⟩ := Laws.State.startReserved_facts sourceType member
     obtain ⟨scope, scopes, element, slots⟩ := facts
-    exact ⟨inside, begun, id, scope, Laws.State.scopes_congr scopes, element, by rw [slots]⟩
+    exact ⟨inside, begun, id, scope, Laws.State.scopes_congr scopes, element,
+      Laws.State.startReserved_continuation _ _ sourceType, by rw [slots]⟩
   closeOwnItems state id keyed := by
     obtain ⟨-, occurrences, fewer, free⟩ := Laws.State.closeOwnItems_facts state id keyed
     exact ⟨⟨fun occurrence member _ => occurrences ▸ member, fewer, Laws.State.closeOwnItems_keptOutside state id⟩, free⟩

@@ -243,6 +243,12 @@ theorem afterEntry_behaves (hooks : Hooks) (ctx : Ctx) (occurrence : Occurrence)
       .inr ⟨evaluated, evaluation, rfl⟩⟩, rfl⟩
   · exact .inr fun _ => rfl
 
+/-- A begin that opens boundaries is of an element that does not loop (`Step.opensBoundaries`). -/
+theorem opensBoundaries_single {envelope : Envelope} (opens : opensBoundaries envelope = true) :
+    (some envelope).bind (·.multiInstance) = none := by
+  unfold opensBoundaries at opens
+  exact Option.isNone_iff_eq_none.mp (Bool.and_eq_true_iff.mp opens).2
+
 /-- **What a behaviour reads is what its entry left** where no start listener runs: from an entered state that keeps
 `inv`, the opening, the Timers (`times`) and the outer dispatch keep what an evaluation reads
 (`HookContract.openBegun`, `HookContract.evaluateBegun`, `Laws.State.ReadsKept`), so every state `afterEntry` hands the
@@ -251,7 +257,7 @@ theorem BehavesAt.reads {hooks : Hooks} {hookWrites : PipelineWrites} {inv src :
     (contract : HookContract hooks hookWrites inv src) {ctx : Ctx} {occurrence : Occurrence} {next : Proceeds}
     {state armed : State} (holds : inv ctx.program state) (member : occurrence ∈ state.occurrences)
     (begun : occurrence.begun = true) (standing : ScopeStands state occurrence.scope)
-    (entered : ∀ scope, next.opened = some scope → ScopeStands state scope)
+    (opens : Opens ctx.program occurrence state next.boundaries next.opened)
     (times : ∀ opened timed, inv ctx.program opened → BeginFrame state opened → next.timers opened = .ok timed →
       inv ctx.program timed ∧ Laws.State.ReadsKept opened timed)
     (silent : ∀ s, hooks.listen ctx occurrence none next.carried s = .ok (s, .silent))
@@ -263,7 +269,7 @@ theorem BehavesAt.reads {hooks : Hooks} {hookWrites : PipelineWrites} {inv src :
       Laws.State.ReadsKept state opened := by
     rcases opening with rfl | opening
     · exact ⟨holds, .refl _, .refl _⟩
-    exact contract.openBegun _ _ _ _ _ _ holds member begun standing entered opening
+    exact contract.openBegun _ _ _ _ _ _ holds member begun standing opens opening
   obtain ⟨timedHolds, timedReads⟩ := times _ _ openedHolds openedFrame timing
   rw [silent] at listening
   obtain ⟨rfl, -⟩ := Prod.mk.inj (Except.ok.inj listening)
@@ -602,7 +608,8 @@ theorem dispatch_unstarted {hooks : Hooks} {ctx : Ctx} {occurrence : Occurrence}
         exact .inr (.inr ⟨by simp [Laws.IL.start?_activity], single, .atActivity (Laws.IL.header_activity header payload ▸
           Laws.IL.element?_header known) (by rw [known]; exact Laws.IL.activity?_activity header payload) (staged rfl)⟩)
       | scope header payload => exact .inr (.inr ⟨by simp [Laws.IL.start?_scope], single,
-          .atScope (Laws.IL.header_scope header payload ▸ Laws.IL.element?_header known) (staged rfl)⟩)
+          .atScope (Laws.IL.header_scope header payload ▸ Laws.IL.element?_header known)
+            (by rw [known]; exact Laws.IL.envelope?_scope header payload) (staged rfl)⟩)
       | gateway header payload =>
         simp only [unwritten entering, ite_true] at staged
         exact .inr (.inr ⟨by simp [Laws.IL.start?_gateway], single,

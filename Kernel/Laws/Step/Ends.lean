@@ -286,7 +286,7 @@ theorem complete_ends {hooks : Hooks} {hookWrites : Laws.Step.PipelineWrites} {b
   obtain ⟨catching, steps⟩ := rest₀
   obtain ⟨member, named⟩ := facts.found _ _ _ found
   obtain ⟨begunMember, begunFlag, begunId, reservation⟩ := facts.startReserved state occurrence sourceType member
-  obtain ⟨begunScope, reservedScopes, begunElement, reservedInstances⟩ := reservation
+  obtain ⟨begunScope, reservedScopes, begunElement, begunContinuation, reservedInstances⟩ := reservation
   have closedFormed := pipeline.startReserved _ state occurrence sourceType holds.1 member
     ⟨named ▸ free, unstaged occurrence member named⟩ (named ▸ origin.mono fun _ held => held.1)
   rw [named] at closedFormed
@@ -349,7 +349,7 @@ theorem complete_ends {hooks : Hooks} {hookWrites : Laws.Step.PipelineWrites} {b
         have := scopes entry inside
         rwa [writtenFrame.scopes, offeredFrame.scopes, leftFrame.scopes, caughtFrame.scopes, closedFrame.scopes,
           reservedScopes] at this)
-      begunId begunElement begunScope).mono (sourced ctx.program)
+      begunId begunElement begunScope begunContinuation).mono (sourced ctx.program)
   cases finishes with
   | raised continuing =>
     obtain ⟨removedFormed, removedStands⟩ := pipeline.removeOccurrence _ ctx.positionLe written _ writtenHolds.1 inWritten

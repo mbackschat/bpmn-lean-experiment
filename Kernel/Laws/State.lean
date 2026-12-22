@@ -794,6 +794,11 @@ theorem startReserved_facts {state : State} {occurrence : Occurrence} (sourceTyp
     simp only [State.recordStart, occurrences_eq]
     exact mem_occurrenceList_insert_self
 
+/-- `startReserved` keeps what the occurrence continues with. -/
+theorem startReserved_continuation (state : State) (occurrence : Occurrence) (sourceType : String) :
+    (state.startReserved occurrence sourceType).2.continuation = occurrence.continuation := by
+  unfold State.startReserved; split <;> rfl
+
 theorem recordEnd_scopes (state : State) (key : OccurrenceKey) (terminal : Terminal) :
     (state.recordEnd key terminal).scopes = state.scopes := by
   simp only [State.recordEnd, State.scopes]

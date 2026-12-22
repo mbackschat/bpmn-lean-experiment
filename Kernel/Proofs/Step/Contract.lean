@@ -763,7 +763,7 @@ theorem registered_contract_of {inv : Program → State → Prop} (ops : Feature
     obtain ⟨kept, proceeds⟩ := Laws.Scopes.enterSubProcess_keeps (ops.scopes _) holds member begun named ready ran
     exact ⟨kept, fun scope some_ => have ⟨present, entered, ready⟩ := proceeds scope some_
       ⟨present, (ops.work _).housed _ _ kept present, entered, ready⟩⟩
-  behaveSubProcess _ _ _ _ _ _ _ _ holds named entered ready ran := by
+  behaveSubProcess _ _ _ _ _ _ _ _ holds named _ entered ready ran := by
     rw [Laws.Registry.hooks_behaveSubProcess] at ran
     exact Laws.Scopes.behaveSubProcess_keeps (ops.scopes _) holds named entered ready ran
   startValues _ _ _ _ _ _ ran := by
@@ -773,9 +773,10 @@ theorem registered_contract_of {inv : Program → State → Prop} (ops : Feature
     rw [Laws.Registry.hooks_openRoot] at ran
     have opened := Laws.Subscriptions.openRoot_frame (ops.subscriptions _) (ops.issuer _) holds stands ran
     exact ⟨opened.1, opened.2.begin⟩
-  openBegun _ _ _ _ _ _ holds member begun stands entered ran := by
+  openBegun _ _ _ _ _ _ holds member begun stands opens ran := by
     rw [Laws.Registry.hooks_openBegun] at ran
-    have opened := Laws.Subscriptions.openBegun_frame (ops.subscriptions _) (ops.issuer _) holds member begun stands entered ran
+    have opened := Laws.Subscriptions.openBegun_frame (ops.subscriptions _) (ops.issuer _) holds member begun stands
+      (fun scope same => (opens.entered scope same).2.stands) ran
     exact ⟨opened.1, opened.2.begin, opened.2.reads⟩
   openTimers _ _ _ _ _ _ holds member begun stands activity ran := by
     rw [Laws.Registry.hooks_openTimers] at ran
@@ -890,7 +891,7 @@ theorem registered_contract_of {inv : Program → State → Prop} (ops : Feature
   completed _ _ _ _ holds member ran := by
     rw [Laws.Registry.hooks_completed] at ran
     exact compensation.completed _ _ _ _ holds member ran
-  outflow _ _ _ _ _ holds stands _ continues ran := by
+  outflow _ _ _ _ _ holds stands _ _ continues ran := by
     rw [Laws.Registry.hooks_outflow] at ran
     exact Laws.Flow.outflow_keeps (ops.flow _) holds stands continues ran
   standBefore _ _ _ _ _ _ holds stands ends ran := by
@@ -948,7 +949,7 @@ theorem registered_sourced {inv src : Program → State → Prop} (contract : La
     (flow : ∀ program, Laws.Flow.FlowOps program (inv program) (src program)) :
     Laws.Step.HookContract Registry.hooks Proofs.Step.registeredWrites inv src :=
   { contract with
-    outflow := fun _ _ _ _ _ holds stands _ continues ran => by
+    outflow := fun _ _ _ _ _ holds stands _ _ continues ran => by
       rw [Laws.Registry.hooks_outflow] at ran
       exact Laws.Flow.outflow_keeps (flow _) holds stands continues ran }
 
@@ -1190,7 +1191,8 @@ theorem callInputsAvailable {hooks : Hooks} {hookWrites : PipelineWrites} {inv s
   obtain ⟨enteredHolds, proceeds⟩ := contract.enterActivity _ _ _ _ _ _ _ holds member begun named entering
   obtain ⟨stands, standing, -⟩ := proceeds rfl
   rw [enters] at entering
-  have reads := handed.reads contract enteredHolds stands begun standing (fun _ none_ => by cases none_)
+  have reads := handed.reads contract enteredHolds stands begun standing
+    ⟨fun opens => .inr (by rw [Laws.IL.activity_envelope activity]; exact opensBoundaries_single opens), fun _ none_ => by cases none_⟩
     (fun _ _ openedHolds frame timing =>
       have timed := contract.openTimers _ _ _ _ _ _ openedHolds (frame.occurrences _ stands) begun
         (frame.scopeStands standing) activity timing
@@ -1240,7 +1242,7 @@ theorem bodyReadAvailable {hooks : Hooks} {hookWrites : PipelineWrites} {inv src
   obtain ⟨stands, standing⟩ := proceeds scope rfl
   rw [enters] at entering
   obtain ⟨available, rfl⟩ := Laws.MultiInstance.enterBody_available entering
-  have reads := handed.reads contract enteredHolds stands begun standing (fun _ none_ => by cases none_)
+  have reads := handed.reads contract enteredHolds stands begun standing ⟨fun _ => .inl body, fun _ none_ => by cases none_⟩
     (untimed_reads _) silent
   have present := formed.owned.occurrenceScopes occurrence member
   rw [Laws.MultiInstance.entryRead_congr (readsKept_evalContext reads ctx.program _),

@@ -69,17 +69,17 @@ queued by a completion of it, or queued the `Signal.occur` that reserves it, eve
 signal. Each named flow is read off the record that justifies the occurrence: a completion of the same number whose
 occurrence was removed names flows of another scope occurrence (`Proofs.Former.unpaired_emit_rejected`).
 `Step.complete` continues after it removed the occurrence, so its source is read off the state the completion was
-taken from. -/
+taken from, its continuation included: `Step.continueAfter` leaves by flows only an occurrence that continues by them. -/
 def LeavesFrom (inv : State → Prop) (program : Program) (state : State) (occurrence : Occurrence) (leave : Leave) :
     Prop :=
   ∃ held, inv held ∧ (Laws.State.Keyed.Sub state.slots.instances held.slots.instances) ∧
     (∀ entry ∈ state.scopes, entry ∈ held.scopes) ∧
     (((∃ kept ∈ held.occurrences, kept.id = occurrence.id ∧ kept.element = occurrence.element ∧
-        kept.scope = occurrence.scope) ∧
+        kept.scope = occurrence.scope ∧ kept.continuation = occurrence.continuation) ∧
       ∀ selected, leave = .flows selected → ∀ flow ∈ selected, Lists program occurrence.element flow ∨
         ∃ named writes rule, flow ∈ named ∧ Signal.complete occurrence.id (.flows named) writes rule ∈ Laws.State.allSignals held) ∨
       ∃ named writes rule offers, Signal.occur occurrence.element occurrence.scope named writes rule offers ∈ Laws.State.allSignals held ∧
-        ∀ selected, leave = .flows selected → ∀ flow ∈ selected, Lists program occurrence.element flow ∨
+        occurrence.continuation = .flow ∧ ∀ selected, leave = .flows selected → ∀ flow ∈ selected, Lists program occurrence.element flow ∨
           ∃ flows, named = .flows flows ∧ flow ∈ flows)
 
 /-- One IL reference that keeps `element` in the process `anchor` belongs to (what `Laws.IL.ReferencesPlaced`
@@ -226,8 +226,8 @@ theorem LeavesFrom.flows {inv : State → Prop} {program : Program} {state : Sta
     cases same
     exact named selected rfl flow (among flow member)
   · obtain ⟨writes, rule, offers, rest⟩ := rest
-    obtain ⟨queued, named⟩ := rest
-    exact ⟨signalled, writes, rule, offers, queued, fun _ same flow member => by
+    obtain ⟨queued, continuation, named⟩ := rest
+    exact ⟨signalled, writes, rule, offers, queued, continuation, fun _ same flow member => by
       cases same
       exact named selected rfl flow (among flow member)⟩
 
@@ -245,21 +245,21 @@ theorem LeavesFrom.listed {inv : State → Prop} {program : Program} {state : St
   refine ⟨held, holds, instances, scopes, source.imp (fun ⟨occurs, _⟩ => ⟨occurs, ?_⟩) fun ⟨signalled, rest⟩ => ?_⟩
   · exact fun selected same flow member => .inl (each selected same flow member)
   · obtain ⟨writes, rule, offers, rest⟩ := rest
-    obtain ⟨queued, _⟩ := rest
-    exact ⟨signalled, writes, rule, offers, queued, fun selected same flow member => .inl (each selected same flow member)⟩
+    obtain ⟨queued, continuation, _⟩ := rest
+    exact ⟨signalled, writes, rule, offers, queued, continuation, fun selected same flow member => .inl (each selected same flow member)⟩
 
 /-- A source covers a later state whose instance entries and scope occurrences are among the state's, and an
-occurrence with the same number, element and scope occurrence. -/
+occurrence with the same number, element, scope occurrence and continuation. -/
 theorem LeavesFrom.shrink {inv : State → Prop} {program : Program} {state : State} {occurrence : Occurrence}
     {leave : Leave} (continues : LeavesFrom inv program state occurrence leave) {later : State} {moved : Occurrence}
     (instances : Laws.State.Keyed.Sub later.slots.instances state.slots.instances)
     (scopes : ∀ entry ∈ later.scopes, entry ∈ state.scopes) (id : moved.id = occurrence.id)
-    (element : moved.element = occurrence.element) (scope : moved.scope = occurrence.scope) :
-    LeavesFrom inv program later moved leave := by
+    (element : moved.element = occurrence.element) (scope : moved.scope = occurrence.scope)
+    (continuation : moved.continuation = occurrence.continuation) : LeavesFrom inv program later moved leave := by
   obtain ⟨held, holds, kept⟩ := continues
   obtain ⟨heldInstances, heldScopes, source⟩ := kept
   unfold LeavesFrom
-  rw [id, element, scope]
+  rw [id, element, scope, continuation]
   exact ⟨held, holds, heldInstances.trans instances,
     fun entry member => heldScopes entry (scopes entry member), source⟩
 

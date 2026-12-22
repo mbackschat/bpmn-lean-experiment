@@ -173,6 +173,30 @@ theorem envelope?_scope (header : Header) (payload : ScopePayload) :
     (Element.scope header payload).envelope? = some payload.envelope := by
   simp only [Element.envelope?]
 
+/-- The envelope of an element the program finds as an Activity. -/
+theorem activity_envelope {program : Program} {id : ElementId} {header : Header} {payload : ActivityPayload}
+    (activity : (program.element? id).bind (·.activity?) = some (header, payload)) :
+    (program.element? id).bind (·.envelope?) = some payload.envelope := by
+  obtain ⟨element, found, typed⟩ := Option.bind_eq_some_iff.mp activity
+  rw [found]
+  cases element <;> simp_all [Element.activity?, Element.envelope?]
+
+/-- The envelope of an element the program finds as a Scope. -/
+theorem scope_envelope {program : Program} {id : ElementId} {header : Header} {payload : ScopePayload}
+    (inScope : (program.element? id).bind (·.scope?) = some (header, payload)) :
+    (program.element? id).bind (·.envelope?) = some payload.envelope := by
+  obtain ⟨element, found, typed⟩ := Option.bind_eq_some_iff.mp inScope
+  rw [found]
+  cases element <;> simp_all [Element.scope?, Element.envelope?]
+
+/-- An element the program finds as a gateway has no envelope. -/
+theorem gateway_envelope {program : Program} {id : ElementId} {header : Header} {payload : GatewayPayload}
+    (gateway : (program.element? id).bind (·.gateway?) = some (header, payload)) :
+    (program.element? id).bind (·.envelope?) = none := by
+  obtain ⟨element, found, typed⟩ := Option.bind_eq_some_iff.mp gateway
+  rw [found]
+  cases element <;> simp_all [Element.gateway?, Element.envelope?]
+
 /-- The start a Call begins (`Program.calledStart?`) is the first None Start Event among its called process's
 top-level elements, for `Kernel.Laws.Work`, which reads where it lies. -/
 theorem calledStart?_eq (program : Program) (process : CalledProcess) :

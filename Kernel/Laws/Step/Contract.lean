@@ -552,6 +552,19 @@ theorem ScopeEntered.stands {state : State} {occurrence : Occurrence} {scope : S
   have ⟨entry, inside, named, _⟩ := entered
   ⟨entry, inside, named⟩
 
+/-- What `Step` asks a begun occurrence `host` to open (`Hooks.openBegun`), as `Step.dispatch` decides it from the begin
+itself: boundaries only for a loop's body or an element that does not loop, since an instance's are its body's
+(`Step.opensBoundaries`), and Event Sub-Process starts only in the scope occurrence a Scope's own entry entered for it,
+never a loop body's (`Step.scopeEntry`). -/
+structure Opens (program : Program) (host : Occurrence) (state : State) (boundaries : Bool)
+    (opened : Option ScopeOccurrenceId) : Prop where
+  hosted : boundaries = true → host.role = .multiInstanceBody ∨
+    ((program.element? host.element).bind (·.envelope?)).bind (·.multiInstance) = none
+  entered : ∀ scope, opened = some scope → host.role = .element ∧ ScopeEntered state host scope
+
+theorem Opens.nothing {program : Program} {host : Occurrence} {state : State} : Opens program host state false none :=
+  ⟨nofun, nofun⟩
+
 /-- What a begin's stages between its entry and its behaviour keep (R-69, `Step.afterEntry`), as `PipelineFrame` is the
 completion pipeline's: the scope occurrences, every occurrence, adding only ones never issued before, the feature slots,
 the issued scope and occurrence keys, every settled occurrence, and every reservation beginnable and unclaimed. Stated over the state alone, so the
@@ -790,10 +803,11 @@ structure HookContract (hooks : Hooks) (hookWrites : PipelineWrites) (inv : Prog
       ScopeStands after occurrence.scope ∧ ScopeEntered after occurrence scope ∧
       ∀ id ∈ entry.inner.toList, Laws.State.Beginnable after scope id ∧ Laws.State.Unclaimed after id ∧
         ∀ found ∈ after.occurrences, found.id = id → found.scope = occurrence.scope
-  /-- A Scope's behaviour gets the scope occurrence its entry entered (`ScopeEntered`) and the start reservation still
+  /-- A Scope's behaviour gets an occurrence of the element role, never a loop's body, the scope occurrence its entry
+  entered (`ScopeEntered`) and the start reservation still
   beginnable in it and unclaimed, as the begin's stages since kept them (`BeginFrame`). -/
   behaveSubProcess : ∀ ctx header payload occurrence entry scope state after, inv ctx.program state →
-    header.id = occurrence.element → ScopeEntered state occurrence scope →
+    header.id = occurrence.element → occurrence.role = .element → ScopeEntered state occurrence scope →
     (∀ id ∈ entry.inner.toList, Laws.State.Beginnable state scope id ∧ Laws.State.Unclaimed state id ∧
       ∀ found ∈ state.occurrences, found.id = id → found.scope = occurrence.scope) →
     hooks.behaveSubProcess ctx header payload entry scope state = .ok after → inv ctx.program after
@@ -802,7 +816,7 @@ structure HookContract (hooks : Hooks) (hookWrites : PipelineWrites) (inv : Prog
   frame (`BeginFrame`) and what an evaluation reads (`Laws.State.ReadsKept`), so the behaviour reads what the entry read. -/
   openBegun : ∀ ctx (host : Occurrence) boundaries opened state after, inv ctx.program state →
     host ∈ state.occurrences → host.begun = true → ScopeStands state host.scope →
-    (∀ scope, opened = some scope → ScopeStands state scope) →
+    Opens ctx.program host state boundaries opened →
     hooks.openBegun ctx host boundaries opened state = .ok after →
       inv ctx.program after ∧ BeginFrame state after ∧ Laws.State.ReadsKept state after
   /-- The opening of an Activity's own Timers, stage 2's last part: anchored by the begun Activity, which stands. -/
@@ -934,9 +948,10 @@ structure HookContract (hooks : Hooks) (hookWrites : PipelineWrites) (inv : Prog
     hooks.removeVariables ctx scope names source state = .ok after → inv ctx.program after
   completed : ∀ ctx occurrence state after, inv ctx.program state → occurrence ∈ state.occurrences →
     hooks.completed ctx occurrence state = .ok after → inv ctx.program after ∧ PipelineFrame hookWrites state after
-  /-- A continuation by flows: `Step.continueAfter`, the one caller, hands no raised leave (`Laws.Step.continueAfter_ok`). -/
+  /-- A continuation by flows: `Step.continueAfter`, the one caller, hands no raised leave and only an
+  occurrence that continues by its flows, never a loop's instance or a handler (`Laws.Step.continueAfter_ok`). -/
   outflow : ∀ ctx occurrence leave state after, inv ctx.program state → ScopeStands state occurrence.scope →
-    leave ≠ .raised → Laws.Flow.LeavesFrom (src ctx.program) ctx.program state occurrence leave →
+    leave ≠ .raised → occurrence.continuation = .flow → Laws.Flow.LeavesFrom (src ctx.program) ctx.program state occurrence leave →
     hooks.outflow ctx occurrence leave state = .ok after → inv ctx.program after
   /-- A token's arrival at an element that stands its `asyncBefore` as a job, in a scope occurrence that stands
   (`Step.requireScope`), by a flow that ends at the element (`Step.arrive`), or by none. -/
@@ -1238,6 +1253,7 @@ structure StateFacts : Prop where
     (state.startReserved occurrence sourceType).2.scope = occurrence.scope ∧
     (state.startReserved occurrence sourceType).1.scopes = state.scopes ∧
     (state.startReserved occurrence sourceType).2.element = occurrence.element ∧
+    (state.startReserved occurrence sourceType).2.continuation = occurrence.continuation ∧
     (state.startReserved occurrence sourceType).1.slots.instances = state.slots.instances
   closeOwnItems : ∀ (state : State) id, Laws.State.KeyedBy state.openItems →
     PipelineFrame .closing state (state.closeOwnItems id) ∧ ∀ item ∈ itemList (state.closeOwnItems id).openItems, item.id.occurrence ≠ id
