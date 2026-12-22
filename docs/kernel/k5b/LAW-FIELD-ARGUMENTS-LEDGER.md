@@ -31,6 +31,10 @@ Decided: a query that is one function of the state or the IL is no context field
 
 `standBefore` takes any element and any standing scope occurrence, and needs no premise for that: `Feature.Flow.openJob` refuses an element the scope occurrence does not declare (`job-unplaced`), and `Laws.Flow.standBefore_keeps` hands the declaration a successful call shows to `FlowOps.openBefore`. The root first called the placement invariant broken there, from the contract alone and without reading the function; the review corrected it. The declaration gives neither the Call a called root is bound to nor the exclusion of body scopes. Its call sites are seven: three in Step, one in Subscriptions for a marked Event Sub-Process, one each in Subscriptions and Propagation for a boundary's job, and `Registry.standCalled` for a called process's start; admission refuses the last three today (`job.asynchronous.boundary`, `job.asynchronous.calledStart`).
 
+### Where a stored compensation record comes from
+
+`CompensationOps.store` and `RunsOps.store` say it with `RecordFrom`, which admits any scope occurrence linked to the one the record was held in. That is wider than retention (R) allows, so R cannot be an invariant of those records as they stand. Decided: no change to them. R is proved over the registered functions by an induction of its own beside `Laws.Compensation.runs_keep` (branch `spike/k5b-retention2`, `spikes/k5b-retention`, 2026-12-22), and only the premises of `Hooks.completed` still speak of placement. Visibility (V) needs the same placement fact, so both are priced once, with the placement row (Q4).
+
 ## Feature operation records
 
 The 105 fields with a derivable argument split by what the argument can change. The split is by argument name and not yet checked field by field.
