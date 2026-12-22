@@ -619,3 +619,86 @@ end K5bCtxEdge.C5
 #print axioms K5bCtxEdge.enter_nestsC
 #print axioms K5bCtxEdge.enterContext_nestsC
 #print axioms K5bCtxEdge.runs_nestsC
+
+/-! ## Stop: a compensation context under a throw's frame, which neither reason C nor the edge places
+
+Under `localValues = .activityLocals` (the `cibseven-2.2.0` profile) a Compensation throw stands its own frame (R-16,
+`Program.framesElement`) and queues its run there (`Feature.Propagation.throwCompensation`: `state.ownScope occurrence.id
+occurrence.scope`), so every handler context it begins stands directly under the throw's frame, a scope occurrence of an
+Event. On the admitted `scenarios/open-rows/compensation-eligibility/completed-then-throw.scenario.json`, at its second
+committed state, `UserTask_UndoWork`'s context stands under the frame of `IntermediateThrow_All`. -/
+
+namespace K5bCtxEdge.Frame
+
+open Kernel Kernel.Step Kernel.Laws.State K5bCtxEdge
+
+def pair : Program × List Input :=
+  (C5.read (include_str "fixtures/completed-then-throw.program.json")
+    (include_str "fixtures/completed-then-throw.stimuli.json")).toOption.get (by native_decide)
+def p : Program := pair.1
+def i1 : Input := (pair.2[0]?).get (by native_decide)
+def i2 : Input := (pair.2[1]?).get (by native_decide)
+
+theorem admitted : AdmissionRegistry.admit p = none := by native_decide
+theorem options : p.options.localValues = .activityLocals ∧ p.options.branchSchedule = .declarationDepthFirst := by
+  refine ⟨?_, ?_⟩ <;> native_decide
+
+def s1 : State := (Step.step Registry.hooks p none i1).toOption.get (by native_decide)
+theorem ran1 : Step.step Registry.hooks p none i1 = .ok s1 := C5.toOption_ok (Option.some_get _).symm
+def s2 : State := (Step.step Registry.hooks p (some s1) i2).toOption.get (by native_decide)
+theorem ran2 : Step.step Registry.hooks p (some s1) i2 = .ok s2 := C5.toOption_ok (Option.some_get _).symm
+
+def undoWork : ElementId := ⟨"UserTask_UndoWork"⟩
+def thrower : ElementId := ⟨"IntermediateThrow_All"⟩
+
+def child : ScopeOccurrence := (s2.scopes.find? fun c => c.element == some undoWork).get (by native_decide)
+theorem child_mem : child ∈ s2.scopes := List.mem_of_find?_eq_some (Option.some_get _).symm
+def holder : ScopeOccurrence := (s2.scopes.find? fun h => child.parent == some h.id).get (by native_decide)
+theorem holder_mem : holder ∈ s2.scopes := List.mem_of_find?_eq_some (Option.some_get _).symm
+theorem linked : child.parent = some holder.id := by native_decide
+
+/-- The holder is the throw's frame, owned by the throw's occurrence; `UserTask_UndoWork` is a root-level compensation
+handler; a run in the frame holds its record running in the child (what a frame edge would read). -/
+theorem shape : holder.element = some thrower ∧ State.eventFrame p holder = true ∧ holder.occurrence.isSome = true ∧
+    child.element = some undoWork ∧ ilParent p undoWork = none ∧ handles p undoWork = true ∧
+    compensationEsp p thrower = false ∧
+    (s2.slots.compensation.runs.any fun run => decide (run.scope = holder.id) &&
+      (run.running[child.id]?).any fun record => decide (record.handler = some undoWork)) = true := by
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩ <;> native_decide
+
+/-- Control: the state before nests under reason C (and so under the edge). -/
+theorem before_nests : Nests p s1 := Check.nests_of (by native_decide)
+
+/-- **Neither reason C nor the edge places the reached pair**: no `PlacedIn` case places `UserTask_UndoWork` in the
+throw's frame, and the frame is no Compensation Event Sub-Process. -/
+theorem not_nestedC : ¬ NestedKeyC p s2 := by
+  intro key
+  cases key child child_mem holder holder_mem linked with
+  | @intro id work named _ placed =>
+    have same : id = undoWork := by rw [shape.2.2.2.1] at named; exact (Option.some.inj named).symm
+    subst same
+    cases bodied : work.body?.isSome with
+    | false =>
+      have b := Check.placed_complete (placed.rework (work' := .flow) (by rw [bodied]; rfl))
+      have no : Check.placedB p holder .flow undoWork = false := by native_decide
+      rw [no] at b; cases b
+    | true =>
+      have b := Check.placed_complete (placed.rework (work' := .multiInstance default) (by rw [bodied]; rfl))
+      have no : Check.placedB p holder (.multiInstance default) undoWork = false := by native_decide
+      rw [no] at b; cases b
+  | @context id e _ _ _ held isEsp _ =>
+    rw [shape.1] at held
+    cases held
+    rw [shape.2.2.2.2.2.2.1] at isEsp
+    cases isEsp
+
+theorem not_nested : ¬ NestedKey p s2 := fun key => not_nestedC (nestedKeyToC key)
+
+#print axioms admitted
+#print axioms options
+#print axioms shape
+#print axioms before_nests
+#print axioms not_nestedC
+#print axioms not_nested
+
+end K5bCtxEdge.Frame
