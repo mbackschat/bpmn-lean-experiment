@@ -8,11 +8,12 @@ def thr(t): return f'<intermediateThrowEvent id="{t}">{ce(t+"d")}</intermediateT
 def chain(p,steps,extra='',ass='',tag='subProcess',attr=''):
     ids=[p+'S']+[s[0] for s in steps]+[p+'E']
     return f'<{tag} id="{p}"{attr}><startEvent id="{p}S"/>'+''.join(s[1] for s in steps)+f'<endEvent id="{p}E"/>'+extra+''.join(f(f'{p}f{i}',a,b) for i,(a,b) in enumerate(zip(ids,ids[1:])))+ass+''.join(s[2] for s in steps)+f'</{tag}>'
+mark=''
 def esp(p,wait):
-    return f'<subProcess id="{p}" triggeredByEvent="true"><startEvent id="{p}S">{ce(p+"Sd")}</startEvent>'+thr(p+'T')+(f'<userTask id="{p}W"/>' if wait else '')+f'<endEvent id="{p}E"/>'+f(p+'a',p+'S',p+'T')+(f(p+'b',p+'T',p+'W')+f(p+'c',p+'W',p+'E') if wait else f(p+'b',p+'T',p+'E'))+'</subProcess>'
+    return f'<subProcess id="{p}" triggeredByEvent="true"{mark}><startEvent id="{p}S">{ce(p+"Sd")}</startEvent>'+thr(p+'T')+(f'<userTask id="{p}W"/>' if wait else '')+f'<endEvent id="{p}E"/>'+f(p+'a',p+'S',p+'T')+(f(p+'b',p+'T',p+'W')+f(p+'c',p+'W',p+'E') if wait else f(p+'b',p+'T',p+'E'))+'</subProcess>'
 def task(k): c=comp(k); return (k,c[0],c[1])
 n=0
-for work,inner,own,sub in itertools.product((0,1),(0,1),('','E','W'),('','q','qe')):
+for mark,work,inner,own,sub in itertools.product(('',' isForCompensation="true"'),(0,1),(0,1),('','E','W'),('','q','qe')):
     steps=[]
     if work: steps.append(task('K'))
     if sub: steps.append(('Q',chain('Q',[task('L')],esp('QJ',0) if sub=='qe' else ''),''))
@@ -27,5 +28,5 @@ for work,inner,own,sub in itertools.product((0,1),(0,1),('','E','W'),('','q','qe
             if place=='gesp': G=chain('O',[('G',G,''),task('M')],esp('OJ',0))
             top='O' if place=='gesp' else 'G'
             body='<startEvent id="S"/>'+G+thr('T')+'<userTask id="Z"/><endEvent id="E"/>'+f('p1','S',top)+f('p2',top,'T')+f('p3','T','Z')+f('p4','Z','E')
-        open(f'{out}/{place}-{work}{inner}{own or "n"}{sub or "n"}.bpmn','w').write('<?xml version="1.0" encoding="UTF-8"?>\n<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL" id="D" targetNamespace="urn:r"><process id="P" isExecutable="true">'+body+'</process></definitions>'); n+=1
+        open(f'{out}/{place}-{work}{inner}{own or "n"}{sub or "n"}{"-marked" if mark else ""}.bpmn','w').write('<?xml version="1.0" encoding="UTF-8"?>\n<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL" id="D" targetNamespace="urn:r"><process id="P" isExecutable="true">'+body+'</process></definitions>'); n+=1
 print(n)

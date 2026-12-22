@@ -35,11 +35,12 @@ def BodyScope (s : State) (scope : ScopeOccurrenceId) : Prop :=
 
 /-- The context a boundary's handler was begun in, which no occurrence owns. What the handler leaves on completing, its own
 record or those inside it, stands here until the context is released (`Feature.Compensation.handlerCompleted`), at no
-level of the program; no throw sees it, since the scope occurrence the handler owns ends the walk before it. -/
+level of the program; no throw sees it, since the scope occurrence the handler owns ends the walk before it. A Compensation
+Event Sub-Process may carry `isForCompensation` too, and a throw in it does see its context, so it is none of these. -/
 def HandlerContext (program : Program) (s : State) (scope : ScopeOccurrenceId) : Prop :=
   ∃ holder handler, s.scopeOf? scope = some holder ∧ holder.element = some handler.header.id ∧
     program.element? handler.header.id = some handler ∧ holder.occurrence = none ∧ holder.calledInstance = none ∧
-    handler.isCompensationActivity = true
+    handler.isCompensationActivity = true ∧ ¬ EventSubProcess handler
 
 /-- **R** for one retained record, its handler named: an instance's record in its body's scope, one a boundary's handler
 leaves in its context, or one handed up to a level its scope occurrence holds, at a process level to that of the occurrence's own process (`declaredAt`). -/
