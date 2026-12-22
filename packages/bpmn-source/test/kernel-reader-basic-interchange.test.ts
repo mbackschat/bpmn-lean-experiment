@@ -305,10 +305,11 @@ test("a Compensation Event Sub-Process that a boundary beside it also names is r
   const link = '<bpmn:association id="BesideA" associationDirection="One" sourceRef="BesideB" targetRef="Undo"/>';
   const result = await read(model(`<bpmn:startEvent id="S"/><bpmn:subProcess id="Holder"><bpmn:startEvent id="HS"/>${beside}${handler}<bpmn:sequenceFlow id="F2" sourceRef="HS" targetRef="Beside"/>${link}</bpmn:subProcess><bpmn:sequenceFlow id="F1" sourceRef="S" targetRef="Holder"/>`));
   assert.ok(result.kind !== "refused", JSON.stringify(result));
-  type Read = { header: { id: string }; payload: { envelope?: { boundaries?: { id: string }[]; compensationHandlers?: string[] } } };
+  type Read = { header: { id: string }; payload: { children?: string[]; envelope?: { boundaries?: { id: string }[]; compensationHandlers?: string[] } } };
   const elements = (result.program as unknown as { elements: Record<string, Read>[] }).elements.flatMap((element) => Object.values(element));
   assert.deepEqual(elements.map((element) => element.header.id).sort(), ["Beside", "HS", "Holder", "S", "US", "Undo"]);
   const handled = elements.filter((element) => element.payload.envelope?.compensationHandlers?.includes("Undo")).map((element) => element.header.id).sort();
   assert.deepEqual(handled, ["Beside", "Holder"]);
+  assert.deepEqual(elements.find((element) => element.header.id === "Holder")?.payload.children, ["HS", "Beside", "Undo"]);
   assert.deepEqual(elements.flatMap((element) => element.payload.envelope?.boundaries ?? []).map((boundary) => boundary.id), ["BesideB"]);
 });
