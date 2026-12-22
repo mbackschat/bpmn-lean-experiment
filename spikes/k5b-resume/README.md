@@ -97,13 +97,25 @@ It is one more property beside `WellFormed`, on the records every such property 
 
 What it does not say, found by the review before the proof was tried (`bare18.bpmn`): the frame every property passes through cannot see a queued readiness signal or a job's phase, and admits a begin that continues a compensation. So these stay separate obligations, each true in every state run (1.88 million states of programs without a compensating element, corpus under both schedules; each clause fails in the control over compensating programs):
 
-1. No readiness signal is queued. With no run stored, the hook that takes one can only fail.
+1. No readiness signal is queued. With no run stored, the hook that takes one can only fail. The review gives a direct proof where the queue is filled: a successful transfer computes each signal's key, and a readiness key without its run is an invariant failure (`Step/Finish.lean`, `Laws.Step.groupKeys_at`). Needed at the queue, not in every batch.
 2. No occurrence and no queued begin continues a compensation. `MultiInstanceOps.begin` and `defer` know their own continuation.
 3. No job stands in the handler phase. `SubscriptionsOps.jobHandler` forgets the phase its caller has just matched.
 
 Records are retained in such programs too, so settle keeps completions, retention and their order.
 
+## The price sample: what is left of the row
+
+Read off the kernel on 2026-12-22. Every phase of a step, the commit and every state writer keep the row already (`Laws.Step.NestedInv`: `phases_nested`, `orderJournal_nests`, the `_nests` lemmas); `Proofs.Step.reaches_nested` and `step_nested` wait for one premise, `HookContract Registry.hooks registeredWrites NestedInv`. A property beside `WellFormed` gets that contract from the frame records (`FrameAlongside`, `OccursAlongside`, `Alongside`, `StoresAlongside`), about 25 clauses, not from the 63 fields one by one: the features' records follow from them (`featureOps_frame`). So `SubscriptionsOps` is no sample of its own; its fields reach the frame through `signalBegin`, `reserve`, `occur`, `complete` and removals.
+
+The row itself was false. Evaluated literally on every state the hooks see, `LiesIn.called` missed a boundary on a process-level Activity of a called process (479 sightings, six corpus scenarios). It now asks which process the identifier belongs to, element or boundary (`Laws.IL.processAt`), and holds on the whole corpus and 1,896 generated variants, with a control that fails. The bridge reads it unchanged in what it concludes.
+
+What decides the price is one step: from `Laws.Flow.Anchored`, which every placing clause carries, to `PlacedAt`. Read, not yet proved:
+
+- An anchor `state` places (`AnchoredBy`) lies there by the row or by what the scope occurrence declares, except a called root's anchor, which must be tied to the binding of its Call, and a Multi-Instance run's element. A compensation record's anchor is empty in stage one (`Absence.lean`).
+- A link (`Linked`) to the same element, or from a start to its Event Sub-Process, keeps the place. A link sideways, to a boundary or along a flow, keeps it unless the anchor lies as `self`: an instance in its iteration. The clause must carry that the anchor continues by its flows.
+- A begin's reservation is of the begun element (`BeginPlaced`): `BeginAnchored` says nothing of it.
+
 ## Next
 
-1. Stage one of K5b under the premise that no element of the program compensates, stated in the theorem, admission unchanged: the three separate obligations above, where a use needs them; then the placement row, with the edges from the start and no group standing, filled completely on `SubscriptionsOps` as the price sample. Stage one says nothing about the cost of stage two.
+1. Stage one of K5b under the premise that no element of the program compensates, stated in the theorem, admission unchanged: the three separate obligations above, where a use needs them; then the row: `Anchored` to `PlacedAt`, the frame records for `Nests`, and the contract that `reaches_nested` waits for. Stage one says nothing about the cost of stage two.
 2. Stage two: the open points. The implication for an actual selection has three cases first: a passed Event Sub-Process with a handler of its own, a restored child (`marked.bpmn`) and a loop's group (`case-esp.bpmn`).

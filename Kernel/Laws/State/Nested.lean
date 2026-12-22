@@ -2,6 +2,7 @@ module
 
 public import Kernel.Laws.State.Held
 public import Kernel.Laws.State.Enter
+public import Kernel.Laws.IL.Types
 
 /-! # Laws of the kernel state: the scope tree and the work in it follow the IL nesting (DC17)
 
@@ -50,21 +51,21 @@ theorem ilParent_of_element {program : Program} {id : ElementId} {element : Elem
 /-- Work of the element or boundary `id` may lie in `holder`: at the root process's top level in the root, by its IL
 parent or as a root-process element (`Program.children none`, where a root start begins); inside the holder's element;
 as the holder's own element (an instance in its body's scope occurrence, a handler in its context); or, in a called
-root, in a process its Call binds. -/
+root, in a process its Call binds, an element or a boundary alike (`Laws.IL.processAt`): a boundary on a process-level
+Activity of a called process lies there and is no element. -/
 inductive LiesIn (program : Program) (holder : ScopeOccurrence) (id : ElementId) : Prop where
   | root : holder.element = none → ilParent program id = none →
       (∀ element, program.element? id = some element → program.processOf element.header = none) → LiesIn program holder id
   | top : holder.element = none → (∃ element ∈ program.children none, element.header.id = id) → LiesIn program holder id
   | inside {x : ElementId} : holder.element = some x → ilParent program id = some x → LiesIn program holder id
   | self : holder.element = some id → LiesIn program holder id
-  | called {call : ElementId} {callElement element : Element} {header : Header} {payload : ActivityPayload}
-      {work : CallWork} {process bound : CalledProcess} : holder.calledInstance.isSome = true →
+  | called {call : ElementId} {callElement : Element} {header : Header} {payload : ActivityPayload}
+      {work : CallWork} {bound : CalledProcess} : holder.calledInstance.isSome = true →
       holder.element = some call → program.element? call = some callElement →
       callElement.activity? = some (header, payload) → payload.work.call? = some work →
-      program.element? id = some element → program.processOf element.header = some process →
       bound ∈ program.calledProcessFor program.options.calledElementResolution
         (program.caller callElement.header) work →
-      bound.definition = process.definition → LiesIn program holder id
+      (Laws.IL.processAt program id).map (·.definition) = some bound.definition → LiesIn program holder id
 
 /-- Work of `id` lies in `holder` as `LiesIn` says, or one IL level below what lies there: DC26's Event Sub-Process
 start, reserved in the scope occurrence its Event Sub-Process is entered from. -/
@@ -91,8 +92,8 @@ theorem LiesIn.congr {holder holder' : ScopeOccurrence} {id : ElementId} (elemen
   | top none_ top => exact .top (element.trans none_) top
   | inside held parent => exact .inside (element.trans held) parent
   | self held => exact .self (element.trans held)
-  | called isCalled held found activity work member process bound definition =>
-    exact .called (called.trans isCalled) (element.trans held) found activity work member process bound definition
+  | called isCalled held found activity work bound definition =>
+    exact .called (called.trans isCalled) (element.trans held) found activity work bound definition
 
 theorem PlacedIn.congr {holder holder' : ScopeOccurrence} {id : ElementId} (element : holder'.element = holder.element)
     (called : holder'.calledInstance.isSome = holder.calledInstance.isSome) (placed : PlacedIn program holder id) :

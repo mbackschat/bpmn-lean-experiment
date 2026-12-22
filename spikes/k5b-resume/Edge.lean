@@ -128,17 +128,18 @@ theorem may_entered (il : ILNested program) {region : Region} {anchor child : Sc
     rw [ilParent_of_element here] at parent
     exact .inl (may_inside il anchors here parent outer)
   | self self => rw [named] at self; cases self; exact outer
-  | called _ named' found activity works here' processOf bound_mem same =>
+  | called _ named' found activity works bound_mem at_ =>
+    obtain ⟨_, processOf, same⟩ := process_at here at_
     rw [named] at named'; cases named'
     rcases outer with may | ⟨inclusive, anchored⟩
-    · exact .inl (.called here' processOf (Laws.IL.element?_mem found) (calls_of activity works bound_mem same)
+    · exact .inl (.called here processOf (Laws.IL.element?_mem found) (calls_of activity works bound_mem same)
         (by rw [Laws.IL.element?_header found]; exact may))
     · cases anchors with
       | root _ namedRoot rootFound scopeOk =>
         rw [anchored] at namedRoot; cases namedRoot
         exact (not_scope_of_activity il found activity rootFound (scopeOk inclusive)).elim
       | level rooted _ sourced _ calls =>
-        exact .inl (.removes (levelOf_call rooted sourced (calls _ anchored) found activity works bound_mem same here' processOf))
+        exact .inl (.removes (levelOf_call rooted sourced (calls _ anchored) found activity works bound_mem same here processOf))
 
 /-- Work at any depth inside `x` is reached where every direct child of `x` is. -/
 theorem may_deep (il : ILNested program) {region : Region} {anchor : ScopeOccurrence}

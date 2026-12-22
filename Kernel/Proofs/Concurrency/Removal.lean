@@ -86,6 +86,15 @@ theorem removes_child {program : Program} (il : ILNested program) {region : Regi
   | called here process member calls call =>
     exact .called found (by rw [il.processes id element x _ found parent here]; exact process) member calls call
 
+/-- An element of a process, by its definition, belongs to that process. -/
+theorem process_at {program : Program} {id : ElementId} {element : Element} {bound : CalledProcess}
+    (here : program.element? id = some element) (at_ : (Laws.IL.processAt program id).map (·.definition) = some bound.definition) :
+    ∃ process, program.processOf element.header = some process ∧ bound.definition = process.definition := by
+  unfold Laws.IL.processAt at at_
+  rw [here] at at_
+  obtain ⟨process, found, same⟩ := Option.map_eq_some_iff.mp at_
+  exact ⟨process, found, same.symm⟩
+
 /-- `callElement` calls `process`. -/
 theorem calls_of {program : Program} {callElement : Element} {header : Header} {payload : ActivityPayload}
     {work : CallWork} {process bound : CalledProcess} (activity : callElement.activity? = some (header, payload))
@@ -143,12 +152,13 @@ theorem covered_anchor {program : Program} (il : ILNested program) {region : Reg
       cases inclusive : region.inclusive
       · exact .inr ⟨rfl, named⟩
       · exact .inl (.host rooted inclusive here)
-    | called _ named' found activity works here' processOf bound_mem same =>
+    | called _ named' found activity works bound_mem at_ =>
+      obtain ⟨_, processOf, same⟩ := process_at here at_
       rw [named] at named'
       cases named'
       cases inclusive : region.inclusive
       · exact (not_scope_of_activity il found activity rootFound (scopeOk inclusive)).elim
-      · exact .inl (.called here' processOf (Laws.IL.element?_mem found) (calls_of activity works bound_mem same)
+      · exact .inl (.called here processOf (Laws.IL.element?_mem found) (calls_of activity works bound_mem same)
           (by rw [Laws.IL.element?_header found]; exact .host rooted inclusive found))
   | level rooted inclusive sourced atRoot calls =>
     cases lies with
@@ -163,8 +173,9 @@ theorem covered_anchor {program : Program} (il : ILNested program) {region : Reg
         obtain ⟨scope, scopeFound, scopeOk⟩ := il.parentsScoped id element _ here parent
         exact (not_scope_of_activity il found activity scopeFound scopeOk).elim
     | self self => exact .inr ⟨inclusive, self⟩
-    | called _ named found activity works here' processOf bound_mem same =>
-      exact .inl (levelOf_call rooted sourced (calls _ named) found activity works bound_mem same here' processOf)
+    | called _ named found activity works bound_mem at_ =>
+      obtain ⟨_, processOf, same⟩ := process_at here at_
+      exact .inl (levelOf_call rooted sourced (calls _ named) found activity works bound_mem same here processOf)
 
 /-- **What `PlacedIn` places in a covered scope occurrence the region removes**, but the anchor's own element in a
 region that leaves the anchor's occurrence: one IL level below what lies there, the region removes the work with its
@@ -223,11 +234,12 @@ theorem covered_child {program : Program} (il : ILNested program) {region : Regi
     rw [named] at self
     cases self
     exact outer
-  | called _ named' found activity works here' processOf bound_mem same =>
+  | called _ named' found activity works bound_mem at_ =>
+    obtain ⟨_, processOf, same⟩ := process_at here at_
     rw [named] at named'
     cases named'
     rcases outer with removes | ⟨inclusive, anchored⟩
-    · exact .inl (.called here' processOf (Laws.IL.element?_mem found) (calls_of activity works bound_mem same)
+    · exact .inl (.called here processOf (Laws.IL.element?_mem found) (calls_of activity works bound_mem same)
         (by rw [Laws.IL.element?_header found]; exact removes))
     · cases anchors with
       | root _ namedRoot rootFound scopeOk =>
@@ -235,7 +247,7 @@ theorem covered_child {program : Program} (il : ILNested program) {region : Regi
         cases namedRoot
         exact (not_scope_of_activity il found activity rootFound (scopeOk inclusive)).elim
       | level rooted _ sourced _ calls =>
-        exact .inl (levelOf_call rooted sourced (calls _ anchored) found activity works bound_mem same here' processOf)
+        exact .inl (levelOf_call rooted sourced (calls _ anchored) found activity works bound_mem same here processOf)
 
 /-- A scope occurrence within a standing one stands. -/
 theorem within_held {s : State} {inner outer : ScopeOccurrenceId} (within : Laws.State.Within s inner outer)
