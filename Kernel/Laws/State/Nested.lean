@@ -47,23 +47,45 @@ theorem ilParent_of_element {program : Program} {id : ElementId} {element : Elem
     (found : program.element? id = some element) : ilParent program id = element.header.parent := by
   simp only [ilParent, found]
 
+/-- The header that places the work of the element or boundary `id`: its element's own, a boundary's host's; `none` for
+an identifier the program declares neither. A boundary has no header of its own, so its level, its process and the
+Call that may bind that process are its host's (F2, 2026-12-22: a boundary at a called process's top level). -/
+def placeHeader? (program : Program) (id : ElementId) : Option Header :=
+  match program.element? id with
+  | some element => some element.header
+  | none => (program.boundary? id).map (·.1.header)
+
+theorem placeHeader?_of_element {program : Program} {id : ElementId} {element : Element}
+    (found : program.element? id = some element) : placeHeader? program id = some element.header := by
+  simp only [placeHeader?, found]
+
+/-- `ilParent` is the placing header's parent. -/
+theorem ilParent_eq_placeHeader (program : Program) (id : ElementId) :
+    ilParent program id = (placeHeader? program id).bind (·.parent) := by
+  unfold ilParent placeHeader?
+  split
+  · rfl
+  · cases (program.boundary? id) <;> rfl
+
 /-- Work of the element or boundary `id` may lie in `holder`: at the root process's top level in the root, by its IL
 parent or as a root-process element (`Program.children none`, where a root start begins); inside the holder's element;
 as the holder's own element (an instance in its body's scope occurrence, a handler in its context); or, in a called
-root, in a process its Call binds. -/
+root, at the top level of the one process its Call binds. A boundary is placed by its host (`placeHeader?`), so the
+root's process check and the called root's level, process and binding read the host's header; an identifier the
+program declares neither lies in no called root. -/
 inductive LiesIn (program : Program) (holder : ScopeOccurrence) (id : ElementId) : Prop where
   | root : holder.element = none → ilParent program id = none →
-      (∀ element, program.element? id = some element → program.processOf element.header = none) → LiesIn program holder id
+      (∀ header, placeHeader? program id = some header → program.processOf header = none) → LiesIn program holder id
   | top : holder.element = none → (∃ element ∈ program.children none, element.header.id = id) → LiesIn program holder id
   | inside {x : ElementId} : holder.element = some x → ilParent program id = some x → LiesIn program holder id
   | self : holder.element = some id → LiesIn program holder id
-  | called {call : ElementId} {callElement element : Element} {header : Header} {payload : ActivityPayload}
+  | called {call : ElementId} {callElement : Element} {header host : Header} {payload : ActivityPayload}
       {work : CallWork} {process bound : CalledProcess} : holder.calledInstance.isSome = true →
       holder.element = some call → program.element? call = some callElement →
       callElement.activity? = some (header, payload) → payload.work.call? = some work →
-      program.element? id = some element → program.processOf element.header = some process →
-      bound ∈ program.calledProcessFor program.options.calledElementResolution
-        (program.caller callElement.header) work →
+      placeHeader? program id = some host → host.parent = none → program.processOf host = some process →
+      program.calledProcessFor program.options.calledElementResolution (program.caller callElement.header) work =
+        [bound] →
       bound.definition = process.definition → LiesIn program holder id
 
 /-- Work of `id` lies in `holder` as `LiesIn` says, or one IL level below what lies there: DC26's Event Sub-Process
@@ -91,8 +113,8 @@ theorem LiesIn.congr {holder holder' : ScopeOccurrence} {id : ElementId} (elemen
   | top none_ top => exact .top (element.trans none_) top
   | inside held parent => exact .inside (element.trans held) parent
   | self held => exact .self (element.trans held)
-  | called isCalled held found activity work member process bound definition =>
-    exact .called (called.trans isCalled) (element.trans held) found activity work member process bound definition
+  | called isCalled held found activity work placed level process bound definition =>
+    exact .called (called.trans isCalled) (element.trans held) found activity work placed level process bound definition
 
 theorem PlacedIn.congr {holder holder' : ScopeOccurrence} {id : ElementId} (element : holder'.element = holder.element)
     (called : holder'.calledInstance.isSome = holder.calledInstance.isSome) (placed : PlacedIn program holder id) :

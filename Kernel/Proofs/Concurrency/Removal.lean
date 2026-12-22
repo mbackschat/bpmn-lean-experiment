@@ -143,16 +143,20 @@ theorem covered_anchor {program : Program} (il : ILNested program) {region : Reg
       cases inclusive : region.inclusive
       · exact .inr ⟨rfl, named⟩
       · exact .inl (.host rooted inclusive here)
-    | called _ named' found activity works here' processOf bound_mem same =>
+    | called _ named' found activity works placed _ processOf only same =>
+      rw [placeHeader?_of_element here] at placed
+      cases placed
+      have bound_mem := only ▸ List.mem_singleton_self _
       rw [named] at named'
       cases named'
       cases inclusive : region.inclusive
       · exact (not_scope_of_activity il found activity rootFound (scopeOk inclusive)).elim
-      · exact .inl (.called here' processOf (Laws.IL.element?_mem found) (calls_of activity works bound_mem same)
+      · exact .inl (.called here processOf (Laws.IL.element?_mem found) (calls_of activity works bound_mem same)
           (by rw [Laws.IL.element?_header found]; exact .host rooted inclusive found))
   | level rooted inclusive sourced atRoot calls =>
     cases lies with
-    | root none_ _ top => exact .inl (.level rooted sourced here (by rw [atRoot none_, top element here]))
+    | root none_ _ top =>
+      exact .inl (.level rooted sourced here (by rw [atRoot none_, top element.header (placeHeader?_of_element here)]))
     | top none_ found =>
       obtain ⟨start, member, named⟩ := found
       exact .inl (.level rooted sourced here (by rw [atRoot none_, il.tops start member element (named ▸ here)]))
@@ -163,8 +167,11 @@ theorem covered_anchor {program : Program} (il : ILNested program) {region : Reg
         obtain ⟨scope, scopeFound, scopeOk⟩ := il.parentsScoped id element _ here parent
         exact (not_scope_of_activity il found activity scopeFound scopeOk).elim
     | self self => exact .inr ⟨inclusive, self⟩
-    | called _ named found activity works here' processOf bound_mem same =>
-      exact .inl (levelOf_call rooted sourced (calls _ named) found activity works bound_mem same here' processOf)
+    | called _ named found activity works placed _ processOf only same =>
+      rw [placeHeader?_of_element here] at placed
+      cases placed
+      exact .inl (levelOf_call rooted sourced (calls _ named) found activity works (only ▸ List.mem_singleton_self _)
+        same here processOf)
 
 /-- **What `PlacedIn` places in a covered scope occurrence the region removes**, but the anchor's own element in a
 region that leaves the anchor's occurrence: one IL level below what lies there, the region removes the work with its
@@ -223,11 +230,14 @@ theorem covered_child {program : Program} (il : ILNested program) {region : Regi
     rw [named] at self
     cases self
     exact outer
-  | called _ named' found activity works here' processOf bound_mem same =>
+  | called _ named' found activity works placed _ processOf only same =>
+    rw [placeHeader?_of_element here] at placed
+    cases placed
+    have bound_mem := only ▸ List.mem_singleton_self _
     rw [named] at named'
     cases named'
     rcases outer with removes | ⟨inclusive, anchored⟩
-    · exact .inl (.called here' processOf (Laws.IL.element?_mem found) (calls_of activity works bound_mem same)
+    · exact .inl (.called here processOf (Laws.IL.element?_mem found) (calls_of activity works bound_mem same)
         (by rw [Laws.IL.element?_header found]; exact removes))
     · cases anchors with
       | root _ namedRoot rootFound scopeOk =>
@@ -235,7 +245,7 @@ theorem covered_child {program : Program} (il : ILNested program) {region : Regi
         cases namedRoot
         exact (not_scope_of_activity il found activity rootFound (scopeOk inclusive)).elim
       | level rooted _ sourced _ calls =>
-        exact .inl (levelOf_call rooted sourced (calls _ anchored) found activity works bound_mem same here' processOf)
+        exact .inl (levelOf_call rooted sourced (calls _ anchored) found activity works bound_mem same here processOf)
 
 /-- A scope occurrence within a standing one stands. -/
 theorem within_held {s : State} {inner outer : ScopeOccurrenceId} (within : Laws.State.Within s inner outer)

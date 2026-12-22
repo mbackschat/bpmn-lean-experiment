@@ -769,8 +769,8 @@ namespace K5bQ4.NestsCheck
 open Kernel Kernel.Laws.State
 
 def rootProcB (program : Program) (id : ElementId) : Bool :=
-  match program.element? id with
-  | some e => (program.processOf e.header).isNone
+  match placeHeader? program id with
+  | some header => (program.processOf header).isNone
   | none => true
 
 def liesB (program : Program) (holder : ScopeOccurrence) (id : ElementId) : Bool :=
@@ -784,7 +784,7 @@ theorem lies_of {program : Program} {holder : ScopeOccurrence} {id : ElementId} 
   unfold liesB at b
   simp only [Bool.or_eq_true, Bool.and_eq_true, Option.isNone_iff_eq_none, List.any_eq_true, beq_iff_eq] at b
   rcases b with ((⟨⟨none_, parent⟩, process⟩ | ⟨none_, el, member, named⟩) | inside) | self
-  · refine .root none_ parent fun e found => ?_
+  · refine .root none_ parent fun header found => ?_
     unfold rootProcB at process
     rw [found] at process
     exact Option.isNone_iff_eq_none.mp process
