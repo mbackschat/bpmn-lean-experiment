@@ -259,13 +259,19 @@ function buildProgramElements(ctx: ReadContext): KernelJson[] {
     return !ctx.handlers.has(id) && !inHandler.has(id) && !deferredBoundaries.has(id);
   });
   const built = normal.map((node) => readNode(ctx, node));
+  // A Compensation Event Sub-Process handles the Scope containing it, and a boundary's Association may name it as well: one
+  // handler of two subjects, built once, whose place admission then judges (`compensation.handlerPlacement`).
+  const builtHandlers = new Set<string>();
   for (const entry of ctx.compensation) {
     // A handler inside another handler is among that handler's descendants, as its subject's boundary is, and is built with
     // them; building it here too would list both twice, which admission refuses as malformed (`il.reference`).
     if (inHandler.has(entry.handler)) continue;
-    const handler = ctx.nodes.get(entry.handler);
-    if (handler !== undefined) built.push(readNode(ctx, handler));
-    built.push(...handlerDescendants(ctx, entry.handler).map((node) => readNode(ctx, node)));
+    if (!builtHandlers.has(entry.handler)) {
+      builtHandlers.add(entry.handler);
+      const handler = ctx.nodes.get(entry.handler);
+      if (handler !== undefined) built.push(readNode(ctx, handler));
+      built.push(...handlerDescendants(ctx, entry.handler).map((node) => readNode(ctx, node)));
+    }
     const boundary = entry.boundary === null ? undefined : ctx.nodes.get(entry.boundary);
     if (boundary !== undefined) built.push(readNode(ctx, boundary));
   }
