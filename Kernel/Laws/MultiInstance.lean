@@ -499,6 +499,8 @@ structure Opening (inv : State → Prop) (settled : State → OccurrenceId → P
   apart : ∀ first ∈ done, ∀ (second : Nat) (scope : ScopeOccurrenceId), acc.2.1[first]? = some (.active scope) →
     acc.2.1[second]? = some (.active scope) → first = second
   requested : Requested run done acc.2.1 acc.2.2
+  /-- Each scope occurrence new since `start` is an active slot's. -/
+  covered : ∀ entry ∈ acc.1.scopes, entry ∈ start.scopes ∨ Iteration.active entry.id ∈ acc.2.1
 
 /-- Staging no request leaves the state. -/
 theorem stageRequests_nil (body : OccurrenceId) (priorities : List (Option Int)) (state : State) :
@@ -634,7 +636,7 @@ theorem enterInstance_opening (ops : MultiInstanceOps program inv settled) {ctx 
       Laws.State.mem_scopeList_insert_of scopesKeyed (opening.kept entry member) (keyApart _ (opening.kept entry member)),
     fun entry member => ?_,
     by simp only [List.length_set, opening.length], fun other outside => ?_, fun other inside => ?_, fun first inside second scope one two => ?_,
-    ?_⟩
+    ?_, fun entry member => ?_⟩
   · rcases Laws.State.mem_scopeList_insert_cases member with old | new
     · exact opening.scopes entry old
     · rw [new]
@@ -705,6 +707,15 @@ theorem enterInstance_opening (ops : MultiInstanceOps program inv settled) {ctx 
       exact active slot old
     · rw [List.mem_singleton.mp new]
       exact List.getElem?_set_self below
+  · rcases Laws.State.mem_scopeList_insert_cases member with old | new
+    · refine (opening.covered entry old).imp_right fun active => ?_
+      obtain ⟨slot, found⟩ := List.mem_iff_getElem?.mp active
+      have differs : index ≠ slot := fun same => by
+        rw [← same, untouched index fresh, waiting] at found
+        cases found
+      exact List.mem_of_getElem? (i := slot) (by rw [List.getElem?_set_ne differs]; exact found)
+    · rw [new]
+      exact .inr (List.mem_of_getElem? (i := index) (List.getElem?_set_self below))
 
 /-- The locals an instance is entered with hold its `loopCounter` last under `cibLocals` and an item local not named
 `loopCounter`. -/
@@ -766,6 +777,8 @@ structure Shaped (ctx : Ctx) (loop : MultiInstance) (state : State) (run : Multi
   uncalled : ∀ entry ∈ queued.scopes, entry ∉ state.scopes → entry.calledInstance = none
   /-- It queues into the running batch only, so the keyed queues stay. -/
   keyed : queued.queuedSignals = state.queuedSignals ∧ queued.queuedTokens = state.queuedTokens
+  /-- Each scope occurrence new since `state` is an active slot's (`Opening.covered`). -/
+  covered : ∀ entry ∈ queued.scopes, entry ∈ state.scopes ∨ Iteration.active entry.id ∈ instances
 
 /-- What generating a body's instances, from `state`, leaves in the state `queued` it sets the body's slot record in, to
 `run` with the slots `instances`, whether it begins or stages them (R-01): its shape (`Shaped`) and what the body keeps
@@ -804,7 +817,7 @@ theorem listFold_opening (ops : MultiInstanceOps program inv settled) {ctx : Ctx
     (fun pre index post acc whole held => ?_)
     ⟨entering, rfl, .refl _, rfl, rfl, rfl, rfl, rfl, rfl, fun _ member => member, fun entry member => .inl member, rfl,
       fun _ _ => rfl, fun _ none => (by cases none), fun _ none => (by cases none),
-      ⟨[], rfl, rfl, fun _ none => by cases none⟩⟩
+      ⟨[], rfl, rfl, fun _ none => by cases none⟩, fun entry member => .inl member⟩
   obtain ⟨s, held_instances, held_requests⟩ := acc
   have nodup := whole ▸ opening_nodup loop.mode run
   have fresh : index ∉ pre := fun inside =>
@@ -861,7 +874,8 @@ theorem opening_shaped (ops : MultiInstanceOps program inv settled) {ctx : Ctx} 
     fun index inside => opening_waiting indexed inside⟩, keyed, slots.trans opened.slots,
     fun entry member => scopes ▸ opened.kept entry member, fun entry member => ?_, opening_counted opened variables,
     fun entry member outside => (opened.scopes entry (scopes ▸ member)).elim (fun old => absurd old outside)
-      fun fresh => fresh.2.2.2, ⟨queuedSignals.trans opened.queuedSignals, queuedTokens.trans opened.queuedTokens⟩⟩
+      fun fresh => fresh.2.2.2, ⟨queuedSignals.trans opened.queuedSignals, queuedTokens.trans opened.queuedTokens⟩,
+    fun entry member => opened.covered entry (scopes ▸ member)⟩
   · obtain ⟨scope, slot, bounds, rest⟩ := opened.entered index inside
     refine ⟨scope, by simpa only [State.instances_mk_slotsOf] using slot, scopeIds ▸ rest.1, fun entry member named => ?_, fun held => ?_, fun active => ?_⟩
     · rcases opened.scopes entry (scopes ▸ member) with old | new
