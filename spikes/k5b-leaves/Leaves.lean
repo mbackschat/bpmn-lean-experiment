@@ -129,6 +129,26 @@ theorem throwLeave_unnamed (payload : EventPayload) :
   · cases same; rfl
   · cases same
 
+/-! ## Task 2: the body's continuation and R2's check -/
+
+/-- An occurrence begun on the Multi-Instance body counter (the only one `Step.bodyLoop?`, hence `Step.bodyEntry`, runs
+for) is begun from a request with no `body?`: `roleOf` gives an instance's request `.element`. -/
+theorem roleOf_body {program : Program} {request : BeginRequest}
+    (role : Step.roleOf program request = .multiInstanceBody) : request.continuation.body? = none := by
+  unfold Step.roleOf at role
+  cases h : request.continuation.body? with
+  | none => rfl
+  | some b => simp [h] at role
+
+/-- An Activity entry opens no boundaries of a looping element (`Step.opensBoundaries`), so an instance, whose element
+loops, never asks `openHost` to open boundaries through `activityEntry`. -/
+theorem opensBoundaries_looping {envelope : Envelope} (loops : envelope.multiInstance.isSome = true) :
+    Step.opensBoundaries envelope = false := by
+  unfold Step.opensBoundaries
+  simp [loops]
+
+#print axioms roleOf_body
+#print axioms opensBoundaries_looping
 #print axioms arriveLink_named
 #print axioms fireJob_named
 #print axioms throwLeave_unnamed
