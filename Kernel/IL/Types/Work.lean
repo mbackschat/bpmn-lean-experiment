@@ -270,6 +270,10 @@ def Work.service? : Work → Option ServiceWork
 /-- Whether the work opens a host effect (a Service Task). -/
 def Work.isService (work : Work) : Bool := work.service?.isSome
 
+/-- Whether an external task's worker performs the work. -/
+def Work.isExternalTask (work : Work) : Bool :=
+  work.service?.any fun service => service.declared.any (·.family == .externalTask)
+
 /-- The User Task a work opens, if it opens one. -/
 def Work.user? : Work → Option UserWork
   | .user task => some task
@@ -335,7 +339,7 @@ def Work.standsAsJob (work : Work) : Bool := !work.isService && !(work.reader?.a
 Task (`BpmnParse.java:2360`), an external task (`:2556`), a Receive Task with a `messageRef` (`:2755`) and a User Task with
 a timeout listener (`:3105`) or a property (`:4246`). -/
 def Work.scopeInLoop (work : Work) : Bool :=
-  (work.reader?.any Sum.isRight) || (work.service?.any (·.declared.any (·.family == .externalTask))) ||
+  (work.reader?.any Sum.isRight) || work.isExternalTask ||
     (work.receive?.any (·.message.messageRef.isSome)) ||
       (work.user?.any fun task => !task.timeouts.isEmpty || !task.properties.isEmpty)
 

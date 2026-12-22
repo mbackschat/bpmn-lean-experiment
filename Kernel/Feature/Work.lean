@@ -622,15 +622,19 @@ def effectResult (apply : Ctx → ScopeOccurrenceId → (Unit → Except Failure
     if let some code ← definedError ctx (workerReads ctx state item patch workerLocals) false definitions then
       return ← raiseFrom write ctx item place code (item.kind.view.effect.bind (·.errorMessage)) patch workerLocals state
     let results := (activity.map (·.work.results)).getD []
-    -- A worker's locals follow the result's other values, which take the same place (`localPlace`), so a local
-    -- replaces the value of its name, as CIB writes its `localVariables` after its `variables`
-    -- (`ExternalTaskEntity.java:509-517`, R-N3 E1).
-    let (own, rest) := (patch.partition fun (name, _) => results.contains name).map id
-      fun rest => rest.filter (fun (name, _) => !workerLocals.any (·.1 == name)) ++ workerLocals
+    -- An external task's worker reports variables, which CIB writes outward from the task's execution before the
+    -- report's locals (`setVariables`, `setVariablesLocal`; `ExternalTaskEntity.java:509-517`, R-N3 E1): they are all the
+    -- work's own result, and only the locals take the locals' place (`localPlace`). The OutputSet reading keeps every
+    -- value the outputs' to consume. Any other effect's report has no locals.
+    let (own, rest) := if external && rule == .activityLocals then (patch, workerLocals)
+      else (patch.partition fun (name, _) => results.contains name).map id
+        fun rest => rest.filter (fun (name, _) => !workerLocals.any (·.1 == name)) ++ workerLocals
+    -- The outputs read a local before the variable of its name, whichever scope occurrence the variable was written to.
+    let shown := own.filter fun (name, _) => !workerLocals.any (·.1 == name)
     -- An instance that is its own frame writes no outputs under `activityLocals` (`effectCompletion`), but a failure
     -- of theirs still fails the result, so they are evaluated here for it.
     if (place matches .instance) && rule == .activityLocals then
-      discard <| ctx.completionOutputs state.logicalTimeMs rule mappings (outputScope ctx state item) own rest
+      discard <| ctx.completionOutputs state.logicalTimeMs rule mappings (outputScope ctx state item) shown rest
     let source := state.occurrenceSource item.id.occurrence
     ctx.requireFrame state item.element item.id.occurrence
     let start := state.ownScope item.id.occurrence item.scope
@@ -638,7 +642,7 @@ def effectResult (apply : Ctx → ScopeOccurrenceId → (Unit → Except Failure
     let installed ← installResult apply write ctx script inLoop start (fun _ => localTarget place item.scope .operation) source
       operations own state
     let installed ← completionLocals write ctx inLoop place source item.scope (locals rest) installed
-    .ok (installed.signal (effectCompletion place rule item.id.occurrence own rest))
+    .ok (installed.signal (effectCompletion place rule item.id.occurrence shown rest))
   | .businessFailure code message patch => do
     admitValues ctx.program.options.bounds (patch.map (·.2))
     raiseFrom write ctx item place code message [] patch state

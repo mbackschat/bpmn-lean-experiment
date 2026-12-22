@@ -31,6 +31,8 @@ const receipt = { name: "receipt", value: { kind: "string", value: "r-1" } };
 const answer = (element: string, outcome: Json, activation = 1): Json =>
   ({ kind: "effectResult", occurrence: { processInstanceId: instance, elementId: element, activation }, outcome });
 const result = (element = "T", activation = 1): Json => answer(element, { kind: "success", outputs: [receipt] }, activation);
+/** A worker's local, not its variable, which CIB writes outward from the task (`ExternalTaskEntity.java:509-517`). */
+const workerLocal = (element = "T", activation = 1): Json => answer(element, { kind: "success", outputs: [], locals: [receipt] }, activation);
 const failure = (element = "T"): Json =>
   answer(element, { kind: "businessFailure", code: "FAIL", message: "boom", outputs: [receipt] });
 
@@ -59,19 +61,19 @@ const forked = (element: Json): Json => wired({
 
 const refused = { ok: false, failure: { tag: "unsupported", code: "local-variable-beside-path" } };
 
-const framed: ReadonlyArray<readonly [string, Json]> = [
-  ["the host of a boundary Event", activity("T", serviceWork(), { boundaries: [boundary("B", duration("PT1H"))] })],
-  ["an external task", activity("T", externalWork())],
-  ["a task with camunda:inputOutput", activity("T", serviceWork(), { inputs: [mapping("order", literalValue({ kind: "string", value: "A-17" }))] })],
+const framed: ReadonlyArray<readonly [string, Json, Json]> = [
+  ["the host of a boundary Event", activity("T", serviceWork(), { boundaries: [boundary("B", duration("PT1H"))] }), result()],
+  ["an external task", activity("T", externalWork()), workerLocal()],
+  ["a task with camunda:inputOutput", activity("T", serviceWork(), { inputs: [mapping("order", literalValue({ kind: "string", value: "A-17" }))] }), result()],
 ];
 
-for (const [name, element] of framed) {
+for (const [name, element, local] of framed) {
   test(`clause 5: a local of ${name} ends with its frame, beside another path too`, () => {
     const after = element === framed[0]![1] ? parts({ elements: [end("BE")], flows: [flow("fb", "B", "BE")] }) : parts();
-    assert.deepEqual(held(run(chain([element, userTask("N")], "none", after), result())), {});
+    assert.deepEqual(held(run(chain([element, userTask("N")], "none", after), local)), {});
     const program = forked(element);
     const beside = { ...program, elements: [...program.elements as Json[], ...after.elements], flows: [...program.flows as Json[], ...after.flows] };
-    const outcome = run(wired(beside), result());
+    const outcome = run(wired(beside), local);
     assert.deepEqual(held(outcome), {});
     assert.deepEqual(waiting(outcome), ["T2", "W"]);
   });
@@ -109,12 +111,18 @@ const looping = (work: Json): Json => chain([
 
 test("clause 3: a loop instance's local stays where the completion condition reads it, unless its work is a scope", () => {
   assert.deepEqual(waiting(run(looping(serviceWork()), result())), ["N"]);
-  const first = run(looping(externalWork()), result());
+  const first = run(looping(externalWork()), workerLocal());
   assert.deepEqual(waiting(first), ["T"]);
   assert.deepEqual(held(first), {});
-  const both = run(looping(externalWork()), result(), result("T", 2));
+  const both = run(looping(externalWork()), workerLocal(), workerLocal("T", 2));
   assert.deepEqual(waiting(both), ["N"]);
   assert.deepEqual(held(both), {});
+});
+
+test("a loop instance's worker variable is written outside the loop, where the completion condition reads it", () => {
+  const first = run(looping(externalWork()), result());
+  assert.deepEqual(waiting(first), ["N"]);
+  assert.deepEqual(held(first), { process: ["receipt"] });
 });
 
 /** The Sub-Process `P` around `T`, whose boundary `B` catches the Error and whose output reads the local `T` left. */

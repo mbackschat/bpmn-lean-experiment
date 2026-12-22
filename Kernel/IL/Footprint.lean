@@ -103,7 +103,8 @@ def heldReads (element : Element) : NameSet :=
 (`footprint`, with its work's own reads, `workReads`), what its own and its boundaries' subscriptions evaluate
 (`heldReads`), what it writes when it runs (`writes`) and what its boundaries
 write when they fire (`catchWrites`), a Multi-Instance element's output data item, every name a User Task installs under
-`SubmissionRule.installsVariables`, and every name for work whose data the model does not show, a plain or Manual Task
+`SubmissionRule.installsVariables` or an external task's worker reports under `LocalValues.activityLocals`
+(`Feature.Work.effectResult`), and every name for work whose data the model does not show, a plain or Manual Task
 (none of User, Service, Call, Receive, Script or Business Rule work), as COMPENSATION-SEMANTICS-SPEC D1 (c) reads it:
 the account says such work touches no name, which holds for the closure, not for §13.5.5's dependency. -/
 def runData (program : Program) (element : Element) : Footprint :=
@@ -115,7 +116,8 @@ def runData (program : Program) (element : Element) : Footprint :=
     | some (_, payload) =>
       let abstract := !(payload.work.isUser || payload.work.isService || payload.work.call?.isSome ||
         payload.work.receive?.isSome || payload.work.reader?.isSome)
-      let installs := payload.work.isUser && program.options.submission == .installsVariables
+      let installs := (payload.work.isUser && program.options.submission == .installsVariables) ||
+        (payload.work.isExternalTask && program.options.localValues == .activityLocals)
       { reads := { all := abstract }, writes := { all := abstract || installs } }
     | none => {}
   ((footprint program element).union caught).union work

@@ -357,6 +357,9 @@ export function workService(work: Work): ServiceWork | null {
 /** Whether the work opens a host effect (a Service Task). */
 export const workIsService = (work: Work): boolean => workService(work) !== null;
 
+/** Whether an external task's worker performs the work. */
+export const workIsExternalTask = (work: Work): boolean => workService(work)?.declared?.family === ImplementationFamily.ExternalTask;
+
 /** The User Task a work opens, `null` for any other work. */
 export function workUser(work: Work): UserWork | null {
   switch (work.tag) {
@@ -430,6 +433,6 @@ export function workStandsAsJob(work: Work): boolean {
  */
 export function workScopeInLoop(work: Work): boolean {
   const user = workUser(work);
-  return (workReader(work)?.rule ?? null) !== null || workService(work)?.declared?.family === ImplementationFamily.ExternalTask ||
+  return (workReader(work)?.rule ?? null) !== null || workIsExternalTask(work) ||
     (workReceive(work)?.message.messageRef ?? null) !== null || (user !== null && (userTimeouts(user).length > 0 || user.properties.length > 0));
 }

@@ -68,7 +68,7 @@ export {
   DecisionResultMapping, type DeclaredImplementation, type FormMetadata, type FormRef, ImplementationFamily, type ListenerHandler,
   type ListenerImplementation, ListenerImplementationTag, listenerImplementationScripted, type ReceiveWork, type RuleWork, type ScriptWork, type SendWork, type ServiceWork,
   type TaskListener, type TaskTimeout, type UserWork, type Work, WorkTag, formMetadataDeclaresForm, taskListenerTimeout,
-  userTimeouts, workCall, workIsService, workIsUser, workReceive, workScopeInLoop, workResults, workUser,
+  userTimeouts, workCall, workIsExternalTask, workIsService, workIsUser, workReceive, workScopeInLoop, workResults, workUser,
 } from "./types/work.js";
 
 export type ElementId = string;

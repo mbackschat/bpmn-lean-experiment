@@ -12,6 +12,7 @@ import {
   ConditionalRetrigger,
   DeliveryVariables,
   SignalPayload,
+  LocalValues,
   SubmissionRule,
   assertNever,
   elementActivity,
@@ -28,6 +29,7 @@ import {
   throwView,
   triggerView,
   workCall,
+  workIsExternalTask,
   workIsService,
   workIsUser,
   workReceive,
@@ -181,7 +183,8 @@ export const heldReads = (element: Element): NameSet =>
  * (`footprint`, with its work's own reads, `workReads`), what its own and its boundaries' subscriptions evaluate
  * (`heldReads`), what it writes when it runs (`writes`) and what its boundaries
  * write when they fire (`catchWrites`), a Multi-Instance element's output data item, every name a User Task installs
- * under `SubmissionRule.InstallsVariables`, and every name for work whose data the model does not show, a plain or
+ * under `SubmissionRule.InstallsVariables` or an external task's worker reports under `LocalValues.ActivityLocals`
+ * (`feature/work.ts` `effectResult`), and every name for work whose data the model does not show, a plain or
  * Manual Task (none of User, Service, Call, Receive, Script or Business Rule work), as COMPENSATION-SEMANTICS-SPEC D1 (c)
  * reads it: the account says such work touches no name, which holds for the closure, not for §13.5.5's dependency.
  */
@@ -195,7 +198,8 @@ export function runData(program: Program, element: Element): Footprint {
   if (activity !== null) {
     const kind = activity[1].work;
     const abstract = !(workIsUser(kind) || workIsService(kind) || workCall(kind) !== null || workReceive(kind) !== null || workReader(kind) !== null);
-    const installs = workIsUser(kind) && program.options.submission === SubmissionRule.InstallsVariables;
+    const installs = (workIsUser(kind) && program.options.submission === SubmissionRule.InstallsVariables) ||
+      (workIsExternalTask(kind) && program.options.localValues === LocalValues.ActivityLocals);
     work = { reads: { names: [], all: abstract }, writes: { names: [], all: abstract || installs } };
   }
   return joined(joined(footprint(program, element), caught), work);

@@ -823,16 +823,21 @@ export function effectResult(
       const stored = openKindView(item.kind).effect?.errorMessage ?? null;
       if (defined.value !== null) return raiseFrom(write, ctx, item, place, defined.value, stored, outcome.outputs, outcome.locals, state);
       const results = activity === null ? [] : workResults(activity[1].work);
-      const own = outcome.outputs.filter(([name]) => results.includes(name));
-      // A worker's locals follow the result's other values, which take the same place (`localPlace`), so a local
-      // replaces the value of its name, as CIB writes its `localVariables` after its `variables`
-      // (`ExternalTaskEntity.java:509-517`, R-N3 E1).
-      const rest = [...outcome.outputs.filter(([name]) => !results.includes(name) && !outcome.locals.some(([local]) => local === name)),
-        ...outcome.locals];
+      const unshadowed = ([name]: readonly [string, unknown]): boolean => !outcome.locals.some(([local]) => local === name);
+      // An external task's worker reports variables, which CIB writes outward from the task's execution before the report's
+      // locals (`setVariables`, `setVariablesLocal`; `ExternalTaskEntity.java:509-517`, R-N3 E1): they are all the work's own
+      // result, and only the locals take the locals' place (`localPlace`). The OutputSet reading keeps every value the
+      // outputs' to consume. Any other effect's report has no locals.
+      const reported = external && rule === LocalValues.ActivityLocals;
+      const own = reported ? outcome.outputs : outcome.outputs.filter(([name]) => results.includes(name));
+      const rest = reported ? outcome.locals
+        : [...outcome.outputs.filter((entry) => !results.includes(entry[0]) && unshadowed(entry)), ...outcome.locals];
+      // The outputs read a local before the variable of its name, whichever scope occurrence the variable was written to.
+      const shown = own.filter(unshadowed);
       // An instance that is its own frame writes no outputs under `ActivityLocals` (`effectCompletion`), but a failure
       // of theirs still fails the result, so they are evaluated here for it.
       if (place.tag === LocalPlaceTag.Instance && rule === LocalValues.ActivityLocals) {
-        const written = ctxCompletionOutputs(ctx, state.logicalTimeMs, rule, mappings, outputScope(ctx, state, item), own, rest);
+        const written = ctxCompletionOutputs(ctx, state.logicalTimeMs, rule, mappings, outputScope(ctx, state, item), shown, rest);
         if (!written.ok) return failedWith(written.failure);
       }
       const source = occurrenceSource(state, item.id.occurrence);
@@ -846,7 +851,7 @@ export function effectResult(
       if (!installed.ok) return installed;
       const kept = completionLocals(write, ctx, owner !== null && continuationBody(owner.continuation) !== null, place, source, item.scope, locals(rest), installed.value);
       if (!kept.ok) return kept;
-      return committed(signal(kept.value, effectCompletion(place, rule, item.id.occurrence, own, rest)));
+      return committed(signal(kept.value, effectCompletion(place, rule, item.id.occurrence, shown, rest)));
     }
     case EffectOutcomeTag.BusinessFailure: {
       const admitted = admitValues(ctx.program.options.bounds, outcome.outputs.map(([, value]) => value));

@@ -58,7 +58,7 @@ test("the OutputSet reading rejects it, and a task without mappings, which CIB m
   assert.deepEqual(rootNames(resultWithReceipt({}, "activityLocals")), ["order", "receipt"]);
 });
 
-// R-N3 E1: an external task worker's `localVariables` are placed as the result's other values are, after them.
+// R-N3 E1: an external task worker's `localVariables` land in the task's own frame, after its `variables` were written.
 const workerLocal = (outputs: Json[]): Json => ({
   kind: "success", outputs, locals: [{ name: "w", value: { kind: "string", value: "local" } }],
 });
@@ -75,12 +75,33 @@ test("a worker's local ends with the external task, mapped or not, and its outpu
   assert.deepEqual(rootNames(resultWithReceipt({}, "activityLocals", workerLocal([]), externalWork())), ["order"]);
 });
 
-test("a worker's local follows the result's value of its name, which it replaces", () => {
-  const outputs = [{ name: "w", value: { kind: "string", value: "variable" } }];
-  const final = resultWithReceipt({ outputs: [mapping("copied", variable("w"))] }, "activityLocals", workerLocal(outputs), externalWork());
-  assert.ok(final.ok);
-  assert.deepEqual(new Map(variablesOf(final.value.variables)).get(rootScope)?.find(([name]) => name === "copied")?.[1],
-    { tag: "string", value: "local" });
+const valued = (name: string, value: string): Json => ({ name, value: { kind: "string", value } });
+const rootText = (outcome: Outcome): unknown => {
+  assert.ok(outcome.ok, JSON.stringify(outcome));
+  return new Map(variablesOf(outcome.value.variables)).get(rootScope)?.map(([name, value]) => [name, (value as { value: unknown }).value]);
+};
+const completed = (envelope: Json, variables: Json[], locals: Json[] = []): Outcome =>
+  resultWithReceipt(envelope, "activityLocals", { kind: "success", outputs: variables, ...(locals.length === 0 ? {} : { locals }) }, externalWork());
+
+// CIB writes a worker's `variables` through `setVariables`, outward from the task's execution
+// (`ExternalTaskEntity.java:509-512`; its own `ExternalTaskServiceTest#testCompleteWithVariables`).
+test("a worker's variables outlive the external task: a new one lands at the root, a held one is updated where it is", () => {
+  assert.deepEqual(rootText(completed({}, [valued("receipt", "r-1")])), [["order", "A-17"], ["receipt", "r-1"]]);
+  assert.deepEqual(rootText(completed({}, [valued("order", "changed")])), [["order", "changed"]]);
+});
+
+test("a worker's variable of a name an input parameter holds updates that local, which ends with the task", () => {
+  assert.deepEqual(rootText(completed({ inputs: [mapping("order", variable("order"))] }, [valued("order", "changed")])), [["order", "A-17"]]);
+});
+
+test("a worker's variable is written beside the output that reads it", () => {
+  assert.deepEqual(rootText(completed({ outputs: [mapping("copied", variable("receipt"))] }, [valued("receipt", "r-1")])),
+    [["copied", "r-1"], ["order", "A-17"], ["receipt", "r-1"]]);
+});
+
+test("a worker's local shadows its variable of the same name for the outputs, and the variable is written outside", () => {
+  assert.deepEqual(rootText(completed({ outputs: [mapping("copied", variable("w"))] }, [valued("w", "variable")], [valued("w", "local")])),
+    [["copied", "local"], ["order", "A-17"], ["w", "variable"]]);
 });
 
 test("the OutputSet reading rejects a worker's local as it rejects any undeclared value", () => {

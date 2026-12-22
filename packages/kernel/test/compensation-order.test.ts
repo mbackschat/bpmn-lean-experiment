@@ -8,7 +8,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import {
-  activity, base, boundary, computed, end, errorTrigger, escalationTrigger, flow, gateway, literalValue, loop, mapping, qName, scope, start, userWork,
+  activity, base, boundary, computed, end, errorTrigger, escalationTrigger, externalWork, flow, gateway, literalValue, loop, mapping, qName, scope, serviceWork, start, userWork,
   variable, wired, withOptions,
 } from "./admission-refusal-support.ts";
 import type { Json } from "./admission-refusal-support.ts";
@@ -23,6 +23,8 @@ const writing = (id: string, handler: string, outputs: Json[], parent: string | 
 /** A User Task `id` compensable by `handler`, reading `name` into a local when it begins. */
 const reading = (id: string, handler: string, name: string): Json =>
   activity(id, userWork(), { compensationHandlers: [handler], inputs: [mapping("z", variable(name))] });
+
+const external = externalWork();
 
 /** Every name the programs read, bound at the start. */
 const bound = ["x", "y"].map((name) => ({ name, value: { kind: "string", value: name } }));
@@ -118,6 +120,20 @@ test("a later subject whose field or boundary reads a name an earlier one writes
     assert.deepEqual(compensated("x"), ["HB"], label);
     assert.deepEqual(compensated("y"), ["HA", "HB"], `${label} that reads another name`);
   }
+});
+
+test("an external task counts as writing every name, since its worker's variables outlive it, and a delegate does not", () => {
+  const locals = { localValues: "activityLocals", undeclaredWrite: "atInstanceRoot" };
+  const done: Json = {
+    kind: "effectResult", commandId: "worker", occurrence: { processInstanceId: "I", elementId: "A", activation: 1 },
+    outcome: { kind: "success", outputs: [{ name: "x", value: { kind: "string", value: "worker" } }] },
+  };
+  const compensated = (work: Json, options: Json, name: string): string[] => waiting(driveFrom(withOptions(forked(
+    [activity("A", work, { compensationHandlers: ["HA"] }), reading("B", "HB", name)], [handlerTask("HA"), handlerTask("HB")],
+  ), options), bound, work === external ? done : { ...done, outcome: { kind: "success", outputs: [] } }, complete("B"), complete("X")));
+  assert.deepEqual(compensated(external, locals, "x"), ["HB"]);
+  assert.deepEqual(compensated(external, locals, "y"), ["HB"]);
+  assert.deepEqual(compensated(serviceWork(), locals, "x"), ["HA", "HB"]);
 });
 
 /** `A`, a Sub-Process holding `inner` between `AS` and `AE` and `extra`, beside `B`, which reads `y`. */
