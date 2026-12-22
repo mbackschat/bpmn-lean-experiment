@@ -116,14 +116,25 @@ What decides the price is one step: from `Laws.Flow.Anchored`, which every placi
 
 They rest on two facts the invariant does not hold yet. Both hold on the corpus and 1,896 generated variants, and a control fails for each:
 
-- `CalledBound`: a called root runs a process its Call binds (28,200 sightings). `Feature.Work.invoke` reads the process from the Call right before it enters the root; `WorkOps.enterCalled` leaves the definition free.
+- `CalledBound`: a called root runs a process its Call binds (28,200 sightings). `Feature.Work.invoke` reads the process from the Call right before it enters the root; `WorkOps.enterCalled` and `OccursAlongside.enterCalled` now carry it (`Laws.IL.BindsProcess`), so the clause can be kept.
 - No occurrence that hosts a subscription, and no queued flow, belongs to the element of the scope occurrence it lies in (54,803 hosts, 751,426 flows).
 
 **The definition is too wide, not the fields.** `Anchored` admits any of six anchors with any of six links. Read off every place that builds one, the producers use eleven combinations, and three go sideways: a gateway's arms, a host's boundaries (both `Subscriptions.openBegun`) and the boundary a search finds (`Propagation.leaveOccurrence`, and the same link in `contextFires` and for a raise's host).
 
 Candidate, not adopted: `Anchored` becomes the list of the shapes its producers make, each with the evidence that producer holds already. The fields keep their one premise; no feature gets a new one, except `enterCalled`'s definition. It needs a hub census first, since the frame records and every property beside `WellFormed` read `Anchored`.
 
-Still open for the contract `reaches_nested` waits for: the second fact as a clause every phase keeps, `BeginPlaced`'s second half (a begin's reservation is of the begun element), the raise's host as an anchor, and the frame records for `Nests` themselves.
+**What the frame drops**, found by the review on an admitted run without compensation (`anchor20.bpmn`), each a fact the caller has:
+
+| Clause | Admits | The caller knows |
+|---|---|---|
+| `reserve` (through `Anchored`), `openBegun` | a boundary beside an instance in its iteration | only a host that opens its boundaries does (`Opens`), never the instance |
+| `emit` | the flows of an instance in its iteration | the occurrence continues by its flows (`HookContract.outflow`); the registered fill drops it before `FlowOps.emit` |
+| `signalBegin`, `instanceBegin`, `defer` | a begin that names another element's reservation in the same scope occurrence | the reservation is of the begun element: Multi-Instance names none, a staged job reads it from its item, a Sub-Process from its inner start |
+| `enterScope` | a scope occurrence for a boundary | the element is one the program declares |
+
+So splitting the links alone is not enough. The corrected row itself showed no failure in the review's own sample (58,902 states of programs under both schedules).
+
+Still open besides: the second fact as a clause every phase keeps, the raise's host as an anchor, and the frame records for `Nests` themselves.
 
 ## Next
 
