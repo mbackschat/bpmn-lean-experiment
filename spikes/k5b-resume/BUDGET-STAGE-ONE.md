@@ -12,10 +12,10 @@ Each has a stop box of 3 h and stops at the first premise that belongs to anothe
 
 | Trial | Question | Passes when |
 |---|---|---|
-| T1, placement | Can the frame carry the split of scope occurrences, and does the boundary a search finds still know its place? | The split survives `enterScope`, with the condition that the entered element is its owner's or its loop's; the owner's life, a raise caught by its host and one real search are covered. Negative control: element `G` entered under `G` with owner `W` (`anchor23.bpmn`) is refused. |
-| T2, accuracy | Is a stale Conditional item always withdrawn before anyone offers it a value? | Proved for the kernel's own pick order from S3's relation, or the exact fact needed from Q4 or Q9 is named. One registered square of two writers of the same item closes, with a changed value; a stale item and a suppressed firing make it fail. |
+| T1, placement | Can the frame carry the split of scope occurrences, and does the boundary a search finds still know its place? | The split survives `enterScope`, with the condition that the entered element is its owner's or its loop's; the owner's life, a raise caught by its host and one real search are covered. Negative controls: element `G` entered under `G` with owner `W` (`anchor23.bpmn`), and `G` entered below its own instance with the loop's body at the root as owner, are refused. |
+| T2, accuracy | Is a stale Conditional item always withdrawn before anyone offers it a value? | Proved from S3's relation for both fixed pick policies, the default and `choose`, or the missing lemma is named; a fact needed from Q4 or Q9 splits Q3. One registered square of two writers of the same item closes, with a changed value; a stale item and a suppressed firing make it fail. |
 
-They test the two assumptions most rows rest on. If T2 needs that units offered together are separate, Q3's last part moves behind Q4.
+They test the two assumptions most rows rest on. If T2 needs that units offered together are separate, Q3's last part moves behind Q4. Q2 and Q4 may then take only local laws of Q3 with their premises written out, and each premise is discharged on reachable states after its provider and before Q11; otherwise the table has a cycle.
 
 ## Total, for planning only
 
@@ -78,7 +78,7 @@ The baseline outside placement and compensation contexts was 18-54 h. Three item
 
 ## What stage one does not remove
 
-- **Retained records stay.** A program that only declares handlers retains records and builds group contexts without any run (`retained25.bpmn`, admitted, nothing compensates). `completed`, `retainedIn`, their removal, order and renaming stay in Q3, Q4, Q5 and S5. Only their use by a later compensation goes.
+- **Retained records stay.** A program that only declares handlers retains records, a retained group record among them, without any run (`retained25.bpmn`, admitted, nothing compensates; no runtime group context is entered). `completed`, `retainedIn`, their removal, order and renaming stay in Q3, Q4, Q5 and S5. Only their use by a later compensation goes.
 - **Cancelling stays.** Only the Cancel End is unreachable; `.cancel` of an occurrence is ordinary work.
 - Q8, readiness against a handler's begin, goes once N1 and N2 hold.
 

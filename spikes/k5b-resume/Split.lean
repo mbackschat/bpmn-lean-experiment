@@ -53,6 +53,17 @@ theorem source_owner {element : ElementId} {parent : ScopeOccurrenceId} {o : Occ
     exact ⟨rest.1, rest.2, begun⟩
   · cases none_
 
+/-- Control `anchor23.bpmn`: no entry of `element` names an owner of another element. -/
+theorem refused_element {element : ElementId} {parent : ScopeOccurrenceId} {o : Occurrence} (distinct : Distinct s)
+    (member : o ∈ s.occurrences) (other : o.element ≠ element) :
+    ¬ Laws.Flow.EntrySource s element parent (some o.id) := fun source => other (source_owner distinct member source).1
+
+/-- Control: no entry below one scope occurrence names an owner that stands in another, the loop's body at the root for
+an entry below its instance included. -/
+theorem refused_scope {element : ElementId} {parent : ScopeOccurrenceId} {o : Occurrence} (distinct : Distinct s)
+    (member : o ∈ s.occurrences) (other : o.scope ≠ parent) :
+    ¬ Laws.Flow.EntrySource s element parent (some o.id) := fun source => other (source_owner distinct member source).2.1
+
 /-- An entry source places the entry. -/
 theorem source_at (work : Work program s) {element : ElementId} {holder : ScopeOccurrence} (inside : holder ∈ s.scopes)
     {owner : Option OccurrenceId} (keyed : (s.scopes.map (·.id)).Nodup)
