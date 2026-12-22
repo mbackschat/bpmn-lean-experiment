@@ -157,7 +157,11 @@ Two producers have lost their evidence before the frame sees them:
 - **A raise caught by its host.** `raise_spec` drops that the host is no instance (`runsAsInstance`) and that no own start catches first (`ownStart?`). They must reach the point where the raise is popped.
 - **The boundary a search finds.** The search offers it only at a scope occurrence that reads as ordinary. While a loop enters its instances, an instance's scope occurrence reads as ordinary too, until the run is stored. So "without an owner means an instance of a running loop" cannot be kept by the frame; it belongs to the hook contract.
 
-Candidate for the frame, being tested: a scope occurrence's element is on its parent's level, or it is the parent's own element and the entry has no owner or one that does not continue by its flows.
+Candidate for the frame: a scope occurrence's element is on its parent's level, or it is the parent's own element and the entry has no owner or a live one that is a loop's instance (`continuation.body?`). The review found it at every real search point it instrumented and in all 384 windows. On the generated variants without compensation it holds everywhere, and every entry without an owner reads as an instance at hook boundaries; the 768 that read as ordinary are all in programs that compensate. The corpus run is not finished.
+
+A raise records its level when it is queued, since its thrower may be gone when it is taken (192 of 896 in the review's probes), and only for an origin that bears a host. An instance's own raise is off its level and its own boundaries are suppressed (`mi24.bpmn`); work inside an instance is on its level (`own24.bpmn`).
+
+The price of all of stage one is drafted in [BUDGET-STAGE-ONE.md](BUDGET-STAGE-ONE.md).
 
 Still open besides: the moved inner start, `CalledBinds` as a clause, and the frame records themselves.
 

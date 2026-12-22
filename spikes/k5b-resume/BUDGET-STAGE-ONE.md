@@ -2,7 +2,7 @@
 
 **Not approved and not yet reviewed.** It replaces every earlier K5b figure once the reviewer has challenged it and the owner has decided.
 
-Stage one proves settle agreement (P6) for every admitted program in which no element compensates (`Laws.Flow.Compensates`: a Compensation throw, a Cancel End or an Event Sub-Process that hands compensation on). The premise stands in the theorem; admission stays as it is. Stage two, compensation and Cancel, is **not priced** and not in any figure below.
+Stage one proves settle agreement (P6) for every admitted program in which no element compensates (`Laws.Flow.Compensates`: a Compensation throw, a Cancel End, or any raise where the profile compensates on an Error exit). The premise stands in the theorem; admission stays as it is. Stage two, compensation and Cancel, is **not priced** and not in any figure below.
 
 Unit: raw agent wall-clock hours for work still to do.
 
@@ -62,7 +62,7 @@ Unit: raw agent wall-clock hours for work still to do.
 ## What the evidence says about the figures
 
 - **Unit prices have run high.** In stage C every measured item took 3-27% of its raw price; K5a took about 11 h of wall clock against 26-38 active hours; K5b's own single lemmas took 5-40% of theirs ([PLAN](../../docs/PLAN.md#landed-stages)). The rows take no discount for it, because those items had their premises.
-- **Wrong premises are the real cost.** Whole remainders grew two- to threefold once their premises were examined. The placement row alone went through six refuted statements since 2026-12-21. The reserve is for this and is a judgment, not a measurement.
+- **Wrong premises are the real cost.** Whole remainders grew two- to threefold once their premises were examined. Placement statements were refuted repeatedly from 2026-12-20 to 2026-12-22, by reviews and by our own tests ([ledger](../../docs/kernel/k5b/REVIEW-MISSES-LEDGER.md)). The reserve is for this and is a judgment, not a measurement.
 - **Three rows carry the risk:** Q3 (27-61 h), Q4 (15.5-48.5 h) and Q9 (12-35 h). None has a finished comparison.
 
 ## Recommendation
