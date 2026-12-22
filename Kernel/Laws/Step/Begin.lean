@@ -623,7 +623,7 @@ theorem dispatch_unstarted {hooks : Hooks} {ctx : Ctx} {occurrence : Occurrence}
             Laws.IL.envelope?_event header payload, .inl (by simp [Laws.IL.event?_event, Laws.IL.catch?_catch role])⟩)
             (by simp [known, Laws.IL.event?_event, Laws.IL.catch?_catch role]) role (staged rfl)
         | «throw» thrown =>
-          exact .atThrow (Laws.IL.element?_event known) (by rw [known, Option.bind_some, Laws.IL.event?_event]; rfl)
+          exact .atThrow (Laws.IL.element?_event known) (by rw [known, Option.bind_some, Laws.IL.event?_event])
             role (staged rfl)
         | linkCatch name => exact .atLink ⟨_, known, Laws.IL.header_event _ _⟩ ⟨name, .inl role⟩ (staged rfl)
         | linkThrow name => exact .atLink ⟨_, known, Laws.IL.header_event _ _⟩ ⟨name, .inr role⟩ (staged rfl)

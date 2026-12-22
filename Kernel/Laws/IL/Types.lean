@@ -97,6 +97,13 @@ theorem catch?_catch {payload : EventPayload} {subscription : Subscription} (rol
   subst role
   rfl
 
+/-- A throw Event's throw, closed like `catch?_catch`. -/
+theorem throw?_throw {payload : EventPayload} {thrown : Throw} (role : payload.role = .throw thrown) :
+    payload.throw? = some thrown := by
+  cases payload
+  subst role
+  rfl
+
 theorem header_event (header : Header) (payload : EventPayload) : (Element.event header payload).header = header := by
   simp only [Element.header]
 

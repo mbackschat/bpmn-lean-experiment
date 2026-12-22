@@ -865,12 +865,12 @@ structure HookContract (hooks : Hooks) (hookWrites : PipelineWrites) (inv : Prog
   behaveCatch : ∀ ctx occurrence state after, inv ctx.program state →
     hooks.behaveCatch ctx occurrence state = .ok after → inv ctx.program after
   /-- A throw's occurrence arrives begun from a state that kept `inv`, its begin's stages since kept
-  (`Laws.State.BegunFrom`). -/
+  (`Laws.State.BegunFrom`), with the Event's own record and throw, as `Step.eventEntry` reads them. -/
   arriveThrow : ∀ ctx header payload thrown occurrence state after, inv ctx.program state →
     occurrence ∈ state.occurrences → occurrence.begun = true →
     (ctx.program.element? occurrence.element).bind (·.start?) = none → occurrence.role = .element →
-    header.id = occurrence.element → ((ctx.program.element? occurrence.element).bind (·.event?)).isSome = true →
-    Laws.State.BegunFrom (inv ctx.program) state occurrence →
+    header.id = occurrence.element → (ctx.program.element? occurrence.element).bind (·.event?) = some (header, payload) →
+    payload.throw? = some thrown → Laws.State.BegunFrom (inv ctx.program) state occurrence →
     hooks.arriveThrow ctx header payload thrown occurrence state = .ok after → inv ctx.program after
   arriveLink : ∀ ctx header payload occurrence state after, inv ctx.program state → occurrence ∈ state.occurrences →
     occurrence.begun = true → (∃ element, ctx.program.element? occurrence.element = some element ∧

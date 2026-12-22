@@ -191,7 +191,7 @@ inductive Arrives (hooks : Hooks) (ctx : Ctx) (occurrence : Occurrence) (entry :
       payload.role = .catch subscription → runStages hooks ctx occurrence (eventEntry hooks ctx header payload occurrence) state = .ok after →
       Arrives hooks ctx occurrence entry writes state after
   | atThrow {header : Header} {payload : EventPayload} {thrown : Throw} : header.id = occurrence.element →
-      ((ctx.program.element? occurrence.element).bind (·.event?)).isSome = true →
+      (ctx.program.element? occurrence.element).bind (·.event?) = some (header, payload) →
       payload.role = .throw thrown → runStages hooks ctx occurrence (eventEntry hooks ctx header payload occurrence) state = .ok after →
       Arrives hooks ctx occurrence entry writes state after
   | atLink {header : Header} {payload : EventPayload} :

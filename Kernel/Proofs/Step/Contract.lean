@@ -807,10 +807,10 @@ theorem registered_contract_of {inv : Program → State → Prop} (ops : Feature
   behaveCatch _ _ _ _ holds ran := by
     rw [Laws.Registry.hooks_behaveCatch] at ran
     exact Laws.Subscriptions.behaveCatch_keeps (ops.subscriptions _) holds ran
-  arriveThrow _ _ _ _ _ _ _ holds member begun unstarted role named event begunFrom ran := by
+  arriveThrow _ _ _ _ _ _ _ holds member begun unstarted role named event _ begunFrom ran := by
     rw [Laws.Registry.hooks_arriveThrow] at ran
-    exact Laws.Propagation.arriveThrow_keeps (ops.propagation _) holds member begun unstarted role named event begunFrom
-      ran
+    exact Laws.Propagation.arriveThrow_keeps (ops.propagation _) holds member begun unstarted role named
+      (by rw [event]; rfl) begunFrom ran
   arriveLink _ _ _ _ _ _ holds member begun named ran := by
     rw [Laws.Registry.hooks_arriveLink] at ran
     exact Laws.Flow.arriveLink_keeps (ops.flow _) holds member begun named ran

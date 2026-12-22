@@ -459,7 +459,7 @@ theorem dispatch_keeps (contract : HookContract hooks hookWrites inv) (phases : 
       (List.mem_map.mp (kept.stand _ (List.mem_map.mpr ⟨entry, inside, entryNamed⟩))) .nothing
       (untimed_keeps _)
       (fun _ _ armedHolds frame thrown => contract.arriveThrow _ _ _ _ _ _ _ armedHolds (frame.occurrences _ stands)
-        begun unstarted role named event (((begunFrom role).stages kept stands).stages frame.kept (frame.occurrences _ stands))
+        begun unstarted role named event (Laws.IL.throw?_throw isThrow) (((begunFrom role).stages kept stands).stages frame.kept (frame.occurrences _ stands))
         thrown) staged
   | atLink named isLink ran =>
     obtain ⟨_, _, entering, stages⟩ := runStages_ok ran
