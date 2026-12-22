@@ -411,7 +411,7 @@ theorem completed_placed {ctx : Ctx} (listed : Listed ctx.program) {occurrence :
     (goes : ∀ element handler target, ctx.program.element? occurrence.element = some element →
       Feature.Compensation.placement ctx occurrence state = some (handler, target) →
         (handler.isSome = true ∨ ∃ owned, Collects ctx occurrence state owned) → GoesTo ctx.program state element target)
-    (owns : ∀ owned, Collects ctx occurrence state owned →
+    (owns : ∀ owned, (Feature.Compensation.placement ctx occurrence state).isSome = true → Collects ctx occurrence state owned →
       state.scopeOf? owned.id = some owned ∧ owned.element = some occurrence.element ∧ owned.calledInstance = none ∧
         (((ctx.program.element? occurrence.element).bind (·.envelope?)).bind (·.multiInstance) = none → ¬ BodyScope state owned.id))
     (ran : Feature.Compensation.completed ctx occurrence state = .ok after) :
@@ -477,7 +477,7 @@ theorem completed_placed {ctx : Ctx} (listed : Listed ctx.program) {occurrence :
       cases has : element.envelope? with
       | none => rfl
       | some envelope => simpa [has] using first
-    obtain ⟨stands, ownElement, uncalled, notBody⟩ := owns owned collects
+    obtain ⟨stands, ownElement, uncalled, notBody⟩ := owns owned (by rw [chosen]; rfl) collects
     have goesTo' : CompletesAt ctx.program state element target := by
       refine goesTo.resolve_right fun ⟨_, loops, _⟩ => ?_
       simp only [found, Option.bind_some] at notLoop
