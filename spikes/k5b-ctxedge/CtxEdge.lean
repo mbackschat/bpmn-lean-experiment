@@ -1631,6 +1631,78 @@ theorem undo_rejected : rejectedCode (Step.step Registry.hooks p (some s4) undoI
   native_decide
 theorem handled_completes : completesB (Step.step Registry.hooks p (some s4) handledIn) = true := by native_decide
 
+def u4 : ClosureUnit := (pickUnit u3.draining a3).get (by native_decide)
+def r4 : List UnitKey × State := (Drop.okOf (fire Registry.hooks ctx u3.draining u4 a3)).get (by native_decide)
+def a4 : State := r4.2
+def request? : Option BeginRequest := match u4 with
+  | .signal k => match a3.queuedSignals[k]? with
+    | some (.begin r) => some r
+    | _ => none
+  | _ => none
+def context3 : ScopeOccurrence := (a3.scopes.find? fun c => c.element == some undoTask).get (by native_decide)
+def holderId : ScopeOccurrenceId := context3.parent.getD State.root
+def e2 : ElementId := ⟨"EventSubProcess_E2"⟩
+def espE : ElementId := ⟨"EventSubProcess_E"⟩
+theorem fire4 : fire Registry.hooks ctx u3.draining u4 a3 = some (.ok (r4.1, a4)) := Drop.okOf_eq (Option.some_get _).symm
+
+/-- **The real unit 4**: the closure reaches `a4` from the command's opening through `a3` by the fourth enabled unit. -/
+theorem reaches4 : Reaches Registry.hooks ctx none (Step.RunLog.record {} (UnitKey.ofRoot .input)) start u4.draining
+    (recorded (recorded (recorded (recorded (Step.RunLog.record {} (UnitKey.ofRoot .input)) r1.1) r2.1) r3.1) r4.1) a4 :=
+  .step (Drop.running_of (by native_decide)) fire1 (.step (Drop.running_of (by native_decide)) fire2
+    (.step (Drop.running_of (by native_decide)) fire3 (.step (Drop.running_of (by native_decide)) fire4 (.refl _ _ _))))
+
+/-- **The traced removal.** Unit 4 is the queued `Signal.begin` of `EventSubProcess_E2` in the context's own holder, the
+occurrence of `EventSubProcess_E`; `EventSubProcess_E2` interrupts and stands no `asyncBefore`, so
+`Feature.Scopes.enterSubProcess` (registered as `Hooks.enterSubProcess`, `Registry.lean:86`, called from
+`Step/Begin.lean:258`) takes its interrupting branch, `ctx.interruptInside occurrence.scope …` (`Scopes.lean:101-102`),
+whose `State.clearInside` (`Hooks.lean:427`) erases the key range below the holder (`Removal.lean:152`) and its items
+(`Removal.lean:132`, `:146`). The context and its wait stand at `a3` and are gone at `a4`, and that clearing, applied to
+`a3` alone, removes them too. -/
+theorem traced : (request?.any fun r => r.element == e2 && r.scope == holderId) = true ∧
+    ((a3.scopeOf? holderId).any fun h => h.element == some espE) = true ∧
+    ((p.element? e2).any fun e => e.scope?.any fun (_, pl) => (Feature.Scopes.eventStart pl).any (·.2)) = true ∧
+    p.standsParent e2 = false ∧
+    a3.scopes.any (·.id == context3.id) = true ∧ a4.scopes.any (·.id == context3.id) = false ∧
+    waitsB a3 undoTask = true ∧ waitsB a4 undoTask = false ∧
+    (ctx.interruptInside holderId [] none a3).scopes.any (·.id == context3.id) = false ∧
+    waitsB (ctx.interruptInside holderId [] none a3) undoTask = false := by
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩ <;> native_decide
+
+/-- E2's removal region (`Laws.Flow.Removal`): its parent's interior. -/
+def region4 : Region := { source := e2, root := some espE, inclusive := false }
+/-- `region4` is `Laws.Flow.Removal`'s region for E2, whose root is E2's parent. -/
+theorem region4_parent : ((p.element? e2).map fun e => (e.header.id, e.header.parent)) = some (e2, some espE) := by
+  native_decide
+
+/-! The clause, `MayRemove.held` as it would read in `Laws.Flow`: a region may remove a compensation handler, and what lies
+in it, that M2a's `listed` edge places under a holder the region clears: the region's own root, whose interior an
+interrupting begin clears, or an element the region may remove. -/
+def Held (program : Program) (region : Region) (id : ElementId) : Prop :=
+  ∃ holder handler, (region.root = some holder ∨ MayRemove program region holder) ∧
+    Listed.listedB program (some holder) handler = true ∧ (id = handler ∨ Within program id handler)
+
+/-- The state-level reading the bridge discharges it from: the context's holder stands with an element the clause names. -/
+def heldB (s : State) (region : Region) (c : ScopeOccurrence) : Bool :=
+  s.scopes.any fun h => c.parent == some h.id && match h.element, c.element with
+    | some x, some handler => region.root == some x && Listed.listedB p (some x) handler
+    | _, _ => false
+
+/-- **The clause at unit 4**: the context unit 4 removes is one the clause names, from its holder at `a3`, and its
+handler is `Held` for E2's region with no thrower named. -/
+theorem held_at_unit4 : heldB a3 region4 context3 = true ∧ context3.element = some undoTask ∧ Held p region4 undoTask := by
+  refine ⟨by native_decide, by native_decide, espE, undoTask, .inl rfl, by native_decide, .inl rfl⟩
+
+/-- The injected context: the same handler's context directly under the root, outside the holder E2 clears. -/
+def stray : ScopeOccurrence := { context3 with id := .ofSegments (context3.id.segments.take 1) }
+def strayed : State := { a3 with scopeMap := a3.scopeMap.insert stray.id stray }
+
+/-- **Negative control**: the same clearing leaves the injected context standing, and the clause does not name it. -/
+theorem control_stray : strayed.scopes.any (·.id == stray.id) = true ∧
+    (ctx.interruptInside holderId [] none strayed).scopes.any (·.id == stray.id) = true ∧
+    (ctx.interruptInside holderId [] none strayed).scopes.any (·.id == context3.id) = false ∧
+    heldB strayed region4 stray = false := by
+  refine ⟨?_, ?_, ?_, ?_⟩ <;> native_decide
+
 #print axioms reaches
 #print axioms shape
 #print axioms not_removes
@@ -1640,6 +1712,11 @@ theorem handled_completes : completesB (Step.step Registry.hooks p (some s4) han
 #print axioms s4_shape
 #print axioms undo_rejected
 #print axioms handled_completes
+#print axioms reaches4
+#print axioms traced
+#print axioms region4_parent
+#print axioms held_at_unit4
+#print axioms control_stray
 
 end K5bCtxEdge.NestedEsp
 
