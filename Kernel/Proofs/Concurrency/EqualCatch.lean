@@ -350,7 +350,7 @@ theorem token_exposes {program : Program} {unit : Laws.Flow.WorkUnit} {header : 
   obtain ⟨holder, held⟩ := Option.isSome_iff_exists.mp (Std.ExtTreeMap.mem_iff_isSome_getElem?.mp (queued_stands formed queued))
   have member : holder ∈ s.scopes := by rw [scopes_eq]; exact mem_scopeList.mpr ⟨_, held⟩
   have same := formed.distinct.scopesKeyed _ _ held
-  exact ⟨.inl ⟨_, Laws.IL.element?_header found, shared⟩, by rw [found]; rfl, holder, member, same,
+  exact ⟨.inl ⟨_, Laws.IL.element?_header found, shared⟩, by rw [found]; rfl, holder, member, same, .flow,
     nests.2.flows g τ source (mem_allQueuedTokens_of queued) e target holder member same⟩
 
 /-- What the catch's unit owes, beside a removal or not. -/

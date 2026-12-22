@@ -98,7 +98,7 @@ theorem calls_of {program : Program} {callElement : Element} {header : Header} {
 /-- Every element whose work may lie in `holder` is one `region` removes, but `anchor`'s own element in a region that
 leaves the anchor's occurrence. -/
 def Covered (program : Program) (region : Region) (anchor holder : ScopeOccurrence) : Prop :=
-  ∀ id, LiesIn program holder id → (program.element? id).isSome = true →
+  ∀ work id, LiesIn program holder work id → (program.element? id).isSome = true →
     Removes program region id ∨ (region.inclusive = false ∧ anchor.element = some id)
 
 /-- A process-level region removes work in a process the anchor's Call binds. -/
@@ -125,7 +125,7 @@ theorem levelOf_call {program : Program} {region : Region} {source : Element} {c
 /-- The anchor of a removal covers itself. -/
 theorem covered_anchor {program : Program} (il : ILNested program) {region : Region} {anchor : ScopeOccurrence}
     (anchors : Anchors program region anchor) : Covered program region anchor anchor := by
-  intro id lies known
+  intro _ id lies known
   obtain ⟨element, here⟩ := Option.isSome_iff_exists.mp known
   cases anchors with
   | root rooted named rootFound scopeOk =>
@@ -137,7 +137,7 @@ theorem covered_anchor {program : Program} (il : ILNested program) {region : Reg
       cases named'
       rw [ilParent_of_element here] at parent
       exact .inl (.inside rooted here rootFound (.parent here parent))
-    | self self =>
+    | self self _ =>
       rw [named] at self
       cases self
       cases inclusive : region.inclusive
@@ -166,7 +166,7 @@ theorem covered_anchor {program : Program} (il : ILNested program) {region : Reg
         rw [ilParent_of_element here] at parent
         obtain ⟨scope, scopeFound, scopeOk⟩ := il.parentsScoped id element _ here parent
         exact (not_scope_of_activity il found activity scopeFound scopeOk).elim
-    | self self => exact .inr ⟨inclusive, self⟩
+    | self self _ => exact .inr ⟨inclusive, self⟩
     | called _ named found activity works placed _ processOf only same =>
       rw [placeHeader?_of_element here] at placed
       cases placed
@@ -177,16 +177,16 @@ theorem covered_anchor {program : Program} (il : ILNested program) {region : Reg
 region that leaves the anchor's occurrence: one IL level below what lies there, the region removes the work with its
 parent, or the anchor is an occurrence of that parent, a Scope, which a region holding it removes inside. -/
 theorem covered_placed {program : Program} (il : ILNested program) {region : Region} {anchor holder : ScopeOccurrence}
-    (anchors : Anchors program region anchor) (covered : Covered program region anchor holder) {id : ElementId}
-    (placed : PlacedIn program holder id) (known : (program.element? id).isSome = true) :
+    (anchors : Anchors program region anchor) (covered : Covered program region anchor holder) {work : Continuation}
+    {id : ElementId} (placed : PlacedIn program holder work id) (known : (program.element? id).isSome = true) :
     Removes program region id ∨ (region.inclusive = false ∧ anchor.element = some id) := by
   cases placed with
-  | lies lies => exact covered id lies known
+  | lies lies => exact covered _ id lies known
   | below parent lies =>
     obtain ⟨element, here⟩ := Option.isSome_iff_exists.mp known
     rw [ilParent_of_element here] at parent
     obtain ⟨scope, scopeFound, scopeOk⟩ := il.parentsScoped _ element _ here parent
-    rcases covered _ lies (by rw [scopeFound]; rfl) with removes | ⟨_, named⟩
+    rcases covered _ _ lies (by rw [scopeFound]; rfl) with removes | ⟨_, named⟩
     · exact .inl (removes_child il here parent removes)
     · cases anchors with
       | root rooted namedRoot rootFound _ =>
@@ -204,7 +204,7 @@ theorem covered_child {program : Program} (il : ILNested program) {region : Regi
     Covered program region anchor child := by
   cases enters with
   | intro named knownC placed =>
-  intro id lies' known
+  intro _ id lies' known
   obtain ⟨element, here⟩ := Option.isSome_iff_exists.mp known
   have outer := covered_placed il anchors covered placed knownC
   cases lies' with
@@ -226,7 +226,7 @@ theorem covered_child {program : Program} (il : ILNested program) {region : Regi
         | intro found activity _ _ =>
           obtain ⟨scope, scopeFound, scopeOk⟩ := il.parentsScoped id element _ here parent
           exact (not_scope_of_activity il found activity scopeFound scopeOk).elim
-  | self self =>
+  | self self _ =>
     rw [named] at self
     cases self
     exact outer
@@ -281,7 +281,7 @@ with its parent, or the anchor is an occurrence of that parent, a Scope, which a
 theorem removes_of_run {program : Program} (il : ILNested program) {s : State} (nested : NestedKey program s)
     (distinct : Distinct s) {region : Region} {removed : Place → Prop} (bounded : RunRemoves program s region removed)
     {place : Place} {holder : ScopeOccurrence} (held : holder ∈ s.scopes) (at_ : holder.id = place.scope)
-    (placed : PlacedIn program holder place.element) (known : (program.element? place.element).isSome = true)
+    {work : Continuation} (placed : PlacedIn program holder work place.element) (known : (program.element? place.element).isSome = true)
     (reached : removed place) : Removes program region place.element := by
   rcases bounded with everything | within
   · exact .everything everything

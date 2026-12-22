@@ -175,7 +175,7 @@ def RootsWhole (program : Program) (account : Laws.Flow.Account) : Prop :=
 exposes, such as a boundary's host or the Event Sub-Process a start begins. -/
 def ExposesWaits (program : Program) (s : State) (account : Laws.Flow.Account) (effect : Bridge.Effect) : Prop :=
   ∀ place, effect.places place → ∃ id, account.exposed id ∧ (program.element? id).isSome = true ∧ ∃ holder ∈ s.scopes, holder.id = place.scope ∧
-    ((id = place.element ∧ PlacedIn program holder id) ∨ (Leaf program place.element ∧ LiesIn program holder id ∧
+    ((id = place.element ∧ ∃ work, PlacedIn program holder work id) ∨ (Leaf program place.element ∧ (∃ work, LiesIn program holder work id) ∧
       ∀ outer ∈ s.scopes, Laws.State.Within s place.scope outer.id → outer.element ≠ some id))
 
 /-- `exposed_apart`, for work that also waits for an element beside its own. -/
@@ -183,14 +183,14 @@ theorem waits_apart {program : Program} (il : Laws.IL.ILNested program) {s : Sta
     {own other : Laws.Flow.Account} {effect effect' : Bridge.Effect} (whole : RootsWhole program own) (exposes : ExposesWaits program s other effect') :
     Bridge.ExposedApart program (Removal.RunRemoves program s) own other effect effect' :=
   fun _ _ place withdraws _ bounded places reached => by
-    obtain ⟨id, exposed, known, holder, held, at_, ⟨rfl, placed⟩ | ⟨leaf, lies, inner⟩⟩ := exposes place places
+    obtain ⟨id, exposed, known, holder, held, at_, ⟨rfl, _, placed⟩ | ⟨leaf, ⟨_, lies⟩, inner⟩⟩ := exposes place places
     · exact ⟨_, exposed, .removes (Removal.removes_of_run il nested formed.distinct bounded held at_ placed known reached)⟩
     · refine ⟨id, exposed, ?_⟩
       rcases bounded with everything | within
       · exact .removes (.everything everything)
       rcases within place reached with ⟨inclusive, rooted⟩ | ⟨anchor, anchored⟩
       · exact (whole _ _ withdraws inclusive rooted leaf).elim
-      · exact .removes ((Removal.covered_within il nested formed.distinct anchored.member anchored.anchors anchored.within rfl holder held at_ id lies known).resolve_right
+      · exact .removes ((Removal.covered_within il nested formed.distinct anchored.member anchored.anchors anchored.within rfl holder held at_ _ id lies known).resolve_right
           fun ⟨_, named⟩ => inner anchor anchored.member anchored.within named)
 
 /-- What the visit a throw makes to a receiver exposes: the element the receiver's subscription hangs on, or the Event Sub-Process
@@ -208,7 +208,7 @@ theorem throw_exposes {unit : Laws.Flow.WorkUnit} {g : FlowId} {e : ElementId} {
     (sited : ∀ (address : SignalAddress) (key : ItemKey) item, Feature.Propagation.thrownAddress ctx (s.evalContext ctx.program τ) record = .ok address →
       s.openItems[key]? = some item → Waits address item = true → ∃ visit id, Laws.Flow.SignalCaught ctx.program (.event header payload) visit ∧
         Exposing ctx.program visit id ∧ (ctx.program.element? id).isSome = true ∧ ∃ holder ∈ s.scopes, holder.id = item.scope ∧
-          ((id = item.element ∧ PlacedIn ctx.program holder id) ∨ (Leaf ctx.program item.element ∧ LiesIn ctx.program holder id ∧
+          ((id = item.element ∧ ∃ work, PlacedIn ctx.program holder work id) ∨ (Leaf ctx.program item.element ∧ (∃ work, LiesIn ctx.program holder work id) ∧
             ∀ outer ∈ s.scopes, Laws.State.Within s item.scope outer.id → outer.element ≠ some id))) :
     ExposesWaits ctx.program s (unit.account ctx.program) (throwEffect ctx τ e (beginReads ctx.program (.event header payload)) record s) := fun place places => by
   classical

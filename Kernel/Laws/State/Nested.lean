@@ -2,6 +2,7 @@ module
 
 public import Kernel.Laws.State.Held
 public import Kernel.Laws.State.Enter
+import all Kernel.State
 
 /-! # Laws of the kernel state: the scope tree and the work in it follow the IL nesting (DC17)
 
@@ -67,37 +68,61 @@ theorem ilParent_eq_placeHeader (program : Program) (id : ElementId) :
   · rfl
   · cases (program.boundary? id) <;> rfl
 
-/-- Work of the element or boundary `id` may lie in `holder`: at the root process's top level in the root, by its IL
-parent or as a root-process element (`Program.children none`, where a root start begins); inside the holder's element;
-as the holder's own element (an instance in its body's scope occurrence, a handler in its context); or, in a called
-root, at the top level of the one process its Call binds. A boundary is placed by its host (`placeHeader?`), so the
-root's process check and the called root's level, process and binding read the host's header; an identifier the
-program declares neither lies in no called root. -/
-inductive LiesIn (program : Program) (holder : ScopeOccurrence) (id : ElementId) : Prop where
+/-- Whether the element `id` loops: its envelope carries a Multi-Instance loop. -/
+def loops (program : Program) (id : ElementId) : Bool :=
+  ((program.element? id).bind (·.envelope?)).any (·.multiInstance.isSome)
+
+/-- Whether the element `id` runs as a compensation handler: an Activity or Scope marked for compensation, or a
+Compensation Event Sub-Process; the IL reading of `AdmissionRegistry.compensationHandler`, which a law may not import. -/
+def handles (program : Program) (id : ElementId) : Bool :=
+  (program.element? id).any fun element => element.isCompensationActivity ||
+    element.scope?.any fun (_, payload) => payload.kind.start?.any (·.trigger.isCompensation)
+
+/-- Why work of `id` continuing by `work` may lie in a scope occurrence of `id` itself: it is an instance (`body?`) of a
+looping element, whose instance scope occurrences carry the body's element (`Feature.MultiInstance.beginInstances`), or
+any work of a compensation handler, begun in a context of its own element (`Feature.Compensation.beginHandler`, its
+`asyncBefore` job's `.flow` reservation included, R-07). Read through `Continuation.body?` alone (guard 1). -/
+def selfReason (program : Program) (work : Continuation) (id : ElementId) : Bool :=
+  (work.body?.isSome && loops program id) || handles program id
+
+/-- The reason reads a continuation only through whether it is an instance's. -/
+theorem selfReason_congr {program : Program} {work work' : Continuation} {id : ElementId}
+    (bodied : work'.body?.isSome = work.body?.isSome) : selfReason program work' id = selfReason program work id := by
+  simp only [selfReason, bodied]
+
+/-- Work of the element or boundary `id`, continuing by `work`, may lie in `holder`: at the root process's top level in
+the root, by its IL parent or as a root-process element (`Program.children none`, where a root start begins); inside the
+holder's element; as the holder's own element where `selfReason` admits it (an instance in its body's scope
+occurrence, a handler's work in its context); or, in a called root, at the top level of the one process its Call binds.
+A boundary is placed by its host (`placeHeader?`), so the root's process check and the called root's level, process and
+binding read the host's header; an identifier the program declares neither lies in no called root. -/
+inductive LiesIn (program : Program) (holder : ScopeOccurrence) (work : Continuation) (id : ElementId) : Prop where
   | root : holder.element = none → ilParent program id = none →
-      (∀ header, placeHeader? program id = some header → program.processOf header = none) → LiesIn program holder id
-  | top : holder.element = none → (∃ element ∈ program.children none, element.header.id = id) → LiesIn program holder id
-  | inside {x : ElementId} : holder.element = some x → ilParent program id = some x → LiesIn program holder id
-  | self : holder.element = some id → LiesIn program holder id
+      (∀ header, placeHeader? program id = some header → program.processOf header = none) → LiesIn program holder work id
+  | top : holder.element = none → (∃ element ∈ program.children none, element.header.id = id) → LiesIn program holder work id
+  | inside {x : ElementId} : holder.element = some x → ilParent program id = some x → LiesIn program holder work id
+  | self : holder.element = some id → selfReason program work id = true → LiesIn program holder work id
   | called {call : ElementId} {callElement : Element} {header host : Header} {payload : ActivityPayload}
-      {work : CallWork} {process bound : CalledProcess} : holder.calledInstance.isSome = true →
+      {calls : CallWork} {process bound : CalledProcess} : holder.calledInstance.isSome = true →
       holder.element = some call → program.element? call = some callElement →
-      callElement.activity? = some (header, payload) → payload.work.call? = some work →
+      callElement.activity? = some (header, payload) → payload.work.call? = some calls →
       placeHeader? program id = some host → host.parent = none → program.processOf host = some process →
-      program.calledProcessFor program.options.calledElementResolution (program.caller callElement.header) work =
+      program.calledProcessFor program.options.calledElementResolution (program.caller callElement.header) calls =
         [bound] →
-      bound.definition = process.definition → LiesIn program holder id
+      bound.definition = process.definition → LiesIn program holder work id
 
 /-- Work of `id` lies in `holder` as `LiesIn` says, or one IL level below what lies there: DC26's Event Sub-Process
 start, reserved in the scope occurrence its Event Sub-Process is entered from. -/
-inductive PlacedIn (program : Program) (holder : ScopeOccurrence) (id : ElementId) : Prop where
-  | lies : LiesIn program holder id → PlacedIn program holder id
-  | below {sub : ElementId} : ilParent program id = some sub → LiesIn program holder sub → PlacedIn program holder id
+inductive PlacedIn (program : Program) (holder : ScopeOccurrence) (work : Continuation) (id : ElementId) : Prop where
+  | lies : LiesIn program holder work id → PlacedIn program holder work id
+  | below {sub : ElementId} : ilParent program id = some sub → LiesIn program holder work sub → PlacedIn program holder work id
 
-/-- `child` was entered under `holder` for an element of the program whose work `PlacedIn` places in `holder`. -/
+/-- `child` was entered under `holder` for an element of the program whose work, continuing somehow, `PlacedIn` places
+in `holder`: an instance scope occurrence has no owner occurrence, and a handler's own scope occurrence lies in its
+context by the handler's `self`, so the nesting reads no continuation. -/
 inductive EnteredUnder (program : Program) (holder child : ScopeOccurrence) : Prop where
-  | intro {id : ElementId} : child.element = some id → (program.element? id).isSome = true → PlacedIn program holder id →
-      EnteredUnder program holder child
+  | intro {id : ElementId} {work : Continuation} : child.element = some id → (program.element? id).isSome = true →
+      PlacedIn program holder work id → EnteredUnder program holder child
 
 /-- **`NestedKey`**: every scope occurrence below another was entered for an element of the program whose work is
 placed in its parent's. -/
@@ -105,51 +130,72 @@ def NestedKey (program : Program) (s : State) : Prop :=
   ∀ child ∈ s.scopes, ∀ holder ∈ s.scopes, child.parent = some holder.id → EnteredUnder program holder child
 
 /-- Where work may lie reads only the holder's element and whether it is a called root. -/
-theorem LiesIn.congr {holder holder' : ScopeOccurrence} {id : ElementId} (element : holder'.element = holder.element)
-    (called : holder'.calledInstance.isSome = holder.calledInstance.isSome) (lies : LiesIn program holder id) :
-    LiesIn program holder' id := by
+theorem LiesIn.congr {holder holder' : ScopeOccurrence} {work : Continuation} {id : ElementId}
+    (element : holder'.element = holder.element)
+    (called : holder'.calledInstance.isSome = holder.calledInstance.isSome) (lies : LiesIn program holder work id) :
+    LiesIn program holder' work id := by
   cases lies with
   | root none_ parent process => exact .root (element.trans none_) parent process
   | top none_ top => exact .top (element.trans none_) top
   | inside held parent => exact .inside (element.trans held) parent
-  | self held => exact .self (element.trans held)
+  | self held reason => exact .self (element.trans held) reason
   | called isCalled held found activity work placed level process bound definition =>
     exact .called (called.trans isCalled) (element.trans held) found activity work placed level process bound definition
 
-theorem PlacedIn.congr {holder holder' : ScopeOccurrence} {id : ElementId} (element : holder'.element = holder.element)
-    (called : holder'.calledInstance.isSome = holder.calledInstance.isSome) (placed : PlacedIn program holder id) :
-    PlacedIn program holder' id := by
+theorem PlacedIn.congr {holder holder' : ScopeOccurrence} {work : Continuation} {id : ElementId}
+    (element : holder'.element = holder.element)
+    (called : holder'.calledInstance.isSome = holder.calledInstance.isSome) (placed : PlacedIn program holder work id) :
+    PlacedIn program holder' work id := by
   cases placed with
   | lies lies => exact .lies (lies.congr element called)
   | below parent lies => exact .below parent (lies.congr element called)
 
-/-- Work of `id` may lie in every standing scope occurrence keyed `scope`. -/
-def PlacedAt (program : Program) (s : State) (scope : ScopeOccurrenceId) (id : ElementId) : Prop :=
-  ∀ holder ∈ s.scopes, holder.id = scope → PlacedIn program holder id
+/-- Placement reads a continuation only through whether it is an instance's. -/
+theorem LiesIn.rework {holder : ScopeOccurrence} {work work' : Continuation} {id : ElementId}
+    (bodied : work'.body?.isSome = work.body?.isSome) (lies : LiesIn program holder work id) : LiesIn program holder work' id := by
+  cases lies with
+  | root a b c => exact .root a b c
+  | top a b => exact .top a b
+  | inside a b => exact .inside a b
+  | self held reason => exact .self held ((selfReason_congr bodied).trans reason)
+  | called a b c d e f g h i j => exact .called a b c d e f g h i j
 
-/-- A begin request lies where it begins, and the reservation it names is of its element. -/
+theorem PlacedIn.rework {holder : ScopeOccurrence} {work work' : Continuation} {id : ElementId}
+    (bodied : work'.body?.isSome = work.body?.isSome) (placed : PlacedIn program holder work id) :
+    PlacedIn program holder work' id := by
+  cases placed with
+  | lies lies => exact .lies (lies.rework bodied)
+  | below up lies => exact .below up (lies.rework bodied)
+
+/-- Work of `id` continuing by `work` may lie in every standing scope occurrence keyed `scope`. -/
+def PlacedAt (program : Program) (s : State) (work : Continuation) (scope : ScopeOccurrenceId) (id : ElementId) : Prop :=
+  ∀ holder ∈ s.scopes, holder.id = scope → PlacedIn program holder work id
+
+/-- A begin request lies where it begins, by its own continuation, and the reservation it names is of its element. -/
 def BeginPlaced (program : Program) (s : State) (request : BeginRequest) : Prop :=
-  PlacedAt program s request.scope request.element ∧
+  PlacedAt program s request.continuation request.scope request.element ∧
     ∀ reserved ∈ s.occurrences, request.reserved = some reserved.id → reserved.element = request.element
 
 /-- **`ScopePlaced`**: the root holds no element, and the work every occurrence, queued flow token, queued begin and
-queued occurrence names lies where its element's work may. -/
+queued occurrence names lies where its element's work may, by the continuation it carries: an occurrence's own, a
+begin's, `.flow` for a flow token and for a queued occurrence, which continues by its flows. -/
 structure ScopePlaced (program : Program) (s : State) : Prop where
   root : ∀ holder ∈ s.scopes, holder.id = State.root → holder.element = none
-  occurrences : ∀ occurrence ∈ s.occurrences, PlacedAt program s occurrence.scope occurrence.element
+  occurrences : ∀ occurrence ∈ s.occurrences, PlacedAt program s occurrence.continuation occurrence.scope occurrence.element
   flows : ∀ flow scope source, Token.flow flow scope source ∈ allQueuedTokens s → ∀ target, program.target? flow = some target →
-    PlacedAt program s scope target
+    PlacedAt program s .flow scope target
   queued : ∀ request, Queued s request → BeginPlaced program s request
   occurs : ∀ element scope leave writes rule offers, Signal.occur element scope leave writes rule offers ∈ allSignals s →
-    PlacedAt program s scope element
+    PlacedAt program s .flow scope element
 
 /-- The scope tree and the work in it follow the IL nesting. -/
 def Nests (program : Program) (s : State) : Prop := NestedKey program s ∧ ScopePlaced program s
 
 /-! ## Frames -/
 
-theorem PlacedAt.shrink {s t : State} {scope : ScopeOccurrenceId} {id : ElementId} (placed : PlacedAt program s scope id)
-    (scopes : ∀ entry ∈ t.scopes, entry ∈ s.scopes) : PlacedAt program t scope id :=
+theorem PlacedAt.shrink {s t : State} {work : Continuation} {scope : ScopeOccurrenceId} {id : ElementId}
+    (placed : PlacedAt program s work scope id)
+    (scopes : ∀ entry ∈ t.scopes, entry ∈ s.scopes) : PlacedAt program t work scope id :=
   fun holder member named => placed holder (scopes holder member) named
 
 theorem BeginPlaced.shrink {s t : State} {request : BeginRequest} (placed : BeginPlaced program s request)
@@ -211,12 +257,12 @@ theorem queued_congr {s t : State} (tokens : allQueuedTokens t = allQueuedTokens
 occurrence it adds lies where its element's work may, and is of the element of every queued begin naming it. -/
 theorem Nests.put {s t : State} (nests : Nests program s) (scopes : t.scopeMap = s.scopeMap)
     (tokens : allQueuedTokens t = allQueuedTokens s) (signals : allSignals t = allSignals s)
-    (occurrences : ∀ o ∈ t.occurrences, o ∈ s.occurrences ∨ (PlacedAt program s o.scope o.element ∧
+    (occurrences : ∀ o ∈ t.occurrences, o ∈ s.occurrences ∨ (PlacedAt program s o.continuation o.scope o.element ∧
       ∀ request, Queued s request → request.reserved = some o.id → o.element = request.element)) :
     Nests program t := by
   obtain ⟨key, placed⟩ := nests
   have same := scopes_congr scopes
-  have at_ : ∀ {scope id}, PlacedAt program s scope id → PlacedAt program t scope id :=
+  have at_ : ∀ {work scope id}, PlacedAt program s work scope id → PlacedAt program t work scope id :=
     fun placed => placed.shrink fun _ inside => same ▸ inside
   refine ⟨fun child inside holder held => key child (same ▸ inside) holder (same ▸ held),
     ⟨fun holder held => placed.root holder (same ▸ held), fun o inside => ?_,
@@ -253,7 +299,7 @@ theorem begin_nests {s : State} (formed : WellFormed program s) (nests : Nests p
   rcases begins.mem_occurrences inside with old | rfl
   · exact .inl old
   refine .inr ⟨?_, ?_⟩
-  · rw [begins.scope]
+  · rw [begins.scope, begins.continued]
     rcases begins.source with ⟨reserved, kept⟩ | ⟨reserved, moved⟩ | fresh
     · rw [kept.element, placed.2 reserved kept.member kept.named]; exact placed.1
     · rw [moved.element, placed.2 reserved moved.member moved.named]; exact placed.1
@@ -268,13 +314,13 @@ theorem begin_nests {s : State} (formed : WellFormed program s) (nests : Nests p
 /-- **A reservation** (`State.reserve`) of an element whose work lies in the scope occurrence, which stands: its key was
 never issued, so no queued begin names it. -/
 theorem reserve_nests {s : State} (formed : WellFormed program s) (nests : Nests program s) {element : ElementId}
-    {scope : ScopeOccurrenceId} (stands : scope ∈ standingKeys s) (placed : PlacedAt program s scope element) :
+    {scope : ScopeOccurrenceId} (stands : scope ∈ standingKeys s) (placed : PlacedAt program s .flow scope element) :
     Nests program (s.reserve element scope).1 := by
   have reserves := reserve_reserves s element scope
   refine nests.put reserves.scopeMap reserves.tokens reserves.signals fun o inside => ?_
   rcases reserves.mem_occurrences inside with old | rfl
   · exact .inl old
-  refine .inr ⟨by rw [reserves.placed, reserves.kind]; exact placed, fun request queued named => ?_⟩
+  refine .inr ⟨by rw [reserves.placed, reserves.kind, show (s.reserve element scope).2.continuation = .flow from rfl]; exact placed, fun request queued named => ?_⟩
   exact absurd named (unnamed_of_unissued formed (reserves.fresh formed.issuer (by rw [reserves.placed]; exact stands))
     request queued)
 
@@ -310,14 +356,14 @@ theorem Nests.queue {s t : State} (nests : Nests program s) (scopes : t.scopeMap
     (occurrences : t.occurrenceMap = s.occurrenceMap) {tokens : List Token} {signals : List Signal}
     (queuedTokens : allQueuedTokens t = allQueuedTokens s ++ tokens) (queuedSignals : allSignals t = allSignals s ++ signals)
     (flows : ∀ flow scope source, Token.flow flow scope source ∈ tokens → ∀ target, program.target? flow = some target →
-      PlacedAt program s scope target)
+      PlacedAt program s .flow scope target)
     (begins : ∀ request, (Signal.begin request ∈ signals ∨ Token.begin request ∈ tokens) → BeginPlaced program s request)
     (occurs : ∀ element scope leave writes rule offers, Signal.occur element scope leave writes rule offers ∈ signals →
-      PlacedAt program s scope element) : Nests program t := by
+      PlacedAt program s .flow scope element) : Nests program t := by
   obtain ⟨key, placed⟩ := nests
   have same := scopes_congr scopes
   have sameOccurrences := occurrences_congr occurrences
-  have at_ : ∀ {scope id}, PlacedAt program s scope id → PlacedAt program t scope id :=
+  have at_ : ∀ {work scope id}, PlacedAt program s work scope id → PlacedAt program t work scope id :=
     fun placed => placed.shrink fun _ inside => same ▸ inside
   have request_ : ∀ {request}, BeginPlaced program s request → BeginPlaced program t request :=
     fun placed => placed.shrink (fun _ inside => same ▸ inside) fun _ inside => sameOccurrences ▸ inside
@@ -345,7 +391,7 @@ theorem Nests.queue {s t : State} (nests : Nests program s) (scopes : t.scopeMap
 
 /-- **Emitting flow tokens** (`State.emit`) whose targets lie in the scope occurrence. -/
 theorem emit_nests {s : State} (nests : Nests program s) {flows : List FlowId} {scope : ScopeOccurrenceId} {source : Option FlowSource}
-    (placed : ∀ flow ∈ flows, ∀ target, program.target? flow = some target → PlacedAt program s scope target) :
+    (placed : ∀ flow ∈ flows, ∀ target, program.target? flow = some target → PlacedAt program s .flow scope target) :
     Nests program (s.emit flows scope source) := by
   rw [emit_eq]
   refine nests.queue (tokens := flows.map (Token.flow · scope source)) (signals := []) rfl rfl
@@ -379,7 +425,7 @@ scope occurrence, or any other signal. -/
 theorem signal_nests {s : State} (nests : Nests program s) {signal : Signal}
     (begins : ∀ request, signal = .begin request → BeginPlaced program s request)
     (occurs : ∀ element scope leave writes rule offers, signal = .occur element scope leave writes rule offers →
-      PlacedAt program s scope element) : Nests program (s.signal signal) := by
+      PlacedAt program s .flow scope element) : Nests program (s.signal signal) := by
   rw [signal_eq]
   refine nests.queue (tokens := []) (signals := [signal]) rfl rfl (by simp [allQueuedTokens]) (by simp [allSignals])
     (fun _ _ _ inside => by cases inside) (fun request new => ?_)
@@ -427,12 +473,12 @@ theorem enter_nests {s t : State} (formed : WellFormed program s) (nests : Nests
   have cases_ : ∀ x ∈ t.scopes, x = entry ∨ x ∈ s.scopes := fun x inside => by
     rw [scopes_eq, scopes] at inside
     exact mem_scopeList_insert_sub inside
-  have standing : ∀ {scope id}, PlacedAt program s scope id → scope ∈ scopeIds s → PlacedAt program t scope id :=
+  have standing : ∀ {work scope id}, PlacedAt program s work scope id → scope ∈ scopeIds s → PlacedAt program t work scope id :=
     fun placed stands holder held named => by
       rcases cases_ holder held with rfl | inside
       · exact absurd (named ▸ stands) absent
       · exact placed holder inside named
-  have issued : ∀ {scope id}, PlacedAt program s scope id → ScopeIssued s scope → PlacedAt program t scope id :=
+  have issued : ∀ {work scope id}, PlacedAt program s work scope id → ScopeIssued s scope → PlacedAt program t work scope id :=
     fun placed issued holder held named => by
       rcases cases_ holder held with rfl | inside
       · exact absurd (named ▸ issued) unissued
@@ -463,7 +509,7 @@ theorem enter_nests {s t : State} (formed : WellFormed program s) (nests : Nests
 is placed. -/
 theorem enterScope_nests {frame : Bool} {s : State} (formed : WellFormed program s) (nests : Nests program s) {element : ElementId}
     {parent : ScopeOccurrenceId} (stands : parent ∈ scopeIds s) (known : (program.element? element).isSome = true)
-    (placed : ∀ holder ∈ s.scopes, holder.id = parent → PlacedIn program holder element)
+    {work : Continuation} (placed : ∀ holder ∈ s.scopes, holder.id = parent → PlacedIn program holder work element)
     (occursIssued : ∀ element scope leave writes rule offers, Signal.occur element scope leave writes rule offers ∈ allSignals s →
       ScopeIssued s scope) (locals : List (String × Value)) (owner : Option OccurrenceId) :
     Nests program (s.enterScope element parent locals owner frame).1 := by

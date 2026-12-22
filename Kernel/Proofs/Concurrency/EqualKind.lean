@@ -186,7 +186,7 @@ theorem catching_kind {inv : State → Prop} (fit : ∀ s, inv s → Fit ctx.pro
         have member : holder ∈ s.scopes := by rw [scopes_eq]; exact mem_scopeList.mpr ⟨_, held⟩
         have same := settled.formed.distinct.scopesKeyed _ _ held
         exact ⟨element, (covered lies).2, by rw [plain.found]; rfl, holder, member, same,
-          .inl ⟨rfl, (nests s at_).2.flows flow scope source (mem_allQueuedTokens_of queued) element plain.target holder member same⟩⟩
+          .inl ⟨rfl, .flow, (nests s at_).2.flows flow scope source (mem_allQueuedTokens_of queued) element plain.target holder member same⟩⟩
       placed := ⟨_, rfl⟩
       again := fun {s'} at' agree => by
         have settled' := (fit s' at').settled

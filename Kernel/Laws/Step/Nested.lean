@@ -41,7 +41,7 @@ queued begin, or a root-process element in the root, which holds no element. -/
 theorem origin_placed {pick : Pick} {program : Program} {state : State} {request : BeginRequest}
     (holds : NestedInv program state) (origin : BeginOrigin pick NestedInv program state request) :
     BeginPlaced program state request := by
-  rcases origin with ⟨_, unreserved, -, fresh⟩ | ⟨queue, held, dequeued, -⟩
+  rcases origin with ⟨flowed, unreserved, -, fresh⟩ | ⟨queue, held, dequeued, -⟩
   · have reserved : ∀ o ∈ state.occurrences, request.reserved = some o.id → o.element = request.element :=
       fun _ _ named => by rw [unreserved] at named; cases named
     rcases fresh with fromFlow | ⟨rooted, _, top⟩
@@ -49,7 +49,8 @@ theorem origin_placed {pick : Pick} {program : Program} {state : State} {request
       obtain ⟨unit, found, made⟩ := taken.found
       subst made
       have placed := held.2.2.flows flow request.scope left (mem_allQueuedTokens_of found) request.element target
-      exact ⟨placed.shrink fun entry inside => (takeToken_shrinks queue unit).scopes entry (scopes ▸ inside), reserved⟩
+      exact ⟨flowed ▸ placed.shrink fun entry inside => (takeToken_shrinks queue unit).scopes entry (scopes ▸ inside),
+        reserved⟩
     · refine ⟨fun holder member named => .lies (.top (holds.2.2.root holder member (named.trans rooted)) top), reserved⟩
   · rcases dequeued with ⟨unit, picked, made⟩ | taken
     · subst made
@@ -64,7 +65,7 @@ theorem origin_placed {pick : Pick} {program : Program} {state : State} {request
 theorem popped_placed {program : Program} {state : State} {element : ElementId} {scope : ScopeOccurrenceId}
     {leave : Leave} {writes : List (String × Value)} {rule : WriteRule} {offers : List WriteEvent}
     (popped : Popped (NestedInv program) (.occur element scope leave writes rule offers) state) :
-    PlacedAt program state scope element := by
+    PlacedAt program state .flow scope element := by
   obtain ⟨queue, unit, rest⟩ := popped
   obtain ⟨held, found, made⟩ := rest
   subst made
@@ -201,9 +202,9 @@ theorem compact_nests {program : Program} {schedule : BranchSchedule} {start : S
     history.layered x (history.standing_key standing)
   have apart := standing_apart (schedule := schedule) (log := log) counted rooted issued
   have quiet' := compact_quiet ran quiet
-  have holders : ∀ {x id}, x ∈ standingKeys s → PlacedAt program s x id →
-      PlacedAt program t (renameScope (commitRenaming schedule start log s) x) id := by
-    intro x id standing placed holder member named
+  have holders : ∀ {x work id}, x ∈ standingKeys s → PlacedAt program s work x id →
+      PlacedAt program t work (renameScope (commitRenaming schedule start log s) x) id := by
+    intro x work id standing placed holder member named
     obtain ⟨old, inside, rfl⟩ := compact_scopeRecord_of ran member
     have same := apart old.id (List.mem_map_of_mem inside) x standing named
     exact PlacedIn.congr (holder := old) rfl (by simp) (placed old inside same)
@@ -225,9 +226,12 @@ theorem compact_nests {program : Program} {schedule : BranchSchedule} {start : S
     have oldLayered := layered old.id (List.mem_map_of_mem inside)
     exact placed.root old inside ((renamed_root rooted fixes oldLayered).mp named)
   · intro occurrence member
-    obtain ⟨old, inside, mapped⟩ := compact_occurrence_of ran member
-    rw [mapped.scope, mapped.element]
-    exact holders (owned.occurrenceScopes old inside) (placed.occurrences old inside)
+    obtain ⟨old, inside, rfl⟩ := compact_occurrenceRecord_of ran member
+    -- The commit rekeys a continuation's identities only, so an instance's stays one (`Continuation.rekey`).
+    have bodied : (commitRekey schedule start log s old.continuation).body?.isSome = old.continuation.body?.isSome := by
+      simp only [commitRekey]; generalize old.continuation = c; cases c <;> simp
+    exact fun holder member named =>
+      (holders (owned.occurrenceScopes old inside) (placed.occurrences old inside) holder member named).rework bodied
   · intro _ _ _ member
     rw [quiet'.2] at member
     cases member

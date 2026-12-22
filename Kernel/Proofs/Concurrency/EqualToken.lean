@@ -196,7 +196,7 @@ theorem concurrent_commute {hooks : Hooks} {ctx : Ctx} (law : Laws.Flow.Apart ct
 occurrence as the IL nests it. -/
 def Exposes (program : Program) (s : State) (account : Laws.Flow.Account) (effect : Bridge.Effect) : Prop :=
   ∀ place, effect.places place → account.exposed place.element ∧ (program.element? place.element).isSome = true ∧
-    ∃ holder ∈ s.scopes, holder.id = place.scope ∧ PlacedIn program holder place.element
+    ∃ holder ∈ s.scopes, holder.id = place.scope ∧ ∃ work, PlacedIn program holder work place.element
 
 /-- **Whatever removes, and whatever it reaches**: a removal within a region its account withdraws reaches a unit only at an
 element that unit's account exposes and the region removes. One fact of each unit, never one of the two. -/
@@ -204,7 +204,7 @@ theorem exposed_apart {program : Program} (il : Laws.IL.ILNested program) {s : S
     {own other : Laws.Flow.Account} {effect effect' : Bridge.Effect} (exposes : Exposes program s other effect') :
     Bridge.ExposedApart program (Removal.RunRemoves program s) own other effect effect' :=
   fun _ _ place _ _ bounded places reached =>
-    let ⟨exposed, known, _, held, at_, placed⟩ := exposes place places
+    let ⟨exposed, known, _, held, at_, _, placed⟩ := exposes place places
     ⟨place.element, exposed, .removes (Removal.removes_of_run il nested formed.distinct bounded held at_ placed known reached)⟩
 
 /-- Where a unit's failure is located (`Step.microStep`): its element, else the element of the unit that queued it. -/
