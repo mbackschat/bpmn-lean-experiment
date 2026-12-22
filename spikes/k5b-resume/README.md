@@ -136,7 +136,19 @@ Two limits of that test: almost all generated variants compensate, so the eviden
 
 The row's root case asks that the work's process is the root process, for a boundary as for an element. Before, a called process's boundary passed there vacuously and its flow's target did not (review).
 
-Still open: how the anchor carries the continuation, the moved inner start, the boundary a search finds, and the frame records for `Nests` themselves.
+`emit` carries the continuation since `8b2bd202b` (`FlowOps.emit`, `FrameAlongside.emit`): the outflow, its one producer, knew it.
+
+### Only the level is left to prove
+
+`Proofs/Former/Placed*` (`PlacedLane`) already keeps the same shape of statement for the **process** instead of the scope occurrence: every occurrence, queued flow, begin, occurrence and raise, the flows a completion names, join waits, Multi-Instance runs and compensation records. It holds of every registered hook, every phase and the commit.
+
+So `Level.lean` states work that lies apart by what that lane leaves open, one equation (`OnLevel`): the parent of the work's element, or of its boundary's host, is the level the scope occurrence holds. That level is the occurrence's element, or none for the root and a called root. A start of an Event Sub-Process may lie one level below. Proved (standard axioms): with `PlacedLane` and `CalledBinds` the equation gives the row's clause (`placed`), and a neighbour keeps it with no premise about the holder (`beside`).
+
+This also names a clause the row lacked: the flows a queued completion or occurrence names must end on the level where it lies, since `LeavesFrom` reads them (`PlacedLane.completes` and `occurs` are the model). The literal tests of the equation and of that clause are running; neither is adopted before they pass.
+
+**Calibration.** `PlacedLane`, with its witnesses and the anchor contracts it had to strengthen first, was built from `924aa634d` (2026-11-15 16:23) to `ca10ad2bd` (2026-11-16 05:53): at most 13.5 hours of elapsed time for a lane with more clauses, about 3,200 lines today. How many agents worked on it then is not recorded here, so it bounds elapsed time, not effort. The level lane reuses its instance-root and process proofs but adds the distinction by continuation, which that lane does not make.
+
+Still open: how the anchor carries the continuation, the moved inner start, the boundary a search finds, `CalledBinds` as a clause, and the frame records themselves.
 
 ## Next
 
