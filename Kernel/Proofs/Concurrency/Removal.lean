@@ -201,15 +201,33 @@ theorem covered_placed {program : Program} (il : ILNested program) {region : Reg
         cases calls _ named with
         | intro found activity _ _ => exact (not_scope_of_activity il found activity scopeFound scopeOk).elim
 
+/-- The element a scope occurrence was entered for is one the program declares wherever a declared element's work lies
+there: that work's parent, that work's own element or a Call. So no entry owes it. -/
+theorem entered_known {program : Program} (il : ILNested program) {child : ScopeOccurrence} {entered id : ElementId}
+    (named : child.element = some entered) (lies : LiesIn program child id) (known : (program.element? id).isSome = true) :
+    (program.element? entered).isSome = true := by
+  obtain ⟨element, here⟩ := Option.isSome_iff_exists.mp known
+  cases lies with
+  | root none_ _ _ => rw [named] at none_; cases none_
+  | top none_ _ => rw [named] at none_; cases none_
+  | inside named' parent =>
+    rw [named] at named'; cases named'
+    rw [ilParent_of_element here] at parent
+    obtain ⟨scope, scopeFound, _⟩ := il.parentsScoped id element _ here parent
+    rw [scopeFound]; rfl
+  | self self => rw [named] at self; cases self; exact known
+  | called _ named' found _ _ _ _ => rw [named] at named'; cases named'; rw [found]; rfl
+
 /-- A scope occurrence entered under a covered one is covered. -/
 theorem covered_child {program : Program} (il : ILNested program) {region : Region}
     {anchor holder child : ScopeOccurrence} (anchors : Anchors program region anchor)
     (covered : Covered program region anchor holder) (enters : EnteredUnder program holder child) :
     Covered program region anchor child := by
   cases enters with
-  | intro named knownC placed =>
+  | intro named placed =>
   intro id lies' known
   obtain ⟨element, here⟩ := Option.isSome_iff_exists.mp known
+  have knownC := entered_known il named lies' known
   have outer := covered_placed il anchors covered placed knownC
   cases lies' with
   | root none_ _ _ => rw [named] at none_; cases none_

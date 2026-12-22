@@ -42,7 +42,7 @@ theorem origin_placed {pick : Pick} {program : Program} {state : State} {request
     (holds : NestedInv program state) (origin : BeginOrigin pick NestedInv program state request) :
     BeginPlaced program state request := by
   rcases origin with ⟨_, unreserved, fresh⟩ | ⟨queue, held, dequeued, -⟩
-  · have reserved : ∀ o ∈ state.occurrences, request.reserved = some o.id → o.element = request.element :=
+  · have reserved : ∀ o ∈ state.occurrences, request.reserved = some o.id → PlacedAt program state request.scope o.element :=
       fun _ _ named => by rw [unreserved] at named; cases named
     rcases fresh with fromFlow | ⟨rooted, _, top⟩
     · obtain ⟨flow, left, ⟨target, _⟩, ⟨queue, popped, held, ⟨taken, scopes, -⟩⟩⟩ := fromFlow
@@ -218,8 +218,8 @@ theorem compact_nests {program : Program} {schedule : BranchSchedule} {start : S
     obtain ⟨p, up, same⟩ := Option.map_eq_some_iff.mp link
     have stands : p ∈ standingKeys s := parent_mem rooted cIn up
     have named := apart p stands h.id (List.mem_map_of_mem hIn) same
-    obtain ⟨entered, element, lies⟩ := key c cIn h hIn (by rw [ScopeOccurrence.parent_eq, up, named])
-    exact ⟨entered, element, PlacedIn.congr (holder := h) rfl (by simp) lies⟩
+    obtain ⟨entered, lies⟩ := key c cIn h hIn (by rw [ScopeOccurrence.parent_eq, up, named])
+    exact ⟨entered, PlacedIn.congr (holder := h) rfl (by simp) lies⟩
   · intro holder member named
     obtain ⟨old, inside, rfl⟩ := compact_scopeRecord_of ran member
     have oldLayered := layered old.id (List.mem_map_of_mem inside)

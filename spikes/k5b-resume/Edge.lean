@@ -193,8 +193,9 @@ theorem reached_child (il : ILNested program) {taker : ScopeOccurrenceId → Opt
   · cases edge with
     | ordinary none_ enters =>
       cases enters with
-      | intro namedChild knownChild placed =>
-        exact .inl ⟨none_, may_entered il anchors namedChild (may_placed il anchors covers placed knownChild)⟩
+      | intro namedChild placed =>
+        exact .inl ⟨none_, fun id lies known => may_entered il anchors namedChild
+          (may_placed il anchors covers placed (entered_known il namedChild lies known)) id lies known⟩
     | handler none_ throws namedChild knownChild handles =>
       exact begun throws.known throws.compensates (may_thrower il anchors covers throws) handles none_ namedChild knownChild
     | taken throws named =>

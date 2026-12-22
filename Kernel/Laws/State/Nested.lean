@@ -73,10 +73,9 @@ inductive PlacedIn (program : Program) (holder : ScopeOccurrence) (id : ElementI
   | lies : LiesIn program holder id → PlacedIn program holder id
   | below {sub : ElementId} : ilParent program id = some sub → LiesIn program holder sub → PlacedIn program holder id
 
-/-- `child` was entered under `holder` for an element of the program whose work `PlacedIn` places in `holder`. -/
+/-- `child` was entered under `holder` for an element whose work `PlacedIn` places in `holder`. -/
 inductive EnteredUnder (program : Program) (holder child : ScopeOccurrence) : Prop where
-  | intro {id : ElementId} : child.element = some id → (program.element? id).isSome = true → PlacedIn program holder id →
-      EnteredUnder program holder child
+  | intro {id : ElementId} : child.element = some id → PlacedIn program holder id → EnteredUnder program holder child
 
 /-- **`NestedKey`**: every scope occurrence below another was entered for an element of the program whose work is
 placed in its parent's. -/
@@ -106,10 +105,12 @@ theorem PlacedIn.congr {holder holder' : ScopeOccurrence} {id : ElementId} (elem
 def PlacedAt (program : Program) (s : State) (scope : ScopeOccurrenceId) (id : ElementId) : Prop :=
   ∀ holder ∈ s.scopes, holder.id = scope → PlacedIn program holder id
 
-/-- A begin request lies where it begins, and the reservation it names is of its element. -/
+/-- A begin request lies where it begins, and so does the reservation it names, which its begin puts there. A reservation
+that stands there already lies there (`BeginPlaced.here`): only one moved into a scope occurrence just entered, an Event
+Sub-Process's inner start, owes this. -/
 def BeginPlaced (program : Program) (s : State) (request : BeginRequest) : Prop :=
   PlacedAt program s request.scope request.element ∧
-    ∀ reserved ∈ s.occurrences, request.reserved = some reserved.id → reserved.element = request.element
+    ∀ reserved ∈ s.occurrences, request.reserved = some reserved.id → PlacedAt program s request.scope reserved.element
 
 /-- **`ScopePlaced`**: the root holds no element, and the work every occurrence, queued flow token, queued begin and
 queued occurrence names lies where its element's work may. -/
@@ -134,7 +135,14 @@ theorem PlacedAt.shrink {s t : State} {scope : ScopeOccurrenceId} {id : ElementI
 theorem BeginPlaced.shrink {s t : State} {request : BeginRequest} (placed : BeginPlaced program s request)
     (scopes : ∀ entry ∈ t.scopes, entry ∈ s.scopes) (occurrences : ∀ o ∈ t.occurrences, o ∈ s.occurrences) :
     BeginPlaced program t request :=
-  ⟨placed.1.shrink scopes, fun reserved member named => placed.2 reserved (occurrences reserved member) named⟩
+  ⟨placed.1.shrink scopes, fun reserved member named => (placed.2 reserved (occurrences reserved member) named).shrink scopes⟩
+
+/-- A begin that lies where it begins and names only reservations that stand there lies as `BeginPlaced` says. -/
+theorem BeginPlaced.here {s : State} {request : BeginRequest} (placed : ScopePlaced program s)
+    (lies : PlacedAt program s request.scope request.element)
+    (standing : ∀ reserved ∈ s.occurrences, request.reserved = some reserved.id → reserved.scope = request.scope) :
+    BeginPlaced program s request :=
+  ⟨lies, fun reserved member named => standing reserved member named ▸ placed.occurrences reserved member⟩
 
 /-- What a removal keeps: no scope occurrence, occurrence, flow token, queued begin or queued occurrence it did not
 have. -/
@@ -187,11 +195,11 @@ theorem queued_congr {s t : State} (tokens : allQueuedTokens t = allQueuedTokens
   simp only [Queued, tokens, signals]
 
 /-- **A writer that adds occurrences and keeps the scope occurrences and the queues** keeps the pair when each
-occurrence it adds lies where its element's work may, and is of the element of every queued begin naming it. -/
+occurrence it adds lies where its element's work may, and where every queued begin naming it begins. -/
 theorem Nests.put {s t : State} (nests : Nests program s) (scopes : t.scopeMap = s.scopeMap)
     (tokens : allQueuedTokens t = allQueuedTokens s) (signals : allSignals t = allSignals s)
     (occurrences : ∀ o ∈ t.occurrences, o ∈ s.occurrences ∨ (PlacedAt program s o.scope o.element ∧
-      ∀ request, Queued s request → request.reserved = some o.id → o.element = request.element)) :
+      ∀ request, Queued s request → request.reserved = some o.id → PlacedAt program s request.scope o.element)) :
     Nests program t := by
   obtain ⟨key, placed⟩ := nests
   have same := scopes_congr scopes
@@ -207,9 +215,9 @@ theorem Nests.put {s t : State} (nests : Nests program s) (scopes : t.scopeMap =
     · exact at_ new
   · have before := (queued_congr tokens signals).mp queued
     refine ⟨at_ (placed.queued request before).1, fun reserved member named => ?_⟩
-    rcases occurrences reserved member with old | ⟨_, element⟩
-    · exact (placed.queued request before).2 reserved old named
-    · exact element request before named
+    rcases occurrences reserved member with old | ⟨_, lies⟩
+    · exact at_ ((placed.queued request before).2 reserved old named)
+    · exact at_ (lies request before named)
 
 /-- A queued begin names only issued reservations (`ReservationsClaimed.named`), so none under an unissued key. -/
 theorem unnamed_of_unissued {s : State} (formed : WellFormed program s) {id : OccurrenceId}
@@ -222,7 +230,7 @@ theorem unnamed_of_unissued {s : State} (formed : WellFormed program s) {id : Oc
 /-! ## Occurrences put -/
 
 /-- **Beginning a request** (`State.beginOccurrence`) that lies where it begins, in a scope occurrence that stands: the
-begun occurrence is the request's reservation, of its element, or a fresh one of its element, under a key no queued
+begun occurrence is the request's reservation or a fresh one of its element, under a key no queued
 begin names. -/
 theorem begin_nests {s : State} (formed : WellFormed program s) (nests : Nests program s) {request : BeginRequest}
     (stands : request.scope ∈ standingKeys s) (placed : BeginPlaced program s request) (role : ActivationRole)
@@ -234,8 +242,8 @@ theorem begin_nests {s : State} (formed : WellFormed program s) (nests : Nests p
   refine .inr ⟨?_, ?_⟩
   · rw [begins.scope]
     rcases begins.source with ⟨reserved, kept⟩ | ⟨reserved, moved⟩ | fresh
-    · rw [kept.element, placed.2 reserved kept.member kept.named]; exact placed.1
-    · rw [moved.element, placed.2 reserved moved.member moved.named]; exact placed.1
+    · rw [kept.element]; exact placed.2 reserved kept.member kept.named
+    · rw [moved.element]; exact placed.2 reserved moved.member moved.named
     · rw [fresh.element]; exact placed.1
   · intro other queued named
     rcases begins.source with ⟨reserved, kept⟩ | ⟨_, moved⟩ | fresh
@@ -434,14 +442,15 @@ theorem enter_nests {s t : State} (formed : WellFormed program s) (nests : Nests
     exact standing (placed.flows flow scope source inside target found) (busyScope_flow flow scope source ▸ formed.owned.tokenScopes _ inside)
   · have before := (queued_congr tokens signals).mp queued
     exact ⟨issued (placed.queued request before).1 (formed.claimed.scopesIssued request before),
-      fun reserved member named => (placed.queued request before).2 reserved (same ▸ member) named⟩
+      fun reserved member named =>
+      issued ((placed.queued request before).2 reserved (same ▸ member) named) (formed.claimed.scopesIssued request before)⟩
   · rw [signals] at inside
     exact issued (placed.occurs element scope leave writes rule offers inside) (occursIssued element scope leave writes rule offers inside)
 
 /-- **Entering a scope occurrence of `element`** (`State.enterScope`) below a standing one in which work of the element
 is placed. -/
 theorem enterScope_nests {frame : Bool} {s : State} (formed : WellFormed program s) (nests : Nests program s) {element : ElementId}
-    {parent : ScopeOccurrenceId} (stands : parent ∈ scopeIds s) (known : (program.element? element).isSome = true)
+    {parent : ScopeOccurrenceId} (stands : parent ∈ scopeIds s)
     (placed : ∀ holder ∈ s.scopes, holder.id = parent → PlacedIn program holder element)
     (occursIssued : ∀ element scope leave writes rule offers, Signal.occur element scope leave writes rule offers ∈ allSignals s →
       ScopeIssued s scope) (locals : List (String × Value)) (owner : Option OccurrenceId) :
@@ -456,12 +465,12 @@ theorem enterScope_nests {frame : Bool} {s : State} (formed : WellFormed program
     exact linked ▸ stands
   · intro holder held linked
     simp only [ScopeOccurrence.parent, ScopeOccurrenceId.parent?_child, Option.some.injEq] at linked
-    exact .intro rfl known (placed holder held linked.symm)
+    exact .intro rfl (placed holder held linked.symm)
 
 /-- **A Call entering its called root** (`State.enterCalled`) below its own scope occurrence, where its occurrence
 places work of its element. -/
 theorem enterCalled_nests {s : State} (formed : WellFormed program s) (nests : Nests program s) (called : Program)
-    {call : Occurrence} (member : call ∈ s.occurrences) (known : (program.element? call.element).isSome = true)
+    {call : Occurrence} (member : call ∈ s.occurrences)
     (occursIssued : ∀ element scope leave writes rule offers, Signal.occur element scope leave writes rule offers ∈ allSignals s →
       ScopeIssued s scope) (variables : List (String × Value)) (definition : DefinitionRef) (businessKey : Option String) :
     Nests program (s.enterCalled called call variables definition businessKey).1 := by
@@ -476,7 +485,7 @@ theorem enterCalled_nests {s : State} (formed : WellFormed program s) (nests : N
     exact linked ▸ formed.owned.occurrenceScopes call member
   · intro holder held linked
     simp only [ScopeOccurrence.parent, ScopeOccurrenceId.parent?_child, Option.some.injEq] at linked
-    exact .intro rfl known (nests.2.occurrences call member holder held linked.symm)
+    exact .intro rfl (nests.2.occurrences call member holder held linked.symm)
 
 /-! ## Removal -/
 
