@@ -108,23 +108,29 @@ node_memory_brake_pid=$!
 # while it passed at 755 MiB under a 512 MiB heap and the whole lane at 1126 MiB under 1024 MiB.
 # The cap is per process and the brake per tree, so the brake still ends a tree of many capped
 # processes. Like the brake's own environment value, a caller's cap can only lower it: an ambient
-# `--max-old-space-size=4096` kept that breach although the wrapper set its cap. Any spelling V8
-# reads (dashes or underscores) that is not a whole number of MiB at or below the cap is dropped.
-node_heap_cap_mib=$((node_memory_brake_mib / 2))
-NODE_OPTIONS=$(printf '%s\n' "${NODE_OPTIONS:-}" | awk -v cap="$node_heap_cap_mib" '{
-  kept = ""; low = 0; high = 0
-  for (i = 1; i <= NF; i++) {
-    if ($i ~ /^--max[-_]old[-_]space[-_]size=/) {
-      value = substr($i, index($i, "=") + 1)
-      if (value ~ /^[0-9]+$/ && value + 0 <= cap) low = 1; else high = 1
-      continue
-    }
-    kept = kept (kept == "" ? "" : " ") $i
-  }
-  printf "%s", kept
-  if (high || !low) printf "%s--max-old-space-size=%d", (kept == "" ? "" : " "), cap
-  else for (i = 1; i <= NF; i++) if ($i ~ /^--max[-_]old[-_]space[-_]size=/) printf " %s", $i
-}' | sed 's/^ //')
+# `--max-old-space-size=4096` kept that breach although the wrapper set its cap. Node itself says what
+# the caller's options amount to, since it has several spellings, quoting and precedence rules for
+# them; the caller's text is never rewritten. The cap reaches every Node process that inherits this
+# environment; a script that passes its own heap option on a command line overrides it, and only the
+# brake stops that one.
+heap_limit() {
+  NODE_OPTIONS=$1 node -p 'require("node:v8").getHeapStatistics().heap_size_limit'
+}
+node_heap_cap="--max-old-space-size=$((node_memory_brake_mib / 2))"
+node_capped_options="${NODE_OPTIONS:+$NODE_OPTIONS }$node_heap_cap"
+case "${NODE_OPTIONS:-}" in
+  *heap* | *space*)
+    node_heap_allowed=$(heap_limit "$node_heap_cap")
+    if [ "$(heap_limit "$NODE_OPTIONS")" -gt "$node_heap_allowed" ]; then
+      if [ "$(heap_limit "$node_capped_options")" -gt "$node_heap_allowed" ]; then
+        echo "PNPM_REFUSED NODE_OPTIONS sets a heap limit that $node_heap_cap cannot lower: $NODE_OPTIONS" >&2
+        exit 64
+      fi
+      NODE_OPTIONS=$node_capped_options
+    fi
+    ;;
+  *) NODE_OPTIONS=$node_capped_options ;;
+esac
 export NODE_OPTIONS
 
 # The wrapper owns exact CLI selection. Letting pnpm honor packageManager again

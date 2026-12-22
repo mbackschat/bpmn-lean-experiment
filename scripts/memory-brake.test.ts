@@ -195,18 +195,38 @@ test("an environment Node brake value can only lower the manifest limit", async 
   assert.match(wrapper, /-lt "\$required_node_memory_brake_mib"/u, "a larger environment value must not raise the brake");
 });
 
+/** A fake `pnpm` that prints the heap limit V8 reports in MiB in a real Node child, then the options it was given. */
+const heapProbe = `"${process.execPath}" -p 'Math.round(require("node:v8").getHeapStatistics().heap_size_limit / 1048576)'; printf '%s\\n' "$NODE_OPTIONS"`;
+
 test("the pnpm wrapper caps each Node heap at half the brake, and a caller's cap can only lower it", async () => {
-  await withFakePnpm("printf '%s\\n' \"$NODE_OPTIONS\"", async (fakeBin) => {
-    const capped = runPnpmWrapper(fakeBin, "2048", { NODE_OPTIONS: "--enable-source-maps" });
-    assert.equal(capped.status, 0, capped.stderr);
-    assert.equal(capped.stdout, "--enable-source-maps --max-old-space-size=1024\n");
-    const lower = runPnpmWrapper(fakeBin, "2048", { NODE_OPTIONS: "--max-old-space-size=512" });
-    assert.equal(lower.stdout, "--max-old-space-size=512\n", "the wrapper replaced a lower caller cap");
-    // An ambient cap above half the brake, as a shell profile may export, kept the breach of 2026-12-22.
-    for (const higher of ["--max-old-space-size=4096", "--max_old_space_size=4096", "--max-old-space-size=512 --max-old-space-size=4096"]) {
-      const replaced = runPnpmWrapper(fakeBin, "2048", { NODE_OPTIONS: `--enable-source-maps ${higher}` });
-      assert.equal(replaced.stdout, "--enable-source-maps --max-old-space-size=1024\n", `kept ${higher}`);
+  await withFakePnpm(heapProbe, async (fakeBin) => {
+    const limitUnder = (options: string): readonly [number, string] => {
+      const ran = runPnpmWrapper(fakeBin, "2048", { NODE_OPTIONS: options });
+      assert.equal(ran.status, 0, `${options}: ${ran.stderr}`);
+      const [limit = "", ...rest] = ran.stdout.split("\n");
+      return [Number(limit), rest.join("\n").trimEnd()];
+    };
+    const [capped] = limitUnder("");
+    const [half] = limitUnder("--max-old-space-size=512");
+    assert.ok(half < capped && capped < 2048, `limits ${half} and ${capped} MiB`);
+    // V8 reads the last of several caps, a quoted number and either spelling; zero restores its own default.
+    for (const lower of ['--max-old-space-size="512"', "--max_old_space_size=512", "--max-old-space-size=4096 --max-old-space-size=512"]) {
+      assert.deepEqual(limitUnder(lower), [half, lower], "a caller's lower cap was changed");
     }
+    // An ambient `--max-old-space-size=4096` kept the breach of 2026-12-22.
+    for (const higher of ["--max-old-space-size=4096", "--max-old-space-size=0", "--max-old-space-size=512 --max-old-space-size=4096"]) {
+      assert.equal(limitUnder(higher)[0], capped, `${higher} raised the cap`);
+    }
+    assert.match(limitUnder('--title="my  service"')[1], /^--title="my {2}service" /u, "an unrelated option was rewritten");
+  });
+});
+
+test("the pnpm wrapper refuses heap options its cap cannot override", async () => {
+  await withFakePnpm(heapProbe, async (fakeBin) => {
+    const refused = runPnpmWrapper(fakeBin, "2048", { NODE_OPTIONS: "--max-old-space-size-percentage=90" });
+    assert.equal(refused.status, 64, refused.stdout + refused.stderr);
+    assert.match(refused.stderr, /^PNPM_REFUSED .*NODE_OPTIONS/u);
+    assert.equal(refused.stdout, "");
   });
 });
 
