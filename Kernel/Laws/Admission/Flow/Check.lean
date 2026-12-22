@@ -170,18 +170,20 @@ theorem handlersChecked_sound {reading : Reading} {program : Program} (canonical
     (holds : Laws.Flow.HandlersOf program thrower found) : found ∈ handlers := by
   obtain ⟨chain, chained, rest⟩ := Option.bind_eq_some_iff.mp checked
   obtain ⟨all, closed, made⟩ := Option.bind_eq_some_iff.mp rest
-  obtain ⟨isHandler, ⟨level, held, ⟨atLevel, declared, id, ⟨subject, names, located, handed⟩⟩⟩ |
+  obtain ⟨isHandler, ⟨level, held, ⟨atLevel, declared, id, ⟨subject, seen, names, located, taken, handed⟩⟩⟩ |
     ⟨exits, scope, ⟨encloses, declared, id, ⟨subject, names, located, handed⟩⟩⟩⟩ := holds
   · obtain ⟨rfl, rfl⟩ := handlerLevel_eq canonical seated chained atLevel
     have inside := declaredChecked_sound canonical handlerLevel_mem closed declared
+    have picked := handedTo_of names located handed
+    have reached := fun (picked : Kernel.Admission.Flow.handedTo program seen found = true) =>
+      Bool.and_eq_true_iff.mpr ⟨handler_of faithful isHandler, Bool.or_eq_true_iff.mpr (taken.imp (fun same => same ▸ picked)
+        fun ⟨_, encloses, same⟩ => List.any_eq_true.mpr ⟨_, ancestor_chain canonical seated chained encloses, same ▸ picked⟩)⟩
     dsimp only at made
     split at made
     · obtain ⟨_, _, rfl⟩ := Option.map_eq_some_iff.mp made
-      exact List.mem_append_left _ (List.mem_filter.mpr ⟨inside,
-        by simp only [handler_of faithful isHandler, handedTo_of names located handed, Bool.and_self]⟩)
+      exact List.mem_append_left _ (List.mem_filter.mpr ⟨inside, reached picked⟩)
     · cases made
-      exact List.mem_filter.mpr ⟨inside, by simp only [handler_of faithful isHandler, handedTo_of names located handed,
-        Bool.and_self]⟩
+      exact List.mem_filter.mpr ⟨inside, reached picked⟩
   · dsimp only at made
     rw [ite_eq_left (faithful.exitCompensates _ exits)] at made
     obtain ⟨exit, exited, rfl⟩ := Option.map_eq_some_iff.mp made

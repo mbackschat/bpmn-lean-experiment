@@ -137,7 +137,8 @@ function exitHandlers(reading: Reading, program: Program, chain: readonly Elemen
 
 /**
  * The handlers a Compensation throw or Cancel End of `thrower` may begin: every handler declared under the nearest Scope
- * enclosing it that is no Event Sub-Process, or under its process level, whose records may reach it (`handedTo`), and,
+ * enclosing it that is no Event Sub-Process, or under its process level, whose records may reach it or a Scope around the
+ * throw (`handedTo`; the run also takes what a running Event Sub-Process it passes would keep once completed), and,
  * where its raise may compensate the Scopes it leaves (`Reading.exitCompensates`), those of every enclosing Scope
  * (`exitHandlers`), read from a closed chain and closed declared sets.
  */
@@ -148,7 +149,8 @@ function handlersChecked(reading: Reading, program: Program, thrower: Element): 
   const top = scope === null ? null : elementHeader(scope).id;
   const declared = declaredChecked(program, handlerLevel(program, thrower, chain));
   if (declared === null) return null;
-  const own = declared.filter((element) => handler(reading, element) && handedTo(program, top, element));
+  const own = declared.filter((element) => handler(reading, element) &&
+    (handedTo(program, top, element) || chain.some((around) => handedTo(program, elementHeader(around).id, element))));
   if (!reading.exitCompensates(thrower)) return own;
   const exit = exitHandlers(reading, program, chain);
   return exit === null ? null : [...own, ...exit];

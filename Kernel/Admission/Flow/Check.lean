@@ -51,14 +51,16 @@ def exitHandlers (reading : Reading) (program : Program) (chain : List Element) 
     (some [])
 
 /-- The handlers a Compensation throw or Cancel End of `thrower` may begin: every handler declared under the nearest Scope
-enclosing it that is no Event Sub-Process, or under its process level, whose records may reach it (`handedTo`), and, where
+enclosing it that is no Event Sub-Process, or under its process level, whose records may reach it or a Scope around the
+throw (`handedTo`; `Laws.Flow.TakenFrom`), and, where
 its raise may compensate the Scopes it leaves (`Reading.exitCompensates`), those of every enclosing Scope
 (`exitHandlers`), read from a closed chain and closed declared sets. -/
 def handlersChecked (reading : Reading) (program : Program) (thrower : Element) : Option (List Element) :=
   (chainOf program thrower).bind fun chain =>
     let scope := chain.find? fun scope => !((scope.scope?).bind fun (_, payload) => payload.kind.start?).isSome
     (declaredChecked program (handlerLevel program thrower chain)).bind fun declared =>
-      let own := declared.filter fun element => handler reading element && handedTo program (scope.map (·.header.id)) element
+      let own := declared.filter fun element => handler reading element &&
+        (handedTo program (scope.map (·.header.id)) element || chain.any fun around => handedTo program (some around.header.id) element)
       if reading.exitCompensates thrower then (exitHandlers reading program chain).map (own ++ ·) else some own
 
 /-- The catchers of `element`'s own process level (`catchers` without its callers), from a closed chain: a catching
