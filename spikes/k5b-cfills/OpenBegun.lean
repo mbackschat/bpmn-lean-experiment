@@ -448,4 +448,63 @@ theorem xb_placed : PlacedAt p s .flow body.scope xb :=
 
 #print axioms xb_placed
 
+/-! ## Fill (a): `HookContract.outflow`'s field for `NestedInv` as stated
+
+The field gives an occurrence whose scope occurrence stands, a leave other than `.raised`, and `LeavesFrom` under
+`NestedInv`; not that the occurrence continues by `.flow`, the one continuation `Step.continueAfter` dispatches to
+`outflow`. On the same state, the instance `inst` of the looping `X` leaving by `.outgoing` meets every premise (the held
+state is `s` itself, which keeps `NestedInv`), and its token stands in `X`'s instance scope occurrence, where no work
+of `X`'s successor may lie. -/
+
+#eval ((p.element? x).map fun e => e.outgoing.length, (Registry.hooks.outflow ctx inst .outgoing s).toOption.isSome)
+
+def leftOut : State := (Registry.hooks.outflow ctx inst .outgoing s).toOption.get (by native_decide)
+theorem outflowed : Registry.hooks.outflow ctx inst .outgoing s = .ok leftOut := toOption_ok (Option.some_get _).symm
+
+def outTok : FlowId × ScopeOccurrenceId × Option FlowSource :=
+  ((allQueuedTokens leftOut).filterMap fun t => match t with
+    | .flow f sc src => if sc == inst.scope then some (f, sc, src) else none
+    | _ => none).head!
+def outFlow : FlowId := outTok.1
+def outSource : Option FlowSource := outTok.2.2
+def outTarget : ElementId := (p.target? outFlow).get (by native_decide)
+def outHolder : ScopeOccurrence := (leftOut.scopes.find? fun h => h.id == inst.scope).get (by native_decide)
+
+theorem leaves : Laws.Flow.LeavesFrom (NestedInv p) p s inst .outgoing :=
+  ⟨s, before_nested, fun _ _ found => found, fun _ inside => inside,
+    .inl ⟨⟨inst, inst_mem, rfl, rfl, rfl⟩, fun _ same => by cases same⟩⟩
+
+/-- **The field is false for `NestedInv` as stated**: every premise holds, and `Nests` fails after. -/
+theorem outflow_field_false : NestedInv ctx.program s ∧ ScopeStands s inst.scope ∧ (Leave.outgoing ≠ .raised) ∧
+    Laws.Flow.LeavesFrom (NestedInv ctx.program) ctx.program s inst .outgoing ∧
+    Registry.hooks.outflow ctx inst .outgoing s = .ok leftOut ∧ ¬ Nests ctx.program leftOut := by
+  rw [ctx_program]
+  refine And.intro before_nested (And.intro inst_stands (And.intro (by simp) (And.intro leaves
+    (And.intro outflowed fun nests => ?_))))
+  have all : (allQueuedTokens leftOut).all (fun t => match t with
+      | .flow f sc _ => (p.target? f).all fun tgt => Check.placedAtB p leftOut .flow sc tgt
+      | _ => true) = true := by
+    refine List.all_eq_true.mpr fun t member => ?_
+    cases t with
+    | flow f sc src =>
+      dsimp only
+      cases found : p.target? f with
+      | none => rfl
+      | some tgt =>
+        have placed := nests.2.flows f sc src member tgt found
+        simp only [Option.all_some, Check.placedAtB, List.all_eq_true, Bool.or_eq_true, bne_iff_ne, ne_eq]
+        intro holder held
+        by_cases same : holder.id = sc
+        · exact .inr (Check.placed_complete (placed holder held same))
+        · exact .inl same
+    | begin _ => rfl
+    | deferred _ _ => rfl
+  have no : (allQueuedTokens leftOut).all (fun t => match t with
+      | .flow f sc _ => (p.target? f).all fun tgt => Check.placedAtB p leftOut .flow sc tgt
+      | _ => true) = false := by native_decide
+  rw [no] at all
+  cases all
+
+#print axioms outflow_field_false
+
 end K5bCFills.OpenBegun
