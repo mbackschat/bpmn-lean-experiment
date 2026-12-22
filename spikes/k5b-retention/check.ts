@@ -2,6 +2,7 @@
 // them: each function below is the definition of its name. Each program is run as the reader made it and, counted apart,
 // with `interruptedScopeEnd = completed`.
 // Arguments are folders of models, whose user tasks are completed and timers fired in every order up to BUDGET commands.
+// PROFILE and OPTIONS (a list of option overrides) replace the profile and the second variant; WHY=1 names each refusal.
 // CORPUS=1 replays the repository's own scenarios with their stimuli instead: timers, deliveries, effects, called
 // processes; each is read under its own profile and under `bpmn-2.0.2`, whose schedule is `orderInvariant`.
 // `kept` is the fact R needs of the records a record keeps as children, in retained records and in runs: each lies under
@@ -21,10 +22,10 @@ async function* sources():AsyncGenerator<{f:string,program:any,stimuli:any[]|nul
   if(process.env.CORPUS) for(const c of await discoverScenarios()){ if(c.kind!=="scenario"){add("population scenarios skipped");continue;} const d=c.document;
     for(const profile of new Set([d.profile,"bpmn-2.0.2"])){ const r:any=await readSourceFor(c.relativePath,d.bpmn,profile).catch((e:any)=>({kind:"refused",e})); if(r.kind==="refused"){add("refused by the reader");continue;} add("corpus programs read, branchSchedule "+r.program.options.branchSchedule); yield {f:c.relativePath,program:r.program,stimuli:stimuliFromJson(d,"s").map((x:any)=>x[1]),variants:[{}]}; } }
   for(const d of process.argv.slice(2)) for(const f of fs.readdirSync(d).filter(x=>x.endsWith(".bpmn")).sort()){
-    const b=fs.readFileSync(path.join(d,f)); const r:any=await readSourceFor("scenarios/scratch/x.scenario.json",{id:"x",relativePath:"scenarios/scratch/x.bpmn",sha256:createHash("sha256").update(b).digest("hex"),sourceOverlay:null},"bpmn-2.0.2",b); if(r.kind==="refused"){add("refused by the reader");continue;}
-    yield {f,program:r.program,stimuli:null,variants:[{},{interruptedScopeEnd:"completed"}]}; } }
+    const b=fs.readFileSync(path.join(d,f)); const r:any=await readSourceFor("scenarios/scratch/x.scenario.json",{id:"x",relativePath:"scenarios/scratch/x.bpmn",sha256:createHash("sha256").update(b).digest("hex"),sourceOverlay:null},process.env.PROFILE??"bpmn-2.0.2",b); if(r.kind==="refused"){add("refused by the reader"+(process.env.WHY?" "+r.code:""));continue;}
+    yield {f,program:r.program,stimuli:null,variants:process.env.OPTIONS?JSON.parse(process.env.OPTIONS):[{},{interruptedScopeEnd:"completed"}]}; } }
 for await(const {f,program,stimuli,variants} of sources()){
-  for(const v of variants){ if(Object.keys(v).length>0&&Object.entries(v).every(([k,x])=>program.options[k]===x)) continue; const pj=JSON.parse(JSON.stringify(program)); Object.assign(pj.options,v); const p=programFromJson(pj,"p"); if(admit(p)!==null){add("refused at admission");continue;} add("programs admitted, "+named(v));
+  for(const v of variants){ if(Object.keys(v).length>0&&Object.entries(v).every(([k,x])=>program.options[k]===x)) continue; const pj=JSON.parse(JSON.stringify(program)); Object.assign(pj.options,v); const p=programFromJson(pj,"p"); if(admit(p)!==null){add("refused at admission"+(process.env.WHY?" "+J(admit(p)):""));continue;} add("programs admitted, "+named(v));
     const el=new Map<string,any>(pj.elements.map((e:any)=>{const x=Object.values(e)[0] as any;return [x.header.id,x];}));
     const programScope=new Set<string>(pj.elements.filter((e:any)=>Object.keys(e)[0]==="scope").map((e:any)=>(Object.values(e)[0] as any).header.id));
     const parent=(i:string):Id=>el.get(i).header.parent??null; const env=(i:string)=>el.get(i)?.payload?.envelope; const handlersOf=(i:string):string[]=>env(i)?.compensationHandlers??[];
@@ -75,7 +76,7 @@ for await(const {f,program,stimuli,variants} of sources()){
         if(holds(h).some(l=>l===up&&(l!==null||processOf(E)===V.declaredProcess(h)))) add("C: at the level of its parent"); else if(V.handlerContext(h)) add("C: in a handler context"); else fail("C: the completed work stands elsewhere",f); } };
     const w:any={}; for(const [k,fn] of Object.entries(hooks as any)) w[k]=typeof fn==="function"?(...a:any[])=>{ const was=at; at="input of "+k; a.forEach(placed); if(k==="compensate") seen(a[0],a[1],a[3],a[6]); const q=(fn as any)(...a); if(k==="completed"&&q?.ok) completes(a[1],a[2],q.value); at="result of "+k; if(q?.ok) (Array.isArray(q.value)?q.value:[q.value]).forEach(placed); at=was; return q; }:fn;
     let budget=Number(process.env.BUDGET??40); const go=(s:any,st:any,depth:number)=>{ if(budget--<=0) return; const o=step(w,p,s,stimuliFromJson({stimuli:[st]},"s")[0][1]); if(!o.ok){add("commands refused");return;} add("commands"); placed(o.value); if(depth>11) return;
-      for(const wt of hostView(p,o.value).openWaits){ if(wt.view.deadlineMs===null) continue; add("timers fired"); go(o.value,{kind:"timerFire",commandId:"t",occurrence:referenceJson(wt.id),logicalTimeMs:Number(wt.view.deadlineMs)},depth+1); }
+      for(const wt of hostView(p,o.value).openWaits){ if(wt.view.deadlineMs===null) continue; add("timers tried"); go(o.value,{kind:"timerFire",commandId:"t",occurrence:referenceJson(wt.id),logicalTimeMs:Number(wt.view.deadlineMs)},depth+1); }
       for(const wt of hostView(p,o.value).openWaits){ if(wt.view.input!=="command"&&wt.view.userTask===null) continue; go(o.value,{kind:"command",commandId:"c",occurrence:referenceJson(wt.id),action:{kind:"completeUserTask",values:[]}},depth+1); } };
     if(stimuli!==null){ let s:any=null; for(const input of stimuli){ const o=step(w,p,s,input); if(!o.ok){add("commands refused, "+p.options.branchSchedule);continue;} add("commands, "+p.options.branchSchedule); s=o.value; placed(s); } continue; }
     go(null,{kind:"start",commandId:"s",instanceId:"I",variables:[{name:"items",value:{kind:"stringList",value:["a","b"]}}]},0); } }
