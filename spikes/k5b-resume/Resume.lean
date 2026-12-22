@@ -54,26 +54,7 @@ theorem resumed {inv : State → Prop} (implies : ∀ s, inv s → PendingPlaced
   obtain ⟨held, holds, -, scopes, -, run, member, resume⟩ := by_
   exact (implies held holds element scope (.inr (.inr ⟨run, member, leave, resume⟩))).shrink scopes
 
-/-- **The producer**: the boundary `boundary` of the element a scope occurrence `child` was entered for lies in `holder`,
-the one around it, wherever the element itself lies there directly and not as `holder`'s own element or in a called
-process. -/
-theorem boundary_lies {holder : ScopeOccurrence} {id boundary : ElementId} {found : Element × Boundary}
-    (unnamed : program.element? boundary = none) (hosted : program.boundary? boundary = some found)
-    (host : ilParent program id = found.1.header.parent)
-    (lies : LiesIn program holder id) (own : holder.element ≠ some id) (uncalled : holder.calledInstance = none)
-    (rootless : holder.element = none → ilParent program id = none) :
-    LiesIn program holder boundary := by
-  have same : ilParent program boundary = ilParent program id := by
-    rw [host]; simp only [ilParent, unnamed, hosted]; rfl
-  cases lies with
-  | root none_ parent _ => exact .root none_ (same.trans parent) fun _ named => by rw [unnamed] at named; cases named
-  | top none_ _ => exact .root none_ (same.trans (rootless none_)) fun _ named => by rw [unnamed] at named; cases named
-  | inside held parent => exact .inside held (same.trans parent)
-  | self held => exact absurd held own
-  | called isCalled => rw [uncalled] at isCalled; cases isCalled
-
 end K5bResume
 
 #print axioms K5bResume.stored
 #print axioms K5bResume.resumed
-#print axioms K5bResume.boundary_lies

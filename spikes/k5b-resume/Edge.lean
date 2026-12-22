@@ -127,7 +127,7 @@ theorem may_entered (il : ILNested program) {region : Region} {anchor child : Sc
     rw [named] at named'; cases named'
     rw [ilParent_of_element here] at parent
     exact .inl (may_inside il anchors here parent outer)
-  | self self => rw [named] at self; cases self; exact outer
+  | self self _ => rw [named] at self; cases self; exact outer
   | called _ named' found activity works bound_mem at_ =>
     obtain ⟨_, processOf, same⟩ := process_at here at_
     rw [named] at named'; cases named'

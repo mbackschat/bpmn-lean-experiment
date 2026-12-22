@@ -9,7 +9,6 @@ Elaborate from the repository root: `./scripts/lake.sh env lean spikes/k5b-resum
 - `PendingPlaced` states the clause over the three forms a reservation waits in: a queued `occur`, a queued compensation's resume and a stored run's resume. It implies the clause `ScopePlaced.occurs` that stands today (`PendingPlaced.occurs`).
 - `stored`: from a queued compensation to the stored run, `Laws.Compensation.ResumeQueued` suffices.
 - `resumed`: from the run's end to the emitted `occur`, `Laws.Flow.ResumedBy` suffices.
-- `boundary_lies`: a boundary lies in the scope occurrence around its host's, given that the host's element lies there directly.
 
 So Compensation's contracts gain nothing.
 
@@ -17,7 +16,7 @@ So Compensation's contracts gain nothing.
 
 - The clause's preservation by the other writers of the three forms, `storeRun` and the removals among them, and by the commit's renaming.
 - The producer. Since `b609b001c`, `PropagationOps.rollBack` says which scope occurrence offers the boundary (`OffersBoundary`): entered for the element that declares it, and ordinary in the state searched. Propagation proves it in its own search. That an ordinary one does not lie as `self` still needs the clause below.
-- `boundary_lies` excludes three cases by premise. `self` (the host's scope occurrence under one of its own element): a loop instance offers no boundaries (`role == .multiInstanceInstance` in `searchScopes`), and a handler has none (`compensation.handlerBoundary`), but that these are the only two cases needs the clause by continuation. `called`: the constructor asks for an element, so a called process's boundary is not covered (known, repaired on `spike/k5b-f2`). `below`: `NestedKey` admits it for a scope occurrence, although only an unbegun start reservation needs it.
+- The boundary of a scope occurrence's element lies around it by `Placement.lean` (`beside_apart`) if that element lies apart there. A loop's instance offers no boundaries (`role == .multiInstanceInstance` in `searchScopes`), and a handler has none (`compensation.handlerBoundary`); the clause `Apart` below says that these are the only two cases.
 
 ## What the narrowed fields still leave open
 
@@ -112,29 +111,32 @@ The row itself was false. Evaluated literally on every state the hooks see, `Lie
 What decides the price is one step: from `Laws.Flow.Anchored`, which every placing clause carries, to `PlacedAt`. `Placement.lean` proves its core (no `sorry`, standard axioms):
 
 - `declared_placed`: what a scope occurrence declares lies there. It covers a root start, a Scope's children, a called process's top level and an Event Sub-Process beside its start.
-- `beside_placed`: what stands beside an anchor, a host's boundary (`boundary_beside`) or a flow's target (`target_beside`), lies where the anchor does, unless the anchor lies in a scope occurrence of its own element.
+- `beside_apart`: what stands beside an anchor, a host's boundary (`boundary_beside`) or a flow's target (`target_beside`), lies where the anchor does, if the anchor lies *apart*: otherwise than in a scope occurrence of its own element.
+- `placed_apart`: the row splits exactly into lying apart and lying in a scope occurrence of one's own element.
 
-They rest on two facts the invariant does not hold yet. Both hold on the corpus and 1,896 generated variants, and a control fails for each:
+They rest on two facts the invariant does not hold yet:
 
-- `CalledBound`: a called root runs a process its Call binds (28,200 sightings). `Feature.Work.invoke` reads the process from the Call right before it enters the root; `WorkOps.enterCalled` and `OccursAlongside.enterCalled` now carry it (`Laws.IL.BindsProcess`), so the clause can be kept.
-- No occurrence that hosts a subscription, and no queued flow, belongs to the element of the scope occurrence it lies in (54,803 hosts, 751,426 flows).
+- `CalledBound`: a called root runs a process its Call binds. Tested on the corpus and 1,896 generated variants (28,200 sightings, a failing control). `WorkOps.enterCalled` and `OccursAlongside.enterCalled` carry it now (`Laws.IL.BindsProcess`), so the clause can be kept.
+- **`Apart`: work that continues by its flows lies apart.** Occurrences and begins are read by their continuation; a queued flow's target and a queued occurrence always continue by flows. Only a loop's instance and a compensation handler lie in a scope occurrence of their own element, and their continuation says so.
 
-**The definition is too wide, not the fields.** `Anchored` admits any of six anchors with any of six links. Read off every place that builds one, the producers use eleven combinations, and three go sideways: a gateway's arms, a host's boundaries (both `Subscriptions.openBegun`) and the boundary a search finds (`Propagation.leaveOccurrence`, and the same link in `contextFires` and for a raise's host).
+`Apart` was tested literally on the same models. Without compensation it holds everywhere (over 72 million sightings; dropping the exemption fails in 166 models). **With compensation it is false** in the four scenarios of `open-rows/compensation-event-subprocess-async-before`: a handler's job stands in the handler's context with the continuation `.flow` and completes by no flow (`State.openHandlerJob`). So `Apart` carries stage one's premise. Stage two may state it with that one exception, since a handler has no flow and hosts no boundary; that form is not tested.
 
-Candidate, not adopted: `Anchored` becomes the list of the shapes its producers make, each with the evidence that producer holds already. The fields keep their one premise; no feature gets a new one, except `enterCalled`'s definition. It needs a hub census first, since the frame records and every property beside `WellFormed` read `Anchored`.
+Two limits of that test: almost all generated variants compensate, so the evidence for stage one is the corpus; and no model holds a called process whose Call names its own process, so the row's rule that a called root is never a scope occurrence of its own element (`LiesIn.self`) was not exercised.
 
-**What the frame drops**, found by the review on an admitted run without compensation (`anchor20.bpmn`), each a fact the caller has:
+**What the frame drops**, found by the review on an admitted run without compensation (`anchor20.bpmn`, `paired21.bpmn`), and what became of each:
 
-| Clause | Admits | The caller knows |
+| Clause | Admits | Answer |
 |---|---|---|
-| `reserve` (through `Anchored`), `openBegun` | a boundary beside an instance in its iteration | only a host that opens its boundaries does (`Opens`), never the instance |
-| `emit` | the flows of an instance in its iteration | the occurrence continues by its flows (`HookContract.outflow`); the registered fill drops it before `FlowOps.emit` |
-| `signalBegin`, `instanceBegin`, `defer` | a begin that names another element's reservation in the same scope occurrence | the reservation is of the begun element: Multi-Instance names none, a staged job reads it from its item, a Sub-Process from its inner start |
-| `enterScope` | a scope occurrence for a boundary | the element is one the program declares |
+| `enterScope` | a scope occurrence for a boundary | closed: the row asked for a declared element, which every reader derives (`Removal.entered_known`) |
+| `signalBegin`, `instanceBegin`, `defer` | a begin that names another element's reservation in the same scope occurrence | the row asks only that the reservation lies where the begin puts it; one that stands there does (`BeginPlaced.here`). Open for an Event Sub-Process's inner start, which moves |
+| `emit` | the flows of an instance in its iteration | `Apart`: `LeavesFrom` compares the continuation in both of its cases; `outflow` knows it is `.flow` and drops it |
+| `reserve` (through `Anchored`), `openBegun` | a boundary beside an instance in its iteration | `Apart`, if the anchor says that it continues by flows |
 
-So splitting the links alone is not enough. The corrected row itself showed no failure in the review's own sample (58,902 states of programs under both schedules).
+**No public list of anchor shapes** (review): it would be a case split every property beside `WellFormed` meets. `Anchored` keeps one owner; stronger evidence enters as introductions there, with a projection to today's weak form and one elimination for placement. Only `Proofs/Former/Placed*` opens it today. The producers are thirteen link and anchor combinations and the held raise; an earlier count here said eleven and missed `openJob_alongside`.
 
-Still open besides: the second fact as a clause every phase keeps, the raise's host as an anchor, and the frame records for `Nests` themselves.
+The row's root case asks that the work's process is the root process, for a boundary as for an element. Before, a called process's boundary passed there vacuously and its flow's target did not (review).
+
+Still open: how the anchor carries the continuation, the moved inner start, the boundary a search finds, and the frame records for `Nests` themselves.
 
 ## Next
 
