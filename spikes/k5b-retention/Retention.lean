@@ -1,0 +1,196 @@
+import Kernel.Laws.Flow.Walk
+import Kernel.Laws.State.Invariant
+import Kernel.Laws.IL.Types
+
+/-! Scratch: what a compensation record's place must say (R), what a throw sees (V), and that both give `HandlersOf`. -/
+
+namespace K5b.Retention
+
+open Kernel
+open Kernel.Laws.Flow
+open Kernel.Laws.State (declaredAt)
+
+def handlersOf (element : Element) : List ElementId := (element.envelope?.map (·.compensationHandlers)).getD []
+
+/-- The program level whose records the scope occurrence `holder` keeps: the process level for the root and for a called
+instance's root, which carries the Call's element; its subject's level for a handler's context, which no occurrence owns;
+otherwise its own element. -/
+inductive HoldsLevel (program : Program) (holder : ScopeOccurrence) : Option ElementId → Prop where
+  | root : holder.element = none → HoldsLevel program holder none
+  | called : holder.calledInstance.isSome = true → HoldsLevel program holder none
+  | own {id : ElementId} : holder.element = some id → holder.calledInstance = none → holder.occurrence.isSome = true →
+      HoldsLevel program holder (some id)
+  | context {handler : Element} {subject : ElementId} : holder.element = some handler.header.id →
+      program.element? handler.header.id = some handler → holder.occurrence = none → holder.calledInstance = none →
+      Handler handler → SubjectOf program handler subject → HoldsLevel program holder (some subject)
+  | group {id : ElementId} : holder.element = some id → holder.occurrence = none → holder.calledInstance = none →
+      (∀ element, program.element? id = some element → ¬ Handler element) → HoldsLevel program holder (some id)
+
+/-- The scope occurrence a Multi-Instance body holds its instances in, where an instance's record waits for its group. -/
+def BodyScope (s : State) (scope : ScopeOccurrenceId) : Prop := 
+  ∃ (body : OccurrenceId) (run : MultiInstanceRecord), s.slots.multiInstanceMap[body]? = some run ∧ run.scope = scope
+
+/-- **R** for one retained record, its handler named: an instance's record in its body's scope, or one handed up to a level
+its scope occurrence holds, at a process level to that of the occurrence's own process (`declaredAt`). -/
+def Placed (program : Program) (s : State) (record : Compensable) : Prop :=
+  ∃ subject, program.element? record.subject = some subject ∧ (∀ id, record.handler = some id → id ∈ handlersOf subject) ∧
+    (BodyScope s record.scope ∨
+      ∃ holder level, s.scopeOf? record.scope = some holder ∧ HoldsLevel program holder level ∧
+        HandedUp program level subject.header.parent ∧
+        (level = none → ∃ top, Top program subject top ∧ top ∈ declaredAt program s record.scope))
+
+/-- **V** for one scope occurrence a throw sees: no body's scope, and every level it holds is that of the throw, or an Event
+Sub-Process passed on the way out to it. -/
+def Seen (program : Program) (s : State) (thrower : Element) (level : Option ElementId) (held : List Element)
+    (seen : ScopeOccurrenceId) : Prop :=
+  ¬ BodyScope s seen ∧ (level = none → held = declaredAt program s seen ∨ s.scopeOf? seen = none ∨
+      ∃ holder, s.scopeOf? seen = some holder ∧ ¬ HoldsLevel program holder none) ∧
+    ∀ holder, s.scopeOf? seen = some holder → ∀ at_, HoldsLevel program holder at_ → at_ = some thrower.header.id ∨ at_ = level ∨
+      ∃ passed, Ancestor program thrower passed ∧ EventSubProcess passed ∧
+        (∀ inner, Ancestor program thrower inner → Within program inner.header.id passed.header.id → EventSubProcess inner) ∧
+        at_ = some passed.header.id ∧ DeclaredIn program held passed
+
+/-- What admission gives of the program alone. -/
+structure Listed (program : Program) : Prop where
+  nested : ∀ (id parent : ElementId) (element : Element), program.element? id = some element →
+    element.header.parent = some parent → ∃ scope, program.element? parent = some scope ∧ scope.scope?.isSome = true
+  named : ∀ id element, program.element? id = some element → element.header.id = id
+  handlers : ∀ (id : ElementId) (subject : Element), program.element? id = some subject → ∀ h ∈ handlersOf subject,
+    ∃ handler, program.element? h = some handler ∧ Handler handler ∧
+      (handler ∈ program.siblings subject.header ∨ handler.header.parent = some subject.header.id)
+  /-- A Compensation Event Sub-Process handles only the Scope containing it (`compensation.handlerPlacement`); V rests on
+  it, since its context then holds one level, that of the Scope the throws in it lie in. -/
+  contained : ∀ (id : ElementId) (subject handler : Element), program.element? id = some subject → ∀ h ∈ handlersOf subject,
+    program.element? h = some handler → EventSubProcess handler → handler.header.parent = some subject.header.id
+  level : ∀ (top x : Element), x ∈ program.siblings top.header → program.siblings x.header = program.siblings top.header
+
+variable {program : Program}
+
+theorem child_of {id parent : ElementId} {element : Element} (listed : Listed program)
+    (found : program.element? id = some element) (at_ : element.header.parent = some parent) :
+    element ∈ program.children (some parent) := by
+  obtain ⟨scope, isScope, _⟩ := listed.nested id parent element found at_
+  exact Laws.IL.children_mem (Laws.IL.element?_mem found) at_ 
+
+theorem inside_of {held : List Element} {parent id : ElementId} {scope element : Element} (listed : Listed program)
+    (foundScope : program.element? parent = some scope) (declared : DeclaredIn program held scope)
+    (found : program.element? id = some element) (at_ : element.header.parent = some parent) :
+    DeclaredIn program held element := by
+  obtain ⟨scope', same, isScope⟩ := listed.nested id parent element found at_
+  cases foundScope.symm.trans same
+  obtain ⟨⟨header, payload⟩, has⟩ := Option.isSome_iff_exists.mp isScope
+  refine .inside declared has ?_
+  have name : header.id = parent := by
+    rw [← listed.named parent scope foundScope]
+    cases scope <;> simp_all [Element.scope?, Element.header]
+  rw [name]
+  exact child_of listed found at_
+
+theorem within_found {inner outer : ElementId} (within : Within program inner outer) :
+    ∃ element, program.element? inner = some element := by
+  induction within with
+  | parent found _ => exact ⟨_, found⟩
+  | trans _ _ first _ => exact first
+
+theorem within_declared (listed : Listed program) {held : List Element} {inner outer : ElementId}
+    (within : Within program inner outer) : ∀ above, program.element? outer = some above → DeclaredIn program held above →
+      ∀ element, program.element? inner = some element → DeclaredIn program held element := by
+  induction within with
+  | parent found at_ => intro above foundAbove declared element same; cases found.symm.trans same
+                        exact inside_of listed foundAbove declared found at_
+  | trans _ second firstIH secondIH =>
+    intro above foundAbove declared element found
+    obtain ⟨middle, foundMiddle⟩ := within_found second
+    exact firstIH middle foundMiddle (secondIH above foundAbove declared middle foundMiddle) element found
+
+theorem within_children (listed : Listed program) {inner outer : ElementId} (within : Within program inner outer) :
+    ∀ element, program.element? inner = some element → DeclaredIn program (program.children (some outer)) element := by
+  induction within with
+  | parent found at_ => intro element same; cases found.symm.trans same; exact .here (child_of listed found at_)
+  | trans first second _ secondIH =>
+    intro element found
+    obtain ⟨middle, foundMiddle⟩ := within_found second
+    exact within_declared listed first middle foundMiddle (secondIH middle foundMiddle) element found
+
+theorem handed_within {level parent : Option ElementId} (handed : HandedUp program level parent) :
+    ∀ outer, level = some outer → ∀ id element, program.element? id = some element → element.header.parent = parent →
+      Within program id outer := by
+  induction handed with
+  | here => intro outer same id element found at_; exact .parent found (at_.trans same)
+  | up foundScope _ _ ih =>
+    intro outer same id element found at_
+    exact .trans (.parent found at_) (ih outer same _ _ foundScope rfl)
+
+theorem handler_declared (listed : Listed program) {held : List Element}
+    (isLevel : (∃ l, held = program.children (some l)) ∨ ∃ top : Element, held = program.siblings top.header) {subject handler : Element}
+    {id h : ElementId} (found : program.element? id = some subject) (declared : DeclaredIn program held subject)
+    (foundHandler : program.element? h = some handler)
+    (beside : handler ∈ program.siblings subject.header ∨ handler.header.parent = some subject.header.id) :
+    DeclaredIn program held handler := by
+  rcases beside with beside | inner
+  · have closed : ∀ parent, subject.header.parent = some parent → handler ∈ program.children (some parent) := by
+      intro parent at_
+      simpa only [Program.siblings, at_] using beside
+    cases declared with
+    | here member =>
+      rcases isLevel with ⟨l, rfl⟩ | ⟨top, rfl⟩
+      · exact .here (closed l (Laws.IL.children_parent member))
+      · exact .here (listed.level top subject member ▸ beside)
+    | inside outer has child => exact .inside outer has (closed _ (Laws.IL.children_parent child))
+  · exact inside_of listed (by rw [listed.named id subject found]; exact found) declared foundHandler inner
+
+/-- **R and V give the law**: every handler a run takes from a scope occurrence its throw sees is one the law names. -/
+theorem taken_handlersOf (listed : Listed program) {s : State} {thrower : Element} {level : Option ElementId}
+    {held : List Element} (atLevel : HandlerLevel program thrower level held)
+    (noScope : thrower.scope?.isSome = false) (foundThrower : program.element? thrower.header.id = some thrower)
+    {record : Compensable} (placed : Placed program s record) (seen : Seen program s thrower level held record.scope)
+    {h : ElementId} (carries : record.handler = some h) :
+    ∃ handler, program.element? h = some handler ∧ HandlersOf program thrower handler := by
+  obtain ⟨subject, found, lists, place⟩ := placed
+  obtain ⟨notBody, process, sees⟩ := seen
+  have inList := lists h carries
+  obtain ⟨handler, foundHandler, isHandler, beside⟩ := listed.handlers record.subject subject found h inList
+  refine ⟨handler, foundHandler, isHandler, .inl ⟨level, held, atLevel, ?_⟩⟩
+  rcases place with body | ⟨holder, at_, stands, holds, handed, process'⟩
+  · exact absurd body notBody
+  have subjectOf : SubjectOf program handler subject.header.id := .inl ⟨subject, Laws.IL.element?_mem found, by
+    rw [listed.named h handler foundHandler]; exact inList, rfl⟩
+  have isLevel : (∃ l, held = program.children (some l)) ∨ ∃ top : Element, held = program.siblings top.header := by
+    rcases atLevel with ⟨scope, _, _, _, _, made⟩ | ⟨_, _, top, _, made⟩
+    · exact .inl ⟨_, made⟩
+    · exact .inr ⟨top, made⟩
+  have foundSelf : program.element? subject.header.id = some subject := by rw [listed.named _ _ found]; exact found
+  suffices both : DeclaredIn program held subject ∧ TakenFrom program thrower level at_ from
+    ⟨handler_declared listed isLevel found both.1 foundHandler beside, subject.header.id, subject, at_, subjectOf, foundSelf,
+      both.2, handed⟩
+  rcases sees holder stands at_ holds with own | same | ⟨passed, encloses, sub, ⟨inside, same, inHeld⟩⟩
+  · -- an Event holds no element
+    exfalso
+    have within := handed_within handed thrower.header.id own _ _ found rfl
+    have : ∀ {i o : ElementId}, Within program i o → ∃ scope, program.element? o = some scope ∧ scope.scope?.isSome = true := by
+      intro i o w
+      induction w with
+      | parent f p => exact listed.nested _ _ _ f p
+      | trans _ _ _ second => exact second
+    obtain ⟨scope, foundScope, isScope⟩ := this within
+    cases foundThrower.symm.trans foundScope
+    rw [noScope] at isScope; cases isScope
+  · subst same
+    refine ⟨?_, .inl rfl⟩
+    rcases atLevel with ⟨scope, _, _, _, isLevel, made⟩ | ⟨_, isNone, _, _, _⟩
+    · rw [made]
+      exact within_children listed (handed_within handed _ isLevel _ _ found rfl) _ found
+    · obtain ⟨top, isTop, inProcess⟩ := process' isNone
+      have : held = declaredAt program s record.scope := by
+        rcases process isNone with same | gone | ⟨other, stands', not⟩
+        · exact same
+        · rw [stands] at gone; cases gone
+        · cases stands.symm.trans stands'; exact absurd (isNone ▸ holds) not
+      rw [this]
+      rcases isTop with ⟨_, same⟩ | ⟨⟨within, foundTop⟩, _⟩
+      · exact same ▸ .here inProcess
+      · exact within_declared listed within top foundTop (.here inProcess) subject foundSelf
+  · refine ⟨?_, .inr ⟨passed, encloses, sub, inside, same⟩⟩
+    exact within_declared listed (handed_within handed _ same _ _ found rfl) passed encloses.2 inHeld subject found
+
+end K5b.Retention
