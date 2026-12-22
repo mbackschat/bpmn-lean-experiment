@@ -39,12 +39,20 @@ refused; CIB refuses both at deployment (`BpmnParse.java:905-910`, `:4327-4337`)
 refused under every profile (`compensation.handlerBoundary`, CIB-LIM-0096): a handler runs in a compensation context,
 which its run leaves once the handler completes, so a boundary's path there would have no place to run
 (`Compensation.handlerCompleted`); BPMN 2.0.2 does not forbid the boundary, and CIB refuses it at deployment, as it parses
-boundaries before handlers (`BpmnParse.java:729-743`, `:3283-3286`). A Compensation Event Sub-Process
-carries no mark and is placed by `processEventSubProcess`. Where a handler sits relative to its subject is
-`Admission.Flow.handlerReference` (`compensation.handlerPlacement`). -/
-def handlerPlacement (program : Program) (header : Header) (envelope : Envelope) (eventSubProcess : Bool) :
+boundaries before handlers (`BpmnParse.java:729-743`, `:3283-3286`). An Event Sub-Process, whose start is
+`eventSubProcess`, is a handler by that start, not by a mark: a handler list may name it only when the start is a
+Compensation start, the one Event Sub-Process §10.7.1 and §13.5.5 make a handler, which
+`Feature.Compensation.beginHandler` would otherwise begin as one whatever its trigger
+(`compensation.handlerEventSubProcessStart`, under every profile; CIB makes an Event Sub-Process its scope's handler only
+from a Compensation start, `BpmnParse.java:1182-1195`, and refuses an Association to one not marked, `:905-910`). It is
+placed by `processEventSubProcess`. Where a handler sits relative to its subject is `Admission.Flow.handlerReference`
+(`compensation.handlerPlacement`). -/
+def handlerPlacement (program : Program) (header : Header) (envelope : Envelope) (eventSubProcess : Option Subscription) :
     Option String :=
-  if eventSubProcess then none
+  if let some start := eventSubProcess then
+    if associated program header.id && !Admission.Subscriptions.compensates start then
+      some "compensation.handlerEventSubProcessStart"
+    else none
   else if associated program header.id && !envelope.forCompensation then some "compensation.handlerNotForCompensation"
   else if envelope.forCompensation && (!envelope.incoming.isEmpty || !envelope.outgoing.isEmpty) then
     some "compensation.handlerFlow"
@@ -352,7 +360,7 @@ def kindChecks (program : Program) (throws : List Element) : Element → Option 
           Admission.Data.copies program.options.deploymentErrors (copiedMappings (work.inputs ++ work.outputs))) <|>
       Admission.Work.activity program header payload (Admission.Data.loopAt (site program (some header.id))) <|>
       activityOrigin program header payload <|>
-      handlerPlacement program header payload.envelope false <|>
+      handlerPlacement program header payload.envelope none <|>
       payload.envelope.multiInstance.bind
         (Admission.MultiInstance.activityLoop program.options Admission.Data.loopExpression Admission.Data.loopCardinality
           (Admission.Work.instanceBody payload.work) payload.envelope) <|>
@@ -367,7 +375,7 @@ def kindChecks (program : Program) (throws : List Element) : Element → Option 
     envelopeData program header payload.envelope [] <|>
       Admission.Work.handlerCount payload.envelope <|> Admission.Work.jobs Admission.Subscriptions.retryCycleAdmitted payload.envelope <|>
       Admission.Scopes.scope program header payload <|>
-      handlerPlacement program header payload.envelope (Admission.Scopes.eventSubProcess? payload).isSome <|>
+      handlerPlacement program header payload.envelope ((Admission.Scopes.eventSubProcess? payload).map (·.1)) <|>
       processEventSubProcess header payload <|>
       -- A Sub-Process instance submits no output data item, so `submits` is false (PC-MI-10).
       payload.envelope.multiInstance.bind

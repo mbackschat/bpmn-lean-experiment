@@ -12,7 +12,7 @@ import { admit, decodeProgram, hostView, valuesOf } from "./lean-paired.ts";
 import type { Outcome, Program } from "@bpmn-lean/kernel";
 
 import {
-  activity, boundary, compensationTrigger, computed, duration, end, eventSubProcess, flow, scope, start, text, variable, withOptions,
+  activity, boundary, compensationTrigger, computed, duration, end, eventSubProcess, flow, replace, scope, start, text, variable, wired, withOptions,
 } from "./admission-refusal-support.ts";
 import type { Json } from "./admission-refusal-support.ts";
 import { chain, compensateAll, committedState, complete, drive, driveFrom, instance, parts, throwing, userTask } from "./compensation-support.ts";
@@ -41,6 +41,16 @@ function program(
   })), options);
 }
 
+/**
+ * `program()` with `K`'s start, in its Event Sub-Process kind and in its start Event `KS`, a `PT1H` Timer; `P` still lists
+ * `K`.
+ */
+function timerStarted(): Json {
+  const json = program();
+  return wired(replace(replace(json, "K", scope("K", eventSubProcess(duration("PT1H"), false), {}, { asyncBefore: true }, "P")),
+    "KS", start("KS", duration("PT1H"), [], "K")));
+}
+
 const fire = (activation = 1): Json =>
   ({ kind: "timerFire", logicalTimeMs: 0, occurrence: { processInstanceId: instance, elementId: "K", activation, role: "job" } });
 
@@ -64,6 +74,12 @@ test("a compensation Event Sub-Process marked asyncBefore stands its job, and it
   assert.deepEqual(observed(json, drive(json, complete("T"))), { waits: [["K", "job", "job"]], status: "running" });
   assert.deepEqual(observed(json, drive(json, complete("T"), fire())), { waits: [["KT", "element", "task"]], status: "running" });
   assert.deepEqual(observed(json, drive(json, complete("T"), fire(), complete("KT"))), { waits: [], status: "completed" });
+});
+
+test("a handler list naming an Event Sub-Process whose start is not a Compensation start is refused, R-07's admitted", () => {
+  // BPMN 2.0.2 §10.7.1 and §13.5.5: only a Compensation Event Sub-Process is the Event Sub-Process form of a handler.
+  assert.equal(admit(decoded(program())), null);
+  assert.equal(admit(decoded(timerStarted())), "compensation.handlerEventSubProcessStart");
 });
 
 test("the handler's job withdraws with the Sub-Process an interrupting boundary leaves, before its handler begins", () => {
