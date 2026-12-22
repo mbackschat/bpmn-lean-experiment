@@ -57,11 +57,13 @@ Every field of a law record whose statement places work or takes work that was p
 | `SubscriptionsOps` | 23 | `fire`, `subscribeTimer`, `subscribeMessage`, `subscribeSignal`, `subscribeConditional`, `follow`, `subscribed`, `reopenComplete`, `occur`, `insideBegin`, `insideStand`, `closeBegin`, `reopenBegin`, `bareBegin`, `jobRelease`, `jobBegin`, `jobHandler`, `jobOccur`, `reopenCancel`, `closeCancelBegin`, `reopenCancelBegin`, `schedule`, `deliver` |
 | `WorkOps` | 6 | `raise`, `enter`, `openTimeout`, `followTimeout`, `enterCalled`, `begin` |
 
+## Decided on 2026-12-22
+
+- **The direct-placement row over all fields is stopped.** The review read the callers of all 63 fields. `RunsOps.enter` is false with it: a handler's context commits in the run's scope occurrence, which may be another level than the handler's (`compensation-event-subprocess-throws/error-esp-throws-untargeted` with `interruptedScopeEnd = completed`). `PropagationOps.occur` and `rollBack` need an argument over the search's path, `ScopesOps.begin` the identity of the inner reservation. Raises need nothing: every producer with a thrower knows its scope occurrence and element. The inventory misses `MultiInstanceOps.standAfter`, `BodyPhases.begin` and `PipelinePhases.startReserved`.
+- **Selecting compensation records by the model relation is rejected.** `compensate` would take a covered record only if its subject is also related to the thrower in the IL. On every run both selections agree: 2,323 handlers taken in 3,880 compensations on the generated models and 254 on the corpus, all named by admission's relation, with a control that fails. But `Laws.Compensation.compensate_spec` says that a run takes exactly the covered records, for any trigger, so the theorem would change without a change of behaviour; the equality of both selections is the fact the filter was to avoid; and a gap in the relation would silently skip a compensation. Filtering by the table's subjects is wrong on an admitted run (`compensation-context/late-data-after-completion`: a group without a handler of its own).
+- **No stored field on the retained record.** The subject already determines its static chain, and what is open, the later throw and the record's place after promotion or restoration, is not known when it is made.
+
 ## Next
 
-One decision over the whole inventory instead of a repair per finding:
-
-1. The placement row states one clause for each form work waits in: scope occurrence, occurrence, queued token, queued begin, pending reservation, open item, queued raise.
-2. For each field, the local evidence its own caller has, or the word that it has none. A field without local evidence stops the row.
-3. The row is priced on `SubscriptionsOps`, the record with the most fields, filled completely, before any other record is touched.
-4. The alternative, the same facts proved only for the calls the registered hooks make, is priced beside it on the same record.
+1. The implication for an actual selection only: for a record a registered `compensate` takes, trace its last placement and the prefix of the walk up to its holder. Three cases first: a passed Event Sub-Process with a handler of its own, a restored child (`marked.bpmn`) and a loop's group (`case-esp.bpmn`). It stops if the prefix still needs `StandsAt` for every begun Event or a premise on another feature's producers.
+2. Whether K5b's theorem is proved first for programs without compensation, where `RunsOps.enter` never runs, with the compensation part priced apart. Not decided; the premise would be stated in the theorem, admission unchanged.
