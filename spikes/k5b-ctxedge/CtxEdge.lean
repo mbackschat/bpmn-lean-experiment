@@ -1086,3 +1086,215 @@ theorem undo_outside : ¬ Removes p region undo := by
 #print axioms undo_outside
 
 end K5bCtxEdge.C5Begun
+
+namespace K5bCtxEdge.DropBegun
+
+open Kernel Kernel.Laws.Flow Kernel.Laws.State K5bCtxEdge.Removal
+
+abbrev p : Program := K5bCtxEdge.Drop.p
+
+def idOf (name : String) : ElementId := ⟨name⟩
+def esp : ElementId := idOf "EventSubProcess_Group"
+def group : ElementId := idOf "SubProcess_Group"
+def fromEsp : ElementId := idOf "IntermediateThrow_FromEsp"
+def undo : ElementId := idOf "UserTask_UndoTask"
+def task : ElementId := idOf "UserTask_Task"
+
+theorem espIs : (p.element? esp).isSome = true := by native_decide
+theorem groupIs : (p.element? group).isSome = true := by native_decide
+theorem fromIs : (p.element? fromEsp).isSome = true := by native_decide
+theorem undoIs : (p.element? undo).isSome = true := by native_decide
+theorem taskIs : (p.element? task).isSome = true := by native_decide
+def eEsp : Element := (p.element? esp).get espIs
+def eGroup : Element := (p.element? group).get groupIs
+def eFrom : Element := (p.element? fromEsp).get fromIs
+def eUndo : Element := (p.element? undo).get undoIs
+def eTask : Element := (p.element? task).get taskIs
+theorem fEsp : p.element? esp = some eEsp := (Option.some_get _).symm
+theorem fGroup : p.element? group = some eGroup := (Option.some_get _).symm
+theorem fFrom : p.element? fromEsp = some eFrom := (Option.some_get _).symm
+theorem fUndo : p.element? undo = some eUndo := (Option.some_get _).symm
+theorem fTask : p.element? task = some eTask := (Option.some_get _).symm
+
+/-- The parent chain of `id`, `fuel` steps deep. -/
+def chain : Nat → ElementId → List ElementId
+  | 0, _ => []
+  | n + 1, id => match (p.element? id).bind (·.header.parent) with
+    | some up => up :: chain n up
+    | none => []
+
+def F : Nat := 8
+
+theorem closed : ∀ e ∈ p.elements, ∀ m ∈ chain F e.header.id, ∀ y ∈ chain F m, y ∈ chain F e.header.id := by
+  native_decide
+
+theorem within_chain {x y : ElementId} (w : Within p x y) : y ∈ chain F x ∧ (p.element? x).isSome = true := by
+  induction w with
+  | @parent inner outer element here parent =>
+    refine ⟨?_, by rw [here]; rfl⟩
+    have e : chain F inner = outer :: chain (F - 1) outer := by
+      show (match (p.element? inner).bind (·.header.parent) with
+        | some up => up :: chain 7 up | none => []) = _
+      simp [here, parent]; rfl
+    rw [e]; exact List.mem_cons_self
+  | @trans inner middle outer _ _ ih1 ih2 =>
+    refine ⟨?_, ih1.2⟩
+    obtain ⟨el, here⟩ := Option.isSome_iff_exists.mp ih1.2
+    have mem := Laws.IL.element?_mem here
+    have hid := Laws.IL.element?_header here
+    have c := closed el mem middle (hid ▸ ih1.1) outer ih2.1
+    rwa [hid] at c
+
+theorem espStart : ∃ subscription, EventSubProcessStart eEsp subscription := by
+  have h : (eEsp.scope?.bind fun (_, payload) => payload.kind.start?).isSome = true := by native_decide
+  obtain ⟨sub, hs⟩ := Option.isSome_iff_exists.mp h
+  cases sc : eEsp.scope? with
+  | none => rw [sc] at hs; cases hs
+  | some hp =>
+    rw [sc] at hs
+    exact ⟨sub, hp.1, hp.2, by rw [sc], hs⟩
+
+theorem groupNotEsp : ¬ EventSubProcess eGroup := by
+  rintro ⟨sub, header, payload, sc, start⟩
+  have h : (eGroup.scope?.bind fun (_, payload) => payload.kind.start?).isNone = true := by native_decide
+  rw [sc] at h; simp [start] at h
+
+theorem chainFrom : chain F fromEsp = [esp, group] := by native_decide
+
+theorem level : HandlerLevel p eFrom (some group) (p.children (some group)) := by
+  refine .inl ⟨eGroup, ⟨?_, ?_⟩, groupNotEsp, ?_, ?_, ?_⟩
+  · rw [Laws.IL.element?_header fFrom, Laws.IL.element?_header fGroup]
+    exact .trans (.parent fFrom (by native_decide : eFrom.header.parent = some esp))
+      (.parent fEsp (by native_decide : eEsp.header.parent = some group))
+  · rw [Laws.IL.element?_header fGroup]; exact fGroup
+  · intro inner ⟨w, found⟩ w'
+    have c := (within_chain w).1
+    rw [Laws.IL.element?_header fFrom, chainFrom] at c
+    have c' := (within_chain w').1
+    rw [Laws.IL.element?_header fGroup] at c'
+    rcases List.mem_cons.mp c with is | rest
+    · rw [is] at found; rw [fEsp] at found; cases found; exact espStart
+    · rw [List.mem_singleton] at rest
+      rw [rest] at c'
+      have : chain F group = [] := by native_decide
+      rw [this] at c'; cases c'
+  · rw [Laws.IL.element?_header fGroup]
+  · rw [Laws.IL.element?_header fGroup]
+
+theorem handler : Handler eUndo := .inl (by native_decide)
+
+theorem declared : DeclaredIn p (p.children (some group)) eUndo :=
+  .here (List.mem_filter.mpr ⟨Laws.IL.element?_mem fUndo, by native_decide⟩)
+
+theorem subject : SubjectOf p eUndo task :=
+  .inl ⟨eTask, Laws.IL.element?_mem fTask, by native_decide, (Laws.IL.element?_header fTask).symm⟩
+
+theorem handlersOf : HandlersOf p eFrom eUndo :=
+  ⟨handler, .inl ⟨some group, _, level, declared, task, eTask, subject, fTask, by
+    rw [(by native_decide : eTask.header.parent = some group)]; exact .here⟩⟩
+
+theorem compensates : Compensates p eFrom := by
+  have h : (eFrom.event?.bind fun (_, payload) => payload.throw?).isSome = true := by native_decide
+  obtain ⟨thrown, ht⟩ := Option.isSome_iff_exists.mp h
+  have k : (match eFrom.event?.bind fun (_, payload) => payload.throw? with
+    | some (.compensation _) => true | _ => false) = true := by native_decide
+  rw [ht] at k
+  cases ev : eFrom.event? with
+  | none => rw [ev] at ht; cases ht
+  | some hp =>
+    rw [ev] at ht
+    refine .inl ⟨thrown, ⟨hp.1, hp.2, by rw [ev], ht⟩, ?_⟩
+    cases thrown <;> first | exact .inl ⟨_, rfl⟩ | exact .inr rfl | simp at k
+
+/-- A region the Compensation Event Sub-Process's occurrence bounds, holding not its root: a removal inside it. -/
+def region : Region := { source := fromEsp, root := some esp, inclusive := false }
+
+theorem mayThrower : MayRemove p region eFrom.header.id := .removes (.inside rfl
+  (by rw [Laws.IL.element?_header fFrom]; exact fFrom) fEsp
+  (by rw [Laws.IL.element?_header fFrom]; exact .parent fFrom (by native_decide)))
+
+/-- **`Begun` at the C5 witness** from the program alone. -/
+theorem begun : Begun p region undo :=
+  ⟨eFrom, eUndo, Laws.IL.element?_mem fFrom, compensates, handlersOf, mayThrower, Laws.IL.element?_header fUndo⟩
+
+/-- Control: the region does not statically remove the handler, so the removal step needs `begun`. -/
+theorem undo_outside : ¬ Removes p region undo := by
+  intro r
+  cases r with
+  | everything e => cases e
+  | host _ inc _ => cases inc
+  | inside root _ _ w =>
+    cases root
+    have c := (within_chain w).1
+    have : chain F undo = [group] := by native_decide
+    rw [this] at c
+    simp [esp, group, idOf] at c
+  | level root => cases root
+  | called here proc _ _ _ =>
+    rw [fUndo] at here; cases here
+    have none_ : p.processOf eUndo.header = none := by native_decide
+    rw [none_] at proc; cases proc
+
+#print axioms begun
+#print axioms undo_outside
+
+end K5bCtxEdge.DropBegun
+
+/-! ## Resume 2, item 2c: `Begun` from the run's own trigger, the value an owner-set `thrower` field would hold
+
+The holding run's trigger names the thrower (`run4.trigger.element`, the value `throwerOf` would store at `compensate`);
+`Begun` follows from it and the program's static facts. The negative control injects a run whose trigger names
+`UserTask_Pause`, an element that no `Compensates` holds of, so the same derivation has no thrower. -/
+
+namespace K5bCtxEdge.C5Field
+
+open Kernel Kernel.Laws.Flow Kernel.Laws.State K5bCtxEdge.Removal K5bCtxEdge.C5Begun
+
+/-- The run holding the context names the Event Sub-Process's own throw, which lies directly in the holder's element. -/
+theorem field : K5bCtxEdge.C5.run4.trigger.element = fromEsp ∧ eFrom.header.parent = K5bCtxEdge.C5.holder.element := by
+  refine ⟨?_, ?_⟩ <;> native_decide
+
+/-- **`Begun` from the field**: any thrower the run names that is `eFrom`'s identifier gives `Begun`. -/
+theorem begun_of_field {t : ElementId} (named : t = K5bCtxEdge.C5.run4.trigger.element) (found : p.element? t = some eFrom) :
+    Begun p region undo :=
+  ⟨eFrom, eUndo, Laws.IL.element?_mem found, compensates, handlersOf, mayThrower, Laws.IL.element?_header fUndo⟩
+
+theorem begun_here : Begun p region undo := begun_of_field rfl (by rw [field.1]; exact fFrom)
+
+def pause : ElementId := idOf "UserTask_Pause"
+theorem pauseIs : (p.element? pause).isSome = true := by native_decide
+def ePause : Element := (p.element? pause).get pauseIs
+/-- The injected run: the same run with its trigger renamed to `UserTask_Pause`. -/
+def injected : CompensationRun := { K5bCtxEdge.C5.run4 with trigger := { K5bCtxEdge.C5.run4.trigger with element := pause } }
+
+/-- **Negative control**: the injected run's named element `Compensates` not, so it supplies no `Begun` thrower. -/
+theorem control_injected : injected.trigger.element = pause ∧ ¬ Compensates p ePause := by
+  refine ⟨rfl, ?_⟩
+  have none_ : ePause.event? = none := by native_decide
+  have mode : (match p.options.errorExitCompensation with | .compensatesContained => true | _ => false) = false := by
+    native_decide
+  rintro (⟨_, ⟨_, _, ev, _⟩, _⟩ | ⟨contained, _⟩)
+  · rw [none_] at ev; cases ev
+  · rw [contained] at mode; cases mode
+
+#print axioms begun_here
+#print axioms control_injected
+
+end K5bCtxEdge.C5Field
+
+namespace K5bCtxEdge.DropField
+
+open Kernel Kernel.Laws.Flow Kernel.Laws.State K5bCtxEdge.Removal K5bCtxEdge.DropBegun
+
+/-- The run in the Event Sub-Process's occurrence at `a2`, the state before the raise, holding the context. -/
+def run2 : CompensationRun := (K5bCtxEdge.Drop.a2.slots.compensation.runs.find? fun run =>
+  decide (run.running.contains K5bCtxEdge.Drop.child.id)).get (by native_decide)
+theorem field : run2.trigger.element = fromEsp := by native_decide
+theorem begun_here : Begun p region undo :=
+  ⟨eFrom, eUndo, Laws.IL.element?_mem fFrom, compensates, handlersOf, mayThrower, Laws.IL.element?_header fUndo⟩
+
+#print axioms begun_here
+#print axioms field
+
+end K5bCtxEdge.DropField
+
