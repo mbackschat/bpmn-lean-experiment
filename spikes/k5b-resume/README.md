@@ -109,11 +109,21 @@ Read off the kernel on 2026-12-22. Every phase of a step, the commit and every s
 
 The row itself was false. Evaluated literally on every state the hooks see, `LiesIn.called` missed a boundary on a process-level Activity of a called process (479 sightings, six corpus scenarios). It now asks which process the identifier belongs to, element or boundary (`Laws.IL.processAt`), and holds on the whole corpus and 1,896 generated variants, with a control that fails. The bridge reads it unchanged in what it concludes.
 
-What decides the price is one step: from `Laws.Flow.Anchored`, which every placing clause carries, to `PlacedAt`. Read, not yet proved:
+What decides the price is one step: from `Laws.Flow.Anchored`, which every placing clause carries, to `PlacedAt`. `Placement.lean` proves its core (no `sorry`, standard axioms):
 
-- An anchor `state` places (`AnchoredBy`) lies there by the row or by what the scope occurrence declares, except a called root's anchor, which must be tied to the binding of its Call, and a Multi-Instance run's element. A compensation record's anchor is empty in stage one (`Absence.lean`).
-- A link (`Linked`) to the same element, or from a start to its Event Sub-Process, keeps the place. A link sideways, to a boundary or along a flow, keeps it unless the anchor lies as `self`: an instance in its iteration. The clause must carry that the anchor continues by its flows.
-- A begin's reservation is of the begun element (`BeginPlaced`): `BeginAnchored` says nothing of it.
+- `declared_placed`: what a scope occurrence declares lies there. It covers a root start, a Scope's children, a called process's top level and an Event Sub-Process beside its start.
+- `beside_placed`: what stands beside an anchor, a host's boundary (`boundary_beside`) or a flow's target (`target_beside`), lies where the anchor does, unless the anchor lies in a scope occurrence of its own element.
+
+They rest on two facts the invariant does not hold yet. Both hold on the corpus and 1,896 generated variants, and a control fails for each:
+
+- `CalledBound`: a called root runs a process its Call binds (28,200 sightings). `Feature.Work.invoke` reads the process from the Call right before it enters the root; `WorkOps.enterCalled` leaves the definition free.
+- No occurrence that hosts a subscription, and no queued flow, belongs to the element of the scope occurrence it lies in (54,803 hosts, 751,426 flows).
+
+**The definition is too wide, not the fields.** `Anchored` admits any of six anchors with any of six links. Read off every place that builds one, the producers use eleven combinations, and three go sideways: a gateway's arms, a host's boundaries (both `Subscriptions.openBegun`) and the boundary a search finds (`Propagation.leaveOccurrence`, and the same link in `contextFires` and for a raise's host).
+
+Candidate, not adopted: `Anchored` becomes the list of the shapes its producers make, each with the evidence that producer holds already. The fields keep their one premise; no feature gets a new one, except `enterCalled`'s definition. It needs a hub census first, since the frame records and every property beside `WellFormed` read `Anchored`.
+
+Still open for the contract `reaches_nested` waits for: the second fact as a clause every phase keeps, `BeginPlaced`'s second half (a begin's reservation is of the begun element), the raise's host as an anchor, and the frame records for `Nests` themselves.
 
 ## Next
 
