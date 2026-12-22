@@ -1,6 +1,7 @@
 import Kernel.Laws.Flow.Walk
 import Kernel.Laws.State.Invariant
 import Kernel.Laws.IL.Types
+import Kernel.Laws.Compensation
 
 /-! Scratch: what a compensation record's place must say (R), what a throw sees (V), and that both give `HandlersOf`. -/
 
@@ -350,5 +351,134 @@ theorem begun_placed (listed : Listed program) {s : State} {record begun : Compe
     refine .context (handler := handler) (name ▸ element) (name ▸ foundHandler) unowned uncalled isHandler (.inl ?_)
     exact ⟨subject, Laws.IL.element?_mem found, name ▸ inList, (listed.named _ _ found).symm⟩
   · rw [carries] at bare; cases bare
+
+/-! ## The completion hook -/
+
+/-- What `Placed` reads of a state besides the record. -/
+structure SamePlaces (s t : State) : Prop where
+  scopes : t.scopeMap = s.scopeMap
+  occurrences : t.occurrenceMap = s.occurrenceMap
+  instances : t.slots.instances = s.slots.instances
+
+namespace SamePlaces
+
+variable {s t : State}
+
+theorem scopeOf? (same : SamePlaces s t) (scope : ScopeOccurrenceId) : t.scopeOf? scope = s.scopeOf? scope := by
+  simp only [State.scopeOf?, same.scopes]
+
+theorem occurrence? (same : SamePlaces s t) (id : OccurrenceId) : t.occurrence? id = s.occurrence? id := by
+  simp only [State.occurrence?, same.occurrences]
+
+theorem body (same : SamePlaces s t) (scope : ScopeOccurrenceId) : BodyScope t scope ↔ BodyScope s scope := by
+  simp only [BodyScope, same.scopeOf?, same.occurrence?]
+
+theorem context (same : SamePlaces s t) (scope : ScopeOccurrenceId) :
+    HandlerContext program t scope ↔ HandlerContext program s scope := by
+  simp only [HandlerContext, same.scopeOf?]
+
+theorem declared (same : SamePlaces s t) (scope : ScopeOccurrenceId) : declaredAt program t scope = declaredAt program s scope := by
+  simp only [declaredAt, same.scopes, same.instances]
+
+theorem placed (same : SamePlaces s t) {record : Compensable} : Placed program t record ↔ Placed program s record := by
+  simp only [Placed, same.scopeOf?, same.body, same.context, same.declared]
+
+theorem completesAt (same : SamePlaces s t) {element : Element} {scope : ScopeOccurrenceId} :
+    CompletesAt program t element scope ↔ CompletesAt program s element scope := by
+  simp only [CompletesAt, same.scopeOf?, same.body, same.context, same.declared]
+
+end SamePlaces
+
+/-- Where a completion's record goes (`Feature.Compensation.placement`): where the completed work stands, or, for a
+loop's instance, to the scope occurrence its body holds the instances in. -/
+def GoesTo (program : Program) (s : State) (element : Element) (target : ScopeOccurrenceId) : Prop :=
+  CompletesAt program s element target ∨
+    BodyScope s target ∧ (element.envelope?.bind (·.multiInstance)).isSome = true ∧
+      ∃ holder, s.scopeOf? target = some holder ∧ holder.element = some element.header.id
+
+/-- **`Hooks.completed` keeps R** (`Feature.Compensation.completed`), given where the completing work goes and that the scope
+occurrence it owns is its own. -/
+theorem completed_placed {ctx : Ctx} (listed : Listed ctx.program) {occurrence : Occurrence} {state after : State}
+    (indexed : Laws.State.RetainedIndexed state.slots.compensation)
+    (placed : ∀ record ∈ state.slots.compensation.retained.values, Placed ctx.program state record)
+    (goes : ∀ element handler target, ctx.program.element? occurrence.element = some element →
+      Feature.Compensation.placement ctx occurrence state = some (handler, target) → GoesTo ctx.program state element target)
+    (owns : ∀ owned, Feature.Compensation.ownedScope? ctx occurrence state = some owned →
+      state.scopeOf? owned.id = some owned ∧ owned.element = some occurrence.element ∧ owned.calledInstance = none ∧
+        (((ctx.program.element? occurrence.element).bind (·.envelope?)).bind (·.multiInstance) = none → ¬ BodyScope state owned.id))
+    (exists_ : ∃ element, ctx.program.element? occurrence.element = some element)
+    (ran : Feature.Compensation.completed ctx occurrence state = .ok after) :
+    ∀ record ∈ after.slots.compensation.retained.values, Placed ctx.program after record := by
+  obtain ⟨element, found⟩ := exists_
+  have name : element.header.id = occurrence.element := listed.named _ _ found
+  have foundSelf : ctx.program.element? element.header.id = some element := name ▸ found
+  have old : ∀ {taken : List Issue} {record : Compensable},
+      record ∈ (state.slots.compensation.retained.without taken).values → record ∈ state.slots.compensation.retained.values := by
+    intro taken record member
+    obtain ⟨k, at_⟩ := Laws.State.Keyed.mem_values_iff.mp member
+    rw [Laws.State.without_getElem?] at at_
+    split at at_
+    · cases at_
+    · exact Laws.State.Keyed.mem_values_iff.mpr ⟨k, at_⟩
+  rcases Laws.Compensation.completed_spec indexed ran with ⟨_, rfl⟩ | ⟨handler, target, inner, chosen, _, isInner, rest⟩
+  · exact placed
+  have goesTo := goes element handler target found chosen
+  have carried := (Laws.Compensation.placement_from chosen).2
+  rcases rest with ⟨retains, rfl⟩ | ⟨made, retains, subject, scope, _, _, _, rfl⟩
+  · have same : SamePlaces state (state.retain (inner.map (·.completion)) (inner.map fun record => { record with scope := target })) := by
+      rw [Laws.State.retain_eq]; exact ⟨rfl, rfl, rfl⟩
+    intro record member
+    rw [same.placed]
+    rw [Laws.State.retain_eq] at member
+    rcases Laws.Compensation.mem_adding member with stayed | moved
+    · exact placed record (old stayed)
+    obtain ⟨source, inside, rfl⟩ := List.mem_map.mp moved
+    obtain ⟨kept, owned, isOwned, at_⟩ := (isInner source).mp inside
+    obtain ⟨none_, plain⟩ := retains.resolve_left (by simp)
+    have notLoop : ((ctx.program.element? occurrence.element).bind (·.envelope?)).bind (·.multiInstance) = none := by
+      have filled : inner.isEmpty = false := by cases inner with | nil => cases inside | cons => rfl
+      simp only [filled, Bool.not_false, Bool.and_true, Bool.or_eq_false_iff] at plain
+      have plain := plain.2
+      cases envelope : (ctx.program.element? occurrence.element).bind (·.envelope?) with
+      | none => rfl
+      | some value => simpa [envelope] using plain
+    have bare : handlersOf element = [] := by
+      have first : (element.envelope?.bind (·.compensationHandlers.head?)) = none := by
+        have at_ := chosen
+        unfold Feature.Compensation.placement at at_
+        simp only [found, Option.bind_some] at at_ notLoop
+        rw [notLoop] at at_
+        simp only [Option.isSome_none, Bool.false_and, Bool.false_eq_true, ite_false] at at_
+        repeat' split at at_
+        all_goals first
+          | exact (Prod.mk.inj (Option.some.inj at_)).1.trans none_
+          | cases at_
+      unfold handlersOf
+      cases has : element.envelope? with
+      | none => rfl
+      | some envelope => simpa [has] using first
+    obtain ⟨stands, ownElement, uncalled, notBody⟩ := owns owned isOwned
+    have goesTo' : CompletesAt ctx.program state element target := by
+      refine goesTo.resolve_right fun ⟨_, loops, _⟩ => ?_
+      simp only [found, Option.bind_some] at notLoop
+      rw [notLoop] at loops; cases loops
+    exact moved_placed listed (placed source kept) (at_ ▸ notBody notLoop) (at_ ▸ stands) (ownElement.trans (congrArg some name.symm))
+      (by rw [(Laws.Compensation.ownedScope_spec owned isOwned).2.1]; rfl) uncalled foundSelf bare goesTo' rfl rfl
+  · have same : SamePlaces state (state.issuePosition.1.retain (inner.map (·.completion)) [made]) := by
+      rw [Laws.State.retain_eq, Laws.State.issuePosition_eq]; exact ⟨rfl, rfl, rfl⟩
+    intro record member
+    rw [same.placed]
+    rw [Laws.State.retain_eq, Laws.State.issuePosition_eq] at member
+    rcases Laws.Compensation.mem_adding member with stayed | new
+    · exact placed record (old stayed)
+    obtain rfl := List.mem_singleton.mp new
+    have lists : ∀ id, record.handler = some id → id ∈ handlersOf element := by
+      intro id carries
+      obtain ⟨other, envelope, found', has, inList⟩ := carried id (retains.2.2.symm.trans carries)
+      cases found.symm.trans found'
+      simpa only [handlersOf, has, Option.map_some, Option.getD_some] using inList
+    rcases goesTo with stands | ⟨isBody, _, holder, at_, own⟩
+    · exact made_placed (subject ▸ found) lists (scope ▸ stands)
+    · exact ⟨element, subject ▸ found, lists, fun _ => ⟨holder, scope ▸ at_, by rw [own, subject, name]⟩, .inl (scope ▸ isBody)⟩
 
 end K5b.Retention
