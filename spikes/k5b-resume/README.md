@@ -63,7 +63,24 @@ Every field of a law record whose statement places work or takes work that was p
 - **Selecting compensation records by the model relation is rejected.** `compensate` would take a covered record only if its subject is also related to the thrower in the IL. Measured is one direction only: each of the 2,323 handlers taken is named by admission's relation for its thrower, in 1,830 compensations that found a record (1,598 on generated models, 232 on the corpus; 2,304 more found none), with a control that fails. That both selections take the same records or groups is not measured, and no Error exit was looked at apart. But `Laws.Compensation.compensate_spec` says that a run takes exactly the covered records, for any trigger, so the theorem would change without a change of behaviour; the equality of both selections is the fact the filter was to avoid; and a gap in the relation would silently skip a compensation. Filtering by the table's subjects is wrong on an admitted run (`compensation-context/late-data-after-completion`: a group without a handler of its own).
 - **No stored field on the retained record.** The subject already determines its static chain, and what is open, the later throw and the record's place after promotion or restoration, is not known when it is made.
 
+## Trial 3: the compensation edge against its consumer
+
+`Edge.lean` (elaborate it like `Resume.lean`; no `sorry`, axioms propext, Classical.choice, Quot.sound) gives the scope tree a separate relation for compensation contexts and proves the removal bridge over it, `mayRemove_of_run`. The bridge's one use, `Bridge.ExposedApart`, asks for `MayRemove`, which already covers a handler begun by a throw the region may remove. `removes_of_run` concludes the stronger `Removes`, which is false for a handler's context below its throw; nothing in `Kernel/` applies it yet.
+
+- `Edge.ordinary` is `EnteredUnder` unchanged, outside a group's context. `edged_of_nested` gives every edge from today's `NestedKey` when no group stands.
+- `Edge.handler` says that a throw lies in the parent scope occurrence, or inside its element, that may begin the handler (`HandlersOf`). It names no run, so it still holds once the run is gone.
+- `Edge.taken`, `member` and `nested` place a group's context, its members' and the groups in it.
+
+Checked on every state the hooks see (1,892 generated program variants; 2,787 corpus programs, with `interruptedScopeEnd = completed` as a second variant): every scope occurrence below another has its edge, and no occurrence, queued begin or queued token lies in a group's context. 57,805 sightings of a handler's context are placed by its throw alone, where the old row is false. Three controls fail. A first run failed on nested loops because the checker took a loop's inner group for an iteration: an iteration stands under the scope occurrence its body owns, an inner group under an unowned one.
+
+Open, and not to be counted as done:
+
+1. The edge's introduction at `beginHandler`: that the throw may begin the selected handler (V for an actual selection) and that it lies there.
+2. **No work in a group's context.** `Edge.ordinary` and the bridge ask it of the parent. `Anchored` does not give it, since the context's own element and its members anchor there. If it takes a premise on every field that places work, it is the hub again. It is the fact `compensation-context-left-busy` rests on (class X).
+3. That no removal is anchored at a group's context (`apart`): a premise of the theorem, neither proved nor run.
+4. Preservation of the edges by removal, renaming and entry.
+
 ## Next
 
-1. The implication for an actual selection only: for a record a registered `compensate` takes, trace its last placement and the prefix of the walk up to its holder. Three cases first: a passed Event Sub-Process with a handler of its own, a restored child (`marked.bpmn`) and a loop's group (`case-esp.bpmn`). It stops if the prefix still needs `StandsAt` for every begun Event or a premise on another feature's producers.
-2. Whether K5b's theorem is proved first for programs without compensation, where `RunsOps.enter` never runs, with the compensation part priced apart. Not decided; the premise would be stated in the theorem, admission unchanged.
+1. Stage one of K5b under the premise that no element of the program compensates (`∀ element ∈ program.elements, ¬ Compensates program element`), stated in the theorem, admission unchanged. The row takes the edges from the start with no group standing. The review's first stop comes first: that no run, handler continuation, handler job, queued compensation or pending resume arises, from the actual dispatch and not from the program alone. Settle keeps completions, retention and their order: records are retained without any throw.
+2. Stage two: the four open points above. The implication for an actual selection has three cases first: a passed Event Sub-Process with a handler of its own, a restored child (`marked.bpmn`) and a loop's group (`case-esp.bpmn`).
