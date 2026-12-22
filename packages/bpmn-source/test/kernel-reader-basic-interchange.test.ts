@@ -281,3 +281,19 @@ test("a source the BPMN 2.0.2 XSD rejects is refused before it is read", async (
   await refused(model(`${annotation}<bpmn:task id="T"/>`), "source.schema", "task");
   await admitted(model(`<bpmn:task id="T"/>${annotation}`));
 });
+
+test("a compensation handler inside a handler Sub-Process is read once, after the handler that holds it", async () => {
+  const compensated = (subject: string, handler: string): string =>
+    `<bpmn:userTask id="${subject}"/><bpmn:boundaryEvent id="B${subject}" attachedToRef="${subject}"><bpmn:compensateEventDefinition id="D${subject}"/></bpmn:boundaryEvent>${handler}`;
+  const linked = (subject: string, handler: string): string =>
+    `<bpmn:association id="A${subject}" associationDirection="One" sourceRef="B${subject}" targetRef="${handler}"/>`;
+  // `Inner` sorts before `Outer`, so its handler's turn comes before that of the Sub-Process holding it.
+  const inner = compensated("Inner", '<bpmn:userTask id="UndoInner" isForCompensation="true"/>');
+  const undoOuter = `<bpmn:subProcess id="UndoOuter" isForCompensation="true"><bpmn:startEvent id="US"/>${inner}<bpmn:sequenceFlow id="U1" sourceRef="US" targetRef="Inner"/>${linked("Inner", "UndoInner")}</bpmn:subProcess>`;
+  const result = await read(model(`<bpmn:startEvent id="S"/>${compensated("Outer", undoOuter)}<bpmn:sequenceFlow id="F1" sourceRef="S" targetRef="Outer"/>${linked("Outer", "UndoOuter")}`));
+  assert.ok(result.kind !== "refused", JSON.stringify(result));
+  type Read = { header: { id: string }; payload: { envelope?: { boundaries?: { id: string }[] } } };
+  const elements = (result.program as unknown as { elements: Record<string, Read>[] }).elements.flatMap((element) => Object.values(element));
+  assert.deepEqual(elements.map((element) => element.header.id), ["S", "Outer", "UndoOuter", "US", "Inner", "UndoInner"]);
+  assert.deepEqual(elements.flatMap((element) => element.payload.envelope?.boundaries ?? []).map((boundary) => boundary.id), ["BOuter", "BInner"]);
+});

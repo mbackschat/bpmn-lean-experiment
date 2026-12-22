@@ -260,6 +260,9 @@ function buildProgramElements(ctx: ReadContext): KernelJson[] {
   });
   const built = normal.map((node) => readNode(ctx, node));
   for (const entry of ctx.compensation) {
+    // A handler inside another handler is among that handler's descendants, as its subject's boundary is, and is built with
+    // them; building it here too would list both twice, which admission refuses as malformed (`il.reference`).
+    if (inHandler.has(entry.handler)) continue;
     const handler = ctx.nodes.get(entry.handler);
     if (handler !== undefined) built.push(readNode(ctx, handler));
     built.push(...handlerDescendants(ctx, entry.handler).map((node) => readNode(ctx, node)));
