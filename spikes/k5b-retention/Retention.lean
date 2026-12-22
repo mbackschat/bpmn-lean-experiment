@@ -764,11 +764,12 @@ theorem completed_forest {ctx : Ctx} {occurrence : Occurrence} {state after : St
 /-! ## What entering, clearing and leaving keep -/
 
 /-- What `Placed` reads of a state at the one scope occurrence `scope` a record stands in: its entry, its instance slot,
-and the occurrence that owns it. -/
+and the role of the occurrence that owns it. -/
 structure SameAt (s t : State) (scope : ScopeOccurrenceId) : Prop where
   entry : t.scopeMap[scope]? = s.scopeMap[scope]?
   instance_ : t.slots.instances[scope]? = s.slots.instances[scope]?
-  owner : ∀ holder id, s.scopeOf? scope = some holder → holder.occurrence = some id → t.occurrence? id = s.occurrence? id
+  owner : ∀ holder id, s.scopeOf? scope = some holder → holder.occurrence = some id →
+    (t.occurrence? id).map (·.role) = (s.occurrence? id).map (·.role)
 
 /-- A record's place is kept where its own scope occurrence is, whatever else changed. -/
 theorem SameAt.placed {s t : State} {record : Compensable} (same : SameAt s t record.scope)
@@ -780,9 +781,15 @@ theorem SameAt.placed {s t : State} {record : Compensable} (same : SameAt s t re
     rw [entry]
     constructor
     · rintro ⟨holder, id, body, at_, owns, found, role⟩
-      exact ⟨holder, id, body, at_, owns, same.owner holder id at_ owns ▸ found, role⟩
+      have kept := same.owner holder id at_ owns
+      rw [found, Option.map_some] at kept
+      obtain ⟨other, there, sameRole⟩ := Option.map_eq_some_iff.mp kept.symm
+      exact ⟨holder, id, other, at_, owns, there, sameRole.trans role⟩
     · rintro ⟨holder, id, body, at_, owns, found, role⟩
-      exact ⟨holder, id, body, at_, owns, (same.owner holder id at_ owns).trans found, role⟩
+      have kept := same.owner holder id at_ owns
+      rw [found, Option.map_some] at kept
+      obtain ⟨other, there, sameRole⟩ := Option.map_eq_some_iff.mp kept
+      exact ⟨holder, id, other, at_, owns, there, sameRole.trans role⟩
   have declared : declaredAt program t record.scope = declaredAt program s record.scope := by
     simp only [declaredAt, same.entry, same.instance_]
   have context : HandlerContext program t record.scope ↔ HandlerContext program s record.scope := by
@@ -1241,7 +1248,7 @@ theorem begin_retains {less : Nat} (listed : Listed ctx.program)
           simp only at map
           rw [map]; exact formed.distinct.occurrencesKeyed
         rw [Laws.State.occurrence?_of_mem keyedS there]
-        exact Laws.State.occurrence?_of_mem after.distinct.occurrencesKeyed (occurrences _ there)
+        exact congrArg (Option.map (·.role)) (Laws.State.occurrence?_of_mem after.distinct.occurrencesKeyed (occurrences _ there))
       · have holder : ({ v with draft := { v.draft with writes := v.draft.writes ++ facts } } : State).scopeOf? context =
             some (ScopeOccurrence.mk context (some handler) (.fresh s.issuing (s.issueNext + 1)) none none false) := by
           rw [Laws.State.scopeOf?_def]
@@ -1620,5 +1627,78 @@ theorem Retention.commit {schedule : BranchSchedule} {start state after : State}
       (kept.pending old oldIn was (Laws.State.Keyed.mem_values_iff.mpr ⟨at_, wasFound⟩))
 
 end Commit
+
+/-! ## Retention at every other step
+
+Outside the compensation hooks and the commit, a state's scope occurrences change only where one is entered
+(`enterScope`, `enterCalled`), cleared (`clearInside`) or left (`leaveScope`, `removeOccurrence`). Every other operation
+leaves them, the instance slots and the compensation slot as they are, and `Retention.framed` covers it. -/
+
+section Elsewhere
+
+variable {s t : State}
+
+/-- **A step between well-formed states that keeps the scope occurrences and the slots R reads keeps `Retention`**,
+whatever it reserves, begins, withdraws or queues, where an occurrence that stands in both keeps its role. -/
+theorem Retention.framed (kept : Retention program s) (before : Laws.State.WellFormed program s)
+    (after : Laws.State.WellFormed program t) (scopes : t.scopeMap = s.scopeMap)
+    (instances : t.slots.instances = s.slots.instances)
+    (retained : t.slots.compensation.retained = s.slots.compensation.retained)
+    (runs : ∀ run ∈ t.slots.compensation.runs, run ∈ s.slots.compensation.runs)
+    (roles : ∀ was ∈ s.occurrences, ∀ now ∈ t.occurrences, now.id = was.id → now.role = was.role) : Retention program t := by
+  refine ⟨fun record inside => ?_, fun run inside => kept.pending run (runs run inside)⟩
+  have old := kept.retained record (retained ▸ inside)
+  refine ⟨SameAt.placed (s := s) ⟨by rw [scopes], by rw [instances], fun holder id at_ owns => ?_⟩ old.1, old.2⟩
+  have there := (Laws.State.scopeOf?_some at_).1
+  obtain ⟨was, wasIn, named, _⟩ := before.owned.scopeOwners holder there id owns
+  obtain ⟨now, nowIn, named', _⟩ := after.owned.scopeOwners holder
+    (by rw [Laws.State.scopes_eq, scopes, ← Laws.State.scopes_eq]; exact there) id owns
+  have at_was := Laws.State.occurrence?_of_mem before.distinct.occurrencesKeyed wasIn
+  have at_now := Laws.State.occurrence?_of_mem after.distinct.occurrencesKeyed nowIn
+  rw [named] at at_was
+  rw [named'] at at_now
+  rw [at_was, at_now, Option.map_some, Option.map_some, roles was wasIn now nowIn (named'.trans named.symm)]
+
+/-- **Entering a called instance keeps `Retention`** (`State.enterCalled`): its root and its instance slot are fresh. -/
+theorem Retention.enterCalled (kept : Retention program s) (formed : Laws.State.WellFormed program s) (called : Program)
+    (call : Occurrence) (variables : List (String × Value)) (definition : DefinitionRef) (businessKey : Option String) :
+    Retention program (s.enterCalled called call variables definition businessKey).1 := by
+  rw [Laws.State.enterCalled_eq]
+  refine ⟨fun record inside => ?_, fun run inside => kept.pending run inside⟩
+  have old := kept.retained record inside
+  obtain ⟨entry, there, same⟩ := List.mem_map.mp old.1.stands
+  have apart : call.scope.child call.element (.fresh s.issuing s.issueNext) ≠ record.scope := fun taken =>
+    Laws.State.scopes_fresh formed entry there (same.trans taken.symm)
+  refine ⟨SameAt.placed (s := s) ⟨?_, ?_, fun _ _ _ _ => rfl⟩ old.1, old.2⟩ <;>
+  · simp only []
+    rw [Std.ExtTreeMap.getElem?_insert, ite_eq_right (by simpa [Std.LawfulEqCmp.compare_eq_iff_eq] using apart)]
+
+/-- **Removing an occurrence keeps `Retention`** (`State.removeOccurrence`): the scope occurrences it owns are left with
+their records, and no other one names it as its owner. -/
+theorem Retention.removeOccurrence {le : Issue → Issue → Bool} (kept : Retention program s)
+    (formed : Laws.State.WellFormed program s) (id : OccurrenceId) : Retention program (s.removeOccurrence le id) := by
+  refine Laws.State.removeOccurrence_kept formed (P := Retention program) (fun t entry formed member owns kept => ?_)
+    (fun u v aligned kept => ?_) (fun t _ unowned kept => ?_) kept
+  · obtain ⟨owner, present, named, _⟩ := formed.owned.scopeOwners entry member id owns
+    have link := formed.ownedBelow entry member owner present (owns.trans (congrArg some named.symm))
+    exact kept.leaveScope formed (Laws.State.leaveChild_wellFormed formed member link).1
+  · obtain ⟨_, _, rfl⟩ := aligned
+    exact kept.unmoved rfl rfl rfl
+  · rw [Laws.State.withoutRecord_eq]
+    refine ⟨fun record inside => ?_, fun run inside => kept.pending run inside⟩
+    have old := kept.retained record inside
+    refine ⟨SameAt.placed (s := t) ⟨rfl, rfl, fun holder other at_ owns => ?_⟩ old.1, old.2⟩
+    have apart : id ≠ other := fun same => unowned holder (Laws.State.scopeOf?_some at_).1 (same ▸ owns)
+    simp only [Laws.State.occurrence?_def]
+    rw [Std.ExtTreeMap.getElem?_erase, ite_eq_right (by simpa [Std.LawfulEqCmp.compare_eq_iff_eq] using apart)]
+
+/-- A fresh instance retains nothing and runs no compensation. -/
+theorem Retention.initial (instanceId : String) (variables : List (String × Value)) (businessKey : Option String) :
+    Retention program (State.initial instanceId variables businessKey) :=
+  ⟨fun record inside => by
+    obtain ⟨_, found⟩ := Laws.State.Keyed.mem_values_iff.mp inside
+    simp [State.initial] at found, fun run inside => by simp [State.initial, Compensations.runs] at inside⟩
+
+end Elsewhere
 
 end K5b.Retention
