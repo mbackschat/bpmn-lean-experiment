@@ -485,16 +485,16 @@ which an invariant over the queued begins reads to place the begun occurrence am
 stands (`ReleaseStands`). -/
 def BeginOrigin (pick : Pick) (inv : Program → State → Prop) (program : Program) (state : State)
     (request : BeginRequest) : Prop :=
-  (request.continuation = .flow ∧ request.reserved = none ∧ FreshSource inv program state request) ∨
+  (request.continuation = .flow ∧ request.reserved = none ∧ request.inner = none ∧ FreshSource inv program state request) ∨
     ∃ queue, inv program queue ∧ Dequeued pick program queue request state ∧ ReleaseStands state request
 
 /-- An origin from states that keep `inv` is one from states that keep what `inv` implies of the same program. -/
 theorem BeginOrigin.mono {pick : Pick} {inv weaker : Program → State → Prop} {program : Program}
     (implies : ∀ s, inv program s → weaker program s) {state : State} {request : BeginRequest}
     (origin : BeginOrigin pick inv program state request) : BeginOrigin pick weaker program state request := by
-  rcases origin with ⟨flows, fresh, (⟨flow, source, target, taken⟩ | started)⟩ | ⟨queue, held, dequeued, acting⟩
-  · exact .inl ⟨flows, fresh, .inl ⟨flow, source, target, taken.mono (implies ·)⟩⟩
-  · exact .inl ⟨flows, fresh, .inr started⟩
+  rcases origin with ⟨flows, fresh, bare, (⟨flow, source, target, taken⟩ | started)⟩ | ⟨queue, held, dequeued, acting⟩
+  · exact .inl ⟨flows, fresh, bare, .inl ⟨flow, source, target, taken.mono (implies ·)⟩⟩
+  · exact .inl ⟨flows, fresh, bare, .inr started⟩
   · exact .inr ⟨queue, implies _ held, dequeued, acting⟩
 
 /-- An origin under any pick is one under `free`. -/
@@ -703,11 +703,12 @@ theorem BeginFrame.entered {before after : State} (frame : BeginFrame before aft
 /-- A frame keeps a start reservation beginnable and unclaimed where it lies: an occurrence of its identity after the
 frame stood before it, since the reservation was issued. -/
 theorem BeginFrame.ready {before after : State} (frame : BeginFrame before after) {scope placed : ScopeOccurrenceId}
-    {inner : Option OccurrenceId}
+    {inner : Option OccurrenceId} {program : Program} {element : ElementId}
     (ready : ∀ id ∈ inner.toList, Laws.State.Beginnable before scope id ∧ Laws.State.Unclaimed before id ∧
-      ∀ found ∈ before.occurrences, found.id = id → found.scope = placed) :
+      ∀ found ∈ before.occurrences, found.id = id → found.scope = placed ∧ Laws.State.StartsUnder program found.element element) :
     ∀ id ∈ inner.toList, Laws.State.Beginnable after scope id ∧ Laws.State.Unclaimed after id ∧
-      ∀ found ∈ after.occurrences, found.id = id → found.scope = placed := fun id inside => by
+      ∀ found ∈ after.occurrences, found.id = id → found.scope = placed ∧ Laws.State.StartsUnder program found.element element :=
+    fun id inside => by
   obtain ⟨beginnable, free, lies⟩ := ready id inside
   obtain ⟨kept, unclaimed⟩ := frame.claimable scope id beginnable free
   exact ⟨kept, unclaimed, fun found present same =>
@@ -784,18 +785,21 @@ structure HookContract (hooks : Hooks) (hookWrites : PipelineWrites) (inv : Prog
   enterSubProcess : ∀ ctx header payload occurrence entry state after result, inv ctx.program state →
     occurrence ∈ state.occurrences → occurrence.begun = true → header.id = occurrence.element →
     (∀ id ∈ entry.inner.toList, Laws.State.Beginnable state occurrence.scope id ∧ Laws.State.Unclaimed state id ∧
-      ∀ found ∈ state.occurrences, found.id = id → found.scope = occurrence.scope) →
+      ∀ found ∈ state.occurrences, found.id = id → found.scope = occurrence.scope ∧
+        Laws.State.StartsUnder ctx.program found.element occurrence.element) →
     hooks.enterSubProcess ctx header payload occurrence entry state = .ok (after, result) →
     inv ctx.program after ∧ ∀ scope, result = some scope → occurrence ∈ after.occurrences ∧
       ScopeStands after occurrence.scope ∧ ScopeEntered after occurrence scope ∧
       ∀ id ∈ entry.inner.toList, Laws.State.Beginnable after scope id ∧ Laws.State.Unclaimed after id ∧
-        ∀ found ∈ after.occurrences, found.id = id → found.scope = occurrence.scope
+        ∀ found ∈ after.occurrences, found.id = id → found.scope = occurrence.scope ∧
+          Laws.State.StartsUnder ctx.program found.element occurrence.element
   /-- A Scope's behaviour gets the scope occurrence its entry entered (`ScopeEntered`) and the start reservation still
   beginnable in it and unclaimed, as the begin's stages since kept them (`BeginFrame`). -/
   behaveSubProcess : ∀ ctx header payload occurrence entry scope state after, inv ctx.program state →
     header.id = occurrence.element → ScopeEntered state occurrence scope →
     (∀ id ∈ entry.inner.toList, Laws.State.Beginnable state scope id ∧ Laws.State.Unclaimed state id ∧
-      ∀ found ∈ state.occurrences, found.id = id → found.scope = occurrence.scope) →
+      ∀ found ∈ state.occurrences, found.id = id → found.scope = occurrence.scope ∧
+        Laws.State.StartsUnder ctx.program found.element occurrence.element) →
     hooks.behaveSubProcess ctx header payload entry scope state = .ok after → inv ctx.program after
   /-- The opening, inside a begin (R-69's stage 2), of what a begun occurrence's element and entry leave it to open: anchored
   by the begun host and the scope occurrence it entered, both standing, never by a queued opening; it keeps the begin's
@@ -1106,7 +1110,8 @@ structure BodyPhases (inv : Program → State → Prop) (pick : Pick := .free) :
         (state.beginOccurrence request role sourceType).2.scope id ∧
       Laws.State.Unclaimed (state.beginOccurrence request role sourceType).1 id ∧
       ∀ found ∈ (state.beginOccurrence request role sourceType).1.occurrences, found.id = id →
-        found.scope = (state.beginOccurrence request role sourceType).2.scope
+        found.scope = (state.beginOccurrence request role sourceType).2.scope ∧
+          Laws.State.StartsUnder program found.element (state.beginOccurrence request role sourceType).2.element
   /-- `State.reserve` for `Signal.occur`, in a scope occurrence that stands, of an element the signal reserved in a
   state that kept `inv`, taken off a queue that kept it; nothing queued names the reservation. -/
   reserve : ∀ program state element scope, inv program state → ScopeStands state scope →

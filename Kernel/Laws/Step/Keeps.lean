@@ -276,7 +276,8 @@ theorem beginScope_keeps (contract : HookContract hooks hookWrites inv) (phases 
     (holds : inv ctx.program state) (member : occurrence ∈ state.occurrences) (begun : occurrence.begun = true)
     (named : header.id = occurrence.element)
     (inner : ∀ id ∈ entry.inner.toList, Laws.State.Beginnable state occurrence.scope id ∧ Laws.State.Unclaimed state id ∧
-      ∀ found ∈ state.occurrences, found.id = id → found.scope = occurrence.scope)
+      ∀ found ∈ state.occurrences, found.id = id → found.scope = occurrence.scope ∧
+        Laws.State.StartsUnder ctx.program found.element occurrence.element)
     (ran : runStages hooks ctx occurrence (scopeEntry hooks ctx header payload occurrence entry writes) state = .ok after) : inv ctx.program after := by
   obtain ⟨written, _, entering, stages⟩ := runStages_ok ran
   obtain ⟨entered, scope?, entry_, rest⟩ := scopeEntry_ok entering
@@ -341,7 +342,8 @@ theorem dispatch_keeps (contract : HookContract hooks hookWrites inv) (phases : 
     {state after : State} (holds : inv ctx.program state) (member : occurrence ∈ state.occurrences)
     (begun : occurrence.begun = true) (standing : ScopeStands state occurrence.scope) (inner : ∀ id ∈ entry.inner.toList,
       Laws.State.Beginnable state occurrence.scope id ∧ Laws.State.Unclaimed state id ∧
-        ∀ found ∈ state.occurrences, found.id = id → found.scope = occurrence.scope)
+        ∀ found ∈ state.occurrences, found.id = id → found.scope = occurrence.scope ∧
+        Laws.State.StartsUnder ctx.program found.element occurrence.element)
     (bodied : occurrence.role = .multiInstanceBody →
       (((ctx.program.element? occurrence.element).bind (·.envelope?)).bind (·.multiInstance)).isSome = true)
     (newest : state.draft.started.getLast?.map (·.occurrence) = some (Laws.State.key state occurrence))
@@ -1005,7 +1007,7 @@ theorem beginRoot_keeps (contract : HookContract hooks hookWrites inv) (phases :
     rcases finished with rfl | begun
     · rw [markOffered_ran]; exact phases.offered _ _ _ evaluatedHolds
     · exact begin_keeps contract phases facts evaluatedHolds admitted_fresh
-        (.inl ⟨rfl, rfl, .inr ⟨rfl, rfl, rootStart?_declared rooted⟩⟩) begun
+        (.inl ⟨rfl, rfl, rfl, .inr ⟨rfl, rfl, rootStart?_declared rooted⟩⟩) begun
 
 /-- A flow token's arrival keeps `inv`: its take ends it, or it goes on to the target's job or begin from a state in
 which the take kept the token's taking (`TakenFlow`). -/
@@ -1020,7 +1022,7 @@ theorem arrive_keeps (contract : HookContract hooks hookWrites inv) (phases : Bo
   · exact contract.standBefore _ _ _ _ _ _ kept stands (fun _ same => by cases same; exact ends) opened
   · have moved := frame going
     exact begin_keeps contract phases facts kept admitted_fresh
-      (.inl ⟨rfl, rfl, .inl ⟨flow, source, ⟨ends, rfl⟩, present.step moved.scopes moved.slots⟩⟩) begun
+      (.inl ⟨rfl, rfl, rfl, .inl ⟨flow, source, ⟨ends, rfl⟩, present.step moved.scopes moved.slots⟩⟩) begun
 
 /-- A moved token's micro-step concludes from a state that keeps `inv` and a side invariant, each under the unit as the
 issuer, the token taken under `pick`. -/

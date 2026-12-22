@@ -119,6 +119,40 @@ theorem begin_entry {state : State} (formed : WellFormed program state) (request
         occurrence.scope = (state.beginOccurrence request role sourceType).2.scope :=
   (beginOccurrence_begins (state := state) request (fun _ => formed.distinct.occurrencesKeyed) role sourceType).entry formed.issuer stands nodup admitted placed fits
 
+/-- The Event Sub-Process start reservation a begin names is, after the begin, of a start under the begun occurrence's
+element: it stood before (it stays unbegun, `begin_entry`), and the begin names no reservation of its own
+(`InnerStarted`), so it begins a fresh occurrence of its element (`beginOccurrence_fresh`). -/
+theorem begin_innerStarted {state : State} (formed : WellFormed program state) (request : BeginRequest)
+    (role : ActivationRole) (sourceType : String) (stands : request.scope ∈ scopeIds state) (nodup : (names request).Nodup)
+    (admitted : ∀ id ∈ names request, Startable state request.scope id ∧ Unclaimed state id)
+    (placed : InnerPlaced state request) (fits : ∀ id ∈ names request, NamedFits state request id)
+    (started : InnerStarted program state request) :
+    ∀ id ∈ request.inner.toList, ∀ found ∈ (state.beginOccurrence request role sourceType).1.occurrences, found.id = id →
+      StartsUnder program found.element (state.beginOccurrence request role sourceType).2.element := by
+  intro id inside found member same
+  have begins := beginOccurrence_begins (state := state) request (fun _ => formed.distinct.occurrencesKeyed) role sourceType
+  have unbegun := ((begin_entry formed request role sourceType stands nodup admitted placed fits id inside).1.1.2
+    found member same).1
+  rcases begins.mem_occurrences member with old | rfl
+  · obtain ⟨fresh, under⟩ := started id inside found old same
+    rw [(beginOccurrence_fresh fresh).1]
+    exact under
+  · rw [begins.isBegun] at unbegun
+    cases unbegun
+
+/-- A queued begin taken off the signals keeps what its Event Sub-Process start reservation is of. -/
+theorem innerStarted_signal {state : State} (formed : WellFormed program state) {request : BeginRequest} {unit : UnitKey}
+    (found : state.queuedSignals[unit]? = some (.begin request)) :
+    InnerStarted program { state with queuedSignals := state.queuedSignals.erase unit } request :=
+  formed.innerStarted request (.inl (mem_allSignals_of found))
+
+/-- A queued deferred begin taken off its queue keeps what its Event Sub-Process start reservation is of. -/
+theorem innerStarted_token {state : State} (formed : WellFormed program state) {request : BeginRequest} {unit : UnitKey}
+    (found : state.queuedTokens[unit]? = some (.begin request)) : InnerStarted program (state.takeToken unit) request := by
+  have started := formed.innerStarted request (.inr (mem_allQueuedTokens_of found))
+  rw [takeToken_eq]
+  exact started
+
 /-- A reservation in a scope occurrence that stands, which nothing queued names. -/
 theorem reserve_wellFormed {state : State} (formed : WellFormed program state) (element : ElementId)
     (scope : ScopeOccurrenceId) (stands : scope ∈ scopeIds state) :

@@ -41,7 +41,7 @@ queued begin, or a root-process element in the root, which holds no element. -/
 theorem origin_placed {pick : Pick} {program : Program} {state : State} {request : BeginRequest}
     (holds : NestedInv program state) (origin : BeginOrigin pick NestedInv program state request) :
     BeginPlaced program state request := by
-  rcases origin with ⟨_, unreserved, fresh⟩ | ⟨queue, held, dequeued, -⟩
+  rcases origin with ⟨_, unreserved, -, fresh⟩ | ⟨queue, held, dequeued, -⟩
   · have reserved : ∀ o ∈ state.occurrences, request.reserved = some o.id → o.element = request.element :=
       fun _ _ named => by rw [unreserved] at named; cases named
     rcases fresh with fromFlow | ⟨rooted, _, top⟩

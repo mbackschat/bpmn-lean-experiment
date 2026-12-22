@@ -244,7 +244,7 @@ the reservation (`Beginnable`). -/
 theorem clearInside_inner {s : State} (formed : WellFormed program s) {occurrence : Occurrence}
     (member : occurrence ∈ s.occurrences) (begun : occurrence.begun = true) {inner : Option OccurrenceId}
     (ready : ∀ id ∈ inner.toList, Beginnable s occurrence.scope id ∧ Unclaimed s id ∧
-      ∀ found ∈ s.occurrences, found.id = id → found.scope = occurrence.scope) :
+      ∀ found ∈ s.occurrences, found.id = id → found.scope = occurrence.scope ∧ StartsUnder program found.element occurrence.element) :
     WellFormed program (s.clearInside le occurrence.scope (occurrence.id :: inner.toList)) ∧
       occurrence ∈ (s.clearInside le occurrence.scope (occurrence.id :: inner.toList)).occurrences ∧
       Claimable (s.clearInside le occurrence.scope (occurrence.id :: inner.toList)) occurrence.scope inner := by
@@ -273,7 +273,7 @@ theorem clearInside_inner {s : State} (formed : WellFormed program s) {occurrenc
     rcases List.mem_cons.mp named with same | innerId
     · rw [nodup_map_eq formed.distinct.occurrences inside member same]
       exact notStrict
-    · rw [(ready found.id innerId).2.2 found inside rfl]
+    · rw [((ready found.id innerId).2.2 found inside rfl).1]
       exact notStrict
   have attached : ∀ item ∈ itemList s.openItems,
       (¬ Within s item.scope occurrence.scope ∨ item.id.occurrence ∈ occurrence.id :: inner.toList) → ∀ host,

@@ -151,7 +151,8 @@ structure ScopesOps (program : Program) (inv : State → Prop) : Prop where
   clear : ∀ le state occurrence (inner : Option OccurrenceId), inv state → occurrence ∈ state.occurrences →
     occurrence.begun = true →
     (∀ id ∈ inner.toList, Laws.State.Beginnable state occurrence.scope id ∧ Laws.State.Unclaimed state id ∧
-      ∀ found ∈ state.occurrences, found.id = id → found.scope = occurrence.scope) →
+      ∀ found ∈ state.occurrences, found.id = id → found.scope = occurrence.scope ∧
+        Laws.State.StartsUnder program found.element occurrence.element) →
     inv (state.clearInside le occurrence.scope (occurrence.id :: inner.toList)) ∧
       occurrence ∈ (state.clearInside le occurrence.scope (occurrence.id :: inner.toList)).occurrences ∧
       ∀ id ∈ inner.toList,
@@ -302,11 +303,13 @@ theorem implicitStart_children {ctx : Ctx} {scope : ElementId} {begun : List Ele
     · cases stepped
 
 /-- Disarming keeps an Event Sub-Process start's reservation claimable where it lies. -/
-theorem disarm_ready {state : State} {scope : ScopeOccurrenceId} {inner : Option OccurrenceId} (host : OccurrenceId)
+theorem disarm_ready {state : State} {scope : ScopeOccurrenceId} {inner : Option OccurrenceId} {program : Program}
+    {element : ElementId} (host : OccurrenceId)
     (ready : ∀ id ∈ inner.toList, Laws.State.Beginnable state scope id ∧ Laws.State.Unclaimed state id ∧
-      ∀ found ∈ state.occurrences, found.id = id → found.scope = scope) :
+      ∀ found ∈ state.occurrences, found.id = id → found.scope = scope ∧ Laws.State.StartsUnder program found.element element) :
     ∀ id ∈ inner.toList, Laws.State.Beginnable (state.disarm host) scope id ∧ Laws.State.Unclaimed (state.disarm host) id ∧
-      ∀ found ∈ (state.disarm host).occurrences, found.id = id → found.scope = scope := by
+      ∀ found ∈ (state.disarm host).occurrences, found.id = id → found.scope = scope ∧
+        Laws.State.StartsUnder program found.element element := by
   intro id inner_
   obtain ⟨⟨⟨issued, facts⟩, unstaged⟩, unclaimed, lies⟩ := ready id inner_
   have sub := Laws.State.disarm_occurrences state host
@@ -326,11 +329,13 @@ theorem withdrawHost_keeps {inv : State → Prop} {program : Program} (ops : Sco
     {scope : ScopeOccurrenceId} {occurrence : Occurrence} {inner : Option OccurrenceId} (holds : inv state)
     (member : occurrence ∈ state.occurrences) (begun : occurrence.begun = true)
     (ready : ∀ id ∈ inner.toList, Laws.State.Beginnable state occurrence.scope id ∧ Laws.State.Unclaimed state id ∧
-      ∀ found ∈ state.occurrences, found.id = id → found.scope = occurrence.scope) :
+      ∀ found ∈ state.occurrences, found.id = id → found.scope = occurrence.scope ∧
+        Laws.State.StartsUnder program found.element occurrence.element) :
     inv (state.withdrawHost scope) ∧ occurrence ∈ (state.withdrawHost scope).occurrences ∧
       (∀ id ∈ inner.toList, Laws.State.Beginnable (state.withdrawHost scope) occurrence.scope id ∧
         Laws.State.Unclaimed (state.withdrawHost scope) id ∧
-        ∀ found ∈ (state.withdrawHost scope).occurrences, found.id = id → found.scope = occurrence.scope) ∧
+        ∀ found ∈ (state.withdrawHost scope).occurrences, found.id = id → found.scope = occurrence.scope ∧
+          Laws.State.StartsUnder program found.element occurrence.element) ∧
       (state.withdrawHost scope).occurrences.Sublist state.occurrences := by
   rcases Laws.State.withdrawHost_cases state scope with same | ⟨host, same⟩ <;> rw [same]
   · exact ⟨holds, member, ready, .refl _⟩
@@ -340,12 +345,14 @@ theorem withdrawHost_keeps {inv : State → Prop} {program : Program} (ops : Sco
 /-- What the entry of a Scope's occurrence leaves when it proceeds: the occurrence stands, and the scope occurrence it
 entered stands, owned by it, of its element, directly below its scope occurrence and no called root, with its start
 Event's reservation beginnable there, unclaimed and lying where the occurrence began. -/
-def Entered (state : State) (occurrence : Occurrence) (inner : Option OccurrenceId) (scope : ScopeOccurrenceId) : Prop :=
+def Entered (program : Program) (state : State) (occurrence : Occurrence) (inner : Option OccurrenceId)
+    (scope : ScopeOccurrenceId) : Prop :=
   occurrence ∈ state.occurrences ∧
     (∃ entry ∈ state.scopes, entry.id = scope ∧ entry.occurrence = some occurrence.id ∧
       entry.element = some occurrence.element ∧ entry.parent = some occurrence.scope ∧ entry.calledInstance = none) ∧
     ∀ id ∈ inner.toList, Laws.State.Beginnable state scope id ∧ Laws.State.Unclaimed state id ∧
-      ∀ found ∈ state.occurrences, found.id = id → found.scope = occurrence.scope
+      ∀ found ∈ state.occurrences, found.id = id → found.scope = occurrence.scope ∧
+        Laws.State.StartsUnder program found.element occurrence.element
 
 /-- Entering a Scope keeps `inv`; one that proceeds leaves it `Entered`. -/
 theorem enter_keeps {inv : State → Prop} {ctx : Ctx} (ops : ScopesOps ctx.program inv) {header : Header}
@@ -354,11 +361,12 @@ theorem enter_keeps {inv : State → Prop} {ctx : Ctx} (ops : ScopesOps ctx.prog
     (member : occurrence ∈ state.occurrences) (begun : occurrence.begun = true) (named : header.id = occurrence.element)
     (claimable : ∀ id ∈ inner.toList, Laws.State.Beginnable state occurrence.scope id ∧
       Laws.State.Unclaimed state id)
-    (lies : ∀ found ∈ state.occurrences, found.id ∈ inner.toList → found.scope = occurrence.scope)
+    (lies : ∀ found ∈ state.occurrences, found.id ∈ inner.toList → found.scope = occurrence.scope ∧
+      Laws.State.StartsUnder ctx.program found.element occurrence.element)
     {unavailable : Except Failure (State × Option ScopeOccurrenceId)}
     (unavailableKeeps : ∀ after result, unavailable = .ok (after, result) → inv after ∧ result = none)
     (ran : Feature.Scopes.enter ctx header payload occurrence unavailable state = .ok (after, result)) :
-    inv after ∧ ∀ scope, result = some scope → Entered after occurrence inner scope := by
+    inv after ∧ ∀ scope, result = some scope → Entered ctx.program after occurrence inner scope := by
   unfold Feature.Scopes.enter at ran
   simp only [bind, Except.bind] at ran
   split at ran
@@ -450,12 +458,14 @@ theorem enterSubProcess_keeps {inv : State → Prop} {ctx : Ctx} (ops : ScopesOp
     {result : Option ScopeOccurrenceId} (holds : inv state)
     (member : occurrence ∈ state.occurrences) (begun : occurrence.begun = true) (named : header.id = occurrence.element)
     (ready : ∀ id ∈ entry.inner.toList, Laws.State.Beginnable state occurrence.scope id ∧
-      Laws.State.Unclaimed state id ∧ ∀ found ∈ state.occurrences, found.id = id → found.scope = occurrence.scope)
+      Laws.State.Unclaimed state id ∧ ∀ found ∈ state.occurrences, found.id = id → found.scope = occurrence.scope ∧
+        Laws.State.StartsUnder ctx.program found.element occurrence.element)
     (ran : Feature.Scopes.enterSubProcess ctx header payload occurrence entry state = .ok (after, result)) :
-    inv after ∧ ∀ scope, result = some scope → Entered after occurrence entry.inner scope := by
+    inv after ∧ ∀ scope, result = some scope → Entered ctx.program after occurrence entry.inner scope := by
   have claimable : ∀ id ∈ entry.inner.toList, Laws.State.Beginnable state occurrence.scope id ∧
       Laws.State.Unclaimed state id := fun id inner => ⟨(ready id inner).1, (ready id inner).2.1⟩
-  have lies : ∀ found ∈ state.occurrences, found.id ∈ entry.inner.toList → found.scope = occurrence.scope :=
+  have lies : ∀ found ∈ state.occurrences, found.id ∈ entry.inner.toList → found.scope = occurrence.scope ∧
+      Laws.State.StartsUnder ctx.program found.element occurrence.element :=
     fun found inside reserved => (ready found.id reserved).2.2 found inside rfl
   have held : ∀ (after : State) (result : Option ScopeOccurrenceId),
       (Except.ok (state.hold occurrence, none) : Except Failure (State × Option ScopeOccurrenceId)) = .ok (after, result) →
@@ -511,7 +521,8 @@ theorem behaveSubProcess_keeps {inv : State → Prop} {ctx : Ctx} (ops : ScopesO
     (entered : ∃ opened ∈ state.scopes, opened.id = scope ∧ opened.occurrence = some occurrence.id ∧
       opened.element = some occurrence.element ∧ opened.parent = some occurrence.scope ∧ opened.calledInstance = none)
     (ready : ∀ id ∈ entry.inner.toList, Laws.State.Beginnable state scope id ∧ Laws.State.Unclaimed state id ∧
-      ∀ found ∈ state.occurrences, found.id = id → found.scope = occurrence.scope)
+      ∀ found ∈ state.occurrences, found.id = id → found.scope = occurrence.scope ∧
+        Laws.State.StartsUnder ctx.program found.element occurrence.element)
     (ran : Feature.Scopes.behaveSubProcess ctx header payload entry scope state = .ok after) : inv after := by
   obtain ⟨opened, member, same, ⟨isOwned, element_, parent, uncalled⟩⟩ := entered
   have stands : scope ∈ Laws.State.scopeIds state := List.mem_map.mpr ⟨opened, member, same⟩
@@ -529,7 +540,7 @@ theorem behaveSubProcess_keeps {inv : State → Prop} {ctx : Ctx} (ops : ScopesO
       cases entry.inner <;> simp
     · rw [names]
       exact fun id inside => ⟨(ready id inside).1, (ready id inside).2.1⟩
-    · rw [(ready found.id (by simp [show entry.inner = some found.id from held])).2.2 found found_ rfl]
+    · rw [((ready found.id (by simp [show entry.inner = some found.id from held])).2.2 found found_ rfl).1]
       exact parent
   · split at ran
     · cases ran

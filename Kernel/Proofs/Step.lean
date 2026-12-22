@@ -185,10 +185,21 @@ theorem bodyPhases : Laws.Step.BodyPhases Laws.State.WellFormed :=
     endInstance := fun _ le _ _ _ formed recorded => by
       rw [Laws.Step.endInstance_eq]
       exact Laws.State.endInstance_wellFormed formed recorded
-    begin := fun _ _ request role sourceType formed stands admitted roled bodied assigned _ =>
+    begin := fun _ _ request role sourceType formed stands admitted roled bodied assigned origin =>
+      -- What its Event Sub-Process start reservation is of, read off where the request was taken (`BeginOrigin`).
+      have started : Laws.State.InnerStarted _ _ request := by
+        rcases origin with ⟨_, _, bare, _⟩ | ⟨queue, held, dequeued, _⟩
+        · exact Laws.State.InnerStarted.none bare
+        · rcases dequeued.queued with ⟨unit, found, rfl⟩ | ⟨unit, found, rfl⟩
+          · exact Laws.State.innerStarted_signal held found
+          · exact Laws.State.innerStarted_token held found
       ⟨Laws.State.begin_wellFormed formed request role sourceType (mem stands) admitted.2.1 (fun e => .inl (roled e)) bodied admitted.2.2.2.1,
-        Laws.State.begin_entry formed request role sourceType (mem stands) admitted.1 admitted.2.1
-          admitted.2.2.1 admitted.2.2.2.2⟩
+        fun id inside =>
+          have entry := Laws.State.begin_entry formed request role sourceType (mem stands) admitted.1 admitted.2.1
+            admitted.2.2.1 admitted.2.2.2.2 id inside
+          ⟨entry.1, entry.2.1, fun found member same => ⟨entry.2.2 found member same,
+            Laws.State.begin_innerStarted formed request role sourceType (mem stands) admitted.1 admitted.2.1
+              admitted.2.2.1 admitted.2.2.2.2 started id inside found member same⟩⟩⟩
     reserve := fun _ _ element scope formed stands _ _ => Laws.State.reserve_wellFormed formed element scope (mem stands)
     cancel := fun _ le _ id formed _ => Laws.State.cancel_wellFormed formed id }
 

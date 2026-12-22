@@ -756,7 +756,7 @@ theorem beginOrigin_placed (refs : ReferencesPlaced program) (formed : WellForme
     (origin : Laws.Step.BeginOrigin .free (fun program' t => WellFormed program' t ∧ Placing program t) program s
       request) :
     BeginPlaced program s request := by
-  rcases origin with ⟨-, fresh, source⟩ | ⟨queue, held, dequeued, -⟩
+  rcases origin with ⟨-, fresh, -, source⟩ | ⟨queue, held, dequeued, -⟩
   · have unreserved : ∀ o ∈ s.occurrences, request.reserved = some o.id → PlacedIn program s o.element request.scope :=
       fun _ _ named => by rw [fresh] at named; cases named
     rcases source with ⟨flow, left, ⟨ends, arrived⟩, taken⟩ | ⟨root, unnamed, found⟩

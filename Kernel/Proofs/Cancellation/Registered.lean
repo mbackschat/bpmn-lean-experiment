@@ -345,7 +345,7 @@ theorem scopesOps_alongside {program : Program} (side : FrameAlongside program r
         ¬ Laws.State.StrictlyWithin s o.scope occurrence.scope := fun o inside keeps strictly => by
       rcases List.mem_cons.mp keeps with same | reserved
       · exact strictly.2 (congrArg Occurrence.scope (Laws.State.nodup_map_eq holds.1.distinct.occurrences inside member same))
-      · exact strictly.2 ((ready o.id reserved).2.2 o inside rfl)
+      · exact strictly.2 ((ready o.id reserved).2.2 o inside rfl).1
     ⟨⟨cleared.1, side.clearInside le s _ _ holds.1 (holds.1.owned.occurrenceScopes occurrence member) kept holds.2⟩,
       cleared.2⟩
   clearFired le s scope holds present :=
