@@ -205,7 +205,7 @@ def PassesHandlerContext (hooks : Hooks) (ctx : Ctx) (raised : Raised) (origin :
     ∀ (state : State) (fuel : Nat) (jumped : Option (Option ElementId)) (current : ScopeOccurrenceId)
       (occurrence : ScopeOccurrence) (record : Compensable),
       state.scopeOf? current = some occurrence →
-      ctx.scopeRole state occurrence.id = .compensationHandler →
+      scopeRole state occurrence.id = .compensationHandler →
       propagation.handlerRecord ctx occurrence.id state = some record →
       Feature.Propagation.contextCatcher ctx raised state record (record.handler.orElse fun _ => jumped.join) =
         .ok none →
@@ -221,14 +221,14 @@ def StopsAtHandlerContext (hooks : Hooks) (ctx : Ctx) (raised : Raised) (origin 
     ∀ (state : State) (fuel : Nat) (jumped : Option (Option ElementId)) (current : ScopeOccurrenceId)
       (occurrence : ScopeOccurrence),
       state.scopeOf? current = some occurrence →
-      ctx.scopeRole state occurrence.id = .compensationHandler →
+      scopeRole state occurrence.id = .compensationHandler →
       Feature.Propagation.searchScopes propagation ctx raised origin state (fuel + 1) jumped (some current) =
         Feature.Propagation.uncarried (Feature.Propagation.exhausted propagation ctx raised origin (some occurrence.id) state)
 
 /-- The queries a hook's context answers as `Step`'s for `hooks` does (`Step.context`): how a catch trigger catches a
-raised event, an Event Sub-Process's start, and what a scope occurrence is. -/
+raised event, and an Event Sub-Process's start. -/
 def StepQueries (hooks : Hooks) (ctx : Ctx) : Prop :=
-  ctx.catches = hooks.catches ∧ ctx.eventStart = hooks.eventStart ∧ ctx.scopeRole = Step.scopeRole
+  ctx.catches = hooks.catches ∧ ctx.eventStart = hooks.eventStart
 
 /-- `failure` names the trigger of `run`, a run of `state` whose handler runs in the context `handler`, and that handler. -/
 def NamesHandler (state : State) (handler : ScopeOccurrenceId) (run : CompensationRun) (failure : InstanceFailure) : Prop :=
@@ -271,7 +271,7 @@ def HandlerFailure (hooks : Hooks) : Prop :=
       ctx.program.options.compensationHandlerFailure = .failsInstance →
       hooks.raise ctx raised origin state = .ok (after, carried) → ∃ new, Queues state after new ∧
         ∀ failure, Signal.endInstance .failed (some failure) ∈ new → failure.related ≠ [] →
-          ∃ handler run, ctx.scopeRole state handler = .compensationHandler ∧ NamesHandler state handler run failure) ∧
+          ∃ handler run, scopeRole state handler = .compensationHandler ∧ NamesHandler state handler run failure) ∧
     ∀ (ctx : Ctx) (raised : Raised) (origin : Origin),
       ctx.program.options.compensationHandlerFailure = .failsInstance → StopsAtHandlerContext hooks ctx raised origin
 

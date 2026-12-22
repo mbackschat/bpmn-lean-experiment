@@ -422,7 +422,7 @@ theorem clearInside_queues (s : State) (scope : ScopeOccurrenceId) (keep : List 
       · exact found⟩
 
 /-- A well-formed state's runs are each keyed by the occurrence that owns its body's scope occurrence
-(`RenameCovered.bodies`), so a clearing and `Step.scopeRole` read a body scope occurrence's run by its owner
+(`RenameCovered.bodies`), so a clearing and `scopeRole` read a body scope occurrence's run by its owner
 (`clearRuns_eq`, `instanceRunning_eq`). -/
 theorem WellFormed.bodiesOwned {s : State} (formed : WellFormed program s) :
     BodiesOwned (fun body => (s.scopeOf? body).bind (·.occurrence)) s.slots.multiInstanceMap := fun k v found => by

@@ -1198,7 +1198,7 @@ theorem completed_spec {ctx : Ctx} {occurrence : Occurrence} {state after : Stat
 stay in the scope occurrence it owns, which goes with it. -/
 theorem completed_cancelled {ctx : Ctx} {occurrence : Occurrence} {state : State} {record : MultiInstanceRecord}
     (standards : ctx.program.options.cancelledInstanceCompensation = .notCompensable)
-    (body : Feature.Compensation.isInstance ctx occurrence state = false)
+    (body : Feature.Compensation.isInstance occurrence state = false)
     (run : state.slots.multiInstanceMap[occurrence.id]? = some record) (cancels : record.cancelsInstances = true) :
     Feature.Compensation.completed ctx occurrence state = .ok state := by
   have cancelled : Feature.Compensation.cancelledInstances ctx occurrence state = true := by

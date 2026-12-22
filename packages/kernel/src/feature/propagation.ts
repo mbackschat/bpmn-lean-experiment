@@ -90,8 +90,8 @@ import {
   occurrenceSource,
 } from "../state.js";
 import {
-  ScopeRole, boundaryFire, clearInside, disarm, failExit, ctxLastPath, ctxOutputReads, ctxPositionLe, ctxRequireMappingsWith, ctxRerunsOutputs,
-  ctxRunsAsInstance, insideHas, lastWrites, withdrawHeld, type Ctx,
+  scopeRole, ScopeRole, boundaryFire, clearInside, disarm, failExit, ctxLastPath, ctxOutputReads, ctxPositionLe, ctxRequireMappingsWith, ctxRerunsOutputs,
+  runsAsInstance, insideHas, lastWrites, withdrawHeld, type Ctx,
 } from "../hooks.js";
 import { best, boundariesOf, contextCatcher, decidedOnly, levelCandidates } from "./propagation/candidates.js";
 import { throwLeave, throwerRef } from "./propagation/throws.js";
@@ -303,7 +303,7 @@ function unhandledError(hooks: PropagationHooks, ctx: Ctx, code: string, message
       const left = hostLeaves(hooks, ctx, origin, null, start);
       if (!left.ok) return left;
       const state = left.value;
-      if (ctxRunsAsInstance(ctx, state, origin.element, origin.scope)) {
+      if (runsAsInstance(state, origin.element, origin.scope)) {
         return failed(FailureTag.Unsupported, "unhandled-error-leaves-multi-instance-instance"); // dynamic-only(extension CIB-INT-0013): what its effect reports
       }
       return origin.thrower !== null && ctxRerunsOutputs(ctx, state, origin.element, origin.scope, origin.thrower)
@@ -593,7 +593,7 @@ function searchScopes(
     const at = current;
     const occurrence = scopeOf(state, at) ?? undefined;
     if (occurrence === undefined) return semanticFailure(SemanticCause.Invariant, "raise-from-missing-scope");
-    const role = ctx.scopeRole(state, occurrence.id);
+    const role = scopeRole(state, occurrence.id);
     if (role === ScopeRole.CompensationHandler) {
       if (!propagatesFromHandler(ctx)) return uncarried(exhausted(hooks, ctx, raised, origin, occurrence.id, state));
       const record = hooks.handlerRecord(ctx, occurrence.id, state);
@@ -654,7 +654,7 @@ export function raise(hooks: PropagationHooks, ctx: Ctx, raised: Raised, origin:
   const own = ownStart(ctx, origin, state);
   const hostBoundaries = decidedOnly(origin, (scope) => origin.host !== null && exitOwner(state, scope)?.id === origin.host,
     (boundary) => boundary.id,
-    ctxRunsAsInstance(ctx, state, origin.element, origin.scope) || own !== null ? [] : boundariesOf(ctx, origin.element));
+    runsAsInstance(state, origin.element, origin.scope) || own !== null ? [] : boundariesOf(ctx, origin.element));
   const caught = origin.host === null ? null : best(ctx, raised, (boundary) => boundary.subscription.trigger, hostBoundaries);
   if (caught !== null && origin.host !== null) {
     const written = hooks.mappedErrorOutputs(ctx, origin, lastWrites(caught[1]), state);

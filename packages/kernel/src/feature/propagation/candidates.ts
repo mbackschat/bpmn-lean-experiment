@@ -41,7 +41,7 @@ import {
   stands,
   orderedAny, orderedSize,
 } from "../../state.js";
-import { ScopeRole, type Ctx } from "../../hooks.js";
+import { scopeRole, ScopeRole, type Ctx } from "../../hooks.js";
 
 /** The catcher with the lowest precedence among `candidates`, the first in document order on a tie, with what it writes. */
 export function best<T>(ctx: Ctx, raised: Raised, trigger: (candidate: T) => Trigger, candidates: readonly T[]): readonly [T, readonly Binding[]] | null {
@@ -203,7 +203,7 @@ export function contextCatcher(ctx: Ctx, raised: Raised, state: State, record: C
   if (boundary.interrupting || raisedIsCancel(raised)) {
     return failed(FailureTag.Unsupported, "compensation-context-interrupting-boundary"); // dynamic-only(interpretation CIB-LIM-0095): what a running handler raises
   }
-  if (!(stands(state, record.scope) && ctx.scopeRole(state, record.scope) !== ScopeRole.CompensationHandler &&
+  if (!(stands(state, record.scope) && scopeRole(state, record.scope) !== ScopeRole.CompensationHandler &&
     childrenOf(state, ctx.program, record.scope).some((child) => child.header.id === record.subject))) {
     return failed(FailureTag.Unsupported, "compensation-context-boundary-unplaced"); // dynamic-only(interpretation CIB-LIM-0095): where the record was retained
   }

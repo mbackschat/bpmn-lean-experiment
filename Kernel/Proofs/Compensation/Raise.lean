@@ -38,7 +38,7 @@ theorem raise_cancel {ctx : Ctx} {hooks : Feature.Propagation.PropagationHooks} 
   · exact Laws.Propagation.searchScopes_cancel passes unstarted facts.cancel _ _ _ _ _ holds searched
 
 /-- What a raise queues (`Feature.Propagation.raise`): signals `quiet` admits, and a compensation handler's failure only
-under a profile that does not select `propagatesFromHandler` and only at a scope occurrence `ctx.scopeRole` calls a
+under a profile that does not select `propagatesFromHandler` and only at a scope occurrence `scopeRole` calls a
 compensation handler's context in a state the Call output passes on its way left, of which `motive` holds when it holds
 of the raise's state (COMPH-FAIL-01). Under `propagatesFromHandler` it queues no such failure: the search goes on
 (`Laws.Propagation.searchScopes_context`). -/
@@ -123,7 +123,7 @@ theorem noCancelStart_of {hooks : Hooks} {propagation : Feature.Propagation.Prop
     (registered : RaiseRegistered hooks propagation) (queries : StepQueries hooks ctx)
     (catchers : CancelCatchers ctx.program) : Laws.Propagation.NoCancelStart ctx := by
   intro state scope child member header payload start interrupting shaped started
-  rw [queries.2.1] at started
+  rw [queries.2] at started
   rw [queries.1]
   cases caught : hooks.catches .cancel start.trigger with
   | none => rfl
@@ -235,7 +235,7 @@ theorem handlerFailure_of {hooks : Hooks} {propagation : Feature.Propagation.Pro
       cases same
       obtain ⟨run, held⟩ := names named
       refine ⟨handler, run, ?_, by simpa only [NamesHandler, slots] using held⟩
-      rw [queries.2.2, Laws.Step.scopeRole_handler] at role ⊢
+      rw [Laws.Step.scopeRole_handler] at role ⊢
       rwa [slots] at role
 
 end Kernel.Proofs.Compensation

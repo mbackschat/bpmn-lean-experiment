@@ -191,7 +191,7 @@ boundaries. -/
 def behaveActivity (hooks : WorkHooks) (write : Ctx → ScopeOccurrenceId → List (String × Value) → Writer → State → Outcome)
     (ctx : Ctx) (header : Header) (payload : ActivityPayload)
     (occurrence : Occurrence) (inputs : List (String × Value)) (arrived state : State) : Outcome := do
-  let handler := ctx.scopeRole arrived occurrence.scope == .compensationHandler
+  let handler := scopeRole arrived occurrence.scope == .compensationHandler
   -- An instance of a Multi-Instance body, the only occurrence of a looping Activity this hook sees, follows the token
   -- its body began on; admission refuses a looping compensation handler (`compensation.handlerMultiInstance`).
   let begunByToken := occurrence.incoming.isSome || payload.envelope.multiInstance.isSome || handler

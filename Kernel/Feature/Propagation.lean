@@ -185,7 +185,7 @@ def unhandledError (hooks : PropagationHooks) (ctx : Ctx) (code : String) (messa
       left.signal (.endInstance .failed (some { code, message, occurrence := throwerRef left origin }))
   | .endsThrowingPath => do
     let state ← hostLeaves hooks ctx origin none state
-    if ctx.runsAsInstance state origin.element origin.scope then
+    if runsAsInstance state origin.element origin.scope then
       .error (.unsupported "unhandled-error-leaves-multi-instance-instance") -- dynamic-only(extension CIB-INT-0013): what its effect reports
     else if !origin.thrower.any (ctx.rerunsOutputs state origin.element origin.scope) then .ok state
     else .error (.rolledBack "instance-end-reruns-outputs")
@@ -388,7 +388,7 @@ def searchScopes (hooks : PropagationHooks) (ctx : Ctx) (raised : Raised) (origi
     match state.scopeOf? current with
     | none => .error (.semanticFailure .invariant "raise-from-missing-scope")
     | some occurrence =>
-      let role := ctx.scopeRole state occurrence.id
+      let role := scopeRole state occurrence.id
       if role == .compensationHandler then
         if !propagatesFromHandler ctx then uncarried (exhausted hooks ctx raised origin (some occurrence.id) state)
         else match hooks.handlerRecord ctx occurrence.id state with
@@ -435,7 +435,7 @@ def raise (hooks : PropagationHooks) (ctx : Ctx) (raised : Raised) (origin : Ori
     Except Failure (State × Bool) :=
   let hostBoundaries := decidedOnly origin (fun scope => (state.exitOwner? scope).any fun owner => origin.host == some owner.id)
     (·.id) <|
-    if ctx.runsAsInstance state origin.element origin.scope || (ownStart? ctx origin state).isSome then []
+    if runsAsInstance state origin.element origin.scope || (ownStart? ctx origin state).isSome then []
     else boundariesOf ctx origin.element
   match origin.host, best? ctx raised (·.subscription.trigger) hostBoundaries with
   | some host, some (boundary, writes) =>

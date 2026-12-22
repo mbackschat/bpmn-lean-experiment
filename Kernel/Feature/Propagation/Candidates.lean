@@ -147,7 +147,7 @@ def contextCatcher (ctx : Ctx) (raised : Raised) (state : State) (record : Compe
     | some (boundary, writes) =>
       if boundary.interrupting || raised.isCancel then
         .error (.unsupported "compensation-context-interrupting-boundary") -- dynamic-only(interpretation CIB-LIM-0095): what a running handler raises
-      else if !(state.stands record.scope && ctx.scopeRole state record.scope != .compensationHandler &&
+      else if !(state.stands record.scope && scopeRole state record.scope != .compensationHandler &&
           (state.childrenOf ctx.program record.scope).any (·.header.id == record.subject)) then
         .error (.unsupported "compensation-context-boundary-unplaced") -- dynamic-only(interpretation CIB-LIM-0095): where the record was retained
       else .ok (some (boundary, writes))

@@ -405,11 +405,23 @@ theorem spliceCopies_none {ctx : Ctx} {context : EvalContext} {all : Bool → Li
         rfl
     · cases unavailable
 
+/-- `scopeRole` restated: a handler's context first, then an instance's scope, by its owner's continuation or a running
+instance of the run its parent's owner keys. -/
+theorem scopeRole_def (state : State) (scope : ScopeOccurrenceId) :
+    scopeRole state scope =
+      let ownedByInstance := (((state.scopeOf? scope).bind (·.occurrence)).bind state.occurrence?).any fun owner =>
+        owner.continuation.body?.isSome
+      if state.slots.compensation.held scope then .compensationHandler
+      else if ownedByInstance || instanceRunning (fun body => (state.scopeOf? body).bind (·.occurrence))
+          state.slots.multiInstanceMap scope then .multiInstanceInstance
+      else .ordinary := by
+  unfold scopeRole; rfl
+
 /-- An element runs as an instance only in a scope occurrence of its own: the first one of its identifier. -/
-theorem runsAsInstance_entry {ctx : Ctx} {state : State} {element : ElementId} {scope : ScopeOccurrenceId}
-    (runs : ctx.runsAsInstance state element scope = true) :
+theorem runsAsInstance_entry {state : State} {element : ElementId} {scope : ScopeOccurrenceId}
+    (runs : runsAsInstance state element scope = true) :
     ∃ entry, state.scopeOf? scope = some entry ∧ entry.element = some element := by
-  unfold Ctx.runsAsInstance at runs
+  unfold runsAsInstance at runs
   have found := beq_iff_eq.mp ((Bool.and_eq_true _ _).mp runs).1
   cases entry : state.scopeOf? scope with
   | none => simp [entry] at found

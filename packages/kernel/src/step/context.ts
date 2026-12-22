@@ -1,29 +1,17 @@
 /**
  * The `Ctx` every hook of a program reads, its queries filled from `Hooks`, transcribed from `Kernel/Step/Context.lean`:
- * the evaluator and the structured-value constructor, both fixed to the running input's issuer for the input's closure,
- * and the scope role read from the slots. `step.ts` builds one per input (`issuerContext`), the population per
+ * the evaluator and the structured-value constructor, both fixed to the running input's issuer for the input's closure.
+ * `step.ts` builds one per input (`issuerContext`), the population per
  * publication, broadcast or evaluation.
  */
 import { BranchSchedule, assertNever, elementJobAfter, programBoundary, programElement, programOutgoing, type Program } from "../il/types.js";
-import { ScopeRole, TakeOrder, itemOf, type Ctx, type Hooks, unranked } from "../hooks.js";
+import { TakeOrder, itemOf, type Ctx, type Hooks, unranked } from "../hooks.js";
 import {
-  type Answers, activationRoleIsJob, type DeliveryInput, DeliveryTriggerTag, type EffectInput, type OccurrenceRef, SignalReach, breadthUnitKey, CommandActionTag, type CommandInput, CommandSubjectTag, compensationsHeld,
-  compareOccurrenceId, instanceRunning, type Occurrence, type OccurrenceId, occurrenceOf, openKindView, type OpenItem, orderedAny, orderedSize,
+  type Answers, activationRoleIsJob, type DeliveryInput, DeliveryTriggerTag, type EffectInput, type OccurrenceRef, SignalReach, breadthUnitKey, CommandActionTag, type CommandInput, CommandSubjectTag,
+  compareOccurrenceId, type Occurrence, type OccurrenceId, occurrenceOf, openKindView, type OpenItem, orderedAny, orderedSize,
   scopeOf, type Issuer, type ScopeOccurrenceId, type State,
   continuationBody,
 } from "../state.js";
-
-/** `Ctx.scopeRole`: read from the slots, since the occurrences that ended there may be gone when an event arrives. */
-export function scopeRole(state: State, scope: ScopeOccurrenceId): ScopeRole {
-  const owned = scopeOf(state, scope)?.occurrence ?? null;
-  const owner = owned === null ? null : occurrenceOf(state, owned);
-  const ownedByInstance = owner !== null && continuationBody(owner.continuation) !== null;
-  if (compensationsHeld(state.slots.compensation, scope)) return ScopeRole.CompensationHandler;
-  if (ownedByInstance || instanceRunning((body) => scopeOf(state, body)?.occurrence ?? null, state.slots.multiInstances, scope)) {
-    return ScopeRole.MultiInstanceInstance;
-  }
-  return ScopeRole.Ordinary;
-}
 
 /** The context every hook of `program` reads, its queries filled from `hooks`, for an unauthenticated call. */
 export function context(hooks: Hooks, program: Program): Ctx { return issuerContext(hooks, program, null, []); }
@@ -37,7 +25,7 @@ export function issuerContext(hooks: Hooks, program: Program, issuer: Issuer | n
   return {
     program, evaluate: (context, expression) => hooks.evaluate(issuer, { ...context, answers }, expression),
     construct: (context, nodes) => hooks.construct(issuer, { ...context, answers }, nodes), catches: hooks.catches,
-    eventStart: hooks.eventStart, scopeRole, conditionChoices: [], issuer, userUnknown: false, answers, issuerOrder: breadthUnitKey, issueRank: unranked, parkedRuns: null,
+    eventStart: hooks.eventStart, conditionChoices: [], issuer, userUnknown: false, answers, issuerOrder: breadthUnitKey, issueRank: unranked, parkedRuns: null,
     numbersExact: false,
     takeOrder: () => TakeOrder.Declared,
   };

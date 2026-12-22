@@ -833,7 +833,7 @@ theorem rename_coherent {run next : MultiInstanceRun} (coherent : Coherent run) 
   · rw [view, kept _ runningKept, count, lost, begun]
     exact coherent.begun
 
-/-- Whether some instance of a coherent run runs in `scope`, read off the running-scope index (`Step.scopeRole`), is
+/-- Whether some instance of a coherent run runs in `scope`, read off the running-scope index (`scopeRole`), is
 whether one of its list view does, the list reader the index replaced. -/
 theorem Coherent.contains_eq {run : MultiInstanceRun} (coherent : Coherent run) (scope : ScopeOccurrenceId) :
     run.active.contains scope = run.instances.any (·.runningIn? == some scope) := by
@@ -879,7 +879,7 @@ theorem Coherent.activeIndex_eq {run : MultiInstanceRun} (coherent : Coherent ru
     have := Nat.isLE_compare.mp (below j ((coherent.running scope j).mp other))
     omega
 
-/-- **Reading the run of a scope's parent by its owner is the pass over every run** (`Step.scopeRole`), for coherent
+/-- **Reading the run of a scope's parent by its owner is the pass over every run** (`scopeRole`), for coherent
 runs (`Coherent.under`: an instance's scope occurrence is a child of its body's) each keyed by the occurrence that owns
 its body's scope occurrence (`BodiesOwned`). -/
 theorem instanceRunning_eq {owner : ScopeOccurrenceId → Option OccurrenceId} {runs : MultiInstanceMap}

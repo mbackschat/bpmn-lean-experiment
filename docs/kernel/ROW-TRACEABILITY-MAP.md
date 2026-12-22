@@ -26,7 +26,7 @@ Status of the amendments in the working tree after the W0.1 audit fixes, measure
 | F1 | closed | Reservation: `Occurrence.begun`, `State.reserve`; a repeating subscription reserves afresh per firing (`completeFiring`). The table cites `Occurrence.begun` instead of the `ItemOwner` first proposed. |
 | F2 | closed | `Leave.raised` writes, then skips retention and continuation (`Step.complete`); the raise is a separate signal. |
 | F3 | closed | `Signal.write` and `Signal.remove` write without ending an occurrence; the variable commands use them. |
-| F4 | closed | Work, Scopes and Call arm no boundaries when the envelope is Multi-Instance; the body's begin opens them (`Step.bodyEntry`), and `Ctx.scopeRole` answers `multiInstanceInstance` for an instance scope and a scope its occurrence owns. |
+| F4 | closed | Work, Scopes and Call arm no boundaries when the envelope is Multi-Instance; the body's begin opens them (`Step.bodyEntry`), and `scopeRole` answers `multiInstanceInstance` for an instance scope and a scope its occurrence owns. |
 | F5 | closed | `hooks.completed` precedes `removeOccurrence`, and a completed Sub-Process's retained records move into `Compensable.children`. |
 | F6 | closed | An Activity with inputs owns a scope occurrence (`Work.enterActivity`); idle completion skips it (`ScopeOccurrence.frame`) and `removeOccurrence` disposes it. |
 | F7 | closed | `Step.complete` and `Signal.fire` drop a signal whose occurrence or item is gone. |

@@ -9,7 +9,7 @@ import all Kernel.Step.Context
 /-! # Laws of the step function: the context a step gives its closure
 
 The context `Step.step` builds runs the step's program, so an invariant relative to the program (`Laws.State.WellFormed`)
-passes through the closure (`inputCtx_program`); it answers what the hooks record and `Step.scopeRole` do
+passes through the closure (`inputCtx_program`); it answers what the hooks record
 (`inputCtx_queries`); and under `orderInvariant` it reads no before-state and no unit that ran (`settleCtx_orderInvariant`).
 This is the one module that sees `Kernel.Step.Context`'s bodies. Nothing executable imports it.
 -/
@@ -69,18 +69,16 @@ theorem issuerContext_program (hooks : Hooks) (program : Program) (issuer : Opti
     (issuerContext hooks program issuer answers).program = program := by
   simp only [issuerContext, context]
 
-/-- The context `Step.step` gives every hook answers how a catch trigger catches, an Event Sub-Process's start and what
-a scope occurrence is as the hooks record and `Step.scopeRole` do. -/
+/-- The context `Step.step` gives every hook answers how a catch trigger catches and an Event Sub-Process's start as the
+hooks record. -/
 theorem inputCtx_queries (hooks : Hooks) (program : Program) (before : Option State) (input : Input) :
     (inputCtx hooks program before input).catches = hooks.catches ∧
-      (inputCtx hooks program before input).eventStart = hooks.eventStart ∧
-      (inputCtx hooks program before input).scopeRole = scopeRole := by
+      (inputCtx hooks program before input).eventStart = hooks.eventStart := by
   have kept : ∀ (ctx : Ctx) chain resumed, (withTakeOrder ctx before chain resumed).catches = ctx.catches ∧
-      (withTakeOrder ctx before chain resumed).eventStart = ctx.eventStart ∧
-      (withTakeOrder ctx before chain resumed).scopeRole = ctx.scopeRole := fun ctx chain resumed => by
+      (withTakeOrder ctx before chain resumed).eventStart = ctx.eventStart := fun ctx chain resumed => by
     obtain ⟨_, same⟩ := withTakeOrder_cases ctx before chain resumed
     rw [same]
-    exact ⟨rfl, rfl, rfl⟩
+    exact ⟨rfl, rfl⟩
   cases input <;> simp only [inputCtx, kept, issuerContext, context, and_self]
 
 /-- `Step.timerItem?` restated: a Timer or job firing's item is its deadline's, its job's, or its Timer's. -/
@@ -90,24 +88,24 @@ theorem timerItem?_eq {ctx : Ctx} {state : State} {occurrence : OccurrenceRef} :
         item? ctx state occurrence (·.timer)) := by
   unfold timerItem?; rfl
 
-/-- `Step` calls a scope occurrence a compensation handler's context (`Step.scopeRole`) exactly when the running-context
+/-- `Step` calls a scope occurrence a compensation handler's context (`scopeRole`) exactly when the running-context
 index finds a run holding it (`Compensations.held`, read as the runs' content by `held_any`). -/
 theorem scopeRole_handler {state : State} {scope : ScopeOccurrenceId} :
-    Step.scopeRole state scope = .compensationHandler ↔ state.slots.compensation.held scope = true := by
-  unfold Step.scopeRole
+    scopeRole state scope = .compensationHandler ↔ state.slots.compensation.held scope = true := by
+  rw [Laws.Hooks.scopeRole_def]
   dsimp only
   split
   · simp_all
   · split <;> simp_all
 
-/-- `Step` calls a scope occurrence a Multi-Instance instance's (`Step.scopeRole`) exactly as the list reader the
+/-- `Step` calls a scope occurrence a Multi-Instance instance's (`scopeRole`) exactly as the list reader the
 running-scope index replaced did, written out below, for a state whose runs are coherent and owned, as `WellFormed` holds
 them (`SlotsSettled.coherent`, `Laws.State.WellFormed.bodiesOwned`): the index lists exactly the running instances
 (`Laws.State.Coherent.contains_eq`), and the owner of an instance's parent keys its run (`Laws.State.instanceRunning_eq`). -/
 theorem scopeRole_eq {state : State} (coherent : ∀ run ∈ state.slots.multiInstances, Laws.State.Coherent run)
     (owned : Laws.State.BodiesOwned (fun body => (state.scopeOf? body).bind (·.occurrence)) state.slots.multiInstanceMap)
     (scope : ScopeOccurrenceId) :
-    Step.scopeRole state scope =
+    scopeRole state scope =
       let ownedByInstance := (((state.scopeOf? scope).bind (·.occurrence)).bind state.occurrence?).any fun owner =>
         owner.continuation.body?.isSome
       if state.slots.compensation.held scope then .compensationHandler
@@ -119,7 +117,6 @@ theorem scopeRole_eq {state : State} (coherent : ∀ run ∈ state.slots.multiIn
     rw [Laws.State.instanceRunning_eq coherent owned scope, Bool.eq_iff_iff, List.any_eq_true, List.any_eq_true]
     exact exists_congr fun run => and_congr_right fun member => by
       rw [(coherent run member).contains_eq scope]
-  unfold Step.scopeRole
-  rw [same]
+  rw [Laws.Hooks.scopeRole_def, same]
 
 end Kernel.Laws.Step

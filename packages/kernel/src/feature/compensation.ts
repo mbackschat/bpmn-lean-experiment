@@ -117,7 +117,7 @@ import {
   lookupRun,
   outputValues,
 } from "../state.js";
-import { ScopeRole, ctxPositionLe, ctxRunsAsInstance, evalContext, inside, interruptedIn, jobPriority, leaveScope, type Ctx } from "../hooks.js";
+import { scopeRole, ScopeRole, ctxPositionLe, runsAsInstance, evalContext, inside, interruptedIn, jobPriority, leaveScope, type Ctx } from "../hooks.js";
 import { dropRuns, eraseRun, retain, startRun, storeRun, unholdRun } from "../state/summarized.js";
 import { begunChildren, childRecords, keptRecords, recordsOf } from "./compensation/kept.js";
 
@@ -132,8 +132,8 @@ function ownedScope(ctx: Ctx, occurrence: Occurrence, state: State): ScopeOccurr
  * Whether `occurrence` is an instance of a Multi-Instance Activity: it completes in its own iteration scope
  * occurrence, the one `Iteration.active` names, holding its item and, under `cibLocals`, its `loopCounter`.
  */
-function isInstance(ctx: Ctx, occurrence: Occurrence, state: State): boolean {
-  return ctxRunsAsInstance(ctx, state, occurrence.element, occurrence.scope);
+function isInstance(occurrence: Occurrence, state: State): boolean {
+  return runsAsInstance(state, occurrence.element, occurrence.scope);
 }
 
 /**
@@ -174,7 +174,7 @@ function placement(ctx: Ctx, occurrence: Occurrence, state: State): readonly [El
   const isScope = element !== null && elementScope(element) !== null;
   // A job's anchor stands for no activity instance; its element's own completion retained the record already.
   if (activationRoleIsJob(occurrence.role) || interruptedIn(state, occurrence.id)) return null;
-  if (isInstance(ctx, occurrence, state)) {
+  if (isInstance(occurrence, state)) {
     if (!isScope) return null;
     return [handler, scopeOccurrenceParent(scopeOf(state, occurrence.scope)) ?? occurrence.scope];
   }
@@ -235,7 +235,7 @@ export function completed(ctx: Ctx, occurrence: Occurrence, state: State): Outco
   const inside = handler === null || (handlerElement !== null && elementHeader(handlerElement).parent === occurrence.element);
   const locals = (scope: ScopeOccurrenceId): Compensable["snapshot"] => ownVariableSet(issued, scope);
   const own = owned === null ? null : locals(owned.id);
-  const iteration = isInstance(ctx, occurrence, issued) ? variableList(locals(occurrence.scope)) : [];
+  const iteration = isInstance(occurrence, issued) ? variableList(locals(occurrence.scope)) : [];
   const snapshot = !inside ? null : iteration.reduce((kept, [name, value]) => insertVariableIfNew(kept, name, value), own);
   const record: Compensable = {
     subject: occurrence.element, handler, scope: target, occurrence: keyOf(issued, occurrence), completion, closure: issued.completionBase, rank: ctx.issueRank(issued.issued, completion), snapshot,
@@ -548,7 +548,7 @@ function visibleScopes(ctx: Ctx, state: State, scope: ScopeOccurrenceId): ScopeO
     const parent = scopeOccurrenceParent(entry);
     if (parent === null) return [id];
     const passed = eventSubProcess || (entry !== null && eventFrame(ctx.program, entry));
-    return ctx.scopeRole(state, id) !== ScopeRole.CompensationHandler && passed ? [id, ...go(fuel - 1, parent)] : [id];
+    return scopeRole(state, id) !== ScopeRole.CompensationHandler && passed ? [id, ...go(fuel - 1, parent)] : [id];
   };
   return go(orderedSize(state.scopes) + 1, scope);
 }
@@ -672,7 +672,7 @@ export function exitRetained(_ctx: Ctx, origin: Origin, catcher: ScopeOccurrence
 }
 
 /**
- * The record whose handler or group runs in the context `context`, of the first run holding it as `Step.scopeRole`
+ * The record whose handler or group runs in the context `context`, of the first run holding it as `scopeRole`
  * reads it (`PropagationHooks.handlerRecord`): its scope is where the record was retained, which a group's children name
  * as the group's context.
  */
