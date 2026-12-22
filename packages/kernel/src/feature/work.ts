@@ -124,7 +124,7 @@ import {
 } from "../state.js";
 import {
   jobPriority,
-  EvaluationTag, ScopeRole, admitValues, ctxDeliveryFrame, ctxEvaluateMappings, ctxFrameWrite, ctxLastPath, ctxRecordedIssuer, ctxRequireFrame, ctxRequireMappings, deliveryTriggerChannel, evalContext, hold,
+  EvaluationTag, scopeRole, ScopeRole, admitValues, ctxDeliveryFrame, ctxEvaluateMappings, ctxFrameWrite, ctxLastPath, ctxRecordedIssuer, ctxRequireFrame, ctxRequireMappings, deliveryTriggerChannel, evalContext, hold,
   behind, cutCause, failedRun, inValueDomain, messageTriggerChannel, retryCycleOf, stateCrossJob, type Ctx,
   ctxActivityScope, ctxCompletionOutputs,
 } from "../hooks.js";
@@ -347,7 +347,7 @@ export function enterEvent(ctx: Ctx, header: Header, payload: EventPayload, occu
  */
 export function behaveActivity(hooks: WorkHooks, write: WriteOutputs, ctx: Ctx, header: Header, payload: ActivityPayload, occurrence: Occurrence,
   inputs: readonly Binding[], arrived: State, entered: State): Outcome {
-  const handler = ctx.scopeRole(arrived, occurrence.scope) === ScopeRole.CompensationHandler;
+  const handler = scopeRole(arrived, occurrence.scope) === ScopeRole.CompensationHandler;
   // An instance of a Multi-Instance body, the only occurrence of a looping Activity this hook sees, follows the token
   // its body began on; admission refuses a looping compensation handler (`compensation.handlerMultiInstance`).
   const begunByToken = occurrence.incoming !== null || payload.envelope.multiInstance !== null || handler;

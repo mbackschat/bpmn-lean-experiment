@@ -81,6 +81,9 @@ import {
   keyOf,
   keyed,
   leaveFlows,
+  compensationsHeld,
+  continuationBody,
+  instanceRunning,
   occurrenceOf,
   openKindView,
   jobPhaseView,
@@ -169,13 +172,30 @@ export type Evaluation =
   | { readonly tag: EvaluationTag.Request; readonly request: HostRequest };
 
 /**
- * Whether a scope occurrence is a Multi-Instance instance, a compensation handler's context or ordinary. Filled by
- * `step.ts`, which matches `Continuation` and reads the two feature slots that say so.
+ * Whether a scope occurrence is a Multi-Instance instance, a compensation handler's context or ordinary (`scopeRole`).
  */
 export enum ScopeRole {
   Ordinary = "ordinary",
   MultiInstanceInstance = "multiInstanceInstance",
   CompensationHandler = "compensationHandler",
+}
+
+/**
+ * What the scope occurrence `scope` is, for a search that must not treat it as ordinary. It speaks of the scope
+ * occurrence and its own element only: an instance scope of a Multi-Instance Sub-Process, or the root a Multi-Instance
+ * Call's instance calls, is `MultiInstanceInstance` while the elements running in it are instances of nothing, which
+ * `runsAsInstance` answers. It is read from the slots, since the occurrences that ended there may be gone when an
+ * event arrives, and is a function of the state, never a query of `Ctx`.
+ */
+export function scopeRole(state: State, scope: ScopeOccurrenceId): ScopeRole {
+  const owned = scopeOf(state, scope)?.occurrence ?? null;
+  const owner = owned === null ? null : occurrenceOf(state, owned);
+  const ownedByInstance = owner !== null && continuationBody(owner.continuation) !== null;
+  if (compensationsHeld(state.slots.compensation, scope)) return ScopeRole.CompensationHandler;
+  if (ownedByInstance || instanceRunning((body) => scopeOf(state, body)?.occurrence ?? null, state.slots.multiInstances, scope)) {
+    return ScopeRole.MultiInstanceInstance;
+  }
+  return ScopeRole.Ordinary;
 }
 
 /**
@@ -296,13 +316,6 @@ export interface Ctx {
   readonly catches: (raised: Raised, trigger: Trigger) => Catch | null;
   /** Scopes: the start subscription and interrupting flag of an Event Sub-Process, `null` for another scope. */
   readonly eventStart: (payload: ScopePayload) => readonly [Subscription, boolean] | null;
-  /**
-   * `step.ts`: what a scope occurrence is, for a search that must not treat it as ordinary. It speaks of the scope
-   * occurrence and its own element only: an instance scope of a Multi-Instance Sub-Process, or the root a
-   * Multi-Instance Call's instance calls, is `MultiInstanceInstance` while the elements running in it are instances of
-   * nothing, which `ctxRunsAsInstance` answers.
-   */
-  readonly scopeRole: (state: State, scope: ScopeOccurrenceId) => ScopeRole;
   /**
    * `step.ts`: the running input's ranking of competing Conditional items (`ConditionChoice`), which only
    * `feature/subscriptions` reads.
@@ -639,10 +652,10 @@ export function ctxNameFits(ctx: Ctx, state: State, name: InstanceName, bound: n
  * `scope` is a Multi-Instance instance's and belongs to `element`. An element inside an instance of an enclosing
  * Multi-Instance Sub-Process, or inside a called instance of a Multi-Instance Call, runs in a scope of another element
  * (#116). The scope's element is asked first: one lookup rules out the scopes of other elements, nearly every scope,
- * before the role (`Step.scopeRole`) may pass over the running Multi-Instance Activities.
+ * before the role (`scopeRole`) may pass over the running Multi-Instance Activities.
  */
-export function ctxRunsAsInstance(ctx: Ctx, state: State, element: ElementId, scope: ScopeOccurrenceId): boolean {
-  return scopeOf(state, scope)?.element === element && ctx.scopeRole(state, scope) === ScopeRole.MultiInstanceInstance;
+export function runsAsInstance(state: State, element: ElementId, scope: ScopeOccurrenceId): boolean {
+  return scopeOf(state, scope)?.element === element && scopeRole(state, scope) === ScopeRole.MultiInstanceInstance;
 }
 
 /**

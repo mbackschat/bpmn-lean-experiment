@@ -874,7 +874,7 @@ exhausted there, naming the context (COMPH-FAIL-01). -/
 theorem searchScopes_stops {ctx : Ctx} {hooks : Feature.Propagation.PropagationHooks} {raised : Raised}
     {origin : Origin} {state : State} {fuel : Nat} {jumped : Option (Option ElementId)} {current : ScopeOccurrenceId}
     {occurrence : ScopeOccurrence} (found : state.scopeOf? current = some occurrence)
-    (handler : ctx.scopeRole state occurrence.id = .compensationHandler)
+    (handler : scopeRole state occurrence.id = .compensationHandler)
     (stopping : ctx.program.options.compensationHandlerFailure ≠ .propagatesFromHandler) :
     Feature.Propagation.searchScopes hooks ctx raised origin state (fuel + 1) jumped (some current) =
       Feature.Propagation.uncarried (Feature.Propagation.exhausted hooks ctx raised origin (some occurrence.id) state) := by
@@ -889,17 +889,17 @@ theorem searchScopes_onward {ctx : Ctx} {hooks : Feature.Propagation.Propagation
     {origin : Origin} {state passed : State} {fuel : Nat} {jumped : Option (Option ElementId)}
     {current : ScopeOccurrenceId} {occurrence : ScopeOccurrence}
     (found : state.scopeOf? current = some occurrence)
-    (ordinary : ctx.scopeRole state occurrence.id ≠ .compensationHandler)
+    (ordinary : scopeRole state occurrence.id ≠ .compensationHandler)
     (unhandled : Feature.Propagation.best? ctx raised (·.2.1.trigger)
       (Feature.Propagation.levelCandidates ctx origin state occurrence jumped) = none)
     (unbounded : ∀ element parent, occurrence.element = some element → occurrence.parent = some parent →
-      ctx.scopeRole state occurrence.id ≠ .multiInstanceInstance →
+      scopeRole state occurrence.id ≠ .multiInstanceInstance →
       Feature.Propagation.best? ctx raised (·.subscription.trigger) (Feature.Propagation.boundariesOf ctx element) = none)
     (pass : Feature.Propagation.passCallOutputs hooks ctx origin false occurrence state = .ok passed) :
     Feature.Propagation.searchScopes hooks ctx raised origin state (fuel + 1) jumped (some current) =
       Feature.Propagation.searchScopes hooks ctx raised origin passed fuel none occurrence.parent := by
-  have goesOn : (ctx.scopeRole state occurrence.id == .compensationHandler) = false := by
-    cases role : ctx.scopeRole state occurrence.id <;> simp_all
+  have goesOn : (scopeRole state occurrence.id == .compensationHandler) = false := by
+    cases role : scopeRole state occurrence.id <;> simp_all
   simp only [Feature.Propagation.searchScopes, found, goesOn, best?_decidedOnly unhandled, Option.isSome_none, pass,
     bind, Except.bind, Bool.false_eq_true, ↓reduceIte]
   cases elementIs : occurrence.element with
@@ -908,7 +908,7 @@ theorem searchScopes_onward {ctx : Ctx} {hooks : Feature.Propagation.Propagation
     cases parentIs : occurrence.parent with
     | none => simp [best?_decidedOnly best?_nil]
     | some parent =>
-      by_cases instance_ : ctx.scopeRole state occurrence.id = .multiInstanceInstance
+      by_cases instance_ : scopeRole state occurrence.id = .multiInstanceInstance
       · simp [instance_, best?_decidedOnly best?_nil]
       · simp [instance_, best?_decidedOnly (unbounded element parent elementIs parentIs instance_)]
 
@@ -921,7 +921,7 @@ theorem searchScopes_context {ctx : Ctx} {hooks : Feature.Propagation.Propagatio
     {origin : Origin} {state : State} {fuel : Nat} {jumped : Option (Option ElementId)} {current : ScopeOccurrenceId}
     {occurrence : ScopeOccurrence} {record : Compensable}
     (found : state.scopeOf? current = some occurrence)
-    (context : ctx.scopeRole state occurrence.id = .compensationHandler)
+    (context : scopeRole state occurrence.id = .compensationHandler)
     (selected : Feature.Propagation.propagatesFromHandler ctx = true)
     (read : hooks.handlerRecord ctx occurrence.id state = some record)
     (unhandled : Feature.Propagation.contextCatcher ctx raised state record
@@ -959,12 +959,12 @@ structure QuietHooks (ctx : Ctx) (quiet : Signal → Prop) (hooks : Feature.Prop
 
 /-- `signal` is the failed end of the instance that a search stopping at a compensation handler's context queues, naming
 what `hooks.handlerFailed` reads there: only when the profile does not select `propagatesFromHandler`, and only at a
-scope occurrence `ctx.scopeRole` calls a compensation handler's context in a state `motive` holds of, the state
+scope occurrence `scopeRole` calls a compensation handler's context in a state `motive` holds of, the state
 `hooks.handlerFailed` read. -/
 def HandlerFailed (ctx : Ctx) (hooks : Feature.Propagation.PropagationHooks) (motive : State → Prop) (origin : Origin)
     (signal : Signal) : Prop :=
   Feature.Propagation.propagatesFromHandler ctx = false ∧ ∃ handler stopped failure,
-    signal = .endInstance .failed (some failure) ∧ motive stopped ∧ ctx.scopeRole stopped handler = .compensationHandler ∧
+    signal = .endInstance .failed (some failure) ∧ motive stopped ∧ scopeRole stopped handler = .compensationHandler ∧
       hooks.handlerFailed ctx handler origin stopped = .ok failure.related
 
 section Queues
@@ -1147,7 +1147,7 @@ include facts steps calm in
 theorem exhausted_queues {motive : State → Prop} {raised : Raised} {origin : Origin}
     {handler : Option ScopeOccurrenceId} {state after : State}
     (stopped : ∀ scope, handler = some scope → Feature.Propagation.propagatesFromHandler ctx = false ∧
-      motive state ∧ ctx.scopeRole state scope = .compensationHandler)
+      motive state ∧ scopeRole state scope = .compensationHandler)
     (ran : Feature.Propagation.exhausted hooks ctx raised origin handler state = .ok after) :
     Appends (fun signal => quiet signal ∨ HandlerFailed ctx hooks motive origin signal) state after := by
   have leftQuiet : ∀ {removed left}, Feature.Propagation.hostLeaves hooks ctx origin removed state = .ok left →

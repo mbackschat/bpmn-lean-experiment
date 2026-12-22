@@ -34,13 +34,25 @@ inductive Evaluation where
   (`Halt.request`), which its host answers before it runs the input again. -/
   | request (request : HostRequest)
 
-/-- Whether a scope occurrence is a Multi-Instance instance, a compensation handler's context or ordinary. Filled by
-`Kernel.Step`, which matches `Continuation` and reads the two feature slots that say so. -/
+/-- Whether a scope occurrence is a Multi-Instance instance, a compensation handler's context or ordinary (`scopeRole`). -/
 inductive ScopeRole where
   | ordinary
   | multiInstanceInstance
   | compensationHandler
   deriving DecidableEq
+
+/-- What the scope occurrence `scope` is, for a search that must not treat it as ordinary. It speaks of the scope occurrence
+and its own element only: an instance scope of a Multi-Instance Sub-Process, or the root a Multi-Instance Call's instance
+calls, is `.multiInstanceInstance` while the elements running in it are instances of nothing, which `runsAsInstance`
+answers. It is read from the slots, since the occurrences that ended there may be gone when an event arrives, and is a
+function of the state, never a query of `Ctx`, so no law can meet a context that answers it otherwise. -/
+def scopeRole (state : State) (scope : ScopeOccurrenceId) : ScopeRole :=
+  let ownedByInstance := (((state.scopeOf? scope).bind (·.occurrence)).bind state.occurrence?).any fun owner =>
+    owner.continuation.body?.isSome
+  if state.slots.compensation.held scope then .compensationHandler
+  else if ownedByInstance || instanceRunning (fun body => (state.scopeOf? body).bind (·.occurrence))
+      state.slots.multiInstanceMap scope then .multiInstanceInstance
+  else .ordinary
 
 /-- The channel a Message trigger waits on: its Message's and Operation's identifiers, never its name (PC-MESSAGE-01). -/
 def MessageTrigger.channel (trigger : MessageTrigger) : MessageChannel :=
@@ -128,11 +140,6 @@ structure Ctx where
   catches : Raised → Trigger → Option Catch
   /-- Scopes: the start subscription and interrupting flag of an Event Sub-Process, `none` for another scope. -/
   eventStart : ScopePayload → Option (Subscription × Bool)
-  /-- `Step`: what a scope occurrence is, for a search that must not treat it as ordinary. It speaks of the scope
-  occurrence and its own element only: an instance scope of a Multi-Instance Sub-Process, or the root a Multi-Instance
-  Call's instance calls, is `.multiInstanceInstance` while the elements running in it are instances of nothing, which
-  `Ctx.runsAsInstance` answers. -/
-  scopeRole : State → ScopeOccurrenceId → ScopeRole := fun _ _ => .ordinary
   /-- `Step`: the running input's ranking of competing Conditional items (`ConditionChoice`), which only
   `Feature.Subscriptions` reads. -/
   conditionChoices : List ConditionChoice := []
@@ -351,10 +358,10 @@ def Ctx.nameFits (ctx : Ctx) (state : State) (name : InstanceName) (bound : Nat)
 `scope` is a Multi-Instance instance's and belongs to `element`. An element inside an instance of an enclosing
 Multi-Instance Sub-Process, or inside a called instance of a Multi-Instance Call, runs in a scope of another element
 (#116). The scope's element is asked first: one lookup rules out the scopes of other elements, nearly every scope,
-before the role (`Step.scopeRole`) may pass over the running Multi-Instance Activities. -/
-def Ctx.runsAsInstance (ctx : Ctx) (state : State) (element : ElementId) (scope : ScopeOccurrenceId) : Bool :=
+before the role (`scopeRole`) may pass over the running Multi-Instance Activities. -/
+def runsAsInstance (state : State) (element : ElementId) (scope : ScopeOccurrenceId) : Bool :=
   (state.scopeOf? scope).bind (·.element) == some element &&
-    ctx.scopeRole state scope == .multiInstanceInstance
+    scopeRole state scope == .multiInstanceInstance
 
 /-- Whether the occurrence `id`, running directly in `scope`, is the last path there: nothing would remain once it, its
 items, what is attached to it and the scope occurrence it owns were gone (`State.idleWithout`), an `id` already gone

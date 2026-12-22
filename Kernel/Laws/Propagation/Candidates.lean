@@ -289,7 +289,7 @@ theorem contextCatcher_some {ctx : Ctx} {raised : Raised} {state : State} {recor
     boundary ∈ Feature.Propagation.boundariesOf ctx record.subject ∧ boundary.interrupting = false ∧
       raised.isCancel = false ∧ (∃ entry ∈ state.scopes, entry.id = record.scope) ∧
       (∃ child ∈ state.childrenOf ctx.program record.scope, child.header.id = record.subject) ∧
-      ctx.scopeRole state record.scope ≠ .compensationHandler := by
+      scopeRole state record.scope ≠ .compensationHandler := by
   unfold Feature.Propagation.contextCatcher at found
   dsimp only at found
   split at found

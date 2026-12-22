@@ -48,8 +48,8 @@ def ownedScope? (ctx : Ctx) (occurrence : Occurrence) (state : State) : Option S
 
 /-- Whether `occurrence` is an instance of a Multi-Instance Activity: it completes in its own iteration scope
 occurrence, the one `Iteration.active` names, holding its item and, under `cibLocals`, its `loopCounter`. -/
-def isInstance (ctx : Ctx) (occurrence : Occurrence) (state : State) : Bool :=
-  ctx.runsAsInstance state occurrence.element occurrence.scope
+def isInstance (occurrence : Occurrence) (state : State) : Bool :=
+  runsAsInstance state occurrence.element occurrence.scope
 
 /-- Whether `occurrence` is the body of a loop that may not be compensated, since its end cancels instances it began
 (BPMN 2.0.2 §13.3.7; CIB-INT-0048). Its run still stands: the pipeline removes it with the occurrence, after
@@ -76,7 +76,7 @@ def placement (ctx : Ctx) (occurrence : Occurrence) (state : State) : Option (Op
   let looping := ((element.bind (·.envelope?)).bind (·.multiInstance)).isSome
   let isScope := (element.bind (·.scope?)).isSome
   if occurrence.role.isJob || state.interruptedIn occurrence.id then none
-  else if isInstance ctx occurrence state then
+  else if isInstance occurrence state then
     if isScope then some (handler, ((state.scopeOf? occurrence.scope).bind (·.parent)).getD occurrence.scope)
     else none
   else if cancelledInstances ctx occurrence state then none
@@ -125,7 +125,7 @@ def completed (ctx : Ctx) (occurrence : Occurrence) (state : State) : Outcome :=
         ((ctx.program.element? handler).bind (·.header.parent)) == some occurrence.element
       let locals (scope : ScopeOccurrenceId) := state.variables.getD scope ∅
       let own := (owned.map (locals ·.id)).getD ∅
-      let iteration := if isInstance ctx occurrence state then locals occurrence.scope else ∅
+      let iteration := if isInstance occurrence state then locals occurrence.scope else ∅
       let snapshot := if inside then iteration.foldl (fun kept name value => kept.insertIfNew name value) own else ∅
       let record : Compensable :=
         { subject := occurrence.element, handler, scope := target, occurrence := state.keyOf occurrence, completion,
@@ -357,7 +357,7 @@ def visibleScopes (ctx : Ctx) (state : State) (scope : ScopeOccurrenceId) : List
         fun (_, payload) => (ctx.eventStart payload).isSome
       match entry.bind (·.parent) with
       | some parent =>
-        if ctx.scopeRole state id != .compensationHandler &&
+        if scopeRole state id != .compensationHandler &&
             (eventSubProcess || entry.any (State.eventFrame ctx.program)) then id :: go fuel parent
         else [id]
       | none => [id]
@@ -456,7 +456,7 @@ def exitRetained (_ : Ctx) (origin : Origin) (catcher : ScopeOccurrenceId) (incl
       else ((state.scopeOf? id).bind (·.parent)).bind (go fuel)
   go (state.scopeMap.size + 1) origin.scope
 
-/-- The record whose handler or group runs in the context `context`, of the first run holding it as `Step.scopeRole`
+/-- The record whose handler or group runs in the context `context`, of the first run holding it as `scopeRole`
 reads it (`Propagation.PropagationHooks.handlerRecord`): its scope is where the record was retained, which a group's
 children name as the group's context. -/
 def runningRecord (_ : Ctx) (context : ScopeOccurrenceId) (state : State) : Option Compensable :=

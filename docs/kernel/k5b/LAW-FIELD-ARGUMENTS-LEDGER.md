@@ -21,7 +21,9 @@ A law field that quantifies over an argument Step's dispatch fixes claims more t
 
 ### The context's own functions
 
-`ctx` carries functions Step chooses, and no premise says which. On an admitted program and one reached state, the review replaced only `ctx.eventStart` with a function that calls a Transaction an Event Sub-Process: the same `compensate` call then took a process-level record and queued its handler below the Transaction. Every premise of the field still held. So visibility (V) needs a coherence premise for `eventStart` and `scopeRole`. Step owns `scopeRole` and takes `eventStart` from the registry; whether stating it there costs no other feature anything is open.
+`ctx` carries functions Step chooses, and no premise says which, so a hook law also speaks of contexts Step never builds. The fourth external review (2026-12-22) broke a K5b fact at a reached state twice by substituting one, every premise of the field holding: with `ctx.eventStart` a `compensate` call took a process-level record below a Transaction (visibility, V), and with `ctx.scopeRole` a loop instance's completion left its record in its iteration scope (retention, R).
+
+Decided: a query that is one function of the state or the IL is no context field. `scopeRole` is now such a function (`Kernel.scopeRole`), so nothing can be substituted and no law needs a premise for it. `visibleScopes` asks `eventStart` only whether a Scope is an Event Sub-Process, which `ScopeKind.start?` answers from the IL; it changes when V needs it, and the other readers keep the query, since the registry corrects a Compensation start's interrupting flag. Rejected: a coherence premise on the hook laws. Step could supply it (`Laws.Step.inputCtx_queries`), but `Proofs.MultiInstance.Awaited.continues_retained` and three more proof files apply the laws at any context and would owe it too.
 
 ### Fields whose caller picks the scope
 
