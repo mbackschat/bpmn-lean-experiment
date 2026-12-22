@@ -448,12 +448,12 @@ theorem Dequeued.queued {pick : Pick} {program : Program} {queue : State} {reque
   · exact .inr taken.found
 
 /-- `state` is a state the closure reached from a queue that keeps `inv` by taking the flow token on `flow` in `scope`,
-left by the element occurrence of activation `source`, its scope occurrences and slots unchanged since: what the flow's
-take listeners wrote and fired moves neither (`Step.takeFlow`). -/
+left by the element occurrence of activation `source`, its scope occurrences and slots unchanged since and its
+occurrences all kept: what the flow's take listeners wrote and fired moves none (`Step.takeFlow`, `BeginFrame`). -/
 def TakenFlow (inv : State → Prop) (program : Program) (flow : FlowId) (scope : ScopeOccurrenceId) (source : Option FlowSource)
     (state : State) : Prop :=
   ∃ queue popped, inv queue ∧ TokenTaken .free program queue (.flow flow scope source) popped ∧
-    state.scopes = popped.scopes ∧ state.slots = popped.slots
+    state.scopes = popped.scopes ∧ state.slots = popped.slots ∧ ∀ o ∈ popped.occurrences, o ∈ state.occurrences
 
 theorem TakenFlow.mono {inv weaker : State → Prop} {program : Program} {flow : FlowId} {scope : ScopeOccurrenceId}
     {source : Option FlowSource} {state : State} (taken : TakenFlow inv program flow scope source state)
@@ -463,10 +463,11 @@ theorem TakenFlow.mono {inv weaker : State → Prop} {program : Program} {flow :
 
 theorem TakenFlow.step {inv : State → Prop} {program : Program} {flow : FlowId} {scope : ScopeOccurrenceId}
     {source : Option FlowSource} {state after : State} (taken : TakenFlow inv program flow scope source state)
-    (scopes : after.scopes = state.scopes) (slots : after.slots = state.slots) :
+    (scopes : after.scopes = state.scopes) (slots : after.slots = state.slots)
+    (occurrences : ∀ o ∈ state.occurrences, o ∈ after.occurrences) :
     TakenFlow inv program flow scope source after :=
   have ⟨queue, popped, held, ⟨took, map, kept⟩⟩ := taken
-  ⟨queue, popped, held, took, scopes.trans map, slots.trans kept⟩
+  ⟨queue, popped, held, took, scopes.trans map, slots.trans kept.1, fun o inside => occurrences o (kept.2 o inside)⟩
 
 /-- Where a fresh begin's request comes from: the arrival of a flow token the closure took off a queue that keeps `inv`,
 whichever queued token it took (`TakenFlow`), which begins the element the token's flow ends at in the token's scope occurrence,

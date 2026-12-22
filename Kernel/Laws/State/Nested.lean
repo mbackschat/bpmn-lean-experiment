@@ -2,6 +2,7 @@ module
 
 public import Kernel.Laws.State.Held
 public import Kernel.Laws.State.Enter
+public import Kernel.Laws.State.Begin
 
 /-! # Laws of the kernel state: the scope tree and the work in it follow the IL nesting (DC17)
 
@@ -101,9 +102,15 @@ theorem PlacedIn.congr {holder holder' : ScopeOccurrence} {id : ElementId} (elem
   | lies lies => exact .lies (lies.congr element called)
   | below parent lies => exact .below parent (lies.congr element called)
 
-/-- Work of `id` may lie in every standing scope occurrence keyed `scope`. -/
+/-- The scope occurrence `holder` is the one a Multi-Instance body holds its instances in, by the occurrence owning it. -/
+def BodyHolds (s : State) (holder : ScopeOccurrence) : Prop :=
+  ∃ body ∈ s.occurrences, holder.occurrence = some body.id ∧ body.role = .multiInstanceBody
+
+/-- Work of `id` may lie in every standing scope occurrence keyed `scope`, and none of them is a loop body's, which holds
+its instances' scope occurrences and no work directly. The clause passes from an element to its neighbours in one scope
+occurrence, so only what opens a scope occurrence for work must show it. -/
 def PlacedAt (program : Program) (s : State) (scope : ScopeOccurrenceId) (id : ElementId) : Prop :=
-  ∀ holder ∈ s.scopes, holder.id = scope → PlacedIn program holder id
+  ∀ holder ∈ s.scopes, holder.id = scope → PlacedIn program holder id ∧ ¬ BodyHolds s holder
 
 /-- A begin request lies where it begins, and the reservation it names is of its element. -/
 def BeginPlaced (program : Program) (s : State) (request : BeginRequest) : Prop :=
@@ -127,13 +134,22 @@ def Nests (program : Program) (s : State) : Prop := NestedKey program s ∧ Scop
 /-! ## Frames -/
 
 theorem PlacedAt.shrink {s t : State} {scope : ScopeOccurrenceId} {id : ElementId} (placed : PlacedAt program s scope id)
-    (scopes : ∀ entry ∈ t.scopes, entry ∈ s.scopes) : PlacedAt program t scope id :=
-  fun holder member named => placed holder (scopes holder member) named
+    (scopes : ∀ entry ∈ t.scopes, entry ∈ s.scopes)
+    (bodies : ∀ entry ∈ t.scopes, BodyHolds t entry → BodyHolds s entry) : PlacedAt program t scope id :=
+  fun holder member named =>
+    ⟨(placed holder (scopes holder member) named).1, fun isBody => (placed holder (scopes holder member) named).2
+      (bodies holder member isBody)⟩
+
+/-- A loop body's scope occurrence was one where every occurrence was there. -/
+theorem BodyHolds.shrink {s t : State} (occurrences : ∀ o ∈ t.occurrences, o ∈ s.occurrences) {holder : ScopeOccurrence}
+    (holds : BodyHolds t holder) : BodyHolds s holder :=
+  let ⟨body, inside, owns, role⟩ := holds
+  ⟨body, occurrences body inside, owns, role⟩
 
 theorem BeginPlaced.shrink {s t : State} {request : BeginRequest} (placed : BeginPlaced program s request)
     (scopes : ∀ entry ∈ t.scopes, entry ∈ s.scopes) (occurrences : ∀ o ∈ t.occurrences, o ∈ s.occurrences) :
     BeginPlaced program t request :=
-  ⟨placed.1.shrink scopes, fun reserved member named => placed.2 reserved (occurrences reserved member) named⟩
+  ⟨placed.1.shrink scopes fun _ _ holds => holds.shrink occurrences, fun reserved member named => placed.2 reserved (occurrences reserved member) named⟩
 
 /-- What a removal keeps: no scope occurrence, occurrence, flow token, queued begin or queued occurrence it did not
 have. -/
@@ -165,14 +181,15 @@ theorem Shrinks.same {s t : State} (scopes : t.scopeMap = s.scopeMap) (occurrenc
 /-- **Every removal keeps the pair**: the clauses read only what stands and what is queued. -/
 theorem Nests.shrink {s t : State} (nests : Nests program s) (shrinks : Shrinks s t) : Nests program t := by
   obtain ⟨key, placed⟩ := nests
+  have bodies : ∀ entry ∈ t.scopes, BodyHolds t entry → BodyHolds s entry := fun _ _ holds => holds.shrink shrinks.occurrences
   refine ⟨fun child inside holder held linked => key child (shrinks.scopes child inside) holder (shrinks.scopes holder held)
     linked, ⟨fun holder held named => placed.root holder (shrinks.scopes holder held) named, fun o inside => ?_,
     fun flow scope source inside target found => ?_, fun request queued => ?_, fun element scope leave writes rule offers inside => ?_⟩⟩
-  · exact (placed.occurrences o (shrinks.occurrences o inside)).shrink shrinks.scopes
-  · exact (placed.flows flow scope source (shrinks.flows flow scope source inside) target found).shrink shrinks.scopes
+  · exact (placed.occurrences o (shrinks.occurrences o inside)).shrink shrinks.scopes bodies
+  · exact (placed.flows flow scope source (shrinks.flows flow scope source inside) target found).shrink shrinks.scopes bodies
   · exact (placed.queued request (shrinks.queued request queued)).shrink shrinks.scopes shrinks.occurrences
   · exact (placed.occurs element scope leave writes rule offers (shrinks.occurs element scope leave writes rule offers inside)).shrink
-      shrinks.scopes
+      shrinks.scopes bodies
 
 /-- A change of neither the scope occurrences, the occurrences nor the queues keeps the pair. -/
 theorem Nests.same {s t : State} (nests : Nests program s) (scopes : t.scopeMap = s.scopeMap)
@@ -186,27 +203,31 @@ theorem queued_congr {s t : State} (tokens : allQueuedTokens t = allQueuedTokens
   simp only [Queued, tokens, signals]
 
 /-- **A writer that adds occurrences and keeps the scope occurrences and the queues** keeps the pair when each
-occurrence it adds lies where its element's work may, and is of the element of every queued begin naming it. -/
+occurrence it adds lies where its element's work may, owns no standing scope occurrence, and is of the element of every
+queued begin naming it. -/
 theorem Nests.put {s t : State} (nests : Nests program s) (scopes : t.scopeMap = s.scopeMap)
     (tokens : allQueuedTokens t = allQueuedTokens s) (signals : allSignals t = allSignals s)
     (occurrences : ∀ o ∈ t.occurrences, o ∈ s.occurrences ∨ (PlacedAt program s o.scope o.element ∧
-      ∀ request, Queued s request → request.reserved = some o.id → o.element = request.element)) :
+      (∀ holder ∈ s.scopes, holder.occurrence ≠ some o.id) ∧ ∀ request, Queued s request → request.reserved = some o.id → o.element = request.element)) :
     Nests program t := by
   obtain ⟨key, placed⟩ := nests
   have same := scopes_congr scopes
   have at_ : ∀ {scope id}, PlacedAt program s scope id → PlacedAt program t scope id :=
-    fun placed => placed.shrink fun _ inside => same ▸ inside
+    fun placed => placed.shrink (fun _ inside => same ▸ inside) fun holder inside ⟨body, member, owns, role⟩ => by
+      rcases occurrences body member with old | ⟨_, unowned, _⟩
+      · exact ⟨body, old, owns, role⟩
+      · exact absurd owns (unowned holder (same ▸ inside))
   refine ⟨fun child inside holder held => key child (same ▸ inside) holder (same ▸ held),
     ⟨fun holder held => placed.root holder (same ▸ held), fun o inside => ?_,
     fun flow scope source inside target found => at_ (placed.flows flow scope source (tokens ▸ inside) target found),
     fun request queued => ?_,
     fun element scope leave writes rule offers inside => at_ (placed.occurs element scope leave writes rule offers (signals ▸ inside))⟩⟩
-  · rcases occurrences o inside with old | ⟨new, _⟩
+  · rcases occurrences o inside with old | ⟨new, _, _⟩
     · exact at_ (placed.occurrences o old)
     · exact at_ new
   · have before := (queued_congr tokens signals).mp queued
     refine ⟨at_ (placed.queued request before).1, fun reserved member named => ?_⟩
-    rcases occurrences reserved member with old | ⟨_, element⟩
+    rcases occurrences reserved member with old | ⟨_, _, element⟩
     · exact (placed.queued request before).2 reserved old named
     · exact element request before named
 
@@ -224,13 +245,14 @@ theorem unnamed_of_unissued {s : State} (formed : WellFormed program s) {id : Oc
 begun occurrence is the request's reservation, of its element, or a fresh one of its element, under a key no queued
 begin names. -/
 theorem begin_nests {s : State} (formed : WellFormed program s) (nests : Nests program s) {request : BeginRequest}
-    (stands : request.scope ∈ standingKeys s) (placed : BeginPlaced program s request) (role : ActivationRole)
+    (stands : request.scope ∈ standingKeys s) (placed : BeginPlaced program s request)
+    (admitted : ∀ id ∈ names request, Startable s request.scope id ∧ Unclaimed s id) (role : ActivationRole)
     (sourceType : String) : Nests program (s.beginOccurrence request role sourceType).1 := by
   have begins := beginOccurrence_begins (state := s) request (fun _ => formed.distinct.occurrencesKeyed) role sourceType
   refine nests.put begins.scopeMap begins.tokens begins.signals fun o inside => ?_
   rcases begins.mem_occurrences inside with old | rfl
   · exact .inl old
-  refine .inr ⟨?_, ?_⟩
+  refine .inr ⟨?_, fun holder held => begin_unowned formed request role sourceType stands admitted holder (begins.scopes ▸ held), ?_⟩
   · rw [begins.scope]
     rcases begins.source with ⟨reserved, kept⟩ | ⟨reserved, moved⟩ | fresh
     · rw [kept.element, placed.2 reserved kept.member kept.named]; exact placed.1
@@ -252,20 +274,27 @@ theorem reserve_nests {s : State} (formed : WellFormed program s) (nests : Nests
   refine nests.put reserves.scopeMap reserves.tokens reserves.signals fun o inside => ?_
   rcases reserves.mem_occurrences inside with old | rfl
   · exact .inl old
-  refine .inr ⟨by rw [reserves.placed, reserves.kind]; exact placed, fun request queued named => ?_⟩
+  have fresh := reserves.fresh formed.issuer (by rw [reserves.placed]; exact stands)
+  refine .inr ⟨by rw [reserves.placed, reserves.kind]; exact placed, fun holder held owns => ?_, fun request queued named => ?_⟩
+  · obtain ⟨owner, present, named, _⟩ := formed.owned.scopeOwners holder held _ owns
+    exact fresh (named ▸ formed.issued.occurrences owner present)
   exact absurd named (unnamed_of_unissued formed (reserves.fresh formed.issuer (by rw [reserves.placed]; exact stands))
     request queued)
 
 /-- **Starting a reservation** (`State.startReserved`) puts it, begun, under its identity where it stood. -/
-theorem startReserved_nests {s : State} (nests : Nests program s) {occurrence : Occurrence}
+theorem startReserved_nests {s : State} (formed : WellFormed program s) (nests : Nests program s) {occurrence : Occurrence}
     (member : occurrence ∈ s.occurrences) (sourceType : String) : Nests program (s.startReserved occurrence sourceType).1 := by
   cases unbegun : occurrence.begun
   · have starts := startReserved_starts s sourceType unbegun
     refine nests.put starts.scopeMap starts.tokens starts.signals fun o inside => ?_
     rcases starts.mem_occurrences inside with old | rfl
     · exact .inl old
-    exact .inr ⟨nests.2.occurrences occurrence member,
+    refine .inr ⟨nests.2.occurrences occurrence member, fun holder held owns => ?_,
       fun request queued named => (nests.2.queued request queued).2 occurrence member named⟩
+    -- A scope occurrence's owner has begun.
+    obtain ⟨owner, present, named, begun⟩ := formed.owned.scopeOwners holder held _ owns
+    cases nodup_map_eq formed.distinct.occurrences present member named
+    rw [unbegun] at begun; cases begun
   · rw [startReserved_begun s sourceType unbegun]; exact nests
 
 /-- Closing an occurrence's own items (`State.closeOwnItems`) touches neither the scope occurrences, the occurrences
@@ -296,7 +325,8 @@ theorem Nests.queue {s t : State} (nests : Nests program s) (scopes : t.scopeMap
   have same := scopes_congr scopes
   have sameOccurrences := occurrences_congr occurrences
   have at_ : ∀ {scope id}, PlacedAt program s scope id → PlacedAt program t scope id :=
-    fun placed => placed.shrink fun _ inside => same ▸ inside
+    fun placed => placed.shrink (fun _ inside => same ▸ inside) fun _ _ holds =>
+      holds.shrink fun _ inside => occurrences_congr occurrences ▸ inside
   have request_ : ∀ {request}, BeginPlaced program s request → BeginPlaced program t request :=
     fun placed => placed.shrink (fun _ inside => same ▸ inside) fun _ inside => sameOccurrences ▸ inside
   refine ⟨fun child inside holder held => key child (same ▸ inside) holder (same ▸ held),
@@ -405,17 +435,19 @@ theorem enter_nests {s t : State} (formed : WellFormed program s) (nests : Nests
   have cases_ : ∀ x ∈ t.scopes, x = entry ∨ x ∈ s.scopes := fun x inside => by
     rw [scopes_eq, scopes] at inside
     exact mem_scopeList_insert_sub inside
+  have same := occurrences_congr occurrences
   have standing : ∀ {scope id}, PlacedAt program s scope id → scope ∈ scopeIds s → PlacedAt program t scope id :=
     fun placed stands holder held named => by
       rcases cases_ holder held with rfl | inside
       · exact absurd (named ▸ stands) absent
-      · exact placed holder inside named
+      · exact ⟨(placed holder inside named).1, fun holds =>
+          (placed holder inside named).2 (holds.shrink fun _ there => same ▸ there)⟩
   have issued : ∀ {scope id}, PlacedAt program s scope id → ScopeIssued s scope → PlacedAt program t scope id :=
     fun placed issued holder held named => by
       rcases cases_ holder held with rfl | inside
       · exact absurd (named ▸ issued) unissued
-      · exact placed holder inside named
-  have same := occurrences_congr occurrences
+      · exact ⟨(placed holder inside named).1, fun holds =>
+          (placed holder inside named).2 (holds.shrink fun _ there => same ▸ there)⟩
   refine ⟨fun child inside holder held linked => ?_, ⟨fun holder held named => ?_, fun o inside => ?_,
     fun flow scope source inside target found => ?_, fun request queued => ?_,
     fun element scope leave writes rule offers inside => ?_⟩⟩
@@ -475,7 +507,7 @@ theorem enterCalled_nests {s : State} (formed : WellFormed program s) (nests : N
     exact linked ▸ formed.owned.occurrenceScopes call member
   · intro holder held linked
     simp only [ScopeOccurrence.parent, ScopeOccurrenceId.parent?_child, Option.some.injEq] at linked
-    exact .intro rfl known (nests.2.occurrences call member holder held linked.symm)
+    exact .intro rfl known (nests.2.occurrences call member holder held linked.symm).1
 
 /-! ## Removal -/
 

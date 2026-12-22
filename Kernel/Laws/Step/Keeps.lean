@@ -1020,7 +1020,7 @@ theorem arrive_keeps (contract : HookContract hooks hookWrites inv) (phases : Bo
   · exact contract.standBefore _ _ _ _ _ _ kept stands (fun _ same => by cases same; exact ends) opened
   · have moved := frame going
     exact begin_keeps contract phases facts kept admitted_fresh
-      (.inl ⟨rfl, rfl, .inl ⟨flow, source, ⟨ends, rfl⟩, present.step moved.scopes moved.slots⟩⟩) begun
+      (.inl ⟨rfl, rfl, .inl ⟨flow, source, ⟨ends, rfl⟩, present.step moved.scopes moved.slots moved.occurrences⟩⟩) begun
 
 /-- A moved token's micro-step concludes from a state that keeps `inv` and a side invariant, each under the unit as the
 issuer, the token taken under `pick`. -/
@@ -1038,8 +1038,8 @@ theorem moveToken_concludes {side : Program → State → Prop} (contract : Hook
   cases token with
   | flow flow scope left =>
     obtain ⟨mid, kept, concluded⟩ := microStep_concludes phases pipeline sidePhases sidePipeline (fun next arrived =>
-      ⟨arrive_keeps contract phases facts holds ⟨queue, _, held, taken.free, rfl, rfl⟩ arrived,
-        arrive_keeps sideContract sidePhases facts sideHolds ⟨queue, _, sideHeld, taken.free, rfl, rfl⟩ arrived⟩)
+      ⟨arrive_keeps contract phases facts holds ⟨queue, _, held, taken.free, rfl, rfl, fun _ inside => inside⟩ arrived,
+        arrive_keeps sideContract sidePhases facts sideHolds ⟨queue, _, sideHeld, taken.free, rfl, rfl, fun _ inside => inside⟩ arrived⟩)
       (moveToken_flow ran)
     exact ⟨mid, _, _, _, kept, concluded⟩
   | begin request =>

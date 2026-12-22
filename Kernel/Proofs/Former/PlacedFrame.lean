@@ -738,7 +738,7 @@ theorem takenFlow_placed (refs : ReferencesPlaced program) (formed : WellFormed 
     {scope : ScopeOccurrenceId} {source : Option FlowSource} {target : ElementId}
     (taken : Laws.Step.TakenFlow (fun t => WellFormed program t ∧ Placing program t) program flow scope source s)
     (ends : program.target? flow = some target) : PlacedIn program s target scope := by
-  obtain ⟨queue, popped, held, ⟨took, listed, slots⟩⟩ := taken
+  obtain ⟨queue, popped, held, ⟨took, listed, slots, -⟩⟩ := taken
   obtain ⟨_, found, same⟩ := took.found
   have member : Token.flow flow scope source ∈ (Laws.State.allQueuedTokens queue) :=
     Laws.State.mem_allQueuedTokens_of found

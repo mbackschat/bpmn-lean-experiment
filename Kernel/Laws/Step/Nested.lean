@@ -45,12 +45,23 @@ theorem origin_placed {pick : Pick} {program : Program} {state : State} {request
   · have reserved : ∀ o ∈ state.occurrences, request.reserved = some o.id → o.element = request.element :=
       fun _ _ named => by rw [unreserved] at named; cases named
     rcases fresh with fromFlow | ⟨rooted, _, top⟩
-    · obtain ⟨flow, left, ⟨target, _⟩, ⟨queue, popped, held, ⟨taken, scopes, -⟩⟩⟩ := fromFlow
+    · obtain ⟨flow, left, ⟨target, _⟩, ⟨queue, popped, held, ⟨taken, scopes, -, still⟩⟩⟩ := fromFlow
       obtain ⟨unit, found, made⟩ := taken.found
       subst made
       have placed := held.2.2.flows flow request.scope left (mem_allQueuedTokens_of found) request.element target
-      exact ⟨placed.shrink fun entry inside => (takeToken_shrinks queue unit).scopes entry (scopes ▸ inside), reserved⟩
-    · refine ⟨fun holder member named => .lies (.top (holds.2.2.root holder member (named.trans rooted)) top), reserved⟩
+      refine ⟨placed.shrink (fun entry inside => (takeToken_shrinks queue unit).scopes entry (scopes ▸ inside)) ?_, reserved⟩
+      -- The owner stood when the token was taken and stands still, so it is the one that owned it then.
+      rintro entry inside ⟨body, present, owns, role⟩
+      obtain ⟨owner, was, named, _⟩ := held.1.owned.scopeOwners entry
+        ((takeToken_shrinks queue unit).scopes entry (scopes ▸ inside)) body.id owns
+      have stays := still owner (by rw [takeToken_eq]; exact was)
+      cases nodup_map_eq holds.1.distinct.occurrences stays present named
+      exact ⟨_, was, owns, role⟩
+    · refine ⟨fun holder member named => ⟨.lies (.top (holds.2.2.root holder member (named.trans rooted)) top), ?_⟩, reserved⟩
+      -- The root has no parent, so no occurrence owns it.
+      rintro ⟨body, present, owns, _⟩
+      have link := holds.1.ownedBelow holder member body present owns
+      rw [(holds.1.rooted.2.1 holder member).mpr (named.trans rooted)] at link; cases link
   · rcases dequeued with ⟨unit, picked, made⟩ | taken
     · subst made
       exact (held.2.2.queued request (.inl (mem_allSignals_of picked.queued))).shrink (fun _ inside => inside)
@@ -68,7 +79,8 @@ theorem popped_placed {program : Program} {state : State} {element : ElementId} 
   obtain ⟨queue, unit, rest⟩ := popped
   obtain ⟨held, found, made⟩ := rest
   subst made
-  exact (held.2.2.occurs element scope leave writes rule offers (mem_allSignals_of found)).shrink fun _ inside => inside
+  exact (held.2.2.occurs element scope leave writes rule offers (mem_allSignals_of found)).shrink (fun _ inside => inside)
+    fun _ _ holds => holds.shrink fun _ inside => inside
 
 /-! ## `Step`'s own phases -/
 
@@ -125,7 +137,7 @@ theorem bodyPhases_nested (phases : BodyPhases WellFormed) : BodyPhases NestedIn
   begin _ _ request role sourceType holds stands admitted roled bodied assigned origin :=
     have begun := phases.begin _ _ request role sourceType holds.1 stands admitted roled bodied assigned
       (origin.mono fun _ held => held.1)
-    ⟨⟨begun.1, begin_nests holds.1 holds.2 stands.mem (origin_placed holds origin) role sourceType⟩, begun.2⟩
+    ⟨⟨begun.1, begin_nests holds.1 holds.2 stands.mem (origin_placed holds origin) admitted.2.1 role sourceType⟩, begun.2⟩
   reserve _ _ element scope holds stands pending popped :=
     have reserved := phases.reserve _ _ element scope holds.1 stands
       (let ⟨held, kept, waiting⟩ := pending; ⟨held, kept.1, waiting⟩)
@@ -158,7 +170,7 @@ record and journalling an end remove work only. -/
 theorem pipelinePhases_nested (pipeline : PipelinePhases WellFormed) : PipelinePhases NestedInv where
   startReserved _ state occurrence sourceType holds member free origin :=
     ⟨pipeline.startReserved _ state occurrence sourceType holds.1 member free (origin.mono fun _ held => held.1),
-      closeOwnItems_nests (startReserved_nests holds.2 member sourceType) _⟩
+      closeOwnItems_nests (startReserved_nests holds.1 holds.2 member sourceType) _⟩
   removeOccurrence _ le state occurrence holds member free :=
     have removed := pipeline.removeOccurrence _ le state occurrence holds.1 member free
     ⟨⟨removed.1, removeOccurrence_nests holds.1 holds.2 _⟩, removed.2⟩
@@ -206,7 +218,15 @@ theorem compact_nests {program : Program} {schedule : BranchSchedule} {start : S
     intro x id standing placed holder member named
     obtain ⟨old, inside, rfl⟩ := compact_scopeRecord_of ran member
     have same := apart old.id (List.mem_map_of_mem inside) x standing named
-    exact PlacedIn.congr (holder := old) rfl (by simp) (placed old inside same)
+    refine ⟨PlacedIn.congr (holder := old) rfl (by simp) (placed old inside same).1, ?_⟩
+    -- A renamed scope occurrence's owner is its owner renamed, in the same role.
+    rintro ⟨body, present, owns, role⟩
+    obtain ⟨was, wasIn, mapped⟩ := compact_occurrence_of ran present
+    obtain ⟨id, isOwner, sameId⟩ := Option.map_eq_some_iff.mp owns
+    obtain ⟨owner, ownerIn, rfl, _⟩ := owned.scopeOwners old inside id isOwner
+    have one := renamed_apart (schedule := schedule) (log := log) counted issued owned rooted owned.occurrenceKeys
+      (issued.occurrences owner ownerIn) wasIn (sameId.trans mapped.id)
+    exact (placed old inside same).2 ⟨was, wasIn, isOwner.trans (congrArg some one), mapped.role ▸ role⟩
   obtain ⟨key, placed⟩ := nests
   refine ⟨?_, ⟨?_, ?_, ?_, ?_, ?_⟩⟩
   · intro child childIn holder holderIn linked

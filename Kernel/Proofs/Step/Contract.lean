@@ -882,7 +882,7 @@ theorem registered_contract_of {inv : Program → State → Prop} (ops : Feature
       (fun _ _ _ _ _ _ _ kept _ wrote => by
         rw [Laws.Registry.listenersHooks_apply] at wrote
         exact ⟨(Laws.Data.applyOps_keeps (dataOps ops.operations facts ctx.program) kept wrote).1, applyOps_frame wrote⟩)
-      (fun moved ⟨stands, taken⟩ => ⟨moved.scopeStands stands, taken.step moved.scopes moved.slots⟩) holds
+      (fun moved ⟨stands, taken⟩ => ⟨moved.scopeStands stands, taken.step moved.scopes moved.slots moved.occurrences⟩) holds
       ⟨stands, present⟩ ran
   writeOutputs := registered_writeOutputs ops.operations facts
   writeFrame := registered_writeFrame
