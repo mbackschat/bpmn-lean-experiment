@@ -121,9 +121,9 @@ They rest on two facts the invariant does not hold yet:
 
 `Apart` was tested literally on the same models. Without compensation it holds everywhere (over 72 million sightings; dropping the exemption fails in 166 models). **With compensation it is false** in the four scenarios of `open-rows/compensation-event-subprocess-async-before`: a handler's job stands in the handler's context with the continuation `.flow` and completes by no flow (`State.openHandlerJob`). So `Apart` carries stage one's premise. Stage two may state it with that one exception, since a handler has no flow and hosts no boundary; that form is not tested.
 
-Two limits of that test: almost all generated variants compensate, so the evidence for stage one is the corpus; and no model holds a called process whose Call names its own process, so the row's rule that a called root is never a scope occurrence of its own element (`LiesIn.self`) was not exercised.
+Two limits of that test: almost all generated variants compensate, so the evidence for stage one is the corpus; and no model holds a called process whose Call names its own process. Admission refuses every such cycle (`work.call.cycle`), so `LiesIn.self` excluding a called root is never decisive.
 
-**What the frame drops**, found by the review on an admitted run without compensation (`anchor20.bpmn`, `paired21.bpmn`), and what became of each:
+**What the frame drops**, found by the review by single calls on states of an admitted run without compensation, and what became of each. The admitted models are `anchor23.bpmn` and `paired23.bpmn`; their first versions, `anchor20` and `paired21`, are refused as read (`profile.interruptedScopeEnd.terminated`), which the review corrected:
 
 | Clause | Admits | Answer |
 |---|---|---|
@@ -148,7 +148,18 @@ This also names a clause the row lacked: the flows a queued completion or occurr
 
 **Calibration.** `PlacedLane`, with its witnesses and the anchor contracts it had to strengthen first, was built from `924aa634d` (2026-11-15 16:23) to `ca10ad2bd` (2026-11-16 05:53): at most 13.5 hours of elapsed time for a lane with more clauses, about 3,200 lines today. How many agents worked on it then is not recorded here, so it bounds elapsed time, not effort. The level lane reuses its instance-root and process proofs but adds the distinction by continuation, which that lane does not make.
 
-Still open: how the anchor carries the continuation, the moved inner start, the boundary a search finds, `CalledBinds` as a clause, and the frame records themselves.
+### Where the evidence goes
+
+`Anchored` keeps its weak form and its readers (review). Work that continues by its flows gets a stronger source, asked only where such work is made, with a projection to `Anchored`. For a begin it covers the requested element and a live reservation, both read by the request's continuation: a begin of `W` in `G`'s inner scope occurrence that names the begun `G` satisfies today's `BeginAnchored`, although `Step.Startable` refuses it.
+
+Two producers have lost their evidence before the frame sees them:
+
+- **A raise caught by its host.** `raise_spec` drops that the host is no instance (`runsAsInstance`) and that no own start catches first (`ownStart?`). They must reach the point where the raise is popped.
+- **The boundary a search finds.** The search offers it only at a scope occurrence that reads as ordinary. While a loop enters its instances, an instance's scope occurrence reads as ordinary too, until the run is stored. So "without an owner means an instance of a running loop" cannot be kept by the frame; it belongs to the hook contract.
+
+Candidate for the frame, being tested: a scope occurrence's element is on its parent's level, or it is the parent's own element and the entry has no owner or one that does not continue by its flows.
+
+Still open besides: the moved inner start, `CalledBinds` as a clause, and the frame records themselves.
 
 ## Next
 
