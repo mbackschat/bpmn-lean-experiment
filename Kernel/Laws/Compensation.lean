@@ -178,7 +178,7 @@ theorem compensate_spec {ctx : Ctx} {scope : ScopeOccurrenceId} {activity : Opti
     (ran : Feature.Compensation.compensate ctx scope activity trigger leave resume state = .ok after) :
     ∃ taken : List Compensable,
       taken.Perm (state.slots.compensation.retained.values.filter fun record =>
-        (Feature.Compensation.coveredScopes ctx state scope trigger).contains record.scope && activity.all (· == record.subject)) ∧
+        (Feature.Compensation.coveredScopes ctx.program state scope trigger).contains record.scope && activity.all (· == record.subject)) ∧
       Feature.Compensation.advance ctx scope trigger (state.startRun
         { trigger, scope, pending := Feature.Compensation.recordsOf taken, leave, onEnd := .resume resume,
           joins := Feature.Compensation.joinsOf ctx taken }) (Feature.Compensation.runBound ctx scope) = .ok after := by
@@ -191,9 +191,9 @@ theorem compensate_spec {ctx : Ctx} {scope : ScopeOccurrenceId} {activity : Opti
 names one. -/
 theorem compensate_selects (ctx : Ctx) (state : State) (scope : ScopeOccurrenceId) (trigger : OccurrenceName)
     (activity : Option ElementId) (record : Compensable) :
-    ((Feature.Compensation.coveredScopes ctx state scope trigger).contains record.scope &&
+    ((Feature.Compensation.coveredScopes ctx.program state scope trigger).contains record.scope &&
         activity.all (· == record.subject)) = true ↔
-      record.scope ∈ Feature.Compensation.coveredScopes ctx state scope trigger ∧
+      record.scope ∈ Feature.Compensation.coveredScopes ctx.program state scope trigger ∧
         ∀ named, activity = some named → record.subject = named := by
   rcases activity with _ | named
   · simp
@@ -891,7 +891,7 @@ theorem compensate_missing {ctx : Ctx} {scope : ScopeOccurrenceId} {activity : O
     (ran : Missing (Feature.Compensation.compensate ctx scope activity trigger leave resume state)) :
     ∃ taken : List Compensable,
       taken.Perm (state.slots.compensation.retained.values.filter fun record =>
-        (Feature.Compensation.coveredScopes ctx state scope trigger).contains record.scope && activity.all (· == record.subject)) ∧
+        (Feature.Compensation.coveredScopes ctx.program state scope trigger).contains record.scope && activity.all (· == record.subject)) ∧
       Missing (Feature.Compensation.advance ctx scope trigger (state.startRun
         { trigger, scope, pending := Feature.Compensation.recordsOf taken, leave, onEnd := .resume resume,
           joins := Feature.Compensation.joinsOf ctx taken }) (Feature.Compensation.runBound ctx scope)) := by
@@ -1005,9 +1005,9 @@ theorem exitRetained_spec {ctx : Ctx} {origin : Origin} {catcher level : ScopeOc
           exact more parent next
 
 /-- A run's trigger covers its own scope occurrence first, and never one its throw would not see. -/
-theorem coveredScopes_visible {ctx : Ctx} {state : State} {scope x : ScopeOccurrenceId} {trigger : OccurrenceName}
-    (covered : x ∈ Feature.Compensation.coveredScopes ctx state scope trigger) :
-    x ∈ Feature.Compensation.visibleScopes ctx state scope := by
+theorem coveredScopes_visible {program : Program} {state : State} {scope x : ScopeOccurrenceId} {trigger : OccurrenceName}
+    (covered : x ∈ Feature.Compensation.coveredScopes program state scope trigger) :
+    x ∈ Feature.Compensation.visibleScopes program state scope := by
   unfold Feature.Compensation.coveredScopes at covered
   split at covered
   · rw [List.mem_singleton.mp covered]
@@ -1017,8 +1017,8 @@ theorem coveredScopes_visible {ctx : Ctx} {state : State} {scope x : ScopeOccurr
   · exact covered
 
 /-- A throw in `scope` sees only `scope` itself unless `scope` stands: the walk outward starts from its entry. -/
-theorem visibleScopes_mem {ctx : Ctx} {state : State} {scope x : ScopeOccurrenceId}
-    (seen : x ∈ Feature.Compensation.visibleScopes ctx state scope) :
+theorem visibleScopes_mem {program : Program} {state : State} {scope x : ScopeOccurrenceId}
+    (seen : x ∈ Feature.Compensation.visibleScopes program state scope) :
     x = scope ∨ ∃ entry ∈ state.scopes, entry.id = scope := by
   rcases found : state.scopeOf? scope with _ | entry
   · simp only [Feature.Compensation.visibleScopes, Feature.Compensation.visibleScopes.go, found,
@@ -1028,11 +1028,11 @@ theorem visibleScopes_mem {ctx : Ctx} {state : State} {scope x : ScopeOccurrence
 
 /-- Every scope occurrence a throw in `scope` sees lies in its process instance: it climbs only out of Event
 Sub-Processes and the throw's frame, whose scope occurrences call no instance. -/
-theorem visibleScopes_linked {ctx : Ctx} {state : State} {scope at_ : ScopeOccurrenceId}
-    (seen : at_ ∈ Feature.Compensation.visibleScopes ctx state scope) : InstanceLinked ctx.program state at_ scope := by
+theorem visibleScopes_linked {program : Program} {state : State} {scope at_ : ScopeOccurrenceId}
+    (seen : at_ ∈ Feature.Compensation.visibleScopes program state scope) : InstanceLinked program state at_ scope := by
   unfold Feature.Compensation.visibleScopes at seen
-  suffices climbs : ∀ fuel id, at_ ∈ Feature.Compensation.visibleScopes.go ctx state fuel id →
-      InstanceLinked ctx.program state at_ id from climbs _ _ seen
+  suffices climbs : ∀ fuel id, at_ ∈ Feature.Compensation.visibleScopes.go program state fuel id →
+      InstanceLinked program state at_ id from climbs _ _ seen
   intro fuel
   induction fuel with
   | zero => intro _ seen; simp only [Feature.Compensation.visibleScopes.go, List.not_mem_nil] at seen
@@ -1057,7 +1057,7 @@ theorem visibleScopes_linked {ctx : Ctx} {state : State} {scope at_ : ScopeOccur
       have member := (Laws.State.scopeOf?_some found).1
       have named : entry.id = id := (Laws.State.scopeOf?_some found).2
       simp only [Bool.and_eq_true, Bool.or_eq_true, Option.any_eq_true, Option.any_some] at climbing
-      have uncalled : Uncalled ctx.program state entry := by
+      have uncalled : Uncalled program state entry := by
         rcases climbing.2 with ⟨payload, scopeOf, -⟩ | frame
         · rcases elementOf : entry.element with _ | element
           · simp only [elementOf, Option.bind_none, reduceCtorEq] at scopeOf

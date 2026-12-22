@@ -393,7 +393,7 @@ theorem compensate_keeps {inv : State → Prop} {settled : State → OccurrenceI
     (ran : Feature.Compensation.compensate ctx scope activity trigger leave resume state = .ok after) : inv after := by
   obtain ⟨taken, perm, advanced⟩ := Laws.Compensation.compensate_spec (ops.retainedIndexed state holds) ran
   have chosen : ∀ record ∈ taken, record ∈ state.slots.compensation.retained.values ∧
-      record.scope ∈ Feature.Compensation.visibleScopes ctx state scope := fun record member => by
+      record.scope ∈ Feature.Compensation.visibleScopes ctx.program state scope := fun record member => by
     obtain ⟨present, test⟩ := List.mem_filter.mp (perm.subset member)
     exact ⟨present, Laws.Compensation.coveredScopes_visible
       ((Laws.Compensation.compensate_selects ctx state scope trigger activity record).mp test).1⟩

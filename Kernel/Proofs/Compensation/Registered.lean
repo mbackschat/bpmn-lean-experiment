@@ -658,7 +658,7 @@ theorem compensate_opened (before : WellFormed ctx.program s) (formed : Formed p
     (stands : Laws.Step.ScopeStands s scope) (fresh : FreshCall s scope trigger) (carried : Carried given [] s)
     (taken : List Compensable)
     (perm : taken.Perm (s.slots.compensation.retained.values.filter fun record =>
-      (Feature.Compensation.coveredScopes ctx s scope trigger).contains record.scope && activity.all (· == record.subject))) :
+      (Feature.Compensation.coveredScopes ctx.program s scope trigger).contains record.scope && activity.all (· == record.subject))) :
     let opened := s.startRun (compensateRun ctx scope trigger leave resume taken)
     Tame opened ∧ RunsReadied precedes opened ∧ scope ∈ scopeIds opened ∧ AdvanceFree opened scope trigger ∧
       (opened.slots.compensation.runMap[({ scope, trigger } : RunKey)]?).isSome ∧ Carried given [] opened := by
@@ -711,7 +711,7 @@ theorem compensate_held (orders : ∀ record other, Feature.Compensation.precede
   have carried := carried_of before formed held
   have advanced : ∀ taken : List Compensable,
       taken.Perm (s.slots.compensation.retained.values.filter fun record =>
-        (Feature.Compensation.coveredScopes ctx s scope trigger).contains record.scope && activity.all (· == record.subject)) →
+        (Feature.Compensation.coveredScopes ctx.program s scope trigger).contains record.scope && activity.all (· == record.subject)) →
       (∀ t, Feature.Compensation.advance ctx scope trigger (s.startRun
           { trigger, scope, pending := Feature.Compensation.recordsOf taken, leave, onEnd := .resume resume,
             joins := Feature.Compensation.joinsOf ctx taken }) (Feature.Compensation.runBound ctx scope) = .ok t →
@@ -1191,7 +1191,7 @@ theorem compensate_shape {ctx : Ctx} {scope : ScopeOccurrenceId} {activity : Opt
     (formed : Formed (Depends ctx.program (footprintReads ctx) (footprintWrites ctx)) state)
     (fresh : FreshCall state scope trigger)
     (ran : Feature.Compensation.compensate ctx scope activity trigger leave resume state = .ok after) :
-    ∃ taken : List Compensable, TakesOut (· ∈ Feature.Compensation.coveredScopes ctx state scope trigger) activity
+    ∃ taken : List Compensable, TakesOut (· ∈ Feature.Compensation.coveredScopes ctx.program state scope trigger) activity
         state.slots.compensation
         { state.slots.compensation.putRun
             { trigger, scope, pending := Feature.Compensation.recordsOf taken, leave, onEnd := .resume resume,

@@ -38,6 +38,7 @@ import { programJobPrioritySource,
   mergeSort,
   programElement,
   programStandsHandler,
+  scopeKindStart,
   type ElementId,
   type Program,
 } from "../il/types.js";
@@ -538,16 +539,16 @@ function release(ctx: Ctx, context: ScopeOccurrenceId, owner: CompensationRun, s
  * (`CompensationUtil.java:184-206`); a compensation handler's context ends it, included, since `beginHandler` moved the
  * records of the handler's subject there.
  */
-function visibleScopes(ctx: Ctx, state: State, scope: ScopeOccurrenceId): ScopeOccurrenceId[] {
+function visibleScopes(program: Program, state: State, scope: ScopeOccurrenceId): ScopeOccurrenceId[] {
   const go = (fuel: number, id: ScopeOccurrenceId): ScopeOccurrenceId[] => {
     if (fuel === 0) return [];
     const entry = scopeOf(state, id);
-    const element = entry?.element == null ? null : programElement(ctx.program, entry.element);
+    const element = entry?.element == null ? null : programElement(program, entry.element);
     const payload = element === null ? null : elementScope(element);
-    const eventSubProcess = payload !== null && ctx.eventStart(payload[1]) !== null;
+    const eventSubProcess = payload !== null && scopeKindStart(payload[1].kind) !== null;
     const parent = scopeOccurrenceParent(entry);
     if (parent === null) return [id];
-    const passed = eventSubProcess || (entry !== null && eventFrame(ctx.program, entry));
+    const passed = eventSubProcess || (entry !== null && eventFrame(program, entry));
     return scopeRole(state, id) !== ScopeRole.CompensationHandler && passed ? [id, ...go(fuel - 1, parent)] : [id];
   };
   return go(orderedSize(state.scopes) + 1, scope);
@@ -560,8 +561,8 @@ function visibleScopes(ctx: Ctx, state: State, scope: ScopeOccurrenceId): ScopeO
  * Event Sub-Process the Error leaves never takes the records of a parent its catch keeps (INTERP-R-22-Q1); a throw
  * every scope it sees (`visibleScopes`, D15), which is no level an Error leaves.
  */
-function coveredScopes(ctx: Ctx, state: State, scope: ScopeOccurrenceId, trigger: OccurrenceName): ScopeOccurrenceId[] {
-  return activationRoleSharesCounter(spelledRole(trigger), ActivationRole.ErrorExit) ? [scope] : visibleScopes(ctx, state, scope);
+function coveredScopes(program: Program, state: State, scope: ScopeOccurrenceId, trigger: OccurrenceName): ScopeOccurrenceId[] {
+  return activationRoleSharesCounter(spelledRole(trigger), ActivationRole.ErrorExit) ? [scope] : visibleScopes(program, state, scope);
 }
 
 /**
@@ -580,7 +581,7 @@ export function compensate(
   state: State,
 ): Outcome {
   const compensation = state.slots.compensation;
-  const covered = coveredScopes(ctx, state, scope, trigger);
+  const covered = coveredScopes(ctx.program, state, scope, trigger);
   const selected = mergeSort(compensationsRetainedWithin(compensation, covered)
     .filter((record) => activity === null || activity === record.subject), retainedBefore(ctx, state));
   return advance(ctx, scope, trigger,

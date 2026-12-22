@@ -348,17 +348,17 @@ its own level or, from a Compensation Event Sub-Process, in the Sub-Process cont
 process, and Event Sub-Process occurrences up to and including the first scope occurrence of another kind, as CIB's does
 (`CompensationUtil.java:184-206`); a compensation handler's context ends it, included, since `beginHandler` moved the
 records of the handler's subject there. -/
-def visibleScopes (ctx : Ctx) (state : State) (scope : ScopeOccurrenceId) : List ScopeOccurrenceId :=
+def visibleScopes (program : Program) (state : State) (scope : ScopeOccurrenceId) : List ScopeOccurrenceId :=
   let rec go : Nat → ScopeOccurrenceId → List ScopeOccurrenceId
     | 0, _ => []
     | fuel + 1, id =>
       let entry := state.scopeOf? id
-      let eventSubProcess := ((entry.bind (·.element)).bind ctx.program.element?).bind (·.scope?) |>.any
-        fun (_, payload) => (ctx.eventStart payload).isSome
+      let eventSubProcess := ((entry.bind (·.element)).bind program.element?).bind (·.scope?) |>.any
+        fun (_, payload) => payload.kind.start?.isSome
       match entry.bind (·.parent) with
       | some parent =>
         if scopeRole state id != .compensationHandler &&
-            (eventSubProcess || entry.any (State.eventFrame ctx.program)) then id :: go fuel parent
+            (eventSubProcess || entry.any (State.eventFrame program)) then id :: go fuel parent
         else [id]
       | none => [id]
   go (state.scopeMap.size + 1) scope
@@ -368,9 +368,9 @@ trigger is issued on the `errorExit` counter, only the level the Error leaves, "
 Sub-Process" (BPMN 2.0.2 §10.7.3), per left occurrence and across levels innermost first, so an Event Sub-Process the
 Error leaves never takes the records of a parent its catch keeps (INTERP-R-22-Q1); a throw every scope it sees
 (`visibleScopes`, D15), which is no level an Error leaves. -/
-def coveredScopes (ctx : Ctx) (state : State) (scope : ScopeOccurrenceId) (trigger : OccurrenceName) :
+def coveredScopes (program : Program) (state : State) (scope : ScopeOccurrenceId) (trigger : OccurrenceName) :
     List ScopeOccurrenceId :=
-  if trigger.role.sharesCounter .errorExit then [scope] else visibleScopes ctx state scope
+  if trigger.role.sharesCounter .errorExit then [scope] else visibleScopes program state scope
 
 /-- `Signal.compensate`: take into a new run in `scope` every record its trigger covers (`coveredScopes`), or only
 `activity`'s when one is named (I3). A run in progress does not hold it back: the records that run claimed, pending ones
@@ -379,7 +379,7 @@ takes only what is left, an empty set included (COMPH-EXCLUSIVE-01, #103). -/
 def compensate (ctx : Ctx) (scope : ScopeOccurrenceId) (activity : Option ElementId) (trigger : OccurrenceName)
     (leave : Option OccurrenceId) (resume : Option Resume) (state : State) : Outcome :=
   let compensation := state.slots.compensation
-  let covered := coveredScopes ctx state scope trigger
+  let covered := coveredScopes ctx.program state scope trigger
   let selected := ((compensation.retainedWithin covered).filter fun record => activity.all (· == record.subject)).mergeSort
     (retainedBefore ctx)
   advance ctx scope trigger
