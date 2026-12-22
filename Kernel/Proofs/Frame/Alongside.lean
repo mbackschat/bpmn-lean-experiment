@@ -60,8 +60,8 @@ make or queue a reservation or a trigger, or read the program: a subscription re
 compensation, queued once a well-formed state's standing scope occurrence is cleared, takes the trigger of the raise it
 was taken off (`Laws.State.RollsBack`), and a throw's compensation and raise name an occurrence begun from a state that
 kept `WellFormed` and `rel` (`Laws.State.BegunFrom`, `Laws.State.RaisesFrom`); a Call enters its called root under
-`program`, which names the root by the Call's authored identifier, for a present begun Call of the element role, of an
-Activity the program declares, that owns no called root yet (`Laws.Work.WorkOps.enterCalled`). -/
+`program`, which names the root by the Call's authored identifier, for a present begun Call of the element role that
+binds the process entered (`Laws.IL.BindsProcess`), that owns no called root yet (`Laws.Work.WorkOps.enterCalled`). -/
 structure OccursAlongside (program : Program) (rel : State → Prop) : Prop where
   /-- A reservation on the counter `role` (`ReservationAdmitted`). -/
   reserve : ∀ s element scope role continuation released, WellFormed program s → Laws.Step.ScopeStands s scope →
@@ -96,7 +96,7 @@ structure OccursAlongside (program : Program) (rel : State → Prop) : Prop wher
     rel (s.signal (.raise raised { element := occurrence.element, scope := occurrence.scope,
                                    activation := occurrence.activation, thrower := some occurrence.id }))
   enterCalled : ∀ s call variables definition businessKey, WellFormed program s → call ∈ s.occurrences → call.begun = true →
-    call.role = .element → ((program.element? call.element).bind (·.activity?)).isSome →
+    call.role = .element → Laws.IL.BindsProcess program call.element definition →
     (∀ root ∈ s.scopes, root.calledInstance.isSome → root.occurrence ≠ some call.id) → rel s →
     rel (s.enterCalled program call variables definition businessKey).1
 

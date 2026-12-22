@@ -282,11 +282,11 @@ structure WorkOps (program : Program) (inv : State → Prop) : Prop where
   /-- The job a begun occurrence's crossed `asyncBefore` numbers on its element's job counter (`State.crossJob`). -/
   crossJob : ∀ state (occurrence : Occurrence), inv state → occurrence ∈ state.occurrences →
     inv (state.crossJob program occurrence)
-  /-- A begun Call's called root, entered below its scope occurrence under the instance's program, for a Call of an
-  Activity the program declares, numbered under its element's counter, that owns no called root yet, as `Step.begin`
+  /-- A begun Call's called root, entered below its scope occurrence under the instance's program, for a Call that binds
+  the process entered (`Laws.IL.BindsProcess`), numbered under its element's counter, that owns no called root yet, as `Step.begin`
   has just begun it. -/
   enterCalled : ∀ state call variables definition businessKey, inv state → call ∈ state.occurrences →
-    call.begun = true → call.role = .element → ((program.element? call.element).bind (·.activity?)).isSome →
+    call.begun = true → call.role = .element → Laws.IL.BindsProcess program call.element definition →
     (∀ root ∈ state.scopes, root.calledInstance.isSome → root.occurrence ≠ some call.id) →
     inv (state.enterCalled program call variables definition businessKey).1 ∧
       (state.enterCalled program call variables definition businessKey).1.occurrences = state.occurrences ∧
@@ -914,9 +914,9 @@ theorem evaluateDecision_keeps {inv : State → Prop} (ops : WorkOps program inv
 /-- A begun Call entering its called root and beginning its none start keeps `inv`. -/
 theorem called_keeps {inv : State → Prop} (ops : WorkOps program inv) {occurrence : Occurrence} {state : State}
     (holds : inv state) (member : occurrence ∈ state.occurrences) (begun : occurrence.begun = true)
-    (role : occurrence.role = .element) (isActivity : ((program.element? occurrence.element).bind (·.activity?)).isSome)
-    (unowned : ∀ root ∈ state.scopes, root.calledInstance.isSome → root.occurrence ≠ some occurrence.id)
-    (variables : List (String × Value)) (businessKey : Option String) (process : CalledProcess) (listed : process ∈ program.processes)
+    (role : occurrence.role = .element) (unowned : ∀ root ∈ state.scopes, root.calledInstance.isSome → root.occurrence ≠ some occurrence.id)
+    (variables : List (String × Value)) (businessKey : Option String) (process : CalledProcess)
+    (binds : Laws.IL.BindsProcess program occurrence.element process.definition) (listed : process ∈ program.processes)
     (start : ElementId) (top : ∃ child ∈ program.processChildren process, child.header.id = start)
     {openStarts : ScopeOccurrenceId → State → Outcome} (opened : CalledOpened inv openStarts)
     {heard : State} (ran : openStarts (state.enterCalled program occurrence variables process.definition businessKey).2
@@ -924,7 +924,7 @@ theorem called_keeps {inv : State → Prop} (ops : WorkOps program inv) {occurre
     inv (heard.signal
         (.begin { element := start, scope := (state.enterCalled program occurrence variables process.definition businessKey).2 })) := by
   obtain ⟨entered, same, root⟩ :=
-    ops.enterCalled state occurrence variables process.definition businessKey holds member begun role isActivity unowned
+    ops.enterCalled state occurrence variables process.definition businessKey holds member begun role binds unowned
   have anchored : Laws.Flow.CalledAnchor program
       (state.enterCalled program occurrence variables process.definition businessKey).1 start
       (state.enterCalled program occurrence variables process.definition businessKey).2 := by
@@ -940,9 +940,10 @@ theorem called_keeps {inv : State → Prop} (ops : WorkOps program inv) {occurre
   rw [← scopes] at stands
   exact ops.begin _ _ _ kept stands anchored
 
-/-- The process a Call resolves is one the program declares. -/
-theorem calledProcess_mem {ctx : Ctx} {header : Header} {work : CallWork} {process : CalledProcess}
-    (resolved : Feature.Work.Call.calledProcess ctx header work = .ok process) : process ∈ ctx.program.processes := by
+/-- The process a Call resolves is one it binds. -/
+theorem calledProcess_bound {ctx : Ctx} {header : Header} {work : CallWork} {process : CalledProcess}
+    (resolved : Feature.Work.Call.calledProcess ctx header work = .ok process) :
+    process ∈ ctx.program.calledProcessFor ctx.program.options.calledElementResolution (ctx.program.caller header) work := by
   unfold Feature.Work.Call.calledProcess at resolved
   split at resolved
   · cases resolved
@@ -952,13 +953,14 @@ theorem calledProcess_mem {ctx : Ctx} {header : Header} {work : CallWork} {proce
   split at resolved
   · rename_i found
     cases resolved
-    have member : process ∈ ctx.program.calledProcessFor ctx.program.options.calledElementResolution
-        (ctx.program.caller header) work := by
-      rw [found]; exact List.mem_singleton_self _
-    exact Laws.IL.calledProcessFor_mem member
+    rw [found]; exact List.mem_singleton_self _
   · cases resolved
 
 /-- The none start a Call begins (`Program.calledStart?`) is one of its called process's top-level elements. -/
+theorem calledProcess_mem {ctx : Ctx} {header : Header} {work : CallWork} {process : CalledProcess}
+    (resolved : Feature.Work.Call.calledProcess ctx header work = .ok process) : process ∈ ctx.program.processes :=
+  Laws.IL.calledProcessFor_mem (calledProcess_bound resolved)
+
 theorem calledStart?_start {program : Program} {process : CalledProcess} {start : Header}
     (found : program.calledStart? process = some start) :
     ∃ child ∈ program.processChildren process, child.header.id = start.id := by
@@ -978,16 +980,16 @@ theorem calledStart?_start {program : Program} {process : CalledProcess} {start 
 /-- A begun Call entering its called root and standing its none start's job there (R-37) keeps `inv`. -/
 theorem calledStood_keeps {inv : State → Prop} (ops : WorkOps program inv) {occurrence : Occurrence} {state : State}
     (holds : inv state) (member : occurrence ∈ state.occurrences) (begun : occurrence.begun = true)
-    (role : occurrence.role = .element) (isActivity : ((program.element? occurrence.element).bind (·.activity?)).isSome)
-    (unowned : ∀ root ∈ state.scopes, root.calledInstance.isSome → root.occurrence ≠ some occurrence.id)
-    (variables : List (String × Value)) (businessKey : Option String) (definition : DefinitionRef) (start : ElementId)
+    (role : occurrence.role = .element) (unowned : ∀ root ∈ state.scopes, root.calledInstance.isSome → root.occurrence ≠ some occurrence.id)
+    (variables : List (String × Value)) (businessKey : Option String) (definition : DefinitionRef)
+    (binds : Laws.IL.BindsProcess program occurrence.element definition) (start : ElementId)
     {openStarts : ScopeOccurrenceId → State → Outcome} (opened : CalledOpened inv openStarts)
     {stand : ElementId → ScopeOccurrenceId → State → Outcome} (stood : CalledStood inv stand)
     {heard after : State} (ran : openStarts (state.enterCalled program occurrence variables definition businessKey).2
       (state.enterCalled program occurrence variables definition businessKey).1 = .ok heard)
     (standing : stand start (state.enterCalled program occurrence variables definition businessKey).2 heard = .ok after) :
     inv after := by
-  obtain ⟨entered, _, root⟩ := ops.enterCalled state occurrence variables definition businessKey holds member begun role isActivity unowned
+  obtain ⟨entered, _, root⟩ := ops.enterCalled state occurrence variables definition businessKey holds member begun role binds unowned
   obtain ⟨kept, scopes, _⟩ := opened _ _ _ entered root ran
   exact stood _ _ _ _ kept (scopes ▸ root) standing
 
@@ -995,7 +997,8 @@ theorem calledStood_keeps {inv : State → Prop} (ops : WorkOps program inv) {oc
 theorem invoke_keeps {inv : State → Prop} {ctx : Ctx} (ops : WorkOps ctx.program inv) {header : Header}
     {work : CallWork} {occurrence : Occurrence} {state after : State} (holds : inv state)
     (member : occurrence ∈ state.occurrences) (begun : occurrence.begun = true) (role : occurrence.role = .element)
-    (isActivity : ((ctx.program.element? occurrence.element).bind (·.activity?)).isSome)
+    (binds : ∀ process, Feature.Work.Call.calledProcess ctx header work = .ok process →
+      Laws.IL.BindsProcess ctx.program occurrence.element process.definition)
     (unowned : ∀ root ∈ state.scopes, root.calledInstance.isSome → root.occurrence ≠ some occurrence.id)
     {openStarts : ScopeOccurrenceId → State → Outcome} (opened : CalledOpened inv openStarts)
     {stand : ElementId → ScopeOccurrenceId → State → Outcome} (stood : CalledStood inv stand)
@@ -1005,11 +1008,11 @@ theorem invoke_keeps {inv : State → Prop} {ctx : Ctx} (ops : WorkOps ctx.progr
   repeat' split at ran
   all_goals first
     | (cases ran; done)
-    | exact calledStood_keeps ops holds member begun role isActivity unowned _ _ _ _ opened stood (by assumption) ran
+    | exact calledStood_keeps ops holds member begun role unowned _ _ _ (binds _ (by assumption)) _ opened stood (by assumption) ran
     | (cases ran
        have listed := calledProcess_mem (by assumption)
        have top := calledStart?_start (by assumption)
-       exact called_keeps ops holds member begun role isActivity unowned _ _ _ listed _ top opened (by assumption))
+       exact called_keeps ops holds member begun role unowned _ _ _ (binds _ (by assumption)) listed _ top opened (by assumption))
 
 /-- What a User Task's properties write (`Feature.Work.enterProperties`) goes through `write`, outward only: whatever
 those writes keep, it keeps. -/
@@ -1105,7 +1108,11 @@ theorem behaveActivity_keeps {inv : State → Prop} {hooks : Feature.Work.WorkHo
     | (cases ran; exact (ops.openMessage _ _ _ holds member begun unstarted role isActivity).1)
     | (cases ran; exact crossedEffect_keeps ops holds member begun unstarted role isActivity _)
     | exact evaluateDecision_keeps ops writes holds member begun ran
-    | exact invoke_keeps ops holds member begun role (by rw [activity]; rfl) unowned opened stood ran
+    | exact invoke_keeps ops holds member begun role (fun _ resolved => by
+        obtain ⟨found, located, typed⟩ := Option.bind_eq_some_iff.mp activity
+        refine .of_activity located typed (by rw [‹payload.work = _›, Laws.IL.call?_call]) ?_
+        rw [Laws.Step.activity?_some typed, Laws.IL.header_activity]
+        exact calledProcess_bound resolved) unowned opened stood ran
 
 /-! ## A Receive Task's delivery
 

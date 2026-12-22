@@ -941,8 +941,8 @@ theorem callsFormed_occursAlongside (program : Program) : OccursAlongside progra
   throwCompensate _ _ _ _ _ _ _ _ _ _ held := held.signal _
   errorCompensate _ _ _ _ _ _ _ _ held := held.signal _
   raise _ _ _ _ _ held := held.signal _
-  enterCalled _ _ variables definition businessKey formed member _ role activity unowned held :=
-    held.enterCalled formed member role activity unowned variables definition businessKey
+  enterCalled _ _ variables definition businessKey formed member _ role binds unowned held :=
+    held.enterCalled formed member role binds.activity unowned variables definition businessKey
 
 /-- `Step`'s own phases keep the lane invariant; cancelling is `Proofs.Frame.FrameAlongside.cancelOccurrence`. -/
 theorem callsFormed_stepAlongside (program : Program) : StepAlongside program (CallsFormed program) where

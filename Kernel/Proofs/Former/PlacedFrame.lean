@@ -928,8 +928,8 @@ theorem placedOccursAlongside (program : Program) : OccursAlongside program (Pla
       · rw [Laws.State.signal_eq]; exact made
     exact ⟨fun _ => occurrence_placed (held refs) member,
       present_issued formed (formed.owned.occurrenceScopes _ member)⟩))
-  enterCalled _ _ variables definition businessKey formed member _ _ activity _ held refs :=
-    (held refs).calledEntered formed member activity variables definition businessKey
+  enterCalled _ _ variables definition businessKey formed member _ _ binds _ held refs :=
+    (held refs).calledEntered formed member binds.activity variables definition businessKey
 
 /-- `Step`'s own phases keep the placement lane under its premise; cancelling is
 `Proofs.Frame.FrameAlongside.cancelOccurrence`. -/

@@ -108,6 +108,28 @@ theorem ThrowsAt.of_event {program : Program} {id : ElementId} {header : Header}
   rw [event]
   exact throws
 
+/-- The Call Activity `call` of `program` binds a process of `definition`, as `Feature.Work.Call.calledProcess` reads it
+before the called root is entered. -/
+def BindsProcess (program : Program) (call : ElementId) (definition : DefinitionRef) : Prop :=
+  ∃ element header payload work bound, program.element? call = some element ∧ element.activity? = some (header, payload) ∧
+    payload.work.call? = some work ∧ bound ∈ program.calledProcessFor program.options.calledElementResolution
+      (program.caller element.header) work ∧ bound.definition = definition
+
+theorem BindsProcess.of_activity {program : Program} {call : ElementId} {header : Header} {payload : ActivityPayload}
+    {work : CallWork} {bound : CalledProcess} {element : Element} (found : program.element? call = some element)
+    (typed : element.activity? = some (header, payload)) (works : payload.work.call? = some work)
+    (among : bound ∈ program.calledProcessFor program.options.calledElementResolution (program.caller element.header) work) :
+    BindsProcess program call bound.definition := by
+  unfold BindsProcess
+  exact ⟨element, header, payload, work, bound, found, typed, works, among, rfl⟩
+
+/-- An element that binds a process is an Activity the program declares. -/
+theorem BindsProcess.activity {program : Program} {call : ElementId} {definition : DefinitionRef}
+    (binds : BindsProcess program call definition) : ((program.element? call).bind (·.activity?)).isSome = true := by
+  unfold BindsProcess at binds
+  obtain ⟨_, _, _, _, _, found, typed, _⟩ := binds
+  rw [found, Option.bind_some, typed]; rfl
+
 /-- A throw Event's throw, closed like `catch?_catch`. -/
 theorem throw?_throw {payload : EventPayload} {thrown : Throw} (role : payload.role = .throw thrown) :
     payload.throw? = some thrown := by
