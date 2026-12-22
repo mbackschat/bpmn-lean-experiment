@@ -1595,11 +1595,51 @@ theorem thrower_removed : Removes p region ⟨"IntermediateThrow_InE"⟩ := by
     rw [h1] at this; simpa using this
   exact .inside rfl h1 h2 (.parent h1 par)
 
+/-- Resume 4: the committed state after the fourth input, and the stimuli with a completion of `UserTask_UndoTask` after
+it (`nested-esp-oi-undo`). -/
+def s4 : State := (Step.step Registry.hooks p (some s3) i4).toOption.get (by native_decide)
+theorem ran4 : Step.step Registry.hooks p (some s3) i4 = .ok s4 := C5.toOption_ok (Option.some_get _).symm
+def undoPair : Program × List Input :=
+  (C5.read (include_str "fixtures/nested-esp-oi.program.json")
+    (include_str "fixtures/nested-esp-oi-undo.stimuli.json")).toOption.get (by native_decide)
+def undoIn : Input := (undoPair.2[4]?).get (by native_decide)
+def handledIn : Input := (undoPair.2[5]?).get (by native_decide)
+def waitsB (s : State) (e : ElementId) : Bool := (itemList s.openItems).any fun i => i.element == e
+def rejectedCode : Outcome → Option String
+  | .error (.rejected c) => some c
+  | _ => none
+def runningB (s : State) : Bool := match s.status with | .running => true | _ => false
+def completedB (s : State) : Bool := match s.status with | .completed => true | _ => false
+def completesB : Outcome → Bool
+  | .ok s => completedB s
+  | .error _ => false
+
+/-- **The orphan lasts one unit.** The closure of the fourth input stands the context with a run through its second unit,
+without one after the third (the raise, `shape`), and the fourth unit, `EventSubProcess_E2`'s interrupting begin, removes
+it with its wait, though `not_removes` finds no static `Removes` case for it: the runtime removes the context as part of
+`EventSubProcess_E`'s occurrence, which the IL-static region does not name. -/
+theorem removed_at_fourth : ((walk 40 none start).map fun x => (standsB x.2.2, waitsB x.2.2 undoTask)) =
+    [(true, true), (true, true), (true, true), (false, false), (false, false), (false, false)] := by native_decide
+
+/-- At the commit `s4` the context is gone with no run and no wait, `UserTask_Handled` waits and the instance runs; a
+completion of `UserTask_UndoTask` is rejected as `unknown-user-task`, and completing `UserTask_Handled` completes the
+instance. -/
+theorem s4_shape : standsB s4 = false ∧ s4.slots.compensation.runs.isEmpty = true ∧ waitsB s4 undoTask = false ∧
+    waitsB s4 ⟨"UserTask_Handled"⟩ = true ∧ runningB s4 = true := by
+  refine ⟨?_, ?_, ?_, ?_, ?_⟩ <;> native_decide
+theorem undo_rejected : rejectedCode (Step.step Registry.hooks p (some s4) undoIn) = some "unknown-user-task" := by
+  native_decide
+theorem handled_completes : completesB (Step.step Registry.hooks p (some s4) handledIn) = true := by native_decide
+
 #print axioms reaches
 #print axioms shape
 #print axioms not_removes
 #print axioms listed_holds
 #print axioms reasonC_fails
+#print axioms removed_at_fourth
+#print axioms s4_shape
+#print axioms undo_rejected
+#print axioms handled_completes
 
 end K5bCtxEdge.NestedEsp
 
