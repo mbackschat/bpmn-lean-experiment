@@ -2561,18 +2561,49 @@ theorem mayRemove_of {reading : Reading} {program : Program} (canonical : Canoni
     (may : Laws.Flow.MayRemove program (regionOf withdrawal) id) :
     mayRemove program withdrawal (handlersEnded reading program withdrawal) id = true := by
   have answers : ∀ {id : ElementId}, Laws.Flow.Removes program (regionOf withdrawal) id ∨
-      beneath program (handlersEnded reading program withdrawal) id = true →
-      mayRemove program withdrawal (handlersEnded reading program withdrawal) id = true := fun either =>
-    Bool.or_eq_true_iff.mpr (either.imp_left (removesChecked_of canonical))
+      beneath program (handlersEnded reading program withdrawal) id = true ∨
+      beneath program (Kernel.Admission.Flow.heldHandlers program withdrawal) id = true →
+      mayRemove program withdrawal (handlersEnded reading program withdrawal) id = true := fun either => by
+    unfold Kernel.Admission.Flow.mayRemove
+    rcases either with removes | under | held
+    · simp [removesChecked_of canonical removes]
+    · simp [under]
+    · simp [held]
   refine answers ?_
   induction may with
   | removes removes => exact .inl removes
   | begun seated compensates handles _ located around ih =>
     obtain ⟨handlers, listed, every⟩ := begins _ seated compensates
-    exact .inr (beneath_of canonical (handlersEnded_closed (tabled_mem listed) (answers ih) (every _ handles)) located
-      ⟨_, canonical.element _ (handlersOf_seated handles)⟩ around)
+    exact .inr (.inl (beneath_of canonical (handlersEnded_closed (tabled_mem listed) (answers ih) (every _ handles))
+      located ⟨_, canonical.element _ (handlersOf_seated handles)⟩ around))
   | called located processed member calls _ ih =>
-    exact ih.imp (.called located processed member calls) (beneath_called canonical located processed member calls)
+    rcases ih with removes | under | held
+    · exact .inl (.called located processed member calls removes)
+    · exact .inr (.inl (beneath_called canonical located processed member calls under))
+    · exact .inr (.inr (beneath_called canonical located processed member calls held))
+  | @held id holder handler scope found holderIs rooted listedUnder handlerIs around =>
+    have knownOf : ∀ {a b : ElementId}, Laws.Flow.Within program a b → (program.element? a).isSome = true := by
+      intro a b w
+      induction w with
+      | parent here _ => rw [here]; rfl
+      | trans _ _ ih _ => exact ih
+    have known : (program.element? id).isSome = true := by
+      rcases around with same | within
+      · rw [same, handlerIs]; rfl
+      · exact knownOf within
+    obtain ⟨element, located⟩ := Option.isSome_iff_exists.mp known
+    refine .inr (.inr (beneath_of canonical ?_ located ⟨_, handlerIs⟩ around))
+    unfold Kernel.Admission.Flow.heldHandlers
+    refine List.mem_filter.mpr ⟨?_, ?_⟩
+    · have mem := element?_mem handlerIs
+      exact List.mem_map.mpr ⟨_, mem, element?_header handlerIs⟩
+    · refine List.any_eq_true.mpr ⟨scope, element?_mem holderIs, ?_⟩
+      rw [element?_header holderIs]
+      simp only [Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq]
+      refine ⟨listedUnder, ?_⟩
+      rcases rooted with root | removes
+      · exact .inl (by simp [regionOf] at root; exact root)
+      · exact .inr (removesChecked_of canonical removes)
 
 /-- **A removal settles, and what it removes the law's region removes.** With `removesChecked_sound`, `removesChecked`
 reads the law's `Removes` on an admitted program. -/

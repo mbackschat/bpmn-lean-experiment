@@ -703,11 +703,56 @@ def beneath (program : Program) (handlers : List ElementId) (id : ElementId) : B
     ((originsOf program element).map fun origins => origins.any fun origin =>
       ((chainOf program origin).map fun chain => (origin :: chain).any (handlers.contains ·.header.id)).getD true).getD true
 
+def heldParent (program : Program) (id : ElementId) : Option ElementId :=
+  match program.element? id with
+  | some element => element.header.parent
+  | none => (program.boundary? id).bind fun found => found.1.header.parent
+
+def heldEsp (program : Program) (id : ElementId) : Bool :=
+  (program.element? id).any fun element => element.scope?.any fun (_, payload) => payload.kind.start?.isSome
+
+def heldCompensationEsp (program : Program) (id : ElementId) : Bool :=
+  (program.element? id).any fun element =>
+    element.scope?.any fun (_, payload) => payload.kind.start?.any (·.trigger.isCompensation)
+
+def heldHandles (program : Program) (id : ElementId) : Bool :=
+  (program.element? id).any fun element => element.isCompensationActivity ||
+    element.scope?.any fun (_, payload) => payload.kind.start?.any (·.trigger.isCompensation)
+
+def heldSubjects (program : Program) (handler : ElementId) : List ElementId :=
+  (program.elements.filter fun s => ((s.envelope?.map (·.compensationHandlers)).getD []).contains handler).map
+    (·.header.id) ++
+  (if heldCompensationEsp program handler then (heldParent program handler).toList else [])
+
+def heldLevels (program : Program) : Nat → Option ElementId → List (Option ElementId)
+  | _, none => [none]
+  | 0, some x => [some x]
+  | fuel + 1, some x =>
+    if heldHandles program x then some x :: (heldSubjects program x).map some
+    else if heldEsp program x || (program.element? x).any (fun element => element.event?.isSome) then
+      some x :: heldLevels program fuel (heldParent program x)
+    else [some x]
+
+/-- M2a's `listed` edge read on the IL (`Kernel.Laws.State.listedB`): `handler` is a compensation handler with a subject
+whose IL parent is one of `holder`'s reference levels. -/
+def heldListed (program : Program) (holder handler : ElementId) : Bool :=
+  heldHandles program handler &&
+    (heldSubjects program handler).any fun s =>
+      (heldLevels program program.elements.length (some holder)).contains (heldParent program s)
+
+/-- The handlers `MayRemove.held` names for `withdrawal`: those listed under an element that is the withdrawal's root or
+that it may remove. -/
+def heldHandlers (program : Program) (withdrawal : Withdrawal) : List ElementId :=
+  (program.elements.map (·.header.id)).filter fun handler => program.elements.any fun x =>
+    heldListed program x.header.id handler &&
+      (withdrawal.root == some x.header.id || (removesChecked program withdrawal x.header.id).getD true)
+
 /-- Whether `withdrawal`, whose removed throws may have begun `handlers` (`handlersEnded`), may remove `id`: its region
 holds it, or `removesChecked` cannot settle that, or such a handler does. Another throw may have begun the handler, so
 this answers more than the run removes; where a removal excuses a conflict, `surelyRemoves` is asked. -/
 def mayRemove (program : Program) (withdrawal : Withdrawal) (handlers : List ElementId) (id : ElementId) : Bool :=
-  (removesChecked program withdrawal id).getD true || beneath program handlers id
+  (removesChecked program withdrawal id).getD true || beneath program handlers id ||
+    beneath program (heldHandlers program withdrawal) id
 
 /-- The handlers the throws `withdrawal` may remove may have begun, with those begun by the throws in such a handler: a
 throw's handlers run below it (COMPENSATION-SEMANTICS-SPEC I2), also where they are declared outside its Event

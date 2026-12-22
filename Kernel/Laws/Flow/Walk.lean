@@ -1,6 +1,7 @@
 module
 
 public import Kernel.IL.Footprint
+public import Kernel.Admission.Flow.Closure
 
 /-! # Laws of flow: the closure walk, restated over the IL
 
@@ -429,6 +430,10 @@ def HandlersOf (program : Program) (thrower handler : Element) : Prop :=
       ∃ id subject, SubjectOf program handler id ∧ program.element? id = some subject ∧
         HandedUp program (some scope.header.id) subject.header.parent))
 
+/-- A compensation handler M2a's `listed` edge may place under an occurrence of `holder`: the edge's IL reading. -/
+def ListedUnder (program : Program) (holder handler : ElementId) : Prop :=
+  Kernel.Admission.Flow.heldListed program holder handler = true
+
 /-- `region` may remove the element `id`: it removes it (`Removes`), or `id` is a handler a Compensation throw or Cancel
 End the region may remove may have begun, lies in one, or lies in a called process a Call in one calls. A throw's handlers
 run below it (COMPENSATION-SEMANTICS-SPEC I2), also where they are declared outside it, as those of a throw in an Event
@@ -445,6 +450,9 @@ inductive MayRemove (program : Program) (region : Region) : ElementId → Prop w
   | called {id : ElementId} {element call : Element} {process : CalledProcess} : program.element? id = some element →
       program.processOf element.header = some process → call ∈ program.elements → Calls program call process →
       MayRemove program region call.header.id → MayRemove program region id
+  | held {id holder handler : ElementId} {scope found : Element} : program.element? holder = some scope →
+      (region.root = some holder ∨ Removes program region holder) → ListedUnder program holder handler →
+      program.element? handler = some found → (id = handler ∨ Within program id handler) → MayRemove program region id
 
 /-- An Activity or Scope whose record a run of `element` may compensate. -/
 def Compensated (program : Program) (element : Element) (subject : ElementId) : Prop :=
