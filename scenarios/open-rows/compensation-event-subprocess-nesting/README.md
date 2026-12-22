@@ -16,9 +16,8 @@ In every schedule `UserTask_OuterWork` completes writing `outerLocal`, `UserTask
 | [outer-rethrows-everything](outer-rethrows-everything.scenario.json) | `all` | false |
 | [outer-rethrows-inner-only](outer-rethrows-inner-only.scenario.json) | `inner` | false |
 | [both-rethrow](both-rethrow.scenario.json) | `all` | true |
-| [own-handler](own-handler.scenario.json), [-standards](own-handler-standards.scenario.json) | the smaller model below | `UserTask_Reserve` completes, then `UserTask_Note`, `UserTask_Inspect` and `UserTask_Main` |
-| [own-handler-race-standards](own-handler-race-standards.scenario.json) | the same with a racing writer | `UserTask_Reserve` completes |
+| [own-handler](own-handler.scenario.json), [-standards](own-handler-standards.scenario.json) | the smaller model below | `UserTask_Reserve` completes, then `UserTask_UndoReserve`, `UserTask_Note`, `UserTask_Inspect` and `UserTask_Main` |
 
-[event-subprocess-own-handler](event-subprocess-own-handler.bpmn) asks whether a throw inside a running Event Sub-Process takes a record retained there although that Event Sub-Process has a Compensation Event Sub-Process of its own, which would keep the record once it completed: `outcome` shows whether `SubProcess_UndoReserve` ran. [event-subprocess-own-handler-race](event-subprocess-own-handler-race.bpmn) writes `outcome` beside the throw as well, so the order of the two branches would decide it.
+[event-subprocess-own-handler](event-subprocess-own-handler.bpmn) asks whether a throw inside a running Event Sub-Process takes a record retained there although that Event Sub-Process has a Compensation Event Sub-Process of its own, which would keep the record once it completed. The open wait of the handler `UserTask_UndoReserve` answers: a throw that leaves the record opens none, and `UserTask_Note` alone stays open beside `UserTask_Main`.
 
 The schedules carry no expected handler, restored value or Process state; the retained CIB evidence is the answer.

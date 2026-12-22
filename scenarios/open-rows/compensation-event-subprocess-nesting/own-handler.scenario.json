@@ -5,7 +5,7 @@
   "bpmn": {
     "id": "compensation-event-subprocess-nesting-event-subprocess-own-handler",
     "relativePath": "scenarios/open-rows/compensation-event-subprocess-nesting/event-subprocess-own-handler.bpmn",
-    "sha256": "0ca08ace6af0650f07511c3af9800ab62cfdafd91697699f024ed05afc9a7b91",
+    "sha256": "dcca9146e3e4872526b1e8f45978af5a88c7aac2dcfbfd33ba589274ba8aa6c5",
     "sourceOverlay": null
   },
   "stimuli": [
@@ -21,6 +21,19 @@
       "occurrence": {
         "processInstanceId": "Instance_1",
         "elementId": "UserTask_Reserve",
+        "activation": 1
+      },
+      "action": {
+        "kind": "completeUserTask",
+        "values": []
+      }
+    },
+    {
+      "kind": "command",
+      "commandId": "s01-complete-UserTask_UndoReserve-1",
+      "occurrence": {
+        "processInstanceId": "Instance_1",
+        "elementId": "UserTask_UndoReserve",
         "activation": 1
       },
       "action": {

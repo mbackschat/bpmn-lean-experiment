@@ -1943,7 +1943,7 @@ BPMN 2.0.2 §10.4.2 executes an Activity's output Data Associations "When an Act
 
 **Evidence:** Pinned `bpmn/behavior/BpmnActivityBehavior.java:120-122` (such a handler calls `endCompensation`), `pvm/runtime/PvmExecutionImpl.java:414-425` (`endCompensation`: `FIRE_ACTIVITY_END`, then `remove()`), against `persistence/entity/ExecutionEntity.java:518-525` (`destroy` executes the activity's output parameters) and `:1049-1062` (`remove` does not); the retained answer of [default-handler-reads-and-writes-outer](../scenarios/open-rows/compensation-context-live-outer/README.md) (profile `cibseven-2.2.0`), whose handler `UserTask_UndoWork` writes `shared = handler-wrote` by an output parameter: after it completes, CIB's `shared` stays `s2` (trace [10] and [12]) and the kernel's is `handler-wrote`.
 
-**Boundary:** Compensation handlers with output parameters that end through `endCompensation`; this entry owns that witness in the ledger.
+**Boundary:** Compensation handlers with output parameters that end through `endCompensation`; this entry owns that witness in the ledger. A scenario that asks CIB whether, or in which order, handlers ran observes their open waits, never their outputs.
 
 ### CIB-LIM-0051 — CIB deploys a Service Task whose implementation no binding matches
 
