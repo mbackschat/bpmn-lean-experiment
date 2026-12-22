@@ -13,14 +13,6 @@ open Kernel.Proofs.Concurrency.Bridge (Place)
 
 variable {program : Program}
 
-/-- A run of `thrower` may take a record of the subject `id`: `HandlersOf`'s reach, of the subject alone. -/
-def Carries (program : Program) (thrower : Element) (id : ElementId) : Prop :=
-  ∃ subject, program.element? id = some subject ∧
-    ((∃ level held seen, HandlerLevel program thrower level held ∧ TakenFrom program thrower level seen ∧
-        HandedUp program seen subject.header.parent) ∨
-      (ExitCompensates program thrower ∧ ∃ scope, Ancestor program thrower scope ∧
-        HandedUp program (some scope.header.id) subject.header.parent))
-
 /-- `thrower` begins compensation and lies in `holder`, or at any depth inside the element `holder` was entered for (a
 Cancel End its Transaction's run outlives). -/
 structure ThrowsIn (program : Program) (holder : ScopeOccurrence) (thrower : Element) : Prop where
@@ -31,32 +23,52 @@ structure ThrowsIn (program : Program) (holder : ScopeOccurrence) (thrower : Ele
   lies : PlacedIn program holder thrower.header.id ∨
     ∃ x, holder.element = some x ∧ Kernel.Laws.Flow.Within program thrower.header.id x
 
-/-- How a scope occurrence came to stand below another; `group` marks the context of a group, which holds its members'
-contexts and no work. `ordinary` is `EnteredUnder` as it is. -/
-inductive Edge (program : Program) (group : ScopeOccurrenceId → Prop) (holder child : ScopeOccurrence) : Prop where
-  | ordinary : ¬ group holder.id → ¬ group child.id → EnteredUnder program holder child → Edge program group holder child
-  | handler {thrower handler : Element} : ¬ group holder.id → ¬ group child.id → ThrowsIn program holder thrower →
-      child.element = some handler.header.id → (program.element? handler.header.id).isSome = true →
-      HandlersOf program thrower handler → Edge program group holder child
-  | taken {thrower : Element} {subject : ElementId} : ¬ group holder.id → group child.id → ThrowsIn program holder thrower →
-      child.element = some subject → Carries program thrower subject → Edge program group holder child
-  | member {subject : ElementId} {handler : Element} : group holder.id → ¬ group child.id → holder.element = some subject →
-      child.element = some handler.header.id → (program.element? handler.header.id).isSome = true →
-      (∀ thrower, Carries program thrower subject → HandlersOf program thrower handler) → Edge program group holder child
-  | nested {subject inner : ElementId} : group holder.id → group child.id → holder.element = some subject →
-      child.element = some inner → (∀ thrower, Carries program thrower subject → Carries program thrower inner) →
-      Edge program group holder child
+/-- How a scope occurrence came to stand below another. `taker` is evidence the proof carries, not state: the throw whose
+run a group's context belongs to, one for the group and every group in it, which outlives the run. `ordinary` is
+`EnteredUnder` as it is: it asks that the entered key carries no throw, which a fresh one does not, and nothing of
+`holder`. -/
+inductive Edge (program : Program) (taker : ScopeOccurrenceId → Option Element) (holder child : ScopeOccurrence) : Prop where
+  | ordinary : taker child.id = none → EnteredUnder program holder child → Edge program taker holder child
+  | handler {thrower handler : Element} : taker child.id = none → ThrowsIn program holder thrower → child.element = some handler.header.id →
+      (program.element? handler.header.id).isSome = true → HandlersOf program thrower handler → Edge program taker holder child
+  | taken {thrower : Element} : ThrowsIn program holder thrower → taker child.id = some thrower → Edge program taker holder child
+  | member {thrower handler : Element} : taker child.id = none → taker holder.id = some thrower → child.element = some handler.header.id →
+      (program.element? handler.header.id).isSome = true → HandlersOf program thrower handler → Edge program taker holder child
+  | nested {thrower : Element} : taker holder.id = some thrower → taker child.id = some thrower → Edge program taker holder child
 
 /-- `region` may remove `id`, or `id` is the anchor's own element in a region that leaves the anchor's occurrence. -/
 def May (program : Program) (region : Region) (anchor : ScopeOccurrence) (id : ElementId) : Prop :=
   MayRemove program region id ∨ (region.inclusive = false ∧ anchor.element = some id)
 
-/-- What a removal below `anchor` may reach in `holder`: any work that may lie there; in a group's context, nothing but
-members of a run whose throw the region may remove. -/
-def Reached (program : Program) (group : ScopeOccurrenceId → Prop) (region : Region) (anchor holder : ScopeOccurrence) : Prop :=
-  (¬ group holder.id ∧ ∀ id, LiesIn program holder id → (program.element? id).isSome = true → May program region anchor id) ∨
-    (group holder.id ∧ ∃ thrower subject, holder.element = some subject ∧ program.element? thrower.header.id = some thrower ∧
-      Compensates program thrower ∧ Carries program thrower subject ∧ MayRemove program region thrower.header.id)
+/-- `holder` is a group's context whose throw `region` may remove. -/
+def Grouped (program : Program) (taker : ScopeOccurrenceId → Option Element) (region : Region) (holder : ScopeOccurrence) : Prop :=
+  ∃ thrower, taker holder.id = some thrower ∧ program.element? thrower.header.id = some thrower ∧
+    Compensates program thrower ∧ MayRemove program region thrower.header.id
+
+/-- `holder` stands `depth` below a group's context whose throw `region` may remove. -/
+def InGroupAt (program : Program) (taker : ScopeOccurrenceId → Option Element) (region : Region) : Nat → ScopeOccurrence → Prop
+  | 0, holder => Grouped program taker region holder
+  | depth + 1, holder => ∃ up, holder.parent = some up.id ∧ InGroupAt program taker region depth up
+
+/-- `holder` is a group's context whose throw `region` may remove, or was entered below one otherwise than for a member of the
+group: where only work the kernel never places there would lie. -/
+def InGroup (program : Program) (taker : ScopeOccurrenceId → Option Element) (region : Region) (holder : ScopeOccurrence) : Prop :=
+  ∃ depth, InGroupAt program taker region depth holder
+
+theorem InGroup.here {taker : ScopeOccurrenceId → Option Element} {region : Region} {holder : ScopeOccurrence}
+    (grouped : Grouped program taker region holder) : InGroup program taker region holder := ⟨0, grouped⟩
+
+theorem InGroup.below {taker : ScopeOccurrenceId → Option Element} {region : Region} {holder child : ScopeOccurrence}
+    (inside : InGroup program taker region holder) (linked : child.parent = some holder.id) :
+    InGroup program taker region child :=
+  let ⟨depth, at_⟩ := inside; ⟨depth + 1, holder, linked, at_⟩
+
+/-- What a removal below `anchor` may reach in `holder`: any work that may lie there, or `holder` lies in a group whose
+throw the region may remove. -/
+def Reached (program : Program) (taker : ScopeOccurrenceId → Option Element) (region : Region)
+    (anchor holder : ScopeOccurrence) : Prop :=
+  (taker holder.id = none ∧ ∀ id, LiesIn program holder id → (program.element? id).isSome = true → May program region anchor id) ∨
+    Grouped program taker region holder ∨ InGroup program taker region holder
 
 theorem may_child (il : ILNested program) {region : Region} {x id : ElementId} {element : Element}
     (found : program.element? id = some element) (parent : element.header.parent = some x)
@@ -164,49 +176,51 @@ theorem may_thrower (il : ILNested program) {region : Region} {anchor holder : S
         rw [throws.known] at call; cases call
         rw [throws.inactive] at activity; cases activity
 
-theorem reached_child (il : ILNested program) {group : ScopeOccurrenceId → Prop} {region : Region}
+theorem reached_child (il : ILNested program) {taker : ScopeOccurrenceId → Option Element} {region : Region}
     {anchor holder child : ScopeOccurrence} (anchors : Anchors program region anchor)
-    (reached : Reached program group region anchor holder) (edge : Edge program group holder child) :
-    Reached program group region anchor child := by
-  have begins : ∀ {thrower handler : Element}, program.element? thrower.header.id = some thrower →
-      Compensates program thrower → HandlersOf program thrower handler → MayRemove program region thrower.header.id →
-      (program.element? handler.header.id).isSome = true → May program region anchor handler.header.id := by
-    intro thrower handler known compensates handles may isKnown
+    (linked : child.parent = some holder.id) (reached : Reached program taker region anchor holder)
+    (edge : Edge program taker holder child) : Reached program taker region anchor child := by
+  have begun : ∀ {thrower handler : Element}, program.element? thrower.header.id = some thrower → Compensates program thrower →
+      MayRemove program region thrower.header.id → HandlersOf program thrower handler → taker child.id = none →
+      child.element = some handler.header.id → (program.element? handler.header.id).isSome = true →
+      Reached program taker region anchor child := by
+    intro thrower handler known compensates may handles none_ named isKnown
     obtain ⟨element, found⟩ := Option.isSome_iff_exists.mp isKnown
-    exact .inl (.begun (Laws.IL.element?_mem known) compensates handles may found (.inl rfl))
-  rcases reached with ⟨bare, covers⟩ | ⟨isGroup, thrower, subject, named, known, compensates, carries, may⟩
+    exact .inl ⟨none_, may_entered il anchors named
+      (.inl (.begun (Laws.IL.element?_mem known) compensates handles may found (.inl rfl)))⟩
+  rcases reached with ⟨plain, covers⟩ | grouped | inside
   · cases edge with
-    | ordinary _ plain enters =>
+    | ordinary none_ enters =>
       cases enters with
       | intro namedChild knownChild placed =>
-        exact .inl ⟨plain, may_entered il anchors namedChild (may_placed il anchors covers placed knownChild)⟩
-    | handler _ plain throws namedChild knownChild handles =>
-      exact .inl ⟨plain, may_entered il anchors namedChild
-        (begins throws.known throws.compensates handles (may_thrower il anchors covers throws) knownChild)⟩
-    | taken _ isGroup throws namedChild carries =>
-      exact .inr ⟨isGroup, _, _, namedChild, throws.known, throws.compensates, carries, may_thrower il anchors covers throws⟩
-    | member isGroup => exact (bare isGroup).elim
-    | nested isGroup => exact (bare isGroup).elim
-  · cases edge with
-    | ordinary bare => exact (bare isGroup).elim
-    | handler bare => exact (bare isGroup).elim
-    | taken bare => exact (bare isGroup).elim
-    | member _ plain named' namedChild knownChild all =>
-      rw [named] at named'; cases named'
-      exact .inl ⟨plain, may_entered il anchors namedChild (begins known compensates (all _ carries) may knownChild)⟩
-    | nested _ inner named' namedChild all =>
-      rw [named] at named'; cases named'
-      exact .inr ⟨inner, _, _, namedChild, known, compensates, all _ carries, may⟩
+        exact .inl ⟨none_, may_entered il anchors namedChild (may_placed il anchors covers placed knownChild)⟩
+    | handler none_ throws namedChild knownChild handles =>
+      exact begun throws.known throws.compensates (may_thrower il anchors covers throws) handles none_ namedChild knownChild
+    | taken throws named =>
+      exact .inr (.inl ⟨_, named, throws.known, throws.compensates, may_thrower il anchors covers throws⟩)
+    | member _ named => rw [plain] at named; cases named
+    | nested named => rw [plain] at named; cases named
+  · have below : Reached program taker region anchor child := .inr (.inr (.below (.here grouped) linked))
+    obtain ⟨thrower, label, known, compensates, may⟩ := grouped
+    cases edge with
+    | ordinary => exact below
+    | handler => exact below
+    | taken => exact below
+    | member none_ named namedChild knownChild handles =>
+      rw [label] at named; cases named
+      exact begun known compensates may handles none_ namedChild knownChild
+    | nested named namedChild => rw [label] at named; cases named; exact .inr (.inl ⟨_, namedChild, known, compensates, may⟩)
+  · exact .inr (.inr (.below inside linked))
 
 /-- Every scope occurrence below another came to stand there by an `Edge`. -/
-def Edged (program : Program) (group : ScopeOccurrenceId → Prop) (s : State) : Prop :=
-  ∀ child ∈ s.scopes, ∀ holder ∈ s.scopes, child.parent = some holder.id → Edge program group holder child
+def Edged (program : Program) (taker : ScopeOccurrenceId → Option Element) (s : State) : Prop :=
+  ∀ child ∈ s.scopes, ∀ holder ∈ s.scopes, child.parent = some holder.id → Edge program taker holder child
 
-theorem reached_within (il : ILNested program) {s : State} {group : ScopeOccurrenceId → Prop} (edged : Edged program group s)
-    (distinct : Distinct s) {region : Region} {anchor : ScopeOccurrence} (member : anchor ∈ s.scopes)
-    (anchors : Anchors program region anchor) (plain : ¬ group anchor.id) {inner outer : ScopeOccurrenceId}
-    (within : Laws.State.Within s inner outer) (at_ : outer = anchor.id) :
-    ∀ holder ∈ s.scopes, holder.id = inner → Reached program group region anchor holder := by
+theorem reached_within (il : ILNested program) {s : State} {taker : ScopeOccurrenceId → Option Element}
+    (edged : Edged program taker s) (distinct : Distinct s) {region : Region} {anchor : ScopeOccurrence}
+    (member : anchor ∈ s.scopes) (anchors : Anchors program region anchor) (plain : taker anchor.id = none)
+    {inner outer : ScopeOccurrenceId} (within : Laws.State.Within s inner outer) (at_ : outer = anchor.id) :
+    ∀ holder ∈ s.scopes, holder.id = inner → Reached program taker region anchor holder := by
   induction within with
   | refl scope =>
     intro holder held same
@@ -219,34 +233,56 @@ theorem reached_within (il : ILNested program) {s : State} {group : ScopeOccurre
     have linked : holder.parent = some up.id := by
       simp only [ScopeOccurrence.parent] at link ⊢
       rw [same, upId]; exact link
-    exact reached_child il anchors (ih at_ up upHeld upId) (edged holder held up upHeld linked)
+    exact reached_child il anchors linked (ih at_ up upHeld upId) (edged holder held up upHeld linked)
 
-/-- **The bridge `ExposedApart` needs, compensation contexts included**: a removal a region bounds at run time reaches work
-only of an element the region may remove. Three facts are asked beyond `removes_of_run`: the edges, that no work lies in a
-group's context, and that no removal is anchored at one. -/
-theorem mayRemove_of_run (il : ILNested program) {s : State} {group : ScopeOccurrenceId → Prop} (edged : Edged program group s)
-    (distinct : Distinct s) {region : Region} {removed : Place → Prop} (bounded : RunRemoves program s region removed)
-    (apart : ∀ place anchor, AnchoredAt program s region place anchor → ¬ group anchor.id)
-    {place : Place} {holder : ScopeOccurrence} (held : holder ∈ s.scopes) (at_ : holder.id = place.scope)
-    (idle : ¬ group holder.id) (placed : PlacedIn program holder place.element)
+/-- `RunRemoves` with the anchor it names no group's context, a fact of that one anchor and not of every scope occurrence
+that looks like it. -/
+def PlainRemoves (program : Program) (taker : ScopeOccurrenceId → Option Element) (s : State) (region : Region)
+    (removed : Place → Prop) : Prop :=
+  region.everything = true ∨ ∀ place, removed place → (region.inclusive = true ∧ region.root = some place.element) ∨
+    ∃ anchor, AnchoredAt program s region place anchor ∧ taker anchor.id = none
+
+/-- **The bridge over compensation contexts**: a removal a region bounds at run time reaches work only of an element the
+region may remove, or work below a group's context whose throw the region may remove. It does not ask that a group's
+context holds no work. -/
+theorem mayRemove_of_run (il : ILNested program) {s : State} {taker : ScopeOccurrenceId → Option Element}
+    (edged : Edged program taker s) (distinct : Distinct s) {region : Region} {removed : Place → Prop}
+    (bounded : PlainRemoves program taker s region removed) {place : Place} {holder : ScopeOccurrence}
+    (held : holder ∈ s.scopes) (at_ : holder.id = place.scope) (placed : PlacedIn program holder place.element)
     (known : (program.element? place.element).isSome = true) (reached : removed place) :
-    MayRemove program region place.element := by
+    MayRemove program region place.element ∨ InGroup program taker region holder := by
   rcases bounded with everything | within
-  · exact .removes (.everything everything)
+  · exact .inl (.removes (.everything everything))
   obtain ⟨element, here⟩ := Option.isSome_iff_exists.mp known
-  rcases within place reached with ⟨inclusive, rooted⟩ | ⟨anchor, anchored⟩
-  · exact .removes (.host rooted inclusive here)
-  rcases reached_within il edged distinct anchored.member anchored.anchors (apart place anchor anchored) anchored.within rfl
-    holder held at_ with ⟨_, covers⟩ | ⟨isGroup, _⟩
+  rcases within place reached with ⟨inclusive, rooted⟩ | ⟨anchor, anchored, plain⟩
+  · exact .inl (.removes (.host rooted inclusive here))
+  rcases reached_within il edged distinct anchored.member anchored.anchors plain anchored.within rfl holder held at_ with
+    ⟨_, covers⟩ | grouped | inside
   · rcases may_placed il anchored.anchors covers placed known with may | ⟨inclusive, named⟩
-    · exact may
+    · exact .inl may
     · rw [anchored.own named] at inclusive; cases inclusive
-  · exact (idle isGroup).elim
+  · exact .inr (.here grouped)
+  · exact .inr inside
+
+/-- The second case names one element the region may remove: the group's throw. -/
+theorem InGroup.thrower {taker : ScopeOccurrenceId → Option Element} {region : Region} {holder : ScopeOccurrence}
+    (inside : InGroup program taker region holder) :
+    ∃ thrower ∈ program.elements, Compensates program thrower ∧ MayRemove program region thrower.header.id := by
+  obtain ⟨depth, at_⟩ := inside
+  induction depth generalizing holder with
+  | zero => obtain ⟨_, _, known, compensates, may⟩ := at_; exact ⟨_, Laws.IL.element?_mem known, compensates, may⟩
+  | succ depth ih => obtain ⟨_, _, up⟩ := at_; exact ih up
+
+/-- No program without a compensating element has the second case. -/
+theorem not_inGroup {taker : ScopeOccurrenceId → Option Element} {region : Region} {holder : ScopeOccurrence}
+    (none_ : ∀ element ∈ program.elements, ¬ Compensates program element) : ¬ InGroup program taker region holder :=
+  fun inside => let ⟨_, member, compensates, _⟩ := inside.thrower; none_ _ member compensates
 
 /-- A state whose scope occurrences nest as they do today, no group standing, needs nothing new. -/
-theorem edged_of_nested {s : State} (nested : NestedKey program s) : Edged program (fun _ => False) s :=
-  fun child inside holder held link => .ordinary id id (nested child inside holder held link)
+theorem edged_of_nested {s : State} (nested : NestedKey program s) : Edged program (fun _ => none) s :=
+  fun child inside holder held link => .ordinary rfl (nested child inside holder held link)
 
 end K5bEdge
 
 #print axioms K5bEdge.mayRemove_of_run
+#print axioms K5bEdge.InGroup.thrower
