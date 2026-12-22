@@ -519,3 +519,52 @@ end K5bF2
 
 #print axioms K5bF2.boundary_lies
 #print axioms K5bF2.boundary_placed
+
+namespace K5bF2
+
+open Kernel Kernel.Laws.State
+
+/-! ## A reservation-writing field: `SubscriptionsOps.subscribeConditional` for `NestedInv`
+
+`subscribe*` reserves an occurrence (`State.openSubscription` → `State.reserve`), which `Nests.occurrences` reads, so no
+`Nests.same` fill exists. The field's own anchor premise (`Laws.Flow.Anchored`) is per process; the fill takes the
+IL-level `PlacedAt` beside it, which `boundary_placed` supplies at a boundary site. -/
+
+/-- **Opening a subscription** where its element's work lies keeps `Nests`: its reservation is the one occurrence it
+adds, and the item, positions and journal it writes are read by no clause. -/
+theorem openSubscription_nests {program : Program} {s : State} (formed : WellFormed program s) (nests : Nests program s)
+    (kind : OpenKind) {element : ElementId} {scope : ScopeOccurrenceId} (site : ItemSite) (released : Option FlowSource)
+    (stands : scope ∈ standingKeys s) (placed : PlacedAt program s scope element) :
+    Nests program (s.openSubscription kind element scope site released).1 := by
+  rw [openSubscription_eq s kind element scope site released, putItem_eq]
+  have reserved : Nests program (s.reserve element scope site.role .flow released).1 := by
+    have reserves := reserve_reserves s element scope site.role .flow released
+    refine nests.put reserves.scopeMap reserves.tokens reserves.signals fun o inside => ?_
+    rcases reserves.mem_occurrences inside with old | rfl
+    · exact .inl old
+    refine .inr ⟨by rw [reserves.placed, reserves.kind]; exact placed, fun request queued named => ?_⟩
+    exact absurd named (unnamed_of_unissued formed (reserves.fresh formed.issuer (by rw [reserves.placed]; exact stands))
+      request queued)
+  exact reserved.same rfl rfl rfl rfl
+
+/-- The `subscribeConditional` field for `NestedInv`: the `WellFormed` fill (`Proofs.Step.subscriptionsOps`) beside
+`openSubscription_nests`, with the added premise `placed`. -/
+theorem subscribeConditional_nestedInv {program : Program} : ∀ state (detail : ConditionalWaitDetail) element scope site,
+    Laws.Step.NestedInv program state → site.role = .element →
+    (∃ entry ∈ state.scopes, entry.id = scope) →
+    (∀ id, site.host? = some id → ∃ occurrence ∈ state.occurrences, occurrence.id = id ∧ occurrence.begun = true ∧
+      occurrence.scope = scope) → Laws.IL.Reservable program element → Laws.State.Declares program site element →
+    Laws.Flow.Anchored (Laws.Step.NestedInv program) program state element scope → (site = .start →
+      ∃ child ∈ Laws.State.declaredAt program state scope, Laws.State.StartsUnder program element child.header.id) →
+    PlacedAt program state scope element →
+    Laws.Step.NestedInv program (state.openSubscription (.conditional detail) element scope site).1 :=
+  fun state detail element scope site holds role stands hangs reservable declares anchored starts placed =>
+    ⟨(Kernel.Proofs.Step.subscriptionsOps (program := program)).subscribeConditional state detail element scope site
+        holds.1 role stands hangs reservable declares (anchored.mono fun _ h => h.1) starts,
+      openSubscription_nests holds.1 holds.2 _ site none
+        (by obtain ⟨entry, member, named⟩ := stands; exact named ▸ List.mem_map.mpr ⟨entry, member, rfl⟩) placed⟩
+
+end K5bF2
+
+#print axioms K5bF2.openSubscription_nests
+#print axioms K5bF2.subscribeConditional_nestedInv
