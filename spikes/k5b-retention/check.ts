@@ -3,7 +3,9 @@
 // `kept` is the fact R needs of the records a record keeps as children, in retained records and in runs: each lies under
 // its holder's subject, as HandedUp says, or is an instance of its holder's loop group.
 // Controls, each of which must fail: WITHOUT=context drops HandlerContext from both, WITHOUT=mark reads it from the mark
-// alone, WITHOUT=group drops the loop group from `kept`, CORRUPT=subject evaluates records under a subject no program has.
+// alone, WITHOUT=group drops the loop group from `kept`, CORRUPT=subject evaluates records under a subject no program has,
+// CORRUPT=group cuts a loop group's instances out from above their kept records (and holds with WITHOUT=bare, which drops
+// the clause that catches it).
 import fs from "node:fs"; import path from "node:path"; import {createHash} from "node:crypto";
 const here="/private/tmp/claude-501/s/905839234664/scratchpad/a2/"; const kd=here+"rev5/"+(process.env.KD??"kd")+"/"; const without=process.env.WITHOUT??""; const corrupt=process.env.CORRUPT??"";
 const {programFromJson,stimuliFromJson}=await import(kd+"run.js"); const {step}=await import(kd+"step.js"); const {hooks}=await import(kd+"registry.js"); const {admit}=await import(kd+"admission-registry.js"); const {orderedValues,orderedGet}=await import(kd+"state/map.js"); const {compareScopeOccurrenceId}=await import(kd+"state/key.js"); const {referenceJson}=await import(kd+"run/wire.js"); const {visibleScopes}=await import(kd+"feature/compensation.js"); const {hostView}=await import(kd+"host.js");
@@ -28,11 +30,12 @@ for(const d of process.argv.slice(2)) for(const f of fs.readdirSync(d).filter(x=
       const handlerContext=(h:any)=>without!=="context"&&h!==undefined&&h.element!==null&&h.occurrence===null&&h.calledInstance===null&&isCompensationActivity(h.element)&&(without==="mark"||!eventSubProcess(h.element));
       return {scopes,occs,declaredProcess,bodyScope,handlerContext}; };
     let at="between commands"; const checked=new WeakSet();
-    const kept=(x:any,where:string)=>{ const cs=orderedValues(x.children) as any[]; for(const c of cs){ add(`kept: records ${where}, depth ${c.group.length}`);
+    // CORRUPT=group is the review's synthetic tree: a group whose handler-carrying instances are cut out of it.
+    const kept=(y:any,where:string)=>{ let x=y; let cs=orderedValues(x.children) as any[]; if(corrupt==="group"&&x.handler===null&&handlersOf(x.subject).length>0) cs=cs.filter(c=>c.subject!==x.subject).map(c=>({...c,group:[]})); for(const c of cs){ add(`kept: records ${where}, depth ${c.group.length}`);
         const holder=c.group.length===0?x:cs.find(o=>J(o.completion)===J(c.group.at(-1))&&J(o.group)===J(c.group.slice(0,-1)));
         if(holder===undefined){fail("kept: no holder",f);continue;} if(!el.has(c.subject)||!el.has(holder.subject)){fail("kept: subject not in the program",f);continue;}
         if(c.handler!==null&&!handlersOf(c.subject).includes(c.handler)) fail("kept: handler not of the subject",f);
-        if(handedUp(holder.subject,parent(c.subject))) add("kept: under its holder's subject"); else if(without!=="group"&&holder.handler===null&&c.subject===holder.subject) add("kept: an instance of its holder's group"); else fail("kept: not placed",f); } };
+        if(handedUp(holder.subject,parent(c.subject))&&(without==="bare"||holder.handler!==null||handlersOf(holder.subject).length===0)) add("kept: under its holder's subject"); else if(without!=="group"&&holder.handler===null&&c.subject===holder.subject) add("kept: an instance of its holder's group"); else fail("kept: not placed",f); } };
     const placed=(s:any)=>{ if(!s||typeof s!=="object"||!s.slots||!s.scopes||checked.has(s))return; checked.add(s); const V=view(s); const runs=new Set((orderedValues(s.slots.multiInstances) as any[]).map(x=>x.scope));
       for(const o of V.occs.values()) if(V.bodyScope(V.scopes.get(o.scope))) fail("an occurrence stands in a body scope",f);
       for(const y of orderedValues(s.slots.compensation.retained) as any[]) kept(y,"retained");
@@ -40,7 +43,7 @@ for(const d of process.argv.slice(2)) for(const f of fs.readdirSync(d).filter(x=
       for(const y of orderedValues(s.slots.compensation.retained) as any[]){ const x=corrupt==="subject"?{...y,subject:"absent"}:y; const h=V.scopes.get(x.scope); add("R: records checked");
         if(!el.has(x.subject)){fail("R: subject not in the program",f);continue;}
         if(x.handler!==null&&!handlersOf(x.subject).includes(x.handler)) fail("R: handler not of the subject",f);
-        if(V.bodyScope(h)){add("R: placed by a body scope"+(runs.has(x.scope)?"":", its run gone"));continue;}
+        if(V.bodyScope(h)){if(h.element!==x.subject) fail("R: another element's record in a body scope",f); add("R: placed by a body scope"+(runs.has(x.scope)?"":", its run gone"));continue;}
         const ok=h!==undefined&&holds(h).some(l=>handedUp(l,parent(x.subject))&&(l!==null||processOf(x.subject)===V.declaredProcess(h))); if(ok) add("R: placed by a level"); else if(V.handlerContext(h)) add("R: placed by a handler context alone, "+at); else fail("R: not placed, "+at,f); } };
     const seen=(ctx:any,scope:any,trigger:any,s:any)=>{ const T=trigger.element as string; const chain:string[]=[]; for(let c=parent(T);c!==null;c=parent(c)) chain.push(c); const level:Id=chain.find(c=>!eventSubProcess(c))??null; const passed=chain.slice(0,level===null?chain.length:chain.indexOf(level));
       const V=view(s); const recs=orderedValues(s.slots.compensation.retained) as any[];

@@ -207,10 +207,33 @@ theorem taken_handlersOf (listed : Listed program) {s : State} {thrower : Elemen
     exact within_declared listed (handed_within handed _ same _ _ found rfl) passed encloses.2 inHeld subject found
 
 /-- What R needs of a record another keeps as a child (`Compensable.children`), its holder being the record or the kept
-record it lies directly within: it lies under the holder's subject, or is an instance of the holder's loop group. -/
+record it lies directly within: under a handler it lies under the holder's subject; under a group it is an instance of the
+holder's loop, or lies under the holder's subject and that subject names no handler, which would compensate it itself. A
+group's nested run takes its children under the original throw, so that last clause is what lets the throw's level reach
+them. -/
 def KeptUnder (program : Program) (holder : ElementId) (holderHandler : Option ElementId) (child : CompensableChild) : Prop :=
   ∃ subject, program.element? child.subject = some subject ∧ (∀ id, child.handler = some id → id ∈ handlersOf subject) ∧
-    (HandedUp program (some holder) subject.header.parent ∨ holderHandler = none ∧ child.subject = holder)
+    (HandedUp program (some holder) subject.header.parent ∧
+        (holderHandler = none → ∀ element, program.element? holder = some element → handlersOf element = []) ∨
+      holderHandler = none ∧ child.subject = holder)
+
+/-- **A group keeps the throw's reach**: what reaches a level from where a group's subject lies also does from where a
+child kept directly under that group lies, so the nested run takes under the throw only what the law lets it. -/
+theorem group_handed {level : Option ElementId} {holder : ElementId} {element subject : Element} {child : CompensableChild}
+    (found : program.element? holder = some element) (reaches : HandedUp program level element.header.parent)
+    (kept : KeptUnder program holder none child) (foundChild : program.element? child.subject = some subject) :
+    HandedUp program level subject.header.parent := by
+  obtain ⟨inner, foundInner, _, place⟩ := kept
+  cases foundChild.symm.trans foundInner
+  rcases place with ⟨handed, bare⟩ | ⟨_, same⟩
+  · have climbs : ∀ parent, HandedUp program (some holder) parent → HandedUp program level parent := by
+      intro parent up
+      generalize at_ : some holder = from_ at up
+      induction up with
+      | here => subst at_; exact .up found (bare rfl element found) reaches
+      | up foundScope empty _ ih => exact .up foundScope empty ih
+    exact climbs _ handed
+  · rw [same] at foundChild; cases found.symm.trans foundChild; exact reaches
 
 /-- **A handler's begin gives R for what it restores**: a child kept directly under `record`, retained in the context its
 handler `h` was begun in, stands at the level of `record`'s subject. -/
@@ -225,7 +248,7 @@ theorem begun_placed (listed : Listed program) {s : State} {record begun : Compe
   obtain ⟨handler, foundHandler, isHandler, _⟩ := listed.handlers record.subject subject found h inList
   have name : handler.header.id = h := listed.named h handler foundHandler
   refine ⟨inner, sameSubject ▸ foundInner, fun id same => lists id (sameHandler ▸ same), .inr (.inr ?_)⟩
-  rcases place with handed | ⟨bare, _⟩
+  rcases place with ⟨handed, _⟩ | ⟨bare, _⟩
   · refine ⟨holder, some record.subject, stands, ?_, handed, fun none_ => nomatch none_⟩
     refine .context (handler := handler) (name ▸ element) (name ▸ foundHandler) unowned uncalled isHandler (.inl ?_)
     exact ⟨subject, Laws.IL.element?_mem found, name ▸ inList, (listed.named _ _ found).symm⟩
