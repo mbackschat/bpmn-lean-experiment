@@ -177,9 +177,9 @@ private theorem openJob_alongside {srel : State → Prop} {program : Program} (s
 theorem flowOps_alongside {srel : State → Prop} {program : Program} (side : FrameAlongside program rel srel)
     (occurs : OccursAlongside program rel) (ops : Laws.Flow.FlowOps program (WellFormed program)) :
     Laws.Flow.FlowOps program (fun s => WellFormed program s ∧ rel s) fun s => WellFormed program s ∧ srel s where
-  emit s occurrence flows source holds stands continues :=
-    ⟨ops.emit s occurrence flows source holds.1 stands (continues.mono fun _ held => held.1),
-      side.emit s occurrence flows source holds.1 stands continues holds.2⟩
+  emit s occurrence flows source holds stands flowing continues :=
+    ⟨ops.emit s occurrence flows source holds.1 stands flowing (continues.mono fun _ held => held.1),
+      side.emit s occurrence flows source holds.1 stands flowing continues holds.2⟩
   complete s occurrence leave writes rule holds member begun offered :=
     ⟨ops.complete s occurrence leave writes rule holds.1 member begun (offered.mono fun _ held => held.1),
       side.complete s _ leave writes rule (.inl offered) holds.2⟩
@@ -1010,7 +1010,7 @@ theorem endsKept_alongside (b : State) (x : Option (OccurrenceId × OccurrenceKe
   frame _ _ moved kept := kept.unmoved moved.occurrences moved.activations ⟨moved.scopeMap, moved.instanceId⟩
     (.of_same (congrArg (List.map ScopeOccurrence.id) moved.scopes) moved.scopeOrdinals moved.occurrenceOrdinals moved.table)
     (.of_eq (by simp only [Laws.Step.endKeys, moved.transitions, moved.ended])) moved.table
-  emit s _ _ _ _ _ _ kept := by
+  emit s _ _ _ _ _ _ _ kept := by
     rw [Laws.State.emit_eq]
     exact kept.unmoved rfl rfl ⟨rfl, rfl⟩ (.refl _) (.refl _)
   complete s _ _ _ _ _ kept := by

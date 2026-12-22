@@ -188,7 +188,7 @@ theorem continued_stores (program : Program) : StoresAlongside program Continued
   frame _ _ moved kept := kept.move (.of_same (congrArg (List.map ScopeOccurrence.id) moved.scopes) moved.scopeOrdinals
       moved.occurrenceOrdinals moved.table) (fun o inside _ _ => ⟨o, moved.occurrences ▸ inside, rfl⟩)
     fun _ inside _ _ => unmoved_queued moved inside
-  emit _ _ flows source _ _ _ kept := kept.emit flows _ source
+  emit _ _ flows source _ _ _ _ kept := kept.emit flows _ source
   complete _ _ _ _ _ _ kept := kept.signal _
   park _ _ _ _ kept := by rw [Laws.State.park_eq]; exact kept.same (fun _ issued => issued) rfl rfl rfl
   raise _ _ _ _ _ _ kept := kept.signal _

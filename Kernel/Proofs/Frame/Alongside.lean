@@ -399,8 +399,10 @@ no flow token takes any. The record is stated at the one `program` a run execute
 (`Proofs.Cancellation.featureOps_frame`), so a property that reads the program may hold of that program only. -/
 structure FrameAlongside (program : Program) (rel : State → Prop) (srel : State → Prop := rel) : Prop where
   frame : ∀ s t, Unmoved s t → rel s → rel t
-  /-- Flow tokens queued in the scope occurrence of an occurrence they continue from (`Laws.Flow.LeavesFrom`). -/
+  /-- Flow tokens queued in the scope occurrence of an occurrence that continues by its flows and that they continue
+  from (`Laws.Flow.LeavesFrom`). -/
   emit : ∀ s occurrence flows source, WellFormed program s → (∃ entry ∈ s.scopes, entry.id = occurrence.scope) →
+    occurrence.continuation = .flow →
     Laws.Flow.LeavesFrom (fun held => WellFormed program held ∧ srel held) program s occurrence (.flows flows) → rel s →
     rel (s.emit flows occurrence.scope source)
   /-- A completion by flows offered where its occurrence lies, or by a held compensation run's resume (`CompletesFrom`). -/

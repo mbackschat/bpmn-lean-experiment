@@ -858,7 +858,7 @@ end Operations
 /-- The state operations the hooks apply keep the placement lane under its premise. -/
 theorem placedAlongside (program : Program) : Alongside program (Placing program) where
   frame _ _ moved held refs := (held refs).frame moved
-  emit _ _ _ _ formed stands leaves held refs := (held refs).emitted refs formed stands leaves
+  emit _ _ _ _ formed stands _ leaves held refs := (held refs).emitted refs formed stands leaves
   complete _ _ _ _ _ source held refs :=
     (held refs).signalled (.ofComplete (completesFrom_placed refs (held refs) source))
   park _ _ formed found held refs := (held refs).parkedAt formed found

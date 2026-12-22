@@ -158,9 +158,11 @@ queues its own begun occurrence's completion. -/
 an outflow queues read off states that kept `src`, which the completion the outflow continues ran on kept (`inv` by
 default; `Laws.Step.complete_ends` reads them under a weaker one). -/
 structure FlowOps (program : Program) (inv : State → Prop) (src : State → Prop := inv) : Prop where
-  /-- Flow tokens queued in the scope occurrence, which stands, of an occurrence they continue from (`LeavesFrom`). -/
+  /-- Flow tokens queued in the scope occurrence, which stands, of an occurrence that continues by its flows and that
+  they continue from (`LeavesFrom`). -/
   emit : ∀ state occurrence flows source, inv state → (∃ entry ∈ state.scopes, entry.id = occurrence.scope) →
-    LeavesFrom src program state occurrence (.flows flows) → inv (state.emit flows occurrence.scope source)
+    occurrence.continuation = .flow → LeavesFrom src program state occurrence (.flows flows) →
+    inv (state.emit flows occurrence.scope source)
   /-- The completion of a begun occurrence that stands, by flows offered where it lies. -/
   complete : ∀ state occurrence leave writes rule, inv state → occurrence ∈ state.occurrences →
     occurrence.begun = true → LeaveOffered inv program state occurrence.id leave →
@@ -317,7 +319,7 @@ private theorem openJobs_keeps {inv src : State → Prop} {ctx : Ctx} (scope : S
 from: the jobs it opens keep the scope occurrences and instance entries a continuation's source reads. -/
 theorem leaveBy_keeps {inv src : State → Prop} {ctx : Ctx} (ops : FlowOps ctx.program inv src)
     {occurrence : Occurrence} {flows : List FlowId} {state after : State} (holds : inv state)
-    (stands : ∃ entry ∈ state.scopes, entry.id = occurrence.scope)
+    (stands : ∃ entry ∈ state.scopes, entry.id = occurrence.scope) (flowing : occurrence.continuation = .flow)
     (continues : LeavesFrom src ctx.program state occurrence (.flows flows))
     (ran : Feature.Flow.leaveBy ctx occurrence flows state = .ok after) : inv after := by
   unfold Feature.Flow.leaveBy at ran
@@ -339,7 +341,7 @@ theorem leaveBy_keeps {inv src : State → Prop} {ctx : Ctx} (ops : FlowOps ctx.
       intro state dueMs priority holds stands declared numbered
       exact ops.openAfter state _ _ flow _ dueMs priority holds stands declared numbered
   · cases ran
-    exact ops.emit _ _ _ _ holds stands (continues.flows fun _ member => mem_queued.mp member)
+    exact ops.emit _ _ _ _ holds stands flowing (continues.flows fun _ member => mem_queued.mp member)
 
 /-- **A token names the occurrence that left by it** (R-18): `Feature.Flow.leaveBy` queues its tokens, where it leaves
 by none of its jobs, under `leaveSource`, which is an element occurrence's or a Multi-Instance body's own activation
@@ -487,14 +489,14 @@ theorem standBefore_entered {ctx : Ctx} {start parent : ElementId} {state : Stat
 /-- `Hooks.outflow` keeps `inv` from a scope occurrence that stands, continuing from where its occurrence came from. -/
 theorem outflow_keeps {inv src : State → Prop} {ctx : Ctx} (ops : FlowOps ctx.program inv src)
     {occurrence : Occurrence} {leave : Leave} {state after : State} (holds : inv state)
-    (stands : ∃ entry ∈ state.scopes, entry.id = occurrence.scope)
+    (stands : ∃ entry ∈ state.scopes, entry.id = occurrence.scope) (flowing : occurrence.continuation = .flow)
     (continues : LeavesFrom src ctx.program state occurrence leave)
     (ran : Feature.Flow.outflow ctx occurrence leave state = .ok after) : inv after := by
   unfold Feature.Flow.outflow at ran
   split at ran
   · split at ran
     · cases ran
-    exact leaveBy_keeps ops holds stands continues ran
+    exact leaveBy_keeps ops holds stands flowing continues ran
   · rename_i _
     split at ran
     · rename_i element found
@@ -504,7 +506,7 @@ theorem outflow_keeps {inv src : State → Prop} {ctx : Ctx} (ops : FlowOps ctx.
       | error failure => simp [selected, bind, Except.bind] at ran
       | ok flows =>
         simp only [selected, bind, Except.bind] at ran
-        refine leaveBy_keeps ops holds stands (continues.listed fun flow member => .inl ⟨element, found, ?_⟩) ran
+        refine leaveBy_keeps ops holds stands flowing (continues.listed fun flow member => .inl ⟨element, found, ?_⟩) ran
         rcases ownFlows_lists selected flow member with listed | fallback
         · exact .inl listed
         · exact .inr (.inl fallback)

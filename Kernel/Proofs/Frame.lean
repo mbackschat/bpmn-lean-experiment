@@ -225,7 +225,7 @@ theorem noDeferred_transfers : Transfers deferredReads (NoDeferred program) :=
 
 theorem noDeferred_frame : FrameAlongside program (NoDeferred program) :=
   .derive deferredReads (noDeferred_transfers program)
-    (emit := .given fun s occurrence flows _ _ _ _ held schedule scope action inside => by
+    (emit := .given fun s occurrence flows _ _ _ _ _ held schedule scope action inside => by
       rw [Laws.State.allQueuedTokens_emit] at inside
       exact (List.mem_append.mp inside).elim (held schedule scope action) (Laws.State.deferred_not_mem_flows action flows _ _))
     (leaveScope := .given fun le s scope formed present _ held =>

@@ -852,7 +852,7 @@ theorem beginsKept_alongside (program : Program) (T : TreeMap UnitKey Transition
   frame _ _ moved held := held.frame (fun _ inside => moved.occurrences ▸ inside) moved.pending moved.transitions
     moved.issuing moved.started (fun _ => Nat.le_of_eq (by unfold queuedInstances; rw [(unmoved_begins moved).1,
       (unmoved_begins moved).2])) (fun _ => Nat.le_of_eq (by rw [(unmoved_begins moved).2]))
-  emit s occurrence flows source _ _ _ held := by
+  emit s occurrence flows source _ _ _ _ held := by
     have tokens : Laws.Step.deferredOf (Laws.State.allQueuedTokens (s.emit flows occurrence.scope source)) =
         Laws.Step.deferredOf (Laws.State.allQueuedTokens s) := by
       rw [Laws.State.emit_eq, ← List.append_nil (Laws.Step.deferredOf (Laws.State.allQueuedTokens s)),

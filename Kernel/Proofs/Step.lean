@@ -221,7 +221,7 @@ hooks' contract reads beside them. -/
 
 /-- Flow's operations record (`Laws.Flow.FlowOps`) of `WellFormed`. -/
 theorem flowOps : Laws.Flow.FlowOps program (Laws.State.WellFormed program) where
-  emit _ _ flows _ formed stands _ := by
+  emit _ _ flows _ formed stands _ _ := by
     obtain ⟨entry, inside, named⟩ := stands
     exact Laws.State.emit_wellFormed formed flows (List.mem_map.mpr ⟨entry, inside, named⟩)
   complete _ _ leave writes rule formed member begun _ := complete_wellFormed formed member begun leave writes rule

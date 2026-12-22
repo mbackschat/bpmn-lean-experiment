@@ -66,7 +66,7 @@ variable (program : Program)
 
 theorem keyed_frame : FrameAlongside program Keyed where
   frame _ _ moved held := held.same moved.occurrences
-  emit _ _ _ _ _ _ _ held := by rw [Laws.State.emit_eq]; exact held
+  emit _ _ _ _ _ _ _ _ held := by rw [Laws.State.emit_eq]; exact held
   complete _ _ _ _ _ _ held := by rw [Laws.State.signal_eq]; exact held
   park _ _ _ _ held := by rw [Laws.State.park_eq]; exact held
   raise _ _ _ _ _ _ held := by rw [Laws.State.signal_eq]; exact held
@@ -212,8 +212,9 @@ private theorem right : ∀ s, (WellFormed program s ∧ (A s ∧ B s)) → Well
 theorem frameAlongside_both (a : FrameAlongside program A) (b : FrameAlongside program B) :
     FrameAlongside program fun s => A s ∧ B s where
   frame s t moved held := ⟨a.frame s t moved held.1, b.frame s t moved held.2⟩
-  emit s o flows source formed scope' leaves held :=
-    ⟨a.emit s o flows source formed scope' (leaves.mono left) held.1, b.emit s o flows source formed scope' (leaves.mono right) held.2⟩
+  emit s o flows source formed scope' flowing leaves held :=
+    ⟨a.emit s o flows source formed scope' flowing (leaves.mono left) held.1,
+      b.emit s o flows source formed scope' flowing (leaves.mono right) held.2⟩
   complete s id leave writes rule source held :=
     ⟨a.complete s id leave writes rule (source.mono fun _ both => both.1) held.1,
       b.complete s id leave writes rule (source.mono fun _ both => both.2) held.2⟩

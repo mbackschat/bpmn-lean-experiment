@@ -348,6 +348,7 @@ theorem FrameAlongside.derive {program : Program} {rel srel : State → Prop} (r
     (transfer : Transfers reads rel)
     (emit : Fill reads WriteSet.emit (∀ s occurrence flows source, WellFormed program s →
       (∃ entry ∈ s.scopes, entry.id = occurrence.scope) →
+      occurrence.continuation = .flow →
       Laws.Flow.LeavesFrom (fun held => WellFormed program held ∧ srel held) program s occurrence (.flows flows) → rel s →
       rel (s.emit flows occurrence.scope source)) := by exact .derived (Clause.apart (by decide +kernel)))
     (complete : Fill reads WriteSet.signal (∀ s id leave writes rule, CompletesFrom rel program s id leave → rel s →
@@ -385,7 +386,7 @@ theorem FrameAlongside.derive {program : Program} {rel srel : State → Prop} (r
     cases emit with
     | given proof => exact proof
     | derived apart =>
-      exact fun s occurrence flows source _ _ _ kept =>
+      exact fun s occurrence flows source _ _ _ _ kept =>
         transfer.across (emit_keptBut s flows occurrence.scope source) apart kept
   complete := by
     cases complete with
