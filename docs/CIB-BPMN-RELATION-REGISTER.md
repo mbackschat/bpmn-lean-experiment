@@ -319,7 +319,7 @@ A candidate must appear here immediately when evidence suggests conflict with a 
 
 The repository-wide audit on 2026-07-24 found no previously visited observation that satisfied the candidate or confirmed-deviation threshold. The later bounded parallel probe established `CIB-DEV-0001`; the other recorded PVM facts, generated IDs, history-TTL requirement, and task-service mapping remain classified below instead of being silently left open or mislabeled.
 
-### CIB-DEV-0019 — CIB arms the Timer start of a marked Event Sub-Process it also runs as a compensation handler
+### CIB-DEV-0019 — CIB arms the Timer start of a marked Event Sub-Process it also accepts as a compensation handler
 
 **Status:** Deviation candidate from the pinned source and the retained evidence of Verify run 50998263554, awaiting the owner review the evidence threshold requires; selected by no profile, since under every profile the kernel refuses a handler list naming an Event Sub-Process whose start is not a Compensation start (`compensation.handlerEventSubProcessStart`)
 
