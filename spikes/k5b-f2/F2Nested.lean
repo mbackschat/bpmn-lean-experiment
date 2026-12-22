@@ -421,3 +421,101 @@ end K5bF2
 #print axioms K5bF2.rb_rejected
 #print axioms K5bF2.old_rb_root_accepts
 #print axioms K5bF2.neg_shape
+
+namespace K5bF2
+
+open Kernel Kernel.Laws.State
+
+/-! ## Supply: a boundary lies where its host does
+
+The reservation a Subscriptions `subscribe*` field makes for a boundary, and the `occur` Propagation's
+`boundaryFire_keeps` queues, name the boundary in the scope occurrence of its host's occurrence. `Nests` places the host
+there; the host-placed `LiesIn` moves that placement to the boundary from IL facts alone, except where the host lies in
+a scope occurrence of its own element (`self`): a Multi-Instance instance, whose begin opens no boundary
+(`Step.opensBoundaries`), or a compensation handler in its context, whose boundaries admission refuses
+(`compensation.handlerBoundary`; probe `review-c/f2/hb.mjs`). That exclusion is the premise `notSelf`. -/
+
+theorem placeHeader?_of_boundary {program : Program} {b : ElementId} {hostEl : Element} {boundary : Boundary}
+    (none_ : program.element? b = none) (bound : program.boundary? b = some (hostEl, boundary)) :
+    placeHeader? program b = some hostEl.header := by
+  simp only [placeHeader?, none_, bound, Option.map_some]
+
+theorem ilParent_of_boundary {program : Program} {b : ElementId} {hostEl : Element} {boundary : Boundary}
+    (none_ : program.element? b = none) (bound : program.boundary? b = some (hostEl, boundary)) :
+    ilParent program b = hostEl.header.parent := by
+  rw [ilParent_eq_placeHeader, placeHeader?_of_boundary none_ bound]; rfl
+
+/-- A root-process top-level element belongs to no called process. -/
+theorem processOf_root {program : Program} {el : Element} (member : el ∈ program.children none)
+    (found : program.element? el.header.id = some el) : program.processOf el.header = none := by
+  obtain ⟨inside, cond⟩ := List.mem_filter.mp member
+  have parent : el.header.parent = none := by
+    cases h : el.header.parent with
+    | none => rfl
+    | some _ => simp [h] at cond
+  have uncalled : program.inCalledProcess el.header.id = false := by
+    cases h : program.inCalledProcess el.header.id with
+    | false => rfl
+    | true => simp [h] at cond
+  rw [Laws.IL.processOf_top (by simp [found, parent])]
+  simp only [Program.inCalledProcess, List.any_eq_false] at uncalled
+  rw [List.find?_eq_none]
+  intro process member'
+  simpa using uncalled process member'
+
+/-- **A boundary lies where its host lies**, but in a scope occurrence of the host's own element. -/
+theorem boundary_lies {program : Program} {holder : ScopeOccurrence} {host b : ElementId} {hostEl : Element}
+    {boundary : Boundary} (found : program.element? host = some hostEl) (named : hostEl.header.id = host)
+    (one : ∀ el ∈ program.elements, el.header.id = host → el = hostEl)
+    (unique : program.element? b = none) (bound : program.boundary? b = some (hostEl, boundary))
+    (lies : LiesIn program holder host) (notSelf : holder.element ≠ some host) : LiesIn program holder b := by
+  have sameHeader : placeHeader? program b = placeHeader? program host := by
+    rw [placeHeader?_of_boundary unique bound, placeHeader?_of_element found]
+  have sameParent : ilParent program b = ilParent program host := by
+    rw [ilParent_eq_placeHeader, ilParent_eq_placeHeader, sameHeader]
+  cases lies with
+  | root none_ parent process => exact .root none_ (sameParent ▸ parent) (sameHeader ▸ process)
+  | top none_ top =>
+    obtain ⟨el, member, id⟩ := top
+    have same : el = hostEl := one el (List.mem_filter.mp member).1 id
+    subst same
+    have parent : el.header.parent = none := by
+      have cond := (List.mem_filter.mp member).2
+      cases h : el.header.parent with
+      | none => rfl
+      | some _ => simp [h] at cond
+    refine .root none_ (by rw [ilParent_of_boundary unique bound, parent]) fun header placed => ?_
+    rw [placeHeader?_of_boundary unique bound] at placed
+    cases placed
+    exact processOf_root member (id ▸ found)
+  | inside held parent => exact .inside held (sameParent ▸ parent)
+  | self held => exact absurd held notSelf
+  | called isCalled held found' activity works placed level process only same =>
+    exact .called isCalled held found' activity works (sameHeader ▸ placed) level process only same
+
+end K5bF2
+
+namespace K5bF2
+
+open Kernel Kernel.Laws.State
+
+/-- **The supply at a boundary's reservation or occurrence:** a begun host occurrence standing in `scope`, where
+`Nests` places it, places its boundary there, given the IL facts and that no holder keyed `scope` is the host's own. -/
+theorem boundary_placed {program : Program} {s : State} (nests : Nests program s) {o : Occurrence}
+    (member : o ∈ s.occurrences) {hostEl : Element} {boundary : Boundary} {b : ElementId}
+    (found : program.element? o.element = some hostEl) (named : hostEl.header.id = o.element)
+    (one : ∀ el ∈ program.elements, el.header.id = o.element → el = hostEl)
+    (unique : program.element? b = none) (bound : program.boundary? b = some (hostEl, boundary))
+    (notSelf : ∀ holder ∈ s.scopes, holder.id = o.scope → holder.element ≠ some o.element) :
+    PlacedAt program s o.scope b := fun holder held key => by
+  cases nests.2.occurrences o member holder held key with
+  | lies lies => exact .lies (boundary_lies found named one unique bound lies (notSelf holder held key))
+  | below parent lies =>
+    refine .below (sub := _) ?_ lies
+    rw [ilParent_of_boundary unique bound, ← ilParent_of_element found]
+    exact parent
+
+end K5bF2
+
+#print axioms K5bF2.boundary_lies
+#print axioms K5bF2.boundary_placed
