@@ -8,6 +8,7 @@ public import Kernel.Proofs.MultiInstance.Registered
 public import Kernel.Proofs.Former.PlacedFrame
 import all Kernel.Laws.MultiInstance
 import all Kernel.Hooks
+import all Kernel.State.MultiInstanceRun
 import all Kernel.Laws.State.Nested
 
 /-! Trial T1: a scope occurrence lies on its parent's level, or on its parent's own element as a loop's instance does.
@@ -382,6 +383,60 @@ theorem leftWith_covered (covered : Covered s) (formed : WellFormed program s) {
   rw [(Laws.MultiInstance.recorded_instances other index how results).trans (endedBy_instances_of slot how)]
   exact List.mem_of_getElem? (i := at_) (by rw [List.getElem?_set_ne differs]; exact found)
 
+section CommitCovered
+open Kernel.Laws.Step
+open Kernel.Step (RunLog orderJournal)
+
+variable {schedule : BranchSchedule} {start after : State} {log : RunLog}
+
+/-- **The commit keeps it**: each run stands after it under its renamed body, since standing bodies are renamed apart. -/
+theorem commit_covered (formed : WellFormed program s) (framed : Kernel.Proofs.MultiInstance.RunsFramed program s) (counted : CountersFrom start s)
+    (batches : s.batchSignals = [] ∧ s.batchTokens = [] ∧ s.batchIntents = [])
+    (keys : ∀ occurrence ∈ s.occurrences, occurrence.id.scope = occurrence.scope) (covered : Covered s)
+    (made : orderJournal schedule start (.ok (s, log)) = .ok after) : Covered after := by
+  have ran := orderJournal_spec formed counted batches made
+  have facts := ordered_facts log formed counted batches
+  have fixes : Fixes (commitRenaming schedule start log (ordered log s)) := renameBy_fixes _
+  have historic := historic_of facts.issued facts.rooted
+  have stands : ∀ k v, s.slots.multiInstanceMap[k]? = some v → ∃ o ∈ s.occurrences, o.id = k := fun k v found => by
+    obtain ⟨⟨o, member, same, -⟩, -⟩ := (framed.framed (v.asRun k)
+      (mem_multiInstanceList.mpr (by simpa only [run_occurrence, record_run] using found))).owned
+    exact ⟨o, member, by simpa only [run_occurrence] using same⟩
+  have kept : ∀ run ∈ s.slots.multiInstances,
+      renamedBody (commitRenaming schedule start log (ordered log s)) run ∈ after.slots.multiInstances := fun run held => by
+    have apart : ∀ a b a' b', s.slots.multiInstanceMap[a]? = some a' → s.slots.multiInstanceMap[b]? = some b' →
+        renameId (commitRenaming schedule start log (ordered log s)) a =
+          renameId (commitRenaming schedule start log (ordered log s)) b → a = b := fun a b _ _ foundA foundB same => by
+      obtain ⟨oa, aIn, rfl⟩ := stands a _ foundA
+      obtain ⟨ob, bIn, rfl⟩ := stands b _ foundB
+      exact renamed_apart facts.counted facts.issued facts.owned facts.rooted keys (facts.issued.occurrences oa aIn) bIn same
+    have moved := Keyed.rekey_getElem?_of (g := fun record : MultiInstanceRecord =>
+      { record with
+        scope := renameScope (commitRenaming schedule start log (ordered log s)) record.scope
+        iterations := record.iterations.map fun _ => renameIteration (commitRenaming schedule start log (ordered log s))
+        active := record.active.foldl (fun renamed scope items =>
+          activeMerge renamed (renameScope (commitRenaming schedule start log (ordered log s)) scope) items) ∅ })
+      apart (mem_multiInstanceList.mp held)
+    rw [multiInstances_eq, mem_multiInstanceList, compact_slots ran, renameSlots_eq]
+    simp only [MultiInstanceRun.asRecord] at moved ⊢
+    exact moved
+  intro entry inside unowned below
+  obtain ⟨e, eIn, rfl⟩ := compact_scope_eq ran inside
+  have eIn : e ∈ s.scopes := eIn
+  have up : (renameScope (commitRenaming schedule start log (ordered log s)) e.id).parent? =
+      e.id.parent?.map (renameScope (commitRenaming schedule start log (ordered log s))) :=
+    renamed_parent fixes (ScopeIssued.layered (historic.issued eIn))
+  simp only [ScopeOccurrence.parent_eq, up, Option.isSome_map] at below
+  obtain ⟨run, held, body, linked, active⟩ := covered e eIn (Option.map_eq_none_iff.mp unowned)
+    (by simpa only [ScopeOccurrence.parent_eq] using below)
+  refine ⟨_, kept run held, Kernel.Proofs.Former.compact_standing ran body, ?_, ?_⟩
+  · simp only [ScopeOccurrence.parent_eq] at linked ⊢
+    rw [up, linked]; rfl
+  · rw [renamedBody_instances]
+    exact List.mem_map.mpr ⟨_, active, by simp⟩
+
+end CommitCovered
+
 /-! ## What a search reads -/
 
 /-- **A real search keeps the place.** At a scope occurrence the search reads as ordinary, the element it was entered for
@@ -467,3 +522,4 @@ end K5bSplit
 #print axioms K5bSplit.leftWith_covered
 #print axioms K5bSplit.enterCalled_split
 #print axioms K5bSplit.commit_split
+#print axioms K5bSplit.commit_covered
