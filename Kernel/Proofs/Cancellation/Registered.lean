@@ -113,7 +113,7 @@ theorem workOps_alongside {program : Program} (side : FrameAlongside program rel
   enter s element locals occurrence holds member begun named :=
     have entered := ops.enter s element locals occurrence holds.1 member begun named
     ⟨⟨entered.1, side.enterScope s _ _ _ _ holds.1 (holds.1.owned.occurrenceScopes _ member)
-      (named ▸ Laws.Flow.Anchored.occurrence member) holds.2⟩,
+      (named ▸ Laws.Flow.Anchored.occurrence member) (.inl ⟨occurrence, member, rfl, begun, named.symm, rfl⟩) holds.2⟩,
       entered.2⟩
   openUserTask s detail occurrence holds member begun unstarted role activity :=
     have opened := ops.openUserTask s detail occurrence holds.1 member begun unstarted role activity
@@ -299,9 +299,9 @@ theorem multiInstanceOps_alongside {program : Program} (side : Alongside program
         exact .inl (Eq.refl _), Eq.refl _, index, by rw [Laws.State.activeIndex_def] at slot ⊢; exact slot, by simp only [Std.ExtTreeMap.getElem?_insert_self, Option.isSome_some]⟩
     exact side.openInstanceAfterJob stood.1 _ _ _ _ _ (instances _ _ _ _ .job stood.1 (.awaited issued awaits)
       ⟨entry, frame ▸ inside, named⟩ anchored set)
-  enter s element parent locals owner holds stands owned anchored :=
-    have entered := ops.enter s element parent locals owner holds.1 stands owned (anchored.mono fun _ => And.left)
-    ⟨⟨entered.1, side.enterScope s element parent locals owner holds.1 stands anchored holds.2⟩, entered.2⟩
+  enter s element parent locals owner holds stands source anchored :=
+    have entered := ops.enter s element parent locals owner holds.1 stands source (anchored.mono fun _ => And.left)
+    ⟨⟨entered.1, side.enterScope s element parent locals owner holds.1 stands anchored source holds.2⟩, entered.2⟩
   bind s scope locals holds stands :=
     have bound := ops.bind s scope locals holds.1 stands
     ⟨⟨bound.1, by rw [Laws.State.bindLocals_eq]; exact side.frame s _ .same holds.2⟩, bound.2⟩
@@ -354,7 +354,7 @@ theorem scopesOps_alongside {program : Program} (side : FrameAlongside program r
   enter s element locals occurrence inner holds member begun named ready :=
     have entered := ops.enter s element locals occurrence inner holds.1 member begun named ready
     ⟨⟨entered.1, side.enterScope s _ _ _ _ holds.1 (holds.1.owned.occurrenceScopes _ member)
-      (named ▸ Laws.Flow.Anchored.occurrence member) holds.2⟩,
+      (named ▸ Laws.Flow.Anchored.occurrence member) (.inl ⟨occurrence, member, rfl, begun, named.symm, rfl⟩) holds.2⟩,
       entered.2⟩
   begin s request holds stands inner flows owned nodup admitted anchored :=
     ⟨ops.begin s request holds.1 stands inner flows owned nodup admitted (anchored.mono fun _ => And.left),
@@ -469,7 +469,7 @@ theorem runsOps_alongside {program : Program} (side : StoresAlongside program re
   enter s element parent locals holds stands anchor :=
     have entered := ops.enter s element parent locals holds.1 stands anchor
     ⟨⟨entered.1, side.enterScope s element parent locals none holds.1 stands
-      ⟨element, .inl rfl, .inl (.inr (.inr (.inr (.inr (.inr anchor)))))⟩ holds.2⟩, entered.2⟩
+      ⟨element, .inl rfl, .inl (.inr (.inr (.inr (.inr (.inr anchor)))))⟩ (.inr ⟨rfl, .inr (.inr anchor)⟩) holds.2⟩, entered.2⟩
   recordWrites s facts holds :=
     have recorded := ops.recordWrites s facts holds.1
     ⟨⟨recorded.1, side.recordWrites facts holds.2⟩, recorded.2⟩
@@ -1023,7 +1023,7 @@ theorem endsKept_alongside (b : State) (x : Option (OccurrenceId × OccurrenceKe
   signalBegin s _ _ _ _ kept := by
     rw [Laws.State.signal_eq]
     exact kept.unmoved rfl rfl ⟨rfl, rfl⟩ (.refl _) (.refl _)
-  enterScope s element parent locals owner formed stands _ kept :=
+  enterScope s element parent locals owner formed stands _ _ kept :=
     kept.step formed (Laws.Step.enterScope_frame formed element stands locals owner)
   reserve _ element _ formed stands _ _ kept := kept.step formed (Laws.Step.reserve_frame formed element stands.mem)
   leaveScope le _ _ formed present _ kept := kept.step formed (Laws.Step.leaveScope_frame formed present)

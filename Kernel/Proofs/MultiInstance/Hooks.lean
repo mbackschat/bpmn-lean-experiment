@@ -121,7 +121,7 @@ theorem enterBody_enters (ops : MultiInstanceOps program inv settled) {occurrenc
     inv (state.enterScope element occurrence.scope locals (some occurrence.id)).1 ∧
       ∀ id, settled state id → settled (state.enterScope element occurrence.scope locals (some occurrence.id)).1 id :=
   have ⟨entered, carry, _⟩ := ops.enter state element occurrence.scope locals (some occurrence.id) holds
-    (ops.housed _ _ holds member) (fun _ same => ⟨occurrence, member, Option.some.inj same, begun, rfl⟩)
+    (ops.housed _ _ holds member) (.inl ⟨occurrence, member, rfl, begun, named.symm, rfl⟩)
     (named ▸ Laws.Flow.Anchored.occurrence member)
   ⟨entered, carry⟩
 

@@ -196,7 +196,7 @@ theorem continued_stores (program : Program) : StoresAlongside program Continued
     rcases fits with ⟨other, _⟩ | ⟨_, held, present, rest⟩
     · exact absurd on (other body)
     · exact kept.occurrences held present body (rest.2.2.2.2.2.1 ▸ on)
-  enterScope {frame} s element _ locals owner formed stands _ kept := by
+  enterScope {frame} s element _ locals owner formed stands _ _ kept := by
     have issued := (Laws.Step.enterScope_frame (frame := frame) formed element stands locals owner).issued
     rw [Laws.State.enterScope_eq] at issued ⊢
     exact kept.same issued rfl rfl rfl
@@ -249,7 +249,7 @@ theorem grown_alongside (s0 : State) (program : Program) : Alongside program (Oc
         kept.trans (.of_same (congrArg (List.map ScopeOccurrence.id) (Laws.State.scopes_congr scopeMap))
           (agree .scopeOrdinals (by decide +kernel)) (agree .occurrenceOrdinals (by decide +kernel))
           (agree .table (by decide +kernel))))
-      (enterScope := .given fun _ element _ locals owner formed stands _ kept =>
+      (enterScope := .given fun _ element _ locals owner formed stands _ _ kept =>
         kept.trans (Laws.Step.enterScope_frame formed element stands locals owner).issued)
       (reserve := .given fun _ element _ formed stands _ _ kept =>
         kept.trans (Laws.Step.reserve_frame formed element stands.mem).issued)

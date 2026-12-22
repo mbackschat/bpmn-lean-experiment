@@ -113,6 +113,25 @@ def RecordAnchor (state : State) (anchor : ElementId) (scope : ScopeOccurrenceId
     ∃ (completion : Issue) (record : Compensable), run.pending[completion]? = some record ∧
       (record.subject = anchor ∨ record.handler = some anchor)
 
+/-- For whom a scope occurrence of `element` is entered below `parent`: a begun occurrence of it that stands there, its
+`owner`, or, without one, an instance of a loop of it whose own scope occurrence `parent` is, stored with the body's run
+or just entered, or a pending compensation record's subject or handler. -/
+def EntrySource (state : State) (element : ElementId) (parent : ScopeOccurrenceId) (owner : Option OccurrenceId) : Prop :=
+  (∃ occurrence ∈ state.occurrences, owner = some occurrence.id ∧ occurrence.begun = true ∧
+    occurrence.element = element ∧ occurrence.scope = parent) ∨
+  owner = none ∧ (RunAnchor state element parent ∨
+    (∃ entry ∈ state.scopes, entry.id = parent ∧ entry.element = some element ∧ entry.calledInstance = none) ∨
+    RecordAnchor state element parent)
+
+/-- An entry's owner has begun and stands where it is entered. -/
+theorem EntrySource.owned {state : State} {element : ElementId} {parent : ScopeOccurrenceId} {owner : Option OccurrenceId}
+    (source : EntrySource state element parent owner) : ∀ id, owner = some id → ∃ occurrence ∈ state.occurrences,
+      occurrence.id = id ∧ occurrence.begun = true ∧ occurrence.scope = parent := by
+  intro id named
+  rcases source with ⟨occurrence, member, owns, begun, -, scope⟩ | ⟨none_, -⟩
+  · rw [named] at owns; exact ⟨occurrence, member, (Option.some.inj owns).symm, begun, scope⟩
+  · rw [named] at none_; cases none_
+
 /-- What `state` holds that places `anchor` where the scope occurrence `scope` lies: an occurrence of it there, a scope
 occurrence of it entered there or, calling no instance, `scope` itself, an element the scope occurrence, standing,
 declares (`State.childrenOf`, which reads the root process's top level for a scope occurrence that does not stand), a

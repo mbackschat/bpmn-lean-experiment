@@ -388,7 +388,8 @@ theorem multiInstanceOps : Laws.MultiInstance.MultiInstanceOps program (Laws.Sta
     rw [Laws.MultiInstance.stand_eq]
     refine ⟨set, Laws.State.openInstanceAfterJob_wellFormed set _ _ standsSet issuedSet, fun _ settled => ?_⟩
     exact Laws.State.openInstanceAfterJob_settled set _ _ _ standsSet _ (by rw [Laws.MultiInstance.setRun_eq]; exact settled)
-  enter _ element parent locals owner formed stands owned _ :=
+  enter _ element parent locals owner formed stands source _ :=
+    have owned := source.owned
     ⟨Laws.State.enterScope_wellFormed formed element stands locals owned,
       fun _ settled => settled.enter formed.historic formed.issuer element stands locals owner, Laws.State.enterScope_fresh formed.historic formed.issuer element stands
         locals owner⟩

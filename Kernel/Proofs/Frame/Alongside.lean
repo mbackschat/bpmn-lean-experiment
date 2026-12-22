@@ -422,9 +422,10 @@ structure FrameAlongside (program : Program) (rel : State → Prop) (srel : Stat
     Laws.Flow.BeginAnchored (fun t => WellFormed program t ∧ rel t) program s request → rel s →
     rel (s.signal (.begin request))
   /-- Entering, below a scope occurrence that stands, a scope occurrence of an element anchored where it is entered
-  (`Laws.Flow.Anchored`). -/
+  (`Laws.Flow.Anchored`), for whom `Laws.Flow.EntrySource` says. -/
   enterScope : ∀ {frame} s element parent locals owner, WellFormed program s → parent ∈ Laws.State.scopeIds s →
-    Laws.Flow.Anchored (fun t => WellFormed program t ∧ rel t) program s element parent → rel s →
+    Laws.Flow.Anchored (fun t => WellFormed program t ∧ rel t) program s element parent →
+    Laws.Flow.EntrySource s element parent owner → rel s →
     rel (s.enterScope element parent locals owner frame).1
   /-- The reservation a `Signal.occur` taken off a queue that kept `rel` asks for (`Laws.State.Popped`). -/
   reserve : ∀ s element scope, WellFormed program s → Laws.Step.ScopeStands s scope → Laws.Step.PendingIn rel element →

@@ -385,7 +385,7 @@ what it reads. -/
 theorem formed_frameAlongside (precedes : Compensable → Compensable → Prop) (program : Program) :
     FrameAlongside program (Formed precedes) :=
   .derive formedReads (formed_transfers precedes)
-    (enterScope := .given fun {frame} s element parent locals owner well stands _ kept => by
+    (enterScope := .given fun {frame} s element parent locals owner well stands _ _ kept => by
       have fresh := Laws.State.enterScope_fresh (frame := frame) well.historic well.issuer element stands locals owner
       rw [Laws.State.enterScope_eq] at fresh ⊢
       exact kept.enter (entry := { id := _, element := _, position := _, occurrence := _, calledInstance := _, frame := _ }) well rfl fresh

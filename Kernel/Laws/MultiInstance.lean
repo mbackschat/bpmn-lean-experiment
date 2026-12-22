@@ -342,8 +342,7 @@ structure MultiInstanceOps (program : Program) (inv : State → Prop) (settled :
   /-- A scope occurrence entered below one that stands, for an element anchored there, under a key never issued before,
   which every history then holds. -/
   enter : ∀ state element parent locals owner, inv state → parent ∈ Laws.State.scopeIds state →
-    (∀ id, owner = some id → ∃ occurrence ∈ state.occurrences, occurrence.id = id ∧ occurrence.begun = true ∧
-      occurrence.scope = parent) → Laws.Flow.Anchored inv program state element parent →
+    Laws.Flow.EntrySource state element parent owner → Laws.Flow.Anchored inv program state element parent →
     inv (state.enterScope element parent locals owner).1 ∧
       (∀ id, settled state id → settled (state.enterScope element parent locals owner).1 id) ∧
       Laws.State.ScopeFresh state (state.enterScope element parent locals owner).1 (state.enterScope element parent locals owner).2
@@ -562,10 +561,10 @@ theorem enterInstance_entering (ops : MultiInstanceOps program inv settled)
       Laws.State.ScopeFresh state (state.enterScope run.element run.scope locals none).1
         (state.enterScope run.element run.scope locals none).2 := by
   have anchored := entering.anchored (program := program)
+  have source := entering.source
   obtain ⟨holds, carried, stands, rest⟩ := entering
   obtain ⟨placed, queued, held⟩ := rest
-  obtain ⟨entered, carry, fresh⟩ := ops.enter state run.element run.scope locals none holds stands
-    (fun _ named => by cases named) anchored
+  obtain ⟨entered, carry, fresh⟩ := ops.enter state run.element run.scope locals none holds stands source anchored
   obtain ⟨unissued, issuedAfter, grows⟩ := fresh
   have apart : ∀ entry ∈ state.scopes, entry.id ≠ (state.enterScope run.element run.scope locals none).2 :=
     fun entry member same => unissued (same ▸ ops.issued state holds entry member)

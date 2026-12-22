@@ -546,7 +546,7 @@ theorem idleReported_transfers : Transfers idleReads (IdleReported b) :=
 /-- Only entering and the removals change the scope occurrences. -/
 theorem idleReported_frame : FrameAlongside program (IdleReported b) :=
   .derive idleReads (idleReported_transfers b)
-    (enterScope := .given fun s element parent locals owner _ _ _ held => by
+    (enterScope := .given fun s element parent locals owner _ _ _ _ held => by
       rw [Laws.State.enterScope_eq]
       dsimp only
       exact idleReported_entered held rfl rfl rfl rfl)

@@ -66,6 +66,13 @@ theorem Entering.frame {run : MultiInstanceRun}
       have ⟨bare, standing, rest⟩ := queued request member
       ⟨bare, same ▸ standing, rest.1, rest.2.1, scopes ▸ rest.2.2⟩, held.imp (fun inside => runs ▸ inside) fun entered => scopes ▸ entered⟩
 
+/-- An instance's scope occurrence is entered for no occurrence, below the body's own (`Laws.Flow.EntrySource`). -/
+theorem Entering.source {run : MultiInstanceRun} {state : State} {instances : List Iteration}
+    {requests : List BeginRequest} (entering : Entering inv settled run state instances requests) :
+    Laws.Flow.EntrySource state run.element run.scope none :=
+  .inr ⟨rfl, entering.2.2.2.2.2.imp (fun held => ⟨run, held, rfl, rfl⟩) fun ⟨entry, member, facts⟩ =>
+    .inl ⟨entry, member, facts.1, facts.2.1, facts.2.2.1⟩⟩
+
 /-- Where a body's element lies while it enters: in its scope occurrence, held or entered for it. -/
 theorem Entering.anchored {program : Program} {run : MultiInstanceRun} {state : State} {instances : List Iteration}
     {requests : List BeginRequest} (entering : Entering inv settled run state instances requests) :

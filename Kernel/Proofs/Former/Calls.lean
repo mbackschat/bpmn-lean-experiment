@@ -910,7 +910,7 @@ theorem callsFormed_frame (program : Program) : FrameAlongside program (CallsFor
   .derive callsFormedReads
     (fun _ _ agree held => held.same (agree .scopeMap (by decide +kernel))
       (fun _ member => (show _ = _ from agree .occurrences (by decide +kernel)) ▸ member) (agree .instanceId (by decide +kernel)))
-    (enterScope := .given fun _ element parent locals owner formed _ _ held => held.entered formed element parent locals owner)
+    (enterScope := .given fun _ element parent locals owner formed _ _ _ held => held.entered formed element parent locals owner)
     (reserve := .given fun _ element _ formed stands _ _ held => held.reserved formed element stands.mem)
     (leaveScope := .given fun _ _ _ formed present _ held => held.left formed (Laws.State.leaveScope_left formed present))
     (clearInside := .given fun _ _ _ keep formed present kept held =>

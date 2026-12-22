@@ -606,7 +606,7 @@ theorem runsFramed_transfers (program : Program) : Transfers runsFramedReads (Ru
 (`Proofs.Frame.StoresAlongside`). -/
 theorem runsFramed_frameAlongside (program : Program) : StoresAlongside program (RunsFramed program) :=
   { FrameAlongside.derive runsFramedReads (runsFramed_transfers program)
-      (enterScope := .given fun s element parent locals owner formed stands _ kept => by
+      (enterScope := .given fun s element parent locals owner formed stands _ _ kept => by
         rw [Laws.State.enterScope_eq]
         refine kept.carry (.grow (fun entry inside => ?_)
           (fun _ inside => Laws.State.mem_scopeList_insert_of formed.distinct.scopesKeyed inside
