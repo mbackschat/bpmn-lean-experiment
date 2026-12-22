@@ -3,7 +3,9 @@ module
 public import Kernel.Laws.Step.Nested
 public import Kernel.Laws.Step.Context
 public import Kernel.Laws.Propagation
+public import Kernel.Laws.Step.CompactedKeys
 public import Kernel.Proofs.MultiInstance.Registered
+public import Kernel.Proofs.Former.PlacedFrame
 import all Kernel.Laws.MultiInstance
 import all Kernel.Hooks
 import all Kernel.Laws.State.Nested
@@ -82,38 +84,57 @@ theorem source_at (work : Work program s) {element : ElementId} {holder : ScopeO
     exact ⟨named, by rw [called]; rfl⟩
   · rw [work.uncompensated] at held; cases held
 
+/-- A scope occurrence inserted under the next issue, for the owner its source names, keeps the split. -/
+theorem inserted_split (formed : WellFormed program s) (split : Split program s) (work : Work program s)
+    {element : ElementId} {parent : ScopeOccurrenceId} (stands : parent ∈ scopeIds s) {entry : ScopeOccurrence}
+    (named : entry.id = parent.child element (.fresh s.issuing s.issueNext)) (own : entry.element = some element)
+    (source : Laws.Flow.EntrySource s element parent entry.occurrence)
+    (scopes : t.scopeMap = s.scopeMap.insert (parent.child element (.fresh s.issuing s.issueNext)) entry)
+    (occurrences : t.occurrences = s.occurrences) : Split program t := by
+  have keyed : (s.scopes.map (·.id)).Nodup := formed.distinct.scopes
+  have fresh := scopes_fresh formed (parent := parent) (element := element)
+  have above : entry.parent = some parent := by
+    rw [ScopeOccurrence.parent_eq, named, ScopeOccurrenceId.parent?_child]
+  have carried : ∀ {holder : ScopeOccurrence} {id owner}, EntryAt program s holder id owner → EntryAt program t holder id owner := by
+    intro holder id owner at_
+    cases owner with
+    | none => exact at_
+    | some owner => obtain ⟨o, member, rest⟩ := at_; exact ⟨o, occurrences ▸ member, rest⟩
+  intro child inside holder held linked
+  rw [scopes_eq, scopes] at inside held
+  rcases mem_scopeList_insert_sub held with rfl | old
+  · -- Nothing lies below a key never issued.
+    exfalso
+    rcases mem_scopeList_insert_sub inside with rfl | kept
+    · obtain ⟨old, member, same⟩ := List.mem_map.mp stands
+      exact fresh old member (same.trans ((Option.some.inj (above.symm.trans linked)).trans named))
+    · obtain ⟨old, member, same⟩ := List.mem_map.mp (parent_mem formed.rooted (by rw [scopes_eq]; exact kept) linked)
+      exact fresh old member (same.trans named)
+  · have old : holder ∈ s.scopes := by rw [scopes_eq]; exact old
+    rcases mem_scopeList_insert_sub inside with rfl | kept
+    · obtain rfl := Option.some.inj (above.symm.trans linked)
+      exact ⟨element, own, carried (source_at work old keyed source)⟩
+    · obtain ⟨id, was, at_⟩ := split child (by rw [scopes_eq]; exact kept) holder old linked
+      exact ⟨id, was, carried at_⟩
+
 /-- **Entering a scope occurrence keeps the split.** -/
 theorem enterScope_split {frame : Bool} (formed : WellFormed program s) (split : Split program s) (work : Work program s)
     {element : ElementId} {parent : ScopeOccurrenceId} (stands : parent ∈ scopeIds s) {owner : Option OccurrenceId}
     (source : Laws.Flow.EntrySource s element parent owner) (locals : List (String × Value)) :
     Split program (s.enterScope element parent locals owner frame).1 := by
-  have keyed : (s.scopes.map (·.id)).Nodup := formed.distinct.scopes
-  have fresh := scopes_fresh formed (parent := parent) (element := element)
   rw [enterScope_eq]
-  intro entry inside holder held linked
-  rw [scopes_eq] at inside held
-  rcases mem_scopeList_insert_sub held with rfl | old
-  · -- Nothing lies below a key never issued.
-    exfalso
-    have up : parent.child element (.fresh s.issuing s.issueNext) ∈ scopeIds s ∨
-        entry.id = parent.child element (.fresh s.issuing s.issueNext) := by
-      rcases mem_scopeList_insert_sub inside with rfl | kept
-      · exact .inr rfl
-      · exact .inl (parent_mem formed.rooted (by rw [scopes_eq]; exact kept) linked)
-    rcases up with standing | same
-    · obtain ⟨old, member, named⟩ := List.mem_map.mp standing
-      exact fresh old member named
-    · rcases mem_scopeList_insert_sub inside with rfl | kept
-      · simp only [ScopeOccurrence.parent, ScopeOccurrenceId.parent?_child, Option.some.injEq] at linked
-        obtain ⟨old, member, named⟩ := List.mem_map.mp stands
-        exact fresh old member (named.trans linked)
-      · exact fresh entry (by rw [scopes_eq]; exact kept) same
-  · have old : holder ∈ s.scopes := by rw [scopes_eq]; exact old
-    rcases mem_scopeList_insert_sub inside with rfl | kept
-    · simp only [ScopeOccurrence.parent, ScopeOccurrenceId.parent?_child, Option.some.injEq] at linked
-      subst linked
-      exact ⟨element, rfl, source_at work old keyed source⟩
-    · exact split entry (by rw [scopes_eq]; exact kept) holder old linked
+  exact inserted_split formed split work stands (entry := { id := _, element := _, position := _, occurrence := _, frame := _ })
+    rfl rfl source rfl rfl
+
+/-- **Entering a called process keeps the split**: its root is the Call occurrence's, on the Call's level. -/
+theorem enterCalled_split (formed : WellFormed program s) (split : Split program s) (work : Work program s)
+    (called : Program) {call : Occurrence} (member : call ∈ s.occurrences) (begun : call.begun = true)
+    (variables : List (String × Value)) (definition : DefinitionRef) (businessKey : Option String) :
+    Split program (s.enterCalled called call variables definition businessKey).1 := by
+  rw [enterCalled_eq]
+  exact inserted_split formed split work (formed.owned.occurrenceScopes call member)
+    (entry := { id := _, element := _, position := _, occurrence := _, calledInstance := _ }) rfl rfl
+    (.inl ⟨call, member, rfl, begun, rfl, rfl⟩) rfl rfl
 
 /-- What a change must keep for the split: no new scope occurrence, and each kept one's owner as it was. -/
 theorem Split.shrink (split : Split program s) (scopes : ∀ entry ∈ t.scopes, entry ∈ s.scopes)
@@ -146,6 +167,65 @@ theorem Split.put (split : Split program s) (formed : WellFormed program s) (sco
     obtain ⟨own, stands, id, begun⟩ := formed.owned.scopeOwners entry (scopes ▸ inside) owner owned
     obtain rfl := nodup_map_eq formed.distinct.occurrences stands member (id.trans same.symm)
     exact ⟨own, occurrences own stands begun, id, rfl⟩
+
+/-! ## The commit's renaming -/
+
+section Commit
+open Kernel.Laws.Step
+open Kernel.Step (RunLog orderJournal)
+
+variable {schedule : BranchSchedule} {start after : State} {log : RunLog}
+
+/-- **The commit keeps the split**: it renames scope occurrences and occurrences apart and keeps their elements. -/
+theorem commit_split (formed : WellFormed program s) (counted : CountersFrom start s)
+    (batches : s.batchSignals = [] ∧ s.batchTokens = [] ∧ s.batchIntents = [])
+    (keys : ∀ occurrence ∈ s.occurrences, occurrence.id.scope = occurrence.scope) (split : Split program s)
+    (made : orderJournal schedule start (.ok (s, log)) = .ok after) : Split program after := by
+  have ran := orderJournal_spec formed counted batches made
+  have facts := ordered_facts log formed counted batches
+  have formed' := orderJournal_wellFormed formed counted batches keys made
+  have fixes : Fixes (commitRenaming schedule start log (ordered log s)) := renameBy_fixes _
+  have historic := historic_of facts.issued facts.rooted
+  intro entry inside holder held linked
+  obtain ⟨e, eIn, rfl⟩ := compact_scope_eq ran inside
+  obtain ⟨h, hIn, rfl⟩ := compact_scope_eq ran held
+  have eIn : e ∈ s.scopes := eIn
+  have hIn : h ∈ s.scopes := hIn
+  simp only [ScopeOccurrence.parent_eq] at linked
+  rw [renamed_parent fixes (ScopeIssued.layered (historic.issued eIn))] at linked
+  obtain ⟨p, oldLink, same⟩ := Option.map_eq_some_iff.mp linked
+  obtain rfl := renameScope_apart facts.counted facts.rooted (Kernel.Proofs.Former.issued_parent (historic.issued eIn) oldLink)
+    (List.mem_map_of_mem hIn) same
+  have lies : ∀ {continuation : Continuation} {id}, At program continuation h id →
+      At program (continuation.rekey (renameId (commitRenaming schedule start log (ordered log s)))
+        (renameScope (commitRenaming schedule start log (ordered log s))))
+        { h with id := renameScope (commitRenaming schedule start log (ordered log s)) h.id
+                 position := commitRenaming schedule start log (ordered log s) h.position
+                 occurrence := h.occurrence.map (renameId (commitRenaming schedule start log (ordered log s)))
+                 calledInstance := h.calledInstance.map (·.rename (commitRenaming schedule start log (ordered log s))) } id := by
+    intro continuation id at_
+    rcases at_ with ⟨rfl, on⟩ | ⟨body, ⟨own, uncalled⟩, unowned⟩
+    · exact .inl ⟨Continuation.rekey_flow _ _, by simpa only [level, Option.isSome_map] using on⟩
+    · refine .inr ⟨?_, ⟨own, by simpa only [Option.isSome_map] using uncalled⟩, by simp only [unowned, Option.map_none]⟩
+      rw [Continuation.body?_rekey, Option.isSome_map]; exact body
+  obtain ⟨element, named, at_⟩ := split e eIn h hIn (by simpa only [ScopeOccurrence.parent_eq] using oldLink)
+  refine ⟨element, named, ?_⟩
+  cases owned : e.occurrence with
+  | none =>
+    rw [owned] at at_
+    exact ⟨at_.1, by simpa only [Option.isSome_map] using at_.2⟩
+  | some owner =>
+    rw [owned] at at_
+    obtain ⟨o, member, rfl, at_⟩ := at_
+    obtain ⟨kept, stands, id, -⟩ := formed'.owned.scopeOwners _ inside 
+      (renameId (commitRenaming schedule start log (ordered log s)) o.id) (by simp only [owned, Option.map_some])
+    obtain ⟨old, oldIn, rfl⟩ := compact_occurrence_eq ran stands
+    have oldIn : old ∈ s.occurrences := oldIn
+    obtain rfl := nodup_map_eq formed.distinct.occurrences oldIn member
+      (renamed_apart facts.counted facts.issued facts.owned facts.rooted keys (facts.issued.occurrences old oldIn) member id)
+    exact ⟨_, stands, rfl, lies at_⟩
+
+end Commit
 
 /-! ## Who owns a scope occurrence -/
 
@@ -385,3 +465,5 @@ end K5bSplit
 #print axioms K5bSplit.raise_level
 #print axioms K5bSplit.shaped_covered
 #print axioms K5bSplit.leftWith_covered
+#print axioms K5bSplit.enterCalled_split
+#print axioms K5bSplit.commit_split
