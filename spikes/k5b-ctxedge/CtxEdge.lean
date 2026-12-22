@@ -1298,3 +1298,335 @@ theorem begun_here : Begun p region undo :=
 
 end K5bCtxEdge.DropField
 
+
+/-! ## Resume 3, M2a: an IL-static edge for `NestedKey`
+
+The new case reads the IL and the child's and holder's `element` only, never a run: the child's element is a
+compensation handler the IL lists for the holder's element. A handler is listed for a level `L` when its subject (the
+Activity naming it in `compensationHandlers`, or the parent Scope of a Compensation Event Sub-Process) has its IL parent
+in `L`'s reference levels (`refLevels`), the levels whose records a throw standing in an occurrence of `L` sees:
+`visibleScopes` read statically. An Event Sub-Process or an Event's frame sees outward, the next level up; a handler's own
+context sees its subjects' interiors, whose records `beginHandler` moved in; any other level sees itself. -/
+
+namespace K5bCtxEdge.Listed
+
+open Kernel Kernel.Laws.State
+
+def anyEsp (program : Program) (id : ElementId) : Bool :=
+  (program.element? id).any fun element => element.scope?.any fun (_, payload) => payload.kind.start?.isSome
+
+def eventElement (program : Program) (id : ElementId) : Bool := (program.element? id).any fun element => element.event?.isSome
+
+/-- The subjects a handler compensates: Activities naming it, or a Compensation Event Sub-Process's parent Scope. -/
+def subjectsOf (program : Program) (handler : ElementId) : List ElementId :=
+  (program.elements.filter fun s => ((s.envelope?.map (·.compensationHandlers)).getD []).contains handler).map
+    (·.header.id) ++
+  (if compensationEsp program handler then (ilParent program handler).toList else [])
+
+/-- The levels whose records a throw standing in an occurrence of `level` sees (`Feature.Compensation.visibleScopes`
+read on the IL), `fuel` steps outward. -/
+def refLevels (program : Program) : Nat → Option ElementId → List (Option ElementId)
+  | _, none => [none]
+  | 0, some x => [some x]
+  | fuel + 1, some x =>
+    if handles program x then some x :: (subjectsOf program x).map some
+    else if anyEsp program x || eventElement program x then some x :: refLevels program fuel (ilParent program x)
+    else [some x]
+
+/-- `handler` is listed for the holder level `level`: it is a handler of a subject lying at one of `level`'s reference
+levels. -/
+def listedB (program : Program) (level : Option ElementId) (handler : ElementId) : Bool :=
+  handles program handler &&
+    (subjectsOf program handler).any fun s => (refLevels program program.elements.length level).contains (ilParent program s)
+
+inductive EnteredUnderL (program : Program) (holder child : ScopeOccurrence) : Prop where
+  | intro {id : ElementId} {work : Continuation} : child.element = some id → (program.element? id).isSome = true →
+      PlacedIn program holder work id → EnteredUnderL program holder child
+  | listed {id : ElementId} : child.element = some id → (program.element? id).isSome = true →
+      listedB program holder.element id = true → EnteredUnderL program holder child
+
+def NestedKeyL (program : Program) (s : State) : Prop :=
+  ∀ child ∈ s.scopes, ∀ holder ∈ s.scopes, child.parent = some holder.id → EnteredUnderL program holder child
+
+/-- **Soundness**: the case places a context only for an element the IL lists for that holder: a compensation handler
+with a subject whose IL parent is one of the holder's reference levels. -/
+theorem listed_sound {program : Program} {holder child : ScopeOccurrence} {id : ElementId}
+    (named : child.element = some id) (listed : listedB program holder.element id = true) :
+    handles program id = true ∧ ∃ s ∈ subjectsOf program id,
+      ilParent program s ∈ refLevels program program.elements.length holder.element := by
+  unfold listedB at listed
+  simp only [Bool.and_eq_true, List.any_eq_true, List.contains_iff_mem] at listed
+  exact ⟨listed.1, listed.2⟩
+
+def keyLB (program : Program) (s : State) : Bool :=
+  s.scopes.all fun child => s.scopes.all fun holder => child.parent != some holder.id ||
+    (match child.element with
+     | some id => (program.element? id).isSome && (Check.enteredB program holder id || listedB program holder.element id)
+     | none => false)
+
+theorem keyL_of {program : Program} {s : State} (b : keyLB program s = true) : NestedKeyL program s := by
+  intro child inside holder held linked
+  have one := List.all_eq_true.mp (List.all_eq_true.mp b child inside) holder held
+  simp only [Bool.or_eq_true, bne_iff_ne, ne_eq] at one
+  rcases one with ne | plain
+  · exact (ne linked).elim
+  · split at plain
+    · rename_i id named
+      simp only [Bool.and_eq_true, Bool.or_eq_true] at plain
+      rcases plain.2 with entered | listed
+      · unfold Check.enteredB at entered
+        rcases Bool.or_eq_true_iff.mp entered with flowed | inst
+        · exact .intro named plain.1 (Check.placed_of flowed)
+        · exact .intro named plain.1 (Check.placed_of inst)
+      · exact .listed named plain.1 listed
+    · cases plain
+
+/-! ### The witnesses: C5, Frame and Drop, through their real `Step.step` and `Reaches` states -/
+
+theorem c5 : NestedKeyL C5.p C5.s4 := keyL_of (by native_decide)
+theorem c5_all : NestedKeyL C5.p C5.s1 ∧ NestedKeyL C5.p C5.s2 ∧ NestedKeyL C5.p C5.s3 :=
+  ⟨keyL_of (by native_decide), keyL_of (by native_decide), keyL_of (by native_decide)⟩
+theorem frame : NestedKeyL Frame.p Frame.s2 := keyL_of (by native_decide)
+theorem frame1 : NestedKeyL Frame.p Frame.s1 := keyL_of (by native_decide)
+theorem drop_a3 : NestedKeyL Drop.p Drop.a3 := keyL_of (by native_decide)
+theorem drop_rest : NestedKeyL Drop.p Drop.s4 ∧ NestedKeyL Drop.p Drop.a1 ∧ NestedKeyL Drop.p Drop.a2 ∧
+    NestedKeyL Drop.p Drop.s5 :=
+  ⟨keyL_of (by native_decide), keyL_of (by native_decide), keyL_of (by native_decide), keyL_of (by native_decide)⟩
+/-- Every closure state of the Drop witness's opened command, under the kernel's own pick. -/
+theorem drop_walk : ((Drop.walk 40 none Drop.start).all fun (_, _, m) => keyLB Drop.p m) = true := by native_decide
+
+/-- The C5 pair is placed by the new case alone: reason C does not place it. -/
+theorem c5_listed_only : Check.enteredB C5.p C5.holder ⟨"UserTask_UndoTask"⟩ = false ∧
+    listedB C5.p C5.holder.element ⟨"UserTask_UndoTask"⟩ = true := by
+  refine ⟨?_, ?_⟩ <;> native_decide
+
+/-- **Injected negative control**: a scope occurrence of the non-handler `UserTask_Pause` under the same holder is not
+placed, by either case. -/
+def injected : ScopeOccurrence := { C5.child with element := some ⟨"UserTask_Pause"⟩ }
+theorem control_injected : ¬ EnteredUnderL C5.p C5.holder injected := by
+  intro entered
+  cases entered with
+  | @intro id work named known placed =>
+    cases named
+    cases bodied : work.body?.isSome with
+    | false =>
+      have b := Check.placed_complete (placed.rework (work' := .flow) (by rw [bodied]; rfl))
+      have no : Check.placedB C5.p C5.holder .flow ⟨"UserTask_Pause"⟩ = false := by native_decide
+      rw [no] at b; cases b
+    | true =>
+      have b := Check.placed_complete (placed.rework (work' := .multiInstance default) (by rw [bodied]; rfl))
+      have no : Check.placedB C5.p C5.holder (.multiInstance default) ⟨"UserTask_Pause"⟩ = false := by native_decide
+      rw [no] at b; cases b
+  | @listed id named _ listed =>
+    cases named
+    have no : listedB C5.p C5.holder.element ⟨"UserTask_Pause"⟩ = false := by native_decide
+    rw [no] at listed; cases listed
+
+#print axioms listed_sound
+#print axioms c5
+#print axioms frame
+#print axioms drop_a3
+#print axioms drop_walk
+#print axioms control_injected
+
+end K5bCtxEdge.Listed
+
+/-! ## Resume 3, M2b: a context no run holds whose removal no `Removes` case covers
+
+The witness `fixtures/nested-esp-oi.*` (`review-c/ctxedge/m2c/nested-esp.bpmn`, compiled under `bpmn-2.0.2` with
+`orderInvariant`, `outputSet` and `completed`): `UserTask_Task` (handler `UserTask_UndoTask`, at the process level)
+completes; `UserTask_Fail`'s Error starts the interrupting Error Event Sub-Process `EventSubProcess_E`, which forks into a
+Compensation throw `IntermediateThrow_InE` (its run, in E's occurrence, begins the handler in a context under E's
+occurrence) and `UserTask_Fail2`; `UserTask_Fail2`'s Error is caught by `EventSubProcess_E2`, nested in E and
+interrupting it, whose decided catch drops the run (`dropWithin` of E's occurrence) while the context stands. -/
+
+namespace K5bCtxEdge.NestedEsp
+
+open Kernel Kernel.Step Kernel.Laws.State Kernel.Laws.Flow Kernel.Proofs.Concurrency K5bCtxEdge
+
+def pair : Program × List Input :=
+  (C5.read (include_str "fixtures/nested-esp-oi.program.json")
+    (include_str "fixtures/nested-esp-oi.stimuli.json")).toOption.get (by native_decide)
+def p : Program := pair.1
+def inputAt (n : Nat) (h : (pair.2[n]?).isSome = true) : Input := (pair.2[n]?).get h
+def i1 : Input := inputAt 0 (by native_decide)
+def i2 : Input := inputAt 1 (by native_decide)
+def i3 : Input := inputAt 2 (by native_decide)
+def i4 : Input := inputAt 3 (by native_decide)
+
+theorem admitted : AdmissionRegistry.admit p = none := by native_decide
+theorem scheduled : p.options.branchSchedule = .orderInvariant ∧ p.options.localValues = .outputSet ∧
+    p.options.interruptedScopeEnd = .completed := by
+  refine ⟨?_, ?_, ?_⟩ <;> native_decide
+
+def s1 : State := (Step.step Registry.hooks p none i1).toOption.get (by native_decide)
+theorem ran1 : Step.step Registry.hooks p none i1 = .ok s1 := C5.toOption_ok (Option.some_get _).symm
+def s2 : State := (Step.step Registry.hooks p (some s1) i2).toOption.get (by native_decide)
+theorem ran2 : Step.step Registry.hooks p (some s1) i2 = .ok s2 := C5.toOption_ok (Option.some_get _).symm
+def s3 : State := (Step.step Registry.hooks p (some s2) i3).toOption.get (by native_decide)
+theorem ran3 : Step.step Registry.hooks p (some s2) i3 = .ok s3 := C5.toOption_ok (Option.some_get _).symm
+
+abbrev ctx : Ctx := Laws.Step.inputCtx Registry.hooks p (some s3) i4
+def data : CommandInput := (match i4 with | .command d => some d | _ => none).get (by native_decide)
+def cleared : State := { s3 with journal := [], intents := [], transitions := ∅, offerRounds := ∅, outboxes := ∅, draft := {}, writes := [], completionBase := s3.nextOrder }
+def clocked : State := (advanceClock (inputHead i4).2.1 cleared).toOption.get (by native_decide)
+theorem clockedOk : advanceClock (inputHead i4).2.1 cleared = .ok clocked := C5.toOption_ok (Option.some_get _).symm
+theorem admitHead_ok : (admitHead Registry.hooks ctx (inputHead i4).1 (inputHead i4).2.2.2.2).toOption = some () := by
+  native_decide
+def start : State := (microStep Registry.hooks ctx (UnitKey.ofRoot .input) (.input (inputHead i4).1) none State.root
+  (command Registry.hooks ctx data) clocked).toOption.get (by native_decide)
+theorem opened : microStep Registry.hooks ctx (UnitKey.ofRoot .input) (.input (inputHead i4).1) none State.root
+    (command Registry.hooks ctx data) clocked = .ok start := C5.toOption_ok (Option.some_get _).symm
+
+def pickUnit (draining : Option UnitKey) (s : State) : Option ClosureUnit :=
+  ((Step.enabledUnits s draining (Step.idleChecks s) ++ rootFirst s).head?).map Drop.toUnit
+
+def walk : Nat → Option UnitKey → State → List (ClosureUnit × Option UnitKey × State)
+  | 0, _, _ => []
+  | n + 1, draining, s => match pickUnit draining s with
+    | none => []
+    | some u => match fire Registry.hooks ctx draining u s with
+      | some (.ok (_, m)) => (u, draining, m) :: walk n u.draining m
+      | _ => []
+
+def undoTask : ElementId := ⟨"UserTask_UndoTask"⟩
+def standsB (s : State) : Bool := s.scopes.any fun c => c.element == some undoTask
+
+def u1 : ClosureUnit := (pickUnit none start).get (by native_decide)
+def r1 : List UnitKey × State := (Drop.okOf (fire Registry.hooks ctx none u1 start)).get (by native_decide)
+def a1 : State := r1.2
+def u2 : ClosureUnit := (pickUnit u1.draining a1).get (by native_decide)
+def r2 : List UnitKey × State := (Drop.okOf (fire Registry.hooks ctx u1.draining u2 a1)).get (by native_decide)
+def a2 : State := r2.2
+def u3 : ClosureUnit := (pickUnit u2.draining a2).get (by native_decide)
+def r3 : List UnitKey × State := (Drop.okOf (fire Registry.hooks ctx u2.draining u3 a2)).get (by native_decide)
+def a3 : State := r3.2
+theorem fire1 : fire Registry.hooks ctx none u1 start = some (.ok (r1.1, a1)) := Drop.okOf_eq (Option.some_get _).symm
+theorem fire2 : fire Registry.hooks ctx u1.draining u2 a1 = some (.ok (r2.1, a2)) := Drop.okOf_eq (Option.some_get _).symm
+theorem fire3 : fire Registry.hooks ctx u2.draining u3 a2 = some (.ok (r3.1, a3)) := Drop.okOf_eq (Option.some_get _).symm
+
+/-- **The closure relation reaches `a3`** from the command's opening by three units, each the first enabled one. -/
+theorem reaches : Reaches Registry.hooks ctx none (Step.RunLog.record {} (UnitKey.ofRoot .input)) start u3.draining
+    (recorded (recorded (recorded (Step.RunLog.record {} (UnitKey.ofRoot .input)) r1.1) r2.1) r3.1) a3 :=
+  .step (Drop.running_of (by native_decide)) fire1 (.step (Drop.running_of (by native_decide)) fire2
+    (.step (Drop.running_of (by native_decide)) fire3 (.refl _ _ _)))
+
+/-- The third unit is the queued raise of `UserTask_Fail2`'s Error; at `a2` a run held the context, at `a3` the context
+stands under `EventSubProcess_E`'s occurrence and no run is left. -/
+def raiseB : Bool := match u3 with
+  | .signal k => match a2.queuedSignals[k]? with
+    | some (.raise _ _) => true
+    | _ => false
+  | _ => false
+theorem shape : raiseB = true ∧
+    standsB a2 = true ∧ a2.slots.compensation.runs.isEmpty = false ∧
+    standsB a3 = true ∧ a3.slots.compensation.runs.isEmpty = true ∧
+    (a3.scopes.any fun c => c.element == some undoTask && (a3.scopes.any fun h =>
+      c.parent == some h.id && h.element == some ⟨"EventSubProcess_E"⟩)) = true := by
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_⟩ <;> native_decide
+
+/-- Reason C does not place the pair, at `a3` and already at the committed `s3`; the IL-static case (M2a) does, at every
+state of the closure and at the commits. -/
+theorem reasonC_fails : Check.nestsB p s3 = false ∧ Check.nestsB p a3 = false := by
+  refine ⟨?_, ?_⟩ <;> native_decide
+theorem listed_holds : Listed.NestedKeyL p s3 ∧ Listed.NestedKeyL p a3 ∧
+    ((walk 40 none start).all fun (_, _, m) => Listed.keyLB p m) = true :=
+  ⟨Listed.keyL_of (by native_decide), Listed.keyL_of (by native_decide), by native_decide⟩
+
+/-- The region the interrupting `EventSubProcess_E2` removes: everything else in its parent `EventSubProcess_E`'s
+interior (`Laws.Flow.Interrupts`), the root's own occurrence kept. -/
+def region : Region := { source := ⟨"StartEvent_E2"⟩, root := some ⟨"EventSubProcess_E"⟩, inclusive := false }
+
+def chain : Nat → ElementId → List ElementId
+  | 0, _ => []
+  | n + 1, id => match (p.element? id).bind (·.header.parent) with
+    | some up => up :: chain n up
+    | none => []
+
+theorem closed : ∀ e ∈ p.elements, ∀ m ∈ chain 8 e.header.id, ∀ y ∈ chain 8 m, y ∈ chain 8 e.header.id := by
+  native_decide
+
+theorem within_chain {x y : ElementId} (w : Within p x y) : y ∈ chain 8 x ∧ (p.element? x).isSome = true := by
+  induction w with
+  | @parent inner outer element here parent =>
+    refine ⟨?_, by rw [here]; rfl⟩
+    have e : chain 8 inner = outer :: chain 7 outer := by
+      show (match (p.element? inner).bind (·.header.parent) with
+        | some up => up :: chain 7 up | none => []) = _
+      simp [here, parent]
+    rw [e]; exact List.mem_cons_self
+  | @trans inner middle outer _ _ ih1 ih2 =>
+    refine ⟨?_, ih1.2⟩
+    obtain ⟨el, here⟩ := Option.isSome_iff_exists.mp ih1.2
+    have mem := Laws.IL.element?_mem here
+    have hid := Laws.IL.element?_header here
+    have c := closed el mem middle (hid ▸ ih1.1) outer ih2.1
+    rwa [hid] at c
+
+/-- **The finding**: no `Removes` case covers the context's element for that region, so only `MayRemove.begun` can,
+while no run holds the context at `a3` (`shape`). -/
+theorem not_removes : ¬ Removes p region undoTask := by
+  intro r
+  cases r with
+  | everything e => cases e
+  | host _ inc _ => cases inc
+  | inside root _ _ w =>
+    cases root
+    have c := (within_chain w).1
+    have : chain 8 undoTask = [] := by native_decide
+    rw [this] at c; cases c
+  | level root => cases root
+  | called here proc _ _ _ =>
+    have all : (p.element? undoTask).all (fun (e : Element) => (p.processOf e.header).isNone) = true := by native_decide
+    rw [here] at all
+    simp only [Option.all_some, Option.isNone_iff_eq_none] at all
+    rw [all] at proc; cases proc
+
+/-- Control: the thrower `IntermediateThrow_InE` lies in E, so the region removes it (`Removes.inside`); a `begun` read
+of the dropped run's trigger would have covered the handler while the run stood. -/
+theorem thrower_removed : Removes p region ⟨"IntermediateThrow_InE"⟩ := by
+  have f1 : (p.element? ⟨"IntermediateThrow_InE"⟩).isSome = true := by native_decide
+  have f2 : (p.element? ⟨"EventSubProcess_E"⟩).isSome = true := by native_decide
+  obtain ⟨e1, h1⟩ := Option.isSome_iff_exists.mp f1
+  obtain ⟨e2, h2⟩ := Option.isSome_iff_exists.mp f2
+  have par : e1.header.parent = some ⟨"EventSubProcess_E"⟩ := by
+    have : (p.element? ⟨"IntermediateThrow_InE"⟩).map (·.header.parent) = some (some ⟨"EventSubProcess_E"⟩) := by
+      native_decide
+    rw [h1] at this; simpa using this
+  exact .inside rfl h1 h2 (.parent h1 par)
+
+#print axioms reaches
+#print axioms shape
+#print axioms not_removes
+#print axioms listed_holds
+#print axioms reasonC_fails
+
+end K5bCtxEdge.NestedEsp
+
+/-! ## Resume 3, M2b: what removes the Drop witness's orphaned context
+
+After `a3` the queued interruption is the root-level interrupting Error Event Sub-Process `EventSubProcess_Root`'s start,
+whose region is the process level (`Interrupts`: everything else in its parent's interior, the parent being the process).
+`Removes.level` covers the orphaned context's element there, so no `begun` is read for it. -/
+
+namespace K5bCtxEdge.DropRemoval
+
+open Kernel Kernel.Laws.Flow
+
+def region : Region := { source := ⟨"StartEvent_Root"⟩, root := none, inclusive := false }
+
+theorem removes_undo : Removes Drop.p region Drop.undoTask := by
+  have f1 : (Drop.p.element? ⟨"StartEvent_Root"⟩).isSome = true := by native_decide
+  have f2 : (Drop.p.element? Drop.undoTask).isSome = true := by native_decide
+  obtain ⟨src, h1⟩ := Option.isSome_iff_exists.mp f1
+  obtain ⟨el, h2⟩ := Option.isSome_iff_exists.mp f2
+  have same : (Drop.p.element? ⟨"StartEvent_Root"⟩).bind (fun s => (Drop.p.element? Drop.undoTask).map fun e =>
+      decide ((Drop.p.processOf s.header).map (·.definition) = (Drop.p.processOf e.header).map (·.definition))) =
+      some true := by native_decide
+  rw [h1, h2] at same
+  simp only [Option.bind_some, Option.map_some, Option.some.injEq, decide_eq_true_eq] at same
+  exact .level rfl h1 h2 same
+
+#print axioms removes_undo
+
+end K5bCtxEdge.DropRemoval
