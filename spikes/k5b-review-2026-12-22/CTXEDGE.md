@@ -602,3 +602,144 @@ See the table that follows, written once the commit was made.
 | Archive | `git -C ../../archive.git rev-parse refs/heads/spike/k5b-ctxedge` = `3b297472dc5bac6b568bf4352a0856c55d0f373a` |
 | Uncommitted in `k5b-checker` | `scripts/pnpm.sh`, the capped copy from `cibprobe`, as instructed |
 | Deleted after use | `k5b-cureb`, `kd-before`, `kd-after` |
+
+## Resume 3: M2a (an IL-static edge) and M2b (the removal half), 2026-12-22
+
+The run went from 10:01:19 to 10:15, inside the 60-minute budget, and it stopped on the M2b finding. Lean ran only through `./scripts/lake.sh env lean` on the spike file; the as-if-landed check elaborated `Kernel/Laws/State/Nested.lean` alone, and no olean was written. Node ran through the capped `scripts/pnpm.sh`. The logs are `e-17` to `e-22`, `e-m2a-nested.log`, `probe3-1.out`, `probe3-m2b.out` and `probe3-m2c.out`.
+
+### M2a: the IL-static edge
+
+**The case** (`K5bCtxEdge.Listed`) reads no run and no state beyond `child.element`, `holder.element` and their link:
+
+```lean
+| listed {id : ElementId} : child.element = some id → (program.element? id).isSome = true →
+    listedB program holder.element id = true → EnteredUnderL program holder child
+```
+
+`listedB level h` is true when two things hold:
+
+- `handles h`;
+- some subject of `h` (an Activity naming `h` in `compensationHandlers`, or the parent Scope of a Compensation Event Sub-Process `h`) has its IL parent among `refLevels level`.
+
+`refLevels` reads `Feature.Compensation.visibleScopes` statically:
+
+- the process level sees itself;
+- a handler element sees itself and its subjects, whose records `beginHandler` moves into its context;
+- an Event Sub-Process or an Event sees itself and then continues outward;
+- any other Scope sees itself.
+
+`refLevels` does not read `compensationReferenceScope`. It takes the union of both readings, so it over-approximates. A landing that wants the profile's single reading would add that option read.
+
+**Writers of the fields the case reads (C11).** `ScopeOccurrence` (`State/Occurrence.lean:84`) has no `parent` field: `child.parent` is derived from the id's segments.
+
+| Write site | What it writes |
+|---|---|
+| `State.initial` (`State.lean:251`) | the root, with `element := none` |
+| `State.enterScope` (`State.lean:786`) | an insert with `element := some element` |
+| `State/Called.lean:29` | `calledInstance` only |
+| `State/Removal.lean:152`, `:181` | erases only |
+| `State/Rename.lean:272`, `:351` (`renameScopeOccurrence`, `renamedContent`) and `:447` (`renameTouched`'s `moveFound`) | the id, through `renameScope r`, which renames every segment by the same `r`; `element` is never written |
+
+No writer changes `element` after entry, and none reparents a context. The `.listed` case reads elements only, so through renaming it needs only the parent-renaming fact that `orderJournal_nests` already uses for `.intro`.
+
+**1. Witnesses**, all through the real `Step.step` and `Reaches` states:
+
+| Theorem | What it proves |
+|---|---|
+| `c5`, `c5_all` | `NestedKeyL` at C5 `s1`–`s4` |
+| `frame`, `frame1` | at Frame `s1`, `s2` (the CIB `activityLocals` witness) |
+| `drop_a3`, `drop_rest` | at Drop `a3`, `s4`, `a1`, `a2`, `s5` |
+| `drop_walk` | at every closure state of Drop's opened command |
+| `c5_listed_only` | the C5 pair is placed by `.listed` alone; reason C refuses it |
+
+**2. Injected negative control.** `control_injected : ¬ EnteredUnderL C5.p C5.holder injected`: a scope occurrence of the non-handler `UserTask_Pause` under the same holder is placed by neither case.
+
+**3. Soundness and the counterexample search.**
+
+- **`listed_sound`** (axioms `propext`, `Quot.sound`): a `.listed` pair's element is a handler with a subject whose IL parent is one of the holder's reference levels. That is, the case places only what the IL lists for that holder.
+- **Corpus search** (`probe3.ts`, at every signal dispatch, micro-step and commit; `probe3-1.out`). It covered 1,957 admitted runs, 270,001 states and 2,191 pairs reason C does not place (approximated):
+
+  | Profile | Accepted by `.listed`, held by a run | Accepted, no run holds | Rejected |
+  |---|---|---|---|
+  | `orderInvariant/outputSet` | 28 | 2 (the Drop model's orphans) | 0 |
+  | `declarationDepthFirst/activityLocals` | 1,846 | 14 | 301 |
+
+  The 301 rejected pairs are group contexts under throw frames, whose element is a Sub-Process, not a handler. They lie outside the domain.
+- **Constructed `orderInvariant` model** `nested-esp` (M2b below): 11 pairs reason C does not place, all accepted (9 held, 2 after the drop).
+
+**New fact the search found: reason C already fails at a committed state on the domain, beyond the C5 shape.** In `nested-esp`, the committed state `s3` holds a handler context (`UserTask_UndoTask`) under a non-Compensation Event Sub-Process occurrence (`EventSubProcess_E`). `NestedEsp.reasonC_fails : Check.nestsB p s3 = false ∧ Check.nestsB p a3 = false`.
+
+The earlier `ContextHeld` edge would not place this pair either: its holder is not a Compensation Event Sub-Process. `.listed` places it (`NestedEsp.listed_holds`, at `s3`, `a3` and every closure state).
+
+**4. As-if-landed census.** The `.listed` constructor and its static definitions went into `Kernel/Laws/State/Nested.lean`, then were reverted; the edit is saved as `m2a-asif.patch`. Output (`census-m2a.out`), verbatim:
+
+```
+# types delta
+type	strict_i_sites	strict_i_files	groups	new_files	gone_files	shape
+Kernel.Laws.State.EnteredUnder	-	-				+ctor listed
+Kernel.Program	505->507 (+2)	78->78 (+0)	Laws/State:11->13			
+
+hub-census: 1 types with new strict (i) consumers outside their owner family, 0 new obligation fields, 0 vacuity facts changed, 0 producers with changed fan-in, 0 State producers added, removed or reclassified, 1 types with a changed shape, 0 retyped record fields, 0 law theorems with changed premises
+```
+
+- The edited owner file elaborates alone with 0 errors (`e-m2a-nested.log`).
+- The one consumer that must learn the new case is `Proofs/Concurrency/Removal.covered_child`, which matches `EnteredUnder`. Its `.listed` branch is the removal half, M2b.
+- The `Kernel.Program` row counts the new IL reads in `Laws/State`.
+- No hub from the shape.
+- Not measured: preservation at the producer, `beginHandler`'s `enterScope`. It owes `listedB (run scope's element) h`. That should follow from Compensation's own retention and `visibleScopes` plus `Nests` itself, but it is unproved.
+
+### M2b: the removal half
+
+**What removes the Drop orphan.** After `a3`, the queued interruption is the root-level interrupting Error Event Sub-Process start. Its region is the process level, and `Removes.level` covers the orphaned context's element with no `begun` read: `K5bCtxEdge.DropRemoval.removes_undo : Removes Drop.p {source := StartEvent_Root, root := none, inclusive := false} UserTask_UndoTask`.
+
+**Trigger kinds, each measured.** `M2b` in the probe records, at every `dropWithin`, each context a dropped run holds and whether a `Removes` case (`inside`, `level`) covers the interrupted scope's region.
+
+| Trigger kind | Result | Evidence |
+|---|---|---|
+| Compensation throw, process-level interruption | covered (`level`) | Drop model; Lean `removes_undo`; probe: 2 of 2 on the domain |
+| Caught Cancel | covered (`level`) | constructed `orderInvariant` model `m2b/drop-cancel.bpmn`; probe: 1 of 1. CIB corpus: 2 of 2 covered (`inside`) |
+| Error exit | unreachable on the domain | the `orderInvariant` program with `errorExitCompensation := compensatesContained` is refused, `profile.errorExitCompensation.compensatesContained` |
+| A group's nested run | unreachable on the domain | `m2b/drop-group.bpmn` (a Sub-Process without a handler compensated implicitly) is refused, `compensation.implicit`; with `implicitCompensation := everySubProcess` it is refused, `profile.branchSchedule.orderInvariant` (`Admission/Profile.lean:70`, `:110`) |
+| **Compensation throw inside a non-Compensation Event Sub-Process, interrupted by an Event Sub-Process nested in it** | **not covered: the finding** | below |
+
+**The finding: Compensation throw inside an interrupted Event Sub-Process.** Model: `m2c/nested-esp.bpmn`, fixture `fixtures/nested-esp-oi.*`, admitted with `orderInvariant`, `outputSet` and `completed`. Its flow:
+
+1. `UserTask_Task` completes at the process level, with handler `UserTask_UndoTask`.
+2. `UserTask_Fail`'s Error starts the interrupting Error Event Sub-Process `EventSubProcess_E`.
+3. Inside E, a fork leads to the Compensation throw `IntermediateThrow_InE` and to `UserTask_Fail2`. The throw's run, in E's occurrence, begins the handler in a context under E's occurrence.
+4. `UserTask_Fail2`'s Error is caught by `EventSubProcess_E2`, nested in E and interrupting E. Its decided catch drops the run while the context stands.
+
+The interruption that then removes the context is E2's start. Its region is E's interior, `{root := EventSubProcess_E, inclusive := false}`.
+
+Lean witness (`K5bCtxEdge.NestedEsp`). Axioms: the standard three plus `native_decide`.
+
+| Theorem | What it proves |
+|---|---|
+| `admitted`, `scheduled` | the model is admitted on the domain |
+| `ran1`–`ran3` | the prefix is `Step.step`'s own results |
+| `opened`, `clockedOk`, `admitHead_ok` | the fourth input opens as `OpensAttempt` opens a command |
+| `reaches` | the closure relation reaches `a3` in three `fire` units |
+| `shape` | the third unit is the queued `.raise`; at `a2` a run held the context; at `a3` the context stands under E's occurrence and no run is left |
+| **`not_removes : ¬ Removes p region UserTask_UndoTask`** | the handler is declared at the process level, outside E |
+| `thrower_removed : Removes p region IntermediateThrow_InE` | the control: only `MayRemove.begun` through that thrower could cover the handler |
+
+The probe agrees: the one `orderInvariant` drop in that model has `staticRemoves=NOT` (`probe3-m2c.out`).
+
+**Consequence.** The hypothesis "an existing case that does not read `begun` covers every removal of a context no run holds" is false on the domain.
+
+- **When it fails:** a Compensation throw in an Event Sub-Process sees records outward (`visibleScopes`), so its handler is declared outside the Event Sub-Process. An interruption of that Event Sub-Process from inside then removes the context only through `begun`, at a state where no run holds it.
+- **What `begun` needs there:** a thrower, here `IntermediateThrow_InE`, which can no longer come from a run's `trigger`, because the run was dropped.
+- **The alternatives, both priced earlier:** read the thrower from the program statically, or keep it after the drop. Either way, that a static thrower exists for every `.listed` pair at the holder's element is a fact about which throws produce a run in that scope occurrence: the `.compensate` producers' `ownScope`. That is form 4.
+
+**Stopped there**, as instructed.
+
+### Commits (resume 3)
+
+See the table that follows, written once the commit was made.
+
+| Commit | Content |
+|---|---|
+| `2aec08221e5f9ca2aa421d1f494537c1a2a2f3b5` | `K5bCtxEdge.Listed` (M2a), `NestedEsp` (the M2b finding), `DropRemoval`, and the `nested-esp-oi` fixture |
+| Archive | `git -C ../../archive.git rev-parse refs/heads/spike/k5b-ctxedge` = `2aec08221e5f9ca2aa421d1f494537c1a2a2f3b5` |
+| Uncommitted | `scripts/pnpm.sh`, the capped copy |
+| Deleted after use | the scratch kernel copy `kdist` |
