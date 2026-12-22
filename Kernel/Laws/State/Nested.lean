@@ -49,16 +49,16 @@ theorem ilParent_of_element {program : Program} {id : ElementId} {element : Elem
   simp only [ilParent, found]
 
 /-- Work of the element or boundary `id` may lie in `holder`: at the root process's top level in the root, by its IL
-parent or as a root-process element (`Program.children none`, where a root start begins); inside the holder's element;
-as the holder's own element (an instance in its body's scope occurrence, a handler in its context); or, in a called
+parent and process or as a root-process element (`Program.children none`, where a root start begins); inside the holder's element;
+as the element of a holder that calls no instance (an instance in its body's scope occurrence, a handler in its context); or, in a called
 root, in a process its Call binds, an element or a boundary alike (`Laws.IL.processAt`): a boundary on a process-level
 Activity of a called process lies there and is no element. -/
 inductive LiesIn (program : Program) (holder : ScopeOccurrence) (id : ElementId) : Prop where
   | root : holder.element = none → ilParent program id = none →
-      (∀ element, program.element? id = some element → program.processOf element.header = none) → LiesIn program holder id
+      Laws.IL.processAt program id = none → LiesIn program holder id
   | top : holder.element = none → (∃ element ∈ program.children none, element.header.id = id) → LiesIn program holder id
   | inside {x : ElementId} : holder.element = some x → ilParent program id = some x → LiesIn program holder id
-  | self : holder.element = some id → LiesIn program holder id
+  | self : holder.element = some id → holder.calledInstance.isSome = false → LiesIn program holder id
   | called {call : ElementId} {callElement : Element} {header : Header} {payload : ActivityPayload}
       {work : CallWork} {bound : CalledProcess} : holder.calledInstance.isSome = true →
       holder.element = some call → program.element? call = some callElement →
@@ -90,7 +90,7 @@ theorem LiesIn.congr {holder holder' : ScopeOccurrence} {id : ElementId} (elemen
   | root none_ parent process => exact .root (element.trans none_) parent process
   | top none_ top => exact .top (element.trans none_) top
   | inside held parent => exact .inside (element.trans held) parent
-  | self held => exact .self (element.trans held)
+  | self held uncalled => exact .self (element.trans held) (called.trans uncalled)
   | called isCalled held found activity work bound definition =>
     exact .called (called.trans isCalled) (element.trans held) found activity work bound definition
 

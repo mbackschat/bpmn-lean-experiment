@@ -146,7 +146,7 @@ theorem covered_anchor {program : Program} (il : ILNested program) {region : Reg
       cases named'
       rw [ilParent_of_element here] at parent
       exact .inl (.inside rooted here rootFound (.parent here parent))
-    | self self =>
+    | self self _ =>
       rw [named] at self
       cases self
       cases inclusive : region.inclusive
@@ -162,7 +162,7 @@ theorem covered_anchor {program : Program} (il : ILNested program) {region : Reg
           (by rw [Laws.IL.element?_header found]; exact .host rooted inclusive found))
   | level rooted inclusive sourced atRoot calls =>
     cases lies with
-    | root none_ _ top => exact .inl (.level rooted sourced here (by rw [atRoot none_, top element here]))
+    | root none_ _ top => exact .inl (.level rooted sourced here (by rw [atRoot none_, ← Laws.IL.processAt_element here, top]))
     | top none_ found =>
       obtain ⟨start, member, named⟩ := found
       exact .inl (.level rooted sourced here (by rw [atRoot none_, il.tops start member element (named ▸ here)]))
@@ -172,7 +172,7 @@ theorem covered_anchor {program : Program} (il : ILNested program) {region : Reg
         rw [ilParent_of_element here] at parent
         obtain ⟨scope, scopeFound, scopeOk⟩ := il.parentsScoped id element _ here parent
         exact (not_scope_of_activity il found activity scopeFound scopeOk).elim
-    | self self => exact .inr ⟨inclusive, self⟩
+    | self self _ => exact .inr ⟨inclusive, self⟩
     | called _ named found activity works bound_mem at_ =>
       obtain ⟨_, processOf, same⟩ := process_at here at_
       exact .inl (levelOf_call rooted sourced (calls _ named) found activity works bound_mem same here processOf)
@@ -215,7 +215,7 @@ theorem entered_known {program : Program} (il : ILNested program) {child : Scope
     rw [ilParent_of_element here] at parent
     obtain ⟨scope, scopeFound, _⟩ := il.parentsScoped id element _ here parent
     rw [scopeFound]; rfl
-  | self self => rw [named] at self; cases self; exact known
+  | self self _ => rw [named] at self; cases self; exact known
   | called _ named' found _ _ _ _ => rw [named] at named'; cases named'; rw [found]; rfl
 
 /-- A scope occurrence entered under a covered one is covered. -/
@@ -248,7 +248,7 @@ theorem covered_child {program : Program} (il : ILNested program) {region : Regi
         | intro found activity _ _ =>
           obtain ⟨scope, scopeFound, scopeOk⟩ := il.parentsScoped id element _ here parent
           exact (not_scope_of_activity il found activity scopeFound scopeOk).elim
-  | self self =>
+  | self self _ =>
     rw [named] at self
     cases self
     exact outer
