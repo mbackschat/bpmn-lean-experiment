@@ -18,7 +18,8 @@ interrupting Timer boundary `XB`. The registered start step (`Step.step Registry
 * `notSelf_s`, `xb_placed`: `notSelf` holds at `s`, and F2's `boundary_placed` applied there places `XB`;
 * `self_used`, `reason_x`: `X`'s instances lie in scope occurrences of `X` (`LiesIn.self`), and `X` has the IL reason,
   so the reason cannot tell the body from its instances;
-* `nests_moved`, `reasoned_moved`, `notSelf_fails_moved`, `xb_unplaced_moved`: the separating countermodel. Move the
+* `moved_not_nests`, `reasoned_moved`, `notSelf_fails_moved`, `xb_unplaced_moved`: the countermodel, which reason C
+  (ported 2026-12-22) dissolves: `Nests` now fails there (`moved_not_nests`), so it no longer separates. Move the
   body into one of `X`'s instance scope occurrences: `Nests` and the IL reason for every self placement still hold,
   `notSelf` fails, and `XB` could not be placed. `Nests` with the reasoned `self` does not give `notSelf` for a body;
 * controls: a compensation handler with a boundary (`compensation.handlerBoundary`) and a looping handler
@@ -116,8 +117,8 @@ def calledB (program : Program) (holder : ScopeOccurrence) (id : ElementId) : Bo
               | [bound] => decide (bound.definition = process.definition)
               | _ => false
 
-theorem called_of {program : Program} {holder : ScopeOccurrence} {id : ElementId} (b : calledB program holder id = true) :
-    LiesIn program holder id := by
+theorem called_of {program : Program} {holder : ScopeOccurrence} {work : Continuation} {id : ElementId}
+    (b : calledB program holder id = true) : LiesIn program holder work id := by
   unfold calledB at b
   simp only [Bool.and_eq_true] at b
   obtain ⟨isCalled, b⟩ := b
@@ -132,7 +133,7 @@ theorem called_of {program : Program} {holder : ScopeOccurrence} {id : ElementId
   rename_i header payload activity
   split at b
   · cases b
-  rename_i work works
+  rename_i works works'
   split at b
   · cases b
   rename_i host placed
@@ -143,22 +144,22 @@ theorem called_of {program : Program} {holder : ScopeOccurrence} {id : ElementId
   rename_i process processOf
   split at b
   · rename_i bound only
-    exact .called isCalled held found activity works placed level processOf only (of_decide_eq_true b)
+    exact .called isCalled held found activity works' placed level processOf only (of_decide_eq_true b)
   · cases b
 
-def liesB (program : Program) (holder : ScopeOccurrence) (id : ElementId) : Bool :=
+def liesB (program : Program) (holder : ScopeOccurrence) (work : Continuation) (id : ElementId) : Bool :=
   (holder.element.isNone && (ilParent program id).isNone && rootProcB program id) ||
   (holder.element.isNone && (program.children none).any (·.header.id == id)) ||
   (match holder.element with | some x => ilParent program id == some x | none => false) ||
-  holder.element == some id ||
+  (holder.element == some id && selfReason program work id) ||
   calledB program holder id
 
-theorem lies_of {program : Program} {holder : ScopeOccurrence} {id : ElementId} (b : liesB program holder id = true) :
-    LiesIn program holder id := by
+theorem lies_of {program : Program} {holder : ScopeOccurrence} {work : Continuation} {id : ElementId}
+    (b : liesB program holder work id = true) : LiesIn program holder work id := by
   unfold liesB at b
   rcases Bool.or_eq_true_iff.mp b with b | called
   · simp only [Bool.or_eq_true, Bool.and_eq_true, Option.isNone_iff_eq_none, List.any_eq_true, beq_iff_eq] at b
-    rcases b with ((⟨⟨none_, parent⟩, process⟩ | ⟨none_, el, member, named⟩) | inside) | self
+    rcases b with ((⟨⟨none_, parent⟩, process⟩ | ⟨none_, el, member, named⟩) | inside) | ⟨self, reasoned⟩
     · refine .root none_ parent fun header found => ?_
       unfold rootProcB at process
       rw [found] at process
@@ -167,16 +168,38 @@ theorem lies_of {program : Program} {holder : ScopeOccurrence} {id : ElementId} 
     · split at inside
       · rename_i x held; exact .inside held (by simpa using inside)
       · cases inside
-    · exact .self self
+    · exact .self self reasoned
   · exact called_of called
 
-def placedB (program : Program) (holder : ScopeOccurrence) (id : ElementId) : Bool :=
-  liesB program holder id || match ilParent program id with
-    | some sub => liesB program holder sub
+theorem lies_complete {program : Program} {holder : ScopeOccurrence} {work : Continuation} {id : ElementId}
+    (lies : LiesIn program holder work id) : liesB program holder work id = true := by
+  unfold liesB
+  cases lies with
+  | root none_ parent process =>
+    have proc : rootProcB program id = true := by
+      unfold rootProcB
+      split
+      · rename_i header found; simp [process header found]
+      · rfl
+    simp [none_, parent, proc]
+  | top none_ found =>
+    obtain ⟨el, member, named⟩ := found
+    simp only [none_, Option.isNone_none, Bool.true_and, Bool.or_eq_true, List.any_eq_true, beq_iff_eq]
+    exact .inl (.inl (.inl (.inr ⟨el, member, named⟩)))
+  | inside held parent => simp [held, parent]
+  | self held reasoned => simp [held, reasoned]
+  | called isCalled held found activity works placed level processOf only same =>
+    have c : calledB program holder id = true := by
+      simp [calledB, isCalled, held, found, activity, works, placed, level, processOf, only, same]
+    simp [c]
+
+def placedB (program : Program) (holder : ScopeOccurrence) (work : Continuation) (id : ElementId) : Bool :=
+  liesB program holder work id || match ilParent program id with
+    | some sub => liesB program holder work sub
     | none => false
 
-theorem placed_of {program : Program} {holder : ScopeOccurrence} {id : ElementId} (b : placedB program holder id = true) :
-    PlacedIn program holder id := by
+theorem placed_of {program : Program} {holder : ScopeOccurrence} {work : Continuation} {id : ElementId}
+    (b : placedB program holder work id = true) : PlacedIn program holder work id := by
   unfold placedB at b
   rcases Bool.or_eq_true_iff.mp b with lies | below
   · exact .lies (lies_of lies)
@@ -184,17 +207,24 @@ theorem placed_of {program : Program} {holder : ScopeOccurrence} {id : ElementId
     · rename_i sub up; exact .below up (lies_of below)
     · cases below
 
-def placedAtB (program : Program) (s : State) (scope : ScopeOccurrenceId) (id : ElementId) : Bool :=
-  s.scopes.all fun holder => holder.id != scope || placedB program holder id
+theorem placed_complete {program : Program} {holder : ScopeOccurrence} {work : Continuation} {id : ElementId}
+    (placed : PlacedIn program holder work id) : placedB program holder work id = true := by
+  unfold placedB
+  cases placed with
+  | lies lies => simp [lies_complete lies]
+  | below up lies => simp [up, lies_complete lies]
 
-theorem placedAt_of {program : Program} {s : State} {scope : ScopeOccurrenceId} {id : ElementId}
-    (b : placedAtB program s scope id = true) : PlacedAt program s scope id := fun holder held named => by
+def placedAtB (program : Program) (s : State) (work : Continuation) (scope : ScopeOccurrenceId) (id : ElementId) : Bool :=
+  s.scopes.all fun holder => holder.id != scope || placedB program holder work id
+
+theorem placedAt_of {program : Program} {s : State} {work : Continuation} {scope : ScopeOccurrenceId} {id : ElementId}
+    (b : placedAtB program s work scope id = true) : PlacedAt program s work scope id := fun holder held named => by
   have one := List.all_eq_true.mp b holder held
   simp only [Bool.or_eq_true, bne_iff_ne, ne_eq] at one
   exact placed_of (one.resolve_left (fun ne => ne named))
 
 def beginB (program : Program) (s : State) (request : BeginRequest) : Bool :=
-  placedAtB program s request.scope request.element &&
+  placedAtB program s request.continuation request.scope request.element &&
     s.occurrences.all fun o => request.reserved != some o.id || o.element == request.element
 
 theorem begin_of {program : Program} {s : State} {request : BeginRequest} (b : beginB program s request = true) :
@@ -206,22 +236,27 @@ theorem begin_of {program : Program} {s : State} {request : BeginRequest} (b : b
   simp only [Bool.or_eq_true, bne_iff_ne, ne_eq, beq_iff_eq] at one
   exact one.resolve_left (fun ne => ne named)
 
+/-- The nesting placed under some continuation: `.flow`, a handler's and an instance's cover every value `selfReason`
+reads (`body?`). -/
+def enteredB (program : Program) (holder : ScopeOccurrence) (id : ElementId) : Bool :=
+  placedB program holder .flow id || placedB program holder (.multiInstance default) id
+
 def nestsB (program : Program) (s : State) : Bool :=
   (s.scopes.all fun child => s.scopes.all fun holder => child.parent != some holder.id ||
     match child.element with
-    | some id => (program.element? id).isSome && placedB program holder id
+    | some id => (program.element? id).isSome && enteredB program holder id
     | none => false) &&
   (s.scopes.all fun holder => holder.id != State.root || holder.element.isNone) &&
-  (s.occurrences.all fun o => placedAtB program s o.scope o.element) &&
+  (s.occurrences.all fun o => placedAtB program s o.continuation o.scope o.element) &&
   ((allQueuedTokens s).all fun token => match token with
     | .flow flow scope _ => match program.target? flow with
-      | some target => placedAtB program s scope target
+      | some target => placedAtB program s .flow scope target
       | none => true
     | .begin request => beginB program s request
     | _ => true) &&
   ((allSignals s).all fun signal => match signal with
     | .begin request => beginB program s request
-    | .occur element scope _ _ _ _ => placedAtB program s scope element
+    | .occur element scope _ _ _ _ => placedAtB program s .flow scope element
     | _ => true)
 
 theorem nests_of {program : Program} {s : State} (b : nestsB program s = true) : Nests program s := by
@@ -237,7 +272,10 @@ theorem nests_of {program : Program} {s : State} (b : nestsB program s = true) :
     split at rest
     · rename_i id named
       simp only [Bool.and_eq_true] at rest
-      exact .intro named rest.1 (placed_of rest.2)
+      unfold enteredB at rest
+      rcases Bool.or_eq_true_iff.mp rest.2 with flowed | inst
+      · exact .intro named rest.1 (placed_of flowed)
+      · exact .intro named rest.1 (placed_of inst)
     · cases rest
   · have one := List.all_eq_true.mp root holder held
     simp only [Bool.or_eq_true, bne_iff_ne, ne_eq, Option.isNone_iff_eq_none] at one
@@ -247,45 +285,17 @@ theorem nests_of {program : Program} {s : State} (b : nestsB program s = true) :
     simp only [found] at one
     exact placedAt_of one
   · rcases queued with signalled | token
-    · have one := List.all_eq_true.mp signals _ signalled
-      exact begin_of one
-    · have one := List.all_eq_true.mp tokens _ token
-      exact begin_of one
+    · exact begin_of (List.all_eq_true.mp signals _ signalled)
+    · exact begin_of (List.all_eq_true.mp tokens _ token)
   · exact placedAt_of (List.all_eq_true.mp signals _ member)
 
-end K5bNotSelf.NestsCheck
+/-- The occurrence clause decided: which standing occurrence is unplaced, the counterexample a `false` names. -/
+def unplaced (program : Program) (s : State) : List Occurrence :=
+  s.occurrences.filter fun o => !placedAtB program s o.continuation o.scope o.element
 
-
-
-namespace K5bNotSelf.NestsCheck
-
-open Kernel Kernel.Laws.State
-
-/-- The checker decides `LiesIn`: it accepts every case, so a `false` refutes. -/
-theorem lies_complete {program : Program} {holder : ScopeOccurrence} {id : ElementId} (lies : LiesIn program holder id) :
-    liesB program holder id = true := by
-  unfold liesB
-  cases lies with
-  | root none_ parent process =>
-    have proc : rootProcB program id = true := by
-      unfold rootProcB
-      split
-      · rename_i header found; simp [process header found]
-      · rfl
-    simp [none_, parent, proc]
-  | top none_ found =>
-    obtain ⟨el, member, named⟩ := found
-    simp only [none_, Option.isNone_none, Bool.true_and, Bool.or_eq_true, List.any_eq_true, beq_iff_eq]
-    exact .inl (.inl (.inl (.inr ⟨el, member, named⟩)))
-  | inside held parent => simp [held, parent]
-  | self held => simp [held]
-  | called isCalled held found activity works placed level processOf only same =>
-    have c : calledB program holder id = true := by
-      simp [calledB, isCalled, held, found, activity, works, placed, level, processOf, only, same]
-    simp [c]
-
-theorem not_lies {program : Program} {holder : ScopeOccurrence} {id : ElementId} (b : liesB program holder id = false) :
-    ¬ LiesIn program holder id := fun lies => by rw [lies_complete lies] at b; cases b
+theorem not_lies {program : Program} {holder : ScopeOccurrence} {work : Continuation} {id : ElementId}
+    (b : liesB program holder work id = false) : ¬ LiesIn program holder work id := fun lies => by
+  rw [lies_complete lies] at b; cases b
 
 end K5bNotSelf.NestsCheck
 
@@ -311,10 +321,10 @@ theorem notSelf_s : ∀ holder ∈ s.scopes, holder.id = host.scope → holder.e
 
 /-- F2's supply lemma, verbatim (`spikes/k5b-f2/F2Nested.lean`, `boundary_lies`). -/
 theorem boundary_lies {program : Program} {holder : ScopeOccurrence} {host b : ElementId} {hostEl : Element}
-    {boundary : Boundary} (found : program.element? host = some hostEl) (named : hostEl.header.id = host)
-    (one : ∀ el ∈ program.elements, el.header.id = host → el = hostEl)
+    {boundary : Boundary} {work work' : Continuation} (found : program.element? host = some hostEl)
+    (named : hostEl.header.id = host) (one : ∀ el ∈ program.elements, el.header.id = host → el = hostEl)
     (unique : program.element? b = none) (bound : program.boundary? b = some (hostEl, boundary))
-    (lies : LiesIn program holder host) (notSelf : holder.element ≠ some host) : LiesIn program holder b := by
+    (lies : LiesIn program holder work host) (notSelf : holder.element ≠ some host) : LiesIn program holder work' b := by
   have sameHeader : placeHeader? program b = placeHeader? program host := by
     rw [show placeHeader? program b = some hostEl.header by simp only [placeHeader?, unique, bound, Option.map_some],
       placeHeader?_of_element found]
@@ -345,26 +355,32 @@ theorem boundary_lies {program : Program} {holder : ScopeOccurrence} {host b : E
     intro process member'
     simpa using uncalled process member'
   | inside held parent => exact .inside held (sameParent ▸ parent)
-  | self held => exact absurd held notSelf
+  | self held _ => exact absurd held notSelf
   | called isCalled held found' activity works placed level process only same =>
     exact .called isCalled held found' activity works (sameHeader ▸ placed) level process only same
 
 /-- F2's `boundary_placed`, verbatim. -/
 theorem boundary_placed {program : Program} {s : State} (nests : Nests program s) {o : Occurrence}
-    (member : o ∈ s.occurrences) {hostEl : Element} {boundary : Boundary} {b : ElementId}
+    (member : o ∈ s.occurrences) {hostEl : Element} {boundary : Boundary} {b : ElementId} {work' : Continuation}
     (found : program.element? o.element = some hostEl) (named : hostEl.header.id = o.element)
     (one : ∀ el ∈ program.elements, el.header.id = o.element → el = hostEl)
     (unique : program.element? b = none) (bound : program.boundary? b = some (hostEl, boundary))
     (notSelf : ∀ holder ∈ s.scopes, holder.id = o.scope → holder.element ≠ some o.element) :
-    PlacedAt program s o.scope b := fun holder held key => by
+    PlacedAt program s work' o.scope b := fun holder held key => by
   cases nests.2.occurrences o member holder held key with
   | lies lies => exact .lies (boundary_lies found named one unique bound lies (notSelf holder held key))
   | below parent lies =>
-    refine .below (sub := _) ?_ lies
-    rw [show ilParent program b = hostEl.header.parent by
-      rw [ilParent_eq_placeHeader]; simp only [placeHeader?, unique, bound, Option.map_some, Option.bind_some],
-      ← ilParent_of_element found]
-    exact parent
+    have up : ilParent program b = ilParent program o.element := by
+      rw [ilParent_eq_placeHeader, ilParent_eq_placeHeader,
+        show placeHeader? program b = some hostEl.header by simp only [placeHeader?, unique, bound, Option.map_some],
+        placeHeader?_of_element found]
+    -- Reason C: a sub-level placement reads the continuation only in `self`, where the boundary lies inside.
+    cases lies with
+    | root a c d => exact .below (up ▸ parent) (.root a c d)
+    | top a c => exact .below (up ▸ parent) (.top a c)
+    | inside a c => exact .below (up ▸ parent) (.inside a c)
+    | self a _ => exact .lies (.inside a (up ▸ parent))
+    | called a c d e f g h i j k => exact .below (up ▸ parent) (.called a c d e f g h i j k)
 
 def hostEl : Element := (p.element? x).get (by native_decide)
 def xbPair : Element × Boundary := (p.boundary? xb).get (by native_decide)
@@ -393,7 +409,7 @@ theorem xb_bound : p.boundary? xb = some (hostEl, xbPair.2) := by
   rw [found, ← one_x xbPair.1 declared.1 hostId]
 
 /-- **`notSelf` applied at the reachable state**: F2's supply places `XB` where its host, the body, stands. -/
-theorem xb_placed : PlacedAt p s host.scope xb :=
+theorem xb_placed : PlacedAt p s .flow host.scope xb :=
   boundary_placed nests_s host_mem hostEl_found (by rw [host_body.2.1]; native_decide) one_x (by native_decide)
     xb_bound notSelf_s
 
@@ -437,8 +453,17 @@ theorem moved_host : (moved.occurrences.any fun o => o.id == host.id && o.scope 
 theorem moved_queues : allQueuedTokens moved = [] ∧ allSignals moved = [] := by
   constructor <;> native_decide
 
-/-- **`Nests` holds at the countermodel.** -/
-theorem nests_moved : Nests p moved := NestsCheck.nests_of (by native_decide)
+/-- **Under reason C `Nests` fails at the countermodel** (it held under the old `self`): the moved body continues by no
+instance continuation and `X` is no compensation handler, so `selfReason` is false and nothing places the body in a
+scope occurrence of `X`. Reason C's `Nests` gives `notSelf` for a body, which this file's old reading had refuted. -/
+theorem moved_not_nests : ¬ Nests p moved := fun nests => by
+  have b : (moved.occurrences.any fun o => moved.scopes.any fun h => h.id == o.scope &&
+      !NestsCheck.placedB p h o.continuation o.element) = true := by native_decide
+  obtain ⟨o, member, cond⟩ := List.any_eq_true.mp b
+  obtain ⟨h, held, cond⟩ := List.any_eq_true.mp cond
+  simp only [Bool.and_eq_true, beq_iff_eq, Bool.not_eq_true'] at cond
+  rw [NestsCheck.placed_complete (nests.2.occurrences o member h held cond.1)] at cond
+  cases cond.2
 
 /-- **The IL reason holds for every self placement there.** -/
 theorem reasoned_moved : reasonedB p moved = true := by native_decide
@@ -452,20 +477,13 @@ theorem notSelf_fails_moved : ∃ holder ∈ moved.scopes, holder.id = instanceS
 
 /-- **And `XB` could not be placed there**: no `PlacedIn` of `XB` in the instance scope occurrence, so opening it on the
 moved body would break `Nests`. -/
-theorem xb_unplaced_moved : ∃ holder ∈ moved.scopes, holder.id = instanceScope ∧ ¬ PlacedIn p holder xb := by
-  have b : (moved.scopes.any fun h => h.id == instanceScope && !NestsCheck.placedB p h xb) = true := by native_decide
+theorem xb_unplaced_moved : ∃ holder ∈ moved.scopes, holder.id = instanceScope ∧ ¬ PlacedIn p holder .flow xb := by
+  have b : (moved.scopes.any fun h => h.id == instanceScope && !NestsCheck.placedB p h .flow xb) = true := by native_decide
   obtain ⟨h, member, cond⟩ := List.any_eq_true.mp b
   simp only [Bool.and_eq_true, beq_iff_eq, Bool.not_eq_true'] at cond
   refine ⟨h, member, cond.1, fun placed => ?_⟩
-  cases placed with
-  | lies lies =>
-    have hb := NestsCheck.lies_complete lies
-    unfold NestsCheck.placedB at cond
-    simp [hb] at cond
-  | below parent lies =>
-    have hb := NestsCheck.lies_complete lies
-    unfold NestsCheck.placedB at cond
-    simp [parent, hb] at cond
+  rw [NestsCheck.placed_complete placed] at cond
+  cases cond.2
 
 /-! ## Controls -/
 
@@ -547,26 +565,19 @@ def hbOcc : Occurrence := (m2.occurrences.find? fun o => o.element == hHB).get (
 /-- **There `Nests` fails**: `HB`'s reservation stands where no `PlacedIn` places it. -/
 theorem mihb_not_nests : ¬ Nests mTriple.1 m2 := fun nests => by
   have member : hbOcc ∈ m2.occurrences := List.mem_of_find?_eq_some (Option.some_get _).symm
-  have b : (m2.scopes.any fun h => h.id == hbOcc.scope && !NestsCheck.placedB mTriple.1 h hbOcc.element) = true := by
+  have b : (m2.scopes.any fun h => h.id == hbOcc.scope && !NestsCheck.placedB mTriple.1 h hbOcc.continuation hbOcc.element) = true := by
     native_decide
   obtain ⟨h, held, cond⟩ := List.any_eq_true.mp b
   simp only [Bool.and_eq_true, beq_iff_eq, Bool.not_eq_true'] at cond
-  cases nests.2.occurrences hbOcc member h held cond.1 with
-  | lies lies =>
-    have hb := NestsCheck.lies_complete lies
-    unfold NestsCheck.placedB at cond
-    simp [hb] at cond
-  | below parent lies =>
-    have hb := NestsCheck.lies_complete lies
-    unfold NestsCheck.placedB at cond
-    simp [parent, hb] at cond
+  rw [NestsCheck.placed_complete (nests.2.occurrences hbOcc member h held cond.1)] at cond
+  cases cond.2
 
 end K5bNotSelf
 
 #print axioms K5bNotSelf.nests_s
 #print axioms K5bNotSelf.xb_placed
 #print axioms K5bNotSelf.proposed_premise_false
-#print axioms K5bNotSelf.nests_moved
+#print axioms K5bNotSelf.moved_not_nests
 #print axioms K5bNotSelf.notSelf_fails_moved
 #print axioms K5bNotSelf.xb_unplaced_moved
 #print axioms K5bNotSelf.boundary_placed
