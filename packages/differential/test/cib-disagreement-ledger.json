@@ -698,6 +698,13 @@
     ]
   },
   {
+    "evidence": "scenarios/open-rows/compensation-handler-form-refusals/association-to-marked-timer-event-subprocess.cibseven-evidence.json",
+    "firstDifference": "trace[0].outcome",
+    "owners": [
+      "CIB-DEV-0019"
+    ]
+  },
+  {
     "evidence": "scenarios/open-rows/compensation-handler-terminate/slow-first.cibseven-evidence.json",
     "firstDifference": "trace[3].outcome",
     "owners": [

@@ -26,7 +26,7 @@ The counts below cover only live entries recorded by this project, one lane per 
 |---|---:|---:|---|
 | Normative agreement records | 41 | 0 | A bounded BPMN requirement and pinned CIB observation agree; candidates remain unapproved |
 | Permitted operational details | 19 | 0 | CIB or the oracle adapter chooses host mechanics without changing required BPMN observations |
-| Confirmed normative deviations | 1 | 14 | Clear BPMN requirement and pinned CIB evidence establish incompatible behavior |
+| Confirmed normative deviations | 1 | 15 | Clear BPMN requirement and pinned CIB evidence establish incompatible behavior |
 | CIB interpretations of BPMN gaps or inconsistencies | 51 | 0 | CIB selects an operational meaning where BPMN does not uniquely settle it |
 | CIB extension records | 62 | 4 | Project profile deliberately includes behavior beyond bare BPMN execution; candidates remain unselected |
 | Configuration-specific realizations | 15 | 0 | Behavior is permitted or meaningful only under a declared CIB environment |
@@ -318,6 +318,16 @@ Under `ContinuationFailure.incident` ([CIB-EXT-0026](#cib-ext-0026--a-continuati
 A candidate must appear here immediately when evidence suggests conflict with a clear BPMN requirement. It remains a candidate until the evidence threshold below is satisfied. Implementation of the disputed profile-dependent behavior pauses unless the capsule explicitly preserves competing accounts as an unresolved experiment.
 
 The repository-wide audit on 2026-07-24 found no previously visited observation that satisfied the candidate or confirmed-deviation threshold. The later bounded parallel probe established `CIB-DEV-0001`; the other recorded PVM facts, generated IDs, history-TTL requirement, and task-service mapping remain classified below instead of being silently left open or mislabeled.
+
+### CIB-DEV-0019 — CIB arms the Timer start of a marked Event Sub-Process it also runs as a compensation handler
+
+**Status:** Deviation candidate from the pinned source and the retained evidence of Verify run 50998263554, awaiting the owner review the evidence threshold requires; selected by no profile, since under every profile the kernel refuses a handler list naming an Event Sub-Process whose start is not a Compensation start (`compensation.handlerEventSubProcessStart`)
+
+BPMN 2.0.2 Table 10.3 says an Activity whose `isForCompensation` is true "is only activated when a Compensation Event is detected and initiated under Compensation Event visibility scope", and only a Compensation Event Sub-Process is the compensation handler of its parent (§10.7.1, §13.5.5). Pinned CIB Seven `2.2.0` collects every element marked `isForCompensation` as a handler without reading an Event Sub-Process's start (`bpmn/parser/BpmnParse.java:764-770`), accepts an Association from a Compensation boundary to it (`:848-910`), and parses the Event Sub-Process's Timer start as usual, so the scope it lies in arms that Timer when it begins.
+
+**Evidence:** The pinned source above; the retained answers (profile `cibseven-2.2.0`) of [association-to-marked-timer-event-subprocess and association-to-timer-event-subprocess](../scenarios/open-rows/compensation-handler-form-refusals/README.md). With the mark, CIB deploys the model and its start leaves the Event Sub-Process's Timer start open (`StartEvent_EspUndo`, deadline `PT1H`) beside the compensable User Task, an activation path other than compensation; without the mark, CIB refuses the deployment as the kernel does (CIB-LIM-0044's boundary).
+
+**Boundary:** A Compensation boundary's Association to an Event Sub-Process marked `isForCompensation` whose start is not a Compensation start, observed at deployment and start only: what CIB does when the Timer fires or when compensation reaches the handler is not retained. This entry owns the disagreement of `association-to-marked-timer-event-subprocess`.
 
 ## Normative agreement register
 
