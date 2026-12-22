@@ -9,7 +9,9 @@ non-Scopes record. Multi-Instance's `begin` and `defer` (`Laws.MultiInstance.Mul
 `Laws.Step.NestedInv`, from the `WellFormed` fill (`Proofs.Step.multiInstanceOps`) and `signal_nests`/`deferBegins_nests`,
 each with the IL-level placement premise (`BeginPlaced`) beside the record's coarse `BeginAnchored`; and what their one
 applier, `Laws.MultiInstance.queueInstances_keeps`, can supply from its own feature's facts (`Laws.MultiInstance.Entering`):
-an instance's begin lies in its instance scope occurrence as that occurrence's own element (`LiesIn.self`). -/
+an instance's begin lies in its instance scope occurrence as that occurrence's own element (`LiesIn.self`). Ported to
+reason C (2026-12-22): `self` now needs `selfReason`, an instance continuation of a looping element; `Entering` gives
+the continuation, not that the element loops, which stays a premise (`looped`). -/
 
 @[expose] public section
 
@@ -45,9 +47,11 @@ theorem defer {state : State} {requests : List BeginRequest} (holds : NestedInv 
   ⟨⟨kept.1, deferBegins_nests holds.2 placed⟩, kept.2⟩
 
 /-- **What `queueInstances_keeps` can supply** (`Entering`'s request clause, Multi-Instance's own): a bare begin whose scope
-occurrence was entered for its element lies there as that occurrence's own element. No IL fact is needed. -/
+occurrence was entered for its element lies there as that occurrence's own element, given an instance continuation of
+an element that loops (reason C). -/
 theorem instance_placed {state : State} {request : BeginRequest} (formed : WellFormed program state)
-    (bare : names request = [])
+    (bare : names request = []) (bodied : request.continuation.body?.isSome = true)
+    (looped : loops program request.element = true)
     (entered : ∃ entry ∈ state.scopes, entry.id = request.scope ∧ entry.element = some request.element) :
     BeginPlaced program state request := by
   obtain ⟨entry, member, named, element⟩ := entered
@@ -58,14 +62,15 @@ theorem instance_placed {state : State} {request : BeginRequest} (formed : WellF
   refine ⟨fun holder held at_ => ?_, fun _ _ same => by rw [unreserved] at same; cases same⟩
   have same : holder = entry := nodup_map_eq formed.distinct.scopes held member (at_.trans named.symm)
   subst same
-  exact .lies (.self element)
+  exact .lies (.self element (by simp [selfReason, bodied, looped]))
 
 /-- The supply at `queueInstances_keeps`' requests, read off `Entering` as it stands there. -/
 theorem entering_placed {inv : State → Prop} {settled : State → OccurrenceId → Prop} {run : MultiInstanceRun}
     {state : State} {instances : List Iteration} {requests : List BeginRequest} (formed : WellFormed program state)
-    (entering : Laws.MultiInstance.Entering inv settled run state instances requests) :
+    (entering : Laws.MultiInstance.Entering inv settled run state instances requests)
+    (looped : ∀ request ∈ requests, loops program request.element = true) :
     ∀ request ∈ requests, BeginPlaced program state request := fun request member =>
-  have ⟨bare, _, _, _, entry, inside, named, element, _⟩ := entering.2.2.2.2.1 request member
-  instance_placed formed bare ⟨entry, inside, named, element⟩
+  have ⟨bare, _, _, continued, entry, inside, named, element, _⟩ := entering.2.2.2.2.1 request member
+  instance_placed formed bare (by rw [continued, Continuation.body?_multiInstance]; rfl) (looped request member) ⟨entry, inside, named, element⟩
 
 end K5bQ4.MultiInstanceNested
