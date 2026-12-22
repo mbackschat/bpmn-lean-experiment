@@ -89,7 +89,21 @@ Open, and not to be counted as done. The second review (2026-12-22, `signal17.bp
 5. Preservation of the edges by removal, renaming and entry.
 6. `ThrowsIn` allows any depth inside the parent's element. That suits this bridge only, never a claim about the actual throw or the scope occurrence it resumes in.
 
+## Stage one, first stop: no compensation arises
+
+`Absence.lean` (elaborate it like `Resume.lean`; no `sorry`, axioms propext, Classical.choice, Quot.sound; base `3263e6232`, whose full build is green) proves for a program in which no element compensates (`Laws.Flow.Compensates`) and whose profile compensates no Error exit: no compensation run is stored, and no compensation and no Cancel raise is queued (`Free`). It holds after every committed start and input (`step_absent`) and at every state the closure relation reaches, whichever enabled unit runs (`reaches_absent`). Admission gives the profile half under `orderInvariant` (`Laws.Admission.Profile.standards_of_options`).
+
+It is one more property beside `WellFormed`, on the records every such property uses, and adds no obligation to a feature. It needed four facts that contracts forgot (`arriveThrow`, `PropagationOps.raise`, `compensate`, `failScope`), each a test the one caller makes. The compensation hooks close by contradiction, `RunsOps` is not built for it.
+
+What it does not say, found by the review before the proof was tried (`bare18.bpmn`): the frame every property passes through cannot see a queued readiness signal or a job's phase, and admits a begin that continues a compensation. So these stay separate obligations, each true in every state run (1.88 million states of programs without a compensating element, corpus under both schedules; each clause fails in the control over compensating programs):
+
+1. No readiness signal is queued. With no run stored, the hook that takes one can only fail.
+2. No occurrence and no queued begin continues a compensation. `MultiInstanceOps.begin` and `defer` know their own continuation.
+3. No job stands in the handler phase. `SubscriptionsOps.jobHandler` forgets the phase its caller has just matched.
+
+Records are retained in such programs too, so settle keeps completions, retention and their order.
+
 ## Next
 
-1. Stage one of K5b under the premise that no element of the program compensates (`∀ element ∈ program.elements, ¬ Compensates program element`), stated in the theorem, admission unchanged. The row takes the edges from the start with no group standing. The review's first stop comes first: that no run, handler continuation, handler job, queued compensation or pending resume arises, from the actual dispatch and not from the program alone. Three places begin compensation, `throwCompensation`, the Cancel End's raise in `arriveThrow` and `failExit`; the profile excludes the third under `orderInvariant` (`errorExitCompensation = compensatesContained`). `HookContract.arriveThrow` left the throw free, so a call with a made-up one queues a compensation in a program that has none; it now takes the Event's own record and throw, which `Step.eventEntry` reads from the program. `PropagationOps.raise`, `compensate` and `failScope`, and the clauses of `Proofs.Frame.OccursAlongside` they supply, now carry the test Propagation makes before each. The absence itself is a property beside `WellFormed` (`Proofs.Frame.StepAlongside`), whose compensation hooks close by contradiction (`Proofs.Step.CompensationKeeps`). Settle keeps completions, retention and their order: records are retained without any throw. Stage one says nothing about the cost of the open points above.
+1. Stage one of K5b under the premise that no element of the program compensates, stated in the theorem, admission unchanged: the three separate obligations above, where a use needs them; then the placement row, with the edges from the start and no group standing, filled completely on `SubscriptionsOps` as the price sample. Stage one says nothing about the cost of stage two.
 2. Stage two: the open points. The implication for an actual selection has three cases first: a passed Event Sub-Process with a handler of its own, a restored child (`marked.bpmn`) and a loop's group (`case-esp.bpmn`).
