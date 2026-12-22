@@ -42,10 +42,11 @@ def HandlerContext (program : Program) (s : State) (scope : ScopeOccurrenceId) :
     program.element? handler.header.id = some handler ∧ holder.occurrence = none ∧ holder.calledInstance = none ∧
     handler.isCompensationActivity = true ∧ ¬ EventSubProcess handler
 
-/-- **R** for one retained record, its handler named: an instance's record in its body's scope, one a boundary's handler
+/-- **R** for one retained record, its handler named: an instance's record in its own body's scope, where no other record stands, one a boundary's handler
 leaves in its context, or one handed up to a level its scope occurrence holds, at a process level to that of the occurrence's own process (`declaredAt`). -/
 def Placed (program : Program) (s : State) (record : Compensable) : Prop :=
   ∃ subject, program.element? record.subject = some subject ∧ (∀ id, record.handler = some id → id ∈ handlersOf subject) ∧
+    (BodyScope s record.scope → ∃ holder, s.scopeOf? record.scope = some holder ∧ holder.element = some record.subject) ∧
     (BodyScope s record.scope ∨ HandlerContext program s record.scope ∨
       ∃ holder level, s.scopeOf? record.scope = some holder ∧ HoldsLevel program holder level ∧
         HandedUp program level subject.header.parent ∧
@@ -158,7 +159,7 @@ theorem taken_handlersOf (listed : Listed program) {s : State} {thrower : Elemen
     {record : Compensable} (placed : Placed program s record) (seen : Seen program s thrower level held record.scope)
     {h : ElementId} (carries : record.handler = some h) :
     ∃ handler, program.element? h = some handler ∧ HandlersOf program thrower handler := by
-  obtain ⟨subject, found, lists, place⟩ := placed
+  obtain ⟨subject, found, lists, _, place⟩ := placed
   obtain ⟨notBody, notContext, process, sees⟩ := seen
   have inList := lists h carries
   obtain ⟨handler, foundHandler, isHandler, beside⟩ := listed.handlers record.subject subject found h inList
@@ -217,6 +218,41 @@ def KeptUnder (program : Program) (holder : ElementId) (holderHandler : Option E
         (holderHandler = none → ∀ element, program.element? holder = some element → handlersOf element = []) ∨
       holderHandler = none ∧ child.subject = holder)
 
+/-- **A loop's body groups its instances' records**: what a completing body finds retained in its own scope occurrence lies
+in the group it makes as `KeptUnder` asks. -/
+theorem body_kept {s : State} {record : Compensable} {child : CompensableChild} {holder : ScopeOccurrence} {subject : ElementId}
+    (placed : Placed program s record) (inBody : BodyScope s record.scope) (stands : s.scopeOf? record.scope = some holder)
+    (element : holder.element = some subject) (sameSubject : child.subject = record.subject)
+    (sameHandler : child.handler = record.handler) : KeptUnder program subject none child := by
+  obtain ⟨inner, found, lists, own, _⟩ := placed
+  obtain ⟨other, stands', same⟩ := own inBody
+  cases stands.symm.trans stands'
+  exact ⟨inner, sameSubject ▸ found, fun id carried => lists id (sameHandler ▸ carried),
+    .inr ⟨rfl, sameSubject.trans (Option.some.inj (same.symm.trans element))⟩⟩
+
+/-- **A Scope keeps what its interior handed up**: a record retained in the scope occurrence a completing Scope `subject`
+owns lies under it as `KeptUnder` asks, whether its handler or its group keeps it, where a group's subject names none. -/
+theorem scope_kept {s : State} {record : Compensable} {child : CompensableChild} {holder : ScopeOccurrence} {subject : ElementId}
+    {handler : Option ElementId} (placed : Placed program s record) (notBody : ¬ BodyScope s record.scope)
+    (stands : s.scopeOf? record.scope = some holder) (element : holder.element = some subject)
+    (owned : holder.occurrence.isSome = true) (uncalled : holder.calledInstance = none)
+    (bare : handler = none → ∀ element, program.element? subject = some element → handlersOf element = [])
+    (sameSubject : child.subject = record.subject) (sameHandler : child.handler = record.handler) :
+    KeptUnder program subject handler child := by
+  obtain ⟨inner, found, lists, _, place⟩ := placed
+  refine ⟨inner, sameSubject ▸ found, fun id carried => lists id (sameHandler ▸ carried), .inl ⟨?_, bare⟩⟩
+  rcases place with body | ⟨other, _, stands', _, _, unowned, _⟩ | ⟨other, level, stands', holds, handed, _⟩
+  · exact absurd body notBody
+  · cases stands.symm.trans stands'
+    rw [unowned] at owned; cases owned
+  · cases stands.symm.trans stands'
+    cases holds with
+    | root none_ => rw [none_] at element; cases element
+    | called isCalled => rw [uncalled] at isCalled; cases isCalled
+    | own own_ _ _ => cases own_.symm.trans element; exact handed
+    | context _ _ unowned => rw [unowned] at owned; cases owned
+    | group _ unowned => rw [unowned] at owned; cases owned
+
 /-- **A group keeps the throw's reach**: what reaches a level from where a group's subject lies also does from where a
 child kept directly under that group lies, so the nested run takes under the throw only what the law lets it. -/
 theorem group_handed {level : Option ElementId} {holder : ElementId} {element subject : Element} {child : CompensableChild}
@@ -247,7 +283,10 @@ theorem begun_placed (listed : Listed program) {s : State} {record begun : Compe
   obtain ⟨inner, foundInner, lists, place⟩ := kept
   obtain ⟨handler, foundHandler, isHandler, _⟩ := listed.handlers record.subject subject found h inList
   have name : handler.header.id = h := listed.named h handler foundHandler
-  refine ⟨inner, sameSubject ▸ foundInner, fun id same => lists id (sameHandler ▸ same), .inr (.inr ?_)⟩
+  refine ⟨inner, sameSubject ▸ foundInner, fun id same => lists id (sameHandler ▸ same), ?_, .inr (.inr ?_)⟩
+  · rintro ⟨other, id, _, atScope, owner, _⟩
+    cases stands.symm.trans atScope
+    rw [unowned] at owner; cases owner
   rcases place with ⟨handed, _⟩ | ⟨bare, _⟩
   · refine ⟨holder, some record.subject, stands, ?_, handed, fun none_ => nomatch none_⟩
     refine .context (handler := handler) (name ▸ element) (name ▸ foundHandler) unowned uncalled isHandler (.inl ?_)
