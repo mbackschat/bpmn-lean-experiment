@@ -15,7 +15,7 @@ A law field that quantifies over an argument Step's dispatch fixes claims more t
 | `enterBody`, `behaveBody` | `envelope`; `loop` is pinned | none needed: the hooks ignore the envelope |
 | `arriveGateway` | `header`, `payload` | none yet: `Laws.Flow.GatewayOf` ties them to the occurrence's element or its parked wait's target |
 | `instanceCompleted`, `instanceEnded` | `body` | the premise `occurrence.continuation = .multiInstance body` |
-| `openBegun`, `evaluateBegun`, `evaluateTaken`, `behaveActivity`, `cancelled`, `processListen` | `boundaries`, `opened`, `writes`, `inputs`, `occurrence`, `event` | open: one by one, where the placement invariant needs them; `openBegun` does (reason C's fills), and so do `behaveSubProcess` and `standBefore` |
+| `openBegun`, `evaluateBegun`, `evaluateTaken`, `behaveActivity`, `cancelled`, `processListen` | `boundaries`, `opened`, `writes`, `inputs`, `occurrence`, `event` | open: one by one, where the placement invariant needs them; `openBegun` does (reason C's fills), and so does `behaveSubProcess` |
 
 `instanceCompleted` covers only `.counted`. That is no gap: Step also calls it with `.interrupted` but discards that result's state (`Step.continueAfter`).
 
@@ -25,7 +25,9 @@ A law field that quantifies over an argument Step's dispatch fixes claims more t
 
 ### Fields whose caller picks the scope
 
-`openBegun`, `behaveSubProcess` and `standBefore` take a scope occurrence their premises let be a loop's body scope (fourth external review, 2026-12-22, by substitution for the first two; `standBefore` by reading). Step can supply the exclusion for the first two, since `Step.entryOf` reaches `scopeEntry` only where `bodyLoop?` finds no loop. It cannot for `standBefore`, which Propagation and Subscriptions call as well, with an element and a scope no premise relates, so the placement invariant (`NestedInv`) fails there as the field is written, with or without the question of body scopes. Open: whether the place-work fields take a placement premise the calling features owe, after a count of those call sites.
+`openBegun` and `behaveSubProcess` take a scope occurrence their premises let be a loop's body scope (fourth external review, 2026-12-22, by substitution). Step can supply the exclusion, since `Step.entryOf` reaches `scopeEntry` only where `bodyLoop?` finds no loop; excluding body scopes everywhere stays open, since other features place work too.
+
+`standBefore` takes any element and any standing scope occurrence, and needs no premise for that: `Feature.Flow.openJob` refuses an element the scope occurrence does not declare (`job-unplaced`), and `Laws.Flow.standBefore_keeps` hands the declaration a successful call shows to `FlowOps.openBefore`. The root first called the placement invariant broken there, from the contract alone and without reading the function; the review corrected it. The declaration gives neither the Call a called root is bound to nor the exclusion of body scopes. Its call sites are seven: three in Step, one in Subscriptions for a marked Event Sub-Process, one each in Subscriptions and Propagation for a boundary's job, and `Registry.standCalled` for a called process's start; admission refuses the last three today (`job.asynchronous.boundary`, `job.asynchronous.calledStart`).
 
 ## Feature operation records
 
