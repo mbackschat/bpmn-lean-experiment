@@ -31,6 +31,37 @@ Each argument a field's statement leaves free, varied by hand (C15), at `b609b00
 | `behaveSubProcess` | the occurrence stands, is of the element role and entered the scope occurrence | `entry.inner` names a reservation of any element: `InnerPlaced` gives its scope occurrence, not its start, so the begin it queues may name another element's reservation. Its one producer is `Subscriptions.fireEventStart`, whose item is that start (`StartsPlaced`) |
 | `rollBack` | the host offers the boundary, ordinary in the state searched | the state searched is any that keeps the invariant with the same scope occurrences, so the invariant itself must rule out an ordinary host that lies as `self` |
 
+## The clause, run on models
+
+Candidate: work of an element lies in a scope occurrence of that same element (no called root) only if the scope occurrence is unowned or its owner continues elsewhere than by its flows, and an occurrence or queued begin that continues by its flows never does.
+
+False as stated, found by the checker and by the review on the same day: a compensation handler with `asyncBefore` waits as a job in its own context, and its anchor continues by its flows, unbegun and, once it runs, begun (`compensation-event-subprocess-async-before`, two scenarios under two profiles). With "and its element lists an outgoing flow" added, no violation in 1,892 generated program variants (38,374 commands) and 4,341 corpus programs (7,531 commands); the control without the exceptions fails.
+
+That does not make it provable over the fields. The review names fields that lose what their caller knows: `SubscriptionsOps.jobBegin` the job's phase, `ScopesOps.begin` and `PropagationOps.begin` a strict placement (`Linked` is reflexive), and `HookContract.raise` the tie between a raise's origin and the scope occurrence it searches from.
+
+## The inventory
+
+Every field of a law record whose statement places work or takes work that was placed, read from the records' text (63 fields). Repairing them one at a time is stopped: each round found the next.
+
+| Record | Fields | Names |
+|---|---|---|
+| `RunsOps` | 8 | `triggered`, `enter`, `entered`, `fresh`, `occur`, `raise`, `begin`, `stand` |
+| `FlowOps` | 4 | `emit`, `openBefore`, `openAfter`, `openFinish` |
+| `ListenersOps` | 2 | `raise`, `raiseTaken` |
+| `MultiInstanceOps` | 4 | `stage`, `enter`, `begin`, `defer` |
+| `PropagationOps` | 7 | `raise`, `fire`, `compensate`, `failScope`, `begin`, `occur`, `rollBack` |
+| `ScopesOps` | 2 | `enter`, `begin` |
+| `HookContract` | 2 | `raise`, `compensate` |
+| `BodyPhases` | 4 | `fireUntimed`, `resumable`, `raisable`, `reserve` |
+| `WaitingHooks` | 1 | `written` |
+| `SubscriptionsOps` | 23 | `fire`, `subscribeTimer`, `subscribeMessage`, `subscribeSignal`, `subscribeConditional`, `follow`, `subscribed`, `reopenComplete`, `occur`, `insideBegin`, `insideStand`, `closeBegin`, `reopenBegin`, `bareBegin`, `jobRelease`, `jobBegin`, `jobHandler`, `jobOccur`, `reopenCancel`, `closeCancelBegin`, `reopenCancelBegin`, `schedule`, `deliver` |
+| `WorkOps` | 6 | `raise`, `enter`, `openTimeout`, `followTimeout`, `enterCalled`, `begin` |
+
 ## Next
 
-The clause that rules out `self` is stated over records, not over `scopeRole`: `MultiInstance.enterInstances` enters the iterations before `setRun` lists them, so between the two an iteration's role reads ordinary, and a clause over the role is false of `MultiInstanceOps.enter`. Candidate: a scope occurrence lies in its parent as the parent's own element only if no occurrence owns it (an iteration, a handler's context) or its owner continues into a body or a compensation run. The same for occurrences and pending reservations: one that continues by its flows never lies as `self`. It is substituted into every law field at a reached state before it is proposed.
+One decision over the whole inventory instead of a repair per finding:
+
+1. The placement row states one clause for each form work waits in: scope occurrence, occurrence, queued token, queued begin, pending reservation, open item, queued raise.
+2. For each field, the local evidence its own caller has, or the word that it has none. A field without local evidence stops the row.
+3. The row is priced on `SubscriptionsOps`, the record with the most fields, filled completely, before any other record is touched.
+4. The alternative, the same facts proved only for the calls the registered hooks make, is priced beside it on the same record.
