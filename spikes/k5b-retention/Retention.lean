@@ -4,6 +4,7 @@ import Kernel.Laws.IL.Types
 import Kernel.Laws.Compensation
 import Kernel.Laws.State.RemovalKeeps
 import Kernel.Laws.State.Enter
+import Kernel.Proofs.Compensation.Compacts
 
 /-! Scratch: what a compensation record's place must say (R), what a throw sees (V), and that both give `HandlersOf`. -/
 
@@ -1462,5 +1463,162 @@ theorem Retention.dropWithin (scope : ScopeOccurrenceId) (kept : Retention ctx.p
     (Laws.State.dropScopes_runMap _ _ ▸ inside)).1
 
 end Hooks
+
+/-! ## Retention across the commit -/
+
+section Commit
+
+open Kernel.Step (orderJournal RunLog)
+open Kernel.Laws.Step
+open Kernel.Laws.State (RecordTabled renameCompensable_eq renameChild_eq renameRecords_eq)
+
+/-- The scope occurrence `moved` of `t` is `scope` of `s` under another key: what R reads of it is the same. -/
+structure MovedAt (program : Program) (s t : State) (scope moved : ScopeOccurrenceId) (holder now : ScopeOccurrence) : Prop where
+  was : s.scopeOf? scope = some holder
+  stands : t.scopeOf? moved = some now
+  element : now.element = holder.element
+  occurrence : now.occurrence.isSome = holder.occurrence.isSome
+  called : now.calledInstance.isSome = holder.calledInstance.isSome
+  body : BodyScope t moved ↔ BodyScope s scope
+  declared : declaredAt program t moved = declaredAt program s scope
+
+theorem HoldsLevel.moved {holder now : ScopeOccurrence} {level : Option ElementId} (element : now.element = holder.element)
+    (occurrence : now.occurrence.isSome = holder.occurrence.isSome)
+    (called : now.calledInstance.isSome = holder.calledInstance.isSome) (holds : HoldsLevel program holder level) :
+    HoldsLevel program now level := by
+  have unowned : holder.occurrence = none → now.occurrence = none := fun none_ => by
+    rw [none_] at occurrence; exact Option.isNone_iff_eq_none.mp (by simpa using occurrence)
+  have uncalled : holder.calledInstance = none → now.calledInstance = none := fun none_ => by
+    rw [none_] at called; exact Option.isNone_iff_eq_none.mp (by simpa using called)
+  cases holds with
+  | root none_ => exact .root (element.trans none_)
+  | called is => exact .called (called.trans is)
+  | own named calledNone owned => exact .own (element.trans named) (uncalled calledNone) (occurrence.trans owned)
+  | context named found none_ calledNone handler subject =>
+    exact .context (element.trans named) found (unowned none_) (uncalled calledNone) handler subject
+  | group named none_ calledNone plain => exact .group (element.trans named) (unowned none_) (uncalled calledNone) plain
+
+/-- A record moved with its scope occurrence keeps its place. -/
+theorem MovedAt.placed {s t : State} {record next : Compensable} {holder now : ScopeOccurrence}
+    (moved : MovedAt program s t record.scope next.scope holder now) (subject : next.subject = record.subject)
+    (handler : next.handler = record.handler) (placed : Placed program s record) : Placed program t next := by
+  obtain ⟨element, found, lists, own, place⟩ := placed
+  refine ⟨element, subject ▸ found, fun id carries => lists id (handler ▸ carries), fun isBody => ?_, ?_⟩
+  · obtain ⟨other, at_, named⟩ := own (moved.body.mp isBody)
+    cases moved.was.symm.trans at_
+    exact ⟨now, moved.stands, moved.element.trans (named.trans (congrArg some subject.symm))⟩
+  · rcases place with isBody | ⟨other, carrier, at_, named, element_, unowned, uncalled, marked, plain⟩ |
+      ⟨other, level, at_, holds, handed, process⟩
+    · exact .inl (moved.body.mpr isBody)
+    · cases moved.was.symm.trans at_
+      refine .inr (.inl ⟨now, carrier, moved.stands, moved.element.trans named, element_, ?_, ?_, marked, plain⟩)
+      · have := moved.occurrence; rw [unowned] at this; exact Option.isNone_iff_eq_none.mp (by simpa using this)
+      · have := moved.called; rw [uncalled] at this; exact Option.isNone_iff_eq_none.mp (by simpa using this)
+    · cases moved.was.symm.trans at_
+      exact .inr (.inr ⟨now, level, moved.stands, holds.moved moved.element moved.occurrence moved.called, handed,
+        fun none_ => by rw [moved.declared]; exact process none_⟩)
+
+/-- A renaming that keeps a record's kept positions apart keeps it `Kept`. -/
+theorem kept_rename {r : Issue → Issue} {record : Compensable}
+    (apart : ∀ a b, a ∈ record.children → b ∈ record.children → r a = r b → a = b) (kept : Kept program record) :
+    Kept program (renameCompensable r record) := by
+  obtain ⟨⟨subject, found, lists⟩, forest, _⟩ := kept
+  have values : ∀ child, child ∈ (renameCompensable r record).children.values ↔
+      ∃ old ∈ record.children.values, renameChild r old = child := fun child => by
+    rw [renameCompensable_eq, renameRecords_eq,
+      (Proofs.Compensation.values_rekey_perm (f := renameChild r) apart).mem_iff, List.mem_map]
+  have subject_ : (renameCompensable r record).subject = record.subject := by rw [renameCompensable_eq]
+  have handler_ : (renameCompensable r record).handler = record.handler := by rw [renameCompensable_eq]
+  refine ⟨⟨subject, subject_ ▸ found, fun id carries => lists id (handler_ ▸ carries)⟩, fun child inside => ?_, ?_⟩
+  · obtain ⟨old, member, rfl⟩ := (values child).mp inside
+    rw [subject_, handler_]
+    refine ⟨fun direct => ?_, fun deeper => ?_⟩
+    · exact ((forest old member).1 (by simpa [renameChild_eq] using direct)).congr
+        (by rw [renameChild_eq]) (by rw [renameChild_eq])
+    · obtain ⟨holder, ⟨holderIn, within⟩, lies⟩ := (forest old member).2 (by
+        intro none_; exact deeper (by simp [renameChild_eq, none_]))
+      refine ⟨renameChild r holder, ⟨(values _).mpr ⟨holder, holderIn, rfl⟩, by simp [renameChild_eq, within]⟩, ?_⟩
+      have same : (renameChild r holder).subject = holder.subject ∧ (renameChild r holder).handler = holder.handler := by
+        rw [renameChild_eq]; exact ⟨rfl, rfl⟩
+      rw [same.1, same.2]
+      exact lies.congr (by rw [renameChild_eq]) (by rw [renameChild_eq])
+  · intro k value held
+    rw [renameCompensable_eq] at held
+    obtain ⟨old, was, found', named, rfl⟩ := Laws.State.renameRecords_of held
+    rw [renameChild_eq]
+    exact (congrArg r (‹Laws.State.Keyed.KeyedOn _ _› old was found')).trans named
+
+/-- **The commit keeps `Retention`** (`Step.orderJournal`): every scope occurrence, its owner, its instance slot and the
+records in it move together under the commit's renaming. -/
+theorem Retention.commit {schedule : BranchSchedule} {start state after : State} {log : RunLog}
+    (formed : Laws.State.WellFormed program state) (counted : Laws.State.CountersFrom start state)
+    (batches : state.batchSignals = [] ∧ state.batchTokens = [] ∧ state.batchIntents = [])
+    (kept : Retention program state) (made : orderJournal schedule start (.ok (state, log)) = .ok after) :
+    Retention program after := by
+  have ran := orderJournal_spec formed counted batches made
+  have moved := ordered_moved (schedule := schedule) (log := log) formed counted batches
+  have facts := ordered_facts log formed counted batches
+  have counted' := facts.counted
+  have childrenApart : ∀ record, RecordTabled state record → ∀ a b, a ∈ record.children → b ∈ record.children →
+      commitRenaming schedule start log (ordered log state) a = commitRenaming schedule start log (ordered log state) b →
+      a = b := fun record tabled a b aIn bIn same => by
+    obtain ⟨x, xFound⟩ := Proofs.Compensation.getElem?_of_mem aIn
+    obtain ⟨y, yFound⟩ := Proofs.Compensation.getElem?_of_mem bIn
+    exact position_apart counted' (tabled.2.2.2 a x xFound).1 (tabled.2.2.2 b y yFound).1 same
+  have tabled := formed.covered.records
+  refine ⟨fun record inside => ?_, fun run inside record waits => ?_⟩
+  · obtain ⟨k, found⟩ := Laws.State.Keyed.mem_values_iff.mp inside
+    obtain ⟨old, was, oldFound, _, rfl⟩ := compact_retained_of ran moved found
+    have oldFound : state.slots.compensation.retained[old]? = some was := oldFound
+    have good := kept.retained was (Laws.State.Keyed.mem_values_iff.mpr ⟨old, oldFound⟩)
+    refine ⟨?_, kept_rename (childrenApart was (tabled.retained old was oldFound).2) good.2⟩
+    obtain ⟨holder, holderIn, named⟩ := List.mem_map.mp good.1.stands
+    have nowIn := compact_scopeRecord_mem ran (Laws.State.scopeList_nodup formed.distinct.scopesKeyed)
+      (standing_apart counted' facts.rooted facts.issued) (show holder ∈ (ordered log state).scopes from holderIn)
+    have holderAt : state.scopeOf? was.scope = some holder := named ▸ Laws.State.scopeOf?_of_mem formed.distinct.scopesKeyed holderIn
+    have nowAt := Laws.State.scopeOf?_of_mem (compact_scopesKeyed ran formed.distinct.scopesKeyed) nowIn
+    have apart := occurrences_apart (schedule := schedule) (log := log) counted' facts.issued facts.owned facts.rooted
+      formed.owned.occurrenceKeys formed.distinct.occurrencesKeyed
+    -- The owner moves with the scope occurrence and keeps its role.
+    have owner : ∀ id, holder.occurrence = some id → ∃ before now, state.occurrence? id = some before ∧
+        after.occurrence? (renameId (commitRenaming schedule start log (ordered log state)) id) = some now ∧ now.role = before.role := by
+      intro id owns
+      obtain ⟨before, beforeIn, rfl, _⟩ := formed.owned.scopeOwners holder holderIn id owns
+      obtain ⟨now, nowIn, renamed⟩ := compact_occurrence_mem ran apart (show before ∈ (ordered log state).occurrences from beforeIn)
+      refine ⟨before, now, Laws.State.occurrence?_of_mem formed.distinct.occurrencesKeyed beforeIn, ?_, renamed.role⟩
+      rw [← renamed.id]
+      exact Laws.State.occurrence?_of_mem (compact_occurrencesKeyed ran formed.distinct.occurrencesKeyed) nowIn
+    refine MovedAt.placed (s := state) (record := was) (holder := holder)
+      (now := Laws.State.renamedScope (commitRenaming schedule start log (ordered log state)) holder)
+      ⟨holderAt, ?_, rfl, by simp only [Option.isSome_map], by simp only [Option.isSome_map], ?_, ?_⟩
+      (by rw [renameCompensable_eq]) (by rw [renameCompensable_eq]) good.1
+    · rw [renameCompensable_eq, ← named]; exact nowAt
+    · rw [renameCompensable_eq]
+      simp only [BodyScope]
+      rw [← named, nowAt, named, holderAt]
+      constructor
+      · rintro ⟨_, id', body, same, owns, there, role⟩
+        cases same
+        obtain ⟨id, isOwner, rfl⟩ := Option.map_eq_some_iff.mp owns
+        obtain ⟨before, now, beforeAt, nowAt', sameRole⟩ := owner id isOwner
+        cases nowAt'.symm.trans there
+        exact ⟨holder, id, before, rfl, isOwner, beforeAt, sameRole ▸ role⟩
+      · rintro ⟨_, id, body, same, isOwner, there, role⟩
+        cases same
+        obtain ⟨before, now, beforeAt, nowAt', sameRole⟩ := owner id isOwner
+        cases beforeAt.symm.trans there
+        exact ⟨_, _, now, rfl, by simp only [isOwner, Option.map_some], nowAt', sameRole ▸ role⟩
+    · rw [renameCompensable_eq, ← named]
+      exact childrenOf_renamed (s := state) (Laws.State.scopeOf?_of_mem formed.distinct.scopesKeyed holderIn) nowAt rfl
+        (by simp only [Option.isSome_map])
+        (compact_instanceAt ran counted' facts.issued facts.rooted formed.instancesStand (List.mem_map_of_mem holderIn))
+  · obtain ⟨old, oldIn, rfl⟩ := compact_runs_of ran moved inside
+    have oldIn : old ∈ state.slots.compensation.runs := oldIn
+    obtain ⟨k, found⟩ := Laws.State.Keyed.mem_values_iff.mp waits
+    obtain ⟨at_, was, wasFound, _, rfl⟩ := Laws.State.renameRecords_of found
+    exact kept_rename (childrenApart was (tabled.pending old oldIn at_ was wasFound).2)
+      (kept.pending old oldIn was (Laws.State.Keyed.mem_values_iff.mpr ⟨at_, wasFound⟩))
+
+end Commit
 
 end K5b.Retention
