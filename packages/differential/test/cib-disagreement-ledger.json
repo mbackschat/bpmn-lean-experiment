@@ -530,6 +530,13 @@
     ]
   },
   {
+    "evidence": "scenarios/open-rows/compensation-event-subprocess-nesting/handler-beside-its-subject.cibseven-evidence.json",
+    "firstDifference": "trace[0].outcome",
+    "owners": [
+      "CIB-EXT-0075"
+    ]
+  },
+  {
     "evidence": "scenarios/open-rows/compensation-event-subprocess-nesting/outer-rethrows-everything.cibseven-evidence.json",
     "firstDifference": "trace[12].openWaits.length",
     "owners": [
@@ -769,6 +776,13 @@
     "firstDifference": "trace[4].variables.length",
     "owners": [
       "CIB-LIM-0050"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/compensation-order-and-multiplicity/shared-handler.cibseven-evidence.json",
+    "firstDifference": "trace[6].openWaits.length",
+    "owners": [
+      "CIB-DEV-0011"
     ]
   },
   {
