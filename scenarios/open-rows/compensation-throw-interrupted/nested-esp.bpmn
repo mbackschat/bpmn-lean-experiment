@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" id="Definitions_NestedEsp" targetNamespace="urn:bpmn-lean:scenarios:compensation-throw-interrupted">
+  <bpmn:error id="Error_Fail" errorCode="FAIL" />
+  <bpmn:error id="Error_Fail2" errorCode="FAIL2" />
+  <bpmn:process id="Process_NestedEsp" isExecutable="true">
+    <bpmn:startEvent id="StartEvent_Start" />
+    <bpmn:userTask id="UserTask_Task" />
+    <bpmn:boundaryEvent id="Boundary_CompensateTask" attachedToRef="UserTask_Task">
+      <bpmn:compensateEventDefinition id="CompensateDefinition_Task" />
+    </bpmn:boundaryEvent>
+    <bpmn:userTask id="UserTask_UndoTask" isForCompensation="true" />
+    <bpmn:userTask id="UserTask_Fail" />
+    <bpmn:endEvent id="EndEvent_Fail">
+      <bpmn:errorEventDefinition id="ErrorDefinition_Fail" errorRef="Error_Fail" />
+    </bpmn:endEvent>
+    <bpmn:subProcess id="EventSubProcess_E" triggeredByEvent="true">
+      <bpmn:startEvent id="StartEvent_E" isInterrupting="true">
+        <bpmn:errorEventDefinition id="ErrorDefinition_E" errorRef="Error_Fail" />
+      </bpmn:startEvent>
+      <bpmn:parallelGateway id="Gateway_EFork" />
+      <bpmn:intermediateThrowEvent id="IntermediateThrow_InE">
+        <bpmn:compensateEventDefinition id="CompensateDefinition_InE" />
+      </bpmn:intermediateThrowEvent>
+      <bpmn:endEvent id="EndEvent_ThrowDone" />
+      <bpmn:userTask id="UserTask_Fail2" />
+      <bpmn:endEvent id="EndEvent_Fail2">
+        <bpmn:errorEventDefinition id="ErrorDefinition_Fail2" errorRef="Error_Fail2" />
+      </bpmn:endEvent>
+      <bpmn:subProcess id="EventSubProcess_E2" triggeredByEvent="true">
+        <bpmn:startEvent id="StartEvent_E2" isInterrupting="true">
+          <bpmn:errorEventDefinition id="ErrorDefinition_E2" errorRef="Error_Fail2" />
+        </bpmn:startEvent>
+        <bpmn:userTask id="UserTask_Handled" />
+        <bpmn:endEvent id="EndEvent_E2" />
+        <bpmn:sequenceFlow id="Flow_E2_Handled" sourceRef="StartEvent_E2" targetRef="UserTask_Handled" />
+        <bpmn:sequenceFlow id="Flow_Handled_E2End" sourceRef="UserTask_Handled" targetRef="EndEvent_E2" />
+      </bpmn:subProcess>
+      <bpmn:sequenceFlow id="Flow_E_Fork" sourceRef="StartEvent_E" targetRef="Gateway_EFork" />
+      <bpmn:sequenceFlow id="Flow_EFork_Throw" sourceRef="Gateway_EFork" targetRef="IntermediateThrow_InE" />
+      <bpmn:sequenceFlow id="Flow_Throw_Done" sourceRef="IntermediateThrow_InE" targetRef="EndEvent_ThrowDone" />
+      <bpmn:sequenceFlow id="Flow_EFork_Fail2" sourceRef="Gateway_EFork" targetRef="UserTask_Fail2" />
+      <bpmn:sequenceFlow id="Flow_Fail2_End" sourceRef="UserTask_Fail2" targetRef="EndEvent_Fail2" />
+    </bpmn:subProcess>
+    <bpmn:sequenceFlow id="Flow_Start_Task" sourceRef="StartEvent_Start" targetRef="UserTask_Task" />
+    <bpmn:sequenceFlow id="Flow_Task_Fail" sourceRef="UserTask_Task" targetRef="UserTask_Fail" />
+    <bpmn:sequenceFlow id="Flow_Fail_End" sourceRef="UserTask_Fail" targetRef="EndEvent_Fail" />
+    <bpmn:association id="Association_CompensateTask" associationDirection="One" sourceRef="Boundary_CompensateTask" targetRef="UserTask_UndoTask" />
+  </bpmn:process>
+</bpmn:definitions>

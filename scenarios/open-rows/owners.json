@@ -147,6 +147,9 @@
   "compensation-targeting": [
     "PC-COMPENSATION-02"
   ],
+  "compensation-throw-interrupted": [
+    "PC-COMPENSATION-02"
+  ],
   "condition-expression-routing": [
     "PC-DATA-07",
     "PC-DATA-08",
