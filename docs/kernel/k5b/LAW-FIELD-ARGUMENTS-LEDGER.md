@@ -15,13 +15,17 @@ A law field that quantifies over an argument Step's dispatch fixes claims more t
 | `enterBody`, `behaveBody` | `envelope`; `loop` is pinned | none needed: the hooks ignore the envelope |
 | `arriveGateway` | `header`, `payload` | none yet: `Laws.Flow.GatewayOf` ties them to the occurrence's element or its parked wait's target |
 | `instanceCompleted`, `instanceEnded` | `body` | the premise `occurrence.continuation = .multiInstance body` |
-| `openBegun`, `evaluateBegun`, `evaluateTaken`, `behaveActivity`, `cancelled`, `processListen` | `boundaries`, `opened`, `writes`, `inputs`, `occurrence`, `event` | open: one by one, where the placement invariant needs them; `openBegun` does (reason C's fills) |
+| `openBegun`, `evaluateBegun`, `evaluateTaken`, `behaveActivity`, `cancelled`, `processListen` | `boundaries`, `opened`, `writes`, `inputs`, `occurrence`, `event` | open: one by one, where the placement invariant needs them; `openBegun` does (reason C's fills), and so do `behaveSubProcess` and `standBefore` |
 
 `instanceCompleted` covers only `.counted`. That is no gap: Step also calls it with `.interrupted` but discards that result's state (`Step.continueAfter`).
 
 ### The context's own functions
 
 `ctx` carries functions Step chooses, and no premise says which. On an admitted program and one reached state, the review replaced only `ctx.eventStart` with a function that calls a Transaction an Event Sub-Process: the same `compensate` call then took a process-level record and queued its handler below the Transaction. Every premise of the field still held. So visibility (V) needs a coherence premise for `eventStart` and `scopeRole`. Step owns `scopeRole` and takes `eventStart` from the registry; whether stating it there costs no other feature anything is open.
+
+### Fields whose caller picks the scope
+
+`openBegun`, `behaveSubProcess` and `standBefore` take a scope occurrence their premises let be a loop's body scope (fourth external review, 2026-12-22, by substitution for the first two; `standBefore` by reading). Step can supply the exclusion for the first two, since `Step.entryOf` reaches `scopeEntry` only where `bodyLoop?` finds no loop. It cannot for `standBefore`, which Propagation and Subscriptions call as well, with an element and a scope no premise relates, so the placement invariant (`NestedInv`) fails there as the field is written, with or without the question of body scopes. Open: whether the place-work fields take a placement premise the calling features owe, after a count of those call sites.
 
 ## Feature operation records
 
