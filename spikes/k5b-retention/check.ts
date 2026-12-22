@@ -1,5 +1,9 @@
 // Evaluates `Placed` (R) at every hook boundary and `Seen` (V) at every Compensation dispatch, as Retention.lean states
-// them: each function below is the definition of its name. The program is admitted exactly as the reader made it.
+// them: each function below is the definition of its name. Each program is run as the reader made it and, counted apart,
+// with `interruptedScopeEnd = completed`.
+// Arguments are folders of models, whose user tasks are completed and timers fired in every order up to BUDGET commands.
+// CORPUS=1 replays the repository's own scenarios with their stimuli instead: timers, deliveries, effects, called
+// processes; each is read under its own profile and under `bpmn-2.0.2`, whose schedule is `orderInvariant`.
 // `kept` is the fact R needs of the records a record keeps as children, in retained records and in runs: each lies under
 // its holder's subject, as HandedUp says, or is an instance of its holder's loop group.
 // Controls, each of which must fail: WITHOUT=context drops HandlerContext from both, WITHOUT=mark reads it from the mark
@@ -9,13 +13,18 @@
 import fs from "node:fs"; import path from "node:path"; import {createHash} from "node:crypto";
 const here="/private/tmp/claude-501/s/905839234664/scratchpad/a2/"; const kd=here+"rev5/"+(process.env.KD??"kd")+"/"; const without=process.env.WITHOUT??""; const corrupt=process.env.CORRUPT??"";
 const {programFromJson,stimuliFromJson}=await import(kd+"run.js"); const {step}=await import(kd+"step.js"); const {hooks}=await import(kd+"registry.js"); const {admit}=await import(kd+"admission-registry.js"); const {orderedValues,orderedGet}=await import(kd+"state/map.js"); const {compareScopeOccurrenceId}=await import(kd+"state/key.js"); const {referenceJson}=await import(kd+"run/wire.js"); const {visibleScopes}=await import(kd+"feature/compensation.js"); const {scopeRole}=await import(kd+"hooks.js"); const {hostView}=await import(kd+"host.js");
-const {readSourceFor}=await import(here+"cibprobe/packages/differential/test/scenario-discovery.ts");
+const {readSourceFor,discoverScenarios}=await import(here+"cibprobe/packages/differential/test/scenario-discovery.ts");
 type Id=string|null; const J=(v:any):string=>JSON.stringify(v,(_k,x)=>typeof x==="bigint"?String(x):x!==null&&typeof x==="object"&&!Array.isArray(x)?Object.fromEntries(Object.entries(x).sort(([a],[b])=>a<b?-1:1)):x);
 const count=new Map<string,number>(); const add=(k:string)=>count.set(k,(count.get(k)??0)+1); const bad=new Map<string,Set<string>>(); const fail=(k:string,f:string)=>{add("VIOLATION "+k);(bad.get(k)??bad.set(k,new Set()).get(k)!).add(f);};
-const variants:any[]=[{},{interruptedScopeEnd:"completed"}];
-for(const d of process.argv.slice(2)) for(const f of fs.readdirSync(d).filter(x=>x.endsWith(".bpmn")).sort()){
-  const b=fs.readFileSync(path.join(d,f)); const r:any=await readSourceFor("scenarios/scratch/x.scenario.json",{id:"x",relativePath:"scenarios/scratch/x.bpmn",sha256:createHash("sha256").update(b).digest("hex"),sourceOverlay:null},"bpmn-2.0.2",b); if(r.kind==="refused"){add("refused by the reader");continue;}
-  for(const v of variants){ const pj=JSON.parse(JSON.stringify(r.program)); Object.assign(pj.options,v); const p=programFromJson(pj,"p"); if(admit(p)!==null){add("refused at admission");continue;} add(Object.keys(v).length===0?"programs admitted, as the reader made them":"programs admitted, with interruptedScopeEnd = completed");
+const named=(v:any)=>Object.keys(v).length===0?"as the reader made them":"with "+Object.entries(v).map(([k,x])=>`${k} = ${x}`).join(", ");
+async function* sources():AsyncGenerator<{f:string,program:any,stimuli:any[]|null,variants:any[]}>{
+  if(process.env.CORPUS) for(const c of await discoverScenarios()){ if(c.kind!=="scenario"){add("population scenarios skipped");continue;} const d=c.document;
+    for(const profile of new Set([d.profile,"bpmn-2.0.2"])){ const r:any=await readSourceFor(c.relativePath,d.bpmn,profile).catch((e:any)=>({kind:"refused",e})); if(r.kind==="refused"){add("refused by the reader");continue;} add("corpus programs read, branchSchedule "+r.program.options.branchSchedule); yield {f:c.relativePath,program:r.program,stimuli:stimuliFromJson(d,"s").map((x:any)=>x[1]),variants:[{}]}; } }
+  for(const d of process.argv.slice(2)) for(const f of fs.readdirSync(d).filter(x=>x.endsWith(".bpmn")).sort()){
+    const b=fs.readFileSync(path.join(d,f)); const r:any=await readSourceFor("scenarios/scratch/x.scenario.json",{id:"x",relativePath:"scenarios/scratch/x.bpmn",sha256:createHash("sha256").update(b).digest("hex"),sourceOverlay:null},"bpmn-2.0.2",b); if(r.kind==="refused"){add("refused by the reader");continue;}
+    yield {f,program:r.program,stimuli:null,variants:[{},{interruptedScopeEnd:"completed"}]}; } }
+for await(const {f,program,stimuli,variants} of sources()){
+  for(const v of variants){ if(Object.keys(v).length>0&&Object.entries(v).every(([k,x])=>program.options[k]===x)) continue; const pj=JSON.parse(JSON.stringify(program)); Object.assign(pj.options,v); const p=programFromJson(pj,"p"); if(admit(p)!==null){add("refused at admission");continue;} add("programs admitted, "+named(v));
     const el=new Map<string,any>(pj.elements.map((e:any)=>{const x=Object.values(e)[0] as any;return [x.header.id,x];}));
     const programScope=new Set<string>(pj.elements.filter((e:any)=>Object.keys(e)[0]==="scope").map((e:any)=>(Object.values(e)[0] as any).header.id));
     const parent=(i:string):Id=>el.get(i).header.parent??null; const env=(i:string)=>el.get(i)?.payload?.envelope; const handlersOf=(i:string):string[]=>env(i)?.compensationHandlers??[];
@@ -66,6 +75,8 @@ for(const d of process.argv.slice(2)) for(const f of fs.readdirSync(d).filter(x=
         if(holds(h).some(l=>l===up&&(l!==null||processOf(E)===V.declaredProcess(h)))) add("C: at the level of its parent"); else if(V.handlerContext(h)) add("C: in a handler context"); else fail("C: the completed work stands elsewhere",f); } };
     const w:any={}; for(const [k,fn] of Object.entries(hooks as any)) w[k]=typeof fn==="function"?(...a:any[])=>{ const was=at; at="input of "+k; a.forEach(placed); if(k==="compensate") seen(a[0],a[1],a[3],a[6]); const q=(fn as any)(...a); if(k==="completed"&&q?.ok) completes(a[1],a[2],q.value); at="result of "+k; if(q?.ok) (Array.isArray(q.value)?q.value:[q.value]).forEach(placed); at=was; return q; }:fn;
     let budget=Number(process.env.BUDGET??40); const go=(s:any,st:any,depth:number)=>{ if(budget--<=0) return; const o=step(w,p,s,stimuliFromJson({stimuli:[st]},"s")[0][1]); if(!o.ok){add("commands refused");return;} add("commands"); placed(o.value); if(depth>11) return;
+      for(const wt of hostView(p,o.value).openWaits){ if(wt.view.deadlineMs===null) continue; add("timers fired"); go(o.value,{kind:"timerFire",commandId:"t",occurrence:referenceJson(wt.id),logicalTimeMs:Number(wt.view.deadlineMs)},depth+1); }
       for(const wt of hostView(p,o.value).openWaits){ if(wt.view.input!=="command"&&wt.view.userTask===null) continue; go(o.value,{kind:"command",commandId:"c",occurrence:referenceJson(wt.id),action:{kind:"completeUserTask",values:[]}},depth+1); } };
+    if(stimuli!==null){ let s:any=null; for(const input of stimuli){ const o=step(w,p,s,input); if(!o.ok){add("commands refused, "+p.options.branchSchedule);continue;} add("commands, "+p.options.branchSchedule); s=o.value; placed(s); } continue; }
     go(null,{kind:"start",commandId:"s",instanceId:"I",variables:[{name:"items",value:{kind:"stringList",value:["a","b"]}}]},0); } }
 const total=[...bad.values()].reduce((a,x)=>a+x.size,0); console.log(total===0?"VERDICT holds":`VERDICT fails in ${new Set([...bad.values()].flatMap(x=>[...x])).size} models`); for(const [k,n] of [...count].sort()) console.log("  "+k+": "+n+(k.startsWith("VIOLATION")?"  e.g. "+[...bad.get(k.slice(10))!].slice(0,2):""));

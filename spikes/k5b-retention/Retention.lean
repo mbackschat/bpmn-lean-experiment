@@ -87,7 +87,7 @@ theorem child_of {id parent : ElementId} {element : Element} (listed : Listed pr
     (found : program.element? id = some element) (at_ : element.header.parent = some parent) :
     element ∈ program.children (some parent) := by
   obtain ⟨scope, isScope, _⟩ := listed.nested id parent element found at_
-  exact Laws.IL.children_mem (Laws.IL.element?_mem found) at_ 
+  exact Laws.IL.children_mem (Laws.IL.element?_mem found) at_
 
 theorem inside_of {held : List Element} {parent id : ElementId} {scope element : Element} (listed : Listed program)
     (foundScope : program.element? parent = some scope) (declared : DeclaredIn program held scope)
@@ -895,7 +895,7 @@ section Runs
 open Kernel.Laws.Compensation (RunsOps StoredFrom RecordFrom entered_children begunChildren_keys begunChildren_positions
   begunChildren_scope begunChildren_elements recordsOf_eq putRun_pending contains_joinsOf BeginsEach)
 
-/-- Storing the nested run a group begins, in the context entered for it, keeps `inv`: the step of
+/-- Storing the nested run a group begins, in the context entered for it, keeps `inv` and what has settled: the step of
 `Laws.Compensation.runs_keep` before the nested run advances. The proof is that step's own, taken out of it. -/
 theorem nested_stored {inv : State → Prop} {settled : State → OccurrenceId → Prop} {ctx : Ctx}
     (ops : RunsOps ctx.program inv settled) {trigger : OccurrenceName} {scope : ScopeOccurrenceId} {state : State}
@@ -909,7 +909,15 @@ theorem nested_stored {inv : State → Prop} {settled : State → OccurrenceId �
         joins := Feature.Compensation.joinsOf ctx ((Feature.Compensation.begunChildren record
           (state.enterScope record.subject scope record.snapshot.toList none).2).mergeSort (Feature.Compensation.retainedBefore ctx)) }) ∧
       (state.enterScope record.subject scope record.snapshot.toList none).2 ∈
-        (state.enterScope record.subject scope record.snapshot.toList none).1.scopes.map (·.id) := by
+        (state.enterScope record.subject scope record.snapshot.toList none).1.scopes.map (·.id) ∧
+      ∀ id, settled (state.enterScope record.subject scope record.snapshot.toList none).1 id →
+        settled ((state.enterScope record.subject scope record.snapshot.toList none).1.storeRun {
+        trigger, scope := (state.enterScope record.subject scope record.snapshot.toList none).2,
+        pending := Feature.Compensation.recordsOf ((Feature.Compensation.begunChildren record
+          (state.enterScope record.subject scope record.snapshot.toList none).2).mergeSort (Feature.Compensation.retainedBefore ctx)),
+        leave := none, onEnd := .group,
+        joins := Feature.Compensation.joinsOf ctx ((Feature.Compensation.begunChildren record
+          (state.enterScope record.subject scope record.snapshot.toList none).2).mergeSort (Feature.Compensation.retainedBefore ctx)) }) id := by
   obtain ⟨owner, owned, own, triggered, pending⟩ := provenance
   obtain ⟨link, issuedNext, scopesEq, slotsEq⟩ := ops.entered state record.subject scope record.snapshot.toList
   obtain ⟨⟨unissued, issuedAfter, -⟩, table⟩ := ops.fresh state record.subject scope record.snapshot.toList holds stands
@@ -1008,7 +1016,7 @@ theorem nested_stored {inv : State → Prop} {settled : State → OccurrenceId �
           simp at running
   have standsNested : key ∈ entered.scopes.map (·.id) := List.mem_map.mpr ⟨_, (scopes _).mpr (.inr rfl), rfl⟩
   rw [Laws.State.storeRun_eq]
-  exact ⟨(stored _ children childrenTabled).1, standsNested⟩
+  exact ⟨(stored _ children childrenTabled).1, standsNested, (stored _ children childrenTabled).2⟩
 
 end Runs
 
@@ -1175,7 +1183,7 @@ theorem begin_retains {less : Nat} (listed : Listed ctx.program)
   obtain rfl : less' = less := (Nat.succ.inj same).symm
   rcases shape with ⟨_, entering, advanced⟩ | ⟨handler, element, priority, carries, found, _, entering, rfl⟩
   · have entry := kept.enterScope formed record.subject scope record.snapshot.toList none
-    obtain ⟨nested, inside⟩ := nested_stored (ctx := ctx) (trigger := trigger) ops formed stands ⟨run, member, own, triggered, pending⟩
+    obtain ⟨nested, inside, _⟩ := nested_stored (ctx := ctx) (trigger := trigger) ops formed stands ⟨run, member, own, triggered, pending⟩
     rw [entering] at entry nested inside
     have stored := entry.storeRun (run := {
         trigger, scope := context,

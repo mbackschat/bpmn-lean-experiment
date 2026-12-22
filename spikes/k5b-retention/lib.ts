@@ -11,7 +11,7 @@ export const load=(f:string,opt:any={})=>{const j=JSON.parse(fs.readFileSync(f,"
 export function run(pj:any,sj:any,at:(w:string,args:any[],res:any)=>void,commit:(id:string,s:any,o:any)=>void){
   const p=programFromJson(pj,"p"); const wrapped:any={}; for(const [k,f] of Object.entries(hooks as any)) wrapped[k]=typeof f==="function"?(...a:any[])=>{const r=(f as any)(...a); at(k,a,r); return r;}:f;
   let s:any=null; for(const [id,input] of stimuliFromJson(sj,"s")){ const o=step(wrapped,p,s,input); if(o.ok) s=o.value; commit(id,s,o); } return {p,s}; }
-export function il(pj:any){ const par=new Map<string,any>(),el=new Map<string,any>(); for(const e of pj.elements){const k=Object.keys(e)[0]!;el.set(e[k].header.id,[k,e[k]]);par.set(e[k].header.id,e[k].header.parent??null);} 
+export function il(pj:any){ const par=new Map<string,any>(),el=new Map<string,any>(); for(const e of pj.elements){const k=Object.keys(e)[0]!;el.set(e[k].header.id,[k,e[k]]);par.set(e[k].header.id,e[k].header.parent??null);}
   const kindEsp=(i:any)=>i!==null&&el.get(i)?.[1].payload?.kind?.eventSubProcess; const compEsp=(i:any)=>kindEsp(i)?.start?.trigger==="compensation";
   const handles=(i:any)=>i!==null&&(el.get(i)?.[1].payload?.envelope?.forCompensation===true||compEsp(i));
   const hs=(i:any)=>el.get(i)?.[1].payload?.envelope?.compensationHandlers??[];
