@@ -513,8 +513,9 @@ theorem handlers_of_references {program : Program} (admitted : Kernel.Admission.
   | none => simp only [found, Option.any_none, Bool.false_eq_true] at resolved
   | some target =>
     simp only [found, Option.any_some, Bool.or_eq_true, beq_iff_eq] at resolved
-    rcases resolved with same | below
-    · obtain ⟨seat, seated⟩ := Option.isSome_iff_exists.mp (place_isSome canonical member)
+    rcases resolved with beside | below
+    · have same := eq_of_beq (Bool.and_eq_true_iff.mp beside).1
+      obtain ⟨seat, seated⟩ := Option.isSome_iff_exists.mp (place_isSome canonical member)
       exact processAt_of_place canonical (same.trans seated) seated
     · have child := processAt_child canonical ended (Laws.IL.element?_mem found) below
       rwa [Laws.IL.element?_header found] at child

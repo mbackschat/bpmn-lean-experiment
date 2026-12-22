@@ -35,7 +35,9 @@ import {
   programProcessOf,
   programSiblings,
   programTarget,
+  scopeKindStart,
   triggerTimer,
+  triggerView,
   elementWaitsForInput,
   type AssociationContainer,
   type Boundary,
@@ -125,7 +127,9 @@ function handlerResolves(program: Program, element: Element): boolean {
 
 /**
  * An element's compensation handlers are elements in its own place, as the handler its compensation boundary's
- * Association names is, or its children, as its Compensation Event Sub-Process is. `feature/compensation.ts` begins a
+ * Association names is, or its children, as its Compensation Event Sub-Process is, which is the handler of the Scope
+ * containing it alone (BPMN 2.0.2 §13.5.5): named by an element beside it, the throws in it would compensate that
+ * element's restored records from a level they do not lie in. `feature/compensation.ts` begins a
  * handler in a context inside the scope occurrence its subject completed in, an occurrence of the parent of a handler
  * beside the subject, and for a Compensation Event Sub-Process a context holding the subject's own variables, so a handler
  * anywhere else would run outside its Scope; BPMN 2.0.2 gives a handler meaning only within its subject's compensation
@@ -137,7 +141,11 @@ function handlerReference(program: Program, element: Element): boolean {
   const subject = elementHeader(element).id;
   return (elementEnvelope(element)?.compensationHandlers ?? []).every((id) => {
     const target = programElement(program, id);
-    return target !== null && (place(program, id) === place(program, subject) || elementHeader(target).parent === subject);
+    if (target === null) return false;
+    const scope = elementScope(target);
+    const start = scope === null ? null : scopeKindStart(scope[1].kind);
+    const compensates = start !== null && triggerView(start.trigger).compensation;
+    return (place(program, id) === place(program, subject) && !compensates) || elementHeader(target).parent === subject;
   });
 }
 

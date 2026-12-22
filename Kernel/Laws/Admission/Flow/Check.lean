@@ -147,6 +147,33 @@ theorem handlerLevel_eq {program : Program} (canonical : Canonical program) {thr
       rw [made, at_, missing, top_last canonical seated checked isTop]
       exact ⟨rfl, rfl⟩
 
+/-- An Event Sub-Process a throw passes, with none but Event Sub-Processes inside it, is in the chain's leading run of them. -/
+theorem passedOut_mem {program : Program} (canonical : Canonical program) {thrower : Element}
+    (seated : thrower ∈ program.elements) {chain : List Element} (checked : chainOf program thrower = some chain)
+    {passed : Element} (encloses : Laws.Flow.Ancestor program thrower passed) (sub : Laws.Flow.EventSubProcess passed)
+    (inside : ∀ inner, Laws.Flow.Ancestor program thrower inner →
+      Laws.Flow.Within program inner.header.id passed.header.id → Laws.Flow.EventSubProcess inner) :
+    passed ∈ chain.takeWhile fun scope => ((scope.scope?).bind fun (_, payload) => payload.kind.start?).isSome := by
+  obtain ⟨before, after, split⟩ := List.append_of_mem (ancestor_chain canonical seated checked encloses)
+  have earlier : ∀ member ∈ before,
+      (((member.scope?).bind fun (_, payload) => payload.kind.start?).isSome) = true := by
+    intro member early
+    obtain ⟨first, rest, parted⟩ := List.append_of_mem early
+    have inChain : member ∈ chain := split ▸ List.mem_append_left _ early
+    have whole : chain = first ++ member :: (rest ++ passed :: after) := by
+      rw [split, parted, List.append_assoc, List.cons_append]
+    obtain ⟨smaller, tail⟩ := ancestors_suffix ((chainOf_eq checked).1.symm.trans whole)
+    have located := ancestors_found ((chainOf_eq checked).1 ▸ inChain)
+    have deeper : passed ∈ rest ++ passed :: after := List.mem_append_right _ List.mem_cons_self
+    cases named : member.header.parent with
+    | none => rw [tail, named, ancestors_none] at deeper; cases deeper
+    | some parent =>
+      rw [tail, named] at deeper
+      exact eventSubProcess_iff.mp (inside member (chain_ancestor canonical seated checked inChain)
+        (ancestors_within located named deeper))
+  rw [split, List.takeWhile_append_of_pos earlier, List.takeWhile_cons, ite_eq_left (eventSubProcess_iff.mp sub)]
+  exact List.mem_append_right _ List.mem_cons_self
+
 /-- A handler declared under a Scope of the chain whose records may reach it, `exitHandlers` lists. -/
 theorem exitHandlers_mem {reading : Reading} {program : Program} (canonical : Canonical program) {chain : List Element}
     {exit : List Element} (made : Kernel.Admission.Flow.exitHandlers reading program chain = some exit) {scope found : Element}
@@ -177,7 +204,8 @@ theorem handlersChecked_sound {reading : Reading} {program : Program} (canonical
     have picked := handedTo_of names located handed
     have reached := fun (picked : Kernel.Admission.Flow.handedTo program seen found = true) =>
       Bool.and_eq_true_iff.mpr ⟨handler_of faithful isHandler, Bool.or_eq_true_iff.mpr (taken.imp (fun same => same ▸ picked)
-        fun ⟨_, encloses, same⟩ => List.any_eq_true.mpr ⟨_, ancestor_chain canonical seated chained encloses, same ▸ picked⟩)⟩
+        fun ⟨_, encloses, sub, ⟨inside, same⟩⟩ =>
+          List.any_eq_true.mpr ⟨_, passedOut_mem canonical seated chained encloses sub inside, same ▸ picked⟩)⟩
     dsimp only at made
     split at made
     · obtain ⟨_, _, rfl⟩ := Option.map_eq_some_iff.mp made

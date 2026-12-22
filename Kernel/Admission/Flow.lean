@@ -58,7 +58,9 @@ def handlerResolves (program : Program) (element : Element) : Bool :=
   ((element.envelope?.map (·.compensationHandlers)).getD []).all fun id => (program.element? id).isSome
 
 /-- An element's compensation handlers are elements in its own place, as the handler its compensation boundary's
-Association names is, or its children, as its Compensation Event Sub-Process is. `Kernel.Feature.Compensation` begins a
+Association names is, or its children, as its Compensation Event Sub-Process is, which is the handler of the Scope
+containing it alone (BPMN 2.0.2 §13.5.5): named by an element beside it, the throws in it would compensate that element's
+restored records from a level they do not lie in (`Laws.Flow.TakenFrom`). `Kernel.Feature.Compensation` begins a
 handler in a context inside the scope occurrence its subject completed in, an occurrence of the parent of a handler
 beside the subject, and for a Compensation Event Sub-Process a context holding the subject's own variables, so a handler
 anywhere else would run outside its Scope; BPMN 2.0.2 gives a handler meaning only within its subject's compensation
@@ -68,7 +70,9 @@ scope (`BpmnParse.java:848-901`, CIB-LIM-0060); every other Association is refus
 def handlerReference (program : Program) (element : Element) : Bool :=
   ((element.envelope?.map (·.compensationHandlers)).getD []).all fun id =>
     (program.element? id).any fun target =>
-      place program id == place program element.header.id || target.header.parent == some element.header.id
+      (place program id == place program element.header.id &&
+          ((target.scope?).bind (·.2.kind.start?)).all fun start => !(triggerView start.trigger).compensation) ||
+        target.header.parent == some element.header.id
 
 /-- Whether `container` declares the element `id` at any depth: a Sub-Process every element its parent chain passes
 through, a Process every element of it (`Program.processOf`, the root's otherwise). -/

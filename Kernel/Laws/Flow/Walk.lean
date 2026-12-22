@@ -416,16 +416,20 @@ inductive HandedUp (program : Program) (level : Option ElementId) : Option Eleme
       (scope.envelope?.map (·.compensationHandlers)).getD [] = [] → HandedUp program level scope.header.parent →
       HandedUp program level (some id)
 
-/-- A level whose records a run of `thrower` may take: its `level` (`HandlerLevel`), or a Scope enclosing it. The run takes
-those of every Event Sub-Process it passes on the way out to `level` (`Feature.Compensation.visibleScopes`): one that is
-still running holds what its completion would keep for its own handler, so a record need not reach `level` to be taken. A
-Scope beyond `level` adds nothing, since a record reaching it was handed up through `level`. -/
+/-- A level whose records a run of `thrower` may take: its `level` (`HandlerLevel`), or an Event Sub-Process it passes on
+the way out to it (`Feature.Compensation.visibleScopes`). One that is still running holds what its completion would keep
+for its own handler, so a record need not reach `level` to be taken. No Scope beyond `level` counts: a throw in the
+Compensation Event Sub-Process of `level` would seem to begin that very handler, whose subject `level` hands its record
+there. -/
 def TakenFrom (program : Program) (thrower : Element) (level seen : Option ElementId) : Prop :=
-  seen = level ∨ ∃ scope, Ancestor program thrower scope ∧ seen = some scope.header.id
+  seen = level ∨ ∃ passed, Ancestor program thrower passed ∧ EventSubProcess passed ∧
+    (∀ inner, Ancestor program thrower inner → Within program inner.header.id passed.header.id → EventSubProcess inner) ∧
+    seen = some passed.header.id
 
 /-- A handler `thrower` may begin: any handler declared under its level that runs for a subject whose record may reach
-a level its run takes records from (`TakenFrom`), or, where its raise may compensate the Sub-Processes it leaves (`ExitCompensates`), under any Scope enclosing
-it whose records the subject's may reach; which records the run finds is the run's. -/
+a level its run takes records from (`TakenFrom`), or, where its raise may compensate the Sub-Processes it leaves
+(`ExitCompensates`), under any Scope enclosing it whose records the subject's may reach; which records the run finds is
+the run's. -/
 def HandlersOf (program : Program) (thrower handler : Element) : Prop :=
   Handler handler ∧
     ((∃ level held, HandlerLevel program thrower level held ∧ DeclaredIn program held handler ∧
