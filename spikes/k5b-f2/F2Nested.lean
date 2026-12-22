@@ -568,3 +568,78 @@ end K5bF2
 
 #print axioms K5bF2.openSubscription_nests
 #print axioms K5bF2.subscribeConditional_nestedInv
+
+namespace K5bF2
+
+open Kernel Kernel.Laws.State
+
+/-! ## The called-root binding as a state fact (F3's `CalledAnchor` row)
+
+`Laws.Flow.CalledAnchor` and `Laws.State.declaredAt` read the definition a called root *recorded*
+(`State.enterCalled`'s `definition`), while `LiesIn.called` reads the binding off the IL, as `Feature.Work.Call.calledProcess`
+takes it. `CalledBound` links them: every called root's recorded definition is the one its Call binds. Its producer is
+Work's `enterCalled` alone, whose applier computed `calledProcess … = .ok process` and passes `process.definition`. -/
+
+def CalledBound (program : Program) (s : State) : Prop :=
+  ∀ holder ∈ s.scopes, holder.calledInstance.isSome = true →
+    ∃ call callElement header payload work bound, holder.element = some call ∧ program.element? call = some callElement ∧
+      callElement.activity? = some (header, payload) ∧ payload.work.call? = some work ∧
+      program.calledProcessFor program.options.calledElementResolution (program.caller callElement.header) work =
+        [bound] ∧
+      (s.slots.instances[holder.id]?).bind (·.definition) = some bound.definition
+
+/-- **Supply at a called root:** a top-level element of the process the root recorded lies in it, given `CalledBound` and
+the IL facts that place a process's child (its header's parent is none, its process is one of the recorded definition). -/
+theorem recorded_lies {program : Program} {s : State} (bound : CalledBound program s) {holder : ScopeOccurrence}
+    (member : holder ∈ s.scopes) (isCalled : holder.calledInstance.isSome = true) {id : ElementId} {child : Header}
+    {process : CalledProcess} (placed : placeHeader? program id = some child) (level : child.parent = none)
+    (processOf : program.processOf child = some process)
+    (recorded : (s.slots.instances[holder.id]?).bind (·.definition) = some process.definition) :
+    LiesIn program holder id := by
+  obtain ⟨call, callElement, header, payload, work, b, held, found, activity, works, only, def_⟩ := bound holder member isCalled
+  rw [recorded] at def_
+  exact .called isCalled held found activity works placed level processOf only (Option.some.inj def_).symm
+
+def calledBoundB (program : Program) (s : State) : Bool :=
+  s.scopes.all fun holder => !holder.calledInstance.isSome ||
+    match holder.element with
+    | none => false
+    | some call => match program.element? call with
+      | none => false
+      | some callElement => match callElement.activity? with
+        | none => false
+        | some (_, payload) => match payload.work.call? with
+          | none => false
+          | some work => match program.calledProcessFor program.options.calledElementResolution
+              (program.caller callElement.header) work with
+            | [bound] => decide ((s.slots.instances[holder.id]?).bind (·.definition) = some bound.definition)
+            | _ => false
+
+theorem calledBound_of {program : Program} {s : State} (b : calledBoundB program s = true) : CalledBound program s := by
+  intro holder member isCalled
+  have one := List.all_eq_true.mp b holder member
+  simp only [isCalled, Bool.not_true, Bool.false_or] at one
+  split at one
+  · cases one
+  rename_i call held
+  split at one
+  · cases one
+  rename_i callElement found
+  split at one
+  · cases one
+  rename_i header payload activity
+  split at one
+  · cases one
+  rename_i work works
+  split at one
+  · rename_i bound only
+    exact ⟨call, callElement, header, payload, work, bound, held, found, activity, works, only, of_decide_eq_true one⟩
+  · cases one
+
+/-- `CalledBound` holds at the witness: `A`'s called root recorded `Q`, the process `A` binds. -/
+theorem calledBound_s : CalledBound p s := calledBound_of (by native_decide)
+
+end K5bF2
+
+#print axioms K5bF2.recorded_lies
+#print axioms K5bF2.calledBound_s
