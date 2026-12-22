@@ -146,6 +146,26 @@ theorem Thrown.steady {program : Program} {origin : Origin} {before after : Stat
     (occurrences : after.occurrences = before.occurrences) : Thrown program origin after := fun event occurrence member =>
   thrown event occurrence (occurrences ▸ member)
 
+/-- The scope occurrence `host` offers the boundary `boundary`, as the search found it (`Feature.Propagation.searchScopes`):
+the element it was entered for declares the boundary, and in the state searched, which kept `inv` and held the scope
+occurrences of `state`, it was ordinary, neither a loop's instance, whose boundaries are its body's, nor a handler's
+context. The role is read there because the steps up to the catch may drop the run that tells it. -/
+def OffersBoundary (program : Program) (inv : State → Prop) (state : State) (host : ScopeOccurrence)
+    (boundary : ElementId) : Prop :=
+  (∃ element envelope, host.element = some element ∧ (program.element? element).bind (·.envelope?) = some envelope ∧
+      ∃ attached ∈ envelope.boundaries, attached.id = boundary) ∧
+    ∃ searched, inv searched ∧ searched.scopes = state.scopes ∧ scopeRole searched host.id = .ordinary
+
+theorem OffersBoundary.mono {program : Program} {inv weaker : State → Prop} {state : State} {host : ScopeOccurrence}
+    {boundary : ElementId} (offers : OffersBoundary program inv state host boundary) (implies : ∀ s, inv s → weaker s) :
+    OffersBoundary program weaker state host boundary :=
+  ⟨offers.1, offers.2.imp fun _ found => ⟨implies _ found.1, found.2⟩⟩
+
+theorem OffersBoundary.scopes {program : Program} {inv : State → Prop} {before after : State} {host : ScopeOccurrence}
+    {boundary : ElementId} (offers : OffersBoundary program inv before host boundary) (same : after.scopes = before.scopes) :
+    OffersBoundary program inv after host boundary :=
+  ⟨offers.1, offers.2.imp fun _ found => ⟨found.1, found.2.1.trans same.symm, found.2.2⟩⟩
+
 /-- What Propagation's throws and raises need of the state operations they apply, for an invariant `inv`. -/
 structure PropagationOps (program : Program) (inv : State → Prop) : Prop where
   /-- The completion of a begun occurrence that stands. -/
@@ -219,10 +239,11 @@ structure PropagationOps (program : Program) (inv : State → Prop) : Prop where
   disarm : ∀ state host, inv state → inv (state.disarm host) ∧ (state.disarm host).scopes = state.scopes
   /-- A caught Cancel's rollback: the scope occurrence, which stands, cleared, then its compensation queued, which takes
   the boundary, anchored where it occurs before the clearing and leaving by flows it lists, once it ends, in `parent`, the
-  parent of a scope occurrence that stands and whose occurrence it leaves, and the trigger of the Cancel raise it was
+  parent of the scope occurrence that offers it (`OffersBoundary`) and whose occurrence it leaves, and the trigger of the Cancel raise it was
   taken off. -/
   rollBack : ∀ le state scope trigger leave element parent flows, inv state → (∃ entry ∈ state.scopes, entry.id = scope) →
-    (∃ host ∈ state.scopes, host.parent = some parent ∧ host.occurrence = leave) →
+    (∃ host ∈ state.scopes, host.parent = some parent ∧ host.occurrence = leave ∧
+      OffersBoundary program inv state host element) →
     Laws.IL.BoundaryOf program element → RollsBack inv trigger state →
     Laws.Flow.Anchored inv program state element parent →
     (∀ selected, flows = .flows selected → ∀ flow ∈ selected, Laws.Flow.Lists program element flow) →

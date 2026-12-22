@@ -549,7 +549,7 @@ theorem propagationOps : Laws.Propagation.PropagationOps program (Laws.State.Wel
       exact (Laws.State.clearInside_grows formed.distinct.scopesKeyed scope []).issued up,
     have cleared := Laws.State.clearInside_cleared (le := le) formed (List.mem_map.mpr stands) []
     ⟨(rollsBack_counted formed rolls).congr cleared.activations (fun _ _ held => cleared.issued ▸ held), fun id left => by
-      obtain ⟨entry, inside, -, rfl⟩ := host
+      obtain ⟨entry, inside, -, rfl, -⟩ := host
       obtain ⟨owner, member, rfl, -⟩ := formed.owned.scopeOwners entry inside id left
       exact cleared.occurrenceGrows _ (formed.issued.occurrences owner member)⟩⟩
 

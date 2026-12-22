@@ -313,7 +313,8 @@ theorem beginScope_keeps (contract : HookContract hooks hookWrites inv) (phases 
   split at behaved
   · exact contract.standBefore _ _ _ _ _ _ installedHolds (installFrame.entered armedEntered).stands
       (fun _ same => by cases same) behaved
-  · exact contract.behaveSubProcess _ _ _ _ _ _ _ _ installedHolds named role (installFrame.entered armedEntered)
+  · exact contract.behaveSubProcess _ _ _ _ _ _ _ _ installedHolds named
+      (installFrame.occurrences _ (frame.occurrences _ (writtenFrame.occurrences _ stands))) role (installFrame.entered armedEntered)
       (installFrame.ready (frame.ready (writtenFrame.ready ready))) behaved
 
 /-- A Multi-Instance body's begin keeps `inv` for a body occurrence `Step.begin` has just begun, its start the draft's

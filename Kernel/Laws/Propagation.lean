@@ -403,11 +403,15 @@ theorem leaveOccurrence_keeps {inv : State → Prop} {ctx : Ctx} {hooks : Featur
     (standing : origin.scope ∈ Laws.State.scopeIds base) (present : occurrence ∈ state.scopes)
     (attached : ∃ element, occurrence.element = some element ∧ occurrence.parent = some parent ∧
       boundary ∈ Feature.Propagation.boundariesOf ctx element)
+    (searched : ∃ searched, inv searched ∧ searched.scopes = state.scopes ∧ scopeRole searched occurrence.id = .ordinary)
     (ran : Feature.Propagation.leaveOccurrence hooks ctx raised origin occurrence parent boundary writes state =
       .ok (after, carried)) :
     inv after := by
   obtain ⟨element, named, parented, member⟩ := attached
   have bounded := boundariesOf_boundaryOf member
+  have offers : OffersBoundary ctx.program inv state occurrence boundary.id :=
+    have ⟨envelope, found, inside⟩ := boundariesOf_envelope member
+    ⟨⟨element, envelope, named, found, boundary, inside, rfl⟩, searched⟩
   obtain ⟨linked, listed⟩ := boundariesOf_sourced member
   have entered : ∀ t, occurrence ∈ t.scopes → Laws.Flow.Anchored inv ctx.program t boundary.id parent :=
     fun _ inside => ⟨element, linked, .inl (.inr (.inl ⟨occurrence, inside, named, .inl parented⟩))⟩
@@ -422,10 +426,10 @@ theorem leaveOccurrence_keeps {inv : State → Prop} {ctx : Ctx} {hooks : Featur
     obtain ⟨entry, inside, same⟩ := cancelledScope_stands (origin := origin) present
     repeat' split
     all_goals first
-      | exact ops.rollBack _ _ _ _ _ _ _ _ holds ⟨entry, inside, same⟩ ⟨occurrence, present, parented, rfl⟩ bounded
+      | exact ops.rollBack _ _ _ _ _ _ _ _ holds ⟨entry, inside, same⟩ ⟨occurrence, present, parented, rfl, offers⟩ bounded
           ⟨base, raised, origin, state, popped, standing, cancels, steady, .inl rfl, rfl⟩ (entered _ present) flows
       | exact ops.rollBack _ _ _ _ _ _ _ _ (ops.disarm _ _ holds).1 ⟨entry, (ops.disarm _ _ holds).2 ▸ inside, same⟩
-          ⟨occurrence, (ops.disarm _ _ holds).2 ▸ present, parented, rfl⟩
+          ⟨occurrence, (ops.disarm _ _ holds).2 ▸ present, parented, rfl, offers.scopes (ops.disarm _ _ holds).2⟩
           bounded ⟨base, raised, origin, state, popped, standing, cancels, steady, .inr ⟨_, rfl⟩, rfl⟩
           (entered _ ((ops.disarm _ _ holds).2 ▸ present)) flows
   · split at ran
@@ -661,12 +665,18 @@ theorem searchScopes_keeps {inv : State → Prop} {ctx : Ctx} {hooks : Feature.P
           · exact ops.begin _ _ _ _ _ carriedKept ⟨occurrence, chain.scopes ▸ present, rfl⟩ anchored
         · have inside := decidedOnly_mem (best?_mem ‹Feature.Propagation.best? _ _ _ _ = some _›)
           refine leaveOccurrence_keeps ops search kept (settled.steady steady) (thrown.steady steady.occurrences) popped
-            (walked.trans steady) standing (steady.scopes ▸ present) ?_ ran
-          split at inside
+            (walked.trans steady) standing (steady.scopes ▸ present) ?_ ⟨state, holds, steady.scopes.symm, ?_⟩ ran
           · split at inside
+            · split at inside
+              · simp at inside
+              · exact ⟨_, by assumption, by assumption, inside⟩
             · simp at inside
-            · exact ⟨_, by assumption, by assumption, inside⟩
-          · simp at inside
+          -- The search offers a boundary only where it found no loop's instance, past its handler-context case.
+          · split at inside
+            · split at inside
+              · simp at inside
+              · cases role : scopeRole state occurrence.id <;> simp_all
+            · simp at inside
         · exact searchScopes_keeps ops search popped fuel _ _ _ _ kept (settled.steady steady)
             (thrown.steady steady.occurrences) (walked.trans steady) (.inr standing) ran
 

@@ -803,11 +803,12 @@ structure HookContract (hooks : Hooks) (hookWrites : PipelineWrites) (inv : Prog
       ScopeStands after occurrence.scope ∧ ScopeEntered after occurrence scope ∧
       ∀ id ∈ entry.inner.toList, Laws.State.Beginnable after scope id ∧ Laws.State.Unclaimed after id ∧
         ∀ found ∈ after.occurrences, found.id = id → found.scope = occurrence.scope
-  /-- A Scope's behaviour gets an occurrence of the element role, never a loop's body, the scope occurrence its entry
+  /-- A Scope's behaviour gets an occurrence that stands, of the element role, never a loop's body, the scope occurrence its entry
   entered (`ScopeEntered`) and the start reservation still
   beginnable in it and unclaimed, as the begin's stages since kept them (`BeginFrame`). -/
   behaveSubProcess : ∀ ctx header payload occurrence entry scope state after, inv ctx.program state →
-    header.id = occurrence.element → occurrence.role = .element → ScopeEntered state occurrence scope →
+    header.id = occurrence.element → occurrence ∈ state.occurrences → occurrence.role = .element →
+    ScopeEntered state occurrence scope →
     (∀ id ∈ entry.inner.toList, Laws.State.Beginnable state scope id ∧ Laws.State.Unclaimed state id ∧
       ∀ found ∈ state.occurrences, found.id = id → found.scope = occurrence.scope) →
     hooks.behaveSubProcess ctx header payload entry scope state = .ok after → inv ctx.program after

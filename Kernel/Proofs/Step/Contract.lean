@@ -763,7 +763,7 @@ theorem registered_contract_of {inv : Program → State → Prop} (ops : Feature
     obtain ⟨kept, proceeds⟩ := Laws.Scopes.enterSubProcess_keeps (ops.scopes _) holds member begun named ready ran
     exact ⟨kept, fun scope some_ => have ⟨present, entered, ready⟩ := proceeds scope some_
       ⟨present, (ops.work _).housed _ _ kept present, entered, ready⟩⟩
-  behaveSubProcess _ _ _ _ _ _ _ _ holds named _ entered ready ran := by
+  behaveSubProcess _ _ _ _ _ _ _ _ holds named _ _ entered ready ran := by
     rw [Laws.Registry.hooks_behaveSubProcess] at ran
     exact Laws.Scopes.behaveSubProcess_keeps (ops.scopes _) holds named entered ready ran
   startValues _ _ _ _ _ _ ran := by

@@ -435,7 +435,8 @@ theorem propagationOps_alongside {program : Program} (side : FrameAlongside prog
     have disarmed := ops.disarm s host holds.1
     ⟨⟨disarmed.1, side.disarm s host holds.1 holds.2⟩, disarmed.2⟩
   rollBack le s scope trigger leave element parent flows holds stands host bounded rolls anchored listed :=
-    ⟨ops.rollBack le s scope trigger leave element parent flows holds.1 stands host bounded (rolls.imp fun _ => And.left)
+    ⟨ops.rollBack le s scope trigger leave element parent flows holds.1 stands
+        (host.imp fun _ found => ⟨found.1, found.2.1, found.2.2.1, found.2.2.2.mono fun _ => And.left⟩) bounded (rolls.imp fun _ => And.left)
       (anchored.mono fun _ => And.left) listed,
       occurs.compensate _ _ _ _ _ _ _ _ (.inl bounded) ⟨s, le, rfl, holds.1, List.mem_map.mpr stands, rolls⟩
         (.inl ⟨anchored.weaken holds (Laws.State.clearInside_grows holds.1.distinct.scopesKeyed scope [])
