@@ -39,6 +39,12 @@ const loopingScope = (program: Json, options: Json, ends: Json | string, inner: 
 const interruptedLoop = (program: Json, options: Json): Json =>
   withEventSubProcessStart(loopingScope(program, options, "none", [scope("H", eventSubProcess(duration("PT1S"), true), {}, {}, "T")]), "H");
 
+/** The looping `T` itself is compensable, by the unconnected handler `H` beside it. */
+const loopingCompensableScope = (program: Json, errorExitCompensation: string): Json => {
+  const looping = loopingScope(program, { errorExitCompensation }, "none", [activity("H", "manual", { incoming: [], outgoing: [], forCompensation: true })]);
+  return task(scope("T", "embedded", {}, { multiInstance: loop({ outputDataItem: null }), compensationHandlers: ["H"] }))(looping);
+};
+
 /** The called process `Called` reaches, at its process level, an End Event `CX` that terminates its instance. */
 const terminatingCalledProcess = (program: Json): Json =>
   withFlows({ ...append(program, start("CS"), end("CX", terminateThrow)),
@@ -74,6 +80,12 @@ export const rows: readonly Row[] = [
     description: "compensating the contained work of a Sub-Process an Error leaves, for a Sub-Process retaining compensable work",
     mutate: (program) => compensableScope(withOptions(program, { errorExitCompensation: "compensatesContained" })),
     control: option({ errorExitCompensation: "compensatesContained" }),
+  },
+  {
+    code: "profile.errorExitCompensation.compensatesContained",
+    description: "the same for a looping Sub-Process at the process level, whose body retains its instances' records",
+    mutate: (program) => loopingCompensableScope(program, "compensatesContained"),
+    control: (program) => loopingCompensableScope(program, "drops"),
   },
   {
     code: "profile.multiInstanceCompensation.perInstance",

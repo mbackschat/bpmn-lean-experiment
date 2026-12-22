@@ -694,11 +694,13 @@ function loops(program: Program): boolean {
 
 /**
  * Whether a Sub-Process an Error can leave retains compensable work: an element with a compensation handler lies in a
- * Sub-Process. Any work may raise an Error, so every such Sub-Process counts.
+ * Sub-Process, or is itself a looping one, whose body retains its instances' records until the loop ends. Any work may
+ * raise an Error, so every such Sub-Process counts.
  */
 function errorExit(program: Program): boolean {
   return program.elements.some((entry) =>
-    elementHeader(entry).parent !== null && (elementEnvelope(entry)?.compensationHandlers.length ?? 0) > 0);
+    (elementHeader(entry).parent !== null || (elementScope(entry)?.[1].envelope.multiInstance ?? null) !== null) &&
+    (elementEnvelope(entry)?.compensationHandlers.length ?? 0) > 0);
 }
 
 /** Whether a Multi-Instance Task or Call has a compensation handler. */

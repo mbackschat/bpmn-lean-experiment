@@ -453,10 +453,12 @@ def loops (program : Program) : Bool :=
   program.elements.any fun element => ((element.envelope?).bind (·.multiInstance)).isSome
 
 /-- Whether a Sub-Process an Error can leave retains compensable work: an element with a compensation handler lies in
-a Sub-Process. Any work may raise an Error, so every such Sub-Process counts. -/
+a Sub-Process, or is itself a looping one, whose body retains its instances' records until the loop ends. Any work may
+raise an Error, so every such Sub-Process counts. -/
 def errorExit (program : Program) : Bool :=
   program.elements.any fun element =>
-    element.header.parent.isSome && !((element.envelope?.map (·.compensationHandlers)).getD []).isEmpty
+    (element.header.parent.isSome || (element.scope?.any (·.2.envelope.multiInstance.isSome))) &&
+      !((element.envelope?.map (·.compensationHandlers)).getD []).isEmpty
 
 /-- Whether a Multi-Instance Task or Call has a compensation handler. -/
 def loopedHandler (program : Program) : Bool :=
