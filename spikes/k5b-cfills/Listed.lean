@@ -978,4 +978,19 @@ theorem job_placed_of_handles {program : Program} {s : State} {handler : Element
 
 #print axioms begin_placed_of_handles
 
+/-- A handler that `handles` passes `beginHandler`'s two checks, so with the slot invariant the invariant failures
+`compensation-handler-missing` and `compensation-handler-not-activity` are unreachable on an admitted program (the
+two class-O rows of the invariant-check register). -/
+theorem handles_checks {program : Program} {h : ElementId} (handled : handles program h = true) :
+    ∃ element, program.element? h = some element ∧ (element.activity?.isNone && element.scope?.isNone) = false := by
+  unfold handles at handled
+  cases found : program.element? h with
+  | none => rw [found] at handled; cases handled
+  | some element =>
+    refine ⟨element, rfl, ?_⟩
+    rw [found] at handled
+    cases element <;> simp_all [Element.activity?, Element.scope?, Element.isCompensationActivity, Element.envelope?]
+
+#print axioms handles_checks
+
 end K5bCFills
