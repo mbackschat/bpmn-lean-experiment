@@ -195,6 +195,21 @@ test("an environment Node brake value can only lower the manifest limit", async 
   assert.match(wrapper, /-lt "\$required_node_memory_brake_mib"/u, "a larger environment value must not raise the brake");
 });
 
+test("the pnpm wrapper caps each Node heap at half the brake, and a caller's cap can only lower it", async () => {
+  await withFakePnpm("printf '%s\\n' \"$NODE_OPTIONS\"", async (fakeBin) => {
+    const capped = runPnpmWrapper(fakeBin, "2048", { NODE_OPTIONS: "--enable-source-maps" });
+    assert.equal(capped.status, 0, capped.stderr);
+    assert.equal(capped.stdout, "--enable-source-maps --max-old-space-size=1024\n");
+    const lower = runPnpmWrapper(fakeBin, "2048", { NODE_OPTIONS: "--max-old-space-size=512" });
+    assert.equal(lower.stdout, "--max-old-space-size=512\n", "the wrapper replaced a lower caller cap");
+    // An ambient cap above half the brake, as a shell profile may export, kept the breach of 2026-12-22.
+    for (const higher of ["--max-old-space-size=4096", "--max_old_space_size=4096", "--max-old-space-size=512 --max-old-space-size=4096"]) {
+      const replaced = runPnpmWrapper(fakeBin, "2048", { NODE_OPTIONS: `--enable-source-maps ${higher}` });
+      assert.equal(replaced.stdout, "--enable-source-maps --max-old-space-size=1024\n", `kept ${higher}`);
+    }
+  });
+});
+
 test("the pnpm wrapper reports the sampled peak footprint only to a requested file", async () => {
   await withFakePnpm(
     `"${process.execPath}" -e 'const held = Buffer.alloc(64 * 1024 * 1024, 1); setTimeout(() => held, 5000)'`,

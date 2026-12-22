@@ -102,6 +102,31 @@ trap 'kill -TERM "$pnpm_pid" 2>/dev/null || true' 15
   >/dev/null 2>&1 </dev/null &
 node_memory_brake_pid=$!
 
+# Each Node heap is capped at half the brake, so V8 collects before the tree reaches it: under V8's
+# default limit, far above the brake, collection waits, and on 2026-12-22 one differential test
+# peaked between 1.4 and 2.0 GiB from run to run at the same commit and breached the 2 GiB brake,
+# while it passed at 755 MiB under a 512 MiB heap and the whole lane at 1126 MiB under 1024 MiB.
+# The cap is per process and the brake per tree, so the brake still ends a tree of many capped
+# processes. Like the brake's own environment value, a caller's cap can only lower it: an ambient
+# `--max-old-space-size=4096` kept that breach although the wrapper set its cap. Any spelling V8
+# reads (dashes or underscores) that is not a whole number of MiB at or below the cap is dropped.
+node_heap_cap_mib=$((node_memory_brake_mib / 2))
+NODE_OPTIONS=$(printf '%s\n' "${NODE_OPTIONS:-}" | awk -v cap="$node_heap_cap_mib" '{
+  kept = ""; low = 0; high = 0
+  for (i = 1; i <= NF; i++) {
+    if ($i ~ /^--max[-_]old[-_]space[-_]size=/) {
+      value = substr($i, index($i, "=") + 1)
+      if (value ~ /^[0-9]+$/ && value + 0 <= cap) low = 1; else high = 1
+      continue
+    }
+    kept = kept (kept == "" ? "" : " ") $i
+  }
+  printf "%s", kept
+  if (high || !low) printf "%s--max-old-space-size=%d", (kept == "" ? "" : " "), cap
+  else for (i = 1; i <= NF; i++) if ($i ~ /^--max[-_]old[-_]space[-_]size=/) printf " %s", $i
+}' | sed 's/^ //')
+export NODE_OPTIONS
+
 # The wrapper owns exact CLI selection. Letting pnpm honor packageManager again
 # here can recursively download the already-validated version and hang offline.
 # A background command reads /dev/null in a shell without job control, so stdin travels on fd 3.
