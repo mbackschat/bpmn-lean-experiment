@@ -460,15 +460,15 @@ theorem numbering_occursAlongside {below : Issue → Issue → Prop} (program : 
         exact source_unlooped apart source⟩
   throwCompensate s occurrence scope activity trigger leave formed begunFrom named unnamed kept :=
     ⟨(runsFramed_occursAlongside program).throwCompensate s occurrence scope activity trigger leave formed
-      (begunFrom.imp fun _ => And.imp_right And.left) named unnamed kept.1, fun apart =>
+      (begunFrom.imp_left (·.imp fun _ => And.imp_right And.left)) named unnamed kept.1, fun apart =>
       (kept.2 apart).signalPending rfl fun _ inside => absurd inside List.not_mem_nil⟩
   errorCompensate s level trigger code message decided formed exited kept :=
     ⟨(runsFramed_occursAlongside program).errorCompensate s level trigger code message decided formed
-      (exited.mono fun _ => And.imp_right And.left) kept.1, fun apart =>
+      (exited.imp_left (·.mono fun _ => And.imp_right And.left)) kept.1, fun apart =>
       (kept.2 apart).signalPending rfl fun _ inside => absurd inside List.not_mem_nil⟩
   raise s raised occurrence formed raises kept :=
     ⟨(runsFramed_occursAlongside program).raise s raised occurrence formed
-      (raises.imp fun _ => And.imp_right And.left) kept.1, fun apart =>
+      (raises.imp_left (·.imp fun _ => And.imp_right And.left)) kept.1, fun apart =>
       (kept.2 apart).signalPending rfl fun _ inside => absurd inside List.not_mem_nil⟩
   enterCalled s call variables definition businessKey formed member begun role activity unowned kept :=
     ⟨(runsFramed_occursAlongside program).enterCalled s call variables definition businessKey formed member begun role activity

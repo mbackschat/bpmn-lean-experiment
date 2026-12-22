@@ -72,7 +72,7 @@ theorem arriveThrow_keeps {inv : State → Prop} {ctx : Ctx} (ops : PropagationO
     (member : occurrence ∈ state.occurrences) (begun : occurrence.begun = true)
     (unstarted : (ctx.program.element? occurrence.element).bind (·.start?) = none) (role : occurrence.role = .element)
     (named : header.id = occurrence.element) (event : ((ctx.program.element? occurrence.element).bind (·.event?)).isSome = true)
-    (begunFrom : BegunFrom inv state occurrence)
+    (thrownAt : Laws.IL.ThrowsAt ctx.program occurrence.element thrown) (begunFrom : BegunFrom inv state occurrence)
     (ran : Feature.Propagation.arriveThrow ctx header payload thrown occurrence state = .ok after) : inv after := by
   have complete := ops.complete state occurrence (Feature.Propagation.throwLeave payload) (.values []) .outward holds member begun
     (throwLeave_unnamed payload)
@@ -92,10 +92,12 @@ theorem arriveThrow_keeps {inv : State → Prop} {ctx : Ctx} (ops : PropagationO
     obtain ⟨_ | code, message⟩ := record
     · cases ran
     · cases ran; rw [named]; exact ops.raise _ _ _ complete left begun ⟨state, begunFrom, .inr ⟨_, rfl⟩⟩
+        (by simp [Laws.State.isCancel_error])
   | escalation record =>
     obtain ⟨_ | code⟩ := record
     · cases ran
     · cases ran; rw [named]; exact ops.raise _ _ _ holds member begun ⟨state, begunFrom, .inl rfl⟩
+        (by simp [Laws.State.isCancel_escalation])
   | message record =>
     dsimp only at ran
     unfold Feature.Propagation.throwMessage at ran
@@ -123,7 +125,8 @@ theorem arriveThrow_keeps {inv : State → Prop} {ctx : Ctx} (ops : PropagationO
     · cases ran
     · cases ran
       exact ops.compensate _ _ _ _ _ _ holds member begun begunFrom (throwLeave_unnamed payload) (by rw [named]; rfl)
-  | cancel => cases ran; rw [named]; exact ops.raise _ _ _ complete left begun ⟨state, begunFrom, .inr ⟨_, rfl⟩⟩
+        ⟨_, thrownAt⟩
+  | cancel => cases ran; rw [named]; exact ops.raise _ _ _ complete left begun ⟨state, begunFrom, .inr ⟨_, rfl⟩⟩ fun _ => thrownAt
   | unlisted _ => cases ran
 
 /-- **A Signal throw reaches every open subscription to its Signal in its State of an instance not suspended**: one
@@ -349,6 +352,16 @@ theorem exitDetour_records {ctx : Ctx} {hooks : Feature.Propagation.PropagationH
       exact ⟨_, _, rfl, level, owner, found, made.symm⟩
     all_goals simp at ran
 
+/-- An Error exit takes a detour under one profile value alone. -/
+theorem exitDetour_option {ctx : Ctx} {hooks : Feature.Propagation.PropagationHooks} {raised : Raised}
+    {origin : Origin} {catcher : ScopeOccurrenceId} {element : ElementId} {inclusive : Bool} {state after : State}
+    (ran : Feature.Propagation.exitDetour hooks ctx raised origin catcher element inclusive state = some after) :
+    ctx.program.options.errorExitCompensation = .compensatesContained := by
+  unfold Feature.Propagation.exitDetour at ran
+  split at ran
+  · simp at ran
+  · assumption
+
 /-- An Error exit's detour keeps what Propagation's operations keep, its catcher standing. -/
 theorem exitDetour_keeps {inv : State → Prop} {ctx : Ctx} {hooks : Feature.Propagation.PropagationHooks}
     (ops : PropagationOps ctx.program inv) (search : SearchHooks ctx inv hooks) {raised : Raised} {origin : Origin}
@@ -356,12 +369,13 @@ theorem exitDetour_keeps {inv : State → Prop} {ctx : Ctx} {hooks : Feature.Pro
     (standing : catcher ∈ Laws.State.scopeIds state)
     (ran : Feature.Propagation.exitDetour hooks ctx raised origin catcher element inclusive state = some after) :
     inv after := by
+  have compensates := exitDetour_option ran
   obtain ⟨code, message, -, records⟩ := exitDetour_records ran
   obtain ⟨level, owner, found, rfl⟩ := records
   obtain ⟨dropped, steady, -⟩ := search.dropRuns level state holds
   have steady := steady.trans (Laws.State.withdrawHeld_steady _ level)
   exact ops.failScope _ _ _ _ _ _ _ (ops.withdrawHeld _ level dropped) found
-    (by simp only [Laws.State.scopeIds, steady.scopes] at standing ⊢; exact standing)
+    (by simp only [Laws.State.scopeIds, steady.scopes] at standing ⊢; exact standing) compensates
 
 /-- `Feature.Propagation.standCaught` keeps `inv`: the job stands only in a scope occurrence that stands. -/
 theorem standCaught_keeps {inv : State → Prop} {ctx : Ctx} {hooks : Feature.Propagation.PropagationHooks}

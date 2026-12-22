@@ -79,17 +79,20 @@ structure OccursAlongside (program : Program) (rel : State → Prop) : Prop wher
     Laws.Flow.OccurAnchored (fun t => WellFormed program t ∧ rel t) program s element at_ resumed → rel s →
     rel (s.signal (.compensate scope activity trigger leave (some (.occur element at_ resumed))))
   throwCompensate : ∀ s occurrence scope activity trigger leave, WellFormed program s →
-    Laws.State.BegunFrom (fun t => WellFormed program t ∧ rel t) s occurrence →
+    Laws.State.BegunFrom (fun t => WellFormed program t ∧ rel t) s occurrence ∧
+      (∃ record, Laws.IL.ThrowsAt program occurrence.element (.compensation record)) →
     trigger = { processInstanceId := s.instanceOf occurrence.scope, element := occurrence.element,
                 activation := occurrence.activation, role := .element } → (∀ selected, leave = .flows selected → selected = []) →
     rel s → rel (s.signal (.compensate scope activity trigger none (some (.complete occurrence.id leave))))
   /-- An Error exit's compensation of `level` (R-22, `State.failExit`), on a trigger its owner's Error exit counter just
   issued (`ExitTriggered`), re-raising toward the decided catch. -/
   errorCompensate : ∀ s level trigger code message decided, WellFormed program s →
-    ExitTriggered (fun t => WellFormed program t ∧ rel t) s trigger → rel s →
+    ExitTriggered (fun t => WellFormed program t ∧ rel t) s trigger ∧
+      program.options.errorExitCompensation = .compensatesContained → rel s →
     rel (s.signal (.compensate level none trigger none (some (.raise code message decided))))
   raise : ∀ s raised occurrence, WellFormed program s →
-    Laws.State.RaisesFrom (fun t => WellFormed program t ∧ rel t) occurrence s → rel s →
+    Laws.State.RaisesFrom (fun t => WellFormed program t ∧ rel t) occurrence s ∧
+      (raised.isCancel = true → Laws.IL.ThrowsAt program occurrence.element .cancel) → rel s →
     rel (s.signal (.raise raised { element := occurrence.element, scope := occurrence.scope,
                                    activation := occurrence.activation, thrower := some occurrence.id }))
   enterCalled : ∀ s call variables definition businessKey, WellFormed program s → call ∈ s.occurrences → call.begun = true →

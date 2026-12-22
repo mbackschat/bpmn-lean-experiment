@@ -380,19 +380,19 @@ theorem propagationOps_alongside {program : Program} (side : FrameAlongside prog
     ⟨ops.complete s occurrence leave writes rule holds.1 member begun unnamed, side.signal holds.2 _ (unplacing := Laws.Step.placing_complete unnamed)⟩
   hostLeave s host holds settled :=
     ⟨ops.hostLeave s host holds.1 settled, side.signal holds.2 _ (unplacing := Laws.Step.placing_complete fun _ => nofun)⟩
-  raise s raised occurrence holds member begun raises :=
-    ⟨ops.raise s raised occurrence holds.1 member begun (raises.imp fun _ => And.left),
-      occurs.raise s raised occurrence holds.1 raises holds.2⟩
+  raise s raised occurrence holds member begun raises cancels :=
+    ⟨ops.raise s raised occurrence holds.1 member begun (raises.imp fun _ => And.left) cancels,
+      occurs.raise s raised occurrence holds.1 ⟨raises, cancels⟩ holds.2⟩
   fire s item address reach variables holds member signalled :=
     ⟨ops.fire s item address reach variables holds.1 member signalled, side.signal holds.2 _⟩
   batchIntents s batchIntents holds :=
     ⟨ops.batchIntents s batchIntents holds.1, side.frame s _ .same holds.2⟩
-  compensate s occurrence scope activity trigger leave holds member begun begunFrom unnamed named :=
+  compensate s occurrence scope activity trigger leave holds member begun begunFrom unnamed named throws :=
     ⟨ops.compensate s occurrence scope activity trigger leave holds.1 member begun (begunFrom.imp fun _ => And.left)
-      unnamed named, occurs.throwCompensate s occurrence scope activity trigger leave holds.1 begunFrom named unnamed
+      unnamed named throws, occurs.throwCompensate s occurrence scope activity trigger leave holds.1 ⟨begunFrom, throws⟩ named unnamed
         holds.2⟩
-  failScope le s level owner code message decided holds found standing :=
-    ⟨ops.failScope le s level owner code message decided holds.1 found standing, by
+  failScope le s level owner code message decided holds found standing compensates :=
+    ⟨ops.failScope le s level owner code message decided holds.1 found standing compensates, by
       obtain ⟨entry, inside, named, -⟩ := (Laws.State.exitOwner?_some found).2
       have disarmed := Laws.State.disarm_wellFormed holds.1 owner.id
       have stands : level ∈ Laws.State.scopeIds (s.disarm owner.id) := by
@@ -403,7 +403,7 @@ theorem propagationOps_alongside {program : Program} (side : FrameAlongside prog
         (fun _ _ none => by simp at none) (side.disarm s owner.id holds.1 holds.2)
       rw [Laws.State.failExit_eq]
       dsimp only
-      refine occurs.errorCompensate _ level _ code message decided ?_ ⟨rfl, _, ⟨clearedWell, clearedRel⟩, rfl⟩
+      refine occurs.errorCompensate _ level _ code message decided ?_ ⟨⟨rfl, _, ⟨clearedWell, clearedRel⟩, rfl⟩, compensates⟩
         (side.activate clearedRel clearedWell.issuer _ _ _)
       rw [Laws.State.activate_eq, Laws.State.issue_eq]
       exact Laws.State.issue_wellFormed clearedWell _ fun _ same => by

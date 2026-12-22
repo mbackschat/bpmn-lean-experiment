@@ -176,9 +176,10 @@ structure PropagationOps (program : Program) (inv : State → Prop) : Prop where
   hostLeave : ∀ state host, inv state → Laws.State.Settled state host →
     inv (state.signal (.complete host .raised (.values []) .outward))
   /-- A raise from a begun occurrence that stands, at its element, scope occurrence and activation, which a begin from a
-  state that kept `inv` began. -/
+  state that kept `inv` began; a Cancel only from an element that throws one. -/
   raise : ∀ state raised occurrence, inv state → occurrence ∈ state.occurrences → occurrence.begun = true →
-    RaisesFrom inv occurrence state → inv (state.signal (.raise raised
+    RaisesFrom inv occurrence state → (raised.isCancel = true → Laws.IL.ThrowsAt program occurrence.element .cancel) →
+    inv (state.signal (.raise raised
       { element := occurrence.element, scope := occurrence.scope, activation := occurrence.activation,
         thrower := some occurrence.id }))
   /-- An open Signal receiver's firing (`Feature.Propagation.ownReceivers`) by a throw's broadcast, scheduled for a throw
@@ -189,16 +190,18 @@ structure PropagationOps (program : Program) (inv : State → Prop) : Prop where
   /-- A Signal throw's broadcast intent. -/
   batchIntents : ∀ state batchIntents, inv state → inv { state with batchIntents }
   /-- The compensation a begun occurrence's throw queues, which completes it once it ends by no named flow; the
-  occurrence was begun from a state that kept `inv`, and is the trigger. -/
+  occurrence was begun from a state that kept `inv`, is the trigger, and is of an element that throws a compensation. -/
   compensate : ∀ state occurrence scope activity trigger leave, inv state → occurrence ∈ state.occurrences →
     occurrence.begun = true → BegunFrom inv state occurrence → (∀ selected, leave = .flows selected → selected = []) →
     trigger = { processInstanceId := state.instanceOf occurrence.scope, element := occurrence.element,
                 activation := occurrence.activation, role := .element } →
+    (∃ record, Laws.IL.ThrowsAt program occurrence.element (.compensation record)) →
     inv (state.signal (.compensate scope activity trigger none (some (.complete occurrence.id leave))))
   /-- An Error exit (R-22, `State.failExit`): a left level's compensation queued, at a level a standing occurrence owns
-  (`State.exitOwner?`), toward the decided catch. -/
+  (`State.exitOwner?`), toward the decided catch, under the one profile value that compensates there. -/
   failScope : ∀ le state level owner code message decided, inv state → state.exitOwner? level = some owner →
-    decided.scope ∈ Laws.State.scopeIds state → inv (state.failExit le level owner code message decided)
+    decided.scope ∈ Laws.State.scopeIds state → program.options.errorExitCompensation = .compensatesContained →
+    inv (state.failExit le level owner code message decided)
   /-- A Terminate End's clearing of its scope occurrence, keeping its own begun occurrence. -/
   terminate : ∀ le state occurrence, inv state → occurrence ∈ state.occurrences → occurrence.begun = true →
     inv (state.clearInside le occurrence.scope [occurrence.id]) ∧

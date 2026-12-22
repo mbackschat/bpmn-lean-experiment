@@ -608,6 +608,10 @@ theorem beginOccurrence_keeps (state : State) (request : BeginRequest) (role : A
 theorem isCancel_error (code : String) (message : Option String) : (Raised.error code message).isCancel = false := by
   simp [Raised.isCancel]
 
+/-- An Escalation raise is no Cancel raise (`Raised.isCancel`). -/
+theorem isCancel_escalation (code : String) : (Raised.escalation code).isCancel = false := by
+  simp [Raised.isCancel]
+
 /-- A Cancel raise is one (`Raised.isCancel`), so it queues its origin as a trigger. -/
 theorem isCancel_cancel : Raised.cancel.isCancel = true := by
   simp [Raised.isCancel]

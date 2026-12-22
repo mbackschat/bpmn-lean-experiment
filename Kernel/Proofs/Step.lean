@@ -493,7 +493,7 @@ theorem rollsBack_counted {state : State} {trigger : OccurrenceName} (formed : L
 theorem propagationOps : Laws.Propagation.PropagationOps program (Laws.State.WellFormed program) where
   complete _ _ leave writes rule formed member begun _ := complete_wellFormed formed member begun leave writes rule
   hostLeave _ _ formed settled := settled_wellFormed formed settled .raised (.values []) .outward
-  raise _ event _ formed member begun raises := raiseFrom_wellFormed formed member begun event (fun _ same => by cases same) []
+  raise _ event _ formed member begun raises _ := raiseFrom_wellFormed formed member begun event (fun _ same => by cases same) []
     fun _ => let ⟨_, begunFrom, _⟩ := raises; begunFrom_role begunFrom
   fire _ _ _ _ _ formed member signalled :=
     queue_wellFormed formed ⟨fireSound_of_open formed member ⟨signalled, _, _, rfl⟩, fun _ => nofun⟩
@@ -502,7 +502,7 @@ theorem propagationOps : Laws.Propagation.PropagationOps program (Laws.State.Wel
       instances := fun _ => by apply Laws.State.instanceOf_congr <;> rfl, recorded := id, items := .refl _,
       tokens := .refl _, signals := .refl _, starts := fun _ => id, slots := .same rfl, issued := rfl, issuing := rfl, issueNext := rfl } rfl formed.startedOnce
       (formed.busy.frame rfl (Laws.State.busyScopes_congr rfl rfl rfl rfl rfl)) (formed.reach.kept rfl rfl rfl rfl rfl rfl)
-  compensate _ _ _ _ _ _ formed member begun begunFrom _ named := queue_wellFormed formed ⟨fun _ same => by
+  compensate _ _ _ _ _ _ formed member begun begunFrom _ named _ := queue_wellFormed formed ⟨fun _ same => by
     cases same
     refine ⟨fun _ _ same => by cases same; exact begun_settled formed member begun,
       fun waiting held => ?_, fun _ _ _ wrong => absurd (Option.some.inj wrong) Laws.State.complete_ne_raise⟩
@@ -511,7 +511,7 @@ theorem propagationOps : Laws.Propagation.PropagationOps program (Laws.State.Wel
     exact (formed.issued.occurrences _ member).scope, by
       subst named
       exact ⟨thrower_counted formed member (begunFrom_role begunFrom), fun _ none => by cases none⟩⟩
-  failScope le _ _ _ _ _ _ formed found catcher := failExit_wellFormed le formed found catcher
+  failScope le _ _ _ _ _ _ formed found catcher _ := failExit_wellFormed le formed found catcher
   terminate le _ _ formed member begun :=
     have cleared := Laws.State.clearInside_inner formed member begun (inner := none) (by simp)
     ⟨cleared.1, cleared.2.1⟩

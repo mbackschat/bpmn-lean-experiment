@@ -876,13 +876,13 @@ theorem formed_occursAlongside (program : Program) (precedes : Compensable → C
     formed_compensate program precedes s scope activity trigger leave element at_ resumed source kept
   throwCompensate s occurrence scope activity trigger leave well begun named _ kept := by
     subst named
-    have fresh := (thrower_fresh begun well rfl rfl rfl rfl rfl).2
+    have fresh := (thrower_fresh begun.1 well rfl rfl rfl rfl rfl).2
     exact kept.queue fresh.1 fresh.2.1 fresh.2.2.1 fresh.2.2.2
   errorCompensate s _ trigger _ _ _ well exited kept := by
-    have fresh := exit_fresh exited
+    have fresh := exit_fresh exited.1
     exact kept.queue fresh.1 fresh.2.1 fresh.2.2.1 fresh.2.2.2
   raise s raised occurrence well raises kept := by
-    obtain ⟨base, begun, at_⟩ := raises
+    obtain ⟨⟨base, begun, at_⟩, -⟩ := raises
     obtain ⟨member, fresh⟩ : occurrence ∈ s.occurrences ∧
         FreshTrigger s { processInstanceId := s.instanceOf occurrence.scope, element := occurrence.element,
                          activation := occurrence.activation, role := .element } := by

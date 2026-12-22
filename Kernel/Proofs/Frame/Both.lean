@@ -289,14 +289,14 @@ theorem occursAlongside_both (a : OccursAlongside program A) (b : OccursAlongsid
         (rolled.imp fun _ => .imp fun _ ⟨same, formed, back⟩ => ⟨same, formed, back.imp_right (rollsBack_mono right)⟩)
         (anchored.mono right) held.2⟩
   throwCompensate s occurrence scope activity trigger leave formed begun same unnamed held :=
-    ⟨a.throwCompensate s occurrence scope activity trigger leave formed (begunFrom_mono left begun) same unnamed held.1,
-      b.throwCompensate s occurrence scope activity trigger leave formed (begunFrom_mono right begun) same unnamed held.2⟩
+    ⟨a.throwCompensate s occurrence scope activity trigger leave formed (begun.imp_left (begunFrom_mono left)) same unnamed held.1,
+      b.throwCompensate s occurrence scope activity trigger leave formed (begun.imp_left (begunFrom_mono right)) same unnamed held.2⟩
   errorCompensate s level trigger code message decided formed exited held :=
-    ⟨a.errorCompensate s level trigger code message decided formed (exited.mono left) held.1,
-      b.errorCompensate s level trigger code message decided formed (exited.mono right) held.2⟩
+    ⟨a.errorCompensate s level trigger code message decided formed (exited.imp_left (·.mono left)) held.1,
+      b.errorCompensate s level trigger code message decided formed (exited.imp_left (·.mono right)) held.2⟩
   raise s raised occurrence formed raises held :=
-    ⟨a.raise s raised occurrence formed (raisesFrom_mono left raises) held.1,
-      b.raise s raised occurrence formed (raisesFrom_mono right raises) held.2⟩
+    ⟨a.raise s raised occurrence formed (raises.imp_left (raisesFrom_mono left)) held.1,
+      b.raise s raised occurrence formed (raises.imp_left (raisesFrom_mono right)) held.2⟩
   enterCalled s call variables definition businessKey formed member begun roled activity unowned held :=
     ⟨a.enterCalled s call variables definition businessKey formed member begun roled activity unowned held.1,
       b.enterCalled s call variables definition businessKey formed member begun roled activity unowned held.2⟩

@@ -97,6 +97,17 @@ theorem catch?_catch {payload : EventPayload} {subscription : Subscription} (rol
   subst role
   rfl
 
+/-- The element `id` of `program` is a throw Event that throws `thrown`. -/
+def ThrowsAt (program : Program) (id : ElementId) (thrown : Throw) : Prop :=
+  ((program.element? id).bind (·.event?)).bind (·.2.throw?) = some thrown
+
+theorem ThrowsAt.of_event {program : Program} {id : ElementId} {header : Header} {payload : EventPayload} {thrown : Throw}
+    (event : (program.element? id).bind (·.event?) = some (header, payload)) (throws : payload.throw? = some thrown) :
+    ThrowsAt program id thrown := by
+  unfold ThrowsAt
+  rw [event]
+  exact throws
+
 /-- A throw Event's throw, closed like `catch?_catch`. -/
 theorem throw?_throw {payload : EventPayload} {thrown : Throw} (role : payload.role = .throw thrown) :
     payload.throw? = some thrown := by

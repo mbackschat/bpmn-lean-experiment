@@ -920,7 +920,7 @@ theorem placedOccursAlongside (program : Program) : OccursAlongside program (Pla
     ⟨fun _ _ _ same => Resume.noConfusion (Option.some.inj same),
       fun _ _ same => Resume.noConfusion (Option.some.inj same)⟩)
   raise s _ occurrence formed raises held refs := (held refs).signalled (.ofRaise (by
-    obtain ⟨base, begun, how⟩ := raises
+    obtain ⟨⟨base, begun, how⟩, -⟩ := raises
     obtain ⟨_, -, -, made⟩ := begun
     have member : occurrence ∈ s.occurrences := by
       rcases how with rfl | ⟨_, rfl⟩
