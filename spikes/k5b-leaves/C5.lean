@@ -324,6 +324,14 @@ theorem not_nested : ¬ NestedKey p s4 := by
 
 theorem not_nests : ¬ Nests p s4 := fun nests => not_nested nests.1
 
+/-- Negative control for `not_nested`: re-parented to a holder of the handler's IL parent `SubProcess_Group`, the same
+child is placed (`inside`), for both continuations the refutation reads, so the refutation rests on the holder's
+element and not on the checker refusing the child outright. -/
+theorem control_reparented : Check.placedB p { holder with element := some ⟨"SubProcess_Group"⟩ } .flow undoTask = true ∧
+    Check.placedB p { holder with element := some ⟨"SubProcess_Group"⟩ } (.multiInstance default) undoTask = true ∧
+    PlacedIn p { holder with element := some ⟨"SubProcess_Group"⟩ } .flow undoTask :=
+  ⟨by native_decide, by native_decide, Check.placed_of (by native_decide)⟩
+
 -- What `RunsOps.enter`'s anchor reads at `s4`: the compensation runs whose scope is the holder, with their pending
 -- and running records' subjects and handlers.
 #eval (s4.slots.compensation.runs.filter (·.scope == holder.id)).map fun run =>
@@ -336,6 +344,7 @@ theorem not_nests : ¬ Nests p s4 := fun nests => not_nested nests.1
 #print axioms not_nests
 #print axioms admitted
 #print axioms before_nests
+#print axioms control_reparented
 
 #eval admittedCode (include_str "fixtures/throws-parent-activity-standards.program.json")
 #eval report (include_str "fixtures/throws-parent-activity-standards.program.json")
@@ -345,3 +354,67 @@ theorem not_nests : ¬ Nests p s4 := fun nests => not_nested nests.1
   (include_str "fixtures/throws-nested-activity-standards.stimuli.json")
 
 end K5bLeaves.C5
+
+/-! ## `LeaveOffered` does not place a named flow's target where the completing occurrence lies (`self`)
+
+On the admitted `mibw` witness (`spikes/k5b-notself`) at its committed start state, an instance of the looping `X`
+lies in its own scope occurrence (reason C's `self`), so `X`'s outgoing flow `xe` is `Offered` there and a completion of
+the instance by it is `LeaveOffered` (the premise every `complete` producer already supplies through
+`FrameAlongside.complete` and `FlowOps.complete`), yet `xe`'s target `E` is placed nowhere in that scope occurrence: a
+`Nests` clause on queued completions cannot be filled from `LeaveOffered` alone. -/
+
+namespace K5bLeaves.Self
+
+open Kernel Kernel.Step Kernel.Laws.State Kernel.Laws.Step
+
+def read (text : String) : Except String (Program × Input) := do
+  let p ← Codec.programFromJson (← Codec.parseStrict text)
+  let [(_, i, _)] ← Run.stimuliFromJson (← Codec.parseStrict
+      "{\"stimuli\":[{\"kind\":\"start\",\"instanceId\":\"I\",\"commandId\":\"s0\",\"variables\":[{\"name\":\"items\",\"value\":{\"kind\":\"stringList\",\"value\":[\"a\",\"b\"]}}]}]}") | .error "input"
+  pure (p, i)
+
+def pair : Program × Input := (read (include_str "../k5b-notself/fixtures/mibw.program.json")).toOption.get (by native_decide)
+def p : Program := pair.1
+def input : Input := pair.2
+def s : State := (Step.step Registry.hooks p none input).toOption.get (by native_decide)
+theorem ran : Step.step Registry.hooks p none input = .ok s := C5.toOption_ok (Option.some_get _).symm
+theorem admitted : AdmissionRegistry.admit p = none := by native_decide
+
+def x : ElementId := ⟨"X"⟩
+def xe : FlowId := ⟨"xe"⟩
+def e : ElementId := ⟨"E"⟩
+
+def inst : Occurrence :=
+  (s.occurrences.find? fun o => o.element == x && o.begun && o.continuation.body?.isSome).get (by native_decide)
+theorem inst_mem : inst ∈ s.occurrences := List.mem_of_find?_eq_some (Option.some_get _).symm
+def holder : ScopeOccurrence := (s.scopes.find? fun h => h.id == inst.scope).get (by native_decide)
+theorem holder_mem : holder ∈ s.scopes := List.mem_of_find?_eq_some (Option.some_get _).symm
+def xEl : Element := (p.element? x).get (by native_decide)
+theorem xEl_found : p.element? x = some xEl := (Option.some_get _).symm
+
+theorem nested : NestedInv p s :=
+  ⟨(Kernel.Proofs.Step.registered_startIs p input s ran).formed, Check.nests_of (by native_decide)⟩
+
+theorem shape : inst.element = x ∧ holder.id = inst.scope ∧ holder.element = some x ∧ xe ∈ xEl.outgoing ∧
+    p.target? xe = some e := by
+  refine ⟨?_, ?_, ?_, ?_, ?_⟩ <;> native_decide
+
+/-- The completion of the instance by `xe` is `LeaveOffered` under `NestedInv`, read off `s` itself. -/
+theorem offered : Laws.Flow.LeaveOffered (NestedInv p) p s inst.id (.flows [xe]) := by
+  intro selected same flow inside
+  cases same
+  cases List.mem_singleton.mp inside
+  refine ⟨s, nested, fun _ h _ => h, fun _ h => h, fun _ _ h => h, .inl ⟨inst, inst_mem, rfl, inst, inst_mem, rfl, ?_⟩⟩
+  exact .inl (.inl ⟨xEl, shape.1 ▸ xEl_found, .inl shape.2.2.2.1⟩)
+
+/-- ... and `xe`'s target is not placed in the instance's scope occurrence. -/
+theorem unplaced : ¬ PlacedAt p s .flow inst.scope e := by
+  intro placed
+  have b := Check.placed_complete (placed holder holder_mem shape.2.1)
+  have no : Check.placedB p holder .flow e = false := by native_decide
+  rw [no] at b; cases b
+
+#print axioms offered
+#print axioms unplaced
+
+end K5bLeaves.Self
