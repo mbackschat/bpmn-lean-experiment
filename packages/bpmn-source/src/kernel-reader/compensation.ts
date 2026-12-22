@@ -25,7 +25,8 @@ function startOf(subProcess: ElementRecord): ElementRecord | undefined {
  * (`compensation.handlerPlacement`). CIB links an Association only from a scope that holds both its boundary and its
  * handler (`BpmnParse.java:848-883`, CIB-LIM-0060), so each Association keeps the container declaring it, a Process or a
  * Sub-Process (`CompensationAssociation.declaredIn`), for admission to check (`compensation.associationScope`). A
- * handler that names no flow node is left to admission (`il.reference`).
+ * handler that names no flow node is left to admission (`il.reference`), and so is an Association naming an Event
+ * Sub-Process whose start is not a Compensation start (`compensation.handlerEventSubProcessStart`).
  */
 export function indexCompensation(
   nodes: ReadonlyMap<string, ModelNode>,
