@@ -206,4 +206,29 @@ theorem taken_handlersOf (listed : Listed program) {s : State} {thrower : Elemen
   · refine ⟨?_, .inr ⟨passed, encloses, sub, inside, same⟩⟩
     exact within_declared listed (handed_within handed _ same _ _ found rfl) passed encloses.2 inHeld subject found
 
+/-- What R needs of a record another keeps as a child (`Compensable.children`), its holder being the record or the kept
+record it lies directly within: it lies under the holder's subject, or is an instance of the holder's loop group. -/
+def KeptUnder (program : Program) (holder : ElementId) (holderHandler : Option ElementId) (child : CompensableChild) : Prop :=
+  ∃ subject, program.element? child.subject = some subject ∧ (∀ id, child.handler = some id → id ∈ handlersOf subject) ∧
+    (HandedUp program (some holder) subject.header.parent ∨ holderHandler = none ∧ child.subject = holder)
+
+/-- **A handler's begin gives R for what it restores**: a child kept directly under `record`, retained in the context its
+handler `h` was begun in, stands at the level of `record`'s subject. -/
+theorem begun_placed (listed : Listed program) {s : State} {record begun : Compensable} {child : CompensableChild}
+    {subject : Element} {h : ElementId} {holder : ScopeOccurrence} (found : program.element? record.subject = some subject)
+    (carries : record.handler = some h) (inList : h ∈ handlersOf subject)
+    (kept : KeptUnder program record.subject record.handler child)
+    (sameSubject : begun.subject = child.subject) (sameHandler : begun.handler = child.handler)
+    (stands : s.scopeOf? begun.scope = some holder) (element : holder.element = some h)
+    (unowned : holder.occurrence = none) (uncalled : holder.calledInstance = none) : Placed program s begun := by
+  obtain ⟨inner, foundInner, lists, place⟩ := kept
+  obtain ⟨handler, foundHandler, isHandler, _⟩ := listed.handlers record.subject subject found h inList
+  have name : handler.header.id = h := listed.named h handler foundHandler
+  refine ⟨inner, sameSubject ▸ foundInner, fun id same => lists id (sameHandler ▸ same), .inr (.inr ?_)⟩
+  rcases place with handed | ⟨bare, _⟩
+  · refine ⟨holder, some record.subject, stands, ?_, handed, fun none_ => nomatch none_⟩
+    refine .context (handler := handler) (name ▸ element) (name ▸ foundHandler) unowned uncalled isHandler (.inl ?_)
+    exact ⟨subject, Laws.IL.element?_mem found, name ▸ inList, (listed.named _ _ found).symm⟩
+  · rw [carries] at bare; cases bare
+
 end K5b.Retention
