@@ -706,4 +706,276 @@ theorem listed_ready {ctx : Ctx} {scope : ScopeOccurrenceId} {trigger : Occurren
 #print axioms listed_compensate
 #print axioms listed_ready
 
+/-! ## The commit's renaming (`renameSlots`, under both `renameState` and `renameSlotsAt`) -/
+
+theorem mem_touchedFound {κ ν : Type} [Ord κ] [Std.TransOrd κ] [Std.LawfulEqOrd κ] {moves : κ → Bool} {bound : Nat}
+    {touched : Unit → List κ} {m : TreeMap κ ν compare} {e : κ × ν} (member : e ∈ touchedFound moves bound touched m) :
+    m[e.1]? = some e.2 := by
+  rw [Keyed.touchedFound_def] at member
+  split at member
+  · exact Std.ExtTreeMap.mem_toList_iff_getElem?_eq_some.mp (List.mem_filter.mp member).1
+  · exact (Keyed.mem_foundEntries.mp member).2
+
+/-- A record renamed keeps its subject, handler and every kept record's names. -/
+theorem listed_renameCompensable {program : Program} (r : Issue → Issue) {record : Compensable}
+    (listed : RecordListed program record) : RecordListed program (renameCompensable r record) := by
+  rw [renameCompensable_eq]
+  refine ⟨listed.1, fun child inside => ?_⟩
+  obtain ⟨k, found⟩ := Keyed.mem_values_iff.mp inside
+  obtain ⟨old, kept, was, -, rfl⟩ := renameRecords_of found
+  rw [renameChild_eq]
+  exact listed.2 kept (Keyed.mem_values_iff.mpr ⟨old, was⟩)
+
+theorem listed_foldl_putRun {program : Program} (runs : List CompensationRun)
+    (each : ∀ run ∈ runs, (∀ (k : Issue) record, run.pending[k]? = some record → RecordListed program record) ∧
+      ∀ (x : ScopeOccurrenceId) record, run.running[x]? = some record → RecordListed program record) :
+    ∀ c, HandlersListed program c → HandlersListed program (runs.foldl Compensations.putRun c) := by
+  induction runs with
+  | nil => exact fun _ held => held
+  | cons run rest ih =>
+    intro c held
+    exact ih (fun other inside => each other (List.mem_cons_of_mem _ inside)) _
+      (listed_putRun held (each run List.mem_cons_self).1 (each run List.mem_cons_self).2)
+
+theorem listed_foldl_removeRun {program : Program} (runs : List CompensationRun) :
+    ∀ c, HandlersListed program c → HandlersListed program (runs.foldl (fun kept run => kept.removeRun run.key) c) := by
+  induction runs with
+  | nil => exact fun _ held => held
+  | cons run rest ih => exact fun c held => ih _ (listed_removeRun held run.key)
+
+/-- A run renamed holds its records renamed. -/
+theorem listed_renameRun {program : Program} (r : Issue → Issue) {c : Compensations} (held : HandlersListed program c)
+    {run : CompensationRun} (member : run ∈ c.runs) :
+    (∀ (k : Issue) record, (renameRun r run).pending[k]? = some record → RecordListed program record) ∧
+      ∀ (x : ScopeOccurrenceId) record, (renameRun r run).running[x]? = some record → RecordListed program record := by
+  refine ⟨fun k record found => ?_, fun x record found => ?_⟩
+  · obtain ⟨old, kept, was, -, rfl⟩ := renameRecords_of (show (renameRecords r (renameCompensable r) run.pending)[k]? =
+      some record from found)
+    exact listed_renameCompensable r (held kept (.inr ⟨run, member, .inl ⟨old, was⟩⟩))
+  · have found' : (run.running.toList.foldl (fun (renamed : TreeMap ScopeOccurrenceId Compensable compare) e =>
+        renamed.insert (renameScope r e.1) (renameCompensable r e.2)) ∅)[x]? = some record := by
+      unfold renameRun at found
+      rw [Std.ExtTreeMap.foldl_eq_foldl_toList] at found
+      exact found
+    rcases foldl_insert_getElem? (fun e : ScopeOccurrenceId × Compensable => renameScope r e.1)
+        (fun e => renameCompensable r e.2) _ ∅ x record found' with empty | ⟨e, inside, rfl⟩
+    · simp at empty
+    · exact listed_renameCompensable r
+        (held e.2 (.inr ⟨run, member, .inr ⟨e.1, Std.ExtTreeMap.mem_toList_iff_getElem?_eq_some.mp inside⟩⟩))
+
+/-- **The commit's renaming keeps the slot listed**: it renames keys, never a subject or handler. -/
+theorem listed_renameSlots {program : Program} (r : Issue → Issue) {slots : FeatureSlots}
+    (held : HandlersListed program slots.compensation) : HandlersListed program (renameSlots r slots).compensation := by
+  rw [renameSlots_eq]
+  have found : ∀ run ∈ touchedRunsOf slots.compensation, run ∈ slots.compensation.runs := fun run inside => by
+    unfold touchedRunsOf at inside
+    obtain ⟨e, eIn, rfl⟩ := List.mem_map.mp inside
+    rw [runs_eq, mem_runList]
+    simpa [RunRecord.toRun, CompensationRun.key, CompensationRun.toRecord] using mem_touchedFound eIn
+  have runs : HandlersListed program (slots.compensation.moveRuns (touchedRunsOf slots.compensation)
+      ((touchedRunsOf slots.compensation).map (renameRun r))) := by
+    rw [moveRuns_def]
+    refine listed_foldl_putRun _ (fun run inside => ?_) _ (listed_foldl_removeRun _ _ held)
+    obtain ⟨old, oldIn, rfl⟩ := List.mem_map.mp inside
+    exact listed_renameRun r held (found old oldIn)
+  refine listed_retainedBy runs rfl fun k record at_ => ?_
+  unfold renameRetained at at_
+  rw [Keyed.moveFound_def] at at_
+  rcases foldl_insert_getElem? (fun e : Issue × Compensable => e.1) (fun e => e.2) _ _ k record at_ with
+    old | ⟨e, inside, rfl⟩
+  · rw [Keyed.eraseFound_getElem?] at old
+    split at old
+    · cases old
+    · exact held record (.inl ⟨k, old⟩)
+  · obtain ⟨found, foundIn, rfl⟩ := List.mem_map.mp inside
+    unfold touchedRetainedOf at foundIn
+    exact listed_renameCompensable r (held found.2 (.inl ⟨found.1, mem_touchedFound foundIn⟩))
+
+#print axioms listed_renameSlots
+
+/-! ## Application on R-07's real run (C9) and the negative controls -/
+
+/-- The records the slot holds, as a list. -/
+def heldList (c : Compensations) : List Compensable :=
+  c.retained.values ++ c.runs.flatMap fun run => run.pending.values ++ run.running.values
+
+theorem holds_of_heldList {c : Compensations} {record : Compensable} (member : record ∈ heldList c) : Holds c record := by
+  unfold heldList at member
+  rcases List.mem_append.mp member with retained | runs
+  · exact .inl (Keyed.mem_values_iff.mp retained)
+  · obtain ⟨run, inside, at_⟩ := List.mem_flatMap.mp runs
+    rcases List.mem_append.mp at_ with pending | running
+    · exact .inr ⟨run, inside, .inl (Keyed.mem_values_iff.mp pending)⟩
+    · exact .inr ⟨run, inside, .inr (Keyed.mem_values_iff.mp running)⟩
+
+theorem heldList_of_holds {c : Compensations} {record : Compensable} (holds : Holds c record) : record ∈ heldList c := by
+  unfold heldList
+  rcases holds with ⟨k, found⟩ | ⟨run, inside, ⟨k, found⟩ | ⟨x, found⟩⟩
+  · exact List.mem_append_left _ (Keyed.mem_values_iff.mpr ⟨k, found⟩)
+  · exact List.mem_append_right _ (List.mem_flatMap.mpr ⟨run, inside, List.mem_append_left _
+      (Keyed.mem_values_iff.mpr ⟨k, found⟩)⟩)
+  · exact List.mem_append_right _ (List.mem_flatMap.mpr ⟨run, inside, List.mem_append_right _
+      (Keyed.mem_values_iff.mpr ⟨x, found⟩)⟩)
+
+def listedByB (program : Program) (subject : ElementId) (handler : Option ElementId) : Bool :=
+  handler.all fun h => program.elements.any fun element =>
+    element.header.id == subject && element.envelope?.any (·.compensationHandlers.contains h)
+
+theorem listedBy_iff (program : Program) (subject : ElementId) (handler : Option ElementId) :
+    listedByB program subject handler = true ↔ ListedBy program subject handler := by
+  unfold listedByB ListedBy
+  cases handler with
+  | none => simp
+  | some h =>
+    simp only [Option.all_some, List.any_eq_true, Bool.and_eq_true, beq_iff_eq, Option.any_eq_true,
+      List.contains_iff_mem, Option.some.injEq, forall_eq']
+
+/-- The slot invariant decided. -/
+def listedB (program : Program) (c : Compensations) : Bool :=
+  (heldList c).all fun record => listedByB program record.subject record.handler &&
+    record.children.values.all fun child => listedByB program child.subject child.handler
+
+theorem listed_of_B {program : Program} {c : Compensations} (decided : listedB program c = true) :
+    HandlersListed program c := fun record holds => by
+  have one := List.all_eq_true.mp decided record (heldList_of_holds holds)
+  simp only [Bool.and_eq_true, List.all_eq_true] at one
+  exact ⟨(listedBy_iff _ _ _).mp one.1, fun child inside => (listedBy_iff _ _ _).mp (one.2 child inside)⟩
+
+theorem toOption_ok {ε α : Type} {x : Except ε α} {a : α} (h : x.toOption = some a) : x = .ok a := by
+  cases x with
+  | ok v => simp [Except.toOption] at h; rw [h]
+  | error e => simp [Except.toOption] at h
+
+/-- R-07's stimuli: start, `complete T`, the handler job's `timerFire`, `complete KT`. -/
+def r07Stimuli : String :=
+  "{\"stimuli\":[{\"kind\":\"start\",\"instanceId\":\"I\",\"commandId\":\"c0\",\"variables\":[]}," ++
+  "{\"kind\":\"command\",\"commandId\":\"c1\",\"occurrence\":{\"processInstanceId\":\"I\",\"elementId\":\"T\",\"activation\":1},\"action\":{\"kind\":\"completeUserTask\",\"values\":[]}}," ++
+  "{\"kind\":\"timerFire\",\"commandId\":\"c2\",\"logicalTimeMs\":0,\"occurrence\":{\"processInstanceId\":\"I\",\"elementId\":\"K\",\"activation\":1,\"role\":\"job\"}}," ++
+  "{\"kind\":\"command\",\"commandId\":\"c3\",\"occurrence\":{\"processInstanceId\":\"I\",\"elementId\":\"KT\",\"activation\":1},\"action\":{\"kind\":\"completeUserTask\",\"values\":[]}}]}"
+
+def readFour (text : String) : Except String (Program × Input × Input × Input × Input) := do
+  let p ← Codec.programFromJson (← Codec.parseStrict text)
+  let [(_, i, _), (_, j, _), (_, k, _), (_, l, _)] ← Run.stimuliFromJson (← Codec.parseStrict r07Stimuli) | .error "input"
+  pure (p, i, j, k, l)
+
+def rFour := (readFour (include_str "../k5b-reasonc/fixtures/r07.program.json")).toOption.get (by native_decide)
+def pr : Program := rFour.1
+def r1 : State := (Step.step Registry.hooks pr none rFour.2.1).toOption.get (by native_decide)
+def r2 : State := (Step.step Registry.hooks pr (some r1) rFour.2.2.1).toOption.get (by native_decide)
+def r3 : State := (Step.step Registry.hooks pr (some r2) rFour.2.2.2.1).toOption.get (by native_decide)
+def r4 : State := (Step.step Registry.hooks pr (some r3) rFour.2.2.2.2).toOption.get (by native_decide)
+
+theorem r07_admitted : AdmissionRegistry.admit pr = none := by native_decide
+theorem ran1 : Step.step Registry.hooks pr none rFour.2.1 = .ok r1 := toOption_ok (Option.some_get _).symm
+theorem ran2 : Step.step Registry.hooks pr (some r1) rFour.2.2.1 = .ok r2 := toOption_ok (Option.some_get _).symm
+theorem ran3 : Step.step Registry.hooks pr (some r2) rFour.2.2.2.1 = .ok r3 := toOption_ok (Option.some_get _).symm
+
+/-- The invariant holds at each state of R-07's run (decided on the reached states, not derived along the run). -/
+theorem r07_listed : HandlersListed pr r1.slots.compensation ∧ HandlersListed pr r2.slots.compensation ∧
+    HandlersListed pr r3.slots.compensation ∧ HandlersListed pr r4.slots.compensation :=
+  ⟨listed_of_B (by native_decide), listed_of_B (by native_decide), listed_of_B (by native_decide),
+    listed_of_B (by native_decide)⟩
+
+/-- The run is not vacuous: `r2` holds `P`'s record, running with handler `K`, and `r3` still does. -/
+def kRecord (s : State) : Option Compensable := (heldList s.slots.compensation).find? (·.handler == some ⟨"K"⟩)
+
+theorem r07_held : (kRecord r1).isNone ∧ (kRecord r2).isSome ∧ (kRecord r3).isSome ∧ (kRecord r4).isNone ∧
+    (r2.slots.compensation.runs.any fun run => run.running.values.any (·.handler == some ⟨"K"⟩)) = true := by
+  refine ⟨?_, ?_, ?_, ?_, ?_⟩ <;> native_decide
+
+/-- **The C9 application**: at `r2`, the committed state the second registered step reaches from R-07's admitted
+program, the running record's handler `handles`, derived through the admission bridge (`listedHandle_of_admit`
+applied to the real admission proof) and the slot invariant, not decided directly. -/
+theorem r2_handles : handles pr ((kRecord r2).get r07_held.2.1).handler.get! = true := by
+  have found := List.find?_some (Option.some_get r07_held.2.1).symm
+  have member := List.mem_of_find?_eq_some (Option.some_get r07_held.2.1).symm
+  simp only [beq_iff_eq] at found
+  rw [found]
+  exact handles_of_held (listedHandle_of_admit r07_admitted) r07_listed.2.1 (holds_of_heldList member) found
+
+theorem r2_steps_formed : WellFormed pr r2 :=
+  (Kernel.Proofs.Step.registered_stepKeeps pr rFour.2.2.1 r1 r2
+    (Kernel.Proofs.Step.registered_startIs pr rFour.2.1 r1 ran1) ran2).formed
+
+/-! ### Negative controls: each must fail -/
+
+def tId : ElementId := ⟨"T"⟩
+def kId : ElementId := ⟨"K"⟩
+
+/-- A record of `T` naming `T` as its handler, which no envelope lists. -/
+def bogus : Compensable :=
+  { (kRecord r2).get r07_held.2.1 with subject := tId, handler := some tId, completion := .committed 999, children := ∅ }
+
+/-- A record of `T` naming `K`, which `P` lists but `T` does not: the invariant reads the subject's own list. -/
+def crossed : Compensable :=
+  { (kRecord r2).get r07_held.2.1 with subject := tId, handler := some kId, completion := .committed 998, children := ∅ }
+
+def inject (s : State) (record : Compensable) : Compensations :=
+  { s.slots.compensation with retained := s.slots.compensation.retained.insert record.completion record }
+
+theorem inject_holds (s : State) (record : Compensable) : Holds (inject s record) record :=
+  .inl ⟨record.completion, by simp [inject]⟩
+
+theorem unlisted_of_B {program : Program} {subject : ElementId} {handler : Option ElementId}
+    (decided : listedByB program subject handler = false) : ¬ ListedBy program subject handler := fun listed => by
+  rw [(listedBy_iff _ _ _).mpr listed] at decided; cases decided
+
+/-- Control 1: injecting `bogus` breaks the invariant, and the checker says so. -/
+theorem control_bogus : ¬ HandlersListed pr (inject r2 bogus) ∧ listedB pr (inject r2 bogus) = false :=
+  ⟨fun held => unlisted_of_B (by native_decide) (held bogus (inject_holds r2 bogus)).1, by native_decide⟩
+
+/-- Control 2: `K` under the wrong subject breaks it too. -/
+theorem control_crossed : ¬ HandlersListed pr (inject r2 crossed) ∧ listedB pr (inject r2 crossed) = false :=
+  ⟨fun held => unlisted_of_B (by native_decide) (held crossed (inject_holds r2 crossed)).1, by native_decide⟩
+
+/-- Control 3: `T` is no handler, so the consumer has nothing to conclude from it. -/
+theorem control_T : handles pr tId = false := by native_decide
+
+/-- Control 4: without the new admission check the bridge's conclusion is false. `pt`, the timer-handler program
+admission now refuses, lists `K` as `P`'s handler while `K` is a Timer Event Sub-Process. -/
+def tFour := (readFour (include_str "../k5b-reasonc/fixtures/r07timer.program.json")).toOption.get (by native_decide)
+def pt : Program := tFour.1
+
+theorem control_pt : AdmissionRegistry.admit pt = some "compensation.handlerEventSubProcessStart" ∧ ¬ ListedHandle pt := by
+  refine ⟨by native_decide, fun listed => ?_⟩
+  have pMember : ((pt.element? ⟨"P"⟩).get (by native_decide)) ∈ pt.elements := Laws.IL.element?_mem (Option.some_get _).symm
+  have enveloped : ((pt.element? ⟨"P"⟩).get (by native_decide)).envelope? =
+      some ((((pt.element? ⟨"P"⟩).get (by native_decide)).envelope?).get (by native_decide)) := (Option.some_get _).symm
+  have listedK : kId ∈ ((((pt.element? ⟨"P"⟩).get (by native_decide)).envelope?).get (by native_decide)).compensationHandlers :=
+    List.contains_iff_mem.mp (by native_decide)
+  have := listed _ pMember _ enveloped kId listedK
+  have no : handles pt kId = false := by native_decide
+  rw [no] at this
+  cases this
+
+#print axioms r07_listed
+#print axioms r2_handles
+#print axioms r2_steps_formed
+#print axioms control_bogus
+#print axioms control_crossed
+#print axioms control_pt
+
+/-! ## The consumer: fill (d)'s begin and job placement -/
+
+theorem selfReason_of_handles {program : Program} {work : Continuation} {handler : ElementId}
+    (handled : handles program handler = true) : selfReason program work handler = true := by
+  simp [selfReason, handled]
+
+/-- A handler's begin in a context of its own element is placed (`BeginPlaced`), whatever its continuation, once the
+handler `handles`: what `RunsOps.begin`'s fill for `Nests` needs, with `handled` the one premise no current field supplies. -/
+theorem begin_placed_of_handles {program : Program} {s : State} {handler : ElementId} {context : ScopeOccurrenceId}
+    {work : Continuation} (own : ∀ entry ∈ s.scopes, entry.id = context → entry.element = some handler)
+    (handled : handles program handler = true) :
+    BeginPlaced program s { element := handler, scope := context, continuation := work } :=
+  ⟨fun holder member named => .lies (.self (own holder member named) (selfReason_of_handles handled)),
+    fun _ _ none_ => by cases none_⟩
+
+/-- The handler job's reservation (`openHandlerJob`, `.flow`) in the context is placed the same way. -/
+theorem job_placed_of_handles {program : Program} {s : State} {handler : ElementId} {context : ScopeOccurrenceId}
+    (own : ∀ entry ∈ s.scopes, entry.id = context → entry.element = some handler)
+    (handled : handles program handler = true) : PlacedAt program s .flow context handler :=
+  fun holder member named => .lies (.self (own holder member named) (selfReason_of_handles handled))
+
+#print axioms begin_placed_of_handles
+
 end K5bCFills
