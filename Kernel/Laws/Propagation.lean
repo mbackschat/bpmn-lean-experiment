@@ -725,11 +725,12 @@ theorem ownStart?_decided {ctx : Ctx} {origin : Origin} {state : State} (decided
     cases decided
 
 /-- `Hooks.raise`: a raise from a host one of whose boundaries catches it fires that boundary, or stands its job where
-the boundary is marked `asyncBefore` (R-37), after the host's Error-path writes and its leave; any other raise searches
-outward from its scope occurrence. -/
+the boundary is marked `asyncBefore` (R-37), after the host's Error-path writes and its leave, and the host ran as no
+instance of its loop, whose boundaries are its body's; any other raise searches outward from its scope occurrence. -/
 theorem raise_spec {hooks : Feature.Propagation.PropagationHooks} {ctx : Ctx} {raised : Raised} {origin : Origin}
     {state after : State} {carried : Bool} (ran : Feature.Propagation.raise hooks ctx raised origin state = .ok (after, carried)) :
-    (∃ boundary writes host left, (origin.host = some host ∧ boundary ∈ Feature.Propagation.boundariesOf ctx origin.element) ∧
+    (∃ boundary writes host left, (origin.host = some host ∧ boundary ∈ Feature.Propagation.boundariesOf ctx origin.element ∧
+        runsAsInstance state origin.element origin.scope = false) ∧
       hooks.mappedErrorOutputs ctx origin (lastWrites writes) state = .ok left ∧
       (after = boundary.fire none none origin.scope [] (left.carryUnoffered origin.offers).2
           (Feature.Propagation.raisedLeave host (left.carryUnoffered origin.offers).1) ∨
@@ -743,11 +744,12 @@ theorem raise_spec {hooks : Feature.Propagation.PropagationHooks} {ctx : Ctx} {r
   · have inside := decidedOnly_mem (best?_mem ‹Feature.Propagation.best? _ _ _ _ = some _›)
     split at inside
     · simp at inside
-    · split at ran
+    · have ordinary := (Bool.or_eq_false_iff.mp (Bool.eq_false_iff.mpr ‹¬ _›)).1
+      split at ran
       · obtain ⟨left, leaves, ran⟩ := ok_bind (uncarried_ok ran).1
-        exact .inl ⟨_, _, _, left, ⟨‹origin.host = some _›, inside⟩, leaves, .inr ran⟩
+        exact .inl ⟨_, _, _, left, ⟨‹origin.host = some _›, inside, ordinary⟩, leaves, .inr ran⟩
       · obtain ⟨left, leaves, made⟩ := ok_map ran
-        exact .inl ⟨_, _, _, left, ⟨‹origin.host = some _›, inside⟩, leaves, .inl (Prod.mk.inj made).1⟩
+        exact .inl ⟨_, _, _, left, ⟨‹origin.host = some _›, inside, ordinary⟩, leaves, .inl (Prod.mk.inj made).1⟩
   · exact .inr ran
 
 /-! ## Cancellation

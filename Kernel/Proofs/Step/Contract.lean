@@ -577,7 +577,7 @@ theorem raise_keeps {inv : State → Prop} {ctx : Ctx} {hooks : Feature.Propagat
     (popped : Laws.State.Popped inv (.raise raised origin) state)
     (ran : Feature.Propagation.raise hooks ctx raised origin state = .ok (after, carried)) : inv after := by
   rcases Laws.Propagation.raise_spec ran with ⟨boundary, writes, host, rest⟩ | searched
-  · obtain ⟨written, ⟨hosted, inside⟩, wrote, made⟩ := rest
+  · obtain ⟨written, ⟨hosted, inside, -⟩, wrote, made⟩ := rest
     obtain ⟨kept, steady, instances⟩ := search.mappedErrorOutputs _ _ _ _ holds wrote
     rcases made with rfl | stood
     case inr => exact Laws.Propagation.standCaught_keeps search
