@@ -1,0 +1,50 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" id="Definitions_HandlerBeside" targetNamespace="urn:bpmn-lean:scenarios:compensation-event-subprocess-nesting:handler-beside-its-subject">
+  <bpmn:process id="Process_HandlerBeside" isExecutable="true">
+    <bpmn:startEvent id="StartEvent_Start" />
+    <bpmn:subProcess id="SubProcess_Outer">
+      <bpmn:startEvent id="StartEvent_Outer" />
+      <bpmn:subProcess id="SubProcess_Group">
+        <bpmn:startEvent id="StartEvent_Group" />
+        <bpmn:userTask id="UserTask_Work" name="Work" />
+        <bpmn:boundaryEvent id="Boundary_CompensateWork" attachedToRef="UserTask_Work">
+          <bpmn:compensateEventDefinition id="CompensateDefinition_Work" />
+        </bpmn:boundaryEvent>
+        <bpmn:userTask id="UserTask_UndoWork" name="Undo work" isForCompensation="true" />
+        <bpmn:endEvent id="EndEvent_Group" />
+        <bpmn:sequenceFlow id="Flow_Group_Work" sourceRef="StartEvent_Group" targetRef="UserTask_Work" />
+        <bpmn:sequenceFlow id="Flow_Work_End" sourceRef="UserTask_Work" targetRef="EndEvent_Group" />
+        <bpmn:association id="Association_Work" associationDirection="One" sourceRef="Boundary_CompensateWork" targetRef="UserTask_UndoWork" />
+      </bpmn:subProcess>
+      <bpmn:boundaryEvent id="Boundary_CompensateGroup" attachedToRef="SubProcess_Group">
+        <bpmn:compensateEventDefinition id="CompensateDefinition_Group" />
+      </bpmn:boundaryEvent>
+      <bpmn:intermediateThrowEvent id="IntermediateThrow_Undo">
+        <bpmn:compensateEventDefinition id="CompensateDefinition_Undo" />
+      </bpmn:intermediateThrowEvent>
+      <bpmn:userTask id="UserTask_After" name="After" />
+      <bpmn:endEvent id="EndEvent_Outer" />
+      <bpmn:sequenceFlow id="Flow_Outer_Group" sourceRef="StartEvent_Outer" targetRef="SubProcess_Group" />
+      <bpmn:sequenceFlow id="Flow_Group_Undo" sourceRef="SubProcess_Group" targetRef="IntermediateThrow_Undo" />
+      <bpmn:sequenceFlow id="Flow_Undo_After" sourceRef="IntermediateThrow_Undo" targetRef="UserTask_After" />
+      <bpmn:sequenceFlow id="Flow_After_End" sourceRef="UserTask_After" targetRef="EndEvent_Outer" />
+      <bpmn:subProcess id="EventSubProcess_Beside" triggeredByEvent="true">
+        <bpmn:startEvent id="StartEvent_Beside">
+          <bpmn:compensateEventDefinition id="CompensateDefinition_Beside" />
+        </bpmn:startEvent>
+        <bpmn:userTask id="UserTask_UndoGroup" name="Undo group" />
+        <bpmn:intermediateThrowEvent id="IntermediateThrow_Inside">
+          <bpmn:compensateEventDefinition id="CompensateDefinition_Inside" />
+        </bpmn:intermediateThrowEvent>
+        <bpmn:endEvent id="EndEvent_Beside" />
+        <bpmn:sequenceFlow id="Flow_Beside_UndoGroup" sourceRef="StartEvent_Beside" targetRef="UserTask_UndoGroup" />
+        <bpmn:sequenceFlow id="Flow_UndoGroup_Inside" sourceRef="UserTask_UndoGroup" targetRef="IntermediateThrow_Inside" />
+        <bpmn:sequenceFlow id="Flow_Inside_End" sourceRef="IntermediateThrow_Inside" targetRef="EndEvent_Beside" />
+      </bpmn:subProcess>
+      <bpmn:association id="Association_Group" associationDirection="One" sourceRef="Boundary_CompensateGroup" targetRef="EventSubProcess_Beside" />
+    </bpmn:subProcess>
+    <bpmn:endEvent id="EndEvent_Done" />
+    <bpmn:sequenceFlow id="Flow_Start" sourceRef="StartEvent_Start" targetRef="SubProcess_Outer" />
+    <bpmn:sequenceFlow id="Flow_Done" sourceRef="SubProcess_Outer" targetRef="EndEvent_Done" />
+  </bpmn:process>
+</bpmn:definitions>
