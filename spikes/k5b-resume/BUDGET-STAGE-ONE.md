@@ -48,6 +48,22 @@ Critical path without the reserve: 83-241 h, through S1, S2, S3, Q3, Q2, Q13a, Q
 
 Rows Q1, S1, S2, S3, N1, N2, L1, P1, P2 and Q3, of which S1, S2, S3 and Q3 are the critical path's first 33-83 h. Q3 begins with its unmeasured part, that the relation keeps the accuracy invariant. The release ends when Q3 closes, at 107 h, or at a stop condition below, whichever comes first; then the rest is repriced from what was measured. Q4 and Q9, the other two rows that carry the risk, are not released: both need Q3, and neither has a finished comparison.
 
+## The external review's forecast (2026-12-23)
+
+Remaining agent wall-clock hours at `40b413368`, low / middle / high. The reviewer calls every figure an unmeasured scenario, with low confidence in the numbers and moderate confidence in the order of the risks, and had seen the figures above.
+
+| Work | Low | Middle | High |
+|---|---:|---:|---:|
+| Q3, without P1 | 10 | 23 | 45 |
+| Q4 | 16 | 36 | 66 |
+| Q9 | 9 | 22 | 44 |
+| Other proof work, placement included | 16 | 42 | 90 |
+| Landing, review and hosted work | 13 | 28 | 55 |
+| Rework across rows | 8 | 25 | 60 |
+| **Total remaining** | **72** | **176** | **360** |
+
+It takes 335 h as a defensible downside, not as the expected value, expects Q4 to break the plan first, and advises against releasing the whole stage now. The release's limits stand: 107 h, no reserve, and the stop conditions below; nothing here extends them. The rest is repriced when Q3 closes, from three measurements the review names: a mixed offer of two units under the general schedule in both orders, a removal with a queued descendant, and a loop finish if one is reachable, each with the building of its premises and not only their use.
+
 ## Rows
 
 "Measured" means a slice of the same kind of work was timed. Everything else is **unmeasured**.
