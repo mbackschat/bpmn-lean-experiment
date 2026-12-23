@@ -4,6 +4,7 @@ public import Kernel.Laws.Subscriptions
 public import Kernel.Laws.Flow
 public import Kernel.Laws.Work
 public import Kernel.Laws.Starts
+public import Kernel.Laws.Scopes
 public import Kernel.Feature.Scopes
 import all Kernel.Feature.Scopes
 public import Kernel.Feature.Data
@@ -5360,6 +5361,104 @@ theorem behaveSubProcess_carried {header : Header} {payload : ScopePayload} {ent
       · cases ran
       · cases ran; exact folded _ _ carried.2
 
+/-- Entering a Scope's occurrence, or waiting where an input is not there yet. -/
+theorem enter_carried {header : Header} {payload : ScopePayload} {occurrence : Occurrence} {result : Option ScopeOccurrenceId}
+    {unavailable : Except Failure (State × Option ScopeOccurrenceId)} (carried : Carried ctx s)
+    (unhung : ∀ item ∈ itemList s.openItems, homeOwner item ≠ occurrence.id) (formed : WellFormed ctx.program t)
+    (waits : unavailable = .ok (t, result) → Carried ctx t)
+    (ran : Feature.Scopes.enter ctx header payload occurrence unavailable s = .ok (t, result)) : Carried ctx t := by
+  unfold Feature.Scopes.enter at ran
+  simp only [bind, Except.bind] at ran
+  split at ran
+  · cases ran
+  · split at ran
+    · rename_i locals _
+      cases ran
+      have recorded : Carried ctx (s.recordOwned occurrence locals) :=
+        carried.journal (by unfold State.recordOwned; exact recordWrites_wellFormed carried.1 _) (by
+          unfold State.recordOwned; rw [recordWrites_eq]; exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, fun _ inside => inside, (Rekinds.refl s).items⟩)
+          (by unfold State.recordOwned; rw [recordWrites_eq])
+      exact recorded.enters header.id locals (fun item inside => unhung item (by unfold State.recordOwned at inside; rw [recordWrites_eq] at inside; exact inside)) formed
+    · exact waits ran
+
+/-- **`Hooks.enterSubProcess` keeps the invariant.** Of the begun occurrence it asks that nothing hangs on it, and of the interrupted scope
+occurrence that its owner, a Sub-Process, owns no other. -/
+theorem enterSubProcess_carried {header : Header} {payload : ScopePayload} {occurrence : Occurrence} {entry : ScopeEntry}
+    {result : Option ScopeOccurrenceId} (ops : Laws.Scopes.ScopesOps ctx.program (WellFormed ctx.program)) (carried : Carried ctx s)
+    (member : occurrence ∈ s.occurrences) (begun : occurrence.begun = true) (named : header.id = occurrence.element)
+    (unowned : Laws.Flow.OwnsNone s occurrence.id)
+    (ready : ∀ id ∈ entry.inner.toList, Laws.State.Beginnable s occurrence.scope id ∧ Laws.State.Unclaimed s id ∧
+      ∀ found ∈ s.occurrences, found.id = id → found.scope = occurrence.scope)
+    (unhung : ∀ item ∈ itemList s.openItems, homeOwner item ≠ occurrence.id)
+    (empty : ∀ item ∈ itemList s.openItems, item.id.occurrence ∉ occurrence.id :: entry.inner.toList)
+    (apart : ∀ id, (ctx.program.element? id).isSome = true → ctx.program.boundary? id = none)
+    (sole : s.calledRoot occurrence.scope = false → ∀ o, (s.scopeOf? occurrence.scope).bind (·.occurrence) = some o →
+      ∀ entry ∈ s.ownedBy o, entry.id = occurrence.scope)
+    (ran : Feature.Scopes.enterSubProcess ctx header payload occurrence entry s = .ok (t, result)) : Carried ctx t := by
+  have formed : WellFormed ctx.program t := (Laws.Scopes.enterSubProcess_keeps ops carried.1 member begun named unowned ready ran).1
+  have holds : ∀ {b : State}, Carried ctx b → WellFormed ctx.program (b.hold occurrence) → Carried ctx (b.hold occurrence) := fun {b} kept formed =>
+    kept.journal formed (by simp only [State.hold]; rw [putHeld_eq]; exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, fun _ inside => inside, (Rekinds.refl b).items⟩)
+      (by simp only [State.hold]; rw [putHeld_eq])
+  have waits : ∀ {b : State}, Carried ctx b → (Except.ok (Feature.Scopes.heldStart occurrence entry.inner b, none) : Except Failure (State × Option ScopeOccurrenceId)) = .ok (t, result) →
+      occurrence ∈ b.occurrences → Carried ctx t := fun {b} kept same inside => by
+    cases same
+    have held := holds kept (ops.hold _ _ kept.1 inside)
+    unfold Feature.Scopes.heldStart at formed ⊢
+    split at formed
+    · exact held.signal _ formed
+    · exact held
+  unfold Feature.Scopes.enterSubProcess at ran
+  split at ran
+  · exact enter_carried carried unhung formed (fun same => by cases same; exact holds carried formed) ran
+  · exact enter_carried carried unhung formed (fun same => by cases same; exact holds carried formed) ran
+  · split at ran
+    · cases ran
+    · split at ran
+      · cases ran
+      · rename_i interrupting _
+        dsimp only at ran
+        cases clears : (interrupting && !ctx.program.standsParent header.id)
+        · rw [clears] at ran
+          exact enter_carried carried unhung formed (fun same => waits carried same member) ran
+        · rw [clears] at ran
+          rw [Laws.Hooks.interruptInside_eq] at ran
+          dsimp only at ran
+          obtain ⟨wHolds, wMember, wReady, wSub⟩ := Laws.Scopes.withdrawHost_keeps (scope := occurrence.scope) ops carried.1 member begun ready
+          obtain ⟨cleared, stays, -⟩ := ops.clear ctx.positionLe _ occurrence entry.inner wHolds wMember begun wReady
+          have present : occurrence.scope ∈ scopeIds s := carried.1.owned.occurrenceScopes occurrence member
+          have kept : Carried ctx ((s.withdrawHost occurrence.scope).clearInside ctx.positionLe occurrence.scope (occurrence.id :: entry.inner.toList)) :=
+            ⟨cleared, carried.2.interrupts carried.1 present (fun f openF x openX condition _ kind => (hungOn carried.1).bare carried.1 apart openF openX condition kind)
+              sole empty cleared⟩
+          have fewer : ∀ item ∈ itemList ((s.withdrawHost occurrence.scope).clearInside ctx.positionLe occurrence.scope (occurrence.id :: entry.inner.toList)).openItems,
+              item ∈ itemList s.openItems := fun item inside => by
+            have old := ((clearInside_cleared (le := ctx.positionLe) wHolds (by
+              rcases withdrawHost_cases s occurrence.scope with same | ⟨host, same⟩ <;> rw [same]
+              · exact present
+              · rw [disarm_def]; exact present) _).items item).mp inside |>.1
+            rcases withdrawHost_cases s occurrence.scope with same | ⟨host, same⟩ <;> rw [same] at old
+            · exact old
+            · obtain ⟨key, at_⟩ := mem_itemList.mp old
+              rcases (Cut.disarm carried.1.rangeKeyed carried.1.attached host).items key with none_ | here
+              · rw [none_] at at_; cases at_
+              · exact mem_itemList.mpr ⟨key, here ▸ at_⟩
+          generalize (s.withdrawHost occurrence.scope).clearInside ctx.positionLe occurrence.scope (occurrence.id :: entry.inner.toList) = c at ran cleared stays kept fewer
+          have marked : ∀ (b : State), b = c ∨ b = c.interrupt occurrence.scope → Carried ctx b ∧ b.openItems = c.openItems ∧ b.occurrences = c.occurrences := fun b same => by
+            rcases same with rfl | rfl
+            · exact ⟨kept, rfl, rfl⟩
+            · refine ⟨kept.journal (ops.interrupt _ _ cleared |> fun h => by rw [interrupt_eq]; exact h) ?_ ?_, ?_, ?_⟩ <;> rw [interrupt_eq]
+              · exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, fun _ inside => inside, (Rekinds.refl c).items⟩
+          have recorded : ∀ (b d : State), Carried ctx b → d = b ∨ d = b.handling entry.handled → Carried ctx d ∧ d.openItems = b.openItems ∧ d.occurrences = b.occurrences := fun b d keptB same => by
+            rcases same with rfl | rfl
+            · exact ⟨keptB, rfl, rfl⟩
+            · refine ⟨keptB.journal (ops.handling _ _ keptB.1 |> fun h => by rw [handling_eq]; exact h) ?_ ?_, ?_, ?_⟩ <;> rw [handling_eq]
+              · exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, fun _ inside => inside, (Rekinds.refl b).items⟩
+          have first := marked (if ctx.interruptedEnds = true then c.interrupt occurrence.scope else c) (by split <;> simp)
+          have second := recorded _ (if ctx.interruptionEndsInstance occurrence.scope = true then
+            (if ctx.interruptedEnds = true then c.interrupt occurrence.scope else c).handling entry.handled
+              else if ctx.interruptedEnds = true then c.interrupt occurrence.scope else c) first.1 (by split <;> simp)
+          exact enter_carried second.1 (fun item inside => unhung item (fewer item (first.2.1 ▸ second.2.1 ▸ inside))) formed
+            (fun same => waits second.1 same (second.2.2 ▸ first.2.2 ▸ stays)) ran
+
 /-- **An idle Scope's end only queues signals** (`Feature.Scopes.completeScope`). -/
 theorem completeScope_carried {header : Header} {payload : ScopePayload} {scope : ScopeOccurrence} {owner : Occurrence}
     (carried : Carried ctx s) (formed : WellFormed ctx.program t) (ran : Feature.Scopes.completeScope ctx header payload scope owner s = .ok t) :
@@ -5520,3 +5619,4 @@ end K5bAccuracy
 #print axioms K5bAccuracy.behaveSubProcess_carried
 #print axioms K5bAccuracy.completeScope_carried
 #print axioms K5bAccuracy.Upkept.interrupts
+#print axioms K5bAccuracy.enterSubProcess_carried

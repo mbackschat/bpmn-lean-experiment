@@ -380,6 +380,8 @@ A field of an operations record says what one state operation keeps. Filling a r
 
 `enter` is shared with Events, for which "nothing hangs on it" is **false**: a catch opens its item before its frame (`eventEntry`). Run on 619 models (32,845 orders): at 108,674 entries of Activities, Sub-Processes and loop bodies nothing hangs on the occurrence, at 4,155 of 30,055 entries of Events the Event's own item does, never an evaluated condition; as a control, 5,282 behaviours find an evaluated one. So Events get a field of their own without the premise, and the lane reads off admission that an Event enters no frame (`event.inputOutput`).
 
+**The interruption is one step.** `Upkept.interrupts` proves withdrawing the host's boundaries and clearing inside together: whatever a firing that goes would have withdrawn, the interruption takes too (`Taken.covers`), so nothing is left excused by a firing that is gone. `enterSubProcess_carried` puts it in the hook's form. Its premises (nothing hangs on the begun occurrence, the start's reservation holds no item, the interrupted scope occurrence's owner owns no other) held at all 24,499 entries of the run above, 513 of them triggered starts.
+
 Not every record can be filled, and not every one has to be. `ScopesOps.disarm` alone breaks the invariant: disarming a host may take a firing whose withdrawal also covers what lies inside the host, and only the clearing after it takes that out. Only the whole hook keeps the invariant, so the hook is what gets proved. `Proofs/Step/Contract.lean` does this for Multi-Instance and Compensation already (`MultiInstanceKeeps`, `CompensationKeeps`: "an invariant whose feature record is not filled proves them of the hooks directly"); the same shape for Scopes, Propagation and Subscriptions adds no obligation to any other invariant or feature.
 
 What is left of the 52 hook proofs of `registered_contract_of`, by the record each uses today:
@@ -388,7 +390,8 @@ What is left of the 52 hook proofs of `registered_contract_of`, by the record ea
 |---|---|
 | Work's, Flow's and Data's records, once the four premises are settled | `enterActivity`, `behaveActivity`, `completeCall`, `completeUserTask`, `updateUserTask`, `effectResult`, `retryIncident`, `cancelIncidentProcess`, `triggerActivity`, `enterEvent`, `arriveLink`, `outflow`, `standBefore`, `writeOutputs`, `removeVariables` |
 | Single theorems exist, to be put in the hook's form | `evaluateBegun`, `evaluateTaken`, `evaluateRoot`, `openBegun`, `openRoot`, `openCatch`, `trigger`, `written` |
-| To prove of the whole hook | `enterSubProcess`, `behaveSubProcess`, `completeScope` (Scopes); `arriveThrow`, `raise` (Propagation); `behaveCatch`, `setJobRetries`, `leave` (Subscriptions); Multi-Instance's four |
+| Proved of the whole hook | `enterSubProcess` (`enterSubProcess_carried`), `behaveSubProcess`, `completeScope` (Scopes) |
+| To prove of the whole hook | `arriveThrow`, `raise` (Propagation); `behaveCatch`, `setJobRetries`, `leave` (Subscriptions); Multi-Instance's four |
 | Small records, filled | `arriveStart` (Starts), `arriveGateway` (Join) |
 | Not looked at yet | `openTimers`, `cancelled` |
 | Closed by what admission refuses | `listen`, `take` (execution listeners); Compensation's five (`Absence.lean`) |
