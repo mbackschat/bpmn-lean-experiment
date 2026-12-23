@@ -65,6 +65,8 @@ import all Kernel.Feature.Flow
 import all Kernel.Step.Commit
 public import Kernel.Proofs.Concurrency.Excluded
 public import Kernel.Proofs.Concurrency.Sole
+public import Kernel.Proofs.Concurrency.Unframed
+public import Kernel.Proofs.Concurrency.Held
 
 /-! Trial T2: an offer to accurate Conditional items changes nothing, so two units that both offer an item commute
 whatever the other one's write does to it; and where a stale item can meet two enabled units at all. -/
@@ -6541,7 +6543,7 @@ theorem enterSubProcess_carried {header : Header} {payload : ScopePayload} {occu
       occurrence ∈ b.occurrences → Shrinks s b → Carried awaits ctx t ∧ result = none := fun {b} kept same inside less => by
     cases same
     refine ⟨?_, rfl⟩
-    have held := holds kept less.items (ops.hold _ _ kept.1 inside)
+    have held := holds kept less.items (ops.hold _ _ kept.1 inside begun)
     unfold Feature.Scopes.heldStart at formed ⊢
     split at formed
     · rename_i reserved is
@@ -7672,7 +7674,7 @@ theorem enterCalled_items (call : Occurrence) (values : List (String × Value)) 
 theorem invoked_upkept (apart : Apart ctx) (ops : Laws.Work.WorkOps ctx.program (WellFormed ctx.program)) {host : Occurrence} {values : List (String × Value)}
     {definition : DefinitionRef} {businessKey : Option String} {start : ElementId} {opened : State}
     (kept : Upkept ctx (fun _ => False) (Excused ctx) s) (formed : WellFormed ctx.program s) (member : host ∈ s.occurrences)
-    (begun : host.begun = true) (role : host.role = .element) (unowned : ∀ root ∈ s.scopes, root.calledInstance.isSome → root.occurrence ≠ some host.id)
+    (begun : host.begun = true) (role : host.role = .element) (unowned : Laws.Flow.OwnsFrame s host.id)
     (typed : ((ctx.program.element? start).bind (·.start?)).isSome = true)
     (ran : openStarts ctx (s.enterCalled ctx.program host values definition businessKey).2 (s.enterCalled ctx.program host values definition businessKey).1 = .ok opened)
     (binds : Laws.IL.BindsProcess ctx.program host.element definition) :
@@ -7697,7 +7699,7 @@ theorem behaveActivity_upkept (apart : Apart ctx) (plain : Unfiltered ctx) (ops 
     {header : Header} {payload : ActivityPayload} {host : Occurrence} {inputs : List (String × Value)} {arrived : State}
     (kept : Upkept ctx (fun _ => False) (Excused ctx) s) (formed : WellFormed ctx.program s) (member : host ∈ s.occurrences)
     (begun : host.begun = true) (unstarted : (ctx.program.element? host.element).bind (·.start?) = none) (role : host.role = .element)
-    (unowned : ∀ root ∈ s.scopes, root.calledInstance.isSome → root.occurrence ≠ some host.id)
+    (unowned : Laws.Flow.OwnsFrame s host.id)
     (activity : (ctx.program.element? host.element).bind (·.activity?) = some (header, payload))
     (ran : Feature.Work.behaveActivity hooks Feature.Data.writeOutputs ctx header payload host inputs arrived s = .ok t) :
     Upkept ctx (fun _ => False) (Excused ctx) t := by
@@ -7890,7 +7892,8 @@ theorem beginActivity_upkept {base : Program → State → Prop} {pick : Laws.St
     t = s.hold host ∨ Upkept ctx (fun _ => False) (Excused ctx) t := by
   obtain ⟨entered, _, entering, stages⟩ := Laws.Step.runStages_ok ran
   obtain ⟨inputs, entry, rfl⟩ := Laws.Step.activityEntry_ok entering
-  obtain ⟨enteredBase, proceeds⟩ := contract.enterActivity _ _ _ _ _ _ _ based member begun named unowned entry
+  obtain ⟨enteredBase, proceeds⟩ := contract.enterActivity _ _ _ _ _ _ _ based member begun named
+    (Laws.Step.unscoped_of Laws.Step.activity?_scope? (by rw [activity]; rfl)) unowned entry
   rw [begins.enterActivity] at entry
   have items := enterActivity_items entry
   have ran_ := entry
@@ -7921,7 +7924,7 @@ theorem beginActivity_upkept {base : Program → State → Prop} {pick : Laws.St
   · dsimp only at behaved
     rw [begins.behaveActivity] at behaved
     exact behaveActivity_upkept admits.apart admits.plain ops begins.openCalled admits.unstood (keptA.awaitsMore fun _ awaited => nomatch awaited.2) (implies _ _ armedBase)
-      (frame.occurrences _ stands) begun unstarted role (fun root inside called => unowned root (roots root (frame.scopes ▸ inside) called)) activity behaved
+      (frame.occurrences _ stands) begun unstarted role (roots.of_scopes fun _ inside => frame.scopes ▸ inside) activity behaved
 
 /-- A begin whose entry opens no scope occurrence and arms no Timer, and on whose occurrence nothing hangs, up to its behaviour. -/
 theorem beginPlain_upkept {base : Program → State → Prop} {pick : Laws.Step.Pick} (implies : ∀ program state, base program state → WellFormed program state)
@@ -8203,7 +8206,8 @@ theorem beginCatch_upkept {base : Program → State → Prop} {pick : Laws.Step.
   obtain ⟨enteredBase, stands, still, keptE, freeE, unheldE⟩ : base ctx.program entered ∧ host ∈ entered.occurrences ∧ host.scope ∈ scopeIds entered ∧
       Upkept ctx (opensItem host none · = true) (Excused ctx) entered ∧ (∀ item ∈ itemList entered.openItems, item.attachedTo ≠ some host.id) ∧ entered.slots.heldMap[host.id]? = none := by
     rcases order with ⟨entering, opening⟩ | ⟨opening, entering⟩
-    · obtain ⟨framed, framedStands, framedKept⟩ := contract.enterEvent _ _ _ _ _ _ based member begun named unowned entering
+    · obtain ⟨framed, framedStands, framedKept⟩ := contract.enterEvent _ _ _ _ _ _ based member begun named
+        (Laws.Step.unscoped_of Laws.Step.event?_scope? (Option.isSome_of_isSome_bind caught)) unowned entering
       obtain ⟨opened, openedStands, scopes⟩ := contract.openCatch _ _ _ _ _ framed framedStands begun unstarted role reservable caught opening
       rw [begins.enterEvent] at entering
       rw [begins.openCatch] at opening
@@ -8213,7 +8217,7 @@ theorem beginCatch_upkept {base : Program → State → Prop} {pick : Laws.Step.
         hangs (implies _ _ framed) (items ▸ free), by rw [openItem_eq, putItem_eq]; dsimp only; rw [slots]; exact unheld⟩
     · obtain ⟨opened, openedStands, scopes⟩ := contract.openCatch _ _ _ _ _ based member begun unstarted role reservable caught opening
       obtain ⟨framed, framedStands, framedKept⟩ := contract.enterEvent _ _ _ _ _ _ opened openedStands begun named
-        (Laws.Flow.OwnsNone.of_scopes unowned fun _ inside => scopes ▸ inside) entering
+        (Laws.Step.unscoped_of Laws.Step.event?_scope? (Option.isSome_of_isSome_bind caught)) (Laws.Flow.OwnsNone.of_scopes unowned fun _ inside => scopes ▸ inside) entering
       rw [begins.enterEvent] at entering
       rw [begins.openCatch] at opening
       obtain ⟨kind, rfl⟩ := openCatch_opens opening
@@ -8521,7 +8525,8 @@ theorem beginThrow_upkept {base : Program → State → Prop} (implies : ∀ pro
     (ran : Step.runStages hooks ctx host (Step.eventEntry hooks ctx header payload host) s = .ok t) : Upkept ctx (fun _ => False) (Excused ctx) t := by
   obtain ⟨entered, _, entering, stages⟩ := Laws.Step.runStages_ok ran
   obtain ⟨enters, rfl⟩ := Laws.Step.eventEntry_throw isThrow entering
-  obtain ⟨enteredBase, stands, -⟩ := contract.enterEvent _ _ _ _ _ _ based member begun named unowned enters
+  obtain ⟨enteredBase, stands, -⟩ := contract.enterEvent _ _ _ _ _ _ based member begun named
+    (Laws.Step.unscoped_of Laws.Step.event?_scope? (by rw [event]; rfl)) unowned enters
   rw [begins.enterEvent] at enters
   unfold Feature.Work.enterEvent at enters
   obtain ⟨inputs, -, enters⟩ := Laws.ok_bind enters
@@ -9351,7 +9356,7 @@ theorem fire_ran {hooks : Hooks} {key : ItemKey} {fired : Fired} {p : State} (ra
   · rename_i found; exact .inr ⟨found, (Except.ok.inj ran).symm⟩
 
 /-- What the walk reads of a reached state between two units beside its conditions and its queues: each a fact of the reached
-states of an admitted program that another invariant keeps (`EntersOnce`, `Nests`, `HeldBegun`, `Absence`). -/
+states of an admitted program that another invariant keeps (`EntersOnce`, `Unframed`, `HeldBegun`, `Absence`). -/
 structure Standing (ctx : Ctx) (s : State) : Prop where
   /-- The owner of a scope occurrence an Event Sub-Process start stands in owns no other. -/
   owners : SoleOwners s
@@ -9365,10 +9370,10 @@ structure Standing (ctx : Ctx) (s : State) : Prop where
   uncompensated : ∀ scope activity trigger leave resume, Signal.compensate scope activity trigger leave resume ∉ allSignals s
   unready : ∀ scope trigger ordinal, Signal.compensationReady scope trigger ordinal ∉ allSignals s
 
-/-- A Scope's work is placed in no Call's frame, so the owner of the scope occurrence it lies in owns no other. -/
-theorem scopeAlone_of (kept : Proofs.Concurrency.Sole.EntersOnce ctx.program s) (nested : Laws.IL.ILNested ctx.program) {element : ElementId}
-    {scope : ScopeOccurrenceId} (placed : PlacedAt ctx.program s scope element) : ScopeAlone ctx s element scope := by
-  intro isScope uncalled o owner entry owned
+/-- No work lies in a Call's frame, so the owner of the scope occurrence it lies in owns no other. -/
+theorem soleAt_of (kept : Proofs.Concurrency.Sole.EntersOnce ctx.program s) {scope : ScopeOccurrenceId}
+    (free : Proofs.Concurrency.Unframed.NoFrame s scope) : SoleAt s scope := by
+  intro uncalled o owner entry owned
   obtain ⟨holder, at_, owns⟩ := Option.bind_eq_some_iff.mp owner
   obtain ⟨stands, named⟩ := scopeOf?_some at_
   obtain ⟨inside, ownsEntry⟩ := mem_ownedBy owned
@@ -9376,20 +9381,16 @@ theorem scopeAlone_of (kept : Proofs.Concurrency.Sole.EntersOnce ctx.program s) 
     rw [calledRoot_eq, at_] at uncalled
     cases called : holder.calledInstance <;> simp_all
   rw [← named]
-  exact Proofs.Concurrency.Sole.scope_sole kept nested stands none_ (placed holder stands named) isScope owns entry inside ownsEntry
+  exact kept.lone holder stands entry inside o owns ownsEntry none_ (free.open_ holder stands named)
 
 /-- **What a unit reads of the state it starts from, from the invariants that hold there**, where no batch runs. -/
 theorem standing_of (formed : WellFormed ctx.program s) (nested : Laws.IL.ILNested ctx.program) (kept : Proofs.Concurrency.Sole.EntersOnce ctx.program s)
-    (placed : ScopePlaced ctx.program s) (held : HeldBegun s) (excluded : Proofs.Concurrency.Schedules.Excluded s) (batch : s.batchSignals = []) :
+    (unframed : Proofs.Concurrency.Unframed.Unframed ctx.program s) (held : HeldBegun s) (excluded : Proofs.Concurrency.Schedules.Excluded s) (batch : s.batchSignals = []) :
     Standing ctx s where
   owners item inside site entry stands named uncalled o owns := Proofs.Concurrency.Sole.owner_sole formed kept nested inside site stands named uncalled owns
-  begins request inside element names := by
-    have lies := placed.queued request (.inl inside)
-    rcases names with rfl | ⟨reserved, member, named, rfl⟩
-    · exact scopeAlone_of kept nested lies.1
-    · exact scopeAlone_of kept nested (lies.2 reserved member named)
-  taken flow scope source inside target is := scopeAlone_of kept nested (placed.flows flow scope source inside target is)
-  released host member := scopeAlone_of kept nested (placed.occurrences host member)
+  begins request inside _ _ _ := soleAt_of kept (unframed.names _ (.begins (.inl inside) rfl))
+  taken flow scope source inside _ _ _ := soleAt_of kept (unframed.names _ (.flow inside))
+  released host member _ := soleAt_of kept (unframed.names _ (.occurrence member rfl))
   once := kept.once
   held := held
   uncancelled raised origin inside := by
@@ -10474,42 +10475,35 @@ structure Extras (ctx : Ctx) (hooks : Hooks) (extra : State → Prop) : Prop whe
 
 /-- What the closure carries of the registered hooks beside the conditions. -/
 structure Beside (program : Program) (s : State) : Prop where
-  absent : Proofs.Concurrency.Absence.Held program s
+  unframed : Proofs.Concurrency.Unframed.Held program s
   unready : Proofs.Concurrency.Schedules.Unready s
   once : Proofs.Concurrency.Sole.Held program s
-  nested : Laws.Step.NestedInv program s
   held : Laws.Step.HeldInv program s
 
-/-- **The registered hooks carry it**, given the two contracts still open: that they keep the nesting (`nests`) and that what they hold is begun
-(`holds`). -/
-theorem beside_extras (plain : Proofs.Concurrency.Absence.Plain ctx.program) (il : Laws.IL.ILNested ctx.program)
-    (nests : Laws.Step.HookContract Registry.hooks Proofs.Step.registeredWrites Laws.Step.NestedInv)
-    (holds : Laws.Step.HookContract Registry.hooks Proofs.Step.registeredWrites Laws.Step.HeldInv) :
+/-- **The registered hooks carry it.** -/
+theorem beside_extras (plain : Proofs.Concurrency.Absence.Plain ctx.program) (il : Laws.IL.ILNested ctx.program) :
     Extras ctx Registry.hooks (Beside ctx.program) where
   steps unit state after beside between step := by
-    have absent := Laws.Step.fireStep_carries Proofs.Concurrency.Absence.absent_contract Proofs.Concurrency.Absence.absent_phases.toClosurePhases
-      Proofs.State.stateFacts Proofs.Concurrency.Absence.absent_complete Proofs.Step.registered_framing (fun _ _ kept => kept.1) beside.absent between step
+    have unframed := Laws.Step.fireStep_carries Proofs.Concurrency.Unframed.kept_contract Proofs.Concurrency.Unframed.kept_phases.toClosurePhases
+      Proofs.State.stateFacts Proofs.Concurrency.Unframed.kept_complete Proofs.Step.registered_framing (fun _ _ kept => kept.1) beside.unframed between step
+    have holds := Proofs.Concurrency.Held.held_contract
     exact {
-      absent := absent.1
+      unframed := unframed.1
       unready := Proofs.Concurrency.Schedules.fireStep_unready Proofs.Concurrency.Absence.absent_contract
         Proofs.Concurrency.Absence.absent_phases.toClosurePhases Proofs.State.stateFacts Proofs.Concurrency.Absence.absent_complete
-        Proofs.Step.registered_framing (fun _ _ kept => kept.1) beside.absent between beside.unready
-        (fun key => by rw [Std.ExtTreeMap.get?_eq_getElem?]; exact Proofs.Concurrency.Absence.no_run (absent.1.2 plain) key) step
+        Proofs.Step.registered_framing (fun _ _ kept => kept.1) beside.unframed.absence between beside.unready
+        (fun key => by rw [Std.ExtTreeMap.get?_eq_getElem?]; exact Proofs.Concurrency.Absence.no_run (unframed.1.absence.2 plain) key) step
       once := (Laws.Step.fireStep_carries Proofs.Concurrency.Sole.once_contract Proofs.Concurrency.Sole.once_phases.toClosurePhases Proofs.State.stateFacts
         Proofs.Concurrency.Sole.once_complete Proofs.Step.registered_framing (fun _ _ kept => kept.1) beside.once between step).1
-      nested := (Laws.Step.fireStep_carries nests (Laws.Step.closurePhases_nested Proofs.Step.phases.toClosurePhases) Proofs.State.stateFacts
-        (Laws.Step.complete_keeps nests (Laws.Step.bodyPhases_nested Proofs.Step.bodyPhases) (Laws.Step.pipelinePhases_nested Proofs.Step.pipelinePhases)
-          Proofs.State.stateFacts) Proofs.Step.registered_framing (fun _ _ kept => kept.1) beside.nested between step).1
       held := (Laws.Step.fireStep_carries holds (Laws.Step.phases_held Proofs.Step.phases).toClosurePhases Proofs.State.stateFacts
         (Laws.Step.complete_keeps holds (Laws.Step.bodyPhases_held Proofs.Step.bodyPhases) (Laws.Step.pipelinePhases_held Proofs.Step.pipelinePhases)
           Proofs.State.stateFacts) Proofs.Step.registered_framing (fun _ _ kept => kept.1) beside.held between step).1 }
   cleared state beside := {
-    absent := Proofs.Concurrency.Absence.absent_phases.toClosurePhases.unreport _ _ beside.absent
+    unframed := Proofs.Concurrency.Unframed.kept_phases.toClosurePhases.unreport _ _ beside.unframed
     unready := beside.unready
     once := Proofs.Concurrency.Sole.once_phases.toClosurePhases.unreport _ _ beside.once
-    nested := (Laws.Step.closurePhases_nested Proofs.Step.phases.toClosurePhases).unreport _ _ beside.nested
     held := (Laws.Step.phases_held Proofs.Step.phases).toClosurePhases.unreport _ _ beside.held }
-  stands state beside batch := standing_of beside.once.1 il beside.once.2 beside.nested.2.2 beside.held.2 ⟨beside.absent.2 plain, beside.unready⟩ batch
+  stands state beside batch := standing_of beside.once.1 il beside.once.2 (beside.unframed.2.2 plain il) beside.held.2 ⟨beside.unframed.2.1 plain, beside.unready⟩ batch
 
 section Closure
 
