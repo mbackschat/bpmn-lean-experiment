@@ -8615,23 +8615,250 @@ theorem Lane.absorbs {before : Nat} {u v : State} (based : base ctx.program u) (
   · exact fun occurrence member named => ⟨u, based, fun _ _ kept => kept, fun _ kept => kept,
       .inl ⟨⟨occurrence, member, rfl, rfl, rfl, rfl⟩, fun selected same flow inside => .inr ⟨selected, _, _, inside, by rw [named, ← same]; exact head⟩⟩⟩
 
-/-- **One micro-step, whatever its body**: where the body keeps `base`, the frame and the conditions, its end leaves every condition accurate or
+/-- **One micro-step, whatever its body**: where the body keeps `base`, the conditions and the frame of a state `b`
+with the same journal (`b` still queues what the unit took), its end leaves every condition accurate or
 excused. -/
-theorem Lane.unit (ends : Concludes hooks hookWrites ctx) (pipeline : Laws.Step.PipelineKeeps hooks base)
+theorem Lane.unit (ends : Concludes hooks hookWrites ctx)
     (bared : ∀ u, base ctx.program u → ∀ id leave writes rule, Signal.complete id leave writes rule ∈ allSignals u →
       ∀ item ∈ itemList u.openItems, item.id.occurrence = id → withdrawal ctx item = none)
     {unit : UnitKey} {cause : Cause} {element : Option ElementId} {owner : ScopeOccurrenceId} {body : State → Outcome} {after : State}
-    (formed : WellFormed ctx.program s)
+    {b : State} (formed : WellFormed ctx.program b) (journal : b.transitions = s.transitions)
     (byBody : ∀ next, body { s with issuing := unit, issueNext := 0 } = .ok next → base ctx.program next ∧
-      Laws.Step.Framed WellFormed { s with issuing := unit, issueNext := 0 } ctx.program next ∧ Upkept ctx (fun _ => False) (Excused ctx) next)
+      Laws.Step.Framed WellFormed { b with issuing := unit, issueNext := 0 } ctx.program next ∧ Upkept ctx (fun _ => False) (Excused ctx) next)
     (ran : Step.microStep hooks ctx unit cause element owner body s = .ok after) : Settled ctx after := by
   obtain ⟨unrun, unseeded, next, mid, ran, absorbed, concluded⟩ := Laws.Step.microStep_ok ran
   obtain ⟨based, framed, kept⟩ := byBody _ ran
   exact ends.settles lane.signals.written lane.admits.edge
-    (Laws.Step.absorb_keeps (ends.framing.body _) (ends.framing.pipeline _) framed absorbed) formed unrun unseeded
+    (Laws.Step.absorb_keeps (ends.framing.body _) (ends.framing.pipeline _) framed absorbed) formed (journal ▸ unrun) unseeded
     (lane.absorbs based kept (bared _ based) absorbed) concluded
 
 end Unit
+
+/-! ## The units that are no signal -/
+
+/-- What the units that are no signal read beside `Lane`: the hooks of an idle scope occurrence, that no flow and no called process has a
+listener, and that no flow targets a start Event (`Kernel.Admission.Flow`). -/
+structure Idles (ctx : Ctx) (hooks : Hooks) (work : Feature.Work.WorkHooks) : Prop where
+  scope : hooks.completeScope = Feature.Scopes.completeScope
+  call : hooks.completeCall = Feature.Work.completeCall work Feature.Data.writeOutputs
+  body : hooks.completeBody = Feature.MultiInstance.completeBody
+  unlistened : ∀ process event root s t, work.calledListen ctx process event root s = .ok t → t = s
+  untaken : ∀ flow scope source s taken listened, hooks.take ctx flow scope source s = .ok (taken, listened) → taken = s ∧ listened = .silent
+  untargeted : ∀ flow target, ctx.program.target? flow = some target → (ctx.program.element? target).bind (·.start?) = none
+
+/-- An Activity's own completion writes owe every condition that reads them. -/
+theorem completionLocals_upkept (plain : Unfiltered ctx) {inLoop : Bool} {place : Feature.Work.LocalPlace} {source : WriteSource}
+    {scope : ScopeOccurrenceId} {locals : List (String × Value)} (formed : WellFormed ctx.program s) (kept : Upkept ctx (fun _ => False) (Excused ctx) s)
+    (ran : Feature.Work.completionLocals Feature.Data.writeOutputs ctx inLoop place source scope locals s = .ok t) :
+    Upkept ctx (fun _ => False) (Excused ctx) t := by
+  unfold Feature.Work.completionLocals at ran
+  split at ran
+  · unfold Feature.Work.localWrites at ran
+    simp only [bind, Except.bind] at ran
+    repeat' split at ran
+    all_goals first
+      | (cases ran; done)
+      | (cases ran; exact kept)
+      | (cases ran; exact kept.signal _)
+  simp only [bind, Except.bind] at ran
+  repeat' split at ran
+  all_goals first
+    | (cases ran; done)
+    | (cases ran; exact kept)
+    | exact writeOutputs_upkept plain rfl (fun _ => Laws.State.mem_of_stands ‹_›) formed kept ran
+
+section Unit
+
+variable {base : Program → State → Prop} {pick : Laws.Step.Pick} {hooks : Hooks} {hookWrites : Laws.Step.PipelineWrites}
+  {work : Feature.Work.WorkHooks} {subscriptions : SubscriptionsHooks} {propagation : Feature.Propagation.PropagationHooks}
+  {settledAt : State → OccurrenceId → Prop} (lane : Lane ctx base pick hooks hookWrites work subscriptions propagation settledAt)
+  (idles : Idles ctx hooks work)
+
+include lane idles
+
+/-- **An idle scope occurrence's unit**: a Scope's end, a Call's return or a loop body's end. -/
+theorem Lane.idle {scope : ScopeOccurrence} (based : base ctx.program s) (kept : Upkept ctx (fun _ => False) (Excused ctx) s)
+    (member : scope ∈ s.scopes) (ran : Step.completeIdleScope hooks ctx scope s = .ok t) : Upkept ctx (fun _ => False) (Excused ctx) t := by
+  have formed := lane.implies _ _ based
+  obtain ⟨_, occurrence, link, found, completed⟩ := Laws.Step.completeIdleScope_ok ran
+  obtain ⟨owned, named⟩ := Proofs.State.stateFacts.found _ _ _ found
+  rw [← named] at link
+  rcases completed with ⟨_, _, ran⟩ | ⟨_, _, ran⟩ | ⟨_, _, _, ran⟩
+  · have after := lane.implies _ _ (lane.contract.completeScope _ _ _ _ _ _ _ based member owned link ran)
+    rw [idles.scope] at ran
+    exact (completeScope_carried ⟨formed, kept⟩ after ran).2
+  · rw [idles.call] at ran
+    unfold Feature.Work.completeCall at ran
+    split at ran
+    · unfold Feature.Work.Call.returnFromCall at ran
+      obtain ⟨process, -, listening⟩ := Laws.ok_bind ran
+      obtain ⟨heard, listened, copying⟩ := Laws.ok_bind listening
+      rw [idles.unlistened _ _ _ _ _ listened] at copying
+      obtain ⟨_, -, writing⟩ := Laws.ok_bind copying
+      split at writing
+      case h_2 => cases writing
+      obtain ⟨first, made, localizing⟩ := Laws.ok_bind writing
+      obtain ⟨passed, wrote, completing⟩ := Laws.ok_bind localizing
+      cases completing
+      have firstKept : WellFormed ctx.program first ∧ Upkept ctx (fun _ => False) (Excused ctx) first := by
+        split at made
+        · cases made; exact ⟨formed, kept⟩
+        · split at made
+          · exact ⟨(Laws.Data.writeOutputs_keeps (Proofs.Step.dataOps Proofs.State.operations Proofs.State.stateFacts ctx.program) formed (fun same => by cases same) made).1,
+              writeOutputs_upkept lane.admits.plain rfl (fun same => by cases same) formed kept made⟩
+          · cases made; exact ⟨lane.laws.work.write _ _ _ _ formed, kept.signal _⟩
+      exact (completionLocals_upkept lane.admits.plain firstKept.1 firstKept.2 wrote).signal _
+    all_goals cases ran
+  · rw [idles.body] at ran
+    exact (Proofs.MultiInstance.completeBody_keeps lane.laws.multi ⟨formed, kept⟩ ran).2
+
+omit idles in
+/-- **An offered join's unit.** -/
+theorem Lane.offers {waiting : Parked} {slot : List Parked} {gateway : ElementId} {scope : ScopeOccurrenceId} {named : OccurrenceId} {unit : UnitKey}
+    (listed : ∀ w ∈ slot, w ∈ s.slots.parked) (based : base ctx.program { s with issuing := unit, issueNext := 0 })
+    (kept : Upkept ctx (fun _ => False) (Excused ctx) { s with issuing := unit, issueNext := 0 })
+    (ran : Step.offerParked hooks ctx s waiting slot = .ok (some (gateway, scope, named, t)))
+    (keyed : UnitKey.offerUnit? named (Step.offerRound s named) = some unit) : Upkept ctx (fun _ => False) (Excused ctx) t := by
+  obtain ⟨_, occurrence, _, _, ⟨waiting, parked, named, element, targeted, isGateway⟩, found, rfl, offerUnit, keyedOffer, offering⟩ :=
+    Laws.Step.offerParked_ok listed ran
+  obtain rfl : offerUnit = unit := Option.some.inj (keyedOffer.symm.trans keyed)
+  obtain ⟨member, same⟩ := Proofs.State.stateFacts.found _ _ _ found
+  rw [lane.begins.arriveGateway] at offering
+  exact (Laws.Flow.arriveGateway_keeps (join_carried lane.laws.join) ⟨lane.implies _ _ based, kept⟩ member
+    (lane.phases.parkedBegun _ _ _ _ based parked member (same.trans named.symm))
+    ⟨element, isGateway, .inr ⟨waiting, parked, named.trans same.symm, targeted⟩⟩ offering).2
+
+/-- **A flow token's unit**: its target's job, or its target's begin. A token moves only where no signal is queued. -/
+theorem Lane.arrives {flow : FlowId} {scope : ScopeOccurrenceId} {source : Option FlowSource} (based : base ctx.program s)
+    (settled : Settled ctx s) (bound : s.draft.offered ≤ s.writes.length) (sole : SoleScopes s) (quiet : allSignals s = [])
+    (present : Laws.Step.TakenFlow (base ctx.program) ctx.program flow scope source s) (ran : Step.arrive hooks ctx flow scope source s = .ok t) :
+    Upkept ctx (fun _ => False) (Excused ctx) t := by
+  obtain ⟨target, ends, taken, goes, ⟨stands, took⟩, rest⟩ := Laws.Step.arrive_ok ran
+  obtain ⟨rfl, rfl⟩ : taken = s ∧ goes = true := by
+    rcases took with ⟨raised, -⟩ | ⟨silent, went⟩ | ⟨heard, _, _, listening, -⟩
+    · cases (idles.untaken _ _ _ _ _ _ raised).2
+    · exact ⟨(idles.untaken _ _ _ _ _ _ silent).1, went⟩
+    · cases (idles.untaken _ _ _ _ _ _ listening).2
+  rcases rest with ⟨off, -⟩ | ⟨-, ⟨_, stands, opened⟩ | ⟨_, begun⟩⟩
+  · cases off
+  · rw [lane.begins.standBefore] at opened
+    exact (Laws.Flow.standBefore_keeps (flow_carried lane.laws.flow) ⟨lane.implies _ _ based, settled.upkept bound⟩ stands
+      (fun _ same => by cases same; exact ends) opened).2
+  · refine begin_upkept lane.implies lane.phases lane.contract lane.pipeline lane.begins lane.admits lane.laws based
+      ⟨bound, fun item inside trigger condition => (settled item inside trigger condition).imp_right .inr⟩ Laws.Step.admitted_fresh
+      (.inl ⟨rfl, rfl, .inl ⟨flow, source, ⟨ends, rfl⟩, present⟩⟩) sole (fun _ _ _ => quiet) (fun element names isStart => ?_) begun
+    rcases names with rfl | ⟨_, _, reserved, _⟩
+    · rw [idles.untargeted _ _ ends] at isStart; cases isStart
+    · cases reserved
+
+end Unit
+
+theorem Standing.enters (standing : Standing ctx s) (unit : UnitKey) (next : Nat) : Standing ctx { s with issuing := unit, issueNext := next } where
+  drained := standing.drained
+  sole := standing.sole.same rfl rfl
+  unlooped := standing.unlooped
+  unterminated := standing.unterminated
+  listed := fun request inside element names isStart starts => (standing.listed request inside element names isStart (by
+    unfold Step.startsInstance at starts ⊢; rwa [scopeOf?_congr rfl] at starts)).same rfl rfl rfl
+  bareComplete := standing.bareComplete
+  bareCancel := standing.bareCancel
+  offers := standing.offers
+  firings := standing.firings
+  uncancelled := standing.uncancelled
+  uncompensated := standing.uncompensated
+  unready := standing.unready
+
+section Step
+
+variable {base : Program → State → Prop} {pick : Laws.Step.Pick} {hooks : Hooks} {hookWrites : Laws.Step.PipelineWrites}
+  {work : Feature.Work.WorkHooks} {subscriptions : SubscriptionsHooks} {propagation : Feature.Propagation.PropagationHooks}
+  {settledAt : State → OccurrenceId → Prop} (lane : Lane ctx base pick hooks hookWrites work subscriptions propagation settledAt)
+  (idles : Idles ctx hooks work) (ends : Concludes hooks hookWrites ctx) (pipeline : Laws.Step.PipelineKeeps hooks base)
+
+include lane idles ends pipeline
+
+/-- **One step of the closure, whichever unit it runs, takes a settled state to a settled one.** `standing` and `undeferred` are the facts of
+reached states the README lists; `bared` is C again, read where a unit completes an occurrence within itself. -/
+theorem Lane.step (closing : Laws.Step.ClosurePhases base)
+    (bared : ∀ u, base ctx.program u → ∀ id leave writes rule, Signal.complete id leave writes rule ∈ allSignals u →
+      ∀ item ∈ itemList u.openItems, item.id.occurrence = id → withdrawal ctx item = none)
+    {unit : UnitKey} {after : State} (based : base ctx.program s) (between : Laws.Step.Between s) (unbatched : s.batchSignals = [])
+    (settled : Settled ctx s) (standing : Standing ctx s) (undeferred : ∀ (key : UnitKey) request, s.queuedTokens[key]? ≠ some (.begin request))
+    (step : Laws.Step.FireStep pick hooks ctx unit s after) : Settled ctx after := by
+  have formed := lane.implies _ _ based
+  have facts := Proofs.State.stateFacts
+  have enters : s.transitions.contains unit = false → unit ≠ .ofRoot .seed → base ctx.program { s with issuing := unit, issueNext := 0 } ∧
+      Laws.Step.Framed WellFormed { s with issuing := unit, issueNext := 0 } ctx.program { s with issuing := unit, issueNext := 0 } := fun unrun unseeded =>
+    ⟨closing.enterUnit _ _ _ based unrun unseeded between, ends.framing.phases.enterUnit _ _ _ formed unrun unseeded between, ⟨rfl, rfl⟩,
+      .refl _, .refl _, .refl _⟩
+  have settledE : Settled ctx { s with issuing := unit, issueNext := 0 } := settled.same rfl rfl rfl rfl rfl fun _ inside => inside
+  have standingE := standing.enters unit 0
+  have bound : s.draft.offered ≤ s.writes.length := Nat.le_of_eq standing.drained
+  have kept : Upkept ctx (fun _ => False) (Excused ctx) { s with issuing := unit, issueNext := 0 } := settledE.upkept bound
+  cases step with
+  | signal picked ran =>
+    have opened := Laws.Step.microStep_ok ran
+    obtain ⟨holds, framed⟩ := enters opened.1 opened.2.1
+    exact lane.unit (s := { s with queuedSignals := s.queuedSignals.erase unit }) ends bared formed rfl (fun _ dispatched =>
+      ⟨Laws.Step.signal_keeps lane.contract lane.phases facts pipeline holds rfl picked dispatched,
+        Laws.Step.signal_keeps (pick := .free) (ends.framing.contract _) (ends.framing.body _) facts (ends.framing.pipeline _) framed rfl picked.queued dispatched,
+        lane.signal holds settledE standingE rfl picked rfl dispatched⟩) ran
+  | token quiet picked ran =>
+    rename_i token
+    have taken : Laws.Step.TokenTaken pick ctx.program { s with issuing := unit, issueNext := 0 } token
+        { (s.takeToken unit) with issuing := unit, issueNext := 0 } :=
+      ⟨quiet, unit, picked, by rw [Laws.State.takeToken_eq, Laws.State.takeToken_eq] <;> simp only [Laws.State.reachReported_def]⟩
+    cases token with
+    | deferred scope action =>
+      obtain ⟨_, _, ran⟩ := (Laws.Step.microStep_ok (Laws.Step.moveToken_deferred ran)).2.2
+      exact absurd ran.1 Laws.Step.runDeferred_refused
+    | begin request => exact absurd picked.queued (undeferred _ _)
+    | flow flow scope source =>
+      have moved := Laws.Step.moveToken_flow ran
+      have transitions : s.transitions = (s.takeToken unit).transitions := by rw [Laws.State.takeToken_eq]
+      obtain ⟨holds, framed⟩ := enters (transitions ▸ (Laws.Step.microStep_ok moved).1) (Laws.Step.microStep_ok moved).2.1
+      have none_ : allSignals s = [] := by simp only [allSignals, Laws.Step.firstBreadth_eq_none.mp quiet, unbatched, List.map_nil, List.append_nil]
+      obtain ⟨p, is⟩ : ∃ p, p = { (s.takeToken unit) with issuing := unit, issueNext := 0 } := ⟨_, rfl⟩
+      have popped : ∀ {inv : State → Prop}, inv (State.takeToken { s with issuing := unit, issueNext := 0 } unit) → inv p := fun held => by
+        rw [is]; exact Laws.State.takeToken_issuing s unit unit 0 ▸ held
+      obtain ⟨items, scopes, owners, variables, clock, writes, offered, empty⟩ : p.openItems = s.openItems ∧ p.scopeMap = s.scopeMap ∧ p.owners = s.owners ∧
+          p.variables = s.variables ∧ p.logicalTimeMs = s.logicalTimeMs ∧ p.writes = s.writes ∧ p.draft.offered = s.draft.offered ∧ allSignals p = allSignals s := by
+        rw [is, Laws.State.takeToken_eq]; exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+      rw [← is] at taken
+      refine lane.unit ends bared formed transitions (fun _ arrived => ?_) moved
+      rw [← is] at arrived
+      have holdsP : base ctx.program p := popped (inv := base ctx.program) (lane.phases.untoken _ _ _ rfl holds)
+      have framedP := popped (inv := Laws.Step.Framed WellFormed { s with issuing := unit, issueNext := 0 } ctx.program) ((ends.framing.body _).untoken _ _ _ rfl framed)
+      have present : Laws.Step.TakenFlow (base ctx.program) ctx.program flow scope source p := ⟨_, _, holds, taken.free, rfl, rfl⟩
+      exact ⟨Laws.Step.arrive_keeps lane.contract lane.phases facts holdsP present arrived,
+        Laws.Step.arrive_keeps (ends.framing.contract _) (ends.framing.body _) facts framedP ⟨_, _, framed, taken.free, rfl, rfl⟩ arrived,
+        lane.arrives idles holdsP (settled.same items scopes owners variables clock (by rw [empty]; exact fun _ inside => inside))
+          (by rw [writes, offered]; exact bound) (standing.sole.same scopes owners) (empty.trans none_) present arrived⟩
+  | idle member _ ran =>
+    have opened := Laws.Step.microStep_ok ran
+    obtain ⟨holds, framed⟩ := enters opened.1 opened.2.1
+    exact lane.unit ends bared formed rfl (fun _ completed =>
+      ⟨Laws.Step.completeIdleScope_keeps lane.contract facts holds member completed,
+        Laws.Step.completeIdleScope_keeps (ends.framing.contract _) facts framed member completed, lane.idle idles holds kept member completed⟩) ran
+  | offer listed offered keyed ran =>
+    have opened := Laws.Step.microStep_ok ran
+    obtain ⟨holds, framed⟩ := enters opened.1 opened.2.1
+    exact lane.unit ends bared formed rfl (fun _ made => by
+      simp only [Except.ok.injEq] at made
+      subst made
+      exact ⟨Laws.Step.offer_keeps lane.contract lane.phases facts listed holds offered keyed,
+        Laws.Step.offer_keeps (ends.framing.contract _) (ends.framing.body _) facts listed framed offered keyed,
+        lane.offers listed holds kept offered keyed⟩) ran
+  | finish ran =>
+    have opened := Laws.Step.microStep_ok ran
+    obtain ⟨holds, framed⟩ := enters opened.1 opened.2.1
+    exact lane.unit ends bared formed rfl (fun _ ended => by
+      simp only [Except.ok.injEq] at ended
+      subst ended
+      exact ⟨lane.phases.endInstance _ _ _ _ _ holds (by simp [Laws.State.completed_ne_failed]),
+        (ends.framing.body _).endInstance _ _ _ _ _ framed (by simp [Laws.State.completed_ne_failed]), endInstance_upkept (lane.implies _ _ holds) bound⟩) ran
+
+end Step
 
 end K5bAccuracy
 
@@ -8816,3 +9043,8 @@ end K5bAccuracy
 #print axioms K5bAccuracy.Concludes.settles
 #print axioms K5bAccuracy.Lane.absorbs
 #print axioms K5bAccuracy.Lane.unit
+#print axioms K5bAccuracy.completionLocals_upkept
+#print axioms K5bAccuracy.Lane.idle
+#print axioms K5bAccuracy.Lane.offers
+#print axioms K5bAccuracy.Lane.arrives
+#print axioms K5bAccuracy.Lane.step
