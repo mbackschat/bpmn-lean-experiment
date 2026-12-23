@@ -273,3 +273,16 @@ The level lane is on `k5b/p1-level` (`8c197d1ace06d9ec7ec576fee3fe54af669a71f0`)
 
 Its one consumer is row Q4, which is not released, so P1 pauses here while Q3 runs.
 
+## Q3, third step: the lane's first proofs (2026-12-23)
+
+In `Accuracy.lean`, all with the standard axioms:
+
+- `visible_unwritten`: a change of variables that no walk up from a scope occurrence reaches is not seen from there. The offer's walk (`State.inSubtree`) and the reading (`State.visible`) take the same steps, and a standing key is shorter than the scope occurrences are many (`key_short`), so the two bounds do not matter.
+- `read_or_offered`: a change of one scope occurrence's variables leaves what an open Conditional item reads as it was, or every write to that scope occurrence is offered the item. It reads the program's part, no filter, as a premise (`Unfiltered`), still to be taken from admission.
+- `Upkept.wrote`: setting or removing a variable keeps the lane's invariant, since the item is then owed the logged write.
+- `offerBeside_settles` and `Upkept.offers`: an offer of every write not yet offered leaves only the items it skips (`opensItem`, which the begin evaluates itself) and the withdrawn ones other than accurate.
+
+The definition changed: `Accurate` also holds of an item that is no Conditional, the job an `asyncBefore` opens at a Conditional's element, which the earlier `AccurateBeside` wrongly asked a recorded value of ([misses ledger](../../docs/kernel/k5b/REVIEW-MISSES-LEDGER.md)).
+
+Open in the lane: opening an item (awaited), evaluating what the begin opened, entering and leaving a scope occurrence, a fire's withdrawal, the renaming at commit; then the conclusion, `Along.lean`'s clause on where the withdrawing fire stands, and the wiring over the hooks. The file opens executable bodies, so its lemmas belong in `Laws` when it leaves the spike.
+
