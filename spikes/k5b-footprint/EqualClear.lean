@@ -148,6 +148,8 @@ inductive Clears (base : ScopeOccurrenceId) (s : State) : Cell → Prop where
   | owners {x : ScopeOccurrenceId} {entry : ScopeOccurrence} {owner} : below base.segments x.segments = true → s.scopeMap[x]? = some entry → entry.occurrence = some owner → Clears base s (.owners owner)
   | left {x : ScopeOccurrenceId} {entry : ScopeOccurrence} {name} : below base.segments x.segments = true → s.scopeMap[x]? = some entry → entry.calledInstance = some name → Clears base s (.left name)
   | body {owner : OccurrenceId} {run : MultiInstanceRecord} : atOrBelow base run.scope = true → s.slots.multiInstanceMap[owner]? = some run → Clears base s (.body owner)
+  | seat {owner : OccurrenceId} {run : MultiInstanceRecord} {x : ScopeOccurrenceId} {index} : atOrBelow base run.scope = true → s.slots.multiInstanceMap[owner]? = some run →
+      (run.asRun owner).activeIndex x = some index → Clears base s (.seat owner x)
   | record {id : OccurrenceId} {occurrence} : atOrBelow base id.scope = true → s.occurrenceMap[id]? = some occurrence → Clears base s (.record id)
   | itemOrdinal {id : OccurrenceId} {occurrence} : atOrBelow base id.scope = true → s.occurrenceMap[id]? = some occurrence → Clears base s (.itemOrdinal id)
   | ref {id : OccurrenceId} {occurrence} : atOrBelow base id.scope = true → s.occurrenceMap[id]? = some occurrence → Clears base s (.ref (key s occurrence))
@@ -615,6 +617,31 @@ theorem clear_local (at_ : Clearable base s s) :
       exact .inl ⟨w, fun _ => (entry_ s.leftInstances s'.leftInstances).1 (agree _ (.cleared w (fun h => h)))⟩
     · have apart : ∀ a ∈ s.calledBelow base, ¬ a = name := fun a inside named => hit (named ▸ inside)
       exact .inr ⟨(entry_ s.leftInstances s.leftInstances).2 apart, (entry_ s'.leftInstances s'.leftInstances).2 apart⟩
+  case seat owner at_ =>
+    have runs : (s.subtree le base).foldl (clearRun fun body => (s'.scopeOf? body).bind (·.occurrence)) s'.slots.multiInstanceMap =
+        (s.subtree le base).foldl (clearRun fun body => (s.scopeOf? body).bind (·.occurrence)) s'.slots.multiInstanceMap :=
+      foldl_same fun x inside b => by simp only [clearRun, State.scopeOf?, same.scopes x (subtree_atOrBelow inside)]
+    simp only [Cell.Agree, seatIn, clearRuns]
+    rw [runs]
+    have entry_ := fold_entry (k := owner) (f := clearRun fun body => (s.scopeOf? body).bind (·.occurrence))
+      (touches := fun x => (s.scopeOf? x).bind (·.occurrence) = some owner)
+      (fun _ _ _ same => clearRun_congr same) (fun _ _ apart => clearRun_other apart) (s.subtree le base)
+    by_cases hit : ∃ v, s.slots.multiInstanceMap[owner]? = some v ∧ atOrBelow base v.scope = true
+    · obtain ⟨v, found, inside⟩ := hit
+      have w : Clears base s (.body owner) := .body inside found
+      cases seated : (v.asRun owner).activeIndex at_ with
+      | some index => exact .inl ⟨.seat inside found seated, fun _ => by rw [(entry_ s.slots.multiInstanceMap s'.slots.multiInstanceMap).1 (agree _ (.cleared w (fun h => h)))]⟩
+      | none =>
+        have found' := (same.bodies _ _ inside).mpr found
+        have empty : ∀ (own : ScopeOccurrenceId → Option OccurrenceId) (m : MultiInstanceMap), m[owner]? = some v →
+            (((s.subtree le base).foldl (clearRun own) m)[owner]?).bind (fun run => (run.asRun owner).activeIndex at_) =
+              (m[owner]?).bind fun run => (run.asRun owner).activeIndex at_ := fun own m holds => by
+          rcases clearRuns_shrinks (owner := own) (k := owner) (s.subtree le base) m with none_ | kept
+          · rw [none_, holds]; exact seated.symm
+          · rw [kept]
+        exact .inr ⟨empty _ _ found, empty _ _ found'⟩
+    · exact .inr ⟨by rw [clearRuns_outside _ fun v found inside => hit ⟨v, found, subtree_atOrBelow inside⟩],
+        by rw [clearRuns_outside _ fun v found inside => hit ⟨v, (same.bodies _ _ (subtree_atOrBelow inside)).mp found, subtree_atOrBelow inside⟩]⟩
   case body owner =>
     have runs : (s.subtree le base).foldl (clearRun fun body => (s'.scopeOf? body).bind (·.occurrence)) s'.slots.multiInstanceMap =
         (s.subtree le base).foldl (clearRun fun body => (s.scopeOf? body).bind (·.occurrence)) s'.slots.multiInstanceMap :=

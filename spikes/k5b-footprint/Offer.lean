@@ -509,8 +509,8 @@ theorem finish_local (write : WriteEvent) (earlier : List OpenItem) (r : List Op
     simp only [fireAll_eq, State.recordDropped]
     obtain ⟨h1, h2, h3, h4, h5, h6, h7⟩ := running
     simp only [h1, h2, h3, h4, h5, h6, h7, and_self]
-  · cases c <;> first | exact absurd rfl nw | simp [Cell.Agree, runningOf, fireAll_eq, State.recordDropped]
-  · cases c <;> first | exact absurd rfl nw | simp [Cell.Agree, runningOf, fireAll_eq, State.recordDropped]
+  · cases c <;> first | exact absurd rfl nw | simp [Cell.Agree, seatIn, runningOf, fireAll_eq, State.recordDropped]
+  · cases c <;> first | exact absurd rfl nw | simp [Cell.Agree, seatIn, runningOf, fireAll_eq, State.recordDropped]
 
 /-- One write's offer after `earlier` fired. -/
 def offerStep (skip : OpenItem → Bool) (ctx : Ctx) (earlier : List OpenItem) (write : WriteEvent) :

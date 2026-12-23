@@ -42,6 +42,10 @@ inductive Cell where
   | endRaised (id : OccurrenceId)
   /-- The held entries of which `p` holds, what a write's search for the occurrences it releases reads. -/
   | heldWhere (p : OccurrenceId → HeldEntry → Bool)
+  /-- Which item of the Multi-Instance `body` runs in `scope` (`MultiInstanceRun.activeIndex`), all that naming the scope occurrence
+  reads of the loop: another instance's end changes the loop's record, never this (probed 2026-12-23: a sibling's writer queued beside
+  the end, 84 orders, one result). -/
+  | seat (body : OccurrenceId) (scope : ScopeOccurrenceId)
   | body (id : OccurrenceId) | touchedBody (id : OccurrenceId) | calls (scope : ScopeOccurrenceId)
   | left (name : InstanceName)
   /-- The compensation registry's entries: its runs, its retained records and the marks of what the closure touched. -/
@@ -57,6 +61,10 @@ inductive Cell where
 
 /-- The running micro-step's own parts. -/
 def runningOf (s : State) := (s.issuing, s.issueNext, s.batchTokens, s.batchSignals, s.batchIntents, s.writes, s.draft)
+
+/-- The item of the Multi-Instance `body` that runs in `scope`. -/
+def seatIn (s : State) (body : OccurrenceId) (scope : ScopeOccurrenceId) : Option Nat :=
+  (s.slots.multiInstanceMap[body]?).bind fun run => (run.asRun body).activeIndex scope
 
 /-- `t` holds in the cell what `s` holds. -/
 def Cell.Agree : Cell → State → State → Prop
@@ -85,6 +93,7 @@ def Cell.Agree : Cell → State → State → Prop
   | .interrupted at_, s, t => t.interrupted[at_]? = s.interrupted[at_]?
   | .endRaised id, s, t => t.endRaised[id]? = s.endRaised[id]?
   | .heldWhere p, s, t => t.slots.heldMap.filter p = s.slots.heldMap.filter p
+  | .seat owner at_, s, t => seatIn t owner at_ = seatIn s owner at_
   | .body id, s, t => t.slots.multiInstanceMap[id]? = s.slots.multiInstanceMap[id]?
   | .touchedBody id, s, t => t.slots.touchedBodies[id]? = s.slots.touchedBodies[id]?
   | .calls at_, s, t => t.slots.instances[at_]? = s.slots.instances[at_]?

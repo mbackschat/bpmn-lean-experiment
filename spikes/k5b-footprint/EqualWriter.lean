@@ -82,7 +82,7 @@ theorem leftTask_local {occurrence : Occurrence} {out : FlowId} {u : UnitKey} {s
     by_cases same : u = unit
     · subst same; exact .inl ⟨.idled, fun _ => idleReport_congr _ report⟩
     · exact .inr ⟨idleReport_other _ _ same, idleReport_other _ _ same⟩
-  all_goals exact .inr ⟨by simp [Cell.Agree], by simp [Cell.Agree]⟩
+  all_goals exact .inr ⟨by simp [Cell.Agree, seatIn], by simp [Cell.Agree, seatIn]⟩
 
 /-! ## What is written -/
 

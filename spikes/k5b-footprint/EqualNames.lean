@@ -212,7 +212,7 @@ def NamedReads (x : ScopeOccurrenceId) (s : State) (c : Cell) : Prop :=
     (c = .record id ∨ ∃ o, s.occurrenceMap[id]? = some o ∧ Chain o.scope c)) ∨
   (∃ key, (s.slots.compensation.holders.getD x ∅).minKey? = some key ∧ c = .run key) ∨
   (∃ p sc body, x.parent? = some p ∧ s.scopeMap[p]? = some sc ∧ sc.occurrence = some body ∧
-     (c = .body body ∨ c = .record body ∨ ∃ o, s.occurrenceMap[body]? = some o ∧ Chain o.scope c))
+     (c = .seat body x ∨ c = .record body ∨ ∃ o, s.occurrenceMap[body]? = some o ∧ Chain o.scope c))
 
 theorem keyOf_seen {o : Occurrence} {s s' : State} (agree : ∀ c, Chain o.scope c → c.Agree s s') (named : Cell.instanceId.Agree s s') :
     s'.keyOf o = s.keyOf o := by
@@ -288,27 +288,29 @@ theorem scopeName_seen {x : ScopeOccurrenceId} {s s' : State} (agree : ∀ c, Na
                   cases powner : psc.occurrence with
                   | none => rfl
                   | some body =>
-                    have bodyCell : (Cell.body body).Agree s s' :=
+                    have seatCell : (Cell.seat body x).Agree s s' :=
                       agree _ (.inr (.inr (.inr (.inr (.inr ⟨p, psc, body, parent, at_, powner, .inl rfl⟩)))))
                     have bodyRecord : (Cell.record body).Agree s s' :=
                       agree _ (.inr (.inr (.inr (.inr (.inr ⟨p, psc, body, parent, at_, powner, .inr (.inl rfl)⟩)))))
-                    simp only [Cell.Agree] at bodyCell
-                    simp only [bodyCell, occurrence?_seen bodyRecord]
-                    cases mi : s.slots.multiInstanceMap[body]? with
-                    | none => rfl
-                    | some run =>
-                      dsimp only
-                      cases ix : (run.asRun body).activeIndex x with
+                    simp only [Cell.Agree, seatIn] at seatCell
+                    have ran : ∀ index o, (s.slots.multiInstanceMap[body]?).bind (fun run => (run.asRun body).activeIndex x) = some index → s.occurrence? body = some o →
+                        s'.keyOf o = s.keyOf o := fun _ o _ o? => by
+                      have stored : s.occurrenceMap[body]? = some o := by
+                        simp only [State.occurrence?, Option.filter_eq_some_iff] at o?; exact o?.1
+                      exact keyOf_seen (fun c h => agree c (.inr (.inr (.inr (.inr (.inr
+                        ⟨p, psc, body, parent, at_, powner, .inr (.inr ⟨o, stored, h⟩)⟩)))))) named
+                    simp only [occurrence?_seen bodyRecord]
+                    cases mi' : s'.slots.multiInstanceMap[body]? <;> cases mi : s.slots.multiInstanceMap[body]? <;>
+                      simp only [mi, mi', Option.bind_none, Option.bind_some] at seatCell ran ⊢ <;> try rfl
+                    · rw [← seatCell]
+                    · rw [seatCell]
+                    · rw [seatCell]
+                      cases ix : MultiInstanceRun.activeIndex _ x with
                       | none => rfl
                       | some index =>
-                        dsimp only
                         cases o? : s.occurrence? body with
                         | none => rfl
-                        | some o =>
-                          have stored : s.occurrenceMap[body]? = some o := by
-                            simp only [State.occurrence?, Option.filter_eq_some_iff] at o?; exact o?.1
-                          simp only [pure, keyOf_seen (fun c h => agree c (.inr (.inr (.inr (.inr (.inr
-                            ⟨p, psc, body, parent, at_, powner, .inr (.inr ⟨o, stored, h⟩)⟩)))))) named]
+                        | some o => simp only [pure, ran index o ix o?]
                 · simp [Option.filter_some, pid]
     · simp [same]
 

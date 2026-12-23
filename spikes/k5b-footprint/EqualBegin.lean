@@ -180,6 +180,6 @@ theorem openedTask_local {Holds : State → Prop} {u : UnitKey} {f : FlowId} {d 
     by_cases same : u = key
     · subst same; exact .inl ⟨.idled, fun _ => idleReport_congr _ report⟩
     · exact .inr ⟨idleReport_other _ _ same, idleReport_other _ _ same⟩
-  all_goals exact .inr ⟨by simp [Cell.Agree, takeToken_eq], by simp [Cell.Agree, takeToken_eq]⟩
+  all_goals exact .inr ⟨by simp [Cell.Agree, seatIn, takeToken_eq], by simp [Cell.Agree, seatIn, takeToken_eq]⟩
 
 end Kernel.Proofs.Concurrency.Equal
