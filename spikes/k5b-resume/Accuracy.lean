@@ -10801,6 +10801,7 @@ structure Handed (ctx : Ctx) (s : State) : Prop where
   sorts : Sorts ctx s
   beside : Beside ctx.program s
   committed : Laws.State.Committed s
+  unbatched : s.batchSignals = []
   rested : Laws.Step.Rested Registry.hooks ctx.program s
 
 /-- **An input's own micro-step keeps what the closure carries beside.** -/
@@ -10932,7 +10933,7 @@ theorem Lane.hands {cause : Cause} {element : Option ElementId} {owner : ScopeOc
   have quiet := Laws.Step.settle_quiet settling journalled
   have committed := Laws.Step.orderJournal_committed made formed counted batches keyed tracked last.1.1.2.seeded
   have beside := last.2
-  refine ⟨fun running => ?_, commit_sorts formed counted batches last.1.2.sorts made, ?_, committed,
+  refine ⟨fun running => ?_, commit_sorts formed counted batches last.1.2.sorts made, ?_, committed, (Laws.Step.compact_kept spec).batchSignals.trans batches.1,
     Laws.Step.orderJournal_rested framing.offers rfl formed counted batches keyed quiet made⟩
   · have ending := settle_last (fun s => ((Proofs.Concurrency.Absence.Held ctx.program s ∧ Laws.Step.Between s) ∧ Rests ctx s) ∧ Beside ctx.program s)
       (fun log _ before _ held step => lane.moves idles ends absent_complete closing extras held (by
@@ -10968,6 +10969,63 @@ theorem Lane.hands {cause : Cause} {element : Option ElementId} {owner : ScopeOc
       unready := fun key scope trigger ordinal queued => by rw [committed.unsignalled] at queued; simp at queued
       once := Proofs.Concurrency.Sole.once_phases.runOrder _ _ _ settled.2 beside.once counted batches keyed _ made
       held := (Laws.Step.phases_held Proofs.Step.phases).runOrder _ _ _ settled.2 beside.held counted batches keyed _ made }
+
+omit lane idles ends plain nested context in
+/-- The reset state an input's clock moved: what the walk's opening reads of it. -/
+theorem Handed.opened (plain : Proofs.Concurrency.Absence.Plain ctx.program) (nested : Laws.IL.ILNested ctx.program) {before start : State} {at? : Option Nat}
+    (handed : Handed ctx before) (clocked : Step.advanceClock at? (reset before) = .ok start) :
+    Proofs.Concurrency.Absence.Held ctx.program start ∧ Laws.Step.Between start ∧ Beside ctx.program start ∧ SoleOwners start ∧
+      start.draft.offered = start.writes.length ∧ (∀ occurrence ∈ start.occurrences, occurrence.id.scope = occurrence.scope) := by
+  have committed := handed.committed
+  have beside := (handed.beside.reset committed).clocked clocked
+  have between := Laws.Step.advanceClock_between (Laws.Step.reset_between committed) clocked
+  have batch : start.batchSignals = [] := by rcases Laws.Step.advanceClock_ok clocked with rfl | ⟨_, rfl⟩ <;> exact handed.unbatched
+  exact ⟨beside.unframed.absence, between, beside, ((beside_extras plain nested).stands _ beside batch).owners,
+    by rcases Laws.Step.advanceClock_ok clocked with rfl | ⟨_, rfl⟩ <;> rfl,
+    by rcases Laws.Step.advanceClock_ok clocked with rfl | ⟨_, rfl⟩ <;> exact committed.keyed⟩
+
+/-- **An input on a running instance hands on what it was handed.** -/
+theorem Lane.takes (inputs : Inputs ctx Registry.hooks) {input : Input} {transition : State → Outcome} {before after : State} (handed : Handed ctx before)
+    (runs : Laws.Step.RunsTransition Registry.hooks ctx transition) (ran : Step.onRunning Registry.hooks ctx input (some before) transition = .ok after) :
+    Handed ctx after := by
+  obtain ⟨state, start, moved, settled, present, running, clocked, stepped, settling, made⟩ := Laws.Step.onRunning_ok ran
+  cases present
+  obtain ⟨based, between, beside, sole, drained, keys⟩ := handed.opened plain nested clocked
+  have committed := handed.committed
+  have first := Laws.Step.reset_inputStart committed handed.rested clocked
+  have framing := Proofs.Step.registered_framing
+  have byBody : ∀ {pick : Laws.Step.Pick} (keep : Program → State → Prop), Laws.Step.HookContract Registry.hooks Proofs.Step.registeredWrites keep →
+      Laws.Step.BodyPhases keep pick → keep ctx.program { start with issuing := .ofRoot .input, issueNext := 0 } →
+      ∀ next, transition { start with issuing := .ofRoot .input, issueNext := 0 } = .ok next → keep ctx.program next :=
+    fun _ keeps keepPhases kept _ transitioned => Laws.Step.transition_keeps keeps keepPhases runs kept first transitioned
+  have seeded := Laws.Step.rested_seeded (ctx := ctx) framing.offers rfl
+    (Laws.Step.tagged_of_covers (handed.beside.once.1).parkedIndexed) committed.keyed running handed.rested clocked
+  have rests := lane.input ends absent_complete absent_phases.toClosurePhases inputs runs (before := reset before)
+    ((handed.settled running).same rfl rfl rfl rfl rfl fun _ inside => inside) (handed.sorts.same rfl rfl rfl rfl)
+    (Laws.Step.advanceClock_ok clocked) based between first drained sole stepped
+  exact lane.hands idles ends plain nested context based between (Laws.Step.reset_unqueued committed clocked) seeded keys byBody stepped
+    ⟨rests, beside.opens plain between byBody stepped⟩ settling made
+
+/-- **A new instance hands the next input a state that has all of it.** -/
+theorem Lane.starts_handed (roots : Roots ctx Registry.hooks) {payload : StartInput} {variables : List (String × Value)} {element : ElementId} {trigger : StartTrigger}
+    {start moved after : State} {settled : State × Step.RunLog} {fuel bound : Nat}
+    (clocked : Step.advanceClock payload.atMs ((State.initial payload.instanceId variables payload.businessKey).queueBatch (.ofRoot .seed)) = .ok start)
+    (stepped : Step.microStep Registry.hooks ctx (.ofRoot .input) (.input .start) (some element) State.root (Step.beginRoot Registry.hooks ctx element trigger) start = .ok moved)
+    (settling : Step.settleFrom Registry.hooks ctx fuel bound (.ofRoot .input) start moved = .ok settled)
+    (made : Step.orderJournal ctx.program.options.branchSchedule start (.ok settled) = .ok after) : Handed ctx after := by
+  have facts := Proofs.State.stateFacts
+  have beside := (Beside.fresh (program := ctx.program) payload.instanceId variables payload.businessKey).clocked clocked
+  have fresh := Proofs.State.initial_between payload.instanceId variables payload.businessKey
+  have between := Laws.Step.advanceClock_between fresh.1 clocked
+  obtain ⟨empty, bare, drained, unheld, sorts⟩ := fresh_bare (ctx := ctx) _ _ _ clocked
+  have byBody : ∀ {pick : Laws.Step.Pick} (keep : Program → State → Prop), Laws.Step.HookContract Registry.hooks Proofs.Step.registeredWrites keep →
+      Laws.Step.BodyPhases keep pick → keep ctx.program { start with issuing := .ofRoot .input, issueNext := 0 } →
+      ∀ next, Step.beginRoot Registry.hooks ctx element trigger { start with issuing := .ofRoot .input, issueNext := 0 } = .ok next → keep ctx.program next :=
+    fun _ keeps keepPhases kept _ begun => Laws.Step.beginRoot_keeps keeps keepPhases facts kept begun
+  have rests := lane.began ends absent_complete absent_phases.toClosurePhases roots beside.unframed.absence between empty bare drained sorts unheld stepped
+  exact lane.hands idles ends plain nested context beside.unframed.absence between (Laws.Step.initial_unqueued clocked) (Laws.Step.initial_seeded clocked)
+    (by rcases Laws.Step.advanceClock_ok clocked with rfl | ⟨_, rfl⟩ <;> exact fresh.2) byBody stepped
+    ⟨rests, beside.opens plain between byBody stepped⟩ settling made
 
 end Input
 
@@ -11188,3 +11246,6 @@ end K5bAccuracy
 #print axioms K5bAccuracy.Beside.fresh
 #print axioms K5bAccuracy.fresh_bare
 #print axioms K5bAccuracy.Lane.hands
+#print axioms K5bAccuracy.Handed.opened
+#print axioms K5bAccuracy.Lane.takes
+#print axioms K5bAccuracy.Lane.starts_handed
