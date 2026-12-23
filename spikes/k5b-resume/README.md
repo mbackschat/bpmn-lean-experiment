@@ -403,6 +403,27 @@ What is left of the 52 hook proofs of `registered_contract_of`, by the record ea
 | Closed by what admission refuses | `listen`, `take` (execution listeners); Compensation's five (`Absence.lean`) |
 | No obligation on the state | `startValues`, `writeFrame`, `writtenFrame`, `delivered`, `select`, `processListen` |
 
+**The wiring does not go through `HookContract`** (2026-12-23, a correction). The plan was to fill the contract with the lane's invariant. That cannot give the theorem, and I had not asked it to: `Carried` accepted any condition that is not evaluated yet, so at a unit's end it did not say that each one opened had been evaluated. The form that says it (nothing awaited) makes four of the contract's clauses false, each for a reason that is right for the contract:
+
+| Clause | Why it is false for the strong form |
+|---|---|
+| `openBegun`, `openCatch`, `openRoot` | they leave conditions unevaluated; the begin evaluates them two stages later |
+| `BodyPhases.unqueue` | the signal taken off may be the firing, or the called start's begin, that excuses a condition; the unit's body then settles it |
+| `BodyPhases.offered` | it marks any number of writes offered, without saying that they were |
+| every field, `∀ ctx` | an arbitrary context evaluates arbitrarily; the lane has one evaluator, and an admitted condition reads variables only (`orderInvariant` refuses JUEL, and Simple Boolean reads neither clock nor issuer) |
+
+Widening the contract with a second invariant for the stretch between two stages would put the lane's order of stages into every invariant's contract. It is not needed. The lane walks each kind of unit itself (begin, completion, firing, the other signals, a token, an idle scope occurrence, an offered join, an input, the conclusion), from the inversions `Kernel.Laws.Step` already has, with `WellFormed` from the contract as it stands. `Carried` takes what it awaits as a parameter, and every record and hook proved so far holds for any choice of it, nothing included: the proofs only hand the clause on. So the work done stands; what is new is the walk. What the unit's kind says (a throw runs with no signal queued) is then a fact of the walk and no premise of the contract: that change is dropped.
+
+**The external review of the shared changes (2026-12-23, at `4ba036255`)** holds the package and separates it. Checked against the code; adopted:
+
+| Change | Decision |
+|---|---|
+| `write`, the two `bind`s, `Placed` | shared narrowings, each in its owner's vocabulary: Work alone has the incident alternative, and its `localWrites` queues an unoffered write too (`Feature/Work.lean:672`); Work's bind needs the program's Activity, Multi-Instance's binds counters |
+| `leave` | no contract premise. It disarms the host and can take the firing that excuses an item still inside. The walk of a completion carries an exception for exactly what its removal takes |
+| `terminates`, a throw's quiet | no contract premise. The walk of the unit that reaches the Terminate branch; a queued begin of a Terminate End has to be excluded on reached states, from the concrete producers |
+| `enter` | no premise "nothing hangs on it" for every opener: a release re-enters an Activity that is not fresh. The walk awaits the host's items there |
+| `raise` | the outstanding writes at the call are empty; "unchanged since the input" is too weak |
+
 Each cure has to be a fact the one caller knows of its own value; a fact about other features' producers would be a hub (form 4) and stops the design. The shared contract is changed once, after every record has been read this way.
 
 **The items' half is done as single theorems.** What is left of the lane: the raises' reading off admission, the log's half for the hooks that write, and the wiring over the hooks, which joins the single theorems into one invariant along the relation.

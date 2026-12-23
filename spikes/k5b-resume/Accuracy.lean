@@ -4930,18 +4930,21 @@ theorem Upkept.bindsNothing {awaits : OpenItem → Prop} (kept : Upkept ctx awai
 
 /-! ## A price sample for the wiring: Flow's record -/
 
-/-- What the lane carries beside `WellFormed` inside a unit: every condition accurate, owed a write, excused or not evaluated yet. -/
-def Carried (ctx : Ctx) (s : State) : Prop :=
-  WellFormed ctx.program s ∧ Upkept ctx (fun item => ∃ detail, item.kind = .conditional detail ∧ detail.lastValue = none) (Excused ctx) s
+/-- What the lane carries beside `WellFormed` inside a unit: every condition accurate, owed a write, excused or awaited (`awaits`: nothing, but
+between an opening and its evaluation, or a removal and the clearing behind it). -/
+def Carried (awaits : OpenItem → Prop) (ctx : Ctx) (s : State) : Prop :=
+  WellFormed ctx.program s ∧ Upkept ctx awaits (Excused ctx) s
 
-theorem Carried.signal (carried : Carried ctx s) (signal : Signal) (formed : WellFormed ctx.program (s.signal signal)) : Carried ctx (s.signal signal) :=
+variable {awaits : OpenItem → Prop}
+
+theorem Carried.signal (carried : Carried awaits ctx s) (signal : Signal) (formed : WellFormed ctx.program (s.signal signal)) : Carried awaits ctx (s.signal signal) :=
   ⟨formed, carried.2.signal signal⟩
 
 /-- A job opened touches no condition. -/
-theorem Carried.job (carried : Carried ctx s) (detail : JobDetail) (element : ElementId) {scope : ScopeOccurrenceId}
+theorem Carried.job (carried : Carried awaits ctx s) (detail : JobDetail) (element : ElementId) {scope : ScopeOccurrenceId}
     (stands : ∃ entry ∈ s.scopes, entry.id = scope) (released : Option FlowSource)
     (formed : WellFormed ctx.program (s.openSubscription (.job detail) element scope .job released).1) :
-    Carried ctx (s.openSubscription (.job detail) element scope .job released).1 := by
+    Carried awaits ctx (s.openSubscription (.job detail) element scope .job released).1 := by
   obtain ⟨entry, member, rfl⟩ := stands
   have stands : entry.id ∈ scopeIds s := List.mem_map_of_mem member
   have ready := Ready.of_formed carried.1
@@ -4949,16 +4952,16 @@ theorem Carried.job (carried : Carried ctx s) (detail : JobDetail) (element : El
     ((Inert.opens (ctx := ctx) ready item.id (job_plain detail) element stands .job released).adds item inside).imp_right .inr⟩
 
 /-- An item opened that waits for no variable touches no condition. -/
-theorem Carried.opens (carried : Carried ctx s) (kind : OpenKind) (plain : kind.view.conditional = none) (element : ElementId) {scope : ScopeOccurrenceId}
+theorem Carried.opens (carried : Carried awaits ctx s) (kind : OpenKind) (plain : kind.view.conditional = none) (element : ElementId) {scope : ScopeOccurrenceId}
     (stands : scope ∈ scopeIds s) (site : ItemSite) (released : Option FlowSource)
     (formed : WellFormed ctx.program (s.openSubscription kind element scope site released).1) :
-    Carried ctx (s.openSubscription kind element scope site released).1 :=
+    Carried awaits ctx (s.openSubscription kind element scope site released).1 :=
   have ready := Ready.of_formed carried.1
   ⟨formed, carried.2.added carried.1.distinct.items (.opens ready kind element stands site released) fun item inside _ _ =>
     ((Inert.opens (ctx := ctx) ready item.id plain element stands site released).adds item inside).imp_right .inr⟩
 
 /-- **Flow's record holds with the lane's invariant.** -/
-theorem flow_carried (formed : Laws.Flow.FlowOps ctx.program (WellFormed ctx.program)) : Laws.Flow.FlowOps ctx.program (Carried ctx) (WellFormed ctx.program) where
+theorem flow_carried (formed : Laws.Flow.FlowOps ctx.program (WellFormed ctx.program)) : Laws.Flow.FlowOps ctx.program (Carried awaits ctx) (WellFormed ctx.program) where
   emit s occurrence flows source carried stands continues leaves :=
     ⟨formed.emit s occurrence flows source carried.1 stands continues leaves, carried.2.same (by
       rw [emit_eq]; exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, fun _ inside => inside, (Rekinds.refl s).items⟩) (by rw [emit_eq])⟩
@@ -4975,11 +4978,11 @@ theorem flow_carried (formed : Laws.Flow.FlowOps ctx.program (WellFormed ctx.pro
 
 /-- What an operation leaves that touches no condition: the open items but `g`'s stay, `g`'s waits for no variable before and after, and an
 item it adds is no Conditional's. -/
-theorem Carried.apart (carried : Carried ctx s) (formed : WellFormed ctx.program t) (g : ItemKey) (scopes : t.scopeMap = s.scopeMap)
+theorem Carried.apart (carried : Carried awaits ctx s) (formed : WellFormed ctx.program t) (g : ItemKey) (scopes : t.scopeMap = s.scopeMap)
     (owners : t.owners = s.owners) (variables : t.variables = s.variables) (clock : t.logicalTimeMs = s.logicalTimeMs) (log : Logged s t)
     (queued : ∀ signal ∈ allSignals s, signal ∈ allSignals t) (plain : ∀ item ∈ itemList s.openItems, item.id = g → item.kind.view.conditional = none)
     (keeps : ∀ item ∈ itemList s.openItems, item.id ≠ g → t.openItems[item.id]? = some item)
-    (adds : ∀ item ∈ itemList t.openItems, item ∈ itemList s.openItems ∨ item.kind.view.conditional = none) : Carried ctx t := by
+    (adds : ∀ item ∈ itemList t.openItems, item ∈ itemList s.openItems ∨ item.kind.view.conditional = none) : Carried awaits ctx t := by
   refine ⟨formed, by rw [log.1, log.2]; exact carried.2.1, fun item inside trigger condition => ?_⟩
   rcases adds item inside with old | other
   case inr => exact .inl (.inl other)
@@ -4995,9 +4998,9 @@ theorem Carried.apart (carried : Carried ctx s) (formed : WellFormed ctx.program
   · exact .inr (.inr (.inr (.inr (waits.congr rfl rfl (fun root => by rw [calledRoot_same scopes]; exact root) fun _ => queued _))))
 
 /-- An item that waits for no variable rekinded to another that waits for none. -/
-theorem Carried.rekind (carried : Carried ctx s) (id : ItemKey) {kind : OpenKind} (plain : kind.view.conditional = none)
+theorem Carried.rekind (carried : Carried awaits ctx s) (id : ItemKey) {kind : OpenKind} (plain : kind.view.conditional = none)
     (only : ∀ item ∈ itemList s.openItems, item.id = id → item.kind.view.conditional = none)
-    (formed : WellFormed ctx.program (s.rekindItem id kind)) : Carried ctx (s.rekindItem id kind) := by
+    (formed : WellFormed ctx.program (s.rekindItem id kind)) : Carried awaits ctx (s.rekindItem id kind) := by
   have keyed := carried.1.distinct.items
   refine carried.apart formed id (by rw [rekindItem_eq]) (by rw [rekindItem_eq]) (by rw [rekindItem_eq]) (by rw [rekindItem_eq])
     (by rw [rekindItem_eq]; exact ⟨rfl, rfl⟩) (fun _ inside => by rw [rekindItem_eq]; exact inside) only (fun item inside other => ?_) fun item inside => ?_
@@ -5013,9 +5016,9 @@ theorem Carried.rekind (carried : Carried ctx s) (id : ItemKey) {kind : OpenKind
     · exact .inl (mem_itemList.mpr ⟨_, at_⟩)
 
 /-- An Activity's own item opened, of a kind that waits for no variable. -/
-theorem Carried.waits (carried : Carried ctx s) {kind : OpenKind} (occurrence : Occurrence)
+theorem Carried.waits (carried : Carried awaits ctx s) {kind : OpenKind} (occurrence : Occurrence)
     (plain : (kind.created (s.definitionSuspended occurrence.scope) occurrence.element).view.conditional = none)
-    (formed : WellFormed ctx.program (s.openItem kind occurrence)) : Carried ctx (s.openItem kind occurrence) := by
+    (formed : WellFormed ctx.program (s.openItem kind occurrence)) : Carried awaits ctx (s.openItem kind occurrence) := by
   have keyed := carried.1.distinct.items
   have fresh : ∀ item ∈ itemList s.openItems, item.id ≠ ⟨occurrence.id, .wait, .fresh s.issuing (s.issueNext + 1)⟩ := fun item inside same => by
     have issued := (carried.1.issued.items item inside).2.2 s.issuing (s.issueNext + 1) (by rw [same])
@@ -5033,14 +5036,14 @@ theorem Carried.waits (carried : Carried ctx s) {kind : OpenKind} (occurrence : 
     · exact .inl old
 
 /-- An item that waits for no variable closed. -/
-theorem Carried.closes (carried : Carried ctx s) (id : ItemKey) (only : ∀ item ∈ itemList s.openItems, item.id = id → item.kind.view.conditional = none)
-    (formed : WellFormed ctx.program (s.closeItem id)) : Carried ctx (s.closeItem id) := by
+theorem Carried.closes (carried : Carried awaits ctx s) (id : ItemKey) (only : ∀ item ∈ itemList s.openItems, item.id = id → item.kind.view.conditional = none)
+    (formed : WellFormed ctx.program (s.closeItem id)) : Carried awaits ctx (s.closeItem id) := by
   have inert := Inert.close (ctx := ctx) carried.1.distinct.items id
   exact carried.apart formed id (Cut.close s id).scopes (Cut.close s id).owners (Cut.close s id).variables (Cut.close s id).clock (Cut.close s id).log
     inert.queued only inert.keeps inert.adds
 
 /-- A change of the journal alone. -/
-theorem Carried.journal (carried : Carried ctx s) (formed : WellFormed ctx.program t) (same : Rekinds s t) (items : t.openItems = s.openItems) : Carried ctx t :=
+theorem Carried.journal (carried : Carried awaits ctx s) (formed : WellFormed ctx.program t) (same : Rekinds s t) (items : t.openItems = s.openItems) : Carried awaits ctx t :=
   ⟨formed, carried.2.same same items⟩
 
 /-- What a condition is excused by stays where scope occurrences are only added. -/
@@ -5077,9 +5080,9 @@ theorem Excused.grows (formedS : WellFormed ctx.program s) (formedT : WellFormed
 
 /-- **Entering a called process's root keeps the invariant**: the root is never the Call's own scope occurrence (`State.localScope?`), so no
 condition's home changes. -/
-theorem Carried.enterCalled (carried : Carried ctx s) (call : Occurrence) (values : List (String × Value)) (definition : DefinitionRef)
+theorem Carried.enterCalled (carried : Carried awaits ctx s) (call : Occurrence) (values : List (String × Value)) (definition : DefinitionRef)
     (businessKey : Option String) (formed : WellFormed ctx.program (s.enterCalled ctx.program call values definition businessKey).1) :
-    Carried ctx (s.enterCalled ctx.program call values definition businessKey).1 := by
+    Carried awaits ctx (s.enterCalled ctx.program call values definition businessKey).1 := by
   have scopes : ∃ root : ScopeOccurrence, root.id = call.scope.child call.element (.fresh s.issuing s.issueNext) ∧ root.calledInstance.isSome = true ∧
       (s.enterCalled ctx.program call values definition businessKey).1.scopeMap = s.scopeMap.insert (call.scope.child call.element (.fresh s.issuing s.issueNext)) root := by
     rw [enterCalled_eq]; exact ⟨_, rfl, rfl, rfl⟩
@@ -5140,16 +5143,16 @@ theorem conditional_alone (kind : OpenKind) : kind.view.conditional = none ∨
 
 /-- **Work's record holds with the lane's invariant, up to the four fields taken as premises**: each says less than its one caller knows. -/
 theorem work_carried (formed : Laws.Work.WorkOps ctx.program (WellFormed ctx.program))
-    (write : ∀ state scope writes writer, Carried ctx state → Carried ctx (state.signal (.write scope writes writer)))
-    (raise : ∀ state item (owner : Occurrence) code message patch, Carried ctx state → item ∈ itemList state.openItems →
+    (write : ∀ state scope writes writer, Carried awaits ctx state → Carried awaits ctx (state.signal (.write scope writes writer)))
+    (raise : ∀ state item (owner : Occurrence) code message patch, Carried awaits ctx state → item ∈ itemList state.openItems →
       item.kind.view.effect.isSome = true → owner ∈ state.occurrences → owner.id = item.id.occurrence →
-      Carried ctx (state.raiseCarrying (.error code message)
+      Carried awaits ctx (state.raiseCarrying (.error code message)
         { element := item.element, scope := item.scope, thrower := some item.id.occurrence, host := some item.id.occurrence,
           patch := patch, activation := owner.activation }))
-    (bind : ∀ state locals occurrence, Carried ctx state → occurrence ∈ state.occurrences → Carried ctx (state.bindLocals occurrence.scope locals))
-    (enter : ∀ state element locals occurrence, Carried ctx state → occurrence ∈ state.occurrences → occurrence.begun = true →
-      element = occurrence.element → Laws.Flow.OwnsNone state occurrence.id → Carried ctx (state.enterScope element occurrence.scope locals (some occurrence.id) true).1) :
-    Laws.Work.WorkOps ctx.program (Carried ctx) where
+    (bind : ∀ state locals occurrence, Carried awaits ctx state → occurrence ∈ state.occurrences → Carried awaits ctx (state.bindLocals occurrence.scope locals))
+    (enter : ∀ state element locals occurrence, Carried awaits ctx state → occurrence ∈ state.occurrences → occurrence.begun = true →
+      element = occurrence.element → Laws.Flow.OwnsNone state occurrence.id → Carried awaits ctx (state.enterScope element occurrence.scope locals (some occurrence.id) true).1) :
+    Laws.Work.WorkOps ctx.program (Carried awaits ctx) where
   write := write
   complete s item leave writes rule carried member kind unstarted none_ := carried.signal _ (formed.complete s item leave writes rule carried.1 member kind unstarted none_)
   completeOwner s scope occurrence leave writes rule carried member owned link none_ :=
@@ -5220,10 +5223,10 @@ theorem work_carried (formed : Laws.Work.WorkOps ctx.program (WellFormed ctx.pro
   begin s element scope carried stands anchored := carried.signal _ (formed.begin s element scope carried.1 stands anchored)
 
 /-- **Entering an occurrence's own scope occurrence keeps the invariant where nothing hangs on it yet**: the one new home is nobody's. -/
-theorem Carried.enters {frame : Bool} (carried : Carried ctx s) (element : ElementId) {parent : ScopeOccurrenceId} (locals : List (String × Value))
+theorem Carried.enters {frame : Bool} (carried : Carried awaits ctx s) (element : ElementId) {parent : ScopeOccurrenceId} (locals : List (String × Value))
     {owner : OccurrenceId} (unhung : ∀ item ∈ itemList s.openItems, homeOwner item ≠ owner)
     (formed : WellFormed ctx.program (s.enterScope element parent locals (some owner) frame).1) :
-    Carried ctx (s.enterScope element parent locals (some owner) frame).1 := by
+    Carried awaits ctx (s.enterScope element parent locals (some owner) frame).1 := by
   have grow : ∀ entry ∈ s.scopes, entry ∈ (s.enterScope element parent locals (some owner) frame).1.scopes := fun entry member => by
     rw [enterScope_eq]; dsimp only
     rw [scopes_eq]; dsimp only
@@ -5358,10 +5361,10 @@ theorem inside_onto (keyed : ScopesKeyed s.scopeMap) (keyedT : ScopesKeyed t.sco
 
 /-- **Leaving a scope occurrence nothing owns keeps the invariant**, a loop's instance: whatever a firing in it would have withdrawn lies in
 it too, since no host outside owns it. -/
-theorem Carried.leaves {le : Issue → Issue → Bool} {scope : ScopeOccurrenceId} (carried : Carried ctx s) (present : scope ∈ scopeIds s)
+theorem Carried.leaves {le : Issue → Issue → Bool} {scope : ScopeOccurrenceId} (carried : Carried awaits ctx s) (present : scope ∈ scopeIds s)
     (unowned : (s.scopeOf? scope).bind (·.occurrence) = none)
     (apart : ∀ id, (ctx.program.element? id).isSome = true → ctx.program.boundary? id = none)
-    (formedT : WellFormed ctx.program (s.leaveScope le scope)) : Carried ctx (s.leaveScope le scope) := by
+    (formedT : WellFormed ctx.program (s.leaveScope le scope)) : Carried awaits ctx (s.leaveScope le scope) := by
   have formed := carried.1
   have keyed := formed.distinct.scopesKeyed
   have keyedT := formedT.distinct.scopesKeyed
@@ -5428,11 +5431,11 @@ theorem Carried.leaves {le : Issue → Issue → Bool} {scope : ScopeOccurrenceI
 
 /-- **A Scope's behaviour only queues begins** (`Feature.Scopes.behaveSubProcess`). -/
 theorem behaveSubProcess_carried {header : Header} {payload : ScopePayload} {entry : ScopeEntry} {scope : ScopeOccurrenceId}
-    (carried : Carried ctx s) (formed : WellFormed ctx.program t) (ran : Feature.Scopes.behaveSubProcess ctx header payload entry scope s = .ok t) :
-    Carried ctx t := by
+    (carried : Carried awaits ctx s) (formed : WellFormed ctx.program t) (ran : Feature.Scopes.behaveSubProcess ctx header payload entry scope s = .ok t) :
+    Carried awaits ctx t := by
   refine ⟨formed, ?_⟩
-  have folded : ∀ (begun : List ElementId) (u : State), Upkept ctx (fun item => ∃ detail, item.kind = .conditional detail ∧ detail.lastValue = none) (Excused ctx) u →
-      Upkept ctx (fun item => ∃ detail, item.kind = .conditional detail ∧ detail.lastValue = none) (Excused ctx)
+  have folded : ∀ (begun : List ElementId) (u : State), Upkept ctx awaits (Excused ctx) u →
+      Upkept ctx awaits (Excused ctx)
         (begun.foldl (fun state element => state.signal (.begin { element, scope })) u) := by
     intro begun
     induction begun with
@@ -5450,10 +5453,10 @@ theorem behaveSubProcess_carried {header : Header} {payload : ScopePayload} {ent
 
 /-- Entering a Scope's occurrence, or waiting where an input is not there yet. -/
 theorem enter_carried {header : Header} {payload : ScopePayload} {occurrence : Occurrence} {result : Option ScopeOccurrenceId}
-    {unavailable : Except Failure (State × Option ScopeOccurrenceId)} (carried : Carried ctx s)
+    {unavailable : Except Failure (State × Option ScopeOccurrenceId)} (carried : Carried awaits ctx s)
     (unhung : ∀ item ∈ itemList s.openItems, homeOwner item ≠ occurrence.id) (formed : WellFormed ctx.program t)
-    (waits : unavailable = .ok (t, result) → Carried ctx t)
-    (ran : Feature.Scopes.enter ctx header payload occurrence unavailable s = .ok (t, result)) : Carried ctx t := by
+    (waits : unavailable = .ok (t, result) → Carried awaits ctx t)
+    (ran : Feature.Scopes.enter ctx header payload occurrence unavailable s = .ok (t, result)) : Carried awaits ctx t := by
   unfold Feature.Scopes.enter at ran
   simp only [bind, Except.bind] at ran
   split at ran
@@ -5461,7 +5464,7 @@ theorem enter_carried {header : Header} {payload : ScopePayload} {occurrence : O
   · split at ran
     · rename_i locals _
       cases ran
-      have recorded : Carried ctx (s.recordOwned occurrence locals) :=
+      have recorded : Carried awaits ctx (s.recordOwned occurrence locals) :=
         carried.journal (by unfold State.recordOwned; exact recordWrites_wellFormed carried.1 _) (by
           unfold State.recordOwned; rw [recordWrites_eq]; exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, fun _ inside => inside, (Rekinds.refl s).items⟩)
           (by unfold State.recordOwned; rw [recordWrites_eq])
@@ -5471,7 +5474,7 @@ theorem enter_carried {header : Header} {payload : ScopePayload} {occurrence : O
 /-- **`Hooks.enterSubProcess` keeps the invariant.** Of the begun occurrence it asks that nothing hangs on it, and of the interrupted scope
 occurrence that its owner, a Sub-Process, owns no other. -/
 theorem enterSubProcess_carried {header : Header} {payload : ScopePayload} {occurrence : Occurrence} {entry : ScopeEntry}
-    {result : Option ScopeOccurrenceId} (ops : Laws.Scopes.ScopesOps ctx.program (WellFormed ctx.program)) (carried : Carried ctx s)
+    {result : Option ScopeOccurrenceId} (ops : Laws.Scopes.ScopesOps ctx.program (WellFormed ctx.program)) (carried : Carried awaits ctx s)
     (member : occurrence ∈ s.occurrences) (begun : occurrence.begun = true) (named : header.id = occurrence.element)
     (unowned : Laws.Flow.OwnsNone s occurrence.id)
     (ready : ∀ id ∈ entry.inner.toList, Laws.State.Beginnable s occurrence.scope id ∧ Laws.State.Unclaimed s id ∧
@@ -5481,13 +5484,13 @@ theorem enterSubProcess_carried {header : Header} {payload : ScopePayload} {occu
     (apart : ∀ id, (ctx.program.element? id).isSome = true → ctx.program.boundary? id = none)
     (sole : s.calledRoot occurrence.scope = false → ∀ o, (s.scopeOf? occurrence.scope).bind (·.occurrence) = some o →
       ∀ entry ∈ s.ownedBy o, entry.id = occurrence.scope)
-    (ran : Feature.Scopes.enterSubProcess ctx header payload occurrence entry s = .ok (t, result)) : Carried ctx t := by
+    (ran : Feature.Scopes.enterSubProcess ctx header payload occurrence entry s = .ok (t, result)) : Carried awaits ctx t := by
   have formed : WellFormed ctx.program t := (Laws.Scopes.enterSubProcess_keeps ops carried.1 member begun named unowned ready ran).1
-  have holds : ∀ {b : State}, Carried ctx b → WellFormed ctx.program (b.hold occurrence) → Carried ctx (b.hold occurrence) := fun {b} kept formed =>
+  have holds : ∀ {b : State}, Carried awaits ctx b → WellFormed ctx.program (b.hold occurrence) → Carried awaits ctx (b.hold occurrence) := fun {b} kept formed =>
     kept.journal formed (by simp only [State.hold]; rw [putHeld_eq]; exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, fun _ inside => inside, (Rekinds.refl b).items⟩)
       (by simp only [State.hold]; rw [putHeld_eq])
-  have waits : ∀ {b : State}, Carried ctx b → (Except.ok (Feature.Scopes.heldStart occurrence entry.inner b, none) : Except Failure (State × Option ScopeOccurrenceId)) = .ok (t, result) →
-      occurrence ∈ b.occurrences → Carried ctx t := fun {b} kept same inside => by
+  have waits : ∀ {b : State}, Carried awaits ctx b → (Except.ok (Feature.Scopes.heldStart occurrence entry.inner b, none) : Except Failure (State × Option ScopeOccurrenceId)) = .ok (t, result) →
+      occurrence ∈ b.occurrences → Carried awaits ctx t := fun {b} kept same inside => by
     cases same
     have held := holds kept (ops.hold _ _ kept.1 inside)
     unfold Feature.Scopes.heldStart at formed ⊢
@@ -5513,7 +5516,7 @@ theorem enterSubProcess_carried {header : Header} {payload : ScopePayload} {occu
           obtain ⟨wHolds, wMember, wReady, wSub⟩ := Laws.Scopes.withdrawHost_keeps (scope := occurrence.scope) ops carried.1 member begun ready
           obtain ⟨cleared, stays, -⟩ := ops.clear ctx.positionLe _ occurrence entry.inner wHolds wMember begun wReady
           have present : occurrence.scope ∈ scopeIds s := carried.1.owned.occurrenceScopes occurrence member
-          have kept : Carried ctx ((s.withdrawHost occurrence.scope).clearInside ctx.positionLe occurrence.scope (occurrence.id :: entry.inner.toList)) :=
+          have kept : Carried awaits ctx ((s.withdrawHost occurrence.scope).clearInside ctx.positionLe occurrence.scope (occurrence.id :: entry.inner.toList)) :=
             ⟨cleared, carried.2.interrupts carried.1 present (fun f openF x openX condition _ kind => (hungOn carried.1).bare carried.1 apart openF openX condition kind)
               sole empty cleared⟩
           have fewer : ∀ item ∈ itemList ((s.withdrawHost occurrence.scope).clearInside ctx.positionLe occurrence.scope (occurrence.id :: entry.inner.toList)).openItems,
@@ -5529,12 +5532,12 @@ theorem enterSubProcess_carried {header : Header} {payload : ScopePayload} {occu
               · rw [none_] at at_; cases at_
               · exact mem_itemList.mpr ⟨key, here ▸ at_⟩
           generalize (s.withdrawHost occurrence.scope).clearInside ctx.positionLe occurrence.scope (occurrence.id :: entry.inner.toList) = c at ran cleared stays kept fewer
-          have marked : ∀ (b : State), b = c ∨ b = c.interrupt occurrence.scope → Carried ctx b ∧ b.openItems = c.openItems ∧ b.occurrences = c.occurrences := fun b same => by
+          have marked : ∀ (b : State), b = c ∨ b = c.interrupt occurrence.scope → Carried awaits ctx b ∧ b.openItems = c.openItems ∧ b.occurrences = c.occurrences := fun b same => by
             rcases same with rfl | rfl
             · exact ⟨kept, rfl, rfl⟩
             · refine ⟨kept.journal (ops.interrupt _ _ cleared |> fun h => by rw [interrupt_eq]; exact h) ?_ ?_, ?_, ?_⟩ <;> rw [interrupt_eq]
               · exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, fun _ inside => inside, (Rekinds.refl c).items⟩
-          have recorded : ∀ (b d : State), Carried ctx b → d = b ∨ d = b.handling entry.handled → Carried ctx d ∧ d.openItems = b.openItems ∧ d.occurrences = b.occurrences := fun b d keptB same => by
+          have recorded : ∀ (b d : State), Carried awaits ctx b → d = b ∨ d = b.handling entry.handled → Carried awaits ctx d ∧ d.openItems = b.openItems ∧ d.occurrences = b.occurrences := fun b d keptB same => by
             rcases same with rfl | rfl
             · exact ⟨keptB, rfl, rfl⟩
             · refine ⟨keptB.journal (ops.handling _ _ keptB.1 |> fun h => by rw [handling_eq]; exact h) ?_ ?_, ?_, ?_⟩ <;> rw [handling_eq]
@@ -5548,8 +5551,8 @@ theorem enterSubProcess_carried {header : Header} {payload : ScopePayload} {occu
 
 /-- **An idle Scope's end only queues signals** (`Feature.Scopes.completeScope`). -/
 theorem completeScope_carried {header : Header} {payload : ScopePayload} {scope : ScopeOccurrence} {owner : Occurrence}
-    (carried : Carried ctx s) (formed : WellFormed ctx.program t) (ran : Feature.Scopes.completeScope ctx header payload scope owner s = .ok t) :
-    Carried ctx t := by
+    (carried : Carried awaits ctx s) (formed : WellFormed ctx.program t) (ran : Feature.Scopes.completeScope ctx header payload scope owner s = .ok t) :
+    Carried awaits ctx t := by
   refine ⟨formed, ?_⟩
   unfold Feature.Scopes.completeScope at ran
   dsimp only at ran
@@ -5558,11 +5561,11 @@ theorem completeScope_carried {header : Header} {payload : ScopePayload} {scope 
   · cases ran; exact carried.2.signal _
 
 /-- An item that waits for no variable, put up for a reservation just made. -/
-theorem Carried.stood (carried : Carried ctx s) (element : ElementId) {scope : ScopeOccurrenceId} (stands : scope ∈ scopeIds s) (role : ActivationRole)
+theorem Carried.stood (carried : Carried awaits ctx s) (element : ElementId) {scope : ScopeOccurrenceId} (stands : scope ∈ scopeIds s) (role : ActivationRole)
     (continuation : Continuation) {item : OpenItem} {held : Occurrence} {next : Nat} {table : _}
     (own : item.id.occurrence = (s.reserve element scope role continuation).2.id) (plain : item.kind.view.conditional = none)
     (shape : t = State.putItem { (s.reserve element scope role continuation).1 with issueNext := next, issued := table } item held)
-    (formed : WellFormed ctx.program t) : Carried ctx t := by
+    (formed : WellFormed ctx.program t) : Carried awaits ctx t := by
   subst shape
   have ready := Ready.of_formed carried.1
   have reserves := reserve_reserves s element scope role continuation none
@@ -5584,8 +5587,8 @@ theorem Carried.stood (carried : Carried ctx s) (element : ElementId) {scope : S
     · exact .inl (reserves.itemMap.1 ▸ old)
 
 /-- Entering a scope occurrence no occurrence owns, a loop's instance. -/
-theorem Carried.entersFree {frame : Bool} (carried : Carried ctx s) (element : ElementId) {parent : ScopeOccurrenceId} (locals : List (String × Value))
-    (formed : WellFormed ctx.program (s.enterScope element parent locals none frame).1) : Carried ctx (s.enterScope element parent locals none frame).1 := by
+theorem Carried.entersFree {frame : Bool} (carried : Carried awaits ctx s) (element : ElementId) {parent : ScopeOccurrenceId} (locals : List (String × Value))
+    (formed : WellFormed ctx.program (s.enterScope element parent locals none frame).1) : Carried awaits ctx (s.enterScope element parent locals none frame).1 := by
   have grow : ∀ entry ∈ s.scopes, entry ∈ (s.enterScope element parent locals none frame).1.scopes := fun entry member => by
     rw [enterScope_eq]; dsimp only
     rw [scopes_eq]; dsimp only
@@ -5596,8 +5599,8 @@ theorem Carried.entersFree {frame : Bool} (carried : Carried ctx s) (element : E
     fun _ excused => excused.grows carried.1 formed grow (by rw [enterScope_eq]) (by rw [enterScope_eq]; rfl)⟩
 
 /-- A loop's slot record is nothing a condition reads. -/
-theorem Carried.run (carried : Carried ctx s) (next : MultiInstanceRun) (formed : WellFormed ctx.program (Feature.MultiInstance.setRun s next)) :
-    Carried ctx (Feature.MultiInstance.setRun s next) :=
+theorem Carried.run (carried : Carried awaits ctx s) (next : MultiInstanceRun) (formed : WellFormed ctx.program (Feature.MultiInstance.setRun s next)) :
+    Carried awaits ctx (Feature.MultiInstance.setRun s next) :=
   carried.journal formed (by rw [Laws.MultiInstance.setRun_eq]; exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, fun _ inside => inside, (Rekinds.refl s).items⟩)
     (by rw [Laws.MultiInstance.setRun_eq])
 
@@ -5605,13 +5608,13 @@ theorem Carried.run (carried : Carried ctx s) (next : MultiInstanceRun) (formed 
 nothing hangs on a body that is entered, and that no occurrence owns an instance's scope occurrence. -/
 theorem multiInstance_carried (formed : Laws.MultiInstance.MultiInstanceOps ctx.program (WellFormed ctx.program) Laws.State.Settled)
     (apart : ∀ id, (ctx.program.element? id).isSome = true → ctx.program.boundary? id = none)
-    (write : ∀ state scope writes writer, Carried ctx state → Carried ctx (state.signal (.write scope writes writer)))
-    (bind : ∀ state scope locals, Carried ctx state → scope ∈ scopeIds state → Carried ctx (state.bindLocals scope locals))
-    (unhung : ∀ state element parent owner, Carried ctx state → Laws.Flow.EntrySource state element parent (some owner) →
+    (write : ∀ state scope writes writer, Carried awaits ctx state → Carried awaits ctx (state.signal (.write scope writes writer)))
+    (bind : ∀ state scope locals, Carried awaits ctx state → scope ∈ scopeIds state → Carried awaits ctx (state.bindLocals scope locals))
+    (unhung : ∀ state element parent owner, Carried awaits ctx state → Laws.Flow.EntrySource state element parent (some owner) →
       ∀ item ∈ itemList state.openItems, homeOwner item ≠ owner)
-    (unowned : ∀ state run scope, Carried ctx state → run ∈ state.slots.multiInstances → Iteration.active scope ∈ run.instances →
+    (unowned : ∀ state run scope, Carried awaits ctx state → run ∈ state.slots.multiInstances → Iteration.active scope ∈ run.instances →
       (state.scopeOf? scope).bind (·.occurrence) = none) :
-    Laws.MultiInstance.MultiInstanceOps ctx.program (Carried ctx) Laws.State.Settled where
+    Laws.MultiInstance.MultiInstanceOps ctx.program (Carried awaits ctx) Laws.State.Settled where
   bodies s run carried := formed.bodies s run carried.1
   placed s run carried := formed.placed s run carried.1
   coherent s run carried := formed.coherent s run carried.1
@@ -5662,9 +5665,9 @@ theorem multiInstance_carried (formed : Laws.MultiInstance.MultiInstanceOps ctx.
 
 /-- **A clearing with no signal queued keeps the invariant**, a Terminate End's: nothing is excused by a firing, so none is missed. With one
 queued it would not: a condition on the host's boundary, which this clearing leaves, may be excused by a firing it takes. -/
-theorem Carried.clearsQuiet {le : Issue → Issue → Bool} {scope : ScopeOccurrenceId} {keep : List OccurrenceId} (carried : Carried ctx s)
+theorem Carried.clearsQuiet {le : Issue → Issue → Bool} {scope : ScopeOccurrenceId} {keep : List OccurrenceId} (carried : Carried awaits ctx s)
     (present : scope ∈ scopeIds s) (quiet : allSignals s = []) (empty : ∀ item ∈ itemList s.openItems, item.id.occurrence ∉ keep)
-    (formedC : WellFormed ctx.program (s.clearInside le scope keep)) : Carried ctx (s.clearInside le scope keep) := by
+    (formedC : WellFormed ctx.program (s.clearInside le scope keep)) : Carried awaits ctx (s.clearInside le scope keep) := by
   have cleared := clearInside_cleared (le := le) carried.1 present keep
   have log : (s.clearInside le scope keep).writes = s.writes ∧ (s.clearInside le scope keep).draft.offered = s.draft.offered ∧
       (s.clearInside le scope keep).logicalTimeMs = s.logicalTimeMs := by
@@ -5677,18 +5680,18 @@ theorem Carried.clearsQuiet {le : Issue → Issue → Bool} {scope : ScopeOccurr
 /-- **Propagation's record holds with the lane's invariant, up to the fields taken as premises.** The two that serve Cancel and an Error
 exit's compensation are for stage two: with no element compensating and `errorExitCompensation = drops` neither runs. -/
 theorem propagation_carried (formed : Laws.Propagation.PropagationOps ctx.program (WellFormed ctx.program))
-    (write : ∀ state scope writes writer, Carried ctx state → Carried ctx (state.signal (.write scope writes writer)))
-    (carry : ∀ state carriedWrites, Carried ctx state → Carried ctx (state.carryUnoffered carriedWrites).1)
-    (terminates : ∀ state occurrence, Carried ctx state → occurrence ∈ state.occurrences → occurrence.begun = true →
+    (write : ∀ state scope writes writer, Carried awaits ctx state → Carried awaits ctx (state.signal (.write scope writes writer)))
+    (carry : ∀ state carriedWrites, Carried awaits ctx state → Carried awaits ctx (state.carryUnoffered carriedWrites).1)
+    (terminates : ∀ state occurrence, Carried awaits ctx state → occurrence ∈ state.occurrences → occurrence.begun = true →
       allSignals state = [] ∧ ∀ item ∈ itemList state.openItems, item.id.occurrence ∉ [occurrence.id])
-    (failScope : ∀ le state level owner code message decided, Carried ctx state → state.exitOwner? level = some owner →
+    (failScope : ∀ le state level owner code message decided, Carried awaits ctx state → state.exitOwner? level = some owner →
       decided.scope ∈ scopeIds state → ctx.program.options.errorExitCompensation = .compensatesContained →
-      Carried ctx (state.failExit le level owner code message decided))
-    (disarm : ∀ state host, Carried ctx state → Carried ctx (state.disarm host))
-    (clears : ∀ le state scope, Carried ctx state → (∃ entry ∈ state.scopes, entry.id = scope) →
-      (∃ trigger, Laws.State.RollsBack (Carried ctx) trigger state) → ∀ signal, WellFormed ctx.program ((state.clearInside le scope).signal signal) →
-      Carried ctx ((state.clearInside le scope).signal signal)) :
-    Laws.Propagation.PropagationOps ctx.program (Carried ctx) where
+      Carried awaits ctx (state.failExit le level owner code message decided))
+    (disarm : ∀ state host, Carried awaits ctx state → Carried awaits ctx (state.disarm host))
+    (clears : ∀ le state scope, Carried awaits ctx state → (∃ entry ∈ state.scopes, entry.id = scope) →
+      (∃ trigger, Laws.State.RollsBack (Carried awaits ctx) trigger state) → ∀ signal, WellFormed ctx.program ((state.clearInside le scope).signal signal) →
+      Carried awaits ctx ((state.clearInside le scope).signal signal)) :
+    Laws.Propagation.PropagationOps ctx.program (Carried awaits ctx) where
   complete s occurrence leave writes rule carried member begun none_ := carried.signal _ (formed.complete s occurrence leave writes rule carried.1 member begun none_)
   hostLeave s host carried held := carried.signal _ (formed.hostLeave s host carried.1 held)
   raise s raised occurrence carried member begun source cancels :=
@@ -5722,13 +5725,13 @@ theorem propagation_carried (formed : Laws.Propagation.PropagationOps ctx.progra
       (offers.imp fun _ h => h.imp_right fun h => h.imp_right fun h => h.imp_right fun h => h.mono fun _ h => h.1) bounds (rolls.imp fun _ h => h.1) (anchored.mono fun _ h => h.1) lists)
 
 /-- **The start Event's record holds with the lane's invariant.** -/
-theorem starts_carried (formed : Laws.Starts.StartsOps (WellFormed ctx.program)) : Laws.Starts.StartsOps (Carried ctx) where
+theorem starts_carried (formed : Laws.Starts.StartsOps (WellFormed ctx.program)) : Laws.Starts.StartsOps (Carried awaits ctx) where
   complete s occurrence leave writes rule carried member begun none_ :=
     carried.signal _ (formed.complete s occurrence leave writes rule carried.1 member begun none_)
 
 /-- **The join's record holds with the lane's invariant**: a join wait is no open item. -/
 theorem join_carried {settled : State → OccurrenceId → Prop} (formed : Laws.Flow.JoinOps ctx.program (WellFormed ctx.program) settled) :
-    Laws.Flow.JoinOps ctx.program (Carried ctx) settled where
+    Laws.Flow.JoinOps ctx.program (Carried awaits ctx) settled where
   park s waiting carried stands parked := carried.journal (formed.park s waiting carried.1 stands parked) (by
     rw [park_eq]; exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, fun _ inside => inside, (Rekinds.refl s).items⟩) (by rw [park_eq])
   unpark s consumed carried := carried.journal (formed.unpark s consumed carried.1) (by
