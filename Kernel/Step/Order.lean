@@ -238,7 +238,8 @@ def idleChecks (state : State) : List ScopeOccurrence :=
 `choose pick` picks, under `BranchSchedule.orderInvariant` only, among the units `enabledUnits` lists, and among the joins
 a round still has to fire (`drawnRound`), the one at `pick options round` modulo `options`, where `round` is the closure's
 remaining fuel, which no two of its units share. Tests sweep `choose`; the committed state is claimed the same under
-every choice (K5b's settle-agreement), and `declarationDepthFirst` ignores it. `Step.settleUnder` runs it; `Step.settle`
+every choice of units (K5b's settle-agreement, `Proofs.Concurrency.Agreement`), not of the joins inside one round, and
+`declarationDepthFirst` ignores it. `Step.settleUnder` runs it; `Step.settle`
 is its default (`Laws.Step.settleUnder_default`). -/
 inductive Schedule where
   | default

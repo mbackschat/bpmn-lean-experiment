@@ -6,22 +6,24 @@ public import Kernel.Laws.Step.Opening
 /-! # Proofs: step order never changes a result (P6, the statements of K5b's stage one)
 
 `ClosuresAgree` is what K5b proves of the registered hooks: from where an attempted input's closure begins, if one
-schedule commits, every schedule commits the same, or stops on the work bound alone. `inputs_agree` and `histories_agree`
+schedule commits, no schedule reaches a failing action or runs out of fuel, and each that settles commits the same
+(`Agrees`). So a run returns that commit or its own refusal on the work bound (`Agrees.outcome`). `inputs_agree` and `histories_agree`
 carry it to whole inputs and to whole histories, so they hold once it does. Two schedules are compared: the kernel's own
 order, and any order at all of the units the closure relation enables, each kept for the whole closure (`Claimed`).
 
 - **The programs** are a parameter, `domain`, so that no concurrency proof depends on the admission evaluator. K5b's stage one
   takes `Laws.AdmissionRegistry.StageOne`: every program admission accepts under `BranchSchedule.orderInvariant` in which no
   element compensates.
-- **Failing attempts** are covered as commit or refuse: where one schedule fails, none commits, but for the work bound.
-  Which failure is reported may depend on the order, since BPMN orders no concurrent failures.
-- **The fuel bound** is no exception: a schedule that commits shows that none stops on fuel. **The work bound** is one:
-  it charges each unit the size of the state it runs on, which the order changes.
+- **The order of the joins inside one round** is not varied: both schedules fire a round as `Step.readyJoins` lists it, while
+  the test schedule `Schedule.choose` also draws that order. Nothing is claimed for such a draw.
+- **Failing attempts** are covered as commit or refuse. Which failure is reported may depend on the order, since BPMN
+  orders no concurrent failures. That some schedule commits is a premise, never a conclusion.
+- **The work bound** is the one exception: it charges each unit the size of the state it runs on, which the order changes.
 - **A committed state** is compared literally in everything a later input reads, and its journal and intents as multisets
   of whole entries (`SameCommit`).
 
-A state's history enters only through `good`, an invariant of committed states, never through a run of one fixed program,
-so extending a program needs no new statement. Nothing executable imports this module.
+A state's history enters only through `good`, an invariant of committed states. `histories_agree` compares two histories of
+one program that both commit every input; it does not say that the second exists. Nothing executable imports this module.
 -/
 
 @[expose] public section
@@ -44,41 +46,61 @@ def SameCommit (left right : State) : Prop :=
   { left with journal := [], intents := [] } = { right with journal := [], intents := [] } ∧
     left.journal.Perm right.journal ∧ left.intents.Perm right.intents
 
-/-- A run from `m` stopped on the work bound alone: fuel was left, an action was offered, and the work left could not pay
-for the state it would run on. -/
-def WorkStop (hooks : Hooks) (schedule : Sched) (m : Metered) : Prop :=
-  ∃ trace m', MReaches hooks schedule m trace m' ∧ Stops hooks schedule m' ∧ 0 < m'.fuel
+/-- The run of the actions `trace` from `m` stopped on the work bound alone: fuel was left, an action was offered, and the
+work left could not pay for the state it would run on. It speaks of that run, not of another of the same schedule. -/
+def WorkStop (hooks : Hooks) (schedule : Sched) (m : Metered) (trace : List Action) : Prop :=
+  ∃ m', MReaches hooks schedule m trace m' ∧ Stops hooks schedule m' ∧ 0 < m'.fuel
 
-/-- **The closures agree**: for a program of `domain`, from where an attempted input's closure begins, a schedule that
-commits makes every schedule commit the same or stop on the work bound. -/
+/-- **What a commit rules out and fixes**, for the closure that begins at `start` and committed `left` under some
+schedule: whatever schedule runs, no reachable action fails, none is refused for want of fuel, and every run that settles
+commits the same. -/
+structure Agrees (hooks : Hooks) (program : Program) (ctx : Ctx) (clocked start left : State) (schedule : Sched) : Prop where
+  succeeds : ∀ trace m failure, MReaches hooks schedule (initial ctx start) trace m → ¬ MFails hooks schedule m failure
+  fuelled : ∀ trace m, MReaches hooks schedule (initial ctx start) trace m → Stops hooks schedule m → 0 < m.fuel
+  same : ∀ trace settled, MRuns hooks schedule (initial ctx start) trace (.ok settled) →
+    ∃ right, Laws.Step.closing program clocked (.ok settled) = .ok right ∧ SameCommit left right
+
+/-- **The closures agree**: for a program of `domain`, from where an attempted input's closure begins, one schedule's commit
+makes every schedule agree with it. -/
 def ClosuresAgree (hooks : Hooks) (domain : Program → Prop) (good : Program → State → Prop) : Prop :=
   ∀ (program : Program) (before : Option State) (input : Input) (clocked start : State), domain program →
     (∀ state, before = some state → good program state) →
     Laws.Step.inputOpening hooks program before input = .ok (clocked, start) →
     ∀ (schedule schedule' : Sched), Claimed (closureCtx hooks program input) schedule →
-      Claimed (closureCtx hooks program input) schedule' →
-      ∀ (trace trace' : List Action) (settled : State × Step.RunLog) (outcome : Except Failure (State × Step.RunLog)) (left : State),
+      Claimed (closureCtx hooks program input) schedule' → ∀ (trace : List Action) (settled : State × Step.RunLog) (left : State),
         MRuns hooks schedule (initial (closureCtx hooks program input) start) trace (.ok settled) →
-        MRuns hooks schedule' (initial (closureCtx hooks program input) start) trace' outcome →
         Laws.Step.closing program clocked (.ok settled) = .ok left →
-        (outcome = .error (.unsupported "closure-bound") ∧
-            WorkStop hooks schedule' (initial (closureCtx hooks program input) start)) ∨
-          ∃ right, Laws.Step.closing program clocked outcome = .ok right ∧ SameCommit left right
+        Agrees hooks program (closureCtx hooks program input) clocked start left schedule'
 
-/-- What `input` answers on `before` under `schedule`: its opening's failure, or the commit of a complete run of its
-closure. -/
-inductive Answers (hooks : Hooks) (program : Program) (before : Option State) (input : Input) (schedule : Sched) : Outcome → Prop where
+/-- What a schedule that agrees returns: the same commit, or this very run's refusal on the work bound. -/
+theorem Agrees.outcome {hooks : Hooks} {program : Program} {ctx : Ctx} {clocked start left : State} {schedule : Sched}
+    (agrees : Agrees hooks program ctx clocked start left schedule) {trace : List Action}
+    {outcome : Except Failure (State × Step.RunLog)} (run : MRuns hooks schedule (initial ctx start) trace outcome) :
+    (outcome = .error (.unsupported "closure-bound") ∧ WorkStop hooks schedule (initial ctx start) trace) ∨
+      ∃ right, Laws.Step.closing program clocked outcome = .ok right ∧ SameCommit left right := by
+  cases outcome with
+  | ok settled => exact .inr (agrees.same trace settled run)
+  | error failure =>
+    cases run with
+    | failed reach fails => exact (agrees.succeeds _ _ _ reach fails).elim
+    | stopped reach stops => exact .inl ⟨by trivial, _, reach, stops, agrees.fuelled _ _ reach stops⟩
+
+/-- What `input` answers on `before` under `schedule` by the closure run `trace`: its opening's failure, which runs none, or
+the commit of a complete run of its closure. -/
+inductive Answers (hooks : Hooks) (program : Program) (before : Option State) (input : Input) (schedule : Sched) :
+    List Action → Outcome → Prop where
   | refused {failure : Failure} : Laws.Step.inputOpening hooks program before input = .error failure →
-      Answers hooks program before input schedule (.error failure)
+      Answers hooks program before input schedule [] (.error failure)
   | settled {clocked start : State} {trace : List Action} {outcome : Except Failure (State × Step.RunLog)} :
       Laws.Step.inputOpening hooks program before input = .ok (clocked, start) →
       MRuns hooks schedule (initial (closureCtx hooks program input) start) trace outcome →
-      Answers hooks program before input schedule (Laws.Step.closing program clocked outcome)
+      Answers hooks program before input schedule trace (Laws.Step.closing program clocked outcome)
 
-/-- `input` stopped on the work bound alone under `schedule`. -/
-def OutOfWork (hooks : Hooks) (program : Program) (before : Option State) (input : Input) (schedule : Sched) : Prop :=
+/-- The closure run `trace` of `input` stopped on the work bound alone. -/
+def OutOfWork (hooks : Hooks) (program : Program) (before : Option State) (input : Input) (schedule : Sched)
+    (trace : List Action) : Prop :=
   ∃ clocked start, Laws.Step.inputOpening hooks program before input = .ok (clocked, start) ∧
-    WorkStop hooks schedule (initial (closureCtx hooks program input) start)
+    WorkStop hooks schedule (initial (closureCtx hooks program input) start) trace
 
 /-- A commit is a settled closure's. -/
 theorem closing_ok {program : Program} {clocked after : State} {outcome : Except Failure (State × Step.RunLog)}
@@ -94,9 +116,10 @@ theorem inputs_agree {hooks : Hooks} {domain : Program → Prop} {good : Program
     {program : Program} {before : Option State} {input : Input} (stage : domain program)
     (held : ∀ state, before = some state → good program state) {schedule schedule' : Sched}
     (claimed : Claimed (closureCtx hooks program input) schedule) (claimed' : Claimed (closureCtx hooks program input) schedule')
-    {left : State} {outcome : Outcome} (one : Answers hooks program before input schedule (.ok left))
-    (other : Answers hooks program before input schedule' outcome) :
-    (outcome = .error (.unsupported "closure-bound") ∧ OutOfWork hooks program before input schedule') ∨ ∃ right, outcome = .ok right ∧ SameCommit left right := by
+    {trace trace' : List Action} {left : State} {outcome : Outcome} (one : Answers hooks program before input schedule trace (.ok left))
+    (other : Answers hooks program before input schedule' trace' outcome) :
+    (outcome = .error (.unsupported "closure-bound") ∧ OutOfWork hooks program before input schedule' trace') ∨
+      ∃ right, outcome = .ok right ∧ SameCommit left right := by
   generalize same : (.ok left : Outcome) = answer at one
   cases one with
   | refused => cases same
@@ -107,8 +130,8 @@ theorem inputs_agree {hooks : Hooks} {domain : Program → Prop} {good : Program
     | @settled clocked' start' trace' outcome opened' run' =>
       rw [opened] at opened'
       cases opened'
-      rcases agree program before input clocked start stage held opened schedule schedule' claimed claimed' trace trace' settled
-        outcome left run run' same.symm with ⟨rfl, stopped⟩ | agreed
+      rcases (agree program before input clocked start stage held opened schedule schedule' claimed claimed' _ settled left run
+        same.symm).outcome run' with ⟨rfl, stopped⟩ | agreed
       · exact .inl ⟨Laws.Step.closing_error, clocked, start, opened, stopped⟩
       · exact .inr agreed
 
@@ -135,14 +158,15 @@ theorem opening_same {hooks : Hooks} {program : Program} (invariant : program.op
 /-- The inputs `inputs` committed one after another from `before`, each under a schedule of its own, leave `last`. -/
 inductive History (hooks : Hooks) (program : Program) : Option State → List Input → Option State → Prop where
   | nil (state : Option State) : History hooks program state [] state
-  | step {before : Option State} {input : Input} {schedule : Sched} {after : State} {inputs : List Input} {last : Option State} :
-      Claimed (closureCtx hooks program input) schedule → Answers hooks program before input schedule (.ok after) →
+  | step {before : Option State} {input : Input} {schedule : Sched} {trace : List Action} {after : State} {inputs : List Input} {last : Option State} :
+      Claimed (closureCtx hooks program input) schedule → Answers hooks program before input schedule trace (.ok after) →
       History hooks program (some after) inputs last → History hooks program before (input :: inputs) last
 
 /-- What an input answers on two agreeing commits is the same. -/
 theorem answers_same {hooks : Hooks} {program : Program} (invariant : program.options.branchSchedule = .orderInvariant)
-    {left right : State} (same : SameCommit left right) {input : Input} {schedule : Sched} {outcome : Outcome}
-    (answers : Answers hooks program (some left) input schedule outcome) : Answers hooks program (some right) input schedule outcome := by
+    {left right : State} (same : SameCommit left right) {input : Input} {schedule : Sched} {trace : List Action} {outcome : Outcome}
+    (answers : Answers hooks program (some left) input schedule trace outcome) :
+    Answers hooks program (some right) input schedule trace outcome := by
   cases answers with
   | refused refused => exact .refused ((opening_same invariant same input).symm.trans refused)
   | settled opened run => exact .settled ((opening_same invariant same input).symm.trans opened) run
@@ -155,20 +179,20 @@ remains, since a run that stopped on the work bound commits nothing. -/
 theorem histories_agree {hooks : Hooks} {domain : Program → Prop} {good : Program → State → Prop}
     (agree : ClosuresAgree hooks domain good) {program : Program}
     (stage : domain program) (invariant : program.options.branchSchedule = .orderInvariant)
-    (kept : ∀ before input schedule after, (∀ state, before = some state → good program state) →
-      Claimed (closureCtx hooks program input) schedule → Answers hooks program before input schedule (.ok after) → good program after)
+    (kept : ∀ before input schedule trace after, (∀ state, before = some state → good program state) →
+      Claimed (closureCtx hooks program input) schedule → Answers hooks program before input schedule trace (.ok after) →
+        good program after)
     {before : Option State} {inputs : List Input} {left : Option State} (one : History hooks program before inputs left) :
     ∀ {before' right : Option State}, (∀ state, before = some state → good program state) →
       (before = before' ∨ ∃ s t, before = some s ∧ before' = some t ∧ SameCommit s t) →
       History hooks program before' inputs right → left = right ∨ ∃ s t, left = some s ∧ right = some t ∧ SameCommit s t := by
   induction one with
   | nil state => intro before' right _ start other; cases other; exact start
-  | @step before input schedule after inputs last claimed answers _ ih =>
+  | step claimed answers _ ih =>
     intro before' right held start other
     cases other with
     | step claimed' answers' rest' =>
-      rename_i schedule' after'
-      have answers' : Answers hooks program before input schedule' (.ok after') := by
+      have answers' := show Answers hooks program _ _ _ _ _ from by
         rcases start with rfl | ⟨s, t, rest⟩
         · exact answers'
         · obtain ⟨rfl, rfl, same⟩ := rest
@@ -176,6 +200,6 @@ theorem histories_agree {hooks : Hooks} {domain : Program → Prop} {good : Prog
       rcases inputs_agree agree stage held claimed claimed' answers answers' with ⟨failed, _⟩ | ⟨_, committed, same⟩
       · cases failed
       · cases committed
-        exact ih (fun state named => by cases named; exact kept _ _ _ _ held claimed answers) (.inr ⟨_, _, rfl, rfl, same⟩) rest'
+        exact ih (fun state named => by cases named; exact kept _ _ _ _ _ held claimed answers) (.inr ⟨_, _, rfl, rfl, same⟩) rest'
 
 end Kernel.Proofs.Concurrency.Agreement

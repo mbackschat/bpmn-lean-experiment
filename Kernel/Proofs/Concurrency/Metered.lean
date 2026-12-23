@@ -75,11 +75,12 @@ structure Sched where
   drains : Step.Enabled → Option UnitKey := fun enabled => (unitOf enabled).draining
   rest : Metered → Prop
 
-/-- The closure relation's schedule: any unit `Step.enabledUnits` offers while `draining` drains, found as `fire` finds
-it, bodies reading `ctx` (under `orderInvariant`, `Step.settleCtx` is `ctx`). -/
+/-- Any unit `Step.enabledUnits` offers while the drained batch drains, bodies reading `ctx` (under `orderInvariant`,
+`Step.settleCtx` is `ctx`). The joins of a round fire in `Step.readyJoins`' order, so a `Schedule.choose` run that draws
+another order of them (`Step.drawnRound`) is no run of it. -/
 def anySched (ctx : Ctx) : Sched where
   body := fun _ => ctx
-  picks := fun m e => (Step.enabledUnits m.state m.draining (Step.idleChecks m.state)).find? (unitOf e).names = some e
+  picks := fun m e => e ∈ Step.enabledUnits m.state m.draining (Step.idleChecks m.state)
   rest := fun m => Step.enabledUnits m.state m.draining (Step.idleChecks m.state) = []
 
 /-- `Step.settle`'s own order: its pick (`Laws.Step.Picked`), bodies reading `Step.settleCtx` of the log. -/

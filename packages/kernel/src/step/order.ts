@@ -257,7 +257,8 @@ export function unitCtx(ctx: Ctx, log: RunLog, runs: ParkedIndex): Ctx {
  * host runs; `choose` picks, under `BranchSchedule.orderInvariant` only, among the units `enabledUnits` lists, and among
  * the joins a round still has to fire (`drawnRound`), the one at `pick(options, round)` modulo `options`, where `round`
  * is the closure's remaining fuel, which no two of its units share. Tests sweep `choose`; the committed state is
- * claimed the same under every choice (K5b's settle-agreement), and `declarationDepthFirst` ignores it. A TypeScript
+ * claimed the same under every choice of units (K5b's settle-agreement), not of the joins inside one round, and
+ * `declarationDepthFirst` ignores it. A TypeScript
  * `pick` may keep state across calls, which Lean's pure `pick` cannot, so a sweep samples P6's relation
  * (`Proofs.Concurrency.fire`), not Lean's `Schedule` values.
  */

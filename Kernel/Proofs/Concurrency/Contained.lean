@@ -107,6 +107,30 @@ theorem Carries.reaches (carries : Carries hooks S G R) {m m' : Metered} {trace 
     obtain ⟨n', reach', last⟩ := ih related'
     exact ⟨n', .step moved' reach', last⟩
 
+theorem Carries.fails (carries : Carries hooks S G R) {m n : Metered} (related : R m n) {failure : Failure}
+    (fails : MFails hooks S m failure) : MFails hooks G n failure := by
+  have same := carries.same related
+  cases fails with
+  | ready running empty rested ready =>
+    exact .ready (by rw [same.state]; exact running) (same.round.trans empty) (carries.rest related rested)
+      (by rw [← carries.body related, same.state]; exact ready)
+  | unit running empty picked spend ran =>
+    exact .unit (by rw [same.state]; exact running) (same.round.trans empty) (carries.picks related running picked)
+      (same.spendable spend) (by rw [← carries.body related, same.state]; exact ran)
+  | join running next spend fired =>
+    exact .join (by rw [same.state]; exact running) (carries.joinNext related next) (same.spendable spend)
+      (by rw [← carries.body related, same.state]; exact fired)
+  | finish running finishes spend ended =>
+    exact .finish (by rw [same.state]; exact running) (carries.finishes related finishes) (same.spendable spend)
+      (by rw [← carries.body related, same.state]; exact ended)
+
+theorem Carries.stops (carries : Carries hooks S G R) {m n : Metered} (related : R m n) (stops : Stops hooks S m) : Stops hooks G n := by
+  have same := carries.same related
+  obtain ⟨running, ⟨a, offered⟩, spent⟩ := stops
+  refine ⟨by rw [same.state]; exact running, ⟨a, carries.offered related running offered⟩, fun spend => spent ?_⟩
+  rw [show n = _ from same] at spend
+  exact spend
+
 /-- **Complete runs are carried**, with their actions and their outcome. -/
 theorem Carries.runs (carries : Carries hooks S G R) {m n : Metered} (related : R m n) {trace : List Action}
     {outcome : Except Failure (State × Step.RunLog)} (run : MRuns hooks S m trace outcome) : MRuns hooks G n trace outcome := by
@@ -126,28 +150,10 @@ theorem Carries.runs (carries : Carries hooks S G R) {m n : Metered} (related : 
       (by rw [← carries.body last, same.state]; exact ended)
   | failed reach fails =>
     obtain ⟨n', reach', last⟩ := carries.reaches reach related
-    have same := carries.same last
-    refine .failed reach' ?_
-    cases fails with
-    | ready running empty rested ready =>
-      exact .ready (by rw [same.state]; exact running) (same.round.trans empty) (carries.rest last rested)
-        (by rw [← carries.body last, same.state]; exact ready)
-    | unit running empty picked spend ran =>
-      exact .unit (by rw [same.state]; exact running) (same.round.trans empty) (carries.picks last running picked)
-        (same.spendable spend) (by rw [← carries.body last, same.state]; exact ran)
-    | join running next spend fired =>
-      exact .join (by rw [same.state]; exact running) (carries.joinNext last next) (same.spendable spend)
-        (by rw [← carries.body last, same.state]; exact fired)
-    | finish running finishes spend ended =>
-      exact .finish (by rw [same.state]; exact running) (carries.finishes last finishes) (same.spendable spend)
-        (by rw [← carries.body last, same.state]; exact ended)
+    exact .failed reach' (carries.fails last fails)
   | stopped reach stops =>
     obtain ⟨n', reach', last⟩ := carries.reaches reach related
-    have same := carries.same last
-    obtain ⟨running, ⟨a, offered⟩, spent⟩ := stops
-    refine .stopped reach' ⟨by rw [same.state]; exact running, ⟨a, carries.offered last running offered⟩, fun spend => spent ?_⟩
-    rw [show n' = _ from same] at spend
-    exact spend
+    exact .stopped reach' (carries.stops last stops)
 
 end Carries
 
@@ -169,7 +175,7 @@ theorem any_carries (hooks : Hooks) (ctx : Ctx) : Carries hooks (anySched ctx) (
   same related := related.1
   body _ := rfl
   picks {m n e} related _ picked := by
-    have member := List.mem_of_find?_eq_some picked
+    have member : e ∈ Step.enabledUnits m.state m.draining (Step.idleChecks m.state) := picked
     show e ∈ enabledFixed n.state n.draining (Step.idleChecks n.state)
     rw [related.1.state]
     refine List.mem_append_left _ ?_
