@@ -247,10 +247,11 @@ theorem SiteFits.unjobbed {site : ItemSite} {kind : OpenKind} {element : Element
     obtain ⟨⟨timer, rfl⟩, -⟩ := fits
     cases open_ : timer.incidentOpen <;> simp [OpenKind.view, open_]
 
-/-- A site's fit reads no host. -/
+/-- A site's fit reads of a host only its element. -/
 theorem SiteFits.mapHost {program : Program} {site : ItemSite} {kind : OpenKind} {element : ElementId}
-    (f : OccurrenceId → OccurrenceId) : SiteFits program (site.mapHost f) kind element ↔ SiteFits program site kind element := by
-  cases site <;> simp [SiteFits, Declares]
+    {f : OccurrenceId → OccurrenceId} (kept : ∀ id, (f id).element = id.element) :
+    SiteFits program (site.mapHost f) kind element ↔ SiteFits program site kind element := by
+  cases site <;> simp [SiteFits, Declares, HangsOn, kept]
 
 /-- Where a Timer stands reads no host. -/
 theorem TimerStands.mapHost {site : ItemSite} {element : ElementId} (f : OccurrenceId → OccurrenceId)
@@ -277,35 +278,43 @@ theorem timeout_fits {task : OccurrenceId} {listener : String} {element : Elemen
     SiteFits program (.timeout task listener) (.timer detail) element :=
   ⟨⟨detail, rfl⟩, declared⟩
 
-/-- A subscription's kind fits any site that declares it (`Declares`): it is no job, and a wait it stands at is a
-catch Event. -/
-theorem timer_fits {site : ItemSite} {element : ElementId} (detail : TimerDetail) (declared : Declares program site element) :
+/-- A subscription's kind fits any site that declares it (`Declares`) and hangs where it may (`HangsOn`): it is no job, and
+a wait it stands at is a catch Event. -/
+theorem timer_fits {site : ItemSite} {element : ElementId} (detail : TimerDetail) (declared : Declares program site element)
+    (hung : ∀ host, site.host? = some host → HangsOn program site host.element element) :
     SiteFits program site (.timer detail) element := by
   cases site with
   | job | staged | timeout _ _ | delivery _ => exact declared.elim
   | wait => exact ⟨by cases open_ : detail.incidentOpen <;> simp [OpenKind.view, open_], fun _ => .inr declared⟩
-  | boundary _ | arm _ | start => exact ⟨by cases open_ : detail.incidentOpen <;> simp [OpenKind.view, open_], declared⟩
+  | start => exact ⟨by cases open_ : detail.incidentOpen <;> simp [OpenKind.view, open_], declared⟩
+  | boundary _ | arm _ => exact ⟨by cases open_ : detail.incidentOpen <;> simp [OpenKind.view, open_], declared, hung _ (by simp)⟩
 
 theorem message_fits {site : ItemSite} {element : ElementId} (detail : MessageWaitDetail)
-    (declared : Declares program site element) : SiteFits program site (.message detail) element := by
+    (declared : Declares program site element)
+    (hung : ∀ host, site.host? = some host → HangsOn program site host.element element) : SiteFits program site (.message detail) element := by
   cases site with
   | job | staged | timeout _ _ | delivery _ => exact declared.elim
   | wait => exact ⟨by simp [OpenKind.view], fun _ => .inr declared⟩
-  | boundary _ | arm _ | start => exact ⟨by simp [OpenKind.view], declared⟩
+  | start => exact ⟨by simp [OpenKind.view], declared⟩
+  | boundary _ | arm _ => exact ⟨by simp [OpenKind.view], declared, hung _ (by simp)⟩
 
 theorem signal_fits {site : ItemSite} {element : ElementId} (detail : SignalWaitDetail)
-    (declared : Declares program site element) : SiteFits program site (.signal detail) element := by
+    (declared : Declares program site element)
+    (hung : ∀ host, site.host? = some host → HangsOn program site host.element element) : SiteFits program site (.signal detail) element := by
   cases site with
   | job | staged | timeout _ _ | delivery _ => exact declared.elim
   | wait => exact ⟨by simp [OpenKind.view], fun _ => .inr declared⟩
-  | boundary _ | arm _ | start => exact ⟨by simp [OpenKind.view], declared⟩
+  | start => exact ⟨by simp [OpenKind.view], declared⟩
+  | boundary _ | arm _ => exact ⟨by simp [OpenKind.view], declared, hung _ (by simp)⟩
 
 theorem conditional_fits {site : ItemSite} {element : ElementId} (detail : ConditionalWaitDetail)
-    (declared : Declares program site element) : SiteFits program site (.conditional detail) element := by
+    (declared : Declares program site element)
+    (hung : ∀ host, site.host? = some host → HangsOn program site host.element element) : SiteFits program site (.conditional detail) element := by
   cases site with
   | job | staged | timeout _ _ | delivery _ => exact declared.elim
   | wait => exact ⟨by simp [OpenKind.view], fun _ => .inr declared⟩
-  | boundary _ | arm _ | start => exact ⟨by simp [OpenKind.view], declared⟩
+  | start => exact ⟨by simp [OpenKind.view], declared⟩
+  | boundary _ | arm _ => exact ⟨by simp [OpenKind.view], declared, hung _ (by simp)⟩
 
 /-! ## What fires each kind (`FiredFits`)
 

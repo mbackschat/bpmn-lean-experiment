@@ -780,7 +780,7 @@ theorem compact_sited {program : Program} (ran : compactSpec schedule start log 
   obtain ⟨placed, anchored, timed, fits⟩ := sited old inside
   refine ⟨by simpa [renamedItem] using placed, fun job found occurrence present same => ?_,
     fun timer => by simpa [renamedItem] using (timed (by simpa [renamedItem] using timer)).mapHost _,
-    by simpa [renamedItem, Laws.State.SiteFits.mapHost] using fits⟩
+    by simpa [renamedItem, Laws.State.SiteFits.mapHost (Laws.State.renameId_element _)] using fits⟩
   obtain ⟨original, originalIn, rfl⟩ := compact_occurrenceRecord_of ran present
   rw [renamedItem_occurrence] at same
   obtain ⟨unbegun, numbered, stands⟩ := anchored job (by simpa [renamedItem] using found) original

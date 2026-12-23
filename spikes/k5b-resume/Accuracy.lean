@@ -3112,6 +3112,48 @@ theorem enveloped_alone {element : Element} (enveloped : element.envelope?.isSom
     element.event? = none ∧ element.start? = none ∧ element.gateway? = none := by
   cases element <;> simp_all [Element.envelope?, Element.event?, Element.start?, Element.gateway?]
 
+/-- **Every well-formed state hangs its items so**: `Laws.State.SiteFits` says of a boundary's and an arm's host what its
+element declares (`Laws.State.HangsOn`), and an occurrence is keyed under its element. -/
+theorem hungOn (formed : WellFormed ctx.program s) : HungOn ctx s := by
+  intro f openF
+  have fits := (formed.sited f openF).2.2.2
+  have host : ∀ o, f.site.host? = some o → ∃ occurrence ∈ s.occurrences, occurrence.id = o ∧ o.element = occurrence.element := fun o hangs => by
+    obtain ⟨occurrence, stands, rfl, -⟩ := formed.owned.attachments f openF o (by unfold OpenItem.attachedTo; exact hangs)
+    exact ⟨occurrence, stands, rfl, formed.owned.occurrenceElements occurrence stands⟩
+  constructor
+  · intro o kind
+    unfold withdrawal at kind
+    cases site : f.site with
+    | boundary h =>
+      rw [site] at fits
+      simp only [site] at kind
+      split at kind
+      · split at kind
+        · cases kind
+          obtain ⟨occurrence, stands, named, element⟩ := host o (by rw [site]; rfl)
+          obtain ⟨-, -, envelope, found, -⟩ := fits
+          exact ⟨occurrence, stands, named, by rw [← element, found]; rfl⟩
+        · cases kind
+      · cases kind
+    | start => simp only [site] at kind; split at kind <;> cases kind
+    | arm _ | wait | job | staged | timeout _ _ | delivery _ => simp only [site] at kind; cases kind
+  · intro o kind
+    unfold withdrawal at kind
+    cases site : f.site with
+    | arm h =>
+      rw [site] at fits
+      simp only [site] at kind
+      cases kind
+      obtain ⟨occurrence, stands, named, element⟩ := host o (by rw [site]; rfl)
+      exact ⟨occurrence, stands, named, element ▸ fits.2.2⟩
+    | boundary _ =>
+      simp only [site] at kind
+      split at kind
+      · split at kind <;> cases kind
+      · cases kind
+    | start => simp only [site] at kind; split at kind <;> cases kind
+    | wait | job | staged | timeout _ _ | delivery _ => simp only [site] at kind; cases kind
+
 theorem occurrence_unique {program : Program} (formed : WellFormed program s) {a b : Occurrence} (inA : a ∈ s.occurrences)
     (inB : b ∈ s.occurrences) (same : a.id = b.id) : a = b := by
   obtain ⟨_, atA⟩ := mem_occurrenceList.mp inA
@@ -3210,6 +3252,7 @@ end K5bAccuracy
 #print axioms K5bAccuracy.taken_upkept
 #print axioms K5bAccuracy.openRoot_listed
 #print axioms K5bAccuracy.initial_empty
+#print axioms K5bAccuracy.hungOn
 #print axioms K5bAccuracy.HungOn.bare
 #print axioms K5bAccuracy.HungOn.unmixed
 #print axioms K5bAccuracy.unbegun_owns_nothing

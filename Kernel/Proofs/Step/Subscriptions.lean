@@ -61,6 +61,25 @@ private theorem reopened_wellFormed {state : State} (formed : Laws.State.WellFor
     (fun _ => .inl ⟨role, reservable⟩)
     (Laws.State.SiteFits.rekindTimer (formed.sited item member).2.2.2 timed detail)).1
 
+/-- A subscription's host stands begun in its scope occurrence, whatever its element declares. -/
+private theorem host_stands {state : State} {site : ItemSite} {scope : ScopeOccurrenceId} {declares : Occurrence → Prop}
+    (hangs : ∀ id, site.host? = some id → ∃ occurrence ∈ state.occurrences, occurrence.id = id ∧ occurrence.begun = true ∧
+      occurrence.scope = scope ∧ declares occurrence) :
+    ∀ id, site.host? = some id → ∃ occurrence ∈ state.occurrences, occurrence.id = id ∧ occurrence.begun = true ∧
+      occurrence.scope = scope := fun id hung =>
+  have ⟨occurrence, member, named, begun, lies, _⟩ := hangs id hung
+  ⟨occurrence, member, named, begun, lies⟩
+
+/-- An occurrence is keyed under its element (`Laws.State.Owned.occurrenceElements`), so what its element declares its
+key says. -/
+private theorem host_hangs {state : State} (formed : Laws.State.WellFormed program state) {site : ItemSite}
+    {scope : ScopeOccurrenceId} {element : ElementId}
+    (hangs : ∀ id, site.host? = some id → ∃ occurrence ∈ state.occurrences, occurrence.id = id ∧ occurrence.begun = true ∧
+      occurrence.scope = scope ∧ Laws.State.HangsOn program site occurrence.element element) :
+    ∀ host, site.host? = some host → Laws.State.HangsOn program site host.element element := fun host hung => by
+  obtain ⟨occurrence, member, rfl, -, -, declares⟩ := hangs host hung
+  exact formed.owned.occurrenceElements occurrence member ▸ declares
+
 /-- The subscription hooks' operations record (`Laws.Subscriptions.SubscriptionsOps`) of `WellFormed`. -/
 theorem subscriptionsOps : Laws.Subscriptions.SubscriptionsOps program (Laws.State.WellFormed program) where
   fire _ _ _ formed fireable :=
@@ -139,28 +158,28 @@ theorem subscriptionsOps : Laws.Subscriptions.SubscriptionsOps program (Laws.Sta
   subscribeTimer _ detail element _ _ formed role stands hangs reservable declared repeating _ placed := by
     obtain ⟨entry, inside, named⟩ := stands
     have sited := Laws.State.timer_sited detail (.inl reservable) repeating
-    exact Laws.State.openSubscription_wellFormed formed _ element (List.mem_map.mpr ⟨entry, inside, named⟩) hangs
+    exact Laws.State.openSubscription_wellFormed formed _ element (List.mem_map.mpr ⟨entry, inside, named⟩) (host_stands hangs)
       (Laws.State.triggers_await.1 detail) sited.1 (jobStands := fun _ found => by rw [sited.2] at found; cases found)
-      (timedRole := fun _ => .inl ⟨role, reservable⟩) (fits := Laws.State.timer_fits detail declared) (placed := placed)
+      (timedRole := fun _ => .inl ⟨role, reservable⟩) (fits := Laws.State.timer_fits detail declared (host_hangs formed hangs)) (placed := placed)
   subscribeMessage _ detail element _ _ formed role stands hangs reservable declared _ placed := by
     obtain ⟨entry, inside, named⟩ := stands
     have sited := Laws.State.message_sited detail (.inr reservable)
-    exact Laws.State.openSubscription_wellFormed formed _ element (List.mem_map.mpr ⟨entry, inside, named⟩) hangs
+    exact Laws.State.openSubscription_wellFormed formed _ element (List.mem_map.mpr ⟨entry, inside, named⟩) (host_stands hangs)
       (Laws.State.triggers_await.2.1 detail) sited.1 (jobStands := fun _ found => by rw [sited.2] at found; cases found)
-      (timedRole := by simp) (fits := Laws.State.message_fits detail declared) (placed := placed)
+      (timedRole := by simp) (fits := Laws.State.message_fits detail declared (host_hangs formed hangs)) (placed := placed)
   subscribeSignal _ detail element _ _ formed role unwaited stands hangs reservable declared _ placed := by
     obtain ⟨entry, inside, named⟩ := stands
     have sited := Laws.State.signal_sited detail reservable
-    exact Laws.State.openSubscription_wellFormed formed _ element (List.mem_map.mpr ⟨entry, inside, named⟩) hangs
+    exact Laws.State.openSubscription_wellFormed formed _ element (List.mem_map.mpr ⟨entry, inside, named⟩) (host_stands hangs)
       (Laws.State.triggers_await.2.2.1 detail) sited.1 (jobStands := fun _ found => by rw [sited.2] at found; cases found)
-      (timedRole := by simp) (fits := Laws.State.signal_fits detail declared) (unwaited := fun waited => absurd waited unwaited)
+      (timedRole := by simp) (fits := Laws.State.signal_fits detail declared (host_hangs formed hangs)) (unwaited := fun waited => absurd waited unwaited)
       (placed := placed)
   subscribeConditional _ detail element _ _ formed role stands hangs _ declared _ placed := by
     obtain ⟨entry, inside, named⟩ := stands
     have sited := Laws.State.conditional_sited (program := program) element detail
-    exact Laws.State.openSubscription_wellFormed formed _ element (List.mem_map.mpr ⟨entry, inside, named⟩) hangs
+    exact Laws.State.openSubscription_wellFormed formed _ element (List.mem_map.mpr ⟨entry, inside, named⟩) (host_stands hangs)
       (Laws.State.triggers_await.2.2.2 detail) sited.1 (jobStands := fun _ found => by rw [sited.2] at found; cases found)
-      (timedRole := by simp) (fits := Laws.State.conditional_fits detail declared) (placed := placed)
+      (timedRole := by simp) (fits := Laws.State.conditional_fits detail declared (host_hangs formed hangs)) (placed := placed)
   follow _ item next failed formed member recurring := by
     obtain ⟨timer, found, recurs⟩ := recurring
     have timed : item.kind.view.timer.isSome = true := by rw [found]; rfl

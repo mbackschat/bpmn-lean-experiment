@@ -51,6 +51,16 @@ def Declares (program : Program) : ItemSite → ElementId → Prop
   | .start, element => ∃ start ∈ program.elements, start.header.id = element ∧ (start.start?.bind (·.1.parent)).isSome = true
   | .job, _ | .staged, _ | .timeout _ _, _ | .delivery _, _ => False
 
+/-- What an item at `site`, of `element`, needs of the element of the occurrence it hangs on, `host`: a boundary's
+envelope declares the boundary, an Event-Based Gateway's arm hangs on a Gateway. Subscriptions is the one feature that opens
+at either site (`Feature.Subscriptions.openHost`); no other site's opener reads its host's element. -/
+def HangsOn (program : Program) (site : ItemSite) (host element : ElementId) : Prop :=
+  match site with
+  | .boundary _ => ∃ envelope, (program.element? host).bind (·.envelope?) = some envelope ∧
+      ∃ boundary ∈ envelope.boundaries, boundary.id = element
+  | .arm _ => ((program.element? host).bind (·.gateway?)).isSome = true
+  | .wait | .start | .job | .staged | .timeout _ _ | .delivery _ => True
+
 /-- A kind whose firing a subscription's input names (`Step.fireItem`): a Message's or a Signal's delivery, a Timer's
 fire, a Conditional's firing. A job's fire names a job, which only a job's site holds (`SiteFits`). -/
 def Subscribed (kind : OpenKind) : Prop :=
@@ -101,15 +111,17 @@ theorem FiredFits.subscribed {fired : Fired} {kind : OpenKind} (fits : FiredFits
 what it reads (hub class H8): a job's site holds a job and no other site one, so a Timer's fire reaching
 `Feature.Subscriptions.admitFiring` names a Timer, and never a Signal delivery job, which stands at its own site; a boundary's, an arm's and a start's declare their subscription
 (`Declares`), and a wait, when a subscription's input fires it (`Subscribed`), stands at an Activity, whose firing goes
-back to it (`Step.fireItem`), or at a catch Event. No host is read, so renaming one keeps it. -/
+back to it (`Step.fireItem`), or at a catch Event. Of a host only its element is read (`HangsOn`), which a renaming keeps. -/
 def SiteFits (program : Program) (site : ItemSite) (kind : OpenKind) (element : ElementId) : Prop :=
   match site with
   | .job => ∃ job, kind = .job job ∧ job.phase ≠ .delivery
   | .staged => ∃ job, kind = .job job ∧ job.phase = .staged
   | .wait => kind.view.job = none ∧ (Subscribed kind →
     ((program.element? element).bind (·.activity?)).isSome = true ∨ Declares program .wait element)
-  | .boundary host => kind.view.job = none ∧ Declares program (.boundary host) element
-  | .arm gateway => kind.view.job = none ∧ Declares program (.arm gateway) element
+  | .boundary host => kind.view.job = none ∧ Declares program (.boundary host) element ∧
+      HangsOn program (.boundary host) host.element element
+  | .arm gateway => kind.view.job = none ∧ Declares program (.arm gateway) element ∧
+      HangsOn program (.arm gateway) gateway.element element
   | .start => kind.view.job = none ∧ Declares program .start element
   | .timeout _ listener => (∃ timer, kind = .timer timer) ∧ (Laws.IL.timeoutsOf program element).any (·.id == listener) = true
   | .delivery _ => ∃ job, kind = .job job ∧ job.phase = .delivery
