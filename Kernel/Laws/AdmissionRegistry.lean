@@ -842,6 +842,14 @@ theorem writes_of_admit {program : Program} (admitted : AdmissionRegistry.admit 
     exact Laws.Admission.Flow.written_apart grounded (placed_of_admit admitted) member
       (fanOuts_of_admit admitted scheduled member).written pair
 
+/-- **No completion write of an admitted program's loop fires a boundary the loop's finish disarms**: the third clause of
+`Laws.Flow.Apart`. -/
+theorem undisarmed_of_admit {program : Program} (admitted : AdmissionRegistry.admit program = none)
+    (scheduled : program.options.branchSchedule = .orderInvariant) {writer : Element} (member : writer ∈ program.elements)
+    (visit : Laws.Flow.Visit) (named : (Laws.Flow.Written program writer).names ≠ [] ∨ (Laws.Flow.Written program writer).all = true)
+    (wakes : Laws.Flow.WriteWakes program (Laws.Flow.Written program writer) visit) : ¬ Laws.Flow.FinishDisarms writer visit :=
+  Laws.Admission.Flow.written_undisarmed (faithful program) (fanOuts_of_admit admitted scheduled member).written named wakes
+
 /-- **The instances of every parallel loop of an admitted program are apart** (`QueuingMechanism.instances`). -/
 theorem instances_of_admit {program : Program} (admitted : AdmissionRegistry.admit program = none)
     (grounded : Laws.Admission.Flow.Grounded (reading program) program)
@@ -907,7 +915,8 @@ admission searches for one program at a time, the order-invariance theorems take
 theorem apart_of_admit {program : Program} (admitted : AdmissionRegistry.admit program = none)
     (grounded : Laws.Admission.Flow.Grounded (reading program) program)
     (scheduled : program.options.branchSchedule = .orderInvariant) : Laws.Flow.Apart program := by
-  refine ⟨fun mechanism _ left right concurrent => ?_, fun _ member _ => withdrawn_of_admit admitted grounded scheduled member⟩
+  refine ⟨fun mechanism _ left right concurrent => ?_, fun _ member _ => withdrawn_of_admit admitted grounded scheduled member,
+    fun _ member => undisarmed_of_admit admitted scheduled member⟩
   cases mechanism with
   | split => exact split_of_admit admitted grounded scheduled concurrent
   | entered => exact entered_of_admit admitted grounded scheduled concurrent

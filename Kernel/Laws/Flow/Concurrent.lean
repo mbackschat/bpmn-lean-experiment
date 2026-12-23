@@ -999,17 +999,27 @@ inductive Concurrent (program : Program) : QueuingMechanism → Account → Acco
   | rejoinedItself {join : Element} {holder : ElementId} : join ∈ program.elements → InclusiveJoin join →
       JoinHolder program join holder → Concurrent program .rejoined (joinAgain program join) (joinAgain program join)
 
+/-- `visit` fires a boundary of the looping `element` that leaves it standing: the finish the last instance queues beside
+the firing completes the body, which ends the boundary (BPMN 2.0.2 §13.3.2, §13.3.7), so their order decides whether the
+boundary's path runs. -/
+def FinishDisarms (element : Element) (visit : Visit) : Prop :=
+  (element.envelope?).bind (·.multiInstance) ≠ none ∧ ∃ envelope boundary, element.envelope? = some envelope ∧
+    boundary ∈ envelope.boundaries ∧ boundary.interrupting = false ∧ visit = .fires boundary
+
 /-- P6's order-invariance premise: no two units one closure may hold together race on a name, act on each other's work or
 act on one standing thing in a way their order decides, so the order `Step.settle` runs them in is immaterial. An Error
 no catcher takes ends every unit (Table 10.88), which `Unhandled` counts as removing the whole instance. Nor does one
 Signal throw resume both an interrupting Event Sub-Process and a boundary its entry withdraws (`WithdrawsBoundary`),
-whose firing their order decides and which no account records. An admitted program is `Apart`
+whose firing their order decides and which no account records; nor does a loop's completion write fire a boundary its
+own finish disarms (`FinishDisarms`), where neither unit holds the write. An admitted program is `Apart`
 (`Laws.AdmissionRegistry.apart_of_admit`). -/
 def Apart (program : Program) : Prop :=
   (∀ mechanism ∈ QueuingMechanism.all, ∀ left right, Concurrent program mechanism left right →
     ¬ Races left right ∧ ¬ Interferes program left right ∧ ¬ Interferes program right left) ∧
-  ∀ thrower ∈ program.elements, SignalThrow thrower → ∀ visit other, SignalWake program thrower visit →
-    SignalWake program thrower other → ¬ WithdrawsBoundary program visit other
+  (∀ thrower ∈ program.elements, SignalThrow thrower → ∀ visit other, SignalWake program thrower visit →
+    SignalWake program thrower other → ¬ WithdrawsBoundary program visit other) ∧
+  ∀ writer ∈ program.elements, ∀ visit, ((Written program writer).names ≠ [] ∨ (Written program writer).all = true) →
+    WriteWakes program (Written program writer) visit → ¬ FinishDisarms writer visit
 
 theorem mechanism_mem_all (mechanism : QueuingMechanism) : mechanism ∈ QueuingMechanism.all := by
   cases mechanism <;> simp [QueuingMechanism.all]
@@ -1026,7 +1036,7 @@ def quiet : Program :=
   { identity := { processId := "quiet", sourceSha256 := "", profile := "" }, elements := [], flows := [] }
 
 theorem quiet_apart : Apart quiet := by
-  refine ⟨fun _ _ left right concurrent => ?_, fun _ member => by simp [quiet] at member⟩
+  refine ⟨fun _ _ left right concurrent => ?_, fun _ member => by simp [quiet] at member, fun _ member => by simp [quiet] at member⟩
   exfalso
   cases concurrent with
   | split member => simp [quiet] at member
@@ -1060,7 +1070,7 @@ theorem withdrawn_boundary_not_apart {program : Program} {thrower started host :
     (interrupts : Interrupts started) (hosted : program.boundary? boundary.id = some (host, record))
     (inside : started.header.parent = some host.header.id) (single : (host.envelope?).bind (·.multiInstance) = none) :
     ¬ Apart program := fun apart =>
-  apart.2 thrower member signals _ _ enters fires ⟨interrupts, host, record, hosted, inside, single⟩
+  apart.2.1 thrower member signals _ _ enters fires ⟨interrupts, host, record, hosted, inside, single⟩
 
 /-- An Event Sub-Process withdraws only a boundary: a boundary's firing withdraws nothing by it. -/
 theorem fires_withdraws_nothing {program : Program} {boundary : Boundary} {other : Visit} :

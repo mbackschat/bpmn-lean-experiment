@@ -899,12 +899,27 @@ function resumption(reading: Reading, program: Program, element: Element, signal
 }
 
 /**
+ * Whether `visit` fires a boundary of the looping `element` that leaves it standing. An instance's writes are offered
+ * while its body stands (`step.ts` `continueAfter`), so they may fire it, and the last instance queues the body's
+ * finish in the same step, whose completion of the body disarms the boundary, so a firing that runs after it does
+ * nothing. Any other Activity has left before its writes are offered, and a write inside an instance fires before the
+ * token that ends the instance moves.
+ */
+function disarmedByFinish(element: Element, visit: Visit): boolean {
+  if (visit.tag !== VisitTag.Fires) return false;
+  const envelope = elementEnvelope(element);
+  return (envelope?.multiInstance ?? null) !== null && !visit.boundary.interrupting &&
+    (envelope?.boundaries ?? []).some((attached) => attached.id === visit.boundary.id);
+}
+
+/**
  * Under `BranchSchedule.OrderInvariant`, a write's Conditional firings may not conflict with the writer's continuation
  * nor with each other: `feature/subscriptions/conditions.ts` `offerWrites` queues the firings of the items one write
  * makes true after the writer's completion, each contest at its first member's place in evaluation order, an order no
  * input states (issue #81, review change 2). A writer is an element whose run writes, or a boundary whose firing
  * writes; what runs after it (`resumption`) is held against each resumption its write may make true (`mayMakeTrue`),
- * one whose first visit removes it (`preempts`) against what it queues by signal alone; an Event Sub-Process writes
+ * one whose first visit removes it (`preempts`) against what it queues by signal alone; a loop's own boundary its write
+ * may fire without interrupting it is refused, since the loop's finish disarms it (`disarmedByFinish`); an Event Sub-Process writes
  * its start's outputs as it begins, so its entered children are held against them too. The Conditional resumptions
  * `element` holds are held against every other one, whatever their reads: one write signal may write several names, a
  * variable command's or a completion's outputs, and fire every Conditional reading any of them in one batch (#211);
@@ -932,9 +947,11 @@ function writeFanOut(reading: Reading, program: Program, element: Element): stri
     const next = resumption(reading, program, element, false);
     const signals = resumption(reading, program, element, true);
     const begun = checkedWalk(reading, program, stoppingAt(null, [elementHeader(element).id, ...sharedBy(program, element, element)]), inside);
-    return firstOf(resumed(written), ([visit, wake]) => preempts(reading, program, visit, element)
-      ? conflict(reading, program, signals, wake)
-      : conflict(reading, program, next, wake) ?? conflict(reading, program, begun, wake));
+    return firstOf(resumed(written), ([visit, wake]) => {
+      if (disarmedByFinish(element, visit)) return "flow.concurrentInterference";
+      if (preempts(reading, program, visit, element)) return conflict(reading, program, signals, wake);
+      return conflict(reading, program, next, wake) ?? conflict(reading, program, begun, wake);
+    });
   };
   const fired = (): string | null => firstOf(elementEnvelope(element)?.boundaries ?? [], (attached) => {
     const names = reading.fires(attached);
