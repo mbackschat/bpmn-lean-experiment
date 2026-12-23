@@ -5,6 +5,7 @@ public import Kernel.Proofs.Concurrency.Looped
 public import Kernel.Proofs.Concurrency.Excluded
 public import Kernel.Proofs.MultiInstance.Registered
 import all Kernel.Step
+import all Kernel.Laws.Step
 import all Kernel.Step.Begin
 import all Kernel.Step.Finish
 import all Kernel.Feature.Subscriptions
@@ -216,5 +217,129 @@ theorem complete_adds (implies : ∀ program state, base program state → WellF
       (continueAfter_adds pipeline flows (unheld _ removedHolds) continuing)).trans (recordEnd_adds ..)
 
 end Completion
+
+/-! ## What the end of a unit queues -/
+
+/-- An offer queues firings alone, and changes no slot. -/
+def Offered (s t : State) : Prop := Adds Shot s t ∧ t.slots = s.slots
+
+theorem Offered.refl (s : State) : Offered s s := ⟨.none rfl rfl, rfl⟩
+
+theorem Offered.trans {u : State} (one : Offered s t) (two : Offered t u) : Offered s u := ⟨one.1.trans two.1, two.2.trans one.2⟩
+
+theorem fireAll_offered (write : Option WriteEvent) (items : List OpenItem) (s : State) : Offered s (Feature.Subscriptions.fireAll write items s) := by
+  unfold Feature.Subscriptions.fireAll
+  induction items generalizing s with
+  | nil => exact .refl s
+  | cons item rest next =>
+    rw [List.foldl_cons]
+    exact Offered.trans ⟨.signal s ⟨item.id, write, rfl⟩, by rw [signal_eq]⟩ (next _)
+
+theorem evaluateItem_offered {item : OpenItem} {trigger : ConditionTrigger} {fires : Bool}
+    (ran : Feature.Subscriptions.evaluateItem ctx item trigger s = .ok (t, fires)) : Offered s t := by
+  unfold Feature.Subscriptions.evaluateItem at ran
+  simp only [bind, Except.bind] at ran
+  repeat' split at ran
+  all_goals first
+    | (cases ran; done)
+    | (cases ran; exact .refl _)
+    | (cases ran; exact ⟨by rw [rekindItem_eq]; exact .none rfl rfl, by rw [rekindItem_eq]⟩)
+
+theorem offerWrites_offered {writes : List WriteEvent} (ran : Feature.Subscriptions.offerWrites ctx writes s = .ok t) : Offered s t := by
+  unfold Feature.Subscriptions.offerWrites at ran
+  obtain ⟨⟨u, fired⟩, beside, ran⟩ := Laws.ok_bind ran
+  cases ran
+  unfold Feature.Subscriptions.offerBeside at beside
+  refine Laws.Compensation.foldlM_keeps (fun a : State × List OpenItem => Offered s a.1) _ writes _ _ (fun a write c _ held ran => ?_) (Offered.refl s) beside
+  obtain ⟨⟨v, struck⟩, walked, ran⟩ := Laws.ok_bind ran
+  obtain ⟨⟨firings, dropped⟩, -, ran⟩ := Laws.ok_bind ran
+  cases ran
+  have toV : Offered s v := by
+    refine Laws.Compensation.foldlM_keeps (fun a : State × List OpenItem => Offered s a.1) _ _ (a.1, []) _ (fun b item d _ held ran => ?_) held walked
+    obtain ⟨⟨w, fires⟩, evaluated, ran⟩ := Laws.ok_bind ran
+    cases ran
+    exact held.trans (evaluateItem_offered evaluated)
+  refine toV.trans (Offered.trans ⟨by rw [recordDropped_eq]; exact .none rfl rfl, by rw [recordDropped_eq]⟩ (fireAll_offered ..))
+
+theorem offerWrites_none (ran : Feature.Subscriptions.offerWrites ctx [] s = .ok t) : t = s := by
+  unfold Feature.Subscriptions.offerWrites Feature.Subscriptions.offerBeside at ran
+  cases ran; rfl
+
+/-- What the conclusion of `unit` queues behind `mid`: the batch, then the firings its writes make, then the releases, each under its place, or
+under a group root where it ends a body or readies a compensation run. -/
+structure Concluded (unit : UnitKey) (mid after : State) (fired releases : List Signal) (grouped : Nat → Option UnitKey) : Prop where
+  queue : after.queuedSignals = (mid.batchSignals ++ fired ++ releases).zipIdx.foldl
+    (fun queued (signal, index) => queued.insert (batchKey unit grouped index) signal) mid.queuedSignals
+  shots : ∀ signal ∈ fired, Shot signal
+  held : ∀ signal ∈ releases, ∃ id, signal = .release id
+  quiet : mid.writes = [] → fired = [] ∧ releases = []
+  roots : ∀ index key, grouped index = some key →
+    (∃ id leave writes rule, (mid.batchSignals ++ fired ++ releases)[index]? = some (.complete id leave writes rule) ∧ (mid.slots.multiInstanceMap[id]?).isSome = true) ∨
+      ∃ scope trigger ordinal, (mid.batchSignals ++ fired ++ releases)[index]? = some (.compensationReady scope trigger ordinal)
+
+/-- **What the end of a unit queues.** -/
+theorem conclude_queues {hooks : Hooks} {hookWrites : Laws.Step.PipelineWrites} (ends : Concludes hooks hookWrites ctx) (written : hooks.written = Feature.Subscriptions.offerWrites)
+    {unit : UnitKey} {cause : Cause} {element : Option ElementId} {owner : ScopeOccurrenceId} {start mid after : State}
+    (framed : Laws.Step.Framed WellFormed start ctx.program mid) (ran : Step.conclude hooks ctx unit cause element owner mid = .ok after) :
+    ∃ fired releases grouped, Concluded unit mid after fired releases grouped := by
+  unfold Step.conclude at ran
+  obtain ⟨cancelled, fold, ran⟩ := Laws.ok_bind ran
+  obtain ⟨folded, ended, ran⟩ := Laws.ok_bind ran
+  obtain ⟨-, frames, same⟩ := ends.notified framed ⟨cancelled, fold, ended⟩
+  rw [Laws.Step.journalDraft_eq] at ran
+  obtain ⟨offered, wrote, ran⟩ := Laws.ok_bind ran
+  obtain ⟨groups, keyed, ran⟩ := Laws.ok_bind ran
+  split at ran
+  · cases ran
+  split at ran
+  · cases ran
+  cases ran
+  rw [written] at wrote
+  obtain ⟨⟨queued, -, fired, made, shots⟩, slots⟩ := offerWrites_offered wrote
+  have batch : (Step.queueReleases ctx folded.writes offered).batchSignals =
+      mid.batchSignals ++ fired ++ (Step.releases ctx folded.writes offered).map (.release ·.id) := by
+    rw [Laws.Step.queueReleases_eq]; dsimp only; rw [made]; subst same; rfl
+  have kept : (Step.queueReleases ctx folded.writes offered).slots = mid.slots := by
+    rw [Laws.Step.queueReleases_eq]; dsimp only; rw [slots]; subst same; rfl
+  refine ⟨fired, (Step.releases ctx folded.writes offered).map (.release ·.id), fun index => groups[index]?.join, ?_, shots, fun signal inside => ?_, fun unwritten => ?_, fun index key found => ?_⟩
+  · refine (congrArg State.queuedSignals (queueBatch_grouped_eq (Step.queueReleases ctx folded.writes offered) unit fun index => groups[index]?.join)).trans ?_
+    dsimp only
+    rw [batch]
+    have : (Step.queueReleases ctx folded.writes offered).queuedSignals = mid.queuedSignals := by
+      rw [Laws.Step.queueReleases_eq]; dsimp only; rw [queued]; subst same; rfl
+    rw [this]
+  · obtain ⟨occurrence, -, rfl⟩ := List.mem_map.mp inside
+    exact ⟨_, rfl⟩
+  · have none_ : folded.writes = [] := by subst same; exact unwritten
+    rw [none_, List.drop_nil] at wrote
+    have still := offerWrites_none wrote
+    subst still
+    dsimp only at made
+    refine ⟨by simpa using made, ?_⟩
+    rw [none_, Laws.Step.releases_nil]; rfl
+  · have each : ∀ (work : SignalWork) (key : UnitKey), Step.groupKey? ctx (Step.queueReleases ctx folded.writes offered) work = .ok (some key) →
+        (∃ body, work.completion = true ∧ work.acts = [body] ∧ (mid.slots.multiInstanceMap[body]?).isSome = true) ∨ work.ready.isSome = true := by
+      intro work key keyed
+      unfold Step.groupKey? at keyed
+      obtain ⟨finish, finished, keyed⟩ := Laws.ok_bind keyed
+      cases finish with
+      | none => exact .inr (Laws.Step.readyKey_ready keyed)
+      | some root =>
+        have is : (Step.finishOf? ctx (Step.queueReleases ctx folded.writes offered) work).isSome = true := by
+          unfold Step.finishKey? at finished
+          cases run : Step.finishOf? ctx (Step.queueReleases ctx folded.writes offered) work with
+          | none => rw [run] at finished; cases finished
+          | some _ => rfl
+        obtain ⟨-, completes, body, acts, mapped⟩ := Laws.Step.finishOf_isSome is
+        exact .inl ⟨body, completes, acts, kept ▸ mapped⟩
+    obtain ⟨signal, at_, holds⟩ := Laws.Step.groupKeys_each (work := signalWork hooks ctx) each keyed index key found
+    · rw [batch] at at_
+      rcases holds with ⟨body, completes, acts, mapped⟩ | ready
+      · cases signal <;> simp only [signalWork, Bool.false_eq_true] at completes
+        simp only [signalWork, List.cons.injEq, and_true] at acts
+        subst acts
+        exact .inl ⟨_, _, _, _, at_, mapped⟩
+      · cases signal <;> simp only [signalWork, Option.isSome_none, Bool.false_eq_true] at ready
+        exact .inr ⟨_, _, _, at_⟩
 
 end K5bStands
