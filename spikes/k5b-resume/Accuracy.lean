@@ -5,6 +5,8 @@ public import Kernel.Laws.Flow
 public import Kernel.Laws.Work
 public import Kernel.Laws.Starts
 public import Kernel.Laws.Scopes
+public import Kernel.Laws.MultiInstance
+import all Kernel.Feature.MultiInstance
 public import Kernel.Feature.Scopes
 import all Kernel.Feature.Scopes
 public import Kernel.Feature.Data
@@ -3529,17 +3531,21 @@ theorem Ready.opens (ready : Ready s) (kind : OpenKind) (element : ElementId) {s
     · exact grows _ (reserves.occurrenceGrows ready.issuer _ (ready.issued item (reserves.itemMap.1 ▸ old)))
   · exact above.issued ((ScopeGrows.of_same keys reserves.scopeOrdinals (reserves.table ready.issuer)).issued (ready.scopes x (keys ▸ inside)))
 
+/-- What an opener makes of a kind that waits for no variable waits for none. -/
+theorem created_plain {kind : OpenKind} (plain : kind.view.conditional = none) (suspended : JobDefinitionRef → Bool) (element : ElementId) :
+    (kind.created suspended element).view.conditional = none := by
+  unfold OpenKind.created OpenKind.createdJob OpenKind.createdTimer
+  repeat' split
+  all_goals first
+    | exact plain
+    | (rename_i detail _ _ _ _; cases detail with | mk => unfold OpenKind.view; split <;> rfl)
+    | (unfold OpenKind.view; dsimp only; split <;> rfl)
+
 /-- An item opened for a kind that is no Conditional touches no condition. -/
 theorem Inert.opens (ready : Ready s) (g : ItemKey) {kind : OpenKind} (plain : kind.view.conditional = none) (element : ElementId)
     {scope : ScopeOccurrenceId} (stands : scope ∈ scopeIds s) (site : ItemSite) (released : Option FlowSource := none) :
     Inert ctx g s (s.openSubscription kind element scope site released).1 := by
-  have still : (kind.created (s.definitionSuspended scope) element).view.conditional = none := by
-    unfold OpenKind.created OpenKind.createdJob OpenKind.createdTimer
-    repeat' split
-    all_goals first
-      | exact plain
-      | (rename_i detail _ _ _ _; cases detail with | mk => unfold OpenKind.view; split <;> rfl)
-      | (unfold OpenKind.view; dsimp only; split <;> rfl)
+  have still := created_plain plain (s.definitionSuspended scope) element
   rw [openSubscription_eq s kind element scope site released]
   have reserves := reserve_reserves s element scope site.role .flow released
   have kept : (s.reserve element scope site.role .flow released).1.owners = s.owners ∧
@@ -5550,6 +5556,109 @@ theorem completeScope_carried {header : Header} {payload : ScopePayload} {scope 
   · cases ran; exact (carried.2.signal _).signal _
   · cases ran; exact carried.2.signal _
 
+/-- An item that waits for no variable, put up for a reservation just made. -/
+theorem Carried.stood (carried : Carried ctx s) (element : ElementId) {scope : ScopeOccurrenceId} (stands : scope ∈ scopeIds s) (role : ActivationRole)
+    (continuation : Continuation) {item : OpenItem} {held : Occurrence} {next : Nat} {table : _}
+    (own : item.id.occurrence = (s.reserve element scope role continuation).2.id) (plain : item.kind.view.conditional = none)
+    (shape : t = State.putItem { (s.reserve element scope role continuation).1 with issueNext := next, issued := table } item held)
+    (formed : WellFormed ctx.program t) : Carried ctx t := by
+  subst shape
+  have ready := Ready.of_formed carried.1
+  have reserves := reserve_reserves s element scope role continuation none
+  have kept : (s.reserve element scope role continuation).1.owners = s.owners ∧ (s.reserve element scope role continuation).1.logicalTimeMs = s.logicalTimeMs ∧
+      Logged s (s.reserve element scope role continuation).1 := ⟨rfl, rfl, rfl, rfl⟩
+  have fresh : ¬ OccurrenceIssued s (s.reserve element scope role continuation).2.id := reserves.fresh ready.issuer (reserves.placed ▸ stands)
+  have keyed : KeyedBy (s.reserve element scope role continuation).1.openItems := reserves.itemMap.1 ▸ ready.keyed
+  have other : ∀ x ∈ itemList s.openItems, x.id ≠ item.id := fun x inside same => fresh (own ▸ same ▸ ready.issued x inside)
+  refine carried.apart formed item.id (by rw [putItem_eq]; exact reserves.scopeMap) (by rw [putItem_eq]; exact kept.1) (by rw [putItem_eq]; exact reserves.variables)
+    (by rw [putItem_eq]; exact kept.2.1) (by rw [putItem_eq]; exact kept.2.2) (fun signal inside => by rw [putItem_eq]; exact (reserves.signals ▸ inside : signal ∈ allSignals (s.reserve element scope role continuation).1))
+    (fun x inside same => absurd same (other x inside)) (fun x inside apart => ?_) fun x inside => ?_
+  · obtain ⟨_, at_⟩ := mem_itemList.mp inside
+    obtain rfl := ready.keyed _ _ at_
+    rw [putItem_eq]; dsimp only
+    rw [Std.ExtTreeMap.getElem?_insert, ite_eq_right fun same => apart (Std.LawfulEqCmp.eq_of_compare same).symm, reserves.itemMap.1]; exact at_
+  · rw [putItem_eq] at inside
+    rcases (mem_itemList_insert keyed).mp inside with rfl | ⟨old, -⟩
+    · exact .inr plain
+    · exact .inl (reserves.itemMap.1 ▸ old)
+
+/-- Entering a scope occurrence no occurrence owns, a loop's instance. -/
+theorem Carried.entersFree {frame : Bool} (carried : Carried ctx s) (element : ElementId) {parent : ScopeOccurrenceId} (locals : List (String × Value))
+    (formed : WellFormed ctx.program (s.enterScope element parent locals none frame).1) : Carried ctx (s.enterScope element parent locals none frame).1 := by
+  have grow : ∀ entry ∈ s.scopes, entry ∈ (s.enterScope element parent locals none frame).1.scopes := fun entry member => by
+    rw [enterScope_eq]; dsimp only
+    rw [scopes_eq]; dsimp only
+    refine (mem_scopeList_insert_at carried.1.distinct.scopesKeyed (k := parent.child element (.fresh s.issuing s.issueNext)) rfl).mpr (.inr ⟨?_, ?_⟩)
+    · rw [← scopes_eq]; exact member
+    · exact scopes_fresh carried.1 entry member
+  exact ⟨formed, carried.2.entered carried.1 element locals formed (fun _ _ same => nomatch same)
+    fun _ excused => excused.grows carried.1 formed grow (by rw [enterScope_eq]) (by rw [enterScope_eq]; rfl)⟩
+
+/-- A loop's slot record is nothing a condition reads. -/
+theorem Carried.run (carried : Carried ctx s) (next : MultiInstanceRun) (formed : WellFormed ctx.program (Feature.MultiInstance.setRun s next)) :
+    Carried ctx (Feature.MultiInstance.setRun s next) :=
+  carried.journal formed (by rw [Laws.MultiInstance.setRun_eq]; exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, fun _ inside => inside, (Rekinds.refl s).items⟩)
+    (by rw [Laws.MultiInstance.setRun_eq])
+
+/-- **Multi-Instance's record holds with the lane's invariant, up to the four facts taken as premises**: the writers, the locals bound, that
+nothing hangs on a body that is entered, and that no occurrence owns an instance's scope occurrence. -/
+theorem multiInstance_carried (formed : Laws.MultiInstance.MultiInstanceOps ctx.program (WellFormed ctx.program) Laws.State.Settled)
+    (apart : ∀ id, (ctx.program.element? id).isSome = true → ctx.program.boundary? id = none)
+    (write : ∀ state scope writes writer, Carried ctx state → Carried ctx (state.signal (.write scope writes writer)))
+    (bind : ∀ state scope locals, Carried ctx state → scope ∈ scopeIds state → Carried ctx (state.bindLocals scope locals))
+    (unhung : ∀ state element parent owner, Carried ctx state → Laws.Flow.EntrySource state element parent (some owner) →
+      ∀ item ∈ itemList state.openItems, homeOwner item ≠ owner)
+    (unowned : ∀ state run scope, Carried ctx state → run ∈ state.slots.multiInstances → Iteration.active scope ∈ run.instances →
+      (state.scopeOf? scope).bind (·.occurrence) = none) :
+    Laws.MultiInstance.MultiInstanceOps ctx.program (Carried ctx) Laws.State.Settled where
+  bodies s run carried := formed.bodies s run carried.1
+  placed s run carried := formed.placed s run carried.1
+  coherent s run carried := formed.coherent s run carried.1
+  complete s id leave writes rule carried held none_ := carried.signal _ (formed.complete s id leave writes rule carried.1 held none_)
+  stage s element scope body dueMs priority carried stands free held stages anchored := by
+    have staged := formed.stage s element scope body dueMs priority carried.1 stands free held stages (anchored.mono fun _ h => h.1)
+    exact ⟨carried.stood element stands .element (.multiInstance body) rfl (by dsimp only; exact created_plain (job_plain _) _ _) (openInstanceJob_eq s dueMs priority element scope body) staged.1, staged.2⟩
+  standAfter s run index scope writes priority carried member active stands anchored := by
+    have stood := formed.standAfter s run index scope writes priority carried.1 member active stands (anchored.mono fun _ h => h.1)
+    exact ⟨carried.run _ stood.1, (carried.run _ stood.1).stood run.element (by rw [Laws.MultiInstance.setRun_eq]; exact stands) .job (.multiInstance run.occurrence) rfl
+      (by dsimp only; exact created_plain (job_plain _) _ _) (openInstanceAfterJob_eq (Feature.MultiInstance.setRun s { run with awaiting := run.awaiting.insert index writes }) s.logicalTimeMs priority run.element scope run.occurrence) stood.2.1, stood.2.2⟩
+  begun s occurrence carried := formed.begun s occurrence carried.1
+  housed s occurrence carried := formed.housed s occurrence carried.1
+  keys s occurrence carried := formed.keys s occurrence carried.1
+  linked s run carried := formed.linked s run carried.1
+  issued s carried := formed.issued s carried.1
+  keyed s carried := formed.keyed s carried.1
+  slotScopesIssued s carried := formed.slotScopesIssued s carried.1
+  hold s held carried member := carried.journal (formed.hold s held carried.1 member) (by
+    simp only [State.hold]; rw [putHeld_eq]; exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, fun _ inside => inside, (Rekinds.refl s).items⟩) (by simp only [State.hold]; rw [putHeld_eq])
+  enter s element parent locals owner carried stands source anchored := by
+    have entered := formed.enter s element parent locals owner carried.1 stands source (anchored.mono fun _ h => h.1)
+    refine ⟨?_, entered.2⟩
+    cases owner with
+    | none => exact carried.entersFree element locals entered.1
+    | some owner => exact carried.enters element locals (unhung s element parent owner carried source) entered.1
+  bind s scope locals carried stands := ⟨bind s scope locals carried stands, (formed.bind s scope locals carried.1 stands).2⟩
+  begin s request carried names stands body free anchored :=
+    have begun := formed.begin s request carried.1 names stands body free (anchored.mono fun _ h => h.1)
+    ⟨carried.signal _ begun.1, begun.2⟩
+  defer s requests carried each anchored := by
+    have deferred := formed.defer s requests carried.1 each fun request inside => (anchored request inside).mono fun _ h => h.1
+    exact ⟨carried.journal deferred.1 (by rw [deferBegins_eq]; exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, fun _ inside => inside, (Rekinds.refl s).items⟩) (by rw [deferBegins_eq]), deferred.2⟩
+  record le s run index scope how results carried member active stands fits := by
+    have ended := formed.record le s run index scope how results carried.1 member active stands fits
+    have formedL : WellFormed ctx.program (s.leaveScope le scope) := by
+      obtain ⟨entry, inside, named⟩ := List.mem_map.mp stands
+      subst named
+      exact (leaveChild_wellFormed carried.1 inside ((formed.placed s run carried.1 member _ (List.mem_of_getElem? active)).2 entry inside rfl).1).1
+    exact ⟨(carried.leaves stands (unowned s run scope carried member (List.mem_of_getElem? active)) apart formedL).run _ ended.1, ended.2⟩
+  runs s base next loop carried held placed coherent opens anchored same linked only :=
+    have set := formed.runs s base next loop carried.1 held placed coherent opens (anchored.mono fun _ h => h.1) same linked only
+    ⟨carried.run _ set.1, set.2⟩
+  write s scope writes writer carried := ⟨write s scope writes writer carried, (formed.write s scope writes writer carried.1).2⟩
+  recordWrites s facts carried := by
+    have recorded := formed.recordWrites s facts carried.1
+    exact ⟨carried.journal recorded.1 (by rw [recordWrites_eq]; exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, fun _ inside => inside, (Rekinds.refl s).items⟩) (by rw [recordWrites_eq]), recorded.2⟩
+
 /-- **The start Event's record holds with the lane's invariant.** -/
 theorem starts_carried (formed : Laws.Starts.StartsOps (WellFormed ctx.program)) : Laws.Starts.StartsOps (Carried ctx) where
   complete s occurrence leave writes rule carried member begun none_ :=
@@ -5701,3 +5810,4 @@ end K5bAccuracy
 #print axioms K5bAccuracy.Upkept.interrupts
 #print axioms K5bAccuracy.enterSubProcess_carried
 #print axioms K5bAccuracy.Carried.leaves
+#print axioms K5bAccuracy.multiInstance_carried

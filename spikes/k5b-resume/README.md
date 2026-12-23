@@ -368,6 +368,7 @@ A field of an operations record says what one state operation keeps. Filling a r
 | `FlowOps` (`flow_carried`) | 5 | 5 | none |
 | `StartsOps` (`starts_carried`), `JoinOps` (`join_carried`) | 1, 10 | all | none |
 | `WorkOps` (`work_carried`) | 29 | 25 | `write`: a queued write may be hidden or transient. `raise`: it takes the unoffered writes along (`State.carryUnoffered`). `bind`: any locals, though admitted ones are empty. `enter`: the scope occurrence becomes the home of what hangs on its owner, and the field does not say that nothing there is evaluated yet |
+| `MultiInstanceOps` (`multiInstance_carried`) | 22 | 18 | `write` and `bind` as Work's; `enter`: as Work's where the body's own scope occurrence is entered, no premise for an instance's; `record`: that no occurrence owns an instance's scope occurrence, which `enterInstances` knows (it enters with `none`) and `Laws.State.Placed` does not say |
 
 **The four cures, proposed and with the reviewer (2026-12-23), none made yet:**
 
@@ -388,10 +389,11 @@ What is left of the 52 hook proofs of `registered_contract_of`, by the record ea
 
 | Route | Hooks |
 |---|---|
+| Multi-Instance's record, once the premises are settled | `enterBody`, `behaveBody`, `completeBody`, `instanceCompleted`, `instanceEnded` |
 | Work's, Flow's and Data's records, once the four premises are settled | `enterActivity`, `behaveActivity`, `completeCall`, `completeUserTask`, `updateUserTask`, `effectResult`, `retryIncident`, `cancelIncidentProcess`, `triggerActivity`, `enterEvent`, `arriveLink`, `outflow`, `standBefore`, `writeOutputs`, `removeVariables` |
 | Single theorems exist, to be put in the hook's form | `evaluateBegun`, `evaluateTaken`, `evaluateRoot`, `openBegun`, `openRoot`, `openCatch`, `trigger`, `written` |
 | Proved of the whole hook | `enterSubProcess` (`enterSubProcess_carried`), `behaveSubProcess`, `completeScope` (Scopes) |
-| To prove of the whole hook | `arriveThrow`, `raise` (Propagation); `behaveCatch`, `setJobRetries`, `leave` (Subscriptions); Multi-Instance's four |
+| To prove of the whole hook | `arriveThrow`, `raise` (Propagation); `behaveCatch`, `setJobRetries`, `leave` (Subscriptions) |
 | Small records, filled | `arriveStart` (Starts), `arriveGateway` (Join) |
 | Not looked at yet | `openTimers`, `cancelled` |
 | Closed by what admission refuses | `listen`, `take` (execution listeners); Compensation's five (`Absence.lean`) |
