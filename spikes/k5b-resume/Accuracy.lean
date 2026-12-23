@@ -2424,6 +2424,95 @@ theorem EnteredFor.of_entered {program : Program} {host : Occurrence} {opened : 
   · obtain ⟨segment, up⟩ := Laws.State.ScopeOccurrenceId.parent?_eq_some.mp (by simpa only [ScopeOccurrence.parent, named] using parent)
     exact ⟨segment, up⟩
 
+/-! ## What a firing withdraws, read off the scope occurrences and the item's place alone -/
+
+/-- The items a withdrawal removes: the declarative reading of `Withdrawal.withdrawFrom`, which no evaluation changes. -/
+def Taken (s : State) (item : OpenItem) : Withdrawal → Prop
+  | .host id => item.id.occurrence = id ∨ item.attachedTo = some id ∨ ∃ entry ∈ s.ownedBy id, item.scope ∈ s.inside entry.id
+  | .arms gateway => item.attachedTo = some gateway
+  | .inside scope => item.scope ∈ s.inside scope ∨
+      (s.calledRoot scope = false ∧ ∃ host, (s.scopeOf? scope).bind (·.occurrence) = some host ∧ item.attachedTo = some host)
+
+theorem filter_none {item : OpenItem} {p : OpenItem → Bool} : (some item).filter p = none ↔ p item = false := by
+  cases value : p item <;> simp [Option.filter, value]
+
+/-- A list of withdrawals removes exactly the items inside one of its scope occurrences. -/
+theorem withdrawAll_iff {item : OpenItem} {scopes : List ScopeOccurrence} {t : State} (ready : RangeKeyed t)
+    (stored : t.openItems[item.id]? = some item) :
+    (scopes.foldl (fun t entry => t.withdrawInside entry.id) t).openItems[item.id]? = none ↔ ∃ entry ∈ scopes, item.scope ∈ t.inside entry.id := by
+  refine ⟨fun gone => ?_, fun some_ => withdrawAll_gone scopes t ready (.inl stored) some_⟩
+  induction scopes generalizing t with
+  | nil => rw [List.foldl_nil, stored] at gone; cases gone
+  | cons entry rest ih =>
+    by_cases lies : item.scope ∈ t.inside entry.id
+    · exact ⟨entry, List.mem_cons_self, lies⟩
+    · obtain ⟨other, inside, there⟩ := ih (ranged_withdrawInside ready entry.id) (by
+        rw [withdrawInside_eq_of ready]
+        simp only [Std.ExtTreeMap.getElem?_filter', stored]
+        exact Option.filter_eq_some_iff.mpr ⟨rfl, by simpa using lies⟩) gone
+      exact ⟨other, List.mem_cons_of_mem _ inside, by rwa [inside_congr (s := t) (by rw [withdrawInside_eq])] at there⟩
+
+/-- **A withdrawal removes exactly the items `Taken` names.** -/
+theorem taken_iff (formed : WellFormed program s) {item : OpenItem} (stored : s.openItems[item.id]? = some item) (withdraw : Withdrawal) :
+    (withdraw.withdrawFrom s).openItems[item.id]? = none ↔ Taken s item withdraw := by
+  cases withdraw with
+  | arms gateway =>
+    show (s.disarm gateway).openItems[item.id]? = none ↔ _
+    rw [disarm_eq formed.rangeKeyed formed.attached]
+    simp only [Std.ExtTreeMap.getElem?_filter', stored]
+    rw [filter_none]
+    simp [Taken]
+  | host id =>
+    show (s.withdrawOccurrence id).openItems[item.id]? = none ↔ _
+    rw [withdrawOccurrence_def]
+    have closed := Laws.Subscriptions.rangeKeyed_closeOwnItems formed.rangeKeyed id
+    have indexed := closeOwnItems_attached formed.distinct.items formed.attached id
+    have scopes : ((s.closeOwnItems id).disarm id).scopeMap = s.scopeMap := by
+      rw [disarm_eq closed indexed, closeOwnItems_eq _ _ formed.distinct.items]
+    have look : ((s.closeOwnItems id).disarm id).openItems[item.id]? =
+        ((some item).filter (fun item => item.id.occurrence != id)).filter (fun item => item.attachedTo != some id) := by
+      rw [disarm_eq closed indexed, closeOwnItems_eq _ _ formed.distinct.items]
+      simp only [Std.ExtTreeMap.getElem?_filter', stored]
+    by_cases own : item.id.occurrence = id
+    · refine ⟨fun _ => .inl own, fun _ => withdrawAll_none _ _ ?_⟩
+      rw [look, filter_none.mpr (by simpa using own), Option.filter_none]
+    by_cases hangs : item.attachedTo = some id
+    · refine ⟨fun _ => .inr (.inl hangs), fun _ => withdrawAll_none _ _ ?_⟩
+      rw [look, Option.filter_eq_some_iff.mpr ⟨rfl, by simpa using own⟩, filter_none.mpr (by simpa using hangs)]
+    have kept : ((s.closeOwnItems id).disarm id).openItems[item.id]? = some item := by
+      rw [look, Option.filter_eq_some_iff.mpr ⟨rfl, by simpa using own⟩, Option.filter_eq_some_iff.mpr ⟨rfl, by simpa using hangs⟩]
+    rw [withdrawAll_iff (ranged_disarm closed indexed id) kept]
+    simp only [Taken, own, hangs, false_or, inside_congr scopes]
+  | inside scope =>
+    show ((s.withdrawHost scope).withdrawInside scope).openItems[item.id]? = none ↔ _
+    have here : ∀ {t : State}, RangeKeyed t → t.openItems[item.id]? = some item → t.scopeMap = s.scopeMap →
+        ((t.withdrawInside scope).openItems[item.id]? = none ↔ item.scope ∈ s.inside scope) := fun {t} ready at_ scopes => by
+      rw [withdrawInside_eq_of ready]
+      simp only [Std.ExtTreeMap.getElem?_filter', at_, inside_congr scopes]
+      rw [filter_none]
+      simp
+    unfold State.withdrawHost
+    cases called : s.calledRoot scope with
+    | true => simp only [ite_true, Taken, called, Bool.true_eq_false, false_and, or_false]; exact here formed.rangeKeyed stored rfl
+    | false =>
+      simp only [Bool.false_eq_true, ite_false, Taken, called, true_and]
+      cases owner : (s.scopeOf? scope).bind (·.occurrence) with
+      | none => simp only [reduceCtorEq, false_and, exists_false, or_false]; exact here formed.rangeKeyed stored rfl
+      | some host =>
+        simp only [Option.some.injEq, exists_eq_left']
+        by_cases hangs : item.attachedTo = some host
+        · refine ⟨fun _ => .inr hangs, fun _ => ?_⟩
+          rw [withdrawInside_eq]
+          simp only [Std.ExtTreeMap.getElem?_filter']
+          rw [disarm_eq formed.rangeKeyed formed.attached]
+          simp only [Std.ExtTreeMap.getElem?_filter', stored]
+          rw [filter_none.mpr (by simpa using hangs), Option.filter_none]
+        · simp only [hangs, or_false]
+          refine here (ranged_disarm formed.rangeKeyed formed.attached host) ?_ (by rw [disarm_eq formed.rangeKeyed formed.attached])
+          rw [disarm_eq formed.rangeKeyed formed.attached]
+          simp only [Std.ExtTreeMap.getElem?_filter', stored]
+          exact Option.filter_eq_some_iff.mpr ⟨rfl, by simpa using hangs⟩
+
 end K5bAccuracy
 
 #print axioms K5bAccuracy.offer_accurate
@@ -2458,3 +2547,4 @@ end K5bAccuracy
 #print axioms K5bAccuracy.OnStarts.listed
 #print axioms K5bAccuracy.starts_apart
 #print axioms K5bAccuracy.EnteredFor.of_entered
+#print axioms K5bAccuracy.taken_iff
