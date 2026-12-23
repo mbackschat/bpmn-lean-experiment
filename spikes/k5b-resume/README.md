@@ -259,12 +259,13 @@ An input queues at most one begin that carries values (`valued_or_laden`): a loo
 
 **It rests on what admission refuses under `orderInvariant`.** Installed Signal data, a Signal's payload variables, execution and task listeners, task properties and code variables would each write at a begin or a firing. Admitting one of them (#383 for listeners) has to extend the stages first.
 
-**Checked.** The route families rerun on this branch's kernel: 312 sightings of a stale condition, each with one enabled unit and its firing's batch draining or alone. Compile with the two other spikes' oleans on the path:
+**Checked.** The route families rerun on this branch's kernel: 312 sightings of a stale condition, each with one enabled unit and its firing's batch draining or alone. Compile with the other spikes' oleans on the path (`Accuracy.lean` reads the footprint port's `EqualRead`):
 
 ```sh
 mkdir -p .lake/k5b
-./scripts/lake.sh env lean -o .lake/k5b/Accuracy.olean -i .lake/k5b/Accuracy.ilean spikes/k5b-resume/Accuracy.lean
-./scripts/lake.sh env lean -o .lake/k5b/Along.olean -i .lake/k5b/Along.ilean spikes/k5b-resume/Along.lean
+for m in Extra EqualLocal EqualBound EqualPair EqualHook EqualRead; do LEAN_PATH=$PWD/.lake/k5b ./scripts/lake.sh env lean -o .lake/k5b/$m.olean -i .lake/k5b/$m.ilean spikes/k5b-footprint/$m.lean; done
+LEAN_PATH=$PWD/.lake/k5b ./scripts/lake.sh env lean -o .lake/k5b/Accuracy.olean -i .lake/k5b/Accuracy.ilean spikes/k5b-resume/Accuracy.lean
+LEAN_PATH=$PWD/.lake/k5b ./scripts/lake.sh env lean -o .lake/k5b/Along.olean -i .lake/k5b/Along.ilean spikes/k5b-resume/Along.lean
 LEAN_PATH=$PWD/.lake/k5b ./scripts/lake.sh env lean spikes/k5b-resume/Stands.lean
 ```
 

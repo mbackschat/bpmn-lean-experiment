@@ -1,5 +1,6 @@
 module
 
+public import EqualRead
 public import Kernel.Laws.Subscriptions
 public import Kernel.Laws.Flow
 public import Kernel.Laws.Work
@@ -1091,21 +1092,49 @@ theorem WroteAt.offers {ctx : Ctx} {owner : ScopeOccurrenceId} (wrote : WroteAt 
   unfold offer
   simp only [wrote.home, wrote.subtree]
 
-/-- **One write, one item.** A change of the variables `owner` holds leaves what an open Conditional item reads as it was,
-or every write to `owner` is offered the item: no filter stands, as admission refuses them under `edge`. -/
-theorem read_or_offered {ctx : Ctx} (formed : WellFormed program s) {item : OpenItem} (inside : item ∈ itemList s.openItems)
+/-- The change is of the one variable `name` of `owner`. -/
+def AloneAt (s t : State) (owner : ScopeOccurrenceId) (name : String) : Prop :=
+  ∀ other, other ≠ name → (t.variables[owner]?).bind (·[other]?) = (s.variables[owner]?).bind (·[other]?)
+
+/-- The condition reads the variable a write is of. -/
+def Minds (trigger : ConditionTrigger) (write : WriteEvent) : Prop := Laws.IL.Holds (expressionReads trigger.condition) write.name
+
+/-- **One write, one item.** A change of the variable `name` of `owner` leaves what an open Conditional item reads as it was,
+or the item reads that name and every write of it to `owner` is offered the item: no filter stands, as admission refuses them
+under `edge`, and an evaluation depends on no name its text does not declare. -/
+theorem read_or_offered {ctx : Ctx} (declared : Laws.Hooks.Declared ctx) (formed : WellFormed program s) {item : OpenItem} (inside : item ∈ itemList s.openItems)
     {trigger : ConditionTrigger} (condition : itemCondition? ctx item = some trigger)
-    (named : trigger.variableName = none) (events : trigger.variableEvents = []) {owner : ScopeOccurrenceId}
-    (wrote : WroteAt s t owner) :
+    (named : trigger.variableName = none) (events : trigger.variableEvents = []) {owner : ScopeOccurrenceId} {name : String}
+    (wrote : WroteAt s t owner) (one : AloneAt s t owner name) :
     predicateHolds ctx t (homeScope t item) trigger.condition = predicateHolds ctx s (homeScope s item) trigger.condition ∨
-      ∀ name kind, offer ctx t { scope := owner, name, kind } item = some (item, trigger) := by
+      Laws.IL.Holds (expressionReads trigger.condition) name ∧ ∀ kind, offer ctx t { scope := owner, name, kind } item = some (item, trigger) := by
   cases reach : s.inSubtree owner (homeScope s item) with
   | true =>
-    refine .inr fun name kind => ?_
-    rw [wrote.offers]
-    unfold offer
-    rw [condition]
-    simp [passes, named, events, reach]
+    by_cases reads : Laws.IL.Holds (expressionReads trigger.condition) name
+    · refine .inr ⟨reads, fun kind => ?_⟩
+      rw [wrote.offers]
+      unfold offer
+      rw [condition]
+      simp [passes, named, events, reach]
+    refine .inl ?_
+    have alike := Proofs.Concurrency.Equal.visible_sameAt (program := ctx.program) (base := homeScope s item) (names := expressionReads trigger.condition)
+      (s := s) (s' := t) fun c seen => by
+        cases seen with
+        | scope _ => simp only [Proofs.Concurrency.Equal.Cell.Agree, wrote.scopes]
+        | @binding at_ other _ held =>
+          simp only [Proofs.Concurrency.Equal.Cell.Agree]
+          by_cases same : at_ = owner
+          · subst same; exact one other fun same => reads (same ▸ held)
+          · rw [wrote.others at_ same]
+    rw [wrote.home]
+    have same : ctx.evaluate (t.evalContext ctx.program (homeScope s item)) trigger.condition =
+        ctx.evaluate (s.evalContext ctx.program (homeScope s item)) trigger.condition := by
+      have at_ := declared.expression (context := s.evalContext ctx.program (homeScope s item)) alike
+      unfold State.evalContext at at_ ⊢
+      rw [wrote.clock]
+      exact at_
+    unfold predicateHolds
+    rw [same]
   | false =>
     refine .inl ?_
     rw [wrote.home]
@@ -1114,9 +1143,9 @@ theorem read_or_offered {ctx : Ctx} (formed : WellFormed program s) {item : Open
 
 /-! ## The invariant inside a unit -/
 
-/-- A write the unit logged and no stage offered yet is offered the item. -/
+/-- A write the unit logged and no stage offered yet, of a name the item's condition reads, is offered the item. -/
 def Owed (ctx : Ctx) (s : State) (item : OpenItem) (trigger : ConditionTrigger) : Prop :=
-  ∃ write ∈ s.writes.drop s.draft.offered, offer ctx s write item = some (item, trigger)
+  ∃ write ∈ s.writes.drop s.draft.offered, Minds trigger write ∧ offer ctx s write item = some (item, trigger)
 
 /-- `child` is an Event Sub-Process whose start Event is `start`. -/
 def StartOf (ctx : Ctx) (child : Element) (start : ElementId) : Prop :=
@@ -1714,14 +1743,16 @@ structure Upkept (ctx : Ctx) (awaits : OpenItem → Prop) (doomed : State → Op
     Accurate ctx s item trigger ∨ Owed ctx s item trigger ∨ awaits item ∨ doomed s item
   sorts : Sorts ctx s
 
-/-- No condition the program declares filters its writes: `Admission.Subscriptions` refuses a filter under `edge`. -/
-def Unfiltered (ctx : Ctx) : Prop :=
-  ∀ element trigger, conditionOf? ctx element = some trigger → trigger.variableName = none ∧ trigger.variableEvents = []
+/-- **What wakes a condition is a write of a name it reads**: no condition the program declares filters its writes
+(`Admission.Subscriptions` refuses a filter under `edge`), and no evaluation reads a name its text does not declare. -/
+structure NamesDecide (ctx : Ctx) : Prop where
+  unfiltered : ∀ element trigger, conditionOf? ctx element = some trigger → trigger.variableName = none ∧ trigger.variableEvents = []
+  declared : Laws.Hooks.Declared ctx
 
 /-- **A logged change of one scope occurrence's variables keeps the invariant**: an item that reads it is owed it. -/
 theorem Upkept.wrote {ctx : Ctx} {awaits : OpenItem → Prop} {doomed : State → OpenItem → Prop} (kept : Upkept ctx awaits doomed s)
-    (formed : WellFormed program s) (plain : Unfiltered ctx) {owner : ScopeOccurrenceId} {name : String} {kind : VariableEvent}
-    (wrote : WroteAt s t owner) (logged : t.writes = s.writes ++ [{ scope := owner, name, kind }])
+    (formed : WellFormed program s) (plain : NamesDecide ctx) {owner : ScopeOccurrenceId} {name : String} {kind : VariableEvent}
+    (wrote : WroteAt s t owner) (one : AloneAt s t owner name) (logged : t.writes = s.writes ++ [{ scope := owner, name, kind }])
     (drafted : t.draft.offered = s.draft.offered) (still : ∀ item, doomed s item → doomed t item) (queues : Queues s t) :
     Upkept ctx awaits doomed t := by
   obtain ⟨bound, each, sorts⟩ := kept
@@ -1729,15 +1760,15 @@ theorem Upkept.wrote {ctx : Ctx} {awaits : OpenItem → Prop} {doomed : State �
   rw [wrote.items] at inside
   have pending : t.writes.drop t.draft.offered = s.writes.drop s.draft.offered ++ [{ scope := owner, name, kind }] := by
     rw [logged, drafted, List.drop_append_of_le_length bound]
-  obtain ⟨named, events⟩ := plain _ _ condition
-  rcases read_or_offered formed inside condition named events wrote with same | offered
+  obtain ⟨named, events⟩ := plain.unfiltered _ _ condition
+  rcases read_or_offered plain.declared formed inside condition named events wrote one with same | ⟨minds, offered⟩
   · rcases each item inside trigger condition with (other | ⟨detail, value, has, last, reads⟩) | ⟨write, waits, to⟩ | awaited | doom
     · exact .inl (.inl other)
     · exact .inl (.inr ⟨detail, value, has, last, same.trans reads⟩)
     · exact .inr (.inl ⟨write, by rw [pending]; exact List.mem_append_left _ waits, by rw [wrote.offers]; exact to⟩)
     · exact .inr (.inr (.inl awaited))
     · exact .inr (.inr (.inr (still item doom)))
-  · exact .inr (.inl ⟨_, by rw [pending]; exact List.mem_append_right _ (List.mem_singleton.mpr rfl), offered name kind⟩)
+  · exact .inr (.inl ⟨{ scope := owner, name, kind }, by rw [pending]; exact List.mem_append_right _ (List.mem_singleton.mpr rfl), minds, offered kind⟩)
 
 theorem setVariable_wrote (s : State) (owner : ScopeOccurrenceId) (name : String) (value : Value) :
     WroteAt s (s.setVariable owner name value) owner := by
@@ -1754,6 +1785,27 @@ theorem removeVariable_wrote (s : State) (owner : ScopeOccurrenceId) (name : Str
   dsimp only
   rw [Std.ExtTreeMap.getElem?_modify]
   exact ite_eq_right fun same => apart (Std.LawfulEqCmp.eq_of_compare same).symm
+
+theorem setVariable_alone (s : State) (owner : ScopeOccurrenceId) (name : String) (value : Value) :
+    AloneAt s (s.setVariable owner name value) owner name := by
+  intro other differ
+  rw [setVariable_eq]
+  dsimp only
+  rw [Std.ExtTreeMap.getElem?_insert_self, Option.bind_some, Std.ExtTreeMap.getElem?_insert,
+    ite_eq_right fun same => differ (Std.LawfulEqCmp.eq_of_compare same).symm, Std.ExtTreeMap.getD_eq_getD_getElem?]
+  cases s.variables[owner]? <;> simp
+
+theorem removeVariable_alone (s : State) (owner : ScopeOccurrenceId) (name : String) :
+    AloneAt s (s.removeVariable owner name) owner name := by
+  intro other differ
+  unfold State.removeVariable
+  dsimp only
+  rw [Std.ExtTreeMap.getElem?_modify, ite_eq_left (Std.ReflCmp.compare_self)]
+  cases s.variables[owner]? with
+  | none => rfl
+  | some held =>
+    simp only [Option.map_some, Option.bind_some]
+    rw [Std.ExtTreeMap.getElem?_erase, ite_eq_right fun same => differ (Std.LawfulEqCmp.eq_of_compare same).symm]
 
 /-- **Control: a write no stage will offer breaks the invariant.** Where an item reads the change and the log is as before,
 only the other arms are left, so `logged` is no idle premise (`State.setUnoffered`). -/
@@ -2118,7 +2170,7 @@ theorem Upkept.offersAny (edge : ctx.program.options.conditionalRetrigger = .edg
     {writes : List WriteEvent} (ran : offerBeside skip ctx writes s = .ok (t, fired))
     (still : ∀ item kind, doomed s item → doomed t { item with kind }) :
     ∀ item ∈ itemList t.openItems, ∀ trigger, itemCondition? ctx item = some trigger →
-      Accurate ctx t item trigger ∨ (∃ write ∈ s.writes.drop s.draft.offered, write ∉ writes ∧ offer ctx t write item = some (item, trigger)) ∨
+      Accurate ctx t item trigger ∨ (∃ write ∈ s.writes.drop s.draft.offered, write ∉ writes ∧ Minds trigger write ∧ offer ctx t write item = some (item, trigger)) ∨
         skip item = true ∨ doomed t item := by
   obtain ⟨formed', moved, settles⟩ := offerBeside_settles edge blind _ formed ran
   intro after inside trigger condition
@@ -2135,8 +2187,8 @@ theorem Upkept.offersAny (edge : ctx.program.options.conditionalRetrigger = .edg
     rcases kept.2 item (mem_itemList.mpr ⟨_, stored⟩) trigger condition with accurate | ⟨write, waits, to⟩ | awaited | doom
     · exact .inl (settled (.inl accurate))
     · by_cases among : write ∈ writes
-      · exact .inl (settled (.inr ⟨skipped, write, among, to⟩))
-      · exact .inr (.inl ⟨write, waits, among, moved.offers write _ to⟩)
+      · exact .inl (settled (.inr ⟨skipped, write, among, to.2⟩))
+      · exact .inr (.inl ⟨write, waits, among, to.1, moved.offers write _ to.2⟩)
     · rw [skipped] at awaited; cases awaited
     · exact .inr (.inr (.inr (still item _ doom)))
 
@@ -2975,7 +3027,7 @@ theorem begun_settles (edge : ctx.program.options.conditionalRetrigger = .edge) 
     rcases kept.2 item (mem_itemList.mpr ⟨_, stored⟩) trigger condition with accurate | owed | awaited | doom
     · exact .inl (settled (.inl accurate))
     · obtain ⟨write, waits, to⟩ := owed
-      exact .inl (settled (.inr ⟨skipped, write, covers write waits, to⟩))
+      exact .inl (settled (.inr ⟨skipped, write, covers write waits, to.2⟩))
     · rw [skipped] at awaited; cases awaited
     · exact .inr (.inl (still item _ doom))
 
@@ -3024,7 +3076,7 @@ theorem Upkept.evaluated (edge : ctx.program.options.conditionalRetrigger = .edg
     (fun item inside trigger condition => (kept.2 item inside trigger condition).imp_right fun rest =>
       rest.elim (fun owed => .inr (.inl ⟨trigger, condition, owed⟩)) (·.imp_right .inr)) keyed stored reads ran write firings dropped
     fun whole item kind => Or.imp (fun ⟨trigger, condition, one, waits, to⟩ =>
-      ⟨trigger, condition, one, by rw [whole.writes, whole.offered]; exact waits, whole.offers one kind to⟩) (still item kind)
+      ⟨trigger, condition, one, by rw [whole.writes, whole.offered]; exact waits, to.1, whole.offers one kind to.2⟩) (still item kind)
   refine ⟨by rw [whole.offered, whole.writes]; exact kept.1, fun item inside trigger condition => (settled item inside trigger condition).imp_right ?_, kept.sorts.rekinds whole⟩
   rintro (⟨other, same, owed⟩ | doom)
   · cases same.symm.trans condition; exact .inl owed
@@ -3306,7 +3358,7 @@ theorem written_settles (edge : ctx.program.options.conditionalRetrigger = .edge
     exact quiet.2 item.id _ trigger (decide_eq_true rfl) at_ condition
   rcases kept.2 item (mem_itemList.mpr ⟨_, same.items ▸ stored⟩) trigger base with accurate | ⟨write, waits, to⟩ | awaited | doom
   · exact .inl (fine (.inl (accurate.reads same.scopes variables same.owners same.clock)))
-  · exact .inl (fine (.inr ⟨rfl, write, waits, by rw [same.offers]; exact to⟩))
+  · exact .inl (fine (.inr ⟨rfl, write, waits, by rw [same.offers]; exact to.2⟩))
   · cases awaited
   · exact .inr (still item kind doom)
 
@@ -5511,7 +5563,7 @@ theorem Upkept.same {awaits : OpenItem → Prop} (kept : Upkept ctx awaits (Excu
   refine ⟨by rw [same.writes, same.offered]; exact kept.1, fun item inside trigger condition => ?_, kept.sorts.queues same.queues⟩
   rcases kept.2 item (items ▸ inside) trigger condition with accurate | ⟨write, waits, to⟩ | awaited | doom
   · exact .inl (accurate.reads same.scopes same.variables same.owners same.clock)
-  · exact .inr (.inl ⟨write, by rw [same.writes, same.offered]; exact waits, same.offers write item.kind to⟩)
+  · exact .inr (.inl ⟨write, by rw [same.writes, same.offered]; exact waits, to.1, same.offers write item.kind to.2⟩)
   · exact .inr (.inr (.inl awaited))
   · exact .inr (.inr (.inr (doom.moved same item.kind)))
 
@@ -5520,7 +5572,7 @@ theorem Upkept.requeued {awaits : OpenItem → Prop} (kept : Upkept ctx awaits (
   refine ⟨by rw [same.writes, same.offered]; exact kept.1, fun item inside trigger condition => ?_, sorts kept.sorts⟩
   rcases kept.2 item (items ▸ inside) trigger condition with accurate | ⟨write, waits, to⟩ | awaited | doom
   · exact .inl (accurate.reads same.scopes same.variables same.owners same.clock)
-  · exact .inr (.inl ⟨write, by rw [same.writes, same.offered]; exact waits, same.offers write item.kind to⟩)
+  · exact .inr (.inl ⟨write, by rw [same.writes, same.offered]; exact waits, to.1, same.offers write item.kind to.2⟩)
   · exact .inr (.inr (.inl awaited))
   · exact .inr (.inr (.inr (doom.moved same item.kind)))
 
@@ -5537,7 +5589,7 @@ theorem write_records {writer : Writer} {scope : ScopeOccurrenceId} {binding : S
   exact ⟨target, s.recordWrite target binding.1 (some binding.2) writer.source, ⟨_, rfl⟩, same⟩
 
 /-- **`Hooks.writeOutputs` of Data in the lane**: whatever it writes and offers, it owes every condition that reads it. -/
-theorem writeOutputs_upkept (plain : Unfiltered ctx) {awaits : OpenItem → Prop} {scope : ScopeOccurrenceId} {writes : List (String × Value)}
+theorem writeOutputs_upkept (plain : NamesDecide ctx) {awaits : OpenItem → Prop} {scope : ScopeOccurrenceId} {writes : List (String × Value)}
     {writer : Writer} (offered : writer.offered = true ∧ writer.transients = []) (stands : writer.rule = .own → ∃ entry ∈ s.scopes, entry.id = scope)
     (formed : WellFormed ctx.program s) (kept : Upkept ctx awaits (Excused ctx) s)
     (ran : Feature.Data.writeOutputs ctx scope writes writer s = .ok t) : Upkept ctx awaits (Excused ctx) t := by
@@ -5560,7 +5612,7 @@ theorem writeOutputs_upkept (plain : Unfiltered ctx) {awaits : OpenItem → Prop
       rw [recordWrites_eq]
       exact ⟨⟨rfl, rfl, rfl, rfl, rfl, rfl, fun _ inside => inside, (Rekinds.refl s).items⟩, .same rfl rfl rfl rfl⟩
     rw [offered.1, show noted.setVariableAs true target binding.1 binding.2 = noted.setVariable target binding.1 binding.2 from rfl]
-    refine first.2.wrote first.1 plain (setVariable_wrote noted target binding.1 binding.2) (by rw [setVariable_eq]) (by rw [setVariable_eq])
+    refine first.2.wrote first.1 plain (setVariable_wrote noted target binding.1 binding.2) (setVariable_alone noted target binding.1 binding.2) (by rw [setVariable_eq]) (by rw [setVariable_eq])
       (fun item doom => ?_) (by rw [setVariable_eq]; exact .same rfl rfl rfl rfl)
     rw [setVariable_eq]
     rcases doom with ⟨key, write, may, queued, f, withdraw, stored, withdraws, taken⟩ | waits
@@ -5620,7 +5672,7 @@ theorem writeOutputs_shrinks {scope : ScopeOccurrenceId} {writes : List (String 
 
 /-- **An Activity's own firing in the lane** (`Hooks.triggerActivity`): a timeout's leaves every condition as `Fires` says, a
 Message's queues its receiver's local values or, for a loop's instance, writes and owes them. -/
-theorem triggerActivity_upkept (plain : Unfiltered ctx) {hooks : Feature.Work.WorkHooks} {header : Header} {payload : ActivityPayload}
+theorem triggerActivity_upkept (plain : NamesDecide ctx) {hooks : Feature.Work.WorkHooks} {header : Header} {payload : ActivityPayload}
     {g : OpenItem} {fired : Fired} (formed : WellFormed ctx.program s) (hosts : Hosts ctx s) (settled : Settled ctx s) (sorts : Sorts ctx s)
     (bound : s.draft.offered ≤ s.writes.length) (openG : g ∈ itemList s.openItems) (kind : withdrawal ctx g = none)
     (ran : Feature.Work.triggerActivity hooks Feature.Data.writeOutputs ctx header payload g fired s = .ok t) :
@@ -5688,7 +5740,7 @@ theorem LeftBy.sorts {g : OpenItem} {fired : Fired} {p : State} (left : LeftBy c
 /-- **A firing unit keeps the lane's invariant**, whichever hook `Step.fireItem` hands it to: from a state whose every condition is
 accurate or doomed, popped of the firing of `g` or an input's own, every condition is accurate, owed a write this unit logged, or
 doomed by a firing still queued. -/
-theorem fireItem_upkept (plain : Unfiltered ctx) {hooks : Hooks} {subscriptions : SubscriptionsHooks} {work : Feature.Work.WorkHooks}
+theorem fireItem_upkept (plain : NamesDecide ctx) {hooks : Hooks} {subscriptions : SubscriptionsHooks} {work : Feature.Work.WorkHooks}
     (triggers : hooks.trigger = trigger subscriptions) (flow : subscriptions.standBefore = Feature.Flow.standBefore)
     (activities : hooks.triggerActivity = Feature.Work.triggerActivity work Feature.Data.writeOutputs)
     (apart : ∀ id, (ctx.program.element? id).isSome = true → ctx.program.boundary? id = none) {g : OpenItem} {fired : Fired} {p : State}
@@ -6135,7 +6187,7 @@ theorem Upkept.added {awaits : OpenItem → Prop} {scope : ScopeOccurrenceId} {s
   case inr.inr => exact .inl (.inl plain)
   rcases kept.2 item old trigger condition with accurate | ⟨write, waits, to⟩ | awaited | excused
   · exact .inl (accurate.reads added.scopes added.variables added.owners added.clock)
-  · exact .inr (.inl ⟨write, by rw [added.log.1, added.log.2]; exact waits, (offer_congr added.scopes added.owners write item).trans to⟩)
+  · exact .inr (.inl ⟨write, by rw [added.log.1, added.log.2]; exact waits, to.1, (offer_congr added.scopes added.owners write item).trans to.2⟩)
   · exact .inr (.inr (.inl awaited))
   · refine .inr (.inr (.inr ?_))
     rcases excused with ⟨key, write, may, queued, f, withdraw, stored, withdraws, struck⟩ | waits
@@ -6236,7 +6288,7 @@ theorem Upkept.bindsNothing {awaits : OpenItem → Prop} (kept : Upkept ctx awai
     rw [← reads, home]
     unfold predicateHolds State.evalContext
     rw [visible_getD scopes variables, clock]
-  · exact .inr (.inl ⟨write, by rw [log.1, log.2]; exact waits, (offer_congr scopes owners write item).trans to⟩)
+  · exact .inr (.inl ⟨write, by rw [log.1, log.2]; exact waits, to.1, (offer_congr scopes owners write item).trans to.2⟩)
   · exact .inr (.inr (.inl awaited))
   · refine .inr (.inr (.inr ?_))
     rcases excused with ⟨key, write, may, signal, f, withdraw, stored, withdraws, struck⟩ | waits
@@ -6336,7 +6388,7 @@ theorem Carried.apart (carried : Carried awaits ctx s) (formed : WellFormed ctx.
   case inr => exact .inl (.inl other)
   rcases carried.2.2 item old trigger condition with accurate | ⟨write, waits, to⟩ | awaited | ⟨key, write, may, signal, f, withdraw, stored, withdraws, struck⟩ | waits
   · exact .inl (accurate.reads scopes variables owners clock)
-  · exact .inr (.inl ⟨write, by rw [log.1, log.2]; exact waits, (offer_congr scopes owners write item).trans to⟩)
+  · exact .inr (.inl ⟨write, by rw [log.1, log.2]; exact waits, to.1, (offer_congr scopes owners write item).trans to.2⟩)
   · exact .inr (.inr (.inl awaited))
   · have listed : f ∈ itemList s.openItems := mem_itemList.mpr ⟨_, stored⟩
     obtain rfl : f.id = key := carried.1.distinct.items _ _ stored
@@ -7171,7 +7223,7 @@ theorem Upkept.sameParting {awaits : OpenItem → Prop} {host : OccurrenceId} (k
   refine ⟨by rw [same.writes, same.offered]; exact kept.1, fun item inside trigger condition => ?_, kept.sorts.queues same.queues⟩
   rcases kept.2 item (items ▸ inside) trigger condition with accurate | ⟨write, waits, to⟩ | awaited | doom | under
   · exact .inl (accurate.reads same.scopes same.variables same.owners same.clock)
-  · exact .inr (.inl ⟨write, by rw [same.writes, same.offered]; exact waits, same.offers write item.kind to⟩)
+  · exact .inr (.inl ⟨write, by rw [same.writes, same.offered]; exact waits, to.1, same.offers write item.kind to.2⟩)
   · exact .inr (.inr (.inl awaited))
   · exact .inr (.inr (.inr (.inl (doom.moved same item.kind))))
   · exact .inr (.inr (.inr (.inr (under.congr same.scopes same.owners rfl))))
@@ -7478,7 +7530,7 @@ has logged any. `base` is any invariant of the hooks' contract that implies well
 beside its conditions. -/
 theorem complete_upkept {base : Program → State → Prop} {pick : Laws.Step.Pick} (implies : ∀ program state, base program state → WellFormed program state)
     (phases : Laws.Step.BodyPhases base pick) (pipes : Laws.Step.PipelinePhases base) {hooks : Hooks} {hookWrites : Laws.Step.PipelineWrites} (contract : Laws.Step.HookContract hooks hookWrites base)
-    (pipeline : Pipeline hooks ctx) (edge : ctx.program.options.conditionalRetrigger = .edge) (plain : Unfiltered ctx) {id : OccurrenceId}
+    (pipeline : Pipeline hooks ctx) (edge : ctx.program.options.conditionalRetrigger = .edge) (plain : NamesDecide ctx) {id : OccurrenceId}
     {leave : Leave} {outputs : Outputs} {rule : WriteRule} {offers : List WriteEvent} {after : State}
     (kept : Upkept ctx (fun _ => False) (Excused ctx) s) (based : base ctx.program s)
     (unnamed : ∀ request, Laws.State.Queued s request → id ∉ Laws.State.names request)
@@ -7978,7 +8030,7 @@ theorem enterInputs_upkept {framed : Bool} {header : Header} {inputs : List (Str
   enterInputs_awaits kept formed (fun _ _ home => opensItem_home home) formed'
 
 /-- What a User Task's properties write is owed. -/
-theorem enterProperties_upkept (plain : Unfiltered ctx) {awaits : OpenItem → Prop} {occurrence : Occurrence} {properties : List Mapping}
+theorem enterProperties_upkept (plain : NamesDecide ctx) {awaits : OpenItem → Prop} {occurrence : Occurrence} {properties : List Mapping}
     (kept : Upkept ctx awaits (Excused ctx) s) (formed : WellFormed ctx.program s)
     (ran : Feature.Work.enterProperties Feature.Data.writeOutputs ctx occurrence properties s = .ok t) :
     WellFormed ctx.program t ∧ Upkept ctx awaits (Excused ctx) t :=
@@ -7995,7 +8047,7 @@ theorem evaluateMappings_none {context : EvalContext} {bindings : List (String �
 
 /-- **An Activity's entry in the lane** (`Hooks.enterActivity`): held, or entered with only what hangs on it to evaluate. `unmapped`: an
 instance that is its own frame binds no inputs (`activity.inputMappings` at admission). -/
-theorem enterActivity_upkept (plain : Unfiltered ctx) {header : Header} {payload : ActivityPayload} {host : Occurrence}
+theorem enterActivity_upkept (plain : NamesDecide ctx) {header : Header} {payload : ActivityPayload} {host : Occurrence}
     {result : Option (List (String × Value))} (unmapped : Feature.Work.instanceFrames payload = true → payload.envelope.inputs = [])
     (kept : Upkept ctx (opensItem host none · = true) (Excused ctx) s) (formed : WellFormed ctx.program s) (formed' : WellFormed ctx.program t)
     (ran : Feature.Work.enterActivity Feature.Data.writeOutputs ctx header payload host s = .ok (t, result)) :
@@ -8116,7 +8168,7 @@ theorem invoked_upkept (apart : Apart ctx) (ops : Laws.Work.WorkOps ctx.program 
 /-- **An Activity's behaviour in the lane** (`Hooks.behaveActivity`): it opens its own work's item, no condition's, or completes, or calls. A
 Call opens the called process's conditions and queues the start whose begin evaluates them. `unstood`: no called process's start stands a job
 (`job.asynchronous.calledStart` at admission). -/
-theorem behaveActivity_upkept (apart : Apart ctx) (plain : Unfiltered ctx) (ops : Laws.Work.WorkOps ctx.program (WellFormed ctx.program)) {hooks : Feature.Work.WorkHooks}
+theorem behaveActivity_upkept (apart : Apart ctx) (plain : NamesDecide ctx) (ops : Laws.Work.WorkOps ctx.program (WellFormed ctx.program)) {hooks : Feature.Work.WorkHooks}
     (openCalled : hooks.openCalled = openStarts) (unstood : ∀ process ∈ ctx.program.processes, ∀ start, ctx.program.calledStart? process = some start → ctx.program.startStands start.id = false)
     {header : Header} {payload : ActivityPayload} {host : Occurrence} {inputs : List (String × Value)} {arrived : State}
     (kept : Upkept ctx (fun _ => False) (Excused ctx) s) (formed : WellFormed ctx.program s) (member : host ∈ s.occurrences)
@@ -8357,7 +8409,7 @@ structure Begins (ctx : Ctx) (hooks : Hooks) (work : Feature.Work.WorkHooks) : P
 /-- What admission says of a program the lane walks. -/
 structure Admits (ctx : Ctx) : Prop where
   edge : ctx.program.options.conditionalRetrigger = .edge
-  plain : Unfiltered ctx
+  plain : NamesDecide ctx
   apart : Apart ctx
   unbound : ∀ id, (ctx.program.element? id).isSome = true → ctx.program.boundary? id = none
   /-- An instance that is its own frame binds no inputs (`activity.inputMappings`). -/
@@ -9777,7 +9829,7 @@ theorem offerWrites_upkept (edge : ctx.program.options.conditionalRetrigger = .e
   · exact .inr (.inr (.inr doom))
 
 /-- **`Hooks.removeVariables` of Data in the lane**: a deletion owes every condition that reads it. -/
-theorem removeVariables_upkept (plain : Unfiltered ctx) {scope : ScopeOccurrenceId} {names : List String} {source : WriteSource}
+theorem removeVariables_upkept (plain : NamesDecide ctx) {scope : ScopeOccurrenceId} {names : List String} {source : WriteSource}
     (formed : WellFormed ctx.program s) (kept : Upkept ctx (fun _ => False) (Excused ctx) s)
     (ran : Feature.Data.removeVariables ctx scope names source s = .ok t) : Upkept ctx (fun _ => False) (Excused ctx) t := by
   unfold Feature.Data.removeVariables at ran
@@ -9788,7 +9840,7 @@ theorem removeVariables_upkept (plain : Unfiltered ctx) {scope : ScopeOccurrence
     simp only [List.foldl_cons]
     have both := Laws.Data.removeAt_induction (source := source) (state := s) (name := name) (owner := Feature.Data.itemOwner? ctx s scope name <|> s.owner? scope name)
       (fun u => WellFormed ctx.program u ∧ Upkept ctx (fun _ => False) (Excused ctx) u)
-      (fun u target name ⟨formed, kept⟩ => ⟨removeVariable_wellFormed formed, kept.wrote (queues := by unfold State.removeVariable; exact .same rfl rfl rfl rfl) formed plain (removeVariable_wrote u target name) rfl rfl fun item excused => by
+      (fun u target name ⟨formed, kept⟩ => ⟨removeVariable_wellFormed formed, kept.wrote (queues := by unfold State.removeVariable; exact .same rfl rfl rfl rfl) formed plain (removeVariable_wrote u target name) (removeVariable_alone u target name) rfl rfl fun item excused => by
         have same : (u.removeVariable target name).scopeMap = u.scopeMap ∧ (u.removeVariable target name).owners = u.owners ∧
             (u.removeVariable target name).openItems = u.openItems ∧ allSignals (u.removeVariable target name) = allSignals u := by
           unfold State.removeVariable; exact ⟨rfl, rfl, rfl, rfl⟩
@@ -10344,7 +10396,7 @@ theorem Lane.absorbs {before : Nat} {u v : State} (based : base ctx.program u) (
     refine ⟨kept.1, fun item inside trigger condition => ?_, kept.sorts.taken fewer (fun _ inside => inside) rfl fun _ inside => inside⟩
     rcases kept.2 item inside trigger condition with accurate | ⟨write, waits, to⟩ | awaited | ⟨key, write, may, queued, f, withdraw, stored, withdraws, struck⟩ | ⟨at_, root, other, queued, lies⟩
     · exact .inl (accurate.reads rfl rfl rfl rfl)
-    · exact .inr (.inl ⟨write, waits, (offer_congr (s := u) (t := { u with batchSignals := u.batchSignals.take before }) rfl rfl write item).trans to⟩)
+    · exact .inr (.inl ⟨write, waits, to.1, (offer_congr (s := u) (t := { u with batchSignals := u.batchSignals.take before }) rfl rfl write item).trans to.2⟩)
     · cases awaited
     · exact .inr (.inr (.inr (.inl ⟨key, write, may, (still _ queued).resolve_left nofun, f, withdraw, stored, withdraws, struck.congr rfl rfl rfl rfl rfl⟩)))
     · exact .inr (.inr (.inr (.inr ⟨at_, by rw [calledRoot_same rfl]; exact root, other, (still _ queued).resolve_left nofun, lies⟩)))
@@ -10386,7 +10438,7 @@ structure Idles (ctx : Ctx) (hooks : Hooks) (work : Feature.Work.WorkHooks) : Pr
   untaken : ∀ flow scope source s taken listened, hooks.take ctx flow scope source s = .ok (taken, listened) → taken = s ∧ listened = .silent
 
 /-- An Activity's own completion writes owe every condition that reads them. -/
-theorem completionLocals_upkept (plain : Unfiltered ctx) {inLoop : Bool} {place : Feature.Work.LocalPlace} {source : WriteSource}
+theorem completionLocals_upkept (plain : NamesDecide ctx) {inLoop : Bool} {place : Feature.Work.LocalPlace} {source : WriteSource}
     {scope : ScopeOccurrenceId} {locals : List (String × Value)} (formed : WellFormed ctx.program s) (kept : Upkept ctx (fun _ => False) (Excused ctx) s)
     (ran : Feature.Work.completionLocals Feature.Data.writeOutputs ctx inLoop place source scope locals s = .ok t) :
     Upkept ctx (fun _ => False) (Excused ctx) t := by
@@ -10718,7 +10770,7 @@ theorem raiseFrom_upkept (unmapped : ctx.program.options.errorPathOutputs = .non
          exact kept.raises drained _ _)
 
 /-- A result's own values owe every condition that reads them. -/
-theorem installResult_upkept (plain : Unfiltered ctx) (writes : ∀ state scope values writer, WellFormed ctx.program state → WellFormed ctx.program (state.signal (.write scope values writer)))
+theorem installResult_upkept (plain : NamesDecide ctx) (writes : ∀ state scope values writer, WellFormed ctx.program state → WellFormed ctx.program (state.signal (.write scope values writer)))
     {apply : Ctx → ScopeOccurrenceId → (Unit → Except Failure (Option ScopeOccurrenceId)) → WriteSource → List VariableOp → State → Outcome}
     {inLoop : Bool} {start : ScopeOccurrenceId} {own : Unit → Except Failure (Option ScopeOccurrenceId)} {source : WriteSource}
     {operations : List VariableOp} {values : List (String × Value)} (formed : WellFormed ctx.program s) (kept : Upkept ctx (fun _ => False) (Excused ctx) s)
@@ -10753,7 +10805,7 @@ theorem effectCompletion_fits {place : Feature.Work.LocalPlace} {rule : LocalVal
   all_goals exact .complete may
 
 /-- **An effect's result** queues, writes and completes, or raises, and leaves every condition accurate, owed or excused. -/
-theorem effectResult_upkept {hooks : Hooks} (inputs : Inputs ctx hooks) (plain : Unfiltered ctx)
+theorem effectResult_upkept {hooks : Hooks} (inputs : Inputs ctx hooks) (plain : NamesDecide ctx)
     (writes : ∀ state scope values writer, WellFormed ctx.program state → WellFormed ctx.program (state.signal (.write scope values writer)))
     {item : OpenItem} {outcome : EffectOutcome} (formed : WellFormed ctx.program s) (drained : s.draft.offered = s.writes.length)
     (kept : Upkept ctx (fun _ => False) (Excused ctx) s) (may : Endable ctx s item.id.occurrence) (ran : hooks.effectResult ctx item outcome s = .ok t) :
@@ -11628,6 +11680,13 @@ structure Wired (ctx : Ctx) : Prop where
     (start, Feature.Subscriptions.startInterrupts start declared)
   boolean : ∀ context body, ctx.evaluate context (.simpleBoolean body) = .value (.bool (Feature.Data.simpleBoolean context.variables body))
   literal : ∀ context value, ctx.evaluate context (.literal value) = .value value
+  declared : Laws.Hooks.Declared ctx
+
+/-- Data's evaluators with fixed answers read the names a text declares alone. -/
+theorem declared_answered {answers : Answers} (evaluates : ctx.evaluate = fun reads => Feature.Data.evaluate { reads with answers })
+    (constructs : ctx.construct = fun reads => Feature.Data.construct Feature.Data.evaluate { reads with answers }) : Laws.Hooks.Declared ctx :=
+  ⟨fun {context _ _} same => by rw [evaluates]; exact Laws.Data.evaluate_reads (context := { context with answers }) same,
+    fun {context _ _} same => by rw [constructs]; exact Laws.Data.construct_reads (context := { context with answers }) same⟩
 
 /-- Every context an input's closure runs in is one. -/
 theorem wired_input {program : Program} (stage : StageOne program) {before : Option State} {input : Input} :
@@ -11645,6 +11704,15 @@ theorem wired_input {program : Program} (stage : StageOne program) {before : Opt
       obtain ⟨_, same⟩ := Laws.Step.withTakeOrder_cases ctx before chain resumed
       rw [same]
     cases input <;> simp only [Laws.Step.inputCtx, kept, Step.issuerContext, Step.context, Registry.hooks, Feature.Data.evaluate]
+  declared := by
+    have evaluates : ∀ (ctx : Ctx) chain resumed, (Step.withTakeOrder ctx before chain resumed).evaluate = ctx.evaluate := fun ctx chain resumed => by
+      obtain ⟨_, same⟩ := Laws.Step.withTakeOrder_cases ctx before chain resumed
+      rw [same]
+    have constructs : ∀ (ctx : Ctx) chain resumed, (Step.withTakeOrder ctx before chain resumed).construct = ctx.construct := fun ctx chain resumed => by
+      obtain ⟨_, same⟩ := Laws.Step.withTakeOrder_cases ctx before chain resumed
+      rw [same]
+    refine declared_answered (answers := Step.inputAnswers input) ?_ ?_ <;> cases input <;>
+      simp only [Laws.Step.inputCtx, evaluates, constructs, Step.issuerContext, Step.context, Registry.hooks]
 
 /-- Inputs are unavailable only by a Data Association whose source fails. -/
 theorem unavailable_mapping {context : EvalContext} {mappings : List Mapping} (unavailable : ctx.evaluateMappings context mappings = .ok none) :
@@ -11786,7 +11854,7 @@ theorem activity_member {id : ElementId} {header : Header} {payload : ActivityPa
 /-- **What the walk asks of admission holds of every program of stage one.** -/
 theorem Wired.admits : Admits ctx where
   edge := wired.edge
-  plain _ _ found := (wired.condition found).1
+  plain := ⟨fun _ _ found => (wired.condition found).1, wired.declared⟩
   apart := {
     ids := (Laws.Admission.Flow.ids_of_references (Laws.AdmissionRegistry.references_of_admit wired.stage.admitted)).1
     listed := fun _ => Laws.Admission.Scopes.membership_nodup (Laws.AdmissionRegistry.membership_of_admit wired.stage.admitted) }
