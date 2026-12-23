@@ -231,3 +231,24 @@ The external review cleared the public statements on 2026-12-23 (`8d6d70a10`) an
 ## Q3, first step: the invariant along the general schedule
 
 `AccurateBeside` excludes a second unit of `enabledUnits` while an item is stale. The general schedule (`Schedules.general`) also offers a group root that is the breadth minimum, beside a draining batch, so the invariant as stated does not cover it. With the clause "no group root is queued" added to its stale arm it does: `K5bAlong.fine_beside` (`Along.lean`, standard axioms). In the running kernel under that schedule the clause holds at all 312 sightings of a stale item (the route families, which queue no group root), and at 24,259 picks with a group root queued beside open Conditional items (192 loop models, 17,726 orders, at most 100 a model) no item is stale. No model seen has both, so the clause's own case is untested; the argument is that a stale item arises only in an input's delivery to a Message start, beside which nothing else is queued.
+
+## Q3, second step: the invariant inside a unit (checked literally, not proved)
+
+Between units `K5bAlong.Beside` says which items may be stale. To prove that a unit keeps it, the form has to hold inside the unit as well. Every open Conditional item is, at every state a hook receives or returns, one of:
+
+| Arm | Meaning | Ends |
+|---|---|---|
+| accurate | it records the value its condition reads now | |
+| owed | a write the unit logged and no stage offered yet is one the item is offered (`Feature.Subscriptions.offer`) | the stage's offer, or the unit's conclusion |
+| fresh | the running unit opened it and has not evaluated it | the begin's or the catch's own evaluation |
+| doomed | a queued fire, the running batch included, withdraws it | that fire |
+| withdrawn by the running fire | the fire that withdraws it is the popped signal the unit runs | `Hooks.trigger` |
+
+Two facts the check corrected. At the unit's conclusion the log is emptied before the offer (`journalDraft`), so `Hooks.written` receives the owed writes as its argument and not in the state. And an item whose own begin was interrupted stays unevaluated into the next unit, so it counts there as doomed and never as fresh.
+
+**What makes it true, by program.** Under `orderInvariant` admission refuses what would break it: conditions with a variable or event filter and `eachWrite` (`event.condition.filter`, `profile.branchSchedule.orderInvariant`), and the one producer of writes that are never offered (`Writer.offered := false`, a worker's failure report under `technicalFailure = incident`). Each becomes a premise read off `StageOne`.
+
+**Evidence.** The compiled TypeScript kernel with every hook wrapped: 717 admitted models (three seeds of the generated shapes and the `orderInvariant` corpus), 58,277 orders, 1,931,104 states, 888,704 item readings; and the message families, where stale items occur (2,120 states under the default order). No reading falls outside the arms. Dropping any one arm fails. States inside a hook are not seen, so an operation that breaks the form and repairs it within one hook is found only by the proof.
+
+**Plan and hub assessment.** The body of a unit is a lane beside the frame (`Proofs.Frame.FrameAlongside`): it reads the variables, the write log, the open items and the scope tree, all State's own, and Subscriptions' evaluation. The conclusion is proved directly, as `Schedules.conclude_unready` is, because the phase that empties the log is no step of the lane; no field of `Laws.Hooks` changes. The one place that could need another feature's fact is a scope occurrence entered or left under the host of a standing boundary, whose home scope then changes (`homeScope`): entering is safe if the host's items are fresh or none, leaving if the host completes in the same unit. Those two are proved first; if either needs a premise about another feature's producers, the plan stops.
+
