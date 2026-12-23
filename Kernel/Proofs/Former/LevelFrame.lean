@@ -141,24 +141,23 @@ theorem entrySource_at (lane : LevelLane program s) (uncompensated : s.slots.com
     {owner : Option OccurrenceId} (source : Laws.Flow.EntrySource s element holder.id owner) :
     EntryAt program s holder element owner := by
   rcases source with ⟨o, member, rfl, ⟨begun, rfl, scope⟩⟩ | ⟨rfl, ⟨run, held, rfl, scope⟩ | ⟨entry, member, id, ⟨named, called⟩⟩ | ⟨run, held, -⟩⟩
-  · exact ⟨o, member, rfl, lane.lies o member holder inside scope.symm⟩
+  · exact ⟨o, member, rfl, lane.lies o member holder inside scope.1.symm⟩
   · exact (lane.runs run held).2 holder inside scope.symm
   · obtain rfl := Laws.State.nodup_map_eq keyed member inside id
     exact ⟨named, by rw [called]; rfl⟩
   · rw [uncompensated] at held; cases held
 
-/-- A scope occurrence inserted under the next issue, for the owner its source names, keeps the lane: nothing that stands
+/-- A scope occurrence inserted under the next issue, lying where its owner does (`EntryAt`), keeps the lane: nothing that stands
 or is queued names its key. -/
 theorem LevelLane.inserted (formed : WellFormed program s) (placed : PlacedLane program s) (lane : LevelLane program s)
-    (uncompensated : s.slots.compensation.runs = []) {element : ElementId} {parent : ScopeOccurrenceId}
+    {element : ElementId} {parent : ScopeOccurrenceId}
     (stands : parent ∈ scopeIds s) {entry : ScopeOccurrence}
     (named : entry.id = parent.child element (.fresh s.issuing s.issueNext)) (own : entry.element = some element)
-    (source : Laws.Flow.EntrySource s element parent entry.occurrence)
+    (lies : ∀ holder ∈ s.scopes, holder.id = parent → EntryAt program s holder element entry.occurrence)
     (scopes : t.scopeMap = s.scopeMap.insert (parent.child element (.fresh s.issuing s.issueNext)) entry)
     (occurrences : t.occurrences = s.occurrences) (bodies : t.slots.multiInstances = s.slots.multiInstances)
     (tokens : Laws.State.allQueuedTokens t = Laws.State.allQueuedTokens s)
     (signals : Laws.State.allSignals t = Laws.State.allSignals s) : LevelLane program t := by
-  have keyed : (s.scopes.map (·.id)).Nodup := formed.distinct.scopes
   have unissued : ¬ Laws.State.ScopeIssued s entry.id := named ▸ Laws.State.entered_unissued parent element formed.issuer.next
   have absent : entry.id ∉ scopeIds s := fun standing => unissued (present_issued formed standing)
   have above : entry.parent = some parent := by
@@ -194,7 +193,7 @@ theorem LevelLane.inserted (formed : WellFormed program s) (placed : PlacedLane 
     · exact absent (parent_present formed kept linked)
   · rcases split_ child inside with rfl | kept
     · obtain rfl := Option.some.inj (above.symm.trans linked)
-      exact ⟨element, own, carried (entrySource_at lane uncompensated keyed old source)⟩
+      exact ⟨element, own, carried (lies holder old rfl)⟩
     · obtain ⟨id, was, at_⟩ := lane.split child kept holder old linked
       exact ⟨id, was, carried at_⟩
 
@@ -205,18 +204,20 @@ theorem LevelLane.enteredScope {frame : Bool} (formed : WellFormed program s) (p
     (source : Laws.Flow.EntrySource s element parent owner) (locals : List (String × Value)) :
     LevelLane program (s.enterScope element parent locals owner frame).1 := by
   rw [Laws.State.enterScope_eq]
-  exact lane.inserted formed placed uncompensated stands
-    (entry := { id := _, element := _, position := _, occurrence := _, frame := _ }) rfl rfl source rfl rfl rfl rfl rfl
+  exact lane.inserted formed placed stands
+    (entry := { id := _, element := _, position := _, occurrence := _, frame := _ }) rfl rfl
+    (fun _ inside named => entrySource_at lane uncompensated formed.distinct.scopes inside (named ▸ source)) rfl rfl rfl rfl rfl
 
 /-- **Entering a called process keeps the lane**: its root is the Call occurrence's, where the Call lies. -/
 theorem LevelLane.enteredCalled (formed : WellFormed program s) (placed : PlacedLane program s) (lane : LevelLane program s)
-    (uncompensated : s.slots.compensation.runs = []) (called : Program) {call : Occurrence} (member : call ∈ s.occurrences)
-    (begun : call.begun = true) (variables : List (String × Value)) (definition : DefinitionRef)
+    (called : Program) {call : Occurrence} (member : call ∈ s.occurrences)
+    (variables : List (String × Value)) (definition : DefinitionRef)
     (businessKey : Option String) : LevelLane program (s.enterCalled called call variables definition businessKey).1 := by
   rw [Laws.State.enterCalled_eq]
-  exact lane.inserted formed placed uncompensated (formed.owned.occurrenceScopes call member)
-    (entry := { id := _, element := _, position := _, occurrence := _, calledInstance := _ }) rfl rfl
-    (.inl ⟨call, member, rfl, begun, rfl, rfl⟩) rfl rfl rfl rfl rfl
+  exact lane.inserted formed placed (formed.owned.occurrenceScopes call member)
+    (entry := { id := _, element := _, position := _, occurrence := some call.id, calledInstance := _ }) rfl rfl
+    (fun holder inside named => show EntryAt program s holder call.element (some call.id) from
+      ⟨call, member, rfl, lane.lies call member holder inside named⟩) rfl rfl rfl rfl rfl
 
 /-! ## Work queued -/
 

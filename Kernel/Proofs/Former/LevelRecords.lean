@@ -117,7 +117,7 @@ theorem Leveling.enterCalled (refs : ReferencesLevelled program) (formed : WellF
   ⟨by rw [Laws.State.enterCalled_eq]; exact held.1,
     (placedOccursAlongside program).enterCalled s call variables definition businessKey formed member begun role binds first
       (fun _ => held.2.1) refs.placed,
-    held.2.2.enteredCalled formed held.2.1 held.1 program member begun variables definition businessKey⟩
+    held.2.2.enteredCalled formed held.2.1 program member variables definition businessKey⟩
 
 /-- `OccursAlongside.reserve`, with the reservation where its work will lie. -/
 theorem Leveling.reserve (refs : ReferencesLevelled program) (formed : WellFormed program s) {element : ElementId}
