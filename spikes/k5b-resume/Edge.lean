@@ -97,7 +97,7 @@ theorem may_inside (il : ILNested program) {region : Region} {anchor : ScopeOccu
     | level _ _ _ _ calls =>
       cases calls _ named with
       | intro call activity _ _ =>
-        obtain ⟨scope, scopeFound, scopeOk⟩ := il.parentsScoped id element _ found parent
+        obtain ⟨scope, scopeFound, scopeOk⟩ := il.parentsScoped element (Laws.IL.element?_mem found) _ parent
         exact (not_scope_of_activity il call activity scopeFound scopeOk).elim
 
 theorem may_placed (il : ILNested program) {region : Region} {anchor holder : ScopeOccurrence}
@@ -110,7 +110,7 @@ theorem may_placed (il : ILNested program) {region : Region} {anchor holder : Sc
   | below parent lies =>
     obtain ⟨element, here⟩ := Option.isSome_iff_exists.mp known
     rw [ilParent_of_element here] at parent
-    obtain ⟨scope, scopeFound, _⟩ := il.parentsScoped _ element _ here parent
+    obtain ⟨scope, scopeFound, _⟩ := il.parentsScoped element (Laws.IL.element?_mem here) _ parent
     exact .inl (may_inside il anchors here parent (covers _ lies (by rw [scopeFound]; rfl)))
 
 /-- A region that may remove what a scope occurrence was entered for may remove all work that may lie in it. -/

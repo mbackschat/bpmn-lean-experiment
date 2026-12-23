@@ -1,19 +1,19 @@
 module
 public import Kernel.Proofs.Step
 public import Kernel.Proofs.Cancellation.Registered
-public import Kernel.Laws.Admission.Scopes
-import all Kernel.IL.Types
-import all Kernel.Laws.IL.Types
+public import Kernel.Laws.IL.Nested
+public import Kernel.Laws.State.Nested
 
-/-! # What an occurrence enters, it enters once
+/-! # Proofs: what an occurrence enters, it enters once
 
 `Kernel.Laws.Step.HookContract` gives every entry hook an occurrence that owns no scope occurrence (`Laws.Flow.OwnsNone`),
 which `Step` proves of a begin and asks at a release, so an occurrence owns at most one scope occurrence besides a Call's
-called root. K5b's firing argument reads it of the owner of a scope occurrence an Event Sub-Process start stands in
-(`owner_sole`). -/
+called root. An Activity's may own two: a Call with inputs owns its frame and its called root. K5b's firing argument
+needs an owner that owns one, and has it wherever the scope occurrence holds an Event Sub-Process start (`owner_sole`)
+or work of a Scope (`scope_sole`): such an owner is a Scope's. -/
 
 @[expose] public section
-namespace K5bSole
+namespace Kernel.Proofs.Concurrency.Sole
 open Kernel Kernel.Proofs.Frame
 open Kernel.Laws.State (WellFormed scopeIds)
 
@@ -71,9 +71,9 @@ theorem once_frame (program : Program) : FrameAlongside program (EntersOnce prog
       rw [Laws.State.enterScope_eq]
       refine kept.enter (fun entry inside => Laws.State.mem_scopeList_insert_cases inside) fun o owns => .inr ⟨rfl, ?_⟩
       dsimp only at owns ⊢
-      rcases source with ⟨occurrence, member, named, -, same, -, none_⟩ | ⟨unowned, -⟩
+      rcases source with ⟨occurrence, member, named, rest⟩ | ⟨unowned, -⟩
       · obtain rfl := Option.some.inj (owns.symm.trans named)
-        exact ⟨by rw [formed.owned.occurrenceElements occurrence member, same], none_⟩
+        exact ⟨by rw [formed.owned.occurrenceElements occurrence member, rest.2.1], rest.2.2.2⟩
       · rw [unowned] at owns; cases owns)
     (leaveScope := .given fun le s scope _ _ _ kept =>
       kept.fewer fun _ inside => (Laws.State.clearInside_shrinks s scope []).1.subset ((Laws.State.leaveScope_scopes_sublist s scope).subset inside))
@@ -103,8 +103,7 @@ theorem once_occurs (program : Program) : OccursAlongside program (EntersOnce pr
     rw [Laws.State.enterCalled_eq _ _ _ _ _]
     refine kept.enter (fun entry inside => Laws.State.mem_scopeList_insert_cases inside) fun o owns => .inl ⟨rfl, ?_⟩
     obtain rfl := Option.some.inj owns
-    obtain ⟨element, header, payload, _, _, found, activity, -⟩ := binds
-    rw [formed.owned.occurrenceElements call member, found, Option.bind_some, activity]; rfl
+    rw [formed.owned.occurrenceElements call member]; exact binds.activity
 
 theorem once_step (program : Program) : StepAlongside program (EntersOnce program) where
   toFrameAlongside := once_frame program
@@ -224,36 +223,72 @@ theorem reaches_once {ctx : Ctx} {d d' : Option UnitKey} {log log' : Step.RunLog
   Proofs.Concurrency.reaches_carries once_contract once_phases.toClosurePhases Proofs.State.stateFacts once_complete
     Proofs.Step.registered_framing (fun _ _ held => held.1) reach holds between
 
-/-- **The owner of a scope occurrence an Event Sub-Process start stands in owns no other**, on an admitted program: the
-start's parent is a Scope, never an Activity, so its owner owns no called root. -/
-theorem owner_sole {s : State} (formed : WellFormed program s) (kept : EntersOnce program s)
-    (admitted : Kernel.Admission.Scopes.membership program = none) {item : OpenItem} (inside : item ∈ itemList s.openItems)
-    (site : item.site = .start) {entry : ScopeOccurrence} (stands : entry ∈ s.scopes) (named : entry.id = item.scope)
-    (uncalled : entry.calledInstance = none) {o : OccurrenceId} (owns : entry.occurrence = some o) :
-    ∀ other ∈ s.scopes, other.occurrence = some o → other.id = item.scope := by
+/-- Where a Scope's occurrence owns an uncalled scope occurrence, it owns no other: only an Activity's owns a called root. -/
+theorem EntersOnce.sole {s : State} (kept : EntersOnce program s) (nested : Laws.IL.ILNested program) {entry : ScopeOccurrence}
+    (stands : entry ∈ s.scopes) (uncalled : entry.calledInstance = none) {o : OccurrenceId} (owns : entry.occurrence = some o)
+    (isScope : ((program.element? o.element).bind (·.scope?)).isSome = true) :
+    ∀ other ∈ s.scopes, other.occurrence = some o → other.id = entry.id := by
   intro other inOther ownsOther
   cases called : other.calledInstance with
-  | none => rw [← named]; exact kept.once other inOther entry stands o ownsOther owns called uncalled
+  | none => exact kept.once other inOther entry stands o ownsOther owns called uncalled
   | some instance_ =>
     have activity := kept.called other inOther o ownsOther (by rw [called]; rfl)
-    obtain ⟨child, declared, -⟩ := formed.startsPlaced item inside site
-    have at_ : s.scopeMap[item.scope]? = some entry := by
-      obtain ⟨key, found⟩ := Laws.State.mem_scopeList.mp stands
-      rw [← named, formed.distinct.scopesKeyed key entry found]; exact found
-    unfold Laws.State.declaredAt at declared
-    simp only [at_, Option.filter_some, named, BEq.rfl, ↓reduceIte, Option.bind_some, uncalled] at declared
-    rw [kept.element entry stands o owns uncalled] at declared
-    obtain ⟨scope, found, isScope⟩ := Laws.Admission.Scopes.membership_parent admitted (Laws.IL.mem_children declared)
-      (Laws.IL.children_parent declared)
-    rw [found, Option.bind_some] at activity
-    cases scope <;> simp_all [Element.activity?, Element.scope?]
+    cases found : program.element? o.element with
+    | none => rw [found] at isScope; cases isScope
+    | some element =>
+      rw [found, Option.bind_some] at activity isScope
+      rw [nested.activityUnscoped element activity] at isScope; cases isScope
 
-end K5bSole
+/-- **The owner of a scope occurrence an Event Sub-Process start stands in owns no other**: the start's parent is a Scope. -/
+theorem owner_sole {s : State} (formed : WellFormed program s) (kept : EntersOnce program s) (nested : Laws.IL.ILNested program)
+    {item : OpenItem} (inside : item ∈ itemList s.openItems) (site : item.site = .start) {entry : ScopeOccurrence}
+    (stands : entry ∈ s.scopes) (named : entry.id = item.scope) (uncalled : entry.calledInstance = none) {o : OccurrenceId}
+    (owns : entry.occurrence = some o) : ∀ other ∈ s.scopes, other.occurrence = some o → other.id = item.scope := by
+  rw [← named]
+  refine kept.sole nested stands uncalled owns ?_
+  obtain ⟨child, listed, -⟩ := formed.startsPlaced item inside site
+  have at_ : s.scopeMap[item.scope]? = some entry := by
+    obtain ⟨key, found⟩ := Laws.State.mem_scopeList.mp stands
+    rw [← named, formed.distinct.scopesKeyed key entry found]; exact found
+  unfold Laws.State.declaredAt at listed
+  simp only [at_, Option.filter_some, named, BEq.rfl, ↓reduceIte, Option.bind_some, uncalled] at listed
+  rw [kept.element entry stands o owns uncalled] at listed
+  obtain ⟨scope, found, isScope⟩ := nested.parentsScoped child (Laws.IL.mem_children listed) o.element
+    (Laws.IL.children_parent listed)
+  rw [found]; exact isScope
 
-#print axioms K5bSole.once_alongside
-#print axioms K5bSole.once_stores
-#print axioms K5bSole.once_occurs
-#print axioms K5bSole.once_step
-#print axioms K5bSole.owner_sole
-#print axioms K5bSole.step_once
-#print axioms K5bSole.reaches_once
+/-- A Scope's IL parent is a Scope. -/
+theorem parent_scoped (nested : Laws.IL.ILNested program) {id parent : ElementId}
+    (isScope : ((program.element? id).bind (·.scope?)).isSome = true) (named : Laws.State.ilParent program id = some parent) :
+    ((program.element? parent).bind (·.scope?)).isSome = true := by
+  cases found : program.element? id with
+  | none => rw [found] at isScope; cases isScope
+  | some element =>
+    rw [Laws.State.ilParent_of_element found] at named
+    obtain ⟨scope, known, scoped_⟩ := nested.parentsScoped element (Laws.IL.element?_mem found) parent named
+    rw [known]; exact scoped_
+
+/-- Work of a Scope lies, in an uncalled scope occurrence entered for an element, in a Scope's. -/
+theorem lies_scoped (nested : Laws.IL.ILNested program) {holder : ScopeOccurrence} {id held : ElementId}
+    (lies : Laws.State.LiesIn program holder id) (uncalled : holder.calledInstance = none) (holds : holder.element = some held)
+    (isScope : ((program.element? id).bind (·.scope?)).isSome = true) : ((program.element? held).bind (·.scope?)).isSome = true := by
+  cases lies with
+  | root none_ | top none_ => rw [holds] at none_; cases none_
+  | inside inside parent =>
+    obtain rfl := Option.some.inj (holds.symm.trans inside)
+    exact parent_scoped nested isScope parent
+  | self same => obtain rfl := Option.some.inj (holds.symm.trans same); exact isScope
+  | called called => rw [uncalled] at called; cases called
+
+/-- **Where work of a Scope lies, the owner of that scope occurrence owns no other**: it is a Scope's occurrence, never a Call's. -/
+theorem scope_sole {s : State} (kept : EntersOnce program s) (nested : Laws.IL.ILNested program) {holder : ScopeOccurrence}
+    (stands : holder ∈ s.scopes) (uncalled : holder.calledInstance = none) {id : ElementId} (placed : Laws.State.PlacedIn program holder id)
+    (isScope : ((program.element? id).bind (·.scope?)).isSome = true) {o : OccurrenceId} (owns : holder.occurrence = some o) :
+    ∀ other ∈ s.scopes, other.occurrence = some o → other.id = holder.id := by
+  refine kept.sole nested stands uncalled owns ?_
+  have holds := kept.element holder stands o owns uncalled
+  cases placed with
+  | lies lies => exact lies_scoped nested lies uncalled holds isScope
+  | below parent lies => exact lies_scoped nested lies uncalled holds (parent_scoped nested isScope parent)
+
+end Kernel.Proofs.Concurrency.Sole

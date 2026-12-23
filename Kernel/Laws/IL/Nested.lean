@@ -23,7 +23,7 @@ parent is a Scope listing its child and parent chains end, `Admission.Scopes.mem
 `Admission.Flow.references`); `Kernel.Laws.AdmissionRegistry.ilNested_of_admit` derives them.
 A cross-cone premise (guard 15), composed with its discharge in `scripts/kernel-compositions.lean`. -/
 structure ILNested (program : Program) : Prop where
-  parentsScoped : ∀ id element parent, program.element? id = some element → element.header.parent = some parent →
+  parentsScoped : ∀ element ∈ program.elements, ∀ parent, element.header.parent = some parent →
     ∃ scope, program.element? parent = some scope ∧ scope.scope?.isSome = true
   processes : ∀ id element parent scope, program.element? id = some element → element.header.parent = some parent →
     program.element? parent = some scope → program.processOf element.header = program.processOf scope.header

@@ -379,8 +379,8 @@ theorem ilNested_of_admit {program : Program} (admitted : AdmissionRegistry.admi
   have canonical := canonical_of_admit admitted
   have ended := chainEnds_of_admit admitted
   exact
-    { parentsScoped := fun _ _ _ found named =>
-        Laws.Admission.Scopes.membership_parent (membership_of_admit admitted) (Laws.IL.element?_mem found) named
+    { parentsScoped := fun _ member _ named =>
+        Laws.Admission.Scopes.membership_parent (membership_of_admit admitted) member named
       processes := fun _ element parent _ found named parentFound => by
         rw [← Laws.IL.processAt_element (Laws.IL.element?_self found), ← Laws.IL.processAt_element parentFound]
         exact Laws.Admission.Flow.processAt_child canonical ended (Laws.IL.element?_mem found) named

@@ -170,7 +170,7 @@ theorem covered_anchor {program : Program} (il : ILNested program) {region : Reg
       cases calls _ named with
       | intro found activity _ _ =>
         rw [ilParent_of_element here] at parent
-        obtain ⟨scope, scopeFound, scopeOk⟩ := il.parentsScoped id element _ here parent
+        obtain ⟨scope, scopeFound, scopeOk⟩ := il.parentsScoped element (Laws.IL.element?_mem here) _ parent
         exact (not_scope_of_activity il found activity scopeFound scopeOk).elim
     | self self _ => exact .inr ⟨inclusive, self⟩
     | called _ named found activity works bound_mem at_ =>
@@ -189,7 +189,7 @@ theorem covered_placed {program : Program} (il : ILNested program) {region : Reg
   | below parent lies =>
     obtain ⟨element, here⟩ := Option.isSome_iff_exists.mp known
     rw [ilParent_of_element here] at parent
-    obtain ⟨scope, scopeFound, scopeOk⟩ := il.parentsScoped _ element _ here parent
+    obtain ⟨scope, scopeFound, scopeOk⟩ := il.parentsScoped element (Laws.IL.element?_mem here) _ parent
     rcases covered _ lies (by rw [scopeFound]; rfl) with removes | ⟨_, named⟩
     · exact .inl (removes_child il here parent removes)
     · cases anchors with
@@ -213,7 +213,7 @@ theorem entered_known {program : Program} (il : ILNested program) {child : Scope
   | inside named' parent =>
     rw [named] at named'; cases named'
     rw [ilParent_of_element here] at parent
-    obtain ⟨scope, scopeFound, _⟩ := il.parentsScoped id element _ here parent
+    obtain ⟨scope, scopeFound, _⟩ := il.parentsScoped element (Laws.IL.element?_mem here) _ parent
     rw [scopeFound]; rfl
   | self self _ => rw [named] at self; cases self; exact known
   | called _ named' found _ _ _ _ => rw [named] at named'; cases named'; rw [found]; rfl
@@ -246,7 +246,7 @@ theorem covered_child {program : Program} (il : ILNested program) {region : Regi
       | level _ _ _ _ calls =>
         cases calls _ anchored with
         | intro found activity _ _ =>
-          obtain ⟨scope, scopeFound, scopeOk⟩ := il.parentsScoped id element _ here parent
+          obtain ⟨scope, scopeFound, scopeOk⟩ := il.parentsScoped element (Laws.IL.element?_mem here) _ parent
           exact (not_scope_of_activity il found activity scopeFound scopeOk).elim
   | self self _ =>
     rw [named] at self
