@@ -491,13 +491,13 @@ theorem fireAll_eq (w : Option WriteEvent) (items : List OpenItem) (s : State) :
   | cons item rest ih => rw [List.foldl_cons, ih]; simp [State.signal]
 
 /-- The firings queued and the dropped facts drafted. -/
-def finish (write : WriteEvent) (earlier : List OpenItem) (r : List OpenItem × List DroppedFact) (t : State) :
+def finish (write : Option WriteEvent) (earlier : List OpenItem) (r : List OpenItem × List DroppedFact) (t : State) :
     Except Failure (State × List OpenItem) :=
-  .ok (fireAll (some write) r.1 (t.recordDropped r.2), earlier ++ r.1)
+  .ok (fireAll write r.1 (t.recordDropped r.2), earlier ++ r.1)
 
 def runningCells : Foot := ⟨(· = .running), (· = .running)⟩
 
-theorem finish_local (write : WriteEvent) (earlier : List OpenItem) (r : List OpenItem × List DroppedFact) (t : State) :
+theorem finish_local (write : Option WriteEvent) (earlier : List OpenItem) (r : List OpenItem × List DroppedFact) (t : State) :
     LocalAt (fun _ => True) (finish write earlier r) runningCells t := by
   intro t' _ agree u b ran
   unfold finish at ran ⊢

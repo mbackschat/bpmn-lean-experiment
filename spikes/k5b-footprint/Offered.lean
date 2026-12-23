@@ -467,7 +467,7 @@ theorem contested_runs {earlier fired : List OpenItem} (known : ∀ a ∈ earlie
     | error e => exact ⟨e, rfl⟩
     | ok r => rw [h] at ran; cases ran
 
-theorem finish_runs {earlier : List OpenItem} {r : List OpenItem × List DroppedFact} :
+theorem finish_runs {write : Option WriteEvent} {earlier : List OpenItem} {r : List OpenItem × List DroppedFact} :
     Runs (fun _ => True) (finish write earlier r) (offerCells ctx W scans s) t :=
   Runs.widen ⟨finish_local write earlier r t, FailsAt.never fun e ran => by unfold finish at ran; cases ran⟩
     (fun c reads => by cases reads; exact .running) (fun c written => by cases written; exact .running) offer_covers
@@ -498,7 +498,7 @@ theorem chain_onward {from_ : State} : ∀ (l : List (OpenItem × ConditionTrigg
       rw [step] at ran
       exact chain_onward rest _ u (fun pair inside => each pair (List.mem_cons_of_mem _ inside)) (evaluate_step onward (each _ (List.mem_cons_self ..)) step) ran
 
-theorem finish_onward {earlier later : List OpenItem} {r : List OpenItem × List DroppedFact} (ran : finish write earlier r s = .ok (t, later)) : Onward s t := by
+theorem finish_onward {write : Option WriteEvent} {earlier later : List OpenItem} {r : List OpenItem × List DroppedFact} (ran : finish write earlier r s = .ok (t, later)) : Onward s t := by
   unfold finish at ran
   cases ran
   rw [fireAll_eq]
