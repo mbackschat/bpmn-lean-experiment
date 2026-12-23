@@ -153,6 +153,39 @@ theorem no_run {s : State} (free : Free s) (key : RunKey) : s.slots.compensation
     have inside := Std.ExtTreeMap.mem_toList_iff_getElem?_eq_some.mpr found
     rw [none_] at inside; cases inside
 
+/-- A compensation to start was never queued. -/
+theorem uncompensated {state : State} {scope : ScopeOccurrenceId} {activity : Option ElementId} {trigger : OccurrenceName}
+    {leave : Option OccurrenceId} {resume : Option Resume} (plain : Plain program)
+    (popped : Laws.State.Popped (Held program) (.compensate scope activity trigger leave resume) state) : False := by
+  obtain ⟨queue, unit, queueHolds, found, -⟩ := popped
+  have inside : (.inl trigger) ∈ triggersOf (allSignals queue) :=
+    Laws.Step.triggersOf_subset (signals := [.compensate scope activity trigger leave resume])
+      (fun _ member => by rw [List.mem_singleton.mp member]; exact Laws.State.mem_allSignals_of found) _
+      (by rw [Laws.Step.triggersOf_compensate]; simp)
+  rw [(queueHolds.2 plain).queued] at inside; cases inside
+
+/-- No handler completes: no run holds its context. -/
+theorem unhandled {ctx : Ctx} {occurrence : Occurrence} {state after : State} (plain : Plain ctx.program) (holds : Held ctx.program state)
+    (ran : Feature.Compensation.handlerCompleted ctx occurrence state = .ok after) : False := by
+  obtain ⟨_, held, _⟩ := Laws.Compensation.handlerCompleted_spec ran
+  rw [no_holder holds.1 (holds.2 plain)] at held; cases held
+
+/-- No run readies. -/
+theorem unreadied {ctx : Ctx} {scope : ScopeOccurrenceId} {trigger : OccurrenceName} {ordinal : Nat} {state after : State}
+    (plain : Plain ctx.program) (holds : Held ctx.program state)
+    (ran : Feature.Compensation.ready ctx scope trigger ordinal state = .ok after) : False := by
+  rcases Laws.Compensation.ready_spec ran with ⟨_, found, _⟩ | ⟨_, _, _, joined, _⟩
+  · rw [(holds.2 plain).runs] at found; cases found
+  · have found := joined.found
+    rw [(holds.2 plain).runs] at found; cases found
+
+/-- A handler's end changes nothing: no run holds its context. -/
+theorem unended {ctx : Ctx} {occurrence : Occurrence} {state after : State} (plain : Plain ctx.program) (holds : Held ctx.program state)
+    (ran : Feature.Compensation.handlerEnded ctx occurrence state = .ok after) : state = after := by
+  rcases Laws.Compensation.handlerEnded_spec ran with ⟨held, _⟩ | ⟨_, rfl⟩
+  · rw [Laws.State.held_any holds.1.holders, (holds.2 plain).runs] at held; cases held
+  · rfl
+
 /-- **The compensation hooks close by contradiction**: a run to go on with is missing, a compensation to start was never
 queued; a completion only retains, and an interruption only drops. -/
 theorem absent_compensationKeeps (wf : Proofs.Step.CompensationKeeps WellFormed) : Proofs.Step.CompensationKeeps Held where
@@ -175,32 +208,18 @@ theorem absent_compensationKeeps (wf : Proofs.Step.CompensationKeeps WellFormed)
     refine ⟨?_, free.queued⟩
     show runList (state.slots.compensation.runMap.filter fun key _ => !(state.inside scope).contains key.scope) = []
     rw [Laws.State.runList_filter, show runList state.slots.compensation.runMap = [] from free.runs]; rfl
-  compensate ctx scope activity trigger leave resume state after holds stands resumable pending exits popped ran := by
-    obtain ⟨queue, unit, queueHolds, found, made⟩ := popped
-    refine ⟨wf.compensate ctx scope activity trigger leave resume state after holds.1 stands resumable
+  compensate ctx scope activity trigger leave resume state after holds stands resumable pending exits popped ran :=
+    ⟨wf.compensate ctx scope activity trigger leave resume state after holds.1 stands resumable
       (fun element at_ resumed named => (pending element at_ resumed named).imp fun _ held => ⟨held.1.1, held.2⟩) exits
-      ⟨queue, unit, queueHolds.1, found, made⟩ ran, fun plain => ?_⟩
-    have inside : (.inl trigger) ∈ triggersOf (allSignals queue) :=
-      Laws.Step.triggersOf_subset (signals := [.compensate scope activity trigger leave resume])
-        (fun _ member => by rw [List.mem_singleton.mp member]; exact Laws.State.mem_allSignals_of found) _
-        (by rw [Laws.Step.triggersOf_compensate]; simp)
-    rw [(queueHolds.2 plain).queued] at inside; cases inside
-  handlerCompleted ctx occurrence state after holds stands ran := by
-    refine ⟨wf.handlerCompleted ctx occurrence state after holds.1 stands ran, fun plain => ?_⟩
-    obtain ⟨_, held, _⟩ := Laws.Compensation.handlerCompleted_spec ran
-    rw [no_holder holds.1 (holds.2 plain)] at held; cases held
+      (have ⟨queue, unit, queueHolds, rest⟩ := popped; ⟨queue, unit, queueHolds.1, rest⟩) ran, fun plain => (uncompensated plain popped).elim⟩
+  handlerCompleted ctx occurrence state after holds stands ran :=
+    ⟨wf.handlerCompleted ctx occurrence state after holds.1 stands ran, fun plain => (unhandled plain holds ran).elim⟩
   ready ctx scope trigger ordinal state after holds stands popped ran := by
     obtain ⟨queue, unit, queueHolds, rest⟩ := popped
-    refine ⟨wf.ready ctx scope trigger ordinal state after holds.1 stands ⟨queue, unit, queueHolds.1, rest⟩ ran, fun plain => ?_⟩
-    rcases Laws.Compensation.ready_spec ran with ⟨_, found, _⟩ | ⟨_, _, _, joined, _⟩
-    · rw [(holds.2 plain).runs] at found; cases found
-    · have found := joined.found
-      rw [(holds.2 plain).runs] at found; cases found
-  handlerEnded ctx occurrence state after holds stands ran := by
-    refine ⟨wf.handlerEnded ctx occurrence state after holds.1 stands ran, fun plain => ?_⟩
-    rcases Laws.Compensation.handlerEnded_spec ran with ⟨held, _⟩ | ⟨_, rfl⟩
-    · rw [Laws.State.held_any holds.1.holders, (holds.2 plain).runs] at held; cases held
-    · exact holds.2 plain
+    exact ⟨wf.ready ctx scope trigger ordinal state after holds.1 stands ⟨queue, unit, queueHolds.1, rest⟩ ran,
+      fun plain => (unreadied plain holds ran).elim⟩
+  handlerEnded ctx occurrence state after holds stands ran :=
+    ⟨wf.handlerEnded ctx occurrence state after holds.1 stands ran, fun plain => unended plain holds ran ▸ holds.2 plain⟩
 
 theorem absent_contract : Laws.Step.HookContract Registry.hooks Proofs.Step.registeredWrites Held :=
   Proofs.Step.registered_contract_of
