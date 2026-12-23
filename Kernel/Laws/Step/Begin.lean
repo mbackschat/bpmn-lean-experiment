@@ -609,7 +609,7 @@ theorem dispatch_unstarted {hooks : Hooks} {ctx : Ctx} {occurrence : Occurrence}
           Laws.IL.element?_header known) (by rw [known]; exact Laws.IL.activity?_activity header payload) (staged rfl)⟩)
       | scope header payload => exact .inr (.inr ⟨by simp [Laws.IL.start?_scope], single,
           .atScope (Laws.IL.header_scope header payload ▸ Laws.IL.element?_header known)
-            (by rw [known]; exact Laws.IL.envelope?_scope header payload) (staged rfl)⟩)
+            (by rw [known]; exact Laws.IL.scope?_scope header payload) (staged rfl)⟩)
       | gateway header payload =>
         simp only [unwritten entering, ite_true] at staged
         exact .inr (.inr ⟨by simp [Laws.IL.start?_gateway], single,

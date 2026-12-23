@@ -179,7 +179,7 @@ inductive Arrives (hooks : Hooks) (ctx : Ctx) (occurrence : Occurrence) (entry :
       runStages hooks ctx occurrence (activityEntry hooks ctx header payload occurrence) state = .ok after →
       Arrives hooks ctx occurrence entry writes state after
   | atScope {header : Header} {payload : ScopePayload} : header.id = occurrence.element →
-      (ctx.program.element? occurrence.element).bind (·.envelope?) = some payload.envelope →
+      (ctx.program.element? occurrence.element).bind (·.scope?) = some (header, payload) →
       runStages hooks ctx occurrence (scopeEntry hooks ctx header payload occurrence entry writes) state = .ok after →
       Arrives hooks ctx occurrence entry writes state after
   | atGateway {header : Header} {payload : GatewayPayload} :

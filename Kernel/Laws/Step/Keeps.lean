@@ -412,8 +412,8 @@ theorem dispatch_keeps (contract : HookContract hooks hookWrites inv) (phases : 
   cases arrives with
   | atActivity named activity ran =>
     exact beginActivity_keeps contract phases holds member begun unstarted role unowned named activity ran
-  | atScope named enveloped ran =>
-    exact beginScope_keeps contract phases facts holds member begun role named unowned enveloped inner ran
+  | atScope named inScope ran =>
+    exact beginScope_keeps contract phases facts holds member begun role named unowned (Laws.IL.scope_envelope inScope) inner ran
   | atGateway named ran =>
     obtain ⟨element, found, gateway⟩ := Option.bind_eq_some_iff.mp named
     obtain ⟨_, _, entering, stages⟩ := runStages_ok ran
