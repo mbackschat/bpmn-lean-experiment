@@ -4,7 +4,7 @@ public import Kernel.Laws.Step.Inputs
 
 /-! # Laws of the step: where an input's closure begins
 
-`opening` is what `Step.step` runs of an input before its closure settles, and `step_opening` that `Step.step` is that
+`inputOpening` is what `Step.step` runs of an input before its closure settles, and `step_opening` that `Step.step` is that
 prefix, the kernel's own settling and the commit. So a statement over the closures of attempted inputs speaks of the starts
 the kernel reaches and of no other. Under `ContinuationFailure.rolledBack` an input is attempted once: no failed job or effect runs a second transition
 (`Step.jobRun`, `Step.effectContinuation`). Nothing executable imports this module.
@@ -48,7 +48,7 @@ def runningOpening (hooks : Hooks) (ctx : Ctx) (input : Input) (transition : Sta
 
 /-- What `Step.step` runs of `input` before its closure settles: the state the input's micro-step runs on, and the one it
 leaves, where the closure begins. -/
-def opening (hooks : Hooks) (program : Program) (before : Option State) (input : Input) : Except Failure (State × State) :=
+def inputOpening (hooks : Hooks) (program : Program) (before : Option State) (input : Input) : Except Failure (State × State) :=
   let ctx := inputCtx hooks program before input
   match input with
   | .start payload =>
@@ -153,29 +153,29 @@ theorem start_opening {hooks : Hooks} {ctx : Ctx} {program : Program} {payload :
 back and not run again. -/
 theorem step_opening {hooks : Hooks} {program : Program} {before : Option State} {input : Input}
     (rolled : program.options.continuationFailure = .rolledBack) :
-    step hooks program before input = (opening hooks program before input).bind fun (clocked, start) =>
+    step hooks program before input = (inputOpening hooks program before input).bind fun (clocked, start) =>
       closing program clocked (settling hooks (inputCtx hooks program before input) clocked start) := by
   have named : ∀ input, (inputCtx hooks program before input).program = program := fun _ => inputCtx_program
   rw [step_eq]
   cases input with
   | start payload =>
-    unfold opening
+    unfold inputOpening
     cases before with
     | some state => rfl
     | none =>
       exact start_opening (ctx := inputCtx hooks program none (.start payload)) inputCtx_program
   | cancelInstance data =>
     obtain ⟨failure, refused⟩ := cancelInstance_refused data
-    unfold opening
+    unfold inputOpening
     simp only [refused, Except.bind]
   | command data =>
     refine (onRunning_opening (hooks := hooks) (ctx := inputCtx hooks program before (.command data))
       (input := .command data)).trans ?_
-    rw [named]; unfold opening transitionOf; cases before <;> rfl
+    rw [named]; unfold inputOpening transitionOf; cases before <;> rfl
   | deliver data =>
     refine (onRunning_opening (hooks := hooks) (ctx := inputCtx hooks program before (.deliver data))
       (input := .deliver data)).trans ?_
-    rw [named]; unfold opening transitionOf; cases before <;> rfl
+    rw [named]; unfold inputOpening transitionOf; cases before <;> rfl
   | timerFire data =>
     have once : (inputCtx hooks program before (.timerFire data)).program.options.continuationFailure = .rolledBack := by
       rw [named]; exact rolled
@@ -183,7 +183,7 @@ theorem step_opening {hooks : Hooks} {program : Program} {before : Option State}
     rw [once, jobRun_rolledBack]
     refine (onRunning_opening (hooks := hooks) (ctx := inputCtx hooks program before (.timerFire data))
       (input := .timerFire data)).trans ?_
-    rw [named]; unfold opening transitionOf; cases before <;> rfl
+    rw [named]; unfold inputOpening transitionOf; cases before <;> rfl
   | effectResult data =>
     have once : (inputCtx hooks program before (.effectResult data)).program.options.continuationFailure = .rolledBack := by
       rw [named]; exact rolled
@@ -191,6 +191,6 @@ theorem step_opening {hooks : Hooks} {program : Program} {before : Option State}
     rw [effectContinuation_rolledBack once]
     refine (onRunning_opening (hooks := hooks) (ctx := inputCtx hooks program before (.effectResult data))
       (input := .effectResult data)).trans ?_
-    rw [named]; unfold opening transitionOf; cases before <;> rfl
+    rw [named]; unfold inputOpening transitionOf; cases before <;> rfl
 
 end Kernel.Laws.Step

@@ -919,4 +919,11 @@ theorem apart_of_admit {program : Program} (admitted : AdmissionRegistry.admit p
   | armed => exact armed_of_admit admitted grounded scheduled concurrent
   | rejoined => exact rejoined_of_admit admitted grounded scheduled concurrent
 
+/-- The programs of K5b's stage one: admitted under `orderInvariant`, no element compensating (`Laws.Flow.Compensates`): no
+Compensation throw, no Cancel End, and no raise where the profile compensates on an Error exit. -/
+structure StageOne (program : Program) : Prop where
+  admitted : AdmissionRegistry.admit program = none
+  invariant : program.options.branchSchedule = .orderInvariant
+  uncompensated : ∀ element ∈ program.elements, ¬ Laws.Flow.Compensates program element
+
 end Kernel.Laws.AdmissionRegistry
