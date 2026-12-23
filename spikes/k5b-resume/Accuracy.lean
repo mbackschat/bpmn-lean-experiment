@@ -67,6 +67,19 @@ public import Kernel.Proofs.Concurrency.Excluded
 public import Kernel.Proofs.Concurrency.Sole
 public import Kernel.Proofs.Concurrency.Unframed
 public import Kernel.Proofs.Concurrency.Held
+public import Kernel.Laws.AdmissionRegistry
+public import Kernel.Laws.Admission.Subscriptions
+public import Kernel.Laws.Admission.Profile
+import Kernel.Laws.Admission.Scopes
+import Kernel.Laws.Registry
+import Kernel.Laws.Listeners
+import Kernel.Laws.Step.Elements
+import all Kernel.Registry
+import all Kernel.Laws.Admission.Profile
+public import Kernel.Step.Context
+import all Kernel.Step.Context
+import all Kernel.Feature.Listeners
+import all Kernel.IL.Types.Work
 
 /-! Trial T2: an offer to accurate Conditional items changes nothing, so two units that both offer an item commute
 whatever the other one's write does to it; and where a stale item can meet two enabled units at all. -/
@@ -9766,7 +9779,8 @@ end Lane
 /-- What the end of a unit reads of the hooks beside `Lane`: no listener of an Activity's cancellation or of a process runs, since admission
 refuses them, and the hooks keep the transitions and the issuer a body started from. -/
 structure Concludes (hooks : Hooks) (hookWrites : Laws.Step.PipelineWrites) (ctx : Ctx) : Prop where
-  uncalled : ∀ occurrence s t, hooks.cancelled ctx occurrence s = .ok t → t = s
+  /-- A cancelled Call's called root is copied back into the draft's removed frames, although no listener wrote it. -/
+  uncalled : ∀ occurrence s t, hooks.cancelled ctx occurrence s = .ok t → ∃ frames, t = { s with draft := { s.draft with frames } }
   unheard : ∀ event root s t, hooks.processListen ctx event root s = .ok t → t = s
   framing : Laws.Step.Framing hooks hookWrites WellFormed
 
@@ -9785,11 +9799,16 @@ theorem fewer_all {α : Type} {after before : List α} (fewer : Laws.State.Fewer
   have same := sub.eq_of_length_le (by rw [← perm.length_eq]; exact long)
   exact fun x inside => perm.mem_iff.mpr (same ▸ inside)
 
-/-- A conclusion's notices change nothing where no listener runs. -/
-theorem Concludes.notified {hooks : Hooks} {hookWrites : Laws.Step.PipelineWrites} (ends : Concludes hooks hookWrites ctx) {folded : State}
-    (notified : Laws.Step.Notified hooks ctx s folded) : folded = s :=
-  Laws.Step.notified_keeps (P := fun t => t = s) (fun _ _ _ same ran => (ends.uncalled _ _ _ ran).trans same)
-    (fun _ _ _ same ran => (ends.unheard _ _ _ _ ran).trans same) rfl notified
+/-- A conclusion's notices change at most the draft's removed frames where no listener runs. -/
+theorem Concludes.notified {hooks : Hooks} {hookWrites : Laws.Step.PipelineWrites} (ends : Concludes hooks hookWrites ctx) {start folded : State}
+    (framed : Laws.Step.Framed WellFormed start ctx.program s) (notified : Laws.Step.Notified hooks ctx s folded) :
+    Laws.Step.Framed WellFormed start ctx.program folded ∧ ∃ frames, folded = { s with draft := { s.draft with frames } } :=
+  Laws.Step.notified_keeps (P := fun t => Laws.Step.Framed WellFormed start ctx.program t ∧ ∃ frames, t = { s with draft := { s.draft with frames } })
+    (fun _ _ _ held ran => ⟨(ends.framing.contract _).cancelled _ _ _ _ held.1 ran, by
+      obtain ⟨_, rfl⟩ := held.2
+      obtain ⟨frames, rfl⟩ := ends.uncalled _ _ _ ran
+      exact ⟨frames, rfl⟩⟩)
+    (fun _ _ _ held ran => by rw [ends.unheard _ _ _ _ ran]; exact held) ⟨framed, _, rfl⟩ notified
 
 /-- What stands between two units: every condition accurate or excused, every write offered and no batch running. -/
 structure Rests (ctx : Ctx) (s : State) : Prop where
@@ -9807,7 +9826,9 @@ theorem Concludes.settles {hooks : Hooks} {hookWrites : Laws.Step.PipelineWrites
     (kept : Upkept ctx (fun _ => False) (Excused ctx) mid) (ran : Step.conclude hooks ctx unit cause element owner mid = .ok after) : Rests ctx after := by
   obtain ⟨-, folded, wrote, grouped, notified, offers, rfl, -, -, signals, -⟩ :=
     Laws.Step.conclude_grows ends.framing framed formed.queues unrun unseeded ran
-  obtain rfl := ends.notified notified
+  obtain ⟨framed, frames, same⟩ := ends.notified framed notified
+  replace kept : Upkept ctx (fun _ => False) (Excused ctx) folded :=
+    same ▸ kept.same ⟨⟨rfl, rfl, rfl, rfl, rfl, rfl, fun _ inside => inside, (Rekinds.refl mid).items⟩, .same rfl rfl rfl rfl⟩ rfl
   obtain ⟨offered, offering, rfl⟩ := offers
   have fresh : folded.transitions.contains unit = false := by rw [framed.2.1.1]; exact unrun
   have formedJ := ends.framing.phases.journal _ folded unit (folded.draft.transition cause element owner) framed.1
@@ -9917,7 +9938,7 @@ structure Idles (ctx : Ctx) (hooks : Hooks) (work : Feature.Work.WorkHooks) : Pr
   scope : hooks.completeScope = Feature.Scopes.completeScope
   call : hooks.completeCall = Feature.Work.completeCall work Feature.Data.writeOutputs
   body : hooks.completeBody = Feature.MultiInstance.completeBody
-  unlistened : ∀ process event root s t, work.calledListen ctx process event root s = .ok t → t = s
+  unlistened : ∀ process ∈ ctx.program.processes, ∀ event root s t, work.calledListen ctx process event root s = .ok t → t = s
   untaken : ∀ flow scope source s taken listened, hooks.take ctx flow scope source s = .ok (taken, listened) → taken = s ∧ listened = .silent
 
 /-- An Activity's own completion writes owe every condition that reads them. -/
@@ -9986,9 +10007,9 @@ theorem Lane.idle {scope : ScopeOccurrence} (based : base ctx.program s) (kept :
     unfold Feature.Work.completeCall at ran
     split at ran
     · unfold Feature.Work.Call.returnFromCall at ran
-      obtain ⟨process, -, listening⟩ := Laws.ok_bind ran
+      obtain ⟨process, called, listening⟩ := Laws.ok_bind ran
       obtain ⟨heard, listened, copying⟩ := Laws.ok_bind listening
-      rw [idles.unlistened _ _ _ _ _ listened] at copying
+      rw [idles.unlistened _ (Laws.Work.calledProcess_mem called) _ _ _ _ listened] at copying
       obtain ⟨_, -, writing⟩ := Laws.ok_bind copying
       split at writing
       case h_2 => cases writing
@@ -10756,7 +10777,7 @@ theorem Concludes.empties {hooks : Hooks} {hookWrites : Laws.Step.PipelineWrites
     ∀ item, item ∉ itemList after.openItems := by
   obtain ⟨-, folded, wrote, grouped, notified, offers, rfl, -⟩ :=
     Laws.Step.conclude_grows ends.framing framed formed.queues unrun unseeded ran
-  obtain rfl := ends.notified notified
+  obtain ⟨framed, frames, same⟩ := ends.notified framed notified
   obtain ⟨offered, offering, rfl⟩ := offers
   have fresh : folded.transitions.contains unit = false := by rw [framed.2.1.1]; exact unrun
   have formedJ := ends.framing.phases.journal _ folded unit (folded.draft.transition cause element owner) framed.1
@@ -10770,7 +10791,7 @@ theorem Concludes.empties {hooks : Hooks} {hookWrites : Laws.Step.PipelineWrites
   dsimp only at inside
   rw [Laws.State.queueBatch_grouped_eq, Laws.Step.queueReleases_eq] at inside
   obtain ⟨old, member, -⟩ := moves.queues.items item inside
-  exact none_ old member
+  exact none_ old (by rw [same] at member; exact member)
 
 /-- **How a closure ends, with what it carries**: stopped, with no signal queued, or by the instance's completion from a state the closure's
 invariant holds of (`Laws.Step.settle_ok_settled`, which says no invariant of that state). -/
@@ -10984,6 +11005,24 @@ theorem Handed.opened (plain : Proofs.Concurrency.Absence.Plain ctx.program) (ne
     by rcases Laws.Step.advanceClock_ok clocked with rfl | ⟨_, rfl⟩ <;> rfl,
     by rcases Laws.Step.advanceClock_ok clocked with rfl | ⟨_, rfl⟩ <;> exact committed.keyed⟩
 
+omit idles context in
+/-- **An input on a running instance opens its closure at rest** from what the last commit handed on. -/
+theorem Lane.enters (inputs : Inputs ctx Registry.hooks) {at? : Option Nat} {cause : Cause}
+    {transition : State → Outcome} {before start moved : State} (handed : Handed ctx before) (running : before.status = .running)
+    (runs : Laws.Step.RunsTransition Registry.hooks ctx transition) (clocked : Step.advanceClock at? (reset before) = .ok start)
+    (stepped : Step.microStep Registry.hooks ctx (.ofRoot .input) cause none State.root transition start = .ok moved) :
+    ((Proofs.Concurrency.Absence.Held ctx.program moved ∧ Laws.Step.Between moved) ∧ Rests ctx moved) ∧ Beside ctx.program moved := by
+  obtain ⟨based, between, beside, sole, drained, keys⟩ := handed.opened plain nested clocked
+  have first := Laws.Step.reset_inputStart handed.committed handed.rested clocked
+  have byBody : ∀ {pick : Laws.Step.Pick} (keep : Program → State → Prop), Laws.Step.HookContract Registry.hooks Proofs.Step.registeredWrites keep →
+      Laws.Step.BodyPhases keep pick → keep ctx.program { start with issuing := .ofRoot .input, issueNext := 0 } →
+      ∀ next, transition { start with issuing := .ofRoot .input, issueNext := 0 } = .ok next → keep ctx.program next :=
+    fun _ keeps keepPhases kept _ transitioned => Laws.Step.transition_keeps keeps keepPhases runs kept first transitioned
+  have rests := lane.input ends absent_complete absent_phases.toClosurePhases inputs runs (before := reset before)
+    ((handed.settled running).same rfl rfl rfl rfl rfl fun _ inside => inside) (handed.sorts.same rfl rfl rfl rfl)
+    (Laws.Step.advanceClock_ok clocked) based between first drained sole stepped
+  exact ⟨rests, beside.opens plain between byBody stepped⟩
+
 /-- **An input on a running instance hands on what it was handed.** -/
 theorem Lane.takes (inputs : Inputs ctx Registry.hooks) {input : Input} {transition : State → Outcome} {before after : State} (handed : Handed ctx before)
     (runs : Laws.Step.RunsTransition Registry.hooks ctx transition) (ran : Step.onRunning Registry.hooks ctx input (some before) transition = .ok after) :
@@ -11000,11 +11039,21 @@ theorem Lane.takes (inputs : Inputs ctx Registry.hooks) {input : Input} {transit
     fun _ keeps keepPhases kept _ transitioned => Laws.Step.transition_keeps keeps keepPhases runs kept first transitioned
   have seeded := Laws.Step.rested_seeded (ctx := ctx) framing.offers rfl
     (Laws.Step.tagged_of_covers (handed.beside.once.1).parkedIndexed) committed.keyed running handed.rested clocked
-  have rests := lane.input ends absent_complete absent_phases.toClosurePhases inputs runs (before := reset before)
-    ((handed.settled running).same rfl rfl rfl rfl rfl fun _ inside => inside) (handed.sorts.same rfl rfl rfl rfl)
-    (Laws.Step.advanceClock_ok clocked) based between first drained sole stepped
   exact lane.hands idles ends plain nested context based between (Laws.Step.reset_unqueued committed clocked) seeded keys byBody stepped
-    ⟨rests, beside.opens plain between byBody stepped⟩ settling made
+    (lane.enters ends plain nested inputs handed running runs clocked stepped) settling made
+
+omit idles nested context in
+/-- **A new instance opens its closure at rest.** -/
+theorem Lane.enters_start (roots : Roots ctx Registry.hooks) {payload : StartInput} {variables : List (String × Value)} {element : ElementId}
+    {trigger : StartTrigger} {start moved : State}
+    (clocked : Step.advanceClock payload.atMs ((State.initial payload.instanceId variables payload.businessKey).queueBatch (.ofRoot .seed)) = .ok start)
+    (stepped : Step.microStep Registry.hooks ctx (.ofRoot .input) (.input .start) (some element) State.root (Step.beginRoot Registry.hooks ctx element trigger) start = .ok moved) :
+    ((Proofs.Concurrency.Absence.Held ctx.program moved ∧ Laws.Step.Between moved) ∧ Rests ctx moved) ∧ Beside ctx.program moved := by
+  have beside := (Beside.fresh (program := ctx.program) payload.instanceId variables payload.businessKey).clocked clocked
+  have between := Laws.Step.advanceClock_between (Proofs.State.initial_between payload.instanceId variables payload.businessKey).1 clocked
+  obtain ⟨empty, bare, drained, unheld, sorts⟩ := fresh_bare (ctx := ctx) _ _ _ clocked
+  exact ⟨lane.began ends absent_complete absent_phases.toClosurePhases roots beside.unframed.absence between empty bare drained sorts unheld stepped,
+    beside.opens plain between (fun _ keeps keepPhases kept _ begun => Laws.Step.beginRoot_keeps keeps keepPhases Proofs.State.stateFacts kept begun) stepped⟩
 
 /-- **A new instance hands the next input a state that has all of it.** -/
 theorem Lane.starts_handed (roots : Roots ctx Registry.hooks) {payload : StartInput} {variables : List (String × Value)} {element : ElementId} {trigger : StartTrigger}
@@ -11017,17 +11066,517 @@ theorem Lane.starts_handed (roots : Roots ctx Registry.hooks) {payload : StartIn
   have beside := (Beside.fresh (program := ctx.program) payload.instanceId variables payload.businessKey).clocked clocked
   have fresh := Proofs.State.initial_between payload.instanceId variables payload.businessKey
   have between := Laws.Step.advanceClock_between fresh.1 clocked
-  obtain ⟨empty, bare, drained, unheld, sorts⟩ := fresh_bare (ctx := ctx) _ _ _ clocked
   have byBody : ∀ {pick : Laws.Step.Pick} (keep : Program → State → Prop), Laws.Step.HookContract Registry.hooks Proofs.Step.registeredWrites keep →
       Laws.Step.BodyPhases keep pick → keep ctx.program { start with issuing := .ofRoot .input, issueNext := 0 } →
       ∀ next, Step.beginRoot Registry.hooks ctx element trigger { start with issuing := .ofRoot .input, issueNext := 0 } = .ok next → keep ctx.program next :=
     fun _ keeps keepPhases kept _ begun => Laws.Step.beginRoot_keeps keeps keepPhases facts kept begun
-  have rests := lane.began ends absent_complete absent_phases.toClosurePhases roots beside.unframed.absence between empty bare drained sorts unheld stepped
   exact lane.hands idles ends plain nested context beside.unframed.absence between (Laws.Step.initial_unqueued clocked) (Laws.Step.initial_seeded clocked)
     (by rcases Laws.Step.advanceClock_ok clocked with rfl | ⟨_, rfl⟩ <;> exact fresh.2) byBody stepped
-    ⟨rests, beside.opens plain between byBody stepped⟩ settling made
+    (lane.enters_start ends plain roots clocked stepped) settling made
 
 end Input
+
+/-! ## From admission to what the walk assumes -/
+
+section Wiring
+
+open Kernel.Laws.AdmissionRegistry (StageOne)
+open Kernel.Laws.Admission.Subscriptions (Read)
+
+/-- A context the interpreter builds over the registered hooks for a program of stage one: whose catches, starts and Simple Booleans it answers. -/
+structure Wired (ctx : Ctx) : Prop where
+  stage : StageOne ctx.program
+  catches : ctx.catches = Feature.Subscriptions.catches
+  eventStart : ctx.eventStart = fun payload => (Feature.Scopes.eventStart payload).map fun (start, declared) =>
+    (start, Feature.Subscriptions.startInterrupts start declared)
+  boolean : ∀ context body, ctx.evaluate context (.simpleBoolean body) = .value (.bool (Feature.Data.simpleBoolean context.variables body))
+
+/-- Every context an input's closure runs in is one. -/
+theorem wired_input {program : Program} (stage : StageOne program) {before : Option State} {input : Input} :
+    Wired (Laws.Step.inputCtx Registry.hooks program before input) where
+  stage := by rw [Laws.Step.inputCtx_program]; exact stage
+  catches := by rw [(Laws.Step.inputCtx_queries ..).1, Laws.Registry.hooks_catches]
+  eventStart := by rw [(Laws.Step.inputCtx_queries ..).2, Laws.Registry.hooks_eventStart]
+  boolean context body := by
+    have kept : ∀ (ctx : Ctx) chain resumed, (Step.withTakeOrder ctx before chain resumed).evaluate = ctx.evaluate := fun ctx chain resumed => by
+      obtain ⟨_, same⟩ := Laws.Step.withTakeOrder_cases ctx before chain resumed
+      rw [same]
+    cases input <;> simp only [Laws.Step.inputCtx, kept, Step.issuerContext, Step.context, Registry.hooks, Feature.Data.evaluate]
+
+theorem event_of {element : Element} {header : Header} {payload : EventPayload} (typed : element.event? = some (header, payload)) :
+    element = .event header payload := by
+  cases element <;> simp_all [Element.event?]
+
+theorem catch_of {payload : EventPayload} {subscription : Subscription} (caught : payload.catch? = some subscription) :
+    payload.role = .catch subscription := by
+  unfold EventPayload.catch? at caught
+  split at caught <;> simp_all
+
+theorem kind_of {payload : ScopePayload} {start : Subscription} {declared : Bool} (starts : Feature.Scopes.eventStart payload = some (start, declared)) :
+    payload.kind.start? = some start := by
+  unfold Feature.Scopes.eventStart at starts
+  split at starts
+  · rename_i kind
+    rw [kind]; cases starts; rfl
+  · cases starts
+  · cases starts
+
+variable (wired : Wired ctx)
+include wired
+
+theorem Wired.options : ctx.program.options = Laws.Admission.Profile.standards ctx.program.options :=
+  Laws.AdmissionRegistry.standards_of_admit wired.stage.admitted wired.stage.invariant
+
+theorem Wired.edge : ctx.program.options.conditionalRetrigger = .edge := by rw [wired.options]; rfl
+
+theorem Wired.reads {element : Element} (member : element ∈ ctx.program.elements) :
+    (∀ envelope, element.envelope? = some envelope → ∀ boundary ∈ envelope.boundaries, Read ctx.program.options boundary.subscription) ∧
+    (∀ header payload subscription, element.event? = some (header, payload) → payload.catch? = some subscription → Read ctx.program.options subscription) ∧
+    ∀ header payload start, element.scope? = some (header, payload) → payload.kind.start? = some start → Read ctx.program.options start :=
+  Laws.AdmissionRegistry.read_of_admit wired.stage.admitted Laws.Step.envelope?_some event_of catch_of Laws.Step.scope?_some Laws.Step.start?_some
+    Laws.Scopes.eventSubProcess_of_start? member
+
+/-- A started scope's subscription is the one its kind carries. -/
+theorem Wired.starts {payload : ScopePayload} {start : Subscription × Bool} (starts : ctx.eventStart payload = some start) :
+    payload.kind.start? = some start.1 := by
+  rw [wired.eventStart] at starts
+  obtain ⟨⟨carried, declared⟩, scoped_, rfl⟩ := Option.map_eq_some_iff.mp starts
+  exact kind_of scoped_
+
+/-- **Every subscription the walk looks up by an element is one admission read.** -/
+theorem Wired.subscribed {element : ElementId} {subscription : Subscription} (found : Kernel.subscription? ctx element = some subscription) :
+    Read ctx.program.options subscription := by
+  unfold Kernel.subscription? at found
+  split at found
+  · rename_i host boundary located
+    cases found
+    obtain ⟨member, envelope, has, inside, -⟩ := Laws.IL.boundary?_declared located
+    exact (wired.reads member).1 envelope has boundary inside
+  · dsimp only at found
+    rw [Option.orElse_eq_orElse, Option.orElse_eq_or, Option.or_eq_some_iff] at found
+    rcases found with caught | ⟨-, started⟩
+    · obtain ⟨⟨header, payload⟩, evented, caught⟩ := Option.bind_eq_some_iff.mp caught
+      obtain ⟨host, located, evented⟩ := Option.bind_eq_some_iff.mp evented
+      exact (wired.reads (Laws.IL.element?_mem located)).2.1 header payload _ evented caught
+    · obtain ⟨⟨header, payload⟩, scope, started⟩ := Option.bind_eq_some_iff.mp started
+      obtain ⟨host, located, scope⟩ := Option.bind_eq_some_iff.mp scope
+      obtain ⟨parent, -, located⟩ := Option.bind_eq_some_iff.mp located
+      obtain ⟨start, starts, rfl⟩ := Option.map_eq_some_iff.mp started
+      exact (wired.reads (Laws.IL.element?_mem located)).2.2 header payload _ scope (wired.starts starts)
+
+theorem Wired.condition {element : ElementId} {trigger : ConditionTrigger} (found : conditionOf? ctx element = some trigger) :
+    (trigger.variableName = none ∧ trigger.variableEvents = []) ∧ ∃ body, trigger.condition = .simpleBoolean body := by
+  obtain ⟨subscription, subscribed, conditional⟩ := Option.bind_eq_some_iff.mp found
+  have read := wired.subscribed subscribed
+  have plain := read.unfiltered wired.edge _ conditional
+  exact ⟨⟨Option.isNone_iff_eq_none.mp plain.1, List.isEmpty_iff.mp plain.2⟩, read.boolean (by rw [wired.options]; rfl) _ conditional⟩
+
+/-- A catch admission read writes nothing: no catch variable is admitted (`event.catchVariable`). -/
+theorem Wired.silent {subscription : Subscription} (read : Read ctx.program.options subscription) : Silent ctx subscription.trigger := by
+  intro raised caught found
+  have refused : ctx.program.options.errorCatchVariables = .refused := by rw [wired.options]; rfl
+  rw [wired.catches] at found
+  unfold Feature.Subscriptions.catches at found
+  split at found
+  · rename_i catcher kind
+    obtain ⟨⟨code, message⟩, -, ranked⟩ := Option.bind_eq_some_iff.mp found
+    obtain ⟨rank, -, made⟩ := Option.bind_eq_some_iff.mp ranked
+    cases made
+    simp only [(read.uncoded refused _ kind).1, (read.uncoded refused _ kind).2, Feature.Subscriptions.caughtVariable, Option.toList_none, List.map_nil,
+      List.append_nil]
+  · rename_i catcher kind
+    obtain ⟨code, -, ranked⟩ := Option.bind_eq_some_iff.mp found
+    obtain ⟨rank, -, made⟩ := Option.bind_eq_some_iff.mp ranked
+    cases made
+    simp only [read.unescalated refused _ kind, Feature.Subscriptions.caughtVariable, Option.toList_none, List.map_nil]
+  · split at found
+    · cases found; rfl
+    · cases found
+  all_goals cases found
+
+omit wired in
+theorem activity_member {id : ElementId} {header : Header} {payload : ActivityPayload} (found : (ctx.program.element? id).bind (·.activity?) = some (header, payload)) :
+    Element.activity header payload ∈ ctx.program.elements := by
+  obtain ⟨element, located, typed⟩ := Option.bind_eq_some_iff.mp found
+  exact Laws.Step.activity?_some typed ▸ Laws.IL.element?_mem located
+
+/-- **What the walk asks of admission holds of every program of stage one.** -/
+theorem Wired.admits : Admits ctx where
+  edge := wired.edge
+  plain _ _ found := (wired.condition found).1
+  apart := {
+    ids := (Laws.Admission.Flow.ids_of_references (Laws.AdmissionRegistry.references_of_admit wired.stage.admitted)).1
+    listed := fun _ => Laws.Admission.Scopes.membership_nodup (Laws.AdmissionRegistry.membership_of_admit wired.stage.admitted) }
+  unbound id located := by
+    cases found : ctx.program.boundary? id with
+    | none => rfl
+    | some pair =>
+      obtain ⟨member, envelope, has, inside, named⟩ := Laws.IL.boundary?_declared (host := pair.1) (boundary := pair.2) found
+      have absent := (Laws.Admission.Flow.ids_of_references (Laws.AdmissionRegistry.references_of_admit wired.stage.admitted)).2.2 _ member _ has _ inside
+      rw [named] at absent; rw [absent] at located; cases located
+  unmapped id header payload found framed := by
+    unfold Feature.Work.instanceFrames at framed
+    simp only [Bool.and_eq_true] at framed
+    exact Laws.AdmissionRegistry.loopInputs_of_admit wired.stage.admitted wired.stage.invariant (activity_member found) framed.1.1
+  named := (Laws.AdmissionRegistry.canonical_of_admit wired.stage.admitted).element
+  unmarked id stands terminates := by
+    obtain ⟨header, payload, found, role⟩ := terminates
+    obtain ⟨element, located, evented⟩ := Option.bind_eq_some_iff.mp found
+    rw [located, Option.any_some] at stands
+    exact Laws.AdmissionRegistry.unterminated_of_admit wired.stage.admitted Laws.Step.marks_of_event (Laws.IL.element?_mem located) stands evented
+      (by simp only [EventPayload.throw?, role])
+  ordered := wired.stage.invariant
+  uncounted := by rw [wired.options]; rfl
+  unstood process listed start found := by
+    rw [Laws.IL.calledStart?_eq] at found
+    obtain ⟨child, inside, picked⟩ := List.exists_of_findSome?_eq_some found
+    obtain ⟨⟨header, payload⟩, typed, picked⟩ := Option.bind_eq_some_iff.mp picked
+    dsimp only at picked
+    split at picked
+    · cases picked
+      obtain ⟨id, lists, located⟩ := Laws.IL.mem_processChildren_found inside
+      have parentless := Laws.Admission.Scopes.membership_called (Laws.AdmissionRegistry.membership_of_admit wired.stage.admitted) listed lists located
+      have named := Laws.IL.element?_header located
+      cases Laws.Step.start?_some typed
+      have unmarked := Laws.AdmissionRegistry.calledUnstood_of_admit wired.stage.admitted listed (Laws.IL.element?_mem located) parentless
+        (by rw [show start.id = id from named]; exact lists)
+      unfold Program.startStands
+      rw [show start.id = id from named, located, Option.any_some, typed, Option.any_some]
+      exact unmarked
+    · cases picked
+
+theorem Wired.raises : Raises ctx Registry.propagationHooks where
+  mapped := by simp only [Registry.propagationHooks]
+  drops := by simp only [Registry.propagationHooks]
+  unmapped := by rw [wired.options]; rfl
+  uncalled := by rw [wired.options]; rfl
+  undetoured := by rw [wired.options]; rfl
+  contained := by unfold Feature.Propagation.propagatesFromHandler; rw [wired.options]; rfl
+  boundaries element boundary inside := by
+    unfold Feature.Propagation.boundariesOf at inside
+    cases found : (ctx.program.element? element).bind (·.envelope?) with
+    | none => rw [found] at inside; cases inside
+    | some envelope =>
+      rw [found] at inside
+      obtain ⟨host, located, has⟩ := Option.bind_eq_some_iff.mp found
+      have member := Laws.IL.element?_mem located
+      exact ⟨Laws.AdmissionRegistry.boundaryMarks_of_admit wired.stage.admitted member has _ inside, wired.silent ((wired.reads member).1 _ has _ inside)⟩
+  starts state occurrence start inside := by
+    unfold Feature.Propagation.eventSubProcesses Feature.Propagation.startsOf at inside
+    obtain ⟨child, among, made⟩ := List.mem_filterMap.mp inside
+    obtain ⟨⟨header, payload⟩, scope, made⟩ := Option.bind_eq_some_iff.mp made
+    obtain ⟨began, starts, rfl⟩ := Option.map_eq_some_iff.mp made
+    have member : child ∈ ctx.program.elements := by
+      rcases Laws.State.childrenOf_mem among with ⟨_, _, listed⟩ | ⟨_, listed⟩
+      · exact Laws.IL.mem_processChildren listed
+      · exact Laws.IL.mem_children listed
+    exact wired.silent ((wired.reads member).2.2 _ _ _ scope (wired.starts starts))
+
+omit wired in
+theorem signals_registered : Signals Registry.hooks Registry.subscriptionsHooks Registry.workHooks Registry.propagationHooks where
+  trigger := Laws.Registry.hooks_trigger
+  flow := Laws.Registry.subscriptionsHooks_standBefore
+  activities := Laws.Registry.hooks_triggerActivity
+  raise := by simp only [Registry.hooks]
+  written := Laws.Registry.hooks_written
+  remove := Laws.Registry.hooks_removeVariables
+
+theorem Wired.mute (event : ListenerEvent) (root : ScopeOccurrenceId) (s : State) : Registry.hooks.processListen ctx event root s = .ok s := by
+  have unheard := Laws.AdmissionRegistry.unheard_of_admit wired.stage.admitted
+  rw [Laws.Registry.hooks_processListen]
+  exact Laws.Listeners.processListen_silent unheard.1 unheard.2
+
+theorem Wired.begins : Begins ctx Registry.hooks Registry.workHooks where
+  openBegun := Laws.Registry.hooks_openBegun
+  evaluateRoot := Laws.Registry.hooks_evaluateRoot
+  arriveStart := Laws.Registry.hooks_arriveStart
+  enterActivity := Laws.Registry.hooks_enterActivity
+  openTimers := Laws.Registry.hooks_openTimers
+  behaveActivity := Laws.Registry.hooks_behaveActivity
+  openCalled := Laws.Registry.workHooks_openCalled
+  opensArms := Laws.Registry.hooks_opensArms
+  arriveGateway := Laws.Registry.hooks_arriveGateway
+  arriveLink := Laws.Registry.hooks_arriveLink
+  enterEvent := Laws.Registry.hooks_enterEvent
+  openCatch := Laws.Registry.hooks_openCatch
+  behaveCatch := Laws.Registry.hooks_behaveCatch
+  enterSubProcess := Laws.Registry.hooks_enterSubProcess
+  behaveSubProcess := Laws.Registry.hooks_behaveSubProcess
+  standBefore := Laws.Registry.hooks_standBefore
+  enterBody := Laws.Registry.hooks_enterBody
+  behaveBody := Laws.Registry.hooks_behaveBody
+  arriveThrow := Laws.Registry.hooks_arriveThrow
+  unheard := wired.mute
+
+theorem Wired.pipeline : Pipeline Registry.hooks ctx where
+  leave := Laws.Registry.hooks_leave
+  begun := Laws.Registry.hooks_evaluateBegun
+  taken := Laws.Registry.hooks_evaluateTaken
+  write := Laws.Registry.hooks_writeOutputs
+  completed := Laws.Registry.hooks_completed
+  outflow := Laws.Registry.hooks_outflow
+  instanceCompleted := Laws.Registry.hooks_instanceCompleted
+  instanceEnded := Laws.Registry.hooks_instanceEnded
+  handlerCompleted := Laws.Registry.hooks_handlerCompleted
+  handlerEnded := Laws.Registry.hooks_handlerEnded
+  silent _ _ _ _ := by rw [Laws.Registry.hooks_listen]; exact Laws.Listeners.listen_silent (Laws.AdmissionRegistry.silent_of_admit wired.stage.admitted)
+
+theorem Wired.idles : Idles ctx Registry.hooks Registry.workHooks where
+  scope := Laws.Registry.hooks_completeScope
+  call := Laws.Registry.hooks_completeCall
+  body := Laws.Registry.hooks_completeBody
+  unlistened process listed event root s t ran := by
+    rw [Laws.Registry.workHooks_calledListen] at ran
+    unfold Feature.Listeners.calledListen Feature.Listeners.listenProcess at ran
+    simp only [(Laws.AdmissionRegistry.unheard_of_admit wired.stage.admitted).2 process listed, List.filter_nil, Feature.Listeners.runAt] at ran
+    exact (Except.ok.inj ran).symm
+  untaken flow scope source s taken listened ran := by
+    rw [Laws.Registry.hooks_take, Laws.Listeners.take_silent (Laws.AdmissionRegistry.takeSilent_of_admit wired.stage.admitted)] at ran
+    cases ran; exact ⟨rfl, rfl⟩
+
+theorem Wired.concludes : Concludes Registry.hooks Proofs.Step.registeredWrites ctx where
+  uncalled _ _ _ ran := by
+    rw [Laws.Registry.hooks_cancelled] at ran
+    refine Laws.Listeners.cancelledEnds_silent (Laws.AdmissionRegistry.silent_of_admit wired.stage.admitted) (fun element process called => ?_) ran
+    obtain ⟨_, _, resolved⟩ := Laws.Registry.listenersHooks_calledProcess called
+    exact (Laws.AdmissionRegistry.unheard_of_admit wired.stage.admitted).2 _ (Laws.Work.calledProcess_mem resolved)
+  unheard _ _ _ _ ran := by rw [wired.mute] at ran; exact (Except.ok.inj ran).symm
+  framing := Proofs.Step.registered_framing
+
+theorem Wired.inputs : Inputs ctx Registry.hooks where
+  user := Laws.Registry.hooks_completeUserTask
+  update := Laws.Registry.hooks_updateUserTask
+  effect := Laws.Registry.hooks_effectResult
+  retry := Laws.Registry.hooks_retryIncident
+  retries := Laws.Registry.hooks_setJobRetries
+  cancel := Laws.Registry.hooks_cancelIncidentProcess
+  localValues := by rw [wired.options]; rfl
+  submission := by rw [wired.options]; rfl
+  failure := by rw [wired.options]; rfl
+  unmapped := by rw [wired.options]; rfl
+  unscripted id header payload found := by
+    have unscripted := (Laws.AdmissionRegistry.work_of_admit wired.stage.admitted wired.stage.invariant (activity_member found)).1
+    cases kind : payload.work with
+    | script work => exact absurd kind (unscripted work)
+    | _ => unfold Work.reader?; rfl
+  undefined id header payload found declared named := by
+    obtain ⟨work, service, named⟩ := Option.bind_eq_some_iff.mp named
+    have kind : payload.work = .service work := by
+      unfold Work.service? at service
+      split at service <;> simp_all
+    exact (Laws.AdmissionRegistry.work_of_admit wired.stage.admitted wired.stage.invariant (activity_member found)).2 work kind declared named
+  timeless element trigger found context atMs := by
+    obtain ⟨body, condition⟩ := (wired.condition found).2
+    rw [condition, wired.boolean, wired.boolean]
+
+theorem Wired.roots : Roots ctx Registry.hooks where
+  openRoot := Laws.Registry.hooks_openRoot
+  unarmed start stands child among id starts := by
+    cases conditional : conditionOf? ctx id with
+    | none => rfl
+    | some trigger =>
+      exfalso
+      obtain ⟨header, payload, triggered, scope, began, begins⟩ := starts
+      have rooted := stands
+      unfold Program.standingStart? at rooted
+      obtain ⟨own, rootStart⟩ := Option.isSome_iff_exists.mp rooted
+      obtain ⟨element, inside, picked⟩ := List.exists_of_findSome?_eq_some (Option.eq_some_of_filter_eq_some rootStart)
+      obtain ⟨⟨own, carried⟩, typed, picked⟩ := Option.bind_eq_some_iff.mp picked
+      dsimp only at picked
+      split at picked
+      case isFalse => cases picked
+      rename_i named
+      have shape := Laws.Step.start?_some typed
+      have named : element.header.id = start := by rw [shape]; exact beq_iff_eq.mp named
+      have placed := List.mem_filter.mp inside
+      simp only [Option.isNone_none, Bool.true_and, Bool.and_eq_true, beq_iff_eq, Bool.not_eq_true'] at placed
+      have subscribed : Kernel.subscription? ctx id = some triggered.1 := by
+        obtain ⟨event, below, called, under⟩ := Laws.Subscriptions.startEvent_under begins
+        have located : ctx.program.element? id = some event := called ▸ wired.admits.named event below
+        have around : ctx.program.element? header.id = some child := by
+          have self := wired.admits.named child (Laws.IL.mem_children among)
+          rwa [show child.header = header by rw [Laws.Step.scope?_some scope]; rfl] at self
+        have unhosted := wired.admits.unbound id (by rw [located]; rfl)
+        obtain ⟨⟨own, carried⟩, starting, parent⟩ := Option.bind_eq_some_iff.mp under
+        have uncaught : event.event? = none := by rw [Laws.Step.start?_some starting]; rfl
+        unfold Kernel.subscription?
+        simp only [unhosted, located, Option.bind_some, uncaught, Option.bind_none, starting, show own.parent = some header.id from parent, around, scope,
+          began, Option.map_some]
+        rfl
+      refine Laws.AdmissionRegistry.unarmed_of_admit wired.stage.admitted wired.stage.invariant placed.1 (by unfold Laws.Flow.DefersArming; rw [named]; exact stands)
+        (.enters child) (.root ⟨by rw [typed]; rfl, placed.2.1, placed.2.2⟩ (subscription := triggered.1) ?_ ⟨header, payload, scope, wired.starts began⟩ ?_)
+      · unfold Program.siblings
+        rw [placed.2.1]
+        have none_ : ctx.program.processes.find? (·.children.contains element.header.id) = none := by
+          have out := placed.2.2
+          unfold Program.inCalledProcess at out
+          rw [List.find?_eq_none]; exact fun process listed holds => by
+            rw [List.any_eq_false] at out; exact out process listed holds
+        rw [none_]; exact among
+      · unfold Laws.Flow.Conditional
+        rw [conditionOf?, subscribed, Option.bind_some] at conditional
+        rw [conditional]; rfl
+
+omit wired in
+theorem lawful : Lawful ctx Laws.State.Settled where
+  work := Proofs.Step.registeredOps_wellFormed.work _
+  scopes := Proofs.Step.registeredOps_wellFormed.scopes _
+  flow := Proofs.Step.registeredOps_wellFormed.flow _
+  join := Proofs.Step.registeredOps_wellFormed.join _
+  ends formed settled := endable_of formed settled.1 settled.2.1
+  starts := Proofs.Step.registeredOps_wellFormed.starts _
+  propagation := Proofs.Step.registeredOps_wellFormed.propagation _
+  multi := (Proofs.Step.registeredOps_wellFormed.multiInstance _).toMultiInstanceOps
+
+theorem Wired.plain : Proofs.Concurrency.Absence.Plain ctx.program :=
+  Proofs.Concurrency.Absence.plain_of wired.stage.uncompensated (by rw [wired.options]; intro same; cases same)
+
+theorem Wired.nested : Laws.IL.ILNested ctx.program :=
+  Laws.AdmissionRegistry.ilNested_of_admit wired.stage.admitted fun _ => Laws.Step.activity?_scope?
+
+/-- **The walk's premises hold of the registered hooks and every program of stage one.** -/
+theorem Wired.lane : Lane ctx Proofs.Concurrency.Absence.Held .free Registry.hooks Proofs.Step.registeredWrites Registry.workHooks Registry.subscriptionsHooks
+    Registry.propagationHooks Laws.State.Settled where
+  implies _ _ held := held.1
+  phases := Proofs.Concurrency.Absence.absent_phases.toClosurePhases.toBodyPhases
+  pipes := Proofs.Concurrency.Absence.absent_pipeline Proofs.Step.pipelinePhases
+  contract := Proofs.Concurrency.Absence.absent_contract
+  pipeline := wired.pipeline
+  begins := wired.begins
+  signals := signals_registered
+  admits := wired.admits
+  raises := wired.raises
+  laws := lawful
+  unheld _ held scope := Proofs.Concurrency.Absence.no_holder held.1 (held.2 wired.plain) scope
+
+end Wiring
+
+/-! ## Every committed input of every program of stage one -/
+
+section Final
+
+open Kernel.Laws.AdmissionRegistry (StageOne)
+
+/-- Two contexts one program's inputs run in look up the same conditions. -/
+theorem Wired.sameCondition {ctx' : Ctx} (wired : Wired ctx) (wired' : Wired ctx') (same : ctx'.program = ctx.program) (id : ElementId) :
+    conditionOf? ctx' id = conditionOf? ctx id := by
+  unfold conditionOf? Kernel.subscription?
+  rw [same, wired'.eventStart, wired.eventStart]
+
+theorem sorts_across {ctx' : Ctx} (program : ctx'.program = ctx.program) (starts : ctx'.eventStart = ctx.eventStart)
+    (quiet : allSignals s = []) (sorts : Sorts ctx s) : Sorts ctx' s where
+  signals signal inside := by rw [quiet] at inside; cases inside
+  stood item inside detail job reruns := by
+    unfold Terminates; rw [program]; exact sorts.stood item inside detail job reruns
+  undeferred := sorts.undeferred
+  starts item inside site := by
+    obtain ⟨child, member, header, payload, triggered, scope, began, begins⟩ := sorts.starts item inside site
+    exact ⟨child, program ▸ member, header, payload, triggered, scope, by rw [starts]; exact began, by unfold startEvent? at begins ⊢; rw [program]; exact begins⟩
+  single := sorts.single
+  unhung := sorts.unhung
+  lasting := sorts.lasting
+
+/-- **What one input hands on, the next one takes in its own context**: a committed state queues nothing, so its conditions are accurate, and
+an admitted condition reads variables alone, whoever issues the input that reads it. -/
+theorem Handed.across {ctx' : Ctx} (wired : Wired ctx) (wired' : Wired ctx') (same : ctx'.program = ctx.program) (handed : Handed ctx s) :
+    Handed ctx' s := by
+  have quiet : allSignals s = [] := by
+    simp only [allSignals, handed.committed.unsignalled, handed.unbatched]; rfl
+  refine ⟨fun running item inside trigger condition => .inl ?_, sorts_across same (by rw [wired.eventStart, wired'.eventStart]) quiet handed.sorts,
+    same ▸ handed.beside, handed.committed, handed.unbatched, same ▸ handed.rested⟩
+  have condition : conditionOf? ctx item.element = some trigger := by rw [← wired.sameCondition wired' same]; exact condition
+  rcases (handed.settled running).quiet quiet item inside trigger condition with other | ⟨detail, value, kind, last, reads⟩
+  · exact .inl other
+  refine .inr ⟨detail, value, kind, last, ?_⟩
+  obtain ⟨body, simple⟩ := (wired.condition condition).2
+  unfold predicateHolds at reads ⊢
+  rw [simple, wired.boolean] at reads
+  rw [simple, wired'.boolean, same]
+  exact reads
+
+/-- **Between inputs**: what `s` holds for whichever input of `program` comes next. -/
+def Rested (program : Program) (s : State) : Prop := ∀ ctx, Wired ctx → ctx.program = program → Handed ctx s
+
+theorem Handed.rests (wired : Wired ctx) (handed : Handed ctx s) : Rested ctx.program s := fun _ wired' same => handed.across wired wired' same
+
+/-- An input's closure runs every unit in the one context the input fixes (`Laws.Step.settleCtx_orderInvariant`). -/
+theorem input_context {program : Program} (stage : StageOne program) (before : Option State) (input : Input) (log : Step.RunLog) (state : State) :
+    Step.settleCtx (Laws.Step.inputCtx Registry.hooks program before input) log state = Laws.Step.inputCtx Registry.hooks program before input := by
+  rw [Laws.Step.inputCtx_orderInvariant stage.invariant]
+  exact Laws.Step.settleCtx_orderInvariant stage.invariant
+
+/-- **Q3, over the interpreter**: a start of a program of stage one, and every input that commits from what the last one left, leaves every open
+condition of a running instance accurate, with everything the next input reads. -/
+theorem step_rests {program : Program} (stage : StageOne program) {before : Option State} {input : Input} {after : State}
+    (entry : ∀ state, before = some state → Rested program state) (ran : Step.step Registry.hooks program before input = .ok after) :
+    Rested program after := by
+  rcases Laws.Step.step_ok ran with ⟨payload, rfl, rfl, started⟩ | ⟨running, transition, runs, ran⟩
+  · obtain ⟨start, initial, moved, settled, clocked, stepped, settling, made, -⟩ := started.ran
+    have wired := wired_input stage (before := none) (input := .start payload)
+    have handed := wired.lane.starts_handed wired.idles wired.concludes wired.plain wired.nested (input_context stage none _) wired.roots clocked stepped settling made
+    rw [← Laws.Step.inputCtx_program (hooks := Registry.hooks) (program := program) (before := none) (input := .start payload)]
+    exact handed.rests wired
+  · have wired := wired_input stage (before := before) (input := input)
+    obtain ⟨state, _, _, _, present, -⟩ := Laws.Step.onRunning_ok ran
+    subst present
+    have handed := wired.lane.takes wired.idles wired.concludes wired.plain wired.nested (input_context stage _ _) wired.inputs
+      (entry state rfl _ wired Laws.Step.inputCtx_program) runs ran
+    rw [← Laws.Step.inputCtx_program (hooks := Registry.hooks) (program := program) (before := some state) (input := input)]
+    exact handed.rests wired
+
+/-- A state some run of `program` commits. -/
+inductive Commits (program : Program) : State → Prop where
+  | start {input : Input} {after : State} : Step.step Registry.hooks program none input = .ok after → Commits program after
+  | input {before after : State} {input : Input} : Commits program before → Step.step Registry.hooks program (some before) input = .ok after →
+      Commits program after
+
+/-- **Every state a run of a program of stage one commits hands on what the next input reads.** -/
+theorem commits_rest {program : Program} (stage : StageOne program) (commits : Commits program s) : Rested program s := by
+  induction commits with
+  | start ran => exact step_rests stage (fun _ none_ => by cases none_) ran
+  | input _ ran ih => exact step_rests stage (fun _ present => by cases present; exact ih) ran
+
+/-- **Every condition a committed running instance leaves open is accurate**, read by any later input. -/
+theorem commits_accurate {program : Program} (stage : StageOne program) (commits : Commits program s) (running : s.status = .running)
+    {ctx : Ctx} (wired : Wired ctx) (same : ctx.program = program) :
+    ∀ item ∈ itemList s.openItems, ∀ trigger, itemCondition? ctx item = some trigger → Accurate ctx s item trigger := by
+  have handed := commits_rest stage commits ctx wired same
+  exact (handed.settled running).quiet (by simp only [allSignals, handed.committed.unsignalled, handed.unbatched]; rfl)
+
+open Kernel.Proofs.Concurrency (Metered.MReaches Metered.Metered Metered.Action Schedules.general) in
+/-- **Q3, along every schedule**: from the micro-step that takes an input on a committed instance, whatever unit runs next and in whatever order,
+every open condition is accurate or excused at every point. -/
+theorem input_schedules {program : Program} (stage : StageOne program) {before start moved : State} {input : Input} {transition : State → Outcome}
+    {at? : Option Nat} {cause : Cause} (commits : Commits program before) (running : before.status = .running)
+    (runs : Laws.Step.RunsTransition Registry.hooks (Laws.Step.inputCtx Registry.hooks program (some before) input) transition)
+    (clocked : Step.advanceClock at? (reset before) = .ok start)
+    (stepped : Step.microStep Registry.hooks (Laws.Step.inputCtx Registry.hooks program (some before) input) (.ofRoot .input) cause none State.root
+      transition start = .ok moved)
+    {m m' : Metered.Metered} {trace : List Metered.Action} (first : m.state = moved)
+    (reach : Metered.MReaches Registry.hooks (Schedules.general (Laws.Step.inputCtx Registry.hooks program (some before) input)) m trace m') :
+    Settled (Laws.Step.inputCtx Registry.hooks program (some before) input) m'.state := by
+  have wired := wired_input stage (before := some before) (input := input)
+  have opened := wired.lane.enters wired.concludes wired.plain wired.nested wired.inputs
+    (commits_rest stage commits _ wired Laws.Step.inputCtx_program) running runs clocked stepped
+  exact (wired.lane.schedules wired.idles wired.concludes Proofs.Concurrency.Absence.absent_complete
+    Proofs.Concurrency.Absence.absent_phases.toClosurePhases (beside_extras wired.plain wired.nested) reach (first ▸ opened)).1.2.settled
+
+open Kernel.Proofs.Concurrency (Metered.MReaches Metered.Metered Metered.Action Schedules.general) in
+/-- The same from the micro-step that begins an instance. -/
+theorem start_schedules {program : Program} (stage : StageOne program) {payload : StartInput} {variables : List (String × Value)} {element : ElementId}
+    {start moved : State}
+    (clocked : Step.advanceClock payload.atMs ((State.initial payload.instanceId variables payload.businessKey).queueBatch (.ofRoot .seed)) = .ok start)
+    (stepped : Step.microStep Registry.hooks (Laws.Step.inputCtx Registry.hooks program none (.start payload)) (.ofRoot .input) (.input .start) (some element)
+      State.root (Step.beginRoot Registry.hooks (Laws.Step.inputCtx Registry.hooks program none (.start payload)) element payload.trigger) start = .ok moved)
+    {m m' : Metered.Metered} {trace : List Metered.Action} (first : m.state = moved)
+    (reach : Metered.MReaches Registry.hooks (Schedules.general (Laws.Step.inputCtx Registry.hooks program none (.start payload))) m trace m') :
+    Settled (Laws.Step.inputCtx Registry.hooks program none (.start payload)) m'.state := by
+  have wired := wired_input stage (before := none) (input := .start payload)
+  have opened := wired.lane.enters_start wired.concludes wired.plain wired.roots clocked stepped
+  exact (wired.lane.schedules wired.idles wired.concludes Proofs.Concurrency.Absence.absent_complete
+    Proofs.Concurrency.Absence.absent_phases.toClosurePhases (beside_extras wired.plain wired.nested) reach (first ▸ opened)).1.2.settled
+
+end Final
 
 end K5bAccuracy
 
@@ -11249,3 +11798,8 @@ end K5bAccuracy
 #print axioms K5bAccuracy.Handed.opened
 #print axioms K5bAccuracy.Lane.takes
 #print axioms K5bAccuracy.Lane.starts_handed
+#print axioms K5bAccuracy.step_rests
+#print axioms K5bAccuracy.commits_accurate
+#print axioms K5bAccuracy.input_schedules
+#print axioms K5bAccuracy.start_schedules
+#print axioms K5bAccuracy.Wired.lane
