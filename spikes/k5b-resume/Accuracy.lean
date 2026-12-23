@@ -1437,15 +1437,16 @@ theorem offerBeside_settles (edge : ctx.program.options.conditionalRetrigger = .
       · exact .inl (now (.inr ⟨unskipped, offered⟩))
       · exact .inr ⟨(blind item _).trans unskipped, one, inside, moved.offers one _ offered⟩
 
-/-- **A stage's offer in the lane**: offering every write not yet offered, but to the items the begin evaluates itself,
-leaves only those and the withdrawn ones other than accurate. -/
-theorem Upkept.offers (edge : ctx.program.options.conditionalRetrigger = .edge) {skip : OpenItem → Bool}
+/-- **A stage's offer in the lane**, whatever it offers (a caught raise's begin and completion offer what the raise carried too): but for
+the items the begin evaluates itself and the withdrawn ones, an item is accurate or still owed a write not among those offered. -/
+theorem Upkept.offersAny (edge : ctx.program.options.conditionalRetrigger = .edge) {skip : OpenItem → Bool}
     {doomed : State → OpenItem → Prop} (blind : ∀ item kind, skip { item with kind } = skip item)
     (kept : Upkept ctx (skip · = true) doomed s) (formed : WellFormed ctx.program s) {fired : List OpenItem}
-    (ran : offerBeside skip ctx (s.writes.drop s.draft.offered) s = .ok (t, fired))
+    {writes : List WriteEvent} (ran : offerBeside skip ctx writes s = .ok (t, fired))
     (still : ∀ item kind, doomed s item → doomed t { item with kind }) :
     ∀ item ∈ itemList t.openItems, ∀ trigger, itemCondition? ctx item = some trigger →
-      Accurate ctx t item trigger ∨ skip item = true ∨ doomed t item := by
+      Accurate ctx t item trigger ∨ (∃ write ∈ s.writes.drop s.draft.offered, write ∉ writes ∧ offer ctx t write item = some (item, trigger)) ∨
+        skip item = true ∨ doomed t item := by
   obtain ⟨formed', moved, settles⟩ := offerBeside_settles edge blind _ formed ran
   intro after inside trigger condition
   obtain ⟨id, at_⟩ := mem_itemList.mp inside
@@ -1456,13 +1457,27 @@ theorem Upkept.offers (edge : ctx.program.options.conditionalRetrigger = .edge) 
   obtain rfl := formed.distinct.items _ _ stored
   have settled := fun how => (settles item trigger stored condition how).2 item.id _ trigger (by simp) at_ condition
   cases skipped : skip item with
-  | true => exact .inr (.inl ((blind item _).trans skipped))
+  | true => exact .inr (.inr (.inl ((blind item _).trans skipped)))
   | false =>
-    rcases kept.2 item (mem_itemList.mpr ⟨_, stored⟩) trigger condition with accurate | owed | awaited | doom
+    rcases kept.2 item (mem_itemList.mpr ⟨_, stored⟩) trigger condition with accurate | ⟨write, waits, to⟩ | awaited | doom
     · exact .inl (settled (.inl accurate))
-    · exact .inl (settled (.inr ⟨skipped, owed⟩))
+    · by_cases among : write ∈ writes
+      · exact .inl (settled (.inr ⟨skipped, write, among, to⟩))
+      · exact .inr (.inl ⟨write, waits, among, moved.offers write _ to⟩)
     · rw [skipped] at awaited; cases awaited
-    · exact .inr (.inr (still item _ doom))
+    · exact .inr (.inr (.inr (still item _ doom)))
+
+/-- Where the offer covers every write not yet offered, none is left owed. -/
+theorem Upkept.offers (edge : ctx.program.options.conditionalRetrigger = .edge) {skip : OpenItem → Bool}
+    {doomed : State → OpenItem → Prop} (blind : ∀ item kind, skip { item with kind } = skip item)
+    (kept : Upkept ctx (skip · = true) doomed s) (formed : WellFormed ctx.program s) {fired : List OpenItem}
+    {writes : List WriteEvent} (covers : ∀ write ∈ s.writes.drop s.draft.offered, write ∈ writes)
+    (ran : offerBeside skip ctx writes s = .ok (t, fired))
+    (still : ∀ item kind, doomed s item → doomed t { item with kind }) :
+    ∀ item ∈ itemList t.openItems, ∀ trigger, itemCondition? ctx item = some trigger →
+      Accurate ctx t item trigger ∨ skip item = true ∨ doomed t item := fun item inside trigger condition =>
+  (kept.offersAny edge blind formed ran still item inside trigger condition).imp_right fun rest => rest.resolve_left
+    fun ⟨write, waits, apart, _⟩ => apart (covers write waits)
 
 /-- What a begin's offer skips reads no item's kind. -/
 theorem opensItem_blind (host : Occurrence) (opened : Option ScopeOccurrenceId) (item : OpenItem) (kind : OpenKind) :
@@ -2113,7 +2128,8 @@ theorem begun_settles (edge : ctx.program.options.conditionalRetrigger = .edge) 
     (kept : Upkept ctx (opensItem host opened · = true) doomed s) (formed : WellFormed ctx.program s)
     (attached : ∀ item ∈ itemList s.openItems, (itemCondition? ctx item).isSome = true → item.attachedTo = some host.id → boundaries = true)
     (starts : ∀ scope, opened = some scope → Listed ctx s scope)
-    (ran : evaluateBegun ctx host boundaries opened (s.writes.drop s.draft.offered) s = .ok (t, interrupted))
+    {writes : List WriteEvent} (covers : ∀ write ∈ s.writes.drop s.draft.offered, write ∈ writes)
+    (ran : evaluateBegun ctx host boundaries opened writes s = .ok (t, interrupted))
     (still : ∀ item kind, doomed s item → doomed t { item with kind }) :
     Rekinds s t ∧ ∀ item ∈ itemList t.openItems, ∀ trigger, itemCondition? ctx item = some trigger →
       Accurate ctx t item trigger ∨ doomed t item ∨
@@ -2131,7 +2147,7 @@ theorem begun_settles (edge : ctx.program.options.conditionalRetrigger = .edge) 
     cases ran
     obtain ⟨f, inWrote, interrupts_⟩ := List.any_eq_true.mp struck
     refine ⟨moved, fun item inside trigger condition => ?_⟩
-    rcases kept.offers edge (opensItem_blind host opened) formed offered still item inside trigger condition with fine | skipped | doom
+    rcases kept.offers edge (opensItem_blind host opened) formed covers offered still item inside trigger condition with fine | skipped | doom
     · exact .inl fine
     · exact .inr (.inr ⟨skipped, .inl ⟨f, launched f inWrote, interrupts_⟩⟩)
     · exact .inr (.inl doom)
@@ -2241,7 +2257,7 @@ theorem begun_settles (edge : ctx.program.options.conditionalRetrigger = .edge) 
   rw [stored, Option.map_some] at atMid
   have insideMid : { item with kind := middle item } ∈ itemList mid.openItems := mem_itemList.mpr ⟨_, atMid⟩
   have settled : Accurate ctx s item trigger ∨ (opensItem host opened item = false ∧
-      ∃ write ∈ s.writes.drop s.draft.offered, offer ctx s write item = some (item, trigger)) → Accurate ctx _ { item with kind } trigger :=
+      ∃ write ∈ writes, offer ctx s write item = some (item, trigger)) → Accurate ctx _ { item with kind } trigger :=
     fun how => finally_ (read := { item with kind := middle item }) atMid rfl condition
       (.inl ((settles item trigger stored condition how).2 item.id _ trigger (decide_eq_true rfl) atMid condition))
   cases skipped : opensItem host opened item with
@@ -2253,7 +2269,8 @@ theorem begun_settles (edge : ctx.program.options.conditionalRetrigger = .edge) 
   | false =>
     rcases kept.2 item (mem_itemList.mpr ⟨_, stored⟩) trigger condition with accurate | owed | awaited | doom
     · exact .inl (settled (.inl accurate))
-    · exact .inl (settled (.inr ⟨skipped, owed⟩))
+    · obtain ⟨write, waits, to⟩ := owed
+      exact .inl (settled (.inr ⟨skipped, write, covers write waits, to⟩))
     · rw [skipped] at awaited; cases awaited
     · exact .inr (.inl (still item _ doom))
 
@@ -2923,18 +2940,19 @@ theorem begun_upkept (edge : ctx.program.options.conditionalRetrigger = .edge) {
     (attached : ∀ item ∈ itemList s.openItems, (itemCondition? ctx item).isSome = true → item.attachedTo = some host.id → boundaries = true)
     (starts : ∀ scope, opened = some scope → Listed ctx s scope)
     (caught : ∀ item ∈ itemList s.openItems, item.id.occurrence = host.id → opened = none)
-    (ran : evaluateBegun ctx host boundaries opened (s.writes.drop s.draft.offered) s = .ok (t, interrupted)) :
+    {writes : List WriteEvent} (covers : ∀ write ∈ s.writes.drop s.draft.offered, write ∈ writes)
+    (ran : evaluateBegun ctx host boundaries opened writes s = .ok (t, interrupted)) :
     Rekinds s t ∧ ∀ item ∈ itemList t.openItems, ∀ trigger, itemCondition? ctx item = some trigger →
       Accurate ctx t item trigger ∨ Excused ctx t item ∨ (item.id.occurrence = host.id ∧ interrupted = false) := by
-  have same : Rekinds s t := (begun_settles edge (doomed := fun _ _ => True)
+  have same : Rekinds s t := (begun_settles edge (covers := covers) (doomed := fun _ _ => True)
     ⟨kept.1, fun item inside trigger condition => (kept.2 item inside trigger condition).imp_right fun h => h.imp_right fun h => h.imp_right fun _ => trivial⟩
-    formed attached starts ran fun _ _ _ => trivial).1
+    formed attached starts (ran := ran) fun _ _ _ => trivial).1
   refine ⟨same, fun item inside trigger condition => ?_⟩
   have stored : t.openItems[item.id]? = some item := by
     obtain ⟨_, at_⟩ := mem_itemList.mp inside
     obtain rfl := formed'.distinct.items _ _ at_
     exact at_
-  rcases (begun_settles edge kept formed attached starts ran fun _ kind doom => doom.moved same kind).2 item inside trigger condition with
+  rcases (begun_settles edge kept formed attached starts covers ran fun _ kind doom => doom.moved same kind).2 item inside trigger condition with
     fine | doom | ⟨opens, ⟨f, launched, interrupts_⟩ | ⟨own, struck⟩⟩
   · exact .inl fine
   · exact .inr (.inl doom)
@@ -3157,7 +3175,8 @@ theorem fired_leaves {g : OpenItem} {fired : Fired} (formed : WellFormed ctx.pro
 doomed after it. -/
 theorem taken_upkept (edge : ctx.program.options.conditionalRetrigger = .edge) {scope : ScopeOccurrenceId} {interrupted : Bool}
     (kept : Upkept ctx (fun _ => False) (Excused ctx) s) (formed : WellFormed ctx.program s)
-    (ran : evaluateTaken ctx scope (s.writes.drop s.draft.offered) s = .ok (t, interrupted)) :
+    {writes : List WriteEvent} (covers : ∀ write ∈ s.writes.drop s.draft.offered, write ∈ writes)
+    (ran : evaluateTaken ctx scope writes s = .ok (t, interrupted)) :
     Rekinds s t ∧ ∀ item ∈ itemList t.openItems, ∀ trigger, itemCondition? ctx item = some trigger →
       Accurate ctx t item trigger ∨ Excused ctx t item := by
   unfold evaluateTaken at ran
@@ -3167,7 +3186,7 @@ theorem taken_upkept (edge : ctx.program.options.conditionalRetrigger = .edge) {
   refine ⟨moved, fun item inside trigger condition => ?_⟩
   have bare : Upkept ctx (fun item => (fun _ : OpenItem => false) item = true) (Excused ctx) s :=
     ⟨kept.1, fun item inside trigger condition => (kept.2 item inside trigger condition).imp_right fun h => h.imp_right fun h => h.imp_left False.elim⟩
-  exact (bare.offers edge (fun _ _ => rfl) formed offered (fun _ kind doom => doom.moved moved kind) item inside trigger condition).imp_right
+  exact (bare.offers edge (fun _ _ => rfl) formed covers offered (fun _ kind doom => doom.moved moved kind) item inside trigger condition).imp_right
     fun h => h.resolve_left (by simp)
 
 /-- **The instance's own start opens what `Listed` says**: a new instance has no open item, and what its trigger carried is
@@ -6015,6 +6034,7 @@ end K5bAccuracy
 #print axioms K5bAccuracy.Upkept.leaves
 #print axioms K5bAccuracy.evaluateItems_settle
 #print axioms K5bAccuracy.begun_settles
+#print axioms K5bAccuracy.Upkept.offersAny
 #print axioms K5bAccuracy.root_settles
 #print axioms K5bAccuracy.catch_settles
 #print axioms K5bAccuracy.interrupted_struck
