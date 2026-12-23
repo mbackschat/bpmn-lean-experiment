@@ -193,4 +193,87 @@ theorem step_opening {hooks : Hooks} {program : Program} {before : Option State}
       (input := .effectResult data)).trans ?_
     rw [named]; unfold inputOpening transitionOf; cases before <;> rfl
 
+/-- What a committed opening is made of: a start's begin on the fresh instance, or a running instance's transition. -/
+inductive Opened (hooks : Hooks) (program : Program) : Option State → Input → State → State → Prop where
+  | start {payload : StartInput} {fired : List ElementId} {element : ElementId} {clocked start : State} :
+      admittedStartsFired hooks (inputCtx hooks program none (.start payload)) payload = .ok fired →
+      chooseStart payload.startEvent fired = .ok element →
+      advanceClock payload.atMs ((State.initial payload.instanceId (startVariables program payload) payload.businessKey).queueBatch
+        (.ofRoot .seed)) = .ok clocked →
+      microStep hooks (inputCtx hooks program none (.start payload)) (.ofRoot .input) (.input .start) (some element) State.root
+        (beginRoot hooks (inputCtx hooks program none (.start payload)) element payload.trigger) clocked = .ok start →
+      Opened hooks program none (.start payload) clocked start
+  | running {before clocked start : State} {input : Input} {transition : State → Outcome} : before.status = .running →
+      RunsTransition hooks (inputCtx hooks program (some before) input) transition →
+      advanceClock (inputHead input).2.1 (refreshed before) = .ok clocked →
+      microStep hooks (inputCtx hooks program (some before) input) (.ofRoot .input) (.input (inputHead input).1) none State.root
+        transition clocked = .ok start →
+      Opened hooks program (some before) input clocked start
+
+/-- The transition of an input is one a committed input runs. -/
+theorem transitionOf_runs {hooks : Hooks} {ctx : Ctx} {input : Input} {transition : State → Outcome}
+    (named : transitionOf hooks ctx input = some transition) : RunsTransition hooks ctx transition := by
+  unfold transitionOf at named
+  cases input with
+  | start | cancelInstance => cases named
+  | command data => cases named; exact .inl ⟨data, rfl⟩
+  | effectResult data => cases named; exact .inr (.inl ⟨data, rfl⟩)
+  | deliver data =>
+    cases named
+    refine .inr (.inr (.inr fun state after ran => ?_))
+    obtain ⟨⟨item, fired⟩, picked, ran⟩ := bind_ok ran
+    exact ⟨item, fired, .inr ⟨data, picked⟩, ran⟩
+  | timerFire data =>
+    cases named
+    refine .inr (.inr (.inr fun state after ran => ?_))
+    dsimp only at ran
+    split at ran
+    · cases ran
+    · rename_i item found
+      rw [timerItem?_eq] at found
+      exact ⟨item, _, .inl (item?_orElse3_mem found), ran⟩
+
+theorem runningOpening_ok {hooks : Hooks} {ctx : Ctx} {input : Input} {transition : State → Outcome} {before clocked start : State}
+    (opened : runningOpening hooks ctx input transition before = .ok (clocked, start)) : before.status = .running ∧
+      advanceClock (inputHead input).2.1 (refreshed before) = .ok clocked ∧
+      microStep hooks ctx (.ofRoot .input) (.input (inputHead input).1) none State.root transition clocked = .ok start := by
+  unfold runningOpening at opened
+  split at opened
+  · cases opened
+  · rename_i running
+    obtain ⟨first, advanced, opened⟩ := bind_ok opened
+    obtain ⟨_, _, opened⟩ := bind_ok opened
+    obtain ⟨moved, stepped, opened⟩ := bind_ok opened
+    cases opened
+    exact ⟨by simpa using running, advanced, stepped⟩
+
+theorem inputOpening_ok {hooks : Hooks} {program : Program} {before : Option State} {input : Input} {clocked start : State}
+    (opened : inputOpening hooks program before input = .ok (clocked, start)) : Opened hooks program before input clocked start := by
+  have run : ∀ {state transition}, transitionOf hooks (inputCtx hooks program (some state) input) input = some transition →
+      runningOpening hooks (inputCtx hooks program (some state) input) input transition state = .ok (clocked, start) →
+      Opened hooks program (some state) input clocked start := fun named opened => by
+    obtain ⟨running, advanced, stepped⟩ := runningOpening_ok opened
+    exact .running running (transitionOf_runs named) advanced stepped
+  unfold inputOpening at opened
+  cases input with
+  | start payload =>
+    cases before with
+    | some => cases opened
+    | none =>
+      obtain ⟨fired, admitted, opened⟩ := bind_ok opened
+      obtain ⟨element, chosen, opened⟩ := bind_ok opened
+      obtain ⟨first, advanced, opened⟩ := bind_ok opened
+      obtain ⟨_, _, opened⟩ := bind_ok opened
+      obtain ⟨moved, stepped, opened⟩ := bind_ok opened
+      cases opened
+      exact .start admitted chosen advanced stepped
+  | cancelInstance data =>
+    obtain ⟨failure, refused⟩ := cancelInstance_refused data
+    simp only [refused, Except.bind] at opened
+    cases opened
+  | command | deliver | timerFire | effectResult =>
+    cases before with
+    | none => cases opened
+    | some => exact run rfl opened
+
 end Kernel.Laws.Step
