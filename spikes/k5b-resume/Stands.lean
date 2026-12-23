@@ -1094,6 +1094,160 @@ theorem falling_moves {m m' : Metered.Metered} {a : Metered.Action} {k : UnitKey
       obtain ⟨unit, reads, found, same⟩ := due other named
       exact more ⟨unit, _, found, same, other, reads, rfl⟩
 
+/-- **The unit of a begin that is queued alone.** Where all it queues are firings, they withdraw what its writes left stale, and its batch falls; where it queues
+anything else, it leaves nothing stale. -/
+theorem loading_moves {m m' : Metered.Metered} {a : Metered.Action} (carried : Carried ctx m.state) (loading : Loading ctx m)
+    (move : Metered.Moves Registry.hooks (Schedules.general ctx) m a m') : Stage ctx m' := by
+  letI : Waits := calm
+  obtain ⟨at_, request, there, ungrouped, alone⟩ := loading.alone
+  have offers := fun idle => offered (s := m.state) (d := m.draining) (idle := idle) (k := batchOf at_) (fun found => by rw [alone found]; exact ungrouped)
+    (.inr fun found => by rw [alone found]) there rfl
+  cases move with
+  | join running next spends ran =>
+    rcases next with later | ⟨-, rest, -⟩
+    · rw [loading.round] at later; cases later
+    · exact absurd rest (offers _).1
+  | @unit e key after running empty picked spends ran =>
+    obtain ⟨unit, next, rfl, queued, -, -⟩ := (offers _).2 _ picked
+    obtain rfl := alone queued
+    cases there.symm.trans queued
+    obtain ⟨rfl, stepped⟩ := Laws.Step.runEnabled_signal ran
+    have opened := Laws.Step.microStep_ok stepped
+    obtain ⟨next, mid, dispatched, absorbed, concluded⟩ := opened.2.2
+    have facts := Proofs.State.stateFacts
+    have closing := Proofs.Concurrency.Absence.absent_phases.toClosurePhases
+    have formed : WellFormed ctx.program m.state := carried.1.1.1
+    have enters := closing.enterUnit _ _ _ carried.1.1 opened.1 opened.2.1 carried.1.2
+    have framed : Laws.Step.Framed WellFormed { m.state with issuing := key, issueNext := 0 } ctx.program { m.state with issuing := key, issueNext := 0 } :=
+      ⟨Proofs.Step.registered_framing.phases.enterUnit _ _ _ formed opened.1 opened.2.1 carried.1.2, ⟨rfl, rfl⟩, .refl _, .refl _, .refl _⟩
+    have pipeline := Proofs.Concurrency.Absence.absent_complete
+    have batches := (@Rests.batches (.only (fun _ => False) True) _ _ loading.rests).1
+    have standing := ((keep_extras wired.plain wired.nested).stands _ carried.2 batches).enters key 0
+    have quiet : allSignals { m.state with queuedSignals := m.state.queuedSignals.erase key, issuing := key, issueNext := 0 } = [] := by
+      refine List.eq_nil_iff_forall_not_mem.mpr fun signal inside => ?_
+      rcases List.mem_append.mp inside with keyed | batch
+      · obtain ⟨other, found⟩ := mem_values.mp keyed
+        exact (erased.mp found).2 (alone (erased.mp found).1)
+      · change signal ∈ m.state.batchSignals at batch; rw [batches] at batch; cases batch
+    have rested : ∀ mode : Waits, ((∀ signal ∈ allSignals next, Shot signal) → mode.carries) → @Rests mode ctx after := fun mode carries => by
+      have lane := @Wired.lane _ mode wired
+      have settled : @Settled mode ctx { m.state with issuing := key, issueNext := 0 } :=
+        Settled.mode (one := .only (fun _ => False) True) (fun _ _ none_ _ => none_.elim)
+          (@Settled.same _ _ _ (.only (fun _ => False) True) (@Rests.settled (.only (fun _ => False) True) _ _ loading.rests) rfl rfl rfl rfl rfl fun _ inside => inside)
+      have sorts := @Rests.sorts (.only (fun _ => False) True) _ _ loading.rests
+      have sorted : @Sorts mode ctx { m.state with queuedSignals := m.state.queuedSignals.erase key, issuing := key, issueNext := 0 } :=
+        Sorts.mode (one := .only (fun _ => False) True) (fun signal inside => by rw [quiet] at inside; cases inside)
+          (@Sorts.taken _ _ _ (.only (fun _ => False) True) sorts (allSignals_unqueue (s := m.state)) (fun _ inside => inside) rfl (fun _ inside => inside) (.of rfl) rfl)
+      refine @Lane.unit _ { m.state with queuedSignals := m.state.queuedSignals.erase key } mode _ _ _ _ _ _ _ _ lane wired.concludes _ _ _ _ _ _ _ formed rfl
+        (fun left made => ⟨Laws.Step.signal_keeps lane.contract lane.phases facts pipeline enters rfl queued made,
+          Laws.Step.signal_keeps (pick := .free) (Proofs.Step.registered_framing.contract _) (Proofs.Step.registered_framing.body _) facts
+            (Proofs.Step.registered_framing.pipeline _) framed rfl queued made, ?_⟩) stepped
+      cases dispatched.symm.trans made
+      refine @Lane.signal _ _ _ mode _ _ _ _ _ _ _ _ lane _ _ _ enters settled (@Rests.drained (.only (fun _ => False) True) ctx m.state loading.rests) sorted
+        (Fits.mode (one := .only (fun _ => False) True) (two := .all) (fun _ => trivial) (@Sorts.signals (.only (fun _ => False) True) _ _ sorts _ (mem_allSignals_of queued)))
+        (fun _ _ => .inr fun shots => carries fun signal inside => (shots signal inside).resolve_left fun old => by rw [quiet] at old; cases old)
+        standing rfl queued rfl dispatched
+    by_cases shots : ∀ signal ∈ allSignals next, Shot signal
+    · have framedN := Laws.Step.signal_keeps (pick := .free) (Proofs.Step.registered_framing.contract _) (Proofs.Step.registered_framing.body _) facts
+        (Proofs.Step.registered_framing.pipeline _) framed rfl queued dispatched
+      have batched : ∀ signal ∈ next.batchSignals, Shot signal := fun signal inside => shots signal (List.mem_append_right _ inside)
+      obtain rfl : mid = next := by
+        rcases Laws.Step.absorb_ok absorbed with same | ⟨id, leave, writes, rule, only, -⟩
+        · exact same
+        · obtain ⟨_, _, same⟩ := batched (.complete id leave writes rule) (List.mem_of_mem_drop (only ▸ List.mem_singleton_self _)); cases same
+      have none_ : ∀ {other signal}, mid.queuedSignals[other]? ≠ some signal := fun {other signal} found => by
+        have was := framedN.2.2.1.2.1 _ _ found
+        obtain rfl := alone was
+        cases was.symm.trans queued
+        obtain ⟨_, _, same⟩ := shots _ (mem_allSignals_of found); cases same
+      obtain ⟨fired, releases, grouped, made⟩ := conclude_queues wired.concludes wired.lane.signals.written framedN concluded
+      have kinds : ∀ {index signal}, (mid.batchSignals ++ fired ++ releases)[index]? = some signal →
+          Shot signal ∧ index < (mid.batchSignals ++ fired).length ∨ (∃ id, signal = .release id) ∧ (mid.batchSignals ++ fired).length ≤ index := fun {index signal} found => by
+        by_cases first : index < (mid.batchSignals ++ fired).length
+        · rw [List.getElem?_append_left first] at found
+          exact .inl ⟨(List.mem_append.mp (List.mem_of_getElem? found)).elim (batched _) (made.shots _), first⟩
+        · rw [List.getElem?_append_right (Nat.le_of_not_lt first)] at found
+          exact .inr ⟨made.held _ (List.mem_of_getElem? found), Nat.le_of_not_lt first⟩
+      have behaved := made.behaved (s := mid) rfl fun index => by
+        cases found : grouped index with
+        | none => rfl
+        | some root =>
+          exfalso
+          rcases made.roots _ _ found with ⟨id, leave, writes, rule, at_, -⟩ | ⟨scope, trigger, ordinal, at_⟩ <;>
+            rcases kinds at_ with ⟨⟨_, _, same⟩, -⟩ | ⟨⟨_, same⟩, -⟩ <;> cases same
+      have own : ∀ {other signal}, after.queuedSignals[other]? = some signal → ∃ index, other = key.signalUnit index ∧ (mid.batchSignals ++ fired ++ releases)[index]? = some signal :=
+        fun found => (behaved.old found).resolve_left none_
+      have placed : ∀ {index signal}, after.queuedSignals[key.signalUnit index]? = some signal → (mid.batchSignals ++ fired ++ releases)[index]? = some signal := fun found => by
+        obtain ⟨index, is, at_⟩ := own found
+        rwa [(Laws.State.UnitKey.signalUnit_inj.mp is).2]
+      have batch : ∀ {other signal}, after.queuedSignals[other]? = some signal → batchOf other = key := fun found => by
+        obtain ⟨index, is, -⟩ := own found; rw [is, Laws.Step.batchOf_signalUnit]
+      have rests := rested .all fun _ => trivial
+      have due : ∀ other write, Signal.fire other (.condition write) ∈ allSignals after → Due after key other := fun other write inside => by
+        rw [allSignals, (@Rests.batches .all _ _ rests).1, List.append_nil] at inside
+        obtain ⟨unit, found⟩ := mem_values.mp inside
+        exact ⟨unit, write, found, batch found⟩
+      have unbegun : ∀ signal ∈ allSignals after, ∀ request, signal ≠ .begin request := fun signal inside request same => by
+        rw [allSignals, (@Rests.batches .all _ _ rests).1, List.append_nil] at inside
+        obtain ⟨unit, found⟩ := mem_values.mp inside
+        obtain ⟨index, -, at_⟩ := own found
+        rcases kinds at_ with ⟨⟨_, _, is⟩, -⟩ | ⟨⟨_, is⟩, -⟩ <;> rw [same] at is <;> cases is
+      by_cases more : ∃ other signal, after.queuedSignals[other]? = some signal ∧ batchOf other = key ∧ Shot signal
+      · refine .falling key ⟨Rests.mode (one := .all) (two := .only (Due after key)) (fun other write _ inside => due other write inside)
+          (fun signal inside => Sorted.unbegun (one := .all) (two := .only (Due after key)) (unbegun signal inside)) (@Rests.unreport _ _ .all rests), rfl, fun found => ?_, .inr batch,
+          fun found _ => ?_, fun {i j signal id} first shot second => ?_, more⟩
+        · obtain ⟨index, is, -⟩ := own found; rw [is]; exact Proofs.Concurrency.Schedules.not_grouped_push
+        · obtain ⟨index, is, at_⟩ := own found
+          exact ⟨index, is, (kinds at_).imp (·.1) (·.1)⟩
+        · obtain ⟨_, _, rfl⟩ := shot
+          rcases kinds (placed first) with ⟨-, before⟩ | ⟨⟨_, same⟩, -⟩
+          · rcases kinds (placed second) with ⟨⟨_, _, same⟩, -⟩ | ⟨-, behind⟩
+            · cases same
+            · exact Nat.lt_of_lt_of_le before behind
+          · cases same
+      · refine .calm (Rests.mode (one := .all) (two := calm) (fun other write _ inside => ?_)
+          (fun signal inside => Sorted.unbegun (one := .all) (two := calm) (unbegun signal inside)) (@Rests.unreport _ _ .all rests))
+        obtain ⟨unit, reads, found, same⟩ := due other write inside
+        exact more ⟨unit, _, found, same, other, reads, rfl⟩
+    · exact .calm (@Rests.unreport _ _ calm (rested calm fun all => (shots all).elim))
+
+/-- **Every stage leads to a stage, along any schedule.** -/
+theorem stages {m m' : Metered.Metered} {trace : List Metered.Action} (reach : Metered.MReaches Registry.hooks (Schedules.general ctx) m trace m')
+    (carried : Carried ctx m.state) (stage : Stage ctx m) : Carried ctx m'.state ∧ Stage ctx m' := by
+  induction reach with
+  | refl => exact ⟨carried, stage⟩
+  | step move _ next =>
+    refine next (carried_moves wired carried move) ?_
+    cases stage with
+    | calm rests => exact .calm (calm_moves wired carried rests move)
+    | falling k falling => exact falling_moves wired carried falling move
+    | loading loading => exact loading_moves wired carried loading move
+
 end Stages
+
+/-- What a firing dooms, by the key it is queued under. -/
+def Dooms (ctx : Ctx) (s : State) (key : UnitKey) (item : OpenItem) : Prop :=
+  ∃ fired write, s.queuedSignals[key]? = some (.fire fired (.condition write)) ∧ Removes ctx s fired item
+
+/-- An item is fine if its condition is accurate, or its called process has not begun. -/
+def Fine (ctx : Ctx) (s : State) (item : OpenItem) : Prop :=
+  ∀ trigger, Feature.Subscriptions.itemCondition? ctx item = some trigger → Accurate ctx s item trigger ∨ Unstarted ctx s item
+
+/-- **Where stale conditions stand**: beside a doomed one, its firing's batch drains or is the only one queued, and no group root is. -/
+theorem Stage.beside {m : Metered.Metered} (stage : Stage ctx m) : K5bAlong.Beside m.state m.draining (Fine ctx m.state) (Dooms ctx m.state) := by
+  intro item inside
+  have quiet : ∀ {mode : Waits}, (∀ key, ¬ mode.may key) → @Settled mode ctx m.state → Fine ctx m.state item := fun none_ settled trigger condition =>
+    (settled item inside trigger condition).imp_right fun excused => excused.resolve_left fun ⟨key, _, may, _⟩ => none_ key may
+  cases stage with
+  | calm rests => exact .inl (quiet (mode := K5bStands.calm) (fun _ => id) (@Rests.settled K5bStands.calm _ _ rests))
+  | loading loading => exact .inl (quiet (mode := .only (fun _ => False) True) (fun _ => id) (@Rests.settled (.only (fun _ => False) True) _ _ loading.rests))
+  | falling k falling =>
+    refine Classical.or_iff_not_imp_left.mpr fun stale => ⟨fun _ _ => falling.plain, ?_⟩
+    obtain ⟨trigger, stale⟩ := Classical.not_forall.mp stale
+    obtain ⟨condition, stale⟩ := Classical.not_imp.mp stale
+    rcases @Rests.settled (.only (Due m.state k)) _ _ falling.rests item inside trigger condition with accurate | ⟨key, _, ⟨unit, write, found, same⟩, -, removes⟩ | waits
+    · exact absurd (.inl accurate) stale
+    · exact ⟨unit, _, found, ⟨key, write, found, removes⟩, falling.drains.imp (fun drains => by rw [drains, same]) fun only _ _ queued => by rw [only queued, same]⟩
+    · exact absurd (.inr waits) stale
 
 end K5bStands
