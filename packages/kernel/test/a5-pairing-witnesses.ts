@@ -1,12 +1,12 @@
 /**
  * The witnesses of admission's wake pairing (`pendingApart`): the A5 review's pairs, issue #211's and audit B1's, and of a
- * Conditional subscription opened beside a write, shared by the refusal tables (`admission-refusals-flow-fan-out.test.ts`,
+ * Conditional subscription opened beside a write or left unevaluated behind a job, shared by the refusal tables (`admission-refusals-flow-fan-out.test.ts`,
  * `admission-refusals-flow-conditional-races.test.ts`) and the schedule oracle
  * (`packages/differential/test/schedule-oracle.test.ts`), which runs each under every order of its closures: a control
  * admission must admit and the oracle finds no race in, and a twin admission must refuse.
  */
 import {
-  activity, boundary, catchEvent, end, flow, gateway, loop, mapping, model, scope, start, userWork, variable, writer,
+  activity, boundary, catchEvent, end, eventSubProcess, flow, gateway, loop, mapping, model, scope, signal, start, userWork, variable, withEventEnvelope, writer,
 } from "./admission-refusal-support.ts";
 import type { Json } from "./admission-refusal-support.ts";
 
@@ -163,4 +163,20 @@ export const hostsBesideWriter = (name: string) => {
     activity(`U${at}`, userWork(), { boundaries: [boundary(`B${at}`, whenPresent("go"), { interrupting: false })] })), activity("V", userWork())],
   [flow("f", "S", "P"), flow("pw", "P", "W"), flow("w", "W", "E"), flow("p1", "P", "U1"), flow("p2", "P", "U2"), flow("u1", "U1", "E"),
     flow("u2", "U2", "E"), flow("b1", "B1", "V"), flow("b2", "B2", "V"), flow("v", "V", "E"), ...inner]);
+};
+
+/**
+ * The root's non-interrupting Conditional Event Sub-Process `K` on `flag` writes `outcome`; its Signal Event Sub-Process
+ * `G` writes `other`, which `K` does not read, then `outcome`. While the start `S` stands as its job when `stands`, `K`
+ * is open and unevaluated, so with `flag` set at the start the write of `other` fires it beside the write of `outcome`.
+ */
+export const unevaluatedHandler = (stands: boolean) => {
+  const [watching, watchingInner] = writer("KW", "outcome", "watched", "K");
+  const [other, otherInner] = writer("GO", "other", "x", "G");
+  const [outcome, outcomeInner] = writer("GW", "outcome", "signalled", "G");
+  return model([withEventEnvelope(start("S"), { asyncBefore: stands }), activity("U", userWork()), end("E"),
+    scope("K", eventSubProcess(whenPresent("flag"), false)), start("KS", whenPresent("flag"), [], "K"), ...watching, end("KE", "none", "K"),
+    scope("G", eventSubProcess(signal(), false)), start("GS", signal(), [], "G"), ...other, ...outcome, end("GE", "none", "G")],
+  [flow("f1", "S", "U"), flow("u", "U", "E"), flow("ks", "KS", "KW"), flow("kw", "KW", "KE"), flow("gs", "GS", "GO"),
+    flow("go", "GO", "GW"), flow("gw", "GW", "GE"), ...watchingInner, ...otherInner, ...outcomeInner]);
 };

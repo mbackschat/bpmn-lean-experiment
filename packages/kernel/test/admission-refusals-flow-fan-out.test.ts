@@ -15,12 +15,12 @@ import {
   activity, append, base, boundary, callWork, catchEvent, compensationTrigger, definitionRef, elementId, end,
   errorTrigger, escalationTrigger, eventSubProcess, flow, gateway, literalValue, loop, mapping, model, refusalOf,
   refusalTests, replace, scope, signal, signalThrow, simpleBoolean, start, terminateThrow, text, throwing, userWork,
-  variable, withEventEnvelope, withOptions, writer,
+  variable, withOptions, writer,
 } from "./admission-refusal-support.ts";
 import type { Json, Row } from "./admission-refusal-support.ts";
 import {
   bodyBesideWriters, boundariesInLine, boundaryOfHeld, conditionalsInLine, disjointConditions, heldBeforeConditional,
-  loopItemRedeclared, whenPresent,
+  loopItemRedeclared, unevaluatedHandler, whenPresent,
 } from "./a5-pairing-witnesses.ts";
 
 const raiseEscalation: Json = { escalation: { payload: { code: "X" } } };
@@ -459,22 +459,6 @@ const armingPair = (writes: boolean) => {
   ] }), end("HE"), ...first, end("NE"), ...second, end("ME")],
   [flow("f1", "S", "H"), flow("h", "H", "HE"), flow("n", "N", "NW"), flow("nw", "NW", "NE"), flow("m", "M", "MW"),
     flow("mw", "MW", "ME"), ...firstInner, ...secondInner]);
-};
-
-/**
- * The root's non-interrupting Conditional Event Sub-Process `K` on `flag` writes `outcome`; its Signal Event Sub-Process
- * `G` writes `other`, which `K` does not read, then `outcome`. While the start `S` stands as its job when `stands`, `K`
- * is open and unevaluated, so with `flag` set at the start the write of `other` fires it beside the write of `outcome`.
- */
-const unevaluatedHandler = (stands: boolean) => {
-  const [watching, watchingInner] = writer("KW", "outcome", "watched", "K");
-  const [other, otherInner] = writer("GO", "other", "x", "G");
-  const [outcome, outcomeInner] = writer("GW", "outcome", "signalled", "G");
-  return model([withEventEnvelope(start("S"), { asyncBefore: stands }), activity("U", userWork()), end("E"),
-    scope("K", eventSubProcess(whenPresent("flag"), false)), start("KS", whenPresent("flag"), [], "K"), ...watching, end("KE", "none", "K"),
-    scope("G", eventSubProcess(signal(), false)), start("GS", signal(), [], "G"), ...other, ...outcome, end("GE", "none", "G")],
-  [flow("f1", "S", "U"), flow("u", "U", "E"), flow("ks", "KS", "KW"), flow("kw", "KW", "KE"), flow("gs", "GS", "GO"),
-    flow("go", "GO", "GW"), flow("gw", "GW", "GE"), ...watchingInner, ...otherInner, ...outcomeInner]);
 };
 
 /**
