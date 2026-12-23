@@ -9,8 +9,8 @@ public import Kernel.Laws.State.Nested
 `Kernel.Laws.Step.HookContract` gives every entry hook an occurrence that owns no scope occurrence (`Laws.Flow.OwnsNone`),
 which `Step` proves of a begin and asks at a release, so an occurrence owns at most one scope occurrence besides a Call's
 called root. An Activity's may own two: a Call with inputs owns its frame and its called root. K5b's firing argument
-needs an owner that owns one, and has it wherever the scope occurrence holds an Event Sub-Process start (`owner_sole`)
-or work of a Scope (`scope_sole`): such an owner is a Scope's. -/
+needs an owner that owns one, and has it wherever the scope occurrence holds an Event Sub-Process start (`owner_sole`),
+since such an owner is a Scope's, and wherever it is no frame (`EntersOnce.lone`). -/
 
 @[expose] public section
 namespace Kernel.Proofs.Concurrency.Sole
@@ -27,19 +27,24 @@ structure EntersOnce (program : Program) (s : State) : Prop where
     b.calledInstance = none → a.id = b.id
   called : ∀ entry ∈ s.scopes, ∀ o, entry.occurrence = some o → entry.calledInstance.isSome = true →
     ((program.element? o.element).bind (·.activity?)).isSome = true
+  lone : ∀ a ∈ s.scopes, ∀ b ∈ s.scopes, ∀ o, a.occurrence = some o → b.occurrence = some o → a.calledInstance = none →
+    a.frame = false → b.id = a.id
 
 theorem EntersOnce.fewer {s t : State} (kept : EntersOnce program s) (fewer : ∀ entry ∈ t.scopes, entry ∈ s.scopes) :
     EntersOnce program t :=
   ⟨fun entry inside => kept.element entry (fewer entry inside),
-    fun a inA b inB => kept.once a (fewer a inA) b (fewer b inB), fun entry inside => kept.called entry (fewer entry inside)⟩
+    fun a inA b inB => kept.once a (fewer a inA) b (fewer b inB), fun entry inside => kept.called entry (fewer entry inside),
+    fun a inA b inB => kept.lone a (fewer a inA) b (fewer b inB)⟩
 
 theorem once_transfers : Transfers [.scopeMap] (EntersOnce program) := fun _ _ agree kept =>
   kept.fewer fun _ inside => Laws.State.scopes_congr (agree .scopeMap (by decide +kernel)) ▸ inside
 
-/-- One entry more: a called root of an Activity's occurrence, or one of the owner's element, whose owner owned none. -/
+/-- One entry more: a called root of an Activity's occurrence that owned at most its frame, or one of the owner's element,
+whose owner owned none. -/
 theorem EntersOnce.enter {s t : State} (kept : EntersOnce program s) {new : ScopeOccurrence}
     (entries : ∀ entry ∈ t.scopes, entry ∈ s.scopes ∨ entry = new)
-    (fresh : ∀ o, new.occurrence = some o → (new.calledInstance.isSome = true ∧ ((program.element? o.element).bind (·.activity?)).isSome = true) ∨
+    (fresh : ∀ o, new.occurrence = some o → (new.calledInstance.isSome = true ∧ ((program.element? o.element).bind (·.activity?)).isSome = true ∧
+      Laws.Flow.OwnsFrame s o) ∨
       (new.calledInstance = none ∧ new.element = some o.element ∧ Laws.Flow.OwnsNone s o)) : EntersOnce program t where
   element entry inside o owns uncalled := by
     rcases entries entry inside with old | rfl
@@ -61,9 +66,19 @@ theorem EntersOnce.enter {s t : State} (kept : EntersOnce program s) {new : Scop
   called entry inside o owns called := by
     rcases entries entry inside with old | rfl
     · exact kept.called entry old o owns called
-    · rcases fresh o owns with ⟨-, activity⟩ | ⟨uncalled, -⟩
+    · rcases fresh o owns with ⟨-, activity, -⟩ | ⟨uncalled, -⟩
       · exact activity
       · rw [uncalled] at called; cases called
+  lone a inA b inB o ownsA ownsB uncalled unframed := by
+    rcases entries a inA with oldA | rfl <;> rcases entries b inB with oldB | rfl
+    · exact kept.lone a oldA b oldB o ownsA ownsB uncalled unframed
+    · rcases fresh o ownsB with ⟨-, -, frames⟩ | ⟨-, -, none_⟩
+      · rw [(frames a oldA ownsA).1] at unframed; cases unframed
+      · exact (none_ a oldA ownsA).elim
+    · rcases fresh o ownsA with ⟨called, -⟩ | ⟨-, -, none_⟩
+      · rw [uncalled] at called; cases called
+      · exact (none_ b oldB ownsB).elim
+    · rfl
 
 theorem once_frame (program : Program) : FrameAlongside program (EntersOnce program) :=
   .derive [.scopeMap] once_transfers
@@ -99,11 +114,11 @@ theorem once_occurs (program : Program) : OccursAlongside program (EntersOnce pr
   throwCompensate s _ _ _ _ _ _ _ _ _ kept := by rw [Laws.State.signal_eq]; exact kept.fewer fun _ inside => inside
   errorCompensate s _ _ _ _ _ _ _ kept := by rw [Laws.State.signal_eq]; exact kept.fewer fun _ inside => inside
   raise s _ _ _ _ kept := by rw [Laws.State.signal_eq]; exact kept.fewer fun _ inside => inside
-  enterCalled s call variables definition businessKey formed member _ _ binds _ kept := by
+  enterCalled s call variables definition businessKey formed member _ _ binds frames kept := by
     rw [Laws.State.enterCalled_eq _ _ _ _ _]
     refine kept.enter (fun entry inside => Laws.State.mem_scopeList_insert_cases inside) fun o owns => .inl ⟨rfl, ?_⟩
     obtain rfl := Option.some.inj owns
-    rw [formed.owned.occurrenceElements call member]; exact binds.activity
+    exact ⟨by rw [formed.owned.occurrenceElements call member]; exact binds.activity, frames⟩
 
 theorem once_step (program : Program) : StepAlongside program (EntersOnce program) where
   toFrameAlongside := once_frame program
@@ -139,7 +154,8 @@ theorem once_step (program : Program) : StepAlongside program (EntersOnce progra
       have same := still renamed
       rw [none_] at same
       exact Option.not_isSome_iff_eq_none.mp (by rw [← same]; simp)
-    refine ⟨fun entry inside o owns uncalled => ?_, fun a inA b inB o ownsA ownsB uncalledA uncalledB => ?_, fun entry inside o owns called => ?_⟩
+    refine ⟨fun entry inside o owns uncalled => ?_, fun a inA b inB o ownsA ownsB uncalledA uncalledB => ?_, fun entry inside o owns called => ?_,
+      fun a inA b inB o ownsA ownsB uncalled unframed => ?_⟩
     · obtain ⟨old, was, renamed⟩ := Laws.Step.compact_scope_of ran inside
       rw [renamed.occurrence] at owns
       obtain ⟨x, named, rfl⟩ := Option.map_eq_some_iff.mp owns
@@ -159,6 +175,15 @@ theorem once_step (program : Program) : StepAlongside program (EntersOnce progra
       obtain ⟨x, named, rfl⟩ := Option.map_eq_some_iff.mp owns
       rw [Laws.State.renameId_element]
       exact kept.called old was x named (still renamed ▸ called)
+    · obtain ⟨oldA, wasA, renamedA⟩ := Laws.Step.compact_scope_of ran inA
+      obtain ⟨oldB, wasB, renamedB⟩ := Laws.Step.compact_scope_of ran inB
+      rw [renamedA.occurrence] at ownsA
+      rw [renamedB.occurrence] at ownsB
+      obtain ⟨x, namedA, sameA⟩ := Option.map_eq_some_iff.mp ownsA
+      obtain ⟨y, namedB, sameB⟩ := Option.map_eq_some_iff.mp ownsB
+      obtain rfl := apart wasA wasB namedA namedB (sameA.trans sameB.symm)
+      rw [renamedA.id, renamedB.id, kept.lone oldA wasA oldB wasB x namedA namedB (uncall renamedA uncalled)
+        (renamedA.frame ▸ unframed)]
 
 /-! ## Of every reached state -/
 
@@ -203,6 +228,7 @@ theorem once_initial (instanceId : String) (variables : List (String × Value)) 
   · intro entry inside o owns; rw [unowned entry inside] at owns; cases owns
   · intro a inA _ _ o owns; rw [unowned a inA] at owns; cases owns
   · intro entry inside o owns; rw [unowned entry inside] at owns; cases owns
+  · intro a inA _ _ o owns; rw [unowned a inA] at owns; cases owns
 
 /-- **A committed start or input leaves it**, from a state that has it. -/
 theorem step_once {before : Option State} {input : Input} {after : State}
