@@ -1,14 +1,14 @@
 module
 
-public import Kernel.Proofs.Former.LevelCompletions
+public import Kernel.Proofs.Former.LevelSites
 
 /-! # Proofs: the former lanes, the level lane across the frame's operations
 
 `Leveling` is the property the level lane is carried as beside `WellFormed`: the compensation slots are empty, as in K5b's
 stage one, and work is placed and on its level. Each theorem is one field of `Proofs.Frame.FrameAlongside`, `Alongside`,
 `OccursAlongside` or `StepAlongside` for it, under the field's own premises, or, where those place work in its process only,
-under the source on the level that replaces them (`LevelSource`, `BeginSource`, `OfferSource`, `OutflowSource`,
-`RaiseSource`). Those fields are why the records themselves are not instantiated here. Nothing executable imports this
+under what places it on its level (`OnLevel`, `BeginLies`, `OfferSource`, `LiesAt`, `Laws.Flow.EntrySource`). Those
+fields are why the records themselves are not instantiated here. Nothing executable imports this
 module.
 -/
 
@@ -39,17 +39,17 @@ theorem Leveled.placing (held : Leveled program s) : WellFormed program s ∧ Pl
 theorem Leveling.frame (moved : Proofs.Frame.Unmoved s t) (held : Leveling program s) : Leveling program t :=
   ⟨moved.compensation ▸ held.1, held.2.1.frame moved, held.2.2.frame moved⟩
 
-/-- `FrameAlongside.emit`, with the state the pipeline left the occurrence begun in (`OutflowSource`). -/
+/-- `FrameAlongside.emit`. -/
 theorem Leveling.emit (refs : ReferencesLevelled program) (formed : WellFormed program s) {o : Occurrence}
     {flows : List FlowId} (source : Option FlowSource) (stands : ∃ entry ∈ s.scopes, entry.id = o.scope)
-    (continues : o.continuation = .flow) (leaves : OutflowSource (Leveled program) program s o (.flows flows))
+    (continues : o.continuation = .flow) (leaves : Laws.Flow.LeavesFrom (Leveled program) program s o (.flows flows))
     (held : Leveling program s) : Leveling program (s.emit flows o.scope source) :=
   ⟨by rw [Laws.State.emit_eq]; exact held.1,
-    (placedAlongside program).emit s o flows source formed stands continues (leaves.1.mono fun _ => Leveled.placing)
+    (placedAlongside program).emit s o flows source formed stands continues (leaves.mono fun _ => Leveled.placing)
       (fun _ => held.2.1) refs.placed,
-    held.2.2.emitted formed (leaves.level refs continues)⟩
+    held.2.2.emitted formed (leavesFrom_level refs continues leaves)⟩
 
-/-- `FrameAlongside.complete`, with each flow offered on the level (`OfferSource`); a completion that names no flow needs
+/-- `FrameAlongside.complete`, with each flow offered near the level (`OfferSource`); a completion that names no flow needs
 none. -/
 theorem Leveling.complete (refs : ReferencesLevelled program) (formed : WellFormed program s) {id : OccurrenceId} {leave : Leave}
     (writes : Outputs) (rule : WriteRule)
@@ -68,33 +68,33 @@ theorem Leveling.park (refs : ReferencesLevelled program) (formed : WellFormed p
   ⟨by rw [Laws.State.park_eq]; exact held.1,
     (placedAlongside program).park s waiting formed arrived (fun _ => held.2.1) refs.placed, held.2.2.parkedAt formed waiting⟩
 
-/-- `FrameAlongside.raise` and `OccursAlongside.raise`, with a begun occurrence behind a host (`RaiseSource`). -/
+/-- `FrameAlongside.raise` and `OccursAlongside.raise`. -/
 theorem Leveling.raise (refs : ReferencesLevelled program) (formed : WellFormed program s) {raised : Raised} {origin : Origin}
     (catchable : raised.isCancel = false)
-    (placed : Proofs.Frame.RaisePlaced (Leveled program) program s origin) (source : RaiseSource s origin)
+    (placed : Proofs.Frame.RaisePlaced (Leveled program) program s origin)
     (held : Leveling program s) : Leveling program (s.signal (.raise raised origin)) :=
   ⟨by rw [Laws.State.signal_eq]; exact held.1,
     (placedAlongside program).raise s raised origin formed catchable (placed.mono fun _ => Leveled.placing)
       (fun _ => held.2.1) refs.placed,
-    held.2.2.signalled formed (.ofRaise (source.lies (held.leveled formed)))⟩
+    held.2.2.signalled formed (.ofRaise (raisePlaced_lies refs (held.leveled formed) placed))⟩
 
-/-- `FrameAlongside.signalBegin` and `Alongside.instanceBegin`, with the begin placed on its level (`BeginSource`). -/
+/-- `FrameAlongside.signalBegin` and `Alongside.instanceBegin`, with the begin placed on its level (`BeginLies`). -/
 theorem Leveling.signalBegin (refs : ReferencesLevelled program) (formed : WellFormed program s) {request : BeginRequest}
     (placed : Laws.Flow.BeginAnchored (Leveled program) program s request)
-    (source : BeginSource (Leveled program) program s request) (held : Leveling program s) :
+    (lies : BeginLies program s request) (held : Leveling program s) :
     Leveling program (s.signal (.begin request)) :=
   ⟨by rw [Laws.State.signal_eq]; exact held.1,
     held.2.1.signalled (.ofBegin (beginAnchored_placed refs.placed formed held.2.1 (placed.mono fun _ => Leveled.placing))),
-    held.2.2.signalled formed (.ofBegin (source.lies refs (held.leveled formed)))⟩
+    held.2.2.signalled formed (.ofBegin lies)⟩
 
 /-- `Alongside.defer`, as `Leveling.signalBegin`. -/
 theorem Leveling.defer (refs : ReferencesLevelled program) (formed : WellFormed program s) {requests : List BeginRequest}
     (placed : ∀ request ∈ requests, Laws.Flow.BeginAnchored (Leveled program) program s request)
-    (source : ∀ request ∈ requests, BeginSource (Leveled program) program s request) (held : Leveling program s) :
+    (lies : ∀ request ∈ requests, BeginLies program s request) (held : Leveling program s) :
     Leveling program (s.deferBegins requests) :=
   ⟨by rw [Laws.State.deferBegins_eq]; exact held.1,
     held.2.1.deferred refs.placed formed fun request inside => (placed request inside).mono fun _ => Leveled.placing,
-    held.2.2.deferred formed fun request inside => (source request inside).lies refs (held.leveled formed)⟩
+    held.2.2.deferred formed lies⟩
 
 /-- `FrameAlongside.enterScope`. -/
 theorem Leveling.enterScope {frame : Bool} (refs : ReferencesLevelled program) (formed : WellFormed program s)
@@ -119,13 +119,12 @@ theorem Leveling.enterCalled (refs : ReferencesLevelled program) (formed : WellF
       (fun _ => held.2.1) refs.placed,
     held.2.2.enteredCalled formed held.2.1 held.1 program member begun variables definition businessKey⟩
 
-/-- `OccursAlongside.reserve`, with the reservation where its work will lie, or an Event Sub-Process's start below. -/
+/-- `OccursAlongside.reserve`, with the reservation where its work will lie. -/
 theorem Leveling.reserve (refs : ReferencesLevelled program) (formed : WellFormed program s) {element : ElementId}
     {scope : ScopeOccurrenceId} {role : ActivationRole} {continuation : Continuation} (released : Option FlowSource)
     (stands : Laws.Step.ScopeStands s scope) (unbodied : role ≠ .multiInstanceBody)
     (anchored : Laws.Flow.Anchored (Leveled program) program s element scope)
-    (lies : LiesAt program s continuation element scope ∨
-      (role = .element ∧ continuation = .flow ∧ StartBelow program s element scope)) (held : Leveling program s) :
+    (lies : LiesAt program s continuation element scope) (held : Leveling program s) :
     Leveling program (s.reserve element scope role continuation released).1 :=
   ⟨by rw [(Laws.State.reserve_reserves s element scope role continuation released).slots]; exact held.1,
     held.2.1.reserved formed (stands_present stands)
@@ -142,25 +141,25 @@ theorem Leveling.reservePopped (refs : ReferencesLevelled program) (formed : Wel
   ⟨by rw [(Laws.State.reserve_reserves s element scope).slots]; exact held.1,
     held.2.1.reserved formed (stands_present stands)
       (popped_placed refs.placed ⟨leave, writes, rule, offers, popped.imp fun _ => Leveled.placing⟩ (stands_present stands)),
-    held.2.2.reservedAt formed (stands_present stands) (by simp) (.inl (popped_level popped).lies)⟩
+    held.2.2.reservedAt formed (stands_present stands) (by simp) (popped_level popped).lies⟩
 
-/-- `OccursAlongside.occur`, with the element on the level (`LevelSource`). -/
+/-- `OccursAlongside.occur`, with the element near the level (`OnLevel`). -/
 theorem Leveling.occur (refs : ReferencesLevelled program) (formed : WellFormed program s) {element : ElementId}
     {scope : ScopeOccurrenceId} {leave : Leave} (writes : List (String × Value)) (rule : WriteRule) (offers : List WriteEvent)
     (anchored : Laws.Flow.OccurAnchored (Leveled program) program s element scope leave)
-    (source : LevelSource (Leveled program) program s element scope) (held : Leveling program s) :
+    (on : OnLevel program s element scope) (held : Leveling program s) :
     Leveling program (s.signal (.occur element scope leave writes rule offers)) :=
   ⟨by rw [Laws.State.signal_eq]; exact held.1,
     held.2.1.signalled (.ofOccur (occurAnchored_placed refs.placed formed held.2.1
       (anchored.mono fun _ => Leveled.placing))),
-    held.2.2.signalled formed (.ofOccur (source.level refs (held.leveled formed)))⟩
+    held.2.2.signalled formed (.ofOccur on)⟩
 
 /-- `Alongside.runs`, with each stored run's scope occurrence of its element, as an entry of it is (`stored_run`). -/
 theorem Leveling.runs (refs : ReferencesLevelled program) (formed : WellFormed program s) {runs : MultiInstanceMap}
     (marks : TreeMap OccurrenceId Unit compare)
     (anchored : ∀ run ∈ multiInstanceList runs, Laws.Flow.Anchored (Leveled program) program s run.element run.scope)
     (source : ∀ run ∈ multiInstanceList runs, run ∈ s.slots.multiInstances ∨
-      Laws.Flow.EntrySource s run.element run.scope none) (held : Leveling program s) :
+      Loops program run.element ∧ Laws.Flow.EntrySource s run.element run.scope none) (held : Leveling program s) :
     Leveling program { s with slots := { s.slots with multiInstanceMap := runs, touchedBodies := marks } } :=
   ⟨held.1, held.2.1.bodied refs.placed formed fun run inside => (anchored run inside).mono fun _ => Leveled.placing,
     held.2.2.bodied formed fun run inside => (source run inside).imp_right (stored_run formed held.2.2 held.1)⟩
@@ -278,15 +277,14 @@ theorem Leveling.commit {start after : State} {log : Step.RunLog}
   have oldIn : old ∈ s.slots.compensation.runs := oldIn
   rw [held.1] at oldIn; cases oldIn
 
-/-- `Laws.Step.PipelinePhases.startReserved`, once the queue completes in place. -/
+/-- `Laws.Step.PipelinePhases.startReserved`. -/
 theorem Leveling.startReserved (formed : WellFormed program s) {o : Occurrence}
     (member : o ∈ s.occurrences) (sourceType : String)
-    (origin : Laws.Step.CompletionFrom (fun t => Leveled program t ∧ CompletesInPlace program t) s o.id)
     (held : Leveling program s) : Leveling program ((s.startReserved o sourceType).1.closeOwnItems o.id) := by
   have placed : PlacedLane program ((s.startReserved o sourceType).1.closeOwnItems o.id) := by
     rw [Laws.State.closeOwnItems_def]
     exact (held.2.1.started formed member sourceType).queue rfl rfl rfl (.refl _) (fun _ inside => inside) rfl rfl listKept
-  refine ⟨?_, placed, held.2.2.startedAt formed member sourceType origin⟩
+  refine ⟨?_, placed, held.2.2.startedAt formed member sourceType⟩
   rw [Laws.State.closeOwnItems_def]
   cases begun : o.begun with
   | true => rw [Laws.State.startReserved_begun s sourceType begun]; exact held.1

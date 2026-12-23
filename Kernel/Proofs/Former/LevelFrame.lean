@@ -141,8 +141,8 @@ theorem entrySource_at (lane : LevelLane program s) (uncompensated : s.slots.com
     {owner : Option OccurrenceId} (source : Laws.Flow.EntrySource s element holder.id owner) :
     EntryAt program s holder element owner := by
   rcases source with ⟨o, member, rfl, ⟨begun, rfl, scope⟩⟩ | ⟨rfl, ⟨run, held, rfl, scope⟩ | ⟨entry, member, id, ⟨named, called⟩⟩ | ⟨run, held, -⟩⟩
-  · exact ⟨o, member, rfl, lane.begun o member begun holder inside scope.symm⟩
-  · exact lane.runs run held holder inside scope.symm
+  · exact ⟨o, member, rfl, lane.lies o member holder inside scope.symm⟩
+  · exact (lane.runs run held).2 holder inside scope.symm
   · obtain rfl := Laws.State.nodup_map_eq keyed member inside id
     exact ⟨named, by rw [called]; rfl⟩
   · rw [uncompensated] at held; cases held
@@ -288,7 +288,7 @@ theorem LevelLane.deferred (formed : WellFormed program s) (lane : LevelLane pro
     exact .inr ⟨fun _ _ _ same => Token.noConfusion same, fun _ same => by
       cases same; exact (lies _ member).under fun _ inside _ => inside⟩
 
-/-- **Emitting flow tokens** whose flows end on the level of the scope occurrence keeps the lane. -/
+/-- **Emitting flow tokens** whose flows end near the level of the scope occurrence keeps the lane. -/
 theorem LevelLane.emitted (formed : WellFormed program s) (lane : LevelLane program s) {flows : List FlowId}
     {scope : ScopeOccurrenceId} {source : Option FlowSource}
     (on : ∀ flow ∈ flows, ∀ target, program.target? flow = some target → OnLevel program s target scope) :
@@ -307,8 +307,7 @@ theorem LevelLane.emitted (formed : WellFormed program s) (lane : LevelLane prog
 /-- **Storing Multi-Instance runs** whose scope occurrences are of their elements keeps the lane. -/
 theorem LevelLane.bodied (formed : WellFormed program s) (lane : LevelLane program s) {runs : MultiInstanceMap}
     {marks : TreeMap OccurrenceId Unit compare}
-    (own : ∀ run ∈ multiInstanceList runs, run ∈ s.slots.multiInstances ∨
-      ∀ holder ∈ s.scopes, holder.id = run.scope → OfOwn holder run.element) :
+    (own : ∀ run ∈ multiInstanceList runs, run ∈ s.slots.multiInstances ∨ RunLies program s run) :
     LevelLane program { s with slots := { s.slots with multiInstanceMap := runs, touchedBodies := marks } } :=
   lane.within formed rfl (fun _ inside _ => inside) (fun _ inside => .inl inside) (fun run inside => own run inside)
     (fun _ inside => .inl inside) fun _ inside => .inl inside
@@ -351,7 +350,7 @@ theorem orderJournal_levelLane (formed : WellFormed program s) (counted : Counte
         (renamedScope (commitRenaming schedule start log (ordered log s)) h) id := by
     intro continuation h id at_
     rcases at_ with ⟨rfl, on⟩ | ⟨body, loops, own, unowned⟩
-    · exact .inl ⟨Continuation.rekey_flow _ _, by simpa [scopeLevel] using on⟩
+    · exact .inl ⟨Continuation.rekey_flow _ _, by simpa [NearLevel, OfLevel, scopeLevel] using on⟩
     · exact .inr ⟨by rw [Continuation.body?_rekey, Option.isSome_map]; exact body, loops, level own, by simp [unowned]⟩
   -- One standing under a renamed key is the renamed one that stood under it.
   have back : ∀ {holder : ScopeOccurrence} {x : ScopeOccurrenceId}, holder ∈ after.scopes → ScopeIssued s x →
@@ -362,8 +361,8 @@ theorem orderJournal_levelLane (formed : WellFormed program s) (counted : Counte
     have same := renameScope_apart facts.counted facts.rooted (s := ordered log s) issued (List.mem_map_of_mem hIn)
       (by simpa using named.symm)
     exact ⟨h, hIn, same.symm, rfl⟩
-  refine ⟨fun entry inside holder held linked => ?_, fun o inside begun holder held named => ?_, fun o inside begun => ?_,
-    ?bodies, fun run inside holder held named => ?_, ?tokens, fun request queued => absurd queued (quiet_queued quiet), ?occurs, ?completes,
+  refine ⟨fun entry inside holder held linked => ?_, fun o inside holder held named => ?_,
+    ?bodies, fun run inside => ?_, ?tokens, fun request queued => absurd queued (quiet_queued quiet), ?occurs, ?completes,
     ?raises⟩
   case bodies =>
     intro o inside body
@@ -401,21 +400,12 @@ theorem orderJournal_levelLane (formed : WellFormed program s) (counted : Counte
   · obtain ⟨old, oldIn, rfl⟩ := compact_occurrence_eq ran inside
     have oldIn : old ∈ s.occurrences := oldIn
     obtain ⟨h, hIn, at_, rfl⟩ := back held (present_issued formed (formed.owned.occurrenceScopes old oldIn)) named
-    exact lies (lane.begun old oldIn begun h hIn at_)
-  · obtain ⟨old, oldIn, rfl⟩ := compact_occurrence_eq ran inside
-    have oldIn : old ∈ s.occurrences := oldIn
-    have issued := present_issued formed (formed.owned.occurrenceScopes old oldIn)
-    rcases lane.reserved old oldIn begun with here | ⟨role, flows, sub, ⟨starts, on⟩⟩
-    · refine .inl fun holder held named => ?_
-      obtain ⟨h, hIn, at_, rfl⟩ := back held issued named
-      exact lies (here h hIn at_)
-    · refine .inr ⟨role, by simp only [flows]; exact Continuation.rekey_flow _ _, sub, starts, fun holder held named => ?_⟩
-      obtain ⟨h, hIn, at_, rfl⟩ := back held issued named
-      simpa [scopeLevel] using on h hIn at_
+    exact lies (lane.lies old oldIn h hIn at_)
   · obtain ⟨run, runIn, rfl⟩ := compact_bodies ran inside
     have runIn : run ∈ s.slots.multiInstances := runIn
+    refine ⟨(lane.runs run runIn).1, fun holder held named => ?_⟩
     obtain ⟨h, hIn, at_, rfl⟩ := back held (placed.issued run.scope (.inr (.inr (.inr (.inr ⟨run, runIn, rfl⟩))))) named
-    exact level (lane.runs run runIn h hIn at_)
+    exact level ((lane.runs run runIn).2 h hIn at_)
 
 end Commit
 
@@ -425,7 +415,7 @@ theorem levelLane_initial (program : Program) (instanceId : String) (variables :
   have only : ∀ x ∈ (State.initial instanceId variables businessKey).scopes,
       x = { id := State.root, element := none, position := 0 } := fun x inside => by
     simpa only [Laws.State.initial_eq, Laws.State.scopes_eq, Laws.State.mem_scopeList_single] using inside
-  refine ⟨fun entry inside _ _ linked => ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  refine ⟨fun entry inside _ _ linked => ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
   · rw [only entry inside] at linked
     simp only [Laws.State.ScopeOccurrence.parent_eq, Laws.State.root_eq, Laws.State.ScopeOccurrenceId.parent?_nil,
       reduceCtorEq] at linked

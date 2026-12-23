@@ -6,8 +6,8 @@ public import Kernel.Proofs.Former.LevelLane
 
 What begins, reserves and starts keeps the level lane (`Kernel.Proofs.Former.LevelLane`), read off where the step took it
 from: a begin off the flow token, the queued begin or the root's top level (`LevelLane.begunAt`), a reservation off the
-queued occurrence that asks for it, and a completing reservation off the queued completion that names it
-(`LevelLane.startedAt`), which is the one phase that needs `CompletesInPlace`. Nothing executable imports this module.
+queued occurrence that asks for it, and a completing reservation where it stands (`LevelLane.startedAt`). Nothing
+executable imports this module.
 -/
 
 @[expose] public section
@@ -36,7 +36,7 @@ theorem ilParent_member (refs : Laws.IL.ReferencesPlaced program) {element : Ele
 
 /-! ## Beginning -/
 
-/-- The element a taken flow token ends at is on the level its scope occurrence holds. -/
+/-- The element a taken flow token ends at is near the level its scope occurrence holds. -/
 theorem takenFlow_level {flow : FlowId} {scope : ScopeOccurrenceId} {source : Option FlowSource} {target : ElementId}
     (taken : Laws.Step.TakenFlow (Leveled program) program flow scope source s) (ends : program.target? flow = some target) :
     OnLevel program s target scope := by
@@ -55,7 +55,8 @@ theorem beginOrigin_lies (refs : Laws.IL.ReferencesPlaced program) (formed : Wel
     rcases fresh with ⟨flow, left, ⟨ends, -⟩, taken⟩ | ⟨rooted, -, top, ⟨member, named⟩⟩
     · exact takenFlow_level taken ends
     · intro holder inside at_
-      rw [root_level formed placed inside (at_.trans rooted), ← named, ilParent_member refs (Laws.IL.mem_children member)]
+      refine .inl ?_
+      rw [OfLevel, root_level formed placed inside (at_.trans rooted), ← named, ilParent_member refs (Laws.IL.mem_children member)]
       exact Laws.IL.children_parent member
   · rcases dequeued.queued with ⟨_, found, made⟩ | ⟨_, found, made⟩
     · subst made
@@ -96,13 +97,12 @@ theorem LevelLane.begunAt (formed : WellFormed program s) (lane : LevelLane prog
     simpa using ⟨other, unnamed⟩
   · rcases begins.mem_occurrences inside with old | rfl
     · exact .inl old
-    refine .inr ⟨fun _ => ?_, fun unbegun => ?_, fun body => ⟨begins.isBegun, ?_⟩, .inr ?_⟩
+    refine .inr ⟨?_, fun body => ⟨begins.isBegun, ?_⟩, .inr ?_⟩
     · rw [begins.scope, begins.continued]
       rcases begins.source with ⟨reserved, kept⟩ | ⟨reserved, moved⟩ | made
       · rw [kept.element, ← formed.owned.occurrenceElements reserved kept.member]; exact lies.reserved _ kept.named
       · rw [moved.element, ← formed.owned.occurrenceElements reserved moved.member]; exact lies.reserved _ moved.named
       · rw [made.element]; exact lies.element
-    · rw [begins.isBegun] at unbegun; cases unbegun
     · -- A reservation is no body, and a fresh body's request begins no instance.
       have unbodied : ∀ reserved ∈ s.occurrences, request.reserved = some reserved.id → reserved.role ≠ .multiInstanceBody :=
         fun reserved inside named body => by
@@ -129,8 +129,7 @@ theorem LevelLane.begunAt (formed : WellFormed program s) (lane : LevelLane prog
 theorem LevelLane.reservedAt (formed : WellFormed program s) (lane : LevelLane program s) {element : ElementId}
     {scope : ScopeOccurrenceId} (stands : scope ∈ scopeIds s) {role : ActivationRole} {continuation : Continuation}
     {released : Option FlowSource}
-    (unbodied : role ≠ .multiInstanceBody) (lies : LiesAt program s continuation element scope ∨
-      (role = .element ∧ continuation = .flow ∧ StartBelow program s element scope)) :
+    (unbodied : role ≠ .multiInstanceBody) (lies : LiesAt program s continuation element scope) :
     LevelLane program (s.reserve element scope role continuation released).1 := by
   have reserves := Laws.State.reserve_reserves s element scope role continuation released
   refine lane.within formed reserves.scopes (fun o inside _ => ?_) (fun o inside => ?_)
@@ -140,13 +139,12 @@ theorem LevelLane.reservedAt (formed : WellFormed program s) (lane : LevelLane p
   rcases reserves.mem_occurrences inside with old | rfl
   · exact .inl old
   have unissued := reserves.fresh formed.issuer (by rw [reserves.placed]; exact stands)
-  refine .inr ⟨fun begun => (by rw [reserves.unbegun] at begun; cases begun), fun _ => ?_,
-    fun body => absurd (reserves.role ▸ body) unbodied, .inr fun leave writes rule queued => unissued (formed.queue.completes _ leave writes rule queued).1⟩
-  unfold ReservedAt
-  rw [reserves.kind, reserves.placed, reserves.continued, reserves.role]
+  refine .inr ⟨?_, fun body => absurd (reserves.role ▸ body) unbodied,
+    .inr fun leave writes rule queued => unissued (formed.queue.completes _ leave writes rule queued).1⟩
+  rw [reserves.kind, reserves.placed, reserves.continued]
   exact lies
 
-/-- A reservation taken off a queue that kept the lane is on the level it reserves at (`Laws.State.Popped`). -/
+/-- A reservation taken off a queue that kept the lane is near the level it reserves at (`Laws.State.Popped`). -/
 theorem popped_level {element : ElementId} {scope : ScopeOccurrenceId} {leave : Leave} {writes : List (String × Value)}
     {rule : WriteRule} {offers : List WriteEvent}
     (popped : Laws.State.Popped (Leveled program) (.occur element scope leave writes rule offers) s) :
@@ -157,10 +155,9 @@ theorem popped_level {element : ElementId} {scope : ScopeOccurrenceId} {leave : 
 
 /-! ## Completing -/
 
-/-- Starting a completing reservation keeps the lane where its work will lie where it stands. -/
+/-- Starting a completing reservation keeps the lane: its work lies where it stands. -/
 theorem LevelLane.started (formed : WellFormed program s) (lane : LevelLane program s) {occurrence : Occurrence}
-    (member : occurrence ∈ s.occurrences) (sourceType : String)
-    (lies : occurrence.begun = false → LiesAt program s occurrence.continuation occurrence.element occurrence.scope) :
+    (member : occurrence ∈ s.occurrences) (sourceType : String) :
     LevelLane program (s.startReserved occurrence sourceType).1 := by
   cases begun : occurrence.begun with
   | true => rw [Laws.State.startReserved_begun s sourceType begun]; exact lane
@@ -174,29 +171,15 @@ theorem LevelLane.started (formed : WellFormed program s) (lane : LevelLane prog
       rw [Laws.State.nodup_map_eq formed.distinct.occurrences inside member same, begun] at begun'; cases begun'
     · rcases starts.mem_occurrences inside with old | rfl
       · exact .inl old
-      · exact .inr ⟨fun _ => lies begun, fun unbegun => (by cases unbegun),
-          fun body => ⟨rfl, (lane.bodies occurrence member body).2⟩, .inl ⟨occurrence, member, rfl, rfl, rfl⟩⟩
+      · exact .inr ⟨lane.lies occurrence member, fun body => ⟨rfl, (lane.bodies occurrence member body).2⟩,
+          .inl ⟨occurrence, member, rfl, rfl, rfl⟩⟩
 
-/-- **The completion pipeline's start phase keeps the lane** (`Laws.Step.PipelinePhases.startReserved`) once the queue the
-completion was taken from completes in place: a completion names an occurrence whose work lies where it stands, and the
-reservation a queued occurrence makes lies on its level. -/
+/-- **The completion pipeline's start phase keeps the lane** (`Laws.Step.PipelinePhases.startReserved`), whatever
+reservation the completion names. -/
 theorem LevelLane.startedAt (formed : WellFormed program s) (lane : LevelLane program s) {occurrence : Occurrence}
-    (member : occurrence ∈ s.occurrences) (sourceType : String)
-    (origin : Laws.Step.CompletionFrom (fun t => Leveled program t ∧ CompletesInPlace program t) s occurrence.id) :
+    (member : occurrence ∈ s.occurrences) (sourceType : String) :
     LevelLane program ((s.startReserved occurrence sourceType).1.closeOwnItems occurrence.id) := by
-  have started := lane.started formed member sourceType fun unbegun => by
-    rcases origin with ⟨held, holds, ⟨leave, writes, rule, queued⟩, ⟨_, _, rfl⟩⟩ |
-        ⟨held, element, scope, ⟨holds, stands, rfl, ⟨named, leave, writes, ⟨rule, offers, popped⟩⟩⟩⟩
-    · exact (holds.2 _ leave writes rule queued occurrence member rfl unbegun).under fun _ inside _ => inside
-    · have reserves := Laws.State.reserve_reserves held element scope
-      have fresh := reserves.fresh holds.1.1.issuer (by rw [reserves.placed]; exact stands_present stands)
-      obtain rfl : occurrence = (held.reserve element scope).2 := by
-        rcases reserves.mem_occurrences member with old | new
-        · exact absurd (named ▸ holds.1.1.issued.occurrences occurrence old) fresh
-        · exact new
-      rw [reserves.kind, reserves.placed, reserves.continued]
-      exact (popped_level (popped.imp fun _ held => held.1)).lies.under fun _ inside _ => reserves.scopes ▸ inside
-  refine started.frame ?_
+  refine (lane.started formed member sourceType).frame ?_
   rw [Laws.State.closeOwnItems_def]
   exact .same (idle := .unmark (marked := []) (by rw [Laws.State.busyMark_nil] <;> rfl) rfl fun _ inside => inside)
     (reachStep := .shift [] _ (by simp only [Laws.State.reachMark_nil] <;> rfl) rfl rfl)

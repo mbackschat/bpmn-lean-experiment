@@ -1,16 +1,18 @@
 module
 
 public import Kernel.Proofs.Former.LevelFrame
+public import Kernel.Proofs.Former.LevelNests
 
 /-! # Proofs: the former lanes, the sources that place work on its level
 
 `Laws.Flow.Anchored` keeps queued work in its anchor's process, not on its level: a child, a parent, a loop's instance
 and a start Event reserved below all anchor it. `LevelSource` is the form work that continues by its flows needs: an
-anchor that lies on the level its scope occurrence holds (`LevelAnchor`), and a reference that stays there (`Beside`). It
+anchor that lies near the level its scope occurrence holds (`LevelAnchor`), and a reference that stays there (`Beside`). It
 gives `Anchored` (`LevelSource.anchored`), so a producer that has it owes nothing twice, and it reads the IL and the state
-only, so a feature's laws can establish it. `BeginSource`, `OfferSource`, `OutflowSource` and `RaiseSource` are the forms
-of a begin, of a completion's named flows, of an outflow and of a raise that bears a host. Each places its work under the
-lane, given where a program's references lead (`ReferencesLevelled`). Nothing executable imports this module.
+only, so a feature's laws can establish it. `BeginSource` and `OfferSource` are the forms of a begin and of a
+completion's named flows. An outflow and a raise need none: `Laws.Flow.LeavesFrom` and `Proofs.Frame.RaisePlaced` place
+them (`leavesFrom_level`, `raisePlaced_lies`). Each places its work under the lane, given where a program's references
+lead (`ReferencesLevelled`). Nothing executable imports this module.
 -/
 
 @[expose] public section
@@ -25,13 +27,16 @@ variable {program : Program} {s t : State}
 /-! ## The program's references -/
 
 /-- What an admitted program's references keep of an element's level, beside its process: a flow's ends share a parent, so
-do a level's elements, a called process's top level names none, and no User Task has a timeout listener. -/
+do a level's elements, a called process's top level names none, nothing lies in itself or in a start Event, and no User Task has a
+timeout listener. -/
 structure ReferencesLevelled (program : Program) : Prop where
   placed : Laws.IL.ReferencesPlaced program
   flows : ∀ flow ∈ program.flows, ilParent program flow.target = ilParent program flow.source
   siblings : ∀ element ∈ program.elements, ∀ sibling ∈ program.siblings element.header,
     sibling.header.parent = element.header.parent
   tops : ∀ process ∈ program.processes, ∀ child ∈ program.processChildren process, child.header.parent = none
+  apart : LevelsApart program
+  bare : ∀ start ∈ program.elements, start.start?.isSome = true → program.children (some start.header.id) = []
   untimed : ∀ element, ¬ Laws.IL.TimesOut program element
 
 /-- A boundary an envelope declares lies on its host's level. -/
@@ -50,14 +55,14 @@ theorem lists_level (refs : ReferencesLevelled program) {anchor target : Element
   rw [← enters, ← leaves]
   exact refs.flows declared member
 
-/-- What a standing scope occurrence declares is on the level it holds. -/
+/-- What a standing scope occurrence declares is of the level it holds. -/
 theorem childrenOf_level (refs : ReferencesLevelled program) (formed : WellFormed program s) (placed : PlacedLane program s)
     {scope : ScopeOccurrenceId} {child : Element} (inside : child ∈ s.childrenOf program scope) :
-    OnLevel program s child.header.id scope := by
+    ∀ holder ∈ s.scopes, holder.id = scope → OfLevel program holder child.header.id := by
   intro holder member named
   have found := Laws.State.scopeOf?_of_mem formed.distinct.scopesKeyed member
   rw [named] at found
-  unfold scopeLevel
+  unfold OfLevel scopeLevel
   rcases Laws.State.childrenOf_cases inside with ⟨entry, looked, called, ⟨_, _, _, ⟨_, process, processFound, top⟩⟩⟩ |
       ⟨unbound, children⟩
   · rw [found] at looked; cases looked
@@ -73,13 +78,14 @@ theorem childrenOf_level (refs : ReferencesLevelled program) (formed : WellForme
       rw [(placed.rootBare holder member).mpr ((formed.rooted.2.1 holder member).mpr rooted)]
       rfl
 
-/-- A called process's top level is on the level its root holds. -/
+/-- A called process's top level is of the level its root holds. -/
 theorem calledAnchor_level (refs : ReferencesLevelled program) (formed : WellFormed program s) {anchor : ElementId}
-    {scope : ScopeOccurrenceId} (anchored : Laws.Flow.CalledAnchor program s anchor scope) : OnLevel program s anchor scope := by
+    {scope : ScopeOccurrenceId} (anchored : Laws.Flow.CalledAnchor program s anchor scope) :
+    ∀ holder ∈ s.scopes, holder.id = scope → OfLevel program holder anchor := by
   obtain ⟨⟨root, member, named, called⟩, _, _, ⟨process, listed, _, ⟨child, top, same⟩⟩⟩ := anchored
   intro holder inside at_
   obtain rfl := Laws.State.nodup_map_eq formed.distinct.scopes inside member (at_.trans named.symm)
-  unfold scopeLevel
+  unfold OfLevel scopeLevel
   rw [ite_eq_left called, ← same, ilParent_member refs.placed (Laws.IL.mem_processChildren top)]
   exact refs.tops process listed child top
 
@@ -101,12 +107,11 @@ def Beside (program : Program) (anchor element : ElementId) : Prop :=
       ∃ boundary ∈ envelope.boundaries, boundary.id = element) ∨
     ∃ flow, Laws.Flow.Lists program anchor flow ∧ program.target? flow = some element
 
-/-- What `s` holds that places `anchor` on the level the scope occurrence `scope` holds: an occurrence of it there that is
-no instance, and no start of an Event Sub-Process reserved below, an element the standing scope occurrence declares, or a
-top-level element of the process the called root `scope` runs. -/
+/-- What `s` holds that places `anchor` near the level the scope occurrence `scope` holds: an occurrence of it there, begun
+or reserved, that is no loop's instance, an element the standing scope occurrence declares, or a top-level element of the
+process the called root `scope` runs. -/
 def LevelAnchor (program : Program) (s : State) (anchor : ElementId) (scope : ScopeOccurrenceId) : Prop :=
-  (∃ o ∈ s.occurrences, o.scope = scope ∧ o.element = anchor ∧ o.continuation.body? = none ∧
-      (o.begun = true ∨ o.role ≠ .element ∨ ∀ sub, ¬ Laws.State.StartsUnder program anchor sub)) ∨
+  (∃ o ∈ s.occurrences, o.scope = scope ∧ o.element = anchor ∧ (o.continuation.body? = none ∨ ¬ Loops program anchor)) ∨
     ((∃ entry ∈ s.scopes, entry.id = scope) ∧ ∃ child ∈ s.childrenOf program scope, child.header.id = anchor) ∨
     Laws.Flow.CalledAnchor program s anchor scope
 
@@ -139,45 +144,39 @@ theorem Beside.level (refs : ReferencesLevelled program) {anchor element : Eleme
   · rw [boundary_level refs.placed (Laws.IL.element?_mem found) has inside, Laws.IL.element?_header found]
   · exact lists_level refs lists ends
 
-/-- Work whose continuation enters no body lies on the level. -/
-theorem LiesAt.unbodied {continuation : Continuation} {id : ElementId} {scope : ScopeOccurrenceId}
-    (lies : LiesAt program s continuation id scope) (free : continuation.body? = none) : OnLevel program s id scope :=
+/-- An occurrence that is no loop's instance lies near the level. -/
+theorem LevelLane.near (lane : LevelLane program s) {o : Occurrence} (member : o ∈ s.occurrences)
+    (straight : o.continuation.body? = none ∨ ¬ Loops program o.element) : OnLevel program s o.element o.scope :=
   fun holder inside named => by
-    rcases lies holder inside named with ⟨-, on⟩ | ⟨body, -⟩
+    rcases lane.lies o member holder inside named with ⟨-, on⟩ | ⟨body, loops, -⟩
     · exact on
-    · rw [free] at body; cases body
+    · rcases straight with free | unlooped
+      · rw [free] at body; cases body
+      · exact absurd loops unlooped
 
-/-- An anchor on the level is on it. -/
+/-- A level anchor is near the level. -/
 theorem LevelAnchor.level (refs : ReferencesLevelled program) (holds : Leveled program s) {anchor : ElementId}
     {scope : ScopeOccurrenceId} (anchored : LevelAnchor program s anchor scope) : OnLevel program s anchor scope := by
   obtain ⟨formed, placed, lane⟩ := holds
-  rcases anchored with ⟨o, member, rfl, ⟨rfl, free, how⟩⟩ | ⟨-, child, inside, rfl⟩ | called
-  · cases begun : o.begun with
-    | true => exact (lane.begun o member begun).unbodied free
-    | false =>
-      rcases lane.reserved o member begun with lies | ⟨role, -, sub, ⟨starts, -⟩⟩
-      · exact lies.unbodied free
-      · rcases how with begun' | other | none_
-        · rw [begun] at begun'; cases begun'
-        · exact absurd role other
-        · exact absurd starts (none_ sub)
-  · exact childrenOf_level refs formed placed inside
-  · exact calledAnchor_level refs formed called
+  rcases anchored with ⟨o, member, rfl, ⟨rfl, straight⟩⟩ | ⟨-, child, inside, rfl⟩ | called
+  · exact lane.near member straight
+  · exact fun holder standing named => (childrenOf_level refs formed placed inside holder standing named).near
+  · exact fun holder standing named => (calledAnchor_level refs formed called holder standing named).near
 
-/-- **Work a level source queues is on the level.** -/
+/-- **Work a level source queues is near the level.** -/
 theorem LevelSource.level (refs : ReferencesLevelled program) (holds : Leveled program s) {element : ElementId}
     {scope : ScopeOccurrenceId} (source : LevelSource (Leveled program) program s element scope) :
     OnLevel program s element scope := by
   obtain ⟨anchor, beside, source⟩ := source
   intro holder inside named
-  rw [beside.level refs]
+  refine NearLevel.beside ?_ (beside.level refs)
   rcases source with here | ⟨held, kept, -, ⟨scopes, -, there⟩⟩
   · exact here.level refs holds holder inside named
   · exact there.level refs kept holder (scopes holder inside) named
 
 /-! ## The forms of queued work -/
 
-/-- Where a begin comes from, by its continuation: on the level (`LevelSource`), an instance in the scope occurrence
+/-- Where a begin comes from, by its continuation: near the level (`LevelSource`), an instance in the scope occurrence
 entered for it, or a staged reservation where it stands; and the reservation it names is of its own element, or a start
 Event of the Scope whose scope occurrence it begins in. -/
 structure BeginSource (inv : State → Prop) (program : Program) (s : State) (request : BeginRequest) : Prop where
@@ -196,57 +195,50 @@ theorem BeginSource.lies (refs : ReferencesLevelled program) (holds : Leveled pr
   have keyed := holds.1.distinct.scopes
   have element : LiesAt program s request.continuation request.element request.scope := by
     rcases source.element with ⟨flows, on⟩ | ⟨body, loops, entry, ⟨inside, named, own, unowned⟩⟩ |
-        ⟨held, member, ⟨unbegun, -, body, into⟩, ⟨scope, element, continuation⟩⟩
+        ⟨held, member, -, ⟨scope, element, continuation⟩⟩
     · exact flows ▸ (on.level refs holds).lies
     · intro holder standing at_
       obtain rfl := Laws.State.nodup_map_eq keyed standing inside (at_.trans named.symm)
       exact .inr ⟨body, loops, own, unowned⟩
-    · rcases holds.2.2.reserved held member unbegun with lies | ⟨-, flows, -⟩
-      · exact scope ▸ element ▸ continuation ▸ lies
-      · exact absurd (flows ▸ into) (Laws.Step.flow_ne_multiInstance body)
+    · exact scope ▸ element ▸ continuation ▸ holds.2.2.lies held member
   refine ⟨element, fun id named => ?_⟩
   rcases source.reserved id named with same | ⟨flows, entry, inside, ⟨owner, at_, own, parent⟩⟩
   · exact same ▸ element
   · intro holder standing here
     obtain rfl := Laws.State.nodup_map_eq keyed standing inside (here.trans at_.symm)
-    exact .inl ⟨flows, by unfold scopeLevel; rw [parent, own.2, own.1]; rfl⟩
+    exact .inl ⟨flows, .inl (by unfold OfLevel scopeLevel; rw [parent, own.2, own.1]; rfl)⟩
 
-/-- A flow offered in the scope occurrence of the completing occurrence `id`, by an occurrence there that is it or has
-begun and runs no loop, and which lists the flow, is on the level of a catching Link that does, or arrived where a gateway
-that does joins. -/
+/-- A flow offered in the scope occurrence of the completing occurrence `id`, by an occurrence there that is it or is no
+loop's instance: it lists the flow, is on the level of a catching Link that does, or arrived where a gateway that does
+joins. -/
 def OfferedBy (program : Program) (held : State) (id : OccurrenceId) (scope : ScopeOccurrenceId) (flow : FlowId) : Prop :=
-  ∃ x ∈ held.occurrences, x.scope = scope ∧ (x.id = id ∨ (x.begun = true ∧ ¬ Loops program x.element)) ∧
+  ∃ x ∈ held.occurrences, x.scope = scope ∧ (x.id = id ∨ x.continuation.body? = none ∨ ¬ Loops program x.element) ∧
     (Laws.Flow.Lists program x.element flow ∨
       (∃ element, program.element? x.element = some element ∧ ∃ link ∈ program.siblings element.header,
         ∃ header payload, link.event? = some (header, payload) ∧ flow ∈ payload.outgoing) ∨
       ∃ waiting ∈ held.slots.parked, waiting.occurrence = x.id ∧ ∃ element,
         (program.target? waiting.flow).bind program.element? = some element ∧ Laws.Flow.Listed element flow)
 
-/-- What `Laws.Flow.LeaveOffered` says of a completion by named flows, with each flow offered by an occurrence on the level
-(`OfferedBy`), and, for one still reserved, that it is no start reserved below. -/
+/-- What `Laws.Flow.LeaveOffered` says of a completion by named flows, with each flow offered near the level
+(`OfferedBy`). -/
 def OfferSource (inv : State → Prop) (program : Program) (s : State) (id : OccurrenceId) (leave : Leave) : Prop :=
   ∀ selected, leave = .flows selected → ∀ flow ∈ selected, ∃ held, inv held ∧
     (∀ o ∈ s.occurrences, o.id = id → o ∈ held.occurrences) ∧ (∀ entry ∈ s.scopes, entry ∈ held.scopes) ∧
-    ∀ o ∈ s.occurrences, o.id = id → OfferedBy program held id o.scope flow ∧
-      (o.begun = true ∨ o.role ≠ .element ∨ ∀ sub, ¬ Laws.State.StartsUnder program o.element sub)
+    ∀ o ∈ s.occurrences, o.id = id → OfferedBy program held id o.scope flow
 
-/-- A flow offered in a scope occurrence ends on the level it holds. -/
+/-- A flow offered in a scope occurrence ends near the level it holds. -/
 theorem OfferedBy.level (refs : ReferencesLevelled program) (holds : Leveled program s) {o : Occurrence}
-    (member : o ∈ s.occurrences) (flows : o.continuation = .flow)
-    (how : o.begun = true ∨ o.role ≠ .element ∨ ∀ sub, ¬ Laws.State.StartsUnder program o.element sub) {flow : FlowId}
+    (member : o ∈ s.occurrences) (flows : o.continuation = .flow) {flow : FlowId}
     (offered : OfferedBy program s o.id o.scope flow) {target : ElementId} (ends : program.target? flow = some target) :
     OnLevel program s target o.scope := by
   obtain ⟨x, inside, scope, ⟨who, offers⟩⟩ := offered
   have on : OnLevel program s x.element o.scope := by
-    rcases who with same | ⟨begun, unlooped⟩
+    rcases who with same | straight
     · obtain rfl := Laws.State.nodup_map_eq holds.1.distinct.occurrences inside member same
-      exact LevelAnchor.level refs holds (.inl ⟨x, member, rfl, rfl, by rw [flows, Continuation.body?_flow], how⟩)
-    · intro holder standing named
-      rcases holds.2.2.begun x inside begun holder standing (named.trans scope.symm) with ⟨-, on⟩ | ⟨-, loops, -⟩
-      · exact on
-      · exact absurd loops unlooped
+      exact holds.2.2.near member (.inl (by rw [flows, Continuation.body?_flow]))
+    · exact scope ▸ holds.2.2.near inside straight
   intro holder standing named
-  rw [← on holder standing named]
+  refine (on holder standing named).beside ?_
   rcases offers with lists | ⟨element, found, link, ⟨sibling, header, payload, ⟨typed, listed⟩⟩⟩ | ⟨waiting, waits, named, ⟨element, found, listed⟩⟩
   · exact lists_level refs lists ends
   · have lists : Laws.Flow.Lists program link.header.id flow :=
@@ -259,55 +251,45 @@ theorem OfferedBy.level (refs : ReferencesLevelled program) (holds : Leveled pro
     rw [(holds.1.parkedRecord waits inside named.symm).2.2] at ends'
     rw [Option.some.inj ends']
 
-/-- **A completion's named flows end on the level of its occurrence.** -/
+/-- **A completion's named flows end near the level of its occurrence.** -/
 theorem OfferSource.lies (refs : ReferencesLevelled program) {id : OccurrenceId} {leave : Leave}
     (source : OfferSource (Leveled program) program s id leave) :
     ∀ selected, leave = .flows selected → ∀ o ∈ s.occurrences, o.id = id → o.continuation = .flow → ∀ flow ∈ selected,
       ∀ target, program.target? flow = some target → OnLevel program s target o.scope := by
   intro selected same o member named flows flow inside target ends
   obtain ⟨held, holds, occurrences, ⟨scopes, offered⟩⟩ := source selected same flow inside
-  obtain ⟨by_, how⟩ := offered o member named
-  exact ((named.symm ▸ by_).level refs holds (occurrences o member named) flows how ends).under
+  exact ((named.symm ▸ offered o member named).level refs holds (occurrences o member named) flows ends).under
     fun holder standing _ => scopes holder standing
 
-/-- What `Laws.Flow.LeavesFrom` says of an outflow, with the state after the completion pipeline began the leaving
-occurrence, which holds it begun (`Laws.Step.complete_keeps` has it): so no reservation leaves from below. -/
-def OutflowSource (inv : State → Prop) (program : Program) (s : State) (o : Occurrence) (leave : Leave) : Prop :=
-  Laws.Flow.LeavesFrom inv program s o leave ∧ ∃ started, inv started ∧ (∀ entry ∈ s.scopes, entry ∈ started.scopes) ∧
-    ∃ kept ∈ started.occurrences, kept.begun = true ∧ kept.element = o.element ∧ kept.scope = o.scope ∧
-      kept.continuation = o.continuation
-
-/-- **An outflow's flows end on the level it leaves from.** -/
-theorem OutflowSource.level (refs : ReferencesLevelled program) {o : Occurrence} {flows : List FlowId}
-    (continues : o.continuation = .flow) (source : OutflowSource (Leveled program) program s o (.flows flows)) :
+/-- **An outflow's flows end near the level it leaves from**, whether the state it was read off held the leaving
+occurrence begun or reserved (`Laws.Flow.LeavesFrom`). -/
+theorem leavesFrom_level (refs : ReferencesLevelled program) {o : Occurrence} {flows : List FlowId}
+    (continues : o.continuation = .flow) (source : Laws.Flow.LeavesFrom (Leveled program) program s o (.flows flows)) :
     ∀ flow ∈ flows, ∀ target, program.target? flow = some target → OnLevel program s target o.scope := by
-  obtain ⟨⟨held, holds, -, ⟨scopes, source⟩⟩, started, starts, ⟨within, kept, inside, ⟨begun, element, scope, continuation⟩⟩⟩ := source
-  have on : OnLevel program s o.element o.scope := by
-    have here := (starts.2.2.begun kept inside begun).unbodied (by rw [continuation, continues, Continuation.body?_flow])
-    rw [element, scope] at here
-    exact here.under fun holder standing _ => within holder standing
+  obtain ⟨held, holds, -, ⟨scopes, source⟩⟩ := source
   intro flow listed target ends holder standing named
-  have lists : Laws.Flow.Lists program o.element flow → ilParent program target = scopeLevel holder := fun lists => by
-    rw [lists_level refs lists ends]; exact on holder standing named
   rcases source with ⟨⟨old, member, id, ⟨element, scope, continuation⟩⟩, named_⟩ | ⟨leave, writes, rule, ⟨offers, queued, -, named_⟩⟩
   · rcases named_ flows rfl flow listed with own | ⟨selected, writes, rule, ⟨chosen, queued⟩⟩
-    · exact lists own
+    · refine (holds.2.2.near member (.inl ?_) holder (scopes holder standing) (named.trans scope.symm)).beside ?_
+      · rw [continuation, continues, Continuation.body?_flow]
+      · rw [element]; exact lists_level refs own ends
     · exact holds.2.2.completes _ selected writes rule queued old member id (continuation.trans continues) flow chosen target
         ends holder (scopes holder standing) (named.trans scope.symm)
-  · rcases named_ flows rfl flow listed with own | ⟨selected, same, chosen⟩
-    · exact lists own
-    · exact lists ((holds.2.1.occurs o.element o.scope leave (.inl ⟨writes, rule, offers, queued⟩)).2 selected same flow chosen)
+  · have lists : Laws.Flow.Lists program o.element flow := by
+      rcases named_ flows rfl flow listed with own | ⟨selected, same, chosen⟩
+      · exact own
+      · exact (holds.2.1.occurs o.element o.scope leave (.inl ⟨writes, rule, offers, queued⟩)).2 selected same flow chosen
+    exact (holds.2.2.occurs _ _ _ _ _ _ queued holder (scopes holder standing) named).beside (lists_level refs lists ends)
 
-/-- Where a raise that bears a host lies: at a begun occurrence of its element in its scope occurrence. -/
-def RaiseSource (s : State) (origin : Origin) : Prop :=
-  origin.host.isSome = true → ∃ o ∈ s.occurrences, o.begun = true ∧ o.element = origin.element ∧ o.scope = origin.scope
-
-theorem RaiseSource.lies (holds : Leveled program s) {origin : Origin} (source : RaiseSource s origin) :
-    OriginLies program s origin := by
-  intro hosted holder inside named
-  obtain ⟨o, member, begun, ⟨element, scope⟩⟩ := source hosted
-  rw [← element]
-  exact (holds.2.2.begun o member begun holder inside (named.trans scope.symm)).imp (·.2) fun ⟨_, _, own, unowned⟩ =>
-    ⟨own, unowned⟩
+/-- **A raise lies where `Proofs.Frame.RaisePlaced` says**: with an occurrence of its element, or at the source of a flow
+whose token was taken there. -/
+theorem raisePlaced_lies (refs : ReferencesLevelled program) (holds : Leveled program s) {origin : Origin}
+    (placed : Proofs.Frame.RaisePlaced (Leveled program) program s origin) : OriginLies program s origin := by
+  intro _ holder inside named
+  rcases placed with ⟨o, member, element, scope⟩ | ⟨flow, record, source, ⟨found, leaves, -, taken⟩⟩
+  · exact element ▸ (holds.2.2.lies o member holder inside (named.trans scope.symm)).imp (·.2) (·.2.2)
+  · have ends : program.target? flow = some record.target := by rw [Laws.IL.target?_flow?, found]; rfl
+    exact .inl ((takenFlow_level taken ends holder inside named).beside
+      (leaves ▸ (refs.flows record (Laws.IL.flow?_mem found)).symm))
 
 end Kernel.Proofs.Former
