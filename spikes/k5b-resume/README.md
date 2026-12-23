@@ -230,6 +230,60 @@ The external review cleared the public statements on 2026-12-23 (`8d6d70a10`) an
 - **From a pending firing to its writer.** The third clause of `Laws.Flow.Apart` (`FinishDisarms`) speaks of names a loop's completion may write. Nothing yet connects a firing queued at a reached state to the step that wrote and to that clause's `WriteWakes`: an offer evaluates an edge even for a write of another name, and several writes may land before one offer, so the item's last evaluation and the writes since it have to be accounted for.
 - **`GeneralAgrees` asks for more than the public statement**: it also speaks of runs that mix both offers, as premise and as target. No example separates the two.
 
+## Q3: what is proved and what is open (2026-12-23, evening)
+
+**Q3 has two halves, and one is proved.** The sections below are the way there; where they call something open, this one is newer.
+
+| Half | State |
+|---|---|
+| Conditions stay accurate along every schedule | proved, `Accuracy.lean` and `Stands.lean`, standard axioms |
+| What each hook reads, writes and does when it fails, for the real offers and listeners (the draft's `HookSound`) | **not begun on this branch**; the price's basis is [the budget's](BUDGET-STAGE-ONE.md#rows) |
+
+**The statement** (`K5bStands.opening_beside`). The program is of stage one, the state before was committed by a run of it, and the input's opening succeeds. Then at every point any run of the general schedule reaches from `Metered.initial`, where `Agreement.GeneralAgrees` starts, each open Conditional item is one of:
+
+- accurate: it records the value its condition reads now;
+- unstarted: it stands on a start of a called process whose own begin is still queued;
+- doomed: a queued firing withdraws it, no group root is queued, and that firing's batch is the one draining or the only one queued.
+
+`opening_pairs` is what a pair of units reads: where two different units are offered, no item is doomed. No premise is left beside the ones named: the walk's premises on admission are discharged in `wired_input`, and the facts of a reached state in `beside_extras`.
+
+**How the place of the doomed ones is proved.** A closure is always in one of three stages (`Stage`), and each unit leads from a stage to a stage (`stages`):
+
+| Stage | What is queued | Stale conditions |
+|---|---|---|
+| calm | anything | none |
+| falling | one batch, of firings and releases, the firings first | only what the batch's own due firings withdraw |
+| loading | one begin, which carries start values | none yet; its unit leads to calm or falling |
+
+An input queues at most one begin that carries values (`valued_or_laden`): a loop's instances carry none, and a condition's firing ends no loop (`Kernel/Proofs/Concurrency/Looped.lean`).
+
+**It rests on what admission refuses under `orderInvariant`.** Installed Signal data, a Signal's payload variables, execution and task listeners, task properties and code variables would each write at a begin or a firing. Admitting one of them (#383 for listeners) has to extend the stages first.
+
+**Checked.** The route families rerun on this branch's kernel: 312 sightings of a stale condition, each with one enabled unit and its firing's batch draining or alone. Compile with the two other spikes' oleans on the path:
+
+```sh
+mkdir -p .lake/k5b
+./scripts/lake.sh env lean -o .lake/k5b/Accuracy.olean -i .lake/k5b/Accuracy.ilean spikes/k5b-resume/Accuracy.lean
+./scripts/lake.sh env lean -o .lake/k5b/Along.olean -i .lake/k5b/Along.ilean spikes/k5b-resume/Along.lean
+LEAN_PATH=$PWD/.lake/k5b ./scripts/lake.sh env lean spikes/k5b-resume/Stands.lean
+```
+
+**What the shared contracts took for it** (`959c8b4ce62853026363850124ff6e5ae55acbac` to `d774a4f4842eb63d68a90be6def9c0a8821e59fd`, not merged into `k5b/stage-one`; the external review sees it first):
+
+| Change | Why, and who owes it |
+|---|---|
+| `MultiInstance.BodyOps`: a body's own `hold` and `enterBody`, apart from what its instances do | both change what may hang on the occurrence; `hold` takes only begun occurrences, which every caller had |
+| `MultiInstanceOps.begin`, `defer`, `write` say that an instance's begin carries no values, that its element loops and that its counters are written for good | each is what its one producer does; before, a proof had to allow values no feature builds |
+| `RunsTransition` says what a due item's firing may carry | the same |
+| what is a Call's frame is said wherever work is anchored or a scope occurrence entered | the caller's own value (`Laws.Flow.CalledAnchor`, `OwnsFrame`) |
+| new invariants, each proved of the registered hooks and of every reached state: no work lies in a frame (`Unframed`), held occurrences are begun (`Held`), only a looping element continues into its body (`Looped`) | `Proofs/Concurrency`; no field of `HookContract` names them |
+
+Hub census against `959c8b4ce`: no State producer added, two new obligation fields (`BodyOps`), one more file that enters scope occurrences by contract, the vacuity facts changed in use alone. By hand: every retyped field's new premise is discharged by the one caller from its own value, so no feature learns of another's producers. Verdict: no hub.
+
+**Admission changed twice**, both under `orderInvariant` alone: a handler whose two held occurrences one write releases is refused (a race, landed on `tracks-c` too), and so is a handler that may be held with start values (no shipped profile loses a model). An Event Sub-Process's start copy is now admitted by admission's own verdict on both copies.
+
+**Still open from the review of S1** (the section above): nothing connects a firing queued at a reached state to the step that wrote and to `FinishDisarms`. It belongs to the footprint half.
+
 ## Q3, first step: the invariant along the general schedule
 
 `AccurateBeside` excludes a second unit of `enabledUnits` while an item is stale. The general schedule (`Schedules.general`) also offers a group root that is the breadth minimum, beside a draining batch, so the invariant as stated does not cover it. With the clause "no group root is queued" added to its stale arm it does: `K5bAlong.fine_beside` (`Along.lean`, standard axioms). In the running kernel under that schedule the clause holds at all 312 sightings of a stale item (the route families, which queue no group root), and at 24,259 picks with a group root queued beside open Conditional items (192 loop models, 17,726 orders, at most 100 a model) no item is stale. No model seen has both, so the clause's own case is untested; the argument is that a stale item arises only in an input's delivery to a Message start, beside which nothing else is queued.
@@ -286,9 +340,9 @@ In `Accuracy.lean`, all with the standard axioms:
 
 The definition changed: `Accurate` also holds of an item that is no Conditional, the job an `asyncBefore` opens at a Conditional's element, which the earlier `AccurateBeside` wrongly asked a recorded value of ([misses ledger](../../docs/kernel/k5b/REVIEW-MISSES-LEDGER.md)).
 
-Open in the lane: opening an item (awaited), evaluating what the begin opened, entering and leaving a scope occurrence, a fire's withdrawal, the renaming at commit; then the conclusion, `Along.lean`'s clause on where the withdrawing fire stands, and the wiring over the hooks. The file opens executable bodies, so its lemmas belong in `Laws` when it leaves the spike.
+The file opens executable bodies, so its lemmas belong in `Laws` when it leaves the spike.
 
-## Q3, fourth step: how the lane meets the hooks (2026-12-23, open)
+## Q3, fourth step: how the lane meets the hooks (2026-12-23)
 
 **Proved** (`Accuracy.lean`, standard axioms): `Upkept.moved`, one lemma for entering, leaving and opening, since an item reads and is offered what stands above its home; `Upkept.entered`, whose one premise is that the begin evaluates the items of the occurrence it enters for; `Upkept.leaves`, whose premise is that no item that stays has its home in what is left.
 
@@ -310,7 +364,7 @@ Open in the lane: opening an item (awaited), evaluating what the begin opened, e
 
 The table is the census of every site that sets `State.variables` (2026-12-23): the others log their change, enter a new scope occurrence, remove one, or rename. The third row first read "no condition's home lies in or below it", a placement fact, and with it that Q3 needs P1. **It does not** (2026-12-23): I had looked at who reads the scope occurrence before asking whether anything is ever written there. Admission run on 24 decodable programs agrees: a loop with an own input mapping is refused, the same loop without one and the same mapping without a loop are admitted. The placement claim was checked too and holds, but nothing rests on it now: 317,390 sightings of a condition while such a scope occurrence stands, none inside it (192 loop models, 1,152 orders); the control that takes any scope occurrence fails. The generated shapes of the earlier runs hold no state with both, so they said nothing here. The same loop models hold 3,014 sightings of a Conditional boundary on a loop's body, the gap named above, and every arm of the invariant holds there.
 
-**Undecided, a hub question.** That no queued write carries `offered := false`, or a mark in `transients`, is a fact about every feature that queues a write: the field `write` of five operation records takes any writer (`WorkOps`, `SubscriptionsOps`, `PropagationOps`, `MultiInstanceOps`, `Step`'s contract). Read one way it is a premise on other features' producers (form 4 of the hub census). Read the other way the five fields are wider than any producer, whose writers but one take the default `true`, and narrowing them is the cure used for the openers (class H4). Nothing is adopted until this is judged.
+**Decided: the four features' `write` fields stay wide.** That no queued write carries `offered := false`, or a mark in `transients`, would have been a premise on every feature that queues a write. The walk reads each producer's own writer instead, and carries the fact for the queue (`Sorts`). Only `MultiInstanceOps.write` is narrowed, to what a body does.
 
 ## Q3, fifth step: conditions evaluated a unit later (2026-12-23)
 
@@ -375,7 +429,7 @@ A field of an operations record says what one state operation keeps. Filling a r
 
 **A Terminate End clears with no firing queued.** It leaves the boundaries of the Sub-Process it empties, so a condition there that a firing inside excused would lose its excuse (`Carried.clearsQuiet` proves the clearing where no signal is queued). That state does not arise, and not because of admission: signal batches come before every token (`Step.enabledUnits`), and a Terminate End is reached by a token. At all 97,000 throws of two runs no signal was queued; the control, an Activity's begin, found queued ones 2,697 times. Models built for the bad state never showed it, the 68 that admission refuses included. So the fact is the scheduler's own (`TokenTaken` says it already) and has to reach `HookContract.arriveThrow`; Q3 does not come to depend on Q4's pairs. A throw begun by its own `asyncBefore` job comes by a signal instead, but a Terminate End cannot carry one: admission refuses it (`job.asynchronous.event`; a plain End with the mark is admitted).
 
-**The four cures, proposed and with the reviewer (2026-12-23), none made yet:**
+**The four cures proposed, none made as proposed** (the walk below replaced this route, and the external review found two of them too weak):
 
 | Field | What its caller knows of its own value |
 |---|---|
@@ -436,16 +490,16 @@ Widening the contract with a second invariant for the stretch between two stages
 |---|---|---|
 | the owner of a scope occurrence a start stands in owns no other (`owners`); an occurrence owns one uncalled scope occurrence at most (`once`) | `EntersOnce` (`Kernel/Proofs/Concurrency/Sole.lean`) | proved of every reached state |
 | no queued Cancel raise, no queued compensation, no queued readiness | `Absence.Free`, `Excluded` (`Kernel/Proofs/Concurrency`) | proved of every reached state |
-| where a Scope begins or is released, the owner of that scope occurrence owns no other (`begins`, `taken`, `released`: `ScopeAlone`) | `EntersOnce`, and `Laws.State.Nests`, which places queued work | derived (`scope_sole`); that the registered hooks keep the nesting waits for row P1 |
-| a held occurrence is begun (`held`) | `Laws.Step.HeldHooks`, an obligation K5a left to the registered hooks | waits for its hook contract (row Q12) |
+| where a Scope begins or is released, the owner of that scope occurrence owns no other (`begins`, `taken`, `released`: `ScopeAlone`) | `EntersOnce`, and that no work lies in a frame (`Kernel/Proofs/Concurrency/Unframed.lean`) | proved of every reached state |
+| a held occurrence is begun (`held`) | `Kernel/Proofs/Concurrency/Held.lean` (`held_contract`), an obligation K5a had left to the registered hooks | proved of every reached state |
 
-The third row replaces `SoleScopes`, that every uncalled scope occurrence is its owner's only one. **That was false**: a Call with inputs owns its frame and its called root, as the comment at `Taken.covers` already said. A theorem that assumes it says nothing of such a model. So Q3 closes only after P1, which is in the same release; no fact about another feature's producers is added. `standing_of` derives `Standing` from the invariants, and `beside_extras` gives the closure its instance for the registered hooks. **Two premises are left there**: the registered hooks' contract for `Laws.Step.NestedInv` (P1) and for `Laws.Step.HeldInv` (the first field of `HeldHooks`). Until both are proved, the closure's theorems are conditional on them.
+The third row replaces `SoleScopes`, that every uncalled scope occurrence is its owner's only one. **That was false**: a Call with inputs owns its frame and its called root, as the comment at `Taken.covers` already said. A theorem that assumes it says nothing of such a model. `standing_of` derives `Standing` from the invariants, and `beside_extras` gives the closure its instance for the registered hooks, with no premise left. The nesting of row P1 is not needed: that no work lies in a frame says enough.
 
 What the walk still needs of admission for these facts: `Admits.unmarked`, no Terminate End stands as a job (`job.asynchronous.event`).
 
 A release needs no further fact: an item of its own on a held Activity or Scope is ruled out by `WellFormed` (`scope_itemless`, `activity_conditionless`). A root start that stands as its job while a Conditional handler of the root is unevaluated would break the invariant between units; `tracks-c` refuses that shape since `db9fcc42d`, and this branch gets the refusal with the merge.
 
-**Proved of the walk**: firing, completion with its continuations, commit, and the begin of an Activity, a Gateway, a Link, a start Event, a catch, a Scope, a loop body and a throw, joined in `begin_upkept`, the release of a held occurrence (`releaseHeld_upkept`), and the whole unit of a queued signal, whichever it is (`Lane.signal`): in stage one a raise only queues, drops held entries and marks the draft (`raise_untouched`). `Standing` lists what a unit reads of the state it starts from. On top of these: a token's arrival, an idle scope occurrence, an offered join and the end of any unit (`Lane.unit`), joined in one closure step (`Lane.step`); every input of a running instance (`Lane.input`) and a new instance's start (`Lane.began`); the induction along every schedule (`Lane.schedules`) and along `Step.settle` (`Lane.settle`); and the commit, which hands the next input a settled state and `Sorts` (`Lane.commits`). **The walk covers every step (2026-12-23), under `Extras` and the premises on admission** (`Admits`, `Raises`, `Idles`, `Concludes`, `Inputs`, `Roots`, and that no variable is transient). Open: the two rows of `Standing` above, and the discharge of the premises from `admit`. `Admits.unstood` speaks of the program's own called processes since the external review showed that it excluded a legal root start. `Inputs.timeless` is one of those: moving the clock changes no condition, since an admitted condition is a Simple Boolean, which reads variables alone. The hooks were proved directly; the ghost state planned earlier was not needed.
+**Proved of the walk**: firing, completion with its continuations, commit, and the begin of an Activity, a Gateway, a Link, a start Event, a catch, a Scope, a loop body and a throw, joined in `begin_upkept`, the release of a held occurrence (`releaseHeld_upkept`), and the whole unit of a queued signal, whichever it is (`Lane.signal`): in stage one a raise only queues, drops held entries and marks the draft (`raise_untouched`). `Standing` lists what a unit reads of the state it starts from. On top of these: a token's arrival, an idle scope occurrence, an offered join and the end of any unit (`Lane.unit`), joined in one closure step (`Lane.step`); every input of a running instance (`Lane.input`) and a new instance's start (`Lane.began`); the induction along every schedule (`Lane.schedules`) and along `Step.settle` (`Lane.settle`); and the commit, which hands the next input a settled state and `Sorts` (`Lane.commits`). **The walk covers every step (2026-12-23), under `Extras` and the premises on admission** (`Admits`, `Raises`, `Idles`, `Concludes`, `Inputs`, `Roots`, and that no variable is transient). The premises are discharged from `admit` in `wired_input`. `Admits.unstood` speaks of the program's own called processes since the external review showed that it excluded a legal root start. `Inputs.timeless` is one of those: moving the clock changes no condition, since an admitted condition is a Simple Boolean, which reads variables alone. The hooks were proved directly; the ghost state planned earlier was not needed.
 
 **The external review of the shared changes (2026-12-23, at `4ba036255`)** holds the package and separates it. Checked against the code; adopted:
 
@@ -458,8 +512,6 @@ A release needs no further fact: an item of its own on a held Activity or Scope 
 | `raise` | the outstanding writes at the call are empty; "unchanged since the input" is too weak |
 
 Each cure has to be a fact the one caller knows of its own value; a fact about other features' producers would be a hub (form 4) and stops the design. The shared contract is changed once, after every record has been read this way.
-
-**The items' half is done as single theorems.** What is left of the lane: the raises' reading off admission, the log's half for the hooks that write, and the wiring over the hooks, which joins the single theorems into one invariant along the relation.
 
 **The searches behind this were blind.** No generated shape marks anything `asyncBefore`, and the schedule oracle's command search never runs a job.
 
