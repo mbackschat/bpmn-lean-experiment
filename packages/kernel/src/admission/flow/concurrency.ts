@@ -45,7 +45,7 @@ import {
   type Subscription,
   workCall,
 } from "../../il/types.js";
-import { QueuingMechanism, QueuingSite, joined, queuedAt, queuingMechanisms, races, type NameSet } from "../../il/footprint.js";
+import { QueuingMechanism, QueuingSite, catchWrites, joined, queuedAt, queuingMechanisms, races, type NameSet } from "../../il/footprint.js";
 import { flowReaches, programEnteredChildren } from "../../il/paths.js";
 import {
   VisitTag,
@@ -960,7 +960,10 @@ function disarmedByFinish(element: Element, visit: Visit): boolean {
  * that cannot hold while the writer runs (`closedAt`, `holdsWriter`), and the release of a held occurrence of
  * `element` against a second occurrence of itself and every other wake `pendingApart` does not exclude. A released
  * occurrence begins as its arrival would, so its path follows what follows that arrival: a Multi-Instance body's
- * completion, a handler's run's advance and its thrower's resumption (`beyond`).
+ * completion, a handler's run's advance and its thrower's resumption (`beyond`). An Event Sub-Process that may hold keeps
+ * no start values: its release would write them beside the write's other releases, so a Condition they fire could
+ * withdraw what those still wait on. Those of one that does not interrupt always race its own second release; an
+ * interrupting one, which the standards profile refuses, is refused too, a forward-compatible restriction.
  */
 function writeFanOut(reading: Reading, program: Program, element: Element): string | null {
   const resumed = (written: NameSet): Array<readonly [Visit, Closure]> =>
@@ -969,7 +972,9 @@ function writeFanOut(reading: Reading, program: Program, element: Element): stri
       .map((visit) => [visit, pathOf(reading, program, visit, element)] as const);
   const written = contribution(reading, program, element).footprint.writes;
   const scope = elementScope(element);
-  const inside = scope !== null && scopeKindStart(scope[1].kind) !== null ? begunInside(program, element).map(toEnter) : [];
+  const started = scope === null ? null : scopeKindStart(scope[1].kind);
+  if (started !== null && mayHold(program, element) && catchWrites(started).length > 0) return "flow.concurrentWrite";
+  const inside = started !== null ? begunInside(program, element).map(toEnter) : [];
   const own = (): string | null => {
     if (written.names.length === 0 && !written.all) return null;
     const next = resumption(reading, program, element, false);

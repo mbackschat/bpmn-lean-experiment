@@ -2240,10 +2240,19 @@ theorem written_undisarmed {reading : Reading} {program : Program} (faithful : F
   simp only [Option.orElse_eq_orElse, Option.orElse_eq_or, Option.or_eq_none_iff, contribution_run faithful] at free
   have own := (ite_eq_right (by
     simp only [Bool.and_eq_true, Bool.not_eq_true', not_and, Bool.not_eq_false, List.isEmpty_iff]
-    exact fun empty => named.resolve_left fun some_ => some_ empty)).symm.trans free.1
+    exact fun empty => named.resolve_left fun some_ => some_ empty)).symm.trans free.2.1
   have free := List.findSome?_eq_none_iff.mp own _ (List.mem_map.mpr ⟨_, List.mem_filter.mpr ⟨listed, rfl⟩, rfl⟩)
   simp only [found, ite_true] at free
   cases free
+
+/-- **An Event Sub-Process that may hold keeps no start values**, where `writeFanOut` frees it: its start writes nothing. -/
+theorem held_silent {reading : Reading} {program : Program} {element : Element} (free : writeFanOut reading program element = none)
+    (holds : Laws.Flow.MayHold program element) {header : Header} {payload : ScopePayload} {start : Subscription}
+    (has : element.scope? = some (header, payload)) (starts : payload.kind.start? = some start) : catchWrites start = [] := by
+  unfold Kernel.Admission.Flow.Concurrency.writeFanOut at free
+  simp only [Option.orElse_eq_orElse, Option.orElse_eq_or, Option.or_eq_none_iff, has, Option.bind_some, starts, Option.any_some,
+    mayHold_of holds, Bool.and_true, ite_eq_right_iff, reduceCtorEq, imp_false, Bool.not_eq_true', Bool.not_eq_false] at free
+  exact List.isEmpty_iff.mp free.1
 
 /-- **What one write wakes is apart** from what follows its writer, from each other and from itself, where `writeFanOut`
 frees it (BPMN 2.0.2 Tables 10.89 and 10.90, §10.4.2). -/
@@ -2253,7 +2262,7 @@ theorem written_apart {reading : Reading} {program : Program} (ground : Grounded
   have resolve := references_resolve placed.admitted
   unfold Kernel.Admission.Flow.Concurrency.writeFanOut at free
   simp only [Option.orElse_eq_orElse, Option.orElse_eq_or, Option.or_eq_none_iff, contribution_run ground.faithful] at free
-  obtain ⟨own, fired, rivals⟩ := free
+  obtain ⟨-, own, fired, rivals⟩ := free
   have resumes : ∀ {written : NameSet} {visit : Laws.Flow.Visit}, Laws.Flow.WriteWakes program written visit →
       ¬ Laws.Flow.ClosedRelease program writer visit → Seated program visit ∧
         ofLaw visit ∈ (Kernel.Admission.Flow.writeWakes program written).filter fun visit => match visit with

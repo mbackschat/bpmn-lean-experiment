@@ -1031,6 +1031,13 @@ theorem unarmed_of_admit {program : Program} (admitted : AdmissionRegistry.admit
     (defers : Laws.Flow.DefersArming program start) (visit : Laws.Flow.Visit) : ¬ Laws.Flow.Armed program start visit :=
   Laws.Admission.Flow.deferred_unarmed member (fanOuts_of_admit admitted scheduled member).armed defers visit
 
+/-- **An Event Sub-Process of an admitted program that may hold keeps no start values**: its start writes nothing. -/
+theorem heldSilent_of_admit {program : Program} (admitted : AdmissionRegistry.admit program = none)
+    (scheduled : program.options.branchSchedule = .orderInvariant) {element : Element} (member : element ∈ program.elements)
+    (holds : Laws.Flow.MayHold program element) {header : Header} {payload : ScopePayload} {start : Subscription}
+    (has : element.scope? = some (header, payload)) (starts : payload.kind.start? = some start) : catchWrites start = [] :=
+  Laws.Admission.Flow.held_silent (fanOuts_of_admit admitted scheduled member).written holds has starts
+
 /-- **An admitted program under `orderInvariant` has no pair a schedule could tell apart** (`Laws.Flow.Apart`): what
 admission searches for one program at a time, the order-invariance theorems take as their premise. -/
 theorem apart_of_admit {program : Program} (admitted : AdmissionRegistry.admit program = none)

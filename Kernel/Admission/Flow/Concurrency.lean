@@ -706,7 +706,10 @@ against the writer's continuation, unless it is the release of an element that c
 (`closedAt`, `holdsWriter`), and the release of a held occurrence of `element` against a second occurrence of itself
 and every other wake `pendingApart` does not exclude. A released occurrence begins as its arrival would, so its path
 follows what follows that arrival: a Multi-Instance body's completion, a handler's run's advance and its thrower's
-resumption (`beyond`). -/
+resumption (`beyond`). An Event Sub-Process that may hold keeps no start values (`State.holdWrites`): its release would
+write them beside the write's other releases, so a Condition they fire could withdraw what those still wait on. Those of
+one that does not interrupt always race its own second release (`heldAgain`); an interrupting one, which the standards
+profile refuses, is refused too, a forward-compatible restriction. -/
 def writeFanOut (reading : Reading) (program : Program) (element : Element) : Option String :=
   let resumed (written : NameSet) : List (Visit × Closure) :=
     ((writeWakes program written).filter fun visit => match visit with
@@ -714,9 +717,10 @@ def writeFanOut (reading : Reading) (program : Program) (element : Element) : Op
       | _ => true).map
       fun visit => (visit, pathOf reading program visit (some element))
   let written := (contribution reading program element).footprint.writes
-  let inside : List Visit := if ((element.scope?).bind fun (_, payload) => payload.kind.start?).isSome then
-      (begunInside program element).map Visit.enters
-    else []
+  let started := (element.scope?).bind fun (_, payload) => payload.kind.start?
+  let kept := if (started.any fun start => !(catchWrites start).isEmpty) && mayHold program element then some "flow.concurrentWrite"
+    else none
+  let inside : List Visit := if started.isSome then (begunInside program element).map Visit.enters else []
   let own := if written.names.isEmpty && !written.all then none
     else
       let next := resumption reading program element false
@@ -739,7 +743,7 @@ def writeFanOut (reading : Reading) (program : Program) (element : Element) : Op
   let rivals := owned.findSome? fun visit => againstItself reading program visit [] <|>
     (wakes.filter fun other => together visit other && !pendingApart reading program visit other).findSome?
       fun other => pairConflict reading program visit other []
-  own <|> fired <|> rivals
+  kept <|> own <|> fired <|> rivals
 
 /-- Under `BranchSchedule.orderInvariant`, the compensation handlers one Compensation throw or Cancel End may begin
 together may not conflict: a handler's own run, without the resumption of the trigger once it completes, which comes

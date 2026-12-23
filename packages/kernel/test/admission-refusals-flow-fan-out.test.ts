@@ -962,3 +962,25 @@ test("flow fan-out: a handler that may be held twice at once is held against its
   assert.equal(refusalOf(withOptions(held(true, true)(base()), { interruptedScopeEnd: "completed" })), null, "an interrupting one stands once");
   assert.equal(refusalOf(held(false, false)(base())), null, "two releases that write nothing");
 });
+
+// A held start keeps its values and writes them at its release, a signal other releases may stand beside. None may be kept
+// here, whether the start interrupts or not, so no release fires a Condition; the standards profile admits no interrupting one.
+test("flow fan-out: a handler that may be held keeps no start values", () => {
+  const trigger = message({ messageRef: "M", name: text("M") });
+  const outputs = [mapping("y", variable("sent"), "dataAssociation")];
+  const handler = (holds: boolean, keeps: boolean, schedule = "orderInvariant") => (program: Json): Json => {
+    const kind = eventSubProcess(trigger, true) as { eventSubProcess: { start: Json } };
+    if (keeps) kind.eventSubProcess.start.outputs = outputs;
+    return withOptions({
+      ...model([start("S"), activity("W", userWork()), end("E"),
+        scope("K", kind, {}, { inputs: holds ? [mapping("in", variable("missing"), "dataAssociation")] : [] }),
+        start("KS", trigger, keeps ? outputs : [], "K"), end("KE", "none", "K")],
+      [flow("s", "S", "W"), flow("w", "W", "E"), flow("k", "KS", "KE")])(program),
+      variables: ["missing", "y"],
+    }, { interruptedScopeEnd: "completed", overtakenFiring: "dropped", branchSchedule: schedule });
+  };
+  assert.equal(refusalOf(handler(true, true)(base())), "flow.concurrentWrite");
+  assert.equal(refusalOf(handler(true, false)(base())), null, "a start that writes nothing keeps nothing");
+  assert.equal(refusalOf(handler(false, true)(base())), null, "one that cannot hold writes in the firing's own unit");
+  assert.equal(refusalOf(handler(true, true, "declarationDepthFirst")(base())), null);
+});
