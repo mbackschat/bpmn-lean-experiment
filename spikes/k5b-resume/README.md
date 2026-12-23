@@ -255,5 +255,21 @@ Two facts the check corrected. At the unit's conclusion the log is emptied befor
 **The two scope steps, read off the kernel (2026-12-23, not proved).**
 
 - Leaving: a host's own scope occurrence is left only by `State.removeOccurrence`, whose callers have disarmed the host, and `Feature.Scopes.completeScope` queues the host's completion while its scope still stands. `Proofs.Frame.LeavesOwned` does not say that no open item hangs on the owner; the lemma that removes an occurrence already takes that fact (`free`, `Laws/State/RemovalKeeps.lean`), so the frame's premise can carry it.
-- Entering: `enterActivity`, `enterSubProcess`, `enterBody` and `enterEvent` are handed an occurrence "just begun", but their contract does not say that no open item hangs on it. `Step` has the fact where it begins an occurrence (`Laws/State/Begins.lean`), and `HookContract` already states a premise of that form elsewhere. It would be a premise `Step` discharges, so every hook's obligation gets weaker and no feature learns anything about another. Open: the release of a held occurrence enters too (`Step.releaseHeld`), where the fact has to come from the held entry.
+- Entering: `enterActivity`, `enterSubProcess`, `enterBody` and `enterEvent` are handed an occurrence "just begun", but their contract does not say that no open item hangs on it. `Step` has the fact where it begins an occurrence (`Laws/State/Begins.lean`), and `HookContract` already states a premise of that form elsewhere. It would be a premise `Step` discharges, so every hook's obligation gets weaker and no feature learns anything about another. The release of a held occurrence enters too (`Step.releaseHeld`), where the request says nothing, since a held occurrence has begun; see the next paragraph, which replaces this route.
+
+**The entering step needs no premise (2026-12-23, replaces the route above).** Carrying "no open item hangs on a held occurrence" would put a premise "this occurrence is not held" on every hook that opens an item, at least five fields of `HookContract`: a recurring obligation on other features, so it is rejected. It is not needed. The begin's first evaluation (`Feature.Subscriptions.evaluateBegun`, stage 4b) reads every item attached to the host, not only those the begin opened. So the arm "fresh" is keyed on the host the running unit begins: an item whose home owner is that host is awaiting the unit's own evaluation, whenever it was opened. What remains is a begin that opens no boundaries, an element without any or a loop's instance. There the lane carries one clause about its own subject: a boundary's item hangs on an occurrence of the element that declares the boundary, and that occurrence is a loop's body or its element does not loop. Its producer is `openHost`, which has both facts (`Laws.Step.Opens.hosted`); a reopened Timer keeps its site.
+
+Checked literally in the compiled TypeScript kernel (537 admitted models, 17,233 orders, 554,595 states): the clause holds at all 307,397 sightings of a boundary's item, and fails when either half is corrupted. No loop body in this sample carries a Conditional boundary. Not covered yet: a begin whose start listener raises returns before stage 4b; stage one admits no execution listener, and the proof has to read that off the program.
+
+## P1, second hand-back: what was decided
+
+The level lane is on `k5b/p1-level` (`8c197d1ace06d9ec7ec576fee3fe54af669a71f0`): work lies on its scope occurrence's level or one below it, which is all its consumer needs (`LevelLane.nests` derives `Laws.State.Nests` from it, given `CalledBinds`). Root rebuilt both end modules; standard axioms.
+
+| Risk the first hand-back named | Decision |
+|---|---|
+| A. The exact level would need a clause in `Unmoved` and `FrameAlongside.complete` | Rejected. The exact form was the brief's error; the weak lane needs no contract change |
+| B. A begin that names an inner start has to say that the start lies in the element begun | Still needed, as a clause on the request's own content beside `Laws.State.InnerPlaced`, with three producers, all from `fireEventStart`. It waits for its own hub census |
+| C. An instance scope occurrence without a running iteration | The proposed clause in the shared frame is rejected. `Proofs.MultiInstance.framed_contract` was the intended route, but `FrameAlongside.enterScope` admits an unowned entry, after which the fact is false: open |
+
+Its one consumer is row Q4, which is not released, so P1 pauses here while Q3 runs.
 
