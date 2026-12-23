@@ -29,6 +29,11 @@ inductive HangsOn (program : Program) (item : OpenItem) : ElementId → Prop whe
   | arm {gateway : OccurrenceId} : item.site = .arm gateway → HangsOn program item gateway.element
   | start {id : ElementId} {element : Element} : item.site = .start → program.element? item.element = some element →
       (∃ scope parent, element.header.parent = some scope ∧ program.element? scope = some parent ∧ parent.header.parent = some id) → HangsOn program item id
+  /-- An Event Sub-Process start at a called process's level hangs on every Call that may have entered it, as the law anchors it
+  (`Laws.Flow.Anchors`). One at the root process's level hangs on no element: the instance's start opens it, before any unit runs. -/
+  | called {element parent call : Element} {scope : ElementId} {process : CalledProcess} : item.site = .start → program.element? item.element = some element →
+      element.header.parent = some scope → program.element? scope = some parent → parent.header.parent = none →
+      program.processOf parent.header = some process → call ∈ program.elements → Laws.Flow.Calls program call process → HangsOn program item call.header.id
 
 /-- The element a unit that acts on the standing `item` names it by: as `HangsOn`, but an arm's own catch Event, which the law
 lets its visit anchor at (`Laws.Flow.Anchors`). That the arm's gateway waits on its arms, and that a flow leads there, only the
