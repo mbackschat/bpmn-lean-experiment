@@ -74,44 +74,44 @@ theorem home_lies {program : Program} (formed : WellFormed program s) {item : Op
 
 /-- **An offer's cells are told** by any effect that writes the batch's names and wakes every woken item. -/
 theorem offer_told (formed : WellFormed ctx.program s) {unit : UnitKey} {effect : Effect} (writes : ∀ name ∈ names, ∃ scope, effect.writes (scope, name))
-    (wakes : ∀ item, Woken ctx names s item → Wakened (conditionReads ctx) ctx.program s effect item) :
-    Told (conditionReads ctx) ctx.program unit s effect (offerCells ctx names s) where
+    (wakened : ∀ item, Woken (wakes ctx names) s item → Wakened (conditionReads ctx) ctx.program s effect item) :
+    Told (conditionReads ctx) ctx.program unit s effect (offerCells ctx (wakes ctx names) True s) where
   writes c written := by
     cases written with
     | running => exact .own .running
-    | entry woken => exact .recorded (wakes _ woken) rfl
-    | scan woken conditional met => exact .rescanned (wakes _ woken) conditional met
+    | entry woken => exact .recorded (wakened _ woken) rfl
+    | scan woken conditional met => exact .rescanned (wakened _ woken) conditional met
   reads c reads := by
     cases reads with
     | running => exact .own .running
     | clock => exact .clock
     | instanceId => exact .instanceId
     | scan =>
-      refine .wakened (fun item awake => ?_) fun key item found awake => wakes _ ⟨by rw [formed.distinct.items _ _ found]; exact found, awake⟩
+      refine .wakened (fun item awake => ?_) fun key item found awake => wakened _ ⟨by rw [formed.distinct.items _ _ found]; exact found, awake⟩
       obtain ⟨name, inside, named⟩ := Woken.meets awake
       obtain ⟨scope, written⟩ := writes name inside
       exact ⟨unjobbed (wakes_iff.mp awake).1, name, scope, named, written⟩
-    | entry woken => exact .woken (wakes _ woken) .item
+    | entry woken => exact .woken (wakened _ woken) .item
     | home woken home =>
       cases home with
-      | owners => exact .woken (wakes _ woken) .owners
+      | owners => exact .woken (wakened _ woken) .owners
       | @scope k inside =>
         have owned := (formed.owners.members _ k).mp (Std.ExtTreeMap.mem_keys.mp inside)
         obtain ⟨entry, found, named⟩ := Option.bind_eq_some_iff.mp owned
         have parent := owned_parent formed found named
         obtain ⟨_, _, home⟩ := home_stands_at formed woken.1
         rw [show (homeOwner _).scope = _ from home] at parent
-        exact .woken (wakes _ woken) (.scope (Std.ExtTreeMap.mem_iff_isSome_getElem?.mpr (by rw [found]; rfl)) (List.suffix_refl _) (.inr parent))
-    | above woken above => exact .woken (wakes _ woken) (.scope (home_lies formed woken.1 above).1 above (home_lies formed woken.1 above).2)
+        exact .woken (wakened _ woken) (.scope (Std.ExtTreeMap.mem_iff_isSome_getElem?.mpr (by rw [found]; rfl)) (List.suffix_refl _) (.inr parent))
+    | above woken above => exact .woken (wakened _ woken) (.scope (home_lies formed woken.1 above).1 above (home_lies formed woken.1 above).2)
     | deep woken above =>
       have member := mem_itemList.mpr ⟨_, woken.1⟩
       obtain ⟨waited, inside, named, _, scope⟩ := formed.owned.itemOccurrences _ member
       have at_ := formed.owned.occurrenceKeys _ inside
       rw [named, scope] at at_
-      exact .woken (wakes _ woken) (.scope (scopeMap_of_ids formed.distinct (formed.owned.itemScopes _ member)) above (.inl (at_ ▸ above)))
+      exact .woken (wakened _ woken) (.scope (scopeMap_of_ids formed.distinct (formed.owned.itemScopes _ member)) above (.inl (at_ ▸ above)))
     | binding woken condition above held =>
-      exact .woken (wakes _ woken) (.binding (home_lies formed woken.1 above).1 above (home_lies formed woken.1 above).2 ⟨_, condition, held⟩)
-    | record woken => exact .woken (wakes _ woken) .record
+      exact .woken (wakened _ woken) (.binding (home_lies formed woken.1 above).1 above (home_lies formed woken.1 above).2 ⟨_, condition, held⟩)
+    | record woken => exact .woken (wakened _ woken) .record
     | named woken stands above =>
       have member := mem_itemList.mpr ⟨_, woken.1⟩
       have inside := mem_occurrenceList.mpr ⟨_, stands⟩
@@ -120,7 +120,7 @@ theorem offer_told (formed : WellFormed ctx.program s) {unit : UnitKey} {effect 
       obtain ⟨waited, inside', named, _, scope⟩ := formed.owned.itemOccurrences _ member
       have here := formed.owned.occurrenceKeys _ inside'
       rw [named, scope] at here
-      refine .woken (wakes _ woken) (.scope (scopeMap_of_ids formed.distinct (formed.owned.itemScopes _ member)) ?_ (.inl (at_ ▸ above)))
+      refine .woken (wakened _ woken) (.scope (scopeMap_of_ids formed.distinct (formed.owned.itemScopes _ member)) ?_ (.inl (at_ ▸ above)))
       rw [← here, at_]; exact above
 
 /-! ## The visit that resumes a woken item -/
@@ -262,15 +262,15 @@ def wakingEffect (ctx : Ctx) (writes : List WriteEvent) (s : State) : Effect whe
   removes _ := False
   places _ := False
   writes cell := ∃ write ∈ writes, cell = (write.scope, write.name)
-  reads cell := ∃ item, Woken ctx (writes.map (·.name)) s item ∧ conditionReads ctx item.element cell.2
-  uses used := ∃ item name visit subscription trigger id takes, Woken ctx (writes.map (·.name)) s item ∧ name ∈ writes.map (·.name) ∧
+  reads cell := ∃ item, Woken (wakes ctx (writes.map (·.name))) s item ∧ conditionReads ctx item.element cell.2
+  uses used := ∃ item name visit subscription trigger id takes, Woken (wakes ctx (writes.map (·.name))) s item ∧ name ∈ writes.map (·.name) ∧
     conditionOf? ctx item.element = some trigger ∧ Laws.IL.Holds (expressionReads trigger.condition) name ∧
     ProgramCatching ctx.program Conditional visit ∧ visitSubscription visit = some subscription ∧ subscription.trigger.condition? = some trigger ∧
     Anchors ctx.program visit id ∧ (takes = true ↔ TakesSubscription visit) ∧ used = { thing := .subscriptions id, takes, named := true }
 
 /-- An offer wakes, in its own effect's sense, what it wakes. -/
 theorem waking_wakes (wired : Wired ctx) (formed : WellFormed ctx.program s) {writes : List WriteEvent} {item : OpenItem}
-    (woken : Woken ctx (writes.map (·.name)) s item) : Wakened (conditionReads ctx) ctx.program s (wakingEffect ctx writes s) item := by
+    (woken : Woken (wakes ctx (writes.map (·.name))) s item) : Wakened (conditionReads ctx) ctx.program s (wakingEffect ctx writes s) item := by
   obtain ⟨-, trigger, condition, name, inside, holds⟩ := wakes_iff.mp woken.2
   obtain ⟨visit, subscription, catching, subscribed, conditional, anchors⟩ := item_visit wired formed woken.1 condition
   refine ⟨woken.1, fun id used => ?_, fun name reads scope => ⟨item, woken, reads⟩, ?_⟩
@@ -355,8 +355,8 @@ theorem readied_of (wired : Wired ctx) {writes : List WriteEvent} (formed : Well
 registered hook reads and writes what `offerCells` says and fails alike; its effect tells of those cells; and the account of any
 unit whose visits write the batch's names covers that effect. -/
 theorem written_held [Std.TransCmp ctx.issuerOrder] (wired : Wired ctx) {writes : List WriteEvent} (formed : WellFormed ctx.program s) (ready : Readied (fun _ => false) ctx writes s) :
-    Runs (fun s => WellFormed ctx.program s ∧ Readied (fun _ => false) ctx writes s) (lift (Registry.hooks.written ctx writes)) (offerCells ctx (writes.map (·.name)) s) s ∧
-      (∀ unit, Told (conditionReads ctx) ctx.program unit s (wakingEffect ctx writes s) (offerCells ctx (writes.map (·.name)) s)) ∧
+    Runs (fun s => WellFormed ctx.program s ∧ Readied (fun _ => false) ctx writes s) (lift (Registry.hooks.written ctx writes)) (offerCells ctx (wakes ctx (writes.map (·.name))) True s) s ∧
+      (∀ unit, Told (conditionReads ctx) ctx.program unit s (wakingEffect ctx writes s) (offerCells ctx (wakes ctx (writes.map (·.name))) True s)) ∧
       ∀ bounded unit, (∀ write ∈ writes, Charged ctx.program unit write.name) → Sound ctx.program bounded (unit.account ctx.program) (wakingEffect ctx writes s) :=
   ⟨written_runs wired.declared wired.edge writes formed ready,
     fun _ => offer_told formed (fun name inside => by

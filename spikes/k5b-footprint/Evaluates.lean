@@ -25,7 +25,7 @@ open K5bAccuracy (Wired)
 
 local instance : K5bAccuracy.Waits := .all
 
-variable {ctx : Ctx} {s t : State} {skip : OpenItem → Bool} {names : List String}
+variable {W : OpenItem → Bool} {scans : Prop} {ctx : Ctx} {s t : State} {skip : OpenItem → Bool} {names : List String}
 
 theorem any_same {α : Type} {f g : α → Bool} : ∀ {l : List α}, (∀ a ∈ l, f a = g a) → l.any f = l.any g
   | [], _ => rfl
@@ -37,8 +37,8 @@ theorem onward_same (onward : Onward s t) {u : State} (same : K5bAccuracy.Same u
 
 /-- What an offer that leaves out the sleeping items leaves: a well-formed state, onward from the first, and firings of woken items. -/
 theorem fold_kept (edge : ctx.program.options.conditionalRetrigger = .edge) : ∀ (writes : List WriteEvent) (earlier : List OpenItem) (t : State) {u : State}
-    {later : List OpenItem}, (∀ a ∈ earlier, Known ctx names s a) → Onward s t → WellFormed ctx.program t →
-    offerFold (asleep skip ctx names) ctx writes earlier t = .ok (u, later) → WellFormed ctx.program u ∧ Onward s u ∧ ∀ a ∈ later, Known ctx names s a
+    {later : List OpenItem}, (∀ a ∈ earlier, Known (wakes ctx names) s a) → Onward s t → WellFormed ctx.program t →
+    offerFold (asleep skip ctx names) ctx writes earlier t = .ok (u, later) → WellFormed ctx.program u ∧ Onward s u ∧ ∀ a ∈ later, Known (wakes ctx names) s a
   | [], _, _, _, _, known, onward, formed, ran => by simp only [offerFold] at ran; cases ran; exact ⟨formed, onward, known⟩
   | write :: rest, earlier, t, u, later, known, onward, formed, ran => by
     simp only [offerFold, andThen] at ran
@@ -52,7 +52,7 @@ theorem fold_kept (edge : ctx.program.options.conditionalRetrigger = .edge) : �
 /-- What an offer fired, it woke, and it changed nothing the question reads. -/
 theorem offered_kept (edge : ctx.program.options.conditionalRetrigger = .edge) [Std.TransCmp ctx.issuerOrder] (blind : ∀ item kind, skip { item with kind } = skip item)
     {writes : List WriteEvent} (formed : WellFormed ctx.program s) (ready : Readied skip ctx writes s) {fired : List OpenItem}
-    (ran : offerBeside skip ctx writes s = .ok (t, fired)) : Onward s t ∧ ∀ a ∈ fired, Known ctx (writes.map (·.name)) s a := by
+    (ran : offerBeside skip ctx writes s = .ok (t, fired)) : Onward s t ∧ ∀ a ∈ fired, Known (wakes ctx (writes.map (·.name))) s a := by
   obtain ⟨u, woken, same⟩ := (offer_woken edge blind formed ready).1 _ _ ran
   rw [offerBeside_eq] at woken
   obtain ⟨-, onward, known⟩ := fold_kept edge writes [] s (by simp) (.refl s) formed woken
@@ -65,14 +65,14 @@ def takes (ctx : Ctx) (gone : Withdrawal → Bool) (asked : List ScopeOccurrence
   fired.any fun item => (withdrawal ctx item).any fun withdraw => gone withdraw || asked.any (withdraw.region s).contains
 
 /-- An offer's cells and the scope occurrences asked about. -/
-def askedCells (ctx : Ctx) (names : List String) (asked : List ScopeOccurrenceId) (s : State) : Kernel.Proofs.Concurrency.Equal.Footprint :=
-  ⟨fun c => OfferReads ctx names s c ∨ ∃ y ∈ asked, c = .scope y, OfferWrites ctx names s⟩
+def askedCells (ctx : Ctx) (W : OpenItem → Bool) (scans : Prop) (asked : List ScopeOccurrenceId) (s : State) : Kernel.Proofs.Concurrency.Equal.Footprint :=
+  ⟨fun c => OfferReads ctx W scans s c ∨ ∃ y ∈ asked, c = .scope y, OfferWrites W s⟩
 
-theorem asked_covers {asked : List ScopeOccurrenceId} (c : Cell) (written : (askedCells ctx names asked s).writes c) (keyed : ¬ c.Scan) :
-    (askedCells ctx names asked s).reads c := .inl (offer_covers c written keyed)
+theorem asked_covers {asked : List ScopeOccurrenceId} (c : Cell) (written : (askedCells ctx W scans asked s).writes c) (keyed : ¬ c.Scan) :
+    (askedCells ctx W scans asked s).reads c := .inl (offer_covers c written keyed)
 
 theorem takes_seen {gone : Withdrawal → Bool} {asked : List ScopeOccurrenceId} {fired : List OpenItem} (onward : Onward s t)
-    (known : ∀ a ∈ fired, Known ctx names s a) {t' : State} (agree : ∀ c, (askedCells ctx names asked s).reads c → c.Agree t t') :
+    (known : ∀ a ∈ fired, Known W s a) {t' : State} (agree : ∀ c, (askedCells ctx W scans asked s).reads c → c.Agree t t') :
     takes ctx gone asked t' fired = takes ctx gone asked t fired := by
   unfold takes
   refine any_same fun item inside => ?_
@@ -87,8 +87,8 @@ theorem takes_seen {gone : Withdrawal → Bool} {asked : List ScopeOccurrenceId}
 theorem asked_runs (wired : Wired ctx) [Std.TransCmp ctx.issuerOrder] (blind : ∀ item kind, skip { item with kind } = skip item) (gone : Withdrawal → Bool)
     (asked : List ScopeOccurrenceId) (writes : List WriteEvent) (formed : WellFormed ctx.program s) (ready : Readied skip ctx writes s) :
     Runs (fun s => WellFormed ctx.program s ∧ Readied skip ctx writes s)
-      (fun u => (offerBeside skip ctx writes u).map fun made => (made.1, takes ctx gone asked made.1 made.2)) (askedCells ctx (writes.map (·.name)) asked s) s := by
-  have one := (offered_runs wired.declared wired.edge blind writes formed ready).widen (G := askedCells ctx (writes.map (·.name)) asked s)
+      (fun u => (offerBeside skip ctx writes u).map fun made => (made.1, takes ctx gone asked made.1 made.2)) (askedCells ctx (wakes ctx (writes.map (·.name))) True asked s) s := by
+  have one := (offered_runs wired.declared wired.edge blind writes formed ready).widen (G := askedCells ctx (wakes ctx (writes.map (·.name))) True asked s)
     (fun _ => .inl) (fun _ => id) asked_covers
   refine (Runs.next (Then := fun _ => True) (g := fun fired u => .ok (u, takes ctx gone asked u fired)) asked_covers one ⟨formed, ready⟩ (fun t fired ran => ?_)
     fun _ _ _ _ _ _ => trivial).map id fun u => by unfold andThen; cases offerBeside skip ctx writes u <;> rfl
@@ -138,11 +138,11 @@ def askingEffect (ctx : Ctx) (writes : List WriteEvent) (place : Place) (s : Sta
 
 /-- The offer with its question: its cells are told, and the account of any unit whose visits write the batch's names covers it. -/
 theorem asked_held (wired : Wired ctx) {writes : List WriteEvent} (formed : WellFormed ctx.program s) (place : Place) (stands : place.scope ∈ s.scopeMap) :
-    (∀ unit, Told (conditionReads ctx) ctx.program unit s (askingEffect ctx writes place s) (askedCells ctx (writes.map (·.name)) [place.scope] s)) ∧
+    (∀ unit, Told (conditionReads ctx) ctx.program unit s (askingEffect ctx writes place s) (askedCells ctx (wakes ctx (writes.map (·.name))) True [place.scope] s)) ∧
       ∀ bounded unit, (∀ write ∈ writes, Charged ctx.program unit write.name) →
         Kernel.Proofs.Concurrency.Bridge.Sound ctx.program bounded (unit.account ctx.program) (askingEffect ctx writes place s) := by
   refine ⟨fun unit => ?_, fun bounded unit charged => ?_⟩
-  · have offer : Told (conditionReads ctx) ctx.program unit s (askingEffect ctx writes place s) (offerCells ctx (writes.map (·.name)) s) :=
+  · have offer : Told (conditionReads ctx) ctx.program unit s (askingEffect ctx writes place s) (offerCells ctx (wakes ctx (writes.map (·.name))) True s) :=
       offer_told formed (fun name inside => by
         obtain ⟨write, among, rfl⟩ := List.mem_map.mp inside
         exact ⟨write.scope, write, among, rfl⟩) fun _ woken => by
@@ -161,8 +161,8 @@ theorem asked_held (wired : Wired ctx) {writes : List WriteEvent} (formed : Well
 theorem evaluateTaken_held (wired : Wired ctx) [Std.TransCmp ctx.issuerOrder] {writes : List WriteEvent} (formed : WellFormed ctx.program s)
     (ready : Readied (fun _ => false) ctx writes s) (place : Place) (stands : place.scope ∈ s.scopeMap) :
     Runs (fun s => WellFormed ctx.program s ∧ Readied (fun _ => false) ctx writes s) (Registry.hooks.evaluateTaken ctx place.scope writes)
-        (askedCells ctx (writes.map (·.name)) [place.scope] s) s ∧
-      (∀ unit, Told (conditionReads ctx) ctx.program unit s (askingEffect ctx writes place s) (askedCells ctx (writes.map (·.name)) [place.scope] s)) ∧
+        (askedCells ctx (wakes ctx (writes.map (·.name))) True [place.scope] s) s ∧
+      (∀ unit, Told (conditionReads ctx) ctx.program unit s (askingEffect ctx writes place s) (askedCells ctx (wakes ctx (writes.map (·.name))) True [place.scope] s)) ∧
       ∀ bounded unit, (∀ write ∈ writes, Charged ctx.program unit write.name) →
         Kernel.Proofs.Concurrency.Bridge.Sound ctx.program bounded (unit.account ctx.program) (askingEffect ctx writes place s) :=
   ⟨by rw [funext (taken_eq (ctx := ctx) place.scope writes)]; exact asked_runs wired (fun _ _ => rfl) _ _ writes formed ready, asked_held wired formed place stands⟩
@@ -171,8 +171,8 @@ theorem evaluateTaken_held (wired : Wired ctx) [Std.TransCmp ctx.issuerOrder] {w
 theorem evaluateBegun_held (wired : Wired ctx) [Std.TransCmp ctx.issuerOrder] {writes : List WriteEvent} (formed : WellFormed ctx.program s) (host : Occurrence)
     (ready : Readied (opensItem host none) ctx writes s) (stands : host.scope ∈ s.scopeMap) :
     Runs (fun s => WellFormed ctx.program s ∧ Readied (opensItem host none) ctx writes s) (Registry.hooks.evaluateBegun ctx host false none writes)
-        (askedCells ctx (writes.map (·.name)) [host.scope] s) s ∧
-      (∀ unit, Told (conditionReads ctx) ctx.program unit s (askingEffect ctx writes ⟨host.scope, host.element⟩ s) (askedCells ctx (writes.map (·.name)) [host.scope] s)) ∧
+        (askedCells ctx (wakes ctx (writes.map (·.name))) True [host.scope] s) s ∧
+      (∀ unit, Told (conditionReads ctx) ctx.program unit s (askingEffect ctx writes ⟨host.scope, host.element⟩ s) (askedCells ctx (wakes ctx (writes.map (·.name))) True [host.scope] s)) ∧
       ∀ bounded unit, (∀ write ∈ writes, Charged ctx.program unit write.name) →
         Kernel.Proofs.Concurrency.Bridge.Sound ctx.program bounded (unit.account ctx.program) (askingEffect ctx writes ⟨host.scope, host.element⟩ s) :=
   ⟨by rw [funext (begun_eq (ctx := ctx) host writes)]; exact asked_runs wired (opensItem_blind host none) _ _ writes formed ready, asked_held wired formed ⟨host.scope, host.element⟩ stands⟩
