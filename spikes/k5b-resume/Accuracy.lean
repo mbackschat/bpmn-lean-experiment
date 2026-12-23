@@ -8860,6 +8860,268 @@ theorem Lane.step (closing : Laws.Step.ClosurePhases base)
 
 end Step
 
+/-! ## The inputs -/
+
+/-- What the input transitions read: their hooks, and what the admission of `orderInvariant` says of the profile
+(`Kernel.Admission.Profile.orderClasses`) and of the work an effect result completes (`Kernel.Admission.Work`). -/
+structure Inputs (ctx : Ctx) (hooks : Hooks) : Prop where
+  user : hooks.completeUserTask = Feature.Work.completeUserTask Feature.Data.writeOutputs
+  update : hooks.updateUserTask = Feature.Work.updateUserTask
+  effect : hooks.effectResult = Feature.Work.effectResult Feature.Data.applyOpsAt Feature.Data.writeOutputs
+  retry : hooks.retryIncident = Feature.Work.retryIncident
+  retries : hooks.setJobRetries = Feature.Subscriptions.setJobRetries
+  cancel : hooks.cancelIncidentProcess = Feature.Work.cancelIncidentProcess
+  localValues : ctx.program.options.localValues = .outputSet
+  submission : ctx.program.options.submission = .outputSet
+  failure : ctx.program.options.technicalFailure = .hostFailure
+  unmapped : ctx.program.options.errorPathOutputs = .none
+  /-- No Script Task is admitted (`work.script`). -/
+  unscripted : ∀ id header payload, (ctx.program.element? id).bind (·.activity?) = some (header, payload) →
+    payload.work.reader?.any Sum.isLeft = false
+  /-- No error definition of an external task has an expression (`work.service.externalErrorDefinition.expression`). -/
+  undefined : ∀ id header payload, (ctx.program.element? id).bind (·.activity?) = some (header, payload) →
+    ∀ declared, payload.work.service?.bind (·.declared) = some declared → ∀ definition ∈ declared.errorDefinitions, definition.expression = none
+  /-- An admitted condition is a Simple Boolean, which reads variables alone (`event.condition.foreign`). -/
+  timeless : ∀ element trigger, conditionOf? ctx element = some trigger → ∀ (context : EvalContext) atMs,
+    ctx.evaluate { context with nowMs := atMs } trigger.condition = ctx.evaluate context trigger.condition
+
+/-- **Moving the clock changes no condition.** -/
+theorem Inputs.clocked {hooks : Hooks} (inputs : Inputs ctx hooks) (settled : Settled ctx s) (atMs : Nat) :
+    Settled ctx { s with logicalTimeMs := atMs } := fun item inside trigger condition => by
+  rcases settled item inside trigger condition with (other | ⟨detail, value, has, last, reads⟩) | ⟨key, write, waits, f, withdraw, stored, withdraws, struck⟩ | waits
+  · exact .inl (.inl other)
+  · refine .inl (.inr ⟨detail, value, has, last, ?_⟩)
+    rw [← reads]
+    unfold predicateHolds State.evalContext
+    rw [visible_congr (s := s) (t := { s with logicalTimeMs := atMs }) rfl rfl,
+      show homeScope { s with logicalTimeMs := atMs } item = homeScope s item from rfl]
+    rw [← inputs.timeless _ _ condition { variables := s.visible ctx.program (homeScope s item), nowMs := s.logicalTimeMs, bounds := ctx.program.options.bounds } atMs]
+  · exact .inr (.inl ⟨key, write, waits, f, withdraw, stored, withdraws, struck.congr rfl rfl rfl rfl rfl⟩)
+  · exact .inr (.inr (waits.congr rfl rfl (fun root => by rw [calledRoot_same rfl]; exact root) fun _ => id))
+
+/-- Where no definition has an expression, a worker's report defines no Error. -/
+theorem definedError_none {context : EvalContext} {lenient : Bool} : ∀ definitions : List ExternalErrorDefinition,
+    (∀ definition ∈ definitions, definition.expression = none) → Feature.Work.definedError ctx context lenient definitions = .ok none
+  | [], _ => by simp only [Feature.Work.definedError]
+  | definition :: rest, none_ => by
+    unfold Feature.Work.definedError
+    rw [none_ definition List.mem_cons_self]
+    have later := definedError_none (context := context) (lenient := lenient) rest fun other inside => none_ other (List.mem_cons_of_mem _ inside)
+    cases definition.errorRef <;> exact later
+
+/-- Where every write is offered, a raise takes none along. -/
+theorem Upkept.raises (kept : Upkept ctx (fun _ => False) (Excused ctx) s) (drained : s.draft.offered = s.writes.length) (event : Raised) (origin : Origin) :
+    Upkept ctx (fun _ => False) (Excused ctx) (s.raiseCarrying event origin) := by
+  have untouched := (Untouched.carries (.refl s) drained origin.offers).signal (.raise event { origin with offers := (s.carryUnoffered origin.offers).2 })
+  exact kept.same untouched.1 untouched.2
+
+/-- **An effect's raise carries no write**: nothing was written since the input, and the raise writes nothing. -/
+theorem raiseFrom_upkept (unmapped : ctx.program.options.errorPathOutputs = .none) {item : OpenItem} {place : Feature.Work.LocalPlace} {code : String}
+    {message : Option String} {patch : List (String × Value)} (drained : s.draft.offered = s.writes.length)
+    (kept : Upkept ctx (fun _ => False) (Excused ctx) s)
+    (ran : Feature.Work.raiseFrom Feature.Data.writeOutputs ctx item place code message [] patch s = .ok t) : Upkept ctx (fun _ => False) (Excused ctx) t := by
+  have still : ∀ source scope, Feature.Work.raisedLocals Feature.Data.writeOutputs ctx place source scope [] s = .ok s := fun _ _ => by
+    unfold Feature.Work.raisedLocals; cases place <;> rfl
+  unfold Feature.Work.raiseFrom at ran
+  rw [unmapped] at ran
+  cases patch with
+  | cons => simp [bind, Except.bind] at ran
+  | nil =>
+    simp only [bind, Except.bind, List.isEmpty_nil, ite_self, ↓reduceIte, Bool.not_true, Bool.false_eq_true, still] at ran
+    repeat' split at ran
+    all_goals first
+      | (cases ran; done)
+      | (cases ran
+         exact kept.raises drained _ _)
+
+/-- A result's own values owe every condition that reads them. -/
+theorem installResult_upkept (plain : Unfiltered ctx) (writes : ∀ state scope values writer, WellFormed ctx.program state → WellFormed ctx.program (state.signal (.write scope values writer)))
+    {apply : Ctx → ScopeOccurrenceId → (Unit → Except Failure (Option ScopeOccurrenceId)) → WriteSource → List VariableOp → State → Outcome}
+    {inLoop : Bool} {start : ScopeOccurrenceId} {own : Unit → Except Failure (Option ScopeOccurrenceId)} {source : WriteSource}
+    {operations : List VariableOp} {values : List (String × Value)} (formed : WellFormed ctx.program s) (kept : Upkept ctx (fun _ => False) (Excused ctx) s)
+    (ran : Feature.Work.installResult apply Feature.Data.writeOutputs ctx false inLoop start own source operations values s = .ok t) :
+    WellFormed ctx.program t ∧ Upkept ctx (fun _ => False) (Excused ctx) t := by
+  unfold Feature.Work.installResult at ran
+  simp only [Bool.false_eq_true, ↓reduceIte] at ran
+  split at ran
+  · cases ran; exact ⟨formed, kept⟩
+  split at ran
+  · exact ⟨(Laws.Data.writeOutputs_keeps (Proofs.Step.dataOps Proofs.State.operations Proofs.State.stateFacts ctx.program) formed (fun same => by cases same) ran).1,
+      writeOutputs_upkept plain rfl (fun same => by cases same) formed kept ran⟩
+  · cases ran; exact ⟨writes _ _ _ _ formed, kept.signal _⟩
+
+/-- **An effect's result** queues, writes and completes, or raises, and leaves every condition accurate, owed or excused. -/
+theorem effectResult_upkept {hooks : Hooks} (inputs : Inputs ctx hooks) (plain : Unfiltered ctx)
+    (writes : ∀ state scope values writer, WellFormed ctx.program state → WellFormed ctx.program (state.signal (.write scope values writer)))
+    {item : OpenItem} {outcome : EffectOutcome} (formed : WellFormed ctx.program s) (drained : s.draft.offered = s.writes.length)
+    (kept : Upkept ctx (fun _ => False) (Excused ctx) s) (ran : hooks.effectResult ctx item outcome s = .ok t) :
+    Upkept ctx (fun _ => False) (Excused ctx) t := by
+  rw [inputs.effect] at ran
+  have script : ((((ctx.program.element? item.element).bind (·.activity?)).map (·.2)).bind (·.work.reader?)).any Sum.isLeft = false := by
+    cases found : (ctx.program.element? item.element).bind (·.activity?) with
+    | none => rfl
+    | some pair => exact inputs.unscripted _ _ _ found
+  have undefined : ∀ context lenient, Feature.Work.definedError ctx context lenient
+      ((((((ctx.program.element? item.element).bind (·.activity?)).map (·.2)).bind (·.work.service?)).bind (·.declared)).elim [] (·.errorDefinitions)) = .ok none := by
+    intro context lenient
+    refine definedError_none _ ?_
+    cases found : (ctx.program.element? item.element).bind (·.activity?) with
+    | none => simp
+    | some pair =>
+      cases declared : pair.2.work.service?.bind (·.declared) with
+      | none => simp [declared]
+      | some work => simpa [declared] using inputs.undefined _ _ _ found work declared
+  have rule : (LocalValues.outputSet == LocalValues.activityLocals) = false := rfl
+  have rule' : (LocalValues.outputSet == LocalValues.outputSet) = true := rfl
+  unfold Feature.Work.effectResult Feature.Work.technicalFailure at ran
+  dsimp only at ran
+  rw [inputs.failure, inputs.localValues, script] at ran
+  simp only [undefined, rule, rule', Bool.and_false, Bool.false_eq_true, ↓reduceIte, bind, Except.bind] at ran
+  repeat' split at ran
+  all_goals (try cases ran)
+  all_goals first
+    | (have installed := installResult_upkept plain writes formed kept (by assumption)
+       exact (completionLocals_upkept plain installed.1 installed.2 (by assumption)).signal _)
+    | exact raiseFrom_upkept inputs.unmapped drained kept ran
+
+/-- `Step.offerBegun` offers a result's writes and marks them. -/
+theorem offerBegun_upkept {hooks : Hooks} (written : hooks.written = offerWrites) (edge : ctx.program.options.conditionalRetrigger = .edge)
+    (formed : WellFormed ctx.program s) (kept : Upkept ctx (fun _ => False) (Excused ctx) s) (ran : Step.offerBegun hooks ctx s = .ok t) :
+    Upkept ctx (fun _ => False) (Excused ctx) t := by
+  unfold Step.offerBegun at ran
+  obtain ⟨offered, offering, ran⟩ := Laws.ok_bind ran
+  cases ran
+  rw [written] at offering
+  have moves : Rekinds s offered := by
+    have ran := offering
+    unfold offerWrites at ran
+    obtain ⟨⟨_, _⟩, beside, ran⟩ := Laws.ok_bind ran
+    cases ran
+    exact (offerBeside_settles edge (skip := fun _ => false) (fun _ _ => rfl) _ formed beside).2.1
+  have settled : Settled ctx offered :=
+    (written_settles edge kept ⟨rfl, rfl, rfl, rfl, rfl, fun _ _ => rfl⟩ rfl formed offering fun item kind doom => Excused.moved moves doom kind).2
+  exact (settled.same (t := { offered with draft := { offered.draft with offered := s.writes.length } }) rfl rfl rfl rfl rfl fun _ inside => inside).upkept
+    (Nat.le_of_eq (congrArg List.length moves.writes.symm))
+
+/-- **A job's or a Timer's retries** touch no condition: the item stays what it is, and a cycle Timer opens its next occurrence. -/
+theorem setJobRetries_upkept {item : OpenItem} {retries : Nat} {failed : Option FailedRun} (formed : WellFormed ctx.program s)
+    (formedT : WellFormed ctx.program t) (kept : Upkept ctx (fun _ => False) (Excused ctx) s) (member : item ∈ itemList s.openItems)
+    (ran : Feature.Subscriptions.setJobRetries ctx item retries failed s = .ok t) : Upkept ctx (fun _ => False) (Excused ctx) t := by
+  have carried : Carried (fun _ => False) ctx s := ⟨formed, kept⟩
+  have same : ∀ other ∈ itemList s.openItems, other.id = item.id → other = item := fun other inside named => by
+    obtain ⟨_, at_⟩ := mem_itemList.mp inside
+    obtain ⟨_, at'⟩ := mem_itemList.mp member
+    obtain rfl := formed.distinct.items _ _ at_
+    obtain rfl := formed.distinct.items _ _ at'
+    rw [named, at'] at at_; exact (Option.some.inj at_).symm
+  cases job : item.kind.view.job with
+  | some detail =>
+    obtain ⟨next, rfl, -⟩ := Laws.Subscriptions.setJobRetries_incident job ran
+    refine (carried.rekind item.id (job_plain next) (fun other inside named => ?_) formedT).2
+    rw [same other inside named]
+    cases kind : item.kind with
+    | conditional => rw [kind] at job; simp [OpenKind.view] at job
+    | _ => first | exact job_plain _ | (unfold OpenKind.view; dsimp only; first | rfl | (split <;> rfl)) | rfl
+  | none =>
+    cases waits : item.kind.view.timer with
+    | none => unfold Feature.Subscriptions.setJobRetries at ran; rw [job, waits] at ran; cases ran
+    | some timer =>
+      have plain : item.kind.view.conditional = none := (conditional_alone _).resolve_right fun none_ => by rw [waits] at none_; cases none_.1
+      have timers : ∀ detail : TimerDetail, (OpenKind.timer detail).view.conditional = none := fun detail =>
+        (conditional_alone _).resolve_right fun none_ => by have := none_.1; unfold OpenKind.view at this; dsimp only at this; split at this <;> cases this
+      obtain ⟨next, armed, rfl, -, -, -, -, -, -, rfl | ⟨following, follows, rfl⟩⟩ := Laws.Subscriptions.setJobRetries_timer job waits ran
+      · exact (carried.rekind item.id (timers next) (fun other inside named => same other inside named ▸ plain) formedT).2
+      · have timed : item.kind.view.timer.isSome = true := by rw [waits]; rfl
+        obtain ⟨reservable, repeating⟩ := (formed.sited item member).1.timer waits
+        have sited := timer_sited following reservable fun _ => repeating (followUp_recurs follows)
+        have stands := formed.owned.itemScopes item member
+        have opened := openSubscription_wellFormed formed (.timer following) item.element stands
+          (site := item.site) (fun id hung => formed.owned.attachments item member id (by rwa [openItem_attachedTo_def]))
+          (triggers_await.1 following) sited.1
+          (jobStands := fun _ found => by rw [sited.2] at found; cases found)
+          (timedRole := fun _ => (formed.sited item member).2.2.1 timed)
+          (fits := SiteFits.rekindTimer (formed.sited item member).2.2.2 timed following)
+          (placed := formed.startsPlaced item member)
+        have inside := openSubscription_mem formed member (.timer following) item.element stands item.site
+        exact ((carried.opens _ (timers following) item.element stands item.site none opened).rekind item.id (timers next)
+          (fun other present named => by rw [opened.distinct.items.eq_of_id present inside named]; exact plain) formedT).2
+
+section Transitions
+
+variable {base : Program → State → Prop} {pick : Laws.Step.Pick} {hooks : Hooks} {hookWrites : Laws.Step.PipelineWrites}
+  {work : Feature.Work.WorkHooks} {subscriptions : SubscriptionsHooks} {propagation : Feature.Propagation.PropagationHooks}
+  {settledAt : State → OccurrenceId → Prop} (lane : Lane ctx base pick hooks hookWrites work subscriptions propagation settledAt)
+  (inputs : Inputs ctx hooks)
+
+include lane inputs
+
+/-- **A running instance's input**: a command, an effect's result, a job's failure, a delivery or a due job. -/
+theorem Lane.transitions {transition : State → Outcome} (runs : Laws.Step.RunsTransition hooks ctx transition) (based : base ctx.program s)
+    (after : base ctx.program t) (settled : Settled ctx s) (drained : s.draft.offered = s.writes.length) (sole : SoleScopes s)
+    (ran : transition s = .ok t) : Upkept ctx (fun _ => False) (Excused ctx) t := by
+  have formed := lane.implies _ _ based
+  have formedT := lane.implies _ _ after
+  have kept : Upkept ctx (fun _ => False) (Excused ctx) s := settled.upkept (Nat.le_of_eq drained)
+  have carried : Carried (fun _ => False) ctx s := ⟨formed, kept⟩
+  have same : ∀ item ∈ itemList s.openItems, ∀ other ∈ itemList s.openItems, other.id = item.id → other = item := fun item member other inside named => by
+    obtain ⟨_, at_⟩ := mem_itemList.mp inside
+    obtain ⟨_, at'⟩ := mem_itemList.mp member
+    obtain rfl := formed.distinct.items _ _ at_
+    obtain rfl := formed.distinct.items _ _ at'
+    rw [named, at'] at at_; exact (Option.some.inj at_).symm
+  rcases runs with ⟨data, rfl⟩ | ⟨data, rfl⟩ | ⟨data, _, _, rfl⟩ | fires
+  · have accepted := Laws.Step.command_ok ran
+    clear ran
+    cases accepted with
+    | completeUserTask open_ task activity ran =>
+      rw [inputs.user] at ran
+      unfold Feature.Work.completeUserTask at ran
+      rw [inputs.submission] at ran
+      simp only [bind, Except.bind] at ran
+      repeat' split at ran
+      all_goals first
+        | (cases ran; done)
+        | exact absurd ‹(SubmissionRule.outputSet == SubmissionRule.installsVariables) = true› (by decide)
+        | (cases ran; exact kept.signal _)
+        | (cases ‹Except.ok s = Except.ok _›; cases ran; exact kept.signal _)
+    | @updateUserTask item task _ open_ is ran =>
+      rw [inputs.update] at ran
+      unfold Feature.Work.updateUserTask at ran
+      obtain ⟨next, -, ran⟩ := Laws.ok_bind ran
+      cases ran
+      refine (carried.rekind item.id (by simp [OpenKind.view]) (fun other inside named => ?_) formedT).2
+      rw [same item open_ other inside named]
+      exact (conditional_alone _).resolve_right fun none_ => by rw [is] at none_; cases none_.2.2.2
+    | @retryIncident item detail open_ is ran =>
+      rw [inputs.retry] at ran
+      unfold Feature.Work.retryIncident at ran
+      split at ran
+      cases ran
+      refine (carried.rekind item.id (by simp [OpenKind.view]) (fun other inside named => ?_) formedT).2
+      rw [same item open_ other inside named]
+      exact (conditional_alone _).resolve_right fun none_ => by rw [is] at none_; cases none_.2.2.1
+    | retryJob open_ ran => rw [inputs.retries] at ran; exact setJobRetries_upkept formed formedT kept open_ ran
+    | cancelIncidentProcess ran => rw [inputs.cancel] at ran; cases ran; exact kept.signal _
+    | write queued => exact queued ▸ kept.signal _
+    | remove queued => exact queued ▸ kept.signal _
+  · obtain ⟨_, open_, effect, result, resulted, done⟩ := Laws.Step.deliverEffectResult_ok ran
+    have formedR := lane.implies _ _ (lane.contract.effectResult _ _ _ _ _ based open_ effect resulted)
+    have keptR := effectResult_upkept inputs lane.admits.plain (fun _ _ _ _ holds => lane.laws.work.write _ _ _ _ holds) formed drained kept resulted
+    rcases done with rfl | offering
+    · exact keptR
+    · exact offerBegun_upkept lane.signals.written lane.admits.edge formedR keptR offering
+  · obtain ⟨item, _, _, found, ran⟩ := Laws.Step.jobFailure_ok ran
+    have open_ : item ∈ itemList s.openItems := by
+      rcases found with ⟨_, found⟩ | ⟨_, found⟩ <;> exact Laws.Hooks.itemDetail?_mem found
+    rw [inputs.retries] at ran
+    exact setJobRetries_upkept formed formedT kept open_ ran
+  · obtain ⟨item, fired, picked, ran⟩ := fires _ _ ran
+    have open_ : item ∈ itemList s.openItems := picked.elim id fun ⟨_, delivered⟩ => lane.contract.delivered _ _ _ _ _ delivered
+    exact fireItem_upkept lane.admits.plain lane.signals.trigger lane.signals.flow lane.signals.activities lane.admits.unbound formed
+      (hosts_of formed (sole.owners formed) lane.admits.unbound) settled (Nat.le_of_eq drained) open_ (.inl rfl) ran
+
+end Transitions
+
 end K5bAccuracy
 
 #print axioms K5bAccuracy.offer_accurate
@@ -9048,3 +9310,11 @@ end K5bAccuracy
 #print axioms K5bAccuracy.Lane.offers
 #print axioms K5bAccuracy.Lane.arrives
 #print axioms K5bAccuracy.Lane.step
+#print axioms K5bAccuracy.Inputs.clocked
+#print axioms K5bAccuracy.definedError_none
+#print axioms K5bAccuracy.raiseFrom_upkept
+#print axioms K5bAccuracy.installResult_upkept
+#print axioms K5bAccuracy.effectResult_upkept
+#print axioms K5bAccuracy.offerBegun_upkept
+#print axioms K5bAccuracy.setJobRetries_upkept
+#print axioms K5bAccuracy.Lane.transitions
