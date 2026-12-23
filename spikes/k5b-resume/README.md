@@ -420,12 +420,12 @@ Widening the contract with a second invariant for the stretch between two stages
 |---|---|---|
 | K: no queued begin names a Terminate End, and a Terminate End's throw runs with no signal queued | the throw's begin, whose clearing would otherwise remove the signal that excuses a condition | the external review found no admitted producer against it (at `8e986af7c`) |
 | C: a queued completion never names the occurrence a boundary or a Gateway's arm still reserves | the completion | the same review found none; `WorkOps.complete` has to say of its item that its element is an Activity |
-| J: no boundary hangs on a loop's instance | the release of a held Activity or Scope, which `opensBoundaries` lets evaluate boundaries only outside a loop | not reviewed |
+| J (`Unlooped`): an item of a condition's element hangs only on an occurrence whose own begin opens boundaries, so on no loop's instance | the release of a held Activity or Scope, whose begin evaluates them | not reviewed. A first wording, "nothing hangs on an instance", was false: a User Task's timeout does |
 | S: the conditions open in a called process's root, between the Call and the called start's begin, are its Event Sub-Process starts, each once (`Listed`) | the called start's begin, which finds its starts by element | not reviewed; `openStarts_listed` proves it at the opening, nothing carries it through the units in between |
 
-A release needs no further fact: an item of its own on a held Activity or Scope is ruled out by `WellFormed`. A root start that stands as its job while a Conditional handler of the root is unevaluated would break the invariant between units; `tracks-c` refuses that shape since `db9fcc42d`, and this branch gets the refusal with the merge.
+A release needs no further fact: an item of its own on a held Activity or Scope is ruled out by `WellFormed` (`scope_itemless`, `activity_conditionless`). That an uncalled scope occurrence is its owner's only one (`SoleScopes`) follows from `EntersOnce` (`Sole.lean`), which is proved of every reached state. A root start that stands as its job while a Conditional handler of the root is unevaluated would break the invariant between units; `tracks-c` refuses that shape since `db9fcc42d`, and this branch gets the refusal with the merge.
 
-**Proved of the walk**: firing, completion with its continuations, commit, and the begin of an Activity, a Gateway, a Link, a start Event, a catch, a Scope, a loop body and a throw. The hooks were proved directly; the ghost state planned earlier was not needed.
+**Proved of the walk**: firing, completion with its continuations, commit, and the begin of an Activity, a Gateway, a Link, a start Event, a catch, a Scope, a loop body and a throw, joined in `begin_upkept`, and the release of a held occurrence (`releaseHeld_upkept`). The hooks were proved directly; the ghost state planned earlier was not needed.
 
 **The external review of the shared changes (2026-12-23, at `4ba036255`)** holds the package and separates it. Checked against the code; adopted:
 
