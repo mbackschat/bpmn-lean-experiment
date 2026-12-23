@@ -1,8 +1,6 @@
 module
 
 public import Kernel.Proofs.Former.LevelCompletions
-public import Kernel.Laws.AdmissionRegistry
-import Kernel.Laws.Admission.Scopes
 
 /-! # Proofs: the former lanes, the level lane across the frame's operations
 
@@ -22,34 +20,6 @@ open Kernel
 open Kernel.Laws.State (WellFormed scopeIds ilParent Queued Within StrictlyWithin)
 
 variable {program : Program} {s t : State}
-
-/-! ## The program's premise -/
-
-/-- **An admitted program has its references on their levels.** `untimed` holds of every admitted program too, which refuses
-every timeout listener (`Admission.Work.taskListenerRefusal`); its proof reads that check's body, so it belongs in
-`Kernel.Laws.Admission.Work`. -/
-theorem referencesLevelled_of_admit (admitted : AdmissionRegistry.admit program = none)
-    (untimed : ∀ element, ¬ Laws.IL.TimesOut program element) : ReferencesLevelled program where
-  untimed
-  placed := Laws.AdmissionRegistry.referencesPlaced_of_admit admitted
-  flows flow member := by
-    have references := Laws.AdmissionRegistry.references_of_admit admitted
-    obtain ⟨target, enters⟩ := Option.isSome_iff_exists.mp (Laws.Admission.Flow.references_resolve references flow member)
-    rw [Laws.State.ilParent_of_element enters]
-    cases found : program.element? flow.source with
-    | some source =>
-      rw [Laws.State.ilParent_of_element found]
-      exact Laws.Admission.Flow.flowParents_of_references references member (.inl found) enters
-    | none =>
-      rcases Laws.Admission.Flow.leaving_iff.mp (Laws.Admission.Flow.leaving_of_references references member) with
-        ⟨_, located, -⟩ | ⟨-, host, boundary, ⟨held, -⟩⟩
-      · rw [found] at located; cases located
-      · simp only [ilParent, found, held, Option.bind_some]
-        exact Laws.Admission.Flow.flowParents_of_references references member (.inr ⟨found, boundary, held⟩) enters
-  siblings := Laws.AdmissionRegistry.levelled_of_admit admitted
-  tops process listed child inside := by
-    obtain ⟨_, named, located⟩ := Laws.IL.mem_processChildren_found inside
-    exact Laws.Admission.Scopes.membership_called (Laws.AdmissionRegistry.membership_of_admit admitted) listed named located
 
 /-! ## What the lane is carried as -/
 
