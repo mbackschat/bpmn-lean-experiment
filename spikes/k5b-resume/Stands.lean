@@ -15,6 +15,7 @@ import all Kernel.Hooks
 import all Kernel.State
 import all Kernel.State.Wait
 import all Kernel.State.Items
+import all Kernel.State.Root
 import all Kernel.State.MultiInstanceRun
 import all Kernel.IL.Types
 import all Kernel.Feature.Subscriptions.Delivery
@@ -917,6 +918,46 @@ theorem keep_extras (plain : Proofs.Concurrency.Absence.Plain ctx.program) (il :
 /-- What the closure carries whatever its stage. -/
 def Carried (ctx : Ctx) (s : State) : Prop := (Proofs.Concurrency.Absence.Held ctx.program s ∧ Laws.Step.Between s) ∧ Keep ctx.program s
 
+/-- A key lies apart from what it was pushed on. -/
+theorem signalUnit_ne (unit : UnitKey) (index : Nat) : unit.signalUnit index ≠ unit := fun same => by
+  have := congrArg (fun key : UnitKey => key.path.length) same
+  simp [UnitKey.signalUnit] at this
+
+/-- One batch's keys lie in their index order. -/
+theorem siblings_lt (unit : UnitKey) {i j : Nat} (lt : i < j) : UnitKey.breadth.val (unit.signalUnit i) (unit.signalUnit j) = .lt := by
+  refine (Laws.State.UnitKey.breadth_siblings unit (.signal i) (.signal j)).trans ?_
+  show compareLex _ _ _ _ = _
+  simp only [compareLex, compareOn, UnitStep.stepRank, Std.ReflCmp.compare_self, Ordering.eq_then, Nat.compare_eq_lt.mpr lt]
+  rfl
+
+/-- The queue without one of its keys. -/
+theorem erased {map : UnitKey} {signal : Signal} {unit : UnitKey} : (s.queuedSignals.erase unit)[map]? = some signal ↔ s.queuedSignals[map]? = some signal ∧ map ≠ unit := by
+  rw [Std.ExtTreeMap.getElem?_erase]
+  split
+  · rename_i same; exact ⟨nofun, fun both => absurd (Std.LawfulEqOrd.eq_of_compare same).symm both.2⟩
+  · rename_i other; exact ⟨fun found => ⟨found, fun same => other (by rw [same]; exact Std.ReflCmp.compare_self)⟩, fun both => both.1⟩
+
+theorem Rests.unreport [Waits] (rests : Rests ctx s) : Rests ctx { s with reporting := [] } :=
+  ⟨rests.settled.same rfl rfl rfl rfl rfl fun _ inside => inside, rests.drained, rests.sorts.same rfl rfl rfl rfl, rests.batches⟩
+
+/-- What the schedule offers while a signal is queued and no group root is: a batch's least signal, of the batch that drains if one does. -/
+theorem offered {d : Option UnitKey} {idle : List ScopeOccurrence} {k : UnitKey} (plain : ∀ {key signal}, s.queuedSignals[key]? = some signal → Schedules.groupRoot key = false)
+    (drains : d = some k ∨ ∀ {key signal}, s.queuedSignals[key]? = some signal → batchOf key = k)
+    {at_ : UnitKey} {signal : Signal} (queued : s.queuedSignals[at_]? = some signal) (batch : batchOf at_ = k) :
+    Schedules.enabledFixed s d idle ≠ [] ∧ ∀ e ∈ Schedules.enabledFixed s d idle, ∃ unit next, e = .signal unit next (batchOf unit) ∧ s.queuedSignals[unit]? = some next ∧
+      batchOf unit = k ∧ ∀ {key other}, s.queuedSignals[key]? = some other → batchOf key = k → UnitKey.breadth.val key unit ≠ .lt := by
+  rw [K5bAlong.fixed_plain fun _ _ => plain]
+  obtain ⟨heads, some_, drained⟩ := Laws.Step.enabled_heads (d := d) (idle := idle) queued
+  have spec := Laws.Step.headsOf_spec s
+  refine ⟨some_, fun e member => ?_⟩
+  obtain ⟨p, head, is, lies⟩ : ∃ p ∈ Laws.Step.headsOf s, e = .signal p.1 p.2 (batchOf p.1) ∧ batchOf p.1 = k := by
+    rcases drains with drains | only
+    · obtain ⟨p, head, is, lies⟩ := drained (batch ▸ drains) e member; exact ⟨p, head, is, lies.trans batch⟩
+    · obtain ⟨p, head, is⟩ := heads e member
+      exact ⟨p, head, is, only (Std.ExtTreeMap.mem_toList_iff_getElem?_eq_some.mp (spec.within _ head))⟩
+  exact ⟨p.1, p.2, is, Std.ExtTreeMap.mem_toList_iff_getElem?_eq_some.mp (spec.within _ head), lies, fun {key other} there same =>
+    spec.least p head (key, other) (Std.ExtTreeMap.mem_toList_iff_getElem?_eq_some.mpr there) (same.trans lies.symm)⟩
+
 section Stages
 
 variable (wired : Wired ctx)
@@ -1006,6 +1047,52 @@ theorem calm_moves {m m' : Metered.Metered} {a : Metered.Action} (carried : Carr
     carried.1.1 carried.1.2 rests ((keep_extras wired.plain wired.nested).stands _ carried.2 rests.batches.1) (fun none_ => none_.elim) step
   rw [same]
   exact ⟨next.settled.same rfl rfl rfl rfl rfl fun _ inside => inside, next.drained, next.sorts.same rfl rfl rfl rfl, next.batches⟩
+
+/-- **A falling batch falls on, or is spent.** -/
+theorem falling_moves {m m' : Metered.Metered} {a : Metered.Action} {k : UnitKey} (carried : Carried ctx m.state) (falling : Falling ctx m k)
+    (move : Metered.Moves Registry.hooks (Schedules.general ctx) m a m') : Stage ctx m' := by
+  letI : Waits := calm
+  obtain ⟨at_, _, there, lies, key₀, write₀, rfl⟩ := falling.shot
+  have offers := fun idle => offered (d := m.draining) (idle := idle) falling.plain falling.drains there lies
+  cases move with
+  | join running next spends ran =>
+    rcases next with later | ⟨-, rest, -⟩
+    · rw [falling.round] at later; cases later
+    · exact absurd rest (offers _).1
+  | @unit e key after running empty picked spends ran =>
+    obtain ⟨unit, next, rfl, queued, batch, least⟩ := (offers _).2 _ picked
+    obtain ⟨j, unitIs, sort⟩ := falling.placed queued batch
+    obtain ⟨i, atIs, -⟩ := falling.placed there lies
+    obtain ⟨fires, write, rfl⟩ : Shot next := sort.resolve_right fun ⟨id, release⟩ => by
+      subst release unitIs atIs
+      exact least there lies (siblings_lt k (falling.ordered there ⟨_, _, rfl⟩ queued))
+    obtain ⟨rfl, stepped⟩ := Laws.Step.runEnabled_signal ran
+    obtain ⟨rests, sigs, behaved⟩ := falls wired carried falling.rests queued stepped
+    have apart : key ≠ k := unitIs ▸ signalUnit_ne k j
+    have old : ∀ {other signal}, after.queuedSignals[other]? = some signal → batchOf other = k → m.state.queuedSignals[other]? = some signal := fun found same => by
+      rcases behaved.old found with stood | ⟨index, is, -⟩
+      · exact (erased.mp stood).1
+      · rw [is, Laws.Step.batchOf_signalUnit] at same; exact absurd same apart
+    have kept : ∀ {other signal}, m.state.queuedSignals[other]? = some signal → batchOf other = k → other ≠ key → after.queuedSignals[other]? = some signal := fun found same other =>
+      behaved.kept (erased.mpr ⟨found, other⟩) fun index is => by rw [is, Laws.Step.batchOf_signalUnit] at same; exact apart same
+    have due : ∀ other, (Due m.state k other ∧ other ≠ fires) → Due after k other := fun other ⟨⟨unit, reads, found, same⟩, differs⟩ =>
+      ⟨unit, reads, kept found same fun is => by subst is; rw [queued] at found; cases found; exact differs rfl, same⟩
+    have ungrouped : ∀ {other signal}, after.queuedSignals[other]? = some signal → Schedules.groupRoot other = false := fun found => by
+      rcases behaved.old found with stood | ⟨index, is, -⟩
+      · exact falling.plain (erased.mp stood).1
+      · rw [is]; exact Proofs.Concurrency.Schedules.not_grouped_push
+    by_cases more : ∃ other signal, after.queuedSignals[other]? = some signal ∧ batchOf other = k ∧ Shot signal
+    · refine .falling k ⟨Rests.mode (one := .only fun other => Due m.state k other ∧ other ≠ fires) (two := .only (Due after k)) (fun other _ named _ => due other named)
+        (fun _ _ => Sorted.mode (one := .only fun other => Due m.state k other ∧ other ≠ fires) (two := .only (Due after k)) id)
+        (@Rests.unreport _ _ (.only fun other => Due m.state k other ∧ other ≠ fires) rests), rfl, ungrouped, .inl ?_, fun found same => falling.placed (old found same) same,
+        fun first shot second => falling.ordered (old first (Laws.Step.batchOf_signalUnit _ _)) shot (old second (Laws.Step.batchOf_signalUnit _ _)), more⟩
+      show (if Schedules.groupRoot key then none else some (batchOf key)) = some k
+      rw [falling.plain queued, batch]; rfl
+    · refine .calm (Rests.mode (one := .only fun other => Due m.state k other ∧ other ≠ fires) (two := calm) (fun other _ named _ => ?_)
+        (fun _ _ => Sorted.mode (one := .only fun other => Due m.state k other ∧ other ≠ fires) (two := calm) id)
+        (@Rests.unreport _ _ (.only fun other => Due m.state k other ∧ other ≠ fires) rests))
+      obtain ⟨unit, reads, found, same⟩ := due other named
+      exact more ⟨unit, _, found, same, other, reads, rfl⟩
 
 end Stages
 
