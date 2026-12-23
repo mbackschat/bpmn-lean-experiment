@@ -362,15 +362,15 @@ theorem offer_called (wired : Wired ctx) {item : OpenItem} {write : WriteEvent} 
 and the batch writes nothing in such a process's root, the offer is ready. -/
 theorem readied_of (wired : Wired ctx) {writes : List WriteEvent} (formed : WellFormed ctx.program s)
     (fine : ∀ item ∈ itemList s.openItems, ∀ trigger, itemCondition? ctx item = some trigger → K5bAccuracy.Accurate ctx s item trigger ∨ K5bAccuracy.Unstarted ctx s item)
-    (apart : ∀ item ∈ itemList s.openItems, K5bAccuracy.Unstarted ctx s item → ∀ write ∈ writes, write.scope ≠ item.scope) : Readied ctx writes s :=
-  fun item trigger stands condition _ => (fine item (mem_itemList.mpr ⟨_, stands⟩) trigger condition).imp id fun waits write inside =>
+    (apart : ∀ item ∈ itemList s.openItems, K5bAccuracy.Unstarted ctx s item → ∀ write ∈ writes, write.scope ≠ item.scope) : Readied (fun _ => false) ctx writes s :=
+  fun item trigger stands _ condition _ => (fine item (mem_itemList.mpr ⟨_, stands⟩) trigger condition).imp id fun waits write inside =>
     offer_called wired formed stands waits.1 waits.2.1.1 (apart item (mem_itemList.mpr ⟨_, stands⟩) waits write inside)
 
 /-- **The second half of Q3 for `written`**: where every condition the batch does not concern is accurate or out of its reach, the
 registered hook reads and writes what `offerCells` says and fails alike; its effect tells of those cells; and the account of any
 unit whose visits write the batch's names covers that effect. -/
-theorem written_held [Std.TransCmp ctx.issuerOrder] (wired : Wired ctx) {writes : List WriteEvent} (formed : WellFormed ctx.program s) (ready : Readied ctx writes s) :
-    Runs (fun s => WellFormed ctx.program s ∧ Readied ctx writes s) (lift (Registry.hooks.written ctx writes)) (offerCells ctx (writes.map (·.name)) s) s ∧
+theorem written_held [Std.TransCmp ctx.issuerOrder] (wired : Wired ctx) {writes : List WriteEvent} (formed : WellFormed ctx.program s) (ready : Readied (fun _ => false) ctx writes s) :
+    Runs (fun s => WellFormed ctx.program s ∧ Readied (fun _ => false) ctx writes s) (lift (Registry.hooks.written ctx writes)) (offerCells ctx (writes.map (·.name)) s) s ∧
       (∀ unit, Told (conditionReads ctx) ctx.program unit s (wakingEffect ctx writes s) (offerCells ctx (writes.map (·.name)) s)) ∧
       ∀ bounded unit, (∀ write ∈ writes, Charged ctx.program unit write.name) → Sound ctx.program bounded (unit.account ctx.program) (wakingEffect ctx writes s) :=
   ⟨written_runs wired.declared wired.edge writes formed ready,
