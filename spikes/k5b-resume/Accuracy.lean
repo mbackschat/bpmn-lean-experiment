@@ -13,6 +13,8 @@ import all Kernel.Feature.Scopes
 public import Kernel.Feature.Data
 public import Kernel.Feature.Flow
 public import Kernel.Feature.Work
+public import Kernel.Feature.Compensation
+import all Kernel.Feature.Compensation
 public import Kernel.Step
 public import Kernel.Laws.Step.Commit
 public import Kernel.Laws.Step.CompactedKeys
@@ -23,6 +25,7 @@ public import Kernel.Laws.Step.Ran
 public import Kernel.Laws.State.Chain
 public import Kernel.Laws.State.Tree
 public import Kernel.Laws.Hooks.Refs
+public import Kernel.Proofs.Step
 public import Kernel.Proofs.Step.Subscriptions
 public import Kernel.Laws.State.Writes
 public import Kernel.Laws.State.RemovalKeeps
@@ -30,6 +33,7 @@ import all Kernel.Feature.Subscriptions.Conditions
 import all Kernel.Laws.Subscriptions
 import all Kernel.State
 import all Kernel.State.Wait
+import all Kernel.State.Summarized
 import all Kernel.State.Items
 import all Kernel.State.Tree
 import all Kernel.State.Busy
@@ -37,6 +41,7 @@ import all Kernel.State.Variables
 import all Kernel.State.Occurrence
 import all Kernel.State.Removal
 import all Kernel.Hooks
+import all Kernel.Step.Begin
 import all Kernel.IL.Types
 import Kernel.Laws.Admission.Flow
 import all Kernel.Laws.Data
@@ -6009,6 +6014,256 @@ theorem Upkept.unfixes {awaits : OpenItem → Prop} {host : OccurrenceId} (kept 
     · exact .inr (.inr (under.congr scopes owners rfl))
     · exact .inr (.inl excused))⟩
 
+/-- What closing or keeping leaves: a state cut from another, of whose items every one gone withdraws nothing when it fires. So what a firing
+excuses stays excused. -/
+theorem Upkept.cut {awaits : OpenItem → Prop} (kept : Upkept ctx awaits (Excused ctx) s) (formed : WellFormed ctx.program s) (formedT : WellFormed ctx.program t)
+    (cut : Cut s t) (spares : ∀ f ∈ itemList s.openItems, withdrawal ctx f ≠ none → t.openItems[f.id]? = some f) : Upkept ctx awaits (Excused ctx) t := by
+  have old : ∀ x ∈ itemList t.openItems, x ∈ itemList s.openItems := fun x inside => by
+    obtain ⟨key, at_⟩ := mem_itemList.mp inside
+    exact mem_itemList.mpr ⟨key, (cut.items key).elim (fun gone => by rw [gone] at at_; cases at_) fun same => same ▸ at_⟩
+  refine kept.moved formed formedT cut.log.1 cut.log.2 cut.clock (fun x inside _ _ doom => ?_) fun x inside =>
+    .inr ⟨old x inside, by unfold homeScope State.ownScope State.localScope? State.ownedBy; rw [cut.scopes, cut.owners],
+      fun over _ => ⟨scopeOf?_congr cut.scopes over, by rw [cut.variables]⟩⟩
+  rcases doom with ⟨key, write, queued, f, withdraw, stored, withdraws, struck⟩ | waits
+  · obtain rfl : f.id = key := formed.distinct.items _ _ stored
+    exact .inl ⟨f.id, write, by rw [cut.queued]; exact queued, f, withdraw, spares f (mem_itemList.mpr ⟨_, stored⟩) (by rw [withdraws]; simp), withdraws,
+      struck.congr cut.scopes cut.owners rfl rfl rfl⟩
+  · exact .inr (waits.congr rfl rfl (fun root => by rw [calledRoot_same cut.scopes]; exact root) fun request queued => by rw [cut.queued]; exact queued)
+
+/-- **The start of a completing reservation and the closing of its items.** `bare`: no open item the occurrence holds withdraws anything when it
+fires. An Event Sub-Process start's reservation is completed by nothing queued (`Laws.State.Typed`), and a boundary's or an arm's completes only
+after its item is closed. -/
+theorem Upkept.starts {awaits : OpenItem → Prop} (kept : Upkept ctx awaits (Excused ctx) s) (formed : WellFormed ctx.program s) (occurrence : Occurrence)
+    (sourceType : String) (bare : ∀ item ∈ itemList s.openItems, item.id.occurrence = occurrence.id → withdrawal ctx item = none)
+    (formedT : WellFormed ctx.program ((s.startReserved occurrence sourceType).1.closeOwnItems occurrence.id)) :
+    Upkept ctx awaits (Excused ctx) ((s.startReserved occurrence sourceType).1.closeOwnItems occurrence.id) := by
+  have items := Laws.State.startReserved_openItems s occurrence sourceType
+  have keyed : KeyedBy (s.startReserved occurrence sourceType).1.openItems := items ▸ formed.distinct.items
+  have same : Cut s (s.startReserved occurrence sourceType).1 := by
+    unfold State.startReserved
+    split
+    · exact .refl s
+    · exact ⟨rfl, rfl, rfl, rfl, ⟨rfl, rfl⟩, rfl, fun _ => .inr rfl⟩
+  have closes : Cut (s.startReserved occurrence sourceType).1 ((s.startReserved occurrence sourceType).1.closeOwnItems occurrence.id) := by
+    rw [closeOwnItems_eq _ _ keyed]
+    exact ⟨rfl, rfl, rfl, rfl, ⟨rfl, rfl⟩, rfl, filter_cut _⟩
+  refine kept.cut formed formedT (same.trans closes) fun f inside withdraws => ?_
+  have apart : f.id.occurrence ≠ occurrence.id := fun own => withdraws (bare f inside own)
+  obtain ⟨key, at_⟩ := mem_itemList.mp inside
+  obtain rfl := formed.distinct.items _ _ at_
+  rw [closeOwnItems_eq _ _ keyed, items]
+  simp only [Std.ExtTreeMap.getElem?_filter', at_]
+  exact Option.filter_eq_some_iff.mpr ⟨rfl, by simpa using apart⟩
+
+/-- The write of a completion's outputs moves no scope occurrence. -/
+theorem writeOutputs_still {scope : ScopeOccurrenceId} {writes : List (String × Value)} {writer : Writer}
+    (ran : Feature.Data.writeOutputs ctx scope writes writer s = .ok t) : t.scopeMap = s.scopeMap ∧ t.owners = s.owners := by
+  induction writes generalizing s with
+  | nil => unfold Feature.Data.writeOutputs at ran; cases ran; exact ⟨rfl, rfl⟩
+  | cons binding rest next =>
+    unfold Feature.Data.writeOutputs at ran
+    rw [List.foldlM_cons] at ran
+    obtain ⟨mid, wrote, ran⟩ := Laws.ok_bind ran
+    obtain ⟨scopes, owners⟩ := next ran
+    obtain ⟨target, noted, ⟨-, note⟩, rfl⟩ := Laws.Data.write_noted wrote
+    have first : noted.scopeMap = s.scopeMap ∧ noted.owners = s.owners := by
+      cases note with
+      | recorded facts => rw [recordWrites_eq]; exact ⟨rfl, rfl⟩
+      | held over name => rw [holdTransient_eq]; exact ⟨rfl, rfl⟩
+    have second : ∀ logged, (noted.setVariableAs logged target binding.1 binding.2).scopeMap = noted.scopeMap ∧
+        (noted.setVariableAs logged target binding.1 binding.2).owners = noted.owners := fun logged => by
+      unfold State.setVariableAs; split <;> exact ⟨rfl, rfl⟩
+    exact ⟨scopes.trans ((second _).1.trans first.1), owners.trans ((second _).2.trans first.2)⟩
+
+theorem retain_rekinds (s : State) (taken : List Issue) (added : List Compensable) :
+    Rekinds s (s.retain taken added) ∧ (s.retain taken added).openItems = s.openItems := by
+  unfold State.retain
+  exact ⟨⟨rfl, rfl, rfl, rfl, rfl, rfl, fun _ inside => inside, (Rekinds.refl s).items⟩, rfl⟩
+
+theorem issuePosition_rekinds (s : State) : Rekinds s s.issuePosition.1 ∧ s.issuePosition.1.openItems = s.openItems := by
+  unfold State.issuePosition
+  exact ⟨⟨rfl, rfl, rfl, rfl, rfl, rfl, fun _ inside => inside, (Rekinds.refl s).items⟩, rfl⟩
+
+/-- `Hooks.completed` retains a compensation record at most, which no condition, offer or firing reads. -/
+theorem completed_rekinds {occurrence : Occurrence} (ran : Feature.Compensation.completed ctx occurrence s = .ok t) :
+    Rekinds s t ∧ t.openItems = s.openItems := by
+  unfold Feature.Compensation.completed at ran
+  split at ran
+  · cases ran; exact ⟨.refl _, rfl⟩
+  · dsimp only at ran
+    split at ran
+    · cases ran; exact ⟨.refl _, rfl⟩
+    · split at ran
+      · cases ran; exact retain_rekinds ..
+      · cases ran
+        have first := issuePosition_rekinds s
+        have second := retain_rekinds s.issuePosition.1
+        exact ⟨first.1.trans (second _ _).1, (second _ _).2.trans first.2⟩
+
+theorem Upkept.awaitsMore {awaits more : OpenItem → Prop} {doomed : State → OpenItem → Prop} (kept : Upkept ctx awaits doomed s)
+    (implies : ∀ item, awaits item → more item) : Upkept ctx more doomed s :=
+  ⟨kept.1, fun item inside trigger condition => (kept.2 item inside trigger condition).imp_right (·.imp_right (·.imp_left (implies item)))⟩
+
+/-- The start of a reservation and the closing of its items cut. -/
+theorem starts_cut (keyed : KeyedBy s.openItems) (occurrence : Occurrence) (sourceType : String) (id : OccurrenceId) :
+    Cut s ((s.startReserved occurrence sourceType).1.closeOwnItems id) := by
+  have items := Laws.State.startReserved_openItems s occurrence sourceType
+  refine Cut.trans (t := (s.startReserved occurrence sourceType).1) ?_ ?_
+  · unfold State.startReserved
+    split
+    · exact .refl s
+    · exact ⟨rfl, rfl, rfl, rfl, ⟨rfl, rfl⟩, rfl, fun _ => .inr rfl⟩
+  · rw [closeOwnItems_eq _ _ (items ▸ keyed)]
+    exact ⟨rfl, rfl, rfl, rfl, ⟨rfl, rfl⟩, rfl, filter_cut _⟩
+
+/-- What the walks read of the registered hooks: which function each of the pipeline's is, and that no listener is declared, which admission
+refuses (`Laws.AdmissionRegistry.silent_of_admit`). -/
+structure Pipeline (hooks : Hooks) (ctx : Ctx) : Prop where
+  leave : hooks.leave = Feature.Subscriptions.leave
+  begun : hooks.evaluateBegun = evaluateBegun
+  taken : hooks.evaluateTaken = evaluateTaken
+  write : hooks.writeOutputs = Feature.Data.writeOutputs
+  completed : hooks.completed = Feature.Compensation.completed
+  silent : ∀ occurrence leave carried s, hooks.listen ctx occurrence leave carried s = .ok (s, .silent)
+
+/-- **A completion keeps the lane's invariant**, up to its continuation (`continues`). `bare`: no open item the completing occurrence holds
+withdraws anything when it fires. `clean`: writes a raise carried are offered only by a fresh occurrence, on which nothing hangs, before the unit
+has logged any. -/
+theorem complete_upkept {hooks : Hooks} {hookWrites : Laws.Step.PipelineWrites} (contract : Laws.Step.HookContract hooks hookWrites WellFormed)
+    (pipeline : Pipeline hooks ctx) (edge : ctx.program.options.conditionalRetrigger = .edge) (plain : Unfiltered ctx) {id : OccurrenceId}
+    {leave : Leave} {outputs : Outputs} {rule : WriteRule} {offers : List WriteEvent} {after : State}
+    (kept : Upkept ctx (fun _ => False) (Excused ctx) s) (formed : WellFormed ctx.program s)
+    (unnamed : ∀ request, Laws.State.Queued s request → id ∉ Laws.State.names request)
+    (unstaged : ∀ occurrence ∈ s.occurrences, occurrence.id = id → ¬ Laws.State.StagedInstance occurrence)
+    (source : ∀ occurrence ∈ s.occurrences, occurrence.id = id →
+      Laws.Flow.LeavesFrom (WellFormed ctx.program) ctx.program s occurrence leave)
+    (origin : Laws.Step.CompletionFrom (WellFormed ctx.program) s id)
+    (bare : ∀ item ∈ itemList s.openItems, item.id.occurrence = id → withdrawal ctx item = none)
+    (clean : offers = [] ∨ s.writes.drop s.draft.offered = [] ∧ ∀ item ∈ itemList s.openItems, item.attachedTo ≠ some id)
+    (continues : ∀ {occurrence : Occurrence} {leave : Leave} {writes : List (String × Value)} {u v : State}, WellFormed ctx.program u →
+      Upkept ctx (fun _ => False) (Excused ctx) u → Laws.Step.ScopeStands u occurrence.scope →
+      Laws.Flow.LeavesFrom (WellFormed ctx.program) ctx.program u occurrence leave →
+      Step.continueAfter hooks ctx occurrence leave writes u = .ok v → Upkept ctx (fun _ => False) (Excused ctx) v)
+    (ran : Step.complete hooks ctx id leave outputs rule offers s = .ok after) : Upkept ctx (fun _ => False) (Excused ctx) after := by
+  have phases := Proofs.Step.bodyPhases
+  have pipes := Proofs.Step.pipelinePhases
+  have facts := Proofs.State.stateFacts
+  obtain ⟨occurrence, sourceType, caught, cut, found, _, catching, rest⟩ := Laws.Step.complete_ok ran
+  obtain ⟨member, named⟩ := facts.found _ _ _ found
+  obtain ⟨begunMember, begunFlag, begunId, begunScope, reservedScopes, begunElement, begunContinuation, reservedInstances⟩ :=
+    facts.startReserved s occurrence sourceType member
+  have closedHolds := pipes.startReserved _ s occurrence sourceType formed member ⟨named ▸ unnamed, unstaged occurrence member named⟩ (named ▸ origin)
+  have closedKept := kept.starts formed occurrence sourceType (named ▸ bare) closedHolds
+  rw [named] at closedHolds closedKept
+  have cuts := starts_cut formed.distinct.items occurrence sourceType id
+  obtain ⟨closedFrame, closedFree⟩ := facts.closeOwnItems (s.startReserved occurrence sourceType).1 id
+    (Laws.State.startReserved_openItems s occurrence sourceType ▸ formed.distinct.items)
+  have inClosed := closedFrame.begun _ begunMember begunFlag
+  have identity : (s.startReserved occurrence sourceType).2.id = id := begunId.trans named
+  -- the offer of what a caught raise carried
+  obtain ⟨caughtHolds, caughtFrame, caughtHung, caughtKept⟩ : WellFormed ctx.program caught ∧
+      Laws.Step.BeginFrame ((s.startReserved occurrence sourceType).1.closeOwnItems id) caught ∧
+      Laws.Step.Hung ((s.startReserved occurrence sourceType).1.closeOwnItems id) caught ∧
+      Upkept ctx (fun _ => False) (Excused ctx) caught := by
+    rcases Laws.Step.offerCaught_ok catching with ⟨-, rfl, -⟩ | evaluated
+    · exact ⟨closedHolds, .refl _, fun item inside => ⟨item, inside, rfl, rfl⟩, closedKept⟩
+    · obtain ⟨holds, frame, hung, -⟩ := contract.evaluateBegun _ _ _ _ _ _ _ _ closedHolds evaluated
+      refine ⟨holds, frame, hung, ?_⟩
+      rcases clean with none_ | ⟨paid, free⟩
+      · subst none_
+        unfold Step.offerCaught at catching
+        cases catching
+        exact closedKept
+      rw [pipeline.begun] at evaluated
+      obtain ⟨same, each⟩ := begun_upkept edge (closedKept.awaitsMore fun _ => False.elim) closedHolds holds inClosed (frame.occurrences _ inClosed)
+        (fun _ none_ => by cases none_) (fun item inside _ hangs => by
+          obtain ⟨key, at_⟩ := mem_itemList.mp inside
+          have old := (cuts.items key).elim (fun gone => by rw [gone] at at_; cases at_) fun same => same ▸ at_
+          exact absurd (identity ▸ hangs) (free item (mem_itemList.mpr ⟨key, old⟩)))
+        (fun _ none_ => by cases none_) (fun _ _ _ => rfl)
+        (fun write waits => by rw [cuts.log.1, cuts.log.2, paid] at waits; cases waits) evaluated
+      refine ⟨by rw [same.writes, same.offered]; exact closedKept.1, fun item inside trigger condition => ?_⟩
+      rcases each item inside trigger condition with accurate | excused | ⟨own, -⟩
+      · exact .inl accurate
+      · exact .inr (.inr (.inr excused))
+      · obtain ⟨old, inOld, sameId, -⟩ := hung item inside
+        exact absurd (sameId.symm ▸ own.trans identity) (closedFree old inOld)
+  rcases rest with ⟨-, rfl⟩ | ⟨begun, left, selected, leaving, made, choosing, heard⟩
+  · exact caughtKept
+  subst made
+  have inCaught := caughtFrame.occurrences _ inClosed
+  obtain ⟨leftHolds, leftFrame, detached⟩ := contract.leave _ _ _ _ caughtHolds inCaught leaving
+  have begunLeft := leftFrame.begun _ inCaught begunFlag
+  have ownCaught : ∀ item ∈ itemList caught.openItems, item.id.occurrence ≠ (s.startReserved occurrence sourceType).2.id := fun item inside => by
+    obtain ⟨old, inOld, sameId, -⟩ := caughtHung item inside
+    rw [identity, ← sameId]; exact closedFree old inOld
+  have leftKept : Upkept ctx (fun _ => False) (Parting ctx (s.startReserved occurrence sourceType).2.id) left := by
+    rw [pipeline.leave] at leaving
+    cases leaving
+    exact caughtKept.disarms caughtHolds _ ownCaught
+  rcases heard with out | ⟨offered, writes, written, through, _, writing, finishes⟩
+  · rcases out with raised | ⟨_, _, listened, -⟩
+    · rw [pipeline.silent] at raised; cases raised
+    · rw [pipeline.silent] at listened; cases listened
+  obtain rfl : left = offered := by
+    rcases through with silent | ⟨_, _, listened, -⟩
+    · rw [pipeline.silent] at silent; cases silent; rfl
+    · rw [pipeline.silent] at listened; cases listened
+  have stands : Laws.Step.ScopeStands left (s.startReserved occurrence sourceType).2.scope := by
+    obtain ⟨entry, inside, same⟩ := phases.housed _ s occurrence formed member
+    refine ⟨entry, ?_, same.trans begunScope.symm⟩
+    rw [leftFrame.scopes, caughtFrame.scopes, closedFrame.scopes, reservedScopes]
+    exact inside
+  obtain ⟨writtenHolds, writtenFrame⟩ := contract.writeOutputs _ _ _ _ _ _ leftHolds stands writing
+  have inWritten := writtenFrame.begun _ begunLeft begunFlag
+  have writtenKept : Upkept ctx (fun _ => False) (Parting ctx (s.startReserved occurrence sourceType).2.id) written := by
+    rw [pipeline.write] at writing
+    obtain ⟨scopes, owners⟩ := writeOutputs_still writing
+    exact (writeOutputs_upkept plain rfl (fun _ => stands) leftHolds leftKept.fixes writing).unfixes scopes owners
+  have free : ∀ item ∈ itemList written.openItems, item.id.occurrence ≠ (s.startReserved occurrence sourceType).2.id ∧
+      item.attachedTo ≠ some (s.startReserved occurrence sourceType).2.id := fun item inside => by
+    have inLeft := writtenFrame.items item inside
+    exact ⟨ownCaught item (leftFrame.items item inLeft), detached item inLeft⟩
+  have toWritten : ∀ (later : State), (Laws.State.Keyed.Sub later.slots.instances written.slots.instances) →
+      (∀ entry ∈ later.scopes, entry ∈ written.scopes) →
+      Laws.Flow.LeavesFrom (WellFormed ctx.program) ctx.program later (s.startReserved occurrence sourceType).2 selected :=
+    fun later instances scopes => ((source occurrence member named).chosen
+      (by rw [← begunElement]; exact contract.select _ _ _ _ _ choosing)).shrink
+      (by
+        have := closedFrame.instances.trans ((caughtFrame.slots ▸ leftFrame.instances).trans (writtenFrame.instances.trans instances))
+        rwa [reservedInstances] at this)
+      (fun entry inside => by
+        have := scopes entry inside
+        rwa [writtenFrame.scopes, leftFrame.scopes, caughtFrame.scopes, closedFrame.scopes, reservedScopes] at this)
+      begunId begunElement begunScope begunContinuation
+  have ended : ∀ (u : State) key terminal, Rekinds u (u.recordEnd key terminal) ∧ (u.recordEnd key terminal).openItems = u.openItems := fun u _ _ => by
+    unfold State.recordEnd
+    exact ⟨⟨rfl, rfl, rfl, rfl, rfl, rfl, fun _ inside => inside, (Rekinds.refl u).items⟩, rfl⟩
+  cases finishes with
+  | raised continuing =>
+    obtain ⟨removedHolds, entry, inside, named⟩ := pipes.removeOccurrence _ ctx.positionLe written _ writtenHolds inWritten free
+    have removedKept := writtenKept.removes (le := ctx.positionLe) writtenHolds inWritten free
+    rw [identity] at removedHolds inside removedKept
+    obtain ⟨removedScopes, removedInstances⟩ := facts.removeOccurrence written ctx.positionLe id
+    obtain ⟨endedScopes, endedInstances⟩ := facts.recordEnd (written.removeOccurrence ctx.positionLe id) (written.keyOf
+      (s.startReserved occurrence sourceType).2) .cancelled
+    have ends := ended (written.removeOccurrence ctx.positionLe id) (written.keyOf (s.startReserved occurrence sourceType).2) .cancelled
+    exact continues (pipes.recordEnd _ _ _ _ removedHolds) (removedKept.same ends.1 ends.2) ⟨entry, endedScopes.symm ▸ inside, named⟩
+      (toWritten _ (fun k v found => removedInstances k v (endedInstances ▸ found)) (fun entry member => removedScopes entry (endedScopes ▸ member))) continuing
+  | @left _ _ retained _ unraised retaining continuing =>
+    obtain ⟨retainedHolds, retainedFrame⟩ := contract.completed _ _ _ _ writtenHolds inWritten retaining
+    rw [pipeline.completed] at retaining
+    have retains := completed_rekinds retaining
+    have free' := fun item (inside : item ∈ itemList retained.openItems) => free item (retains.2 ▸ inside)
+    obtain ⟨removedHolds, removedStands⟩ := pipes.removeOccurrence _ ctx.positionLe _ _ retainedHolds (retainedFrame.begun _ inWritten begunFlag) free'
+    have removedKept := (writtenKept.sameParting retains.1 retains.2).removes (le := ctx.positionLe) retainedHolds
+      (retainedFrame.begun _ inWritten begunFlag) free'
+    rw [identity] at removedHolds removedStands removedKept
+    obtain ⟨removedScopes, removedInstances⟩ := facts.removeOccurrence retained ctx.positionLe id
+    have goes := continues removedHolds removedKept removedStands (toWritten _ (retainedFrame.instances.trans removedInstances)
+      (fun entry member => retainedFrame.scopes ▸ removedScopes entry member)) continuing
+    exact goes.same (ended _ _ _).1 (ended _ _ _).2
+
 end K5bAccuracy
 
 #print axioms K5bAccuracy.offer_accurate
@@ -6147,3 +6402,9 @@ end K5bAccuracy
 #print axioms K5bAccuracy.Upkept.removes
 #print axioms K5bAccuracy.Upkept.fixes
 #print axioms K5bAccuracy.Upkept.unfixes
+#print axioms K5bAccuracy.Upkept.cut
+#print axioms K5bAccuracy.Upkept.starts
+#print axioms K5bAccuracy.writeOutputs_still
+#print axioms K5bAccuracy.completed_rekinds
+#print axioms K5bAccuracy.starts_cut
+#print axioms K5bAccuracy.complete_upkept
