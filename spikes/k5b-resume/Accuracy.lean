@@ -212,6 +212,48 @@ theorem heads_only {draining : Option UnitKey} {idle : List ScopeOccurrence} {e 
     ∃ p ∈ Laws.Step.headsOf s, e = .signal p.1 p.2 (batchOf p.1) :=
   (Laws.Step.enabled_heads queued).1 e enabled
 
+/-- **The invariant, with where the stale items stand**: every open Conditional item is accurate, or a queued fire
+withdraws it whose batch is being drained or is the only one queued. -/
+def AccurateBeside (ctx : Ctx) (s : State) (draining : Option UnitKey) (removes : ItemKey → OpenItem → Prop) : Prop :=
+  ∀ item ∈ itemList s.openItems, ∀ trigger, itemCondition? ctx item = some trigger → Accurate ctx s item trigger ∨
+    ∃ (key : UnitKey) (fired : ItemKey) (source : Fired), s.queuedSignals[key]? = some (.fire fired source) ∧
+      removes fired item ∧ (draining = some (batchOf key) ∨ ∀ other signal, s.queuedSignals[other]? = some signal → batchOf other = batchOf key)
+
+/-- Two heads of one batch are one. -/
+theorem heads_one {p q : UnitKey × Signal} (one : p ∈ Laws.Step.headsOf s) (two : q ∈ Laws.Step.headsOf s)
+    (same : batchOf p.1 = batchOf q.1) : p = q := by
+  have spec := Laws.Step.headsOf_spec s
+  have pIn := spec.within _ one
+  have qIn := spec.within _ two
+  have keys : p.1 = q.1 := Classical.byContradiction fun apart => by
+    rcases Laws.State.UnitKey.breadth_total apart with lt | lt
+    · exact spec.least q two p pIn same lt
+    · exact spec.least p one q qIn same.symm lt
+  have p' := Std.ExtTreeMap.mem_toList_iff_getElem?_eq_some.mp pIn
+  have q' := Std.ExtTreeMap.mem_toList_iff_getElem?_eq_some.mp qIn
+  rw [keys, q'] at p'
+  exact Prod.ext keys (Option.some.inj p').symm
+
+/-- **Where two different units are enabled, no item is stale.** So no unit offered beside another meets one, and
+`co_offer`'s premise needs no fact about which part of the state either touches. -/
+theorem accurate_beside {draining : Option UnitKey} {idle : List ScopeOccurrence} {removes : ItemKey → OpenItem → Prop}
+    (invariant : AccurateBeside ctx s draining removes) {a b : Enabled} (one : a ∈ enabledUnits s draining idle)
+    (two : b ∈ enabledUnits s draining idle) (differ : a ≠ b) :
+    ∀ item ∈ itemList s.openItems, ∀ trigger, itemCondition? ctx item = some trigger → Accurate ctx s item trigger := by
+  intro item inside trigger found
+  refine (invariant item inside trigger found).resolve_right fun ⟨key, fired, source, queued, _, where_⟩ => differ ?_
+  obtain ⟨heads, -, drained⟩ := Laws.Step.enabled_heads (d := draining) (idle := idle) queued
+  have batch : ∀ e ∈ enabledUnits s draining idle, ∃ p ∈ Laws.Step.headsOf s, e = .signal p.1 p.2 (batchOf p.1) ∧
+      batchOf p.1 = batchOf key := by
+    intro e member
+    rcases where_ with drains | only
+    · exact drained drains e member
+    · obtain ⟨p, head, rfl⟩ := heads e member
+      exact ⟨p, head, rfl, only _ _ (Std.ExtTreeMap.mem_toList_iff_getElem?_eq_some.mp ((Laws.Step.headsOf_spec s).within _ head))⟩
+  obtain ⟨p, pIn, rfl, pBatch⟩ := batch a one
+  obtain ⟨q, qIn, rfl, qBatch⟩ := batch b two
+  rw [heads_one pIn qIn (pBatch.trans qBatch.symm)]
+
 end K5bAccuracy
 
 #print axioms K5bAccuracy.offer_accurate
@@ -220,3 +262,4 @@ end K5bAccuracy
 #print axioms K5bAccuracy.chosen_unsignalled
 #print axioms K5bAccuracy.picked_unsignalled
 #print axioms K5bAccuracy.accurate_unsignalled
+#print axioms K5bAccuracy.accurate_beside
