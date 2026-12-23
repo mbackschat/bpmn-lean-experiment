@@ -414,6 +414,19 @@ What is left of the 52 hook proofs of `registered_contract_of`, by the record ea
 
 Widening the contract with a second invariant for the stretch between two stages would put the lane's order of stages into every invariant's contract. It is not needed. The lane walks each kind of unit itself (begin, completion, firing, the other signals, a token, an idle scope occurrence, an offered join, an input, the conclusion), from the inversions `Kernel.Laws.Step` already has, with `WellFormed` from the contract as it stands. `Carried` takes what it awaits as a parameter, and every record and hook proved so far holds for any choice of it, nothing included: the proofs only hand the clause on. So the work done stands; what is new is the walk. What the unit's kind says (a throw runs with no signal queued) is then a fact of the walk and no premise of the contract: that change is dropped.
 
+**What the walk assumes of reached states (2026-12-23, none proved yet).** The walk takes any invariant `base` that implies `WellFormed` and that the contract, its body phases and its pipeline phases keep. Four facts have to be proved beside `WellFormed`, as `Absence.lean` proves the absence of compensation, and `base` then carries them. Q3 does not close without them.
+
+| Fact | Used by | State |
+|---|---|---|
+| K: no queued begin names a Terminate End, and a Terminate End's throw runs with no signal queued | the throw's begin, whose clearing would otherwise remove the signal that excuses a condition | the external review found no admitted producer against it (at `8e986af7c`) |
+| C: a queued completion never names the occurrence a boundary or a Gateway's arm still reserves | the completion | the same review found none; `WorkOps.complete` has to say of its item that its element is an Activity |
+| J: no boundary hangs on a loop's instance | the release of a held Activity or Scope, which `opensBoundaries` lets evaluate boundaries only outside a loop | not reviewed |
+| S: the conditions open in a called process's root, between the Call and the called start's begin, are its Event Sub-Process starts, each once (`Listed`) | the called start's begin, which finds its starts by element | not reviewed; `openStarts_listed` proves it at the opening, nothing carries it through the units in between |
+
+A release needs no further fact: an item of its own on a held Activity or Scope is ruled out by `WellFormed`. A root start that stands as its job while a Conditional handler of the root is unevaluated would break the invariant between units; `tracks-c` refuses that shape since `db9fcc42d`, and this branch gets the refusal with the merge.
+
+**Proved of the walk**: firing, completion with its continuations, commit, and the begin of an Activity, a Gateway, a Link, a start Event, a catch, a Scope, a loop body and a throw. The hooks were proved directly; the ghost state planned earlier was not needed.
+
 **The external review of the shared changes (2026-12-23, at `4ba036255`)** holds the package and separates it. Checked against the code; adopted:
 
 | Change | Decision |
