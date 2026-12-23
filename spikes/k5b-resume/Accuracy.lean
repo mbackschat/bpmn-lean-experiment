@@ -285,6 +285,195 @@ theorem evaluate_records (edge : ctx.program.options.conditionalRetrigger = .edg
       rw [visible_congr (s := s) (t := s.rekindItem item.id (.conditional { detail with lastValue := some value }))
         (by rw [rekindItem_eq]) (by rw [rekindItem_eq]), clock]
 
+/-! ## Mixed offers
+
+An offer usually changes some items and only confirms others. The confirmations can be left out: what the offer fires,
+drops and refuses is what it would without them. -/
+
+/-- What a withdrawal removes reads neither the reach index nor its reports. -/
+theorem withdrawInside_same (same : Same s t) (scope : ScopeOccurrenceId) : Same (s.withdrawInside scope) (t.withdrawInside scope) := by
+  obtain ⟨_, _, rfl⟩ := same; exact ⟨_, _, rfl⟩
+
+theorem disarm_same (same : Same s t) (host : OccurrenceId) : Same (s.disarm host) (t.disarm host) := by
+  obtain ⟨r, p, rfl⟩ := same
+  have refs : State.refsErase { s with reachIn := r, reporting := p } = State.refsErase s := by
+    exact refsErase_congr rfl rfl rfl
+  unfold State.disarm
+  rw [refs]
+  exact ⟨_, _, rfl⟩
+
+theorem closeOwnItems_same (same : Same s t) (id : OccurrenceId) : Same (s.closeOwnItems id) (t.closeOwnItems id) := by
+  obtain ⟨_, _, rfl⟩ := same; exact ⟨_, _, rfl⟩
+
+theorem ownedBy_same (same : Same s t) (id : OccurrenceId) : t.ownedBy id = s.ownedBy id := by
+  obtain ⟨_, _, rfl⟩ := same; rfl
+
+theorem withdrawAll_same : ∀ (scopes : List ScopeOccurrence) {s t : State}, Same s t →
+    Same (scopes.foldl (fun state scope => state.withdrawInside scope.id) s) (scopes.foldl (fun state scope => state.withdrawInside scope.id) t)
+  | [], _, _, same => same
+  | scope :: rest, _, _, same => withdrawAll_same rest (withdrawInside_same same scope.id)
+
+theorem withdrawOccurrence_same (same : Same s t) (id : OccurrenceId) : Same (s.withdrawOccurrence id) (t.withdrawOccurrence id) := by
+  unfold State.withdrawOccurrence
+  have closed := disarm_same (closeOwnItems_same same id) id
+  dsimp only
+  rw [ownedBy_same closed]
+  exact withdrawAll_same _ closed
+
+theorem withdrawHost_same (same : Same s t) (scope : ScopeOccurrenceId) : Same (s.withdrawHost scope) (t.withdrawHost scope) := by
+  have disarmed := disarm_same same
+  obtain ⟨r, p, rfl⟩ := same
+  unfold State.withdrawHost
+  rw [show State.calledRoot { s with reachIn := r, reporting := p } scope = s.calledRoot scope from rfl,
+    show State.scopeOf? { s with reachIn := r, reporting := p } scope = s.scopeOf? scope from rfl]
+  split
+  · exact ⟨r, p, rfl⟩
+  · split
+    · exact disarmed _
+    · exact ⟨r, p, rfl⟩
+
+theorem withdrawnBy_same (same : Same s t) (item : OpenItem) : withdrawnBy ctx t item = withdrawnBy ctx s item := by
+  unfold withdrawnBy
+  cases withdrawal ctx item with
+  | none => rfl
+  | some withdraw =>
+    have kept : (withdraw.withdrawFrom t).openItems = (withdraw.withdrawFrom s).openItems := by
+      obtain ⟨_, _, after⟩ : Same (withdraw.withdrawFrom s) (withdraw.withdrawFrom t) := by
+        cases withdraw with
+        | host id => exact withdrawOccurrence_same same id
+        | arms id => exact disarm_same same id
+        | inside scope => exact withdrawInside_same (withdrawHost_same same scope) scope
+      rw [after]
+    have items : t.openItems = s.openItems := by obtain ⟨_, _, rfl⟩ := same; rfl
+    simp only [kept, items]
+
+theorem region_same (same : Same s t) (withdraw : Withdrawal) : withdraw.region t = withdraw.region s := by
+  obtain ⟨_, _, rfl⟩ := same; cases withdraw <;> rfl
+
+theorem keyOf_same (same : Same s t) (occurrence : Occurrence) : t.keyOf occurrence = s.keyOf occurrence := by
+  obtain ⟨r, p, rfl⟩ := same
+  unfold State.keyOf
+  rw [instanceOf_congr (s := s) (t := { s with reachIn := r, reporting := p }) rfl rfl]
+
+/-- **What a contest resolves to reads neither.** -/
+theorem contests_same (same : Same s t) (earlier fired : List OpenItem) :
+    resolveContests ctx t earlier fired = resolveContests ctx s earlier fired := by
+  have gone : withdrawnBy ctx t = withdrawnBy ctx s := funext (withdrawnBy_same same)
+  have regions : ∀ withdraw : Withdrawal, withdraw.region t = withdraw.region s := region_same same
+  have over : ∀ sequence, overtakes ctx t sequence = overtakes ctx s sequence := fun sequence => by
+    unfold overtakes; simp only [regions]
+  have around : interruptsAround ctx t = interruptsAround ctx s := by
+    funext later item; unfold interruptsAround; simp only [regions]
+  have looked : ∀ id, t.occurrence? id = s.occurrence? id := fun id => by obtain ⟨_, _, rfl⟩ := same; rfl
+  have settled : settleOvertaken ctx t = settleOvertaken ctx s := by
+    funext firings; unfold settleOvertaken; simp only [around, looked, keyOf_same same]
+  unfold resolveContests
+  simp only [gone, over, settled]
+
+/-- Evaluating one item in two states that differ in neither what it reads nor the items gives the same firing. -/
+theorem evaluate_same (same : Same s t) {item : OpenItem} {trigger : ConditionTrigger} {after : State} {fires : Bool}
+    (ran : evaluateItem ctx item trigger s = .ok (after, fires)) :
+    ∃ after', evaluateItem ctx item trigger t = .ok (after', fires) ∧ Same after after' := by
+  have reads : predicateHolds ctx t (homeScope t item) trigger.condition = predicateHolds ctx s (homeScope s item) trigger.condition := by
+    obtain ⟨r, p, rfl⟩ := same
+    unfold predicateHolds State.evalContext
+    rw [show homeScope { s with reachIn := r, reporting := p } item = homeScope s item from rfl,
+      visible_congr (s := s) (t := { s with reachIn := r, reporting := p }) rfl rfl]
+  have rekinds : ∀ id kind, Same (s.rekindItem id kind) (t.rekindItem id kind) := fun id kind => by
+    obtain ⟨_, _, rfl⟩ := same
+    rw [rekindItem_eq, rekindItem_eq]; exact ⟨_, _, rfl⟩
+  unfold evaluateItem at ran ⊢
+  rw [reads]
+  cases seen : item.kind.view.conditional with
+  | none => simp only [seen] at ran ⊢; cases ran; exact ⟨t, rfl, same⟩
+  | some detail =>
+    simp only [seen, bind, Except.bind] at ran ⊢
+    cases value : predicateHolds ctx s (homeScope s item) trigger.condition with
+    | error => simp only [value] at ran; cases ran
+    | ok value' =>
+      simp only [value] at ran ⊢
+      cases mode : ctx.program.options.conditionalRetrigger with
+      | eachWrite => simp only [mode] at ran ⊢; cases ran; exact ⟨t, rfl, same⟩
+      | edge => simp only [mode] at ran ⊢; cases ran; exact ⟨_, rfl, rekinds _ _⟩
+
+/-- Evaluating one item leaves every other item, and what any other's condition reads, as they were. -/
+theorem evaluate_other {item : OpenItem} {trigger : ConditionTrigger} {after : State} {fires : Bool}
+    (ran : evaluateItem ctx item trigger s = .ok (after, fires)) :
+    (∀ id, id ≠ item.id → after.openItems[id]? = s.openItems[id]?) ∧
+      ∀ other condition, Accurate ctx s other condition → Accurate ctx after other condition := by
+  have rekinds : ∀ kind, (∀ id, id ≠ item.id → (s.rekindItem item.id kind).openItems[id]? = s.openItems[id]?) ∧
+      ∀ other condition, Accurate ctx s other condition → Accurate ctx (s.rekindItem item.id kind) other condition := by
+    intro kind
+    refine ⟨fun id apart => ?_, fun other condition ⟨detail, value, has, last, reads⟩ => ⟨detail, value, has, last, ?_⟩⟩
+    · rw [rekindItem_eq]
+      dsimp only
+      rw [Std.ExtTreeMap.getElem?_modify, ite_eq_right fun same => apart (Std.LawfulEqCmp.eq_of_compare same).symm]
+    · rw [← reads]
+      have home : homeScope (s.rekindItem item.id kind) other = homeScope s other := by rw [rekindItem_eq]; rfl
+      have clock : (s.rekindItem item.id kind).logicalTimeMs = s.logicalTimeMs := by rw [rekindItem_eq]
+      rw [home]
+      unfold predicateHolds State.evalContext
+      rw [visible_congr (s := s) (t := s.rekindItem item.id kind) (by rw [rekindItem_eq]) (by rw [rekindItem_eq]), clock]
+  unfold evaluateItem at ran
+  cases seen : item.kind.view.conditional with
+  | none => simp only [seen] at ran; cases ran; exact ⟨fun _ _ => rfl, fun _ _ held => held⟩
+  | some detail =>
+    simp only [seen, bind, Except.bind] at ran
+    cases value : predicateHolds ctx s (homeScope s item) trigger.condition with
+    | error => simp only [value] at ran; cases ran
+    | ok value' =>
+      simp only [value] at ran
+      cases mode : ctx.program.options.conditionalRetrigger with
+      | eachWrite => simp only [mode] at ran; cases ran; exact ⟨fun _ _ => rfl, fun _ _ held => held⟩
+      | edge => simp only [mode] at ran; cases ran; exact rekinds _
+
+/-- The evaluations of one offered write, as `offerBeside` folds them. -/
+def evaluations (ctx : Ctx) (pairs : List (OpenItem × ConditionTrigger)) (from_ : State × List OpenItem) :
+    Except Failure (State × List OpenItem) :=
+  pairs.foldlM (fun (state, fired) (item, trigger) => do
+    let (state, fires) ← evaluateItem ctx item trigger state
+    pure (state, if fires then fired ++ [item] else fired)) from_
+
+/-- **Leaving out the evaluations of accurate items** changes neither what fires nor the state. -/
+theorem evaluations_drop (edge : ctx.program.options.conditionalRetrigger = .edge) (quiet : ItemKey → Bool) :
+    ∀ (pairs : List (OpenItem × ConditionTrigger)) (cur cur' : State) (acc : List OpenItem), Same cur cur' →
+      (∀ pair ∈ pairs, quiet pair.1.id = true → cur.openItems[pair.1.id]? = some pair.1 ∧ Accurate ctx cur pair.1 pair.2) →
+      ∀ {after fired}, evaluations ctx pairs (cur, acc) = .ok (after, fired) →
+        ∃ after', evaluations ctx (pairs.filter fun pair => !quiet pair.1.id) (cur', acc) = .ok (after', fired) ∧ Same after after'
+  | [], cur, cur', acc, same, _, after, fired, ran => by cases ran; exact ⟨cur', rfl, same⟩
+  | (item, trigger) :: rest, cur, cur', acc, same, each, after, fired, ran => by
+    unfold evaluations at ran
+    rw [List.foldlM_cons] at ran
+    simp only [bind, Except.bind] at ran
+    cases step : evaluateItem ctx item trigger cur with
+    | error => simp only [step] at ran; cases ran
+    | ok made =>
+      obtain ⟨next, fires⟩ := made
+      simp only [step, pure, Except.pure] at ran
+      cases calm : quiet item.id with
+      | true =>
+        obtain ⟨stored, accurate⟩ := each _ (List.mem_cons_self ..) calm
+        obtain ⟨_, ran', moved⟩ := evaluate_accurate edge stored accurate
+        rw [step] at ran'
+        cases ran'
+        have kept := evaluations_drop edge quiet rest next cur' acc (by
+          obtain ⟨_, _, rfl⟩ := moved; obtain ⟨_, _, rfl⟩ := same; exact ⟨_, _, rfl⟩) (fun pair inside quiet_ => by
+            obtain ⟨stored, accurate⟩ := each pair (List.mem_cons_of_mem _ inside) quiet_
+            exact ⟨by obtain ⟨_, _, rfl⟩ := moved; exact stored, accurate.same moved⟩) ran
+        simpa only [List.filter_cons, calm, Bool.not_true, Bool.false_eq_true, ite_false] using kept
+      | false =>
+        obtain ⟨next', step', moved⟩ := evaluate_same same step
+        obtain ⟨items, reads⟩ := evaluate_other step
+        obtain ⟨last, folded, done⟩ := evaluations_drop edge quiet rest next next' _ moved (fun pair inside quiet_ => by
+            obtain ⟨stored, accurate⟩ := each pair (List.mem_cons_of_mem _ inside) quiet_
+            exact ⟨(items _ fun same => by rw [same, calm] at quiet_; cases quiet_).trans stored, reads _ _ accurate⟩) ran
+        refine ⟨last, ?_, done⟩
+        rw [List.filter_cons_of_pos (by simp [calm])]
+        unfold evaluations at folded ⊢
+        rw [List.foldlM_cons]
+        simp only [bind, Except.bind, step', pure, Except.pure] at folded ⊢
+        exact folded
+
 end K5bAccuracy
 
 #print axioms K5bAccuracy.offer_accurate
