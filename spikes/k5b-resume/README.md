@@ -368,6 +368,19 @@ A field of an operations record says what one state operation keeps. Filling a r
 | `FlowOps` (`flow_carried`) | 5 | 5 | none |
 | `WorkOps` (`work_carried`) | 29 | 25 | `write`: a queued write may be hidden or transient. `raise`: it takes the unoffered writes along (`State.carryUnoffered`). `bind`: any locals, though admitted ones are empty. `enter`: the scope occurrence becomes the home of what hangs on its owner, and the field does not say that nothing there is evaluated yet |
 
+Not every record can be filled, and not every one has to be. `ScopesOps.disarm` alone breaks the invariant: disarming a host may take a firing whose withdrawal also covers what lies inside the host, and only the clearing after it takes that out. Only the whole hook keeps the invariant, so the hook is what gets proved. `Proofs/Step/Contract.lean` does this for Multi-Instance and Compensation already (`MultiInstanceKeeps`, `CompensationKeeps`: "an invariant whose feature record is not filled proves them of the hooks directly"); the same shape for Scopes, Propagation and Subscriptions adds no obligation to any other invariant or feature.
+
+What is left of the 52 hook proofs of `registered_contract_of`, by the record each uses today:
+
+| Route | Hooks |
+|---|---|
+| Work's, Flow's and Data's records, once the four premises are settled | `enterActivity`, `behaveActivity`, `completeCall`, `completeUserTask`, `updateUserTask`, `effectResult`, `retryIncident`, `cancelIncidentProcess`, `triggerActivity`, `enterEvent`, `arriveLink`, `outflow`, `standBefore`, `writeOutputs`, `removeVariables` |
+| Single theorems exist, to be put in the hook's form | `evaluateBegun`, `evaluateTaken`, `evaluateRoot`, `openBegun`, `openRoot`, `openCatch`, `trigger`, `written` |
+| To prove of the whole hook | `enterSubProcess`, `behaveSubProcess`, `completeScope` (Scopes); `arriveThrow`, `raise` (Propagation); `behaveCatch`, `setJobRetries`, `leave` (Subscriptions); Multi-Instance's four |
+| Small records not looked at yet | `arriveStart` (Starts), `arriveGateway` (Join), `openTimers`, `cancelled` |
+| Closed by what admission refuses | `listen`, `take` (execution listeners); Compensation's five (`Absence.lean`) |
+| No obligation on the state | `startValues`, `writeFrame`, `writtenFrame`, `delivered`, `select`, `processListen` |
+
 Each cure has to be a fact the one caller knows of its own value; a fact about other features' producers would be a hub (form 4) and stops the design. The shared contract is changed once, after every record has been read this way.
 
 **The items' half is done as single theorems.** What is left of the lane: the raises' reading off admission, the log's half for the hooks that write, and the wiring over the hooks, which joins the single theorems into one invariant along the relation.
