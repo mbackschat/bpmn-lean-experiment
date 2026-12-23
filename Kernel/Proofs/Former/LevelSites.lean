@@ -258,7 +258,7 @@ theorem fired_offer (formed : WellFormed program s) (holds : inv s) {item : Open
 /-- `FlowOps.complete` and `JoinOps.complete`: a gateway or Link offers the flows it leaves by, to itself or to an arrival
 parked in its scope occurrence. The fields take `Laws.Flow.LeaveOffered`, whose offering occurrence may be a loop's
 instance. -/
-theorem arrived_offer (holds : inv s) {x o : Occurrence} (inside : x ∈ s.occurrences) (known : ¬ Loops program x.element)
+theorem arrived_offer (holds : inv s) {x o : Occurrence} (inside : x ∈ s.occurrences) (known : Unlooped program s x)
     (stands : o ∈ s.occurrences) (scope : x.scope = o.scope)
     (distinct : (s.occurrences.map (·.id)).Nodup) {selected : List FlowId}
     (offered : ∀ flow ∈ selected, Laws.Flow.Lists program x.element flow ∨
@@ -271,7 +271,7 @@ theorem arrived_offer (holds : inv s) {x o : Occurrence} (inside : x ∈ s.occur
   cases same
   refine ⟨s, holds, fun _ here _ => here, fun _ here => here, fun p present named => ?_⟩
   obtain rfl := Laws.State.nodup_map_eq distinct present stands named
-  exact ⟨x, inside, scope, .inr (.inr known), offered flow listed⟩
+  exact ⟨x, inside, scope, .inr known, offered flow listed⟩
 
 /-! ## Runs -/
 

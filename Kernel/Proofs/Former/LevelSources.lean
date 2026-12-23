@@ -208,11 +208,24 @@ theorem BeginSource.lies (refs : ReferencesLevelled program) (holds : Leveled pr
     obtain rfl := Laws.State.nodup_map_eq keyed standing inside (here.trans at_.symm)
     exact .inl ⟨flows, .inl (by unfold OfLevel scopeLevel; rw [parent, own.2, own.1]; rfl)⟩
 
+/-- The occurrence `x` of `s` is of an element that runs no loop, or arrived at a join of one. -/
+def Unlooped (program : Program) (s : State) (x : Occurrence) : Prop :=
+  ¬ Loops program x.element ∨ ∃ waiting ∈ s.slots.parked, waiting.occurrence = x.id ∧
+    ∃ target, program.target? waiting.flow = some target ∧ ¬ Loops program target
+
+/-- An arrival is parked at the join its element is (`WellFormed.parkedRecord`). -/
+theorem Unlooped.element (formed : WellFormed program s) {x : Occurrence} (inside : x ∈ s.occurrences)
+    (unlooped : Unlooped program s x) : ¬ Loops program x.element := by
+  rcases unlooped with here | ⟨waiting, waits, named, ⟨target, ends, there⟩⟩
+  · exact here
+  · rw [(formed.parkedRecord waits inside named.symm).2.2] at ends
+    exact Option.some.inj ends ▸ there
+
 /-- A flow offered in the scope occurrence of the completing occurrence `id`, by an occurrence there that is it or is no
 loop's instance: it lists the flow, is on the level of a catching Link that does, or arrived where a gateway that does
 joins. -/
 def OfferedBy (program : Program) (held : State) (id : OccurrenceId) (scope : ScopeOccurrenceId) (flow : FlowId) : Prop :=
-  ∃ x ∈ held.occurrences, x.scope = scope ∧ (x.id = id ∨ x.continuation.body? = none ∨ ¬ Loops program x.element) ∧
+  ∃ x ∈ held.occurrences, x.scope = scope ∧ (x.id = id ∨ Unlooped program held x) ∧
     (Laws.Flow.Lists program x.element flow ∨
       (∃ element, program.element? x.element = some element ∧ ∃ link ∈ program.siblings element.header,
         ∃ header payload, link.event? = some (header, payload) ∧ flow ∈ payload.outgoing) ∨
@@ -233,10 +246,10 @@ theorem OfferedBy.level (refs : ReferencesLevelled program) (holds : Leveled pro
     OnLevel program s target o.scope := by
   obtain ⟨x, inside, scope, ⟨who, offers⟩⟩ := offered
   have on : OnLevel program s x.element o.scope := by
-    rcases who with same | straight
+    rcases who with same | unlooped
     · obtain rfl := Laws.State.nodup_map_eq holds.1.distinct.occurrences inside member same
       exact holds.2.2.near member (.inl (by rw [flows, Continuation.body?_flow]))
-    · exact scope ▸ holds.2.2.near inside straight
+    · exact scope ▸ holds.2.2.near inside (.inr (unlooped.element holds.1 inside))
   intro holder standing named
   refine (on holder standing named).beside ?_
   rcases offers with lists | ⟨element, found, link, ⟨sibling, header, payload, ⟨typed, listed⟩⟩⟩ | ⟨waiting, waits, named, ⟨element, found, listed⟩⟩
