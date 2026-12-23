@@ -1,6 +1,6 @@
 # K5b stage one: budget draft (2026-12-23, fourth version)
 
-**Provisional.** The first review (2026-12-22) found wrong dependencies and asked for two short trials before the owner decides. Both have run and are reviewed ([results](README.md#trials-t1-and-t2-2026-12-23)): T1 passes, and T2's open point, the mixed offer, has been proved since.
+**Provisional.** The first review (2026-12-22) found wrong dependencies and asked for two short trials before the owner decides. Both have run and are reviewed ([results](README.md#trials-t1-and-t2-2026-12-23)): T1 passes, and T2's open point, the mixed offer, has been proved since, failing offers included. The reviewer does not object to this version as provisional; the trials do not prove that the invariant is kept, nor any square of two units.
 
 Stage one proves settle agreement (P6) for every admitted program under `orderInvariant` in which no element compensates (`Laws.Flow.Compensates`: a Compensation throw, a Cancel End, or any raise where the profile compensates on an Error exit). It covers successful and failing attempts alike. The premise stands in the theorem; admission stays as it is. Stage two, compensation and Cancel End, is **not priced** and not in any figure below.
 
@@ -28,7 +28,7 @@ They test the two assumptions most rows rest on. If T2 needs that units offered 
 | Landing rows | 19 | 41 | 62 |
 | **Total** | **160** | **335** | **528** |
 
-Critical path without the reserve: 83-241 h, through S1, S2, S3, Q3, Q2, Q13a, Q4, Q9, Q11, L5, L2, L6. More agents do not shorten it. Sums and path are calculated from the table.
+Critical path without the reserve: 83-241 h, through S1, S2, S3, Q3, Q2, Q13a, Q4, Q9, Q11, L5, L2, L6. More agents do not shorten it. Sums and path are calculated from the table. One obligation may move: that earlier signals leave a withdrawing fire effective is priced in Q3; if its proof needs hidden tails, it becomes its own row between Q9 and Q11, and the path grows.
 
 ## Rows
 

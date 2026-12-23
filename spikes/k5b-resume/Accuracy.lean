@@ -750,6 +750,135 @@ theorem offer_mixed (edge : ctx.program.options.conditionalRetrigger = .edge) [S
         exact ih next next' firings moved kept ran
   exact general writes s s [] (.refl s) held ran
 
+/-! ### An offer that ends in a refusal
+
+The same holds where the offer fails, by an unevaluable condition or by an undecided contest: without the quiet items it
+fails alike. -/
+
+theorem evaluate_same_error (same : Same s t) {item : OpenItem} {trigger : ConditionTrigger} {failure : Failure}
+    (ran : evaluateItem ctx item trigger s = .error failure) : evaluateItem ctx item trigger t = .error failure := by
+  cases there : evaluateItem ctx item trigger t with
+  | ok made =>
+    have back : Same t s := by obtain ⟨_, _, rfl⟩ := same; exact ⟨_, _, rfl⟩
+    obtain ⟨_, again, -⟩ := evaluate_same back (after := made.1) (fires := made.2) there
+    rw [ran] at again; cases again
+  | error other =>
+    have reads : predicateHolds ctx t (homeScope t item) trigger.condition = predicateHolds ctx s (homeScope s item) trigger.condition := by
+      obtain ⟨r, p, rfl⟩ := same
+      unfold predicateHolds State.evalContext
+      rw [show homeScope { s with reachIn := r, reporting := p } item = homeScope s item from rfl,
+        visible_congr (s := s) (t := { s with reachIn := r, reporting := p }) rfl rfl]
+    unfold evaluateItem at ran there
+    rw [reads] at there
+    cases seen : item.kind.view.conditional with
+    | none => simp only [seen] at ran; cases ran
+    | some detail =>
+      simp only [seen, bind, Except.bind] at ran there
+      cases value : predicateHolds ctx s (homeScope s item) trigger.condition with
+      | error => simp only [value] at ran there; cases ran; cases there; rfl
+      | ok value' =>
+        simp only [value] at ran
+        cases mode : ctx.program.options.conditionalRetrigger <;> simp only [mode] at ran <;> cases ran
+
+theorem evaluations_drop_error (edge : ctx.program.options.conditionalRetrigger = .edge) (quiet : ItemKey → Bool) :
+    ∀ (pairs : List (OpenItem × ConditionTrigger)) (cur cur' : State) (acc : List OpenItem), Same cur cur' →
+      (∀ pair ∈ pairs, quiet pair.1.id = true → cur.openItems[pair.1.id]? = some pair.1 ∧ Accurate ctx cur pair.1 pair.2) →
+      ∀ {failure}, evaluations ctx pairs (cur, acc) = .error failure →
+        evaluations ctx (pairs.filter fun pair => !quiet pair.1.id) (cur', acc) = .error failure
+  | [], cur, cur', acc, _, _, failure, ran => by cases ran
+  | (item, trigger) :: rest, cur, cur', acc, same, each, failure, ran => by
+    unfold evaluations at ran
+    rw [List.foldlM_cons] at ran
+    simp only [bind, Except.bind] at ran
+    cases calm : quiet item.id with
+    | true =>
+      obtain ⟨stored, accurate⟩ := each _ (List.mem_cons_self ..) calm
+      obtain ⟨next, step, moved⟩ := evaluate_accurate edge stored accurate
+      simp only [step, pure, Except.pure] at ran
+      have kept := evaluations_drop_error edge quiet rest next cur' acc (by
+        obtain ⟨_, _, rfl⟩ := moved; obtain ⟨_, _, rfl⟩ := same; exact ⟨_, _, rfl⟩) (fun pair inside quiet_ => by
+          obtain ⟨stored, accurate⟩ := each pair (List.mem_cons_of_mem _ inside) quiet_
+          exact ⟨by obtain ⟨_, _, rfl⟩ := moved; exact stored, accurate.same moved⟩) ran
+      simpa only [List.filter_cons, calm, Bool.not_true, Bool.false_eq_true, ite_false] using kept
+    | false =>
+      rw [List.filter_cons_of_pos (by simp [calm])]
+      unfold evaluations
+      rw [List.foldlM_cons]
+      simp only [bind, Except.bind]
+      cases step : evaluateItem ctx item trigger cur with
+      | error => simp only [step] at ran; cases ran; simp only [evaluate_same_error same step]
+      | ok made =>
+        obtain ⟨next, fires⟩ := made
+        simp only [step, pure, Except.pure] at ran
+        obtain ⟨next', step', moved⟩ := evaluate_same same step
+        obtain ⟨items, reads⟩ := evaluate_other step
+        simp only [step', pure, Except.pure]
+        exact evaluations_drop_error edge quiet rest next next' _ moved (fun pair inside quiet_ => by
+          obtain ⟨stored, accurate⟩ := each pair (List.mem_cons_of_mem _ inside) quiet_
+          exact ⟨(items _ fun same => by rw [same, calm] at quiet_; cases quiet_).trans stored, reads _ _ accurate⟩) ran
+
+theorem offerOne_mixed_error (edge : ctx.program.options.conditionalRetrigger = .edge) [Std.TransCmp ctx.issuerOrder]
+    (skip : OpenItem → Bool) (quiet : ItemKey → Bool) (write : WriteEvent) {cur cur' : State} (same : Same cur cur')
+    (held : Quiet ctx quiet cur) {earlier : List OpenItem} {failure : Failure}
+    (ran : offerOne skip ctx write (cur, earlier) = .error failure) :
+    offerOne (fun item => skip item || quiet item.id) ctx write (cur', earlier) = .error failure := by
+  have order : before ctx cur' = before ctx cur := by
+    funext a b; unfold before; simp only [depth_same same]
+  have sorted : ((writeCandidates ctx cur' write).filter fun offer => !(skip offer.1 || quiet offer.1.id)).mergeSort (before ctx cur') =
+      (((writeCandidates ctx cur write).filter fun offer => !skip offer.1).mergeSort (before ctx cur)).filter
+        fun offer => !quiet offer.1.id := by
+    rw [order, candidates_same same, ← Laws.Hooks.mergeSort_filter (r := fun a b => compare a.1.id b.1.id = .lt)
+      before_trans before_total (fun a => by simp [Std.ReflCmp.compare_self])
+      (fun a b ab ba => by rw [Std.OrientedCmp.eq_swap (cmp := compare), ab] at ba; cases ba)
+      ((candidates_sorted held.1).filter _), List.filter_filter]
+    congr 2
+    funext offer
+    cases skip offer.1 <;> cases quiet offer.1.id <;> rfl
+  have each : ∀ pair ∈ ((writeCandidates ctx cur write).filter fun offer => !skip offer.1).mergeSort (before ctx cur),
+      quiet pair.1.id = true → cur.openItems[pair.1.id]? = some pair.1 ∧ Accurate ctx cur pair.1 pair.2 := fun pair inside calm => by
+    obtain ⟨stored, condition⟩ := candidate_stored held.1 (List.mem_filter.mp (List.mem_mergeSort.mp inside)).1
+    exact ⟨stored, held.2 _ _ _ calm stored condition⟩
+  unfold offerOne at ran ⊢
+  dsimp only at ran ⊢
+  rw [sorted]
+  cases folded : evaluations ctx (((writeCandidates ctx cur write).filter fun offer => !skip offer.1).mergeSort (before ctx cur)) (cur, []) with
+  | error => simp only [folded] at ran; cases ran; simp only [evaluations_drop_error edge quiet _ cur cur' [] same each folded]
+  | ok made =>
+    obtain ⟨after, fires⟩ := made
+    simp only [folded] at ran
+    obtain ⟨after', folded', moved⟩ := evaluations_drop edge quiet _ cur cur' [] same each folded
+    simp only [folded', contests_same moved]
+    cases resolved : resolveContests ctx after earlier fires with
+    | error => simp only [resolved] at ran ⊢; exact ran
+    | ok outcome => simp only [resolved] at ran; cases ran
+
+/-- **The mixed offer that fails**: leaving the quiet items out of an offer that fails leaves the same failure. -/
+theorem offer_mixed_error (edge : ctx.program.options.conditionalRetrigger = .edge) [Std.TransCmp ctx.issuerOrder]
+    (skip : OpenItem → Bool) (quiet : ItemKey → Bool) (writes : List WriteEvent) (held : Quiet ctx quiet s) {failure : Failure}
+    (ran : offerBeside skip ctx writes s = .error failure) :
+    offerBeside (fun item => skip item || quiet item.id) ctx writes s = .error failure := by
+  rw [offerBeside_ones] at ran ⊢
+  have general : ∀ (writes : List WriteEvent) (cur cur' : State) (earlier : List OpenItem), Same cur cur' → Quiet ctx quiet cur →
+      writes.foldlM (fun from_ write => offerOne skip ctx write from_) (cur, earlier) = .error failure →
+      writes.foldlM (fun from_ write => offerOne (fun item => skip item || quiet item.id) ctx write from_)
+        (cur', earlier) = .error failure := by
+    intro writes
+    induction writes with
+    | nil => intro cur cur' earlier _ _ ran; cases ran
+    | cons write rest ih =>
+      intro cur cur' earlier same held ran
+      rw [List.foldlM_cons] at ran ⊢
+      simp only [bind, Except.bind] at ran ⊢
+      cases step : offerOne skip ctx write (cur, earlier) with
+      | error => simp only [step] at ran; cases ran; simp only [offerOne_mixed_error edge skip quiet write same held step]
+      | ok made =>
+        obtain ⟨next, firings⟩ := made
+        simp only [step] at ran
+        obtain ⟨next', step', moved, kept⟩ := offerOne_mixed edge skip quiet write same held step
+        simp only [step']
+        exact ih next next' firings moved kept ran
+  exact general writes s s [] (.refl s) held ran
+
 /-- Two counts without zero entries that agree on every key are one. -/
 theorem counted_ext {m n : Std.ExtTreeMap ReachKey Nat compare} (counts : ∀ key, m.getD key 0 = n.getD key 0)
     (one : ∀ key, key ∈ m → m.getD key 0 ≠ 0) (two : ∀ key, key ∈ n → n.getD key 0 ≠ 0) : m = n := by
@@ -783,3 +912,4 @@ end K5bAccuracy
 #print axioms K5bAccuracy.evaluate_records
 #print axioms K5bAccuracy.offer_mixed
 #print axioms K5bAccuracy.reach_same
+#print axioms K5bAccuracy.offer_mixed_error
