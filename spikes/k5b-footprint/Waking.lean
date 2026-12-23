@@ -328,6 +328,44 @@ theorem waking_sound (wired : Wired ctx) {bounded : Laws.Flow.Region → (Place 
     refine ⟨_, .writes ⟨visit, chain, run, walked, .inl ran, rfl⟩ ?_ catching (makes condition holds written subscribed conditional) anchors taking, rfl, rfl, fun same => same⟩
     exact Laws.IL.NameSet.holds_of_meets (Laws.IL.NameSet.meets_of_holds holds written)
 
+/-- An offer to a start of a called process asks for a write in that process's own root. -/
+theorem offer_called (wired : Wired ctx) {item : OpenItem} {write : WriteEvent} (formed : WellFormed ctx.program s) (stands : s.openItems[item.id]? = some item)
+    (site : item.site = .start) (called : s.calledRoot item.scope = true) (elsewhere : write.scope ≠ item.scope) : offer ctx s write item = none := by
+  have unhosted : item.attachedTo = none := by unfold OpenItem.attachedTo; rw [site]; rfl
+  have home : homeScope s item = item.scope := by
+    unfold homeScope State.ownScope homeOwner
+    rw [unhosted, Option.getD_none]
+    cases found : s.localScope? item.id.occurrence with
+    | none => rfl
+    | some inner =>
+      obtain ⟨entry, owned, same⟩ := localScope?_owned found
+      have member := mem_itemList.mpr ⟨_, stands⟩
+      have fits := (formed.sited _ member).2.2.2
+      rw [site] at fits
+      obtain ⟨-, start, listed, startId, parented⟩ := fits
+      have started : ((ctx.program.element? item.element).bind (·.start?)).isSome = true := by
+        rw [← startId, wired.admits.named start listed, Option.bind_some]
+        cases typed : start.start? with
+        | none => rw [typed] at parented; cases parented
+        | some _ => rfl
+      obtain ⟨owner, inside, named, begun⟩ := formed.owned.scopeOwners _ owned.1 _ owned.2.1
+      rw [(formed.typed _ member started).1 _ inside named] at begun
+      cases begun
+  unfold offer
+  cases itemCondition? ctx item with
+  | none => rfl
+  | some trigger =>
+    rw [Option.bind_some, home, inSubtree_def, climbsTo_succ, beq_false_of_ne (fun same => elsewhere same.symm), called]
+    simp
+
+/-- **The premise from the accuracy theorem**: where every open Conditional is accurate or waits for a called process to start,
+and the batch writes nothing in such a process's root, the offer is ready. -/
+theorem readied_of (wired : Wired ctx) {writes : List WriteEvent} (formed : WellFormed ctx.program s)
+    (fine : ∀ item ∈ itemList s.openItems, ∀ trigger, itemCondition? ctx item = some trigger → K5bAccuracy.Accurate ctx s item trigger ∨ K5bAccuracy.Unstarted ctx s item)
+    (apart : ∀ item ∈ itemList s.openItems, K5bAccuracy.Unstarted ctx s item → ∀ write ∈ writes, write.scope ≠ item.scope) : Readied ctx writes s :=
+  fun item trigger stands condition _ => (fine item (mem_itemList.mpr ⟨_, stands⟩) trigger condition).imp id fun waits write inside =>
+    offer_called wired formed stands waits.1 waits.2.1.1 (apart item (mem_itemList.mpr ⟨_, stands⟩) waits write inside)
+
 /-- **The second half of Q3 for `written`**: where every condition the batch does not concern is accurate or out of its reach, the
 registered hook reads and writes what `offerCells` says and fails alike; its effect tells of those cells; and the account of any
 unit whose visits write the batch's names covers that effect. -/
@@ -344,3 +382,4 @@ theorem written_held [Std.TransCmp ctx.issuerOrder] (wired : Wired ctx) {writes 
 end K5bWaking
 
 #print axioms K5bWaking.written_held
+#print axioms K5bWaking.readied_of
