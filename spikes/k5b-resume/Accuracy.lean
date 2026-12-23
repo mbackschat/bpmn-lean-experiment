@@ -25,6 +25,10 @@ import all Kernel.IL.Types
 import Kernel.Laws.Admission.Flow
 import Kernel.Laws.Data
 import Kernel.Laws.State.RangeScopes
+import Kernel.Laws.State.Begin
+import Kernel.Proofs.Step.Scopes
+import Kernel.Proofs.Step.Queue
+import Kernel.Laws.Scopes
 import all Kernel.Step.Commit
 
 /-! Trial T2: an offer to accurate Conditional items changes nothing, so two units that both offer an item commute
@@ -3238,6 +3242,933 @@ theorem hosts_of (formed : WellFormed ctx.program s) (owners : SoleOwners s)
     rw [at_] at uncalled
     simpa using uncalled
 
+/-! ## A firing, read off its function
+
+A firing withdraws at once, then only does what touches no condition: it closes its own item, drops held entries, queues
+signals, opens a job or the next Timer. -/
+
+/-- A state cut from `s`: fewer open items, and nothing else an accuracy or a withdrawal reads. -/
+structure Cut (s t : State) : Prop where
+  scopes : t.scopeMap = s.scopeMap
+  owners : t.owners = s.owners
+  variables : t.variables = s.variables
+  clock : t.logicalTimeMs = s.logicalTimeMs
+  queued : allSignals t = allSignals s
+  items : ∀ key : ItemKey, t.openItems[key]? = none ∨ t.openItems[key]? = s.openItems[key]?
+
+theorem Cut.refl (s : State) : Cut s s := ⟨rfl, rfl, rfl, rfl, rfl, fun _ => .inr rfl⟩
+
+theorem Cut.trans {u : State} (one : Cut s t) (two : Cut t u) : Cut s u :=
+  ⟨two.scopes.trans one.scopes, two.owners.trans one.owners, two.variables.trans one.variables, two.clock.trans one.clock,
+    two.queued.trans one.queued, fun key => (two.items key).elim .inl fun same => (one.items key).imp same.trans same.trans⟩
+
+theorem filter_cut {m : TreeMap ItemKey OpenItem compare} (p : ItemKey → OpenItem → Bool) (key : ItemKey) :
+    (m.filter p)[key]? = none ∨ (m.filter p)[key]? = m[key]? := by
+  simp only [Std.ExtTreeMap.getElem?_filter']
+  cases m[key]? with
+  | none => exact .inl rfl
+  | some item => cases kept : p key item <;> simp [Option.filter, kept]
+
+theorem Cut.close (s : State) (key : ItemKey) : Cut s (s.closeItem key) := by
+  rw [closeItem_eq]
+  refine ⟨rfl, rfl, rfl, rfl, rfl, fun other => ?_⟩
+  simp only [Std.ExtTreeMap.getElem?_erase]
+  split
+  · exact .inl rfl
+  · exact .inr rfl
+
+theorem Cut.disarm (ready : RangeKeyed s) (indexed : AttachedIndexed s) (host : OccurrenceId) : Cut s (s.disarm host) := by
+  rw [disarm_eq ready indexed]
+  exact ⟨rfl, rfl, rfl, rfl, rfl, filter_cut _⟩
+
+theorem Cut.inside (s : State) (scope : ScopeOccurrenceId) : Cut s (s.withdrawInside scope) := by
+  rw [withdrawInside_eq]
+  exact ⟨rfl, rfl, rfl, rfl, rfl, filter_cut _⟩
+
+theorem Cut.all : ∀ (scopes : List ScopeOccurrence) (s : State), Cut s (scopes.foldl (fun t entry => t.withdrawInside entry.id) s)
+  | [], s => .refl s
+  | entry :: rest, s => (Cut.inside s entry.id).trans (Cut.all rest _)
+
+/-- A withdrawal cuts. -/
+theorem Cut.withdraw (formed : WellFormed program s) (withdraw : Withdrawal) : Cut s (withdraw.withdrawFrom s) := by
+  cases withdraw with
+  | arms gateway => exact .disarm formed.rangeKeyed formed.attached gateway
+  | host id =>
+    show Cut s (s.withdrawOccurrence id)
+    rw [withdrawOccurrence_def]
+    have own : Cut s (s.closeOwnItems id) := by
+      rw [closeOwnItems_eq _ _ formed.distinct.items]
+      exact ⟨rfl, rfl, rfl, rfl, rfl, filter_cut _⟩
+    exact (own.trans (.disarm (Laws.Subscriptions.rangeKeyed_closeOwnItems formed.rangeKeyed id)
+      (closeOwnItems_attached formed.distinct.items formed.attached id) id)).trans (.all _ _)
+  | inside scope =>
+    show Cut s ((s.withdrawHost scope).withdrawInside scope)
+    refine Cut.trans ?_ (.inside _ scope)
+    rcases withdrawHost_cases s scope with same | ⟨host, same⟩ <;> rw [same]
+    · exact .refl s
+    · exact .disarm formed.rangeKeyed formed.attached host
+
+/-- What a firing does behind its withdrawal (`u`) with nothing left to say about a condition: every reading a condition or
+a withdrawal makes of `u` holds in `t`, every firing stays queued, every item but the fired one `g` stays open, and an item
+added is no Conditional's. -/
+structure Inert (ctx : Ctx) (g : ItemKey) (u t : State) : Prop where
+  reads : ∀ x ∈ itemList t.openItems, ∀ trigger, x ∈ itemList u.openItems → Accurate ctx u x trigger → Accurate ctx t x trigger
+  region : ∀ f ∈ itemList u.openItems, f.id ≠ g → ∀ withdraw, withdrawal ctx f = some withdraw → ∀ x ∈ itemList t.openItems,
+    x ∈ itemList u.openItems → x.kind.view.conditional ≠ none → Taken u x withdraw → Taken t x withdraw
+  queued : ∀ signal ∈ allSignals u, signal ∈ allSignals t
+  keeps : ∀ item ∈ itemList u.openItems, item.id ≠ g → t.openItems[item.id]? = some item
+  adds : ∀ item ∈ itemList t.openItems, item ∈ itemList u.openItems ∨ item.kind.view.conditional = none
+
+theorem Inert.of_same {g : ItemKey} {u t : State} (scopes : t.scopeMap = u.scopeMap) (owners : t.owners = u.owners)
+    (variables : t.variables = u.variables) (clock : t.logicalTimeMs = u.logicalTimeMs)
+    (queued : ∀ signal ∈ allSignals u, signal ∈ allSignals t)
+    (keeps : ∀ item ∈ itemList u.openItems, item.id ≠ g → t.openItems[item.id]? = some item)
+    (adds : ∀ item ∈ itemList t.openItems, item ∈ itemList u.openItems ∨ item.kind.view.conditional = none) : Inert ctx g u t :=
+  ⟨fun _ _ _ _ accurate => accurate.reads scopes variables owners clock,
+    fun _ _ _ _ _ _ _ _ _ taken => taken.congr scopes owners rfl rfl rfl, queued, keeps, adds⟩
+
+theorem Inert.refl (keyed : KeyedBy s.openItems) (g : ItemKey) : Inert ctx g s s :=
+  .of_same rfl rfl rfl rfl (fun _ inside => inside) (fun item inside _ => by
+    obtain ⟨_, at_⟩ := mem_itemList.mp inside
+    obtain rfl := keyed _ _ at_
+    exact at_) fun _ inside => .inl inside
+
+theorem Inert.trans {g : ItemKey} {u v : State} (one : Inert ctx g s u) (two : Inert ctx g u v) : Inert ctx g s v where
+  reads x inside trigger inS accurate := by
+    rcases two.adds x inside with inU | other
+    · exact two.reads x inside trigger inU (one.reads x inU trigger inS accurate)
+    · exact .inl other
+  region f inF other withdraw kind x inside inS conditional taken := by
+    rcases two.adds x inside with inU | plain
+    · exact two.region f (mem_itemList.mpr ⟨_, one.keeps f inF other⟩) other withdraw kind x inside inU conditional
+        (one.region f inF other withdraw kind x inU inS conditional taken)
+    · exact absurd plain conditional
+  queued signal inside := two.queued signal (one.queued signal inside)
+  keeps item inside other := two.keeps item (mem_itemList.mpr ⟨_, one.keeps item inside other⟩) other
+  adds item inside := (two.adds item inside).elim (one.adds item) .inr
+
+theorem Inert.signal (keyed : KeyedBy s.openItems) (g : ItemKey) (signal : Signal) : Inert ctx g s (s.signal signal) := by
+  rw [signal_eq]
+  have base := Inert.refl (ctx := ctx) keyed g
+  exact .of_same rfl rfl rfl rfl (fun queued inside => by rw [allSignals_append]; exact List.mem_append_left _ inside) base.keeps base.adds
+
+theorem Inert.held (keyed : KeyedBy s.openItems) (g : ItemKey) (scope : ScopeOccurrenceId) : Inert ctx g s (s.withdrawHeld scope) := by
+  have quiet := withdrawHeld_allSignals s scope
+  rw [withdrawHeld_eq] at quiet ⊢
+  have base := Inert.refl (ctx := ctx) keyed g
+  exact .of_same rfl rfl rfl rfl (fun signal inside => by rw [quiet]; exact inside) base.keeps base.adds
+
+theorem Inert.heldOf (keyed : KeyedBy s.openItems) (g : ItemKey) (id : OccurrenceId) : Inert ctx g s (s.withdrawHeldOf id) :=
+  (withdrawHeldOf_induction (fun t => KeyedBy t.openItems ∧ Inert ctx g s t) (fun t scope ⟨keyed, inert⟩ =>
+    ⟨by rw [withdrawHeld_eq]; exact keyed, inert.trans (.held keyed g scope)⟩) s id ⟨keyed, .refl keyed g⟩).2
+
+theorem Inert.close (keyed : KeyedBy s.openItems) (g : ItemKey) : Inert ctx g s (s.closeItem g) := by
+  rw [closeItem_eq]
+  refine .of_same rfl rfl rfl rfl (fun _ inside => inside) (fun item inside other => ?_) fun item inside => .inl ?_
+  · simp only [Std.ExtTreeMap.getElem?_erase]
+    rw [ite_eq_right (by simpa using fun same => other same.symm)]
+    exact (Inert.refl (ctx := ctx) keyed g).keeps item inside other
+  · obtain ⟨key, at_⟩ := mem_itemList.mp inside
+    simp only [Std.ExtTreeMap.getElem?_erase] at at_
+    split at at_
+    · cases at_
+    · exact mem_itemList.mpr ⟨key, at_⟩
+
+/-- What an opening needs of the state it opens in: a fresh issuer, and every open item's key issued. -/
+structure Ready (s : State) : Prop where
+  issuer : IssuerFresh s
+  keyed : KeyedBy s.openItems
+  issued : ∀ item ∈ itemList s.openItems, OccurrenceIssued s item.id.occurrence
+  scopes : ∀ scope ∈ scopeIds s, ScopeIssued s scope
+
+/-- An update of nothing an opening reads keeps it. -/
+theorem Ready.same (ready : Ready s) (items : t.openItems = s.openItems) (keys : scopeIds t = scopeIds s) (table : t.issued = s.issued)
+    (issuing : t.issuing = s.issuing) (issueNext : t.issueNext = s.issueNext) (transitions : t.transitions = s.transitions)
+    (grows : OccurrenceGrows s t) (above : ScopeGrows s t) : Ready t :=
+  ⟨ready.issuer.same table issuing issueNext transitions, items ▸ ready.keyed, fun item inside => grows _ (ready.issued item (items ▸ inside)),
+    fun scope stands => above.issued (ready.scopes scope (keys ▸ stands))⟩
+
+theorem Ready.of_formed (formed : WellFormed program s) : Ready s := by
+  refine ⟨formed.issuer, formed.distinct.items, fun item inside => ?_, fun scope stands => ?_⟩
+  · obtain ⟨occurrence, stands, named, -⟩ := formed.owned.itemOccurrences item inside
+    exact named ▸ formed.issued.occurrences occurrence stands
+  · obtain ⟨entry, inside, rfl⟩ := List.mem_map.mp stands
+    exact formed.issued.scopes entry inside
+
+theorem Ready.signal (ready : Ready s) (signal : Signal) : Ready (s.signal signal) := by
+  rw [signal_eq]
+  exact ready.same rfl rfl rfl rfl rfl rfl (.of_same rfl rfl rfl (.of_eq rfl)) (.of_same rfl rfl (.of_eq rfl))
+
+theorem Ready.heldOf (ready : Ready s) (id : OccurrenceId) : Ready (s.withdrawHeldOf id) :=
+  withdrawHeldOf_induction Ready (fun t scope ready => by
+    rw [withdrawHeld_eq]
+    exact ready.same rfl rfl rfl rfl rfl rfl (.of_same rfl rfl rfl (.of_eq rfl)) (.of_same rfl rfl (.of_eq rfl))) s id ready
+
+/-- An opening leaves the next one ready. -/
+theorem Ready.opens (ready : Ready s) (kind : OpenKind) (element : ElementId) {scope : ScopeOccurrenceId} (stands : scope ∈ scopeIds s)
+    (site : ItemSite) (released : Option FlowSource := none) :
+    Ready (s.openSubscription kind element scope site released).1 ∧ scopeIds (s.openSubscription kind element scope site released).1 = scopeIds s := by
+  rw [openSubscription_eq s kind element scope site released]
+  have reserves := reserve_reserves s element scope site.role .flow released
+  generalize s.reserve element scope site.role .flow released = pair at reserves
+  obtain ⟨t, reservation⟩ := pair
+  dsimp only at reserves ⊢
+  rw [putItem_eq]
+  have issuerT := reserves.issuer ready.issuer
+  have keys : scopeIds t = scopeIds s := congrArg (List.map ScopeOccurrence.id) reserves.scopes
+  have keyed : KeyedBy t.openItems := reserves.itemMap.1 ▸ ready.keyed
+  let issued := (t.issued.insert (.fresh t.issuing t.issueNext) .position).insert (.fresh t.issuing (t.issueNext + 1)) (.item reservation.id)
+  have table : TableGrows t { t with issueNext := t.issueNext + 2, issued } := TableGrows.insert_insert issuerT rfl
+  have grows : OccurrenceGrows t { t with issueNext := t.issueNext + 2, issued } := .of_same rfl rfl rfl table
+  have above : ScopeGrows t { t with issueNext := t.issueNext + 2, issued } := .of_same rfl rfl table
+  have placed : reservation.scope = scope := reserves.placed
+  refine ⟨⟨issuerT.issue_issue rfl rfl rfl rfl, ?_, fun item inside => ?_, fun x inside => ?_⟩, keys⟩
+  · intro key item at_
+    simp only [Std.ExtTreeMap.getElem?_insert] at at_
+    split at at_
+    · rename_i same
+      obtain rfl := Option.some.inj at_
+      exact Std.LawfulEqOrd.eq_of_compare same
+    · exact keyed _ _ at_
+  · rcases (mem_itemList_insert keyed).mp inside with rfl | ⟨old, -⟩
+    · exact grows _ (reserves.issued ready.issuer (placed ▸ ready.scopes scope stands))
+    · exact grows _ (reserves.occurrenceGrows ready.issuer _ (ready.issued item (reserves.itemMap.1 ▸ old)))
+  · exact above.issued ((ScopeGrows.of_same keys reserves.scopeOrdinals (reserves.table ready.issuer)).issued (ready.scopes x (keys ▸ inside)))
+
+/-- An item opened for a kind that is no Conditional touches no condition. -/
+theorem Inert.opens (ready : Ready s) (g : ItemKey) {kind : OpenKind} (plain : kind.view.conditional = none) (element : ElementId)
+    {scope : ScopeOccurrenceId} (stands : scope ∈ scopeIds s) (site : ItemSite) (released : Option FlowSource := none) :
+    Inert ctx g s (s.openSubscription kind element scope site released).1 := by
+  have still : (kind.created (s.definitionSuspended scope) element).view.conditional = none := by
+    unfold OpenKind.created OpenKind.createdJob OpenKind.createdTimer
+    repeat' split
+    all_goals first
+      | exact plain
+      | (rename_i detail _ _ _ _; cases detail with | mk => unfold OpenKind.view; split <;> rfl)
+      | (unfold OpenKind.view; dsimp only; split <;> rfl)
+  rw [openSubscription_eq s kind element scope site released]
+  have reserves := reserve_reserves s element scope site.role .flow released
+  have kept : (s.reserve element scope site.role .flow released).1.owners = s.owners ∧
+      (s.reserve element scope site.role .flow released).1.logicalTimeMs = s.logicalTimeMs := by
+    exact ⟨rfl, rfl⟩
+  generalize s.reserve element scope site.role .flow released = pair at reserves kept
+  obtain ⟨t, reservation⟩ := pair
+  dsimp only at reserves kept ⊢
+  have fresh : ¬ OccurrenceIssued s reservation.id := reserves.fresh ready.issuer (reserves.placed ▸ stands)
+  rw [putItem_eq]
+  have keyed : KeyedBy t.openItems := reserves.itemMap.1 ▸ ready.keyed
+  refine .of_same reserves.scopeMap kept.1 reserves.variables kept.2 (fun signal inside => ?_) (fun item inside _ => ?_)
+    fun item inside => ?_
+  · have same : allSignals t = allSignals s := reserves.signals
+    exact same ▸ inside
+  · obtain ⟨_, at_⟩ := mem_itemList.mp inside
+    obtain rfl := ready.keyed _ _ at_
+    simp only [Std.ExtTreeMap.getElem?_insert]
+    rw [ite_eq_right, reserves.itemMap.1]
+    · exact at_
+    · intro same
+      have reserved : item.id.occurrence = reservation.id := (congrArg ItemKey.occurrence (Std.LawfulEqOrd.eq_of_compare same)).symm
+      exact fresh (reserved ▸ ready.issued item inside)
+  · rcases (mem_itemList_insert keyed).mp inside with rfl | ⟨old, -⟩
+    · exact .inr still
+    · exact .inl (reserves.itemMap.1 ▸ old)
+
+/-- **A firing settles**: from a state between units, whose every condition is accurate or doomed, the popped firing of `g`
+leaves every condition accurate or doomed by a firing still queued. `w` is the popped state, `g` closed or not; `u` cuts
+what `g` withdraws; `t` is inert behind it. -/
+theorem fired_settles {g : OpenItem} {fired : Fired} {p w u : State} (formed : WellFormed ctx.program s) (hosts : Hosts ctx s)
+    (held : ∀ item ∈ itemList s.openItems, ∀ trigger, itemCondition? ctx item = some trigger → Accurate ctx s item trigger ∨ DoomedHere ctx s item)
+    (openG : g ∈ itemList s.openItems) (whole : p.openItems = s.openItems)
+    (scopesP : p.scopeMap = s.scopeMap) (ownersP : p.owners = s.owners) (variablesP : p.variables = s.variables) (clockP : p.logicalTimeMs = s.logicalTimeMs)
+    (taken : ∀ signal ∈ allSignals s, signal = .fire g.id fired ∨ signal ∈ allSignals p)
+    (formedP : WellFormed ctx.program p) (closed : w = p ∨ w = p.closeItem g.id)
+    (withdrew : u = match withdrawal ctx g with | some withdraw => withdraw.withdrawFrom w | none => w) (inert : Inert ctx g.id u t) :
+    ∀ item ∈ itemList t.openItems, ∀ trigger, itemCondition? ctx item = some trigger → Accurate ctx t item trigger ∨ DoomedHere ctx t item := by
+  have openP : g ∈ itemList p.openItems := whole ▸ openG
+  have formedW : WellFormed ctx.program w := by
+    rcases closed with rfl | rfl
+    · exact formedP
+    · exact (closeItem_fired formedP openP).1
+  have cutW : Cut p w := by
+    rcases closed with rfl | rfl
+    · exact .refl _
+    · exact .close _ _
+  have cutU : Cut w u := by
+    rw [withdrew]
+    split
+    · exact .withdraw formedW _
+    · exact .refl _
+  have cut := cutW.trans cutU
+  have scopes : u.scopeMap = s.scopeMap := cut.scopes.trans scopesP
+  have owners : u.owners = s.owners := cut.owners.trans ownersP
+  have within : ∀ x ∈ itemList u.openItems, x ∈ itemList w.openItems := fun x inside => by
+    obtain ⟨key, at_⟩ := mem_itemList.mp inside
+    rcases cutU.items key with none_ | same
+    · rw [none_] at at_; cases at_
+    · exact mem_itemList.mpr ⟨key, same ▸ at_⟩
+  have back : ∀ x ∈ itemList u.openItems, x ∈ itemList s.openItems := fun x inside => by
+    obtain ⟨key, at_⟩ := mem_itemList.mp inside
+    rcases cut.items key with none_ | same
+    · rw [none_] at at_; cases at_
+    · exact mem_itemList.mpr ⟨key, whole ▸ same ▸ at_⟩
+  have reading : ∀ {x : OpenItem} {withdraw}, Taken w x withdraw ↔ Taken s x withdraw := fun {x withdraw} =>
+    ⟨fun held => held.congr (cutW.scopes.trans scopesP).symm (cutW.owners.trans ownersP).symm rfl rfl rfl,
+      fun held => held.congr (cutW.scopes.trans scopesP) (cutW.owners.trans ownersP) rfl rfl rfl⟩
+  have gone : ∀ item ∈ itemList u.openItems, item ∈ itemList s.openItems ∧ ∀ withdraw, withdrawal ctx g = some withdraw → ¬ Taken s item withdraw :=
+    fun item inside => ⟨back item inside, fun withdraw kind struck => by
+      have inW := within item inside
+      obtain ⟨_, atW⟩ := mem_itemList.mp inW
+      obtain rfl := formedW.distinct.items _ _ atW
+      have none_ := (taken_iff formedW atW withdraw).mpr (reading.mpr struck)
+      rw [kind] at withdrew
+      dsimp only at withdrew
+      rw [← withdrew] at none_
+      obtain ⟨key, at_⟩ := mem_itemList.mp inside
+      have named : item.id = key := by
+        rcases cutU.items key with gone_ | same
+        · rw [gone_] at at_; cases at_
+        · exact formedW.distinct.items _ _ (same ▸ at_)
+      rw [named, at_] at none_; cases none_⟩
+  have stays : ∀ item ∈ itemList s.openItems, item.id ≠ g.id → (∀ withdraw, withdrawal ctx g = some withdraw → ¬ Taken s item withdraw) →
+      u.openItems[item.id]? = some item := fun item inside other spared => by
+    have atP : p.openItems[item.id]? = some item := by
+      obtain ⟨_, at_⟩ := mem_itemList.mp inside
+      obtain rfl := formed.distinct.items _ _ at_
+      rw [whole]; exact at_
+    have atW : w.openItems[item.id]? = some item := by
+      rcases closed with rfl | rfl
+      · exact atP
+      · exact (Inert.close (ctx := ctx) formedP.distinct.items g.id).keeps item (mem_itemList.mpr ⟨_, atP⟩) other
+    cases kind : withdrawal ctx g with
+    | none => rw [kind] at withdrew; rw [withdrew]; exact atW
+    | some withdraw =>
+      rw [kind] at withdrew
+      rcases cutU.items item.id with none_ | same
+      · rw [withdrew] at none_
+        exact absurd (reading.mp ((taken_iff formedW atW withdraw).mp none_)) (spared withdraw kind)
+      · rw [same]; exact atW
+  have settled := fired_leaves formed hosts held openG (fired := fired) (t := u)
+    (fun signal inside => (taken signal inside).imp_right fun other => cut.queued ▸ other)
+    scopes owners (cut.variables.trans variablesP) (cut.clock.trans clockP) gone stays
+  intro item inside trigger condition
+  rcases inert.adds item inside with inU | plain
+  · rcases settled item inU trigger condition with accurate | doom
+    · exact .inl (inert.reads item inside trigger inU accurate)
+    · by_cases conditional : item.kind.view.conditional = none
+      · exact .inl (.inl conditional)
+      obtain ⟨key, source, queued, f, withdraw, stored, withdraws, struck⟩ := doom
+      have openF : f ∈ itemList u.openItems := mem_itemList.mpr ⟨_, stored⟩
+      have named : f.id = key := by
+        rcases cut.items key with none_ | same
+        · rw [none_] at stored; cases stored
+        · exact formedP.distinct.items _ _ (same ▸ stored)
+      have struckS : Taken s item withdraw := struck.congr scopes.symm owners.symm rfl rfl rfl
+      have other : f.id ≠ g.id := fun same => by
+        obtain ⟨_, atG⟩ := mem_itemList.mp openG
+        obtain ⟨_, atF⟩ := mem_itemList.mp (back f openF)
+        obtain rfl := formed.distinct.items _ _ atG
+        obtain rfl := formed.distinct.items _ _ atF
+        rw [same, atG] at atF
+        obtain rfl := Option.some.inj atF
+        exact (gone item inU).2 withdraw withdraws struckS
+      exact .inr ⟨key, source, inert.queued _ queued, f, withdraw, named ▸ inert.keeps f openF other, withdraws,
+        inert.region f openF other withdraw withdraws item inside inU conditional struck⟩
+  · exact .inl (.inl plain)
+
+theorem withdrawInside_wellFormed {program : Program} (formed : WellFormed program s) (scope : ScopeOccurrenceId) :
+    WellFormed program (s.withdrawInside scope) :=
+  (withdrawAll [({ id := scope, element := none, position := .committed 0 } : ScopeOccurrence)] s formed).1
+
+theorem withdraw_wellFormed {program : Program} (formed : WellFormed program s) (withdraw : Withdrawal) :
+    WellFormed program (withdraw.withdrawFrom s) := by
+  cases withdraw with
+  | arms gateway => exact disarm_wellFormed formed gateway
+  | host id =>
+    show WellFormed program (s.withdrawOccurrence id)
+    rw [withdrawOccurrence_eq formed.owners]
+    exact (withdrawAll _ _ (disarm_wellFormed (closeOwnItems_wellFormed formed id) id)).1
+  | inside scope =>
+    show WellFormed program ((s.withdrawHost scope).withdrawInside scope)
+    refine withdrawInside_wellFormed ?_ scope
+    rcases withdrawHost_cases s scope with same | ⟨host, same⟩ <;> rw [same]
+    · exact formed
+    · exact disarm_wellFormed formed host
+
+/-- `t` is what the firing of `g` leaves of `q`: `g` closed or not, what it withdraws cut, and nothing else a condition
+reads. -/
+def Behind (ctx : Ctx) (g : OpenItem) (q t : State) : Prop := ∃ w u, (w = q ∨ w = q.closeItem g.id) ∧
+  (u = match withdrawal ctx g with | some withdraw => withdraw.withdrawFrom w | none => w) ∧ Inert ctx g.id u t
+
+theorem Behind.next {g : OpenItem} {q v : State} (behind : Behind ctx g q t) (inert : Inert ctx g.id t v) : Behind ctx g q v :=
+  let ⟨w, u, closed, withdrew, first⟩ := behind; ⟨w, u, closed, withdrew, first.trans inert⟩
+
+/-- A state a firing left, with what a later opening needs of it. -/
+structure Fires (ctx : Ctx) (g : OpenItem) (q t : State) : Prop where
+  behind : Behind ctx g q t
+  ready : Ready t
+  stands : g.scope ∈ scopeIds t
+
+theorem Fires.signal {g : OpenItem} {q : State} (fires : Fires ctx g q t) (signal : Signal) : Fires ctx g q (t.signal signal) :=
+  ⟨fires.behind.next (.signal fires.ready.keyed _ signal), fires.ready.signal signal, by rw [signal_eq]; exact fires.stands⟩
+
+theorem Fires.heldOf {g : OpenItem} {q : State} (fires : Fires ctx g q t) (id : OccurrenceId) : Fires ctx g q (t.withdrawHeldOf id) :=
+  ⟨fires.behind.next (.heldOf fires.ready.keyed _ id), fires.ready.heldOf id,
+    by rw [scopeIds, (withdrawHeldOf_steady t id).scopes]; exact fires.stands⟩
+
+theorem Fires.opens {g : OpenItem} {q : State} (fires : Fires ctx g q t) {kind : OpenKind} (plain : kind.view.conditional = none)
+    (element : ElementId) (site : ItemSite) (released : Option FlowSource := none) :
+    Fires ctx g q (t.openSubscription kind element g.scope site released).1 :=
+  have opened := fires.ready.opens kind element fires.stands site released
+  ⟨fires.behind.next (.opens fires.ready _ plain element fires.stands site released), opened.1, opened.2 ▸ fires.stands⟩
+
+theorem cut_scopes (cut : Cut s t) : scopeIds t = scopeIds s := congrArg (List.map ScopeOccurrence.id) (scopes_congr cut.scopes)
+
+/-- A firing that withdraws nothing, its item open or closed. -/
+theorem Fires.idle {g : OpenItem} {q w : State} (formed : WellFormed ctx.program q) (openG : g ∈ itemList q.openItems)
+    (idle : withdrawal ctx g = none) (closed : w = q ∨ w = q.closeItem g.id) : Fires ctx g q w := by
+  have both : WellFormed ctx.program w ∧ Cut q w := by
+    rcases closed with rfl | rfl
+    · exact ⟨formed, .refl _⟩
+    · exact ⟨(closeItem_fired formed openG).1, .close _ _⟩
+  exact ⟨⟨w, w, closed, by rw [idle], .refl both.1.distinct.items _⟩, .of_formed both.1, cut_scopes both.2 ▸ formed.owned.itemScopes g openG⟩
+
+/-- A firing that withdraws, its item closed first or not. -/
+theorem Fires.withdraws {g : OpenItem} {q w : State} {withdraw : Withdrawal} (formed : WellFormed ctx.program q)
+    (openG : g ∈ itemList q.openItems) (kind : withdrawal ctx g = some withdraw) (closed : w = q ∨ w = q.closeItem g.id) :
+    Fires ctx g q (withdraw.withdrawFrom w) := by
+  have both : WellFormed ctx.program w ∧ Cut q w := by
+    rcases closed with rfl | rfl
+    · exact ⟨formed, .refl _⟩
+    · exact ⟨(closeItem_fired formed openG).1, .close _ _⟩
+  have after := withdraw_wellFormed both.1 withdraw
+  exact ⟨⟨w, _, closed, by rw [kind], .refl after.distinct.items _⟩, .of_formed after, cut_scopes (both.2.trans (.withdraw both.1 withdraw)) ▸ formed.owned.itemScopes g openG⟩
+
+/-- What a firing that withdraws nothing leaves of its subscription (`afterFiring`): it stays, closes, or its cycle reopens. -/
+theorem after_fires {g : OpenItem} {q : State} (formed : WellFormed ctx.program q) (openG : g ∈ itemList q.openItems)
+    (idle : withdrawal ctx g = none) : Fires ctx g q (afterFiring q g).1 := by
+  rcases Laws.Subscriptions.afterFiring_cases q g with same | same | ⟨detail, -, same⟩ <;> rw [same]
+  · exact .idle formed openG idle (.inl rfl)
+  · exact .idle formed openG idle (.inr rfl)
+  · exact (Fires.idle formed openG idle (.inr rfl)).opens (by unfold OpenKind.view; dsimp only; split <;> rfl) _ _
+
+/-! ### The firing that clears
+
+An interrupting Event Sub-Process that stands its `asyncBefore` clears the scope occurrence it fires in at its firing
+(`Ctx.interruptInside`), so what stays is read through a smaller scope tree. -/
+
+section Clears
+variable {le : Issue → Issue → Bool} {scope : ScopeOccurrenceId}
+
+/-- A sublist that misses nothing of a list without repetition is that list. -/
+theorem sublist_whole {α : Type} : ∀ {less all : List α}, less.Sublist all → all.Nodup → (∀ a ∈ all, a ∈ less) → less = all
+  | _, _, .slnil, _, _ => rfl
+  | _, _, .cons b sub, apart, every =>
+    absurd (sub.subset (every b (List.mem_cons_self ..))) (List.nodup_cons.mp apart).1
+  | _, _, .cons_cons b sub, apart, every => by
+    obtain ⟨fresh, apart⟩ := List.nodup_cons.mp apart
+    rw [sublist_whole sub apart fun a inside => (List.mem_cons.mp (every a (List.mem_cons_of_mem _ inside))).resolve_left fun same => fresh (same ▸ inside)]
+
+/-- An occurrence an item outside `scope` hangs on, or waits for, owns nothing a clearing of `scope` removes: what it owns lies
+right below the item's scope occurrence. -/
+theorem owned_outside {program : Program} (formed : WellFormed program s) (present : scope ∈ scopeIds s) {item : OpenItem} (openI : item ∈ itemList s.openItems)
+    (outside : item.scope ∉ s.inside scope) {entry : ScopeOccurrence} (stands : entry ∈ s.scopes) {o : OccurrenceId}
+    (owns : entry.occurrence = some o) (holds : item.id.occurrence = o ∨ item.attachedTo = some o) :
+    ¬ StrictlyWithin s entry.id scope := by
+  intro ⟨within, differs⟩
+  have placed : entry.id.parent? = some item.scope := by
+    rcases holds with own | hangs
+    · obtain ⟨occurrence, member, named, -, lies⟩ := formed.owned.itemOccurrences item openI
+      rw [← lies]; exact formed.ownedBelow entry stands occurrence member (by rw [owns, named, own])
+    · obtain ⟨occurrence, member, named, -, lies⟩ := formed.owned.attachments item openI o hangs
+      rw [← lies]; exact formed.ownedBelow entry stands occurrence member (by rw [owns, named])
+  rcases inside_up formed.distinct.scopesKeyed (formed.owned.itemScopes item openI) placed
+    ((inside_iff formed present _).mpr within) with same | up
+  · exact differs same
+  · exact outside up
+
+/-- **Clearing a scope occurrence whose items are withdrawn is inert.** -/
+theorem Inert.clears (formed : WellFormed ctx.program s) (present : scope ∈ scopeIds s) (g : ItemKey) :
+    Inert ctx g (s.withdrawInside scope) (s.clearInside le scope) := by
+  have cleared := clearInside_cleared (le := le) formed present []
+  have formedC : WellFormed ctx.program (s.clearInside le scope) := clearInside_wellFormed formed present (fun _ _ none_ => by simp at none_)
+    fun item openI outer host hangs occurrence member named => by
+      obtain ⟨other, inOther, sameOther, -, lies⟩ := formed.owned.attachments item openI host hangs
+      obtain rfl := occurrence_unique formed member inOther (named.trans sameOther.symm)
+      exact .inl (lies ▸ outer.resolve_right (by simp))
+  have keyed := formed.distinct.scopesKeyed
+  have fewer := (clearInside_shrinks (le := le) s scope []).1
+  have cut := Cut.inside s scope
+  have outside : ∀ {x}, x ∈ itemList (s.clearInside le scope).openItems → x ∈ itemList s.openItems ∧ x.scope ∉ s.inside scope := fun {x} inside =>
+    have ⟨old, away⟩ := (cleared.items x).mp inside
+    ⟨old, fun within => away.resolve_right (by simp) ((inside_iff formed present _).mp within)⟩
+  have left : ∀ {x}, x ∈ itemList (s.withdrawInside scope).openItems ↔ x ∈ itemList s.openItems ∧ x.scope ∉ s.inside scope := fun {x} => by
+    rw [withdrawInside_eq_of formed.rangeKeyed]
+    dsimp only
+    constructor
+    · intro inside
+      obtain ⟨key, at_⟩ := mem_itemList.mp inside
+      simp only [Std.ExtTreeMap.getElem?_filter'] at at_
+      obtain ⟨old, kept⟩ := Option.filter_eq_some_iff.mp at_
+      exact ⟨mem_itemList.mpr ⟨key, old⟩, by simpa using kept⟩
+    · rintro ⟨inside, kept⟩
+      obtain ⟨key, at_⟩ := mem_itemList.mp inside
+      refine mem_itemList.mpr ⟨key, ?_⟩
+      simp only [Std.ExtTreeMap.getElem?_filter']
+      exact Option.filter_eq_some_iff.mpr ⟨at_, by simpa using kept⟩
+  have stands : ∀ {entry}, entry ∈ s.scopes → ¬ StrictlyWithin s entry.id scope → entry ∈ (s.clearInside le scope).scopes :=
+    fun member away => (cleared.scopes _).mpr ⟨member, away⟩
+  have onto : ∀ {x r : ScopeOccurrenceId}, x ∈ scopeIds (s.clearInside le scope) → x ∈ s.inside r → x ∈ (s.clearInside le scope).inside r :=
+    fun {x r} there within => by
+      rcases (mem_inside ..).mp within with same | below
+      · exact (mem_inside ..).mpr (.inl same)
+      · obtain ⟨entry, -, named, under⟩ := (mem_nestedKeys_scopes keyed _ _).mp below
+        obtain ⟨entry', member', named'⟩ := List.mem_map.mp there
+        exact (mem_inside ..).mpr (.inr ((mem_nestedKeys_scopes formedC.distinct.scopesKeyed _ _).mpr ⟨entry', member', named', under⟩))
+  refine ⟨fun x inside trigger _ accurate => ?_, fun f _ _ withdraw _ x inside _ _ taken => ?_, fun signal inside => ?_, fun item inside _ => ?_,
+    fun item inside => .inl (left.mpr (outside inside))⟩
+  · obtain ⟨old, away⟩ := outside inside
+    replace accurate := accurate.reads (t := s) cut.scopes.symm cut.variables.symm cut.owners.symm cut.clock.symm
+    rcases accurate with other | ⟨detail, value, has, last, reads⟩
+    · exact .inl other
+    have ownsS := ownedBy_eq formed.owners (homeOwner x)
+    have ownsC := ownedBy_eq formedC.owners (homeOwner x)
+    have holder : ∀ {entry : ScopeOccurrence}, entry.occurrence = some (homeOwner x) → entry ∈ s.scopes → ¬ StrictlyWithin s entry.id scope :=
+      fun owns member => owned_outside formed present old away member owns (by
+        unfold homeOwner; cases hangs : x.attachedTo <;> simp)
+    have same : (s.clearInside le scope).ownedBy (homeOwner x) = s.ownedBy (homeOwner x) := by
+      have less : ((s.clearInside le scope).ownedBy (homeOwner x)).Sublist (s.ownedBy (homeOwner x)) := by
+        rw [ownsS, ownsC]; exact fewer.filter _
+      have apart : (s.ownedBy (homeOwner x)).Nodup := by
+        rw [ownsS]; exact ((List.pairwise_map.mp formed.distinct.scopes).imp fun differ same => differ (congrArg _ same)).filter _
+      refine sublist_whole less apart fun entry member => ?_
+      rw [ownsS] at member
+      obtain ⟨member, owns⟩ := List.mem_filter.mp member
+      rw [ownsC]
+      exact List.mem_filter.mpr ⟨stands member (holder (beq_iff_eq.mp owns) member), owns⟩
+    have home : homeScope (s.clearInside le scope) x = homeScope s x := by
+      unfold homeScope State.ownScope State.localScope?; rw [same]
+    have homeAway : ¬ StrictlyWithin s (homeScope s x) scope := by
+      cases found : (s.ownedBy (homeOwner x)).find? (·.calledInstance.isNone) with
+      | none =>
+        have here : homeScope s x = x.scope := by unfold homeScope State.ownScope State.localScope?; rw [found]; rfl
+        rw [here]; exact fun strictly => away ((inside_iff formed present _).mpr strictly.1)
+      | some entry =>
+        have here : homeScope s x = entry.id := by unfold homeScope State.ownScope State.localScope?; rw [found]; rfl
+        obtain ⟨member, owner⟩ := mem_ownedBy (List.mem_of_find?_eq_some found)
+        rw [here]; exact holder owner member
+    have above : Above s (s.clearInside le scope) (homeScope s x) := fun over within => by
+      have overIn := over_stands within formed (home_stands formed old)
+      obtain ⟨entry, member, rfl⟩ := List.mem_map.mp overIn
+      have outer : ¬ StrictlyWithin s entry.id scope := fun strictly => homeAway ⟨within.trans strictly.1, fun equal => by
+        have back : Within s scope entry.id := equal ▸ within
+        exact strictly.2 (Within.antisymm formed overIn strictly.1 back)⟩
+      refine ⟨?_, Option.ext fun entries => ?_⟩
+      · rw [find?_record keyed member, find?_record formedC.distinct.scopesKeyed (stands member outer)]
+      · rw [cleared.variables]; exact ⟨And.left, fun held => ⟨held, outer⟩⟩
+    refine .inr ⟨detail, value, has, last, ?_⟩
+    rw [← reads, home]
+    unfold predicateHolds State.evalContext
+    rw [above.visible, show (s.clearInside le scope).logicalTimeMs = s.logicalTimeMs by obtain ⟨_, made⟩ := clearInside_eq (le := le) s scope []; rw [made]]
+  · obtain ⟨old, away⟩ := outside inside
+    have there := formedC.owned.itemScopes x inside
+    replace taken : Taken s x withdraw := taken.congr cut.scopes.symm cut.owners.symm rfl rfl rfl
+    cases withdraw with
+    | arms gateway => exact taken
+    | host o =>
+      rcases taken with own | hangs | ⟨entry, owned, within⟩
+      · exact .inl own
+      · exact .inr (.inl hangs)
+      · rw [ownedBy_eq formed.owners] at owned
+        obtain ⟨member, owns⟩ := List.mem_filter.mp owned
+        refine .inr (.inr ⟨entry, ?_, onto there within⟩)
+        rw [ownedBy_eq formedC.owners]
+        exact List.mem_filter.mpr ⟨stands member fun strictly => away (inside_trans keyed ((inside_iff formed present _).mpr strictly.1) within), owns⟩
+    | inside region =>
+      rcases taken with within | ⟨uncalled, host, owns, hangs⟩
+      · exact .inl (onto there within)
+      · obtain ⟨entry, at_, ownsEntry⟩ := Option.bind_eq_some_iff.mp owns
+        obtain ⟨member, rfl⟩ := scopeOf?_some at_
+        have still := stands member (owned_outside formed present old away member ownsEntry (.inr hangs))
+        have same : (s.clearInside le scope).scopeOf? entry.id = s.scopeOf? entry.id := by
+          rw [find?_record keyed member, find?_record formedC.distinct.scopesKeyed still]
+        exact .inr ⟨by unfold State.calledRoot at uncalled ⊢; rw [same]; exact uncalled, host, by rw [same]; exact owns, hangs⟩
+  · rw [allSignals_clearInside, ← cut.queued]; exact inside
+  · obtain ⟨old, away⟩ := left.mp inside
+    obtain ⟨key, at_⟩ := mem_itemList.mp ((cleared.items item).mpr ⟨old, .inl fun within => away ((inside_iff formed present _).mpr within)⟩)
+    obtain rfl := formedC.distinct.items _ _ at_
+    exact at_
+
+end Clears
+
+/-! ### The firing functions -/
+
+theorem Fires.held {g : OpenItem} {q : State} (fires : Fires ctx g q t) (scope : ScopeOccurrenceId) : Fires ctx g q (t.withdrawHeld scope) := by
+  refine ⟨fires.behind.next (.held fires.ready.keyed _ scope), ?_, ?_⟩ <;> rw [withdrawHeld_eq]
+  · exact fires.ready.same rfl rfl rfl rfl rfl rfl (.of_same rfl rfl rfl (.of_eq rfl)) (.of_same rfl rfl (.of_eq rfl))
+  · exact fires.stands
+
+/-- What a firing leaves, whose delivery first queued what it writes on its receiver (`Feature.Subscriptions.firedTargets`). -/
+def FiresFrom (ctx : Ctx) (g : OpenItem) (p t : State) : Prop :=
+  ∃ q, (q = p ∨ ∃ scope writes writer, q = p.signal (.write scope writes writer)) ∧ Fires ctx g q t
+
+/-- What the hook that stands a job does (`Feature.Flow.standBefore`): it opens one. -/
+def Stands (hooks : SubscriptionsHooks) (ctx : Ctx) : Prop := ∀ element scope a b, hooks.standBefore ctx element none scope a = .ok b →
+  ∃ detail released, b = (a.openSubscription (.job detail) element scope .job released).1
+
+theorem job_plain (detail : JobDetail) : (OpenKind.job detail).view.conditional = none := by
+  unfold OpenKind.view; dsimp only; split <;> rfl
+
+theorem Fires.stood {hooks : SubscriptionsHooks} (stand : Stands hooks ctx) {g : OpenItem} {q v : State} (fires : Fires ctx g q t)
+    {element : ElementId} (ran : hooks.standBefore ctx element none g.scope t = .ok v) : Fires ctx g q v := by
+  obtain ⟨detail, released, rfl⟩ := stand _ _ _ _ ran
+  exact fires.opens (job_plain detail) element .job released
+
+/-- What a boundary's firing withdraws, off its site. -/
+theorem withdrawal_boundary {g : OpenItem} {host : OccurrenceId} {element : Element} {boundary : Boundary} (site : g.site = .boundary host)
+    (found : ctx.program.boundary? g.element = some (element, boundary)) :
+    withdrawal ctx g = if boundary.interrupting then some (.host host) else none := by
+  unfold withdrawal; simp only [site, found]
+
+theorem standBoundary_fires {hooks : SubscriptionsHooks} (stand : Stands hooks ctx) {g : OpenItem} {host : OccurrenceId} {element : Element}
+    {boundary : Boundary} {values : List (String × Value)} {q : State} (formed : WellFormed ctx.program q) (openG : g ∈ itemList q.openItems)
+    (site : g.site = .boundary host) (found : ctx.program.boundary? g.element = some (element, boundary))
+    (ran : standBoundary hooks ctx boundary host g values q = .ok t) : Fires ctx g q t := by
+  have kind := withdrawal_boundary site found
+  have stood : ∀ {fired v : State}, Fires ctx g q fired → (if (fired.signal (.write g.scope values
+      { rule := .outward, source := fired.scopeSource g.scope })).stands g.scope then hooks.standBefore ctx boundary.id none g.scope
+        (fired.signal (.write g.scope values { rule := .outward, source := fired.scopeSource g.scope }))
+      else .error (.semanticFailure .invariant "boundary-scope-gone")) = .ok v → Fires ctx g q v := fun fires ran => by
+    split at ran
+    · exact (fires.signal _).stood stand ran
+    · cases ran
+  unfold standBoundary at ran
+  dsimp only at ran
+  cases interrupting : boundary.interrupting with
+  | true =>
+    rw [interrupting] at ran kind
+    simp only [ite_true] at ran kind
+    split at ran
+    · cases ran
+    · exact stood (((Fires.withdraws formed openG kind (.inl rfl)).heldOf host).signal _) ran
+  | false =>
+    rw [interrupting] at ran kind
+    simp only [Bool.false_eq_true, ite_false] at ran kind
+    have after := after_fires formed openG kind
+    split at ran
+    · rename_i same; rw [same] at after; exact stood after ran
+    · rename_i same; rw [same] at after; exact stood (after.signal _) ran
+
+/-- A delivery's targets only queue a write. -/
+theorem targets_queue {owner : OccurrenceId} {values : List (String × Value)} {p q : State} (ran : ctx.frameWrite owner values p = .ok q) :
+    q = p ∨ ∃ scope writes writer, q = p.signal (.write scope writes writer) := by
+  rcases Laws.Hooks.frameWrite_ok ran with rfl | ⟨frame, writer, rfl⟩
+  · exact .inl rfl
+  · exact .inr ⟨_, _, _, rfl⟩
+
+theorem fireBoundary_fires {hooks : SubscriptionsHooks} (stand : Stands hooks ctx) {g : OpenItem} {host : OccurrenceId} {element : Element}
+    {boundary : Boundary} {fired : Fired} {p : State} (formed : WellFormed ctx.program p)
+    (writes : ∀ scope values writer, WellFormed ctx.program (p.signal (.write scope values writer))) (openG : g ∈ itemList p.openItems)
+    (site : g.site = .boundary host) (found : ctx.program.boundary? g.element = some (element, boundary))
+    (ran : fireBoundary hooks ctx boundary host g fired p = .ok t) : FiresFrom ctx g p t := by
+  unfold fireBoundary at ran
+  obtain ⟨⟨state, values⟩, admitted, rest⟩ := Laws.ok_bind ran
+  clear ran
+  have ran := rest
+  clear rest
+  obtain rfl := Laws.Subscriptions.admitFiring_state admitted
+  dsimp only at ran
+  obtain ⟨_, _, ran⟩ := Laws.ok_bind ran
+  obtain ⟨q, targets, ran⟩ := Laws.ok_bind ran
+  have queued : q = state ∨ ∃ scope writes writer, q = state.signal (.write scope writes writer) := by
+    unfold boundaryTargets at targets
+    dsimp only at targets
+    split at targets
+    · split at targets
+      · cases targets; exact .inl rfl
+      · exact targets_queue targets
+    · split at targets
+      · cases targets; exact .inr ⟨_, _, _, rfl⟩
+      · cases targets
+  have formedQ : WellFormed ctx.program q := by
+    rcases queued with rfl | ⟨_, _, _, rfl⟩
+    · exact formed
+    · exact writes _ _ _
+  have openQ : g ∈ itemList q.openItems := by
+    rcases queued with rfl | ⟨_, _, _, rfl⟩
+    · exact openG
+    · rw [signal_eq]; exact openG
+  refine ⟨q, queued, ?_⟩
+  have kind := withdrawal_boundary site found
+  split at ran
+  · exact standBoundary_fires stand formedQ openQ site found ran
+  · split at ran
+    · rename_i interrupting
+      rw [interrupting, ite_eq_left rfl] at kind
+      split at ran
+      · cases ran
+      · cases ran
+        unfold Boundary.fire
+        rw [interrupting]
+        exact (((Fires.withdraws formedQ openQ kind (.inr rfl)).heldOf host).signal _).signal _
+    · rename_i interrupting
+      rw [ite_eq_right interrupting] at kind
+      cases ran
+      unfold Boundary.fire
+      have none_ : boundary.interrupting = false := by simpa using interrupting
+      rw [none_]
+      exact (after_fires formedQ openQ kind).signal _
+
+theorem fireCatch_fires {hooks : SubscriptionsHooks} {subscription : Subscription} {g : OpenItem} {gateway : Option OccurrenceId}
+    {fired : Fired} {p : State} (formed : WellFormed ctx.program p)
+    (writes : ∀ scope values writer, WellFormed ctx.program (p.signal (.write scope values writer))) (openG : g ∈ itemList p.openItems)
+    (kind : withdrawal ctx g = gateway.map .arms)
+    (ran : fireCatch hooks ctx subscription gateway g fired p = .ok t) : FiresFrom ctx g p t := by
+  unfold fireCatch at ran
+  obtain ⟨⟨state, values⟩, admitted, rest⟩ := Laws.ok_bind ran
+  clear ran
+  have ran := rest
+  clear rest
+  obtain rfl := Laws.Subscriptions.admitFiring_state admitted
+  dsimp only at ran
+  obtain ⟨q, targets, ran⟩ := Laws.ok_bind ran
+  have queued : q = state ∨ ∃ scope writes writer, q = state.signal (.write scope writes writer) := by
+    unfold catchTargets at targets
+    dsimp only at targets
+    split at targets
+    · split at targets
+      · cases targets; exact .inl rfl
+      · cases targets
+    · exact targets_queue targets
+  have formedQ : WellFormed ctx.program q := by
+    rcases queued with rfl | ⟨_, _, _, rfl⟩
+    · exact formed
+    · exact writes _ _ _
+  have openQ : g ∈ itemList q.openItems := by
+    rcases queued with rfl | ⟨_, _, _, rfl⟩
+    · exact openG
+    · rw [signal_eq]; exact openG
+  refine ⟨q, queued, ?_⟩
+  obtain ⟨_, _, ran⟩ := Laws.ok_bind ran
+  cases ran
+  cases gateway with
+  | none => exact (Fires.idle formedQ openQ kind (.inr rfl)).signal _
+  | some gateway => exact ((Fires.withdraws formedQ openQ kind (.inr rfl)).signal _).signal _
+
+/-- What an Event Sub-Process start's firing withdraws, off its site. -/
+theorem withdrawal_start {g : OpenItem} {eventSubProcess : ElementId} {subscription : Subscription} {interrupting : Bool} (site : g.site = .start)
+    (parent : ((ctx.program.element? g.element).bind (·.start?)).bind (fun (header, _) => header.parent) = some eventSubProcess)
+    (start : ((ctx.program.element? eventSubProcess).bind (·.scope?)).bind (fun (_, payload) => ctx.eventStart payload) = some (subscription, interrupting)) :
+    withdrawal ctx g = if interrupting then some (.inside g.scope) else none := by
+  obtain ⟨owner, isScope, starts⟩ := Option.bind_eq_some_iff.mp start
+  unfold withdrawal
+  simp only [site]
+  rw [show ((ctx.program.element? g.element).bind (·.start?)).bind (·.1.parent) = some eventSubProcess from parent, Option.bind_some, isScope, Option.bind_some,
+    show ctx.eventStart owner.2 = some (subscription, interrupting) from starts]
+  cases interrupting <;> rfl
+
+/-- The firing that clears (`Ctx.interruptInside`). -/
+theorem interruptInside_fires {g : OpenItem} {q : State} {handled : Option InstanceFailure} (formed : WellFormed ctx.program q) (openG : g ∈ itemList q.openItems)
+    (kind : withdrawal ctx g = some (.inside g.scope)) (cleared : WellFormed ctx.program (ctx.interruptInside g.scope [] handled q))
+    (stands : g.scope ∈ scopeIds (ctx.interruptInside g.scope [] handled q)) :
+    Fires ctx g q (ctx.interruptInside g.scope [] handled q) := by
+  refine ⟨⟨q, _, .inl rfl, by rw [kind], ?_⟩, .of_formed cleared, stands⟩
+  have formedH : WellFormed ctx.program (q.withdrawHost g.scope) := by
+    rcases withdrawHost_cases q g.scope with same | ⟨host, same⟩ <;> rw [same]
+    · exact formed
+    · exact disarm_wellFormed formed host
+  have presentH : g.scope ∈ scopeIds (q.withdrawHost g.scope) := by
+    have cut : Cut q (q.withdrawHost g.scope) := by
+      rcases withdrawHost_cases q g.scope with same | ⟨host, same⟩ <;> rw [same]
+      · exact .refl q
+      · exact .disarm formed.rangeKeyed formed.attached host
+    exact cut_scopes cut ▸ formed.owned.itemScopes g openG
+  have clears := Inert.clears (ctx := ctx) (le := ctx.positionLe) formedH presentH g.id
+  rw [Laws.Hooks.interruptInside_eq] at cleared ⊢
+  dsimp only at cleared ⊢
+  show Inert ctx g.id ((q.withdrawHost g.scope).withdrawInside g.scope) _
+  have still : ∀ {a b : State}, Inert ctx g.id ((q.withdrawHost g.scope).withdrawInside g.scope) a → b.openItems = a.openItems →
+      b.scopeMap = a.scopeMap → b.owners = a.owners → b.variables = a.variables → b.logicalTimeMs = a.logicalTimeMs →
+      allSignals b = allSignals a → KeyedBy a.openItems → Inert ctx g.id ((q.withdrawHost g.scope).withdrawInside g.scope) b :=
+    fun {a b} inert items scopes owners variables clock queued keyed =>
+      have base := Inert.refl (ctx := ctx) keyed g.id
+      inert.trans (.of_same scopes owners variables clock (fun _ inside => queued ▸ inside) (fun item inside other => items ▸ base.keeps item inside other)
+        fun item inside => .inl (items ▸ inside))
+  have keyed : KeyedBy ((q.withdrawHost g.scope).clearInside ctx.positionLe g.scope []).openItems :=
+    (clearInside_rangeKeyed formedH.rangeKeyed g.scope []).items
+  split <;> split
+  · rw [handling_eq, interrupt_eq]; exact still clears rfl rfl rfl rfl rfl rfl keyed
+  · rw [handling_eq]; exact still clears rfl rfl rfl rfl rfl rfl keyed
+  · rw [interrupt_eq]; exact still clears rfl rfl rfl rfl rfl rfl keyed
+  · exact clears
+
+theorem fireEventStart_fires {hooks : SubscriptionsHooks} (stand : Stands hooks ctx) {g : OpenItem} {eventSubProcess : ElementId}
+    {fired : Fired} {p : State} (formed : WellFormed ctx.program p)
+    (writes : ∀ scope values writer, WellFormed ctx.program (p.signal (.write scope values writer))) (openG : g ∈ itemList p.openItems)
+    (site : g.site = .start)
+    (parent : ((ctx.program.element? g.element).bind (·.start?)).bind (fun (header, _) => header.parent) = some eventSubProcess)
+    (clears : ∀ q, WellFormed ctx.program q → g ∈ itemList q.openItems → WellFormed ctx.program (ctx.interruptInside g.scope [] none q) ∧
+      g.scope ∈ scopeIds (ctx.interruptInside g.scope [] none q))
+    (ran : fireEventStart hooks ctx eventSubProcess g fired p = .ok t) : FiresFrom ctx g p t := by
+  unfold fireEventStart at ran
+  dsimp only at ran
+  split at ran
+  · cases ran
+  rename_i subscription interrupting start
+  have kind := withdrawal_start site parent start
+  obtain ⟨⟨state, values⟩, admitted, rest⟩ := Laws.ok_bind ran
+  clear ran
+  have ran := rest
+  clear rest
+  obtain rfl := Laws.Subscriptions.admitFiring_state admitted
+  dsimp only at ran
+  obtain ⟨q, targets, ran⟩ := Laws.ok_bind ran
+  have queued : q = state ∨ ∃ scope writes writer, q = state.signal (.write scope writes writer) := by
+    unfold eventStartTargets at targets
+    dsimp only at targets
+    split at targets
+    · cases targets
+    · split at targets
+      · cases targets
+      · split at targets
+        · cases targets; exact .inl rfl
+        · cases targets; exact .inr ⟨_, _, _, rfl⟩
+  have formedQ : WellFormed ctx.program q := by
+    rcases queued with rfl | ⟨_, _, _, rfl⟩
+    · exact formed
+    · exact writes _ _ _
+  have openQ : g ∈ itemList q.openItems := by
+    rcases queued with rfl | ⟨_, _, _, rfl⟩
+    · exact openG
+    · rw [signal_eq]; exact openG
+  refine ⟨q, queued, ?_⟩
+  split at ran
+  · unfold standFired at ran
+    dsimp only at ran
+    split at ran
+    · cases ran
+    split at ran
+    · rename_i interrupts
+      rw [ite_eq_left interrupts] at kind
+      exact ((interruptInside_fires formedQ openQ kind (clears q formedQ openQ).1 (clears q formedQ openQ).2).signal _).stood stand ran
+    · rename_i interrupts
+      rw [ite_eq_right interrupts] at kind
+      have after := after_fires formedQ openQ kind
+      split at ran
+      · rename_i same; rw [same] at after; exact (after.signal _).stood stand ran
+      · rename_i same; rw [same] at after; exact ((after.signal _).signal _).stood stand ran
+  · split at ran
+    · rename_i interrupts
+      rw [ite_eq_left interrupts] at kind
+      cases ran
+      exact ((Fires.withdraws formedQ openQ kind (.inr rfl)).held g.scope).signal _
+    · rename_i interrupts
+      rw [ite_eq_right interrupts] at kind
+      have after := after_fires formedQ openQ kind
+      split at ran
+      · cases ran
+        cases (afterFiring q g).2 with
+        | none => exact after.signal _
+        | some reserved => exact (after.signal _).signal _
+      · cases ran; exact after.signal _
+
+/-! ### The dispatch -/
+
+theorem Fires.whole {g : OpenItem} {p : State} (fires : Fires ctx g p t) : FiresFrom ctx g p t := ⟨p, .inl rfl, fires⟩
+
+/-- A job's site, a wait's and a timeout's withdraw nothing. -/
+def Calm : ItemSite → Prop
+  | .wait | .job | .staged | .timeout _ _ | .delivery _ => True
+  | .boundary _ | .arm _ | .start => False
+
+theorem withdrawal_calm {g : OpenItem} (calm : Calm g.site) : withdrawal ctx g = none := by
+  unfold withdrawal
+  split <;> simp_all [Calm]
+
+theorem fireJob_fires {g : OpenItem} {job : JobDetail} {p : State} (formed : WellFormed ctx.program p) (openG : g ∈ itemList p.openItems)
+    (kind : withdrawal ctx g = none) (ran : fireJob ctx g job p = .ok t) : Fires ctx g p t := by
+  have closed : Fires ctx g p (p.closeItem g.id) := .idle formed openG kind (.inr rfl)
+  unfold fireJob at ran
+  dsimp only at ran
+  repeat' split at ran
+  all_goals cases ran
+  all_goals first
+    | exact (closed.signal _).signal _
+    | exact closed.signal _
+
+theorem fireInstance_fires {g : OpenItem} {p : State} (formed : WellFormed ctx.program p) (openG : g ∈ itemList p.openItems)
+    (kind : withdrawal ctx g = none) (ran : fireInstance g p = .ok t) : Fires ctx g p t := by
+  unfold fireInstance at ran
+  split at ran <;> cases ran
+  exact (Fires.idle formed openG kind (.inr rfl)).signal _
+
+theorem fireDelivery_fires {g : OpenItem} {host : OccurrenceId} {p : State} (formed : WellFormed ctx.program p) (openG : g ∈ itemList p.openItems)
+    (kind : withdrawal ctx g = none) (ran : fireDelivery g host p = .ok t) : Fires ctx g p t := by
+  have closed : Fires ctx g p (p.closeItem g.id) := .idle formed openG kind (.inr rfl)
+  unfold fireDelivery at ran
+  dsimp only at ran
+  split at ran <;> cases ran
+  · exact (closed.signal _).signal _
+  · exact closed.signal _
+
+/-- A scheduled Signal's firing withdraws nothing, though its item's own would: it opens the delivery job alone. -/
+theorem scheduleDelivery_inert {g : OpenItem} {host : OccurrenceId} {p : State} (formed : WellFormed ctx.program p) (openG : g ∈ itemList p.openItems)
+    (ran : scheduleDelivery g host p = .ok t) : Inert ctx g.id p t := by
+  unfold scheduleDelivery at ran
+  repeat' split at ran
+  all_goals cases ran
+  exact .opens (.of_formed formed) _ (job_plain _) _ (formed.owned.itemScopes g openG) _
+
+/-- What a firing leaves: what `FiresFrom` says, or, for a Signal thrown to be delivered by a job, an inert step. -/
+def LeftBy (ctx : Ctx) (g : OpenItem) (fired : Fired) (p t : State) : Prop :=
+  FiresFrom ctx g p t ∨ scheduledSignal fired = true ∧ Inert ctx g.id p t
+
+theorem trigger_left {hooks : SubscriptionsHooks} (stand : Stands hooks ctx) {g : OpenItem} {fired : Fired} {p : State}
+    (formed : WellFormed ctx.program p) (openG : g ∈ itemList p.openItems)
+    (ran : trigger hooks ctx g fired p = .ok t) : LeftBy ctx g fired p t := by
+  have writes : ∀ scope values writer, WellFormed ctx.program (p.signal (.write scope values writer)) := fun scope values writer =>
+    Proofs.Step.queueWrite_wellFormed formed scope values writer
+  unfold trigger at ran
+  split at ran
+  · cases ran
+  dsimp only at ran
+  split at ran
+  · rename_i site
+    repeat' split at ran
+    all_goals first | cases ran; done | skip
+    exact .inl (fireJob_fires formed openG (withdrawal_calm (by rw [site]; trivial)) ran).whole
+  · rename_i site
+    repeat' split at ran
+    all_goals first | cases ran; done | skip
+    exact .inl (fireInstance_fires formed openG (withdrawal_calm (by rw [site]; trivial)) ran).whole
+  · rename_i host site
+    split at ran
+    · rename_i found
+      exact .inl (fireBoundary_fires stand formed writes openG site found ran)
+    · cases ran
+  · rename_i gateway site
+    split at ran
+    · split at ran
+      · exact .inr ⟨‹_›, scheduleDelivery_inert formed openG ran⟩
+      · exact .inl (fireCatch_fires formed writes openG (by unfold withdrawal; simp only [site]; rfl) ran)
+    · cases ran
+  · rename_i site
+    split at ran
+    · split at ran
+      · exact .inr ⟨‹_›, scheduleDelivery_inert formed openG ran⟩
+      · exact .inl (fireCatch_fires formed writes openG (withdrawal_calm (by rw [site]; trivial)) ran)
+    · cases ran
+  · rename_i site
+    split at ran
+    · rename_i found
+      exact .inl (fireEventStart_fires stand formed writes openG site found
+        (fun q formedQ openQ => (Laws.Scopes.interruptInside_keeps Proofs.Step.scopesOps formedQ (formedQ.owned.itemScopes g openQ))) ran)
+    · cases ran
+  · cases ran
+  · rename_i site
+    repeat' split at ran
+    all_goals first | cases ran; done | skip
+    exact .inl (fireDelivery_fires formed openG (withdrawal_calm (by rw [site]; trivial)) ran).whole
+
 end K5bAccuracy
 
 #print axioms K5bAccuracy.offer_accurate
@@ -3288,3 +4219,56 @@ end K5bAccuracy
 #print axioms K5bAccuracy.hosts_of
 #print axioms K5bAccuracy.HungOn.unmixed
 #print axioms K5bAccuracy.unbegun_owns_nothing
+#print axioms K5bAccuracy.Cut.refl
+#print axioms K5bAccuracy.Cut.trans
+#print axioms K5bAccuracy.filter_cut
+#print axioms K5bAccuracy.Cut.close
+#print axioms K5bAccuracy.Cut.disarm
+#print axioms K5bAccuracy.Cut.inside
+#print axioms K5bAccuracy.Cut.all
+#print axioms K5bAccuracy.Cut.withdraw
+#print axioms K5bAccuracy.Inert.of_same
+#print axioms K5bAccuracy.Inert.refl
+#print axioms K5bAccuracy.Inert.trans
+#print axioms K5bAccuracy.Inert.signal
+#print axioms K5bAccuracy.Inert.held
+#print axioms K5bAccuracy.Inert.heldOf
+#print axioms K5bAccuracy.Inert.close
+#print axioms K5bAccuracy.Ready.same
+#print axioms K5bAccuracy.Ready.of_formed
+#print axioms K5bAccuracy.Ready.signal
+#print axioms K5bAccuracy.Ready.heldOf
+#print axioms K5bAccuracy.Ready.opens
+#print axioms K5bAccuracy.Inert.opens
+#print axioms K5bAccuracy.fired_settles
+#print axioms K5bAccuracy.withdrawInside_wellFormed
+#print axioms K5bAccuracy.withdraw_wellFormed
+#print axioms K5bAccuracy.Behind.next
+#print axioms K5bAccuracy.Fires.signal
+#print axioms K5bAccuracy.Fires.heldOf
+#print axioms K5bAccuracy.Fires.opens
+#print axioms K5bAccuracy.cut_scopes
+#print axioms K5bAccuracy.Fires.idle
+#print axioms K5bAccuracy.Fires.withdraws
+#print axioms K5bAccuracy.after_fires
+#print axioms K5bAccuracy.sublist_whole
+#print axioms K5bAccuracy.owned_outside
+#print axioms K5bAccuracy.Inert.clears
+#print axioms K5bAccuracy.Fires.held
+#print axioms K5bAccuracy.job_plain
+#print axioms K5bAccuracy.Fires.stood
+#print axioms K5bAccuracy.withdrawal_boundary
+#print axioms K5bAccuracy.standBoundary_fires
+#print axioms K5bAccuracy.targets_queue
+#print axioms K5bAccuracy.fireBoundary_fires
+#print axioms K5bAccuracy.fireCatch_fires
+#print axioms K5bAccuracy.withdrawal_start
+#print axioms K5bAccuracy.interruptInside_fires
+#print axioms K5bAccuracy.fireEventStart_fires
+#print axioms K5bAccuracy.Fires.whole
+#print axioms K5bAccuracy.withdrawal_calm
+#print axioms K5bAccuracy.fireJob_fires
+#print axioms K5bAccuracy.fireInstance_fires
+#print axioms K5bAccuracy.fireDelivery_fires
+#print axioms K5bAccuracy.scheduleDelivery_inert
+#print axioms K5bAccuracy.trigger_left
