@@ -355,7 +355,9 @@ The table is the census of every site that sets `State.variables` (2026-12-23): 
 
 **A correction on the way.** `DoomedHere` first accepted any queued firing. A Signal thrown with `camunda:async` is queued as a firing but withdraws nothing (`scheduleDelivery`), so an item only such a firing "doomed" would have stayed stale. It now names a Condition's firing, the only one a contest counts (`resolveContests`).
 
-Still open in the items' half: the renaming at commit. Then the raises' reading off admission and the wiring over the hooks.
+**The commit** (2026-12-23). `Moves` says that a state holds the scope occurrences of another under new keys, and what a scope occurrence shows and where an item's home lies move with them (`Moves.visible`, `Moves.home`). A commit is such a move (`compact_moves`, from laws the kernel already has), so `commit_accurate` holds: a commit keeps every condition accurate. It takes two premises beyond the kernel's own: an occurrence owns one scope occurrence at most besides a called root, which `Sole.lean` proves of every reached state, and no variable is transient, which is read off the sites (none hands a mark on, `Writer.transients`) and not proved.
+
+**The items' half is done as single theorems.** What is left of the lane: the raises' reading off admission, the log's half for the hooks that write, the instance scope occurrence (P1), and the wiring over the hooks, which joins the single theorems into one invariant along the relation.
 
 **The searches behind this were blind.** No generated shape marks anything `asyncBefore`, and the schedule oracle's command search never runs a job.
 

@@ -5,6 +5,9 @@ public import Kernel.Feature.Data
 public import Kernel.Feature.Flow
 public import Kernel.Feature.Work
 public import Kernel.Step
+public import Kernel.Laws.Step.Commit
+public import Kernel.Laws.Step.CompactedKeys
+public import Kernel.Laws.Step.Covers
 public import Kernel.Laws.Step.Order
 public import Kernel.Laws.Step.Ran
 public import Kernel.Laws.State.Chain
@@ -4426,6 +4429,207 @@ theorem fireItem_upkept (plain : Unfiltered ctx) {hooks : Hooks} {subscriptions 
     have whole := log.trans ((trigger_left (stands_flow flow) formedP openP ran).log formedP openP)
     rw [whole.1, whole.2]; exact bound
 
+/-! ## The commit: a renaming moves what a condition reads and changes none of it -/
+
+/-- `t` is `s` with its scope occurrences under the keys `f` gives them and its occurrences under those `h` gives them. -/
+structure Moves (f : ScopeOccurrenceId → ScopeOccurrenceId) (h : OccurrenceId → OccurrenceId) (s t : State) : Prop where
+  onto : ∀ old ∈ s.scopes, ∃ new ∈ t.scopes, new.id = f old.id ∧ new.element = old.element ∧ new.occurrence = old.occurrence.map h ∧
+    new.calledInstance.isSome = old.calledInstance.isSome
+  from_ : ∀ new ∈ t.scopes, ∃ old ∈ s.scopes, new.id = f old.id ∧ new.element = old.element ∧ new.occurrence = old.occurrence.map h ∧
+    new.calledInstance.isSome = old.calledInstance.isSome
+  length : ∀ x ∈ scopeIds s, (f x).segments.length = x.segments.length
+  parent : ∀ x ∈ scopeIds s, (f x).parent? = x.parent?.map f
+  up : ∀ x ∈ scopeIds s, ∀ parent, x.parent? = some parent → parent ∈ scopeIds s
+  variables : ∀ x ∈ scopeIds s, t.variables[f x]? = s.variables[x]?
+  clock : t.logicalTimeMs = s.logicalTimeMs
+
+variable {f : ScopeOccurrenceId → ScopeOccurrenceId} {h : OccurrenceId → OccurrenceId}
+
+/-- **What a scope occurrence shows, it shows under its new key.** -/
+theorem Moves.visible (moves : Moves f h s t) (keyedS : ScopesKeyed s.scopeMap) (keyedT : ScopesKeyed t.scopeMap) (reading : Program)
+    {scope : ScopeOccurrenceId} (stands : scope ∈ scopeIds s) : t.visible reading (f scope) = s.visible reading scope := by
+  obtain ⟨later, laterStart, laterZero, laterNone, laterStep⟩ := visible_go t reading
+  obtain ⟨earlier, earlierStart, earlierZero, earlierNone, earlierStep⟩ := visible_go s reading
+  have go : ∀ fuel current, current ∈ scopeIds s → later fuel (some (f current)) = earlier fuel (some current) := by
+    intro fuel
+    induction fuel with
+    | zero => intro _ _; rw [laterZero, earlierZero]
+    | succ fuel ih =>
+      intro current stands
+      obtain ⟨old, member, rfl⟩ := List.mem_map.mp stands
+      obtain ⟨new, inside, id, element, -, called⟩ := moves.onto old member
+      have atS : s.scopeOf? old.id = some old := find?_record keyedS member
+      have atT : t.scopeOf? (f old.id) = some new := id ▸ find?_record keyedT inside
+      have shows : t.shows reading (f old.id) = s.shows reading old.id := by
+        funext name; simp only [shows_eq, atS, atT, Option.bind_some, element]
+      rw [laterStep, earlierStep]
+      simp only [ownVariables_eq, Std.ExtTreeMap.getD_eq_getD_getElem?, calledRoot_eq, shows, moves.variables _ stands, atS, atT, Option.bind_some, called,
+        ScopeOccurrence.parent_eq, id, moves.parent _ stands]
+      cases link : old.id.parent? with
+      | none => cases fuel <;> simp [laterZero, earlierZero, laterNone, earlierNone]
+      | some parent => rw [Option.map_some, ih parent (moves.up _ stands parent link)]
+  rw [laterStart, earlierStart, moves.length _ stands]
+  exact go _ _ stands
+
+/-- **An item's home moves with it**, where its occurrence owns one scope occurrence at most besides a called root. -/
+theorem Moves.home (moves : Moves f h s t) (ownersS : OwnersIndexedBy s.owners s.scopeMap) (ownersT : OwnersIndexedBy t.owners t.scopeMap)
+    {item after : OpenItem} (owner : homeOwner after = h (homeOwner item)) (scope : after.scope = f item.scope)
+    (apart : ∀ entry ∈ s.scopes, ∀ o, entry.occurrence = some o → h o = h (homeOwner item) → o = homeOwner item)
+    (once : ∀ a ∈ s.scopes, ∀ b ∈ s.scopes, a.occurrence = some (homeOwner item) → b.occurrence = some (homeOwner item) →
+      a.calledInstance = none → b.calledInstance = none → a.id = b.id) : homeScope t after = f (homeScope s item) := by
+  unfold homeScope State.ownScope State.localScope?
+  rw [owner, scope, ownedBy_eq ownersT, ownedBy_eq ownersS]
+  have back : ∀ new ∈ t.scopes, new.occurrence = some (h (homeOwner item)) → new.calledInstance.isNone = true →
+      ∃ old ∈ s.scopes, new.id = f old.id ∧ old.occurrence = some (homeOwner item) ∧ old.calledInstance = none := fun new inside owns free => by
+    obtain ⟨old, member, id, -, occurrence, called⟩ := moves.from_ new inside
+    rw [occurrence] at owns
+    obtain ⟨o, is, same⟩ := Option.map_eq_some_iff.mp owns
+    refine ⟨old, member, id, by rw [is, apart old member o is same], ?_⟩
+    cases plain : old.calledInstance with
+    | none => rfl
+    | some _ => rw [plain] at called; cases found : new.calledInstance <;> simp [found] at called free
+  cases found : (s.scopes.filter (·.occurrence == some (homeOwner item))).find? (·.calledInstance.isNone) with
+  | none =>
+    have none_ : (t.scopes.filter (·.occurrence == some (h (homeOwner item)))).find? (·.calledInstance.isNone) = none :=
+      List.find?_eq_none.mpr fun new inside free => by
+        obtain ⟨inside, owns⟩ := List.mem_filter.mp inside
+        obtain ⟨old, member, -, owned, plain⟩ := back new inside (beq_iff_eq.mp owns) free
+        exact List.find?_eq_none.mp found old (List.mem_filter.mpr ⟨member, beq_iff_eq.mpr owned⟩) (by rw [plain]; rfl)
+    rw [none_]; rfl
+  | some old =>
+    obtain ⟨member, owns⟩ := List.mem_filter.mp (List.mem_of_find?_eq_some found)
+    have plain : old.calledInstance = none := by
+      have := List.find?_some found
+      simpa using this
+    obtain ⟨new, inside, -, -, occurrence, called⟩ := moves.onto old member
+    cases found' : (t.scopes.filter (·.occurrence == some (h (homeOwner item)))).find? (·.calledInstance.isNone) with
+    | none =>
+      refine absurd ?_ (List.find?_eq_none.mp found' new (List.mem_filter.mpr ⟨inside, beq_iff_eq.mpr (by rw [occurrence, beq_iff_eq.mp owns]; rfl)⟩))
+      rw [plain] at called
+      cases free : new.calledInstance <;> simp [free] at called ⊢
+    | some other =>
+      obtain ⟨inside', owns'⟩ := List.mem_filter.mp (List.mem_of_find?_eq_some found')
+      obtain ⟨old', member', id, owned, plain'⟩ := back other inside' (beq_iff_eq.mp owns') (by have := List.find?_some found'; simpa using this)
+      show other.id = f old.id
+      rw [id, once old' member' old member owned (beq_iff_eq.mp owns) plain' plain]
+
+/-- Folding insertions under renamed keys keeps every key it met. -/
+theorem insertAll_mem {β : Type} (f : ScopeOccurrenceId → ScopeOccurrenceId) {y : ScopeOccurrenceId} :
+    ∀ (entries : List (ScopeOccurrenceId × β)) (acc : TreeMap ScopeOccurrenceId β compare), y ∈ acc ∨ (∃ entry ∈ entries, f entry.1 = y) →
+      y ∈ entries.foldl (fun renamed entry => renamed.insert (f entry.1) entry.2) acc
+  | [], _, .inl here => here
+  | [], _, .inr ⟨_, none_, _⟩ => by cases none_
+  | entry :: entries, acc, start => by
+    refine insertAll_mem f entries _ ?_
+    rcases start with here | ⟨other, member, same⟩
+    · exact .inl (Std.ExtTreeMap.mem_insert.mpr (.inr here))
+    · rcases List.mem_cons.mp member with rfl | later
+      · exact .inl (Std.ExtTreeMap.mem_insert.mpr (.inl (Std.LawfulEqCmp.compare_eq_iff_eq.mpr same)))
+      · exact .inr ⟨other, later, same⟩
+
+section Commits
+open Kernel.Laws.Step Kernel.Step
+variable {schedule : BranchSchedule} {start : State} {log : RunLog}
+
+/-- Every variable set stands after a commit under its key renamed. -/
+theorem compact_variables_at (ran : compactSpec schedule start log s = .ok t) (housed : ∀ x ∈ s.variables, x ∈ scopeIds s)
+    (apart : ∀ x ∈ scopeIds s, ∀ y ∈ scopeIds s, renameScope (commitRenaming schedule start log s) x =
+      renameScope (commitRenaming schedule start log s) y → x = y) {x : ScopeOccurrenceId} (stands : x ∈ scopeIds s) :
+    t.variables[renameScope (commitRenaming schedule start log s) x]? = s.variables[x]? := by
+  have back : ∀ {entries}, t.variables[renameScope (commitRenaming schedule start log s) x]? = some entries → s.variables[x]? = some entries :=
+    fun {entries} found => by
+      obtain ⟨other, same, was⟩ := compact_variables ran found
+      rw [← apart _ (housed other (Std.ExtTreeMap.mem_iff_isSome_getElem?.mpr (by simp [was]))) _ stands same]; exact was
+  cases found : t.variables[renameScope (commitRenaming schedule start log s) x]? with
+  | some entries => exact (back found).symm
+  | none =>
+    cases was : s.variables[x]? with
+    | none => rfl
+    | some entries =>
+      exfalso
+      rcases compact_cases ran with ⟨empty, rfl⟩ | ⟨_, rfl⟩
+      · rw [renameScope_id (commitRenaming_empty (schedule := schedule) (start := start) (log := log) empty), was] at found; cases found
+      have frame := advance_frame (commitRenaming schedule start log s) (assign schedule start log s).2
+        (renameState (commitRenaming schedule start log s) (commitPositioning schedule start log s) (commitRekey schedule start log s) s)
+      unfold compacted at found
+      rw [frame] at found
+      dsimp only at found
+      rw [renameState_variables, Std.ExtTreeMap.foldl_eq_foldl_toList] at found
+      have there := insertAll_mem (renameScope (commitRenaming schedule start log s)) s.variables.toList ∅
+        (.inr ⟨(x, entries), Std.ExtTreeMap.mem_toList_iff_getElem?_eq_some.mpr was, rfl⟩)
+      rw [Std.ExtTreeMap.mem_iff_isSome_getElem?, found] at there
+      cases there
+
+theorem compact_clock (ran : compactSpec schedule start log s = .ok t) : t.logicalTimeMs = s.logicalTimeMs := by
+  rcases compact_cases ran with ⟨_, rfl⟩ | ⟨_, rfl⟩
+  · rfl
+  have frame := advance_frame (commitRenaming schedule start log s) (assign schedule start log s).2
+    (renameState (commitRenaming schedule start log s) (commitPositioning schedule start log s) (commitRekey schedule start log s) s)
+  unfold compacted
+  rw [frame, renameState_eq]
+
+/-- **A commit moves the tree of scope occurrences.** -/
+theorem compact_moves (ran : compactSpec schedule start log s = .ok t) (counted : CountersFrom start s) (issued : IssuedBelow s)
+    (owned : Owned s) (rooted : Rooted s) (distinct : (scopeIds s).Nodup) :
+    Moves (renameScope (commitRenaming schedule start log s)) (renameId (commitRenaming schedule start log s)) s t := by
+  have fixes : Fixes (commitRenaming schedule start log s) := fun n => commitRenaming_committed start log s n
+  have apart := standing_apart (schedule := schedule) (log := log) counted rooted issued
+  have layered : ∀ x ∈ scopeIds s, Layered x.segments := fun x stands => by
+    obtain ⟨entry, member, rfl⟩ := List.mem_map.mp stands
+    exact Laws.Step.ScopeIssued.layered (issued.scopes entry member)
+  refine ⟨fun old member => ⟨_, compact_scopeRecord_mem ran distinct apart member, rfl, rfl, rfl, Option.isSome_map⟩, fun new member => ?_,
+    fun x stands => ?_, fun x stands => renamed_parent fixes (layered x stands), fun x stands parent link => ?_,
+    fun x stands => compact_variables_at ran owned.variableScopes apart stands, compact_clock ran⟩
+  · obtain ⟨old, inside, same⟩ := compact_scope_of ran member
+    exact ⟨old, inside, same.id, same.element, same.occurrence, by rw [same.calledInstance]; exact Option.isSome_map⟩
+  · rw [renameScope_eq fixes (layered x stands), ScopeOccurrenceId.ofSegments_segments, List.length_map]
+  · obtain ⟨entry, member, rfl⟩ := List.mem_map.mp stands
+    exact parent_standing rooted member (by rw [ScopeOccurrence.parent_eq]; exact link)
+
+/-- **A commit keeps every condition accurate.** `once` is what `Sole.lean` proves of every reached state; no variable is transient,
+which admission refuses, so the commit drops none. -/
+theorem commit_accurate {after : State} (formed : WellFormed ctx.program s) (counted : CountersFrom start s)
+    (batches : s.batchSignals = [] ∧ s.batchTokens = [] ∧ s.batchIntents = []) (durable : s.transients = [])
+    (once : ∀ a ∈ s.scopes, ∀ b ∈ s.scopes, ∀ o, a.occurrence = some o → b.occurrence = some o → a.calledInstance = none →
+      b.calledInstance = none → a.id = b.id)
+    (accurate : ∀ item ∈ itemList s.openItems, ∀ trigger, itemCondition? ctx item = some trigger → Accurate ctx s item trigger)
+    (made : orderJournal schedule start (.ok (s, log)) = .ok after) :
+    ∀ item ∈ itemList after.openItems, ∀ trigger, itemCondition? ctx item = some trigger → Accurate ctx after item trigger := by
+  have ran := orderJournal_spec formed counted batches made
+  have facts := ordered_facts log formed counted batches
+  have formedT := orderJournal_wellFormed formed counted batches formed.owned.occurrenceKeys made
+  have moves := compact_moves ran facts.counted facts.issued facts.owned facts.rooted formed.distinct.scopes
+  have variables : (ordered log s).variables = s.variables := by
+    show State.durableVariables s.variables s.transients = s.variables
+    rw [durable]; rfl
+  intro item inside trigger condition
+  obtain ⟨old, member, rfl⟩ := compact_item ran inside
+  rcases accurate old member trigger condition with other | ⟨detail, value, has, last, reads⟩
+  · exact .inl other
+  refine .inr ⟨detail, value, has, last, ?_⟩
+  have stands : ∃ occurrence ∈ s.occurrences, occurrence.id = homeOwner old := by
+    unfold homeOwner
+    cases hangs : old.attachedTo with
+    | none => obtain ⟨occurrence, there, same, -⟩ := formed.owned.itemOccurrences old member; exact ⟨occurrence, there, same⟩
+    | some host => obtain ⟨occurrence, there, same, -⟩ := formed.owned.attachments old member host hangs; exact ⟨occurrence, there, same⟩
+  obtain ⟨holder, there, named⟩ := stands
+  have home := moves.home formed.owners formedT.owners (item := old) (after := renamedItem (commitRenaming schedule start log (ordered log s)) old)
+    (by unfold homeOwner OpenItem.attachedTo
+        rw [mapHost_host?, renamedItem_occurrence]; cases old.site.host? <;> rfl) rfl
+    (fun entry owns o is same => by
+      obtain ⟨owner, standing, rfl, -⟩ := formed.owned.scopeOwners entry owns o is
+      rw [← named] at same ⊢
+      exact renamed_apart facts.counted facts.issued facts.owned facts.rooted formed.owned.occurrenceKeys (facts.issued.occurrences owner standing) there same)
+    (fun a inA b inB ownsA ownsB => once a inA b inB _ ownsA ownsB)
+  rw [← reads, home]
+  unfold predicateHolds State.evalContext
+  have same : (ordered log s).visible ctx.program (homeScope (ordered log s) old) = s.visible ctx.program (homeScope s old) :=
+    visible_congr (s := s) (t := ordered log s) rfl variables ctx.program (homeScope s old)
+  rw [moves.visible (scope := homeScope (ordered log s) old) formed.distinct.scopesKeyed formedT.distinct.scopesKeyed ctx.program (home_stands formed member),
+    moves.clock, same]
+
+end Commits
+
 end K5bAccuracy
 
 #print axioms K5bAccuracy.offer_accurate
@@ -4535,3 +4739,7 @@ end K5bAccuracy
 #print axioms K5bAccuracy.withdrawal_activity
 #print axioms K5bAccuracy.triggerActivity_upkept
 #print axioms K5bAccuracy.fireItem_upkept
+#print axioms K5bAccuracy.Moves.visible
+#print axioms K5bAccuracy.Moves.home
+#print axioms K5bAccuracy.compact_moves
+#print axioms K5bAccuracy.commit_accurate
