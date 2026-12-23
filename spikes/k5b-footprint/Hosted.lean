@@ -184,7 +184,7 @@ theorem waitPick_waits {arming : State → Arming} {subscription : Subscription}
 /-- Every opening on the host is a subscription of the host's element. -/
 theorem hostRun_of (wired : Wired ctx) {host : Occurrence} {boundaries : Bool} {owner : Element} (declared : ctx.program.element? host.element = some owner)
     (keyed : host.id.element = host.element) (waits : boundaries = true → owner.envelope? = none → Laws.Flow.WaitsGateway owner) :
-    ∀ one ∈ hostRun ctx host boundaries, ∀ t kind released, one.pick t = .ok (some (kind, released)) → ∃ subscription visit, K5bHung.Of ctx owner one subscription visit := by
+    ∀ one ∈ hostRun ctx host boundaries, ∀ t kind released, one.pick t = .ok (some (kind, released)) → ∃ subscription visit, Subscribes ctx owner one subscription visit := by
   intro one inside t kind released picked
   have references := Laws.AdmissionRegistry.references_of_admit wired.stage.admitted
   have member := Laws.IL.element?_mem declared
@@ -268,7 +268,7 @@ theorem hostRun_of (wired : Wired ctx) {host : Occurrence} {boundaries : Bool} {
 theorem startsRun_of (wired : Wired ctx) {scope : ScopeOccurrenceId} {owner : Element} {level : List Element} (opens : Laws.Flow.OpensLevel ctx.program owner level)
     (hung : ∀ child ∈ level, child ∈ ctx.program.elements ∧ ((child.header.parent = some owner.header.id) ∨
       child.header.parent = none ∧ ∃ process, ctx.program.processOf child.header = some process ∧ Laws.Flow.Calls ctx.program owner process)) (member : owner ∈ ctx.program.elements) :
-    ∀ one ∈ startsRun ctx scope level, ∀ t kind released, one.pick t = .ok (some (kind, released)) → ∃ subscription visit, K5bHung.Of ctx owner one subscription visit := by
+    ∀ one ∈ startsRun ctx scope level, ∀ t kind released, one.pick t = .ok (some (kind, released)) → ∃ subscription visit, Subscribes ctx owner one subscription visit := by
   intro one inside t kind released picked
   unfold startsRun at inside
   obtain ⟨child, listed, made⟩ := List.mem_filterMap.mp inside

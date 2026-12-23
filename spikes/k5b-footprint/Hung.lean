@@ -63,7 +63,7 @@ theorem waitKind_signal {arming : Arming} {subscription : Subscription} {kind : 
   | error | escalation | compensation | cancel | unlisted => simp only [trigger] at opens; cases opens
 
 /-- The opening `one` is the subscription `subscription` of the entered element `owner`, which `visit` resumes. -/
-structure Of (ctx : Ctx) (owner : Element) (one : Opened) (subscription : Subscription) (visit : Visit) : Prop where
+structure Subscribes (ctx : Ctx) (owner : Element) (one : Opened) (subscription : Subscription) (visit : Visit) : Prop where
   held : Laws.Flow.Held ctx.program true owner subscription
   declared : Kernel.subscription? ctx one.element = some subscription
   catching : ∀ picks : Subscription → Prop, picks subscription → ProgramCatching ctx.program picks visit
@@ -103,10 +103,25 @@ structure Covers (ctx : Ctx) (owner : Element) (place : Place) (effect : Effect)
 
 theorem Covers.self {owner : Element} {place : Place} : Covers ctx owner place (openingEffect ctx owner place) := ⟨fun _ => id, fun _ => id, rfl⟩
 
+/-- **The scans an opened item enters are told**, by any effect that covers opening subscriptions of its element. -/
+theorem Subscribes.wrote {owner : Element} {place : Place} {unit : UnitKey} {effect : Effect} (covers : Covers ctx owner place effect) {one : Opened} {subscription : Subscription}
+    {visit : Visit} (of : Subscribes ctx owner one subscription visit) {arming : Arming} {kind : OpenKind} (waited : waitKind ctx arming subscription = .ok (some kind))
+    {item : OpenItem} {p : OpenItem → Bool} (anchored : Of unit item.id.occurrence.ordinal) (element : item.element = one.element) (site : item.site = one.site)
+    {suspended : JobDefinitionRef → Bool} {created : ElementId} (made : item.kind = kind.created suspended created) (hit : p item = true) :
+    Wrote (conditionReads ctx) ctx.program unit s effect (.itemsWhere p) := by
+  refine .opened anchored (fun detail waits => ?_) ⟨_, of.hangs item element site, covers.opens _ rfl⟩ (fun name named at_ => ?_) hit
+  · rw [made] at waits
+    obtain ⟨signal, declared, address⟩ := waitKind_signal waited (created_signal waits)
+    exact ⟨visit, signal, of.catching _ declared, address, of.anchors item element site⟩
+  · obtain ⟨trigger, condition, holds⟩ := named
+    unfold conditionOf? at condition
+    rw [element, of.declared, Option.bind_some] at condition
+    exact covers.reads _ ⟨subscription, of.held, .inr ⟨trigger, condition, holds⟩⟩
+
 /-- **A run of openings is told**, where the hook's own reads, the places it opens in and each host's index are, by any effect of the unit
 that covers the openings'. -/
 theorem run_told {R : Cell → Prop} {run : List Opened} {owner : Element} {place : Place} {unit : UnitKey} {effect : Effect} (covers : Covers ctx owner place effect)
-    (each : ∀ one ∈ run, ∀ kind released, one.pick s = .ok (some (kind, released)) → ∃ subscription visit, Of ctx owner one subscription visit)
+    (each : ∀ one ∈ run, ∀ kind released, one.pick s = .ok (some (kind, released)) → ∃ subscription visit, Subscribes ctx owner one subscription visit)
     (placed : ∀ one ∈ run, ∀ c, Placed s one.scope c → Read (conditionReads ctx) ctx.program unit s effect c)
     (reads : ∀ c, R c → Read (conditionReads ctx) ctx.program unit s effect c)
     (hosts : ∀ one ∈ run, ∀ host, one.site.host? = some host → Read (conditionReads ctx) ctx.program unit s effect (.attached host) ∧
@@ -128,15 +143,8 @@ theorem run_told {R : Cell → Prop} {run : List Opened} {owner : Element} {plac
     | hosted hangs => exact (hosts _ inside _ hangs).2
     | @scanned p item anchored element _ site opens hit =>
       obtain ⟨suspended, made⟩ := opens
-      refine .opened anchored (fun detail waits => ?_) ⟨_, of.hangs item element site, covers.opens _ rfl⟩ (fun name named at_ => ?_) hit
-      · obtain ⟨arming, waited⟩ := of.picks s kind released picked
-        rw [made] at waits
-        obtain ⟨signal, declared, address⟩ := waitKind_signal waited (created_signal waits)
-        exact ⟨visit, signal, of.catching _ declared, address, of.anchors item element site⟩
-      · obtain ⟨trigger, condition, holds⟩ := named
-        unfold conditionOf? at condition
-        rw [element, of.declared, Option.bind_some] at condition
-        exact covers.reads _ ⟨subscription, of.held, .inr ⟨trigger, condition, holds⟩⟩
+      obtain ⟨arming, waited⟩ := of.picks s kind released picked
+      exact of.wrote covers waited anchored element site made hit
 
 /-- **The account of any unit that enters the element covers it.** -/
 theorem opening_sound (wired : Wired ctx) {owner : Element} {place : Place} {bounded : Laws.Flow.Region → (Place → Prop) → Prop} {unit : WorkUnit}
