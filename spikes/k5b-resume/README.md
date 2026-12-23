@@ -339,5 +339,9 @@ The table is the census of every site that sets `State.variables` (2026-12-23): 
 
 `openStarts_listed` then gives `Listed` after the opening.
 
+**The begin, with "doomed" made concrete** (2026-12-23). `Removes` is the reading of a firing's withdrawal the between-units form left open, and `taken_iff` proves that a withdrawal removes exactly the items its region names, read off the scope occurrences and the item's place, so no evaluation changes it (`DoomedHere.moved`). `offerBeside_launched`: what an offer answers as fired stands queued and is none it was told to skip. With these `begun_upkept` states what `Hooks.evaluateBegun` leaves without a loose case: every condition is accurate, doomed by a queued firing, or a catch's own item where nothing interrupted the begin, which `behaveCatch` evaluates next. Its premises are the begin's own facts (above) and that a catch enters no scope occurrence.
+
+Still open in the items' half: the firing itself (what the popped firing withdraws is gone after `Hooks.trigger`), `Hooks.evaluateTaken`, the instance root's emptiness, and the renaming at commit. Then the raises' reading off admission and the wiring over the hooks.
+
 **The searches behind this were blind.** No generated shape marks anything `asyncBefore`, and the schedule oracle's command search never runs a job.
 
