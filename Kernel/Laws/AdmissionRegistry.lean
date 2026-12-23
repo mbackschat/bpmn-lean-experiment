@@ -536,6 +536,18 @@ theorem loop_of_scope {program : Program} {throws : List Element} {header : Head
     Option.or_eq_none_iff] at passed
   simp only [passed]
 
+/-- **What a Data Input Association of an admitted Scope reads under `orderInvariant`**: a variable, or a source that needs none. -/
+theorem scopeAssociation_of_admit {program : Program} (admitted : AdmissionRegistry.admit program = none)
+    (invariant : program.options.branchSchedule = .orderInvariant) {header : Header} {payload : ScopePayload}
+    (member : Element.scope header payload ∈ program.elements) {mapping : Mapping} (inside : mapping ∈ payload.envelope.inputs)
+    (associates : mapping.dialect = .dataAssociation) : ∃ body, mapping.source = .expression body ∧
+      ((∃ name, body = .variable name) ∨ (∃ condition, body = .simpleBoolean condition) ∨ ∃ value, body = .literal value) := by
+  have passed := element_of_admit admitted member
+  simp only [AdmissionRegistry.element, AdmissionRegistry.kindChecks, AdmissionRegistry.envelopeData, Option.orElse_eq_orElse,
+    Option.orElse_eq_or, Option.or_eq_none_iff] at passed
+  have simple : program.options.evaluator = .simpleBoolean := by rw [standards_of_admit admitted invariant]; exact standards_evaluator _
+  exact Laws.Admission.Data.association_of_envelope simple passed.2.2.1.1.2 inside associates
+
 /-- A Scope that passed its own check passed its boundaries', as a host that is a Transaction exactly when its kind
 is. -/
 theorem boundaries_of_scope {program : Program} {throws : List Element} {header : Header} {payload : ScopePayload}
@@ -784,6 +796,12 @@ theorem work_of_admit {program : Program} (admitted : AdmissionRegistry.admit pr
   ⟨Laws.Admission.Work.unscripted_of_activity passed (by rw [standards_of_admit admitted invariant]; exact standards_scriptTask _),
     fun _ isService _ has => Laws.Admission.Work.undefined_of_activity passed
       (by rw [standards_of_admit admitted invariant]; exact standards_evaluator _) isService has⟩
+
+/-- **No User Task of an admitted program has properties** (`work.user.property`): an Activity's entry writes nothing. -/
+theorem unpropertied_of_admit {program : Program} (admitted : AdmissionRegistry.admit program = none) {header : Header}
+    {payload : ActivityPayload} (member : Element.activity header payload ∈ program.elements) {task : UserWork}
+    (isUser : payload.work = .user task) : task.properties = [] :=
+  Laws.Admission.Work.unpropertied_of_activity (work_of_activity (element_of_admit admitted member)) isUser
 
 /-- `Laws.Flow.Interrupts` is admission's reading of an Event Sub-Process's interruption, through the flag's admission
 owner (`Admission.Scopes.eventSubProcess?`) and `startInterrupts`. It lives here because only this module's cone holds

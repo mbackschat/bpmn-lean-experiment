@@ -138,12 +138,12 @@ structure StartRan (hooks : Hooks) (program : Program) (payload : StartInput) (a
       chooseStart payload.startEvent fired = .ok start
 
 /-- What the transition of a committed input on a running instance (`Step.onRunning`'s argument) is made of: it is
-`Step.command`'s or `Step.deliverEffectResult`'s, or it fires, through `Step.fireItem`, an open item it found or the one
-`Hooks.delivered` picked. -/
+`Step.command`'s or `Step.deliverEffectResult`'s, or it fires, through `Step.fireItem`, an open item it found due or the
+one `Hooks.delivered` picked. -/
 def RunsTransition (hooks : Hooks) (ctx : Ctx) (transition : State → Outcome) : Prop :=
   (∃ data, transition = command hooks ctx data) ∨ (∃ data, transition = deliverEffectResult hooks ctx data) ∨
     (∃ data element code, transition = jobFailure hooks ctx data element code) ∨ ∀ state after, transition state = .ok after → ∃ item fired,
-      (item ∈ itemList state.openItems ∨ ∃ data, hooks.delivered ctx data state = .ok (item, fired)) ∧
+      ((item ∈ itemList state.openItems ∧ ∃ atMs, fired = .timer atMs) ∨ ∃ data, hooks.delivered ctx data state = .ok (item, fired)) ∧
       fireItem hooks ctx item fired state = .ok after
 
 

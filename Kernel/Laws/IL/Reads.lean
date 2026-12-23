@@ -450,6 +450,10 @@ theorem SameAt.key {entries : List ParameterEntry} {entry : ParameterEntry} (sam
 theorem SameAt.source {body : Expression} (same : SameAt (sourceReads (.expression body)) left right) :
     SameAt (expressionReads body) left right := same
 
+/-- A variable source reads its name. -/
+theorem variableSource_names {name : String} : (sourceReads (.expression (.variable name))).names = [name] := by
+  simp only [sourceReads, expressionReads]
+
 theorem SameAt.mapping {mappings : List Mapping} {mapping : Mapping} (same : SameAt (mappingReads mappings) left right)
     (inside : mapping ∈ mappings) : SameAt (sourceReads mapping.source) left right :=
   SameAt.member (reads := fun mapping : Mapping => sourceReads mapping.source) same inside

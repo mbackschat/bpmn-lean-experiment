@@ -218,4 +218,24 @@ theorem undefined_of_activity {program : Program} {header : Header} {payload : A
     | none => rfl
     | some _ => simp [body, simple] at free
 
+/-- An admitted User Task has no properties (`work.user.property`), so an Activity's entry writes nothing. -/
+theorem unpropertied_of_activity {program : Program} {header : Header} {payload : ActivityPayload}
+    {reading : Expression → Option String} (passed : activity program header payload reading = none) {task : UserWork}
+    (isUser : payload.work = .user task) : task.properties = [] := by
+  simp only [activity, isUser, Option.orElse_eq_orElse, Option.orElse_eq_or, Option.or_eq_none_iff] at passed
+  have checked := passed.1
+  have passes : ∀ {found rest : Option String}, (if found.isSome = true then found else rest) = none → rest = none :=
+    fun {found _} ran => by cases found <;> first | exact ran | cases ran
+  unfold userTask at checked
+  extract_lets always field splits assignee users due follow priority groups description at checked
+  have checked := passes checked
+  split at checked; · cases checked
+  have checked := passes checked
+  split at checked; · cases checked
+  have checked := passes (passes (passes (passes (passes checked))))
+  split at checked; · cases checked
+  split at checked; · cases checked
+  rename_i empty
+  simpa using empty
+
 end Kernel.Laws.Admission.Work

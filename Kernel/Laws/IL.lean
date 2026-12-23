@@ -353,4 +353,9 @@ theorem transits_element {program : Program} {id : ElementId} (crosses : transit
   obtain ⟨⟨header, payload⟩, has, placed⟩ := (Option.any_eq_true _ _).mp event
   exact ⟨header, payload, has, by simpa using placed⟩
 
+/-- A catch that writes nothing maps no payload. -/
+theorem outputs_of_catchWrites {subscription : Subscription} (silent : catchWrites subscription = []) : subscription.outputs = [] := by
+  unfold catchWrites at silent
+  exact List.map_eq_nil_iff.mp (List.append_eq_nil_iff.mp silent).1
+
 end Kernel.Laws.IL

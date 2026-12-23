@@ -231,7 +231,7 @@ theorem transitionOf_runs {hooks : Hooks} {ctx : Ctx} {input : Input} {transitio
     · cases ran
     · rename_i item found
       rw [timerItem?_eq] at found
-      exact ⟨item, _, .inl (item?_orElse3_mem found), ran⟩
+      exact ⟨item, _, .inl ⟨item?_orElse3_mem found, _, rfl⟩, ran⟩
 
 theorem runningOpening_ok {hooks : Hooks} {ctx : Ctx} {input : Input} {transition : State → Outcome} {before clocked start : State}
     (opened : runningOpening hooks ctx input transition before = .ok (clocked, start)) : before.status = .running ∧

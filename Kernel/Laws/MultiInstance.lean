@@ -350,8 +350,8 @@ structure MultiInstanceOps (program : Program) (inv : State → Prop) (settled :
   bind : ∀ state scope locals, inv state → scope ∈ Laws.State.scopeIds state →
     (program.options.multiInstanceCounters = .none → locals = []) →
     inv (state.bindLocals scope locals) ∧ ∀ id, settled state id → settled (state.bindLocals scope locals) id
-  /-- An instance begun: its element loops, so it is an Activity's or a Scope's. -/
-  begin : ∀ state request, inv state → Laws.State.names request = [] → request.scope ∈ Laws.State.scopeIds state →
+  /-- An instance begun, whose request carries no writes and no offers: its element loops, so it is an Activity's or a Scope's. -/
+  begin : ∀ state request, inv state → Laws.State.names request = [] → request.writes = [] ∧ request.offers = [] → request.scope ∈ Laws.State.scopeIds state →
     (∃ body, request.continuation = .multiInstance body ∧ settled state body) →
     (program.stagesInstances request.element = false) → (∃ loop, LoopOf program request.element loop) →
     Laws.Flow.BeginAnchored inv program state request →
@@ -454,6 +454,7 @@ theorem queueInstances_keeps {ctx : Ctx} (ops : MultiInstanceOps ctx.program inv
     {requests : List BeginRequest}
     (unheld : ∀ request ∈ requests, ctx.program.stagesInstances request.element = false)
     (looped : ∀ request ∈ requests, ∃ loop, LoopOf ctx.program request.element loop)
+    (light : ∀ request ∈ requests, request.writes = [] ∧ request.offers = [])
     (entering : Entering inv settled run state instances requests) :
     Entering inv settled run (Feature.MultiInstance.queueInstances ctx mode requests state) instances [] := by
   have empty : ∀ {current}, Entering inv settled run current instances requests →
@@ -463,7 +464,7 @@ theorem queueInstances_keeps {ctx : Ctx} (ops : MultiInstanceOps ctx.program inv
       (requests.foldl (fun state request => state.signal (.begin request)) state) instances requests := by
     refine Laws.State.foldl_keeps (fun state => Entering inv settled run state instances requests) _ requests state
       (fun current request member held => ?_) entering
-    obtain ⟨begun, carry⟩ := ops.begin _ _ held.1 (held.2.2.2.2.1 request member).1
+    obtain ⟨begun, carry⟩ := ops.begin _ _ held.1 (held.2.2.2.2.1 request member).1 (light request member)
       (held.2.2.2.2.1 request member).2.1 ⟨_, (held.2.2.2.2.1 request member).2.2.2.1, held.2.1⟩
       (unheld request member) (looped request member) (held.begins member)
     exact held.frame begun (carry _ held.2.1) (by rw [Laws.State.signal_eq])
@@ -954,20 +955,20 @@ theorem beginInstances_spec {ctx : Ctx} (ops : MultiInstanceOps ctx.program inv 
   generalize listFold ctx loop items run state = result at opened keyed
   obtain ⟨current, instances, requests⟩ := result
   obtain ⟨keeps, queuedAs⟩ := queueInstances_frame ctx loop.mode requests current
-  have named : ∀ request ∈ requests, request.element = run.element := by
+  have named : ∀ request ∈ requests, request.element = run.element ∧ request.writes = [] ∧ request.offers = [] := by
     obtain ⟨slots, -, named, -⟩ := opened.requested
     intro request member
     simp only at named
     rw [named] at member
     obtain ⟨_, -, rfl⟩ := List.mem_map.mp member
-    simp only [instanceRequest]
+    simp only [instanceRequest, and_self]
   have signals : current.batchSignals = state.batchSignals := opened.signals
   have tokens : current.batchTokens = state.batchTokens := opened.tokens
   refine ⟨_, instances, count, running, rfl,
     { toShaped := opening_shaped ops coherent entering opened keyed keeps.scopes keeps.slots keeps.variables
         keeps.queuedSignals keeps.queuedTokens
-      entering := queueInstances_keeps ops (fun request member => named request member ▸ unstaged)
-        (fun request member => ⟨loop, named request member ▸ looped⟩) opened.entering
+      entering := queueInstances_keeps ops (fun request member => (named request member).1 ▸ unstaged)
+        (fun request member => ⟨loop, (named request member).1 ▸ looped⟩) (fun request member => (named request member).2) opened.entering
       occurrences := keeps.occurrences.trans opened.occurrences
       counters := keeps.occurrenceOrdinals.trans opened.counters
       queues := ⟨requests, opened.requested, ?_⟩ }⟩

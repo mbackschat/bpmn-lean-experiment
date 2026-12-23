@@ -334,7 +334,7 @@ theorem step_ok {hooks : Hooks} {program : Program} {before : Option State} {inp
         · simp at transition
         · rename_i found
           rw [timerItem?_eq] at found
-          exact ⟨_, _, .inl (item?_orElse3_mem found), transition⟩))
+          exact ⟨_, _, .inl ⟨item?_orElse3_mem found, _, rfl⟩, transition⟩))
     rcases jobRun_ok ran with ran | ⟨_, _, ran⟩
     · exact .inr ⟨_, _, fires, ran⟩
     · exact .inr ⟨_, _, .inr (.inr (.inl ⟨_, _, _, rfl⟩)), ran⟩

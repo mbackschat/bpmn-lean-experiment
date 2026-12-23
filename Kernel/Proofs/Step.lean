@@ -394,7 +394,7 @@ theorem multiInstanceOps : Laws.MultiInstance.MultiInstanceOps program (Laws.Sta
         locals none⟩
   bind _ _ _ formed stands _ := ⟨Laws.State.bindLocals_wellFormed formed stands, fun _ settled => by
     rw [Laws.State.bindLocals_eq]; exact settled⟩
-  begin _ _ formed bare stands continued _ _ _ := ⟨bareBegin_wellFormed formed bare stands (by
+  begin _ _ formed bare _ stands continued _ _ _ := ⟨bareBegin_wellFormed formed bare stands (by
       obtain ⟨_, same, body⟩ := continued
       rw [same]; exact .multiInstance body.1), fun _ settled => settled.begin bare⟩
   defer _ _ formed _ bare _ := ⟨Laws.State.deferBegins_wellFormed formed

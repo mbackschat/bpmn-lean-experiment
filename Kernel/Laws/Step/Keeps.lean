@@ -681,7 +681,7 @@ theorem transition_keeps (contract : HookContract hooks hookWrites inv) (phases 
       rcases found with ⟨_, found⟩ | ⟨_, found⟩ <;> exact Laws.Hooks.itemDetail?_mem found
     exact contract.setJobRetries _ _ _ _ _ _ holds open_ ran
   · obtain ⟨_, _, picked, fired⟩ := fires _ _ ran
-    rcases picked with open_ | ⟨_, delivered⟩
+    rcases picked with ⟨open_, -⟩ | ⟨_, delivered⟩
     · exact fireItem_keeps contract holds open_ (fun _ _ => first) fired
     · exact fireItem_keeps contract holds (contract.delivered _ _ _ _ _ delivered) (fun _ _ => first) fired
 
