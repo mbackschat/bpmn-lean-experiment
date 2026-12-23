@@ -1250,4 +1250,180 @@ theorem Stage.beside {m : Metered.Metered} (stage : Stage ctx m) : K5bAlong.Besi
     · exact ⟨unit, _, found, ⟨key, write, found, removes⟩, falling.drains.imp (fun drains => by rw [drains, same]) fun only _ _ queued => by rw [only queued, same]⟩
     · exact absurd (.inr waits) stale
 
+/-! ## Every committed input of every program of stage one -/
+
+open Kernel.Laws.AdmissionRegistry (StageOne)
+
+/-- The loops' two invariants of a committed state. -/
+theorem commits_loops {program : Program} (commits : Commits program s) : Proofs.MultiInstance.Framed program s ∧ Proofs.Concurrency.Looped.Held program s ∧
+    Laws.State.Committed s ∧ Laws.Step.Rested Registry.hooks program s := by
+  induction commits with
+  | start ran => exact ⟨(Proofs.MultiInstance.framed_start ran).1, Proofs.Concurrency.Looped.step_loops (fun _ none_ => by cases none_) ran⟩
+  | input _ ran before =>
+    exact ⟨(Proofs.MultiInstance.framed_stepKeeps before.1 before.2.2.1 before.2.2.2 ran).1,
+      Proofs.Concurrency.Looped.step_loops (fun _ present => by cases present; exact before.2) ran⟩
+
+/-- An opening micro-step keeps them. -/
+theorem opens_loops {unit : UnitKey} {cause : Cause} {element : Option ElementId} {owner : ScopeOccurrenceId} {body : State → Outcome} {start moved : State}
+    (instances : Proofs.MultiInstance.Framed ctx.program start) (loops : Proofs.Concurrency.Looped.Held ctx.program start) (between : Laws.Step.Between start)
+    (byBody : ∀ {pick : Laws.Step.Pick} (keep : Program → State → Prop), Laws.Step.HookContract Registry.hooks Proofs.Step.registeredWrites keep →
+      Laws.Step.BodyPhases keep pick → keep ctx.program { start with issuing := unit, issueNext := 0 } →
+      ∀ next, body { start with issuing := unit, issueNext := 0 } = .ok next → keep ctx.program next)
+    (ran : Step.microStep Registry.hooks ctx unit cause element owner body start = .ok moved) :
+    Proofs.MultiInstance.Framed ctx.program moved ∧ Proofs.Concurrency.Looped.Held ctx.program moved :=
+  ⟨(Laws.Step.microStep_carries Proofs.MultiInstance.framed_contract Proofs.MultiInstance.framed_phases.toClosurePhases framed_complete
+      Proofs.Step.registered_framing (fun _ _ kept => kept.1) instances between byBody ran).1,
+    (Laws.Step.microStep_carries Proofs.Concurrency.Looped.loops_contract Proofs.Concurrency.Looped.loops_phases.toClosurePhases Proofs.Concurrency.Looped.loops_complete
+      Proofs.Step.registered_framing (fun _ _ kept => kept.1) loops between byBody ran).1⟩
+
+/-- A committed state queues nothing, so it hands the same on in every mode. -/
+theorem Handed.mode (two : Waits) {one : Waits} (handed : @Handed one ctx s) : @Handed two ctx s := by
+  have quiet : allSignals s = [] := by
+    simp only [allSignals, (@Handed.committed one _ _ handed).unsignalled, @Handed.unbatched one _ _ handed]; rfl
+  exact @Handed.mk two _ _ (fun running => Settled.mode (one := one) (fun _ _ _ inside => by rw [quiet] at inside; cases inside) (@Handed.settled one _ _ handed running))
+    (Sorts.mode (one := one) (fun _ inside => by rw [quiet] at inside; cases inside) (@Handed.sorts one _ _ handed)) (@Handed.beside one _ _ handed)
+    (@Handed.committed one _ _ handed) (@Handed.unbatched one _ _ handed) (@Handed.rested one _ _ handed)
+
+/-- **An input on a running instance opens its closure calm, or with one begin alone queued.** -/
+theorem input_opens (wired : Wired ctx) {before start moved : State} {transition : State → Outcome} {at? : Option Nat} {cause : Cause} (given : @Handed .all ctx before)
+    (commits : Commits ctx.program before) (running : before.status = .running) (runs : Laws.Step.RunsTransition Registry.hooks ctx transition)
+    (clocked : Step.advanceClock at? (reset before) = .ok start)
+    (stepped : Step.microStep Registry.hooks ctx (.ofRoot .input) cause none State.root transition start = .ok moved)
+    {m : Metered.Metered} (first : m.state = moved) (round : m.round = []) : Carried ctx m.state ∧ Stage ctx m := by
+  letI : Waits := calm
+  subst first
+  have handed : Handed ctx before := Handed.mode calm given
+  obtain ⟨instances, loops, committed, rested⟩ := commits_loops commits
+  have inputStart := Laws.Step.reset_inputStart handed.committed handed.rested clocked
+  have byBody : ∀ {pick : Laws.Step.Pick} (keep : Program → State → Prop), Laws.Step.HookContract Registry.hooks Proofs.Step.registeredWrites keep →
+      Laws.Step.BodyPhases keep pick → keep ctx.program { start with issuing := .ofRoot .input, issueNext := 0 } →
+      ∀ next, transition { start with issuing := .ofRoot .input, issueNext := 0 } = .ok next → keep ctx.program next :=
+    fun _ keeps keepPhases kept _ transitioned => Laws.Step.transition_keeps keeps keepPhases runs kept inputStart transitioned
+  obtain ⟨based, between, -⟩ := handed.opened wired.plain wired.nested clocked
+  have instancesS := Laws.Step.advanceClock_keeps Proofs.MultiInstance.framed_phases.toBodyPhases (Proofs.MultiInstance.framed_reset instances committed) clocked
+  have loopsS := Laws.Step.advanceClock_keeps Proofs.Concurrency.Looped.loops_phases.toBodyPhases
+    (show Proofs.Concurrency.Looped.Held ctx.program (reset before) from ⟨Laws.State.reset_wellFormed loops.1 committed, loops.2.same rfl rfl rfl⟩) clocked
+  have loopsM := opens_loops instancesS loopsS between byBody stepped
+  by_cases valued : ∀ next, transition { start with issuing := .ofRoot .input, issueNext := 0 } = .ok next → ∀ item fired,
+      Picked Registry.hooks ctx { start with issuing := .ofRoot .input, issueNext := 0 } item fired → item ∈ itemList start.openItems →
+      Step.fireItem Registry.hooks ctx item fired { start with issuing := .ofRoot .input, issueNext := 0 } = .ok next →
+        Valued Registry.subscriptionsHooks ctx item fired { start with issuing := .ofRoot .input, issueNext := 0 }
+  · have opened := wired.lane.enters wired.concludes wired.plain wired.nested wired.inputs (.inr valued) handed running runs clocked stepped
+    exact ⟨⟨opened.1.1, opened.2, loopsM.1, loopsM.2⟩, .calm opened.1.2⟩
+  · have opened := @Lane.enters _ (.only (fun _ => False) True) _ _ _ _ (@Wired.lane _ (.only (fun _ => False) True) wired) wired.concludes wired.plain wired.nested
+      wired.inputs _ _ _ _ _ _ (.inl trivial) (Handed.mode _ given) running runs clocked stepped
+    refine ⟨⟨opened.1.1, opened.2, loopsM.1, loopsM.2⟩, .loading ⟨opened.1.2, round, ?_⟩⟩
+    obtain ⟨sent, valued⟩ := Classical.not_forall.mp valued
+    obtain ⟨transitioned, valued⟩ := Classical.not_imp.mp valued
+    obtain ⟨item, valued⟩ := Classical.not_forall.mp valued
+    obtain ⟨fired, valued⟩ := Classical.not_forall.mp valued
+    obtain ⟨picked, valued⟩ := Classical.not_imp.mp valued
+    obtain ⟨-, valued⟩ := Classical.not_imp.mp valued
+    obtain ⟨ran, stale⟩ := Classical.not_imp.mp valued
+    obtain ⟨keyed, writes, request, batch⟩ := (valued_or_laden wired.inputs wired.lane.signals wired.lane.admits picked ran).resolve_left stale
+    obtain ⟨emptyKeys, emptyBatch, emptyWrites⟩ : start.queuedSignals = ∅ ∧ start.batchSignals = [] ∧ start.writes = [] := by
+      rcases Laws.Step.advanceClock_ok clocked with rfl | ⟨_, rfl⟩ <;> exact ⟨handed.committed.unsignalled, handed.unbatched, rfl⟩
+    dsimp only at keyed writes batch
+    rw [emptyKeys] at keyed
+    rw [emptyWrites] at writes
+    rw [emptyBatch, List.nil_append] at batch
+    obtain ⟨unrun, unseeded, next, mid, dispatched, absorbed, concluded⟩ := Laws.Step.microStep_ok stepped
+    cases transitioned.symm.trans dispatched
+    obtain rfl : mid = sent := by
+      rcases Laws.Step.absorb_ok absorbed with same | ⟨id, leave, values, rule, only, -⟩
+      · exact same
+      · rw [emptyBatch, batch] at only; cases only
+    have framing := Proofs.Step.registered_framing
+    have framed : Laws.Step.Framed WellFormed { start with issuing := .ofRoot .input, issueNext := 0 } ctx.program { start with issuing := .ofRoot .input, issueNext := 0 } :=
+      ⟨framing.phases.enterUnit _ _ _ based.1 unrun unseeded between, ⟨rfl, rfl⟩, .refl _, .refl _, .refl _⟩
+    obtain ⟨fires, releases, grouped, made⟩ := conclude_queues wired.concludes wired.lane.signals.written
+      (byBody _ (framing.contract _) (framing.body _) framed _ transitioned) concluded
+    obtain ⟨rfl, rfl⟩ := made.quiet writes
+    have ungrouped : grouped 0 = none := by
+      cases found : grouped 0 with
+      | none => rfl
+      | some root =>
+        exfalso
+        rcases made.roots _ _ found with ⟨id, leave, values, rule, at_, -⟩ | ⟨scope, trigger, ordinal, at_⟩ <;>
+          · rw [batch] at at_; cases at_
+    have queue := made.queue
+    rw [batch, keyed] at queue
+    simp only [List.append_nil, List.zipIdx_cons, List.zipIdx_nil, List.foldl_cons, List.foldl_nil, batchKey_none ungrouped] at queue
+    refine ⟨_, request, by rw [queue]; exact Std.ExtTreeMap.getElem?_insert_self, Proofs.Concurrency.Schedules.not_grouped_push, fun {key signal} found => ?_⟩
+    rw [queue, Std.ExtTreeMap.getElem?_insert] at found
+    split at found
+    · rename_i same; exact (Std.LawfulEqOrd.eq_of_compare same).symm
+    · cases found
+
+/-- **A new instance opens its closure calm.** -/
+theorem start_opens (wired : Wired ctx) {payload : StartInput} {variables : List (String × Value)} {element : ElementId} {trigger : StartTrigger} {start moved : State}
+    (clocked : Step.advanceClock payload.atMs ((State.initial payload.instanceId variables payload.businessKey).queueBatch (.ofRoot .seed)) = .ok start)
+    (stepped : Step.microStep Registry.hooks ctx (.ofRoot .input) (.input .start) (some element) State.root (Step.beginRoot Registry.hooks ctx element trigger) start = .ok moved)
+    {m : Metered.Metered} (first : m.state = moved) : Carried ctx m.state ∧ Stage ctx m := by
+  letI : Waits := calm
+  subst first
+  have opened := wired.lane.enters_start wired.concludes wired.plain wired.roots clocked stepped
+  have between := Laws.Step.advanceClock_between (Proofs.State.initial_between payload.instanceId variables payload.businessKey).1 clocked
+  have instances := Laws.Step.advanceClock_keeps Proofs.MultiInstance.framed_phases.toBodyPhases
+    (Proofs.MultiInstance.framed_phases.queueBatch _ _ _ _ (Laws.Step.groupsRoots_none _) (Laws.Step.groupsQueued_initial _ _ _) (Laws.State.Journalled.seed _)
+      (Proofs.MultiInstance.framed_initial ctx.program payload.instanceId variables payload.businessKey)) clocked
+  have loops := Laws.Step.advanceClock_keeps Proofs.Concurrency.Looped.loops_phases.toBodyPhases
+    (Proofs.Concurrency.Looped.loops_phases.queueBatch _ _ _ _ (Laws.Step.groupsRoots_none _) (Laws.Step.groupsQueued_initial _ _ _) (Laws.State.Journalled.seed _)
+      (show Proofs.Concurrency.Looped.Held ctx.program _ from
+        ⟨Proofs.Step.initial_wellFormed _ payload.instanceId variables payload.businessKey, Proofs.Concurrency.Looped.loops_initial payload.instanceId variables payload.businessKey⟩)) clocked
+  have kept := opens_loops instances loops between (fun _ keeps keepPhases kept _ begun => Laws.Step.beginRoot_keeps keeps keepPhases Proofs.State.stateFacts kept begun) stepped
+  exact ⟨⟨opened.1.1, opened.2, kept.1, kept.2⟩, .calm opened.1.2⟩
+
+/-- **Q3 with its location clause, for an input**: along every schedule of its closure, an open condition is accurate, or its called process has not begun, or a
+queued firing withdraws it whose batch is the only work offered. -/
+theorem input_beside {program : Program} (stage : StageOne program) {before start moved : State} {input : Input} {transition : State → Outcome}
+    {at? : Option Nat} {cause : Cause} (commits : Commits program before) (running : before.status = .running)
+    (runs : Laws.Step.RunsTransition Registry.hooks (Laws.Step.inputCtx Registry.hooks program (some before) input) transition)
+    (clocked : Step.advanceClock at? (reset before) = .ok start)
+    (stepped : Step.microStep Registry.hooks (Laws.Step.inputCtx Registry.hooks program (some before) input) (.ofRoot .input) cause none State.root
+      transition start = .ok moved)
+    {m m' : Metered.Metered} {trace : List Metered.Action} (first : m.state = moved) (round : m.round = [])
+    (reach : Metered.MReaches Registry.hooks (Schedules.general (Laws.Step.inputCtx Registry.hooks program (some before) input)) m trace m') :
+    K5bAlong.Beside m'.state m'.draining (Fine (Laws.Step.inputCtx Registry.hooks program (some before) input) m'.state)
+      (Dooms (Laws.Step.inputCtx Registry.hooks program (some before) input) m'.state) := by
+  letI : Waits := .all
+  have wired := wired_input stage (before := some before) (input := input)
+  obtain ⟨carried, opened⟩ := input_opens wired (commits_rest stage commits _ wired Laws.Step.inputCtx_program)
+    (by rw [Laws.Step.inputCtx_program]; exact commits) running runs clocked stepped first round
+  exact (stages wired reach carried opened).2.beside
+
+/-- The same for the closure that begins an instance. -/
+theorem start_beside {program : Program} (stage : StageOne program) {payload : StartInput} {variables : List (String × Value)} {element : ElementId}
+    {start moved : State}
+    (clocked : Step.advanceClock payload.atMs ((State.initial payload.instanceId variables payload.businessKey).queueBatch (.ofRoot .seed)) = .ok start)
+    (stepped : Step.microStep Registry.hooks (Laws.Step.inputCtx Registry.hooks program none (.start payload)) (.ofRoot .input) (.input .start) (some element)
+      State.root (Step.beginRoot Registry.hooks (Laws.Step.inputCtx Registry.hooks program none (.start payload)) element payload.trigger) start = .ok moved)
+    {m m' : Metered.Metered} {trace : List Metered.Action} (first : m.state = moved)
+    (reach : Metered.MReaches Registry.hooks (Schedules.general (Laws.Step.inputCtx Registry.hooks program none (.start payload))) m trace m') :
+    K5bAlong.Beside m'.state m'.draining (Fine (Laws.Step.inputCtx Registry.hooks program none (.start payload)) m'.state)
+      (Dooms (Laws.Step.inputCtx Registry.hooks program none (.start payload)) m'.state) := by
+  letI : Waits := .all
+  have wired := wired_input stage (before := none) (input := .start payload)
+  obtain ⟨carried, opened⟩ := start_opens wired clocked stepped first
+  exact (stages wired reach carried opened).2.beside
+
+/-- **What the pair argument reads**: at every point of an input's closure where the general schedule offers two different units, no open condition is stale. -/
+theorem input_pairs {program : Program} (stage : StageOne program) {before start moved : State} {input : Input} {transition : State → Outcome}
+    {at? : Option Nat} {cause : Cause} (commits : Commits program before) (running : before.status = .running)
+    (runs : Laws.Step.RunsTransition Registry.hooks (Laws.Step.inputCtx Registry.hooks program (some before) input) transition)
+    (clocked : Step.advanceClock at? (reset before) = .ok start)
+    (stepped : Step.microStep Registry.hooks (Laws.Step.inputCtx Registry.hooks program (some before) input) (.ofRoot .input) cause none State.root
+      transition start = .ok moved)
+    {m m' : Metered.Metered} {trace : List Metered.Action} (first : m.state = moved) (round : m.round = [])
+    (reach : Metered.MReaches Registry.hooks (Schedules.general (Laws.Step.inputCtx Registry.hooks program (some before) input)) m trace m')
+    {a b : Enabled} (one : a ∈ Schedules.enabledFixed m'.state m'.draining (Step.idleChecks m'.state))
+    (two : b ∈ Schedules.enabledFixed m'.state m'.draining (Step.idleChecks m'.state)) (differ : a ≠ b) :
+    ∀ item ∈ itemList m'.state.openItems, Fine (Laws.Step.inputCtx Registry.hooks program (some before) input) m'.state item :=
+  K5bAlong.fine_beside (input_beside stage commits running runs clocked stepped first round reach) one two differ
+
 end K5bStands
+
+#print axioms K5bStands.input_pairs
+#print axioms K5bStands.input_beside
+#print axioms K5bStands.start_beside
+#print axioms K5bAlong.fine_beside
