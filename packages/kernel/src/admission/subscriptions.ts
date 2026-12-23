@@ -23,6 +23,7 @@ import {
   UnlistedTrigger,
   ValueSourceTag,
   assertNever,
+  triggerCondition,
   triggerUnlisted,
   unreadExpressionRefusal,
   definitionRefEquals,
@@ -132,8 +133,8 @@ export function conditionRefusal(options: ProfileOptions, reading: Reading, trig
  * what `conditionRefusal` admits under `edge`.
  */
 export function unfiltered(subscription: Subscription): boolean {
-  const { trigger } = subscription;
-  return trigger.tag !== TriggerTag.Condition || (trigger.payload.variableName === null && trigger.payload.variableEvents.length === 0);
+  const condition = triggerCondition(subscription.trigger);
+  return condition === null || (condition.variableName === null && condition.variableEvents.length === 0);
 }
 
 /** The code of a Timer kind, whatever its value or dialect. */

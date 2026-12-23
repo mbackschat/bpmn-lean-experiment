@@ -142,8 +142,8 @@ theorem unfiltered_of_boundaries {options : ProfileOptions} {reading : Reading} 
     unfold Kernel.Admission.Subscriptions.boundary at step
     split at step
     · cases step
-    · refine unfiltered_iff.mpr fun trigger condition => ?_
-      simp only [Laws.IL.condition?_some condition] at step
+    · refine unfiltered_iff.mpr fun trigger held => ?_
+      simp only [Laws.IL.condition?_some held] at step
       split at step
       · cases step
       · rename_i free
@@ -157,8 +157,8 @@ theorem unfiltered_of_catchEvent {options : ProfileOptions} {reading : Reading} 
   simp only [Option.orElse_eq_orElse, Option.orElse_eq_or, Option.or_eq_none_iff] at passed
   have free := passed.2.2
   unfold caught at free
-  refine unfiltered_iff.mpr fun trigger condition => ?_
-  simp only [Laws.IL.condition?_some condition, ite_true] at free
+  refine unfiltered_iff.mpr fun trigger held => ?_
+  simp only [Laws.IL.condition?_some held, ite_true] at free
   exact unfiltered_of_condition edge free
 
 /-- An Event Sub-Process's start Event `start` admits under `edge` carries no Condition filter. -/
@@ -169,8 +169,8 @@ theorem unfiltered_of_start {options : ProfileOptions} {reading : Reading} {subs
   simp only [Option.orElse_eq_orElse, Option.orElse_eq_or, Option.or_eq_none_iff] at passed
   have free := passed.2.2
   unfold triggered at free
-  refine unfiltered_iff.mpr fun trigger condition => ?_
-  simp only [Laws.IL.condition?_some condition, ite_true] at free
+  refine unfiltered_iff.mpr fun trigger held => ?_
+  simp only [Laws.IL.condition?_some held, ite_true] at free
   exact unfiltered_of_condition edge free
 
 /-- An Event Sub-Process whose kind's start `eventSubProcessStartEvent` admits against `starts`, none of which carries a

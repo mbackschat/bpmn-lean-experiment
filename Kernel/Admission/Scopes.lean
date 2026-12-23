@@ -143,11 +143,12 @@ def membership (program : Program) : Option String :=
   let member (element : Element) : Bool :=
     element.header.parent.all fun parent =>
       ((program.element? parent).bind (·.scope?)).any (·.2.children.contains element.header.id)
+  let distinct (children : List ElementId) : Bool := children.eraseDups.length == children.length
   let lists (element : Element) : Bool :=
     element.scope?.all fun (header, payload) =>
-      decide payload.children.Nodup && payload.children.all fun child => parentOf child == some (some header.id)
+      distinct payload.children && payload.children.all fun child => parentOf child == some (some header.id)
   let called (process : CalledProcess) : Bool :=
-    decide process.children.Nodup && process.children.all fun child => parentOf child == some none
+    distinct process.children && process.children.all fun child => parentOf child == some none
   let shared : Bool := program.processes.zipIdx.any fun (process, index) =>
     program.processes.zipIdx.any fun (other, otherIndex) => index != otherIndex && process.children.any other.children.contains
   let acyclic := program.elements.all fun element => rooted program (program.elements.length - 1) element.header.parent

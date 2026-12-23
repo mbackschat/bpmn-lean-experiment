@@ -3,6 +3,7 @@ module
 public import Kernel.Admission.Scopes
 public import Kernel.Laws.Flow.Walk
 import all Kernel.Admission.Scopes
+import Kernel.Laws.IL.Types
 
 /-! # Laws of Scope admission: every admitted parent chain ends
 
@@ -93,8 +94,9 @@ theorem membership_nodup {program : Program} (admitted : membership program = no
   dsimp only at admitted
   split at admitted
   · rename_i holds
-    simp only [Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq] at holds
-    exact (holds.1.1.2 process listed).1
+    simp only [Bool.and_eq_true, List.all_eq_true] at holds
+    exact (Laws.IL.eraseDups_sublist process.children).eq_of_length (beq_iff_eq.mp (holds.1.1.2 process listed).1) ▸
+      Laws.IL.eraseDups_nodup process.children
   · cases admitted
 
 /-- On an admitted program the first called process listing an identifier one of them lists is that one: no two list
