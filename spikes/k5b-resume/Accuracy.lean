@@ -2783,11 +2783,12 @@ def DoomedHere (ctx : Ctx) (s : State) (item : OpenItem) : Prop :=
 
 /-- Between units, whose batch is empty, it is `Doomed`. -/
 theorem DoomedHere.between {item : OpenItem} (quiet : s.batchSignals = []) (doom : DoomedHere ctx s item) :
-    Doomed s (Removes ctx s) item := by
-  obtain ⟨key, fired, queued, removes⟩ := doom
+    ∃ (unit : UnitKey) (key : ItemKey) (write : Option WriteEvent), s.queuedSignals[unit]? = some (.fire key (.condition write)) ∧
+      Removes ctx s key item := by
+  obtain ⟨key, write, queued, removes⟩ := doom
   rw [allSignals, quiet, List.append_nil] at queued
   obtain ⟨unit, found⟩ := mem_values.mp queued
-  exact ⟨unit, key, _, found, removes⟩
+  exact ⟨unit, key, write, found, removes⟩
 
 /-- A withdrawal's region is read off the scope occurrences, their owners and the item's place. -/
 theorem Taken.congr {item after : OpenItem} (scopes : t.scopeMap = s.scopeMap) (owners : t.owners = s.owners)
@@ -2807,6 +2808,35 @@ theorem DoomedHere.moved (same : Rekinds s t) {item : OpenItem} (doom : DoomedHe
   obtain ⟨moved, at_⟩ := same.items key
   rw [stored, Option.map_some] at at_
   exact ⟨key, fired, same.queued _ queued, { f with kind := moved f }, withdraw, at_, withdraws, taken.congr same.scopes same.owners rfl rfl rfl⟩
+
+/-- The item stands on a start of a called process whose own start Event is queued to begin: a Call opens the called process's Event
+Sub-Process starts (`Feature.Work.Call.invoke`), and the called start's begin evaluates them first (`Step.openInstance`), a unit later. The
+begin is named, so no other unevaluated item passes for one. -/
+def Unstarted (ctx : Ctx) (s : State) (item : OpenItem) : Prop :=
+  item.site = .start ∧ s.calledRoot item.scope = true ∧ ∃ request, Signal.begin request ∈ allSignals s ∧ request.scope = item.scope ∧
+    ((ctx.program.element? request.element).bind (·.start?)).isSome = true
+
+/-- What a condition may be instead of accurate: doomed, or not started. -/
+def Excused (ctx : Ctx) (s : State) (item : OpenItem) : Prop := DoomedHere ctx s item ∨ Unstarted ctx s item
+
+theorem Unstarted.congr {item after : OpenItem} (waits : Unstarted ctx s item) (site : after.site = item.site) (scope : after.scope = item.scope)
+    (called : s.calledRoot item.scope = true → t.calledRoot item.scope = true)
+    (queued : ∀ request, Signal.begin request ∈ allSignals s → Signal.begin request ∈ allSignals t) : Unstarted ctx t after :=
+  have ⟨start, root, request, inside, at_, begins⟩ := waits
+  ⟨site.trans start, by rw [scope]; exact called root, request, queued _ inside, at_.trans scope.symm, begins⟩
+
+theorem calledRoot_same (scopes : t.scopeMap = s.scopeMap) (scope : ScopeOccurrenceId) : t.calledRoot scope = s.calledRoot scope := by
+  rw [calledRoot_eq, calledRoot_eq, scopeOf?_congr scopes]
+
+/-- **An evaluation leaves an excused item excused.** -/
+theorem Excused.moved (same : Rekinds s t) {item : OpenItem} (excused : Excused ctx s item) (kind : OpenKind) :
+    Excused ctx t { item with kind } :=
+  excused.imp (·.moved same kind) fun waits =>
+    waits.congr rfl rfl (fun root => by rw [calledRoot_same same.scopes]; exact root) fun _ => same.queued _
+
+/-- Where nothing is queued, nothing is excused. -/
+theorem Excused.quiet {item : OpenItem} (quiet : allSignals s = []) : ¬ Excused ctx s item := by
+  rintro (⟨_, _, queued, _⟩ | ⟨_, _, _, queued, _⟩) <;> · rw [quiet] at queued; cases queued
 
 /-- **What an interrupted begin opened is doomed**, where the firing that interrupts it is queued. -/
 theorem DoomedHere.of_interrupted {host : Occurrence} {opened : Option ScopeOccurrenceId} {f item : OpenItem} {fired : Option WriteEvent}
@@ -2850,7 +2880,7 @@ theorem own_taken {host : Occurrence} {f item : OpenItem} (formed : WellFormed p
 the begun occurrence's own where nothing interrupted the begin, which its behaviour evaluates next. A catch, the one
 occurrence with an item of its own, enters no scope occurrence (`caught`). -/
 theorem begun_upkept (edge : ctx.program.options.conditionalRetrigger = .edge) {host : Occurrence} {boundaries interrupted : Bool}
-    {opened : Option ScopeOccurrenceId} (kept : Upkept ctx (opensItem host opened · = true) (DoomedHere ctx) s)
+    {opened : Option ScopeOccurrenceId} (kept : Upkept ctx (opensItem host opened · = true) (Excused ctx) s)
     (formed : WellFormed ctx.program s) (formed' : WellFormed ctx.program t)
     (stands : host ∈ s.occurrences) (stands' : host ∈ t.occurrences) (entered : ∀ scope, opened = some scope → EnteredFor s host scope)
     (attached : ∀ item ∈ itemList s.openItems, (itemCondition? ctx item).isSome = true → item.attachedTo = some host.id → boundaries = true)
@@ -2858,7 +2888,7 @@ theorem begun_upkept (edge : ctx.program.options.conditionalRetrigger = .edge) {
     (caught : ∀ item ∈ itemList s.openItems, item.id.occurrence = host.id → opened = none)
     (ran : evaluateBegun ctx host boundaries opened (s.writes.drop s.draft.offered) s = .ok (t, interrupted)) :
     Rekinds s t ∧ ∀ item ∈ itemList t.openItems, ∀ trigger, itemCondition? ctx item = some trigger →
-      Accurate ctx t item trigger ∨ DoomedHere ctx t item ∨ (item.id.occurrence = host.id ∧ interrupted = false) := by
+      Accurate ctx t item trigger ∨ Excused ctx t item ∨ (item.id.occurrence = host.id ∧ interrupted = false) := by
   have same : Rekinds s t := (begun_settles edge (doomed := fun _ _ => True)
     ⟨kept.1, fun item inside trigger condition => (kept.2 item inside trigger condition).imp_right fun h => h.imp_right fun h => h.imp_right fun _ => trivial⟩
     formed attached starts ran fun _ _ _ => trivial).1
@@ -2875,7 +2905,7 @@ theorem begun_upkept (edge : ctx.program.options.conditionalRetrigger = .edge) {
     have entered' : ∀ scope, opened = some scope → EnteredFor t host scope := fun scope is =>
       have entry := entered scope is
       ⟨fun other member named => entry.owner other (by rw [scopes_eq, same.scopes, ← scopes_eq] at member; exact member) named, entry.parent⟩
-    exact .inr (.inl (.of_interrupted (f := { f with kind }) formed' stands' entered' queued standing outside interrupts_ stored opens))
+    exact .inr (.inl (.inl (.of_interrupted (f := { f with kind }) formed' stands' entered' queued standing outside interrupts_ stored opens)))
   · cases interrupted with
     | false => exact .inr (.inr ⟨own, rfl⟩)
     | true =>
@@ -2883,7 +2913,7 @@ theorem begun_upkept (edge : ctx.program.options.conditionalRetrigger = .edge) {
       obtain ⟨old, _, member, back⟩ := same.back formed.distinct.items inside
       obtain rfl := caught old (mem_itemList.mpr ⟨_, member⟩) (by rw [back] at own; exact own)
       obtain ⟨withdraw, withdraws, taken⟩ := own_taken formed' stands' inside own interrupts_
-      exact .inr (.inl ⟨f.id, fired, queued, { f with kind }, withdraw, standing, withdraws, taken⟩)
+      exact .inr (.inl (.inl ⟨f.id, fired, queued, { f with kind }, withdraw, standing, withdraws, taken⟩))
 
 /-! ## The firing: what it withdraws covers what the firings it withdraws would have -/
 
@@ -3053,18 +3083,21 @@ structure Hosts (ctx : Ctx) (s : State) : Prop where
 it withdraws at once (`gone`) and no other item but its own (`stays`); then every condition left is accurate or doomed by a
 firing still queued. -/
 theorem fired_leaves {g : OpenItem} {fired : Fired} (formed : WellFormed ctx.program s) (hosts : Hosts ctx s)
-    (held : ∀ item ∈ itemList s.openItems, ∀ trigger, itemCondition? ctx item = some trigger → Accurate ctx s item trigger ∨ DoomedHere ctx s item)
+    (held : ∀ item ∈ itemList s.openItems, ∀ trigger, itemCondition? ctx item = some trigger → Accurate ctx s item trigger ∨ Excused ctx s item)
     (openG : g ∈ itemList s.openItems) (popped : ∀ signal ∈ allSignals s, signal = .fire g.id fired ∨ signal ∈ allSignals t)
     (scopes : t.scopeMap = s.scopeMap) (owners : t.owners = s.owners) (variables : t.variables = s.variables)
     (clock : t.logicalTimeMs = s.logicalTimeMs)
     (gone : ∀ item ∈ itemList t.openItems, item ∈ itemList s.openItems ∧ ∀ withdraw, withdrawal ctx g = some withdraw → ¬ Taken s item withdraw)
     (stays : ∀ item ∈ itemList s.openItems, item.id ≠ g.id → (∀ withdraw, withdrawal ctx g = some withdraw → ¬ Taken s item withdraw) →
       t.openItems[item.id]? = some item) :
-    ∀ item ∈ itemList t.openItems, ∀ trigger, itemCondition? ctx item = some trigger → Accurate ctx t item trigger ∨ DoomedHere ctx t item := by
+    ∀ item ∈ itemList t.openItems, ∀ trigger, itemCondition? ctx item = some trigger → Accurate ctx t item trigger ∨ Excused ctx t item := by
   intro item inside trigger condition
   obtain ⟨old, spared⟩ := gone item inside
-  refine (held item old trigger condition).imp (fun accurate => accurate.reads scopes variables owners clock) fun doom => ?_
-  obtain ⟨key, source, queued, f, withdraw, stored, withdraws, taken⟩ := doom
+  refine (held item old trigger condition).imp (fun accurate => accurate.reads scopes variables owners clock) fun excused => ?_
+  rcases excused with ⟨key, source, queued, f, withdraw, stored, withdraws, taken⟩ | waits
+  case inr =>
+    exact .inr (waits.congr rfl rfl (fun root => by rw [calledRoot_same scopes]; exact root) fun _ queued => (popped _ queued).resolve_left nofun)
+  refine .inl ?_
   have named := formed.distinct.items _ _ stored
   have openF : f ∈ itemList s.openItems := mem_itemList.mpr ⟨_, stored⟩
   by_cases self : f.id = g.id
@@ -3085,16 +3118,16 @@ theorem fired_leaves {g : OpenItem} {fired : Fired} (formed : WellFormed ctx.pro
 /-- **`Hooks.evaluateTaken` keeps the lane's invariant**: a take's offer skips no item, so every condition is accurate or
 doomed after it. -/
 theorem taken_upkept (edge : ctx.program.options.conditionalRetrigger = .edge) {scope : ScopeOccurrenceId} {interrupted : Bool}
-    (kept : Upkept ctx (fun _ => False) (DoomedHere ctx) s) (formed : WellFormed ctx.program s)
+    (kept : Upkept ctx (fun _ => False) (Excused ctx) s) (formed : WellFormed ctx.program s)
     (ran : evaluateTaken ctx scope (s.writes.drop s.draft.offered) s = .ok (t, interrupted)) :
     Rekinds s t ∧ ∀ item ∈ itemList t.openItems, ∀ trigger, itemCondition? ctx item = some trigger →
-      Accurate ctx t item trigger ∨ DoomedHere ctx t item := by
+      Accurate ctx t item trigger ∨ Excused ctx t item := by
   unfold evaluateTaken at ran
   obtain ⟨⟨after, wrote⟩, offered, ran⟩ := Laws.ok_bind ran
   cases ran
   have moved := (offerBeside_settles edge (skip := fun _ => false) (fun _ _ => rfl) _ formed offered).2.1
   refine ⟨moved, fun item inside trigger condition => ?_⟩
-  have bare : Upkept ctx (fun item => (fun _ : OpenItem => false) item = true) (DoomedHere ctx) s :=
+  have bare : Upkept ctx (fun item => (fun _ : OpenItem => false) item = true) (Excused ctx) s :=
     ⟨kept.1, fun item inside trigger condition => (kept.2 item inside trigger condition).imp_right fun h => h.imp_right fun h => h.imp_left False.elim⟩
   exact (bare.offers edge (fun _ _ => rfl) formed offered (fun _ kind doom => doom.moved moved kind) item inside trigger condition).imp_right
     fun h => h.resolve_left (by simp)
@@ -3337,6 +3370,7 @@ structure Inert (ctx : Ctx) (g : ItemKey) (u t : State) : Prop where
   region : ∀ f ∈ itemList u.openItems, f.id ≠ g → ∀ withdraw, withdrawal ctx f = some withdraw → ∀ x ∈ itemList t.openItems,
     x ∈ itemList u.openItems → x.kind.view.conditional ≠ none → Taken u x withdraw → Taken t x withdraw
   queued : ∀ signal ∈ allSignals u, signal ∈ allSignals t
+  called : ∀ x ∈ itemList t.openItems, x ∈ itemList u.openItems → x.kind.view.conditional ≠ none → u.calledRoot x.scope = true → t.calledRoot x.scope = true
   keeps : ∀ item ∈ itemList u.openItems, item.id ≠ g → t.openItems[item.id]? = some item
   adds : ∀ item ∈ itemList t.openItems, item ∈ itemList u.openItems ∨ item.kind.view.conditional = none
 
@@ -3346,7 +3380,7 @@ theorem Inert.of_same {g : ItemKey} {u t : State} (scopes : t.scopeMap = u.scope
     (keeps : ∀ item ∈ itemList u.openItems, item.id ≠ g → t.openItems[item.id]? = some item)
     (adds : ∀ item ∈ itemList t.openItems, item ∈ itemList u.openItems ∨ item.kind.view.conditional = none) : Inert ctx g u t :=
   ⟨log, fun _ _ _ _ accurate => accurate.reads scopes variables owners clock,
-    fun _ _ _ _ _ _ _ _ _ taken => taken.congr scopes owners rfl rfl rfl, queued, keeps, adds⟩
+    fun _ _ _ _ _ _ _ _ _ taken => taken.congr scopes owners rfl rfl rfl, queued, fun _ _ _ _ root => by rw [calledRoot_same scopes]; exact root, keeps, adds⟩
 
 theorem Inert.refl (keyed : KeyedBy s.openItems) (g : ItemKey) : Inert ctx g s s :=
   .of_same rfl rfl rfl rfl ⟨rfl, rfl⟩ (fun _ inside => inside) (fun item inside _ => by
@@ -3366,6 +3400,10 @@ theorem Inert.trans {g : ItemKey} {u v : State} (one : Inert ctx g s u) (two : I
         (one.region f inF other withdraw kind x inU inS conditional taken)
     · exact absurd plain conditional
   queued signal inside := two.queued signal (one.queued signal inside)
+  called x inside inS conditional root := by
+    rcases two.adds x inside with inU | plain
+    · exact two.called x inside inU conditional (one.called x inU inS conditional root)
+    · exact absurd plain conditional
   keeps item inside other := two.keeps item (mem_itemList.mpr ⟨_, one.keeps item inside other⟩) other
   adds item inside := (two.adds item inside).elim (one.adds item) .inr
 
@@ -3500,13 +3538,13 @@ theorem Inert.opens (ready : Ready s) (g : ItemKey) {kind : OpenKind} (plain : k
 leaves every condition accurate or doomed by a firing still queued. `w` is the popped state, `g` closed or not; `u` cuts
 what `g` withdraws; `t` is inert behind it. -/
 theorem fired_settles {g : OpenItem} {fired : Fired} {p w u : State} (formed : WellFormed ctx.program s) (hosts : Hosts ctx s)
-    (held : ∀ item ∈ itemList s.openItems, ∀ trigger, itemCondition? ctx item = some trigger → Accurate ctx s item trigger ∨ DoomedHere ctx s item)
+    (held : ∀ item ∈ itemList s.openItems, ∀ trigger, itemCondition? ctx item = some trigger → Accurate ctx s item trigger ∨ Excused ctx s item)
     (openG : g ∈ itemList s.openItems) (whole : p.openItems = s.openItems)
     (scopesP : p.scopeMap = s.scopeMap) (ownersP : p.owners = s.owners) (variablesP : p.variables = s.variables) (clockP : p.logicalTimeMs = s.logicalTimeMs)
     (taken : ∀ signal ∈ allSignals s, signal = .fire g.id fired ∨ signal ∈ allSignals p)
     (formedP : WellFormed ctx.program p) (closed : w = p ∨ w = p.closeItem g.id)
     (withdrew : u = match withdrawal ctx g with | some withdraw => withdraw.withdrawFrom w | none => w) (inert : Inert ctx g.id u t) :
-    ∀ item ∈ itemList t.openItems, ∀ trigger, itemCondition? ctx item = some trigger → Accurate ctx t item trigger ∨ DoomedHere ctx t item := by
+    ∀ item ∈ itemList t.openItems, ∀ trigger, itemCondition? ctx item = some trigger → Accurate ctx t item trigger ∨ Excused ctx t item := by
   have openP : g ∈ itemList p.openItems := whole ▸ openG
   have formedW : WellFormed ctx.program w := by
     rcases closed with rfl | rfl
@@ -3579,7 +3617,8 @@ theorem fired_settles {g : OpenItem} {fired : Fired} {p w u : State} (formed : W
     · exact .inl (inert.reads item inside trigger inU accurate)
     · by_cases conditional : item.kind.view.conditional = none
       · exact .inl (.inl conditional)
-      obtain ⟨key, source, queued, f, withdraw, stored, withdraws, struck⟩ := doom
+      rcases doom with ⟨key, source, queued, f, withdraw, stored, withdraws, struck⟩ | waits
+      case inr => exact .inr (.inr (waits.congr rfl rfl (inert.called item inside inU conditional) fun _ => inert.queued _))
       have openF : f ∈ itemList u.openItems := mem_itemList.mpr ⟨_, stored⟩
       have named : f.id = key := by
         rcases cut.items key with none_ | same
@@ -3594,8 +3633,8 @@ theorem fired_settles {g : OpenItem} {fired : Fired} {p w u : State} (formed : W
         rw [same, atG] at atF
         obtain rfl := Option.some.inj atF
         exact (gone item inU).2 withdraw withdraws struckS
-      exact .inr ⟨key, source, inert.queued _ queued, f, withdraw, named ▸ inert.keeps f openF other, withdraws,
-        inert.region f openF other withdraw withdraws item inside inU conditional struck⟩
+      exact .inr (.inl ⟨key, source, inert.queued _ queued, f, withdraw, named ▸ inert.keeps f openF other, withdraws,
+        inert.region f openF other withdraw withdraws item inside inU conditional struck⟩)
   · exact .inl (.inl plain)
 
 theorem withdrawInside_wellFormed {program : Program} (formed : WellFormed program s) (scope : ScopeOccurrenceId) :
@@ -3753,7 +3792,7 @@ theorem Inert.clears (formed : WellFormed ctx.program s) (present : scope ∈ sc
       · obtain ⟨entry, -, named, under⟩ := (mem_nestedKeys_scopes keyed _ _).mp below
         obtain ⟨entry', member', named'⟩ := List.mem_map.mp there
         exact (mem_inside ..).mpr (.inr ((mem_nestedKeys_scopes formedC.distinct.scopesKeyed _ _).mpr ⟨entry', member', named', under⟩))
-  refine ⟨clears_log s scope, fun x inside trigger _ accurate => ?_, fun f _ _ withdraw _ x inside _ _ taken => ?_, fun signal inside => ?_, fun item inside _ => ?_,
+  refine ⟨clears_log s scope, fun x inside trigger _ accurate => ?_, fun f _ _ withdraw _ x inside _ _ taken => ?_, fun signal inside => ?_, fun x inside _ _ root => ?_, fun item inside _ => ?_,
     fun item inside => .inl (left.mpr (outside inside))⟩
   · obtain ⟨old, away⟩ := outside inside
     replace accurate := accurate.reads (t := s) cut.scopes.symm cut.variables.symm cut.owners.symm cut.clock.symm
@@ -3822,6 +3861,13 @@ theorem Inert.clears (formed : WellFormed ctx.program s) (present : scope ∈ sc
           rw [find?_record keyed member, find?_record formedC.distinct.scopesKeyed still]
         exact .inr ⟨by unfold State.calledRoot at uncalled ⊢; rw [same]; exact uncalled, host, by rw [same]; exact owns, hangs⟩
   · rw [allSignals_clearInside, ← cut.queued]; exact inside
+  · obtain ⟨old, away⟩ := outside inside
+    rw [calledRoot_same cut.scopes] at root
+    obtain ⟨entry, member, here⟩ := List.mem_map.mp (formed.owned.itemScopes x old)
+    have still := stands member fun strictly => away (here ▸ (inside_iff formed present _).mpr strictly.1)
+    rw [calledRoot_eq, ← here, find?_record keyed member] at root
+    rw [calledRoot_eq, ← here, find?_record formedC.distinct.scopesKeyed still]
+    exact root
   · obtain ⟨old, away⟩ := left.mp inside
     obtain ⟨key, at_⟩ := mem_itemList.mp ((cleared.items item).mpr ⟨old, .inl fun within => away ((inside_iff formed present _).mpr within)⟩)
     obtain rfl := formedC.distinct.items _ _ at_
@@ -4202,12 +4248,12 @@ theorem trigger_left {hooks : SubscriptionsHooks} (stand : Stands hooks ctx) {g 
 an input's own, leaves every condition accurate or doomed by a firing still queued. -/
 theorem trigger_settles {hooks : SubscriptionsHooks} (stand : Stands hooks ctx) {g : OpenItem} {fired : Fired} {p : State}
     (formed : WellFormed ctx.program s) (hosts : Hosts ctx s)
-    (held : ∀ item ∈ itemList s.openItems, ∀ trigger, itemCondition? ctx item = some trigger → Accurate ctx s item trigger ∨ DoomedHere ctx s item)
+    (held : ∀ item ∈ itemList s.openItems, ∀ trigger, itemCondition? ctx item = some trigger → Accurate ctx s item trigger ∨ Excused ctx s item)
     (openG : g ∈ itemList s.openItems) (whole : p.openItems = s.openItems)
     (scopes : p.scopeMap = s.scopeMap) (owners : p.owners = s.owners) (variables : p.variables = s.variables)
     (clock : p.logicalTimeMs = s.logicalTimeMs) (popped : ∀ signal ∈ allSignals s, signal = .fire g.id fired ∨ signal ∈ allSignals p)
     (formedP : WellFormed ctx.program p) (ran : trigger hooks ctx g fired p = .ok t) :
-    ∀ item ∈ itemList t.openItems, ∀ trigger, itemCondition? ctx item = some trigger → Accurate ctx t item trigger ∨ DoomedHere ctx t item := by
+    ∀ item ∈ itemList t.openItems, ∀ trigger, itemCondition? ctx item = some trigger → Accurate ctx t item trigger ∨ Excused ctx t item := by
   have openP : g ∈ itemList p.openItems := whole ▸ openG
   rcases trigger_left stand formedP openP ran with ⟨q, queued, ⟨w, u, closed, withdrew, inert⟩, -, -⟩ | ⟨scheduled, inertAt⟩
   · rcases queued with rfl | ⟨scope, writes, writer, rfl⟩
@@ -4218,7 +4264,7 @@ theorem trigger_settles {hooks : SubscriptionsHooks} (stand : Stands hooks ctx) 
         (Proofs.Step.queueWrite_wellFormed formedP scope writes writer) closed withdrew inert
   · intro item inside trigger condition
     rcases (inertAt g.id).adds item inside with inP | plain
-    · rcases held item (whole ▸ inP) trigger condition with accurate | ⟨key, write, queued, f, withdraw, stored, withdraws, struck⟩
+    · rcases held item (whole ▸ inP) trigger condition with accurate | ⟨key, write, queued, f, withdraw, stored, withdraws, struck⟩ | waits
       · exact .inl ((inertAt g.id).reads item inside trigger inP (accurate.reads scopes variables owners clock))
       · by_cases conditional : item.kind.view.conditional = none
         · exact .inl (.inl conditional)
@@ -4231,8 +4277,12 @@ theorem trigger_settles {hooks : SubscriptionsHooks} (stand : Stands hooks ctx) 
           split at this <;> simp_all
         have still : Signal.fire key (.condition write) ∈ allSignals p := (popped _ queued).resolve_left fun same => by
           cases (Signal.fire.inj same).2; cases scheduled
-        exact .inr ⟨key, write, (inertAt away).queued _ still, f, withdraw, named ▸ (inertAt away).keeps f openF other, withdraws,
-          (inertAt away).region f openF other withdraw withdraws item inside inP conditional (struck.congr scopes owners rfl rfl rfl)⟩
+        exact .inr (.inl ⟨key, write, (inertAt away).queued _ still, f, withdraw, named ▸ (inertAt away).keeps f openF other, withdraws,
+          (inertAt away).region f openF other withdraw withdraws item inside inP conditional (struck.congr scopes owners rfl rfl rfl)⟩)
+      · by_cases conditional : item.kind.view.conditional = none
+        · exact .inl (.inl conditional)
+        exact .inr (.inr (waits.congr rfl rfl (fun root => (inertAt g.id).called item inside inP conditional (by rw [calledRoot_same scopes]; exact root))
+          fun _ queued => (inertAt g.id).queued _ ((popped _ queued).resolve_left nofun)))
     · exact .inl (.inl plain)
 
 /-- The registered hook that stands a job opens one, and nothing else (`Feature.Flow.standBefore`). -/
@@ -4253,17 +4303,17 @@ theorem stands_flow {hooks : SubscriptionsHooks} (flow : hooks.standBefore = Fea
 
 /-! ### The whole unit: `Step.fireItem` -/
 
-/-- Every condition is accurate or doomed. -/
+/-- Every condition is accurate, doomed or not started: the invariant between units. -/
 def Settled (ctx : Ctx) (s : State) : Prop :=
-  ∀ item ∈ itemList s.openItems, ∀ trigger, itemCondition? ctx item = some trigger → Accurate ctx s item trigger ∨ DoomedHere ctx s item
+  ∀ item ∈ itemList s.openItems, ∀ trigger, itemCondition? ctx item = some trigger → Accurate ctx s item trigger ∨ Excused ctx s item
 
 theorem Settled.upkept {awaits : OpenItem → Prop} (settled : Settled ctx s) (bound : s.draft.offered ≤ s.writes.length) :
-    Upkept ctx awaits (DoomedHere ctx) s :=
+    Upkept ctx awaits (Excused ctx) s :=
   ⟨bound, fun item inside trigger condition => (settled item inside trigger condition).imp_right fun doom => .inr (.inr doom)⟩
 
 /-- A change of nothing a condition, an offer or a firing reads keeps the lane's invariant. -/
-theorem Upkept.same {awaits : OpenItem → Prop} (kept : Upkept ctx awaits (DoomedHere ctx) s) (same : Rekinds s t)
-    (items : t.openItems = s.openItems) : Upkept ctx awaits (DoomedHere ctx) t := by
+theorem Upkept.same {awaits : OpenItem → Prop} (kept : Upkept ctx awaits (Excused ctx) s) (same : Rekinds s t)
+    (items : t.openItems = s.openItems) : Upkept ctx awaits (Excused ctx) t := by
   refine ⟨by rw [same.writes, same.offered]; exact kept.1, fun item inside trigger condition => ?_⟩
   rcases kept.2 item (items ▸ inside) trigger condition with accurate | ⟨write, waits, to⟩ | awaited | doom
   · exact .inl (accurate.reads same.scopes same.variables same.owners same.clock)
@@ -4271,15 +4321,15 @@ theorem Upkept.same {awaits : OpenItem → Prop} (kept : Upkept ctx awaits (Doom
   · exact .inr (.inr (.inl awaited))
   · exact .inr (.inr (.inr (doom.moved same item.kind)))
 
-theorem Upkept.signal {awaits : OpenItem → Prop} (kept : Upkept ctx awaits (DoomedHere ctx) s) (signal : Signal) :
-    Upkept ctx awaits (DoomedHere ctx) (s.signal signal) :=
+theorem Upkept.signal {awaits : OpenItem → Prop} (kept : Upkept ctx awaits (Excused ctx) s) (signal : Signal) :
+    Upkept ctx awaits (Excused ctx) (s.signal signal) :=
   kept.same (signal_rekinds s signal) (by rw [signal_eq])
 
 /-- **`Hooks.writeOutputs` of Data in the lane**: whatever it writes and offers, it owes every condition that reads it. -/
 theorem writeOutputs_upkept (plain : Unfiltered ctx) {awaits : OpenItem → Prop} {scope : ScopeOccurrenceId} {writes : List (String × Value)}
     {writer : Writer} (offered : writer.offered = true) (stands : writer.rule = .own → ∃ entry ∈ s.scopes, entry.id = scope)
-    (formed : WellFormed ctx.program s) (kept : Upkept ctx awaits (DoomedHere ctx) s)
-    (ran : Feature.Data.writeOutputs ctx scope writes writer s = .ok t) : Upkept ctx awaits (DoomedHere ctx) t := by
+    (formed : WellFormed ctx.program s) (kept : Upkept ctx awaits (Excused ctx) s)
+    (ran : Feature.Data.writeOutputs ctx scope writes writer s = .ok t) : Upkept ctx awaits (Excused ctx) t := by
   have ops := Proofs.Step.dataOps Proofs.State.operations Proofs.State.stateFacts ctx.program
   induction writes generalizing s with
   | nil => unfold Feature.Data.writeOutputs at ran; cases ran; exact kept
@@ -4293,7 +4343,7 @@ theorem writeOutputs_upkept (plain : Unfiltered ctx) {awaits : OpenItem → Prop
     obtain ⟨formedM, scopes, -, -⟩ := Laws.Data.writeOutputs_keeps ops formed stands single
     refine next (fun own => scopes ▸ stands own) formedM ?_ ran
     obtain ⟨target, noted, ⟨-, note⟩, rfl⟩ := Laws.Data.write_noted wrote
-    have first : WellFormed ctx.program noted ∧ Upkept ctx awaits (DoomedHere ctx) noted := by
+    have first : WellFormed ctx.program noted ∧ Upkept ctx awaits (Excused ctx) noted := by
       cases note with
       | recorded facts =>
         refine ⟨recordWrites_wellFormed formed facts, kept.same ?_ (by rw [recordWrites_eq])⟩
@@ -4306,9 +4356,10 @@ theorem writeOutputs_upkept (plain : Unfiltered ctx) {awaits : OpenItem → Prop
     rw [offered, show noted.setVariableAs true target binding.1 binding.2 = noted.setVariable target binding.1 binding.2 from rfl]
     refine first.2.wrote first.1 plain (setVariable_wrote noted target binding.1 binding.2) (by rw [setVariable_eq]) (by rw [setVariable_eq])
       fun item doom => ?_
-    obtain ⟨key, write, queued, f, withdraw, stored, withdraws, taken⟩ := doom
     rw [setVariable_eq]
-    exact ⟨key, write, queued, f, withdraw, stored, withdraws, taken.congr rfl rfl rfl rfl rfl⟩
+    rcases doom with ⟨key, write, queued, f, withdraw, stored, withdraws, taken⟩ | waits
+    · exact .inl ⟨key, write, queued, f, withdraw, stored, withdraws, taken.congr rfl rfl rfl rfl rfl⟩
+    · exact .inr (waits.congr rfl rfl (fun root => by rw [calledRoot_same rfl]; exact root) fun _ => id)
 
 /-- An Activity's own item withdraws nothing when it fires: it stands at no boundary, arm or start. -/
 theorem withdrawal_activity {g : OpenItem} (formed : WellFormed ctx.program s) (openG : g ∈ itemList s.openItems)
@@ -4348,7 +4399,7 @@ theorem triggerActivity_upkept (plain : Unfiltered ctx) {hooks : Feature.Work.Wo
     {g : OpenItem} {fired : Fired} (formed : WellFormed ctx.program s) (hosts : Hosts ctx s) (settled : Settled ctx s)
     (bound : s.draft.offered ≤ s.writes.length) (openG : g ∈ itemList s.openItems) (kind : withdrawal ctx g = none)
     (ran : Feature.Work.triggerActivity hooks Feature.Data.writeOutputs ctx header payload g fired s = .ok t) :
-    Upkept ctx (fun _ => False) (DoomedHere ctx) t := by
+    Upkept ctx (fun _ => False) (Excused ctx) t := by
   unfold Feature.Work.triggerActivity at ran
   split at ran
   · split at ran
@@ -4364,7 +4415,7 @@ theorem triggerActivity_upkept (plain : Unfiltered ctx) {hooks : Feature.Work.Wo
     · cases ran
   · cases ran
   · cases ran
-  have kept : Upkept ctx (fun _ => False) (DoomedHere ctx) s := settled.upkept bound
+  have kept : Upkept ctx (fun _ => False) (Excused ctx) s := settled.upkept bound
   simp only [bind, Except.bind] at ran
   repeat' split at ran
   all_goals cases ran
@@ -4411,7 +4462,7 @@ theorem fireItem_upkept (plain : Unfiltered ctx) {hooks : Hooks} {subscriptions 
     (openG : g ∈ itemList s.openItems)
     (popped : p = s ∨ (∃ write, fired = .condition write ∨ ∃ firing, fired = .signal firing) ∧ Rekinds p s ∧ p.openItems = s.openItems ∧
       WellFormed ctx.program p ∧ ∀ signal ∈ allSignals s, signal = .fire g.id fired ∨ signal ∈ allSignals p)
-    (ran : Step.fireItem hooks ctx g fired p = .ok t) : Upkept ctx (fun _ => False) (DoomedHere ctx) t := by
+    (ran : Step.fireItem hooks ctx g fired p = .ok t) : Upkept ctx (fun _ => False) (Excused ctx) t := by
   have reading : Logged s p ∧ p.openItems = s.openItems ∧ p.scopeMap = s.scopeMap ∧ p.owners = s.owners ∧ p.variables = s.variables ∧
       p.logicalTimeMs = s.logicalTimeMs ∧ WellFormed ctx.program p ∧ ∀ signal ∈ allSignals s, signal = .fire g.id fired ∨ signal ∈ allSignals p := by
     rcases popped with rfl | ⟨-, same, items, formedP, queued⟩
@@ -4586,6 +4637,11 @@ theorem compact_moves (ran : compactSpec schedule start log s = .ok t) (counted 
   · obtain ⟨entry, member, rfl⟩ := List.mem_map.mp stands
     exact parent_standing rooted member (by rw [ScopeOccurrence.parent_eq]; exact link)
 
+/-- A closure that has settled queues nothing, so what a commit finds is accurate. -/
+theorem Settled.quiet (settled : Settled ctx s) (quiet : allSignals s = []) :
+    ∀ item ∈ itemList s.openItems, ∀ trigger, itemCondition? ctx item = some trigger → Accurate ctx s item trigger :=
+  fun item inside trigger condition => (settled item inside trigger condition).resolve_right (Excused.quiet quiet)
+
 /-- **A commit keeps every condition accurate.** `once` is what `Sole.lean` proves of every reached state; no variable is transient,
 which admission refuses, so the commit drops none. -/
 theorem commit_accurate {after : State} (formed : WellFormed ctx.program s) (counted : CountersFrom start s)
@@ -4743,3 +4799,5 @@ end K5bAccuracy
 #print axioms K5bAccuracy.Moves.home
 #print axioms K5bAccuracy.compact_moves
 #print axioms K5bAccuracy.commit_accurate
+#print axioms K5bAccuracy.Settled.quiet
+#print axioms K5bAccuracy.Excused.moved
