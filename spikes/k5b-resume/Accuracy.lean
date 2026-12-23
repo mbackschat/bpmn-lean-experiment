@@ -1127,11 +1127,12 @@ structure Rekinds (s t : State) : Prop where
   clock : t.logicalTimeMs = s.logicalTimeMs
   writes : t.writes = s.writes
   offered : t.draft.offered = s.draft.offered
+  queued : ∀ signal ∈ allSignals s, signal ∈ allSignals t
   items : ∀ id : ItemKey, ∃ kind : OpenItem → OpenKind,
     t.openItems[id]? = (s.openItems[id]?).map fun (item : OpenItem) => { item with kind := kind item }
 
 theorem Rekinds.refl (s : State) : Rekinds s s :=
-  ⟨rfl, rfl, rfl, rfl, rfl, rfl, fun id => ⟨(·.kind), by cases s.openItems[id]? <;> rfl⟩⟩
+  ⟨rfl, rfl, rfl, rfl, rfl, rfl, fun _ inside => inside, fun id => ⟨(·.kind), by cases s.openItems[id]? <;> rfl⟩⟩
 
 theorem Rekinds.trans {u : State} (one : Rekinds s t) (two : Rekinds t u) : Rekinds s u where
   scopes := two.scopes.trans one.scopes
@@ -1140,6 +1141,7 @@ theorem Rekinds.trans {u : State} (one : Rekinds s t) (two : Rekinds t u) : Reki
   clock := two.clock.trans one.clock
   writes := two.writes.trans one.writes
   offered := two.offered.trans one.offered
+  queued := fun signal inside => two.queued signal (one.queued signal inside)
   items := fun id => by
     obtain ⟨first, a⟩ := one.items id
     obtain ⟨second, b⟩ := two.items id
@@ -1148,7 +1150,7 @@ theorem Rekinds.trans {u : State} (one : Rekinds s t) (two : Rekinds t u) : Reki
 
 theorem rekind_rekinds (s : State) (id : ItemKey) (kind : OpenKind) : Rekinds s (s.rekindItem id kind) := by
   rw [rekindItem_eq]
-  refine ⟨rfl, rfl, rfl, rfl, rfl, rfl, fun k => ⟨fun item => if compare id k = .eq then kind else item.kind, ?_⟩⟩
+  refine ⟨rfl, rfl, rfl, rfl, rfl, rfl, fun _ inside => inside, fun k => ⟨fun item => if compare id k = .eq then kind else item.kind, ?_⟩⟩
   dsimp only
   rw [Std.ExtTreeMap.getElem?_modify]
   split
@@ -1180,7 +1182,7 @@ theorem evaluations_rekinds : ∀ (pairs : List (OpenItem × ConditionTrigger)) 
 theorem fired_rekinds (s : State) (write : Option WriteEvent) (facts : List DroppedFact) (items : List OpenItem) :
     Rekinds s (fireAll write items (s.recordDropped facts)) := by
   have start : Rekinds s (s.recordDropped facts) := by
-    rw [recordDropped_eq]; exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, fun id => ⟨(·.kind), by cases s.openItems[id]? <;> rfl⟩⟩
+    rw [recordDropped_eq]; exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, fun _ inside => inside, fun id => ⟨(·.kind), by cases s.openItems[id]? <;> rfl⟩⟩
   unfold fireAll
   generalize s.recordDropped facts = u at start
   induction items generalizing u with
@@ -1188,7 +1190,7 @@ theorem fired_rekinds (s : State) (write : Option WriteEvent) (facts : List Drop
   | cons item rest next =>
     refine next _ (start.trans ?_)
     dsimp only
-    rw [signal_eq]; exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, fun id => ⟨(·.kind), by cases u.openItems[id]? <;> rfl⟩⟩
+    rw [signal_eq]; exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, fun _ inside => (allSignals_append u _).symm ▸ List.mem_append_left _ inside, fun id => ⟨(·.kind), by cases u.openItems[id]? <;> rfl⟩⟩
 
 /-- Which writes an item is offered reads no item's kind. -/
 theorem Rekinds.offers (same : Rekinds s t) (write : WriteEvent) {item : OpenItem} {trigger : ConditionTrigger} (kind : OpenKind)
@@ -2513,6 +2515,50 @@ theorem taken_iff (formed : WellFormed program s) {item : OpenItem} (stored : s.
           simp only [Std.ExtTreeMap.getElem?_filter', stored]
           exact Option.filter_eq_some_iff.mpr ⟨rfl, by simpa using hangs⟩
 
+/-- Firing the item under `key` withdraws `item`: the reading `Doomed` takes between units. -/
+def Removes (ctx : Ctx) (s : State) (key : ItemKey) (item : OpenItem) : Prop :=
+  ∃ f withdraw, s.openItems[key]? = some f ∧ withdrawal ctx f = some withdraw ∧ Taken s item withdraw
+
+/-- `Doomed` inside a unit: the firing may stand in the running batch. -/
+def DoomedHere (ctx : Ctx) (s : State) (item : OpenItem) : Prop :=
+  ∃ key fired, Signal.fire key fired ∈ allSignals s ∧ Removes ctx s key item
+
+/-- Between units, whose batch is empty, it is `Doomed`. -/
+theorem DoomedHere.between {item : OpenItem} (quiet : s.batchSignals = []) (doom : DoomedHere ctx s item) :
+    Doomed s (Removes ctx s) item := by
+  obtain ⟨key, fired, queued, removes⟩ := doom
+  rw [allSignals, quiet, List.append_nil] at queued
+  obtain ⟨unit, found⟩ := mem_values.mp queued
+  exact ⟨unit, key, fired, found, removes⟩
+
+/-- A withdrawal's region is read off the scope occurrences, their owners and the item's place. -/
+theorem Taken.congr {item after : OpenItem} (scopes : t.scopeMap = s.scopeMap) (owners : t.owners = s.owners)
+    (id : after.id = item.id) (scope : after.scope = item.scope) (hangs : after.attachedTo = item.attachedTo) {withdraw : Withdrawal}
+    (taken : Taken s item withdraw) : Taken t after withdraw := by
+  have owned : ∀ host, t.ownedBy host = s.ownedBy host := fun host => by unfold State.ownedBy; rw [owners, scopes]
+  have found : ∀ x, t.scopeOf? x = s.scopeOf? x := fun x => by unfold State.scopeOf?; rw [scopes]
+  cases withdraw with
+  | host host => simpa only [Taken, id, scope, hangs, owned, inside_congr scopes] using taken
+  | arms gateway => simpa only [Taken, hangs] using taken
+  | inside region => simpa only [Taken, scope, hangs, found, calledRoot_eq, inside_congr scopes] using taken
+
+/-- **An evaluation leaves a doomed item doomed**: the premise `still` of the stages. -/
+theorem DoomedHere.moved (same : Rekinds s t) {item : OpenItem} (doom : DoomedHere ctx s item) (kind : OpenKind) :
+    DoomedHere ctx t { item with kind } := by
+  obtain ⟨key, fired, queued, f, withdraw, stored, withdraws, taken⟩ := doom
+  obtain ⟨moved, at_⟩ := same.items key
+  rw [stored, Option.map_some] at at_
+  exact ⟨key, fired, same.queued _ queued, { f with kind := moved f }, withdraw, at_, withdraws, taken.congr same.scopes same.owners rfl rfl rfl⟩
+
+/-- **What an interrupted begin opened is doomed**, where the firing that interrupts it is queued. -/
+theorem DoomedHere.of_interrupted {host : Occurrence} {opened : Option ScopeOccurrenceId} {f item : OpenItem} {fired : Fired}
+    (formed : WellFormed program s) (stands : host ∈ s.occurrences) (entered : ∀ scope, opened = some scope → EnteredFor s host scope)
+    (queued : Signal.fire f.id fired ∈ allSignals s) (standing : s.openItems[f.id]? = some f)
+    (outside : opensItem host opened f = false) (interrupts_ : interrupts ctx s host opened f = true)
+    (stored : s.openItems[item.id]? = some item) (opens : opensItem host opened item = true) : DoomedHere ctx s item := by
+  obtain ⟨withdraw, withdraws, gone⟩ := interrupted_struck formed stands entered outside interrupts_ stored opens
+  exact ⟨f.id, fired, queued, f, withdraw, standing, withdraws, (taken_iff formed stored withdraw).mp gone⟩
+
 end K5bAccuracy
 
 #print axioms K5bAccuracy.offer_accurate
@@ -2548,3 +2594,6 @@ end K5bAccuracy
 #print axioms K5bAccuracy.starts_apart
 #print axioms K5bAccuracy.EnteredFor.of_entered
 #print axioms K5bAccuracy.taken_iff
+#print axioms K5bAccuracy.DoomedHere.between
+#print axioms K5bAccuracy.DoomedHere.moved
+#print axioms K5bAccuracy.DoomedHere.of_interrupted
