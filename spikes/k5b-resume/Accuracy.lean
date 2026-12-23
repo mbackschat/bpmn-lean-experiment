@@ -2922,12 +2922,14 @@ theorem withdrawal_of {f : OpenItem} {withdraw : Withdrawal} (kind : withdrawal 
 
 /-- **A firing covers the firings it withdraws**: where `g` withdraws `f`, it withdraws whatever `f` would have. So no item is
 left doomed by a firing whose item is gone. The premises are facts of the program: an occurrence that carries boundaries or
-arms has no item `x` of its own (`bare`), none carries both (`unmixed`), and one owns at most one scope occurrence (`sole`). -/
+arms has no item `x` of its own (`bare`), none carries both (`unmixed`), and the owner of a scope occurrence an Event
+Sub-Process start stands in, a Sub-Process, owns no other (`sole`): a Call may own two, its frame and its called root. -/
 theorem Taken.covers {f g x : OpenItem} {vf vg : Withdrawal} (formed : WellFormed ctx.program s)
     (openF : f ∈ itemList s.openItems) (openG : g ∈ itemList s.openItems) (openX : x ∈ itemList s.openItems)
     (kindF : withdrawal ctx f = some vf) (kindG : withdrawal ctx g = some vg)
     (bare : ∀ o, f.attachedTo = some o → x.id.occurrence ≠ o) (unmixed : ∀ o, vg = .arms o → vf ≠ .host o)
-    (sole : ∀ o, ∀ a ∈ s.ownedBy o, ∀ b ∈ s.ownedBy o, a = b)
+    (sole : ∀ scope, vg = .inside scope → s.calledRoot scope = false → ∀ o, (s.scopeOf? scope).bind (·.occurrence) = some o →
+      ∀ entry ∈ s.ownedBy o, entry.id = scope)
     (struck : Taken s f vg) (taken : Taken s x vf) : Taken s x vg := by
   have keyed := formed.distinct.scopesKeyed
   have hung : ∀ {item : OpenItem} {o}, item ∈ itemList s.openItems → item.attachedTo = some o →
@@ -3012,9 +3014,7 @@ theorem Taken.covers {f g x : OpenItem} {vf vg : Withdrawal} (formed : WellForme
         rcases taken with own | onX | ⟨entry, owned, below⟩
         · exact absurd own (bare _ onF)
         · exact .inr ⟨uncalled, _, owns, onX⟩
-        · obtain ⟨top, ownedTop, named⟩ := owner owns
-          obtain rfl := sole _ entry owned top ownedTop
-          exact .inl (named ▸ below)
+        · exact .inl (sole _ rfl uncalled _ owns entry owned ▸ below)
       · obtain rfl := Option.some.inj (onF.symm.trans hangs)
         exact .inr ⟨uncalled, _, owns, taken⟩
       · rw [onF] at hangs; cases hangs
@@ -3026,8 +3026,10 @@ structure Hosts (ctx : Ctx) (s : State) : Prop where
     x.id.occurrence ≠ o
   /-- No occurrence carries both: an Activity carries boundaries, an Event-Based Gateway arms. -/
   unmixed : ∀ f ∈ itemList s.openItems, ∀ g ∈ itemList s.openItems, ∀ o, withdrawal ctx f = some (.host o) → withdrawal ctx g ≠ some (.arms o)
-  /-- An occurrence owns at most one scope occurrence. -/
-  sole : ∀ o, ∀ a ∈ s.ownedBy o, ∀ b ∈ s.ownedBy o, a = b
+  /-- The owner of a scope occurrence an interrupting Event Sub-Process start stands in owns no other: it is a Sub-Process's
+  occurrence. A Call may own two, its frame under `LocalValues.activityLocals` and its called root. -/
+  sole : ∀ g ∈ itemList s.openItems, ∀ scope, withdrawal ctx g = some (.inside scope) → s.calledRoot scope = false →
+    ∀ o, (s.scopeOf? scope).bind (·.occurrence) = some o → ∀ entry ∈ s.ownedBy o, entry.id = scope
 
 /-- **What a firing leaves.** Between two units every condition is accurate or doomed. The firing of `g`, popped, removes what
 it withdraws at once (`gone`) and no other item but its own (`stays`); then every condition left is accurate or doomed by a
@@ -3056,7 +3058,8 @@ theorem fired_leaves {g : OpenItem} {fired : Fired} (formed : WellFormed ctx.pro
   have kept : ∀ vg, withdrawal ctx g = some vg → ¬ Taken s f vg := fun vg kindG struck =>
     spared vg kindG (struck.covers formed openF openG old withdraws kindG
       (fun o hangs => hosts.bare f openF item old (by rw [condition]; rfl) o hangs)
-      (fun o is isF => hosts.unmixed f openF g openG o (isF ▸ withdraws) (is ▸ kindG)) hosts.sole taken)
+      (fun o is isF => hosts.unmixed f openF g openG o (isF ▸ withdraws) (is ▸ kindG))
+      (fun scope is => hosts.sole g openG scope (is ▸ kindG)) taken)
   refine ⟨f.id, source, (popped _ (named ▸ queued)).resolve_left fun same => self ?_, f, withdraw, stays f openF self kept, withdraws,
     taken.congr scopes owners rfl rfl rfl⟩
   exact (Signal.fire.inj same).1
