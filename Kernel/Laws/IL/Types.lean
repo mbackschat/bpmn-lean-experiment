@@ -101,6 +101,14 @@ theorem catch?_catch {payload : EventPayload} {subscription : Subscription} (rol
 def ThrowsAt (program : Program) (id : ElementId) (thrown : Throw) : Prop :=
   ((program.element? id).bind (·.event?)).bind (·.2.throw?) = some thrown
 
+theorem ThrowsAt.event {program : Program} {id : ElementId} {thrown : Throw} (throws : ThrowsAt program id thrown) :
+    ∃ element header payload, program.element? id = some element ∧ element.event? = some (header, payload) ∧
+      payload.throw? = some thrown := by
+  unfold ThrowsAt at throws
+  obtain ⟨⟨header, payload⟩, event, throws⟩ := Option.bind_eq_some_iff.mp throws
+  obtain ⟨element, found, event⟩ := Option.bind_eq_some_iff.mp event
+  exact ⟨element, header, payload, found, event, throws⟩
+
 theorem ThrowsAt.of_event {program : Program} {id : ElementId} {header : Header} {payload : EventPayload} {thrown : Throw}
     (event : (program.element? id).bind (·.event?) = some (header, payload)) (throws : payload.throw? = some thrown) :
     ThrowsAt program id thrown := by

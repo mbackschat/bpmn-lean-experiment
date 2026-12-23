@@ -219,3 +219,11 @@ The invariant is `AccurateBeside`: every open Conditional item records the value
 | Two enabled units never change one item: they write no common name. Admission refuses such models (`flow.concurrentWrite`), but that two running units are such a pair is a separateness fact (`Bridge.bridge_footprint` asks for two `Sound` witnesses) | Q4 |
 
 **The invariant rests on what admission refuses today.** Only a Message start writes outward at its begin. Execution and task listeners, an Error's or Escalation's code variable and installed Signal data would write there too, and a parallel loop queues several such begins in one batch, so two batches could stand while an item is stale. All are refused now; admitting one of them (#383 for listeners) has to extend the invariant first.
+
+## Obligations the review of S1 leaves to Q3
+
+The external review cleared the public statements on 2026-12-23 (`8d6d70a10`) and left these, each with a program of its own.
+
+- **A queued firing beside its host's end is allowed; an end that can overtake it is not.** A loop of no items whose boundary is true on entry queues the firing and then its own completion in one step, both under one parent, so every schedule runs them in that order. An invariant that no step queues both would be false. What Q3 may use is that no independently selectable end of the host, a group root, can run before the firing, after a batch began to drain included.
+- **From a pending firing to its writer.** The third clause of `Laws.Flow.Apart` (`FinishDisarms`) speaks of names a loop's completion may write. Nothing yet connects a firing queued at a reached state to the step that wrote and to that clause's `WriteWakes`: an offer evaluates an edge even for a write of another name, and several writes may land before one offer, so the item's last evaluation and the writes since it have to be accounted for.
+- **`GeneralAgrees` asks for more than the public statement**: it also speaks of runs that mix both offers, as premise and as target. No example separates the two.

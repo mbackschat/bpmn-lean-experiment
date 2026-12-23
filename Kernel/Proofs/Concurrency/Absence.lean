@@ -2,14 +2,15 @@ module
 
 public import Kernel.Proofs.Step
 public import Kernel.Proofs.Compensation.Registered
-import all Kernel.Feature.Compensation
-import all Kernel.Laws.IL.Types
 
-/-! Stage one, first stop: a program that begins no compensation reaches, under every allowed schedule, only states with
-no compensation run and no queued compensation or Cancel raise. -/
+/-! # Proofs: a program that begins no compensation never holds one
+
+A program whose elements compensate nothing and whose profile compensates no Error exit (`Plain`) reaches, under every
+schedule, only states with no compensation run and no queued compensation or Cancel raise (`Free`): K5b's stage one
+speaks of those programs (`Laws.AdmissionRegistry.StageOne`). -/
 
 @[expose] public section
-namespace K5bAbsence
+namespace Kernel.Proofs.Concurrency.Absence
 open Kernel Kernel.Proofs.Frame
 open Kernel.Laws.State (WellFormed allSignals)
 open Kernel.Laws.Step (triggersOf)
@@ -28,10 +29,8 @@ theorem plain_of (none_ : ∀ element ∈ program.elements, ¬ Laws.Flow.Compens
     (exits : program.options.errorExitCompensation ≠ .compensatesContained) : Plain program := by
   have thrown : ∀ id thrown, Laws.IL.ThrowsAt program id thrown → ∃ element ∈ program.elements, Laws.Flow.Thrown element thrown := by
     intro id thrown throws
-    unfold Laws.IL.ThrowsAt at throws
-    obtain ⟨⟨header, payload⟩, event, throws⟩ := Option.bind_eq_some_iff.mp throws
-    obtain ⟨element, found, event⟩ := Option.bind_eq_some_iff.mp event
-    exact ⟨element, Laws.IL.element?_mem found, header, payload, event, throws⟩
+    obtain ⟨element, header, payload, found, event⟩ := throws.event
+    exact ⟨element, Laws.IL.element?_mem found, header, payload, event⟩
   refine ⟨fun id record throws => ?_, fun id throws => ?_, exits⟩
   · obtain ⟨element, member, throws⟩ := thrown id _ throws
     exact none_ element member (.inl ⟨_, throws, .inl ⟨record, rfl⟩⟩)
@@ -188,20 +187,20 @@ theorem absent_compensationKeeps (wf : Proofs.Step.CompensationKeeps WellFormed)
     rw [(queueHolds.2 plain).queued] at inside; cases inside
   handlerCompleted ctx occurrence state after holds stands ran := by
     refine ⟨wf.handlerCompleted ctx occurrence state after holds.1 stands ran, fun plain => ?_⟩
-    unfold Feature.Compensation.handlerCompleted at ran
-    split at ran
-    · cases ran
-    · rw [no_holder holds.1 (holds.2 plain)] at ran; cases ran
+    obtain ⟨_, held, _⟩ := Laws.Compensation.handlerCompleted_spec ran
+    rw [no_holder holds.1 (holds.2 plain)] at held; cases held
   ready ctx scope trigger ordinal state after holds stands popped ran := by
     obtain ⟨queue, unit, queueHolds, rest⟩ := popped
     refine ⟨wf.ready ctx scope trigger ordinal state after holds.1 stands ⟨queue, unit, queueHolds.1, rest⟩ ran, fun plain => ?_⟩
-    unfold Feature.Compensation.ready at ran
-    rw [no_run (holds.2 plain)] at ran; cases ran
+    rcases Laws.Compensation.ready_spec ran with ⟨_, found, _⟩ | ⟨_, _, _, joined, _⟩
+    · rw [(holds.2 plain).runs] at found; cases found
+    · have found := joined.found
+      rw [(holds.2 plain).runs] at found; cases found
   handlerEnded ctx occurrence state after holds stands ran := by
     refine ⟨wf.handlerEnded ctx occurrence state after holds.1 stands ran, fun plain => ?_⟩
-    unfold Feature.Compensation.handlerEnded at ran
-    rw [Laws.State.held_any holds.1.holders, (holds.2 plain).runs] at ran
-    cases ran; exact holds.2 plain
+    rcases Laws.Compensation.handlerEnded_spec ran with ⟨held, _⟩ | ⟨_, rfl⟩
+    · rw [Laws.State.held_any holds.1.holders, (holds.2 plain).runs] at held; cases held
+    · exact holds.2 plain
 
 theorem absent_contract : Laws.Step.HookContract Registry.hooks Proofs.Step.registeredWrites Held :=
   Proofs.Step.registered_contract_of
@@ -260,8 +259,4 @@ theorem reaches_absent {ctx : Ctx} {d d' : Option UnitKey} {log log' : Step.RunL
   Proofs.Concurrency.reaches_carries absent_contract absent_phases.toClosurePhases Proofs.State.stateFacts absent_complete
     Proofs.Step.registered_framing (fun _ _ held => held.1) reach holds between
 
-end K5bAbsence
-
-#print axioms K5bAbsence.plain_of
-#print axioms K5bAbsence.step_absent
-#print axioms K5bAbsence.reaches_absent
+end Kernel.Proofs.Concurrency.Absence
