@@ -1,6 +1,7 @@
 module
 
 public import Kernel.Laws.Subscriptions
+public import Kernel.Feature.Data
 public import Kernel.Laws.Step.Order
 public import Kernel.Laws.Step.Ran
 public import Kernel.Laws.State.Chain
@@ -22,6 +23,7 @@ import all Kernel.State.Removal
 import all Kernel.Hooks
 import all Kernel.IL.Types
 import Kernel.Laws.Admission.Flow
+import Kernel.Laws.Data
 import Kernel.Laws.State.RangeScopes
 import all Kernel.Step.Commit
 
@@ -3059,6 +3061,41 @@ theorem fired_leaves {g : OpenItem} {fired : Fired} (formed : WellFormed ctx.pro
     taken.congr scopes owners rfl rfl rfl⟩
   exact (Signal.fire.inj same).1
 
+/-- **`Hooks.evaluateTaken` keeps the lane's invariant**: a take's offer skips no item, so every condition is accurate or
+doomed after it. -/
+theorem taken_upkept (edge : ctx.program.options.conditionalRetrigger = .edge) {scope : ScopeOccurrenceId} {interrupted : Bool}
+    (kept : Upkept ctx (fun _ => False) (DoomedHere ctx) s) (formed : WellFormed ctx.program s)
+    (ran : evaluateTaken ctx scope (s.writes.drop s.draft.offered) s = .ok (t, interrupted)) :
+    Rekinds s t ∧ ∀ item ∈ itemList t.openItems, ∀ trigger, itemCondition? ctx item = some trigger →
+      Accurate ctx t item trigger ∨ DoomedHere ctx t item := by
+  unfold evaluateTaken at ran
+  obtain ⟨⟨after, wrote⟩, offered, ran⟩ := Laws.ok_bind ran
+  cases ran
+  have moved := (offerBeside_settles edge (skip := fun _ => false) (fun _ _ => rfl) _ formed offered).2.1
+  refine ⟨moved, fun item inside trigger condition => ?_⟩
+  have bare : Upkept ctx (fun item => (fun _ : OpenItem => false) item = true) (DoomedHere ctx) s :=
+    ⟨kept.1, fun item inside trigger condition => (kept.2 item inside trigger condition).imp_right fun h => h.imp_right fun h => h.imp_left False.elim⟩
+  exact (bare.offers edge (fun _ _ => rfl) formed offered (fun _ kind doom => doom.moved moved kind) item inside trigger condition).imp_right
+    fun h => h.resolve_left (by simp)
+
+/-- **The instance's own start opens what `Listed` says**: a new instance has no open item, and what its trigger carried is
+written before its starts open (`Step.openRootStart`), which opens none. -/
+theorem openRoot_listed {mid : State} {scope : ScopeOccurrenceId} {writes : List (String × Value)} {writer : Writer}
+    (fresh : s.openItems = ∅) (wrote : Feature.Data.writeOutputs ctx scope writes writer s = .ok mid)
+    (apart : (mid.childrenOf ctx.program State.root).Pairwise fun first second => ∀ start, StartOf ctx first start → ¬ StartOf ctx second start)
+    (ran : openRoot ctx mid = .ok t) : OnStarts ctx State.root (mid.childrenOf ctx.program State.root) t := by
+  have none_ : mid.openItems = ∅ := (Laws.Data.writeOutputs_inPlace wrote).2.2.2.2.2.trans fresh
+  refine openStarts_listed ?_ ?_ apart ran
+  · intro id item at_; rw [none_] at at_; simp at at_
+  · intro item inside
+    obtain ⟨_, at_⟩ := mem_itemList.mp inside
+    rw [none_] at at_; simp at at_
+
+/-- A new instance has no open item. -/
+theorem initial_empty (instance_ : String) (variables : List (String × Value)) (businessKey : Option String) :
+    (State.initial instance_ variables businessKey).openItems = ∅ := by
+  unfold State.initial; rfl
+
 end K5bAccuracy
 
 #print axioms K5bAccuracy.offer_accurate
@@ -3101,3 +3138,6 @@ end K5bAccuracy
 #print axioms K5bAccuracy.begun_upkept
 #print axioms K5bAccuracy.Taken.covers
 #print axioms K5bAccuracy.fired_leaves
+#print axioms K5bAccuracy.taken_upkept
+#print axioms K5bAccuracy.openRoot_listed
+#print axioms K5bAccuracy.initial_empty
