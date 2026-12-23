@@ -388,18 +388,44 @@ def pathOf (reading : Reading) (program : Program) (visit : Visit) (other : Opti
     Closure :=
   checkedWalk reading program (stoppingAt join (sharedBy program (anchorOf program visit) other)) [visit]
 
+/-- Whether `subject` leaves at most one compensation record: no two of its occurrences are open at once (`runsTwice`),
+neither it nor a Scope around it loops or is reached again, and its process is the root process. -/
+def recordsOnce (reading : Reading) (program : Program) (subject : Element) : Bool :=
+  let enclosing := ancestors program program.elements.length subject.header.parent
+  !runsTwice reading program (program.elements.length + 1) subject &&
+    !program.inCalledProcess ((enclosing.getLast?).getD subject).header.id && (subject :: enclosing).all fun scope =>
+      ((scope.envelope?).bind (·.multiInstance)).isNone &&
+        !reaches program (scope.header.id :: ((scope.envelope?.map (·.boundaries)).getD []).map (·.id)) scope.header.id
+
+/-- Whether `element` is a compensation handler whose one subject leaves at most one record (`recordsOnce`), so it begins
+once. -/
+def handlesOnce (reading : Reading) (program : Program) (element : Element) : Bool :=
+  let subjects := if handler reading element then (subjectsOf program element).eraseDups else []
+  subjects.length == 1 && subjects.all fun subject => (program.element? subject).any (recordsOnce reading program)
+
+/-- Whether two held occurrences of `element` may stand in one occurrence of its level though no two tokens reach it: a
+compensation handler, begun once per record, unless it `handlesOnce`, or an Event Sub-Process that does not interrupt,
+begun at each firing of its start. -/
+def heldAgain (reading : Reading) (program : Program) (element : Element) : Bool :=
+  if handler reading element then !handlesOnce reading program element
+  else ((element.scope?).bind fun (_, payload) => payload.kind.start?).isSome && !reading.interrupts element
+
 /-- A resumption against itself, when its subscription may be open twice at once (`holders`, `againstHolders`), along a
 path that ascends into the completion of every Scope and Call but those that hold both occurrences (`sharedBy`,
 `heldTwice`, #194): a holder of one may complete in this closure beside the other occurrence's, while one holding both
 completes only after both. Two tokens that wait at one anchor in one occurrence of its level (`arrivesTwice`) run one path
 twice with nothing to tell them apart, so it is held against itself as a pair (`conflict`): what one writes, the other may
 read before or after. A looping Activity's boundary hangs on its body and a Scope's Event Sub-Process start on the Scope,
-so only a catch and a host that runs no loop wait twice there. -/
+so only a catch and a host that runs no loop wait twice there. A release resumes an occurrence, not a subscription, so two
+held occurrences of one element may stand together too (`heldAgain`). -/
 def againstItself (reading : Reading) (program : Program) (visit : Visit) (taken : List ElementId) : Option String :=
   let anchor := anchorOf program visit
   let shared := (sharedBy program anchor anchor).filter (!openTwice reading program ·)
   let wake := startedBy taken (checkedWalk reading program (stoppingAt none shared) [visit])
-  let together := !(visit matches .enters _) && anchor.any (arrivesTwice program · true)
+  let together := (!(visit matches .enters _) && anchor.any (arrivesTwice program · true)) ||
+    match visit with
+    | .released element => heldAgain reading program element
+    | .enters _ | .fires _ | .completes _ | .passes _ => false
   (if together then conflict reading program wake wake else none) <|>
     againstHolders reading program (holders reading program visit) (openTwice reading program) wake
 
@@ -632,24 +658,14 @@ def handlesTwice (reading : Reading) (program : Program) (element : Element) : B
   (subjectsOf program element).eraseDups.length ≥ 2 ||
     (subjectsOf program element).any fun id => (program.element? id).any (completesTwice reading program)
 
-/-- Whether `subject` leaves at most one compensation record: no two of its occurrences are open at once (`runsTwice`),
-neither it nor a Scope around it loops or is reached again, and its process is the root process. -/
-def recordsOnce (reading : Reading) (program : Program) (subject : Element) : Bool :=
-  let enclosing := ancestors program program.elements.length subject.header.parent
-  !runsTwice reading program (program.elements.length + 1) subject &&
-    !program.inCalledProcess ((enclosing.getLast?).getD subject).header.id && (subject :: enclosing).all fun scope =>
-      ((scope.envelope?).bind (·.multiInstance)).isNone &&
-        !reaches program (scope.header.id :: ((scope.envelope?.map (·.boundaries)).getD []).map (·.id)) scope.header.id
-
 /-- What runs after `element` completes in its closure: what the completion queues by signal (`queuedBeside`) and the
 tokens of its own way on, or with `signals` the former alone; a loop's tokens leave it only once its finish, a signal,
 has run, so they follow either way. A compensation handler has no flow, so what follows it is its trigger's continuation
 and fellow handlers. Its trigger begins it once per record, so the walk neither runs it again nor completes it when its
-one subject leaves at most one record (`recordsOnce`). -/
+one subject leaves at most one record (`handlesOnce`). -/
 def resumption (reading : Reading) (program : Program) (element : Element) (signals : Bool) : Closure :=
   let id := element.header.id
-  let subjects := if handler reading element then (subjectsOf program element).eraseDups else []
-  let once := subjects.length == 1 && subjects.all fun subject => (program.element? subject).any (recordsOnce reading program)
+  let once := handlesOnce reading program element
   let walk : Walk := if once then { stop := fun other => other.header.id == id || awaitsStimulus other, ascends := true
                                     ascendsInto := (· != id) }
     else { stop := awaitsStimulus, ascends := true }

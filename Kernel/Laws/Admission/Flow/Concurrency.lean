@@ -27,7 +27,7 @@ namespace Kernel.Laws.Admission.Flow
 open Kernel Kernel.Laws.IL
 open Kernel.Admission.Flow (Closure Reading ancestors awaitsStimulus callers callersOf catchersChecked chainOf
   checkedWalk closureWalk handler handlersEnded mayRemove onwardVisits opened originsOf reaches routing runsThrough)
-open Kernel.Admission.Flow.Concurrency (againstHolders againstItself anchorOf armedOn armingFanOut arrivesTwice
+open Kernel.Admission.Flow.Concurrency (againstHolders againstItself anchorOf armedOn armingFanOut arrivesTwice handlesOnce heldAgain
   atOrAround branchesAgainst closedAt compensationFanOut concurrentBranches concurrentLevel conflict contested
   continuation disarmedByFinish enclosingAcross encompasses escalationFanOut fanOutConflict firstWithdrawals heldBeside heldTwice
   holders holdsAlone holdsWriter implicitFanOut inclusiveJoin instanceClosure joinBetween levelOnce meetsSibling
@@ -1098,6 +1098,53 @@ theorem holders_mem {reading : Reading} {program : Program} (ground : Grounded r
   · simp only [parentless, called, Option.map_some, Option.getD_some]
     exact List.mem_map.mpr ⟨call, calls_callers inside calls, rfl⟩
 
+/-- A handler admission takes to run once per trigger, the law does. -/
+theorem handlesOnce_sound {reading : Reading} {program : Program} (resolve : TargetsResolve program)
+    (ground : Grounded reading program) {element : Element}
+    (once : handlesOnce reading program element = true) : Laws.Flow.HandlesOnce program element := by
+  unfold Kernel.Admission.Flow.Concurrency.handlesOnce at once
+  dsimp only at once
+  split at once
+  · rename_i handles
+    obtain ⟨single, records⟩ := Bool.and_eq_true_iff.mp once
+    obtain ⟨id, listed⟩ := List.length_eq_one_iff.mp (beq_iff_eq.mp single)
+    rw [listed, List.all_cons, List.all_nil, Bool.and_true] at records
+    obtain ⟨subject, located, records⟩ := (Option.any_eq_true _ _).mp records
+    have named := element?_header located
+    have seated := element?_mem located
+    have subjects : ∀ {other : ElementId}, Laws.Flow.SubjectOf program element other → other = id := fun holds =>
+      List.mem_singleton.mp (listed ▸ List.mem_eraseDups.mpr (subjectsOf_mem holds))
+    refine ⟨handler_sound ground.faithful handles, subject, ?_, named.symm ▸ located, ⟨?_, fun other holds => (subjects holds).trans named.symm⟩⟩
+    · rw [named]
+      exact subjectsOf_subject (List.mem_eraseDups.mp (listed ▸ List.mem_cons_self))
+    · unfold Kernel.Admission.Flow.Concurrency.recordsOnce at records
+      simp only [Bool.and_eq_true, Bool.not_eq_true'] at records
+      obtain ⟨⟨alone, root⟩, scopes⟩ := records
+      refine ⟨fun twice => ?_, ⟨_, ancestors_top ground.canonical ground.ended seated, root⟩, fun scope around => ?_⟩
+      · rw [runsTwice_of resolve ground.faithful ground.errors twice] at alone
+        cases alone
+      · have holds := List.all_eq_true.mp scopes scope (around.elim (fun same => same ▸ List.mem_cons_self) fun above =>
+          List.mem_cons_of_mem _ (ancestors_of ground.canonical ground.ended seated above))
+        simp only [Bool.and_eq_true, Bool.not_eq_true', Option.isNone_iff_eq_none] at holds
+        refine ⟨holds.1, fun goes => ?_, fun envelope boundary has inside goes => ?_⟩
+        · rw [reaches_of resolve List.mem_cons_self goes] at holds; cases holds.2
+        · rw [reaches_of resolve (List.mem_cons_of_mem _ (by
+            simp only [has, Option.map_some, Option.getD_some]
+            exact List.mem_map.mpr ⟨boundary, inside, rfl⟩)) goes] at holds
+          cases holds.2
+  · cases once
+
+/-- An element the law says may be held twice in one place, `heldAgain` finds. -/
+theorem heldAgain_of {reading : Reading} {program : Program} (resolve : TargetsResolve program) (ground : Grounded reading program)
+    {element : Element} (again : Laws.Flow.HeldAgain program element) : heldAgain reading program element = true := by
+  unfold Kernel.Admission.Flow.Concurrency.heldAgain
+  rcases again with ⟨handles, more⟩ | ⟨⟨subscription, header, payload, has, starts⟩, notInterrupts, other⟩
+  · rw [ite_eq_left (handler_of ground.faithful handles), Bool.eq_false_iff.mpr fun once => more (handlesOnce_sound resolve ground once)]
+    rfl
+  · rw [ite_eq_right fun handles => other (handler_sound ground.faithful handles),
+      Bool.eq_false_iff.mpr fun interrupting => notInterrupts (ground.errors.interrupts _ interrupting)]
+    simp only [has, Option.bind_some, starts, Option.isSome_some, Bool.not_false, Bool.and_self]
+
 /-- **A resumption `againstItself` frees is apart from a second open occurrence of itself**, in another occurrence of a
 holder and at one anchor two tokens wait at. -/
 theorem itself_free {reading : Reading} {program : Program} (ground : Grounded reading program) (placed : Placed program)
@@ -1116,17 +1163,11 @@ theorem itself_free {reading : Reading} {program : Program} (ground : Grounded r
       (begun := [ofLaw visit]) ⟨stoppingAt_within (mayWait := fun _ => true) (fun _ none => none) fun id inside => ?_,
         fun _ _ _ => rfl, ?_, ?_⟩ checked)
   · refine ⟨fun holder holds => againstHolders_free resolve ground free.2 covers (fun _ => holders_mem ground seated) ⟨holder, holds⟩,
-      fun ⟨waits, anchor, anchored, twice⟩ => ?_⟩
-    have free := free.1
-    split at free
-    · rename_i entered
-      cases visit <;> first | exact absurd rfl (waits _) | cases entered
-    · split at free
-      · exact conflict_free (ours := startedBy held _) (theirs := startedBy held _) ground free covers covers
-      · rename_i single
-        refine absurd ?_ single
-        rw [anchor_of anchored, Option.any_some, waitsTwice_of resolve twice]
-        rfl
+      fun twice => conflict_free (ours := startedBy held _) (theirs := startedBy held _) ground ((ite_eq_left ?_).symm.trans free.1) covers covers⟩
+    rcases twice with ⟨waits, anchor, anchored, twice⟩ | ⟨element, rfl, again⟩
+    · rw [anchor_of anchored, Option.any_some, waitsTwice_of resolve twice]
+      cases visit <;> first | exact absurd rfl (waits _) | rfl
+    · exact Bool.or_eq_true_iff.mpr (.inr (heldAgain_of resolve ground again))
   · obtain ⟨shared, once⟩ := List.mem_filter.mp inside
     obtain ⟨⟨anchor, found, encloses⟩, _⟩ := sharedBy_encloses ground.canonical ground.ended shared
     obtain ⟨anchored, held⟩ := anchorOf_anchor seated found
@@ -1240,43 +1281,6 @@ theorem closedRelease_sound {reading : Reading} {program : Program} (ground : Gr
   simp only [Bool.and_eq_true] at holds
   exact ⟨solitary_sound ground seated' holds.1.1, loopless_sound holds.1.2,
     around_sound ground seated seated' holds.2⟩
-
-/-- A handler admission takes to run once per trigger, the law does. -/
-theorem handlesOnce_sound {reading : Reading} {program : Program} (resolve : TargetsResolve program)
-    (ground : Grounded reading program) {element : Element}
-    (once : (let subjects := if handler reading element then (Kernel.Admission.Flow.subjectsOf program element).eraseDups else []
-      subjects.length == 1 && subjects.all fun subject => (program.element? subject).any (recordsOnce reading program)) = true) :
-    Laws.Flow.HandlesOnce program element := by
-  dsimp only at once
-  split at once
-  · rename_i handles
-    obtain ⟨single, records⟩ := Bool.and_eq_true_iff.mp once
-    obtain ⟨id, listed⟩ := List.length_eq_one_iff.mp (beq_iff_eq.mp single)
-    rw [listed, List.all_cons, List.all_nil, Bool.and_true] at records
-    obtain ⟨subject, located, records⟩ := (Option.any_eq_true _ _).mp records
-    have named := element?_header located
-    have seated := element?_mem located
-    have subjects : ∀ {other : ElementId}, Laws.Flow.SubjectOf program element other → other = id := fun holds =>
-      List.mem_singleton.mp (listed ▸ List.mem_eraseDups.mpr (subjectsOf_mem holds))
-    refine ⟨handler_sound ground.faithful handles, subject, ?_, named.symm ▸ located, ⟨?_, fun other holds => (subjects holds).trans named.symm⟩⟩
-    · rw [named]
-      exact subjectsOf_subject (List.mem_eraseDups.mp (listed ▸ List.mem_cons_self))
-    · unfold Kernel.Admission.Flow.Concurrency.recordsOnce at records
-      simp only [Bool.and_eq_true, Bool.not_eq_true'] at records
-      obtain ⟨⟨alone, root⟩, scopes⟩ := records
-      refine ⟨fun twice => ?_, ⟨_, ancestors_top ground.canonical ground.ended seated, root⟩, fun scope around => ?_⟩
-      · rw [runsTwice_of resolve ground.faithful ground.errors twice] at alone
-        cases alone
-      · have holds := List.all_eq_true.mp scopes scope (around.elim (fun same => same ▸ List.mem_cons_self) fun above =>
-          List.mem_cons_of_mem _ (ancestors_of ground.canonical ground.ended seated above))
-        simp only [Bool.and_eq_true, Bool.not_eq_true', Option.isNone_iff_eq_none] at holds
-        refine ⟨holds.1, fun goes => ?_, fun envelope boundary has inside goes => ?_⟩
-        · rw [reaches_of resolve List.mem_cons_self goes] at holds; cases holds.2
-        · rw [reaches_of resolve (List.mem_cons_of_mem _ (by
-            simp only [has, Option.map_some, Option.getD_some]
-            exact List.mem_map.mpr ⟨boundary, inside, rfl⟩)) goes] at holds
-          cases holds.2
-  · cases once
 
 theorem contested_symm {program : Program} {visit other : Laws.Flow.Visit} (contest : Laws.Flow.Contested program visit other) :
     Laws.Flow.Contested program other visit := by
@@ -2205,9 +2209,7 @@ theorem resumption_covers {reading : Reading} {program : Program} (resolve : Tar
         · exact loops (Option.isNone_iff_eq_none.mp single)
   have sound := handlesOnce_sound resolve ground (element := element)
   dsimp only at checked sound ⊢
-  generalize ((if handler reading element = true then (Kernel.Admission.Flow.subjectsOf program element).eraseDups
-    else []).length == 1 && (if handler reading element = true then (Kernel.Admission.Flow.subjectsOf program element).eraseDups
-    else []).all fun subject => (program.element? subject).any (recordsOnce reading program)) = once at checked sound ⊢
+  generalize handlesOnce reading program element = once at checked sound ⊢
   cases once with
   | false =>
     exact covers ⟨fun _ stops => .inr (awaitsStimulus_iff.mp stops), rfl, fun _ _ => rfl⟩ (fun _ => rfl) rfl checked

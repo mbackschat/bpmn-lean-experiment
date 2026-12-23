@@ -118,6 +118,29 @@ test("schedule oracle: a Signal catch before a split writing one name: admission
 });
 
 /**
+ * The Signal Event Sub-Process `K` beside the User Task `U`, held while `a` is unset; its release runs a writer of `b` when
+ * `writes`. One that does not interrupt is held once per broadcast, and one write of `a` releases both occurrences.
+ */
+const heldHandler = (writes: boolean): Model => (program) => {
+  const [written, inner] = writer("KW", "b", "v", "K");
+  return model([start("S"), activity("U", userWork()), end("E"),
+    scope("K", eventSubProcess(signal(), false), {}, { inputs: [mapping("in", variable("a"), "dataAssociation")] }), start("KS", signal(), [], "K"),
+    ...(writes ? written : []), end("KE", "none", "K")],
+  [flow("s", "S", "U"), flow("u", "U", "E"), ...(writes ? [flow("k", "KS", "KW"), flow("kw", "KW", "KE"), ...inner] : [flow("k", "KS", "KE")])])(program);
+};
+
+test("schedule oracle: a handler held twice and released by one write: admission refuses one that writes and its two runs race", () => {
+  const admitted = judged(declared(heldHandler(false)), fixedBounds);
+  assert.equal(admitted.code, null);
+  assert.equal(admitted.verdict.tier, RaceTier.None, admitted.verdict.racing ?? "");
+  const refused = judged(declared(heldHandler(true)), fixedBounds);
+  assert.equal(refused.code, "flow.concurrentWrite");
+  assert.equal(refused.verdict.tier, RaceTier.Journal);
+  assert.equal(refused.classified.action, Action.Agree);
+  assert.match(refused.verdict.racing ?? "", /broadcast\(KS\) ; broadcast\(KS\)/);
+});
+
+/**
  * A fork into `W1` and `W2`, writers of the list `a`: `W1` leaves it `[x, y]`, `W2` `[x, y]` when not `reversed`, else
  * `[y, x]`, so the order the writers run in decides which order of the list the instance ends with.
  */

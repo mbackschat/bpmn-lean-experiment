@@ -603,14 +603,16 @@ const openTwice = (reading: Reading, program: Program) => (id: ElementId): boole
  * completes only after both. Two tokens that wait at one anchor in one occurrence of its level (`arrivesTwice`) run one
  * path twice with nothing to tell them apart, so it is held against itself as a pair (`conflict`): what one writes, the
  * other may read before or after. A looping Activity's boundary hangs on its body and a Scope's Event Sub-Process start
- * on the Scope, so only a catch and a host that runs no loop wait twice there.
+ * on the Scope, so only a catch and a host that runs no loop wait twice there. A release resumes an occurrence, not a
+ * subscription, so two held occurrences of one element may stand together too (`heldAgain`).
  */
 function againstItself(reading: Reading, program: Program, visit: Visit, taken: ReadonlySet<ElementId>): string | null {
   const anchor = anchorOf(program, visit);
   const apart = openTwice(reading, program);
   const shared = sharedBy(program, anchor, anchor).filter((id) => !apart(id));
   const wake = startedBy(taken, checkedWalk(reading, program, stoppingAt(null, shared), [visit]));
-  const together = anchor !== null && visit.tag !== VisitTag.Enters && arrivesTwice(program, anchor, true);
+  const together = (anchor !== null && visit.tag !== VisitTag.Enters && arrivesTwice(program, anchor, true)) ||
+    (visit.tag === VisitTag.Released && heldAgain(reading, program, visit.element));
   return (together ? conflict(reading, program, wake, wake) : null) ?? againstHolders(reading, program, holders(reading, program, visit), apart, wake);
 }
 
@@ -888,17 +890,33 @@ const recordsOnce = (reading: Reading, program: Program, subject: Element): bool
     around.every((scope) => elementEnvelope(scope)?.multiInstance == null && !leadsTo(program, scope, elementHeader(scope).id));
 };
 
+/** Whether `element` is a compensation handler whose one subject leaves at most one record (`recordsOnce`), so it begins once. */
+const handlesOnce = (reading: Reading, program: Program, element: Element): boolean => {
+  const subjects = handler(reading, element) ? handledSubjects(program, element) : [];
+  return subjects.length === 1 && recordsOnce(reading, program, subjects[0]!);
+};
+
+/**
+ * Whether two held occurrences of `element` may stand in one occurrence of its level though no two tokens reach it: a
+ * compensation handler, begun once per record, unless it `handlesOnce`, or an Event Sub-Process that does not interrupt,
+ * begun at each firing of its start.
+ */
+function heldAgain(reading: Reading, program: Program, element: Element): boolean {
+  if (handler(reading, element)) return !handlesOnce(reading, program, element);
+  const scope = elementScope(element);
+  return scope !== null && scopeKindStart(scope[1].kind) !== null && !reading.interrupts(element);
+}
+
 /**
  * What runs after `element` completes in its closure: what the completion queues by signal (`queuedBeside`) and the tokens
  * of its own way on, or with `signals` the former alone; a loop's tokens leave it only once its finish, a signal, has run,
  * so they follow either way. A compensation handler has no flow, so what follows it is its trigger's continuation and
  * fellow handlers. Its trigger begins it once per record, so the walk neither runs it again nor completes it when its one
- * subject leaves at most one record (`recordsOnce`).
+ * subject leaves at most one record (`handlesOnce`).
  */
 function resumption(reading: Reading, program: Program, element: Element, signals: boolean): Closure {
   const { id } = elementHeader(element);
-  const subjects = handler(reading, element) ? handledSubjects(program, element) : [];
-  const once = subjects.length === 1 && recordsOnce(reading, program, subjects[0]!);
+  const once = handlesOnce(reading, program, element);
   const walk: Walk = once
     ? { stop: (other) => elementHeader(other).id === id || awaitsStimulus(other), ascends: true, ascendsInto: (into) => into !== id }
     : { stop: awaitsStimulus, ascends: true };

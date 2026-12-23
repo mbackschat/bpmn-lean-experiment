@@ -558,11 +558,33 @@ def WaitsTwice (program : Program) (element : Element) : Prop :=
   ArrivesTwice program (fun source => (∃ join regions, SplitCloses program source join regions) ∨
     ∃ scope join regions, program.element? source = some scope ∧ EntryCloses program scope join regions) element
 
-/-- Two tokens may wait at the catch or host `visit` resumes, which nothing tells apart. A looping Activity's boundary
-hangs on its body and a Scope's Event Sub-Process start on the Scope, so only a catch and a host that runs no loop wait
-twice there. -/
+/-- `subject` leaves at most one compensation record: no two of its occurrences are open at once (`RunsTwice`), neither
+it nor a Scope around it loops or is reached again, and its process is the root process
+(`Kernel.Admission.Flow.Concurrency.recordsOnce`). -/
+def RecordsOnce (program : Program) (subject : Element) : Prop :=
+  ¬ RunsTwice program subject ∧ (∃ top, Top program subject top ∧ program.inCalledProcess top.header.id = false) ∧
+    ∀ scope, scope = subject ∨ Ancestor program subject scope → (scope.envelope?).bind (·.multiInstance) = none ∧
+      ¬ Goes program scope.header.id scope.header.id ∧
+      ∀ envelope boundary, scope.envelope? = some envelope → boundary ∈ envelope.boundaries →
+        ¬ Goes program boundary.id scope.header.id
+
+/-- A compensation handler whose one subject leaves at most one record, so its trigger begins it at most once. -/
+def HandlesOnce (program : Program) (element : Element) : Prop :=
+  Handler element ∧ ∃ subject, SubjectOf program element subject.header.id ∧
+    program.element? subject.header.id = some subject ∧ RecordsOnce program subject ∧
+    ∀ other, SubjectOf program element other → other = subject.header.id
+
+/-- Two held occurrences of `element` may stand in one occurrence of its level though no two tokens reach it: it begins once
+per record, or at each firing of its start (`Kernel.Admission.Flow.Concurrency.heldAgain`). -/
+def HeldAgain (program : Program) (element : Element) : Prop :=
+  (Handler element ∧ ¬ HandlesOnce program element) ∨ (EventSubProcess element ∧ ¬ Interrupts element ∧ ¬ Handler element)
+
+/-- Two of what `visit` resumes may stand at one place, which nothing tells apart. Two tokens may wait at its catch or
+host: a looping Activity's boundary hangs on its body and a Scope's Event Sub-Process start on the Scope, so only a catch and
+a host that runs no loop wait twice there. Or it releases an element two of whose occurrences may be held (`HeldAgain`). -/
 def TwiceThere (program : Program) (visit : Visit) : Prop :=
-  (∀ element, visit ≠ .enters element) ∧ ∃ anchor, AnchorOf program visit anchor ∧ WaitsTwice program anchor
+  ((∀ element, visit ≠ .enters element) ∧ ∃ anchor, AnchorOf program visit anchor ∧ WaitsTwice program anchor) ∨
+    ∃ element, visit = .released element ∧ HeldAgain program element
 
 /-! ## What may be held when a split fires -/
 
@@ -734,22 +756,6 @@ def Written (program : Program) (writer : Element) : NameSet := (runFootprint pr
 (`Kernel.Admission.Flow.queuedBeside`). -/
 def QueuedBeside (program : Program) (element : Element) (visit : Visit) : Prop :=
   Beyond program element visit ∨ ((element.envelope?).bind (·.multiInstance) ≠ none ∧ visit = .enters element)
-
-/-- `subject` leaves at most one compensation record: no two of its occurrences are open at once (`RunsTwice`), neither
-it nor a Scope around it loops or is reached again, and its process is the root process
-(`Kernel.Admission.Flow.Concurrency.recordsOnce`). -/
-def RecordsOnce (program : Program) (subject : Element) : Prop :=
-  ¬ RunsTwice program subject ∧ (∃ top, Top program subject top ∧ program.inCalledProcess top.header.id = false) ∧
-    ∀ scope, scope = subject ∨ Ancestor program subject scope → (scope.envelope?).bind (·.multiInstance) = none ∧
-      ¬ Goes program scope.header.id scope.header.id ∧
-      ∀ envelope boundary, scope.envelope? = some envelope → boundary ∈ envelope.boundaries →
-        ¬ Goes program boundary.id scope.header.id
-
-/-- A compensation handler whose one subject leaves at most one record, so its trigger begins it at most once. -/
-def HandlesOnce (program : Program) (element : Element) : Prop :=
-  Handler element ∧ ∃ subject, SubjectOf program element subject.header.id ∧
-    program.element? subject.header.id = some subject ∧ RecordsOnce program subject ∧
-    ∀ other, SubjectOf program element other → other = subject.header.id
 
 /-- What runs after `element` completes: what the completion queues by signal (`QueuedBeside`) and the tokens of its own
 way on, or with `signals` the former alone; a loop's tokens leave it only once its finish, a signal, has run, so they
