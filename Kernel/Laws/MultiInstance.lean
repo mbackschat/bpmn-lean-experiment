@@ -90,7 +90,7 @@ the body's counters written or not, and the facts of the instances it begins nex
 def Counted (le : Issue → Issue → Bool) (state : State) (scope : ScopeOccurrenceId) (next : MultiInstanceRun)
     (counted : State) : Prop :=
   ∃ facts, counted = (leftWith le state scope next).recordWrites facts ∨
-    ∃ target writes writer, writer.offered = true ∧
+    ∃ target writes writer, (writer.offered = true ∧ writer.transients = []) ∧
       counted = ((leftWith le state scope next).signal (.write target writes writer)).recordWrites facts
 
 /-- Recording nothing changes nothing, as where a completion begins no instance (`Counted`). -/
@@ -101,7 +101,7 @@ theorem Counted.left (le : Issue → Issue → Bool) (state : State) (scope : Sc
     Counted le state scope next (leftWith le state scope next) := ⟨[], .inl (unrecorded _)⟩
 
 theorem Counted.wrote (le : Issue → Issue → Bool) (state : State) (scope : ScopeOccurrenceId) (next : MultiInstanceRun)
-    (target : ScopeOccurrenceId) (writes : List (String × Value)) (writer : Writer) (offered : writer.offered = true) :
+    (target : ScopeOccurrenceId) (writes : List (String × Value)) (writer : Writer) (offered : writer.offered = true ∧ writer.transients = []) :
     Counted le state scope next ((leftWith le state scope next).signal (.write target writes writer)) :=
   ⟨[], .inr ⟨_, _, _, offered, unrecorded _⟩⟩
 
@@ -382,8 +382,8 @@ structure MultiInstanceOps (program : Program) (inv : State → Prop) (settled :
     (∀ run ∈ state.slots.multiInstances, run.occurrence = next.occurrence → run = base) →
     inv (Feature.MultiInstance.setRun state next) ∧
       ∀ id, settled state id → settled (Feature.MultiInstance.setRun state next) id
-  /-- A body's counters written, which every Conditional item is offered. -/
-  write : ∀ state scope writes writer, inv state → writer.offered = true → inv (state.signal (.write scope writes writer)) ∧
+  /-- A body's counters written, which every Conditional item is offered and the commit keeps. -/
+  write : ∀ state scope writes writer, inv state → writer.offered = true ∧ writer.transients = [] → inv (state.signal (.write scope writes writer)) ∧
     ∀ id, settled state id → settled (state.signal (.write scope writes writer)) id
   /-- The journal facts of the locals a body or its instances were entered with. -/
   recordWrites : ∀ state facts, inv state → inv (state.recordWrites facts) ∧
@@ -1425,14 +1425,14 @@ theorem count_completes {ctx : Ctx} {body : OccurrenceId} {scope : ScopeOccurren
          cases ran
          first | exact ⟨_, _, .left _ _ _ _, .inl rfl⟩ | exact ⟨_, _, ⟨_, .inl rfl⟩, .inr ⟨_, _, rfl⟩⟩)
       | (cases ran
-         first | exact ⟨_, _, .wrote _ _ _ _ _ _ _ rfl, .inl rfl⟩ | exact ⟨_, _, ⟨_, .inr ⟨_, _, _, rfl, rfl⟩⟩, .inr ⟨_, _, rfl⟩⟩)
+         first | exact ⟨_, _, .wrote _ _ _ _ _ _ _ ⟨rfl, rfl⟩, .inl rfl⟩ | exact ⟨_, _, ⟨_, .inr ⟨_, _, _, ⟨rfl, rfl⟩, rfl⟩⟩, .inr ⟨_, _, rfl⟩⟩)
   case exhausts =>
     simp only [recorded_eq, Laws.State.endedBy]
     repeat' split at ran
     all_goals first
       | (cases ran; done)
       | (cases ran; exact ⟨_, _, .left _ _ _ _, rfl⟩)
-      | (cases ran; exact ⟨_, _, .wrote _ _ _ _ _ _ _ rfl, rfl⟩)
+      | (cases ran; exact ⟨_, _, .wrote _ _ _ _ _ _ _ ⟨rfl, rfl⟩, rfl⟩)
       | simp_all [Laws.State.endedBy]
 
 /-- What a committed `Hooks.instanceCompleted` did when the instance in `scope` stood its `asyncAfter` job (R-04): it
