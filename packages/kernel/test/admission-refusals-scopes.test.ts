@@ -324,17 +324,20 @@ test("scopes: an element its parent does not list, or a child naming another par
   assert.equal(refusalOf(listing(["XS", "XSEnd"]), true), null);
   assert.equal(refusalOf(listing([]), true), "il.reference");
   assert.equal(refusalOf(listing(["XS", "XSEnd", "E"]), true), "il.reference");
+  assert.equal(refusalOf(listing(["XS", "XSEnd", "XS"]), true), "il.reference");
   // A dangling handler is malformed IL; a misplaced one that resolves is `compensation.handlerPlacement`.
   assert.equal(refusalOf(task(activity("T", userWork(), { compensationHandlers: ["Missing"] }))(base())), "il.reference");
 });
 
-test("scopes: a process-level child two called processes list is refused as il.reference", () => {
+test("scopes: a process-level child two called processes list, or one lists twice, is refused as il.reference", () => {
   // The premise `Laws.IL.ReferencesPlaced.processChildren`, which assembly alone used to give.
   const calling = (...lists: string[][]) => (program: Json): Json => ({ ...endAfter(endAfter(append(program, start("QS"), start("RS")), "QS"), "RS"),
     processes: lists.map((children, index) => ({ definition: definitionRef(index === 0 ? "Q" : "R"), children, variables: [], declarations: [],
       executable: true, priorities: { job: null, task: null }, listeners: [] })) });
   assert.equal(refusalOf(calling(["QS", "QSEnd", "RS"], ["RS", "RSEnd"])(base())), "il.reference");
   assert.equal(refusalOf(calling(["QS", "QSEnd"], ["RS", "RSEnd"])(base())), null);
+  // One process listing a child twice would begin or open it twice (`State.childrenOf`).
+  assert.equal(refusalOf(calling(["QS", "QSEnd", "QS"], ["RS", "RSEnd"])(base())), "il.reference");
 });
 
 test("scopes: a Compensation Event Sub-Process handling the Sub-Process holding it is admitted", () => {

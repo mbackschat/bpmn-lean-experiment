@@ -82,8 +82,19 @@ theorem membership_called {program : Program} (admitted : membership program = n
   split at admitted
   · rename_i holds
     simp only [Bool.and_eq_true, List.all_eq_true] at holds
-    have called := holds.1.1.2 process listed child inside
+    have called := (holds.1.1.2 process listed).2 child inside
     simpa only [found, beq_iff_eq, Option.some.injEq] using called
+  · cases admitted
+
+/-- No called process of an admitted program lists a child twice. -/
+theorem membership_nodup {program : Program} (admitted : membership program = none) {process : CalledProcess}
+    (listed : process ∈ program.processes) : process.children.Nodup := by
+  unfold membership at admitted
+  dsimp only at admitted
+  split at admitted
+  · rename_i holds
+    simp only [Bool.and_eq_true, List.all_eq_true] at holds
+    exact List.nodup_iff_count_of_mem.mpr fun child inside => beq_iff_eq.mp ((holds.1.1.2 process listed).1 child inside)
   · cases admitted
 
 /-- On an admitted program the first called process listing an identifier one of them lists is that one: no two list
