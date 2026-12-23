@@ -174,6 +174,8 @@ Still open besides: the moved inner start, `CalledBinds` as a clause, and the fr
 
 The review of `b433fb95b` passes T1 and held T2 until the mixed offer below was proved and its dependency split was explicit. Both are done since; that part is not reviewed yet.
 
+**This branch does not pass the structure guards, and never lands as it stands.** On 2026-12-23 six of the fast guard tests fail on it: guard 6 (one proof), guard 9 (six patterns), guard 15 (one importer count, three commit scopes) and the line ceiling (four files, counted by two tests). All but one of these findings are older than the trials; T1 added one pattern (`Sources.lean`, `EntrySource.owned`). The budget's rows L2 and L5 price this work.
+
 ### T1, placement
 
 `Split.lean` (standard axioms) proves that entering a scope occurrence, entering a called process, every removal, putting an occurrence and the commit keep the split; that storing a loop's run, ending an instance, clearing, leaving and the commit keep "unowned means an active instance of a standing run"; that a search at a scope occurrence it reads as ordinary knows the level; and that a raise caught by its host is on the host's level even when the host is gone. Both negative controls are refused (`refused_element`, `refused_scope`). The proofs took about 13 minutes by the clock, against a stop box of 3 h.
