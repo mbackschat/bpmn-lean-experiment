@@ -13,6 +13,8 @@ import all Kernel.Step.Release
 import all Kernel.Hooks
 import all Kernel.State
 import all Kernel.State.Wait
+import all Kernel.IL.Types
+import all Kernel.Feature.Subscriptions.Delivery
 import all Kernel.Feature.Flow
 import all Kernel.Feature.Work
 import all Kernel.Feature.Compensation
@@ -490,5 +492,151 @@ theorem absorb_adds {u v : State} (based : base ctx.program u) (adds : Adds P s 
     (fun _ inside => inside) queued)
 
 end Lane
+
+/-! ## The input that loads a begin -/
+
+/-- What a firing that hands values on leaves in the running batch: its begin, behind the cancellation of a reservation the begin does not take. -/
+def Laden (s t : State) : Prop := t.queuedSignals = s.queuedSignals ∧ t.writes = s.writes ∧
+  ∃ request, t.batchSignals = s.batchSignals ++ [.begin request] ∨ ∃ id, t.batchSignals = s.batchSignals ++ [.cancel id, .begin request]
+
+theorem Laden.begins {u : State} (still : u.queuedSignals = s.queuedSignals ∧ u.batchSignals = s.batchSignals ∧ u.writes = s.writes) (request : BeginRequest) :
+    Laden s (u.signal (.begin request)) := by
+  rw [signal_eq]; exact ⟨still.1, still.2.2, request, .inl (by rw [← still.2.1])⟩
+
+theorem Laden.cancels {u : State} (still : u.queuedSignals = s.queuedSignals ∧ u.batchSignals = s.batchSignals ∧ u.writes = s.writes) (id : OccurrenceId) (request : BeginRequest) :
+    Laden s ((u.signal (.cancel id)).signal (.begin request)) := by
+  rw [signal_eq, signal_eq]
+  exact ⟨still.1, still.2.2, request, .inr ⟨id, by dsimp only; rw [← still.2.1, List.append_assoc]; rfl⟩⟩
+
+/-- A delivered Message sets no local and no triggered-scope variables. -/
+theorem delivered_untargeted (mapped : ctx.program.options.deliveryVariables = .mappedOnly) {data : DeliveryInput} {g : OpenItem} {delivery : DeliveryInput}
+    (ran : Feature.Subscriptions.delivered ctx data s = .ok (g, .message delivery)) : Feature.Subscriptions.firedTargets (.message delivery) = ([], []) := by
+  unfold Feature.Subscriptions.delivered at ran
+  dsimp only at ran
+  have off : (ctx.program.options.deliveryVariables == .installs) = false := by rw [mapped]; rfl
+  cases trigger : data.trigger with
+  | message channel =>
+    rw [trigger] at ran
+    simp only [off, Bool.not_false, Bool.and_true] at ran
+    split at ran
+    · cases ran
+    split at ran
+    · cases ran
+    rename_i targets
+    split at ran
+    · cases ran
+    split at ran
+    · cases ran
+    split at ran
+    · cases ran
+    split at ran
+    · cases ran
+    cases ran
+    simp only [Bool.or_eq_true, Bool.not_eq_true', List.isEmpty_eq_false_iff, not_or, Classical.not_not] at targets
+    simp only [Feature.Subscriptions.firedTargets, targets.1, targets.2]
+  | signal address reach =>
+    rw [trigger] at ran
+    dsimp only at ran
+    repeat' split at ran
+    all_goals cases ran
+
+/-- Closing the fired item changes no queue and no write. -/
+theorem afterFiring_still (s : State) (g : OpenItem) : (Feature.Subscriptions.afterFiring s g).1.queuedSignals = s.queuedSignals ∧
+    (Feature.Subscriptions.afterFiring s g).1.batchSignals = s.batchSignals ∧ (Feature.Subscriptions.afterFiring s g).1.writes = s.writes := by
+  have closed := Cut.close s g.id
+  unfold Feature.Subscriptions.afterFiring
+  split
+  · exact ⟨rfl, rfl, rfl⟩
+  · dsimp only
+    split
+    · exact ⟨closed.queues.1, closed.queues.2, closed.log.1⟩
+    · rw [openSubscription_eq, putItem_eq]
+      exact ⟨closed.queues.1, closed.queues.2, closed.log.1⟩
+
+/-- **An input's firing hands its start nothing, or loads one begin and queues at most a cancellation before it.** -/
+theorem valued_or_laden {hooks : Hooks} {subscriptions : Feature.Subscriptions.SubscriptionsHooks} {work : Feature.Work.WorkHooks} {propagation : Feature.Propagation.PropagationHooks}
+    (inputs : Inputs ctx hooks) (signals : Signals ctx hooks subscriptions work propagation) (admits : Admits ctx) {g : OpenItem} {fired : Fired}
+    (picked : Picked hooks ctx s g fired) (ran : Step.fireItem hooks ctx g fired s = .ok t) : Valued subscriptions ctx g fired s ∨ Laden s t := by
+  refine Classical.or_iff_not_imp_right.mpr fun light eventSubProcess parent subscription interrupting state values start admitted unstood => ?_
+  refine Classical.byContradiction fun stale => light ?_
+  have loaded : values ≠ [] := fun same => stale (.inl same)
+  have starts : ((ctx.program.element? g.element).bind (·.start?)).isSome = true := by
+    obtain ⟨_, is, -⟩ := Option.bind_eq_some_iff.mp parent; rw [is]; rfl
+  cases fired with
+  | condition write => exact (stale (signals.valued (.inl ⟨write, rfl⟩) _ parent _ _ _ _ start admitted unstood)).elim
+  | signal firing => exact (stale (signals.valued (.inr ⟨firing, rfl⟩) _ parent _ _ _ _ start admitted unstood)).elim
+  | timer =>
+    unfold Feature.Subscriptions.admitFiring at admitted
+    dsimp only at admitted
+    repeat' split at admitted
+    all_goals cases admitted
+    all_goals exact absurd rfl loaded
+  | message delivery =>
+    have untargeted : Feature.Subscriptions.firedTargets (.message delivery) = ([], []) := by
+      rcases picked with ⟨-, _, other⟩ | ⟨data, found⟩
+      · cases other
+      · rw [inputs.delivered] at found; exact delivered_untargeted inputs.mapped found
+    obtain ⟨element, found, isStart⟩ : ∃ element, ctx.program.element? g.element = some element ∧ element.start?.isSome = true := by
+      cases found : ctx.program.element? g.element with
+      | none => rw [found] at starts; cases starts
+      | some element => rw [found] at starts; exact ⟨element, rfl, starts⟩
+    have inactive : element.activity? = none ∧ element.event? = none := by cases element <;> simp_all [Element.activity?, Element.event?, Element.start?]
+    rcases Laws.Step.fireItem_ok ran with ⟨_, _, active, -⟩ | ran
+    · rw [found, Option.bind_some, inactive.1] at active; cases active
+    rw [signals.trigger] at ran
+    unfold Feature.Subscriptions.trigger at ran
+    split at ran
+    · cases ran
+    dsimp only at ran
+    have undue : ∀ {dueMs}, Feature.Subscriptions.jobDue (.message delivery) dueMs s = false := rfl
+    split at ran
+    case h_1 => simp only [undue, Bool.false_eq_true, ite_false] at ran; split at ran <;> cases ran
+    case h_2 => simp only [undue, Bool.false_eq_true, ite_false] at ran; split at ran <;> cases ran
+    case h_3 => rw [admits.unbound _ (by rw [found]; rfl)] at ran; cases ran
+    case h_4 => rw [found, Option.bind_some, inactive.2] at ran; cases ran
+    case h_5 => rw [found, Option.bind_some, inactive.2] at ran; cases ran
+    case h_7 => cases ran
+    case h_8 => simp only [undue, Bool.false_eq_true, ite_false] at ran; split at ran <;> cases ran
+    case h_6 =>
+      rw [parent] at ran
+      dsimp only at ran
+      unfold Feature.Subscriptions.fireEventStart at ran
+      dsimp only at ran
+      rw [start] at ran
+      dsimp only at ran
+      have same := Laws.Subscriptions.admitFiring_state admitted
+      subst same
+      obtain ⟨_, again, ran⟩ := Laws.ok_bind ran
+      cases admitted.symm.trans again
+      have targets : Feature.Subscriptions.eventStartTargets ctx eventSubProcess g (.message delivery) state = .ok state := by
+        unfold Feature.Subscriptions.eventStartTargets; rw [untargeted]; rfl
+      obtain ⟨_, targeted, ran⟩ := Laws.ok_bind ran
+      cases targets.symm.trans targeted
+      rw [unstood] at ran
+      simp only [Bool.false_eq_true, ite_false] at ran
+      have after := afterFiring_still state g
+      split at ran
+      · cases ran
+        have cleared : ((((state.closeItem g.id).withdrawHost g.scope).withdrawInside g.scope).withdrawHeld g.scope).queuedSignals = state.queuedSignals ∧
+            ((((state.closeItem g.id).withdrawHost g.scope).withdrawInside g.scope).withdrawHeld g.scope).batchSignals = state.batchSignals ∧
+            ((((state.closeItem g.id).withdrawHost g.scope).withdrawInside g.scope).withdrawHeld g.scope).writes = state.writes := by
+          have closed := Cut.close state g.id
+          have inside := Cut.inside ((state.closeItem g.id).withdrawHost g.scope) g.scope
+          have host : ((state.closeItem g.id).withdrawHost g.scope).queuedSignals = (state.closeItem g.id).queuedSignals ∧
+              ((state.closeItem g.id).withdrawHost g.scope).batchSignals = (state.closeItem g.id).batchSignals ∧
+              ((state.closeItem g.id).withdrawHost g.scope).writes = (state.closeItem g.id).writes := by
+            rcases withdrawHost_cases (state.closeItem g.id) g.scope with same | ⟨host, same⟩ <;> rw [same]
+            · exact ⟨rfl, rfl, rfl⟩
+            · rw [disarm_def]; exact ⟨rfl, rfl, rfl⟩
+          rw [withdrawHeld_eq]
+          exact ⟨inside.queues.1.trans (host.1.trans closed.queues.1), inside.queues.2.trans (host.2.1.trans closed.queues.2), inside.log.1.trans (host.2.2.trans closed.log.1)⟩
+        exact .begins cleared _
+      · split at ran
+        · cases ran
+          cases reserved : (Feature.Subscriptions.afterFiring state g).2 with
+          | none => exact .begins after _
+          | some id => exact .cancels after id _
+        · cases ran
+          exact .begins after _
 
 end K5bStands

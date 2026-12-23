@@ -5204,11 +5204,13 @@ theorem interruptInside_fires {g : OpenItem} {q : State} {handled : Option Insta
   · rw [interrupt_eq]; exact still clears rfl rfl rfl rfl rfl rfl ⟨rfl, rfl⟩ keyed
   · exact clears
 
-/-- What a firing of `g` on an Event Sub-Process's start hands its begin: nothing, or writes of one that is never held. -/
+/-- What a firing of `g` on an Event Sub-Process's start hands its begin, where the Event Sub-Process waits as no job: nothing, or writes of one that is
+never held. -/
 def Valued (hooks : SubscriptionsHooks) (ctx : Ctx) (g : OpenItem) (fired : Fired) (p : State) : Prop :=
   ∀ eventSubProcess, ((ctx.program.element? g.element).bind (·.start?)).bind (fun (header, _) => header.parent) = some eventSubProcess →
     ∀ subscription interrupting state values, ((ctx.program.element? eventSubProcess).bind (·.scope?) |>.bind fun (_, payload) => ctx.eventStart payload) = some (subscription, interrupting) →
-      admitFiring hooks ctx subscription g fired p = .ok (state, values) → values = [] ∨ Waits.loads ∧ Unheld ctx eventSubProcess
+      admitFiring hooks ctx subscription g fired p = .ok (state, values) → ctx.program.standsParent eventSubProcess = false →
+        values = [] ∨ Waits.loads ∧ Unheld ctx eventSubProcess
 
 theorem fireEventStart_fires {hooks : SubscriptionsHooks} (stand : Stands hooks ctx) {g : OpenItem} {eventSubProcess : ElementId}
     {fired : Fired} {p : State} (formed : WellFormed ctx.program p)
@@ -5273,7 +5275,9 @@ theorem fireEventStart_fires {hooks : SubscriptionsHooks} (stand : Stands hooks 
       split at ran
       · rename_i same; rw [same] at after; exact after.writes.stood stand calm ran
       · rename_i same; rw [same] at after; exact (after.cancels (after_reserved same ▸ endable_fired formedQ openQ)).writes.stood stand calm ran
-  · split at ran
+  · rename_i unstood
+    replace loaded := loaded (eq_false_of_ne_true unstood)
+    split at ran
     · rename_i interrupts
       rw [ite_eq_left interrupts] at kind
       cases ran
@@ -9980,7 +9984,7 @@ structure Signals (ctx : Ctx) (hooks : Hooks) (subscriptions : SubscriptionsHook
 theorem Signals.valued {hooks : Hooks} {subscriptions : SubscriptionsHooks} {work : Feature.Work.WorkHooks}
     {propagation : Feature.Propagation.PropagationHooks} (signals : Signals ctx hooks subscriptions work propagation) {g : OpenItem} {fired : Fired} {p : State}
     (firing : (∃ write, fired = .condition write) ∨ ∃ firing, fired = .signal firing) : Valued subscriptions ctx g fired p := by
-  intro _ _ subscription interrupting state values _ admitted
+  intro _ _ subscription interrupting state values _ admitted _
   refine .inl ?_
   rcases firing with ⟨write, rfl⟩ | ⟨firing, rfl⟩ <;> unfold admitFiring at admitted <;> dsimp only at admitted
   · split at admitted <;> cases admitted; rfl
@@ -10851,10 +10855,14 @@ theorem setJobRetries_upkept {item : OpenItem} {retries : Nat} {failed : Option 
           (kept.sorts.room formed.distinct.items member (timed_plain timed) (timers following)) none opened).rekind item.id (timers next)
           (fun other present named => by rw [opened.distinct.items.eq_of_id present inside named]; exact plain) nofun formedT).2
 
+/-- What an input fires: a due item, or the receiver of a delivery. -/
+abbrev Picked (hooks : Hooks) (ctx : Ctx) (s : State) (g : OpenItem) (fired : Fired) : Prop :=
+  (g ∈ itemList s.openItems ∧ ∃ atMs, fired = .timer atMs) ∨ ∃ data, hooks.delivered ctx data s = .ok (g, fired)
+
 /-- **What an input's firing hands a start**: nothing, or a mapped payload, to an Event Sub-Process that is never held. -/
 theorem Inputs.valued {hooks : Hooks} {subscriptions : SubscriptionsHooks} {work : Feature.Work.WorkHooks} {propagation : Feature.Propagation.PropagationHooks}
     (inputs : Inputs ctx hooks) (signals : Signals ctx hooks subscriptions work propagation) (loads : Waits.loads) {g : OpenItem} {fired : Fired}
-    (picked : (g ∈ itemList s.openItems ∧ ∃ atMs, fired = .timer atMs) ∨ ∃ data, hooks.delivered ctx data s = .ok (g, fired)) : Valued subscriptions ctx g fired s := by
+    (picked : Picked hooks ctx s g fired) : Valued subscriptions ctx g fired s := by
   have carries : ∀ delivery, fired = .message delivery → delivery.variables = [] := by
     rintro delivery rfl
     rcases picked with ⟨-, _, other⟩ | ⟨data, ran⟩
@@ -10874,12 +10882,12 @@ theorem Inputs.valued {hooks : Hooks} {subscriptions : SubscriptionsHooks} {work
       repeat' split at ran
       all_goals cases ran
       all_goals exact bare
-  intro eventSubProcess parent subscription interrupting state values start admitted
+  intro eventSubProcess parent subscription interrupting state values start admitted unstood
   obtain ⟨⟨header, payload⟩, scope, start⟩ := Option.bind_eq_some_iff.mp start
   by_cases outputs : subscription.outputs = []
   · cases fired with
-    | condition write => exact signals.valued (.inl ⟨write, rfl⟩) eventSubProcess parent subscription interrupting state values (by rw [scope]; exact start) admitted
-    | signal firing => exact signals.valued (.inr ⟨firing, rfl⟩) eventSubProcess parent subscription interrupting state values (by rw [scope]; exact start) admitted
+    | condition write => exact signals.valued (.inl ⟨write, rfl⟩) eventSubProcess parent subscription interrupting state values (by rw [scope]; exact start) admitted unstood
+    | signal firing => exact signals.valued (.inr ⟨firing, rfl⟩) eventSubProcess parent subscription interrupting state values (by rw [scope]; exact start) admitted unstood
     | timer =>
       refine .inl ?_
       unfold admitFiring at admitted
@@ -10925,7 +10933,8 @@ variable {base : Program → State → Prop} {pick : Laws.Step.Pick} {hooks : Ho
 include lane inputs
 
 /-- **A running instance's input**: a command, an effect's result, a job's failure, a delivery or a due job. -/
-theorem Lane.transitions (loads : Waits.loads) {transition : State → Outcome} (runs : Laws.Step.RunsTransition hooks ctx transition) (based : base ctx.program s)
+theorem Lane.transitions {transition : State → Outcome}
+    (loads : Waits.loads ∨ ∀ item fired, Picked hooks ctx s item fired → item ∈ itemList s.openItems → Step.fireItem hooks ctx item fired s = .ok t → Valued subscriptions ctx item fired s) (runs : Laws.Step.RunsTransition hooks ctx transition) (based : base ctx.program s)
     (after : base ctx.program t) (settled : Settled ctx s) (drained : s.draft.offered = s.writes.length) (sorts : Sorts ctx s) (sole : SoleOwners s)
     (ran : transition s = .ok t) : Upkept ctx (fun _ => False) (Excused ctx) t := by
   have formed := lane.implies _ _ based
@@ -10988,7 +10997,7 @@ theorem Lane.transitions (loads : Waits.loads) {transition : State → Outcome} 
   · obtain ⟨item, fired, picked, ran⟩ := fires _ _ ran
     have open_ : item ∈ itemList s.openItems := picked.elim (·.1) fun ⟨_, delivered⟩ => lane.contract.delivered _ _ _ _ _ delivered
     exact fireItem_upkept lane.admits.plain lane.signals.trigger lane.signals.flow lane.signals.activities lane.admits.unbound formed
-      (hosts_of formed sole lane.admits.unbound) (settled.but _ _) (Nat.le_of_eq drained) open_ sorts (.inl rfl) (inputs.valued lane.signals loads picked) ran
+      (hosts_of formed sole lane.admits.unbound) (settled.but _ _) (Nat.le_of_eq drained) open_ sorts (.inl rfl) (loads.elim (inputs.valued lane.signals · picked) (· _ _ picked open_ ran)) ran
 
 end Transitions
 
@@ -11224,8 +11233,11 @@ theorem Lane.settle (ready : Waits.loads → Waits.carries) (context : ∀ log s
 omit idles extras in
 /-- **An input on a running instance opens its closure at rest**: from a state whose every condition is accurate, its journal and draft
 reset and its clock advanced (`start`). -/
-theorem Lane.input (loads : Waits.loads) (inputs : Inputs ctx hooks) {transition : State → Outcome} (runs : Laws.Step.RunsTransition hooks ctx transition)
-    {cause : Cause} {before start moved : State} (settled : Settled ctx before) (sorts : Sorts ctx before) (clock : start = before ∨ ∃ atMs, start = { before with logicalTimeMs := atMs })
+theorem Lane.input (inputs : Inputs ctx hooks) {transition : State → Outcome} (runs : Laws.Step.RunsTransition hooks ctx transition)
+    {cause : Cause} {before start moved : State}
+    (loads : Waits.loads ∨ ∀ next, transition { start with issuing := .ofRoot .input, issueNext := 0 } = .ok next → ∀ item fired, Picked hooks ctx { start with issuing := .ofRoot .input, issueNext := 0 } item fired →
+      item ∈ itemList start.openItems → Step.fireItem hooks ctx item fired { start with issuing := .ofRoot .input, issueNext := 0 } = .ok next →
+        Valued subscriptions ctx item fired { start with issuing := .ofRoot .input, issueNext := 0 }) (settled : Settled ctx before) (sorts : Sorts ctx before) (clock : start = before ∨ ∃ atMs, start = { before with logicalTimeMs := atMs })
     (based : base ctx.program start) (between : Laws.Step.Between start) (first : Laws.State.InputStart start) (drained : start.draft.offered = start.writes.length)
     (sole : SoleOwners start) (ran : Step.microStep hooks ctx (.ofRoot .input) cause none State.root transition start = .ok moved) :
     (base ctx.program moved ∧ Laws.Step.Between moved) ∧ Rests ctx moved := by
@@ -11248,7 +11260,7 @@ theorem Lane.input (loads : Waits.loads) (inputs : Inputs ctx hooks) {transition
   refine lane.unit ends formed rfl (fun next made => ?_) ran
   have nextBase := Laws.Step.transition_keeps lane.contract lane.phases runs holds first made
   exact ⟨nextBase, Laws.Step.transition_keeps (ends.framing.contract _) (ends.framing.body _) runs framed first made,
-    lane.transitions inputs loads runs holds nextBase settledE drained (sortsS.same rfl rfl rfl rfl) sole made⟩
+    lane.transitions inputs (loads.imp_right (· _ made)) runs holds nextBase settledE drained (sortsS.same rfl rfl rfl rfl) sole made⟩
 
 omit idles extras in
 /-- **A new instance opens its closure at rest.** -/
@@ -11529,8 +11541,11 @@ theorem Handed.opened (plain : Proofs.Concurrency.Absence.Plain ctx.program) (ne
 
 omit idles context in
 /-- **An input on a running instance opens its closure at rest** from what the last commit handed on. -/
-theorem Lane.enters (loads : Waits.loads) (inputs : Inputs ctx Registry.hooks) {at? : Option Nat} {cause : Cause}
-    {transition : State → Outcome} {before start moved : State} (handed : Handed ctx before) (running : before.status = .running)
+theorem Lane.enters (inputs : Inputs ctx Registry.hooks) {at? : Option Nat} {cause : Cause}
+    {transition : State → Outcome} {before start moved : State}
+    (loads : Waits.loads ∨ ∀ next, transition { start with issuing := .ofRoot .input, issueNext := 0 } = .ok next → ∀ item fired, Picked Registry.hooks ctx { start with issuing := .ofRoot .input, issueNext := 0 } item fired →
+      item ∈ itemList start.openItems → Step.fireItem Registry.hooks ctx item fired { start with issuing := .ofRoot .input, issueNext := 0 } = .ok next →
+        Valued subscriptions ctx item fired { start with issuing := .ofRoot .input, issueNext := 0 }) (handed : Handed ctx before) (running : before.status = .running)
     (runs : Laws.Step.RunsTransition Registry.hooks ctx transition) (clocked : Step.advanceClock at? (reset before) = .ok start)
     (stepped : Step.microStep Registry.hooks ctx (.ofRoot .input) cause none State.root transition start = .ok moved) :
     ((Proofs.Concurrency.Absence.Held ctx.program moved ∧ Laws.Step.Between moved) ∧ Rests ctx moved) ∧ Beside ctx.program moved := by
@@ -11540,7 +11555,7 @@ theorem Lane.enters (loads : Waits.loads) (inputs : Inputs ctx Registry.hooks) {
       Laws.Step.BodyPhases keep pick → keep ctx.program { start with issuing := .ofRoot .input, issueNext := 0 } →
       ∀ next, transition { start with issuing := .ofRoot .input, issueNext := 0 } = .ok next → keep ctx.program next :=
     fun _ keeps keepPhases kept _ transitioned => Laws.Step.transition_keeps keeps keepPhases runs kept first transitioned
-  have rests := lane.input ends absent_complete absent_phases.toClosurePhases loads inputs runs (before := reset before)
+  have rests := lane.input ends absent_complete absent_phases.toClosurePhases inputs runs (before := reset before) loads
     ((handed.settled running).same rfl rfl rfl rfl rfl fun _ inside => inside) (handed.sorts.same rfl rfl rfl rfl)
     (Laws.Step.advanceClock_ok clocked) based between first drained sole stepped
   exact ⟨rests, beside.opens plain between byBody stepped⟩
@@ -11562,7 +11577,7 @@ theorem Lane.takes (loads : Waits.loads) (ready : Waits.loads → Waits.carries)
   have seeded := Laws.Step.rested_seeded (ctx := ctx) framing.offers rfl
     (Laws.Step.tagged_of_covers (handed.beside.once.1).parkedIndexed) committed.keyed running handed.rested clocked
   exact lane.hands idles ends plain nested context ready based between (Laws.Step.reset_unqueued committed clocked) seeded keys byBody stepped
-    (lane.enters ends plain nested loads inputs handed running runs clocked stepped) settling made
+    (lane.enters ends plain nested inputs (.inl loads) handed running runs clocked stepped) settling made
 
 omit idles nested context in
 /-- **A new instance opens its closure at rest.** -/
@@ -12148,7 +12163,7 @@ theorem input_schedules {program : Program} (stage : StageOne program) {before s
     (reach : Metered.MReaches Registry.hooks (Schedules.general (Laws.Step.inputCtx Registry.hooks program (some before) input)) m trace m') :
     Settled (Laws.Step.inputCtx Registry.hooks program (some before) input) m'.state := by
   have wired := wired_input stage (before := some before) (input := input)
-  have opened := wired.lane.enters wired.concludes wired.plain wired.nested trivial wired.inputs
+  have opened := wired.lane.enters wired.concludes wired.plain wired.nested wired.inputs (.inl trivial)
     (commits_rest stage commits _ wired Laws.Step.inputCtx_program) running runs clocked stepped
   exact (wired.lane.schedules wired.idles wired.concludes Proofs.Concurrency.Absence.absent_complete
     Proofs.Concurrency.Absence.absent_phases.toClosurePhases (beside_extras wired.plain wired.nested) (fun _ => trivial) reach (first ▸ opened)).1.2.settled
