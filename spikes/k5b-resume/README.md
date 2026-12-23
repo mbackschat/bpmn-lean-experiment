@@ -170,7 +170,9 @@ Still open besides: the moved inner start, `CalledBinds` as a clause, and the fr
 1. Stage one of K5b under the premise that no element of the program compensates, stated in the theorem, admission unchanged: the three separate obligations above, where a use needs them; then the row: `Anchored` to `PlacedAt`, the frame records for `Nests`, and the contract that `reaches_nested` waits for. Stage one says nothing about the cost of stage two.
 2. Stage two: the open points. The implication for an actual selection has three cases first: a passed Event Sub-Process with a handler of its own, a restored child (`marked.bpmn`) and a loop's group (`case-esp.bpmn`).
 
-## Trials T1 and T2 (2026-12-23; not reviewed)
+## Trials T1 and T2 (2026-12-23)
+
+The review of `b433fb95b` passes T1 and held T2 until the mixed offer below was proved and its dependency split was explicit. Both are done since; that part is not reviewed yet.
 
 ### T1, placement
 
@@ -184,20 +186,23 @@ Left for row P1 and P2: `Work`'s clauses, which the lemmas assume and no lane de
 
 ### T2, accuracy
 
-**Answer: no unit offered beside another ever meets a stale item, given one invariant, and this needs no fact from Q4 or Q9.** `Accuracy.lean` (standard axioms), about the kernel's own `offerBeside`, `evaluateItem` and `enabledUnits`:
+**Answer: given one invariant, no unit enabled beside another meets a stale item, and that step needs no fact from Q4 or Q9.** Applying it to a pair of units does need one from Q4: that the two change different items. `Accuracy.lean` (standard axioms), about the kernel's own `offerBeside`, `evaluateItem` and `enabledUnits`:
 
-- `offer_accurate`: offering writes to accurate items fires nothing and changes nothing but the join-reach index and its reports. `co_offer`: so where two units offer one item, the offer that does not change it is the identity before and after the other's, though the other's may change the item and fire it.
+- `offer_accurate`: offering writes to accurate items fires nothing and changes nothing but the join-reach index and its reports. `co_offer` is the special case of an offer that changes no item at all.
+- `offer_mixed`, **the law an admitted pair needs**: an offer usually changes some items and only confirms others, and leaving out the confirmations changes neither what it fires, drops or refuses nor the state it leaves, for several writes at once, sorting and contests included. The review showed the need with `two-offers47` (Pack and Track each offer two items and each changes one), which `co_offer` does not cover. `reach_same`: the reach index is the same too, since both states count the same positions; the reports, which each step of `settle` empties before its unit runs, are all that may differ.
 - `evaluate_records`: an evaluation leaves its item accurate. `stale_fires`: a stale item whose condition holds fires for whoever offers first, so the premise is not idle, and a rule that suppressed the firing would lose it.
 - `chosen_unsignalled`, `picked_unsignalled`, for `choose` and for the default order: a token or an idle check runs only where no signal is queued.
 - `accurate_beside`: where two different units are enabled, no item is stale.
 
+**The interface to S3.** The invariant speaks of the batch the closure relation drains (`Proofs.Concurrency.drains`), not of `settleUnder`'s own argument, which is none after every signal of the default order. Read with that argument it is false at 4 of 20 stale picks of the default order (found by the review, reproduced, F1's `root` models); read with the draining batch it holds at all of them. S3 owns that the default pick is a unit of the relation while that batch drains (#415). T2 owns that the relation's steps keep the invariant and that no unit offers a stale item before its withdrawal.
+
 The invariant is `AccurateBeside`: every open Conditional item records the value its condition reads now, or a queued fire withdraws it whose batch is being drained or is the only batch queued. The earlier form (`Acc†`) did not say where that fire stands, which left two signal batches open.
 
-**Evidence.** In F1's route family 312 sightings of a stale item, all with one enabled unit; the invariant holds at each. With only its first half it breaks 240 times, with only its second 72 times. On the 148 admitted corpus programs 1,892 picks offer two signal batches and no item is stale. The registered square: in F1's admitted model where Pack writes the name Z reads and Track offers Z another, all 630 orders agree; with an injected stale record two orders differ.
+**Evidence.** In F1's route family 312 sightings of a stale item, all with one enabled unit; the invariant holds at each. With only its first half it breaks 240 times, with only its second 72 times. On the 148 admitted corpus programs 1,892 picks offer two signal batches and no item is stale. The registered square: in F1's admitted model where Pack writes the name Z reads and Track offers Z another, all 630 orders agree; with an injected stale record two orders differ. The mixed offer, in the running kernel and under one schedule each: leaving out the confirmations gave the same state in all 1,082 runs that had any, on three fixtures and 838 generated models; leaving out the evaluations that change an item gave another state in all 456.
 
 **A false "0 violations".** The first run of that monitor crashed on exactly the stale states, and the script swallowed the error; it was noticed because F1 had found 16 cases there and the run found none. A search that expects findings now fails on a swallowed error.
 
-**What the invariant still needs, by owner.** Each is unmeasured, and none reads another unit's part of the state:
+**What is still needed, by owner.** Each is unmeasured. The last row is the pair's premise; the others are one unit's own and belong to Q3:
 
 | Fact | Owner |
 |---|---|
@@ -205,8 +210,9 @@ The invariant is `AccurateBeside`: every open Conditional item records the value
 | Every variable change is such a write, or touches only a new frame | Data, State |
 | An item is evaluated in the unit that opens it, except where that unit's own write interrupts its begin | Subscriptions |
 | Such a begin is a Message start's, delivered by the input, and nothing else is queued beside it | Subscriptions |
-| The signals before the withdrawing fire in its batch offer nothing | Subscriptions |
+| The signals before the withdrawing fire in its batch offer nothing, and leave the fire and its target effective until it runs | Subscriptions, Step; if it rests on hidden tails, after Q9 |
 | Leaving a scope and the commit keep the records true | State |
-| Writing a name the condition does not read keeps an item accurate, and two enabled units never write one name | Data, admission (`flow.concurrentWrite`) |
+| Writing a name the condition does not read keeps an item accurate | Data |
+| Two enabled units never change one item: they write no common name. Admission refuses such models (`flow.concurrentWrite`), but that two running units are such a pair is a separateness fact (`Bridge.bridge_footprint` asks for two `Sound` witnesses) | Q4 |
 
 **The invariant rests on what admission refuses today.** Only a Message start writes outward at its begin. Execution and task listeners, an Error's or Escalation's code variable and installed Signal data would write there too, and a parallel loop queues several such begins in one batch, so two batches could stand while an item is stale. All are refused now; admitting one of them (#383 for listeners) has to extend the invariant first.
