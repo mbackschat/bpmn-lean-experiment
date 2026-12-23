@@ -1190,4 +1190,33 @@ theorem batchOf_signalUnit (unit : UnitKey) (index : Nat) : batchOf (unit.signal
   unfold batchOf
   rw [Laws.State.UnitKey.parent?_push]
 
+/-- A pushed key's batch is the key it was pushed on. -/
+theorem batchOf_push (unit : UnitKey) (step : UnitStep) : batchOf (unit.push step) = unit := by
+  unfold batchOf
+  rw [Laws.State.UnitKey.parent?_push]
+
+/-- A key is its batch's root, or one step below its batch. -/
+theorem batchOf_cases (key : UnitKey) : (key.path = [] ∧ batchOf key = key) ∨ ∃ step, key = (batchOf key).push step := by
+  cases same : key.path with
+  | nil =>
+    have root : key = .ofRoot key.root := Laws.State.UnitKey.ext (by simp) (by simp [same])
+    refine .inl ⟨rfl, ?_⟩
+    rw [root]
+    unfold batchOf
+    rw [Laws.State.UnitKey.parent?_ofRoot]
+  | cons step rest =>
+    let parent : UnitKey := ⟨key.root, rest, _, rfl⟩
+    have pushed : key = parent.push step := Laws.State.UnitKey.ext rfl same
+    refine .inr ⟨step, ?_⟩
+    rw [pushed, batchOf_push]
+
+theorem batch?_signal (unit : UnitKey) (signal : Signal) (batch : UnitKey) :
+    (Enabled.signal unit signal batch).batch? = some batch := by unfold Enabled.batch?; rfl
+
+/-- A shallower key comes first in breadth order. -/
+theorem breadth_shallower {a x : UnitKey} (shallower : a.path.length < x.path.length) : UnitKey.breadth.val a x = .lt := by
+  rw [Laws.State.UnitKey.breadth_eq]
+  have : compare a.path.length x.path.length = .lt := Nat.compare_eq_lt.mpr shallower
+  simp [compareLex, compareOn, this, Ordering.then]
+
 end Kernel.Laws.Step
