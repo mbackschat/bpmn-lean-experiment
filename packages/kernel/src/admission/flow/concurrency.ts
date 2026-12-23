@@ -903,7 +903,9 @@ function resumption(reading: Reading, program: Program, element: Element, signal
  * while its body stands (`step.ts` `continueAfter`), so they may fire it, and the last instance queues the body's
  * finish in the same step, whose completion of the body disarms the boundary, so a firing that runs after it does
  * nothing. Any other Activity has left before its writes are offered, and a write inside an instance fires before the
- * token that ends the instance moves.
+ * token that ends the instance moves. A static bound over every name the element writes: the loop's output collection,
+ * written after the finish disarmed the boundary, and an instance whose finish waits for its `asyncAfter` job cannot
+ * race, and count.
  */
 function disarmedByFinish(element: Element, visit: Visit): boolean {
   if (visit.tag !== VisitTag.Fires) return false;
