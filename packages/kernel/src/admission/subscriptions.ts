@@ -127,6 +127,15 @@ export function conditionRefusal(options: ProfileOptions, reading: Reading, trig
   return eventsExpression(options, reading, "event.condition.foreign", trigger.condition);
 }
 
+/**
+ * Whether a subscription carries neither of CIB's Condition filters, `camunda:variableName` and `camunda:variableEvents`:
+ * what `conditionRefusal` admits under `edge`.
+ */
+export function unfiltered(subscription: Subscription): boolean {
+  const { trigger } = subscription;
+  return trigger.tag !== TriggerTag.Condition || (trigger.payload.variableName === null && trigger.payload.variableEvents.length === 0);
+}
+
 /** The code of a Timer kind, whatever its value or dialect. */
 export function familyCode(schedule: TimerSchedule): string {
   switch (schedule.tag) {
@@ -498,10 +507,12 @@ export function eventSubProcess(start: Subscription, interrupting: boolean): str
  * it "MUST have a single Start Event"), would admit one subscription and run another (`scope.eventSubProcess.startDiffers`).
  * Subscriptions compare structurally (`sameData`), as Lean compares their derived `Repr`, and by whether they catch Cancel
  * (`catchView`), which the structure already tells apart: Lean's law carries `start.cancel`, which refuses the start
- * Event's copy, to the kind's through that comparison, so no refusal of its own names a second element for one Cancel start.
+ * Event's copy, to the kind's through that comparison, so no refusal of its own names a second element for one Cancel start;
+ * and by whether a Condition carries CIB's filters (`unfiltered`) likewise, for `event.condition.filter`.
  */
 export function eventSubProcessStartEvent(start: Subscription, starts: readonly Subscription[]): string | null {
-  return starts.some((candidate) => catchView(candidate).cancel === catchView(start).cancel && sameData(candidate, start))
+  return starts.some((candidate) => catchView(candidate).cancel === catchView(start).cancel &&
+    unfiltered(candidate) === unfiltered(start) && sameData(candidate, start))
     ? null : "scope.eventSubProcess.startDiffers";
 }
 

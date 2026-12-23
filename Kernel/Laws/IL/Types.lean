@@ -640,6 +640,13 @@ theorem rootStart?_child {program : Program} {id : ElementId} {payload : StartPa
   · exact ⟨child, member, header, carried, typed, eq_of_beq ‹_›⟩
   · cases marked
 
+/-- Only a Conditional trigger reads as one (`Trigger.condition?`). -/
+theorem condition?_some {trigger : Trigger} {condition : ConditionTrigger} (found : trigger.condition? = some condition) :
+    trigger = .condition condition := by
+  unfold Trigger.condition? triggerView at found
+  cases trigger <;> cases found
+  rfl
+
 /-- A start that stands its `asyncBefore` as a job is a start Event the root declares. -/
 theorem standingStart?_child {program : Program} {id : ElementId} {payload : StartPayload}
     (stands : program.standingStart? id = some payload) :

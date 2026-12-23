@@ -49,6 +49,11 @@ def conditionRefusal (options : ProfileOptions) (reading : Reading) (trigger : C
     | other => eventsExpression options reading "event.condition.foreign" other
   filters <|> predicate
 
+/-- Whether a subscription carries neither of CIB's Condition filters, `camunda:variableName` and `camunda:variableEvents`:
+what `conditionRefusal` admits under `edge`. -/
+def unfiltered (subscription : Subscription) : Bool :=
+  subscription.trigger.condition?.all fun trigger => trigger.variableName.isNone && trigger.variableEvents.isEmpty
+
 /-- The static refusal of a Timer lexeme family; `Kernel.Timer.Code.dynamic` is its run-time twin. -/
 def timerRefusal : Timer.Code → String
   | .duration => "timer.duration"
@@ -465,10 +470,12 @@ Table 10.86: it "MUST have a single Start Event"), would admit one subscription 
 and by whether they catch Cancel (`catchView`), which the `Repr` already tells apart: no law states the `Repr`
 injective, so the second comparison carries `start.cancel`, which refuses the start Event's copy, to the kind's
 (`Kernel.Laws.AdmissionRegistry.cancelStarts_of_admit`) without a refusal of its own, which would name a second element
-for one Cancel start. -/
+for one Cancel start. By whether a Condition carries CIB's filters (`unfiltered`) likewise, for `event.condition.filter`
+(`Kernel.Laws.AdmissionRegistry.unfiltered_of_admit`). -/
 def eventSubProcessStartEvent (start : Subscription) (starts : List Subscription) : Option String :=
   if starts.any fun candidate =>
-      (catchView candidate).cancel == (catchView start).cancel && reprStr candidate == reprStr start
+      (catchView candidate).cancel == (catchView start).cancel && unfiltered candidate == unfiltered start &&
+        reprStr candidate == reprStr start
   then none else some "scope.eventSubProcess.startDiffers"
 
 def boundaries (options : ProfileOptions) (reading : Reading) (host : Host) (list : List Boundary) :

@@ -671,6 +671,63 @@ theorem cancelStarts_of_admit {program : Program} (admitted : AdmissionRegistry.
     rw [starts typedChild] at childPassed
     exact Laws.Admission.Subscriptions.catchView_cancel_of_start (start_of_start childPassed read)
 
+/-- A catch Event that passed its own check passed its subscription's. -/
+theorem catch_of_event {program : Program} {throws : List Element} {header : Header} {payload : EventPayload}
+    (passed : AdmissionRegistry.element program throws (.event header payload) = none) {subscription : Subscription}
+    (role : payload.role = .catch subscription) : Admission.Subscriptions.catchEvent program.options
+      (subscriptionReading program (some header.id)) subscription = none := by
+  simp only [AdmissionRegistry.element, AdmissionRegistry.kindChecks, role, Option.orElse_eq_orElse, Option.orElse_eq_or,
+    Option.or_eq_none_iff] at passed
+  simp only [passed]
+
+/-- **No Condition of an admitted program carries a filter under `edge`** (`event.condition.filter`): a boundary's, a catch
+Event's and an Event Sub-Process start's, as the kind carries it, which the run reads. The premises are
+`cancelStarts_of_admit`'s and `cancelBoundaries_of_admit`'s, and hold of every element and kind. -/
+theorem unfiltered_of_admit {program : Program} (admitted : AdmissionRegistry.admit program = none)
+    (edge : program.options.conditionalRetrigger = .edge)
+    (envelopes : ∀ {element : Element} {envelope : Envelope}, element.envelope? = some envelope →
+      (∃ header payload, element = .activity header payload ∧ payload.envelope = envelope) ∨
+        ∃ header payload, element = .scope header payload ∧ payload.envelope = envelope)
+    (events : ∀ {element : Element} {header : Header} {payload : EventPayload},
+      element.event? = some (header, payload) → element = .event header payload)
+    (catches : ∀ {payload : EventPayload} {subscription : Subscription}, payload.catch? = some subscription → payload.role = .catch subscription)
+    (scopes : ∀ {element : Element} {header : Header} {payload : ScopePayload},
+      element.scope? = some (header, payload) → element = .scope header payload)
+    (starts : ∀ {element : Element} {header : Header} {payload : StartPayload},
+      element.start? = some (header, payload) → element = .start header payload)
+    (kinds : ∀ {kind : ScopeKind} {start : Subscription}, kind.start? = some start →
+      ∃ interrupting, kind = .eventSubProcess start interrupting) {element : Element} (member : element ∈ program.elements) :
+    (∀ envelope, element.envelope? = some envelope → ∀ boundary ∈ envelope.boundaries,
+      Admission.Subscriptions.unfiltered boundary.subscription = true) ∧
+    (∀ header payload subscription, element.event? = some (header, payload) → payload.catch? = some subscription →
+      Admission.Subscriptions.unfiltered subscription = true) ∧
+    ∀ header payload start, element.scope? = some (header, payload) → payload.kind.start? = some start →
+      Admission.Subscriptions.unfiltered start = true := by
+  have passed := element_of_admit admitted member
+  refine ⟨fun envelope has boundary listed => ?_, fun header payload subscription typed caught => ?_, fun header payload start typed started => ?_⟩
+  · rcases envelopes has with ⟨header, payload, same, enveloped⟩ | ⟨header, payload, same, enveloped⟩ <;> subst same enveloped
+    · exact Laws.Admission.Subscriptions.unfiltered_of_boundaries edge (boundaries_of_activity passed) listed
+    · exact Laws.Admission.Subscriptions.unfiltered_of_boundaries edge (boundaries_of_scope passed) listed
+  · rw [events typed] at passed
+    exact Laws.Admission.Subscriptions.unfiltered_of_catchEvent edge (catch_of_event passed (catches caught))
+  · rw [scopes typed] at passed
+    obtain ⟨declared, kind⟩ := kinds started
+    refine Laws.Admission.Subscriptions.unfiltered_of_eventSubProcessStartEvent (startEvent_of_scope passed kind) fun candidate listed => ?_
+    obtain ⟨child, inChildren, read⟩ := List.mem_filterMap.mp listed
+    cases typedChild : child.start? with
+    | none => simp [typedChild] at read
+    | some pair =>
+      obtain ⟨childHeader, childPayload⟩ := pair
+      simp only [typedChild, Option.bind_some] at read
+      have childPassed := element_of_admit admitted (Laws.IL.mem_children inChildren)
+      rw [starts typedChild] at childPassed
+      have checked := start_of_start childPassed read
+      have named := Laws.IL.children_parent inChildren
+      rw [starts typedChild] at named
+      rw [Laws.IL.header_start] at named
+      rw [named] at checked
+      exact Laws.Admission.Subscriptions.unfiltered_of_start edge checked
+
 /-- `Laws.Flow.Interrupts` is admission's reading of an Event Sub-Process's interruption, through the flag's admission
 owner (`Admission.Scopes.eventSubProcess?`) and `startInterrupts`. It lives here because only this module's cone holds
 both admission modules: the raw-flag scan admits the law's restatement over the IL only while this bridge names that
