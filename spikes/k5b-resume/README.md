@@ -345,7 +345,9 @@ The table is the census of every site that sets `State.variables` (2026-12-23): 
 
 `taken_upkept` is the same for a take's offer (`Hooks.evaluateTaken`), and `openRoot_listed` gives the instance's own start its empty beginning.
 
-Still open in the items' half: `Hosts`, the reading of `fired_leaves` off the firing functions of `Hooks.trigger`, and the renaming at commit. Then the raises' reading off admission and the wiring over the hooks.
+**Where `Hosts` comes from.** Its first two facts follow from one clause about where items hang (`HungOn`: a boundary on an occurrence of an element that carries boundaries, an arm on one of an Event-Based Gateway) and from unique identifiers: `HungOn.bare`, `HungOn.unmixed`. `HungOn` is still to be proved of the reached states; its subject and its producers (`openHost`) are Subscriptions' own. The third needs that a Sub-Process's occurrence enters once. `unbegun_owns_nothing` is the start of that: every recorded owner has begun (`Owned.scopeOwners`), so an occurrence owns nothing until its own begin. Carrying it from the begin to the entry would be a premise on `HookContract.enterSubProcess` if it went through the contract. **Not adopted**: the lane should read it off `Step.begin` and the concrete hook, as it reads `enterSubProcess_empty`; an occurrence held at its begin and entered at its release is the case to check there.
+
+Still open in the items' half: `HungOn` and `Hosts.sole`, the reading of `fired_leaves` off the firing functions of `Hooks.trigger`, and the renaming at commit. Then the raises' reading off admission and the wiring over the hooks.
 
 **The searches behind this were blind.** No generated shape marks anything `asyncBefore`, and the schedule oracle's command search never runs a job.
 

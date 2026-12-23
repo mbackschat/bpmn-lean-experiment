@@ -2927,7 +2927,7 @@ Sub-Process start stands in, a Sub-Process, owns no other (`sole`): a Call may o
 theorem Taken.covers {f g x : OpenItem} {vf vg : Withdrawal} (formed : WellFormed ctx.program s)
     (openF : f ∈ itemList s.openItems) (openG : g ∈ itemList s.openItems) (openX : x ∈ itemList s.openItems)
     (kindF : withdrawal ctx f = some vf) (kindG : withdrawal ctx g = some vg)
-    (bare : ∀ o, f.attachedTo = some o → x.id.occurrence ≠ o) (unmixed : ∀ o, vg = .arms o → vf ≠ .host o)
+    (bare : ∀ o, vf = .host o → x.id.occurrence ≠ o) (unmixed : ∀ o, vg = .arms o → vf ≠ .host o)
     (sole : ∀ scope, vg = .inside scope → s.calledRoot scope = false → ∀ o, (s.scopeOf? scope).bind (·.occurrence) = some o →
       ∀ entry ∈ s.ownedBy o, entry.id = scope)
     (struck : Taken s f vg) (taken : Taken s x vf) : Taken s x vg := by
@@ -2957,7 +2957,7 @@ theorem Taken.covers {f g x : OpenItem} {vf vg : Withdrawal} (formed : WellForme
       ∃ h, (s.scopeOf? f.scope).bind (·.occurrence) = some h ∧ x.attachedTo = some h) := by
     rcases withdrawal_of kindF with ⟨o, rfl, onF⟩ | ⟨o, rfl, onF⟩ | ⟨rfl, -, -⟩
     · rcases taken with own | hangs | ⟨entry, owned, below⟩
-      · exact absurd own (bare o onF)
+      · exact absurd own (bare o rfl)
       · exact .inl ((mem_inside ..).mpr (.inl (together openX openF hangs onF)))
       · exact .inl (inside_trans keyed (beneath owned openF onF) below)
     · exact .inl ((mem_inside ..).mpr (.inl (together openX openF taken onF)))
@@ -3012,7 +3012,7 @@ theorem Taken.covers {f g x : OpenItem} {vf vg : Withdrawal} (formed : WellForme
     · rcases withdrawal_of kindF with ⟨p, rfl, onF⟩ | ⟨p, rfl, onF⟩ | ⟨-, onF, -⟩
       · obtain rfl := Option.some.inj (onF.symm.trans hangs)
         rcases taken with own | onX | ⟨entry, owned, below⟩
-        · exact absurd own (bare _ onF)
+        · exact absurd own (bare _ rfl)
         · exact .inr ⟨uncalled, _, owns, onX⟩
         · exact .inl (sole _ rfl uncalled _ owns entry owned ▸ below)
       · obtain rfl := Option.some.inj (onF.symm.trans hangs)
@@ -3021,8 +3021,8 @@ theorem Taken.covers {f g x : OpenItem} {vf vg : Withdrawal} (formed : WellForme
 
 /-- What the placement of items gives the covering, at every state the lane reaches. -/
 structure Hosts (ctx : Ctx) (s : State) : Prop where
-  /-- An occurrence that carries a boundary or an arm holds no Conditional item of its own: a catch carries neither. -/
-  bare : ∀ f ∈ itemList s.openItems, ∀ x ∈ itemList s.openItems, (itemCondition? ctx x).isSome = true → ∀ o, f.attachedTo = some o →
+  /-- An occurrence that carries a boundary holds no Conditional item of its own: a catch carries none. -/
+  bare : ∀ f ∈ itemList s.openItems, ∀ x ∈ itemList s.openItems, (itemCondition? ctx x).isSome = true → ∀ o, withdrawal ctx f = some (.host o) →
     x.id.occurrence ≠ o
   /-- No occurrence carries both: an Activity carries boundaries, an Event-Based Gateway arms. -/
   unmixed : ∀ f ∈ itemList s.openItems, ∀ g ∈ itemList s.openItems, ∀ o, withdrawal ctx f = some (.host o) → withdrawal ctx g ≠ some (.arms o)
@@ -3057,7 +3057,7 @@ theorem fired_leaves {g : OpenItem} {fired : Fired} (formed : WellFormed ctx.pro
     exact absurd taken (spared _ withdraws)
   have kept : ∀ vg, withdrawal ctx g = some vg → ¬ Taken s f vg := fun vg kindG struck =>
     spared vg kindG (struck.covers formed openF openG old withdraws kindG
-      (fun o hangs => hosts.bare f openF item old (by rw [condition]; rfl) o hangs)
+      (fun o is => hosts.bare f openF item old (by rw [condition]; rfl) o (is ▸ withdraws))
       (fun o is isF => hosts.unmixed f openF g openG o (isF ▸ withdraws) (is ▸ kindG))
       (fun scope is => hosts.sole g openG scope (is ▸ kindG)) taken)
   refine ⟨f.id, source, (popped _ (named ▸ queued)).resolve_left fun same => self ?_, f, withdraw, stays f openF self kept, withdraws,
@@ -3098,6 +3098,72 @@ theorem openRoot_listed {mid : State} {scope : ScopeOccurrenceId} {writes : List
 theorem initial_empty (instance_ : String) (variables : List (String × Value)) (businessKey : Option String) :
     (State.initial instance_ variables businessKey).openItems = ∅ := by
   unfold State.initial; rfl
+
+/-- Where a withdrawing item hangs: a boundary on an occurrence of an element that carries boundaries, an arm on one of an
+Event-Based Gateway. -/
+def HungOn (ctx : Ctx) (s : State) : Prop := ∀ f ∈ itemList s.openItems,
+  (∀ o, withdrawal ctx f = some (.host o) → ∃ occurrence ∈ s.occurrences, occurrence.id = o ∧
+    ((ctx.program.element? occurrence.element).bind (·.envelope?)).isSome = true) ∧
+  ∀ o, withdrawal ctx f = some (.arms o) → ∃ occurrence ∈ s.occurrences, occurrence.id = o ∧
+    ((ctx.program.element? occurrence.element).bind (·.gateway?)).isSome = true
+
+/-- An element that carries boundaries is no Event, no start and no Gateway. -/
+theorem enveloped_alone {element : Element} (enveloped : element.envelope?.isSome = true) :
+    element.event? = none ∧ element.start? = none ∧ element.gateway? = none := by
+  cases element <;> simp_all [Element.envelope?, Element.event?, Element.start?, Element.gateway?]
+
+theorem occurrence_unique {program : Program} (formed : WellFormed program s) {a b : Occurrence} (inA : a ∈ s.occurrences)
+    (inB : b ∈ s.occurrences) (same : a.id = b.id) : a = b := by
+  obtain ⟨_, atA⟩ := mem_occurrenceList.mp inA
+  obtain ⟨_, atB⟩ := mem_occurrenceList.mp inB
+  obtain rfl := formed.distinct.occurrencesKeyed _ _ atA
+  obtain rfl := formed.distinct.occurrencesKeyed _ _ atB
+  rw [same, atB] at atA
+  exact (Option.some.inj atA).symm
+
+/-- **The first two facts of `Hosts` follow from where items hang**, where no boundary shares an element's identifier
+(`Laws.Admission.Flow.ids_of_references`). -/
+theorem HungOn.bare (hung : HungOn ctx s) (formed : WellFormed ctx.program s)
+    (apart : ∀ id, (ctx.program.element? id).isSome = true → ctx.program.boundary? id = none) {f x : OpenItem} {o : OccurrenceId}
+    (openF : f ∈ itemList s.openItems) (openX : x ∈ itemList s.openItems) (condition : (itemCondition? ctx x).isSome = true)
+    (kind : withdrawal ctx f = some (.host o)) : x.id.occurrence ≠ o := by
+  intro own
+  obtain ⟨host, stands, named, enveloped⟩ := (hung f openF).1 o kind
+  obtain ⟨occurrence, inside, same, element, -⟩ := formed.owned.itemOccurrences x openX
+  obtain rfl := occurrence_unique formed inside stands (same.trans (own.trans named.symm))
+  rw [element] at enveloped
+  cases found : ctx.program.element? x.element with
+  | none => rw [found] at enveloped; cases enveloped
+  | some declared =>
+    rw [found, Option.bind_some] at enveloped
+    obtain ⟨noEvent, noStart, -⟩ := enveloped_alone enveloped
+    have none_ : subscription? ctx x.element = none := by
+      unfold subscription?
+      rw [apart x.element (by rw [found]; rfl)]
+      simp only [found, Option.bind_some, noEvent, noStart, Option.bind_none]
+      rfl
+    unfold itemCondition? conditionOf? at condition
+    simp [none_] at condition
+
+theorem HungOn.unmixed (hung : HungOn ctx s) (formed : WellFormed ctx.program s) {f g : OpenItem} {o : OccurrenceId}
+    (openF : f ∈ itemList s.openItems) (openG : g ∈ itemList s.openItems) (kindF : withdrawal ctx f = some (.host o)) :
+    withdrawal ctx g ≠ some (.arms o) := by
+  intro kindG
+  obtain ⟨host, stands, named, enveloped⟩ := (hung f openF).1 o kindF
+  obtain ⟨gateway, stands', named', gated⟩ := (hung g openG).2 o kindG
+  obtain rfl := occurrence_unique formed stands stands' (named.trans named'.symm)
+  cases found : ctx.program.element? host.element with
+  | none => rw [found] at enveloped; cases enveloped
+  | some declared =>
+    rw [found, Option.bind_some] at enveloped gated
+    rw [(enveloped_alone enveloped).2.2] at gated; cases gated
+
+/-- An occurrence that has not begun owns no scope occurrence: the seed of `Hosts.sole`. -/
+theorem unbegun_owns_nothing {program : Program} (formed : WellFormed program s) {id : OccurrenceId} (waits : Unbegun s id) :
+    ∀ entry ∈ s.scopes, entry.occurrence ≠ some id := by
+  intro entry inside owned
+  obtain ⟨occurrence, stands, named, begun⟩ := formed.owned.scopeOwners entry inside id owned
+  rw [waits occurrence stands named] at begun; cases begun
 
 end K5bAccuracy
 
@@ -3144,3 +3210,6 @@ end K5bAccuracy
 #print axioms K5bAccuracy.taken_upkept
 #print axioms K5bAccuracy.openRoot_listed
 #print axioms K5bAccuracy.initial_empty
+#print axioms K5bAccuracy.HungOn.bare
+#print axioms K5bAccuracy.HungOn.unmixed
+#print axioms K5bAccuracy.unbegun_owns_nothing
