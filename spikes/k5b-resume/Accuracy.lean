@@ -5271,20 +5271,6 @@ theorem work_carried (formed : Laws.Work.WorkOps ctx.program (WellFormed ctx.pro
     ⟨carried.enterCalled call variables definition businessKey entered.1, entered.2⟩
   begin s element scope carried stands anchored := carried.signal _ (formed.begin s element scope carried.1 stands anchored)
 
-/-- **Entering an occurrence's own scope occurrence keeps the invariant where nothing hangs on it yet**: the one new home is nobody's. -/
-theorem Carried.enters {frame : Bool} (carried : Carried awaits ctx s) (element : ElementId) {parent : ScopeOccurrenceId} (locals : List (String × Value))
-    {owner : OccurrenceId} (unhung : ∀ item ∈ itemList s.openItems, homeOwner item ≠ owner)
-    (formed : WellFormed ctx.program (s.enterScope element parent locals (some owner) frame).1) :
-    Carried awaits ctx (s.enterScope element parent locals (some owner) frame).1 := by
-  have grow : ∀ entry ∈ s.scopes, entry ∈ (s.enterScope element parent locals (some owner) frame).1.scopes := fun entry member => by
-    rw [enterScope_eq]; dsimp only
-    rw [scopes_eq]; dsimp only
-    refine (mem_scopeList_insert_at carried.1.distinct.scopesKeyed (k := parent.child element (.fresh s.issuing s.issueNext)) rfl).mpr (.inr ⟨?_, ?_⟩)
-    · rw [← scopes_eq]; exact member
-    · exact scopes_fresh carried.1 entry member
-  exact ⟨formed, carried.2.entered carried.1 element locals formed (fun item inside same => absurd (Option.some.inj same).symm (unhung item inside))
-    fun _ excused => excused.grows carried.1 formed grow (by rw [enterScope_eq]) (by rw [enterScope_eq]; rfl)⟩
-
 theorem other_key (key : ItemKey) : ∃ g : ItemKey, key ≠ g := by
   cases found : key.ordinal with
   | committed n => exact ⟨{ key with ordinal := .committed (n + 1) }, fun same => by rw [same] at found; simp at found⟩
@@ -5500,12 +5486,28 @@ theorem behaveSubProcess_carried {header : Header} {payload : ScopePayload} {ent
       · cases ran
       · cases ran; exact folded _ _ carried.2
 
+/-- `Upkept.entered` where the entered occurrence's items are awaited. -/
+theorem Upkept.entersHost {awaits : OpenItem → Prop} {frame : Bool} (kept : Upkept ctx awaits (Excused ctx) s) (formed : WellFormed ctx.program s)
+    (element : ElementId) {parent : ScopeOccurrenceId} (locals : List (String × Value)) {owner : OccurrenceId}
+    (hangs : ∀ item ∈ itemList s.openItems, homeOwner item = owner → awaits item)
+    (formedT : WellFormed ctx.program (s.enterScope element parent locals (some owner) frame).1) :
+    Upkept ctx awaits (Excused ctx) (s.enterScope element parent locals (some owner) frame).1 := by
+  have grow : ∀ entry ∈ s.scopes, entry ∈ (s.enterScope element parent locals (some owner) frame).1.scopes := fun entry member => by
+    rw [enterScope_eq]; dsimp only
+    rw [scopes_eq]; dsimp only
+    refine (mem_scopeList_insert_at formed.distinct.scopesKeyed (k := parent.child element (.fresh s.issuing s.issueNext)) rfl).mpr (.inr ⟨?_, ?_⟩)
+    · rw [← scopes_eq]; exact member
+    · exact scopes_fresh formed entry member
+  exact kept.entered formed element locals formedT (fun item inside same => hangs item inside (Option.some.inj same).symm)
+    fun _ excused => excused.grows formed formedT grow (by rw [enterScope_eq]) (by rw [enterScope_eq]; rfl)
+
 /-- Entering a Scope's occurrence, or waiting where an input is not there yet. -/
 theorem enter_carried {header : Header} {payload : ScopePayload} {occurrence : Occurrence} {result : Option ScopeOccurrenceId}
     {unavailable : Except Failure (State × Option ScopeOccurrenceId)} (carried : Carried awaits ctx s)
-    (unhung : ∀ item ∈ itemList s.openItems, homeOwner item ≠ occurrence.id) (formed : WellFormed ctx.program t)
-    (waits : unavailable = .ok (t, result) → Carried awaits ctx t)
-    (ran : Feature.Scopes.enter ctx header payload occurrence unavailable s = .ok (t, result)) : Carried awaits ctx t := by
+    (hangs : ∀ item ∈ itemList s.openItems, homeOwner item = occurrence.id → awaits item) (formed : WellFormed ctx.program t)
+    (waits : unavailable = .ok (t, result) → Carried awaits ctx t ∧ result = none)
+    (ran : Feature.Scopes.enter ctx header payload occurrence unavailable s = .ok (t, result)) :
+    Carried awaits ctx t ∧ ∀ scope, result = some scope → ∀ item ∈ itemList t.openItems, item ∈ itemList s.openItems ∧ item.scope ≠ scope := by
   unfold Feature.Scopes.enter at ran
   simp only [bind, Except.bind] at ran
   split at ran
@@ -5517,10 +5519,17 @@ theorem enter_carried {header : Header} {payload : ScopePayload} {occurrence : O
         carried.journal (by unfold State.recordOwned; exact recordWrites_wellFormed carried.1 _) (by
           unfold State.recordOwned; rw [recordWrites_eq]; exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, fun _ inside => inside, (Rekinds.refl s).items⟩)
           (by unfold State.recordOwned; rw [recordWrites_eq])
-      exact recorded.enters header.id locals (fun item inside => unhung item (by unfold State.recordOwned at inside; rw [recordWrites_eq] at inside; exact inside)) formed
-    · exact waits ran
+      have same : (s.recordOwned occurrence locals).openItems = s.openItems := by unfold State.recordOwned; rw [recordWrites_eq]
+      refine ⟨⟨formed, recorded.2.entersHost recorded.1 header.id locals (fun item inside => hangs item (same ▸ inside)) formed⟩, fun scope some_ item inside => ?_⟩
+      rw [enterScope_eq] at inside some_
+      have old : item ∈ itemList (s.recordOwned occurrence locals).openItems := inside
+      refine ⟨same ▸ old, fun lies => ?_⟩
+      obtain ⟨entry, member, named⟩ := List.mem_map.mp (recorded.1.owned.itemScopes item old)
+      exact scopes_fresh (parent := occurrence.scope) (element := header.id) recorded.1 entry member (named.trans (lies.trans (Option.some.inj some_).symm))
+    · obtain ⟨carriedT, none_⟩ := waits ran
+      exact ⟨carriedT, fun _ some_ => by rw [none_] at some_; cases some_⟩
 
-/-- **`Hooks.enterSubProcess` keeps the invariant.** Of the begun occurrence it asks that nothing hangs on it, and of the interrupted scope
+/-- **`Hooks.enterSubProcess` keeps the invariant.** Of the begun occurrence it asks that what hangs on it is awaited, and of the interrupted scope
 occurrence that its owner, a Sub-Process, owns no other. -/
 theorem enterSubProcess_carried {header : Header} {payload : ScopePayload} {occurrence : Occurrence} {entry : ScopeEntry}
     {result : Option ScopeOccurrenceId} (ops : Laws.Scopes.ScopesOps ctx.program (WellFormed ctx.program)) (carried : Carried awaits ctx s)
@@ -5528,19 +5537,21 @@ theorem enterSubProcess_carried {header : Header} {payload : ScopePayload} {occu
     (unowned : Laws.Flow.OwnsNone s occurrence.id)
     (ready : ∀ id ∈ entry.inner.toList, Laws.State.Beginnable s occurrence.scope id ∧ Laws.State.Unclaimed s id ∧
       ∀ found ∈ s.occurrences, found.id = id → found.scope = occurrence.scope)
-    (unhung : ∀ item ∈ itemList s.openItems, homeOwner item ≠ occurrence.id)
+    (hangs : ∀ item ∈ itemList s.openItems, homeOwner item = occurrence.id → awaits item)
     (empty : ∀ item ∈ itemList s.openItems, item.id.occurrence ∉ occurrence.id :: entry.inner.toList)
     (apart : ∀ id, (ctx.program.element? id).isSome = true → ctx.program.boundary? id = none)
     (sole : s.calledRoot occurrence.scope = false → ∀ o, (s.scopeOf? occurrence.scope).bind (·.occurrence) = some o →
       ∀ entry ∈ s.ownedBy o, entry.id = occurrence.scope)
-    (ran : Feature.Scopes.enterSubProcess ctx header payload occurrence entry s = .ok (t, result)) : Carried awaits ctx t := by
+    (ran : Feature.Scopes.enterSubProcess ctx header payload occurrence entry s = .ok (t, result)) :
+    Carried awaits ctx t ∧ ∀ scope, result = some scope → ∀ item ∈ itemList t.openItems, item ∈ itemList s.openItems ∧ item.scope ≠ scope := by
   have formed : WellFormed ctx.program t := (Laws.Scopes.enterSubProcess_keeps ops carried.1 member begun named unowned ready ran).1
   have holds : ∀ {b : State}, Carried awaits ctx b → WellFormed ctx.program (b.hold occurrence) → Carried awaits ctx (b.hold occurrence) := fun {b} kept formed =>
     kept.journal formed (by simp only [State.hold]; rw [putHeld_eq]; exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, fun _ inside => inside, (Rekinds.refl b).items⟩)
       (by simp only [State.hold]; rw [putHeld_eq])
   have waits : ∀ {b : State}, Carried awaits ctx b → (Except.ok (Feature.Scopes.heldStart occurrence entry.inner b, none) : Except Failure (State × Option ScopeOccurrenceId)) = .ok (t, result) →
-      occurrence ∈ b.occurrences → Carried awaits ctx t := fun {b} kept same inside => by
+      occurrence ∈ b.occurrences → Carried awaits ctx t ∧ result = none := fun {b} kept same inside => by
     cases same
+    refine ⟨?_, rfl⟩
     have held := holds kept (ops.hold _ _ kept.1 inside)
     unfold Feature.Scopes.heldStart at formed ⊢
     split at formed
@@ -5548,8 +5559,8 @@ theorem enterSubProcess_carried {header : Header} {payload : ScopePayload} {occu
     · exact held
   unfold Feature.Scopes.enterSubProcess at ran
   split at ran
-  · exact enter_carried carried unhung formed (fun same => by cases same; exact holds carried formed) ran
-  · exact enter_carried carried unhung formed (fun same => by cases same; exact holds carried formed) ran
+  · exact enter_carried carried hangs formed (fun same => by cases same; exact ⟨holds carried formed, rfl⟩) ran
+  · exact enter_carried carried hangs formed (fun same => by cases same; exact ⟨holds carried formed, rfl⟩) ran
   · split at ran
     · cases ran
     · split at ran
@@ -5558,7 +5569,7 @@ theorem enterSubProcess_carried {header : Header} {payload : ScopePayload} {occu
         dsimp only at ran
         cases clears : (interrupting && !ctx.program.standsParent header.id)
         · rw [clears] at ran
-          exact enter_carried carried unhung formed (fun same => waits carried same member) ran
+          exact enter_carried carried hangs formed (fun same => waits carried same member) ran
         · rw [clears] at ran
           rw [Laws.Hooks.interruptInside_eq] at ran
           dsimp only at ran
@@ -5595,8 +5606,9 @@ theorem enterSubProcess_carried {header : Header} {payload : ScopePayload} {occu
           have second := recorded _ (if ctx.interruptionEndsInstance occurrence.scope = true then
             (if ctx.interruptedEnds = true then c.interrupt occurrence.scope else c).handling entry.handled
               else if ctx.interruptedEnds = true then c.interrupt occurrence.scope else c) first.1 (by split <;> simp)
-          exact enter_carried second.1 (fun item inside => unhung item (fewer item (first.2.1 ▸ second.2.1 ▸ inside))) formed
+          obtain ⟨kept', opens⟩ := enter_carried second.1 (fun item inside => hangs item (fewer item (first.2.1 ▸ second.2.1 ▸ inside))) formed
             (fun same => waits second.1 same (second.2.2 ▸ first.2.2 ▸ stays)) ran
+          exact ⟨kept', fun scope some_ item inside => (opens scope some_ item inside).imp_left fun old => fewer item (first.2.1 ▸ second.2.1 ▸ old)⟩
 
 /-- **An idle Scope's end only queues signals** (`Feature.Scopes.completeScope`). -/
 theorem completeScope_carried {header : Header} {payload : ScopePayload} {scope : ScopeOccurrence} {owner : Occurrence}
@@ -6601,21 +6613,6 @@ theorem root_free (edge : ctx.program.options.conditionalRetrigger = .edge) {roo
 
 /-! ## An Activity's begin -/
 
-/-- `Upkept.entered` where the entered occurrence's items are awaited. -/
-theorem Upkept.entersHost {awaits : OpenItem → Prop} {frame : Bool} (kept : Upkept ctx awaits (Excused ctx) s) (formed : WellFormed ctx.program s)
-    (element : ElementId) {parent : ScopeOccurrenceId} (locals : List (String × Value)) {owner : OccurrenceId}
-    (hangs : ∀ item ∈ itemList s.openItems, homeOwner item = owner → awaits item)
-    (formedT : WellFormed ctx.program (s.enterScope element parent locals (some owner) frame).1) :
-    Upkept ctx awaits (Excused ctx) (s.enterScope element parent locals (some owner) frame).1 := by
-  have grow : ∀ entry ∈ s.scopes, entry ∈ (s.enterScope element parent locals (some owner) frame).1.scopes := fun entry member => by
-    rw [enterScope_eq]; dsimp only
-    rw [scopes_eq]; dsimp only
-    refine (mem_scopeList_insert_at formed.distinct.scopesKeyed (k := parent.child element (.fresh s.issuing s.issueNext)) rfl).mpr (.inr ⟨?_, ?_⟩)
-    · rw [← scopes_eq]; exact member
-    · exact scopes_fresh formed entry member
-  exact kept.entered formed element locals formedT (fun item inside same => hangs item inside (Option.some.inj same).symm)
-    fun _ excused => excused.grows formed formedT grow (by rw [enterScope_eq]) (by rw [enterScope_eq]; rfl)
-
 theorem opensItem_home {host : Occurrence} {item : OpenItem} (home : homeOwner item = host.id) : opensItem host none item = true := by
   unfold homeOwner at home
   unfold opensItem
@@ -7354,7 +7351,6 @@ end K5bAccuracy
 #print axioms K5bAccuracy.work_carried
 #print axioms K5bAccuracy.starts_carried
 #print axioms K5bAccuracy.join_carried
-#print axioms K5bAccuracy.Carried.enters
 #print axioms K5bAccuracy.behaveSubProcess_carried
 #print axioms K5bAccuracy.completeScope_carried
 #print axioms K5bAccuracy.Upkept.interrupts
