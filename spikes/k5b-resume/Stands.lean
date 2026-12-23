@@ -12,7 +12,9 @@ import all Kernel.Feature.Subscriptions
 import all Kernel.Step.Release
 import all Kernel.Hooks
 import all Kernel.State
+import all Kernel.State.Wait
 import all Kernel.Feature.Flow
+import all Kernel.Feature.Work
 import all Kernel.Feature.Compensation
 import all Kernel.Feature.Subscriptions.Conditions
 
@@ -341,5 +343,152 @@ theorem conclude_queues {hooks : Hooks} {hookWrites : Laws.Step.PipelineWrites} 
         exact .inl ⟨_, _, _, _, at_, mapped⟩
       · cases signal <;> simp only [signalWork, Option.isSome_none, Bool.false_eq_true] at ready
         exact .inr ⟨_, _, _, at_⟩
+
+/-! ## What a condition's firing queues -/
+
+/-- An element with no envelope, so with no loop: an Event, a start or a Gateway. -/
+def Loopless (ctx : Ctx) (id : ElementId) : Prop := (ctx.program.element? id).bind (·.envelope?) = none
+
+theorem Loopless.unlooped {id : ElementId} (loopless : Loopless ctx id) :
+    ((ctx.program.element? id).bind (·.envelope?)).bind (·.multiInstance) = none := by
+  unfold Loopless at loopless; rw [loopless]; rfl
+
+theorem event_loopless {id : ElementId} (is : ((ctx.program.element? id).bind (·.event?)).isSome = true) : Loopless ctx id := by
+  unfold Loopless
+  cases found : ctx.program.element? id with
+  | none => rfl
+  | some element =>
+    rw [found] at is
+    cases enveloped : element.envelope? with
+    | none => exact enveloped
+    | some _ => have alone := (enveloped_alone (element := element) (by rw [enveloped]; rfl)).1; rw [Option.bind_some, alone] at is; cases is
+
+theorem gateway_loopless {id : ElementId} (is : ((ctx.program.element? id).bind (·.gateway?)).isSome = true) : Loopless ctx id := by
+  unfold Loopless
+  cases found : ctx.program.element? id with
+  | none => rfl
+  | some element =>
+    rw [found] at is
+    cases enveloped : element.envelope? with
+    | none => exact enveloped
+    | some _ => have alone := (enveloped_alone (element := element) (by rw [enveloped]; rfl)).2.2; rw [Option.bind_some, alone] at is; cases is
+
+/-- A condition's firing goes to no Activity: an Activity holds no condition of its own. -/
+theorem fired_inactive {hooks : Hooks} {work : Feature.Work.WorkHooks} (activities : hooks.triggerActivity = Feature.Work.triggerActivity work Feature.Data.writeOutputs)
+    {g : OpenItem} {write : Option WriteEvent} {p : State} (kind : g.kind.view.conditional.isSome = true) (ran : Step.fireItem hooks ctx g (.condition write) p = .ok t) :
+    (ctx.program.element? g.element).bind (·.activity?) = none ∧ hooks.trigger ctx g (.condition write) p = .ok t := by
+  have jobless : g.kind.view.job.isSome = false := by
+    cases job : g.kind.view.job with
+    | none => rfl
+    | some detail => rw [job_kind job, job_plain] at kind; cases kind
+  rw [Laws.Step.fireItem_eq, jobless] at ran
+  simp only [Bool.false_eq_true, ite_false] at ran
+  cases active : (ctx.program.element? g.element).bind (·.activity?) with
+  | none => rw [active] at ran; exact ⟨rfl, ran⟩
+  | some found =>
+    obtain ⟨header, payload⟩ := found
+    rw [active] at ran
+    rw [activities] at ran
+    dsimp only [Option.elim] at ran
+    unfold Feature.Work.triggerActivity at ran; cases ran
+
+/-- **A condition's item, and the Gateway it is an arm of, are of elements that never loop.** -/
+theorem fired_loopless (admits : Admits ctx) {g : OpenItem} {p : State} (formed : WellFormed ctx.program p) (openG : g ∈ itemList p.openItems)
+    (kind : g.kind.view.conditional.isSome = true) (inactive : (ctx.program.element? g.element).bind (·.activity?) = none) :
+    Loopless ctx g.element ∧ ∀ id, g.site = .arm id → Loopless ctx id.element := by
+  have fits := (formed.sited g openG).2.2.2
+  have declared : ∀ {site : ItemSite}, (((ctx.program.element? g.element).bind (·.event?)).bind (·.2.catch?)).isSome = true → Loopless ctx g.element := fun is => by
+    refine event_loopless ?_
+    cases found : (ctx.program.element? g.element).bind (·.event?) with
+    | none => rw [found] at is; cases is
+    | some _ => rfl
+  have jobbed : ∀ job, g.kind = .job job → False := fun job is => by rw [is, job_plain] at kind; cases kind
+  unfold SiteFits at fits
+  cases site : g.site <;> rw [site] at fits <;> dsimp only at fits
+  case boundary host =>
+    refine ⟨?_, nofun⟩
+    unfold Loopless
+    cases found : ctx.program.element? g.element with
+    | none => rfl
+    | some element =>
+      have bound := fits.2.1
+      unfold Declares at bound
+      dsimp only at bound
+      rw [admits.unbound _ (by rw [found]; rfl)] at bound; cases bound
+  case arm gateway =>
+    exact ⟨declared (site := .wait) (by have is := fits.2.1; unfold Declares at is; exact is), fun id same => by
+      cases same; have hangs := fits.2.2; unfold HangsOn at hangs; exact gateway_loopless hangs⟩
+  case wait =>
+    refine ⟨?_, nofun⟩
+    rcases fits.2 (.inr (.inr (.inr kind))) with active | is
+    · rw [inactive] at active; cases active
+    · exact declared (site := .wait) (by unfold Declares at is; exact is)
+  case start =>
+    refine ⟨?_, nofun⟩
+    have is := fits.2
+    unfold Declares at is
+    obtain ⟨start, member, named, parent⟩ := is
+    unfold Loopless
+    rw [← named, admits.named start member]
+    cases enveloped : start.envelope? with
+    | none => exact enveloped
+    | some _ => have alone := (enveloped_alone (element := start) (by rw [enveloped]; rfl)).2.1; rw [alone] at parent; cases parent
+  case job => obtain ⟨job, is, -⟩ := fits; exact (jobbed job is).elim
+  case staged => obtain ⟨job, is, -⟩ := fits; exact (jobbed job is).elim
+  case delivery => obtain ⟨job, is, -⟩ := fits; exact (jobbed job is).elim
+  case timeout =>
+    obtain ⟨⟨timer, is⟩, -⟩ := fits
+    rw [is] at kind; cases open_ : timer.incidentOpen <;> simp [OpenKind.view, open_] at kind
+
+/-- An arm's firing ends its Gateway first and its own occurrence last. -/
+theorem arm_last {hooks : Feature.Subscriptions.SubscriptionsHooks} {g : OpenItem} {gateway : OccurrenceId} {write : Option WriteEvent} {p : State} (site : g.site = .arm gateway)
+    (ran : Feature.Subscriptions.trigger hooks ctx g (.condition write) p = .ok t) :
+    ∃ before leave writes rule, t.batchSignals = before ++ [.complete g.id.occurrence leave writes rule] := by
+  unfold Feature.Subscriptions.trigger at ran
+  split at ran
+  · cases ran
+  rw [site] at ran
+  dsimp only at ran
+  split at ran
+  · rw [show Feature.Subscriptions.scheduledSignal (.condition write) = false from rfl] at ran
+    simp only [Bool.false_eq_true, ite_false] at ran
+    unfold Feature.Subscriptions.fireCatch at ran
+    obtain ⟨⟨u, values⟩, -, ran⟩ := Laws.ok_bind ran
+    obtain ⟨v, -, ran⟩ := Laws.ok_bind ran
+    obtain ⟨_, -, ran⟩ := Laws.ok_bind ran
+    cases ran
+    exact ⟨_, _, _, _, by rw [signal_eq]⟩
+  · cases ran
+
+section Lane
+
+variable {base : Program → State → Prop} {pick : Laws.Step.Pick} {hooks : Hooks} {hookWrites : Laws.Step.PipelineWrites}
+  {work : Feature.Work.WorkHooks} {subscriptions : Feature.Subscriptions.SubscriptionsHooks} {propagation : Feature.Propagation.PropagationHooks}
+  {settledAt : State → OccurrenceId → Prop} (lane : Lane ctx base pick hooks hookWrites work subscriptions propagation settledAt)
+
+include lane
+
+/-- **A sole completion run within its unit adds nothing**, where it ends an occurrence that continues into no body. -/
+theorem absorb_adds {u v : State} (based : base ctx.program u) (adds : Adds P s u)
+    (unlooped : ∀ id leave writes rule, u.batchSignals.drop s.batchSignals.length = [.complete id leave writes rule] →
+      ∀ occurrence ∈ u.occurrences, occurrence.id = id → ∀ body, occurrence.continuation ≠ .multiInstance body)
+    (ran : Step.absorb hooks ctx s.batchSignals.length u = .ok v) : Adds P s v := by
+  rcases Laws.Step.absorb_ok ran with rfl | ⟨id, leave, writes, rule, sole, completed⟩
+  · exact adds
+  have head : Signal.complete id leave writes rule ∈ allSignals u :=
+    List.mem_append_right _ (List.mem_of_mem_drop (i := s.batchSignals.length) (sole ▸ List.mem_singleton_self _))
+  have fewer := Laws.State.allSignals_batch (s := u) (List.take_sublist s.batchSignals.length u.batchSignals)
+  have free := lane.phases.completeQueued _ _ _ _ _ _ based head
+  have cut : Adds P s { u with batchSignals := u.batchSignals.take s.batchSignals.length } := by
+    obtain ⟨more, made, -⟩ := adds.batch
+    refine .none adds.keyed ?_ fun o inside => adds.roled o inside
+    show u.batchSignals.take s.batchSignals.length = s.batchSignals
+    rw [made, List.take_left]
+  refine cut.trans (complete_adds lane.implies lane.phases lane.pipes lane.contract lane.pipeline lane.unheld
+    (lane.phases.dequeue _ _ _ based (Laws.Step.unqueues_take sole)) ?_ free.2 (.inl ⟨u, based, ⟨_, _, _, head⟩, _, _, rfl⟩) (unlooped _ _ _ _ sole) completed)
+  exact fun request queued => free.1 request (Laws.State.Queued.shrink (before := u) (after := { u with batchSignals := u.batchSignals.take s.batchSignals.length }) fewer
+    (fun _ inside => inside) queued)
+
+end Lane
 
 end K5bStands
