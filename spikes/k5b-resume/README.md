@@ -170,12 +170,43 @@ Still open besides: the moved inner start, `CalledBinds` as a clause, and the fr
 1. Stage one of K5b under the premise that no element of the program compensates, stated in the theorem, admission unchanged: the three separate obligations above, where a use needs them; then the row: `Anchored` to `PlacedAt`, the frame records for `Nests`, and the contract that `reaches_nested` waits for. Stage one says nothing about the cost of stage two.
 2. Stage two: the open points. The implication for an actual selection has three cases first: a passed Event Sub-Process with a handler of its own, a restored child (`marked.bpmn`) and a loop's group (`case-esp.bpmn`).
 
-## Trials T1 and T2 (state of 2026-12-23, 00:20; not reviewed)
+## Trials T1 and T2 (2026-12-23; not reviewed)
 
-**T1, placement: the proofs are done, the trial is not closed.** `Split.lean` (standard axioms) proves that entering a scope occurrence, entering a called process, every removal, putting an occurrence and the commit keep the split; that storing a loop's run, ending an instance, clearing, leaving and the commit keep "unowned means an active instance of a standing run"; that a search at a scope occurrence it reads as ordinary knows the level; and that a raise caught by its host is on the host's level even when the host is gone. Both negative controls are refused (`refused_element`, `refused_scope`). The proofs took about 13 minutes by the clock (23:56 to 00:09).
+### T1, placement
 
-Open before T1 counts as passed: a full Lean build and the hub census of this branch; the premises tested literally on the corpus with failing controls (they hold, and three controls fail, on six generated model families only, where no raise with a host occurs); `Work`'s clauses, which the lemmas assume and no lane derives yet; and the coverage fact in the hook contract.
+`Split.lean` (standard axioms) proves that entering a scope occurrence, entering a called process, every removal, putting an occurrence and the commit keep the split; that storing a loop's run, ending an instance, clearing, leaving and the commit keep "unowned means an active instance of a standing run"; that a search at a scope occurrence it reads as ordinary knows the level; and that a raise caught by its host is on the host's level even when the host is gone. Both negative controls are refused (`refused_element`, `refused_scope`). The proofs took about 13 minutes by the clock, against a stop box of 3 h.
 
-**A control that did not fail.** With the corrected label the control that reads the root for a queued completion's flows passes on the generated models, which hold too few states of programs that do not compensate. The controls have to run on the corpus.
+The kernel changes it needs build in full (533 jobs). The hub census shows no new obligation field and no new producer. Three types have a new reader outside their family, each for one lemma: `EntrySource` (Flow) is stated for the loop's entry, and two loop proofs name `Anchored` in a changed premise; none is a case split. `enterScope` in `FrameAlongside` and `enter` in `MultiInstanceOps` ask for the stronger `EntrySource`, which every caller already had.
 
-**T2, accuracy: started, nothing proved.** While two tokens or idle checks are enabled no signal is queued (`enabledUnits`), so no queued fire dooms an item; this should follow from the scheduler for both pick policies. The open case is two signal batches that stand at once, which one unit makes when it queues several signals, as a Signal throw does. A stale item offered there would need a signal unit that writes. Under `orderInvariant` admission refuses a profile that installs Signal data, so a broadcast's receivers write nothing. Over the 148 admitted corpus programs, 1,892 picks offered two signal batches; none had a doomed item and no unit evaluated a Conditional item there. The generated shapes were not measured to the end.
+The premises hold literally on the whole corpus, raises with a host included (178 in programs that do not compensate). On the generated models a control passed that has to fail, because they hold too few states of such programs, so the controls run on the corpus.
+
+Left for row P1 and P2: `Work`'s clauses, which the lemmas assume and no lane derives yet; the same split for reservations and queued work; and the coverage fact in the hook contract.
+
+### T2, accuracy
+
+**Answer: no unit offered beside another ever meets a stale item, given one invariant, and this needs no fact from Q4 or Q9.** `Accuracy.lean` (standard axioms), about the kernel's own `offerBeside`, `evaluateItem` and `enabledUnits`:
+
+- `offer_accurate`: offering writes to accurate items fires nothing and changes nothing but the join-reach index and its reports. `co_offer`: so where two units offer one item, the offer that does not change it is the identity before and after the other's, though the other's may change the item and fire it.
+- `evaluate_records`: an evaluation leaves its item accurate. `stale_fires`: a stale item whose condition holds fires for whoever offers first, so the premise is not idle, and a rule that suppressed the firing would lose it.
+- `chosen_unsignalled`, `picked_unsignalled`, for `choose` and for the default order: a token or an idle check runs only where no signal is queued.
+- `accurate_beside`: where two different units are enabled, no item is stale.
+
+The invariant is `AccurateBeside`: every open Conditional item records the value its condition reads now, or a queued fire withdraws it whose batch is being drained or is the only batch queued. The earlier form (`Acc†`) did not say where that fire stands, which left two signal batches open.
+
+**Evidence.** In F1's route family 312 sightings of a stale item, all with one enabled unit; the invariant holds at each. With only its first half it breaks 240 times, with only its second 72 times. On the 148 admitted corpus programs 1,892 picks offer two signal batches and no item is stale. The registered square: in F1's admitted model where Pack writes the name Z reads and Track offers Z another, all 630 orders agree; with an injected stale record two orders differ.
+
+**A false "0 violations".** The first run of that monitor crashed on exactly the stale states, and the script swallowed the error; it was noticed because F1 had found 16 cases there and the run found none. A search that expects findings now fails on a swallowed error.
+
+**What the invariant still needs, by owner.** Each is unmeasured, and none reads another unit's part of the state:
+
+| Fact | Owner |
+|---|---|
+| A write is offered to every item whose condition can read it, before its unit ends | Subscriptions, Step |
+| Every variable change is such a write, or touches only a new frame | Data, State |
+| An item is evaluated in the unit that opens it, except where that unit's own write interrupts its begin | Subscriptions |
+| Such a begin is a Message start's, delivered by the input, and nothing else is queued beside it | Subscriptions |
+| The signals before the withdrawing fire in its batch offer nothing | Subscriptions |
+| Leaving a scope and the commit keep the records true | State |
+| Writing a name the condition does not read keeps an item accurate, and two enabled units never write one name | Data, admission (`flow.concurrentWrite`) |
+
+**The invariant rests on what admission refuses today.** Only a Message start writes outward at its begin. Execution and task listeners, an Error's or Escalation's code variable and installed Signal data would write there too, and a parallel loop queues several such begins in one batch, so two batches could stand while an item is stale. All are refused now; admitting one of them (#383 for listeners) has to extend the invariant first.

@@ -1,12 +1,14 @@
-# K5b stage one: budget draft (2026-12-22, second version)
+# K5b stage one: budget draft (2026-12-23, third version)
 
-**Not for approval.** The first review (2026-12-22) found wrong dependencies in the first version and asks for two short trials before the owner decides. This version carries its corrections. No figure here is a proposal until both trials have passed.
+**Not for approval yet.** The first review (2026-12-22) found wrong dependencies and asked for two short trials before the owner decides. Both trials have run ([results](README.md#trials-t1-and-t2-2026-12-23-not-reviewed)); their review is outstanding.
 
 Stage one proves settle agreement (P6) for every admitted program under `orderInvariant` in which no element compensates (`Laws.Flow.Compensates`: a Compensation throw, a Cancel End, or any raise where the profile compensates on an Error exit). It covers successful and failing attempts alike. The premise stands in the theorem; admission stays as it is. Stage two, compensation and Cancel End, is **not priced** and not in any figure below.
 
 Unit: raw agent wall-clock hours for work still to do.
 
 ## Before a decision: two trials
+
+Results, before their review: T1's proofs took about 13 minutes and T2's about 25. T2 needs nothing from Q4 or Q9, so Q3 is not split. Three rows change: P1 6-15 to 3-10 h (the scope occurrences' half is proved, the work's half and the wiring are not), P2 2-5 to 1-4 h (the search and the caught raise are proved), Q3 27-61 to 24-57 h (the co-offer law and the scheduler's half are proved). No other row was tested, and none is discounted for the trials' speed.
 
 Each has a stop box of 3 h and stops at the first premise that belongs to another feature. Comparable K5b trials took 35 to 110 minutes.
 
@@ -21,12 +23,12 @@ They test the two assumptions most rows rest on. If T2 needs that units offered 
 
 | Part | Low | Middle | High |
 |---|---:|---:|---:|
-| Proof rows | 105 | 201 | 297 |
-| Rework reserve, 40-60% of the proof rows, a judgment | 42 | 101 | 178 |
+| Proof rows | 98 | 192 | 287 |
+| Rework reserve, 40-60% of the proof rows, a judgment | 39 | 96 | 172 |
 | Landing rows | 19 | 41 | 62 |
-| **Total** | **166** | **342** | **538** |
+| **Total** | **156** | **329** | **522** |
 
-Critical path without the reserve: 83-241 h, through S1, S2, S3, Q3, Q2, Q13a, Q4, Q9, Q11, L5, L2, L6. More agents do not shorten it. Sums and path are calculated from the table.
+Critical path without the reserve: 80-237 h, through S1, S2, S3, Q3, Q2, Q13a, Q4, Q9, Q11, L5, L2, L6. More agents do not shorten it. Sums and path are calculated from the table.
 
 ## Rows
 
@@ -42,9 +44,9 @@ Critical path without the reserve: 83-241 h, through S1, S2, S3, Q3, Q2, Q13a, Q
 | S5 | 0.25-1.3 | S3, S4 | the commit does not see the order, retained records included | measured in part |
 | N1 | 0.5-2 | S1 | no readiness is queued by a successful transfer, masked tails included | unmeasured |
 | N2 | 1-3 | S3, N1 | the stage's exclusions hold from the opening through every prefix and stopped attempt, handler jobs and compensation continuations included | unmeasured; the absence of runs and triggers is proved (`Absence.lean`) |
-| P1 | 6-15 | | the frame keeps the level of work and of scope occurrences, through removals and renaming | unmeasured. `PlacedLane`, of the same shape, took 13.5 h between its first and last commit; that is a comparison of scale, neither effort nor an upper bound |
-| P2 | 2-5 | P1, S3, N2 | placement holds on the relation, at real searches and openings | unmeasured |
-| Q3 | 27-61 | S3, L1 | every hook keeps its promises for the real lists of offers and listeners, stale Conditional items included | measured in part; the accuracy invariant's proof (10-22 h of it) is unmeasured |
+| P1 | 3-10 | | the frame keeps the level of work and of scope occurrences, through removals and renaming | scope occurrences proved (T1), work and wiring unmeasured. `PlacedLane`, of the same shape, took 13.5 h between its first and last commit; that is a comparison of scale, neither effort nor an upper bound |
+| P2 | 1-4 | P1, S3, N2 | placement holds on the relation, at real searches and openings | search and caught raise proved from P1's clauses (T1), openings unmeasured |
+| Q3 | 24-57 | S3, L1 | every hook keeps its promises for the real lists of offers and listeners, stale Conditional items included | measured in part; T2 proved what the accuracy invariant gives, its preservation (9-20 h of the row) is unmeasured |
 | Q2 | 3.6-12.8 | Q3, L4, N2 | what each unit kind owes, with its cover | measured on 2 kinds; without the two compensation signals (`compensate`, `compensationReady`) |
 | Q13a | 4-14 | S3, Q2 | an item that gets a new lineage parts from every other (`Birth.Valid.rerootParted`) | unmeasured; split from Q13 |
 | Q4 | 15.5-48.5 | Q2, Q3, Q13a, P2, N2, S1 | units offered together touch separate parts of the state | unmeasured |
