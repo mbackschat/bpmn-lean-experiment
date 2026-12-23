@@ -2035,6 +2035,209 @@ theorem catch_settles (edge : ctx.program.options.conditionalRetrigger = .edge) 
   rw [quiet] at settled
   exact settled
 
+/-! ## What an interrupted begin opened is withdrawn -/
+
+open Laws.State (RangeKeyed AttachedIndexed)
+
+theorem ranged_withdrawInside (ready : RangeKeyed s) (scope : ScopeOccurrenceId) : RangeKeyed (s.withdrawInside scope) := by
+  rw [withdrawInside_eq_of ready]
+  exact ⟨ready.scopes, ready.occurrences, ready.occurrenceScopes, keyedBy_filter ready.items _,
+    fun item inside => ready.itemScopes item ((mem_itemList_filter ready.items).mp inside).1, ready.held⟩
+
+theorem ranged_disarm (ready : RangeKeyed s) (indexed : AttachedIndexed s) (host : OccurrenceId) : RangeKeyed (s.disarm host) := by
+  have fewer : ∀ occurrence ∈ (s.disarm host).occurrences, occurrence ∈ s.occurrences := fun occurrence inside => by
+    rw [disarm_eq ready indexed] at inside
+    exact (occurrenceList_filter_sublist _ _).subset inside
+  refine ⟨?_, ?_, fun occurrence inside => ready.occurrenceScopes occurrence (fewer occurrence inside), ?_, ?_, ?_⟩
+  all_goals rw [disarm_eq ready indexed]
+  · exact ready.scopes
+  · exact occurrencesKeyed_filter ready.occurrences _
+  · exact keyedBy_filter ready.items _
+  · exact fun item inside => ready.itemScopes item ((mem_itemList_filter ready.items).mp inside).1
+  · exact ready.held
+
+/-- What a list of withdrawals inside scope occurrences leaves of one key. -/
+theorem withdrawAll_none {key : ItemKey} : ∀ (scopes : List ScopeOccurrence) (t : State), t.openItems[key]? = none →
+    (scopes.foldl (fun t entry => t.withdrawInside entry.id) t).openItems[key]? = none
+  | [], _, gone => gone
+  | entry :: rest, t, gone => withdrawAll_none rest _ (by
+      dsimp only; rw [withdrawInside_eq]; simp only [Std.ExtTreeMap.getElem?_filter', gone, Option.filter_none])
+
+/-- **An item inside a withdrawn scope occurrence is gone.** -/
+theorem withdrawInside_gone (ready : RangeKeyed s) {item : OpenItem} (stored : s.openItems[item.id]? = some item)
+    {scope : ScopeOccurrenceId} (lies : item.scope ∈ s.inside scope) : (s.withdrawInside scope).openItems[item.id]? = none := by
+  rw [withdrawInside_eq_of ready]
+  simp only [Std.ExtTreeMap.getElem?_filter', stored]
+  exact Option.filter_eq_none_iff.mpr fun other same => by cases same; simpa using lies
+
+/-- The same for a list of them. -/
+theorem withdrawAll_gone {item : OpenItem} : ∀ (scopes : List ScopeOccurrence) (t : State), RangeKeyed t →
+    (t.openItems[item.id]? = some item ∨ t.openItems[item.id]? = none) → (∃ entry ∈ scopes, item.scope ∈ t.inside entry.id) →
+    (scopes.foldl (fun t entry => t.withdrawInside entry.id) t).openItems[item.id]? = none
+  | [], _, _, _, ⟨_, inside, _⟩ => by cases inside
+  | entry :: rest, t, ready, found, ⟨other, inside, lies⟩ => by
+    rcases found with stored | gone
+    · rcases List.mem_cons.mp inside with rfl | inside
+      · exact withdrawAll_none rest _ (withdrawInside_gone ready stored lies)
+      · refine withdrawAll_gone rest _ (ranged_withdrawInside ready _) ?_
+          ⟨other, inside, by rw [inside_congr (s := t) (by dsimp only; rw [withdrawInside_eq])]; exact lies⟩
+        dsimp only
+        rw [withdrawInside_eq]
+        simp only [Std.ExtTreeMap.getElem?_filter', stored]
+        cases kept : Option.filter _ (some item) with
+        | none => exact .inr rfl
+        | some left => exact .inl (congrArg some (Option.some.inj (Option.filter_eq_some_iff.mp kept).1).symm)
+    · exact withdrawAll_none _ _ gone
+
+/-- Firing `f` withdraws `item` at once (`Withdrawal.withdrawFrom`). -/
+def Struck (ctx : Ctx) (s : State) (f item : OpenItem) : Prop :=
+  ∃ withdraw, withdrawal ctx f = some withdraw ∧ (withdraw.withdrawFrom s).openItems[item.id]? = none
+
+/-- Where the scope occurrence `opened` was entered for `host`: right below the host's own, and owned by it. -/
+structure EnteredFor (s : State) (host : Occurrence) (opened : ScopeOccurrenceId) : Prop where
+  owner : ∀ entry ∈ s.scopes, entry.id = opened → entry.occurrence = some host.id
+  parent : ∃ segment, opened.segments = segment :: host.scope.segments
+
+/-- **What an interrupted begin opened is withdrawn by the firing that interrupts it**, where that firing's item is none the
+begin opened: it removes a region around the host. -/
+theorem interrupted_struck {host : Occurrence} {opened : Option ScopeOccurrenceId} {f item : OpenItem} (formed : WellFormed program s)
+    (stands : host ∈ s.occurrences) (entered : ∀ scope, opened = some scope → EnteredFor s host scope)
+    (outside : opensItem host opened f = false) (interrupts_ : interrupts ctx s host opened f = true)
+    (stored : s.openItems[item.id]? = some item) (opens : opensItem host opened item = true) : Struck ctx s f item := by
+  have inside := mem_itemList.mpr ⟨_, stored⟩
+  have standing : item.scope ∈ scopeIds s := formed.owned.itemScopes item inside
+  have lies : item.scope = host.scope ∨ opened = some item.scope := by
+    unfold opensItem at opens
+    simp only [Bool.or_eq_true, beq_iff_eq] at opens
+    rcases opens with (own | hangs) | in_
+    · obtain ⟨occurrence, member, same, -, scope⟩ := formed.owned.itemOccurrences item inside
+      exact .inl (by rw [← scope, ← formed.owned.occurrenceKeys _ member, same, own, formed.owned.occurrenceKeys _ stands])
+    · obtain ⟨occurrence, member, same, -, scope⟩ := formed.owned.attachments item inside _ hangs
+      exact .inl (by rw [← scope, ← formed.owned.occurrenceKeys _ member, same, formed.owned.occurrenceKeys _ stands])
+    · cases opened with
+      | none => cases in_
+      | some scope => exact .inr (congrArg some (beq_iff_eq.mp (show (item.scope == scope) = true from in_)).symm)
+  have within : ∀ {x : ScopeOccurrenceId}, host.scope ∈ s.inside x → item.scope ∈ s.inside x := by
+    intro x around
+    rcases lies with same | is
+    · exact same ▸ around
+    · obtain ⟨segment, parent⟩ := (entered _ is).parent
+      refine (mem_inside ..).mpr (.inr ((mem_nestedKeys_scopes formed.distinct.scopesKeyed _ _).mpr ?_))
+      obtain ⟨entry, member, named⟩ := List.mem_map.mp standing
+      refine ⟨entry, member, named, ?_⟩
+      rw [parent, below_cons, Bool.or_eq_true, beq_iff_eq]
+      rcases (mem_inside ..).mp around with rfl | nested
+      · exact .inl rfl
+      · exact .inr ((mem_nestedKeys_scopes formed.distinct.scopesKeyed _ _).mp nested).choose_spec.2.2
+  -- An opened scope occurrence in a region that is not its own top lies there with the host's.
+  have upward : ∀ {x scope : ScopeOccurrenceId}, opened = some scope → scope ∈ s.inside x → scope ≠ x → host.scope ∈ s.inside x := by
+    intro x scope is around apart
+    obtain ⟨segment, parent⟩ := (entered _ is).parent
+    have nested := ((mem_inside ..).mp around).resolve_left apart
+    obtain ⟨-, -, -, below⟩ := (mem_nestedKeys_scopes formed.distinct.scopesKeyed _ _).mp nested
+    rw [parent, below_cons, Bool.or_eq_true, beq_iff_eq] at below
+    rcases below with same | below
+    · exact (mem_inside ..).mpr (.inl (ScopeOccurrenceId.ext same))
+    · have there := formed.owned.occurrenceScopes _ stands
+      obtain ⟨entry, member, named⟩ := List.mem_map.mp there
+      exact (mem_inside ..).mpr (.inr ((mem_nestedKeys_scopes formed.distinct.scopesKeyed _ _).mpr ⟨entry, member, named, below⟩))
+  have unhung : f.attachedTo ≠ some host.id ∧ ∀ scope, opened = some scope → f.scope ≠ scope := by
+    unfold opensItem at outside
+    simp only [Bool.or_eq_false_iff, beq_eq_false_iff_ne] at outside
+    refine ⟨outside.1.2, fun scope is => ?_⟩
+    subst is
+    exact beq_eq_false_iff_ne.mp outside.2
+  unfold interrupts at interrupts_
+  cases kind : withdrawal ctx f with
+  | none => rw [kind] at interrupts_; cases interrupts_
+  | some withdraw =>
+    rw [kind] at interrupts_
+    simp only [Option.any_some, Bool.or_eq_true, List.contains_iff_mem] at interrupts_
+    refine ⟨withdraw, kind, ?_⟩
+    cases withdraw with
+    | arms gateway =>
+      rcases interrupts_ with (removes | around) | around
+      · cases removes
+      · cases around
+      · cases opened with
+        | none => cases around
+        | some scope => simp [Withdrawal.region] at around
+    | host owner =>
+      have hangs : f.attachedTo = some owner := by
+        unfold withdrawal at kind
+        split at kind
+        · rename_i site
+          split at kind
+          · split at kind
+            · cases kind; unfold OpenItem.attachedTo; rw [site]; rfl
+            · cases kind
+          · cases kind
+        · cases kind
+        · dsimp only at kind; split at kind <;> cases kind
+        all_goals cases kind
+      have around : ∃ entry ∈ s.ownedBy owner, host.scope ∈ s.inside entry.id := by
+        rcases interrupts_ with (removes | around) | around
+        · exact absurd (hangs.trans (congrArg some (beq_iff_eq.mp removes))) unhung.1
+        · exact List.mem_flatMap.mp around
+        · cases opened with
+          | none => cases around
+          | some scope =>
+            obtain ⟨entry, owned, around⟩ := List.mem_flatMap.mp (List.contains_iff_mem.mp (show _ = true from around))
+            refine ⟨entry, owned, upward rfl around fun same => unhung.1 (hangs.trans ?_)⟩
+            rw [ownedBy_eq formed.owners] at owned
+            obtain ⟨member, owns⟩ := List.mem_filter.mp owned
+            exact (beq_iff_eq.mp owns).symm.trans ((entered _ rfl).owner entry member same.symm)
+      obtain ⟨entry, owned, around⟩ := around
+      show (s.withdrawOccurrence owner).openItems[item.id]? = none
+      rw [withdrawOccurrence_def]
+      have closed := Laws.Subscriptions.rangeKeyed_closeOwnItems formed.rangeKeyed owner
+      have indexed := closeOwnItems_attached formed.distinct.items formed.attached owner
+      have scopes : ((s.closeOwnItems owner).disarm owner).scopeMap = s.scopeMap := by
+        rw [disarm_eq closed indexed, closeOwnItems_eq _ _ formed.distinct.items]
+      refine withdrawAll_gone _ _ ?_ ?_ ⟨entry, owned, by rw [inside_congr scopes]; exact within around⟩
+      · exact ranged_disarm closed indexed owner
+      · rw [disarm_eq closed indexed, closeOwnItems_eq _ _ formed.distinct.items]
+        simp only [Std.ExtTreeMap.getElem?_filter', stored]
+        cases kept : Option.filter _ (Option.filter _ (some item)) with
+        | none => exact .inr rfl
+        | some left =>
+          have one := (Option.filter_eq_some_iff.mp kept).1
+          exact .inl (congrArg some (Option.some.inj (Option.filter_eq_some_iff.mp one).1).symm)
+    | inside scope =>
+      have at_ : f.scope = scope := by
+        unfold withdrawal at kind
+        split at kind
+        · split at kind
+          · split at kind <;> cases kind
+          · cases kind
+        · cases kind
+        · dsimp only at kind
+          split at kind
+          · cases kind; rfl
+          · cases kind
+        all_goals cases kind
+      have around : host.scope ∈ s.inside scope := by
+        rcases interrupts_ with (removes | around) | around
+        · cases removes
+        · exact around
+        · cases opened with
+          | none => cases around
+          | some within_ => exact upward rfl (List.contains_iff_mem.mp (show _ = true from around)) fun same => unhung.2 _ rfl (at_.trans same.symm)
+      show ((s.withdrawHost scope).withdrawInside scope).openItems[item.id]? = none
+      rcases withdrawHost_cases s scope with same | ⟨owner, same⟩ <;> rw [same]
+      · exact withdrawInside_gone formed.rangeKeyed stored (within around)
+      · have scopes : (s.disarm owner).scopeMap = s.scopeMap := by rw [disarm_eq formed.rangeKeyed formed.attached]
+        have ready := formed.rangeKeyed
+        have left : (s.disarm owner).openItems[item.id]? = some item ∨ (s.disarm owner).openItems[item.id]? = none := by
+          rw [disarm_eq ready formed.attached]
+          simp only [Std.ExtTreeMap.getElem?_filter', stored]
+          cases kept : Option.filter _ (some item) with
+          | none => exact .inr rfl
+          | some left => exact .inl (congrArg some (Option.some.inj (Option.filter_eq_some_iff.mp kept).1).symm)
+        rcases left with stays | gone
+        · exact withdrawInside_gone (ranged_disarm ready formed.attached owner) stays (by rw [inside_congr scopes]; exact within around)
+        · rw [withdrawInside_eq]; simp only [Std.ExtTreeMap.getElem?_filter', gone, Option.filter_none]
+
 end K5bAccuracy
 
 #print axioms K5bAccuracy.offer_accurate
@@ -2062,3 +2265,4 @@ end K5bAccuracy
 #print axioms K5bAccuracy.begun_settles
 #print axioms K5bAccuracy.root_settles
 #print axioms K5bAccuracy.catch_settles
+#print axioms K5bAccuracy.interrupted_struck
