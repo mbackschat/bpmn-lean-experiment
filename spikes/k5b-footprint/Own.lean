@@ -96,6 +96,10 @@ theorem evaluated_kept {sel : State → List OpenItem} (formed : WellFormed ctx.
   · cases none_
   · exact each _ among
 
+/-- What keeps to the evaluation's cells keeps to those of the unit's own evaluation. -/
+theorem own_wide {α : Type} {Holds : State → Prop} {f : State → Except Failure (State × α)} (runs : Runs Holds f (offerCells ctx W False s) t) : Runs Holds f (ownCells ctx v W s) t :=
+  runs.widen (fun _ => .inr) (fun _ => id) own_covers
+
 /-- The items `sel` picks are evaluated, their contests resolved and the firings queued. -/
 def settled (ctx : Ctx) (sel : State → List OpenItem) : State → Except Failure (State × List OpenItem) :=
   andThen (evaluated ctx sel) fun fired => andThen (contested ctx [] fired) fun r => finish none [] r
@@ -107,11 +111,9 @@ theorem settled_runs (declared : Declared ctx) (blind : Blind W) {Holds : State 
   refine Runs.next (Then := WellFormed ctx.program) own_covers (evaluated_runs declared blind onward seen (selected t at_)) at_ (fun u fired ran => ?_)
     fun s' u fired at' _ ran => (evaluated_kept (implies _ at') (selected _ at') ran).1
   obtain ⟨formed, stepped, woken⟩ := evaluated_kept (implies t at_) (selected t at_) ran
-  have wide : ∀ {α : Type} {Then : State → Prop} {f : State → Except Failure (State × α)} {w : State}, Runs Then f (offerCells ctx W False s) w → Runs Then f (ownCells ctx v W s) w :=
-    fun runs => runs.widen (fun _ => .inr) (fun _ => id) own_covers
   exact Runs.next (Then := fun _ => True) own_covers
-    (wide (contested_runs (fun a inside => (List.mem_append.mp inside).elim (fun none_ => by cases none_) fun there => (woken a there).back blind onward) (onward.trans stepped) formed)) formed
-    (fun w r _ => wide finish_runs) fun _ _ _ _ _ _ => trivial
+    (own_wide (contested_runs (fun a inside => (List.mem_append.mp inside).elim (fun none_ => by cases none_) fun there => (woken a there).back blind onward) (onward.trans stepped) formed)) formed
+    (fun w r _ => own_wide finish_runs) fun _ _ _ _ _ _ => trivial
 
 theorem settled_kept (blind : Blind W) {sel : State → List OpenItem} (formed : WellFormed ctx.program t)
     (selected : ∀ item ∈ sel t, (itemCondition? ctx item).isSome = true → Woken W t item) (onward : Onward s t) {u : State} {firings : List OpenItem}
