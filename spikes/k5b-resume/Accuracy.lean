@@ -6128,32 +6128,33 @@ structure Pipeline (hooks : Hooks) (ctx : Ctx) : Prop where
 
 /-- **A completion keeps the lane's invariant**, up to its continuation (`continues`). `bare`: no open item the completing occurrence holds
 withdraws anything when it fires. `clean`: writes a raise carried are offered only by a fresh occurrence, on which nothing hangs, before the unit
-has logged any. -/
-theorem complete_upkept {hooks : Hooks} {hookWrites : Laws.Step.PipelineWrites} (contract : Laws.Step.HookContract hooks hookWrites WellFormed)
+has logged any. `base` is any invariant of the hooks' contract that implies well-formedness: what the lane's walks read of a reached state
+beside its conditions. -/
+theorem complete_upkept {base : Program → State → Prop} {pick : Laws.Step.Pick} (implies : ∀ program state, base program state → WellFormed program state)
+    (phases : Laws.Step.BodyPhases base pick) (pipes : Laws.Step.PipelinePhases base) {hooks : Hooks} {hookWrites : Laws.Step.PipelineWrites} (contract : Laws.Step.HookContract hooks hookWrites base)
     (pipeline : Pipeline hooks ctx) (edge : ctx.program.options.conditionalRetrigger = .edge) (plain : Unfiltered ctx) {id : OccurrenceId}
     {leave : Leave} {outputs : Outputs} {rule : WriteRule} {offers : List WriteEvent} {after : State}
-    (kept : Upkept ctx (fun _ => False) (Excused ctx) s) (formed : WellFormed ctx.program s)
+    (kept : Upkept ctx (fun _ => False) (Excused ctx) s) (based : base ctx.program s)
     (unnamed : ∀ request, Laws.State.Queued s request → id ∉ Laws.State.names request)
     (unstaged : ∀ occurrence ∈ s.occurrences, occurrence.id = id → ¬ Laws.State.StagedInstance occurrence)
     (source : ∀ occurrence ∈ s.occurrences, occurrence.id = id →
-      Laws.Flow.LeavesFrom (WellFormed ctx.program) ctx.program s occurrence leave)
-    (origin : Laws.Step.CompletionFrom (WellFormed ctx.program) s id)
+      Laws.Flow.LeavesFrom (base ctx.program) ctx.program s occurrence leave)
+    (origin : Laws.Step.CompletionFrom (base ctx.program) s id)
     (bare : ∀ item ∈ itemList s.openItems, item.id.occurrence = id → withdrawal ctx item = none)
     (clean : offers = [] ∨ s.writes.drop s.draft.offered = [] ∧ ∀ item ∈ itemList s.openItems, item.attachedTo ≠ some id)
-    (continues : ∀ {occurrence : Occurrence} {leave : Leave} {writes : List (String × Value)} {u v : State}, WellFormed ctx.program u →
+    (continues : ∀ {occurrence : Occurrence} {leave : Leave} {writes : List (String × Value)} {u v : State}, base ctx.program u →
       Upkept ctx (fun _ => False) (Excused ctx) u → Laws.Step.ScopeStands u occurrence.scope →
-      Laws.Flow.LeavesFrom (WellFormed ctx.program) ctx.program u occurrence leave →
+      Laws.Flow.LeavesFrom (base ctx.program) ctx.program u occurrence leave →
       Step.continueAfter hooks ctx occurrence leave writes u = .ok v → Upkept ctx (fun _ => False) (Excused ctx) v)
     (ran : Step.complete hooks ctx id leave outputs rule offers s = .ok after) : Upkept ctx (fun _ => False) (Excused ctx) after := by
-  have phases := Proofs.Step.bodyPhases
-  have pipes := Proofs.Step.pipelinePhases
+  have formed := implies _ _ based
   have facts := Proofs.State.stateFacts
   obtain ⟨occurrence, sourceType, caught, cut, found, _, catching, rest⟩ := Laws.Step.complete_ok ran
   obtain ⟨member, named⟩ := facts.found _ _ _ found
   obtain ⟨begunMember, begunFlag, begunId, begunScope, reservedScopes, begunElement, begunContinuation, reservedInstances⟩ :=
     facts.startReserved s occurrence sourceType member
-  have closedHolds := pipes.startReserved _ s occurrence sourceType formed member ⟨named ▸ unnamed, unstaged occurrence member named⟩ (named ▸ origin)
-  have closedKept := kept.starts formed occurrence sourceType (named ▸ bare) closedHolds
+  have closedHolds := pipes.startReserved _ s occurrence sourceType based member ⟨named ▸ unnamed, unstaged occurrence member named⟩ (named ▸ origin)
+  have closedKept := kept.starts formed occurrence sourceType (named ▸ bare) (implies _ _ closedHolds)
   rw [named] at closedHolds closedKept
   have cuts := starts_cut formed.distinct.items occurrence sourceType id
   obtain ⟨closedFrame, closedFree⟩ := facts.closeOwnItems (s.startReserved occurrence sourceType).1 id
@@ -6161,7 +6162,7 @@ theorem complete_upkept {hooks : Hooks} {hookWrites : Laws.Step.PipelineWrites} 
   have inClosed := closedFrame.begun _ begunMember begunFlag
   have identity : (s.startReserved occurrence sourceType).2.id = id := begunId.trans named
   -- the offer of what a caught raise carried
-  obtain ⟨caughtHolds, caughtFrame, caughtHung, caughtKept⟩ : WellFormed ctx.program caught ∧
+  obtain ⟨caughtHolds, caughtFrame, caughtHung, caughtKept⟩ : base ctx.program caught ∧
       Laws.Step.BeginFrame ((s.startReserved occurrence sourceType).1.closeOwnItems id) caught ∧
       Laws.Step.Hung ((s.startReserved occurrence sourceType).1.closeOwnItems id) caught ∧
       Upkept ctx (fun _ => False) (Excused ctx) caught := by
@@ -6175,7 +6176,7 @@ theorem complete_upkept {hooks : Hooks} {hookWrites : Laws.Step.PipelineWrites} 
         cases catching
         exact closedKept
       rw [pipeline.begun] at evaluated
-      obtain ⟨same, each⟩ := begun_upkept edge (closedKept.awaitsMore fun _ => False.elim) closedHolds holds inClosed (frame.occurrences _ inClosed)
+      obtain ⟨same, each⟩ := begun_upkept edge (closedKept.awaitsMore fun _ => False.elim) (implies _ _ closedHolds) (implies _ _ holds) inClosed (frame.occurrences _ inClosed)
         (fun _ none_ => by cases none_) (fun item inside _ hangs => by
           obtain ⟨key, at_⟩ := mem_itemList.mp inside
           have old := (cuts.items key).elim (fun gone => by rw [gone] at at_; cases at_) fun same => same ▸ at_
@@ -6200,7 +6201,7 @@ theorem complete_upkept {hooks : Hooks} {hookWrites : Laws.Step.PipelineWrites} 
   have leftKept : Upkept ctx (fun _ => False) (Parting ctx (s.startReserved occurrence sourceType).2.id) left := by
     rw [pipeline.leave] at leaving
     cases leaving
-    exact caughtKept.disarms caughtHolds _ ownCaught
+    exact caughtKept.disarms (implies _ _ caughtHolds) _ ownCaught
   rcases heard with out | ⟨offered, writes, written, through, _, writing, finishes⟩
   · rcases out with raised | ⟨_, _, listened, -⟩
     · rw [pipeline.silent] at raised; cases raised
@@ -6210,7 +6211,7 @@ theorem complete_upkept {hooks : Hooks} {hookWrites : Laws.Step.PipelineWrites} 
     · rw [pipeline.silent] at silent; cases silent; rfl
     · rw [pipeline.silent] at listened; cases listened
   have stands : Laws.Step.ScopeStands left (s.startReserved occurrence sourceType).2.scope := by
-    obtain ⟨entry, inside, same⟩ := phases.housed _ s occurrence formed member
+    obtain ⟨entry, inside, same⟩ := phases.housed _ s occurrence based member
     refine ⟨entry, ?_, same.trans begunScope.symm⟩
     rw [leftFrame.scopes, caughtFrame.scopes, closedFrame.scopes, reservedScopes]
     exact inside
@@ -6219,14 +6220,14 @@ theorem complete_upkept {hooks : Hooks} {hookWrites : Laws.Step.PipelineWrites} 
   have writtenKept : Upkept ctx (fun _ => False) (Parting ctx (s.startReserved occurrence sourceType).2.id) written := by
     rw [pipeline.write] at writing
     obtain ⟨scopes, owners⟩ := writeOutputs_still writing
-    exact (writeOutputs_upkept plain rfl (fun _ => stands) leftHolds leftKept.fixes writing).unfixes scopes owners
+    exact (writeOutputs_upkept plain rfl (fun _ => stands) (implies _ _ leftHolds) leftKept.fixes writing).unfixes scopes owners
   have free : ∀ item ∈ itemList written.openItems, item.id.occurrence ≠ (s.startReserved occurrence sourceType).2.id ∧
       item.attachedTo ≠ some (s.startReserved occurrence sourceType).2.id := fun item inside => by
     have inLeft := writtenFrame.items item inside
     exact ⟨ownCaught item (leftFrame.items item inLeft), detached item inLeft⟩
   have toWritten : ∀ (later : State), (Laws.State.Keyed.Sub later.slots.instances written.slots.instances) →
       (∀ entry ∈ later.scopes, entry ∈ written.scopes) →
-      Laws.Flow.LeavesFrom (WellFormed ctx.program) ctx.program later (s.startReserved occurrence sourceType).2 selected :=
+      Laws.Flow.LeavesFrom (base ctx.program) ctx.program later (s.startReserved occurrence sourceType).2 selected :=
     fun later instances scopes => ((source occurrence member named).chosen
       (by rw [← begunElement]; exact contract.select _ _ _ _ _ choosing)).shrink
       (by
@@ -6242,7 +6243,7 @@ theorem complete_upkept {hooks : Hooks} {hookWrites : Laws.Step.PipelineWrites} 
   cases finishes with
   | raised continuing =>
     obtain ⟨removedHolds, entry, inside, named⟩ := pipes.removeOccurrence _ ctx.positionLe written _ writtenHolds inWritten free
-    have removedKept := writtenKept.removes (le := ctx.positionLe) writtenHolds inWritten free
+    have removedKept := writtenKept.removes (le := ctx.positionLe) (implies _ _ writtenHolds) inWritten free
     rw [identity] at removedHolds inside removedKept
     obtain ⟨removedScopes, removedInstances⟩ := facts.removeOccurrence written ctx.positionLe id
     obtain ⟨endedScopes, endedInstances⟩ := facts.recordEnd (written.removeOccurrence ctx.positionLe id) (written.keyOf
@@ -6256,7 +6257,7 @@ theorem complete_upkept {hooks : Hooks} {hookWrites : Laws.Step.PipelineWrites} 
     have retains := completed_rekinds retaining
     have free' := fun item (inside : item ∈ itemList retained.openItems) => free item (retains.2 ▸ inside)
     obtain ⟨removedHolds, removedStands⟩ := pipes.removeOccurrence _ ctx.positionLe _ _ retainedHolds (retainedFrame.begun _ inWritten begunFlag) free'
-    have removedKept := (writtenKept.sameParting retains.1 retains.2).removes (le := ctx.positionLe) retainedHolds
+    have removedKept := (writtenKept.sameParting retains.1 retains.2).removes (le := ctx.positionLe) (implies _ _ retainedHolds)
       (retainedFrame.begun _ inWritten begunFlag) free'
     rw [identity] at removedHolds removedStands removedKept
     obtain ⟨removedScopes, removedInstances⟩ := facts.removeOccurrence retained ctx.positionLe id
