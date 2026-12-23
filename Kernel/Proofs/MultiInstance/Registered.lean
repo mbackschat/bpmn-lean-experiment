@@ -140,9 +140,9 @@ theorem behaveBody_framed {ctx : Ctx} {header : Header} {envelope : Envelope} {l
   rcases Laws.MultiInstance.behaveBody_spec ran with ⟨writes, rfl⟩ | ⟨locals, strings, rest⟩
   · have same := Laws.State.signal_eq state (.complete occurrence.id .outgoing (.values writes) .outward)
     exact framed.carry (.equal (by rw [same]) (by rw [same]) (by rw [same]))
-  obtain ⟨count, items, _, ⟨facts, priorities, rfl⟩⟩ := rest
+  obtain ⟨count, items, ⟨-, counters⟩, ⟨facts, priorities, rfl⟩⟩ := rest
   have entered := behaveBody_entering ops entry formed present begun frame.scopes
-    (congrArg (·.multiInstances) frame.slots) locals strings count items facts
+    (congrArg (·.multiInstances) frame.slots) locals strings count items facts counters
   have same := Laws.State.bindLocals_same state scope locals
   have bound : RunsFramed ctx.program ((state.bindLocals scope locals).recordWrites facts) := by
     rw [Laws.State.recordWrites_eq, Laws.State.bindLocals_eq]; exact (runsFramed_frameAlongside ctx.program).frame _ _ .same framed
@@ -197,7 +197,7 @@ theorem instanceLeft_framed {ctx : Ctx} {body : OccurrenceId} {scope : ScopeOccu
     have leftFramed := leftWith_framed (le := ctx.positionLe) (results := results) formed framed member
       (done.slot coherent) done.fits
     obtain ⟨facts, left⟩ := left
-    rcases left with rfl | ⟨target, counts, rule, rfl⟩ <;>
+    rcases left with rfl | ⟨target, counts, rule, -, rfl⟩ <;>
       refine (runsFramed_frameAlongside ctx.program).recordWrites facts ?_
     · exact leftFramed
     · have same := Laws.State.signal_eq (Laws.MultiInstance.leftWith ctx.positionLe state scope

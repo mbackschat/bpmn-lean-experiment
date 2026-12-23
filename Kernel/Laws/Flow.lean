@@ -154,10 +154,10 @@ of `Laws.State` only that queuing a signal moves nothing but the queue; `Kernel.
 `Laws.State.WellFormed`. `Hooks.outflow` queues flow tokens in the completing occurrence's scope occurrence, and a Link
 queues its own begun occurrence's completion. -/
 
-/-- What Flow's hooks need of the state operations they apply, for an invariant `inv` over `program`, with the flows
+/-- What an outflow needs of the state operations it applies, for an invariant `inv` over `program`, with the flows
 an outflow queues read off states that kept `src`, which the completion the outflow continues ran on kept (`inv` by
 default; `Laws.Step.complete_ends` reads them under a weaker one). -/
-structure FlowOps (program : Program) (inv : State → Prop) (src : State → Prop := inv) : Prop where
+structure OutflowOps (program : Program) (inv : State → Prop) (src : State → Prop := inv) : Prop where
   /-- Flow tokens queued in the scope occurrence, which stands, of an occurrence that continues by its flows and that
   they continue from (`LeavesFrom`). -/
   emit : ∀ state occurrence flows source, inv state → (∃ entry ∈ state.scopes, entry.id = occurrence.scope) →
@@ -167,6 +167,23 @@ structure FlowOps (program : Program) (inv : State → Prop) (src : State → Pr
   complete : ∀ state occurrence leave writes rule, inv state → occurrence ∈ state.occurrences →
     occurrence.begun = true → LeaveOffered inv program state occurrence.id leave →
     inv (state.signal (.complete occurrence.id leave writes rule))
+  /-- An `after` job, placed as `FlowOps.openBefore` places its own, whose anchor persists `source`, one the commit numbers (`State.sourceTabled`,
+  R-18's A1); the flow it names is one `Feature.Subscriptions.fireJob` checks (D3). -/
+  openAfter : ∀ state element scope flow source dueMs priority, inv state → (∃ entry ∈ state.scopes, entry.id = scope) →
+    (∃ child ∈ state.childrenOf program scope, ∃ host, program.element? child.header.id = some host ∧
+      host.declares element = true) →
+    source.all state.sourceTabled = true →
+    inv (state.openSubscription (.job { phase := .after flow, dueMs, priority }) element scope .job source).1
+  /-- A `finish` job, placed as `openAfter` is, of an element or boundary that no flow leaves. -/
+  openFinish : ∀ state element scope dueMs priority, inv state → (∃ entry ∈ state.scopes, entry.id = scope) →
+    (∃ child ∈ state.childrenOf program scope, ∃ host, program.element? child.header.id = some host ∧
+      host.declares element = true) →
+    (program.outgoing? element).any (·.isEmpty) = true →
+    inv (state.openSubscription (.job { phase := .finish, dueMs, priority }) element scope .job).1
+
+/-- What Flow's hooks need: an outflow's operations, and the job an arrival stands. An outflow opens no `before` job, so
+an invariant that restricts which elements may hold one fills `OutflowOps` and proves `standBefore_opens`' premise. -/
+structure FlowOps (program : Program) (inv : State → Prop) (src : State → Prop := inv) : Prop extends OutflowOps program inv src where
   /-- An asynchronous continuation's `before` job opened in a scope occurrence that stands, for an element the scope
   occurrence declares or a boundary of one (`Element.declares`, of the element found under the child's identity), on
   its job counter (`Feature.Flow.openJob`), where its flow, if any, ends. One field per phase, each over that
@@ -177,19 +194,6 @@ structure FlowOps (program : Program) (inv : State → Prop) (src : State → Pr
       host.declares element = true) →
     (∀ flow, incoming = some flow → program.target? flow = some element) →
     inv (state.openSubscription (.job { phase := .before incoming, dueMs, priority }) element scope .job).1
-  /-- An `after` job, as `openBefore`, whose anchor persists `source`, one the commit numbers (`State.sourceTabled`,
-  R-18's A1); the flow it names is one `Feature.Subscriptions.fireJob` checks (D3). -/
-  openAfter : ∀ state element scope flow source dueMs priority, inv state → (∃ entry ∈ state.scopes, entry.id = scope) →
-    (∃ child ∈ state.childrenOf program scope, ∃ host, program.element? child.header.id = some host ∧
-      host.declares element = true) →
-    source.all state.sourceTabled = true →
-    inv (state.openSubscription (.job { phase := .after flow, dueMs, priority }) element scope .job source).1
-  /-- A `finish` job, as `openBefore`, of an element or boundary that no flow leaves. -/
-  openFinish : ∀ state element scope dueMs priority, inv state → (∃ entry ∈ state.scopes, entry.id = scope) →
-    (∃ child ∈ state.childrenOf program scope, ∃ host, program.element? child.header.id = some host ∧
-      host.declares element = true) →
-    (program.outgoing? element).any (·.isEmpty) = true →
-    inv (state.openSubscription (.job { phase := .finish, dueMs, priority }) element scope .job).1
 
 private theorem holding_mem {ctx : Ctx} {context : EvalContext} :
     ∀ (candidates found : List FlowId), Feature.Flow.holding ctx context candidates = .ok found →
@@ -317,7 +321,7 @@ private theorem openJobs_keeps {inv src : State → Prop} {ctx : Ctx} (scope : S
 
 /-- `Feature.Flow.leaveBy` keeps `inv` from a scope occurrence that stands, continuing from where its occurrence came
 from: the jobs it opens keep the scope occurrences and instance entries a continuation's source reads. -/
-theorem leaveBy_keeps {inv src : State → Prop} {ctx : Ctx} (ops : FlowOps ctx.program inv src)
+theorem leaveBy_keeps {inv src : State → Prop} {ctx : Ctx} (ops : OutflowOps ctx.program inv src)
     {occurrence : Occurrence} {flows : List FlowId} {state after : State} (holds : inv state)
     (stands : ∃ entry ∈ state.scopes, entry.id = occurrence.scope) (flowing : occurrence.continuation = .flow)
     (continues : LeavesFrom src ctx.program state occurrence (.flows flows))
@@ -370,20 +374,33 @@ theorem leaveSource_some {occurrence : Occurrence} {source : FlowSource}
   · rename_i left; cases named; exact .inl ⟨left, rfl, rfl⟩
   · rename_i other; exact .inr ⟨by simpa using other, named⟩
 
-/-- `Feature.Flow.standBefore` keeps `inv`: the `before` job a token's arrival opens in a scope occurrence that stands,
-by a flow that ends at the element (`FlowOps.openBefore`). -/
-theorem standBefore_keeps {inv src : State → Prop} {ctx : Ctx} (ops : FlowOps ctx.program inv src)
-    {element : ElementId} {incoming : Option FlowId} {scope : ScopeOccurrenceId} {state after : State} (holds : inv state)
-    (stands : ∃ entry ∈ state.scopes, entry.id = scope) (ends : ∀ flow, incoming = some flow → ctx.program.target? flow = some element)
+/-- `Feature.Flow.standBefore` keeps `inv` where the one job it opens does: `element`'s own, under its own flow, in a
+scope occurrence that stands and declares it. -/
+theorem standBefore_opens {inv : State → Prop} {ctx : Ctx} {element : ElementId} {incoming : Option FlowId}
+    {scope : ScopeOccurrenceId} {state after : State}
+    (opens : ∀ state dueMs priority, inv state → (∃ entry ∈ state.scopes, entry.id = scope) →
+      (∃ child ∈ state.childrenOf ctx.program scope, ∃ host, ctx.program.element? child.header.id = some host ∧
+        host.declares element = true) →
+      inv (state.openSubscription (.job { phase := .before incoming, dueMs, priority }) element scope .job).1)
+    (holds : inv state) (stands : ∃ entry ∈ state.scopes, entry.id = scope)
     (ran : Feature.Flow.standBefore ctx element incoming scope state = .ok after) : inv after := by
   unfold Feature.Flow.standBefore at ran
-  refine (openJobs_keeps (src := src) scope none [(element, .before incoming)] ?_ state after holds stands
+  refine (openJobs_keeps (src := inv) scope none [(element, .before incoming)] ?_ state after holds stands
     (by simpa [List.foldlM] using ran)).1
   intro job inside
   obtain rfl := List.mem_singleton.mp inside
   intro state dueMs priority holds stands declared _
   rw [jobSource_unflowed Laws.State.view_flow_before]
-  exact ops.openBefore state _ _ incoming dueMs priority holds stands declared ends
+  exact opens state dueMs priority holds stands declared
+
+/-- `Feature.Flow.standBefore` keeps `inv`: the `before` job a token's arrival opens in a scope occurrence that stands,
+by a flow that ends at the element (`FlowOps.openBefore`). -/
+theorem standBefore_keeps {inv src : State → Prop} {ctx : Ctx} (ops : FlowOps ctx.program inv src)
+    {element : ElementId} {incoming : Option FlowId} {scope : ScopeOccurrenceId} {state after : State} (holds : inv state)
+    (stands : ∃ entry ∈ state.scopes, entry.id = scope) (ends : ∀ flow, incoming = some flow → ctx.program.target? flow = some element)
+    (ran : Feature.Flow.standBefore ctx element incoming scope state = .ok after) : inv after :=
+  standBefore_opens (fun state dueMs priority holds stands declared =>
+    ops.openBefore state _ _ incoming dueMs priority holds stands declared ends) holds stands ran
 
 /-- `Feature.Flow.standBefore` queues no signal: its job opens on the item table alone. -/
 theorem standBefore_allSignals {ctx : Ctx} {element : ElementId} {incoming : Option FlowId} {scope : ScopeOccurrenceId}
@@ -487,7 +504,7 @@ theorem standBefore_entered {ctx : Ctx} {start parent : ElementId} {state : Stat
   standBefore_placed (childrenOf_entered keyed inside element called ▸ declared)
 
 /-- `Hooks.outflow` keeps `inv` from a scope occurrence that stands, continuing from where its occurrence came from. -/
-theorem outflow_keeps {inv src : State → Prop} {ctx : Ctx} (ops : FlowOps ctx.program inv src)
+theorem outflow_keeps {inv src : State → Prop} {ctx : Ctx} (ops : OutflowOps ctx.program inv src)
     {occurrence : Occurrence} {leave : Leave} {state after : State} (holds : inv state)
     (stands : ∃ entry ∈ state.scopes, entry.id = occurrence.scope) (flowing : occurrence.continuation = .flow)
     (continues : LeavesFrom src ctx.program state occurrence leave)

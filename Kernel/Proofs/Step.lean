@@ -393,12 +393,12 @@ theorem multiInstanceOps : Laws.MultiInstance.MultiInstanceOps program (Laws.Sta
     ⟨Laws.State.enterScope_wellFormed formed element stands locals owned,
       fun _ settled => settled.enter formed.historic formed.issuer element stands locals owner, Laws.State.enterScope_fresh formed.historic formed.issuer element stands
         locals owner⟩
-  bind _ _ _ formed stands := ⟨Laws.State.bindLocals_wellFormed formed stands, fun _ settled => by
+  bind _ _ _ formed stands _ := ⟨Laws.State.bindLocals_wellFormed formed stands, fun _ settled => by
     rw [Laws.State.bindLocals_eq]; exact settled⟩
   begin _ _ formed bare stands continued _ _ := ⟨bareBegin_wellFormed formed bare stands (by
       obtain ⟨_, same, body⟩ := continued
       rw [same]; exact .multiInstance body.1), fun _ settled => settled.begin bare⟩
-  defer _ _ formed bare _ := ⟨Laws.State.deferBegins_wellFormed formed
+  defer _ _ formed _ bare _ := ⟨Laws.State.deferBegins_wellFormed formed
       (fun request member => ⟨(bare request member).1, (bare request member).2.1⟩) fun request member => by
         obtain ⟨_, same, body⟩ := (bare request member).2.2.1
         rw [same]; exact .multiInstance body.1,
@@ -450,7 +450,7 @@ theorem multiInstanceOps : Laws.MultiInstance.MultiInstanceOps program (Laws.Sta
     exact ⟨Laws.State.slots_wellFormed formed kept (formed.busy.kept rfl rfl rfl rfl rfl
       (by simp only [Laws.State.keptAlive_eq])) (formed.reach.kept rfl rfl rfl rfl rfl rfl) formed.holders formed.retainedIn formed.resumes
       formed.triggers formed.owned.parkedScopes formed.parkedTargets formed.parkedArrived formed.parkedIndexed slots, fun _ settled => settled⟩
-  write _ scope writes writer formed :=
+  write _ scope writes writer formed _ :=
     ⟨queueWrite_wellFormed formed scope writes writer, fun _ settled => settled.signal fun _ same => by simp at same⟩
 
 /-- Starts' operations record (`Laws.Starts.StartsOps`) of `WellFormed`. -/

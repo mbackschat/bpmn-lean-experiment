@@ -73,9 +73,9 @@ theorem generate_keeps {ctx : Ctx} (ops : MultiInstanceOps ctx.program inv settl
 /-- Writing the body's counters keeps what the body keeps while it enters. -/
 theorem written_entering (ops : MultiInstanceOps program inv settled)
     {run : MultiInstanceRun} {state : State} (entering : Entering inv settled run state run.instances [])
-    (scope : ScopeOccurrenceId) (writes : List (String × Value)) (writer : Writer) :
+    (scope : ScopeOccurrenceId) (writes : List (String × Value)) (writer : Writer) (offered : writer.offered = true) :
     Entering inv settled run (state.signal (.write scope writes writer)) run.instances [] := by
-  obtain ⟨kept, carry⟩ := ops.write state scope writes writer entering.1
+  obtain ⟨kept, carry⟩ := ops.write state scope writes writer entering.1 offered
   exact entering.frame kept (carry _ entering.2.1) (by rw [Laws.State.signal_eq])
     (by rw [Laws.State.signal_eq]; exact .refl _) (by rw [Laws.State.signal_eq])
 
@@ -156,7 +156,8 @@ theorem behaveBody_entering {ctx : Ctx} (ops : MultiInstanceOps ctx.program inv 
     (entry : Feature.MultiInstance.enterBody ctx header envelope loop occurrence begunState = .ok (entered, some scope))
     (holds : inv state) (member : occurrence ∈ state.occurrences) (begun : occurrence.begun = true)
     (scopes : state.scopes = entered.scopes) (runs : state.slots.multiInstances = entered.slots.multiInstances)
-    (locals : List (String × Value)) (strings : Bool) (count : Nat) (items : Array Value) (facts : List WriteFact) :
+    (locals : List (String × Value)) (strings : Bool) (count : Nat) (items : Array Value) (facts : List WriteFact)
+    (counters : ctx.program.options.multiInstanceCounters = .none → locals = []) :
     BodyEntered inv settled
       { scope, element := header.id, occurrence := occurrence.id, members := items, strings,
         iterations := Iteration.slotsOf (List.replicate count .waiting) } count begunState
@@ -186,7 +187,7 @@ theorem behaveBody_entering {ctx : Ctx} (ops : MultiInstanceOps ctx.program inv 
       Laws.State.scopeIds state := by
     rw [Laws.State.scopeIds, ← same.scopes]
     exact List.mem_map.mpr ⟨found, inside, named⟩
-  obtain ⟨bound, carry⟩ := ops.bind state _ locals holds present
+  obtain ⟨bound, carry⟩ := ops.bind state _ locals holds present counters
   have member' : occurrence ∈ (state.bindLocals (begunState.enterScope header.id occurrence.scope [] (some occurrence.id)).2 locals).occurrences := by rw [same.occurrences]; exact member
   refine ⟨?_, Laws.State.waiting_coherent waiting rfl rfl rfl rfl rfl rfl, waiting, ?_⟩
   · exact recorded_entering ops (Entering.view (⟨bound, carry _ (ops.begun _ _ holds member begun), List.mem_map.mpr ⟨found, inside, named⟩,
@@ -213,8 +214,8 @@ theorem behaveBody_keeps {ctx : Ctx} (ops : MultiInstanceOps ctx.program inv set
     (ran : Feature.MultiInstance.behaveBody ctx header envelope loop occurrence scope state = .ok after) : inv after := by
   rcases behaveBody_spec ran with ⟨writes, rfl⟩ | ⟨locals, strings, rest⟩
   · exact ops.complete _ _ _ _ _ holds (ops.begun _ _ holds member begun) fun _ same => by cases same
-  obtain ⟨count, items, _, ⟨facts, priorities, rfl⟩⟩ := rest
-  have entered := behaveBody_entering ops entry holds member begun scopes runs locals strings count items facts
+  obtain ⟨count, items, ⟨-, counters⟩, ⟨facts, priorities, rfl⟩⟩ := rest
+  have entered := behaveBody_entering ops entry holds member begun scopes runs locals strings count items facts counters
   exact generate_keeps ops entered.coherent entered.entering looping (fun ⟨slot, inside, moved⟩ =>
     absurd (entered.waiting slot (by simpa only [Laws.State.instances_mk_slotsOf] using inside)) moved)
     fun other member same => absurd same (unrun other (entered.runs ▸ member))
@@ -247,11 +248,11 @@ theorem counted_entering {ctx : Ctx} (ops : MultiInstanceOps ctx.program inv set
       (leftWith le state scope (recorded run index how results)) (recorded run index how results).instances [] :=
     ⟨kept, carried, standing, placed.of_instances Laws.State.instances_mk_slotsOf rfl, fun _ none => (by cases none),
       .inl (setRun_mem _ _)⟩
-  rcases left with ⟨facts, rfl | ⟨target, written, rule, rfl⟩⟩
+  rcases left with ⟨facts, rfl | ⟨target, written, rule, offered, rfl⟩⟩
   · refine ⟨recorded_entering ops base facts, ?_, ?_⟩ <;> rw [Laws.State.recordWrites_eq]
     · exact leftWith_position _ _ _
     · exact setRun_mem _ _
-  · refine ⟨recorded_entering ops (written_entering ops base _ _ _) facts, ?_, ?_⟩ <;> rw [Laws.State.recordWrites_eq]
+  · refine ⟨recorded_entering ops (written_entering ops base _ _ _ offered) facts, ?_, ?_⟩ <;> rw [Laws.State.recordWrites_eq]
     · exact (signal_position _ _).trans (leftWith_position _ _ _)
     · rw [Laws.State.signal_eq]
       exact setRun_mem _ _
@@ -354,7 +355,7 @@ theorem counted_stored {state counted : State} {scope : ScopeOccurrenceId} {next
     (left : Laws.MultiInstance.Counted le state scope next counted) :
     ∀ other ∈ counted.slots.multiInstances, other.occurrence = next.occurrence → other = next := fun other member same => by
   have kept : other ∈ (leftWith le state scope next).slots.multiInstances := by
-    rcases left with ⟨_, rfl | ⟨_, _, _, rfl⟩⟩ <;> rw [Laws.State.recordWrites_eq] at member
+    rcases left with ⟨_, rfl | ⟨_, _, _, -, rfl⟩⟩ <;> rw [Laws.State.recordWrites_eq] at member
     · exact member
     · rwa [Laws.State.signal_eq] at member
   rcases mem_setRun (state := state.leaveScope le scope) kept with ⟨_, apart⟩ | named
@@ -396,7 +397,7 @@ theorem counted_bodies {state counted : State} {scope : ScopeOccurrenceId} {next
     (left : Laws.MultiInstance.Counted le state scope next counted) (member : other ∈ counted.slots.multiInstances) :
     other ∈ state.slots.multiInstances ∨ other = next := by
   have kept : other ∈ (leftWith le state scope next).slots.multiInstances := by
-    rcases left with ⟨_, rfl | ⟨_, _, _, rfl⟩⟩ <;> rw [Laws.State.recordWrites_eq] at member
+    rcases left with ⟨_, rfl | ⟨_, _, _, -, rfl⟩⟩ <;> rw [Laws.State.recordWrites_eq] at member
     · exact member
     · rwa [Laws.State.signal_eq] at member
   rcases mem_setRun (state := state.leaveScope le scope) kept with ⟨held, _⟩ | same
@@ -432,7 +433,7 @@ theorem begun_counted {ctx : Ctx} {loop : MultiInstance}
 
 /-- Generating a body's instances, beginning or staging them, enters each anew holding its counter, as `begun_counted`
 says. -/
-theorem generate_counted (ops : MultiInstanceOps program inv settled) {ctx : Ctx} {loop : MultiInstance}
+theorem generate_counted {ctx : Ctx} (ops : MultiInstanceOps ctx.program inv settled) {loop : MultiInstance}
     {items : Array Value} {run : MultiInstanceRun} {priorities : List (Option Int)} {state before : State} (coherent : Laws.State.Coherent run)
     (entering : Entering inv settled run state run.instances [])
     (others : ∀ other ∈ state.slots.multiInstances, ∀ scope, Iteration.active scope ∈ other.instances →
@@ -470,8 +471,8 @@ theorem behaveBody_counted {ctx : Ctx} (ops : MultiInstanceOps ctx.program inv s
   · intro run held index scope active fresh
     rw [Laws.State.signal_eq] at held
     exact absurd (ops.placed state run holds held scope (List.mem_of_getElem? active)).1 fresh
-  obtain ⟨count, items, _, ⟨facts, priorities, rfl⟩⟩ := rest
-  have entered := behaveBody_entering ops entry holds member begun scopes runs locals strings count items facts
+  obtain ⟨count, items, ⟨-, counters⟩, ⟨facts, priorities, rfl⟩⟩ := rest
+  have entered := behaveBody_entering ops entry holds member begun scopes runs locals strings count items facts counters
   exact generate_counted ops entered.coherent entered.entering
     (fun other held running active => by
       rw [Laws.State.recordWrites_eq] at held
@@ -555,7 +556,7 @@ theorem counted_signals {state counted : State} {scope : ScopeOccurrenceId} {nex
   obtain ⟨facts, left⟩ := left
   have queues : ∀ s : State, Laws.State.allSignals (s.recordWrites facts) = Laws.State.allSignals s ∧
       (s.recordWrites facts).slots = s.slots := fun s => by rw [Laws.State.recordWrites_eq]; exact ⟨rfl, rfl⟩
-  rcases left with rfl | ⟨target, counts, rule, rfl⟩ <;> rw [(queues _).1, (queues _).2]
+  rcases left with rfl | ⟨target, counts, rule, -, rfl⟩ <;> rw [(queues _).1, (queues _).2]
   · exact ⟨[], by rw [leftWith_signals, List.append_nil], fun _ none => (by cases none), rfl⟩
   · exact ⟨[.write target counts rule], by rw [Laws.State.signal_eq, Laws.State.allSignals_append, leftWith_signals],
       fun _ inside => ⟨target, counts, rule, List.mem_singleton.mp inside⟩, by rw [Laws.State.signal_eq]⟩

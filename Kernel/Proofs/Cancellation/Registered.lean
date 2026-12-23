@@ -302,14 +302,14 @@ theorem multiInstanceOps_alongside {program : Program} (side : Alongside program
   enter s element parent locals owner holds stands source anchored :=
     have entered := ops.enter s element parent locals owner holds.1 stands source (anchored.mono fun _ => And.left)
     ⟨⟨entered.1, side.enterScope s element parent locals owner holds.1 stands anchored source holds.2⟩, entered.2⟩
-  bind s scope locals holds stands :=
-    have bound := ops.bind s scope locals holds.1 stands
+  bind s scope locals holds stands counters :=
+    have bound := ops.bind s scope locals holds.1 stands counters
     ⟨⟨bound.1, by rw [Laws.State.bindLocals_eq]; exact side.frame s _ .same holds.2⟩, bound.2⟩
   begin s request holds bare stands continued unheld anchored :=
     have begun := ops.begin s request holds.1 bare stands continued unheld (anchored.mono fun _ => And.left)
     ⟨⟨begun.1, side.instanceBegin s request holds.1 unheld anchored holds.2⟩, begun.2⟩
-  defer s requests holds bare anchored :=
-    have deferred := ops.defer s requests holds.1 bare fun request member => (anchored request member).mono
+  defer s requests holds schedule bare anchored :=
+    have deferred := ops.defer s requests holds.1 schedule bare fun request member => (anchored request member).mono
       fun _ => And.left
     ⟨⟨deferred.1, side.defer s requests holds.1 (fun request member => (bare request member).2.2.2) anchored holds.2⟩,
       deferred.2⟩
@@ -319,8 +319,8 @@ theorem multiInstanceOps_alongside {program : Program} (side : Alongside program
     ⟨⟨ran.1, by
       rw [Laws.MultiInstance.setRun_eq]
       exact side.runs _ _ _ holds.1 (setRun_anchored anchored) holds.2⟩, ran.2⟩
-  write s scope writes rule holds :=
-    have written := ops.write s scope writes rule holds.1
+  write s scope writes rule holds offered :=
+    have written := ops.write s scope writes rule holds.1 offered
     ⟨⟨written.1, side.signal holds.2 _⟩, written.2⟩
 
 theorem startsOps_alongside {program : Program} (side : FrameAlongside program rel)

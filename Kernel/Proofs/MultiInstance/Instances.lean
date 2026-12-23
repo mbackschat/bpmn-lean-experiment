@@ -1062,9 +1062,9 @@ theorem numbered_behaveBody {below : Issue → Issue → Prop} {ctx : Ctx} {head
     NumberedBy below ctx.program after := by
   rcases Laws.MultiInstance.behaveBody_spec ran with ⟨writes, rfl⟩ | ⟨locals, strings, rest⟩
   · exact held.signalOther Laws.Step.complete_apart
-  obtain ⟨count, items, _, ⟨facts, priorities, rfl⟩⟩ := rest
+  obtain ⟨count, items, ⟨-, counters⟩, ⟨facts, priorities, rfl⟩⟩ := rest
   have entered := Proofs.MultiInstance.behaveBody_entering ops entry formed member begun frame.scopes
-    (congrArg (·.multiInstances) frame.slots) locals strings count items facts
+    (congrArg (·.multiInstances) frame.slots) locals strings count items facts counters
   have entering := entered.entering
   have coherent := entered.coherent
   have runs := entered.runs
@@ -1152,7 +1152,7 @@ theorem numbered_instanceLeft {below : Issue → Issue → Prop} {ctx : Ctx} {bo
   have leftOwned := ownsLeft run index how results member slotAt done.fits
   have countedHeld : NumberedBy below ctx.program counted ∧ SlotsOwned counted := by
     obtain ⟨facts, left⟩ := left
-    rcases left with rfl | ⟨target, counts, rule, rfl⟩
+    rcases left with rfl | ⟨target, counts, rule, -, rfl⟩
     · exact ⟨leftHeld.recordWrites facts, leftOwned.recordWrites facts⟩
     · refine ⟨(leftHeld.signalOther Laws.Step.write_apart).recordWrites facts, SlotsOwned.recordWrites ?_ facts⟩
       rw [Laws.State.signal_eq]

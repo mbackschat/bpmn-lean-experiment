@@ -90,7 +90,8 @@ the body's counters written or not, and the facts of the instances it begins nex
 def Counted (le : Issue → Issue → Bool) (state : State) (scope : ScopeOccurrenceId) (next : MultiInstanceRun)
     (counted : State) : Prop :=
   ∃ facts, counted = (leftWith le state scope next).recordWrites facts ∨
-    ∃ target writes writer, counted = ((leftWith le state scope next).signal (.write target writes writer)).recordWrites facts
+    ∃ target writes writer, writer.offered = true ∧
+      counted = ((leftWith le state scope next).signal (.write target writes writer)).recordWrites facts
 
 /-- Recording nothing changes nothing, as where a completion begins no instance (`Counted`). -/
 private theorem unrecorded (state : State) : state = state.recordWrites [] := by
@@ -100,9 +101,9 @@ theorem Counted.left (le : Issue → Issue → Bool) (state : State) (scope : Sc
     Counted le state scope next (leftWith le state scope next) := ⟨[], .inl (unrecorded _)⟩
 
 theorem Counted.wrote (le : Issue → Issue → Bool) (state : State) (scope : ScopeOccurrenceId) (next : MultiInstanceRun)
-    (target : ScopeOccurrenceId) (writes : List (String × Value)) (writer : Writer) :
+    (target : ScopeOccurrenceId) (writes : List (String × Value)) (writer : Writer) (offered : writer.offered = true) :
     Counted le state scope next ((leftWith le state scope next).signal (.write target writes writer)) :=
-  ⟨[], .inr ⟨_, _, _, unrecorded _⟩⟩
+  ⟨[], .inr ⟨_, _, _, offered, unrecorded _⟩⟩
 
 /-- What entering instances made of the body's slot record `base`: `next` differs only in the slots
 `MultiInstance.opening` names under the loop's mode, each now active in a scope occurrence `EnteredFor` it, of its
@@ -346,14 +347,16 @@ structure MultiInstanceOps (program : Program) (inv : State → Prop) (settled :
     inv (state.enterScope element parent locals owner).1 ∧
       (∀ id, settled state id → settled (state.enterScope element parent locals owner).1 id) ∧
       Laws.State.ScopeFresh state (state.enterScope element parent locals owner).1 (state.enterScope element parent locals owner).2
-  /-- Locals bound in a scope occurrence that stands, logging no write. -/
+  /-- A body's counters bound in a scope occurrence that stands, logging no write; none where the profile holds none. -/
   bind : ∀ state scope locals, inv state → scope ∈ Laws.State.scopeIds state →
+    (program.options.multiInstanceCounters = .none → locals = []) →
     inv (state.bindLocals scope locals) ∧ ∀ id, settled state id → settled (state.bindLocals scope locals) id
   begin : ∀ state request, inv state → Laws.State.names request = [] → request.scope ∈ Laws.State.scopeIds state →
     (∃ body, request.continuation = .multiInstance body ∧ settled state body) →
     (program.stagesInstances request.element = false) → Laws.Flow.BeginAnchored inv program state request →
     inv (state.signal (.begin request)) ∧ ∀ id, settled state id → settled (state.signal (.begin request)) id
-  defer : ∀ state requests, inv state →
+  /-- Begins put on the closure's work stack, as only the depth-first schedule has a body do. -/
+  defer : ∀ state requests, inv state → program.options.branchSchedule = .declarationDepthFirst →
     (∀ request ∈ requests, Laws.State.names request = [] ∧ request.scope ∈ Laws.State.scopeIds state ∧
       (∃ body, request.continuation = .multiInstance body ∧ settled state body) ∧
       program.stagesInstances request.element = false) →
@@ -378,7 +381,8 @@ structure MultiInstanceOps (program : Program) (inv : State → Prop) (settled :
     (∀ run ∈ state.slots.multiInstances, run.occurrence = next.occurrence → run = base) →
     inv (Feature.MultiInstance.setRun state next) ∧
       ∀ id, settled state id → settled (Feature.MultiInstance.setRun state next) id
-  write : ∀ state scope writes writer, inv state → inv (state.signal (.write scope writes writer)) ∧
+  /-- A body's counters written, which every Conditional item is offered. -/
+  write : ∀ state scope writes writer, inv state → writer.offered = true → inv (state.signal (.write scope writes writer)) ∧
     ∀ id, settled state id → settled (state.signal (.write scope writes writer)) id
   /-- The journal facts of the locals a body or its instances were entered with. -/
   recordWrites : ∀ state facts, inv state → inv (state.recordWrites facts) ∧
@@ -434,10 +438,10 @@ theorem queueInstances_frame (ctx : Ctx) (mode : MultiInstanceMode) (requests : 
       exact ⟨keeps, .inl ⟨signals, tokens⟩⟩
 
 /-- Queuing the instances' begins keeps what a body keeps while it enters. -/
-theorem queueInstances_keeps (ops : MultiInstanceOps program inv settled)
-    {ctx : Ctx} {mode : MultiInstanceMode} {run : MultiInstanceRun} {state : State} {instances : List Iteration}
+theorem queueInstances_keeps {ctx : Ctx} (ops : MultiInstanceOps ctx.program inv settled)
+    {mode : MultiInstanceMode} {run : MultiInstanceRun} {state : State} {instances : List Iteration}
     {requests : List BeginRequest}
-    (unheld : ∀ request ∈ requests, program.stagesInstances request.element = false)
+    (unheld : ∀ request ∈ requests, ctx.program.stagesInstances request.element = false)
     (entering : Entering inv settled run state instances requests) :
     Entering inv settled run (Feature.MultiInstance.queueInstances ctx mode requests state) instances [] := by
   have empty : ∀ {current}, Entering inv settled run current instances requests →
@@ -455,8 +459,9 @@ theorem queueInstances_keeps (ops : MultiInstanceOps program inv settled)
   unfold Feature.MultiInstance.queueInstances
   split
   · exact empty signalled
-  · split
-    · obtain ⟨deferred, carry⟩ := ops.defer _ _ entering.1
+  · rename_i schedule
+    split
+    · obtain ⟨deferred, carry⟩ := ops.defer _ _ entering.1 schedule
         (fun request member => ⟨(entering.2.2.2.2.1 request member).1, (entering.2.2.2.2.1 request member).2.1,
           ⟨_, (entering.2.2.2.2.1 request member).2.2.2.1, entering.2.1⟩, unheld request member⟩)
         fun _ member => entering.begins member
@@ -916,10 +921,10 @@ theorem beginInstances_shape (ops : MultiInstanceOps program inv settled) {ctx :
 
 /-- Beginning a body's instances, from a state where it keeps what it keeps while it enters, queues their begins in a
 state it then sets the body's slot record in, as `Begun` says, for a coherent body. -/
-theorem beginInstances_spec (ops : MultiInstanceOps program inv settled) {ctx : Ctx} {loop : MultiInstance}
+theorem beginInstances_spec {ctx : Ctx} (ops : MultiInstanceOps ctx.program inv settled) {loop : MultiInstance}
     {items : Array Value} {run : MultiInstanceRun} {state : State} (coherent : Laws.State.Coherent run)
     (entering : Entering inv settled run state run.instances [])
-    (unstaged : program.stagesInstances run.element = false) :
+    (unstaged : ctx.program.stagesInstances run.element = false) :
     ∃ queued instances count active, Feature.MultiInstance.beginInstances ctx loop items run state =
         Feature.MultiInstance.setRun queued (begunRun run instances count active) ∧
       Begun inv settled ctx loop state run queued instances count active := by
@@ -937,7 +942,7 @@ theorem beginInstances_spec (ops : MultiInstanceOps program inv settled) {ctx : 
   generalize listFold ctx loop items run state = result at opened keyed
   obtain ⟨current, instances, requests⟩ := result
   obtain ⟨keeps, queuedAs⟩ := queueInstances_frame ctx loop.mode requests current
-  have unheld : ∀ request ∈ requests, program.stagesInstances request.element = false := by
+  have unheld : ∀ request ∈ requests, ctx.program.stagesInstances request.element = false := by
     obtain ⟨slots, -, named, -⟩ := opened.requested
     intro request member
     simp only at named
@@ -1252,7 +1257,7 @@ theorem behaveBody_spec {ctx : Ctx} {header : Header} {envelope : Envelope} {loo
     {occurrence : Occurrence} {scope : ScopeOccurrenceId} {state after : State}
     (ran : Feature.MultiInstance.behaveBody ctx header envelope loop occurrence scope state = .ok after) :
     (∃ writes, after = state.signal (.complete occurrence.id .outgoing (.values writes) .outward)) ∨
-      ∃ locals strings count items, 0 < count ∧ ∃ facts priorities,
+      ∃ locals strings count items, (0 < count ∧ (ctx.program.options.multiInstanceCounters = .none → locals = [])) ∧ ∃ facts priorities,
         after = Feature.MultiInstance.generate ctx loop items
           { scope, element := header.id, occurrence := occurrence.id, members := items, strings,
             iterations := Iteration.slotsOf (List.replicate count .waiting) } priorities
@@ -1269,9 +1274,10 @@ theorem behaveBody_spec {ctx : Ctx} {header : Header} {envelope : Envelope} {loo
       split at ran
       · cases ran
       cases ran
-      refine .inr ⟨_, _, _, _, Nat.pos_of_ne_zero fun empty => ?_, _, _, by rw [← Laws.State.waitingFor_eq]⟩
-      subst empty
-      exact nonempty rfl
+      refine .inr ⟨_, _, _, _, ⟨Nat.pos_of_ne_zero fun empty => ?_, fun none_ => ?_⟩, _, _, by rw [← Laws.State.waitingFor_eq]⟩
+      · subst empty
+        exact nonempty rfl
+      · unfold Feature.MultiInstance.counterLocals; rw [none_]
 
 /-- What an instance submits fits the loop of its body's element and the input collection. -/
 theorem submitted_fits {ctx : Ctx} {run : MultiInstanceRun} {loop : MultiInstance} {writes : List (String × Value)}
@@ -1406,14 +1412,14 @@ theorem count_completes {ctx : Ctx} {body : OccurrenceId} {scope : ScopeOccurren
          cases ran
          first | exact ⟨_, _, .left _ _ _ _, .inl rfl⟩ | exact ⟨_, _, ⟨_, .inl rfl⟩, .inr ⟨_, _, rfl⟩⟩)
       | (cases ran
-         first | exact ⟨_, _, .wrote _ _ _ _ _ _ _, .inl rfl⟩ | exact ⟨_, _, ⟨_, .inr ⟨_, _, _, rfl⟩⟩, .inr ⟨_, _, rfl⟩⟩)
+         first | exact ⟨_, _, .wrote _ _ _ _ _ _ _ rfl, .inl rfl⟩ | exact ⟨_, _, ⟨_, .inr ⟨_, _, _, rfl, rfl⟩⟩, .inr ⟨_, _, rfl⟩⟩)
   case exhausts =>
     simp only [recorded_eq, Laws.State.endedBy]
     repeat' split at ran
     all_goals first
       | (cases ran; done)
       | (cases ran; exact ⟨_, _, .left _ _ _ _, rfl⟩)
-      | (cases ran; exact ⟨_, _, .wrote _ _ _ _ _ _ _, rfl⟩)
+      | (cases ran; exact ⟨_, _, .wrote _ _ _ _ _ _ _ rfl, rfl⟩)
       | simp_all [Laws.State.endedBy]
 
 /-- What a committed `Hooks.instanceCompleted` did when the instance in `scope` stood its `asyncAfter` job (R-04): it

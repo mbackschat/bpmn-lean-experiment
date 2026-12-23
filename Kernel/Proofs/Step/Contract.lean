@@ -893,7 +893,7 @@ theorem registered_contract_of {inv : Program → State → Prop} (ops : Feature
     exact compensation.completed _ _ _ _ holds member ran
   outflow _ _ _ _ _ holds stands _ flowing continues ran := by
     rw [Laws.Registry.hooks_outflow] at ran
-    exact Laws.Flow.outflow_keeps (ops.flow _) holds stands flowing continues ran
+    exact Laws.Flow.outflow_keeps (ops.flow _).toOutflowOps holds stands flowing continues ran
   standBefore _ _ _ _ _ _ holds stands ends ran := by
     rw [Laws.Registry.hooks_standBefore] at ran
     exact Laws.Flow.standBefore_keeps (ops.flow _) holds stands ends ran
@@ -951,7 +951,7 @@ theorem registered_sourced {inv src : Program → State → Prop} (contract : La
   { contract with
     outflow := fun _ _ _ _ _ holds stands _ flowing continues ran => by
       rw [Laws.Registry.hooks_outflow] at ran
-      exact Laws.Flow.outflow_keeps (flow _) holds stands flowing continues ran }
+      exact Laws.Flow.outflow_keeps (flow _).toOutflowOps holds stands flowing continues ran }
 
 /-- Flow's job never fails as `boundary-scope-gone`: its one semantic failure is `job-unplaced`. -/
 theorem standBefore_scopeKept {ctx : Ctx} {element : ElementId} {scope : ScopeOccurrenceId} {state : State} :

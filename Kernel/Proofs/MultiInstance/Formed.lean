@@ -461,9 +461,9 @@ theorem behaveBody_snapshots (mi : ∀ program, Laws.MultiInstance.MultiInstance
   rcases Laws.MultiInstance.behaveBody_spec ran with ⟨writes, rfl⟩ | ⟨locals, strings, rest⟩
   · rw [Laws.State.signal_eq]
     exact kept.same rfl
-  obtain ⟨count, items, positive, ⟨facts, priorities, rfl⟩⟩ := rest
+  obtain ⟨count, items, ⟨positive, counters⟩, ⟨facts, priorities, rfl⟩⟩ := rest
   have entered := Proofs.MultiInstance.behaveBody_entering (mi ctx.program) entry formed member begun frame.scopes
-    (congrArg (·.multiInstances) frame.slots) locals strings count items facts
+    (congrArg (·.multiInstances) frame.slots) locals strings count items facts counters
   refine generate_snapshots mi entered.coherent entered.entering
     (kept.same (by
       rw [Laws.State.recordWrites_eq]; exact congrArg (·.multiInstances) (Laws.State.bindLocals_same state scope locals).slots))
@@ -514,7 +514,7 @@ theorem instanceLeft_snapshots (mi : ∀ program, Laws.MultiInstance.MultiInstan
     have leftKept : Snapshots b (Laws.MultiInstance.leftWith ctx.positionLe state scope (recorded run index how results)) :=
       (kept.shrink (Laws.State.leaveScope_left formed stands).slots.bodies).setRun fixed generated
     obtain ⟨facts, left⟩ := left
-    rcases left with rfl | ⟨target, counts, rule, rfl⟩ <;> rw [Laws.State.recordWrites_eq]
+    rcases left with rfl | ⟨target, counts, rule, -, rfl⟩ <;> rw [Laws.State.recordWrites_eq]
     · exact leftKept.same rfl
     · rw [Laws.State.signal_eq]
       exact leftKept.same rfl
@@ -637,9 +637,9 @@ theorem behaveBody_continued
     Continued after := by
   rcases Laws.MultiInstance.behaveBody_spec ran with ⟨writes, rfl⟩ | ⟨locals, strings, rest⟩
   · exact kept.signal _
-  obtain ⟨count, items, _, ⟨facts, priorities, rfl⟩⟩ := rest
+  obtain ⟨count, items, ⟨-, counters⟩, ⟨facts, priorities, rfl⟩⟩ := rest
   have entered := Proofs.MultiInstance.behaveBody_entering (mi ctx.program) entry formed member begun frame.scopes
-    (congrArg (·.multiInstances) frame.slots) locals strings count items facts
+    (congrArg (·.multiInstances) frame.slots) locals strings count items facts counters
   have same := Laws.State.bindLocals_same state scope locals
   have bound : Continued ((state.bindLocals scope locals).recordWrites facts) := by
     rw [Laws.State.recordWrites_eq]
@@ -689,7 +689,7 @@ theorem instanceLeft_continued
   have countedBack : (∀ o ∈ counted.occurrences, o ∈ state.occurrences) ∧
       ∀ request, Queued counted request → Queued state request := by
     obtain ⟨facts, left⟩ := left
-    rcases left with rfl | ⟨target, counts, rule, rfl⟩ <;> rw [Laws.State.recordWrites_eq]
+    rcases left with rfl | ⟨target, counts, rule, -, rfl⟩ <;> rw [Laws.State.recordWrites_eq]
     · exact back
     · exact ⟨fun o inside => back.1 o (signal_occurrences _ _ ▸ inside),
         fun request inside => back.2 request (queued_signal inside)⟩
@@ -856,14 +856,14 @@ theorem anchorsAwait_ops {program : Program}
     have entered := ops.enter s element parent locals owner holds.1 stands source (anchored.mono fun _ => And.left)
     ⟨⟨entered.1, (anchorsAwait_frame program).enterScope s element parent locals owner holds.1 stands anchored source holds.2⟩,
       entered.2⟩
-  bind s scope locals holds stands :=
-    have bound := ops.bind s scope locals holds.1 stands
+  bind s scope locals holds stands counters :=
+    have bound := ops.bind s scope locals holds.1 stands counters
     ⟨⟨bound.1, holds.2.same (by rw [Laws.State.bindLocals_eq]) (by rw [Laws.State.bindLocals_eq])⟩, bound.2⟩
   begin s request holds bare stands continued unheld anchored :=
     have begun := ops.begin s request holds.1 bare stands continued unheld (anchored.mono fun _ => And.left)
     ⟨⟨begun.1, holds.2.same (by rw [Laws.State.signal_eq]) (by rw [Laws.State.signal_eq])⟩, begun.2⟩
-  defer s requests holds bare anchored :=
-    have deferred := ops.defer s requests holds.1 bare fun request member => (anchored request member).mono fun _ => And.left
+  defer s requests holds schedule bare anchored :=
+    have deferred := ops.defer s requests holds.1 schedule bare fun request member => (anchored request member).mono fun _ => And.left
     ⟨⟨deferred.1, holds.2.same (by rw [Laws.State.deferBegins_eq]) (by rw [Laws.State.deferBegins_eq])⟩, deferred.2⟩
   record le s run index scope how results holds member slot stands fits := by
     have left := ops.record le s run index scope how results holds.1 member slot stands fits
@@ -914,8 +914,8 @@ theorem anchorsAwait_ops {program : Program}
       rw [opens.kept]
       exact awaited
     · exact ⟨other, setRun_keeps otherIn same, owns, i, otherIndexed, awaited⟩
-  write s scope writes rule holds :=
-    have written := ops.write s scope writes rule holds.1
+  write s scope writes rule holds offered :=
+    have written := ops.write s scope writes rule holds.1 offered
     ⟨⟨written.1, holds.2.same (by rw [Laws.State.signal_eq]) (by rw [Laws.State.signal_eq])⟩, written.2⟩
 
 end Anchors
