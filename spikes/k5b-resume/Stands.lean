@@ -1,6 +1,7 @@
 module
 
 public import Accuracy
+public import Along
 public import Kernel.Proofs.Concurrency.Looped
 public import Kernel.Proofs.Concurrency.Excluded
 public import Kernel.Proofs.MultiInstance.Registered
@@ -33,7 +34,11 @@ namespace K5bStands
 
 open Kernel Kernel.Laws.State Kernel.Step K5bAccuracy
 
-variable [Waits] {ctx : Ctx} {s t : State} {P : Signal → Prop}
+variable {ctx : Ctx} {s t : State} {P : Signal → Prop}
+
+section Walk
+
+variable [Waits]
 
 /-! ## A completion that leaves by its flows queues no signal -/
 
@@ -497,18 +502,13 @@ end Lane
 
 /-! ## The input that loads a begin -/
 
-/-- What a firing that hands values on leaves in the running batch: its begin, behind the cancellation of a reservation the begin does not take. -/
+/-- What a firing that hands values on leaves in the running batch: its begin alone. A Message's item is no Timer, so its firing leaves no reservation. -/
 def Laden (s t : State) : Prop := t.queuedSignals = s.queuedSignals ∧ t.writes = s.writes ∧
-  ∃ request, t.batchSignals = s.batchSignals ++ [.begin request] ∨ ∃ id, t.batchSignals = s.batchSignals ++ [.cancel id, .begin request]
+  ∃ request, t.batchSignals = s.batchSignals ++ [.begin request]
 
 theorem Laden.begins {u : State} (still : u.queuedSignals = s.queuedSignals ∧ u.batchSignals = s.batchSignals ∧ u.writes = s.writes) (request : BeginRequest) :
     Laden s (u.signal (.begin request)) := by
-  rw [signal_eq]; exact ⟨still.1, still.2.2, request, .inl (by rw [← still.2.1])⟩
-
-theorem Laden.cancels {u : State} (still : u.queuedSignals = s.queuedSignals ∧ u.batchSignals = s.batchSignals ∧ u.writes = s.writes) (id : OccurrenceId) (request : BeginRequest) :
-    Laden s ((u.signal (.cancel id)).signal (.begin request)) := by
-  rw [signal_eq, signal_eq]
-  exact ⟨still.1, still.2.2, request, .inr ⟨id, by dsimp only; rw [← still.2.1, List.append_assoc]; rfl⟩⟩
+  rw [signal_eq]; exact ⟨still.1, still.2.2, request, by rw [← still.2.1]⟩
 
 /-- A delivered Message sets no local and no triggered-scope variables. -/
 theorem delivered_untargeted (mapped : ctx.program.options.deliveryVariables = .mappedOnly) {data : DeliveryInput} {g : OpenItem} {delivery : DeliveryInput}
@@ -637,7 +637,20 @@ theorem valued_or_laden {hooks : Hooks} {subscriptions : Feature.Subscriptions.S
         · cases ran
           cases reserved : (Feature.Subscriptions.afterFiring state g).2 with
           | none => exact .begins after _
-          | some id => exact .cancels after id _
+          | some id =>
+            exfalso
+            have channel : state.openItems = state.openItems ∧ g.kind.view.channel.isSome = true := by
+              unfold Feature.Subscriptions.admitFiring at admitted
+              dsimp only at admitted
+              obtain ⟨_, -, admitted⟩ := Laws.ok_bind admitted
+              split at admitted
+              · cases admitted
+              · rename_i found; rw [found]; exact ⟨rfl, rfl⟩
+            have timeless : g.kind.view.timer = none := by
+              cases kind : g.kind <;> rw [kind] at channel <;> unfold OpenKind.view at channel ⊢ <;> dsimp only at channel ⊢ <;> first | rfl | cases channel.2 | skip
+              all_goals split at channel <;> first | cases channel.2 | rfl
+            unfold Feature.Subscriptions.afterFiring at reserved
+            rw [timeless] at reserved; cases reserved
         · cases ran
           exact .begins after _
 
@@ -814,5 +827,186 @@ theorem fired_behaves (ends : Concludes Registry.hooks Proofs.Step.registeredWri
       · cases same
 
 end Unit
+
+end Walk
+
+/-! ## The stages of a closure -/
+
+section Modes
+
+theorem Settled.mode {one two : Waits} (may : ∀ key write, one.may key → Signal.fire key (.condition write) ∈ allSignals s → two.may key)
+    (settled : @Settled one ctx s) : @Settled two ctx s := fun item inside trigger condition => by
+  rcases settled item inside trigger condition with accurate | ⟨key, write, named, queued, removes⟩ | waits
+  · exact .inl accurate
+  · exact .inr (.inl ⟨key, write, may key write named queued, queued, removes⟩)
+  · exact .inr (.inr waits)
+
+/-- A signal that begins nothing needs the same in every mode. -/
+theorem Sorted.unbegun {one two : Waits} {signal : Signal} (plain : ∀ request, signal ≠ .begin request) (sorted : @Sorted one ctx signal) : @Sorted two ctx signal :=
+  @Sorted.mk two _ _ (@Sorted.begins one _ _ sorted) (@Sorted.offered one _ _ sorted) (@Sorted.firing one _ _ sorted)
+    (fun request same => absurd same (plain request)) (@Sorted.bare one _ _ sorted)
+
+theorem Sorts.mode {one two : Waits} (signals : ∀ signal ∈ allSignals s, @Sorted one ctx signal → @Sorted two ctx signal) (sorts : @Sorts one ctx s) : @Sorts two ctx s :=
+  @Sorts.mk two _ _ (fun signal inside => ⟨signals signal inside (@Sorts.signals one _ _ sorts signal inside).1, (@Sorts.signals one _ _ sorts signal inside).2⟩)
+    (@Sorts.stood one _ _ sorts) (@Sorts.undeferred one _ _ sorts) (@Sorts.starts one _ _ sorts) (@Sorts.single one _ _ sorts) (@Sorts.unhung one _ _ sorts)
+    (@Sorts.lasting one _ _ sorts) (@Sorts.silent one _ _ sorts)
+
+theorem Rests.mode {one two : Waits} (may : ∀ key write, one.may key → Signal.fire key (.condition write) ∈ allSignals s → two.may key)
+    (signals : ∀ signal ∈ allSignals s, @Sorted one ctx signal → @Sorted two ctx signal) (rests : @Rests one ctx s) : @Rests two ctx s :=
+  @Rests.mk two _ _ (Settled.mode may (@Rests.settled one _ _ rests)) (@Rests.drained one _ _ rests) (Sorts.mode signals (@Rests.sorts one _ _ rests))
+    (@Rests.batches one _ _ rests)
+
+end Modes
+
+open Kernel.Proofs.Concurrency (Metered.MReaches Metered.Metered Metered.Action Metered.Moves Schedules.general Schedules.groupRoot Schedules.enabledFixed)
+
+/-- The items whose firing stands queued in batch `k`. -/
+def Due (s : State) (k : UnitKey) (key : ItemKey) : Prop := ∃ unit write, s.queuedSignals[unit]? = some (.fire key (.condition write)) ∧ batchOf unit = k
+
+/-- No firing is named and no begin carries writes: every condition is accurate, or its instance not started. -/
+@[reducible] def calm : Waits := .only fun _ => False
+
+/-- **A batch of firings runs**: only its own firings may withdraw a stale condition, they stand before its releases, and nothing else is offered. -/
+structure Falling (ctx : Ctx) (m : Metered.Metered) (k : UnitKey) : Prop where
+  rests : @Rests (.only (Due m.state k)) ctx m.state
+  round : m.round = []
+  plain : ∀ {key signal}, m.state.queuedSignals[key]? = some signal → Schedules.groupRoot key = false
+  drains : m.draining = some k ∨ ∀ {key signal}, m.state.queuedSignals[key]? = some signal → batchOf key = k
+  placed : ∀ {key signal}, m.state.queuedSignals[key]? = some signal → batchOf key = k → ∃ index, key = k.signalUnit index ∧ (Shot signal ∨ ∃ id, signal = .release id)
+  ordered : ∀ {i j signal id}, m.state.queuedSignals[k.signalUnit i]? = some signal → Shot signal →
+    m.state.queuedSignals[k.signalUnit j]? = some (.release id) → i < j
+  shot : ∃ key signal, m.state.queuedSignals[key]? = some signal ∧ batchOf key = k ∧ Shot signal
+
+/-- **One begin alone is queued**, which may carry writes. -/
+structure Loading (ctx : Ctx) (m : Metered.Metered) : Prop where
+  rests : @Rests (.only (fun _ => False) True) ctx m.state
+  round : m.round = []
+  alone : ∃ unit request, m.state.queuedSignals[unit]? = some (.begin request) ∧ Schedules.groupRoot unit = false ∧
+    ∀ {key signal}, m.state.queuedSignals[key]? = some signal → key = unit
+
+/-- Where a closure of stage one stands between two units. -/
+inductive Stage (ctx : Ctx) (m : Metered.Metered) : Prop where
+  | calm (rests : @Rests calm ctx m.state)
+  | falling (k : UnitKey) (falling : Falling ctx m k)
+  | loading (loading : Loading ctx m)
+
+/-- What the stages read beside the conditions: `Beside`, and the two invariants of the loops. -/
+structure Keep (program : Program) (s : State) : Prop where
+  beside : Beside program s
+  instances : Proofs.MultiInstance.Framed program s
+  loops : Proofs.Concurrency.Looped.Held program s
+
+theorem framed_complete : Laws.Step.PipelineKeeps Registry.hooks Proofs.MultiInstance.Framed :=
+  Laws.Step.complete_keeps Proofs.MultiInstance.framed_contract Proofs.MultiInstance.framed_phases.toBodyPhases
+    (Proofs.MultiInstance.runsFramed_pipelinePhases Proofs.Step.pipelinePhases) Proofs.State.stateFacts
+
+theorem keep_extras (plain : Proofs.Concurrency.Absence.Plain ctx.program) (il : Laws.IL.ILNested ctx.program) :
+    Extras ctx Registry.hooks (Keep ctx.program) where
+  steps unit state after keep between step := {
+    beside := (@beside_extras _ .all plain il).steps _ _ _ keep.beside between step
+    instances := (Laws.Step.fireStep_carries Proofs.MultiInstance.framed_contract Proofs.MultiInstance.framed_phases.toClosurePhases Proofs.State.stateFacts
+      framed_complete Proofs.Step.registered_framing (fun _ _ kept => kept.1) keep.instances between step).1
+    loops := (Laws.Step.fireStep_carries Proofs.Concurrency.Looped.loops_contract Proofs.Concurrency.Looped.loops_phases.toClosurePhases Proofs.State.stateFacts
+      Proofs.Concurrency.Looped.loops_complete Proofs.Step.registered_framing (fun _ _ kept => kept.1) keep.loops between step).1 }
+  cleared state keep := {
+    beside := (@beside_extras _ .all plain il).cleared _ keep.beside
+    instances := Proofs.MultiInstance.framed_phases.toClosurePhases.unreport _ _ keep.instances
+    loops := Proofs.Concurrency.Looped.loops_phases.toClosurePhases.unreport _ _ keep.loops }
+  stands state keep batch := (@beside_extras _ .all plain il).stands _ keep.beside batch
+
+/-- What the closure carries whatever its stage. -/
+def Carried (ctx : Ctx) (s : State) : Prop := (Proofs.Concurrency.Absence.Held ctx.program s ∧ Laws.Step.Between s) ∧ Keep ctx.program s
+
+section Stages
+
+variable (wired : Wired ctx)
+
+include wired
+
+/-- **The unit that fires a doomed batch's next firing**: what that firing withdrew is gone, so only the batch's other firings are still named. -/
+theorem falls {k unit : UnitKey} {key : ItemKey} {write : Option WriteEvent} {after : State} (carried : Carried ctx s) (rests : @Rests (.only (Due s k)) ctx s)
+    (queued : s.queuedSignals[unit]? = some (.fire key (.condition write)))
+    {cause : Cause} {element : Option ElementId} {owner : ScopeOccurrenceId}
+    (ran : Step.microStep Registry.hooks ctx unit cause element owner (Step.dispatchSignal Registry.hooks ctx (.fire key (.condition write)))
+      { s with queuedSignals := s.queuedSignals.erase unit } = .ok after) :
+    @Rests (.only fun other => Due s k other ∧ other ≠ key) ctx after ∧ ∃ sigs, Behaved unit sigs { s with queuedSignals := s.queuedSignals.erase unit } after := by
+  have opened := Laws.Step.microStep_ok ran
+  have facts := Proofs.State.stateFacts
+  have closing := Proofs.Concurrency.Absence.absent_phases.toClosurePhases
+  have formed : WellFormed ctx.program s := carried.1.1.1
+  have enters := closing.enterUnit _ _ _ carried.1.1 opened.1 opened.2.1 carried.1.2
+  have framed : Laws.Step.Framed WellFormed { s with issuing := unit, issueNext := 0 } ctx.program { s with issuing := unit, issueNext := 0 } :=
+    ⟨Proofs.Step.registered_framing.phases.enterUnit _ _ _ formed opened.1 opened.2.1 carried.1.2, ⟨rfl, rfl⟩, .refl _, .refl _, .refl _⟩
+  have pipeline := Proofs.Concurrency.Absence.absent_complete
+  have empty := (@Rests.batches (.only (Due s k)) _ _ rests).1
+  letI other : Waits := .only fun other => Due s k other ∧ other ≠ key
+  have lane := wired.lane
+  refine ⟨lane.unit (s := { s with queuedSignals := s.queuedSignals.erase unit }) wired.concludes formed rfl (fun next dispatched =>
+    ⟨Laws.Step.signal_keeps lane.contract lane.phases facts pipeline enters rfl queued dispatched,
+      Laws.Step.signal_keeps (pick := .free) (Proofs.Step.registered_framing.contract _) (Proofs.Step.registered_framing.body _) facts
+        (Proofs.Step.registered_framing.pipeline _) framed rfl queued dispatched, ?_⟩) ran,
+    fired_behaves lane wired.concludes pipeline enters framed carried.2.loops.2
+      (Proofs.MultiInstance.framed_phases.toClosurePhases.enterUnit _ _ _ carried.2.instances opened.1 opened.2.1 carried.1.2) empty queued ran⟩
+  have standing := (keep_extras wired.plain wired.nested).stands _ carried.2 empty
+  obtain ⟨p, is⟩ : ∃ p, p = { s with queuedSignals := s.queuedSignals.erase unit, issuing := unit, issueNext := 0 } := ⟨_, rfl⟩
+  have formedP : WellFormed ctx.program p := is ▸ (lane.implies _ _ (lane.phases.unqueue _ _ _ rfl enters))
+  have popped : ∀ signal ∈ allSignals s, signal = .fire key (.condition write) ∨ signal ∈ allSignals p := is ▸ popped_signals queued
+  have fewer : ∀ signal ∈ allSignals p, signal ∈ allSignals s := is ▸ allSignals_unqueue
+  have sorted : Sorts ctx s := Sorts.mode (one := .only (Due s k)) (two := other) (fun _ _ => Sorted.mode (one := .only (Due s k)) (two := other) id) (@Rests.sorts (.only (Due s k)) _ _ rests)
+  have sortedP : Sorts ctx p := by
+    rw [is]; exact sorted.taken (allSignals_unqueue (s := s)) (fun _ inside => inside) rfl (fun _ inside => inside) (.of rfl) rfl
+  have settledB : ∀ g, s.openItems[key]? = some g → SettledBut ctx s g (.condition write) := fun g stored item inside trigger condition => by
+    obtain rfl := formed.distinct.items _ _ stored
+    rcases @Rests.settled (.only (Due s k)) _ _ rests item inside trigger condition with accurate | ⟨by_, reads, may, waits, removes⟩ | waits
+    · exact .inl accurate
+    · by_cases same : by_ = g.id
+      · subst same; exact .inr (.inr ⟨⟨write, rfl⟩, removes⟩)
+      · exact .inr (.inl (.inl ⟨by_, reads, ⟨may, same⟩, waits, removes⟩))
+    · exact .inr (.inl (.inr waits))
+  have drained := @Rests.drained (.only (Due s k)) _ _ rests
+  rcases fire_ran dispatched with ⟨g, stored, fires⟩ | ⟨gone, same⟩
+  · change s.openItems[key]? = some g at stored
+    have settled := settledB g stored
+    obtain rfl := formed.distinct.items _ _ stored
+    rw [← is] at fires
+    exact fireItem_upkept lane.admits.plain lane.signals.trigger lane.signals.flow lane.signals.activities lane.admits.unbound formed
+      (hosts_of formed standing.owners lane.admits.unbound) settled (Nat.le_of_eq drained) (mem_itemList.mpr ⟨_, stored⟩) sortedP
+      (.inr ⟨⟨write, .inl rfl⟩, ⟨by rw [is], by rw [is], by rw [is], by rw [is], by rw [is], by rw [is], fewer, by rw [is]; exact (Rekinds.refl s).items⟩, by rw [is], formedP, popped⟩)
+      (lane.signals.valued (.inl ⟨write, rfl⟩)) fires
+  · subst same
+    rw [← is]
+    refine Settled.upkept (fun item inside trigger condition => ?_) (by rw [is]; exact Nat.le_of_eq drained) sortedP
+    rcases @Rests.settled (.only (Due s k)) _ _ rests item (by rw [is] at inside; exact inside) trigger condition with
+      accurate | ⟨by_, reads, may, waits, f, withdraw, stored, withdraws, struck⟩ | ⟨at_, root, request, waits, lies⟩
+    · exact .inl (accurate.reads (by rw [is]) (by rw [is]) (by rw [is]) (by rw [is]))
+    · refine .inr (.inl ⟨by_, reads, ⟨may, fun same => ?_⟩, (popped _ waits).resolve_left fun same => ?_, f, withdraw, by rw [is]; exact stored, withdraws,
+        struck.congr (by rw [is]) (by rw [is]) rfl rfl rfl⟩)
+      · subst same; change s.openItems[_]? = none at gone; rw [stored] at gone; cases gone
+      · cases same; change s.openItems[_]? = none at gone; rw [stored] at gone; cases gone
+    · exact .inr (.inr ⟨at_, by rw [calledRoot_same (by rw [is])]; exact root, request, (popped _ waits).resolve_left nofun, lies⟩)
+
+/-- What any move of the closure carries. -/
+theorem carried_moves {m m' : Metered.Metered} {a : Metered.Action} (carried : Carried ctx m.state) (move : Metered.Moves Registry.hooks (Schedules.general ctx) m a m') :
+    Carried ctx m'.state := by
+  letI : Waits := calm
+  obtain ⟨key, left, step, same⟩ := Proofs.Concurrency.Schedules.general_moves move
+  have extras := keep_extras wired.plain wired.nested
+  have closing := Proofs.Concurrency.Absence.absent_phases.toClosurePhases
+  have next := Laws.Step.fireStep_carries Proofs.Concurrency.Absence.absent_contract closing Proofs.State.stateFacts Proofs.Concurrency.Absence.absent_complete
+    wired.concludes.framing (fun _ _ kept => kept.1) carried.1.1 carried.1.2 step
+  rw [same]
+  exact ⟨⟨closing.unreport _ _ next.1, next.2.untabled, next.2.seed, next.2.seeded⟩, extras.cleared _ (extras.steps _ _ _ carried.2 carried.1.2 step)⟩
+
+/-- A calm closure stays calm. -/
+theorem calm_moves {m m' : Metered.Metered} {a : Metered.Action} (carried : Carried ctx m.state) (rests : @Rests calm ctx m.state)
+    (move : Metered.Moves Registry.hooks (Schedules.general ctx) m a m') : @Rests calm ctx m'.state := by
+  letI mode : Waits := calm
+  obtain ⟨key, left, step, same⟩ := Proofs.Concurrency.Schedules.general_moves move
+  have next := wired.lane.step wired.idles wired.concludes Proofs.Concurrency.Absence.absent_complete Proofs.Concurrency.Absence.absent_phases.toClosurePhases
+    carried.1.1 carried.1.2 rests ((keep_extras wired.plain wired.nested).stands _ carried.2 rests.batches.1) (fun none_ => none_.elim) step
+  rw [same]
+  exact ⟨next.settled.same rfl rfl rfl rfl rfl fun _ inside => inside, next.drained, next.sorts.same rfl rfl rfl rfl, next.batches⟩
+
+end Stages
 
 end K5bStands
