@@ -36,8 +36,9 @@ Critical path without the reserve: 83-241 h, through S1, S2, S3, Q3, Q2, Q13a, Q
 
 | Row | Closed | Spent, by commit times | Result |
 |---|---|---:|---|
-| S1 | statements written 2026-12-23, under review | about 0.3 h | `Laws/Step/Opening.lean`, `Proofs/Concurrency/Agreement.lean`: `ClosuresAgree` is the goal; whole inputs and whole histories follow from it (proved) |
+| S1 | 2026-12-23, corrected after its review, the correction under review | about 0.5 h | `Laws/Step/Opening.lean`, `Proofs/Concurrency/Agreement.lean`: `ClosuresAgree` is the goal; whole inputs and whole histories follow from it (proved) |
 | S2 | 2026-12-23 | about 0.2 h | `Metered.lean`, `MeteredRuns.lean`, `Answers.lean`: `Step.step` answers exactly as the metered relation's own schedule (`step_answers`). `journal_count` is not needed: the statement contains the fuel claim, which Q11 must prove. `MeteredRuns.lean` leaves guard 6 and 9 findings to L2 |
+| S3 | 2026-12-23 | about 0.4 h | `Schedules.lean`, `Contained.lean`, `Reduction.lean`: one schedule (`general`) contains the kernel's order and every order of the enabled units, under the contracts the hooks already keep, and its agreement alone gives the public statement (`closuresAgree_of_general`). What is left of stage one is `GeneralAgrees` |
 
 Rows Q1, S1, S2, S3, N1, N2, L1, P1, P2 and Q3, of which S1, S2, S3 and Q3 are the critical path's first 33-83 h. Q3 begins with its unmeasured part, that the relation keeps the accuracy invariant. The release ends when Q3 closes, at 107 h, or at a stop condition below, whichever comes first; then the rest is repriced from what was measured. Q4 and Q9, the other two rows that carry the risk, are not released: both need Q3, and neither has a finished comparison.
 
