@@ -22,6 +22,7 @@ import all Kernel.State.Removal
 import all Kernel.Hooks
 import all Kernel.IL.Types
 import Kernel.Laws.Admission.Flow
+import Kernel.Laws.State.RangeScopes
 import all Kernel.Step.Commit
 
 /-! Trial T2: an offer to accurate Conditional items changes nothing, so two units that both offer an item commute
@@ -2864,6 +2865,158 @@ theorem begun_upkept (edge : ctx.program.options.conditionalRetrigger = .edge) {
       obtain ⟨withdraw, withdraws, taken⟩ := own_taken formed' stands' inside own interrupts_
       exact .inr (.inl ⟨f.id, fired, queued, { f with kind }, withdraw, standing, withdraws, taken⟩)
 
+/-! ## The firing: what it withdraws covers what the firings it withdraws would have -/
+
+theorem inside_trans (keyed : ScopesKeyed s.scopeMap) {a b x : ScopeOccurrenceId} (outer : b ∈ s.inside a) (inner : x ∈ s.inside b) :
+    x ∈ s.inside a := by
+  rcases (mem_inside ..).mp inner with rfl | inner
+  · exact outer
+  rcases (mem_inside ..).mp outer with rfl | outer
+  · exact (mem_inside ..).mpr (.inr inner)
+  obtain ⟨entry, member, named, below⟩ := (mem_nestedKeys_scopes keyed _ _).mp inner
+  obtain ⟨-, -, -, above⟩ := (mem_nestedKeys_scopes keyed _ _).mp outer
+  refine (mem_inside ..).mpr (.inr ((mem_nestedKeys_scopes keyed _ _).mpr ⟨entry, member, named, ?_⟩))
+  rw [Laws.State.RangeScopes.below_iff] at below above ⊢
+  exact ⟨above.1.trans below.1, Nat.lt_trans above.2 below.2⟩
+
+/-- A scope occurrence in a region is its top or lies there with its parent. -/
+theorem inside_up (keyed : ScopesKeyed s.scopeMap) {a x parent : ScopeOccurrenceId} (stands : parent ∈ scopeIds s)
+    (up : x.parent? = some parent) (inside : x ∈ s.inside a) : x = a ∨ parent ∈ s.inside a := by
+  refine ((mem_inside ..).mp inside).imp_right fun nested => ?_
+  obtain ⟨segment, segments⟩ := Laws.State.ScopeOccurrenceId.parent?_eq_some.mp up
+  obtain ⟨-, -, -, below⟩ := (mem_nestedKeys_scopes keyed _ _).mp nested
+  rw [segments, below_cons, Bool.or_eq_true, beq_iff_eq] at below
+  rcases below with same | below
+  · exact (mem_inside ..).mpr (.inl (ScopeOccurrenceId.ext same))
+  · obtain ⟨entry, member, named⟩ := List.mem_map.mp stands
+    exact (mem_inside ..).mpr (.inr ((mem_nestedKeys_scopes keyed _ _).mpr ⟨entry, member, named, below⟩))
+
+/-- Where a withdrawal's subject stands: a boundary's host and an arm's gateway are what the item is attached to, a start's
+region is its own scope occurrence. -/
+theorem withdrawal_of {f : OpenItem} {withdraw : Withdrawal} (kind : withdrawal ctx f = some withdraw) :
+    (∃ o, withdraw = .host o ∧ f.attachedTo = some o) ∨ (∃ o, withdraw = .arms o ∧ f.attachedTo = some o) ∨
+      (withdraw = .inside f.scope ∧ f.attachedTo = none ∧ ((ctx.program.element? f.element).bind (·.start?)).isSome = true) := by
+  unfold withdrawal at kind
+  split at kind
+  · rename_i host site
+    split at kind
+    · split at kind
+      · cases kind; exact .inl ⟨host, rfl, by unfold OpenItem.attachedTo; rw [site]; rfl⟩
+      · cases kind
+    · cases kind
+  · rename_i gateway site
+    cases kind; exact .inr (.inl ⟨gateway, rfl, by unfold OpenItem.attachedTo; rw [site]; rfl⟩)
+  · rename_i site
+    dsimp only at kind
+    split at kind
+    · rename_i interrupting
+      cases kind
+      refine .inr (.inr ⟨rfl, by unfold OpenItem.attachedTo; rw [site]; rfl, ?_⟩)
+      cases found : (ctx.program.element? f.element).bind (·.start?) with
+      | some _ => rfl
+      | none => rw [found] at interrupting; simp at interrupting
+    · cases kind
+  all_goals cases kind
+
+/-- **A firing covers the firings it withdraws**: where `g` withdraws `f`, it withdraws whatever `f` would have. So no item is
+left doomed by a firing whose item is gone. The premises are facts of the program: an occurrence that carries boundaries or
+arms has no item `x` of its own (`bare`), none carries both (`unmixed`), and one owns at most one scope occurrence (`sole`). -/
+theorem Taken.covers {f g x : OpenItem} {vf vg : Withdrawal} (formed : WellFormed ctx.program s)
+    (openF : f ∈ itemList s.openItems) (openG : g ∈ itemList s.openItems) (openX : x ∈ itemList s.openItems)
+    (kindF : withdrawal ctx f = some vf) (kindG : withdrawal ctx g = some vg)
+    (bare : ∀ o, f.attachedTo = some o → x.id.occurrence ≠ o) (unmixed : ∀ o, vg = .arms o → vf ≠ .host o)
+    (sole : ∀ o, ∀ a ∈ s.ownedBy o, ∀ b ∈ s.ownedBy o, a = b)
+    (struck : Taken s f vg) (taken : Taken s x vf) : Taken s x vg := by
+  have keyed := formed.distinct.scopesKeyed
+  have hung : ∀ {item : OpenItem} {o}, item ∈ itemList s.openItems → item.attachedTo = some o →
+      ∃ occurrence ∈ s.occurrences, occurrence.id = o ∧ occurrence.begun = true ∧ occurrence.scope = item.scope :=
+    fun inside hangs => formed.owned.attachments _ inside _ hangs
+  have placed : ∀ {o entry item}, entry ∈ s.ownedBy o → item ∈ itemList s.openItems → item.attachedTo = some o →
+      entry.id.parent? = some item.scope := fun {o entry item} owned inside hangs => by
+    rw [ownedBy_eq formed.owners] at owned
+    obtain ⟨member, owns⟩ := List.mem_filter.mp owned
+    obtain ⟨occurrence, stands, rfl, -, scope⟩ := hung inside hangs
+    exact scope ▸ formed.ownedBelow entry member occurrence stands (beq_iff_eq.mp owns)
+  have beneath : ∀ {o entry item}, entry ∈ s.ownedBy o → item ∈ itemList s.openItems → item.attachedTo = some o →
+      entry.id ∈ s.inside item.scope := fun {o entry item} owned inside hangs => by
+    obtain ⟨segment, segments⟩ := Laws.State.ScopeOccurrenceId.parent?_eq_some.mp (placed owned inside hangs)
+    rw [ownedBy_eq formed.owners] at owned
+    refine (mem_inside ..).mpr (.inr ((mem_nestedKeys_scopes keyed _ _).mpr ⟨entry, (List.mem_filter.mp owned).1, rfl, ?_⟩))
+    rw [segments, below_cons]; simp
+  have together : ∀ {a b : OpenItem} {o}, a ∈ itemList s.openItems → b ∈ itemList s.openItems → a.attachedTo = some o →
+      b.attachedTo = some o → a.scope = b.scope := fun inA inB onA onB => by
+    obtain ⟨p, inP, sameP, -, scopeP⟩ := hung inA onA
+    obtain ⟨q, inQ, sameQ, -, scopeQ⟩ := hung inB onB
+    rw [← scopeP, ← scopeQ, ← formed.owned.occurrenceKeys p inP, ← formed.owned.occurrenceKeys q inQ, sameP, sameQ]
+  -- What `f` withdraws lies in its scope occurrence, but the boundaries around the one its start would clear.
+  have region : x.scope ∈ s.inside f.scope ∨ (vf = .inside f.scope ∧ s.calledRoot f.scope = false ∧
+      ∃ h, (s.scopeOf? f.scope).bind (·.occurrence) = some h ∧ x.attachedTo = some h) := by
+    rcases withdrawal_of kindF with ⟨o, rfl, onF⟩ | ⟨o, rfl, onF⟩ | ⟨rfl, -, -⟩
+    · rcases taken with own | hangs | ⟨entry, owned, below⟩
+      · exact absurd own (bare o onF)
+      · exact .inl ((mem_inside ..).mpr (.inl (together openX openF hangs onF)))
+      · exact .inl (inside_trans keyed (beneath owned openF onF) below)
+    · exact .inl ((mem_inside ..).mpr (.inl (together openX openF taken onF)))
+    · exact taken.imp_right fun around => ⟨rfl, around⟩
+  have owner : ∀ {y h}, (s.scopeOf? y).bind (·.occurrence) = some h → ∃ entry ∈ s.ownedBy h, entry.id = y := fun {y h} found => by
+    obtain ⟨entry, at_, owns⟩ := Option.bind_eq_some_iff.mp found
+    obtain ⟨member, named⟩ := scopeOf?_some at_
+    exact ⟨entry, by rw [ownedBy_eq formed.owners]; exact List.mem_filter.mpr ⟨member, by simpa using owns⟩, named⟩
+  -- Hence a region that holds `f`'s scope occurrence holds `x`, but where that is its own top and `x` hangs outside.
+  have onward : ∀ {a}, f.scope ∈ s.inside a → x.scope ∈ s.inside a ∨ (f.scope = a ∧ s.calledRoot f.scope = false ∧
+      ∃ h, (s.scopeOf? f.scope).bind (·.occurrence) = some h ∧ x.attachedTo = some h) := fun {a} around => by
+    rcases region with below | ⟨-, uncalled, h, owns, hangs⟩
+    · exact .inl (inside_trans keyed around below)
+    · obtain ⟨entry, owned, named⟩ := owner owns
+      rcases inside_up keyed (formed.owned.itemScopes x openX) (named ▸ placed owned openX hangs) around with same | up
+      · exact .inr ⟨same, uncalled, h, owns, hangs⟩
+      · exact .inl up
+  rcases withdrawal_of kindG with ⟨o, rfl, onG⟩ | ⟨o, rfl, onG⟩ | ⟨rfl, -, -⟩
+  · rcases struck with own | hangs | ⟨entry, owned, around⟩
+    · obtain ⟨host, stands, same, begun, -⟩ := hung openG onG
+      have waits : Unbegun s f.id.occurrence := by
+        rcases withdrawal_of kindF with ⟨_, -, onF⟩ | ⟨_, -, onF⟩ | ⟨-, -, start⟩
+        · exact formed.attachedReserved f openF (by rw [onF]; rfl)
+        · exact formed.attachedReserved f openF (by rw [onF]; rfl)
+        · exact (formed.typed f openF start).1
+      exact absurd (waits host stands (same.trans own.symm)) (by rw [begun]; simp)
+    · rcases withdrawal_of kindF with ⟨p, rfl, onF⟩ | ⟨p, rfl, onF⟩ | ⟨-, onF, -⟩
+      · obtain rfl := Option.some.inj (onF.symm.trans hangs); exact taken
+      · obtain rfl := Option.some.inj (onF.symm.trans hangs); exact .inr (.inl taken)
+      · rw [onF] at hangs; cases hangs
+    · rcases onward around with below | ⟨top, -, h, owns, hangs⟩
+      · exact .inr (.inr ⟨entry, owned, below⟩)
+      · obtain ⟨other, ownedH, named⟩ := owner owns
+        rw [ownedBy_eq formed.owners] at owned ownedH
+        obtain ⟨inEntry, ownsEntry⟩ := List.mem_filter.mp owned
+        obtain ⟨inOther, ownsOther⟩ := List.mem_filter.mp ownedH
+        obtain ⟨_, atEntry⟩ := mem_scopeList.mp inEntry
+        obtain ⟨_, atOther⟩ := mem_scopeList.mp inOther
+        obtain rfl := keyed _ _ atEntry
+        obtain rfl := keyed _ _ atOther
+        rw [named, top, atEntry] at atOther
+        obtain rfl := Option.some.inj atOther
+        exact .inr (.inl (hangs.trans ((beq_iff_eq.mp ownsOther).symm.trans (beq_iff_eq.mp ownsEntry))))
+  · rcases withdrawal_of kindF with ⟨p, rfl, onF⟩ | ⟨p, rfl, onF⟩ | ⟨-, onF, -⟩
+    · obtain rfl := Option.some.inj (onF.symm.trans struck); exact absurd rfl (unmixed _ rfl)
+    · obtain rfl := Option.some.inj (onF.symm.trans struck); exact taken
+    · rw [show f.attachedTo = some o from struck] at onF; cases onF
+  · rcases struck with around | ⟨uncalled, h, owns, hangs⟩
+    · rcases onward around with below | ⟨top, uncalled, h, owns, hangs⟩
+      · exact .inl below
+      · exact .inr ⟨top ▸ uncalled, h, top ▸ owns, hangs⟩
+    · rcases withdrawal_of kindF with ⟨p, rfl, onF⟩ | ⟨p, rfl, onF⟩ | ⟨-, onF, -⟩
+      · obtain rfl := Option.some.inj (onF.symm.trans hangs)
+        rcases taken with own | onX | ⟨entry, owned, below⟩
+        · exact absurd own (bare _ onF)
+        · exact .inr ⟨uncalled, _, owns, onX⟩
+        · obtain ⟨top, ownedTop, named⟩ := owner owns
+          obtain rfl := sole _ entry owned top ownedTop
+          exact .inl (named ▸ below)
+      · obtain rfl := Option.some.inj (onF.symm.trans hangs)
+        exact .inr ⟨uncalled, _, owns, taken⟩
+      · rw [onF] at hangs; cases hangs
+
 end K5bAccuracy
 
 #print axioms K5bAccuracy.offer_accurate
@@ -2904,3 +3057,4 @@ end K5bAccuracy
 #print axioms K5bAccuracy.DoomedHere.of_interrupted
 #print axioms K5bAccuracy.offerBeside_launched
 #print axioms K5bAccuracy.begun_upkept
+#print axioms K5bAccuracy.Taken.covers
