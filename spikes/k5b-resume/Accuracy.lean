@@ -6,6 +6,7 @@ public import Kernel.Laws.Work
 public import Kernel.Laws.Starts
 public import Kernel.Laws.Scopes
 public import Kernel.Laws.MultiInstance
+public import Kernel.Laws.Propagation
 import all Kernel.Feature.MultiInstance
 public import Kernel.Feature.Scopes
 import all Kernel.Feature.Scopes
@@ -5659,6 +5660,67 @@ theorem multiInstance_carried (formed : Laws.MultiInstance.MultiInstanceOps ctx.
     have recorded := formed.recordWrites s facts carried.1
     exact ⟨carried.journal recorded.1 (by rw [recordWrites_eq]; exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, fun _ inside => inside, (Rekinds.refl s).items⟩) (by rw [recordWrites_eq]), recorded.2⟩
 
+/-- **A clearing with no signal queued keeps the invariant**, a Terminate End's: nothing is excused by a firing, so none is missed. With one
+queued it would not: a condition on the host's boundary, which this clearing leaves, may be excused by a firing it takes. -/
+theorem Carried.clearsQuiet {le : Issue → Issue → Bool} {scope : ScopeOccurrenceId} {keep : List OccurrenceId} (carried : Carried ctx s)
+    (present : scope ∈ scopeIds s) (quiet : allSignals s = []) (empty : ∀ item ∈ itemList s.openItems, item.id.occurrence ∉ keep)
+    (formedC : WellFormed ctx.program (s.clearInside le scope keep)) : Carried ctx (s.clearInside le scope keep) := by
+  have cleared := clearInside_cleared (le := le) carried.1 present keep
+  have log : (s.clearInside le scope keep).writes = s.writes ∧ (s.clearInside le scope keep).draft.offered = s.draft.offered ∧
+      (s.clearInside le scope keep).logicalTimeMs = s.logicalTimeMs := by
+    unfold State.clearInside State.recordCancelled; exact ⟨rfl, rfl, rfl⟩
+  refine ⟨formedC, carried.2.moved carried.1 formedC log.1 log.2.1 log.2.2 (fun _ _ _ _ excused => absurd excused (Excused.quiet quiet)) fun x inside => .inr ?_⟩
+  obtain ⟨old, away⟩ := (cleared.items x).mp inside
+  have outside : x.scope ∉ s.inside scope := fun within => away.elim (fun out => out ((inside_iff carried.1 present _).mp within)) (empty x old)
+  exact ⟨old, clears_home carried.1 formedC present old outside⟩
+
+/-- **Propagation's record holds with the lane's invariant, up to the fields taken as premises.** The two that serve Cancel and an Error
+exit's compensation are for stage two: with no element compensating and `errorExitCompensation = drops` neither runs. -/
+theorem propagation_carried (formed : Laws.Propagation.PropagationOps ctx.program (WellFormed ctx.program))
+    (write : ∀ state scope writes writer, Carried ctx state → Carried ctx (state.signal (.write scope writes writer)))
+    (carry : ∀ state carriedWrites, Carried ctx state → Carried ctx (state.carryUnoffered carriedWrites).1)
+    (terminates : ∀ state occurrence, Carried ctx state → occurrence ∈ state.occurrences → occurrence.begun = true →
+      allSignals state = [] ∧ ∀ item ∈ itemList state.openItems, item.id.occurrence ∉ [occurrence.id])
+    (failScope : ∀ le state level owner code message decided, Carried ctx state → state.exitOwner? level = some owner →
+      decided.scope ∈ scopeIds state → ctx.program.options.errorExitCompensation = .compensatesContained →
+      Carried ctx (state.failExit le level owner code message decided))
+    (disarm : ∀ state host, Carried ctx state → Carried ctx (state.disarm host))
+    (clears : ∀ le state scope, Carried ctx state → (∃ entry ∈ state.scopes, entry.id = scope) →
+      (∃ trigger, Laws.State.RollsBack (Carried ctx) trigger state) → ∀ signal, WellFormed ctx.program ((state.clearInside le scope).signal signal) →
+      Carried ctx ((state.clearInside le scope).signal signal)) :
+    Laws.Propagation.PropagationOps ctx.program (Carried ctx) where
+  complete s occurrence leave writes rule carried member begun none_ := carried.signal _ (formed.complete s occurrence leave writes rule carried.1 member begun none_)
+  hostLeave s host carried held := carried.signal _ (formed.hostLeave s host carried.1 held)
+  raise s raised occurrence carried member begun source cancels :=
+    carried.signal _ (formed.raise s raised occurrence carried.1 member begun (source.imp fun _ h => h.1) cancels)
+  fire s item address reach variables carried member waits := carried.signal _ (formed.fire s item address reach variables carried.1 member waits)
+  batchIntents s intents carried := carried.journal (formed.batchIntents s intents carried.1) ⟨rfl, rfl, rfl, rfl, rfl, rfl, fun _ inside => inside, (Rekinds.refl s).items⟩ rfl
+  compensate s occurrence scope activity trigger leave carried member begun source none_ same throws :=
+    carried.signal _ (formed.compensate s occurrence scope activity trigger leave carried.1 member begun (source.imp fun _ h => h.1) none_ same throws)
+  failScope := failScope
+  terminate le s occurrence carried member begun := by
+    have ended := formed.terminate le s occurrence carried.1 member begun
+    obtain ⟨quiet, empty⟩ := terminates s occurrence carried member begun
+    exact ⟨carried.clearsQuiet (carried.1.owned.occurrenceScopes occurrence member) quiet empty ended.1, ended.2⟩
+  openEffect s detail occurrence carried member begun unstarted role event :=
+    carried.waits occurrence (by simp [OpenKind.created, OpenKind.view]) (formed.openEffect s detail occurrence carried.1 member begun unstarted role event)
+  signalOccurrences := formed.signalOccurrences
+  signalItems := formed.signalItems
+  signalFrame := formed.signalFrame
+  begin s element scope handled offers carried stands anchored := carried.signal _ (formed.begin s element scope handled offers carried.1 stands (anchored.mono fun _ h => h.1))
+  withdrawHeld s scope carried := carried.journal (formed.withdrawHeld s scope carried.1) (by
+    rw [withdrawHeld_eq]; exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, fun _ inside => inside, (Rekinds.refl s).items⟩) (by rw [withdrawHeld_eq])
+  carry := carry
+  cancel s id carried := carried.signal _ (formed.cancel s id carried.1)
+  occur s element scope leave writes rule offers carried bounds anchored :=
+    carried.signal _ (formed.occur s element scope leave writes rule offers carried.1 bounds (anchored.mono fun _ h => h.1))
+  write := write
+  endInstance s status failure carried exactly := carried.signal _ (formed.endInstance s status failure carried.1 exactly)
+  disarm s host carried := ⟨disarm s host carried, (formed.disarm s host carried.1).2⟩
+  rollBack le s scope trigger leave element parent flows carried stands offers bounds rolls anchored lists :=
+    clears le s scope carried stands ⟨trigger, rolls⟩ _ (formed.rollBack le s scope trigger leave element parent flows carried.1 stands
+      (offers.imp fun _ h => h.imp_right fun h => h.imp_right fun h => h.imp_right fun h => h.mono fun _ h => h.1) bounds (rolls.imp fun _ h => h.1) (anchored.mono fun _ h => h.1) lists)
+
 /-- **The start Event's record holds with the lane's invariant.** -/
 theorem starts_carried (formed : Laws.Starts.StartsOps (WellFormed ctx.program)) : Laws.Starts.StartsOps (Carried ctx) where
   complete s occurrence leave writes rule carried member begun none_ :=
@@ -5811,3 +5873,5 @@ end K5bAccuracy
 #print axioms K5bAccuracy.enterSubProcess_carried
 #print axioms K5bAccuracy.Carried.leaves
 #print axioms K5bAccuracy.multiInstance_carried
+#print axioms K5bAccuracy.Carried.clearsQuiet
+#print axioms K5bAccuracy.propagation_carried
