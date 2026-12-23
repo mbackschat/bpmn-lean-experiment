@@ -42,7 +42,7 @@ theorem referencesLevelled_of_admit (admitted : AdmissionRegistry.admit program 
       exact Laws.Admission.Flow.flowParents_of_references references member (.inl found) enters
     | none =>
       rcases Laws.Admission.Flow.leaving_iff.mp (Laws.Admission.Flow.leaving_of_references references member) with
-        ⟨_, located, -⟩ | ⟨-, host, boundary, held, -⟩
+        ⟨_, located, -⟩ | ⟨-, host, boundary, ⟨held, -⟩⟩
       · rw [found] at located; cases located
       · simp only [ilParent, found, held, Option.bind_some]
         exact Laws.Admission.Flow.flowParents_of_references references member (.inr ⟨found, boundary, held⟩) enters
@@ -263,7 +263,8 @@ theorem Leveling.begin (refs : ReferencesLevelled program) (formed : WellFormed 
   have begins := Laws.State.beginOccurrence_begins (state := s) request (fun _ => formed.distinct.occurrencesKeyed) role sourceType
   exact ⟨by rw [begins.slots]; exact held.1,
     held.2.1.begun refs.placed formed stands admitted (origin.mono fun _ => Leveled.placing),
-    held.2.2.begunAt formed stands admitted roled (beginOrigin_lies refs.placed formed held.2.1 origin)⟩
+    held.2.2.begunAt formed stands admitted (fun body => (Laws.Step.roleOf_body.mp (roled ▸ body)).2)
+      (beginOrigin_lies refs.placed formed held.2.1 origin)⟩
 
 /-- `ClosureAlongside.queueBatch`. -/
 theorem Leveling.queueBatch (formed : WellFormed program s) (unit : UnitKey) {grouped : Nat → Option UnitKey}

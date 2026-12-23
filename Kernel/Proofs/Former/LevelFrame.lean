@@ -140,7 +140,7 @@ theorem entrySource_at (lane : LevelLane program s) (uncompensated : s.slots.com
     (keyed : (s.scopes.map (·.id)).Nodup) {element : ElementId} {holder : ScopeOccurrence} (inside : holder ∈ s.scopes)
     {owner : Option OccurrenceId} (source : Laws.Flow.EntrySource s element holder.id owner) :
     EntryAt program s holder element owner := by
-  rcases source with ⟨o, member, rfl, begun, rfl, scope⟩ | ⟨rfl, ⟨run, held, rfl, scope⟩ | ⟨entry, member, id, named, called⟩ | ⟨run, held, -⟩⟩
+  rcases source with ⟨o, member, rfl, ⟨begun, rfl, scope⟩⟩ | ⟨rfl, ⟨run, held, rfl, scope⟩ | ⟨entry, member, id, ⟨named, called⟩⟩ | ⟨run, held, -⟩⟩
   · exact ⟨o, member, rfl, lane.begun o member begun holder inside scope.symm⟩
   · exact lane.runs run held holder inside scope.symm
   · obtain rfl := Laws.State.nodup_map_eq keyed member inside id
@@ -405,7 +405,7 @@ theorem orderJournal_levelLane (formed : WellFormed program s) (counted : Counte
   · obtain ⟨old, oldIn, rfl⟩ := compact_occurrence_eq ran inside
     have oldIn : old ∈ s.occurrences := oldIn
     have issued := present_issued formed (formed.owned.occurrenceScopes old oldIn)
-    rcases lane.reserved old oldIn begun with here | ⟨role, flows, sub, starts, on⟩
+    rcases lane.reserved old oldIn begun with here | ⟨role, flows, sub, ⟨starts, on⟩⟩
     · refine .inl fun holder held named => ?_
       obtain ⟨h, hIn, at_, rfl⟩ := back held issued named
       exact lies (here h hIn at_)

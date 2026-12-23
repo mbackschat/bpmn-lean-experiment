@@ -37,9 +37,9 @@ theorem declared_source {scope : ScopeOccurrenceId} (stands : ∃ entry ∈ s.sc
 theorem job_source {scope : ScopeOccurrenceId} {element : ElementId} (stands : ∃ entry ∈ s.scopes, entry.id = scope)
     (declared : ∃ child ∈ s.childrenOf program scope, ∃ host, program.element? child.header.id = some host ∧
       host.declares element = true) : LevelSource inv program s element scope := by
-  obtain ⟨child, member, host, found, declares⟩ := declared
+  obtain ⟨child, member, host, ⟨found, declares⟩⟩ := declared
   have same := Laws.IL.element?_header found
-  rcases Laws.IL.declares_eq_true.mp declares with named | ⟨envelope, has, boundary, inside, named⟩
+  rcases Laws.IL.declares_eq_true.mp declares with named | ⟨envelope, has, boundary, ⟨inside, named⟩⟩
   · rw [← named, same]; exact declared_source stands member
   · exact ⟨child.header.id, .inr (.inl ⟨host, envelope, found, has, boundary, inside, named⟩),
       .inl (.inr (.inl ⟨stands, child, member, rfl⟩))⟩
@@ -94,7 +94,7 @@ theorem fired_begin (refs : Laws.IL.ReferencesPlaced program) (formed : WellForm
 theorem item_occurrence (formed : WellFormed program s) {item : OpenItem} (member : item ∈ itemList s.openItems) :
     ∃ o ∈ s.occurrences, o.id = item.id.occurrence ∧ o.element = item.element ∧ o.scope = item.scope ∧
       o.role = item.site.role := by
-  obtain ⟨o, inside, named, element, scope⟩ := formed.owned.itemOccurrences item member
+  obtain ⟨o, inside, named, ⟨element, scope⟩⟩ := formed.owned.itemOccurrences item member
   exact ⟨o, inside, named, element, scope, formed.itemRoles item member o inside named⟩
 
 /-- `SubscriptionsOps.jobRelease`: a staged instance's release begins its reservation where it stands. -/
@@ -108,7 +108,7 @@ theorem released_begin (formed : WellFormed program s) {item : OpenItem} (member
   obtain ⟨unbegun, -, stands⟩ := (formed.sited item member).2.1 job (by rw [kind, Laws.State.job_view]) held present named
   obtain ⟨(role : held.role = .element), into, -⟩ := Laws.State.stands_staged.mp (phase ▸ stands)
   obtain ⟨body, continues⟩ := Continuation.body?_isSome.mp into
-  obtain ⟨o, inside, id, element, scope, -⟩ := item_occurrence formed member
+  obtain ⟨o, inside, id, ⟨element, scope, -⟩⟩ := item_occurrence formed member
   obtain rfl := Laws.State.nodup_map_eq formed.distinct.occurrences inside present (id.trans named.symm)
   refine ⟨.inr (.inr ⟨o, ?_, ⟨unbegun, role, body, continues⟩, scope, element, rfl⟩), fun id same => .inl ?_⟩
   · rw [Laws.State.closeItem_eq]; exact present
@@ -120,7 +120,7 @@ theorem job_begin (formed : WellFormed program s) {item : OpenItem} (member : it
     (site : item.site = .job) (known : ∀ o ∈ s.occurrences, o.id = item.id.occurrence → o.continuation.body? = none)
     {incoming : Option FlowId} (occurrences : t.occurrences = s.occurrences) :
     BeginSource inv program t { element := item.element, scope := item.scope, incoming } := by
-  obtain ⟨o, inside, id, element, scope, role⟩ := item_occurrence formed member
+  obtain ⟨o, inside, id, ⟨element, scope, role⟩⟩ := item_occurrence formed member
   refine ⟨.inl ⟨rfl, item.element, .inl rfl, .inl (.inl ⟨o, occurrences ▸ inside, scope, element, known o inside id,
     .inr (.inl ?_)⟩)⟩, fun _ none_ => by cases none_⟩
   rw [role, site, Laws.State.role_job]; simp
@@ -182,7 +182,7 @@ theorem reopened_lies (formed : WellFormed program s) (lane : LevelLane program 
     (member : item ∈ itemList s.openItems) (role : item.site.role = .element) (unstaged : item.site ≠ .staged)
     (unbegun : Laws.State.Unbegun s item.id.occurrence) :
     LiesAt program s .flow item.element item.scope ∨ StartBelow program s item.element item.scope := by
-  obtain ⟨o, inside, named, element, scope, -⟩ := item_occurrence formed member
+  obtain ⟨o, inside, named, ⟨element, scope, -⟩⟩ := item_occurrence formed member
   have none_ := item_unbodied formed member role unstaged inside named (unbegun o inside named)
   rw [← element, ← scope]
   exact (lane.reserved o inside (unbegun o inside named)).imp (fun lies => (lies.unbodied none_).lies) (·.2.2)
@@ -195,10 +195,10 @@ theorem occurred_source (refs : Laws.IL.ReferencesPlaced program) (formed : Well
     (member : item ∈ itemList s.openItems) (bounded : Laws.IL.BoundaryOf program item.element)
     (known : ∀ o ∈ s.occurrences, o.id = item.id.occurrence → o.continuation.body? = none) :
     LevelSource inv program s item.element item.scope := by
-  obtain ⟨o, inside, id, element, scope, -⟩ := item_occurrence formed member
+  obtain ⟨o, inside, id, ⟨element, scope, -⟩⟩ := item_occurrence formed member
   refine ⟨item.element, .inl rfl, .inl (.inl ⟨o, inside, scope, element, known o inside id, .inr (.inr ?_)⟩)⟩
   rintro sub ⟨start, listed, same, -⟩
-  obtain ⟨host, hosted, envelope, has, boundary, declared, named⟩ := bounded
+  obtain ⟨host, hosted, envelope, ⟨has, boundary, declared, named⟩⟩ := bounded
   have none_ := refs.ids.boundaries host hosted envelope has boundary declared
   rw [named, ← same, element?_member refs.ids listed] at none_
   cases none_
@@ -212,7 +212,7 @@ theorem fired_offer (formed : WellFormed program s) (holds : inv s) {item : Open
     (known : ∀ sub, ¬ Laws.State.StartsUnder program item.element sub) :
     OfferSource inv program t item.id.occurrence leave := by
   intro selected same flow inside
-  obtain ⟨own, present, id, element, -⟩ := item_occurrence formed member
+  obtain ⟨own, present, id, ⟨element, -⟩⟩ := item_occurrence formed member
   refine ⟨s, holds, occurrences, fun _ standing => scopes ▸ standing, fun o stands at_ => ?_⟩
   obtain rfl := Laws.State.nodup_map_eq formed.distinct.occurrences (occurrences o stands at_) present (at_.trans id.symm)
   exact ⟨⟨o, present, rfl, .inl id, .inl (element ▸ named selected same flow inside)⟩, .inr (.inr (element ▸ known))⟩
@@ -241,7 +241,7 @@ theorem arrived_offer (holds : inv s) {x o : Occurrence} (inside : x ∈ s.occur
 theorem effect_raise (formed : WellFormed program s) {item : OpenItem} (member : item ∈ itemList s.openItems)
     (effect : item.kind.view.effect.isSome = true) {origin : Origin} (element : origin.element = item.element)
     (scope : origin.scope = item.scope) : RaiseSource s origin := fun _ => by
-  obtain ⟨o, inside, id, element', scope', -⟩ := item_occurrence formed member
+  obtain ⟨o, inside, id, ⟨element', scope', -⟩⟩ := item_occurrence formed member
   refine ⟨o, inside, formed.worked item member (.inl fun awaits => ?_) o inside id, element'.trans element.symm,
     scope'.trans scope.symm⟩
   rw [awaits.1] at effect; cases effect

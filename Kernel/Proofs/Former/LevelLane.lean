@@ -136,7 +136,7 @@ theorem LiesAt.under {continuation : Continuation} {id : ElementId} {scope : Sco
 
 theorem ReservedAt.under {o : Occurrence} (lies : ReservedAt program s o) (under : Under s t o.scope) :
     ReservedAt program t o :=
-  lies.imp (·.under under) fun ⟨role, flows, sub, starts, on⟩ => ⟨role, flows, sub, starts, on.under under⟩
+  lies.imp (·.under under) fun ⟨role, flows, sub, ⟨starts, on⟩⟩ => ⟨role, flows, sub, starts, on.under under⟩
 
 theorem BeginLies.under {request : BeginRequest} (lies : BeginLies program s request) (under : Under s t request.scope) :
     BeginLies program t request :=
@@ -220,7 +220,7 @@ theorem LevelLane.carry (lane : LevelLane program s) (split : Split program t)
     rcases signals _ inside with old | new
     · rcases occurrences o member with kept | fits
       · exact (lane.completes id selected writes rule old o kept named flows flow listed target ends).under (scopes o member)
-      · rcases fits.source with ⟨twin, kept, same, scope, continuation⟩ | none_
+      · rcases fits.source with ⟨twin, kept, same, ⟨scope, continuation⟩⟩ | none_
         · have on := lane.completes id selected writes rule old twin kept (same.trans named) (continuation.trans flows) flow
             listed target ends
           rw [scope] at on

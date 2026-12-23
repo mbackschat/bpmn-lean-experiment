@@ -30,7 +30,7 @@ def NoStart (program : Program) (s : State) (id : OccurrenceId) : Prop :=
 theorem NoStart.lies {id : OccurrenceId} (known : NoStart program s id) (lane : LevelLane program s) {o : Occurrence}
     (member : o ∈ s.occurrences) (named : o.id = id) (unbegun : o.begun = false) :
     LiesAt program s o.continuation o.element o.scope := by
-  rcases lane.reserved o member unbegun with lies | ⟨role, -, sub, starts, -⟩
+  rcases lane.reserved o member unbegun with lies | ⟨role, -, sub, ⟨starts, -⟩⟩
   · exact lies
   · rcases known o member named with begun | other | none_
     · rw [unbegun] at begun; cases begun
@@ -157,7 +157,7 @@ theorem item_noStart (refs : Laws.IL.ReferencesPlaced program) (formed : WellFor
     (member : item ∈ itemList s.openItems) (known : (program.element? item.element).bind (·.start?) = none) :
     NoStart program s item.id.occurrence := fun o inside named => by
   refine .inr (.inr fun sub ⟨start, listed, same, parent⟩ => ?_)
-  obtain ⟨own, present, id, element, -⟩ := formed.owned.itemOccurrences item member
+  obtain ⟨own, present, id, ⟨element, -⟩⟩ := formed.owned.itemOccurrences item member
   obtain rfl := Laws.State.nodup_map_eq formed.distinct.occurrences inside present (named.trans id.symm)
   rw [← element, ← same, element?_member refs.ids listed, Option.bind_some] at known
   rw [known] at parent; cases parent

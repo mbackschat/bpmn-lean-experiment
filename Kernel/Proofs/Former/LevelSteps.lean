@@ -52,7 +52,7 @@ theorem beginOrigin_lies (refs : Laws.IL.ReferencesPlaced program) (formed : Wel
     (origin : Laws.Step.BeginOrigin pick (fun _ => Leveled program) program s request) : BeginLies program s request := by
   rcases origin with ⟨flows, unreserved, fresh⟩ | ⟨queue, held, dequeued, -⟩
   · refine ⟨flows ▸ OnLevel.lies ?_, fun _ named => by rw [unreserved] at named; cases named⟩
-    rcases fresh with ⟨flow, left, ⟨ends, -⟩, taken⟩ | ⟨rooted, -, top, member, named⟩
+    rcases fresh with ⟨flow, left, ⟨ends, -⟩, taken⟩ | ⟨rooted, -, top, ⟨member, named⟩⟩
     · exact takenFlow_level taken ends
     · intro holder inside at_
       rw [root_level formed placed inside (at_.trans rooted), ← named, ilParent_member refs (Laws.IL.mem_children member)]
@@ -68,7 +68,8 @@ theorem beginOrigin_lies (refs : Laws.IL.ReferencesPlaced program) (formed : Wel
 the reservation the request names, continues as the request says, and lies where the request does. -/
 theorem LevelLane.begunAt (formed : WellFormed program s) (lane : LevelLane program s) {request : BeginRequest}
     {role : ActivationRole} {sourceType : String} (stands : Laws.Step.ScopeStands s request.scope)
-    (admitted : Laws.Step.Admitted s request) (roled : role = Step.roleOf program request) (lies : BeginLies program s request) :
+    (admitted : Laws.Step.Admitted s request)
+    (bodied : role = .multiInstanceBody → ∀ body, request.continuation ≠ .multiInstance body) (lies : BeginLies program s request) :
     LevelLane program (s.beginOccurrence request role sourceType).1 := by
   have begins := Laws.State.beginOccurrence_begins (state := s) request (fun _ => formed.distinct.occurrencesKeyed) role sourceType
   have present : request.scope ∈ Laws.State.standingKeys s := stands_present stands
@@ -111,7 +112,7 @@ theorem LevelLane.begunAt (formed : WellFormed program s) (lane : LevelLane prog
       · exact absurd (kept.role ▸ body) (unbodied reserved kept.member kept.named)
       · exact absurd (moved.role ▸ body) (unbodied reserved moved.member moved.named)
       · rw [begins.continued]
-        have free := (Laws.Step.roleOf_body.mp (roled ▸ made.roled ▸ body)).2
+        have free := bodied (made.roled ▸ body)
         cases into : request.continuation.body? with
         | none => rfl
         | some _ =>
@@ -150,7 +151,7 @@ theorem popped_level {element : ElementId} {scope : ScopeOccurrenceId} {leave : 
     {rule : WriteRule} {offers : List WriteEvent}
     (popped : Laws.State.Popped (Leveled program) (.occur element scope leave writes rule offers) s) :
     OnLevel program s element scope := by
-  obtain ⟨queue, _, held, found, made⟩ := popped
+  obtain ⟨queue, _, held, ⟨found, made⟩⟩ := popped
   subst made
   exact (held.2.2.occurs _ _ _ _ _ _ (Laws.State.mem_allSignals_of found)).under fun _ inside _ => inside
 
@@ -184,8 +185,8 @@ theorem LevelLane.startedAt (formed : WellFormed program s) (lane : LevelLane pr
     (origin : Laws.Step.CompletionFrom (fun t => Leveled program t ∧ CompletesInPlace program t) s occurrence.id) :
     LevelLane program ((s.startReserved occurrence sourceType).1.closeOwnItems occurrence.id) := by
   have started := lane.started formed member sourceType fun unbegun => by
-    rcases origin with ⟨held, holds, ⟨leave, writes, rule, queued⟩, _, _, rfl⟩ |
-        ⟨held, element, scope, holds, stands, rfl, named, leave, writes, rule, offers, popped⟩
+    rcases origin with ⟨held, holds, ⟨leave, writes, rule, queued⟩, ⟨_, _, rfl⟩⟩ |
+        ⟨held, element, scope, ⟨holds, stands, rfl, ⟨named, leave, writes, ⟨rule, offers, popped⟩⟩⟩⟩
     · exact (holds.2 _ leave writes rule queued occurrence member rfl unbegun).under fun _ inside _ => inside
     · have reserves := Laws.State.reserve_reserves held element scope
       have fresh := reserves.fresh holds.1.1.issuer (by rw [reserves.placed]; exact stands_present stands)

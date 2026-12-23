@@ -58,7 +58,7 @@ theorem childrenOf_level (refs : ReferencesLevelled program) (formed : WellForme
   have found := Laws.State.scopeOf?_of_mem formed.distinct.scopesKeyed member
   rw [named] at found
   unfold scopeLevel
-  rcases Laws.State.childrenOf_cases inside with ⟨entry, looked, called, _, _, _, _, process, processFound, top⟩ |
+  rcases Laws.State.childrenOf_cases inside with ⟨entry, looked, called, ⟨_, _, _, ⟨_, process, processFound, top⟩⟩⟩ |
       ⟨unbound, children⟩
   · rw [found] at looked; cases looked
     rw [called, ite_eq_left rfl, ilParent_member refs.placed (Laws.IL.mem_processChildren top)]
@@ -76,7 +76,7 @@ theorem childrenOf_level (refs : ReferencesLevelled program) (formed : WellForme
 /-- A called process's top level is on the level its root holds. -/
 theorem calledAnchor_level (refs : ReferencesLevelled program) (formed : WellFormed program s) {anchor : ElementId}
     {scope : ScopeOccurrenceId} (anchored : Laws.Flow.CalledAnchor program s anchor scope) : OnLevel program s anchor scope := by
-  obtain ⟨⟨root, member, named, called⟩, _, _, process, listed, _, child, top, same⟩ := anchored
+  obtain ⟨⟨root, member, named, called⟩, _, _, ⟨process, listed, _, ⟨child, top, same⟩⟩⟩ := anchored
   intro holder inside at_
   obtain rfl := Laws.State.nodup_map_eq formed.distinct.scopes inside member (at_.trans named.symm)
   unfold scopeLevel
@@ -129,12 +129,12 @@ theorem LevelSource.anchored {inv : State → Prop} {element : ElementId} {scope
     · exact .inr (.inr (.inr (.inl called)))
   obtain ⟨anchor, beside, source⟩ := source
   refine ⟨anchor, beside.imp_right fun rest => rest.elim (fun boundary => .inr (.inr (.inl boundary)))
-    fun flow => .inr (.inr (.inr (.inl flow))), source.imp weak fun ⟨held, holds, issued, scopes, instances, there⟩ =>
+    fun flow => .inr (.inr (.inr (.inl flow))), source.imp weak fun ⟨held, holds, issued, ⟨scopes, instances, there⟩⟩ =>
       ⟨held, holds, issued, scopes, instances, .inl (weak there)⟩⟩
 
 theorem Beside.level (refs : ReferencesLevelled program) {anchor element : ElementId} (beside : Beside program anchor element) :
     ilParent program element = ilParent program anchor := by
-  rcases beside with rfl | ⟨host, envelope, found, has, boundary, inside, rfl⟩ | ⟨flow, lists, ends⟩
+  rcases beside with rfl | ⟨host, envelope, found, ⟨has, boundary, inside, rfl⟩⟩ | ⟨flow, lists, ends⟩
   · rfl
   · rw [boundary_level refs.placed (Laws.IL.element?_mem found) has inside, Laws.IL.element?_header found]
   · exact lists_level refs lists ends
@@ -151,11 +151,11 @@ theorem LiesAt.unbodied {continuation : Continuation} {id : ElementId} {scope : 
 theorem LevelAnchor.level (refs : ReferencesLevelled program) (holds : Leveled program s) {anchor : ElementId}
     {scope : ScopeOccurrenceId} (anchored : LevelAnchor program s anchor scope) : OnLevel program s anchor scope := by
   obtain ⟨formed, placed, lane⟩ := holds
-  rcases anchored with ⟨o, member, rfl, rfl, free, how⟩ | ⟨-, child, inside, rfl⟩ | called
+  rcases anchored with ⟨o, member, rfl, ⟨rfl, free, how⟩⟩ | ⟨-, child, inside, rfl⟩ | called
   · cases begun : o.begun with
     | true => exact (lane.begun o member begun).unbodied free
     | false =>
-      rcases lane.reserved o member begun with lies | ⟨role, -, sub, starts, -⟩
+      rcases lane.reserved o member begun with lies | ⟨role, -, sub, ⟨starts, -⟩⟩
       · exact lies.unbodied free
       · rcases how with begun' | other | none_
         · rw [begun] at begun'; cases begun'
@@ -171,7 +171,7 @@ theorem LevelSource.level (refs : ReferencesLevelled program) (holds : Leveled p
   obtain ⟨anchor, beside, source⟩ := source
   intro holder inside named
   rw [beside.level refs]
-  rcases source with here | ⟨held, kept, -, scopes, -, there⟩
+  rcases source with here | ⟨held, kept, -, ⟨scopes, -, there⟩⟩
   · exact here.level refs holds holder inside named
   · exact there.level refs kept holder (scopes holder inside) named
 
@@ -195,8 +195,8 @@ theorem BeginSource.lies (refs : ReferencesLevelled program) (holds : Leveled pr
     (source : BeginSource (Leveled program) program s request) : BeginLies program s request := by
   have keyed := holds.1.distinct.scopes
   have element : LiesAt program s request.continuation request.element request.scope := by
-    rcases source.element with ⟨flows, on⟩ | ⟨body, loops, entry, inside, named, own, unowned⟩ |
-        ⟨held, member, ⟨unbegun, -, body, into⟩, scope, element, continuation⟩
+    rcases source.element with ⟨flows, on⟩ | ⟨body, loops, entry, ⟨inside, named, own, unowned⟩⟩ |
+        ⟨held, member, ⟨unbegun, -, body, into⟩, ⟨scope, element, continuation⟩⟩
     · exact flows ▸ (on.level refs holds).lies
     · intro holder standing at_
       obtain rfl := Laws.State.nodup_map_eq keyed standing inside (at_.trans named.symm)
@@ -205,7 +205,7 @@ theorem BeginSource.lies (refs : ReferencesLevelled program) (holds : Leveled pr
       · exact scope ▸ element ▸ continuation ▸ lies
       · exact absurd (flows ▸ into) (Laws.Step.flow_ne_multiInstance body)
   refine ⟨element, fun id named => ?_⟩
-  rcases source.reserved id named with same | ⟨flows, entry, inside, owner, at_, own, parent⟩
+  rcases source.reserved id named with same | ⟨flows, entry, inside, ⟨owner, at_, own, parent⟩⟩
   · exact same ▸ element
   · intro holder standing here
     obtain rfl := Laws.State.nodup_map_eq keyed standing inside (here.trans at_.symm)
@@ -236,7 +236,7 @@ theorem OfferedBy.level (refs : ReferencesLevelled program) (holds : Leveled pro
     (how : o.begun = true ∨ o.role ≠ .element ∨ ∀ sub, ¬ Laws.State.StartsUnder program o.element sub) {flow : FlowId}
     (offered : OfferedBy program s o.id o.scope flow) {target : ElementId} (ends : program.target? flow = some target) :
     OnLevel program s target o.scope := by
-  obtain ⟨x, inside, scope, who, offers⟩ := offered
+  obtain ⟨x, inside, scope, ⟨who, offers⟩⟩ := offered
   have on : OnLevel program s x.element o.scope := by
     rcases who with same | ⟨begun, unlooped⟩
     · obtain rfl := Laws.State.nodup_map_eq holds.1.distinct.occurrences inside member same
@@ -247,7 +247,7 @@ theorem OfferedBy.level (refs : ReferencesLevelled program) (holds : Leveled pro
       · exact absurd loops unlooped
   intro holder standing named
   rw [← on holder standing named]
-  rcases offers with lists | ⟨element, found, link, sibling, header, payload, typed, listed⟩ | ⟨waiting, waits, named, element, found, listed⟩
+  rcases offers with lists | ⟨element, found, link, ⟨sibling, header, payload, ⟨typed, listed⟩⟩⟩ | ⟨waiting, waits, named, ⟨element, found, listed⟩⟩
   · exact lists_level refs lists ends
   · have lists : Laws.Flow.Lists program link.header.id flow :=
       .inl ⟨link, element?_member refs.placed.ids (Laws.IL.mem_siblings sibling),
@@ -265,7 +265,7 @@ theorem OfferSource.lies (refs : ReferencesLevelled program) {id : OccurrenceId}
     ∀ selected, leave = .flows selected → ∀ o ∈ s.occurrences, o.id = id → o.continuation = .flow → ∀ flow ∈ selected,
       ∀ target, program.target? flow = some target → OnLevel program s target o.scope := by
   intro selected same o member named flows flow inside target ends
-  obtain ⟨held, holds, occurrences, scopes, offered⟩ := source selected same flow inside
+  obtain ⟨held, holds, occurrences, ⟨scopes, offered⟩⟩ := source selected same flow inside
   obtain ⟨by_, how⟩ := offered o member named
   exact ((named.symm ▸ by_).level refs holds (occurrences o member named) flows how ends).under
     fun holder standing _ => scopes holder standing
@@ -281,7 +281,7 @@ def OutflowSource (inv : State → Prop) (program : Program) (s : State) (o : Oc
 theorem OutflowSource.level (refs : ReferencesLevelled program) {o : Occurrence} {flows : List FlowId}
     (continues : o.continuation = .flow) (source : OutflowSource (Leveled program) program s o (.flows flows)) :
     ∀ flow ∈ flows, ∀ target, program.target? flow = some target → OnLevel program s target o.scope := by
-  obtain ⟨⟨held, holds, -, scopes, source⟩, started, starts, within, kept, inside, begun, element, scope, continuation⟩ := source
+  obtain ⟨⟨held, holds, -, ⟨scopes, source⟩⟩, started, starts, ⟨within, kept, inside, ⟨begun, element, scope, continuation⟩⟩⟩ := source
   have on : OnLevel program s o.element o.scope := by
     have here := (starts.2.2.begun kept inside begun).unbodied (by rw [continuation, continues, Continuation.body?_flow])
     rw [element, scope] at here
@@ -289,8 +289,8 @@ theorem OutflowSource.level (refs : ReferencesLevelled program) {o : Occurrence}
   intro flow listed target ends holder standing named
   have lists : Laws.Flow.Lists program o.element flow → ilParent program target = scopeLevel holder := fun lists => by
     rw [lists_level refs lists ends]; exact on holder standing named
-  rcases source with ⟨⟨old, member, id, element, scope, continuation⟩, named_⟩ | ⟨leave, writes, rule, offers, queued, -, named_⟩
-  · rcases named_ flows rfl flow listed with own | ⟨selected, writes, rule, chosen, queued⟩
+  rcases source with ⟨⟨old, member, id, ⟨element, scope, continuation⟩⟩, named_⟩ | ⟨leave, writes, rule, ⟨offers, queued, -, named_⟩⟩
+  · rcases named_ flows rfl flow listed with own | ⟨selected, writes, rule, ⟨chosen, queued⟩⟩
     · exact lists own
     · exact holds.2.2.completes _ selected writes rule queued old member id (continuation.trans continues) flow chosen target
         ends holder (scopes holder standing) (named.trans scope.symm)
@@ -305,7 +305,7 @@ def RaiseSource (s : State) (origin : Origin) : Prop :=
 theorem RaiseSource.lies (holds : Leveled program s) {origin : Origin} (source : RaiseSource s origin) :
     OriginLies program s origin := by
   intro hosted holder inside named
-  obtain ⟨o, member, begun, element, scope⟩ := source hosted
+  obtain ⟨o, member, begun, ⟨element, scope⟩⟩ := source hosted
   rw [← element]
   exact (holds.2.2.begun o member begun holder inside (named.trans scope.symm)).imp (·.2) fun ⟨_, _, own, unowned⟩ =>
     ⟨own, unowned⟩
