@@ -7008,6 +7008,227 @@ theorem beginLink_upkept {base : Program → State → Prop} {pick : Laws.Step.P
   all_goals cases linked
   all_goals exact keptA.signal _
 
+/-- An instance's delayed writes offered at its start Event's begin leave every condition accurate or excused. -/
+theorem offerEntry_upkept {base : Program → State → Prop} (implies : ∀ program state, base program state → WellFormed program state)
+    {hooks : Hooks} {hookWrites : Laws.Step.PipelineWrites} (contract : Laws.Step.HookContract hooks hookWrites base)
+    (pipeline : Pipeline hooks ctx) (edge : ctx.program.options.conditionalRetrigger = .edge) {host : Occurrence} {interrupted : Bool}
+    (based : base ctx.program s) (kept : Upkept ctx (fun _ => False) (Excused ctx) s) (member : host ∈ s.occurrences)
+    (bare : ∀ item ∈ itemList s.openItems, item.attachedTo ≠ some host.id ∧ item.id.occurrence ≠ host.id)
+    (ran : Step.offerEntry hooks ctx host s = .ok (t, interrupted)) : Upkept ctx (fun _ => False) (Excused ctx) t := by
+  obtain ⟨offered, offering, rfl⟩ := Laws.Step.offerEntry_ok ran
+  obtain ⟨offeredBase, frame, -⟩ := contract.evaluateBegun _ _ _ _ _ _ _ _ based offering
+  rw [pipeline.begun] at offering
+  obtain ⟨same, settled⟩ := begun_upkept edge (kept.awaitsMore fun _ => False.elim) (implies _ _ based) (implies _ _ offeredBase) member
+    (frame.occurrences _ member) (fun _ none_ => by cases none_) (fun item inside _ hangs => absurd hangs (bare item inside).1)
+    (fun _ none_ => by cases none_) (fun _ _ _ => rfl) (fun _ inside => inside) offering
+  refine ⟨by simp [same.writes], fun item inside trigger condition => ?_⟩
+  rcases settled item inside trigger condition with accurate | excused | ⟨own, -⟩
+  · exact .inl (accurate.reads rfl rfl rfl rfl)
+  · exact .inr (.inr (.inr (excused.moved ⟨rfl, rfl, rfl, rfl, rfl, rfl, fun _ inside => inside, (Rekinds.refl offered).items⟩ item.kind)))
+  · obtain ⟨old, kind, at_, rfl⟩ := same.back (implies _ _ based).distinct.items inside
+    exact absurd own (bare old (mem_itemList.mpr ⟨_, at_⟩)).2
+
+/-- **An instance's start in the lane** (`Step.openInstance`): what stood unevaluated on its root's starts is evaluated. -/
+theorem openInstance_settles {hooks : Hooks} {work : Feature.Work.WorkHooks} (begins : Begins ctx hooks work) (edge : ctx.program.options.conditionalRetrigger = .edge)
+    {root : ScopeOccurrenceId} {interrupted : Bool} (formed : WellFormed ctx.program s) (bound : s.draft.offered ≤ s.writes.length)
+    (settled : ∀ item ∈ itemList s.openItems, ∀ trigger, itemCondition? ctx item = some trigger →
+      Accurate ctx s item trigger ∨ item.scope = root ∨ Excused ctx s item)
+    (starts : Listed ctx s root) (ran : Step.openInstance hooks ctx root s = .ok (t, interrupted)) :
+    Settled ctx t ∧ t.draft.offered ≤ t.writes.length ∧ ∀ item ∈ itemList t.openItems, ∃ old ∈ itemList s.openItems, old.id = item.id ∧ old.attachedTo = item.attachedTo := by
+  rw [Laws.Step.openInstance_eq, begins.unheard, begins.evaluateRoot] at ran
+  obtain ⟨heard, listened, ran⟩ := Laws.ok_bind ran
+  cases listened
+  obtain ⟨⟨evaluated, cut⟩, evaluation, ran⟩ := Laws.ok_bind ran
+  obtain ⟨same, each⟩ := root_free edge settled formed starts evaluation
+  have back : ∀ item ∈ itemList evaluated.openItems, ∃ old ∈ itemList s.openItems, old.id = item.id ∧ old.attachedTo = item.attachedTo :=
+    fun item inside => by
+      obtain ⟨old, kind, at_, rfl⟩ := same.back formed.distinct.items inside
+      exact ⟨old, mem_itemList.mpr ⟨_, at_⟩, rfl, rfl⟩
+  cases cut <;> simp only [Bool.false_eq_true, ↓reduceIte] at ran <;> cases ran
+  · exact ⟨each, by rw [same.offered, same.writes]; exact bound, back⟩
+  · rw [Laws.Step.markOffered_ran]
+    refine ⟨fun item inside trigger condition => (each item inside trigger condition).imp (·.reads rfl rfl rfl rfl) fun excused => ?_, by simp [same.writes], back⟩
+    exact excused.moved ⟨rfl, rfl, rfl, rfl, rfl, rfl, fun _ inside => inside, (Rekinds.refl evaluated).items⟩ item.kind
+
+/-- **A start Event's begin in the lane.** Where it starts its instance, the conditions on its root's starts may stand unevaluated: a called
+root's, which the Call opened. The root's own were evaluated before the begin (`Step.beginRoot`), or it armed none (`Laws.Flow.DefersArming`). -/
+theorem beginStart_upkept {base : Program → State → Prop} {pick : Laws.Step.Pick} (implies : ∀ program state, base program state → WellFormed program state)
+    (phases : Laws.Step.BodyPhases base pick) {hooks : Hooks} {hookWrites : Laws.Step.PipelineWrites} (contract : Laws.Step.HookContract hooks hookWrites base)
+    (pipeline : Pipeline hooks ctx) {work : Feature.Work.WorkHooks} (begins : Begins ctx hooks work) (admits : Admits ctx)
+    (ops : Laws.Starts.StartsOps (WellFormed ctx.program)) {header : Header} {payload : StartPayload} {host : Occurrence} (based : base ctx.program s)
+    (bound : s.draft.offered ≤ s.writes.length)
+    (settled : ∀ item ∈ itemList s.openItems, ∀ trigger, itemCondition? ctx item = some trigger → Accurate ctx s item trigger ∨
+      (item.scope = host.scope ∧ Step.startsInstance s host.scope = true ∧ (host.scope == State.root && (ctx.program.standingStart? header.id).isNone) = false) ∨
+        Excused ctx s item)
+    (starts : Step.startsInstance s host.scope = true → Listed ctx s host.scope) (member : host ∈ s.occurrences) (begun : host.begun = true)
+    (standing : Laws.Step.ScopeStands s host.scope)
+    (bare : ∀ item ∈ itemList s.openItems, item.attachedTo ≠ some host.id ∧ item.id.occurrence ≠ host.id)
+    (ran : Step.runStages hooks ctx host (Step.startEntry hooks ctx header payload host) s = .ok t) : Upkept ctx (fun _ => False) (Excused ctx) t := by
+  obtain ⟨_, _, entering, stages⟩ := Laws.Step.runStages_ok ran
+  rw [Laws.Step.startEntry_eq] at entering
+  have arrive : ∀ {u v : State}, base ctx.program u → host ∈ u.occurrences → Upkept ctx (fun _ => False) (Excused ctx) u →
+      hooks.arriveStart ctx header payload host u = .ok v → Upkept ctx (fun _ => False) (Excused ctx) v := fun baseU stands keptU arrived => by
+    rw [begins.arriveStart] at arrived
+    exact (Laws.Starts.arriveStart_keeps (starts_carried ops) ⟨implies _ _ baseU, keptU⟩ stands begun arrived).2
+  have delayed : ∀ {u v : State}, base ctx.program u → host ∈ u.occurrences → Upkept ctx (fun _ => False) (Excused ctx) u →
+      (∀ item ∈ itemList u.openItems, item.attachedTo ≠ some host.id ∧ item.id.occurrence ≠ host.id) →
+      Step.offerDelayed hooks ctx host (hooks.arriveStart ctx header payload host) u = .ok v → Upkept ctx (fun _ => False) (Excused ctx) v :=
+    fun baseU stands keptU bareU ran => by
+      rw [Laws.Step.offerDelayed_eq] at ran
+      obtain ⟨⟨offered, cut⟩, offering, ran⟩ := Laws.ok_bind ran
+      obtain ⟨offeredBase, offeredFrame⟩ := Laws.Step.offerEntry_keeps contract phases.offered baseU offering
+      have keptO := offerEntry_upkept implies contract pipeline admits.edge baseU keptU stands bareU offering
+      dsimp only at ran
+      split at ran
+      · cases ran; exact keptO
+      · exact arrive offeredBase (offeredFrame.occurrences _ stands) keptO ran
+  -- A begin of an occurrence that opens nothing hands its behaviour a state whose items are the entered ones'.
+  have proceed : ∀ {u : State}, base ctx.program u → host ∈ u.occurrences → Laws.Step.ScopeStands u host.scope → Upkept ctx (fun _ => False) (Excused ctx) u →
+      (∀ item ∈ itemList u.openItems, item.attachedTo ≠ some host.id ∧ item.id.occurrence ≠ host.id) →
+      Step.afterEntry hooks ctx host { behave := Step.offerDelayed hooks ctx host (hooks.arriveStart ctx header payload host) } u = .ok t →
+      Upkept ctx (fun _ => False) (Excused ctx) t := fun {u} baseU stands standingU keptU bareU staged => by
+    unfold Step.afterEntry Step.openStage at staged
+    exact delayed baseU stands keptU bareU (by simpa [pipeline.silent, bind, Except.bind] using staged)
+  split at entering
+  · rename_i inner
+    cases entering
+    rcases stages with ⟨absent, _⟩ | ⟨_, proceeding, staged⟩
+    · cases absent
+    cases proceeding
+    have kept : Upkept ctx (fun _ => False) (Excused ctx) s := Settled.upkept (fun item inside trigger condition =>
+      (settled item inside trigger condition).imp_right fun rest => rest.resolve_left fun ⟨_, starts, _⟩ => by simp [starts] at inner) bound
+    exact beginPlain_upkept implies phases contract pipeline begins admits based (kept.awaitsMore fun _ => False.elim) member begun standing .nothing bare
+      (fun armedBase frame keptA arrived => arrive armedBase (frame.occurrences _ member) keptA arrived) staged
+  rename_i inner
+  have opens : Step.startsInstance s host.scope = true := by simpa using inner
+  split at entering
+  · rename_i evaluated
+    cases entering
+    rcases stages with ⟨absent, _⟩ | ⟨_, proceeding, staged⟩
+    · cases absent
+    cases proceeding
+    exact proceed based member standing (Settled.upkept (fun item inside trigger condition =>
+      (settled item inside trigger condition).imp_right fun rest => rest.resolve_left fun ⟨_, _, no⟩ => by rw [evaluated] at no; cases no) bound) bare staged
+  obtain ⟨⟨started, interrupted⟩, starting, entering⟩ := Laws.ok_bind entering
+  obtain ⟨startedBase, startedFrame⟩ := Laws.Step.openInstance_keeps contract phases based starting
+  obtain ⟨each, boundT, back⟩ := openInstance_settles begins admits.edge (implies _ _ based) bound
+    (fun item inside trigger condition => (settled item inside trigger condition).imp_right (·.imp_left And.left)) (starts opens) starting
+  have bareT : ∀ item ∈ itemList started.openItems, item.attachedTo ≠ some host.id ∧ item.id.occurrence ≠ host.id := fun item inside => by
+    obtain ⟨old, was, named, hung⟩ := back item inside
+    rw [← hung, ← named]; exact bare old was
+  cases interrupted <;> simp only [Bool.false_eq_true, ↓reduceIte] at entering <;> cases entering
+  · rcases stages with ⟨absent, _⟩ | ⟨_, proceeding, staged⟩
+    · cases absent
+    cases proceeding
+    exact proceed startedBase (startedFrame.occurrences _ member) (startedFrame.scopeStands standing) (each.upkept boundT) bareT staged
+  · rcases stages with ⟨_, rfl⟩ | ⟨_, proceeding, _⟩
+    · exact each.upkept boundT
+    · cases proceeding
+
+/-- An occurrence's own item, opened: it waits for what the occurrence itself does next. -/
+theorem Upkept.waitsOwn {awaits : OpenItem → Prop} (kept : Upkept ctx awaits (Excused ctx) s) (formed : WellFormed ctx.program s) (kind : OpenKind)
+    (host : Occurrence) (own : ∀ item : OpenItem, item.id.occurrence = host.id → awaits item) : Upkept ctx awaits (Excused ctx) (s.openItem kind host) := by
+  have keyed := formed.distinct.items
+  have fresh : ∀ item ∈ itemList s.openItems, item.id ≠ ⟨host.id, .wait, .fresh s.issuing (s.issueNext + 1)⟩ := fun item inside same => by
+    have issued := (formed.issued.items item inside).2.2 s.issuing (s.issueNext + 1) (by rw [same])
+    exact absurd (formed.issuer.below _ _ issued) (by omega)
+  have adds : ∀ item ∈ itemList (s.openItem kind host).openItems, item ∈ itemList s.openItems ∨
+      item.id.occurrence = host.id ∧ item.scope = host.scope ∧ item.site = .wait := fun item inside => by
+    rw [openItem_eq, putItem_eq] at inside
+    rcases (mem_itemList_insert keyed).mp inside with rfl | ⟨old, -⟩
+    · exact .inr ⟨rfl, rfl, rfl⟩
+    · exact .inl old
+  refine kept.added (scope := host.scope) (site := .wait) keyed ⟨by rw [openItem_eq, putItem_eq], by rw [openItem_eq, putItem_eq], by rw [openItem_eq, putItem_eq],
+    by rw [openItem_eq, putItem_eq], by rw [openItem_eq, putItem_eq]; exact ⟨rfl, rfl⟩, by rw [openItem_eq, putItem_eq]; rfl, fun item inside => ?_,
+    fun item inside => (adds item inside).imp_right And.right, by rw [openItem_eq, putItem_eq]⟩
+    fun item inside _ _ => (adds item inside).imp_right fun new => .inl (own item new.1)
+  obtain ⟨_, at_⟩ := mem_itemList.mp inside
+  obtain rfl := keyed _ _ at_
+  rw [openItem_eq, putItem_eq]; dsimp only
+  rw [Std.ExtTreeMap.getElem?_insert, ite_eq_right fun same => fresh item inside (Std.LawfulEqCmp.eq_of_compare same).symm]; exact at_
+
+/-- An Event's frame, entered. -/
+theorem enterEvent_upkept {header : Header} {payload : EventPayload} {host : Occurrence}
+    (kept : Upkept ctx (opensItem host none · = true) (Excused ctx) s) (formed : WellFormed ctx.program s) (formed' : WellFormed ctx.program t)
+    (ran : Feature.Work.enterEvent ctx header payload host s = .ok t) :
+    Upkept ctx (opensItem host none · = true) (Excused ctx) t ∧ t.openItems = s.openItems := by
+  unfold Feature.Work.enterEvent at ran
+  obtain ⟨inputs, -, ran⟩ := Laws.ok_bind ran
+  cases ran
+  exact ⟨enterInputs_upkept kept formed formed', enterInputs_items ..⟩
+
+theorem openCatch_opens {subscription : Subscription} {host : Occurrence} (ran : openCatch ctx subscription host s = .ok t) :
+    ∃ kind, t = s.openItem kind host := by
+  unfold openCatch at ran
+  obtain ⟨waits, -, ran⟩ := Laws.ok_bind ran
+  split at ran
+  · cases ran; exact ⟨_, rfl⟩
+  · cases ran
+
+theorem behaveCatch_rekinds {host : Occurrence} (ran : behaveCatch ctx host s = .ok t) : Rekinds s t := by
+  unfold behaveCatch at ran
+  obtain ⟨⟨mid, fired⟩, evaluation, ran⟩ := Laws.ok_bind ran
+  cases ran
+  rw [evaluateItems_evaluations] at evaluation
+  have whole := (evaluations_rekinds _ _ _ evaluation).trans (fired_rekinds mid none [] fired)
+  rwa [show mid.recordDropped [] = mid by rw [recordDropped_eq]; simp] at whole
+
+/-- **A catch Event's begin in the lane**: its own item waits for its behaviour, which evaluates it. -/
+theorem beginCatch_upkept {base : Program → State → Prop} {pick : Laws.Step.Pick} (implies : ∀ program state, base program state → WellFormed program state)
+    (phases : Laws.Step.BodyPhases base pick) {hooks : Hooks} {hookWrites : Laws.Step.PipelineWrites} (contract : Laws.Step.HookContract hooks hookWrites base)
+    (pipeline : Pipeline hooks ctx) {work : Feature.Work.WorkHooks} (begins : Begins ctx hooks work) (admits : Admits ctx)
+    {header : Header} {payload : EventPayload} {subscription : Subscription} {host : Occurrence} (based : base ctx.program s)
+    (kept : Upkept ctx (fun _ => False) (Excused ctx) s) (member : host ∈ s.occurrences) (begun : host.begun = true)
+    (standing : Laws.Step.ScopeStands s host.scope) (unstarted : (ctx.program.element? host.element).bind (·.start?) = none) (role : host.role = .element)
+    (unowned : Laws.Flow.OwnsNone s host.id) (named : header.id = host.element) (isCatch : payload.role = .catch subscription)
+    (reservable : Laws.IL.Reservable ctx.program host.element)
+    (caught : (((ctx.program.element? host.element).bind (·.event?)).bind (·.2.catch?)).isSome = true)
+    (bare : ∀ item ∈ itemList s.openItems, item.attachedTo ≠ some host.id ∧ item.id.occurrence ≠ host.id)
+    (ran : Step.runStages hooks ctx host (Step.eventEntry hooks ctx header payload host) s = .ok t) : Upkept ctx (fun _ => False) (Excused ctx) t := by
+  obtain ⟨entered, _, entering, stages⟩ := Laws.Step.runStages_ok ran
+  obtain ⟨⟨between, order⟩, rfl⟩ := Laws.Step.eventEntry_catch isCatch entering
+  obtain ⟨entry, inside, entryNamed⟩ := standing
+  have present : host.scope ∈ scopeIds s := List.mem_map.mpr ⟨entry, inside, entryNamed⟩
+  have own : ∀ item : OpenItem, item.id.occurrence = host.id → opensItem host none item = true := fun item same => by
+    unfold opensItem; simp [same]
+  have kept' : Upkept ctx (opensItem host none · = true) (Excused ctx) s := kept.awaitsMore fun _ => False.elim
+  have hangs : ∀ {u : State} {kind : OpenKind}, WellFormed ctx.program u → (∀ item ∈ itemList u.openItems, item.attachedTo ≠ some host.id) →
+      ∀ item ∈ itemList (u.openItem kind host).openItems, item.attachedTo ≠ some host.id := fun formed free item inside => by
+    rw [openItem_eq, putItem_eq] at inside
+    rcases (mem_itemList_insert formed.distinct.items).mp inside with rfl | ⟨old, -⟩
+    · exact nofun
+    · exact free item old
+  have free := fun item inside => (bare item inside).1
+  obtain ⟨enteredBase, stands, still, keptE, freeE⟩ : base ctx.program entered ∧ host ∈ entered.occurrences ∧ host.scope ∈ scopeIds entered ∧
+      Upkept ctx (opensItem host none · = true) (Excused ctx) entered ∧ ∀ item ∈ itemList entered.openItems, item.attachedTo ≠ some host.id := by
+    rcases order with ⟨entering, opening⟩ | ⟨opening, entering⟩
+    · obtain ⟨framed, framedStands, framedKept⟩ := contract.enterEvent _ _ _ _ _ _ based member begun named unowned entering
+      obtain ⟨opened, openedStands, scopes⟩ := contract.openCatch _ _ _ _ _ framed framedStands begun unstarted role reservable caught opening
+      rw [begins.enterEvent] at entering
+      rw [begins.openCatch] at opening
+      obtain ⟨keptF, items⟩ := enterEvent_upkept kept' (implies _ _ based) (implies _ _ framed) entering
+      obtain ⟨kind, rfl⟩ := openCatch_opens opening
+      exact ⟨opened, openedStands, by rw [scopeIds, scopes]; exact framedKept.stand _ present, keptF.waitsOwn (implies _ _ framed) kind host own,
+        hangs (implies _ _ framed) (items ▸ free)⟩
+    · obtain ⟨opened, openedStands, scopes⟩ := contract.openCatch _ _ _ _ _ based member begun unstarted role reservable caught opening
+      obtain ⟨framed, framedStands, framedKept⟩ := contract.enterEvent _ _ _ _ _ _ opened openedStands begun named
+        (Laws.Flow.OwnsNone.of_scopes unowned fun _ inside => scopes ▸ inside) entering
+      rw [begins.enterEvent] at entering
+      rw [begins.openCatch] at opening
+      obtain ⟨kind, rfl⟩ := openCatch_opens opening
+      obtain ⟨keptF, items⟩ := enterEvent_upkept (kept'.waitsOwn (implies _ _ based) kind host own) (implies _ _ opened) (implies _ _ framed) entering
+      exact ⟨framed, framedStands, framedKept.stand _ (by rw [scopeIds, scopes]; exact present), keptF, items ▸ hangs (implies _ _ based) free⟩
+  rcases stages with ⟨absent, _⟩ | ⟨_, proceeding, staged⟩
+  · cases absent
+  cases proceeding
+  refine afterEntry_upkept implies phases contract pipeline begins.openBegun admits.edge admits.apart (caught := true) enteredBase keptE stands begun (List.mem_map.mp still)
+    .nothing (fun item inside _ on => absurd on (freeE item inside)) (fun _ _ _ => ⟨rfl, fun _ => rfl⟩) (fun _ none_ => by cases none_)
+    (fun _ _ timing => by cases timing; exact .inl rfl) (fun armedBase _ keptA behaved => ?_) staged
+  dsimp only at behaved
+  rw [begins.behaveCatch] at behaved
+  exact catch_settles admits.edge (keptA.awaitsMore fun _ => And.left) (implies _ _ armedBase) behaved fun item kind excused =>
+    excused.moved (behaveCatch_rekinds behaved) kind
+
 end K5bAccuracy
 
 #print axioms K5bAccuracy.offer_accurate
@@ -7165,3 +7386,7 @@ end K5bAccuracy
 #print axioms K5bAccuracy.beginPlain_upkept
 #print axioms K5bAccuracy.beginGateway_upkept
 #print axioms K5bAccuracy.beginLink_upkept
+#print axioms K5bAccuracy.offerEntry_upkept
+#print axioms K5bAccuracy.openInstance_settles
+#print axioms K5bAccuracy.beginStart_upkept
+#print axioms K5bAccuracy.beginCatch_upkept
