@@ -369,6 +369,17 @@ A field of an operations record says what one state operation keeps. Filling a r
 | `StartsOps` (`starts_carried`), `JoinOps` (`join_carried`) | 1, 10 | all | none |
 | `WorkOps` (`work_carried`) | 29 | 25 | `write`: a queued write may be hidden or transient. `raise`: it takes the unoffered writes along (`State.carryUnoffered`). `bind`: any locals, though admitted ones are empty. `enter`: the scope occurrence becomes the home of what hangs on its owner, and the field does not say that nothing there is evaluated yet |
 
+**The four cures, proposed and with the reviewer (2026-12-23), none made yet:**
+
+| Field | What its caller knows of its own value |
+|---|---|
+| `write` (also in the Subscriptions, Propagation and Multi-Instance records and `Phases.queueWrite`) | the writer is not transient, and is offered or the profile makes a technical failure an incident |
+| `bind` | the occurrence is of a looping Activity, and without input mappings the locals are empty |
+| `raise` | what the raise takes along: nothing was written since the input state, or the profile or the element's error definitions say otherwise |
+| `enter` | when an Activity is entered, nothing hangs on it: `Step.begin` has just begun it, and items hang only on begun occurrences |
+
+`enter` is shared with Events, for which "nothing hangs on it" is **false**: a catch opens its item before its frame (`eventEntry`). Run on 619 models (32,845 orders): at 108,674 entries of Activities, Sub-Processes and loop bodies nothing hangs on the occurrence, at 4,155 of 30,055 entries of Events the Event's own item does, never an evaluated condition; as a control, 5,282 behaviours find an evaluated one. So Events get a field of their own without the premise, and the lane reads off admission that an Event enters no frame (`event.inputOutput`).
+
 Not every record can be filled, and not every one has to be. `ScopesOps.disarm` alone breaks the invariant: disarming a host may take a firing whose withdrawal also covers what lies inside the host, and only the clearing after it takes that out. Only the whole hook keeps the invariant, so the hook is what gets proved. `Proofs/Step/Contract.lean` does this for Multi-Instance and Compensation already (`MultiInstanceKeeps`, `CompensationKeeps`: "an invariant whose feature record is not filled proves them of the hooks directly"); the same shape for Scopes, Propagation and Subscriptions adds no obligation to any other invariant or feature.
 
 What is left of the 52 hook proofs of `registered_contract_of`, by the record each uses today:
