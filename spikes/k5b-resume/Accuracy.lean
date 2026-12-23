@@ -16,6 +16,7 @@ public import Kernel.Feature.Work
 public import Kernel.Feature.Compensation
 import all Kernel.Feature.Compensation
 public import Kernel.Step
+import all Kernel.Step
 public import Kernel.Laws.Step.Commit
 public import Kernel.Laws.Step.CompactedKeys
 public import Kernel.Laws.Step.Covers
@@ -8249,6 +8250,259 @@ theorem endInstance_upkept {le : Issue → Issue → Bool} {status : InstanceSta
     exact absurd (named ▸ reach entry member) outside
   · cases kept
 
+/-! ## The unit of a queued signal -/
+
+/-- What a queued firing ran: its item's, where it is still open, else nothing. `Laws.Step.Performed` names neither. -/
+theorem fire_ran {hooks : Hooks} {key : ItemKey} {fired : Fired} {p : State} (ran : Step.dispatchSignal hooks ctx (.fire key fired) p = .ok t) :
+    (∃ item, p.openItems[key]? = some item ∧ Step.fireItem hooks ctx item fired p = .ok t) ∨ p.openItems[key]? = none ∧ t = p := by
+  obtain ⟨-, -, ran⟩ := Laws.Step.perform_ok (Laws.Step.dispatchSignal_eq ▸ ran)
+  simp only [Step.signalWork] at ran
+  split at ran
+  · rename_i item found; exact .inl ⟨item, found, ran⟩
+  · rename_i found; exact .inr ⟨found, (Except.ok.inj ran).symm⟩
+
+/-- What the walk reads of a reached state between two units beside its conditions (K, C, J, S and W in the README). -/
+structure Standing (ctx : Ctx) (s : State) : Prop where
+  drained : s.draft.offered = s.writes.length
+  sole : SoleScopes s
+  unlooped : Unlooped ctx s
+  /-- K, S: a queued begin names no Terminate End, and a start it begins an instance at finds its Event Sub-Process starts alone. -/
+  unterminated : ∀ request, Signal.begin request ∈ allSignals s → ∀ element, BeginsElement s request element → ¬ Terminates ctx element
+  listed : ∀ request, Signal.begin request ∈ allSignals s → ∀ element, BeginsElement s request element →
+    ((ctx.program.element? element).bind (·.start?)).isSome = true → Step.startsInstance s request.scope = true → Listed ctx s request.scope
+  /-- C: what a queued completion or cancellation names holds no item that withdraws. -/
+  bareComplete : ∀ id leave writes rule, Signal.complete id leave writes rule ∈ allSignals s →
+    ∀ item ∈ itemList s.openItems, item.id.occurrence = id → withdrawal ctx item = none
+  bareCancel : ∀ id, Signal.cancel id ∈ allSignals s → ∀ item ∈ itemList s.openItems, item.id.occurrence = id → withdrawal ctx item = none
+  /-- W: every queued write is one a stage offers. -/
+  offers : ∀ scope writes writer, Signal.write scope writes writer ∈ allSignals s → writer.offered = true
+  /-- F: every queued firing is a Conditional's or a broadcast Signal's; a delivery fires only as its input's first work. -/
+  firings : ∀ key fired, Signal.fire key fired ∈ allSignals s → (∃ write, fired = .condition write) ∨ ∃ firing, fired = .signal firing
+  uncancelled : ∀ raised origin, Signal.raise raised origin ∈ allSignals s → raised.isCancel = false
+  uncompensated : ∀ scope activity trigger leave resume, Signal.compensate scope activity trigger leave resume ∉ allSignals s
+  unready : ∀ scope trigger ordinal, Signal.compensationReady scope trigger ordinal ∉ allSignals s
+
+/-- The hooks a signal's work runs beside a begin's and a completion's. -/
+structure Signals (hooks : Hooks) (subscriptions : SubscriptionsHooks) (work : Feature.Work.WorkHooks)
+    (propagation : Feature.Propagation.PropagationHooks) : Prop where
+  trigger : hooks.trigger = trigger subscriptions
+  flow : subscriptions.standBefore = Feature.Flow.standBefore
+  activities : hooks.triggerActivity = Feature.Work.triggerActivity work Feature.Data.writeOutputs
+  raise : hooks.raise = Feature.Propagation.raise propagation
+  written : hooks.written = offerWrites
+  remove : hooks.removeVariables = Feature.Data.removeVariables
+
+theorem SoleScopes.owners (sole : SoleScopes s) (formed : WellFormed ctx.program s) : SoleOwners s := by
+  intro item _ _ entry inside named uncalled o owns other member owned
+  refine named ▸ sole entry.id ?_ o ?_ other ?_
+  · rw [calledRoot_eq, scopeOf?_of_mem formed.distinct.scopesKeyed inside]; simp [uncalled]
+  · rw [scopeOf?_of_mem formed.distinct.scopesKeyed inside]; exact owns
+  · rw [ownedBy_eq formed.owners]; exact List.mem_filter.mpr ⟨member, by simpa using owned⟩
+
+/-- Popping a signal leaves every other one queued. -/
+theorem popped_signals {unit : UnitKey} {next : Signal} (found : s.queuedSignals[unit]? = some next) :
+    ∀ signal ∈ allSignals s, signal = next ∨ signal ∈ allSignals { s with queuedSignals := s.queuedSignals.erase unit } := by
+  intro signal inside
+  rcases List.mem_append.mp inside with keyed | batch
+  · obtain ⟨key, at_⟩ := mem_values.mp keyed
+    by_cases same : key = unit
+    · subst same; rw [found] at at_; exact .inl (Option.some.inj at_).symm
+    · refine .inr (List.mem_append_left _ (mem_values.mpr ⟨key, ?_⟩))
+      rw [Std.ExtTreeMap.getElem?_erase, ite_eq_right fun equal => same (Std.LawfulEqCmp.eq_of_compare equal).symm]; exact at_
+  · exact .inr (List.mem_append_right _ batch)
+
+/-- **Popping a signal that is neither a firing nor a begin** leaves every condition accurate or excused. -/
+theorem Settled.pops (settled : Settled ctx s) {unit : UnitKey} {next : Signal} (found : s.queuedSignals[unit]? = some next)
+    (firing : ∀ key fired, next ≠ .fire key fired) (begins : ∀ request, next ≠ .begin request) :
+    Settled ctx { s with queuedSignals := s.queuedSignals.erase unit } := fun item inside trigger condition => by
+  have popped := popped_signals found
+  rcases settled item inside trigger condition with accurate | ⟨key, write, queued, f, withdraw, stored, withdraws, struck⟩ | ⟨at_, root, other, queued, lies⟩
+  · exact .inl (accurate.reads rfl rfl rfl rfl)
+  · exact .inr (.inl ⟨key, write, (popped _ queued).resolve_left fun same => firing _ _ same.symm, f, withdraw, stored, withdraws, struck.congr rfl rfl rfl rfl rfl⟩)
+  · exact .inr (.inr ⟨at_, by rw [calledRoot_same rfl]; exact root, other, (popped _ queued).resolve_left fun same => begins _ same.symm, lies⟩)
+
+theorem reserve_untouched (s : State) (element : ElementId) (scope : ScopeOccurrenceId) : Untouched s (s.reserve element scope).1 := by
+  simp only [State.reserve, State.activate, State.issueOccurrence, State.issue]
+  exact ⟨⟨rfl, rfl, rfl, rfl, rfl, rfl, fun _ inside => inside, (Rekinds.refl s).items⟩, rfl⟩
+
+/-- Everything the walk of the closure's units takes: the registered hooks, their contract over `base`, and what admission says. -/
+structure Lane (ctx : Ctx) (base : Program → State → Prop) (pick : Laws.Step.Pick) (hooks : Hooks) (hookWrites : Laws.Step.PipelineWrites)
+    (work : Feature.Work.WorkHooks) (subscriptions : SubscriptionsHooks) (propagation : Feature.Propagation.PropagationHooks)
+    (settledAt : State → OccurrenceId → Prop) : Prop where
+  implies : ∀ program state, base program state → WellFormed program state
+  phases : Laws.Step.BodyPhases base pick
+  pipes : Laws.Step.PipelinePhases base
+  contract : Laws.Step.HookContract hooks hookWrites base
+  pipeline : Pipeline hooks ctx
+  begins : Begins ctx hooks work
+  signals : Signals hooks subscriptions work propagation
+  admits : Admits ctx
+  raises : Raises ctx propagation
+  laws : Lawful ctx settledAt
+  unheld : ∀ state, base ctx.program state → ∀ scope, state.slots.compensation.holder? scope = none
+
+section Lane
+
+variable {base : Program → State → Prop} {pick : Laws.Step.Pick} {hooks : Hooks} {hookWrites : Laws.Step.PipelineWrites}
+  {work : Feature.Work.WorkHooks} {subscriptions : SubscriptionsHooks} {propagation : Feature.Propagation.PropagationHooks}
+  {settledAt : State → OccurrenceId → Prop} (lane : Lane ctx base pick hooks hookWrites work subscriptions propagation settledAt)
+
+include lane
+
+theorem Lane.continues {occurrence : Occurrence} {leave : Leave} {writes : List (String × Value)} {u v : State} (based : base ctx.program u)
+    (kept : Upkept ctx (fun _ => False) (Excused ctx) u) (stands : Laws.Step.ScopeStands u occurrence.scope)
+    (leaves : Laws.Flow.LeavesFrom (base ctx.program) ctx.program u occurrence leave)
+    (ran : Step.continueAfter hooks ctx occurrence leave writes u = .ok v) : Upkept ctx (fun _ => False) (Excused ctx) v :=
+  continueAfter_upkept lane.pipeline lane.admits.edge (flow_carried lane.laws.flow) lane.laws.multi (lane.implies _ _ based)
+    (lane.unheld _ based) kept stands (leaves.mono fun _ held => lane.implies _ _ held) ran
+
+/-- The unit of a queued completion, popped. -/
+theorem Lane.completes {id : OccurrenceId} {leave : Leave} {outputs : Outputs} {rule : WriteRule} {unit : UnitKey} {p : State} (based : base ctx.program s)
+    (is : p = { s with queuedSignals := s.queuedSignals.erase unit }) (poppedBase : base ctx.program p)
+    (kept : Upkept ctx (fun _ => False) (Excused ctx) p) (head : Signal.complete id leave outputs rule ∈ allSignals s)
+    (bare : ∀ item ∈ itemList p.openItems, item.id.occurrence = id → withdrawal ctx item = none)
+    (ran : Step.complete hooks ctx id leave outputs rule [] p = .ok t) : Upkept ctx (fun _ => False) (Excused ctx) t := by
+  have free := lane.phases.completeQueued _ _ _ _ _ _ based head
+  refine complete_upkept lane.implies lane.phases lane.pipes lane.contract lane.pipeline lane.admits.edge lane.admits.plain kept poppedBase
+    ?_ ?_ ?_ ?_ bare (.inl rfl) lane.continues ran
+  · exact fun request queued => free.1 request (Laws.State.Queued.shrink (before := s) (after := p) (is ▸ allSignals_unqueue)
+      (is ▸ fun _ inside => inside) queued)
+  · subst is; exact free.2
+  · subst is
+    exact fun occurrence member named => ⟨s, based, fun _ _ kept => kept, fun _ kept => kept,
+      .inl ⟨⟨occurrence, member, rfl, rfl, rfl, rfl⟩, fun selected same flow inside => .inr ⟨selected, _, _, inside, by rw [named, ← same]; exact head⟩⟩⟩
+  · subst is; exact .inl ⟨s, based, ⟨_, _, _, head⟩, _, _, rfl⟩
+
+/-- The unit of a queued occurrence, popped: a fresh one, on which nothing hangs. -/
+theorem Lane.occurs {element : ElementId} {scope : ScopeOccurrenceId} {leave : Leave} {writes : List (String × Value)} {rule : WriteRule}
+    {offers : List WriteEvent} {unit : UnitKey} {p : State} (based : base ctx.program s) (is : p = { s with queuedSignals := s.queuedSignals.erase unit })
+    (poppedBase : base ctx.program p) (kept : Upkept ctx (fun _ => False) (Excused ctx) p) (drained : p.draft.offered = p.writes.length)
+    (found : s.queuedSignals[unit]? = some (.occur element scope leave writes rule offers)) (stands : Laws.Step.ScopeStands p scope)
+    (ran : Step.complete hooks ctx (p.reserve element scope).2.id leave (.values writes) rule offers (p.reserve element scope).1 = .ok t) :
+    Upkept ctx (fun _ => False) (Excused ctx) t := by
+  have facts := Proofs.State.stateFacts
+  have head : Signal.occur element scope leave writes rule offers ∈ allSignals s := mem_allSignals_of found
+  have taken : ∃ leave writes rule offers, Laws.State.Popped (base ctx.program) (.occur element scope leave writes rule offers) p :=
+    ⟨_, _, _, _, s, unit, based, found, is⟩
+  obtain ⟨reserved, free⟩ := lane.phases.reserve _ _ element scope poppedBase stands ⟨s, based, .inl ⟨_, _, _, _, _, head⟩⟩ taken
+  obtain ⟨occurrences, elementIs, scopeIs, fresh, scopes, instances, flows⟩ := facts.reserve p element scope
+  have formedP := lane.implies _ _ poppedBase
+  have unissued := fresh (lane.phases.issuer _ _ poppedBase) stands.mem
+  have untouched := reserve_untouched p element scope
+  have free_ : ∀ occurrence ∈ p.occurrences, occurrence.id ≠ (p.reserve element scope).2.id := fun occurrence old same =>
+    unissued (same ▸ lane.phases.issued _ _ _ poppedBase old)
+  refine complete_upkept lane.implies lane.phases lane.pipes lane.contract lane.pipeline lane.admits.edge lane.admits.plain
+    (kept.same untouched.1 untouched.2) reserved free (fun occurrence member named staged => ?_) (fun occurrence member named => ?_)
+    (.inr ⟨p, element, scope, poppedBase, stands, rfl, rfl, taken⟩) (fun item inside own => ?_) (.inr ⟨?_, fun item inside hangs => ?_⟩) lane.continues ran
+  · rcases occurrences _ member with old | new
+    · exact absurd named (free_ _ old)
+    · obtain ⟨-, -, body, continues⟩ := staged
+      rw [new, flows] at continues
+      cases continues
+  · rcases occurrences _ member with old | new
+    · exact absurd named (free_ _ old)
+    rw [new]
+    refine ⟨s, based, fun _ _ kept => ?_, fun entry kept => ?_,
+      .inr ⟨_, _, _, _, by rw [elementIs, scopeIs]; exact head, flows, fun selected same flow inside => .inr ⟨selected, same, inside⟩⟩⟩
+    · rw [instances, is] at kept; exact kept
+    · rw [scopes, is] at kept; exact kept
+  · obtain ⟨occurrence, old, named, -⟩ := formedP.owned.itemOccurrences item (untouched.2 ▸ inside)
+    exact absurd (named.trans own) (free_ _ old)
+  · rw [untouched.1.writes, untouched.1.offered]
+    exact List.drop_eq_nil_of_le (Nat.le_of_eq drained.symm)
+  · obtain ⟨occurrence, old, named, -⟩ := formedP.owned.attachments item (untouched.2 ▸ inside) _ hangs
+    exact free_ _ old named
+
+/-- The unit of a queued raise, popped. -/
+theorem Lane.raised {raised : Raised} {origin : Origin} {unit : UnitKey} {p r : State} {carried : Bool} (based : base ctx.program s)
+    (is : p = { s with queuedSignals := s.queuedSignals.erase unit }) (poppedBase : base ctx.program p) (kept : Upkept ctx (fun _ => False) (Excused ctx) p)
+    (drained : p.draft.offered = p.writes.length) (uncancelled : raised.isCancel = false) (found : s.queuedSignals[unit]? = some (.raise raised origin))
+    (ran : hooks.raise ctx raised origin p = .ok (r, carried)) (wrote : t = r ∨ hooks.written ctx origin.offers r = .ok t) :
+    Upkept ctx (fun _ => False) (Excused ctx) t := by
+  obtain ⟨raisable, settledHost⟩ := lane.phases.raisable _ _ _ _ _ based found
+  rw [← is] at raisable settledHost
+  have after := lane.contract.raise _ _ _ _ _ _ poppedBase raisable settledHost ⟨s, unit, based, found, is⟩ ran
+  rw [lane.signals.raise] at ran
+  have untouched := raise_untouched lane.raises uncancelled drained ran
+  have keptR := kept.same untouched.1 untouched.2
+  rcases wrote with rfl | wrote
+  · exact keptR
+  · rw [lane.signals.written] at wrote
+    exact offerWrites_upkept lane.admits.edge keptR (lane.implies _ _ after) wrote
+
+/-- **A queued signal's unit keeps every condition accurate, owed or excused**, whichever signal it is. -/
+theorem Lane.signal {next : Signal} {unit : UnitKey} {p : State} (based : base ctx.program s) (settled : Settled ctx s) (standing : Standing ctx s)
+    (issuer : s.issuing = unit) (picked : pick.TakesSignal s.queuedSignals unit next) (is : p = { s with queuedSignals := s.queuedSignals.erase unit })
+    (ran : Step.dispatchSignal hooks ctx next p = .ok t) : Upkept ctx (fun _ => False) (Excused ctx) t := by
+  have formed := lane.implies _ _ based
+  have bound : s.draft.offered ≤ s.writes.length := Nat.le_of_eq standing.drained
+  have poppedBase : base ctx.program p := is ▸ lane.phases.unqueue _ _ _ issuer based
+  have formedP := lane.implies _ _ poppedBase
+  have found := picked.queued
+  have head : next ∈ allSignals s := mem_allSignals_of found
+  have popped : ∀ signal ∈ allSignals s, signal = next ∨ signal ∈ allSignals p := is ▸ popped_signals found
+  have fewer : ∀ signal ∈ allSignals p, signal ∈ allSignals s := is ▸ allSignals_unqueue
+  have items : p.openItems = s.openItems := by rw [is]
+  have scopes : p.scopeMap = s.scopeMap := by rw [is]
+  have owners : p.owners = s.owners := by rw [is]
+  have variables : p.variables = s.variables := by rw [is]
+  have clock : p.logicalTimeMs = s.logicalTimeMs := by rw [is]
+  have slots : p.slots = s.slots := by rw [is]
+  have standingOccurrences : p.occurrences = s.occurrences := by rw [is]
+  have log : Logged s p := by rw [is]; exact ⟨rfl, rfl⟩
+  have drained : p.draft.offered = p.writes.length := by rw [log.1, log.2]; exact standing.drained
+  have quietly : (∀ key fired, next ≠ .fire key fired) → (∀ request, next ≠ .begin request) → Upkept ctx (fun _ => False) (Excused ctx) p :=
+    fun firing begins => (show Settled ctx p from is ▸ settled.pops found firing begins).upkept (Nat.le_of_eq drained)
+  cases Laws.Step.dispatchSignal_ok ran with
+  | onRaise ran wrote =>
+    exact lane.raised based is poppedBase (quietly (fun _ _ is => by cases is) (fun _ is => by cases is)) drained (standing.uncancelled _ _ head) found ran wrote
+  | onBegin begun =>
+    have admitted := lane.phases.admittedSignal _ _ _ _ based found
+    rw [← is] at admitted
+    refine begin_upkept lane.implies lane.phases lane.contract lane.pipeline lane.begins lane.admits lane.laws poppedBase
+      (settled.begins bound log items scopes owners variables clock popped) admitted
+      (.inr ⟨s, based, .inl ⟨unit, picked, is⟩, Laws.Step.dispatchBegin_stands ran⟩) (standing.sole.same scopes owners)
+      (fun element names terminates => absurd terminates (standing.unterminated _ head element (by unfold BeginsElement at names ⊢; rwa [standingOccurrences] at names)))
+      (fun element names isStart starts => ?_) begun
+    refine (standing.listed _ head element (by unfold BeginsElement at names ⊢; rwa [standingOccurrences] at names) isStart ?_).same items scopes slots
+    unfold Step.startsInstance at starts ⊢
+    rwa [scopeOf?_congr scopes] at starts
+  | onComplete ran =>
+    exact lane.completes based is poppedBase (quietly (fun _ _ is => by cases is) (fun _ is => by cases is)) head (items ▸ standing.bareComplete _ _ _ _ head) ran
+  | onWrite stands ran =>
+    rw [lane.pipeline.write] at ran
+    exact writeOutputs_upkept lane.admits.plain (standing.offers _ _ _ head) (fun _ => stands) formedP (quietly (fun _ _ is => by cases is) (fun _ is => by cases is)) ran
+  | onRemove stands ran =>
+    rw [lane.signals.remove] at ran
+    exact removeVariables_upkept lane.admits.plain formedP (quietly (fun _ _ is => by cases is) (fun _ is => by cases is)) ran
+  | onOccur stands ran => exact lane.occurs based is poppedBase (quietly (fun _ _ is => by cases is) (fun _ is => by cases is)) drained found stands ran
+  | onCancel => exact cancel_upkept (quietly (fun _ _ is => by cases is) (fun _ is => by cases is)) formedP (items ▸ standing.bareCancel _ head)
+  | onFire fired =>
+    have hosts := hosts_of formed (standing.sole.owners formed) lane.admits.unbound
+    rcases fire_ran ran with ⟨item, stored, fires⟩ | ⟨gone, same⟩
+    · rw [items] at stored
+      obtain rfl := formed.distinct.items _ _ stored
+      exact fireItem_upkept lane.admits.plain lane.signals.trigger lane.signals.flow lane.signals.activities lane.admits.unbound formed hosts settled bound
+        (mem_itemList.mpr ⟨_, stored⟩) (.inr ⟨(standing.firings _ _ head).elim (fun ⟨write, is⟩ => ⟨write, .inl is⟩) fun is => ⟨none, .inr is⟩, ⟨scopes.symm, owners.symm, variables.symm, clock.symm, log.1.symm, log.2.symm, fewer,
+          by rw [items]; exact (Rekinds.refl s).items⟩, items, formedP, popped⟩) fires
+    · subst same
+      refine Settled.upkept (fun item inside trigger condition => ?_) (Nat.le_of_eq drained)
+      rcases settled item (items ▸ inside) trigger condition with accurate | ⟨key, write, queued, f, withdraw, stored, withdraws, struck⟩ | ⟨at_, root, other, queued, lies⟩
+      · exact .inl (accurate.reads scopes variables owners clock)
+      · refine .inr (.inl ⟨key, write, (popped _ queued).resolve_left fun is => ?_, f, withdraw, items ▸ stored, withdraws, struck.congr scopes owners rfl rfl rfl⟩)
+        cases is; rw [items, stored] at gone; cases gone
+      · exact .inr (.inr ⟨at_, by rw [calledRoot_same scopes]; exact root, other, (popped _ queued).resolve_left nofun, lies⟩)
+  | onEndInstance => exact endInstance_upkept formedP (Nat.le_of_eq drained)
+  | onCompensate _ _ => exact absurd head (standing.uncompensated _ _ _ _ _)
+  | onCompensationReady _ _ => exact absurd head (standing.unready _ _ _)
+  | onRelease ran =>
+    refine releaseHeld_upkept lane.implies lane.phases lane.contract lane.pipeline lane.begins lane.admits lane.laws poppedBase (quietly (fun _ _ is => by cases is) (fun _ is => by cases is))
+      (standing.sole.same scopes owners) ?_ ran
+    intro item inside condition host member hangs
+    exact standing.unlooped item (items ▸ inside) condition host (standingOccurrences ▸ member) hangs
+
+end Lane
+
 end K5bAccuracy
 
 #print axioms K5bAccuracy.offer_accurate
@@ -8424,3 +8678,7 @@ end K5bAccuracy
 #print axioms K5bAccuracy.Upkept.cutBy
 #print axioms K5bAccuracy.cancel_upkept
 #print axioms K5bAccuracy.endInstance_upkept
+#print axioms K5bAccuracy.Settled.pops
+#print axioms K5bAccuracy.Lane.completes
+#print axioms K5bAccuracy.Lane.occurs
+#print axioms K5bAccuracy.Lane.signal
