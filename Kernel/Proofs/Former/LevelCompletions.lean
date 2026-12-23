@@ -92,6 +92,19 @@ theorem CompletesInPlace.begunAt (inPlace : CompletesInPlace program s) (formed 
   · exact old
   · rw [begins.isBegun] at unbegun; cases unbegun
 
+/-- Starting a completing reservation keeps it: the record has begun. -/
+theorem CompletesInPlace.started (inPlace : CompletesInPlace program s) (occurrence : Occurrence) (sourceType : String) :
+    CompletesInPlace program (s.startReserved occurrence sourceType).1 := by
+  cases begun : occurrence.begun with
+  | true => rw [Laws.State.startReserved_begun s sourceType begun]; exact inPlace
+  | false =>
+    have starts := Laws.State.startReserved_starts s sourceType begun
+    refine inPlace.shrink (fun _ inside => starts.scopes ▸ inside) (fun o member unbegun => ?_)
+      fun _ _ _ _ queued => starts.signals ▸ queued
+    rcases starts.mem_occurrences member with old | rfl
+    · exact old
+    · cases unbegun
+
 /-- A reservation keeps it: its key was never issued, so no completion names it. -/
 theorem CompletesInPlace.reservedAt (inPlace : CompletesInPlace program s) (formed : WellFormed program s) {element : ElementId}
     {scope : ScopeOccurrenceId} (stands : scope ∈ scopeIds s) (role : ActivationRole) (continuation : Continuation)
