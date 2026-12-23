@@ -1,6 +1,7 @@
 module
 
 public import Kernel.Laws.Subscriptions
+public import Kernel.Laws.Flow
 public import Kernel.Feature.Data
 public import Kernel.Feature.Flow
 public import Kernel.Feature.Work
@@ -4793,10 +4794,14 @@ theorem openStarts_added {scope : ScopeOccurrenceId} (ready : Ready s) (stands :
 
 /-- **Opening in the lane**: what opens is awaited. -/
 theorem Upkept.added {awaits : OpenItem → Prop} {scope : ScopeOccurrenceId} {site : ItemSite} (kept : Upkept ctx awaits (Excused ctx) s)
-    (keyed : KeyedBy s.openItems) (added : Added scope site s t) (await : ∀ item, item.scope = scope → item.site = site → awaits item) : Upkept ctx awaits (Excused ctx) t := by
+(keyed : KeyedBy s.openItems) (added : Added scope site s t)
+    (await : ∀ item ∈ itemList t.openItems, item.scope = scope → item.site = site → item ∈ itemList s.openItems ∨ awaits item ∨ item.kind.view.conditional = none) :
+    Upkept ctx awaits (Excused ctx) t := by
   refine ⟨by rw [added.log.1, added.log.2]; exact kept.1, fun item inside trigger condition => ?_⟩
-  rcases added.adds item inside with old | ⟨lies, at_⟩
-  case inr => exact .inr (.inr (.inl (await item lies at_)))
+  have fresh := (added.adds item inside).elim .inl fun ⟨lies, at_⟩ => await item inside lies at_
+  rcases fresh with old | awaited | plain
+  case inr.inl => exact .inr (.inr (.inl awaited))
+  case inr.inr => exact .inl (.inl plain)
   rcases kept.2 item old trigger condition with accurate | ⟨write, waits, to⟩ | awaited | excused
   · exact .inl (accurate.reads added.scopes added.variables added.owners added.clock)
   · exact .inr (.inl ⟨write, by rw [added.log.1, added.log.2]; exact waits, (offer_congr added.scopes added.owners write item).trans to⟩)
@@ -4817,7 +4822,7 @@ theorem Upkept.called {root : ScopeOccurrenceId} {start : ElementId} {opened : S
   have added := openStarts_added (.of_formed formed) stands ran
   have awaited : Upkept ctx (fun item => item.scope = root ∧ item.site = .start) (Excused ctx) opened :=
     Upkept.added ⟨kept.1, fun item inside trigger condition => (kept.2 item inside trigger condition).imp_right fun h => h.imp_right fun h => h.imp_left False.elim⟩
-      formed.distinct.items added fun _ lies at_ => ⟨lies, at_⟩
+      formed.distinct.items added fun _ _ lies at_ => .inr (.inl ⟨lies, at_⟩)
   have queued := awaited.signal (.begin { element := start, scope := root })
   refine ⟨queued.1, fun item inside trigger condition => (queued.2 item inside trigger condition).imp_right fun h => h.imp_right fun h => ?_⟩
   rcases h with ⟨lies, at_⟩ | excused
@@ -4893,6 +4898,40 @@ theorem Upkept.bindsNothing {awaits : OpenItem → Prop} (kept : Upkept ctx awai
     rcases excused with ⟨key, write, signal, f, withdraw, stored, withdraws, struck⟩ | waits
     · exact .inl ⟨key, write, queued ▸ signal, f, withdraw, items ▸ stored, withdraws, struck.congr scopes owners rfl rfl rfl⟩
     · exact .inr (waits.congr rfl rfl (fun root => by rw [calledRoot_same scopes]; exact root) fun _ => (queued ▸ ·))
+
+/-! ## A price sample for the wiring: Flow's record -/
+
+/-- What the lane carries beside `WellFormed` inside a unit: every condition accurate, owed a write, excused or not evaluated yet. -/
+def Carried (ctx : Ctx) (s : State) : Prop :=
+  WellFormed ctx.program s ∧ Upkept ctx (fun item => ∃ detail, item.kind = .conditional detail ∧ detail.lastValue = none) (Excused ctx) s
+
+theorem Carried.signal (carried : Carried ctx s) (signal : Signal) (formed : WellFormed ctx.program (s.signal signal)) : Carried ctx (s.signal signal) :=
+  ⟨formed, carried.2.signal signal⟩
+
+/-- A job opened touches no condition. -/
+theorem Carried.job (carried : Carried ctx s) (detail : JobDetail) (element : ElementId) {scope : ScopeOccurrenceId}
+    (stands : ∃ entry ∈ s.scopes, entry.id = scope) (released : Option FlowSource)
+    (formed : WellFormed ctx.program (s.openSubscription (.job detail) element scope .job released).1) :
+    Carried ctx (s.openSubscription (.job detail) element scope .job released).1 := by
+  obtain ⟨entry, member, rfl⟩ := stands
+  have stands : entry.id ∈ scopeIds s := List.mem_map_of_mem member
+  have ready := Ready.of_formed carried.1
+  exact ⟨formed, carried.2.added carried.1.distinct.items (.opens ready _ element stands .job released) fun item inside _ _ =>
+    ((Inert.opens (ctx := ctx) ready item.id (job_plain detail) element stands .job released).adds item inside).imp_right .inr⟩
+
+/-- **Flow's record holds with the lane's invariant.** -/
+theorem flow_carried (formed : Laws.Flow.FlowOps ctx.program (WellFormed ctx.program)) : Laws.Flow.FlowOps ctx.program (Carried ctx) (WellFormed ctx.program) where
+  emit s occurrence flows source carried stands continues leaves :=
+    ⟨formed.emit s occurrence flows source carried.1 stands continues leaves, carried.2.same (by
+      rw [emit_eq]; exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, fun _ inside => inside, (Rekinds.refl s).items⟩) (by rw [emit_eq])⟩
+  complete s occurrence leave writes rule carried member begun leaves := carried.signal _ (by
+    exact formed.complete s occurrence leave writes rule carried.1 member begun (leaves.mono fun _ held => held.1))
+  openBefore s element scope incoming dueMs priority carried stands declared targets :=
+    carried.job _ element stands none (formed.openBefore s element scope incoming dueMs priority carried.1 stands declared targets)
+  openAfter s element scope flow source dueMs priority carried stands declared tabled :=
+    carried.job _ element stands source (formed.openAfter s element scope flow source dueMs priority carried.1 stands declared tabled)
+  openFinish s element scope dueMs priority carried stands declared ends :=
+    carried.job _ element stands none (formed.openFinish s element scope dueMs priority carried.1 stands declared ends)
 
 end K5bAccuracy
 
@@ -5014,3 +5053,4 @@ end K5bAccuracy
 #print axioms K5bAccuracy.Upkept.called
 #print axioms K5bAccuracy.Settled.begins
 #print axioms K5bAccuracy.Upkept.bindsNothing
+#print axioms K5bAccuracy.flow_carried
