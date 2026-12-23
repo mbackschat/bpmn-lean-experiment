@@ -31,6 +31,10 @@ open Kernel.Laws.Step (OccurPending)
 def LoopOf (program : Program) (element : ElementId) (loop : MultiInstance) : Prop :=
   ((program.element? element).bind (·.envelope?)).bind (·.multiInstance) = some loop
 
+/-- `request` is an instance's begin as its body queues one: fresh, of a looping element that stages none behind a job. -/
+def BeginsInstance (program : Program) (request : BeginRequest) : Prop :=
+  program.stagesInstances request.element = false ∧ (∃ loop, LoopOf program request.element loop) ∧ request.reserved = none
+
 /-- The program's identifiers are unique: no two of its elements share a header identifier, and no boundary of its
 elements has an identifier that names an element. It is the IL contract that `Boundary.id` "is unique in the program,
 as `Header.id` is" (`Kernel/IL/Types.lean:118`), which compiled programs satisfy and the codec does not check: an

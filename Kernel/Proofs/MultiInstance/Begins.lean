@@ -877,8 +877,8 @@ theorem beginsKept_alongside (program : Program) (T : TreeMap UnitKey Transition
   disarm _ host _ held := held.disarm host
   setVariable _ target name value _ held := held.setVariable target name value
   removeVariable _ target name _ held := held.removeVariable target name
-  instanceBegin _ request _ unheld _ held := held.instanceBegin request unheld
-  defer _ requests _ unheld _ held := held.defer requests unheld
+  instanceBegin _ request _ unheld _ held := held.instanceBegin request unheld.1
+  defer _ requests _ unheld _ held := held.defer requests fun request member => (unheld request member).1
   leaveInstance le _ _ _ formed _ _ present held := held.leaveScope le formed present
   runs _ runs marks _ _ held := held.runs runs marks
 

@@ -311,7 +311,7 @@ theorem multiInstanceOps_alongside {program : Program} (side : Alongside program
     ⟨⟨bound.1, by rw [Laws.State.bindLocals_eq]; exact side.frame s _ .same holds.2⟩, bound.2⟩
   begin s request holds bare light stands continued unheld looped anchored :=
     have begun := ops.begin s request holds.1 bare light stands continued unheld looped (anchored.mono fun _ => And.left)
-    ⟨⟨begun.1, side.instanceBegin s request holds.1 unheld anchored holds.2⟩, begun.2⟩
+    ⟨⟨begun.1, side.instanceBegin s request holds.1 ⟨unheld, looped, Laws.MultiInstance.unreserved_of_names bare⟩ anchored holds.2⟩, begun.2⟩
   defer s requests holds schedule bare anchored :=
     have deferred := ops.defer s requests holds.1 schedule bare fun request member => (anchored request member).mono
       fun _ => And.left

@@ -5,6 +5,7 @@ public import Kernel.Laws.State.Fire
 public import Kernel.Laws.Compensation.Runs
 public import Kernel.Laws.State.RemovalCommutes
 public import Kernel.Laws.MultiInstance.Reserved
+public import Kernel.Laws.MultiInstance.Rules
 
 /-! # Proofs: the frame a property carried beside `WellFormed` passes through
 
@@ -463,11 +464,11 @@ read no queued begin and no runs. -/
 structure Alongside (program : Program) (rel : State → Prop) (srel : State → Prop := rel) : Prop
     extends FrameAlongside program rel srel where
   instanceBegin : ∀ s request, WellFormed program s →
-    program.stagesInstances request.element = false →
+    Laws.MultiInstance.BeginsInstance program request →
     Laws.Flow.BeginAnchored (fun t => WellFormed program t ∧ rel t) program s request → rel s →
     rel (s.signal (.begin request))
   defer : ∀ s requests, WellFormed program s →
-    (∀ request ∈ requests, program.stagesInstances request.element = false) →
+    (∀ request ∈ requests, Laws.MultiInstance.BeginsInstance program request) →
     (∀ request ∈ requests, Laws.Flow.BeginAnchored (fun t => WellFormed program t ∧ rel t) program s request) → rel s →
     rel (s.deferBegins requests)
   /-- The Multi-Instance runs replaced by runs whose elements are anchored at their scope occurrences, with their marks

@@ -360,7 +360,7 @@ structure MultiInstanceOps (program : Program) (inv : State → Prop) (settled :
   defer : ∀ state requests, inv state → program.options.branchSchedule = .declarationDepthFirst →
     (∀ request ∈ requests, Laws.State.names request = [] ∧ request.scope ∈ Laws.State.scopeIds state ∧
       (∃ body, request.continuation = .multiInstance body ∧ settled state body) ∧
-      program.stagesInstances request.element = false) →
+      BeginsInstance program request) →
     (∀ request ∈ requests, Laws.Flow.BeginAnchored inv program state request) →
     inv (state.deferBegins requests) ∧ ∀ id, settled state id → settled (state.deferBegins requests) id
   /-- An instance's end recorded: its scope occurrence left and its slot ended, completed with an output that fits or
@@ -448,6 +448,12 @@ theorem queueInstances_frame (ctx : Ctx) (mode : MultiInstanceMode) (requests : 
     · obtain ⟨keeps, signals, tokens⟩ := signalled requests state
       exact ⟨keeps, .inl ⟨signals, tokens⟩⟩
 
+/-- A request that names no occurrence names no reservation. -/
+theorem unreserved_of_names {request : BeginRequest} (names : Laws.State.names request = []) : request.reserved = none := by
+  cases named : request.reserved with
+  | none => rfl
+  | some id => simp [Laws.State.names, named] at names
+
 /-- Queuing the instances' begins keeps what a body keeps while it enters. -/
 theorem queueInstances_keeps {ctx : Ctx} (ops : MultiInstanceOps ctx.program inv settled)
     {mode : MultiInstanceMode} {run : MultiInstanceRun} {state : State} {instances : List Iteration}
@@ -476,7 +482,7 @@ theorem queueInstances_keeps {ctx : Ctx} (ops : MultiInstanceOps ctx.program inv
     split
     · obtain ⟨deferred, carry⟩ := ops.defer _ _ entering.1 schedule
         (fun request member => ⟨(entering.2.2.2.2.1 request member).1, (entering.2.2.2.2.1 request member).2.1,
-          ⟨_, (entering.2.2.2.2.1 request member).2.2.2.1, entering.2.1⟩, unheld request member⟩)
+          ⟨_, (entering.2.2.2.2.1 request member).2.2.2.1, entering.2.1⟩, unheld request member, looped request member, unreserved_of_names (entering.2.2.2.2.1 request member).1⟩)
         fun _ member => entering.begins member
       exact empty (entering.frame deferred (carry _ entering.2.1) (by rw [Laws.State.deferBegins_eq])
         (by rw [Laws.State.deferBegins_eq]; exact .refl _) (by rw [Laws.State.deferBegins_eq]))
