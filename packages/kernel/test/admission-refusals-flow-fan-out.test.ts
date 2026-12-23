@@ -13,7 +13,7 @@ import { test } from "node:test";
 
 import {
   activity, append, base, boundary, callWork, catchEvent, compensationTrigger, definitionRef, elementId, end,
-  errorTrigger, escalationTrigger, eventSubProcess, flow, gateway, literalValue, loop, mapping, model, refusalOf,
+  errorTrigger, escalationTrigger, eventSubProcess, flow, gateway, literalValue, loop, mapping, message, model, refusalOf,
   refusalTests, replace, scope, signal, signalThrow, simpleBoolean, start, terminateThrow, text, throwing, userWork,
   variable, withOptions, writer,
 } from "./admission-refusal-support.ts";
@@ -921,4 +921,28 @@ test("flow fan-out: an Inclusive join a level entered twice at once parks twice 
 test("flow fan-out: a loop item may be deleted and written again, declared or not, so its reader's release races", () => {
   assert.equal(refusalOf(loopItemRedeclared(false)(base())), "flow.concurrentWrite");
   assert.equal(refusalOf(loopItemRedeclared(true)(base())), "flow.concurrentWrite");
+});
+
+// A held occurrence is no subscription: a level opens a start once, but one that does not interrupt may be held for each
+// time it fired, and one write releases them all. What one release writes the other may overwrite, and an interruption its
+// writes cause may meet the other half begun, so one order committed and another failed `interrupted-before-wait`.
+test("flow fan-out: a handler that may be held twice at once is held against its own second release", () => {
+  const trigger = message({ messageRef: "M", name: text("M") });
+  const held = (interrupting: boolean, writes: boolean, parent: string | null = null) => (program: Json): Json => {
+    const [written, inner] = writer("KW", "y", "v", "K");
+    const nested = parent === null ? [] : [scope("P", "embedded"), start("PS", null, [], "P"), end("PE", "none", "P")];
+    const placed = (id: string, next: string): Json => parent === null ? flow("s", "S", "W") : flow(id, next, "W");
+    return {
+      ...model([start("S"), ...nested, activity("W", userWork(), {}, parent), end("E"),
+        scope("K", eventSubProcess(trigger, interrupting), {}, { inputs: [mapping("in", variable("missing"), "dataAssociation")] }, parent),
+        start("KS", trigger, [], "K"), ...(writes ? written : []), end("KE", "none", "K")],
+      [...(parent === null ? [placed("s", "S"), flow("w", "W", "E")] : [flow("s", "S", "P"), placed("ps", "PS"), flow("w", "W", "PE"), flow("p", "P", "E")]),
+        ...(writes ? [flow("k", "KS", "KW"), flow("kw", "KW", "KE"), ...inner] : [flow("k", "KS", "KE")])])(program),
+      variables: ["missing", "y"],
+    };
+  };
+  assert.equal(refusalOf(held(false, true)(base())), "flow.concurrentWrite", "at the root's level");
+  assert.equal(refusalOf(held(false, true, "P")(base())), "flow.concurrentWrite", "in one occurrence of a Sub-Process");
+  assert.equal(refusalOf(withOptions(held(true, true)(base()), { interruptedScopeEnd: "completed" })), null, "an interrupting one stands once");
+  assert.equal(refusalOf(held(false, false)(base())), null, "two releases that write nothing");
 });
