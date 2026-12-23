@@ -3017,6 +3017,48 @@ theorem Taken.covers {f g x : OpenItem} {vf vg : Withdrawal} (formed : WellForme
         exact .inr ⟨uncalled, _, owns, taken⟩
       · rw [onF] at hangs; cases hangs
 
+/-- What the placement of items gives the covering, at every state the lane reaches. -/
+structure Hosts (ctx : Ctx) (s : State) : Prop where
+  /-- An occurrence that carries a boundary or an arm holds no Conditional item of its own: a catch carries neither. -/
+  bare : ∀ f ∈ itemList s.openItems, ∀ x ∈ itemList s.openItems, (itemCondition? ctx x).isSome = true → ∀ o, f.attachedTo = some o →
+    x.id.occurrence ≠ o
+  /-- No occurrence carries both: an Activity carries boundaries, an Event-Based Gateway arms. -/
+  unmixed : ∀ f ∈ itemList s.openItems, ∀ g ∈ itemList s.openItems, ∀ o, withdrawal ctx f = some (.host o) → withdrawal ctx g ≠ some (.arms o)
+  /-- An occurrence owns at most one scope occurrence. -/
+  sole : ∀ o, ∀ a ∈ s.ownedBy o, ∀ b ∈ s.ownedBy o, a = b
+
+/-- **What a firing leaves.** Between two units every condition is accurate or doomed. The firing of `g`, popped, removes what
+it withdraws at once (`gone`) and no other item but its own (`stays`); then every condition left is accurate or doomed by a
+firing still queued. -/
+theorem fired_leaves {g : OpenItem} {fired : Fired} (formed : WellFormed ctx.program s) (hosts : Hosts ctx s)
+    (held : ∀ item ∈ itemList s.openItems, ∀ trigger, itemCondition? ctx item = some trigger → Accurate ctx s item trigger ∨ DoomedHere ctx s item)
+    (openG : g ∈ itemList s.openItems) (popped : ∀ signal ∈ allSignals s, signal = .fire g.id fired ∨ signal ∈ allSignals t)
+    (scopes : t.scopeMap = s.scopeMap) (owners : t.owners = s.owners) (variables : t.variables = s.variables)
+    (clock : t.logicalTimeMs = s.logicalTimeMs)
+    (gone : ∀ item ∈ itemList t.openItems, item ∈ itemList s.openItems ∧ ∀ withdraw, withdrawal ctx g = some withdraw → ¬ Taken s item withdraw)
+    (stays : ∀ item ∈ itemList s.openItems, item.id ≠ g.id → (∀ withdraw, withdrawal ctx g = some withdraw → ¬ Taken s item withdraw) →
+      t.openItems[item.id]? = some item) :
+    ∀ item ∈ itemList t.openItems, ∀ trigger, itemCondition? ctx item = some trigger → Accurate ctx t item trigger ∨ DoomedHere ctx t item := by
+  intro item inside trigger condition
+  obtain ⟨old, spared⟩ := gone item inside
+  refine (held item old trigger condition).imp (fun accurate => accurate.reads scopes variables owners clock) fun doom => ?_
+  obtain ⟨key, source, queued, f, withdraw, stored, withdraws, taken⟩ := doom
+  have named := formed.distinct.items _ _ stored
+  have openF : f ∈ itemList s.openItems := mem_itemList.mpr ⟨_, stored⟩
+  by_cases self : f.id = g.id
+  · obtain ⟨_, atG⟩ := mem_itemList.mp openG
+    obtain rfl := formed.distinct.items _ _ atG
+    rw [← named, self, atG] at stored
+    obtain rfl := Option.some.inj stored
+    exact absurd taken (spared _ withdraws)
+  have kept : ∀ vg, withdrawal ctx g = some vg → ¬ Taken s f vg := fun vg kindG struck =>
+    spared vg kindG (struck.covers formed openF openG old withdraws kindG
+      (fun o hangs => hosts.bare f openF item old (by rw [condition]; rfl) o hangs)
+      (fun o is isF => hosts.unmixed f openF g openG o (isF ▸ withdraws) (is ▸ kindG)) hosts.sole taken)
+  refine ⟨f.id, source, (popped _ (named ▸ queued)).resolve_left fun same => self ?_, f, withdraw, stays f openF self kept, withdraws,
+    taken.congr scopes owners rfl rfl rfl⟩
+  exact (Signal.fire.inj same).1
+
 end K5bAccuracy
 
 #print axioms K5bAccuracy.offer_accurate
@@ -3058,3 +3100,4 @@ end K5bAccuracy
 #print axioms K5bAccuracy.offerBeside_launched
 #print axioms K5bAccuracy.begun_upkept
 #print axioms K5bAccuracy.Taken.covers
+#print axioms K5bAccuracy.fired_leaves
