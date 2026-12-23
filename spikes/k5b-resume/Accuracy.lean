@@ -20,6 +20,8 @@ import all Kernel.State.Variables
 import all Kernel.State.Occurrence
 import all Kernel.State.Removal
 import all Kernel.Hooks
+import all Kernel.IL.Types
+import Kernel.Laws.Admission.Flow
 import all Kernel.Step.Commit
 
 /-! Trial T2: an offer to accurate Conditional items changes nothing, so two units that both offer an item commute
@@ -2277,6 +2279,136 @@ theorem journalled_reads (unit : UnitKey) (cause : Cause) (element : Option Elem
   unfold Kernel.Step.journalDraft
   exact ⟨⟨rfl, rfl, rfl, rfl, rfl, fun _ _ => rfl⟩, rfl⟩
 
+/-! ## What a begin opens on the starts of the scope occurrence it entered -/
+
+/-- What an opened subscription adds to the open items: one, at its site, on its element and in its scope occurrence. -/
+theorem openSubscription_items (keyed : KeyedBy s.openItems) (kind : OpenKind) (element : ElementId) (scope : ScopeOccurrenceId)
+    (site : ItemSite) : KeyedBy (s.openSubscription kind element scope site).1.openItems ∧
+      ∃ new : OpenItem, new.element = element ∧ new.scope = scope ∧ new.site = site ∧
+        ∀ item ∈ itemList (s.openSubscription kind element scope site).1.openItems, item = new ∨ item ∈ itemList s.openItems := by
+  have reserves := reserve_reserves s element scope site.role
+  have same := reserves.itemMap.1
+  rw [openSubscription_eq, putItem_eq]
+  dsimp only
+  rw [same]
+  refine ⟨keyedBy_insert keyed { id := ⟨_, _, _⟩, position := _, kind := _, element, scope, site }, ?_⟩
+  refine ⟨{ id := ⟨_, _, _⟩, position := _, kind := _, element, scope, site }, ?_, ?_, ?_, fun item inside => ((mem_itemList_insert keyed).mp inside).imp id (·.1)⟩ <;> rfl
+
+/-- The items of `scope` stand on the starts of `opened`, one per start, all passive. -/
+structure OnStarts (ctx : Ctx) (scope : ScopeOccurrenceId) (opened : List Element) (s : State) : Prop where
+  keyed : KeyedBy s.openItems
+  stands : ∀ item ∈ itemList s.openItems, item.scope = scope → item.passive = true ∧ ∃ child ∈ opened, StartOf ctx child item.element
+  alone : ∀ item ∈ itemList s.openItems, ∀ other ∈ itemList s.openItems, item.scope = scope → other.scope = scope →
+    other.element = item.element → other = item
+
+/-- **`openStarts` opens what `Listed` says**, in a scope occurrence without an open item whose Event Sub-Processes share no
+start Event. -/
+theorem openStarts_listed {scope : ScopeOccurrenceId} (keyed : KeyedBy s.openItems)
+    (empty : ∀ item ∈ itemList s.openItems, item.scope ≠ scope)
+    (apart : (s.childrenOf ctx.program scope).Pairwise fun first second => ∀ start, StartOf ctx first start → ¬ StartOf ctx second start)
+    (ran : openStarts ctx scope s = .ok t) : OnStarts ctx scope (s.childrenOf ctx.program scope) t := by
+  unfold openStarts at ran
+  suffices walk : ∀ (rest done : List Element) (mid : State), OnStarts ctx scope done mid →
+      (done ++ rest).Pairwise (fun first second => ∀ start, StartOf ctx first start → ¬ StartOf ctx second start) →
+      ∀ final, List.foldlM (fun state child =>
+        match child.scope?.bind fun (header, payload) => (ctx.eventStart payload).map (header.id, ·) with
+        | none => .ok state
+        | some (eventSubProcess, subscription, interrupting) =>
+          openStart ctx scope state (startEvent? ctx eventSubProcess) subscription interrupting) mid rest = (.ok final : Outcome) →
+      OnStarts ctx scope (done ++ rest) final by
+    simpa only [List.nil_append] using walk _ [] s ⟨keyed, fun item inside lies => absurd lies (empty item inside),
+      fun item inside _ _ lies => absurd lies (empty item inside)⟩ (by simpa only [List.nil_append] using apart) t ran
+  intro rest
+  induction rest with
+  | nil => intro done mid kept _ final ran; cases ran; simpa only [List.append_nil] using kept
+  | cons child rest ih =>
+    intro done mid kept apart final ran
+    rw [List.foldlM_cons] at ran
+    obtain ⟨next, first, ran⟩ := Laws.ok_bind ran
+    have grown : ∀ {after}, OnStarts ctx scope done after → OnStarts ctx scope (done ++ [child]) after := fun kept =>
+      ⟨kept.keyed, fun item inside lies =>
+        have ⟨passive, old, member, starts⟩ := kept.stands item inside lies
+        ⟨passive, old, List.mem_append_left _ member, starts⟩, kept.alone⟩
+    rw [List.append_cons] at apart ⊢
+    refine ih (done ++ [child]) next ?_ apart final ran
+    dsimp only at first
+    split at first
+    · cases first; exact grown kept
+    rename_i eventSubProcess subscription interrupting typed
+    obtain ⟨⟨header, payload⟩, isScope, started⟩ := Option.bind_eq_some_iff.mp typed
+    obtain ⟨triggered, starts, same⟩ := Option.map_eq_some_iff.mp started
+    cases same
+    unfold openStart at first
+    obtain ⟨waits, _, first⟩ := Laws.ok_bind first
+    split at first
+    · rename_i start found _
+      unfold subscribe at first
+      obtain ⟨_, _, first⟩ := Laws.ok_bind first
+      split at first
+      · cases first; exact grown kept
+      · rename_i kind _
+        cases first
+        have here : StartOf ctx child start := ⟨header, payload, _, isScope, starts, found⟩
+        obtain ⟨keyed', new, element, _, site, back⟩ := openSubscription_items kept.keyed kind start scope .start
+        have free : ∀ item ∈ itemList mid.openItems, item.scope = scope → item.element ≠ start := fun item inside lies on => by
+          obtain ⟨_, old, member, starts⟩ := kept.stands item inside lies
+          rw [List.pairwise_append] at apart
+          have split := (List.pairwise_append.mp apart.1).2.2 old member child List.mem_cons_self
+          exact split start (on ▸ starts) here
+        refine ⟨keyed', fun item inside lies => ?_, fun item inside other inside' lies lies' on => ?_⟩
+        · rcases back item inside with rfl | old
+          · exact ⟨by rw [OpenItem.passive, site]; simp, child, List.mem_append_right _ List.mem_cons_self, element ▸ here⟩
+          · exact (grown kept).stands item old lies
+        · rcases back item inside with rfl | old <;> rcases back other inside' with rfl | old'
+          · rfl
+          · exact absurd (on.trans element) (free other old' lies')
+          · exact absurd (on.symm.trans element) (free item old lies)
+          · exact kept.alone item old other old' lies lies' on
+    · cases first; exact grown kept
+    · cases first
+
+/-- What stands on the starts of `scope` as `openStarts` left it is `Listed`. -/
+theorem OnStarts.listed {scope : ScopeOccurrenceId} (on : OnStarts ctx scope (s.childrenOf ctx.program scope) s) : Listed ctx s scope :=
+  fun item inside lies _ =>
+    have ⟨passive, child⟩ := on.stands item inside lies
+    ⟨passive, child, fun other inside' element lies' _ => by rw [on.alone item inside other inside' lies lies' element]⟩
+
+/-- **The Event Sub-Processes of a scope occurrence share no start Event**, on a program whose element identifiers are unique
+(`Laws.Admission.Flow.ids_of_references`) and whose called processes list no child twice
+(`Laws.Admission.Scopes.membership_nodup`). -/
+theorem starts_apart (ids : (ctx.program.elements.map (·.header.id)).Nodup)
+    (listed : ∀ process ∈ ctx.program.processes, process.children.Nodup) (scope : ScopeOccurrenceId) :
+    (s.childrenOf ctx.program scope).Pairwise fun first second => ∀ start, StartOf ctx first start → ¬ StartOf ctx second start := by
+  have distinct : ((s.childrenOf ctx.program scope).map (·.header.id)).Nodup := by
+    rw [childrenOf_eq]
+    split
+    · rename_i _ definition _ _
+      cases found : ctx.program.processes.find? (·.definition == definition) with
+      | none => simp only [Option.map_none, Option.getD_none, List.map_nil, List.nodup_nil]
+      | some process =>
+        simp only [Option.map_some, Option.getD_some]
+        unfold Program.processChildren
+        have sub : ∀ list : List ElementId, ((list.filterMap ctx.program.element?).map (·.header.id)).Sublist list := by
+          intro list
+          induction list with
+          | nil => exact .slnil
+          | cons id rest ih =>
+            cases look : ctx.program.element? id with
+            | none => rw [List.filterMap_cons_none look]; exact ih.cons _
+            | some element =>
+              rw [List.filterMap_cons_some look, List.map_cons, Laws.IL.element?_header look]
+              exact ih.cons_cons _
+        exact (sub _).nodup (listed process (List.mem_of_find?_eq_some found))
+    · unfold Program.children
+      exact (List.filter_sublist.map _).nodup ids
+  refine (List.pairwise_map.mp distinct).imp fun {first second} differ start => ?_
+  rintro ⟨header, payload, _, isScope, _, found⟩ ⟨header', payload', _, isScope', _, found'⟩
+  obtain ⟨event, inside, named, under⟩ := Laws.Subscriptions.startEvent_under found
+  obtain ⟨event', inside', named', under'⟩ := Laws.Subscriptions.startEvent_under found'
+  obtain rfl := Laws.Admission.Flow.unique_of_nodup_map ids event inside event' inside' (named.trans named'.symm)
+  rw [under] at under'
+  exact differ (by rw [Laws.Step.scope?_header isScope, Laws.Step.scope?_header isScope']; exact Option.some.inj under')
+
 end K5bAccuracy
 
 #print axioms K5bAccuracy.offer_accurate
@@ -2307,3 +2439,6 @@ end K5bAccuracy
 #print axioms K5bAccuracy.interrupted_struck
 #print axioms K5bAccuracy.written_settles
 #print axioms K5bAccuracy.journalled_reads
+#print axioms K5bAccuracy.openStarts_listed
+#print axioms K5bAccuracy.OnStarts.listed
+#print axioms K5bAccuracy.starts_apart

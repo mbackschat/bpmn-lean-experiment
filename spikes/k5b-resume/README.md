@@ -334,8 +334,10 @@ The table is the census of every site that sets `State.variables` (2026-12-23): 
 
 **Premises of these still to discharge**, each about the running begin's own unit: `Listed`, and `EnteredFor` (the scope occurrence a begin entered lies right below its host's and is owned by the host), which the entering hooks produce. The second is already there: `Laws.Step.ScopeEntered`, in the conclusion of `HookContract.enterSubProcess` and in `Opens`. The first needs two facts besides `openStarts`' own body:
 
-- *Element identifiers are unique*, so that two Event Sub-Processes have two start Events: read off admission.
-- *A scope occurrence a begin has just entered holds no open item.* No field says so. Its one producer is `Feature.Scopes.enter` and its one reader the opening of the same begin, so the candidate is one more conjunct in what `enterSubProcess` concludes. **Not adopted**: it is a contract change and goes through the hub census first. For a called root the producer is the Call itself, for the root the initial state.
+- *Element identifiers are unique*, so that two Event Sub-Processes have two start Events: `starts_apart`, from `Laws.Admission.Flow.ids_of_references` and `Laws.Admission.Scopes.membership_nodup`. The second is new: admission let a called process list a child twice, which would have opened its start twice, although the specification already promised to refuse a repeated entry. No source reads to such a program.
+- *A scope occurrence a begin has just entered holds no open item*: `Fresh.lean`, `enterSubProcess_empty`, proved of `Feature.Scopes.enterSubProcess` from what `WellFormed` already says (every item lies in a scope occurrence that stands, and an entered one's key was never issued). **No contract change**: the lane reads it off the concrete hook, as `Kernel.Proofs.Cancellation.Registered` does, so the conjunct considered earlier is not needed. It could not have gone into `ScopeEntered`, which the behaviour also takes, after the opening. For a called root and for the root the same fact is still to be written. Measured first: 28,123 openings, all empty, and the control (the enclosing scope occurrence) is not.
+
+`openStarts_listed` then gives `Listed` after the opening.
 
 **The searches behind this were blind.** No generated shape marks anything `asyncBefore`, and the schedule oracle's command search never runs a job.
 
