@@ -405,7 +405,8 @@ def handlesOnce (reading : Reading) (program : Program) (element : Element) : Bo
 
 /-- Whether two held occurrences of `element` may stand in one occurrence of its level though no two tokens reach it: a
 compensation handler, begun once per record, unless it `handlesOnce`, or an Event Sub-Process that does not interrupt,
-begun at each firing of its start. -/
+begun at each firing of its start. A Timer that fires once leaves one, which this does not tell apart: a conservative
+restriction, since no invariant says how often a start fired. -/
 def heldAgain (reading : Reading) (program : Program) (element : Element) : Bool :=
   if handler reading element then !handlesOnce reading program element
   else ((element.scope?).bind fun (_, payload) => payload.kind.start?).isSome && !reading.interrupts element
@@ -708,7 +709,7 @@ and every other wake `pendingApart` does not exclude. A released occurrence begi
 follows what follows that arrival: a Multi-Instance body's completion, a handler's run's advance and its thrower's
 resumption (`beyond`). An Event Sub-Process that may hold keeps no start values (`State.holdWrites`): its release would
 write them beside the write's other releases, so a Condition they fire could withdraw what those still wait on. Those of
-one that does not interrupt always race its own second release (`heldAgain`); an interrupting one, which the standards
+one that does not interrupt may race its own second release (`heldAgain`); an interrupting one, which the standards
 profile refuses, is refused too, a forward-compatible restriction. -/
 def writeFanOut (reading : Reading) (program : Program) (element : Element) : Option String :=
   let resumed (written : NameSet) : List (Visit × Closure) :=

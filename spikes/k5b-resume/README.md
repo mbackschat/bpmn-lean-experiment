@@ -245,7 +245,7 @@ The external review cleared the public statements on 2026-12-23 (`8d6d70a10`) an
 - unstarted: it stands on a start of a called process whose own begin is still queued;
 - doomed: a queued firing withdraws it, no group root is queued, and that firing's batch is the one draining or the only one queued.
 
-`opening_pairs` is what a pair of units reads: where two different units are offered, no item is doomed. No premise is left beside the ones named: the walk's premises on admission are discharged in `wired_input`, and the facts of a reached state in `beside_extras`.
+`opening_pairs` is what a pair of units reads: where two different units are offered, there and wherever the closure goes from there, every item is accurate or unstarted (`Fine`). It does not say that no removal reaches the item: an accurate one may lie where a unit withdraws. Who uses it still owes that an unstarted item is offered no write, and carries accuracy to the state the offer runs in. No premise is left beside the ones named: the walk's premises on admission are discharged in `wired_input`, and the facts of a reached state in `beside_extras`.
 
 **How the place of the doomed ones is proved.** A closure is always in one of three stages (`Stage`), and each unit leads from a stage to a stage (`stages`):
 
@@ -268,19 +268,19 @@ mkdir -p .lake/k5b
 LEAN_PATH=$PWD/.lake/k5b ./scripts/lake.sh env lean spikes/k5b-resume/Stands.lean
 ```
 
-**What the shared contracts took for it** (`959c8b4ce62853026363850124ff6e5ae55acbac` to `d774a4f4842eb63d68a90be6def9c0a8821e59fd`, not merged into `k5b/stage-one`; the external review sees it first):
+**What the shared contracts took for it** (`959c8b4ce62853026363850124ff6e5ae55acbac` to `d774a4f4842eb63d68a90be6def9c0a8821e59fd`, reviewed on 2026-12-23 and passed):
 
 | Change | Why, and who owes it |
 |---|---|
 | `MultiInstance.BodyOps`: a body's own `hold` and `enterBody`, apart from what its instances do | both change what may hang on the occurrence; `hold` takes only begun occurrences, which every caller had |
-| `MultiInstanceOps.begin`, `defer`, `write` say that an instance's begin carries no values, that its element loops and that its counters are written for good | each is what its one producer does; before, a proof had to allow values no feature builds |
+| `MultiInstanceOps.begin` says that an instance's begin carries no writes and no offers, `defer` that the schedule is `declarationDepthFirst` and its element loops, `write` that the counters are written for good | each is what its one producer does; before, a proof had to allow values no feature builds |
 | `RunsTransition` says what a due item's firing may carry | the same |
-| what is a Call's frame is said wherever work is anchored or a scope occurrence entered | the caller's own value (`Laws.Flow.CalledAnchor`, `OwnsFrame`) |
-| new invariants, each proved of the registered hooks and of every reached state: no work lies in a frame (`Unframed`), held occurrences are begun (`Held`), only a looping element continues into its body (`Looped`) | `Proofs/Concurrency`; no field of `HookContract` names them |
+| what is a Call's frame is said wherever work is anchored or a scope occurrence entered | the caller's own value: `EntrySource` and `AnchoredBy` leave frames out where they apply, and `OwnsFrame` says of which kind an owned entry is, not that there is one (`Laws.Flow.CalledAnchor` is unchanged) |
+| new invariants, each proved of the registered hooks and of every reached state: no work lies in a frame, where admission leaves programs `Plain` and the IL is nested (`Unframed`), held occurrences are begun (`Held`), only a looping element's own occurrence continues into its body (`Looped`) | `Proofs/Concurrency`; no field of `HookContract` names them |
 
 Hub census against `959c8b4ce`: no State producer added, two new obligation fields (`BodyOps`), one more file that enters scope occurrences by contract, the vacuity facts changed in use alone. By hand: every retyped field's new premise is discharged by the one caller from its own value, so no feature learns of another's producers. Verdict: no hub.
 
-**Admission changed twice**, both under `orderInvariant` alone: a handler whose two held occurrences one write releases is refused (a race, landed on `tracks-c` too), and so is a handler that may be held with start values (no shipped profile loses a model). An Event Sub-Process's start copy is now admitted by admission's own verdict on both copies.
+**Admission changed twice**, both under `orderInvariant` alone: a handler whose two held occurrences one write releases is refused (a race, landed on `tracks-c` too; a one-shot Timer's handler is refused with them although it has none), and so is a handler that may be held with start values (no shipped profile loses a model). An Event Sub-Process's start copy is now admitted by admission's own verdict on both copies.
 
 **Still open from the review of S1** (the section above): nothing connects a firing queued at a reached state to the step that wrote and to `FinishDisarms`. It belongs to the footprint half.
 
