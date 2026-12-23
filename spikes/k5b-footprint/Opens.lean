@@ -34,6 +34,33 @@ structure Opening (v : UnitKey) (s : State) : Prop where
   unwaited : ∀ (key : ItemKey) index, s.issueNext ≤ index → key.occurrence.ordinal = .fresh v index → s.openItems[key]? = none
   unowning : ∀ (x : ScopeOccurrenceId) (entry : ScopeOccurrence) (o : OccurrenceId) index, s.issueNext ≤ index → s.scopeMap[x]? = some entry →
     entry.occurrence = some o → o.ordinal ≠ .fresh v index
+  unissued : ∀ index, s.issueNext ≤ index → s.issued[Issue.fresh v index]? = none
+
+/-- **A well-formed state is one of its running unit's**: an issue is made once, and every occurrence, item and owner is numbered by one. -/
+theorem Opening.of {program : Program} (formed : WellFormed program s) : Opening s.issuing s := by
+  have unissued : ∀ index, s.issueNext ≤ index → s.issued[Issue.fresh s.issuing index]? = none := fun index above => by
+    cases found : s.issued[Issue.fresh s.issuing index]? with
+    | none => rfl
+    | some slot => have := formed.issuer.below index slot found; omega
+  have unheld : ∀ (id : OccurrenceId) index, s.issueNext ≤ index → id.ordinal = .fresh s.issuing index → s.occurrenceMap[id]? = none := fun id index above named => by
+    cases found : s.occurrenceMap[id]? with
+    | none => rfl
+    | some occurrence =>
+      have keyed := formed.distinct.occurrencesKeyed _ _ found
+      have := (formed.issued.occurrences occurrence (mem_occurrenceList.mpr ⟨_, found⟩)).2.2.2 s.issuing index (by rw [keyed]; exact named)
+      rw [unissued index above] at this; cases this
+  have unborne : ∀ occurrence ∈ s.occurrences, ∀ index, s.issueNext ≤ index → occurrence.id.ordinal ≠ .fresh s.issuing index := fun occurrence member index above named => by
+    obtain ⟨id, found⟩ := mem_occurrenceList.mp member
+    have keyed := formed.distinct.occurrencesKeyed _ _ found
+    rw [unheld id index above (keyed ▸ named)] at found; cases found
+  refine ⟨rfl, unheld, fun key index above named => ?_, fun x entry o index above found owned named => ?_, unissued⟩
+  · cases found : s.openItems[key]? with
+    | none => rfl
+    | some item =>
+      obtain ⟨occurrence, member, same, -⟩ := formed.owned.itemOccurrences _ (mem_itemList.mpr ⟨_, found⟩)
+      exact absurd (by rw [same, formed.distinct.items _ _ found]; exact named) (unborne occurrence member index above)
+  · obtain ⟨occurrence, member, same, -⟩ := formed.owned.scopeOwners _ (by rw [scopes_eq]; exact mem_scopeList.mpr ⟨_, found⟩) _ owned
+    exact unborne occurrence member index above (same ▸ named)
 
 /-- The reservation `State.openSubscription` opens its item on. -/
 abbrev anchor (v : UnitKey) (n : Nat) (element : ElementId) (scope : ScopeOccurrenceId) (site : ItemSite) (released : Option FlowSource) : Occurrence :=
@@ -85,7 +112,8 @@ theorem openSubscription_opening {t : State} (at_ : Opening v t) (kind : OpenKin
   obtain ⟨_, _, _, _, shape⟩ := openSubscription_shape at_ kind element scope site released
   rw [shape]
   refine ⟨at_.issuing, fun id index above named => ?_, fun key index above named => ?_, fun x entry o index above found owned =>
-    at_.unowning x entry o index (by have : t.issueNext + 4 ≤ index := above; omega) found owned⟩
+    at_.unowning x entry o index (by have : t.issueNext + 4 ≤ index := above; omega) found owned,
+    fun index above => ?_⟩
   · have above : t.issueNext + 4 ≤ index := above
     have other : (⟨scope, element, .fresh v t.issueNext⟩ : OccurrenceId) ≠ id := fun same => by
       subst same; have := (Issue.fresh.inj named).2; omega
@@ -96,6 +124,13 @@ theorem openSubscription_opening {t : State} (at_ : Opening v t) (kind : OpenKin
       subst same; have := (Issue.fresh.inj named).2; omega
     simp only [Std.ExtTreeMap.getElem?_insert, Std.compare_eq_iff_eq, other, ite_false]
     exact at_.unwaited key index (by omega) named
+  · have above : t.issueNext + 4 ≤ index := above
+    have other : ∀ k, k < 4 → (Issue.fresh v (t.issueNext + k)) ≠ .fresh v index := fun k small same => by
+      have := (Issue.fresh.inj same).2; omega
+    have zero := other 0 (by omega)
+    rw [Nat.add_zero] at zero
+    simp only [Std.ExtTreeMap.getElem?_insert, Std.compare_eq_iff_eq, zero, other 1 (by omega), other 2 (by omega), other 3 (by omega), ite_false]
+    exact at_.unissued index (by omega)
 
 /-- What the step reads: the unit's own cells, the place it opens in and the index of the host it hangs on. -/
 inductive SubscribeReads (v : UnitKey) (scope : ScopeOccurrenceId) (site : ItemSite) (s : State) : Cell → Prop where
@@ -195,13 +230,16 @@ structure Still (s t : State) : Prop where
   /-- An occurrence some scope occurrence belongs to keeps its record. -/
   owning : ∀ (x : ScopeOccurrenceId) (entry : ScopeOccurrence) (o : OccurrenceId), s.scopeMap[x]? = some entry → entry.occurrence = some o →
     t.occurrenceMap[o]? = s.occurrenceMap[o]?
+  /-- What was issued stays issued. -/
+  issued : ∀ (issue : Issue) slot, s.issued[issue]? = some slot → t.issued[issue]? = some slot
 
-theorem Still.refl (s : State) : Still s s := ⟨rfl, rfl, rfl, rfl, rfl, rfl, fun _ _ _ _ _ => rfl⟩
+theorem Still.refl (s : State) : Still s s := ⟨rfl, rfl, rfl, rfl, rfl, rfl, fun _ _ _ _ _ => rfl, fun _ _ => id⟩
 
 theorem Still.trans {s t u : State} (one : Still s t) (two : Still t u) : Still s u :=
   ⟨two.scopes.trans one.scopes, two.variables.trans one.variables, two.slots.trans one.slots, two.clock.trans one.clock,
     two.instanceId.trans one.instanceId, two.owners.trans one.owners, fun x entry o found owned =>
-      (two.owning x entry o (one.scopes ▸ found) owned).trans (one.owning x entry o found owned)⟩
+      (two.owning x entry o (one.scopes ▸ found) owned).trans (one.owning x entry o found owned),
+    fun issue slot found => two.issued issue slot (one.issued issue slot found)⟩
 
 theorem Still.placed {s t : State} (still : Still s t) {scope : ScopeOccurrenceId} {c : Cell} (placed : Placed t scope c) : Placed s scope c :=
   placed.congr still.scopes fun x entry o owner found owned stands => (still.owning x entry o found owned) ▸ stands
@@ -210,10 +248,16 @@ theorem openSubscription_still {t : State} (at_ : Opening v t) (kind : OpenKind)
     (site : ItemSite) (released : Option FlowSource) : Still t (t.openSubscription kind element scope site released).1 := by
   obtain ⟨_, _, _, _, shape⟩ := openSubscription_shape at_ kind element scope site released
   rw [shape]
-  refine ⟨rfl, rfl, rfl, rfl, rfl, rfl, fun x entry o found owned => ?_⟩
-  have other : (⟨scope, element, .fresh v t.issueNext⟩ : OccurrenceId) ≠ o := fun same => by
-    subst same; exact at_.unowning x entry _ _ (Nat.le_refl _) found owned rfl
-  simp only [Std.ExtTreeMap.getElem?_insert, Std.compare_eq_iff_eq, other, ite_false]
+  refine ⟨rfl, rfl, rfl, rfl, rfl, rfl, fun x entry o found owned => ?_, fun issue slot found => ?_⟩
+  · have other : (⟨scope, element, .fresh v t.issueNext⟩ : OccurrenceId) ≠ o := fun same => by
+      subst same; exact at_.unowning x entry _ _ (Nat.le_refl _) found owned rfl
+    simp only [Std.ExtTreeMap.getElem?_insert, Std.compare_eq_iff_eq, other, ite_false]
+  · have other : ∀ k, (Issue.fresh v (t.issueNext + k)) ≠ issue := fun k same => by
+      subst same; rw [at_.unissued _ (by omega)] at found; cases found
+    have zero := other 0
+    rw [Nat.add_zero] at zero
+    simp only [Std.ExtTreeMap.getElem?_insert, Std.compare_eq_iff_eq, zero, other, ite_false]
+    exact found
 
 /-- What an opening waits for, if it opens anything, and the source its anchor keeps. -/
 abbrev Pick := State → Except Failure (Option (OpenKind × Option FlowSource))
@@ -233,7 +277,7 @@ def Opened.step (one : Opened) (t : State) : Outcome :=
 
 /-- From a state of `Site`, what it picks it reads in `R`, and no opening changes it. -/
 structure Opened.Seen (Site : State → Prop) (R : Cell → Prop) (one : Opened) : Prop where
-  alike : ∀ s s', Site s → (∀ c, R c → c.Agree s s') → one.pick s' = one.pick s
+  alike : ∀ s s', Site s → Site s' → (∀ c, R c → c.Agree s s') → one.pick s' = one.pick s
   still : ∀ s t, Site s → Still s t → one.pick t = one.pick s
 
 /-- What a run of openings reads: what each picks by, the place it stands in, and the index of each host. -/
@@ -250,10 +294,11 @@ theorem run_covers {R : Cell → Prop} {run : List Opened} (c : Cell) (writes : 
   obtain ⟨one, inside, _, _, _, writes⟩ := writes
   exact .opens inside (subscribe_covers c writes keyed)
 
-theorem step_runs {Site : State → Prop} {R : Cell → Prop} {one : Opened} (seen : one.Seen Site R) {t : State} (at_ : Opening v t) (site : Site t) :
-    Runs (Opening v) (lift (one.step)) ⟨RunReads v R [one] t, RunWrites v [one] t⟩ t := by
-  refine ⟨fun t' at' agree u a ran => ?_, fun t' at' agree e ran => ?_⟩
-  · have same := seen.alike t t' site fun c reads => agree c (.picks reads)
+theorem step_runs {Site : State → Prop} {R : Cell → Prop} {one : Opened} (seen : one.Seen Site R) (opens : ∀ s, Site s → Opening v s) {t : State} (site : Site t) :
+    Runs Site (lift (one.step)) ⟨RunReads v R [one] t, RunWrites v [one] t⟩ t := by
+  have at_ := opens t site
+  refine ⟨fun t' site' agree u a ran => ?_, fun t' site' agree e ran => ?_⟩
+  · have same := seen.alike t t' site site' fun c reads => agree c (.picks reads)
     rw [lift_ok, Opened.step] at ran
     cases picked : one.pick t with
     | error => rw [picked] at ran; cases ran
@@ -269,7 +314,7 @@ theorem step_runs {Site : State → Prop} {R : Cell → Prop} {one : Opened} (se
       | some made =>
         obtain ⟨kind, released⟩ := made
         cases ran
-        obtain ⟨u', ran', cells⟩ := openSubscription_local kind one.element one.scope one.site released at_ t' at'
+        obtain ⟨u', ran', cells⟩ := openSubscription_local kind one.element one.scope one.site released at_ t' (opens t' site')
           (fun c reads => agree c (.opens (List.mem_singleton.mpr rfl) reads)) _ _ rfl
         refine ⟨u', ?_, fun c => ⟨fun writes => ?_, fun other => (cells c).2 fun writes =>
           other ⟨one, List.mem_singleton.mpr rfl, kind, released, picked, writes⟩⟩⟩
@@ -279,7 +324,7 @@ theorem step_runs {Site : State → Prop} {R : Cell → Prop} {one : Opened} (se
           cases List.mem_singleton.mp inside
           rw [picked] at chosen; cases chosen
           exact (cells c).1 writes
-  · have same := seen.alike t t' site fun c reads => agree c (.picks reads)
+  · have same := seen.alike t t' site site' fun c reads => agree c (.picks reads)
     refine ⟨e, ?_⟩
     unfold lift Opened.step at ran ⊢
     rw [same]
@@ -314,15 +359,16 @@ theorem openAll_keeps : ∀ {run : List Opened} {t u : State}, Opening v t → o
       exact ⟨at'', still.trans still'⟩
 
 /-- **A run of openings is local, in success and in failure**, whatever each picks. -/
-theorem openAll_runs {Site : State → Prop} {R : Cell → Prop} (keeps : ∀ s t, Site s → Opening v t → Still s t → Site t) :
-    ∀ {run : List Opened} {t : State}, (∀ one ∈ run, one.Seen Site R) → Opening v t → Site t →
-    Runs (Opening v) (lift (openAll run)) ⟨RunReads v R run t, RunWrites v run t⟩ t
-  | [], t, _, at_, _ => by
+theorem openAll_runs {Site : State → Prop} {R : Cell → Prop} (opens : ∀ s, Site s → Opening v s) (keeps : ∀ s t, Site s → Opening v t → Still s t → Site t) :
+    ∀ {run : List Opened} {t : State}, (∀ one ∈ run, one.Seen Site R) → Site t →
+    Runs Site (lift (openAll run)) ⟨RunReads v R run t, RunWrites v run t⟩ t
+  | [], t, _, _ => by
     refine ⟨fun t' at' agree u a ran => ?_, fun _ _ _ e ran => by cases ran⟩
     rw [lift_ok] at ran; cases ran
     exact ⟨t', rfl, fun c => ⟨fun writes => (by obtain ⟨_, inside, _⟩ := writes; cases inside), fun _ => ⟨.refl c _, .refl c _⟩⟩⟩
-  | one :: rest, t, seen, at_, site => by
-    have first := (step_runs (seen one (.head _)) at_ site).widen (G := ⟨RunReads v R (one :: rest) t, RunWrites v (one :: rest) t⟩)
+  | one :: rest, t, seen, site => by
+    have at_ := opens t site
+    have first := (step_runs (seen one (.head _)) opens site).widen (G := ⟨RunReads v R (one :: rest) t, RunWrites v (one :: rest) t⟩)
       (fun c reads => by
         cases reads with
         | picks reads => exact .picks reads
@@ -332,10 +378,10 @@ theorem openAll_runs {Site : State → Prop} {R : Cell → Prop} (keeps : ∀ s 
         cases List.mem_singleton.mp inside
         exact ⟨one, .head _, found⟩)
       run_covers
-    refine (Runs.next (Then := Opening v) (g := fun _ => lift (openAll rest)) run_covers first at_ (fun mid _ ran => ?_)
-      fun s' mid _ at' _ ran => (step_keeps at' (lift_ok.mp ran)).1).map id fun u => ?_
+    refine (Runs.next (Then := Site) (g := fun _ => lift (openAll rest)) run_covers first site (fun mid _ ran => ?_)
+      fun s' mid _ site' _ ran => (step_keeps (opens s' site') (lift_ok.mp ran)).elim (keeps s' mid site')).map id fun u => ?_
     · obtain ⟨at', still⟩ := step_keeps at_ (lift_ok.mp ran)
-      refine (openAll_runs keeps (fun other inside => seen other (.tail _ inside)) at' (keeps _ _ site at' still)).widen (fun c reads => ?_) (fun c writes => ?_) run_covers
+      refine (openAll_runs opens keeps (fun other inside => seen other (.tail _ inside)) (keeps _ _ site at' still)).widen (fun c reads => ?_) (fun c writes => ?_) run_covers
       · cases reads with
         | picks reads => exact .picks reads
         | opens inside reads =>
@@ -355,3 +401,4 @@ theorem openAll_runs {Site : State → Prop} {R : Cell → Prop} (keeps : ∀ s 
 end K5bOpens
 
 #print axioms K5bOpens.openAll_runs
+#print axioms K5bOpens.Opening.of

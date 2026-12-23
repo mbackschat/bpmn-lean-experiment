@@ -431,7 +431,7 @@ theorem hostRun_steady (wired : Wired ctx) {host : Occurrence} {boundaries : Boo
       simp only [has] at inside
       obtain ⟨boundary, within, rfl⟩ := List.mem_map.mp inside
       have covers : ∀ name, Laws.IL.Holds (armingReads boundary.subscription.trigger) name → armingNames ctx owner name := fun name held => ⟨_, .boundary has within, held⟩
-      refine ⟨⟨fun s s' site agree => waitPick_alike ?_, fun s t site still => waitPick_alike ?_⟩, rfl, fun id at_ => ⟨rfl, (Option.some.inj at_).symm⟩⟩
+      refine ⟨⟨fun s s' site _ agree => waitPick_alike ?_, fun s t site still => waitPick_alike ?_⟩, rfl, fun id at_ => ⟨rfl, (Option.some.inj at_).symm⟩⟩
       · obtain ⟨same, inner⟩ := ownScope_framed (own rfl) (site.framing rfl) fun c owned => agree c (.own owned)
         simp only [boundaryArming, same, K5bPriced.unpriced wired.stage.admitted]
         exact armed_alike wired inner (.inl rfl) covers agree
@@ -443,7 +443,7 @@ theorem hostRun_steady (wired : Wired ctx) {host : Occurrence} {boundaries : Boo
       have gate := waits rfl has
       unfold armOne
       cases arm : armOf ctx flow with
-      | none => exact ⟨⟨fun _ _ _ _ => rfl, fun _ _ _ _ => rfl⟩, rfl, fun id at_ => ⟨rfl, (Option.some.inj at_).symm⟩⟩
+      | none => exact ⟨⟨fun _ _ _ _ _ => rfl, fun _ _ _ _ => rfl⟩, rfl, fun id at_ => ⟨rfl, (Option.some.inj at_).symm⟩⟩
       | some found =>
         obtain ⟨element, subscription⟩ := found
         dsimp only
@@ -456,7 +456,7 @@ theorem hostRun_steady (wired : Wired ctx) {host : Occurrence} {boundaries : Boo
           cases same
           have out' : flow ∈ owner.outgoing := by cases owner <;> simp_all [Element.gateway?, Element.outgoing]
           exact ⟨_, .arm gate out' ⟨to, targeted, located⟩ evented catches, held⟩
-        refine ⟨⟨fun s s' site agree => waitPick_alike ?_, fun s t site still => waitPick_alike ?_⟩, rfl, fun id at_ => ⟨rfl, (Option.some.inj at_).symm⟩⟩
+        refine ⟨⟨fun s s' site _ agree => waitPick_alike ?_, fun s t site still => waitPick_alike ?_⟩, rfl, fun id at_ => ⟨rfl, (Option.some.inj at_).symm⟩⟩
         · simp only [armArming, K5bPriced.unpriced wired.stage.admitted]
           exact armed_alike wired (.inl rfl) (.inl rfl) covers agree
         · simp only [armArming, still_eval still]
@@ -496,10 +496,10 @@ theorem startsRun_steady (wired : Wired ctx) {host : Occurrence} {boundaries : B
   unfold startOne
   cases startEvent? ctx header.id with
   | none =>
-    refine ⟨⟨fun s s' site agree => ?_, fun s t site kept => ?_⟩, rfl, rfl⟩
+    refine ⟨⟨fun s s' site _ agree => ?_, fun s t site kept => ?_⟩, rfl, rfl⟩
     · dsimp only; rw [alike none s s' site agree]
     · dsimp only; rw [still none s t site kept]
-  | some first => exact ⟨⟨fun s s' site agree => waitPick_alike (alike _ s s' site agree), fun s t site kept => waitPick_alike (still _ s t site kept)⟩, rfl, rfl⟩
+  | some first => exact ⟨⟨fun s s' site _ agree => waitPick_alike (alike _ s s' site agree), fun s t site kept => waitPick_alike (still _ s t site kept)⟩, rfl, rfl⟩
 
 /-! ## The hook -/
 
@@ -573,7 +573,7 @@ theorem openBegun_held (wired : Wired ctx) (formed : WellFormed ctx.program s) {
         obtain ⟨seen, rfl, rest⟩ := startsRun_steady wired (opensLevel rfl) one inside
         exact ⟨seen, .inr ⟨rfl, rest⟩⟩
   refine ⟨?_, fun effect covers recorded => run_told covers ?_ ?_ ?_ ?_, fun bounded unit chain walked => opening_sound wired walked⟩
-  · exact (openAll_runs (fun _ _ at_ mid still => at_.still mid still) (fun one inside => (steady one inside).1) site.opening site).on site (fun _ at_ => at_.opening)
+  · exact (openAll_runs (fun _ at_ => at_.opening) (fun _ _ at_ mid still => at_.still mid still) (fun one inside => (steady one inside).1) site).on site (fun _ at_ => at_)
       fun u at_ => by unfold lift; rw [← openBegun_run at_]; rfl
   · intro one inside
     rcases List.mem_append.mp inside with inside | inside
