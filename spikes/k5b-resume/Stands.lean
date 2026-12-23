@@ -13,6 +13,8 @@ import all Kernel.Step.Release
 import all Kernel.Hooks
 import all Kernel.State
 import all Kernel.State.Wait
+import all Kernel.State.Items
+import all Kernel.State.MultiInstanceRun
 import all Kernel.IL.Types
 import all Kernel.Feature.Subscriptions.Delivery
 import all Kernel.Feature.Flow
@@ -638,5 +640,179 @@ theorem valued_or_laden {hooks : Hooks} {subscriptions : Feature.Subscriptions.S
           | some id => exact .cancels after id _
         · cases ran
           exact .begins after _
+
+/-! ## The unit that fires a condition -/
+
+/-- An item on a condition waits on its element's own counter. -/
+theorem conditional_role {g : OpenItem} {p : State} (formed : WellFormed ctx.program p) (openG : g ∈ itemList p.openItems)
+    (kind : g.kind.view.conditional.isSome = true) : g.site.role = .element := by
+  have fits := (formed.sited g openG).2.2.2
+  have jobbed : ∀ job, g.kind = .job job → False := fun job is => by rw [is, job_plain] at kind; cases kind
+  unfold SiteFits at fits
+  cases site : g.site <;> rw [site] at fits <;> dsimp only at fits
+  case job => obtain ⟨job, is, -⟩ := fits; exact (jobbed job is).elim
+  case delivery => obtain ⟨job, is, -⟩ := fits; exact (jobbed job is).elim
+  case timeout =>
+    obtain ⟨⟨timer, is⟩, -⟩ := fits
+    rw [is] at kind; cases open_ : timer.incidentOpen <;> simp [OpenKind.view, open_] at kind
+  all_goals rfl
+
+/-- **What a condition's firing leaves**: tame signals behind the running batch, and its own occurrence in no loop. -/
+theorem fired_adds {hooks : Hooks} {subscriptions : Feature.Subscriptions.SubscriptionsHooks} {work : Feature.Work.WorkHooks} {propagation : Feature.Propagation.PropagationHooks}
+    (signals : Signals ctx hooks subscriptions work propagation) (admits : Admits ctx) {g : OpenItem} {write : Option WriteEvent} {p : State}
+    (formed : WellFormed ctx.program p) (loops : Proofs.Concurrency.Looped.OfLoops ctx.program p) (openG : g ∈ itemList p.openItems)
+    (kind : g.kind.view.conditional.isSome = true) (ran : Step.fireItem hooks ctx g (.condition write) p = .ok t) :
+    Adds (Tame g) p t ∧ (∀ o ∈ t.occurrences, o.id = g.id.occurrence → ∀ body, o.continuation ≠ .multiInstance body) ∧
+      Loopless ctx g.id.occurrence.element ∧ (∀ id, g.site = .arm id → Loopless ctx id.element) ∧
+      ∀ id, g.site = .arm id → ∃ before leave writes rule, t.batchSignals = before ++ [.complete g.id.occurrence leave writes rule] := by
+  obtain ⟨inactive, triggered⟩ := fired_inactive signals.activities kind ran
+  obtain ⟨own, arms⟩ := fired_loopless admits formed openG kind inactive
+  rw [signals.trigger] at triggered
+  obtain ⟨anchor, anchored, named, element, -⟩ := formed.owned.itemOccurrences g openG
+  have same : g.id.occurrence.element = g.element := by rw [← named, formed.owned.occurrenceElements anchor anchored, element]
+  have adds : Adds (Tame g) p t := by
+    rcases trigger_left (stands_flow signals.flow) admits.unbound formed openG (signals.valued (.inl ⟨write, rfl⟩)) triggered with ⟨q, queued, fires⟩ | ⟨scheduled, -⟩
+    · rcases queued with rfl | ⟨_, _, _, -, rfl⟩
+      · exact fires.adds
+      · exact (Adds.signal p ⟨nofun, nofun⟩).trans fires.adds
+    · cases scheduled
+  refine ⟨adds, fun o inside is body => ?_, same ▸ own, arms, fun id site => arm_last site triggered⟩
+  rcases adds.roled o inside with ⟨old, stood, id, -, continued⟩ | flows
+  · rw [← continued]
+    have role : old.role = .element := (formed.itemRoles g openG old stood (id.trans is)).trans (conditional_role formed openG kind)
+    refine loops.unlooped stood role ?_ body
+    rw [← formed.owned.occurrenceElements old stood, id, is, same]
+    exact own.unlooped
+  · exact flows body
+
+/-- A body stands on an element with an envelope, so a loopless one is no running loop's. -/
+theorem Loopless.unmapped {id : OccurrenceId} (loopless : Loopless ctx id.element) (framed : Proofs.MultiInstance.Framed ctx.program s) :
+    (s.slots.multiInstanceMap[id]?).isSome = false := by
+  cases found : s.slots.multiInstanceMap[id]? with
+  | none => rfl
+  | some record =>
+    obtain ⟨body, stands, named, -, role⟩ := (framed.2.framed (record.asRun id) (by
+      rw [multiInstances_eq, mem_multiInstanceList, run_occurrence, found, run_eq]
+      simp only [MultiInstanceRun.asRecord])).owned.body
+    have looped := framed.1.bodyRoles body stands role
+    rw [← framed.1.owned.occurrenceElements body stands, named, run_occurrence, loopless.unlooped] at looped
+    cases looped
+
+/-- What a unit leaves queued where nothing it queued ends a body: what stood queued, and its own batch, each signal under its place. -/
+structure Behaved (unit : UnitKey) (sigs : List Signal) (s t : State) : Prop where
+  old : ∀ {key signal}, t.queuedSignals[key]? = some signal →
+    s.queuedSignals[key]? = some signal ∨ ∃ index, key = unit.signalUnit index ∧ sigs[index]? = some signal
+  kept : ∀ {key signal}, s.queuedSignals[key]? = some signal → (∀ index, key ≠ unit.signalUnit index) → t.queuedSignals[key]? = some signal
+
+theorem Concluded.behaved {unit : UnitKey} {mid after : State} {fired releases : List Signal} {grouped : Nat → Option UnitKey}
+    (concluded : Concluded unit mid after fired releases grouped) (keyed : mid.queuedSignals = s.queuedSignals)
+    (none_ : ∀ index, grouped index = none) : Behaved unit (mid.batchSignals ++ fired ++ releases) s after := by
+  have place : ∀ index, signalPlace grouped index = index := fun index => by
+    induction index with
+    | zero => rfl
+    | succ index next => rw [signalPlace, next, none_]; rfl
+  have key : batchKey unit grouped = unit.signalUnit := funext fun index => by rw [batchKey_none (none_ index), place]
+  have queue := concluded.queue
+  rw [key, keyed] at queue
+  refine ⟨fun {at_ signal} found => ?_, fun {at_ signal} found apart => ?_⟩
+  · rw [queue] at found
+    rcases foldl_insert_getElem? _ _ _ _ _ found with ⟨index, is, inside⟩ | old
+    · exact .inr ⟨index, is, (List.mem_zipIdx_iff_getElem?.mp inside)⟩
+    · exact .inl old
+  · rw [queue]
+    exact Proofs.Compensation.foldl_insert_keeps _ _ _ _ _ found fun entry _ same => apart entry.2 same.symm
+
+section Unit
+
+variable {base : Program → State → Prop} {pick : Laws.Step.Pick}
+  {work : Feature.Work.WorkHooks} {subscriptions : Feature.Subscriptions.SubscriptionsHooks} {propagation : Feature.Propagation.PropagationHooks}
+  {settledAt : State → OccurrenceId → Prop} (lane : Lane ctx base pick Registry.hooks Proofs.Step.registeredWrites work subscriptions propagation settledAt)
+
+include lane
+
+/-- **What the unit that fires a condition leaves queued**: what else stood queued, and its own batch under its own places. -/
+theorem fired_behaves (ends : Concludes Registry.hooks Proofs.Step.registeredWrites ctx) (pipeline : Laws.Step.PipelineKeeps Registry.hooks base)
+    {unit : UnitKey} {start after : State} (entered : base ctx.program { s with issuing := unit, issueNext := 0 })
+    (framed : Laws.Step.Framed WellFormed start ctx.program { s with issuing := unit, issueNext := 0 })
+    (loops : Proofs.Concurrency.Looped.OfLoops ctx.program s) (instances : Proofs.MultiInstance.Framed ctx.program { s with issuing := unit, issueNext := 0 })
+    (empty : s.batchSignals = [])
+    {key : ItemKey} {write : Option WriteEvent} (picked : pick.TakesSignal s.queuedSignals unit (.fire key (.condition write)))
+    {cause : Cause} {element : Option ElementId} {owner : ScopeOccurrenceId}
+    (ran : Step.microStep Registry.hooks ctx unit cause element owner (Step.dispatchSignal Registry.hooks ctx (.fire key (.condition write)))
+      { s with queuedSignals := s.queuedSignals.erase unit } = .ok after) :
+    ∃ sigs, Behaved unit sigs { s with queuedSignals := s.queuedSignals.erase unit } after := by
+  obtain ⟨-, -, next, mid, dispatched, absorbed, concluded⟩ := Laws.Step.microStep_ok ran
+  have facts := Proofs.State.stateFacts
+  obtain ⟨p, is⟩ : ∃ p, p = { s with queuedSignals := s.queuedSignals.erase unit, issuing := unit, issueNext := 0 } := ⟨_, rfl⟩
+  have basedP : base ctx.program p := is ▸ lane.phases.unqueue _ _ _ rfl entered
+  have formedP := lane.implies _ _ basedP
+  have basedN := Laws.Step.signal_keeps lane.contract lane.phases facts pipeline entered rfl picked dispatched
+  have framedN := Laws.Step.signal_keeps (pick := .free) (ends.framing.contract _) (ends.framing.body _) facts (ends.framing.pipeline _) framed rfl picked.queued dispatched
+  have framedM := Laws.Step.absorb_keeps (ends.framing.body _) (ends.framing.pipeline _) framedN absorbed
+  have phases := Proofs.MultiInstance.framed_phases.toBodyPhases
+  have pipe := Laws.Step.complete_keeps Proofs.MultiInstance.framed_contract phases (Proofs.MultiInstance.runsFramed_pipelinePhases Proofs.Step.pipelinePhases) facts
+  have instancesN := Laws.Step.signal_keeps (pick := .free) Proofs.MultiInstance.framed_contract phases facts pipe instances rfl picked.queued dispatched
+  have instancesM := Laws.Step.absorb_keeps phases pipe instancesN absorbed
+  have loopsP : Proofs.Concurrency.Looped.OfLoops ctx.program p := loops.shrink (by rw [is]; exact fun _ inside => inside)
+    (by rw [is]; exact allSignals_unqueue (s := s)) (by rw [is]; exact fun _ inside => inside)
+  have emptyP : p.batchSignals = [] := by rw [is]; exact empty
+  have absorbs : ∀ u, (∀ id leave writes rule, u.batchSignals ≠ [.complete id leave writes rule]) → Step.absorb Registry.hooks ctx s.batchSignals.length u = .ok mid → mid = u := by
+    intro u sole ran
+    rcases Laws.Step.absorb_ok ran with rfl | ⟨id, leave, writes, rule, only, -⟩
+    · rfl
+    · rw [empty] at only; exact (sole _ _ _ _ only).elim
+  have adds : Adds (fun signal => (∀ id leave writes rule, signal = .complete id leave writes rule → Loopless ctx id.element) ∧
+      ∀ scope trigger ordinal, signal ≠ .compensationReady scope trigger ordinal) p mid := by
+    rcases fire_ran dispatched with ⟨g, stored, fires⟩ | ⟨-, same⟩
+    · have openG : g ∈ itemList p.openItems := by rw [is]; exact mem_itemList.mpr ⟨_, stored⟩
+      obtain rfl := (lane.implies _ _ entered).distinct.items _ _ stored
+      have kind : g.kind.view.conditional.isSome = true :=
+        ((lane.implies _ _ entered).queue.fires _ _ (mem_allSignals_of picked.queued)).1.2 g (mem_itemList.mpr ⟨_, stored⟩) rfl
+      obtain ⟨adds, own, loopless, arms, last⟩ := fired_adds lane.signals lane.admits formedP loopsP openG kind (by rw [is]; exact fires)
+      have all := absorb_adds lane basedN adds (fun id leave writes rule sole o inside named => ?_) (by rw [emptyP, ← empty]; exact absorbed)
+      · refine all.imp fun signal tame => ⟨fun id leave writes rule same => ?_, tame.2⟩
+        rcases tame.1 _ _ _ _ same with rfl | site
+        · exact loopless
+        · exact arms id site
+      · rw [emptyP] at sole
+        change next.batchSignals = _ at sole
+        have ownId : id = g.id.occurrence := by
+          obtain ⟨more, made, holds⟩ := adds.batch
+          rw [emptyP, List.nil_append] at made
+          rcases (holds (.complete id leave writes rule) (by rw [← made, sole]; exact List.mem_singleton_self _)).1 _ _ _ _ rfl with same | site
+          · exact same
+          · obtain ⟨before, _, _, _, ending⟩ := last id site
+            rw [sole] at ending
+            have := congrArg List.getLast? ending
+            rw [List.getLast?_append] at this
+            simp only [List.getLast?_singleton, Option.some_or, Option.some.injEq, Signal.complete.injEq] at this
+            exact this.1
+        exact own o inside (named.trans ownId)
+    · subst same
+      have := absorbs _ (fun _ _ _ _ sole => by rw [empty] at sole; cases sole) absorbed
+      rw [this, is]; exact .none rfl rfl
+  obtain ⟨fired, releases, grouped, made⟩ := conclude_queues ends lane.signals.written framedM concluded
+  refine ⟨_, made.behaved (adds.keyed.trans (by rw [is])) fun index => ?_⟩
+  cases found : grouped index with
+  | none => rfl
+  | some root =>
+    exfalso
+    have among : ∀ signal, (mid.batchSignals ++ fired ++ releases)[index]? = some signal → signal ∈ mid.batchSignals ∨ Shot signal ∨ ∃ id, signal = .release id := fun signal at_ => by
+      rcases List.mem_append.mp (List.mem_of_getElem? at_) with inside | released
+      · exact (List.mem_append.mp inside).imp_right fun shot => .inl (made.shots _ shot)
+      · exact .inr (.inr (made.held _ released))
+    obtain ⟨more, batch, tame⟩ := adds.batch
+    rw [emptyP, List.nil_append] at batch
+    rcases made.roots _ _ found with ⟨id, leave, writes, rule, at_, mapped⟩ | ⟨scope, trigger, ordinal, at_⟩
+    · rcases among _ at_ with inside | ⟨_, _, same⟩ | ⟨_, same⟩
+      · rw [((tame _ (batch ▸ inside)).1 _ _ _ _ rfl).unmapped instancesM] at mapped; cases mapped
+      · cases same
+      · cases same
+    · rcases among _ at_ with inside | ⟨_, _, same⟩ | ⟨_, same⟩
+      · exact (tame _ (batch ▸ inside)).2 _ _ _ rfl
+      · cases same
+      · cases same
+
+end Unit
 
 end K5bStands
