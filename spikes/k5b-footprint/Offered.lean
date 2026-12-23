@@ -1,0 +1,666 @@
+module
+
+public import Offer
+public import Contests
+import all Kernel.State
+import all Kernel.State.Busy
+import all Kernel.State.Items
+import all Kernel.State.Tree
+import all Kernel.Feature.Subscriptions.Conditions
+import all Kernel.Laws.IL.Reads
+
+/-! Scratch (K5b Q3, second half): the footprint of a whole offer, told once from the state the offer starts in. Of the
+open items an offer touches only those whose condition reads a name of the batch (`wakes`); it evaluates them, records what
+they read, resolves the contests of those that fire and queues the firings. `offer_mixed` lets the others be left out where
+each of them is accurate or lies out of the writes' reach (`Readied`). -/
+
+@[expose] public section
+
+namespace K5bOffered
+
+open Kernel Kernel.Proofs.Concurrency.Equal Kernel.Feature.Subscriptions K5bQ3.Offer K5bContests
+open Kernel.Laws.State hiding ordered
+open Kernel.Laws.Hooks (Declared)
+
+local instance : K5bAccuracy.Waits := .all
+
+variable {ctx : Ctx} {program : Program} {names : List String} {s s' t : State}
+
+/-! ## A step that is local and fails alike -/
+
+/-- `f` from `s` reads and writes within `F`, and fails from every state that agrees with `s` there. -/
+structure Runs {α : Type} (Holds : State → Prop) (f : State → Except Failure (State × α)) (F : Kernel.Proofs.Concurrency.Equal.Footprint) (s : State) : Prop where
+  located : LocalAt Holds f F s
+  fails : FailsAt Holds f F s
+
+theorem Runs.widen {α : Type} {Holds : State → Prop} {f : State → Except Failure (State × α)} {F G : Kernel.Proofs.Concurrency.Equal.Footprint}
+    (runs : Runs Holds f F s) (reads : ∀ c, F.reads c → G.reads c) (writes : ∀ c, F.writes c → G.writes c)
+    (covers : ∀ c, G.writes c → ¬ c.Scan → G.reads c) : Runs Holds f G s :=
+  ⟨runs.located.widen reads writes fun c written keyed => .inr (covers c written keyed),
+    fun s' holds agree => runs.fails s' holds fun c inside => agree c (reads c inside)⟩
+
+theorem Runs.next {α β : Type} {Holds Then : State → Prop} {f : State → Except Failure (State × α)}
+    {g : α → State → Except Failure (State × β)} {F : Kernel.Proofs.Concurrency.Equal.Footprint} (covers : ∀ c, F.writes c → ¬ c.Scan → F.reads c)
+    (one : Runs Holds f F s) (holds : Holds s) (two : ∀ t a, f s = .ok (t, a) → Runs Then (g a) F t)
+    (keeps : ∀ s' t a, Holds s' → (∀ c, F.reads c → c.Agree s s') → f s' = .ok (t, a) → Then t) : Runs Holds (andThen f g) F s where
+  located := one.located.next covers holds (fun t a ran => (two t a ran).located) keeps
+  fails := fun s' held agree =>
+    FailsAt.bind' (G := fun _ _ => F) one.located one.fails (fun t a ran => (two t a ran).fails) keeps s' held fun c reads => by
+      refine agree c (reads.elim id fun later => ?_)
+      have := later.2
+      unfold after at this
+      split at this
+      · exact this
+      · cases this
+
+/-! ## The items a batch wakes -/
+
+/-- Whether the item's condition reads one of the names. -/
+def wakes (ctx : Ctx) (names : List String) (item : OpenItem) : Bool :=
+  (itemCondition? ctx item).any fun trigger => names.any fun name =>
+    (expressionReads trigger.condition).all || (expressionReads trigger.condition).names.contains name
+
+theorem wakes_iff {item : OpenItem} : wakes ctx names item = true ↔
+    ∃ trigger, itemCondition? ctx item = some trigger ∧ ∃ name ∈ names, Laws.IL.Holds (expressionReads trigger.condition) name := by
+  unfold wakes Laws.IL.Holds
+  simp only [Option.any_eq_true, List.any_eq_true, Bool.or_eq_true, List.contains_iff_mem]
+
+/-- `item` stands in `s` and the batch wakes it. -/
+def Woken (ctx : Ctx) (names : List String) (s : State) (item : OpenItem) : Prop :=
+  s.openItems[item.id]? = some item ∧ wakes ctx names item = true
+
+inductive OfferReads (ctx : Ctx) (names : List String) (s : State) : Cell → Prop where
+  | running : OfferReads ctx names s .running
+  | clock : OfferReads ctx names s .clock
+  | instanceId : OfferReads ctx names s .instanceId
+  | scan : OfferReads ctx names s (.itemsWhere (wakes ctx names))
+  | entry {item} : Woken ctx names s item → OfferReads ctx names s (.item item.id)
+  | home {item c} : Woken ctx names s item → HomeReads s item c → OfferReads ctx names s c
+  | above {item y} : Woken ctx names s item → Above (homeScope s item) y → OfferReads ctx names s (.scope y)
+  | deep {item y} : Woken ctx names s item → Above item.scope y → OfferReads ctx names s (.scope y)
+  | binding {item trigger y name} : Woken ctx names s item → itemCondition? ctx item = some trigger → Above (homeScope s item) y →
+      Laws.IL.Holds (expressionReads trigger.condition) name → OfferReads ctx names s (.binding y name)
+  | record {item} : Woken ctx names s item → OfferReads ctx names s (.record item.id.occurrence)
+  | named {item occurrence y} : Woken ctx names s item → s.occurrenceMap[item.id.occurrence]? = some occurrence → Above occurrence.scope y →
+      OfferReads ctx names s (.scope y)
+
+inductive OfferWrites (ctx : Ctx) (names : List String) (s : State) : Cell → Prop where
+  | running : OfferWrites ctx names s .running
+  | entry {item} : Woken ctx names s item → OfferWrites ctx names s (.item item.id)
+  | scan {item p kind} : Woken ctx names s item → p { item with kind } = true → OfferWrites ctx names s (.itemsWhere p)
+
+/-- **What an offer of a batch of `names` reads and writes.** -/
+def offerCells (ctx : Ctx) (names : List String) (s : State) : Kernel.Proofs.Concurrency.Equal.Footprint := ⟨OfferReads ctx names s, OfferWrites ctx names s⟩
+
+theorem offer_covers (c : Cell) (written : (offerCells ctx names s).writes c) (keyed : ¬ c.Scan) : (offerCells ctx names s).reads c := by
+  cases written with
+  | running => exact .running
+  | entry woken => exact .entry woken
+  | scan => exact (keyed trivial).elim
+
+/-! ## Along the offer -/
+
+/-- What an offer changes of what it reads: the kinds of items alone. -/
+structure Onward (s t : State) : Prop where
+  scopes : t.scopeMap = s.scopeMap
+  owners : t.owners = s.owners
+  variables : t.variables = s.variables
+  occurrences : t.occurrenceMap = s.occurrenceMap
+  items : ∀ id : ItemKey, ∃ kind : OpenItem → OpenKind, t.openItems[id]? = (s.openItems[id]?).map fun (item : OpenItem) => { item with kind := kind item }
+
+theorem Onward.refl (s : State) : Onward s s :=
+  ⟨rfl, rfl, rfl, rfl, fun id => ⟨(·.kind), by cases s.openItems[id]? <;> rfl⟩⟩
+
+theorem Onward.trans {u : State} (one : Onward s t) (two : Onward t u) : Onward s u where
+  scopes := two.scopes.trans one.scopes
+  owners := two.owners.trans one.owners
+  variables := two.variables.trans one.variables
+  occurrences := two.occurrences.trans one.occurrences
+  items id := by
+    obtain ⟨first, at1⟩ := one.items id
+    obtain ⟨second, at2⟩ := two.items id
+    exact ⟨fun item => second { item with kind := first item }, by rw [at2, at1, Option.map_map]; rfl⟩
+
+theorem Onward.stored (onward : Onward s t) {id : ItemKey} {item : OpenItem} (found : t.openItems[id]? = some item) :
+    ∃ old, s.openItems[id]? = some old ∧ ∃ kind, item = { old with kind } := by
+  obtain ⟨kind, at_⟩ := onward.items id
+  rw [found] at at_
+  obtain ⟨old, stored, same⟩ := Option.map_eq_some_iff.mp at_.symm
+  exact ⟨old, stored, _, same.symm⟩
+
+/-- An item the batch wakes, perhaps under the kind it had before its evaluation. -/
+def Known (ctx : Ctx) (names : List String) (s : State) (item : OpenItem) : Prop := ∃ old kind, Woken ctx names s old ∧ item = { old with kind }
+
+theorem homeScope_onward (onward : Onward s t) (item : OpenItem) (kind : OpenKind) : homeScope t { item with kind } = homeScope s item := by
+  unfold homeScope State.ownScope State.localScope? State.ownedBy
+  rw [onward.owners, onward.scopes]
+  rfl
+
+theorem HomeReads.back (onward : Onward s t) {item : OpenItem} {kind : OpenKind} {c : Cell} (reads : HomeReads t { item with kind } c) : HomeReads s item c := by
+  cases reads with
+  | owners => exact .owners
+  | scope inside => rw [onward.owners] at inside; exact .scope inside
+
+/-! ## The four steps of one write's offer -/
+
+variable {writes : List WriteEvent} {write : WriteEvent}
+
+/-- The skip that leaves out what the batch does not wake. -/
+def asleep (ctx : Ctx) (names : List String) (item : OpenItem) : Bool := !wakes ctx names item
+
+theorem candidates_filtered (formed : WellFormed program s) : ((writeCandidates ctx s write).filter fun offer => !asleep ctx names offer.1) =
+    (itemList (s.openItems.filter fun _ item => wakes ctx names item)).filterMap (offer ctx s write) := by
+  rw [Laws.Subscriptions.offered_eq ctx formed, K5bQ3.Offer.itemList_filter, List.filterMap_filter, List.filter_filterMap]
+  refine filterMap_same _ fun item _ => ?_
+  unfold offer asleep
+  cases itemCondition? ctx item with
+  | none => simp
+  | some trigger =>
+    dsimp only [Option.bind_some]
+    split <;> cases woken : wakes ctx names item <;> simp [Option.filter, woken]
+
+theorem ordered_woken {pair : OpenItem × ConditionTrigger} (formed : WellFormed program s) (inside : pair ∈ ordered (asleep ctx names) ctx write s) :
+    Woken ctx names s pair.1 ∧ itemCondition? ctx pair.1 = some pair.2 := by
+  obtain ⟨candidate, awake⟩ := List.mem_filter.mp (List.mem_mergeSort.mp inside)
+  obtain ⟨stored, condition⟩ := K5bAccuracy.candidate_stored formed.distinct.items candidate
+  exact ⟨⟨stored, by simpa [asleep] using awake⟩, condition⟩
+
+/-- Which items one write is offered to, and in which order, reads the woken ones alone. -/
+theorem ordered_same (formed : WellFormed program s) (formed' : WellFormed program s') (agree : ∀ c, OfferReads ctx names s c → c.Agree s s') :
+    ordered (asleep ctx names) ctx write s' = ordered (asleep ctx names) ctx write s := by
+  have scan := agree _ .scan
+  simp only [Cell.Agree] at scan
+  have same : ((writeCandidates ctx s' write).filter fun offer => !asleep ctx names offer.1) =
+      (writeCandidates ctx s write).filter fun offer => !asleep ctx names offer.1 := by
+    rw [candidates_filtered formed, candidates_filtered formed', scan]
+    refine filterMap_same _ fun item inside => ?_
+    rw [K5bQ3.Offer.itemList_filter] at inside
+    obtain ⟨listed, awake⟩ := List.mem_filter.mp inside
+    have woken : Woken ctx names s item := ⟨(mem_itemList_keyed formed.distinct.items).mp listed, awake⟩
+    exact offer_seen (fun c home => agree c (.home woken home)) fun y above => agree _ (.above woken above)
+  unfold ordered
+  rw [same]
+  refine mergeSort_congr _ fun a ina b inb => ?_
+  have own : ∀ pair ∈ (writeCandidates ctx s write).filter fun offer => !asleep ctx names offer.1, depth s' pair.1 = depth s pair.1 := fun pair inside =>
+    depth_seen fun y above => agree _ (.deep (ordered_woken (write := write) formed (List.mem_mergeSort.mpr inside)).1 above)
+  obtain ⟨l, lt⟩ := a
+  obtain ⟨r, rt⟩ := b
+  simp only [own _ ina, own _ inb]
+
+theorem evaluate_onward {item : OpenItem} {trigger : ConditionTrigger} {fires : Bool} (ran : evaluateItem ctx item trigger s = .ok (t, fires)) : Onward s t := by
+  unfold evaluateItem at ran
+  cases seen : item.kind.view.conditional with
+  | none => simp only [seen] at ran; cases ran; exact .refl s
+  | some detail =>
+    simp only [seen, bind, Except.bind] at ran
+    split at ran
+    · cases ran
+    · split at ran <;> cases ran
+      · exact .refl s
+      · rename_i value _ _ _
+        rw [rekindItem_eq]
+        refine ⟨rfl, rfl, rfl, rfl, fun id => ⟨fun old => if compare item.id id = .eq then .conditional { detail with lastValue := some value } else old.kind, ?_⟩⟩
+        simp only [Std.ExtTreeMap.getElem?_modify]
+        split
+        · rename_i same; cases Std.LawfulEqCmp.eq_of_compare same; simp
+        · cases s.openItems[id]? <;> rfl
+
+theorem evaluate_formed {item : OpenItem} {trigger : ConditionTrigger} {fires : Bool} (formed : WellFormed ctx.program s) (stored : Laws.Subscriptions.Stored s item)
+    (ran : evaluateItem ctx item trigger s = .ok (t, fires)) : WellFormed ctx.program t :=
+  Laws.Subscriptions.evaluateItem_keeps Proofs.Step.subscriptionsOps formed stored ran
+
+/-- A known item is stored where an offer from `s` has come, in what a Conditional is. -/
+theorem Known.entry {item : OpenItem} (known : Known ctx names s item) : OfferReads ctx names s (.item item.id) := by
+  obtain ⟨old, kind, woken, rfl⟩ := known
+  exact show OfferReads ctx names s (.item old.id) from .entry woken
+
+theorem Known.of {item : OpenItem} (woken : Woken ctx names s item) : Known ctx names s item := ⟨item, item.kind, woken, rfl⟩
+
+/-- **One evaluation stays within the offer's footprint.** -/
+theorem evaluate_runs (declared : Declared ctx) {item : OpenItem} {trigger : ConditionTrigger} (woken : Woken ctx names s item)
+    (condition : itemCondition? ctx item = some trigger) (onward : Onward s t) {Holds : State → Prop} :
+    Runs Holds (evaluateItem ctx item trigger) (offerCells ctx names s) t := by
+  refine Runs.widen ⟨evaluateItem_local declared item trigger t, evaluateItem_fails declared item trigger t⟩ (fun c reads => ?_) (fun c written => ?_) offer_covers
+  · cases reads with
+    | home home => exact .home woken (HomeReads.back (kind := item.kind) onward home)
+    | eval evaluated =>
+      rw [show homeScope t item = homeScope s item from homeScope_onward onward item item.kind] at evaluated
+      cases evaluated with
+      | clock => exact .clock
+      | seen seen =>
+        cases seen with
+        | scope above => exact .above woken above
+        | binding above held => exact .binding woken condition above held
+    | own => exact .entry woken
+  · cases written with
+    | own => exact .entry woken
+    | @scan p detail _ _ touched =>
+      obtain ⟨kind, at_⟩ := onward.items item.id
+      rw [woken.1, Option.map_some] at at_
+      rw [at_] at touched
+      rcases touched with before | ⟨value, after⟩
+      · exact .scan woken (by simpa using before)
+      · exact .scan (kind := recorded detail value) woken (by simpa using after)
+
+/-- The evaluations of one write, from anywhere along the offer. -/
+theorem chain_runs (declared : Declared ctx) : ∀ (l : List (OpenItem × ConditionTrigger)) (fired : List OpenItem) (t : State),
+    (∀ pair ∈ l, Woken ctx names s pair.1 ∧ itemCondition? ctx pair.1 = some pair.2) → Onward s t →
+      Runs (fun _ => True) (chain ctx fired l) (offerCells ctx names s) t
+  | [], fired, t, _, _ => by
+    refine ⟨fun s' _ agree u a ran => ?_, fun _ _ _ e ran => by simp only [chain] at ran; cases ran⟩
+    simp only [chain] at ran ⊢
+    cases ran
+    refine ⟨s', rfl, fun c => ⟨fun written before => ?_, fun _ => ⟨.refl c _, .refl c _⟩⟩⟩
+    by_cases scan : c.Scan
+    · exact before scan
+    · exact agree c (offer_covers c written scan)
+  | (item, trigger) :: rest, fired, t, each, onward => by
+    simp only [chain]
+    obtain ⟨woken, condition⟩ := each _ (List.mem_cons_self ..)
+    exact Runs.next offer_covers (evaluate_runs declared woken condition onward) trivial
+      (fun u fires ran => chain_runs declared rest _ u (fun pair inside => each pair (List.mem_cons_of_mem _ inside)) (onward.trans (evaluate_onward ran)))
+      fun _ _ _ _ _ _ => trivial
+
+/-! ## The footprint is told from the state the offer starts in -/
+
+theorem Woken.back (onward : Onward s t) {item : OpenItem} (woken : Woken ctx names t item) : Known ctx names s item := by
+  obtain ⟨old, stored, kind, rfl⟩ := onward.stored woken.1
+  exact ⟨old, kind, ⟨stored, woken.2⟩, rfl⟩
+
+theorem cells_back (onward : Onward s t) :
+    (∀ c, (offerCells ctx names t).reads c → (offerCells ctx names s).reads c) ∧ ∀ c, (offerCells ctx names t).writes c → (offerCells ctx names s).writes c := by
+  refine ⟨fun c reads => ?_, fun c written => ?_⟩
+  · cases reads with
+    | running => exact .running
+    | clock => exact .clock
+    | instanceId => exact .instanceId
+    | scan => exact .scan
+    | entry woken => exact (woken.back onward).entry
+    | home woken home =>
+      obtain ⟨old, kind, before, rfl⟩ := woken.back onward
+      exact .home before (HomeReads.back onward home)
+    | above woken above =>
+      obtain ⟨old, kind, before, rfl⟩ := woken.back onward
+      rw [homeScope_onward onward] at above
+      exact .above before above
+    | deep woken above =>
+      obtain ⟨old, kind, before, rfl⟩ := woken.back onward
+      exact .deep before above
+    | binding woken condition above held =>
+      obtain ⟨old, kind, before, rfl⟩ := woken.back onward
+      rw [homeScope_onward onward] at above
+      exact .binding before condition above held
+    | record woken =>
+      obtain ⟨old, kind, before, rfl⟩ := woken.back onward
+      exact show OfferReads ctx names s (.record old.id.occurrence) from .record before
+    | named woken stands above =>
+      obtain ⟨old, kind, before, rfl⟩ := woken.back onward
+      rw [onward.occurrences] at stands
+      exact .named before stands above
+  · cases written with
+    | running => exact .running
+    | entry woken =>
+      obtain ⟨old, kind, before, rfl⟩ := woken.back onward
+      exact show OfferWrites ctx names s (.item old.id) from .entry before
+    | scan woken met =>
+      obtain ⟨old, kind, before, rfl⟩ := woken.back onward
+      exact .scan before met
+
+theorem lost_told {a b : OpenItem} {withdraw : Withdrawal} {c : Cell} (onward : Onward s t) (one : Known ctx names s a) (two : Woken ctx names s b)
+    (withdraws : withdrawal ctx a = some withdraw) (reads : LostReads t b.scope withdraw c) : OfferReads ctx names s c := by
+  obtain ⟨old, kind, woken, rfl⟩ := one
+  cases reads with
+  | own => exact .deep two (List.suffix_refl _)
+  | around =>
+    unfold withdrawal at withdraws
+    split at withdraws
+    · split at withdraws
+      · split at withdraws <;> cases withdraws
+      · cases withdraws
+    · cases withdraws
+    · dsimp only at withdraws
+      split at withdraws <;> cases withdraws
+      exact .deep woken (List.suffix_refl _)
+    all_goals cases withdraws
+  | @owners h =>
+    have host : homeOwner old = h := by
+      unfold withdrawal at withdraws
+      split at withdraws
+      · rename_i host sited
+        split at withdraws
+        · split at withdraws <;> cases withdraws
+          unfold homeOwner OpenItem.attachedTo
+          rw [show old.site = .boundary h from sited]
+          rfl
+        · cases withdraws
+      · cases withdraws
+      · dsimp only at withdraws
+        split at withdraws <;> cases withdraws
+      all_goals cases withdraws
+    exact .home woken (host ▸ .owners)
+  | @owned h k inside =>
+    have host : homeOwner old = h := by
+      unfold withdrawal at withdraws
+      split at withdraws
+      · rename_i host sited
+        split at withdraws
+        · split at withdraws <;> cases withdraws
+          unfold homeOwner OpenItem.attachedTo
+          rw [show old.site = .boundary h from sited]
+          rfl
+        · cases withdraws
+      · cases withdraws
+      · dsimp only at withdraws
+        split at withdraws <;> cases withdraws
+      all_goals cases withdraws
+    rw [onward.owners] at inside
+    exact .home woken (.scope (by rw [host]; exact inside))
+
+/-- **What resolving the contests of woken items reads is within the offer's footprint.** -/
+theorem contests_told {items : List OpenItem} (known : ∀ a ∈ items, Known ctx names s a) (onward : Onward s t) {c : Cell}
+    (reads : ContestReads ctx items t c) : OfferReads ctx names s c := by
+  cases reads with
+  | entry inside => exact (known _ inside).entry
+  | @taken a b stored withdraw _ ina inb withdraws found reads =>
+    obtain ⟨old, kind, woken, rfl⟩ := known _ inb
+    obtain ⟨before, there, other, rfl⟩ := onward.stored found
+    rw [show s.openItems[old.id]? = some old from woken.1] at there
+    cases there
+    exact lost_told onward (known _ ina) woken withdraws reads
+  | @around a b withdraw _ ina inb withdraws reads =>
+    obtain ⟨old, kind, woken, rfl⟩ := known _ inb
+    exact lost_told onward (known _ ina) woken withdraws reads
+  | record inside =>
+    obtain ⟨old, kind, woken, rfl⟩ := known _ inside
+    exact show OfferReads ctx names s (.record old.id.occurrence) from .record woken
+  | named inside stands chain =>
+    obtain ⟨old, kind, woken, rfl⟩ := known _ inside
+    rw [onward.occurrences] at stands
+    cases chain with
+    | scope above => exact .named woken stands above
+  | instanceId => exact .instanceId
+
+theorem contested_runs {earlier fired : List OpenItem} (known : ∀ a ∈ earlier ++ fired, Known ctx names s a) (onward : Onward s t) (formed : WellFormed program t) :
+    Runs (WellFormed program) (contested ctx earlier fired) (offerCells ctx names s) t := by
+  have same : ∀ t', WellFormed program t' → (∀ c, (offerCells ctx names s).reads c → c.Agree t t') →
+      resolveContests ctx t' earlier fired = resolveContests ctx t earlier fired := fun t' formed' agree =>
+    resolveContests_seen formed formed' fun c reads => agree c (contests_told known onward reads)
+  refine ⟨fun t' formed' agree u r ran => ?_, fun t' formed' agree e ran => ?_⟩
+  · unfold contested at ran ⊢
+    rw [same t' formed' agree]
+    cases h : resolveContests ctx t earlier fired with
+    | error e => rw [h] at ran; cases ran
+    | ok r' =>
+      rw [h] at ran; cases ran
+      refine ⟨t', rfl, fun c => ⟨fun written before => ?_, fun _ => ⟨.refl c _, .refl c _⟩⟩⟩
+      by_cases scan : c.Scan
+      · exact before scan
+      · exact agree c (offer_covers c written scan)
+  · unfold contested at ran ⊢
+    rw [same t' formed' agree]
+    cases h : resolveContests ctx t earlier fired with
+    | error e => exact ⟨e, rfl⟩
+    | ok r => rw [h] at ran; cases ran
+
+theorem finish_runs {earlier : List OpenItem} {r : List OpenItem × List DroppedFact} :
+    Runs (fun _ => True) (finish write earlier r) (offerCells ctx names s) t :=
+  Runs.widen ⟨finish_local write earlier r t, FailsAt.never fun e ran => by unfold finish at ran; cases ran⟩
+    (fun c reads => by cases reads; exact .running) (fun c written => by cases written; exact .running) offer_covers
+
+/-! ## One write's offer -/
+
+theorem offerStep_one (skip : OpenItem → Bool) (earlier : List OpenItem) : offerStep skip ctx earlier write s = K5bAccuracy.offerOne skip ctx write (s, earlier) := by
+  unfold offerStep K5bAccuracy.offerOne K5bAccuracy.evaluations andThen contested finish
+  rw [chain_eq]
+  unfold K5bQ3.Offer.ordered K5bAccuracy.before
+  dsimp only
+  cases chain ctx [] _ s with
+  | error => rfl
+  | ok made =>
+    obtain ⟨u, fired⟩ := made
+    dsimp only
+    cases resolveContests ctx u earlier fired <;> rfl
+
+theorem chain_onward : ∀ (l : List (OpenItem × ConditionTrigger)) (fired : List OpenItem) (s : State) {t : State} {fires : List OpenItem},
+    chain ctx fired l s = .ok (t, fires) → Onward s t
+  | [], _, s, _, _, ran => by simp only [chain] at ran; cases ran; exact .refl s
+  | (item, trigger) :: rest, fired, s, t, fires, ran => by
+    simp only [chain, andThen] at ran
+    cases step : evaluateItem ctx item trigger s with
+    | error => rw [step] at ran; cases ran
+    | ok made =>
+      obtain ⟨u, fire⟩ := made
+      rw [step] at ran
+      exact (evaluate_onward step).trans (chain_onward rest _ u ran)
+
+theorem finish_onward {earlier later : List OpenItem} {r : List OpenItem × List DroppedFact} (ran : finish write earlier r s = .ok (t, later)) : Onward s t := by
+  unfold finish at ran
+  cases ran
+  rw [fireAll_eq]
+  exact ⟨rfl, rfl, rfl, rfl, fun id => ⟨(·.kind), by simp only [State.recordDropped]; cases s.openItems[id]? <;> rfl⟩⟩
+
+/-- What the evaluations of one write leave: a well-formed state, onward from the one before, and firings of the items evaluated. -/
+theorem ordered_chain (formed : WellFormed ctx.program s) {fired : List OpenItem} (ran : chain ctx [] (ordered (asleep ctx names) ctx write s) s = .ok (t, fired)) :
+    WellFormed ctx.program t ∧ Onward s t ∧ ∀ x ∈ fired, Woken ctx names s x := by
+  have each : ∀ pair ∈ ordered (asleep ctx names) ctx write s, Woken ctx names s pair.1 ∧ itemCondition? ctx pair.1 = some pair.2 :=
+    fun pair inside => ordered_woken formed inside
+  have onward := chain_onward _ _ _ ran
+  rw [← chain_eq] at ran
+  refine ⟨(K5bAccuracy.evaluations_formed _ s [] formed (fun pair inside conditional =>
+    ⟨pair.1, mem_itemList.mpr ⟨_, (each pair inside).1.1⟩, rfl, conditional⟩) (by simp) ran).1, onward, fun x inside => ?_⟩
+  rcases K5bAccuracy.evaluations_fired _ s [] ran x inside with none_ | ⟨trigger, among⟩
+  · cases none_
+  · exact (each _ among).1
+
+/-- **One write's offer stays within the batch's footprint**, from anywhere along it, and fails alike. -/
+theorem offerStep_runs (declared : Declared ctx) {earlier : List OpenItem} (known : ∀ a ∈ earlier, Known ctx names s a) (onward : Onward s t)
+    (formed : WellFormed ctx.program t) :
+    Runs (WellFormed ctx.program) (offerStep (asleep ctx names) ctx earlier write) (offerCells ctx names s) t := by
+  have first : Runs (WellFormed ctx.program) (fun u => chain ctx [] (ordered (asleep ctx names) ctx write u) u) (offerCells ctx names s) t := by
+    have inner := chain_runs (names := names) (s := t) declared (ordered (asleep ctx names) ctx write t) [] t
+      (fun pair inside => ordered_woken formed inside) (.refl t)
+    have seen : ∀ s', WellFormed ctx.program s' → (∀ c, OfferReads ctx names t c → c.Agree t s') →
+        ordered (asleep ctx names) ctx write s' = ordered (asleep ctx names) ctx write t := fun s' formed' agree => ordered_same formed formed' agree
+    refine Runs.widen (F := ⟨fun c => OfferReads ctx names t c ∨ (offerCells ctx names t).reads c, (offerCells ctx names t).writes⟩)
+      ⟨LocalAt.select (sel := ordered (asleep ctx names) ctx write) (g := chain ctx []) (inner.located.weaken fun _ _ => trivial) seen,
+        FailsAt.select (sel := ordered (asleep ctx names) ctx write) (g := chain ctx []) (inner.fails.weaken fun _ _ => trivial) seen⟩
+      (fun c reads => (cells_back onward).1 c (reads.elim id id)) (cells_back onward).2 offer_covers
+  refine Runs.next (Then := WellFormed ctx.program) offer_covers first formed (fun u fired ran => ?_) fun s' u fired formed' _ ran => (ordered_chain formed' ran).1
+  obtain ⟨formedU, stepped, woken⟩ := ordered_chain formed ran
+  exact Runs.next (Then := fun _ => True) offer_covers
+    (contested_runs (fun a inside => (List.mem_append.mp inside).elim (known a) fun there => (woken a there).back onward) (onward.trans stepped) formedU) formedU
+    (fun v r _ => finish_runs) fun _ _ _ _ _ _ => trivial
+
+theorem offerStep_kept (edge : ctx.program.options.conditionalRetrigger = .edge) {earlier later : List OpenItem} (known : ∀ a ∈ earlier, Known ctx names s a)
+    (onward : Onward s t) (formed : WellFormed ctx.program t) {u : State} (ran : offerStep (asleep ctx names) ctx earlier write t = .ok (u, later)) :
+    WellFormed ctx.program u ∧ Onward s u ∧ ∀ a ∈ later, Known ctx names s a := by
+  refine ⟨(K5bAccuracy.offerOne_settles edge formed (offerStep_one (asleep ctx names) earlier ▸ ran)).1, ?_⟩
+  unfold offerStep andThen at ran
+  cases evaluated : chain ctx [] (ordered (asleep ctx names) ctx write t) t with
+  | error => simp only [evaluated] at ran; cases ran
+  | ok made =>
+    obtain ⟨v, fired⟩ := made
+    obtain ⟨-, stepped, woken⟩ := ordered_chain formed evaluated
+    simp only [evaluated] at ran
+    unfold contested at ran
+    cases resolved : resolveContests ctx v earlier fired with
+    | error => simp only [resolved] at ran; cases ran
+    | ok r =>
+      obtain ⟨firings, dropped⟩ := r
+      simp only [resolved] at ran
+      refine ⟨(onward.trans stepped).trans (finish_onward ran), fun a inside => ?_⟩
+      unfold finish at ran
+      cases ran
+      rcases List.mem_append.mp inside with old | new
+      · exact known a old
+      · exact (K5bAccuracy.contests_from resolved a new).elim (fun there => (woken a there).back onward) (known a)
+
+/-! ## The whole offer -/
+
+theorem offerFold_runs (declared : Declared ctx) (edge : ctx.program.options.conditionalRetrigger = .edge) :
+    ∀ (writes : List WriteEvent) (earlier : List OpenItem) (t : State), (∀ a ∈ earlier, Known ctx names s a) → Onward s t → WellFormed ctx.program t →
+      Runs (WellFormed ctx.program) (offerFold (asleep ctx names) ctx writes earlier) (offerCells ctx names s) t
+  | [], earlier, t, _, _, _ => by
+    refine ⟨fun s' _ agree u a ran => ?_, fun _ _ _ e ran => by simp only [offerFold] at ran; cases ran⟩
+    simp only [offerFold] at ran ⊢
+    cases ran
+    refine ⟨s', rfl, fun c => ⟨fun written before => ?_, fun _ => ⟨.refl c _, .refl c _⟩⟩⟩
+    by_cases scan : c.Scan
+    · exact before scan
+    · exact agree c (offer_covers c written scan)
+  | write :: rest, earlier, t, known, onward, formed => by
+    simp only [offerFold]
+    refine Runs.next (Then := WellFormed ctx.program) offer_covers (offerStep_runs declared known onward formed) formed (fun u later ran => ?_)
+      fun s' u later formed' _ ran => (K5bAccuracy.offerOne_settles edge formed' (offerStep_one (asleep ctx names) earlier ▸ ran)).1
+    obtain ⟨formedU, onwardU, knownU⟩ := offerStep_kept edge known onward formed ran
+    exact offerFold_runs declared edge rest later u knownU onwardU formedU
+
+/-! ## Leaving the sleeping items out changes nothing where they are accurate -/
+
+/-- **What an offer asks of the state it runs in**: a condition that reads none of the batch's names is accurate, or none of
+the writes reaches it. -/
+def Readied (ctx : Ctx) (writes : List WriteEvent) (s : State) : Prop :=
+  ∀ item trigger, s.openItems[item.id]? = some item → itemCondition? ctx item = some trigger → wakes ctx (writes.map (·.name)) item = false →
+    K5bAccuracy.Accurate ctx s item trigger ∨ ∀ write ∈ writes, offer ctx s write item = none
+
+theorem offer_onward (onward : Onward s t) {item : OpenItem} {kind : OpenKind} (none_ : offer ctx s write item = none) : offer ctx t write { item with kind } = none := by
+  unfold offer at none_ ⊢
+  rw [homeScope_onward onward, inSubtree_seen (s := s) (s' := t) fun y _ => by simp only [Cell.Agree, onward.scopes]]
+  rw [show itemCondition? ctx { item with kind } = itemCondition? ctx item from rfl]
+  cases condition : itemCondition? ctx item with
+  | none => rfl
+  | some trigger =>
+    rw [condition] at none_
+    simp only [Option.bind_some] at none_ ⊢
+    split at none_
+    · cases none_
+    · rename_i unmet; rw [ite_eq_right unmet]
+
+theorem offerOne_congr {skip skip' : OpenItem → Bool} {earlier : List OpenItem} (same : ∀ pair ∈ writeCandidates ctx s write, skip pair.1 = skip' pair.1) :
+    K5bAccuracy.offerOne skip ctx write (s, earlier) = K5bAccuracy.offerOne skip' ctx write (s, earlier) := by
+  unfold K5bAccuracy.offerOne
+  rw [List.filter_congr fun pair inside => by rw [same pair inside]]
+
+/-- The sleeping items that are accurate, by key. -/
+noncomputable def quiet (ctx : Ctx) (names : List String) (s : State) (key : ItemKey) : Bool :=
+  (s.openItems[key]?).any fun item => !wakes ctx names item && @decide (∀ trigger, itemCondition? ctx item = some trigger → K5bAccuracy.Accurate ctx s item trigger) (Classical.propDecidable _)
+
+/-- **The offer the hook makes is the offer to the woken items alone**, in what it fires, the state it leaves and how it fails. -/
+theorem offer_woken (edge : ctx.program.options.conditionalRetrigger = .edge) [Std.TransCmp ctx.issuerOrder] (formed : WellFormed ctx.program s)
+    (ready : Readied ctx writes s) :
+    (∀ t fired, offerBeside (fun _ => false) ctx writes s = .ok (t, fired) →
+      ∃ t', offerBeside (asleep ctx (writes.map (·.name))) ctx writes s = .ok (t', fired) ∧ K5bAccuracy.Same t t') ∧
+    ∀ failure, offerBeside (fun _ => false) ctx writes s = .error failure →
+      offerBeside (asleep ctx (writes.map (·.name))) ctx writes s = .error failure := by
+  have held : K5bAccuracy.Quiet ctx (quiet ctx (writes.map (·.name)) s) s := ⟨formed.distinct.items, fun id item trigger calm stored condition => by
+    unfold quiet at calm
+    rw [stored, Option.any_some, Bool.and_eq_true] at calm
+    exact @of_decide_eq_true _ (Classical.propDecidable _) calm.2 trigger condition⟩
+  have same : offerBeside (fun item => false || quiet ctx (writes.map (·.name)) s item.id) ctx writes s = offerBeside (asleep ctx (writes.map (·.name))) ctx writes s := by
+    rw [K5bAccuracy.offerBeside_ones, K5bAccuracy.offerBeside_ones]
+    have general : ∀ (rest : List WriteEvent), (∀ write ∈ rest, write ∈ writes) → ∀ (cur : State) (earlier : List OpenItem), WellFormed ctx.program cur → Onward s cur →
+        (∀ a ∈ earlier, Known ctx (writes.map (·.name)) s a) →
+        rest.foldlM (fun from_ write => K5bAccuracy.offerOne (fun item => false || quiet ctx (writes.map (·.name)) s item.id) ctx write from_) (cur, earlier) =
+          rest.foldlM (fun from_ write => K5bAccuracy.offerOne (asleep ctx (writes.map (·.name))) ctx write from_) (cur, earlier) := by
+      intro rest
+      induction rest with
+      | nil => intros; rfl
+      | cons write rest ih =>
+        intro among cur earlier formedC onward known
+        have one : K5bAccuracy.offerOne (fun item => false || quiet ctx (writes.map (·.name)) s item.id) ctx write (cur, earlier) =
+            K5bAccuracy.offerOne (asleep ctx (writes.map (·.name))) ctx write (cur, earlier) := offerOne_congr fun pair inside => by
+          obtain ⟨stored, condition⟩ := K5bAccuracy.candidate_stored formedC.distinct.items inside
+          obtain ⟨old, before, kind, renamed⟩ := onward.stored stored
+          obtain ⟨item, trigger⟩ := pair
+          dsimp only at renamed stored condition before ⊢
+          subst renamed
+          have before : s.openItems[old.id]? = some old := before
+          rw [Bool.false_or]
+          unfold quiet asleep
+          rw [show ({ old with kind } : OpenItem).id = old.id from rfl, before, Option.any_some,
+            show wakes ctx (writes.map (·.name)) { old with kind } = wakes ctx (writes.map (·.name)) old from rfl]
+          cases awake : wakes ctx (writes.map (·.name)) old with
+          | true => rfl
+          | false =>
+            rw [Bool.not_false, Bool.true_and]
+            refine @decide_eq_true _ (Classical.propDecidable _) fun other met => ?_
+            refine (ready old other before met awake).resolve_right fun out => ?_
+            unfold writeCandidates at inside
+            obtain ⟨key, -, found⟩ := List.mem_filterMap.mp inside
+            obtain ⟨stood, at_, found⟩ := Option.bind_eq_some_iff.mp found
+            have named : stood = { old with kind } := by
+              unfold offer at found
+              obtain ⟨_, _, found⟩ := Option.bind_eq_some_iff.mp found
+              split at found <;> cases found
+              rfl
+            subst named
+            rw [offer_onward onward (out write (among write (List.mem_cons_self ..)))] at found
+            cases found
+        rw [List.foldlM_cons, List.foldlM_cons, one]
+        cases stepped : K5bAccuracy.offerOne (asleep ctx (writes.map (·.name))) ctx write (cur, earlier) with
+        | error => rfl
+        | ok made =>
+          obtain ⟨next, later⟩ := made
+          obtain ⟨formedN, onwardN, knownN⟩ := offerStep_kept edge known onward formedC ((offerStep_one _ earlier).trans stepped)
+          exact ih (fun write inside => among write (List.mem_cons_of_mem _ inside)) next later formedN onwardN knownN
+    exact general writes (fun _ inside => inside) s [] formed (.refl s) (by simp)
+  refine ⟨fun t fired ran => ?_, fun failure ran => ?_⟩
+  · obtain ⟨after, there, moved⟩ := K5bAccuracy.offer_mixed edge (fun _ => false) (quiet ctx (writes.map (·.name)) s) writes held ran
+    exact ⟨after, same ▸ there, moved⟩
+  · exact same ▸ K5bAccuracy.offer_mixed_error edge (fun _ => false) (quiet ctx (writes.map (·.name)) s) writes held ran
+
+theorem same_agree (same : K5bAccuracy.Same s t) (c : Cell) : c.Agree s t := by
+  obtain ⟨_, _, rfl⟩ := same
+  cases c <;> rfl
+
+/-- **`written`, the registered hook**: where every condition it does not concern is accurate, or out of the writes' reach, it
+reads and writes what `offerCells` says and nothing else, and it fails wherever it fails from a state that agrees there. -/
+theorem written_runs (declared : Declared ctx) (edge : ctx.program.options.conditionalRetrigger = .edge) [Std.TransCmp ctx.issuerOrder]
+    (writes : List WriteEvent) {s : State} (formed : WellFormed ctx.program s) (ready : Readied ctx writes s) :
+    Runs (fun s => WellFormed ctx.program s ∧ Readied ctx writes s) (lift (Registry.hooks.written ctx writes)) (offerCells ctx (writes.map (·.name)) s) s := by
+  have runs := offerFold_runs (names := writes.map (·.name)) declared edge writes [] s (by simp) (.refl s) formed
+  have hook : ∀ u, lift (Registry.hooks.written ctx writes) u = (offerBeside (fun _ => false) ctx writes u).map fun made => (made.1, ()) := fun u => by
+    rw [Laws.Registry.hooks_written]
+    unfold lift offerWrites
+    cases offerBeside (fun _ => false) ctx writes u <;> rfl
+  obtain ⟨ok, error⟩ := offer_woken edge formed ready
+  refine ⟨fun s' ⟨formed', ready'⟩ agree t a ran => ?_, fun s' ⟨formed', ready'⟩ agree e ran => ?_⟩ <;>
+    obtain ⟨ok', error'⟩ := offer_woken edge formed' ready' <;> rw [hook] at ran ⊢
+  · cases first : offerBeside (fun _ => false) ctx writes s with
+    | error => rw [first] at ran; cases ran
+    | ok made =>
+      obtain ⟨u, fired⟩ := made
+      rw [first] at ran
+      cases ran
+      obtain ⟨v, woken, near⟩ := ok _ _ first
+      rw [offerBeside_eq] at woken
+      obtain ⟨v', woken', cells⟩ := runs.located s' formed' agree v fired woken
+      rw [← offerBeside_eq] at woken'
+      cases second : offerBeside (fun _ => false) ctx writes s' with
+      | error failure => rw [error' failure second] at woken'; cases woken'
+      | ok made =>
+        obtain ⟨u', fired'⟩ := made
+        obtain ⟨w, again, near'⟩ := ok' _ _ second
+        rw [woken'] at again
+        cases again
+        refine ⟨u', rfl, fun c => ⟨fun written before => ?_, fun unwritten => ?_⟩⟩
+        · exact (same_agree near c).trans (((cells c).1 written before).trans (same_agree near' c).symm)
+        · exact ⟨((cells c).2 unwritten).1.trans (same_agree near c).symm, ((cells c).2 unwritten).2.trans (same_agree near' c).symm⟩
+  · cases first : offerBeside (fun _ => false) ctx writes s with
+    | ok => rw [first] at ran; cases ran
+    | error failure =>
+      have woken := error _ first
+      rw [offerBeside_eq] at woken
+      obtain ⟨e', woken'⟩ := runs.fails s' formed' agree failure woken
+      rw [← offerBeside_eq] at woken'
+      cases second : offerBeside (fun _ => false) ctx writes s' with
+      | error => exact ⟨_, rfl⟩
+      | ok made =>
+        obtain ⟨u', fired'⟩ := made
+        obtain ⟨w, again, -⟩ := ok' _ _ second
+        rw [woken'] at again
+        cases again
+
+end K5bOffered
+
+#print axioms K5bOffered.written_runs

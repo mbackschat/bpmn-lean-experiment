@@ -19,6 +19,8 @@ import all Kernel.Feature.Subscriptions.Conditions
 (`Feature.Subscriptions.offerWrites`), in Subscriptions' own vocabulary: what one write's offer reads of the state and the
 evaluator (`Laws.Hooks.Declared`, which `Laws.Data.evaluate_reads` discharges for the registered evaluator). -/
 
+@[expose] public section
+
 namespace K5bQ3.Offer
 
 open Kernel Kernel.Laws.State Kernel.Proofs.Concurrency.Equal Kernel.Feature.Subscriptions
@@ -58,7 +60,7 @@ theorem homeScope_seen {s s' : State} {item : OpenItem} (agree : ∀ c, HomeRead
 
 /-! ## How deep an item sits -/
 
-theorem depthGo_step {s : State} : ∀ (fuel : Nat) (x : ScopeOccurrenceId) (behind : List ScopeOccurrenceId) (levels : Nat),
+private theorem depthGo_step {s : State} : ∀ (fuel : Nat) (x : ScopeOccurrenceId) (behind : List ScopeOccurrenceId) (levels : Nat),
     behind.Nodup → (∀ y ∈ behind, y ∈ s.scopeMap ∧ x.segments.length < y.segments.length) → s.scopeMap.size ≤ fuel + behind.length →
     depth.go s (fuel + 1) x levels = depth.go s fuel x levels
   | 0, x, behind, levels, distinct, standing, enough => by
@@ -92,7 +94,7 @@ theorem depthGo_step {s : State} : ∀ (fuel : Nat) (x : ScopeOccurrenceId) (beh
       simp only [found]
       exact next
 
-theorem depthGo_enough (s : State) (x : ScopeOccurrenceId) (levels more : Nat) :
+private theorem depthGo_enough (s : State) (x : ScopeOccurrenceId) (levels more : Nat) :
     depth.go s (s.scopeMap.size + more) x levels = depth.go s s.scopeMap.size x levels := by
   induction more with
   | zero => rfl
