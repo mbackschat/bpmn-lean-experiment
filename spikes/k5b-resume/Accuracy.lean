@@ -9122,6 +9122,146 @@ theorem Lane.transitions {transition : State → Outcome} (runs : Laws.Step.Runs
 
 end Transitions
 
+/-! ## An instance's own start -/
+
+/-- What a root start reads beside a running instance's inputs. -/
+structure Roots (ctx : Ctx) (hooks : Hooks) : Prop where
+  openRoot : hooks.openRoot = Feature.Subscriptions.openRoot
+  /-- No root start marked `camunda:asyncBefore` leaves a Conditional handler behind its job (`Laws.AdmissionRegistry.unarmed_of_admit`). -/
+  unarmed : ∀ start, (ctx.program.standingStart? start).isSome = true → ∀ child ∈ ctx.program.children none, ∀ id,
+    StartOf ctx child id → conditionOf? ctx id = none
+
+/-- A new instance's root holds the one scope occurrence, which no occurrence owns. -/
+theorem fresh_sole (bare : ∀ entry ∈ s.scopes, entry.occurrence = none) : SoleScopes s := fun scope _ o owner => by
+  cases found : s.scopeOf? scope with
+  | none => rw [found] at owner; cases owner
+  | some entry => rw [found, Option.bind_some, bare entry (scopeOf?_some found).1] at owner; cases owner
+
+section RootStart
+
+variable {base : Program → State → Prop} {pick : Laws.Step.Pick} {hooks : Hooks} {hookWrites : Laws.Step.PipelineWrites}
+  {work : Feature.Work.WorkHooks} {subscriptions : SubscriptionsHooks} {propagation : Feature.Propagation.PropagationHooks}
+  {settledAt : State → OccurrenceId → Prop} (lane : Lane ctx base pick hooks hookWrites work subscriptions propagation settledAt)
+  (roots : Roots ctx hooks)
+
+include lane roots
+
+/-- **A new instance's root, open**: every item stands on an Event Sub-Process start of the root, and every write but the trigger's
+own is offered. -/
+theorem Lane.rootOpens {payload : StartPayload} {trigger : StartTrigger} (based : base ctx.program s) (empty : s.openItems = ∅)
+    (stands : Laws.Step.ScopeStands s State.root) (drained : s.draft.offered = s.writes.length)
+    (ran : Laws.Step.RootOpened hooks ctx payload trigger s t) :
+    base ctx.program t ∧ t.scopes = s.scopes ∧ t.scopeMap = s.scopeMap ∧ t.slots = s.slots ∧ t.draft.offered ≤ t.writes.length ∧
+      (∀ item ∈ itemList t.openItems, item.scope = State.root) ∧ OnStarts ctx State.root (s.childrenOf ctx.program State.root) t := by
+  obtain ⟨kept, scopes⟩ := Laws.Step.rootOpened_keeps lane.contract lane.phases based stands ran
+  obtain ⟨started, values, written, valued, wrote, opens⟩ := ran
+  obtain ⟨atMs, rfl⟩ := lane.contract.startValues _ _ _ _ _ _ valued
+  have clocked := lane.phases.clock _ _ atMs based
+  have standsC : Laws.Step.ScopeStands { s with logicalTimeMs := atMs } State.root := stands
+  have writtenBase := (lane.contract.writeOutputs _ _ _ _ _ _ clocked standsC wrote).1
+  have frame := lane.contract.writeFrame _ _ _ _ _ _ wrote
+  rw [lane.pipeline.write] at wrote
+  rw [roots.openRoot] at opens
+  have place := Laws.Data.writeOutputs_inPlace wrote
+  have none_ : written.openItems = ∅ := place.2.2.2.2.2.trans empty
+  have standing : State.root ∈ scopeIds written := by
+    obtain ⟨entry, inside, named⟩ := frame.scopeStands standsC
+    exact named ▸ List.mem_map_of_mem inside
+  have added := openStarts_added (.of_formed (lane.implies _ _ writtenBase)) standing opens
+  have children : written.childrenOf ctx.program State.root = s.childrenOf ctx.program State.root := by
+    rw [childrenOf_eq, childrenOf_eq, scopeOf?_congr place.2.2.2.2.1, frame.slots]; rfl
+  refine ⟨kept, scopes, added.scopes.trans place.2.2.2.2.1, added.slots.trans frame.slots, ?_, fun item inside => ?_, ?_⟩
+  · rw [added.log.1, added.log.2]
+    exact (writeOutputs_upkept (awaits := fun _ => False) lane.admits.plain rfl (fun same => by cases same) (lane.implies _ _ clocked)
+      ⟨Nat.le_of_eq drained, fun item inside => by
+        obtain ⟨_, at_⟩ := mem_itemList.mp inside
+        rw [show ({ s with logicalTimeMs := atMs } : State).openItems = ∅ from empty] at at_; simp at at_⟩ wrote).1
+  · rcases added.adds item inside with old | ⟨lies, -⟩
+    · obtain ⟨_, at_⟩ := mem_itemList.mp old
+      rw [none_] at at_; simp at at_
+    · exact lies
+  · exact children ▸ openRoot_listed (s := { s with logicalTimeMs := atMs }) empty wrote (starts_apart lane.admits.apart.ids lane.admits.apart.listed _) opens
+
+/-- **A new instance's start**: its job, or its root's first evaluation and the start's begin, leaves every condition accurate, owed or
+excused. -/
+theorem Lane.starts {start : ElementId} {trigger : StartTrigger} (based : base ctx.program s) (empty : s.openItems = ∅)
+    (bare : ∀ entry ∈ s.scopes, entry.occurrence = none ∧ entry.element = none ∧ entry.calledInstance = none)
+    (drained : s.draft.offered = s.writes.length) (ran : Step.beginRoot hooks ctx start trigger s = .ok t) :
+    Upkept ctx (fun _ => False) (Excused ctx) t := by
+  have facts := Proofs.State.stateFacts
+  have children : ∀ child ∈ s.childrenOf ctx.program State.root, child ∈ ctx.program.children none := fun child inside => by
+    rw [childrenOf_eq] at inside
+    cases found : s.scopeOf? State.root with
+    | none => simpa [found] using inside
+    | some entry =>
+      have plain := bare entry (scopeOf?_some found).1
+      simpa [found, plain.2.1, plain.2.2] using inside
+  rw [Laws.Step.beginRoot_eq] at ran
+  split at ran
+  · cases ran
+  rename_i payload rooted
+  split at ran
+  · rename_i marked
+    obtain ⟨stands, opened, rootOpened, stood⟩ := Laws.Step.standRoot_ok ran
+    obtain ⟨openedBase, scopes, -, -, -, inRoot, on⟩ := lane.rootOpens roots based empty stands drained rootOpened
+    have standing : (ctx.program.standingStart? start).isSome = true := by
+      unfold Program.standingStart?; rw [rooted]; simp [Option.filter, marked]
+    have free : ∀ item ∈ itemList opened.openItems, itemCondition? ctx item = none := fun item inside => by
+      obtain ⟨-, child, listed, startOf⟩ := on.stands item inside (inRoot item inside)
+      exact roots.unarmed start standing child (children child listed) _ startOf
+    have markedBase : base ctx.program (Step.markOffered .ran opened opened) := by
+      rw [Laws.Step.markOffered_ran]; exact lane.phases.offered _ _ _ openedBase
+    have keptM : Upkept ctx (fun _ => False) (Excused ctx) (Step.markOffered .ran opened opened) := by
+      rw [Laws.Step.markOffered_ran]
+      exact ⟨Nat.le_refl _, fun item inside trigger condition => by rw [free item inside] at condition; cases condition⟩
+    have standsM : Laws.Step.ScopeStands (Step.markOffered .ran opened opened) State.root := by
+      obtain ⟨entry, inside, named⟩ := stands
+      exact ⟨entry, by rw [Laws.Step.markOffered_ran]; exact scopes ▸ inside, named⟩
+    rw [lane.begins.standBefore] at stood
+    exact (Laws.Flow.standBefore_keeps (flow_carried lane.laws.flow) ⟨lane.implies _ _ markedBase, keptM⟩ standsM
+      (fun _ same => by cases same) stood).2
+  · obtain ⟨opened, opening, ran⟩ := Laws.ok_bind ran
+    obtain ⟨stands, rootOpened⟩ := Laws.Step.openRootStart_ok opening
+    obtain ⟨⟨started, interrupted⟩, starting, ran⟩ := Laws.ok_bind ran
+    obtain ⟨openedBase, scopes, scopeMap, slots, bound, inRoot, on⟩ := lane.rootOpens roots based empty stands drained rootOpened
+    have formedO := lane.implies _ _ openedBase
+    have childrenO : opened.childrenOf ctx.program State.root = s.childrenOf ctx.program State.root := by
+      rw [childrenOf_eq, childrenOf_eq, scopeOf?_congr scopeMap, slots]
+    have listedO : Listed ctx opened State.root := (childrenO ▸ on : OnStarts ctx State.root (opened.childrenOf ctx.program State.root) opened).listed
+    obtain ⟨settled, boundT, -⟩ := openInstance_settles lane.begins lane.admits.edge formedO bound
+      (fun item inside _ _ => .inr (.inl (inRoot item inside))) listedO starting
+    cases interrupted with
+    | true => cases ran; exact settled.upkept boundT
+    | false =>
+      replace ran : Step.begin hooks ctx { element := start, scope := State.root } started = .ok t := ran
+      rw [Laws.Step.openInstance_eq, lane.begins.unheard, lane.begins.evaluateRoot] at starting
+      obtain ⟨heard, listened, starting⟩ := Laws.ok_bind starting
+      cases listened
+      obtain ⟨⟨evaluated, cut⟩, evaluation, starting⟩ := Laws.ok_bind starting
+      have whole := (root_free lane.admits.edge (fun item inside _ _ => .inr (.inl (inRoot item inside))) formedO listedO evaluation).1
+      obtain ⟨evaluatedBase, frame⟩ := lane.contract.evaluateRoot _ _ _ _ _ openedBase (lane.begins.evaluateRoot ▸ evaluation)
+      cases cut <;> simp only [Bool.false_eq_true, ↓reduceIte] at starting <;> cases starting
+      have startElement : ((ctx.program.element? start).bind (·.start?)).isSome = true := by
+        obtain ⟨child, member, header, carried, typed, named⟩ := Laws.IL.rootStart?_child rooted
+        have found := lane.admits.named child (List.mem_filter.mp member).1
+        have same : child.header.id = start := by cases child <;> simp_all [Element.start?, Element.header]
+        rw [← same, found, Option.bind_some, typed]; rfl
+      refine begin_upkept lane.implies lane.phases lane.contract lane.pipeline lane.begins lane.admits lane.laws evaluatedBase
+        ⟨boundT, fun item inside trigger condition => (settled item inside trigger condition).imp_right .inr⟩ Laws.Step.admitted_fresh
+        (.inl ⟨rfl, rfl, .inr ⟨rfl, rfl, Laws.Step.rootStart?_declared rooted⟩⟩)
+        (fresh_sole fun entry inside => (bare entry (scopes ▸ frame.scopes ▸ inside)).1) (fun element names terminates => ?_)
+        (fun element names _ _ => listedO.rekinds whole formedO.distinct.items (by rw [childrenOf_eq, childrenOf_eq, scopeOf?_congr whole.scopes, frame.slots])) ran
+      rcases names with rfl | ⟨_, _, reserved, _⟩
+      · obtain ⟨header, thrown, found, -⟩ := terminates
+        change ((ctx.program.element? _).bind _) = _ at found
+        generalize ctx.program.element? _ = stored at startElement found
+        cases stored with
+        | none => cases startElement
+        | some element => cases element <;> simp_all [Element.start?, Element.event?]
+      · cases reserved
+
+end RootStart
+
 end K5bAccuracy
 
 #print axioms K5bAccuracy.offer_accurate
@@ -9318,3 +9458,6 @@ end K5bAccuracy
 #print axioms K5bAccuracy.offerBegun_upkept
 #print axioms K5bAccuracy.setJobRetries_upkept
 #print axioms K5bAccuracy.Lane.transitions
+#print axioms K5bAccuracy.fresh_sole
+#print axioms K5bAccuracy.Lane.rootOpens
+#print axioms K5bAccuracy.Lane.starts
