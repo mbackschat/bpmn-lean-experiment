@@ -58,5 +58,16 @@ theorem enterSubProcess_empty {ctx : Ctx} (ops : Laws.Scopes.ScopesOps ctx.progr
           obtain ⟨marked, -, -⟩ := Laws.Scopes.interrupt_keeps ops cleared ctx.interruptedEnds occurrence.scope
           obtain ⟨recorded, -, -⟩ := Laws.Scopes.handling_keeps ops marked (ctx.interruptionEndsInstance occurrence.scope) entry.handled
           exact enter_empty recorded (fun _ _ same => by cases same; rfl) ran
+
+/-- A Call leaves the called root it entered without an open item. -/
+theorem enterCalled_empty {program called : Program} {state : State} (formed : WellFormed program state) (call : Occurrence)
+    (variables : List (String × Value)) (definition : DefinitionRef) (businessKey : Option String) :
+    ∀ item ∈ itemList (state.enterCalled called call variables definition businessKey).1.openItems,
+      item.scope ≠ (state.enterCalled called call variables definition businessKey).2 := by
+  rw [enterCalled_eq]
+  intro item inside lies
+  obtain ⟨entry, stands, named⟩ := List.mem_map.mp (formed.owned.itemScopes item inside)
+  exact scopes_fresh formed entry stands (named.trans lies)
 end K5bFresh
+#print axioms K5bFresh.enterCalled_empty
 #print axioms K5bFresh.enterSubProcess_empty

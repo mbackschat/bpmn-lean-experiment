@@ -2409,6 +2409,21 @@ theorem starts_apart (ids : (ctx.program.elements.map (·.header.id)).Nodup)
   rw [under] at under'
   exact differ (by rw [Laws.Step.scope?_header isScope, Laws.Step.scope?_header isScope']; exact Option.some.inj under')
 
+/-- What a Scope's entry answers (`Laws.Step.ScopeEntered`) is what `interrupted_struck` reads of the scope occurrence. -/
+theorem EnteredFor.of_entered {program : Program} {host : Occurrence} {opened : ScopeOccurrenceId} (formed : WellFormed program s)
+    (entered : Laws.Step.ScopeEntered s host opened) : EnteredFor s host opened := by
+  obtain ⟨entry, inside, named, owned, -, parent, -⟩ := entered
+  refine ⟨fun other inside' named' => ?_, ?_⟩
+  · obtain ⟨_, at_⟩ := mem_scopeList.mp inside
+    obtain ⟨_, at'⟩ := mem_scopeList.mp inside'
+    obtain rfl := formed.distinct.scopesKeyed _ _ at_
+    obtain rfl := formed.distinct.scopesKeyed _ _ at'
+    rw [named', ← named, at_] at at'
+    cases at'
+    exact owned
+  · obtain ⟨segment, up⟩ := Laws.State.ScopeOccurrenceId.parent?_eq_some.mp (by simpa only [ScopeOccurrence.parent, named] using parent)
+    exact ⟨segment, up⟩
+
 end K5bAccuracy
 
 #print axioms K5bAccuracy.offer_accurate
@@ -2442,3 +2457,4 @@ end K5bAccuracy
 #print axioms K5bAccuracy.openStarts_listed
 #print axioms K5bAccuracy.OnStarts.listed
 #print axioms K5bAccuracy.starts_apart
+#print axioms K5bAccuracy.EnteredFor.of_entered
