@@ -66,12 +66,13 @@ def Metered.charge (m : Metered) (key : UnitKey) (draining : Option UnitKey) (ro
 /-- Whether the meter admits one more action from `m`: a unit of fuel left, and the entries the action scans. -/
 def Spendable (m : Metered) : Prop := 0 < m.fuel ∧ m.state.entryCount ≤ m.work
 
-/-- A schedule of the metered relation: the context each body reads, the ordinary units it offers, and whether none is
-left (`rest`), after which the round's joins and then the completion come. Joins and the completion are not a schedule's
+/-- A schedule of the metered relation: the context each body reads, the ordinary units it offers, the signal batch that
+drains once such a unit ran (`drains`), and whether none is left (`rest`), after which the round's joins and then the completion come. Joins and the completion are not a schedule's
 choice: a round fires in `readyJoins` order (DC16), so `Sched` does not name them. -/
 structure Sched where
   body : Metered → Ctx
   picks : Metered → Step.Enabled → Prop
+  drains : Step.Enabled → Option UnitKey := fun enabled => (unitOf enabled).draining
   rest : Metered → Prop
 
 /-- The closure relation's schedule: any unit `Step.enabledUnits` offers while `draining` drains, found as `fire` finds
@@ -114,7 +115,7 @@ inductive Moves (hooks : Hooks) (S : Sched) : Metered → Action → Metered →
   | unit {m : Metered} {e : Step.Enabled} {key : UnitKey} {after : State} :
       m.state.status = .running → m.round = [] → S.picks m e → Spendable m →
       Step.runEnabled hooks (S.body m) e m.state = .ok (key, after) →
-      Moves hooks S m (.unit e) (m.charge key (unitOf e).draining [] { after with reporting := [] })
+      Moves hooks S m (.unit e) (m.charge key (S.drains e) [] { after with reporting := [] })
   | join {m : Metered} {slot : SlotKey} {later : List SlotKey} {key : UnitKey} {after : State} :
       m.state.status = .running → JoinNext hooks S m slot later → Spendable m →
       Step.fireJoin hooks (S.body m) slot m.state = .ok (key, after) →
