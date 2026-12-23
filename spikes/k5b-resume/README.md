@@ -250,7 +250,7 @@ Two facts the check corrected. At the unit's conclusion the log is emptied befor
 
 **Evidence.** The compiled TypeScript kernel with every hook wrapped: 717 admitted models (three seeds of the generated shapes and the `orderInvariant` corpus), 58,277 orders, 1,931,104 states, 888,704 item readings; and the message families, where stale items occur (2,120 states under the default order). No reading falls outside the arms. Dropping any one arm fails. States inside a hook are not seen, so an operation that breaks the form and repairs it within one hook is found only by the proof.
 
-**Plan and hub assessment.** The body of a unit is a lane beside the frame (`Proofs.Frame.FrameAlongside`): it reads the variables, the write log, the open items and the scope tree, all State's own, and Subscriptions' evaluation. The conclusion is proved directly, as `Schedules.conclude_unready` is, because the phase that empties the log is no step of the lane; no field of `Laws.Hooks` changes. The one place that could need another feature's fact is a scope occurrence entered or left under the host of a standing boundary, whose home scope then changes (`homeScope`): entering is safe if the host's items are fresh or none, leaving if the host completes in the same unit. Those two are proved first; if either needs a premise about another feature's producers, the plan stops.
+**Plan and hub assessment.** **(Wrong as planned, see the fourth step.)** The body of a unit is a lane beside the frame (`Proofs.Frame.FrameAlongside`): it reads the variables, the write log, the open items and the scope tree, all State's own, and Subscriptions' evaluation. The conclusion is proved directly, as `Schedules.conclude_unready` is, because the phase that empties the log is no step of the lane; no field of `Laws.Hooks` changes. The one place that could need another feature's fact is a scope occurrence entered or left under the host of a standing boundary, whose home scope then changes (`homeScope`): entering is safe if the host's items are fresh or none, leaving if the host completes in the same unit. Those two are proved first; if either needs a premise about another feature's producers, the plan stops.
 
 **The two scope steps, read off the kernel (2026-12-23, not proved).**
 
@@ -285,4 +285,27 @@ In `Accuracy.lean`, all with the standard axioms:
 The definition changed: `Accurate` also holds of an item that is no Conditional, the job an `asyncBefore` opens at a Conditional's element, which the earlier `AccurateBeside` wrongly asked a recorded value of ([misses ledger](../../docs/kernel/k5b/REVIEW-MISSES-LEDGER.md)).
 
 Open in the lane: opening an item (awaited), evaluating what the begin opened, entering and leaving a scope occurrence, a fire's withdrawal, the renaming at commit; then the conclusion, `Along.lean`'s clause on where the withdrawing fire stands, and the wiring over the hooks. The file opens executable bodies, so its lemmas belong in `Laws` when it leaves the spike.
+
+## Q3, fourth step: how the lane meets the hooks (2026-12-23, open)
+
+**Proved** (`Accuracy.lean`, standard axioms): `Upkept.moved`, one lemma for entering, leaving and opening, since an item reads and is offered what stands above its home; `Upkept.entered`, whose one premise is that the begin evaluates the items of the occurrence it enters for; `Upkept.leaves`, whose premise is that no item that stays has its home in what is left.
+
+**The plan's wiring was wrong.** `FrameAlongside.frame` hands a property over every change of `Unmoved`, which says nothing about open items, the variables or the write log. So `Upkept` is no property of that record. The lane is split in two:
+
+- *The log's half*: every variable set that differs from the unit's start is one a logged write names. Every feature takes part.
+- *The items' half*: which open Conditional items stand, with what they record. Only Subscriptions opens and evaluates them.
+
+**Measured** (branch `spike/q3-frame`, not adopted): two more clauses in `Unmoved`, `variables` and `writes`. The frame, its derivation and every existing property build unchanged; so do `MultiInstance.Framed`, `MultiInstance.Continued` and `Former.PlacedLane`. Three places in `Cancellation/Registered.lean` fail, the ones that change variables beside the frame: `setUnoffered` and `bindLocals` twice.
+
+**Unlogged changes of a standing scope occurrence's variables.**
+
+| Site | Why no condition goes stale in stage one | Rests on |
+|---|---|---|
+| `Writer.offered := false`, a worker's failure report | `technicalFailure = incident` is refused under `orderInvariant` (`unclaimed`) | admission, and that no queued write carries the flag |
+| `MultiInstance.behaveBody` binds the counters in the body's scope occurrence | the list is empty but under `cibLocals`, refused under `orderInvariant` | admission |
+| `Work.enterLocal` binds the inputs in the scope occurrence of an instance that is its own frame | no condition's home lies in or below it | placement, P1's level lane |
+
+The third row is a dependency the price table lacks: **Q3 needs P1.** Checked literally: 317,390 sightings of a condition while such a scope occurrence stands, none inside it (192 loop models, 1,152 orders); the control that takes any scope occurrence fails. The generated shapes of the earlier runs hold no state with both, so they said nothing here. The same loop models hold 3,014 sightings of a Conditional boundary on a loop's body, the gap named above, and every arm of the invariant holds there.
+
+**Undecided, a hub question.** That no queued write carries `offered := false` is a fact about every feature that queues a write: the field `write` of five operation records takes any writer (`WorkOps`, `SubscriptionsOps`, `PropagationOps`, `MultiInstanceOps`, `Step`'s contract). Read one way it is a premise on other features' producers (form 4 of the hub census). Read the other way the five fields are wider than any producer, whose writers but one take the default `true`, and narrowing them is the cure used for the openers (class H4). Nothing is adopted until this is judged.
 
