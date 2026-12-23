@@ -310,3 +310,27 @@ The table is the census of every site that sets `State.variables` (2026-12-23): 
 
 **Undecided, a hub question.** That no queued write carries `offered := false`, or a mark in `transients`, is a fact about every feature that queues a write: the field `write` of five operation records takes any writer (`WorkOps`, `SubscriptionsOps`, `PropagationOps`, `MultiInstanceOps`, `Step`'s contract). Read one way it is a premise on other features' producers (form 4 of the hub census). Read the other way the five fields are wider than any producer, whose writers but one take the default `true`, and narrowing them is the cure used for the openers (class H4). Nothing is adopted until this is judged.
 
+## Q3, fifth step: conditions evaluated a unit later (2026-12-23)
+
+**The statement was false.** `AccurateBeside`, and the premise of `K5bAlong.fine_beside`, say that between units every open Conditional item is accurate or withdrawn by a queued fire. An item opened in one unit and first evaluated in a later one is neither. The sites that open a Conditional item are three, read off the kernel:
+
+| Opened by | First evaluated by | In the same unit |
+|---|---|---|
+| a begin (`openBegun`, `openCatch`) | the same begin (`evaluateBegun`, `behaveCatch`) | yes, or an interrupting fire withdraws it |
+| a Call, on the called process's Conditional starts (`Work.Call.invoke`) | the called start's begin (`Step.openInstance`, `evaluateRoot`) | no |
+| the root's start (`openRootStart`) | the start's begin (`evaluateRoot`) | no, where the start stands as its `asyncBefore` job: across commands |
+
+**The root's case was a race on an admitted program**, now refused: `flow.concurrentInterference`, `Laws.Flow.DefersArming`, the fourth clause of `Laws.Flow.Apart`. An unevaluated item is fired by a write of any name, and admission holds a write only against conditions that read its name. In the invariant this case is therefore gone.
+
+**The called case stays and is harmless as far as searched.** Up to three units are offered beside such an item (loops of Calls, several thousand orders, none different). The invariant gets one more arm:
+
+- *Unstarted*: the item stands on a start of a called root whose own start is still queued.
+
+`fine_beside` needs no change, since its `Fine` is a parameter: it is now *accurate or unstarted*. What changes is its use. `co_offer` needs an item both units offer to be accurate, so for an unstarted item the pair has to show that at most one of the two offers it. A write reaches a called root's condition only if the called root owns the variable (`inSubtree` does not leave a called root), and the called start's own unit reads those variables, so the pair needs "the other unit writes nothing in that called root" in any case, for the read. That is placement (P1, Q4), not a new fact about producers. **Not proved.**
+
+**Writes a raise carries.** A caught raise takes its unoffered writes into its queued signal (`State.carryUnoffered`), which would leave a condition owed a write that no log holds. In stage one no raise has any: catch variables, a worker's Error variables and an external task's error definitions are each refused under `orderInvariant`. The lane has to read that off admission, as it does for `offered` and `transients`.
+
+**Proved** (`Accuracy.lean`, standard axioms): `evaluateItems_settle`, a first evaluation leaves accurate everything it evaluates and everything that was accurate, repeated items included; `begun_settles`, what `Hooks.evaluateBegun` leaves: every condition accurate or withdrawn, but the begun occurrence's own (`behaveCatch` evaluates it next) and what an interrupted begin opened; `root_settles` and `catch_settles`, the same for `Hooks.evaluateRoot` and `Hooks.behaveCatch`. Their premise `Listed` (every condition in the scope occurrence stands alone on one of its Event Sub-Process starts) is a fact about what `openStarts` opens, Subscriptions' own.
+
+**The searches behind this were blind.** No generated shape marks anything `asyncBefore`, and the schedule oracle's command search never runs a job.
+

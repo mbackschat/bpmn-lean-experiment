@@ -1640,6 +1640,401 @@ theorem Upkept.leaves {ctx : Ctx} {awaits : OpenItem → Prop} {doomed : State �
         find?_record formedT.distinct.scopesKeyed ((left.scopes entry).mpr ⟨member, outer⟩)]
     · rw [left.variables]; exact ⟨And.left, fun held => ⟨held, outer⟩⟩
 
+/-! ## The first evaluation: what a begin, a catch and an instance's start evaluate themselves -/
+
+/-- The state stores `item` under its identifier with some kind, Conditional exactly where `item`'s is: what stands of an
+item read before other evaluations rekinded it. -/
+def Shaped (s : State) (item : OpenItem) : Prop :=
+  ∃ kind : OpenKind, s.openItems[item.id]? = some { item with kind } ∧
+    (kind.view.conditional = none ↔ item.kind.view.conditional = none)
+
+theorem Shaped.of_stored {item : OpenItem} (stored : s.openItems[item.id]? = some item) : Shaped s item :=
+  ⟨item.kind, stored, Iff.rfl⟩
+
+/-- What a condition reads is the same after a rekinding, for the item under any kind. -/
+theorem rekind_reads (s : State) (id : ItemKey) (kind now : OpenKind) (item : OpenItem) (condition : Expression) :
+    predicateHolds ctx (s.rekindItem id kind) (homeScope (s.rekindItem id kind) { item with kind := now }) condition =
+      predicateHolds ctx s (homeScope s item) condition := by
+  have home : homeScope (s.rekindItem id kind) { item with kind := now } = homeScope s item := by
+    have owner : homeOwner { item with kind := now } = homeOwner item := by unfold homeOwner OpenItem.attachedTo; rfl
+    rw [rekindItem_eq]; unfold homeScope; rw [owner]; rfl
+  rw [home]
+  unfold predicateHolds State.evalContext
+  rw [visible_congr (s := s) (t := s.rekindItem id kind) (by rw [rekindItem_eq]) (by rw [rekindItem_eq]),
+    show (s.rekindItem id kind).logicalTimeMs = s.logicalTimeMs by rw [rekindItem_eq]]
+
+/-- **An evaluation leaves its item accurate and in shape**, whatever kind the state holds of it by now. -/
+theorem evaluate_leaves (edge : ctx.program.options.conditionalRetrigger = .edge) {item : OpenItem}
+    {trigger : ConditionTrigger} {fires : Bool} (keyed : KeyedBy s.openItems) (shaped : Shaped s item)
+    (condition : itemCondition? ctx item = some trigger) (ran : evaluateItem ctx item trigger s = .ok (t, fires)) :
+    Quiet ctx (fun id => decide (id = item.id)) t ∧ Shaped t item := by
+  have keyed' := evaluate_keyed ran keyed
+  obtain ⟨kind, stored, alike⟩ := shaped
+  have own : ∀ {after : OpenKind}, t.openItems[item.id]? = some { item with kind := after } →
+      Accurate ctx t { item with kind := after } trigger → Quiet ctx (fun id => decide (id = item.id)) t := fun at_ accurate =>
+    ⟨keyed', fun id other condition' calm at' met => by
+      obtain rfl := of_decide_eq_true calm
+      rw [at_] at at'; cases at'
+      cases condition.symm.trans (show itemCondition? ctx item = some condition' from met)
+      exact accurate⟩
+  unfold evaluateItem at ran
+  cases seen : item.kind.view.conditional with
+  | none =>
+    simp only [seen] at ran
+    cases ran
+    exact ⟨own stored (.inl (alike.mpr seen)), kind, stored, alike⟩
+  | some detail =>
+    simp only [seen, edge, bind, Except.bind] at ran
+    cases reads : predicateHolds ctx s (homeScope s item) trigger.condition with
+    | error => rw [reads] at ran; cases ran
+    | ok value =>
+      rw [reads] at ran
+      cases ran
+      have at_ : (s.rekindItem item.id (.conditional { detail with lastValue := some value })).openItems[item.id]? =
+          some { item with kind := .conditional { detail with lastValue := some value } } := by
+        rw [rekindItem_eq]
+        simp only [Std.ExtTreeMap.getElem?_modify_self, stored, Option.map_some]
+      refine ⟨own at_ (.inr ⟨_, value, rfl, rfl, (rekind_reads ..).trans reads⟩), _, at_, ?_⟩
+      rw [seen]
+      exact ⟨fun empty => (by cases empty), fun empty => (by cases empty)⟩
+
+/-- An evaluation keeps the shape of every item read beside it. -/
+theorem Shaped.evaluated (edge : ctx.program.options.conditionalRetrigger = .edge) {item other : OpenItem}
+    {trigger : ConditionTrigger} {fires : Bool} (keyed : KeyedBy s.openItems) (shaped : Shaped s item) (beside : Shaped s other)
+    (condition : itemCondition? ctx item = some trigger) (ran : evaluateItem ctx item trigger s = .ok (t, fires)) :
+    Shaped t other := by
+  by_cases same : other.id = item.id
+  · obtain ⟨one, atOne, likeOne⟩ := shaped
+    obtain ⟨two, atTwo, likeTwo⟩ := beside
+    obtain ⟨-, after, at_, like⟩ := evaluate_leaves edge keyed ⟨one, atOne, likeOne⟩ condition ran
+    have look : s.openItems[other.id]? = s.openItems[item.id]? := by rw [same]
+    have equal := Option.some.inj (atOne.symm.trans (look.symm.trans atTwo))
+    refine ⟨after, ?_, ?_⟩
+    · rw [show t.openItems[other.id]? = t.openItems[item.id]? by rw [same], at_]
+      exact congrArg (fun found : OpenItem => some { found with kind := after }) equal
+    · have kinds : one = two := congrArg OpenItem.kind equal
+      exact like.trans (likeOne.symm.trans (kinds ▸ likeTwo))
+  · obtain ⟨kind, stored, alike⟩ := beside
+    exact ⟨kind, ((evaluate_other ran).1 _ same).trans stored, alike⟩
+
+/-- **A run of evaluations leaves accurate what it evaluates and what was accurate**, repeated items included. -/
+theorem evaluations_settle (edge : ctx.program.options.conditionalRetrigger = .edge) :
+    ∀ (pairs : List (OpenItem × ConditionTrigger)) (cur : State) (acc : List OpenItem), KeyedBy cur.openItems →
+      (∀ pair ∈ pairs, Shaped cur pair.1 ∧ itemCondition? ctx pair.1 = some pair.2) →
+      ∀ {after fired}, evaluations ctx pairs (cur, acc) = .ok (after, fired) → KeyedBy after.openItems ∧
+        ∀ id : ItemKey, Quiet ctx (fun key => decide (key = id)) cur ∨ (∃ pair ∈ pairs, pair.1.id = id) →
+          Quiet ctx (fun key => decide (key = id)) after
+  | [], cur, _, keyed, _, _, _, ran => by
+    cases ran
+    exact ⟨keyed, fun _ settled => settled.resolve_right fun ⟨_, inside, _⟩ => by cases inside⟩
+  | (item, trigger) :: rest, cur, acc, keyed, each, after, fired, ran => by
+    unfold evaluations at ran
+    rw [List.foldlM_cons] at ran
+    simp only [bind, Except.bind] at ran
+    obtain ⟨shaped, condition⟩ := each _ (List.mem_cons_self ..)
+    cases step : evaluateItem ctx item trigger cur with
+    | error => simp only [step] at ran; cases ran
+    | ok made =>
+      obtain ⟨next, fires⟩ := made
+      simp only [step, pure, Except.pure] at ran
+      obtain ⟨own, -⟩ := evaluate_leaves edge keyed shaped condition step
+      obtain ⟨others, reads⟩ := evaluate_other step
+      obtain ⟨final, onward⟩ := evaluations_settle edge rest next _ own.1 (fun pair inside =>
+        ⟨shaped.evaluated edge keyed (each pair (List.mem_cons_of_mem _ inside)).1 condition step,
+          (each pair (List.mem_cons_of_mem _ inside)).2⟩) ran
+      refine ⟨final, fun id settled => onward id ?_⟩
+      by_cases same : id = item.id
+      · exact .inl (same ▸ own)
+      · refine settled.imp (fun held => ⟨own.1, fun key other condition' calm at_ met => ?_⟩) fun ⟨pair, inside, named⟩ => ?_
+        · obtain rfl := of_decide_eq_true calm
+          exact reads _ _ (held.2 key other condition' calm ((others key same).symm.trans at_) met)
+        · rcases List.mem_cons.mp inside with rfl | inside
+          · exact absurd named.symm same
+          · exact ⟨pair, inside, named⟩
+
+/-- `evaluateItems` is the run of evaluations of its Conditional items. -/
+theorem evaluateItems_evaluations (items : List OpenItem) (s : State) :
+    evaluateItems ctx items s = evaluations ctx (items.filterMap fun item => (itemCondition? ctx item).map (item, ·)) (s, []) := by
+  have folds : ∀ (items : List OpenItem) (from_ : State × List OpenItem), items.foldlM (fun (state, fired) item =>
+      match itemCondition? ctx item with
+      | none => pure (state, fired)
+      | some trigger => do
+        let (state, fires) ← evaluateItem ctx item trigger state
+        pure (state, if fires then fired ++ [item] else fired)) from_ =
+      evaluations ctx (items.filterMap fun item => (itemCondition? ctx item).map (item, ·)) from_ := by
+    intro items
+    induction items with
+    | nil => intro _; rfl
+    | cons item rest next =>
+      intro from_
+      rw [List.foldlM_cons, List.filterMap_cons]
+      cases found : itemCondition? ctx item with
+      | none => exact next _
+      | some trigger =>
+        rw [Option.map_some]
+        unfold evaluations
+        rw [List.foldlM_cons]
+        dsimp only
+        cases evaluateItem ctx item trigger from_.1 with
+        | error => rfl
+        | ok made => exact next _
+  exact folds items (s, [])
+
+/-- **The first evaluation of stored items**: each is accurate after it, and so is what was accurate before; items change
+their kind alone. -/
+theorem evaluateItems_settle (edge : ctx.program.options.conditionalRetrigger = .edge) {items fired : List OpenItem}
+    (keyed : KeyedBy s.openItems) (stored : ∀ item ∈ items, s.openItems[item.id]? = some item)
+    (ran : evaluateItems ctx items s = .ok (t, fired)) : KeyedBy t.openItems ∧ Rekinds s t ∧
+      ∀ item trigger, s.openItems[item.id]? = some item → itemCondition? ctx item = some trigger →
+        Accurate ctx s item trigger ∨ item ∈ items → Quiet ctx (fun id => decide (id = item.id)) t := by
+  rw [evaluateItems_evaluations] at ran
+  obtain ⟨final, settles⟩ := evaluations_settle edge _ s [] keyed (fun pair inside => by
+    obtain ⟨item, member, made⟩ := List.mem_filterMap.mp inside
+    obtain ⟨trigger, condition, rfl⟩ := Option.map_eq_some_iff.mp made
+    exact ⟨.of_stored (stored item member), condition⟩) ran
+  refine ⟨final, evaluations_rekinds _ _ _ ran, fun item trigger at_ condition settled => settles item.id ?_⟩
+  refine settled.imp (fun accurate => ⟨keyed, fun id other condition' calm at' met => ?_⟩) fun member =>
+    ⟨(item, trigger), List.mem_filterMap.mpr ⟨item, member, by rw [condition]; rfl⟩, rfl⟩
+  obtain rfl := of_decide_eq_true calm
+  rw [at_] at at'; cases at'
+  rw [condition] at met; cases met
+  exact accurate
+
+/-- `child` is an Event Sub-Process whose start Event is `start`. -/
+def StartOf (ctx : Ctx) (child : Element) (start : ElementId) : Prop :=
+  ∃ header payload triggered, child.scope? = some (header, payload) ∧ ctx.eventStart payload = some triggered ∧
+    startEvent? ctx header.id = some start
+
+/-- **Every condition in `scope` stands on an Event Sub-Process start of it, alone**: what `standingStarts` finds. -/
+def Listed (ctx : Ctx) (s : State) (scope : ScopeOccurrenceId) : Prop :=
+  ∀ item ∈ itemList s.openItems, item.scope = scope → (itemCondition? ctx item).isSome = true → item.passive = true ∧
+    (∃ child ∈ s.childrenOf ctx.program scope, StartOf ctx child item.element) ∧
+    ∀ other ∈ itemList s.openItems, other.element = item.element → other.scope = scope → other.passive = true → other.id = item.id
+
+/-- An item a `Rekinds` state holds is one the earlier state held, but for its kind. -/
+theorem Rekinds.back (same : Rekinds s t) (keyed : KeyedBy s.openItems) {after : OpenItem} (inside : after ∈ itemList t.openItems) :
+    ∃ (item : OpenItem) (kind : OpenKind), s.openItems[item.id]? = some item ∧ after = { item with kind } := by
+  obtain ⟨id, at_⟩ := mem_itemList.mp inside
+  obtain ⟨kind, moved⟩ := same.items id
+  rw [at_] at moved
+  obtain ⟨item, stored, named⟩ := Option.map_eq_some_iff.mp moved.symm
+  obtain rfl := keyed _ _ stored
+  exact ⟨item, kind item, stored, named.symm⟩
+
+theorem Listed.rekinds {scope : ScopeOccurrenceId} (listed : Listed ctx s scope) (same : Rekinds s t) (keyed : KeyedBy s.openItems)
+    (children : t.childrenOf ctx.program scope = s.childrenOf ctx.program scope) : Listed ctx t scope := by
+  intro after inside lies condition
+  obtain ⟨item, kind, stored, rfl⟩ := same.back keyed inside
+  obtain ⟨passive, child, alone⟩ := listed item (mem_itemList.mpr ⟨_, stored⟩) lies condition
+  refine ⟨passive, children ▸ child, fun other inside' element lies' passive' => ?_⟩
+  obtain ⟨old, kind', stored', rfl⟩ := same.back keyed inside'
+  exact alone old (mem_itemList.mpr ⟨_, stored'⟩) element lies' passive'
+
+/-- What stands alone on a start of `scope`, `standingStarts` finds. -/
+theorem Listed.found {scope : ScopeOccurrenceId} (listed : Listed ctx s scope) (formed : WellFormed program s) {item : OpenItem}
+    (inside : item ∈ itemList s.openItems) (lies : item.scope = scope) (condition : (itemCondition? ctx item).isSome = true) :
+    item ∈ standingStarts ctx s scope := by
+  obtain ⟨passive, ⟨child, member, header, payload, triggered, isScope, starts, named⟩, alone⟩ := listed item inside lies condition
+  unfold standingStarts
+  refine List.mem_filterMap.mpr ⟨child, member, ?_⟩
+  simp only [isScope, starts, named, bind, Option.bind_some]
+  rw [itemsIn_eq formed.elements]
+  have fits : item ∈ (itemList s.openItems).filter (fun other => other.byElement == some item.element.value) :=
+    List.mem_filter.mpr ⟨inside, by rw [byElement_def]; exact beq_self_eq_true _⟩
+  cases look : ((itemList s.openItems).filter (fun other => other.byElement == some item.element.value)).find?
+      (fun item => item.scope == scope && item.passive) with
+  | none =>
+    have never := List.find?_eq_none.mp look item fits
+    simp [lies, passive] at never
+  | some other =>
+    have picked := List.find?_some look
+    obtain ⟨inside', element⟩ := List.mem_filter.mp (List.mem_of_find?_eq_some look)
+    simp only [Bool.and_eq_true, beq_iff_eq] at picked
+    rw [byElement_def, beq_iff_eq] at element
+    have same := alone other inside' (congrArg ElementId.mk (Option.some.inj element)) picked.1 picked.2
+    obtain ⟨_, atOther⟩ := mem_itemList.mp inside'
+    obtain ⟨_, atItem⟩ := mem_itemList.mp inside
+    obtain rfl := formed.distinct.items _ _ atOther
+    obtain rfl := formed.distinct.items _ _ atItem
+    rw [same, atItem] at atOther
+    rw [Option.some.inj atOther]
+
+/-- **`Hooks.evaluateBegun` in the lane.** Where the items the begin opens are its boundaries' and arms' (`attached`) and
+what stands on the starts of the scope occurrence it entered (`starts`), every condition is accurate after it or withdrawn,
+but the begun occurrence's own, which its behaviour evaluates (`behaveCatch`), and what an interrupted begin opened. -/
+theorem begun_settles (edge : ctx.program.options.conditionalRetrigger = .edge) {host : Occurrence} {boundaries interrupted : Bool}
+    {opened : Option ScopeOccurrenceId} {doomed : State → OpenItem → Prop}
+    (kept : Upkept ctx (opensItem host opened · = true) doomed s) (formed : WellFormed ctx.program s)
+    (attached : ∀ item ∈ itemList s.openItems, (itemCondition? ctx item).isSome = true → item.attachedTo = some host.id → boundaries = true)
+    (starts : ∀ scope, opened = some scope → Listed ctx s scope)
+    (ran : evaluateBegun ctx host boundaries opened (s.writes.drop s.draft.offered) s = .ok (t, interrupted))
+    (still : ∀ item kind, doomed s item → doomed t { item with kind }) :
+    Rekinds s t ∧ ∀ item ∈ itemList t.openItems, ∀ trigger, itemCondition? ctx item = some trigger →
+      Accurate ctx t item trigger ∨ doomed t item ∨
+        (opensItem host opened item = true ∧ (interrupted = true ∨ item.id.occurrence = host.id)) := by
+  unfold evaluateBegun at ran
+  obtain ⟨⟨mid, wrote⟩, offered, ran⟩ := Laws.ok_bind ran
+  obtain ⟨formedM, moved, settles⟩ := offerBeside_settles edge (opensItem_blind host opened) _ formed offered
+  have frame := Laws.Subscriptions.offerBeside_armFrame offered
+  dsimp only at ran
+  split at ran
+  · cases ran
+    refine ⟨moved, fun item inside trigger condition => ?_⟩
+    rcases kept.offers edge (opensItem_blind host opened) formed offered still item inside trigger condition with fine | skipped | doom
+    · exact .inl fine
+    · exact .inr (.inr ⟨skipped, .inl rfl⟩)
+    · exact .inr (.inl doom)
+  obtain ⟨⟨evaluated, fired⟩, evaluation, ran⟩ := Laws.ok_bind ran
+  obtain ⟨⟨firings, dropped⟩, resolved, ran⟩ := Laws.ok_bind ran
+  cases ran
+  have children : ∀ scope, mid.childrenOf ctx.program scope = s.childrenOf ctx.program scope := fun scope => by
+    unfold State.childrenOf State.scopeOf?; rw [frame.scopeMap, frame.slots]
+  have inList : ∀ item ∈ itemList mid.openItems, (itemCondition? ctx item).isSome = true → opensItem host opened item = true →
+      item.id.occurrence = host.id ∨ item ∈ (if boundaries then inOpenOrder ctx.positionLe (mid.attachedItems host.id) else []) ++
+        (opened.map (standingStarts ctx mid)).getD [] := by
+    intro item inside condition opens
+    unfold opensItem at opens
+    simp only [Bool.or_eq_true, beq_iff_eq] at opens
+    rcases opens with (own | hangs) | lies
+    · exact .inl own
+    · refine .inr (List.mem_append_left _ ?_)
+      obtain ⟨old, kind, stored, rfl⟩ := moved.back formed.distinct.items inside
+      rw [attached old (mem_itemList.mpr ⟨_, stored⟩) condition hangs, ite_eq_left rfl, mem_inOpenOrder,
+        attachedItems_eq formedM.attached]
+      exact List.mem_filter.mpr ⟨inside, beq_iff_eq.mpr hangs⟩
+    · refine .inr (List.mem_append_right _ ?_)
+      cases opened with
+      | none => cases lies
+      | some scope =>
+      have same : (item.scope == scope) = true := lies
+      exact ((starts scope rfl).rekinds moved formed.distinct.items (children scope)).found formedM inside (beq_iff_eq.mp same) condition
+  have storedAll : ∀ item ∈ (if boundaries then inOpenOrder ctx.positionLe (mid.attachedItems host.id) else []) ++
+      (opened.map (standingStarts ctx mid)).getD [], mid.openItems[item.id]? = some item := by
+    intro item inside
+    have of_mem : ∀ {item : OpenItem}, item ∈ itemList mid.openItems → mid.openItems[item.id]? = some item := fun inside => by
+      obtain ⟨_, at_⟩ := mem_itemList.mp inside
+      obtain rfl := formedM.distinct.items _ _ at_
+      exact at_
+    refine of_mem ?_
+    rcases List.mem_append.mp inside with hung | standing
+    · split at hung
+      · rw [mem_inOpenOrder, attachedItems_eq formedM.attached] at hung
+        exact (List.mem_filter.mp hung).1
+      · cases hung
+    · cases opened with
+      | none => cases standing
+      | some scope =>
+        obtain ⟨child, -, standing⟩ := List.mem_filterMap.mp standing
+        obtain ⟨_, _, standing⟩ := Option.bind_eq_some_iff.mp standing
+        obtain ⟨_, _, standing⟩ := Option.bind_eq_some_iff.mp standing
+        obtain ⟨_, _, standing⟩ := Option.bind_eq_some_iff.mp standing
+        rw [itemsIn_eq formedM.elements] at standing
+        exact (List.mem_filter.mp (List.mem_of_find?_eq_some standing)).1
+  obtain ⟨keyedE, onward, evaluates⟩ := evaluateItems_settle edge formedM.distinct.items storedAll evaluation
+  have sameItems : (fireAll none firings (evaluated.recordDropped dropped)).openItems = evaluated.openItems := by
+    rw [Laws.Subscriptions.fireAll_openItems, recordDropped_eq]
+  have whole := moved.trans (onward.trans (fired_rekinds evaluated none dropped firings))
+  refine ⟨whole, fun after inside trigger condition => ?_⟩
+  obtain ⟨item, kind, stored, rfl⟩ := whole.back formed.distinct.items inside
+  have base : itemCondition? ctx item = some trigger := condition
+  obtain ⟨_, at_⟩ := mem_itemList.mp inside
+  dsimp only at at_
+  obtain rfl := keyedE _ _ ((congrArg (·[_]?) sameItems).symm.trans at_)
+  have finally_ : ∀ {read : OpenItem}, mid.openItems[read.id]? = some read → read.id = item.id → itemCondition? ctx read = some trigger →
+      Accurate ctx mid read trigger ∨ read ∈ _ → Accurate ctx _ { item with kind } trigger := fun look same condition' how =>
+    ((evaluates _ trigger look condition' how).fired none firings dropped).2 item.id _ trigger (by rw [same]; exact decide_eq_true rfl) at_ condition
+  obtain ⟨middle, atMid⟩ := moved.items item.id
+  rw [stored, Option.map_some] at atMid
+  have insideMid : { item with kind := middle item } ∈ itemList mid.openItems := mem_itemList.mpr ⟨_, atMid⟩
+  have settled : Accurate ctx s item trigger ∨ (opensItem host opened item = false ∧
+      ∃ write ∈ s.writes.drop s.draft.offered, offer ctx s write item = some (item, trigger)) → Accurate ctx _ { item with kind } trigger :=
+    fun how => finally_ (read := { item with kind := middle item }) atMid rfl condition
+      (.inl ((settles item trigger stored condition how).2 item.id _ trigger (decide_eq_true rfl) atMid condition))
+  cases skipped : opensItem host opened item with
+  | true =>
+    rcases inList _ insideMid (show (itemCondition? ctx item).isSome = true by rw [base]; rfl)
+      ((opensItem_blind host opened item _).trans skipped) with own | listed
+    · exact .inr (.inr ⟨(opensItem_blind host opened item _).trans skipped, .inr own⟩)
+    · exact .inl (finally_ (read := { item with kind := middle item }) atMid rfl condition (.inr listed))
+  | false =>
+    rcases kept.2 item (mem_itemList.mpr ⟨_, stored⟩) trigger condition with accurate | owed | awaited | doom
+    · exact .inl (settled (.inl accurate))
+    · exact .inl (settled (.inr ⟨skipped, owed⟩))
+    · rw [skipped] at awaited; cases awaited
+    · exact .inr (.inl (still item _ doom))
+
+/-- **A first evaluation in the lane**: where it reads every item that awaits one, none is left waiting. -/
+theorem Upkept.evaluated (edge : ctx.program.options.conditionalRetrigger = .edge) {awaits : OpenItem → Prop}
+    {doomed : State → OpenItem → Prop} {items fired : List OpenItem} {mid : State} (kept : Upkept ctx awaits doomed s)
+    (keyed : KeyedBy s.openItems) (stored : ∀ item ∈ items, s.openItems[item.id]? = some item)
+    (reads : ∀ item ∈ itemList s.openItems, (itemCondition? ctx item).isSome = true → awaits item → item ∈ items)
+    (ran : evaluateItems ctx items s = .ok (mid, fired)) (write : Option WriteEvent) (firings : List OpenItem) (dropped : List DroppedFact)
+    (still : ∀ item kind, doomed s item → doomed (fireAll write firings (mid.recordDropped dropped)) { item with kind }) :
+    Upkept ctx (fun _ => False) doomed (fireAll write firings (mid.recordDropped dropped)) := by
+  obtain ⟨keyedM, onward, evaluates⟩ := evaluateItems_settle edge keyed stored ran
+  have whole := onward.trans (fired_rekinds mid write dropped firings)
+  refine ⟨by rw [whole.offered, whole.writes]; exact kept.1, fun after inside trigger condition => ?_⟩
+  obtain ⟨item, kind, at_, rfl⟩ := whole.back keyed inside
+  have base : itemCondition? ctx item = some trigger := condition
+  have member := mem_itemList.mpr ⟨_, at_⟩
+  obtain ⟨_, atT⟩ := mem_itemList.mp inside
+  have sameItems : (fireAll write firings (mid.recordDropped dropped)).openItems = mid.openItems := by
+    rw [Laws.Subscriptions.fireAll_openItems, recordDropped_eq]
+  obtain rfl := keyedM _ _ ((congrArg (·[_]?) sameItems).symm.trans atT)
+  have fine := fun how => ((evaluates item trigger at_ base how).fired write firings dropped).2 item.id _ trigger
+    (decide_eq_true rfl) atT condition
+  rcases kept.2 item member trigger base with accurate | ⟨one, waits, to⟩ | awaited | doom
+  · exact .inl (fine (.inl accurate))
+  · exact .inr (.inl ⟨one, by rw [whole.writes, whole.offered]; exact waits, whole.offers one kind to⟩)
+  · exact .inl (fine (.inr (reads item member (by rw [base]; rfl) awaited)))
+  · exact .inr (.inr (.inr (still item kind doom)))
+
+/-- What an index of the state lists, the state stores. -/
+theorem standing_stored (formed : WellFormed program s) (scope : ScopeOccurrenceId) :
+    ∀ item ∈ standingStarts ctx s scope, s.openItems[item.id]? = some item := by
+  intro item standing
+  obtain ⟨child, -, standing⟩ := List.mem_filterMap.mp standing
+  obtain ⟨_, _, standing⟩ := Option.bind_eq_some_iff.mp standing
+  obtain ⟨_, _, standing⟩ := Option.bind_eq_some_iff.mp standing
+  obtain ⟨_, _, standing⟩ := Option.bind_eq_some_iff.mp standing
+  rw [itemsIn_eq formed.elements] at standing
+  obtain ⟨_, at_⟩ := mem_itemList.mp (List.mem_filter.mp (List.mem_of_find?_eq_some standing)).1
+  obtain rfl := formed.distinct.items _ _ at_
+  exact at_
+
+/-- **`Hooks.evaluateRoot` in the lane**: an instance's start evaluates what stood unevaluated on its root's starts. -/
+theorem root_settles (edge : ctx.program.options.conditionalRetrigger = .edge) {root : ScopeOccurrenceId} {interrupted : Bool}
+    {doomed : State → OpenItem → Prop} (kept : Upkept ctx (·.scope = root) doomed s) (formed : WellFormed ctx.program s)
+    (starts : Listed ctx s root) (ran : evaluateRoot ctx root s = .ok (t, interrupted))
+    (still : ∀ item kind, doomed s item → doomed t { item with kind }) : Upkept ctx (fun _ => False) doomed t := by
+  unfold evaluateRoot at ran
+  obtain ⟨⟨mid, fired⟩, evaluation, ran⟩ := Laws.ok_bind ran
+  obtain ⟨⟨firings, dropped⟩, -, ran⟩ := Laws.ok_bind ran
+  obtain ⟨_, -, ran⟩ := Laws.ok_bind ran
+  cases ran
+  exact kept.evaluated edge formed.distinct.items (standing_stored formed root)
+    (fun item inside condition lies => starts.found formed inside lies condition) evaluation none firings dropped still
+
+/-- **`Hooks.behaveCatch` in the lane**: a catch's behaviour evaluates its own item. -/
+theorem catch_settles (edge : ctx.program.options.conditionalRetrigger = .edge) {occurrence : Occurrence}
+    {doomed : State → OpenItem → Prop} (kept : Upkept ctx (·.id.occurrence = occurrence.id) doomed s) (formed : WellFormed ctx.program s)
+    (ran : behaveCatch ctx occurrence s = .ok t) (still : ∀ item kind, doomed s item → doomed t { item with kind }) :
+    Upkept ctx (fun _ => False) doomed t := by
+  unfold behaveCatch at ran
+  obtain ⟨⟨mid, fired⟩, evaluation, ran⟩ := Laws.ok_bind ran
+  cases ran
+  have quiet : mid.recordDropped [] = mid := by rw [recordDropped_eq]; simp
+  have own := Laws.Hooks.ownItems_eq_filter formed.distinct.items occurrence.id
+  have settled := kept.evaluated edge formed.distinct.items (items := s.ownItems occurrence.id) (fun item inside => by
+      rw [own] at inside
+      obtain ⟨_, at_⟩ := mem_itemList.mp (List.mem_filter.mp inside).1
+      obtain rfl := formed.distinct.items _ _ at_
+      exact at_)
+    (fun item inside _ same => by rw [own]; exact List.mem_filter.mpr ⟨inside, beq_iff_eq.mpr same⟩) evaluation none fired []
+    (by rw [quiet]; exact still)
+  rw [quiet] at settled
+  exact settled
+
 end K5bAccuracy
 
 #print axioms K5bAccuracy.offer_accurate
@@ -1663,3 +2058,7 @@ end K5bAccuracy
 #print axioms K5bAccuracy.Upkept.moved
 #print axioms K5bAccuracy.Upkept.entered
 #print axioms K5bAccuracy.Upkept.leaves
+#print axioms K5bAccuracy.evaluateItems_settle
+#print axioms K5bAccuracy.begun_settles
+#print axioms K5bAccuracy.root_settles
+#print axioms K5bAccuracy.catch_settles
