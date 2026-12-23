@@ -20,6 +20,7 @@ import all Kernel.State.Variables
 import all Kernel.State.Occurrence
 import all Kernel.State.Removal
 import all Kernel.Hooks
+import all Kernel.Step.Commit
 
 /-! Trial T2: an offer to accurate Conditional items changes nothing, so two units that both offer an item commute
 whatever the other one's write does to it; and where a stale item can meet two enabled units at all. -/
@@ -2238,6 +2239,44 @@ theorem interrupted_struck {host : Occurrence} {opened : Option ScopeOccurrenceI
         · exact withdrawInside_gone (ranged_disarm ready formed.attached owner) stays (by rw [inside_congr scopes]; exact within around)
         · rw [withdrawInside_eq]; simp only [Std.ExtTreeMap.getElem?_filter', gone, Option.filter_none]
 
+/-! ## The unit's conclusion -/
+
+/-- **`Hooks.written` in the lane**: a unit's conclusion empties the log and offers what no stage offered yet, after which
+every condition is accurate or withdrawn: the invariant between units. `journalled` is what `Step.journalDraft` leaves. -/
+theorem written_settles (edge : ctx.program.options.conditionalRetrigger = .edge) {doomed : State → OpenItem → Prop} {journalled : State}
+    (kept : Upkept ctx (fun _ => False) doomed s) (same : WroteAt s journalled State.root) (variables : journalled.variables = s.variables)
+    (formed : WellFormed ctx.program journalled) (ran : offerWrites ctx (s.writes.drop s.draft.offered) journalled = .ok t)
+    (still : ∀ item kind, doomed s item → doomed t { item with kind }) :
+    Rekinds journalled t ∧ ∀ item ∈ itemList t.openItems, ∀ trigger, itemCondition? ctx item = some trigger →
+      Accurate ctx t item trigger ∨ doomed t item := by
+  unfold offerWrites at ran
+  obtain ⟨⟨after, fired⟩, offered, ran⟩ := Laws.ok_bind ran
+  cases ran
+  obtain ⟨-, moved, settles⟩ := offerBeside_settles edge (skip := fun _ => false) (fun _ _ => rfl) _ formed offered
+  refine ⟨moved, fun later inside trigger condition => ?_⟩
+  obtain ⟨item, kind, stored, rfl⟩ := moved.back formed.distinct.items inside
+  have base : itemCondition? ctx item = some trigger := condition
+  obtain ⟨key, at_⟩ := mem_itemList.mp inside
+  obtain ⟨after_, found⟩ := moved.items item.id
+  rw [stored, Option.map_some] at found
+  have settled := fun how => settles item trigger stored base how
+  have fine := fun how => show Accurate ctx t { item with kind } trigger by
+    have quiet := settled how
+    obtain rfl := quiet.1 _ _ at_
+    exact quiet.2 item.id _ trigger (decide_eq_true rfl) at_ condition
+  rcases kept.2 item (mem_itemList.mpr ⟨_, same.items ▸ stored⟩) trigger base with accurate | ⟨write, waits, to⟩ | awaited | doom
+  · exact .inl (fine (.inl (accurate.reads same.scopes variables same.owners same.clock)))
+  · exact .inl (fine (.inr ⟨rfl, write, waits, by rw [same.offers]; exact to⟩))
+  · cases awaited
+  · exact .inr (still item kind doom)
+
+/-- What `Step.journalDraft` changes, no condition reads. -/
+theorem journalled_reads (unit : UnitKey) (cause : Cause) (element : Option ElementId) (owner : ScopeOccurrenceId) (s : State) :
+    WroteAt s (Kernel.Step.journalDraft unit cause element owner s) State.root ∧
+      (Kernel.Step.journalDraft unit cause element owner s).variables = s.variables := by
+  unfold Kernel.Step.journalDraft
+  exact ⟨⟨rfl, rfl, rfl, rfl, rfl, fun _ _ => rfl⟩, rfl⟩
+
 end K5bAccuracy
 
 #print axioms K5bAccuracy.offer_accurate
@@ -2266,3 +2305,5 @@ end K5bAccuracy
 #print axioms K5bAccuracy.root_settles
 #print axioms K5bAccuracy.catch_settles
 #print axioms K5bAccuracy.interrupted_struck
+#print axioms K5bAccuracy.written_settles
+#print axioms K5bAccuracy.journalled_reads
