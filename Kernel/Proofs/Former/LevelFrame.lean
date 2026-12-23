@@ -282,9 +282,9 @@ theorem orderJournal_levelLane (formed : WellFormed program s) (counted : Counte
         (renameScope (commitRenaming schedule start log (ordered log s))))
         (renamedScope (commitRenaming schedule start log (ordered log s)) h) id := by
     intro continuation h id at_
-    rcases at_ with ⟨rfl, on⟩ | ⟨body, own, unowned⟩
+    rcases at_ with ⟨rfl, on⟩ | ⟨body, loops, own, unowned⟩
     · exact .inl ⟨Continuation.rekey_flow _ _, by simpa [scopeLevel] using on⟩
-    · exact .inr ⟨by rw [Continuation.body?_rekey, Option.isSome_map]; exact body, level own, by simp [unowned]⟩
+    · exact .inr ⟨by rw [Continuation.body?_rekey, Option.isSome_map]; exact body, loops, level own, by simp [unowned]⟩
   -- One standing under a renamed key is the renamed one that stood under it.
   have back : ∀ {holder : ScopeOccurrence} {x : ScopeOccurrenceId}, holder ∈ after.scopes → ScopeIssued s x →
       holder.id = renameScope (commitRenaming schedule start log (ordered log s)) x →
@@ -295,8 +295,13 @@ theorem orderJournal_levelLane (formed : WellFormed program s) (counted : Counte
       (by simpa using named.symm)
     exact ⟨h, hIn, same.symm, rfl⟩
   refine ⟨fun entry inside holder held linked => ?_, fun o inside begun holder held named => ?_, fun o inside begun => ?_,
-    fun run inside holder held named => ?_, ?tokens, fun request queued => absurd queued (quiet_queued quiet), ?occurs, ?completes,
+    ?bodies, fun run inside holder held named => ?_, ?tokens, fun request queued => absurd queued (quiet_queued quiet), ?occurs, ?completes,
     ?raises⟩
+  case bodies =>
+    intro o inside body
+    obtain ⟨old, oldIn, rfl⟩ := compact_occurrence_eq ran inside
+    obtain ⟨begun, free⟩ := lane.bodies old oldIn body
+    exact ⟨begun, by simp only [Continuation.body?_rekey, free, Option.map_none]⟩
   case tokens => intro _ _ _ queued; rw [quiet.2] at queued; cases queued
   case occurs => intro _ _ _ _ _ _ queued; rw [quiet.1] at queued; cases queued
   case completes => intro _ _ _ _ queued; rw [quiet.1] at queued; cases queued
@@ -332,11 +337,11 @@ theorem orderJournal_levelLane (formed : WellFormed program s) (counted : Counte
   · obtain ⟨old, oldIn, rfl⟩ := compact_occurrence_eq ran inside
     have oldIn : old ∈ s.occurrences := oldIn
     have issued := present_issued formed (formed.owned.occurrenceScopes old oldIn)
-    rcases lane.reserved old oldIn begun with here | ⟨flows, sub, starts, on⟩
+    rcases lane.reserved old oldIn begun with here | ⟨role, flows, sub, starts, on⟩
     · refine .inl fun holder held named => ?_
       obtain ⟨h, hIn, at_, rfl⟩ := back held issued named
       exact lies (here h hIn at_)
-    · refine .inr ⟨by simp only [flows]; exact Continuation.rekey_flow _ _, sub, starts, fun holder held named => ?_⟩
+    · refine .inr ⟨role, by simp only [flows]; exact Continuation.rekey_flow _ _, sub, starts, fun holder held named => ?_⟩
       obtain ⟨h, hIn, at_, rfl⟩ := back held issued named
       simpa [scopeLevel] using on h hIn at_
   · obtain ⟨run, runIn, rfl⟩ := compact_bodies ran inside
@@ -352,7 +357,7 @@ theorem levelLane_initial (program : Program) (instanceId : String) (variables :
   have only : ∀ x ∈ (State.initial instanceId variables businessKey).scopes,
       x = { id := State.root, element := none, position := 0 } := fun x inside => by
     simpa only [Laws.State.initial_eq, Laws.State.scopes_eq, Laws.State.mem_scopeList_single] using inside
-  refine ⟨fun entry inside _ _ linked => ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  refine ⟨fun entry inside _ _ linked => ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
   · rw [only entry inside] at linked
     simp only [Laws.State.ScopeOccurrence.parent_eq, Laws.State.root_eq, Laws.State.ScopeOccurrenceId.parent?_nil,
       reduceCtorEq] at linked

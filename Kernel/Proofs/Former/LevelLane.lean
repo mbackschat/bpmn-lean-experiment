@@ -36,11 +36,15 @@ def scopeLevel (holder : ScopeOccurrence) : Option ElementId :=
 def OfOwn (holder : ScopeOccurrence) (id : ElementId) : Prop :=
   holder.element = some id ∧ holder.calledInstance.isSome = false
 
+/-- The element `id` carries Multi-Instance loop characteristics. -/
+def Loops (program : Program) (id : ElementId) : Prop :=
+  (((program.element? id).bind (·.envelope?)).bind (·.multiInstance)).isSome = true
+
 /-- Where work of `id` lies by its continuation: on the level if it continues by its flows, in its element's own scope
 occurrence, an instance's and so unowned, if it continues into its loop's body. -/
 def At (program : Program) (continuation : Continuation) (holder : ScopeOccurrence) (id : ElementId) : Prop :=
   (continuation = .flow ∧ ilParent program id = scopeLevel holder) ∨
-    (continuation.body?.isSome = true ∧ OfOwn holder id ∧ holder.occurrence = none)
+    (continuation.body?.isSome = true ∧ Loops program id ∧ OfOwn holder id ∧ holder.occurrence = none)
 
 /-- `id` is on the level the scope occurrence `scope` holds, wherever it stands. -/
 def OnLevel (program : Program) (s : State) (id : ElementId) (scope : ScopeOccurrenceId) : Prop :=
@@ -55,9 +59,11 @@ def LiesAt (program : Program) (s : State) (continuation : Continuation) (id : E
 def StartBelow (program : Program) (s : State) (id : ElementId) (scope : ScopeOccurrenceId) : Prop :=
   ∃ sub, Laws.State.StartsUnder program id sub ∧ OnLevel program s sub scope
 
-/-- Where a reservation lies: where its work will, or, an Event Sub-Process's start, one level below. -/
+/-- Where a reservation lies: where its work will, or, an Event Sub-Process's start on its own counter, one level below.
+A job's anchor completes where it stands, so it never lies below. -/
 def ReservedAt (program : Program) (s : State) (o : Occurrence) : Prop :=
-  LiesAt program s o.continuation o.element o.scope ∨ (o.continuation = .flow ∧ StartBelow program s o.element o.scope)
+  LiesAt program s o.continuation o.element o.scope ∨
+    (o.role = .element ∧ o.continuation = .flow ∧ StartBelow program s o.element o.scope)
 
 /-- A begin lies where it begins, and so does the element of the reservation it names, which the begun occurrence takes. -/
 structure BeginLies (program : Program) (s : State) (request : BeginRequest) : Prop where
@@ -84,6 +90,8 @@ structure LevelLane (program : Program) (s : State) : Prop where
   split : Split program s
   begun : ∀ o ∈ s.occurrences, o.begun = true → LiesAt program s o.continuation o.element o.scope
   reserved : ∀ o ∈ s.occurrences, o.begun = false → ReservedAt program s o
+  /-- A loop's body has begun and is no instance, so what hangs on it lies on its level. -/
+  bodies : ∀ o ∈ s.occurrences, o.role = .multiInstanceBody → o.begun = true ∧ o.continuation.body? = none
   runs : ∀ run ∈ s.slots.multiInstances, ∀ holder ∈ s.scopes, holder.id = run.scope → OfOwn holder run.element
   tokens : ∀ flow scope source, Token.flow flow scope source ∈ Laws.State.allQueuedTokens s → ∀ target,
     program.target? flow = some target → OnLevel program s target scope
@@ -128,7 +136,7 @@ theorem LiesAt.under {continuation : Continuation} {id : ElementId} {scope : Sco
 
 theorem ReservedAt.under {o : Occurrence} (lies : ReservedAt program s o) (under : Under s t o.scope) :
     ReservedAt program t o :=
-  lies.imp (·.under under) fun ⟨flows, sub, starts, on⟩ => ⟨flows, sub, starts, on.under under⟩
+  lies.imp (·.under under) fun ⟨role, flows, sub, starts, on⟩ => ⟨role, flows, sub, starts, on.under under⟩
 
 theorem BeginLies.under {request : BeginRequest} (lies : BeginLies program s request) (under : Under s t request.scope) :
     BeginLies program t request :=
@@ -159,6 +167,7 @@ queued in `s` finds under its identity what it named, or names it nowhere. -/
 structure RecordLies (program : Program) (s : State) (o : Occurrence) : Prop where
   begun : o.begun = true → LiesAt program s o.continuation o.element o.scope
   reserved : o.begun = false → ReservedAt program s o
+  body : o.role = .multiInstanceBody → o.begun = true ∧ o.continuation.body? = none
   source : (∃ old ∈ s.occurrences, old.id = o.id ∧ old.scope = o.scope ∧ old.continuation = o.continuation) ∨
     ∀ leave writes rule, Signal.complete o.id leave writes rule ∉ Laws.State.allSignals s
 
@@ -186,6 +195,7 @@ theorem LevelLane.carry (lane : LevelLane program s) (split : Split program t)
     rcases occurrences o inside with old | new
     · exact (lane.reserved o old begun).under (scopes o inside)
     · exact (new.reserved begun).under (scopes o inside)
+  bodies o inside body := (occurrences o inside).elim (fun old => lane.bodies o old body) fun new => new.body body
   runs run inside holder held named := by
     rcases bodies run inside with ⟨old, under⟩ | new
     · exact lane.runs run old holder (under holder held named) named
@@ -292,6 +302,7 @@ theorem LevelLane.frame (moved : Proofs.Frame.Unmoved s t) (lane : LevelLane pro
       ⟨o, moved.occurrences ▸ member, same, rfl⟩,
     fun o inside begun => (lane.begun o (moved.occurrences ▸ inside) begun).under (under _),
     fun o inside begun => (lane.reserved o (moved.occurrences ▸ inside) begun).under (under _),
+    fun o inside => lane.bodies o (moved.occurrences ▸ inside),
     fun run inside holder held named => lane.runs run (moved.multiInstances ▸ inside) holder (moved.scopes ▸ held) named,
     fun flow scope source inside target ends =>
       (lane.tokens flow scope source (moved.unbegun _ inside (Laws.State.flow_ne_begin _ _ _)) target ends).under (under _),

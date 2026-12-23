@@ -68,7 +68,7 @@ theorem beginOrigin_lies (refs : Laws.IL.ReferencesPlaced program) (formed : Wel
 the reservation the request names, continues as the request says, and lies where the request does. -/
 theorem LevelLane.begunAt (formed : WellFormed program s) (lane : LevelLane program s) {request : BeginRequest}
     {role : ActivationRole} {sourceType : String} (stands : Laws.Step.ScopeStands s request.scope)
-    (admitted : Laws.Step.Admitted s request) (lies : BeginLies program s request) :
+    (admitted : Laws.Step.Admitted s request) (roled : role = Step.roleOf program request) (lies : BeginLies program s request) :
     LevelLane program (s.beginOccurrence request role sourceType).1 := by
   have begins := Laws.State.beginOccurrence_begins (state := s) request (fun _ => formed.distinct.occurrencesKeyed) role sourceType
   have present : request.scope ∈ Laws.State.standingKeys s := stands_present stands
@@ -95,13 +95,28 @@ theorem LevelLane.begunAt (formed : WellFormed program s) (lane : LevelLane prog
     simpa using ⟨other, unnamed⟩
   · rcases begins.mem_occurrences inside with old | rfl
     · exact .inl old
-    refine .inr ⟨fun _ => ?_, fun unbegun => ?_, .inr ?_⟩
+    refine .inr ⟨fun _ => ?_, fun unbegun => ?_, fun body => ⟨begins.isBegun, ?_⟩, .inr ?_⟩
     · rw [begins.scope, begins.continued]
       rcases begins.source with ⟨reserved, kept⟩ | ⟨reserved, moved⟩ | made
       · rw [kept.element, ← formed.owned.occurrenceElements reserved kept.member]; exact lies.reserved _ kept.named
       · rw [moved.element, ← formed.owned.occurrenceElements reserved moved.member]; exact lies.reserved _ moved.named
       · rw [made.element]; exact lies.element
     · rw [begins.isBegun] at unbegun; cases unbegun
+    · -- A reservation is no body, and a fresh body's request begins no instance.
+      have unbodied : ∀ reserved ∈ s.occurrences, request.reserved = some reserved.id → reserved.role ≠ .multiInstanceBody :=
+        fun reserved inside named body => by
+          have := ((claim _ named).1.2 reserved inside rfl).1
+          rw [(lane.bodies reserved inside body).1] at this; cases this
+      rcases begins.source with ⟨reserved, kept⟩ | ⟨reserved, moved⟩ | made
+      · exact absurd (kept.role ▸ body) (unbodied reserved kept.member kept.named)
+      · exact absurd (moved.role ▸ body) (unbodied reserved moved.member moved.named)
+      · rw [begins.continued]
+        have free := (Laws.Step.roleOf_body.mp (roled ▸ made.roled ▸ body)).2
+        cases into : request.continuation.body? with
+        | none => rfl
+        | some _ =>
+          obtain ⟨body, same⟩ := Continuation.body?_isSome.mp (by rw [into]; rfl)
+          exact absurd same (free body)
     · rcases begins.source with ⟨reserved, kept⟩ | ⟨_, moved⟩ | made
       · rw [kept.id]; exact (claim _ kept.named).2.2.1
       · exact fresh (moved.fresh formed.issuer present)
@@ -113,7 +128,8 @@ theorem LevelLane.begunAt (formed : WellFormed program s) (lane : LevelLane prog
 theorem LevelLane.reservedAt (formed : WellFormed program s) (lane : LevelLane program s) {element : ElementId}
     {scope : ScopeOccurrenceId} (stands : scope ∈ scopeIds s) {role : ActivationRole} {continuation : Continuation}
     {released : Option FlowSource}
-    (lies : LiesAt program s continuation element scope ∨ (continuation = .flow ∧ StartBelow program s element scope)) :
+    (unbodied : role ≠ .multiInstanceBody) (lies : LiesAt program s continuation element scope ∨
+      (role = .element ∧ continuation = .flow ∧ StartBelow program s element scope)) :
     LevelLane program (s.reserve element scope role continuation released).1 := by
   have reserves := Laws.State.reserve_reserves s element scope role continuation released
   refine lane.within formed reserves.scopes (fun o inside _ => ?_) (fun o inside => ?_)
@@ -124,9 +140,9 @@ theorem LevelLane.reservedAt (formed : WellFormed program s) (lane : LevelLane p
   · exact .inl old
   have unissued := reserves.fresh formed.issuer (by rw [reserves.placed]; exact stands)
   refine .inr ⟨fun begun => (by rw [reserves.unbegun] at begun; cases begun), fun _ => ?_,
-    .inr fun leave writes rule queued => unissued (formed.queue.completes _ leave writes rule queued).1⟩
+    fun body => absurd (reserves.role ▸ body) unbodied, .inr fun leave writes rule queued => unissued (formed.queue.completes _ leave writes rule queued).1⟩
   unfold ReservedAt
-  rw [reserves.kind, reserves.placed, reserves.continued]
+  rw [reserves.kind, reserves.placed, reserves.continued, reserves.role]
   exact lies
 
 /-- A reservation taken off a queue that kept the lane is on the level it reserves at (`Laws.State.Popped`). -/
@@ -157,7 +173,8 @@ theorem LevelLane.started (formed : WellFormed program s) (lane : LevelLane prog
       rw [Laws.State.nodup_map_eq formed.distinct.occurrences inside member same, begun] at begun'; cases begun'
     · rcases starts.mem_occurrences inside with old | rfl
       · exact .inl old
-      · exact .inr ⟨fun _ => lies begun, fun unbegun => (by cases unbegun), .inl ⟨occurrence, member, rfl, rfl, rfl⟩⟩
+      · exact .inr ⟨fun _ => lies begun, fun unbegun => (by cases unbegun),
+          fun body => ⟨rfl, (lane.bodies occurrence member body).2⟩, .inl ⟨occurrence, member, rfl, rfl, rfl⟩⟩
 
 /-- **The completion pipeline's start phase keeps the lane** (`Laws.Step.PipelinePhases.startReserved`) once the queue the
 completion was taken from completes in place: a completion names an occurrence whose work lies where it stands, and the
