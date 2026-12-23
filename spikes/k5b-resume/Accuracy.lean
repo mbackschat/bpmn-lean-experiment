@@ -1542,7 +1542,8 @@ stood before with the same home, under the same scope occurrences, or awaits the
 theorem Upkept.moved {ctx : Ctx} {awaits : OpenItem → Prop} {doomed : State → OpenItem → Prop} (kept : Upkept ctx awaits doomed s)
     (formedS : WellFormed ctx.program s) (formedT : WellFormed ctx.program t) (writes : t.writes = s.writes)
     (drafted : t.draft.offered = s.draft.offered) (clock : t.logicalTimeMs = s.logicalTimeMs)
-    (still : ∀ item, doomed s item → doomed t item)
+    (still : ∀ item ∈ itemList t.openItems, item.kind.view.conditional ≠ none →
+      (itemCondition? ctx item).isSome = true → doomed s item → doomed t item)
     (items : ∀ item ∈ itemList t.openItems, awaits item ∨
       item ∈ itemList s.openItems ∧ homeScope t item = homeScope s item ∧ Above s t (homeScope s item)) :
     Upkept ctx awaits doomed t := by
@@ -1550,6 +1551,8 @@ theorem Upkept.moved {ctx : Ctx} {awaits : OpenItem → Prop} {doomed : State �
   refine ⟨by rw [writes, drafted]; exact bound, fun item inside trigger condition => ?_⟩
   rcases items item inside with awaited | ⟨old, home, above⟩
   · exact .inr (.inr (.inl awaited))
+  by_cases plain : item.kind.view.conditional = none
+  · exact .inl (.inl plain)
   have inT : homeScope s item ∈ scopeIds t := home ▸ home_stands formedT inside
   rcases each item old trigger condition with (other | ⟨detail, value, has, last, reads⟩) | ⟨write, waits, to⟩ | awaited | doom
   · exact .inl (.inl other)
@@ -1562,7 +1565,7 @@ theorem Upkept.moved {ctx : Ctx} {awaits : OpenItem → Prop} {doomed : State �
     rw [home, above.subtree formedS formedT (home_stands formedS old) inT]
     exact to
   · exact .inr (.inr (.inl awaited))
-  · exact .inr (.inr (.inr (still item doom)))
+  · exact .inr (.inr (.inr (still item inside plain (by rw [condition]; rfl) doom)))
 
 /-- Another occurrence owns after an entry what it owned before. -/
 theorem enterScope_owned {frame : Bool} (formed : WellFormed program s) (element : ElementId) (parent : ScopeOccurrenceId)
@@ -1607,7 +1610,7 @@ theorem Upkept.entered {ctx : Ctx} {awaits : OpenItem → Prop} {doomed : State 
     (own : ∀ item ∈ itemList s.openItems, owner = some (homeOwner item) → awaits item)
     (still : ∀ item, doomed s item → doomed (s.enterScope element parent locals owner frame).1 item) :
     Upkept ctx awaits doomed (s.enterScope element parent locals owner frame).1 := by
-  refine kept.moved formed formedT (by rw [enterScope_eq]) (by rw [enterScope_eq]) (by rw [enterScope_eq]) still fun item inside => ?_
+  refine kept.moved formed formedT (by rw [enterScope_eq]) (by rw [enterScope_eq]) (by rw [enterScope_eq]) (fun item _ _ _ => still item) fun item inside => ?_
   have old : item ∈ itemList s.openItems := by rw [enterScope_eq] at inside; exact inside
   by_cases owns : owner = some (homeOwner item)
   · exact .inl (own item old owns)
@@ -1654,7 +1657,7 @@ theorem Upkept.leaves {ctx : Ctx} {awaits : OpenItem → Prop} {doomed : State �
     (clock : t.logicalTimeMs = s.logicalTimeMs) (still : ∀ item, doomed s item → doomed t item)
     (clear : ∀ item ∈ itemList s.openItems, ¬ Within s item.scope scope → ¬ Within s (homeScope s item) scope) :
     Upkept ctx awaits doomed t := by
-  refine kept.moved formed formedT writes drafted clock still fun item inside => .inr ?_
+  refine kept.moved formed formedT writes drafted clock (fun item _ _ _ => still item) fun item inside => .inr ?_
   obtain ⟨old, outside⟩ := (left.items item).mp inside
   have away := clear item old outside
   refine ⟨old, ?_, fun over within => ?_⟩
@@ -3000,9 +3003,9 @@ theorem withdrawal_of {f : OpenItem} {withdraw : Withdrawal} (kind : withdrawal 
 left doomed by a firing whose item is gone. The premises are facts of the program: an occurrence that carries boundaries or
 arms has no item `x` of its own (`bare`), none carries both (`unmixed`), and the owner of a scope occurrence an Event
 Sub-Process start stands in, a Sub-Process, owns no other (`sole`): a Call may own two, its frame and its called root. -/
-theorem Taken.covers {f g x : OpenItem} {vf vg : Withdrawal} (formed : WellFormed ctx.program s)
-    (openF : f ∈ itemList s.openItems) (openG : g ∈ itemList s.openItems) (openX : x ∈ itemList s.openItems)
-    (kindF : withdrawal ctx f = some vf) (kindG : withdrawal ctx g = some vg)
+theorem Taken.covers {f x : OpenItem} {vf vg : Withdrawal} (formed : WellFormed ctx.program s)
+    (openF : f ∈ itemList s.openItems) (openX : x ∈ itemList s.openItems) (kindF : withdrawal ctx f = some vf)
+    (kindG : (∃ o, vg = .host o ∧ ∃ g ∈ itemList s.openItems, g.attachedTo = some o) ∨ (∃ o, vg = .arms o) ∨ ∃ a, vg = .inside a)
     (bare : ∀ o, vf = .host o → x.id.occurrence ≠ o) (unmixed : ∀ o, vg = .arms o → vf ≠ .host o)
     (sole : ∀ scope, vg = .inside scope → s.calledRoot scope = false → ∀ o, (s.scopeOf? scope).bind (·.occurrence) = some o →
       ∀ entry ∈ s.ownedBy o, entry.id = scope)
@@ -3051,7 +3054,7 @@ theorem Taken.covers {f g x : OpenItem} {vf vg : Withdrawal} (formed : WellForme
       rcases inside_up keyed (formed.owned.itemScopes x openX) (named ▸ placed owned openX hangs) around with same | up
       · exact .inr ⟨same, uncalled, h, owns, hangs⟩
       · exact .inl up
-  rcases withdrawal_of kindG with ⟨o, rfl, onG⟩ | ⟨o, rfl, onG⟩ | ⟨rfl, -, -⟩
+  rcases kindG with ⟨o, rfl, g, openG, onG⟩ | ⟨o, rfl⟩ | ⟨a, rfl⟩
   · rcases struck with own | hangs | ⟨entry, owned, around⟩
     · obtain ⟨host, stands, same, begun, -⟩ := hung openG onG
       have waits : Unbegun s f.id.occurrence := by
@@ -3135,7 +3138,8 @@ theorem fired_leaves {g : OpenItem} {fired : Fired} (formed : WellFormed ctx.pro
     obtain rfl := Option.some.inj stored
     exact absurd taken (spared _ withdraws)
   have kept : ∀ vg, withdrawal ctx g = some vg → ¬ Taken s f vg := fun vg kindG struck =>
-    spared vg kindG (struck.covers formed openF openG old withdraws kindG
+    spared vg kindG (struck.covers formed openF old withdraws
+      ((withdrawal_of kindG).imp (fun ⟨o, is, on⟩ => ⟨o, is, g, openG, on⟩) (.imp (fun ⟨o, is, _⟩ => ⟨o, is⟩) fun ⟨is, _⟩ => ⟨_, is⟩))
       (fun o is => hosts.bare f openF item old (by rw [condition]; rfl) o (is ▸ withdraws))
       (fun o is isF => hosts.unmixed f openF g openG o (isF ▸ withdraws) (is ▸ kindG))
       (fun scope is => hosts.sole g openG scope (is ▸ kindG)) taken)
@@ -3782,6 +3786,52 @@ theorem clears_log (s : State) (scope : ScopeOccurrenceId) : Logged (s.withdrawI
   unfold State.clearInside State.recordCancelled
   exact ⟨rfl, rfl⟩
 
+/-- What stands outside a cleared scope occurrence keeps its home and everything above it. -/
+theorem clears_home {keep : List OccurrenceId} (formed : WellFormed ctx.program s) (formedC : WellFormed ctx.program (s.clearInside le scope keep)) (present : scope ∈ scopeIds s)
+    {x : OpenItem} (old : x ∈ itemList s.openItems) (away : x.scope ∉ s.inside scope) :
+    homeScope (s.clearInside le scope keep) x = homeScope s x ∧ Above s (s.clearInside le scope keep) (homeScope s x) := by
+  have cleared := clearInside_cleared (le := le) formed present keep
+  have keyed := formed.distinct.scopesKeyed
+  have fewer := (clearInside_shrinks (le := le) s scope keep).1
+  have stands : ∀ {entry}, entry ∈ s.scopes → ¬ StrictlyWithin s entry.id scope → entry ∈ (s.clearInside le scope keep).scopes :=
+    fun member away => (cleared.scopes _).mpr ⟨member, away⟩
+  have ownsS := ownedBy_eq formed.owners (homeOwner x)
+  have ownsC := ownedBy_eq formedC.owners (homeOwner x)
+  have holder : ∀ {entry : ScopeOccurrence}, entry.occurrence = some (homeOwner x) → entry ∈ s.scopes → ¬ StrictlyWithin s entry.id scope :=
+    fun owns member => owned_outside formed present old away member owns (by
+      unfold homeOwner; cases hangs : x.attachedTo <;> simp)
+  have same : (s.clearInside le scope keep).ownedBy (homeOwner x) = s.ownedBy (homeOwner x) := by
+    have less : ((s.clearInside le scope keep).ownedBy (homeOwner x)).Sublist (s.ownedBy (homeOwner x)) := by
+      rw [ownsS, ownsC]; exact fewer.filter _
+    have apart : (s.ownedBy (homeOwner x)).Nodup := by
+      rw [ownsS]; exact ((List.pairwise_map.mp formed.distinct.scopes).imp fun differ same => differ (congrArg _ same)).filter _
+    refine sublist_whole less apart fun entry member => ?_
+    rw [ownsS] at member
+    obtain ⟨member, owns⟩ := List.mem_filter.mp member
+    rw [ownsC]
+    exact List.mem_filter.mpr ⟨stands member (holder (beq_iff_eq.mp owns) member), owns⟩
+  have home : homeScope (s.clearInside le scope keep) x = homeScope s x := by
+    unfold homeScope State.ownScope State.localScope?; rw [same]
+  have homeAway : ¬ StrictlyWithin s (homeScope s x) scope := by
+    cases found : (s.ownedBy (homeOwner x)).find? (·.calledInstance.isNone) with
+    | none =>
+      have here : homeScope s x = x.scope := by unfold homeScope State.ownScope State.localScope?; rw [found]; rfl
+      rw [here]; exact fun strictly => away ((inside_iff formed present _).mpr strictly.1)
+    | some entry =>
+      have here : homeScope s x = entry.id := by unfold homeScope State.ownScope State.localScope?; rw [found]; rfl
+      obtain ⟨member, owner⟩ := mem_ownedBy (List.mem_of_find?_eq_some found)
+      rw [here]; exact holder owner member
+  have above : Above s (s.clearInside le scope keep) (homeScope s x) := fun over within => by
+    have overIn := over_stands within formed (home_stands formed old)
+    obtain ⟨entry, member, rfl⟩ := List.mem_map.mp overIn
+    have outer : ¬ StrictlyWithin s entry.id scope := fun strictly => homeAway ⟨within.trans strictly.1, fun equal => by
+      have back : Within s scope entry.id := equal ▸ within
+      exact strictly.2 (Within.antisymm formed overIn strictly.1 back)⟩
+    refine ⟨?_, Option.ext fun entries => ?_⟩
+    · rw [find?_record keyed member, find?_record formedC.distinct.scopesKeyed (stands member outer)]
+    · rw [cleared.variables]; exact ⟨And.left, fun held => ⟨held, outer⟩⟩
+  exact ⟨home, above⟩
+
 /-- **Clearing a scope occurrence whose items are withdrawn is inert.** -/
 theorem Inert.clears (formed : WellFormed ctx.program s) (present : scope ∈ scopeIds s) (g : ItemKey) :
     Inert ctx g (s.withdrawInside scope) (s.clearInside le scope) := by
@@ -3826,41 +3876,7 @@ theorem Inert.clears (formed : WellFormed ctx.program s) (present : scope ∈ sc
     replace accurate := accurate.reads (t := s) cut.scopes.symm cut.variables.symm cut.owners.symm cut.clock.symm
     rcases accurate with other | ⟨detail, value, has, last, reads⟩
     · exact .inl other
-    have ownsS := ownedBy_eq formed.owners (homeOwner x)
-    have ownsC := ownedBy_eq formedC.owners (homeOwner x)
-    have holder : ∀ {entry : ScopeOccurrence}, entry.occurrence = some (homeOwner x) → entry ∈ s.scopes → ¬ StrictlyWithin s entry.id scope :=
-      fun owns member => owned_outside formed present old away member owns (by
-        unfold homeOwner; cases hangs : x.attachedTo <;> simp)
-    have same : (s.clearInside le scope).ownedBy (homeOwner x) = s.ownedBy (homeOwner x) := by
-      have less : ((s.clearInside le scope).ownedBy (homeOwner x)).Sublist (s.ownedBy (homeOwner x)) := by
-        rw [ownsS, ownsC]; exact fewer.filter _
-      have apart : (s.ownedBy (homeOwner x)).Nodup := by
-        rw [ownsS]; exact ((List.pairwise_map.mp formed.distinct.scopes).imp fun differ same => differ (congrArg _ same)).filter _
-      refine sublist_whole less apart fun entry member => ?_
-      rw [ownsS] at member
-      obtain ⟨member, owns⟩ := List.mem_filter.mp member
-      rw [ownsC]
-      exact List.mem_filter.mpr ⟨stands member (holder (beq_iff_eq.mp owns) member), owns⟩
-    have home : homeScope (s.clearInside le scope) x = homeScope s x := by
-      unfold homeScope State.ownScope State.localScope?; rw [same]
-    have homeAway : ¬ StrictlyWithin s (homeScope s x) scope := by
-      cases found : (s.ownedBy (homeOwner x)).find? (·.calledInstance.isNone) with
-      | none =>
-        have here : homeScope s x = x.scope := by unfold homeScope State.ownScope State.localScope?; rw [found]; rfl
-        rw [here]; exact fun strictly => away ((inside_iff formed present _).mpr strictly.1)
-      | some entry =>
-        have here : homeScope s x = entry.id := by unfold homeScope State.ownScope State.localScope?; rw [found]; rfl
-        obtain ⟨member, owner⟩ := mem_ownedBy (List.mem_of_find?_eq_some found)
-        rw [here]; exact holder owner member
-    have above : Above s (s.clearInside le scope) (homeScope s x) := fun over within => by
-      have overIn := over_stands within formed (home_stands formed old)
-      obtain ⟨entry, member, rfl⟩ := List.mem_map.mp overIn
-      have outer : ¬ StrictlyWithin s entry.id scope := fun strictly => homeAway ⟨within.trans strictly.1, fun equal => by
-        have back : Within s scope entry.id := equal ▸ within
-        exact strictly.2 (Within.antisymm formed overIn strictly.1 back)⟩
-      refine ⟨?_, Option.ext fun entries => ?_⟩
-      · rw [find?_record keyed member, find?_record formedC.distinct.scopesKeyed (stands member outer)]
-      · rw [cleared.variables]; exact ⟨And.left, fun held => ⟨held, outer⟩⟩
+    obtain ⟨home, above⟩ := clears_home (le := le) formed formedC present old away
     refine .inr ⟨detail, value, has, last, ?_⟩
     rw [← reads, home]
     unfold predicateHolds State.evalContext
@@ -5097,7 +5113,7 @@ theorem Carried.enterCalled (carried : Carried ctx s) (call : Occurrence) (value
       rw [ownedBy_eq indexed, ← List.head?_filter, List.filter_filter]
       simp only [Bool.and_comm]
     rw [read t formed.owners, read s carried.1.owners, filtered]
-  refine ⟨formed, carried.2.moved carried.1 formed writes offered clock (fun _ excused => excused.grows carried.1 formed grow items queued) fun item inside => ?_⟩
+  refine ⟨formed, carried.2.moved carried.1 formed writes offered clock (fun _ _ _ _ excused => excused.grows carried.1 formed grow items queued) fun item inside => ?_⟩
   have old : item ∈ itemList s.openItems := items ▸ inside
   refine .inr ⟨old, by unfold homeScope State.ownScope; rw [own], fun over within => ?_⟩
   obtain ⟨entry, member, same⟩ := List.mem_map.mp (over_stands within carried.1 (home_stands carried.1 old))
@@ -5207,6 +5223,120 @@ theorem Carried.enters {frame : Bool} (carried : Carried ctx s) (element : Eleme
     · exact scopes_fresh carried.1 entry member
   exact ⟨formed, carried.2.entered carried.1 element locals formed (fun item inside same => absurd (Option.some.inj same).symm (unhung item inside))
     fun _ excused => excused.grows carried.1 formed grow (by rw [enterScope_eq]) (by rw [enterScope_eq]; rfl)⟩
+
+theorem other_key (key : ItemKey) : ∃ g : ItemKey, key ≠ g := by
+  cases found : key.ordinal with
+  | committed n => exact ⟨{ key with ordinal := .committed (n + 1) }, fun same => by rw [same] at found; simp at found⟩
+  | fresh unit index => exact ⟨{ key with ordinal := .committed 0 }, fun same => by rw [same] at found; cases found⟩
+
+/-- **An interruption keeps the invariant**: withdrawing the host's boundaries and clearing inside go together (`Ctx.interruptInside`). A
+firing that dooms what is left is left itself, since the interruption covers whatever a firing it takes would withdraw (`Taken.covers`). -/
+theorem Upkept.interrupts {awaits : OpenItem → Prop} {le : Issue → Issue → Bool} {scope : ScopeOccurrenceId} {keep : List OccurrenceId}
+    (kept : Upkept ctx awaits (Excused ctx) s) (formed : WellFormed ctx.program s) (present : scope ∈ scopeIds s)
+    (bare : ∀ f ∈ itemList s.openItems, ∀ x ∈ itemList s.openItems, (itemCondition? ctx x).isSome = true → ∀ o, withdrawal ctx f = some (.host o) → x.id.occurrence ≠ o)
+    (sole : s.calledRoot scope = false → ∀ o, (s.scopeOf? scope).bind (·.occurrence) = some o → ∀ entry ∈ s.ownedBy o, entry.id = scope)
+    (empty : ∀ item ∈ itemList s.openItems, item.id.occurrence ∉ keep)
+    (formedC : WellFormed ctx.program ((s.withdrawHost scope).clearInside le scope keep)) :
+    Upkept ctx awaits (Excused ctx) ((s.withdrawHost scope).clearInside le scope keep) := by
+  have cutU : Cut s (s.withdrawHost scope) := by
+    rcases withdrawHost_cases s scope with same | ⟨host, same⟩ <;> rw [same]
+    · exact .refl _
+    · exact .disarm formed.rangeKeyed formed.attached host
+  have formedU : WellFormed ctx.program (s.withdrawHost scope) := by
+    rcases withdrawHost_cases s scope with same | ⟨host, same⟩ <;> rw [same]
+    · exact formed
+    · exact disarm_wellFormed formed host
+  have cutW : Cut s ((Withdrawal.inside scope).withdrawFrom s) := .withdraw formed _
+  have presentU : scope ∈ scopeIds (s.withdrawHost scope) := cut_scopes cutU ▸ present
+  change WellFormed ctx.program ((s.withdrawHost scope).clearInside le scope keep) at formedC
+  have cleared := clearInside_cleared (le := le) formedU presentU keep
+  have log : Logged (s.withdrawHost scope) ((s.withdrawHost scope).clearInside le scope keep) ∧
+      ((s.withdrawHost scope).clearInside le scope keep).logicalTimeMs = (s.withdrawHost scope).logicalTimeMs := by
+    unfold State.clearInside State.recordCancelled; exact ⟨⟨rfl, rfl⟩, rfl⟩
+  have alike : ((s.withdrawHost scope).clearInside le scope).scopeMap = ((s.withdrawHost scope).clearInside le scope keep).scopeMap ∧
+      ((s.withdrawHost scope).clearInside le scope).owners = ((s.withdrawHost scope).clearInside le scope keep).owners := by
+    unfold State.clearInside State.recordCancelled; exact ⟨rfl, rfl⟩
+  have inert := fun g => Inert.clears (ctx := ctx) (le := le) formedU presentU g
+  have left : ∀ {x}, x ∈ itemList ((Withdrawal.inside scope).withdrawFrom s).openItems ↔
+      x ∈ itemList (s.withdrawHost scope).openItems ∧ x.scope ∉ (s.withdrawHost scope).inside scope := fun {x} => by
+    show x ∈ itemList ((s.withdrawHost scope).withdrawInside scope).openItems ↔ _
+    rw [withdrawInside_eq_of formedU.rangeKeyed]
+    dsimp only
+    constructor
+    · intro inside
+      obtain ⟨key, at_⟩ := mem_itemList.mp inside
+      simp only [Std.ExtTreeMap.getElem?_filter'] at at_
+      obtain ⟨old, stays⟩ := Option.filter_eq_some_iff.mp at_
+      exact ⟨mem_itemList.mpr ⟨key, old⟩, by simpa using stays⟩
+    · rintro ⟨inside, stays⟩
+      obtain ⟨key, at_⟩ := mem_itemList.mp inside
+      refine mem_itemList.mpr ⟨key, ?_⟩
+      simp only [Std.ExtTreeMap.getElem?_filter']
+      exact Option.filter_eq_some_iff.mpr ⟨at_, by simpa using stays⟩
+  have back : ∀ {cut : State}, Cut s cut → ∀ x ∈ itemList cut.openItems, s.openItems[x.id]? = some x := fun {cut} cuts x inside => by
+    obtain ⟨key, at_⟩ := mem_itemList.mp inside
+    rcases cuts.items key with none_ | same
+    · rw [none_] at at_; cases at_
+    · have atS := same ▸ at_
+      obtain rfl := formed.distinct.items _ _ atS
+      exact atS
+  have outer : ∀ x ∈ itemList ((s.withdrawHost scope).clearInside le scope keep).openItems,
+      x ∈ itemList (s.withdrawHost scope).openItems ∧ x.scope ∉ (s.withdrawHost scope).inside scope := fun x inside =>
+    have ⟨old, away⟩ := (cleared.items x).mp inside
+    ⟨old, fun within => away.elim (fun out => out ((inside_iff formedU presentU _).mp within)) (empty x (mem_itemList.mpr ⟨_, back cutU x old⟩))⟩
+  have spared : ∀ x ∈ itemList ((s.withdrawHost scope).clearInside le scope keep).openItems, x ∈ itemList s.openItems ∧ ¬ Taken s x (.inside scope) := fun x inside => by
+    have there := left.mpr (outer x inside)
+    have atS := back cutW x there
+    refine ⟨mem_itemList.mpr ⟨_, atS⟩, fun struck => ?_⟩
+    have none_ := (taken_iff formed atS (.inside scope)).mpr struck
+    obtain ⟨key, at_⟩ := mem_itemList.mp there
+    have named : x.id = key := by
+      rcases cutW.items key with gone | same
+      · rw [gone] at at_; cases at_
+      · exact formed.distinct.items _ _ (same ▸ at_)
+    rw [named, at_] at none_; cases none_
+  have stays : ∀ f ∈ itemList s.openItems, ¬ Taken s f (.inside scope) → f ∈ itemList ((Withdrawal.inside scope).withdrawFrom s).openItems := fun f inside free => by
+    obtain ⟨_, at_⟩ := mem_itemList.mp inside
+    obtain rfl := formed.distinct.items _ _ at_
+    rcases cutW.items f.id with none_ | same
+    · exact absurd ((taken_iff formed at_ (.inside scope)).mp none_) free
+    · exact mem_itemList.mpr ⟨_, same.trans at_⟩
+  have upward : ∀ {a b : ScopeOccurrenceId}, Within s a b → Within (s.withdrawHost scope) a b := fun within =>
+    within.grow fun entry member => by rw [scopes_congr cutU.scopes]; exact member
+  refine kept.moved formed formedC (log.1.1.trans cutU.log.1) (log.1.2.trans cutU.log.2) (log.2.trans cutU.clock) (fun x inside conditional condition excused => ?_) fun x inside => .inr ?_
+  · obtain ⟨old, free⟩ := spared x inside
+    have inW := left.mpr (outer x inside)
+    have here : x ∈ itemList ((s.withdrawHost scope).clearInside le scope).openItems := by
+      refine (((clearInside_cleared (le := le) formedU presentU []).items x).mpr ⟨(outer x inside).1, .inl fun within => (outer x inside).2 ((inside_iff formedU presentU _).mpr within)⟩)
+    rcases excused with ⟨key, write, queued, f, withdraw, stored, withdraws, struck⟩ | waits
+    · have openF : f ∈ itemList s.openItems := mem_itemList.mpr ⟨_, stored⟩
+      obtain rfl : f.id = key := formed.distinct.items _ _ stored
+      have freeF : ¬ Taken s f (.inside scope) := fun taken => free (taken.covers formed openF old withdraws (.inr (.inr ⟨scope, rfl⟩))
+        (fun o is => bare f openF x old condition o (is ▸ withdraws)) (fun o is => nomatch is) (fun a is => by cases is; exact sole) struck)
+      have inWF := stays f openF freeF
+      obtain ⟨g, other⟩ := other_key f.id
+      have keptF := (inert g).keeps f inWF other
+      have openC : f ∈ itemList ((s.withdrawHost scope).clearInside le scope keep).openItems :=
+        (cleared.items f).mpr ⟨(left.mp inWF).1, .inl fun within => (left.mp inWF).2 ((inside_iff formedU presentU _).mpr within)⟩
+      have atC : ((s.withdrawHost scope).clearInside le scope keep).openItems[f.id]? = some f := by
+        obtain ⟨_, at_⟩ := mem_itemList.mp openC
+        obtain rfl := formedC.distinct.items _ _ at_; exact at_
+      refine .inl ⟨f.id, write, ?_, f, withdraw, atC, withdraws, ?_⟩
+      · rw [cleared.signals, cutU.queued]; exact queued
+      · exact ((inert g).region f inWF other withdraw withdraws x here inW conditional (struck.congr cutW.scopes cutW.owners rfl rfl rfl)).congr
+          alike.1.symm alike.2.symm rfl rfl rfl
+    · refine .inr (waits.congr rfl rfl (fun root => ?_) fun request queued => by rw [cleared.signals, cutU.queued]; exact queued)
+      rw [calledRoot_same alike.1.symm]
+      exact (inert x.id).called x here inW conditional (by
+        show ((Withdrawal.inside scope).withdrawFrom s).calledRoot x.scope = true
+        rw [calledRoot_same cutW.scopes]; exact root)
+  · obtain ⟨old, away⟩ := outer x inside
+    obtain ⟨home, above⟩ := clears_home (le := le) formedU formedC presentU old away
+    have homeU : homeScope (s.withdrawHost scope) x = homeScope s x := by
+      unfold homeScope State.ownScope State.localScope? State.ownedBy; rw [cutU.scopes, cutU.owners]
+    refine ⟨(spared x inside).1, home.trans homeU, fun over within => ?_⟩
+    obtain ⟨found, values⟩ := above over (homeU ▸ upward within)
+    exact ⟨found.trans (scopeOf?_congr cutU.scopes over), values.trans (by rw [cutU.variables])⟩
 
 /-- **A Scope's behaviour only queues begins** (`Feature.Scopes.behaveSubProcess`). -/
 theorem behaveSubProcess_carried {header : Header} {payload : ScopePayload} {entry : ScopeEntry} {scope : ScopeOccurrenceId}
@@ -5389,3 +5519,4 @@ end K5bAccuracy
 #print axioms K5bAccuracy.Carried.enters
 #print axioms K5bAccuracy.behaveSubProcess_carried
 #print axioms K5bAccuracy.completeScope_carried
+#print axioms K5bAccuracy.Upkept.interrupts
