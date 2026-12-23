@@ -6124,6 +6124,11 @@ structure Pipeline (hooks : Hooks) (ctx : Ctx) : Prop where
   taken : hooks.evaluateTaken = evaluateTaken
   write : hooks.writeOutputs = Feature.Data.writeOutputs
   completed : hooks.completed = Feature.Compensation.completed
+  outflow : hooks.outflow = Feature.Flow.outflow
+  instanceCompleted : hooks.instanceCompleted = Feature.MultiInstance.instanceCompleted
+  instanceEnded : hooks.instanceEnded = Feature.MultiInstance.instanceEnded
+  handlerCompleted : hooks.handlerCompleted = Feature.Compensation.handlerCompleted
+  handlerEnded : hooks.handlerEnded = Feature.Compensation.handlerEnded
   silent : ∀ occurrence leave carried s, hooks.listen ctx occurrence leave carried s = .ok (s, .silent)
 
 /-- **A completion keeps the lane's invariant**, up to its continuation (`continues`). `bare`: no open item the completing occurrence holds
@@ -6264,6 +6269,63 @@ theorem complete_upkept {base : Program → State → Prop} {pick : Laws.Step.Pi
     have goes := continues removedHolds removedKept removedStands (toWritten _ (retainedFrame.instances.trans removedInstances)
       (fun entry member => retainedFrame.scopes ▸ removedScopes entry member)) continuing
     exact goes.same (ended _ _ _).1 (ended _ _ _).2
+
+/-- What an offer leaves settled, marked offered, holds the lane's invariant with nothing owed or awaited. -/
+theorem marked_upkept {heard : State} (settled : ∀ item ∈ itemList s.openItems, ∀ trigger, itemCondition? ctx item = some trigger →
+      Accurate ctx s item trigger ∨ Excused ctx s item) (same : s.writes = heard.writes) :
+    Upkept ctx (fun _ => False) (Excused ctx) (Step.markOffered .ran heard s) := by
+  unfold Step.markOffered
+  refine ⟨by simp [same], fun item inside trigger condition => (settled item inside trigger condition).imp
+    (fun accurate => accurate.reads rfl rfl rfl rfl) fun excused => .inr (.inr ?_)⟩
+  rcases excused with ⟨key, write, queued, f, withdraw, stored, withdraws, struck⟩ | waits
+  · exact .inl ⟨key, write, queued, f, withdraw, stored, withdraws, struck.congr rfl rfl rfl rfl rfl⟩
+  · exact .inr (waits.congr rfl rfl (fun root => by rw [calledRoot_same rfl]; exact root) fun _ => id)
+
+/-- **A completed occurrence's continuation keeps the lane's invariant.** `uncompensated`: no compensation run holds a context, so no handler
+reports to one (`Proofs.Concurrency.no_holder`, of a program without a compensating element). -/
+theorem continueAfter_upkept {hooks : Hooks} (pipeline : Pipeline hooks ctx) (edge : ctx.program.options.conditionalRetrigger = .edge)
+    {src : State → Prop} (flow : Laws.Flow.FlowOps ctx.program (Carried (fun _ => False) ctx) src)
+    (multi : Laws.MultiInstance.MultiInstanceOps ctx.program (Carried (fun _ => False) ctx) Laws.State.Settled)
+    {occurrence : Occurrence} {leave : Leave} {writes : List (String × Value)} {after : State}
+    (formed : WellFormed ctx.program s) (uncompensated : ∀ scope, s.slots.compensation.holder? scope = none)
+    (kept : Upkept ctx (fun _ => False) (Excused ctx) s) (stands : Laws.Step.ScopeStands s occurrence.scope)
+    (continues : Laws.Flow.LeavesFrom src ctx.program s occurrence leave)
+    (ran : Step.continueAfter hooks ctx occurrence leave writes s = .ok after) : Upkept ctx (fun _ => False) (Excused ctx) after := by
+  have present : ∀ {u : State}, u.scopeMap = s.scopeMap → occurrence.scope ∈ scopeIds u := fun same => by
+    obtain ⟨entry, inside, named⟩ := stands
+    rw [scopeIds, scopes_eq, same, ← scopes_eq]
+    exact List.mem_map.mpr ⟨entry, inside, named⟩
+  have offered : ∀ {interrupted offered}, Laws.Step.InstanceOffered hooks ctx occurrence s offered interrupted →
+      Carried (fun _ => False) ctx offered ∧ offered.scopeMap = s.scopeMap := fun {interrupted offered} ⟨evaluated, evaluation, marked⟩ => by
+    rw [pipeline.taken] at evaluation
+    obtain ⟨same, settled⟩ := taken_upkept edge kept formed (fun _ inside => inside) evaluation
+    have formedE : WellFormed ctx.program evaluated := by
+      unfold evaluateTaken at evaluation
+      obtain ⟨⟨mid, wrote⟩, offering, evaluation⟩ := Laws.ok_bind evaluation
+      cases evaluation
+      exact (offerBeside_settles edge (skip := fun _ => false) (fun _ _ => rfl) _ formed offering).1
+    subst marked
+    refine ⟨⟨?_, marked_upkept settled same.writes⟩, ?_⟩
+    · rw [Laws.Step.markOffered_ran]; exact Laws.State.offered_wellFormed formedE _
+    · rw [Laws.Step.markOffered_ran]; exact same.scopes
+  have handled : ∀ {u : State}, Feature.Compensation.handlerCompleted ctx occurrence s = .ok u → False := fun ran => by
+    obtain ⟨owner, holds, -⟩ := Laws.Compensation.handlerCompleted_spec ran
+    rw [uncompensated] at holds; cases holds
+  rcases Laws.Step.continueAfter_ok ran with same | ⟨unraised, flowed⟩ | ⟨body, _, ⟨made, rfl, -⟩ | ⟨made, done⟩⟩ | ⟨_, ended⟩ | done | ended
+  · exact same ▸ kept
+  · rw [pipeline.outflow] at flowed
+    exact (Laws.Flow.outflow_keeps flow ⟨formed, kept⟩ stands unraised.2 continues flowed).2
+  · exact (offered made).1.2
+  · rw [pipeline.instanceCompleted] at done
+    exact (Proofs.MultiInstance.instanceLeft_keeps multi (offered made).1 (present (offered made).2)
+      (Laws.MultiInstance.instanceCompleted_left done)).2
+  · rw [pipeline.instanceEnded] at ended
+    exact (Proofs.MultiInstance.instanceLeft_keeps multi ⟨formed, kept⟩ (present rfl) (Laws.MultiInstance.instanceEnded_left ended)).2
+  · rw [pipeline.handlerCompleted] at done; exact (handled done).elim
+  · rw [pipeline.handlerEnded] at ended
+    rcases Laws.Compensation.handlerEnded_spec ended with ⟨-, released⟩ | ⟨-, rfl⟩
+    · exact (handled released).elim
+    · exact kept
 
 end K5bAccuracy
 
@@ -6409,3 +6471,5 @@ end K5bAccuracy
 #print axioms K5bAccuracy.completed_rekinds
 #print axioms K5bAccuracy.starts_cut
 #print axioms K5bAccuracy.complete_upkept
+#print axioms K5bAccuracy.marked_upkept
+#print axioms K5bAccuracy.continueAfter_upkept
