@@ -501,6 +501,18 @@ theorem loop_of_activity {program : Program} {throws : List Element} {header : H
     Option.or_eq_none_iff] at passed
   simp only [passed]
 
+/-- **A looping Activity of an admitted program has no input mapping of its own under `orderInvariant`**, whose one loop binding is
+the standards one (`standards_of_admit`). -/
+theorem loopInputs_of_admit {program : Program} (admitted : AdmissionRegistry.admit program = none)
+    (invariant : program.options.branchSchedule = .orderInvariant) {header : Header} {payload : ActivityPayload}
+    (member : .activity header payload ∈ program.elements) (loops : payload.envelope.multiInstance.isSome = true) :
+    payload.envelope.inputs = [] := by
+  obtain ⟨loop, has⟩ := Option.isSome_iff_exists.mp loops
+  have passed := loop_of_activity (element_of_admit admitted member)
+  rw [has, Option.bind_some] at passed
+  exact Laws.Admission.MultiInstance.inputs_of_activityLoop passed
+    (by rw [standards_of_admit admitted invariant]; exact standards_loopBinding _)
+
 /-- An Activity that passed its own check passed its boundaries' (`Admission.Subscriptions.boundaries`), as a host that
 is no Transaction. -/
 theorem boundaries_of_activity {program : Program} {throws : List Element} {header : Header} {payload : ActivityPayload}

@@ -26,6 +26,11 @@ def standards (selected : ProfileOptions) : ProfileOptions :=
     defaultRetryCycle := selected.defaultRetryCycle, defaultJobRetries := selected.defaultJobRetries
     inertExtensions := selected.inertExtensions }
 
+/-- The standards loop binding and technical failure, for the proofs that read one option of an admitted `orderInvariant` program. -/
+theorem standards_loopBinding (selected : ProfileOptions) : (standards selected).multiInstanceBinding = .dataAssociations := by rfl
+
+theorem standards_technicalFailure (selected : ProfileOptions) : (standards selected).technicalFailure = .hostFailure := by rfl
+
 /-- A value that is not the one other its type has is `kept`. -/
 theorem eq_of_ne_other {α : Type} {value other kept : α} (ne : ¬value = other) (only : ∀ value : α, value = other ∨ value = kept) :
     value = kept :=

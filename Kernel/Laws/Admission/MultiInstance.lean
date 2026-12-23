@@ -82,6 +82,19 @@ theorem itemApart_of_activityLoop {options : ProfileOptions} {juel : Bool → Ex
   refine ⟨fun same => named ?_, fun same => named ?_, fun same => named ?_⟩ <;>
     simp [same, Laws.IL.multiInstanceCounterNames_eq]
 
+/-- Under the standards binding a loop `activityLoop` admits has no input mapping of its own (`multiInstance.mappings`), so an
+instance that is its own frame binds nothing as it enters (`Feature.Work.enterLocal`). -/
+theorem inputs_of_activityLoop {options : ProfileOptions} {juel : Bool → Expression → Option String}
+    {cardinality : Expression → Option String} {submits : Option Bool} {envelope : Envelope} {loop : MultiInstance}
+    (passed : activityLoop options juel cardinality submits envelope loop = none)
+    (binding : options.multiInstanceBinding = .dataAssociations) : envelope.inputs = [] := by
+  simp only [activityLoop, Option.orElse_eq_orElse, Option.orElse_eq_or, Option.or_eq_none_iff] at passed
+  obtain ⟨-, -, -, rest⟩ := passed
+  simp only [apply_ite (· = none), reduceCtorEq, ite_false_left, Option.or_eq_none_iff] at rest
+  cases inputs : envelope.inputs with
+  | nil => rfl
+  | cons first others => simp_all [ownInputNames]
+
 /-- Under `MultiInstanceOutputs.aggregates` a loop `activityLoop` admits for work that submits or not, with an output
 collection, names its output data item (`multiInstance.outputDataItem`, `multiInstance.instanceResult`). -/
 theorem outputsNamed_of_activityLoop {options : ProfileOptions} {juel : Bool → Expression → Option String}
