@@ -332,7 +332,10 @@ The table is the census of every site that sets `State.variables` (2026-12-23): 
 
 **Proved** (`Accuracy.lean`, standard axioms): `evaluateItems_settle`, a first evaluation leaves accurate everything it evaluates and everything that was accurate, repeated items included; `begun_settles`, what `Hooks.evaluateBegun` leaves: every condition accurate or withdrawn, but the begun occurrence's own (`behaveCatch` evaluates it next) and what an interrupted begin opened; `root_settles` and `catch_settles`, the same for `Hooks.evaluateRoot` and `Hooks.behaveCatch`. Their premise `Listed` (every condition in the scope occurrence stands alone on one of its Event Sub-Process starts) is a fact about what `openStarts` opens, Subscriptions' own. `interrupted_struck`: what an interrupted begin opened is withdrawn by the firing that interrupts it, since a firing from outside can only interrupt by removing a region around the host.
 
-**Premises of these four still to discharge**, each about the running begin's own unit: `Listed`, and `EnteredFor` (the scope occurrence a begin entered lies right below its host's and is owned by the host), which the entering hooks produce. If the second is not already in `HookContract`, it is the next hub check.
+**Premises of these four still to discharge**, each about the running begin's own unit: `Listed`, and `EnteredFor` (the scope occurrence a begin entered lies right below its host's and is owned by the host), which the entering hooks produce. The second is already there: `Laws.Step.ScopeEntered`, in the conclusion of `HookContract.enterSubProcess` and in `Opens`. The first needs two facts besides `openStarts`' own body:
+
+- *Element identifiers are unique*, so that two Event Sub-Processes have two start Events: read off admission.
+- *A scope occurrence a begin has just entered holds no open item.* No field says so. Its one producer is `Feature.Scopes.enter` and its one reader the opening of the same begin, so the candidate is one more conjunct in what `enterSubProcess` concludes. **Not adopted**: it is a contract change and goes through the hub census first. For a called root the producer is the Call itself, for the root the initial state.
 
 **The searches behind this were blind.** No generated shape marks anything `asyncBefore`, and the schedule oracle's command search never runs a job.
 
