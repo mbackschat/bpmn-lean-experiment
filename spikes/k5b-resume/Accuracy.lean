@@ -750,6 +750,27 @@ theorem offer_mixed (edge : ctx.program.options.conditionalRetrigger = .edge) [S
         exact ih next next' firings moved kept ran
   exact general writes s s [] (.refl s) held ran
 
+/-- Two counts without zero entries that agree on every key are one. -/
+theorem counted_ext {m n : Std.ExtTreeMap ReachKey Nat compare} (counts : ∀ key, m.getD key 0 = n.getD key 0)
+    (one : ∀ key, key ∈ m → m.getD key 0 ≠ 0) (two : ∀ key, key ∈ n → n.getD key 0 ≠ 0) : m = n := by
+  refine Std.ExtTreeMap.ext_getElem? fun key => ?_
+  have count := counts key
+  have first := one key
+  have second := two key
+  rw [Std.ExtTreeMap.mem_iff_isSome_getElem?] at first second
+  rw [Std.ExtTreeMap.getD_eq_getD_getElem?] at count first second
+  rw [Std.ExtTreeMap.getD_eq_getD_getElem?] at count
+  cases a : m[key]? <;> cases b : n[key]? <;> simp_all
+
+/-- **The reach index is not left open**: in two well-formed states that are `Same` every scope occurrence's entry is the
+same, since the index counts what both hold (`WellFormed.reach`). Only the reports differ, which every step of `settle`
+empties before its unit runs. -/
+theorem reach_same (same : Same s t) (one : ReachCounted s) (two : ReachCounted t) (scope : ScopeOccurrenceId) :
+    t.reachIn.getD scope ∅ = s.reachIn.getD scope ∅ := by
+  have entries : t.reachEntries = s.reachEntries := by obtain ⟨_, _, rfl⟩ := same; rfl
+  exact counted_ext (fun key => (two.count scope key).trans (entries ▸ (one.count scope key).symm)) (two.positive scope)
+    (one.positive scope)
+
 end K5bAccuracy
 
 #print axioms K5bAccuracy.offer_accurate
@@ -761,3 +782,4 @@ end K5bAccuracy
 #print axioms K5bAccuracy.accurate_beside
 #print axioms K5bAccuracy.evaluate_records
 #print axioms K5bAccuracy.offer_mixed
+#print axioms K5bAccuracy.reach_same
