@@ -6713,6 +6713,78 @@ theorem join_carried {settled : State → OccurrenceId → Prop} (formed : Laws.
   keyed s occurrence carried := formed.keyed s occurrence carried.1
   elementKeyed s occurrence carried := formed.elementKeyed s occurrence carried.1
 
+/-- An element that loops is an Activity or a Scope, no Terminate End. -/
+theorem unterminated_looping {element : ElementId} {loop : MultiInstance} (loops : Laws.MultiInstance.LoopOf ctx.program element loop) : ¬ Terminates ctx element := by
+  refine unterminated_of ?_
+  unfold Laws.MultiInstance.LoopOf at loops
+  cases found : ctx.program.element? element with
+  | none => rfl
+  | some is => rw [found] at loops; cases is <;> simp_all [Element.envelope?, Element.event?]
+
+/-- **Multi-Instance's record holds with the lane's invariant**, where the profile holds no counter: a body's scope occurrence binds nothing, an
+instance's scope occurrence is owned by none (`Laws.State.Placed`). A body's own entry is no part of it (`Laws.MultiInstance.BodyOps`): the
+walk proves that entry itself (`beginBody_upkept`), where nothing hangs on the occurrence yet. -/
+theorem multiInstance_carried (formed : Laws.MultiInstance.MultiInstanceOps ctx.program (WellFormed ctx.program) Laws.State.Settled)
+    (apart : ∀ id, (ctx.program.element? id).isSome = true → ctx.program.boundary? id = none)
+    (uncounted : ctx.program.options.multiInstanceCounters = .none) (ordered : ctx.program.options.branchSchedule = .orderInvariant) :
+    Laws.MultiInstance.MultiInstanceOps ctx.program (Carried awaits ctx) Laws.State.Settled where
+  bodies s run carried := formed.bodies s run carried.1
+  placed s run carried := formed.placed s run carried.1
+  coherent s run carried := formed.coherent s run carried.1
+  complete s id leave writes rule carried held none_ := carried.signal (.complete (endable_of carried.1 held.1 held.2.1)) (formed.complete s id leave writes rule carried.1 held none_)
+  stage s element scope body dueMs priority carried stands free held stages anchored := by
+    have staged := formed.stage s element scope body dueMs priority carried.1 stands free held stages (anchored.mono fun _ h => h.1)
+    refine ⟨carried.stood element stands .element (.multiInstance body) rfl (by dsimp only; exact created_plain (job_plain _) _ _) (.other trivial) (fun _ _ _ => ?_)
+      (fun _ found => tabled_insert _ _ _ _ (tabled_insert _ _ _ _ found)) (openInstanceJob_eq s dueMs priority element scope body) staged.1, staged.2⟩
+    exact unterminated_staged stages
+  standAfter s run index scope writes priority carried member active stands anchored := by
+    have stood := formed.standAfter s run index scope writes priority carried.1 member active stands (anchored.mono fun _ h => h.1)
+    exact ⟨carried.run _ stood.1, (carried.run _ stood.1).stood run.element (by rw [Laws.MultiInstance.setRun_eq]; exact stands) .job (.multiInstance run.occurrence) rfl
+      (by dsimp only; exact created_plain (job_plain _) _ _) (.other trivial) (fun _ is phase => by
+        dsimp only at is
+        obtain ⟨_, same, kept⟩ := created_job is
+        cases same
+        rw [← kept] at phase
+        rcases phase with ⟨_, no⟩ | no <;> cases no)
+      (fun _ found => tabled_insert _ _ _ _ (tabled_insert _ _ _ _ found))
+      (openInstanceAfterJob_eq (Feature.MultiInstance.setRun s { run with awaiting := run.awaiting.insert index writes }) s.logicalTimeMs priority run.element scope run.occurrence) stood.2.1, stood.2.2⟩
+  begun s occurrence carried := formed.begun s occurrence carried.1
+  housed s occurrence carried := formed.housed s occurrence carried.1
+  keys s occurrence carried := formed.keys s occurrence carried.1
+  linked s run carried := formed.linked s run carried.1
+  issued s carried := formed.issued s carried.1
+  keyed s carried := formed.keyed s carried.1
+  slotScopesIssued s carried := formed.slotScopesIssued s carried.1
+  enter s element parent locals carried stands source anchored :=
+    have entered := formed.enter s element parent locals carried.1 stands source (anchored.mono fun _ h => h.1)
+    ⟨carried.entersFree element locals entered.1, entered.2⟩
+  bind s scope locals carried stands counters := by
+    have bound := formed.bind s scope locals carried.1 stands counters
+    obtain rfl := counters uncounted
+    have unlogged : s.recordWrites [] = s := by rw [recordWrites_eq, List.append_nil]
+    exact ⟨⟨bound.1, unlogged ▸ carried.2.bindsNothing scope []⟩, bound.2⟩
+  begin s request carried names stands body free loops anchored := by
+    have begun := formed.begin s request carried.1 names stands body free loops (anchored.mono fun _ h => h.1)
+    obtain ⟨loop, loops⟩ := loops
+    simp only [Laws.State.names, List.append_eq_nil_iff, Option.toList_eq_nil_iff] at names
+    exact ⟨carried.signal (.begins (unterminated_looping loops) (fun _ same => by rw [names.1] at same; cases same)
+      fun _ same => by rw [names.2] at same; cases same) begun.1, begun.2⟩
+  defer _ _ _ depth _ _ := by rw [ordered] at depth; cases depth
+  record le s run index scope how results carried member active stands fits := by
+    have ended := formed.record le s run index scope how results carried.1 member active stands fits
+    obtain ⟨entry, inside, named⟩ := List.mem_map.mp stands
+    have placed := (formed.placed s run carried.1 member _ (List.mem_of_getElem? active)).2 entry inside named
+    subst named
+    have formedL : WellFormed ctx.program (s.leaveScope le entry.id) := (leaveChild_wellFormed carried.1 inside placed.1).1
+    exact ⟨(carried.leaves stands (by rw [scopeOf?_of_mem carried.1.distinct.scopesKeyed inside, Option.bind_some]; exact placed.2.2.2.1) apart formedL).run _ ended.1, ended.2⟩
+  runs s base next loop carried held placed coherent opens anchored same linked only :=
+    have set := formed.runs s base next loop carried.1 held placed coherent opens (anchored.mono fun _ h => h.1) same linked only
+    ⟨carried.run _ set.1, set.2⟩
+  write s scope writes writer carried offered := ⟨carried.signal (.write offered) (formed.write s scope writes writer carried.1 offered).1, (formed.write s scope writes writer carried.1 offered).2⟩
+  recordWrites s facts carried := by
+    have recorded := formed.recordWrites s facts carried.1
+    exact ⟨carried.journal recorded.1 (by rw [recordWrites_eq]; exact ⟨⟨rfl, rfl, rfl, rfl, rfl, rfl, fun _ inside => inside, (Rekinds.refl s).items⟩, .same rfl rfl rfl rfl⟩) (by rw [recordWrites_eq]), recorded.2⟩
+
 /-! ## The walk of a completion
 
 A completion disarms its host before it removes it. The disarming may take the firing that dooms an item still inside a scope occurrence
@@ -7862,6 +7934,9 @@ structure Admits (ctx : Ctx) : Prop where
   named : ∀ element ∈ ctx.program.elements, ctx.program.element? element.header.id = some element
   /-- No Terminate End stands as a job (`job.asynchronous.event`). -/
   unmarked : ∀ element, (ctx.program.element? element).any (·.jobBefore) = true → ¬ Terminates ctx element
+  ordered : ctx.program.options.branchSchedule = .orderInvariant
+  /-- No body holds counters (`profile.multiInstanceCounters.cibLocals.orderInvariant`). -/
+  uncounted : ctx.program.options.multiInstanceCounters = .none
   /-- No called start stands as its job (`job.asynchronous.calledStart`). -/
   unstood : ∀ process ∈ ctx.program.processes, ∀ start, ctx.program.calledStart? process = some start → ctx.program.startStands start.id = false
 
@@ -8647,7 +8722,12 @@ structure Lawful (ctx : Ctx) (settled : State → OccurrenceId → Prop) : Prop 
   ends : ∀ {u : State} {id}, WellFormed ctx.program u → settled u id → Endable ctx u id
   starts : Laws.Starts.StartsOps (WellFormed ctx.program)
   propagation : Laws.Propagation.PropagationOps ctx.program (WellFormed ctx.program)
-  multi : Laws.MultiInstance.MultiInstanceOps ctx.program (Carried (fun _ => False) ctx) Laws.State.Settled
+  multi : Laws.MultiInstance.MultiInstanceOps ctx.program (WellFormed ctx.program) Laws.State.Settled
+
+/-- Multi-Instance's record in the walk, from the one of `WellFormed` and the admission. -/
+theorem Lawful.instances {settled : State → OccurrenceId → Prop} (laws : Lawful ctx settled) (admits : Admits ctx) :
+    Laws.MultiInstance.MultiInstanceOps ctx.program (Carried (fun _ => False) ctx) Laws.State.Settled :=
+  multiInstance_carried laws.multi admits.unbound admits.uncounted admits.ordered
 
 theorem startsInstance_called {scope : ScopeOccurrenceId} (called : s.calledRoot scope = true) : Step.startsInstance s scope = true := by
   rw [calledRoot_eq] at called
@@ -8689,7 +8769,7 @@ theorem dispatch_upkept {base : Program → State → Prop} {pick : Laws.Step.Pi
       (kept.2.1 item inside trigger condition).imp_right fun h => h.imp_left fun ⟨at_, lies, called, _⟩ => ⟨at_, lies, startsInstance_called called.1, by simp [called.2]⟩) member begun standing unheld bare ran
   have kept' := plain unstarted
   rcases arrives with ⟨header, envelope, loop, body, named, looped, ran⟩ | ⟨arrives, single⟩
-  · exact beginBody_upkept implies phases contract pipeline begins admits laws.multi based kept' member begun unheld body named looped newest ⟨unowned, unrun⟩ bare ran
+  · exact beginBody_upkept implies phases contract pipeline begins admits (laws.instances admits) based kept' member begun unheld body named looped newest ⟨unowned, unrun⟩ bare ran
   have role : host.role = .element := element (by
     by_cases body : host.role = .multiInstanceBody
     · exact .inl (single body)
@@ -9472,7 +9552,7 @@ theorem Lane.continues {occurrence : Occurrence} {leave : Leave} {writes : List 
     (kept : Upkept ctx (fun _ => False) (Excused ctx) u) (stands : Laws.Step.ScopeStands u occurrence.scope)
     (leaves : Laws.Flow.LeavesFrom (base ctx.program) ctx.program u occurrence leave)
     (ran : Step.continueAfter hooks ctx occurrence leave writes u = .ok v) : Upkept ctx (fun _ => False) (Excused ctx) v :=
-  continueAfter_upkept lane.pipeline lane.admits.edge (flow_carried lane.laws.flow) lane.laws.multi (lane.implies _ _ based)
+  continueAfter_upkept lane.pipeline lane.admits.edge (flow_carried lane.laws.flow) (lane.laws.instances lane.admits) (lane.implies _ _ based)
     (lane.unheld _ based) kept stands (leaves.mono fun _ held => lane.implies _ _ held) ran
 
 /-- The unit of a queued completion, popped. -/
@@ -9873,7 +9953,7 @@ theorem Lane.idle {scope : ScopeOccurrence} (based : base ctx.program s) (kept :
       exact (completionLocals_upkept lane.admits.plain firstKept.1 firstKept.2.1 wrote).signal (.complete (completionLocals_ends firstKept.2.2 wrote))
     all_goals cases ran
   · rw [idles.body] at ran
-    exact (Proofs.MultiInstance.completeBody_keeps lane.laws.multi ⟨formed, kept⟩ ran).2
+    exact (Proofs.MultiInstance.completeBody_keeps (lane.laws.instances lane.admits) ⟨formed, kept⟩ ran).2
 
 omit idles in
 /-- **An offered join's unit.** -/
