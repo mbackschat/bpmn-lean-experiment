@@ -2,6 +2,7 @@ module
 
 public import Kernel.Laws.Subscriptions
 public import Kernel.Laws.Flow
+public import Kernel.Laws.Work
 public import Kernel.Feature.Data
 public import Kernel.Feature.Flow
 public import Kernel.Feature.Work
@@ -4919,6 +4920,15 @@ theorem Carried.job (carried : Carried ctx s) (detail : JobDetail) (element : El
   exact ⟨formed, carried.2.added carried.1.distinct.items (.opens ready _ element stands .job released) fun item inside _ _ =>
     ((Inert.opens (ctx := ctx) ready item.id (job_plain detail) element stands .job released).adds item inside).imp_right .inr⟩
 
+/-- An item opened that waits for no variable touches no condition. -/
+theorem Carried.opens (carried : Carried ctx s) (kind : OpenKind) (plain : kind.view.conditional = none) (element : ElementId) {scope : ScopeOccurrenceId}
+    (stands : scope ∈ scopeIds s) (site : ItemSite) (released : Option FlowSource)
+    (formed : WellFormed ctx.program (s.openSubscription kind element scope site released).1) :
+    Carried ctx (s.openSubscription kind element scope site released).1 :=
+  have ready := Ready.of_formed carried.1
+  ⟨formed, carried.2.added carried.1.distinct.items (.opens ready kind element stands site released) fun item inside _ _ =>
+    ((Inert.opens (ctx := ctx) ready item.id plain element stands site released).adds item inside).imp_right .inr⟩
+
 /-- **Flow's record holds with the lane's invariant.** -/
 theorem flow_carried (formed : Laws.Flow.FlowOps ctx.program (WellFormed ctx.program)) : Laws.Flow.FlowOps ctx.program (Carried ctx) (WellFormed ctx.program) where
   emit s occurrence flows source carried stands continues leaves :=
@@ -4932,6 +4942,170 @@ theorem flow_carried (formed : Laws.Flow.FlowOps ctx.program (WellFormed ctx.pro
     carried.job _ element stands source (formed.openAfter s element scope flow source dueMs priority carried.1 stands declared tabled)
   openFinish s element scope dueMs priority carried stands declared ends :=
     carried.job _ element stands none (formed.openFinish s element scope dueMs priority carried.1 stands declared ends)
+
+/-! ## Work's record, and the fields too wide for the lane -/
+
+/-- What an operation leaves that touches no condition: the open items but `g`'s stay, `g`'s waits for no variable before and after, and an
+item it adds is no Conditional's. -/
+theorem Carried.apart (carried : Carried ctx s) (formed : WellFormed ctx.program t) (g : ItemKey) (scopes : t.scopeMap = s.scopeMap)
+    (owners : t.owners = s.owners) (variables : t.variables = s.variables) (clock : t.logicalTimeMs = s.logicalTimeMs) (log : Logged s t)
+    (queued : ∀ signal ∈ allSignals s, signal ∈ allSignals t) (plain : ∀ item ∈ itemList s.openItems, item.id = g → item.kind.view.conditional = none)
+    (keeps : ∀ item ∈ itemList s.openItems, item.id ≠ g → t.openItems[item.id]? = some item)
+    (adds : ∀ item ∈ itemList t.openItems, item ∈ itemList s.openItems ∨ item.kind.view.conditional = none) : Carried ctx t := by
+  refine ⟨formed, by rw [log.1, log.2]; exact carried.2.1, fun item inside trigger condition => ?_⟩
+  rcases adds item inside with old | other
+  case inr => exact .inl (.inl other)
+  rcases carried.2.2 item old trigger condition with accurate | ⟨write, waits, to⟩ | awaited | ⟨key, write, signal, f, withdraw, stored, withdraws, struck⟩ | waits
+  · exact .inl (accurate.reads scopes variables owners clock)
+  · exact .inr (.inl ⟨write, by rw [log.1, log.2]; exact waits, (offer_congr scopes owners write item).trans to⟩)
+  · exact .inr (.inr (.inl awaited))
+  · have listed : f ∈ itemList s.openItems := mem_itemList.mpr ⟨_, stored⟩
+    obtain rfl : f.id = key := carried.1.distinct.items _ _ stored
+    have fits := ((carried.1.queue.fires _ _ signal).1.2 f listed rfl : FiredFits (.condition write) f.kind)
+    have other : f.id ≠ g := fun same => by have none_ := plain f listed same; simp [FiredFits, none_] at fits
+    exact .inr (.inr (.inr (.inl ⟨f.id, write, queued _ signal, f, withdraw, keeps f listed other, withdraws, struck.congr scopes owners rfl rfl rfl⟩)))
+  · exact .inr (.inr (.inr (.inr (waits.congr rfl rfl (fun root => by rw [calledRoot_same scopes]; exact root) fun _ => queued _))))
+
+/-- An item that waits for no variable rekinded to another that waits for none. -/
+theorem Carried.rekind (carried : Carried ctx s) (id : ItemKey) {kind : OpenKind} (plain : kind.view.conditional = none)
+    (only : ∀ item ∈ itemList s.openItems, item.id = id → item.kind.view.conditional = none)
+    (formed : WellFormed ctx.program (s.rekindItem id kind)) : Carried ctx (s.rekindItem id kind) := by
+  have keyed := carried.1.distinct.items
+  refine carried.apart formed id (by rw [rekindItem_eq]) (by rw [rekindItem_eq]) (by rw [rekindItem_eq]) (by rw [rekindItem_eq])
+    (by rw [rekindItem_eq]; exact ⟨rfl, rfl⟩) (fun _ inside => by rw [rekindItem_eq]; exact inside) only (fun item inside other => ?_) fun item inside => ?_
+  · obtain ⟨_, at_⟩ := mem_itemList.mp inside
+    obtain rfl := keyed _ _ at_
+    rw [rekindItem_eq]; dsimp only
+    rw [Std.ExtTreeMap.getElem?_modify, ite_eq_right fun same => other (Std.LawfulEqCmp.eq_of_compare same).symm]; exact at_
+  · obtain ⟨key, at_⟩ := mem_itemList.mp inside
+    rw [rekindItem_eq] at at_; dsimp only at at_
+    rw [Std.ExtTreeMap.getElem?_modify] at at_
+    split at at_
+    · obtain ⟨_, _, rfl⟩ := Option.map_eq_some_iff.mp at_; exact .inr plain
+    · exact .inl (mem_itemList.mpr ⟨_, at_⟩)
+
+/-- An Activity's own item opened, of a kind that waits for no variable. -/
+theorem Carried.waits (carried : Carried ctx s) {kind : OpenKind} (occurrence : Occurrence)
+    (plain : (kind.created (s.definitionSuspended occurrence.scope) occurrence.element).view.conditional = none)
+    (formed : WellFormed ctx.program (s.openItem kind occurrence)) : Carried ctx (s.openItem kind occurrence) := by
+  have keyed := carried.1.distinct.items
+  have fresh : ∀ item ∈ itemList s.openItems, item.id ≠ ⟨occurrence.id, .wait, .fresh s.issuing (s.issueNext + 1)⟩ := fun item inside same => by
+    have issued := (carried.1.issued.items item inside).2.2 s.issuing (s.issueNext + 1) (by rw [same])
+    exact absurd (carried.1.issuer.below _ _ issued) (by omega)
+  refine carried.apart formed ⟨occurrence.id, .wait, .fresh s.issuing (s.issueNext + 1)⟩ (by rw [openItem_eq, putItem_eq]) (by rw [openItem_eq, putItem_eq])
+    (by rw [openItem_eq, putItem_eq]) (by rw [openItem_eq, putItem_eq]) (by rw [openItem_eq, putItem_eq]; exact ⟨rfl, rfl⟩)
+    (fun _ inside => by rw [openItem_eq, putItem_eq]; exact inside) (fun item inside same => absurd same (fresh item inside)) (fun item inside other => ?_) fun item inside => ?_
+  · obtain ⟨_, at_⟩ := mem_itemList.mp inside
+    obtain rfl := keyed _ _ at_
+    rw [openItem_eq, putItem_eq]; dsimp only
+    rw [Std.ExtTreeMap.getElem?_insert, ite_eq_right fun same => other (Std.LawfulEqCmp.eq_of_compare same).symm]; exact at_
+  · rw [openItem_eq, putItem_eq] at inside
+    rcases (mem_itemList_insert keyed).mp inside with rfl | ⟨old, -⟩
+    · exact .inr plain
+    · exact .inl old
+
+/-- An item that waits for no variable closed. -/
+theorem Carried.closes (carried : Carried ctx s) (id : ItemKey) (only : ∀ item ∈ itemList s.openItems, item.id = id → item.kind.view.conditional = none)
+    (formed : WellFormed ctx.program (s.closeItem id)) : Carried ctx (s.closeItem id) := by
+  have inert := Inert.close (ctx := ctx) carried.1.distinct.items id
+  exact carried.apart formed id (Cut.close s id).scopes (Cut.close s id).owners (Cut.close s id).variables (Cut.close s id).clock (Cut.close s id).log
+    inert.queued only inert.keeps inert.adds
+
+/-- A change of the journal alone. -/
+theorem Carried.journal (carried : Carried ctx s) (formed : WellFormed ctx.program t) (same : Rekinds s t) (items : t.openItems = s.openItems) : Carried ctx t :=
+  ⟨formed, carried.2.same same items⟩
+
+/-- An item that waits for a variable waits for nothing else. -/
+theorem conditional_alone (kind : OpenKind) : kind.view.conditional = none ∨
+    kind.view.timer = none ∧ kind.view.effect = none ∧ kind.view.incident = none ∧ kind.view.userTask = none := by
+  cases kind with
+  | conditional detail => exact .inr ⟨rfl, rfl, rfl, rfl⟩
+  | timer detail => left; unfold OpenKind.view; dsimp only; split <;> rfl
+  | job detail => left; unfold OpenKind.view; dsimp only; split <;> rfl
+  | _ => exact .inl rfl
+
+/-- **Work's record holds with the lane's invariant, up to the five fields taken as premises**: each says less than its one caller knows. -/
+theorem work_carried (formed : Laws.Work.WorkOps ctx.program (WellFormed ctx.program))
+    (write : ∀ state scope writes writer, Carried ctx state → Carried ctx (state.signal (.write scope writes writer)))
+    (raise : ∀ state item (owner : Occurrence) code message patch, Carried ctx state → item ∈ itemList state.openItems →
+      item.kind.view.effect.isSome = true → owner ∈ state.occurrences → owner.id = item.id.occurrence →
+      Carried ctx (state.raiseCarrying (.error code message)
+        { element := item.element, scope := item.scope, thrower := some item.id.occurrence, host := some item.id.occurrence,
+          patch := patch, activation := owner.activation }))
+    (bind : ∀ state locals occurrence, Carried ctx state → occurrence ∈ state.occurrences → Carried ctx (state.bindLocals occurrence.scope locals))
+    (enter : ∀ state element locals occurrence, Carried ctx state → occurrence ∈ state.occurrences → occurrence.begun = true →
+      element = occurrence.element → Laws.Flow.OwnsNone state occurrence.id → Carried ctx (state.enterScope element occurrence.scope locals (some occurrence.id) true).1)
+    (enterCalled : ∀ state call variables definition businessKey, Carried ctx state → call ∈ state.occurrences → call.begun = true →
+      (∀ root ∈ state.scopes, root.calledInstance.isSome → root.occurrence ≠ some call.id) →
+      Carried ctx (state.enterCalled ctx.program call variables definition businessKey).1) :
+    Laws.Work.WorkOps ctx.program (Carried ctx) where
+  write := write
+  complete s item leave writes rule carried member kind unstarted none_ := carried.signal _ (formed.complete s item leave writes rule carried.1 member kind unstarted none_)
+  completeOwner s scope occurrence leave writes rule carried member owned link none_ :=
+    carried.signal _ (formed.completeOwner s scope occurrence leave writes rule carried.1 member owned link none_)
+  raise := raise
+  cancel s carried := carried.signal _ (formed.cancel s carried.1)
+  decide s fact carried := carried.journal (formed.decide s fact carried.1) (by
+    rw [recordDecision_eq]; exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, fun _ inside => inside, (Rekinds.refl s).items⟩) (by rw [recordDecision_eq])
+  rekindEffect s id detail carried only := carried.rekind id (by simp [OpenKind.view]) (fun item inside named =>
+    have waits := only item inside named; (conditional_alone _).resolve_right fun none_ => by simp [none_] at waits) (formed.rekindEffect s id detail carried.1 only)
+  rekindIncident s id detail carried only := carried.rekind id (by simp [OpenKind.view]) (fun item inside named =>
+    have waits := only item inside named; (conditional_alone _).resolve_right fun none_ => by simp [none_] at waits) (formed.rekindIncident s id detail carried.1 only)
+  rekindUserTask s id detail carried only := carried.rekind id (by simp [OpenKind.view]) (fun item inside named =>
+    have waits := only item inside named; (conditional_alone _).resolve_right fun none_ => by simp [none_] at waits) (formed.rekindUserTask s id detail carried.1 only)
+  workKind s item carried := formed.workKind s item carried.1
+  activity := formed.activity
+  distinct s carried := formed.distinct s carried.1
+  queued := formed.queued
+  kept := formed.kept
+  completeBegun s occurrence leave writes rule carried member begun none_ := carried.signal _ (formed.completeBegun s occurrence leave writes rule carried.1 member begun none_)
+  housed s occurrence carried := formed.housed s occurrence carried.1
+  hold s held carried member := carried.journal (formed.hold s held carried.1 member) (by
+    simp only [State.hold]; rw [putHeld_eq]; exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, fun _ inside => inside, (Rekinds.refl s).items⟩) (by simp only [State.hold]; rw [putHeld_eq])
+  recordWrites s facts carried := carried.journal (formed.recordWrites s facts carried.1) (by
+    rw [recordWrites_eq]; exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, fun _ inside => inside, (Rekinds.refl s).items⟩) (by rw [recordWrites_eq])
+  bind := bind
+  enter s element locals occurrence carried member begun same none_ :=
+    ⟨enter s element locals occurrence carried member begun same none_, (formed.enter s element locals occurrence carried.1 member begun same none_).2⟩
+  openUserTask s detail occurrence carried member begun unstarted role activity :=
+    have opened := formed.openUserTask s detail occurrence carried.1 member begun unstarted role activity
+    ⟨carried.waits occurrence (by simp [OpenKind.created, OpenKind.view]) opened.1, opened.2⟩
+  openTimeout s detail occurrence listener carried member begun declared :=
+    have opened := formed.openTimeout s detail occurrence listener carried.1 member begun declared
+    ⟨carried.opens (.timer detail) (by unfold OpenKind.view; dsimp only; split <;> rfl) occurrence.element (carried.1.owned.occurrenceScopes occurrence member) _ none opened.1, opened.2⟩
+  closeTimeout s item carried member timed := by
+    have only : ∀ other ∈ itemList s.openItems, other.id = item.id → other.kind.view.conditional = none := fun other inside same => by
+      obtain rfl := carried.1.distinct.items.eq_of_id inside member same
+      exact (conditional_alone _).resolve_right fun none_ => by simp [none_] at timed
+    exact (carried.closes item.id only (closeItem_fired carried.1 member).1).signal _ (formed.closeTimeout s item carried.1 member timed)
+  followTimeout s item next carried member timed := by
+    have only : ∀ other ∈ itemList s.openItems, other.id = item.id → other.kind.view.conditional = none := fun other inside same => by
+      obtain rfl := carried.1.distinct.items.eq_of_id inside member same
+      obtain ⟨timer, found, -⟩ := timed
+      exact (conditional_alone _).resolve_right fun none_ => by rw [none_.1] at found; cases found
+    have closed := carried.closes item.id only (closeItem_fired carried.1 member).1
+    have ready := Ready.of_formed closed.1
+    have stands : item.scope ∈ scopeIds (s.closeItem item.id) := (closeItem_fired carried.1 member).2.1
+    have plain : (OpenKind.timer next).view.conditional = none := by unfold OpenKind.view; dsimp only; split <;> rfl
+    exact ⟨formed.followTimeout s item next carried.1 member timed, (closed.2.added closed.1.distinct.items
+      (.opens ready (.timer next) item.element stands item.site none) fun other inside _ _ =>
+        ((Inert.opens (ctx := ctx) ready other.id plain item.element stands item.site none).adds other inside).imp_right .inr).signal _⟩
+  openMessage s detail occurrence carried member begun unstarted role activity :=
+    have opened := formed.openMessage s detail occurrence carried.1 member begun unstarted role activity
+    ⟨carried.waits occurrence (by simp [OpenKind.created, OpenKind.view]) opened.1, opened.2⟩
+  openEffect s detail occurrence carried member begun unstarted role activity :=
+    have opened := formed.openEffect s detail occurrence carried.1 member begun unstarted role activity
+    ⟨carried.waits occurrence (by simp [OpenKind.created, OpenKind.view]) opened.1, opened.2⟩
+  crossJob s occurrence carried member := carried.journal (formed.crossJob s occurrence carried.1 member) (by
+    rw [crossJob_eq]; split
+    · rw [activate_eq, issue_eq]; exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, fun _ inside => inside, (Rekinds.refl s).items⟩
+    · exact .refl s) (by
+    rw [crossJob_eq]; split
+    · rw [activate_eq, issue_eq]
+    · rfl)
+  enterCalled s call variables definition businessKey carried member begun role binds none_ :=
+    ⟨enterCalled s call variables definition businessKey carried member begun none_, (formed.enterCalled s call variables definition businessKey carried.1 member begun role binds none_).2⟩
+  begin s element scope carried stands anchored := carried.signal _ (formed.begin s element scope carried.1 stands anchored)
 
 end K5bAccuracy
 
@@ -5054,3 +5228,4 @@ end K5bAccuracy
 #print axioms K5bAccuracy.Settled.begins
 #print axioms K5bAccuracy.Upkept.bindsNothing
 #print axioms K5bAccuracy.flow_carried
+#print axioms K5bAccuracy.work_carried
