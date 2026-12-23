@@ -3,6 +3,7 @@ module
 public import Kernel.Hooks
 public import Kernel.Laws.Except
 public import Kernel.Feature.Listeners
+import Kernel.Laws.State.Removal
 import all Kernel.Feature.Listeners
 
 /-! # Laws: listeners
@@ -298,5 +299,44 @@ theorem listen_silent_body {ctx : Ctx} {hooks : Feature.Listeners.ListenersHooks
     Feature.Listeners.listen hooks ctx occurrence leave carried state = .ok (state, .silent) := by
   unfold Feature.Listeners.listen Feature.Listeners.listenersAt
   simp [body]
+
+/-- A program none of whose processes declares a listener runs none at a process's start or end. -/
+theorem processListen_silent {ctx : Ctx} {hooks : Feature.Listeners.ListenersHooks} {event : ListenerEvent}
+    {root : ScopeOccurrenceId} {state : State} (own : ctx.program.listeners = [])
+    (called : ∀ process ∈ ctx.program.processes, process.listeners = []) :
+    Feature.Listeners.processListen hooks ctx event root state = .ok state := by
+  unfold Feature.Listeners.processListen
+  split
+  · unfold Feature.Listeners.listenProcess
+    simp only [own, List.filter_nil, Feature.Listeners.runAt]; rfl
+  · split
+    · rename_i process found
+      have listed := Laws.State.calledProcessAt?_mem found
+      unfold Feature.Listeners.listenProcess
+      simp only [called process listed, List.filter_nil, Feature.Listeners.runAt]; rfl
+    · rfl
+
+/-- **A cancelled occurrence that hears nothing changes at most the draft's removed frames**: a Call's called root is copied
+back into them although no listener wrote it, so the state itself need not be the same. -/
+theorem cancelledEnds_silent {ctx : Ctx} {hooks : Feature.Listeners.ListenersHooks} {occurrence : Occurrence} {state after : State}
+    (none : ∀ id, ctx.program.executionListeners id = [])
+    (called : ∀ element process, hooks.calledProcess ctx element = some process → process.listeners = [])
+    (ran : Feature.Listeners.cancelledEnds hooks ctx occurrence state = .ok after) :
+    ∃ frames, after = { state with draft := { state.draft with frames } } := by
+  unfold Feature.Listeners.cancelledEnds at ran
+  dsimp only at ran
+  obtain ⟨ended, calls, ran⟩ := Laws.ok_bind ran
+  have same : after = ended := by
+    split at ran
+    · exact (Except.ok.inj ran).symm
+    · simp only [none, List.filter_nil] at ran; exact (Except.ok.inj ran).symm
+  subst same
+  unfold Feature.Listeners.calledEnds at calls
+  split at calls
+  · rename_i process _ found
+    simp only [called _ _ found, List.filter_nil, Feature.Listeners.runAt] at calls
+    rw [← Except.ok.inj calls]
+    rw [Laws.State.rewriteFrames_eq]; exact ⟨_, rfl⟩
+  · rw [← Except.ok.inj calls]; exact ⟨_, rfl⟩
 
 end Kernel.Laws.Listeners

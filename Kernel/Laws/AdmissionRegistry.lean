@@ -131,23 +131,25 @@ theorem takeSilent_of_admit {program : Program} (admitted : AdmissionRegistry.ad
   intro flow record found
   exact holds _ (List.mem_append_left _ (List.mem_append_right _ (List.mem_map_of_mem (Laws.IL.flow?_mem found))))
 
+/-- **No process of an admitted program declares a listener** (`listener.execution.process`), the root's own included. -/
+theorem unheard_of_admit {program : Program} (admitted : AdmissionRegistry.admit program = none) :
+    program.listeners = [] ∧ ∀ process ∈ program.processes, process.listeners = [] := by
+  have passed := findings_nil_of_admit admitted .listeners (by simp [Check.sequence])
+  simp only [Check.findings, List.filterMap_eq_nil_iff, Option.map_eq_none_iff] at passed
+  have holds : ∀ entry ∈ listenerHolders program, entry.2.2 = [] := fun _ member =>
+    Laws.Admission.Listeners.siteRefusal_none (passed _ member)
+  unfold listenerHolders at holds
+  simp only [List.map_cons, List.map_map, List.cons_append, List.mem_cons, List.mem_append, List.mem_map, Function.comp_apply] at holds
+  exact ⟨holds _ (.inl rfl), fun process member => holds _ (.inr (.inl (.inl ⟨process, member, rfl⟩)))⟩
+
 /-- **D9's premise for the called processes of an admitted program.** An admitted program's called processes declare no
 listener, as `listener.execution.process` refuses every process's, so the statements of a Call's begin and return that
 hold only where its called process's start or end listeners are silent (`Proofs.Former.CallInstallsSnapshot`,
 `Proofs.Former.ReturnContinuesCaller`, through `Laws.Listeners.calledStart_silent` and `calledEnd_silent`) hold for it
 with no open premise. -/
 theorem processSilent_of_admit {program : Program} (admitted : AdmissionRegistry.admit program = none) :
-    ∀ name, ∀ process ∈ program.processes, ∀ listener ∈ process.listeners, listener.event ≠ some name := by
-  have passed := findings_nil_of_admit admitted .listeners (by simp [Check.sequence])
-  simp only [Check.findings, List.filterMap_eq_nil_iff, Option.map_eq_none_iff] at passed
-  have holds : ∀ entry ∈ listenerHolders program, entry.2.2 = [] := fun _ member =>
-    Laws.Admission.Listeners.siteRefusal_none (passed _ member)
-  unfold listenerHolders at holds
-  intro _ process member listener declared
-  have none : process.listeners = [] := holds _ (List.mem_append_left _ (List.mem_append_left _
-    (List.mem_map_of_mem (List.mem_cons_of_mem _ (List.mem_map_of_mem member)))))
-  rw [none] at declared
-  cases declared
+    ∀ name, ∀ process ∈ program.processes, ∀ listener ∈ process.listeners, listener.event ≠ some name :=
+  fun _ process member listener declared => by rw [(unheard_of_admit admitted).2 process member] at declared; cases declared
 
 /-- **The identifier bridge.** An admitted program's elements and boundaries are the ones their identifiers look up. -/
 theorem canonical_of_admit {program : Program} (admitted : AdmissionRegistry.admit program = none) :

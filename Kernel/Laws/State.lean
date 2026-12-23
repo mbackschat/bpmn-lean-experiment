@@ -1124,6 +1124,15 @@ functions of the key that only this module can name. Each equation states its se
 from one step per segment of the key and one more, and given one step at a time, so `Kernel.Laws.State.Chain` derives
 what they find without opening a body. -/
 
+/-- The process a called root is of is one the program carries. -/
+theorem calledProcessAt?_mem {s : State} {program : Program} {scope : ScopeOccurrenceId} {process : CalledProcess}
+    (found : s.calledProcessAt? program scope = some process) : process ∈ program.processes := by
+  unfold State.calledProcessAt? at found
+  obtain ⟨_, -, chosen⟩ := Option.bind_eq_some_iff.mp found
+  split at chosen
+  · exact List.mem_of_find?_eq_some chosen
+  · cases chosen
+
 /-- Whether a scope occurrence is a called instance's root reads its own record alone. -/
 theorem calledRoot_eq (state : State) (scope : ScopeOccurrenceId) :
     state.calledRoot scope = ((state.scopeOf? scope).bind (·.calledInstance)).isSome := by

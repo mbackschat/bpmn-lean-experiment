@@ -60,6 +60,18 @@ theorem listenersHooks_apply : Registry.listenersHooks.apply = Feature.Data.appl
 theorem listenersHooks_ownTarget : Registry.listenersHooks.ownTarget = Feature.Work.ownTarget := by
   simp only [Registry.listenersHooks]
 
+/-- The process a listener reads a Call to have called is one the program carries. -/
+theorem listenersHooks_calledProcess {ctx : Ctx} {element : ElementId} {process : CalledProcess}
+    (called : Registry.listenersHooks.calledProcess ctx element = some process) :
+    ∃ header work, Feature.Work.Call.calledProcess ctx header work = .ok process := by
+  simp only [Registry.listenersHooks, Registry.callProcessOf] at called
+  obtain ⟨⟨header, payload⟩, -, called⟩ := Option.bind_eq_some_iff.mp called
+  obtain ⟨work, -, called⟩ := Option.bind_eq_some_iff.mp called
+  refine ⟨header, work, ?_⟩
+  cases found : Feature.Work.Call.calledProcess ctx header work with
+  | error _ => simp [found, Except.toOption] at called
+  | ok _ => simp only [found, Except.toOption, Option.some.injEq] at called; rw [called]
+
 /-- A called process's start and end listeners are Listeners'. -/
 theorem workHooks_calledListen :
     Registry.workHooks.calledListen = Feature.Listeners.calledListen Registry.listenersHooks := by
