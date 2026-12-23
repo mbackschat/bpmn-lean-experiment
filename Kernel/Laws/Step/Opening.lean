@@ -37,6 +37,15 @@ def refreshed (state : State) : State :=
       journal := [], intents := [], transitions := ∅, offerRounds := ∅, outboxes := ∅, draft := {}, writes := []
       completionBase := state.nextOrder }
 
+/-- What a running instance runs of `input`, whose transition is `transition`, before its closure settles. -/
+def runningOpening (hooks : Hooks) (ctx : Ctx) (input : Input) (transition : State → Outcome) (state : State) :
+    Except Failure (State × State) :=
+  if !state.status.isRunning then .error (.rejected "instance-not-running")
+  else do
+    let start ← advanceClock (inputHead input).2.1 (refreshed state)
+    admitHead hooks ctx (inputHead input).1 (inputHead input).2.2.2.2
+    return (start, ← microStep hooks ctx (.ofRoot .input) (.input (inputHead input).1) none State.root transition start)
+
 /-- What `Step.step` runs of `input` before its closure settles: the state the input's micro-step runs on, and the one it
 leaves, where the closure begins. -/
 def opening (hooks : Hooks) (program : Program) (before : Option State) (input : Input) : Except Failure (State × State) :=
@@ -54,15 +63,12 @@ def opening (hooks : Hooks) (program : Program) (before : Option State) (input :
         (beginRoot hooks ctx start payload.trigger) initial)
   | .cancelInstance data => (cancelInstance data).bind fun state => .ok (state, state)
   | input =>
-    match before, transitionOf hooks ctx input with
-    | some state, some transition =>
-      if !state.status.isRunning then .error (.rejected "instance-not-running")
-      else do
-        let start ← advanceClock (inputHead input).2.1 (refreshed state)
-        admitHead hooks ctx (inputHead input).1 (inputHead input).2.2.2.2
-        return (start, ← microStep hooks ctx (.ofRoot .input) (.input (inputHead input).1) none State.root transition start)
-    | none, _ => .error (.rejected "instance-not-started")
-    | _, none => .error (.rejected "instance-not-started")
+    match before with
+    | none => .error (.rejected "instance-not-started")
+    | some state =>
+      match transitionOf hooks ctx input with
+      | none => .error (.rejected "instance-not-started")
+      | some transition => runningOpening hooks ctx input transition state
 
 /-- What `Step.step` makes of a settled closure: the commit, and the identities it may publish checked. -/
 def closing (program : Program) (clocked : State) (settled : Except Failure (State × RunLog)) : Outcome :=
@@ -72,15 +78,14 @@ def closing (program : Program) (clocked : State) (settled : Except Failure (Sta
 def settling (hooks : Hooks) (ctx : Ctx) (clocked start : State) : Except Failure (State × RunLog) :=
   settleFrom hooks ctx (closureBound ctx) (closureWorkBound ctx) (.ofRoot .input) clocked start
 
+/-- A failed closure fails its input alike. -/
+theorem closing_error {program : Program} {clocked : State} {failure : Failure} : closing program clocked (.error failure) = .error failure := by
+  unfold closing; rw [orderJournal_error]; rfl
+
 theorem onRunning_opening {hooks : Hooks} {ctx : Ctx} {input : Input} {before : Option State} {transition : State → Outcome} :
     onRunning hooks ctx input before transition =
       ((match before with
-        | some state =>
-          if !state.status.isRunning then .error (.rejected "instance-not-running")
-          else do
-            let start ← advanceClock (inputHead input).2.1 (refreshed state)
-            admitHead hooks ctx (inputHead input).1 (inputHead input).2.2.2.2
-            return (start, ← microStep hooks ctx (.ofRoot .input) (.input (inputHead input).1) none State.root transition start)
+        | some state => runningOpening hooks ctx input transition state
         | none => .error (.rejected "instance-not-started") : Except Failure (State × State)).bind fun (clocked, start) =>
           closing ctx.program clocked (settling hooks ctx clocked start)) := by
   rw [onRunning_eq]
@@ -88,6 +93,7 @@ theorem onRunning_opening {hooks : Hooks} {ctx : Ctx} {input : Input} {before : 
   | none => rfl
   | some state =>
     dsimp only
+    unfold runningOpening
     split
     · rfl
     · simp only [bind, Except.bind, pure, Except.pure, closing, settling, refreshed]

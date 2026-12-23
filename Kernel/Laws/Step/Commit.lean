@@ -152,6 +152,10 @@ def compactSpec (schedule : BranchSchedule) (start : State) (log : RunLog) (stat
     .ok { advanceCounters r next (renameState r (renameBy (positionsOf schedule start log state))
             (Continuation.rekey (renameId r) (renameScope r)) state) with issued := ∅, issuing := .ofRoot .seed, issueNext := 0 }
 
+/-- A failed closure commits nothing. -/
+theorem orderJournal_error (start : State) (failure : Failure) : orderJournal schedule start (.error failure) = .error failure := by
+  simp [orderJournal, bind, Except.bind]
+
 /-- A committed closure: the settled one ordered, then compacted. -/
 theorem orderJournal_ok {start : State} {outcome : Except Failure (State × RunLog)} {after : State} (ran : orderJournal schedule start outcome = .ok after) :
     ∃ settled log, outcome = .ok (settled, log) ∧ compact schedule start log (ordered log settled) = .ok after := by
