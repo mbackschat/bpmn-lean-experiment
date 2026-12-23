@@ -751,10 +751,12 @@ structure HookContract (hooks : Hooks) (hookWrites : PipelineWrites) (inv : Prog
     occurrence ∈ state.occurrences →
     occurrence.begun = true → hooks.arriveStart ctx header payload occurrence state = .ok after →
     inv ctx.program after
-  /-- An Activity's entry, the first stage of `Step.activityEntry`, gets an occurrence `Step.begin` has just begun; one
+  /-- An Activity's entry, the first stage of `Step.activityEntry`, gets an occurrence `Step.begin` has just begun, which owns
+  no scope occurrence yet (`Phases.unowned`, or `Phases.ownsListed` at a release), as every entry hook does; one
   that proceeds keeps the occurrence where it stands and adds no called root. -/
   enterActivity : ∀ ctx header payload occurrence state after result, inv ctx.program state →
     occurrence ∈ state.occurrences → occurrence.begun = true → header.id = occurrence.element →
+    Laws.Flow.OwnsNone state occurrence.id →
     hooks.enterActivity ctx header payload occurrence state = .ok (after, result) →
     inv ctx.program after ∧ (result.isSome → occurrence ∈ after.occurrences ∧ ScopeStands after occurrence.scope ∧
       ∀ root ∈ after.scopes, root.calledInstance.isSome → root ∈ state.scopes)
@@ -774,7 +776,7 @@ structure HookContract (hooks : Hooks) (hookWrites : PipelineWrites) (inv : Prog
     header.id = occurrence.element →
     ((ctx.program.element? header.id).bind (·.envelope?)).bind (·.multiInstance) = some loop →
     state.draft.started.getLast?.map (·.occurrence) = some (Laws.State.key state occurrence) →
-    (∀ run ∈ state.slots.multiInstances, run.occurrence ≠ occurrence.id) →
+    Laws.Flow.Unentered state occurrence.id →
     hooks.enterBody ctx header envelope loop occurrence state = .ok (after, result) →
     inv ctx.program after ∧ (∀ scope, result = some scope → occurrence ∈ after.occurrences ∧
       ScopeStands after occurrence.scope)
@@ -787,7 +789,7 @@ structure HookContract (hooks : Hooks) (hookWrites : PipelineWrites) (inv : Prog
     ((ctx.program.element? header.id).bind (·.envelope?)).bind (·.multiInstance) = some loop →
     inv ctx.program begun → occurrence ∈ begun.occurrences →
     begun.draft.started.getLast?.map (·.occurrence) = some (Laws.State.key begun occurrence) →
-    (∀ run ∈ begun.slots.multiInstances, run.occurrence ≠ occurrence.id) →
+    Laws.Flow.Unentered begun occurrence.id →
     hooks.enterBody ctx header envelope loop occurrence begun = .ok (entered, some scope) → BeginFrame entered state →
     hooks.behaveBody ctx header envelope loop occurrence scope state = .ok after → inv ctx.program after
   /-- A Scope's entry gets an Event Sub-Process's start Event reservation (`ScopeEntry.inner`) beginnable in, and lying
@@ -796,6 +798,7 @@ structure HookContract (hooks : Hooks) (hookWrites : PipelineWrites) (inv : Prog
   occurrence and no called root, the reservation beginnable in it and still unclaimed. -/
   enterSubProcess : ∀ ctx header payload occurrence entry state after result, inv ctx.program state →
     occurrence ∈ state.occurrences → occurrence.begun = true → header.id = occurrence.element →
+    Laws.Flow.OwnsNone state occurrence.id →
     (∀ id ∈ entry.inner.toList, Laws.State.Beginnable state occurrence.scope id ∧ Laws.State.Unclaimed state id ∧
       ∀ found ∈ state.occurrences, found.id = id → found.scope = occurrence.scope) →
     hooks.enterSubProcess ctx header payload occurrence entry state = .ok (after, result) →
@@ -851,7 +854,7 @@ structure HookContract (hooks : Hooks) (hookWrites : PipelineWrites) (inv : Prog
   /-- An Event's frame, entered by its begin's entry for the occurrence just begun, which stands after it: what a throw's
   trigger reads is kept (`Laws.State.StagesKept`). -/
   enterEvent : ∀ ctx header payload occurrence state after, inv ctx.program state → occurrence ∈ state.occurrences →
-    occurrence.begun = true → header.id = occurrence.element →
+    occurrence.begun = true → header.id = occurrence.element → Laws.Flow.OwnsNone state occurrence.id →
     hooks.enterEvent ctx header payload occurrence state = .ok after →
     inv ctx.program after ∧ occurrence ∈ after.occurrences ∧ Laws.State.StagesKept state after
   /-- A catch Event's own item, opened by its begin's entry for the occurrence just begun, which stands after it. -/

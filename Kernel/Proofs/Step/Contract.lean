@@ -150,7 +150,7 @@ structure MultiInstanceKeeps (inv : Program → State → Prop) : Prop where
     header.id = occurrence.element →
     ((ctx.program.element? header.id).bind (·.envelope?)).bind (·.multiInstance) = some loop →
     state.draft.started.getLast?.map (·.occurrence) = some (Laws.State.key state occurrence) →
-    (∀ run ∈ state.slots.multiInstances, run.occurrence ≠ occurrence.id) →
+    Laws.Flow.Unentered state occurrence.id →
     Feature.MultiInstance.enterBody ctx header envelope loop occurrence state = .ok (after, result) →
     inv ctx.program after
   behave : ∀ ctx header envelope loop occurrence scope begun entered state after, inv ctx.program state →
@@ -159,7 +159,7 @@ structure MultiInstanceKeeps (inv : Program → State → Prop) : Prop where
     ((ctx.program.element? header.id).bind (·.envelope?)).bind (·.multiInstance) = some loop →
     inv ctx.program begun → occurrence ∈ begun.occurrences →
     begun.draft.started.getLast?.map (·.occurrence) = some (Laws.State.key begun occurrence) →
-    (∀ run ∈ begun.slots.multiInstances, run.occurrence ≠ occurrence.id) →
+    Laws.Flow.Unentered begun occurrence.id →
     Feature.MultiInstance.enterBody ctx header envelope loop occurrence begun = .ok (entered, some scope) →
     Laws.Step.BeginFrame entered state →
     Feature.MultiInstance.behaveBody ctx header envelope loop occurrence scope state = .ok after → inv ctx.program after
@@ -174,11 +174,11 @@ structure MultiInstanceKeeps (inv : Program → State → Prop) : Prop where
 theorem multiInstanceKeeps_of
     (ops : ∀ program, Laws.MultiInstance.MultiInstanceOps program (inv program) Laws.State.Settled) :
     MultiInstanceKeeps inv where
-  enter _ _ _ _ _ _ _ _ holds member begun _ named _ _ _ ran :=
-    Proofs.MultiInstance.enterBody_keeps (ops _) holds member begun named ran
-  behave _ _ _ _ _ _ _ _ _ _ holds member begun _ _ looping _ _ _ unrun entry frame ran :=
+  enter _ _ _ _ _ _ _ _ holds member begun _ named _ _ unentered ran :=
+    Proofs.MultiInstance.enterBody_keeps (ops _) holds member begun named unentered.1 ran
+  behave _ _ _ _ _ _ _ _ _ _ holds member begun _ _ looping _ _ _ unentered entry frame ran :=
     Proofs.MultiInstance.behaveBody_keeps (ops _) looping entry holds member begun frame.scopes
-      (congrArg (·.multiInstances) frame.slots) unrun ran
+      (congrArg (·.multiInstances) frame.slots) unentered.2 ran
   completeBody _ _ _ _ _ _ _ holds _ ran := MultiInstance.completeBody_keeps (ops _) holds ran
   instanceLeft _ _ _ _ _ holds stands left := Proofs.MultiInstance.instanceLeft_keeps (ops _) holds stands left
 
@@ -734,33 +734,33 @@ theorem registered_contract_of {inv : Program → State → Prop} (ops : Feature
   arriveStart _ _ _ _ _ _ holds member begun ran := by
     rw [Laws.Registry.hooks_arriveStart] at ran
     exact Laws.Starts.arriveStart_keeps (ops.starts _) holds member begun ran
-  enterActivity ctx _ _ _ _ _ _ holds member begun named ran := by
+  enterActivity ctx _ _ _ _ _ _ holds member begun named unowned ran := by
     rw [Laws.Registry.hooks_enterActivity] at ran
     obtain ⟨kept, proceeds⟩ := Laws.Work.enterActivity_keeps (ops.work _)
       (fun _ _ _ _ _ held wrote =>
         have made := Laws.Data.writeOutputs_keeps (dataOps ops.operations facts ctx.program) held (fun same => by cases same) wrote
-        ⟨made.1, made.2.2.1, made.2.1⟩) holds member begun named ran
+        ⟨made.1, made.2.2.1, made.2.1⟩) holds member begun named unowned ran
     exact ⟨kept, fun some_ => ⟨(proceeds some_).1, (ops.work _).housed _ _ kept (proceeds some_).1, (proceeds some_).2⟩⟩
   behaveActivity _ _ _ _ _ _ _ _ holds member begun unstarted role unowned _ activity ran := by
     rw [Laws.Registry.hooks_behaveActivity] at ran
     exact Laws.Work.behaveActivity_keeps (ops.work _) (Laws.Data.writeOutputs_keeps (dataOps ops.operations facts _)) holds
       member begun unstarted role unowned activity (registered_calledOpened ops _) (registered_calledStood ops _) ran
-  enterBody _ _ _ _ occurrence _ _ _ holds member begun body named looped newest unrun ran := by
+  enterBody _ _ _ _ occurrence _ _ _ holds member begun body named looped newest unentered ran := by
     rw [Laws.Registry.hooks_enterBody] at ran
-    have kept := multiInstance.enter _ _ _ _ _ _ _ _ holds member begun body named looped newest unrun ran
+    have kept := multiInstance.enter _ _ _ _ _ _ _ _ holds member begun body named looped newest unentered ran
     refine ⟨kept, fun _ some_ => ?_⟩
     rcases Laws.MultiInstance.enterBody_spec ran with ⟨_, none_⟩ | ⟨entered, _⟩
     · rw [some_] at none_; cases none_
     refine ⟨?_, (ops.work _).housed _ _ kept ?_⟩ <;> rw [entered, Laws.State.enterScope_eq] <;> exact member
-  behaveBody _ _ _ _ _ _ _ _ _ _ holds member begun body named looped begunHolds begunMember newest unrun entry frame
+  behaveBody _ _ _ _ _ _ _ _ _ _ holds member begun body named looped begunHolds begunMember newest unentered entry frame
       ran := by
     rw [Laws.Registry.hooks_behaveBody] at ran
     rw [Laws.Registry.hooks_enterBody] at entry
     exact multiInstance.behave _ _ _ _ _ _ _ _ _ _ holds member begun body named looped begunHolds begunMember newest
-      unrun entry frame ran
-  enterSubProcess _ _ _ _ _ _ _ _ holds member begun named ready ran := by
+      unentered entry frame ran
+  enterSubProcess _ _ _ _ _ _ _ _ holds member begun named unowned ready ran := by
     rw [Laws.Registry.hooks_enterSubProcess] at ran
-    obtain ⟨kept, proceeds⟩ := Laws.Scopes.enterSubProcess_keeps (ops.scopes _) holds member begun named ready ran
+    obtain ⟨kept, proceeds⟩ := Laws.Scopes.enterSubProcess_keeps (ops.scopes _) holds member begun named unowned ready ran
     exact ⟨kept, fun scope some_ => have ⟨present, entered, ready⟩ := proceeds scope some_
       ⟨present, (ops.work _).housed _ _ kept present, entered, ready⟩⟩
   behaveSubProcess _ _ _ _ _ _ _ _ holds named _ _ entered ready ran := by
@@ -798,9 +798,9 @@ theorem registered_contract_of {inv : Program → State → Prop} (ops : Feature
   arriveGateway _ _ _ _ _ _ holds member begun named ran := by
     rw [Laws.Registry.hooks_arriveGateway] at ran
     exact Laws.Flow.arriveGateway_keeps (ops.join _) holds member begun named ran
-  enterEvent _ _ _ _ _ _ holds member begun named ran := by
+  enterEvent _ _ _ _ _ _ holds member begun named unowned ran := by
     rw [Laws.Registry.hooks_enterEvent] at ran
-    exact Laws.Work.enterEvent_keeps (ops.work _) holds member begun named ran
+    exact Laws.Work.enterEvent_keeps (ops.work _) holds member begun named unowned ran
   openCatch _ _ _ _ _ holds member begun unstarted role reservable caught ran := by
     rw [Laws.Registry.hooks_openCatch] at ran
     exact Laws.Subscriptions.openCatch_keeps (ops.subscriptions _) holds member begun unstarted role reservable caught ran
@@ -1180,6 +1180,7 @@ theorem callInputsAvailable {hooks : Hooks} {hookWrites : PipelineWrites} {inv s
     {payload : ActivityPayload} {work : CallWork} {occurrence : Occurrence} {state entered armed : State} {next : Proceeds}
     (holds : inv ctx.program state) (member : occurrence ∈ state.occurrences) (begun : occurrence.begun = true)
     (named : header.id = occurrence.element)
+    (unowned : Laws.Flow.OwnsNone state occurrence.id)
     (activity : (ctx.program.element? occurrence.element).bind (·.activity?) = some (header, payload))
     (called : payload.work.call? = some work)
     (silent : ∀ s, hooks.listen ctx occurrence none next.carried s = .ok (s, .silent))
@@ -1188,7 +1189,7 @@ theorem callInputsAvailable {hooks : Hooks} {hookWrites : PipelineWrites} {inv s
     Feature.Work.Call.inputCopies ctx armed occurrence work ≠ .ok none := by
   obtain ⟨result, entering, proceeding⟩ := activityEntry_ok entry
   obtain ⟨inputs, rfl, rfl⟩ := Option.map_eq_some_iff.mp proceeding.symm
-  obtain ⟨enteredHolds, proceeds⟩ := contract.enterActivity _ _ _ _ _ _ _ holds member begun named entering
+  obtain ⟨enteredHolds, proceeds⟩ := contract.enterActivity _ _ _ _ _ _ _ holds member begun named unowned entering
   obtain ⟨stands, standing, -⟩ := proceeds rfl
   rw [enters] at entering
   have reads := handed.reads contract enteredHolds stands begun standing
@@ -1209,12 +1210,13 @@ theorem registered_callInputsAvailable {hookWrites : PipelineWrites} {inv src : 
     {work : CallWork} {occurrence : Occurrence} {state entered armed : State} {next : Proceeds}
     (unheard : ∀ id, ctx.program.executionListeners id = []) (holds : inv ctx.program state)
     (member : occurrence ∈ state.occurrences) (begun : occurrence.begun = true) (named : header.id = occurrence.element)
+    (unowned : Laws.Flow.OwnsNone state occurrence.id)
     (activity : (ctx.program.element? occurrence.element).bind (·.activity?) = some (header, payload))
     (called : payload.work.call? = some work)
     (entry : activityEntry Registry.hooks ctx header payload occurrence state = .ok (entered, some next))
     (handed : BehavesAt Registry.hooks ctx occurrence next entered armed) :
     Feature.Work.Call.inputCopies ctx armed occurrence work ≠ .ok none :=
-  callInputsAvailable contract Laws.Registry.hooks_enterActivity holds member begun named activity called
+  callInputsAvailable contract Laws.Registry.hooks_enterActivity holds member begun named unowned activity called
     (fun _ => by rw [Laws.Registry.hooks_listen]; exact Laws.Listeners.listen_silent unheard) entry handed
 
 /-- **A Multi-Instance body's behaviour finds the count or collection its entry read** (`multiInstance-read-unavailable`)
@@ -1230,7 +1232,7 @@ theorem bodyReadAvailable {hooks : Hooks} {hookWrites : PipelineWrites} {inv src
     (body : occurrence.role = .multiInstanceBody) (named : header.id = occurrence.element)
     (looped : ((ctx.program.element? header.id).bind (·.envelope?)).bind (·.multiInstance) = some loop)
     (newest : state.draft.started.getLast?.map (·.occurrence) = some (Laws.State.key state occurrence))
-    (unrun : ∀ run ∈ state.slots.multiInstances, run.occurrence ≠ occurrence.id)
+    (unentered : Laws.Flow.Unentered state occurrence.id)
     (silent : ∀ s, hooks.listen ctx occurrence none next.carried s = .ok (s, .silent))
     (entry : bodyEntry hooks ctx header envelope loop occurrence state = .ok (entered, some next))
     (handed : BehavesAt hooks ctx occurrence next entered armed) :
@@ -1238,7 +1240,7 @@ theorem bodyReadAvailable {hooks : Hooks} {hookWrites : PipelineWrites} {inv src
   obtain ⟨scope?, entering, proceeding⟩ := bodyEntry_ok entry
   obtain ⟨scope, rfl, rfl⟩ := Option.map_eq_some_iff.mp proceeding.symm
   obtain ⟨enteredHolds, proceeds⟩ :=
-    contract.enterBody _ _ _ _ _ _ _ _ holds member begun body named looped newest unrun entering
+    contract.enterBody _ _ _ _ _ _ _ _ holds member begun body named looped newest unentered entering
   obtain ⟨stands, standing⟩ := proceeds scope rfl
   rw [enters] at entering
   obtain ⟨available, rfl⟩ := Laws.MultiInstance.enterBody_available entering
@@ -1262,11 +1264,11 @@ theorem registered_bodyReadAvailable {hookWrites : PipelineWrites} {inv src : Pr
     (body : occurrence.role = .multiInstanceBody) (named : header.id = occurrence.element)
     (looped : ((ctx.program.element? header.id).bind (·.envelope?)).bind (·.multiInstance) = some loop)
     (newest : state.draft.started.getLast?.map (·.occurrence) = some (Laws.State.key state occurrence))
-    (unrun : ∀ run ∈ state.slots.multiInstances, run.occurrence ≠ occurrence.id)
+    (unentered : Laws.Flow.Unentered state occurrence.id)
     (entry : bodyEntry Registry.hooks ctx header envelope loop occurrence state = .ok (entered, some next))
     (handed : BehavesAt Registry.hooks ctx occurrence next entered armed) :
     Feature.MultiInstance.entryRead ctx loop armed occurrence.scope ≠ .ok none :=
-  bodyReadAvailable contract Laws.Registry.hooks_enterBody formed holds member begun body named looped newest unrun
+  bodyReadAvailable contract Laws.Registry.hooks_enterBody formed holds member begun body named looped newest unentered
     (fun _ => by
       rw [Laws.Registry.hooks_listen]
       exact Laws.Listeners.listen_silent_body (by rw [body]; exact Laws.State.ActivationRole.isElement_body))

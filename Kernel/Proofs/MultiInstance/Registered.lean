@@ -80,7 +80,7 @@ invariant and places the body, every slot waiting. -/
 theorem enterBody_placed {program : Program} {occurrence : Occurrence} {state : State} (formed : WellFormed program state)
     (framed : RunsFramed program state) (member : occurrence ∈ state.occurrences) (begun : occurrence.begun = true)
     (body : occurrence.role = .multiInstanceBody) (element : ElementId) (named : occurrence.element = element)
-    (members : Array Value) (strings : Bool) (count : Nat) :
+    (unowned : Laws.Flow.OwnsNone state occurrence.id) (members : Array Value) (strings : Bool) (count : Nat) :
     RunsFramed program (state.enterScope element occurrence.scope [] (some occurrence.id)).1 ∧
       RunPlaced (state.enterScope element occurrence.scope [] (some occurrence.id)).1
         { scope := (state.enterScope element occurrence.scope [] (some occurrence.id)).2, element,
@@ -88,7 +88,7 @@ theorem enterBody_placed {program : Program} {occurrence : Occurrence} {state : 
           iterations := Iteration.slotsOf (List.replicate count .waiting) } := by
   have entered := (runsFramed_frameAlongside program).enterScope (frame := false) state element occurrence.scope []
     (some occurrence.id) formed (formed.owned.occurrenceScopes occurrence member)
-    (named ▸ Laws.Flow.Anchored.occurrence member) (.inl ⟨occurrence, member, rfl, begun, named, rfl⟩) framed
+    (named ▸ Laws.Flow.Anchored.occurrence member) (.inl ⟨occurrence, member, rfl, begun, named, rfl, unowned⟩) framed
   have none : ∀ (run : MultiInstanceRun), run.iterations = Iteration.slotsOf (List.replicate count .waiting) →
       ∀ scope, Iteration.active scope ∉ run.instances := fun run keyed _ active => by
     cases run
@@ -112,13 +112,14 @@ theorem enterBody_framed {ctx : Ctx} {header : Header} {envelope : Envelope} {lo
     {occurrence : Occurrence} {state after : State} {result : Option ScopeOccurrenceId} (formed : WellFormed ctx.program state)
     (framed : RunsFramed ctx.program state) (member : occurrence ∈ state.occurrences) (begun : occurrence.begun = true)
     (body : occurrence.role = .multiInstanceBody) (named : header.id = occurrence.element)
+    (unowned : Laws.Flow.OwnsNone state occurrence.id)
     (ran : Feature.MultiInstance.enterBody ctx header envelope loop occurrence state = .ok (after, result)) :
     RunsFramed ctx.program after := by
   rcases Laws.MultiInstance.enterBody_spec ran with ⟨rfl, _⟩ | ⟨rfl, _⟩
   · have same := Laws.Hooks.hold_eq state occurrence
     rw [Laws.State.putHeld_eq] at same
     exact framed.carry (.equal (by rw [same]) (by rw [same]) (by rw [same]))
-  · exact (enterBody_placed formed framed member begun body header.id named.symm #[] false 0).1
+  · exact (enterBody_placed formed framed member begun body header.id named.symm unowned #[] false 0).1
 
 /-- `Hooks.behaveBody` keeps the invariant: it completes an empty body, or sets the slot record of the body its entry
 entered, every slot waiting, and whose loop its element carries, on a state the begin's stages reached from the entry's
@@ -130,7 +131,7 @@ theorem behaveBody_framed {ctx : Ctx} {header : Header} {envelope : Envelope} {l
     (member : occurrence ∈ begunState.occurrences) (present : occurrence ∈ state.occurrences)
     (begun : occurrence.begun = true)
     (body : occurrence.role = .multiInstanceBody) (named : header.id = occurrence.element)
-    (looped : LoopOf ctx.program header.id loop)
+    (looped : LoopOf ctx.program header.id loop) (unowned : Laws.Flow.OwnsNone begunState occurrence.id)
     (entry : Feature.MultiInstance.enterBody ctx header envelope loop occurrence begunState = .ok (entered, some scope))
     (frame : Laws.Step.BeginFrame entered state)
     (ran : Feature.MultiInstance.behaveBody ctx header envelope loop occurrence scope state = .ok after) :
@@ -145,7 +146,7 @@ theorem behaveBody_framed {ctx : Ctx} {header : Header} {envelope : Envelope} {l
   have same := Laws.State.bindLocals_same state scope locals
   have bound : RunsFramed ctx.program ((state.bindLocals scope locals).recordWrites facts) := by
     rw [Laws.State.recordWrites_eq, Laws.State.bindLocals_eq]; exact (runsFramed_frameAlongside ctx.program).frame _ _ .same framed
-  have placed := (enterBody_placed begunFormed begunFramed member begun body header.id named.symm items strings count).2
+  have placed := (enterBody_placed begunFormed begunFramed member begun body header.id named.symm unowned items strings count).2
   rcases Laws.MultiInstance.enterBody_spec entry with ⟨_, none_⟩ | ⟨rfl, some_⟩
   · cases none_
   cases some_
@@ -222,13 +223,13 @@ theorem multiInstanceKeeps_framed : Proofs.Step.MultiInstanceKeeps Framed where
   enter ctx header envelope loop occurrence state after result holds member begun body named looped newest unrun ran :=
     ⟨(Proofs.Step.multiInstanceKeeps_of Proofs.Step.registeredOps_wellFormed.multiInstance).enter ctx header envelope
       loop occurrence state after result holds.1 member begun body named looped newest unrun ran,
-      enterBody_framed holds.1 holds.2 member begun body named ran⟩
+      enterBody_framed holds.1 holds.2 member begun body named unrun.1 ran⟩
   behave ctx header envelope loop occurrence run begunState entered state after holds member begun body named looped
       begunHolds begunMember newest unrun entry frame ran :=
     ⟨(Proofs.Step.multiInstanceKeeps_of Proofs.Step.registeredOps_wellFormed.multiInstance).behave ctx header envelope
       loop occurrence run begunState entered state after holds.1 member begun body named looped begunHolds.1 begunMember
       newest unrun entry frame ran,
-      behaveBody_framed holds.1 holds.2 begunHolds.1 begunHolds.2 begunMember member begun body named looped entry frame
+      behaveBody_framed holds.1 holds.2 begunHolds.1 begunHolds.2 begunMember member begun body named looped unrun.1 entry frame
         ran⟩
   completeBody ctx header envelope loop occurrence state after holds member ran :=
     ⟨(Proofs.Step.multiInstanceKeeps_of Proofs.Step.registeredOps_wellFormed.multiInstance).completeBody ctx header
@@ -673,9 +674,9 @@ theorem multiInstanceKeeps_composed {below : Issue → Issue → Prop}
       ⟨holds.1, holds.2.1.1⟩ member begun body named looped ⟨begunHolds.1, begunHolds.2.1.1⟩ begunMember newest unrun
       entry frame ran
     ⟨framed.1, ⟨framed.2, fun apart => numbered_behaveBody (Proofs.Step.registeredOps_wellFormed.multiInstance ctx.program)
-      holds.1 holds.2.1.1.owns (holds.2.1.2 apart) member begun looped unrun entry frame fresh ran⟩,
+      holds.1 holds.2.1.1.owns (holds.2.1.2 apart) member begun looped unrun.2 entry frame fresh ran⟩,
       behaveBody_continued Proofs.Step.registeredOps_wellFormed.multiInstance holds.1 holds.2.2
-        (behaveBody_grown state looped entry ⟨holds.1, fun _ issued => issued⟩ member begun frame unrun ran) member begun entry
+        (behaveBody_grown state looped entry ⟨holds.1, fun _ issued => issued⟩ member begun frame unrun.2 ran) member begun entry
         frame ran⟩
   completeBody ctx header envelope loop occurrence state after holds member ran :=
     have framed := multiInstanceKeeps_framed.completeBody ctx header envelope loop occurrence state after

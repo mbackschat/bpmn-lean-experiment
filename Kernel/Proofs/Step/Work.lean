@@ -130,7 +130,7 @@ theorem workOps : Laws.Work.WorkOps program (Laws.State.WellFormed program) wher
   recordWrites _ facts formed := Laws.State.recordWrites_wellFormed formed facts
   hold _ _ formed member := hold_wellFormed formed member
   bind _ _ occurrence formed member := Laws.State.bindLocals_wellFormed formed (formed.owned.occurrenceScopes occurrence member)
-  enter _ element locals _ formed member begun _ :=
+  enter _ element locals _ formed member begun _ _ :=
     ⟨Laws.State.enterScope_wellFormed formed element (formed.owned.occurrenceScopes _ member) locals
       fun _ named => ⟨_, member, Option.some.inj named, begun, rfl⟩, by rw [Laws.State.enterScope_eq],
       (fun root inside called => by

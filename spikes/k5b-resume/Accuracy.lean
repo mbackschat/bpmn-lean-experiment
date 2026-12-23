@@ -3207,6 +3207,37 @@ theorem unbegun_owns_nothing {program : Program} (formed : WellFormed program s)
   obtain ⟨occurrence, stands, named, begun⟩ := formed.owned.scopeOwners entry inside id owned
   rw [waits occurrence stands named] at begun; cases begun
 
+/-- What `Sole.lean`'s `owner_sole` proves of every reached state of an admitted program: the owner of a scope occurrence
+an Event Sub-Process start stands in, no called root, owns no other. -/
+def SoleOwners (s : State) : Prop := ∀ item ∈ itemList s.openItems, item.site = .start → ∀ entry ∈ s.scopes, entry.id = item.scope →
+  entry.calledInstance = none → ∀ o, entry.occurrence = some o → ∀ other ∈ s.scopes, other.occurrence = some o → other.id = item.scope
+
+/-- **`Hosts` holds of every well-formed state whose owners enter once**, where no boundary shares an element's identifier. -/
+theorem hosts_of (formed : WellFormed ctx.program s) (owners : SoleOwners s)
+    (apart : ∀ id, (ctx.program.element? id).isSome = true → ctx.program.boundary? id = none) : Hosts ctx s where
+  bare f openF x openX condition _ kind := (hungOn formed).bare formed apart openF openX condition kind
+  unmixed f openF g openG _ kind := (hungOn formed).unmixed formed openF openG kind
+  sole g openG scope kind uncalled o owns other owned := by
+    have start : g.site = .start ∧ scope = g.scope := by
+      unfold withdrawal at kind
+      cases site : g.site with
+      | start => simp only [site] at kind; split at kind <;> cases kind; exact ⟨rfl, rfl⟩
+      | boundary _ =>
+        simp only [site] at kind
+        split at kind
+        · split at kind <;> cases kind
+        · cases kind
+      | arm _ | wait | job | staged | timeout _ _ | delivery _ => simp only [site] at kind; cases kind
+    obtain ⟨site, rfl⟩ := start
+    obtain ⟨entry, at_, ownsEntry⟩ := Option.bind_eq_some_iff.mp owns
+    obtain ⟨member, named⟩ := scopeOf?_some at_
+    rw [ownedBy_eq formed.owners] at owned
+    obtain ⟨inOther, ownsOther⟩ := List.mem_filter.mp owned
+    refine owners g openG site entry member named ?_ o ownsEntry other inOther (beq_iff_eq.mp ownsOther)
+    unfold State.calledRoot at uncalled
+    rw [at_] at uncalled
+    simpa using uncalled
+
 end K5bAccuracy
 
 #print axioms K5bAccuracy.offer_accurate
@@ -3254,5 +3285,6 @@ end K5bAccuracy
 #print axioms K5bAccuracy.initial_empty
 #print axioms K5bAccuracy.hungOn
 #print axioms K5bAccuracy.HungOn.bare
+#print axioms K5bAccuracy.hosts_of
 #print axioms K5bAccuracy.HungOn.unmixed
 #print axioms K5bAccuracy.unbegun_owns_nothing

@@ -167,7 +167,7 @@ structure ScopesOps (program : Program) (inv : State → Prop) : Prop where
   element: the occurrences stay, the entered scope occurrence stands, and a reservation claimable in the parent is
   claimable in it. -/
   enter : ∀ state element locals occurrence (inner : Option OccurrenceId), inv state → occurrence ∈ state.occurrences →
-    occurrence.begun = true → element = occurrence.element →
+    occurrence.begun = true → element = occurrence.element → Laws.Flow.OwnsNone state occurrence.id →
     (∀ id ∈ inner.toList, Laws.State.Beginnable state occurrence.scope id ∧ Laws.State.Unclaimed state id) →
     inv (state.enterScope element occurrence.scope locals (some occurrence.id)).1 ∧
       (state.enterScope element occurrence.scope locals (some occurrence.id)).1.occurrences = state.occurrences ∧
@@ -352,6 +352,7 @@ theorem enter_keeps {inv : State → Prop} {ctx : Ctx} (ops : ScopesOps ctx.prog
     {payload : ScopePayload} {occurrence : Occurrence} {inner : Option OccurrenceId} {state after : State}
     {result : Option ScopeOccurrenceId} (holds : inv state)
     (member : occurrence ∈ state.occurrences) (begun : occurrence.begun = true) (named : header.id = occurrence.element)
+    (unowned : Laws.Flow.OwnsNone state occurrence.id)
     (claimable : ∀ id ∈ inner.toList, Laws.State.Beginnable state occurrence.scope id ∧
       Laws.State.Unclaimed state id)
     (lies : ∀ found ∈ state.occurrences, found.id ∈ inner.toList → found.scope = occurrence.scope)
@@ -371,7 +372,7 @@ theorem enter_keeps {inv : State → Prop} {ctx : Ctx} (ops : ScopesOps ctx.prog
   obtain ⟨facts, shown⟩ : ∃ facts, state.recordOwned occurrence locals = state.recordWrites facts := ⟨_, rfl⟩
   have same := Laws.State.recordWrites_eq state facts
   have kept := ops.enter (state.recordWrites facts) header.id locals occurrence inner (ops.recordWrites _ _ holds)
-    (by rw [same]; exact member) begun named (by
+    (by rw [same]; exact member) begun named (by rw [same]; exact unowned) (by
       rw [same]
       exact fun id inside => ⟨(claimable id inside).1.congr (fun _ held => held) rfl rfl rfl (Laws.State.instanceOf_congr rfl rfl),
         (claimable id inside).2⟩)
@@ -449,6 +450,7 @@ theorem enterSubProcess_keeps {inv : State → Prop} {ctx : Ctx} (ops : ScopesOp
     {payload : ScopePayload} {occurrence : Occurrence} {entry : ScopeEntry} {state after : State}
     {result : Option ScopeOccurrenceId} (holds : inv state)
     (member : occurrence ∈ state.occurrences) (begun : occurrence.begun = true) (named : header.id = occurrence.element)
+    (unowned : Laws.Flow.OwnsNone state occurrence.id)
     (ready : ∀ id ∈ entry.inner.toList, Laws.State.Beginnable state occurrence.scope id ∧
       Laws.State.Unclaimed state id ∧ ∀ found ∈ state.occurrences, found.id = id → found.scope = occurrence.scope)
     (ran : Feature.Scopes.enterSubProcess ctx header payload occurrence entry state = .ok (after, result)) :
@@ -474,8 +476,8 @@ theorem enterSubProcess_keeps {inv : State → Prop} {ctx : Ctx} (ops : ScopesOp
       · exact ops.hold _ _ kept stands
   unfold Feature.Scopes.enterSubProcess at ran
   split at ran
-  · exact enter_keeps ops holds member begun named claimable lies held ran
-  · exact enter_keeps ops holds member begun named claimable lies held ran
+  · exact enter_keeps ops holds member begun named unowned claimable lies held ran
+  · exact enter_keeps ops holds member begun named unowned claimable lies held ran
   · split at ran
     · cases ran
     · split at ran
@@ -484,7 +486,7 @@ theorem enterSubProcess_keeps {inv : State → Prop} {ctx : Ctx} (ops : ScopesOp
         dsimp only at ran
         cases clears : (interrupting && !ctx.program.standsParent header.id)
         · rw [clears] at ran
-          exact enter_keeps ops holds member begun named claimable lies (heldStart holds member) ran
+          exact enter_keeps ops holds member begun named unowned claimable lies (heldStart holds member) ran
         · rw [clears] at ran
           rw [Laws.Hooks.interruptInside_eq] at ran
           dsimp only at ran
@@ -494,7 +496,16 @@ theorem enterSubProcess_keeps {inv : State → Prop} {ctx : Ctx} (ops : ScopesOp
           obtain ⟨marked, unmoved, marks⟩ := interrupt_keeps ops cleared ctx.interruptedEnds occurrence.scope
           obtain ⟨recorded, occurrences, claims⟩ := handling_keeps ops marked (ctx.interruptionEndsInstance occurrence.scope) entry.handled
           rw [unmoved] at occurrences
-          refine enter_keeps ops recorded (occurrences ▸ stays) begun named (fun id inner => claims _ _ (marks _ _ (clearedReady id inner)))
+          -- The clearing and its marks add no scope occurrence.
+          have fewer : ∀ found ∈ (state.withdrawHost occurrence.scope |>.clearInside ctx.positionLe occurrence.scope
+              (occurrence.id :: entry.inner.toList)).scopes, found ∈ state.scopes := fun found inside => by
+            replace inside := (Laws.State.clearInside_shrinks _ _ _).1.subset inside
+            rcases Laws.State.withdrawHost_cases state occurrence.scope with same | ⟨host, same⟩ <;> rw [same] at inside
+            · exact inside
+            · rw [Laws.State.disarm_def] at inside; exact inside
+          refine enter_keeps ops recorded (occurrences ▸ stays) begun named (unowned.of_scopes fun found inside => fewer found (by
+              split at inside <;> split at inside <;> simpa only [Laws.State.handling_eq, Laws.State.interrupt_eq] using inside))
+            (fun id inner => claims _ _ (marks _ _ (clearedReady id inner)))
             (fun found inside reserved => ?_) (heldStart recorded (occurrences ▸ stays)) ran
           rw [occurrences] at inside
           obtain ⟨_, shape⟩ := Laws.State.clearInside_eq (le := ctx.positionLe) (state.withdrawHost occurrence.scope)

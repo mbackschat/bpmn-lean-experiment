@@ -117,11 +117,11 @@ theorem completeBody_keeps (ops : MultiInstanceOps program inv settled)
 is anchored where the occurrence stands. -/
 theorem enterBody_enters (ops : MultiInstanceOps program inv settled) {occurrence : Occurrence} {state : State}
     (holds : inv state) (member : occurrence ∈ state.occurrences) (begun : occurrence.begun = true) {element : ElementId}
-    (named : element = occurrence.element) (locals : List (String × Value)) :
+    (named : element = occurrence.element) (unowned : Laws.Flow.OwnsNone state occurrence.id) (locals : List (String × Value)) :
     inv (state.enterScope element occurrence.scope locals (some occurrence.id)).1 ∧
       ∀ id, settled state id → settled (state.enterScope element occurrence.scope locals (some occurrence.id)).1 id :=
   have ⟨entered, carry, _⟩ := ops.enter state element occurrence.scope locals (some occurrence.id) holds
-    (ops.housed _ _ holds member) (.inl ⟨occurrence, member, rfl, begun, named.symm, rfl⟩)
+    (ops.housed _ _ holds member) (.inl ⟨occurrence, member, rfl, begun, named.symm, rfl, unowned⟩)
     (named ▸ Laws.Flow.Anchored.occurrence member)
   ⟨entered, carry⟩
 
@@ -130,11 +130,12 @@ theorem enterBody_keeps {ctx : Ctx} (ops : MultiInstanceOps ctx.program inv sett
     {envelope : Envelope} {loop : MultiInstance} {occurrence : Occurrence} {state after : State}
     {result : Option ScopeOccurrenceId} (holds : inv state)
     (member : occurrence ∈ state.occurrences) (begun : occurrence.begun = true) (named : header.id = occurrence.element)
+    (unowned : Laws.Flow.OwnsNone state occurrence.id)
     (ran : Feature.MultiInstance.enterBody ctx header envelope loop occurrence state = .ok (after, result)) :
     inv after := by
   rcases enterBody_spec ran with ⟨rfl, _⟩ | ⟨rfl, _⟩
   · exact ops.hold _ _ holds member
-  · exact (enterBody_enters ops holds member begun named []).1
+  · exact (enterBody_enters ops holds member begun named unowned []).1
 
 /-- What a body's behaviour begins its instances from when its count is positive: the run of `count` waiting slots in
 the scope occurrence `Hooks.enterBody` entered, and the state with its counters bound there, which keeps what a body

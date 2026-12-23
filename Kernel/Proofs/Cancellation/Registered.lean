@@ -110,10 +110,10 @@ theorem workOps_alongside {program : Program} (side : FrameAlongside program rel
   hold s held holds member := ⟨ops.hold s held holds.1 member, side.hold holds.2 held⟩
   bind s locals occurrence holds member :=
     ⟨ops.bind s locals occurrence holds.1 member, by rw [Laws.State.bindLocals_eq]; exact side.frame s _ .same holds.2⟩
-  enter s element locals occurrence holds member begun named :=
-    have entered := ops.enter s element locals occurrence holds.1 member begun named
+  enter s element locals occurrence holds member begun named unowned :=
+    have entered := ops.enter s element locals occurrence holds.1 member begun named unowned
     ⟨⟨entered.1, side.enterScope s _ _ _ _ holds.1 (holds.1.owned.occurrenceScopes _ member)
-      (named ▸ Laws.Flow.Anchored.occurrence member) (.inl ⟨occurrence, member, rfl, begun, named.symm, rfl⟩) holds.2⟩,
+      (named ▸ Laws.Flow.Anchored.occurrence member) (.inl ⟨occurrence, member, rfl, begun, named.symm, rfl, unowned⟩) holds.2⟩,
       entered.2⟩
   openUserTask s detail occurrence holds member begun unstarted role activity :=
     have opened := ops.openUserTask s detail occurrence holds.1 member begun unstarted role activity
@@ -351,10 +351,10 @@ theorem scopesOps_alongside {program : Program} (side : FrameAlongside program r
   clearFired le s scope holds present :=
     have cleared := ops.clearFired le s scope holds.1 present
     ⟨⟨cleared.1, side.clearInside le s scope [] holds.1 present (fun _ _ none => by simp at none) holds.2⟩, cleared.2⟩
-  enter s element locals occurrence inner holds member begun named ready :=
-    have entered := ops.enter s element locals occurrence inner holds.1 member begun named ready
+  enter s element locals occurrence inner holds member begun named unowned ready :=
+    have entered := ops.enter s element locals occurrence inner holds.1 member begun named unowned ready
     ⟨⟨entered.1, side.enterScope s _ _ _ _ holds.1 (holds.1.owned.occurrenceScopes _ member)
-      (named ▸ Laws.Flow.Anchored.occurrence member) (.inl ⟨occurrence, member, rfl, begun, named.symm, rfl⟩) holds.2⟩,
+      (named ▸ Laws.Flow.Anchored.occurrence member) (.inl ⟨occurrence, member, rfl, begun, named.symm, rfl, unowned⟩) holds.2⟩,
       entered.2⟩
   begin s request holds stands inner flows owned nodup admitted anchored :=
     ⟨ops.begin s request holds.1 stands inner flows owned nodup admitted (anchored.mono fun _ => And.left),
