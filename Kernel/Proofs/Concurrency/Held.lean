@@ -6,7 +6,7 @@ public import Kernel.Proofs.Cancellation.Registered
 /-! # Proofs: the registered hooks hold only begun occurrences
 
 The held-record form (`Laws.State.HeldBegun`) of every registered hook: the arrival hooks hold the occurrence the begin has
-just begun (`Laws.Work.WorkOps.hold`, `Laws.MultiInstance.MultiInstanceOps.hold`), and no other hook holds one.
+just begun (`Laws.Work.WorkOps.hold`, `Laws.MultiInstance.BodyOps.hold`), and no other hook holds one.
 `Laws.Step.Held` has the phases of `Step` itself. -/
 
 @[expose] public section

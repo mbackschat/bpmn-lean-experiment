@@ -137,7 +137,7 @@ structure FeatureOps (inv : Program → State → Prop) : Prop where
 
 /-- The operations records of every feature the registered hooks run, of one invariant. -/
 structure RegisteredOps (inv : Program → State → Prop) : Prop extends FeatureOps inv where
-  multiInstance : ∀ program, Laws.MultiInstance.MultiInstanceOps program (inv program) Laws.State.Settled
+  multiInstance : ∀ program, Laws.MultiInstance.BodyOps program (inv program) Laws.State.Settled
   compensation : ∀ program, Laws.Compensation.CompensationOps program (inv program)
   runs : ∀ program, Laws.Compensation.RunsOps program (inv program) Laws.State.Settled
 
@@ -172,15 +172,15 @@ structure MultiInstanceKeeps (inv : Program → State → Prop) : Prop where
 
 /-- The registered Multi-Instance hooks keep an invariant their feature record is filled for. -/
 theorem multiInstanceKeeps_of
-    (ops : ∀ program, Laws.MultiInstance.MultiInstanceOps program (inv program) Laws.State.Settled) :
+    (ops : ∀ program, Laws.MultiInstance.BodyOps program (inv program) Laws.State.Settled) :
     MultiInstanceKeeps inv where
   enter _ _ _ _ _ _ _ _ holds member begun _ named _ _ unentered ran :=
     Proofs.MultiInstance.enterBody_keeps (ops _) holds member begun named unentered.1 ran
   behave _ _ _ _ _ _ _ _ _ _ holds member begun _ _ looping _ _ _ unentered entry frame ran :=
-    Proofs.MultiInstance.behaveBody_keeps (ops _) looping entry holds member begun frame.scopes
+    Proofs.MultiInstance.behaveBody_keeps (ops _).toMultiInstanceOps looping entry holds member begun frame.scopes
       (congrArg (·.multiInstances) frame.slots) unentered.2 ran
-  completeBody _ _ _ _ _ _ _ holds _ ran := MultiInstance.completeBody_keeps (ops _) holds ran
-  instanceLeft _ _ _ _ _ holds stands left := Proofs.MultiInstance.instanceLeft_keeps (ops _) holds stands left
+  completeBody _ _ _ _ _ _ _ holds _ ran := MultiInstance.completeBody_keeps (ops _).toMultiInstanceOps holds ran
+  instanceLeft _ _ _ _ _ holds stands left := Proofs.MultiInstance.instanceLeft_keeps (ops _).toMultiInstanceOps holds stands left
 
 /-- What the registered compensation hooks keep of `inv`, under what `Laws.Step.HookContract` gives each, and what the
 drop a raise's search takes keeps (`Laws.Propagation.SearchHooks.dropRuns`): an invariant that reads the compensation

@@ -21,7 +21,7 @@ namespace Kernel.Proofs.MultiInstance
 variable {le : Issue → Issue → Bool}
 
 open Kernel
-open Kernel.Laws.MultiInstance (MultiInstanceOps Entering Begun SlotsCounted EndsInstance Stands Awaits recorded leftWith
+open Kernel.Laws.MultiInstance (MultiInstanceOps BodyOps Entering Begun SlotsCounted EndsInstance Stands Awaits recorded leftWith
   setRun_eq beginInstances_spec enterBody_spec behaveBody_spec instanceCompleted_spec InstanceLeft finish_spec LoopOf)
 
 variable {program : Program} {inv : State → Prop} {settled : State → OccurrenceId → Prop}
@@ -60,7 +60,7 @@ theorem generate_keeps {ctx : Ctx} (ops : MultiInstanceOps ctx.program inv settl
     inv (Feature.MultiInstance.generate ctx loop items run priorities state) := by
   cases staged : ctx.program.stagesInstances run.element
   · obtain ⟨queued, instances, count, tail⟩ := beginInstances_spec (ctx := ctx) (loop := loop)
-      (items := items) ops coherent entering staged
+      (items := items) ops coherent entering staged looping
     obtain ⟨running, ran, begun⟩ := tail
     rw [Laws.MultiInstance.generate_begins ctx loop items run priorities state staged, ran]
     exact opened_keeps ops begun.toOpened (fun moved => ⟨linked moved, looping⟩) stored
@@ -113,20 +113,8 @@ theorem completeBody_keeps (ops : MultiInstanceOps program inv settled)
   exact ops.complete _ _ _ _ _ holds (ops.bodies _ _ holds (Laws.MultiInstance.found_mem found)) fun _ same => by
     cases same
 
-/-- Entering the body's scope occurrence of a begun occurrence's own element below its scope keeps `inv`: the element
-is anchored where the occurrence stands. -/
-theorem enterBody_enters (ops : MultiInstanceOps program inv settled) {occurrence : Occurrence} {state : State}
-    (holds : inv state) (member : occurrence ∈ state.occurrences) (begun : occurrence.begun = true) {element : ElementId}
-    (named : element = occurrence.element) (unowned : Laws.Flow.OwnsNone state occurrence.id) (locals : List (String × Value)) :
-    inv (state.enterScope element occurrence.scope locals (some occurrence.id)).1 ∧
-      ∀ id, settled state id → settled (state.enterScope element occurrence.scope locals (some occurrence.id)).1 id :=
-  have ⟨entered, carry, _⟩ := ops.enter state element occurrence.scope locals (some occurrence.id) holds
-    (ops.housed _ _ holds member) (.inl ⟨occurrence, member, rfl, begun, named.symm, rfl, unowned⟩)
-    (named ▸ Laws.Flow.Anchored.occurrence member)
-  ⟨entered, carry⟩
-
 /-- `Hooks.enterBody` keeps `inv`, as `Laws.MultiInstance.enterBody_spec` says what it does. -/
-theorem enterBody_keeps {ctx : Ctx} (ops : MultiInstanceOps ctx.program inv settled) {header : Header}
+theorem enterBody_keeps {ctx : Ctx} (ops : BodyOps ctx.program inv settled) {header : Header}
     {envelope : Envelope} {loop : MultiInstance} {occurrence : Occurrence} {state after : State}
     {result : Option ScopeOccurrenceId} (holds : inv state)
     (member : occurrence ∈ state.occurrences) (begun : occurrence.begun = true) (named : header.id = occurrence.element)
@@ -135,7 +123,7 @@ theorem enterBody_keeps {ctx : Ctx} (ops : MultiInstanceOps ctx.program inv sett
     inv after := by
   rcases enterBody_spec ran with ⟨rfl, _⟩ | ⟨rfl, _⟩
   · exact ops.hold _ _ holds member begun
-  · exact (enterBody_enters ops holds member begun named unowned []).1
+  · exact named ▸ ops.enterBody _ _ holds member begun unowned
 
 /-- What a body's behaviour begins its instances from when its count is positive: the run of `count` waiting slots in
 the scope occurrence `Hooks.enterBody` entered, and the state with its counters bound there, which keeps what a body

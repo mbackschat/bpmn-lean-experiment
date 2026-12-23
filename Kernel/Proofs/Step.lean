@@ -354,7 +354,6 @@ theorem multiInstanceOps : Laws.MultiInstance.MultiInstanceOps program (Laws.Sta
   slotScopesIssued _ formed _ held := formed.settled.slotScope_issued held
   recordWrites _ facts formed := ⟨Laws.State.recordWrites_wellFormed formed facts, fun _ settled => by
     rw [Laws.State.recordWrites_eq]; exact settled⟩
-  hold _ _ formed member _ := hold_wellFormed formed member
   stage _ element _ body dueMs priority formed stands _ settled looping _ :=
     ⟨Laws.State.openInstanceJob_wellFormed formed dueMs priority element stands settled.1 looping
         (Laws.Step.looping_unstarted looping),
@@ -388,14 +387,14 @@ theorem multiInstanceOps : Laws.MultiInstance.MultiInstanceOps program (Laws.Sta
     rw [Laws.MultiInstance.stand_eq]
     refine ⟨set, Laws.State.openInstanceAfterJob_wellFormed set _ _ standsSet issuedSet, fun _ settled => ?_⟩
     exact Laws.State.openInstanceAfterJob_settled set _ _ _ standsSet _ (by rw [Laws.MultiInstance.setRun_eq]; exact settled)
-  enter _ element parent locals owner formed stands source _ :=
+  enter _ element parent locals formed stands source _ :=
     have owned := source.owned
     ⟨Laws.State.enterScope_wellFormed formed element stands locals owned,
-      fun _ settled => settled.enter formed.historic formed.issuer element stands locals owner, Laws.State.enterScope_fresh formed.historic formed.issuer element stands
-        locals owner⟩
+      fun _ settled => settled.enter formed.historic formed.issuer element stands locals none, Laws.State.enterScope_fresh formed.historic formed.issuer element stands
+        locals none⟩
   bind _ _ _ formed stands _ := ⟨Laws.State.bindLocals_wellFormed formed stands, fun _ settled => by
     rw [Laws.State.bindLocals_eq]; exact settled⟩
-  begin _ _ formed bare stands continued _ _ := ⟨bareBegin_wellFormed formed bare stands (by
+  begin _ _ formed bare stands continued _ _ _ := ⟨bareBegin_wellFormed formed bare stands (by
       obtain ⟨_, same, body⟩ := continued
       rw [same]; exact .multiInstance body.1), fun _ settled => settled.begin bare⟩
   defer _ _ formed _ bare _ := ⟨Laws.State.deferBegins_wellFormed formed
@@ -452,6 +451,14 @@ theorem multiInstanceOps : Laws.MultiInstance.MultiInstanceOps program (Laws.Sta
       formed.triggers formed.owned.parkedScopes formed.parkedTargets formed.parkedArrived formed.parkedIndexed slots, fun _ settled => settled⟩
   write _ scope writes writer formed _ :=
     ⟨queueWrite_wellFormed formed scope writes writer, fun _ settled => settled.signal fun _ same => by simp at same⟩
+
+/-- What a body's own entry keeps `WellFormed` by (`Laws.MultiInstance.BodyOps`). -/
+theorem bodyOps : Laws.MultiInstance.BodyOps program (Laws.State.WellFormed program) Laws.State.Settled where
+  toMultiInstanceOps := multiInstanceOps
+  hold _ _ formed member _ := hold_wellFormed formed member
+  enterBody _ occurrence formed member begun unowned :=
+    Laws.State.enterScope_wellFormed formed _ (formed.owned.occurrenceScopes _ member) _ (Laws.Flow.EntrySource.owned
+      (.inl ⟨occurrence, member, rfl, begun, rfl, rfl, unowned⟩))
 
 /-- Starts' operations record (`Laws.Starts.StartsOps`) of `WellFormed`. -/
 theorem startsOps : Laws.Starts.StartsOps (Laws.State.WellFormed program) where
@@ -662,7 +669,7 @@ theorem registeredOps_wellFormed : RegisteredOps Laws.State.WellFormed where
   work _ := workOps
   flow _ := flowOps
   join _ := joinOps
-  multiInstance _ := multiInstanceOps
+  multiInstance _ := bodyOps
   starts _ := startsOps
   scopes _ := scopesOps
   subscriptions _ := subscriptionsOps

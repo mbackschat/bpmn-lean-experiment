@@ -1075,7 +1075,7 @@ theorem numbered_behaveBody {below : Issue → Issue → Prop} {ctx : Ctx} {head
     cases List.eq_of_mem_replicate active
   cases staged : ctx.program.stagesInstances header.id
   · rw [Laws.MultiInstance.generate_begins _ _ _ _ _ _ staged]
-    obtain ⟨queued, instances, begunWith⟩ := Laws.MultiInstance.beginInstances_spec ops coherent entering staged
+    obtain ⟨queued, instances, begunWith⟩ := Laws.MultiInstance.beginInstances_spec ops coherent entering staged looped
     obtain ⟨begunCount, running, made, begunAt⟩ := begunWith
     rw [made]
     exact NumberedBy.beginInstances formed owns held begunAt
@@ -1178,7 +1178,7 @@ theorem numbered_instanceLeft {below : Issue → Issue → Prop} {ctx : Ctx} {bo
     cases staged : ctx.program.stagesInstances (Laws.MultiInstance.recorded run index how results).element
     · rw [Laws.MultiInstance.generate_begins _ _ _ _ _ _ staged]
       obtain ⟨queued, instances, begunWith⟩ := Laws.MultiInstance.beginInstances_spec ops
-        recordedCoherent entering staged
+        recordedCoherent entering staged done.looped
       obtain ⟨begunCount, running, made, begunAt⟩ := begunWith
       rw [made]
       exact NumberedBy.beginInstances entering.1 countedHeld.2 countedHeld.1 begunAt (.inl present) quiet done.looped

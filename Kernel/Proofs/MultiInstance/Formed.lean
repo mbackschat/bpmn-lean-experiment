@@ -546,7 +546,8 @@ theorem generate_continuedFrame
     (mi : ∀ program, Laws.MultiInstance.MultiInstanceOps program (WellFormed program) Laws.State.Settled)
     {ctx : Ctx} {loop : MultiInstance} {items : Array Value} {priorities : List (Option Int)} {state : State} {base : MultiInstanceRun}
     (coherent : Laws.State.Coherent base)
-    (entering : Laws.MultiInstance.Entering (WellFormed ctx.program) Laws.State.Settled base state base.instances []) :
+    (entering : Laws.MultiInstance.Entering (WellFormed ctx.program) Laws.State.Settled base state base.instances [])
+    (looped : LoopOf ctx.program base.element loop) :
     ContinuedFrame state (Feature.MultiInstance.generate ctx loop items base priorities state) ∧
       ∀ o ∈ (Feature.MultiInstance.generate ctx loop items base priorities state).occurrences,
         o ∈ state.occurrences ∨ o.continuation = .multiInstance base.occurrence := by
@@ -573,7 +574,7 @@ theorem generate_continuedFrame
   case false =>
   rw [Laws.MultiInstance.generate_begins ctx loop items base priorities state staged]
   obtain ⟨queued, instances, count, tail⟩ := Laws.MultiInstance.beginInstances_spec (ctx := ctx)
-    (loop := loop) (items := items) (mi ctx.program) coherent entering staged
+    (loop := loop) (items := items) (mi ctx.program) coherent entering staged looped
   obtain ⟨running, ran, begun⟩ := tail
   obtain ⟨requests, requested, asQueued⟩ := begun.queues
   have fromRequests : ∀ request ∈ requests, ∀ body, request.continuation = .multiInstance body →
@@ -630,7 +631,7 @@ theorem behaveBody_continued
     {ctx : Ctx} {header : Header} {envelope : Envelope} {loop : MultiInstance} {occurrence : Occurrence}
     {scope : ScopeOccurrenceId} {begunState entered state after : State} (formed : WellFormed ctx.program state)
     (kept : Continued state) (grows : OccurrenceGrows state after) (member : occurrence ∈ state.occurrences)
-    (begun : occurrence.begun = true)
+    (begun : occurrence.begun = true) (looped : LoopOf ctx.program header.id loop)
     (entry : Feature.MultiInstance.enterBody ctx header envelope loop occurrence begunState = .ok (entered, some scope))
     (frame : Laws.Step.BeginFrame entered state)
     (ran : Feature.MultiInstance.behaveBody ctx header envelope loop occurrence scope state = .ok after) :
@@ -646,7 +647,7 @@ theorem behaveBody_continued
     exact kept.same (fun _ issued => by rw [Laws.State.bindLocals_eq]; exact issued) same.occurrences same.signals same.tokens
   exact bound.hooked (fun x issued => grows x (by
       rw [Laws.State.recordWrites_eq, Laws.State.bindLocals_eq] at issued; exact issued))
-    (generate_continuedFrame mi (loop := loop) entered.coherent entered.entering).1
+    (generate_continuedFrame mi (loop := loop) entered.coherent entered.entering looped).1
 
 /-- `Hooks.completeBody` keeps `Continued`: it queues the body's completion. -/
 theorem completeBody_continued {ctx : Ctx} {header : Header} {envelope : Envelope} {loop : MultiInstance}
@@ -700,7 +701,7 @@ theorem instanceLeft_continued
       .inl (countedBack.2 request (queued_signal inside))⟩
   · obtain ⟨entering, _, _⟩ := counted_entering (mi ctx.program) formed stands done left
     obtain ⟨frame, staged⟩ := generate_continuedFrame (loop := loop) (items := items) mi
-        (done.recorded_coherent (formed.settled.coherent run (Laws.MultiInstance.found_mem done.found)) results) entering
+        (done.recorded_coherent (formed.settled.coherent run (Laws.MultiInstance.found_mem done.found)) results) entering done.looped
     refine kept.hooked grows ⟨fun o inside => (staged o inside).imp (countedBack.1 o) fun on body same => ?_,
       fun request inside body on => (frame.queued request inside body on).imp_left (countedBack.2 request)⟩
     rw [on] at same
@@ -803,8 +804,8 @@ theorem opens_activeIndex {s : State} {base next : MultiInstanceRun} {loop : Mul
 
 /-- The Multi-Instance operations keep `AnchorsAwait` beside `WellFormed`. -/
 theorem anchorsAwait_ops {program : Program}
-    (ops : Laws.MultiInstance.MultiInstanceOps program (WellFormed program) Laws.State.Settled) :
-    Laws.MultiInstance.MultiInstanceOps program (fun s => WellFormed program s ∧ AnchorsAwait s) Laws.State.Settled where
+    (ops : Laws.MultiInstance.BodyOps program (WellFormed program) Laws.State.Settled) :
+    Laws.MultiInstance.BodyOps program (fun s => WellFormed program s ∧ AnchorsAwait s) Laws.State.Settled where
   bodies s run holds member := ops.bodies s run holds.1 member
   placed s run holds member := ops.placed s run holds.1 member
   coherent s run holds member := ops.coherent s run holds.1 member
@@ -852,15 +853,18 @@ theorem anchorsAwait_ops {program : Program}
     have recorded := ops.recordWrites s facts holds.1
     ⟨⟨recorded.1, (anchorsAwait_frame program).recordWrites facts holds.2⟩, recorded.2⟩
   hold s held holds member begun := ⟨ops.hold s held holds.1 member begun, (anchorsAwait_frame program).hold holds.1 holds.2 member begun⟩
-  enter s element parent locals owner holds stands source anchored :=
-    have entered := ops.enter s element parent locals owner holds.1 stands source (anchored.mono fun _ => And.left)
-    ⟨⟨entered.1, (anchorsAwait_frame program).enterScope s element parent locals owner holds.1 stands anchored source nofun holds.2⟩,
+  enterBody s occurrence holds member begun unowned := ⟨ops.enterBody s occurrence holds.1 member begun unowned,
+    (anchorsAwait_frame program).enterScope s _ _ _ _ holds.1 (holds.1.owned.occurrenceScopes _ member) (.occurrence member)
+      (.inl ⟨occurrence, member, rfl, begun, rfl, rfl, unowned⟩) nofun holds.2⟩
+  enter s element parent locals holds stands source anchored :=
+    have entered := ops.enter s element parent locals holds.1 stands source (anchored.mono fun _ => And.left)
+    ⟨⟨entered.1, (anchorsAwait_frame program).enterScope s element parent locals none holds.1 stands anchored source nofun holds.2⟩,
       entered.2⟩
   bind s scope locals holds stands counters :=
     have bound := ops.bind s scope locals holds.1 stands counters
     ⟨⟨bound.1, holds.2.same (by rw [Laws.State.bindLocals_eq]) (by rw [Laws.State.bindLocals_eq])⟩, bound.2⟩
-  begin s request holds bare stands continued unheld anchored :=
-    have begun := ops.begin s request holds.1 bare stands continued unheld (anchored.mono fun _ => And.left)
+  begin s request holds bare stands continued unheld looped anchored :=
+    have begun := ops.begin s request holds.1 bare stands continued unheld looped (anchored.mono fun _ => And.left)
     ⟨⟨begun.1, holds.2.same (by rw [Laws.State.signal_eq]) (by rw [Laws.State.signal_eq])⟩, begun.2⟩
   defer s requests holds schedule bare anchored :=
     have deferred := ops.defer s requests holds.1 schedule bare fun request member => (anchored request member).mono fun _ => And.left

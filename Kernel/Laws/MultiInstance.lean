@@ -339,21 +339,22 @@ structure MultiInstanceOps (program : Program) (inv : State → Prop) (settled :
   /-- Every scope occurrence a slot holds was issued (`Laws.State.SlotScope`), so no scope occurrence entered later is
   one. -/
   slotScopesIssued : ∀ state, inv state → ∀ scope, Laws.State.SlotScope state scope → Laws.State.ScopeIssued state scope
-  hold : ∀ state held, inv state → held ∈ state.occurrences → held.begun = true → inv (state.hold held)
   /-- A scope occurrence entered below one that stands, for an element anchored there, under a key never issued before,
-  which every history then holds. -/
-  enter : ∀ state element parent locals owner, inv state → parent ∈ Laws.State.scopeIds state →
-    Laws.Flow.EntrySource state element parent owner → Laws.Flow.Anchored inv program state element parent →
-    inv (state.enterScope element parent locals owner).1 ∧
-      (∀ id, settled state id → settled (state.enterScope element parent locals owner).1 id) ∧
-      Laws.State.ScopeFresh state (state.enterScope element parent locals owner).1 (state.enterScope element parent locals owner).2
+  which every history then holds: an instance's, which no occurrence owns. -/
+  enter : ∀ state element parent locals, inv state → parent ∈ Laws.State.scopeIds state →
+    Laws.Flow.EntrySource state element parent none → Laws.Flow.Anchored inv program state element parent →
+    inv (state.enterScope element parent locals none).1 ∧
+      (∀ id, settled state id → settled (state.enterScope element parent locals none).1 id) ∧
+      Laws.State.ScopeFresh state (state.enterScope element parent locals none).1 (state.enterScope element parent locals none).2
   /-- A body's counters bound in a scope occurrence that stands, logging no write; none where the profile holds none. -/
   bind : ∀ state scope locals, inv state → scope ∈ Laws.State.scopeIds state →
     (program.options.multiInstanceCounters = .none → locals = []) →
     inv (state.bindLocals scope locals) ∧ ∀ id, settled state id → settled (state.bindLocals scope locals) id
+  /-- An instance begun: its element loops, so it is an Activity's or a Scope's. -/
   begin : ∀ state request, inv state → Laws.State.names request = [] → request.scope ∈ Laws.State.scopeIds state →
     (∃ body, request.continuation = .multiInstance body ∧ settled state body) →
-    (program.stagesInstances request.element = false) → Laws.Flow.BeginAnchored inv program state request →
+    (program.stagesInstances request.element = false) → (∃ loop, LoopOf program request.element loop) →
+    Laws.Flow.BeginAnchored inv program state request →
     inv (state.signal (.begin request)) ∧ ∀ id, settled state id → settled (state.signal (.begin request)) id
   /-- Begins put on the closure's work stack, as only the depth-first schedule has a body do. -/
   defer : ∀ state requests, inv state → program.options.branchSchedule = .declarationDepthFirst →
@@ -387,6 +388,16 @@ structure MultiInstanceOps (program : Program) (inv : State → Prop) (settled :
   /-- The journal facts of the locals a body or its instances were entered with. -/
   recordWrites : ∀ state facts, inv state → inv (state.recordWrites facts) ∧
     ∀ id, settled state id → settled (state.recordWrites facts) id
+
+/-- What a body's own entry (`Feature.MultiInstance.enterBody`) needs beside what its instances do: the begun occurrence
+held, or its scope occurrence entered, which binds nothing. Both change what may hang on the occurrence, so an invariant
+that reads that proves them of the entry itself, and takes `MultiInstanceOps` alone for the rest. -/
+structure BodyOps (program : Program) (inv : State → Prop) (settled : State → OccurrenceId → Prop) : Prop
+    extends MultiInstanceOps program inv settled where
+  hold : ∀ state held, inv state → held ∈ state.occurrences → held.begun = true → inv (state.hold held)
+  enterBody : ∀ state occurrence, inv state → occurrence ∈ state.occurrences → occurrence.begun = true →
+    Laws.Flow.OwnsNone state occurrence.id →
+    inv (state.enterScope occurrence.element occurrence.scope [] (some occurrence.id)).1
 
 variable {program : Program} {inv : State → Prop} {settled : State → OccurrenceId → Prop}
 
@@ -442,6 +453,7 @@ theorem queueInstances_keeps {ctx : Ctx} (ops : MultiInstanceOps ctx.program inv
     {mode : MultiInstanceMode} {run : MultiInstanceRun} {state : State} {instances : List Iteration}
     {requests : List BeginRequest}
     (unheld : ∀ request ∈ requests, ctx.program.stagesInstances request.element = false)
+    (looped : ∀ request ∈ requests, ∃ loop, LoopOf ctx.program request.element loop)
     (entering : Entering inv settled run state instances requests) :
     Entering inv settled run (Feature.MultiInstance.queueInstances ctx mode requests state) instances [] := by
   have empty : ∀ {current}, Entering inv settled run current instances requests →
@@ -453,7 +465,7 @@ theorem queueInstances_keeps {ctx : Ctx} (ops : MultiInstanceOps ctx.program inv
       (fun current request member held => ?_) entering
     obtain ⟨begun, carry⟩ := ops.begin _ _ held.1 (held.2.2.2.2.1 request member).1
       (held.2.2.2.2.1 request member).2.1 ⟨_, (held.2.2.2.2.1 request member).2.2.2.1, held.2.1⟩
-      (unheld request member) (held.begins member)
+      (unheld request member) (looped request member) (held.begins member)
     exact held.frame begun (carry _ held.2.1) (by rw [Laws.State.signal_eq])
       (by rw [Laws.State.signal_eq]; exact .refl _) (by rw [Laws.State.signal_eq])
   unfold Feature.MultiInstance.queueInstances
@@ -571,7 +583,7 @@ theorem enterInstance_entering (ops : MultiInstanceOps program inv settled)
   have source := entering.source
   obtain ⟨holds, carried, stands, rest⟩ := entering
   obtain ⟨placed, queued, held⟩ := rest
-  obtain ⟨entered, carry, fresh⟩ := ops.enter state run.element run.scope locals none holds stands source anchored
+  obtain ⟨entered, carry, fresh⟩ := ops.enter state run.element run.scope locals holds stands source anchored
   obtain ⟨unissued, issuedAfter, grows⟩ := fresh
   have apart : ∀ entry ∈ state.scopes, entry.id ≠ (state.enterScope run.element run.scope locals none).2 :=
     fun entry member same => unissued (same ▸ ops.issued state holds entry member)
@@ -924,7 +936,7 @@ state it then sets the body's slot record in, as `Begun` says, for a coherent bo
 theorem beginInstances_spec {ctx : Ctx} (ops : MultiInstanceOps ctx.program inv settled) {loop : MultiInstance}
     {items : Array Value} {run : MultiInstanceRun} {state : State} (coherent : Laws.State.Coherent run)
     (entering : Entering inv settled run state run.instances [])
-    (unstaged : ctx.program.stagesInstances run.element = false) :
+    (unstaged : ctx.program.stagesInstances run.element = false) (looped : LoopOf ctx.program run.element loop) :
     ∃ queued instances count active, Feature.MultiInstance.beginInstances ctx loop items run state =
         Feature.MultiInstance.setRun queued (begunRun run instances count active) ∧
       Begun inv settled ctx loop state run queued instances count active := by
@@ -942,19 +954,20 @@ theorem beginInstances_spec {ctx : Ctx} (ops : MultiInstanceOps ctx.program inv 
   generalize listFold ctx loop items run state = result at opened keyed
   obtain ⟨current, instances, requests⟩ := result
   obtain ⟨keeps, queuedAs⟩ := queueInstances_frame ctx loop.mode requests current
-  have unheld : ∀ request ∈ requests, ctx.program.stagesInstances request.element = false := by
+  have named : ∀ request ∈ requests, request.element = run.element := by
     obtain ⟨slots, -, named, -⟩ := opened.requested
     intro request member
     simp only at named
     rw [named] at member
     obtain ⟨_, -, rfl⟩ := List.mem_map.mp member
-    simpa only [instanceRequest] using unstaged
+    simp only [instanceRequest]
   have signals : current.batchSignals = state.batchSignals := opened.signals
   have tokens : current.batchTokens = state.batchTokens := opened.tokens
   refine ⟨_, instances, count, running, rfl,
     { toShaped := opening_shaped ops coherent entering opened keyed keeps.scopes keeps.slots keeps.variables
         keeps.queuedSignals keeps.queuedTokens
-      entering := queueInstances_keeps ops unheld opened.entering
+      entering := queueInstances_keeps ops (fun request member => named request member ▸ unstaged)
+        (fun request member => ⟨loop, named request member ▸ looped⟩) opened.entering
       occurrences := keeps.occurrences.trans opened.occurrences
       counters := keeps.occurrenceOrdinals.trans opened.counters
       queues := ⟨requests, opened.requested, ?_⟩ }⟩

@@ -237,8 +237,8 @@ private theorem setRun_anchored {inv : State → Prop} {program : Program} {t : 
 /-- Multi-Instance's record beside `WellFormed`, through `Alongside`'s instance leave and run replacement. -/
 theorem multiInstanceOps_alongside {program : Program} (side : Alongside program rel)
     (instances : InstancesAlongside program rel)
-    (ops : Laws.MultiInstance.MultiInstanceOps program (WellFormed program) Laws.State.Settled) :
-    Laws.MultiInstance.MultiInstanceOps program (fun s => WellFormed program s ∧ rel s) Laws.State.Settled where
+    (ops : Laws.MultiInstance.BodyOps program (WellFormed program) Laws.State.Settled) :
+    Laws.MultiInstance.BodyOps program (fun s => WellFormed program s ∧ rel s) Laws.State.Settled where
   issued s holds := ops.issued s holds.1
   keyed s holds := ops.keyed s holds.1
   slotScopesIssued s holds := ops.slotScopesIssued s holds.1
@@ -271,6 +271,9 @@ theorem multiInstanceOps_alongside {program : Program} (side : Alongside program
     have recorded := ops.recordWrites s facts holds.1
     ⟨⟨recorded.1, side.recordWrites facts holds.2⟩, recorded.2⟩
   hold s held holds member begun := ⟨ops.hold s held holds.1 member begun, side.hold holds.1 holds.2 member begun⟩
+  enterBody s occurrence holds member begun unowned := ⟨ops.enterBody s occurrence holds.1 member begun unowned,
+    side.enterScope s _ _ _ _ holds.1 (holds.1.owned.occurrenceScopes _ member) (.occurrence member)
+      (.inl ⟨occurrence, member, rfl, begun, rfl, rfl, unowned⟩) nofun holds.2⟩
   stage s element scope body dueMs priority holds stands unslotted settled looping anchored :=
     have staged := ops.stage s element scope body dueMs priority holds.1 stands unslotted settled looping
       (anchored.mono fun _ held => held.1)
@@ -300,14 +303,14 @@ theorem multiInstanceOps_alongside {program : Program} (side : Alongside program
         exact .inl (Eq.refl _), Eq.refl _, index, by rw [Laws.State.activeIndex_def] at slot ⊢; exact slot, by simp only [Std.ExtTreeMap.getElem?_insert_self, Option.isSome_some]⟩
     exact side.openInstanceAfterJob stood.1 _ _ _ _ _ (instances _ _ _ _ .job stood.1 (.awaited issued awaits)
       ⟨entry, frame ▸ inside, named⟩ anchored set)
-  enter s element parent locals owner holds stands source anchored :=
-    have entered := ops.enter s element parent locals owner holds.1 stands source (anchored.mono fun _ => And.left)
-    ⟨⟨entered.1, side.enterScope s element parent locals owner holds.1 stands anchored source nofun holds.2⟩, entered.2⟩
+  enter s element parent locals holds stands source anchored :=
+    have entered := ops.enter s element parent locals holds.1 stands source (anchored.mono fun _ => And.left)
+    ⟨⟨entered.1, side.enterScope s element parent locals none holds.1 stands anchored source nofun holds.2⟩, entered.2⟩
   bind s scope locals holds stands counters :=
     have bound := ops.bind s scope locals holds.1 stands counters
     ⟨⟨bound.1, by rw [Laws.State.bindLocals_eq]; exact side.frame s _ .same holds.2⟩, bound.2⟩
-  begin s request holds bare stands continued unheld anchored :=
-    have begun := ops.begin s request holds.1 bare stands continued unheld (anchored.mono fun _ => And.left)
+  begin s request holds bare stands continued unheld looped anchored :=
+    have begun := ops.begin s request holds.1 bare stands continued unheld looped (anchored.mono fun _ => And.left)
     ⟨⟨begun.1, side.instanceBegin s request holds.1 unheld anchored holds.2⟩, begun.2⟩
   defer s requests holds schedule bare anchored :=
     have deferred := ops.defer s requests holds.1 schedule bare fun request member => (anchored request member).mono
