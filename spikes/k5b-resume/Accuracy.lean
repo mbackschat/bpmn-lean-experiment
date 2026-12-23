@@ -5015,6 +5015,92 @@ theorem Carried.closes (carried : Carried ctx s) (id : ItemKey) (only : ∀ item
 theorem Carried.journal (carried : Carried ctx s) (formed : WellFormed ctx.program t) (same : Rekinds s t) (items : t.openItems = s.openItems) : Carried ctx t :=
   ⟨formed, carried.2.same same items⟩
 
+/-- What a condition is excused by stays where scope occurrences are only added. -/
+theorem Excused.grows (formedS : WellFormed ctx.program s) (formedT : WellFormed ctx.program t) (grow : ∀ entry ∈ s.scopes, entry ∈ t.scopes)
+    (items : t.openItems = s.openItems) (queued : allSignals t = allSignals s) {item : OpenItem} (excused : Excused ctx s item) : Excused ctx t item := by
+  have found : ∀ entry ∈ s.scopes, t.scopeOf? entry.id = s.scopeOf? entry.id := fun entry member => by
+    rw [scopeOf?_of_mem formedS.distinct.scopesKeyed member, scopeOf?_of_mem formedT.distinct.scopesKeyed (grow entry member)]
+  have inside : ∀ entry ∈ s.scopes, ∀ x, x ∈ s.inside entry.id → x ∈ t.inside entry.id := fun entry member x lies =>
+    (inside_iff formedT (List.mem_map_of_mem (grow entry member)) x).mpr
+      (((inside_iff formedS (List.mem_map_of_mem member) x).mp lies).grow grow)
+  rcases excused with ⟨key, write, signal, f, withdraw, stored, withdraws, taken⟩ | ⟨at_, root, request, signal, lies, typed⟩
+  · refine .inl ⟨key, write, queued ▸ signal, f, withdraw, items ▸ stored, withdraws, ?_⟩
+    have open_ : f ∈ itemList s.openItems := mem_itemList.mpr ⟨_, stored⟩
+    cases withdraw with
+    | host id =>
+      refine taken.imp_right fun h => h.imp_right fun ⟨entry, owned, lies⟩ => ⟨entry, ?_, inside entry (mem_ownedBy owned).1 _ lies⟩
+      have own := mem_ownedBy owned
+      rw [ownedBy_eq formedT.owners]
+      exact List.mem_filter.mpr ⟨grow entry own.1, by simp [own.2]⟩
+    | arms gateway => exact taken
+    | inside region =>
+      have same : region = f.scope := by rcases withdrawal_of withdraws with ⟨_, h, _⟩ | ⟨_, h, _⟩ | ⟨h, _⟩ <;> cases h; rfl
+      subst same
+      obtain ⟨entry, member, named⟩ := List.mem_map.mp (formedS.owned.itemScopes f open_)
+      rw [← named] at taken ⊢
+      exact taken.imp (inside entry member _) fun ⟨called, rest⟩ => ⟨by rw [calledRoot_eq, found entry member, ← calledRoot_eq]; exact called, by rw [found entry member]; exact rest⟩
+  · refine .inr ⟨at_, ?_, request, queued ▸ signal, lies, typed⟩
+    rw [calledRoot_eq] at root ⊢
+    cases known : s.scopeOf? item.scope with
+    | none => rw [known] at root; cases root
+    | some entry =>
+      obtain ⟨member, named⟩ := scopeOf?_some known
+      rw [← named, found entry member, named]; exact root
+
+/-- **Entering a called process's root keeps the invariant**: the root is never the Call's own scope occurrence (`State.localScope?`), so no
+condition's home changes. -/
+theorem Carried.enterCalled (carried : Carried ctx s) (call : Occurrence) (values : List (String × Value)) (definition : DefinitionRef)
+    (businessKey : Option String) (formed : WellFormed ctx.program (s.enterCalled ctx.program call values definition businessKey).1) :
+    Carried ctx (s.enterCalled ctx.program call values definition businessKey).1 := by
+  have scopes : ∃ root : ScopeOccurrence, root.id = call.scope.child call.element (.fresh s.issuing s.issueNext) ∧ root.calledInstance.isSome = true ∧
+      (s.enterCalled ctx.program call values definition businessKey).1.scopeMap = s.scopeMap.insert (call.scope.child call.element (.fresh s.issuing s.issueNext)) root := by
+    rw [enterCalled_eq]; exact ⟨_, rfl, rfl, rfl⟩
+  have variables : ∀ over, over ≠ call.scope.child call.element (.fresh s.issuing s.issueNext) →
+      (s.enterCalled ctx.program call values definition businessKey).1.variables[over]? = s.variables[over]? := fun over apart => by
+    rw [enterCalled_eq]; dsimp only
+    rw [Std.ExtTreeMap.getElem?_insert]; exact ite_eq_right fun same => apart (Std.LawfulEqCmp.eq_of_compare same).symm
+  have rest : (s.enterCalled ctx.program call values definition businessKey).1.openItems = s.openItems ∧
+      allSignals (s.enterCalled ctx.program call values definition businessKey).1 = allSignals s ∧
+      (s.enterCalled ctx.program call values definition businessKey).1.writes = s.writes ∧
+      (s.enterCalled ctx.program call values definition businessKey).1.draft.offered = s.draft.offered ∧
+      (s.enterCalled ctx.program call values definition businessKey).1.logicalTimeMs = s.logicalTimeMs := by rw [enterCalled_eq]; exact ⟨rfl, rfl, rfl, rfl, rfl⟩
+  generalize (s.enterCalled ctx.program call values definition businessKey).1 = t at formed scopes variables rest
+  obtain ⟨root, named, called, scopes⟩ := scopes
+  obtain ⟨items, queued, writes, offered, clock⟩ := rest
+  have fresh := scopes_fresh carried.1 (parent := call.scope) (element := call.element)
+  have absent : s.scopeMap[call.scope.child call.element (.fresh s.issuing s.issueNext)]? = none := by
+    cases found : s.scopeMap[call.scope.child call.element (.fresh s.issuing s.issueNext)]? with
+    | none => rfl
+    | some entry => exact absurd (carried.1.distinct.scopesKeyed _ _ found) (fresh entry (by rw [scopes_eq]; exact mem_scopeList.mpr ⟨_, found⟩))
+  have grow : ∀ entry ∈ s.scopes, entry ∈ t.scopes := fun entry member => by
+    rw [scopes_eq, scopes]; exact (mem_scopeList_insert_at carried.1.distinct.scopesKeyed named).mpr (.inr ⟨by rw [← scopes_eq]; exact member, fresh entry member⟩)
+  have own : ∀ host, t.localScope? host = s.localScope? host := fun host => by
+    have filtered : t.scopes.filter (fun entry => entry.occurrence == some host && entry.calledInstance.isNone) =
+        s.scopes.filter (fun entry => entry.occurrence == some host && entry.calledInstance.isNone) := by
+      rw [scopes_eq, scopes_eq, ← scopeList_filter_val, ← scopeList_filter_val, scopes]
+      congr 1
+      apply Std.ExtTreeMap.ext_getElem?
+      intro key
+      simp only [Std.ExtTreeMap.getElem?_filter', Std.ExtTreeMap.getElem?_insert]
+      split
+      · rename_i same
+        rw [← Std.LawfulEqCmp.eq_of_compare same, absent]
+        have none_ : root.calledInstance.isNone = false := by cases h : root.calledInstance <;> simp_all
+        simp [Option.filter, none_]
+      · rfl
+    have read : ∀ u : State, OwnersIndexedBy u.owners u.scopeMap → u.localScope? host =
+        ((u.scopes.filter (fun entry => entry.occurrence == some host && entry.calledInstance.isNone)).head?).map (·.id) := fun u indexed => by
+      simp only [State.localScope?]
+      rw [ownedBy_eq indexed, ← List.head?_filter, List.filter_filter]
+      simp only [Bool.and_comm]
+    rw [read t formed.owners, read s carried.1.owners, filtered]
+  refine ⟨formed, carried.2.moved carried.1 formed writes offered clock (fun _ excused => excused.grows carried.1 formed grow items queued) fun item inside => ?_⟩
+  have old : item ∈ itemList s.openItems := items ▸ inside
+  refine .inr ⟨old, by unfold homeScope State.ownScope; rw [own], fun over within => ?_⟩
+  obtain ⟨entry, member, same⟩ := List.mem_map.mp (over_stands within carried.1 (home_stands carried.1 old))
+  refine ⟨?_, variables over (same ▸ fresh entry member)⟩
+  rw [← same, scopeOf?_of_mem carried.1.distinct.scopesKeyed member, scopeOf?_of_mem formed.distinct.scopesKeyed (grow entry member)]
+
 /-- An item that waits for a variable waits for nothing else. -/
 theorem conditional_alone (kind : OpenKind) : kind.view.conditional = none ∨
     kind.view.timer = none ∧ kind.view.effect = none ∧ kind.view.incident = none ∧ kind.view.userTask = none := by
@@ -5024,7 +5110,7 @@ theorem conditional_alone (kind : OpenKind) : kind.view.conditional = none ∨
   | job detail => left; unfold OpenKind.view; dsimp only; split <;> rfl
   | _ => exact .inl rfl
 
-/-- **Work's record holds with the lane's invariant, up to the five fields taken as premises**: each says less than its one caller knows. -/
+/-- **Work's record holds with the lane's invariant, up to the four fields taken as premises**: each says less than its one caller knows. -/
 theorem work_carried (formed : Laws.Work.WorkOps ctx.program (WellFormed ctx.program))
     (write : ∀ state scope writes writer, Carried ctx state → Carried ctx (state.signal (.write scope writes writer)))
     (raise : ∀ state item (owner : Occurrence) code message patch, Carried ctx state → item ∈ itemList state.openItems →
@@ -5034,10 +5120,7 @@ theorem work_carried (formed : Laws.Work.WorkOps ctx.program (WellFormed ctx.pro
           patch := patch, activation := owner.activation }))
     (bind : ∀ state locals occurrence, Carried ctx state → occurrence ∈ state.occurrences → Carried ctx (state.bindLocals occurrence.scope locals))
     (enter : ∀ state element locals occurrence, Carried ctx state → occurrence ∈ state.occurrences → occurrence.begun = true →
-      element = occurrence.element → Laws.Flow.OwnsNone state occurrence.id → Carried ctx (state.enterScope element occurrence.scope locals (some occurrence.id) true).1)
-    (enterCalled : ∀ state call variables definition businessKey, Carried ctx state → call ∈ state.occurrences → call.begun = true →
-      (∀ root ∈ state.scopes, root.calledInstance.isSome → root.occurrence ≠ some call.id) →
-      Carried ctx (state.enterCalled ctx.program call variables definition businessKey).1) :
+      element = occurrence.element → Laws.Flow.OwnsNone state occurrence.id → Carried ctx (state.enterScope element occurrence.scope locals (some occurrence.id) true).1) :
     Laws.Work.WorkOps ctx.program (Carried ctx) where
   write := write
   complete s item leave writes rule carried member kind unstarted none_ := carried.signal _ (formed.complete s item leave writes rule carried.1 member kind unstarted none_)
@@ -5104,7 +5187,8 @@ theorem work_carried (formed : Laws.Work.WorkOps ctx.program (WellFormed ctx.pro
     · rw [activate_eq, issue_eq]
     · rfl)
   enterCalled s call variables definition businessKey carried member begun role binds none_ :=
-    ⟨enterCalled s call variables definition businessKey carried member begun none_, (formed.enterCalled s call variables definition businessKey carried.1 member begun role binds none_).2⟩
+    have entered := formed.enterCalled s call variables definition businessKey carried.1 member begun role binds none_
+    ⟨carried.enterCalled call variables definition businessKey entered.1, entered.2⟩
   begin s element scope carried stands anchored := carried.signal _ (formed.begin s element scope carried.1 stands anchored)
 
 end K5bAccuracy

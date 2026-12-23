@@ -359,6 +359,17 @@ The table is the census of every site that sets `State.variables` (2026-12-23): 
 
 **The third case** (2026-12-23, found by the external review). The firing theorems first took two cases, accurate or doomed. The case of the fifth step, a called process's condition before its start has evaluated it, was missing, so their premise was false at reached states: a Call opens the starts (`Feature.Work.Call.invoke`) a unit before the called start's begin evaluates them. `Unstarted` names that begin, so no other unevaluated item passes, and `Settled`, accurate or doomed or not started, is now the one definition every theorem uses, from the begin to the commit, where nothing is queued and only accurate is left (`Settled.quiet`). Checked literally on parallel looping Calls: 4 admitted models, 3,468 orders, 205,742 sightings accurate, 20,808 not started, none outside the three cases; 14,916 of the not started ones stand beside two offered units, so the two-case form fails there. The earlier models offered one unit at most. The case has both ends: `Upkept.called` proves that what a Call opens is not started and nothing else (`openStarts_added`), and `Settled.begins` that popping a begin leaves only the conditions of its own scope occurrence to be evaluated, which `root_settles` does for an instance's start. Between the two, the lemmas for one unit carry it: evaluations (`Excused.moved`), firings, Data's writer, openings (`Upkept.added`).
 
+### The wiring, record by record
+
+A field of an operations record says what one state operation keeps. Filling a record with the lane's invariant beside `WellFormed` (`Carried`) shows which fields say less than their caller knows; each such field stays a named premise, so the list is proved complete for the record and nothing is assumed silently.
+
+| Record | Fields | Hold as they stand | Say too little |
+|---|---|---|---|
+| `FlowOps` (`flow_carried`) | 5 | 5 | none |
+| `WorkOps` (`work_carried`) | 29 | 25 | `write`: a queued write may be hidden or transient. `raise`: it takes the unoffered writes along (`State.carryUnoffered`). `bind`: any locals, though admitted ones are empty. `enter`: the scope occurrence becomes the home of what hangs on its owner, and the field does not say that nothing there is evaluated yet |
+
+Each cure has to be a fact the one caller knows of its own value; a fact about other features' producers would be a hub (form 4) and stops the design. The shared contract is changed once, after every record has been read this way.
+
 **The items' half is done as single theorems.** What is left of the lane: the raises' reading off admission, the log's half for the hooks that write, and the wiring over the hooks, which joins the single theorems into one invariant along the relation.
 
 **The searches behind this were blind.** No generated shape marks anything `asyncBefore`, and the schedule oracle's command search never runs a job.
