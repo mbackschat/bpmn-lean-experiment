@@ -8503,6 +8503,136 @@ theorem Lane.signal {next : Signal} {unit : UnitKey} {p : State} (based : base c
 
 end Lane
 
+/-! ## The end of a unit -/
+
+/-- What the end of a unit reads of the hooks beside `Lane`: no listener of an Activity's cancellation or of a process runs, since admission
+refuses them, and the hooks keep the transitions and the issuer a body started from. -/
+structure Concludes (hooks : Hooks) (hookWrites : Laws.Step.PipelineWrites) (ctx : Ctx) : Prop where
+  uncalled : ∀ occurrence s t, hooks.cancelled ctx occurrence s = .ok t → t = s
+  unheard : ∀ event root s t, hooks.processListen ctx event root s = .ok t → t = s
+  framing : Laws.Step.Framing hooks hookWrites WellFormed
+
+theorem Settled.same (settled : Settled ctx s) (items : t.openItems = s.openItems) (scopes : t.scopeMap = s.scopeMap) (owners : t.owners = s.owners)
+    (variables : t.variables = s.variables) (clock : t.logicalTimeMs = s.logicalTimeMs) (queued : ∀ signal ∈ allSignals s, signal ∈ allSignals t) :
+    Settled ctx t := fun item inside trigger condition => by
+  rcases settled item (items ▸ inside) trigger condition with accurate | ⟨key, write, waits, f, withdraw, stored, withdraws, struck⟩ | waits
+  · exact .inl (accurate.reads scopes variables owners clock)
+  · exact .inr (.inl ⟨key, write, queued _ waits, f, withdraw, items ▸ stored, withdraws, struck.congr scopes owners rfl rfl rfl⟩)
+  · exact .inr (.inr (waits.congr rfl rfl (fun root => by rw [calledRoot_same scopes]; exact root) fun _ => queued _))
+
+/-- A list no longer than one it holds part of holds all of it. -/
+theorem fewer_all {α : Type} {after before : List α} (fewer : Laws.State.Fewer after before) (long : before.length ≤ after.length) :
+    ∀ x ∈ before, x ∈ after := by
+  obtain ⟨kept, perm, sub⟩ := fewer
+  have same := sub.eq_of_length_le (by rw [← perm.length_eq]; exact long)
+  exact fun x inside => perm.mem_iff.mpr (same ▸ inside)
+
+/-- A conclusion's notices change nothing where no listener runs. -/
+theorem Concludes.notified {hooks : Hooks} {hookWrites : Laws.Step.PipelineWrites} (ends : Concludes hooks hookWrites ctx) {folded : State}
+    (notified : Laws.Step.Notified hooks ctx s folded) : folded = s :=
+  Laws.Step.notified_keeps (P := fun t => t = s) (fun _ _ _ same ran => (ends.uncalled _ _ _ ran).trans same)
+    (fun _ _ _ same ran => (ends.unheard _ _ _ _ ran).trans same) rfl notified
+
+/-- **A unit's end leaves every condition accurate or excused**: it offers every write no stage offered, so what an item was owed it reads. -/
+theorem Concludes.settles {hooks : Hooks} {hookWrites : Laws.Step.PipelineWrites} (ends : Concludes hooks hookWrites ctx)
+    (written : hooks.written = offerWrites) (edge : ctx.program.options.conditionalRetrigger = .edge) {unit : UnitKey} {cause : Cause}
+    {element : Option ElementId} {owner : ScopeOccurrenceId} {mid after : State}
+    (framed : Laws.Step.Framed WellFormed { s with issuing := unit, issueNext := 0 } ctx.program mid) (formed : WellFormed ctx.program s)
+    (unrun : s.transitions.contains unit = false) (unseeded : unit ≠ .ofRoot .seed)
+    (kept : Upkept ctx (fun _ => False) (Excused ctx) mid) (ran : Step.conclude hooks ctx unit cause element owner mid = .ok after) : Settled ctx after := by
+  obtain ⟨-, folded, wrote, grouped, notified, offers, rfl, -, -, signals, -⟩ :=
+    Laws.Step.conclude_grows ends.framing framed formed.queues unrun unseeded ran
+  obtain rfl := ends.notified notified
+  obtain ⟨offered, offering, rfl⟩ := offers
+  have fresh : folded.transitions.contains unit = false := by rw [framed.2.1.1]; exact unrun
+  have formedJ := ends.framing.phases.journal _ folded unit (folded.draft.transition cause element owner) framed.1
+    (Laws.State.getElem?_of_contains fresh) (Laws.State.transition_started ..) (Laws.State.transition_ended ..)
+  rw [written] at offering
+  have settled : Settled ctx offered := by
+    have moves : Rekinds { folded with transitions := folded.transitions.insert unit (folded.draft.transition cause element owner), offerRounds := folded.offerCounted unit, draft := {}, writes := [] } offered := by
+      have ran := offering
+      unfold offerWrites at ran
+      obtain ⟨⟨_, _⟩, beside, ran⟩ := Laws.ok_bind ran
+      cases ran
+      exact (offerBeside_settles edge (skip := fun _ => false) (fun _ _ => rfl) _ formedJ beside).2.1
+    exact (written_settles (journalled := { folded with transitions := folded.transitions.insert unit (folded.draft.transition cause element owner), offerRounds := folded.offerCounted unit, draft := {}, writes := [] })
+      edge kept ⟨rfl, rfl, rfl, rfl, rfl, fun _ _ => rfl⟩ rfl formedJ offering (fun item kind doom => Excused.moved moves
+      (doom.imp (fun ⟨key, write, waits, f, withdraw, stored, withdraws, struck⟩ => ⟨key, write, waits, f, withdraw, stored, withdraws, struck.congr rfl rfl rfl rfl rfl⟩)
+        fun waits => waits.congr rfl rfl (fun root => by rw [calledRoot_same rfl]; exact root) fun _ => id) kind)).2
+  have queued : Settled ctx (Step.queueReleases ctx folded.writes offered) := by
+    rw [Laws.Step.queueReleases_eq]
+    exact settled.same rfl rfl rfl rfl rfl fun signal inside => by
+      rw [allSignals_append]; exact List.mem_append_left _ inside
+  have empty := (Laws.State.queueBatch_unbatched (Step.queueReleases ctx folded.writes offered) unit grouped).1
+  have long : (allSignals (Step.queueReleases ctx folded.writes offered)).length ≤ (allSignals ((Step.queueReleases ctx folded.writes offered).queueBatch unit grouped)).length := by
+    rw [allSignals, allSignals, List.length_append, List.length_append, empty, List.length_nil, List.length_map, List.length_map,
+      Std.ExtTreeMap.length_toList, Std.ExtTreeMap.length_toList]
+    exact Nat.le_of_eq signals.symm
+  have all := fewer_all (Laws.State.allSignals_queueBatch _ unit grouped) long
+  refine (queued.same (t := (Step.queueReleases ctx folded.writes offered).queueBatch unit grouped) ?_ ?_ ?_ ?_ ?_ all).same rfl rfl rfl rfl rfl fun _ inside => inside
+  all_goals rw [Laws.State.queueBatch_grouped_eq]
+
+section Unit
+
+variable {base : Program → State → Prop} {pick : Laws.Step.Pick} {hooks : Hooks} {hookWrites : Laws.Step.PipelineWrites}
+  {work : Feature.Work.WorkHooks} {subscriptions : SubscriptionsHooks} {propagation : Feature.Propagation.PropagationHooks}
+  {settledAt : State → OccurrenceId → Prop} (lane : Lane ctx base pick hooks hookWrites work subscriptions propagation settledAt)
+
+include lane
+
+/-- **The sole completion a unit queued, run within it** (`Step.absorb`). -/
+theorem Lane.absorbs {before : Nat} {u v : State} (based : base ctx.program u) (kept : Upkept ctx (fun _ => False) (Excused ctx) u)
+    (bare : ∀ id leave writes rule, Signal.complete id leave writes rule ∈ allSignals u →
+      ∀ item ∈ itemList u.openItems, item.id.occurrence = id → withdrawal ctx item = none)
+    (ran : Step.absorb hooks ctx before u = .ok v) : Upkept ctx (fun _ => False) (Excused ctx) v := by
+  rcases Laws.Step.absorb_ok ran with rfl | ⟨id, leave, writes, rule, sole, completed⟩
+  · exact kept
+  have head : Signal.complete id leave writes rule ∈ allSignals u :=
+    List.mem_append_right _ (List.mem_of_mem_drop (i := before) (sole ▸ List.mem_singleton_self _))
+  have fewer := Laws.State.allSignals_batch (s := u) (List.take_sublist before u.batchSignals)
+  have still : ∀ signal ∈ allSignals u, signal = .complete id leave writes rule ∨ signal ∈ allSignals { u with batchSignals := u.batchSignals.take before } := by
+    intro signal inside
+    rcases List.mem_append.mp inside with keyed | batch
+    · exact .inr (List.mem_append_left _ keyed)
+    · rw [← List.take_append_drop before u.batchSignals, sole] at batch
+      rcases List.mem_append.mp batch with early | late
+      · exact .inr (List.mem_append_right _ early)
+      · exact .inl (List.mem_singleton.mp late)
+  have dropped : Upkept ctx (fun _ => False) (Excused ctx) { u with batchSignals := u.batchSignals.take before } := by
+    refine ⟨kept.1, fun item inside trigger condition => ?_⟩
+    rcases kept.2 item inside trigger condition with accurate | ⟨write, waits, to⟩ | awaited | ⟨key, write, queued, f, withdraw, stored, withdraws, struck⟩ | ⟨at_, root, other, queued, lies⟩
+    · exact .inl (accurate.reads rfl rfl rfl rfl)
+    · exact .inr (.inl ⟨write, waits, (offer_congr (s := u) (t := { u with batchSignals := u.batchSignals.take before }) rfl rfl write item).trans to⟩)
+    · cases awaited
+    · exact .inr (.inr (.inr (.inl ⟨key, write, (still _ queued).resolve_left nofun, f, withdraw, stored, withdraws, struck.congr rfl rfl rfl rfl rfl⟩)))
+    · exact .inr (.inr (.inr (.inr ⟨at_, by rw [calledRoot_same rfl]; exact root, other, (still _ queued).resolve_left nofun, lies⟩)))
+  have free := lane.phases.completeQueued _ _ _ _ _ _ based head
+  refine complete_upkept lane.implies lane.phases lane.pipes lane.contract lane.pipeline lane.admits.edge lane.admits.plain dropped
+    (lane.phases.dequeue _ _ _ based (Laws.Step.unqueues_take sole)) ?_ free.2 ?_ (.inl ⟨u, based, ⟨_, _, _, head⟩, _, _, rfl⟩) (bare _ _ _ _ head)
+    (.inl rfl) lane.continues completed
+  · exact fun request queued => free.1 request (Laws.State.Queued.shrink (before := u) (after := { u with batchSignals := u.batchSignals.take before }) fewer
+      (fun _ inside => inside) queued)
+  · exact fun occurrence member named => ⟨u, based, fun _ _ kept => kept, fun _ kept => kept,
+      .inl ⟨⟨occurrence, member, rfl, rfl, rfl, rfl⟩, fun selected same flow inside => .inr ⟨selected, _, _, inside, by rw [named, ← same]; exact head⟩⟩⟩
+
+/-- **One micro-step, whatever its body**: where the body keeps `base`, the frame and the conditions, its end leaves every condition accurate or
+excused. -/
+theorem Lane.unit (ends : Concludes hooks hookWrites ctx) (pipeline : Laws.Step.PipelineKeeps hooks base)
+    (bared : ∀ u, base ctx.program u → ∀ id leave writes rule, Signal.complete id leave writes rule ∈ allSignals u →
+      ∀ item ∈ itemList u.openItems, item.id.occurrence = id → withdrawal ctx item = none)
+    {unit : UnitKey} {cause : Cause} {element : Option ElementId} {owner : ScopeOccurrenceId} {body : State → Outcome} {after : State}
+    (formed : WellFormed ctx.program s)
+    (byBody : ∀ next, body { s with issuing := unit, issueNext := 0 } = .ok next → base ctx.program next ∧
+      Laws.Step.Framed WellFormed { s with issuing := unit, issueNext := 0 } ctx.program next ∧ Upkept ctx (fun _ => False) (Excused ctx) next)
+    (ran : Step.microStep hooks ctx unit cause element owner body s = .ok after) : Settled ctx after := by
+  obtain ⟨unrun, unseeded, next, mid, ran, absorbed, concluded⟩ := Laws.Step.microStep_ok ran
+  obtain ⟨based, framed, kept⟩ := byBody _ ran
+  exact ends.settles lane.signals.written lane.admits.edge
+    (Laws.Step.absorb_keeps (ends.framing.body _) (ends.framing.pipeline _) framed absorbed) formed unrun unseeded
+    (lane.absorbs based kept (bared _ based) absorbed) concluded
+
+end Unit
+
 end K5bAccuracy
 
 #print axioms K5bAccuracy.offer_accurate
@@ -8682,3 +8812,7 @@ end K5bAccuracy
 #print axioms K5bAccuracy.Lane.completes
 #print axioms K5bAccuracy.Lane.occurs
 #print axioms K5bAccuracy.Lane.signal
+#print axioms K5bAccuracy.fewer_all
+#print axioms K5bAccuracy.Concludes.settles
+#print axioms K5bAccuracy.Lane.absorbs
+#print axioms K5bAccuracy.Lane.unit
