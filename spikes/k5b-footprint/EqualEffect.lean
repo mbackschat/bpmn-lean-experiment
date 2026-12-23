@@ -30,13 +30,23 @@ inductive HangsOn (program : Program) (item : OpenItem) : ElementId → Prop whe
   | start {id : ElementId} {element : Element} : item.site = .start → program.element? item.element = some element →
       (∃ scope parent, element.header.parent = some scope ∧ program.element? scope = some parent ∧ parent.header.parent = some id) → HangsOn program item id
 
+/-- The element a unit that acts on the standing `item` names it by: as `HangsOn`, but an arm's own catch Event, which the law
+lets its visit anchor at (`Laws.Flow.Anchors`). That the arm's gateway waits on its arms, and that a flow leads there, only the
+unit that opens the arm knows; no law of the state says it. -/
+inductive UsedAt (program : Program) (item : OpenItem) : ElementId → Prop where
+  | wait : item.site = .wait → UsedAt program item item.element
+  | boundary {host : OccurrenceId} : item.site = .boundary host → UsedAt program item host.element
+  | arm {gateway : OccurrenceId} : item.site = .arm gateway → UsedAt program item item.element
+  | start {id : ElementId} {element : Element} : item.site = .start → program.element? item.element = some element →
+      (∃ scope parent, element.header.parent = some scope ∧ program.element? scope = some parent ∧ parent.header.parent = some id) → UsedAt program item id
+
 /-- `item` waits for what the text of its element names: a Signal's item is opened by a subscription that hears the Signal
-of its address and hangs where that subscription's visit anchors. Each unit that opens an item owes it of that item. -/
-def Addressed (program : Program) (item : OpenItem) : Prop :=
+of its address and anchors where `at_` names the item. Each unit that opens an item owes it of that item where it hangs. -/
+def Addressed (at_ : Program → OpenItem → ElementId → Prop) (program : Program) (item : OpenItem) : Prop :=
   ∀ detail, item.kind.view.signal = some detail → ∃ visit signal,
     Laws.Flow.ProgramCatching program (fun subscription => (triggerView subscription.trigger).signal = some signal) visit ∧
       (program.options.signalNames = .identifier → signal.signalRef.map SignalAddress.qualified = some detail.address) ∧
-      ∀ id, HangsOn program item id → Laws.Flow.Anchors program visit id
+      ∀ id, at_ program item id → Laws.Flow.Anchors program visit id
 
 /-- The element `entry` is an occurrence of is a Scope or an Activity, as every scope occurrence below a process is. -/
 def Interior (program : Program) (entry : ScopeOccurrence) : Prop :=
@@ -47,8 +57,8 @@ def Reaches (program : Program) (s : State) (effect : Effect) (base : ScopeOccur
   ∃ entry removed, s.scopeMap[base]? = some entry ∧ Interior program entry ∧ effect.removes removed ∧
     ∀ place : Place, place.scope ∈ s.scopeMap → Above place.scope base → entry.element ≠ some place.element → removed place
 
-/-- Each subscription hangs on one element. -/
-theorem HangsOn.unique {program : Program} {item : OpenItem} {a b : ElementId} (one : HangsOn program item a) (two : HangsOn program item b) : a = b := by
+/-- Each standing subscription is used at one element. -/
+theorem UsedAt.unique {program : Program} {item : OpenItem} {a b : ElementId} (one : UsedAt program item a) (two : UsedAt program item b) : a = b := by
   cases one with
   | wait site => cases two <;> simp_all
   | boundary site => cases two <;> simp_all
@@ -66,21 +76,21 @@ waits for it alone and runs nothing. -/
 structure Takes (program : Program) (s : State) (effect : Effect) (item : OpenItem) (occurrence : Occurrence) : Prop where
   stands : s.openItems[item.id]? = some item
   record : s.occurrenceMap[item.id.occurrence]? = some occurrence
-  addressed : Addressed program item
-  hangs : ∃ id, HangsOn program item id ∧ effect.uses { thing := .subscriptions id, takes := true }
+  addressed : Addressed UsedAt program item
+  hangs : ∃ id, UsedAt program item id ∧ effect.uses { thing := .subscriptions id, takes := true }
   alone : ∀ (key : ItemKey) other, s.openItems[key]? = some other → key.occurrence = item.id.occurrence → key = item.id
   unowning : ∀ (x : ScopeOccurrenceId) (entry : ScopeOccurrence), s.scopeMap[x]? = some entry → entry.occurrence ≠ some item.id.occurrence
   placed : ∃ place, effect.places place ∧ place.scope = item.id.occurrence.scope
   /-- What hangs on that occurrence ends with it. -/
   attended : ∀ (key : ItemKey) other, s.openItems[key]? = some other → other.attachedTo = some item.id.occurrence →
-    ∃ id, HangsOn program other id ∧ effect.uses { thing := .subscriptions id, takes := true }
+    ∃ id, UsedAt program other id ∧ effect.uses { thing := .subscriptions id, takes := true }
 
 /-- The unit's writes wake the open `item`: they write a name its condition reads (`names`, by the element whose condition it
 is), so the unit evaluates the whole condition and uses the item, where it hangs on an element, in a way names order. An effect
 says of a name the condition reads that it is read at every scope: admission compares names alone. -/
 structure Wakened (names : ElementId → String → Prop) (program : Program) (s : State) (effect : Effect) (item : OpenItem) : Prop where
   stands : s.openItems[item.id]? = some item
-  hangs : ∀ id, HangsOn program item id → ∃ takes, effect.uses { thing := .subscriptions id, takes, named := true }
+  hangs : ∀ id, UsedAt program item id → ∃ takes, effect.uses { thing := .subscriptions id, takes, named := true }
   reads : ∀ name, names item.element name → ∀ scope, effect.reads (scope, name)
   written : ∃ name scope, names item.element name ∧ effect.writes (scope, name)
 
@@ -95,8 +105,8 @@ inductive Around (names : ElementId → String → Prop) (s : State) (item : Ope
   | item : Around names s item (.item item.id)
   | record : Around names s item (.record item.id.occurrence)
   | owners : Around names s item (.owners (item.attachedTo.getD item.id.occurrence))
-  | scope {y : ScopeOccurrenceId} : y ∈ s.scopeMap → Above item.id.occurrence.scope y ∨ y.parent? = some item.id.occurrence.scope → Around names s item (.scope y)
-  | binding {y : ScopeOccurrenceId} {name} : y ∈ s.scopeMap → Above item.id.occurrence.scope y ∨ y.parent? = some item.id.occurrence.scope →
+  | scope {base y : ScopeOccurrenceId} : base ∈ s.scopeMap → Above base y → Above item.id.occurrence.scope y ∨ y.parent? = some item.id.occurrence.scope → Around names s item (.scope y)
+  | binding {base y : ScopeOccurrenceId} {name} : base ∈ s.scopeMap → Above base y → Above item.id.occurrence.scope y ∨ y.parent? = some item.id.occurrence.scope →
       names item.element name → Around names s item (.binding y name)
 
 /-- What the occurrence that waits for `item` holds. -/
@@ -118,7 +128,7 @@ removes the work of. -/
 inductive Wrote (names : ElementId → String → Prop) (program : Program) (unit : UnitKey) (s : State) (effect : Effect) : Cell → Prop where
   | own {c} : Owns unit c → Wrote names program unit s effect c
   | binding {base scope name} : base ∈ s.scopeMap → Above base scope → effect.writes (scope, name) → Wrote names program unit s effect (.binding scope name)
-  | opened {item : OpenItem} {p} : Of unit item.id.occurrence.ordinal → Addressed program item → (∃ id, HangsOn program item id ∧ effect.opens (.subscriptions id)) →
+  | opened {item : OpenItem} {p} : Of unit item.id.occurrence.ordinal → Addressed HangsOn program item → (∃ id, HangsOn program item id ∧ effect.opens (.subscriptions id)) →
       (∀ name, names item.element name → ∀ scope, effect.reads (scope, name)) → p item = true → Wrote names program unit s effect (.itemsWhere p)
   | taken {item occurrence c} : Takes program s effect item occurrence → ¬ c.Scan → Held s item occurrence c → Wrote names program unit s effect c
   | closed {item occurrence p} : Takes program s effect item occurrence → p item = true → Wrote names program unit s effect (.itemsWhere p)
@@ -140,8 +150,8 @@ inductive Read (names : ElementId → String → Prop) (program : Program) (unit
   | handledError {place : Place} : effect.places place → place.scope ∈ s.scopeMap → Read names program unit s effect .handledError
   | placed {place : Place} {c} : effect.places place → place.scope ∈ s.scopeMap → Placed s place.scope c → Read names program unit s effect c
   | binding {base scope name} : base ∈ s.scopeMap → Above base scope → effect.reads (scope, name) → Read names program unit s effect (.binding scope name)
-  | scanned {p} : (∀ item, p item = true → item.kind.view.conditional = none) → (∀ item, p item = true → Addressed program item → ∀ id, HangsOn program item id →
-      ∃ used, effect.uses used ∧ used.thing = .subscriptions id ∧ used.named = false) → Read names program unit s effect (.itemsWhere p)
+  | scanned {p} : (∀ item, p item = true → item.kind.view.conditional = none) →
+      (∀ at_, at_ = HangsOn ∨ at_ = UsedAt → ∀ item, p item = true → Addressed at_ program item → ∀ id, at_ program item id → ∃ used, effect.uses used ∧ used.thing = .subscriptions id ∧ used.named = false) → Read names program unit s effect (.itemsWhere p)
   /-- A scan of the items a write wakes: whatever it meets reads a name the unit writes. -/
   | wakened {p} : (∀ item, p item = true → ∃ name scope, names item.element name ∧ effect.writes (scope, name)) →
       (∀ (key : ItemKey) item, s.openItems[key]? = some item → p item = true → Wakened names program s effect item) → Read names program unit s effect (.itemsWhere p)
@@ -445,8 +455,8 @@ theorem around_unowned {names : ElementId → String → Prop} {program : Progra
       cases tabled
   | record => cases owned with | record own => obtain ⟨_, found⟩ := waits_at formed stands; exact record_untabled formed untabled found own
   | owners => cases owned with | owners own => obtain ⟨_, found, _⟩ := home_stands_at formed stands; exact record_untabled formed untabled found own
-  | scope there _ => cases owned with | scope own => exact above_untabled formed untabled there (List.suffix_refl _) own
-  | binding there _ _ => cases owned with | binding _ own => exact above_untabled formed untabled there (List.suffix_refl _) own
+  | scope there above _ => cases owned with | scope own => exact above_untabled formed untabled there above own
+  | binding there above _ _ => cases owned with | binding _ own => exact above_untabled formed untabled there above own
 
 theorem around_item {names : ElementId → String → Prop} {s : State} {item : OpenItem} {key : ItemKey} (around : Around names s item (.item key)) : key = item.id := by
   generalize same : Cell.item key = c at around
@@ -472,8 +482,8 @@ theorem clears_around {names : ElementId → String → Prop} {program : Program
   | owners =>
     obtain ⟨_, _, same⟩ := home_stands_at formed stands
     cases clears with | owners inside found named => exact same ▸ parent_above inside (owned_parent formed found named)
-  | scope _ lies => cases clears with | scope inside _ => exact lies.elim (fun above => (above_of_below inside).trans above) (parent_above inside)
-  | binding _ lies _ => cases clears with | binding _ inside _ => exact lies.elim (fun above => (above_of_below inside).trans above) (parent_above inside)
+  | scope _ _ lies => cases clears with | scope inside _ => exact lies.elim (fun above => (above_of_below inside).trans above) (parent_above inside)
+  | binding _ _ lies _ => cases clears with | binding _ inside _ => exact lies.elim (fun above => (above_of_below inside).trans above) (parent_above inside)
 
 /-- **One unit ends what the other's writes wake**: the two use one subscription and one takes it. -/
 theorem held_around {program : Program} {s : State} {names : ElementId → String → Prop} {taker waker : Effect} {item woken : OpenItem} {occurrence : Occurrence}
@@ -636,7 +646,7 @@ theorem wrote_unread {program : Program} {s : State} (formed : WellFormed progra
     | placed _ _ placed => cases placed
     | binding _ _ reads => exact footprint _ ⟨writes, reads⟩
     | held _ held => cases held
-    | woken wakes around => cases around with | binding _ _ named => exact footprint _ ⟨writes, wakes.reads _ named _⟩
+    | woken wakes around => cases around with | binding _ _ _ named => exact footprint _ ⟨writes, wakes.reads _ named _⟩
     | removing reaches ends _ _ _ clears =>
       have beside := besideU ⟨_, reaches⟩
       rcases beside.named _ _ (.inr writes) with ⟨place, places, lies⟩ | ⟨item, wakes, around⟩
@@ -650,7 +660,7 @@ theorem wrote_unread {program : Program} {s : State} (formed : WellFormed progra
     | own owned' => cases owned'
     | placed _ _ placed => cases placed
     | scanned _ covers =>
-      obtain ⟨used, uses, thing, unnamed⟩ := covers _ hit addressed id hangs
+      obtain ⟨used, uses, thing, unnamed⟩ := covers _ (.inl rfl) _ hit addressed id hangs
       exact handling used uses (.inr ⟨unnamed, .inl (thing ▸ opens)⟩)
     | wakened meets _ =>
       obtain ⟨name, scope, reads, writes⟩ := meets _ hit
@@ -687,7 +697,7 @@ theorem wrote_unread {program : Program} {s : State} (formed : WellFormed progra
     | woken _ around => cases around
     | scanned _ covers =>
       obtain ⟨id, hangs, taken⟩ := takes.hangs
-      obtain ⟨used, uses, thing, _⟩ := covers _ hit takes.addressed id hangs
+      obtain ⟨used, uses, thing, _⟩ := covers _ (.inr rfl) _ hit takes.addressed id hangs
       exact handling used uses (.inl ⟨_, taken, thing.symm, .inl rfl⟩)
     | held takes' held =>
       have one := takes'.alone _ _ takes.stands (held_scan held hit)
