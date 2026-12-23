@@ -910,7 +910,7 @@ theorem callsFormed_frame (program : Program) : FrameAlongside program (CallsFor
   .derive callsFormedReads
     (fun _ _ agree held => held.same (agree .scopeMap (by decide +kernel))
       (fun _ member => (show _ = _ from agree .occurrences (by decide +kernel)) ▸ member) (agree .instanceId (by decide +kernel)))
-    (enterScope := .given fun _ element parent locals owner formed _ _ _ held => held.entered formed element parent locals owner)
+    (enterScope := .given fun _ element parent locals owner formed _ _ _ _ held => held.entered formed element parent locals owner)
     (reserve := .given fun _ element _ formed stands _ _ held => held.reserved formed element stands.mem)
     (leaveScope := .given fun _ _ _ formed present _ held => held.left formed (Laws.State.leaveScope_left formed present))
     (clearInside := .given fun _ _ _ keep formed present kept held =>
@@ -941,8 +941,8 @@ theorem callsFormed_occursAlongside (program : Program) : OccursAlongside progra
   throwCompensate _ _ _ _ _ _ _ _ _ _ held := held.signal _
   errorCompensate _ _ _ _ _ _ _ _ held := held.signal _
   raise _ _ _ _ _ held := held.signal _
-  enterCalled _ _ variables definition businessKey formed member _ role binds unowned held :=
-    held.enterCalled formed member role binds.activity unowned variables definition businessKey
+  enterCalled _ _ variables definition businessKey formed member _ role binds framed held :=
+    held.enterCalled formed member role binds.activity framed.uncalled variables definition businessKey
 
 /-- `Step`'s own phases keep the lane invariant; cancelling is `Proofs.Frame.FrameAlongside.cancelOccurrence`. -/
 theorem callsFormed_stepAlongside (program : Program) : StepAlongside program (CallsFormed program) where

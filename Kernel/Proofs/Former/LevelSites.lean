@@ -178,7 +178,7 @@ theorem instance_stands (refs : ReferencesLevelled program) (formed : WellFormed
     (into : continuation.body?.isSome = true) : LiesAt program s continuation run.element scope := by
   intro entry inside named
   obtain ⟨linked, own, uncalled⟩ := (formed.settled.placed run held scope active).2 entry inside named
-  refine .inr ⟨into, (lane.runs run held).1, ⟨own, by rw [uncalled]; rfl⟩, ?_⟩
+  refine .inr ⟨into, (lane.runs run held).1, ⟨own, by rw [uncalled.1]; rfl⟩, ?_⟩
   obtain ⟨holder, standing, at_⟩ := List.mem_map.mp (parent_present formed inside linked)
   have interior := (lane.runs run held).2 holder standing at_
   obtain ⟨element, same, split⟩ := lane.split entry inside holder standing (at_ ▸ linked)

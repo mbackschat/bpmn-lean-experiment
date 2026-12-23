@@ -107,13 +107,14 @@ theorem workOps_alongside {program : Program} (side : FrameAlongside program rel
     ⟨ops.completeBegun s occurrence leave writes rule holds.1 member begun unnamed, side.signal holds.2 _ (unplacing := Laws.Step.placing_complete unnamed)⟩
   housed s occurrence holds member := ops.housed s occurrence holds.1 member
   recordWrites s facts holds := ⟨ops.recordWrites s facts holds.1, side.recordWrites facts holds.2⟩
-  hold s held holds member := ⟨ops.hold s held holds.1 member, side.hold holds.2 held⟩
+  hold s held holds member begun := ⟨ops.hold s held holds.1 member begun, side.hold holds.2 held⟩
   bind s locals occurrence holds member :=
     ⟨ops.bind s locals occurrence holds.1 member, by rw [Laws.State.bindLocals_eq]; exact side.frame s _ .same holds.2⟩
-  enter s element locals occurrence holds member begun named unowned :=
-    have entered := ops.enter s element locals occurrence holds.1 member begun named unowned
+  enter s element locals occurrence holds member begun named unscoped unowned :=
+    have entered := ops.enter s element locals occurrence holds.1 member begun named unscoped unowned
     ⟨⟨entered.1, side.enterScope s _ _ _ _ holds.1 (holds.1.owned.occurrenceScopes _ member)
-      (named ▸ Laws.Flow.Anchored.occurrence member) (.inl ⟨occurrence, member, rfl, begun, named.symm, rfl, unowned⟩) holds.2⟩,
+      (named ▸ Laws.Flow.Anchored.occurrence member) (.inl ⟨occurrence, member, rfl, begun, named.symm, rfl, unowned⟩)
+      (fun _ => unscoped) holds.2⟩,
       entered.2⟩
   openUserTask s detail occurrence holds member begun unstarted role activity :=
     have opened := ops.openUserTask s detail occurrence holds.1 member begun unstarted role activity
@@ -269,7 +270,7 @@ theorem multiInstanceOps_alongside {program : Program} (side : Alongside program
   recordWrites s facts holds :=
     have recorded := ops.recordWrites s facts holds.1
     ⟨⟨recorded.1, side.recordWrites facts holds.2⟩, recorded.2⟩
-  hold s held holds member := ⟨ops.hold s held holds.1 member, side.hold holds.2 held⟩
+  hold s held holds member begun := ⟨ops.hold s held holds.1 member begun, side.hold holds.2 held⟩
   stage s element scope body dueMs priority holds stands unslotted settled looping anchored :=
     have staged := ops.stage s element scope body dueMs priority holds.1 stands unslotted settled looping
       (anchored.mono fun _ held => held.1)
@@ -301,7 +302,7 @@ theorem multiInstanceOps_alongside {program : Program} (side : Alongside program
       ⟨entry, frame ▸ inside, named⟩ anchored set)
   enter s element parent locals owner holds stands source anchored :=
     have entered := ops.enter s element parent locals owner holds.1 stands source (anchored.mono fun _ => And.left)
-    ⟨⟨entered.1, side.enterScope s element parent locals owner holds.1 stands anchored source holds.2⟩, entered.2⟩
+    ⟨⟨entered.1, side.enterScope s element parent locals owner holds.1 stands anchored source nofun holds.2⟩, entered.2⟩
   bind s scope locals holds stands counters :=
     have bound := ops.bind s scope locals holds.1 stands counters
     ⟨⟨bound.1, by rw [Laws.State.bindLocals_eq]; exact side.frame s _ .same holds.2⟩, bound.2⟩
@@ -333,7 +334,7 @@ theorem scopesOps_alongside {program : Program} (side : FrameAlongside program r
     (ops : Laws.Scopes.ScopesOps program (WellFormed program)) :
     Laws.Scopes.ScopesOps program fun s => WellFormed program s ∧ rel s where
   recordWrites s facts holds := ⟨ops.recordWrites s facts holds.1, side.recordWrites facts holds.2⟩
-  hold s held holds member := ⟨ops.hold s held holds.1 member, side.hold holds.2 held⟩
+  hold s held holds member begun := ⟨ops.hold s held holds.1 member begun, side.hold holds.2 held⟩
   cancel s id holds := ⟨ops.cancel s id holds.1, side.signal holds.2 _⟩
   owner s scope occurrence holds member owned link := ops.owner s scope occurrence holds.1 member owned link
   complete s occurrence leave writes rule holds member begun unnamed :=
@@ -354,7 +355,7 @@ theorem scopesOps_alongside {program : Program} (side : FrameAlongside program r
   enter s element locals occurrence inner holds member begun named unowned ready :=
     have entered := ops.enter s element locals occurrence inner holds.1 member begun named unowned ready
     ⟨⟨entered.1, side.enterScope s _ _ _ _ holds.1 (holds.1.owned.occurrenceScopes _ member)
-      (named ▸ Laws.Flow.Anchored.occurrence member) (.inl ⟨occurrence, member, rfl, begun, named.symm, rfl, unowned⟩) holds.2⟩,
+      (named ▸ Laws.Flow.Anchored.occurrence member) (.inl ⟨occurrence, member, rfl, begun, named.symm, rfl, unowned⟩) nofun holds.2⟩,
       entered.2⟩
   begin s request holds stands inner flows owned nodup admitted anchored :=
     ⟨ops.begin s request holds.1 stands inner flows owned nodup admitted (anchored.mono fun _ => And.left),
@@ -469,7 +470,7 @@ theorem runsOps_alongside {program : Program} (side : StoresAlongside program re
   enter s element parent locals holds stands anchor :=
     have entered := ops.enter s element parent locals holds.1 stands anchor
     ⟨⟨entered.1, side.enterScope s element parent locals none holds.1 stands
-      ⟨element, .inl rfl, .inl (.inr (.inr (.inr (.inr (.inr anchor)))))⟩ (.inr ⟨rfl, .inr (.inr anchor)⟩) holds.2⟩, entered.2⟩
+      ⟨element, .inl rfl, .inl (.inr (.inr (.inr (.inr (.inr anchor)))))⟩ (.inr ⟨rfl, .inr (.inr anchor)⟩) nofun holds.2⟩, entered.2⟩
   recordWrites s facts holds :=
     have recorded := ops.recordWrites s facts holds.1
     ⟨⟨recorded.1, side.recordWrites facts holds.2⟩, recorded.2⟩
@@ -1023,7 +1024,7 @@ theorem endsKept_alongside (b : State) (x : Option (OccurrenceId × OccurrenceKe
   signalBegin s _ _ _ _ kept := by
     rw [Laws.State.signal_eq]
     exact kept.unmoved rfl rfl ⟨rfl, rfl⟩ (.refl _) (.refl _)
-  enterScope s element parent locals owner formed stands _ _ kept :=
+  enterScope s element parent locals owner formed stands _ _ _ kept :=
     kept.step formed (Laws.Step.enterScope_frame formed element stands locals owner)
   reserve _ element _ formed stands _ _ kept := kept.step formed (Laws.Step.reserve_frame formed element stands.mem)
   leaveScope le _ _ formed present _ kept := kept.step formed (Laws.Step.leaveScope_frame formed present)

@@ -100,11 +100,12 @@ theorem Leveling.defer (refs : ReferencesLevelled program) (formed : WellFormed 
 theorem Leveling.enterScope {frame : Bool} (refs : ReferencesLevelled program) (formed : WellFormed program s)
     {element : ElementId} {parent : ScopeOccurrenceId} (locals : List (String × Value)) {owner : Option OccurrenceId}
     (stands : parent ∈ scopeIds s) (anchored : Laws.Flow.Anchored (Leveled program) program s element parent)
-    (source : Laws.Flow.EntrySource s element parent owner) (held : Leveling program s) :
+    (source : Laws.Flow.EntrySource s element parent owner)
+    (unscoped : frame = true → (program.element? element).bind (·.scope?) = none) (held : Leveling program s) :
     Leveling program (s.enterScope element parent locals owner frame).1 :=
   ⟨by rw [Laws.State.enterScope_eq]; exact held.1,
     (placedAlongside program).enterScope s element parent locals owner formed stands
-      (anchored.mono fun _ => Leveled.placing) source (fun _ => held.2.1) refs.placed,
+      (anchored.mono fun _ => Leveled.placing) source unscoped (fun _ => held.2.1) refs.placed,
     held.2.2.enteredScope formed held.2.1 held.1 stands source locals⟩
 
 /-- `OccursAlongside.enterCalled`. -/
@@ -112,10 +113,10 @@ theorem Leveling.enterCalled (refs : ReferencesLevelled program) (formed : WellF
     (variables : List (String × Value)) {definition : DefinitionRef} (businessKey : Option String)
     (member : call ∈ s.occurrences) (begun : call.begun = true) (role : call.role = .element)
     (binds : Laws.IL.BindsProcess program call.element definition)
-    (first : ∀ root ∈ s.scopes, root.calledInstance.isSome → root.occurrence ≠ some call.id) (held : Leveling program s) :
+    (framed : Laws.Flow.OwnsFrame s call.id) (held : Leveling program s) :
     Leveling program (s.enterCalled program call variables definition businessKey).1 :=
   ⟨by rw [Laws.State.enterCalled_eq]; exact held.1,
-    (placedOccursAlongside program).enterCalled s call variables definition businessKey formed member begun role binds first
+    (placedOccursAlongside program).enterCalled s call variables definition businessKey formed member begun role binds framed
       (fun _ => held.2.1) refs.placed,
     held.2.2.enteredCalled formed held.2.1 program member variables definition businessKey⟩
 

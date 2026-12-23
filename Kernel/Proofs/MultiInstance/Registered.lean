@@ -88,7 +88,7 @@ theorem enterBody_placed {program : Program} {occurrence : Occurrence} {state : 
           iterations := Iteration.slotsOf (List.replicate count .waiting) } := by
   have entered := (runsFramed_frameAlongside program).enterScope (frame := false) state element occurrence.scope []
     (some occurrence.id) formed (formed.owned.occurrenceScopes occurrence member)
-    (named ▸ Laws.Flow.Anchored.occurrence member) (.inl ⟨occurrence, member, rfl, begun, named, rfl, unowned⟩) framed
+    (named ▸ Laws.Flow.Anchored.occurrence member) (.inl ⟨occurrence, member, rfl, begun, named, rfl, unowned⟩) nofun framed
   have none : ∀ (run : MultiInstanceRun), run.iterations = Iteration.slotsOf (List.replicate count .waiting) →
       ∀ scope, Iteration.active scope ∉ run.instances := fun run keyed _ active => by
     cases run
@@ -403,9 +403,9 @@ theorem numbering_frameAlongside {below : Issue → Issue → Prop} (program : P
       exact .release held.id named fun o member same => by
         obtain rfl := Laws.State.nodup_map_eq formed.distinct.occurrences member inside same
         exact ⟨staged, scope.symm, continued⟩)⟩
-  enterScope s element parent locals owner formed stands anchored source kept :=
+  enterScope s element parent locals owner formed stands anchored source unscoped kept :=
     ⟨(runsFramed_frameAlongside program).enterScope s element parent locals owner formed stands
-      (anchored.mono fun _ held => ⟨held.1, held.2.1⟩) source kept.1,
+      (anchored.mono fun _ held => ⟨held.1, held.2.1⟩) source unscoped kept.1,
       fun apart => (kept.2 apart).enterScope formed kept.1.owns element parent locals owner stands⟩
   reserve s element scope formed stands pending _ kept :=
     ⟨reserve_runsFramed s element scope kept.1, fun apart =>

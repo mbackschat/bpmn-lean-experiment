@@ -61,7 +61,7 @@ compensation, queued once a well-formed state's standing scope occurrence is cle
 was taken off (`Laws.State.RollsBack`), and a throw's compensation and raise name an occurrence begun from a state that
 kept `WellFormed` and `rel` (`Laws.State.BegunFrom`, `Laws.State.RaisesFrom`); a Call enters its called root under
 `program`, which names the root by the Call's authored identifier, for a present begun Call of the element role that
-binds the process entered (`Laws.IL.BindsProcess`), that owns no called root yet (`Laws.Work.WorkOps.enterCalled`). -/
+binds the process entered (`Laws.IL.BindsProcess`), that owns its frame alone (`Laws.Work.WorkOps.enterCalled`). -/
 structure OccursAlongside (program : Program) (rel : State → Prop) : Prop where
   /-- A reservation on the counter `role` (`ReservationAdmitted`). -/
   reserve : ∀ s element scope role continuation released, WellFormed program s → Laws.Step.ScopeStands s scope →
@@ -97,7 +97,7 @@ structure OccursAlongside (program : Program) (rel : State → Prop) : Prop wher
                                    activation := occurrence.activation, thrower := some occurrence.id }))
   enterCalled : ∀ s call variables definition businessKey, WellFormed program s → call ∈ s.occurrences → call.begun = true →
     call.role = .element → Laws.IL.BindsProcess program call.element definition →
-    (∀ root ∈ s.scopes, root.calledInstance.isSome → root.occurrence ≠ some call.id) → rel s →
+    Laws.Flow.OwnsFrame s call.id → rel s →
     rel (s.enterCalled program call variables definition businessKey).1
 
 /-- The compensation runs `compensation` resume only reservations pending in `s` or in a state that kept `rel`: what
@@ -422,10 +422,10 @@ structure FrameAlongside (program : Program) (rel : State → Prop) (srel : Stat
     Laws.Flow.BeginAnchored (fun t => WellFormed program t ∧ rel t) program s request → rel s →
     rel (s.signal (.begin request))
   /-- Entering, below a scope occurrence that stands, a scope occurrence of an element anchored where it is entered
-  (`Laws.Flow.Anchored`), for whom `Laws.Flow.EntrySource` says. -/
+  (`Laws.Flow.Anchored`), for whom `Laws.Flow.EntrySource` says, a frame of no Scope. -/
   enterScope : ∀ {frame} s element parent locals owner, WellFormed program s → parent ∈ Laws.State.scopeIds s →
     Laws.Flow.Anchored (fun t => WellFormed program t ∧ rel t) program s element parent →
-    Laws.Flow.EntrySource s element parent owner → rel s →
+    Laws.Flow.EntrySource s element parent owner → (frame = true → (program.element? element).bind (·.scope?) = none) → rel s →
     rel (s.enterScope element parent locals owner frame).1
   /-- The reservation a `Signal.occur` taken off a queue that kept `rel` asks for (`Laws.State.Popped`). -/
   reserve : ∀ s element scope, WellFormed program s → Laws.Step.ScopeStands s scope → Laws.Step.PendingIn rel element →

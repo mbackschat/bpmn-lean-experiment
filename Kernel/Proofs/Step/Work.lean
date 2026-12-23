@@ -128,16 +128,16 @@ theorem workOps : Laws.Work.WorkOps program (Laws.State.WellFormed program) wher
   completeBegun _ _ leave writes rule formed member begun _ := complete_wellFormed formed member begun leave writes rule
   housed _ _ formed member := housed_of formed member
   recordWrites _ facts formed := Laws.State.recordWrites_wellFormed formed facts
-  hold _ _ formed member := hold_wellFormed formed member
+  hold _ _ formed member _ := hold_wellFormed formed member
   bind _ _ occurrence formed member := Laws.State.bindLocals_wellFormed formed (formed.owned.occurrenceScopes occurrence member)
-  enter _ element locals _ formed member begun _ _ :=
+  enter _ element locals _ formed member begun _ _ unowned :=
     ⟨Laws.State.enterScope_wellFormed formed element (formed.owned.occurrenceScopes _ member) locals
       fun _ named => ⟨_, member, Option.some.inj named, begun, rfl⟩, by rw [Laws.State.enterScope_eq],
-      (fun root inside called => by
+      (fun entry inside owns => by
         rw [Laws.State.enterScope_eq] at inside
         rcases Laws.State.mem_scopeList_insert_cases inside with old | rfl
-        · exact old
-        · cases called), Laws.State.enterScope_stages formed element locals member begun⟩
+        · exact absurd owns (unowned entry old)
+        · exact ⟨rfl, rfl⟩), Laws.State.enterScope_stages formed element locals member begun⟩
   openUserTask _ detail _ formed member begun unstarted role activity :=
     have sited := Laws.State.userTask_sited detail activity
     ⟨Laws.State.openItem_wellFormed formed _ member begun unstarted role sited.1 sited.2 fun _ => .inl activity,

@@ -364,7 +364,8 @@ theorem FrameAlongside.derive {program : Program} {rel srel : State → Prop} (r
       rel (s.signal (.begin request))) := by exact .derived (Clause.apart (by decide +kernel)))
     (enterScope : Fill reads WriteSet.enterScope (∀ {frame} s element parent locals owner, WellFormed program s →
       parent ∈ Laws.State.scopeIds s → Laws.Flow.Anchored (fun t => WellFormed program t ∧ rel t) program s element parent →
-      Laws.Flow.EntrySource s element parent owner → rel s → rel (s.enterScope element parent locals owner frame).1) := by exact .derived (Clause.apart (by decide +kernel)))
+      Laws.Flow.EntrySource s element parent owner → (frame = true → (program.element? element).bind (·.scope?) = none) → rel s →
+      rel (s.enterScope element parent locals owner frame).1) := by exact .derived (Clause.apart (by decide +kernel)))
     (reserve : Fill reads WriteSet.reserve (∀ s element scope, WellFormed program s → Laws.Step.ScopeStands s scope →
       Laws.Step.PendingIn rel element → (∃ leave writes rule offers, Laws.State.Popped (fun t => WellFormed program t ∧ rel t)
         (.occur element scope leave writes rule offers) s) → rel s → rel (s.reserve element scope).1) :=
@@ -410,7 +411,7 @@ theorem FrameAlongside.derive {program : Program} {rel srel : State → Prop} (r
     cases enterScope with
     | given proof => exact proof
     | derived apart =>
-      exact fun s element parent locals owner formed _ _ _ kept =>
+      exact fun s element parent locals owner formed _ _ _ _ kept =>
         transfer.across (enterScope_keptBut formed element parent locals owner) apart kept
   reserve := by
     cases reserve with

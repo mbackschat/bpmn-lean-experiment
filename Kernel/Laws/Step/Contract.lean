@@ -542,10 +542,10 @@ theorem PipelineFrame.instances {writes : PipelineWrites} {before after : State}
     rwa [same] at found
 
 /-- The scope occurrence `scope` a Scope occurrence `occurrence` entered (`Feature.Scopes.enter`): it stands, owned by
-the occurrence, of the occurrence's element, directly below the occurrence's scope occurrence and no called root. -/
+the occurrence, of the occurrence's element, directly below the occurrence's scope occurrence, no called root and no frame. -/
 def ScopeEntered (state : State) (occurrence : Occurrence) (scope : ScopeOccurrenceId) : Prop :=
   ∃ entry ∈ state.scopes, entry.id = scope ∧ entry.occurrence = some occurrence.id ∧
-    entry.element = some occurrence.element ∧ entry.parent = some occurrence.scope ∧ entry.calledInstance = none
+    entry.element = some occurrence.element ∧ entry.parent = some occurrence.scope ∧ entry.calledInstance = none ∧ entry.frame = false
 
 theorem ScopeEntered.stands {state : State} {occurrence : Occurrence} {scope : ScopeOccurrenceId}
     (entered : ScopeEntered state occurrence scope) : ScopeStands state scope :=
@@ -753,19 +753,20 @@ structure HookContract (hooks : Hooks) (hookWrites : PipelineWrites) (inv : Prog
     inv ctx.program after
   /-- An Activity's entry, the first stage of `Step.activityEntry`, gets an occurrence `Step.begin` has just begun, which owns
   no scope occurrence yet (`Phases.unowned`, or `Phases.ownsListed` at a release), as every entry hook does; one
-  that proceeds keeps the occurrence where it stands and adds no called root. -/
+  that proceeds keeps the occurrence where it stands and enters its frame alone. Its element is no Scope. -/
   enterActivity : ∀ ctx header payload occurrence state after result, inv ctx.program state →
     occurrence ∈ state.occurrences → occurrence.begun = true → header.id = occurrence.element →
+    (ctx.program.element? occurrence.element).bind (·.scope?) = none →
     Laws.Flow.OwnsNone state occurrence.id →
     hooks.enterActivity ctx header payload occurrence state = .ok (after, result) →
     inv ctx.program after ∧ (result.isSome → occurrence ∈ after.occurrences ∧ ScopeStands after occurrence.scope ∧
-      ∀ root ∈ after.scopes, root.calledInstance.isSome → root ∈ state.scopes)
+      Laws.Flow.OwnsFrame after occurrence.id)
   /-- An entered Activity's behaviour, the last stage, run on a state `state` that kept `inv`, the occurrence standing
-  there, of the Activity handed over, of the element role and owning no called root. -/
+  there, of the Activity handed over, of the element role and owning its frame alone. -/
   behaveActivity : ∀ ctx header payload occurrence inputs arrived state after, inv ctx.program state →
     occurrence ∈ state.occurrences →
     occurrence.begun = true → (ctx.program.element? occurrence.element).bind (·.start?) = none →
-    occurrence.role = .element → (∀ root ∈ state.scopes, root.calledInstance.isSome → root.occurrence ≠ some occurrence.id) →
+    occurrence.role = .element → Laws.Flow.OwnsFrame state occurrence.id →
     header.id = occurrence.element → (ctx.program.element? occurrence.element).bind (·.activity?) = some (header, payload) →
     hooks.behaveActivity ctx header payload occurrence inputs arrived state = .ok after → inv ctx.program after
   /-- A body's entry gets the loop its element's envelope carries (`Step.bodyLoop?`), its start the newest the draft
@@ -854,7 +855,8 @@ structure HookContract (hooks : Hooks) (hookWrites : PipelineWrites) (inv : Prog
   /-- An Event's frame, entered by its begin's entry for the occurrence just begun, which stands after it: what a throw's
   trigger reads is kept (`Laws.State.StagesKept`). -/
   enterEvent : ∀ ctx header payload occurrence state after, inv ctx.program state → occurrence ∈ state.occurrences →
-    occurrence.begun = true → header.id = occurrence.element → Laws.Flow.OwnsNone state occurrence.id →
+    occurrence.begun = true → header.id = occurrence.element →
+    (ctx.program.element? occurrence.element).bind (·.scope?) = none → Laws.Flow.OwnsNone state occurrence.id →
     hooks.enterEvent ctx header payload occurrence state = .ok after →
     inv ctx.program after ∧ occurrence ∈ after.occurrences ∧ Laws.State.StagesKept state after
   /-- A catch Event's own item, opened by its begin's entry for the occurrence just begun, which stands after it. -/

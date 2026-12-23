@@ -259,7 +259,7 @@ theorem anchoredBy_placed {program : Program} {s : State} (refs : ReferencesPlac
     · rw [(lane.rootBare entry member).mpr parentOf] at named
       cases named
     exact (lane.scopes entry member anchor parent named parentOf (parent_present formed member parentOf)).rooted
-      (instanceRoot_child formed member free parentOf)
+      (instanceRoot_child formed member free.1 parentOf)
   · exact childrenOf_placed refs formed lane inside stands
   · exact calledAnchor_placed refs formed called
   · exact lane.runs run member stands

@@ -734,12 +734,12 @@ theorem registered_contract_of {inv : Program → State → Prop} (ops : Feature
   arriveStart _ _ _ _ _ _ holds member begun ran := by
     rw [Laws.Registry.hooks_arriveStart] at ran
     exact Laws.Starts.arriveStart_keeps (ops.starts _) holds member begun ran
-  enterActivity ctx _ _ _ _ _ _ holds member begun named unowned ran := by
+  enterActivity ctx _ _ _ _ _ _ holds member begun named unscoped unowned ran := by
     rw [Laws.Registry.hooks_enterActivity] at ran
     obtain ⟨kept, proceeds⟩ := Laws.Work.enterActivity_keeps (ops.work _)
       (fun _ _ _ _ _ held wrote =>
         have made := Laws.Data.writeOutputs_keeps (dataOps ops.operations facts ctx.program) held (fun same => by cases same) wrote
-        ⟨made.1, made.2.2.1, made.2.1⟩) holds member begun named unowned ran
+        ⟨made.1, made.2.2.1, made.2.1⟩) holds member begun named unscoped unowned ran
     exact ⟨kept, fun some_ => ⟨(proceeds some_).1, (ops.work _).housed _ _ kept (proceeds some_).1, (proceeds some_).2⟩⟩
   behaveActivity _ _ _ _ _ _ _ _ holds member begun unstarted role unowned _ activity ran := by
     rw [Laws.Registry.hooks_behaveActivity] at ran
@@ -798,9 +798,9 @@ theorem registered_contract_of {inv : Program → State → Prop} (ops : Feature
   arriveGateway _ _ _ _ _ _ holds member begun named ran := by
     rw [Laws.Registry.hooks_arriveGateway] at ran
     exact Laws.Flow.arriveGateway_keeps (ops.join _) holds member begun named ran
-  enterEvent _ _ _ _ _ _ holds member begun named unowned ran := by
+  enterEvent _ _ _ _ _ _ holds member begun named unscoped unowned ran := by
     rw [Laws.Registry.hooks_enterEvent] at ran
-    exact Laws.Work.enterEvent_keeps (ops.work _) holds member begun named unowned ran
+    exact Laws.Work.enterEvent_keeps (ops.work _) holds member begun named unscoped unowned ran
   openCatch _ _ _ _ _ holds member begun unstarted role reservable caught ran := by
     rw [Laws.Registry.hooks_openCatch] at ran
     exact Laws.Subscriptions.openCatch_keeps (ops.subscriptions _) holds member begun unstarted role reservable caught ran
@@ -1189,7 +1189,8 @@ theorem callInputsAvailable {hooks : Hooks} {hookWrites : PipelineWrites} {inv s
     Feature.Work.Call.inputCopies ctx armed occurrence work ≠ .ok none := by
   obtain ⟨result, entering, proceeding⟩ := activityEntry_ok entry
   obtain ⟨inputs, rfl, rfl⟩ := Option.map_eq_some_iff.mp proceeding.symm
-  obtain ⟨enteredHolds, proceeds⟩ := contract.enterActivity _ _ _ _ _ _ _ holds member begun named unowned entering
+  obtain ⟨enteredHolds, proceeds⟩ := contract.enterActivity _ _ _ _ _ _ _ holds member begun named
+    (unscoped_of activity?_scope? (by rw [activity]; rfl)) unowned entering
   obtain ⟨stands, standing, -⟩ := proceeds rfl
   rw [enters] at entering
   have reads := handed.reads contract enteredHolds stands begun standing

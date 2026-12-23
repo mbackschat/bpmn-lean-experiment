@@ -257,19 +257,47 @@ def instanceRun (body : ScopeOccurrenceId) : MultiInstanceRun :=
   { scope := body, element := ⟨"Sub"⟩, occurrence := subKey, members := #[], strings := false,
     iterations := Iteration.slotsOf [.active subScope], active := activeAdd ∅ subScope 0 }
 
+/-- `subScope` as an instance's scope occurrence: entered for no occurrence. -/
+def instanceScope : ScopeOccurrence := { childScope with occurrence := none }
+
+/-- The sample whose `subScope` is an instance's. -/
+def instanceState (kind : OpenKind) : State := { sample kind with scopeMap := ofScopes [rootScope, instanceScope] }
+
+theorem mem_instanceScopes {kind : OpenKind} {entry : ScopeOccurrence} :
+    entry ∈ (instanceState kind).scopes ↔ entry = rootScope ∨ entry = instanceScope := by
+  simp only [instanceState, scopes_eq]
+  rw [mem_ofScopes (by simp [rootScope, instanceScope, childScope, processRoot, subScope])]
+  simp
+
 /-- An instance entered below the body's scope occurrence is placed. -/
-theorem nested_instance_placed (kind : OpenKind) : Placed (sample kind) (instanceRun processRoot) := by
+theorem nested_instance_placed (kind : OpenKind) : Placed (instanceState kind) (instanceRun processRoot) := by
   intro scope active
   simp only [instanceRun, instances_mk_slotsOf, List.mem_singleton, Iteration.active.injEq] at active
   subst active
-  refine ⟨(sample_historic kind).issued_key (by simp [sample] <;> simp [childScope]), fun entry member named => ?_⟩
-  simp only [sample, scopes_eq, mem_sampleScopes] at member
-  rcases member with rfl | rfl <;> simp_all [rootScope, childScope, processRoot, subScope, instanceRun]
+  obtain ⟨H, history⟩ := sample_historic kind
+  have child : H subScope := history.standing childScope (by simp [sample])
+  have root : H rootScope.id := history.standing rootScope (by simp [sample])
+  have stands : ∀ x ∈ standingKeys (instanceState kind), x ∈ standingKeys (sample kind) := fun x member => by
+    obtain ⟨entry, inside, rfl⟩ := List.mem_map.mp member
+    rcases mem_instanceScopes.mp inside with rfl | rfl
+    · exact List.mem_map.mpr ⟨rootScope, by simp [sample], rfl⟩
+    · exact List.mem_map.mpr ⟨childScope, by simp [sample], rfl⟩
+  refine ⟨⟨H, { history with
+    standing := fun entry member => (mem_instanceScopes.mp member).elim (fun same => same ▸ root) fun same => same ▸ child
+    below := fun segment rest n held ordinal member => history.below segment rest n held ordinal (stands _ member) },
+    child⟩, fun entry member named => ?_⟩
+  rcases mem_instanceScopes.mp member with rfl | rfl <;>
+    simp_all [rootScope, instanceScope, childScope, processRoot, subScope, instanceRun]
+
+/-- An instance's scope occurrence that an occurrence owns breaks `Placed`. -/
+theorem owned_instance_rejected (kind : OpenKind) : ¬ Placed (sample kind) (instanceRun processRoot) := fun placed => by
+  have := (placed subScope (by simp [instanceRun])).2 childScope (by simp [sample]) rfl
+  simp [childScope] at this
 
 /-- An instance standing below another scope occurrence than the body's breaks `Placed`. -/
-theorem misplaced_instance_rejected (kind : OpenKind) : ¬ Placed (sample kind) (instanceRun subScope) := fun placed => by
-  have := (placed subScope (by simp [instanceRun])).2 childScope (by simp [sample]) rfl
-  simp [childScope, subScope, instanceRun] at this
+theorem misplaced_instance_rejected (kind : OpenKind) : ¬ Placed (instanceState kind) (instanceRun subScope) := fun placed => by
+  have := ((placed subScope (by simp [instanceRun])).2 instanceScope (mem_instanceScopes.mpr (.inr rfl)) rfl).1
+  simp [instanceScope, childScope, subScope, instanceRun] at this
 
 /-- The Sub-Process occurrence's public identity, a compensation's trigger. -/
 def subTrigger : OccurrenceName :=

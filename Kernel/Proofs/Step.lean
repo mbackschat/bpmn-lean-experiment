@@ -354,7 +354,7 @@ theorem multiInstanceOps : Laws.MultiInstance.MultiInstanceOps program (Laws.Sta
   slotScopesIssued _ formed _ held := formed.settled.slotScope_issued held
   recordWrites _ facts formed := ⟨Laws.State.recordWrites_wellFormed formed facts, fun _ settled => by
     rw [Laws.State.recordWrites_eq]; exact settled⟩
-  hold _ _ formed member := hold_wellFormed formed member
+  hold _ _ formed member _ := hold_wellFormed formed member
   stage _ element _ body dueMs priority formed stands _ settled looping _ :=
     ⟨Laws.State.openInstanceJob_wellFormed formed dueMs priority element stands settled.1 looping
         (Laws.Step.looping_unstarted looping),
@@ -721,7 +721,7 @@ theorem registered_scopeStartPlaced {ctx : Ctx} {header : Header} {occurrence : 
     Registry.hooks.standBefore ctx start none scope state ≠ .error (.semanticFailure cause code) := by
   obtain ⟨entry, inside, same, recorded⟩ := entered
   rw [Laws.Registry.hooks_standBefore, ← same]
-  exact Laws.Flow.standBefore_entered formed.distinct.scopesKeyed inside (by rw [named]; exact recorded.2.1) recorded.2.2.2
+  exact Laws.Flow.standBefore_entered formed.distinct.scopesKeyed inside (by rw [named]; exact recorded.2.1) recorded.2.2.2.1
     (Laws.Step.standingScopeStart?_declared stands)
 
 /-- A committed input keeps the registered hooks' state well-formed. -/

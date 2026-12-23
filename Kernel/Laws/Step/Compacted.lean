@@ -28,6 +28,7 @@ structure ScopeRenamed (r : Issue → Issue) (old entry : ScopeOccurrence) : Pro
   element : entry.element = old.element
   occurrence : entry.occurrence = old.occurrence.map (renameId r)
   calledInstance : entry.calledInstance = old.calledInstance.map (·.rename r)
+  frame : entry.frame = old.frame
 
 /-- `occurrence` is the settled occurrence `old` under the commit's renaming `r`. -/
 structure OccurrenceRenamed (r : Issue → Issue) (old occurrence : Occurrence) : Prop where
@@ -359,7 +360,7 @@ theorem renamed_root (rooted : Rooted s) {r : Issue → Issue} (fixes : Fixes r)
 theorem compact_scope_of (ran : compactSpec schedule start log s = .ok t) {entry : ScopeOccurrence} (member : entry ∈ t.scopes) :
     ∃ old ∈ s.scopes, ScopeRenamed (commitRenaming schedule start log s) old entry := by
   obtain ⟨old, inside, rfl⟩ := compact_scopeRecord_of ran member
-  exact ⟨old, inside, { id := rfl, element := rfl, occurrence := rfl, calledInstance := rfl }⟩
+  exact ⟨old, inside, { id := rfl, element := rfl, occurrence := rfl, calledInstance := rfl, frame := rfl }⟩
 
 /-- The key of a scope occurrence of the settled state stands, renamed, after the commit; its record does too when the
 renaming keeps standing keys apart (`compact_scopeRecord_mem`). -/
@@ -888,21 +889,22 @@ theorem compact_parented (ran : compactSpec schedule start log s = .ok t) (count
   rw [id, renamed_parent (renameBy_fixes _) (ScopeIssued.layered xi), show old.id.parent? = some parent from below old inside rfl]
   rfl
 
-/-- A scope occurrence of the settled state entered for `element` and calling no instance is so after the commit, under
-its renamed key. -/
+/-- A scope occurrence of the settled state entered for `element`, calling no instance, for no occurrence and as no frame,
+is so after the commit, under its renamed key. -/
 theorem compact_entered (ran : compactSpec schedule start log s = .ok t) (counted : CountersFrom start s)
     (rooted : Rooted s) {x : ScopeOccurrenceId} {element : ElementId} (xi : ScopeIssued s x)
-    (below : ∀ entry ∈ s.scopes, entry.id = x → entry.element = some element ∧ entry.calledInstance = none) :
+    (below : ∀ entry ∈ s.scopes, entry.id = x → entry.element = some element ∧ entry.calledInstance = none ∧
+      entry.occurrence = none ∧ entry.frame = false) :
     ∀ entry ∈ t.scopes, entry.id = renameScope (commitRenaming schedule start log s) x →
-      entry.element = some element ∧ entry.calledInstance = none := by
+      entry.element = some element ∧ entry.calledInstance = none ∧ entry.occurrence = none ∧ entry.frame = false := by
   intro entry member same
   obtain ⟨old, inside, mapped⟩ := compact_scope_of ran member
   rw [mapped.id] at same
   have apart := renameScope_apart counted rooted xi (List.mem_map_of_mem inside) same.symm
   subst apart
-  obtain ⟨entered, uncalled⟩ := below old inside rfl
-  rw [mapped.element, mapped.calledInstance, entered, uncalled]
-  exact ⟨rfl, rfl⟩
+  obtain ⟨entered, uncalled, unowned, unframed⟩ := below old inside rfl
+  rw [mapped.element, mapped.calledInstance, mapped.occurrence, mapped.frame, entered, uncalled, unowned, unframed]
+  exact ⟨rfl, rfl, rfl, rfl⟩
 
 /-- **`SlotsSettled` across the commit** (`settled`, nine fields): what a slot completes is renamed with it, its
 instances and handler contexts are renamed with their parents, and nothing is queued. -/

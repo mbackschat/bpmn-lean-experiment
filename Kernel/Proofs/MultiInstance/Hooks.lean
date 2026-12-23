@@ -134,7 +134,7 @@ theorem enterBody_keeps {ctx : Ctx} (ops : MultiInstanceOps ctx.program inv sett
     (ran : Feature.MultiInstance.enterBody ctx header envelope loop occurrence state = .ok (after, result)) :
     inv after := by
   rcases enterBody_spec ran with ⟨rfl, _⟩ | ⟨rfl, _⟩
-  · exact ops.hold _ _ holds member
+  · exact ops.hold _ _ holds member begun
   · exact (enterBody_enters ops holds member begun named unowned []).1
 
 /-- What a body's behaviour begins its instances from when its count is positive: the run of `count` waiting slots in
@@ -177,10 +177,10 @@ theorem behaveBody_entering {ctx : Ctx} (ops : MultiInstanceOps ctx.program inv 
     locals
   rw [Laws.State.enterScope_eq] at scopes runs
   have opened : ∃ entry ∈ (state.bindLocals (begunState.enterScope header.id occurrence.scope [] (some occurrence.id)).2 locals).scopes, entry.id = (begunState.enterScope header.id
-      occurrence.scope [] (some occurrence.id)).2 ∧ entry.element = some header.id ∧ entry.calledInstance = none ∧
+      occurrence.scope [] (some occurrence.id)).2 ∧ entry.element = some header.id ∧ (entry.calledInstance = none ∧ entry.frame = false) ∧
       entry.parent = some occurrence.id.scope ∧ entry.occurrence = some occurrence.id := by
     rw [same.scopes, scopes, Laws.State.enterScope_eq]
-    exact ⟨_, Laws.State.mem_scopeList_insert_self, rfl, rfl, rfl, by
+    exact ⟨_, Laws.State.mem_scopeList_insert_self, rfl, rfl, ⟨rfl, rfl⟩, by
       simpa only [Laws.State.ScopeOccurrence.parent_eq, Laws.State.ScopeOccurrenceId.parent?_child] using parented, rfl⟩
   obtain ⟨found, inside, named, ⟨element, uncalled, parent, owned⟩⟩ := opened
   have present : (begunState.enterScope header.id occurrence.scope [] (some occurrence.id)).2 ∈
@@ -348,7 +348,7 @@ theorem stand_anchored {program : Program} {state : State} {run : MultiInstanceR
   obtain ⟨entry, inside, named⟩ := List.mem_map.mp stands
   have entered := (placed scope (List.mem_of_getElem? slot)).2 entry inside named
   rw [Laws.MultiInstance.setRun_eq]
-  exact ⟨run.element, .inl rfl, .inl (.inr (.inl ⟨entry, inside, entered.2.1, .inr ⟨named, entered.2.2⟩⟩))⟩
+  exact ⟨run.element, .inl rfl, .inl (.inr (.inl ⟨entry, inside, entered.2.1, .inr ⟨named, entered.2.2.1, entered.2.2.2.2⟩⟩))⟩
 
 /-- An instance's completion, its counters written or not, holds the record it sets under the body's key. -/
 theorem counted_stored {state counted : State} {scope : ScopeOccurrenceId} {next : MultiInstanceRun}

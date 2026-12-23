@@ -71,7 +71,7 @@ theorem keyed_frame : FrameAlongside program Keyed where
   park _ _ _ _ held := by rw [Laws.State.park_eq]; exact held
   raise _ _ _ _ _ _ held := by rw [Laws.State.signal_eq]; exact held
   signalBegin _ _ _ _ _ held := by rw [Laws.State.signal_eq]; exact held
-  enterScope _ _ _ _ _ _ _ _ _ held := by rw [Laws.State.enterScope_eq]; exact held
+  enterScope _ _ _ _ _ _ _ _ _ _ held := by rw [Laws.State.enterScope_eq]; exact held
   reserve _ element scope _ _ _ _ held := keyed_reserve held element scope
   leaveScope le s scope _ _ _ held := held.sublist (Laws.State.leaveScope_occurrences s scope)
   clearInside le _ scope keep formed present _ held :=
@@ -225,9 +225,9 @@ theorem frameAlongside_both (a : FrameAlongside program A) (b : FrameAlongside p
   signalBegin s request formed fits anchored held :=
     ⟨a.signalBegin s request formed fits (anchored.mono left) held.1,
       b.signalBegin s request formed fits (anchored.mono right) held.2⟩
-  enterScope s element parent locals owner formed stands anchored source held :=
-    ⟨a.enterScope s element parent locals owner formed stands (anchored.mono left) source held.1,
-      b.enterScope s element parent locals owner formed stands (anchored.mono right) source held.2⟩
+  enterScope s element parent locals owner formed stands anchored source unscoped held :=
+    ⟨a.enterScope s element parent locals owner formed stands (anchored.mono left) source unscoped held.1,
+      b.enterScope s element parent locals owner formed stands (anchored.mono right) source unscoped held.2⟩
   reserve s element scope formed stands pending popped held :=
     ⟨a.reserve s element scope formed stands (pendingIn_mono (fun _ both => both.1) pending)
         (popped.imp fun _ => .imp fun _ => .imp fun _ => .imp fun _ => popped_mono left) held.1,

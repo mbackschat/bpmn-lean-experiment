@@ -339,7 +339,7 @@ structure MultiInstanceOps (program : Program) (inv : State → Prop) (settled :
   /-- Every scope occurrence a slot holds was issued (`Laws.State.SlotScope`), so no scope occurrence entered later is
   one. -/
   slotScopesIssued : ∀ state, inv state → ∀ scope, Laws.State.SlotScope state scope → Laws.State.ScopeIssued state scope
-  hold : ∀ state held, inv state → held ∈ state.occurrences → inv (state.hold held)
+  hold : ∀ state held, inv state → held ∈ state.occurrences → held.begun = true → inv (state.hold held)
   /-- A scope occurrence entered below one that stands, for an element anchored there, under a key never issued before,
   which every history then holds. -/
   enter : ∀ state element parent locals owner, inv state → parent ∈ Laws.State.scopeIds state →
@@ -495,7 +495,7 @@ structure Opening (inv : State → Prop) (settled : State → OccurrenceId → P
   kept : ∀ entry ∈ start.scopes, entry ∈ acc.1.scopes
   scopes : ∀ entry ∈ acc.1.scopes, entry ∈ start.scopes ∨
     ¬ Laws.State.ScopeIssued start entry.id ∧ entry.parent = some run.scope ∧ entry.occurrence = none ∧
-      entry.calledInstance = none
+      entry.calledInstance = none ∧ entry.frame = false
   length : acc.2.1.length = run.instances.length
   untouched : ∀ index, index ∉ done → acc.2.1[index]? = run.instances[index]?
   entered : ∀ index ∈ done, ∃ scope, acc.2.1[index]? = some (.active scope) ∧
@@ -604,7 +604,7 @@ theorem enterInstance_entering (ops : MultiInstanceOps program inv settled)
         Laws.State.mem_scopeList_insert_of scopesKeyed member (apart entry member), facts⟩
     · rw [List.mem_singleton.mp new]
       exact ⟨by simp only [State.names, Option.toList_none, List.append_nil], List.mem_map_of_mem Laws.State.mem_scopeList_insert_self, rfl, rfl, _,
-        Laws.State.mem_scopeList_insert_self, rfl, rfl, rfl⟩
+        Laws.State.mem_scopeList_insert_self, rfl, rfl, rfl, rfl⟩
 
 /-- Entering the waiting slot `index` extends what entering the instances keeps and records. -/
 theorem enterInstance_opening (ops : MultiInstanceOps program inv settled) {ctx : Ctx} {loop : MultiInstance}
@@ -645,7 +645,7 @@ theorem enterInstance_opening (ops : MultiInstanceOps program inv settled) {ctx 
   · rcases Laws.State.mem_scopeList_insert_cases member with old | new
     · exact opening.scopes entry old
     · rw [new]
-      exact .inr ⟨unissuedStart, Kernel.Laws.State.ScopeOccurrenceId.parent?_child _ _ _, rfl, rfl⟩
+      exact .inr ⟨unissuedStart, Kernel.Laws.State.ScopeOccurrenceId.parent?_child _ _ _, rfl, rfl, rfl⟩
   · have differs : index ≠ other := fun same => outside (by simp only [same, List.mem_append, List.mem_cons,
       List.not_mem_nil, or_false, or_true])
     rw [List.getElem?_set_ne differs]
@@ -879,7 +879,7 @@ theorem opening_shaped (ops : MultiInstanceOps program inv settled) {ctx : Ctx} 
     fun index inside => opening_waiting indexed inside⟩, keyed, slots.trans opened.slots,
     fun entry member => scopes ▸ opened.kept entry member, fun entry member => ?_, opening_counted opened variables,
     fun entry member outside => (opened.scopes entry (scopes ▸ member)).elim (fun old => absurd old outside)
-      fun fresh => fresh.2.2.2, ⟨queuedSignals.trans opened.queuedSignals, queuedTokens.trans opened.queuedTokens⟩,
+      fun fresh => fresh.2.2.2.1, ⟨queuedSignals.trans opened.queuedSignals, queuedTokens.trans opened.queuedTokens⟩,
     fun entry member => opened.covered entry (scopes ▸ member)⟩
   · obtain ⟨scope, slot, bounds, rest⟩ := opened.entered index inside
     refine ⟨scope, by simpa only [State.instances_mk_slotsOf] using slot, scopeIds ▸ rest.1, fun entry member named => ?_, fun held => ?_, fun active => ?_⟩

@@ -133,7 +133,8 @@ structure RunsOps (program : Program) (inv : State → Prop) (settled : State �
   /-- A handler's begin in its context, entered for it without calling an instance, published in a scope occurrence that
   stands (`State.publishedIn`). -/
   begin : ∀ state handler context home, inv state → context ∈ state.scopes.map (·.id) →
-    (∃ entry ∈ state.scopes, entry.id = context ∧ entry.element = some handler ∧ entry.calledInstance = none) →
+    (∃ entry ∈ state.scopes, entry.id = context ∧ entry.element = some handler ∧ entry.calledInstance = none ∧
+      entry.frame = false) →
     home ∈ state.scopes.map (·.id) →
     inv (state.signal (.begin { element := handler, scope := context, continuation := .compensation home })) ∧
       ∀ other, settled state other →
@@ -142,7 +143,8 @@ structure RunsOps (program : Program) (inv : State → Prop) (settled : State �
   handler's begin: the context entered for the handler without calling an instance, under the handler's child key of
   the run's scope occurrence. It issues no fewer occurrence and scope keys. -/
   stand : ∀ state handler context scope dueMs priority, inv state → context ∈ state.scopes.map (·.id) →
-    (∃ entry ∈ state.scopes, entry.id = context ∧ entry.element = some handler ∧ entry.calledInstance = none) →
+    (∃ entry ∈ state.scopes, entry.id = context ∧ entry.element = some handler ∧ entry.calledInstance = none ∧
+      entry.frame = false) →
     (∃ ordinal, context = ScopeOccurrenceId.child scope handler ordinal) → program.standsHandler handler = true →
     inv (state.openHandlerJob dueMs priority handler context).1 ∧
       Laws.State.OccurrenceGrows state (state.openHandlerJob dueMs priority handler context).1 ∧
@@ -511,7 +513,7 @@ theorem entered_keeps {inv : State → Prop} {settled : State → OccurrenceId �
     (last : State → State)
     (lastKeeps : ∀ s, inv s → (state.enterScope handler scope locals none).2 ∈ s.scopes.map (·.id) →
       (∃ entry ∈ s.scopes, entry.id = (state.enterScope handler scope locals none).2 ∧ entry.element = some handler ∧
-        entry.calledInstance = none) → scope ∈ s.scopes.map (·.id) →
+        entry.calledInstance = none ∧ entry.frame = false) → scope ∈ s.scopes.map (·.id) →
       inv (last s) ∧ (∀ other, settled s other → settled (last s) other) ∧ Laws.State.OccurrenceGrows s (last s) ∧
         Laws.State.ScopeGrows s (last s))
     (lastShape : ∀ s, (last s).scopes = s.scopes ∧ (last s).slots = s.slots) :
@@ -534,10 +536,10 @@ theorem entered_keeps {inv : State → Prop} {settled : State → OccurrenceId �
     rw [Laws.State.scopes_eq, scopesEq]
     exact List.mem_map_of_mem Laws.State.mem_scopeList_insert_self
   have entry : ∃ entry ∈ ({ entered.1 with slots := { entered.1.slots with compensation }, reporting } : State).scopes, entry.id = entered.2 ∧
-      entry.element = some handler ∧ entry.calledInstance = none := by
+      entry.element = some handler ∧ entry.calledInstance = none ∧ entry.frame = false := by
     change ∃ entry ∈ entered.1.scopes, _
     rw [Laws.State.scopes_eq, scopesEq]
-    exact ⟨_, Laws.State.mem_scopeList_insert_self, rfl, rfl, rfl⟩
+    exact ⟨_, Laws.State.mem_scopeList_insert_self, rfl, rfl, rfl, rfl⟩
   have standsScope : scope ∈ ({ entered.1 with slots := { entered.1.slots with compensation }, reporting } : State).scopes.map (·.id) := by
     change _ ∈ entered.1.scopes.map _
     rw [Laws.State.scopes_eq, scopesEq]

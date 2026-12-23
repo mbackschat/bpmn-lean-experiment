@@ -631,13 +631,13 @@ def Settled (s : State) (id : OccurrenceId) : Prop :=
   OccurrenceIssued s id ∧ (∀ occurrence ∈ s.occurrences, occurrence.id = id → occurrence.begun = true) ∧
     ∀ request, Queued s request → id ∉ names request
 
-/-- A Multi-Instance run's active instances were entered below its body's scope occurrence, for its element and calling
-none: each was issued, and while it stands its parent is the body's (`MultiInstance.beginInstances`), so one a completion
+/-- A Multi-Instance run's active instances were entered below its body's scope occurrence, for its element, calling
+none, for no occurrence and as no frame: each was issued, and while it stands its parent is the body's (`MultiInstance.beginInstances`), so one a completion
 leaves is never the root, leaving it keeps the body's standing, and an `asyncAfter` anchor (R-04) there lies in place. -/
 def Placed (s : State) (run : MultiInstanceRun) : Prop :=
   ∀ scope, Iteration.active scope ∈ run.instances → ScopeIssued s scope ∧
     ∀ entry ∈ s.scopes, entry.id = scope → entry.parent = some run.scope ∧ entry.element = some run.element ∧
-      entry.calledInstance = none
+      entry.calledInstance = none ∧ entry.occurrence = none ∧ entry.frame = false
 
 /-- A compensation run's handlers run in context scope occurrences entered below its scope occurrence: each was issued,
 and while it stands its parent is the run's (`Compensation.beginHandler`), so releasing a context that stands advances

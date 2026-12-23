@@ -120,18 +120,33 @@ theorem OwnsNone.of_scopes {state after : State} {id : OccurrenceId} (none_ : Ow
     (kept : ∀ entry ∈ after.scopes, entry ∈ state.scopes) : OwnsNone after id :=
   fun entry inside => none_ entry (kept entry inside)
 
+/-- What the occurrence `id` owns is its frame (`ScopeOccurrence.frame`), and no called root. -/
+def OwnsFrame (state : State) (id : OccurrenceId) : Prop :=
+  ∀ entry ∈ state.scopes, entry.occurrence = some id → entry.frame = true ∧ entry.calledInstance = none
+
+theorem OwnsFrame.of_scopes {state after : State} {id : OccurrenceId} (frames : OwnsFrame state id)
+    (kept : ∀ entry ∈ after.scopes, entry ∈ state.scopes) : OwnsFrame after id :=
+  fun entry inside => frames entry (kept entry inside)
+
+theorem OwnsFrame.uncalled {state : State} {id : OccurrenceId} (frames : OwnsFrame state id) :
+    ∀ root ∈ state.scopes, root.calledInstance.isSome → root.occurrence ≠ some id := fun root inside called owns => by
+  rw [(frames root inside owns).2] at called; cases called
+
+theorem OwnsNone.frame {state : State} {id : OccurrenceId} (none_ : OwnsNone state id) : OwnsFrame state id :=
+  fun entry inside owns => absurd owns (none_ entry inside)
+
 /-- Nothing was entered for the occurrence `id`: it owns no scope occurrence and no running body is keyed by it. -/
 def Unentered (state : State) (id : OccurrenceId) : Prop :=
   OwnsNone state id ∧ ∀ run ∈ state.slots.multiInstances, run.occurrence ≠ id
 
 /-- For whom a scope occurrence of `element` is entered below `parent`: a begun occurrence of it that stands there and owns
-none yet, its `owner`, or, without one, an instance of a loop of it whose own scope occurrence `parent` is, stored with the body's run
-or just entered, or a pending compensation record's subject or handler. -/
+none yet, its `owner`, or, without one, an instance of a loop of it whose own scope occurrence `parent` is, no frame, stored with the
+body's run or just entered, or a pending compensation record's subject or handler. -/
 def EntrySource (state : State) (element : ElementId) (parent : ScopeOccurrenceId) (owner : Option OccurrenceId) : Prop :=
   (∃ occurrence ∈ state.occurrences, owner = some occurrence.id ∧ occurrence.begun = true ∧
     occurrence.element = element ∧ occurrence.scope = parent ∧ OwnsNone state occurrence.id) ∨
   owner = none ∧ (RunAnchor state element parent ∨
-    (∃ entry ∈ state.scopes, entry.id = parent ∧ entry.element = some element ∧ entry.calledInstance = none) ∨
+    (∃ entry ∈ state.scopes, entry.id = parent ∧ entry.element = some element ∧ entry.calledInstance = none ∧ entry.frame = false) ∨
     RecordAnchor state element parent)
 
 /-- An entry's owner has begun and stands where it is entered. -/
@@ -144,14 +159,14 @@ theorem EntrySource.owned {state : State} {element : ElementId} {parent : ScopeO
   · rw [named] at none_; cases none_
 
 /-- What `state` holds that places `anchor` where the scope occurrence `scope` lies: an occurrence of it there, a scope
-occurrence of it entered there or, calling no instance, `scope` itself, an element the scope occurrence, standing,
+occurrence of it entered there or, calling no instance and no frame, `scope` itself, an element the scope occurrence, standing,
 declares (`State.childrenOf`, which reads the root process's top level for a scope occurrence that does not stand), a
 top-level element of the process the called root `scope` runs (`CalledAnchor`), a
 Multi-Instance run's element (`RunAnchor`) or a pending compensation record's subject or handler (`RecordAnchor`). -/
 def AnchoredBy (program : Program) (state : State) (anchor : ElementId) (scope : ScopeOccurrenceId) : Prop :=
   (∃ occurrence ∈ state.occurrences, occurrence.scope = scope ∧ occurrence.element = anchor) ∨
     (∃ entry ∈ state.scopes, entry.element = some anchor ∧
-      (entry.parent = some scope ∨ entry.id = scope ∧ entry.calledInstance = none)) ∨
+      (entry.parent = some scope ∨ entry.id = scope ∧ entry.calledInstance = none ∧ entry.frame = false)) ∨
     ((∃ entry ∈ state.scopes, entry.id = scope) ∧ ∃ child ∈ state.childrenOf program scope, child.header.id = anchor) ∨
     CalledAnchor program state anchor scope ∨
     RunAnchor state anchor scope ∨ RecordAnchor state anchor scope

@@ -851,10 +851,10 @@ theorem anchorsAwait_ops {program : Program}
   recordWrites s facts holds :=
     have recorded := ops.recordWrites s facts holds.1
     ⟨⟨recorded.1, (anchorsAwait_frame program).recordWrites facts holds.2⟩, recorded.2⟩
-  hold s held holds member := ⟨ops.hold s held holds.1 member, (anchorsAwait_frame program).hold holds.2 held⟩
+  hold s held holds member begun := ⟨ops.hold s held holds.1 member begun, (anchorsAwait_frame program).hold holds.2 held⟩
   enter s element parent locals owner holds stands source anchored :=
     have entered := ops.enter s element parent locals owner holds.1 stands source (anchored.mono fun _ => And.left)
-    ⟨⟨entered.1, (anchorsAwait_frame program).enterScope s element parent locals owner holds.1 stands anchored source holds.2⟩,
+    ⟨⟨entered.1, (anchorsAwait_frame program).enterScope s element parent locals owner holds.1 stands anchored source nofun holds.2⟩,
       entered.2⟩
   bind s scope locals holds stands counters :=
     have bound := ops.bind s scope locals holds.1 stands counters

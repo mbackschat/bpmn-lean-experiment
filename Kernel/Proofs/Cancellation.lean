@@ -421,7 +421,7 @@ theorem scopesKept_transfers (before : State) : Transfers scopesKeptReads (Scope
 drop some. -/
 theorem scopesKept_frame (before : State) (program : Program) : FrameAlongside program (ScopesKept before) :=
   .derive scopesKeptReads (scopesKept_transfers before)
-    (enterScope := .given fun {frame} s element parent locals owner formed stands _ _ kept => by
+    (enterScope := .given fun {frame} s element parent locals owner formed stands _ _ _ kept => by
       have fresh := Laws.State.enterScope_fresh (frame := frame) formed.historic formed.issuer element stands locals owner
       rw [Laws.State.enterScope_eq] at fresh ⊢
       exact kept.enter fresh fun entry member => (Laws.State.mem_scopeList_insert_cases member).imp_right fun new => by

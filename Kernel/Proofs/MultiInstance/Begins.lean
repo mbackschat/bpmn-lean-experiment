@@ -869,7 +869,7 @@ theorem beginsKept_alongside (program : Program) (T : TreeMap UnitKey Transition
   park _ _ _ _ held := by rw [Laws.State.park_eq]; exact held.frame (fun _ inside => inside) (fun _ named => named) rfl rfl rfl
   raise _ _ _ _ _ _ held := held.signal _ fun _ _ inside => absurd inside List.not_mem_nil
   signalBegin _ request _ fits _ held := held.signalBegin request fits
-  enterScope _ element parent locals owner _ _ _ _ held := held.enterScope element parent locals owner
+  enterScope _ element parent locals owner _ _ _ _ _ held := held.enterScope element parent locals owner
   reserve _ _ scope _ _ pending _ held :=
     held.reserve (fun apart _ => .inr (PendingIn.unlooped (fun _ kept => (kept apart).1.occurs) pending)) scope
   leaveScope le _ _ formed present _ held := held.leaveScope le formed present

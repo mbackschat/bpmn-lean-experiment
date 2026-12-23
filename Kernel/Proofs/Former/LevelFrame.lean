@@ -144,7 +144,7 @@ theorem entrySource_at (lane : LevelLane program s) (uncompensated : s.slots.com
   · exact ⟨o, member, rfl, lane.lies o member holder inside scope.1.symm⟩
   · exact (lane.runs run held).2 holder inside scope.symm
   · obtain rfl := Laws.State.nodup_map_eq keyed member inside id
-    exact ⟨named, by rw [called]; rfl⟩
+    exact ⟨named, by rw [called.1]; rfl⟩
   · rw [uncompensated] at held; cases held
 
 /-- A scope occurrence inserted under the next issue, lying where its owner does (`EntryAt`), keeps the lane: nothing that stands

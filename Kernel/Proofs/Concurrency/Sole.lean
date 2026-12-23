@@ -67,7 +67,7 @@ theorem EntersOnce.enter {s t : State} (kept : EntersOnce program s) {new : Scop
 
 theorem once_frame (program : Program) : FrameAlongside program (EntersOnce program) :=
   .derive [.scopeMap] once_transfers
-    (enterScope := .given fun s element parent locals owner formed _ _ source kept => by
+    (enterScope := .given fun s element parent locals owner formed _ _ source _ kept => by
       rw [Laws.State.enterScope_eq]
       refine kept.enter (fun entry inside => Laws.State.mem_scopeList_insert_cases inside) fun o owns => .inr ⟨rfl, ?_⟩
       dsimp only at owns ⊢

@@ -234,20 +234,19 @@ structure WorkOps (program : Program) (inv : State → Prop) : Prop where
     inv (state.signal (.complete occurrence.id leave writes rule))
   housed : ∀ state occurrence, inv state → occurrence ∈ state.occurrences →
     ∃ entry ∈ state.scopes, entry.id = occurrence.scope
-  hold : ∀ state held, inv state → held ∈ state.occurrences → inv (state.hold held)
+  hold : ∀ state held, inv state → held ∈ state.occurrences → held.begun = true → inv (state.hold held)
   /-- The journal facts of the inputs an Activity is entered with. -/
   recordWrites : ∀ state facts, inv state → inv (state.recordWrites facts)
   /-- The inputs an instance of a looping Activity keeps in its own scope occurrence, logging no write. -/
   bind : ∀ state locals occurrence, inv state → occurrence ∈ state.occurrences →
     inv (state.bindLocals occurrence.scope locals)
   /-- An Activity's own scope occurrence, of its element, entered below its occurrence's, which owns it and none before; it
-  is no called root. -/
+  is its frame alone, and its element no Scope. -/
   enter : ∀ state element locals occurrence, inv state → occurrence ∈ state.occurrences → occurrence.begun = true →
-    element = occurrence.element → Laws.Flow.OwnsNone state occurrence.id →
+    element = occurrence.element → (program.element? element).bind (·.scope?) = none → Laws.Flow.OwnsNone state occurrence.id →
     inv (state.enterScope element occurrence.scope locals (some occurrence.id) true).1 ∧
       (state.enterScope element occurrence.scope locals (some occurrence.id) true).1.occurrences = state.occurrences ∧
-      (∀ root ∈ (state.enterScope element occurrence.scope locals (some occurrence.id) true).1.scopes,
-        root.calledInstance.isSome → root ∈ state.scopes) ∧
+      Laws.Flow.OwnsFrame (state.enterScope element occurrence.scope locals (some occurrence.id) true).1 occurrence.id ∧
       Laws.State.StagesKept state (state.enterScope element occurrence.scope locals (some occurrence.id) true).1
   /-- An Activity's User Task item for a begun occurrence that stands, of an element the program declares no start
   Event, numbered under its element's counter; it keeps the occurrences. -/
@@ -283,11 +282,11 @@ structure WorkOps (program : Program) (inv : State → Prop) : Prop where
   crossJob : ∀ state (occurrence : Occurrence), inv state → occurrence ∈ state.occurrences →
     inv (state.crossJob program occurrence)
   /-- A begun Call's called root, entered below its scope occurrence under the instance's program, for a Call that binds
-  the process entered (`Laws.IL.BindsProcess`), numbered under its element's counter, that owns no called root yet, as `Step.begin`
-  has just begun it. -/
+  the process entered (`Laws.IL.BindsProcess`), numbered under its element's counter, that owns its frame alone (`Laws.Flow.OwnsFrame`),
+  as `Step.begin` has just begun it. -/
   enterCalled : ∀ state call variables definition businessKey, inv state → call ∈ state.occurrences →
     call.begun = true → call.role = .element → Laws.IL.BindsProcess program call.element definition →
-    (∀ root ∈ state.scopes, root.calledInstance.isSome → root.occurrence ≠ some call.id) →
+    Laws.Flow.OwnsFrame state call.id →
     inv (state.enterCalled program call variables definition businessKey).1 ∧
       (state.enterCalled program call variables definition businessKey).1.occurrences = state.occurrences ∧
       ∃ entry ∈ (state.enterCalled program call variables definition businessKey).1.scopes,
@@ -823,28 +822,27 @@ theorem completeCall_keeps {inv : State → Prop} (ops : WorkOps program inv) {h
 /-- `WorkOps.enter` behind the journal facts of the locals entered, which it reads nothing of. -/
 theorem enterRecorded_keeps {inv : State → Prop} (ops : WorkOps program inv) {occurrence : Occurrence}
     {state : State} (holds : inv state) (member : occurrence ∈ state.occurrences) (begun : occurrence.begun = true)
-    {element : ElementId} (named : element = occurrence.element) (unowned : Laws.Flow.OwnsNone state occurrence.id)
+    {element : ElementId} (named : element = occurrence.element) (unscoped : (program.element? element).bind (·.scope?) = none)
+    (unowned : Laws.Flow.OwnsNone state occurrence.id)
     (locals : List (String × Value)) (facts : List WriteFact) :
     let entered := ((state.recordWrites facts).enterScope element occurrence.scope locals (some occurrence.id) true).1
     inv entered ∧ entered.occurrences = state.occurrences ∧
-      (∀ root ∈ entered.scopes, root.calledInstance.isSome → root ∈ state.scopes) ∧ Laws.State.StagesKept state entered := by
+      Laws.Flow.OwnsFrame entered occurrence.id ∧ Laws.State.StagesKept state entered := by
   have same := Laws.State.recordWrites_eq state facts
-  obtain ⟨kept, occurrences, called, stages⟩ := ops.enter (state.recordWrites facts) element locals occurrence (ops.recordWrites _ _ holds)
-    (by rw [same]; exact member) begun named (by rw [same]; exact unowned)
-  exact ⟨kept, occurrences.trans (by rw [same]), fun root inside isCalled => by
-    have := called root inside isCalled; rw [same] at this; exact this,
+  obtain ⟨kept, occurrences, framed, stages⟩ := ops.enter (state.recordWrites facts) element locals occurrence (ops.recordWrites _ _ holds)
+    (by rw [same]; exact member) begun named unscoped (by rw [same]; exact unowned)
+  exact ⟨kept, occurrences.trans (by rw [same]), framed,
     .trans (by rw [same]; exact .of_scopes rfl (.refl _) (Laws.State.instanceOf_congr rfl rfl) rfl fun _ inside => .inl inside) stages⟩
 
 /-- An Activity's inputs, entered as its own scope occurrence or bound in the instance's, keep `inv` and its begun
-occurrence, and add no called root. -/
+occurrence, which owns its frame alone. -/
 theorem enterLocal_keeps {inv : State → Prop} (ops : WorkOps program inv) {header : Header} {payload : ActivityPayload}
     {inputs : List (String × Value)} {occurrence : Occurrence} {state : State} (holds : inv state) (member : occurrence ∈ state.occurrences)
     (begun : occurrence.begun = true) (named : header.id = occurrence.element)
-    (unowned : Laws.Flow.OwnsNone state occurrence.id) :
+    (unscoped : (program.element? occurrence.element).bind (·.scope?) = none) (unowned : Laws.Flow.OwnsNone state occurrence.id) :
     inv (Feature.Work.enterLocal program header payload inputs occurrence state) ∧
       occurrence ∈ (Feature.Work.enterLocal program header payload inputs occurrence state).occurrences ∧
-      ∀ root ∈ (Feature.Work.enterLocal program header payload inputs occurrence state).scopes, root.calledInstance.isSome →
-        root ∈ state.scopes := by
+      Laws.Flow.OwnsFrame (Feature.Work.enterLocal program header payload inputs occurrence state) occurrence.id := by
   unfold Feature.Work.enterLocal Feature.Work.enterInputs
   split
   · obtain ⟨facts, shown⟩ : ∃ facts, state.bindingFacts occurrence.scope inputs (state.occurrenceSource occurrence.id) = facts := ⟨_, rfl⟩
@@ -852,17 +850,18 @@ theorem enterLocal_keeps {inv : State → Prop} (ops : WorkOps program inv) {hea
     have recorded := Laws.State.recordWrites_eq state facts
     have same := Laws.State.bindLocals_same (state.recordWrites facts) occurrence.scope inputs
     exact ⟨ops.bind _ _ _ (ops.recordWrites _ _ holds) (by rw [recorded]; exact member),
-      by rw [same.occurrences, recorded]; exact member, fun _ inside _ => by rw [same.scopes, recorded] at inside; exact inside⟩
+      by rw [same.occurrences, recorded]; exact member,
+      (unowned.of_scopes fun _ inside => by rw [same.scopes, recorded] at inside; exact inside).frame⟩
   split
-  · exact ⟨holds, member, fun _ inside _ => inside⟩
-  · obtain ⟨entered, same, called, _⟩ := enterRecorded_keeps ops holds member begun named unowned inputs _
-    exact ⟨entered, same ▸ member, called⟩
+  · exact ⟨holds, member, unowned.frame⟩
+  · obtain ⟨entered, same, framed, _⟩ := enterRecorded_keeps ops holds member begun named (named ▸ unscoped) unowned inputs _
+    exact ⟨entered, same ▸ member, framed⟩
 
 /-- An Event's frame with its inputs keeps `inv`, its begun occurrence and what a throw's trigger reads. -/
 theorem enterEvent_keeps {inv : State → Prop} {ctx : Ctx} (ops : WorkOps ctx.program inv) {header : Header} {payload : EventPayload}
     {occurrence : Occurrence} {state after : State} (holds : inv state) (member : occurrence ∈ state.occurrences)
     (begun : occurrence.begun = true) (named : header.id = occurrence.element)
-    (unowned : Laws.Flow.OwnsNone state occurrence.id)
+    (unscoped : (ctx.program.element? occurrence.element).bind (·.scope?) = none) (unowned : Laws.Flow.OwnsNone state occurrence.id)
     (ran : Feature.Work.enterEvent ctx header payload occurrence state = .ok after) :
     inv after ∧ occurrence ∈ after.occurrences ∧ Laws.State.StagesKept state after := by
   unfold Feature.Work.enterEvent at ran
@@ -871,7 +870,7 @@ theorem enterEvent_keeps {inv : State → Prop} {ctx : Ctx} (ops : WorkOps ctx.p
   unfold Feature.Work.enterInputs
   split
   · exact ⟨holds, member, .refl _⟩
-  · obtain ⟨entered, same, _, kept⟩ := enterRecorded_keeps ops holds member begun named unowned inputs _
+  · obtain ⟨entered, same, _, kept⟩ := enterRecorded_keeps ops holds member begun named (named ▸ unscoped) unowned inputs _
     exact ⟨entered, same ▸ member, kept⟩
 
 /-- The job a crossing numbers changes only the issue table, so it keeps the occurrences. -/
@@ -916,7 +915,7 @@ theorem evaluateDecision_keeps {inv : State → Prop} (ops : WorkOps program inv
 /-- A begun Call entering its called root and beginning its none start keeps `inv`. -/
 theorem called_keeps {inv : State → Prop} (ops : WorkOps program inv) {occurrence : Occurrence} {state : State}
     (holds : inv state) (member : occurrence ∈ state.occurrences) (begun : occurrence.begun = true)
-    (role : occurrence.role = .element) (unowned : ∀ root ∈ state.scopes, root.calledInstance.isSome → root.occurrence ≠ some occurrence.id)
+    (role : occurrence.role = .element) (framed : Laws.Flow.OwnsFrame state occurrence.id)
     (variables : List (String × Value)) (businessKey : Option String) (process : CalledProcess)
     (binds : Laws.IL.BindsProcess program occurrence.element process.definition) (listed : process ∈ program.processes)
     (start : ElementId) (top : ∃ child ∈ program.processChildren process, child.header.id = start)
@@ -926,7 +925,7 @@ theorem called_keeps {inv : State → Prop} (ops : WorkOps program inv) {occurre
     inv (heard.signal
         (.begin { element := start, scope := (state.enterCalled program occurrence variables process.definition businessKey).2 })) := by
   obtain ⟨entered, same, root⟩ :=
-    ops.enterCalled state occurrence variables process.definition businessKey holds member begun role binds unowned
+    ops.enterCalled state occurrence variables process.definition businessKey holds member begun role binds framed
   have anchored : Laws.Flow.CalledAnchor program
       (state.enterCalled program occurrence variables process.definition businessKey).1 start
       (state.enterCalled program occurrence variables process.definition businessKey).2 := by
@@ -982,7 +981,7 @@ theorem calledStart?_start {program : Program} {process : CalledProcess} {start 
 /-- A begun Call entering its called root and standing its none start's job there (R-37) keeps `inv`. -/
 theorem calledStood_keeps {inv : State → Prop} (ops : WorkOps program inv) {occurrence : Occurrence} {state : State}
     (holds : inv state) (member : occurrence ∈ state.occurrences) (begun : occurrence.begun = true)
-    (role : occurrence.role = .element) (unowned : ∀ root ∈ state.scopes, root.calledInstance.isSome → root.occurrence ≠ some occurrence.id)
+    (role : occurrence.role = .element) (framed : Laws.Flow.OwnsFrame state occurrence.id)
     (variables : List (String × Value)) (businessKey : Option String) (definition : DefinitionRef)
     (binds : Laws.IL.BindsProcess program occurrence.element definition) (start : ElementId)
     {openStarts : ScopeOccurrenceId → State → Outcome} (opened : CalledOpened inv openStarts)
@@ -991,7 +990,7 @@ theorem calledStood_keeps {inv : State → Prop} (ops : WorkOps program inv) {oc
       (state.enterCalled program occurrence variables definition businessKey).1 = .ok heard)
     (standing : stand start (state.enterCalled program occurrence variables definition businessKey).2 heard = .ok after) :
     inv after := by
-  obtain ⟨entered, _, root⟩ := ops.enterCalled state occurrence variables definition businessKey holds member begun role binds unowned
+  obtain ⟨entered, _, root⟩ := ops.enterCalled state occurrence variables definition businessKey holds member begun role binds framed
   obtain ⟨kept, scopes, _⟩ := opened _ _ _ entered root ran
   exact stood _ _ _ _ kept (scopes ▸ root) standing
 
@@ -1001,7 +1000,7 @@ theorem invoke_keeps {inv : State → Prop} {ctx : Ctx} (ops : WorkOps ctx.progr
     (member : occurrence ∈ state.occurrences) (begun : occurrence.begun = true) (role : occurrence.role = .element)
     (binds : ∀ process, Feature.Work.Call.calledProcess ctx header work = .ok process →
       Laws.IL.BindsProcess ctx.program occurrence.element process.definition)
-    (unowned : ∀ root ∈ state.scopes, root.calledInstance.isSome → root.occurrence ≠ some occurrence.id)
+    (framed : Laws.Flow.OwnsFrame state occurrence.id)
     {openStarts : ScopeOccurrenceId → State → Outcome} (opened : CalledOpened inv openStarts)
     {stand : ElementId → ScopeOccurrenceId → State → Outcome} (stood : CalledStood inv stand)
     (ran : Feature.Work.Call.invoke ctx header work occurrence openStarts stand state = .ok after) : inv after := by
@@ -1010,11 +1009,11 @@ theorem invoke_keeps {inv : State → Prop} {ctx : Ctx} (ops : WorkOps ctx.progr
   repeat' split at ran
   all_goals first
     | (cases ran; done)
-    | exact calledStood_keeps ops holds member begun role unowned _ _ _ (binds _ (by assumption)) _ opened stood (by assumption) ran
+    | exact calledStood_keeps ops holds member begun role framed _ _ _ (binds _ (by assumption)) _ opened stood (by assumption) ran
     | (cases ran
        have listed := calledProcess_mem (by assumption)
        have top := calledStart?_start (by assumption)
-       exact called_keeps ops holds member begun role unowned _ _ _ (binds _ (by assumption)) listed _ top opened (by assumption))
+       exact called_keeps ops holds member begun role framed _ _ _ (binds _ (by assumption)) listed _ top opened (by assumption))
 
 /-- What a User Task's properties write (`Feature.Work.enterProperties`) goes through `write`, outward only: whatever
 those writes keep, it keeps. -/
@@ -1031,7 +1030,7 @@ theorem enterProperties_keeps {motive : State → Prop}
   exact writes _ _ _ _ _ kept made
 
 /-- `Hooks.enterActivity` keeps `inv`, given that its outward writes keep it and leave the occurrences and the scope
-occurrences; an entry that proceeds keeps the begun occurrence and adds no called root. -/
+occurrences; an entry that proceeds keeps the begun occurrence, which then owns its frame alone. -/
 theorem enterActivity_keeps {inv : State → Prop} {ctx : Ctx} (ops : WorkOps ctx.program inv)
     {write : Ctx → ScopeOccurrenceId → List (String × Value) → Writer → State → Outcome}
     (writes : ∀ scope values source s next, inv s → write ctx scope values { rule := .outward, source } s = .ok next →
@@ -1039,17 +1038,17 @@ theorem enterActivity_keeps {inv : State → Prop} {ctx : Ctx} (ops : WorkOps ct
     {header : Header} {payload : ActivityPayload} {occurrence : Occurrence} {state after : State}
     {entered : Option (List (String × Value))} (holds : inv state) (member : occurrence ∈ state.occurrences)
     (begun : occurrence.begun = true) (named : header.id = occurrence.element)
-    (unowned : Laws.Flow.OwnsNone state occurrence.id)
+    (unscoped : (ctx.program.element? occurrence.element).bind (·.scope?) = none) (unowned : Laws.Flow.OwnsNone state occurrence.id)
     (ran : Feature.Work.enterActivity write ctx header payload occurrence state = .ok (after, entered)) :
     inv after ∧ (entered.isSome → occurrence ∈ after.occurrences ∧
-      ∀ root ∈ after.scopes, root.calledInstance.isSome → root ∈ state.scopes) := by
+      Laws.Flow.OwnsFrame after occurrence.id) := by
   unfold Feature.Work.enterActivity at ran
   simp only [bind, Except.bind] at ran
   repeat' split at ran
   all_goals cases ran
   all_goals first
-    | exact ⟨ops.hold _ _ holds member, nofun⟩
-    | exact ⟨(enterLocal_keeps ops holds member begun named unowned).1, fun _ => (enterLocal_keeps ops holds member begun named unowned).2⟩
+    | exact ⟨ops.hold _ _ holds member begun, nofun⟩
+    | exact ⟨(enterLocal_keeps ops holds member begun named unscoped unowned).1, fun _ => (enterLocal_keeps ops holds member begun named unscoped unowned).2⟩
     | skip
   obtain ⟨kept, occurrences, scopes⟩ := enterProperties_keeps
     (motive := fun s => inv s ∧ s.occurrences = state.occurrences ∧ s.scopes = state.scopes)
@@ -1057,9 +1056,9 @@ theorem enterActivity_keeps {inv : State → Prop} {ctx : Ctx} (ops : WorkOps ct
       have next := writes _ _ _ _ _ held.1 wrote
       ⟨next.1, next.2.1.trans held.2.1, next.2.2.trans held.2.2⟩) ⟨holds, rfl, rfl⟩ ‹_›
   have unowned : Laws.Flow.OwnsNone _ occurrence.id := unowned.of_scopes fun _ inside => scopes ▸ inside
-  exact ⟨(enterLocal_keeps ops kept (occurrences ▸ member) begun named unowned).1,
-    fun _ => ⟨(enterLocal_keeps ops kept (occurrences ▸ member) begun named unowned).2.1,
-      fun root inside called => scopes ▸ (enterLocal_keeps ops kept (occurrences ▸ member) begun named unowned).2.2 root inside called⟩⟩
+  have entered := enterLocal_keeps (header := header) (payload := payload) (inputs := ‹_›) ops kept (occurrences ▸ member) begun
+    named unscoped unowned
+  exact ⟨entered.1, fun _ => entered.2⟩
 
 /-- `Hooks.openTimers` keeps `inv` and an opening's frame for a begun Activity that stands in a scope occurrence that stands:
 each Timer is of a listener its task declares. -/
@@ -1087,14 +1086,14 @@ theorem openTimers_frame {inv : State → Prop} {hooks : Feature.Work.WorkHooks}
       (by simpa only [Laws.State.standingKeys, Laws.State.scopes_congr kept.2.scopeMap] using stands) _
       fun host hung => ⟨occurrence, standing, by simpa using hung, begun⟩)⟩
 
-/-- `Hooks.behaveActivity` keeps `inv` for a begun occurrence that owns no called root, run on a state that kept `inv`
+/-- `Hooks.behaveActivity` keeps `inv` for a begun occurrence that owns its frame alone, run on a state that kept `inv`
 and holds the occurrence. -/
 theorem behaveActivity_keeps {inv : State → Prop} {hooks : Feature.Work.WorkHooks} {ctx : Ctx}
     (ops : WorkOps ctx.program inv) {write : Ctx → ScopeOccurrenceId → List (String × Value) → Writer → State → Outcome} (writes : WritesKeep inv write) {header : Header} {payload : ActivityPayload} {occurrence : Occurrence}
     {inputs : List (String × Value)} {arrived state after : State} (holds : inv state) (member : occurrence ∈ state.occurrences)
     (begun : occurrence.begun = true)
     (unstarted : (ctx.program.element? occurrence.element).bind (·.start?) = none) (role : occurrence.role = .element)
-    (unowned : ∀ root ∈ state.scopes, root.calledInstance.isSome → root.occurrence ≠ some occurrence.id)
+    (framed : Laws.Flow.OwnsFrame state occurrence.id)
     (activity : (ctx.program.element? occurrence.element).bind (·.activity?) = some (header, payload))
     (opened : CalledOpened inv (hooks.openCalled ctx)) (stood : CalledStood inv (hooks.standCalled ctx))
     (ran : Feature.Work.behaveActivity hooks write ctx header payload occurrence inputs arrived state = .ok after) :
@@ -1116,7 +1115,7 @@ theorem behaveActivity_keeps {inv : State → Prop} {hooks : Feature.Work.WorkHo
         obtain ⟨found, located, typed⟩ := Option.bind_eq_some_iff.mp activity
         refine .of_activity located typed (by rw [‹payload.work = _›, Laws.IL.call?_call]) ?_
         rw [Laws.Step.activity?_some typed, Laws.IL.header_activity]
-        exact calledProcess_bound resolved) unowned opened stood ran
+        exact calledProcess_bound resolved) framed opened stood ran
 
 /-! ## A Receive Task's delivery
 

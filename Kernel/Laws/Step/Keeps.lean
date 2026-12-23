@@ -6,6 +6,7 @@ public import Kernel.Laws.State.Reached
 public import Kernel.Laws.State.Tokens
 public import Kernel.Laws.Step.CompactKeyed
 public import Kernel.Laws.State.Held
+public import Kernel.Laws.Step.Kinds
 
 /-! # Laws of the step function: preservation through a step
 
@@ -254,20 +255,19 @@ theorem beginActivity_keeps (contract : HookContract hooks hookWrites inv) (phas
     (ran : runStages hooks ctx occurrence (activityEntry hooks ctx header payload occurrence) state = .ok after) : inv ctx.program after := by
   obtain ⟨entered, _, entering, stages⟩ := runStages_ok ran
   obtain ⟨inputs, entry, rfl⟩ := activityEntry_ok entering
-  obtain ⟨enteredHolds, proceeds⟩ := contract.enterActivity _ _ _ _ _ _ _ holds member begun named unowned entry
+  obtain ⟨enteredHolds, proceeds⟩ := contract.enterActivity _ _ _ _ _ _ _ holds member begun named
+    (unscoped_of activity?_scope? (by rw [activity]; rfl)) unowned entry
   rcases stages with ⟨_, rfl⟩ | ⟨next, proceeding, staged⟩
   · exact enteredHolds
   obtain ⟨inputs, rfl, rfl⟩ := Option.map_eq_some_iff.mp proceeding
-  obtain ⟨stands, standing, roots⟩ := proceeds rfl
-  have calledFree : ∀ root ∈ entered.scopes, root.calledInstance.isSome → root.occurrence ≠ some occurrence.id :=
-    fun root inside called => unowned root (roots root inside called)
+  obtain ⟨stands, standing, framed⟩ := proceeds rfl
   refine afterEntry_keeps contract phases enteredHolds stands begun standing
     ⟨fun opens => .inr (by rw [Laws.IL.activity_envelope activity]; exact opensBoundaries_single opens), fun _ none_ => by cases none_⟩
     (fun _ _ openedHolds frame timing => (contract.openTimers _ _ _ _ _ _ openedHolds (frame.occurrences _ stands) begun
       (frame.scopeStands standing) activity timing).imp_right And.left)
     (fun armed _ armedHolds frame behaved => ?_) staged
   exact contract.behaveActivity _ _ _ _ _ _ _ _ armedHolds (frame.occurrences _ stands) begun unstarted role
-    (fun root inside called => calledFree root (frame.scopes ▸ inside) called) named activity behaved
+    (framed.of_scopes fun _ inside => frame.scopes ▸ inside) named activity behaved
 
 /-- A Scope's begin keeps `inv` for an occurrence `Step.begin` has just begun, its start Event's reservation beginnable
 in, and lying in, the scope occurrence it began in, and unclaimed: the entry places it in the entered scope occurrence,
@@ -430,17 +430,18 @@ theorem dispatch_keeps (contract : HookContract hooks hookWrites inv) (phases : 
     obtain ⟨_, _, entering, stages⟩ := runStages_ok ran
     obtain ⟨⟨between, order⟩, rfl⟩ := eventEntry_catch isCatch entering
     obtain ⟨entry, inside, entryNamed⟩ := standing
+    have unscoped := unscoped_of event?_scope? (Option.isSome_of_isSome_bind caught)
     have present : occurrence.scope ∈ Laws.State.scopeIds state := List.mem_map.mpr ⟨entry, inside, entryNamed⟩
     -- Either order keeps `inv`, the occurrence and its scope occurrence standing.
     obtain ⟨enteredHolds, stands, still⟩ : inv ctx.program _ ∧ occurrence ∈ _ ∧ occurrence.scope ∈ Laws.State.scopeIds _ := by
       rcases order with ⟨entered, opening⟩ | ⟨opening, entered⟩
-      · obtain ⟨framed, framedStands, kept⟩ := contract.enterEvent _ _ _ _ _ _ holds member begun named unowned entered
+      · obtain ⟨framed, framedStands, kept⟩ := contract.enterEvent _ _ _ _ _ _ holds member begun named unscoped unowned entered
         obtain ⟨opened, openedStands, scopes⟩ :=
           contract.openCatch _ _ _ _ _ framed framedStands begun unstarted role reservable caught opening
         exact ⟨opened, openedStands, by rw [Laws.State.scopeIds, scopes]; exact kept.stand _ present⟩
       · obtain ⟨opened, openedStands, scopes⟩ :=
           contract.openCatch _ _ _ _ _ holds member begun unstarted role reservable caught opening
-        obtain ⟨framed, framedStands, kept⟩ := contract.enterEvent _ _ _ _ _ _ opened openedStands begun named
+        obtain ⟨framed, framedStands, kept⟩ := contract.enterEvent _ _ _ _ _ _ opened openedStands begun named unscoped
           (Laws.Flow.OwnsNone.of_scopes unowned fun _ inside => scopes ▸ inside) entered
         exact ⟨framed, framedStands, kept.stand _ (by rw [Laws.State.scopeIds, scopes]; exact present)⟩
     rcases stages with ⟨absent, _⟩ | ⟨_, proceeding, staged⟩
@@ -452,7 +453,8 @@ theorem dispatch_keeps (contract : HookContract hooks hookWrites inv) (phases : 
   | atThrow named event isThrow ran =>
     obtain ⟨_, _, entering, stages⟩ := runStages_ok ran
     obtain ⟨entered, rfl⟩ := eventEntry_throw isThrow entering
-    obtain ⟨enteredHolds, stands, kept⟩ := contract.enterEvent _ _ _ _ _ _ holds member begun named unowned entered
+    obtain ⟨enteredHolds, stands, kept⟩ := contract.enterEvent _ _ _ _ _ _ holds member begun named
+      (unscoped_of event?_scope? (by rw [event]; rfl)) unowned entered
     rcases stages with ⟨absent, _⟩ | ⟨_, proceeding, staged⟩
     · cases absent
     cases proceeding

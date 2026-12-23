@@ -202,7 +202,7 @@ theorem unstarted_transfers (b : State) : Transfers unstartedReads (Unstarted b)
 `Laws.Step.EndsStep` says and keeps the draft's starts. -/
 theorem unstarted_frame (b : State) (program : Program) : FrameAlongside program (Unstarted b) :=
   .derive unstartedReads (unstarted_transfers b)
-    (enterScope := .given fun s element parent locals owner formed stands _ _ kept =>
+    (enterScope := .given fun s element parent locals owner formed stands _ _ _ kept =>
       kept.move (.ofEnds (Laws.Step.enterScope_frame formed element stands locals owner) (by rw [Laws.State.enterScope_eq])))
     (reserve := .given fun _ _ _ formed stands _ _ kept => kept.reserve formed stands.mem)
     (leaveScope := .given fun _ _ _ formed present _ kept =>
