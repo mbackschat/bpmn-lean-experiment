@@ -4,6 +4,8 @@ public import Kernel.Laws.Subscriptions
 public import Kernel.Laws.Flow
 public import Kernel.Laws.Work
 public import Kernel.Laws.Starts
+public import Kernel.Feature.Scopes
+import all Kernel.Feature.Scopes
 public import Kernel.Feature.Data
 public import Kernel.Feature.Flow
 public import Kernel.Feature.Work
@@ -5192,6 +5194,53 @@ theorem work_carried (formed : Laws.Work.WorkOps ctx.program (WellFormed ctx.pro
     ⟨carried.enterCalled call variables definition businessKey entered.1, entered.2⟩
   begin s element scope carried stands anchored := carried.signal _ (formed.begin s element scope carried.1 stands anchored)
 
+/-- **Entering an occurrence's own scope occurrence keeps the invariant where nothing hangs on it yet**: the one new home is nobody's. -/
+theorem Carried.enters {frame : Bool} (carried : Carried ctx s) (element : ElementId) {parent : ScopeOccurrenceId} (locals : List (String × Value))
+    {owner : OccurrenceId} (unhung : ∀ item ∈ itemList s.openItems, homeOwner item ≠ owner)
+    (formed : WellFormed ctx.program (s.enterScope element parent locals (some owner) frame).1) :
+    Carried ctx (s.enterScope element parent locals (some owner) frame).1 := by
+  have grow : ∀ entry ∈ s.scopes, entry ∈ (s.enterScope element parent locals (some owner) frame).1.scopes := fun entry member => by
+    rw [enterScope_eq]; dsimp only
+    rw [scopes_eq]; dsimp only
+    refine (mem_scopeList_insert_at carried.1.distinct.scopesKeyed (k := parent.child element (.fresh s.issuing s.issueNext)) rfl).mpr (.inr ⟨?_, ?_⟩)
+    · rw [← scopes_eq]; exact member
+    · exact scopes_fresh carried.1 entry member
+  exact ⟨formed, carried.2.entered carried.1 element locals formed (fun item inside same => absurd (Option.some.inj same).symm (unhung item inside))
+    fun _ excused => excused.grows carried.1 formed grow (by rw [enterScope_eq]) (by rw [enterScope_eq]; rfl)⟩
+
+/-- **A Scope's behaviour only queues begins** (`Feature.Scopes.behaveSubProcess`). -/
+theorem behaveSubProcess_carried {header : Header} {payload : ScopePayload} {entry : ScopeEntry} {scope : ScopeOccurrenceId}
+    (carried : Carried ctx s) (formed : WellFormed ctx.program t) (ran : Feature.Scopes.behaveSubProcess ctx header payload entry scope s = .ok t) :
+    Carried ctx t := by
+  refine ⟨formed, ?_⟩
+  have folded : ∀ (begun : List ElementId) (u : State), Upkept ctx (fun item => ∃ detail, item.kind = .conditional detail ∧ detail.lastValue = none) (Excused ctx) u →
+      Upkept ctx (fun item => ∃ detail, item.kind = .conditional detail ∧ detail.lastValue = none) (Excused ctx)
+        (begun.foldl (fun state element => state.signal (.begin { element, scope })) u) := by
+    intro begun
+    induction begun with
+    | nil => exact fun _ kept => kept
+    | cons first rest ih => exact fun u kept => ih _ (kept.signal _)
+  unfold Feature.Scopes.behaveSubProcess at ran
+  split at ran
+  · cases ran; exact carried.2.signal _
+  · simp only [bind, Except.bind] at ran
+    split at ran
+    · cases ran
+    · split at ran
+      · cases ran
+      · cases ran; exact folded _ _ carried.2
+
+/-- **An idle Scope's end only queues signals** (`Feature.Scopes.completeScope`). -/
+theorem completeScope_carried {header : Header} {payload : ScopePayload} {scope : ScopeOccurrence} {owner : Occurrence}
+    (carried : Carried ctx s) (formed : WellFormed ctx.program t) (ran : Feature.Scopes.completeScope ctx header payload scope owner s = .ok t) :
+    Carried ctx t := by
+  refine ⟨formed, ?_⟩
+  unfold Feature.Scopes.completeScope at ran
+  dsimp only at ran
+  split at ran
+  · cases ran; exact (carried.2.signal _).signal _
+  · cases ran; exact carried.2.signal _
+
 /-- **The start Event's record holds with the lane's invariant.** -/
 theorem starts_carried (formed : Laws.Starts.StartsOps (WellFormed ctx.program)) : Laws.Starts.StartsOps (Carried ctx) where
   complete s occurrence leave writes rule carried member begun none_ :=
@@ -5337,3 +5386,6 @@ end K5bAccuracy
 #print axioms K5bAccuracy.work_carried
 #print axioms K5bAccuracy.starts_carried
 #print axioms K5bAccuracy.join_carried
+#print axioms K5bAccuracy.Carried.enters
+#print axioms K5bAccuracy.behaveSubProcess_carried
+#print axioms K5bAccuracy.completeScope_carried
