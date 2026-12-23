@@ -29,7 +29,7 @@ open Kernel.Admission.Flow (Closure Reading ancestors awaitsStimulus callers cal
   checkedWalk closureWalk handler handlersEnded mayRemove onwardVisits opened originsOf reaches routing runsThrough)
 open Kernel.Admission.Flow.Concurrency (againstHolders againstItself anchorOf armedOn armingFanOut arrivesTwice
   atOrAround branchesAgainst closedAt compensationFanOut concurrentBranches concurrentLevel conflict contested
-  continuation enclosingAcross encompasses escalationFanOut fanOutConflict firstWithdrawals heldBeside heldTwice
+  continuation disarmedByFinish enclosingAcross encompasses escalationFanOut fanOutConflict firstWithdrawals heldBeside heldTwice
   holders holdsAlone holdsWriter implicitFanOut inclusiveJoin instanceClosure joinBetween levelOnce meetsSibling
   offeredBeside openTwice pairConflict pendingApart placeOf preempts recordsOnce rejoinFanOut resumption runsOnce
   runsTwice sharedBy signalFanOut solitary startedBy surelyHeard takenBy withdrawsHostBoundary writeFanOut)
@@ -2215,6 +2215,34 @@ theorem resumption_covers {reading : Reading} {program : Program} (resolve : Tar
     exact covers ⟨fun _ stops => (Bool.or_eq_true_iff.mp stops).imp (fun same => ⟨sound rfl, beq_iff_eq.mp same⟩)
       awaitsStimulus_iff.mp, rfl, fun _ into => bne_iff_ne.mpr (into (sound rfl))⟩ (fun _ => rfl) rfl checked
 
+/-- A firing the law says the loop's finish disarms, `disarmedByFinish` finds. -/
+theorem disarmedByFinish_of {element : Element} {visit : Laws.Flow.Visit} (disarms : Laws.Flow.FinishDisarms element visit) :
+    disarmedByFinish element (ofLaw visit) = true := by
+  obtain ⟨loops, envelope, boundary, hung⟩ := disarms
+  obtain ⟨has, inside, stands, rfl⟩ := hung
+  simp only [ofLaw, disarmedByFinish, Bool.and_eq_true, Bool.not_eq_true', Option.isSome_iff_ne_none]
+  exact ⟨⟨loops, stands⟩, by
+    simpa only [has, Option.map_some, Option.getD_some] using List.any_eq_true.mpr ⟨boundary, inside, beq_self_eq_true boundary.id⟩⟩
+
+/-- **No write of a loop's completion fires a boundary its finish disarms**, where `writeFanOut` frees the loop. -/
+theorem written_undisarmed {reading : Reading} {program : Program} (faithful : Faithful reading program)
+    {writer : Element} (free : writeFanOut reading program writer = none) {visit : Laws.Flow.Visit}
+    (named : (Laws.Flow.Written program writer).names ≠ [] ∨ (Laws.Flow.Written program writer).all = true)
+    (wakes : Laws.Flow.WriteWakes program (Laws.Flow.Written program writer) visit) : ¬ Laws.Flow.FinishDisarms writer visit := by
+  intro disarms
+  have found := disarmedByFinish_of disarms
+  have listed := writeWakes_mem wakes
+  obtain ⟨-, envelope, boundary, hung⟩ := disarms
+  obtain ⟨-, -, -, rfl⟩ := hung
+  unfold Kernel.Admission.Flow.Concurrency.writeFanOut at free
+  simp only [Option.orElse_eq_orElse, Option.orElse_eq_or, Option.or_eq_none_iff, contribution_run faithful] at free
+  have own := (ite_eq_right (by
+    simp only [Bool.and_eq_true, Bool.not_eq_true', not_and, Bool.not_eq_false, List.isEmpty_iff]
+    exact fun empty => named.resolve_left fun some_ => some_ empty)).symm.trans free.1
+  have free := List.findSome?_eq_none_iff.mp own _ (List.mem_map.mpr ⟨_, List.mem_filter.mpr ⟨listed, rfl⟩, rfl⟩)
+  simp only [found, ite_true] at free
+  cases free
+
 /-- **What one write wakes is apart** from what follows its writer, from each other and from itself, where `writeFanOut`
 frees it (BPMN 2.0.2 Tables 10.89 and 10.90, §10.4.2). -/
 theorem written_apart {reading : Reading} {program : Program} (ground : Grounded reading program) (placed : Placed program)
@@ -2254,22 +2282,28 @@ theorem written_apart {reading : Reading} {program : Program} (ground : Grounded
         simp only [Bool.and_eq_true, Bool.not_eq_true', not_and, Bool.not_eq_false, List.isEmpty_iff]
         exact fun empty => named.resolve_left fun some_ => some_ empty)).symm.trans own)
       _ (List.mem_map.mpr ⟨_, (resumes wakes open_).2, rfl⟩)
+  have undisarmed : ∀ {disarmed : Bool} {rest : Option String},
+      (if disarmed = true then some "flow.concurrentInterference" else rest) = none → rest = none := by
+    intro disarmed rest none
+    cases disarmed with
+    | true => cases none
+    | false => exact none
   cases pair with
   | @continuation visit named wakes open_ continues =>
-    have free := writes named wakes open_
+    have free := undisarmed (writes named wakes open_)
     split at free
     · rename_i first
       exact absurd (preempts_sound ground first) continues
     · exact conflict_free ground (Option.or_eq_none_iff.mp free).1
         (resumption_covers resolve ground seated fun off => nomatch off) (path (resumes wakes open_).1)
   | @signals visit named wakes open_ _ =>
-    have free := writes named wakes open_
+    have free := undisarmed (writes named wakes open_)
     split at free
     · exact conflict_free ground free (resumption_covers resolve ground seated id) (path (resumes wakes open_).1)
     · exact conflict_free ground (Option.or_eq_none_iff.mp free).1
         (resumption_covers resolve ground seated fun off => nomatch off) (path (resumes wakes open_).1)
   | @inside visit header payload subscription named wakes open_ continues has starts =>
-    have free := writes named wakes open_
+    have free := undisarmed (writes named wakes open_)
     have same : writer.header = header := ground.headed writer seated header payload has
     split at free
     · rename_i first

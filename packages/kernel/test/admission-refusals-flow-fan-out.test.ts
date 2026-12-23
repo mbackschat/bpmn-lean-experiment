@@ -298,11 +298,12 @@ const boundaryBesideRun = (writes: boolean, ending: Json | string = "none") => {
  * `S → A → E`: the Call `A`, a sequential Multi-Instance when `loops`, writes `flag` as each instance completes,
  * which makes the interrupting Conditional boundary `N`, or the process's interrupting Event Sub-Process `K` when
  * `fromAbove`, true: a loop's next instance or its finish is a queued signal too, so the removal does not precede it.
+ * `N` may leave `A` standing (`interrupting` off) and read another name (`read`).
  */
-const loopBesideInterruption = (loops: boolean, fromAbove: boolean) => {
+const loopBesideInterruption = (loops: boolean, fromAbove: boolean, interrupting = true, read = "flag") => {
   const call = callWork({ outputs: [mapping("flag", literalValue({ kind: "string", value: "set" }))] });
   const env: Json = { ...(loops ? { multiInstance: loop({ mode: "sequential", outputDataItem: null }) } : {}),
-    ...(fromAbove ? {} : { boundaries: [boundary("N", whenPresent("flag"))] }) };
+    ...(fromAbove ? {} : { boundaries: [boundary("N", whenPresent(read), { interrupting })] }) };
   const [above, aboveFlows]: [Json[], Json[]] = fromAbove
     ? [[scope("K", eventSubProcess(whenPresent("flag"), true)), start("KS", whenPresent("flag"), [], "K"), end("KE", "none", "K")],
       [flow("ks", "KS", "KE")]]
@@ -751,6 +752,12 @@ const rows: Row[] = [
     control: loopBesideInterruption(false, true),
   },
   {
+    code: "flow.concurrentInterference",
+    description: "a looping writer's finish, which disarms the non-interrupting boundary its last instance's write fires",
+    mutate: loopBesideInterruption(true, false, false),
+    control: loopBesideInterruption(false, false, false),
+  },
+  {
     code: "flow.concurrentWrite",
     description: "a compensation handler's run for a second record of a looped subject beside the path its first write wakes",
     mutate: handlerOfLoopedSubject(true),
@@ -759,6 +766,15 @@ const rows: Row[] = [
 ];
 
 refusalTests("flow fan-out", rows);
+
+test("flow fan-out: a loop's own boundary its completion writes do not fire is not held against its finish", () => {
+  assert.equal(refusalOf(loopBesideInterruption(true, false, false, "other")(base())), null);
+  // A writer inside the instance: its firing is a queued signal, which runs before the token that ends the instance.
+  const [written, inner] = writer("W", "flag", "set", "A");
+  assert.equal(refusalOf(model([start("S"), scope("A", "embedded", {}, { multiInstance: loop({ mode: "sequential", outputDataItem: null }),
+    boundaries: [boundary("N", whenPresent("flag"), { interrupting: false })] }), start("AS", null, [], "A"), ...written, end("AE", "none", "A"),
+  end("E"), end("NE")], [flow("f1", "S", "A"), flow("as", "AS", "W"), flow("w", "W", "AE"), flow("a", "A", "E"), flow("n", "N", "NE"), ...inner])(base())), null);
+});
 
 test("flow fan-out: a resumption that removes the thrower first is not held against its continuation", () => {
   // The interrupting boundary's firing is a queued signal, which removes the thrower before its completion emits a token.

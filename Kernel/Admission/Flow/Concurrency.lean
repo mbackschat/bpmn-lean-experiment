@@ -651,12 +651,27 @@ def resumption (reading : Reading) (program : Program) (element : Element) (sign
     else onwardVisits reading program walk element
   checkedWalk reading program walk (tokens ++ queuedBeside reading program element)
 
+/-- Whether `visit` fires a boundary of the looping `element` that leaves it standing. An instance's writes are offered
+while its body stands (`Kernel.Step.continueAfter`), so they may fire it, and the last instance queues the body's finish
+in the same step, whose completion of the body disarms the boundary, so a firing that runs after it does nothing. Any
+other Activity has left before its writes are offered, and a write inside an instance fires before the token that ends
+the instance moves. A static bound over every name the element writes: the loop's output collection, written after the
+finish disarmed the boundary, and an instance whose finish waits for its `asyncAfter` job cannot race, and count. -/
+def disarmedByFinish (element : Element) : Visit → Bool
+  | .fires boundary => ((element.envelope?).bind (·.multiInstance)).isSome && !boundary.interrupting &&
+      ((element.envelope?.map (·.boundaries)).getD []).any (·.id == boundary.id)
+  | .enters _ => false
+  | .completes _ => false
+  | .passes _ => false
+  | .released _ => false
+
 /-- Under `BranchSchedule.orderInvariant`, a write's Conditional firings may not conflict with the writer's
 continuation nor with each other: `Kernel.Feature.Subscriptions.offerWrites` queues the firings of the items one write
 makes true after the writer's completion, each contest at its first member's place in evaluation order, an order no
 input states (issue #81, review change 2). A writer is an element whose run writes, or a boundary whose firing writes;
 what runs after it (`resumption`) is held against each resumption its write may make true (`mayMakeTrue`), one whose
-first visit removes it (`preempts`) against what it queues by signal alone; an Event Sub-Process writes its start's
+first visit removes it (`preempts`) against what it queues by signal alone; a loop's own boundary its write may fire
+without interrupting it is refused, since the loop's finish disarms it (`disarmedByFinish`); an Event Sub-Process writes its start's
 outputs as it begins, so its entered children are held against them too. The Conditional resumptions `element` holds
 are held against every other one, whatever their reads: one write signal may write several names, a variable command's
 or a completion's outputs, and fire every Conditional reading any of them in one batch (#211); unless they are one
@@ -687,7 +702,8 @@ def writeFanOut (reading : Reading) (program : Program) (element : Element) : Op
       let begun := checkedWalk reading program
         (stoppingAt none (element.header.id :: sharedBy program (some element) (some element))) inside
       (resumed written).findSome? fun (visit, wake) =>
-        if preempts reading program visit element then conflict reading program signals wake
+        if disarmedByFinish element visit then some "flow.concurrentInterference"
+        else if preempts reading program visit element then conflict reading program signals wake
         else conflict reading program next wake <|> conflict reading program begun wake
   let fired := ((element.envelope?.map (·.boundaries)).getD []).findSome? fun boundary =>
     if (reading.fires boundary).isEmpty then none
