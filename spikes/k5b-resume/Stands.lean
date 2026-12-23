@@ -82,14 +82,28 @@ theorem completed_adds {occurrence : Occurrence} (ran : Feature.Compensation.com
 theorem leaveScope_adds (le : Issue → Issue → Bool) (s : State) (scope : ScopeOccurrenceId) : Adds P s (s.leaveScope le scope) := by
   obtain ⟨_, cleared⟩ := Laws.State.clearInside_eq (le := le) s scope []
   have left := (Laws.State.leaveScope_eq (le := le) s scope).1
-  exact .none (by rw [left]; dsimp only; rw [cleared]) (by rw [left]; dsimp only; rw [cleared])
+  have roled : Roled s (s.clearInside le scope) := by rw [cleared]; exact .filter rfl
+  exact .none (by rw [left]; dsimp only; rw [cleared]) (by rw [left]; dsimp only; rw [cleared]) (roled.trans (by rw [left]; exact .same rfl))
 
 theorem removeOccurrence_adds {program : Program} {le : Issue → Issue → Bool} (formed : WellFormed program s) (id : OccurrenceId) :
     Adds P s (s.removeOccurrence le id) :=
   Laws.State.removeOccurrence_kept (le := le) formed
     (fun _ _ _ _ _ kept => kept.trans (leaveScope_adds ..))
     (fun _ _ aligned kept => by obtain ⟨_, _, rfl⟩ := aligned; exact kept.trans (.none rfl rfl))
-    (fun t _ _ kept => by rw [Laws.State.withoutRecord_eq]; exact kept.trans (.none rfl rfl)) (.none rfl rfl)
+    (fun t _ _ kept => by
+      have roled : Roled t _ := .fewer (Laws.State.withoutRecord_occurrences_sublist t id).subset
+      rw [Laws.State.withoutRecord_eq] at roled ⊢; exact kept.trans (.none rfl rfl roled)) (.none rfl rfl)
+
+/-- A reservation that starts keeps its role and its continuation. -/
+theorem starts_roled {occurrence : Occurrence} (member : occurrence ∈ s.occurrences) (sourceType : String) (id : OccurrenceId) :
+    Roled s ((s.startReserved occurrence sourceType).1.closeOwnItems id) := by
+  refine Roled.trans (t := (s.startReserved occurrence sourceType).1) ?_ (by rw [Laws.State.closeOwnItems_def]; exact .same rfl)
+  cases begun : occurrence.begun
+  · intro o inside
+    rcases (Laws.State.startReserved_starts s sourceType begun).mem_occurrences inside with old | rfl
+    · exact .inl ⟨o, old, rfl, rfl, rfl⟩
+    · exact .inl ⟨occurrence, member, rfl, rfl, rfl⟩
+  · rw [Laws.State.startReserved_begun s sourceType begun]; exact .same rfl
 
 theorem recordEnd_adds (s : State) (key : OccurrenceKey) (terminal : Terminal) : Adds P s (s.recordEnd key terminal) := by
   rw [Laws.State.recordEnd_eq]; exact .none rfl rfl
@@ -144,7 +158,7 @@ theorem complete_adds (implies : ∀ program state, base program state → WellF
     facts.startReserved s occurrence sourceType member
   have closedHolds := pipes.startReserved _ s occurrence sourceType based member ⟨named ▸ unnamed, unstaged occurrence member named⟩ (named ▸ origin)
   rw [named] at closedHolds
-  have closed : Adds P s ((s.startReserved occurrence sourceType).1.closeOwnItems id) := (starts_cut formed.distinct.items occurrence sourceType id).adds
+  have closed : Adds P s ((s.startReserved occurrence sourceType).1.closeOwnItems id) := (starts_cut formed.distinct.items occurrence sourceType id).adds (starts_roled member sourceType id)
   obtain ⟨closedFrame, closedFree⟩ := facts.closeOwnItems (s.startReserved occurrence sourceType).1 id
     (Laws.State.startReserved_openItems s occurrence sourceType ▸ formed.distinct.items)
   have inClosed := closedFrame.begun _ begunMember begunFlag
@@ -157,7 +171,7 @@ theorem complete_adds (implies : ∀ program state, base program state → WellF
   obtain ⟨leftHolds, leftFrame, detached⟩ := contract.leave _ _ _ _ closedHolds inClosed leaving
   have begunLeft := leftFrame.begun _ inClosed begunFlag
   have toLeft : Adds P s left := closed.trans (by
-    rw [pipeline.leave] at leaving; cases leaving; rw [Laws.State.disarm_def]; exact .none rfl rfl)
+    rw [pipeline.leave] at leaving; cases leaving; have roled := disarm_roled ((s.startReserved occurrence sourceType).1.closeOwnItems id) (s.startReserved occurrence sourceType).2.id; rw [Laws.State.disarm_def] at roled ⊢; exact .none rfl rfl roled)
   rcases heard with out | ⟨offered, writes, written, through, _, writing, finishes⟩
   · rcases out with raised | ⟨_, _, listened, -⟩
     · rw [pipeline.silent] at raised; cases raised
@@ -174,7 +188,14 @@ theorem complete_adds (implies : ∀ program state, base program state → WellF
   have toWritten : Adds P s written := toLeft.trans (by
     rw [pipeline.write] at writing
     have same := Laws.Data.writeOutputs_inPlace writing
-    exact .none same.2.1 same.1)
+    have places : written.occurrenceMap = left.occurrenceMap := Laws.Data.writeOutputs_induction (fun u => u.occurrenceMap = left.occurrenceMap)
+      (fun u offered target name value kept => by
+        rcases Laws.State.setVariableAs_cases u offered target name value with set | set <;> rw [set]
+        · rw [Laws.State.setVariable_eq]; exact kept
+        · rw [Laws.State.setUnoffered_eq]; exact kept)
+      (fun _ _ kept => by rw [Laws.State.recordWrites_eq]; exact kept)
+      (fun _ _ _ kept => by rw [Laws.State.holdTransient_eq]; exact kept) rfl writing
+    exact .none same.2.1 same.1 (.same places))
   have free : ∀ item ∈ itemList written.openItems, item.id.occurrence ≠ (s.startReserved occurrence sourceType).2.id ∧
       item.attachedTo ≠ some (s.startReserved occurrence sourceType).2.id := fun item inside =>
     ⟨identity ▸ closedFree item (leftFrame.items item (writtenFrame.items item inside)), detached item (writtenFrame.items item inside)⟩

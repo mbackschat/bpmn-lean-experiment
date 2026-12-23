@@ -4493,32 +4493,77 @@ def Behind (ctx : Ctx) (g : OpenItem) (q t : State) : Prop := ∃ w u, (w = q �
 theorem Behind.next {g : OpenItem} {q v : State} (behind : Behind ctx g q t) (inert : Inert ctx g.id t v) : Behind ctx g q v :=
   let ⟨w, u, closed, withdrew, first⟩ := behind; ⟨w, u, closed, withdrew, first.trans inert⟩
 
-/-- What a step adds to the queues: signals behind its running batch, of each of which `P` holds. It takes nothing off. -/
+/-- Every occurrence of `t` stood in `s` under the same role and continuation, or continues into no body. -/
+def Roled (s t : State) : Prop := ∀ o ∈ t.occurrences,
+  (∃ old ∈ s.occurrences, old.id = o.id ∧ old.role = o.role ∧ old.continuation = o.continuation) ∨ ∀ body, o.continuation ≠ .multiInstance body
+
+theorem Roled.fewer (within : ∀ o ∈ t.occurrences, o ∈ s.occurrences) : Roled s t := fun o inside => .inl ⟨o, within o inside, rfl, rfl, rfl⟩
+
+theorem Roled.same (map : t.occurrenceMap = s.occurrenceMap) : Roled s t := .fewer fun _ inside => occurrences_congr map ▸ inside
+
+theorem Roled.trans {u : State} (one : Roled s t) (two : Roled t u) : Roled s u := fun o inside => by
+  rcases two o inside with ⟨mid, stood, id, role, continued⟩ | flows
+  · rcases one mid stood with ⟨old, was, id', role', continued'⟩ | flows
+    · exact .inl ⟨old, was, id'.trans id, role'.trans role, continued'.trans continued⟩
+    · exact .inr (continued ▸ flows)
+  · exact .inr flows
+
+theorem Roled.filter {p : OccurrenceId → Occurrence → Bool} (map : t.occurrenceMap = s.occurrenceMap.filter p) : Roled s t :=
+  .fewer fun _ inside => by rw [occurrences_eq, map] at inside; exact (occurrenceList_filter_sublist _ _).subset inside
+
+theorem disarm_roled (s : State) (host : OccurrenceId) : Roled s (s.disarm host) := .fewer fun _ inside => (disarm_occurrences s host).subset inside
+
+theorem withdrawHost_roled (s : State) (scope : ScopeOccurrenceId) : Roled s (s.withdrawHost scope) := by
+  rcases withdrawHost_cases s scope with same | ⟨host, same⟩ <;> rw [same]
+  · exact .same rfl
+  · exact disarm_roled s host
+
+theorem withdrawInside_roled (s : State) (scope : ScopeOccurrenceId) : Roled s (s.withdrawInside scope) := by
+  rw [withdrawInside_eq]; exact .same rfl
+
+theorem withdraw_roled (withdraw : Withdrawal) (s : State) : Roled s (withdraw.withdrawFrom s) := by
+  have all : ∀ (scopes : List ScopeOccurrence) (s : State), Roled s (scopes.foldl (fun t entry => t.withdrawInside entry.id) s) := fun scopes => by
+    induction scopes with
+    | nil => exact fun s => .same rfl
+    | cons entry rest next => exact fun s => (withdrawInside_roled s entry.id).trans (next _)
+  cases withdraw with
+  | arms gateway => exact disarm_roled s gateway
+  | host id =>
+    show Roled s (s.withdrawOccurrence id)
+    rw [withdrawOccurrence_def]
+    have own : Roled s (s.closeOwnItems id) := by rw [closeOwnItems_def]; exact .same rfl
+    exact (own.trans (disarm_roled _ id)).trans (all _ _)
+  | inside scope => exact (withdrawHost_roled s scope).trans (withdrawInside_roled _ scope)
+
+/-- What a step adds to the queues: signals behind its running batch, of each of which `P` holds. It takes nothing off, and an occurrence that
+continues into a body stood before it. -/
 structure Adds (P : Signal → Prop) (s t : State) : Prop where
   keyed : t.queuedSignals = s.queuedSignals
+  roled : Roled s t
   batch : ∃ more, t.batchSignals = s.batchSignals ++ more ∧ ∀ signal ∈ more, P signal
 
 section Adds
 variable {P Q : Signal → Prop}
 
-theorem Adds.none (keyed : t.queuedSignals = s.queuedSignals) (batch : t.batchSignals = s.batchSignals) : Adds P s t :=
-  ⟨keyed, [], by rw [List.append_nil]; exact batch, fun _ inside => absurd inside List.not_mem_nil⟩
+theorem Adds.none (keyed : t.queuedSignals = s.queuedSignals) (batch : t.batchSignals = s.batchSignals)
+    (roled : Roled s t := by exact .same rfl) : Adds P s t :=
+  ⟨keyed, roled, [], by rw [List.append_nil]; exact batch, fun _ inside => absurd inside List.not_mem_nil⟩
 
 theorem Adds.trans {u : State} (one : Adds P s t) (two : Adds P t u) : Adds P s u := by
   obtain ⟨first, made, holds⟩ := one.batch
   obtain ⟨second, more, holds'⟩ := two.batch
-  exact ⟨two.keyed.trans one.keyed, first ++ second, by rw [more, made, List.append_assoc], fun signal inside =>
+  exact ⟨two.keyed.trans one.keyed, one.roled.trans two.roled, first ++ second, by rw [more, made, List.append_assoc], fun signal inside =>
     (List.mem_append.mp inside).elim (holds signal) (holds' signal)⟩
 
 theorem Adds.imp (adds : Adds P s t) (implies : ∀ signal, P signal → Q signal) : Adds Q s t :=
   let ⟨more, made, holds⟩ := adds.batch
-  ⟨adds.keyed, more, made, fun signal inside => implies signal (holds signal inside)⟩
+  ⟨adds.keyed, adds.roled, more, made, fun signal inside => implies signal (holds signal inside)⟩
 
 theorem Adds.signal (s : State) {signal : Signal} (holds : P signal) : Adds P s (s.signal signal) := by
   rw [signal_eq]
-  exact ⟨rfl, [signal], rfl, fun _ inside => List.mem_singleton.mp inside ▸ holds⟩
+  exact ⟨rfl, .same rfl, [signal], rfl, fun _ inside => List.mem_singleton.mp inside ▸ holds⟩
 
-theorem Cut.adds (cut : Cut s t) : Adds P s t := .none cut.queues.1 cut.queues.2
+theorem Cut.adds (cut : Cut s t) (roled : Roled s t) : Adds P s t := .none cut.queues.1 cut.queues.2 roled
 
 theorem held_adds (s : State) (scope : ScopeOccurrenceId) : Adds P s (s.withdrawHeld scope) := by
   rw [withdrawHeld_eq]; exact .none rfl rfl
@@ -4528,7 +4573,10 @@ theorem heldOf_adds (s : State) (id : OccurrenceId) : Adds P s (s.withdrawHeldOf
 
 theorem opens_adds (s : State) (kind : OpenKind) (element : ElementId) (scope : ScopeOccurrenceId) (site : ItemSite) (released : Option FlowSource) :
     Adds P s (s.openSubscription kind element scope site released).1 := by
-  rw [openSubscription_eq s kind element scope site released, putItem_eq]; exact .none rfl rfl
+  have reserves := Laws.State.reserve_reserves s element scope site.role .flow released
+  rw [openSubscription_eq s kind element scope site released, putItem_eq]
+  exact .none rfl rfl fun o inside => (reserves.mem_occurrences inside).elim (fun old => .inl ⟨o, old, rfl, rfl, rfl⟩) fun new =>
+    .inr fun body => by rw [new, reserves.continued]; exact Laws.Step.flow_ne_multiInstance body
 
 end Adds
 
@@ -4631,7 +4679,11 @@ theorem Fires.idle {g : OpenItem} {q w : State} (formed : WellFormed ctx.program
     rcases closed with rfl | rfl
     · exact ⟨formed, .refl _⟩
     · exact ⟨(closeItem_fired formed openG).1, .close _ _⟩
-  refine ⟨⟨w, w, closed, by rw [idle], .refl both.1.distinct.items _⟩, .of_formed both.1, cut_scopes both.2 ▸ formed.owned.itemScopes g openG, both.2.sorts, fun id may => ?_, fun _ entry there => ⟨entry, both.2.held ▸ there, id⟩, both.2.adds⟩
+  refine ⟨⟨w, w, closed, by rw [idle], .refl both.1.distinct.items _⟩, .of_formed both.1, cut_scopes both.2 ▸ formed.owned.itemScopes g openG, both.2.sorts, fun id may => ?_, fun _ entry there => ⟨entry, both.2.held ▸ there, id⟩, both.2.adds ?_⟩
+  rotate_left
+  · rcases closed with rfl | rfl
+    · exact .same rfl
+    · rw [closeItem_eq]; exact .same rfl
   rcases closed with rfl | rfl
   · exact may.reopened formed openG idle
   · exact may
@@ -4663,7 +4715,11 @@ theorem Fires.withdraws {g : OpenItem} {q w : State} {withdraw : Withdrawal} (fo
     · exact ⟨(closeItem_fired formed openG).1, .close _ _⟩
   have after := withdraw_wellFormed both.1 withdraw
   have cut := both.2.trans (.withdraw both.1 withdraw)
-  refine ⟨⟨w, _, closed, by rw [kind], .refl after.distinct.items _⟩, .of_formed after, cut_scopes cut ▸ formed.owned.itemScopes g openG, cut.sorts, fun id may => ?_, fun _ entry there => ⟨entry, cut.held ▸ there, id⟩, cut.adds⟩
+  refine ⟨⟨w, _, closed, by rw [kind], .refl after.distinct.items _⟩, .of_formed after, cut_scopes cut ▸ formed.owned.itemScopes g openG, cut.sorts, fun id may => ?_, fun _ entry there => ⟨entry, cut.held ▸ there, id⟩, cut.adds (Roled.trans ?_ (withdraw_roled withdraw w))⟩
+  rotate_left
+  · rcases closed with rfl | rfl
+    · exact .same rfl
+    · rw [closeItem_eq]; exact .same rfl
   refine may.fewer (fun _ found => by rw [cut.issued]; exact (Cut.close q g.id).issued ▸ found) fun item inside => .inl ?_
   have old := cut.old item inside
   refine still_open formed openG old fun same => ?_
@@ -5114,11 +5170,11 @@ theorem interruptInside_fires {g : OpenItem} {q : State} {handled : Option Insta
   rotate_left
   · refine may.fewer (fun _ found => by rw [less.issued]; exact (Cut.close q g.id).issued ▸ found) fun item inside => .inl ?_
     exact still_open formed openG (less.items _ inside) fun same => (away item inside).elim (fun other => other (same ▸ rfl)) (by simp)
-  · refine (withdrawHost_cut formed g.scope).1.adds.trans ?_
+  · refine ((withdrawHost_cut formed g.scope).1.adds (withdrawHost_roled q g.scope)).trans ?_
     obtain ⟨_, made⟩ := clearInside_eq (le := ctx.positionLe) (q.withdrawHost g.scope) g.scope []
     rw [Laws.Hooks.interruptInside_eq]
     dsimp only
-    split <;> split <;> (try rw [handling_eq]) <;> (try rw [interrupt_eq]) <;> rw [made] <;> exact .none rfl rfl
+    split <;> split <;> (try rw [handling_eq]) <;> (try rw [interrupt_eq]) <;> rw [made] <;> exact .none rfl rfl (.filter rfl)
   have formedH : WellFormed ctx.program (q.withdrawHost g.scope) := by
     rcases withdrawHost_cases q g.scope with same | ⟨host, same⟩ <;> rw [same]
     · exact formed
