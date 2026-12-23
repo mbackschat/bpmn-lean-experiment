@@ -49,8 +49,8 @@ for the state it would run on. -/
 def WorkStop (hooks : Hooks) (schedule : Sched) (m : Metered) : Prop :=
   ∃ trace m', MReaches hooks schedule m trace m' ∧ Stops hooks schedule m' ∧ 0 < m'.fuel
 
-/-- **The closures agree**: for a program of `domain`, from where an attempted input's closure begins, a schedule that commits makes every schedule
-commit the same or stop on the work bound. -/
+/-- **The closures agree**: for a program of `domain`, from where an attempted input's closure begins, a schedule that
+commits makes every schedule commit the same or stop on the work bound. -/
 def ClosuresAgree (hooks : Hooks) (domain : Program → Prop) (good : Program → State → Prop) : Prop :=
   ∀ (program : Program) (before : Option State) (input : Input) (clocked start : State), domain program →
     (∀ state, before = some state → good program state) →
@@ -169,9 +169,10 @@ theorem histories_agree {hooks : Hooks} {domain : Program → Prop} {good : Prog
     | step claimed' answers' rest' =>
       rename_i schedule' after'
       have answers' : Answers hooks program before input schedule' (.ok after') := by
-        rcases start with rfl | ⟨s, t, rfl, rfl, same⟩
+        rcases start with rfl | ⟨s, t, rest⟩
         · exact answers'
-        · exact answers_same invariant same.symm answers'
+        · obtain ⟨rfl, rfl, same⟩ := rest
+          exact answers_same invariant same.symm answers'
       rcases inputs_agree agree stage held claimed claimed' answers answers' with ⟨failed, _⟩ | ⟨_, committed, same⟩
       · cases failed
       · cases committed
