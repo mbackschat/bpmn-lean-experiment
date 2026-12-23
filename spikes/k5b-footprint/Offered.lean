@@ -73,15 +73,23 @@ theorem Runs.next {α β : Type} {Holds Then : State → Prop} {f : State → Ex
 
 /-! ## The items a batch wakes -/
 
-/-- Whether the item's condition reads one of the names. -/
+/-- Whether the item waits for a condition that reads one of the names. The kind counts: a job that stands on a Conditional's element, before
+its begin or after its end, waits for none, and an evaluation leaves it (`evaluateItem`). -/
 def wakes (ctx : Ctx) (names : List String) (item : OpenItem) : Bool :=
-  (itemCondition? ctx item).any fun trigger => names.any fun name =>
+  item.kind.view.conditional.isSome && (itemCondition? ctx item).any fun trigger => names.any fun name =>
     (expressionReads trigger.condition).all || (expressionReads trigger.condition).names.contains name
 
-theorem wakes_iff {item : OpenItem} : wakes ctx names item = true ↔
+theorem wakes_iff {item : OpenItem} : wakes ctx names item = true ↔ item.kind.view.conditional.isSome = true ∧
     ∃ trigger, itemCondition? ctx item = some trigger ∧ ∃ name ∈ names, Laws.IL.Holds (expressionReads trigger.condition) name := by
   unfold wakes Laws.IL.Holds
-  simp only [Option.any_eq_true, List.any_eq_true, Bool.or_eq_true, List.contains_iff_mem]
+  simp only [Bool.and_eq_true, Option.any_eq_true, List.any_eq_true, Bool.or_eq_true, List.contains_iff_mem]
+
+/-- Another kind that waits for a condition alike is woken alike. -/
+theorem wakes_kind {item : OpenItem} {kind : OpenKind} (keeps : kind.view.conditional.isSome = item.kind.view.conditional.isSome) :
+    wakes ctx names { item with kind } = wakes ctx names item := by
+  show (kind.view.conditional.isSome && _) = (item.kind.view.conditional.isSome && _)
+  rw [keeps]
+  rfl
 
 /-- `item` stands in `s` and the batch wakes it. -/
 def Woken (ctx : Ctx) (names : List String) (s : State) (item : OpenItem) : Prop :=
@@ -309,8 +317,8 @@ theorem chain_runs (declared : Declared ctx) : ∀ (l : List (OpenItem × Condit
 /-! ## The footprint is told from the state the offer starts in -/
 
 theorem Woken.back (onward : Onward s t) {item : OpenItem} (woken : Woken ctx names t item) : Known ctx names s item := by
-  obtain ⟨old, stored, kind, _, rfl⟩ := onward.stored woken.1
-  exact ⟨old, kind, ⟨stored, woken.2⟩, rfl⟩
+  obtain ⟨old, stored, kind, keeps, rfl⟩ := onward.stored woken.1
+  exact ⟨old, kind, ⟨stored, (wakes_kind keeps).symm.trans woken.2⟩, rfl⟩
 
 theorem cells_back (onward : Onward s t) :
     (∀ c, (offerCells ctx names t).reads c → (offerCells ctx names s).reads c) ∧ ∀ c, (offerCells ctx names t).writes c → (offerCells ctx names s).writes c := by
@@ -595,6 +603,62 @@ theorem offerOne_congr {skip skip' : OpenItem → Bool} {earlier : List OpenItem
 noncomputable def quiet (ctx : Ctx) (names : List String) (s : State) (key : ItemKey) : Bool :=
   (s.openItems[key]?).any fun item => !wakes ctx names item && @decide (∀ trigger, itemCondition? ctx item = some trigger → K5bAccuracy.Accurate ctx s item trigger) (Classical.propDecidable _)
 
+/-- Leaving out what is quiet leaves out what sleeps. -/
+theorem quiet_asleep (edge : ctx.program.options.conditionalRetrigger = .edge) (blind : ∀ item kind, skip { item with kind } = skip item)
+    (formed : WellFormed ctx.program s) (ready : Readied skip ctx writes s) :
+    offerBeside (fun item => skip item || quiet ctx (writes.map (·.name)) s item.id) ctx writes s = offerBeside (asleep skip ctx (writes.map (·.name))) ctx writes s := by
+  rw [K5bAccuracy.offerBeside_ones, K5bAccuracy.offerBeside_ones]
+  have general : ∀ (rest : List WriteEvent), (∀ write ∈ rest, write ∈ writes) → ∀ (cur : State) (earlier : List OpenItem), WellFormed ctx.program cur → Onward s cur →
+      (∀ a ∈ earlier, Known ctx (writes.map (·.name)) s a) →
+      rest.foldlM (fun from_ write => K5bAccuracy.offerOne (fun item => skip item || quiet ctx (writes.map (·.name)) s item.id) ctx write from_) (cur, earlier) =
+        rest.foldlM (fun from_ write => K5bAccuracy.offerOne (asleep skip ctx (writes.map (·.name))) ctx write from_) (cur, earlier) := by
+    intro rest
+    induction rest with
+    | nil => intros; rfl
+    | cons write rest ih =>
+      intro among cur earlier formedC onward known
+      have one : K5bAccuracy.offerOne (fun item => skip item || quiet ctx (writes.map (·.name)) s item.id) ctx write (cur, earlier) =
+          K5bAccuracy.offerOne (asleep skip ctx (writes.map (·.name))) ctx write (cur, earlier) := offerOne_congr fun pair inside => by
+        obtain ⟨stored, condition⟩ := K5bAccuracy.candidate_stored formedC.distinct.items inside
+        obtain ⟨old, before, kind, keeps, renamed⟩ := onward.stored stored
+        obtain ⟨item, trigger⟩ := pair
+        dsimp only at renamed stored condition before ⊢
+        subst renamed
+        have before : s.openItems[old.id]? = some old := before
+        unfold quiet asleep
+        cases skipped : skip { old with kind } with
+        | true => rfl
+        | false =>
+        have unskipped : skip old = false := (blind old kind).symm.trans skipped
+        rw [Bool.false_or, Bool.false_or]
+        rw [show ({ old with kind } : OpenItem).id = old.id from rfl, before, Option.any_some,
+          wakes_kind keeps]
+        cases awake : wakes ctx (writes.map (·.name)) old with
+        | true => rfl
+        | false =>
+          rw [Bool.not_false, Bool.true_and]
+          refine @decide_eq_true _ (Classical.propDecidable _) fun other met => ?_
+          refine (ready old other before unskipped met awake).resolve_right fun out => ?_
+          unfold writeCandidates at inside
+          obtain ⟨key, -, found⟩ := List.mem_filterMap.mp inside
+          obtain ⟨stood, at_, found⟩ := Option.bind_eq_some_iff.mp found
+          have named : stood = { old with kind } := by
+            unfold offer at found
+            obtain ⟨_, _, found⟩ := Option.bind_eq_some_iff.mp found
+            split at found <;> cases found
+            rfl
+          subst named
+          have unoffered := offer_onward (item := old) (kind := kind) onward (out write (among write (List.mem_cons_self ..)))
+          exact Option.some_ne_none _ (found.symm.trans unoffered)
+      rw [List.foldlM_cons, List.foldlM_cons, one]
+      cases stepped : K5bAccuracy.offerOne (asleep skip ctx (writes.map (·.name))) ctx write (cur, earlier) with
+      | error => rfl
+      | ok made =>
+        obtain ⟨next, later⟩ := made
+        obtain ⟨formedN, onwardN, knownN⟩ := offerStep_kept edge known onward formedC ((offerStep_one _ earlier).trans stepped)
+        exact ih (fun write inside => among write (List.mem_cons_of_mem _ inside)) next later formedN onwardN knownN
+  exact general writes (fun _ inside => inside) s [] formed (.refl s) (by simp)
+
 /-- **The offer the hook makes is the offer to the woken items alone**, in what it fires, the state it leaves and how it fails. -/
 theorem offer_woken (edge : ctx.program.options.conditionalRetrigger = .edge) [Std.TransCmp ctx.issuerOrder] (blind : ∀ item kind, skip { item with kind } = skip item)
     (formed : WellFormed ctx.program s) (ready : Readied skip ctx writes s) :
@@ -606,62 +670,13 @@ theorem offer_woken (edge : ctx.program.options.conditionalRetrigger = .edge) [S
     unfold quiet at calm
     rw [stored, Option.any_some, Bool.and_eq_true] at calm
     exact @of_decide_eq_true _ (Classical.propDecidable _) calm.2 trigger condition⟩
-  have same : offerBeside (fun item => skip item || quiet ctx (writes.map (·.name)) s item.id) ctx writes s = offerBeside (asleep skip ctx (writes.map (·.name))) ctx writes s := by
-    rw [K5bAccuracy.offerBeside_ones, K5bAccuracy.offerBeside_ones]
-    have general : ∀ (rest : List WriteEvent), (∀ write ∈ rest, write ∈ writes) → ∀ (cur : State) (earlier : List OpenItem), WellFormed ctx.program cur → Onward s cur →
-        (∀ a ∈ earlier, Known ctx (writes.map (·.name)) s a) →
-        rest.foldlM (fun from_ write => K5bAccuracy.offerOne (fun item => skip item || quiet ctx (writes.map (·.name)) s item.id) ctx write from_) (cur, earlier) =
-          rest.foldlM (fun from_ write => K5bAccuracy.offerOne (asleep skip ctx (writes.map (·.name))) ctx write from_) (cur, earlier) := by
-      intro rest
-      induction rest with
-      | nil => intros; rfl
-      | cons write rest ih =>
-        intro among cur earlier formedC onward known
-        have one : K5bAccuracy.offerOne (fun item => skip item || quiet ctx (writes.map (·.name)) s item.id) ctx write (cur, earlier) =
-            K5bAccuracy.offerOne (asleep skip ctx (writes.map (·.name))) ctx write (cur, earlier) := offerOne_congr fun pair inside => by
-          obtain ⟨stored, condition⟩ := K5bAccuracy.candidate_stored formedC.distinct.items inside
-          obtain ⟨old, before, kind, _, renamed⟩ := onward.stored stored
-          obtain ⟨item, trigger⟩ := pair
-          dsimp only at renamed stored condition before ⊢
-          subst renamed
-          have before : s.openItems[old.id]? = some old := before
-          unfold quiet asleep
-          cases skipped : skip { old with kind } with
-          | true => rfl
-          | false =>
-          have unskipped : skip old = false := (blind old kind).symm.trans skipped
-          rw [Bool.false_or, Bool.false_or]
-          rw [show ({ old with kind } : OpenItem).id = old.id from rfl, before, Option.any_some,
-            show wakes ctx (writes.map (·.name)) { old with kind } = wakes ctx (writes.map (·.name)) old from rfl]
-          cases awake : wakes ctx (writes.map (·.name)) old with
-          | true => rfl
-          | false =>
-            rw [Bool.not_false, Bool.true_and]
-            refine @decide_eq_true _ (Classical.propDecidable _) fun other met => ?_
-            refine (ready old other before unskipped met awake).resolve_right fun out => ?_
-            unfold writeCandidates at inside
-            obtain ⟨key, -, found⟩ := List.mem_filterMap.mp inside
-            obtain ⟨stood, at_, found⟩ := Option.bind_eq_some_iff.mp found
-            have named : stood = { old with kind } := by
-              unfold offer at found
-              obtain ⟨_, _, found⟩ := Option.bind_eq_some_iff.mp found
-              split at found <;> cases found
-              rfl
-            subst named
-            rw [offer_onward onward (out write (among write (List.mem_cons_self ..)))] at found
-            cases found
-        rw [List.foldlM_cons, List.foldlM_cons, one]
-        cases stepped : K5bAccuracy.offerOne (asleep skip ctx (writes.map (·.name))) ctx write (cur, earlier) with
-        | error => rfl
-        | ok made =>
-          obtain ⟨next, later⟩ := made
-          obtain ⟨formedN, onwardN, knownN⟩ := offerStep_kept edge known onward formedC ((offerStep_one _ earlier).trans stepped)
-          exact ih (fun write inside => among write (List.mem_cons_of_mem _ inside)) next later formedN onwardN knownN
-    exact general writes (fun _ inside => inside) s [] formed (.refl s) (by simp)
+  have same := quiet_asleep edge blind formed ready
+  -- Which items are quiet is settled; unfolding it below would evaluate the woken test.
+  generalize quiet ctx (writes.map (·.name)) s = hush at held same
   refine ⟨fun t fired ran => ?_, fun failure ran => ?_⟩
-  · obtain ⟨after, there, moved⟩ := K5bAccuracy.offer_mixed edge skip (quiet ctx (writes.map (·.name)) s) writes held ran
-    exact ⟨after, same ▸ there, moved⟩
-  · exact same ▸ K5bAccuracy.offer_mixed_error edge skip (quiet ctx (writes.map (·.name)) s) writes held ran
+  · obtain ⟨after, there, moved⟩ := K5bAccuracy.offer_mixed edge skip hush writes held ran
+    exact ⟨after, same.symm.trans there, moved⟩
+  · exact same.symm.trans (K5bAccuracy.offer_mixed_error edge skip hush writes held ran)
 
 theorem same_agree (same : K5bAccuracy.Same s t) (c : Cell) : c.Agree s t := by
   obtain ⟨_, _, rfl⟩ := same

@@ -136,6 +136,9 @@ inductive Wrote (names : ElementId → String → Prop) (program : Program) (uni
   | binding {base scope name} : base ∈ s.scopeMap → Above base scope → effect.writes (scope, name) → Wrote names program unit s effect (.binding scope name)
   | opened {item : OpenItem} {p} : Of unit item.id.occurrence.ordinal → Addressed HangsOn program item → (∃ id, HangsOn program item id ∧ effect.opens (.subscriptions id)) →
       (∀ name, names item.element name → ∀ scope, effect.reads (scope, name)) → p item = true → Wrote names program unit s effect (.itemsWhere p)
+  /-- The scans the item of a job the unit stood enters, which hangs on no element: no unit looks for a job but by its own key. -/
+  | stood {item : OpenItem} {p} : Of unit item.id.occurrence.ordinal → item.kind.view.job.isSome = true → p item = true →
+      Wrote names program unit s effect (.itemsWhere p)
   | taken {item occurrence c} : Takes program s effect item occurrence → ¬ c.Scan → Held s item occurrence c → Wrote names program unit s effect c
   | closed {item occurrence p} : Takes program s effect item occurrence → p item = true → Wrote names program unit s effect (.itemsWhere p)
   | removed {base c} : Reaches program s effect base → Ends names s effect base → c ≠ .idled s.issuing → c ≠ .parkedBy s.issuing → Clears base s c → Wrote names program unit s effect c
@@ -160,10 +163,10 @@ inductive Read (names : ElementId → String → Prop) (program : Program) (unit
   | binding {base scope name} : base ∈ s.scopeMap → Above base scope → effect.reads (scope, name) → Read names program unit s effect (.binding scope name)
   /-- A binding the unit writes, which it reads to find where its write lands. -/
   | rewritten {base scope name} : base ∈ s.scopeMap → Above base scope → effect.writes (scope, name) → Read names program unit s effect (.binding scope name)
-  | scanned {p} : (∀ item, p item = true → item.kind.view.conditional = none) →
+  | scanned {p} : (∀ item, p item = true → item.kind.view.conditional = none ∧ item.kind.view.job = none) →
       (∀ at_, at_ = HangsOn ∨ at_ = UsedAt → ∀ item, p item = true → Addressed at_ program item → ∀ id, at_ program item id → ∃ used, effect.uses used ∧ used.thing = .subscriptions id ∧ used.named = false) → Read names program unit s effect (.itemsWhere p)
   /-- A scan of the items a write wakes: whatever it meets reads a name the unit writes. -/
-  | wakened {p} : (∀ item, p item = true → ∃ name scope, names item.element name ∧ effect.writes (scope, name)) →
+  | wakened {p} : (∀ item, p item = true → item.kind.view.job = none ∧ ∃ name scope, names item.element name ∧ effect.writes (scope, name)) →
       (∀ (key : ItemKey) item, s.openItems[key]? = some item → p item = true → Wakened names program s effect item) → Read names program unit s effect (.itemsWhere p)
   | woken {item c} : Wakened names program s effect item → Around names s item c → Read names program unit s effect c
   | instanceId : Read names program unit s effect .instanceId
@@ -788,8 +791,20 @@ theorem wrote_unread {program : Program} {s : State} (formed : WellFormed progra
       obtain ⟨used, uses, thing, unnamed⟩ := covers _ (.inl rfl) _ hit addressed id hangs
       exact handling used uses (.inr ⟨unnamed, .inl (thing ▸ opens)⟩)
     | wakened meets _ =>
-      obtain ⟨name, scope, reads, writes⟩ := meets _ hit
+      obtain ⟨-, name, scope, reads, writes⟩ := meets _ hit
       exact footprint' _ ⟨writes, minds name reads scope⟩
+    | woken _ around => cases around
+    | held takes held => exact record_untabled formed newU takes.record (held_scan held hit ▸ anchored)
+    | removing _ _ keyed => exact keyed trivial
+    | named _ _ _ _ named => exact named_unscanned named
+    | marked _ _ _ at_ => cases at_
+    | ended _ _ _ _ is => rcases is with h | h <;> cases h
+  | stood anchored job hit =>
+    cases read with
+    | own owned' => cases owned'
+    | placed _ _ placed => cases placed
+    | scanned plain _ => rw [(plain _ hit).2] at job; cases job
+    | wakened meets _ => rw [(meets _ hit).1] at job; cases job
     | woken _ around => cases around
     | held takes held => exact record_untabled formed newU takes.record (held_scan held hit ▸ anchored)
     | removing _ _ keyed => exact keyed trivial
@@ -944,9 +959,9 @@ theorem wrote_unread {program : Program} {s : State} (formed : WellFormed progra
     cases read with
     | own owned' => cases owned'
     | placed _ _ placed => cases placed
-    | scanned plain _ => rw [plain _ hit] at conditional; cases conditional
+    | scanned plain _ => rw [(plain _ hit).1] at conditional; cases conditional
     | wakened meets _ =>
-      obtain ⟨name, scope, named, writes⟩ := meets _ hit
+      obtain ⟨-, name, scope, named, writes⟩ := meets _ hit
       exact footprint' _ ⟨writes, wakes.reads name named scope⟩
     | woken _ around => cases around
     | held takes held =>
@@ -977,7 +992,7 @@ theorem wrote_unwritten {program : Program} {s : State} (formed : WellFormed pro
     cases wrote' with
     | own owned' => exact shared (owns_apart unrelated owned owned')
     | binding stands above _ => exact above_unowned formed newU stands above (.inr (.inl ⟨_, rfl⟩)) owned
-    | opened | closed | rescanned => cases owned
+    | opened | stood | closed | rescanned => cases owned
     | recorded wakes at_ => subst at_; exact around_unowned (names := names) formed wakes.stands newU .item owned
     | taken takes _ held => exact held_unowned formed takes newU held owned
     | removed reaches ends _ _ clears =>
@@ -1000,12 +1015,12 @@ theorem wrote_unwritten {program : Program} {s : State} (formed : WellFormed pro
       | binding _ inside _ => exact beside_clear beside withdraws' reaches places (lies.elim (fun above => (above_of_below inside).trans above) (parent_above inside))
     | marked _ _ at_ => cases at_
     | ended _ _ _ _ is => rcases is with h | h <;> cases h
-  | opened | closed | rescanned => exact keyed trivial
+  | opened | stood | closed | rescanned => exact keyed trivial
   | taken takes _ held =>
     cases wrote' with
     | own owned' => exact held_unowned formed takes newV held owned'
     | binding => cases held
-    | opened | closed | rescanned => exact keyed trivial
+    | opened | stood | closed | rescanned => exact keyed trivial
     | taken takes' _ held' => exact held_apart formed handling takes takes' held held'
     | recorded wakes at_ =>
       subst at_
@@ -1028,7 +1043,7 @@ theorem wrote_unwritten {program : Program} {s : State} (formed : WellFormed pro
       case inr => obtain ⟨_, both⟩ := ends_woken ends wakes (clears_around formed wakes.stands clears around); exact footprint' _ both
       cases clears with
       | binding _ inside _ => exact beside_clear beside withdraws reaches places (lies.elim (fun above => (above_of_below inside).trans above) (parent_above inside))
-    | opened | closed | rescanned => exact keyed trivial
+    | opened | stood | closed | rescanned => exact keyed trivial
     | taken takes _ held =>
       obtain ⟨place, places, same⟩ := takes.placed
       exact beside_clear beside withdraws reaches places (same ▸ clears_held formed takes clears held)
@@ -1059,7 +1074,7 @@ theorem wrote_unwritten {program : Program} {s : State} (formed : WellFormed pro
     cases wrote' with
     | own owned' => rcases is with rfl | rfl <;> cases owned'
     | binding => rcases is with h | h <;> cases h
-    | opened | closed | rescanned => exact keyed trivial
+    | opened | stood | closed | rescanned => exact keyed trivial
     | taken _ _ held => rcases is with rfl | rfl <;> cases held
     | removed _ _ _ _ clears => rcases is with rfl | rfl <;> cases clears
     | recorded => rcases is with h | h <;> cases h

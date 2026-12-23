@@ -36,8 +36,12 @@ def conditionReads (ctx : Ctx) (id : ElementId) (name : String) : Prop :=
   ∃ trigger, conditionOf? ctx id = some trigger ∧ Laws.IL.Holds (expressionReads trigger.condition) name
 
 theorem Woken.meets {item : OpenItem} (awake : wakes ctx names item = true) : ∃ name ∈ names, conditionReads ctx item.element name := by
-  obtain ⟨trigger, condition, name, inside, holds⟩ := wakes_iff.mp awake
+  obtain ⟨-, trigger, condition, name, inside, holds⟩ := wakes_iff.mp awake
   exact ⟨name, inside, trigger, condition, holds⟩
+
+/-- What waits for a condition is no job. -/
+theorem unjobbed {kind : OpenKind} (waits : kind.view.conditional.isSome = true) : kind.view.job = none := by
+  cases kind <;> first | rfl | (unfold OpenKind.view at waits ⊢; dsimp only at waits ⊢; split at waits <;> cases waits)
 
 /-- An open item's home is the scope occurrence it waits in, or one its host owns, directly within that. -/
 theorem home_lies {program : Program} (formed : WellFormed program s) {item : OpenItem} (stands : s.openItems[item.id]? = some item) {y : ScopeOccurrenceId}
@@ -86,7 +90,7 @@ theorem offer_told (formed : WellFormed ctx.program s) {unit : UnitKey} {effect 
       refine .wakened (fun item awake => ?_) fun key item found awake => wakes _ ⟨by rw [formed.distinct.items _ _ found]; exact found, awake⟩
       obtain ⟨name, inside, named⟩ := Woken.meets awake
       obtain ⟨scope, written⟩ := writes name inside
-      exact ⟨name, scope, named, written⟩
+      exact ⟨unjobbed (wakes_iff.mp awake).1, name, scope, named, written⟩
     | entry woken => exact .woken (wakes _ woken) .item
     | home woken home =>
       cases home with
@@ -286,7 +290,7 @@ def wakingEffect (ctx : Ctx) (writes : List WriteEvent) (s : State) : Effect whe
 /-- An offer wakes, in its own effect's sense, what it wakes. -/
 theorem waking_wakes (wired : Wired ctx) (formed : WellFormed ctx.program s) {writes : List WriteEvent} {item : OpenItem}
     (woken : Woken ctx (writes.map (·.name)) s item) : Wakened (conditionReads ctx) ctx.program s (wakingEffect ctx writes s) item := by
-  obtain ⟨trigger, condition, name, inside, holds⟩ := wakes_iff.mp woken.2
+  obtain ⟨-, trigger, condition, name, inside, holds⟩ := wakes_iff.mp woken.2
   obtain ⟨visit, subscription, catching, subscribed, conditional, anchors⟩ := item_visit wired formed woken.1 condition
   refine ⟨woken.1, fun id used => ?_, fun name reads scope => ⟨item, woken, reads⟩, ?_⟩
   · by_cases takes : TakesSubscription visit
@@ -312,7 +316,7 @@ theorem waking_sound (wired : Wired ctx) {bounded : Laws.Flow.Region → (Place 
         .inr (Laws.IL.NameSet.meets_of_holds holds written)⟩
   refine ⟨?_, ?_, fun _ opens => opens.elim, ?_, fun _ ends => ends.elim, fun _ removes => removes.elim⟩
   · rintro ⟨scope, read⟩ ⟨item, woken, own, condition', reads⟩
-    obtain ⟨other, condition, name, inside, holds⟩ := wakes_iff.mp woken.2
+    obtain ⟨-, other, condition, name, inside, holds⟩ := wakes_iff.mp woken.2
     obtain rfl : other = own := Option.some.inj (Eq.trans (Eq.symm condition) condition')
     obtain ⟨write, among, rfl⟩ := List.mem_map.mp inside
     obtain ⟨visit, chain, run, walked, ran, written⟩ := charged write among
