@@ -15,7 +15,7 @@ import {
   activity, append, base, boundary, callWork, catchEvent, compensationTrigger, definitionRef, elementId, end,
   errorTrigger, escalationTrigger, eventSubProcess, flow, gateway, literalValue, loop, mapping, model, refusalOf,
   refusalTests, replace, scope, signal, signalThrow, simpleBoolean, start, terminateThrow, text, throwing, userWork,
-  variable, withOptions, writer,
+  variable, withEventEnvelope, withOptions, writer,
 } from "./admission-refusal-support.ts";
 import type { Json, Row } from "./admission-refusal-support.ts";
 import {
@@ -462,6 +462,22 @@ const armingPair = (writes: boolean) => {
 };
 
 /**
+ * The root's non-interrupting Conditional Event Sub-Process `K` on `flag` writes `outcome`; its Signal Event Sub-Process
+ * `G` writes `other`, which `K` does not read, then `outcome`. While the start `S` stands as its job when `stands`, `K`
+ * is open and unevaluated, so with `flag` set at the start the write of `other` fires it beside the write of `outcome`.
+ */
+const unevaluatedHandler = (stands: boolean) => {
+  const [watching, watchingInner] = writer("KW", "outcome", "watched", "K");
+  const [other, otherInner] = writer("GO", "other", "x", "G");
+  const [outcome, outcomeInner] = writer("GW", "outcome", "signalled", "G");
+  return model([withEventEnvelope(start("S"), { asyncBefore: stands }), activity("U", userWork()), end("E"),
+    scope("K", eventSubProcess(whenPresent("flag"), false)), start("KS", whenPresent("flag"), [], "K"), ...watching, end("KE", "none", "K"),
+    scope("G", eventSubProcess(signal(), false)), start("GS", signal(), [], "G"), ...other, ...outcome, end("GE", "none", "G")],
+  [flow("f1", "S", "U"), flow("u", "U", "E"), flow("ks", "KS", "KW"), flow("kw", "KW", "KE"), flow("gs", "GS", "GO"),
+    flow("go", "GO", "GW"), flow("gw", "GW", "GE"), ...watchingInner, ...otherInner, ...outcomeInner]);
+};
+
+/**
  * The root's non-interrupting Conditional Event Sub-Process `K` on `a`, armed as the instance starts, runs a writer of
  * `outcome` beside the start's path, which writes `outcome` when `writes`, else waits at the User Task `W` (P1 census,
  * G2).
@@ -708,6 +724,12 @@ const rows: Row[] = [
     description: "two Conditional boundaries one arming finds true in distinct contests, writing the same name",
     mutate: armingPair(true),
     control: armingPair(false),
+  },
+  {
+    code: "flow.concurrentInterference",
+    description: "a root start standing as its asyncBefore job, which leaves the root's Conditional handler open and unevaluated, so any write fires it",
+    mutate: unevaluatedHandler(true),
+    control: unevaluatedHandler(false),
   },
   {
     code: "flow.concurrentWrite",

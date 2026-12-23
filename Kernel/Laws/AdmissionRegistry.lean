@@ -910,13 +910,20 @@ theorem armed_of_admit {program : Program} (admitted : AdmissionRegistry.admit p
     exact Laws.Admission.Flow.armed_apart grounded (placed_of_admit admitted) member
       (fanOuts_of_admit admitted scheduled member).armed pair
 
+/-- **No root start of an admitted program leaves a Conditional unevaluated behind its job**: the fourth clause of
+`Laws.Flow.Apart`. -/
+theorem unarmed_of_admit {program : Program} (admitted : AdmissionRegistry.admit program = none)
+    (scheduled : program.options.branchSchedule = .orderInvariant) {start : Element} (member : start ∈ program.elements)
+    (defers : Laws.Flow.DefersArming program start) (visit : Laws.Flow.Visit) : ¬ Laws.Flow.Armed program start visit :=
+  Laws.Admission.Flow.deferred_unarmed member (fanOuts_of_admit admitted scheduled member).armed defers visit
+
 /-- **An admitted program under `orderInvariant` has no pair a schedule could tell apart** (`Laws.Flow.Apart`): what
 admission searches for one program at a time, the order-invariance theorems take as their premise. -/
 theorem apart_of_admit {program : Program} (admitted : AdmissionRegistry.admit program = none)
     (grounded : Laws.Admission.Flow.Grounded (reading program) program)
     (scheduled : program.options.branchSchedule = .orderInvariant) : Laws.Flow.Apart program := by
   refine ⟨fun mechanism _ left right concurrent => ?_, fun _ member _ => withdrawn_of_admit admitted grounded scheduled member,
-    fun _ member => undisarmed_of_admit admitted scheduled member⟩
+    fun _ member => undisarmed_of_admit admitted scheduled member, fun _ member => unarmed_of_admit admitted scheduled member⟩
   cases mechanism with
   | split => exact split_of_admit admitted grounded scheduled concurrent
   | entered => exact entered_of_admit admitted grounded scheduled concurrent
