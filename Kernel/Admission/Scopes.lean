@@ -129,7 +129,8 @@ def rooted (program : Program) : Nat → Option ElementId → Bool
 one, sits in that Scope, and a called process lists only process-level children that no other called process lists: an
 element outside its parent's list, or listed by a Scope it does not sit in, would be begun or cleared by one owner and
 not the other, and a child two processes list would run in the first that lists it (`Program.processOf`), breaking
-`Laws.IL.ReferencesPlaced.processChildren` for the second. Every parent chain reaches the process level within
+`Laws.IL.ReferencesPlaced.processChildren` for the second. No list repeats a child, which would be begun or opened once
+per entry (`State.childrenOf`). Every parent chain reaches the process level within
 fewer elements than the program holds (`rooted`): a chain longer than that repeats an element, a parent cycle no source
 reads to, which Scopes listing each other would otherwise pass, and on which every reader that climbs a parent chain on
 a fuel bound of the element count would answer for a chain cut short (`Kernel.Laws.Admission.Scopes`). Where a
@@ -144,9 +145,9 @@ def membership (program : Program) : Option String :=
       ((program.element? parent).bind (·.scope?)).any (·.2.children.contains element.header.id)
   let lists (element : Element) : Bool :=
     element.scope?.all fun (header, payload) =>
-      payload.children.all fun child => parentOf child == some (some header.id)
+      decide payload.children.Nodup && payload.children.all fun child => parentOf child == some (some header.id)
   let called (process : CalledProcess) : Bool :=
-    process.children.all fun child => parentOf child == some none
+    decide process.children.Nodup && process.children.all fun child => parentOf child == some none
   let shared : Bool := program.processes.zipIdx.any fun (process, index) =>
     program.processes.zipIdx.any fun (other, otherIndex) => index != otherIndex && process.children.any other.children.contains
   let acyclic := program.elements.all fun element => rooted program (program.elements.length - 1) element.header.parent
