@@ -919,6 +919,37 @@ theorem conclude_ok {hooks : Hooks} {ctx : Ctx} {unit : UnitKey} {cause : Cause}
   · rw [Std.ExtTreeMap.mem_iff_contains, unqueued index key found] at inside
     cases inside
 
+/-- A committed transition queued a compensation run's readiness only where the run stood when the batch was keyed
+(`groupKey_run`): what `conclude_ok` leaves out, since `GroupsReadied` speaks of a run it is given. -/
+theorem conclude_ready {hooks : Hooks} {ctx : Ctx} {unit : UnitKey} {cause : Cause} {element : Option ElementId}
+    {owner : ScopeOccurrenceId} {state after : State} (ran : conclude hooks ctx unit cause element owner state = .ok after) :
+    ∃ (folded written : State) (grouped : Nat → Option UnitKey),
+      Notified hooks ctx state folded ∧
+      Offers hooks ctx (folded.writes.drop folded.draft.offered) folded.writes
+        { folded with
+          transitions := folded.transitions.insert unit
+            (folded.draft.transition cause element owner),
+          offerRounds := folded.offerCounted unit, draft := {}, writes := [] } written ∧
+      (∀ scope trigger ordinal, Signal.compensationReady scope trigger ordinal ∈ written.batchSignals →
+        ∃ record, written.slots.compensation.runMap.get? { scope, trigger } = some record) ∧
+      after = { written.queueBatch unit grouped with issuing := .ofRoot .seed, issueNext := 0 } := by
+  unfold conclude at ran
+  obtain ⟨cancelled, fold, ran⟩ := bind_ok ran
+  obtain ⟨folded, ended, ran⟩ := bind_ok ran
+  rw [journalDraft_eq] at ran
+  obtain ⟨offered, wrote, ran⟩ := bind_ok ran
+  obtain ⟨groups, keyed, ran⟩ := bind_ok ran
+  split at ran
+  · cases ran
+  split at ran
+  · cases ran
+  refine ⟨folded, _, _, ⟨cancelled, fold, ended⟩, ⟨offered, wrote, rfl⟩, fun scope trigger ordinal inside => ?_,
+    (Except.ok.inj ran).symm⟩
+  obtain ⟨index, found⟩ := List.mem_iff_getElem?.mp inside
+  obtain ⟨_, keyedAt, -⟩ := groupKeys_at keyed index _ found
+  exact groupKey_run (ordinal := ordinal) (work := signalWork hooks ctx (.compensationReady scope trigger ordinal)) (by simp [signalWork])
+    (by simp [signalWork]) keyedAt
+
 /-- A micro-step whose batch's group roots are not fresh, two sharing a key or one already queued
 (`groupsFresh_repeat`), fails as an invariant failure instead of committing a batch with a signal overwritten. The law
 that no reachable micro-step queues such a batch is issue #196's L2. -/

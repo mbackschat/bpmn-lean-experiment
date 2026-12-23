@@ -137,7 +137,7 @@ theorem conclude_queued (framing : Framing hooks hookWrites base) {ctx : Ctx} {u
   · change key ∈ (written.queueBatch unit grouped).queuedTokens at inside
     rw [queued, Laws.State.mem_foldl_insert_key] at inside
     rcases inside with old | ⟨entry, member, rfl⟩
-    · exact .inl (queuedMid.1 key (queuedWritten.1 key old))
+    · exact .inl (queuedMid.keys.1 key (queuedWritten.keys.1 key old))
     · exact .inr ⟨entry.2, (List.getElem?_eq_some_iff.mp (List.mem_zipIdx_iff_getElem?.mp member)).1, rfl⟩
   · show key ∈ (written.queueBatch unit grouped).transitions
     rw [recorded, Std.ExtTreeMap.mem_insert]

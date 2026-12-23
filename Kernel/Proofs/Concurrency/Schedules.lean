@@ -311,7 +311,7 @@ theorem conclude_signals (framing : Framing hooks hookWrites base) {ctx : Ctx} {
   change key ∈ (written.queueBatch unit groupedKeys).queuedSignals at inside
   rw [Laws.State.queueBatch_grouped_eq] at inside
   rcases (Laws.State.mem_foldl_insert_key (batchKey unit groupedKeys) _ _ _).mp inside with old | ⟨entry, -, same⟩
-  · exact .inl (queuedMid.2.1 key (queuedWritten.2.1 key old))
+  · exact .inl (queuedMid.keys.2.1 key (queuedWritten.keys.2.1 key old))
   · cases found : groupedKeys entry.2 with
     | none =>
       rw [batchKey_none found] at same
@@ -344,6 +344,39 @@ theorem microStep_signals {inv : Program → State → Prop} (contract : HookCon
     (framing.pipeline _) (fun next ran => ⟨byBody _ contract phases.toBodyPhases entered next ran,
       byBody _ (framing.contract _) (framing.body _) framed next ran⟩) ran
   exact conclude_signals framing framedMid unrun concluded
+
+/-- No compensation run's readiness is queued under any key. -/
+def Unready (s : State) : Prop :=
+  ∀ (key : UnitKey) scope trigger ordinal, s.queuedSignals[key]? ≠ some (.compensationReady scope trigger ordinal)
+
+/-- **A conclusion that leaves no compensation run queues no readiness**: the hooks change no queued signal
+(`Laws.State.QueuedFrom`), and a readiness in the batch is keyed only where its run stands (`conclude_ready`), which the
+batch's move into the queue does not change. -/
+theorem conclude_unready (framing : Framing hooks hookWrites base) {ctx : Ctx} {unit : UnitKey} {cause : Cause}
+    {element : Option ElementId} {owner : ScopeOccurrenceId} {state mid after : State}
+    (framedMid : Framed base { state with issuing := unit, issueNext := 0 } ctx.program mid)
+    (unrun : state.transitions.contains unit = false)
+    (concluded : conclude hooks ctx unit cause element owner mid = .ok after) (unready : Unready state)
+    (free : ∀ key, after.slots.compensation.runMap.get? key = none) : Unready after := by
+  obtain ⟨folded, written, groupedKeys, ⟨fold, writing, stands, rfl⟩⟩ := conclude_ready concluded
+  obtain ⟨based', ⟨transitions, _⟩, queuedMid, -⟩ := notified_keeps (P := Framed base _ ctx.program)
+    (fun _ _ _ kept ran => (framing.contract _).cancelled _ _ _ _ kept ran)
+    (fun _ _ _ kept ran => ((framing.contract _).processListen _ _ _ _ _ kept ran).1) framedMid fold
+  have fresh : folded.transitions.contains unit = false := by rw [transitions]; exact unrun
+  let transition : Transition := folded.draft.transition cause element owner
+  have journalledBase := framing.phases.journal _ folded unit transition based' (Laws.State.getElem?_of_contains fresh)
+    (Laws.State.transition_started ..) (Laws.State.transition_ended ..)
+  obtain ⟨_, -, queuedWritten, -⟩ := framing.written journalledBase writing
+  intro key scope trigger ordinal found
+  have inside := (Laws.State.allSignals_queueBatch written unit groupedKeys).subset (Laws.State.mem_allSignals_of found)
+  rcases List.mem_append.mp inside with kept | batched
+  · obtain ⟨old, queued⟩ := Laws.State.mem_values.mp kept
+    exact unready old scope trigger ordinal (queuedMid.2.1 old _ (queuedWritten.2.1 old _ queued))
+  · obtain ⟨record, stood⟩ := stands scope trigger ordinal batched
+    have gone := free { scope, trigger }
+    rw [show ({ written.queueBatch unit groupedKeys with issuing := .ofRoot .seed, issueNext := 0 } : State).slots =
+      written.slots by rw [Laws.State.queueBatch_grouped_eq], stood] at gone
+    cases gone
 
 /-- **The signal-queue frame of every unit the kernel's own order runs** (`Laws.Step.ClosureStep`: a signal, a token, an
 idle check, a join firing or the instance's completion), as `closureStep_queued` gives the token queue's. -/

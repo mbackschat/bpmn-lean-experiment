@@ -431,20 +431,39 @@ structure QueuesKept (before after : State) : Prop where
   queuedTokens : ∀ (unit : UnitKey) (token : Token), after.queuedTokens[unit]? = some token →
     before.queuedTokens[unit]? = some token
 
-/-- `s` queues no token or signal and holds no outbox under a key `b` holds none under: what a micro-step's body and the
-hooks its conclusion run keep of the state the body started from (`Laws.Step.Framed`), since they queue only into the
+/-- Every token and signal `s` queues, `b` queues under the same key, and `s` holds no outbox under a key `b` holds none
+under: what a micro-step's body and the hooks its conclusion run keep of the state the body started from (`Laws.Step.Framed`), since they queue only into the
 running batches, which `State.queueBatch` keys under the unit; the token schedule index's settle invariant reads the
 tokens' (DC21), the conclusion's size law all three (`Laws.Step.conclude_grows`, K0.14). -/
 def QueuedFrom (b s : State) : Prop :=
-  (∀ unit, unit ∈ s.queuedTokens → unit ∈ b.queuedTokens) ∧ (∀ unit, unit ∈ s.queuedSignals → unit ∈ b.queuedSignals) ∧
+  (∀ (unit : UnitKey) (token : Token), s.queuedTokens[unit]? = some token → b.queuedTokens[unit]? = some token) ∧
+    (∀ (unit : UnitKey) (signal : Signal), s.queuedSignals[unit]? = some signal → b.queuedSignals[unit]? = some signal) ∧
     ∀ unit, unit ∈ s.outboxes → unit ∈ b.outboxes
 
-theorem QueuedFrom.refl (s : State) : QueuedFrom s s := ⟨fun _ => id, fun _ => id, fun _ => id⟩
+theorem QueuedFrom.refl (s : State) : QueuedFrom s s := ⟨fun _ _ => id, fun _ _ => id, fun _ => id⟩
 
 theorem QueuedFrom.same {b s t : State} (held : QueuedFrom b s) (same : t.queuedTokens = s.queuedTokens)
     (signals : t.queuedSignals = s.queuedSignals) (outboxes : t.outboxes = s.outboxes) : QueuedFrom b t :=
-  ⟨fun unit inside => held.1 unit (same ▸ inside), fun unit inside => held.2.1 unit (signals ▸ inside),
+  ⟨fun unit token found => held.1 unit token (by rw [← same]; exact found),
+    fun unit signal found => held.2.1 unit signal (by rw [← signals]; exact found),
     fun unit inside => held.2.2 unit (outboxes ▸ inside)⟩
+
+/-- An entry kept under its key keeps the key. -/
+theorem mem_of_entries {γ : Type} {after before : TreeMap UnitKey γ compare}
+    (kept : ∀ (unit : UnitKey) (entry : γ), after[unit]? = some entry → before[unit]? = some entry) (unit : UnitKey)
+    (inside : unit ∈ after) : unit ∈ before := by
+  obtain ⟨entry, found⟩ := Option.isSome_iff_exists.mp (Std.ExtTreeMap.mem_iff_isSome_getElem?.mp inside)
+  exact Std.ExtTreeMap.mem_iff_isSome_getElem?.mpr (by rw [kept unit entry found]; rfl)
+
+/-- What `QueuedFrom` keeps of the keyed queues' keys. -/
+theorem QueuedFrom.keys {b s : State} (held : QueuedFrom b s) :
+    (∀ unit ∈ s.queuedTokens, unit ∈ b.queuedTokens) ∧ (∀ unit ∈ s.queuedSignals, unit ∈ b.queuedSignals) ∧
+      ∀ unit ∈ s.outboxes, unit ∈ b.outboxes :=
+  ⟨mem_of_entries held.1, mem_of_entries held.2.1, held.2.2⟩
+
+theorem QueuedFrom.trans {a b c : State} (one : QueuedFrom a b) (two : QueuedFrom b c) : QueuedFrom a c :=
+  ⟨fun unit token found => one.1 unit token (two.1 unit token found),
+    fun unit signal found => one.2.1 unit signal (two.2.1 unit signal found), fun unit inside => one.2.2 unit (two.2.2 unit inside)⟩
 
 theorem QueuesKept.of_eq {before after : State} (signals : after.batchSignals = before.batchSignals)
     (tokens : after.batchTokens = before.batchTokens) (queuedSignals : after.queuedSignals = before.queuedSignals)
@@ -478,17 +497,13 @@ theorem QueuesKept.trans {first second third : State} (one : QueuesKept first se
 /-- What `QueuesKept` keeps of the keyed queues' keys. -/
 theorem QueuesKept.keys {before after : State} (kept : QueuesKept before after) :
     (∀ unit ∈ after.queuedTokens, unit ∈ before.queuedTokens) ∧ ∀ unit ∈ after.queuedSignals, unit ∈ before.queuedSignals :=
-  ⟨fun unit inside => by
-    obtain ⟨token, found⟩ := Option.isSome_iff_exists.mp (Std.ExtTreeMap.mem_iff_isSome_getElem?.mp inside)
-    exact Std.ExtTreeMap.mem_iff_isSome_getElem?.mpr (by rw [kept.queuedTokens unit token found]; rfl),
-  fun unit inside => by
-    obtain ⟨signal, found⟩ := Option.isSome_iff_exists.mp (Std.ExtTreeMap.mem_iff_isSome_getElem?.mp inside)
-    exact Std.ExtTreeMap.mem_iff_isSome_getElem?.mpr (by rw [kept.queuedSignals unit signal found]; rfl)⟩
+  ⟨mem_of_entries kept.queuedTokens, mem_of_entries kept.queuedSignals⟩
 
 /-- What queues fewer tokens than a state that queues none outside `b`'s keys queues none either. -/
 theorem QueuedFrom.kept {b s t : State} (held : QueuedFrom b s) (kept : QueuesKept s t) (outboxes : t.outboxes = s.outboxes) :
     QueuedFrom b t :=
-  ⟨fun unit inside => held.1 unit (kept.keys.1 unit inside), fun unit inside => held.2.1 unit (kept.keys.2 unit inside),
+  ⟨fun unit token found => held.1 unit token (kept.queuedTokens unit token found),
+    fun unit signal found => held.2.1 unit signal (kept.queuedSignals unit signal found),
     fun unit inside => held.2.2 unit (outboxes ▸ inside)⟩
 
 /-! ## The queues' keys (K0.14, DC23)

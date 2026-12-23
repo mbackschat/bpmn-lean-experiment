@@ -140,6 +140,19 @@ theorem groupKey_keyed {ctx : Ctx} {state : State} {work : SignalWork} {key : Un
           · cases keyed; exact .inr ⟨scope, trigger, ordinal, rfl, record, found, ‹_›⟩
           · cases keyed
 
+/-- A work that completes nothing and readies a run has a key only where the run stands (`ready-run-missing`). -/
+theorem groupKey_run {ctx : Ctx} {state : State} {work : SignalWork} {scope : ScopeOccurrenceId}
+    {trigger : OccurrenceName} {ordinal : Nat} {key : Option UnitKey} (quiet : work.completion = false)
+    (readies : work.ready = some (scope, trigger, ordinal)) (keyed : groupKey? ctx state work = .ok key) :
+    ∃ record, state.slots.compensation.runMap.get? { scope, trigger } = some record := by
+  have unfinished : finishOf? ctx state work = none := by
+    unfold finishOf?; split <;> simp [quiet]
+  cases found : state.slots.compensation.runMap.get? { scope, trigger } with
+  | some record => exact ⟨record, rfl⟩
+  | none =>
+    simp only [Std.ExtTreeMap.get?_eq_getElem?] at found
+    simp [groupKey?, finishKey?, unfinished, readyKey?, readies, found, bind, Except.bind] at keyed
+
 /-- A work that completes nothing and readies a run is keyed under the run's readiness root at its ordinal: the converse
 of `groupKey_keyed`'s readiness half. -/
 theorem groupKey_ready {ctx : Ctx} {state : State} {work : SignalWork} {scope : ScopeOccurrenceId}

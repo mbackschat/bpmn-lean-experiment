@@ -908,14 +908,13 @@ theorem conclude_grows (framing : Framing hooks hookWrites base) {ctx : Ctx} {un
   have journal : (written.queueBatch unit grouped).transitions.size = state.transitions.size + 1 := by
     rw [Laws.State.queueBatch_grouped_eq, (framing.written journalled writing).2.1.1, ← transitions]
     exact Laws.State.Keyed.size_insert_fresh (Laws.State.getElem?_of_contains unrunMid)
-  have queuedState : Laws.State.QueuedFrom state written := ⟨fun _ inside => queuedMid.1 _ (queuedWritten.1 _ inside),
-    fun _ inside => queuedMid.2.1 _ (queuedWritten.2.1 _ inside), fun _ inside => queuedMid.2.2 _ (queuedWritten.2.2 _ inside)⟩
+  have queuedState : Laws.State.QueuedFrom state written := queuedMid.trans queuedWritten
   refine ⟨journal, folded, written, grouped, fold, writing, rfl, queuedState,
-    Laws.State.queueBatch_tokens_size grouped fun index inside => absent.1 index (queuedState.1 _ inside),
+    Laws.State.queueBatch_tokens_size grouped fun index inside => absent.1 index (queuedState.keys.1 _ inside),
     Laws.State.queueBatch_signals_size (fun index _ => ?_) fun i _ j _ same => ?_,
     Laws.State.queueBatch_outboxes_size grouped fun inside => absent.2.2 (queuedState.2.2 _ inside)⟩
   · cases found : grouped index with
-    | none => exact fun inside => absent.2.1 _ (queuedState.2.1 _ (Laws.State.batchKey_none found ▸ inside))
+    | none => exact fun inside => absent.2.1 _ (queuedState.keys.2.1 _ (Laws.State.batchKey_none found ▸ inside))
     | some root => exact Laws.State.batchKey_some found ▸ fresh.1 index root found
   · cases foundI : grouped i <;> cases foundJ : grouped j <;>
       simp only [Laws.State.batchKey, foundI, foundJ, Option.getD_none, Option.getD_some] at same

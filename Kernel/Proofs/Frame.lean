@@ -377,7 +377,7 @@ theorem issuerOf_pipelinePhases (pipeline : Laws.Step.PipelinePhases WellFormed)
 
 /-! ### The queued tokens a body starts from (DC21)
 
-A body and the hooks its conclusion runs queue no token under a key the state the body started from does not
+A body and the hooks its conclusion runs queue no token the state the body started from does not queue under its key
 (`Laws.State.QueuedFrom`): they queue tokens only into the running batch, which `State.queueBatch` keys under the unit,
 and a removal or a take only drops keys. -/
 
@@ -432,10 +432,10 @@ theorem queuedFrom_occurs : OccursAlongside program (QueuedFrom b) where
 theorem queuedFrom_body : BodyAlongside program (QueuedFrom b) :=
   { queuedFrom_frame b program with
     dequeue := fun _ _ _ _ held => held
-    unqueue := fun _ _ _ held => ⟨held.1, fun key inside => held.2.1 key (Std.ExtTreeMap.mem_of_mem_erase inside), held.2.2⟩
+    unqueue := fun _ _ _ held => ⟨held.1, fun key signal found => held.2.1 key signal ((Laws.State.getElem?_of_erase found).1), held.2.2⟩
     untoken := fun s unit _ _ held => by
       rw [Laws.State.takeToken_eq]
-      exact ⟨fun key inside => held.1 key (Std.ExtTreeMap.mem_of_mem_erase inside), held.2.1, held.2.2⟩
+      exact ⟨fun key token found => held.1 key token ((Laws.State.getElem?_of_erase found).1), held.2.1, held.2.2⟩
     begin := fun s request role sourceType formed _ _ _ _ held =>
       have begins := Laws.State.beginOccurrence_begins (state := s) request (fun _ => formed.distinct.occurrencesKeyed) role sourceType
       held.kept begins.queues begins.outboxes
