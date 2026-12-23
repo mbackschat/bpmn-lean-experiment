@@ -366,6 +366,7 @@ A field of an operations record says what one state operation keeps. Filling a r
 | Record | Fields | Hold as they stand | Say too little |
 |---|---|---|---|
 | `FlowOps` (`flow_carried`) | 5 | 5 | none |
+| `StartsOps` (`starts_carried`), `JoinOps` (`join_carried`) | 1, 10 | all | none |
 | `WorkOps` (`work_carried`) | 29 | 25 | `write`: a queued write may be hidden or transient. `raise`: it takes the unoffered writes along (`State.carryUnoffered`). `bind`: any locals, though admitted ones are empty. `enter`: the scope occurrence becomes the home of what hangs on its owner, and the field does not say that nothing there is evaluated yet |
 
 Not every record can be filled, and not every one has to be. `ScopesOps.disarm` alone breaks the invariant: disarming a host may take a firing whose withdrawal also covers what lies inside the host, and only the clearing after it takes that out. Only the whole hook keeps the invariant, so the hook is what gets proved. `Proofs/Step/Contract.lean` does this for Multi-Instance and Compensation already (`MultiInstanceKeeps`, `CompensationKeeps`: "an invariant whose feature record is not filled proves them of the hooks directly"); the same shape for Scopes, Propagation and Subscriptions adds no obligation to any other invariant or feature.
@@ -377,7 +378,8 @@ What is left of the 52 hook proofs of `registered_contract_of`, by the record ea
 | Work's, Flow's and Data's records, once the four premises are settled | `enterActivity`, `behaveActivity`, `completeCall`, `completeUserTask`, `updateUserTask`, `effectResult`, `retryIncident`, `cancelIncidentProcess`, `triggerActivity`, `enterEvent`, `arriveLink`, `outflow`, `standBefore`, `writeOutputs`, `removeVariables` |
 | Single theorems exist, to be put in the hook's form | `evaluateBegun`, `evaluateTaken`, `evaluateRoot`, `openBegun`, `openRoot`, `openCatch`, `trigger`, `written` |
 | To prove of the whole hook | `enterSubProcess`, `behaveSubProcess`, `completeScope` (Scopes); `arriveThrow`, `raise` (Propagation); `behaveCatch`, `setJobRetries`, `leave` (Subscriptions); Multi-Instance's four |
-| Small records not looked at yet | `arriveStart` (Starts), `arriveGateway` (Join), `openTimers`, `cancelled` |
+| Small records, filled | `arriveStart` (Starts), `arriveGateway` (Join) |
+| Not looked at yet | `openTimers`, `cancelled` |
 | Closed by what admission refuses | `listen`, `take` (execution listeners); Compensation's five (`Absence.lean`) |
 | No obligation on the state | `startValues`, `writeFrame`, `writtenFrame`, `delivered`, `select`, `processListen` |
 

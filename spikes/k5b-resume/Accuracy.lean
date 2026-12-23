@@ -3,6 +3,7 @@ module
 public import Kernel.Laws.Subscriptions
 public import Kernel.Laws.Flow
 public import Kernel.Laws.Work
+public import Kernel.Laws.Starts
 public import Kernel.Feature.Data
 public import Kernel.Feature.Flow
 public import Kernel.Feature.Work
@@ -5191,6 +5192,27 @@ theorem work_carried (formed : Laws.Work.WorkOps ctx.program (WellFormed ctx.pro
     ⟨carried.enterCalled call variables definition businessKey entered.1, entered.2⟩
   begin s element scope carried stands anchored := carried.signal _ (formed.begin s element scope carried.1 stands anchored)
 
+/-- **The start Event's record holds with the lane's invariant.** -/
+theorem starts_carried (formed : Laws.Starts.StartsOps (WellFormed ctx.program)) : Laws.Starts.StartsOps (Carried ctx) where
+  complete s occurrence leave writes rule carried member begun none_ :=
+    carried.signal _ (formed.complete s occurrence leave writes rule carried.1 member begun none_)
+
+/-- **The join's record holds with the lane's invariant**: a join wait is no open item. -/
+theorem join_carried {settled : State → OccurrenceId → Prop} (formed : Laws.Flow.JoinOps ctx.program (WellFormed ctx.program) settled) :
+    Laws.Flow.JoinOps ctx.program (Carried ctx) settled where
+  park s waiting carried stands parked := carried.journal (formed.park s waiting carried.1 stands parked) (by
+    rw [park_eq]; exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, fun _ inside => inside, (Rekinds.refl s).items⟩) (by rw [park_eq])
+  unpark s consumed carried := carried.journal (formed.unpark s consumed carried.1) (by
+    rw [unpark_eq]; exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, fun _ inside => inside, (Rekinds.refl s).items⟩) (by rw [unpark_eq])
+  parked s waiting carried := formed.parked s waiting carried.1
+  begun s occurrence carried := formed.begun s occurrence carried.1
+  reparked := formed.reparked
+  unparked := formed.unparked
+  complete s id leave writes rule carried held offered := carried.signal _ (formed.complete s id leave writes rule carried.1 held (offered.mono fun _ h => h.1))
+  completed := formed.completed
+  keyed s occurrence carried := formed.keyed s occurrence carried.1
+  elementKeyed s occurrence carried := formed.elementKeyed s occurrence carried.1
+
 end K5bAccuracy
 
 #print axioms K5bAccuracy.offer_accurate
@@ -5313,3 +5335,5 @@ end K5bAccuracy
 #print axioms K5bAccuracy.Upkept.bindsNothing
 #print axioms K5bAccuracy.flow_carried
 #print axioms K5bAccuracy.work_carried
+#print axioms K5bAccuracy.starts_carried
+#print axioms K5bAccuracy.join_carried
