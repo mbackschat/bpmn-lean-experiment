@@ -2559,6 +2559,184 @@ theorem DoomedHere.of_interrupted {host : Occurrence} {opened : Option ScopeOccu
   obtain ⟨withdraw, withdraws, gone⟩ := interrupted_struck formed stands entered outside interrupts_ stored opens
   exact ⟨f.id, fired, queued, f, withdraw, standing, withdraws, (taken_iff formed stored withdraw).mp gone⟩
 
+/-! ## Where a firing comes from, and that it stands queued -/
+
+/-- What a contest's walk fires is one of its members or a firing an earlier write queued. -/
+theorem walk_from {withdraws : OpenItem → OpenItem → Bool} {pending contest firings : List OpenItem}
+    (ran : walk ctx withdraws pending contest = .ok firings) : ∀ x ∈ firings, x ∈ contest ∨ x ∈ pending := by
+  let P : List OpenItem × List OpenItem → Prop := fun progress =>
+    (∀ a ∈ progress.1, a ∈ contest) ∧ ∀ x ∈ progress.2, x ∈ contest ∨ x ∈ pending
+  have fire : ∀ (progress : List OpenItem × List OpenItem) (member : OpenItem), P progress → (member ∈ contest ∨ member ∈ pending) →
+      P (progress.1.filter fun other => other.id != member.id && !withdraws member other, progress.2 ++ [member]) :=
+    fun progress member held from_ => ⟨fun a inside => held.1 a (List.mem_filter.mp inside).1, fun x inside => by
+      rcases List.mem_append.mp inside with old | new
+      · exact held.2 x old
+      · rw [List.mem_singleton.mp new]; exact from_⟩
+  unfold walk at ran
+  simp only [bind, Except.bind] at ran
+  split at ran
+  · cases ran
+  · rename_i result folded
+    obtain ⟨live, fired⟩ := result
+    have first : P (pending.foldl (fun progress member =>
+        if progress.1.any (·.id == member.id) then
+          (progress.1.filter fun other => other.id != member.id && !withdraws member other, progress.2 ++ [member])
+        else progress) (contest, [])) := by
+      refine Laws.Subscriptions.foldl_inv _ (fun progress member inside held => ?_) _ ⟨fun _ inside => inside, by simp⟩
+      split
+      · exact fire progress member held (.inr inside)
+      · exact held
+    have after := Laws.foldlM_holds (holds := P) _ (fun progress choice next _ held stepped => by
+        split at stepped
+        · cases stepped
+        · cases stepped
+          exact Laws.Subscriptions.foldl_inv _ (fun current member inside now => fire current member now
+            (.inl (held.1 member (List.mem_filter.mp inside).1))) _ held) _ _ first folded
+    split at ran
+    · cases ran
+      exact after.2
+    · cases ran
+
+/-- What an evaluation's contests resolve to fires items it found true, or ones an earlier write fired. -/
+theorem contests_from {earlier fired firings : List OpenItem} {dropped : List DroppedFact}
+    (ran : resolveContests ctx s earlier fired = .ok (firings, dropped)) : ∀ x ∈ firings, x ∈ fired ∨ x ∈ earlier := by
+  unfold resolveContests at ran
+  dsimp only at ran
+  obtain ⟨⟨found, handled⟩, folded, ran⟩ := Laws.ok_bind ran
+  have kept : ∀ x ∈ found, x ∈ fired ∨ x ∈ earlier := by
+    refine (Laws.foldlM_holds (holds := fun pair : List OpenItem × List ItemKey => ∀ x ∈ pair.1, x ∈ fired ∨ x ∈ earlier) _
+      (fun pair item next inside held stepped => ?_) _ _ (by simp) folded)
+    obtain ⟨firings', handled'⟩ := pair
+    dsimp only at stepped
+    split at stepped
+    · cases stepped
+      exact held
+    · split at stepped
+      · rename_i only contested
+        cases stepped
+        intro x member
+        rcases List.mem_append.mp member with old | new
+        · exact held x old
+        · rw [List.mem_singleton.mp new]
+          have := Laws.Subscriptions.contestOf_sub _ [item] (fun m same => by rw [List.mem_singleton.mp same]; exact inside) only
+            (by rw [contested]; exact List.mem_singleton_self _)
+          exact .inl (List.mem_filter.mp this).1
+      · obtain ⟨walked, walking, stepped⟩ := Laws.ok_bind stepped
+        cases stepped
+        intro x member
+        rcases List.mem_append.mp member with old | new
+        · exact held x old
+        · rcases walk_from walking x new with contestant | pending
+          · have := Laws.Subscriptions.contestOf_sub _ [item] (fun m same => by rw [List.mem_singleton.mp same]; exact inside) x contestant
+            exact .inl (List.mem_filter.mp this).1
+          · exact .inr (List.mem_filter.mp pending).1
+  split at ran
+  · cases ran
+    exact kept
+  · split at ran
+    · cases ran
+    · cases ran
+      exact fun x inside => kept x ((Laws.Subscriptions.settleOvertaken_settles ctx s found).1 x inside)
+
+/-- Every item an evaluation finds true was among those it read. -/
+theorem evaluations_fired : ∀ (pairs : List (OpenItem × ConditionTrigger)) (cur : State) (acc : List OpenItem) {after fired},
+    evaluations ctx pairs (cur, acc) = .ok (after, fired) → ∀ x ∈ fired, x ∈ acc ∨ ∃ trigger, (x, trigger) ∈ pairs
+  | [], _, _, _, _, ran, x, inside => by cases ran; exact .inl inside
+  | (item, trigger) :: rest, cur, acc, after, fired, ran, x, inside => by
+    unfold evaluations at ran
+    rw [List.foldlM_cons] at ran
+    simp only [bind, Except.bind] at ran
+    cases step : evaluateItem ctx item trigger cur with
+    | error => simp only [step] at ran; cases ran
+    | ok made =>
+      simp only [step, pure, Except.pure] at ran
+      rcases evaluations_fired rest _ _ ran x inside with held | ⟨other, below⟩
+      · split at held
+        · rcases List.mem_append.mp held with old | new
+          · exact .inl old
+          · exact .inr ⟨trigger, by rw [List.mem_singleton.mp new]; exact List.mem_cons_self⟩
+        · exact .inl held
+      · exact .inr ⟨other, List.mem_cons_of_mem _ below⟩
+
+theorem signal_rekinds (u : State) (signal : Signal) : Rekinds u (u.signal signal) := by
+  rw [signal_eq]
+  exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, fun _ inside => (allSignals_append u _).symm ▸ List.mem_append_left _ inside,
+    fun id => ⟨(·.kind), by cases u.openItems[id]? <;> rfl⟩⟩
+
+theorem fireAll_rekinds (write : Option WriteEvent) (items : List OpenItem) (u : State) : Rekinds u (fireAll write items u) := by
+  unfold fireAll
+  induction items generalizing u with
+  | nil => exact .refl u
+  | cons item rest next => exact (signal_rekinds u _).trans (next _)
+
+/-- Firing a list queues each of its items' firings. -/
+theorem fireAll_queued (write : Option WriteEvent) (items : List OpenItem) (u : State) (f : OpenItem) (inside : f ∈ items) :
+    Signal.fire f.id (.condition write) ∈ allSignals (fireAll write items u) := by
+  induction items generalizing u with
+  | nil => cases inside
+  | cons item rest next =>
+    have step : fireAll write (item :: rest) u = fireAll write rest (u.signal (.fire item.id (.condition write))) := rfl
+    rw [step]
+    rcases List.mem_cons.mp inside with rfl | below
+    · refine (fireAll_rekinds write rest _).queued _ ?_
+      rw [signal_eq]
+      exact (allSignals_append u _).symm ▸ List.mem_append_right _ List.mem_cons_self
+    · exact next _ below
+
+/-- A firing of the running unit: it is queued, its item stands, up to its kind, and was not skipped. -/
+structure Launched (skip : OpenItem → Bool) (s : State) (f : OpenItem) : Prop where
+  queued : ∃ fired, Signal.fire f.id fired ∈ allSignals s
+  stands : ∃ kind, s.openItems[f.id]? = some { f with kind }
+  unskipped : skip f = false
+
+theorem Launched.moved {skip : OpenItem → Bool} {f : OpenItem} (launched : Launched skip s f) (same : Rekinds s t) : Launched skip t f := by
+  obtain ⟨⟨fired, queued⟩, ⟨kind, stands⟩, unskipped⟩ := launched
+  obtain ⟨moved, at_⟩ := same.items f.id
+  rw [stands, Option.map_some] at at_
+  exact ⟨⟨fired, same.queued _ queued⟩, ⟨_, at_⟩, unskipped⟩
+
+/-- **What an offer answers as fired is launched**: queued, standing, and none it was told to skip. -/
+theorem offerBeside_launched {skip : OpenItem → Bool} (blind : ∀ item kind, skip { item with kind } = skip item) (writes : List WriteEvent)
+    (keyed : KeyedBy s.openItems) {fired : List OpenItem} (ran : offerBeside skip ctx writes s = .ok (t, fired)) :
+    ∀ f ∈ fired, Launched skip t f := by
+  rw [offerBeside_ones] at ran
+  have start : ∀ f ∈ ([] : List OpenItem), Launched skip s f := fun _ inside => by cases inside
+  revert ran start
+  generalize ([] : List OpenItem) = earlier
+  intro ran start
+  induction writes generalizing s earlier with
+  | nil => cases ran; exact start
+  | cons write rest next =>
+    rw [List.foldlM_cons] at ran
+    obtain ⟨⟨mid, later⟩, turn, ran⟩ := Laws.ok_bind ran
+    unfold offerOne at turn
+    dsimp only at turn
+    split at turn
+    · cases turn
+    rename_i evaluated found evaluated_
+    split at turn
+    · cases turn
+    rename_i firings dropped resolved
+    cases turn
+    have moved := (evaluations_rekinds _ _ _ evaluated_).trans (fired_rekinds evaluated (some write) dropped firings)
+    have keyedM : KeyedBy (fireAll (some write) firings (evaluated.recordDropped dropped)).openItems := by
+      intro id item at_
+      obtain ⟨kind, back⟩ := moved.items id
+      rw [at_] at back
+      obtain ⟨old, stored, rfl⟩ := Option.map_eq_some_iff.mp back.symm
+      exact keyed _ old stored
+    refine next keyedM _ ran fun f inside => ?_
+    rcases List.mem_append.mp inside with old | new
+    · exact (start f old).moved moved
+    · rcases contests_from resolved f new with now | before_
+      · rcases evaluations_fired _ _ _ evaluated_ f now with none_ | ⟨trigger, read⟩
+        · cases none_
+        · obtain ⟨candidate, unskipped⟩ := List.mem_filter.mp (List.mem_mergeSort.mp read)
+          obtain ⟨kind, at_⟩ := moved.items f.id
+          rw [(candidate_stored keyed candidate).1, Option.map_some] at at_
+          exact ⟨⟨_, fireAll_queued _ _ _ f new⟩, ⟨_, at_⟩, by simpa using unskipped⟩
+      · exact (start f before_).moved moved
+
 end K5bAccuracy
 
 #print axioms K5bAccuracy.offer_accurate
@@ -2597,3 +2775,4 @@ end K5bAccuracy
 #print axioms K5bAccuracy.DoomedHere.between
 #print axioms K5bAccuracy.DoomedHere.moved
 #print axioms K5bAccuracy.DoomedHere.of_interrupted
+#print axioms K5bAccuracy.offerBeside_launched
