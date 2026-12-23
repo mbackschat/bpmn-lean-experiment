@@ -151,4 +151,71 @@ theorem eventMarked_of_deferredPosition {inPlace : Bool} {site : EventSite} {ele
   simp only [apply_ite (· = none), reduceCtorEq, ite_false_left, ite_true_left] at passed
   simp_all
 
+/-- No boundary of an element that passed `deferredPosition` is marked `asyncBefore` (`job.asynchronous.boundary`). -/
+theorem boundaryMarks_of_deferredPosition {inPlace : Bool} {site : EventSite} {element : Element}
+    (passed : deferredPosition inPlace site element = none) {envelope : Envelope} (enveloped : element.envelope? = some envelope) :
+    ∀ entry ∈ envelope.boundaries, entry.envelope.asyncBefore = false := fun entry member => by
+  simp only [deferredPosition, enveloped] at passed
+  split at passed
+  · cases passed
+  · rename_i clear
+    have free := List.findSome?_eq_none_iff.mp (Option.eq_none_iff_forall_ne_some.mpr clear) entry member
+    unfold boundaryPosition at free
+    cases marked : entry.envelope.asyncBefore with
+    | false => rfl
+    | true => simp [marked] at free
+
+/-- An Event that passed `deferredPosition` and stands behind its `asyncBefore` job throws nothing only an End throws
+(`job.asynchronous.event`). `marked` is `Laws.Step.marks_of_event`'s. -/
+theorem unended_of_deferredPosition {inPlace : Bool} {site : EventSite} {element : Element}
+    (passed : deferredPosition inPlace site element = none) {header : Header} {payload : EventPayload}
+    (evented : element.event? = some (header, payload))
+    (marked : element.envelope? = none ∧ element.jobBefore = payload.envelope.asyncBefore) (stands : element.jobBefore = true) :
+    site.endOnly = false := by
+  have before := marked.2.symm.trans stands
+  simp only [deferredPosition, marked.1, evented, before] at passed
+  cases ends : site.endOnly with
+  | false => rfl
+  | true => simp only [ends] at passed; repeat' split at passed
+            all_goals simp_all
+
+/-- A called process's start that passed its envelope's check carries no `asyncBefore` (`job.asynchronous.calledStart`). -/
+theorem unstood_of_eventEnvelope {admits : String → Bool} {finish : Bool} {envelope : EventEnvelope}
+    (passed : eventEnvelope admits (startPosition true envelope) finish envelope = none) : envelope.asyncBefore = false := by
+  cases before : envelope.asyncBefore with
+  | false => rfl
+  | true =>
+    unfold eventEnvelope startPosition at passed
+    simp only [before] at passed
+    repeat' split at passed
+    all_goals simp_all
+
+/-- An admitted Activity does no Script work where the profile refuses it (`work.script`). -/
+theorem unscripted_of_activity {program : Program} {header : Header} {payload : ActivityPayload}
+    {reading : Expression → Option String} (passed : activity program header payload reading = none)
+    (refused : program.options.scriptTask = .refused) (work : ScriptWork) : payload.work ≠ .script work := by
+  intro scripted
+  simp only [activity, scripted, script, refused, Option.orElse_eq_orElse, Option.orElse_eq_or, Option.or_eq_none_iff] at passed
+  have refusal := passed.1
+  split at refusal <;> cases refusal
+
+/-- No error definition of an admitted Service has an expression under Simple Boolean
+(`work.service.externalErrorDefinition.expression`). -/
+theorem undefined_of_activity {program : Program} {header : Header} {payload : ActivityPayload}
+    {reading : Expression → Option String} (passed : activity program header payload reading = none)
+    (simple : program.options.evaluator = .simpleBoolean) {work : ServiceWork} (isService : payload.work = .service work)
+    {declared : DeclaredImplementation} (has : work.declared = some declared) :
+    ∀ definition ∈ declared.errorDefinitions, definition.expression = none := fun definition member => by
+  simp only [activity, isService, service, has, Option.bind_some, Option.orElse_eq_orElse, Option.orElse_eq_or, Option.or_eq_none_iff] at passed
+  have checked := passed.1.1
+  iterate 3 split at checked; cases checked
+  simp only [Option.or_eq_none_iff] at checked
+  have free := List.findSome?_eq_none_iff.mp checked.2.1 definition member
+  unfold errorDefinition at free
+  split at free
+  · cases free
+  · cases body : definition.expression with
+    | none => rfl
+    | some _ => simp [body, simple] at free
+
 end Kernel.Laws.Admission.Work

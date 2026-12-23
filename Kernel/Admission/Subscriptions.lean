@@ -49,11 +49,6 @@ def conditionRefusal (options : ProfileOptions) (reading : Reading) (trigger : C
     | other => eventsExpression options reading "event.condition.foreign" other
   filters <|> predicate
 
-/-- Whether a subscription carries neither of CIB's Condition filters, `camunda:variableName` and `camunda:variableEvents`:
-what `conditionRefusal` admits under `edge`. -/
-def unfiltered (subscription : Subscription) : Bool :=
-  subscription.trigger.condition?.all fun trigger => trigger.variableName.isNone && trigger.variableEvents.isEmpty
-
 /-- The static refusal of a Timer lexeme family; `Kernel.Timer.Code.dynamic` is its run-time twin. -/
 def timerRefusal : Timer.Code → String
   | .duration => "timer.duration"
@@ -462,20 +457,18 @@ deriving instance Repr for CycleDialect, TimerSchedule, TimerTrigger, ItemRef, C
   ParameterScript, ParameterEntry, ParameterNode, MappingSource, Mapping, DataStoreRef, ItemDecl, Subscription
 
 /-- An Event Sub-Process's start subscription, which its kind carries (`ScopeKind.eventSubProcess`) and the run reads
-(`Kernel.Feature.Scopes.eventStart`), is the subscription of one of its start Events, `starts`, which admission reads
-there (`start`, `start.subProcessCombination` refusing a second). The IL carries both copies and `bpmn-source` writes
+(`Kernel.Feature.Scopes.eventStart`), is the subscription of one of its start Events, `starts`, each with its identifier, which
+admission reads there (`refusal`: `start` at that Event; `start.subProcessCombination` refusing a second). The IL carries both copies and `bpmn-source` writes
 them from one start Event, so a pair that differs, or a triggered Event Sub-Process without a start Event (BPMN 2.0.2
 Table 10.86: it "MUST have a single Start Event"), would admit one subscription and run another
 (`scope.eventSubProcess.startDiffers`). Subscriptions compare by their derived `Repr`, which is exact structural equality,
-and by whether they catch Cancel (`catchView`), which the `Repr` already tells apart: no law states the `Repr`
-injective, so the second comparison carries `start.cancel`, which refuses the start Event's copy, to the kind's
-(`Kernel.Laws.AdmissionRegistry.cancelStarts_of_admit`) without a refusal of its own, which would name a second element
-for one Cancel start. By whether a Condition carries CIB's filters (`unfiltered`) likewise, for `event.condition.filter`
-(`Kernel.Laws.AdmissionRegistry.unfiltered_of_admit`). -/
-def eventSubProcessStartEvent (start : Subscription) (starts : List Subscription) : Option String :=
-  if starts.any fun candidate =>
-      (catchView candidate).cancel == (catchView start).cancel && unfiltered candidate == unfiltered start &&
-        reprStr candidate == reprStr start
+and by what `refusal` answers of each, which the `Repr` already settles: no law states the `Repr` injective, so the second
+comparison carries whatever admission says of the start Event's copy to the kind's
+(`Kernel.Laws.AdmissionRegistry.start_of_kind`), without a refusal of its own, which would name a second element for one
+refused start. -/
+def eventSubProcessStartEvent (refusal : ElementId → Subscription → Option String) (start : Subscription)
+    (starts : List (ElementId × Subscription)) : Option String :=
+  if starts.any fun (id, candidate) => refusal id candidate == refusal id start && reprStr candidate == reprStr start
   then none else some "scope.eventSubProcess.startDiffers"
 
 def boundaries (options : ProfileOptions) (reading : Reading) (host : Host) (list : List Boundary) :

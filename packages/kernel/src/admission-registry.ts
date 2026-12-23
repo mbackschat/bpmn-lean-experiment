@@ -202,6 +202,17 @@ function subscriptionReading(program: Program, id: ElementId | null): Subscripti
   return { juel: (nodes) => Data.juelNodes(nodes, site(program, id)), name: (name) => Data.juelName(site(program, id), name) };
 }
 
+/** What admission answers of `subscription` at the Event Sub-Process start `id`. */
+function nestedStart(program: Program, id: ElementId, subscription: Subscription): string | null {
+  return Starts.start(program.options, subscriptionReading(program, id), true, subscription);
+}
+
+/** A triggered start Event's subscription, by the Event; Lean's `nestedStart?`. */
+function nestedStartOf(element: Element): readonly (readonly [ElementId, Subscription])[] {
+  const read = elementStart(element);
+  return read === null || read[1].subscription === null ? [] : [[read[0].id, read[1].subscription]];
+}
+
 /** How a throw Event in `header`'s place reads its trigger's expressions and its mappings. */
 /**
  * Where the element `target` a Compensation throw in `header`'s place names lies: at the throw's level, else, when the
@@ -621,10 +632,8 @@ function kindChecks(program: Program, throws: readonly Element[], entry: Element
         () => {
           const read = eventSubProcessReading(payload);
           return read === null ? null : Subscriptions.carried(read[0]) ?? Subscriptions.eventSubProcess(read[0], read[1]) ??
-            Subscriptions.eventSubProcessStartEvent(read[0], programChildren(program, header.id).flatMap((child) => {
-              const subscription = elementStart(child)?.[1].subscription ?? null;
-              return subscription === null ? [] : [subscription];
-            }));
+            Subscriptions.eventSubProcessStartEvent((id, subscription) => nestedStart(program, id, subscription), read[0],
+              programChildren(program, header.id).flatMap(nestedStartOf));
         },
         () => Subscriptions.eventSubProcessDeclarations(eventSubProcessStarts(programChildren(program, header.id))),
         () => Subscriptions.boundaries(

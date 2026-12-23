@@ -3,6 +3,7 @@ module
 public import Kernel.AdmissionRegistry
 public import Kernel.Laws.Admission.Flow.Concurrency
 public import Kernel.Laws.Admission.Profile
+public import Kernel.Laws.Admission.Subscriptions
 public import Kernel.Laws.IL.Entered
 public import Kernel.Laws.IL.Nested
 public import Kernel.Laws.IL.Placed
@@ -11,7 +12,6 @@ import Kernel.Laws.Admission.Data
 import Kernel.Laws.Admission.MultiInstance
 import Kernel.Laws.Admission.Propagation
 import Kernel.Laws.Admission.Scopes
-import Kernel.Laws.Admission.Subscriptions
 import Kernel.Laws.Admission.Work
 import all Kernel.AdmissionRegistry
 import Kernel.Laws.Admission.Listeners
@@ -548,8 +548,8 @@ theorem boundaries_of_scope {program : Program} {throws : List Element} {header 
 theorem startEvent_of_scope {program : Program} {throws : List Element} {header : Header} {payload : ScopePayload}
     (passed : AdmissionRegistry.element program throws (.scope header payload) = none) {start : Subscription}
     {declared : Bool} (kind : payload.kind = .eventSubProcess start declared) :
-    Admission.Subscriptions.eventSubProcessStartEvent start
-      ((program.children (some header.id)).filterMap fun child => child.start?.bind (·.2.subscription)) = none := by
+    Admission.Subscriptions.eventSubProcessStartEvent (nestedStart program) start
+      ((program.children (some header.id)).filterMap nestedStart?) = none := by
   have read := Laws.Admission.Scopes.eventSubProcess?_of_kind kind
   simp only [AdmissionRegistry.element, AdmissionRegistry.kindChecks, eventSubProcessReading?, read, Option.map_some,
     Option.bind_some, Option.orElse_eq_orElse, Option.orElse_eq_or, Option.or_eq_none_iff] at passed
@@ -564,6 +564,38 @@ theorem start_of_start {program : Program} {throws : List Element} {header : Hea
   simp only [AdmissionRegistry.element, AdmissionRegistry.kindChecks, has, Option.bind_some, Option.orElse_eq_orElse,
     Option.orElse_eq_or, Option.or_eq_none_iff] at passed
   simp only [passed]
+
+/-- **What admission says of an Event Sub-Process's start Event it says of the copy its kind carries, which the run reads**
+(`scope.eventSubProcess.startDiffers`). The premises hold of every element and kind (`Laws.Step.scope?_some`,
+`Laws.Step.start?_some`, `Laws.Scopes.eventSubProcess_of_start?`); they are premises because this module may case on
+neither (guard 1). -/
+theorem start_of_kind {program : Program} (admitted : AdmissionRegistry.admit program = none)
+    (scopes : ∀ {element : Element} {header : Header} {payload : ScopePayload},
+      element.scope? = some (header, payload) → element = .scope header payload)
+    (starts : ∀ {element : Element} {header : Header} {payload : StartPayload},
+      element.start? = some (header, payload) → element = .start header payload)
+    (kinds : ∀ {kind : ScopeKind} {start : Subscription}, kind.start? = some start →
+      ∃ interrupting, kind = .eventSubProcess start interrupting) {element : Element} (member : element ∈ program.elements)
+    {header : Header} {payload : ScopePayload} {start : Subscription} (typed : element.scope? = some (header, payload))
+    (started : payload.kind.start? = some start) : ∃ id, nestedStart program id start = none := by
+  have passed := element_of_admit admitted member
+  rw [scopes typed] at passed
+  obtain ⟨declared, kind⟩ := kinds started
+  refine Laws.Admission.Subscriptions.start_of_eventSubProcessStartEvent (startEvent_of_scope passed kind) fun entry listed => ?_
+  obtain ⟨child, inChildren, read⟩ := List.mem_filterMap.mp listed
+  cases typedChild : child.start? with
+  | none => simp [nestedStart?, typedChild] at read
+  | some pair =>
+    obtain ⟨childHeader, childPayload⟩ := pair
+    simp only [nestedStart?, typedChild, Option.bind_some, Option.map_eq_some_iff] at read
+    obtain ⟨subscription, has, rfl⟩ := read
+    have childPassed := element_of_admit admitted (Laws.IL.mem_children inChildren)
+    rw [starts typedChild] at childPassed
+    have checked := start_of_start childPassed has
+    have named := Laws.IL.children_parent inChildren
+    rw [starts typedChild, Laws.IL.header_start] at named
+    rw [named] at checked
+    exact checked
 
 /-- An admitted program's loop passed `Admission.MultiInstance.activityLoop` under the program's options, on its
 element's envelope, for work an instance may do (`activity.multiInstanceBody`). -/
@@ -654,8 +686,7 @@ theorem cancelBoundaries_of_admit {program : Program} (admitted : AdmissionRegis
 
 /-- No Event Sub-Process of an admitted program starts on Cancel: the start half of
 `Kernel.Proofs.Compensation.CancelCatchers`. `start.cancel` refuses a Cancel on every start Event, and the kind's start,
-which the run reads, matches one of its start Events' in whether it catches Cancel
-(`scope.eventSubProcess.startDiffers`). The premises hold of every element and kind (`Laws.Step.scope?_some`,
+which the run reads, is admitted as one of its start Events is (`start_of_kind`). The premises hold of every element and kind (`Laws.Step.scope?_some`,
 `Laws.Step.start?_some`, `Laws.Scopes.eventSubProcess_of_start?`); they are premises because this module may case on
 neither (guard 1). -/
 theorem cancelStarts_of_admit {program : Program} (admitted : AdmissionRegistry.admit program = none)
@@ -668,20 +699,8 @@ theorem cancelStarts_of_admit {program : Program} (admitted : AdmissionRegistry.
     ∀ element ∈ program.elements, ∀ header payload start, element.scope? = some (header, payload) →
       payload.kind.start? = some start → start.trigger ≠ .cancel := by
   intro element member header payload start typed started
-  have passed := element_of_admit admitted member
-  rw [scopes typed] at passed
-  obtain ⟨declared, kind⟩ := kinds started
-  apply Laws.Admission.Subscriptions.cancel_of_eventSubProcessStartEvent (startEvent_of_scope passed kind)
-  intro candidate listed
-  obtain ⟨child, inChildren, read⟩ := List.mem_filterMap.mp listed
-  cases typedChild : child.start? with
-  | none => simp [typedChild] at read
-  | some pair =>
-    obtain ⟨childHeader, childPayload⟩ := pair
-    simp only [typedChild, Option.bind_some] at read
-    have childPassed := element_of_admit admitted (Laws.IL.mem_children inChildren)
-    rw [starts typedChild] at childPassed
-    exact Laws.Admission.Subscriptions.catchView_cancel_of_start (start_of_start childPassed read)
+  obtain ⟨_, passed⟩ := start_of_kind admitted scopes starts kinds member typed started
+  exact Laws.Admission.Subscriptions.uncancelled_of_start passed
 
 /-- A catch Event that passed its own check passed its subscription's. -/
 theorem catch_of_event {program : Program} {throws : List Element} {header : Header} {payload : EventPayload}
@@ -692,11 +711,10 @@ theorem catch_of_event {program : Program} {throws : List Element} {header : Hea
     Option.or_eq_none_iff] at passed
   simp only [passed]
 
-/-- **No Condition of an admitted program carries a filter under `edge`** (`event.condition.filter`): a boundary's, a catch
-Event's and an Event Sub-Process start's, as the kind carries it, which the run reads. The premises are
-`cancelStarts_of_admit`'s and `cancelBoundaries_of_admit`'s, and hold of every element and kind. -/
-theorem unfiltered_of_admit {program : Program} (admitted : AdmissionRegistry.admit program = none)
-    (edge : program.options.conditionalRetrigger = .edge)
+/-- **Every subscription the run reads is one admission read** (`Laws.Admission.Subscriptions.Read`): a boundary's, a catch
+Event's and an Event Sub-Process start's, as the kind carries it. The premises are `cancelStarts_of_admit`'s and
+`cancelBoundaries_of_admit`'s, and hold of every element and kind. -/
+theorem read_of_admit {program : Program} (admitted : AdmissionRegistry.admit program = none)
     (envelopes : ∀ {element : Element} {envelope : Envelope}, element.envelope? = some envelope →
       (∃ header payload, element = .activity header payload ∧ payload.envelope = envelope) ∨
         ∃ header payload, element = .scope header payload ∧ payload.envelope = envelope)
@@ -710,35 +728,60 @@ theorem unfiltered_of_admit {program : Program} (admitted : AdmissionRegistry.ad
     (kinds : ∀ {kind : ScopeKind} {start : Subscription}, kind.start? = some start →
       ∃ interrupting, kind = .eventSubProcess start interrupting) {element : Element} (member : element ∈ program.elements) :
     (∀ envelope, element.envelope? = some envelope → ∀ boundary ∈ envelope.boundaries,
-      Admission.Subscriptions.unfiltered boundary.subscription = true) ∧
+      Laws.Admission.Subscriptions.Read program.options boundary.subscription) ∧
     (∀ header payload subscription, element.event? = some (header, payload) → payload.catch? = some subscription →
-      Admission.Subscriptions.unfiltered subscription = true) ∧
+      Laws.Admission.Subscriptions.Read program.options subscription) ∧
     ∀ header payload start, element.scope? = some (header, payload) → payload.kind.start? = some start →
-      Admission.Subscriptions.unfiltered start = true := by
+      Laws.Admission.Subscriptions.Read program.options start := by
   have passed := element_of_admit admitted member
   refine ⟨fun envelope has boundary listed => ?_, fun header payload subscription typed caught => ?_, fun header payload start typed started => ?_⟩
   · rcases envelopes has with ⟨header, payload, same, enveloped⟩ | ⟨header, payload, same, enveloped⟩ <;> subst same enveloped
-    · exact Laws.Admission.Subscriptions.unfiltered_of_boundaries edge (boundaries_of_activity passed) listed
-    · exact Laws.Admission.Subscriptions.unfiltered_of_boundaries edge (boundaries_of_scope passed) listed
+    · exact Laws.Admission.Subscriptions.read_of_boundaries (boundaries_of_activity passed) listed
+    · exact Laws.Admission.Subscriptions.read_of_boundaries (boundaries_of_scope passed) listed
   · rw [events typed] at passed
-    exact Laws.Admission.Subscriptions.unfiltered_of_catchEvent edge (catch_of_event passed (catches caught))
-  · rw [scopes typed] at passed
-    obtain ⟨declared, kind⟩ := kinds started
-    refine Laws.Admission.Subscriptions.unfiltered_of_eventSubProcessStartEvent (startEvent_of_scope passed kind) fun candidate listed => ?_
-    obtain ⟨child, inChildren, read⟩ := List.mem_filterMap.mp listed
-    cases typedChild : child.start? with
-    | none => simp [typedChild] at read
-    | some pair =>
-      obtain ⟨childHeader, childPayload⟩ := pair
-      simp only [typedChild, Option.bind_some] at read
-      have childPassed := element_of_admit admitted (Laws.IL.mem_children inChildren)
-      rw [starts typedChild] at childPassed
-      have checked := start_of_start childPassed read
-      have named := Laws.IL.children_parent inChildren
-      rw [starts typedChild] at named
-      rw [Laws.IL.header_start] at named
-      rw [named] at checked
-      exact Laws.Admission.Subscriptions.unfiltered_of_start edge checked
+    exact Laws.Admission.Subscriptions.read_of_catchEvent (catch_of_event passed (catches caught))
+  · obtain ⟨_, checked⟩ := start_of_kind admitted scopes starts kinds member typed started
+    exact Laws.Admission.Subscriptions.read_of_start checked
+
+/-- **No boundary of an admitted program stands as its job** (`job.asynchronous.boundary`). -/
+theorem boundaryMarks_of_admit {program : Program} (admitted : AdmissionRegistry.admit program = none) {element : Element}
+    (member : element ∈ program.elements) {envelope : Envelope} (enveloped : element.envelope? = some envelope) :
+    ∀ entry ∈ envelope.boundaries, entry.envelope.asyncBefore = false :=
+  have ⟨_, positioned⟩ := Laws.Admission.Work.deferredPosition_of_any (deferred_of_element (element_of_admit admitted member))
+  Laws.Admission.Work.boundaryMarks_of_deferredPosition positioned enveloped
+
+/-- **No Terminate End of an admitted program stands behind its job** (`job.asynchronous.event`). -/
+theorem unterminated_of_admit {program : Program} (admitted : AdmissionRegistry.admit program = none) (read : EventMarksRead)
+    {element : Element} (member : element ∈ program.elements) (stands : element.jobBefore = true) {header : Header}
+    {payload : EventPayload} (evented : element.event? = some (header, payload)) : payload.throw? ≠ some .terminate := fun ends => by
+  obtain ⟨_, positioned⟩ := Laws.Admission.Work.deferredPosition_of_any (deferred_of_element (element_of_admit admitted member))
+  have quiet := Laws.Admission.Work.unended_of_deferredPosition positioned evented ⟨(read evented).1, (read evented).2.1⟩ stands
+  simp only [eventSite, evented, ends, Option.map_some, Option.any_some, Laws.Admission.Propagation.throwReading_terminate] at quiet
+  cases quiet
+
+/-- **No called process's start stands as its job** (`job.asynchronous.calledStart`). -/
+theorem calledUnstood_of_admit {program : Program} (admitted : AdmissionRegistry.admit program = none) {process : CalledProcess}
+    (listed : process ∈ program.processes) {header : Header} {payload : StartPayload}
+    (member : Element.start header payload ∈ program.elements) (parentless : header.parent = none)
+    (belongs : header.id ∈ process.children) : payload.envelope.asyncBefore = false := by
+  have passed := element_of_admit admitted member
+  have called := Laws.IL.inCalledProcess_of listed belongs
+  simp only [AdmissionRegistry.element, AdmissionRegistry.kindChecks, parentless, called, Option.isNone_none, Bool.and_self,
+    Option.orElse_eq_orElse, Option.orElse_eq_or, Option.or_eq_none_iff] at passed
+  obtain ⟨-, -, ⟨-, -, -, -, enveloped, -⟩, -⟩ := passed
+  exact Laws.Admission.Work.unstood_of_eventEnvelope enveloped
+
+/-- **No Activity of an admitted `orderInvariant` program does Script work, and no external task's error definition has an
+expression** (`work.script`, `work.service.externalErrorDefinition.expression`). -/
+theorem work_of_admit {program : Program} (admitted : AdmissionRegistry.admit program = none)
+    (invariant : program.options.branchSchedule = .orderInvariant) {header : Header} {payload : ActivityPayload}
+    (member : Element.activity header payload ∈ program.elements) :
+    (∀ work, payload.work ≠ .script work) ∧ ∀ work, payload.work = .service work → ∀ declared, work.declared = some declared →
+      ∀ definition ∈ declared.errorDefinitions, definition.expression = none :=
+  have passed := work_of_activity (element_of_admit admitted member)
+  ⟨Laws.Admission.Work.unscripted_of_activity passed (by rw [standards_of_admit admitted invariant]; exact standards_scriptTask _),
+    fun _ isService _ has => Laws.Admission.Work.undefined_of_activity passed
+      (by rw [standards_of_admit admitted invariant]; exact standards_evaluator _) isService has⟩
 
 /-- `Laws.Flow.Interrupts` is admission's reading of an Event Sub-Process's interruption, through the flag's admission
 owner (`Admission.Scopes.eventSubProcess?`) and `startInterrupts`. It lives here because only this module's cone holds

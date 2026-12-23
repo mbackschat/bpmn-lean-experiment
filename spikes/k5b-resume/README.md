@@ -280,7 +280,7 @@ For some hours on 2026-12-23 Q3 seemed to need P1's instance half as well; it do
 In `Accuracy.lean`, all with the standard axioms:
 
 - `visible_unwritten`: a change of variables that no walk up from a scope occurrence reaches is not seen from there. The offer's walk (`State.inSubtree`) and the reading (`State.visible`) take the same steps, and a standing key is shorter than the scope occurrences are many (`key_short`), so the two bounds do not matter.
-- `read_or_offered`: a change of one scope occurrence's variables leaves what an open Conditional item reads as it was, or every write to that scope occurrence is offered the item. It reads the program's part, no filter, as a premise (`Unfiltered`), which `Laws.AdmissionRegistry.unfiltered_of_admit` proves of every admitted program under `edge` (2026-12-23); its assembly for `conditionOf?` is left to the wiring.
+- `read_or_offered`: a change of one scope occurrence's variables leaves what an open Conditional item reads as it was, or every write to that scope occurrence is offered the item. It reads the program's part, no filter, as a premise (`Unfiltered`), which `Laws.AdmissionRegistry.read_of_admit` proves of every admitted program under `edge` (2026-12-23); its assembly for `conditionOf?` is left to the wiring.
 - `Upkept.wrote`: setting or removing a variable keeps the lane's invariant, since the item is then owed the logged write.
 - `offerBeside_settles` and `Upkept.offers`: an offer of every write not yet offered leaves only the items it skips (`opensItem`, which the begin evaluates itself) and the withdrawn ones other than accurate.
 

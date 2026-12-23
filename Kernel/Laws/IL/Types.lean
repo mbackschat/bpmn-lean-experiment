@@ -640,6 +640,11 @@ theorem rootStart?_child {program : Program} {id : ElementId} {payload : StartPa
   · exact ⟨child, member, header, carried, typed, eq_of_beq ‹_›⟩
   · cases marked
 
+/-- An element a called process lists lies in one. -/
+theorem inCalledProcess_of {program : Program} {process : CalledProcess} {id : ElementId} (listed : process ∈ program.processes)
+    (belongs : id ∈ process.children) : program.inCalledProcess id = true :=
+  List.any_eq_true.mpr ⟨process, listed, List.contains_iff_mem.mpr belongs⟩
+
 /-- Only a Conditional trigger reads as one (`Trigger.condition?`). -/
 theorem condition?_some {trigger : Trigger} {condition : ConditionTrigger} (found : trigger.condition? = some condition) :
     trigger = .condition condition := by

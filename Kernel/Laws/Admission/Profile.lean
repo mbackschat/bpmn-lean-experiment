@@ -31,6 +31,10 @@ theorem standards_loopBinding (selected : ProfileOptions) : (standards selected)
 
 theorem standards_technicalFailure (selected : ProfileOptions) : (standards selected).technicalFailure = .hostFailure := by rfl
 
+theorem standards_scriptTask (selected : ProfileOptions) : (standards selected).scriptTask = .refused := by rfl
+
+theorem standards_evaluator (selected : ProfileOptions) : (standards selected).evaluator = .simpleBoolean := by rfl
+
 /-- A value that is not the one other its type has is `kept`. -/
 theorem eq_of_ne_other {α : Type} {value other kept : α} (ne : ¬value = other) (only : ∀ value : α, value = other ∨ value = kept) :
     value = kept :=

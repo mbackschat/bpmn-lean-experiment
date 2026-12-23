@@ -109,6 +109,14 @@ def targets (mappings : List Mapping) : List String := mappings.map (·.target)
 def subscriptionReading (program : Program) (id : Option ElementId) : Admission.Subscriptions.Reading :=
   { juel := fun nodes => Admission.Data.juelNodes nodes (site program id), name := Admission.Data.juelName (site program id) }
 
+/-- What admission answers of `subscription` at the Event Sub-Process start `id`. -/
+def nestedStart (program : Program) (id : ElementId) (subscription : Subscription) : Option String :=
+  Admission.Subscriptions.start program.options (subscriptionReading program (some id)) true subscription
+
+/-- A triggered start Event's subscription, by the Event. -/
+def nestedStart? (element : Element) : Option (ElementId × Subscription) :=
+  element.start?.bind fun (header, payload) => payload.subscription.map (header.id, ·)
+
 /-- The ItemAwareElements of the process `header`'s element belongs to (`Program.declarations`). -/
 def declarations (program : Program) (header : Header) : List ItemDecl :=
   ((program.processOf header).map (·.declarations)).getD program.declarations
@@ -384,8 +392,8 @@ def kindChecks (program : Program) (throws : List Element) : Element → Option 
       outputTargets program header payload.envelope.outputs <|>
       (eventSubProcessReading? payload).bind (fun (start, interrupting) =>
         Admission.Subscriptions.carried start <|> Admission.Subscriptions.eventSubProcess start interrupting <|>
-          Admission.Subscriptions.eventSubProcessStartEvent start
-            ((program.children (some header.id)).filterMap fun child => child.start?.bind (·.2.subscription))) <|>
+          Admission.Subscriptions.eventSubProcessStartEvent (nestedStart program) start
+            ((program.children (some header.id)).filterMap nestedStart?)) <|>
       Admission.Subscriptions.eventSubProcessDeclarations (eventSubProcessStarts (program.children (some header.id))) <|>
       Admission.Subscriptions.boundaries program.options (subscriptionReading program header.parent)
         { transaction := Admission.Scopes.isTransaction payload, escalation := true } payload.envelope.boundaries <|>

@@ -23,7 +23,6 @@ import {
   UnlistedTrigger,
   ValueSourceTag,
   assertNever,
-  triggerCondition,
   triggerUnlisted,
   unreadExpressionRefusal,
   definitionRefEquals,
@@ -126,15 +125,6 @@ export function conditionRefusal(options: ProfileOptions, reading: Reading, trig
     return options.evaluator === Evaluator.Juel ? "expression.outsideJuel" : null;
   }
   return eventsExpression(options, reading, "event.condition.foreign", trigger.condition);
-}
-
-/**
- * Whether a subscription carries neither of CIB's Condition filters, `camunda:variableName` and `camunda:variableEvents`:
- * what `conditionRefusal` admits under `edge`.
- */
-export function unfiltered(subscription: Subscription): boolean {
-  const condition = triggerCondition(subscription.trigger);
-  return condition === null || (condition.variableName === null && condition.variableEvents.length === 0);
 }
 
 /** The code of a Timer kind, whatever its value or dialect. */
@@ -502,18 +492,20 @@ export function eventSubProcess(start: Subscription, interrupting: boolean): str
 
 /**
  * An Event Sub-Process's start subscription, which its kind carries (`ScopeKind.eventSubProcess`) and the run reads
- * (`feature/scopes.ts` `eventStart`), is the subscription of one of its start Events, `starts`, which admission reads there
- * (`start`, `start.subProcessCombination` refusing a second). The IL carries both copies and `bpmn-source` writes them from
+ * (`feature/scopes.ts` `eventStart`), is the subscription of one of its start Events, `starts`, each with its identifier,
+ * which admission reads there (`refusal`: `start` at that Event; `start.subProcessCombination` refusing a second). The IL carries both copies and `bpmn-source` writes them from
  * one start Event, so a pair that differs, or a triggered Event Sub-Process without a start Event (BPMN 2.0.2 Table 10.86:
  * it "MUST have a single Start Event"), would admit one subscription and run another (`scope.eventSubProcess.startDiffers`).
- * Subscriptions compare structurally (`sameData`), as Lean compares their derived `Repr`, and by whether they catch Cancel
- * (`catchView`), which the structure already tells apart: Lean's law carries `start.cancel`, which refuses the start
- * Event's copy, to the kind's through that comparison, so no refusal of its own names a second element for one Cancel start;
- * and by whether a Condition carries CIB's filters (`unfiltered`) likewise, for `event.condition.filter`.
+ * Subscriptions compare structurally (`sameData`), as Lean compares their derived `Repr`, and by what `refusal` answers of
+ * each, which the structure already settles: Lean's law carries whatever admission says of the start Event's copy to the
+ * kind's through that comparison, so no refusal of its own names a second element for one refused start.
  */
-export function eventSubProcessStartEvent(start: Subscription, starts: readonly Subscription[]): string | null {
-  return starts.some((candidate) => catchView(candidate).cancel === catchView(start).cancel &&
-    unfiltered(candidate) === unfiltered(start) && sameData(candidate, start))
+export function eventSubProcessStartEvent(
+  refusal: (id: ElementId, subscription: Subscription) => string | null,
+  start: Subscription,
+  starts: readonly (readonly [ElementId, Subscription])[],
+): string | null {
+  return starts.some(([id, candidate]) => refusal(id, candidate) === refusal(id, start) && sameData(candidate, start))
     ? null : "scope.eventSubProcess.startDiffers";
 }
 

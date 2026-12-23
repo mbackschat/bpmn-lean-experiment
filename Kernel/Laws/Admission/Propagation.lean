@@ -59,4 +59,8 @@ theorem throwReading_escalates {options : ProfileOptions} {site : ThrowSite} {ca
 theorem throwReading_errorCode {options : ProfileOptions} {site : ThrowSite} {cancelSite : CancelSite} {record : ErrorThrow} :
     (throwReading options site cancelSite (.error record)).errorCode = some record.code := by simp only [throwReading]
 
+/-- A Terminate stands only on an End (`throw.intermediate.terminate`). -/
+theorem throwReading_terminate {options : ProfileOptions} {site : ThrowSite} {cancelSite : CancelSite} :
+    (throwReading options site cancelSite .terminate).endOnly.isSome = true := by simp only [throwReading, Option.isSome_some]
+
 end Kernel.Laws.Admission.Propagation
