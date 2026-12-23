@@ -237,6 +237,7 @@ theorem clears_unowned {program : Program} {s : State} (formed : WellFormed prog
   | scope _ found => cases owned with | scope own => exact above_untabled formed untabled (standing found) (List.suffix_refl _) own
   | binding _ _ found => cases owned with | binding _ own => exact above_untabled formed untabled (standing found) (List.suffix_refl _) own
   | bound _ found => cases owned with | bound own => exact above_untabled formed untabled (standing found) (List.suffix_refl _) own
+  | calls _ found => cases owned with | calls own => exact above_untabled formed untabled (standing found) (List.suffix_refl _) own
   | owners _ found named =>
     cases owned with
     | owners own =>

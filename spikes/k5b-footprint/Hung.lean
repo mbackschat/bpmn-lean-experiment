@@ -96,23 +96,24 @@ theorem created_signal {kind : OpenKind} {suspended : JobDefinitionRef → Bool}
     | _ => cases own
 
 /-- **A run of openings is told**, where the hook's own reads and each host's index are. -/
-theorem run_told {scope : ScopeOccurrenceId} {R : Cell → Prop} {run : List Opened} {owner : Element} {place : Place} {unit : UnitKey}
-    (stands : place.scope ∈ s.scopeMap) (same : place.scope = scope) (each : ∀ one ∈ run, ∃ subscription visit, Of ctx owner one subscription visit)
+theorem run_told {R : Cell → Prop} {run : List Opened} {owner : Element} {place : Place} {unit : UnitKey}
+    (each : ∀ one ∈ run, ∀ kind released, one.pick s = .ok (some (kind, released)) → ∃ subscription visit, Of ctx owner one subscription visit)
+    (placed : ∀ one ∈ run, ∀ c, Placed s one.scope c → Read (conditionReads ctx) ctx.program unit s (openingEffect ctx owner place) c)
     (reads : ∀ c, R c → Read (conditionReads ctx) ctx.program unit s (openingEffect ctx owner place) c)
     (hosts : ∀ one ∈ run, ∀ host, one.site.host? = some host → Read (conditionReads ctx) ctx.program unit s (openingEffect ctx owner place) (.attached host) ∧
       Wrote (conditionReads ctx) ctx.program unit s (openingEffect ctx owner place) (.attached host)) :
-    Told (conditionReads ctx) ctx.program unit s (openingEffect ctx owner place) ⟨RunReads unit scope R run s, RunWrites unit scope run s⟩ where
+    Told (conditionReads ctx) ctx.program unit s (openingEffect ctx owner place) ⟨RunReads unit R run s, RunWrites unit run s⟩ where
   reads c read := by
     cases read with
     | picks read => exact reads c read
     | opens inside read =>
       cases read with
       | own owned => exact .own owned
-      | placed placed => exact .placed (place := place) rfl stands (same ▸ placed)
+      | placed at_ => exact placed _ inside c at_
       | hosted hangs => exact (hosts _ inside _ hangs).1
   writes c written := by
     obtain ⟨one, inside, kind, released, picked, writes⟩ := written
-    obtain ⟨subscription, visit, of⟩ := each one inside
+    obtain ⟨subscription, visit, of⟩ := each one inside kind released picked
     cases writes with
     | own owned => exact .own owned
     | hosted hangs => exact (hosts _ inside _ hangs).2

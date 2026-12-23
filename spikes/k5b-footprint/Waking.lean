@@ -125,24 +125,6 @@ theorem offer_told (formed : WellFormed ctx.program s) {unit : UnitKey} {effect 
 
 /-! ## The visit that resumes a woken item -/
 
-/-- Two boundaries of one identifier are of one host. -/
-theorem boundary_host : ∀ (elements : List Element),
-    ((elements.flatMap fun element => (element.envelope?.map (·.boundaries)).getD []).map (·.id)).Nodup →
-    ∀ a ∈ elements, ∀ b ∈ elements, ∀ ea eb, a.envelope? = some ea → b.envelope? = some eb → ∀ x ∈ ea.boundaries, ∀ y ∈ eb.boundaries, x.id = y.id → a = b
-  | [], _, a, ina, _, _, _, _, _, _, _, _, _, _, _ => by cases ina
-  | first :: rest, unique, a, ina, b, inb, ea, eb, ha, hb, x, inx, y, iny, same => by
-    rw [List.flatMap_cons, List.map_append] at unique
-    obtain ⟨-, later, apart⟩ := List.nodup_append.mp unique
-    have listed : ∀ c ∈ rest, ∀ ec, c.envelope? = some ec → ∀ z ∈ ec.boundaries, z.id ∈ (rest.flatMap fun element => (element.envelope?.map (·.boundaries)).getD []).map (·.id) :=
-      fun c inc ec hc z inz => List.mem_map.mpr ⟨z, List.mem_flatMap.mpr ⟨c, inc, by rw [hc]; exact inz⟩, rfl⟩
-    have own : ∀ ec, first.envelope? = some ec → ∀ z ∈ ec.boundaries, z.id ∈ ((first.envelope?.map (·.boundaries)).getD []).map (·.id) :=
-      fun ec hc z inz => List.mem_map.mpr ⟨z, by rw [hc]; exact inz, rfl⟩
-    rcases List.mem_cons.mp ina with rfl | later_a <;> rcases List.mem_cons.mp inb with rfl | later_b
-    · rfl
-    · exact absurd same (apart _ (own _ ha _ inx) _ (listed _ later_b _ hb _ iny))
-    · exact absurd same.symm (apart _ (own _ hb _ iny) _ (listed _ later_a _ ha _ inx))
-    · exact boundary_host rest later a later_a b later_b ea eb ha hb x inx y iny same
-
 theorem unstarted {element : Element} {found : Header × EventPayload} (evented : element.event? = some found) : element.start? = none := by
   cases element <;> simp_all [Element.event?, Element.start?]
 
@@ -181,7 +163,6 @@ theorem item_visit (wired : Wired ctx) (formed : WellFormed ctx.program s) {item
     {trigger : ConditionTrigger} (condition : conditionOf? ctx item.element = some trigger) :
     ∃ visit subscription, ProgramCatching ctx.program Conditional visit ∧ visitSubscription visit = some subscription ∧
       subscription.trigger.condition? = some trigger ∧ ∀ id, UsedAt ctx.program item id → Anchors ctx.program visit id := by
-  have references := Laws.Admission.Flow.ids_of_references (Laws.AdmissionRegistry.references_of_admit wired.stage.admitted)
   have unbound := wired.admits.unbound
   have named := wired.admits.named
   have member := mem_itemList.mpr ⟨_, stands⟩
@@ -201,7 +182,7 @@ theorem item_visit (wired : Wired ctx) (formed : WellFormed ctx.program s) {item
       rw [site] at fits
       obtain ⟨-, -, envelope', enveloped, boundary', inside', same'⟩ := fits
       obtain ⟨host', located, has'⟩ := Option.bind_eq_some_iff.mp enveloped
-      have one := boundary_host _ references.2.1 _ (Laws.IL.element?_mem located) _ hosted _ _ has' has _ inside' _ inside (same'.trans same.symm)
+      have one := (Laws.Admission.Flow.boundaryIds_of_references (Laws.AdmissionRegistry.references_of_admit wired.stage.admitted) _ (Laws.IL.element?_mem located) _ hosted _ _ has' has _ inside' _ inside (same'.trans same.symm)).1
       rw [← one]
       exact (Laws.IL.element?_header located).symm
     | arm site =>

@@ -218,39 +218,40 @@ theorem openSubscription_still {t : State} (at_ : Opening v t) (kind : OpenKind)
 /-- What an opening waits for, if it opens anything, and the source its anchor keeps. -/
 abbrev Pick := State → Except Failure (Option (OpenKind × Option FlowSource))
 
-/-- One opening of a run: its element, where it hangs, and what it waits for. -/
+/-- One opening of a run: its element, the scope occurrence it stands in, where it hangs, and what it waits for. -/
 structure Opened where
   element : ElementId
+  scope : ScopeOccurrenceId
   site : ItemSite
   pick : Pick
 
 /-- Open what it picks, if it picks anything. -/
-def Opened.step (scope : ScopeOccurrenceId) (one : Opened) (t : State) : Outcome :=
+def Opened.step (one : Opened) (t : State) : Outcome :=
   (one.pick t).map fun picked => match picked with
     | none => t
-    | some (kind, released) => (t.openSubscription kind one.element scope one.site released).1
+    | some (kind, released) => (t.openSubscription kind one.element one.scope one.site released).1
 
 /-- What it picks it reads in `R`, and no opening changes it. -/
 structure Opened.Seen (R : Cell → Prop) (one : Opened) : Prop where
   alike : ∀ s s', (∀ c, R c → c.Agree s s') → one.pick s' = one.pick s
   still : ∀ s t, Still s t → one.pick t = one.pick s
 
-/-- What a run of openings in `scope` reads: what each picks by, the place it opens in, and the index of each host. -/
-inductive RunReads (v : UnitKey) (scope : ScopeOccurrenceId) (R : Cell → Prop) (run : List Opened) (s : State) : Cell → Prop where
-  | picks {c} : R c → RunReads v scope R run s c
-  | opens {one c} : one ∈ run → SubscribeReads v scope one.site s c → RunReads v scope R run s c
+/-- What a run of openings reads: what each picks by, the place it stands in, and the index of each host. -/
+inductive RunReads (v : UnitKey) (R : Cell → Prop) (run : List Opened) (s : State) : Cell → Prop where
+  | picks {c} : R c → RunReads v R run s c
+  | opens {one c} : one ∈ run → SubscribeReads v one.scope one.site s c → RunReads v R run s c
 
 /-- What it writes: what each opening does of what it picks. -/
-def RunWrites (v : UnitKey) (scope : ScopeOccurrenceId) (run : List Opened) (s : State) (c : Cell) : Prop :=
-  ∃ one ∈ run, ∃ kind released, one.pick s = .ok (some (kind, released)) ∧ SubscribeWrites v one.element scope one.site kind c
+def RunWrites (v : UnitKey) (run : List Opened) (s : State) (c : Cell) : Prop :=
+  ∃ one ∈ run, ∃ kind released, one.pick s = .ok (some (kind, released)) ∧ SubscribeWrites v one.element one.scope one.site kind c
 
-theorem run_covers {scope : ScopeOccurrenceId} {R : Cell → Prop} {run : List Opened} (c : Cell) (writes : RunWrites v scope run s c) (keyed : ¬ c.Scan) :
-    RunReads v scope R run s c := by
+theorem run_covers {R : Cell → Prop} {run : List Opened} (c : Cell) (writes : RunWrites v run s c) (keyed : ¬ c.Scan) :
+    RunReads v R run s c := by
   obtain ⟨one, inside, _, _, _, writes⟩ := writes
   exact .opens inside (subscribe_covers c writes keyed)
 
-theorem step_runs {scope : ScopeOccurrenceId} {R : Cell → Prop} {one : Opened} (seen : one.Seen R) {t : State} (at_ : Opening v t) :
-    Runs (Opening v) (lift (one.step scope)) ⟨RunReads v scope R [one] t, RunWrites v scope [one] t⟩ t := by
+theorem step_runs {R : Cell → Prop} {one : Opened} (seen : one.Seen R) {t : State} (at_ : Opening v t) :
+    Runs (Opening v) (lift (one.step)) ⟨RunReads v R [one] t, RunWrites v [one] t⟩ t := by
   refine ⟨fun t' at' agree u a ran => ?_, fun t' at' agree e ran => ?_⟩
   · have same := seen.alike t t' fun c reads => agree c (.picks reads)
     rw [lift_ok, Opened.step] at ran
@@ -268,7 +269,7 @@ theorem step_runs {scope : ScopeOccurrenceId} {R : Cell → Prop} {one : Opened}
       | some made =>
         obtain ⟨kind, released⟩ := made
         cases ran
-        obtain ⟨u', ran', cells⟩ := openSubscription_local kind one.element scope one.site released at_ t' at'
+        obtain ⟨u', ran', cells⟩ := openSubscription_local kind one.element one.scope one.site released at_ t' at'
           (fun c reads => agree c (.opens (List.mem_singleton.mpr rfl) reads)) _ _ rfl
         refine ⟨u', ?_, fun c => ⟨fun writes => ?_, fun other => (cells c).2 fun writes =>
           other ⟨one, List.mem_singleton.mpr rfl, kind, released, picked, writes⟩⟩⟩
@@ -286,7 +287,7 @@ theorem step_runs {scope : ScopeOccurrenceId} {R : Cell → Prop} {one : Opened}
     | error => rw [picked] at ran; exact ran
     | ok => rw [picked] at ran; cases ran
 
-theorem step_keeps {scope : ScopeOccurrenceId} {one : Opened} {t u : State} (at_ : Opening v t) (ran : one.step scope t = .ok u) :
+theorem step_keeps {one : Opened} {t u : State} (at_ : Opening v t) (ran : one.step t = .ok u) :
     Opening v u ∧ Still t u := by
   unfold Opened.step at ran
   cases picked : one.pick t with
@@ -298,13 +299,13 @@ theorem step_keeps {scope : ScopeOccurrenceId} {one : Opened} {t u : State} (at_
     | some made => cases ran; exact ⟨openSubscription_opening at_ .., openSubscription_still at_ ..⟩
 
 /-- The run. -/
-def openAll (scope : ScopeOccurrenceId) (run : List Opened) (t : State) : Outcome := run.foldlM (fun t one => one.step scope t) t
+def openAll (run : List Opened) (t : State) : Outcome := run.foldlM (fun t one => one.step t) t
 
-theorem openAll_keeps {scope : ScopeOccurrenceId} : ∀ {run : List Opened} {t u : State}, Opening v t → openAll scope run t = .ok u → Opening v u ∧ Still t u
+theorem openAll_keeps : ∀ {run : List Opened} {t u : State}, Opening v t → openAll run t = .ok u → Opening v u ∧ Still t u
   | [], t, _, at_, ran => by cases ran; exact ⟨at_, .refl t⟩
   | one :: rest, t, u, at_, ran => by
     rw [openAll, List.foldlM_cons] at ran
-    cases first : one.step scope t with
+    cases first : one.step t with
     | error => rw [first] at ran; cases ran
     | ok mid =>
       rw [first] at ran
@@ -313,14 +314,14 @@ theorem openAll_keeps {scope : ScopeOccurrenceId} : ∀ {run : List Opened} {t u
       exact ⟨at'', still.trans still'⟩
 
 /-- **A run of openings is local, in success and in failure**, whatever each picks. -/
-theorem openAll_runs {scope : ScopeOccurrenceId} {R : Cell → Prop} : ∀ {run : List Opened} {t : State}, (∀ one ∈ run, one.Seen R) → Opening v t →
-    Runs (Opening v) (lift (openAll scope run)) ⟨RunReads v scope R run t, RunWrites v scope run t⟩ t
+theorem openAll_runs {R : Cell → Prop} : ∀ {run : List Opened} {t : State}, (∀ one ∈ run, one.Seen R) → Opening v t →
+    Runs (Opening v) (lift (openAll run)) ⟨RunReads v R run t, RunWrites v run t⟩ t
   | [], t, _, at_ => by
     refine ⟨fun t' at' agree u a ran => ?_, fun _ _ _ e ran => by cases ran⟩
     rw [lift_ok] at ran; cases ran
     exact ⟨t', rfl, fun c => ⟨fun writes => (by obtain ⟨_, inside, _⟩ := writes; cases inside), fun _ => ⟨.refl c _, .refl c _⟩⟩⟩
   | one :: rest, t, seen, at_ => by
-    have first := (step_runs (scope := scope) (seen one (.head _)) at_).widen (G := ⟨RunReads v scope R (one :: rest) t, RunWrites v scope (one :: rest) t⟩)
+    have first := (step_runs (seen one (.head _)) at_).widen (G := ⟨RunReads v R (one :: rest) t, RunWrites v (one :: rest) t⟩)
       (fun c reads => by
         cases reads with
         | picks reads => exact .picks reads
@@ -330,7 +331,7 @@ theorem openAll_runs {scope : ScopeOccurrenceId} {R : Cell → Prop} : ∀ {run 
         cases List.mem_singleton.mp inside
         exact ⟨one, .head _, found⟩)
       run_covers
-    refine (Runs.next (Then := Opening v) (g := fun _ => lift (openAll scope rest)) run_covers first at_ (fun mid _ ran => ?_)
+    refine (Runs.next (Then := Opening v) (g := fun _ => lift (openAll rest)) run_covers first at_ (fun mid _ ran => ?_)
       fun s' mid _ at' _ ran => (step_keeps at' (lift_ok.mp ran)).1).map id fun u => ?_
     · obtain ⟨at', still⟩ := step_keeps at_ (lift_ok.mp ran)
       refine (openAll_runs (fun other inside => seen other (.tail _ inside)) at').widen (fun c reads => ?_) (fun c writes => ?_) run_covers
@@ -346,9 +347,9 @@ theorem openAll_runs {scope : ScopeOccurrenceId} {R : Cell → Prop} : ∀ {run 
         exact ⟨other, .tail _ inside, kind, released, by rw [← (seen other (.tail _ inside)).still _ _ still]; exact picked, writes⟩
     · unfold andThen lift openAll
       rw [List.foldlM_cons]
-      cases one.step scope u with
+      cases one.step u with
       | error => rfl
-      | ok mid => simp only [bind, Except.bind, Except.map]; cases List.foldlM (fun t one => Opened.step scope one t) mid rest <;> rfl
+      | ok mid => simp only [bind, Except.bind, Except.map]; cases List.foldlM (fun t one => Opened.step one t) mid rest <;> rfl
 
 end K5bOpens
 

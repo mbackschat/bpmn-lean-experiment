@@ -36,9 +36,9 @@ variable {program : Program} {s : State} {w : UnitKey} {base : ScopeOccurrenceId
 /-- A scope occurrence at or above a standing one is no cell of a unit that issued nothing. -/
 theorem above_unowned (formed : WellFormed program s) (untabled : Untabled w s) (stands : base ∈ s.scopeMap)
     {x : ScopeOccurrenceId} (above : Above base x) {c : Cell}
-    (at_ : c = .scope x ∨ (∃ name, c = .binding x name) ∨ c = .bound x) : ¬ Owns w c := by
+    (at_ : c = .scope x ∨ (∃ name, c = .binding x name) ∨ c = .bound x ∨ c = .calls x) : ¬ Owns w c := by
   rintro owned
-  rcases at_ with rfl | ⟨name, rfl⟩ | rfl <;> cases owned <;>
+  rcases at_ with rfl | ⟨name, rfl⟩ | rfl | rfl <;> cases owned <;>
     (rename_i own; exact above_untabled formed untabled stands above own)
 
 theorem placed_unowned (formed : WellFormed program s) (untabled : Untabled w s) (stands : base ∈ s.scopeMap) {c : Cell}
@@ -57,7 +57,7 @@ theorem placed_unowned (formed : WellFormed program s) (untabled : Untabled w s)
     exact above_unowned formed untabled (scopeMap_of_ids formed.distinct
       (formed.owned.occurrenceScopes _ (mem_occurrenceList.mpr ⟨_, stands'⟩))) above' (.inl rfl)
   | instanceId => intro own; cases own
-  | calls _ => intro own; cases own
+  | calls above => exact above_unowned formed untabled stands above (.inr (.inr (.inr rfl)))
 
 theorem eval_unowned (formed : WellFormed program s) (untabled : Untabled w s) (stands : base ∈ s.scopeMap) {names : NameSet} {c : Cell}
     (reads : EvalAt base names c) : ¬ Owns w c := by
@@ -71,7 +71,7 @@ theorem landing_unowned (formed : WellFormed program s) (untabled : Untabled w s
     (reads : LandingReads base names c) : ¬ Owns w c := by
   cases reads with
   | chain reads => exact eval_unowned formed untabled stands (.seen reads)
-  | calls _ => intro own; cases own
+  | calls above => exact above_unowned formed untabled stands above (.inr (.inr (.inr rfl)))
 
 theorem release_unowned {ctx : Ctx} {log : List WriteEvent} (formed : WellFormed program s) (untabled : Untabled w s) {c : Cell}
     (reads : ReleaseReads ctx log s c) : ¬ Owns w c := by

@@ -157,6 +157,8 @@ inductive Owns (unit : UnitKey) : Cell → Prop where
   | scope {parent : ScopeOccurrenceId} {element issue} : Of unit issue → Owns unit (.scope (parent.child element issue))
   | binding {parent : ScopeOccurrenceId} {element issue} (name) : Of unit issue → Owns unit (.binding (parent.child element issue) name)
   | bound {parent : ScopeOccurrenceId} {element issue} : Of unit issue → Owns unit (.bound (parent.child element issue))
+  /-- The instance data of a scope occurrence it entered, none but where that is a called instance's root. -/
+  | calls {parent : ScopeOccurrenceId} {element issue} : Of unit issue → Owns unit (.calls (parent.child element issue))
 
 /-- Neither unit's batch queued the other. -/
 def Unrelated (u v : UnitKey) : Prop :=
@@ -184,6 +186,7 @@ theorem owns_apart {u v : UnitKey} (apart : Unrelated u v) {c : Cell} (one : Own
   case scope.scope one _ _ _ two => exact absurd (one.apart (child_inj (Cell.scope.inj same) ▸ two)) distinct
   case binding.binding one _ _ _ _ two => exact absurd (one.apart (child_inj (Cell.binding.inj same).1 ▸ two)) distinct
   case bound.bound one _ _ _ two => exact absurd (one.apart (child_inj (Cell.bound.inj same) ▸ two)) distinct
+  case calls.calls one _ _ _ two => exact absurd (one.apart (child_inj (Cell.calls.inj same) ▸ two)) distinct
   all_goals
     cases same
     first
