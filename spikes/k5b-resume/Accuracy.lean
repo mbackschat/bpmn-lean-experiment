@@ -50,6 +50,8 @@ import Kernel.Proofs.Step.Contract
 import all Kernel.Feature.Work
 import all Kernel.Feature.Work.Call
 import all Kernel.Feature.Propagation.Throws
+import all Kernel.Feature.Propagation
+import all Kernel.Feature.Propagation.Candidates
 import Kernel.Proofs.MultiInstance.Hooks
 import Kernel.Laws.Work
 import Kernel.Laws.Step
@@ -7849,6 +7851,404 @@ theorem releaseHeld_upkept {base : Program → State → Prop} {pick : Laws.Step
       (Laws.IL.scope_envelope inScope) (fun item inside => scope_itemless admits (implies _ _ taken) stands begun role inScope inside) (fun _ inner => by cases inner)
       (sole.same same.scopes same.owners host.scope) (unhung (Laws.IL.scope_envelope inScope)) ran
 
+/-! ## The raise: it queues, and touches nothing a condition reads
+
+In stage one a raise writes nothing: no profile of it selects catch variables, Error-path outputs or a Call's raised outputs, and none compensates an
+Error exit. What is left queues signals, drops held entries and marks the draft offered. -/
+
+/-- `t` is `s` but for what no condition, offer or firing reads, its queue grown at most. -/
+def Untouched (s t : State) : Prop := Rekinds s t ∧ t.openItems = s.openItems
+
+theorem Untouched.refl (s : State) : Untouched s s := ⟨.refl s, rfl⟩
+
+theorem Untouched.trans {u : State} (one : Untouched s t) (two : Untouched t u) : Untouched s u := ⟨one.1.trans two.1, two.2.trans one.2⟩
+
+theorem Untouched.signal (untouched : Untouched s t) (signal : Signal) : Untouched s (t.signal signal) :=
+  untouched.trans ⟨signal_rekinds t signal, by rw [signal_eq]⟩
+
+theorem Untouched.held (untouched : Untouched s t) (scope : ScopeOccurrenceId) : Untouched s (t.withdrawHeld scope) :=
+  untouched.trans ⟨by rw [withdrawHeld_eq]; exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, fun _ inside => inside, (Rekinds.refl t).items⟩, by rw [withdrawHeld_eq]⟩
+
+theorem Untouched.drops (untouched : Untouched s t) (inside : List ScopeOccurrenceId) : Untouched s (t.dropRuns inside) :=
+  untouched.trans ⟨by rw [dropRuns_eq]; exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, fun _ inside => inside, (Rekinds.refl t).items⟩, by rw [dropRuns_eq]⟩
+
+/-- Where every write is offered already, carrying the rest carries none. -/
+theorem Untouched.carries (untouched : Untouched s t) (drained : s.draft.offered = s.writes.length) (offers : List WriteEvent) :
+    Untouched s (t.carryUnoffered offers).1 := by
+  refine untouched.trans ⟨?_, by rw [carryUnoffered_eq]⟩
+  rw [carryUnoffered_eq]
+  exact ⟨rfl, rfl, rfl, rfl, rfl, by show t.writes.length = t.draft.offered; rw [untouched.1.offered, untouched.1.writes, drained],
+    fun _ inside => inside, (Rekinds.refl t).items⟩
+
+/-- A catch of this trigger writes nothing. -/
+def Silent (ctx : Ctx) (trigger : Trigger) : Prop := ∀ raised caught, ctx.catches raised trigger = some caught → caught.writes = []
+
+/-- What a raise reads of the registered hooks and of admission in stage one. -/
+structure Raises (ctx : Ctx) (propagation : Feature.Propagation.PropagationHooks) : Prop where
+  mapped : propagation.mappedErrorOutputs = Feature.Work.mappedErrorOutputs Feature.Data.writeOutputs
+  drops : propagation.dropRuns = Feature.Compensation.dropWithin
+  unmapped : ctx.program.options.errorPathOutputs = .none
+  uncalled : ctx.program.options.raisedCallOutputs = .none
+  undetoured : ctx.program.options.errorExitCompensation = .drops
+  contained : Feature.Propagation.propagatesFromHandler ctx = false
+  boundaries : ∀ element, ∀ boundary ∈ Feature.Propagation.boundariesOf ctx element,
+    boundary.envelope.asyncBefore = false ∧ Silent ctx boundary.subscription.trigger
+  starts : ∀ state occurrence, ∀ start ∈ Feature.Propagation.eventSubProcesses ctx state occurrence, Silent ctx start.2.1.trigger
+
+/-- What the chosen candidate writes is what its catch writes. -/
+theorem best?_writes {α : Type} {raised : Raised} {trigger : α → Trigger} {candidates : List α} {chosen : α} {writes : List (String × Value)}
+    (found : Feature.Propagation.best? ctx raised trigger candidates = some (chosen, writes)) :
+    ∃ caught, ctx.catches raised (trigger chosen) = some caught ∧ writes = caught.writes := by
+  unfold Feature.Propagation.best? at found
+  obtain ⟨⟨caught, candidate⟩, folded, same⟩ := Option.map_eq_some_iff.mp found
+  cases same
+  refine ⟨caught, ?_, rfl⟩
+  refine Laws.State.foldl_keeps (fun chosen => ∀ pair ∈ chosen, ctx.catches raised (trigger pair.2) = some pair.1) _
+    candidates none (fun chosen candidate _ held pair member => ?_) (by simp) _ folded
+  split at member
+  · exact held pair member
+  · cases member; assumption
+  · split at member
+    · cases member; assumption
+    · exact held pair member
+
+section Raise
+
+variable {propagation : Feature.Propagation.PropagationHooks}
+
+theorem mapped_nothing (raises : Raises ctx propagation) {origin : Origin} (ran : propagation.mappedErrorOutputs ctx origin [] s = .ok t) : t = s := by
+  rw [raises.mapped] at ran
+  unfold Feature.Work.mappedErrorOutputs at ran
+  rw [raises.unmapped] at ran
+  cases hosted : origin.host with
+  | none => rw [hosted] at ran; cases ran
+  | some host =>
+    rw [hosted] at ran
+    obtain ⟨_, -, ran⟩ := Laws.ok_bind ran
+    simp only [List.filter_nil, List.isEmpty_nil, ↓reduceIte] at ran
+    unfold Feature.Data.writeOutputs at ran
+    cases ran
+    rfl
+
+theorem hostLeaves_untouched (raises : Raises ctx propagation) {origin : Origin} {removed : Option ScopeOccurrenceId}
+    (ran : Feature.Propagation.hostLeaves propagation ctx origin removed s = .ok t) : Untouched s t := by
+  unfold Feature.Propagation.hostLeaves at ran
+  split at ran
+  · cases ran; exact .refl _
+  · split at ran
+    · cases ran; exact .refl _
+    · obtain ⟨written, wrote, made⟩ := Laws.ok_map ran
+      subst made
+      obtain rfl := mapped_nothing raises wrote
+      split
+      · exact .refl _
+      · exact (Untouched.refl _).signal _
+
+theorem catchDecided_untouched (raises : Raises ctx propagation) {origin : Origin} {scope : ScopeOccurrenceId} {removed : Option ScopeOccurrenceId}
+    (ran : Feature.Propagation.catchDecided propagation ctx origin scope [] removed s = .ok t) : Untouched s t := by
+  unfold Feature.Propagation.catchDecided at ran
+  exact hostLeaves_untouched raises (by simpa [bind, Except.bind] using ran)
+
+theorem throwerLeaves_untouched (origin : Origin) (s : State) : Untouched s (Feature.Propagation.throwerLeaves ctx origin s) := by
+  unfold Feature.Propagation.throwerLeaves
+  dsimp only
+  split
+  · exact (Untouched.refl _).signal _
+  · exact .refl _
+
+theorem fires_untouched (boundary : Boundary) (host : Option OccurrenceId) (scope : ScopeOccurrenceId) (offers : List WriteEvent) (s : State) :
+    Untouched s (boundary.fire host none scope [] offers s) := by
+  rw [Laws.Hooks.fire_eq]
+  refine Untouched.signal ?_ _
+  split
+  · cases host with
+    | none => exact .refl _
+    | some owner => exact (Untouched.refl _).signal _
+  · exact .refl _
+
+theorem undetoured_none (raises : Raises ctx propagation) {raised : Raised} {origin : Origin} {catcher : ScopeOccurrenceId} {element : ElementId}
+    {inclusive : Bool} : Feature.Propagation.exitDetour propagation ctx raised origin catcher element inclusive s = none := by
+  unfold Feature.Propagation.exitDetour
+  rw [raises.undetoured]
+
+theorem interrupted_untouched (raises : Raises ctx propagation) {occurrence : ScopeOccurrence} {parent : ScopeOccurrenceId}
+    (ran : Feature.Propagation.interruptedOutputs ctx occurrence parent s = .ok t) : t = s := by
+  unfold Feature.Propagation.interruptedOutputs at ran
+  rw [raises.unmapped] at ran
+  cases ran; rfl
+
+theorem dropped_untouched (raises : Raises ctx propagation) (scope : ScopeOccurrenceId) (s : State) :
+    Untouched s ((propagation.dropRuns ctx scope s).withdrawHeld scope) := by
+  rw [raises.drops]
+  exact ((Untouched.refl s).drops _).held _
+
+theorem leaves_untouched (raises : Raises ctx propagation) {raised : Raised} (uncancelled : raised.isCancel = false) {origin : Origin}
+    {occurrence : ScopeOccurrence} {parent : ScopeOccurrenceId} {boundary : Boundary} {carried : Bool} (drained : s.draft.offered = s.writes.length)
+    (unmarked : boundary.envelope.asyncBefore = false)
+    (ran : Feature.Propagation.leaveOccurrence propagation ctx raised origin occurrence parent boundary [] s = .ok (t, carried)) : Untouched s t := by
+  unfold Feature.Propagation.leaveOccurrence at ran
+  rw [uncancelled, undetoured_none raises, unmarked] at ran
+  simp only [Bool.false_eq_true, ↓reduceIte] at ran
+  split at ran
+  · obtain ⟨decided, decision, ran⟩ := Laws.ok_bind ran
+    obtain ⟨outputs, out, made⟩ := Laws.ok_map ran
+    cases made
+    obtain rfl := interrupted_untouched raises out
+    exact (((dropped_untouched raises _ s).trans (catchDecided_untouched raises decision)).carries drained _).trans (fires_untouched ..)
+  · obtain ⟨decided, decision, ran⟩ := Laws.ok_bind ran
+    cases ran
+    exact ((catchDecided_untouched raises decision).trans (fires_untouched ..)).trans (throwerLeaves_untouched ..)
+
+theorem exhausted_untouched (raises : Raises ctx propagation) {raised : Raised} {origin : Origin} {handler : Option ScopeOccurrenceId}
+    (ran : Feature.Propagation.exhausted propagation ctx raised origin handler s = .ok t) : Untouched s t := by
+  unfold Feature.Propagation.exhausted at ran
+  split at ran
+  · obtain ⟨left, leaves, ran⟩ := Laws.ok_bind ran
+    obtain ⟨_, -, ran⟩ := Laws.ok_bind ran
+    cases ran
+    exact (hostLeaves_untouched raises leaves).signal _
+  · unfold Feature.Propagation.unhandledError at ran
+    split at ran
+    · obtain ⟨left, leaves, made⟩ := Laws.ok_map ran
+      subst made
+      exact (hostLeaves_untouched raises leaves).signal _
+    · obtain ⟨left, leaves, ran⟩ := Laws.ok_bind ran
+      split at ran
+      · simp at ran
+      · split at ran
+        · cases ran; exact hostLeaves_untouched raises leaves
+        · simp at ran
+  · obtain ⟨left, leaves, made⟩ := Laws.ok_map ran
+    subst made
+    exact (hostLeaves_untouched raises leaves).trans (throwerLeaves_untouched ..)
+  · simp at ran
+
+theorem level_starts {origin : Origin} {occurrence : ScopeOccurrence} {jumped : Option (Option ElementId)} {start : ElementId × Subscription × Bool}
+    (inside : start ∈ Feature.Propagation.levelCandidates ctx origin s occurrence jumped) :
+    start ∈ Feature.Propagation.eventSubProcesses ctx s occurrence := by
+  unfold Feature.Propagation.levelCandidates at inside
+  split at inside
+  · unfold Feature.Propagation.handlerCandidates at inside
+    dsimp only at inside
+    split at inside
+    · cases inside
+    · split at inside
+      · exact inside
+      · split at inside
+        · cases inside
+        · exact (List.mem_filter.mp inside).1
+  · unfold Feature.Propagation.jumpCandidates at inside
+    dsimp only at inside
+    split at inside
+    · cases inside
+    · exact inside
+
+theorem search_untouched (raises : Raises ctx propagation) {raised : Raised} (uncancelled : raised.isCancel = false) {origin : Origin}
+    (drained : s.draft.offered = s.writes.length) {carried : Bool} : ∀ fuel jumped current,
+      Feature.Propagation.searchScopes propagation ctx raised origin s fuel jumped current = .ok (t, carried) → Untouched s t
+  | 0, _, _, ran => exhausted_untouched raises (Laws.Propagation.uncarried_ok (by simpa [Feature.Propagation.searchScopes] using ran)).1
+  | _ + 1, _, none, ran => exhausted_untouched raises (Laws.Propagation.uncarried_ok (by simpa [Feature.Propagation.searchScopes] using ran)).1
+  | fuel + 1, jumped, some current, ran => by
+    unfold Feature.Propagation.searchScopes at ran
+    split at ran
+    · simp at ran
+    · rename_i occurrence found
+      dsimp only at ran
+      split at ran
+      · rw [raises.contained] at ran
+        exact exhausted_untouched raises (Laws.Propagation.uncarried_ok ran).1
+      · obtain ⟨passed, pass, ran⟩ := Laws.ok_bind ran
+        obtain rfl : s = passed := by
+          unfold Feature.Propagation.passCallOutputs at pass
+          rw [raises.uncalled] at pass
+          cases pass; rfl
+        split at ran
+        · rename_i element start interrupting writes handled
+          obtain ⟨caught, catches, rfl⟩ := best?_writes handled
+          have silent := raises.starts _ _ _ (level_starts (Laws.Propagation.decidedOnly_mem (Laws.Propagation.best?_mem handled))) _ _ catches
+          rw [silent] at ran
+          have undetoured : (if interrupting then Feature.Propagation.exitDetour propagation ctx raised origin occurrence.id element false s else none) = none := by
+            split
+            · exact undetoured_none raises
+            · rfl
+          simp only [undetoured] at ran
+          obtain ⟨decided, decision, ran⟩ := Laws.ok_bind ran
+          cases ran
+          cases interrupting
+          · exact ((catchDecided_untouched raises decision).signal _).trans (throwerLeaves_untouched ..)
+          · exact (((dropped_untouched raises _ s).trans (catchDecided_untouched raises decision)).carries drained _).signal _
+        · rename_i boundary writes parent _ bounded _
+          obtain ⟨caught, catches, rfl⟩ := best?_writes bounded
+          have offered := Laws.Propagation.decidedOnly_mem (Laws.Propagation.best?_mem bounded)
+          have ⟨unmarked, silent⟩ : boundary.envelope.asyncBefore = false ∧ Silent ctx boundary.subscription.trigger := by
+            split at offered
+            · split at offered
+              · cases offered
+              · exact raises.boundaries _ _ offered
+            · cases offered
+          rw [silent _ _ catches] at ran
+          exact leaves_untouched raises uncancelled drained unmarked ran
+        · exact search_untouched raises uncancelled drained fuel _ _ ran
+
+/-- **A raise touches nothing a condition reads.** `drained`: a unit starts with every write offered. -/
+theorem raise_untouched (raises : Raises ctx propagation) {raised : Raised} (uncancelled : raised.isCancel = false) {origin : Origin}
+    (drained : s.draft.offered = s.writes.length) {carried : Bool}
+    (ran : Feature.Propagation.raise propagation ctx raised origin s = .ok (t, carried)) : Untouched s t := by
+  unfold Feature.Propagation.raise at ran
+  dsimp only at ran
+  split at ran
+  · rename_i host boundary writes _ bounded
+    obtain ⟨caught, catches, rfl⟩ := best?_writes bounded
+    have offered := Laws.Propagation.decidedOnly_mem (Laws.Propagation.best?_mem bounded)
+    have ⟨unmarked, silent⟩ : boundary.envelope.asyncBefore = false ∧ Silent ctx boundary.subscription.trigger := by
+      split at offered
+      · cases offered
+      · exact raises.boundaries _ _ offered
+    rw [silent _ _ catches, unmarked, show lastWrites ([] : List (String × Value)) = [] by simp [lastWrites, keyed]] at ran
+    simp only [Bool.false_eq_true, ↓reduceIte] at ran
+    obtain ⟨left, leaves, made⟩ := Laws.ok_map ran
+    cases made
+    obtain rfl := mapped_nothing raises leaves
+    exact (((Untouched.refl _).carries drained _).signal _).trans (fires_untouched ..)
+  · exact search_untouched raises uncancelled drained _ _ _ ran
+
+end Raise
+
+/-! ## The signals no hook of a begin or a completion runs -/
+
+/-- **`Hooks.written` after a raise in the lane**: whatever it offers, an item is accurate, still owed a write or excused. -/
+theorem offerWrites_upkept (edge : ctx.program.options.conditionalRetrigger = .edge) {writes : List WriteEvent}
+    (kept : Upkept ctx (fun _ => False) (Excused ctx) s) (formed : WellFormed ctx.program s)
+    (ran : offerWrites ctx writes s = .ok t) : Upkept ctx (fun _ => False) (Excused ctx) t := by
+  unfold offerWrites at ran
+  obtain ⟨⟨after, fired⟩, offered, ran⟩ := Laws.ok_bind ran
+  cases ran
+  obtain ⟨-, moved, -⟩ := offerBeside_settles edge (skip := fun _ => false) (fun _ _ => rfl) _ formed offered
+  refine ⟨by rw [moved.writes, moved.offered]; exact kept.1, fun item inside trigger condition => ?_⟩
+  rcases (kept.awaitsMore (more := fun _ => (false : Bool) = true) fun _ => False.elim).offersAny edge (skip := fun _ => false) (fun _ _ => rfl) formed offered
+      (fun _ kind doom => doom.moved moved kind) item inside trigger condition with accurate | ⟨write, waits, -, to⟩ | skipped | doom
+  · exact .inl accurate
+  · exact .inr (.inl ⟨write, by rw [moved.writes, moved.offered]; exact waits, to⟩)
+  · cases skipped
+  · exact .inr (.inr (.inr doom))
+
+/-- **`Hooks.removeVariables` of Data in the lane**: a deletion owes every condition that reads it. -/
+theorem removeVariables_upkept (plain : Unfiltered ctx) {scope : ScopeOccurrenceId} {names : List String} {source : WriteSource}
+    (formed : WellFormed ctx.program s) (kept : Upkept ctx (fun _ => False) (Excused ctx) s)
+    (ran : Feature.Data.removeVariables ctx scope names source s = .ok t) : Upkept ctx (fun _ => False) (Excused ctx) t := by
+  unfold Feature.Data.removeVariables at ran
+  cases ran
+  induction names generalizing s with
+  | nil => exact kept
+  | cons name rest next =>
+    simp only [List.foldl_cons]
+    have both := Laws.Data.removeAt_induction (source := source) (state := s) (name := name) (owner := Feature.Data.itemOwner? ctx s scope name <|> s.owner? scope name)
+      (fun u => WellFormed ctx.program u ∧ Upkept ctx (fun _ => False) (Excused ctx) u)
+      (fun u target name ⟨formed, kept⟩ => ⟨removeVariable_wellFormed formed, kept.wrote formed plain (removeVariable_wrote u target name) rfl rfl fun item excused => by
+        have same : (u.removeVariable target name).scopeMap = u.scopeMap ∧ (u.removeVariable target name).owners = u.owners ∧
+            (u.removeVariable target name).openItems = u.openItems ∧ allSignals (u.removeVariable target name) = allSignals u := by
+          unfold State.removeVariable; exact ⟨rfl, rfl, rfl, rfl⟩
+        rcases excused with ⟨key, write, queued, f, withdraw, stored, withdraws, taken⟩ | waits
+        · exact .inl ⟨key, write, by rw [same.2.2.2]; exact queued, f, withdraw, by rw [same.2.2.1]; exact stored, withdraws, taken.congr same.1 same.2.1 rfl rfl rfl⟩
+        · exact .inr (waits.congr rfl rfl (fun root => by rw [calledRoot_same same.1]; exact root) fun _ inside => by rw [same.2.2.2]; exact inside)⟩)
+      (fun u facts ⟨formed, kept⟩ => ⟨recordWrites_wellFormed formed facts, kept.records facts⟩) ⟨formed, kept⟩
+    exact next both.1 both.2
+
+/-- What a cut whose removed firings doomed nothing left open keeps: `Upkept.cut` asks that no withdrawing item goes at all. -/
+theorem Upkept.cutBy {awaits : OpenItem → Prop} (kept : Upkept ctx awaits (Excused ctx) s) (formed : WellFormed ctx.program s) (formedT : WellFormed ctx.program t)
+    (cut : Cut s t) (spares : ∀ f ∈ itemList s.openItems, ∀ withdraw, withdrawal ctx f = some withdraw → ∀ x ∈ itemList t.openItems, Taken s x withdraw →
+      t.openItems[f.id]? = some f) : Upkept ctx awaits (Excused ctx) t := by
+  have old : ∀ x ∈ itemList t.openItems, x ∈ itemList s.openItems := fun x inside => by
+    obtain ⟨key, at_⟩ := mem_itemList.mp inside
+    exact mem_itemList.mpr ⟨key, (cut.items key).elim (fun gone => by rw [gone] at at_; cases at_) fun same => same ▸ at_⟩
+  refine kept.moved formed formedT cut.log.1 cut.log.2 cut.clock (fun x inside _ _ doom => ?_) fun x inside =>
+    .inr ⟨old x inside, by unfold homeScope State.ownScope State.localScope? State.ownedBy; rw [cut.scopes, cut.owners],
+      fun over _ => ⟨scopeOf?_congr cut.scopes over, by rw [cut.variables]⟩⟩
+  rcases doom with ⟨key, write, queued, f, withdraw, stored, withdraws, struck⟩ | waits
+  · obtain rfl : f.id = key := formed.distinct.items _ _ stored
+    exact .inl ⟨f.id, write, by rw [cut.queued]; exact queued, f, withdraw, spares f (mem_itemList.mpr ⟨_, stored⟩) withdraw withdraws x inside struck, withdraws,
+      struck.congr cut.scopes cut.owners rfl rfl rfl⟩
+  · exact .inr (waits.congr rfl rfl (fun root => by rw [calledRoot_same cut.scopes]; exact root) fun request queued => by rw [cut.queued]; exact queued)
+
+/-- **A queued cancellation keeps the lane's invariant**: what a firing it takes along would have withdrawn, it takes too. `bare`: no item the
+occurrence itself holds withdraws anything (C in the README). -/
+theorem cancel_upkept {le : Issue → Issue → Bool} {id : OccurrenceId} (kept : Upkept ctx (fun _ => False) (Excused ctx) s) (formed : WellFormed ctx.program s)
+    (bare : ∀ item ∈ itemList s.openItems, item.id.occurrence = id → withdrawal ctx item = none) :
+    Upkept ctx (fun _ => False) (Excused ctx) (s.cancelOccurrence le id) := by
+  cases found : s.occurrence? id with
+  | none => rw [cancelOccurrence_absent found]; exact kept
+  | some occurrence =>
+    obtain ⟨member, named⟩ := occurrence?_some found
+    have cut : Cut s (s.withdrawOccurrence id) := .withdraw formed (.host id)
+    have closed := closeOwnItems_wellFormed formed id
+    obtain ⟨withdrawn, -, same⟩ := withdrawAll (((s.closeOwnItems id).disarm id).scopes.filter (·.occurrence == some id)) _ (disarm_wellFormed closed id)
+    rw [← withdrawOccurrence_eq formed.owners] at withdrawn same
+    have old : ∀ x ∈ itemList (s.withdrawOccurrence id).openItems, s.openItems[x.id]? = some x ∧ (s.withdrawOccurrence id).openItems[x.id]? = some x := fun x inside => by
+      obtain ⟨key, at_⟩ := mem_itemList.mp inside
+      obtain rfl := withdrawn.distinct.items _ _ at_
+      exact ⟨(cut.items x.id).elim (fun gone => by rw [gone] at at_; cases at_) fun same => same ▸ at_, at_⟩
+    have spared : ∀ x ∈ itemList (s.withdrawOccurrence id).openItems, ¬ Taken s x (.host id) := fun x inside taken => by
+      have none_ := (taken_iff formed (old x inside).1 (.host id)).mpr taken
+      rw [show (Withdrawal.host id).withdrawFrom s = s.withdrawOccurrence id from rfl, (old x inside).2] at none_
+      cases none_
+    have keptW : Upkept ctx (fun _ => False) (Excused ctx) (s.withdrawOccurrence id) := kept.cutBy formed withdrawn cut fun f openF withdraw withdraws x inside struck => by
+      obtain ⟨_, atF⟩ := mem_itemList.mp openF
+      obtain rfl := formed.distinct.items _ _ atF
+      refine (cut.items f.id).elim (fun gone => ?_) fun same => same.trans atF
+      refine absurd ?_ (spared x inside)
+      have openX : x ∈ itemList s.openItems := mem_itemList.mpr ⟨_, (old x inside).1⟩
+      have hanging : f.attachedTo = some id → Taken s x (.host id) := fun hangs => by
+        rcases withdrawal_of withdraws with ⟨p, rfl, onF⟩ | ⟨p, rfl, onF⟩ | ⟨-, onF, -⟩
+        · obtain rfl := Option.some.inj (onF.symm.trans hangs); exact struck
+        · obtain rfl := Option.some.inj (onF.symm.trans hangs); exact .inr (.inl struck)
+        · rw [onF] at hangs; cases hangs
+      rcases (taken_iff formed atF (.host id)).mp gone with own | hangs | ⟨entry, owned, lies⟩
+      · rw [bare f openF own] at withdraws; cases withdraws
+      · exact hanging hangs
+      · by_cases hangs : f.attachedTo = some id
+        · exact hanging hangs
+        · obtain ⟨inside_, owns⟩ := mem_ownedBy owned
+          rcases struck_inside formed openF openX withdraws (by rw [scopeOf?_of_mem formed.distinct.scopesKeyed inside_]; exact owns) hangs lies struck with within | on
+          · exact .inr (.inr ⟨entry, owned, within⟩)
+          · exact .inr (.inl on)
+    have free : ∀ item ∈ itemList (s.withdrawOccurrence id).openItems, item.id.occurrence ≠ occurrence.id ∧ item.attachedTo ≠ some occurrence.id := fun item inside =>
+      ⟨fun own => spared item inside (.inl (own.trans named)), fun on => spared item inside (.inr (.inl (named ▸ on)))⟩
+    have parting : Upkept ctx (fun _ => False) (Parting ctx occurrence.id) (s.withdrawOccurrence id) :=
+      ⟨keptW.1, fun item inside trigger condition => (keptW.2 item inside trigger condition).imp_right (·.imp_right (·.imp_right .inl))⟩
+    have cancels := cancelOccurrence_some (le := le) found
+    obtain ⟨ended, cancelled, made⟩ := cancels
+    rw [made]
+    have stays : occurrence ∈ (s.withdrawOccurrence id).occurrences := by
+      rw [same, disarm_eq closed.rangeKeyed closed.attached]
+      refine mem_occurrenceList_filter_val.mpr ⟨by rw [closeOwnItems_def]; exact member, ?_⟩
+      cases begunFlag : occurrence.begun
+      · rw [Bool.false_or, Bool.not_eq_true', List.any_eq_false]
+        intro reserving held _
+        obtain ⟨heldOld, attached⟩ := List.mem_filter.mp held
+        obtain ⟨host, hosted, hostNamed, rest⟩ := closed.owned.attachments reserving heldOld _ (by simpa only [beq_iff_eq] using attached)
+        rw [closeOwnItems_def] at hosted
+        rw [nodup_map_eq formed.distinct.occurrences hosted member (hostNamed.trans named.symm)] at rest
+        simp only [rest.1, Bool.true_eq_false] at begunFlag
+      · simp only [List.any_filter, Bool.true_or]
+    have removed := parting.removes (le := le) withdrawn stays free
+    rw [named] at removed
+    exact removed.same ⟨rfl, rfl, rfl, rfl, rfl, rfl, fun _ inside => inside, (Rekinds.refl _).items⟩ rfl
+
+/-- **An instance's end leaves no condition open.** -/
+theorem endInstance_upkept {le : Issue → Issue → Bool} {status : InstanceStatus} {failure : Option InstanceFailure} (formed : WellFormed ctx.program s)
+    (bound : s.draft.offered ≤ s.writes.length) : Upkept ctx (fun _ => False) (Excused ctx) (Step.endInstance le status failure s) := by
+  obtain ⟨present, -, reach⟩ := formed.rooted
+  have cleared := clearInside_cleared (le := le) formed present []
+  have log : (Step.endInstance le status failure s).writes = s.writes ∧ (Step.endInstance le status failure s).draft.offered = s.draft.offered ∧
+      (Step.endInstance le status failure s).openItems = (s.clearInside le State.root).openItems := by
+    rw [Laws.Step.endInstance_eq]; unfold State.clearInside State.recordCancelled; exact ⟨rfl, rfl, rfl⟩
+  refine ⟨by rw [log.1, log.2.1]; exact bound, fun item inside => ?_⟩
+  rw [log.2.2] at inside
+  obtain ⟨old, outside | kept⟩ := (cleared.items item).mp inside
+  · obtain ⟨entry, member, named⟩ := List.mem_map.mp (formed.owned.itemScopes item old)
+    exact absurd (named ▸ reach entry member) outside
+  · cases kept
+
 end K5bAccuracy
 
 #print axioms K5bAccuracy.offer_accurate
@@ -8018,3 +8418,9 @@ end K5bAccuracy
 #print axioms K5bAccuracy.dispatch_upkept
 #print axioms K5bAccuracy.begin_upkept
 #print axioms K5bAccuracy.releaseHeld_upkept
+#print axioms K5bAccuracy.raise_untouched
+#print axioms K5bAccuracy.offerWrites_upkept
+#print axioms K5bAccuracy.removeVariables_upkept
+#print axioms K5bAccuracy.Upkept.cutBy
+#print axioms K5bAccuracy.cancel_upkept
+#print axioms K5bAccuracy.endInstance_upkept
