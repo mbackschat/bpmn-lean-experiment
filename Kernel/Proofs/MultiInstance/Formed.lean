@@ -863,8 +863,8 @@ theorem anchorsAwait_ops {program : Program}
   bind s scope locals holds stands counters :=
     have bound := ops.bind s scope locals holds.1 stands counters
     ⟨⟨bound.1, holds.2.same (by rw [Laws.State.bindLocals_eq]) (by rw [Laws.State.bindLocals_eq])⟩, bound.2⟩
-  begin s request holds bare stands continued unheld looped anchored :=
-    have begun := ops.begin s request holds.1 bare stands continued unheld looped (anchored.mono fun _ => And.left)
+  begin s request holds bare light stands continued unheld looped anchored :=
+    have begun := ops.begin s request holds.1 bare light stands continued unheld looped (anchored.mono fun _ => And.left)
     ⟨⟨begun.1, holds.2.same (by rw [Laws.State.signal_eq]) (by rw [Laws.State.signal_eq])⟩, begun.2⟩
   defer s requests holds schedule bare anchored :=
     have deferred := ops.defer s requests holds.1 schedule bare fun request member => (anchored request member).mono fun _ => And.left
