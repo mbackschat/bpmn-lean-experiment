@@ -95,14 +95,23 @@ theorem created_signal {kind : OpenKind} {suspended : JobDefinitionRef → Bool}
     | job => unfold OpenKind.view at own; dsimp only at own; split at own <;> cases own
     | _ => cases own
 
-/-- **A run of openings is told**, where the hook's own reads and each host's index are. -/
-theorem run_told {R : Cell → Prop} {run : List Opened} {owner : Element} {place : Place} {unit : UnitKey}
+/-- `effect` does at least what opening subscriptions of `owner` at `place` does. -/
+structure Covers (ctx : Ctx) (owner : Element) (place : Place) (effect : Effect) : Prop where
+  opens : ∀ thing, (openingEffect ctx owner place).opens thing → effect.opens thing
+  reads : ∀ cell, (openingEffect ctx owner place).reads cell → effect.reads cell
+  places : effect.places place
+
+theorem Covers.self {owner : Element} {place : Place} : Covers ctx owner place (openingEffect ctx owner place) := ⟨fun _ => id, fun _ => id, rfl⟩
+
+/-- **A run of openings is told**, where the hook's own reads, the places it opens in and each host's index are, by any effect of the unit
+that covers the openings'. -/
+theorem run_told {R : Cell → Prop} {run : List Opened} {owner : Element} {place : Place} {unit : UnitKey} {effect : Effect} (covers : Covers ctx owner place effect)
     (each : ∀ one ∈ run, ∀ kind released, one.pick s = .ok (some (kind, released)) → ∃ subscription visit, Of ctx owner one subscription visit)
-    (placed : ∀ one ∈ run, ∀ c, Placed s one.scope c → Read (conditionReads ctx) ctx.program unit s (openingEffect ctx owner place) c)
-    (reads : ∀ c, R c → Read (conditionReads ctx) ctx.program unit s (openingEffect ctx owner place) c)
-    (hosts : ∀ one ∈ run, ∀ host, one.site.host? = some host → Read (conditionReads ctx) ctx.program unit s (openingEffect ctx owner place) (.attached host) ∧
-      Wrote (conditionReads ctx) ctx.program unit s (openingEffect ctx owner place) (.attached host)) :
-    Told (conditionReads ctx) ctx.program unit s (openingEffect ctx owner place) ⟨RunReads unit R run s, RunWrites unit run s⟩ where
+    (placed : ∀ one ∈ run, ∀ c, Placed s one.scope c → Read (conditionReads ctx) ctx.program unit s effect c)
+    (reads : ∀ c, R c → Read (conditionReads ctx) ctx.program unit s effect c)
+    (hosts : ∀ one ∈ run, ∀ host, one.site.host? = some host → Read (conditionReads ctx) ctx.program unit s effect (.attached host) ∧
+      Wrote (conditionReads ctx) ctx.program unit s effect (.attached host)) :
+    Told (conditionReads ctx) ctx.program unit s effect ⟨RunReads unit R run s, RunWrites unit run s⟩ where
   reads c read := by
     cases read with
     | picks read => exact reads c read
@@ -119,7 +128,7 @@ theorem run_told {R : Cell → Prop} {run : List Opened} {owner : Element} {plac
     | hosted hangs => exact (hosts _ inside _ hangs).2
     | @scanned p item anchored element _ site opens hit =>
       obtain ⟨suspended, made⟩ := opens
-      refine .opened anchored (fun detail waits => ?_) ⟨_, of.hangs item element site, rfl⟩ (fun name named at_ => ?_) hit
+      refine .opened anchored (fun detail waits => ?_) ⟨_, of.hangs item element site, covers.opens _ rfl⟩ (fun name named at_ => ?_) hit
       · obtain ⟨arming, waited⟩ := of.picks s kind released picked
         rw [made] at waits
         obtain ⟨signal, declared, address⟩ := waitKind_signal waited (created_signal waits)
@@ -127,7 +136,7 @@ theorem run_told {R : Cell → Prop} {run : List Opened} {owner : Element} {plac
       · obtain ⟨trigger, condition, holds⟩ := named
         unfold conditionOf? at condition
         rw [element, of.declared, Option.bind_some] at condition
-        exact ⟨subscription, of.held, .inr ⟨trigger, condition, holds⟩⟩
+        exact covers.reads _ ⟨subscription, of.held, .inr ⟨trigger, condition, holds⟩⟩
 
 /-- **The account of any unit that enters the element covers it.** -/
 theorem opening_sound (wired : Wired ctx) {owner : Element} {place : Place} {bounded : Laws.Flow.Region → (Place → Prop) → Prop} {unit : WorkUnit}
