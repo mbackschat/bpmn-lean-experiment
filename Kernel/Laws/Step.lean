@@ -81,6 +81,70 @@ theorem settle_unreport {hooks : Hooks} {ctx : Ctx} (fuel work : Nat) (log : Run
     settle hooks ctx fuel work log round { state with reporting := [] } = settle hooks ctx fuel work log round state := by
   cases fuel <;> rfl
 
+/-- `Step.settle` restated, one entry of its loop. -/
+theorem settle_eq {hooks : Hooks} {ctx : Ctx} {fuel work : Nat} {log : RunLog} {round : List SlotKey} {entered : State} :
+    settle hooks ctx fuel work log round entered = (
+      let state := { entered with reporting := [] }
+      if !state.status.isRunning then .ok (state, log)
+      else
+        let more := match fuel with
+          | 0 => none
+          | fuel + 1 => some (settle hooks ctx fuel)
+        let body := settleCtx ctx log state
+        match round with
+        | slot :: round => spend more work state fun more work => do
+          let (unit, after) ← fireJoin hooks body slot state
+          more work (log.record unit) round after
+        | [] =>
+        match firstBreadth state.queuedSignals with
+        | some (unit, next) => spend more work state fun more work => do
+          let cause := Cause.signal (signalName next)
+          let after ← microStep hooks body unit cause none State.root (dispatchSignal hooks body next)
+            { state with queuedSignals := state.queuedSignals.erase unit }
+          more work (log.record unit) [] after
+        | none =>
+          match nextToken ctx log state with
+          | some (unit, token) => spend more work state fun more work => do
+            let after ← moveToken hooks body unit token (state.takeToken unit)
+            more work (log.record unit) [] after
+          | none =>
+            match idleScope? (settleCtx ctx log state) state with
+            | some scope => spend more work state fun more work =>
+              match UnitKey.idleUnit? scope.id with
+              | none => .error (.semanticFailure .invariant "idle-unit-unkeyed")
+              | some unit => do
+                let after ← microStep hooks body unit (.idle scope.id) scope.element scope.id (completeIdleScope hooks body scope)
+                  state
+                more work (log.record unit) [] after
+            | none => do
+              match ← readyJoins hooks body state with
+              | slot :: round => spend more work state fun more work => do
+                let (unit, after) ← fireJoin hooks body slot state
+                more work (log.record unit) round after
+              | [] =>
+                if state.idle State.root && state.queuedSignals.isEmpty then spend more work state fun _ _ => do
+                  let unit := UnitKey.ofRoot (.idle [])
+                  return (← microStep hooks body unit (.idle State.root) none State.root
+                    (fun state => .ok (endInstance body.positionLe .completed none state)) state, log.record unit)
+                else .ok (state, log) : Except Failure (State × RunLog)) := by
+  cases fuel <;> rfl
+
+/-- `Step.runEnabled` restated. -/
+theorem runEnabled_eq {hooks : Hooks} {ctx : Ctx} {enabled : Enabled} {state : State} :
+    runEnabled hooks ctx enabled state = (
+      match enabled with
+      | .signal unit next _ => do
+        let after ← microStep hooks ctx unit (Cause.signal (signalName next)) none State.root (dispatchSignal hooks ctx next)
+          { state with queuedSignals := state.queuedSignals.erase unit }
+        pure (unit, after)
+      | .token unit token => do pure (unit, ← moveToken hooks ctx unit token (state.takeToken unit))
+      | .idle scope =>
+        match UnitKey.idleUnit? scope.id with
+        | none => .error (.semanticFailure .invariant "idle-unit-unkeyed")
+        | some unit => do
+          pure (unit, ← microStep hooks ctx unit (.idle scope.id) scope.element scope.id (completeIdleScope hooks ctx scope) state) : Except Failure (UnitKey × State)) := by
+  unfold runEnabled; rfl
+
 /-- A join of a round commits as `JoinFired` says. -/
 theorem fireJoin_ok {hooks : Hooks} {ctx : Ctx} {slot : SlotKey} {state after : State} {unit : UnitKey}
     (ran : fireJoin hooks ctx slot state = .ok (unit, after)) : JoinFired hooks ctx slot state unit after := by
