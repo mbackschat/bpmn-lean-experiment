@@ -4841,6 +4841,59 @@ theorem Settled.begins (settled : Settled ctx s) (bound : s.draft.offered ≤ s.
     · exact .inr (.inr (.inl (by cases same; exact lies.symm)))
     · exact .inr (.inr (.inr (.inr ⟨at_, by rw [calledRoot_same scopes]; exact root, other, still, lies, typed⟩)))
 
+/-! ## An instance that is its own frame binds nothing -/
+
+/-- What is visible is read off each scope occurrence's variables, an absent set as an empty one. -/
+theorem visible_getD (scopes : t.scopeMap = s.scopeMap) (variables : ∀ x, t.variables.getD x ∅ = s.variables.getD x ∅) (reading : Program)
+    (scope : ScopeOccurrenceId) : t.visible reading scope = s.visible reading scope := by
+  obtain ⟨later, laterStart, laterZero, laterNone, laterStep⟩ := visible_go t reading
+  obtain ⟨earlier, earlierStart, earlierZero, earlierNone, earlierStep⟩ := visible_go s reading
+  have found := scopeOf?_congr scopes
+  have shows : ∀ id, t.shows reading id = s.shows reading id := fun id => by funext name; simp only [shows_eq, found]
+  have go : ∀ fuel current, later fuel current = earlier fuel current := by
+    intro fuel
+    induction fuel with
+    | zero => intro _; rw [laterZero, earlierZero]
+    | succ fuel ih =>
+      intro current
+      cases current with
+      | none => rw [laterNone, earlierNone]
+      | some id => rw [laterStep, earlierStep]; simp only [ownVariables_eq, variables, calledRoot_eq, found, shows, ih]
+  rw [laterStart, earlierStart, go]
+
+/-- **An instance's entry keeps the lane's invariant where it binds nothing** (`Feature.Work.enterLocal`): the one place that sets a
+standing scope occurrence's variables without logging a write. `Laws.AdmissionRegistry.loopInputs_of_admit` proves that an admitted
+looping Activity has no input under `orderInvariant`, so nothing is asked of where conditions stand. -/
+theorem Upkept.bindsNothing {awaits : OpenItem → Prop} (kept : Upkept ctx awaits (Excused ctx) s) (scope : ScopeOccurrenceId) (facts : List WriteFact) :
+    Upkept ctx awaits (Excused ctx) ((s.recordWrites facts).bindLocals scope []) := by
+  have variables : ∀ x, ((s.recordWrites facts).bindLocals scope []).variables.getD x ∅ = s.variables.getD x ∅ := fun x => by
+    unfold State.bindLocals
+    rw [recordWrites_eq]
+    simp only [List.foldl_nil, Std.ExtTreeMap.getD_insert]
+    split
+    · rename_i same; rw [Std.LawfulEqCmp.eq_of_compare same]
+    · rfl
+  have shape : ((s.recordWrites facts).bindLocals scope []).scopeMap = s.scopeMap ∧ ((s.recordWrites facts).bindLocals scope []).owners = s.owners ∧
+      ((s.recordWrites facts).bindLocals scope []).openItems = s.openItems ∧ allSignals ((s.recordWrites facts).bindLocals scope []) = allSignals s ∧
+      ((s.recordWrites facts).bindLocals scope []).logicalTimeMs = s.logicalTimeMs ∧ Logged s ((s.recordWrites facts).bindLocals scope []) := by
+    unfold State.bindLocals; rw [recordWrites_eq]; exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+  generalize (s.recordWrites facts).bindLocals scope [] = t at variables shape
+  obtain ⟨scopes, owners, items, queued, clock, log⟩ := shape
+  refine ⟨by rw [log.1, log.2]; exact kept.1, fun item inside trigger condition => ?_⟩
+  have home : homeScope t item = homeScope s item := by unfold homeScope State.ownScope State.localScope? State.ownedBy; rw [scopes, owners]
+  rcases kept.2 item (items ▸ inside) trigger condition with (other | ⟨detail, value, has, last, reads⟩) | ⟨write, waits, to⟩ | awaited | excused
+  · exact .inl (.inl other)
+  · refine .inl (.inr ⟨detail, value, has, last, ?_⟩)
+    rw [← reads, home]
+    unfold predicateHolds State.evalContext
+    rw [visible_getD scopes variables, clock]
+  · exact .inr (.inl ⟨write, by rw [log.1, log.2]; exact waits, (offer_congr scopes owners write item).trans to⟩)
+  · exact .inr (.inr (.inl awaited))
+  · refine .inr (.inr (.inr ?_))
+    rcases excused with ⟨key, write, signal, f, withdraw, stored, withdraws, struck⟩ | waits
+    · exact .inl ⟨key, write, queued ▸ signal, f, withdraw, items ▸ stored, withdraws, struck.congr scopes owners rfl rfl rfl⟩
+    · exact .inr (waits.congr rfl rfl (fun root => by rw [calledRoot_same scopes]; exact root) fun _ => (queued ▸ ·))
+
 end K5bAccuracy
 
 #print axioms K5bAccuracy.offer_accurate
@@ -4960,3 +5013,4 @@ end K5bAccuracy
 #print axioms K5bAccuracy.Upkept.added
 #print axioms K5bAccuracy.Upkept.called
 #print axioms K5bAccuracy.Settled.begins
+#print axioms K5bAccuracy.Upkept.bindsNothing
