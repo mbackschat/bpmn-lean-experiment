@@ -1389,17 +1389,41 @@ theorem Stage.cleared {m n : Metered.Metered} (stage : Stage ctx m) (state : n.s
     exact .falling k ⟨@Rests.unreport _ _ (.only (Due m.state k)) falling.rests, rfl, falling.plain, falling.drains, falling.placed, falling.ordered, falling.shot⟩
   | loading loading => exact .loading ⟨@Rests.unreport _ _ (.only (fun _ => False) True) loading.rests, rfl, loading.alone⟩
 
+/-- A closure that offers two different units is calm. -/
+theorem Stage.pair {m : Metered.Metered} (stage : Stage ctx m) {idle : List ScopeOccurrence} {a b : Enabled}
+    (one : a ∈ Schedules.enabledFixed m.state m.draining idle) (two : b ∈ Schedules.enabledFixed m.state m.draining idle) (differ : a ≠ b) :
+    @Rests K5bStands.calm ctx m.state := by
+  cases stage with
+  | calm rests => exact rests
+  | falling k falling =>
+    obtain ⟨key, signal, queued, lies, -⟩ := falling.shot
+    refine absurd (K5bAlong.single (fun _ _ found => falling.plain found) queued ?_ one two) differ
+    rw [lies]
+    exact falling.drains.imp id fun all _ _ found => all found
+  | loading loading =>
+    obtain ⟨unit, request, queued, ungrouped, alone⟩ := loading.alone
+    exact absurd (K5bAlong.single (fun _ _ found => by rw [alone found]; exact ungrouped) queued (.inr fun _ _ found => by rw [alone found]) one two) differ
+
+/-- A calm closure stays calm, whatever runs. -/
+theorem calm_reaches (wired : Wired ctx) {m m' : Metered.Metered} {trace : List Metered.Action}
+    (reach : Metered.MReaches Registry.hooks (Schedules.general ctx) m trace m') (carried : Carried ctx m.state) (rests : @Rests calm ctx m.state) :
+    Carried ctx m'.state ∧ @Rests calm ctx m'.state := by
+  induction reach with
+  | refl => exact ⟨carried, rests⟩
+  | step move _ ih => exact ih (carried_moves wired carried move) (calm_moves wired carried rests move)
+
+theorem calm_fine (rests : @Rests calm ctx s) : ∀ item ∈ itemList s.openItems, Fine ctx s item := fun item inside trigger condition =>
+  (@Rests.settled K5bStands.calm _ _ rests item inside trigger condition).imp_right fun excused => excused.resolve_left fun ⟨_, _, may, _⟩ => may
+
 open Laws.Step (inputOpening) in
 open Proofs.Concurrency.Agreement (closureCtx) in
-/-- **Q3 with its location clause**, from where `Agreement.GeneralAgrees` starts: whatever input an instance of a program of stage one takes, and whatever
-the general schedule runs next, an open condition is accurate, or its called process has not begun, or a queued firing withdraws it whose batch is the only
-work offered. -/
-theorem opening_beside {program : Program} (stage : StageOne program) {before : Option State} (commits : ∀ state, before = some state → Commits program state)
+/-- Wherever a closure of stage one stands, it is in one of the stages, from where `Agreement.GeneralAgrees` starts. -/
+theorem opening_stage {program : Program} (stage : StageOne program) {before : Option State} (commits : ∀ state, before = some state → Commits program state)
     {input : Input} {clocked start : State} (opened : inputOpening Registry.hooks program before input = .ok (clocked, start))
     {m : Metered.Metered} {trace : List Metered.Action}
     (reach : Metered.MReaches Registry.hooks (Schedules.general (closureCtx Registry.hooks program input))
       (Kernel.Proofs.Concurrency.Metered.initial (closureCtx Registry.hooks program input) start) trace m) :
-    K5bAlong.Beside m.state m.draining (Fine (closureCtx Registry.hooks program input) m.state) (Dooms (closureCtx Registry.hooks program input) m.state) := by
+    Carried (closureCtx Registry.hooks program input) m.state ∧ Stage (closureCtx Registry.hooks program input) m := by
   letI : Waits := .all
   have wired := wired_input stage (before := none) (input := input)
   have opens : ∀ {n : Metered.Metered}, n.state = start → n.round = [] →
@@ -1412,20 +1436,36 @@ theorem opening_beside {program : Program} (stage : StageOne program) {before : 
       exact input_opens wired (commits_rest stage commits _ wired Laws.Step.inputCtx_program) (by rw [Laws.Step.inputCtx_program]; exact commits) running runs
         advanced stepped first round
   obtain ⟨carried, first⟩ := opens (n := { Kernel.Proofs.Concurrency.Metered.initial (closureCtx Registry.hooks program input) start with state := start }) rfl rfl
-  exact (stages wired reach (carried.cleared wired) (first.cleared rfl rfl rfl)).2.beside
+  exact stages wired reach (carried.cleared wired) (first.cleared rfl rfl rfl)
 
 open Laws.Step (inputOpening) in
 open Proofs.Concurrency.Agreement (closureCtx) in
-/-- **What the pair argument reads**: where the general schedule offers two different units, no open condition is stale. -/
+/-- **Q3 with its location clause**: whatever input an instance of a program of stage one takes, and whatever the general schedule runs next, an open
+condition is accurate, or its called process has not begun, or a queued firing withdraws it whose batch is the only work offered. -/
+theorem opening_beside {program : Program} (stage : StageOne program) {before : Option State} (commits : ∀ state, before = some state → Commits program state)
+    {input : Input} {clocked start : State} (opened : inputOpening Registry.hooks program before input = .ok (clocked, start))
+    {m : Metered.Metered} {trace : List Metered.Action}
+    (reach : Metered.MReaches Registry.hooks (Schedules.general (closureCtx Registry.hooks program input))
+      (Kernel.Proofs.Concurrency.Metered.initial (closureCtx Registry.hooks program input) start) trace m) :
+    K5bAlong.Beside m.state m.draining (Fine (closureCtx Registry.hooks program input) m.state) (Dooms (closureCtx Registry.hooks program input) m.state) :=
+  (opening_stage stage commits opened reach).2.beside
+
+open Laws.Step (inputOpening) in
+open Proofs.Concurrency.Agreement (closureCtx) in
+/-- **What the pair argument reads**: where the general schedule offers two different units, no open condition is stale, there and wherever the closure goes
+from there, so on both paths of a swap. -/
 theorem opening_pairs {program : Program} (stage : StageOne program) {before : Option State} (commits : ∀ state, before = some state → Commits program state)
     {input : Input} {clocked start : State} (opened : inputOpening Registry.hooks program before input = .ok (clocked, start))
     {m : Metered.Metered} {trace : List Metered.Action}
     (reach : Metered.MReaches Registry.hooks (Schedules.general (closureCtx Registry.hooks program input))
       (Kernel.Proofs.Concurrency.Metered.initial (closureCtx Registry.hooks program input) start) trace m)
     {a b : Enabled} (one : a ∈ Schedules.enabledFixed m.state m.draining (Step.idleChecks m.state))
-    (two : b ∈ Schedules.enabledFixed m.state m.draining (Step.idleChecks m.state)) (differ : a ≠ b) :
-    ∀ item ∈ itemList m.state.openItems, Fine (closureCtx Registry.hooks program input) m.state item :=
-  K5bAlong.fine_beside (opening_beside stage commits opened reach) one two differ
+    (two : b ∈ Schedules.enabledFixed m.state m.draining (Step.idleChecks m.state)) (differ : a ≠ b)
+    {n : Metered.Metered} {later : List Metered.Action} (onward : Metered.MReaches Registry.hooks (Schedules.general (closureCtx Registry.hooks program input)) m later n) :
+    ∀ item ∈ itemList n.state.openItems, Fine (closureCtx Registry.hooks program input) n.state item :=
+  letI : Waits := .all
+  have at_ := opening_stage stage commits opened reach
+  calm_fine (calm_reaches (wired_input stage (before := none) (input := input)) onward at_.1 (at_.2.pair one two differ)).2
 
 end K5bStands
 

@@ -31,13 +31,12 @@ theorem fixed_plain {d : Option UnitKey} {idle : List ScopeOccurrence}
     rw [none_ _ _ (firstBreadth_mem found)]; simp
   · simp
 
-/-- **Where the general schedule offers two different units, every item is accurate.** -/
-theorem fine_beside {d : Option UnitKey} {idle : List ScopeOccurrence} {Fine : OpenItem → Prop}
-    {dooms : UnitKey → OpenItem → Prop} (invariant : Beside s d Fine dooms) {a b : Enabled}
-    (one : a ∈ enabledFixed s d idle) (two : b ∈ enabledFixed s d idle) (differ : a ≠ b) :
-    ∀ item ∈ itemList s.openItems, Fine item := by
-  intro item inside
-  refine (invariant item inside).resolve_right fun ⟨none_, key, signal, queued, _, where_⟩ => differ ?_
+/-- With no group root queued, and one batch draining or alone, the general schedule offers one unit at most. -/
+theorem single {d : Option UnitKey} {idle : List ScopeOccurrence}
+    (none_ : ∀ (key : UnitKey) signal, s.queuedSignals[key]? = some signal → groupRoot key = false) {key : UnitKey} {signal : Signal}
+    (queued : s.queuedSignals[key]? = some signal)
+    (where_ : d = some (batchOf key) ∨ ∀ other signal, s.queuedSignals[other]? = some signal → batchOf other = batchOf key) {a b : Enabled}
+    (one : a ∈ enabledFixed s d idle) (two : b ∈ enabledFixed s d idle) : a = b := by
   rw [fixed_plain none_] at one two
   obtain ⟨heads, -, drained⟩ := enabled_heads (d := d) (idle := idle) queued
   have batch : ∀ e ∈ enabledUnits s d idle, ∃ p ∈ headsOf s, e = .signal p.1 p.2 (batchOf p.1) ∧ batchOf p.1 = batchOf key := by
@@ -57,6 +56,13 @@ theorem fine_beside {d : Option UnitKey} {idle : List ScopeOccurrence} {Fine : O
   have q' := Std.ExtTreeMap.mem_toList_iff_getElem?_eq_some.mp (spec.within _ qIn)
   rw [pq, q'] at p'
   rw [Prod.ext pq (Option.some.inj p').symm]
+
+/-- **Where the general schedule offers two different units, every item is accurate.** -/
+theorem fine_beside {d : Option UnitKey} {idle : List ScopeOccurrence} {Fine : OpenItem → Prop}
+    {dooms : UnitKey → OpenItem → Prop} (invariant : Beside s d Fine dooms) {a b : Enabled}
+    (one : a ∈ enabledFixed s d idle) (two : b ∈ enabledFixed s d idle) (differ : a ≠ b) :
+    ∀ item ∈ itemList s.openItems, Fine item := fun item inside =>
+  (invariant item inside).resolve_right fun ⟨none_, _, _, queued, _, where_⟩ => differ (single none_ queued where_ one two)
 
 end K5bAlong
 #print axioms K5bAlong.fine_beside
