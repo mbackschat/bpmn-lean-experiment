@@ -9,6 +9,7 @@ import all Kernel.Feature.Subscriptions.Conditions
 import all Kernel.Laws.Subscriptions
 import all Kernel.State
 import all Kernel.State.Wait
+import all Kernel.State.Items
 import all Kernel.State.Tree
 import all Kernel.State.Removal
 import all Kernel.Hooks
@@ -254,6 +255,36 @@ theorem accurate_beside {draining : Option UnitKey} {idle : List ScopeOccurrence
   obtain ⟨q, qIn, rfl, qBatch⟩ := batch b two
   rw [heads_one pIn qIn (pBatch.trans qBatch.symm)]
 
+/-! ## What restores accuracy -/
+
+/-- **An evaluation leaves its item accurate**, whatever it recorded before: nothing it reads is written by recording. -/
+theorem evaluate_records (edge : ctx.program.options.conditionalRetrigger = .edge) {item : OpenItem}
+    {trigger : ConditionTrigger} {detail : ConditionalWaitDetail} {fires : Bool} (stored : s.openItems[item.id]? = some item)
+    (kind : item.kind = .conditional detail) (ran : evaluateItem ctx item trigger s = .ok (t, fires)) :
+    ∃ after, t.openItems[item.id]? = some after ∧ after.id = item.id ∧ Accurate ctx t after trigger := by
+  unfold evaluateItem at ran
+  simp only [kind, OpenKind.view, edge, bind, Except.bind] at ran
+  cases reads : predicateHolds ctx s (homeScope s item) trigger.condition with
+  | error e => rw [reads] at ran; cases ran
+  | ok value =>
+    rw [reads] at ran
+    cases ran
+    refine ⟨{ item with kind := .conditional { detail with lastValue := some value } }, ?_, rfl, _, value, rfl, rfl, ?_⟩
+    · rw [rekindItem_eq]
+      simp only [Std.ExtTreeMap.getElem?_modify_self, stored, Option.map_some]
+    · rw [← reads]
+      have home : homeScope (s.rekindItem item.id (.conditional { detail with lastValue := some value }))
+          { item with kind := .conditional { detail with lastValue := some value } } = homeScope s item := by
+        have owner : homeOwner { item with kind := .conditional { detail with lastValue := some value } } = homeOwner item := by
+          unfold homeOwner OpenItem.attachedTo; rfl
+        rw [rekindItem_eq]; unfold homeScope; rw [owner]; rfl
+      have clock : (s.rekindItem item.id (.conditional { detail with lastValue := some value })).logicalTimeMs =
+          s.logicalTimeMs := by rw [rekindItem_eq]
+      rw [home]
+      unfold predicateHolds State.evalContext
+      rw [visible_congr (s := s) (t := s.rekindItem item.id (.conditional { detail with lastValue := some value }))
+        (by rw [rekindItem_eq]) (by rw [rekindItem_eq]), clock]
+
 end K5bAccuracy
 
 #print axioms K5bAccuracy.offer_accurate
@@ -263,3 +294,4 @@ end K5bAccuracy
 #print axioms K5bAccuracy.picked_unsignalled
 #print axioms K5bAccuracy.accurate_unsignalled
 #print axioms K5bAccuracy.accurate_beside
+#print axioms K5bAccuracy.evaluate_records
