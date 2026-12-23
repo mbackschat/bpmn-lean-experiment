@@ -32,6 +32,7 @@ import {
   programInCalledProcess,
   programProcessOf,
   programSiblings,
+  programStandingStart,
   programTarget,
   scopeKindStart,
   triggerView,
@@ -785,9 +786,16 @@ export function startEntered(program: Program, start: Element): Visit[] {
  * interrupting boundary of an element whose entry begins nothing. Two firings that
  * are one contest (`contested`) are ordered by the input's ranking. Two firings anchored in distinct regions of a block
  * stop at the join closing it (`joinBetween`, #163).
+ *
+ * A root start whose `asyncBefore` stands its job (`programStandingStart`, R-37) arms its level's Conditional starts when
+ * the instance starts and first evaluates them when the job runs (`step/begin.ts` `openInstance`). An unevaluated item
+ * records no value, so until then a write of any name fires it where its condition holds, not only one its condition
+ * reads, which is all `mayMakeTrue` holds against the writer's continuation; such a start is refused, a
+ * forward-compatible restriction.
  */
 function armingFanOut(reading: Reading, program: Program, element: Element): string | null {
   const [fired, begun] = armedOn(program, element);
+  if (fired.length > 0 && programStandingStart(program, elementHeader(element).id) !== null) return "flow.concurrentInterference";
   const enclosing = sharedBy(program, element, element);
   const { id } = elementHeader(element);
   const clears = (visit: Visit): boolean => firstWithdrawals(reading, program, visit).some((withdrawal) =>

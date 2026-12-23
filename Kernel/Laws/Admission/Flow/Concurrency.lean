@@ -2457,6 +2457,18 @@ theorem armed_mem {program : Program} {element : Element} (seated : element ∈ 
     simp only [ite_eq_left (rootStart_iff.mpr root)]
     exact starts inside starting picked
 
+/-- **A root start whose job defers its arming arms nothing**, where `armingFanOut` frees it. -/
+theorem deferred_unarmed {reading : Reading} {program : Program} {start : Element} (seated : start ∈ program.elements)
+    (free : armingFanOut reading program start = none) (defers : Laws.Flow.DefersArming program start) (visit : Laws.Flow.Visit) :
+    ¬ Laws.Flow.Armed program start visit := fun armed => by
+  have listed := (armed_mem seated armed).2
+  unfold Kernel.Admission.Flow.Concurrency.armingFanOut at free
+  dsimp only at free
+  rw [ite_eq_left (by
+    rw [show (program.standingStart? start.header.id).isSome = true from defers, Bool.true_and, Bool.not_eq_true']
+    exact List.isEmpty_eq_false_iff.mpr (List.ne_nil_of_mem listed))] at free
+  cases free
+
 private theorem armedRivals_free {reading : Reading} {program : Program} :
     ∀ {fired : List Kernel.Admission.Flow.Visit}, Kernel.Admission.Flow.Concurrency.armingFanOut.rivals reading program fired = none →
       fired.Pairwise fun visit other => contested reading program visit other = false →
@@ -2475,6 +2487,8 @@ theorem armed_apart {reading : Reading} {program : Program} (ground : Grounded r
     {left right : Laws.Flow.Account} (pair : Laws.Flow.ArmPair program element left right) : Freed program left right := by
   unfold Kernel.Admission.Flow.Concurrency.armingFanOut at free
   dsimp only at free
+  split at free
+  · cases free
   simp only [Option.orElse_eq_orElse, Option.orElse_eq_or, Option.or_eq_none_iff] at free
   obtain ⟨entry, rivals⟩ := free
   cases pair with

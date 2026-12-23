@@ -1006,20 +1006,27 @@ def FinishDisarms (element : Element) (visit : Visit) : Prop :=
   (element.envelope?).bind (·.multiInstance) ≠ none ∧ ∃ envelope boundary, element.envelope? = some envelope ∧
     boundary ∈ envelope.boundaries ∧ boundary.interrupting = false ∧ visit = .fires boundary
 
+/-- The start Event `start` of the root stands its `asyncBefore` as a job, so the Conditional starts of its level are open
+and unevaluated until the job runs (`Kernel.Step.openInstance`), and a write of any name may fire one meanwhile. -/
+def DefersArming (program : Program) (start : Element) : Prop :=
+  (program.standingStart? start.header.id).isSome = true
+
 /-- P6's order-invariance premise: no two units one closure may hold together race on a name, act on each other's work or
 act on one standing thing in a way their order decides, so the order `Step.settle` runs them in is immaterial. An Error
 no catcher takes ends every unit (Table 10.88), which `Unhandled` counts as removing the whole instance. Nor does one
 Signal throw resume both an interrupting Event Sub-Process and a boundary its entry withdraws (`WithdrawsBoundary`),
 whose firing their order decides and which no account records; nor does a loop's completion write fire a boundary its
-own finish disarms (`FinishDisarms`), where neither unit holds the write. An admitted program is `Apart`
+own finish disarms (`FinishDisarms`), where neither unit holds the write; and no root start leaves a Conditional it arms
+unevaluated behind its job (`DefersArming`), where `WriteWakes` would miss the writes that fire it. An admitted program is `Apart`
 (`Laws.AdmissionRegistry.apart_of_admit`). -/
 def Apart (program : Program) : Prop :=
   (∀ mechanism ∈ QueuingMechanism.all, ∀ left right, Concurrent program mechanism left right →
     ¬ Races left right ∧ ¬ Interferes program left right ∧ ¬ Interferes program right left) ∧
   (∀ thrower ∈ program.elements, SignalThrow thrower → ∀ visit other, SignalWake program thrower visit →
     SignalWake program thrower other → ¬ WithdrawsBoundary program visit other) ∧
-  ∀ writer ∈ program.elements, ∀ visit, ((Written program writer).names ≠ [] ∨ (Written program writer).all = true) →
-    WriteWakes program (Written program writer) visit → ¬ FinishDisarms writer visit
+  (∀ writer ∈ program.elements, ∀ visit, ((Written program writer).names ≠ [] ∨ (Written program writer).all = true) →
+    WriteWakes program (Written program writer) visit → ¬ FinishDisarms writer visit) ∧
+  ∀ start ∈ program.elements, DefersArming program start → ∀ visit, ¬ Armed program start visit
 
 theorem mechanism_mem_all (mechanism : QueuingMechanism) : mechanism ∈ QueuingMechanism.all := by
   cases mechanism <;> simp [QueuingMechanism.all]
@@ -1036,7 +1043,8 @@ def quiet : Program :=
   { identity := { processId := "quiet", sourceSha256 := "", profile := "" }, elements := [], flows := [] }
 
 theorem quiet_apart : Apart quiet := by
-  refine ⟨fun _ _ left right concurrent => ?_, fun _ member => by simp [quiet] at member, fun _ member => by simp [quiet] at member⟩
+  refine ⟨fun _ _ left right concurrent => ?_, fun _ member => by simp [quiet] at member, fun _ member => by simp [quiet] at member,
+    fun _ member => by simp [quiet] at member⟩
   exfalso
   cases concurrent with
   | split member => simp [quiet] at member

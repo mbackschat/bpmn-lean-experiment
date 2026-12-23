@@ -519,9 +519,15 @@ opens against what begins there. A firing whose first visit removes every elemen
 (`firstWithdrawals`), an interrupting boundary of the Scope or an interrupting Event Sub-Process start in it, is not held
 against the entry: that removal is a queued signal, which runs before any token the entry emits, as is an interrupting
 boundary of an element whose entry begins nothing. Two firings that are one contest (`contested`) are ordered by the input's ranking. Two firings anchored in distinct regions of a block stop
-at the join closing it (`joinBetween`, #163). -/
+at the join closing it (`joinBetween`, #163).
+
+A root start whose `asyncBefore` stands its job (`Program.standingStart?`, R-37) arms its level's Conditional starts when
+the instance starts and first evaluates them when the job runs (`Kernel.Step.openInstance`). An unevaluated item records
+no value, so until then a write of any name fires it where its condition holds, not only one its condition reads, which is
+all `mayMakeTrue` holds against the writer's continuation; such a start is refused, a forward-compatible restriction. -/
 def armingFanOut (reading : Reading) (program : Program) (element : Element) : Option String :=
   let (fired, begun) := armedOn program element
+  if (program.standingStart? element.header.id).isSome && !fired.isEmpty then some "flow.concurrentInterference" else
   let enclosing := sharedBy program (some element) (some element)
   let id := element.header.id
   let clears (visit : Visit) : Bool := (firstWithdrawals reading program visit).any fun withdrawal =>
