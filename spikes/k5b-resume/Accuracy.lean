@@ -1655,10 +1655,11 @@ that owns what is left holds no item by then: its removal requires it (`removeOc
 theorem Upkept.leaves {ctx : Ctx} {awaits : OpenItem → Prop} {doomed : State → OpenItem → Prop} {scope : ScopeOccurrenceId}
     (kept : Upkept ctx awaits doomed s) (formed : WellFormed ctx.program s) (formedT : WellFormed ctx.program t)
     (left : Left s t scope) (fewer : t.scopes.Sublist s.scopes) (writes : t.writes = s.writes) (drafted : t.draft.offered = s.draft.offered)
-    (clock : t.logicalTimeMs = s.logicalTimeMs) (still : ∀ item, doomed s item → doomed t item)
+    (clock : t.logicalTimeMs = s.logicalTimeMs) (still : ∀ item ∈ itemList t.openItems, item.kind.view.conditional ≠ none →
+      (itemCondition? ctx item).isSome = true → doomed s item → doomed t item)
     (clear : ∀ item ∈ itemList s.openItems, ¬ Within s item.scope scope → ¬ Within s (homeScope s item) scope) :
     Upkept ctx awaits doomed t := by
-  refine kept.moved formed formedT writes drafted clock (fun item _ _ _ => still item) fun item inside => .inr ?_
+  refine kept.moved formed formedT writes drafted clock still fun item inside => .inr ?_
   obtain ⟨old, outside⟩ := (left.items item).mp inside
   have away := clear item old outside
   refine ⟨old, ?_, fun over within => ?_⟩
@@ -5339,6 +5340,85 @@ theorem Upkept.interrupts {awaits : OpenItem → Prop} {le : Issue → Issue →
     obtain ⟨found, values⟩ := above over (homeU ▸ upward within)
     exact ⟨found.trans (scopeOf?_congr cutU.scopes over), values.trans (by rw [cutU.variables])⟩
 
+/-- What still stands lies below what it lay below. -/
+theorem inside_onto (keyed : ScopesKeyed s.scopeMap) (keyedT : ScopesKeyed t.scopeMap) {x r : ScopeOccurrenceId} (there : x ∈ scopeIds t) (within : x ∈ s.inside r) :
+    x ∈ t.inside r := by
+  rcases (mem_inside ..).mp within with same | below
+  · exact (mem_inside ..).mpr (.inl same)
+  · obtain ⟨entry, -, named, under⟩ := (mem_nestedKeys_scopes keyed _ _).mp below
+    obtain ⟨entry', member', named'⟩ := List.mem_map.mp there
+    exact (mem_inside ..).mpr (.inr ((mem_nestedKeys_scopes keyedT _ _).mpr ⟨entry', member', named', under⟩))
+
+/-- **Leaving a scope occurrence nothing owns keeps the invariant**, a loop's instance: whatever a firing in it would have withdrawn lies in
+it too, since no host outside owns it. -/
+theorem Carried.leaves {le : Issue → Issue → Bool} {scope : ScopeOccurrenceId} (carried : Carried ctx s) (present : scope ∈ scopeIds s)
+    (unowned : (s.scopeOf? scope).bind (·.occurrence) = none)
+    (apart : ∀ id, (ctx.program.element? id).isSome = true → ctx.program.boundary? id = none)
+    (formedT : WellFormed ctx.program (s.leaveScope le scope)) : Carried ctx (s.leaveScope le scope) := by
+  have formed := carried.1
+  have keyed := formed.distinct.scopesKeyed
+  have keyedT := formedT.distinct.scopesKeyed
+  have left := leaveScope_left (le := le) formed present
+  have fewer := (leaveScope_scopes_sublist (le := le) s scope).trans (clearInside_shrinks (le := le) s scope []).1
+  have log : (s.leaveScope le scope).writes = s.writes ∧ (s.leaveScope le scope).draft.offered = s.draft.offered ∧
+      (s.leaveScope le scope).logicalTimeMs = s.logicalTimeMs := by
+    unfold State.leaveScope State.clearInside State.recordCancelled; exact ⟨rfl, rfl, rfl⟩
+  have outer : ∀ x ∈ itemList (s.leaveScope le scope).openItems, x ∈ itemList s.openItems ∧ x.scope ∉ s.inside scope := fun x inside =>
+    have ⟨old, away⟩ := (left.items x).mp inside
+    ⟨old, fun within => away ((inside_iff formed present _).mp within)⟩
+  have hostless : ∀ {entry : ScopeOccurrence} {o}, entry ∈ s.scopes → entry.occurrence = some o → entry.id ≠ scope := fun {entry o} member owns same => by
+    rw [← same, scopeOf?_of_mem keyed member, Option.bind_some, owns] at unowned; cases unowned
+  refine ⟨formedT, carried.2.leaves formed formedT left fewer log.1 log.2.1 log.2.2 (fun x inside conditional condition excused => ?_) fun x open_ away within => ?_⟩
+  · obtain ⟨old, away⟩ := outer x inside
+    have thereX := formedT.owned.itemScopes x inside
+    have stands : ∀ {entry}, entry ∈ s.scopes → entry.id ∉ s.inside scope → entry ∈ (s.leaveScope le scope).scopes := fun member outside =>
+      (left.scopes _).mpr ⟨member, fun within => outside ((inside_iff formed present _).mpr within)⟩
+    have found : ∀ {entry}, entry ∈ (s.leaveScope le scope).scopes → (s.leaveScope le scope).scopeOf? entry.id = s.scopeOf? entry.id := fun {entry} member => by
+      rw [scopeOf?_of_mem keyedT member, scopeOf?_of_mem keyed ((left.scopes _).mp member).1]
+    rcases excused with ⟨key, write, queued, f, withdraw, stored, withdraws, struck⟩ | waits
+    · have openF : f ∈ itemList s.openItems := mem_itemList.mpr ⟨_, stored⟩
+      obtain rfl : f.id = key := formed.distinct.items _ _ stored
+      have awayF : f.scope ∉ s.inside scope := fun within => by
+        have gone : Taken s f (.inside scope) := Or.inl within
+        rcases gone.covers formed openF old withdraws (.inr (.inr ⟨scope, rfl⟩))
+          (fun o is => (hungOn formed).bare formed apart openF old condition (is ▸ withdraws)) (fun o is => nomatch is)
+          (fun a is _ o owns => by cases is; rw [unowned] at owns; cases owns) struck with lies | ⟨-, o, owns, -⟩
+        · exact away lies
+        · rw [unowned] at owns; cases owns
+      have openT : f ∈ itemList (s.leaveScope le scope).openItems := (left.items f).mpr ⟨openF, fun within => awayF ((inside_iff formed present _).mpr within)⟩
+      have atT : (s.leaveScope le scope).openItems[f.id]? = some f := by
+        obtain ⟨_, at_⟩ := mem_itemList.mp openT
+        obtain rfl := formedT.distinct.items _ _ at_; exact at_
+      refine .inl ⟨f.id, write, by rw [left.signals]; exact queued, f, withdraw, atT, withdraws, ?_⟩
+      cases withdraw with
+      | arms gateway => exact struck
+      | host o =>
+        refine struck.imp_right fun h => h.imp_right fun ⟨entry, owned, lies⟩ => ⟨entry, ?_, inside_onto keyed keyedT thereX lies⟩
+        have own := mem_ownedBy owned
+        rw [ownedBy_eq formedT.owners]
+        exact List.mem_filter.mpr ⟨stands own.1 fun within => away (inside_trans keyed within lies), by simp [own.2]⟩
+      | inside region =>
+        have same : region = f.scope := by rcases withdrawal_of withdraws with ⟨_, h, _⟩ | ⟨_, h, _⟩ | ⟨h, _⟩ <;> cases h; rfl
+        subst same
+        obtain ⟨entry, member, named⟩ := List.mem_map.mp (formedT.owned.itemScopes f openT)
+        rw [← named] at struck ⊢
+        exact struck.imp (inside_onto keyed keyedT thereX) fun ⟨called, rest⟩ =>
+          ⟨by rw [calledRoot_eq, found member, ← calledRoot_eq]; exact called, by rw [found member]; exact rest⟩
+    · refine .inr (waits.congr rfl rfl (fun root => ?_) fun request queued => by rw [left.signals]; exact queued)
+      obtain ⟨entry, member, named⟩ := List.mem_map.mp thereX
+      rw [calledRoot_eq] at root ⊢
+      rw [← named, found member, named]; exact root
+  · have awayS : x.scope ∉ s.inside scope := fun lies => away ((inside_iff formed present _).mp lies)
+    have lies := (inside_iff formed present _).mpr within
+    cases home : s.localScope? (homeOwner x) with
+    | none =>
+      have here : homeScope s x = x.scope := by unfold homeScope State.ownScope; rw [home]; rfl
+      exact awayS (here ▸ lies)
+    | some id =>
+      have here : homeScope s x = id := by unfold homeScope State.ownScope; rw [home]; rfl
+      obtain ⟨entry, ⟨member, owns, -⟩, rfl⟩ := localScope?_owned home
+      refine owned_outside formed present open_ awayS member owns (by unfold homeOwner; cases hangs : x.attachedTo <;> simp) ⟨here ▸ within, hostless member owns⟩
+
 /-- **A Scope's behaviour only queues begins** (`Feature.Scopes.behaveSubProcess`). -/
 theorem behaveSubProcess_carried {header : Header} {payload : ScopePayload} {entry : ScopeEntry} {scope : ScopeOccurrenceId}
     (carried : Carried ctx s) (formed : WellFormed ctx.program t) (ran : Feature.Scopes.behaveSubProcess ctx header payload entry scope s = .ok t) :
@@ -5620,3 +5700,4 @@ end K5bAccuracy
 #print axioms K5bAccuracy.completeScope_carried
 #print axioms K5bAccuracy.Upkept.interrupts
 #print axioms K5bAccuracy.enterSubProcess_carried
+#print axioms K5bAccuracy.Carried.leaves
