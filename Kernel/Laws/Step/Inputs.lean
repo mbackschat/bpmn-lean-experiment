@@ -294,6 +294,10 @@ theorem onRunning_ok {hooks : Hooks} {ctx : Ctx} {input : Input} {before : Optio
       exact ⟨state, start, moved, final, by simp, by simpa using running, by simpa [head] using clocked,
         by simpa [head] using stepped, settled, made⟩
 
+/-- A general cancellation is refused. -/
+theorem cancelInstance_refused (data : CancelInstanceInput) : ∃ failure, cancelInstance data = .error failure := by
+  unfold cancelInstance; (repeat' split) <;> exact ⟨_, rfl⟩
+
 /-- `Step.step` is a start's run, or a running input's transition and closure (`onRunning_ok`). -/
 theorem step_ok {hooks : Hooks} {program : Program} {before : Option State} {input : Input} {after : State}
     (ran : step hooks program before input = .ok after) :

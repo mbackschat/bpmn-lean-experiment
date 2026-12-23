@@ -84,6 +84,20 @@ theorem rejected_effectContinuation {ctx : Ctx} {data : EffectInput} {run : Effe
   rw [same]
   simp [jobFailure?, failsJob?]
 
+/-- Where a failed continuation is rolled back, a job's firing is its run's outcome. -/
+theorem jobRun_rolledBack (outcome : Outcome) (fail : Option ElementId → String → Outcome) :
+    jobRun .rolledBack outcome fail = outcome := by
+  unfold jobRun; cases outcome <;> rfl
+
+/-- Where a failed continuation is rolled back, an effect result runs once, as it was reported. -/
+theorem effectContinuation_rolledBack {ctx : Ctx} (rolled : ctx.program.options.continuationFailure = .rolledBack)
+    (data : EffectInput) (run : EffectInput → Outcome) : effectContinuation ctx data run = run data := by
+  unfold effectContinuation failsEffect
+  rw [rolled]
+  cases run data with
+  | ok => rfl
+  | error halt => dsimp only; split <;> simp
+
 /-- A committed job firing committed its run's outcome or its failure (`Step.jobRun`). -/
 theorem jobRun_ok {failure : ContinuationFailure} {outcome : Outcome} {fail : Option ElementId → String → Outcome} {after : State}
     (ran : jobRun failure outcome fail = .ok after) : outcome = .ok after ∨ ∃ element code, fail element code = .ok after := by
