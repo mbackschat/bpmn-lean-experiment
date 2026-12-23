@@ -48,6 +48,7 @@ import all Kernel.Laws.Data
 import Kernel.Proofs.State
 import Kernel.Proofs.Step.Contract
 import all Kernel.Feature.Work
+import all Kernel.Feature.Work.Call
 import Kernel.Laws.Work
 import Kernel.Laws.Step
 import Kernel.Laws.State.RangeScopes
@@ -6560,6 +6561,243 @@ theorem afterEntry_upkept {base : Program → State → Prop} {pick : Laws.Step.
       (Laws.Step.BeginFrame.of_eqs rfl rfl rfl rfl rfl rfl rfl (Laws.State.instanceOf_congr rfl rfl) rfl rfl))
       (marked.awaitsMore fun _ awaited => ⟨awaited.1, awaited.2.1⟩) ran
 
+/-! ## An Activity's begin -/
+
+/-- `Upkept.entered` where the entered occurrence's items are awaited. -/
+theorem Upkept.entersHost {awaits : OpenItem → Prop} {frame : Bool} (kept : Upkept ctx awaits (Excused ctx) s) (formed : WellFormed ctx.program s)
+    (element : ElementId) {parent : ScopeOccurrenceId} (locals : List (String × Value)) {owner : OccurrenceId}
+    (hangs : ∀ item ∈ itemList s.openItems, homeOwner item = owner → awaits item)
+    (formedT : WellFormed ctx.program (s.enterScope element parent locals (some owner) frame).1) :
+    Upkept ctx awaits (Excused ctx) (s.enterScope element parent locals (some owner) frame).1 := by
+  have grow : ∀ entry ∈ s.scopes, entry ∈ (s.enterScope element parent locals (some owner) frame).1.scopes := fun entry member => by
+    rw [enterScope_eq]; dsimp only
+    rw [scopes_eq]; dsimp only
+    refine (mem_scopeList_insert_at formed.distinct.scopesKeyed (k := parent.child element (.fresh s.issuing s.issueNext)) rfl).mpr (.inr ⟨?_, ?_⟩)
+    · rw [← scopes_eq]; exact member
+    · exact scopes_fresh formed entry member
+  exact kept.entered formed element locals formedT (fun item inside same => hangs item inside (Option.some.inj same).symm)
+    fun _ excused => excused.grows formed formedT grow (by rw [enterScope_eq]) (by rw [enterScope_eq]; rfl)
+
+theorem opensItem_home {host : Occurrence} {item : OpenItem} (home : homeOwner item = host.id) : opensItem host none item = true := by
+  unfold homeOwner at home
+  unfold opensItem
+  cases hangs : item.attachedTo with
+  | none => rw [hangs] at home; simp only [Option.getD_none] at home; simp [home]
+  | some other => rw [hangs] at home; simp only [Option.getD_some] at home; simp [home]
+
+/-- A journal entry touches no condition. -/
+theorem Upkept.records {awaits : OpenItem → Prop} (kept : Upkept ctx awaits (Excused ctx) s) (facts : List WriteFact) :
+    Upkept ctx awaits (Excused ctx) (s.recordWrites facts) :=
+  kept.same (by rw [recordWrites_eq]; exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, fun _ inside => inside, (Rekinds.refl s).items⟩) (by rw [recordWrites_eq])
+
+/-- **A frame entered with an occurrence's inputs, in the lane** (`Feature.Work.enterInputs`): only what hangs on it reads elsewhere after. -/
+theorem enterInputs_upkept {framed : Bool} {header : Header} {inputs : List (String × Value)} {host : Occurrence}
+    (kept : Upkept ctx (opensItem host none · = true) (Excused ctx) s) (formed : WellFormed ctx.program s)
+    (formed' : WellFormed ctx.program (Feature.Work.enterInputs framed header inputs host s)) :
+    Upkept ctx (opensItem host none · = true) (Excused ctx) (Feature.Work.enterInputs framed header inputs host s) := by
+  unfold Feature.Work.enterInputs at formed' ⊢
+  split
+  · exact kept
+  · rename_i some_
+    rw [ite_eq_right some_] at formed'
+    unfold State.recordOwned at formed' ⊢
+    exact (kept.records _).entersHost (recordWrites_wellFormed formed _) header.id inputs (fun item _ home => opensItem_home home) formed'
+
+/-- What a User Task's properties write is owed. -/
+theorem enterProperties_upkept (plain : Unfiltered ctx) {awaits : OpenItem → Prop} {occurrence : Occurrence} {properties : List Mapping}
+    (kept : Upkept ctx awaits (Excused ctx) s) (formed : WellFormed ctx.program s)
+    (ran : Feature.Work.enterProperties Feature.Data.writeOutputs ctx occurrence properties s = .ok t) :
+    WellFormed ctx.program t ∧ Upkept ctx awaits (Excused ctx) t :=
+  Laws.Work.enterProperties_keeps (motive := fun u => WellFormed ctx.program u ∧ Upkept ctx awaits (Excused ctx) u)
+    (fun _ _ _ _ _ held wrote => ⟨(Laws.Data.writeOutputs_keeps (Proofs.Step.dataOps Proofs.State.operations Proofs.State.stateFacts ctx.program) held.1 (fun same => by cases same) wrote).1,
+      writeOutputs_upkept plain rfl (fun same => by cases same) held.1 held.2 wrote⟩) ⟨formed, kept⟩ ran
+
+theorem evaluateMappings_none {context : EvalContext} {bindings : List (String × Value)}
+    (evaluated : ctx.evaluateMappings context [] = .ok (some bindings)) : bindings = [] := by
+  unfold Ctx.evaluateMappings Ctx.evaluateMappingsWith at evaluated
+  simp only [bind, Except.bind, List.foldlM_nil, pure, Except.pure, ↓reduceIte, Except.ok.injEq, Option.some.injEq] at evaluated
+  rw [← evaluated]
+  exact List.eq_nil_of_length_eq_zero (by unfold lastWrites; rw [List.length_mergeSort]; rfl)
+
+/-- **An Activity's entry in the lane** (`Hooks.enterActivity`): held, or entered with only what hangs on it to evaluate. `unmapped`: an
+instance that is its own frame binds no inputs (`activity.inputMappings` at admission). -/
+theorem enterActivity_upkept (plain : Unfiltered ctx) {header : Header} {payload : ActivityPayload} {host : Occurrence}
+    {result : Option (List (String × Value))} (unmapped : Feature.Work.instanceFrames payload = true → payload.envelope.inputs = [])
+    (kept : Upkept ctx (opensItem host none · = true) (Excused ctx) s) (formed : WellFormed ctx.program s) (formed' : WellFormed ctx.program t)
+    (ran : Feature.Work.enterActivity Feature.Data.writeOutputs ctx header payload host s = .ok (t, result)) :
+    (t = s.hold host ∧ result = none) ∨ Upkept ctx (opensItem host none · = true) (Excused ctx) t := by
+  have locals : ∀ {u : State} {context : EvalContext} {inputs}, WellFormed ctx.program u → Upkept ctx (opensItem host none · = true) (Excused ctx) u →
+      ctx.evaluateMappings context payload.envelope.inputs = .ok (some inputs) →
+      WellFormed ctx.program (Feature.Work.enterLocal ctx.program header payload inputs host u) →
+      Upkept ctx (opensItem host none · = true) (Excused ctx) (Feature.Work.enterLocal ctx.program header payload inputs host u) := by
+    intro u context inputs formedU keptU evaluated formedL
+    unfold Feature.Work.enterLocal at formedL ⊢
+    split
+    · rename_i frames
+      rw [unmapped frames] at evaluated
+      obtain rfl := evaluateMappings_none evaluated
+      exact keptU.bindsNothing host.scope _
+    · rename_i frameless
+      rw [ite_eq_right frameless] at formedL
+      exact enterInputs_upkept keptU formedU formedL
+  unfold Feature.Work.enterActivity at ran
+  simp only [bind, Except.bind] at ran
+  repeat' split at ran
+  all_goals cases ran
+  all_goals first
+    | exact .inl ⟨rfl, rfl⟩
+    | exact .inr (locals formed kept (by assumption) formed')
+    | (have wrote := enterProperties_upkept plain kept formed (by assumption)
+       exact .inr (locals wrote.1 wrote.2 (by assumption) formed'))
+
+/-- No condition is declared at an Activity. -/
+theorem activity_conditionless (apart : ∀ id, (ctx.program.element? id).isSome = true → ctx.program.boundary? id = none) {id : ElementId}
+    {found : Header × ActivityPayload} (activity : (ctx.program.element? id).bind (·.activity?) = some found) : conditionOf? ctx id = none := by
+  obtain ⟨element, located, typed⟩ := Option.bind_eq_some_iff.mp activity
+  unfold conditionOf? subscription?
+  rw [apart id (by rw [located]; rfl), located]
+  cases element <;> simp_all [Element.activity?, Element.event?, Element.start?]
+
+/-- A Call's entered root is a called one. -/
+theorem enterCalled_root (call : Occurrence) (values : List (String × Value)) (definition : DefinitionRef) (businessKey : Option String) :
+    (s.enterCalled ctx.program call values definition businessKey).1.calledRoot (s.enterCalled ctx.program call values definition businessKey).2 = true := by
+  rw [calledRoot_eq, scopeOf?_def, enterCalled_eq]
+  simp [Option.filter]
+
+/-- **An Activity's Timers are no condition's** (`Hooks.openTimers`). -/
+theorem openTimers_quiet {base : State → Prop} (apart : ∀ id, (ctx.program.element? id).isSome = true → ctx.program.boundary? id = none) (ops : Laws.Work.WorkOps ctx.program (WellFormed ctx.program)) {hooks : Feature.Work.WorkHooks}
+    {header : Header} {payload : ActivityPayload} {host : Occurrence} (formed : WellFormed ctx.program s) (member : host ∈ s.occurrences)
+    (begun : host.begun = true) (activity : (ctx.program.element? host.element).bind (·.activity?) = some (header, payload))
+    (based : base t) (frame : Laws.Step.BeginFrame s t) (ran : Feature.Work.openTimers hooks ctx payload host s = .ok t) :
+    TimersQuiet base ctx none s t := by
+  have listed : (payload.work.user?.map (·.timeouts)).getD [] = Laws.IL.timeoutsOf ctx.program host.element := by
+    unfold Laws.IL.timeoutsOf
+    rw [activity]
+    cases found : payload.work.user? <;> simp [found]
+  unfold Feature.Work.openTimers at ran
+  rw [listed] at ran
+  have walked := Laws.foldlM_holds (holds := fun u : State => WellFormed ctx.program u ∧ host ∈ u.occurrences ∧
+      (∀ awaits, Upkept ctx awaits (Excused ctx) s → Upkept ctx awaits (Excused ctx) u) ∧
+        ∀ item ∈ itemList u.openItems, (itemCondition? ctx item).isSome = true → item ∈ itemList s.openItems) _
+    (fun u timeout next declared held made => by
+      obtain ⟨formedU, memberU, keeps, back⟩ := held
+      obtain ⟨detail, -, made⟩ := Laws.ok_bind made
+      cases made
+      have opened := ops.openTimeout u detail host timeout.id formedU memberU begun (List.any_eq_true.mpr ⟨timeout, declared, by simp⟩)
+      have plain : (OpenKind.timer detail).view.conditional = none := by unfold OpenKind.view; dsimp only; split <;> rfl
+      have stands := formedU.owned.occurrenceScopes host memberU
+      refine ⟨opened.1, opened.2, fun awaits kept => (Carried.opens ⟨formedU, keeps awaits kept⟩ _ plain host.element stands _ none opened.1).2, fun item inside condition => ?_⟩
+      rcases (Inert.opens (ctx := ctx) (.of_formed formedU) item.id plain host.element stands _ none).adds item inside with old | other
+      · exact back item old condition
+      · obtain ⟨-, new, element, -, -, only⟩ := openSubscription_items formedU.distinct.items (.timer detail) host.element host.scope (.timeout host.id timeout.id)
+        rcases only item inside with rfl | old
+        · unfold itemCondition? at condition; rw [element, activity_conditionless apart activity] at condition; cases condition
+        · exact back item old condition) _ _ ⟨formed, member, fun _ kept => kept, fun _ inside _ => inside⟩ ran
+  exact .inr ⟨rfl, based, frame, walked.2.2⟩
+
+/-- A called process's start is a start Event. -/
+theorem calledStart_typed {process : CalledProcess} {start : Header} (found : ctx.program.calledStart? process = some start) :
+    ((ctx.program.element? start.id).bind (·.start?)).isSome = true := by
+  rw [Laws.IL.calledStart?_eq] at found
+  obtain ⟨child, inside, picked⟩ := List.exists_of_findSome?_eq_some found
+  cases typed : child.start? with
+  | none => rw [typed] at picked; cases picked
+  | some pair =>
+    rw [typed] at picked
+    obtain ⟨header, payload⟩ := pair
+    simp only [Option.bind_some] at picked
+    split at picked
+    · cases picked
+      unfold Program.processChildren at inside
+      obtain ⟨id, -, looked⟩ := List.mem_filterMap.mp inside
+      have named := Laws.IL.element?_header looked
+      rw [Laws.Step.start?_header typed] at named
+      rw [named, looked, Option.bind_some, typed]; rfl
+    · cases picked
+
+/-- **A Call's invocation in the lane**: the root entered, its conditions opened, and the start queued whose begin evaluates them. -/
+theorem invoked_upkept (ops : Laws.Work.WorkOps ctx.program (WellFormed ctx.program)) {host : Occurrence} {values : List (String × Value)}
+    {definition : DefinitionRef} {businessKey : Option String} {start : ElementId} {opened : State}
+    (kept : Upkept ctx (fun _ => False) (Excused ctx) s) (formed : WellFormed ctx.program s) (member : host ∈ s.occurrences)
+    (begun : host.begun = true) (role : host.role = .element) (unowned : ∀ root ∈ s.scopes, root.calledInstance.isSome → root.occurrence ≠ some host.id)
+    (typed : ((ctx.program.element? start).bind (·.start?)).isSome = true)
+    (ran : openStarts ctx (s.enterCalled ctx.program host values definition businessKey).2 (s.enterCalled ctx.program host values definition businessKey).1 = .ok opened)
+    (binds : Laws.IL.BindsProcess ctx.program host.element definition) :
+    Upkept ctx (fun _ => False) (Excused ctx)
+      (opened.signal (.begin { element := start, scope := (s.enterCalled ctx.program host values definition businessKey).2 })) := by
+  obtain ⟨entered, -, root, inside, named⟩ := ops.enterCalled _ _ values _ businessKey formed member begun role binds unowned
+  have carried : Carried (fun _ => False) ctx s := ⟨formed, kept⟩
+  exact Upkept.called (carried.enterCalled _ _ _ _ entered).2 entered (named ▸ List.mem_map_of_mem inside) (enterCalled_root ..) typed ran
+
+/-- **An Activity's behaviour in the lane** (`Hooks.behaveActivity`): it opens its own work's item, no condition's, or completes, or calls. A
+Call opens the called process's conditions and queues the start whose begin evaluates them. `unstood`: no called process's start stands a job
+(`job.asynchronous.calledStart` at admission). -/
+theorem behaveActivity_upkept (plain : Unfiltered ctx) (ops : Laws.Work.WorkOps ctx.program (WellFormed ctx.program)) {hooks : Feature.Work.WorkHooks}
+    (openCalled : hooks.openCalled = openStarts) (unstood : ∀ process start, ctx.program.calledStart? process = some start → ctx.program.startStands start.id = false)
+    {header : Header} {payload : ActivityPayload} {host : Occurrence} {inputs : List (String × Value)} {arrived : State}
+    (kept : Upkept ctx (fun _ => False) (Excused ctx) s) (formed : WellFormed ctx.program s) (member : host ∈ s.occurrences)
+    (begun : host.begun = true) (unstarted : (ctx.program.element? host.element).bind (·.start?) = none) (role : host.role = .element)
+    (unowned : ∀ root ∈ s.scopes, root.calledInstance.isSome → root.occurrence ≠ some host.id)
+    (activity : (ctx.program.element? host.element).bind (·.activity?) = some (header, payload))
+    (ran : Feature.Work.behaveActivity hooks Feature.Data.writeOutputs ctx header payload host inputs arrived s = .ok t) :
+    Upkept ctx (fun _ => False) (Excused ctx) t := by
+  have isActivity : ((ctx.program.element? host.element).bind (·.activity?)).isSome = true := by rw [activity]; rfl
+  have carried : Carried (fun _ => False) ctx s := ⟨formed, kept⟩
+  have waits : ∀ {u : State} {kind : OpenKind}, Carried (fun _ => False) ctx u → (kind.created (u.definitionSuspended host.scope) host.element).view.conditional = none →
+      WellFormed ctx.program (u.openItem kind host) → Upkept ctx (fun _ => False) (Excused ctx) (u.openItem kind host) :=
+    fun held plain formed => (held.waits host plain formed).2
+  unfold Feature.Work.behaveActivity at ran
+  simp only [bind, Except.bind] at ran
+  repeat' split at ran
+  all_goals first
+    | (cases ran; done)
+    | (cases ran; exact kept.signal _)
+    | (rename_i detail _
+       cases ran
+       exact waits carried (by simp [OpenKind.created, OpenKind.view]) (ops.openUserTask _ detail _ formed member begun unstarted role isActivity).1)
+    | (cases ran; exact waits carried (by simp [OpenKind.created, OpenKind.view]) (ops.openMessage _ _ _ formed member begun unstarted role isActivity).1)
+    | (cases ran
+       have crossed : Carried (fun _ => False) ctx (s.crossJob ctx.program host) := carried.journal (ops.crossJob s host formed member) (by
+         rw [crossJob_eq]; split
+         · rw [activate_eq, issue_eq]; exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, fun _ inside => inside, (Rekinds.refl s).items⟩
+         · exact .refl s) (by
+         rw [crossJob_eq]; split
+         · rw [activate_eq, issue_eq]
+         · rfl)
+       exact waits crossed (by simp [OpenKind.created, OpenKind.view])
+         (Laws.Work.crossedEffect_keeps ops formed member begun unstarted role isActivity _))
+    | skip
+  · unfold Feature.Work.evaluateDecision at ran
+    simp only [bind, Except.bind] at ran
+    have decided : ∀ fact, Carried (fun _ => False) ctx (s.recordDecision fact) := fun fact => carried.journal (ops.decide s fact formed) (by
+      rw [recordDecision_eq]; exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, fun _ inside => inside, (Rekinds.refl s).items⟩) (by rw [recordDecision_eq])
+    have wrote : ∀ {u v : State} {scope : ScopeOccurrenceId} {writes : List (String × Value)} {source : WriteSource},
+        Feature.Data.writeOutputs ctx scope writes { rule := .outward, source } u = .ok v → Carried (fun _ => False) ctx u →
+        Upkept ctx (fun _ => False) (Excused ctx) v :=
+      fun ran held => writeOutputs_upkept plain rfl (fun same => by cases same) held.1 held.2 ran
+    repeat' split at ran
+    all_goals cases ran
+    all_goals first
+      | exact (decided _).2.signal _
+      | exact ((decided _).2.signal _).signal _
+      | exact (wrote (by assumption) (decided _)).signal _
+  · unfold Feature.Work.Call.invoke at ran
+    simp only [bind, Except.bind] at ran
+    repeat' split at ran
+    all_goals first
+      | (cases ran; done)
+      | (rename_i stands
+         rw [unstood _ _ (by assumption)] at stands; cases stands)
+      | skip
+    cases ran
+    rename_i opened _
+    rw [openCalled] at opened
+    refine invoked_upkept ops kept formed member begun role unowned (calledStart_typed (by assumption)) opened ?_
+    obtain ⟨found, located, typed⟩ := Option.bind_eq_some_iff.mp activity
+    refine .of_activity located typed (by rw [‹payload.work = _›, Laws.IL.call?_call]) ?_
+    rw [Laws.Step.activity?_some typed, Laws.IL.header_activity]
+    exact Laws.Work.calledProcess_bound (by assumption)
+
 end K5bAccuracy
 
 #print axioms K5bAccuracy.offer_accurate
@@ -6708,3 +6946,6 @@ end K5bAccuracy
 #print axioms K5bAccuracy.continueAfter_upkept
 #print axioms K5bAccuracy.openBegun_opening
 #print axioms K5bAccuracy.afterEntry_upkept
+#print axioms K5bAccuracy.enterActivity_upkept
+#print axioms K5bAccuracy.openTimers_quiet
+#print axioms K5bAccuracy.behaveActivity_upkept
