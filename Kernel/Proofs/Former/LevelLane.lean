@@ -247,14 +247,11 @@ theorem Split.shrink (split : Split program s) (scopes : ∀ entry ∈ t.scopes,
     obtain ⟨kept, stands, id, continuation⟩ := owners entry inside owner owned o member same
     exact ⟨kept, stands, id, continuation ▸ lies⟩
 
-/-- **Every removal keeps the split**: a scope occurrence that still stands has its owner still (`Owned.scopeOwners`). -/
-theorem Split.removed (split : Split program s) (formed : WellFormed program s) (after : WellFormed program t)
-    (scopes : ∀ entry ∈ t.scopes, entry ∈ s.scopes) (occurrences : ∀ o ∈ t.occurrences, o ∈ s.occurrences) :
-    Split program t :=
-  split.shrink scopes fun entry inside owner owned o member same => by
-    obtain ⟨kept, stands, id, -⟩ := after.owned.scopeOwners entry inside owner owned
-    obtain rfl := Laws.State.nodup_map_eq formed.distinct.occurrences (occurrences kept stands) member (id.trans same.symm)
-    exact ⟨kept, stands, id, rfl⟩
+/-- **Every removal keeps the split** that keeps the owner of each scope occurrence it leaves. -/
+theorem Split.removed (split : Split program s) (scopes : ∀ entry ∈ t.scopes, entry ∈ s.scopes)
+    (owners : ∀ entry ∈ t.scopes, ∀ o ∈ s.occurrences, entry.occurrence = some o.id → o ∈ t.occurrences) : Split program t :=
+  split.shrink scopes fun entry inside owner owned o member same =>
+    ⟨o, owners entry inside o member (owned.trans (congrArg some same.symm)), same, rfl⟩
 
 /-- **Putting an occurrence keeps the split**: an owner has begun, so a reservation begun or replaced is none. -/
 theorem Split.put (split : Split program s) (formed : WellFormed program s) (scopes : t.scopes = s.scopes)
@@ -280,13 +277,14 @@ theorem LevelLane.within (formed : WellFormed program s) (lane : LevelLane progr
     (fun _ _ _ _ _ _ _ => under _) fun _ _ _ => under _
 
 /-- **Every removal keeps the lane**: the clauses read only what stands and what is queued. -/
-theorem LevelLane.shrink (formed : WellFormed program s) (after : WellFormed program t) (lane : LevelLane program s)
-    (scopes : ∀ entry ∈ t.scopes, entry ∈ s.scopes) (occurrences : ∀ o ∈ t.occurrences, o ∈ s.occurrences)
+theorem LevelLane.shrink (lane : LevelLane program s) (scopes : ∀ entry ∈ t.scopes, entry ∈ s.scopes)
+    (owners : ∀ entry ∈ t.scopes, ∀ o ∈ s.occurrences, entry.occurrence = some o.id → o ∈ t.occurrences)
+    (occurrences : ∀ o ∈ t.occurrences, o ∈ s.occurrences)
     (bodies : ∀ run ∈ t.slots.multiInstances, run ∈ s.slots.multiInstances)
     (tokens : ∀ token ∈ Laws.State.allQueuedTokens t, token ∈ Laws.State.allQueuedTokens s)
     (signals : ∀ signal ∈ Laws.State.allSignals t, signal ∈ Laws.State.allSignals s) : LevelLane program t :=
   have under : ∀ scope, Under s t scope := fun _ _ inside _ => scopes _ inside
-  lane.carry (lane.split.removed formed after scopes occurrences) (fun _ _ => under _)
+  lane.carry (lane.split.removed scopes owners) (fun _ _ => under _)
     (fun run inside => .inl ⟨bodies run inside, under _⟩) (fun o inside => .inl (occurrences o inside))
     (fun _ inside => .inl (tokens _ inside)) (fun _ inside => .inl (signals _ inside)) (fun _ _ _ _ => under _)
     (fun _ _ => under _) (fun _ _ _ _ _ _ _ => under _) fun _ _ _ => under _

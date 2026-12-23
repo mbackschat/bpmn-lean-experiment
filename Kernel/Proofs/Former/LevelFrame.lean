@@ -22,19 +22,26 @@ variable {program : Program} {s t : State} {le : Issue → Issue → Bool}
 /-! ## Removals -/
 
 /-- Leaving a standing scope occurrence keeps the lane. -/
-theorem LevelLane.left {scope : ScopeOccurrenceId} (formed : WellFormed program s) (after : WellFormed program (s.leaveScope le scope))
-    (lane : LevelLane program s) (present : scope ∈ scopeIds s) : LevelLane program (s.leaveScope le scope) := by
+theorem LevelLane.left {scope : ScopeOccurrenceId} (formed : WellFormed program s) (lane : LevelLane program s)
+    (present : scope ∈ scopeIds s) : LevelLane program (s.leaveScope le scope) := by
   have left := Laws.State.leaveScope_left (le := le) formed present
-  exact lane.shrink formed after (fun entry inside => ((left.scopes entry).mp inside).1)
+  exact lane.shrink (fun entry inside => ((left.scopes entry).mp inside).1)
+    (fun entry inside o member owned => (left.occurrences o).mpr ⟨member, fun within =>
+      have ⟨old, outside⟩ := (left.scopes entry).mp inside
+      outside (.parent entry o.scope scope old (formed.ownedBelow entry old o member owned) within)⟩)
     (fun o inside => ((left.occurrences o).mp inside).1) left.slots.bodies
     (fun token inside => ((left.tokens token).mp inside).1) fun _ inside => left.signals ▸ inside
 
 /-- Clearing a standing scope occurrence keeps the lane. -/
 theorem LevelLane.cleared {scope : ScopeOccurrenceId} {keep : List OccurrenceId} (formed : WellFormed program s)
-    (after : WellFormed program (s.clearInside le scope keep)) (lane : LevelLane program s) (present : scope ∈ scopeIds s) :
-    LevelLane program (s.clearInside le scope keep) := by
+    (lane : LevelLane program s) (present : scope ∈ scopeIds s) : LevelLane program (s.clearInside le scope keep) := by
   have cleared := Laws.State.clearInside_cleared (le := le) formed present keep
-  exact lane.shrink formed after (fun entry inside => ((cleared.scopes entry).mp inside).1)
+  exact lane.shrink (fun entry inside => ((cleared.scopes entry).mp inside).1)
+    (fun entry inside o member owned => (cleared.occurrences o).mpr ⟨member, .inl fun within =>
+      have ⟨old, outside⟩ := (cleared.scopes entry).mp inside
+      have link := formed.ownedBelow entry old o member owned
+      outside ⟨.parent entry o.scope scope old link within, fun same =>
+        Laws.State.parent_not_within formed old link (same ▸ within)⟩⟩)
     (fun o inside => ((cleared.occurrences o).mp inside).1) cleared.slots.bodies
     (fun token inside => ((cleared.tokens token).mp inside).1) fun _ inside => cleared.signals ▸ inside
 
@@ -43,7 +50,11 @@ theorem LevelLane.disarmed (formed : WellFormed program s) (lane : LevelLane pro
     LevelLane program (s.disarm host) := by
   have after := Laws.State.disarm_wellFormed formed host
   have within := fun o (inside : o ∈ (s.disarm host).occurrences) => (Laws.State.disarm_occurrences s host).subset inside
-  refine lane.shrink formed after ?_ within ?_ ?_ ?_ <;> rw [Laws.State.disarm_def] <;> exact fun _ inside => inside
+  refine lane.shrink ?_ (fun entry inside o member owned => ?_) within ?_ ?_ ?_
+  case refine_2 =>
+    obtain ⟨own, stands, id, -⟩ := after.owned.scopeOwners entry inside o.id owned
+    exact Laws.State.nodup_map_eq formed.distinct.occurrences (within own stands) member id ▸ stands
+  all_goals rw [Laws.State.disarm_def]; exact fun _ inside => inside
 
 /-- Dropping a record that owns no scope occurrence keeps the lane. -/
 theorem LevelLane.withoutRecord (lane : LevelLane program s) (id : OccurrenceId)
@@ -64,6 +75,63 @@ theorem LevelLane.withoutRecord (lane : LevelLane program s) (id : OccurrenceId)
   rw [Std.ExtTreeMap.getElem?_erase, ite_eq_right fun (equal : compare id o.id = .eq) =>
     other (Std.LawfulEqCmp.eq_of_compare equal).symm]
   exact member
+
+/-- A change of nothing the lane reads keeps it. -/
+theorem LevelLane.requeued (lane : LevelLane program s) (scopes : t.scopeMap = s.scopeMap)
+    (occurrences : t.occurrenceMap = s.occurrenceMap) (slots : t.slots = s.slots)
+    (tokens : Laws.State.allQueuedTokens t = Laws.State.allQueuedTokens s)
+    (signals : Laws.State.allSignals t = Laws.State.allSignals s) : LevelLane program t := by
+  have scopes := Laws.State.scopes_congr scopes
+  have occurrences := Laws.State.occurrences_congr occurrences
+  exact lane.shrink (fun _ inside => scopes ▸ inside) (fun _ _ _ member _ => occurrences ▸ member)
+    (fun _ inside => occurrences ▸ inside) (fun _ inside => slots ▸ inside) (fun _ inside => tokens ▸ inside)
+    fun _ inside => signals ▸ inside
+
+/-- **Removing an occurrence** keeps the lane: it leaves the scope occurrences it owns, then drops its record. -/
+theorem LevelLane.removed (formed : WellFormed program s) (lane : LevelLane program s) (id : OccurrenceId) :
+    LevelLane program (s.removeOccurrence le id) :=
+  Laws.State.removeOccurrence_kept (le := le) (P := LevelLane program) formed
+    (fun _ entry formed member _ kept => kept.left formed (List.mem_map.mpr ⟨entry, member, rfl⟩))
+    (fun _ _ aligned kept => by
+      obtain ⟨_, perm, rfl⟩ := aligned
+      exact kept.requeued rfl rfl rfl rfl rfl)
+    (fun _ keyed unowned kept => kept.withoutRecord id keyed unowned) lane
+
+/-- **Cancelling an occurrence** keeps the lane: its items withdrawn, its record removed and its end journalled. -/
+theorem LevelLane.cancelled (formed : WellFormed program s) (lane : LevelLane program s) (id : OccurrenceId) :
+    LevelLane program (s.cancelOccurrence le id) := by
+  cases found : s.occurrence? id with
+  | none => rw [Laws.State.cancelOccurrence_absent found]; exact lane
+  | some occurrence =>
+    obtain ⟨ended, cancelled, cancels⟩ := Laws.State.cancelOccurrence_some (le := le) found
+    rw [cancels]
+    have closed := Laws.State.closeOwnItems_wellFormed formed id
+    have disarmed := Laws.State.disarm_wellFormed closed id
+    have withdrawn := (Laws.State.withdrawAll (((s.closeOwnItems id).disarm id).scopes.filter (·.occurrence == some id)) _
+      disarmed).1
+    rw [← Laws.State.withdrawOccurrence_eq formed.owners] at withdrawn
+    have closedLane : LevelLane program (s.closeOwnItems id) := by
+      rw [Laws.State.closeOwnItems_def]; exact lane.requeued rfl rfl rfl rfl rfl
+    have disarmedLane := closedLane.disarmed closed id
+    have kept : LevelLane program (s.withdrawOccurrence id) := by
+      rw [Laws.State.withdrawOccurrence_eq formed.owners]
+      have all : ∀ (scopes : List ScopeOccurrence) (u : State), LevelLane program u →
+          LevelLane program (scopes.foldl (fun t entry => t.withdrawInside entry.id) u) := by
+        intro scopes
+        induction scopes with
+        | nil => exact fun _ kept => kept
+        | cons entry rest next =>
+          exact fun u kept => next _ (by dsimp only; rw [Laws.State.withdrawInside_eq]; exact kept.requeued rfl rfl rfl rfl rfl)
+      exact all _ _ disarmedLane
+    exact (kept.removed withdrawn id).requeued rfl rfl rfl rfl rfl
+
+/-- A change of the variable sets alone keeps the lane. -/
+theorem LevelLane.sameBut (formed : WellFormed program s) (lane : LevelLane program s)
+    (same : Laws.State.SameButVariables s t) : LevelLane program t :=
+  lane.within formed (Laws.State.scopes_congr same.scopeMap)
+    (fun _ inside _ => Laws.State.occurrences_congr same.occurrenceMap ▸ inside)
+    (fun _ inside => .inl (Laws.State.occurrences_congr same.occurrenceMap ▸ inside)) (fun _ inside => .inl (same.slots ▸ inside))
+    (fun _ inside => .inl (same.tokens ▸ inside)) fun _ inside => .inl (same.signals ▸ inside)
 
 /-! ## Entering -/
 
