@@ -107,7 +107,7 @@ theorem workOps_alongside {program : Program} (side : FrameAlongside program rel
     ⟨ops.completeBegun s occurrence leave writes rule holds.1 member begun unnamed, side.signal holds.2 _ (unplacing := Laws.Step.placing_complete unnamed)⟩
   housed s occurrence holds member := ops.housed s occurrence holds.1 member
   recordWrites s facts holds := ⟨ops.recordWrites s facts holds.1, side.recordWrites facts holds.2⟩
-  hold s held holds member begun := ⟨ops.hold s held holds.1 member begun, side.hold holds.2 held⟩
+  hold s held holds member begun := ⟨ops.hold s held holds.1 member begun, side.hold holds.1 holds.2 member begun⟩
   bind s locals occurrence holds member :=
     ⟨ops.bind s locals occurrence holds.1 member, by rw [Laws.State.bindLocals_eq]; exact side.frame s _ .same holds.2⟩
   enter s element locals occurrence holds member begun named unscoped unowned :=
@@ -270,7 +270,7 @@ theorem multiInstanceOps_alongside {program : Program} (side : Alongside program
   recordWrites s facts holds :=
     have recorded := ops.recordWrites s facts holds.1
     ⟨⟨recorded.1, side.recordWrites facts holds.2⟩, recorded.2⟩
-  hold s held holds member begun := ⟨ops.hold s held holds.1 member begun, side.hold holds.2 held⟩
+  hold s held holds member begun := ⟨ops.hold s held holds.1 member begun, side.hold holds.1 holds.2 member begun⟩
   stage s element scope body dueMs priority holds stands unslotted settled looping anchored :=
     have staged := ops.stage s element scope body dueMs priority holds.1 stands unslotted settled looping
       (anchored.mono fun _ held => held.1)
@@ -334,7 +334,7 @@ theorem scopesOps_alongside {program : Program} (side : FrameAlongside program r
     (ops : Laws.Scopes.ScopesOps program (WellFormed program)) :
     Laws.Scopes.ScopesOps program fun s => WellFormed program s ∧ rel s where
   recordWrites s facts holds := ⟨ops.recordWrites s facts holds.1, side.recordWrites facts holds.2⟩
-  hold s held holds member begun := ⟨ops.hold s held holds.1 member begun, side.hold holds.2 held⟩
+  hold s held holds member begun := ⟨ops.hold s held holds.1 member begun, side.hold holds.1 holds.2 member begun⟩
   cancel s id holds := ⟨ops.cancel s id holds.1, side.signal holds.2 _⟩
   owner s scope occurrence holds member owned link := ops.owner s scope occurrence holds.1 member owned link
   complete s occurrence leave writes rule holds member begun unnamed :=

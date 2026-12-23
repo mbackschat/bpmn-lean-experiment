@@ -151,9 +151,11 @@ theorem begin_heldBegun {s : State} (keyed : OccurrencesKeyed s.occurrenceMap) (
 /-- **A reservation** (`State.reserve`) in a scope occurrence that stands: its key was never issued, while every held
 key was. -/
 theorem reserve_heldBegun {s : State} (formed : WellFormed program s) (held : HeldBegun s) (element : ElementId)
-    {scope : ScopeOccurrenceId} (stands : scope ∈ standingKeys s) : HeldBegun (s.reserve element scope).1 := by
-  have reserves := reserve_reserves s element scope
-  have slots := reserve_slots s element scope
+    {scope : ScopeOccurrenceId} (stands : scope ∈ standingKeys s) (role : ActivationRole := .element)
+    (continuation : Continuation := .flow) (released : Option FlowSource := none) :
+    HeldBegun (s.reserve element scope role continuation released).1 := by
+  have reserves := reserve_reserves s element scope role continuation released
+  have slots := reserves.slots
   refine held.frame (fun _ member => slots ▸ member) fun occurrence present => ?_
   rcases reserves.mem_occurrences present with old | made
   · exact .inr (.inl ⟨occurrence, old, rfl, rfl⟩)

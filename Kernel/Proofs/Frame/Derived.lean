@@ -39,7 +39,7 @@ def Clause.parts : Clause → List Part
   | .outboxes => [.outboxes] | .pending => [.queuedSignals, .batchSignals, .compensation] | .instances => [.instances]
   | .unbegun => [.queuedTokens, .batchTokens] | .parked => [.parkedMap] | .placings => [.queuedSignals, .batchSignals]
   | .idle => [.busyCount, .idled] | .parkedStep => [.parkedMap, .parkedBy]
-  | .reachStep => [.reachIn, .occurrenceMap, .reporting, .compensation]
+  | .reachStep => [.reachIn, .occurrenceMap, .reporting, .compensation] | .held => [.heldMap]
 
 /-- A clause holds between states that agree on its parts. -/
 theorem Clause.holds_of_agree {s t : State} : ∀ c : Clause, (∀ p ∈ c.parts, p.Agree s t) → c.Holds s t := by
@@ -66,6 +66,7 @@ theorem Clause.holds_of_agree {s t : State} : ∀ c : Clause, (∀ p ∈ c.parts
   case idle => exact .same a.1 a.2
   case parkedStep => exact .same a.1 a.2
   case reachStep => exact .same a.1 a.2.1 a.2.2.1 (by rw [a.2.2.2])
+  case held => exact fun _ inside => .inl (by rwa [FeatureSlots.held, a] at inside)
   all_goals first | exact a | skip
 
 /-- `t` agrees with `s` on every clause of `reads`. -/
@@ -90,14 +91,14 @@ theorem Transfers.unmoved {reads : List Clause} {rel : State → Prop} {s t : St
 /-- Closes a clause an operation's equation leaves untouched, by its relation's reflexive form. -/
 syntax "keeps_rfl" : tactic
 macro_rules
-  | `(tactic| keeps_rfl) => `(tactic| first | exact rfl | exact fun _ held => held | exact fun _ _ held => held | exact fun _ held _ => held | exact .same rfl rfl | exact .same rfl rfl rfl)
+  | `(tactic| keeps_rfl) => `(tactic| first | exact rfl | exact fun _ held => held | exact fun _ _ held => held | exact fun _ held _ => held | exact .same rfl rfl | exact .same rfl rfl rfl | exact fun _ inside => .inl inside)
 
 /-- Every clause, for `Clause.written`; a clause missing here fails `Clause.mem_all`. -/
 def Clause.all : List Clause :=
   [.scopeMap, .scopeOrdinals, .occurrences, .occurrenceOrdinals, .itemOrdinals, .table, .nextOrder, .activations,
     .journal, .transitions, .issuing, .started, .ended, .instanceId, .multiInstances, .compensation, .begins, .triggers,
     .resumes, .deferred, .queuedSignals, .queuedTokens, .outboxes, .pending, .instances, .unbegun, .parked, .placings,
-    .idle, .parkedStep, .reachStep]
+    .idle, .parkedStep, .reachStep, .held]
 
 theorem Clause.mem_all : ∀ c : Clause, c ∈ Clause.all := by
   intro c; cases c <;> simp [Clause.all]
@@ -106,7 +107,7 @@ theorem Clause.mem_all : ∀ c : Clause, c ∈ Clause.all := by
 index's report), which an operation writing one of its parts may still keep. -/
 def Clause.relational : Clause → Bool
   | .table | .started | .ended | .occurrences | .multiInstances | .begins | .triggers | .resumes | .deferred | .pending
-  | .unbegun | .parked | .placings | .idle | .parkedStep | .reachStep => true
+  | .unbegun | .parked | .placings | .idle | .parkedStep | .reachStep | .held => true
   | _ => false
 
 /-- The clauses a change writing the parts `writes` may write: those over a written part, but the relational ones of

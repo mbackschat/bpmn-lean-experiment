@@ -113,7 +113,7 @@ inductive Clause where
   | scopeMap | scopeOrdinals | occurrences | occurrenceOrdinals | itemOrdinals | table | nextOrder | activations
   | journal | transitions | issuing | started | ended | instanceId | multiInstances | compensation | begins | triggers
   | resumes | deferred | queuedSignals | queuedTokens | outboxes | pending | instances | unbegun | parked | placings
-  | idle | parkedStep | reachStep
+  | idle | parkedStep | reachStep | held
   deriving DecidableEq
 
 /-- What `t` keeps of `s` under one clause: the draft's start and end facts (not its Ready list, which `State.hold`
@@ -121,7 +121,7 @@ writes), the queued begins in queue order (`Laws.Step.beginsOf`, `Laws.Step.defe
 (`Laws.Step.triggersOf`) and the queued compensations' resumes (`Laws.Step.resumesOf`) as equalities; no reservation
 pending (`Laws.Step.OccurPending`), queued token but a deferred begin, join wait or queued signal that places work
 (`Laws.Step.placing`) that `s` lacks; the issue table growing, and the busy index, the parked arrivals and the reach
-index changed only as their writers report. -/
+index changed only as their writers report; and no held entry that `s` lacks but one whose occurrence is begun. -/
 def Clause.Holds : Clause → State → State → Prop
   | .scopeMap, s, t => t.scopeMap = s.scopeMap
   | .scopeOrdinals, s, t => t.scopeOrdinals = s.scopeOrdinals
@@ -156,6 +156,8 @@ def Clause.Holds : Clause → State → State → Prop
   | .idle, s, t => Laws.State.IdleStep s t
   | .parkedStep, s, t => Laws.State.ParkedStep s t
   | .reachStep, s, t => Laws.State.ReachStep s t
+  | .held, s, t => ∀ entry ∈ t.slots.held, entry ∈ s.slots.held ∨
+      ∀ occurrence ∈ s.occurrences, occurrence.id = entry.occurrence → occurrence.begun = true
 
 /-- `t` agrees with `s` on everything a property carried beside `WellFormed` may read: every `Clause`. -/
 def Unmoved (s t : State) : Prop := ∀ c : Clause, c.Holds s t
@@ -233,7 +235,10 @@ theorem Unmoved.same {s t : State} (scopeMap : t.scopeMap = s.scopeMap := by exa
     (placings : ∀ signal ∈ Laws.State.allSignals t, Laws.Step.placing signal = true → signal ∈ Laws.State.allSignals s :=
       by exact fun _ held _ => held) (idle : Laws.State.IdleStep s t := by exact .same rfl rfl)
     (parkedStep : Laws.State.ParkedStep s t := by exact .same rfl rfl)
-    (reachStep : Laws.State.ReachStep s t := by exact .same rfl rfl rfl) : Unmoved s t
+    (reachStep : Laws.State.ReachStep s t := by exact .same rfl rfl rfl)
+    (held : ∀ entry ∈ t.slots.held, entry ∈ s.slots.held ∨
+      ∀ occurrence ∈ s.occurrences, occurrence.id = entry.occurrence → occurrence.begun = true := by exact fun _ inside => .inl inside) :
+    Unmoved s t
   | .scopeMap => scopeMap | .scopeOrdinals => scopeOrdinals | .occurrences => occurrences
   | .occurrenceOrdinals => occurrenceOrdinals | .itemOrdinals => itemOrdinals | .table => table | .nextOrder => nextOrder
   | .activations => activations | .journal => journal | .transitions => transitions | .issuing => issuing
@@ -241,7 +246,7 @@ theorem Unmoved.same {s t : State} (scopeMap : t.scopeMap = s.scopeMap := by exa
   | .compensation => compensation | .begins => begins | .triggers => triggers | .resumes => resumes
   | .deferred => deferred | .queuedSignals => queuedSignals | .queuedTokens => queuedTokens | .outboxes => outboxes
   | .pending => pending | .instances => instances | .unbegun => unbegun | .parked => parked | .placings => placings
-  | .idle => idle | .parkedStep => parkedStep | .reachStep => reachStep
+  | .idle => idle | .parkedStep => parkedStep | .reachStep => reachStep | .held => held
 
 theorem Unmoved.scopes {s t : State} (moved : Unmoved s t) : t.scopes = s.scopes := Laws.State.scopes_congr moved.scopeMap
 
@@ -532,19 +537,35 @@ theorem FrameAlongside.withdrawInside {rel : State → Prop} {program : Program}
   exact side.frame s _ (.same (idle := .unmark (marked := []) (by rw [Laws.State.busyMark_nil] <;> rfl) rfl fun _ inside => inside)
     (reachStep := .shift [] _ (by simp only [Laws.State.reachMark_nil] <;> rfl) rfl rfl)) kept
 
+/-- A held entry of fewer was held. -/
+theorem held_filter {s t : State} {keep : OccurrenceId → HeldEntry → Bool} (fewer : t.slots.heldMap = s.slots.heldMap.filter keep) :
+    ∀ entry ∈ t.slots.held, entry ∈ s.slots.held := fun entry inside => by
+  obtain ⟨v, found, same⟩ := Option.map_eq_some_iff.mp (Laws.State.mem_heldList.mp inside)
+  rw [fewer, Std.ExtTreeMap.getElem?_filter'] at found
+  exact Laws.State.mem_heldList.mpr (by rw [(Option.filter_eq_some_iff.mp found).1, Option.map_some, same])
+
 /-- Withdrawing the held entries inside a scope occurrence moves nothing `rel` reads. -/
 theorem FrameAlongside.withdrawHeld {rel : State → Prop} {program : Program} (side : FrameAlongside program rel) {s : State}
     (kept : rel s) (scope : ScopeOccurrenceId) : rel (s.withdrawHeld scope) := by
   rw [Laws.State.withdrawHeld_eq]
   exact side.frame s _ (.same (idle := .unmark (marked := []) (by rw [Laws.State.busyMark_nil] <;> rfl) rfl fun _ inside => inside)
-    (reachStep := .shift [] _ (by simp only [Laws.State.reachMark_nil] <;> rfl) rfl rfl)) kept
+    (reachStep := .shift [] _ (by simp only [Laws.State.reachMark_nil] <;> rfl) rfl rfl)
+    (held := fun entry inside => .inl (held_filter rfl entry inside))) kept
 
 /-- Taking a released occurrence's held entry off moves nothing `rel` reads. -/
 theorem FrameAlongside.takeHeld {rel : State → Prop} {program : Program} (side : FrameAlongside program rel) {s : State}
     (kept : rel s) (id : OccurrenceId) : rel (s.takeHeld id) := by
   rw [Laws.State.takeHeld_def, Laws.State.dropHeld_eq]
   exact side.frame s _ (.same (idle := .unmark (marked := []) (by rw [Laws.State.busyMark_nil] <;> rfl) rfl fun _ inside => inside)
-    (reachStep := .shift [] _ (by simp only [Laws.State.reachMark_nil] <;> rfl) rfl rfl)) kept
+    (reachStep := .shift [] _ (by simp only [Laws.State.reachMark_nil] <;> rfl) rfl rfl)
+    (held := fun entry inside => .inl (held_filter rfl entry inside))) kept
+
+/-- Rewriting a held entry's start values moves nothing `rel` reads. -/
+theorem FrameAlongside.holdWrites {rel : State → Prop} {program : Program} (side : FrameAlongside program rel) {s : State}
+    (kept : rel s) (id : OccurrenceId) (writes : List (String × Value)) : rel (s.holdWrites id writes) := by
+  have held := Laws.State.holdWrites_held s id writes
+  rw [Laws.State.holdWrites_eq] at held ⊢
+  exact side.frame s _ (.same (held := fun _ inside => .inl (held ▸ inside))) kept
 
 /-- Recording an activation moves nothing `rel` reads. -/
 theorem FrameAlongside.recordActivation {rel : State → Prop} {program : Program} (side : FrameAlongside program rel) {s : State}
@@ -637,11 +658,20 @@ section Items
 
 variable {rel : State → Prop}
 
-/-- Holding an occurrence moves nothing `rel` reads. -/
-theorem FrameAlongside.hold {program : Program} (side : FrameAlongside program rel) {s : State} (kept : rel s) (held : Occurrence) :
-    rel (s.hold held) := by
+/-- Holding a begun occurrence moves nothing `rel` reads. -/
+theorem FrameAlongside.hold {program : Program} (side : FrameAlongside program rel) {s : State} (formed : WellFormed program s)
+    (kept : rel s) {held : Occurrence} (member : held ∈ s.occurrences) (begun : held.begun = true) : rel (s.hold held) := by
   rw [Laws.Hooks.hold_eq, Laws.State.putHeld_eq]
-  exact side.frame s _ (.same (idle := .unmark rfl rfl fun _ inside => inside) (reachStep := .shift _ _ rfl rfl rfl)) kept
+  refine side.frame s _ (.same (idle := .unmark rfl rfl fun _ inside => inside) (reachStep := .shift _ _ rfl rfl rfl)
+    (held := fun entry inside => ?_)) kept
+  have found := Laws.State.mem_heldList.mp inside
+  rw [Std.ExtTreeMap.getElem?_insert] at found
+  split at found
+  · rename_i same
+    have named := Std.LawfulEqCmp.eq_of_compare same
+    exact .inr fun occurrence present at_ => by
+      rw [Laws.State.nodup_map_eq formed.distinct.occurrences present member (at_.trans named.symm)]; exact begun
+  · exact .inl (Laws.State.mem_heldList.mpr found)
 
 /-- Taking a fresh order position grows the issue table alone (`Laws.State.issuePosition_eq`). -/
 theorem FrameAlongside.issuePosition {program : Program} (side : FrameAlongside program rel) {s : State} (kept : rel s)
