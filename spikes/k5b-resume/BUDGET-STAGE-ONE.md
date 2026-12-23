@@ -30,7 +30,9 @@ They test the two assumptions most rows rest on. If T2 needs that units offered 
 
 Critical path without the reserve: 83-241 h, through S1, S2, S3, Q3, Q2, Q13a, Q4, Q9, Q11, L5, L2, L6. More agents do not shorten it. Sums and path are calculated from the table. One obligation may move: that earlier signals leave a withdrawing fire effective is priced in Q3; if its proof needs hidden tails, it becomes its own row between Q9 and Q11, and the path grows.
 
-## Recommended first release: 40-107 h, no reserve
+## First release: 40-107 h, no reserve
+
+**Approved by the owner on 2026-12-23, with a cap of 107 agent hours and a new price for the rest afterwards.** Started 2026-12-23. Hours spent are recorded here per row when it closes.
 
 Rows Q1, S1, S2, S3, N1, N2, L1, P1, P2 and Q3, of which S1, S2, S3 and Q3 are the critical path's first 33-83 h. Q3 begins with its unmeasured part, that the relation keeps the accuracy invariant. The release ends when Q3 closes, at 107 h, or at a stop condition below, whichever comes first; then the rest is repriced from what was measured. Q4 and Q9, the other two rows that carry the risk, are not released: both need Q3, and neither has a finished comparison.
 
