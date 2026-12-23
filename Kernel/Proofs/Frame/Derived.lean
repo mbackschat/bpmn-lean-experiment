@@ -40,6 +40,7 @@ def Clause.parts : Clause → List Part
   | .unbegun => [.queuedTokens, .batchTokens] | .parked => [.parkedMap] | .placings => [.queuedSignals, .batchSignals]
   | .idle => [.busyCount, .idled] | .parkedStep => [.parkedMap, .parkedBy]
   | .reachStep => [.reachIn, .occurrenceMap, .reporting, .compensation]
+  | .variables => [.variables] | .writes => [.writes]
 
 /-- A clause holds between states that agree on its parts. -/
 theorem Clause.holds_of_agree {s t : State} : ∀ c : Clause, (∀ p ∈ c.parts, p.Agree s t) → c.Holds s t := by
@@ -97,7 +98,7 @@ def Clause.all : List Clause :=
   [.scopeMap, .scopeOrdinals, .occurrences, .occurrenceOrdinals, .itemOrdinals, .table, .nextOrder, .activations,
     .journal, .transitions, .issuing, .started, .ended, .instanceId, .multiInstances, .compensation, .begins, .triggers,
     .resumes, .deferred, .queuedSignals, .queuedTokens, .outboxes, .pending, .instances, .unbegun, .parked, .placings,
-    .idle, .parkedStep, .reachStep]
+    .idle, .parkedStep, .reachStep, .variables, .writes]
 
 theorem Clause.mem_all : ∀ c : Clause, c ∈ Clause.all := by
   intro c; cases c <;> simp [Clause.all]

@@ -113,7 +113,7 @@ inductive Clause where
   | scopeMap | scopeOrdinals | occurrences | occurrenceOrdinals | itemOrdinals | table | nextOrder | activations
   | journal | transitions | issuing | started | ended | instanceId | multiInstances | compensation | begins | triggers
   | resumes | deferred | queuedSignals | queuedTokens | outboxes | pending | instances | unbegun | parked | placings
-  | idle | parkedStep | reachStep
+  | idle | parkedStep | reachStep | variables | writes
   deriving DecidableEq
 
 /-- What `t` keeps of `s` under one clause: the draft's start and end facts (not its Ready list, which `State.hold`
@@ -156,6 +156,8 @@ def Clause.Holds : Clause → State → State → Prop
   | .idle, s, t => Laws.State.IdleStep s t
   | .parkedStep, s, t => Laws.State.ParkedStep s t
   | .reachStep, s, t => Laws.State.ReachStep s t
+  | .variables, s, t => t.variables = s.variables
+  | .writes, s, t => t.writes = s.writes
 
 /-- `t` agrees with `s` on everything a property carried beside `WellFormed` may read: every `Clause`. -/
 def Unmoved (s t : State) : Prop := ∀ c : Clause, c.Holds s t
@@ -202,6 +204,8 @@ theorem Unmoved.placings {s t : State} (moved : Unmoved s t) : ∀ signal ∈ La
 theorem Unmoved.idle {s t : State} (moved : Unmoved s t) : Laws.State.IdleStep s t := moved .idle
 theorem Unmoved.parkedStep {s t : State} (moved : Unmoved s t) : Laws.State.ParkedStep s t := moved .parkedStep
 theorem Unmoved.reachStep {s t : State} (moved : Unmoved s t) : Laws.State.ReachStep s t := moved .reachStep
+theorem Unmoved.variables {s t : State} (moved : Unmoved s t) : t.variables = s.variables := moved .variables
+theorem Unmoved.writes {s t : State} (moved : Unmoved s t) : t.writes = s.writes := moved .writes
 
 /-- `Unmoved` stating only the fields a change moves: every other field holds by definition, so a clause added to
 `Clause` is one edit here. -/
@@ -233,7 +237,8 @@ theorem Unmoved.same {s t : State} (scopeMap : t.scopeMap = s.scopeMap := by exa
     (placings : ∀ signal ∈ Laws.State.allSignals t, Laws.Step.placing signal = true → signal ∈ Laws.State.allSignals s :=
       by exact fun _ held _ => held) (idle : Laws.State.IdleStep s t := by exact .same rfl rfl)
     (parkedStep : Laws.State.ParkedStep s t := by exact .same rfl rfl)
-    (reachStep : Laws.State.ReachStep s t := by exact .same rfl rfl rfl) : Unmoved s t
+    (reachStep : Laws.State.ReachStep s t := by exact .same rfl rfl rfl)
+    (variables : t.variables = s.variables := by exact rfl) (writes : t.writes = s.writes := by exact rfl) : Unmoved s t
   | .scopeMap => scopeMap | .scopeOrdinals => scopeOrdinals | .occurrences => occurrences
   | .occurrenceOrdinals => occurrenceOrdinals | .itemOrdinals => itemOrdinals | .table => table | .nextOrder => nextOrder
   | .activations => activations | .journal => journal | .transitions => transitions | .issuing => issuing
@@ -241,7 +246,7 @@ theorem Unmoved.same {s t : State} (scopeMap : t.scopeMap = s.scopeMap := by exa
   | .compensation => compensation | .begins => begins | .triggers => triggers | .resumes => resumes
   | .deferred => deferred | .queuedSignals => queuedSignals | .queuedTokens => queuedTokens | .outboxes => outboxes
   | .pending => pending | .instances => instances | .unbegun => unbegun | .parked => parked | .placings => placings
-  | .idle => idle | .parkedStep => parkedStep | .reachStep => reachStep
+  | .idle => idle | .parkedStep => parkedStep | .reachStep => reachStep | .variables => variables | .writes => writes
 
 theorem Unmoved.scopes {s t : State} (moved : Unmoved s t) : t.scopes = s.scopes := Laws.State.scopes_congr moved.scopeMap
 
