@@ -2218,7 +2218,8 @@ theorem resumption_covers {reading : Reading} {program : Program} (resolve : Tar
 /-- A firing the law says the loop's finish disarms, `disarmedByFinish` finds. -/
 theorem disarmedByFinish_of {element : Element} {visit : Laws.Flow.Visit} (disarms : Laws.Flow.FinishDisarms element visit) :
     disarmedByFinish element (ofLaw visit) = true := by
-  obtain ⟨loops, envelope, boundary, has, inside, stands, rfl⟩ := disarms
+  obtain ⟨loops, envelope, boundary, hung⟩ := disarms
+  obtain ⟨has, inside, stands, rfl⟩ := hung
   simp only [ofLaw, disarmedByFinish, Bool.and_eq_true, Bool.not_eq_true', Option.isSome_iff_ne_none]
   exact ⟨⟨loops, stands⟩, by
     simpa only [has, Option.map_some, Option.getD_some] using List.any_eq_true.mpr ⟨boundary, inside, beq_self_eq_true boundary.id⟩⟩
@@ -2231,7 +2232,8 @@ theorem written_undisarmed {reading : Reading} {program : Program} (faithful : F
   intro disarms
   have found := disarmedByFinish_of disarms
   have listed := writeWakes_mem wakes
-  obtain ⟨_, _, boundary, _, _, _, rfl⟩ := disarms
+  obtain ⟨-, envelope, boundary, hung⟩ := disarms
+  obtain ⟨-, -, -, rfl⟩ := hung
   unfold Kernel.Admission.Flow.Concurrency.writeFanOut at free
   simp only [Option.orElse_eq_orElse, Option.orElse_eq_or, Option.or_eq_none_iff, contribution_run faithful] at free
   have own := (ite_eq_right (by
