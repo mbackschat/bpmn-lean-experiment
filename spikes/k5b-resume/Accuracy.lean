@@ -15,6 +15,7 @@ import all Kernel.State
 import all Kernel.State.Wait
 import all Kernel.State.Items
 import all Kernel.State.Tree
+import all Kernel.State.Busy
 import all Kernel.State.Variables
 import all Kernel.State.Occurrence
 import all Kernel.State.Removal
@@ -1415,6 +1416,230 @@ theorem opensItem_blind (host : Occurrence) (opened : Option ScopeOccurrenceId) 
     opensItem host opened { item with kind } = opensItem host opened item := by
   unfold opensItem OpenItem.attachedTo; rfl
 
+/-! ## Entering, leaving and opening: what stands above an item's home is what it reads -/
+
+/-- `t` holds every scope occurrence on the way up from `scope` as `s` does, its variables included. -/
+def Above (s t : State) (scope : ScopeOccurrenceId) : Prop :=
+  ∀ over, Within s scope over → t.scopeOf? over = s.scopeOf? over ∧ t.variables[over]? = s.variables[over]?
+
+/-- The walk up needs no more steps than the key is long. -/
+theorem climbs_enough (s : State) (owner : ScopeOccurrenceId) : ∀ (n m : Nat) (scope : ScopeOccurrenceId),
+    scope.segments.length < n → scope.segments.length < m → s.climbsTo owner n scope = s.climbsTo owner m scope
+  | 0, _, _, short, _ => absurd short (Nat.not_lt_zero _)
+  | _ + 1, 0, _, _, short => absurd short (Nat.not_lt_zero _)
+  | n + 1, m + 1, scope, one, two => by
+    rw [climbsTo_succ, climbsTo_succ]
+    split
+    · rfl
+    · split
+      · rfl
+      · split
+        · rename_i parent link
+          obtain ⟨entry, found, up⟩ := Option.bind_eq_some_iff.mp link
+          have named := (scopeOf?_some found).2
+          obtain ⟨_, same⟩ := ScopeOccurrenceId.parent?_eq_some.mp (by simpa only [ScopeOccurrence.parent] using up)
+          have long : scope.segments.length = parent.segments.length + 1 := by rw [← named, same]; simp
+          exact climbs_enough s owner n m parent (by omega) (by omega)
+        · rfl
+
+theorem Above.subtree {scope : ScopeOccurrenceId} (above : Above s t scope) (formedS : WellFormed program s)
+    (formedT : WellFormed program t) (inS : scope ∈ scopeIds s) (inT : scope ∈ scopeIds t) (owner : ScopeOccurrenceId) :
+    t.inSubtree owner scope = s.inSubtree owner scope := by
+  have go : ∀ fuel current, Within s scope current → t.climbsTo owner fuel current = s.climbsTo owner fuel current := by
+    intro fuel
+    induction fuel with
+    | zero => intro _ _; rw [climbsTo_zero, climbsTo_zero]
+    | succ fuel ih =>
+      intro current within
+      have same := (above current within).1
+      rw [climbsTo_succ, climbsTo_succ, calledRoot_eq, calledRoot_eq, same]
+      cases link : (s.scopeOf? current).bind (·.parent) with
+      | none => rfl
+      | some parent => dsimp only; rw [ih parent (within.trans (within_parent link))]
+  have shortS := key_short formedS inS
+  have shortT := key_short formedT inT
+  rw [inSubtree_def, inSubtree_def, go _ _ (.refl _)]
+  exact climbs_enough s owner _ _ scope (by omega) (by omega)
+
+theorem Above.visible {scope : ScopeOccurrenceId} (above : Above s t scope) (reading : Program) :
+    t.visible reading scope = s.visible reading scope := by
+  obtain ⟨later, laterStart, laterZero, laterNone, laterStep⟩ := visible_go t reading
+  obtain ⟨earlier, earlierStart, earlierZero, earlierNone, earlierStep⟩ := visible_go s reading
+  have go : ∀ fuel current, Within s scope current → later fuel (some current) = earlier fuel (some current) := by
+    intro fuel
+    induction fuel with
+    | zero => intro _ _; rw [laterZero, earlierZero]
+    | succ fuel ih =>
+      intro current within
+      obtain ⟨same, own⟩ := above current within
+      have shows : t.shows reading current = s.shows reading current := by funext name; simp only [shows_eq, same]
+      rw [laterStep, earlierStep]
+      simp only [ownVariables_eq, Std.ExtTreeMap.getD_eq_getD_getElem?, calledRoot_eq]
+      rw [shows, own, same]
+      cases link : (s.scopeOf? current).bind (·.parent) with
+      | none => cases fuel <;> simp [laterZero, earlierZero, laterNone, earlierNone]
+      | some parent => rw [ih parent (within.trans (within_parent link))]
+  rw [laterStart, earlierStart]
+  exact go _ _ (.refl _)
+
+/-- What lies above a standing scope occurrence stands. -/
+theorem over_stands {inner outer : ScopeOccurrenceId} (within : Within s inner outer) (formed : WellFormed program s)
+    (present : inner ∈ scopeIds s) : outer ∈ scopeIds s := by
+  obtain ⟨n, depth, -⟩ := depth_of formed present
+  obtain ⟨m, up⟩ := Within.depthUp formed within depth
+  exact Depth.present formed up
+
+/-- **Entering, leaving and opening in the lane.** A change that logs no write keeps the invariant where each open item either
+stood before with the same home, under the same scope occurrences, or awaits the running begin's evaluation. -/
+theorem Upkept.moved {ctx : Ctx} {awaits : OpenItem → Prop} {doomed : State → OpenItem → Prop} (kept : Upkept ctx awaits doomed s)
+    (formedS : WellFormed ctx.program s) (formedT : WellFormed ctx.program t) (writes : t.writes = s.writes)
+    (drafted : t.draft.offered = s.draft.offered) (clock : t.logicalTimeMs = s.logicalTimeMs)
+    (still : ∀ item, doomed s item → doomed t item)
+    (items : ∀ item ∈ itemList t.openItems, awaits item ∨
+      item ∈ itemList s.openItems ∧ homeScope t item = homeScope s item ∧ Above s t (homeScope s item)) :
+    Upkept ctx awaits doomed t := by
+  obtain ⟨bound, each⟩ := kept
+  refine ⟨by rw [writes, drafted]; exact bound, fun item inside trigger condition => ?_⟩
+  rcases items item inside with awaited | ⟨old, home, above⟩
+  · exact .inr (.inr (.inl awaited))
+  have inT : homeScope s item ∈ scopeIds t := home ▸ home_stands formedT inside
+  rcases each item old trigger condition with (other | ⟨detail, value, has, last, reads⟩) | ⟨write, waits, to⟩ | awaited | doom
+  · exact .inl (.inl other)
+  · refine .inl (.inr ⟨detail, value, has, last, ?_⟩)
+    rw [← reads, home]
+    unfold predicateHolds State.evalContext
+    rw [above.visible, clock]
+  · refine .inr (.inl ⟨write, by rw [writes, drafted]; exact waits, ?_⟩)
+    unfold offer at to ⊢
+    rw [home, above.subtree formedS formedT (home_stands formedS old) inT]
+    exact to
+  · exact .inr (.inr (.inl awaited))
+  · exact .inr (.inr (.inr (still item doom)))
+
+/-- Another occurrence owns after an entry what it owned before. -/
+theorem enterScope_owned {frame : Bool} (formed : WellFormed program s) (element : ElementId) (parent : ScopeOccurrenceId)
+    (locals : List (String × Value)) {owner : Option OccurrenceId} {other : OccurrenceId} (apart : owner ≠ some other) :
+    (s.enterScope element parent locals owner frame).1.ownedBy other = s.ownedBy other := by
+  have absent : s.scopeMap[parent.child element (.fresh s.issuing s.issueNext)]? = none := by
+    cases found : s.scopeMap[parent.child element (.fresh s.issuing s.issueNext)]? with
+    | none => rfl
+    | some entry =>
+      have key := formed.distinct.scopesKeyed _ _ found
+      have member : entry ∈ s.scopes := by rw [scopes_eq]; exact mem_scopeList.mpr ⟨_, found⟩
+      exact absurd (key ▸ formed.issued.scopes entry member) (entered_unissued parent element formed.issuer.next)
+  rw [ownedBy_def, ownedBy_def, enterScope_eq]
+  dsimp only
+  have none_ : ownerIn s.scopeMap (parent.child element (.fresh s.issuing s.issueNext)) = none := by
+    unfold ownerIn; rw [absent]; rfl
+  rw [none_, ownersDrop_none]
+  have index : (ownersPut s.owners (parent.child element (.fresh s.issuing s.issueNext)) owner).getD other ∅ = s.owners.getD other ∅ := by
+    cases owner with
+    | none => rw [ownersPut_none]
+    | some id =>
+      rw [ownersPut_some]
+      rw [Std.ExtTreeMap.getD_insert]
+      exact ite_eq_right fun same => apart (congrArg some (Std.LawfulEqCmp.eq_of_compare same))
+  unfold ownedIn
+  rw [index]
+  congr 1
+  funext key
+  rw [Std.ExtTreeMap.getElem?_insert]
+  split
+  · rename_i same
+    rw [← Std.LawfulEqCmp.eq_of_compare same, absent]
+    simp [Option.filter, apart]
+  · rfl
+
+/-- **Entering a scope occurrence in the lane**: the items whose home the entry changes hang on its owner, or are its own, and
+those the begin that enters it evaluates itself. -/
+theorem Upkept.entered {ctx : Ctx} {awaits : OpenItem → Prop} {doomed : State → OpenItem → Prop} {frame : Bool}
+    (kept : Upkept ctx awaits doomed s) (formed : WellFormed ctx.program s) (element : ElementId) {parent : ScopeOccurrenceId}
+    (locals : List (String × Value)) {owner : Option OccurrenceId}
+    (formedT : WellFormed ctx.program (s.enterScope element parent locals owner frame).1)
+    (own : ∀ item ∈ itemList s.openItems, owner = some (homeOwner item) → awaits item)
+    (still : ∀ item, doomed s item → doomed (s.enterScope element parent locals owner frame).1 item) :
+    Upkept ctx awaits doomed (s.enterScope element parent locals owner frame).1 := by
+  refine kept.moved formed formedT (by rw [enterScope_eq]) (by rw [enterScope_eq]) (by rw [enterScope_eq]) still fun item inside => ?_
+  have old : item ∈ itemList s.openItems := by rw [enterScope_eq] at inside; exact inside
+  by_cases owns : owner = some (homeOwner item)
+  · exact .inl (own item old owns)
+  refine .inr ⟨old, ?_, fun over within => ?_⟩
+  · unfold homeScope State.ownScope State.localScope?
+    rw [enterScope_owned formed element parent locals owns]
+  · have overIn : over ∈ scopeIds s := over_stands within formed (home_stands formed old)
+    have apart : parent.child element (.fresh s.issuing s.issueNext) ≠ over := fun same => by
+      obtain ⟨entry, member, named⟩ := List.mem_map.mp overIn
+      exact entered_unissued parent element formed.issuer.next (same ▸ named ▸ formed.issued.scopes entry member)
+    rw [enterScope_eq]
+    constructor
+    · rw [scopeOf?_def, scopeOf?_def]
+      dsimp only
+      rw [Std.ExtTreeMap.getElem?_insert, ite_eq_right fun same => apart (Std.LawfulEqCmp.eq_of_compare same)]
+    · dsimp only
+      rw [Std.ExtTreeMap.getElem?_insert]
+      exact ite_eq_right fun same => apart (Std.LawfulEqCmp.eq_of_compare same)
+
+theorem find_sublist {α : Type} {p : α → Bool} {a : α} : ∀ {less all : List α}, less.Sublist all → all.Nodup →
+    all.find? p = some a → a ∈ less → less.find? p = some a
+  | _, _, .slnil, _, found, _ => by cases found
+  | _, _, .cons b sub, apart, found, inside => by
+    obtain ⟨fresh, apart⟩ := List.nodup_cons.mp apart
+    rw [List.find?_cons] at found
+    split at found
+    · cases found; exact absurd (sub.subset inside) fresh
+    · exact find_sublist sub apart found inside
+  | _, _, .cons_cons b sub, apart, found, inside => by
+    obtain ⟨_, apart⟩ := List.nodup_cons.mp apart
+    rw [List.find?_cons] at found ⊢
+    split at found
+    · exact found
+    · rename_i miss
+      refine find_sublist sub apart found ((List.mem_cons.mp inside).resolve_left fun same => ?_)
+      have := List.find?_some found
+      rw [same, miss] at this; cases this
+
+/-- **Leaving a scope occurrence in the lane**: every item that stays keeps its home, which lies outside what is left. The host
+that owns what is left holds no item by then: its removal requires it (`removeOccurrence_wellFormed`'s `free`). -/
+theorem Upkept.leaves {ctx : Ctx} {awaits : OpenItem → Prop} {doomed : State → OpenItem → Prop} {scope : ScopeOccurrenceId}
+    (kept : Upkept ctx awaits doomed s) (formed : WellFormed ctx.program s) (formedT : WellFormed ctx.program t)
+    (left : Left s t scope) (fewer : t.scopes.Sublist s.scopes) (writes : t.writes = s.writes) (drafted : t.draft.offered = s.draft.offered)
+    (clock : t.logicalTimeMs = s.logicalTimeMs) (still : ∀ item, doomed s item → doomed t item)
+    (clear : ∀ item ∈ itemList s.openItems, ¬ Within s item.scope scope → ¬ Within s (homeScope s item) scope) :
+    Upkept ctx awaits doomed t := by
+  refine kept.moved formed formedT writes drafted clock still fun item inside => .inr ?_
+  obtain ⟨old, outside⟩ := (left.items item).mp inside
+  have away := clear item old outside
+  refine ⟨old, ?_, fun over within => ?_⟩
+  · unfold homeScope State.ownScope
+    congr 1
+    have ownsS := ownedBy_eq formed.owners (homeOwner item)
+    have ownsT := ownedBy_eq formedT.owners (homeOwner item)
+    unfold State.localScope?
+    have less : (t.ownedBy (homeOwner item)).Sublist (s.ownedBy (homeOwner item)) := by
+      rw [ownsS, ownsT]; exact fewer.filter _
+    cases found : (s.ownedBy (homeOwner item)).find? (·.calledInstance.isNone) with
+    | none =>
+      have none_ : (t.ownedBy (homeOwner item)).find? (·.calledInstance.isNone) = none :=
+        List.find?_eq_none.mpr fun entry member => List.find?_eq_none.mp found entry (less.subset member)
+      rw [none_]
+    | some entry =>
+      have home : homeScope s item = entry.id := by
+        unfold homeScope State.ownScope State.localScope?; rw [found]; rfl
+      obtain ⟨member, owner⟩ := mem_ownedBy (List.mem_of_find?_eq_some found)
+      have stays : entry ∈ t.ownedBy (homeOwner item) := by
+        rw [ownsT, List.mem_filter]
+        exact ⟨(left.scopes entry).mpr ⟨member, home ▸ away⟩, by simp [owner]⟩
+      have apart : (s.ownedBy (homeOwner item)).Nodup := by
+        rw [ownsS]; exact ((List.pairwise_map.mp formed.distinct.scopes).imp fun differ same => differ (congrArg _ same)).filter _
+      rw [find_sublist less apart found stays]
+  · have outer : ¬ Within s over scope := fun below => away (within.trans below)
+    have overIn := over_stands within formed (home_stands formed old)
+    obtain ⟨entry, member, rfl⟩ := List.mem_map.mp overIn
+    refine ⟨?_, Option.ext fun entries => ?_⟩
+    · rw [find?_record formed.distinct.scopesKeyed member,
+        find?_record formedT.distinct.scopesKeyed ((left.scopes entry).mpr ⟨member, outer⟩)]
+    · rw [left.variables]; exact ⟨And.left, fun held => ⟨held, outer⟩⟩
+
 end K5bAccuracy
 
 #print axioms K5bAccuracy.offer_accurate
@@ -1435,3 +1660,6 @@ end K5bAccuracy
 #print axioms K5bAccuracy.Rekinds.offers
 #print axioms K5bAccuracy.offerBeside_settles
 #print axioms K5bAccuracy.Upkept.offers
+#print axioms K5bAccuracy.Upkept.moved
+#print axioms K5bAccuracy.Upkept.entered
+#print axioms K5bAccuracy.Upkept.leaves
