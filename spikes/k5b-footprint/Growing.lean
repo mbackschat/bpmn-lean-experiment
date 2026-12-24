@@ -29,7 +29,6 @@ open Kernel Kernel.Step Kernel.Proofs.Concurrency.Equal Kernel.Proofs.Concurrenc
 open Kernel.Laws.State hiding ordered HangsOn Fired
 open K5bAccuracy (Wired)
 open K5bMixed (Mixed)
-open K5bBegun (Act signals ran_iff)
 
 local instance : K5bAccuracy.Waits := .all
 
@@ -77,14 +76,14 @@ theorem Row.head {jobs : List Job} {b : Job} (row : Row ctx s (b :: jobs)) : b.2
     · exact ((List.pairwise_cons.mp row.apart).1 a later).elim child.unapart fun no => child.childless no
 
 theorem Child.survives (wired : Wired ctx) (asked : K5bDue.Asked ctx.program) (whole : Whole ctx s) {a b c : Job} (child : Child ctx s a b) (known : a.2.Known ctx a.1 s) (other : c.2.Known ctx c.1 s) (apart : Apart s a c)
-    (ran : act ctx c.1 c.2.next s = .ok t) : Child ctx t a b := by
+    (ran : c.2.next.run ctx c.1 s = .ok t) : Child ctx t a b := by
   obtain ⟨v, k⟩ := a
   obtain ⟨item, fired, host, x, o, bear, flows, type_, same, heir, which⟩ := child
   dsimp only at same known
   subst same
   exact ⟨item, fired, host, x, o, bear, flows, type_, rfl, heir.survives wired asked whole known other apart.sep apart.unrelated ran, which⟩
 
-theorem Child.born (wired : Wired ctx) (asked : K5bDue.Asked ctx.program) (whole : Whole ctx s) {a b : Job} (child : Child ctx s a b) (known : a.2.Known ctx a.1 s) (ran : act ctx a.1 a.2.next s = .ok t) : b.2.Known ctx b.1 t := by
+theorem Child.born (wired : Wired ctx) (asked : K5bDue.Asked ctx.program) (whole : Whole ctx s) {a b : Job} (child : Child ctx s a b) (known : a.2.Known ctx a.1 s) (ran : a.2.next.run ctx a.1 s = .ok t) : b.2.Known ctx b.1 t := by
   obtain ⟨v, k⟩ := a
   obtain ⟨item, fired, host, x, o, bear, flows, type_, same, heir, which⟩ := child
   dsimp only at same known ran
@@ -102,7 +101,7 @@ theorem Row.record {jobs : List Job} (row : Row ctx s jobs) {b : Job} (inside : 
   · cases acts; exact ⟨_, heir.reserved⟩
 
 /-- **A unit that runs gives no waiting unit's occurrence more to own.** -/
-theorem owns_no_more (wired : Wired ctx) (whole : Whole ctx s) (formed' : WellFormed ctx.program t) {c b : Job} (known : c.2.Known ctx c.1 s) (ran : act ctx c.1 c.2.next s = .ok t) (record : ∀ id, b.2.own.acts = some id → ∃ o, s.occurrenceMap[id]? = some o)
+theorem owns_no_more (wired : Wired ctx) (whole : Whole ctx s) (formed' : WellFormed ctx.program t) {c b : Job} (known : c.2.Known ctx c.1 s) (ran : c.2.next.run ctx c.1 s = .ok t) (record : ∀ id, b.2.own.acts = some id → ∃ o, s.occurrenceMap[id]? = some o)
     (rel : Apart s c b ∨ Child ctx s c b) {x : ScopeOccurrenceId} (inside : b.2.own.region t x) : b.2.own.region s x := by
   obtain ⟨id, acts, inside⟩ := inside
   refine ⟨id, acts, ?_⟩
@@ -119,7 +118,7 @@ theorem apart_kept {a b : Job} (apart : Apart s a b) (one : ∀ {x}, a.2.own.reg
     fun y there => ⟨(apart.sep.clear' y (two there)).1, fun x other => (apart.sep.clear' y (two there)).2 x (one other)⟩⟩, apart.unrelated⟩
 
 /-- **The first stretch's next unit runs, and both stretches wait on.** -/
-theorem Waiting.next (wired : Wired ctx) (asked : K5bDue.Asked ctx.program) {one two : List Job} {c : Job} (waiting : Waiting ctx (c :: one) two s) (ran : act ctx c.1 c.2.next s = .ok t) : Waiting ctx one two t := by
+theorem Waiting.next (wired : Wired ctx) (asked : K5bDue.Asked ctx.program) {one two : List Job} {c : Job} (waiting : Waiting ctx (c :: one) two s) (ran : c.2.next.run ctx c.1 s = .ok t) : Waiting ctx one two t := by
   have whole := waiting.whole
   have mine := waiting.left.head
   have wholeT := whole.next wired asked mine ran
@@ -150,21 +149,21 @@ theorem Waiting.next (wired : Wired ctx) (asked : K5bDue.Asked ctx.program) {one
     exact rel.imp (fun apart => apart_kept apart (shrinks (.inr inA)) (shrinks (.inr inB))) fun child => (owing (waiting.right.parent inA child) (.inl (cross a inA)) child).2
 
 /-- What the grid knows of two stretches. -/
-def Meeting (ctx : Ctx) (xs ys : List Act) (s : State) : Prop := ∃ one two : List Job, xs = one.map Job.act ∧ ys = two.map Job.act ∧ Waiting ctx one two s
+def Meeting (ctx : Ctx) (xs ys : List (UnitKey × Work)) (s : State) : Prop := ∃ one two : List Job, xs = one.map Job.act ∧ ys = two.map Job.act ∧ Waiting ctx one two s
 
 /-- **Two stretches exchange**, known at the first state alone, though their firings queue what comes after. -/
 theorem stretches_meet (wired : Wired ctx) (asked : K5bDue.Asked ctx.program) {one two : List Job} (waiting : Waiting ctx one two s) {m : State}
-    (first : K5bExchange.Path (signals ctx) s (one.map Job.act) t) (second : K5bExchange.Path (signals ctx) t (two.map Job.act) m) :
-    ∃ n, K5bExchange.Path (signals ctx) s (two.map Job.act) n ∧ K5bExchange.Path (signals ctx) n (one.map Job.act) m := by
+    (first : K5bExchange.Path (works ctx) s (one.map Job.act) t) (second : K5bExchange.Path (works ctx) t (two.map Job.act) m) :
+    ∃ n, K5bExchange.Path (works ctx) s (two.map Job.act) n ∧ K5bExchange.Path (works ctx) n (one.map Job.act) m := by
   refine K5bExchange.grid (At := Meeting ctx) (fun {as x bs c a} at_ ran => ?_) (fun {as y bs c b} at_ ran => ?_) (fun {as x bs y c} at_ {a m} ran ran' => ?_) ⟨one, two, rfl, rfl, waiting⟩ first second
   · obtain ⟨one, two, same, rfl, waiting⟩ := at_
     cases one with
     | nil => cases same
-    | cons job rest => cases same; exact ⟨rest, two, rfl, rfl, waiting.next wired asked (ran_iff.mp ran)⟩
+    | cons job rest => cases same; exact ⟨rest, two, rfl, rfl, waiting.next wired asked (work_iff.mp ran)⟩
   · obtain ⟨one, two, rfl, same, waiting⟩ := at_
     cases two with
     | nil => cases same
-    | cons job rest => cases same; exact ⟨one, rest, rfl, rfl, (waiting.symm.next wired asked (ran_iff.mp ran)).symm⟩
+    | cons job rest => cases same; exact ⟨one, rest, rfl, rfl, (waiting.symm.next wired asked (work_iff.mp ran)).symm⟩
   · obtain ⟨one, two, same, same', waiting⟩ := at_
     cases one with
     | nil => cases same
@@ -174,9 +173,9 @@ theorem stretches_meet (wired : Wired ctx) (asked : K5bDue.Asked ctx.program) {o
       | cons job' rest' =>
         cases same; cases same'
         have apart := waiting.across job (.head _) job' (.head _)
-        have one : act ctx job.1 job.2.next c = .ok a := ran_iff.mp ran
-        have two : act ctx job'.1 job'.2.next a = .ok m := ran_iff.mp ran'
+        have one : job.2.next.run ctx job.1 c = .ok a := work_iff.mp ran
+        have two : job'.2.next.run ctx job'.1 a = .ok m := work_iff.mp ran'
         obtain ⟨u, one, two⟩ := kinds_meet wired asked waiting.whole waiting.left.head waiting.right.head apart.sep apart.unrelated one two
-        exact ⟨u, ran_iff.mpr one, ran_iff.mpr two⟩
+        exact ⟨u, work_iff.mpr one, work_iff.mpr two⟩
 
 end K5bGeneral

@@ -164,7 +164,7 @@ theorem child_unseeded (i : Nat) : v.signalUnit i ≠ .ofRoot .seed := fun same 
   simp [UnitKey.ofRoot] at this
 
 theorem Heir.born (wired : Wired ctx) (asked : K5bDue.Asked ctx.program) (whole : Whole ctx s) {item : OpenItem} {fired : Fired} {host : OccurrenceId} {k : Kind} {o b : Occurrence} {flows : List FlowId} {type_ : String}
-    (known : (Kind.fire item fired host).Known ctx v s) (heir : Heir ctx item host k o b flows type_ s) (ran : act ctx v (Kind.fire item fired host).next s = .ok t) :
+    (known : (Kind.fire item fired host).Known ctx v s) (heir : Heir ctx item host k o b flows type_ s) (ran : (Kind.fire item fired host).next.run ctx v s = .ok t) :
     k.Known ctx (v.signalUnit 0) t ∧ (Kind.pass b flows type_).Known ctx (v.signalUnit 1) t := by
   have wholeT := whole.next wired asked known ran
   have rest := known.rested wired asked whole ran
@@ -244,7 +244,7 @@ theorem Heir.born (wired : Wired ctx) (asked : K5bDue.Asked ctx.program) (whole 
 /-! ## They stay owed beside any other unit -/
 
 theorem Heir.survives (wired : Wired ctx) (asked : K5bDue.Asked ctx.program) (whole : Whole ctx s) {item : OpenItem} {fired : Fired} {host : OccurrenceId} {k : Kind} {o b : Occurrence} {flows : List FlowId} {type_ : String}
-    {j : Kind} (a : (Kind.fire item fired host).Known ctx v s) (c : j.Known ctx w s) (sep : Sep s (Kind.fire item fired host).own j.own) (unrelated : Unrelated v w) (ran : act ctx w j.next s = .ok t)
+    {j : Kind} (a : (Kind.fire item fired host).Known ctx v s) (c : j.Known ctx w s) (sep : Sep s (Kind.fire item fired host).own j.own) (unrelated : Unrelated v w) (ran : j.next.run ctx w s = .ok t)
     (heir : Heir ctx item host k o b flows type_ s) : Heir ctx item host k o b flows type_ t := by
   have rest := c.site.rest
   have formed := rest.formed

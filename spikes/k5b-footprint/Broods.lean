@@ -32,7 +32,6 @@ open Kernel Kernel.Step Kernel.Proofs.Concurrency.Equal Kernel.Proofs.Concurrenc
 open Kernel.Laws.State hiding ordered HangsOn Fired
 open K5bAccuracy (Wired)
 open K5bMixed (Mixed)
-open K5bBegun (Act signals)
 
 local instance : K5bAccuracy.Waits := .all
 
@@ -156,9 +155,9 @@ theorem Brood.row (brood : Brood ctx v item fired host k o b flows type_ s) (for
 three can run first, and both orders end in one state. All that is asked is asked where both firings wait. -/
 theorem interruptions_meet (wired : Wired ctx) (asked : K5bDue.Asked ctx.program) (whole : Whole ctx s) (one : Brood ctx v item fired host k o b flows type_ s) (two : Brood ctx w item' fired' host' k' o' b' flows' type_' s)
     (apart : v ≠ w) (separate : Separate s host host') {m : State}
-    (first : K5bExchange.Path (signals ctx) s ((units v item fired host k o b flows type_).map Job.act) t)
-    (second : K5bExchange.Path (signals ctx) t ((units w item' fired' host' k' o' b' flows' type_').map Job.act) m) :
-    ∃ n, K5bExchange.Path (signals ctx) s ((units w item' fired' host' k' o' b' flows' type_').map Job.act) n ∧ K5bExchange.Path (signals ctx) n ((units v item fired host k o b flows type_).map Job.act) m := by
+    (first : K5bExchange.Path (works ctx) s ((units v item fired host k o b flows type_).map Job.act) t)
+    (second : K5bExchange.Path (works ctx) t ((units w item' fired' host' k' o' b' flows' type_').map Job.act) m) :
+    ∃ n, K5bExchange.Path (works ctx) s ((units w item' fired' host' k' o' b' flows' type_').map Job.act) n ∧ K5bExchange.Path (works ctx) n ((units v item fired host k o b flows type_).map Job.act) m := by
   have formed := whole.mixed.placed.1
   refine stretches_meet wired asked ⟨whole, one.row formed, two.row formed, fun a inA c inC => ?_⟩ first second
   have post : ∀ {v item fired host k o b flows type_} {a : Job}, Heir ctx item host k o b flows type_ s → a ∈ units v item fired host k o b flows type_ → Bred v a.1 ∧ Post host b a.2.own := fun {v item fired host k o b flows type_ a} heir inside => by

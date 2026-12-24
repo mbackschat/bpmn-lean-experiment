@@ -3,8 +3,16 @@ module
 public import Tells
 public import Batches
 public import Bared
+public import Standing
 import all Tells
 import all Bared
+import all Standing
+import all Pair
+import all Jobs
+import all Opens
+import all Unit
+import all Leaves
+import all Raised
 import all Batches
 import all Grid
 import all Strangers
@@ -50,6 +58,24 @@ local instance : K5bAccuracy.Waits := .all
 
 variable {ctx : Ctx} {s t u : State} {v w : UnitKey}
 
+/-- What a pending unit runs: the signal or the token queued under its key. -/
+inductive Work where
+  | signal (next : Signal)
+  | token (flow : FlowId) (scope : ScopeOccurrenceId) (source : Option FlowSource)
+
+def Work.run (ctx : Ctx) (v : UnitKey) : Work → State → Outcome
+  | .signal next, s => act ctx v next s
+  | .token flow scope source, s => tokenUnit Registry.hooks ctx v (.flow flow scope source) s
+
+def Work.Queued (v : UnitKey) (s : State) : Work → Prop
+  | .signal next => s.queuedSignals[v]? = some next
+  | .token flow scope source => s.queuedTokens[v]? = some (.flow flow scope source)
+
+structure Work.Site (ctx : Ctx) (v : UnitKey) (work : Work) (s : State) : Prop where
+  rest : Rested ctx.program s
+  queued : work.Queued v s
+  unrun : s.transitions.contains v = false
+
 /-- A pending unit the exchange knows. -/
 inductive Kind where
   | fire (item : OpenItem) (fired : Fired) (host : OccurrenceId)
@@ -57,15 +83,17 @@ inductive Kind where
   | bare (id : OccurrenceId) (o : Occurrence)
   | pass (o : Occurrence) (flows : List FlowId) (type_ : String)
   | begin (task : ElementId) (scope : ScopeOccurrenceId) (header : Header) (payload : ActivityPayload) (work : UserWork) (type_ : String)
+  | job (flow : FlowId) (scope : ScopeOccurrenceId) (source : Option FlowSource) (element : ElementId)
 
 namespace Kind
 
-def next : Kind → Signal
-  | fire item fired _ => .fire item.id fired
-  | cancel id _ _ => .cancel id
-  | bare id _ => .cancel id
-  | pass o flows _ => passes o flows
-  | begin task scope _ _ _ _ => .begin (asks task scope)
+def next : Kind → Work
+  | fire item fired _ => .signal (.fire item.id fired)
+  | cancel id _ _ => .signal (.cancel id)
+  | bare id _ => .signal (.cancel id)
+  | pass o flows _ => .signal (passes o flows)
+  | begin task scope _ _ _ _ => .signal (.begin (asks task scope))
+  | job flow scope source _ => .token flow scope source
 
 def own : Kind → Own
   | fire _ _ host => ⟨host.scope, some host, false⟩
@@ -73,6 +101,7 @@ def own : Kind → Own
   | bare id _ => ⟨id.scope, some id, true⟩
   | pass o _ _ => ⟨o.scope, some o.id, true⟩
   | begin _ scope _ _ _ _ => ⟨scope, none, false⟩
+  | job _ scope _ _ => ⟨scope, none, false⟩
 
 def effect (ctx : Ctx) (s : State) : Kind → Effect
   | fire item _ host => hostEffect ctx item.element host (fun _ => host.element) s
@@ -80,6 +109,7 @@ def effect (ctx : Ctx) (s : State) : Kind → Effect
   | bare id _ => hostEffect ctx id.element id (fun _ => id.element) s
   | pass o _ _ => K5bQueues.idlingEffect o.id o.element
   | begin task scope header payload _ _ => beginEffect ctx (.activity header payload) task scope
+  | job _ scope _ element => K5bLeaves.choosingEffect ⟨scope, element⟩ {}
 
 /-- What it touches. -/
 def foot (ctx : Ctx) (v : UnitKey) (s : State) : Kind → Foot
@@ -88,6 +118,7 @@ def foot (ctx : Ctx) (v : UnitKey) (s : State) : Kind → Foot
   | bare id o => bareUnit v id o s
   | pass o _ _ => passUnit v o s
   | begin task scope header payload _ _ => beginCells ctx v (.activity header payload) task scope s
+  | job flow scope _ element => K5bUnit.cells ctx v flow scope element s
 
 /-- With what its start asks of the state besides. -/
 def wide (ctx : Ctx) (v : UnitKey) (s : State) (k : Kind) : Foot :=
@@ -123,12 +154,21 @@ structure BeginKnown (ctx : Ctx) (v : UnitKey) (task : ElementId) (scope : Scope
   start : BeginStart ctx v task scope s
   untokened : s.queuedTokens[v]? = none
 
+structure JobKnown (ctx : Ctx) (v : UnitKey) (flow : FlowId) (scope : ScopeOccurrenceId) (source : Option FlowSource) (element : ElementId) (s : State) : Prop where
+  unseeded : v ≠ .ofRoot .seed
+  target : ctx.program.target? flow = some element
+  marked : (ctx.program.element? element).any (·.jobBefore) = true
+  goes : ¬ K5bAccuracy.Terminates ctx element
+  site : K5bUnit.Site ctx v flow scope source s
+  runless : s.slots.compensation.runMap = ∅
+
 def Known (ctx : Ctx) (v : UnitKey) (s : State) : Kind → Prop
   | fire item fired host => Firing ctx v item fired host ∧ Ready ctx v item fired host s
   | cancel id x o => CancelKnown ctx v id x o s
   | bare id o => BareKnown ctx v id o s
   | pass o flows type_ => PassKnown ctx v o flows type_ s
   | begin task scope header payload work type_ => BeginKnown ctx v task scope header payload work type_ s
+  | job flow scope source element => JobKnown ctx v flow scope source element s
 
 /-- What its run needs of a state, its cells named at `s`. -/
 def Holds (ctx : Ctx) (v : UnitKey) (s : State) : Kind → State → Prop
@@ -137,6 +177,7 @@ def Holds (ctx : Ctx) (v : UnitKey) (s : State) : Kind → State → Prop
   | bare id o => BareStart ctx v id o s
   | pass o flows _ => PassStart ctx v o flows
   | begin task scope _ _ _ _ => BeginStart ctx v task scope
+  | job flow scope source _ => K5bUnit.Site ctx v flow scope source
 
 theorem Known.unseeded {k : Kind} (known : k.Known ctx v s) : v ≠ .ofRoot .seed := by
   cases k with
@@ -145,22 +186,32 @@ theorem Known.unseeded {k : Kind} (known : k.Known ctx v s) : v ≠ .ofRoot .see
   | bare => exact BareKnown.unseeded known
   | pass => exact PassKnown.unseeded known
   | begin => exact BeginKnown.unseeded known
+  | job => exact JobKnown.unseeded known
 
-theorem Known.untokened {k : Kind} (known : k.Known ctx v s) : s.queuedTokens[v]? = none := by
+theorem Known.site {k : Kind} (known : k.Known ctx v s) : k.next.Site ctx v s := by
+  have of : ∀ {next : Signal}, Site ctx v next s → (Work.signal next).Site ctx v s := fun site => ⟨site.rest, site.queued, site.unrun⟩
   cases k with
-  | fire => exact known.2.untokened
-  | cancel => exact CancelKnown.untokened known
-  | bare => exact BareKnown.untokened known
-  | pass => exact PassKnown.untokened known
-  | begin => exact BeginKnown.untokened known
+  | fire => exact of known.2.start.site
+  | cancel => exact of (CancelKnown.site known)
+  | bare => exact of (BareKnown.site known)
+  | pass => exact of (PassKnown.start known).site
+  | begin => exact of (BeginKnown.start known).site
+  | job => have site := JobKnown.site known; exact ⟨site.rest, site.queued, site.unrun⟩
 
-theorem Known.site {k : Kind} (known : k.Known ctx v s) : Site ctx v k.next s := by
+/-- No pending firing stands in a token's way: none of the kinds is a token on its way to a Terminate End. -/
+theorem Known.clear {k : Kind} (known : k.Known ctx v s) : K5bMixed.ClearEnd ctx s v := fun flow scope source target queued lands ends => by
   cases k with
-  | fire => exact known.2.start.site
-  | cancel => exact CancelKnown.site known
-  | bare => exact BareKnown.site known
-  | pass => exact (PassKnown.start known).site
-  | begin => exact (BeginKnown.start known).site
+  | fire => rw [known.2.untokened] at queued; cases queued
+  | cancel => rw [CancelKnown.untokened known] at queued; cases queued
+  | bare => rw [BareKnown.untokened known] at queued; cases queued
+  | pass => rw [PassKnown.untokened known] at queued; cases queued
+  | begin => rw [BeginKnown.untokened known] at queued; cases queued
+  | job flow' scope' source' element =>
+    have site := (JobKnown.site known).queued
+    rw [site] at queued; cases queued
+    have := JobKnown.target known
+    rw [lands] at this; cases this
+    exact absurd ends (JobKnown.goes known)
 
 theorem Known.holds {k : Kind} (known : k.Known ctx v s) : k.Holds ctx v s s := by
   cases k with
@@ -169,8 +220,9 @@ theorem Known.holds {k : Kind} (known : k.Known ctx v s) : k.Holds ctx v s s := 
   | bare => exact ⟨BareKnown.site known, (BareKnown.baring known).bareable⟩
   | pass => exact PassKnown.start known
   | begin => exact BeginKnown.start known
+  | job => exact JobKnown.site known
 
-theorem Known.runs (wired : Wired ctx) {k : Kind} (known : k.Known ctx v s) : Runs (k.Holds ctx v s) (lift (act ctx v k.next)) (k.foot ctx v s) s := by
+theorem Known.runs (wired : Wired ctx) {k : Kind} (known : k.Known ctx v s) : Runs (k.Holds ctx v s) (lift (k.next.run ctx v)) (k.foot ctx v s) s := by
   cases k with
   | fire item fired host =>
     obtain ⟨firing, ready⟩ := known
@@ -188,6 +240,9 @@ theorem Known.runs (wired : Wired ctx) {k : Kind} (known : k.Known ctx v s) : Ru
   | begin =>
     obtain ⟨unseeded, plain, typed, start, _⟩ := known
     exact K5bBegun.begin_held wired unseeded plain typed start
+  | job =>
+    obtain ⟨unseeded, target, marked, _, site, runless⟩ := known
+    exact (K5bUnit.unit_held wired unseeded target marked site ⟨runless, K5bRaised.unheld_none site.rest.formed runless⟩).1
 
 theorem Known.seat {k : Kind} (known : k.Known ctx v s) : ∀ id, k.own.acts = some id → id.scope = k.own.home := by
   cases k with
@@ -196,6 +251,7 @@ theorem Known.seat {k : Kind} (known : k.Known ctx v s) : ∀ id, k.own.acts = s
   | bare => rintro _ ⟨⟩; rfl
   | pass => rintro _ ⟨⟩; exact PassStart.seat (PassKnown.start known)
   | begin => rintro _ ⟨⟩
+  | job => rintro _ ⟨⟩
 
 theorem idle_of (rest : Rested ctx.program s) : s.issuing = .ofRoot .seed := by
   have run := rest.running
@@ -265,7 +321,7 @@ theorem Known.tells (wired : Wired ctx) {k : Kind} (known : k.Known ctx v s) : T
     obtain ⟨firing, ready⟩ := known
     have seized := ready.seized
     have told : Told (conditionReads ctx) ctx.program v s _ _ := fire_told (element := fun _ => host.element) firing ready
-    refine { unseeded := firing.unseeded, unrun := ready.start.site.unrun, untokened := ready.untokened, unheld := nofun, waits := fun other stood same => ?_, calm := host_calm formed seized.stands ready.interior,
+    refine { unseeded := firing.unseeded, unrun := ready.start.site.unrun, seat := fun _ found => (by rw [ready.untokened] at found; cases found), unheld := nofun, waits := fun other stood same => ?_, calm := host_calm formed seized.stands ready.interior,
              writes := fun c written => .inr (told.writes c written), reads := fun c read => .inr ?_, bindings := fun y name _ read => ?_, unscanned := fun p read => ?_ }
     · exact (seized.waits other stood (Option.some.inj same).symm).2.2
     · rcases read with read | rfl | rfl | ⟨_, _, _, same, rfl⟩
@@ -303,7 +359,7 @@ theorem Known.tells (wired : Wired ctx) {k : Kind} (known : k.Known ctx v s) : T
       · exact .departed rfl rfl inside record (departed_same departed)
       · obtain ⟨stood, above⟩ := cancel_bindings (s := taken v s) stands touched
         exact .binding rfl stood inside above
-    refine { unseeded, unrun := site.unrun, untokened, unheld := fun _ _ same => Option.some.inj same ▸ unheld, waits := fun other stood same => ?_, calm := host_calm formed seized.stands ending.interior,
+    refine { unseeded, unrun := site.unrun, seat := fun _ found => (by rw [untokened] at found; cases found), unheld := fun _ _ same => Option.some.inj same ▸ unheld, waits := fun other stood same => ?_, calm := host_calm formed seized.stands ending.interior,
              writes := fun c written => ?_, reads := fun c read => ?_, bindings := fun y name _ read => ?_, unscanned := fun p read => ?_ }
     · exact (seized.waits other stood (Option.some.inj same).symm).2.2
     · by_cases is : K5bCancels.Extra id x o (taken v s) c
@@ -336,7 +392,7 @@ theorem Known.tells (wired : Wired ctx) {k : Kind} (known : k.Known ctx v s) : T
     have seized := baring.seized
     have record := baring.bareable.record
     have told := baring.told (e := id.element) (element := fun _ => id.element) site
-    refine { unseeded, unrun := site.unrun, untokened, unheld := fun _ _ same => Option.some.inj same ▸ unheld, waits := fun other stood same => ?_,
+    refine { unseeded, unrun := site.unrun, seat := fun _ found => (by rw [untokened] at found; cases found), unheld := fun _ _ same => Option.some.inj same ▸ unheld, waits := fun other stood same => ?_,
              calm := host_calm formed seized.stands fun y inside => (K5bBared.unowned formed baring.bareable.owned y inside).elim,
              writes := fun c written => ?_, reads := fun c read => ?_, bindings := fun y name _ read => ?_, unscanned := fun p read => ?_ }
     · exact (seized.waits other stood (Option.some.inj same).symm).2.2
@@ -371,7 +427,7 @@ theorem Known.tells (wired : Wired ctx) {k : Kind} (known : k.Known ctx v s) : T
     obtain ⟨unseeded, passer, start, stands, unheld, untokened⟩ := known
     have told := K5bPasses.rest_told start stands
     have seat := PassStart.seat start
-    refine { unseeded, unrun := start.site.unrun, untokened, unheld := fun _ _ same => Option.some.inj same ▸ unheld, waits := fun other stood same => ?_, calm := ?_,
+    refine { unseeded, unrun := start.site.unrun, seat := fun _ found => (by rw [untokened] at found; cases found), unheld := fun _ _ same => Option.some.inj same ▸ unheld, waits := fun other stood same => ?_, calm := ?_,
              writes := fun c written => ?_, reads := fun c read => ?_, bindings := fun y name stood read => ?_, unscanned := fun p read => ?_ }
     · exact absurd (Option.some.inj same).symm (start.bare other (mem_itemList.mpr ⟨_, stood⟩)).1
     · exact { writes := fun _ no => no, uses := fun _ no => no, ends := fun _ no => no, sole := fun _ no => no, acts := fun _ same => congrArg some (Eq.symm same), homes := stands,
@@ -404,7 +460,7 @@ theorem Known.tells (wired : Wired ctx) {k : Kind} (known : k.Known ctx v s) : T
   | begin task scope header payload work type_ =>
     obtain ⟨unseeded, plain, typed, start, untokened⟩ := known
     have told := K5bBegun.begin_told wired plain start
-    refine { unseeded, unrun := start.site.unrun, untokened, unheld := nofun, waits := fun _ _ no => (nomatch no), calm := ?_,
+    refine { unseeded, unrun := start.site.unrun, seat := fun _ found => (by rw [untokened] at found; cases found), unheld := nofun, waits := fun _ _ no => (nomatch no), calm := ?_,
              writes := fun c written => .inr (told.writes c written), reads := fun c read => .inr ?_, bindings := fun y name stood read => .inr ?_, unscanned := fun p read => ?_ }
     · exact { writes := fun _ no => no, uses := fun _ no => no, ends := fun _ no => no, sole := fun _ no => no, acts := fun _ no => no.elim, homes := start.stands,
               homed := ⟨_, rfl, rfl⟩, places := fun place same => .inl (by rw [show place = _ from same]; rfl), removes := fun _ no => no.elim, rooted := fun _ reaches => absurd reaches K5bBegun.begin_reaches }
@@ -425,6 +481,43 @@ theorem Known.tells (wired : Wired ctx) {k : Kind} (known : k.Known ctx v s) : T
       · cases read with
         | own owned => cases owned
         | placed placed => cases placed
+      all_goals cases no
+  | job flow scope source element =>
+    obtain ⟨unseeded, target, marked, _, site, runless⟩ := known
+    have told := (K5bUnit.unit_held wired unseeded target marked site ⟨runless, K5bRaised.unheld_none formed runless⟩).2
+    have stands : scope ∈ s.scopeMap := queued_stands formed site.queued
+    have plain : ∀ {c}, (K5bUnit.cells ctx v flow scope element s).reads c → Owns v c ∨ Placed (K5bUnit.opened v s) scope c ∨ c = .clock ∨ c = .calls scope ∨ c = .scope scope := fun {c} read => by
+      rcases read with own | read
+      · exact .inl own
+      · cases read with
+        | picks read => cases read <;> simp
+        | opens listed read =>
+          obtain rfl := List.mem_singleton.mp listed
+          cases read with
+          | own own => exact .inl own
+          | placed placed => exact .inr (.inl placed)
+          | hosted hangs => cases hangs
+    refine { unseeded, unrun := site.unrun, seat := fun token found => ?_, unheld := nofun, waits := fun _ _ no => (nomatch no), calm := ?_,
+             writes := fun c written => .inr (told.writes c written), reads := fun c read => .inr ?_, bindings := fun y name stood read => .inr ?_, unscanned := fun p read => ?_ }
+    · rw [site.queued] at found; cases found; rfl
+    · exact { writes := fun _ no => no, uses := fun _ no => no, ends := fun _ no => no, sole := fun _ no => no.elim, acts := fun _ no => no.elim, homes := stands,
+              homed := ⟨_, rfl, rfl⟩, places := fun place same => .inl (by rw [show place = _ from same]; rfl), removes := fun _ no => no.elim, rooted := fun _ reaches => by obtain ⟨_, _, _, _, no, _⟩ := reaches; exact no.elim }
+    · rcases read with read | rfl | rfl | ⟨_, _, _, same, rfl⟩
+      · exact told.reads c read
+      · exact .own .taken
+      · exact .placed (place := ⟨scope, element⟩) rfl stands (.scope (List.suffix_refl _))
+      · cases same
+    · rcases read with read | no | no | ⟨_, _, _, _, no⟩
+      · rcases plain read with own | placed | no | no | no
+        · cases own with | binding _ entered => exact absurd ⟨_, _, _, rfl, entered⟩ (unentered formed untabled stood)
+        · cases placed
+        all_goals cases no
+      all_goals cases no
+    · rcases read with read | no | no | ⟨_, _, _, _, no⟩
+      · rcases plain read with own | placed | no | no | no
+        · cases own
+        · cases placed
+        all_goals cases no
       all_goals cases no
 
 end Kind

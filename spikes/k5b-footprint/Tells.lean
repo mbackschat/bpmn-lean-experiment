@@ -68,7 +68,8 @@ structure Calm (program : Program) (own : Own) (e : Effect) (s : State) : Prop w
 structure Tells (names : ElementId → String → Prop) (program : Program) (v : UnitKey) (own : Own) (e : Effect) (F : Foot) (s : State) : Prop where
   unseeded : v ≠ .ofRoot .seed
   unrun : s.transitions.contains v = false
-  untokened : s.queuedTokens[v]? = none
+  /-- A token under its key lies where it works. -/
+  seat : ∀ token, s.queuedTokens[v]? = some token → token.busyScope = own.home
   /-- An occurrence it ends is not held for its InputSet. -/
   unheld : ∀ id, own.ends = true → own.acts = some id → s.slots.heldMap[id]? = none
   /-- What waits for that occurrence hangs nowhere. -/
@@ -275,7 +276,9 @@ theorem Tells.told (a : Tells names program v p e F s) : Told names program v s 
 
 theorem Tells.beside (a : Tells names program v p e F s) (b : Tells names program w q e' G s) (formed : WellFormed program s) (sep : Sep s p q) : Beside names program v s e' e (rest p F s) where
   stands place places := (a.calm.places place places).elim (fun same => same ▸ a.calm.homes) fun inside => (region_stands formed inside).1
-  seat token found := by rw [a.untokened] at found; cases found
+  seat token found := by
+    obtain ⟨place, places, same⟩ := a.calm.homed
+    exact ⟨place, places, same.trans (a.seat token found).symm⟩
   named scope name stands reads := by
     rcases reads with read | written
     · obtain ⟨place, places, same⟩ := a.calm.homed
