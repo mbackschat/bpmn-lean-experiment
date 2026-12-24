@@ -96,107 +96,122 @@ theorem inserted_tokens {token : Token} {unit v : UnitKey} : ∀ (l : List (Toke
       · exact .inl there
     · exact .inr ⟨index, .tail _ inside⟩
 
-theorem Kind.Known.adds (wired : Wired ctx) {k : Kind} (known : k.Known ctx v s) (ran : act ctx v k.next s = .ok t) : Adds k.own s t := by
+theorem Kind.fire_adds (wired : Wired ctx) {item : OpenItem} {fired : Fired} {host : OccurrenceId} (known : (Kind.fire item fired host).Known ctx v s) (ran : act ctx v (Kind.fire item fired host).next s = .ok t) : Adds (Kind.fire item fired host).own s t := by
   have still := fun {c} => known.still wired ran (c := c)
+  obtain ⟨firing, ready⟩ := known
+  obtain ⟨fewer, ⟨compact, quiet, running⟩, runless, bodies, tokens⟩ := fire_leaves wired firing ready.start ran
+  have plain : ∀ {c : Cell}, ((∃ i, c = .parked i) ∨ (∃ i, c = .retained i) ∨ ∃ y, c = .bound y) → c.Agree s t := fun {c} which => still fun written => by
+    rcases written with rim | written
+    · cases rim <;> simp at which
+    · cases written with
+      | hosted _ written => cases written <;> simp at which
+      | held _ written => cases written <;> simp at which
+      | _ => simp at which
+  refine { compact, quiet, running, runless := fun _ => runless, called := fun called => called_fewer called fun _ _ found => fewer.scopes ▸ found, bound := fun bound y stands => ?_, items := fun key item found => .inl ⟨item, fewer.items _ _ found, rfl⟩, records := fun id o found => .inl ⟨o, fewer.records _ _ found⟩,
+           scopes := fun y entry found => .inl (fewer.scopes ▸ found), held := fun id entry found => .inl ⟨entry, fewer.held _ _ found⟩, parked := fun id flow found => .inl ⟨flow, ?_⟩,
+           tokens := fun unit token found => .inl (tokens ▸ found), retained := fun issue record found => .inl ⟨record, ?_, rfl⟩, bodies := fun id run found => .inl ⟨run, bodies ▸ found, rfl⟩ }
+  · have := plain (.inr (.inr ⟨y, rfl⟩))
+    simp only [Cell.Agree] at this
+    exact Std.ExtTreeMap.mem_iff_isSome_getElem?.mpr (this.trans (Std.ExtTreeMap.mem_iff_isSome_getElem?.mp (bound y (fewer.scopes ▸ stands))))
+  · have := plain (.inl ⟨id, rfl⟩); simp only [Cell.Agree] at this; exact this ▸ found
+  · have := plain (.inr (.inl ⟨issue, rfl⟩)); simp only [Cell.Agree] at this; exact this ▸ found
+
+theorem Kind.cancel_bound (wired : Wired ctx) {id : OccurrenceId} {x : ScopeOccurrenceId} {o : Occurrence} (known : (Kind.cancel id x o).Known ctx v s) (ran : act ctx v (Kind.cancel id x o).next s = .ok t) : VarsBound s → VarsBound t := by
+  intro bound
+  obtain ⟨unseeded, site, ending, _, _⟩ := known
+  have start : CancelStart ctx v id x o s s := ⟨site, ending.cancelable⟩
+  obtain ⟨left, dispatched, -, rfl⟩ := act_ended wired unseeded (cancel_works ending.keyed (taken v s)) site start.body ran
+  have body := start.body.held
+  rw [dispatch_cancel body.record ending.keyed, cancel_eq body.record ending.keyed body.alike.formed body.owned] at dispatched
+  cases dispatched
+  obtain ⟨e, listed, rfl⟩ := List.map_eq_singleton_iff.mp body.owned
+  have made : (taken v s).withdrawOccurrence id = (((taken v s).closeOwnItems id).disarm id).withdrawInside e.id := by rw [withdrawOccurrence_def, listed]; rfl
+  have before : VarsBound (((taken v s).withdrawOccurrence id).withoutRecord id) := by
+    refine bound.frame ?_ ?_ <;> rw [withoutRecord_eq, made, withdrawInside_eq, disarm_def, closeOwnItems_def] <;> rfl
+  have keyed : ScopesKeyed (((taken v s).withdrawOccurrence id).withoutRecord id).scopeMap := by
+    have : (((taken v s).withdrawOccurrence id).withoutRecord id).scopeMap = s.scopeMap := by rw [withoutRecord_eq, made, withdrawInside_eq, disarm_def, closeOwnItems_def]; rfl
+    rw [this]; exact site.rest.formed.distinct.scopesKeyed
+  have after := leaveScope_bound (le := ctx.positionLe) before keyed e.id
+  refine after.frame ?_ ?_ <;> simp [K5bSignalled.ended, queueBatch_grouped_eq, Kernel.Laws.Step.journalDraft_eq, noted]
+
+theorem Kind.cancel_adds (wired : Wired ctx) {id : OccurrenceId} {x : ScopeOccurrenceId} {o : Occurrence} (known : (Kind.cancel id x o).Known ctx v s) (ran : act ctx v (Kind.cancel id x o).next s = .ok t) : Adds (Kind.cancel id x o).own s t := by
+  have still := fun {c} => known.still wired ran (c := c)
+  have ⟨unseeded, site, ending, _, _⟩ := known
+  have shrunk := K5bBatches.removal_shrunk wired unseeded ending site ran
+  obtain ⟨_, helds, _, _, runless, compact, quiet, running⟩ := cancel_absent wired unseeded ending site ran
+  obtain ⟨tokens, retained, bodies⟩ := removal_shrinks wired unseeded ending site ran
+  obtain ⟨_, records, parked, _⟩ := removal_fewer wired unseeded ending site ran
+  have there : ∀ {κ α : Type} [Ord κ] [Std.TransOrd κ] {a b : TreeMap κ α compare} {k : κ} {e : α}, (a[k]? = none → b[k]? = none) → b[k]? = some e → ∃ before, a[k]? = some before := fun {κ α _ _ a b k e} absent found => by
+    cases before : a[k]? with
+    | none => rw [absent before] at found; cases found
+    | some e' => exact ⟨e', rfl⟩
+  refine { compact, quiet, running, runless := fun _ => runless, called := fun called => called_fewer called shrunk.scopes, bound := Kind.cancel_bound wired known ran, items := fun key item found => .inl ⟨item, shrunk.items _ _ found, rfl⟩, records := fun id o found => .inl (there (records id) found),
+           scopes := fun y entry found => .inl (shrunk.scopes _ _ found), held := fun id entry found => .inl (there (helds id) found), parked := fun id flow found => .inl (there (parked id) found),
+           tokens := fun unit token found => .inl (tokens _ _ found), retained := fun issue record found => .inl ⟨record, retained _ _ found, rfl⟩, bodies := fun id run found => .inl ⟨run, bodies _ _ found, rfl⟩ }
+
+theorem Kind.pass_adds (wired : Wired ctx) {o : Occurrence} {flows : List FlowId} {type_ : String} (known : (Kind.pass o flows type_).Known ctx v s) (ran : act ctx v (Kind.pass o flows type_).next s = .ok t) : Adds (Kind.pass o flows type_).own s t := by
+  have still := fun {c} => known.still wired ran (c := c)
+  obtain ⟨unseeded, passer, start, _, _, _⟩ := known
+  obtain ⟨items, slots, scopes, _, compact, quiet, running⟩ := pass_leaves wired unseeded passer start ran
+  have at_ : K5bPasses.Passing ctx v o flows (taken v s) := ⟨s, start, rfl⟩
+  obtain ⟨h, same⟩ := settled_stages wired unseeded (K5bPasses.pass_settles (v := v) (flows := flows) wired passer) start.site at_
+  have ran' : act ctx v (passes o flows) s = .ok t := ran
+  rw [lift_ok (a := ()) |>.mpr ran'] at same
+  simp only [andThen, lift, K5bPasses.dispatch_pass wired passer at_, Except.map, Except.mapError, Except.ok.injEq, Prod.mk.injEq] at same
+  obtain ⟨rfl, _⟩ := same
+  obtain ⟨_, _, _, shape⟩ := K5bPasses.passed_shape (ctx := ctx) (flows := flows) (type_ := type_) (u := taken v s) passer.reserved start.record
+  refine { compact, quiet, running, runless := fun runless => by rw [slots]; exact runless, called := fun called => called_fewer called fun _ _ found => scopes ▸ found, bound := fun bound => ?_, items := fun key item found => .inl ⟨item, items ▸ found, rfl⟩, records := fun id o' found => .inl ?_,
+           scopes := fun y entry found => .inl (scopes ▸ found), held := fun id entry found => .inl ⟨entry, slots ▸ found⟩, parked := fun id flow found => .inl ⟨flow, slots ▸ found⟩,
+           tokens := fun unit token found => ?_, retained := fun issue record found => .inl ⟨record, slots ▸ found, rfl⟩, bodies := fun id run found => .inl ⟨run, slots ▸ found, rfl⟩ }
+  · refine bound.frame scopes ?_
+    rw [shape]; simp [K5bSignalled.ended, queueBatch_grouped_eq, Kernel.Laws.Step.journalDraft_eq, taken]
+  · rw [ended_same.2.2.2.2.1, shape] at found
+    dsimp only at found
+    rw [Std.ExtTreeMap.getElem?_erase] at found
+    split at found
+    · cases found
+    · rw [Std.ExtTreeMap.getElem?_insert] at found
+      split at found
+      · contradiction
+      · exact ⟨o', found⟩
+  · rw [shape] at found
+    simp only [K5bSignalled.ended, queueBatch_grouped_eq, Kernel.Laws.Step.journalDraft_eq] at found
+    rcases inserted_tokens _ found with old | ⟨index, inside⟩
+    · exact .inl old
+    · refine .inr ?_
+      have listed := (List.mem_zipIdx inside).2.2
+      have among : token ∈ (taken v s).batchTokens ++ (Kernel.Feature.Flow.queued ctx false flows).map (Token.flow · o.scope (Kernel.Feature.Flow.leaveSource (K5bPasses.entered o))) := by rw [listed]; exact List.getElem_mem _
+      have run := start.site.rest.running
+      simp only [runningOf, Prod.mk.injEq] at run
+      rcases List.mem_append.mp among with no | among
+      · rw [show (taken v s).batchTokens = [] from run.2.2.1] at no; cases no
+      · obtain ⟨_, _, rfl⟩ := List.mem_map.mp among; exact Lies.here _
+
+theorem Kind.begin_adds (wired : Wired ctx) {task : ElementId} {scope : ScopeOccurrenceId} {header : Header} {payload : ActivityPayload} {work : UserWork} {type_ : String} (known : (Kind.begin task scope header payload work type_).Known ctx v s) (ran : act ctx v (Kind.begin task scope header payload work type_).next s = .ok t) : Adds (Kind.begin task scope header payload work type_).own s t := by
+  have still := fun {c} => known.still wired ran (c := c)
+  obtain ⟨unseeded, plain, typed, start, _⟩ := known
+  obtain ⟨_, slots, tokens, compact, quiet, running⟩ := begin_leaves wired unseeded plain typed start ran
+  obtain ⟨scopes, _, variables, _, records, new, own, free, items⟩ := K5bBegun.begin_adds wired unseeded plain typed start ran
+  have absent : s.occurrenceMap[(⟨scope, task, .fresh v 0⟩ : OccurrenceId)]? = none := of_new start.site.rest.formed (start.untabled unseeded) ⟨0, rfl⟩
+  refine { compact, quiet, running, runless := fun runless => by rw [slots]; exact runless, called := fun called => called_fewer called fun _ _ found => scopes ▸ found, bound := fun bound => bound.frame scopes variables, items := fun key item found => ?_, records := fun id o found => ?_,
+           scopes := fun y entry found => .inl (scopes ▸ found), held := fun id entry found => .inl ⟨entry, slots ▸ found⟩, parked := fun id flow found => .inl ⟨flow, slots ▸ found⟩,
+           tokens := fun unit token found => .inl (tokens ▸ found), retained := fun issue record found => .inl ⟨record, slots ▸ found, rfl⟩, bodies := fun id run found => .inl ⟨run, slots ▸ found, rfl⟩ }
+  · rw [items, Std.ExtTreeMap.getElem?_insert] at found
+    split at found
+    · rename_i same; cases Std.LawfulEqCmp.eq_of_compare same; cases found
+      exact .inr ⟨by rw [own]; exact Lies.here _, .inl (by rw [own]; exact absent), fun h at_ => by rw [free] at at_; cases at_⟩
+    · exact .inl ⟨item, found, rfl⟩
+  · rw [records, Std.ExtTreeMap.getElem?_insert] at found
+    split at found
+    · rename_i same; cases Std.LawfulEqCmp.eq_of_compare same; exact .inr (Lies.here _)
+    · exact .inl ⟨o, found⟩
+
+theorem Kind.Known.adds (wired : Wired ctx) {k : Kind} (known : k.Known ctx v s) (ran : act ctx v k.next s = .ok t) : Adds k.own s t := by
   cases k with
-  | fire item fired host =>
-    obtain ⟨firing, ready⟩ := known
-    obtain ⟨fewer, ⟨compact, quiet, running⟩, runless, bodies, tokens⟩ := fire_leaves wired firing ready.start ran
-    have plain : ∀ {c : Cell}, ((∃ i, c = .parked i) ∨ (∃ i, c = .retained i) ∨ ∃ y, c = .bound y) → c.Agree s t := fun {c} which => still fun written => by
-      rcases written with rim | written
-      · cases rim <;> simp at which
-      · cases written with
-        | hosted _ written => cases written <;> simp at which
-        | held _ written => cases written <;> simp at which
-        | _ => simp at which
-    refine { compact, quiet, running, runless := fun _ => runless, called := fun called => called_fewer called fun _ _ found => fewer.scopes ▸ found, bound := fun bound y stands => ?_, items := fun key item found => .inl ⟨item, fewer.items _ _ found, rfl⟩, records := fun id o found => .inl ⟨o, fewer.records _ _ found⟩,
-             scopes := fun y entry found => .inl (fewer.scopes ▸ found), held := fun id entry found => .inl ⟨entry, fewer.held _ _ found⟩, parked := fun id flow found => .inl ⟨flow, ?_⟩,
-             tokens := fun unit token found => .inl (tokens ▸ found), retained := fun issue record found => .inl ⟨record, ?_, rfl⟩, bodies := fun id run found => .inl ⟨run, bodies ▸ found, rfl⟩ }
-    · have := plain (.inr (.inr ⟨y, rfl⟩))
-      simp only [Cell.Agree] at this
-      exact Std.ExtTreeMap.mem_iff_isSome_getElem?.mpr (this.trans (Std.ExtTreeMap.mem_iff_isSome_getElem?.mp (bound y (fewer.scopes ▸ stands))))
-    · have := plain (.inl ⟨id, rfl⟩); simp only [Cell.Agree] at this; exact this ▸ found
-    · have := plain (.inr (.inl ⟨issue, rfl⟩)); simp only [Cell.Agree] at this; exact this ▸ found
-  | cancel id x o =>
-    obtain ⟨unseeded, site, ending, _, _⟩ := known
-    have shrunk := K5bBatches.removal_shrunk wired unseeded ending site ran
-    obtain ⟨_, helds, _, _, runless, compact, quiet, running⟩ := cancel_absent wired unseeded ending site ran
-    obtain ⟨tokens, retained, bodies⟩ := removal_shrinks wired unseeded ending site ran
-    obtain ⟨_, records, parked, _⟩ := removal_fewer wired unseeded ending site ran
-    have there : ∀ {κ α : Type} [Ord κ] [Std.TransOrd κ] {a b : TreeMap κ α compare} {k : κ} {e : α}, (a[k]? = none → b[k]? = none) → b[k]? = some e → ∃ before, a[k]? = some before := fun {κ α _ _ a b k e} absent found => by
-      cases before : a[k]? with
-      | none => rw [absent before] at found; cases found
-      | some e' => exact ⟨e', rfl⟩
-    refine { compact, quiet, running, runless := fun _ => runless, called := fun called => called_fewer called shrunk.scopes, bound := fun bound => ?_, items := fun key item found => .inl ⟨item, shrunk.items _ _ found, rfl⟩, records := fun id o found => .inl (there (records id) found),
-             scopes := fun y entry found => .inl (shrunk.scopes _ _ found), held := fun id entry found => .inl (there (helds id) found), parked := fun id flow found => .inl (there (parked id) found),
-             tokens := fun unit token found => .inl (tokens _ _ found), retained := fun issue record found => .inl ⟨record, retained _ _ found, rfl⟩, bodies := fun id run found => .inl ⟨run, bodies _ _ found, rfl⟩ }
-    have start : CancelStart ctx v id x o s s := ⟨site, ending.cancelable⟩
-    obtain ⟨left, dispatched, -, rfl⟩ := act_ended wired unseeded (cancel_works ending.keyed (taken v s)) site start.body ran
-    have body := start.body.held
-    rw [dispatch_cancel body.record ending.keyed, cancel_eq body.record ending.keyed body.alike.formed body.owned] at dispatched
-    cases dispatched
-    obtain ⟨e, listed, rfl⟩ := List.map_eq_singleton_iff.mp body.owned
-    have made : (taken v s).withdrawOccurrence id = (((taken v s).closeOwnItems id).disarm id).withdrawInside e.id := by rw [withdrawOccurrence_def, listed]; rfl
-    have before : VarsBound (((taken v s).withdrawOccurrence id).withoutRecord id) := by
-      refine bound.frame ?_ ?_ <;> rw [withoutRecord_eq, made, withdrawInside_eq, disarm_def, closeOwnItems_def] <;> rfl
-    have keyed : ScopesKeyed (((taken v s).withdrawOccurrence id).withoutRecord id).scopeMap := by
-      have : (((taken v s).withdrawOccurrence id).withoutRecord id).scopeMap = s.scopeMap := by rw [withoutRecord_eq, made, withdrawInside_eq, disarm_def, closeOwnItems_def]; rfl
-      rw [this]; exact site.rest.formed.distinct.scopesKeyed
-    have after := leaveScope_bound (le := ctx.positionLe) before keyed e.id
-    refine after.frame ?_ ?_ <;> simp [K5bSignalled.ended, queueBatch_grouped_eq, Kernel.Laws.Step.journalDraft_eq, noted]
-  | pass o flows type_ =>
-    obtain ⟨unseeded, passer, start, _, _, _⟩ := known
-    obtain ⟨items, slots, scopes, _, compact, quiet, running⟩ := pass_leaves wired unseeded passer start ran
-    have at_ : K5bPasses.Passing ctx v o flows (taken v s) := ⟨s, start, rfl⟩
-    obtain ⟨h, same⟩ := settled_stages wired unseeded (K5bPasses.pass_settles (v := v) (flows := flows) wired passer) start.site at_
-    have ran' : act ctx v (passes o flows) s = .ok t := ran
-    rw [lift_ok (a := ()) |>.mpr ran'] at same
-    simp only [andThen, lift, K5bPasses.dispatch_pass wired passer at_, Except.map, Except.mapError, Except.ok.injEq, Prod.mk.injEq] at same
-    obtain ⟨rfl, _⟩ := same
-    obtain ⟨_, _, _, shape⟩ := K5bPasses.passed_shape (ctx := ctx) (flows := flows) (type_ := type_) (u := taken v s) passer.reserved start.record
-    refine { compact, quiet, running, runless := fun runless => by rw [slots]; exact runless, called := fun called => called_fewer called fun _ _ found => scopes ▸ found, bound := fun bound => ?_, items := fun key item found => .inl ⟨item, items ▸ found, rfl⟩, records := fun id o' found => .inl ?_,
-             scopes := fun y entry found => .inl (scopes ▸ found), held := fun id entry found => .inl ⟨entry, slots ▸ found⟩, parked := fun id flow found => .inl ⟨flow, slots ▸ found⟩,
-             tokens := fun unit token found => ?_, retained := fun issue record found => .inl ⟨record, slots ▸ found, rfl⟩, bodies := fun id run found => .inl ⟨run, slots ▸ found, rfl⟩ }
-    · refine bound.frame scopes ?_
-      rw [shape]; simp [K5bSignalled.ended, queueBatch_grouped_eq, Kernel.Laws.Step.journalDraft_eq, taken]
-    · rw [ended_same.2.2.2.2.1, shape] at found
-      dsimp only at found
-      rw [Std.ExtTreeMap.getElem?_erase] at found
-      split at found
-      · cases found
-      · rw [Std.ExtTreeMap.getElem?_insert] at found
-        split at found
-        · contradiction
-        · exact ⟨o', found⟩
-    · rw [shape] at found
-      simp only [K5bSignalled.ended, queueBatch_grouped_eq, Kernel.Laws.Step.journalDraft_eq] at found
-      rcases inserted_tokens _ found with old | ⟨index, inside⟩
-      · exact .inl old
-      · refine .inr ?_
-        have listed := (List.mem_zipIdx inside).2.2
-        have among : token ∈ (taken v s).batchTokens ++ (Kernel.Feature.Flow.queued ctx false flows).map (Token.flow · o.scope (Kernel.Feature.Flow.leaveSource (K5bPasses.entered o))) := by rw [listed]; exact List.getElem_mem _
-        have run := start.site.rest.running
-        simp only [runningOf, Prod.mk.injEq] at run
-        rcases List.mem_append.mp among with no | among
-        · rw [show (taken v s).batchTokens = [] from run.2.2.1] at no; cases no
-        · obtain ⟨_, _, rfl⟩ := List.mem_map.mp among; exact Lies.here _
-  | begin task scope header payload work type_ =>
-    obtain ⟨unseeded, plain, typed, start, _⟩ := known
-    obtain ⟨_, slots, tokens, compact, quiet, running⟩ := begin_leaves wired unseeded plain typed start ran
-    obtain ⟨scopes, _, variables, _, records, new, own, free, items⟩ := begin_adds wired unseeded plain typed start ran
-    have absent : s.occurrenceMap[(⟨scope, task, .fresh v 0⟩ : OccurrenceId)]? = none := of_new start.site.rest.formed (start.untabled unseeded) ⟨0, rfl⟩
-    refine { compact, quiet, running, runless := fun runless => by rw [slots]; exact runless, called := fun called => called_fewer called fun _ _ found => scopes ▸ found, bound := fun bound => bound.frame scopes variables, items := fun key item found => ?_, records := fun id o found => ?_,
-             scopes := fun y entry found => .inl (scopes ▸ found), held := fun id entry found => .inl ⟨entry, slots ▸ found⟩, parked := fun id flow found => .inl ⟨flow, slots ▸ found⟩,
-             tokens := fun unit token found => .inl (tokens ▸ found), retained := fun issue record found => .inl ⟨record, slots ▸ found, rfl⟩, bodies := fun id run found => .inl ⟨run, slots ▸ found, rfl⟩ }
-    · rw [items, Std.ExtTreeMap.getElem?_insert] at found
-      split at found
-      · rename_i same; cases Std.LawfulEqCmp.eq_of_compare same; cases found
-        exact .inr ⟨by rw [own]; exact Lies.here _, .inl (by rw [own]; exact absent), fun h at_ => by rw [free] at at_; cases at_⟩
-      · exact .inl ⟨item, found, rfl⟩
-    · rw [records, Std.ExtTreeMap.getElem?_insert] at found
-      split at found
-      · rename_i same; cases Std.LawfulEqCmp.eq_of_compare same; exact .inr (Lies.here _)
-      · exact .inl ⟨o, found⟩
+  | fire => exact Kind.fire_adds wired known ran
+  | cancel => exact Kind.cancel_adds wired known ran
+  | pass => exact Kind.pass_adds wired known ran
+  | begin => exact Kind.begin_adds wired known ran
 
 /-! ## What stands stays known -/
 
@@ -284,6 +299,42 @@ theorem region_same {κ α : Type} [Ord κ] [Std.TransOrd κ] {a b : TreeMap κ 
     cases after : b[k]? with
     | none => rfl
     | some e => obtain ⟨_, no⟩ := old e after; rw [before] at no; cases no
+
+/-- **The inside of a region stays**, where the cells of its ending do and nothing new lies in it. -/
+theorem inside_beside (adds : Adds q s t) {id : OccurrenceId} {x : ScopeOccurrenceId} {o : Occurrence} (unlies : ∀ {z}, Above z x → ¬ Lies q s z) (runless' : t.slots.compensation.runMap = ∅) (runless : s.slots.compensation.runMap = ∅)
+    (reads : ∀ c, CancelReads id x o (taken v s) c → c ≠ .running → c.Agree s t) (closed : ∀ key : ItemKey, atOrBelow x key.occurrence.scope = true → t.openItems[key]? = s.openItems[key]?)
+    (helds' : ∀ i : OccurrenceId, atOrBelow x i.scope = true → t.slots.heldMap[i]? = s.slots.heldMap[i]?) : SameInside x s t := by
+  have clears : ∀ c, Clears x (taken v s) c → ¬ c.Scan → c ≠ .running → c.Agree s t := fun c clears keyed own => reads c (.leaves (.left (.cleared clears) keyed)) own
+  exact {
+  scopes := fun y below => region_same (fun e found => (adds.scopes y e found).elim (fun there => ⟨e, there⟩) fun new => absurd new.1 (unlies (atOrBelow_suffix.mp below))) fun e stood => by
+    by_cases root : y = x
+    · subst root; have := reads (.scope y) (.leaves (.left .scope fun no => no)) nofun; simpa only [Cell.Agree] using this
+    · have := clears (.scope y) (.scope (entry := e) (by simpa [atOrBelow_def, root, Ne.symm root] using below) stood) (fun no => no) nofun; simpa only [Cell.Agree] using this
+  records := fun i below => region_same (fun e found => (adds.records i e found).elim _root_.id fun new => absurd new (unlies (atOrBelow_suffix.mp below))) fun e stood => by
+    have := clears (.record i) (.record below stood) (fun no => no) nofun; simpa only [Cell.Agree] using this
+  items := closed
+  tokens := fun unit token below => by
+    refine ⟨fun found => (adds.tokens unit token found).resolve_right (unlies (atOrBelow_suffix.mp below)), fun stood => ?_⟩
+    have := clears (.token unit) (.token below stood) (fun no => no) nofun; simp only [Cell.Agree] at this; exact this.trans stood
+  parked := fun i below => region_same (fun e found => (adds.parked i e found).elim _root_.id fun new => absurd new (unlies (atOrBelow_suffix.mp below))) fun e stood => by
+    have := clears (.parked i) (.parked below stood) (fun no => no) nofun; simpa only [Cell.Agree] using this
+  held := helds'
+  runs := fun key _ => by rw [runless', runless]
+  retained := fun issue record below => by
+    have cell : ∀ r : Compensable, r.scope = record.scope → s.slots.compensation.retained[issue]? = some r → t.slots.compensation.retained[issue]? = s.slots.compensation.retained[issue]? := fun r lies stood => by
+      have := reads (.retained issue) (.leaves (.left (if root : record.scope = x then .retained stood (lies.trans root) else .cleared (.retained (record := r) (by rw [lies]; simpa [atOrBelow_def, root, Ne.symm root] using below) stood)) fun no => no)) nofun
+      simpa only [Cell.Agree] using this
+    refine ⟨fun found => ?_, fun stood => (cell record rfl stood).trans stood⟩
+    rcases adds.retained issue record found with ⟨before, there, lies⟩ | new
+    · exact (cell before lies there).symm.trans found
+    · exact absurd new (unlies (atOrBelow_suffix.mp below))
+  bodies := fun i run below => by
+    have cell : ∀ r : MultiInstanceRecord, r.scope = run.scope → s.slots.multiInstanceMap[i]? = some r → t.slots.multiInstanceMap[i]? = s.slots.multiInstanceMap[i]? := fun r lies stood => by
+      have := clears (.body i) (.body (run := r) (by rw [lies]; exact below) stood) (fun no => no) nofun; simpa only [Cell.Agree] using this
+    refine ⟨fun found => ?_, fun stood => (cell run rfl stood).trans stood⟩
+    rcases adds.bodies i run found with ⟨before, there, lies⟩ | ⟨new, _⟩
+    · exact (cell before lies there).symm.trans found
+    · exact absurd new (unlies (atOrBelow_suffix.mp below)) }
 
 namespace Kind
 
@@ -393,36 +444,7 @@ theorem Known.survives (wired : Wired ctx) (asked : K5bDue.Asked ctx.program) (m
       have := reads (.owners id) (.withdrawn (.asks rfl)) nofun
       simp only [Cell.Agree] at this
       rw [owned_ids formed', Std.ExtTreeMap.getD_eq_getD_getElem?, this, ← Std.ExtTreeMap.getD_eq_getD_getElem?]; exact owned
-    have inner : SameInside x s t := {
-      scopes := fun y below => region_same (fun e found => (adds.scopes y e found).elim (fun there => ⟨e, there⟩) fun new => absurd new.1 (unlies inside (atOrBelow_suffix.mp below))) fun e stood => by
-        by_cases root : y = x
-        · subst root; have := reads (.scope y) (.leaves (.left .scope fun no => no)) nofun; simpa only [Cell.Agree] using this
-        · have := clears (.scope y) (.scope (entry := e) (by simpa [atOrBelow_def, root, Ne.symm root] using below) stood) (fun no => no) nofun; simpa only [Cell.Agree] using this
-      records := fun i below => region_same (fun e found => (adds.records i e found).elim _root_.id fun new => absurd new (unlies inside (atOrBelow_suffix.mp below))) fun e stood => by
-        have := clears (.record i) (.record below stood) (fun no => no) nofun; simpa only [Cell.Agree] using this
-      items := fun key below => closed key (.inr ⟨x, ending.region, below⟩)
-      tokens := fun unit token below => by
-        refine ⟨fun found => (adds.tokens unit token found).resolve_right (unlies inside (atOrBelow_suffix.mp below)), fun stood => ?_⟩
-        have := clears (.token unit) (.token below stood) (fun no => no) nofun; simp only [Cell.Agree] at this; exact this.trans stood
-      parked := fun i below => region_same (fun e found => (adds.parked i e found).elim _root_.id fun new => absurd new (unlies inside (atOrBelow_suffix.mp below))) fun e stood => by
-        have := clears (.parked i) (.parked below stood) (fun no => no) nofun; simpa only [Cell.Agree] using this
-      held := helds'
-      runs := fun key _ => by rw [adds.runless cancelable.alike.runless, cancelable.alike.runless]
-      retained := fun issue record below => by
-        have cell : ∀ r : Compensable, r.scope = record.scope → s.slots.compensation.retained[issue]? = some r → t.slots.compensation.retained[issue]? = s.slots.compensation.retained[issue]? := fun r lies stood => by
-          have := reads (.retained issue) (.leaves (.left (if root : record.scope = x then .retained stood (lies.trans root) else .cleared (.retained (record := r) (by rw [lies]; simpa [atOrBelow_def, root, Ne.symm root] using below) stood)) fun no => no)) nofun
-          simpa only [Cell.Agree] using this
-        refine ⟨fun found => ?_, fun stood => (cell record rfl stood).trans stood⟩
-        rcases adds.retained issue record found with ⟨before, there, lies⟩ | new
-        · exact (cell before lies there).symm.trans found
-        · exact absurd new (unlies inside (atOrBelow_suffix.mp below))
-      bodies := fun i run below => by
-        have cell : ∀ r : MultiInstanceRecord, r.scope = run.scope → s.slots.multiInstanceMap[i]? = some r → t.slots.multiInstanceMap[i]? = s.slots.multiInstanceMap[i]? := fun r lies stood => by
-          have := clears (.body i) (.body (run := r) (by rw [lies]; exact below) stood) (fun no => no) nofun; simpa only [Cell.Agree] using this
-        refine ⟨fun found => ?_, fun stood => (cell run rfl stood).trans stood⟩
-        rcases adds.bodies i run found with ⟨before, there, lies⟩ | ⟨new, _⟩
-        · exact (cell before lies there).symm.trans found
-        · exact absurd new (unlies inside (atOrBelow_suffix.mp below)) }
+    have inner : SameInside x s t := inside_beside adds (fun above => unlies inside above) (adds.runless cancelable.alike.runless) cancelable.alike.runless reads (fun key below => closed key (.inr ⟨x, ending.region, below⟩)) helds'
     have started : CancelStart ctx v id x o s t := ⟨site (.inl .taking) (.inl .transition),
       ⟨formed', adds.runless cancelable.alike.runless, closed, fun y within i below => helds' i (only y within ▸ below)⟩, recordT, ownedT, inner⟩
     exact ⟨⟨unseeded, started.site, ⟨started.self.held, ending.keyed, seizedT, interior_beside formed formed' adds seized.record idle ending.interior⟩, unheld rfl ⟨o, cancelable.record⟩ held, untokened⟩, started⟩

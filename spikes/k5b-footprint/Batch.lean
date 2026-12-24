@@ -138,7 +138,9 @@ theorem batches_meet (wired : Wired ctx) (asked : K5bDue.Asked ctx.program) {one
       | cons job' rest' =>
         cases same; cases same'
         have apart := (List.pairwise_append.mp pending.apart).2.2 job (.head _) job' (.head _)
-        obtain ⟨u, one, two⟩ := kinds_meet wired asked pending.whole (pending.known job (by simp)) (pending.known job' (by simp)) apart.sep apart.unrelated (ran_iff.mp ran) (ran_iff.mp ran')
+        have one : act ctx job.1 job.2.next c = .ok a := ran_iff.mp ran
+        have two : act ctx job'.1 job'.2.next a = .ok m := ran_iff.mp ran'
+        obtain ⟨u, one, two⟩ := kinds_meet wired asked pending.whole (pending.known job (.head _)) (pending.known job' (List.mem_append_right _ (.head _))) apart.sep apart.unrelated one two
         exact ⟨u, ran_iff.mpr one, ran_iff.mpr two⟩
 
 end K5bGeneral
