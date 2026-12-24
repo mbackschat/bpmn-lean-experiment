@@ -230,14 +230,14 @@ The external review cleared the public statements on 2026-12-23 (`8d6d70a10`) an
 - **From a pending firing to its writer.** The third clause of `Laws.Flow.Apart` (`FinishDisarms`) speaks of names a loop's completion may write. Nothing yet connects a firing queued at a reached state to the step that wrote and to that clause's `WriteWakes`: an offer evaluates an edge even for a write of another name, and several writes may land before one offer, so the item's last evaluation and the writes since it have to be accounted for.
 - **`GeneralAgrees` asks for more than the public statement**: it also speaks of runs that mix both offers, as premise and as target. No example separates the two.
 
-## Q3: what is proved and what is open (2026-12-23, evening)
+## Q3: what is proved and what is open (2026-12-24)
 
-**Q3 has two halves, and one is proved.** The sections below are the way there; where they call something open, this one is newer.
+**Q3 has two halves, and both are proved.** The sections below are the way there; where they call something open, this one is newer.
 
 | Half | State |
 |---|---|
 | Conditions stay accurate along every schedule | proved, `Accuracy.lean` and `Stands.lean`, standard axioms |
-| What each hook reads, writes and does when it fails, for the real offers and listeners (the draft's `HookSound`) | **not begun on this branch**; the price's basis is [the budget's](BUDGET-STAGE-ONE.md#rows) |
+| What each hook reads, writes and does when it fails, for the real offers and listeners (the draft's `HookSound`) | proved per hook, standard axioms ([which hooks, and what each assumes](../k5b-footprint/README.md)). The facts of the state each hook starts from were checked on runs, not proved; Q2 owes them |
 
 **The statement** (`K5bStands.opening_beside`). The program is of stage one, the state before was committed by a run of it, and the input's opening succeeds. Then at every point any run of the general schedule reaches from `Metered.initial`, where `Agreement.GeneralAgrees` starts, each open Conditional item is one of:
 
@@ -283,7 +283,7 @@ Hub census against `959c8b4ce`: no State producer added, two new obligation fiel
 
 **Admission changed twice**, both under `orderInvariant` alone: a handler whose two held occurrences one write releases is refused (a race, landed on `tracks-c` too; a one-shot Timer's handler is refused with them although it has none), and so is a handler that may be held with start values (no shipped profile loses a model). An Event Sub-Process's start copy is now admitted by admission's own verdict on both copies.
 
-**Still open from the review of S1** (the section above): nothing connects a firing queued at a reached state to the step that wrote and to `FinishDisarms`. It belongs to the footprint half.
+**Handed to Q4, from the review of S1** (the section above): nothing connects a firing queued at a reached state to the step that wrote and to `FinishDisarms`. The review filed it under Q3. It speaks of two units offered together, the firing of a loop's boundary and the loop's own finish, and no hook's theorem can state it, so Q4 owes it. It is the third of the measurements taken before Q4 is priced.
 
 ## Q3, first step: the invariant along the general schedule
 

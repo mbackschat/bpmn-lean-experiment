@@ -17,7 +17,25 @@ Each has one theorem named `<hook>_held` or alike: what the hook reads and write
 - **Outside stage one:** `compensate`, `compensationReady`, `handlerCompleted`, `handlerEnded`. No run of an admitted stage-one program calls them.
 - **Need none, checked by their call sites:** `completeUserTask`, `updateUserTask`, `retryIncident`, `cancelIncidentProcess`, `setJobRetries`, `effectResult`, `competes`, `delivered`, `startsFired` and `startValues` run in the input's own first unit, which `Laws.Step.inputOpening` runs before the relation of `Agreement.GeneralAgrees` begins. `correlates` answers a population, outside any instance's closure. `construct`, `evaluate`, `catches`, `eventStart` and `opensArms` read no state.
 
-No hook is open. What a pair of units owes, and that a unit's whole step is the composition of its hooks, is not proved here (rows Q2 and Q4).
+Every hook has its three parts for one named effect. What a pair of units owes, and that a unit's whole step is the composition of its hooks, is not proved here (rows Q2 and Q4).
+
+## What each theorem assumes of the state, and how that was checked
+
+A hook's theorem is worth something only if its own effect meets what `Told` asks and if the state it runs in has the facts it starts from. Both were missing at first: `Told` was proved "for every effect with property P" beside `Bridge.Sound` for one named effect, nobody had shown that the named effect has P, and the facts had not been run. Closing that found six premises no reached state meets (2026-12-24).
+
+| Asked | Why it fails | Now |
+|---|---|---|
+| Nothing waits at the host an Error is raised from | an External Task's work item still waits | `Raiser`: what waits there is the host's own work |
+| Nothing but the level's starts waits inside a completing occurrence | a loop that ends early completes with its other instances standing | `retiringEffect` takes `early`: it removes what stands inside, which the account charges (`Laws.Flow.EarlyEnd`) |
+| Every item in a cleared region has a subscription | a User Task's item has none | `Removable` asks only of items that have one |
+| Nothing waits in the scope occurrence of an instance that completes | the start of its Event Sub-Process stands | `Solely` no longer says it; `Bare` does, and only a write asks for it, so only a begin |
+| The first evaluation of a begun host reads only its conditions | the host may have been held, and then its release reads count | `evaluatingEffect` reads what the begin reads |
+| An interruption's and a completion's effect go on with the host by `Mine` | the host's occurrence may own a scope occurrence, which `Mine` excludes | `Known`, `Unhosts` |
+
+- **The effects meet the premises** (`Meets`): per hook, facts of the state give the named effect that all three parts hold of. The state facts have names there and beside the hooks (`Beginning`, `Retired`, `Raiser`, `Fresh`, `Removable`, `Around`, `Vacant`); the row that composes a unit owes them (Q2). An occurrence that begins and completes in one unit takes the union of two effects, and what covers both covers the union (`join_sound`).
+- **The state facts hold where the hooks run** on every admitted program searched: a monitor evaluated them at every hook call of the kernel's 205 unit-test files and of 4,598 admitted random models (loops, Event Sub-Processes, boundaries and throwing Ends nested two deep; 46,793 inputs, half of them under a random order), 113 kinds of fact, none false. The same monitor finds the fourth row above, 108 times in 2,782 completions, when its fact is put back. That is a search, not a proof.
+- **Not reached by any admitted program searched:** `completeBody` and `instanceEnded`. Their callers need an instance that ends by a raise, or a firing that removes the instance completing, and the options and listeners that lead there are refused under `orderInvariant`. Their theorems stand, and their state facts are unchecked there.
+- **Outside stage one:** a Cancel End's raise. Its thrower is gone when the raise runs, so `Raiser` does not hold; Cancel compensates.
 
 ## Gaps the hooks found in the effect's vocabulary
 
