@@ -1,0 +1,371 @@
+module
+
+public import Tells
+public import Batches
+import all Tells
+import all Batches
+import all Grid
+import all Strangers
+import all Passes
+import all Begun
+import all Settles
+import all Removes
+import all Cancels
+import all Crosses
+import all Fired
+import all Signalled
+import all Stages
+import all Unit
+import all Stays
+import all Mixed
+import all Lineage
+import all Counts
+import all Kernel.State
+import all Kernel.State.Items
+import all Kernel.State.Removal
+import all Kernel.Laws.Step
+
+/-! # Spike (K5b, second trial): what one pending unit is, kind by kind
+
+`Kind` names the four units the first trial proved in pairs: an interrupting boundary's firing, the cancellation of a host, the completion of a
+fired boundary's occurrence and the begin of a plain User Task. Every theorem here is about one kind alone: what is known of the unit where it
+waits (`Known`), that its footprint is told (`Known.tells`), that it is local (`Known.runs`), and what it may add (`Known.adds`). -/
+
+@[expose] public section
+
+namespace K5bGeneral
+
+open Kernel Kernel.Step Kernel.Proofs.Concurrency.Equal Kernel.Proofs.Concurrency.Bridge K5bOffered K5bUnit K5bSignalled K5bStages K5bPlain K5bWaking K5bWipes K5bBreaks K5bFires K5bDisarms K5bInterrupts K5bFired K5bCarried K5bCancels
+open Kernel.Laws.State hiding ordered HangsOn Fired
+open Kernel.State (atOrBelow below)
+open K5bAccuracy (Wired)
+open K5bMixed (Mixed MixedStep)
+open K5bPasses (Passer PassStart passes passUnit)
+open K5bBegun (BeginStart PlainTask asks beginCells beginEffect made)
+
+local instance : K5bAccuracy.Waits := .all
+
+variable {ctx : Ctx} {s t u : State} {v w : UnitKey}
+
+/-- A pending unit the exchange knows. -/
+inductive Kind where
+  | fire (item : OpenItem) (fired : Fired) (host : OccurrenceId)
+  | cancel (id : OccurrenceId) (x : ScopeOccurrenceId) (o : Occurrence)
+  | pass (o : Occurrence) (flows : List FlowId) (type_ : String)
+  | begin (task : ElementId) (scope : ScopeOccurrenceId) (header : Header) (payload : ActivityPayload) (work : UserWork) (type_ : String)
+
+namespace Kind
+
+def next : Kind → Signal
+  | fire item fired _ => .fire item.id fired
+  | cancel id _ _ => .cancel id
+  | pass o flows _ => passes o flows
+  | begin task scope _ _ _ _ => .begin (asks task scope)
+
+def own : Kind → Own
+  | fire _ _ host => ⟨host.scope, some host, false⟩
+  | cancel id _ _ => ⟨id.scope, some id, true⟩
+  | pass o _ _ => ⟨o.scope, some o.id, true⟩
+  | begin _ scope _ _ _ _ => ⟨scope, none, false⟩
+
+def effect (ctx : Ctx) (s : State) : Kind → Effect
+  | fire item _ host => hostEffect ctx item.element host (fun _ => host.element) s
+  | cancel id _ _ => hostEffect ctx id.element id (fun _ => id.element) s
+  | pass o _ _ => K5bQueues.idlingEffect o.id o.element
+  | begin task scope header payload _ _ => beginEffect ctx (.activity header payload) task scope
+
+/-- What it touches. -/
+def foot (ctx : Ctx) (v : UnitKey) (s : State) : Kind → Foot
+  | fire item _ host => fireCells v item host s
+  | cancel id x o => cancelUnit v id x o s
+  | pass o _ _ => passUnit v o s
+  | begin task scope header payload _ _ => beginCells ctx v (.activity header payload) task scope s
+
+/-- With what its start asks of the state besides. -/
+def wide (ctx : Ctx) (v : UnitKey) (s : State) (k : Kind) : Foot :=
+  ⟨fun c => (k.foot ctx v s).reads c ∨ c = .token v ∨ c = .scope k.own.home ∨ ∃ item fired host, k = .fire item fired host ∧ c = .record host, (k.foot ctx v s).writes⟩
+
+/-- **What is known of the unit at a state it waits in.** -/
+structure CancelKnown (ctx : Ctx) (v : UnitKey) (id : OccurrenceId) (x : ScopeOccurrenceId) (o : Occurrence) (s : State) : Prop where
+  unseeded : v ≠ .ofRoot .seed
+  site : Site ctx v (.cancel id) s
+  ending : Ending ctx id x o s
+  unheld : s.slots.heldMap[id]? = none
+  untokened : s.queuedTokens[v]? = none
+
+structure PassKnown (ctx : Ctx) (v : UnitKey) (o : Occurrence) (flows : List FlowId) (type_ : String) (s : State) : Prop where
+  unseeded : v ≠ .ofRoot .seed
+  passer : Passer ctx o type_
+  start : PassStart ctx v o flows s
+  stands : o.scope ∈ s.scopeMap
+  unheld : s.slots.heldMap[o.id]? = none
+  untokened : s.queuedTokens[v]? = none
+
+structure BeginKnown (ctx : Ctx) (v : UnitKey) (task : ElementId) (scope : ScopeOccurrenceId) (header : Header) (payload : ActivityPayload) (work : UserWork) (type_ : String) (s : State) : Prop where
+  unseeded : v ≠ .ofRoot .seed
+  plain : PlainTask ctx task header payload work
+  typed : ctx.program.sourceType? task = some type_
+  start : BeginStart ctx v task scope s
+  untokened : s.queuedTokens[v]? = none
+
+def Known (ctx : Ctx) (v : UnitKey) (s : State) : Kind → Prop
+  | fire item fired host => Firing ctx v item fired host ∧ Ready ctx v item fired host s
+  | cancel id x o => CancelKnown ctx v id x o s
+  | pass o flows type_ => PassKnown ctx v o flows type_ s
+  | begin task scope header payload work type_ => BeginKnown ctx v task scope header payload work type_ s
+
+/-- What its run needs of a state, its cells named at `s`. -/
+def Holds (ctx : Ctx) (v : UnitKey) (s : State) : Kind → State → Prop
+  | fire item fired host => Start ctx v item fired host s
+  | cancel id x o => CancelStart ctx v id x o s
+  | pass o flows _ => PassStart ctx v o flows
+  | begin task scope _ _ _ _ => BeginStart ctx v task scope
+
+theorem Known.unseeded {k : Kind} (known : k.Known ctx v s) : v ≠ .ofRoot .seed := by
+  cases k with
+  | fire => exact known.1.unseeded
+  | cancel => exact CancelKnown.unseeded known
+  | pass => exact PassKnown.unseeded known
+  | begin => exact BeginKnown.unseeded known
+
+theorem Known.untokened {k : Kind} (known : k.Known ctx v s) : s.queuedTokens[v]? = none := by
+  cases k with
+  | fire => exact known.2.untokened
+  | cancel => exact CancelKnown.untokened known
+  | pass => exact PassKnown.untokened known
+  | begin => exact BeginKnown.untokened known
+
+theorem Known.site {k : Kind} (known : k.Known ctx v s) : Site ctx v k.next s := by
+  cases k with
+  | fire => exact known.2.start.site
+  | cancel => exact CancelKnown.site known
+  | pass => exact (PassKnown.start known).site
+  | begin => exact (BeginKnown.start known).site
+
+theorem Known.holds {k : Kind} (known : k.Known ctx v s) : k.Holds ctx v s s := by
+  cases k with
+  | fire => exact known.2.start
+  | cancel => exact ⟨CancelKnown.site known, (CancelKnown.ending known).cancelable⟩
+  | pass => exact PassKnown.start known
+  | begin => exact BeginKnown.start known
+
+theorem Known.runs (wired : Wired ctx) {k : Kind} (known : k.Known ctx v s) : Runs (k.Holds ctx v s) (lift (act ctx v k.next)) (k.foot ctx v s) s := by
+  cases k with
+  | fire item fired host =>
+    obtain ⟨firing, ready⟩ := known
+    obtain ⟨owner, boundary, found, interrupts⟩ := firing.found
+    exact fire_held wired firing.unseeded firing.queued firing.site firing.hangs found interrupts firing.evented ready.start
+  | cancel id x o =>
+    obtain ⟨unseeded, site, ending, _, _⟩ := known
+    exact cancel_held wired unseeded ending.keyed ending.around ⟨site, ending.cancelable⟩
+  | pass o flows type_ =>
+    obtain ⟨unseeded, passer, start, _, _, _⟩ := known
+    exact K5bPasses.pass_held wired unseeded passer start
+  | begin =>
+    obtain ⟨unseeded, plain, typed, start, _⟩ := known
+    exact K5bBegun.begin_held wired unseeded plain typed start
+
+theorem Known.seat {k : Kind} (known : k.Known ctx v s) : ∀ id, k.own.acts = some id → id.scope = k.own.home := by
+  cases k with
+  | fire => rintro _ ⟨⟩; rfl
+  | cancel => rintro _ ⟨⟩; rfl
+  | pass => rintro _ ⟨⟩; exact PassStart.seat (PassKnown.start known)
+  | begin => rintro _ ⟨⟩
+
+theorem idle_of (rest : Rested ctx.program s) : s.issuing = .ofRoot .seed := by
+  have run := rest.running
+  simp only [runningOf, Prod.mk.injEq] at run; exact run.1
+
+/-- What a unit that ends all `host` owns removes. -/
+theorem host_calm (formed : WellFormed ctx.program s) {host : OccurrenceId} {e : ElementId} {bears : ScopeOccurrenceId → ElementId} {ends : Bool} (stands : host.scope ∈ s.scopeMap)
+    (interior : ∀ y ∈ s.owners.getD host ∅, ∀ entry, s.scopeMap[y]? = some entry → Interior ctx.program entry) : Calm ctx.program ⟨host.scope, some host, ends⟩ (hostEffect ctx e host bears s) s where
+  writes _ no := no
+  uses _ no := no
+  ends _ no := no
+  sole _ no := no
+  acts _ same := congrArg some (Eq.symm same)
+  homes := stands
+  homed := ⟨_, .inl rfl, rfl⟩
+  places place places := places.imp (fun same => by rw [show place = _ from same]) fun ⟨x, inside, same⟩ => ⟨host, rfl, by rw [show place = _ from same]; exact inside⟩
+  removes _ removes := by obtain ⟨x, inside, rfl⟩ := removes; exact ⟨x, ⟨host, rfl, inside⟩, fun _ reached => reached.2.1⟩
+  rooted := fire_rooted formed interior
+
+theorem gone_same {id : OccurrenceId} {o : Occurrence} {c : Cell} (gone : Gone id o (taken v s) c) : Gone id o s c := by
+  cases gone with
+  | record => exact .record
+  | itemOrdinal => exact .itemOrdinal
+  | endRaised => exact .endRaised
+  | ref => rw [taken_key]; exact .ref
+
+theorem departed_same {id : OccurrenceId} {x : ScopeOccurrenceId} {o : Occurrence} {c : Cell} (departed : Departed id x o (taken v s) c) : Departed id x o s c := by
+  cases departed with
+  | gone gone => exact .gone (gone_same gone)
+  | calls => exact .calls
+  | scopeOrdinal lies => exact .scopeOrdinal lies
+  | occurrenceOrdinal lies => exact .occurrenceOrdinal lies
+  | left found called => exact .left found called
+
+/-- The variables a cancellation touches stand in its region. -/
+theorem cancel_bindings {id : OccurrenceId} {x y : ScopeOccurrenceId} {o : Occurrence} {name : String} (stands : x ∈ s.scopeMap)
+    (touched : CancelReads id x o s (.binding y name) ∨ CancelWrites id x o s (.binding y name)) : y ∈ s.scopeMap ∧ Above y x := by
+  refine ⟨?_, binding_inside touched⟩
+  have leaves : Leaves x s (.binding y name) → y ∈ s.scopeMap := fun left => by
+    cases left with
+    | cleared clears => cases clears with | binding _ _ found => exact Std.ExtTreeMap.mem_iff_isSome_getElem?.mpr (by rw [found]; rfl)
+    | binding => exact stands
+  rcases touched with read | written
+  · cases read with
+    | withdrawn read => cases read with
+      | own written _ => cases written with
+        | hosted _ written => cases written
+        | held _ written => cases written
+      | hosted _ read => cases read with | own written => cases written
+      | asks asked => cases asked
+    | gone gone => cases gone
+    | leaves read => cases read with | left left _ => exact leaves left
+  · cases written with
+    | withdrawn written => cases written with
+      | hosted _ written => cases written
+      | held _ written => cases written
+    | gone gone => cases gone
+    | leaves left => exact leaves left
+
+/-- **Each kind tells its cells**, those its start asks of the state included. -/
+theorem Known.tells (wired : Wired ctx) {k : Kind} (known : k.Known ctx v s) : Tells (conditionReads ctx) ctx.program v k.own (k.effect ctx s) (k.wide ctx v s) s := by
+  have rest := known.site.rest
+  have formed := rest.formed
+  have untabled := untabled_of formed (idle_of rest) known.site.unrun known.unseeded
+  cases k with
+  | fire item fired host =>
+    obtain ⟨firing, ready⟩ := known
+    have seized := ready.seized
+    have told : Told (conditionReads ctx) ctx.program v s _ _ := fire_told (element := fun _ => host.element) firing ready
+    refine { unseeded := firing.unseeded, unrun := ready.start.site.unrun, untokened := ready.untokened, unheld := nofun, waits := fun other stood same => ?_, calm := host_calm formed seized.stands ready.interior,
+             writes := fun c written => .inr (told.writes c written), reads := fun c read => .inr ?_, bindings := fun y name _ read => ?_, unscanned := fun p read => ?_ }
+    · exact (seized.waits other stood (Option.some.inj same).symm).2.2
+    · rcases read with read | rfl | rfl | ⟨_, _, _, same, rfl⟩
+      · exact told.reads c read
+      · exact .own .taken
+      · exact .placed (place := ⟨host.scope, item.element⟩) (.inl rfl) seized.stands (.scope (List.suffix_refl _))
+      · cases same
+        refine .known ⟨rfl, seized.record, ⟨⟨host.scope, item.element⟩, .inl rfl, rfl⟩, fun key other found at_ => ?_⟩ rfl
+        have named := formed.distinct.items _ _ found
+        subst named
+        obtain ⟨_, used, free⟩ := seized.waits other found at_
+        exact .resumes used ⟨_, rfl, rfl⟩ (by rw [free]; exact at_)
+    · rcases read with (rim | read) | no | no | ⟨_, _, _, _, no⟩
+      · cases rim
+      · cases read with
+        | own written => cases written with
+          | hosted _ written => cases written
+          | held _ written => cases written
+        | hosted _ read => cases read with | own written => cases written
+        | asks asked => cases asked
+      all_goals cases no
+    · rcases read with (rim | read) | no | no | ⟨_, _, _, _, no⟩
+      · cases rim
+      · exact absurd trivial (wipe_plain read)
+      all_goals cases no
+  | cancel id x o =>
+    obtain ⟨unseeded, site, ending, unheld, untokened⟩ := known
+    have seized := ending.seized
+    have inside : Own.region ⟨id.scope, some id, true⟩ s x := ⟨id, rfl, ending.region⟩
+    have stands := owned_stands formed ending.region
+    have record := ending.cancelable.record
+    have told := named_told (e := id.element) (element := fun _ => id.element) site ending
+    have extra : ∀ {c}, K5bCancels.Extra id x o (taken v s) c → (CancelReads id x o (taken v s) c ∨ CancelWrites id x o (taken v s) c) → Extra ⟨id.scope, some id, true⟩ s c := fun {c} extra touched => by
+      rcases extra with departed | ⟨y, name, rfl⟩
+      · exact .departed rfl rfl inside record (departed_same departed)
+      · obtain ⟨stood, above⟩ := cancel_bindings (s := taken v s) stands touched
+        exact .binding rfl stood inside above
+    refine { unseeded, unrun := site.unrun, untokened, unheld := fun _ _ same => Option.some.inj same ▸ unheld, waits := fun other stood same => ?_, calm := host_calm formed seized.stands ending.interior,
+             writes := fun c written => ?_, reads := fun c read => ?_, bindings := fun y name _ read => ?_, unscanned := fun p read => ?_ }
+    · exact (seized.waits other stood (Option.some.inj same).symm).2.2
+    · by_cases is : K5bCancels.Extra id x o (taken v s) c
+      · rcases written with rim | written
+        · exact .inr (.own rim.owns)
+        · exact .inl (extra is (.inr written))
+      · exact .inr (told.writes c (written.imp_right fun written => ⟨written, is⟩))
+    · rcases read with read | rfl | rfl | ⟨_, _, _, same, rfl⟩
+      · by_cases is : K5bCancels.Extra id x o (taken v s) c
+        · rcases read with rim | read
+          · exact .inr (.own rim.owns)
+          · exact .inl (extra is (.inl read))
+        · exact .inr (told.reads c (read.imp_right fun read => ⟨read, is⟩))
+      · exact .inr (.own .taken)
+      · exact .inr (.placed (place := ⟨id.scope, id.element⟩) (.inl rfl) seized.stands (.scope (List.suffix_refl _)))
+      · cases same
+    · rcases read with (rim | read) | no | no | ⟨_, _, _, _, no⟩
+      · cases rim
+      · exact .inl (extra (.inr ⟨_, _, rfl⟩) (.inl read))
+      all_goals cases no
+    · rcases read with (rim | read) | no | no | ⟨_, _, _, _, no⟩
+      · cases rim
+      · cases read with
+        | withdrawn read => exact absurd trivial (wipe_plain read)
+        | gone gone => cases gone
+        | leaves read => cases read with | left _ keyed => exact absurd trivial keyed
+      all_goals cases no
+  | pass o flows type_ =>
+    obtain ⟨unseeded, passer, start, stands, unheld, untokened⟩ := known
+    have told := K5bPasses.rest_told start stands
+    have seat := PassStart.seat start
+    refine { unseeded, unrun := start.site.unrun, untokened, unheld := fun _ _ same => Option.some.inj same ▸ unheld, waits := fun other stood same => ?_, calm := ?_,
+             writes := fun c written => ?_, reads := fun c read => ?_, bindings := fun y name stood read => ?_, unscanned := fun p read => ?_ }
+    · exact absurd (Option.some.inj same).symm (start.bare other (mem_itemList.mpr ⟨_, stood⟩)).1
+    · exact { writes := fun _ no => no, uses := fun _ no => no, ends := fun _ no => no, sole := fun _ no => no, acts := fun _ same => congrArg some (Eq.symm same), homes := stands,
+              homed := ⟨_, rfl, seat⟩, places := fun place same => .inl (by rw [show place = _ from same]; exact seat), removes := fun _ no => no.elim, rooted := fun _ reaches => absurd reaches K5bPasses.pass_reaches }
+    · by_cases gone : Gone o.id o s c
+      · exact .inl (.gone rfl rfl start.record gone)
+      · exact .inr (told.writes c ⟨written, gone⟩)
+    · have home : Read (conditionReads ctx) ctx.program v s (K5bQueues.idlingEffect o.id o.element) (.scope o.scope) := .placed (place := ⟨o.id.scope, o.element⟩) rfl (seat ▸ stands) (.scope (by rw [seat]; exact List.suffix_refl _))
+      rcases read with read | rfl | rfl | ⟨_, _, _, same, rfl⟩
+      · by_cases gone : Gone o.id o s c
+        · exact .inl (.gone rfl rfl start.record gone)
+        · exact .inr (told.reads c ⟨read, gone⟩)
+      · exact .inr (.own .taken)
+      · exact .inr home
+      · cases same
+    · rcases read with (brim | read) | no | no | ⟨_, _, _, _, no⟩
+      · cases brim with | rim rim => cases rim
+      · cases read with
+        | own owned => cases owned with | binding _ entered => exact absurd ⟨_, _, _, rfl, entered⟩ (unentered formed untabled stood)
+        | gone gone => cases gone
+        | placed placed => cases placed
+      all_goals cases no
+    · rcases read with (brim | read) | no | no | ⟨_, _, _, _, no⟩
+      · cases brim with | rim rim => cases rim
+      · cases read with
+        | own owned => cases owned
+        | gone gone => cases gone
+        | placed placed => cases placed
+      all_goals cases no
+  | begin task scope header payload work type_ =>
+    obtain ⟨unseeded, plain, typed, start, untokened⟩ := known
+    have told := K5bBegun.begin_told wired plain start
+    refine { unseeded, unrun := start.site.unrun, untokened, unheld := nofun, waits := fun _ _ no => (nomatch no), calm := ?_,
+             writes := fun c written => .inr (told.writes c written), reads := fun c read => .inr ?_, bindings := fun y name stood read => .inr ?_, unscanned := fun p read => ?_ }
+    · exact { writes := fun _ no => no, uses := fun _ no => no, ends := fun _ no => no, sole := fun _ no => no, acts := fun _ no => no.elim, homes := start.stands,
+              homed := ⟨_, rfl, rfl⟩, places := fun place same => .inl (by rw [show place = _ from same]; rfl), removes := fun _ no => no.elim, rooted := fun _ reaches => absurd reaches K5bBegun.begin_reaches }
+    · rcases read with read | rfl | rfl | ⟨_, _, _, same, rfl⟩
+      · exact told.reads c read
+      · exact .own .taken
+      · exact .placed (place := ⟨scope, task⟩) rfl start.stands (.scope (List.suffix_refl _))
+      · cases same
+    · rcases read with (rim | read) | no | no | ⟨_, _, _, _, no⟩
+      · cases rim
+      · cases read with
+        | own owned => cases owned with | binding _ entered => exact absurd ⟨_, _, _, rfl, entered⟩ (unentered formed untabled stood)
+        | placed placed => cases placed
+        | binding above _ => exact above
+      all_goals cases no
+    · rcases read with (rim | read) | no | no | ⟨_, _, _, _, no⟩
+      · cases rim
+      · cases read with
+        | own owned => cases owned
+        | placed placed => cases placed
+      all_goals cases no
+
+end Kind
+
+end K5bGeneral
