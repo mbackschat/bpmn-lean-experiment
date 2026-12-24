@@ -18,7 +18,7 @@ namespace Kernel.Laws.Admission.Flow
 open Kernel Kernel.Laws.IL
 open Kernel.Admission.Flow (Closure Reading ancestors awaitsStimulus callers callersOf catchersChecked chainOf
   checkedWalk closureWalk handler handlersEnded mayRemove onwardVisits opened originsOf reaches routing runsThrough)
-open Kernel.Admission.Flow.Occurrences (anchorOf arrivesTwice atOrAround closedAt concurrentLevel contested
+open Kernel.Admission.Flow.Occurrences (anchorOf arrivesTwice atOrAround beginsTwice closedAt concurrentLevel contested
   enclosingAcross excludes firstWithdrawals handlesOnce heldAgain heldBeside heldTwice holders holdsAlone holdsWriter
   levelOnce openTwice pendingApart preempts prevents recordsOnce runsOnce runsTwice sharedBy solitary
   withdrawsHostBoundary)
@@ -608,13 +608,25 @@ theorem loopless_sound {element : Element}
   rw [holdsInput_of associated, Option.isSome_iff_ne_none.mpr loops] at loopless
   cases loopless
 
+/-- An element the law says may begin twice, `beginsTwice` finds. -/
+theorem beginsTwice_of {reading : Reading} {program : Program} (resolve : TargetsResolve program)
+    (faithful : Faithful reading program) (errors : Exact reading program) {element : Element}
+    (twice : Laws.Flow.BeginsTwice program element) : beginsTwice reading program element = true := by
+  unfold Kernel.Admission.Flow.Occurrences.beginsTwice
+  rcases twice with handles | ⟨⟨subscription, header, payload, ⟨has, starts⟩⟩, notInterrupts⟩ | arriving | level
+  · simp only [handler_of faithful handles, Bool.true_or]
+  · have quiet := Bool.eq_false_iff.mpr fun interrupting => notInterrupts (errors.interrupts _ interrupting)
+    simp only [has, Option.bind_some, starts, Option.isSome_some, quiet, Bool.not_false, Bool.and_self, Bool.true_or, Bool.or_true]
+  · simp only [arrivesTwice_of resolve arriving, Bool.true_or, Bool.or_true]
+  · simp only [levelOnce_of resolve faithful errors level, Bool.not_false, Bool.or_true]
+
 theorem holdsAlone_sound {reading : Reading} {program : Program} (resolve : TargetsResolve program)
     (ground : Grounded reading program) {element : Element}
     (alone : holdsAlone reading program element = true) : Laws.Flow.HoldsAlone program element := by
   unfold Kernel.Admission.Flow.Occurrences.holdsAlone at alone
   obtain ⟨once, loopless⟩ := Bool.and_eq_true_iff.mp alone
   refine ⟨fun twice => ?_, loopless_sound loopless⟩
-  rw [runsTwice_of resolve ground.faithful ground.errors twice] at once
+  rw [beginsTwice_of resolve ground.faithful ground.errors twice] at once
   cases once
 
 theorem around_sound {reading : Reading} {program : Program} (ground : Grounded reading program) {element scope : Element}

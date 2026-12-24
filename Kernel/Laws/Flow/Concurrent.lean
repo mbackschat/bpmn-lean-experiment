@@ -655,6 +655,12 @@ def LevelTwice (program : Program) (element : Element) : Prop :=
         ∃ first ∈ program.elements, ∃ second ∈ program.elements, first.header.id ≠ second.header.id ∧
           Calls program first process ∧ Calls program second process))
 
+/-- Two occurrences of `element` may be open at once apart from one loop's instances
+(`Kernel.Admission.Flow.Occurrences.beginsTwice`). -/
+def BeginsTwice (program : Program) (element : Element) : Prop :=
+  Handler element ∨ (EventSubProcess element ∧ ¬ Interrupts element) ∨ ArrivesTwice program (fun _ => False) element ∨
+    LevelTwice program element
+
 /-- The element a split from `source` fires at: the source itself, or a boundary's host. -/
 def OriginOf (program : Program) (source : ElementId) (origin : Element) : Prop :=
   program.element? source = some origin ∨
@@ -793,11 +799,11 @@ def ClosedRelease (program : Program) (writer : Element) (visit : Visit) : Prop 
     (Solitary program element ∧ ¬ ((element.envelope?).bind (·.multiInstance) ≠ none ∧ Associated element) ∧
       Ancestor program writer element))
 
-/-- At most one occurrence of `element` stands at a time, and while it is held nothing in it or on it is open: no two of
-its occurrences are open at once (`RunsTwice`), and it holds no looping instance apart from its body, whose boundaries
-are armed while an instance is held. -/
+/-- At most one occurrence of `element` is held at a time, and while it is nothing in it or on it is open: it does not
+begin twice (`BeginsTwice`), and it holds no looping instance apart from its body, whose boundaries are armed while an
+instance is held. -/
 def HoldsAlone (program : Program) (element : Element) : Prop :=
-  ¬ RunsTwice program element ∧ ¬ ((element.envelope?).bind (·.multiInstance) ≠ none ∧ Associated element)
+  ¬ BeginsTwice program element ∧ ¬ ((element.envelope?).bind (·.multiInstance) ≠ none ∧ Associated element)
 
 /-- The release of a held element that holds alone (`HoldsAlone`) beside a wake hanging at it or inside it: a held
 occurrence has armed no boundary and entered no interior, which its release does (BPMN 2.0.2 §10.4.2). -/

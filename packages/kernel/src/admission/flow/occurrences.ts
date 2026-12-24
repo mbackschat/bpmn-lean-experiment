@@ -387,13 +387,23 @@ export function contested(reading: Reading, program: Program, left: Visit, right
 }
 
 /**
- * Whether at most one occurrence of `element` stands at a time and, while it is held, nothing in it or on it is open: no
- * two of its occurrences may be open at once (`runsTwice`), and it holds no looping instance apart from its body, whose
- * own boundaries are armed while an instance is held. A held occurrence has entered no interior and armed no boundary,
- * which its release does.
+ * Whether two occurrences of `element` may be open at once apart from one loop's instances: it `runsTwice` by more than
+ * its own parallel loop.
+ */
+function beginsTwice(reading: Reading, program: Program, element: Element): boolean {
+  const scope = elementScope(element);
+  return handler(reading, element) || (scope !== null && scopeKindStart(scope[1].kind) !== null && !reading.interrupts(element)) ||
+    arrivesTwice(program, element) || !levelOnce(reading, program, element);
+}
+
+/**
+ * Whether at most one occurrence of `element` may be held at a time and, while it is, nothing in it or on it is open: it
+ * does not begin twice (`beginsTwice`), and it holds no looping instance apart from its body, whose own boundaries are
+ * armed while an instance is held. Without such an instance a loop holds as its body alone, before any instance begins. A
+ * held occurrence has entered no interior and armed no boundary, which its release does.
  */
 function holdsAlone(reading: Reading, program: Program, element: Element): boolean {
-  return !runsTwice(reading, program, program.elements.length + 1, element) &&
+  return !beginsTwice(reading, program, element) &&
     !(elementEnvelope(element)?.multiInstance != null && holdsInput(element));
 }
 

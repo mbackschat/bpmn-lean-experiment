@@ -262,12 +262,19 @@ def contested (reading : Reading) (program : Program) (left right : Visit) : Boo
     (anchors program left).any fun id => (anchors program right).contains id &&
       (program.element? id).any (·.gateway?.any fun (_, payload) => (routing payload).waits)
 
-/-- Whether at most one occurrence of `element` stands at a time and, while it is held, nothing in it or on it is open:
-no two of its occurrences may be open at once (`runsTwice`), and it holds no looping instance apart from its body, whose
-own boundaries are armed while an instance is held. A held occurrence has entered no interior and armed no boundary,
-which its release does. -/
+/-- Whether two occurrences of `element` may be open at once apart from one loop's instances: it `runsTwice` by more than
+its own parallel loop. -/
+def beginsTwice (reading : Reading) (program : Program) (element : Element) : Bool :=
+  handler reading element ||
+    (((element.scope?).bind fun (_, payload) => payload.kind.start?).isSome && !reading.interrupts element) ||
+    arrivesTwice program element || !levelOnce reading program element
+
+/-- Whether at most one occurrence of `element` may be held at a time and, while it is, nothing in it or on it is open: it
+does not begin twice (`beginsTwice`), and it holds no looping instance apart from its body, whose own boundaries are
+armed while an instance is held. Without such an instance a loop holds as its body alone, before any instance begins. A
+held occurrence has entered no interior and armed no boundary, which its release does. -/
 def holdsAlone (reading : Reading) (program : Program) (element : Element) : Bool :=
-  !runsTwice reading program (program.elements.length + 1) element &&
+  !beginsTwice reading program element &&
     !(((element.envelope?).bind (·.multiInstance)).isSome && holdsInput element)
 
 /-- Whether `element` is `anchor` or encloses it. -/

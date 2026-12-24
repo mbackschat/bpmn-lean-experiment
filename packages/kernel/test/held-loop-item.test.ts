@@ -97,13 +97,12 @@ function stagedOwnReader(mode: string, localValues: string): Json {
 
 const runJob: Json = { kind: "timerFire", logicalTimeMs: 0, occurrence: at("T") };
 
-test("a staged instance's own item may be deleted before its own input reads it, so the instance holds", () => {
+test("a staged instance's own item may be deleted before its own input reads it, so the instance would hold and the read is refused", () => {
   for (const mode of ["sequential", "parallel"]) {
     const program = stagedOwnReader(mode, "outputSet");
-    assert.equal(refusalOf(program), null, mode);
+    assert.equal(refusalOf(program), "multiInstance.ownInputReadsInstance", mode);
     const state = committedState(driveFrom(wired(program), items, remove("T"), runJob));
     assert.equal(valuesOf(state.slots.held).length, 1, mode);
-    assert.equal(refusalOf(stagedOwnReader(mode, "activityLocals")), "flow.heldFrame", `${mode}: a framed instance that may hold`);
   }
 });
 
@@ -179,7 +178,7 @@ test("the delivery controls: another local leaves the reader held, an outward wr
 test("a framed staged instance reading its own item is refused under either undeclaredWrite, in both modes", () => {
   for (const mode of ["sequential", "parallel"]) {
     for (const undeclaredWrite of ["refused", "atInstanceRoot"]) {
-      assert.equal(refusalOf(withOptions(stagedOwnReader(mode, "activityLocals"), { evaluator: "simpleBoolean", undeclaredWrite })), "flow.heldFrame",
+      assert.equal(refusalOf(withOptions(stagedOwnReader(mode, "activityLocals"), { evaluator: "simpleBoolean", undeclaredWrite })), "multiInstance.ownInputReadsInstance",
         `${mode}, ${undeclaredWrite}`);
     }
   }
