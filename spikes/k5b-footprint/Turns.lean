@@ -206,6 +206,41 @@ theorem guard_born (wired : Wired ctx) (asked : K5bDue.Asked ctx.program) (whole
     · rfl
     · exact none_.2.1
 
+/-- **And what that firing owes is what its item says**: the task it hangs on, which owns nothing yet, and the boundary's reservation. That this
+reservation completes by its flows is asked (`Passer`). -/
+theorem guard_brood (wired : Wired ctx) (asked : K5bDue.Asked ctx.program) (whole : Whole ctx s) {flow : FlowId} {scope : ScopeOccurrenceId} {source : Option FlowSource} {task : ElementId} {header : Header} {payload : ActivityPayload}
+    {work : UserWork} {type_ : String} (known : (Kind.guard flow scope source task header payload work type_).Known ctx v s) (ran : (Kind.guard flow scope source task header payload work type_).next.run ctx v s = .ok t)
+    (heard : Heard ctx t) (calm : Unconditional ctx t) (unique : ∀ element ∈ ctx.program.elements, ctx.program.element? element.header.id = some element)
+    (evented : ∀ id found, ctx.program.boundary? id = some found → ((ctx.program.element? id).bind (·.activity?)) = none) {i : Nat} {next : Signal} (queued : t.queuedSignals[v.signalUnit i]? = some next)
+    (passes_ : ∀ (key : ItemKey) (item : OpenItem) b, t.openItems[key]? = some item → item.attachedTo = some (begunTask v flow task scope).id → t.occurrenceMap[item.id.occurrence]? = some b → ∃ name, K5bPasses.Passer ctx b name) :
+    ∃ (item : OpenItem) (b : Occurrence) (flows : List FlowId) (name : String), next = .fire item.id (.condition none) ∧
+      Brood ctx (v.signalUnit i) item (.condition none) (begunTask v flow task scope).id (.bare (begunTask v flow task scope).id (begunTask v flow task scope)) (begunTask v flow task scope) b flows name t := by
+  obtain ⟨item, rfl, born⟩ := guard_born wired asked whole known ran heard calm unique evented queued
+  have formed := (whole.next wired asked known ran).mixed.placed.1
+  obtain ⟨unseeded, target, unmarked, plain, typed, start⟩ := known
+  obtain ⟨w, trail, rfl, -⟩ := K5bHosts.guard_leaves wired plain typed target unmarked unseeded start ran
+  obtain ⟨scopes, items, records, slots, -⟩ := K5bHosts.fires_ended (v := v) (flow := flow) (scope := scope) (task := task) trail.batch
+  have absent := start.absent (task := task) unseeded
+  have hung : Hung (begunTask v flow task scope).id (K5bHosts.firesEnded v flow scope task w) item := ⟨born.2.start.stands, born.1.hangs⟩
+  obtain ⟨⟨b, reserved⟩, -⟩ := hung_alone formed hung
+  obtain ⟨name, passer⟩ := passes_ _ item b hung.1 hung.2 reserved
+  have named : b.id = item.id.occurrence := formed.distinct.occurrencesKeyed _ _ reserved
+  obtain ⟨owner, boundary, found, -⟩ := born.1.found
+  refine ⟨item, b, boundary.outgoing, name, rfl, born, ⟨by rw [records]; exact trail.stands, rfl, .inr ⟨rfl, ?_⟩, ?_, named ▸ reserved, named, passer, owner, boundary, found, rfl⟩⟩
+  · rw [K5bWipes.owned_ids formed]
+    refine List.eq_nil_iff_forall_not_mem.mpr fun x inside => ?_
+    have owned := (formed.owners.members _ _).mp (Std.ExtTreeMap.mem_keys.mp inside)
+    unfold ownerIn at owned
+    rw [scopes, trail.scopes] at owned
+    obtain ⟨entry, found, owns⟩ := Option.bind_eq_some_iff.mp owned
+    exact absurd owns (Kernel.Proofs.Concurrency.ownerless start.site.rest.formed absent entry (mem_scopeList.mpr ⟨_, found⟩))
+  · rw [slots, trail.slots]
+    cases held : s.slots.heldMap[(begunTask v flow task scope).id]? with
+    | none => rfl
+    | some e =>
+      have issued := (start.site.rest.formed.covered.held _ _ held).2.2.2.2.2 v 0 rfl
+      rw [start.untabled unseeded 0] at issued; cases issued
+
 /-- A unit's run gives no occurrence that stood a scope occurrence more. -/
 theorem region_steady (wired : Wired ctx) {c b : Kind} (formed : WellFormed ctx.program s) (formedT : WellFormed ctx.program t) (known : c.Known ctx w s) (ran : c.next.run ctx w s = .ok t) (record : ∀ id, b.own.acts = some id → ∃ o, s.occurrenceMap[id]? = some o)
     {x : ScopeOccurrenceId} (inside : b.own.region t x) : b.own.region s x := by
