@@ -254,4 +254,13 @@ theorem ended_compact (at_ : Compact s) : Compact (ended v next s) := by
   have ends := queueBatch_compact (journalDraft_compact at_ v (.signal (signalName next)) none State.root) v fun _ => none
   exact ⟨ends.busyCount, ends.calledIn, ends.offerRounds, ends.tokensIn, ends.reachIn, ends.registry⟩
 
+/-- The end touches the journal, the queues and the running batch alone. -/
+theorem ended_same : (ended v next s).scopeMap = s.scopeMap ∧ (ended v next s).owners = s.owners ∧ (ended v next s).instanceId = s.instanceId ∧ (ended v next s).openItems = s.openItems ∧
+    (ended v next s).occurrenceMap = s.occurrenceMap ∧ (ended v next s).slots = s.slots ∧ (ended v next s).issuing = .ofRoot .seed := by
+  simp [ended, queueBatch_grouped_eq, journalDraft_eq]
+
+/-- With no token in the running batch, the queue of tokens is what it was. -/
+theorem ended_tokens (none_ : s.batchTokens = []) : (ended v next s).queuedTokens = s.queuedTokens := by
+  simp [ended, queueBatch_grouped_eq, journalDraft_eq, none_]
+
 end K5bSignalled

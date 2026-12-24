@@ -75,7 +75,7 @@ theorem fire_told (firing : Firing ctx v item fired host) (ready : Ready ctx v i
   around_told (wipe_told (taken_formed ready.start.site) rfl
     (boundary_wiping (taken_formed ready.start.site) ready.start.stands firing.hangs (seized_taken ready.seized) ready.interior element))
 
-theorem reaches_region (formed : WellFormed ctx.program s) {base : ScopeOccurrenceId} (reaches : Reaches ctx.program s (boundaryEffect ctx item host element s) base) :
+theorem reaches_region (_formed : WellFormed ctx.program s) {base : ScopeOccurrenceId} (reaches : Reaches ctx.program s (boundaryEffect ctx item host element s) base) :
     ∃ x ∈ s.owners.getD host ∅, Above base x := by
   obtain ⟨entry, _, found, _, ⟨x, inside, rfl⟩, all⟩ := reaches
   have stands : base ∈ s.scopeMap := Std.ExtTreeMap.mem_iff_isSome_getElem?.mpr (by rw [found]; rfl)
@@ -130,5 +130,78 @@ theorem fire_beside (apart : Separate s host host') (ready : Ready ctx v item fi
     obtain ⟨y, inside, within⟩ := reaches_region formed reaches
     exact absurd (List.IsSuffix.trans within above) (apart.symm.unplaced inside places)
   rooted := fire_rooted formed ready.interior
+
+theorem vacates_region (formed : WellFormed ctx.program s) {id : OccurrenceId} {x : ScopeOccurrenceId}
+    (vacates : Vacates (conditionReads ctx) ctx.program v s (boundaryEffect ctx item host element s) id x) : x ∈ s.owners.getD host ∅ := by
+  have ending := vacates.ending
+  obtain rfl : id = host := ending.acts
+  obtain ⟨entry, found, owns⟩ := ending.owned
+  exact (formed.owners.members _ _).mpr (by unfold ownerIn; rw [found]; exact owns)
+
+/-- **Their cells lie apart**, at the state both are offered at. -/
+theorem fires_apart (firing : Firing ctx v item fired host) (firing' : Firing ctx w item' fired' host') (ready : Ready ctx v item fired host s) (ready' : Ready ctx w item' fired' host' s)
+    (apart : Separate s host host') (unrelated : Unrelated v w) (called : CalledOnce s) :
+    (∀ c, (fireCells v item host s).writes c → c ≠ .running → ¬ (fireCells w item' host' s).reads c ∧ (¬ c.Scan → ¬ (fireCells w item' host' s).writes c)) ∧
+      ∀ c, (fireCells w item' host' s).writes c → c ≠ .running → ¬ (fireCells v item host s).reads c := by
+  have formed := ready.start.site.rest.formed
+  have run := ready.start.site.rest.running
+  simp only [runningOf, Prod.mk.injEq] at run
+  let named : ScopeOccurrenceId → ElementId := fun _ => host.element
+  exact told_apart formed run.1 unrelated ⟨ready.start.site.unrun, firing.unseeded⟩ ⟨ready'.start.site.unrun, firing'.unseeded⟩ (apart.apart (element := named))
+    (fire_told firing ready) (fire_told firing' ready') (fun _ => fire_beside apart ready formed) (fun _ => fire_beside apart.symm ready' formed) (fun _ _ => called)
+    ⟨fun _ no => no.elim, fun _ no => no.elim⟩ (fun _ both => apart.hosts (both.1.symm.trans both.2)) (fun _ _ => ⟨fun no => no.elim, fun no => no.elim⟩)
+    (fun _ _ vacates _ places => apart.unplaced (vacates_region formed vacates) places) (fun _ _ vacates _ places => apart.symm.unplaced (vacates_region formed vacates) places)
+    (fire_rooted formed ready.interior) (fire_rooted formed ready'.interior)
+
+/-! ## What one leaves for the other -/
+
+theorem interrupted_compact (at_ : Compact s) (item : OpenItem) (host : OccurrenceId) : Compact (interrupted item host s) := by
+  have folds : ∀ {β : Type} {f : State → β → State}, (∀ t b, Compact t → Compact (f t b)) → ∀ (l : List β) (t : State), Compact t → Compact (l.foldl f t) := fun {β f} each l => by
+    induction l with
+    | nil => exact fun _ => id
+    | cons b rest ih => exact fun t at_ => ih _ (each t b at_)
+  have closed : Compact (s.closeItem item.id) := by unfold State.closeItem; compacts at_
+  have own : Compact ((s.closeItem item.id).closeOwnItems host) := by unfold State.closeOwnItems; compacts closed
+  have disarmed : Compact (((s.closeItem item.id).closeOwnItems host).disarm host) := by unfold State.disarm; compacts own
+  unfold interrupted State.withdrawHeldOf State.withdrawOccurrence
+  refine folds (fun t _ at_ => ?_) _ _ (folds (f := fun t (scope : ScopeOccurrence) => t.withdrawInside scope.id) (fun t _ at_ => ?_) _ _ disarmed)
+  · unfold State.withdrawHeld State.dropHeld; compacts at_
+  · unfold State.withdrawInside; compacts at_
+
+/-- The two signals a firing queues touch the running batch alone. -/
+theorem left_eq (item : OpenItem) (host : OccurrenceId) (boundary : Boundary) (u : State) : ∃ batch, left item host boundary u = { interrupted item host u with batchSignals := batch } := by
+  simp only [left, signal_eq]; exact ⟨_, rfl⟩
+
+/-- One firing leaves what stood but its region: no item, no record and no held occurrence is new, every scope occurrence stands, and the
+indices stay compact. -/
+theorem fire_leaves (wired : Wired ctx) (firing : Firing ctx v item fired host) (start : Start ctx v item fired host s s) (seized : Seized ctx s host)
+    (ran : act ctx v (.fire item.id fired) s = .ok t) :
+    Fewer s t ∧ (Compact t ∧ t.reporting = [] ∧ runningOf t = (.ofRoot .seed, 0, [], [], [], [], {})) ∧ t.slots.compensation.runMap = ∅ ∧ t.slots.multiInstanceMap = s.slots.multiInstanceMap ∧ t.queuedTokens = s.queuedTokens := by
+  obtain ⟨owner, boundary, found, interrupts⟩ := firing.found
+  have works := fire_works (v := v) wired firing.queued firing.site firing.hangs found interrupts firing.evented (taken v s)
+  obtain ⟨made, dispatched, -, rfl⟩ := act_ended wired firing.unseeded works start.site start.body ran
+  obtain rfl := fire_left wired firing.queued firing.site firing.hangs found interrupts firing.evented start.body dispatched
+  have at_ := start.body.alike
+  have one : Step ctx (boundaryArea item host (taken v s)) (taken v s) (·.closeItem item.id) (taken v s) := closeItem_step (.inl (.inl rfl)) start.stands at_ (.refl _)
+  have two := one.next at_ (interrupted_step (host := host) ⟨rfl, fun _ => .inr, fun _ => id, rfl⟩ (one.after at_) one.fewer)
+  have fewer : Fewer (taken v s) (interrupted item host (taken v s)) := two.fewer
+  have quiet := interrupted_quiet item host (taken v s)
+  have rest := start.site.rest
+  have run := rest.running
+  simp only [runningOf, Prod.mk.injEq] at run
+  have began : Compact (taken v s) := ⟨rest.compact.busyCount, rest.compact.calledIn, rest.compact.offerRounds, rest.compact.tokensIn, rest.compact.reachIn, rest.compact.registry⟩
+  have before := interrupted_compact began item host
+  obtain ⟨batch, same⟩ := left_eq item host boundary (taken v s)
+  rw [same]
+  generalize interrupted item host (taken v s) = after at fewer quiet before
+  have small : Compact { after with batchSignals := batch } := ⟨before.busyCount, before.calledIn, before.offerRounds, before.tokensIn, before.reachIn, before.registry⟩
+  obtain ⟨scopes, owners, instance_, items, records, slots, issuing⟩ := K5bSignalled.ended_same (v := v) (next := .fire item.id fired) (s := { after with batchSignals := batch })
+  refine ⟨⟨scopes.trans fewer.scopes, owners.trans fewer.owners, issuing.trans run.1.symm, instance_.trans fewer.instance_, fun key o found => fewer.items key o (by rw [items] at found; exact found),
+      fun id o found => fewer.records id o (by rw [records] at found; exact found), fun id o found => fewer.held id o (by rw [slots] at found; exact found)⟩,
+    ⟨ended_compact small, rfl, ended_running⟩, ?_, ?_, ?_⟩
+  · rw [slots]; exact (congrArg _ quiet.registry).trans start.alike.runless
+  · rw [slots]; exact quiet.loops
+  · refine (ended_tokens ?_).trans quiet.queue
+    exact quiet.tokens.trans start.body.batches.tokens
 
 end K5bFired
