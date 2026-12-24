@@ -22,20 +22,36 @@ const compensateAll: Json = { compensation: { payload: { activity: null, waitFor
 const list = (count: number): Json => ({ name: "items", value: { kind: "list", value: Array.from({ length: count }, (_, index) => ({ kind: "string", value: `i${String(index)}` })) } });
 const always = (value: boolean): Json => ({ simpleBoolean: { body: { literal: { value } } } });
 
-/** `stimuli` and then every User Task `of` names as it opens, or, where only a wait for `y` is left, one variable command. */
-function driven(json: Json, stimuli: readonly Stimulus[], of: (id: string) => boolean): Stimulus[] {
-  const sequence = [...stimuli];
+/** The completion of a User Task, with the item each instance of a Multi-Instance one outputs. */
+const completing = (json: Json, wait: Wait): Stimulus => {
+  const instance = (json.elements as Json[]).some((element) => {
+    const task = element.activity as { header: { id: string }; payload: { envelope: { multiInstance: unknown } } } | undefined;
+    return task?.header.id === wait.id.elementId && task.payload.envelope.multiInstance !== null;
+  });
+  return command(wait.id, { kind: "completeUserTask", values: instance ? given(["result"]) : [] });
+};
+
+/**
+ * `begin`, then every User Task as it opens or, where only a wait for `y` is left, one variable command, and last the User Task
+ * `V` before the throw. A model whose run stops before `V` compares nothing past that, so it is an error.
+ */
+function driven(json: Json, begin: Stimulus): Stimulus[] {
+  const sequence = [begin];
   const done = new Set<string>();
   let written = false;
-  for (let round = 0; round < 24; round += 1) {
+  for (let round = 0; round < 60; round += 1) {
     const waits: readonly Wait[] = waitsAfter(json, sequence);
-    const next = waits.find((wait) => wait.userTask !== undefined && of(wait.id.elementId) && !done.has(JSON.stringify(wait.id)));
+    const next = waits.find((wait) => wait.userTask !== undefined && wait.id.elementId !== "V" && !done.has(JSON.stringify(wait.id)));
     const held = waits.find((wait) => wait.userTask === undefined);
-    if (next !== undefined) { done.add(JSON.stringify(next.id)); sequence.push(completed(next)); }
+    if (next !== undefined) { done.add(JSON.stringify(next.id)); sequence.push(completing(json, next)); }
     else if (held !== undefined && !written) { written = true; sequence.push(command(held.id, { kind: "setVariables", values: given(["y"]) })); }
-    else return sequence;
+    else {
+      const last = waits.find((wait) => wait.id.elementId === "V");
+      if (last === undefined) break;
+      return [...sequence, completed(last)];
+    }
   }
-  return sequence;
+  throw new Error(`the run stops before its throw after ${JSON.stringify(sequence.map((stimulus) => stimulus.occurrence ?? stimulus.kind))}`);
 }
 
 function runs(draw: Drawing): Shape {
@@ -132,8 +148,7 @@ function runs(draw: Drawing): Shape {
   const tag = `runs ${place} ${way}${split ? " split" : ""} ${kinds.join(" ")} then ${rests}, ${String(count)} items, ${handlers}${handlers === "throw || hear" ? ` ${thrower}` : ""}`;
   const json = draw.json();
   const first = { ...begun, variables: [list(count)] } as unknown as Stimulus;
-  const inside = driven(json, [first], (id) => id !== "V");
-  return { json, tag, nodes: elements.length, scripted: [[...inside, command({ processInstanceId: "I", elementId: "V", activation: 1 }, { kind: "completeUserTask", values: [] })]] };
+  return { json, tag, nodes: elements.length, scripted: [driven(json, first)] };
 }
 
 /** `count` distinct models of `seed`. */

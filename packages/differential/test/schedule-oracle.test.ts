@@ -578,7 +578,7 @@ test(`schedule oracle: ${String(recordCount)} shapes of seed ${String(recordSeed
 /**
  * The fast lane's shapes whose records stand in several compensation runs, or in one closure a parked join ran on: a fixed seed, so a
  * failure replays, and one that draws two races admission let through while it trusted an order between runs and between two tokens
- * (2026-12-24; 56 of 60 seeds draw one).
+ * (2026-12-24; 54 of 60 seeds draw one).
  */
 const runSeed = 6;
 const runCount = 40;

@@ -131,6 +131,14 @@ const resumed = (races: boolean): OccurrenceWitness => ({
     along(`S>B B>V V>Q Q>E Bs>Bp Bp>Bw Bw>Bx ${meetingFlows}`), ["go", "items"]),
 });
 
+/** `inside` in the Sub-Process `M`, parallel where `parallel`, which the Compensation Event Sub-Process of the Scope `O` around it compensates. */
+const within = (parallel: boolean, inside: Json[], ways: Json[], processes: Json[] = []): Json =>
+  modelOf([start("S"), scope("O", "embedded", {}, { compensationHandlers: ["OH"] }), start("Os", null, [], "O"), end("Oe", "none", "O"),
+    scope("M", "embedded", {}, parallel ? each() : {}, "O"), start("Ms", null, [], "M"), ...inside, end("Me", "none", "M"),
+    scope("OH", eventSubProcess(compensationTrigger, true), {}, {}, "O"), start("OHs", compensationTrigger, [], "OH"), throwing("OQ", compensateAll, "OH"), end("OHe", "none", "OH"),
+    user("V"), throwing("Q", compensateAll), end("E")],
+    [...ways, ...along("S>O Os>M M>Oe O>V V>Q Q>E OHs>OQ OQ>OHe")], ["go", "item", "items"], processes);
+
 /**
  * `O`'s Compensation Event Sub-Process compensates `M`, whose instances one variable command ends: each instance's records are a group
  * with a run of its own, so nothing orders `A` of the first instance and `B` of the second, which a path joins both ways, or `B` of
@@ -150,13 +158,27 @@ const grouped = (two: boolean) => (races: boolean): OccurrenceWitness => {
     name: `the User Task${two ? "s" : ""} of a ${races ? "parallel" : "plain"} Sub-Process ${two ? "that a path joins both ways" : "alone"}, compensated in ${races ? "a run per instance" : "one run"}`,
     refused: races ? refused : null,
     stimuli: [{ ...begun, variables: [items] }, ...names.flatMap((id) => (races && !two ? [done(id), done(id, 2)] : [done(id)])), writes("W", ["go"]), done("V")],
-    program: modelOf([start("S"), scope("O", "embedded", {}, { compensationHandlers: ["OH"] }), start("Os", null, [], "O"), end("Oe", "none", "O"),
-      scope("M", "embedded", {}, races ? each() : {}, "O"), start("Ms", null, [], "M"), ...inside, catchEvent("W", present("go"), [], "M"), end("Me", "none", "M"),
-      scope("OH", eventSubProcess(compensationTrigger, true), {}, {}, "O"), start("OHs", compensationTrigger, [], "OH"), throwing("OQ", compensateAll, "OH"), end("OHe", "none", "OH"),
-      user("V"), throwing("Q", compensateAll), end("E"), ...(two ? crossed("M") : meeting("M"))],
-      [...ways, ...along(`S>O Os>M M>Oe O>V V>Q Q>E OHs>OQ OQ>OHe W>Me ${two ? crossedFlows : meetingFlows}`)], ["go", "item", "items"]),
+    program: within(races, [...inside, catchEvent("W", present("go"), [], "M"), ...(two ? crossed("M") : meeting("M"))],
+      [...ways, ...along(`W>Me ${two ? crossedFlows : meetingFlows}`)]),
+  };
+};
+
+/**
+ * Each instance of `M` calls the process `L`: the first called instance waits for `Go`, which the second throws as it ends, so one
+ * closure completes both instances of `M`.
+ */
+const groupedCalls = (races: boolean): OccurrenceWitness => {
+  const called = (index: number): Json => ({ processInstanceId: `call:1:I:1:K:${String(index)}`, elementId: "LU", activation: 1 });
+  const go = (index: number): Json[] => [{ ...writes("LU", ["go"]), occurrence: called(index) }, { ...done("LU"), occurrence: called(index) }];
+  const process = processOf("L", [start("LS"), user("LU"), gateway("LG", { exclusive: { candidates: ["LG_LT"], default: "LG_LW" } }), catchEvent("LW", hears("Go")), throwing("LT", throws("Go")), end("Lw"), end("Lt")], "");
+  return {
+    name: `the User Task of a ${races ? "parallel" : "plain"} Sub-Process whose ${races ? "instances wait" : "one run waits"} in a called process`, refused: races ? refused : null,
+    stimuli: [{ ...begun, variables: [items] }, done("B"), ...(races ? [done("B", 2), { ...done("LU"), occurrence: called(1) }, ...go(2)] : go(1)), done("V")],
+    program: within(races, [user("B", "M", compensable("B")), callOf("K", "L", {}, "M"), ...meeting("M"), ...process.elements],
+      [...along(`Ms>B B>K K>Me ${meetingFlows} LS>LU LU>LG LG>LW LW>Lw LT>Lt`), flow("LG_LT", "LG", "LT", { simpleBoolean: { body: { isPresent: { name: "go" } } } })],
+      [{ ...process.process, variables: ["go"] }]),
   };
 };
 
 export const recordWitnesses: readonly OccurrenceWitness[] =
-  [signalled, written, continued, reopened(false), reopened(true), parked, resumed, grouped(true), grouped(false)].flatMap((witness) => [witness(true), witness(false)]);
+  [signalled, written, continued, reopened(false), reopened(true), parked, resumed, grouped(true), grouped(false), groupedCalls].flatMap((witness) => [witness(true), witness(false)]);
