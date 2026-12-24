@@ -108,6 +108,15 @@ structure Around (ctx : Ctx) (s : State) (base : ScopeOccurrenceId) (host : Opti
   owned : ∀ h, hostAt s base = some h → ∃ o e, host = some (o, e) ∧ o.id = h ∧ s.occurrenceMap[o.id]? = some o ∧ o.scope ∈ s.scopeMap ∧ o.id.element = e.header.id ∧
     (∀ (key : ItemKey) item, s.openItems[key]? = some item → key.occurrence ≠ o.id) ∧ ∀ item, Hung o.id s item → Armed ctx e o.id s item
 
+/-- An interruption that ends the instance clears its root, inside which everything stands. -/
+theorem whole_inside {base : ScopeOccurrenceId} (ends : ctx.interruptionEndsInstance base = true) (bare : ∀ entry, s.scopeMap[State.root]? = some entry → entry.element = none) (place : Place) :
+    Inside s base place := by
+  have root : base = State.root := by
+    unfold Ctx.interruptionEndsInstance at ends
+    simpa using (Bool.and_eq_true_iff.mp ends).2
+  rw [root]
+  exact ⟨by unfold Above State.root; rw [ScopeOccurrenceId.ofSegments_segments]; exact List.nil_suffix, fun entry found => by rw [bare _ found]; simp⟩
+
 theorem interrupting_does {owner : Element} {occurrence : Occurrence} {host : Option (Occurrence × Element)} (formed : WellFormed ctx.program s) (signals : BySignal v)
     (stands : occurrence.scope ∈ s.scopeMap) (around : Around ctx s occurrence.scope host) : Interrupting ctx v s (interruptingEffect ctx owner occurrence host s) occurrence.scope where
   signals := signals
@@ -125,13 +134,7 @@ theorem interrupting_does {owner : Element} {occurrence : Occurrence} {host : Op
       ⟨_, covers.places, standing, seat.symm⟩, fun item hung => .inr (taken item hung)⟩
     have keyed := formed.distinct.items _ _ found
     exact (taken item ⟨by rw [keyed]; exact found, hangs⟩).choose_spec.spends
-  whole ends := by
-    refine ⟨_, rfl, fun place _ => ?_⟩
-    have root : occurrence.scope = State.root := by
-      unfold Ctx.interruptionEndsInstance at ends
-      simpa using (Bool.and_eq_true_iff.mp ends).2
-    rw [root]
-    exact ⟨by unfold Above State.root; rw [ScopeOccurrenceId.ofSegments_segments]; exact List.nil_suffix, fun entry found => by rw [around.bare _ found]; simp⟩
+  whole ends := ⟨_, rfl, fun place _ => whole_inside ends around.bare place⟩
 
 /-- **A visit that begins an interrupting Event Sub-Process is charged with all of it**: its removal is the region the walk charges, what the
 conditions there read is that region's `Lifetime`, and the boundaries of the Sub-Process around it are ended by the walk's completion of that. -/

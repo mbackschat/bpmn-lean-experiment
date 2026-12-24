@@ -224,8 +224,8 @@ theorem withdrawInside_step {a : Area} {x : ScopeOccurrenceId} (region : a.regio
 theorem closeOwn_step {a : Area} {id : OccurrenceId} (own : ∀ key : ItemKey, key.occurrence = id → a.own key) (at_ : Alike ctx a t t) (fewer : Fewer s t) : Step ctx a s (·.closeOwnItems id) t :=
   (closeOwn_picks id).step (fun key same => .inl (own key (eq_of_beq same))) at_ fewer fun _ held => closeOwnItems_wellFormed held.formed id
 
-theorem closeItem_step {a : Area} {item : OpenItem} (own : a.own item.id) (stands : t.openItems[item.id]? = some item) (at_ : Alike ctx a t t) (fewer : Fewer s t) : Step ctx a s (·.closeItem item.id) t :=
-  (closeItem_picks item.id).step (fun key same => .inl (eq_of_beq same ▸ own)) at_ fewer fun _ held => closeItem_formed ⟨held.formed, (held.items _ (.inl own)).trans stands⟩
+theorem closeItem_step {a : Area} {item : OpenItem} (own : a.closes item.id) (stands : t.openItems[item.id]? = some item) (at_ : Alike ctx a t t) (fewer : Fewer s t) : Step ctx a s (·.closeItem item.id) t :=
+  (closeItem_picks item.id).step (fun key same => eq_of_beq same ▸ own) at_ fewer fun _ held => closeItem_formed ⟨held.formed, (held.items _ own).trans stands⟩
 
 theorem disarm_step {a : Area} {host : OccurrenceId} (hosts : a.host host) (at_ : Alike ctx a t t) (fewer : Fewer s t) : Step ctx a s (·.disarm host) t := by
   have indexed : ∀ {u}, WellFormed ctx.program u → Indexed u := fun formed => ⟨formed.rangeKeyed, formed.attached⟩
@@ -273,27 +273,41 @@ structure Hosted (a : Area) (s : State) (host : OccurrenceId) : Prop where
   own : ∀ key : ItemKey, key.occurrence = host → a.own key
   region : ∀ x, x ∈ s.owners.getD host ∅ → a.region x
   owners : a.asks (.owners host)
-  owned : ∀ x, x ∈ s.owners.getD host ∅ → a.asks (.scope x)
 
-theorem owned_same {a : Area} {host : OccurrenceId} (hosted : Hosted a s host) (fewer : Fewer s t) (agree : ∀ c, (wipeCells a s).reads c → c.Agree t u) : u.ownedBy host = t.ownedBy host :=
-  K5bContests.ownedBy_seen (agree _ (.asks hosted.owners)) fun x inside => agree _ (.asks (hosted.owned x (by rw [← fewer.owners]; exact Std.ExtTreeMap.mem_keys.mp inside)))
+/-- The index names just the scope occurrences an occurrence owns, so finding them reads no entry. -/
+theorem owned_ids (formed : WellFormed ctx.program u) (host : OccurrenceId) : (u.ownedBy host).map (·.id) = (u.owners.getD host ∅).keys := by
+  have kept : ∀ {f : ScopeOccurrenceId → Option ScopeOccurrenceId} (l : List ScopeOccurrenceId), (∀ x ∈ l, f x = some x) → l.filterMap f = l := fun {f} l => by
+    induction l with
+    | nil => exact fun _ => rfl
+    | cons x rest ih => exact fun each => by rw [List.filterMap_cons, each x (.head _), ih fun y inside => each y (.tail _ inside)]
+  simp only [State.ownedBy, ownedIn, List.map_filterMap]
+  refine kept _ fun x inside => ?_
+  have owned := (formed.owners.members _ _).mp (Std.ExtTreeMap.mem_keys.mp inside)
+  unfold ownerIn at owned
+  obtain ⟨entry, found, named⟩ := Option.bind_eq_some_iff.mp owned
+  simp [found, named, Option.filter, formed.distinct.scopesKeyed _ _ found]
 
-theorem owned_region {a : Area} {host : OccurrenceId} (hosted : Hosted a s host) (fewer : Fewer s t) (formed : WellFormed ctx.program t) {entry : ScopeOccurrence} (listed : entry ∈ t.ownedBy host) : a.region entry.id := by
-  simp only [State.ownedBy, ownedIn, List.mem_filterMap] at listed
-  obtain ⟨x, inside, found⟩ := listed
-  rw [formed.distinct.scopesKeyed _ _ (Option.filter_eq_some_iff.mp found).1]
-  exact hosted.region x (by rw [← fewer.owners]; exact Std.ExtTreeMap.mem_keys.mp inside)
+theorem owned_same {a : Area} {host : OccurrenceId} (hosted : Hosted a s host) (at_ : Alike ctx a t t) (held : Alike ctx a t u) (agree : ∀ c, (wipeCells a s).reads c → c.Agree t u) :
+    (u.ownedBy host).map (·.id) = (t.ownedBy host).map (·.id) := by
+  have index := agree _ (.asks hosted.owners)
+  simp only [Cell.Agree] at index
+  rw [owned_ids held.formed, owned_ids at_.formed, Std.ExtTreeMap.getD_eq_getD_getElem?, Std.ExtTreeMap.getD_eq_getD_getElem?, index]
+
+theorem owned_region {a : Area} {host : OccurrenceId} (hosted : Hosted a s host) (fewer : Fewer s t) (formed : WellFormed ctx.program t) {x : ScopeOccurrenceId} (listed : x ∈ (t.ownedBy host).map (·.id)) :
+    a.region x := by
+  rw [owned_ids formed, Std.ExtTreeMap.mem_keys, fewer.owners] at listed
+  exact hosted.region x listed
 
 theorem withdrawOccurrence_step {a : Area} {host : OccurrenceId} (hosted : Hosted a s host) (at_ : Alike ctx a t t) (fewer : Fewer s t) : Step ctx a s (·.withdrawOccurrence host) t := by
   have one := closeOwn_step hosted.own at_ fewer
   have two := one.next at_ (disarm_step hosted.marked (one.after at_) (fewer.trans one.fewer))
-  have three := two.next at_ (step_fold (op := fun (entry : ScopeOccurrence) (u : State) => u.withdrawInside entry.id) (t.ownedBy host) (two.after at_) (fewer.trans two.fewer) fun entry listed _ at_' fewer' =>
+  have three := two.next at_ (step_fold (op := fun (x : ScopeOccurrenceId) (u : State) => u.withdrawInside x) ((t.ownedBy host).map (·.id)) (two.after at_) (fewer.trans two.fewer) fun x listed _ at_' fewer' =>
     withdrawInside_step (owned_region hosted fewer at_.formed listed) at_' fewer')
-  exact three.congr at_ fun u held agree => by rw [withdrawOccurrence_def, owned_same hosted fewer agree]
+  exact three.congr at_ fun u held agree => by rw [withdrawOccurrence_def, ← owned_same hosted at_ held agree, List.foldl_map]
 
 theorem withdrawHeldOf_step {a : Area} {host : OccurrenceId} (hosted : Hosted a s host) (at_ : Alike ctx a t t) (fewer : Fewer s t) : Step ctx a s (·.withdrawHeldOf host) t :=
-  (step_fold (op := fun (entry : ScopeOccurrence) (u : State) => u.withdrawHeld entry.id) (t.ownedBy host) at_ fewer fun entry listed _ at_' fewer' =>
-    withdrawHeld_step (owned_region hosted fewer at_.formed listed) at_' fewer').congr at_ fun u held agree => by rw [withdrawHeldOf_def, owned_same hosted fewer agree]
+  (step_fold (op := fun (x : ScopeOccurrenceId) (u : State) => u.withdrawHeld x) ((t.ownedBy host).map (·.id)) at_ fewer fun x listed _ at_' fewer' =>
+    withdrawHeld_step (owned_region hosted fewer at_.formed listed) at_' fewer').congr at_ fun u held agree => by rw [withdrawHeldOf_def, ← owned_same hosted at_ held agree, List.foldl_map]
 
 /-- **Withdrawing an interrupted host is local**, with all it owns. -/
 theorem interrupted_step {a : Area} {host : OccurrenceId} (hosted : Hosted a s host) (at_ : Alike ctx a t t) (fewer : Fewer s t) :

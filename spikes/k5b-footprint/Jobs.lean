@@ -114,10 +114,12 @@ theorem created_job {suspended : JobDefinitionRef → Bool} {element : ElementId
   obtain ⟨made, same, -⟩ := created_job_kind suspended element detail
   rw [same, job_view]; rfl
 
-/-- **A run of jobs is told by any effect that places the unit's work in their scope occurrence.** -/
-theorem jobs_told {scope : ScopeOccurrenceId} {source : Option FlowSource} {jobs : List (ElementId × JobPhase)} {effect : Effect} {place : Place} {R : Cell → Prop}
-    (places : effect.places place) (same : place.scope = scope) (stands : place.scope ∈ s.scopeMap) (reads : ∀ c, R c → Read (conditionReads ctx) ctx.program v s effect c) :
-    Told (conditionReads ctx) ctx.program v s effect ⟨RunReads v R (jobs.map (jobOne ctx scope source)) s, RunWrites v (jobs.map (jobOne ctx scope source)) s⟩ where
+/-- **A run of jobs is told by any effect that places the unit's work in their scope occurrence**, also where the unit stands them in a
+later state `t`, around whose scope occurrence nothing is new. -/
+theorem jobs_told {t : State} {scope : ScopeOccurrenceId} {source : Option FlowSource} {jobs : List (ElementId × JobPhase)} {effect : Effect} {place : Place} {R : Cell → Prop}
+    (places : effect.places place) (same : place.scope = scope) (stands : place.scope ∈ s.scopeMap) (reads : ∀ c, R c → Read (conditionReads ctx) ctx.program v s effect c)
+    (less : ∀ c, Placed t scope c → Placed s scope c := by exact fun _ => id) :
+    Told (conditionReads ctx) ctx.program v s effect ⟨RunReads v R (jobs.map (jobOne ctx scope source)) t, RunWrites v (jobs.map (jobOne ctx scope source)) t⟩ where
   reads c read := by
     cases read with
     | picks read => exact reads c read
@@ -125,7 +127,7 @@ theorem jobs_told {scope : ScopeOccurrenceId} {source : Option FlowSource} {jobs
       obtain ⟨job, -, rfl⟩ := List.mem_map.mp inside
       cases read with
       | own owned => exact .own owned
-      | placed at_ => exact .placed places stands (same ▸ at_)
+      | placed at_ => exact .placed places stands (same ▸ less _ at_)
       | hosted hangs => cases hangs
   writes c written := by
     obtain ⟨one, inside, kind, released, picked, writes⟩ := written
@@ -141,7 +143,7 @@ theorem jobs_told {scope : ScopeOccurrenceId} {source : Option FlowSource} {jobs
       split at picked
       · split at picked
         · cases picked
-        · cases priced : jobPriority ctx (s.evalContext ctx.program scope) (ctx.program.jobPrioritySource job.1 false) with
+        · cases priced : jobPriority ctx (t.evalContext ctx.program scope) (ctx.program.jobPrioritySource job.1 false) with
           | error => rw [priced] at picked; cases picked
           | ok => rw [priced] at picked; cases picked; exact created_job
       · cases picked
