@@ -234,5 +234,22 @@ const returning = (first: string, second: string): ClosurePair => ({
     [...along(`S>${first} As>Ax Bs>Bx ${first}>${second} ${second}>G G>V P>${first} V>Q Q>E ${crossedFlows}`), flow("G_P", "G", "P", never)], ["never"]),
 });
 
+/**
+ * An Inclusive join `J` holds the token from `F` until `A`'s path ends at `AE` instead of leading to `L`, which only then lets
+ * `J` go on to `B` in the same closure, though no token arrives. `back` gives `B` an untaken way back to `A` through a Manual
+ * Task, so the program's structure puts `B` first, though no dependency leads that way.
+ */
+const released = (back: boolean) => (waits: boolean): ClosurePair => ({
+  name: `an Activity whose end releases a parked Inclusive join${back ? ", with a way back," : ""} and the Sub-Process after the join${waits ? ", a Signal between them" : ""}`,
+  refusals: waits ? [] : [[back ? "compensation.repeatsInClosure" : "compensation.unorderedDependency", "A"]],
+  program: modelOf([start("S"), gateway("F", "parallel"), gateway("J", { inclusive: { candidates: [], default: null } }), user("T"), ...through("A"),
+    gateway("X", { exclusive: { candidates: ["X_L"], default: "X_AE" } }), end("AE"), catchEvent("L", hears("Go")), ...(waits ? [catchEvent("P", hears("Go"))] : []), ...through("B"),
+    ...(back ? [gateway("G", { exclusive: { candidates: ["G_M"], default: "G_V" } }), activity("M", "manual")] : []), user("V"), throwing("Q", compensateAll), end("E"),
+    user("Ah", null, marked), user("Bh", null, marked)],
+    [...along(`S>F F>J F>T T>A As>Ax A>X X>AE L>J ${waits ? "J>P P>B" : "J>B"} Bs>Bx ${back ? "B>G G>V M>A" : "B>V"} V>Q Q>E`), flow("X_L", "X", "L", never),
+      ...(back ? [flow("G_M", "G", "M", never)] : [])], ["never"]),
+});
+
 export const closurePairs: readonly ClosurePair[] =
-  [...["parallel", "sequential"].flatMap((mode) => [untold(mode)(true), untold(mode)(false)]), deferred, returning("A", "B"), returning("B", "A")];
+  [...["parallel", "sequential"].flatMap((mode) => [untold(mode)(true), untold(mode)(false)]), deferred, returning("A", "B"), returning("B", "A"),
+    ...[false, true].flatMap((back) => [released(back)(false), released(back)(true)])];

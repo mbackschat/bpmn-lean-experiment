@@ -552,6 +552,13 @@ def closureCost (program : Program) : Nat × Nat × Bool :=
   let tasks := Admission.Flow.tasksLed (reading program) program { stop := Admission.Flow.awaitsStimulus, ascends := true } found
   (found.taken.length, tasks, closureChecked program begun found)
 
+/-- What each closure an input begins may complete (`Admission.Flow.Concurrency.inputClosures`), `none` for one the walk checker
+does not accept: the compensation order checks answer from these, and the schedule oracle holds every run's records to them
+(`packages/differential/test/schedule-oracle.ts` `unforeseenRecords`). -/
+def inputCompletions (program : Program) : List (Option (List ElementId)) :=
+  (Admission.Flow.Concurrency.inputClosures (reading program) program).map fun (_, closure) =>
+    if closure.checked then some closure.completed else none
+
 /-- Whether a looping element's instances race one another where they begin: the closure is
 `Admission.Flow`'s, the loop's mode and condition `Admission.MultiInstance`'s. -/
 def loopInstances (reading : Admission.Flow.Reading) (program : Program) (element : Element) : Option String :=

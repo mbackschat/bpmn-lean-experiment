@@ -849,6 +849,15 @@ export function closureCost(program: Program): readonly [visits: number, tasks: 
 }
 
 /**
+ * What each closure an input begins may complete (`admission/flow/concurrency.ts` `inputClosures`), `null` for one the walk
+ * checker does not accept: the compensation order checks answer from these, and the schedule oracle holds every run's records
+ * to them (`packages/differential/test/schedule-oracle.ts` `unforeseenRecords`).
+ */
+export function inputCompletions(program: Program): Array<readonly ElementId[] | null> {
+  return Concurrency.inputClosures(reading(program), program).map(([, closure]) => (closure.checked ? closure.completed : null));
+}
+
+/**
  * Whether a looping element's instances race one another where they begin: the closure is `admission/flow/closure.ts`'s, the
  * loop's mode and condition `admission/multi-instance.ts`'s.
  */

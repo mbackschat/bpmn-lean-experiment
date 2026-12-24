@@ -29,7 +29,7 @@ import { arrivalBesideRound, jobReachesJoin, writeBesideCondition } from "../../
 import type { Program } from "@bpmn-lean/kernel";
 import { FailureTag, HaltTag } from "../../kernel/test/lean-paired.ts";
 import { Action, admissionOf, checkedCodes, classify, type Classified } from "./schedule-oracle-gate.ts";
-import { checkModel, commandsFor, declaringAll, everyOrder, outcomeUnder, programOf, RaceTier, type Bounds, type ModelVerdict, type Stimulus, vocabularyOf } from "./schedule-oracle.ts";
+import { checkModel, commandsFor, declaringAll, everyOrder, outcomeUnder, programOf, RaceTier, unforeseenRecords, type Bounds, type ModelVerdict, type Stimulus, vocabularyOf } from "./schedule-oracle.ts";
 import { occurrenceBounds, occurrenceShapes } from "./schedule-oracle-occurrences.ts";
 import { recordShapes } from "./schedule-oracle-records.ts";
 import { runShapes } from "./schedule-oracle-runs.ts";
@@ -587,6 +587,21 @@ for (const runSeed of [6, 17]) {
     holdNoAdmittedRace(t, runShapes(runSeed, runCount), runCount / 2, ["flow.concurrentInterference", "flow.concurrentWrite"], fastOccurrenceBounds);
   });
 }
+
+/** Of the same shapes, those in which one closure completes two subjects: admission must foresee it (`unforeseenRecords`), which it did not where an input releases a parked join (2026-12-25). */
+test("schedule oracle: admission foresees every two subjects one closure completes, a parked join it releases included", () => {
+  const missed: string[] = [];
+  let pairs = 0;
+  for (const shape of runShapes(1, runCount)) {
+    for (const stimuli of shape.scripted ?? []) {
+      const found = unforeseenRecords(programOf(shape.json), stimuli);
+      pairs += found.pairs;
+      missed.push(...found.unforeseen.map((pair) => `${shape.tag}: ${pair}`));
+    }
+  }
+  assert.deepEqual(missed, []);
+  assert.ok(pairs > 0, "no shape left two records in one closure");
+});
 
 /**
  * The fast lane's shapes with a standing job: a fixed seed, so a failure replays, and one that draws a root start standing

@@ -31,7 +31,7 @@
  * [#216]: https://github.com/mbackschat/bpmn-lean-experiment/issues/216
  */
 // guard-exception(16): lean-law Kernel.Step.Schedule: the oracle runs and observes the closure under every schedule choice, which Lean states over its K3 schedule but its runner never runs beyond the default, so no batch entry can replay these
-import { encodeState, firingStimulusFromJson, hostView, hostViewJson, observationJson } from "@bpmn-lean/kernel";
+import { encodeState, firingStimulusFromJson, hostView, hostViewJson, inputCompletions, observationJson } from "@bpmn-lean/kernel";
 import type { Input, Outcome, Program, State, TimerFiring } from "@bpmn-lean/kernel";
 // guard-exception(16): lean-law Kernel.Step.Schedule: the oracle runs and observes the closure under every schedule choice, which Lean states over its K3 schedule but its runner never runs beyond the default, so no batch entry can replay these
 import { runStepScheduled, runViewJson, runViewOf, ScheduleTag, type Schedule } from "@bpmn-lean/kernel/testing";
@@ -169,6 +169,33 @@ export function outcomeUnder(program: Program, stimuli: readonly Stimulus[], pic
   }
   if (outcome === null) throw new Error("no stimulus");
   return outcome;
+}
+
+/**
+ * The records one closure of `stimuli`'s run left together though no closure admission walks completes both their subjects
+ * (`inputCompletions`), each pair once, and how many pairs one closure left. The compensation order checks compare only the pairs
+ * those walks complete, and a pair they miss may run its handlers in the wrong order under every schedule alike, which no comparison of
+ * two orders shows.
+ */
+export function unforeseenRecords(program: Program, stimuli: readonly Stimulus[]): Readonly<{ pairs: number; unforeseen: string[] }> {
+  const closures = inputCompletions(program);
+  const left = new Set<string>(), unforeseen = new Set<string>();
+  let state: State | null = null;
+  for (const [input, firing] of stimuli.map(inputOf)) {
+    const outcome: Outcome = runStepScheduled(program, state, input, firing, { tag: ScheduleTag.Choose, pick: () => 0 });
+    if (!outcome.ok) break;
+    state = outcome.value;
+    const records = encodeState(state).slots.compensation.retained;
+    for (const [index, first] of records.entries()) {
+      for (const second of records.slice(index + 1)) {
+        if (first.closure !== second.closure || first.subject === second.subject) continue;
+        const pair = `${first.subject}, ${second.subject}`;
+        left.add(pair);
+        if (!closures.some((completed) => completed === null || (completed.includes(first.subject) && completed.includes(second.subject)))) unforeseen.add(pair);
+      }
+    }
+  }
+  return { pairs: left.size, unforeseen: [...unforeseen] };
 }
 
 /** One open wait of the host view: its occurrence, and its User Task where it is one. */

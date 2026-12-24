@@ -18,7 +18,8 @@ models by ordering their records within the closure.
 
 A closure begins where an input begins one: the process starting, a waiting element completing, a boundary firing,
 an Event Sub-Process starting, a variable command writing. Its walk completes a Scope or a Call only where something in
-it ends (`Concurrency.closureOrder`). Every walk these checks read is checked (`checkedWalk`): one the checker does not accept may
+it ends (`Concurrency.closureOrder`), and goes on past every parked Inclusive join it may release
+(`Concurrency.settledWalk`). Every walk these checks read is checked (`checkedWalk`): one the checker does not accept may
 miss what completes, and no answer built on it is conservative, since a completion more can admit a pair as well as
 refuse one, so a check that needs it refuses with `flow.concurrentInterference`, naming the element the walk starts from,
 as the concurrency checks refuse a closure the checker does not accept.

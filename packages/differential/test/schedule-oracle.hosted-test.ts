@@ -15,7 +15,7 @@ import { withScriptResults } from "@bpmn-lean/temporal-host/testing";
 import { scriptTimeoutMs } from "./pipeline-target-support.ts";
 import { DiscoveredKind, discoverScenarios, scenarioKernelInput } from "./scenario-discovery.ts";
 import { Action, admissionOf, checkedCodes, classify } from "./schedule-oracle-gate.ts";
-import { checkModel, everyOrder, programOf, RaceTier, type Bounds, type Stimulus } from "./schedule-oracle.ts";
+import { checkModel, everyOrder, programOf, RaceTier, unforeseenRecords, type Bounds, type Stimulus } from "./schedule-oracle.ts";
 import { occurrenceBounds, occurrenceShapes } from "./schedule-oracle-occurrences.ts";
 import { recordShapes } from "./schedule-oracle-records.ts";
 import { runShapes } from "./schedule-oracle-runs.ts";
@@ -72,6 +72,9 @@ test("schedule oracle (hosted): generated shapes from rotating seeds hold no adm
       const key = action === Action.Allowlisted ? `${action}: ${allowlisted.join(", ")}` : action;
       tally.set(key, (tally.get(key) ?? 0) + 1);
       if (action === Action.Fail) failures.push(`seed ${String(seed)}: ${shape.tag}: ${verdict.tier} race on ${verdict.racing ?? ""}`);
+      for (const stimuli of shape.scripted ?? []) {
+        for (const pair of unforeseenRecords(programOf(shape.json), stimuli).unforeseen) failures.push(`seed ${String(seed)}: ${shape.tag}: one closure completes ${pair} unforeseen`);
+      }
       if (action === Action.Report) t.diagnostic(`report, seed ${String(seed)}: ${code ?? ""} refuses ${shape.tag}, no race in ${String(verdict.orders)} orders`);
       if (action === Action.ListOrder) t.diagnostic(`list order only (#216), seed ${String(seed)}: ${shape.tag} on ${verdict.racing ?? ""}`);
     }

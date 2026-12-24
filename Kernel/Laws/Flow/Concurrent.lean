@@ -194,9 +194,94 @@ inductive InputStart (program : Program) : (Visit → Prop) → Prop where
       host.envelope? = some envelope → boundary ∈ envelope.boundaries → boundary.subscription.trigger ≠ .compensation →
       InputStart program (· = .fires boundary)
 
+/-- `element` begins with its level rather than by a token (`EnteredChildren`'s condition). -/
+def BegunOnEntry (program : Program) (element : Element) : Prop :=
+  element.start?.isSome = true ∨
+    ((program.siblings element.header).any (·.start?.isSome) = false ∧ element.beginsImplicitly = true)
+
+/-- `element` begins beside its level's tokens, by no token of it: an Event Sub-Process or a compensation handler. -/
+def BeginsAside (element : Element) : Prop :=
+  element.isCompensationActivity = true ∨ EventSubProcess element
+
+/-- A place of a level on which a token may rest: an element (`.inl`), or a flow that leaves one (`.inr`), where a token
+waits at a Parallel join. -/
+def PlaceOf (level : List Element) : ElementId ⊕ FlowId → Prop
+  | .inl id => ∃ element ∈ level, element.header.id = id
+  | .inr flow => ∃ element ∈ level, flow ∈ element.outgoing ∨
+      ∃ envelope boundary, element.envelope? = some envelope ∧ boundary ∈ envelope.boundaries ∧ flow ∈ boundary.outgoing
+
+/-- Two tokens of one occurrence of `level` may rest on the two places at once: the concurrency relation of the level's
+token game, the least one its rules close. The level's entry puts two elements beside each other (`begun`), an element
+that begins by no token beside every place (`aside`), one firing a split's flows, a boundary's, and a boundary's that
+does not interrupt beside its host and, since it may fire again, beside themselves (`forked` to `again`); and a place
+beside another stays so as either token moves on (`symm`): past its element (`leaves`), or along its flow into the target
+(`enters`), a Parallel join only once a token rests on every incoming flow (`joins`). Each rule is one token step, so
+that the live tokens of one occurrence are pairwise beside each other is an invariant of the run, K5b's to prove. -/
+inductive Beside (program : Program) (level : List Element) : ElementId ⊕ FlowId → ElementId ⊕ FlowId → Prop where
+  | begun {first second : Element} : first ∈ level → second ∈ level → BegunOnEntry program first →
+      BegunOnEntry program second → first.header.id ≠ second.header.id →
+      Beside program level (.inl first.header.id) (.inl second.header.id)
+  | aside {element : Element} {place : ElementId ⊕ FlowId} : element ∈ level → BeginsAside element →
+      PlaceOf level place → Beside program level (.inl element.header.id) place
+  | forked {element : Element} {first second : FlowId} : element ∈ level →
+      (∀ header payload, element.gateway? = some (header, payload) → Forking payload.kind) →
+      first ∈ onward program element → second ∈ onward program element → first ≠ second →
+      Beside program level (.inr first) (.inr second)
+  | fired {element : Element} {envelope : Envelope} {boundary : Boundary} {first second : FlowId} : element ∈ level →
+      element.envelope? = some envelope → boundary ∈ envelope.boundaries → first ∈ boundary.outgoing →
+      second ∈ boundary.outgoing → first ≠ second → Beside program level (.inr first) (.inr second)
+  | hosted {element : Element} {envelope : Envelope} {boundary : Boundary} {flow : FlowId} : element ∈ level →
+      element.envelope? = some envelope → boundary ∈ envelope.boundaries → boundary.interrupting = false →
+      flow ∈ boundary.outgoing → Beside program level (.inl element.header.id) (.inr flow)
+  | again {element : Element} {envelope : Envelope} {boundary : Boundary} {flow : FlowId} : element ∈ level →
+      element.envelope? = some envelope → boundary ∈ envelope.boundaries → boundary.interrupting = false →
+      flow ∈ boundary.outgoing → Beside program level (.inr flow) (.inr flow)
+  | symm {first second : ElementId ⊕ FlowId} : Beside program level first second → Beside program level second first
+  | leaves {id : ElementId} {flow : FlowId} {other : ElementId ⊕ FlowId} : Beside program level (.inl id) other →
+      StepsAround program id flow → Beside program level (.inr flow) other
+  | enters {flow : FlowId} {target : Element} {other : ElementId ⊕ FlowId} : Beside program level (.inr flow) other →
+      Targets program flow target → (∀ header payload, target.gateway? = some (header, payload) → payload.kind ≠ .parallel) →
+      Beside program level (.inl target.header.id) other
+  | joins {flow : FlowId} {target : Element} {header : Header} {payload : GatewayPayload}
+      {other : ElementId ⊕ FlowId} : Beside program level (.inr flow) other → Targets program flow target →
+      target.gateway? = some (header, payload) → payload.kind = .parallel →
+      (∀ incoming ∈ payload.incoming, Beside program level (.inr incoming) other) →
+      Beside program level (.inl target.header.id) other
+
+/-- An Inclusive join, which parks a token while a position may still reach an empty incoming flow. -/
+def InclusiveJoin (element : Element) : Prop :=
+  ∃ header payload candidates default, element.gateway? = some (header, payload) ∧
+    payload.kind = .inclusive candidates default ∧ payload.incoming.length ≥ 2
+
+/-- A token at `element` may go to `target`: on by the element's own flows, by a boundary Event's or, where the element is an
+arm of an Event-Based Gateway of `level`, by another arm's, since the token waited for them all. -/
+inductive MayGo (program : Program) (level : List Element) (element : Element) (target : ElementId) : Prop where
+  | on : Goes program element.header.id target → MayGo program level element target
+  | aside {envelope : Envelope} {boundary : Boundary} : element.envelope? = some envelope → boundary ∈ envelope.boundaries →
+      Goes program boundary.id target → MayGo program level element target
+  | arm {gateway : Element} : gateway ∈ level → WaitsGateway gateway → Continuing program gateway element →
+      Goes program gateway.header.id target → MayGo program level element target
+
+/-- A token leaving `element` may release the Inclusive join `join` parked beside it: until it left, it could still go to the
+join (`Kernel.Admission.Flow.Concurrency.unblocks`). -/
+structure Unblocks (program : Program) (join element : Element) : Prop where
+  seated : join ∈ program.elements
+  inclusive : InclusiveJoin join
+  level : element ∈ program.siblings join.header
+  beside : Beside program (program.siblings join.header) (.inl join.header.id) (.inl element.header.id)
+  goes : MayGo program (program.siblings join.header) element join.header.id
+
+/-- What a closure that begins with `begun` after `left` completed goes on from: `begun`, and every Inclusive join a token it
+moves may release, which fires at rest though no token arrives at it (`Kernel.Admission.Flow.Concurrency.settledWalk`). -/
+inductive WithReleased (program : Program) (left : Element → Prop) (begun : Visit → Prop) : (Visit → Prop) → Prop where
+  | begins : WithReleased program left begun begun
+  | released {start : Visit → Prop} {element join : Element} : WithReleased program left begun start →
+      (left element ∨ ∃ visit chain, Walked program { walk := settling, start } visit chain ∧ AnchorOf program visit element) →
+      Unblocks program join element → WithReleased program left begun fun visit => start visit ∨ visit = .completes join
+
 /-- One closure may complete both `first` and `second`. -/
 def SharesClosure (program : Program) (first second : ElementId) : Prop :=
-  ∃ start, InputStart program start ∧ ∀ id, id = first ∨ id = second →
+  ∃ begun start, InputStart program begun ∧ WithReleased program (fun _ => False) begun start ∧ ∀ id, id = first ∨ id = second →
     ∃ element chain, element.header.id = id ∧ Walked program { walk := settling, start } (.completes element) chain
 
 /-- `Kernel.Feature.Compensation.precedes` orders a record of `first` and one of `second` the same closure completed: a path
@@ -496,15 +581,12 @@ def LoopingScope (element : Element) : Prop :=
 def ResumesTogether (program : Program) (element : Element) : Prop :=
   MayHold program element ∨ ∃ visit, Catching (fun subscription => Signalled subscription ∨ Conditional subscription) element visit
 
-/-- What follows `element`'s completion in its closure, in a walk that completes a Scope or a Call only where something in it
-ends (`Kernel.Admission.Flow.Concurrency.following`). -/
-def afterCompletion (program : Program) (element : Element) : WorkUnit :=
-  { walk := settling, start := fun visit => OnwardVisit program settling element visit ∨ Beyond program element visit }
-
-/-- `element` may begin and complete again in the closure it completed in (`Kernel.Admission.Flow.Concurrency.comesAgain`). -/
+/-- `element` may begin and complete again in the closure it completed in, which goes on from what follows that completion
+(`Kernel.Admission.Flow.Concurrency.following`, `comesAgain`). -/
 def ComesAgain (program : Program) (element : Element) : Prop :=
-  (∃ chain, Walked program (afterCompletion program element) (.enters element) chain) ∧
-    ∃ chain, Walked program (afterCompletion program element) (.completes element) chain
+  ∃ start, WithReleased program (· = element) (fun visit => OnwardVisit program settling element visit ∨ Beyond program element visit) start ∧
+    (∃ chain, Walked program { walk := settling, start } (.enters element) chain) ∧
+      ∃ chain, Walked program { walk := settling, start } (.completes element) chain
 
 /-- `subject` may complete twice in one closure, so its records there have no order and their handlers run together
 (COMPENSATION-SEMANTICS-SPEC I1 (d), DC15 (c); `Kernel.Admission.Flow.Concurrency.completesTwice`): it may complete
@@ -623,11 +705,6 @@ def EmitsTwo (program : Program) (element : Element) : Prop :=
 /-- A token on `flow` may reach the element `join`. -/
 def ReachesJoin (program : Program) (join : ElementId) (flow : FlowId) : Prop :=
   ∃ next, program.target? flow = some next ∧ (next = join ∨ Spread program (fun _ => False) next join)
-
-/-- `element` begins with its level rather than by a token (`EnteredChildren`'s condition). -/
-def BegunOnEntry (program : Program) (element : Element) : Prop :=
-  element.start?.isSome = true ∨
-    ((program.siblings element.header).any (·.start?.isSome) = false ∧ element.beginsImplicitly = true)
 
 /-- The sources of `flows`, each `none` where no flow of the program has its identifier. -/
 def sourcesOf (program : Program) (flows : List FlowId) : List (Option ElementId) :=
@@ -756,55 +833,6 @@ def TwiceThere (program : Program) (visit : Visit) : Prop :=
     ∃ element, visit = .released element ∧ HeldAgain program element
 
 /-! ## What may be held when a split fires -/
-
-/-- `element` begins beside its level's tokens, by no token of it: an Event Sub-Process or a compensation handler. -/
-def BeginsAside (element : Element) : Prop :=
-  element.isCompensationActivity = true ∨ EventSubProcess element
-
-/-- A place of a level on which a token may rest: an element (`.inl`), or a flow that leaves one (`.inr`), where a token
-waits at a Parallel join. -/
-def PlaceOf (level : List Element) : ElementId ⊕ FlowId → Prop
-  | .inl id => ∃ element ∈ level, element.header.id = id
-  | .inr flow => ∃ element ∈ level, flow ∈ element.outgoing ∨
-      ∃ envelope boundary, element.envelope? = some envelope ∧ boundary ∈ envelope.boundaries ∧ flow ∈ boundary.outgoing
-
-/-- Two tokens of one occurrence of `level` may rest on the two places at once: the concurrency relation of the level's
-token game, the least one its rules close. The level's entry puts two elements beside each other (`begun`), an element
-that begins by no token beside every place (`aside`), one firing a split's flows, a boundary's, and a boundary's that
-does not interrupt beside its host and, since it may fire again, beside themselves (`forked` to `again`); and a place
-beside another stays so as either token moves on (`symm`): past its element (`leaves`), or along its flow into the target
-(`enters`), a Parallel join only once a token rests on every incoming flow (`joins`). Each rule is one token step, so
-that the live tokens of one occurrence are pairwise beside each other is an invariant of the run, K5b's to prove. -/
-inductive Beside (program : Program) (level : List Element) : ElementId ⊕ FlowId → ElementId ⊕ FlowId → Prop where
-  | begun {first second : Element} : first ∈ level → second ∈ level → BegunOnEntry program first →
-      BegunOnEntry program second → first.header.id ≠ second.header.id →
-      Beside program level (.inl first.header.id) (.inl second.header.id)
-  | aside {element : Element} {place : ElementId ⊕ FlowId} : element ∈ level → BeginsAside element →
-      PlaceOf level place → Beside program level (.inl element.header.id) place
-  | forked {element : Element} {first second : FlowId} : element ∈ level →
-      (∀ header payload, element.gateway? = some (header, payload) → Forking payload.kind) →
-      first ∈ onward program element → second ∈ onward program element → first ≠ second →
-      Beside program level (.inr first) (.inr second)
-  | fired {element : Element} {envelope : Envelope} {boundary : Boundary} {first second : FlowId} : element ∈ level →
-      element.envelope? = some envelope → boundary ∈ envelope.boundaries → first ∈ boundary.outgoing →
-      second ∈ boundary.outgoing → first ≠ second → Beside program level (.inr first) (.inr second)
-  | hosted {element : Element} {envelope : Envelope} {boundary : Boundary} {flow : FlowId} : element ∈ level →
-      element.envelope? = some envelope → boundary ∈ envelope.boundaries → boundary.interrupting = false →
-      flow ∈ boundary.outgoing → Beside program level (.inl element.header.id) (.inr flow)
-  | again {element : Element} {envelope : Envelope} {boundary : Boundary} {flow : FlowId} : element ∈ level →
-      element.envelope? = some envelope → boundary ∈ envelope.boundaries → boundary.interrupting = false →
-      flow ∈ boundary.outgoing → Beside program level (.inr flow) (.inr flow)
-  | symm {first second : ElementId ⊕ FlowId} : Beside program level first second → Beside program level second first
-  | leaves {id : ElementId} {flow : FlowId} {other : ElementId ⊕ FlowId} : Beside program level (.inl id) other →
-      StepsAround program id flow → Beside program level (.inr flow) other
-  | enters {flow : FlowId} {target : Element} {other : ElementId ⊕ FlowId} : Beside program level (.inr flow) other →
-      Targets program flow target → (∀ header payload, target.gateway? = some (header, payload) → payload.kind ≠ .parallel) →
-      Beside program level (.inl target.header.id) other
-  | joins {flow : FlowId} {target : Element} {header : Header} {payload : GatewayPayload}
-      {other : ElementId ⊕ FlowId} : Beside program level (.inr flow) other → Targets program flow target →
-      target.gateway? = some (header, payload) → payload.kind = .parallel →
-      (∀ incoming ∈ payload.incoming, Beside program level (.inr incoming) other) →
-      Beside program level (.inl target.header.id) other
 
 /-- The element a split from `source` fires at: the source itself, or a boundary's host. -/
 def OriginOf (program : Program) (source : ElementId) (origin : Element) : Prop :=
@@ -1063,11 +1091,6 @@ inductive ArmPair (program : Program) (element : Element) : Account → Account 
       visit ≠ other → ¬ Contested program visit other → Parted program visit other join →
       ArmPair program element ((pathBeside program visit (AlwaysAround program other) join).account program)
         ((pathBeside program other (AlwaysAround program visit) join).account program)
-
-/-- An Inclusive join, which parks a token while a position may still reach an empty incoming flow. -/
-def InclusiveJoin (element : Element) : Prop :=
-  ∃ header payload candidates default, element.gateway? = some (header, payload) ∧
-    payload.kind = .inclusive candidates default ∧ payload.incoming.length ≥ 2
 
 /-- A Parallel join, which under `orderInvariant` parks every arrival and fires only when offered
 (`Kernel.Feature.Flow.parksOnly`). -/

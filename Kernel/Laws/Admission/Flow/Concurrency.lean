@@ -1306,35 +1306,142 @@ theorem settling_within : WalkWithin Laws.Flow.settling Kernel.Admission.Flow.Co
   simpa only [Kernel.Admission.Flow.Concurrency.closureOrder, Kernel.Admission.Flow.Concurrency.holdsWork, Bool.or_eq_true,
     awaitsStimulus_iff, Laws.Flow.settling] using stopped
 
+/-- A join the law says a token leaving `element` may release, `unblocks` finds. -/
+theorem unblocks_of {program : Program} (resolve : TargetsResolve program) (canonical : Canonical program) {join element : Element}
+    (frees : Laws.Flow.Unblocks program join element) :
+    Kernel.Admission.Flow.Concurrency.unblocks program join element = true := by
+  unfold Kernel.Admission.Flow.Concurrency.unblocks
+  simp only [Bool.and_eq_true]
+  refine ⟨⟨List.any_eq_true.mpr ⟨element, frees.level, beq_self_eq_true _⟩, ?_⟩, ?_⟩
+  · refine Bool.not_eq_false _ ▸ fun apart => ?_
+    exact besideIn_sound (fun other inside => canonical.element other (mem_siblings inside)) apart frees.beside
+  · cases frees.goes with
+    | on goes => exact reaches_of resolve List.mem_cons_self goes
+    | @aside envelope boundary has inside goes =>
+      refine reaches_of resolve (List.mem_cons_of_mem _ (List.mem_append_left _ ?_)) goes
+      simp only [has, Option.map_some, Option.getD_some]
+      exact List.mem_map.mpr ⟨boundary, inside, rfl⟩
+    | @arm gateway seated waits continues goes =>
+      refine reaches_of resolve (List.mem_cons_of_mem _ (List.mem_append_right _ (List.mem_map.mpr ⟨gateway, ?_, rfl⟩))) goes
+      exact List.mem_filter.mpr ⟨seated, Bool.and_eq_true_iff.mpr
+        ⟨routing_waits waits, List.any_eq_true.mpr ⟨element, continuing_mem continues, beq_self_eq_true _⟩⟩⟩
+
+/-- An accepted `settledWalk` is the checked walk from its start and the joins it added, and every join a token the closure
+moves may release is among them. -/
+theorem settledWalk_closed {reading : Reading} {program : Program} {left : List Element}
+    {begun : List Kernel.Admission.Flow.Visit}
+    (checked : (Kernel.Admission.Flow.Concurrency.settledWalk reading program left begun).checked = true) :
+    ∃ released : List Element, (∀ join ∈ released, join ∈ program.elements) ∧
+      Kernel.Admission.Flow.Concurrency.settledWalk reading program left begun =
+        checkedWalk reading program Kernel.Admission.Flow.Concurrency.closureOrder (begun ++ released.map .completes) ∧
+      ∀ join ∈ program.elements, inclusiveJoin join = true → ∀ element ∈ left ++
+          (checkedWalk reading program Kernel.Admission.Flow.Concurrency.closureOrder
+            (begun ++ released.map .completes)).taken.filterMap (anchorOf program ·.1),
+        Kernel.Admission.Flow.Concurrency.unblocks program join element = true → join.header.id ∈ released.map (·.header.id) := by
+  unfold Kernel.Admission.Flow.Concurrency.settledWalk at checked ⊢
+  generalize program.elements.length + 1 = fuel at checked ⊢
+  have listed : ∀ join ∈ ([] : List Element), join ∈ program.elements := fun _ none_ => absurd none_ List.not_mem_nil
+  generalize ([] : List Element) = released at checked listed ⊢
+  induction fuel generalizing released with
+  | zero =>
+    unfold Kernel.Admission.Flow.Concurrency.settledWalk.go at checked
+    cases checked
+  | succ fuel ih =>
+    unfold Kernel.Admission.Flow.Concurrency.settledWalk.go at checked ⊢
+    dsimp only at checked ⊢
+    split at checked
+    · rename_i none_
+      rw [ite_eq_left none_]
+      refine ⟨released, listed, rfl, fun join seated joins element moved frees => ?_⟩
+      have out := List.filter_eq_nil_iff.mp (List.isEmpty_iff.mp none_) join seated
+      simp only [joins, Bool.true_and, Bool.and_eq_true, Bool.not_eq_true', not_and, Bool.not_eq_true] at out
+      refine Classical.byContradiction fun absent => ?_
+      have unlisted : (released.any (·.header.id == join.header.id)) = false := by
+        refine Bool.eq_false_iff.mpr fun found => ?_
+        obtain ⟨other, inside, same⟩ := List.any_eq_true.mp found
+        exact absent (List.mem_map.mpr ⟨other, inside, beq_iff_eq.mp same⟩)
+      exact Bool.eq_false_iff.mp (out unlisted) (List.any_eq_true.mpr ⟨element, moved, frees⟩)
+    · rename_i some_
+      rw [ite_eq_right some_]
+      exact ih _ checked fun join inside => (List.mem_append.mp inside).elim (listed join) fun more => (List.mem_filter.mp more).1
+
+/-- Everything the law says a closure goes on from, an accepted `settledWalk` from its start walks from. -/
+theorem withReleased_follows {reading : Reading} {program : Program} (resolve : TargetsResolve program)
+    (ground : Grounded reading program) {left : List Element} {begun : List Kernel.Admission.Flow.Visit}
+    {before : Element → Prop} {begins start : Laws.Flow.Visit → Prop}
+    (started : ∀ visit, begins visit → Seated program visit ∧ ofLaw visit ∈ begun) (owned : ∀ visit ∈ begun, Owned program visit)
+    (completed : ∀ element, before element → element ∈ left)
+    (checked : (Kernel.Admission.Flow.Concurrency.settledWalk reading program left begun).checked = true)
+    (goesOn : Laws.Flow.WithReleased program before begins start) :
+    ∃ released : List Element,
+      Kernel.Admission.Flow.Concurrency.settledWalk reading program left begun =
+        checkedWalk reading program Kernel.Admission.Flow.Concurrency.closureOrder (begun ++ released.map .completes) ∧
+      Follows program { walk := Laws.Flow.settling, start } Kernel.Admission.Flow.Concurrency.closureOrder
+        (begun ++ released.map .completes) ∧
+      ∀ join ∈ program.elements, inclusiveJoin join = true → ∀ element ∈ left ++
+          (checkedWalk reading program Kernel.Admission.Flow.Concurrency.closureOrder
+            (begun ++ released.map .completes)).taken.filterMap (anchorOf program ·.1),
+        Kernel.Admission.Flow.Concurrency.unblocks program join element = true → join ∈ released := by
+  induction goesOn with
+  | begins =>
+    obtain ⟨released, seated, same, closed⟩ := settledWalk_closed checked
+    refine ⟨released, same, ⟨settling_within, fun _ _ _ => rfl,
+      fun visit from_ => ⟨(started visit from_).1, List.mem_append_left _ (started visit from_).2⟩, fun visit inside => ?_⟩,
+      fun join inside joins element moved frees => ?_⟩
+    · rcases List.mem_append.mp inside with inside | inside
+      · exact owned visit inside
+      · obtain ⟨join, among, rfl⟩ := List.mem_map.mp inside
+        exact .completes (seated join among)
+    · obtain ⟨other, among, alike⟩ := List.mem_map.mp (closed join inside joins element moved frees)
+      exact unique ground.canonical (seated other among) inside alike ▸ among
+  | @released start element join _ moved frees ih =>
+    obtain ⟨released, same, follows, closed⟩ := ih
+    refine ⟨released, same, { follows with started := fun other from_ => ?_ }, closed⟩
+    rcases from_ with from_ | rfl
+    · exact follows.started other from_
+    · refine ⟨frees.seated, List.mem_append_right _ (List.mem_map.mpr ⟨join, ?_, rfl⟩)⟩
+      refine closed join frees.seated (inclusiveJoin_of frees.inclusive) element ?_ (unblocks_of resolve ground.canonical frees)
+      rcases moved with before | ⟨visit, chain, reached, anchors⟩
+      · exact List.mem_append_left _ (completed element before)
+      · refine List.mem_append_right _ (List.mem_filterMap.mpr ⟨(ofLaw visit, chain.head?), ?_, anchor_of anchors⟩)
+        rw [checkedWalk_taken]
+        exact (walked_counted ground follows (same ▸ checked) reached).2.2.1
+
 /-- An element the law says may complete again in the closure it completed in, `comesAgain` finds. -/
-theorem comesAgain_of {reading : Reading} {program : Program} (ground : Grounded reading program) {element : Element}
-    (seated : element ∈ program.elements) (again : Laws.Flow.ComesAgain program element) :
+theorem comesAgain_of {reading : Reading} {program : Program} (resolve : TargetsResolve program)
+    (ground : Grounded reading program) {element : Element} (seated : element ∈ program.elements) (again : Laws.Flow.ComesAgain program element) :
     Kernel.Admission.Flow.Concurrency.comesAgain reading program element = true := by
   unfold Kernel.Admission.Flow.Concurrency.comesAgain Kernel.Admission.Flow.Concurrency.following
-  cases checked : (checkedWalk reading program Kernel.Admission.Flow.Concurrency.closureOrder
+  cases checked : (Kernel.Admission.Flow.Concurrency.settledWalk reading program [element]
       (Kernel.Admission.Flow.after reading program Kernel.Admission.Flow.Concurrency.closureOrder element)).checked with
   | false => simp only [checked, Bool.false_eq_true, ite_false, Option.all_none]
   | true =>
-    have follows : Follows program (Laws.Flow.afterCompletion program element) Kernel.Admission.Flow.Concurrency.closureOrder
-        (Kernel.Admission.Flow.after reading program Kernel.Admission.Flow.Concurrency.closureOrder element) := by
+    obtain ⟨start, goesOn, ⟨⟨_, entered⟩, ⟨_, completed⟩⟩⟩ := again
+    have started : ∀ visit, Laws.Flow.OnwardVisit program Laws.Flow.settling element visit ∨ Laws.Flow.Beyond program element visit →
+        Seated program visit ∧ ofLaw visit ∈
+          Kernel.Admission.Flow.after reading program Kernel.Admission.Flow.Concurrency.closureOrder element := fun visit begins => by
       rw [after_eq]
-      refine ⟨settling_within, fun _ _ _ => rfl, fun visit begins => ?_, fun visit inside => ?_⟩
-      · rcases begins with goes | beyond
-        · refine ⟨onwardAlong_seated (.blind goes), List.mem_append_left _ (onward_sound ground.faithful ?_)⟩
-          cases goes with
-          | next continues => exact .next continues
-          | parent ascends ends quiet named into found => exact .parent rfl ends quiet named rfl found
-          | caller ascends ends quiet top located seated calls into => exact .caller rfl ends quiet top located seated calls rfl
-        · exact ⟨beyond.elim (fun raised => catcher_seated raised.2 seated) fun besides =>
-            beyondAlong_seated (chain := []) (tag := []) seated (.inr ⟨rfl, besides⟩),
-              List.mem_append_right _ (beyond_of ground seated beyond)⟩
-      · rcases List.mem_append.mp inside with goes | beyond
-        · exact onwardVisits_own visit goes
-        · exact beyond_own seated visit beyond
-    obtain ⟨⟨_, entered⟩, _, completed⟩ := again
-    simp only [checked, ite_true, Option.all_some, Bool.and_eq_true, List.contains_iff_mem, checkedWalk_begun, checkedWalk_completed]
-    exact ⟨((walked_counted ground follows checked entered).2.2.2.begun element rfl).1,
-      (walked_counted ground follows checked completed).2.2.2.completed element (.inl rfl)⟩
+      rcases begins with goes | beyond
+      · refine ⟨onwardAlong_seated (.blind goes), List.mem_append_left _ (onward_sound ground.faithful ?_)⟩
+        cases goes with
+        | next continues => exact .next continues
+        | parent ascends ends quiet named into found => exact .parent rfl ends quiet named rfl found
+        | caller ascends ends quiet top located seated calls into => exact .caller rfl ends quiet top located seated calls rfl
+      · exact ⟨beyond.elim (fun raised => catcher_seated raised.2 seated) fun besides =>
+          beyondAlong_seated (chain := []) (tag := []) seated (.inr ⟨rfl, besides⟩),
+            List.mem_append_right _ (beyond_of ground seated beyond)⟩
+    have owned : ∀ visit ∈ Kernel.Admission.Flow.after reading program Kernel.Admission.Flow.Concurrency.closureOrder element,
+        Owned program visit := fun visit inside => by
+      rw [after_eq] at inside
+      rcases List.mem_append.mp inside with goes | beyond
+      · exact onwardVisits_own visit goes
+      · exact beyond_own seated visit beyond
+    obtain ⟨_, same, follows, _⟩ :=
+      withReleased_follows resolve ground started owned (fun _ same => List.mem_singleton.mpr same) checked goesOn
+    simp only [checked, ite_true, Option.all_some, Bool.and_eq_true, List.contains_iff_mem]
+    rw [same, checkedWalk_begun, checkedWalk_completed]
+    exact ⟨((walked_counted ground follows (same ▸ checked) entered).2.2.2.begun element rfl).1,
+      (walked_counted ground follows (same ▸ checked) completed).2.2.2.completed element (.inl rfl)⟩
 
 /-- A subject the law says may complete twice in one closure, `completesTwice` finds. -/
 theorem completesTwice_of {reading : Reading} {program : Program} (resolve : TargetsResolve program)
@@ -1346,7 +1453,7 @@ theorem completesTwice_of {reading : Reading} {program : Program} (resolve : Tar
   unfold Kernel.Admission.Flow.Concurrency.completesTwice
   refine Bool.and_eq_true_iff.mpr ⟨Bool.not_eq_true' _ ▸ Bool.eq_false_iff.mpr fun alone => joint (endsAlone_iff.mp alone),
     Bool.or_eq_true_iff.mpr ((or_assoc.mpr either).imp (fun either => ?_) fun ⟨loops, meets⟩ => ?_)⟩
-  · refine Bool.or_eq_true_iff.mpr (either.imp (fun crowded => ?_) (comesAgain_of ground seated))
+  · refine Bool.or_eq_true_iff.mpr (either.imp (fun crowded => ?_) (comesAgain_of resolve ground seated))
     exact Bool.not_eq_true' _ ▸ Bool.eq_false_iff.mpr fun once => crowded (runsOnce_sound resolve ground seated once)
   · refine Bool.and_eq_true_iff.mpr ⟨loopingScope_iff.mpr loops, Bool.or_eq_true_iff.mpr (meets.imp ?_ ?_)⟩
     · exact fun ⟨_, _, typed, ends⟩ => instance_completes resolve ground seated typed ends
@@ -1708,23 +1815,22 @@ theorem inputStart_listed {reading : Reading} {program : Program} (ground : Grou
     · exact Bool.not_eq_true' _ ▸ Bool.eq_false_iff.mpr fun takes => other ((ground.faithful.compensationStart _).mp takes)
 
 /-- Two subjects the law says one closure may complete, `sharesClosure` finds. -/
-theorem sharesClosure_of {reading : Reading} {program : Program} (ground : Grounded reading program) {first second : ElementId}
-    (shares : Laws.Flow.SharesClosure program first second) :
+theorem sharesClosure_of {reading : Reading} {program : Program} (resolve : TargetsResolve program)
+    (ground : Grounded reading program) {first second : ElementId} (shares : Laws.Flow.SharesClosure program first second) :
     Kernel.Admission.Flow.Concurrency.sharesClosure reading program first second = true := by
-  obtain ⟨start, begins, both⟩ := shares
+  obtain ⟨_, start, begins, ⟨goesOn, both⟩⟩ := shares
   obtain ⟨begun, listed, started⟩ := inputStart_listed ground begins
   unfold Kernel.Admission.Flow.Concurrency.sharesClosure Kernel.Admission.Flow.Concurrency.inputClosures
   refine List.any_eq_true.mpr ⟨_, List.mem_map.mpr ⟨begun, listed, rfl⟩, ?_⟩
-  cases checked : (checkedWalk reading program Kernel.Admission.Flow.Concurrency.closureOrder begun).checked with
+  cases checked : (Kernel.Admission.Flow.Concurrency.settledWalk reading program [] begun).checked with
   | false => simp only [checked, Bool.not_false, Bool.true_or]
   | true =>
-    have follows : Follows program { walk := Laws.Flow.settling, start } Kernel.Admission.Flow.Concurrency.closureOrder begun :=
-      ⟨settling_within, fun _ _ _ => rfl, started, closureStarts_own begun listed⟩
+    obtain ⟨_, same, follows, _⟩ := withReleased_follows resolve ground started (closureStarts_own begun listed) (fun _ none_ => none_.elim) checked goesOn
     have completed : ∀ id, id = first ∨ id = second →
-        id ∈ (checkedWalk reading program Kernel.Admission.Flow.Concurrency.closureOrder begun).completed := fun id one => by
+        id ∈ (Kernel.Admission.Flow.Concurrency.settledWalk reading program [] begun).completed := fun id one => by
       obtain ⟨element, chain, rfl, reached⟩ := both id one
-      rw [checkedWalk_completed]
-      exact (walked_counted ground follows checked reached).2.2.2.completed element (.inl rfl)
+      rw [same, checkedWalk_completed]
+      exact (walked_counted ground follows (same ▸ checked) reached).2.2.2.completed element (.inl rfl)
     simp only [checked, Bool.not_true, Bool.false_or, Bool.and_eq_true, List.contains_iff_mem]
     exact ⟨completed first (.inl rfl), completed second (.inr rfl)⟩
 
@@ -1747,7 +1853,7 @@ theorem followsOnce_follows {reading : Reading} {program : Program} (resolve : T
   · rw [reaches_of resolve List.mem_cons_self goes] at never
     cases never
   · refine structureOrders_orders (structure_.resolve_right fun apart => ?_)
-    rw [sharesClosure_of ground shares] at apart
+    rw [sharesClosure_of resolve ground shares] at apart
     cases apart
 
 theorem alternate_alternates {program : Program} {first second : ElementId}
