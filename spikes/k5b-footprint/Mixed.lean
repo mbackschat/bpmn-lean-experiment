@@ -3,6 +3,7 @@ module
 public import Lineage
 import all Lineage
 public import Accuracy
+public import Ends
 import all Kernel.Laws.Step
 import all Kernel.Laws.Step.Keeps
 import all Kernel.State.Issue
@@ -210,16 +211,17 @@ theorem ran_mixed (asked : Asked ctx.program) {unit : UnitKey} {s t : State} (mi
 
 /-! ### Accuracy, beside signals -/
 
-/-- Where a flow token's target is a Terminate End, no signal is queued. The one premise of a token's unit the kernel's order gave. -/
-def CalmEnd (ctx : Ctx) (s : State) (unit : UnitKey) : Prop :=
+/-- Where a flow token's target is a Terminate End, no pending firing names an item in the region it clears. The one premise of a token's unit
+the kernel's order gave, by an empty queue; between two stretches it is a part of their separation. -/
+def ClearEnd (ctx : Ctx) (s : State) (unit : UnitKey) : Prop :=
   ∀ flow scope source target, s.queuedTokens[unit]? = some (.flow flow scope source) → ctx.program.target? flow = some target → Terminates ctx target →
-    allSignals s = []
+    Clear s scope
 
-/-- `Lane.arrives` beside signals: an empty queue is asked for only at a Terminate End. -/
+/-- `Lane.arrives` beside signals: a Terminate End asks that no pending firing reaches the region it clears. -/
 theorem arrives_mixed (wired : Wired ctx) {s t : State} {flow : FlowId} {scope : ScopeOccurrenceId} {source : Option FlowSource}
     (based : Absence.Held ctx.program s) (settled : Settled ctx s) (still : s.draft.offered = s.writes.length) (sorts : Sorts ctx s)
     (sole : ∀ target, ctx.program.target? flow = some target → ScopeAlone ctx s target scope) (held : HeldBegun s)
-    (quiet : ∀ target, ctx.program.target? flow = some target → Terminates ctx target → allSignals s = [])
+    (clear : ∀ target, ctx.program.target? flow = some target → Terminates ctx target → Clear s scope)
     (present : TakenFlow (Absence.Held ctx.program) ctx.program flow scope source s) (ran : arrive Registry.hooks ctx flow scope source s = .ok t) :
     Upkept ctx (fun _ => False) (Excused ctx) t := by
   have lane := wired.lane
@@ -236,7 +238,7 @@ theorem arrives_mixed (wired : Wired ctx) {s t : State} {flow : FlowId} {scope :
   · rw [lane.begins.standBefore] at opened
     exact (standBefore_carried lane.laws.flow ⟨lane.implies _ _ based, settled.upkept bound sorts⟩ stands
       (fun _ same => by cases same; exact ends) (lane.admits.unmarked _ marked) opened).2
-  · exact begin_upkept lane.implies lane.phases lane.contract lane.pipeline lane.begins lane.admits lane.laws based
+  · exact begin_clear lane.implies lane.phases lane.contract lane.pipeline lane.begins lane.admits lane.laws based
       ⟨bound, fun item inside trigger condition => (settled item inside trigger condition).imp_right .inr, sorts⟩ held admitted_fresh
       (.inl ⟨rfl, rfl, .inl ⟨flow, source, ⟨ends, rfl⟩, present⟩⟩)
       (fun element names => by
@@ -245,11 +247,11 @@ theorem arrives_mixed (wired : Wired ctx) {s t : State} {flow : FlowId} {scope :
         · cases reserved) nofun
       (fun element names terminates => by
         rcases names with rfl | ⟨_, _, reserved, _⟩
-        · exact quiet _ ends terminates
+        · exact clear _ ends terminates
         · cases reserved) (fun _ _ _ => ⟨still, rfl, .inl rfl⟩) begun
 
 /-- **A unit between two stretches leaves every condition accurate or excused.** -/
-theorem rests_mixed (wired : Wired ctx) {unit : UnitKey} {s t : State} (mixed : Mixed ctx s) (calmEnd : CalmEnd ctx s unit)
+theorem rests_mixed (wired : Wired ctx) {unit : UnitKey} {s t : State} (mixed : Mixed ctx s) (clearEnd : ClearEnd ctx s unit)
     (step : MixedStep Registry.hooks ctx unit s t) : Rests ctx t := by
   have lane := wired.lane
   have ends := wired.concludes
@@ -299,14 +301,14 @@ theorem rests_mixed (wired : Wired ctx) {unit : UnitKey} {s t : State} (mixed : 
         (sorts.taken (by rw [signals]; exact fun _ inside => inside) tokens issued (by rw [items]; exact fun _ inside => inside)
           (.of shapeP.1) (by rw [is, takeToken_eq]))
         (fun target ends inScope => (standing.taken _ _ _ (List.mem_append_left _ (mem_values.mpr ⟨_, queued⟩)) target ends inScope).same scopes owners)
-        (by unfold HeldBegun; rw [is, takeToken_eq]; exact standing.held) (fun target ends terminates => signals.trans (calmEnd _ _ _ _ queued ends terminates)) erased arrived⟩
+        (by unfold HeldBegun; rw [is, takeToken_eq]; exact standing.held) (fun target ends terminates => (clearEnd _ _ _ _ queued ends terminates).same signals items) erased arrived⟩
 
 /-- **One unit of either stretch keeps the invariant**, whatever the other has queued. -/
-theorem Mixed.step (wired : Wired ctx) (asked : Asked ctx.program) {unit : UnitKey} {s t : State} (mixed : Mixed ctx s) (calmEnd : CalmEnd ctx s unit)
+theorem Mixed.step (wired : Wired ctx) (asked : Asked ctx.program) {unit : UnitKey} {s t : State} (mixed : Mixed ctx s) (clearEnd : ClearEnd ctx s unit)
     (step : MixedStep Registry.hooks ctx unit s t) : Mixed ctx t := by
   obtain ⟨placed, between⟩ := placed_mixed mixed.placed mixed.between step
   obtain ⟨ran, hung⟩ := ran_mixed asked mixed step
-  exact ⟨placed, between, absent_mixed mixed.absent mixed.between step, mixed.rooted.step ran hung, rests_mixed wired mixed calmEnd step,
+  exact ⟨placed, between, absent_mixed mixed.absent mixed.between step, mixed.rooted.step ran hung, rests_mixed wired mixed clearEnd step,
     beside_mixed asked.plain mixed.beside mixed.between step⟩
 
 end Registered
