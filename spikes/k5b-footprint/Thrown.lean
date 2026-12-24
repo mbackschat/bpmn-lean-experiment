@@ -348,7 +348,7 @@ theorem throw_told (wired : Wired ctx) {header : Header} {payload : EventPayload
   | none | error | escalation | compensation | cancel | unlisted => exact ⟨fun c written => (quiet written).1, fun c read => (quiet read).2⟩
   | terminate =>
     obtain ⟨entry, found⟩ := Option.isSome_iff_exists.mp (Std.ExtTreeMap.mem_iff_isSome_getElem?.mp stands)
-    have reaches : Reaches ctx.program s effect occurrence.scope := ⟨entry, _, found, interior _ found, covers.removes _ ⟨rfl, rfl⟩, fun place _ above apart => ⟨above, fun entry' found' => by rw [found] at found'; cases found'; exact apart⟩⟩
+    have reaches : Reaches ctx.program s effect occurrence.scope := ⟨entry, _, found, interior _ found, covers.removes _ ⟨rfl, rfl⟩, fun place stands' above apart => ⟨stands', above, fun entry' found' => by rw [found] at found'; cases found'; exact apart⟩⟩
     have ends : Ends (conditionReads ctx) s effect occurrence.scope := fun key item found above name reads scope => covers.reads _ (.inr ⟨rfl, key, item, found, above, reads⟩)
     refine ⟨fun c clears => ?_, fun c read => ?_⟩
     · by_cases idled : c = .idled s.issuing
@@ -421,7 +421,7 @@ theorem throw_told (wired : Wired ctx) {header : Header} {payload : EventPayload
           generalize item.kind = kind at waits ⊢
           cases kind with
           | timer | job => simp only [OpenKind.view] at waits; split at waits <;> cases waits
-          | signal => exact ⟨rfl, rfl⟩
+          | signal => exact ⟨rfl, rfl, rfl⟩
           | _ => cases waits
         · obtain ⟨visit, caught, anchors⟩ := heard_caught ⟨_, _, typed, throws⟩ addressed waits addressable hangs
           exact ⟨{ thing := .subscriptions id, takes := false }, covers.uses _ ⟨rfl, rfl, visit, id, caught, anchors, rfl⟩, rfl, rfl⟩

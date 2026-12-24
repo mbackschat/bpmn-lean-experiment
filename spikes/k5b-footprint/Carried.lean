@@ -26,10 +26,10 @@ theorem conditional_unsignalled {kind : OpenKind} (waits : kind.view.conditional
   | conditional => rfl
   | _ => cases waits
 
-theorem conditional_unjobbed {kind : OpenKind} (waits : kind.view.conditional.isSome = true) : kind.view.job = none := by
+theorem conditional_unjobbed {kind : OpenKind} (waits : kind.view.conditional.isSome = true) : kind.view.job = none ∧ kind.view.timer = none := by
   cases kind with
   | timer | job => unfold OpenKind.view at waits ⊢; dsimp only at waits ⊢; split at waits <;> cases waits
-  | conditional => rfl
+  | conditional => exact ⟨rfl, rfl⟩
   | _ => cases waits
 
 theorem _root_.Kernel.Proofs.Concurrency.Equal.HangsOn.congr {i j : OpenItem} {id : ElementId} (hangs : HangsOn program i id) (sites : j.site = i.site) (elements : j.element = i.element) : HangsOn program j id := by
@@ -123,7 +123,7 @@ theorem rescan (carried : Carried names program v s effect t) (formed : WellForm
     cases of_decide_eq_true there
     rcases like with rfl | ⟨conditional, _, _⟩
     · exact .stood own' job hit
-    · rw [conditional_unjobbed conditional] at job; cases job
+    · rw [(conditional_unjobbed conditional).1] at job; cases job
   | closed ended there => cases is; exact absurd (of_decide_eq_true there) (fresh ended.stands)
   | @rescanned i' _ kind wakes conditional there =>
     cases is
@@ -226,7 +226,7 @@ theorem placed (carried : Carried names program v s effect t) (formed : WellForm
 /-! ## What an effect does to an item, whichever of its two forms -/
 
 theorem spends_like {before i : OpenItem} (like : Like before i) (spends : Spends names program effect i) : Spends names program effect before := by
-  rcases like with rfl | ⟨_, _, shape⟩
+  rcases like with rfl | ⟨_, waits, shape⟩
   · exact spends
   have site : before.site = i.site := by rw [shape]
   have element : before.element = i.element := by rw [shape]
@@ -236,6 +236,7 @@ theorem spends_like {before i : OpenItem} (like : Like before i) (spends : Spend
   | takes at_ uses => exact .takes (at_.congr site element) uses
   | ends at_ ends acts reads => exact .ends (at_.congr site element) ends (by rw [host, ids]; exact acts) (by rw [element]; exact reads)
   | resumes at_ fired acts => exact .resumes (at_.congr site element) fired (by rw [host, ids]; exact acts)
+  | hung _ timed _ _ _ => exact absurd timed (by rw [(conditional_unjobbed waits).1, (conditional_unjobbed waits).2]; simp)
 
 theorem addressed_like {before i : OpenItem} (like : Like before i) (addressed : Addressed UsedAt program i) : Addressed UsedAt program before := by
   rcases like with rfl | ⟨conditional, _, _⟩
@@ -261,7 +262,7 @@ theorem wakened_back (carried : Carried names program v s effect t) {i : OpenIte
       have ids : i.id = before.id := by rw [shape]
       refine ⟨by rw [← ids]; exact found, fun id at_ => wakes.hangs id (at_.congr site element), by rw [← element]; exact wakes.reads, ?_⟩
       rw [← element]
-      exact wakes.written.imp id fun first => ⟨by rw [← ids]; exact first.sole, by rw [← ids]; exact first.placed, fun id at_ => first.unnamed id (at_.congr site element)⟩
+      exact wakes.written.imp id fun first => ⟨by rw [← ids]; exact first.sole, by rw [← ids]; exact first.placed, fun id at_ => first.unnamed id (at_.congr site element), (congrArg ItemSite.host? site).symm.trans first.unhung⟩
 
 /-- What an occurrence that stood has waiting or hanging, the unit ended or it still waits. -/
 theorem spent (carried : Carried names program v s effect t) (formed : WellFormed program s) (untabled : Untabled v s) {id : OccurrenceId} {o : Occurrence}

@@ -264,7 +264,7 @@ variable {home : Place → Prop} {acts : OccurrenceId → Prop} {anchor : Elemen
 theorem breaking_drops {x : ScopeOccurrenceId} (inside : region x) (stands : x ∈ s.scopeMap) (interior : ∀ entry, s.scopeMap[x]? = some entry → Interior ctx.program entry) :
     Reaches ctx.program s (breakingEffect ctx home acts anchor region element s) x ∧ Ends (conditionReads ctx) s (breakingEffect ctx home acts anchor region element s) x := by
   obtain ⟨entry, found⟩ := Option.isSome_iff_exists.mp (Std.ExtTreeMap.mem_iff_isSome_getElem?.mp stands)
-  exact ⟨⟨entry, _, found, interior _ found, ⟨x, inside, rfl⟩, fun place _ above apart => ⟨above, fun entry' found' => by rw [found] at found'; cases found'; exact apart⟩⟩,
+  exact ⟨⟨entry, _, found, interior _ found, ⟨x, inside, rfl⟩, fun place stands' above apart => ⟨stands', above, fun entry' found' => by rw [found] at found'; cases found'; exact apart⟩⟩,
     fun key item found above name reads scope => ⟨x, inside, key, item, found, above, reads⟩⟩
 
 /-- **A firing that interrupts is charged with the regions it clears**: the visit it resumes withdraws them, and what the conditions there
@@ -291,12 +291,12 @@ theorem breaking_sound (edge : ctx.program.options.conditionalRetrigger = .edge)
 structure Seized (ctx : Ctx) (s : State) (host : OccurrenceId) : Prop where
   record : ∃ occurrence, s.occurrenceMap[host]? = some occurrence
   stands : host.scope ∈ s.scopeMap
-  hung : ∀ other, Hung host s other → Fireable ctx s other ∧ UsedAt ctx.program other host.element
+  hung : ∀ other, Hung host s other → (Fireable ctx s other ∧ UsedAt ctx.program other host.element) ∨ Riding ctx s other
   /-- What waits for the host itself hangs nowhere. -/
   waits : ∀ other : OpenItem, s.openItems[other.id]? = some other → other.id.occurrence = host → Addressed UsedAt ctx.program other ∧ UsedAt ctx.program other host.element ∧ other.attachedTo = none
 
-theorem hung_placed (formed : WellFormed ctx.program s) {other : OpenItem} (hung : Hung host s other) (fires : Fireable ctx s other) : host.scope = other.id.occurrence.scope := by
-  obtain ⟨_, record⟩ := fires.record
+theorem hung_placed (formed : WellFormed ctx.program s) {other : OpenItem} (hung : Hung host s other) (record : ∃ occurrence, s.occurrenceMap[other.id.occurrence]? = some occurrence) : host.scope = other.id.occurrence.scope := by
+  obtain ⟨_, record⟩ := record
   rw [← hung_scope formed hung record, ← formed.owned.occurrenceKeys _ (mem_occurrenceList.mpr ⟨_, record⟩), formed.distinct.occurrencesKeyed _ _ record]
 
 /-- **The firing parts a host from what hangs on it**, where it works in the host's scope occurrence and resumes what anchors there. -/
@@ -305,9 +305,15 @@ theorem Seized.parting (seized : Seized ctx s host) (formed : WellFormed ctx.pro
   obtain ⟨place, homes, lies⟩ := at_
   have keyed : ∀ {key : ItemKey} {other}, s.openItems[key]? = some other → s.openItems[other.id]? = some other := fun found => by rw [formed.distinct.items _ _ found]; exact found
   have spends : ∀ other, Hung host s other → Spends (conditionReads ctx) ctx.program (breakingEffect ctx home acts anchor region element s) other := fun other hung =>
-    .resumes (seized.hung other hung).2 ⟨_, anchors, rfl⟩ (by rw [hung.2]; exact own)
+    (seized.hung other hung).elim (fun ⟨_, used⟩ => .resumes used ⟨_, anchors, rfl⟩ (by rw [hung.2]; exact own)) fun riding => riding.spends hung.2 own
   refine ⟨.inr ⟨seized.record, ⟨place, .inl homes, lies⟩, fun key other found at_ => spends other ⟨keyed found, at_⟩, .inl ⟨own, fun key other found same => ?_⟩⟩,
-    ⟨place, .inl homes, lies ▸ seized.stands, lies⟩, fun other hung => .inr ((seized.hung other hung).1.taken hung.1 (spends other hung) ⟨place, .inl homes, lies.trans (hung_placed formed hung (seized.hung other hung).1)⟩)⟩
+    ⟨place, .inl homes, lies ▸ seized.stands, lies⟩, fun other hung => .inr ?_⟩
+  rotate_left
+  · have there := (seized.hung other hung).elim (·.1.record) (·.record)
+    have placed : ∃ place, (breakingEffect ctx home acts anchor region element s).places place ∧ place.scope = other.id.occurrence.scope := ⟨place, .inl homes, lies.trans (hung_placed formed hung there)⟩
+    rcases seized.hung other hung with ⟨fires, _⟩ | riding
+    · exact fires.taken hung.1 (spends other hung) (by rw [hung.2]; exact own) placed
+    · exact riding.taken hung own placed
   have name : other.id.occurrence = host := by rw [formed.distinct.items _ _ found]; exact same
   obtain ⟨_, used, free⟩ := seized.waits other (keyed found) name
   exact .resumes used ⟨_, anchors, rfl⟩ (by rw [free, Option.getD_none, name]; exact own)
@@ -324,7 +330,7 @@ theorem boundary_wiping (formed : WellFormed ctx.program s) (stands : s.openItem
   have parts : Parting ctx v s (boundaryEffect ctx item host element s) host := seized.parting formed ⟨_, rfl, rfl⟩ rfl rfl
   have ends : Unhosts (conditionReads ctx) ctx.program s (boundaryEffect ctx item host element s) host := by
     obtain ⟨own, _⟩ := parts
-    exact ⟨seized.record, ⟨_, .inl rfl, rfl⟩, fun key other found at_ => .resumes (seized.hung other ⟨by rw [formed.distinct.items _ _ found]; exact found, at_⟩).2 ⟨_, rfl, rfl⟩ (by rw [at_]; rfl),
+    exact ⟨seized.record, ⟨_, .inl rfl, rfl⟩, fun key other found at_ => (seized.hung other ⟨by rw [formed.distinct.items _ _ found]; exact found, at_⟩).elim (fun ⟨_, used⟩ => .resumes used ⟨_, rfl, rfl⟩ (by rw [at_]; rfl)) fun riding => riding.spends at_ rfl,
       .inr ⟨_, _, stands, hangs⟩⟩
   refine ⟨fun key other found own => ?_, fun h same => same ▸ parts, fun x inside => breaking_drops inside ?_ (interior x inside), fun c same => same ▸ .unhosting ends .owners⟩
   · have named := formed.distinct.items _ _ found
@@ -332,8 +338,10 @@ theorem boundary_wiping (formed : WellFormed ctx.program s) (stands : s.openItem
     rcases own with same | same
     · rw [same, stands] at found
       cases found
-      obtain ⟨fires, used⟩ := seized.hung item ⟨stands, hangs⟩
-      exact ⟨⟨stands, fires.addressed, .resumes used ⟨_, rfl, rfl⟩ (by rw [hangs]; rfl), ⟨_, .inl rfl, hung_placed formed ⟨stands, hangs⟩ fires⟩⟩, fun h at_ => by rw [hangs] at at_; exact (Option.some.inj at_).symm⟩
+      refine ⟨?_, fun h at_ => by rw [hangs] at at_; exact (Option.some.inj at_).symm⟩
+      rcases seized.hung item ⟨stands, hangs⟩ with ⟨fires, used⟩ | riding
+      · exact ⟨stands, fires.addressed, .resumes used ⟨_, rfl, rfl⟩ (by rw [hangs]; rfl), ⟨_, .inl rfl, hung_placed formed ⟨stands, hangs⟩ fires.record⟩⟩
+      · exact (riding.taken (effect := boundaryEffect ctx item host element s) ⟨stands, hangs⟩ rfl ⟨⟨host.scope, item.element⟩, .inl rfl, hung_placed formed ⟨stands, hangs⟩ riding.record⟩).choose_spec.ended
     · obtain ⟨addressed, used, free⟩ := seized.waits other found same
       exact ⟨⟨found, addressed, .resumes used ⟨_, rfl, rfl⟩ (by rw [free]; exact same), ⟨_, .inl rfl, by rw [same]⟩⟩, fun h at_ => by rw [free] at at_; cases at_⟩
   · have owned := (formed.owners.members _ _).mp inside
@@ -570,7 +578,7 @@ theorem start_does (eventSubProcess : ElementId) (interrupting : Bool) (at_ : St
   have drops : Reaches ctx.program s (startEffect ctx item eventSubProcess s) item.scope ∧ Ends (conditionReads ctx) s (startEffect ctx item eventSubProcess s) item.scope := breaking_drops rfl there around.interior
   have placed : ∃ place, (startEffect ctx item eventSubProcess s).places place ∧ place.scope = item.scope := ⟨_, .inr ⟨_, rfl, rfl⟩, rfl⟩
   refine ⟨fun _ _ => ⟨fun _ _ _ no => no.elim, parts, fun x same => same ▸ drops, fun c same => same ▸ .placed (.inr ⟨_, rfl, rfl⟩) there (.scope (List.suffix_refl _))⟩,
-    fun _ _ => ⟨placed, drops.1, drops.2, parts, fun ends => ⟨_, ⟨_, rfl, rfl⟩, fun place _ => whole_inside ends around.bare place⟩⟩, fun _ => placed⟩
+    fun _ _ => ⟨placed, drops.1, drops.2, parts, fun ends => ⟨_, ⟨_, rfl, rfl⟩, fun _ stands => whole_inside ends around.bare stands⟩⟩, fun _ => placed⟩
 
 /-- What a firing that interrupts nothing does: it works where it fires. Its subscription stays open. -/
 theorem standing_does (eventSubProcess : ElementId) : StartDoes ctx v item eventSubProcess false s (choosingEffect ⟨item.scope, eventSubProcess⟩ {}) :=

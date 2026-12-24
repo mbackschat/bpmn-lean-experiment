@@ -299,14 +299,17 @@ structure Fireable (ctx : Ctx) (s : State) (item : OpenItem) : Prop where
   record : ∃ occurrence, s.occurrenceMap[item.id.occurrence]? = some occurrence
   addressed : Addressed UsedAt ctx.program item
   alone : ∀ (key : ItemKey) other, s.openItems[key]? = some other → key.occurrence = item.id.occurrence → key = item.id
-  bare : ∀ (key : ItemKey) other, s.openItems[key]? = some other → other.attachedTo ≠ some item.id.occurrence
+  /-- A Signal catch's own wait alone has something hang on its occurrence: its scheduled deliveries. -/
+  bare : ∀ (key : ItemKey) other, s.openItems[key]? = some other → other.attachedTo = some item.id.occurrence → item.attachedTo = none ∧ Riding ctx s other
   unowning : ∀ (x : ScopeOccurrenceId) (entry : ScopeOccurrence), s.scopeMap[x]? = some entry → entry.occurrence ≠ some item.id.occurrence
 
 /-- The effect takes a fired item it resumes. -/
 theorem Fireable.taken {effect : Effect} (fires : Fireable ctx s item) (stands : s.openItems[item.id]? = some item) (spends : Spends (conditionReads ctx) ctx.program effect item)
-    (placed : ∃ place, effect.places place ∧ place.scope = item.id.occurrence.scope) : ∃ occurrence, Takes (conditionReads ctx) ctx.program s effect item occurrence :=
+    (acts : effect.acts (item.attachedTo.getD item.id.occurrence)) (placed : ∃ place, effect.places place ∧ place.scope = item.id.occurrence.scope) : ∃ occurrence, Takes (conditionReads ctx) ctx.program s effect item occurrence :=
   let ⟨occurrence, record⟩ := fires.record
-  ⟨occurrence, stands, record, fires.addressed, spends, fires.alone, fires.unowning, placed, fun key other found at_ => absurd at_ (fires.bare key other found)⟩
+  ⟨occurrence, stands, record, fires.addressed, spends, fires.alone, fires.unowning, placed, fun key other found at_ => by
+    obtain ⟨free, riding⟩ := fires.bare key other found at_
+    exact riding.spends at_ (by rw [free] at acts; exact acts)⟩
 
 /-- What a catch's firing asks of its unit: it takes the item, and at an arm all that hangs on the gateway. -/
 structure Firing (ctx : Ctx) (v : UnitKey) (item : OpenItem) (s : State) (effect : Effect) : Prop where
@@ -358,27 +361,31 @@ structure Arms (ctx : Ctx) (s : State) (item : OpenItem) (gateway : OccurrenceId
   hangs : item.attachedTo = some gateway
   record : ∃ occurrence, s.occurrenceMap[gateway]? = some occurrence
   stands : gateway.scope ∈ s.scopeMap
-  each : ∀ other, Hung gateway s other → Fireable ctx s other ∧ ∃ id, UsedAt ctx.program other id
+  each : ∀ other, Hung gateway s other → (Fireable ctx s other ∧ ∃ id, UsedAt ctx.program other id) ∨ Riding ctx s other
 
 theorem catching_firing (at_ : Waits ctx item s) (fires : Fireable ctx s item) (used : ∃ id, UsedAt ctx.program item id) (hangs : ∀ host, item.attachedTo = some host → gatewayOf item = some host)
     (arms : ∀ gateway, gatewayOf item = some gateway → Arms ctx s item gateway) : Firing ctx v item s (catchingEffect (ctx := ctx) item s) := by
   obtain ⟨id, used⟩ := used
-  refine ⟨fires.taken at_.stands (.resumes used ⟨_, _, at_.stands, rfl, id, used, rfl⟩ rfl) ⟨_, rfl, rfl⟩, hangs, fun gateway arm => ?_⟩
+  refine ⟨fires.taken at_.stands (.resumes used ⟨_, _, at_.stands, rfl, id, used, rfl⟩ rfl) rfl ⟨_, rfl, rfl⟩, hangs, fun gateway arm => ?_⟩
   have own := arms gateway arm
   have lies : item.id.occurrence.scope = gateway.scope := by
     obtain ⟨_, record⟩ := fires.record
     rw [← hung_scope at_.formed ⟨at_.stands, own.hangs⟩ record, ← at_.formed.owned.occurrenceKeys _ (mem_occurrenceList.mpr ⟨_, record⟩), at_.formed.distinct.occurrencesKeyed _ _ record]
   have spends : ∀ other, Hung gateway s other → Spends (conditionReads ctx) ctx.program (catchingEffect (ctx := ctx) item s) other := fun other hung => by
-    obtain ⟨_, id, used⟩ := own.each other hung
     have same : other.attachedTo.getD other.id.occurrence = item.attachedTo.getD item.id.occurrence := by rw [hung.2, own.hangs]; rfl
-    exact .resumes used ⟨_, other, hung.1, same, id, used, rfl⟩ same
+    rcases own.each other hung with ⟨_, id, used⟩ | riding
+    · exact .resumes used ⟨_, other, hung.1, same, id, used, rfl⟩ same
+    · exact riding.spends hung.2 (by rw [hung.2] at same; exact same)
   have keyed : ∀ {key : ItemKey} {other}, s.openItems[key]? = some other → other.attachedTo = some gateway → Hung gateway s other := fun found at' =>
     ⟨by rw [at_.formed.distinct.items _ _ found]; exact found, at'⟩
   refine ⟨.inr ⟨own.record, ⟨_, rfl, lies⟩, fun key other found at' => spends other (keyed found at'), .inr ⟨_, _, at_.stands, own.hangs⟩⟩, ⟨_, rfl, lies ▸ own.stands, lies⟩, fun other hung => .inr ?_⟩
   have placed : other.id.occurrence.scope = gateway.scope := by
-    obtain ⟨_, record⟩ := (own.each other hung).1.record
+    obtain ⟨_, record⟩ := (own.each other hung).elim (·.1.record) (·.record)
     rw [← hung_scope at_.formed hung record, ← at_.formed.owned.occurrenceKeys _ (mem_occurrenceList.mpr ⟨_, record⟩), at_.formed.distinct.occurrencesKeyed _ _ record]
-  exact (own.each other hung).1.taken hung.1 (spends other hung) ⟨_, rfl, lies.trans placed.symm⟩
+  have same : gateway = item.attachedTo.getD item.id.occurrence := by rw [own.hangs]; rfl
+  rcases own.each other hung with ⟨fireable, _⟩ | riding
+  · exact fireable.taken hung.1 (spends other hung) (by rw [hung.2]; exact same) ⟨_, rfl, lies.trans placed.symm⟩
+  · exact riding.taken hung same ⟨_, rfl, lies.trans placed.symm⟩
 
 /-- Its unit's account is charged with nothing: the use is the broadcast's or the write's that queued the firing. -/
 theorem catching_sound {bounded : Laws.Flow.Region → (Place → Prop) → Prop} {account : Laws.Flow.Account} :

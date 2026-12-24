@@ -152,7 +152,12 @@ theorem root_told {call : Element} {place : Place} {effect : Effect} (formed : W
     have seated : item.id.occurrence.scope = place.scope := by
       obtain ⟨waited, inside, named, _, scope⟩ := formed.owned.itemOccurrences _ (mem_itemList.mpr ⟨_, woken.1⟩)
       rw [← named, formed.owned.occurrenceKeys _ inside, scope, at_]
-    refine ⟨woken.1, fun id used => absurd used (called.unnamed _ _ woken.1 woken.2 id), fun name named scope => ?_, .inr ⟨seated ▸ founds.sole, ⟨place, founds.places, seated.symm⟩, called.unnamed _ _ woken.1 woken.2⟩⟩
+    refine ⟨woken.1, fun id used => absurd used (called.unnamed _ _ woken.1 woken.2 id), fun name named scope => ?_, .inr ⟨seated ▸ founds.sole, ⟨place, founds.places, seated.symm⟩, called.unnamed _ _ woken.1 woken.2, by
+      have passive := (Bool.and_eq_true_iff.mp woken.2).2
+      unfold OpenItem.passive ItemSite.passive at passive
+      unfold OpenItem.attachedTo ItemSite.host?
+      generalize item.site = site at passive ⊢
+      cases site <;> first | rfl | cases passive⟩⟩
     obtain ⟨trigger, condition, holds⟩ := named
     obtain ⟨subscription, held, declared⟩ := called.subscribed _ _ woken.1 woken.2
     unfold conditionOf? at condition

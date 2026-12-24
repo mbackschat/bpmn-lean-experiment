@@ -312,6 +312,29 @@ theorem completing_sound (edge : ctx.program.options.conditionalRetrigger = .edg
   ends _ ended := by obtain ⟨rfl, held⟩ := ended; exact ⟨_, rfl, held, acts⟩
   withdraws _ removed := removed.elim
 
+/-- `item` is a job or a Timer an earlier unit stood on an occurrence, which goes with it: a Signal's scheduled delivery on the catch or its
+gateway (`Feature.Subscriptions.scheduleDelivery`), a User Task's timeout (`Feature.Work.openTimers`). No use names it, and its element
+waits for no condition. -/
+structure Riding (ctx : Ctx) (s : State) (item : OpenItem) : Prop where
+  timed : item.kind.view.job.isSome = true ∨ item.kind.view.timer.isSome = true
+  unnamed : ∀ id, ¬ UsedAt ctx.program item id
+  calm : conditionOf? ctx item.element = none
+  record : ∃ occurrence, s.occurrenceMap[item.id.occurrence]? = some occurrence
+  alone : ∀ (key : ItemKey) other, s.openItems[key]? = some other → key.occurrence = item.id.occurrence → key = item.id
+  bare : ∀ (key : ItemKey) other, s.openItems[key]? = some other → other.attachedTo ≠ some item.id.occurrence
+  unowning : ∀ (x : ScopeOccurrenceId) (entry : ScopeOccurrence), s.scopeMap[x]? = some entry → entry.occurrence ≠ some item.id.occurrence
+
+/-- The unit that goes on with the occurrence ends it. -/
+theorem Riding.spends {effect : Effect} {item : OpenItem} (riding : Riding ctx s item) (hangs : item.attachedTo = some host) (acts : effect.acts host) :
+    Spends (conditionReads ctx) ctx.program effect item :=
+  .hung hangs riding.timed riding.unnamed (fun _ ⟨_, condition, _⟩ => by rw [riding.calm] at condition; cases condition) acts
+
+theorem Riding.taken {effect : Effect} {item : OpenItem} (riding : Riding ctx s item) (hung : Hung host s item) (acts : effect.acts host)
+    (placed : ∃ place, effect.places place ∧ place.scope = item.id.occurrence.scope) : ∃ occurrence, Takes (conditionReads ctx) ctx.program s effect item occurrence := by
+  obtain ⟨occurrence, record⟩ := riding.record
+  refine ⟨occurrence, hung.1, record, fun detail signal => ?_, riding.spends hung.2 acts, riding.alone, riding.unowning, placed, fun key other found at_ => absurd at_ (riding.bare key other found)⟩
+  rw [unsignalled riding.timed] at signal; cases signal
+
 /-- An armed boundary ends with the occurrence it hangs on. -/
 theorem Armed.taken {owner : Element} {host : Occurrence} {effect : Effect} (covers : Completes ctx owner host effect) (named : host.id.element = owner.header.id)
     (formed : WellFormed ctx.program s) (seat : host.id.scope = host.scope) {item : OpenItem} (hung : Hung host.id s item) (armed : Armed ctx owner host.id s item) :
@@ -329,14 +352,27 @@ theorem Armed.taken {owner : Element} {host : Occurrence} {effect : Effect} (cov
   rw [declared] at condition
   exact covers.reads (.boundary enveloped among) condition name holds at_
 
-/-- **The second half of Q3 for `leave`.** Whatever hangs on the completing occurrence is a boundary armed on it before, or one the unit
-opened itself as it began the occurrence. -/
+/-- What an earlier unit left hanging on `host`: a boundary of its owner, or what rides on it. -/
+def Hanging (ctx : Ctx) (owner : Element) (host : OccurrenceId) (s : State) (item : OpenItem) : Prop := Armed ctx owner host s item ∨ Riding ctx s item
+
+theorem Hanging.taken {owner : Element} {host : Occurrence} {effect : Effect} (covers : Completes ctx owner host effect) (named : host.id.element = owner.header.id)
+    (formed : WellFormed ctx.program s) (seat : host.id.scope = host.scope) {item : OpenItem} (hung : Hung host.id s item) (hanging : Hanging ctx owner host.id s item) :
+    ∃ occurrence, Takes (conditionReads ctx) ctx.program s effect item occurrence := by
+  rcases hanging with armed | riding
+  · exact armed.taken covers named formed seat hung
+  obtain ⟨occurrence, record⟩ := riding.record
+  have own := formed.owned.occurrenceKeys _ (mem_occurrenceList.mpr ⟨_, record⟩)
+  rw [formed.distinct.occurrencesKeyed _ _ record] at own
+  exact riding.taken hung covers.acts ⟨_, covers.places, by rw [own, hung_scope formed hung record, seat]⟩
+
+/-- **The second half of Q3 for `leave`.** Whatever hangs on the completing occurrence is a boundary armed on it before, what rides on it, or one
+the unit opened itself as it began the occurrence. -/
 theorem leave_held (wired : Wired ctx) {occurrence : Occurrence} {owner : Element} (formed : WellFormed ctx.program s) (issuing : s.issuing = v)
     (stands : occurrence.scope ∈ s.scopeMap) (record : s.occurrenceMap[occurrence.id]? = some occurrence) (named : occurrence.id.element = owner.header.id)
     (closed : ∀ (key : ItemKey) item, s.openItems[key]? = some item → key.occurrence ≠ occurrence.id) :
     Runs Indexed (lift (Registry.hooks.leave ctx occurrence)) ⟨DisarmReads occurrence.id s, DisarmWrites occurrence.id s⟩ s ∧
       (∀ effect, Completes ctx owner occurrence effect → (Mine ctx.program v s effect occurrence.id ∧ ∀ item, Hung occurrence.id s item → Made ctx v s effect item) ∨
-          (∀ item, Hung occurrence.id s item → Armed ctx owner occurrence.id s item) →
+          (∀ item, Hung occurrence.id s item → Hanging ctx owner occurrence.id s item) →
         Told (conditionReads ctx) ctx.program v s effect ⟨DisarmReads occurrence.id s, DisarmWrites occurrence.id s⟩) ∧
       ∀ bounded unit, Acts ctx.program unit owner →
         Kernel.Proofs.Concurrency.Bridge.Sound ctx.program bounded (unit.account ctx.program) (completingEffect ctx owner occurrence) := by

@@ -39,6 +39,11 @@ theorem Woken.meets {item : OpenItem} (awake : wakes ctx names item = true) : �
   obtain ⟨-, trigger, condition, name, inside, holds⟩ := wakes_iff.mp awake
   exact ⟨name, inside, trigger, condition, holds⟩
 
+/-- A job or a Timer waits for no Signal. -/
+theorem unsignalled {kind : OpenKind} (timed : kind.view.job.isSome = true ∨ kind.view.timer.isSome = true) : kind.view.signal = none := by
+  unfold OpenKind.view at timed ⊢
+  cases kind <;> dsimp only at timed ⊢ <;> first | rfl | (split <;> rfl) | simp at timed
+
 /-- What waits for a condition is no job. -/
 theorem unjobbed {kind : OpenKind} (waits : kind.view.conditional.isSome = true) : kind.view.job = none := by
   cases kind <;> first | rfl | (unfold OpenKind.view at waits ⊢; dsimp only at waits ⊢; split at waits <;> cases waits)

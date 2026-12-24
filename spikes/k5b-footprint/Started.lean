@@ -76,9 +76,10 @@ theorem entry_told_at {occurrence : Occurrence} {owner : Element} {effect : Effe
 
 /-! ## Its effect -/
 
-/-- The work inside `base`: all that stands within it but its own element. -/
+/-- The work inside `base`: all that stands within it but its own element. A scope occurrence that does not stand is none: no account bounds
+a removal there (`Removal.RunRemoves` reads the standing chain). -/
 def Inside (s : State) (base : ScopeOccurrenceId) (place : Place) : Prop :=
-  Above place.scope base ∧ ∀ entry, s.scopeMap[base]? = some entry → entry.element ≠ some place.element
+  place.scope ∈ s.scopeMap ∧ Above place.scope base ∧ ∀ entry, s.scopeMap[base]? = some entry → entry.element ≠ some place.element
 
 /-- The law charges removing `region` with the subscription `item` stands for, where it stands for one: a User Task's item reads nothing. -/
 def Removable (ctx : Ctx) (region : Region) (item : OpenItem) : Prop :=
@@ -120,23 +121,23 @@ structure Around (ctx : Ctx) (s : State) (base : ScopeOccurrenceId) (host : Opti
   interior : ∀ entry, s.scopeMap[base]? = some entry → Interior ctx.program entry
   /-- The owner whose boundaries go stands, and what hangs on it was armed there before. -/
   owned : ∀ h, hostAt s base = some h → ∃ o e, host = some (o, e) ∧ o.id = h ∧ s.occurrenceMap[o.id]? = some o ∧ o.scope ∈ s.scopeMap ∧ o.id.element = e.header.id ∧
-    (∀ (key : ItemKey) item, s.openItems[key]? = some item → key.occurrence ≠ o.id) ∧ ∀ item, Hung o.id s item → Armed ctx e o.id s item
+    (∀ (key : ItemKey) item, s.openItems[key]? = some item → key.occurrence ≠ o.id) ∧ ∀ item, Hung o.id s item → Hanging ctx e o.id s item
 
 /-- An interruption that ends the instance clears its root, inside which everything stands. -/
-theorem whole_inside {base : ScopeOccurrenceId} (ends : ctx.interruptionEndsInstance base = true) (bare : ∀ entry, s.scopeMap[State.root]? = some entry → entry.element = none) (place : Place) :
+theorem whole_inside {base : ScopeOccurrenceId} (ends : ctx.interruptionEndsInstance base = true) (bare : ∀ entry, s.scopeMap[State.root]? = some entry → entry.element = none) {place : Place} (stands : place.scope ∈ s.scopeMap) :
     Inside s base place := by
   have root : base = State.root := by
     unfold Ctx.interruptionEndsInstance at ends
     simpa using (Bool.and_eq_true_iff.mp ends).2
   rw [root]
-  exact ⟨by unfold Above State.root; rw [ScopeOccurrenceId.ofSegments_segments]; exact List.nil_suffix, fun entry found => by rw [bare _ found]; simp⟩
+  exact ⟨stands, by unfold Above State.root; rw [ScopeOccurrenceId.ofSegments_segments]; exact List.nil_suffix, fun entry found => by rw [bare _ found]; simp⟩
 
 theorem interrupting_does {owner : Element} {occurrence : Occurrence} {host : Option (Occurrence × Element)} (formed : WellFormed ctx.program s)
     (stands : occurrence.scope ∈ s.scopeMap) (around : Around ctx s occurrence.scope host) : Interrupting ctx v s (interruptingEffect ctx owner occurrence host s) occurrence.scope where
   placed := ⟨_, .inl rfl, rfl⟩
   reaches := by
     obtain ⟨entry, found⟩ := Option.isSome_iff_exists.mp (Std.ExtTreeMap.mem_iff_isSome_getElem?.mp stands)
-    exact ⟨entry, _, found, around.interior _ found, rfl, fun place _ above apart => ⟨above, fun entry' found' => by rw [found] at found'; cases found'; exact apart⟩⟩
+    exact ⟨entry, _, found, around.interior _ found, rfl, fun place stands' above apart => ⟨stands', above, fun entry' found' => by rw [found] at found'; cases found'; exact apart⟩⟩
   ends key item found above name reads scope := .inr (.inr ⟨key, item, found, above, reads⟩)
   hosted h at_ := by
     obtain ⟨o, e, rfl, rfl, record, standing, named, closed, armed⟩ := around.owned h at_
@@ -147,7 +148,7 @@ theorem interrupting_does {owner : Element} {occurrence : Occurrence} {host : Op
       ⟨_, covers.places, standing, seat.symm⟩, fun item hung => .inr (taken item hung)⟩
     have keyed := formed.distinct.items _ _ found
     exact (taken item ⟨by rw [keyed]; exact found, hangs⟩).choose_spec.spends
-  whole ends := ⟨_, rfl, fun place _ => whole_inside ends around.bare place⟩
+  whole ends := ⟨_, rfl, fun _ stands => whole_inside ends around.bare stands⟩
 
 /-- **A visit that begins an interrupting Event Sub-Process is charged with all of it**: its removal is the region the walk charges, what the
 conditions there read is that region's `Lifetime`, and the boundaries of the Sub-Process around it are ended by the walk's completion of that. -/

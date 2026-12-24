@@ -901,7 +901,7 @@ theorem raising_drops {host : Option (Occurrence × Element)} {element : ScopeOc
     (interior : ∀ entry, s.scopeMap[x]? = some entry → Interior ctx.program entry) :
     Reaches ctx.program s (raisingEffect ctx raised origin host element s) x ∧ Ends (conditionReads ctx) s (raisingEffect ctx raised origin host element s) x := by
   obtain ⟨entry, found⟩ := Option.isSome_iff_exists.mp (Std.ExtTreeMap.mem_iff_isSome_getElem?.mp stands)
-  exact ⟨⟨entry, _, found, interior _ found, ⟨x, drops, rfl⟩, fun place _ above apart => ⟨above, fun entry' found' => by rw [found] at found'; cases found'; exact apart⟩⟩,
+  exact ⟨⟨entry, _, found, interior _ found, ⟨x, drops, rfl⟩, fun place stands' above apart => ⟨stands', above, fun entry' found' => by rw [found] at found'; cases found'; exact apart⟩⟩,
     fun key item found above name reads scope => .inr ⟨x, drops, key, item, found, above, reads⟩⟩
 
 /-- **A raise is charged with the region its catcher clears**: some visit of its walk, the boundary that fires or the Event Sub-Process that

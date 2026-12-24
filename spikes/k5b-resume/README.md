@@ -232,7 +232,7 @@ The external review cleared the public statements on 2026-12-23 (`8d6d70a10`) an
 
 ## Q3: what is proved and what is open (2026-12-24)
 
-**Q3 has two halves. The first is proved. The second was called closed at `d2065b797`, and the external review reopened it the same day**: two of its named effects did not tell of what admitted runs do, because `Told` asked for a queued signal's key where a token's or an idle check's unit completes. That and two more premises are repaired ([which](../k5b-footprint/README.md#what-each-theorem-assumes-of-the-state-and-how-that-was-checked)); the row closes when the review clears the repair. The sections below are the way there; where they call something open, this one is newer.
+**Q3 has two halves. The first is proved. The second was called closed at `d2065b797`, and the external review reopened it the same day**: two of its named effects did not tell of what admitted runs do, because `Told` asked for a queued signal's key where a token's or an idle check's unit completes. That and two more premises were repaired; a second review the same day found three more gaps, repaired in turn ([which](../k5b-footprint/README.md#what-each-theorem-assumes-of-the-state-and-how-that-was-checked)); the row closes when the review clears the repair. The sections below are the way there; where they call something open, this one is newer.
 
 | Half | State |
 |---|---|

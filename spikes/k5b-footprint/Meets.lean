@@ -241,7 +241,7 @@ structure Raiser (ctx : Ctx) (raised : Raised) (origin : Origin) (host : Option 
   formed : WellFormed ctx.program s
   hosted : ∀ h, origin.host = some h → ∃ o e, host = some (o, e) ∧ o.id = h ∧ s.occurrenceMap[o.id]? = some o ∧ o.scope = origin.scope ∧ o.id.element = e.header.id ∧
     e.envelope?.isSome = true ∧ (∀ (key : ItemKey) item, s.openItems[key]? = some item → key.occurrence = o.id → item.site = .wait ∧ item.element = e.header.id ∧ conditionOf? ctx item.element = none) ∧
-    (∀ item, Hung o.id s item → Armed ctx e o.id s item) ∧
+    (∀ item, Hung o.id s item → Hanging ctx e o.id s item) ∧
     ∀ x, Owning s o.id x → ∀ (key : ItemKey) item, s.openItems[key]? = some item → ¬ Above key.occurrence.scope x
   thrower : ¬ Errs raised → ∀ id, origin.thrower = some id → (∃ o, s.occurrenceMap[id]? = some o) ∧ id.scope = origin.scope ∧
     ∀ (key : ItemKey) item, s.openItems[key]? = some item → key.occurrence ≠ id
@@ -254,8 +254,11 @@ theorem raising_catches {raised : Raised} {origin : Origin} {host : Option (Occu
     Catching ctx v raised origin s (raisingEffect ctx raised origin host element s) := by
   have formed := raiser.formed
   have taken : ∀ o e, host = some (o, e) → origin.host = some o.id → s.occurrenceMap[o.id]? = some o → o.scope = origin.scope → o.id.element = e.header.id →
-      ∀ {item}, Hung o.id s item → Armed ctx e o.id s item → Spends (conditionReads ctx) ctx.program (raisingEffect ctx raised origin host element s) item :=
-    fun o e same raises record lies named item hung armed => by
+      ∀ {item}, Hung o.id s item → Hanging ctx e o.id s item → Spends (conditionReads ctx) ctx.program (raisingEffect ctx raised origin host element s) item :=
+    fun o e same raises record lies named item hung hanging => by
+      rcases hanging with armed | riding
+      rotate_left
+      · exact riding.spends hung.2 (.inl raises)
       obtain ⟨envelope, boundary, enveloped, among, declared⟩ := armed.declared
       refine .ends (.boundary armed.site) ⟨o, e, same, by rw [named], by rw [enveloped]; rfl⟩ (by rw [hung.2]; exact .inl raises) fun name reads at_ => ?_
       obtain ⟨trigger, condition, holds⟩ := reads

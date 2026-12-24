@@ -422,6 +422,9 @@ theorem plan_kept {occurrence : Occurrence} (at_ : Retaining ctx occurrence s s)
 
 /-! ## The hook -/
 
+/-- All that stands within `x`, its own element included: what a loop's body that ends early takes along. -/
+def Beneath (s : State) (x : ScopeOccurrenceId) (place : Place) : Prop := place.scope ∈ s.scopeMap ∧ Above place.scope x
+
 /-- What completing an occurrence of `owner` does: it ends what hangs on it, and an instance works alone in its scope occurrence. The body
 of a loop that ends `early` takes the instances still in it along, with what the conditions there read (`Laws.Flow.EarlyEnd`). -/
 def retiringEffect (ctx : Ctx) (owner : Element) (host : Occurrence) (early : Bool) (s : State) : Effect :=
@@ -429,12 +432,12 @@ def retiringEffect (ctx : Ctx) (owner : Element) (host : Occurrence) (early : Bo
     sole := fun x => isInstance host s = true ∧ x = host.scope
     reads := fun cell => (completingEffect ctx owner host).reads cell ∨ early = true ∧ ∃ x, Owning s host.id x ∧
       ∃ (key : ItemKey) (item : OpenItem), s.openItems[key]? = some item ∧ Above key.occurrence.scope x ∧ conditionReads ctx item.element cell.2
-    removes := fun removed => early = true ∧ ∃ x, Owning s host.id x ∧ removed = fun place => Above place.scope x }
+    removes := fun removed => early = true ∧ ∃ x, Owning s host.id x ∧ removed = Beneath s x }
 
 /-- What a loop's body that ends early owes: some visit of the unit withdraws each scope occurrence it owns. -/
 def Charged (ctx : Ctx) (s : State) (bounded : Laws.Flow.Region → (Place → Prop) → Prop) (unit : Laws.Flow.WorkUnit) (host : OccurrenceId) : Prop :=
   ∀ x, Owning s host x → ∃ visit chain region, Laws.Flow.Walked ctx.program unit visit chain ∧ Laws.Flow.VisitWithdraws ctx.program unit.walk chain visit region ∧
-    bounded region (fun place => Above place.scope x) ∧ ∀ (key : ItemKey) item, s.openItems[key]? = some item → Above key.occurrence.scope x → K5bStarted.Removable ctx region item
+    bounded region (Beneath s x) ∧ ∀ (key : ItemKey) item, s.openItems[key]? = some item → Above key.occurrence.scope x → K5bStarted.Removable ctx region item
 
 theorem retiring_sound (edge : ctx.program.options.conditionalRetrigger = .edge) {owner : Element} {host : Occurrence} {bounded : Laws.Flow.Region → (Place → Prop) → Prop} {unit : Laws.Flow.WorkUnit}
     {early : Bool} (acts : Laws.Flow.Acts ctx.program unit owner) (charged : early = true → Charged ctx s bounded unit host.id) :
