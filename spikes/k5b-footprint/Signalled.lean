@@ -83,17 +83,17 @@ structure Ungrouped (ctx : Ctx) (Asks : State → Prop) (batch : List Signal) : 
 def Journals (Asks : State → Prop) : Prop := ∀ v cause element owner t, Asks t → Asks (journalDraft v cause element owner t)
 
 theorem conclude_batch (unlistened : Unlistened ctx) {Asks : State → Prop} (journals : Journals Asks) {batch : List Signal} (ungrouped : Ungrouped ctx Asks batch)
-    (left : Batched batch t) (asks : Asks t) :
+    (signals : t.batchSignals = batch) (unwritten : t.writes = []) (asks : Asks t) :
     (conclude Registry.hooks ctx v (.signal (signalName next)) none State.root t).map (fun u => { u with reporting := [] }) = .ok (ended v next t) := by
   have quiet : Registry.hooks.written ctx [] (journalDraft v (.signal (signalName next)) none State.root t) = .ok (journalDraft v (.signal (signalName next)) none State.root t) := by
     rw [Laws.Registry.hooks_written]
     unfold Feature.Subscriptions.offerWrites Feature.Subscriptions.offerBeside
     rfl
   have none_ : ∀ u, queueReleases ctx ([] : List WriteEvent) u = u := fun u => by simp [queueReleases, releases]
-  have queued : (journalDraft v (.signal (signalName next)) none State.root t).batchSignals = batch := by simp [journalDraft_eq, left.signals]
+  have queued : (journalDraft v (.signal (signalName next)) none State.root t).batchSignals = batch := by simp [journalDraft_eq, signals]
   have grouped : batch.mapM (fun signal => groupKey? ctx (journalDraft v (.signal (signalName next)) none State.root t) (signalWork Registry.hooks ctx signal)) = .ok (batch.map fun _ => none) := by
     have keys := ungrouped.keys _ (journals v (.signal (signalName next)) none State.root t asks)
-    clear quiet none_ queued left ungrouped
+    clear quiet none_ queued signals ungrouped
     induction batch with
     | nil => rfl
     | cons first rest ih =>
@@ -105,7 +105,7 @@ theorem conclude_batch (unlistened : Unlistened ctx) {Asks : State → Prop} (jo
   have keyless : (fun index : Nat => ((batch.map fun _ => (none : Option UnitKey))[index]?).join) = fun _ => none := by
     funext index; rw [List.getElem?_map]; cases batch[index]? <;> rfl
   have silent : ∀ (gone : List Occurrence) (u : State), ∃ frames, gone.foldlM (fun state occurrence => Registry.hooks.cancelled ctx occurrence state) u = .ok { u with draft := { u.draft with frames } } := fun gone => by
-    clear quiet none_ queued grouped fresh keyless left asks ungrouped
+    clear quiet none_ queued grouped fresh keyless signals unwritten asks ungrouped
     induction gone with
     | nil => exact fun u => ⟨u.draft.frames, rfl⟩
     | cons o rest ih =>
@@ -116,7 +116,7 @@ theorem conclude_batch (unlistened : Unlistened ctx) {Asks : State → Prop} (jo
   obtain ⟨u, silent, unframed, unwritten⟩ : ∃ u, t.draft.cancelled.foldlM (fun state occurrence => Registry.hooks.cancelled ctx occurrence state) t = .ok u ∧
       journalDraft v (.signal (signalName next)) none State.root u = journalDraft v (.signal (signalName next)) none State.root t ∧ u.writes = [] := by
     obtain ⟨frames, silent⟩ := silent t.draft.cancelled t
-    exact ⟨_, silent, by simp only [journalDraft_eq, Draft.transition, State.offerCounted], left.unwritten⟩
+    exact ⟨_, silent, by simp only [journalDraft_eq, Draft.transition, State.offerCounted], unwritten⟩
   unfold conclude
   simp only [silent, unframed, pure, Except.pure, bind, Except.bind, unlistened.processEnd, unwritten, List.drop_nil, quiet, none_, queued, grouped, fresh, ungrouped.ordered, Bool.not_true, Bool.false_eq_true, ite_false, keyless]
   simp [Except.map, ended]
@@ -213,7 +213,7 @@ theorem stages (wired : Wired ctx) (unseeded : v ≠ .ofRoot .seed) {Body Asks :
   | error e => simp [andThen, lift, ran, bind, Except.bind, Except.map, Except.mapError]
   | ok t =>
     obtain ⟨left, _, asks⟩ := works.leaves _ t at_ ran
-    have concluded := conclude_batch (v := v) (next := next) (K5bSilent.silent wired.stage.admitted) works.journals works.ungrouped left asks
+    have concluded := conclude_batch (v := v) (next := next) (K5bSilent.silent wired.stage.admitted) works.journals works.ungrouped left.signals left.unwritten asks
     simp only [Except.bind, works.lone t left, andThen, lift, ran, Except.map]
     cases ends : conclude Registry.hooks ctx v (.signal (signalName next)) none State.root t with
     | error e => rw [ends] at concluded; cases concluded
