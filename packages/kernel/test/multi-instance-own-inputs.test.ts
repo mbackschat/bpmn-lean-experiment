@@ -81,6 +81,18 @@ for (const mode of ["parallel", "sequential"] as const) {
     assert.equal(refusal(named("halt")), "multiInstance.outflowReadsInstance");
     assert.equal(refusal(named("approved")), null);
   });
+
+  test(`an outgoing condition of a looping Activity may not read an instance's names under Simple Boolean either (${mode})`, () => {
+    const refusal = (name: string): string | null => {
+      const outflow = { simpleBoolean: { body: { isPresent: { name } } } };
+      const decoded = decodeProgram(withOptions(looping({ mode, condition: null, outflow }), { ...cib, evaluator: "simpleBoolean", multiInstanceCounters: "none" }));
+      assert.ok(decoded.ok, decoded.ok ? "" : decoded.refusal);
+      return admit(decoded.value);
+    };
+    assert.equal(refusal("item"), "multiInstance.outflowReadsInstance");
+    assert.equal(refusal("halt"), "multiInstance.outflowReadsInstance");
+    assert.equal(refusal("approved"), null);
+  });
 }
 
 test("a looping Receive Task CIB makes a scope keeps its own input below the instance", () => {

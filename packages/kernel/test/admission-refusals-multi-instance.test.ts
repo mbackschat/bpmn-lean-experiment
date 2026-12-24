@@ -37,6 +37,10 @@ const counter = (name: string): Json => juel({ identifier: { name } }, { integer
 /** `T` loops under the CIB options with the item local `item` and the own input mappings `inputs`. */
 const ownInputs = (...inputs: Json[]) => (program: Json): Json =>
   cibLoop()(looping({ inputDataItemName: "item", associations: [] }, { inputs })(program));
+const present = (name: string): Json => ({ simpleBoolean: { body: { isPresent: { name } } } });
+/** `ownInputs` read by the Simple Boolean evaluator, which has no CIB counters. */
+const plainOwnInputs = (...inputs: Json[]) => (program: Json): Json =>
+  cibLoop({ evaluator: "simpleBoolean", multiInstanceCounters: "none" })(looping({ inputDataItemName: "item", associations: [] }, { inputs })(program));
 /** `T` becomes a looping Sub-Process under the CIB options whose User Task `C` has the output mappings `outputs`. */
 const nestedOutputs = (...outputs: Json[]) => (program: Json): Json => cibLoop()(append(
   task(scope("T", "embedded", { children: ["C"] }, { multiInstance: loop({ outputDataItem: null, inputDataItemName: "item", associations: [] }) }))(program),
@@ -260,6 +264,18 @@ export const rows: readonly Row[] = [
     description: "under the loop references binding, an own input mapping reading a counter",
     mutate: ownInputs(mapping("x", counter("loopCounter"))),
     control: ownInputs(mapping("x", juel({ identifier: { name: "y" } }))),
+  },
+  {
+    code: "multiInstance.ownInputReadsInstance",
+    description: "under the loop references binding and Simple Boolean, an own input mapping reading the item as a plain variable",
+    mutate: plainOwnInputs(mapping("x", variable("item"))),
+    control: plainOwnInputs(mapping("x", variable("y"))),
+  },
+  {
+    code: "multiInstance.ownInputReadsInstance",
+    description: "under the loop references binding and Simple Boolean, an own input mapping testing the item",
+    mutate: plainOwnInputs(mapping("x", present("item"))),
+    control: plainOwnInputs(mapping("x", present("y"))),
   },
   {
     code: "multiInstance.counterTarget",

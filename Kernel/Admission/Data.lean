@@ -1,5 +1,6 @@
 module
 
+public import Kernel.IL.Reads
 public import Kernel.IL.Types
 public import Kernel.IL.Values
 
@@ -168,6 +169,14 @@ def juelName (site : Site) (name : String) : Option String :=
   else if site.instances.contains name then some "multiInstance.outflowReadsInstance"
   else none
 
+/-- An instance name a Simple Boolean, literal or variable source reads (`expressionReads`) where its site may not, as
+`juelName` refuses it under JUEL: the restriction is the binding's (`loopReferences`), not the evaluator's. -/
+def instanceRead (site : Site) (body : Expression) : Option String :=
+  (expressionReads body).names.findSome? fun name =>
+    if site.hidden.contains name then some "multiInstance.ownInputReadsInstance"
+    else if site.instances.contains name then some "multiInstance.outflowReadsInstance"
+    else none
+
 /-- A method call outside the closed list, by name or by argument count. -/
 def juelCall (target : JuelCall) (count : Nat) : Option String :=
   match target with
@@ -276,9 +285,10 @@ def valueSource (evaluator : Evaluator) (site : Site) (cib : Bool) : Expression 
   | .juel nodes =>
     if evaluator == .simpleBoolean then some "mapping.expression"
     else if cib then juelNodes nodes site else some "expression.juel.site"
-  | .simpleBoolean _ => if evaluator == .juel then some "expression.outsideJuel" else none
+  | .simpleBoolean body =>
+    if evaluator == .juel then some "expression.outsideJuel" else instanceRead site (.simpleBoolean body)
   | .literal value => literal value
-  | .variable name => if evaluator == .juel then juelName site name else none
+  | .variable name => if evaluator == .juel then juelName site name else instanceRead site (.variable name)
 
 /-- A structured value's map key: literal text, which CIB's EL reads as that String. A key expression is refused
 (`mapping.structuredParameter.keyExpression`, CIB-LIM-0085): it is the only source of a null, non-String or
@@ -461,7 +471,8 @@ table or a plain variable read (CIB-EXT-0030). A literal or `foreign` condition 
 def flowCondition (evaluator : Evaluator) (site : Site) (flow : Flow) : Option String :=
   match flow.condition with
   | none => none
-  | some (.simpleBoolean _) => if evaluator == .juel then some "expression.outsideJuel" else none
+  | some (.simpleBoolean body) =>
+    if evaluator == .juel then some "expression.outsideJuel" else instanceRead site (.simpleBoolean body)
   | some (.juel nodes) => if evaluator == .juel then juelNodes nodes site else some "flow.condition.foreign"
   | some (.variable name) => if evaluator == .juel then juelName site name else some "flow.condition.foreign"
   | some (.literal _) => some "flow.condition.foreign"

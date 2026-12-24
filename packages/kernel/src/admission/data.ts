@@ -18,6 +18,7 @@ import {
 import {
   JuelBinary, JuelCallTag, JuelNodeTag, juelMethodCounts, type JuelCall, type JuelFunctionNode, type JuelNode,
 } from "../il/types/juel.js";
+import { expressionReads } from "../il/reads.js";
 import { inValueDomain } from "../il/values.js";
 
 /**
@@ -240,6 +241,17 @@ export function juelName(site: Site, name: string): string | null {
   if (name === "decisionResult") return "expression.juel.decisionResult";
   if (site.instances?.includes(name) === true) return "multiInstance.outflowReadsInstance";
   return null;
+}
+
+/**
+ * An instance name a Simple Boolean, literal or variable source reads (`expressionReads`) where its site may not, as
+ * `juelName` refuses it under JUEL: the restriction is the binding's (`loopReferences`), not the evaluator's.
+ */
+export function instanceRead(site: Site, body: Expression): string | null {
+  return firstOf(expressionReads(body).names, (name) => {
+    if (site.hidden.includes(name)) return "multiInstance.ownInputReadsInstance";
+    return site.instances?.includes(name) === true ? "multiInstance.outflowReadsInstance" : null;
+  });
 }
 
 /** The first node a Core JUEL table refuses at `site`, in node order; a child must be an earlier node. */
@@ -625,11 +637,11 @@ export function valueSource(evaluator: Evaluator, site: Site, cib: boolean, sour
       if (evaluator === Evaluator.SimpleBoolean) return "mapping.expression";
       return cib ? juelNodes(source.nodes, site) : "expression.juel.site";
     case ExpressionTag.SimpleBoolean:
-      return evaluator === Evaluator.Juel ? "expression.outsideJuel" : null;
+      return evaluator === Evaluator.Juel ? "expression.outsideJuel" : instanceRead(site, source);
     case ExpressionTag.Literal:
       return literal(source.value);
     case ExpressionTag.Variable:
-      return evaluator === Evaluator.Juel ? juelName(site, source.name) : null;
+      return evaluator === Evaluator.Juel ? juelName(site, source.name) : instanceRead(site, source);
     case ExpressionTag.Script:
       return scriptSourceRefusal("mapping.parameter.script", source.source);
   }
@@ -744,7 +756,7 @@ export function flowCondition(evaluator: Evaluator, site: Site, flow: Flow): str
   if (condition === null) return null;
   switch (condition.tag) {
     case ExpressionTag.SimpleBoolean:
-      return evaluator === Evaluator.Juel ? "expression.outsideJuel" : null;
+      return evaluator === Evaluator.Juel ? "expression.outsideJuel" : instanceRead(site, condition);
     case ExpressionTag.Juel:
       return evaluator === Evaluator.Juel ? juelNodes(condition.nodes, site) : "flow.condition.foreign";
     case ExpressionTag.Variable:
