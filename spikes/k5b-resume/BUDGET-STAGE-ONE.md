@@ -48,6 +48,34 @@ Critical path without the reserve: 83-241 h, through S1, S2, S3, Q3, Q2, Q13a, Q
 
 Rows Q1, S1, S2, S3, N1, N2, L1, P1, P2 and Q3, of which S1, S2, S3 and Q3 are the critical path's first 33-83 h. Q3 begins with its unmeasured part, that the relation keeps the accuracy invariant. The release ends when Q3 closes, at 107 h, or at a stop condition below, whichever comes first; then the rest is repriced from what was measured. **It ends with Q3's closing, which stood on 2026-12-24 after about 30 h of its 107 and was reopened by the external review an hour later; the repair counts against the same cap.** L1, P1 and P2 are not closed: Q3 turned out to need none of them whole (L1's lemmas were ported where a proof used them), and what is left of P1 and P2 is Q4's. Q4 and Q9, the other two rows that carry the risk, are not released: both need Q3, and neither has a finished comparison.
 
+## The rest, repriced on 2026-12-24
+
+The first release closed its critical rows after about 30 h of its 107. The three measurements named for this price are taken ([footprint README](../k5b-footprint/README.md)). The figures below replace the rows of the same name in the table further down.
+
+| Part, still to do | Low | Middle | High |
+|---|---:|---:|---:|
+| Proof rows | 64 | 135 | 206 |
+| Landing rows, unchanged | 19 | 41 | 62 |
+| **Without a reserve** | **83** | **175** | **268** |
+| Rework reserve, 40-60% of the proof rows, a judgment | 26 | 67 | 123 |
+| **Total** | **109** | **243** | **391** |
+
+The same rows cost 64-199 h in the first table, so the measurements moved work between rows and did not make the rest cheaper.
+
+| Row | Was | Is | Why |
+|---|---:|---:|---|
+| Q2 | 3.6-12.8 | 6.5-25 | Q3 left it more than was priced: about 30 facts of the state each hook starts from, and seven classes of unit with accounts of their own. A plain unit took about 8 minutes and a pair of them 3; the classes, `Step.begin` as the sequence of its hooks, and an end that queues signals (300-500 lines, estimated) are unmeasured |
+| Q9 | 12-35 | gone | replaced by row R and a part of Q4 |
+| R, new: the looser relation | | 5-16 | the rules for signals and tokens are proved (152 lines, a few minutes); the idle check's rule, a token beside a queued signal, the loop's finish and the join to the induction are unmeasured |
+| Q4 | 15.5-48.5 | 19.5-61.5 | plus 3-10 for separating all active work of two strands and not only units offered together, and 1-3 for a loop's finish beside a firing. Its core, from admission to separate parts of the state, is still unmeasured |
+| P1, P2 | 4-14 | 3-13 | what is left of them; Q4 needs both |
+
+Unchanged: Q13a, S4, S5, Q5, Q12, Q6, Q7, Q10, Q13b, Q11.
+
+**How far to trust it.** The closed rows cost 28.5 h against 35.5-91 h: the small ones about a quarter of their low end, Q3 its low end. Q3 is the only closed row of Q4's kind, and twelve of its premises proved false on the way. Q4 is the row most likely to break the plan, as the external review also said.
+
+**Recommended second release: Q2, R, S4, P1, P2, Q13a and Q4, 39-133 h, with a cap of 90 h and no reserve.** R comes first, since Q4's statement depends on it, then one pair whose parts are separate by admission alone, as Q4's trial, before the rest of Q2 is filled. The remaining rows are repriced when Q4 closes. The stop conditions below stand. **This needs the owner's approval; nothing of it has begun beyond the measurements.**
+
 ## The external review's forecast (2026-12-23)
 
 Remaining agent wall-clock hours at `40b413368`, low / middle / high. The reviewer calls every figure an unmeasured scenario, with low confidence in the numbers and moderate confidence in the order of the risks, and had seen the figures above.
