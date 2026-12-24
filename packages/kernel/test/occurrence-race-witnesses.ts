@@ -6,8 +6,8 @@
  * `packages/differential/test/schedule-oracle-occurrences.test.ts` that each refused model races.
  */
 import {
-  activity, base, boundary, callWork, catchEvent, definitionRef, end, eventBased, eventSubProcess, flow, gateway, literalValue, mapping, qName, scope,
-  signal, signalThrow, start, text, throwing, userWork, wired, withOptions, writer,
+  activity, base, boundary, callWork, catchEvent, definitionRef, end, escalationTrigger, eventBased, eventSubProcess, flow, gateway, hears, literalValue, mapping, scope,
+  start, text, throwing, throws, userWork, wired, withOptions, writer,
 } from "./admission-refusal-support.ts";
 import type { Json } from "./admission-refusal-support.ts";
 
@@ -28,8 +28,6 @@ const along = (pairs: string): Json[] => pairs.split(" ").map((pair) => {
 const asked = (body: Json): Json => ({ condition: { payload: { condition: { simpleBoolean: { body } }, variableName: null, variableEvents: [] } } });
 const present = (name: string): Json => asked({ isPresent: { name } });
 const says = (name: string, value: string): Json => asked({ stringEquals: { name, value } });
-const hears = (name: string): Json => ({ signal: { payload: { ...(signal().signal as { payload: Json }).payload, signalRef: qName(name), name: text(name) } } });
-const throws = (name: string): Json => ({ signal: { payload: { ...(signalThrow.signal as { payload: Json }).payload, signalRef: qName(name), name: text(name) } } });
 const user = (id: string, parent: string | null = null, env: Json = {}): Json => activity(id, userWork(), env, parent);
 const given = (name: string, value = "yes"): Json => ({ name, value: { kind: "string", value } });
 const modelOf = (elements: Json[], flows: Json[], variables: string[], processes: Json[] = []): Json =>
@@ -48,12 +46,12 @@ const writes = (elementId: string, names: string[], ranked: string[] = []): Json
 const removes = (elementId: string, name: string): Json => command(elementId, { kind: "removeVariables", names: [name] });
 
 /**
- * `S` forks into the User Task `V`, whose write reaches every occurrence, and one User Task per copy, each entering the
- * Sub-Process `R` around `inner`.
+ * `S` forks into the User Task `V`, whose write reaches every occurrence and whose End is `last`, and one User Task per copy,
+ * each entering the Sub-Process `R` around `inner`.
  */
-const copied = (copies: 1 | 2, inner: Json[], flows: string, input: Json[], after: Json[] = [end("E")], onward = "R>E"): Json => {
+const copied = (copies: 1 | 2, inner: Json[], flows: string, input: Json[], after: Json[] = [end("E")], onward = "R>E", last: Json | string = "none"): Json => {
   const gates = ["W1", "W2"].slice(0, copies);
-  return modelOf([start("S"), gateway("F", "parallel"), ...gates.map((id) => user(id)), user("V"), end("VE"), scope("R", "embedded", {}, { inputs: input }), ...inner, ...after],
+  return modelOf([start("S"), gateway("F", "parallel"), ...gates.map((id) => user(id)), user("V"), end("VE", last), scope("R", "embedded", {}, { inputs: input }), ...inner, ...after],
     along(`S>F F>V V>VE ${gates.map((id) => `F>${id} ${id}>R`).join(" ")} ${flows} ${onward}`), ["x", "y"]);
 };
 
@@ -95,6 +93,51 @@ const completion = (copies: 1 | 2): OccurrenceWitness => ({
   stimuli: [begun, done("W1"), writes("V", ["x"]), removes("V", "x"), done("C"), done("A0"), ...(copies === 2 ? [done("W2")] : []), writes("V", ["x"])],
   refused: copies === 2 ? interference : null,
 });
+
+const opensWith = (name: string): Json => boundary("LB", hears(name));
+
+/**
+ * The first copy of `R` waits at `B`, where the throw of `Skip` led it. The second copy completes `LU`, and from `P` two paths begin
+ * together: one opens `C`, the other throws `Go`, which reaches the first copy's `B` and ends that copy, whose way on throws `Told`.
+ */
+const strays = (name: string, block: Json[], flows: string) => (copies: 1 | 2): OccurrenceWitness => ({
+  name: `${name}, ${copies === 2 ? "two copies" : "one copy"}`,
+  program: copied(copies, [start("RS", null, [], "R"), user("LU", "R", { boundaries: [opensWith("Skip")] }), catchEvent("B", hears("Go"), [], "R"), end("RE", "none", "R"), ...block],
+    `RS>LU LB>B B>RE LU>P C>CE N>D D>DE ${flows}`, [], [end("Y", throws("Told"))], "R>Y", throws("Skip")),
+  stimuli: [begun, ...(copies === 2 ? [done("W1"), done("V"), writes("W2", ["x"]), done("W2"), done("LU", 2)] : [writes("W1", ["x"]), done("W1"), done("LU")])],
+  refused: copies === 2 ? interference : null,
+});
+
+const strayBranch = strays("a branch that wakes another copy of its Scope",
+  [gateway("P", "parallel", {}, "R"), end("G", throws("Go"), "R"), ...listening("R"), end("CE", "none", "R"), end("DE", "none", "R")], "P>G P>C");
+
+/** `P`'s Escalation throw `X` goes on to `C` while its boundary `Q` goes on to `G`. */
+const strayCatcher = strays("an Escalation boundary that wakes another copy of its Scope",
+  [scope("P", "embedded", {}, { boundaries: [boundary("Q", escalationTrigger({ code: "Esc" }), { interrupting: false })] }, "R"), start("PS", null, [], "P"),
+    throwing("X", { escalation: { payload: { code: "Esc" } } }, "P"), ...listening("P"), end("CE", "none", "P"), end("DE", "none", "P"), end("PE", "none", "R"), end("G", throws("Go"), "R")],
+  "Q>G PS>X X>C P>PE");
+
+/** `P` arms the Conditional boundary `Q`, which is true at once, and begins `G`. */
+const strayArming = strays("a Scope that wakes another copy of its own Scope beside its boundary",
+  [scope("P", "embedded", {}, { boundaries: [boundary("Q", present("x"), { interrupting: false })] }, "R"), start("PS", null, [], "P"), end("G", throws("Go"), "P"), end("PE", "none", "R"),
+    ...listening("R"), end("CE", "none", "R"), end("DE", "none", "R")],
+  "Q>C PS>G P>PE");
+
+/** `R` begins at `M1` and `M2`. The first copy waits at `B`; the second, once `x` is written, throws `Go` beside opening `C`. */
+const strayEntry = (copies: 1 | 2): OccurrenceWitness => {
+  const choice = (id: string, taken: string, otherwise: string): Json => gateway(id, { exclusive: { candidates: [`${id}_${taken}`], default: `${id}_${otherwise}` } }, {}, "R");
+  const program = copied(copies, [activity("M1", "manual", {}, "R"), activity("M2", "manual", {}, "R"), choice("X", "G", "B"), choice("Z", "C", "E"), throwing("G", throws("Go"), "R"),
+    catchEvent("B", hears("Go"), [], "R"), activity("RE", "manual", {}, "R"), activity("E", "manual", {}, "R"), ...listening("R")],
+  "M1>X M2>Z X>G X>B B>RE Z>C Z>E N>D", [], [end("Y", throws("Told"))], "R>Y") as { flows: Json[] };
+  const asks = { simpleBoolean: { body: { isPresent: { name: "x" } } } };
+  const flows = program.flows.map((each) => each.id === "X_G" || each.id === "Z_C" ? { ...each, condition: asks } : each);
+  return {
+    name: `a start of a Scope without a start Event that wakes another copy, ${copies === 2 ? "two copies" : "one copy"}`,
+    program: { ...program, flows },
+    stimuli: [begun, ...(copies === 2 ? [done("W1"), writes("W2", ["x"]), done("W2")] : [writes("W1", ["x"]), done("W1")])],
+    refused: copies === 2 ? interference : null,
+  };
+};
 
 /** `J` closes the block of `F`, in which `K` joins two tokens more; one write completes both. `then` follows each join. */
 const joins = (name: string, then: "writers" | "tasks"): OccurrenceWitness => {
@@ -164,6 +207,46 @@ const callers = (outside: boolean, joined: boolean): OccurrenceWitness => {
   };
 };
 
+/**
+ * The instance of `L` that `A2` calls throws `Go`, which reaches `B` in the Sub-Process `R` and ends it, whose way on throws `Told`,
+ * beside opening `C`. `A1` calls `L` too, from `R`: with `outside`, `A2` lies beside `R` and its instance outlives it.
+ */
+const strayCall = (outside: boolean): OccurrenceWitness => {
+  const parent = outside ? null : "R";
+  const called = processOf("L", [start("LS"), user("LU", null, { boundaries: [opensWith("Skip")] }), end("LE"), gateway("P", "parallel"), end("G", throws("Go")), ...listening(null),
+    end("CE"), end("DE")], "LS>LU LU>P LB>LE P>G P>C C>CE N>D D>DE");
+  return {
+    name: `a branch of a called process that wakes a Scope holding ${outside ? "its other caller" : "both its callers"}`,
+    program: modelOf([start("S"), gateway("F", "parallel"), user("V"), end("VE", throws("Skip")), scope("R", "embedded", {}), start("RS", null, [], "R"), callOf("A1", "L", {}, "R"),
+      catchEvent("B", hears("Go"), [], "R"), end("RE", "none", "R"), end("Y", throws("Told")), user("T", parent), callOf("A2", "L", {}, parent), end("TE", "none", parent),
+      ...(outside ? [] : [gateway("G0", "parallel", {}, "R")]), ...called.elements],
+    along(`S>F F>V V>VE F>R R>Y ${outside ? "RS>A1 F>T" : "RS>G0 G0>A1 G0>T"} A1>B B>RE T>A2 A2>TE ${called.flows}`), [], [called.process]),
+    stimuli: [begun, done("V"), done("T"), calledDone("A2")],
+    refused: outside ? interference : null,
+  };
+};
+
+/**
+ * Two branches of `L`, called by `A3`, each interrupt the User Task of one Sub-Process, `R1` and `R2`, whose completion writes a
+ * variable. `R1` holds the Call `A1` of `L` as well, which never runs.
+ */
+const strayWrites = (same: boolean): OccurrenceWitness => {
+  const caught = (id: string, trigger: string, name: string, onward: Json[]): Json[] => [
+    scope(id, "embedded", {}, { outputs: [mapping(name, literalValue({ kind: "string", value: id }))] }), start(`S${id}`, null, [], id),
+    user(`H${id}`, id, { boundaries: [boundary(`B${id}`, hears(trigger))] }), end(`X${id}`, "none", id), end(`Y${id}`, "none", id), end(`E${id}`), ...onward];
+  const thrown = (id: string, trigger: string): Json[] => [throwing(`T${id}`, throws(trigger)), user(`U${id}`), end(`Z${id}`)];
+  const called = processOf("L", [start("LS"), user("LU"), gateway("P", "parallel"), ...thrown("1", "Go"), ...thrown("2", "Told")],
+    "LS>LU LU>P P>T1 T1>U1 U1>Z1 P>T2 T2>U2 U2>Z2");
+  return {
+    name: `two branches of a called process that each end a Scope writing ${same ? "one variable" : "its own variable"}`,
+    program: modelOf([start("S"), gateway("F", "parallel"), callOf("A3", "L"), end("E"), user("Z"), ...caught("R1", "Go", "x", [callOf("A1", "L", {}, "R1")]),
+      ...caught("R2", "Told", same ? "x" : "y", []), ...called.elements],
+    along(`S>F F>A3 A3>E F>Z Z>R1 F>R2 R1>ER1 SR1>HR1 HR1>A1 A1>XR1 BR1>YR1 R2>ER2 SR2>HR2 HR2>XR2 BR2>YR2 ${called.flows}`), ["x", "y"], [called.process]),
+    stimuli: [begun, done("Z"), calledDone("A3")],
+    refused: same ? "flow.concurrentWrite" : null,
+  };
+};
+
 /** Two Calls of the process `L`, whose throw of `End` interrupts the first Call and whose throw of `Told` then reaches its boundary's way on. */
 const calls = (shared: boolean): OccurrenceWitness => {
   const quiet = processOf("Q", [start("QS"), user("QU"), end("QE")], "QS>QU QU>QE");
@@ -188,4 +271,9 @@ export const occurrenceWitnesses: readonly OccurrenceWitness[] = [
   calls(true),
   calls(false),
   ...[false, true].flatMap((joined) => [callers(true, joined), callers(false, joined)]),
+  ...[strayBranch, strayCatcher, strayArming, strayEntry].flatMap((witness) => [witness(2), witness(1)]),
+  strayCall(true),
+  strayCall(false),
+  strayWrites(true),
+  strayWrites(false),
 ];

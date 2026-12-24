@@ -737,6 +737,9 @@ structure WorkUnit where
   walk : Walk
   start : Visit → Prop
   mayWait : Element → Prop := fun _ => True
+  /-- Of the Scopes and Calls the walk does not ascend into, those that hold the unit in one occurrence whatever else is open:
+  every one, unless the unit's start says otherwise (`Kernel.Laws.Flow.held`). -/
+  lasts : ElementId → Prop := fun _ => True
 
 /-- The visits a unit reaches in one closure, each with the called instances it lies in (`CatcherAlong`), the closure
 walk's rules stated declaratively: a completion goes on (`OnwardAlong`) and makes what it makes beside (`BeyondAlong`),

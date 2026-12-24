@@ -864,7 +864,7 @@ theorem instances_of_admit {program : Program} (admitted : AdmissionRegistry.adm
     unfold AdmissionRegistry.loopInstances at free
     rw [show _ = some _ from looped, Option.bind_some] at free
     obtain ⟨quiet, lasts⟩ := Laws.Admission.MultiInstance.instances_of_concurrentInstances free scheduled parallel
-    exact Laws.Admission.Flow.instances_apart grounded member quiet lasts pair
+    exact Laws.Admission.Flow.instances_apart (Laws.Admission.Flow.references_resolve (references_of_admit admitted)) grounded member quiet lasts pair
 
 /-- **Every Escalation throw of an admitted program goes on apart from what it starts beside itself**
 (`QueuingMechanism.escalated`). -/
@@ -874,7 +874,7 @@ theorem escalated_of_admit {program : Program} (admitted : AdmissionRegistry.adm
     (concurrent : Laws.Flow.Concurrent program .escalated left right) : Laws.Admission.Flow.Freed program left right := by
   cases concurrent with
   | escalated member escalates catcher continues =>
-    exact Laws.Admission.Flow.escalated_apart grounded member
+    exact Laws.Admission.Flow.escalated_apart (Laws.Admission.Flow.references_resolve (references_of_admit admitted)) grounded member
       (fanOuts_of_admit admitted scheduled member).escalated escalates catcher continues
 
 /-- **The handlers every Compensation throw of an admitted program begins together are apart**

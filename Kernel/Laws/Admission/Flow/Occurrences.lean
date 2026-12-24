@@ -20,7 +20,7 @@ open Kernel.Admission.Flow (Closure Reading ancestors awaitsStimulus callers cal
   checkedWalk closureWalk handler handlersEnded mayRemove onwardVisits opened originsOf reaches routing runsThrough)
 open Kernel.Admission.Flow.Occurrences (anchorOf arrivesTwice atOrAround beginsTwice closedAt concurrentLevel contested
   alwaysAround enclosingAcross excludes firstWithdrawals handlesOnce heldAgain heldBeside heldTwice holders holdsAlone holdsWriter
-  jointly levelOnce openTwice pendingApart preempts prevents recordsOnce regionOnce removesEvery runsOnce runsTwice sharedBy solitary
+ jointly lasting levelOnce openTwice pendingApart preempts prevents recordsOnce regionOnce removesEvery runsOnce runsTwice sharedBy solitary
   withdrawsHostBoundary)
 open Kernel.Admission.Flow.Level (entryBlock)
 
@@ -719,6 +719,19 @@ theorem jointly_holds {reading : Reading} {program : Program} (resolve : Targets
   refine ⟨⟨one first, one second⟩, fun twice => ?_⟩
   rw [openTwice_of resolve ground twice] at once
   cases once
+
+/-- A holder admission takes to hold what `element` begins whatever else is open, the law does. -/
+theorem lasting_sound {reading : Reading} {program : Program} (resolve : TargetsResolve program) (ground : Grounded reading program)
+    {element : Option Element} {shared : List ElementId} {id : ElementId} (inside : id ∈ lasting reading program element shared) :
+    id ∈ shared ∧ ∃ found, element = some found ∧ (found ∈ program.elements → Laws.Flow.Lasts program found.header.id id) := by
+  obtain ⟨listed, holds⟩ := List.mem_filter.mp inside
+  obtain ⟨once, around⟩ := Bool.and_eq_true_iff.mp holds
+  obtain ⟨found, named, around⟩ := (Option.any_eq_true _ _).mp around
+  refine ⟨listed, found, named, fun seated => ⟨?_, fun twice => ?_⟩⟩
+  · exact (Bool.or_eq_true_iff.mp around).imp (fun same => (beq_iff_eq.mp same).symm)
+      (alwaysAround_sound ground.canonical ground.ended seated)
+  · rw [openTwice_of resolve ground twice] at once
+    cases once
 
 /-- **Two wakes admission says can never be pending together, the law does.** -/
 theorem pendingApart_sound {reading : Reading} {program : Program} (resolve : TargetsResolve program)

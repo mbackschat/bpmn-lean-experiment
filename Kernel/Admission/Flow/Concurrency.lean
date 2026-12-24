@@ -27,6 +27,32 @@ def stoppingAt (join : Option ElementId) (shared : List ElementId) (mayWait : El
   { stop := fun element => awaitsStimulus element || join.any (· == element.header.id), ascends := true
     ascendsInto := (!shared.contains ·), mayWait }
 
+/-- Whether a walk may have gone on in another occurrence of what holds its first visit: it resumed a subscription by a Signal
+or a write, or released a held occurrence, any of which may stand anywhere in the instance. Everything else a walk takes lies
+in the occurrences around its first visit or in ones it began. -/
+def wanders (closure : Closure) : Bool :=
+  closure.uses.any (·.tag != .compensates) || closure.taken.any fun taken => taken.1 matches .released _
+
+/-- The walk of a unit that one occurrence of each holder it shares with the unit beside it holds where it starts, and of those
+holders the ones that hold it whatever else is open (`lasting`). -/
+structure Holding where
+  walk : Walk
+  sure : List ElementId
+
+/-- The holding of what `element` begins below `shared`, up to the join `join` closing its block (`stoppingAt`). -/
+def holding (reading : Reading) (program : Program) (element : Option Element) (shared : List ElementId)
+    (join : Option ElementId := none) : Holding :=
+  { walk := stoppingAt join shared, sure := lasting reading program element shared }
+
+/-- A unit's walk from `begun` below the holders it shares. One that wanders (`wanders`), or whose unit had `wandered` before,
+may complete another occurrence of a holder, which does not wait for the unit beside it, so it stops below the sure ones
+alone. -/
+def heldWalk (reading : Reading) (program : Program) (unit : Holding) (begun : List Visit) (wandered : Bool := false) : Closure :=
+  let found := checkedWalk reading program unit.walk begun
+  if wandered || wanders found then
+    checkedWalk reading program { unit.walk with ascendsInto := (!unit.sure.contains ·) } begun
+  else found
+
 /-- Whether `root`'s interior, across Call boundaries, holds `id`, or `removesChecked` cannot settle it: where the
 elements are declared, which the handlers a throw in `root` begins elsewhere (`mayRemove`) do not change. -/
 def encompasses (program : Program) (root id : ElementId) : Bool :=
@@ -99,16 +125,17 @@ def conflict (reading : Reading) (program : Program) (own other : Closure) : Opt
 
 /-- The first conflict (`conflict`) of `own` with one of `others`, branches one closure begins together, in that closure
 or in the one a later Signal broadcast starts by resuming a subscription each left open, which it resumes in the order
-this closure opened them; both as `walk` goes, which stops at the join closing the block they are the branches of. -/
-def branchesAgainst (reading : Reading) (program : Program) (walk : Walk) (own : Closure) (others : List Closure) :
+this closure opened them; both as `unit` goes, which stops at the join closing the block they are the branches of. -/
+def branchesAgainst (reading : Reading) (program : Program) (unit : Holding) (own : Closure) (others : List Closure) :
     Option String :=
   others.findSome? (conflict reading program own) <|> others.findSome? fun other =>
     (broadcasts program (own.wakes ++ other.wakes)).findSome? fun (signal, batch) =>
       let joins (visit : Visit) : Bool := batch.any (visitKey · == visitKey visit)
       let (ours, theirs) := (own.wakes.filter joins, other.wakes.filter joins)
       let taken := takenBy reading program (some signal)
-      let wake (visits : List Visit) : Closure := startedBy taken (checkedWalk reading program walk visits)
-      if ours.isEmpty || theirs.isEmpty then none else conflict reading program (wake ours) (wake theirs)
+      let wake (path : Closure) (visits : List Visit) : Closure :=
+        startedBy taken (heldWalk reading program unit visits (wanders path))
+      if ours.isEmpty || theirs.isEmpty then none else conflict reading program (wake own ours) (wake other theirs)
 
 /-! ## Fan-outs of one element's run
 
@@ -174,18 +201,19 @@ def concurrentBranches (reading : Reading) (program : Program) (flow : Flow) : O
     let concurrent := ((program.element? flow.source).bind (·.gateway?)).all fun (_, payload) =>
       (routing payload).concurrent
     let origin := program.element? flow.source <|> (program.boundary? flow.source).map (·.1)
-    let walk := stoppingAt ((sourceBlock program flow.source).map (·.1)) (sharedBy program origin origin)
+    let unit := holding reading program origin (sharedBy program origin origin) ((sourceBlock program flow.source).map (·.1))
     let branch (start : FlowId) : Closure :=
-      checkedWalk reading program { walk with mayWait := heldBeside reading program flow.source }
+      heldWalk reading program { unit with walk := { unit.walk with mayWait := heldBeside reading program flow.source } }
         ((flowTargets program [start]).map Visit.enters)
     if !concurrent then none
-    else branchesAgainst reading program walk (branch flow.id)
+    else branchesAgainst reading program unit (branch flow.id)
       (((leaving program flow.source).filter (· != flow.id)).map branch)
 
 /-- The walk of a catcher's or an arming's path, stopping where it waits and passing every join, beside a unit from `other`
-in the same occurrence of what encloses both. -/
+in the same occurrence of what encloses both, until it wanders (`heldWalk`). -/
 def pathOf (reading : Reading) (program : Program) (visit : Visit) (other : Option Element) : Closure :=
-  checkedWalk reading program (stoppingAt none (sharedBy program (anchorOf program visit) other)) [visit]
+  let anchor := anchorOf program visit
+  heldWalk reading program (holding reading program anchor (sharedBy program anchor other)) [visit]
 
 /-- The walk of a resumption's path beside a unit from `other`, whichever occurrences the two run in: it ascends into the
 completion of every Scope and Call but those surely holding both (`jointly`). -/
@@ -330,9 +358,9 @@ def armingFanOut (reading : Reading) (program : Program) (element : Element) : O
   let clears (visit : Visit) : Bool := (firstWithdrawals reading program visit).any fun withdrawal =>
     (if begun.isEmpty then [id] else begun.map (·.header.id)).all (surelyRemoves program withdrawal)
   let finishes := runsThrough reading element || (begun.isEmpty && !awaitsStimulus element)
-  let run := checkedWalk reading program (stoppingAt none enclosing)
+  let run := heldWalk reading program (holding reading program (some element) enclosing)
     (begun.map Visit.enters ++ if finishes then [.completes element] else [])
-  let inner := checkedWalk reading program (stoppingAt none (id :: enclosing)) (begun.map Visit.enters)
+  let inner := heldWalk reading program (holding reading program (some element) (id :: enclosing)) (begun.map Visit.enters)
   let rec rivals : List Visit → Option String
     | [] => none
     | visit :: rest => ((rest.filter (!contested reading program visit ·)).findSome?
@@ -357,16 +385,16 @@ once unless it awaits a stimulus. `completes` over-approximates: a token reachin
 Parallel split may wait, which flows a condition selects and whether a nested Call waits. -/
 def instanceClosure (reading : Reading) (program : Program) (element : Element) : InstanceClosure :=
   let id := element.header.id
-  let walk := checkedWalk reading program (stoppingAt none (id :: sharedBy program (some element) (some element)))
+  let unit := holding reading program (some element) (id :: sharedBy program (some element) (some element))
   let conflicts (closure : Closure) : Bool :=
     !closure.checked || closure.footprint.races closure.footprint || meetsSibling reading program id closure
   match element.scope? with
   | some (header, _) =>
-    let closure := walk ((program.enteredChildren header.id).map Visit.enters)
+    let closure := heldWalk reading program unit ((program.enteredChildren header.id).map Visit.enters)
     -- A broadcast resumes every instance's subscription in one closure, which completes the idle instances in scope
     -- order (`Step.settle`), so an instance completing there meets the completion condition in an order no input states.
     let woken := (broadcasts program closure.wakes).map fun (signal, batch) =>
-      startedBy (takenBy reading program (some signal)) (walk batch)
+      startedBy (takenBy reading program (some signal)) (heldWalk reading program unit batch (wanders closure))
     -- A walk the checker did not accept may miss where an instance ends, so it counts as completing.
     let ends (closure : Closure) : Bool := !closure.checked || closure.ends
     { races := conflicts closure || woken.any conflicts, completes := ends closure || woken.any ends }
@@ -376,7 +404,7 @@ def instanceClosure (reading : Reading) (program : Program) (element : Element) 
       -- The instance's run counts as every path counts a run (`contribution`), its unhandled Error's withdrawal included; a
       -- Call instance's entry begins its called instance beside it (`calledEntry`).
       let run := contribution reading program element
-      let beside := walk (calledEntry program element ++ beyond reading program element true)
+      let beside := heldWalk reading program unit (calledEntry program element ++ beyond reading program element true)
       { races := !beside.checked || run.footprint.races run.footprint ||
           meetsSibling reading program id { beside with withdraws := run.withdraws ++ beside.withdraws }
         completes := true }
@@ -459,8 +487,8 @@ def writeFanOut (reading : Reading) (program : Program) (element : Element) : Op
     else
       let next := resumption reading program element false
       let signals := resumption reading program element true
-      let begun := checkedWalk reading program
-        (stoppingAt none (element.header.id :: sharedBy program (some element) (some element))) inside
+      let begun := heldWalk reading program
+        (holding reading program (some element) (element.header.id :: sharedBy program (some element) (some element))) inside
       (resumed written).findSome? fun (visit, wake) =>
         if disarmedByFinish element visit then some "flow.concurrentInterference"
         else if preempts reading program visit element then conflict reading program signals wake
@@ -506,8 +534,8 @@ def compensationFanOut (reading : Reading) (program : Program) (element : Elemen
   else
     let unit (handler : Element) : Closure :=
       let id := handler.header.id
-      let begun := checkedWalk reading program
-        (stoppingAt (some id) (id :: sharedBy program (some handler) (some handler))) [Visit.enters handler]
+      let begun := heldWalk reading program
+        (holding reading program (some handler) (id :: sharedBy program (some handler) (some handler)) (some id)) [Visit.enters handler]
       if awaitsStimulus handler then begun
       else
         let run := contribution reading program handler
@@ -542,12 +570,12 @@ tokens join the closure's queue in an order no input states (issue #81; P1 censu
 block stop at the Parallel join closing it (`entryBlock`, #163). -/
 def implicitFanOut (reading : Reading) (program : Program) (element : Element) : Option String :=
   (element.scope?).bind fun (header, _) =>
-    let walk := stoppingAt ((entryBlock program element).map (·.1))
-      (header.id :: sharedBy program (some element) (some element))
+    let unit := holding reading program (some element) (header.id :: sharedBy program (some element) (some element))
+      ((entryBlock program element).map (·.1))
     let rec pairs : List Closure → Option String
       | [] => none
-      | own :: rest => branchesAgainst reading program walk own rest <|> pairs rest
-    pairs ((program.enteredChildren header.id).map fun child => checkedWalk reading program walk [.enters child])
+      | own :: rest => branchesAgainst reading program unit own rest <|> pairs rest
+    pairs ((program.enteredChildren header.id).map fun child => heldWalk reading program unit [.enters child])
 
 /-- Whether `element` is an Inclusive join, which parks a token while a position may still reach an empty incoming flow
 (`Kernel.Feature.Flow.join`). -/

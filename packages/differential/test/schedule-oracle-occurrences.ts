@@ -11,6 +11,11 @@
  *   one of them fires. The inputs complete the User Task of each called instance first.
  * - **Callers**: a process with a Signal boundary, called in a Sub-Process `R` and once more beside `R` or in it, and a throw of that
  *   Signal, which `R` may wait for too, so the boundary's path and `R`'s way on run in one closure though `R` holds one caller.
+ * - **Strays**: two paths that begin together in one occurrence, as a split's branches, as an Escalation throw's way on beside its
+ *   boundary's, as a Scope's interior beside a boundary it arms or as the starts of a Scope without a start Event. One of them
+ *   throws a Signal or writes a name that a catch in another copy of `R` waits for, or in the `R` that holds the other caller of
+ *   their process, so that copy ends and its way on runs beside the other path, whose own copy holds it no longer. A second input
+ *   throws the paths' Signal once more, for what both left open.
  * - **Joins**: two joins of two lanes each and at times a stray lane, under one split or nested ones. A lane waits at a User Task, at
  *   a Conditional or at a Signal. The inputs complete the User Tasks and write the name the Conditionals read, in either order.
  *
@@ -18,8 +23,8 @@
  * two units go on to may meet.
  */
 import {
-  activity, base, boundary, callWork, catchEvent, definitionRef, end, eventBased, eventSubProcess, flow, gateway, literalValue, mapping, scope, signal, signalThrow,
-  start, text, throwing, userWork, wired, withOptions, writer,
+  activity, base, boundary, callWork, catchEvent, definitionRef, end, escalationTrigger, eventBased, eventSubProcess, flow, gateway, hears, literalValue, mapping, scope, signal,
+  signalThrow, start, text, throwing, throws, userWork, wired, withOptions, writer,
 } from "../../kernel/test/admission-refusal-support.ts";
 
 import { seededPick } from "./schedule-agreement.ts";
@@ -174,6 +179,66 @@ function callers(draw: Drawing): Shape {
   return { json, tag, nodes: elements.length, scripted: [[begun, ...inFirst, at("T"), at("V")], [begun, at("T"), at("V")]] };
 }
 
+function strays(draw: Drawing): Shape {
+  const { elements } = draw;
+  const called = draw.rand(3) === 0;
+  const alone = draw.rand(4) === 0;
+  // The level the two paths begin in: `R`'s own, or the root of the process `L` that `R` and `S` call.
+  const level = called ? null : "R";
+  const add = (...drawn: Json[]): void => { elements.push(...drawn); };
+  const path = (pairs: string): void => { for (const pair of pairs.split(" ")) { const [source, target] = pair.split(">") as [string, string]; draw.lead(source, target); } };
+  add(start("Ls", null, [], level), activity("Lu", userWork(), { boundaries: [boundary("Lb", hears("Skip"))] }, level));
+  path("Ls>Lu Lu>P");
+  const [writes, kind] = [draw.rand(3) === 0, draw.rand(4)];
+  const wake = (around: string | null, from: string): void => {
+    if (writes) { const [parts, inner] = writer("W", "g", "yes", around); add(...parts); draw.flows.push(...inner); } else add(throwing("W", throws("Go"), around));
+    add(end("We", "none", around)); draw.lead("W", "We"); draw.lead(from, "W");
+  };
+  const within = (env: Json = {}): void => { add(scope("P", "embedded", {}, env, level), end("Pe", "none", level)); draw.lead("P", "Pe"); };
+  let beside = "-";
+  if (kind === 0) { add(gateway("P", "parallel", {}, level)); wake(level, "P"); beside = draw.path("P", level); }
+  if (kind === 1) {
+    within({ boundaries: [boundary("Q", escalationTrigger({ code: "Esc" }), { interrupting: false })] });
+    add(start("Ps", null, [], "P"), throwing("X", { escalation: { payload: { code: "Esc" } } }, "P")); draw.lead("Ps", "X");
+    wake(level, "Q"); beside = draw.path("X", "P");
+  }
+  if (kind === 2) {
+    within({ boundaries: [boundary("Q", present("x"), { interrupting: false })] });
+    add(start("Ps", null, [], "P")); wake("P", "Ps"); beside = draw.path("Q", level);
+  }
+  if (kind === 3) {
+    within(); add(activity("M", "manual", {}, "P"), activity("M0", "manual", {}, "P")); wake("P", "M0"); beside = draw.path("M", "P");
+    // A Scope without a start Event has no End either: its paths end at an Activity without outflow.
+    for (const id of ["We", "Me"]) elements[elements.findIndex((element) => ((Object.values(element)[0] as Json).header as Json).id === id)] = activity(id, "manual", {}, "P");
+  }
+  const process = called ? [processOf("L", elements.map((element) => (Object.values(element)[0] as Json).header as Json).filter((header) => header.parent === null).map((header) => header.id as string).concat("Le"))] : [];
+  const twice = draw.rand(3) === 0;
+  add(start("S"), gateway("F", "parallel"), activity("V", userWork()), throwing("Vt", throws("Skip")), end("Ve"), activity("V2", userWork()), throwing("V2t", signalThrow), end("V2e"),
+    scope("R", "embedded", {}), catchEvent("B", writes ? present("g") : hears("Go"), [], "R"), end("Rx", "none", "R"));
+  path("S>F F>V V>Vt Vt>Ve F>V2 V2>V2t V2t>V2e");
+  if (twice) { add(catchEvent("B2", signal(), [], "R")); path("B>B2 B2>Rx"); } else draw.lead("B", "Rx");
+  const at = (elementId: string): Stimulus => command({ processInstanceId: "I", elementId, activation: 1 }, { kind: "completeUserTask", values: [] });
+  let first: Stimulus[];
+  if (called) {
+    const outer = alone ? "R" : null;
+    const call = (id: string, around: string | null): Json => activity(id, callWork({ calledElement: text("L"), outputs: [] }), {}, around);
+    add(end("Le"), start("Rs", null, [], "R"), call("A1", "R"), activity("G2", userWork(), {}, outer), call("A2", outer), end("Ae", "none", outer));
+    path("Lb>Le F>R A1>B G2>A2 A2>Ae");
+    if (alone) { add(gateway("Rf", "parallel", {}, "R")); path("Rs>Rf Rf>A1 Rf>G2"); } else path("Rs>A1 F>G2");
+    first = [at("V"), at("G2")];
+  } else {
+    const gates = alone ? ["G1"] : ["G1", "G2"];
+    draw.lead("Lb", "B");
+    for (const id of gates) { add(activity(id, userWork())); path(`F>${id} ${id}>R`); }
+    first = alone ? [at("G1")] : [at("G1"), at("V"), at("G2")];
+  }
+  const tag = `strays ${called ? `call${alone ? " inside" : ""}` : alone ? "one copy" : "two copies"} ${["split", "escalation", "arming", "starts"][kind]!}(${writes ? "write" : "throw"} || ${beside}) wakes R${twice ? " twice" : ""}->${draw.path("R", null)}`;
+  const json = draw.json(process);
+  const reached = [{ ...begun, variables: given(["x"]) } as Stimulus, ...first];
+  const waiting = waitsAfter(json, reached).filter((wait) => wait.id.elementId === "Lu").map(completed);
+  return { json, tag, nodes: elements.length, scripted: [[...reached, ...waiting], [...reached, ...waiting, at("V2")]] };
+}
+
 function joins(draw: Drawing): Shape {
   const { elements } = draw;
   elements.push(start("S"), gateway("F", "parallel"), gateway("J1", "parallel"), gateway("J2", "parallel"), activity("V", userWork()), end("Ve"));
@@ -202,13 +267,13 @@ function joins(draw: Drawing): Shape {
   return { json, tag, nodes: elements.length, scripted: [[...completing(json, [begun], lane), written], completing(json, [begun, written], lane)] };
 }
 
-/** `count` distinct models of `seed`, two in five of copies and one each of Calls, callers and joins. */
+/** `count` distinct models of `seed`, two in seven of copies and of strays, and one each of Calls, callers and joins. */
 export function occurrenceShapes(seed: number, count: number, attempts = count * 20): Shape[] {
   const seen = new Set<string>();
   const found: Shape[] = [];
   for (let drawn = 0; drawn < attempts && found.length < count; drawn += 1) {
     const draw = new Drawing(seededPick(seed * 65_537 + drawn));
-    const shape = [copies, copies, calls, callers, joins][draw.rand(5)]!(draw);
+    const shape = [copies, copies, calls, callers, joins, strays, strays][draw.rand(7)]!(draw);
     if (seen.has(shape.tag)) continue;
     seen.add(shape.tag);
     found.push(shape);

@@ -369,6 +369,16 @@ export function jointly(reading: Reading, program: Program, left: Element | null
   return sharedBy(program, left, right).filter((id) => always(id, left) && always(id, right) && !apart(id));
 }
 
+/**
+ * Of the holders `shared` of what `element` begins, `element` itself among them, those that hold it in one occurrence whatever
+ * else is open: around it along every caller of its process (`alwaysAround`) and not open twice at once (`openTwice`).
+ */
+export function lasting(reading: Reading, program: Program, element: Element | null, shared: readonly ElementId[]): ElementId[] {
+  const apart = openTwice(reading, program);
+  return shared.filter((id) => !apart(id) && element !== null &&
+    (elementHeader(element).id === id || alwaysAround(program, id, program.elements.length + 1, element)));
+}
+
 /** Whether the Scope or Call `id` may be open twice at once (`heldTwice`). */
 export const openTwice = (reading: Reading, program: Program) => (id: ElementId): boolean => {
   const holder = programElement(program, id);

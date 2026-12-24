@@ -549,14 +549,16 @@ test(`schedule oracle: ${String(contestedCount)} shapes of seed ${String(contest
 
 /**
  * The fast lane's shapes whose race needs two open occurrences of one element or two joins of one round: a fixed seed, so a
- * failure replays, and one that draws a race of two copies, of two Calls and of a Scope around one of two callers, each of
- * which admission let through until 2026-12-24 (1 of 9 seeds draws all three).
+ * failure replays, and one that draws a race of two copies, of two Calls, of a Scope around one of two callers and of a path
+ * that strays into another copy, each of which admission let through until 2026-12-24, within a third of the orders the hosted
+ * lane runs (2 of 170 seeds do).
  */
-const occurrenceSeed = 6;
+const occurrenceSeed = 137;
 const occurrenceCount = 40;
+const fastOccurrenceBounds: Bounds = { ...occurrenceBounds, cap: 100, total: 400 };
 
 test(`schedule oracle: ${String(occurrenceCount)} shapes of seed ${String(occurrenceSeed)} with two open occurrences or two joins of one round hold no admitted race`, (t) => {
-  holdNoAdmittedRace(t, occurrenceShapes(occurrenceSeed, occurrenceCount), occurrenceCount / 2, checkedCodes, occurrenceBounds);
+  holdNoAdmittedRace(t, occurrenceShapes(occurrenceSeed, occurrenceCount), occurrenceCount / 2, checkedCodes, fastOccurrenceBounds);
 });
 
 /**

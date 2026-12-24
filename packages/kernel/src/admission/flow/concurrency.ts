@@ -97,6 +97,7 @@ import {
   holders,
   holdsWriter,
   jointly,
+  lasting,
   openTwice,
   pendingApart,
   preempts,
@@ -115,6 +116,36 @@ import {
 const stoppingAt = (join: ElementId | null, shared: readonly ElementId[]): Walk =>
   ({ stop: (element) => awaitsStimulus(element) || (join !== null && elementHeader(element).id === join), ascends: true,
     ascendsInto: (id) => !shared.includes(id) });
+
+/**
+ * Whether a walk may have gone on in another occurrence of what holds its first visit: it resumed a subscription by a Signal
+ * or a write, or released a held occurrence, any of which may stand anywhere in the instance. Everything else a walk takes
+ * lies in the occurrences around its first visit or in ones it began.
+ */
+const wanders = (closure: Closure): boolean =>
+  closure.uses.some((use) => use.tag !== UseTag.Compensates) || closure.taken.some(([visit]) => visit.tag === VisitTag.Released);
+
+/**
+ * The walk of a unit that one occurrence of each holder it shares with the unit beside it holds where it starts, and of those
+ * holders the ones that hold it whatever else is open (`lasting`).
+ */
+type Holding = Readonly<{ walk: Walk; sure: readonly ElementId[] }>;
+
+/** The holding of what `element` begins below `shared`, up to the join `join` closing its block (`stoppingAt`). */
+const holding = (reading: Reading, program: Program, element: Element | null, shared: readonly ElementId[], join: ElementId | null = null): Holding =>
+  ({ walk: stoppingAt(join, shared), sure: lasting(reading, program, element, shared) });
+
+/**
+ * A unit's walk from `begun` below the holders it shares. One that wanders (`wanders`), or whose unit had `wandered` before,
+ * may complete another occurrence of a holder, which does not wait for the unit beside it, so it stops below the sure ones
+ * alone.
+ */
+function heldWalk(reading: Reading, program: Program, unit: Holding, begun: readonly Visit[], wandered = false): Closure {
+  const found = checkedWalk(reading, program, unit.walk, begun);
+  return wandered || wanders(found)
+    ? checkedWalk(reading, program, { ...unit.walk, ascendsInto: (id) => !unit.sure.includes(id) }, begun)
+    : found;
+}
 
 /**
  * Whether `use` and what `other` does to the same standing thing leave a different result in each order. The table, over
@@ -220,17 +251,17 @@ function conflict(reading: Reading, program: Program, own: Closure, other: Closu
 /**
  * The first conflict (`conflict`) of `own` with one of `others`, branches one closure begins together, in that closure
  * or in the one a later Signal broadcast starts by resuming a subscription each left open, which it resumes in the order
- * this closure opened them; both as `walk` goes, which stops at the join closing the block they are the branches of.
+ * this closure opened them; both as `unit` goes, which stops at the join closing the block they are the branches of.
  */
-function branchesAgainst(reading: Reading, program: Program, walk: Walk, own: Closure, others: readonly Closure[]): string | null {
+function branchesAgainst(reading: Reading, program: Program, unit: Holding, own: Closure, others: readonly Closure[]): string | null {
   const found = firstOf(others, (other) => conflict(reading, program, own, other));
   if (found !== null || own.wakes.length === 0) return found;
   return firstOf(others, (other) => firstOf(broadcasts(program, [...own.wakes, ...other.wakes]), ([signal, batch]) => {
     const [ours, theirs] = [own.wakes.filter((visit) => batch.includes(visit)), other.wakes.filter((visit) => batch.includes(visit))];
     if (ours.length === 0 || theirs.length === 0) return null;
     const taken = takenBy(reading, program, signal);
-    const wake = (visits: readonly Visit[]): Closure => startedBy(taken, checkedWalk(reading, program, walk, visits));
-    return conflict(reading, program, wake(ours), wake(theirs));
+    const wake = (path: Closure, visits: readonly Visit[]): Closure => startedBy(taken, heldWalk(reading, program, unit, visits, wanders(path)));
+    return conflict(reading, program, wake(own, ours), wake(other, theirs));
   }));
 }
 
@@ -263,10 +294,10 @@ export function concurrentBranches(reading: Reading, program: Program, flow: Flo
       const gateway = source === null ? null : elementGateway(source);
       if (gateway !== null && !routing(gateway[1]).concurrent) return null;
       const origin = source ?? programBoundary(program, flow.source)?.[0] ?? null;
-      const walk = stoppingAt(sourceBlock(program, flow.source)?.[0] ?? null, sharedBy(program, origin, origin));
+      const unit = holding(reading, program, origin, sharedBy(program, origin, origin), sourceBlock(program, flow.source)?.[0] ?? null);
       const mayWait = heldBeside(reading, program, flow.source);
-      const branch = (start: FlowId): Closure => checkedWalk(reading, program, { ...walk, mayWait }, flowTargets(program, [start]).map(toEnter));
-      return branchesAgainst(reading, program, walk, branch(flow.id), leaving(program, flow.source).filter((other) => other !== flow.id).map(branch));
+      const branch = (start: FlowId): Closure => heldWalk(reading, program, { ...unit, walk: { ...unit.walk, mayWait } }, flowTargets(program, [start]).map(toEnter));
+      return branchesAgainst(reading, program, unit, branch(flow.id), leaving(program, flow.source).filter((other) => other !== flow.id).map(branch));
     }
   }
   return assertNever(program.options.branchSchedule);
@@ -340,9 +371,9 @@ function againstItself(reading: Reading, program: Program, visit: Visit, taken: 
   return (together ? conflict(reading, program, wake, wake) : null) ?? againstHolders(reading, program, holders(reading, program, visit), openTwice(reading, program), wake);
 }
 
-/** The walk of a catcher's or an arming's path, stopping where it waits and passing every join, beside a unit from `other` in the same occurrence of what encloses both. */
+/** The walk of a catcher's or an arming's path, stopping where it waits and passing every join, beside a unit from `other` in the same occurrence of what encloses both, until it wanders (`heldWalk`). */
 const pathOf = (reading: Reading, program: Program, visit: Visit, other: Element | null): Closure =>
-  checkedWalk(reading, program, stoppingAt(null, sharedBy(program, anchorOf(program, visit), other)), [visit]);
+  heldWalk(reading, program, holding(reading, program, anchorOf(program, visit), sharedBy(program, anchorOf(program, visit), other)), [visit]);
 
 /**
  * The walk of a resumption's path beside a unit from `other`, whichever occurrences the two run in: it ascends into the
@@ -500,9 +531,9 @@ function armingFanOut(reading: Reading, program: Program, element: Element): str
   const clears = (visit: Visit): boolean => firstWithdrawals(reading, program, visit).some((withdrawal) =>
     (begun.length > 0 ? begun.map((child) => elementHeader(child).id) : [id]).every((child) => surelyRemoves(program, withdrawal, child)));
   const finishes = runsThrough(reading, element) || (begun.length === 0 && !awaitsStimulus(element));
-  const run = checkedWalk(reading, program, stoppingAt(null, enclosing),
+  const run = heldWalk(reading, program, holding(reading, program, element, enclosing),
     [...begun.map(toEnter), ...(finishes ? [{ tag: VisitTag.Completes, element } as const] : [])]);
-  const inner = (): Closure => checkedWalk(reading, program, stoppingAt(null, [id, ...enclosing]), begun.map(toEnter));
+  const inner = (): Closure => heldWalk(reading, program, holding(reading, program, element, [id, ...enclosing]), begun.map(toEnter));
   const found = firstOf(fired.filter((visit) => !clears(visit)), (visit) => visit.tag === VisitTag.Fires
     ? conflict(reading, program, pathOf(reading, program, visit, element), run)
     : conflict(reading, program, pathOf(reading, program, visit, begun[0] ?? element), inner()));
@@ -591,7 +622,7 @@ function writeFanOut(reading: Reading, program: Program, element: Element): stri
     if (written.names.length === 0 && !written.all) return null;
     const next = resumption(reading, program, element, false);
     const signals = resumption(reading, program, element, true);
-    const begun = checkedWalk(reading, program, stoppingAt(null, [elementHeader(element).id, ...sharedBy(program, element, element)]), inside);
+    const begun = heldWalk(reading, program, holding(reading, program, element, [elementHeader(element).id, ...sharedBy(program, element, element)]), inside);
     return firstOf(resumed(written), ([visit, wake]) => {
       if (disarmedByFinish(element, visit)) return "flow.concurrentInterference";
       if (preempts(reading, program, visit, element)) return conflict(reading, program, signals, wake);
@@ -640,7 +671,7 @@ function compensationFanOut(reading: Reading, program: Program, element: Element
   if (!reading.compensates(element)) return null;
   const unit = (handlerElement: Element): Closure => {
     const id = elementHeader(handlerElement).id;
-    const begun = checkedWalk(reading, program, stoppingAt(id, [id, ...sharedBy(program, handlerElement, handlerElement)]), [toEnter(handlerElement)]);
+    const begun = heldWalk(reading, program, holding(reading, program, handlerElement, [id, ...sharedBy(program, handlerElement, handlerElement)], id), [toEnter(handlerElement)]);
     if (awaitsStimulus(handlerElement)) return begun;
     const run = contribution(reading, program, handlerElement);
     const all = joined(begun.footprint, run.footprint);
@@ -686,10 +717,10 @@ function compensationFanOut(reading: Reading, program: Program, element: Element
 function implicitFanOut(reading: Reading, program: Program, element: Element): string | null {
   const scope = elementScope(element);
   if (scope === null) return null;
-  const walk = stoppingAt(entryBlock(program, element)?.[0] ?? null, [scope[0].id, ...sharedBy(program, element, element)]);
-  const paths = programEnteredChildren(program, scope[0].id).map((child) => checkedWalk(reading, program, walk, [toEnter(child)]));
+  const unit = holding(reading, program, element, [scope[0].id, ...sharedBy(program, element, element)], entryBlock(program, element)?.[0] ?? null);
+  const paths = programEnteredChildren(program, scope[0].id).map((child) => heldWalk(reading, program, unit, [toEnter(child)]));
   for (const [index, own] of paths.entries()) {
-    const found = branchesAgainst(reading, program, walk, own, paths.slice(index + 1));
+    const found = branchesAgainst(reading, program, unit, own, paths.slice(index + 1));
     if (found !== null) return found;
   }
   return null;
@@ -824,16 +855,16 @@ export type InstanceClosure = Readonly<{ races: boolean; completes: boolean }>;
  */
 export function instanceClosure(reading: Reading, program: Program, element: Element): InstanceClosure {
   const id = elementHeader(element).id;
-  const walk = (begun: readonly Visit[]): Closure => checkedWalk(reading, program, stoppingAt(null, [id, ...sharedBy(program, element, element)]), begun);
+  const unit = holding(reading, program, element, [id, ...sharedBy(program, element, element)]);
   const conflicts = (closure: Closure): boolean =>
     !closure.checked || races(closure.footprint, closure.footprint) || meetsSibling(reading, program, id, closure);
   const scope = elementScope(element);
   if (scope !== null) {
-    const closure = walk(programEnteredChildren(program, scope[0].id).map(toEnter));
+    const closure = heldWalk(reading, program, unit, programEnteredChildren(program, scope[0].id).map(toEnter));
     // A broadcast resumes every instance's subscription in one closure, which completes the idle instances in scope
     // order (`step.ts` `settle`), so an instance completing there meets the completion condition in an order no input
     // states.
-    const woken = broadcasts(program, closure.wakes).map(([signal, batch]) => startedBy(takenBy(reading, program, signal), walk(batch)));
+    const woken = broadcasts(program, closure.wakes).map(([signal, batch]) => startedBy(takenBy(reading, program, signal), heldWalk(reading, program, unit, batch, wanders(closure))));
     // A walk the checker did not accept may miss where an instance ends, so it counts as completing.
     const ends = (walked: Closure): boolean => !walked.checked || walked.ends;
     return { races: [closure, ...woken].some(conflicts), completes: [closure, ...woken].some(ends) };
@@ -842,7 +873,7 @@ export function instanceClosure(reading: Reading, program: Program, element: Ele
   // The instance's run counts as every path counts a run (`contribution`), its unhandled Error's withdrawal included; a
   // Call instance's entry begins its called instance beside it (`calledEntry`).
   const run = contribution(reading, program, element);
-  const beside = walk([...calledEntry(program, element), ...beyond(reading, program, element, true)]);
+  const beside = heldWalk(reading, program, unit, [...calledEntry(program, element), ...beyond(reading, program, element, true)]);
   return {
     races: !beside.checked || races(run.footprint, run.footprint) ||
       meetsSibling(reading, program, id, { ...beside, withdraws: [...run.withdraws, ...beside.withdraws] }),

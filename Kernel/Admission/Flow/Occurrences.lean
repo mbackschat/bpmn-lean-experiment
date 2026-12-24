@@ -195,6 +195,13 @@ def jointly (reading : Reading) (program : Program) (left right : Option Element
   let always (id : ElementId) (unit : Option Element) : Bool := unit.any (alwaysAround program id (program.elements.length + 1))
   (sharedBy program left right).filter fun id => always id left && always id right && !openTwice reading program id
 
+/-- Of the holders `shared` of what `element` begins, `element` itself among them, those that hold it in one occurrence
+whatever else is open: around it along every caller of its process (`alwaysAround`) and not open twice at once
+(`openTwice`). -/
+def lasting (reading : Reading) (program : Program) (element : Option Element) (shared : List ElementId) : List ElementId :=
+  shared.filter fun id => !openTwice reading program id && element.any fun element =>
+    element.header.id == id || alwaysAround program id (program.elements.length + 1) element
+
 /-- Whether `element`'s level is open at most once at a time: its Scope, or the Call of its called process, never runs
 twice (`runsTwice`). -/
 def levelOnce (reading : Reading) (program : Program) (element : Element) : Bool :=

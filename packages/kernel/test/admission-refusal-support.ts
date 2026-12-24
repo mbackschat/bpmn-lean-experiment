@@ -231,6 +231,11 @@ export const flow = (id: string, source: string, target: string, conditionExpres
 export const signalThrow: Json = { signal: { payload: { ...(signal() as { signal: { payload: Json } }).signal.payload,
   payload: [], businessKey: null, asynchronous: false } } };
 
+const renamed = (of: Json, name: string): Json => ({ signal: { payload: { ...(of.signal as { payload: Json }).payload, signalRef: qName(name), name: text(name) } } });
+/** `signal()` and `signalThrow` of the Signal `name`, for a model that needs more than one. */
+export const hears = (name: string): Json => renamed(signal(), name);
+export const throws = (name: string): Json => renamed(signalThrow, name);
+
 /** An intermediate throw Event `id` in `parent` throwing `record`. */
 export const throwing = (id: string, record: Json | string, parent: string | null = null): Json => ({
   event: {

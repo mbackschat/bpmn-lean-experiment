@@ -105,7 +105,7 @@ def splitTags (program : Program) (source : ElementId) : Tag → Prop
   | _ => False
 
 def splitArms (program : Program) (source : ElementId) (closing : Option ElementId) : Tag → Tag → Account
-  | .flow flow, _ => (branch program source closing flow).account program
+  | .flow flow, _ => (held program (branch program source closing flow)).account program
   | _, _ => Account.none
 
 /-- **The split's pairing lemma**: two flows leaving one split are a `Concurrent .split` pair, to the join
@@ -136,7 +136,7 @@ def enteredTags (program : Program) (header : Header) : Tag → Prop
   | _ => False
 
 def enteredArms (program : Program) (scope : ElementId) (closing : Option ElementId) : Tag → Tag → Account
-  | .child id, _ => ((program.element? id).map fun child => (enteredChild program scope closing child).account program).getD
+  | .child id, _ => ((program.element? id).map fun child => (held program (enteredChild program scope closing child)).account program).getD
       Account.none
   | _, _ => Account.none
 
@@ -306,7 +306,7 @@ noncomputable def writeArms (program : Program) (writer : Element) (cross : Visi
   | .continuation, .resumed visit _ =>
     (resumptionOf program writer (decide (Preempts program visit writer))).account program
   | .continuation, _ => (resumptionOf program writer false).account program
-  | .child id, _ => (enteredFrom program id).account program
+  | .child id, _ => (held program (enteredFrom program id)).account program
   | .resumed visit n, .resumed other m => conditionalArm program cross occurrences visit n other m
   | .resumed visit _, _ => wakePath program writer visit
   | _, _ => Account.none
