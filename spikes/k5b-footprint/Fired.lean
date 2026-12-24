@@ -112,7 +112,7 @@ theorem Start.body (start : Start ctx v item fired host s u) : Body ctx v item h
   have run := start.site.rest.running
   simp only [runningOf, Prod.mk.injEq] at run
   exact ⟨⟨taken_formed start.site, start.alike.runless, start.alike.items, start.alike.held⟩, start.stands, rfl,
-    ⟨run.2.2.2.1, run.2.2.1, run.2.2.2.2.1, by show u.draft.cancelled = []; rw [run.2.2.2.2.2.2], run.2.2.2.2.2.1⟩, start.unlooped⟩
+    ⟨run.2.2.2.1, run.2.2.1, run.2.2.2.2.1, run.2.2.2.2.2.1⟩, start.unlooped⟩
 
 /-- What a firing of an item that hangs on a host at a boundary dispatches to. -/
 theorem dispatch_fire (stands : u.openItems[item.id]? = some item) (evented : ((ctx.program.element? item.element).bind (·.activity?)) = none) :
@@ -156,9 +156,7 @@ theorem fire_works (wired : Wired ctx) (queued : Queued fired) (site : item.site
     simp only [left, signal_eq]
     refine ⟨⟨by simp [quiet.signals, held.batches.signals, after], quiet.tokens.trans held.batches.tokens, quiet.intents.trans held.batches.intents, quiet.writes.trans held.batches.unwritten⟩,
       quiet.issuing.trans held.issuing, ?_⟩
-    · show (interrupted item host u).draft.cancelled = []
-      rw [quiet.draft]; exact held.batches.cancelled
-    · unfold Unlooped; dsimp only; rw [quiet.loops]; exact held.unlooped
+    unfold Unlooped; dsimp only; rw [quiet.loops]; exact held.unlooped
   · unfold absorb; rw [left.signals]; rfl
 
 /-- The cells the firing's unit touches. -/
