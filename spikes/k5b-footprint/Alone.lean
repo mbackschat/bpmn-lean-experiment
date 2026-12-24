@@ -1,6 +1,7 @@
 module
 
 public import Due
+public import Kernel.Laws.Flow.Walk
 
 /-! # Spike (K5b, third step): an Escalation thrower's leave stands alone
 
@@ -117,5 +118,20 @@ theorem leave_alone {r : State} {caught leave : Signal}
         subst zero; exact absurd rfl other
       · rw [batchOf_signalUnit] at batch; exact absurd batch.symm (ne_push u _)
       · rw [plain' k sig queued] at grouped; cases grouped
+
+/-! ## Beside another strand
+
+The leave still changes places with units of a strand that parted before the thrower began. That strand is apart from the one that entered
+the thrower, whose account exposes the thrower although it is an Event, since it *begins* it. -/
+
+/-- **What a unit begins, it exposes**, an Event too. -/
+theorem entered_exposed {program : Program} {unit : Laws.Flow.WorkUnit} {thrower : Element} (enters : Laws.Flow.Shared program unit (.enters thrower)) :
+    (unit.account program).exposed thrower.header.id := .inl ⟨thrower, rfl, .inl enters⟩
+
+/-- No region of work that admission keeps apart from the unit that began the thrower removes the thrower. -/
+theorem thrower_kept {program : Program} {unit : Laws.Flow.WorkUnit} {other : Laws.Flow.Account} {thrower : Element}
+    (enters : Laws.Flow.Shared program unit (.enters thrower)) (apart : ¬ Laws.Flow.Interferes program other (unit.account program))
+    {region : Laws.Flow.Region} (withdraws : other.withdraws region) : ¬ Laws.Flow.MayRemove program region thrower.header.id :=
+  fun removes => apart (.inl ⟨region, _, withdraws, entered_exposed enters, removes⟩)
 
 end K5bDue
