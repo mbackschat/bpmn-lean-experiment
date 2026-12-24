@@ -48,9 +48,9 @@ theorem step_items {one : Opened} (at_ : Opening v t) (ran : one.step t = .ok u)
     | some made =>
       obtain ⟨kind, released⟩ := made
       cases ran
-      obtain ⟨_, _, _, _, shape⟩ := openSubscription_shape at_ kind one.element one.scope one.site released
+      obtain ⟨_, _, _, _, shape⟩ := opensAt_shape one.site.role .flow at_ kind one.element one.scope one.site released
       dsimp only
-      rw [shape]
+      rw [opens_subscription, shape]
       refine ⟨Nat.le_add_right _ _, fun key item found => ?_⟩
       dsimp only at found
       rw [Std.ExtTreeMap.getElem?_insert] at found

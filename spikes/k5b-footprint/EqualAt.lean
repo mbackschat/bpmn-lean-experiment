@@ -162,6 +162,10 @@ inductive Owns (unit : UnitKey) : Cell → Prop where
   /-- A completed occurrence's compensation record, under the position its completion issued (`Hooks.completed`). -/
   | retained {issue} : Of unit issue → Owns unit (.retained issue)
   | touchedRecord {issue} : Of unit issue → Owns unit (.touchedRecord issue)
+  /-- The loop's record of a body it began, and which item runs in a scope occurrence it entered. -/
+  | body {id} : Of unit id.ordinal → Owns unit (.body id)
+  | touchedBody {id} : Of unit id.ordinal → Owns unit (.touchedBody id)
+  | seat {body} {parent : ScopeOccurrenceId} {element issue} : Of unit issue → Owns unit (.seat body (parent.child element issue))
 
 /-- Neither unit's batch queued the other. -/
 def Unrelated (u v : UnitKey) : Prop :=
@@ -190,6 +194,7 @@ theorem owns_apart {u v : UnitKey} (apart : Unrelated u v) {c : Cell} (one : Own
   case binding.binding one _ _ _ _ two => exact absurd (one.apart (child_inj (Cell.binding.inj same).1 ▸ two)) distinct
   case bound.bound one _ _ _ two => exact absurd (one.apart (child_inj (Cell.bound.inj same) ▸ two)) distinct
   case calls.calls one _ _ _ two => exact absurd (one.apart (child_inj (Cell.calls.inj same) ▸ two)) distinct
+  case seat.seat one _ _ _ _ two => exact absurd (one.apart (child_inj (Cell.seat.inj same).2 ▸ two)) distinct
   all_goals
     cases same
     first
@@ -233,6 +238,16 @@ theorem above_untabled {program : Program} {s : State} (formed : WellFormed prog
   have here := climb front _ (by rw [joined, ScopeOccurrenceId.ofSegments_eta]; exact own)
   rw [ScopeOccurrenceId.child_segments] at here
   have := history.tabled _ _ unit index here rfl
+  rw [untabled index] at this
+  cases this
+
+/-- No scope occurrence that was issued is one of a unit that issued nothing. -/
+theorem scope_untabled {s : State} {unit : UnitKey} (untabled : Untabled unit s) {parent : ScopeOccurrenceId} {element : ElementId} {issue : Issue}
+    (issued : ScopeIssued s (parent.child element issue)) : ¬ Of unit issue := by
+  rintro ⟨index, rfl⟩
+  obtain ⟨H, history, own⟩ := issued
+  rw [← ScopeOccurrenceId.ofSegments_eta (parent.child element _), ScopeOccurrenceId.child_segments] at own
+  have := history.tabled _ _ unit index own rfl
   rw [untabled index] at this
   cases this
 

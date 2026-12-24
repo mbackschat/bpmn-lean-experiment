@@ -62,26 +62,56 @@ theorem Opening.of {program : Program} (formed : WellFormed program s) : Opening
   · obtain ⟨occurrence, member, same, -⟩ := formed.owned.scopeOwners _ (by rw [scopes_eq]; exact mem_scopeList.mpr ⟨_, found⟩) _ owned
     exact unborne occurrence member index above (same ▸ named)
 
-/-- The reservation `State.openSubscription` opens its item on. -/
-abbrev anchor (v : UnitKey) (n : Nat) (element : ElementId) (scope : ScopeOccurrenceId) (site : ItemSite) (released : Option FlowSource) : Occurrence :=
+/-- `State.openSubscription`, but the reservation it opens its item on has the role and the continuation given. A staged loop instance's job
+and a completed one's (`State.openInstanceJob`, `State.openInstanceAfterJob`) open alike, on a reservation that goes on with the loop's body. -/
+def opensAt (role : ActivationRole) (continuation : Continuation) (state : State) (kind : OpenKind) (element : ElementId) (scope : ScopeOccurrenceId)
+    (site : ItemSite) (released : Option FlowSource) : State :=
+  let kind := kind.created (state.definitionSuspended scope) element
+  let (state, occurrence) := state.reserve element scope role continuation released
+  let (state, position) := state.issuePosition
+  let (state, id) := state.issueItem occurrence.id .subscription
+  let item : OpenItem := { id, position, kind, element, scope, site }
+  state.putItem item occurrence
+
+theorem opens_subscription (t : State) (kind : OpenKind) (element : ElementId) (scope : ScopeOccurrenceId) (site : ItemSite) (released : Option FlowSource) :
+    (t.openSubscription kind element scope site released).1 = opensAt site.role .flow t kind element scope site released := by rfl
+
+theorem opensAt_eq (role : ActivationRole) (continuation : Continuation) (state : State) (kind : OpenKind) (element : ElementId) (scope : ScopeOccurrenceId)
+    (site : ItemSite) (released : Option FlowSource) :
+    opensAt role continuation state kind element scope site released =
+      State.putItem { (state.reserve element scope role continuation released).1 with
+          issueNext := (state.reserve element scope role continuation released).1.issueNext + 2
+          issued := ((state.reserve element scope role continuation released).1.issued.insert
+            (.fresh (state.reserve element scope role continuation released).1.issuing (state.reserve element scope role continuation released).1.issueNext) .position).insert
+            (.fresh (state.reserve element scope role continuation released).1.issuing ((state.reserve element scope role continuation released).1.issueNext + 1))
+            (.item (state.reserve element scope role continuation released).2.id) }
+        { id := ⟨(state.reserve element scope role continuation released).2.id, .subscription,
+            .fresh (state.reserve element scope role continuation released).1.issuing ((state.reserve element scope role continuation released).1.issueNext + 1)⟩,
+          position := .fresh (state.reserve element scope role continuation released).1.issuing (state.reserve element scope role continuation released).1.issueNext,
+          kind := kind.created (state.definitionSuspended scope) element, element, scope, site }
+        (state.reserve element scope role continuation released).2 := by
+  simp only [opensAt, State.issuePosition, State.issueItem, State.issue]
+
+/-- That reservation. -/
+abbrev anchor (role : ActivationRole) (continuation : Continuation) (v : UnitKey) (n : Nat) (element : ElementId) (scope : ScopeOccurrenceId) (released : Option FlowSource) : Occurrence :=
   { id := ⟨scope, element, .fresh v n⟩, element, scope, activation := .fresh v (n + 1), position := .fresh v n
-    role := site.role, begun := false, continuation := .flow, released }
+    role, begun := false, continuation, released }
 
 /-- Its item. -/
 abbrev hung (v : UnitKey) (n : Nat) (kind : OpenKind) (element : ElementId) (scope : ScopeOccurrenceId) (site : ItemSite) : OpenItem :=
   { id := ⟨⟨scope, element, .fresh v n⟩, .subscription, .fresh v (n + 3)⟩, position := .fresh v (n + 2), kind, element, scope, site }
 
-theorem openSubscription_shape {t : State} (at_ : Opening v t) (kind : OpenKind) (element : ElementId) (scope : ScopeOccurrenceId)
+theorem opensAt_shape (role : ActivationRole) (continuation : Continuation) {t : State} (at_ : Opening v t) (kind : OpenKind) (element : ElementId) (scope : ScopeOccurrenceId)
     (site : ItemSite) (released : Option FlowSource) :
     ∃ busy reach reporting elements,
-      (t.openSubscription kind element scope site released).1 = { t with
+      (opensAt role continuation t kind element scope site released) = { t with
         issueNext := t.issueNext + 4
         issued := (((t.issued.insert (.fresh v t.issueNext) (.occurrence ⟨scope, element⟩)).insert (.fresh v (t.issueNext + 1))
-          (.activation ⟨t.instanceOf scope, element, site.role⟩)).insert (.fresh v (t.issueNext + 2)) .position).insert
+          (.activation ⟨t.instanceOf scope, element, role⟩)).insert (.fresh v (t.issueNext + 2)) .position).insert
           (.fresh v (t.issueNext + 3)) (.item ⟨scope, element, .fresh v t.issueNext⟩)
-        occurrenceMap := t.occurrenceMap.insert ⟨scope, element, .fresh v t.issueNext⟩ (anchor v t.issueNext element scope site released)
-        refs := t.refs.insert ⟨t.instanceOf scope, element, .fresh v (t.issueNext + 1), site.role⟩ ⟨scope, element, .fresh v t.issueNext⟩
-        draft := { t.draft with opened := t.draft.opened ++ [{ occurrence := ⟨t.instanceOf scope, element, .fresh v (t.issueNext + 1), site.role⟩, kind := kind.created (t.definitionSuspended scope) element }] }
+        occurrenceMap := t.occurrenceMap.insert ⟨scope, element, .fresh v t.issueNext⟩ (anchor role continuation v t.issueNext element scope released)
+        refs := t.refs.insert ⟨t.instanceOf scope, element, .fresh v (t.issueNext + 1), role⟩ ⟨scope, element, .fresh v t.issueNext⟩
+        draft := { t.draft with opened := t.draft.opened ++ [{ occurrence := ⟨t.instanceOf scope, element, .fresh v (t.issueNext + 1), role⟩, kind := kind.created (t.definitionSuspended scope) element }] }
         openItems := t.openItems.insert (hung v t.issueNext (kind.created (t.definitionSuspended scope) element) element scope site).id
           (hung v t.issueNext (kind.created (t.definitionSuspended scope) element) element scope site)
         attached := itemsPut t.attached (hung v t.issueNext kind element scope site).id site.host?
@@ -92,14 +122,14 @@ theorem openSubscription_shape {t : State} (at_ : Opening v t) (kind : OpenKind)
     at_.unwaited _ _ (Nat.le_refl _) rfl
   have absent : ¬ (⟨scope, element, .fresh v t.issueNext⟩ : OccurrenceId) ∈ t.occurrenceMap := by
     rw [Std.ExtTreeMap.mem_iff_isSome_getElem?, none_]; simp
-  have fresh : t.occurrenceMap.insertIfNew ⟨scope, element, .fresh v t.issueNext⟩ (anchor v t.issueNext element scope site released) =
-      t.occurrenceMap.insert ⟨scope, element, .fresh v t.issueNext⟩ (anchor v t.issueNext element scope site released) := by
+  have fresh : t.occurrenceMap.insertIfNew ⟨scope, element, .fresh v t.issueNext⟩ (anchor role continuation v t.issueNext element scope released) =
+      t.occurrenceMap.insert ⟨scope, element, .fresh v t.issueNext⟩ (anchor role continuation v t.issueNext element scope released) := by
     refine Std.ExtTreeMap.ext_getElem? fun k => ?_
     simp [Std.ExtTreeMap.getElem?_insertIfNew, Std.ExtTreeMap.getElem?_insert, absent]
-  let made := (t.openSubscription kind element scope site released).1
+  let made := (opensAt role continuation t kind element scope site released)
   refine ⟨made.busyCount, made.reachIn, made.reporting, made.elements, ?_⟩
   dsimp only [made]
-  rw [openSubscription_eq t kind element scope site released, putItem_eq]
+  rw [opensAt_eq role continuation t kind element scope site released, putItem_eq]
   simp only [State.reserve, State.activate, State.issueOccurrence, State.issue, at_.issuing, State.keyOf, Nat.add_assoc, Nat.reduceAdd]
   have bare : ∀ u : State, u.scopeMap = t.scopeMap → u.instanceId = t.instanceId → u.instanceOf scope = t.instanceOf scope :=
     fun u scopes named => instanceOf_congr scopes named scope
@@ -107,9 +137,9 @@ theorem openSubscription_shape {t : State} (at_ : Opening v t) (kind : OpenKind)
     Option.bind_none, itemsDrop, Option.toList_none, List.flatMap_nil, OpenItem.attachedTo]
 
 /-- The unit stays one whose next issues are fresh. -/
-theorem openSubscription_opening {t : State} (at_ : Opening v t) (kind : OpenKind) (element : ElementId) (scope : ScopeOccurrenceId)
-    (site : ItemSite) (released : Option FlowSource) : Opening v (t.openSubscription kind element scope site released).1 := by
-  obtain ⟨_, _, _, _, shape⟩ := openSubscription_shape at_ kind element scope site released
+theorem opensAt_opening (role : ActivationRole) (continuation : Continuation) {t : State} (at_ : Opening v t) (kind : OpenKind) (element : ElementId) (scope : ScopeOccurrenceId)
+    (site : ItemSite) (released : Option FlowSource) : Opening v (opensAt role continuation t kind element scope site released) := by
+  obtain ⟨_, _, _, _, shape⟩ := opensAt_shape role continuation at_ kind element scope site released
   rw [shape]
   refine ⟨at_.issuing, fun id index above named => ?_, fun key index above named => ?_, fun x entry o index above found owned =>
     at_.unowning x entry o index (by have : t.issueNext + 4 ≤ index := above; omega) found owned,
@@ -132,6 +162,10 @@ theorem openSubscription_opening {t : State} (at_ : Opening v t) (kind : OpenKin
     simp only [Std.ExtTreeMap.getElem?_insert, Std.compare_eq_iff_eq, zero, other 1 (by omega), other 2 (by omega), other 3 (by omega), ite_false]
     exact at_.unissued index (by omega)
 
+theorem openSubscription_opening {t : State} (at_ : Opening v t) (kind : OpenKind) (element : ElementId) (scope : ScopeOccurrenceId)
+    (site : ItemSite) (released : Option FlowSource) : Opening v (t.openSubscription kind element scope site released).1 :=
+  opensAt_opening site.role .flow at_ kind element scope site released
+
 /-- What the step reads: the unit's own cells, the place it opens in and the index of the host it hangs on. -/
 inductive SubscribeReads (v : UnitKey) (scope : ScopeOccurrenceId) (site : ItemSite) (s : State) : Cell → Prop where
   | own {c} : Owns v c → SubscribeReads v scope site s c
@@ -153,9 +187,9 @@ theorem subscribe_covers {element : ElementId} {scope : ScopeOccurrenceId} {site
   | scanned => exact absurd trivial keyed
 
 /-- **Opening a subscription is local.** -/
-theorem openSubscription_local (kind : OpenKind) (element : ElementId) (scope : ScopeOccurrenceId) (site : ItemSite) (released : Option FlowSource)
+theorem opensAt_local (role : ActivationRole) (continuation : Continuation) (kind : OpenKind) (element : ElementId) (scope : ScopeOccurrenceId) (site : ItemSite) (released : Option FlowSource)
     {t : State} (at_ : Opening v t) :
-    LocalAt (Opening v) (fun t => .ok ((t.openSubscription kind element scope site released).1, ()))
+    LocalAt (Opening v) (fun t => .ok (opensAt role continuation t kind element scope site released, ()))
       ⟨SubscribeReads v scope site t, SubscribeWrites v element scope site kind⟩ t := by
   refine LocalAt.step subscribe_covers fun t' at' agree => ⟨rfl, fun c => ?_⟩
   have run := agree _ (.own .running)
@@ -169,8 +203,8 @@ theorem openSubscription_local (kind : OpenKind) (element : ElementId) (scope : 
   have place : t'.instanceOf scope = t.instanceOf scope := instanceOf_seen chain (agree _ (.placed .instanceId))
   have none_ := at_.unwaited ⟨⟨scope, element, .fresh v t.issueNext⟩, .subscription, .fresh v (t.issueNext + 3)⟩ _ (Nat.le_refl _) rfl
   have none' := at'.unwaited ⟨⟨scope, element, .fresh v t.issueNext⟩, .subscription, .fresh v (t.issueNext + 3)⟩ _ (Nat.le_of_eq r2) rfl
-  obtain ⟨_, _, _, _, shape⟩ := openSubscription_shape at_ kind element scope site released
-  obtain ⟨_, _, _, _, shape'⟩ := openSubscription_shape at' kind element scope site released
+  obtain ⟨_, _, _, _, shape⟩ := opensAt_shape role continuation at_ kind element scope site released
+  obtain ⟨_, _, _, _, shape'⟩ := opensAt_shape role continuation at' kind element scope site released
   dsimp only
   rw [shape, shape']
   simp only [r2, suspended, place]
@@ -181,7 +215,7 @@ theorem openSubscription_local (kind : OpenKind) (element : ElementId) (scope : 
     · subst same; exact .inl ⟨.own (.record ⟨_, rfl⟩), fun _ => by simp [Cell.Agree]⟩
     · refine .inr ⟨?_, ?_⟩ <;> simp [Cell.Agree, Std.ExtTreeMap.getElem?_insert, same]
   case ref key =>
-    by_cases same : (⟨t.instanceOf scope, element, .fresh v (t.issueNext + 1), site.role⟩ : OccurrenceKey) = key
+    by_cases same : (⟨t.instanceOf scope, element, .fresh v (t.issueNext + 1), role⟩ : OccurrenceKey) = key
     · subst same; exact .inl ⟨.own (.ref ⟨_, rfl⟩), fun _ => by simp [Cell.Agree]⟩
     · refine .inr ⟨?_, ?_⟩ <;> simp [Cell.Agree, Std.ExtTreeMap.getElem?_insert, same]
   case issued issue =>
@@ -217,6 +251,12 @@ theorem openSubscription_local (kind : OpenKind) (element : ElementId) (scope : 
     · exact .inr ⟨idleReport_other _ _ same, idleReport_other _ _ same⟩
   all_goals exact .inr ⟨rfl, rfl⟩
 
+theorem openSubscription_local (kind : OpenKind) (element : ElementId) (scope : ScopeOccurrenceId) (site : ItemSite) (released : Option FlowSource)
+    {t : State} (at_ : Opening v t) :
+    LocalAt (Opening v) (fun t => .ok ((t.openSubscription kind element scope site released).1, ()))
+      ⟨SubscribeReads v scope site t, SubscribeWrites v element scope site kind⟩ t :=
+  opensAt_local site.role .flow kind element scope site released at_
+
 /-! ## A run of openings -/
 
 /-- What an opening leaves as it was: all that a hook reads to pick what the next one waits for. -/
@@ -244,9 +284,9 @@ theorem Still.trans {s t u : State} (one : Still s t) (two : Still t u) : Still 
 theorem Still.placed {s t : State} (still : Still s t) {scope : ScopeOccurrenceId} {c : Cell} (placed : Placed t scope c) : Placed s scope c :=
   placed.congr still.scopes fun x entry o owner found owned stands => (still.owning x entry o found owned) ▸ stands
 
-theorem openSubscription_still {t : State} (at_ : Opening v t) (kind : OpenKind) (element : ElementId) (scope : ScopeOccurrenceId)
-    (site : ItemSite) (released : Option FlowSource) : Still t (t.openSubscription kind element scope site released).1 := by
-  obtain ⟨_, _, _, _, shape⟩ := openSubscription_shape at_ kind element scope site released
+theorem opensAt_still (role : ActivationRole) (continuation : Continuation) {t : State} (at_ : Opening v t) (kind : OpenKind) (element : ElementId) (scope : ScopeOccurrenceId)
+    (site : ItemSite) (released : Option FlowSource) : Still t (opensAt role continuation t kind element scope site released) := by
+  obtain ⟨_, _, _, _, shape⟩ := opensAt_shape role continuation at_ kind element scope site released
   rw [shape]
   refine ⟨rfl, rfl, rfl, rfl, rfl, rfl, fun x entry o found owned => ?_, fun issue slot found => ?_⟩
   · have other : (⟨scope, element, .fresh v t.issueNext⟩ : OccurrenceId) ≠ o := fun same => by
@@ -258,6 +298,10 @@ theorem openSubscription_still {t : State} (at_ : Opening v t) (kind : OpenKind)
     rw [Nat.add_zero] at zero
     simp only [Std.ExtTreeMap.getElem?_insert, Std.compare_eq_iff_eq, zero, other, ite_false]
     exact found
+
+theorem openSubscription_still {t : State} (at_ : Opening v t) (kind : OpenKind) (element : ElementId) (scope : ScopeOccurrenceId)
+    (site : ItemSite) (released : Option FlowSource) : Still t (t.openSubscription kind element scope site released).1 :=
+  opensAt_still site.role .flow at_ kind element scope site released
 
 /-- What an opening waits for, if it opens anything, and the source its anchor keeps. -/
 abbrev Pick := State → Except Failure (Option (OpenKind × Option FlowSource))

@@ -173,6 +173,9 @@ inductive Acted (id : OccurrenceId) : Cell → Prop where
   | endRaised : Acted id (.endRaised id)
   | owners : Acted id (.owners id)
   | attached : Acted id (.attached id)
+  /-- The record of the loop whose body it is. -/
+  | body : Acted id (.body id)
+  | touchedBody : Acted id (.touchedBody id)
 
 /-- The unit works alone in the standing scope occurrence `x`, which an earlier unit entered for its queue entry: an instance of a loop.
 Whatever waits in it, or right around it, is the unit's own, so nothing is as the unit starts. -/
@@ -358,6 +361,23 @@ theorem retained_untabled {program : Program} {s : State} (formed : WellFormed p
   rw [untabled index] at tabled
   cases tabled
 
+/-- A loop's record is of a body some unit began. -/
+theorem body_untabled {program : Program} {s : State} (formed : WellFormed program s) {v : UnitKey} (untabled : Untabled v s) {id : OccurrenceId} {record : MultiInstanceRecord}
+    (found : s.slots.multiInstanceMap[id]? = some record) : ¬ Of v id.ordinal := by
+  rintro ⟨index, same⟩
+  have run : record.asRun id ∈ s.slots.multiInstances := by
+    rw [multiInstances_eq]; exact mem_multiInstanceList.mpr (by simpa only [run_occurrence, record_run] using found)
+  have issued := (formed.settled.bodies _ run).1.2.2.2 v index (by rw [run_occurrence]; exact same)
+  rw [untabled index] at issued
+  cases issued
+
+/-- A scope occurrence an instance runs in was issued. -/
+theorem seat_issued {program : Program} {s : State} (formed : WellFormed program s) {id : OccurrenceId} {record : MultiInstanceRecord} {x : ScopeOccurrenceId} {index : Nat}
+    (found : s.slots.multiInstanceMap[id]? = some record) (seated : (record.asRun id).activeIndex x = some index) : ScopeIssued s x := by
+  have run : record.asRun id ∈ s.slots.multiInstances := by
+    rw [multiInstances_eq]; exact mem_multiInstanceList.mpr (by simpa only [run_occurrence, record_run] using found)
+  exact (formed.settled.placed _ run _ (List.mem_of_getElem? ((formed.settled.coherent _ run).slot_of seated))).1
+
 /-- **What a unit that has not run owns, no removal of work its token lies outside of clears.** -/
 theorem clears_unowned {program : Program} {s : State} (formed : WellFormed program s) (idle : s.issuing = .ofRoot .seed) {v : UnitKey}
     (fresh : s.transitions.contains v = false ∧ v ≠ .ofRoot .seed) {base : ScopeOccurrenceId} {c : Cell} (clears : Clears base s c)
@@ -414,6 +434,8 @@ theorem clears_unowned {program : Program} {s : State} (formed : WellFormed prog
       cases tabled
   | endRaised _ found => cases owned with | endRaised own => exact record_untabled formed untabled found own
   | retained _ found => cases owned with | retained own => exact retained_untabled formed untabled found own
+  | body _ found => cases owned with | body own => exact body_untabled formed untabled found own
+  | seat _ found seated => cases owned with | seat own => exact scope_untabled untabled (seat_issued formed found seated) own
   | _ => cases owned
 
 /-- What names a place no removal around it clears. -/
@@ -459,7 +481,7 @@ theorem held_unowned {names : ElementId → String → Prop} {program : Program}
   | endRaised => cases owned with | endRaised own => exact none_ own
   | owners => cases owned with | owners own => exact none_ own
   | attached => cases owned with | attached own => exact none_ own
-  | body => cases owned
+  | body => cases owned with | body own => exact none_ own
   | items => cases owned
   | ref =>
     cases owned with
@@ -616,7 +638,7 @@ theorem named_unowned {program : Program} {s : State} (formed : WellFormed progr
   · exact placed_unowned formed untabled stands (.owner (List.suffix_refl _) found owned)
   · exact chained (home record) chain
   · intro own; cases own
-  · intro own; cases own
+  · intro own; cases own with | seat own => exact above_untabled formed untabled stands (List.suffix_refl _) own
   · exact placed_unowned formed untabled (Std.ExtTreeMap.mem_iff_isSome_getElem?.mpr (by rw [found]; rfl)) (.owner (List.suffix_refl _) found owned)
   · exact chained (home record) chain
 
@@ -872,7 +894,7 @@ theorem acted_unwoken {s : State} {names : ElementId → String → Prop} {id : 
   | some other => rw [host] at same; exact free.2 (by rw [host]; exact congrArg some same.symm)
 
 /-- A removal clears what the unit goes on with only around the place it goes on in. -/
-theorem clears_acted {s : State} {id : OccurrenceId} (alone : Alone s id) {base : ScopeOccurrenceId} {c : Cell}
+theorem clears_acted {program : Program} {s : State} (formed : WellFormed program s) {id : OccurrenceId} (alone : Alone s id) {base : ScopeOccurrenceId} {c : Cell}
     (clears : Clears base s c) (acted : Acted id c) : Above id.scope base := by
   cases acted with
   | record => cases clears with | record within _ => exact above_of within
@@ -881,6 +903,13 @@ theorem clears_acted {s : State} {id : OccurrenceId} (alone : Alone s id) {base 
   | endRaised => cases clears with | endRaised within _ => exact above_of within
   | owners => cases clears with | owners _ found named => exact absurd named (alone.unowning _ _ found)
   | attached => cases clears with | attached _ found named => exact absurd named (alone.free _ _ found).2
+  | body =>
+    cases clears with
+    | body _ found =>
+      obtain ⟨inside, owned⟩ := formed.covered.bodies _ _ found
+      obtain ⟨entry, stood⟩ := Option.isSome_iff_exists.mp (Std.ExtTreeMap.mem_iff_isSome_getElem?.mp (scopeMap_of_ids formed.distinct inside))
+      exact absurd (owned entry (by rw [scopes_eq]; exact mem_scopeList.mpr ⟨_, stood⟩) (formed.distinct.scopesKeyed _ _ stood)).2 (alone.unowning _ _ stood)
+  | touchedBody => cases clears
 
 /-- An occurrence the unit made or goes on with is none an open item of another unit's waits for. -/
 theorem anchored_untaken {names : ElementId → String → Prop} {program : Program} {s : State} (formed : WellFormed program s) {u : UnitKey} (untabled : Untabled u s) {effect other : Effect} {id : OccurrenceId}
@@ -1109,7 +1138,7 @@ theorem closed_unowned {program : Program} {s : State} (formed : WellFormed prog
   | interrupted => cases owned
   | retained found _ => cases owned with | retained own => exact retained_untabled formed untabled found own
   | touched found _ => cases owned with | touchedRecord own => exact retained_untabled formed untabled found own
-  | body => cases owned
+  | body => cases owned with | body own => obtain ⟨_, found⟩ := works.stands; exact record_untabled formed untabled found own
 
 /-- What lies around a scope occurrence is it or lies around its parent. -/
 theorem above_or_eq {x y base : ScopeOccurrenceId} (above : Above x base) (parent : x.parent? = some y) : Above y base ∨ base = x := by
@@ -1188,7 +1217,7 @@ theorem closing_unread {program : Program} {s : State} (formed : WellFormed prog
     | scope => cases around with | scope _ _ lies => exact lies.imp (fun above => above) hosted
     | binding => cases around with | binding _ _ lies _ => exact lies.imp (fun above => above) hosted
     | _ => cases around
-  | acted acting acted => cases closed <;> cases acted; exact claimed _ ⟨works.acts, acting.acts⟩
+  | acted acting acted => cases closed <;> cases acted <;> exact claimed _ ⟨works.acts, acting.acts⟩
   | unhosting _ at_ => subst at_; cases closed
   | released _ _ at_ => subst at_; cases closed
   | instanceId => cases closed
@@ -1227,7 +1256,7 @@ theorem closing_unwritten {program : Program} {s : State} (formed : WellFormed p
     obtain ⟨_, rfl⟩ := at_
     obtain ⟨place, places, same⟩ := sole.placed
     cases closed; exact vacated _ places (same ▸ List.suffix_refl _)
-  | acted acting acted => cases closed <;> cases acted; exact claimed _ ⟨works.acts, acting.acts⟩
+  | acted acting acted => cases closed <;> cases acted <;> exact claimed _ ⟨works.acts, acting.acts⟩
   | unhosted _ at_ => subst at_; cases closed
   | opened | stood | closed | rescanned | holding => cases closed
   | taken takes _ held =>
@@ -1441,7 +1470,7 @@ theorem wrote_unread {program : Program} {s : State} (formed : WellFormed progra
       cases clears with | binding _ inside _ => exact beside_clear beside withdraws reaches places (same ▸ above_of_below inside)
     | acted acting acted =>
       obtain ⟨place, places, same⟩ := acting.placed
-      exact beside_clear beside withdraws reaches places (same ▸ clears_acted (acting.alone formed newV) clears acted)
+      exact beside_clear beside withdraws reaches places (same ▸ clears_acted formed (acting.alone formed newV) clears acted)
     | own owned =>
       refine clears_unowned formed idle freshV clears shared (fun token queued => ?_) owned
       obtain ⟨place, places, same⟩ := beside.seat token queued
@@ -1635,7 +1664,7 @@ theorem wrote_unread {program : Program} {s : State} (formed : WellFormed progra
       cases acted <;> cases acted' <;> exact acting'.acts
     | removing reaches _ _ _ _ clears =>
       obtain ⟨place, places, same⟩ := acting.placed
-      exact beside_clear (besideU ⟨_, reaches⟩) withdraws' reaches places (same ▸ clears_acted (acting.alone formed newU) clears acted)
+      exact beside_clear (besideU ⟨_, reaches⟩) withdraws' reaches places (same ▸ clears_acted formed (acting.alone formed newU) clears acted)
     | named _ _ _ _ named => exact acted_unnamed (acting.alone formed newU) named acted
     | marked _ _ _ at_ => subst at_; cases acted
     | ended _ _ _ _ is => cases is <;> cases acted
@@ -1779,7 +1808,7 @@ theorem wrote_unwritten {program : Program} {s : State} (formed : WellFormed pro
       cases clears with | binding _ inside _ => exact beside_clear beside withdraws reaches places (same ▸ above_of_below inside)
     | acted acting acted =>
       obtain ⟨place, places, same⟩ := acting.placed
-      exact beside_clear beside withdraws reaches places (same ▸ clears_acted (acting.alone formed newV) clears acted)
+      exact beside_clear beside withdraws reaches places (same ▸ clears_acted formed (acting.alone formed newV) clears acted)
     | own owned =>
       refine clears_unowned formed idle freshV clears shared (fun token queued => ?_) owned
       obtain ⟨place, places, same⟩ := beside.seat token queued
@@ -1866,7 +1895,7 @@ theorem wrote_unwritten {program : Program} {s : State} (formed : WellFormed pro
       cases acted <;> cases acted' <;> exact acting'.acts
     | removed reaches _ _ _ clears =>
       obtain ⟨place, places, same⟩ := acting.placed
-      exact beside_clear (besideU ⟨_, reaches⟩) withdraws' reaches places (same ▸ clears_acted (acting.alone formed newU) clears acted)
+      exact beside_clear (besideU ⟨_, reaches⟩) withdraws' reaches places (same ▸ clears_acted formed (acting.alone formed newU) clears acted)
     | recorded _ at_ => subst at_; cases acted
     | marked _ _ _ _ at_ => subst at_; cases acted
     | ended _ _ _ _ is => cases is <;> cases acted

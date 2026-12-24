@@ -1,8 +1,10 @@
 module
 
 public import Returns
+public import Scoped
 import all Kernel.State
 import all Kernel.State.Items
+import all Kernel.State.Slots
 import all Kernel.State.Busy
 import all Kernel.Hooks
 import all Kernel.Registry
@@ -12,6 +14,8 @@ import all Kernel.IL.Footprint
 import all Kernel.Laws.IL.Reads
 import all Kernel.Laws.Flow.Walk
 import all Kernel.Feature.MultiInstance
+import all Kernel.Feature.Scopes
+import Kernel.Laws.MultiInstance
 import all Kernel.Feature.MultiInstance.Opening
 
 /-! Scratch (K5b Q3, second half): the hooks of a loop's body. -/
@@ -20,7 +24,7 @@ import all Kernel.Feature.MultiInstance.Opening
 
 namespace K5bLoops
 
-open Kernel Kernel.Proofs.Concurrency.Equal Kernel.Proofs.Concurrency.Bridge K5bOffered K5bWaking K5bQueues K5bLeaves K5bHosted K5bJobs K5bWrites K5bRaised K5bThrown K5bContests K5bCompleted
+open Kernel Kernel.Proofs.Concurrency.Equal Kernel.Proofs.Concurrency.Bridge K5bOffered K5bWaking K5bQueues K5bLeaves K5bHosted K5bJobs K5bWrites K5bRaised K5bThrown K5bContests K5bCompleted K5bBegins K5bEnters K5bScoped
 open Kernel.Laws.State hiding ordered HangsOn
 open K5bAccuracy (Wired)
 open Kernel.Laws.Flow (WorkUnit Walked Visit Region)
@@ -69,6 +73,60 @@ theorem completeBody_held (header : Header) (envelope : Envelope) (loop : MultiI
         Told (conditionReads ctx) ctx.program v s effect (bodyCells occurrence.id) :=
   ⟨completeBody_runs header envelope loop occurrence, fun _ _ idle ends within => body_told idle ends within⟩
 
+/-! ## A body is entered -/
+
+/-- A loop's begin is charged with every name: its count, its collection and its condition are evaluated then or later. -/
+theorem begins_all {owner : Element} {loop : MultiInstance} (loops : (owner.envelope?).bind (·.multiInstance) = some loop) : (beginReads ctx.program owner).all = true := by
+  cases found : owner.envelope? with
+  | none => rw [found] at loops; cases loops
+  | some envelope =>
+    rw [found] at loops
+    simp only [Option.bind_some] at loops
+    simp [beginReads, found, loops, NameSet.union]
+
+/-- What it reads decides the whole context there. -/
+theorem context_seen {names : NameSet} (all : names.all = true) {x : ScopeOccurrenceId} {s' : State} (agree : ∀ c, EvalAt x names c → c.Agree s s') :
+    s'.evalContext ctx.program x = s.evalContext ctx.program x := by
+  obtain ⟨variables, same, alike⟩ := evalContext_sameAt (program := ctx.program) agree
+  rw [same]
+  cases alike.every all
+  rfl
+
+theorem recordOwned_nil (u : State) (occurrence : Occurrence) : u.recordOwned occurrence [] = u := by
+  have none_ : ∀ target source, State.entryFacts target source ∅ (Variables.ofBindings []).toList = [] := fun _ _ => by simp [Variables.ofBindings, State.entryFacts]
+  simp only [State.recordOwned, none_, State.recordWrites, List.append_nil]
+
+/-- Whether the entry waits for what the loop reads: where it does, the occurrence is held. -/
+def waits (ctx : Ctx) (loop : MultiInstance) (occurrence : Occurrence) (u : State) : Option (List (String × Value)) :=
+  match entryRead ctx loop u occurrence.scope with
+  | .ok none => none
+  | _ => some []
+
+/-- **The second half of Q3 for `enterBody`.** A loop's entry reads what its begin is charged with and enters or holds as a Scope's does. -/
+theorem enterBody_held {occurrence : Occurrence} {owner : Element} {header : Header} {envelope : Envelope} {loop : MultiInstance}
+    (declared : ctx.program.element? occurrence.element = some owner) (loops : (owner.envelope?).bind (·.multiInstance) = some loop)
+    (at_ : Entry ctx v occurrence s) (stands : occurrence.scope ∈ s.scopeMap) :
+    Runs (Entry ctx v occurrence) (Registry.hooks.enterBody ctx header envelope loop occurrence) (entryCells header.id occurrence (beginReads ctx.program owner) v false s) s ∧
+      (∀ effect, Entered ctx owner ⟨occurrence.scope, occurrence.element⟩ effect → Mine ctx.program v s effect occurrence.id →
+        Told (conditionReads ctx) ctx.program v s effect (entryCells header.id occurrence (beginReads ctx.program owner) v false s)) ∧
+      ∀ bounded unit chain, Walked ctx.program unit (.enters owner) chain →
+        Kernel.Proofs.Concurrency.Bridge.Sound ctx.program bounded (unit.account ctx.program) (enteringEffect ctx owner occurrence false) := by
+  refine ⟨?_, fun effect covers mine => entry_told at_ declared stands covers mine _, fun _ _ _ walked => entering_sound walked⟩
+  rw [Laws.Registry.hooks_enterBody]
+  refine (Runs.next (Then := Entry ctx v occurrence) (g := scoping header occurrence none) entry_covers
+    (runs_answer entry_covers (q := waits ctx loop occurrence) fun s' _ agree => ?_) at_ (fun t inputs ran => ?_) fun s' t _ held _ ran => ?_).map id fun u => ?_
+  · have context := context_seen (ctx := ctx) (begins_all (ctx := ctx) loops) fun c read => agree c (.inl (.evaluated read))
+    unfold waits
+    rw [Laws.MultiInstance.entryRead_congr context]
+  · cases ran; exact scoping_runs at_ _
+  · cases ran; exact held
+  · unfold enterBody andThen waits
+    dsimp only
+    cases entryRead ctx loop u occurrence.scope with
+    | error => simp only [scoping, recordOwned_nil]; rfl
+    | ok answer => cases answer <;> (simp only [scoping, recordOwned_nil, Feature.Scopes.heldStart]; rfl)
+
 end K5bLoops
 
 #print axioms K5bLoops.completeBody_held
+#print axioms K5bLoops.enterBody_held
