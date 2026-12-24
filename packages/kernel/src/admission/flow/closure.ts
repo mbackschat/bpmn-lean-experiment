@@ -50,7 +50,10 @@ import {
   armingReads, beginReads, callInputs, expressionReads, heldLoopReads, mappingReads, meets, noNames, releaseReads, sourceReads,
   union, type NameSet,
 } from "../../il/reads.js";
-import { begunInside, continuing, flowTargets, leaving, routing } from "../flow.js";
+import { awaitsStimulus, begunInside, continuing, flowTargets, leaving, routing } from "../flow.js";
+
+// What a walk's reader needs beside its closure, as Lean's public imports hand it on.
+export { awaitsStimulus, noNames, union, type NameSet };
 
 /**
  * What a closure walk reads of an element beyond the IL, filled by `admission-registry.ts` `reading` from the

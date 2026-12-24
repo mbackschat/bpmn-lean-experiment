@@ -6,6 +6,7 @@ public import Kernel.Admission.Flow.Check
 public import Kernel.Admission.Flow.Closure
 public import Kernel.Admission.Flow.Concurrency
 public import Kernel.Admission.Flow.Level
+public import Kernel.Admission.Flow.Occurrences
 public import Kernel.Admission.Flow.Order
 public import Kernel.Admission.Listeners
 public import Kernel.Admission.MultiInstance
@@ -70,6 +71,7 @@ public import Kernel.Laws.Admission.Flow.Closure
 public import Kernel.Laws.Admission.Flow.Concurrency
 public import Kernel.Laws.Admission.Flow.Crossing
 public import Kernel.Laws.Admission.Flow.Level
+public import Kernel.Laws.Admission.Flow.Occurrences
 public import Kernel.Laws.Admission.Flow.Seated
 public import Kernel.Laws.Admission.Listeners
 public import Kernel.Laws.Admission.MultiInstance

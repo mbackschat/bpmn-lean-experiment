@@ -33,7 +33,7 @@ entry's begun work (§13.4.4), and the continuations of the joins one round fire
 Error no catcher takes ends every unit (Table 10.88). `Laws.Flow.Concurrent`'s cases are exactly the cases of P6's
 provenance lemma, that two items queued together at a reachable closure state lie in distinct units of one case
 (`Paired.paired_enabled`, over the ghost of `Proofs.Concurrency.Ghost`), and they must match the mechanisms
-`Admission.Flow.Concurrency.concurrentLevel` counts as making a level concurrent. That admission enforces `Apart` stays scenario evidence (`scenarios/open-rows/split-branch-order`,
+`Admission.Flow.Occurrences.concurrentLevel` counts as making a level concurrent. That admission enforces `Apart` stays scenario evidence (`scenarios/open-rows/split-branch-order`,
 `scenarios/open-rows/branch-fan-out-order`), since a law may not name the admission evaluator. The ghost pairing and the idle gate
 are `Proofs.Concurrency.Paired` and `Proofs.Concurrency.Idle`. Nothing executable imports this module.
 -/

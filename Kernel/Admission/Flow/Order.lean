@@ -31,6 +31,7 @@ namespace Kernel.Admission.Flow.Order
 
 open Kernel.Admission.Flow
 open Kernel.Admission.Flow.Concurrency
+open Kernel.Admission.Flow.Occurrences (anchorOf)
 
 /-- Whether `element` names a compensation handler. -/
 def compensable (element : Element) : Bool :=

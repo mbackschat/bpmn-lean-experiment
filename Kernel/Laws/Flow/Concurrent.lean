@@ -187,7 +187,7 @@ inductive Goes (program : Program) (source : ElementId) : ElementId → Prop whe
 /-- `element`'s level is entered once per process instance and moves one token at a time along its flows, so its
 occurrences complete one after another along that token's path: no level from it outwards moves two tokens at once
 along its flows, no Scope around it loops, is a compensation handler or may be entered again, and its process is the
-root process (`Kernel.Admission.Flow.Concurrency.runsOnce`). -/
+root process (`Kernel.Admission.Flow.Occurrences.runsOnce`). -/
 def RunsOnce (program : Program) (element : Element) : Prop :=
   ∃ top, Top program element top ∧ program.inCalledProcess top.header.id = false ∧
     ¬ ConcurrentLevel true (program.siblings top.header) ∧
@@ -306,7 +306,7 @@ def LeadsTo (program : Program) (flow : FlowId) (id : ElementId) : Prop :=
 
 /-- Two tokens may arrive at `element` within one occurrence of its level: two flows of one split, a boundary that does
 not interrupt, a boundary's two flows, or two of the level's starts or implicitly begun children lead to it
-(`Kernel.Admission.Flow.Concurrency.arrivesTwice`). `closed` are the splits' sources and the Scopes whose entries begin a
+(`Kernel.Admission.Flow.Occurrences.arrivesTwice`). `closed` are the splits' sources and the Scopes whose entries begin a
 block a Parallel join closes, which add none: each region holds one token and the join emits one. -/
 def ArrivesTwice (program : Program) (closed : ElementId → Prop) (element : Element) : Prop :=
   let level := program.siblings element.header
@@ -324,7 +324,7 @@ def ArrivesTwice (program : Program) (closed : ElementId → Prop) (element : El
           (¬ closed boundary.id ∧ ∃ first ∈ boundary.outgoing, ∃ second ∈ boundary.outgoing, first ≠ second ∧
             LeadsTo program first element.header.id ∧ LeadsTo program second element.header.id))
 
-/-- Two occurrences of `element` may be open at once (`Kernel.Admission.Flow.Concurrency.runsTwice`): a parallel
+/-- Two occurrences of `element` may be open at once (`Kernel.Admission.Flow.Occurrences.runsTwice`): a parallel
 loop's instances, a compensation handler, an Event Sub-Process that does not interrupt, two tokens arriving in one
 occurrence of its level, or that level open twice, its Scope's or a called process's with two Calls or a Call that runs
 twice. -/
@@ -345,7 +345,7 @@ inductive RunsTwice (program : Program) : Element → Prop where
       RunsTwice program element
 
 /-- Two open occurrences of a subscription inside the Scope or Call `id` may lie in distinct occurrences of it: it runs
-twice, or a process it calls has two Calls (`Kernel.Admission.Flow.Concurrency.heldTwice`). -/
+twice, or a process it calls has two Calls (`Kernel.Admission.Flow.Occurrences.heldTwice`). -/
 def HeldTwice (program : Program) (id : ElementId) : Prop :=
   ∃ holder, program.element? id = some holder ∧ (RunsTwice program holder ∨
     ∃ process, Calls program holder process ∧ ∃ first ∈ program.elements, ∃ second ∈ program.elements,
@@ -569,7 +569,7 @@ def WaitsTwice (program : Program) (element : Element) : Prop :=
 
 /-- `subject` leaves at most one compensation record: no two of its occurrences are open at once (`RunsTwice`), neither
 it nor a Scope around it loops or is reached again, and its process is the root process
-(`Kernel.Admission.Flow.Concurrency.recordsOnce`). -/
+(`Kernel.Admission.Flow.Occurrences.recordsOnce`). -/
 def RecordsOnce (program : Program) (subject : Element) : Prop :=
   ¬ RunsTwice program subject ∧ (∃ top, Top program subject top ∧ program.inCalledProcess top.header.id = false) ∧
     ∀ scope, scope = subject ∨ Ancestor program subject scope → (scope.envelope?).bind (·.multiInstance) = none ∧
@@ -584,7 +584,7 @@ def HandlesOnce (program : Program) (element : Element) : Prop :=
     ∀ other, SubjectOf program element other → other = subject.header.id
 
 /-- Two held occurrences of `element` may stand in one occurrence of its level though no two tokens reach it: it begins once
-per record, or at each firing of its start (`Kernel.Admission.Flow.Concurrency.heldAgain`). -/
+per record, or at each firing of its start (`Kernel.Admission.Flow.Occurrences.heldAgain`). -/
 def HeldAgain (program : Program) (element : Element) : Prop :=
   (Handler element ∧ ¬ HandlesOnce program element) ∨ (EventSubProcess element ∧ ¬ Interrupts element ∧ ¬ Handler element)
 
@@ -666,7 +666,7 @@ occurrence is open at a time, and no two of its tokens rest on the two at once (
 this needs the element itself there, since what `fired` encloses runs beside it, and no loop of it whose instances are
 held one by one. What a branch begins itself it may
 release without this (`Walked.releasesOwn`), and what the other begins reads the names its release does as it begins, so
-a branch that writes one races with it already (`Kernel.Admission.Flow.Concurrency.heldBeside`). -/
+a branch that writes one races with it already (`Kernel.Admission.Flow.Occurrences.heldBeside`). -/
 def HeldBeside (program : Program) (source : ElementId) (element : Element) : Prop :=
   ¬ ∃ origin held fired, OriginOf program source origin ∧ (held = element ∨ Ancestor program element held) ∧
     (fired = origin ∨ Ancestor program origin fired) ∧ held ∈ program.siblings fired.header ∧
@@ -950,7 +950,7 @@ def joinAgain (program : Program) (join : Element) : Account :=
 them (`QueuingMechanism`, whose list admission's checks iterate too), one constructor per mechanism and two for
 `rejoined`. P6's provenance lemma, that two items queued together at a reachable closure state lie in distinct units of
 one case, has exactly these cases; the mechanisms that make a level hold two tokens at once (`ConcurrentLevel`,
-`Kernel.Admission.Flow.Concurrency.concurrentLevel`) must agree with them. -/
+`Kernel.Admission.Flow.Occurrences.concurrentLevel`) must agree with them. -/
 inductive Concurrent (program : Program) : QueuingMechanism → Account → Account → Prop where
   /-- A split's branches: BPMN 2.0.2 §13.3.1 and Table 13.1 let them interleave in any order, up to the Parallel join
   closing their block, which orders them before what follows it (#163); `flow.concurrentWrite` and

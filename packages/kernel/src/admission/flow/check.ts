@@ -24,7 +24,6 @@ import {
   type ElementId,
   type Program,
 } from "../../il/types.js";
-import { noNames, union, type NameSet } from "../../il/reads.js";
 import {
   VisitTag,
   calledEntry,
@@ -51,11 +50,6 @@ import {
   toPass,
   usesOf,
   visitKey,
-  type Closure,
-  type Reading,
-  type Taken,
-  type Visit,
-  type Walk,
   endedBy,
   escaped,
   firedVisits,
@@ -65,10 +59,18 @@ import {
   recurs,
   TaskTag,
   visiting,
-  type Task,
   running,
+  noNames,
+  union,
+  type Closure,
+  type Reading,
+  type Taken,
+  type Visit,
+  type Walk,
+  type Task,
   type Entry,
   type Raise,
+  type NameSet,
 } from "./closure.js";
 
 /** The visit of the program's own element or boundary with `visit`'s identifier, `null` where the program has none. */

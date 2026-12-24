@@ -43,7 +43,6 @@ import {
 } from "../../il/types.js";
 import { meets, programInterior, subjectData } from "../../il/footprint.js";
 import { flowReaches, programEnteredChildren, structurallyBefore } from "../../il/paths.js";
-import { awaitsStimulus } from "../flow.js";
 import {
   VisitTag,
   after,
@@ -52,12 +51,14 @@ import {
   handlersOf,
   subjectsOf,
   toEnter,
+  awaitsStimulus,
   type Closure,
   type Reading,
   type Visit,
   type Walk,
 } from "./closure.js";
-import { anchorOf, instanceClosure, startEntered } from "./concurrency.js";
+import { instanceClosure, startEntered } from "./concurrency.js";
+import { anchorOf } from "./occurrences.js";
 import { checkedWalk } from "./check.js";
 
 /** A refusal: its code, the subject it names and the other subject of a pair. */
