@@ -32,7 +32,7 @@ open K5bMixed (Mixed MixedStep)
 local instance : K5bAccuracy.Waits := .all
 
 variable {ctx : Ctx} {s t u : State} {v w : UnitKey} {item item' : OpenItem} {fired fired' : Fired} {host host' : OccurrenceId} {owner owner' : Element} {boundary boundary' : Boundary}
-  {element : ScopeOccurrenceId → ElementId}
+  {element : ScopeOccurrenceId → ElementId} {e e' : ElementId}
 
 /-- The firing as the model and the queue entry give it. -/
 structure Firing (ctx : Ctx) (v : UnitKey) (item : OpenItem) (fired : Fired) (host : OccurrenceId) : Prop where
@@ -75,7 +75,11 @@ theorem fire_told (firing : Firing ctx v item fired host) (ready : Ready ctx v i
   around_told (wipe_told (taken_formed ready.start.site) rfl
     (boundary_wiping (taken_formed ready.start.site) ready.start.stands firing.hangs (seized_taken ready.seized) ready.interior element))
 
-theorem reaches_region (_formed : WellFormed ctx.program s) {base : ScopeOccurrenceId} (reaches : Reaches ctx.program s (boundaryEffect ctx item host element s) base) :
+/-- What a unit does that ends all that hangs on `host` and what stands in the scope occurrences it owns, working on an element `e` beside it. -/
+abbrev hostEffect (ctx : Ctx) (e : ElementId) (host : OccurrenceId) (element : ScopeOccurrenceId → ElementId) (s : State) : Effect :=
+  breakingEffect ctx (· = ⟨host.scope, e⟩) (· = host) (· = host.element) (· ∈ s.owners.getD host ∅) element s
+
+theorem reaches_region (_formed : WellFormed ctx.program s) {base : ScopeOccurrenceId} (reaches : Reaches ctx.program s (hostEffect ctx e host element s) base) :
     ∃ x ∈ s.owners.getD host ∅, Above base x := by
   obtain ⟨entry, _, found, _, ⟨x, inside, rfl⟩, all⟩ := reaches
   have stands : base ∈ s.scopeMap := Std.ExtTreeMap.mem_iff_isSome_getElem?.mpr (by rw [found]; rfl)
@@ -84,29 +88,29 @@ theorem reaches_region (_formed : WellFormed ctx.program s) {base : ScopeOccurre
     | none => exact ⟨host.element, by simp⟩
     | some e => exact ⟨⟨e.value ++ "x"⟩, fun same => by
         have := congrArg String.length (congrArg ElementId.value (Option.some.inj same)); simp at this⟩
-  obtain ⟨e, apart⟩ := other
-  exact ⟨x, inside, (all ⟨base, e⟩ stands (List.suffix_refl _) apart).2.1⟩
+  obtain ⟨e₀, apart⟩ := other
+  exact ⟨x, inside, (all ⟨base, e₀⟩ stands (List.suffix_refl _) apart).2.1⟩
 
 theorem fire_rooted (formed : WellFormed ctx.program s) (interior : ∀ x ∈ s.owners.getD host ∅, ∀ entry, s.scopeMap[x]? = some entry → Interior ctx.program entry) :
-    RootedRemoval ctx.program s (boundaryEffect ctx item host element s) := fun base reaches => by
+    RootedRemoval ctx.program s (hostEffect ctx e host element s) := fun base reaches => by
   obtain ⟨x, inside, above⟩ := reaches_region formed reaches
   exact ⟨⟨x, element x⟩, .inr ⟨x, inside, rfl⟩, (breaking_drops inside (owned_stands formed inside) (interior x inside)).1, above⟩
 
 /-- No work of the other firing lies in a region this one withdraws. -/
 theorem Separate.unplaced (apart : Separate s host host') {x : ScopeOccurrenceId} (inside : x ∈ s.owners.getD host ∅) {place : Place}
-    (places : (boundaryEffect ctx item' host' element s).places place) : ¬ Above place.scope x := by
+    (places : (hostEffect ctx e' host' element s).places place) : ¬ Above place.scope x := by
   rcases places with rfl | ⟨y, within, rfl⟩
   · exact (apart.outside x inside).1
   · exact (apart.outside x inside).2 y within
 
-theorem Separate.apart (apart : Separate s host host') : Apart' (boundaryEffect ctx item host element s) (boundaryEffect ctx item' host' element s) where
+theorem Separate.apart (apart : Separate s host host') : Apart' (hostEffect ctx e host element s) (hostEffect ctx e' host' element s) where
   footprint _ := ⟨fun no => no.1, fun no => no.1⟩
   handling := ⟨fun _ no => no.elim, fun _ no => no.elim⟩
   withdraws _ _ := ⟨fun ⟨⟨_, inside, same⟩, places, removed⟩ => by subst same; exact apart.unplaced inside places removed.2.1,
     fun ⟨⟨_, inside, same⟩, places, removed⟩ => by subst same; exact apart.symm.unplaced inside places removed.2.1⟩
 
 theorem fire_beside (apart : Separate s host host') (ready : Ready ctx v item fired host s) (formed : WellFormed ctx.program s) :
-    Beside (conditionReads ctx) ctx.program v s (boundaryEffect ctx item' host' element s) (boundaryEffect ctx item host element s) (fireCells v item host s) where
+    Beside (conditionReads ctx) ctx.program v s (hostEffect ctx e' host' element s) (hostEffect ctx e host element s) (fireCells v item host s) where
   stands place places := by
     rcases places with rfl | ⟨x, inside, rfl⟩
     · exact ready.seized.stands
@@ -132,7 +136,7 @@ theorem fire_beside (apart : Separate s host host') (ready : Ready ctx v item fi
   rooted := fire_rooted formed ready.interior
 
 theorem vacates_region (formed : WellFormed ctx.program s) {id : OccurrenceId} {x : ScopeOccurrenceId}
-    (vacates : Vacates (conditionReads ctx) ctx.program v s (boundaryEffect ctx item host element s) id x) : x ∈ s.owners.getD host ∅ := by
+    (vacates : Vacates (conditionReads ctx) ctx.program v s (hostEffect ctx e host element s) id x) : x ∈ s.owners.getD host ∅ := by
   have ending := vacates.ending
   obtain rfl : id = host := ending.acts
   obtain ⟨entry, found, owns⟩ := ending.owned
