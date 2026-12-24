@@ -10,6 +10,7 @@ import all Kernel.State.Items
 import all Kernel.State.Wait
 import all Kernel.State.Token
 import all Kernel.State.Summarized
+import all Kernel.State.Draft
 import all Kernel.Step
 import all Kernel.Step.Stale
 import all Kernel.Step.Release
@@ -62,12 +63,11 @@ theorem taken_formed (site : Site ctx v next s) : WellFormed ctx.program (taken 
   | none => rfl
   | some slot => have := site.rest.formed.issuer.below index slot found; omega
 
-/-- What a body leaves that offered no write and removed no occurrence: the signals `batch` queued, and no token or intent. -/
+/-- What a body leaves that offered no write: the signals `batch` queued, and no token or intent. -/
 structure Batched (batch : List Signal) (t : State) : Prop where
   signals : t.batchSignals = batch
   tokens : t.batchTokens = []
   intents : t.batchIntents = []
-  cancelled : t.draft.cancelled = []
   unwritten : t.writes = []
 
 /-- How it ends: its transition, and the batch under its key. -/
@@ -104,8 +104,21 @@ theorem conclude_batch (unlistened : Unlistened ctx) {Asks : State → Prop} (jo
     | cons _ _ ih => exact ih
   have keyless : (fun index : Nat => ((batch.map fun _ => (none : Option UnitKey))[index]?).join) = fun _ => none := by
     funext index; rw [List.getElem?_map]; cases batch[index]? <;> rfl
+  have silent : ∀ (gone : List Occurrence) (u : State), ∃ frames, gone.foldlM (fun state occurrence => Registry.hooks.cancelled ctx occurrence state) u = .ok { u with draft := { u.draft with frames } } := fun gone => by
+    clear quiet none_ queued grouped fresh keyless left asks ungrouped
+    induction gone with
+    | nil => exact fun u => ⟨u.draft.frames, rfl⟩
+    | cons o rest ih =>
+      intro u
+      obtain ⟨frames, one⟩ := unlistened.cancelled o u
+      obtain ⟨frames', two⟩ := ih { u with draft := { u.draft with frames } }
+      exact ⟨frames', by rw [List.foldlM_cons, one]; exact two⟩
+  obtain ⟨u, silent, unframed, unwritten⟩ : ∃ u, t.draft.cancelled.foldlM (fun state occurrence => Registry.hooks.cancelled ctx occurrence state) t = .ok u ∧
+      journalDraft v (.signal (signalName next)) none State.root u = journalDraft v (.signal (signalName next)) none State.root t ∧ u.writes = [] := by
+    obtain ⟨frames, silent⟩ := silent t.draft.cancelled t
+    exact ⟨_, silent, by simp only [journalDraft_eq, Draft.transition, State.offerCounted], left.unwritten⟩
   unfold conclude
-  simp only [left.cancelled, List.foldlM_nil, pure, Except.pure, bind, Except.bind, unlistened.processEnd, left.unwritten, List.drop_nil, quiet, none_, queued, grouped, fresh, ungrouped.ordered, Bool.not_true, Bool.false_eq_true, ite_false, keyless]
+  simp only [silent, unframed, pure, Except.pure, bind, Except.bind, unlistened.processEnd, unwritten, List.drop_nil, quiet, none_, queued, grouped, fresh, ungrouped.ordered, Bool.not_true, Bool.false_eq_true, ite_false, keyless]
   simp [Except.map, ended]
 
 /-- The unit as an action on the state: its reports are emptied after it, as the closure does before the next one. -/

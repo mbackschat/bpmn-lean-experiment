@@ -154,7 +154,7 @@ theorem fire_works (wired : Wired ctx) (queued : Queued fired) (site : item.site
   · obtain rfl := fire_left wired queued site hangs found interrupts evented held ran
     have quiet := interrupted_quiet item host u
     simp only [left, signal_eq]
-    refine ⟨⟨by simp [quiet.signals, held.batches.signals, after], quiet.tokens.trans held.batches.tokens, quiet.intents.trans held.batches.intents, ?_, quiet.writes.trans held.batches.unwritten⟩,
+    refine ⟨⟨by simp [quiet.signals, held.batches.signals, after], quiet.tokens.trans held.batches.tokens, quiet.intents.trans held.batches.intents, quiet.writes.trans held.batches.unwritten⟩,
       quiet.issuing.trans held.issuing, ?_⟩
     · show (interrupted item host u).draft.cancelled = []
       rw [quiet.draft]; exact held.batches.cancelled
