@@ -16,6 +16,8 @@ import {
   elementEnvelope,
   elementGateway,
   elementHeader,
+  elementIncoming,
+  elementIsCompensationActivity,
   elementScope,
   elementStart,
   firstOf,
@@ -39,7 +41,7 @@ import {
   type Subscription,
 } from "../../il/types.js";
 import { QueuingMechanism, QueuingSite, joined, queuedAt, queuingMechanisms, races, type NameSet } from "../../il/footprint.js";
-import { flowReaches, programEnteredChildren } from "../../il/paths.js";
+import { flowReaches, programEnteredChildren, structurallyBefore } from "../../il/paths.js";
 import {
   VisitTag,
   anchors,
@@ -922,16 +924,58 @@ function groupsOf(program: Program, thrower: Element, subject: ElementId): Eleme
 }
 
 /**
+ * The visits each input may begin a closure with: a root start, with the root
+ * level's Conditional Event Sub-Processes its entry arms (`startEntered`), a waiting element's completion, an Event
+ * Sub-Process start, a boundary's firing other than a Compensation start's, and a variable command, whose one write may
+ * resume every Conditional subscription and release every held occurrence together.
+ */
+function closureStarts(reading: Reading, program: Program): Visit[][] {
+  return [writeWakes(program, { names: [], all: true }), ...program.elements.flatMap((element) => {
+    const scope = elementScope(element);
+    const eventSubProcess = scope !== null && scopeKindStart(scope[1].kind) !== null;
+    const root = elementHeader(element).parent === null && elementIncoming(element).length === 0 && !elementIsCompensationActivity(element);
+    const starts: Visit[][] = [
+      ...(root || eventSubProcess ? [elementStart(element) !== null ? startEntered(program, element) : [toEnter(element)]] : []),
+      ...(awaitsStimulus(element) ? [[toComplete(element)]] : []),
+      ...(elementEnvelope(element)?.boundaries ?? []).filter((boundary) => !reading.compensationStart(boundary.subscription))
+        .map((boundary): Visit[] => [{ tag: VisitTag.Fires, boundary }]),
+    ];
+    return starts;
+  })];
+}
+
+/** Every closure an input may begin, beside the visits it begins with (`closureStarts`). */
+export function inputClosures(reading: Reading, program: Program): Array<readonly [Visit[], Closure]> {
+  return closureStarts(reading, program).map((begun) => [begun, checkedWalk(reading, program, closureOrder, begun)] as const);
+}
+
+/** Whether one closure may complete both `first` and `second`: some input's does, or the checker does not accept its walk. */
+function sharesClosure(reading: Reading, program: Program, first: ElementId, second: ElementId): boolean {
+  return inputClosures(reading, program).some(([, closure]) =>
+    !closure.checked || (closure.completed.includes(first) && closure.completed.includes(second)));
+}
+
+/**
+ * Whether `feature/compensation.ts` `precedes` orders a record of `first` and one of `second` the same closure completed: it
+ * asks a path from the earlier to the later, and of two records of one closure the program's structure says which that is.
+ */
+function structureOrders(program: Program, first: ElementId, second: ElementId): boolean {
+  return [[first, second], [second, first]].some(([earlier, later]) =>
+    flowReaches(program, [earlier!], later!) && structurallyBefore(program, earlier!, later!));
+}
+
+/**
  * Whether every record of `first` precedes a later one of `second`, and a record of `first` after one of `second` precedes
  * it too or cannot exist: a path leads from `first` to `second`, `first` runs once along one token's path (`runsOnce`), and
  * either a path leads back or no way a token can go from `second` returns (`reaches`, which passes Activities and follows
- * boundary flows, unlike `flowReaches`). Where a second token moves, one may complete `first` after `second`, or complete both
- * in one closure, whose records only the program's structure orders.
+ * boundary flows, unlike `flowReaches`). Where a second token moves, one may complete `first` after `second`. Where one closure
+ * may complete both (`sharesClosure`), the program's structure must order the two (`structureOrders`).
  */
 function followsOnce(reading: Reading, program: Program, first: ElementId, second: ElementId): boolean {
   const subject = programElement(program, first);
   return flowReaches(program, [first], second) && subject !== null && runsOnce(reading, program, subject) &&
-    (flowReaches(program, [second], first) || !reaches(program, [second], first));
+    (flowReaches(program, [second], first) || !reaches(program, [second], first)) &&
+    (structureOrders(program, first, second) || !sharesClosure(reading, program, first, second));
 }
 
 /** Whether a path leads from a boundary Event of `first` to `second`, which orders their records whenever each completed. */

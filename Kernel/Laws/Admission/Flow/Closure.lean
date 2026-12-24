@@ -1612,7 +1612,7 @@ theorem flowTargets_own {program : Program} {flows : List FlowId} :
   obtain ⟨_, _, _, ⟨_, located⟩⟩ := targets_iff.mp inside
   exact element?_mem located
 
-private theorem starting_own {level : List Element} {starts : Subscription → Bool} :
+theorem starting_own {level : List Element} {starts : Subscription → Bool} :
     ∀ start ∈ Kernel.Admission.Flow.startingSubProcesses level starts, start ∈ level := fun _ inside => by
   unfold Kernel.Admission.Flow.startingSubProcesses at inside
   exact (List.mem_filter.mp inside).1
@@ -1621,7 +1621,7 @@ private theorem ancestors_own {program : Program} {fuel : Nat} {parent : Option 
     ∀ member ∈ Kernel.Admission.Flow.ancestors program fuel parent, member ∈ program.elements := fun _ inside =>
   element?_mem (ancestors_found inside)
 
-private theorem calledLevel_own {program : Program} {element : Element} :
+theorem calledLevel_own {program : Program} {element : Element} :
     ∀ child ∈ Kernel.Admission.Flow.calledLevel program element, child ∈ program.elements := fun _ inside => by
   unfold Kernel.Admission.Flow.calledLevel at inside
   cases called : element.activity?.bind fun (_, payload) => payload.work.call? with
@@ -1806,6 +1806,15 @@ theorem releasedBy_own {program : Program} {held : List Element} (hosted : ∀ e
   unfold Kernel.Admission.Flow.releasedBy at inside
   obtain ⟨element, listed, rfl⟩ := List.mem_map.mp inside
   exact .released (hosted _ (List.mem_filter.mp listed).1)
+
+theorem writeWakes_own {program : Program} {written : NameSet} :
+    ∀ visit ∈ Kernel.Admission.Flow.writeWakes program written, Owned program visit := fun visit inside => by
+  unfold Kernel.Admission.Flow.writeWakes at inside
+  rcases List.mem_append.mp inside with caught | released
+  · exact conditionalCatches_own visit (List.mem_filter.mp caught).1
+  · refine releasedBy_own (fun _ held => ?_) visit released
+    unfold Kernel.Admission.Flow.holders at held
+    exact (List.mem_filter.mp held).1
 
 /-- Every resumption `opened` lists is the program's own. -/
 theorem opened_own {program : Program} {element : Element} (member : element ∈ program.elements) {halts : Bool} :

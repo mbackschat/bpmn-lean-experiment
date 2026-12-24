@@ -25,12 +25,7 @@ import {
   assertNever,
   elementEnvelope,
   elementHeader,
-  elementIncoming,
-  elementIsCompensationActivity,
   elementScope,
-  elementStart,
-  programElement,
-  scopeKindStart,
   type Element,
   type ElementId,
   type Program,
@@ -38,19 +33,13 @@ import {
 import { meets, programInterior, subjectData } from "../../il/footprint.js";
 import { flowReaches, structurallyBefore } from "../../il/paths.js";
 import {
-  VisitTag,
   ancestors,
   handlersOf,
   subjectsOf,
-  toEnter,
-  awaitsStimulus,
-  writeWakes,
   type Reading,
-  type Visit,
 } from "./closure.js";
-import { closureOrder, endsAlone, following, instanceClosure, startEntered } from "./concurrency.js";
+import { endsAlone, following, inputClosures, instanceClosure } from "./concurrency.js";
 import { anchorOf, passedBy } from "./occurrences.js";
-import { checkedWalk } from "./check.js";
 
 /** A refusal: its code, the subject it names and the other subject of a pair. */
 export type Unordered = readonly [string, ElementId, readonly ElementId[]];
@@ -102,31 +91,6 @@ function together(reading: Reading, program: Program, first: Element, second: El
 }
 
 /**
- * The visits an input may begin a closure with, each beside the element it begins at: a root start, with the root
- * level's Conditional Event Sub-Processes its entry arms (`startEntered`), a waiting element's completion, an Event
- * Sub-Process start, a boundary's firing other than a Compensation start's, and a variable command, whose one write may
- * resume every Conditional subscription and release every held occurrence together.
- */
-function closureStarts(reading: Reading, program: Program): Array<readonly [Element, Visit[]]> {
-  const written = writeWakes(program, { names: [], all: true });
-  const wokenAt = written[0] === undefined ? null : anchorOf(program, written[0]);
-  const command: Array<readonly [Element, Visit[]]> = wokenAt === null ? [] : [[wokenAt, written]];
-  return [...command, ...program.elements.flatMap((element) => {
-    const scope = elementScope(element);
-    const eventSubProcess = scope !== null && scopeKindStart(scope[1].kind) !== null;
-    const root = elementHeader(element).parent === null && elementIncoming(element).length === 0 && !eventSubProcess &&
-      !elementIsCompensationActivity(element);
-    const starts: Visit[][] = [
-      ...(root || eventSubProcess ? [elementStart(element) !== null ? startEntered(program, element) : [toEnter(element)]] : []),
-      ...(awaitsStimulus(element) ? [[{ tag: VisitTag.Completes, element } as Visit]] : []),
-      ...(elementEnvelope(element)?.boundaries ?? []).filter((boundary) => !reading.compensationStart(boundary.subscription))
-        .map((boundary): Visit[] => [{ tag: VisitTag.Fires, boundary }]),
-    ];
-    return starts.map((begun) => [element, begun] as const);
-  })];
-}
-
-/**
  * The refusal of two subjects, `first` declared before `second`, when one trigger may meet their records completed in
  * one closure, `precedes` needs their order (a Sequence Flow path or a data dependency either way), and that one
  * completes after the other there and not the other way round is not what the structural order has. A walk the checker
@@ -174,10 +138,11 @@ export function unorderedRecords(reading: Reading, program: Program): Unordered 
     case BranchSchedule.DeclarationDepthFirst:
       return null;
     case BranchSchedule.OrderInvariant: {
-      const walks = closureStarts(reading, program).map(([element, begun]) =>
-        [element, checkedWalk(reading, program, closureOrder, begun)] as const);
-      const unsettled = walks.find(([, closure]) => !closure.checked)?.[0];
-      if (unsettled !== undefined) return ["flow.concurrentInterference", elementHeader(unsettled).id, []];
+      const walks = inputClosures(reading, program);
+      for (const [begun, closure] of walks) {
+        const at = closure.checked || begun[0] === undefined ? null : anchorOf(program, begun[0]);
+        if (at !== null) return ["flow.concurrentInterference", elementHeader(at).id, []];
+      }
       const closures = walks.map(([, closure]) => closure.completed);
       const sameClosure = (first: ElementId, second: ElementId): boolean =>
         closures.some((completed) => completed.includes(first) && completed.includes(second));

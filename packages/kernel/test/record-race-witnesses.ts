@@ -13,6 +13,8 @@ import type { Json } from "./admission-refusal-support.ts";
 import { compensateAll } from "./compensation-support.ts";
 import { along, begun, callOf, done, modelOf, present, processOf, user, writes, type OccurrenceWitness } from "./occurrence-race-witnesses.ts";
 
+/** A condition no input makes true: nothing writes the name it reads. */
+const never: Json = { simpleBoolean: { body: { isPresent: { name: "never" } } } };
 const marked: Json = { forCompensation: true, incoming: [], outgoing: [] };
 const compensable = (id: string): Json => ({ compensationHandlers: [`${id}h`], boundaries: [boundary(`${id}b`, compensationTrigger, { interrupting: false })] });
 
@@ -36,7 +38,6 @@ const meetingFlows = "BhS>Y Y>C C>BhE N>D D>BhE";
  * through a Gateway to the other, on a condition that never holds, or ends.
  */
 const mutual = (name: string, races: boolean, parts: Json[], flows: string, begins: string, stimuli: Json[], processes: Json[] = []): OccurrenceWitness => {
-  const never: Json = { simpleBoolean: { body: { isPresent: { name: "never" } } } };
   const choice = (id: string, other: string): Json => gateway(`${id}g`, { exclusive: { candidates: [`${id}g_${other}`], default: `${id}g_${id}e` } });
   return {
     name, refused, ...(races ? {} : { races }), stimuli,
@@ -86,7 +87,6 @@ const continued = (called: boolean): OccurrenceWitness => {
  * boundary hears. A loop leads from `B` back to it, which orders one occurrence after another and never two open at once.
  */
 const reopened = (byWrite: boolean) => (both: boolean): OccurrenceWitness => {
-  const never: Json = { simpleBoolean: { body: { isPresent: { name: "never" } } } };
   return {
     name: `two occurrences of one looping Sub-Process of which one ${byWrite ? "variable command" : "Signal"} ends ${both ? "both" : "the only one"}`,
     refused, ...(both ? {} : { races: both }),
@@ -110,7 +110,7 @@ const each = (mode = "parallel"): Json => ({ multiInstance: loop({ mode, outputD
  * no arrival, so that one input completes `A` and `B`. Or `A` leads to `B` on one token's path, which orders the two.
  */
 const parked = (races: boolean): OccurrenceWitness => {
-  const never: Json = { simpleBoolean: { body: { literal: { value: false } } } };
+  const untaken: Json = { simpleBoolean: { body: { literal: { value: false } } } };
   const name = races ? "two Sub-Processes of which a parked Inclusive join begins one as the other completes" : "two Sub-Processes one token completes one after the other";
   const ends = [start("S"), user("T"), user("V"), throwing("Q", compensateAll), end("E"), ...through("A"), ...through("B"), ...crossed()];
   if (!races) return { name, refused: null, stimuli: [begun, done("T"), done("V")], program: modelOf(ends, along(`S>T T>A A>B B>V V>Q Q>E As>Ax Bs>Bx ${crossedFlows}`), []) };
@@ -118,7 +118,7 @@ const parked = (races: boolean): OccurrenceWitness => {
     name, refused, stimuli: [begun, done("T"), done("V")],
     program: modelOf([...ends, gateway("F", "parallel"), gateway("J", { inclusive: { candidates: [], default: null } }), user("L"), end("Az"), end("Bz"),
       gateway("X", { exclusive: { candidates: ["X_L"], default: "X_A" } }), gateway("Ag", { exclusive: { candidates: ["Ag_B"], default: "Ag_Az" } }), gateway("Bg", { exclusive: { candidates: ["Bg_A"], default: "Bg_Bz" } })],
-      [...along(`S>F F>J F>T F>V V>Q Q>E T>X X>A L>J J>B A>Ag Ag>Az B>Bg Bg>Bz As>Ax Bs>Bx ${crossedFlows}`), flow("X_L", "X", "L", never), flow("Ag_B", "Ag", "B", never), flow("Bg_A", "Bg", "A", never)], []),
+      [...along(`S>F F>J F>T F>V V>Q Q>E T>X X>A L>J J>B A>Ag Ag>Az B>Bg Bg>Bz As>Ax Bs>Bx ${crossedFlows}`), flow("X_L", "X", "L", untaken), flow("Ag_B", "Ag", "B", untaken), flow("Bg_A", "Bg", "A", untaken)], []),
   };
 };
 
@@ -197,3 +197,33 @@ const revisited = (mode: string) => (races: boolean): OccurrenceWitness => {
 
 export const recordWitnesses: readonly OccurrenceWitness[] =
   [signalled, written, continued, reopened(false), reopened(true), parked, resumed, grouped(true), grouped(false), groupedCalls, revisited("parallel"), revisited("sequential")].flatMap((witness) => [witness(true), witness(false)]);
+
+/**
+ * A model with every refusal of its admission: one input completes `A` and then `B`, whose handlers conflict, so their order rests
+ * on the program's structure alone.
+ */
+export interface ClosurePair {
+  readonly name: string;
+  readonly program: Json;
+  readonly refusals: ReadonlyArray<readonly [string, string]>;
+}
+
+/** `A` before the Multi-Instance User Task `B`, whose wait the structural order does not pass, though without an item it is none. */
+const untold = (mode: string) => (races: boolean): ClosurePair => ({
+  name: `a Sub-Process and a ${mode} Multi-Instance User Task after it${races ? "" : ", a Signal between them"}`,
+  refusals: races ? [[refused, "Q"]] : [],
+  program: modelOf([start("S"), ...through("A"), ...(races ? [] : [catchEvent("P", hears("Go"))]), user("B", null, { ...compensable("B"), multiInstance: loop({ mode }) }),
+    user("V"), throwing("Q", compensateAll), end("E"), ...crossed()], along(`S>A As>Ax ${races ? "A>B" : "A>P P>B"} B>V V>Q Q>E ${crossedFlows}`), ["items"]),
+});
+
+/** `first` before `second`, the only way back through a wait: paths lead both ways, and the structure orders them one way. */
+const returning = (first: string, second: string): ClosurePair => ({
+  name: `${first} before ${second}, which only a wait leads back from`,
+  refusals: [],
+  program: modelOf([start("S"), ...through("A"), ...through("B"), gateway("G", { exclusive: { candidates: ["G_P"], default: "G_V" } }), catchEvent("P", hears("Go")),
+    user("V"), throwing("Q", compensateAll), end("E"), ...crossed()],
+    [...along(`S>${first} As>Ax Bs>Bx ${first}>${second} ${second}>G G>V P>${first} V>Q Q>E ${crossedFlows}`), flow("G_P", "G", "P", never)], ["never"]),
+});
+
+export const closurePairs: readonly ClosurePair[] =
+  [...["parallel", "sequential"].flatMap((mode) => [untold(mode)(true), untold(mode)(false)]), returning("A", "B"), returning("B", "A")];

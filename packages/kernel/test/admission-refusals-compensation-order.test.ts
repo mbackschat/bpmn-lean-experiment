@@ -12,13 +12,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { admitLocated, decodeProgram } from "./lean-paired.ts";
+import { admitAll, admitLocated, decodeProgram } from "./lean-paired.ts";
 import {
   activity, base, end, flow, gateway, loop, scope, simpleBoolean, start, userWork, wired, withOptions, writer,
 } from "./admission-refusal-support.ts";
 import type { Json } from "./admission-refusal-support.ts";
 import { compensateAll, handlerTask, userTask } from "./compensation-support.ts";
-import { recordWitnesses } from "./record-race-witnesses.ts";
+import { closurePairs, recordWitnesses } from "./record-race-witnesses.ts";
 
 /** The located refusal of `json`, wired, or `null` when admitted. */
 function located(json: Json): ReturnType<typeof admitLocated> {
@@ -150,6 +150,14 @@ for (const { name, program: json, refused } of recordWitnesses) {
     assert.equal(found?.code ?? null, refused);
     // The throw whose handlers meet: `OQ` compensates a Multi-Instance Sub-Process's groups, `Q` every other record.
     assert.ok(found === null || found.element === "Q" || found.element === "OQ");
+  });
+}
+
+for (const { name, program: json, refusals } of closurePairs) {
+  test(`the throw itself holds ${name}, ${refusals.length === 0 ? "ordered" : "unordered in one closure"}`, () => {
+    const decoded = decodeProgram(json);
+    assert.ok(decoded.ok);
+    assert.deepEqual(admitAll(decoded.value).refusals.map(({ code, element }) => [code, element]), refusals);
   });
 }
 

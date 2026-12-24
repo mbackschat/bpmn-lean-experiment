@@ -463,14 +463,46 @@ def groupsOf (program : Program) (thrower : Element) (subject : ElementId) : Lis
   ((program.element? subject).map fun element => ((around element).filter fun scope =>
     loopingScope scope && !(around thrower).any (·.header.id == scope.header.id)).map (·.header.id)).getD []
 
+/-- The visits each input may begin a closure with: a root start, with the root level's Conditional Event Sub-Processes
+its entry arms (`startEntered`), a waiting element's completion, an Event Sub-Process start, a boundary's firing other
+than a Compensation start's, and a variable command, whose one write may resume every Conditional subscription and
+release every held occurrence together. -/
+def closureStarts (reading : Reading) (program : Program) : List (List Visit) :=
+  writeWakes program { all := true } :: program.elements.flatMap fun element =>
+    let eventSubProcess := ((element.scope?).bind fun (_, payload) => payload.kind.start?).isSome
+    let root := element.header.parent.isNone && element.incoming.isEmpty && !element.isCompensationActivity
+    (if root || eventSubProcess then
+        [if element.start?.isSome then startEntered program element else [Visit.enters element]] else []) ++
+      (if awaitsStimulus element then [[Visit.completes element]] else []) ++
+      (((element.envelope?.map (·.boundaries)).getD []).filter (!reading.compensationStart ·.subscription)).map
+        fun boundary => [Visit.fires boundary]
+
+/-- Every closure an input may begin, beside the visits it begins with (`closureStarts`). -/
+def inputClosures (reading : Reading) (program : Program) : List (List Visit × Closure) :=
+  (closureStarts reading program).map fun begun => (begun, checkedWalk reading program closureOrder begun)
+
+/-- Whether one closure may complete both `first` and `second`: some input's does, or the checker does not accept its
+walk. -/
+def sharesClosure (reading : Reading) (program : Program) (first second : ElementId) : Bool :=
+  (inputClosures reading program).any fun (_, closure) =>
+    !closure.checked || (closure.completed.contains first && closure.completed.contains second)
+
+/-- Whether `Kernel.Feature.Compensation.precedes` orders a record of `first` and one of `second` the same closure
+completed: it asks a path from the earlier to the later, and of two records of one closure the program's structure says which
+that is. -/
+def structureOrders (program : Program) (first second : ElementId) : Bool :=
+  (flowReaches program [first] second && structurallyBefore program first second) ||
+    (flowReaches program [second] first && structurallyBefore program second first)
+
 /-- Whether every record of `first` precedes a later one of `second`, and a record of `first` after one of `second` precedes
 it too or cannot exist: a path leads from `first` to `second`, `first` runs once along one token's path (`runsOnce`), and
 either a path leads back or no way a token can go from `second` returns (`reaches`, which passes Activities and follows
-boundary flows, unlike `flowReaches`). Where a second token moves, one may complete `first` after `second`, or complete both
-in one closure, whose records only the program's structure orders. -/
+boundary flows, unlike `flowReaches`). Where a second token moves, one may complete `first` after `second`. Where one closure
+may complete both (`sharesClosure`), the program's structure must order the two (`structureOrders`). -/
 def followsOnce (reading : Reading) (program : Program) (first second : ElementId) : Bool :=
   flowReaches program [first] second && (program.element? first).any (runsOnce reading program) &&
-    (flowReaches program [second] first || !reaches program [second] first)
+    (flowReaches program [second] first || !reaches program [second] first) &&
+    (structureOrders program first second || !sharesClosure reading program first second)
 
 /-- Whether a path leads from a boundary Event of `first` to `second`, which orders their records whenever each completed. -/
 def bounds (program : Program) (first second : ElementId) : Bool :=

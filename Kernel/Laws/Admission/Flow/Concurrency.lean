@@ -1301,6 +1301,11 @@ theorem resumesTogether_of {program : Program} {element : Element} (resumes : La
     rw [List.isEmpty_iff.mp empty] at listed
     cases listed
 
+theorem settling_within : WalkWithin Laws.Flow.settling Kernel.Admission.Flow.Concurrency.closureOrder := by
+  refine ⟨fun other stopped => ?_, rfl, fun _ _ => rfl⟩
+  simpa only [Kernel.Admission.Flow.Concurrency.closureOrder, Kernel.Admission.Flow.Concurrency.holdsWork, Bool.or_eq_true,
+    awaitsStimulus_iff, Laws.Flow.settling] using stopped
+
 /-- An element the law says may complete again in the closure it completed in, `comesAgain` finds. -/
 theorem comesAgain_of {reading : Reading} {program : Program} (ground : Grounded reading program) {element : Element}
     (seated : element ∈ program.elements) (again : Laws.Flow.ComesAgain program element) :
@@ -1310,16 +1315,10 @@ theorem comesAgain_of {reading : Reading} {program : Program} (ground : Grounded
       (Kernel.Admission.Flow.after reading program Kernel.Admission.Flow.Concurrency.closureOrder element)).checked with
   | false => simp only [checked, Bool.false_eq_true, ite_false, Option.all_none]
   | true =>
-    have halts : ∀ other, Kernel.Admission.Flow.Concurrency.closureOrder.stop other = true ↔
-        (Laws.Flow.afterCompletion program element).walk.stop other := fun other => by
-      simp only [Kernel.Admission.Flow.Concurrency.closureOrder, Kernel.Admission.Flow.Concurrency.holdsWork, Bool.or_eq_true,
-        awaitsStimulus_iff, Laws.Flow.afterCompletion]
-    have within : WalkWithin (Laws.Flow.afterCompletion program element).walk Kernel.Admission.Flow.Concurrency.closureOrder :=
-      ⟨fun other => (halts other).mp, rfl, fun _ _ => rfl⟩
     have follows : Follows program (Laws.Flow.afterCompletion program element) Kernel.Admission.Flow.Concurrency.closureOrder
         (Kernel.Admission.Flow.after reading program Kernel.Admission.Flow.Concurrency.closureOrder element) := by
       rw [after_eq]
-      refine ⟨within, fun _ _ _ => rfl, fun visit begins => ?_, fun visit inside => ?_⟩
+      refine ⟨settling_within, fun _ _ _ => rfl, fun visit begins => ?_, fun visit inside => ?_⟩
       · rcases begins with goes | beyond
         · refine ⟨onwardAlong_seated (.blind goes), List.mem_append_left _ (onward_sound ground.faithful ?_)⟩
           cases goes with
@@ -1563,17 +1562,193 @@ theorem bounds_leads {program : Program} {first second : ElementId}
       obtain ⟨boundary, inside, rfl⟩ := List.mem_map.mp listed
       exact ⟨host, envelope, boundary, located, has, inside, path⟩
 
+/-! ## What one input begins, and the subjects its closure orders -/
+
+private theorem rootStart_iff {program : Program} {element : Element} :
+    (element.start?.isSome && element.header.parent.isNone && !program.inCalledProcess element.header.id) = true ↔
+      Laws.Flow.RootStart program element := by
+  simp only [Bool.and_eq_true, Bool.not_eq_true', Option.isNone_iff_eq_none, Laws.Flow.RootStart, and_assoc]
+
+/-- The level an entry opens is a Scope's children or a Call's. -/
+theorem opensLevel_cases {program : Program} {element : Element} {level : List Element}
+    (opens : Laws.Flow.OpensLevel program element level) :
+    (∃ header payload, element.scope? = some (header, payload) ∧ level = program.children (some header.id)) ∨
+      (element.scope? = none ∧ Laws.Flow.CalledLevel program element level) := by
+  rcases opens with scoped_ | ⟨header, payload, work, ⟨process, has, call, ⟨bound, rfl⟩⟩⟩
+  · exact .inl scoped_
+  · refine .inr ⟨?_, work, by simp only [has, Option.bind_some, call], process, bound, rfl⟩
+    exact Laws.Step.activity?_scope? (Option.isSome_iff_exists.mpr ⟨_, has⟩)
+
+/-- A Conditional resumption the law says an entry arms, `armedOn` lists. -/
+theorem armed_mem {program : Program} {element : Element} (seated : element ∈ program.elements) {visit : Laws.Flow.Visit}
+    (armed : Laws.Flow.Armed program element visit) : Seated program visit ∧ ofLaw visit ∈ (armedOn program element).1 := by
+  unfold Kernel.Admission.Flow.Concurrency.armedOn
+  have listed : ∀ {envelope : Envelope} {boundary : Boundary}, element.envelope? = some envelope → boundary ∈ envelope.boundaries →
+      Laws.Flow.Conditional boundary.subscription → ofLaw (.fires boundary) ∈
+        (((element.envelope?.map (·.boundaries)).getD []).filter (Kernel.Admission.Flow.conditional ·.subscription)).map
+          Kernel.Admission.Flow.Visit.fires := fun has inside picked =>
+    List.mem_map.mpr ⟨_, List.mem_filter.mpr ⟨by simpa only [has, Option.map_some, Option.getD_some] using inside,
+      conditional_of picked⟩, rfl⟩
+  have starts : ∀ {level : List Element} {start : Element} {subscription : Subscription}, start ∈ level →
+      Laws.Flow.EventSubProcessStart start subscription → Laws.Flow.Conditional subscription → ofLaw (.enters start) ∈
+        (Kernel.Admission.Flow.startingSubProcesses level Kernel.Admission.Flow.conditional).map Kernel.Admission.Flow.Visit.enters :=
+    fun inside starting picked => List.mem_map.mpr ⟨_, startingSubProcesses_mem inside starting (conditional_of picked), rfl⟩
+  cases armed with
+  | boundary has inside picked =>
+    refine ⟨⟨element, seated, _, has, inside⟩, ?_⟩
+    split
+    · exact List.mem_append_left _ (listed has inside picked)
+    · split
+      · rename_i root
+        rw [(Laws.Step.start?_alone (rootStart_iff.mp root).1).2.2] at has
+        cases has
+      · exact List.mem_append_left _ (listed has inside picked)
+  | start opens inside starting picked =>
+    rcases opensLevel_cases opens with ⟨header, payload, has, rfl⟩ | ⟨none, called⟩
+    · refine ⟨mem_children inside, ?_⟩
+      rw [has]
+      exact List.mem_append_right _ (starts inside starting picked)
+    · have unrooted : ¬ Laws.Flow.RootStart program element := by
+        rintro ⟨begins, _⟩
+        obtain ⟨_, call, _⟩ := called
+        rw [(Laws.Step.start?_alone begins).1] at call
+        cases call
+      refine ⟨?_, ?_⟩
+      · obtain ⟨_, _, _, ⟨_, rfl⟩⟩ := called
+        exact mem_processChildren inside
+      · simp only [none, ite_eq_right (fun root => unrooted (rootStart_iff.mp root))]
+        exact List.mem_append_right _ (starts (calledLevel_mem called inside) starting picked)
+  | root root inside starting picked =>
+    refine ⟨mem_siblings inside, ?_⟩
+    rw [(Laws.Step.start?_alone root.1).2.1]
+    simp only [ite_eq_left (rootStart_iff.mpr root)]
+    exact starts inside starting picked
+
+theorem armedOn_own {program : Program} {element : Element} (seated : element ∈ program.elements) :
+    ∀ visit ∈ (armedOn program element).1, Owned program visit := fun visit inside => by
+  unfold Kernel.Admission.Flow.Concurrency.armedOn at inside
+  have fired : ∀ visit ∈ (((element.envelope?.map (·.boundaries)).getD []).filter
+      (Kernel.Admission.Flow.conditional ·.subscription)).map Kernel.Admission.Flow.Visit.fires, Owned program visit := fun visit inside => by
+    obtain ⟨boundary, listed, rfl⟩ := List.mem_map.mp inside
+    exact .fires seated (List.mem_filter.mp listed).1
+  have started : ∀ {level : List Element}, (∀ child ∈ level, child ∈ program.elements) →
+      ∀ visit ∈ (Kernel.Admission.Flow.startingSubProcesses level Kernel.Admission.Flow.conditional).map Kernel.Admission.Flow.Visit.enters,
+        Owned program visit := fun level visit inside => by
+    obtain ⟨start, listed, rfl⟩ := List.mem_map.mp inside
+    exact .enters (level start (starting_own start listed))
+  split at inside
+  · exact (List.mem_append.mp inside).elim (fired visit) (started (fun _ => mem_children) visit)
+  · split at inside
+    · exact started (fun _ => mem_siblings) visit inside
+    · exact (List.mem_append.mp inside).elim (fired visit) (started calledLevel_own visit)
+
+theorem closureStarts_own {reading : Reading} {program : Program} :
+    ∀ begun ∈ Kernel.Admission.Flow.Concurrency.closureStarts reading program, ∀ visit ∈ begun, Owned program visit := fun begun listed visit inside => by
+  unfold Kernel.Admission.Flow.Concurrency.closureStarts at listed
+  rcases List.mem_cons.mp listed with rfl | listed
+  · exact writeWakes_own visit inside
+  · obtain ⟨element, seated, listed⟩ := List.mem_flatMap.mp listed
+    rcases List.mem_append.mp listed with listed | listed
+    · rcases List.mem_append.mp listed with listed | listed
+      · split at listed
+        · cases List.mem_singleton.mp listed
+          split at inside
+          · unfold Kernel.Admission.Flow.Concurrency.startEntered at inside
+            rcases List.mem_cons.mp inside with rfl | armed
+            · exact .enters seated
+            · exact armedOn_own seated visit armed
+          · exact List.mem_singleton.mp inside ▸ .enters seated
+        · cases listed
+      · split at listed
+        · cases List.mem_singleton.mp listed
+          exact List.mem_singleton.mp inside ▸ .completes seated
+        · cases listed
+    · obtain ⟨boundary, held, rfl⟩ := List.mem_map.mp listed
+      exact List.mem_singleton.mp inside ▸ .fires seated (List.mem_filter.mp held).1
+
+/-- What the law says one input begins a closure with, `closureStarts` lists together. -/
+theorem inputStart_listed {reading : Reading} {program : Program} (ground : Grounded reading program)
+    {start : Laws.Flow.Visit → Prop} (begins : Laws.Flow.InputStart program start) :
+    ∃ begun ∈ Kernel.Admission.Flow.Concurrency.closureStarts reading program, ∀ visit, start visit →
+      Seated program visit ∧ ofLaw visit ∈ begun := by
+  unfold Kernel.Admission.Flow.Concurrency.closureStarts
+  cases begins with
+  | writes => exact ⟨_, List.mem_cons_self, fun visit wakes => ⟨writeWakes_seated wakes, writeWakes_mem wakes⟩⟩
+  | @enters element seated unstarted at_ =>
+    refine ⟨[.enters element], List.mem_cons_of_mem _ (List.mem_flatMap.mpr ⟨element, seated, ?_⟩),
+      fun visit same => same ▸ ⟨seated, List.mem_cons_self⟩⟩
+    refine List.mem_append_left _ (List.mem_append_left _ ?_)
+    rw [ite_eq_left, unstarted]
+    · exact List.mem_cons_self
+    · rcases at_ with inner | ⟨top, unled, plain⟩
+      · exact Bool.or_eq_true_iff.mpr (.inr (eventSubProcess_iff.mp inner))
+      · simp only [top, unled, plain, Option.isNone_none, List.isEmpty_nil, Bool.not_false, Bool.and_self, Bool.true_or]
+  | @starts element seated started top unled plain =>
+    refine ⟨Kernel.Admission.Flow.Concurrency.startEntered program element,
+      List.mem_cons_of_mem _ (List.mem_flatMap.mpr ⟨element, seated, ?_⟩), fun visit from_ => ?_⟩
+    · refine List.mem_append_left _ (List.mem_append_left _ ?_)
+      rw [ite_eq_left, ite_eq_left started]
+      · exact List.mem_cons_self
+      · simp only [top, unled, plain, Option.isNone_none, List.isEmpty_nil, Bool.not_false, Bool.and_self, Bool.true_or]
+    · unfold Kernel.Admission.Flow.Concurrency.startEntered
+      rcases from_ with rfl | armed
+      · exact ⟨seated, List.mem_cons_self⟩
+      · exact ⟨(armed_mem seated armed).1, List.mem_cons_of_mem _ (armed_mem seated armed).2⟩
+  | @resumes element seated waits =>
+    refine ⟨[.completes element], List.mem_cons_of_mem _ (List.mem_flatMap.mpr ⟨element, seated, ?_⟩),
+      fun visit same => same ▸ ⟨seated, List.mem_cons_self⟩⟩
+    refine List.mem_append_left _ (List.mem_append_right _ ?_)
+    rw [ite_eq_left (awaitsStimulus_iff.mpr waits)]
+    exact List.mem_cons_self
+  | @fires host envelope boundary seated has inside other =>
+    refine ⟨[.fires boundary], List.mem_cons_of_mem _ (List.mem_flatMap.mpr ⟨host, seated, ?_⟩),
+      fun visit same => same ▸ ⟨⟨host, seated, envelope, has, inside⟩, List.mem_cons_self⟩⟩
+    refine List.mem_append_right _ (List.mem_map.mpr ⟨boundary, List.mem_filter.mpr ⟨?_, ?_⟩, rfl⟩)
+    · simpa only [has, Option.map_some, Option.getD_some] using inside
+    · exact Bool.not_eq_true' _ ▸ Bool.eq_false_iff.mpr fun takes => other ((ground.faithful.compensationStart _).mp takes)
+
+/-- Two subjects the law says one closure may complete, `sharesClosure` finds. -/
+theorem sharesClosure_of {reading : Reading} {program : Program} (ground : Grounded reading program) {first second : ElementId}
+    (shares : Laws.Flow.SharesClosure program first second) :
+    Kernel.Admission.Flow.Concurrency.sharesClosure reading program first second = true := by
+  obtain ⟨start, begins, both⟩ := shares
+  obtain ⟨begun, listed, started⟩ := inputStart_listed ground begins
+  unfold Kernel.Admission.Flow.Concurrency.sharesClosure Kernel.Admission.Flow.Concurrency.inputClosures
+  refine List.any_eq_true.mpr ⟨_, List.mem_map.mpr ⟨begun, listed, rfl⟩, ?_⟩
+  cases checked : (checkedWalk reading program Kernel.Admission.Flow.Concurrency.closureOrder begun).checked with
+  | false => simp only [checked, Bool.not_false, Bool.true_or]
+  | true =>
+    have follows : Follows program { walk := Laws.Flow.settling, start } Kernel.Admission.Flow.Concurrency.closureOrder begun :=
+      ⟨settling_within, fun _ _ _ => rfl, started, closureStarts_own begun listed⟩
+    have completed : ∀ id, id = first ∨ id = second →
+        id ∈ (checkedWalk reading program Kernel.Admission.Flow.Concurrency.closureOrder begun).completed := fun id one => by
+      obtain ⟨element, chain, rfl, reached⟩ := both id one
+      rw [checkedWalk_completed]
+      exact (walked_counted ground follows checked reached).2.2.2.completed element (.inl rfl)
+    simp only [checked, Bool.not_true, Bool.false_or, Bool.and_eq_true, List.contains_iff_mem]
+    exact ⟨completed first (.inl rfl), completed second (.inr rfl)⟩
+
+theorem structureOrders_orders {program : Program} {first second : ElementId}
+    (found : Kernel.Admission.Flow.Concurrency.structureOrders program first second = true) :
+    Laws.Flow.StructureOrders program first second := by
+  unfold Kernel.Admission.Flow.Concurrency.structureOrders at found
+  simp only [Bool.or_eq_true, Bool.and_eq_true] at found
+  exact found.imp (.imp_left flowReaches_from) (.imp_left flowReaches_from)
+
 theorem followsOnce_follows {reading : Reading} {program : Program} (resolve : TargetsResolve program)
     (ground : Grounded reading program) {first second : ElementId}
     (found : Kernel.Admission.Flow.Concurrency.followsOnce reading program first second = true) : Laws.Flow.Follows program first second := by
   unfold Kernel.Admission.Flow.Concurrency.followsOnce at found
   simp only [Bool.or_eq_true, Bool.and_eq_true, Bool.not_eq_true'] at found
-  obtain ⟨⟨leads, once⟩, back⟩ := found
+  obtain ⟨⟨⟨leads, once⟩, back⟩, structure_⟩ := found
   obtain ⟨element, located, once⟩ := (Option.any_eq_true _ _).mp once
   refine ⟨flowReaches_from leads, ⟨element, located, runsOnce_sound resolve ground (element?_mem located) once⟩,
-    back.imp flowReaches_from fun never goes => ?_⟩
-  rw [reaches_of resolve List.mem_cons_self goes] at never
-  cases never
+    back.imp flowReaches_from fun never goes => ?_, fun shares => ?_⟩
+  · rw [reaches_of resolve List.mem_cons_self goes] at never
+    cases never
+  · refine structureOrders_orders (structure_.resolve_right fun apart => ?_)
+    rw [sharesClosure_of ground shares] at apart
+    cases apart
 
 theorem alternate_alternates {program : Program} {first second : ElementId}
     (found : Kernel.Admission.Flow.Concurrency.alternate program first second = true) : Laws.Flow.Alternate program first second := by
@@ -1993,26 +2168,11 @@ theorem written_apart {reading : Reading} {program : Program} (ground : Grounded
 
 /-! ## What one arming finds true -/
 
-/-- The level an entry opens is a Scope's children or a Call's. -/
-theorem opensLevel_cases {program : Program} {element : Element} {level : List Element}
-    (opens : Laws.Flow.OpensLevel program element level) :
-    (∃ header payload, element.scope? = some (header, payload) ∧ level = program.children (some header.id)) ∨
-      (element.scope? = none ∧ Laws.Flow.CalledLevel program element level) := by
-  rcases opens with scoped_ | ⟨header, payload, work, ⟨process, has, call, ⟨bound, rfl⟩⟩⟩
-  · exact .inl scoped_
-  · refine .inr ⟨?_, work, by simp only [has, Option.bind_some, call], process, bound, rfl⟩
-    exact Laws.Step.activity?_scope? (Option.isSome_iff_exists.mpr ⟨_, has⟩)
-
 theorem calledLevel_opens {program : Program} {element : Element} {level : List Element}
     (called : Laws.Flow.CalledLevel program element level) : Laws.Flow.OpensLevel program element level := by
   obtain ⟨work, call, process, ⟨bound, rfl⟩⟩ := called
   obtain ⟨⟨header, payload⟩, has, call⟩ := Option.bind_eq_some_iff.mp call
   exact .inr ⟨header, payload, work, process, has, call, bound, rfl⟩
-
-private theorem rootStart_iff {program : Program} {element : Element} :
-    (element.start?.isSome && element.header.parent.isNone && !program.inCalledProcess element.header.id) = true ↔
-      Laws.Flow.RootStart program element := by
-  simp only [Bool.and_eq_true, Bool.not_eq_true', Option.isNone_iff_eq_none, Laws.Flow.RootStart, and_assoc]
 
 /-- What the law says an entry begins beside its arming, `armedOn` lists, and nothing else. -/
 theorem opening_iff {program : Program} {element child : Element} : Laws.Flow.Opening program element child ↔ child ∈ (armedOn program element).2 := by
@@ -2055,51 +2215,6 @@ theorem opening_seated {program : Program} {element child : Element} (seated : e
     · exact mem_children inside
     · exact mem_processChildren inside
   | root _ => exact seated
-
-/-- A Conditional resumption the law says an entry arms, `armedOn` lists. -/
-theorem armed_mem {program : Program} {element : Element} (seated : element ∈ program.elements) {visit : Laws.Flow.Visit}
-    (armed : Laws.Flow.Armed program element visit) : Seated program visit ∧ ofLaw visit ∈ (armedOn program element).1 := by
-  unfold Kernel.Admission.Flow.Concurrency.armedOn
-  have listed : ∀ {envelope : Envelope} {boundary : Boundary}, element.envelope? = some envelope → boundary ∈ envelope.boundaries →
-      Laws.Flow.Conditional boundary.subscription → ofLaw (.fires boundary) ∈
-        (((element.envelope?.map (·.boundaries)).getD []).filter (Kernel.Admission.Flow.conditional ·.subscription)).map
-          Kernel.Admission.Flow.Visit.fires := fun has inside picked =>
-    List.mem_map.mpr ⟨_, List.mem_filter.mpr ⟨by simpa only [has, Option.map_some, Option.getD_some] using inside,
-      conditional_of picked⟩, rfl⟩
-  have starts : ∀ {level : List Element} {start : Element} {subscription : Subscription}, start ∈ level →
-      Laws.Flow.EventSubProcessStart start subscription → Laws.Flow.Conditional subscription → ofLaw (.enters start) ∈
-        (Kernel.Admission.Flow.startingSubProcesses level Kernel.Admission.Flow.conditional).map Kernel.Admission.Flow.Visit.enters :=
-    fun inside starting picked => List.mem_map.mpr ⟨_, startingSubProcesses_mem inside starting (conditional_of picked), rfl⟩
-  cases armed with
-  | boundary has inside picked =>
-    refine ⟨⟨element, seated, _, has, inside⟩, ?_⟩
-    split
-    · exact List.mem_append_left _ (listed has inside picked)
-    · split
-      · rename_i root
-        rw [(Laws.Step.start?_alone (rootStart_iff.mp root).1).2.2] at has
-        cases has
-      · exact List.mem_append_left _ (listed has inside picked)
-  | start opens inside starting picked =>
-    rcases opensLevel_cases opens with ⟨header, payload, has, rfl⟩ | ⟨none, called⟩
-    · refine ⟨mem_children inside, ?_⟩
-      rw [has]
-      exact List.mem_append_right _ (starts inside starting picked)
-    · have unrooted : ¬ Laws.Flow.RootStart program element := by
-        rintro ⟨begins, _⟩
-        obtain ⟨_, call, _⟩ := called
-        rw [(Laws.Step.start?_alone begins).1] at call
-        cases call
-      refine ⟨?_, ?_⟩
-      · obtain ⟨_, _, _, ⟨_, rfl⟩⟩ := called
-        exact mem_processChildren inside
-      · simp only [none, ite_eq_right (fun root => unrooted (rootStart_iff.mp root))]
-        exact List.mem_append_right _ (starts (calledLevel_mem called inside) starting picked)
-  | root root inside starting picked =>
-    refine ⟨mem_siblings inside, ?_⟩
-    rw [(Laws.Step.start?_alone root.1).2.1]
-    simp only [ite_eq_left (rootStart_iff.mpr root)]
-    exact starts inside starting picked
 
 /-- **A root start whose job defers its arming arms nothing**, where `armingFanOut` frees it. -/
 theorem deferred_unarmed {reading : Reading} {program : Program} {start : Element} (seated : start ∈ program.elements)

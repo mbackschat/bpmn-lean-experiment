@@ -159,14 +159,59 @@ def BoundaryLeads (program : Program) (first second : ElementId) : Prop :=
   ∃ host envelope boundary, program.element? first = some host ∧ host.envelope? = some envelope ∧
     boundary ∈ envelope.boundaries ∧ TransitPath program boundary.id second
 
+/-- The Conditional resumptions the begin of `element` evaluates together
+(`Kernel.Feature.Subscriptions.evaluateBegun`): its Conditional boundaries and the Conditional Event Sub-Process starts of
+the level its entry opens, or for a root start Event the root's own. -/
+inductive Armed (program : Program) (element : Element) : Visit → Prop where
+  | boundary {envelope : Envelope} {boundary : Boundary} : element.envelope? = some envelope →
+      boundary ∈ envelope.boundaries → Conditional boundary.subscription → Armed program element (.fires boundary)
+  | start {level : List Element} {start : Element} {subscription : Subscription} : OpensLevel program element level →
+      start ∈ level → EventSubProcessStart start subscription → Conditional subscription → Armed program element (.enters start)
+  | root {start : Element} {subscription : Subscription} : RootStart program element → start ∈ program.siblings element.header →
+      EventSubProcessStart start subscription → Conditional subscription → Armed program element (.enters start)
+
+/-- The walk of one closure that completes a Scope or a Call only where something in it ends
+(`Kernel.Admission.Flow.Concurrency.closureOrder`). -/
+def settling : Walk :=
+  { stop := fun element => AwaitsStimulus element ∨ element.scope?.isSome = true ∨
+      (element.activity?.bind fun (_, payload) => payload.work.call?).isSome = true
+    ascends := true }
+
+/-- What one input begins a closure with (`Kernel.Admission.Flow.Concurrency.closureStarts`): one write of any names, the
+begin of a root's or an Event Sub-Process's start, a waiting element's completion, or a boundary's firing. -/
+inductive InputStart (program : Program) : (Visit → Prop) → Prop where
+  | writes : InputStart program (WriteWakes program { all := true })
+  | enters {element : Element} : element ∈ program.elements → element.start? = none →
+      (EventSubProcess element ∨ (element.header.parent = none ∧ element.incoming = [] ∧ element.isCompensationActivity = false)) →
+      InputStart program (· = .enters element)
+  | starts {element : Element} : element ∈ program.elements → element.start?.isSome = true →
+      element.header.parent = none → element.incoming = [] → element.isCompensationActivity = false →
+      InputStart program fun visit => visit = .enters element ∨ Armed program element visit
+  | resumes {element : Element} : element ∈ program.elements → AwaitsStimulus element →
+      InputStart program (· = .completes element)
+  | fires {host : Element} {envelope : Envelope} {boundary : Boundary} : host ∈ program.elements →
+      host.envelope? = some envelope → boundary ∈ envelope.boundaries → boundary.subscription.trigger ≠ .compensation →
+      InputStart program (· = .fires boundary)
+
+/-- One closure may complete both `first` and `second`. -/
+def SharesClosure (program : Program) (first second : ElementId) : Prop :=
+  ∃ start, InputStart program start ∧ ∀ id, id = first ∨ id = second →
+    ∃ element chain, element.header.id = id ∧ Walked program { walk := settling, start } (.completes element) chain
+
+/-- `Kernel.Feature.Compensation.precedes` orders a record of `first` and one of `second` the same closure completed: a path
+leads from the one the program's structure puts first to the other. -/
+def StructureOrders (program : Program) (first second : ElementId) : Prop :=
+  (TransitPath program first second ∧ structurallyBefore program first second = true) ∨
+    (TransitPath program second first ∧ structurallyBefore program second first = true)
+
 /-- Every record of `first` precedes a later one of `second` and a record of `first` after one of `second` is ordered
 too or cannot exist: `first` runs once along one token's path, a path leads from it to `second`, and either one leads back,
 so the order of completion (`Laws.Compensation.CompletedBefore`) orders the pair the same way, or no way out of `second`
-returns to it. Two records of one closure are ordered by the program's structure (`Kernel.structurallyBefore`), which
-admission holds to the closure's own order wherever such a dependency needs it (`compensation.unorderedDependency`). -/
+returns to it. Where one closure may complete both, the program's structure orders them. -/
 def Follows (program : Program) (first second : ElementId) : Prop :=
   TransitPath program first second ∧ (∃ element, program.element? first = some element ∧ RunsOnce program element) ∧
-    (TransitPath program second first ∨ ¬ Goes program second first)
+    (TransitPath program second first ∨ ¬ Goes program second first) ∧
+    (SharesClosure program first second → StructureOrders program first second)
 
 /-! ## Units -/
 
@@ -453,10 +498,7 @@ def ResumesTogether (program : Program) (element : Element) : Prop :=
 /-- What follows `element`'s completion in its closure, in a walk that completes a Scope or a Call only where something in it
 ends (`Kernel.Admission.Flow.Concurrency.following`). -/
 def afterCompletion (program : Program) (element : Element) : WorkUnit :=
-  let walk : Walk := { stop := fun other => AwaitsStimulus other ∨ other.scope?.isSome = true ∨
-                         (other.activity?.bind fun (_, payload) => payload.work.call?).isSome = true
-                       ascends := true }
-  { walk, start := fun visit => OnwardVisit program walk element visit ∨ Beyond program element visit }
+  { walk := settling, start := fun visit => OnwardVisit program settling element visit ∨ Beyond program element visit }
 
 /-- `element` may begin and complete again in the closure it completed in (`Kernel.Admission.Flow.Concurrency.comesAgain`). -/
 def ComesAgain (program : Program) (element : Element) : Prop :=
@@ -969,17 +1011,6 @@ inductive WritePair (program : Program) (writer : Element) : Account → Account
       Together program visit other → ¬ PendingApart program visit other → Parted program visit other join →
       WritePair program writer ((pathBeside program visit (AlwaysAround program other) join).account program)
         ((pathBeside program other (AlwaysAround program visit) join).account program)
-
-/-- The Conditional resumptions the begin of `element` evaluates together
-(`Kernel.Feature.Subscriptions.evaluateBegun`): its Conditional boundaries and the Conditional Event Sub-Process starts of
-the level its entry opens, or for a root start Event the root's own. -/
-inductive Armed (program : Program) (element : Element) : Visit → Prop where
-  | boundary {envelope : Envelope} {boundary : Boundary} : element.envelope? = some envelope →
-      boundary ∈ envelope.boundaries → Conditional boundary.subscription → Armed program element (.fires boundary)
-  | start {level : List Element} {start : Element} {subscription : Subscription} : OpensLevel program element level →
-      start ∈ level → EventSubProcessStart start subscription → Conditional subscription → Armed program element (.enters start)
-  | root {start : Element} {subscription : Subscription} : RootStart program element → start ∈ program.siblings element.header →
-      EventSubProcessStart start subscription → Conditional subscription → Armed program element (.enters start)
 
 /-- What the entry of `element` begins beside its arming: a Scope's entered children, a called none start, a root start
 Event itself. -/

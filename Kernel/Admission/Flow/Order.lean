@@ -65,23 +65,6 @@ def together (reading : Reading) (program : Program) (first second : Element) : 
     let covered := (handlersOf reading program thrower).flatMap (subjectsOf program)
     covers covered first && covers covered second
 
-/-- The visits an input may begin a closure with, each beside the element it begins at: a root start, with the root
-level's Conditional Event Sub-Processes its entry arms (`startEntered`), a waiting element's completion, an Event
-Sub-Process start, a boundary's firing other than a Compensation start's, and a variable command, whose one write may
-resume every Conditional subscription and release every held occurrence together. -/
-def closureStarts (reading : Reading) (program : Program) : List (Element × List Visit) :=
-  let written := writeWakes program { all := true }
-  let command := ((written.head?.bind (anchorOf program)).map (·, written)).toList
-  command ++ program.elements.flatMap fun element =>
-    let eventSubProcess := ((element.scope?).bind fun (_, payload) => payload.kind.start?).isSome
-    let root := element.header.parent.isNone && element.incoming.isEmpty && !eventSubProcess &&
-      !element.isCompensationActivity
-    ((if root || eventSubProcess then
-        [if element.start?.isSome then startEntered program element else [Visit.enters element]] else []) ++
-      (if awaitsStimulus element then [[Visit.completes element]] else []) ++
-      ((((element.envelope?.map (·.boundaries)).getD []).filter (!reading.compensationStart ·.subscription)).map
-        fun boundary => [Visit.fires boundary])).map (element, ·)
-
 /-- The refusal of two subjects, `first` declared before `second`, when one trigger may meet their records completed
 in one closure, `precedes` needs their order (a Sequence Flow path or a data dependency either way), and that one
 completes after the other there and not the other way round is not what the structural order has. A walk the
@@ -123,9 +106,8 @@ def unorderedRecords (reading : Reading) (program : Program) : Option (String ×
   match program.options.branchSchedule with
   | .declarationDepthFirst => none
   | .orderInvariant =>
-    let walks := (closureStarts reading program).map fun (element, begun) =>
-      (element, checkedWalk reading program closureOrder begun)
-    match (walks.find? (!·.2.checked)).map (·.1) with
+    let walks := inputClosures reading program
+    match walks.findSome? fun (begun, closure) => if closure.checked then none else begun.head?.bind (anchorOf program) with
     | some element => some ("flow.concurrentInterference", element.header.id, [])
     | none =>
       let closures := walks.map (·.2.completed)
