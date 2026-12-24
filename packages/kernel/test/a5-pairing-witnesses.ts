@@ -1,6 +1,6 @@
 /**
  * The witnesses of admission's wake pairing (`pendingApart`): the A5 review's pairs, issue #211's and audit B1's, and of a
- * Conditional subscription opened beside a write or left unevaluated behind a job, and of a completion beside a removal, shared by the refusal tables (`admission-refusals-flow-fan-out.test.ts`,
+ * Conditional subscription opened beside a write or left unevaluated behind a job, of a completion beside a removal, and of two paths a contest starts, shared by the refusal tables (`admission-refusals-flow-fan-out.test.ts`,
  * `admission-refusals-flow-conditional-races.test.ts`) and the schedule oracle
  * (`packages/differential/test/schedule-oracle.test.ts`), which runs each under every order of its closures: a control
  * admission must admit and the oracle finds no race in, and a twin admission must refuse.
@@ -194,3 +194,18 @@ export const completedBesideRemoval = (record: Json | string, ended = false) => 
     ...(ended ? [start("QS", null, [], "Q"), end("KE", "none", "Q")] : [])],
   [flow("s", "S", "F"), flow("fv", "F", "V"), flow("fc", "F", "C"), flow("fq", "F", "Q"), flow("v", "V", "T"), flow("c", "C", "X"),
     flow("u", "U", "K"), ...(ended ? [flow("qs", "QS", "U"), flow("k", "K", "KE")] : [])])(program);
+
+/**
+ * The User Task `H` with the Conditional boundaries `N` and `M` on one name, interrupting as `interrupts` says, whose paths
+ * write `outcome`, `M`'s only when `writes`. Ranked first, a boundary that leaves `H` standing starts its path before the
+ * other one removes `H`, and both paths go on.
+ */
+export const contestedPaths = (interrupts: readonly [boolean, boolean], writes = true) => (program: Json): Json => {
+  const [first, firstInner] = writer("NW", "outcome", "first");
+  const [second, secondInner] = writes ? writer("MW", "outcome", "second") : [[activity("MW", userWork())], []];
+  return model([start("S"), activity("H", userWork(), { boundaries: [
+    boundary("N", whenPresent("flag"), { interrupting: interrupts[0] }), boundary("M", whenPresent("flag"), { interrupting: interrupts[1] }),
+  ] }), end("HE"), ...first, end("NE"), ...second, end("ME")],
+  [flow("f1", "S", "H"), flow("h", "H", "HE"), flow("n", "N", "NW"), flow("nw", "NW", "NE"), flow("m", "M", "MW"),
+    flow("mw", "MW", "ME"), ...firstInner, ...secondInner])(program);
+};

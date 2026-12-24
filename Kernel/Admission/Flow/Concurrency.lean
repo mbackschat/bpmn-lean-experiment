@@ -500,14 +500,25 @@ def escalationFanOut (reading : Reading) (program : Program) (element : Element)
       let own := continuation reading program element
       beside.findSome? fun visit => conflict reading program own (pathOf reading program visit (some element))
 
-/-- Whether two Conditional resumptions are one contest, whose order the input's ranking decides
-(`Kernel.Feature.Subscriptions.resolveContests`, CIB-LIM-0053): one's first visit removes the other's anchor or
-withdraws its boundary (`withdrawsHostBoundary`), or both are arms of one Event-Based Gateway. -/
+/-- Whether `second` fires nothing after `first`, whose first visit removes its anchor or withdraws its boundary
+(`withdrawsHostBoundary`). -/
+def prevents (reading : Reading) (program : Program) (first second : Visit) : Bool :=
+  ((firstWithdrawals reading program first).any fun withdrawal =>
+    (anchorOf program second).any (surelyRemoves program withdrawal ·.header.id)) || withdrawsHostBoundary reading program first second
+
+/-- Whether the paths of two Conditional resumptions never both go on, whichever the input ranks first
+(`Kernel.Feature.Subscriptions.resolveContests`, CIB-LIM-0053): `first` prevents `second`, and where `second` came before
+it, either `second` prevented `first` or `first` removes the level `second`'s path goes on in (`preempts`). A firing that
+leaves its host standing starts a path outside it, which goes on beside the one that then removes the host, so those two
+are a pair like any other. -/
+def excludes (reading : Reading) (program : Program) (first second : Visit) : Bool :=
+  prevents reading program first second &&
+    (prevents reading program second first || (anchorOf program second).any (preempts reading program first))
+
+/-- Whether two Conditional resumptions are one contest, of which one path alone goes on: one excludes the other
+(`excludes`), or both are arms of one Event-Based Gateway. -/
 def contested (reading : Reading) (program : Program) (left right : Visit) : Bool :=
-  let removes (first second : Visit) : Bool := (firstWithdrawals reading program first).any fun withdrawal =>
-    (anchorOf program second).any (surelyRemoves program withdrawal ·.header.id)
-  removes left right || removes right left ||
-    withdrawsHostBoundary reading program left right || withdrawsHostBoundary reading program right left ||
+  excludes reading program left right || excludes reading program right left ||
     (anchors program left).any fun id => (anchors program right).contains id &&
       (program.element? id).any (·.gateway?.any fun (_, payload) => (routing payload).waits)
 
@@ -545,7 +556,7 @@ run, its completion and what follows it in its Scope included, which ends only a
 opens against what begins there. A firing whose first visit removes every element the entry begins
 (`firstWithdrawals`), an interrupting boundary of the Scope or an interrupting Event Sub-Process start in it, is not held
 against the entry: that removal is a queued signal, which runs before any token the entry emits, as is an interrupting
-boundary of an element whose entry begins nothing. Two firings that are one contest (`contested`) are ordered by the input's ranking. Two firings anchored in distinct regions of a block stop
+boundary of an element whose entry begins nothing. Of two firings that are one contest (`contested`) one path alone goes on. Two firings anchored in distinct regions of a block stop
 at the join closing it (`joinBetween`, #163).
 
 A root start whose `asyncBefore` stands its job (`Program.standingStart?`, R-37) arms its level's Conditional starts when
@@ -698,7 +709,7 @@ without interrupting it is refused, since the loop's finish disarms it (`disarme
 outputs as it begins, so its entered children are held against them too. The Conditional resumptions `element` holds
 are held against every other one, whatever their reads: one write signal may write several names, a variable command's
 or a completion's outputs, and fire every Conditional reading any of them in one batch (#211); unless they are one
-contest (`contested`), whose order the input's ranking states, two anchored in distinct regions of a block stopping at
+contest (`contested`), of which one path alone goes on, two anchored in distinct regions of a block stopping at
 the join closing it (`joinBetween`, #163), and against themselves when open twice at once (`againstItself`); never two
 that cannot be pending together (`pendingApart`), which no write wakes both. Every walk arms every Conditional once its
 unit writes (`closureWalk`), so two writing units beside a writing Conditional path conflict: a conservative bound. The

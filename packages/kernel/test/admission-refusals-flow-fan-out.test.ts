@@ -19,7 +19,7 @@ import {
 } from "./admission-refusal-support.ts";
 import type { Json, Row } from "./admission-refusal-support.ts";
 import {
-  bodyBesideWriters, boundariesInLine, boundaryOfHeld, completedBesideRemoval, conditionalsInLine, disjointConditions, heldBeforeConditional,
+  bodyBesideWriters, boundariesInLine, boundaryOfHeld, completedBesideRemoval, conditionalsInLine, contestedPaths, disjointConditions, heldBeforeConditional,
   loopItemRedeclared, unevaluatedHandler, whenPresent,
 } from "./a5-pairing-witnesses.ts";
 
@@ -838,6 +838,26 @@ test("flow fan-out: two interrupting Conditional boundaries of one host are one 
   [flow("f1", "S", "H"), flow("h", "H", "HE"), flow("n", "N", "NW"), flow("nw", "NW", "NE"), flow("m", "M", "MW"),
     flow("mw", "MW", "ME"), ...firstInner, ...secondInner]);
   assert.equal(refusalOf(contest(base())), null);
+});
+
+test("flow fan-out: a contest frees two Conditional firings only where their paths cannot both go on", () => {
+  const contest = (interrupts: readonly [boolean, boolean], writes = true): string | null => refusalOf(contestedPaths(interrupts, writes)(base()));
+  for (const interrupts of [[false, true], [true, false]] as const) {
+    assert.equal(contest(interrupts), "flow.concurrentWrite");
+    assert.equal(contest(interrupts, false), null);
+  }
+  assert.equal(contest([true, true]), null);
+});
+
+test("flow fan-out: a contest's paths are held against each other to where they wait, not at their first units", () => {
+  // `B1`'s path throws the Signal that `U`, inside the Sub-Process `B2`'s path enters, waits for on a boundary.
+  const shape = (interrupts: boolean): string | null => refusalOf(model([start("S"), activity("T", userWork(), { boundaries: [
+    boundary("B1", whenPresent("flag")), boundary("B2", whenPresent("flag"), { interrupting: interrupts }),
+  ] }), end("E"), throwing("Y", signalThrow), scope("P", "embedded"),
+  activity("U", userWork(), { boundaries: [boundary("N", signal())] }, "P"), end("PE")],
+  [flow("f1", "S", "T"), flow("t", "T", "E"), flow("b1", "B1", "Y"), flow("b2", "B2", "P"), flow("p", "P", "PE")])(base()));
+  assert.equal(shape(false), "flow.concurrentInterference");
+  assert.equal(shape(true), null);
 });
 
 test("flow fan-out: compensation handlers whose subjects a Sequence Flow orders do not begin together", () => {

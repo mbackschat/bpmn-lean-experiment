@@ -23,7 +23,7 @@
  * or an admission, never proves one. Commands adapt to the model (`commandsFor`): start variants, each open User Task's
  * completion, `setVariables` of every name the model reads and of each alone, aimed at the first open wait, a Signal
  * broadcast to each open Signal subscription, `removeVariables` of the read names as `setVariables` writes them, and the
- * run of each standing job, to a bounded depth; each value is the literal an equality condition on its name compares with, so a condition that a
+ * run of each standing job, to a bounded depth, each under every ranking where it raises a contest of Conditional items (`tries`); each value is the literal an equality condition on its name compares with, so a condition that a
  * modeled writer's value makes false and the command's makes true separates the orders that write last, which a
  * presence condition (`isPresent`) never does, and a removal lets a later write land where a deleted name's declaration
  * stands (audit B1).
@@ -290,14 +290,49 @@ function defaultStep(program: Program, state: State | null, stimulus: Stimulus, 
   return outcome.ok ? outcome.value : null;
 }
 
+/** The refusals of a contest the input's ranking leaves undecided (CIB-LIM-0053). */
+const undecided: readonly string[] = ["conditions-simultaneous", "gateway-arms-simultaneous"];
+
+/** The elements of `json` that open a Conditional subscription: a catch Event's, a start Event's and a boundary's. */
+function conditionalsOf(json: Json): string[] {
+  return subscriptionsOf(json).filter(([, subscription]) => (subscription?.trigger as Json | undefined)?.condition !== undefined).map(([id]) => id);
+}
+
+/** Every order of `ids` up to three of them; of more, each ordered pair before the rest. */
+function rankings(ids: readonly string[]): string[][] {
+  if (ids.length < 2) return [[...ids]];
+  return ids.flatMap((id) => {
+    const rest = ids.filter((other) => other !== id);
+    return ids.length <= 3 ? rankings(rest).map((order) => [id, ...order]) : rest.map((second) => [id, second, ...rest.filter((other) => other !== second)]);
+  });
+}
+
+/**
+ * `stimulus` with the state the kernel's own order commits after it; where that order refuses it for a contest it does
+ * not rank, each ranking under which it commits instead, or itself where there is none.
+ */
+function tries(program: Program, json: Json, state: State | null, stimulus: Stimulus, index: number): Array<readonly [Stimulus, State | null]> {
+  const outcome = runStepScheduled(program, state, ...inputOf(stimulus, index), { tag: ScheduleTag.Default });
+  if (outcome.ok) return [[stimulus, outcome.value]];
+  const { failure } = outcome;
+  const code = failure.tag === HaltTag.Located ? failure.failure.code : failure.tag === HaltTag.Request ? null : failure.code;
+  if (code === null || !undecided.includes(code)) return [[stimulus, null]];
+  const ranked = rankings(conditionalsOf(json)).flatMap((order): Array<readonly [Stimulus, State]> => {
+    const choosing: Stimulus = { ...stimulus, conditionChoices: order.map((elementId) => ({ elementId })) };
+    const after = defaultStep(program, state, choosing, index);
+    return after === null ? [] : [[choosing, after]];
+  });
+  return ranked.length === 0 ? [[stimulus, null]] : ranked;
+}
+
 /** The start variants: no variables, every read name, and each read name alone. */
 export function startsFor(vocabulary: Vocabulary): Stimulus[] {
   return [[], ...nameSets(vocabulary.reads)].map((names) => ({ kind: "start", instanceId: "I", variables: bindings(vocabulary, names) }));
 }
 
-/** The wire Signal trigger `elementId`'s subscription waits for, a catch Event's, a start Event's or a boundary's, else `null`. */
-function signalTriggerOf(json: Json, elementId: string): Json | null {
-  const subscriptions = ((json.elements as Json[] | undefined) ?? []).flatMap((element) => {
+/** The wire subscription of each element of `json`, a catch Event's or a start Event's, and of each boundary, else `null`. */
+function subscriptionsOf(json: Json): Array<readonly [string, Json | null]> {
+  return ((json.elements as Json[] | undefined) ?? []).flatMap((element) => {
     const body = Object.values(element)[0] as Json;
     const payload = body.payload as Json;
     const own = (((payload.role as Json | undefined)?.catch as Json | undefined)?.subscription ?? payload.subscription) as Json | null | undefined;
@@ -305,7 +340,11 @@ function signalTriggerOf(json: Json, elementId: string): Json | null {
       .map((entry) => [entry.id as string, entry.subscription as Json] as const);
     return [[(body.header as Json).id as string, own ?? null] as const, ...attached];
   });
-  const subscription = subscriptions.find(([id]) => id === elementId)?.[1];
+}
+
+/** The wire Signal trigger `elementId`'s subscription waits for, else `null`. */
+function signalTriggerOf(json: Json, elementId: string): Json | null {
+  const subscription = subscriptionsOf(json).find(([id]) => id === elementId)?.[1];
   const ref = ((((subscription?.trigger as Json | undefined)?.signal as Json | undefined)?.payload as Json | undefined)?.signalRef) as Json | undefined;
   if (ref === undefined) return null;
   return { kind: "signal", signalRef: { id: ref.localName, ...(ref.namespace === null ? {} : { namespace: ref.namespace }) } };
@@ -326,15 +365,15 @@ export function commandsFor(program: Program, json: Json, vocabulary: Vocabulary
   if (view.status !== "running") return [];
   const out: Array<readonly [Stimulus, State | null]> = [];
   const tried = (command: Stimulus): boolean => {
-    const next = defaultStep(program, state, command, length);
-    if (next !== null) out.push([command, next]);
-    return next !== null;
+    const committed = tries(program, json, state, command, length).filter(([, next]) => next !== null);
+    out.push(...committed);
+    return committed.length > 0;
   };
   for (const wait of view.openWaits) {
     if (wait.userTask === undefined) continue;
     // A bare completion stays even where the kernel's own order fails it, since another order may commit it.
     const complete: Stimulus = { kind: "command", occurrence: wait.id, action: { kind: "completeUserTask", values: [] } };
-    out.push([complete, defaultStep(program, state, complete, length)]);
+    out.push(...tries(program, json, state, complete, length));
     if (vocabulary.reads.length > 0) {
       tried({ kind: "command", occurrence: wait.id, action: { kind: "completeUserTask", values: bindings(vocabulary, vocabulary.reads) } });
     }
@@ -402,7 +441,8 @@ export function checkModel(json: Json, bounds: Bounds, scripted: readonly (reado
   };
   for (const sequence of scripted) if (!visit(sequence)) return { tier, sequences, orders, truncated, racing };
   // Each sequence carries the state the kernel's own order commits after it, which its commands extend.
-  let frontier: Array<readonly [Stimulus[], State | null]> = startsFor(vocabulary).map((start) => [[start], defaultStep(program, null, start, 0)]);
+  let frontier: Array<readonly [Stimulus[], State | null]> = startsFor(vocabulary)
+    .flatMap((start) => tries(program, json, null, start, 0)).map(([start, state]) => [[start], state]);
   for (let level = 0; level <= bounds.depth && frontier.length > 0; level += 1) {
     const next: Array<readonly [Stimulus[], State | null]> = [];
     for (const [sequence, state] of frontier) {
@@ -416,18 +456,24 @@ export function checkModel(json: Json, bounds: Bounds, scripted: readonly (reado
   return { tier, sequences, orders, truncated, racing };
 }
 
-/** A command sequence in one line: `start(a,b) ; set(a)@C ; completeUserTask(U with a) ; broadcast(K) ; remove(a)@C ; job(T)`. */
-export function describe(sequence: readonly Stimulus[]): string {
+/** One input of a sequence, without its ranking (`describe`). */
+function described(stimulus: Stimulus): string {
   const names = (values: unknown): string => ((values as Json[] | undefined) ?? []).map((entry) => entry.name as string).join(",");
+  if (stimulus.kind === "start") return `start(${names(stimulus.variables)})`;
+  if (stimulus.kind === "deliver") return `${stimulus.broadcast === true ? "broadcast" : "deliver"}(${(stimulus.occurrence as Json).elementId as string})`;
+  const at = (stimulus.occurrence as Json).elementId as string;
+  if (stimulus.kind === "timerFire") return `job(${at})`;
+  const action = stimulus.action as Json;
+  if (action.kind === "setVariables") return `set(${names(action.values)})@${at}`;
+  if (action.kind === "removeVariables") return `remove(${((action.names as string[] | undefined) ?? []).join(",")})@${at}`;
+  const values = names(action.values);
+  return `${String(action.kind)}(${at}${values === "" ? "" : ` with ${values}`})`;
+}
+
+/** A command sequence in one line: `start(a,b) ranking B1,B2 ; set(a)@C ; completeUserTask(U with a) ; broadcast(K) ; remove(a)@C ; job(T)`. */
+export function describe(sequence: readonly Stimulus[]): string {
   return sequence.map((stimulus) => {
-    if (stimulus.kind === "start") return `start(${names(stimulus.variables)})`;
-    if (stimulus.kind === "deliver") return `${stimulus.broadcast === true ? "broadcast" : "deliver"}(${(stimulus.occurrence as Json).elementId as string})`;
-    const at = (stimulus.occurrence as Json).elementId as string;
-    if (stimulus.kind === "timerFire") return `job(${at})`;
-    const action = stimulus.action as Json;
-    if (action.kind === "setVariables") return `set(${names(action.values)})@${at}`;
-    if (action.kind === "removeVariables") return `remove(${((action.names as string[] | undefined) ?? []).join(",")})@${at}`;
-    const values = names(action.values);
-    return `${String(action.kind)}(${at}${values === "" ? "" : ` with ${values}`})`;
+    const order = ((stimulus.conditionChoices as Json[] | undefined) ?? []).map((choice) => choice.elementId as string);
+    return `${described(stimulus)}${order.length === 0 ? "" : ` ranking ${order.join(",")}`}`;
   }).join(" ; ");
 }

@@ -215,9 +215,12 @@ test("a write making true a boundary of its Sub-Process and that Sub-Process's i
   assert.deepEqual(waiting(run(program, [begin(), complete("I", levelOf(9), ranked("C", "HS"))])), ["CT", "HU"]);
 });
 
-test("under orderInvariant that contest's boundary path resuming the handler's catch is ranked, not refused", () => {
+test("under orderInvariant that contest is refused where the boundary's path resumes the handler's catch, not where the paths are apart", () => {
+  // Ranked first, the boundary's path runs on beside the handler, whose catch opens before or after that path's throw.
   const present: Json = { condition: { payload: { condition: { simpleBoolean: { body: { isPresent: { name: "level" } } } }, variableName: null, variableEvents: [] } } };
-  assert.equal(refusal(region([{ ...leveled, trigger: present }], present, { resumes: true }), standards), null);
+  assert.equal(refusal(region([{ ...leveled, trigger: present }], present, { resumes: true }), standards), "flow.concurrentInterference");
+  assert.equal(refusal(region([{ ...leveled, trigger: present }], present), standards), null);
+  assert.equal(refusal(region([{ ...leveled, trigger: present, interrupting: true }], present, { resumes: true }), standards), null);
 });
 
 test("Timers due together are separate inputs: the start that fires first withdraws the other's boundary", () => {

@@ -29,9 +29,9 @@ open Kernel.Admission.Flow (Closure Reading ancestors awaitsStimulus callers cal
   checkedWalk closureWalk handler handlersEnded mayRemove onwardVisits opened originsOf reaches routing runsThrough)
 open Kernel.Admission.Flow.Concurrency (againstHolders againstItself anchorOf armedOn armingFanOut arrivesTwice handlesOnce heldAgain
   atOrAround branchesAgainst closedAt compensationFanOut concurrentBranches concurrentLevel conflict contested
-  continuation disarmedByFinish enclosingAcross encompasses escalationFanOut fanOutConflict firstWithdrawals heldBeside heldTwice
+  continuation disarmedByFinish enclosingAcross encompasses escalationFanOut excludes fanOutConflict firstWithdrawals heldBeside heldTwice
   holders holdsAlone holdsWriter implicitFanOut inclusiveJoin instanceClosure joinBetween levelOnce meetsSibling
-  offeredBeside openTwice pairConflict pendingApart placeOf preempts recordsOnce rejoinFanOut resumption runsOnce
+  offeredBeside openTwice pairConflict pendingApart placeOf preempts prevents recordsOnce rejoinFanOut resumption runsOnce
   runsTwice sharedBy signalFanOut solitary startedBy surelyHeard takenBy withdrawsHostBoundary writeFanOut)
 open Kernel.Admission.Flow.Level (entryBlock)
 
@@ -1181,31 +1181,39 @@ theorem itself_free {reading : Reading} {program : Program} (ground : Grounded r
 
 /-! ## Two wakes pending together -/
 
+theorem prevents_sound {reading : Reading} {program : Program} (ground : Grounded reading program) {first second : Laws.Flow.Visit}
+    (seated : Seated program second) (holds : prevents reading program (ofLaw first) (ofLaw second) = true) :
+    Laws.Flow.Prevents program first second := by
+  unfold Kernel.Admission.Flow.Concurrency.prevents at holds
+  rcases Bool.or_eq_true_iff.mp holds with taken | withdraws
+  · obtain ⟨withdrawal, listed, holds⟩ := List.any_eq_true.mp taken
+    obtain ⟨anchor, found, holds⟩ := (Option.any_eq_true _ _).mp holds
+    obtain ⟨withdraws, removed⟩ := firstRemoves_sound ground listed holds
+    exact .inl ⟨_, anchor, withdraws, (anchorOf_anchor seated found).1, removed⟩
+  · exact .inr (withdrawsHostBoundary_sound ground withdraws)
+
+theorem excludes_sound {reading : Reading} {program : Program} (ground : Grounded reading program) {first second : Laws.Flow.Visit}
+    (seated : Seated program first) (seated' : Seated program second) (holds : excludes reading program (ofLaw first) (ofLaw second) = true) :
+    Laws.Flow.Excludes program first second := by
+  unfold Kernel.Admission.Flow.Concurrency.excludes at holds
+  obtain ⟨one, ends⟩ := Bool.and_eq_true_iff.mp holds
+  refine ⟨prevents_sound ground seated' one, (Bool.or_eq_true_iff.mp ends).imp (prevents_sound ground seated) fun removed => ?_⟩
+  obtain ⟨anchor, found, removed⟩ := (Option.any_eq_true _ _).mp removed
+  exact ⟨anchor, (anchorOf_anchor seated' found).1, preempts_sound ground removed⟩
+
 theorem contested_sound {reading : Reading} {program : Program} (ground : Grounded reading program)
     {visit other : Laws.Flow.Visit} (seated : Seated program visit) (seated' : Seated program other)
     (contest : contested reading program (ofLaw visit) (ofLaw other) = true) : Laws.Flow.Contested program visit other := by
-  have removes : ∀ {first second : Laws.Flow.Visit}, Seated program second →
-      ((firstWithdrawals reading program (ofLaw first)).any fun withdrawal => (anchorOf program (ofLaw second)).any
-        (Kernel.Admission.Flow.surelyRemoves program withdrawal ·.header.id)) = true →
-      ∃ region anchor, Laws.Flow.FirstWithdrawal program first region ∧ Laws.Flow.AnchorOf program second anchor ∧
-        Laws.Flow.Removes program region anchor.header.id := by
-    intro first second seated taken
-    obtain ⟨withdrawal, listed, holds⟩ := List.any_eq_true.mp taken
-    obtain ⟨anchor, found, holds⟩ := (Option.any_eq_true _ _).mp holds
-    obtain ⟨withdraws, removed⟩ := firstRemoves_sound ground listed holds
-    exact ⟨_, anchor, withdraws, (anchorOf_anchor seated found).1, removed⟩
   unfold Kernel.Admission.Flow.Concurrency.contested at contest
   simp only [Bool.or_eq_true] at contest
-  rcases contest with (((first | second) | third) | fourth) | gateway
-  · exact .inl (removes seated' first)
-  · exact .inr (.inl (removes seated second))
-  · exact .inr (.inr (.inl (withdrawsHostBoundary_sound ground third)))
-  · exact .inr (.inr (.inr (.inl (withdrawsHostBoundary_sound ground fourth))))
+  rcases contest with (first | second) | gateway
+  · exact .inl (excludes_sound ground seated seated' first)
+  · exact .inr (.inl (excludes_sound ground seated' seated second))
   · obtain ⟨id, one, holds⟩ := List.any_eq_true.mp gateway
     obtain ⟨two, waits⟩ := Bool.and_eq_true_iff.mp holds
     obtain ⟨element, located, waits⟩ := (Option.any_eq_true _ _).mp waits
-    exact .inr (.inr (.inr (.inr ⟨id, element, anchors_of one, anchors_of (List.contains_iff_mem.mp two), located,
-      waits_of_routing waits⟩)))
+    exact .inr (.inr ⟨id, element, anchors_of one, anchors_of (List.contains_iff_mem.mp two), located,
+      waits_of_routing waits⟩)
 
 theorem loopless_sound {element : Element}
     (loopless : (!(((element.envelope?).bind (·.multiInstance)).isSome && Kernel.Admission.Flow.holdsInput element)) = true) :
@@ -1285,12 +1293,10 @@ theorem closedRelease_sound {reading : Reading} {program : Program} (ground : Gr
 
 theorem contested_symm {program : Program} {visit other : Laws.Flow.Visit} (contest : Laws.Flow.Contested program visit other) :
     Laws.Flow.Contested program other visit := by
-  rcases contest with one | two | three | four | ⟨id, gateway, left, ⟨right, rest⟩⟩
+  rcases contest with one | two | ⟨id, gateway, left, ⟨right, rest⟩⟩
   · exact .inr (.inl one)
   · exact .inl two
-  · exact .inr (.inr (.inr (.inl three)))
-  · exact .inr (.inr (.inl four))
-  · exact .inr (.inr (.inr (.inr ⟨id, gateway, right, left, rest⟩)))
+  · exact .inr (.inr ⟨id, gateway, right, left, rest⟩)
 
 /-! ## The split -/
 

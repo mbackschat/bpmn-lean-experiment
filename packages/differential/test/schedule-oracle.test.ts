@@ -9,7 +9,7 @@
  * after a join" and "held body release" must not explain; one row pins the failures the order still chooses between; a seeded row shows
  * the gate fails F7, the loop-item under-refusal of the uncorrected A5 design; and a fixed seed's generated shapes must
  * hold no admitted race, those that end a compensating Event Sub-Process beside its handlers, those that open a
- * Conditional subscription beside a write of the name it reads and those with a standing job included, nor must the joins
+ * Conditional subscription beside a write of the name it reads, those whose handlers contest one input and those with a standing job included, nor must the joins
  * of one round commit two results when the order they fire in is drawn (DC16).
  * The hosted job (`schedule-oracle.hosted-test.ts`) rotates seeds and runs the scenario corpus.
  */
@@ -22,7 +22,7 @@ import {
   text as literalText, throwing, userWork, variable, wired, withOptions, writer,
 } from "../../kernel/test/admission-refusal-support.ts";
 import {
-  bodyBesideWriters, boundariesInLine, boundaryOfHeld, completedBesideRemoval, conditionalsInLine, disjointConditions, heldBeforeConditional, hostsBesideWriter, loopItemRedeclared, openedBesideWriter,
+  bodyBesideWriters, boundariesInLine, boundaryOfHeld, completedBesideRemoval, conditionalsInLine, contestedPaths, disjointConditions, heldBeforeConditional, hostsBesideWriter, loopItemRedeclared, openedBesideWriter,
   unevaluatedHandler, whenPresent,
 } from "../../kernel/test/a5-pairing-witnesses.ts";
 import { arrivalBesideRound, jobReachesJoin, writeBesideCondition } from "../../kernel/test/join-round-witnesses.ts";
@@ -30,7 +30,7 @@ import type { Program } from "@bpmn-lean/kernel";
 import { FailureTag, HaltTag } from "../../kernel/test/lean-paired.ts";
 import { Action, admissionOf, checkedCodes, classify, type Classified } from "./schedule-oracle-gate.ts";
 import { checkModel, commandsFor, declaringAll, everyOrder, outcomeUnder, programOf, RaceTier, type Bounds, type ModelVerdict, type Stimulus, vocabularyOf } from "./schedule-oracle.ts";
-import { openedBounds, openedShapes, roundShapes, shapes, standingShapes, undoneShapes, type Shape } from "./schedule-oracle-shapes.ts";
+import { contestedShapes, openedBounds, openedShapes, roundShapes, shapes, standingShapes, undoneShapes, type Shape } from "./schedule-oracle-shapes.ts";
 
 type Json = Record<string, unknown>;
 type Model = (program: Json) => Json;
@@ -166,6 +166,21 @@ test("schedule oracle: a Sub-Process one broadcast completes beside a Terminate 
   assert.equal(refused.verdict.tier, RaceTier.Data);
   assert.equal(refused.code, "flow.concurrentInterference");
   assert.equal(refused.classified.action, Action.Agree);
+});
+
+test("schedule oracle: the paths two contested boundaries start: admission refuses them where one goes on beside the other, and a ranking reaches their race", () => {
+  for (const control of [contestedPaths([true, true]), contestedPaths([false, true], false)]) {
+    const admitted = judged(declared(control), fixedBounds);
+    assert.equal(admitted.code, null);
+    assert.equal(admitted.verdict.tier, RaceTier.None, admitted.verdict.racing ?? "");
+  }
+  for (const interrupts of [[false, true], [true, false]] as const) {
+    const refused = judged(declared(contestedPaths(interrupts)), fixedBounds);
+    assert.equal(refused.verdict.tier, RaceTier.Data);
+    assert.match(refused.verdict.racing ?? "", interrupts[0] ? / ranking M,N/ : / ranking N,M/);
+    assert.equal(refused.code, "flow.concurrentWrite");
+    assert.equal(refused.classified.action, Action.Agree);
+  }
 });
 
 /**
@@ -521,6 +536,14 @@ const openedCount = 16;
 
 test(`schedule oracle: ${String(openedCount)} shapes of seed ${String(openedSeed)} that open a Conditional beside a write hold no admitted race`, (t) => {
   holdNoAdmittedRace(t, openedShapes(openedSeed, openedCount), openedCount / 2, ["flow.concurrentWrite"], openedBounds);
+});
+
+/** The fast lane's shapes whose handlers contest one input: a fixed seed, so a failure replays, of which it draws races admission let through until it compared the paths of a contest that both go on (2026-12-24). */
+const contestedSeed = 1;
+const contestedCount = 60;
+
+test(`schedule oracle: ${String(contestedCount)} shapes of seed ${String(contestedSeed)} whose handlers contest one input hold no admitted race`, (t) => {
+  holdNoAdmittedRace(t, contestedShapes(contestedSeed, contestedCount), contestedCount / 2, checkedCodes, openedBounds);
 });
 
 /**

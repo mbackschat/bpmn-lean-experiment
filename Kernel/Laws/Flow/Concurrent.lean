@@ -123,15 +123,24 @@ def WithdrawsBoundary (program : Program) : Visit → Visit → Prop
       (host.envelope?).bind (·.multiInstance) = none
   | _, _ => False
 
-/-- Two Conditional resumptions are one contest, whose order the input's ranking states (CIB-LIM-0053): one's first
-visit removes the other's anchor or withdraws its boundary (`WithdrawsBoundary`), or both are arms of one Event-Based
-Gateway. -/
+/-- `second` fires nothing after `first`, whose first visit removes its anchor or withdraws its boundary
+(`WithdrawsBoundary`). -/
+def Prevents (program : Program) (first second : Visit) : Prop :=
+  (∃ region anchor, FirstWithdrawal program first region ∧ AnchorOf program second anchor ∧
+    Removes program region anchor.header.id) ∨ WithdrawsBoundary program first second
+
+/-- The paths of two Conditional resumptions never both go on, whichever the input ranks first (CIB-LIM-0053): `first`
+prevents `second`, and where `second` came before it, either `second` prevented `first` or `first` removes the level
+`second`'s path goes on in (`Preempts`). A firing that leaves its host standing starts a path outside it, which goes on
+beside the one that then removes the host. -/
+def Excludes (program : Program) (first second : Visit) : Prop :=
+  Prevents program first second ∧
+    (Prevents program second first ∨ ∃ anchor, AnchorOf program second anchor ∧ Preempts program first anchor)
+
+/-- Two Conditional resumptions are one contest, of which one path alone goes on: one excludes the other (`Excludes`), or
+both are arms of one Event-Based Gateway. -/
 def Contested (program : Program) (left right : Visit) : Prop :=
-  (∃ region anchor, FirstWithdrawal program left region ∧ AnchorOf program right anchor ∧
-    Removes program region anchor.header.id) ∨
-  (∃ region anchor, FirstWithdrawal program right region ∧ AnchorOf program left anchor ∧
-    Removes program region anchor.header.id) ∨
-  WithdrawsBoundary program left right ∨ WithdrawsBoundary program right left ∨
+  Excludes program left right ∨ Excludes program right left ∨
   ∃ id gateway, Anchors program left id ∧ Anchors program right id ∧ program.element? id = some gateway ∧
     WaitsGateway gateway
 
@@ -1090,10 +1099,10 @@ theorem withdrawn_boundary_not_apart {program : Program} {thrower started host :
 theorem fires_withdraws_nothing {program : Program} {boundary : Boundary} {other : Visit} :
     ¬ WithdrawsBoundary program (.fires boundary) other := fun withdraws => by cases other <;> exact withdraws
 
-/-- Withdrawal makes two Conditional resumptions one contest, which the input ranks rather than `Together` holds. -/
-theorem withdrawn_contested {program : Program} {left right : Visit} (withdraws : WithdrawsBoundary program left right) :
+/-- Two Conditional resumptions of which each prevents the other are one contest, which `Together` does not hold. -/
+theorem prevented_contested {program : Program} {left right : Visit} (one : Prevents program left right) (other : Prevents program right left) :
     Contested program left right ∧ ¬ Together program left right :=
-  ⟨.inr (.inr (.inl withdraws)), fun together => together.2 (.inr (.inr (.inl withdraws)))⟩
+  ⟨.inl ⟨one, .inl other⟩, fun together => together.2 (.inl ⟨one, .inl other⟩)⟩
 
 theorem shared_handler_not_apart {program : Program} {thrower handler : Element} {first second : ElementId}
     (member : thrower ∈ program.elements) (compensates : Compensates program thrower) (handles : HandlersOf program thrower handler)

@@ -475,7 +475,7 @@ function undoneShape(pick: (options: number, round: number) => number): Shape {
   };
 }
 
-/** The bounds of one `openedShapes` or `standingShapes` model: its closures have thousands of orders, and a race shows within the first 120. */
+/** The bounds of one `openedShapes`, `contestedShapes` or `standingShapes` model: its closures have thousands of orders, and a race shows within the first 120. */
 export const openedBounds: Bounds = { depth: 2, cap: 120, total: 360 };
 
 /**
@@ -534,6 +534,79 @@ function openedShape(pick: (options: number, round: number) => number): Shape {
     json: wired(withOptions(program, { branchSchedule: "orderInvariant" })), nodes: elements.length,
     tag: `opened ${behind ? "U->" : ""}W(${writes})${entries[0] === "pw" ? " first" : ""} || ${[`H twice{U(${opened})->V}`, `MI{U(${opened})->V}`,
       `H twice{C(${reads}${equals ? "=" : "?"})->V}`, `U1, U2(${opened})->V`][kind]!}`,
+  };
+}
+
+/**
+ * `count` distinct models of `seed` whose host holds two or three Conditional handlers one input may make true together, a
+ * contest its ranking decides, which `shapes` never draws, as it gives a host one handler. The host `H`, behind the User
+ * Task `A` at times, is a User Task with boundaries or a Sub-Process around the User Task `U` with boundaries and Event
+ * Sub-Processes, each interrupting or not. A handler's path writes a name, throws the Signal, waits for it, enters a
+ * Sub-Process whose User Task waits for it on a boundary, waits at a User Task, ends its level or does nothing, so the
+ * paths of two firings that both go on may meet.
+ */
+export function contestedShapes(seed: number, count: number, attempts = count * 20): Shape[] {
+  const seen = new Set<string>();
+  const found: Shape[] = [];
+  for (let drawn = 0; drawn < attempts && found.length < count; drawn += 1) {
+    const shape = contestedShape(seededPick(seed * 65_537 + drawn));
+    if (seen.has(shape.tag)) continue;
+    seen.add(shape.tag);
+    found.push(shape);
+  }
+  return found;
+}
+
+function contestedShape(pick: (options: number, round: number) => number): Shape {
+  const rand = (options: number): number => pick(options, 0);
+  const elements: Json[] = [start("S"), end("E")];
+  const flows: Json[] = [flow("h", "H", "E")];
+  const lead = (source: string, target: string): void => { flows.push(flow(`${source}_${target}`, source, target)); };
+  const behind = rand(2) === 0;
+  if (behind) { elements.push(activity("A", userWork())); lead("S", "A"); lead("A", "H"); } else lead("S", "H");
+  /** What follows `from` in the level `around`. */
+  const path = (from: string, around: string | null): string => {
+    const next = `${from}t`;
+    const done = `${from}e`;
+    const kind = rand(7);
+    if (kind === 5) { elements.push(end(done, terminateThrow, around)); lead(from, done); return "Term"; }
+    elements.push(end(done, "none", around));
+    if (kind === 6) { lead(from, done); return "-"; }
+    const name = ["a", "o"][rand(2)]!;
+    if (kind === 0) { const [parts, inner] = writer(next, name, next, around); elements.push(...parts); flows.push(...inner); }
+    if (kind === 1) elements.push(throwing(next, signalThrow, around));
+    if (kind === 2) elements.push(catchEvent(next, signal(), [], around));
+    if (kind === 3) elements.push(activity(next, userWork(), {}, around));
+    if (kind === 4) {
+      elements.push(scope(next, "embedded", {}, {}, around), start(`${next}s`, null, [], next), end(`${next}e`, "none", next),
+        activity(`${next}u`, userWork(), { boundaries: [boundary(`${next}b`, signal())] }, next));
+      lead(`${next}s`, `${next}u`); lead(`${next}u`, `${next}e`);
+    }
+    lead(from, next); lead(next, done);
+    return [`W(${name})`, "throw", "catch", "U", "Sub{U(int Signal)}"][kind]!;
+  };
+  const scoped = rand(2) === 0;
+  const handlers = Array.from({ length: 2 + (rand(3) === 0 ? 1 : 0) }, (_, index) => {
+    const inside = scoped && rand(2) === 0;
+    return { id: `${inside ? "K" : "B"}${String(index + 1)}`, inside, interrupting: rand(2) === 0, reads: rand(4) === 0 ? "b" : "a" };
+  });
+  const attached: Json = { boundaries: handlers.filter(({ inside }) => !inside)
+    .map(({ id, interrupting, reads }) => boundary(id, conditionOn(reads, false), { interrupting })) };
+  if (scoped) {
+    elements.push(scope("H", "embedded", {}, attached), start("Hs", null, [], "H"), activity("U", userWork(), {}, "H"), end("He", "none", "H"));
+    lead("Hs", "U"); lead("U", "He");
+  } else elements.push(activity("H", userWork(), attached));
+  const told = handlers.map(({ id, inside, interrupting, reads }) => {
+    if (inside) {
+      const trigger = conditionOn(reads, false);
+      elements.push(scope(id, eventSubProcess(trigger, interrupting), {}, { incoming: [], outgoing: [] }, "H"), start(`${id}s`, trigger, [], id));
+    }
+    return `${inside ? "Event" : "boundary"} ${interrupting ? "int" : "nonint"} ${reads}->${path(inside ? `${id}s` : id, inside ? id : null)}`;
+  });
+  const program = declaringAll({ ...base(), elements, flows });
+  return {
+    json: wired(withOptions(program, { branchSchedule: "orderInvariant", abnormalScopeEnd: "completesNormally", interruptedScopeEnd: "completed" })), nodes: elements.length,
+    tag: `contested ${behind ? "U->" : ""}${scoped ? "Sub" : "U"}(${told.join(", ")})`,
   };
 }
 
