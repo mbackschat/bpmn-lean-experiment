@@ -7,19 +7,19 @@ What the port changed:
 - `EqualIndex` no longer derives `Compact` from `WellFormed`. That the indexes keep no zero count and no empty entry is a premise where two orders are joined; it is a property of the index operations (`EqualCompact`) and needs no field in the state's invariant.
 - `EqualSettled` drops `tokenUnit_formed`, which read the step relation's old form. Only the unit kinds' modules use it, which are not ported.
 
-Compile in this order from the checkout's root, each with `LEAN_PATH=<folder> ./scripts/lake.sh env lean -o <folder>/<Module>.olean -i <folder>/<Module>.ilean spikes/k5b-footprint/<Module>.lean`: Extra, EqualLocal, EqualBound, EqualPair, EqualHook, EqualRead, EqualClimb, EqualScan, EqualIndex, EqualUnit, EqualNames, EqualWrite, EqualAt, Offer, EqualBegin, EqualTask, EqualWriter, EqualReader, EqualApart, EqualCompact, EqualSettled, EqualInside, EqualClear, Contests, Offered, EqualEffect, Waking, Queues, Writes, Evaluates, Silent, Leaves, Opens, Hung, Priced, Hosted, Jobs, Caught, Own, Begins, Leads, Enters, Disarms, Scoped, Interrupts, Started, Completed, Raised, Thrown, Works, Calls. The accuracy half in `spikes/k5b-resume` compiles first; `Contests` and what follows import it.
+Compile in this order from the checkout's root, each with `LEAN_PATH=<folder> ./scripts/lake.sh env lean -o <folder>/<Module>.olean -i <folder>/<Module>.ilean spikes/k5b-footprint/<Module>.lean`: Extra, EqualLocal, EqualBound, EqualPair, EqualHook, EqualRead, EqualClimb, EqualScan, EqualIndex, EqualUnit, EqualNames, EqualWrite, EqualAt, Offer, EqualBegin, EqualTask, EqualWriter, EqualReader, EqualApart, EqualCompact, EqualSettled, EqualInside, EqualClear, Contests, Offered, EqualEffect, Waking, Queues, Writes, Evaluates, Silent, Leaves, Opens, Hung, Priced, Hosted, Jobs, Caught, Own, Begins, Leads, Enters, Disarms, Scoped, Interrupts, Started, Completed, Raised, Thrown, Works, Calls, Returns, Loops. The accuracy half in `spikes/k5b-resume` compiles first; `Contests` and what follows import it.
 
 ## Which hooks have their footprint proved (2026-12-24)
 
 Each has one theorem named `<hook>_held` or alike: what the hook reads and writes and that it fails alike (`Runs`), that an effect tells all of it (`Told`), and that Flow's account covers the effect (`Bridge.Sound`).
 
-- **Proved:** `written`, `completeScope`, `arriveStart`, `arriveLink`, `behaveSubProcess`, `writeOutputs`, `evaluateTaken`, `evaluateBegun`, `listen`, `take`, `cancelled`, `processListen`, `select`, `arriveGateway` (all but a join's parking), `outflow`, `openBegun`, `standBefore`, `openCatch`, `behaveCatch`, `enterEvent`, `enterActivity`, `leave`, `enterSubProcess` (`Scoped` for a token's begin, `Started` for a start's), `completed` (`Completed`), `raise` (`Raised`), `arriveThrow` (`Thrown`), `behaveActivity` (`Works`, and `Calls` for a Call's). `openRoot` runs before any closure and needs none.
-- **Open:** a join's parking, `openTimers` (does nothing in an admitted program), `completeCall`, `triggerActivity`, `trigger`, `removeVariables`, `evaluateRoot`, and the Multi-Instance hooks `enterBody`, `behaveBody`, `completeBody`, `instanceCompleted`, `instanceEnded`. The compensation hooks are outside stage one.
+- **Proved:** `written`, `completeScope`, `arriveStart`, `arriveLink`, `behaveSubProcess`, `writeOutputs`, `evaluateTaken`, `evaluateBegun`, `listen`, `take`, `cancelled`, `processListen`, `select`, `arriveGateway` (all but a join's parking), `outflow`, `openBegun`, `standBefore`, `openCatch`, `behaveCatch`, `enterEvent`, `enterActivity`, `leave`, `enterSubProcess` (`Scoped` for a token's begin, `Started` for a start's), `completed` (`Completed`), `raise` (`Raised`), `arriveThrow` (`Thrown`), `behaveActivity` (`Works`, and `Calls` for a Call's), `completeCall` (`Returns`), `completeBody` (`Loops`). `openRoot` runs before any closure and needs none.
+- **Open:** a join's parking, `openTimers` (does nothing in an admitted program), `triggerActivity`, `trigger`, `removeVariables`, `evaluateRoot`, and the Multi-Instance hooks `enterBody`, `behaveBody`, `instanceCompleted`, `instanceEnded`. The compensation hooks are outside stage one.
 - **To verify:** the hooks only a command calls (`Kernel/Step/Inputs.lean`) run before the closure and likely need none.
 
 ## Gaps the hooks found in the effect's vocabulary
 
-The draft's effect named what a unit may do to state it made or that nobody else holds. Proving the hooks one by one found five things a unit does to state an earlier unit made. Each is a widening inside `EqualEffect.lean`, with the separation theorem reproved; none adds a field to the state, the IL or a law.
+The draft's effect named what a unit may do to state it made or that nobody else holds. Proving the hooks one by one found six things a unit does to state an earlier unit made. Each is a widening inside `EqualEffect.lean`, with the separation theorem reproved; none adds a field to the state, the IL or a law.
 
 | Gap | Now | Owed by the composition (Q2) |
 |---|---|---|
@@ -28,6 +28,7 @@ The draft's effect named what a unit may do to state it made or that nobody else
 | A completing occurrence ends boundaries an earlier unit armed | `Spends`, `Unhosts` | the boundary's item is armed on the occurrence the unit completes |
 | An interruption that ends the instance records the Error it handled | `Final` | none: the unit removes the whole instance |
 | A completion touches the idle scope occurrence its occurrence owns: its variables, its mark, the compensation records retained in it, the record of the loop whose instances ran in it | `Closing`, `Closed` | `vacated`: no other enabled unit places work in it, which the idle check and the subscriptions the completion ends give; `rooted`: a removal's unit works inside what it removes |
+| An idle check reads what it ends: a called instance's variables for the Call's outputs, a loop's record | `Ending`, `Read.leaving` | `vacated` for the idle check too (`Vacates`): no other enabled unit places work in the scope occurrence it found idle |
 
 `completed` also asks the composition for two facts of the state it runs in (`Retaining`): a retained record is stored under its own completion (every writer keeps this: `retain`, the commit's renaming, the erasures), and nobody retained a record in the closed scope occurrence meanwhile, which `vacated` gives.
 
@@ -38,5 +39,7 @@ The draft's effect named what a unit may do to state it made or that nobody else
 `behaveActivity` needed no clause. The hook reads the state its begin started from only for the role of its scope occurrence (`behaveActivity_arrived`). A decision writes its result at once only in a loop's instance; the account charges that to the visit that enters the element, so Q2 owes that no walk stops at such an instance.
 
 A Call needed none either. The called instance's root is a scope occurrence the unit enters, so the root's record, bindings and instance data are its own; the starts opened there are subscriptions of the Call (`HangsOn.called`), and of what others may hold it writes only the index of what its occurrence owns. The proof asks that numbers are not exact (`Ctx.numbersExact`), which `orderInvariant` gives: a check on the exact number would read how many occurrences ran before.
+
+A Call's return reads the variables of the called instance it ends. The account does not name them, since no other unit works there; the clause above says so. The proof uses that admission leaves a Call single copies only, none marked local (`copies_of_admit`), so the return never writes into the Call's own frame.
 
 An interrupting Event Sub-Process also acts on the Sub-Process around it, whose boundaries it withdraws (`Interrupts.hostAt`); for that occurrence `claimed` follows from the removal the account charges, not from the queue naming each occurrence once.
