@@ -411,7 +411,8 @@ def kindChecks (program : Program) (throws : List Element) : Element → Option 
       Admission.Work.eventEnvelope Admission.Subscriptions.retryCycleAdmitted none (payload.placement == .finish)
         payload.envelope <|>
       (if payload.placement == .finish || payload.linkThrow?.isSome then none
-        else Admission.Flow.continues program.options payload.outgoing)
+        else Admission.Flow.continues program.options payload.outgoing) <|>
+      (if payload.linkCatch?.isSome then none else Admission.Flow.isEntered payload)
   | .gateway _ payload =>
     Admission.Flow.gateway program payload <|>
       -- A Gateway's marks stand jobs at the positions `deferredPosition` admits.

@@ -19,6 +19,7 @@ import {
   elementScope,
   elementStart,
   eventPayloadCatch,
+  eventPayloadLinkCatch,
   eventPayloadLinkThrow,
   eventPayloadThrow,
   firstOf,
@@ -647,7 +648,8 @@ function kindChecks(program: Program, throws: readonly Element[], entry: Element
         Work.eventEnvelope(Subscriptions.retryCycleAdmitted, null, entry.payload.placement === Placement.Finish, entry.payload.envelope) ??
         (entry.payload.placement === Placement.Finish || eventPayloadLinkThrow(entry.payload) !== null
           ? null
-          : FlowAdmission.continues(program.options, entry.payload.outgoing));
+          : FlowAdmission.continues(program.options, entry.payload.outgoing)) ??
+        (eventPayloadLinkCatch(entry.payload) !== null ? null : FlowAdmission.isEntered(entry.payload));
     case ElementTag.Gateway:
       return FlowAdmission.gateway(program, entry.payload) ??
         // A Gateway's marks stand jobs at the positions `deferredPosition` admits.

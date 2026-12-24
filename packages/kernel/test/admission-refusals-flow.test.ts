@@ -88,6 +88,12 @@ const selecting = (over: Json, shape: (program: Json) => Json = (program) => pro
 /** The program without its flow `id`. */
 const without = (id: string) => (program: Json): Json => ({ ...program, flows: (program.flows as Json[]).filter((entry) => entry.id !== id) });
 
+/** `S -> T`, `T` the Event `event`, which no flow leaves, under CIB's reading of a level without an End Event. */
+const endingAt = (event: Json) => (program: Json): Json => {
+  const at = withOptions(replace(program, "T", event), { levelEnd: "implicit" });
+  return without("f2")({ ...at, elements: (at.elements as Json[]).filter((entry) => elementId(entry) !== "E") });
+};
+
 /** The base program with the Signal boundary Event `B` on its Task, whose flow `fb` reaches the End when `leaving`. */
 const guarded = (interrupting: boolean, leaving: boolean) => (program: Json): Json => {
   const hosted = replace(program, "T", activity("T", "manual", { boundaries: [boundary("B", signal(), { interrupting })] }));
@@ -211,6 +217,18 @@ export const rows: readonly Row[] = [
     code: "event.end.outgoing",
     description: "an End Event with an outgoing flow",
     mutate: (program) => withFlows(append(program, end("Z")), flow("fo", "E", "Z")),
+  },
+  {
+    code: "event.withoutInflow",
+    description: "an End Event no flow enters",
+    mutate: (program) => append(program, end("Z")),
+    control: (program) => withFlows(append(program, end("Z")), flow("fi", "T", "Z")),
+  },
+  {
+    code: "event.withoutInflow",
+    description: "an intermediate Event no flow enters",
+    mutate: (program) => withFlows(append(program, catchEvent("Z", duration("PT1S"))), flow("fo", "Z", "E")),
+    control: (program) => withFlows(append(program, catchEvent("Z", duration("PT1S"))), flow("fi", "T", "Z"), flow("fo", "Z", "E")),
   },
   {
     code: "flow.eventSubProcess",
@@ -420,8 +438,8 @@ export const rows: readonly Row[] = [
   ...([["catching", catchEvent("T", signal())], ["throwing", throwing("T", "none")]] as const).map(([form, event]): Row => ({
     code: "event.withoutOutflow",
     description: `a ${form} intermediate Event no flow leaves`,
-    mutate: (program) => without("f2")(replace(program, "T", event)),
-    control: selecting({ eventOutflow: "endsPath" }, (program) => without("f2")(replace(program, "T", event))),
+    mutate: endingAt(event),
+    control: selecting({ eventOutflow: "endsPath" }, endingAt(event)),
   })),
   {
     // The clause excepts only the throwing Link, whose way on is its catching one's.

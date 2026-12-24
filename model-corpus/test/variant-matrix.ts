@@ -246,6 +246,12 @@ const flowVariants: readonly Variant[] = [
   // leaves (CIB-EXT-0055).
   { id: "flow.level.withoutEnd", bpmn: "forbidden", admittedBy: "CIB-EXT-0055", body: () =>
     start("Start") + task("Task") + flowsXml("Start", "Task") },
+  // §10.5.3 (:7532) and §10.5.4 (:7721): an End Event and an intermediate Event in normal flow MUST be a target for a
+  // Sequence Flow; CIB deploys one and never runs it, which no profile admits (CIB-LIM-0062).
+  { id: "flow.endEvent.withoutIncoming", bpmn: "forbidden", body: () =>
+    start("Start") + task("Task") + end("End") + end("Unentered") + flowsXml("Start", "Task", "End") },
+  { id: "flow.intermediateEvent.withoutIncoming", bpmn: "forbidden", body: () =>
+    start("Start") + task("Task") + timerCatch("Wait") + end("End") + flowsXml("Start", "Task", "End") + flowsXml("Wait", "End") },
   // §10.5.3 (:7538): an End Event MUST NOT be a source of a Sequence Flow.
   { id: "flow.endEvent.withOutgoing", bpmn: "forbidden", body: () =>
     start("Start") + end("Early") + task("Task") + end("End") + flowsXml("Start", "Early", "Task", "End") },

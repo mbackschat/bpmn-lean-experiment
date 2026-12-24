@@ -133,7 +133,7 @@ const looped = (options: Json = {}, timed = false): Json => {
     multiInstance: loop({ count: { cardinality: { count: variable("n") } }, inputDataItem: null, outputDataItem: null }),
     boundaries: timed ? [hitBoundary, expire] : [hitBoundary],
   });
-  return withVariables(model("Looped", [start("S"), each, activity("After", userWork()), end("E"), activity("Late", userWork()), end("ELate"),
+  return withVariables(model("Looped", [start("S"), each, activity("After", userWork()), ...(timed ? [] : [end("E")]), activity("Late", userWork()), end("ELate"),
     ...elements],
   [flow("s", "S", "Each"), flow("t", "Each", "After"), flow("a", "After", timed ? "Each" : "E"), flow("expire", "Expire", "Late"),
     flow("l", "Late", "ELate"), ...flows],

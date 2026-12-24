@@ -237,6 +237,13 @@ and never takes the flow (CIB-LIM-0062). -/
 def endOutflow (payload : EventPayload) : Option String :=
   if payload.placement == .finish && !payload.outgoing.isEmpty then some "event.end.outgoing" else none
 
+/-- An intermediate Event in normal flow and an End Event "MUST be a target for a Sequence Flow" (BPMN 2.0.2 §10.5.4,
+`BPMN-2.0.2.md:7721`; §10.5.3, `:7532`), which the caller asks of no catching Link, whose source is its throwing Link.
+Pinned CIB deploys one and never runs it, so a profile that admitted it would drop an Event the model writes
+(CIB-LIM-0062). -/
+def isEntered (payload : EventPayload) : Option String :=
+  if payload.incoming.isEmpty then some "event.withoutInflow" else none
+
 /-- An Event at a boundary or in normal flow "MUST be a source for a Sequence Flow" (BPMN 2.0.2 §10.5.4,
 `BPMN-2.0.2.md:7707`, `:7729`), which the caller asks of no Compensation boundary and no throwing Link, its exceptions.
 Pinned CIB ends the path at the Event, as the kernel does, so the form is refused unless the profile selects CIB's reading

@@ -254,10 +254,10 @@ const calledErrorRows: Row[] = [
 
 refusalTests("flow interference across a Call's Error", calledErrorRows);
 
-/** `S -> F (Parallel fork) -> A, B` at the process level, where `A` is `first` and `B` a User Task, each to its own End. */
+/** `S -> F (Parallel fork) -> A, B` at the process level, where `A` is `first`, an End Event, and `B` a User Task before the End Event `E`. */
 const rootFork = (first: Json) => (program: Json): Json => ({
-  ...append(replace(program, "T", gateway("T", "parallel")), first, activity("B", userWork()), end("BEnd")),
-  flows: [flow("f1", "S", "T"), flow("a", "T", "A"), flow("b", "T", "B"), flow("bb", "B", "BEnd")],
+  ...append(replace(program, "T", gateway("T", "parallel")), first, activity("B", userWork())),
+  flows: [flow("f1", "S", "T"), flow("a", "T", "A"), flow("b", "T", "B"), flow("bb", "B", "E")],
 });
 
 test("flow interference: a process-level Terminate End beside a sibling's User Task is refused", () => {

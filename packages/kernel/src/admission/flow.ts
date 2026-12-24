@@ -365,6 +365,16 @@ export function endOutflow(payload: EventPayload): string | null {
 }
 
 /**
+ * An intermediate Event in normal flow and an End Event "MUST be a target for a Sequence Flow" (BPMN 2.0.2 §10.5.4,
+ * `BPMN-2.0.2.md:7721`; §10.5.3, `:7532`), which the caller asks of no catching Link, whose source is its throwing Link.
+ * Pinned CIB deploys one and never runs it, so a profile that admitted it would drop an Event the model writes
+ * (CIB-LIM-0062).
+ */
+export function isEntered(payload: EventPayload): string | null {
+  return payload.incoming.length === 0 ? "event.withoutInflow" : null;
+}
+
+/**
  * An Event at a boundary or in normal flow "MUST be a source for a Sequence Flow" (BPMN 2.0.2 §10.5.4,
  * `BPMN-2.0.2.md:7707`, `:7729`), which the caller asks of no Compensation boundary and no throwing Link, its exceptions.
  * Pinned CIB ends the path at the Event, as the kernel does, so the form is refused unless the profile selects CIB's

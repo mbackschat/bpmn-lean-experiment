@@ -262,7 +262,7 @@ const receiving = { ...cibLoop, localValues: "activityLocals", deliveryVariables
  * Conditional boundary `BC` on `flag` (`BC → BCE`), its closures within the `bounds` given over the defaults. */
 const receiver = (mode: string, over: Json = {}, bounded = true, bounds: Json = {}): Program => program(
   [start("S"), activity("H", receiveWork({ messageRef: "M", name: text("M") }),
-    { boundaries: bounded ? [boundary("BC", condition("flag"))] : [], multiInstance: loop({ mode, outputDataItem: null, ...over }) }), end("HE"), end("BCE")],
+    { boundaries: bounded ? [boundary("BC", condition("flag"))] : [], multiInstance: loop({ mode, outputDataItem: null, ...over }) }), end("HE"), ...(bounded ? [end("BCE")] : [])],
   [flow("f0", "S", "H"), flow("f1", "H", "HE"), flow("f2", "BC", "BCE")], ["flag", "items"],
   { ...receiving, bounds: { ...(base().options as Json)["bounds"] as Json, ...bounds } });
 
@@ -361,7 +361,7 @@ for (const mode of ["parallel", "sequential"]) {
 const enclosedLoop = (mode: string, by: string, output: boolean): Program => {
   const elements = [start("S"), scope("Q", "embedded", {}, by === "boundary" ? { boundaries: [boundary("QC", condition("flag"))] } : {}), start("QS", null, [], "Q"),
     activity("H", userWork(), { multiInstance: loop(output ? { mode, inputDataItem: null, elementVariable: "item", outputDataItem: "flag", outputCollection: "results" } : { mode, outputDataItem: null }) }, "Q"),
-    end("HE", "none", "Q"), end("QE"), end("QCE")];
+    end("HE", "none", "Q"), end("QE"), ...(by === "boundary" ? [end("QCE")] : [])];
   const flows = [flow("f0", "S", "Q"), flow("f1", "QS", "H"), flow("f2", "H", "HE"), flow("f3", "Q", "QE")];
   return by === "boundary"
     ? program(elements, [...flows, flow("f4", "QC", "QCE")], ["flag", "items", "results"], { ...cibLoop, interruptedScopeEnd: "completed" })

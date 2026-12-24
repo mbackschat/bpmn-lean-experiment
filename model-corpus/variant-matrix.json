@@ -2953,6 +2953,36 @@
       }
     },
     {
+      "id": "flow.endEvent.withoutIncoming",
+      "bpmn": "forbidden",
+      "outcomes": {
+        "bpmn-2.0.2": {
+          "refused": "event.withoutInflow"
+        },
+        "cibseven-2.2.0": {
+          "refused": "event.withoutInflow"
+        },
+        "cibseven-2.2.0-scope-chain": {
+          "refused": "event.withoutInflow"
+        }
+      }
+    },
+    {
+      "id": "flow.intermediateEvent.withoutIncoming",
+      "bpmn": "forbidden",
+      "outcomes": {
+        "bpmn-2.0.2": {
+          "refused": "event.withoutInflow"
+        },
+        "cibseven-2.2.0": {
+          "refused": "event.withoutInflow"
+        },
+        "cibseven-2.2.0-scope-chain": {
+          "refused": "event.withoutInflow"
+        }
+      }
+    },
+    {
       "id": "flow.endEvent.withOutgoing",
       "bpmn": "forbidden",
       "outcomes": {

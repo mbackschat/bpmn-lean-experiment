@@ -11,7 +11,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import {
-  activity, append, boundary, callWork, catchEvent, compensationTrigger, continuingBoundaries, definitionRef, duration, end, endAfter, eventBased,
+  elementId, activity, append, boundary, callWork, catchEvent, compensationTrigger, continuingBoundaries, definitionRef, duration, end, endAfter, eventBased,
   eventEnvelope, flow, gateway, link, literalValue, mapping, refusalOf, refusalTests, replace, scope, start, structuredMapping,
   task, terminateThrow, text, throwing, userWork, variable, withEventEnvelope, withFlows, withOptions, base,
 } from "./admission-refusal-support.ts";
@@ -159,15 +159,6 @@ const childEvent = (element: Json) => (program: Json): Json => withOptions(
   withFlows(append(task(scope("T", "embedded"))(program), start("TS", null, [], "T"), element), flow("ts", "TS", "C")),
   { levelEnd: "implicit", eventOutflow: "endsPath" });
 
-/**
- * The Timer catch `C` beside the base process, with no incoming flow, flowing to its own End: a level with a start
- * Event never begins it (§13.3.4), and one without is refused before (`scope.implicitStart`).
- */
-const unentered = (over: Json) => (program: Json): Json => {
-  const caught = withEventEnvelope(catchEvent("C", duration("PT1S")), over) as { event: { payload: Json } };
-  return endAfter(append(program, { event: { ...caught.event, payload: { ...caught.event.payload, incoming: [] } } }), "C");
-};
-
 /** The pass-through Parallel Gateway `G` beside the base process, with no incoming flow, flowing to its own End. */
 const unenteredGateway = (over: Json) => (program: Json): Json => {
   const passed = withOptions(program, { gatewayFlows: "passThrough" });
@@ -240,10 +231,6 @@ const jobRows: Row[] = [
     mutate: forked({ asyncAfter: true }), control: forked({ asyncBefore: true }),
   },
   // `Laws.State.EventsMarkedByJobs`: an asyncBefore no flow arrives at stands no job.
-  {
-    code: "job.asynchronous.implicitStart", description: "a catch no flow enters, marked asyncBefore",
-    mutate: unentered({ asyncBefore: true }), control: unentered({}),
-  },
   // R-36: so `boundaryMarks` reads a Gateway's marks as none, as every one it reaches stands a job.
   {
     code: "job.asynchronous.implicitStart", description: "a Gateway no flow enters, marked asyncBefore",
@@ -274,7 +261,10 @@ test("an intermediate catch, an intermediate throw and an End stand their marks 
 test("an asyncAfter with no outgoing flow stands a finish job on an Event CIB keeps as no scope", () => {
   // An Event-Based Gateway's arm is no scope of its own (`BpmnParse.java:1527-1528`), nor is a None throw.
   const armedEnd = (program: Json): Json => withOptions(armedWith({ asyncAfter: true })(program), { levelEnd: "implicit", eventOutflow: "endsPath" });
-  const unended = (program: Json): Json => ({ ...armedEnd(program), flows: (armedEnd(program).flows as Json[]).filter((entry) => entry.id !== "E_toEnd") });
+  const unended = (program: Json): Json => {
+    const armed = armedEnd(program);
+    return { ...armed, elements: (armed.elements as Json[]).filter((entry) => elementId(entry) !== "EEnd"), flows: (armed.flows as Json[]).filter((entry) => entry.id !== "E_toEnd") };
+  };
   assert.equal(refusalOf(unended(base())), null);
   assert.equal(refusalOf(childEvent(withEventEnvelope(throwing("C", "none", "T"), { asyncAfter: true }))(base())), null);
 });

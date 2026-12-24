@@ -28,7 +28,7 @@ type Form = string | ((profile: string) => string);
 const definitions = (body: string): Uint8Array => new TextEncoder().encode(`<?xml version="1.0" encoding="UTF-8"?>
 <bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
   id="Definitions_Forbidden" targetNamespace="urn:bpmn-lean:test:forbidden">
-<bpmn:process id="Process_Forbidden" isExecutable="true">${body}</bpmn:process></bpmn:definitions>`);
+<bpmn:message id="M" name="M"/><bpmn:process id="Process_Forbidden" isExecutable="true">${body}</bpmn:process></bpmn:definitions>`);
 
 const flow = (id: string, source: string, target: string, attributes = ""): string =>
   `<bpmn:sequenceFlow id="${id}" sourceRef="${source}" targetRef="${target}" ${attributes}/>`;
@@ -65,6 +65,15 @@ const timed = (leaving: boolean): string => `${through()}<bpmn:boundaryEvent id=
 const thrown = (leaving: boolean): string => `${through()}<bpmn:intermediateThrowEvent id="T"/>${flow("ft", "X", "T")}
   ${leaving ? flow("te", "T", "E") : ""}`;
 
+/** The Message start `O -> E` beside the start `S`, which also leads to `E` when `leaving`. */
+const unled = (leaving: boolean): string => `<bpmn:startEvent id="S"/><bpmn:startEvent id="O"><bpmn:messageEventDefinition messageRef="M"/></bpmn:startEvent>
+  <bpmn:endEvent id="E"/>${flow("f1", "O", "E")}${leaving ? flow("f2", "S", "E") : ""}`;
+
+/** `S -> X -> E` beside `also`. */
+const beside = (also: string): string => `${through()}${also}`;
+/** The None throw `T -> E`, which nothing here enters. */
+const unentered = `<bpmn:intermediateThrowEvent id="T"/>${flow("te", "T", "E")}`;
+
 /** `S -> G`, the Parallel Gateway `G` of `direction` leading to `E` and, when `split`, also to `E2`. */
 const gated = (split: boolean, direction = ""): string => `<bpmn:startEvent id="S"/>
   <bpmn:parallelGateway id="G" ${direction}/><bpmn:endEvent id="E"/>${flow("f1", "S", "G")}${flow("f2", "G", "E")}
@@ -76,14 +85,16 @@ type Case = readonly [description: string, forbidden: Form, control: Form, code:
 const cases: ReadonlyArray<Case> = [
   ["a conditioned flow that is its Activity's only outgoing flow", conditionedFrom(false), conditionedFrom(true),
     "flow.soleConditionalOutflow", "CIB-EXT-0053"],
-  ["a start Event no flow leaves", `<bpmn:startEvent id="S"/><bpmn:endEvent id="E"/>`,
-    `<bpmn:startEvent id="S"/><bpmn:endEvent id="E"/>${flow("f1", "S", "E")}`, "start.withoutOutflow", "CIB-EXT-0054"],
+  ["a start Event no flow leaves", unled(false), unled(true), "start.withoutOutflow", "CIB-EXT-0054"],
   ["a boundary Event no flow leaves", timed(false), timed(true), "event.withoutOutflow", "CIB-EXT-0054"],
   ["an intermediate Event no flow leaves", thrown(false), thrown(true), "event.withoutOutflow", "CIB-EXT-0054"],
   ["a process level with a start Event and no End Event", through(`<bpmn:userTask id="E"/>`), through(), "start.withoutEnd", "CIB-EXT-0055"],
   ["a Sub-Process with a start Event and no End Event", subProcess(false), subProcess(true), "start.withoutEnd", "CIB-EXT-0055"],
   ["a catching Link a flow enters", linked(true), linked(false), "link.catchWithIncoming", "CIB-EXT-0056"],
   ["a Gateway that neither merges nor splits", gated(false), gated(true), "gateway.neitherMergeNorSplit", "CIB-EXT-0057"],
+  ["an End Event no flow enters", beside(`<bpmn:endEvent id="E2"/>`), beside(`<bpmn:endEvent id="E2"/>${flow("f3", "X", "E2")}`),
+    "event.withoutInflow", null],
+  ["an intermediate Event no flow enters", beside(unentered), beside(`${unentered}${flow("f3", "X", "T")}`), "event.withoutInflow", null],
   ["a Sequence Flow that is not immediate", through(undefined, `isImmediate="false"`), through(undefined, `isImmediate="true"`),
     "flow.notImmediate", null],
   ["a Mixed Gateway with one incoming flow", gated(true, `gatewayDirection="Mixed"`), gated(true, `gatewayDirection="Diverging"`),

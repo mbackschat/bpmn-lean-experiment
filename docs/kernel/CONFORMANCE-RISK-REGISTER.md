@@ -41,7 +41,7 @@ Every `gap`, `excluded` and refused `mapped` row of the [shape ledger](../shape-
 | d5 | 581 | 387 | 15 | 179 | 0 |
 | all | 3,205 | 1,341 | 392 | 994 | 478 |
 
-Of the 478 `gap`, 994 `excluded` and 171 refused `mapped` rows, 478 resolve to Verdicts rows, 497 to Out rows, 0 to permanent classes, 464 to classes outside conformance and 204 to their stage; 0 resolve to none. Of the 403 admission codes, 167 resolve to Verdicts rows, 70 to Out rows and 166 to permanent classes; 0 resolve to none. A row or code reaching several Verdicts rows counts under each below; "other" counts the `mapped` and `derived` rows outside the denominator that cite the row.
+Of the 478 `gap`, 994 `excluded` and 171 refused `mapped` rows, 478 resolve to Verdicts rows, 497 to Out rows, 0 to permanent classes, 464 to classes outside conformance and 204 to their stage; 0 resolve to none. Of the 404 admission codes, 167 resolve to Verdicts rows, 70 to Out rows and 167 to permanent classes; 0 resolve to none. A row or code reaching several Verdicts rows counts under each below; "other" counts the `mapped` and `derived` rows outside the denominator that cite the row.
 
 | Disposition | gap | excluded | refused | codes | other |
 |---|---:|---:|---:|---:|---:|
@@ -51,7 +51,7 @@ Of the 478 `gap`, 994 `excluded` and 171 refused `mapped` rows, 478 resolve to V
 | Out R-O4 | 0 | 15 | 82 | 55 | 0 |
 | Out R-O5 | 0 | 0 | 0 | 3 | 0 |
 | Out R-O6 | 0 | 105 | 0 | 0 | 0 |
-| Permanent R-P1 | 0 | 0 | 0 | 108 | 0 |
+| Permanent R-P1 | 0 | 0 | 0 | 109 | 0 |
 | Permanent R-P2 | 0 | 0 | 0 | 1 | 0 |
 | Permanent R-P3 | 0 | 0 | 0 | 42 | 0 |
 | Permanent R-P4 | 0 | 0 | 0 | 7 | 0 |
@@ -224,6 +224,7 @@ Every admission refusal code ([the refusal guard](../../scripts/kernel-guards-re
 | `deployment.*` | R-P1: each a model CIB refuses at deployment: the registry's facts at the CIB lines `DeploymentFactKind` cites (`Kernel/IL/Types.lean:466-509`; `BpmnParse.java:458-584`, `:4564-4653`, `:4837-4840`, `BpmnParseUtil.java:71`, `DefaultFormHandler.java:95-149`, `FormValidators.java:52-82`, `FormTypes.java:49-50`, `HistoryTimeToLiveParser.java:104-134`), structured parameters (`BpmnParseUtil.java:152-227`, CIB-LIM-0075), call copies (`BpmnParse.java:4124-4180`, CIB-LIM-0074) and an empty thrown Error code (CIB-LIM-0121) |
 | `element.origin.definition`, `element.origin.sourceId`, `il.reference` | R-P5: no reader-produced program reaches them (`Kernel/Admission/Data.lean:468-469`, `Kernel/Admission/Scopes.lean:155`) |
 | `event.catch.cancel`, `event.catch.compensation`, `event.catch.error`, `event.catch.escalation`, `event.catch.terminate`, `event.catch.withoutDefinition`, `event.inputOutput.endOutput` | R-P1: `event.catch.cancel` `BpmnParse.java:1555`; `event.catch.compensation` `BpmnParse.java:1555`; `event.catch.error` `BpmnParse.java:1555`; `event.catch.escalation` `BpmnParse.java:1555`; `event.catch.terminate` `BpmnParse.java:1555`; `event.catch.withoutDefinition` `BpmnParse.java:1555`; `event.inputOutput.endOutput` `BpmnParse.java:4851-4853` |
+| `event.withoutInflow` | R-P1: BPMN 2.0.2 §10.5.3 and §10.5.4 (an End Event and an intermediate Event in normal flow MUST be a target for a Sequence Flow, a catching Link excepted); CIB deploys it and never runs it (CIB-LIM-0062) |
 | `event.end.outgoing` | R-P1: BPMN 2.0.2 §10.5.3 (an End Event MUST NOT be a source for Sequence Flows); CIB deploys it and never takes the flow (CIB-LIM-0062, `NoneEndEventActivityBehavior.java:28`) |
 | `event.catch.link`, `event.dataOutputItem`, `event.definitionRef`, `event.multipleDefinitions`, `event.outputs`, `event.parallelMultiple`, `event.parallelMultiple.withoutDefinition` | R-O4: CIB keeps one definition of a Multiple Event by precedence and never reads `eventDefinitionRef`, `parallelMultiple` or a catch's Data Outputs (CIB-LIM-0008, CIB-LIM-0013, `BpmnParse.java:1536-1555`) |
 | `event.condition.filter`, `event.error.codeVariable`, `event.error.messageVariable`, `event.escalation.codeVariable` | R-P3: refused by a `ProfileOptions` value (`Kernel/IL/Types/Options.lean:596`) another profile admits; its admission site names the option |

@@ -698,6 +698,7 @@
         "event.outputs",
         "event.parallelMultiple",
         "event.parallelMultiple.withoutDefinition",
+        "event.withoutInflow",
         "event.withoutOutflow",
         "expression.informal",
         "expression.juel.computedMethod",

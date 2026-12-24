@@ -233,7 +233,7 @@ const sharedHandler = (shared: boolean, writes = true) => {
 /** A root Parallel fork into `first` and the User Task `B`, each to its own End. */
 const forkBeside = (first: Json[], firstFlows: Json[], into: string) => model(
   [start("S"), gateway("F", "parallel"), ...first, activity("B", userWork()), end("BE")],
-  [flow("f1", "S", "F"), flow("fa", "F", into), flow("fb", "F", "B"), flow("b", "B", "EB"), ...firstFlows]);
+  [flow("f1", "S", "F"), flow("fa", "F", into), flow("fb", "F", "B"), flow("b", "B", "BE"), ...firstFlows]);
 
 /**
  * The called process `Q`, `QS → QA → QE`: the Sub-Process `QA` ends at an Error End `E`, and with `caughtInside` its own
