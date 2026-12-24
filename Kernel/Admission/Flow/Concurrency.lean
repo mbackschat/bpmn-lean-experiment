@@ -405,7 +405,8 @@ def handlesOnce (reading : Reading) (program : Program) (element : Element) : Bo
 
 /-- Whether two held occurrences of `element` may stand in one occurrence of its level though no two tokens reach it: a
 compensation handler, begun once per record, unless it `handlesOnce`, or an Event Sub-Process that does not interrupt,
-begun at each firing of its start. -/
+begun at each firing of its start. A Timer that fires once leaves one, which this does not tell apart: a conservative
+restriction, since no invariant says how often a start fired. -/
 def heldAgain (reading : Reading) (program : Program) (element : Element) : Bool :=
   if handler reading element then !handlesOnce reading program element
   else ((element.scope?).bind fun (_, payload) => payload.kind.start?).isSome && !reading.interrupts element

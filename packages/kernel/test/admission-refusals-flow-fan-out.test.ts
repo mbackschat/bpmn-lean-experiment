@@ -12,7 +12,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import {
-  activity, append, base, boundary, callWork, catchEvent, compensationTrigger, definitionRef, elementId, end,
+  activity, append, base, boundary, callWork, catchEvent, compensationTrigger, cycle, definitionRef, duration, elementId, end,
   errorTrigger, escalationTrigger, eventSubProcess, flow, gateway, literalValue, loop, mapping, message, model, refusalOf,
   refusalTests, replace, scope, signal, signalThrow, simpleBoolean, start, terminateThrow, text, throwing, userWork,
   variable, withOptions, writer,
@@ -927,8 +927,8 @@ test("flow fan-out: a loop item may be deleted and written again, declared or no
 // time it fired, and one write releases them all. What one release writes the other may overwrite, and an interruption its
 // writes cause may meet the other half begun, so one order committed and another failed `interrupted-before-wait`.
 test("flow fan-out: a handler that may be held twice at once is held against its own second release", () => {
-  const trigger = message({ messageRef: "M", name: text("M") });
-  const held = (interrupting: boolean, writes: boolean, parent: string | null = null) => (program: Json): Json => {
+  const broadcast = message({ messageRef: "M", name: text("M") });
+  const held = (interrupting: boolean, writes: boolean, parent: string | null = null, trigger = broadcast) => (program: Json): Json => {
     const [written, inner] = writer("KW", "y", "v", "K");
     const nested = parent === null ? [] : [scope("P", "embedded"), start("PS", null, [], "P"), end("PE", "none", "P")];
     const placed = (id: string, next: string): Json => parent === null ? flow("s", "S", "W") : flow(id, next, "W");
@@ -943,6 +943,9 @@ test("flow fan-out: a handler that may be held twice at once is held against its
   };
   assert.equal(refusalOf(held(false, true)(base())), "flow.concurrentWrite", "at the root's level");
   assert.equal(refusalOf(held(false, true, "P")(base())), "flow.concurrentWrite", "in one occurrence of a Sub-Process");
+  assert.equal(refusalOf(held(false, true, null, cycle("R3/PT5S"))(base())), "flow.concurrentWrite", "a Timer that fires again");
+  assert.equal(refusalOf(held(false, true, null, duration("PT5S"))(base())), "flow.concurrentWrite",
+    "a Timer that fires once cannot be held twice: a conservative restriction, no race");
   assert.equal(refusalOf(withOptions(held(true, true)(base()), { interruptedScopeEnd: "completed" })), null, "an interrupting one stands once");
   assert.equal(refusalOf(held(false, false)(base())), null, "two releases that write nothing");
 });
