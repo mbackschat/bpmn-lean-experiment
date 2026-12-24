@@ -4,6 +4,7 @@ public import Kinds
 import all Kinds
 import all Bared
 import all Standing
+import all Arrived
 import all Pair
 import all Unit
 import all Tells
@@ -241,6 +242,27 @@ theorem Kind.job_adds (wired : Wired ctx) {flow : FlowId} {scope : ScopeOccurren
     · cases found
     · exact found
 
+theorem Kind.enter_adds (wired : Wired ctx) {flow : FlowId} {scope : ScopeOccurrenceId} {source : Option FlowSource} {task : ElementId} {header : Header} {payload : ActivityPayload} {work : UserWork} {type_ : String} (known : (Kind.enter flow scope source task header payload work type_).Known ctx v s) (ran : (Kind.enter flow scope source task header payload work type_).next.run ctx v s = .ok t) : Adds (Kind.enter flow scope source task header payload work type_).own s t := by
+  obtain ⟨unseeded, target, unmarked, plain, typed, start⟩ := known
+  obtain ⟨scopes, slots, variables, tokens, ⟨new, own, free, items⟩, records, compact, quiet, running⟩ := K5bArrived.arrive_leaves wired plain typed target unmarked unseeded start ran
+  have absent := start.absent (task := task) unseeded
+  refine { compact, quiet, running, runless := fun runless => by rw [slots]; exact runless, called := fun called => called_fewer called fun _ _ found => scopes ▸ found, bound := fun bound => bound.frame scopes variables, items := fun key item found => ?_, records := fun id o found => ?_,
+           scopes := fun y entry found => .inl (scopes ▸ found), held := fun id entry found => .inl ⟨entry, slots ▸ found⟩, parked := fun id flow found => .inl ⟨flow, slots ▸ found⟩,
+           tokens := fun unit token found => .inl ?_, retained := fun issue record found => .inl ⟨record, slots ▸ found, rfl⟩, bodies := fun id run found => .inl ⟨run, slots ▸ found, rfl⟩ }
+  · rw [items, Std.ExtTreeMap.getElem?_insert] at found
+    split at found
+    · rename_i same; cases Std.LawfulEqCmp.eq_of_compare same; cases found
+      exact .inr ⟨by rw [own]; exact Lies.here _, .inl (by rw [own]; exact absent), fun h at_ => by rw [free] at at_; cases at_⟩
+    · exact .inl ⟨item, found, rfl⟩
+  · rw [records, Std.ExtTreeMap.getElem?_insert] at found
+    split at found
+    · rename_i same; cases Std.LawfulEqCmp.eq_of_compare same; exact .inr (Lies.here _)
+    · exact .inl ⟨o, found⟩
+  · rw [tokens, Std.ExtTreeMap.getElem?_erase] at found
+    split at found
+    · cases found
+    · exact found
+
 theorem Kind.Known.adds (wired : Wired ctx) {k : Kind} (known : k.Known ctx v s) (ran : k.next.run ctx v s = .ok t) : Adds k.own s t := by
   cases k with
   | fire => exact Kind.fire_adds wired known ran
@@ -249,6 +271,7 @@ theorem Kind.Known.adds (wired : Wired ctx) {k : Kind} (known : k.Known ctx v s)
   | pass => exact Kind.pass_adds wired known ran
   | begin => exact Kind.begin_adds wired known ran
   | job => exact Kind.job_adds wired known ran
+  | enter => exact Kind.enter_adds wired known ran
 
 /-- A unit of either sort keeps what holds between two stretches. -/
 theorem Kind.Known.mixed (wired : Wired ctx) (asked : K5bDue.Asked ctx.program) (mixed : Mixed ctx s) {k : Kind} (known : k.Known ctx v s) (ran : k.next.run ctx v s = .ok t) : Mixed ctx t := by
@@ -572,6 +595,14 @@ theorem Known.survives (wired : Wired ctx) (asked : K5bDue.Asked ctx.program) (m
       · have := same (c := .transition v) (.inl (.inl .transition)) nofun; simp only [Cell.Agree] at this
         exact (Std.ExtTreeMap.contains_eq_isSome_getElem?.trans (this ▸ rfl)).trans (Std.ExtTreeMap.contains_eq_isSome_getElem?.symm.trans start.unrun)
     exact ⟨⟨unseeded, target, marked, goes, started, adds.runless runless⟩, started⟩
+  | enter flow scope source task header payload work type_ =>
+    obtain ⟨unseeded, target, unmarked, plain, typed, start⟩ := a
+    have started : K5bArrived.ArriveStart ctx v flow scope source t := by
+      refine ⟨⟨rest', ?_, ?_⟩, adds.bound bound, adds.runless start.runless⟩
+      · have := same (.inr (.inl rfl)) nofun; simp only [Cell.Agree] at this; exact this.trans start.site.queued
+      · have := same (c := .transition v) (.inl (.own .transition)) nofun; simp only [Cell.Agree] at this
+        exact (Std.ExtTreeMap.contains_eq_isSome_getElem?.trans (this ▸ rfl)).trans (Std.ExtTreeMap.contains_eq_isSome_getElem?.symm.trans start.site.unrun)
+    exact ⟨⟨unseeded, target, unmarked, plain, typed, started⟩, started⟩
 
 end Kind
 
