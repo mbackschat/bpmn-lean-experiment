@@ -7,6 +7,9 @@ import all Kernel.State.Busy
 import all Kernel.State.Summarized
 import all Kernel.State.Removal
 import all Kernel.State.MultiInstanceRun
+import all Kernel.IL.Reads
+import all Kernel.IL.Footprint
+import all Kernel.Laws.IL.Reads
 import all Kernel.Hooks
 import all Kernel.IL.Types
 import all Kernel.Feature.Compensation
@@ -419,14 +422,34 @@ theorem plan_kept {occurrence : Occurrence} (at_ : Retaining ctx occurrence s s)
 
 /-! ## The hook -/
 
-/-- What completing an occurrence of `owner` does: it ends what hangs on it, and an instance works alone in its scope occurrence. -/
-def retiringEffect (ctx : Ctx) (owner : Element) (host : Occurrence) (s : State) : Effect :=
-  { completingEffect ctx owner host with sole := fun x => isInstance host s = true ∧ x = host.scope }
+/-- What completing an occurrence of `owner` does: it ends what hangs on it, and an instance works alone in its scope occurrence. The body
+of a loop that ends `early` takes the instances still in it along, with what the conditions there read (`Laws.Flow.EarlyEnd`). -/
+def retiringEffect (ctx : Ctx) (owner : Element) (host : Occurrence) (early : Bool) (s : State) : Effect :=
+  { completingEffect ctx owner host with
+    sole := fun x => isInstance host s = true ∧ x = host.scope
+    reads := fun cell => (completingEffect ctx owner host).reads cell ∨ early = true ∧ ∃ x, Owning s host.id x ∧
+      ∃ (key : ItemKey) (item : OpenItem), s.openItems[key]? = some item ∧ Above key.occurrence.scope x ∧ conditionReads ctx item.element cell.2
+    removes := fun removed => early = true ∧ ∃ x, Owning s host.id x ∧ removed = fun place => Above place.scope x }
+
+/-- What a loop's body that ends early owes: some visit of the unit withdraws each scope occurrence it owns. -/
+def Charged (ctx : Ctx) (s : State) (bounded : Laws.Flow.Region → (Place → Prop) → Prop) (unit : Laws.Flow.WorkUnit) (host : OccurrenceId) : Prop :=
+  ∀ x, Owning s host x → ∃ visit chain region, Laws.Flow.Walked ctx.program unit visit chain ∧ Laws.Flow.VisitWithdraws ctx.program unit.walk chain visit region ∧
+    bounded region (fun place => Above place.scope x) ∧ ∀ (key : ItemKey) item, s.openItems[key]? = some item → Above key.occurrence.scope x → K5bStarted.Removable ctx region item
 
 theorem retiring_sound (edge : ctx.program.options.conditionalRetrigger = .edge) {owner : Element} {host : Occurrence} {bounded : Laws.Flow.Region → (Place → Prop) → Prop} {unit : Laws.Flow.WorkUnit}
-    (acts : Laws.Flow.Acts ctx.program unit owner) : Kernel.Proofs.Concurrency.Bridge.Sound ctx.program bounded (unit.account ctx.program) (retiringEffect ctx owner host s) :=
+    {early : Bool} (acts : Laws.Flow.Acts ctx.program unit owner) (charged : early = true → Charged ctx s bounded unit host.id) :
+    Kernel.Proofs.Concurrency.Bridge.Sound ctx.program bounded (unit.account ctx.program) (retiringEffect ctx owner host early s) :=
   have sound := completing_sound (host := host) (bounded := bounded) edge acts
-  ⟨sound.reads, sound.writes, sound.opens, sound.uses, sound.ends, sound.withdraws⟩
+  { sound with
+    reads := fun cell held => by
+      rcases held with held | ⟨ends, x, owns, key, item, found, above, trigger, condition, holds⟩
+      · exact sound.reads cell held
+      · obtain ⟨visit, chain, region, walked, withdraws, _, lies⟩ := charged ends x owns
+        exact ⟨_, ⟨_, _, walked, .inr ⟨_, .inl ((lies key item found above).lifetime withdraws condition), rfl⟩⟩, by rw [edge]; exact holds⟩
+    withdraws := fun removed same => by
+      obtain ⟨ends, x, owns, rfl⟩ := same
+      obtain ⟨visit, chain, region, walked, withdraws, within, _⟩ := charged ends x owns
+      exact ⟨region, ⟨visit, chain, walked, withdraws⟩, within⟩ }
 
 /-- **The second half of Q3 for `completed`.** -/
 theorem completed_held (wired : K5bAccuracy.Wired ctx) {occurrence : Occurrence} {owner : Element} (at_ : Retaining ctx occurrence s s) (issuing : s.issuing = v)
@@ -437,9 +460,9 @@ theorem completed_held (wired : K5bAccuracy.Wired ctx) {occurrence : Occurrence}
           ∃ x, Owning s occurrence.id x) →
         (∀ x, Owning s occurrence.id x → Closing (conditionReads ctx) ctx.program s effect occurrence.id x) →
         (isInstance occurrence s = true → Solely v s effect occurrence.scope) → Told (conditionReads ctx) ctx.program v s effect (retainCells occurrence s)) ∧
-      ∀ bounded unit, Laws.Flow.Acts ctx.program unit owner →
-        Kernel.Proofs.Concurrency.Bridge.Sound ctx.program bounded (unit.account ctx.program) (retiringEffect ctx owner occurrence s) := by
-  refine ⟨?_, fun effect places free signals root closes sole => ⟨fun c written => ?_, fun c read => ?_⟩, fun _ _ acts => retiring_sound wired.edge acts⟩
+      ∀ bounded unit early, Laws.Flow.Acts ctx.program unit owner → (early = true → Charged ctx s bounded unit occurrence.id) →
+        Kernel.Proofs.Concurrency.Bridge.Sound ctx.program bounded (unit.account ctx.program) (retiringEffect ctx owner occurrence early s) := by
+  refine ⟨?_, fun effect places free signals root closes sole => ⟨fun c written => ?_, fun c read => ?_⟩, fun _ _ _ acts charged => retiring_sound wired.edge acts charged⟩
   · have one := carry_runs (Holds := Retaining ctx occurrence s) (plan ctx occurrence s) (F := retainCells occurrence s) retain_covers .running .running .issued fun k planned => by
       rcases plan_kept at_ k planned with rfl | ⟨x, record, owns, found, lies⟩
       · exact ⟨.retained, .touched⟩

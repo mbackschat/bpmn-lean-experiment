@@ -911,16 +911,13 @@ theorem raising_sound (edge : ctx.program.options.conditionalRetrigger = .edge) 
     {bounded : Region → (Place → Prop) → Prop} {unit : WorkUnit} (completes : ∀ o e, host = some (o, e) → Acts ctx.program unit e)
     (charged : ∀ x, Drops ctx raised origin s x → ∃ visit chain region, Walked ctx.program unit visit chain ∧ Laws.Flow.VisitWithdraws ctx.program unit.walk chain visit region ∧
       bounded region (Inside s x) ∧ ∀ (key : ItemKey) item, s.openItems[key]? = some item → Above key.occurrence.scope x →
-        ∃ id element subscription, Laws.Flow.MayRemove ctx.program region id ∧ ctx.program.element? id = some element ∧ Laws.Flow.Carries element subscription ∧ subscription? ctx item.element = some subscription) :
+        K5bStarted.Removable ctx region item) :
     Kernel.Proofs.Concurrency.Bridge.Sound ctx.program bounded (unit.account ctx.program) (raisingEffect ctx raised origin host element s) where
   reads cell held := by
     rcases held with ⟨o, e, same, held⟩ | ⟨x, drops, key, item, found, above, trigger, condition, holds⟩
     · exact (completing_sound (bounded := bounded) edge (completes o e same)).reads cell held
     · obtain ⟨visit, chain, region, walked, withdraws, _, lies⟩ := charged x drops
-      obtain ⟨id, element, subscription, removed, declared, carries, named⟩ := lies key item found above
-      unfold conditionOf? at condition
-      rw [named] at condition
-      exact ⟨_, ⟨_, _, walked, .inr ⟨_, .inl (.removes withdraws removed declared carries condition), rfl⟩⟩, by rw [edge]; exact holds⟩
+      exact ⟨_, ⟨_, _, walked, .inr ⟨_, .inl ((lies key item found above).lifetime withdraws condition), rfl⟩⟩, by rw [edge]; exact holds⟩
   writes _ written := written.elim
   opens _ opened := opened.elim
   uses _ used := used.elim

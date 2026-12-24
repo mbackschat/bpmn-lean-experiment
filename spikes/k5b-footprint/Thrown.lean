@@ -434,17 +434,13 @@ theorem throw_told (wired : Wired ctx) {header : Header} {payload : EventPayload
 theorem throwing_sound (wired : Wired ctx) {thrown : Throw} {occurrence : Occurrence} {owner : Element} {element : OpenItem → ElementId} (is : Thrown owner thrown)
     {bounded : Region → (Place → Prop) → Prop} {unit : WorkUnit} {chain : List ElementId} (walked : Walked ctx.program unit (.enters owner) chain) (acts : Acts ctx.program unit owner)
     (lies : thrown = .terminate → ∀ (key : ItemKey) item, s.openItems[key]? = some item → Above key.occurrence.scope occurrence.scope →
-      ∃ id element subscription, Laws.Flow.MayRemove ctx.program ⟨owner.header.id, owner.header.parent, false, false⟩ id ∧ ctx.program.element? id = some element ∧
-        Laws.Flow.Carries element subscription ∧ subscription? ctx item.element = some subscription)
+      K5bStarted.Removable ctx ⟨owner.header.id, owner.header.parent, false, false⟩ item)
     (within : thrown = .terminate → bounded ⟨owner.header.id, owner.header.parent, false, false⟩ (Inside s occurrence.scope)) :
     Kernel.Proofs.Concurrency.Bridge.Sound ctx.program bounded (unit.account ctx.program) (throwingEffect ctx owner thrown occurrence element s) where
   reads cell held := by
     rcases held with held | ⟨rfl, key, item, found, above, trigger, condition, holds⟩
     · exact (entering_sound (host := occurrence) (isInstance := false) (bounded := bounded) walked).reads cell held
-    · obtain ⟨id, element, subscription, removed, declared, carries, named⟩ := lies rfl key item found above
-      unfold conditionOf? at condition
-      rw [named] at condition
-      exact ⟨_, ⟨_, _, walked, .inr ⟨_, .inl (.removes (.inl ⟨.inr ⟨_, is, rfl⟩, rfl⟩) removed declared carries condition), rfl⟩⟩, by rw [wired.edge]; exact holds⟩
+    · exact ⟨_, ⟨_, _, walked, .inr ⟨_, .inl ((lies rfl key item found above).lifetime (visit := .enters owner) (Or.inl ⟨.inr ⟨_, is, rfl⟩, rfl⟩) condition), rfl⟩⟩, by rw [wired.edge]; exact holds⟩
   writes _ written := written.elim
   opens _ opened := by obtain ⟨-, rfl⟩ := opened; exact ⟨owner, rfl, _, walked⟩
   uses used held := by

@@ -80,6 +80,20 @@ theorem entry_told_at {occurrence : Occurrence} {owner : Element} {effect : Effe
 def Inside (s : State) (base : ScopeOccurrenceId) (place : Place) : Prop :=
   Above place.scope base ∧ ∀ entry, s.scopeMap[base]? = some entry → entry.element ≠ some place.element
 
+/-- The law charges removing `region` with the subscription `item` stands for, where it stands for one: a User Task's item reads nothing. -/
+def Removable (ctx : Ctx) (region : Region) (item : OpenItem) : Prop :=
+  ∀ subscription, subscription? ctx item.element = some subscription →
+    ∃ id element, Laws.Flow.MayRemove ctx.program region id ∧ ctx.program.element? id = some element ∧ Laws.Flow.Carries element subscription
+
+/-- A visit that withdraws the region is charged with what the item's condition reads. -/
+theorem Removable.lifetime {region : Region} {item : OpenItem} (lies : Removable ctx region item) {walk : Laws.Flow.Walk} {chain : List ElementId} {visit : Visit}
+    (withdraws : Laws.Flow.VisitWithdraws ctx.program walk chain visit region) {trigger : ConditionTrigger} (condition : conditionOf? ctx item.element = some trigger) :
+    Laws.Flow.Lifetime ctx.program walk chain visit (conditionNames ctx.program.options.conditionalRetrigger false trigger) := by
+  unfold conditionOf? at condition
+  obtain ⟨subscription, named, holds⟩ := Option.bind_eq_some_iff.mp condition
+  obtain ⟨id, element, removed, declared, carries⟩ := lies subscription named
+  exact .removes withdraws removed declared carries holds
+
 /-- What a handler's begin does where it interrupts: it enters as any begin, ends the boundaries of `host`, the Sub-Process around it,
 and removes what stands inside that, reading what the conditions there read. -/
 def interruptingEffect (ctx : Ctx) (owner : Element) (occurrence : Occurrence) (host : Option (Occurrence × Element)) (s : State) : Effect where
@@ -142,18 +156,14 @@ theorem interrupting_sound (edge : ctx.program.options.conditionalRetrigger = .e
     {bounded : Region → (Place → Prop) → Prop} {unit : WorkUnit} {chain : List ElementId} (walked : Walked ctx.program unit (.enters owner) chain)
     (interrupts : Laws.Flow.Interrupts owner) (completes : ∀ o e, host = some (o, e) → Acts ctx.program unit e)
     (lies : ∀ (key : ItemKey) item, s.openItems[key]? = some item → Above key.occurrence.scope occurrence.scope →
-      ∃ id element subscription, Laws.Flow.MayRemove ctx.program ⟨owner.header.id, owner.header.parent, false, false⟩ id ∧ ctx.program.element? id = some element ∧
-        Laws.Flow.Carries element subscription ∧ subscription? ctx item.element = some subscription)
+      Removable ctx ⟨owner.header.id, owner.header.parent, false, false⟩ item)
     (within : bounded ⟨owner.header.id, owner.header.parent, false, false⟩ (Inside s occurrence.scope)) :
     Kernel.Proofs.Concurrency.Bridge.Sound ctx.program bounded (unit.account ctx.program) (interruptingEffect ctx owner occurrence host s) where
   reads cell held := by
     rcases held with held | ⟨o, e, same, held⟩ | ⟨key, item, found, above, trigger, condition, holds⟩
     · exact (entering_sound (host := occurrence) (isInstance := false) (bounded := bounded) walked).reads cell held
     · exact (completing_sound (bounded := bounded) edge (completes o e same)).reads cell held
-    · obtain ⟨id, element, subscription, removed, declared, carries, named⟩ := lies key item found above
-      unfold conditionOf? at condition
-      rw [named] at condition
-      exact ⟨_, ⟨_, _, walked, .inr ⟨_, .inl (.removes (.inl ⟨.inl interrupts, rfl⟩) removed declared carries condition), rfl⟩⟩, by rw [edge]; exact holds⟩
+    · exact ⟨_, ⟨_, _, walked, .inr ⟨_, .inl ((lies key item found above).lifetime (visit := .enters owner) (Or.inl ⟨.inl interrupts, rfl⟩) condition), rfl⟩⟩, by rw [edge]; exact holds⟩
   writes _ written := written.elim
   opens _ opened := opened.elim
   uses _ used := used.elim

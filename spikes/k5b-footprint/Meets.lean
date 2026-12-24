@@ -96,15 +96,15 @@ theorem throwing_covers {owner : Element} {thrown : Throw} {occurrence : Occurre
 /-! ## An occurrence that completes -/
 
 /-- What `completed` finds once the pipeline has closed what waited for the occurrence and `leave` what hung on it: in the scope occurrences it
-owns, only starts of the level its entry opened still wait. -/
-structure Retired (ctx : Ctx) (owner : Element) (occurrence : Occurrence) (s : State) : Prop where
+owns, only starts of the level its entry opened still wait, unless it is the body of a loop that ends `early`, whose other instances stand. -/
+structure Retired (ctx : Ctx) (owner : Element) (occurrence : Occurrence) (early : Bool) (s : State) : Prop where
   formed : WellFormed ctx.program s
   record : s.occurrenceMap[occurrence.id]? = some occurrence
   quiet : ∀ (key : ItemKey) item, s.openItems[key]? = some item → key.occurrence ≠ occurrence.id ∧ item.attachedTo ≠ some occurrence.id
-  inner : ∀ x, Owning s occurrence.id x → ∀ (key : ItemKey) item, s.openItems[key]? = some item → Above key.occurrence.scope x →
+  inner : early = false → ∀ x, Owning s occurrence.id x → ∀ (key : ItemKey) item, s.openItems[key]? = some item → Above key.occurrence.scope x →
     ∃ subscription, Laws.Flow.Held ctx.program false owner subscription ∧ subscription? ctx item.element = some subscription
 
-theorem Retired.seat {owner : Element} {occurrence : Occurrence} (leaves : Retired ctx owner occurrence s) : occurrence.id.scope = occurrence.scope :=
+theorem Retired.seat {owner : Element} {occurrence : Occurrence} {early : Bool} (leaves : Retired ctx owner occurrence early s) : occurrence.id.scope = occurrence.scope :=
   leaves.formed.owned.occurrenceKeys _ (mem_occurrenceList.mpr ⟨_, leaves.record⟩)
 
 theorem owning_named (formed : WellFormed ctx.program s) {id : OccurrenceId} {x : ScopeOccurrenceId} (owns : Owning s id x) :
@@ -114,8 +114,8 @@ theorem owning_named (formed : WellFormed ctx.program s) {id : OccurrenceId} {x 
   exact Option.bind_eq_some_iff.mp named
 
 /-- An effect that completes the occurrence closes the scope occurrences it owns. -/
-theorem Retired.closing {owner : Element} {occurrence : Occurrence} (leaves : Retired ctx owner occurrence s) {effect : Effect} (covers : Completes ctx owner occurrence effect)
-    {x : ScopeOccurrenceId} (owns : Owning s occurrence.id x) : Closing (conditionReads ctx) ctx.program s effect occurrence.id x where
+theorem Retired.closing {owner : Element} {occurrence : Occurrence} {early : Bool} (leaves : Retired ctx owner occurrence early s) {effect : Effect} (covers : Completes ctx owner occurrence effect)
+    (ends : early = true → ∀ x, Owning s occurrence.id x → Ends (conditionReads ctx) s effect x) {x : ScopeOccurrenceId} (owns : Owning s occurrence.id x) : Closing (conditionReads ctx) ctx.program s effect occurrence.id x where
   acts := covers.acts
   stands := ⟨_, leaves.record⟩
   placed := ⟨_, covers.places, leaves.seat.symm⟩
@@ -126,27 +126,30 @@ theorem Retired.closing {owner : Element} {occurrence : Occurrence} (leaves : Re
     | none => rw [attached] at at_; exact absurd at_ one
     | some host => rw [attached] at at_ two; exact absurd (congrArg some at_) two
   ends key item found above name reads scope := by
-    obtain ⟨subscription, held, declared⟩ := leaves.inner x owns key item found above
+    cases early with
+    | true => exact ends rfl x owns key item found above name reads scope
+    | false =>
+    obtain ⟨subscription, held, declared⟩ := leaves.inner rfl x owns key item found above
     obtain ⟨trigger, condition, holds⟩ := reads
     unfold conditionOf? at condition
     rw [declared] at condition
     exact covers.reads held condition name holds scope
 
-theorem Retired.unhosts {owner : Element} {occurrence : Occurrence} (leaves : Retired ctx owner occurrence s) {effect : Effect} (covers : Completes ctx owner occurrence effect) :
+theorem Retired.unhosts {owner : Element} {occurrence : Occurrence} {early : Bool} (leaves : Retired ctx owner occurrence early s) {effect : Effect} (covers : Completes ctx owner occurrence effect) :
     Unhosts (conditionReads ctx) ctx.program s effect occurrence.id :=
   ⟨⟨_, leaves.record⟩, ⟨_, covers.places, leaves.seat.symm⟩, fun key item found at_ => absurd at_ (leaves.quiet key item found).2,
     .inl ⟨covers.acts, fun key item found at_ => absurd at_ (leaves.quiet key item found).1⟩⟩
 
-theorem retiring_completes {owner : Element} {occurrence : Occurrence} : Completes ctx owner occurrence (retiringEffect ctx owner occurrence s) :=
-  ⟨rfl, rfl, fun held => ⟨rfl, held⟩, fun held condition _ holds _ => ⟨_, _, held, condition, holds⟩⟩
+theorem retiring_completes {owner : Element} {occurrence : Occurrence} {early : Bool} : Completes ctx owner occurrence (retiringEffect ctx owner occurrence early s) :=
+  ⟨rfl, rfl, fun held => ⟨rfl, held⟩, fun held condition _ holds _ => .inl ⟨_, _, held, condition, holds⟩⟩
 
 /-- **`completed`, told of the effect its account covers.** -/
-theorem completed_meets (wired : Wired ctx) {occurrence : Occurrence} {owner : Element} (at_ : Retaining ctx occurrence s s) (issuing : s.issuing = v) (stands : occurrence.scope ∈ s.scopeMap)
-    (leaves : Retired ctx owner occurrence s) (runless : s.slots.compensation.runMap = ∅) (signals : BySignal v)
+theorem completed_meets (wired : Wired ctx) {occurrence : Occurrence} {owner : Element} {early : Bool} (at_ : Retaining ctx occurrence s s) (issuing : s.issuing = v) (stands : occurrence.scope ∈ s.scopeMap)
+    (leaves : Retired ctx owner occurrence early s) (runless : s.slots.compensation.runMap = ∅) (signals : BySignal v)
     (bare : isInstance occurrence s = true → ∀ (key : ItemKey) item, s.openItems[key]? = some item → Above key.occurrence.scope occurrence.scope ∨ occurrence.scope.parent? = some key.occurrence.scope → Of v key.ordinal) :
-    Told (conditionReads ctx) ctx.program v s (retiringEffect ctx owner occurrence s) (retainCells occurrence s) :=
+    Told (conditionReads ctx) ctx.program v s (retiringEffect ctx owner occurrence early s) (retainCells occurrence s) :=
   (completed_held (owner := owner) wired at_ issuing stands).2.1 _ retiring_completes.places (unheld_none leaves.formed runless _) signals (.inl (leaves.unhosts retiring_completes))
-    (fun _ owns => leaves.closing retiring_completes owns) fun is => ⟨⟨is, rfl⟩, stands, ⟨_, rfl, rfl⟩, bare is⟩
+    (fun _ owns => leaves.closing retiring_completes (fun ends x owns key item found above name reads scope => .inr ⟨ends, x, owns, key, item, found, above, reads⟩) owns) fun is => ⟨⟨is, rfl⟩, stands, ⟨_, rfl, rfl⟩, bare is⟩
 
 /-! ## An idle called instance returns -/
 
@@ -156,12 +159,14 @@ theorem returning_ends (formed : WellFormed ctx.program s) {element : Element} {
 
 /-! ## A raise -/
 
-/-- What a raise finds of the Activity that raised and of the throw an Escalation returns to. An Activity that raises has ended what waited for it;
-its boundaries were armed as it began, and nothing waits in its frame. -/
+/-- What a raise finds of the Activity that raised and of the throw an Escalation returns to. What still waits for an Activity
+that raises is its own work, which the worker's Error answered and no condition wakes; its boundaries were armed as it began, and nothing waits
+in its frame. The throw is an Escalation's: a Cancel End, whose occurrence is gone by then, begins compensation (`Laws.Flow.Compensates`). -/
 structure Raiser (ctx : Ctx) (raised : Raised) (origin : Origin) (host : Option (Occurrence × Element)) (s : State) : Prop where
   formed : WellFormed ctx.program s
   hosted : ∀ h, origin.host = some h → ∃ o e, host = some (o, e) ∧ o.id = h ∧ s.occurrenceMap[o.id]? = some o ∧ o.scope = origin.scope ∧ o.id.element = e.header.id ∧
-    (∀ (key : ItemKey) item, s.openItems[key]? = some item → key.occurrence ≠ o.id) ∧ (∀ item, Hung o.id s item → Armed ctx e o.id s item) ∧
+    e.envelope?.isSome = true ∧ (∀ (key : ItemKey) item, s.openItems[key]? = some item → key.occurrence = o.id → item.site = .wait ∧ item.element = e.header.id ∧ conditionOf? ctx item.element = none) ∧
+    (∀ item, Hung o.id s item → Armed ctx e o.id s item) ∧
     ∀ x, Owning s o.id x → ∀ (key : ItemKey) item, s.openItems[key]? = some item → ¬ Above key.occurrence.scope x
   thrower : ¬ Errs raised → ∀ id, origin.thrower = some id → (∃ o, s.occurrenceMap[id]? = some o) ∧ id.scope = origin.scope ∧
     ∀ (key : ItemKey) item, s.openItems[key]? = some item → key.occurrence ≠ id
@@ -182,17 +187,25 @@ theorem raising_catches {raised : Raised} {origin : Origin} {host : Option (Occu
       unfold conditionOf? at condition
       rw [declared] at condition
       exact .inl ⟨o, e, same, _, _, .boundary enveloped among, condition, holds⟩
+  have waited : ∀ o e, host = some (o, e) → origin.host = some o.id → e.envelope?.isSome = true → ∀ {item : OpenItem}, item.id.occurrence = o.id →
+      item.site = .wait ∧ item.element = e.header.id ∧ conditionOf? ctx item.element = none → Spends (conditionReads ctx) ctx.program (raisingEffect ctx raised origin host element s) item :=
+    fun o e same raises enveloped item at_ ⟨site, named, calm⟩ => by
+      have free : item.attachedTo = none := by unfold OpenItem.attachedTo; rw [site]; rfl
+      refine .ends (.wait site) ⟨o, e, same, by rw [named], enveloped⟩ (by rw [free]; exact .inl (at_ ▸ raises)) fun name reads _ => ?_
+      obtain ⟨trigger, condition, _⟩ := reads
+      rw [calm] at condition; cases condition
   refine ⟨signals, ⟨_, .inl rfl, rfl⟩, fun h raises => ?_, fun h raises x owns => ?_, fun calm id thrown => ?_, fun x drops => ?_⟩
-  · obtain ⟨o, e, same, rfl, record, lies, named, closed, armed, _⟩ := raiser.hosted h raises
+  · obtain ⟨o, e, same, rfl, record, lies, named, enveloped, waits, armed, _⟩ := raiser.hosted h raises
     have seat : o.id.scope = o.scope := formed.owned.occurrenceKeys _ (mem_occurrenceList.mpr ⟨_, record⟩)
-    refine ⟨⟨_, record⟩, ⟨_, .inl rfl, by rw [seat, lies]⟩, fun key item found at_ => ?_, .inl ⟨.inl raises, fun key item found at_ => absurd at_ (closed key item found)⟩⟩
+    refine ⟨⟨_, record⟩, ⟨_, .inl rfl, by rw [seat, lies]⟩, fun key item found at_ => ?_, 
+      .inl ⟨.inl raises, fun key item found at_ => waited o e same raises enveloped (by rw [formed.distinct.items _ _ found]; exact at_) (waits key item found at_)⟩⟩
     have hung : Hung o.id s item := ⟨by rw [formed.distinct.items _ _ found]; exact found, at_⟩
     exact taken o e same raises record lies named hung (armed item hung)
-  · obtain ⟨o, e, same, rfl, record, lies, named, closed, armed, empty⟩ := raiser.hosted h raises
+  · obtain ⟨o, e, same, rfl, record, lies, named, enveloped, waits, armed, empty⟩ := raiser.hosted h raises
     have seat : o.id.scope = o.scope := formed.owned.occurrenceKeys _ (mem_occurrenceList.mpr ⟨_, record⟩)
     refine ⟨⟨.inl raises, ⟨_, record⟩, ⟨_, .inl rfl, by rw [seat, lies]⟩, owning_named formed owns⟩, fun item found at_ => ?_, fun key item found above => absurd above (empty x owns key item found)⟩
     cases attached : item.attachedTo with
-    | none => rw [attached] at at_; exact absurd at_ (closed _ _ found)
+    | none => rw [attached] at at_; exact waited o e same raises enveloped at_ (waits _ _ found at_)
     | some host' =>
       rw [attached] at at_
       have hung : Hung o.id s item := ⟨found, by rw [attached]; exact congrArg some at_⟩
