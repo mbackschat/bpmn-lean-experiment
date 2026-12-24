@@ -162,7 +162,7 @@ theorem broadcasting_seen (wired : Wired ctx) {payload : EventPayload} {record :
   rw [Laws.Hooks.evaluateBusinessKey_reads wired.declared keyed, Laws.Propagation.signalPayload_reads wired.declared copied, Laws.Propagation.thrownAddress_reads wired.declared named]
   cases ctx.evaluateBusinessKey (s.evalContext ctx.program (s.ownScope occurrence.id occurrence.scope)) "signal-business-key-type" record.businessKey with
   | error => rfl
-  | ok => 
+  | ok =>
     cases signalPayload ctx (s.evalContext ctx.program (s.ownScope occurrence.id occurrence.scope)) (s.evalContext ctx.program (s.ownScope occurrence.id occurrence.scope)).variables record with
     | error => rfl
     | ok =>
