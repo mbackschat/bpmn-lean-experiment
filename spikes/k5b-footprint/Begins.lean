@@ -49,8 +49,8 @@ theorem picked_same {q : OpenItem → Bool} {s' : State} (mine : ∀ (key : Item
     cases found : s.openItems[key]? <;> cases found' : s'.openItems[key]? <;> simp_all [Option.pfilter]
 
 /-- An own item stays one along an evaluation, under any kind. -/
-theorem _root_.K5bOwn.Own.onward {owner : Element} {τ : ScopeOccurrenceId} {item : OpenItem} (own : Own ctx v owner τ s item) (onward : Onward s t) (kind : OpenKind) :
-    Own ctx v owner τ t { item with kind } where
+theorem _root_.K5bOwn.Own.onward {owner : Element} {host : OccurrenceId} {τ : ScopeOccurrenceId} {item : OpenItem} (own : Own ctx v owner host τ s item) (onward : Onward s t) (kind : OpenKind) :
+    Own ctx v owner host τ t { item with kind } where
   keyed := own.keyed
   numbered := own.numbered
   homed := own.homed
@@ -121,7 +121,7 @@ theorem behaveCatch_held (wired : Wired ctx) {occurrence : Occurrence} {owner : 
     obtain ⟨listed, named⟩ := List.mem_filter.mp inside
     obtain ⟨key, found⟩ := mem_itemList.mp listed
     exact ⟨by rw [formed.distinct.items _ _ found]; exact found, named⟩
-  refine ⟨?_, fun effect covers => own_told covers stands fun item woken => ?_, fun bounded unit chain walked => opening_sound wired walked⟩
+  refine ⟨?_, fun effect covers => own_told covers (.inl own) stands fun item woken => ?_, fun bounded unit chain walked => opening_sound wired walked⟩
   · refine (Runs.next (Then := fun _ => True) (g := fun fired u => .ok (fireAll none fired u, ())) own_covers
       (evaluated_runs (sel := (·.ownItems occurrence.id)) wired.declared blind (.refl s) (fun t' held agree => ?_) (woken s at_.formed)) at_ (fun u fired _ => ?_) fun _ _ _ _ _ _ => trivial).map id fun u => ?_
     · rw [picks _ held.formed, picks _ at_.formed]
@@ -138,13 +138,13 @@ theorem behaveCatch_held (wired : Wired ctx) {occurrence : Occurrence} {owner : 
     have home : homeOwner item = occurrence.id := by unfold homeOwner OpenItem.attachedTo; rw [site]; exact named
     have of := catch_of wired declared typed catches (fun _ => .ok none) fun _ _ _ picked => by cases picked
     exact {
-      keyed, numbered := named ▸ own, homed := home ▸ own
+      keyed, numbered := named ▸ own, homed := .inr home
       frames := fun x inside => by
         rw [home] at inside
         obtain ⟨⟨name, index, same⟩, -⟩ := at_.framing x (Std.ExtTreeMap.mem_keys.mp inside)
         exact ⟨_, name, index, same⟩
       scope := .inl scope
-      home := by unfold homeScope; rw [home, scope]; exact (ownScope_framed own at_.framing fun c _ => .refl c s).2
+      home := by unfold homeScope; rw [home, scope]; exact (ownScope_framed (.refl _ s) at_.framing fun c _ => .refl c s).2
       recorded := fun found record => by rw [named, at_.stands] at record; cases record; exact .inl rfl
       subscribed := ⟨subscription, .caught typed catches, element ▸ of.declared⟩
       hangs := of.hangs item element site }
@@ -160,7 +160,7 @@ structure Hosting (ctx : Ctx) (v : UnitKey) (owner : Element) (host : Occurrence
   formed : WellFormed ctx.program s
   mine : ∀ (key : ItemKey) item, s.openItems[key]? = some item → hung host boundaries opened item = true → Of v key.ordinal
   each : ∀ (key : ItemKey) item, s.openItems[key]? = some item → hung host boundaries opened item = true → (itemCondition? ctx item).isSome = true →
-    Own ctx v owner host.scope s item
+    Own ctx v owner host.id host.scope s item
   /-- The scope occurrence it entered is a Scope's, of its own element, not a called process's root. -/
   entered : ∀ x, opened = some x → (∃ name index, x = host.scope.child name (.fresh v index)) ∧ ∃ entry, s.scopeOf? x = some entry ∧ entry.calledInstance = none
 
@@ -352,7 +352,7 @@ theorem begun_runs (wired : Wired ctx) [Std.TransCmp ctx.issuerOrder] {writes : 
     takes_seen (scans := False) onward' known' fun c read => agree c (read.elim (fun read => .inr (.inr read)) fun asked => .inl (.inr asked))]
 
 /-- What the begin's evaluation does: it opens what hangs on its element, writes the batch and wakes what the writes reach. -/
-def evaluatingEffect (ctx : Ctx) (owner : Element) (place : Place) (writes : List WriteEvent) (s : State) : Effect where
+def evaluatingEffect (ctx : Ctx) (owner : Element) (host : OccurrenceId) (place : Place) (writes : List WriteEvent) (s : State) : Effect where
   opens := (openingEffect ctx owner place).opens
   uses := (wakingEffect ctx writes s).uses
   ends _ := False
@@ -360,24 +360,26 @@ def evaluatingEffect (ctx : Ctx) (owner : Element) (place : Place) (writes : Lis
   writes := (wakingEffect ctx writes s).writes
   removes _ := False
   places := (· = place)
+  acts := (· = host)
 
 /-- **The second half of Q3 for `evaluateBegun`.** -/
 theorem evaluateBegun_held (wired : Wired ctx) [Std.TransCmp ctx.issuerOrder] {writes : List WriteEvent} {owner : Element} {host : Occurrence} {boundaries : Bool} {opened : Option ScopeOccurrenceId}
-    (at_ : Hosting ctx v owner host boundaries opened s) (ready : Readied (opensItem host opened) ctx writes s) (stands : host.scope ∈ s.scopeMap) :
+    (at_ : Hosting ctx v owner host boundaries opened s) (ready : Readied (opensItem host opened) ctx writes s) (stands : host.scope ∈ s.scopeMap)
+    (mine : Mine ctx.program v s (evaluatingEffect ctx owner host.id ⟨host.scope, host.element⟩ writes s) host.id) :
     Runs (fun u => Hosting ctx v owner host boundaries opened u ∧ Readied (opensItem host opened) ctx writes u) (Registry.hooks.evaluateBegun ctx host boundaries opened writes)
         (begunCells ctx v host boundaries opened writes s) s ∧
-      Told (conditionReads ctx) ctx.program v s (evaluatingEffect ctx owner ⟨host.scope, host.element⟩ writes s) (begunCells ctx v host boundaries opened writes s) ∧
+      Told (conditionReads ctx) ctx.program v s (evaluatingEffect ctx owner host.id ⟨host.scope, host.element⟩ writes s) (begunCells ctx v host boundaries opened writes s) ∧
       ∀ bounded unit chain, Walked ctx.program unit (.enters owner) chain → (∀ write ∈ writes, Charged ctx.program unit write.name) →
-        Kernel.Proofs.Concurrency.Bridge.Sound ctx.program bounded (unit.account ctx.program) (evaluatingEffect ctx owner ⟨host.scope, host.element⟩ writes s) := by
+        Kernel.Proofs.Concurrency.Bridge.Sound ctx.program bounded (unit.account ctx.program) (evaluatingEffect ctx owner host.id ⟨host.scope, host.element⟩ writes s) := by
   refine ⟨begun_runs wired at_ ready, ?_, fun bounded unit chain walked charged => ?_⟩
-  · have offer : Told (conditionReads ctx) ctx.program v s (evaluatingEffect ctx owner ⟨host.scope, host.element⟩ writes s) (offerCells ctx (wakes ctx (writes.map (·.name))) True s) :=
+  · have offer : Told (conditionReads ctx) ctx.program v s (evaluatingEffect ctx owner host.id ⟨host.scope, host.element⟩ writes s) (offerCells ctx (wakes ctx (writes.map (·.name))) True s) :=
       offer_told at_.formed (fun name inside => by
         obtain ⟨write, among, rfl⟩ := List.mem_map.mp inside
         exact ⟨write.scope, write, among, rfl⟩) fun _ woken => by
           obtain ⟨one, two, three, four⟩ := waking_wakes wired at_.formed woken
           exact ⟨one, two, fun name reads scope => .inr (three name reads scope), four⟩
-    have own : Told (conditionReads ctx) ctx.program v s (evaluatingEffect ctx owner ⟨host.scope, host.element⟩ writes s) (ownCells ctx v (awaited ctx host boundaries opened) s) :=
-      own_told (place := ⟨host.scope, host.element⟩) ⟨fun _ => id, fun _ => .inl, rfl⟩ stands fun item woken => by
+    have own : Told (conditionReads ctx) ctx.program v s (evaluatingEffect ctx owner host.id ⟨host.scope, host.element⟩ writes s) (ownCells ctx v (awaited ctx host boundaries opened) s) :=
+      own_told (place := ⟨host.scope, host.element⟩) ⟨fun _ => id, fun _ => .inl, rfl⟩ mine stands fun item woken => by
         obtain ⟨hangs, condition⟩ := Bool.and_eq_true_iff.mp woken.2
         exact at_.each _ _ woken.1 hangs condition
     refine ⟨fun c written => written.elim (offer.writes c) (own.writes c), fun c read => read.elim (fun read => read.elim (offer.reads c) ?_) (own.reads c)⟩

@@ -138,12 +138,12 @@ theorem settled_kept (blind : Blind W) {sel : State → List OpenItem} (formed :
 
 /-! ## What it reads, told -/
 
-/-- `item` is one the unit opened as it began `owner` at `τ`: it hangs on a reservation of the unit's own, its host is the unit's own, and
+/-- `item` is one the unit opened as it began `owner` at `τ`: it hangs on a reservation of the unit's own, on `host` or on nothing else, and
 its subscription is one that beginning `owner` opens. -/
-structure Own (ctx : Ctx) (v : UnitKey) (owner : Element) (τ : ScopeOccurrenceId) (s : State) (item : OpenItem) : Prop where
+structure Own (ctx : Ctx) (v : UnitKey) (owner : Element) (host : OccurrenceId) (τ : ScopeOccurrenceId) (s : State) (item : OpenItem) : Prop where
   keyed : Of v item.id.ordinal
   numbered : Of v item.id.occurrence.ordinal
-  homed : Of v (homeOwner item).ordinal
+  homed : Of v (homeOwner item).ordinal ∨ homeOwner item = host
   frames : ∀ x ∈ (s.owners.getD (homeOwner item) ∅).keys, ∃ (parent : ScopeOccurrenceId) (name : ElementId) (index : Nat), x = parent.child name (.fresh v index)
   scope : Within v τ item.scope
   home : Within v τ (homeScope s item)
@@ -172,15 +172,15 @@ theorem rekinded {program : Program} {item : OpenItem} {kind : OpenKind} {id : E
   | called site found parent at_ rooted process among calls => exact .called (item := { item with kind }) site found parent at_ rooted process among calls
 
 /-- **Evaluating its own items is told** by any effect that covers opening subscriptions of the begun element. -/
-theorem own_told {owner : Element} {place : Place} {effect : Effect} (covers : Covers ctx owner place effect) (stands : place.scope ∈ s.scopeMap)
-    (each : ∀ item, Woken W s item → Own ctx v owner place.scope s item) : Told (conditionReads ctx) ctx.program v s effect (ownCells ctx v W s) where
+theorem own_told {owner : Element} {host : OccurrenceId} {place : Place} {effect : Effect} (covers : Covers ctx owner place effect) (mine : Mine ctx.program v s effect host) (stands : place.scope ∈ s.scopeMap)
+    (each : ∀ item, Woken W s item → Own ctx v owner host place.scope s item) : Told (conditionReads ctx) ctx.program v s effect (ownCells ctx v W s) where
   writes c written := by
     cases written with
     | running => exact .own .running
     | entry woken => exact .own (.item (each _ woken).keyed)
     | @scan item p kind woken conditional met =>
       have own := each _ woken
-      refine .opened (item := { item with kind }) own.numbered (fun detail waits => ?_) ⟨_, ?_, covers.opens _ rfl⟩ (fun name named scope => ?_) met
+      refine .opened (item := { item with kind }) (.inl own.numbered) (fun detail waits => ?_) ⟨_, ?_, covers.opens _ rfl⟩ (fun name named scope => ?_) met
       · rw [show ({ item with kind } : OpenItem).kind = kind from rfl, conditional_unsignalled conditional] at waits; cases waits
       · exact rekinded own.hangs
       · obtain ⟨trigger, condition, holds⟩ := named
@@ -200,7 +200,7 @@ theorem own_told {owner : Element} {place : Place} {effect : Effect} (covers : C
     | home woken home =>
       have own := each _ woken
       cases home with
-      | owners => exact .own (.owners own.homed)
+      | owners => exact own.homed.elim (fun own => .own (.owners own)) fun same => by rw [same]; exact mine.read .owners
       | scope inside => obtain ⟨parent, name, index, rfl⟩ := own.frames _ inside; exact .own (.scope ⟨index, rfl⟩)
     | above woken above => exact within_read covers.places stands (each _ woken).home above
     | deep woken above => exact within_read covers.places stands (each _ woken).scope above

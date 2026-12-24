@@ -330,18 +330,20 @@ theorem startsRun_of (wired : Wired ctx) {scope : ScopeOccurrenceId} {owner : El
 
 /-! ## What each opening is picked by -/
 
-/-- What the openings of a begin in `scope` read around it: the names `names` holds, and what names the scopes there. -/
-inductive PickReads (v : UnitKey) (scope : ScopeOccurrenceId) (names : String → Prop) : Cell → Prop where
-  | own {c} : Owns v c → PickReads v scope names c
-  | clock : PickReads v scope names .clock
-  | scope {x} : Above scope x → PickReads v scope names (.scope x)
-  | binding {x name} : Above scope x → names name → PickReads v scope names (.binding x name)
+/-- What the openings of a begin in `scope` read around it: the names `names` holds, what names the scopes there, and which scope
+occurrences the hosts own, whose frames the boundaries' subscriptions are evaluated in. -/
+inductive PickReads (v : UnitKey) (hosts : OccurrenceId → Prop) (scope : ScopeOccurrenceId) (names : String → Prop) : Cell → Prop where
+  | own {c} : Owns v c → PickReads v hosts scope names c
+  | clock : PickReads v hosts scope names .clock
+  | scope {x} : Above scope x → PickReads v hosts scope names (.scope x)
+  | binding {x name} : Above scope x → names name → PickReads v hosts scope names (.binding x name)
+  | host {id} : hosts id → PickReads v hosts scope names (.owners id)
 
 /-- The frame `x` is `scope` or one the unit entered directly below it. -/
 def Within (v : UnitKey) (scope x : ScopeOccurrenceId) : Prop := x = scope ∨ ∃ name index, x = scope.child name (.fresh v index)
 
-theorem eval_reads {scope x : ScopeOccurrenceId} {names : String → Prop} {found : NameSet} (within : Within v scope x) (covers : ∀ name, Laws.IL.Holds found name → names name)
-    {s' : State} (agree : ∀ c, PickReads v scope names c → c.Agree s s') : ∀ c, EvalAt x found c → c.Agree s s' := by
+theorem eval_reads {hosts : OccurrenceId → Prop} {scope x : ScopeOccurrenceId} {names : String → Prop} {found : NameSet} (within : Within v scope x) (covers : ∀ name, Laws.IL.Holds found name → names name)
+    {s' : State} (agree : ∀ c, PickReads v hosts scope names c → c.Agree s s') : ∀ c, EvalAt x found c → c.Agree s s' := by
   intro c reads
   cases reads with
   | clock => exact agree _ .clock
@@ -388,8 +390,8 @@ theorem Site.still {host : Occurrence} {boundaries : Bool} {opened : Option Scop
   framing asked := by unfold Framing; rw [still.owners, still.scopes]; exact site.framing asked
   entered x named := by rw [still_scope still]; exact site.entered x named
 
-theorem armed_alike (wired : Wired ctx) {scope x y : ScopeOccurrenceId} {names : String → Prop} {subscription : Subscription} {repeats : Bool} (inner : Within v scope x) (outer : Within v scope y)
-    (covers : ∀ name, Laws.IL.Holds (armingReads subscription.trigger) name → names name) {s' : State} (agree : ∀ c, PickReads v scope names c → c.Agree s s') :
+theorem armed_alike (wired : Wired ctx) {hosts : OccurrenceId → Prop} {scope x y : ScopeOccurrenceId} {names : String → Prop} {subscription : Subscription} {repeats : Bool} (inner : Within v scope x) (outer : Within v scope y)
+    (covers : ∀ name, Laws.IL.Holds (armingReads subscription.trigger) name → names name) {s' : State} (agree : ∀ c, PickReads v hosts scope names c → c.Agree s s') :
     waitKind ctx { values := s'.evalContext ctx.program x, names := s'.evalContext ctx.program y, repeats, jobPriority := none } subscription =
       waitKind ctx { values := s.evalContext ctx.program x, names := s.evalContext ctx.program y, repeats, jobPriority := none } subscription := by
   obtain ⟨own, inside, alike⟩ := evalContext_sameAt (program := ctx.program) (eval_reads inner covers agree)
@@ -401,9 +403,12 @@ theorem armed_alike (wired : Wired ctx) {scope x y : ScopeOccurrenceId} {names :
 def armingNames (ctx : Ctx) (owner : Element) (name : String) : Prop :=
   ∃ subscription, Laws.Flow.Held ctx.program true owner subscription ∧ Laws.IL.Holds (armingReads subscription.trigger) name
 
+/-- The begun occurrence hosts its boundaries and arms. -/
+def Hosts (host : Occurrence) (boundaries : Bool) (id : OccurrenceId) : Prop := boundaries = true ∧ id = host.id
+
 /-- What the run needs of each opening: that it reads its arming alike, from states of the begin. -/
 abbrev Steady (ctx : Ctx) (v : UnitKey) (host : Occurrence) (boundaries : Bool) (opened : Option ScopeOccurrenceId) (names : String → Prop) (one : Opened) : Prop :=
-  one.Seen (Site v host boundaries opened) (PickReads v host.scope names)
+  one.Seen (Site v host boundaries opened) (PickReads v (Hosts host boundaries) host.scope names)
 
 theorem waitPick_alike {arming : State → Arming} {subscription : Subscription} {t : State}
     (same : waitKind ctx (arming t) subscription = waitKind ctx (arming s) subscription) : waitPick ctx arming subscription t = waitPick ctx arming subscription s := by
@@ -417,7 +422,7 @@ theorem enclosing_eq {program : Program} {x : ScopeOccurrenceId} {entry : ScopeO
   simp only [Option.bind_some, uncalled, parent, Option.isSome_none, Bool.false_eq_true, ite_false, Option.map_some, Option.getD_some]
 
 theorem hostRun_steady (wired : Wired ctx) {host : Occurrence} {boundaries : Bool} {opened : Option ScopeOccurrenceId} {owner : Element}
-    (declared : ctx.program.element? host.element = some owner) (own : boundaries = true → Of v host.id.ordinal)
+    (declared : ctx.program.element? host.element = some owner)
     (waits : boundaries = true → owner.envelope? = none → Laws.Flow.WaitsGateway owner) :
     ∀ one ∈ hostRun ctx host boundaries, Steady ctx v host boundaries opened (armingNames ctx owner) one ∧ one.scope = host.scope ∧ ∀ id, one.site.host? = some id → boundaries = true ∧ id = host.id := by
   intro one inside
@@ -432,7 +437,7 @@ theorem hostRun_steady (wired : Wired ctx) {host : Occurrence} {boundaries : Boo
       obtain ⟨boundary, within, rfl⟩ := List.mem_map.mp inside
       have covers : ∀ name, Laws.IL.Holds (armingReads boundary.subscription.trigger) name → armingNames ctx owner name := fun name held => ⟨_, .boundary has within, held⟩
       refine ⟨⟨fun s s' site _ agree => waitPick_alike ?_, fun s t site still => waitPick_alike ?_⟩, rfl, fun id at_ => ⟨rfl, (Option.some.inj at_).symm⟩⟩
-      · obtain ⟨same, inner⟩ := ownScope_framed (own rfl) (site.framing rfl) fun c owned => agree c (.own owned)
+      · obtain ⟨same, inner⟩ := ownScope_framed (agree _ (.host ⟨rfl, rfl⟩)) (site.framing rfl) fun c owned => agree c (.own owned)
         simp only [boundaryArming, same, K5bPriced.unpriced wired.stage.admitted]
         exact armed_alike wired inner (.inl rfl) covers agree
       · simp only [boundaryArming, still_own still, still_eval still]
@@ -478,7 +483,7 @@ theorem startsRun_steady (wired : Wired ctx) {host : Occurrence} {boundaries : B
     cases start with
     | none => rfl
     | some => exact K5bPriced.unpriced wired.stage.admitted _ _
-  have alike : ∀ start s s', Site v host boundaries (some scope) s → (∀ c, PickReads v host.scope (armingNames ctx owner) c → c.Agree s s') →
+  have alike : ∀ start s s', Site v host boundaries (some scope) s → (∀ c, PickReads v (Hosts host boundaries) host.scope (armingNames ctx owner) c → c.Agree s s') →
       waitKind ctx (startArming ctx scope start interrupting s') subscription = waitKind ctx (startArming ctx scope start interrupting s) subscription := fun start s s' site agree => by
     obtain ⟨⟨name, index, child⟩, entry, found, -, -, parent, uncalled⟩ := site.entered scope rfl
     have found' : s'.scopeOf? scope = some entry := by
@@ -546,15 +551,15 @@ what the unit owns and the scans the items it opens enter, and fails alike; any 
 begun element tells of those cells; and the account of any unit that enters the element covers that effect. -/
 theorem openBegun_held (wired : Wired ctx) (formed : WellFormed ctx.program s) {host : Occurrence} {boundaries : Bool} {opened : Option ScopeOccurrenceId} {owner : Element}
     (declared : ctx.program.element? host.element = some owner) (keyed : host.id.element = host.element) (within : host.id.scope = host.scope)
-    (stands : host.scope ∈ s.scopeMap) (own : boundaries = true → Of v host.id.ordinal)
+    (stands : host.scope ∈ s.scopeMap)
     (waits : boundaries = true → owner.envelope? = none → Laws.Flow.WaitsGateway owner) (scoped_ : opened.isSome = true → owner.scope?.isSome = true)
     (site : Site v host boundaries opened s) :
     Runs (Site v host boundaries opened) (lift (Registry.hooks.openBegun ctx host boundaries opened))
-        ⟨RunReads v (PickReads v host.scope (armingNames ctx owner)) (begunRun ctx host boundaries opened) s, RunWrites v (begunRun ctx host boundaries opened) s⟩ s ∧
+        ⟨RunReads v (PickReads v (Hosts host boundaries) host.scope (armingNames ctx owner)) (begunRun ctx host boundaries opened) s, RunWrites v (begunRun ctx host boundaries opened) s⟩ s ∧
       (∀ effect, Covers ctx owner ⟨host.scope, host.element⟩ effect →
-        (∀ x, opened = some x → Read (conditionReads ctx) ctx.program v s effect (.record host.id)) →
+        Mine ctx.program v s effect host.id →
         Told (conditionReads ctx) ctx.program v s effect
-          ⟨RunReads v (PickReads v host.scope (armingNames ctx owner)) (begunRun ctx host boundaries opened) s, RunWrites v (begunRun ctx host boundaries opened) s⟩) ∧
+          ⟨RunReads v (PickReads v (Hosts host boundaries) host.scope (armingNames ctx owner)) (begunRun ctx host boundaries opened) s, RunWrites v (begunRun ctx host boundaries opened) s⟩) ∧
       ∀ bounded unit chain, Walked ctx.program unit (.enters owner) chain →
         Sound ctx.program bounded (unit.account ctx.program) (openingEffect ctx owner ⟨host.scope, host.element⟩) := by
   have header := Laws.IL.element?_header declared
@@ -565,14 +570,14 @@ theorem openBegun_held (wired : Wired ctx) (formed : WellFormed ctx.program s) {
   have steady : ∀ one ∈ begunRun ctx host boundaries opened, Steady ctx v host boundaries opened (armingNames ctx owner) one ∧
       ((one.scope = host.scope ∧ ∀ id, one.site.host? = some id → boundaries = true ∧ id = host.id) ∨ opened = some one.scope ∧ one.site.host? = none) := fun one inside => by
     rcases List.mem_append.mp inside with inside | inside
-    · obtain ⟨seen, rest⟩ := hostRun_steady wired declared own waits one inside
+    · obtain ⟨seen, rest⟩ := hostRun_steady wired declared waits one inside
       exact ⟨seen, .inl rest⟩
     · cases opened with
       | none => cases inside
       | some x =>
         obtain ⟨seen, rfl, rest⟩ := startsRun_steady wired (opensLevel rfl) one inside
         exact ⟨seen, .inr ⟨rfl, rest⟩⟩
-  refine ⟨?_, fun effect covers recorded => run_told covers ?_ ?_ ?_ ?_, fun bounded unit chain walked => opening_sound wired walked⟩
+  refine ⟨?_, fun effect covers mine => run_told covers ?_ ?_ ?_ ?_, fun bounded unit chain walked => opening_sound wired walked⟩
   · exact (openAll_runs (fun _ at_ => at_.opening) (fun _ _ at_ mid still => at_.still mid still) (fun one inside => (steady one inside).1) site).on site (fun _ at_ => at_)
       fun u at_ => by unfold lift; rw [← openBegun_run at_]; rfl
   · intro one inside
@@ -602,7 +607,7 @@ theorem openBegun_held (wired : Wired ctx) (formed : WellFormed ctx.program s) {
         · rw [← child] at same'
           rw [same', found] at found'; cases found'
           rw [owned] at owned'; cases owned'
-          exact recorded _ same
+          exact mine.read .record
         · exact .placed covers.places stands (.owner above found' owned')
       | @home y entry' o owner' z above found' owned' record above' =>
         rw [child] at above
@@ -622,10 +627,11 @@ theorem openBegun_held (wired : Wired ctx) (formed : WellFormed ctx.program s) {
     | binding above named =>
       obtain ⟨subscription, held, holds⟩ := named
       exact .binding stands above (covers.reads _ ⟨subscription, held, .inl holds⟩)
+    | host hosted => obtain ⟨-, rfl⟩ := hosted; exact mine.read .owners
   · intro one inside id hangs
     rcases (steady one inside).2 with ⟨-, there⟩ | ⟨-, none_⟩
-    · obtain ⟨asked, rfl⟩ := there id hangs
-      exact ⟨.own (.attached (own asked)), .own (.attached (own asked))⟩
+    · obtain ⟨-, rfl⟩ := there id hangs
+      exact ⟨mine.read .attached, mine.wrote .attached⟩
     · rw [none_] at hangs; cases hangs
 
 end K5bHosted

@@ -42,6 +42,8 @@ structure Effect extends Handling where
   writes : ScopeOccurrenceId × String → Prop
   removes : (Place → Prop) → Prop
   places : Place → Prop
+  /-- The standing occurrences it begins or goes on with because its own queue entry names them. -/
+  acts : OccurrenceId → Prop := fun _ => False
 
 /-- A name set holds `name`: it names it, or every name. -/
 def Holds (set : NameSet) (name : String) : Prop := set.all = true ∨ name ∈ set.names

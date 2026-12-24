@@ -214,12 +214,11 @@ def Framing (occurrence : Occurrence) (v : UnitKey) (s : State) : Prop :=
   ∀ x ∈ s.owners.getD occurrence.id ∅, (∃ name index, x = occurrence.scope.child name (.fresh v index)) ∧
     ∀ entry, s.scopeMap[x]? = some entry → entry.id = x
 
-theorem ownScope_framed {occurrence : Occurrence} {v : UnitKey} {s s' : State} (own : Of v occurrence.id.ordinal) (framing : Framing occurrence v s)
+theorem ownScope_framed {occurrence : Occurrence} {v : UnitKey} {s s' : State} (index : (Cell.owners occurrence.id).Agree s s') (framing : Framing occurrence v s)
     (agree : ∀ c, Owns v c → c.Agree s s') :
     s'.ownScope occurrence.id occurrence.scope = s.ownScope occurrence.id occurrence.scope ∧
       (s.ownScope occurrence.id occurrence.scope = occurrence.scope ∨
         ∃ name index, s.ownScope occurrence.id occurrence.scope = occurrence.scope.child name (.fresh v index)) := by
-  have index := agree _ (.owners own)
   simp only [Cell.Agree] at index
   have listed : s'.ownedBy occurrence.id = s.ownedBy occurrence.id := by
     unfold State.ownedBy ownedIn

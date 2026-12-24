@@ -81,7 +81,7 @@ theorem openAll_items : ∀ {run : List Opened} {t u : State}, Opening v t → o
 
 /-- **`openBegun` leaves a begin that evaluates its own items**, where nothing hung on the begin before. -/
 theorem openBegun_hosting (wired : Wired ctx) {host : Occurrence} {boundaries : Bool} {opened : Option ScopeOccurrenceId} {owner : Element}
-    (declared : ctx.program.element? host.element = some owner) (keyed : host.id.element = host.element) (own : boundaries = true → Of v host.id.ordinal)
+    (declared : ctx.program.element? host.element = some owner) (keyed : host.id.element = host.element)
     (waits : boundaries = true → owner.envelope? = none → Laws.Flow.WaitsGateway owner) (scoped_ : opened.isSome = true → owner.scope?.isSome = true)
     (site : Site v host boundaries opened s) (bare : ∀ (key : ItemKey) item, s.openItems[key]? = some item → K5bBegins.hung host boundaries opened item = false)
     (ran : Registry.hooks.openBegun ctx host boundaries opened s = .ok t) (formed : WellFormed ctx.program t) : Hosting ctx v owner host boundaries opened t := by
@@ -124,7 +124,7 @@ theorem openBegun_hosting (wired : Wired ctx) {host : Occurrence} {boundaries : 
   have where_ : (one.scope = host.scope ∧ ∀ id, one.site.host? = some id → boundaries = true ∧ id = host.id) ∧ (one.site.host? = none → False) ∨
       opened = some one.scope ∧ one.site.host? = none := by
     rcases List.mem_append.mp inside with inside | inside
-    · have steady := (hostRun_steady (v := v) (opened := opened) wired declared own waits one inside).2
+    · have steady := (hostRun_steady (v := v) (opened := opened) wired declared waits one inside).2
       refine .inl ⟨steady, fun none_ => ?_⟩
       unfold K5bBegins.hung OpenItem.attachedTo OpenItem.passive at asked
       rw [from_.site, none_] at asked
@@ -164,13 +164,13 @@ theorem openBegun_hosting (wired : Wired ctx) {host : Occurrence} {boundaries : 
       have framing : Framing host v t := by unfold Framing; rw [still.owners, still.scopes]; exact site.framing asked
       have scope := from_.scope.trans there
       exact {
-        keyed := shared.1, numbered := shared.2, homed := home ▸ own asked
+        keyed := shared.1, numbered := shared.2, homed := .inr home
         frames := fun x inside => by
           rw [home] at inside
           obtain ⟨⟨name, index, same⟩, -⟩ := framing x (Std.ExtTreeMap.mem_keys.mp inside)
           exact ⟨_, name, index, same⟩
         scope := .inl scope
-        home := by unfold homeScope; rw [home, scope]; exact (ownScope_framed (own asked) framing fun c _ => .refl c t).2
+        home := by unfold homeScope; rw [home, scope]; exact (ownScope_framed (.refl _ t) framing fun c _ => .refl c t).2
         recorded := fun occurrence record => .inl ((recorded _ record).trans scope)
         subscribed := ⟨subscription, of.held, from_.element ▸ of.declared⟩
         hangs := of.hangs item from_.element from_.site }
@@ -179,7 +179,7 @@ theorem openBegun_hosting (wired : Wired ctx) {host : Occurrence} {boundaries : 
       obtain ⟨⟨name, index, child⟩, -⟩ := site.entered _ there
       exact .inr ⟨name, index, from_.scope.trans child⟩
     exact {
-      keyed := shared.1, numbered := shared.2, homed := home ▸ shared.2
+      keyed := shared.1, numbered := shared.2, homed := .inl (home ▸ shared.2)
       frames := fun x inside => by rw [home, unowning] at inside; cases inside
       scope := within
       home := by

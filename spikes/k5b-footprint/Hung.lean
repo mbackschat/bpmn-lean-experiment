@@ -109,7 +109,7 @@ theorem Subscribes.wrote {owner : Element} {place : Place} {unit : UnitKey} {eff
     {item : OpenItem} {p : OpenItem → Bool} (anchored : Of unit item.id.occurrence.ordinal) (element : item.element = one.element) (site : item.site = one.site)
     {suspended : JobDefinitionRef → Bool} {created : ElementId} (made : item.kind = kind.created suspended created) (hit : p item = true) :
     Wrote (conditionReads ctx) ctx.program unit s effect (.itemsWhere p) := by
-  refine .opened anchored (fun detail waits => ?_) ⟨_, of.hangs item element site, covers.opens _ rfl⟩ (fun name named at_ => ?_) hit
+  refine .opened (.inl anchored) (fun detail waits => ?_) ⟨_, of.hangs item element site, covers.opens _ rfl⟩ (fun name named at_ => ?_) hit
   · rw [made] at waits
     obtain ⟨signal, declared, address⟩ := waitKind_signal waited (created_signal waits)
     exact ⟨visit, signal, of.catching _ declared, address, of.anchors item element site⟩

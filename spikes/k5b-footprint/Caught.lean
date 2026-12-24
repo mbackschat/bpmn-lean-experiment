@@ -66,7 +66,7 @@ theorem catchWait_waits {subscription : Subscription} {occurrence : Occurrence} 
 
 /-- What `openCatch` reads and writes. -/
 def catchCells (ctx : Ctx) (v : UnitKey) (owner : Element) (subscription : Subscription) (occurrence : Occurrence) (s : State) : Kernel.Proofs.Concurrency.Equal.Footprint where
-  reads c := PickReads v occurrence.scope (armingNames ctx owner) c ∨ ∃ kind, catchWait ctx subscription occurrence s = .ok kind ∧ ReaderReads v occurrence.scope {} s c
+  reads c := PickReads v (fun _ => False) occurrence.scope (armingNames ctx owner) c ∨ ∃ kind, catchWait ctx subscription occurrence s = .ok kind ∧ ReaderReads v occurrence.scope {} s c
   writes c := ∃ kind, catchWait ctx subscription occurrence s = .ok kind ∧ ItemWrites v occurrence (· = kind) c
 
 /-- A catch Event's item, told as an opening of its element. -/
@@ -102,7 +102,7 @@ theorem openCatch_held (wired : Wired ctx) {occurrence : Occurrence} {owner : El
   refine ⟨?_, fun effect covers => ⟨fun c written => ?_, fun c read => ?_⟩, fun bounded unit chain walked => opening_sound wired walked⟩
   · refine runs_picked (g := fun kind u => .ok (u.openItem kind occurrence)) (F := fun kind => ⟨ReaderReads v occurrence.scope {} s, ItemWrites v occurrence (· = kind)⟩) at_
       (fun u _ => by rw [Laws.Registry.hooks_openCatch]; exact openCatch_picks ..) (fun s' at' agree => ?_) fun kind _ => ⟨?_, fun _ _ _ e ran => by cases ran⟩
-    · obtain ⟨same, inner⟩ := ownScope_framed own at_.framing fun c owned => agree c (.own owned)
+    · obtain ⟨same, inner⟩ := ownScope_framed (agree _ (.own (.owners own))) at_.framing fun c owned => agree c (.own owned)
       unfold catchWait catchArming
       rw [same, K5bPriced.unpriced wired.stage.admitted, armed_alike wired inner inner names agree]
     · exact (openItem_at (s := s) (names := {}) own kind at_.begun (kinds := (· = kind)) rfl at_.unwaiting).weaken fun _ held => held.begun
@@ -121,6 +121,7 @@ theorem openCatch_held (wired : Wired ctx) {occurrence : Occurrence} {owner : El
       | binding above named =>
         obtain ⟨subscription, held, holds⟩ := named
         exact .binding stands above (covers.reads _ ⟨subscription, held, .inl holds⟩)
+      | host no => exact no.elim
     · cases read with
       | own owned => exact .own owned
       | placed placed => exact .placed covers.places stands placed
