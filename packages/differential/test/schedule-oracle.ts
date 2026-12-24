@@ -171,6 +171,16 @@ export function outcomeUnder(program: Program, stimuli: readonly Stimulus[], pic
   return outcome;
 }
 
+/** One open wait of the host view: its occurrence, and its User Task where it is one. */
+export type Wait = Readonly<{ id: Readonly<{ elementId: string; activation: number }>; userTask?: unknown }>;
+
+/** The waits open after `stimuli` in the kernel's own order, none where it does not commit them. */
+export function waitsAfter(json: Json, stimuli: readonly Stimulus[]): readonly Wait[] {
+  const program = programOf(json);
+  const outcome = outcomeUnder(program, stimuli, () => 0);
+  return outcome.ok ? (hostViewJson(hostView(program, outcome.value)) as unknown as { openWaits: Wait[] }).openWaits : [];
+}
+
 /**
  * Every order of `stimuli`'s closures, up to `cap` runs and until `deadline` (a `performance.now()` time), either bound
  * marking the verdict truncated (see the module comment).

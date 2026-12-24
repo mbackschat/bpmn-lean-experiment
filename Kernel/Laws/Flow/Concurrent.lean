@@ -186,6 +186,19 @@ inductive Encloses (program : Program) : ElementId → ElementId → Prop where
 def Around (program : Program) (visit : Visit) (id : ElementId) : Prop :=
   ∃ anchor, AnchorOf program visit anchor ∧ Encloses program anchor.header.id id
 
+/-- Every occurrence of `inner` lies in one of `outer`: `outer` is a Scope around it, or `inner`'s process is called and each
+of its Calls is `outer` or lies in it always. `Encloses` asks this of one Call only, so of an occurrence that Call started. -/
+inductive AlwaysEncloses (program : Program) (outer : ElementId) : ElementId → Prop where
+  | within {inner : ElementId} : Within program inner outer → AlwaysEncloses program outer inner
+  | called {element top : Element} {process : CalledProcess} : Top program element top →
+      program.processOf top.header = some process →
+      (∀ call ∈ program.elements, Calls program call process → call.header.id ≠ outer → AlwaysEncloses program outer call.header.id) →
+      AlwaysEncloses program outer element.header.id
+
+/-- An element that always encloses the anchor of the subscription `visit` resumes (`AlwaysEncloses`). -/
+def AlwaysAround (program : Program) (visit : Visit) (id : ElementId) : Prop :=
+  ∃ anchor, AnchorOf program visit anchor ∧ AlwaysEncloses program id anchor.header.id
+
 /-- The element `outer` is `inner` or encloses it (`Encloses`). -/
 def AtOrAbove (program : Program) (inner outer : ElementId) : Prop := outer = inner ∨ Encloses program inner outer
 
@@ -386,17 +399,17 @@ command's or a completion's outputs, so no read filter applies (#211). -/
 def Together (program : Program) (left right : Visit) : Prop :=
   left ≠ right ∧ ¬ Contested program left right
 
-/-- The path of the resumption `visit` beside a unit the elements `other` enclose, whichever occurrences the two run in: it
-ascends into the completion of every Scope and Call but those that enclose both and are open once (`HeldTwice`, #194), since
-only one holding both occurrences completes after both. -/
+/-- The path of the resumption `visit` beside a unit the elements `other` always enclose, whichever occurrences the two run in:
+it ascends into the completion of every Scope and Call but those that always enclose both (`AlwaysEncloses`) and are open once
+(`HeldTwice`, #194), since only one holding both occurrences completes after both. -/
 def pathBeside (program : Program) (visit : Visit) (other : ElementId → Prop) (join : Option ElementId := none) : WorkUnit :=
-  { walk := stoppingAt join fun id => (Around program visit id ∧ other id) ∧ ¬ HeldTwice program id, start := (· = visit) }
+  { walk := stoppingAt join fun id => (AlwaysAround program visit id ∧ other id) ∧ ¬ HeldTwice program id, start := (· = visit) }
 
 /-- The path of a resumption of `visit` that the broadcast that took `taken` starts, against a second open occurrence of its own
 subscription: it ascends into the completions of the Scopes and Calls that may hold the two occurrences apart (`HeldTwice`,
 #194); one holding both completes only after both. -/
 def itselfPath (program : Program) (taken : Thing → Prop) (visit : Visit) : Account :=
-  ((pathBeside program visit (Around program visit)).account program).startedBy taken
+  ((pathBeside program visit (AlwaysAround program visit)).account program).startedBy taken
 
 /-- A resumption against a second open occurrence of its own subscription in another occurrence of a holder. -/
 def itselfAt (program : Program) (taken : Thing → Prop) (visit : Visit) : Account :=
@@ -755,7 +768,7 @@ inductive InstancePair (program : Program) (body : Element) (loop : MultiInstanc
 def SignalWake (program : Program) (thrower : Element) (visit : Visit) : Prop :=
   SignalCaught program thrower visit ∧ ¬ ClosedAt program thrower visit
 
-/-- The path of the resumption `visit` a throw of `thrower` makes, beside a unit the elements `other` enclose. -/
+/-- The path of the resumption `visit` a throw of `thrower` makes, beside a unit the elements `other` always enclose. -/
 def signalPath (program : Program) (thrower : Element) (visit : Visit) (other : ElementId → Prop)
     (join : Option ElementId := none) : Account :=
   ((pathBeside program visit other join).account program).startedBy (TakenBy program thrower)
@@ -768,11 +781,11 @@ inductive SignalPair (program : Program) (thrower : Element) : Account → Accou
   | continuation {visit : Visit} : SignalWake program thrower visit → ¬ Preempts program visit thrower →
       SignalPair program thrower
         (((continuationOf program thrower).account program).startedBy (TakenBy program thrower))
-        (signalPath program thrower visit (Encloses program thrower.header.id))
+        (signalPath program thrower visit (AlwaysEncloses program · thrower.header.id))
   | resumed {visit other : Visit} {join : Option ElementId} : SignalWake program thrower visit →
       SignalWake program thrower other → visit ≠ other → Parted program visit other join →
-      SignalPair program thrower (signalPath program thrower visit (Around program other) join)
-        (signalPath program thrower other (Around program visit) join)
+      SignalPair program thrower (signalPath program thrower visit (AlwaysAround program other) join)
+        (signalPath program thrower other (AlwaysAround program visit) join)
   | itself {visit : Visit} {holder : ElementId} : SignalWake program thrower visit → Holder program visit holder →
       SignalPair program thrower (itselfAt program (TakenBy program thrower) visit)
         (itselfAt program (TakenBy program thrower) visit)
@@ -854,7 +867,7 @@ theorem PendingApart.symm {program : Program} {left right : Visit} (apart : Pend
 
 /-- The path of the wake `visit` of a write of `writer`, beside what the writer's run goes on with. -/
 def wakePath (program : Program) (writer : Element) (visit : Visit) : Account :=
-  (pathBeside program visit (Encloses program writer.header.id)).account program
+  (pathBeside program visit (AlwaysEncloses program · writer.header.id)).account program
 
 /-- The units one write wakes together (`Kernel.Feature.Subscriptions.offerWrites` and the releases queued after its
 firings): what follows the writer's completion (`resumptionOf`) against each wake its write may cause (`WriteWakes`) that
@@ -889,8 +902,8 @@ inductive WritePair (program : Program) (writer : Element) : Account → Account
       WritePair program writer (itselfPath program (fun _ => False) visit) (itselfPath program (fun _ => False) visit)
   | rivals {visit other : Visit} {join : Option ElementId} : Owns program writer visit → Wakeable program other →
       Together program visit other → ¬ PendingApart program visit other → Parted program visit other join →
-      WritePair program writer ((pathBeside program visit (Around program other) join).account program)
-        ((pathBeside program other (Around program visit) join).account program)
+      WritePair program writer ((pathBeside program visit (AlwaysAround program other) join).account program)
+        ((pathBeside program other (AlwaysAround program visit) join).account program)
 
 /-- The Conditional resumptions the begin of `element` evaluates together
 (`Kernel.Feature.Subscriptions.evaluateBegun`): its Conditional boundaries and the Conditional Event Sub-Process starts of
@@ -951,8 +964,8 @@ inductive ArmPair (program : Program) (element : Element) : Account → Account 
         ((armedBeside program element visit).account program)
   | rivals {visit other : Visit} {join : Option ElementId} : Armed program element visit → Armed program element other →
       visit ≠ other → ¬ Contested program visit other → Parted program visit other join →
-      ArmPair program element ((pathBeside program visit (Around program other) join).account program)
-        ((pathBeside program other (Around program visit) join).account program)
+      ArmPair program element ((pathBeside program visit (AlwaysAround program other) join).account program)
+        ((pathBeside program other (AlwaysAround program visit) join).account program)
 
 /-- An Inclusive join, which parks a token while a position may still reach an empty incoming flow. -/
 def InclusiveJoin (element : Element) : Prop :=
@@ -1047,8 +1060,8 @@ inductive Concurrent (program : Program) : QueuingMechanism → Account → Acco
       second ∈ program.elements → ParallelJoin first → ParallelJoin second → first.header.id ≠ second.header.id →
       HeldBeside program first.header.id second → Parted program (.completes first) (.completes second) join →
       Concurrent program .rejoined
-        ((pathBeside program (.completes first) (Around program (.completes second)) join).account program)
-        ((pathBeside program (.completes second) (Around program (.completes first)) join).account program)
+        ((pathBeside program (.completes first) (AlwaysAround program (.completes second)) join).account program)
+        ((pathBeside program (.completes second) (AlwaysAround program (.completes first)) join).account program)
   /-- Two occurrences of one Inclusive join that two occurrences of its holder park at once (`JoinHolder`). -/
   | rejoinedItself {join : Element} {holder : ElementId} : join ∈ program.elements → InclusiveJoin join →
       JoinHolder program join holder → Concurrent program .rejoined (joinAgain program join) (joinAgain program join)

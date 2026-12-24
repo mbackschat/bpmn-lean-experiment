@@ -530,19 +530,18 @@ theorem continuation_covers {reading : Reading} {program : Program} (ground : Gr
     | caller ascends ends quiet top located seated calls into => exact .caller ascends ends quiet top located seated calls rfl
   · exact onwardVisits_own visit inside
 
-/-- The path of one resumption beside a unit the elements `other` enclose, `pathBeside` covers. -/
+/-- The path of one resumption beside a unit the elements `other` always enclose, `pathBeside` covers. -/
 theorem pathBeside_covers {reading : Reading} {program : Program} (resolve : TargetsResolve program) (ground : Grounded reading program)
     {visit : Laws.Flow.Visit} (seated : Seated program visit) {beside : Option Element} {other : ElementId → Prop}
     {join joined : Option ElementId} (joins : ∀ id, joined = some id → join = some id)
-    (others : ∀ id element, beside = some element → (element ∈ program.elements → Laws.Flow.Encloses program element.header.id id) →
+    (others : ∀ id element, beside = some element → (element ∈ program.elements → Laws.Flow.AlwaysEncloses program id element.header.id) →
       other id)
     (checked : (Kernel.Admission.Flow.Concurrency.pathBeside reading program (ofLaw visit) beside joined).checked = true) :
     Covers program ((Laws.Flow.pathBeside program visit other join).account program)
       (Kernel.Admission.Flow.Concurrency.pathBeside reading program (ofLaw visit) beside joined) := by
   refine checkedWalk_covers ground ⟨stoppingAt_within (mayWait := fun _ => true) joins fun id inside => ?_, fun _ _ _ => rfl, ?_, ?_⟩
     checked
-  · obtain ⟨shared, once⟩ := jointly_holds resolve ground inside
-    obtain ⟨⟨anchor, found, encloses⟩, element, named, around⟩ := sharedBy_encloses ground.canonical ground.ended shared
+  · obtain ⟨⟨⟨anchor, found, encloses⟩, element, named, around⟩, once⟩ := jointly_holds resolve ground inside
     obtain ⟨anchored, held⟩ := anchorOf_anchor seated found
     exact ⟨⟨⟨anchor, anchored, encloses held⟩, others id element named around⟩, once⟩
   · rintro _ rfl
@@ -604,14 +603,14 @@ theorem rivals_free {reading : Reading} {program : Program} (ground : Grounded r
     {held : List ElementId} {taken : Laws.Flow.Thing → Prop} (took : ∀ id ∈ held, taken (.subscriptions id))
     (free : pairConflict reading program (ofLaw visit) (ofLaw other) held = none) {join : Option ElementId}
     (parted : Laws.Flow.Parted program visit other join) :
-    Freed program (((Laws.Flow.pathBeside program visit (Laws.Flow.Around program other) join).account program).startedBy taken)
-      (((Laws.Flow.pathBeside program other (Laws.Flow.Around program visit) join).account program).startedBy taken) := by
+    Freed program (((Laws.Flow.pathBeside program visit (Laws.Flow.AlwaysAround program other) join).account program).startedBy taken)
+      (((Laws.Flow.pathBeside program other (Laws.Flow.AlwaysAround program visit) join).account program).startedBy taken) := by
   have resolve := references_resolve placed.admitted
   have joins : ∀ id, joinBetween program (ofLaw visit) (ofLaw other) = some id → join = some id := fun id found =>
     parted_join placed.admitted ground.ended placed.levelled parted found (placeOf_place ground.canonical seated)
       (placeOf_place ground.canonical seated')
   have around : ∀ {visit : Laws.Flow.Visit}, Seated program visit → ∀ id element, anchorOf program (ofLaw visit) = some element →
-      (element ∈ program.elements → Laws.Flow.Encloses program element.header.id id) → Laws.Flow.Around program visit id :=
+      (element ∈ program.elements → Laws.Flow.AlwaysEncloses program id element.header.id) → Laws.Flow.AlwaysAround program visit id :=
     fun seated id element found encloses =>
       let ⟨anchored, held⟩ := anchorOf_anchor seated found
       ⟨element, anchored, encloses held⟩
@@ -872,8 +871,8 @@ theorem rejoined_beside {reading : Reading} {program : Program} (ground : Ground
     (held : Laws.Flow.HeldBeside program first.header.id second) {join : Option ElementId}
     (parted : Laws.Flow.Parted program (.completes first) (.completes second) join) :
     Freed program
-      ((Laws.Flow.pathBeside program (.completes first) (Laws.Flow.Around program (.completes second)) join).account program)
-      ((Laws.Flow.pathBeside program (.completes second) (Laws.Flow.Around program (.completes first)) join).account program) := by
+      ((Laws.Flow.pathBeside program (.completes first) (Laws.Flow.AlwaysAround program (.completes second)) join).account program)
+      ((Laws.Flow.pathBeside program (.completes second) (Laws.Flow.AlwaysAround program (.completes first)) join).account program) := by
   unfold Kernel.Admission.Flow.Concurrency.rejoinFanOut at free
   simp only [parallelJoin_of joins, ite_true] at free
   have each := List.findSome?_eq_none_iff.mp free second (List.mem_filter.mpr ⟨seated', by

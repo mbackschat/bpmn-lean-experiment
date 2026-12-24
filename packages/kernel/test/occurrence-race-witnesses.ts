@@ -131,21 +131,50 @@ const apart = (name: string, then: "writers" | "tasks"): OccurrenceWitness => {
   };
 };
 
+/** A process that Calls call under `key`, with its elements and flows. */
+const processOf = (key: string, elements: Json[], flows: string) => ({ elements, flows,
+  process: { definition: definitionRef(key), children: elements.map((element) => ((Object.values(element)[0] as Json).header as Json).id), variables: [], executable: true, declarations: [],
+    priorities: { job: null, task: null }, listeners: [] } });
+const callOf = (id: string, key: string, env: Json = {}, parent: string | null = null): Json => activity(id, callWork({ calledElement: text(key), outputs: [] }), env, parent);
+/** The completion of the User Task `LU` in the instance the root process's `call` started. */
+const calledDone = (call: string): Json => ({ ...done("LU"), occurrence: { processInstanceId: `call:1:I:2:${call}:1`, elementId: "LU", activation: 1 } });
+
+/**
+ * `A1` in the Sub-Process `R` and `A2` call the process `L`, whose boundary `LB` leads to `C`. The throw of `Go` fires `LB` in the
+ * instance of `A2` and ends `R`, whose way on throws `Told`. With `outside`, `A2` lies beside `R`, which then holds one of `L`'s two
+ * callers and does not wait for the other's instance; without, both lie in `R`. With `joined`, a Parallel join stands before `C`
+ * and one before `R`'s End, which one round fires.
+ */
+const callers = (outside: boolean, joined: boolean): OccurrenceWitness => {
+  const parent = outside ? null : "R";
+  const block = (split: string, ways: [string, string], join: string, around: string | null): Json[] =>
+    joined ? [gateway(split, "parallel", {}, around), ...ways.map((id) => activity(id, "manual", {}, around)), gateway(join, "parallel", {}, around)] : [];
+  const through = (source: string, split: string, ways: [string, string], join: string, target: string): string =>
+    joined ? `${source}>${split} ${ways.map((id) => `${split}>${id} ${id}>${join}`).join(" ")} ${join}>${target}` : `${source}>${target}`;
+  const called = processOf("L", [start("LS"), user("LU", null, { boundaries: [boundary("LB", hears("Go"))] }), ...block("P", ["P1", "P2"], "J", null), ...listening(null),
+    end("LE"), end("CE"), end("DE")], `LS>LU LU>LE ${through("LB", "P", ["P1", "P2"], "J", "C")} C>CE N>D D>DE`);
+  return {
+    name: `a Scope that holds ${outside ? "one caller" : "both callers"} of the process ${joined ? "a join" : "a wake"} lies in`,
+    program: modelOf([start("S"), gateway("F", "parallel"), user("V"), throwing("VT", throws("Go")), end("VE"), scope("R", "embedded", {}), start("RS", null, [], "R"),
+      callOf("A1", "L", {}, "R"), catchEvent("B", hears("Go"), [], "R"), ...block("Q", ["Q1", "Q2"], "K", "R"), end("RE", "none", "R"), throwing("Y", throws("Told")), end("E"),
+      user("T", parent), callOf("A2", "L", {}, parent), end("TE", "none", parent), ...(outside ? [] : [gateway("G", "parallel", {}, "R")]), ...called.elements],
+    along(`S>F F>V V>VT VT>VE F>R R>Y Y>E ${outside ? "RS>A1 F>T" : "RS>G G>A1 G>T"} A1>B ${through("B", "Q", ["Q1", "Q2"], "K", "RE")} T>A2 A2>TE ${called.flows}`), [], [called.process]),
+    stimuli: [begun, calledDone("A1"), done("T"), done("V")],
+    refused: outside ? interference : null,
+  };
+};
+
 /** Two Calls of the process `L`, whose throw of `End` interrupts the first Call and whose throw of `Told` then reaches its boundary's way on. */
 const calls = (shared: boolean): OccurrenceWitness => {
-  const process = (key: string, elements: Json[], flows: string) => ({ elements, flows,
-    process: { definition: definitionRef(key), children: elements.map((element) => ((Object.values(element)[0] as Json).header as Json).id), variables: [], executable: true, declarations: [],
-      priorities: { job: null, task: null }, listeners: [] } });
-  const quiet = process("Q", [start("QS"), user("QU"), end("QE")], "QS>QU QU>QE");
-  const thrower = process("L", [start("LS"), user("LU"), throwing("LT", throws("End")), throwing("LO", throws("Told")), end("LE")], "LS>LU LU>LT LT>LO LO>LE");
+  const quiet = processOf("Q", [start("QS"), user("QU"), end("QE")], "QS>QU QU>QE");
+  const thrower = processOf("L", [start("LS"), user("LU"), throwing("LT", throws("End")), throwing("LO", throws("Told")), end("LE")], "LS>LU LU>LT LT>LO LO>LE");
   const called = shared ? [thrower] : [thrower, quiet];
-  const call = (id: string, key: string, env: Json = {}) => activity(id, callWork({ calledElement: text(key), outputs: [] }), env);
   return {
     name: shared ? "a thrower in the process of two Calls, one of which its throw interrupts" : "a thrower in the process of the one Call its throw interrupts",
-    program: modelOf([start("S"), gateway("F", "parallel"), call("A1", "L", { boundaries: [boundary("B1", hears("End"))] }), call("A2", shared ? "L" : "Q"), ...listening(null),
+    program: modelOf([start("S"), gateway("F", "parallel"), callOf("A1", "L", { boundaries: [boundary("B1", hears("End"))] }), callOf("A2", shared ? "L" : "Q"), ...listening(null),
       end("E1"), end("E2"), end("E3"), end("E4"), ...called.flatMap(({ elements }) => elements)],
     along(`S>F F>A1 F>A2 A1>E1 A2>E2 B1>C C>E3 N>D D>E4 ${called.map(({ flows }) => flows).join(" ")}`), [], called.map((each) => each.process)),
-    stimuli: [begun, { ...done("LU"), occurrence: { processInstanceId: `call:1:I:2:${shared ? "A2" : "A1"}:1`, elementId: "LU", activation: 1 } }],
+    stimuli: [begun, calledDone(shared ? "A2" : "A1")],
     refused: shared ? interference : null,
   };
 };
@@ -158,4 +187,5 @@ export const occurrenceWitnesses: readonly OccurrenceWitness[] = [
   apart("two joins of separate branches before two User Tasks", "tasks"),
   calls(true),
   calls(false),
+  ...[false, true].flatMap((joined) => [callers(true, joined), callers(false, joined)]),
 ];

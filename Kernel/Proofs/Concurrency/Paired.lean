@@ -194,8 +194,8 @@ noncomputable def signalArms (program : Program) (thrower : Element) (cross : Vi
     ((continuationOf program thrower).account program).startedBy (TakenBy program thrower)
   | .resumed visit n, .resumed other m =>
     if visit = other then twinArm program (TakenBy program thrower) occurrences visit n m
-    else signalPath program thrower visit (Around program other) (cross visit other)
-  | .resumed visit _, _ => signalPath program thrower visit (Encloses program thrower.header.id)
+    else signalPath program thrower visit (AlwaysAround program other) (cross visit other)
+  | .resumed visit _, _ => signalPath program thrower visit (AlwaysEncloses program · thrower.header.id)
   | _, _ => Account.none
 
 def signalOrdered (program : Program) (thrower : Element) : Tag → Tag → Prop
@@ -280,7 +280,7 @@ def escalationFan (program : Program) (thrower : Element) (member : thrower ∈ 
 /-- A Conditional resumption's path against another of one write or arming, below the Scopes and Calls the two share and no
 further than the join closing the block that parts them. -/
 def rivalArm (program : Program) (cross : Visit → Visit → Option ElementId) (visit other : Visit) : Account :=
-  (pathBeside program visit (Around program other) (cross visit other)).account program
+  (pathBeside program visit (AlwaysAround program other) (cross visit other)).account program
 
 open Classical in
 /-- A Conditional resumption's path against another of one write, a second occurrence of itself included (`twinArm`). -/

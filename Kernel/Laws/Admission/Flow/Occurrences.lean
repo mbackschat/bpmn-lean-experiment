@@ -19,7 +19,7 @@ open Kernel Kernel.Laws.IL
 open Kernel.Admission.Flow (Closure Reading ancestors awaitsStimulus callers callersOf catchersChecked chainOf
   checkedWalk closureWalk handler handlersEnded mayRemove onwardVisits opened originsOf reaches routing runsThrough)
 open Kernel.Admission.Flow.Occurrences (anchorOf arrivesTwice atOrAround beginsTwice closedAt concurrentLevel contested
-  enclosingAcross excludes firstWithdrawals handlesOnce heldAgain heldBeside heldTwice holders holdsAlone holdsWriter
+  alwaysAround enclosingAcross excludes firstWithdrawals handlesOnce heldAgain heldBeside heldTwice holders holdsAlone holdsWriter
   jointly levelOnce openTwice pendingApart preempts prevents recordsOnce regionOnce removesEvery runsOnce runsTwice sharedBy solitary
   withdrawsHostBoundary)
 open Kernel.Admission.Flow.Level (entryBlock)
@@ -682,12 +682,41 @@ theorem around_sound {reading : Reading} {program : Program} (ground : Grounded 
   have around := ancestors_ancestor ground.canonical seated listed
   exact unique ground.canonical (element?_mem around.2) seated' (beq_iff_eq.mp same) ▸ around
 
-/-- A Scope or Call admission takes to hold two units in one occurrence encloses both and is open once. -/
+/-- What `alwaysAround` finds, the law says always encloses the element. -/
+theorem alwaysAround_sound {program : Program} (canonical : Canonical program) (ended : ChainsEnd program) {id : ElementId} :
+    ∀ {fuel : Nat} {element : Element}, element ∈ program.elements → alwaysAround program id fuel element = true →
+      Laws.Flow.AlwaysEncloses program id element.header.id
+  | 0, _, _, always => nomatch always
+  | fuel + 1, element, seated, always => by
+    unfold Kernel.Admission.Flow.Occurrences.alwaysAround at always
+    rcases Bool.or_eq_true_iff.mp always with around | called
+    · obtain ⟨scope, listed, same⟩ := List.any_eq_true.mp around
+      exact .within (beq_iff_eq.mp same ▸ (ancestors_ancestor canonical seated listed).1)
+    · split at called
+      · cases called
+      · rename_i process located
+        obtain ⟨top, isTop, same⟩ := top_process canonical ended seated located
+        refine .called isTop same fun call seated' calls other => ?_
+        rcases Bool.or_eq_true_iff.mp (List.all_eq_true.mp called call (calls_callers seated' calls)) with itself | inside
+        · exact absurd (beq_iff_eq.mp itself) other
+        · exact alwaysAround_sound canonical ended seated' inside
+
+/-- A Scope or Call admission takes to hold two units in one occurrence always encloses both and is open once. -/
 theorem jointly_holds {reading : Reading} {program : Program} (resolve : TargetsResolve program) (ground : Grounded reading program)
     {left right : Option Element} {id : ElementId} (inside : id ∈ jointly reading program left right) :
-    id ∈ sharedBy program left right ∧ ¬ Laws.Flow.HeldTwice program id := by
-  obtain ⟨shared, once⟩ := List.mem_filter.mp inside
-  refine ⟨shared, fun twice => ?_⟩
+    ((∃ element, left = some element ∧ (element ∈ program.elements → Laws.Flow.AlwaysEncloses program id element.header.id)) ∧
+      ∃ element, right = some element ∧ (element ∈ program.elements → Laws.Flow.AlwaysEncloses program id element.header.id)) ∧
+      ¬ Laws.Flow.HeldTwice program id := by
+  obtain ⟨_, holds⟩ := List.mem_filter.mp inside
+  obtain ⟨both, once⟩ := Bool.and_eq_true_iff.mp holds
+  obtain ⟨first, second⟩ := Bool.and_eq_true_iff.mp both
+  have one : ∀ {unit : Option Element}, (unit.any (alwaysAround program id (program.elements.length + 1))) = true →
+      ∃ element, unit = some element ∧ (element ∈ program.elements → Laws.Flow.AlwaysEncloses program id element.header.id) := by
+    intro unit always
+    cases unit with
+    | none => cases always
+    | some element => exact ⟨element, rfl, fun seated => alwaysAround_sound ground.canonical ground.ended seated always⟩
+  refine ⟨⟨one first, one second⟩, fun twice => ?_⟩
   rw [openTwice_of resolve ground twice] at once
   cases once
 

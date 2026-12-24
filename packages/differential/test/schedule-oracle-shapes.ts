@@ -26,12 +26,13 @@ import {
 } from "../../kernel/test/admission-refusal-support.ts";
 
 import { seededPick } from "./schedule-agreement.ts";
-import { declaringAll, type Bounds } from "./schedule-oracle.ts";
+import { declaringAll, type Bounds, type Stimulus } from "./schedule-oracle.ts";
 
 type Json = Record<string, unknown>;
 /** A fragment of a shape; `processes` are the processes its Call Activities call, whose elements `elements` holds. */
 type Part = Readonly<{ elements: Json[]; flows: Json[]; entry: string; exit: string; nodes: number; tag: string; processes?: Json[] }>;
-export type Shape = Readonly<{ json: Json; tag: string; nodes: number }>;
+/** A drawn model; `scripted` are the inputs that reach what the oracle's own command search does not. */
+export type Shape = Readonly<{ json: Json; tag: string; nodes: number; scripted?: readonly (readonly Stimulus[])[] }>;
 
 /** The value an equality condition compares with, which the oracle's commands write (`vocabularyOf`). */
 export const commandValue = "cmd";

@@ -30,6 +30,7 @@ import type { Program } from "@bpmn-lean/kernel";
 import { FailureTag, HaltTag } from "../../kernel/test/lean-paired.ts";
 import { Action, admissionOf, checkedCodes, classify, type Classified } from "./schedule-oracle-gate.ts";
 import { checkModel, commandsFor, declaringAll, everyOrder, outcomeUnder, programOf, RaceTier, type Bounds, type ModelVerdict, type Stimulus, vocabularyOf } from "./schedule-oracle.ts";
+import { occurrenceBounds, occurrenceShapes } from "./schedule-oracle-occurrences.ts";
 import { contestedShapes, openedBounds, openedShapes, roundShapes, shapes, standingShapes, undoneShapes, type Shape } from "./schedule-oracle-shapes.ts";
 
 type Json = Record<string, unknown>;
@@ -488,7 +489,7 @@ function holdNoAdmittedRace(t: TestContext, drawn: readonly Shape[], least: numb
     const admission = admissionOf(programOf(shape.json));
     const { code } = admission;
     if (code !== null && !checkedCodes.includes(code)) continue;
-    const verdict = checkModel(shape.json, bounds);
+    const verdict = checkModel(shape.json, bounds, shape.scripted);
     const { action, allowlisted } = classify(shape.json, admission, verdict);
     checked += 1;
     codes.set(code, (codes.get(code) ?? 0) + 1);
@@ -544,6 +545,18 @@ const contestedCount = 60;
 
 test(`schedule oracle: ${String(contestedCount)} shapes of seed ${String(contestedSeed)} whose handlers contest one input hold no admitted race`, (t) => {
   holdNoAdmittedRace(t, contestedShapes(contestedSeed, contestedCount), contestedCount / 2, checkedCodes, openedBounds);
+});
+
+/**
+ * The fast lane's shapes whose race needs two open occurrences of one element or two joins of one round: a fixed seed, so a
+ * failure replays, and one that draws a race of two copies, of two Calls and of a Scope around one of two callers, each of
+ * which admission let through until 2026-12-24 (1 of 9 seeds draws all three).
+ */
+const occurrenceSeed = 6;
+const occurrenceCount = 40;
+
+test(`schedule oracle: ${String(occurrenceCount)} shapes of seed ${String(occurrenceSeed)} with two open occurrences or two joins of one round hold no admitted race`, (t) => {
+  holdNoAdmittedRace(t, occurrenceShapes(occurrenceSeed, occurrenceCount), occurrenceCount / 2, checkedCodes, occurrenceBounds);
 });
 
 /**

@@ -346,12 +346,27 @@ function heldTwice(reading: Reading, program: Program, holder: Element): boolean
 }
 
 /**
+ * Whether every occurrence of `element` lies in one of the Scope or Call `id`: `id` is a Scope around it, or its process is
+ * called and each of its Calls is `id` or lies in it always. A process that one Call inside a Scope and one beside it call
+ * may run without that Scope, which `enclosingAcross` lists. Running out of fuel, which only a Call cycle does, answers no.
+ */
+function alwaysAround(program: Program, id: ElementId, fuel: number, element: Element): boolean {
+  if (fuel === 0) return false;
+  const header = elementHeader(element);
+  if (ancestors(program, header.parent).some((scope) => elementHeader(scope).id === id)) return true;
+  const process = programProcessOf(program, header);
+  return process !== null && callers(program, process).every((call) => elementHeader(call).id === id || alwaysAround(program, id, fuel - 1, call));
+}
+
+/**
  * The Scopes and Calls that surely hold the units at `left` and `right` in one occurrence, and so complete only after
- * both: those enclosing both (`sharedBy`) that are not open twice at once (`openTwice`).
+ * both: those enclosing both (`sharedBy`) along every caller of their processes (`alwaysAround`) that are not open twice at
+ * once (`openTwice`).
  */
 export function jointly(reading: Reading, program: Program, left: Element | null, right: Element | null): ElementId[] {
   const apart = openTwice(reading, program);
-  return sharedBy(program, left, right).filter((id) => !apart(id));
+  const always = (id: ElementId, unit: Element | null): boolean => unit !== null && alwaysAround(program, id, program.elements.length + 1, unit);
+  return sharedBy(program, left, right).filter((id) => always(id, left) && always(id, right) && !apart(id));
 }
 
 /** Whether the Scope or Call `id` may be open twice at once (`heldTwice`). */

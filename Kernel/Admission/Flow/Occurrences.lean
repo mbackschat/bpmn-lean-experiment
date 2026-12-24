@@ -177,10 +177,23 @@ def heldTwice (reading : Reading) (program : Program) (holder : Element) : Bool 
 def openTwice (reading : Reading) (program : Program) (id : ElementId) : Bool :=
   (program.element? id).any (heldTwice reading program)
 
+/-- Whether every occurrence of `element` lies in one of the Scope or Call `id`: `id` is a Scope around it, or its process
+is called and each of its Calls is `id` or lies in it always. A process that one Call inside a Scope and one beside it call
+may run without that Scope, which `enclosingAcross` lists. Running out of fuel, which only a Call cycle does, answers no. -/
+def alwaysAround (program : Program) (id : ElementId) : Nat → Element → Bool
+  | 0, _ => false
+  | fuel + 1, element =>
+    (ancestors program program.elements.length element.header.parent).any (·.header.id == id) ||
+      match program.processOf element.header with
+      | none => false
+      | some process => (callers program process).all fun call => call.header.id == id || alwaysAround program id fuel call
+
 /-- The Scopes and Calls that surely hold the units at `left` and `right` in one occurrence, and so complete only after
-both: those enclosing both (`sharedBy`) that are not open twice at once (`openTwice`). -/
+both: those enclosing both (`sharedBy`) along every caller of their processes (`alwaysAround`) that are not open twice at
+once (`openTwice`). -/
 def jointly (reading : Reading) (program : Program) (left right : Option Element) : List ElementId :=
-  (sharedBy program left right).filter (!openTwice reading program ·)
+  let always (id : ElementId) (unit : Option Element) : Bool := unit.any (alwaysAround program id (program.elements.length + 1))
+  (sharedBy program left right).filter fun id => always id left && always id right && !openTwice reading program id
 
 /-- Whether `element`'s level is open at most once at a time: its Scope, or the Call of its called process, never runs
 twice (`runsTwice`). -/

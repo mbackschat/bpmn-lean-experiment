@@ -1,7 +1,7 @@
 /**
  * The races behind `occurrence-race-witnesses.ts`, run rather than read: every queue order of the inputs of a refused model
- * commits two results, and those of its admitted twin one. The seeded shapes of `schedule-oracle.test.ts` do not reach
- * these, since their two copies of a Scope hold equal variables and no input of theirs fills two joins at once.
+ * commits two results, and those of its admitted twin one. The shapes of
+ * `schedule-oracle-occurrences.ts` draw their kind at random; these are the fixed ones, each with its agreeing twin.
  */
 import assert from "node:assert/strict";
 import { test } from "node:test";
