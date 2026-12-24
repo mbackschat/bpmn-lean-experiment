@@ -451,18 +451,16 @@ theorem retiring_sound (edge : ctx.program.options.conditionalRetrigger = .edge)
       obtain ⟨visit, chain, region, walked, withdraws, within, _⟩ := charged ends x owns
       exact ⟨region, ⟨visit, chain, walked, withdraws⟩, within⟩ }
 
-/-- **The second half of Q3 for `completed`.** -/
-theorem completed_held (wired : K5bAccuracy.Wired ctx) {occurrence : Occurrence} {owner : Element} (at_ : Retaining ctx occurrence s s) (issuing : s.issuing = v)
+/-- What `completed` touches, and that an effect that closes what the occurrence owns tells of it, whatever the occurrence is of. -/
+theorem completed_told (wired : K5bAccuracy.Wired ctx) {occurrence : Occurrence} (at_ : Retaining ctx occurrence s s) (issuing : s.issuing = v)
     (stands : occurrence.scope ∈ s.scopeMap) :
     Runs (Retaining ctx occurrence s) (lift (Registry.hooks.completed ctx occurrence)) (retainCells occurrence s) s ∧
-      (∀ effect, effect.places ⟨occurrence.scope, occurrence.element⟩ → s.slots.compensation.holders.getD occurrence.scope ∅ = ∅ → BySignal v →
+      (∀ effect, effect.places ⟨occurrence.scope, occurrence.element⟩ → s.slots.compensation.holders.getD occurrence.scope ∅ = ∅ →
         (Unhosts (conditionReads ctx) ctx.program s effect occurrence.id ∨ (∃ item held, Takes (conditionReads ctx) ctx.program s effect item held ∧ item.id.occurrence = occurrence.id) ∨
           ∃ x, Owning s occurrence.id x) →
         (∀ x, Owning s occurrence.id x → Closing (conditionReads ctx) ctx.program s effect occurrence.id x) →
-        (isInstance occurrence s = true → Solely s effect occurrence.scope) → Told (conditionReads ctx) ctx.program v s effect (retainCells occurrence s)) ∧
-      ∀ bounded unit early, Laws.Flow.Acts ctx.program unit owner → (early = true → Charged ctx s bounded unit occurrence.id) →
-        Kernel.Proofs.Concurrency.Bridge.Sound ctx.program bounded (unit.account ctx.program) (retiringEffect ctx owner occurrence early s) := by
-  refine ⟨?_, fun effect places free signals root closes sole => ⟨fun c written => ?_, fun c read => ?_⟩, fun _ _ _ acts charged => retiring_sound wired.edge acts charged⟩
+        (isInstance occurrence s = true → Solely s effect occurrence.scope) → Told (conditionReads ctx) ctx.program v s effect (retainCells occurrence s)) := by
+  refine ⟨?_, fun effect places free root closes sole => ⟨fun c written => ?_, fun c read => ?_⟩⟩
   · have one := carry_runs (Holds := Retaining ctx occurrence s) (plan ctx occurrence s) (F := retainCells occurrence s) retain_covers .running .running .issued fun k planned => by
       rcases plan_kept at_ k planned with rfl | ⟨x, record, owns, found, lies⟩
       · exact ⟨.retained, .touched⟩
@@ -481,8 +479,8 @@ theorem completed_held (wired : K5bAccuracy.Wired ctx) {occurrence : Occurrence}
     | issued => exact .own (.issued ⟨_, rfl⟩)
     | retained => exact .own (.retained ⟨_, rfl⟩)
     | touched => exact .own (.touchedRecord ⟨_, rfl⟩)
-    | moved owns found lies => exact .closing (closes _ owns) signals (.retained found lies)
-    | marked owns found lies => exact .closing (closes _ owns) signals (.touched found lies)
+    | moved owns found lies => exact .closing (closes _ owns) (.retained found lies)
+    | marked owns found lies => exact .closing (closes _ owns) (.touched found lies)
   · cases read with
     | running => exact .own .running
     | completionBase => exact .completionBase
@@ -490,11 +488,24 @@ theorem completed_held (wired : K5bAccuracy.Wired ctx) {occurrence : Occurrence}
       rcases root with ends | ⟨item, held, takes, same⟩ | ⟨x, owns⟩
       · exact .unhosting ends .owners
       · exact .held takes (same ▸ .owners)
-      · exact .closing (closes _ owns) signals .owners
-    | closed owns closed => exact .closing (closes _ owns) signals closed
+      · exact .closing (closes _ owns) .owners
+    | closed owns closed => exact .closing (closes _ owns) closed
     | named named => exact .named places stands (List.suffix_refl _) free named
     | item name is => exact .solely (sole is) ⟨name, rfl⟩
     | own own => exact .own (issuing ▸ own)
+
+/-- **The second half of Q3 for `completed`.** -/
+theorem completed_held (wired : K5bAccuracy.Wired ctx) {occurrence : Occurrence} {owner : Element} (at_ : Retaining ctx occurrence s s) (issuing : s.issuing = v)
+    (stands : occurrence.scope ∈ s.scopeMap) :
+    Runs (Retaining ctx occurrence s) (lift (Registry.hooks.completed ctx occurrence)) (retainCells occurrence s) s ∧
+      (∀ effect, effect.places ⟨occurrence.scope, occurrence.element⟩ → s.slots.compensation.holders.getD occurrence.scope ∅ = ∅ →
+        (Unhosts (conditionReads ctx) ctx.program s effect occurrence.id ∨ (∃ item held, Takes (conditionReads ctx) ctx.program s effect item held ∧ item.id.occurrence = occurrence.id) ∨
+          ∃ x, Owning s occurrence.id x) →
+        (∀ x, Owning s occurrence.id x → Closing (conditionReads ctx) ctx.program s effect occurrence.id x) →
+        (isInstance occurrence s = true → Solely s effect occurrence.scope) → Told (conditionReads ctx) ctx.program v s effect (retainCells occurrence s)) ∧
+      ∀ bounded unit early, Laws.Flow.Acts ctx.program unit owner → (early = true → Charged ctx s bounded unit occurrence.id) →
+        Kernel.Proofs.Concurrency.Bridge.Sound ctx.program bounded (unit.account ctx.program) (retiringEffect ctx owner occurrence early s) :=
+  ⟨(completed_told wired at_ issuing stands).1, (completed_told wired at_ issuing stands).2, fun _ _ _ acts charged => retiring_sound wired.edge acts charged⟩
 
 end K5bCompleted
 

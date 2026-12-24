@@ -277,8 +277,9 @@ def concludeCells (hooks : Hooks) (ctx : Ctx) (unit : UnitKey) (cause : Cause) (
           Footprint.then (fun s => ⟨GuardReads s, fun _ => False⟩) (fun s => (guarding hooks ctx s).map (s, ·)) fun _ =>
             fun s => ⟨ClosingWrites unit groups s, ClosingWrites unit groups s⟩
 
-/-- **`conclude` is local where the `written` hook is**, the hook that is told of a cancelled occurrence doing nothing, as
-the registry keeps it (`Laws.Registry.hooks_cancelled`). `R` and `G` are the cells two reads of `Step`'s own depend on; the third, the
+/-- **`conclude` is local where the `written` hook is**, the hook that is told of a cancelled occurrence doing nothing. The registry's
+rewrites the draft's frames where a Call is cancelled (`EqualTask.Unlistened.cancelled`), so a unit that removes one does not meet
+`uncancelled`: Q2 carries the frames to the journalling. `R` and `G` are the cells two reads of `Step`'s own depend on; the third, the
 write-ahead-of-end guard, reads only the batch and its completions' records (`guarding_read`). -/
 theorem conclude_local {Holds : State → Prop} {hooks : Hooks} {ctx : Ctx} {unit : UnitKey} {cause : Cause} {element : Option ElementId}
     {owner : ScopeOccurrenceId} {W : List WriteEvent → State → Footprint} {R : List WriteEvent → State → Cell → Prop}

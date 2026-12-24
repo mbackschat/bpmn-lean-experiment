@@ -150,19 +150,27 @@ theorem completeScope_queues (ctx : Ctx) (header : Header) (payload : ScopePaylo
     simp only [Cell.Agree] at one two
     simp only [Std.ExtTreeMap.contains_eq_isSome_getElem?, one, two]
 
+/-- The effect of an idle check that ends the scope occurrence the occurrence `id` owns: it goes on with that occurrence and places its work there. -/
+def idlingEffect (id : OccurrenceId) (element : ElementId) : Effect := { placing (· = ⟨id.scope, element⟩) with acts := (· = id) }
+
+/-- It does nothing an account charges. -/
+theorem idling_sound (program : Program) (bounded : Laws.Flow.Region → (Place → Prop) → Prop) (account : Laws.Flow.Account) (id : OccurrenceId) (element : ElementId) :
+    Sound program bounded account (idlingEffect id element) :=
+  ⟨fun _ no => no.elim, fun _ no => no.elim, fun _ no => no.elim, fun _ no => no.elim, fun _ no => no.elim, fun _ no => no.elim⟩
+
 /-- **What Q3 asks of an idle Scope's completion**, run by the idle check: its work goes on at the Scope, in the scope occurrence
 around the one that ends. -/
 theorem completeScope_held (ctx : Ctx) (header : Header) (payload : ScopePayload) (scope : ScopeOccurrence) (owner : Occurrence) {s : State}
-    {names : ElementId → String → Prop} (stands : scope.id ∈ s.scopeMap) {around : ScopeOccurrenceId} (parent : scope.id.parent? = some around)
-    (outer : around ∈ s.scopeMap) (Holds : State → Prop) :
+    {names : ElementId → String → Prop} (stands : ∃ record, s.occurrenceMap[owner.id]? = some record) (outer : owner.id.scope ∈ s.scopeMap)
+    (owned : ∃ entry, s.scopeMap[scope.id]? = some entry ∧ entry.occurrence = some owner.id) (Holds : State → Prop) :
     Runs Holds (lift (Registry.hooks.completeScope ctx header payload scope owner)) (queueCells (EndReads scope.id)) s ∧
-      (∀ unit, ByIdle unit → Told names ctx.program unit s (placing (· = ⟨around, header.id⟩)) (queueCells (EndReads scope.id))) ∧
-      ∀ bounded (unit : WorkUnit), Sound ctx.program bounded (unit.account ctx.program) (placing (· = ⟨around, header.id⟩)) := by
+      (∀ unit, ByIdle unit → Told names ctx.program unit s (idlingEffect owner.id header.id) (queueCells (EndReads scope.id))) ∧
+      ∀ bounded (unit : WorkUnit), Sound ctx.program bounded (unit.account ctx.program) (idlingEffect owner.id header.id) := by
   refine ⟨(completeScope_queues ctx header payload scope owner).runs_at Holds s, fun unit idle => queued_told fun c reads => ?_,
-    fun bounded unit => placing_sound _ _ _ _⟩
+    fun _ _ => idling_sound _ _ _ _ _⟩
   rcases reads with rfl | rfl
-  · exact .marked (place := ⟨around, header.id⟩) rfl stands (.inr ⟨parent, idle⟩) rfl
-  · exact .handledError (place := ⟨around, header.id⟩) rfl outer
+  · exact .leaving ⟨rfl, stands, ⟨_, rfl, rfl⟩, owned⟩ idle .interrupted
+  · exact .handledError (place := ⟨owner.id.scope, header.id⟩) rfl outer
 
 /-- A begun Sub-Process queues its inner starts, which the text alone names. -/
 theorem behaveSubProcess_queues (ctx : Ctx) (header : Header) (payload : ScopePayload) (entry : ScopeEntry) (scope : ScopeOccurrenceId) :

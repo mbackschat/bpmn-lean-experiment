@@ -550,7 +550,6 @@ theorem leaving_fits (formed : WellFormed ctx.program s) {plan : Plan} (picked :
 
 /-- What counting the instance of `x` asks of its unit. -/
 structure Counts (ctx : Ctx) (v : UnitKey) (s : State) (effect : Effect) (body : OccurrenceId) (x : ScopeOccurrenceId) : Prop where
-  signals : BySignal v
   counting : Counting (conditionReads ctx) ctx.program s effect body x
 
 theorem count_told (formed : WellFormed ctx.program s) (vacant : Vacant x s) (issuing : s.issuing = v) {effect : Effect} (does : Counts ctx v s effect body x) {E : Cell → Prop}
@@ -566,22 +565,22 @@ theorem count_told (formed : WellFormed ctx.program s) (vacant : Vacant x s) (is
   · rcases written with (own | ⟨item, p, own, job, hit, rfl⟩ | rfl | rfl) | leaves | rfl
     · exact .own own
     · exact .stood own job hit
-    · exact .counting does.counting does.signals .body
-    · exact .counting does.counting does.signals .touchedBody
-    · exact (vacant.leaves formed leaves).elim (fun own => .own (reported own)) (.counting does.counting does.signals)
-    · exact .counting does.counting does.signals .seat
+    · exact .counting does.counting .body
+    · exact .counting does.counting .touchedBody
+    · exact (vacant.leaves formed leaves).elim (fun own => .own (reported own)) (.counting does.counting)
+    · exact .counting does.counting .seat
   · rcases read with (own | rfl | (read | placed) | rfl | rfl) | leaves | rfl
     · exact .own own
     · exact .clock
     · exact evaluated c read
     · exact .placed places stands (lies ▸ placed)
-    · exact .counting does.counting does.signals .body
-    · exact .counting does.counting does.signals .touchedBody
+    · exact .counting does.counting .body
+    · exact .counting does.counting .touchedBody
     · cases leaves with
-      | left leaves _ => exact (vacant.leaves formed leaves).elim (fun own => .own (reported own)) (.counting does.counting does.signals)
+      | left leaves _ => exact (vacant.leaves formed leaves).elim (fun own => .own (reported own)) (.counting does.counting)
       | above above => exact .placed places stands (lies ▸ .scope above)
       | instanceId => exact .instanceId
-    · exact .counting does.counting does.signals .seat
+    · exact .counting does.counting .seat
 
 /-- What counting an instance does: where it completed, it reads what the loop reads; it goes on with the body, alone in the instance's scope occurrence. -/
 def countingEffect (ctx : Ctx) (owner : Element) (body : OccurrenceId) (x : ScopeOccurrenceId) (completed : Bool) : Effect where
@@ -619,9 +618,8 @@ theorem counting_sound {owner : Element} {bounded : Laws.Flow.Region → (Place 
   withdraws _ removed := removed.elim
 
 /-- An effect that does what counting does counts, where the instance is over. -/
-theorem counting_counts (vacant : Vacant x s) (signals : BySignal v) (runs : ∃ record, s.slots.multiInstanceMap[body]? = some record ∧ x.parent? = some record.scope)
+theorem counting_counts (vacant : Vacant x s) (runs : ∃ record, s.slots.multiInstanceMap[body]? = some record ∧ x.parent? = some record.scope)
     (owner : Element) (completed : Bool) : Counts ctx v s (countingEffect ctx owner body x completed) body x where
-  signals := signals
   counting := by
     obtain ⟨entry, found, bare, _⟩ := vacant.entry
     exact ⟨rfl, rfl, ⟨_, rfl, rfl⟩, ⟨entry, found, bare⟩, runs, fun key item found above => absurd (atOrBelow_suffix.mpr above) (vacant.items _ _ found)⟩

@@ -17,7 +17,8 @@ namespace K5bSilent
 
 open Kernel Kernel.Proofs.Concurrency.Equal
 
-/-- **`listen`, `take`, `processListen` and `cancelled` return the state they are given**, whatever it is. -/
+/-- **`listen`, `take` and `processListen` return the state they are given**, whatever it is; `cancelled` may rewrite the draft's frames
+(`Unlistened.cancelled`), which only the unit's own journalling reads. -/
 theorem silent {ctx : Ctx} (admitted : Kernel.AdmissionRegistry.admit ctx.program = none) : Unlistened ctx := by
   have unheard := Laws.AdmissionRegistry.unheard_of_admit admitted
   refine unlistened_of (Laws.AdmissionRegistry.silent_of_admit admitted) (Laws.AdmissionRegistry.takeSilent_of_admit admitted) (fun listener inside => ?_)

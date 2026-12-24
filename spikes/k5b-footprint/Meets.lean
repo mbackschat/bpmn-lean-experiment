@@ -147,10 +147,36 @@ theorem retiring_completes {owner : Element} {occurrence : Occurrence} {early : 
 
 /-- **`completed`, told of the effect its account covers.** -/
 theorem completed_meets (wired : Wired ctx) {occurrence : Occurrence} {owner : Element} {early : Bool} (at_ : Retaining ctx occurrence s s) (issuing : s.issuing = v) (stands : occurrence.scope ∈ s.scopeMap)
-    (leaves : Retired ctx owner occurrence early s) (runless : s.slots.compensation.runMap = ∅) (signals : BySignal v) :
+    (leaves : Retired ctx owner occurrence early s) (runless : s.slots.compensation.runMap = ∅) :
     Told (conditionReads ctx) ctx.program v s (retiringEffect ctx owner occurrence early s) (retainCells occurrence s) :=
-  (completed_held (owner := owner) wired at_ issuing stands).2.1 _ retiring_completes.places (unheld_none leaves.formed runless _) signals (.inl (leaves.unhosts retiring_completes))
+  (completed_held (owner := owner) wired at_ issuing stands).2.1 _ retiring_completes.places (unheld_none leaves.formed runless _) (.inl (leaves.unhosts retiring_completes))
     (fun _ owns => leaves.closing retiring_completes (fun ends x owns key item found above name reads scope => .inr ⟨ends, x, owns, key, item, found, above, reads⟩) owns) fun is => ⟨⟨is, rfl⟩, stands, ⟨_, rfl, rfl⟩⟩
+
+/-- What a boundary's occurrence is as it completes: no element of the program is its own, so no account speaks of its completion, but nothing
+waits for it any more or hangs on it, and it owns nothing. -/
+structure Passing (ctx : Ctx) (occurrence : Occurrence) (s : State) : Prop where
+  formed : WellFormed ctx.program s
+  record : s.occurrenceMap[occurrence.id]? = some occurrence
+  quiet : ∀ (key : ItemKey) item, s.openItems[key]? = some item → key.occurrence ≠ occurrence.id ∧ item.attachedTo ≠ some occurrence.id
+  unowning : ∀ x, ¬ Owning s occurrence.id x
+  outside : isInstance occurrence s = false
+
+theorem Passing.seat {occurrence : Occurrence} (passes : Passing ctx occurrence s) : occurrence.id.scope = occurrence.scope :=
+  passes.formed.owned.occurrenceKeys _ (mem_occurrenceList.mpr ⟨_, passes.record⟩)
+
+theorem Passing.unhosts {occurrence : Occurrence} (passes : Passing ctx occurrence s) :
+    Unhosts (conditionReads ctx) ctx.program s (K5bQueues.idlingEffect occurrence.id occurrence.element) occurrence.id :=
+  ⟨⟨_, passes.record⟩, ⟨_, rfl, rfl⟩, fun key item found at_ => absurd at_ (passes.quiet key item found).2,
+    .inl ⟨rfl, fun key item found at_ => absurd at_ (passes.quiet key item found).1⟩⟩
+
+/-- **`leave` and `completed` of a boundary's own occurrence**, told of an effect every account covers. -/
+theorem passing_meets (wired : Wired ctx) {occurrence : Occurrence} (at_ : Retaining ctx occurrence s s) (issuing : s.issuing = v) (stands : occurrence.scope ∈ s.scopeMap)
+    (passes : Passing ctx occurrence s) (runless : s.slots.compensation.runMap = ∅) :
+    Told (conditionReads ctx) ctx.program v s (K5bQueues.idlingEffect occurrence.id occurrence.element) ⟨DisarmReads occurrence.id s, DisarmWrites occurrence.id s⟩ ∧
+      Told (conditionReads ctx) ctx.program v s (K5bQueues.idlingEffect occurrence.id occurrence.element) (retainCells occurrence s) :=
+  ⟨disarm_told passes.formed issuing ⟨.inr passes.unhosts, ⟨_, rfl, passes.seat ▸ stands, rfl⟩, fun item hung => absurd hung.2 (passes.quiet _ _ hung.1).2⟩,
+    (completed_told wired at_ issuing stands).2 _ (by rw [← passes.seat]; rfl) (unheld_none passes.formed runless _) (.inl passes.unhosts)
+      (fun _ owns => absurd owns (passes.unowning _)) fun is => by rw [passes.outside] at is; cases is⟩
 
 /-! ## An occurrence that begins and completes in one unit -/
 
@@ -222,7 +248,7 @@ structure Raiser (ctx : Ctx) (raised : Raised) (origin : Origin) (host : Option 
 
 /-- **A raise's effect does what its theorem asks**: it goes on with the Activity that raised and ends its boundaries, asks after the thrower, and
 removes what its catcher clears. -/
-theorem raising_catches {raised : Raised} {origin : Origin} {host : Option (Occurrence × Element)} {element : ScopeOccurrenceId → ElementId} (signals : BySignal v)
+theorem raising_catches {raised : Raised} {origin : Origin} {host : Option (Occurrence × Element)} {element : ScopeOccurrenceId → ElementId}
     (raiser : Raiser ctx raised origin host s)
     (clears : ∀ x, Drops ctx raised origin s x → x ∈ s.scopeMap ∧ ∀ entry, s.scopeMap[x]? = some entry → Interior ctx.program entry) :
     Catching ctx v raised origin s (raisingEffect ctx raised origin host element s) := by
@@ -243,7 +269,7 @@ theorem raising_catches {raised : Raised} {origin : Origin} {host : Option (Occu
       refine .ends (.wait site) ⟨o, e, same, by rw [named], enveloped⟩ (by rw [free]; exact .inl (at_ ▸ raises)) fun name reads _ => ?_
       obtain ⟨trigger, condition, _⟩ := reads
       rw [calm] at condition; cases condition
-  refine ⟨signals, ⟨_, .inl rfl, rfl⟩, fun h raises => ?_, fun h raises x owns => ?_, fun calm id thrown => ?_, fun x drops => ?_⟩
+  refine ⟨⟨_, .inl rfl, rfl⟩, fun h raises => ?_, fun h raises x owns => ?_, fun calm id thrown => ?_, fun x drops => ?_⟩
   · obtain ⟨o, e, same, rfl, record, lies, named, enveloped, waits, armed, _⟩ := raiser.hosted h raises
     have seat : o.id.scope = o.scope := formed.owned.occurrenceKeys _ (mem_occurrenceList.mpr ⟨_, record⟩)
     refine ⟨⟨_, record⟩, ⟨_, .inl rfl, by rw [seat, lies]⟩, fun key item found at_ => ?_,
@@ -260,7 +286,7 @@ theorem raising_catches {raised : Raised} {origin : Origin} {host : Option (Occu
       have hung : Hung o.id s item := ⟨found, by rw [attached]; exact congrArg some at_⟩
       exact taken o e same raises record lies named hung (armed item hung)
   · obtain ⟨stands, lies, quiet⟩ := raiser.thrower calm id thrown
-    exact ⟨.inr thrown, stands, ⟨_, .inl rfl, lies.symm⟩, quiet⟩
+    exact ⟨.inr thrown, stands, ⟨_, .inl rfl, lies.symm⟩, fun _ _ found at_ => absurd at_ (quiet _ _ found)⟩
   · obtain ⟨stands, interior⟩ := clears x drops
     exact raising_drops drops stands interior
 
@@ -272,3 +298,4 @@ end K5bMeets
 #print axioms K5bMeets.Fresh.parts
 #print axioms K5bMeets.returning_ends
 #print axioms K5bMeets.raising_catches
+#print axioms K5bMeets.passing_meets

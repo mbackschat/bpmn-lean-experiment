@@ -847,11 +847,10 @@ theorem raise_runs (raises : Raises ctx propagation) (unrun : ctx.program.option
 /-- What a raise asks of its unit: it works where the raise starts, ends what the raising Activity and an Escalation's throw leave, and
 removes the work of the scope occurrence an interrupting catcher will clear. -/
 structure Catching (ctx : Ctx) (v : UnitKey) (raised : Raised) (origin : Origin) (s : State) (effect : Effect) : Prop where
-  signals : BySignal v
   placed : ∃ place, effect.places place ∧ place.scope = origin.scope
   hosted : ∀ host, origin.host = some host → Unhosts (conditionReads ctx) ctx.program s effect host
   framed : ∀ host, origin.host = some host → ∀ x, Owning s host x → Closing (conditionReads ctx) ctx.program s effect host x
-  thrown : ¬ Errs raised → ∀ id, origin.thrower = some id → Known s effect id
+  thrown : ¬ Errs raised → ∀ id, origin.thrower = some id → Known (conditionReads ctx) ctx.program s effect id
   drops : ∀ x, Drops ctx raised origin s x → Reaches ctx.program s effect x ∧ Ends (conditionReads ctx) s effect x
 
 theorem unheld_none {program : Program} (formed : WellFormed program s) (runless : s.slots.compensation.runMap = ∅) (x : ScopeOccurrenceId) : s.slots.compensation.holders.getD x ∅ = ∅ := by
@@ -877,7 +876,7 @@ theorem raise_told (at_ : Raising ctx raised origin s s) (issuing : s.issuing = 
       | named above named => exact .named places stands (lies ▸ above) (unheld_none at_.formed at_.raisable.runless _) named
       | owners hosted =>
         exact .unhosting (does.hosted _ hosted) .owners
-      | frame hosted owns => exact .closing (does.framed _ hosted _ owns) does.signals .scope
+      | frame hosted owns => exact .closing (does.framed _ hosted _ owns) .scope
       | thrower calm thrown => exact .known (does.thrown calm _ thrown) rfl
     · by_cases idled : c = .idled s.issuing
       · subst idled; rw [issuing]; exact .own .idled

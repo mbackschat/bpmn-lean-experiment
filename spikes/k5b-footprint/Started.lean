@@ -131,9 +131,8 @@ theorem whole_inside {base : ScopeOccurrenceId} (ends : ctx.interruptionEndsInst
   rw [root]
   exact ⟨by unfold Above State.root; rw [ScopeOccurrenceId.ofSegments_segments]; exact List.nil_suffix, fun entry found => by rw [bare _ found]; simp⟩
 
-theorem interrupting_does {owner : Element} {occurrence : Occurrence} {host : Option (Occurrence × Element)} (formed : WellFormed ctx.program s) (signals : BySignal v)
+theorem interrupting_does {owner : Element} {occurrence : Occurrence} {host : Option (Occurrence × Element)} (formed : WellFormed ctx.program s)
     (stands : occurrence.scope ∈ s.scopeMap) (around : Around ctx s occurrence.scope host) : Interrupting ctx v s (interruptingEffect ctx owner occurrence host s) occurrence.scope where
-  signals := signals
   placed := ⟨_, .inl rfl, rfl⟩
   reaches := by
     obtain ⟨entry, found⟩ := Option.isSome_iff_exists.mp (Std.ExtTreeMap.mem_iff_isSome_getElem?.mp stands)

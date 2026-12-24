@@ -88,7 +88,7 @@ theorem evaluation_told {W : OpenItem → Bool} {scans : Prop} (formed : WellFor
     | running => exact .own .running
     | clock => exact .clock
     | instanceId => exact .instanceId
-    | scan scans => exact .wakened (meets scans) fun key item found awake => wakened _ ⟨by rw [formed.distinct.items _ _ found]; exact found, awake⟩
+    | scan scans => exact .wakened (meets scans) fun key item found awake => .inl <| wakened _ ⟨by rw [formed.distinct.items _ _ found]; exact found, awake⟩
     | entry woken => exact .woken (wakened _ woken) .item
     | home woken home =>
       cases home with

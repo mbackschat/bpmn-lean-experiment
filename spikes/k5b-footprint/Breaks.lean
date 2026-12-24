@@ -454,13 +454,23 @@ structure Startable (ctx : Ctx) (v : UnitKey) (item : OpenItem) (s u : State) : 
 theorem Startable.scope (at_ : Startable ctx v item s u) : u.scopeMap[item.scope]?.isSome = true :=
   Std.ExtTreeMap.mem_iff_isSome_getElem?.mp (scopeMap_of_ids at_.alike.formed.distinct (at_.alike.formed.owned.itemScopes _ (mem_itemList.mpr ⟨_, at_.stands⟩)))
 
-theorem Startable.scoped (at_ : Startable ctx v item s u) : u.stands item.scope = true := by
-  obtain ⟨entry, found⟩ := Option.isSome_iff_exists.mp at_.scope
+theorem Startable.interruptible (at_ : Startable ctx v item s u) : Interruptible ctx item.scope s u := ⟨at_.alike.formed, at_.scope, at_.same⟩
+
+/-- What a state in which a start fires holds, where the unit starts and where it is replayed. Only a start that interrupts asks for the scope
+occurrence as the unit found it: another unit may complete work or queue a token there beside one that does not. -/
+structure Firing (ctx : Ctx) (v : UnitKey) (item : OpenItem) (s u : State) : Prop where
+  issuing : Issuing ctx v u
+  scope : item.scope ∈ u.scopeMap
+  whole : (∃ eventSubProcess, Starting ctx item eventSubProcess true) → Startable ctx v item s u
+
+theorem Startable.firing (at_ : Startable ctx v item s u) : Firing ctx v item s u :=
+  ⟨⟨at_.alike.formed, at_.issuing⟩, Std.ExtTreeMap.mem_iff_isSome_getElem?.mpr at_.scope, fun _ => at_⟩
+
+theorem Firing.scoped (at_ : Firing ctx v item s u) : u.stands item.scope = true := by
+  obtain ⟨entry, found⟩ := Option.isSome_iff_exists.mp (Std.ExtTreeMap.mem_iff_isSome_getElem?.mp at_.scope)
   unfold State.stands State.scopeOf?
   rw [found]
-  simp [Option.filter, at_.alike.formed.distinct.scopesKeyed _ _ found]
-
-theorem Startable.interruptible (at_ : Startable ctx v item s u) : Interruptible ctx item.scope s u := ⟨at_.alike.formed, at_.scope, at_.same⟩
+  simp [Option.filter, at_.issuing.1.distinct.scopesKeyed _ _ found]
 
 /-- What an interrupting start that stands its job touches: the interruption, and the job where it left off. -/
 def interruptedCells (ctx : Ctx) (v : UnitKey) (eventSubProcess : ElementId) (base : ScopeOccurrenceId) (s : State) : Kernel.Proofs.Concurrency.Equal.Footprint where
@@ -492,14 +502,14 @@ structure StartDoes (ctx : Ctx) (v : UnitKey) (item : OpenItem) (eventSubProcess
   stands : ctx.program.standsParent eventSubProcess = true → ∃ place, effect.places place ∧ place.scope = item.scope
 
 /-- **The second half of Q3 for `trigger` at the start of an Event Sub-Process.** -/
-theorem start_held (wired : Wired ctx) (queued : Queued fired) (site : item.site = .start) (at_ : Startable ctx v item s s) :
-    ∃ cells, Runs (Startable ctx v item s) (lift (Registry.hooks.trigger ctx item fired)) cells s ∧
+theorem start_held (wired : Wired ctx) (queued : Queued fired) (site : item.site = .start) (at_ : Firing ctx v item s s) :
+    ∃ cells, Runs (Firing ctx v item s) (lift (Registry.hooks.trigger ctx item fired)) cells s ∧
       ∀ effect, (∀ eventSubProcess interrupting, Starting ctx item eventSubProcess interrupting → StartDoes ctx v item eventSubProcess interrupting s effect) →
         Told (conditionReads ctx) ctx.program v s effect cells := by
-  have there := Std.ExtTreeMap.mem_iff_isSome_getElem?.mpr at_.scope
+  have there := at_.scope
   rcases trigger_start wired queued site with ⟨e, fails⟩ | ⟨eventSubProcess, interrupting, starting, check, same⟩
   · exact ⟨queueCells, runs_checked (check := .error e) fails (signal_runs (.write item.scope [] { rule := .outward, source := s.scopeSource item.scope })), fun _ _ => queue_told⟩
-  · have shape : ∀ u, Startable ctx v item s u → lift (started ctx eventSubProcess interrupting item) u = lift (fun u => if ctx.program.standsParent eventSubProcess then
+  · have shape : ∀ u, Firing ctx v item s u → lift (started ctx eventSubProcess interrupting item) u = lift (fun u => if ctx.program.standsParent eventSubProcess then
         if interrupting then stood ctx eventSubProcess item.scope (ctx.interruptInside item.scope [] none u) else stood ctx eventSubProcess item.scope u
       else started ctx eventSubProcess interrupting item u) u := fun u held => by
       unfold lift started
@@ -509,17 +519,18 @@ theorem start_held (wired : Wired ctx) (queued : Queued fired) (site : item.site
     | true =>
       cases interrupting with
       | true =>
-        refine ⟨_, runs_checked same (runs_congr (interruptedStood_runs wired eventSubProcess at_) at_ fun u held => by rw [shape u held]; simp only [marked, ite_true]), fun effect does => ?_⟩
+        have whole := at_.whole ⟨_, starting⟩
+        refine ⟨_, runs_checked same (runs_congr ((interruptedStood_runs wired eventSubProcess whole).on at_ (fun _ held => held.whole ⟨_, starting⟩) fun _ _ => rfl) at_ fun u held => by rw [shape u held]; simp only [marked, ite_true]), fun effect does => ?_⟩
         have own := does _ _ starting
         obtain ⟨place, places, lies⟩ := own.stands marked
-        obtain ⟨scopes, records, _⟩ := interruptInside_fewer at_.alike.formed item.scope [] none
-        have one := interrupt_told at_.alike.formed at_.issuing there (own.interrupts rfl marked)
+        obtain ⟨scopes, records, _⟩ := interruptInside_fewer whole.alike.formed item.scope [] none
+        have one := interrupt_told whole.alike.formed whole.issuing there (own.interrupts rfl marked)
         have two : Told (conditionReads ctx) ctx.program v s effect (stoodCells ctx v eventSubProcess item.scope (ctx.interruptInside item.scope [] none s)) := by
           rw [← lies] at there ⊢
           exact stood_told places there (placed_fewer (by rw [lies]; exact scopes) (by rw [lies]; exact records))
         exact ⟨fun c written => written.elim (one.writes c) (two.writes c), fun c read => read.elim (one.reads c) (two.reads c)⟩
       | false =>
-        refine ⟨_, runs_checked same (runs_congr ((stood_runs wired eventSubProcess item.scope ⟨at_.alike.formed, at_.issuing⟩ there).on at_ (fun _ held => ⟨held.alike.formed, held.issuing⟩) fun _ _ => rfl) at_
+        refine ⟨_, runs_checked same (runs_congr ((stood_runs wired eventSubProcess item.scope at_.issuing there).on at_ (fun _ held => held.issuing) fun _ _ => rfl) at_
           fun u held => by rw [shape u held]; simp only [marked, ite_true, Bool.false_eq_true, ite_false]), fun effect does => ?_⟩
         obtain ⟨place, places, lies⟩ := (does _ _ starting).stands marked
         rw [← lies] at there ⊢
@@ -527,10 +538,11 @@ theorem start_held (wired : Wired ctx) (queued : Queued fired) (site : item.site
     | false =>
       cases interrupting with
       | true =>
-        refine ⟨_, runs_checked same ?_, fun effect does => wipe_told at_.alike.formed at_.issuing ((does _ _ starting).wipes rfl marked)⟩
+        have whole := at_.whole ⟨_, starting⟩
+        refine ⟨_, runs_checked same ?_, fun effect does => wipe_told whole.alike.formed whole.issuing ((does _ _ starting).wipes rfl marked)⟩
         unfold started
         simp only [marked, Bool.false_eq_true, ite_false, ite_true]
-        exact (cleared_runs _ at_.alike at_.stands).on at_ (fun _ held => held.alike) fun _ _ => rfl
+        exact (cleared_runs _ whole.alike whole.stands).on at_ (fun _ held => (held.whole ⟨_, starting⟩).alike) fun _ _ => rfl
       | false =>
         refine ⟨queueCells, runs_checked same ?_, fun _ _ => queue_told⟩
         unfold started
@@ -544,7 +556,6 @@ def startEffect (ctx : Ctx) (item : OpenItem) (eventSubProcess : ElementId) (s :
 
 /-- What stands around an interrupting start. -/
 structure Interrupts (ctx : Ctx) (v : UnitKey) (item : OpenItem) (s : State) : Prop where
-  signals : BySignal v
   /-- The root holds no element (`Kernel.Laws.State.ScopePlaced.root`). -/
   bare : ∀ entry, s.scopeMap[State.root]? = some entry → entry.element = none
   interior : ∀ entry, s.scopeMap[item.scope]? = some entry → Interior ctx.program entry
@@ -559,7 +570,7 @@ theorem start_does (eventSubProcess : ElementId) (interrupting : Bool) (at_ : St
   have drops : Reaches ctx.program s (startEffect ctx item eventSubProcess s) item.scope ∧ Ends (conditionReads ctx) s (startEffect ctx item eventSubProcess s) item.scope := breaking_drops rfl there around.interior
   have placed : ∃ place, (startEffect ctx item eventSubProcess s).places place ∧ place.scope = item.scope := ⟨_, .inr ⟨_, rfl, rfl⟩, rfl⟩
   refine ⟨fun _ _ => ⟨fun _ _ _ no => no.elim, parts, fun x same => same ▸ drops, fun c same => same ▸ .placed (.inr ⟨_, rfl, rfl⟩) there (.scope (List.suffix_refl _))⟩,
-    fun _ _ => ⟨around.signals, placed, drops.1, drops.2, parts, fun ends => ⟨_, ⟨_, rfl, rfl⟩, fun place _ => whole_inside ends around.bare place⟩⟩, fun _ => placed⟩
+    fun _ _ => ⟨placed, drops.1, drops.2, parts, fun ends => ⟨_, ⟨_, rfl, rfl⟩, fun place _ => whole_inside ends around.bare place⟩⟩, fun _ => placed⟩
 
 /-- What a firing that interrupts nothing does: it works where it fires. Its subscription stays open. -/
 theorem standing_does (eventSubProcess : ElementId) : StartDoes ctx v item eventSubProcess false s (choosingEffect ⟨item.scope, eventSubProcess⟩ {}) :=

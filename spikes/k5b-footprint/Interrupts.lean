@@ -266,7 +266,6 @@ theorem interrupt_runs (at_ : Interruptible ctx base s s) (keep : List Occurrenc
 /-- What an interruption of `base` asks of its unit: it removes the work of `base`, reading what the conditions there read, ends the
 boundaries of the owner, and at the instance's root removes everything. -/
 structure Interrupting (ctx : Ctx) (v : UnitKey) (s : State) (effect : Effect) (base : ScopeOccurrenceId) : Prop where
-  signals : BySignal v
   placed : ∃ place, effect.places place ∧ place.scope = base
   reaches : Reaches ctx.program s effect base
   ends : Ends (conditionReads ctx) s effect base
@@ -286,7 +285,7 @@ theorem interrupt_told (formed : WellFormed ctx.program s) (issuing : s.issuing 
       · by_cases reported : c = .parkedBy s.issuing
         · subst reported; rw [issuing]; exact .own .reported
         · exact .removed does.reaches does.ends idled reported clears
-    | marked => exact .marked does.reaches places lies does.signals rfl
+    | marked => exact .marked does.reaches places lies rfl
     | handled ends => obtain ⟨removed, removes, all⟩ := does.whole ends; exact .ended removes all places inside .handledError
   · cases read with
     | base => exact .placed places inside (.scope (lies ▸ List.suffix_refl _))
@@ -301,7 +300,7 @@ theorem interrupt_told (formed : WellFormed ctx.program s) (issuing : s.issuing 
           · exact .removing does.reaches does.ends keyed idled reported clears
       | above above => exact .placed places inside (.scope (lies ▸ above))
       | instanceId => exact .instanceId
-    | marked => exact .marked places stands (.inl lies) rfl
+    | marked => exact .marked places stands lies rfl
     | handled => exact .handledError places inside
 
 /-! ## `enterSubProcess`, for an Event Sub-Process its start begins -/

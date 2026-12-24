@@ -65,10 +65,6 @@ theorem body_told {effect : Effect} {id : OccurrenceId} {x : ScopeOccurrenceId} 
     · exact .own .running
     · exact .leaving ends idle (.body within)
 
-/-- The effect of an idle check that ends a loop: it goes on with the loop's occurrence and places its work there. -/
-def idlingEffect (id : OccurrenceId) (element : ElementId) : Effect :=
-  { K5bQueues.placing (· = ⟨id.scope, element⟩) with acts := (· = id) }
-
 /-- **The second half of Q3 for `completeBody`**, run by the idle check of the body's scope occurrence. It only queues the body's completion,
 so every account covers it. -/
 theorem completeBody_held (header : Header) (envelope : Envelope) (loop : MultiInstance) (occurrence : Occurrence) (element : ElementId) (idle : ByIdle v)
@@ -78,7 +74,7 @@ theorem completeBody_held (header : Header) (envelope : Envelope) (loop : MultiI
       Told (conditionReads ctx) ctx.program v s (idlingEffect occurrence.id element) (bodyCells occurrence.id) ∧
       ∀ bounded (unit : WorkUnit), Kernel.Proofs.Concurrency.Bridge.Sound ctx.program bounded (unit.account ctx.program) (idlingEffect occurrence.id element) :=
   ⟨completeBody_runs header envelope loop occurrence, body_told idle ⟨rfl, stands, ⟨_, rfl, rfl⟩, owned⟩ within, fun _ _ =>
-    ⟨fun _ no => no.elim, fun _ no => no.elim, fun _ no => no.elim, fun _ no => no.elim, fun _ no => no.elim, fun _ no => no.elim⟩⟩
+    K5bQueues.idling_sound _ _ _ _ _⟩
 
 /-! ## A body is entered -/
 

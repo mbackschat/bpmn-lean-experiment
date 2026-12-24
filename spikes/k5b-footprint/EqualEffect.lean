@@ -225,13 +225,13 @@ inductive Unhosting (host : OccurrenceId) : Cell → Prop where
   | attached : Unhosting host (.attached host)
   | owners : Unhosting host (.owners host)
 
-/-- The unit goes on with the standing occurrence `id`, for which nothing waits: an Escalation that finds its catcher asks whether its
-thrower still stands. It writes nothing of it, so it owes no more. -/
-structure Known (s : State) (effect : Effect) (id : OccurrenceId) : Prop where
+/-- The unit goes on with the standing occurrence `id`, for which nothing waits but what it ends: an Escalation that finds its catcher asks
+whether its thrower still stands. It writes nothing of it, so it owes no more. -/
+structure Known (names : ElementId → String → Prop) (program : Program) (s : State) (effect : Effect) (id : OccurrenceId) : Prop where
   acts : effect.acts id
   stands : ∃ occurrence, s.occurrenceMap[id]? = some occurrence
   placed : ∃ place, effect.places place ∧ place.scope = id.scope
-  quiet : ∀ (key : ItemKey) item, s.openItems[key]? = some item → key.occurrence ≠ id
+  quiet : ∀ (key : ItemKey) item, s.openItems[key]? = some item → key.occurrence = id → Spends names program effect item
 
 /-- What completing the occurrence `id` touches of the scope occurrence `x` it owns, which has gone idle: its entry, its variables, its
 interruption mark and the compensation records retained in it, which move outward (`Hooks.completed`). -/
@@ -286,10 +286,7 @@ structure Counting (names : ElementId → String → Prop) (program : Program) (
   within : ∃ record, s.slots.multiInstanceMap[body]? = some record ∧ x.parent? = some record.scope
   ends : Ends names s effect x
 
-/-- The unit runs a queued signal. -/
-def BySignal (unit : UnitKey) : Prop := ∃ parent index, unit = UnitKey.signalUnit parent index
-
-/-- The unit is an idle check. No idle check is offered while a signal is queued (`Step.enabledUnits`). -/
+/-- The unit is an idle check. -/
 def ByIdle (unit : UnitKey) : Prop := ∃ scope, UnitKey.idleUnit? scope = some unit
 
 /-- Nothing else may work in `x`: the unit completes its owner, or is the idle check that found it idle. -/
@@ -332,12 +329,13 @@ inductive Wrote (names : ElementId → String → Prop) (program : Program) (uni
   | recorded {item key} : Wakened names program s effect item → key = item.id → Wrote names program unit s effect (.item key)
   | rescanned {item p kind} : Wakened names program s effect item → kind.view.conditional.isSome = true → p { item with kind } = true →
       Wrote names program unit s effect (.itemsWhere p)
-  /-- The mark that an interrupting Event Sub-Process ended the work of the scope occurrence it cleared, which a begin's signal sets. -/
-  | marked {base place c} : Reaches program s effect base → effect.places place → place.scope = base → BySignal unit → c = .interrupted base → Wrote names program unit s effect c
-  /-- What stands of the idle scope occurrence whose owner the unit completes. -/
-  | closing {id x c} : Closing names program s effect id x → BySignal unit → Closed s id x c → Wrote names program unit s effect c
+  /-- The mark that an interrupting Event Sub-Process ended the work of the scope occurrence it cleared. -/
+  | marked {base place c} : Reaches program s effect base → effect.places place → place.scope = base → c = .interrupted base → Wrote names program unit s effect c
+  /-- What stands of the idle scope occurrence whose owner the unit completes, under whatever key: a micro-step runs the only completion it
+  queues itself (`Step.absorb`), so a token's or an idle check's unit completes too. -/
+  | closing {id x c} : Closing names program s effect id x → Closed s id x c → Wrote names program unit s effect c
   /-- What stands of the instance whose completion the unit counts. -/
-  | counting {body x c} : Counting names program s effect body x → BySignal unit → Counted s body x c → Wrote names program unit s effect c
+  | counting {body x c} : Counting names program s effect body x → Counted s body x c → Wrote names program unit s effect c
   /-- The instance's status, failure and handled Error, which only a removal of everything writes (`Step.endInstance`, `Ctx.interruptInside`). -/
   | ended {c removed place} : effect.removes removed → (∀ place : Place, place.scope ∈ s.scopeMap → removed place) → effect.places place →
       place.scope ∈ s.scopeMap → Final c → Wrote names program unit s effect c
@@ -356,13 +354,14 @@ inductive Read (names : ElementId → String → Prop) (program : Program) (unit
   | rewritten {place : Place} {scope name} : effect.places place → place.scope ∈ s.scopeMap → Above place.scope scope → effect.writes (scope, name) → Read names program unit s effect (.binding scope name)
   | scanned {p} : (∀ item, p item = true → item.kind.view.conditional = none ∧ item.kind.view.job = none) →
       (∀ at_, at_ = HangsOn ∨ at_ = UsedAt → ∀ item, p item = true → Addressed at_ program item → ∀ id, at_ program item id → ∃ used, effect.uses used ∧ used.thing = .subscriptions id ∧ used.named = false) → Read names program unit s effect (.itemsWhere p)
-  /-- A scan of the items a write wakes: whatever it meets reads a name the unit writes. -/
+  /-- A scan of the items a write wakes: whatever it meets reads a name the unit writes, and is woken unless the unit itself ended it before
+  it wrote, as a completion ends its boundaries before its outputs are offered. -/
   | wakened {p} : (∀ item, p item = true → item.kind.view.job = none ∧ ∃ name scope, names item.element name ∧ effect.writes (scope, name)) →
-      (∀ (key : ItemKey) item, s.openItems[key]? = some item → p item = true → Wakened names program s effect item) → Read names program unit s effect (.itemsWhere p)
+      (∀ (key : ItemKey) item, s.openItems[key]? = some item → p item = true → Wakened names program s effect item ∨ Ended names program s effect item) → Read names program unit s effect (.itemsWhere p)
   | woken {item c} : Wakened names program s effect item → Around names s item c → Read names program unit s effect c
   | acted {id c} : Acting program unit s effect id → Acted id c → Read names program unit s effect c
   | unhosting {host c} : Unhosts names program s effect host → Unhosting host c → Read names program unit s effect c
-  | known {id c} : Known s effect id → c = .record id → Read names program unit s effect c
+  | known {id c} : Known names program s effect id → c = .record id → Read names program unit s effect c
   /-- A scan of the held occurrences a write releases: whatever it meets waits for a name the unit writes. -/
   | releasing {p} : (∀ (id : OccurrenceId) entry, p id entry = true → ∃ name scope, Awaits program id.element name ∧ effect.writes (scope, name)) →
       (∀ (id : OccurrenceId) entry, s.slots.heldMap[id]? = some entry → p id entry = true → Releases program s effect id) →
@@ -380,15 +379,15 @@ inductive Read (names : ElementId → String → Prop) (program : Program) (unit
   /-- What gives a scope occurrence around the unit's work its name in the journal, where no compensation run holds it. -/
   | named {place : Place} {x c} : effect.places place → place.scope ∈ s.scopeMap → Above place.scope x → s.slots.compensation.holders.getD x ∅ = ∅ →
       NamedReads x s c → Read names program unit s effect c
-  /-- Whether an interrupting Event Sub-Process ended the work of the scope occurrence the unit works in, or, by its idle check,
-  works around. -/
-  | marked {x place c} : effect.places place → x ∈ s.scopeMap → place.scope = x ∨ x.parent? = some place.scope ∧ ByIdle unit → c = .interrupted x →
+  /-- Whether an interrupting Event Sub-Process ended the work of the scope occurrence the unit works in. -/
+  | marked {x place c} : effect.places place → x ∈ s.scopeMap → place.scope = x → c = .interrupted x →
       Read names program unit s effect c
   | ended {c removed place} : effect.removes removed → (∀ place : Place, place.scope ∈ s.scopeMap → removed place) → effect.places place →
       place.scope ∈ s.scopeMap → Final c → Read names program unit s effect c
-  | closing {id x c} : Closing names program s effect id x → BySignal unit → Closed s id x c → Read names program unit s effect c
-  | counting {body x c} : Counting names program s effect body x → BySignal unit → Counted s body x c → Read names program unit s effect c
-  /-- What stands of the scope occurrence an idle check ends: a called instance's variables, a loop's record. -/
+  | closing {id x c} : Closing names program s effect id x → Closed s id x c → Read names program unit s effect c
+  | counting {body x c} : Counting names program s effect body x → Counted s body x c → Read names program unit s effect c
+  /-- What stands of the scope occurrence an idle check ends: a called instance's variables, a loop's record, the mark that its work was
+  interrupted. -/
   | leaving {id x c} : Ending s effect id x → ByIdle unit → Closed s id x c → Read names program unit s effect c
 
 /-- **What one unit owes**: its effect tells of every cell its footprint touches. -/
@@ -401,8 +400,9 @@ def RootedRemoval (program : Program) (s : State) (effect : Effect) : Prop :=
   ∀ base, Reaches program s effect base → ∃ place, effect.places place ∧ Reaches program s effect place.scope ∧ Above base place.scope
 
 /-- **What a unit owes to run beside a removal**: its effect places its token, the names and the items it touches, in
-scope occurrences that stand, and none of its work is of an element a scope occurrence around it is an occurrence of. -/
-structure Beside (names : ElementId → String → Prop) (program : Program) (unit : UnitKey) (s : State) (effect : Effect) (footprint : Footprint) : Prop where
+scope occurrences that stand, and none of its work is of an element whose scope occurrence the removal clears around it. Only those the
+removal clears count: an instance's scope occurrence bears its loop's own element (`Hooks.enterBody`), which completes in it. -/
+structure Beside (names : ElementId → String → Prop) (program : Program) (unit : UnitKey) (s : State) (remover effect : Effect) (footprint : Footprint) : Prop where
   stands : ∀ place, effect.places place → place.scope ∈ s.scopeMap
   seat : ∀ token, s.queuedTokens[unit]? = some token → ∃ place, effect.places place ∧ place.scope = token.busyScope
   named : ∀ scope name, footprint.reads (.binding scope name) ∨ effect.writes (scope, name) →
@@ -410,16 +410,16 @@ structure Beside (names : ElementId → String → Prop) (program : Program) (un
       ∃ item, Wakened names program s effect item ∧ Around names s item (.binding scope name)
   seen : ∀ p (key : ItemKey) item, footprint.reads (.itemsWhere p) → s.openItems[key]? = some item → p item = true →
     (∃ place, effect.places place ∧ place.scope = key.occurrence.scope) ∨ Wakened names program s effect item
-  outside : ∀ place, effect.places place → ∀ x entry, Above place.scope x → s.scopeMap[x]? = some entry → Interior program entry →
+  outside : ∀ place, effect.places place → ∀ x entry, Reaches program s remover x → Above place.scope x → s.scopeMap[x]? = some entry → Interior program entry →
     entry.element ≠ some place.element
   rooted : RootedRemoval program s effect
 
 /-- No work of `other` lies within a scope occurrence `own` removes the work of. -/
-theorem beside_clear {names : ElementId → String → Prop} {program : Program} {s : State} {own other : Effect} {v : UnitKey} {G : Footprint} (beside : Beside names program v s other G)
+theorem beside_clear {names : ElementId → String → Prop} {program : Program} {s : State} {own other : Effect} {v : UnitKey} {G : Footprint} (beside : Beside names program v s own other G)
     (withdraws : ∀ removed place, ¬ (own.removes removed ∧ other.places place ∧ removed place)) {base : ScopeOccurrenceId}
     (reaches : Reaches program s own base) {place : Place} (places : other.places place) : ¬ Above place.scope base := fun above => by
-  obtain ⟨entry, removed, stands, interior, removes, all⟩ := reaches
-  exact withdraws removed place ⟨removes, places, all place (beside.stands place places) above (beside.outside place places base entry above stands interior)⟩
+  have ⟨entry, removed, stands, interior, removes, all⟩ := reaches
+  exact withdraws removed place ⟨removes, places, all place (beside.stands place places) above (beside.outside place places base entry reaches above stands interior)⟩
 
 theorem above_of {base x : ScopeOccurrenceId} (inside : State.atOrBelow base x = true) : Above x base := atOrBelow_suffix.mp inside
 theorem above_of_below {base x : ScopeOccurrenceId} (inside : State.below base.segments x.segments = true) : Above x base := above_of (atOrBelow_below inside)
@@ -1183,8 +1183,8 @@ theorem clears_apart {program : Program} {s : State} (formed : WellFormed progra
   | holder _ inside => cases two with | holder _ inside' => exact apart (above_of inside) (above_of inside')
 
 /-- **What two units remove lies apart**: neither places its work within what the other removes. -/
-theorem removals_apart {names : ElementId → String → Prop} {program : Program} {s : State} {own other : Effect} {u v : UnitKey} {F G : Footprint} (beside : Beside names program u s own F)
-    (beside' : Beside names program v s other G) (withdraws : ∀ removed place, ¬ (own.removes removed ∧ other.places place ∧ removed place))
+theorem removals_apart {names : ElementId → String → Prop} {program : Program} {s : State} {own other : Effect} {u v : UnitKey} {F G : Footprint} (beside : Beside names program u s other own F)
+    (beside' : Beside names program v s own other G) (withdraws : ∀ removed place, ¬ (own.removes removed ∧ other.places place ∧ removed place))
     (withdraws' : ∀ removed place, ¬ (other.removes removed ∧ own.places place ∧ removed place)) {base base' : ScopeOccurrenceId}
     (reaches : Reaches program s own base) (reaches' : Reaches program s other base') {x : ScopeOccurrenceId} (one : Above x base) (two : Above x base') : False := by
   obtain ⟨place, places, root, within⟩ := beside.rooted base reaches
@@ -1307,7 +1307,7 @@ theorem clears_closed {program : Program} {s : State} (formed : WellFormed progr
 scope occurrence, where its own work would then lie. -/
 theorem closing_kept {names : ElementId → String → Prop} {program : Program} {s : State} (formed : WellFormed program s) {u : UnitKey} {own other : Effect} {F : Footprint} {id : OccurrenceId}
     {x base : ScopeOccurrenceId} (works : Ending s own id x) (vacated : ∀ place, other.places place → ¬ Above place.scope x) (rooted : RootedRemoval program s other)
-    (beside : (∃ base, Reaches program s other base) → Beside names program u s own F) (withdraws : ∀ removed place, ¬ (other.removes removed ∧ own.places place ∧ removed place))
+    (beside : (∃ base, Reaches program s other base) → Beside names program u s other own F) (withdraws : ∀ removed place, ¬ (other.removes removed ∧ own.places place ∧ removed place))
     (reaches : Reaches program s other base) {c : Cell} (clears : Clears base s c) (closed : Closed s id x c) : False := by
   obtain ⟨place, places, same⟩ := works.placed
   rcases clears_closed formed works clears closed with above | rfl
@@ -1412,9 +1412,9 @@ theorem counted_open {names : ElementId → String → Prop} {program : Program}
 theorem closing_unread {program : Program} {s : State} (formed : WellFormed program s) {u v : UnitKey} (untabled : Untabled v s) {own other : Effect} {names : ElementId → String → Prop} {F : Footprint}
     {id : OccurrenceId} {x : ScopeOccurrenceId} (works : Closing names program s own id x) {c : Cell} (closed : Closed s id x c) (vacated : ∀ place, other.places place → ¬ Above place.scope x)
     (rooted : RootedRemoval program s other)
-    (beside : (∃ base, Reaches program s other base) → Beside names program u s own F) (withdraws : ∀ removed place, ¬ (other.removes removed ∧ own.places place ∧ removed place))
+    (beside : (∃ base, Reaches program s other base) → Beside names program u s other own F) (withdraws : ∀ removed place, ¬ (other.removes removed ∧ own.places place ∧ removed place))
     (handling : ∀ used, other.uses used → ¬ Clash used own) (handling' : ∀ used, own.uses used → ¬ Clash used other) (footprint : ∀ cell, ¬ (other.writes cell ∧ own.reads cell))
-    (claimed : ∀ id, ¬ (own.acts id ∧ other.acts id)) (rested : ¬ ByIdle v) (read : Read names program v s other c) : False := by
+    (claimed : ∀ id, ¬ (own.acts id ∧ other.acts id)) (read : Read names program v s other c) : False := by
   cases read with
   | own owned => exact closed_unowned formed works.toEnding untabled closed owned
   | clock => cases closed
@@ -1469,17 +1469,17 @@ theorem closing_unread {program : Program} {s : State} (formed : WellFormed prog
   | marked places _ lies at_ =>
     subst at_
     cases closed
-    exact lies.elim (fun same => vacated _ places (same ▸ List.suffix_refl _)) fun both => rested both.2
+    exact vacated _ places (lies ▸ List.suffix_refl _)
   | ended _ _ _ _ is => cases is <;> cases closed
-  | leaving _ rests _ => exact rested rests
-  | closing works' _ closed' => exact claimed _ ⟨works.acts, works.toEnding.same works'.toEnding closed closed' ▸ works'.acts⟩
-  | counting works' _ counted => exact counted_open works' works.toEnding (fun id both => claimed id ⟨both.2, both.1⟩) counted closed
+  | leaving works' _ closed' => exact claimed _ ⟨works.acts, works.toEnding.same works' closed closed' ▸ works'.acts⟩
+  | closing works' closed' => exact claimed _ ⟨works.acts, works.toEnding.same works'.toEnding closed closed' ▸ works'.acts⟩
+  | counting works' counted => exact counted_open works' works.toEnding (fun id both => claimed id ⟨both.2, both.1⟩) counted closed
 
 /-- A cell of what a unit completes is none an effect apart from its own writes. -/
 theorem closing_unwritten {program : Program} {s : State} (formed : WellFormed program s) {u v : UnitKey} (untabled : Untabled v s) {own other : Effect} {names : ElementId → String → Prop} {F : Footprint}
     {id : OccurrenceId} {x : ScopeOccurrenceId} (works : Ending s own id x) {c : Cell} (closed : Closed s id x c) (vacated : ∀ place, other.places place → ¬ Above place.scope x)
     (rooted : RootedRemoval program s other)
-    (beside : (∃ base, Reaches program s other base) → Beside names program u s own F) (withdraws : ∀ removed place, ¬ (other.removes removed ∧ own.places place ∧ removed place))
+    (beside : (∃ base, Reaches program s other base) → Beside names program u s other own F) (withdraws : ∀ removed place, ¬ (other.removes removed ∧ own.places place ∧ removed place))
     (claimed : ∀ id, ¬ (own.acts id ∧ other.acts id)) (wrote : Wrote names program v s other c) : False := by
   cases wrote with
   | own owned => exact closed_unowned formed works untabled closed owned
@@ -1499,17 +1499,17 @@ theorem closing_unwritten {program : Program} {s : State} (formed : WellFormed p
     exact closing_kept formed works vacated rooted beside withdraws reaches clears closed
   | recorded _ at_ => subst at_; cases closed
   | gone _ at_ => subst at_; cases closed
-  | marked _ places lies _ at_ => subst at_; cases closed; exact vacated _ places (lies ▸ List.suffix_refl _)
+  | marked _ places lies at_ => subst at_; cases closed; exact vacated _ places (lies ▸ List.suffix_refl _)
   | ended _ _ _ _ is => cases is <;> cases closed
-  | closing works' _ closed' => exact claimed _ ⟨works.acts, works.same works'.toEnding closed closed' ▸ works'.acts⟩
-  | counting works' _ counted => exact counted_open works' works (fun id both => claimed id ⟨both.2, both.1⟩) counted closed
+  | closing works' closed' => exact claimed _ ⟨works.acts, works.same works'.toEnding closed closed' ▸ works'.acts⟩
+  | counting works' counted => exact counted_open works' works (fun id both => claimed id ⟨both.2, both.1⟩) counted closed
 
 /-- A cell of an instance the unit counts is none an effect apart from its own reads. -/
 theorem counting_unread {program : Program} {s : State} (formed : WellFormed program s) {u v : UnitKey} (untabled : Untabled v s) {own other : Effect} {names : ElementId → String → Prop} {F : Footprint}
     {body : OccurrenceId} {x : ScopeOccurrenceId} (works : Counting names program s own body x) {c : Cell} (counted : Counted s body x c) (solo : ∀ place, other.places place → ¬ Above place.scope x)
-    (beside : (∃ base, Reaches program s other base) → Beside names program u s own F) (withdraws : ∀ removed place, ¬ (other.removes removed ∧ own.places place ∧ removed place))
+    (beside : (∃ base, Reaches program s other base) → Beside names program u s other own F) (withdraws : ∀ removed place, ¬ (other.removes removed ∧ own.places place ∧ removed place))
     (footprint : ∀ cell, ¬ (other.writes cell ∧ own.reads cell))
-    (claimed : ∀ id, ¬ (own.acts id ∧ other.acts id)) (rested : ¬ ByIdle v) (read : Read names program v s other c) : False := by
+    (claimed : ∀ id, ¬ (own.acts id ∧ other.acts id)) (read : Read names program v s other c) : False := by
   obtain ⟨home, homes, lies⟩ := works.placed
   cases read with
   | own owned => exact counted_unowned formed works untabled counted owned
@@ -1564,16 +1564,16 @@ theorem counting_unread {program : Program} {s : State} (formed : WellFormed pro
   | marked places _ lies at_ =>
     subst at_
     cases counted
-    exact lies.elim (fun same => solo _ places (same ▸ List.suffix_refl _)) fun both => rested both.2
+    exact solo _ places (lies ▸ List.suffix_refl _)
   | ended _ _ _ _ is => cases is <;> cases counted
-  | leaving works' rests _ => exact rested rests
-  | closing works' _ closed => exact counted_open works works'.toEnding claimed counted closed
-  | counting works' _ counted' => exact counted_apart works works' claimed solo counted counted'
+  | leaving works' _ closed => exact counted_open works works' claimed counted closed
+  | closing works' closed => exact counted_open works works'.toEnding claimed counted closed
+  | counting works' counted' => exact counted_apart works works' claimed solo counted counted'
 
 /-- A cell of an instance the unit counts is none an effect apart from its own writes. -/
 theorem counting_unwritten {program : Program} {s : State} (formed : WellFormed program s) {u v : UnitKey} (untabled : Untabled v s) {own other : Effect} {names : ElementId → String → Prop} {F : Footprint}
     {body : OccurrenceId} {x : ScopeOccurrenceId} (works : Counting names program s own body x) {c : Cell} (counted : Counted s body x c) (solo : ∀ place, other.places place → ¬ Above place.scope x)
-    (beside : (∃ base, Reaches program s other base) → Beside names program u s own F) (withdraws : ∀ removed place, ¬ (other.removes removed ∧ own.places place ∧ removed place))
+    (beside : (∃ base, Reaches program s other base) → Beside names program u s other own F) (withdraws : ∀ removed place, ¬ (other.removes removed ∧ own.places place ∧ removed place))
     (claimed : ∀ id, ¬ (own.acts id ∧ other.acts id)) (wrote : Wrote names program v s other c) : False := by
   obtain ⟨home, homes, lies⟩ := works.placed
   cases wrote with
@@ -1594,10 +1594,10 @@ theorem counting_unwritten {program : Program} {s : State} (formed : WellFormed 
   | removed reaches _ _ _ clears => exact beside_clear (beside ⟨_, reaches⟩) withdraws reaches homes (lies ▸ clears_counted works clears counted)
   | recorded _ at_ => subst at_; cases counted
   | gone _ at_ => subst at_; cases counted
-  | marked _ places lies _ at_ => subst at_; cases counted; exact solo _ places (lies ▸ List.suffix_refl _)
+  | marked _ places lies at_ => subst at_; cases counted; exact solo _ places (lies ▸ List.suffix_refl _)
   | ended _ _ _ _ is => cases is <;> cases counted
-  | closing works' _ closed => exact counted_open works works'.toEnding claimed counted closed
-  | counting works' _ counted' => exact counted_apart works works' claimed solo counted counted'
+  | closing works' closed => exact counted_open works works'.toEnding claimed counted closed
+  | counting works' counted' => exact counted_apart works works' claimed solo counted counted'
 
 /-- A cell one unit writes is none an effect apart from its own reads. -/
 theorem wrote_unread {program : Program} {s : State} (formed : WellFormed program s) (idle : s.issuing = .ofRoot .seed) {u v : UnitKey}
@@ -1607,9 +1607,9 @@ theorem wrote_unread {program : Program} {s : State} (formed : WellFormed progra
     (handling : ∀ used, other.uses used → ¬ Clash used own) (handling' : ∀ used, own.uses used → ¬ Clash used other)
     (withdraws : ∀ removed place, ¬ (own.removes removed ∧ other.places place ∧ removed place))
     (withdraws' : ∀ removed place, ¬ (other.removes removed ∧ own.places place ∧ removed place))
-    (besideV : (∃ base, Reaches program s own base) → Beside names program v s other G) (besideU : (∃ base, Reaches program s other base) → Beside names program u s own F)
+    (besideV : (∃ base, Reaches program s own base) → Beside names program v s own other G) (besideU : (∃ base, Reaches program s other base) → Beside names program u s other own F)
     (called : (∃ base, Reaches program s own base) → (∃ base, Reaches program s other base) → CalledOnce s)
-    (rested : BySignal u → ¬ ByIdle v) (doubly : ∀ cell, ¬ (own.writes cell ∧ other.writes cell))
+    (doubly : ∀ cell, ¬ (own.writes cell ∧ other.writes cell))
     (claimed : ∀ id, ¬ (own.acts id ∧ other.acts id)) (solo : ∀ x (place : Place), own.sole x → other.places place → ¬ Above place.scope x)
     (solo' : ∀ x (place : Place), other.sole x → own.places place → ¬ Above place.scope x)
     (vacated : ∀ id x, Vacates names program u s own id x → ∀ place, other.places place → ¬ Above place.scope x)
@@ -1618,22 +1618,22 @@ theorem wrote_unread {program : Program} {s : State} (formed : WellFormed progra
     {c : Cell} (shared : c ≠ .running) (reads : G.reads c) (wrote : Wrote names program u s own c) (read : Read names program v s other c) : False := by
   have newU := untabled_of formed idle freshU.1 freshU.2
   have newV := untabled_of formed idle freshV.1 freshV.2
-  have shutA := fun id x (works : Closing names program s own id x) (signals : BySignal u) (closed : Closed s id x c) =>
-    closing_unread formed newV works closed (vacated _ _ (.inl works)) rootedV besideU withdraws' handling handling' footprint' claimed (rested signals) read
+  have shutA := fun id x (works : Closing names program s own id x) (closed : Closed s id x c) =>
+    closing_unread formed newV works closed (vacated _ _ (.inl works)) rootedV besideU withdraws' handling handling' footprint' claimed read
   have shutB := fun id x (works : Vacates names program v s other id x) (closed : Closed s id x c) =>
     closing_unwritten formed newU works.ending closed (vacated' _ _ works) rootedU besideV withdraws (fun id both => claimed id ⟨both.2, both.1⟩) wrote
-  have countA := fun id x (works : Counting names program s own id x) (signals : BySignal u) (counted : Counted s id x c) =>
-    counting_unread formed newV works counted (solo x · works.sole) besideU withdraws' footprint' claimed (rested signals) read
+  have countA := fun id x (works : Counting names program s own id x) (counted : Counted s id x c) =>
+    counting_unread formed newV works counted (solo x · works.sole) besideU withdraws' footprint' claimed read
   have countB := fun id x (works : Counting names program s other id x) (counted : Counted s id x c) =>
     counting_unwritten formed newU works counted (solo' x · works.sole) besideV withdraws (fun id both => claimed id ⟨both.2, both.1⟩) wrote
   cases wrote with
-  | closing works signals closed => exact shutA _ _ works signals closed
-  | counting works signals counted => exact countA _ _ works signals counted
+  | closing works closed => exact shutA _ _ works closed
+  | counting works counted => exact countA _ _ works counted
   | own owned =>
     cases read with
     | gone ended at_ => subst at_; exact around_unowned (names := names) formed ended.stands newU .item owned
-    | closing works _ closed => exact shutB _ _ (.inl works) closed
-    | counting works _ counted => exact countB _ _ works counted
+    | closing works closed => exact shutB _ _ (.inl works) closed
+    | counting works counted => exact countB _ _ works counted
     | leaving works rests closed => exact shutB _ _ (.inr ⟨rests, works⟩) closed
     | unhosting ends hosts => exact ends.unowned formed newU hosts owned
     | solely works at_ => obtain ⟨_, rfl⟩ := at_; exact above_unowned formed newU works.stands (List.suffix_refl _) (.inr (.inl ⟨_, rfl⟩)) owned
@@ -1670,8 +1670,8 @@ theorem wrote_unread {program : Program} {s : State} (formed : WellFormed progra
   | binding places' stands above writes =>
     cases read with
     | gone _ at_ => cases at_
-    | closing works _ closed => exact shutB _ _ (.inl works) closed
-    | counting works _ counted => exact countB _ _ works counted
+    | closing works closed => exact shutB _ _ (.inl works) closed
+    | counting works counted => exact countB _ _ works counted
     | leaving works rests closed => exact shutB _ _ (.inr ⟨rests, works⟩) closed
     | unhosting _ at_ => cases at_
     | solely works at_ => obtain ⟨_, same⟩ := at_; cases same; exact solo' _ _ works.sole places' above
@@ -1697,8 +1697,8 @@ theorem wrote_unread {program : Program} {s : State} (formed : WellFormed progra
     obtain ⟨id, hangs, opens⟩ := opens
     cases read with
     | gone _ at_ => cases at_
-    | closing works _ closed => exact shutB _ _ (.inl works) closed
-    | counting works _ counted => exact countB _ _ works counted
+    | closing works closed => exact shutB _ _ (.inl works) closed
+    | counting works counted => exact countB _ _ works counted
     | leaving works rests closed => exact shutB _ _ (.inr ⟨rests, works⟩) closed
     | unhosting _ at_ => cases at_
     | solely works at_ => obtain ⟨_, same⟩ := at_; cases same
@@ -1722,8 +1722,8 @@ theorem wrote_unread {program : Program} {s : State} (formed : WellFormed progra
   | stood anchored job hit =>
     cases read with
     | gone _ at_ => cases at_
-    | closing works _ closed => exact shutB _ _ (.inl works) closed
-    | counting works _ counted => exact countB _ _ works counted
+    | closing works closed => exact shutB _ _ (.inl works) closed
+    | counting works counted => exact countB _ _ works counted
     | leaving works rests closed => exact shutB _ _ (.inr ⟨rests, works⟩) closed
     | unhosting _ at_ => cases at_
     | solely works at_ => obtain ⟨_, same⟩ := at_; cases same
@@ -1746,8 +1746,8 @@ theorem wrote_unread {program : Program} {s : State} (formed : WellFormed progra
       subst at_
       obtain rfl := ended.same takes.stands (held_item held)
       exact takes.spends.apart handling handling' claimed ended.spends
-    | closing works _ closed => exact shutB _ _ (.inl works) closed
-    | counting works _ counted => exact countB _ _ works counted
+    | closing works closed => exact shutB _ _ (.inl works) closed
+    | counting works counted => exact countB _ _ works counted
     | leaving works rests closed => exact shutB _ _ (.inr ⟨rests, works⟩) closed
     | unhosting ends hosts =>
       obtain ⟨_, one, two⟩ := ends.unheld takes hosts held
@@ -1773,7 +1773,7 @@ theorem wrote_unread {program : Program} {s : State} (formed : WellFormed progra
     | known knows at_ =>
       subst at_
       generalize same : Cell.record _ = c at held
-      cases held <;> first | exact Cell.noConfusion same | exact knows.quiet _ _ takes.stands (Cell.record.inj same).symm
+      cases held <;> first | exact Cell.noConfusion same | exact (knows.quiet _ _ takes.stands (Cell.record.inj same).symm).apart handling' handling (fun id both => claimed id ⟨both.2, both.1⟩) takes.spends
     | released _ releases at_ =>
       subst at_
       generalize same : Cell.record _ = c at held
@@ -1786,8 +1786,8 @@ theorem wrote_unread {program : Program} {s : State} (formed : WellFormed progra
   | closed takes hit =>
     cases read with
     | gone _ at_ => cases at_
-    | closing works _ closed => exact shutB _ _ (.inl works) closed
-    | counting works _ counted => exact countB _ _ works counted
+    | closing works closed => exact shutB _ _ (.inl works) closed
+    | counting works counted => exact countB _ _ works counted
     | leaving works rests closed => exact shutB _ _ (.inr ⟨rests, works⟩) closed
     | unhosting _ at_ => cases at_
     | solely works at_ => obtain ⟨_, same⟩ := at_; cases same
@@ -1797,7 +1797,9 @@ theorem wrote_unread {program : Program} {s : State} (formed : WellFormed progra
     | own owned' => cases owned'
     | placed _ _ placed => cases placed
     | wakened _ each =>
-      exact takes.spends.unwoken handling footprint' (each _ _ takes.stands hit)
+      rcases each _ _ takes.stands hit with wakes | ended
+      · exact takes.spends.unwoken handling footprint' wakes
+      · exact takes.spends.apart handling handling' claimed ended.spends
     | woken _ around => cases around
     | scanned _ covers =>
       cases takes.spends with
@@ -1821,8 +1823,8 @@ theorem wrote_unread {program : Program} {s : State} (formed : WellFormed progra
   | gone ended at_ =>
     subst at_
     cases read with
-    | closing works _ closed => exact shutB _ _ (.inl works) closed
-    | counting works _ counted => exact countB _ _ works counted
+    | closing works closed => exact shutB _ _ (.inl works) closed
+    | counting works counted => exact countB _ _ works counted
     | leaving works rests closed => exact shutB _ _ (.inr ⟨rests, works⟩) closed
     | unhosting _ hosts => cases hosts
     | known _ at_ => cases at_
@@ -1853,8 +1855,8 @@ theorem wrote_unread {program : Program} {s : State} (formed : WellFormed progra
       subst at_
       obtain ⟨place, places, same⟩ := ended.placed
       cases clears with | item within _ => exact beside_clear beside withdraws reaches places (same ▸ above_of within)
-    | closing works _ closed => exact shutB _ _ (.inl works) closed
-    | counting works _ counted => exact countB _ _ works counted
+    | closing works closed => exact shutB _ _ (.inl works) closed
+    | counting works counted => exact countB _ _ works counted
     | leaving works rests closed => exact shutB _ _ (.inr ⟨rests, works⟩) closed
     | unhosting ends_ hosts =>
       obtain ⟨place, places, same⟩ := ends_.placed
@@ -1903,7 +1905,11 @@ theorem wrote_unread {program : Program} {s : State} (formed : WellFormed progra
     | wakened _ each =>
       cases clears with
       | itemsWhere within found hit =>
-        exact ends_woken ends (each _ _ found hit) (by rw [formed.distinct.items _ _ found]; exact above_of within) footprint' (beside_clear beside withdraws reaches)
+        rcases each _ _ found hit with wakes | ended
+        · exact ends_woken ends wakes (by rw [formed.distinct.items _ _ found]; exact above_of within) footprint' (beside_clear beside withdraws reaches)
+        · obtain ⟨place, places, same⟩ := ended.placed
+          rw [formed.distinct.items _ _ found] at same
+          exact beside_clear beside withdraws reaches places (same ▸ above_of within)
     | woken wakes around =>
       exact ends_woken ends wakes (clears_around formed wakes.stands clears around) footprint' (beside_clear beside withdraws reaches)
     | instanceId => cases clears
@@ -1925,14 +1931,14 @@ theorem wrote_unread {program : Program} {s : State} (formed : WellFormed progra
     | marked places _ lies at_ =>
       subst at_
       cases clears with
-      | interrupted inside _ => exact beside_clear beside withdraws reaches places (lies.elim (fun same => same ▸ above_of_below inside) fun both => parent_above inside both.1)
+      | interrupted inside _ => exact beside_clear beside withdraws reaches places (lies ▸ above_of_below inside)
     | ended _ _ _ _ is => cases is <;> cases clears
-  | marked reaches _ _ signals at_ =>
+  | marked reaches _ _ at_ =>
     subst at_
     cases read with
     | gone _ at_ => cases at_
-    | closing works _ closed => exact shutB _ _ (.inl works) closed
-    | counting works _ counted => exact countB _ _ works counted
+    | closing works closed => exact shutB _ _ (.inl works) closed
+    | counting works counted => exact countB _ _ works counted
     | leaving works rests closed => exact shutB _ _ (.inr ⟨rests, works⟩) closed
     | unhosting _ at_ => cases at_
     | solely works at_ => obtain ⟨_, same⟩ := at_; cases same
@@ -1946,9 +1952,7 @@ theorem wrote_unread {program : Program} {s : State} (formed : WellFormed progra
     | named _ _ _ _ named => exact named_unmarked named
     | marked places _ lies at_ =>
       cases at_
-      rcases lies with same | ⟨_, rests⟩
-      · exact beside_clear (besideV ⟨_, reaches⟩) withdraws reaches places (same ▸ List.suffix_refl _)
-      · exact rested signals rests
+      exact beside_clear (besideV ⟨_, reaches⟩) withdraws reaches places (lies ▸ List.suffix_refl _)
     | removing reaches' _ _ _ _ clears =>
       cases clears with
       | interrupted inside _ => exact removals_apart (besideU ⟨_, reaches'⟩) (besideV ⟨_, reaches⟩) withdraws withdraws' reaches reaches' (List.suffix_refl _) (above_of_below inside)
@@ -1956,8 +1960,8 @@ theorem wrote_unread {program : Program} {s : State} (formed : WellFormed progra
   | ended removes all places stands is =>
     cases read with
     | gone _ at_ => cases is <;> cases at_
-    | closing works _ closed => exact shutB _ _ (.inl works) closed
-    | counting works _ counted => exact countB _ _ works counted
+    | closing works closed => exact shutB _ _ (.inl works) closed
+    | counting works counted => exact countB _ _ works counted
     | leaving works rests closed => exact shutB _ _ (.inr ⟨rests, works⟩) closed
     | unhosting _ at_ => cases is <;> cases at_
     | solely works at_ => obtain ⟨_, rfl⟩ := at_; cases is
@@ -1988,8 +1992,8 @@ theorem wrote_unread {program : Program} {s : State} (formed : WellFormed progra
     | gone ended at_ =>
       obtain rfl := ended.same wakes.stands (Cell.item.inj at_).symm
       exact ended.spends.unwoken handling' footprint wakes
-    | closing works _ closed => exact shutB _ _ (.inl works) closed
-    | counting works _ counted => exact countB _ _ works counted
+    | closing works closed => exact shutB _ _ (.inl works) closed
+    | counting works counted => exact countB _ _ works counted
     | leaving works rests closed => exact shutB _ _ (.inr ⟨rests, works⟩) closed
     | unhosting _ at_ => cases at_
     | solely works at_ => obtain ⟨_, same⟩ := at_; cases same
@@ -2010,8 +2014,8 @@ theorem wrote_unread {program : Program} {s : State} (formed : WellFormed progra
   | rescanned wakes conditional hit =>
     cases read with
     | gone _ at_ => cases at_
-    | closing works _ closed => exact shutB _ _ (.inl works) closed
-    | counting works _ counted => exact countB _ _ works counted
+    | closing works closed => exact shutB _ _ (.inl works) closed
+    | counting works counted => exact countB _ _ works counted
     | leaving works rests closed => exact shutB _ _ (.inr ⟨rests, works⟩) closed
     | unhosting _ at_ => cases at_
     | solely works at_ => obtain ⟨_, same⟩ := at_; cases same
@@ -2036,8 +2040,8 @@ theorem wrote_unread {program : Program} {s : State} (formed : WellFormed progra
   | holding anchored minds hit =>
     cases read with
     | gone _ at_ => cases at_
-    | closing works _ closed => exact shutB _ _ (.inl works) closed
-    | counting works _ counted => exact countB _ _ works counted
+    | closing works closed => exact shutB _ _ (.inl works) closed
+    | counting works counted => exact countB _ _ works counted
     | leaving works rests closed => exact shutB _ _ (.inr ⟨rests, works⟩) closed
     | unhosting _ at_ => cases at_
     | solely works at_ => obtain ⟨_, same⟩ := at_; cases same
@@ -2058,8 +2062,8 @@ theorem wrote_unread {program : Program} {s : State} (formed : WellFormed progra
   | acted acting acted =>
     cases read with
     | gone _ at_ => subst at_; cases acted
-    | closing works _ closed => exact shutB _ _ (.inl works) closed
-    | counting works _ counted => exact countB _ _ works counted
+    | closing works closed => exact shutB _ _ (.inl works) closed
+    | counting works counted => exact countB _ _ works counted
     | leaving works rests closed => exact shutB _ _ (.inr ⟨rests, works⟩) closed
     | unhosting ends hosts => exact ends.unacted (fun both => claimed _ ⟨both.2, both.1⟩) (acting.alone formed newU) acting.acts hosts acted
     | solely works at_ => obtain ⟨_, rfl⟩ := at_; cases acted
@@ -2090,8 +2094,8 @@ theorem wrote_unread {program : Program} {s : State} (formed : WellFormed progra
     obtain ⟨_, rfl⟩ := at_
     cases read with
     | gone _ at_ => cases at_
-    | closing works _ closed => exact shutB _ _ (.inl works) closed
-    | counting works _ counted => exact countB _ _ works counted
+    | closing works closed => exact shutB _ _ (.inl works) closed
+    | counting works counted => exact countB _ _ works counted
     | leaving works rests closed => exact shutB _ _ (.inr ⟨rests, works⟩) closed
     | unhosting _ at_ => cases at_
     | solely works' at_ =>
@@ -2117,8 +2121,8 @@ theorem wrote_unread {program : Program} {s : State} (formed : WellFormed progra
     subst at_
     cases read with
     | gone _ at_ => cases at_
-    | closing works _ closed => exact shutB _ _ (.inl works) closed
-    | counting works _ counted => exact countB _ _ works counted
+    | closing works closed => exact shutB _ _ (.inl works) closed
+    | counting works counted => exact countB _ _ works counted
     | leaving works rests closed => exact shutB _ _ (.inr ⟨rests, works⟩) closed
     | own owned' => exact ends.unowned formed newV .attached owned'
     | acted acting acted => exact ends.unacted (claimed _) (acting.alone formed newV) acting.acts .attached acted
@@ -2146,7 +2150,7 @@ theorem wrote_unwritten {program : Program} {s : State} (formed : WellFormed pro
     (footprintR : ∀ cell, ¬ (own.writes cell ∧ other.reads cell)) (handling : ∀ used, other.uses used → ¬ Clash used own) (handling' : ∀ used, own.uses used → ¬ Clash used other)
     (withdraws : ∀ removed place, ¬ (own.removes removed ∧ other.places place ∧ removed place))
     (withdraws' : ∀ removed place, ¬ (other.removes removed ∧ own.places place ∧ removed place))
-    (besideV : (∃ base, Reaches program s own base) → Beside names program v s other G) (besideU : (∃ base, Reaches program s other base) → Beside names program u s own F)
+    (besideV : (∃ base, Reaches program s own base) → Beside names program v s own other G) (besideU : (∃ base, Reaches program s other base) → Beside names program u s other own F)
     (called : (∃ base, Reaches program s own base) → (∃ base, Reaches program s other base) → CalledOnce s)
     (claimed : ∀ id, ¬ (own.acts id ∧ other.acts id)) (solo : ∀ x (place : Place), own.sole x → other.places place → ¬ Above place.scope x)
     (solo' : ∀ x (place : Place), other.sole x → own.places place → ¬ Above place.scope x)
@@ -2164,13 +2168,13 @@ theorem wrote_unwritten {program : Program} {s : State} (formed : WellFormed pro
   have countB := fun id x (works : Counting names program s other id x) (counted : Counted s id x c) =>
     counting_unwritten formed newU works counted (solo' x · works.sole) besideV withdraws (fun id both => claimed id ⟨both.2, both.1⟩) wrote
   cases wrote with
-  | closing works _ closed => exact shutA _ _ works closed
-  | counting works _ counted => exact countA _ _ works counted
+  | closing works closed => exact shutA _ _ works closed
+  | counting works counted => exact countA _ _ works counted
   | own owned =>
     cases wrote' with
     | gone ended at_ => subst at_; exact around_unowned (names := names) formed ended.stands newU .item owned
-    | closing works _ closed => exact shutB _ _ works closed
-    | counting works _ counted => exact countB _ _ works counted
+    | closing works closed => exact shutB _ _ works closed
+    | counting works counted => exact countB _ _ works counted
     | unhosted ends at_ => subst at_; exact ends.unowned formed newU .attached owned
     | solely works _ at_ => obtain ⟨_, rfl⟩ := at_; exact above_unowned formed newU works.stands (List.suffix_refl _) (.inr (.inl ⟨_, rfl⟩)) owned
     | acted acting acted => exact acted_unowned formed (acting.alone formed newV) newU acted owned
@@ -2184,13 +2188,13 @@ theorem wrote_unwritten {program : Program} {s : State} (formed : WellFormed pro
       refine clears_unowned formed idle freshU clears shared (fun token queued => ?_) owned
       obtain ⟨place, places, same⟩ := beside.seat token queued
       exact same ▸ beside_clear beside withdraws' reaches places
-    | marked _ _ _ _ at_ => subst at_; cases owned
+    | marked _ _ _ at_ => subst at_; cases owned
     | ended _ _ _ _ is => cases is <;> cases owned
   | binding places' stands above writes =>
     cases wrote' with
     | gone _ at_ => cases at_
-    | closing works _ closed => exact shutB _ _ works closed
-    | counting works _ counted => exact countB _ _ works counted
+    | closing works closed => exact shutB _ _ works closed
+    | counting works counted => exact countB _ _ works counted
     | unhosted _ at_ => cases at_
     | solely works _ at_ => obtain ⟨_, same⟩ := at_; cases same; exact solo' _ _ works.sole places' above
     | acted _ acted => cases acted
@@ -2203,7 +2207,7 @@ theorem wrote_unwritten {program : Program} {s : State} (formed : WellFormed pro
       case inr => exact ends_woken ends wakes (clears_around formed wakes.stands clears around) footprintR (beside_clear beside withdraws' reaches)
       cases clears with
       | binding _ inside _ => exact beside_clear beside withdraws' reaches places (lies.elim (fun above => (above_of_below inside).trans above) (parent_above inside))
-    | marked _ _ _ _ at_ => cases at_
+    | marked _ _ _ at_ => cases at_
     | ended _ _ _ _ is => cases is
   | opened | stood | closed | rescanned | holding => exact keyed trivial
   | taken takes _ held =>
@@ -2212,8 +2216,8 @@ theorem wrote_unwritten {program : Program} {s : State} (formed : WellFormed pro
       subst at_
       obtain rfl := ended.same takes.stands (held_item held)
       exact takes.spends.apart handling handling' claimed ended.spends
-    | closing works _ closed => exact shutB _ _ works closed
-    | counting works _ counted => exact countB _ _ works counted
+    | closing works closed => exact shutB _ _ works closed
+    | counting works counted => exact countB _ _ works counted
     | unhosted ends at_ =>
       subst at_
       obtain ⟨_, one, two⟩ := ends.unheld takes .attached held
@@ -2230,13 +2234,13 @@ theorem wrote_unwritten {program : Program} {s : State} (formed : WellFormed pro
     | removed reaches ends _ _ clears =>
       obtain ⟨place, places, same⟩ := takes.placed
       exact beside_clear (besideU ⟨_, reaches⟩) withdraws' reaches places (same ▸ clears_held formed takes clears held)
-    | marked _ _ _ _ at_ => subst at_; cases held
+    | marked _ _ _ at_ => subst at_; cases held
     | ended _ _ _ _ is => cases is <;> cases held
   | gone ended at_ =>
     subst at_
     cases wrote' with
-    | closing works _ closed => exact shutB _ _ works closed
-    | counting works _ counted => exact countB _ _ works counted
+    | closing works closed => exact shutB _ _ works closed
+    | counting works counted => exact countB _ _ works counted
     | unhosted _ at_ => cases at_
     | solely _ _ at_ => obtain ⟨_, same⟩ := at_; cases same
     | acted _ acted => cases acted
@@ -2253,7 +2257,7 @@ theorem wrote_unwritten {program : Program} {s : State} (formed : WellFormed pro
     | removed reaches _ _ _ clears =>
       obtain ⟨place, places, same⟩ := ended.placed
       cases clears with | item within _ => exact beside_clear (besideU ⟨_, reaches⟩) withdraws' reaches places (same ▸ above_of within)
-    | marked _ _ _ _ at_ => cases at_
+    | marked _ _ _ at_ => cases at_
     | ended _ _ _ _ is => cases is
   | removed reaches ends idled reported clears =>
     have beside := besideV ⟨_, reaches⟩
@@ -2262,8 +2266,8 @@ theorem wrote_unwritten {program : Program} {s : State} (formed : WellFormed pro
       subst at_
       obtain ⟨place, places, same⟩ := ended.placed
       cases clears with | item within _ => exact beside_clear beside withdraws reaches places (same ▸ above_of within)
-    | closing works _ closed => exact shutB _ _ works closed
-    | counting works _ counted => exact countB _ _ works counted
+    | closing works closed => exact shutB _ _ works closed
+    | counting works counted => exact countB _ _ works counted
     | unhosted ends_ at_ =>
       subst at_
       obtain ⟨place, places, same⟩ := ends_.placed
@@ -2293,17 +2297,17 @@ theorem wrote_unwritten {program : Program} {s : State} (formed : WellFormed pro
       exact ends_woken ends wakes (clears_around (names := names) formed wakes.stands clears .item) footprint' (beside_clear beside withdraws reaches)
     | removed reaches' _ _ _ clears' =>
       exact clears_apart formed (called ⟨_, reaches⟩ ⟨_, reaches'⟩) (removals_apart (besideU ⟨_, reaches'⟩) beside withdraws withdraws' reaches reaches') shared idled reported keyed clears clears'
-    | marked reaches' _ _ _ at_ =>
+    | marked reaches' _ _ at_ =>
       subst at_
       cases clears with
       | interrupted inside _ => exact removals_apart (besideU ⟨_, reaches'⟩) beside withdraws withdraws' reaches reaches' (above_of_below inside) (List.suffix_refl _)
     | ended _ _ _ _ is => cases is <;> cases clears
-  | marked reaches _ _ _ at_ =>
+  | marked reaches _ _ at_ =>
     subst at_
     cases wrote' with
     | gone _ at_ => cases at_
-    | closing works _ closed => exact shutB _ _ works closed
-    | counting works _ counted => exact countB _ _ works counted
+    | closing works closed => exact shutB _ _ works closed
+    | counting works counted => exact countB _ _ works counted
     | unhosted _ at_ => cases at_
     | solely works _ at_ => obtain ⟨_, same⟩ := at_; cases same
     | acted _ acted => cases acted
@@ -2312,15 +2316,15 @@ theorem wrote_unwritten {program : Program} {s : State} (formed : WellFormed pro
     | removed reaches' _ _ _ clears =>
       cases clears with
       | interrupted inside _ => exact removals_apart (besideU ⟨_, reaches'⟩) (besideV ⟨_, reaches⟩) withdraws withdraws' reaches reaches' (List.suffix_refl _) (above_of_below inside)
-    | marked reaches' _ _ _ at_ =>
+    | marked reaches' _ _ at_ =>
       cases at_
       exact removals_apart (besideU ⟨_, reaches'⟩) (besideV ⟨_, reaches⟩) withdraws withdraws' reaches reaches' (List.suffix_refl _) (List.suffix_refl _)
     | ended _ _ _ _ is => cases is
   | ended removes all places stands is =>
     cases wrote' with
     | gone _ at_ => cases is <;> cases at_
-    | closing works _ closed => exact shutB _ _ works closed
-    | counting works _ counted => exact countB _ _ works counted
+    | closing works closed => exact shutB _ _ works closed
+    | counting works counted => exact countB _ _ works counted
     | unhosted _ at_ => cases is <;> cases at_
     | solely works _ at_ => obtain ⟨_, rfl⟩ := at_; cases is
     | acted _ acted => cases is <;> cases acted
@@ -2330,7 +2334,7 @@ theorem wrote_unwritten {program : Program} {s : State} (formed : WellFormed pro
     | taken _ _ held => cases is <;> cases held
     | removed _ _ _ _ clears => cases is <;> cases clears
     | recorded => cases is
-    | marked _ _ _ _ at_ => cases is <;> cases at_
+    | marked _ _ _ at_ => cases is <;> cases at_
     | ended removes' all' _ _ _ => exact withdraws' _ _ ⟨removes', places, all' _ stands⟩
   | recorded wakes at_ =>
     subst at_
@@ -2338,8 +2342,8 @@ theorem wrote_unwritten {program : Program} {s : State} (formed : WellFormed pro
     | gone ended at_ =>
       obtain rfl := ended.same wakes.stands (Cell.item.inj at_).symm
       exact ended.spends.unwoken handling' footprintR wakes
-    | closing works _ closed => exact shutB _ _ works closed
-    | counting works _ counted => exact countB _ _ works counted
+    | closing works closed => exact shutB _ _ works closed
+    | counting works counted => exact countB _ _ works counted
     | unhosted _ at_ => cases at_
     | solely works _ at_ => obtain ⟨_, same⟩ := at_; cases same
     | acted _ acted => cases acted
@@ -2350,13 +2354,13 @@ theorem wrote_unwritten {program : Program} {s : State} (formed : WellFormed pro
       exact ends_woken ends wakes (clears_around (names := names) formed wakes.stands clears .item) footprintR (beside_clear (besideU ⟨_, reaches⟩) withdraws' reaches)
     | recorded wakes' ids =>
       exact wakes.apart wakes' ids footprintR footprint' solo
-    | marked _ _ _ _ at_ => cases at_
+    | marked _ _ _ at_ => cases at_
     | ended _ _ _ _ is => cases is
   | acted acting acted =>
     cases wrote' with
     | gone _ at_ => subst at_; cases acted
-    | closing works _ closed => exact shutB _ _ works closed
-    | counting works _ counted => exact countB _ _ works counted
+    | closing works closed => exact shutB _ _ works closed
+    | counting works counted => exact countB _ _ works counted
     | unhosted ends at_ => subst at_; exact ends.unacted (fun both => claimed _ ⟨both.2, both.1⟩) (acting.alone formed newU) acting.acts .attached acted
     | solely works _ at_ => obtain ⟨_, rfl⟩ := at_; cases acted
     | own owned' => exact acted_unowned formed (acting.alone formed newU) newV acted owned'
@@ -2370,14 +2374,14 @@ theorem wrote_unwritten {program : Program} {s : State} (formed : WellFormed pro
       obtain ⟨place, places, same⟩ := acting.placed
       exact beside_clear (besideU ⟨_, reaches⟩) withdraws' reaches places (same ▸ clears_acted formed (acting.alone formed newU) clears acted)
     | recorded _ at_ => subst at_; cases acted
-    | marked _ _ _ _ at_ => subst at_; cases acted
+    | marked _ _ _ at_ => subst at_; cases acted
     | ended _ _ _ _ is => cases is <;> cases acted
   | solely works _ at_ =>
     obtain ⟨_, rfl⟩ := at_
     cases wrote' with
     | gone _ at_ => cases at_
-    | closing works _ closed => exact shutB _ _ works closed
-    | counting works _ counted => exact countB _ _ works counted
+    | closing works closed => exact shutB _ _ works closed
+    | counting works counted => exact countB _ _ works counted
     | unhosted _ at_ => cases at_
     | solely works' _ at_ =>
       obtain ⟨_, same⟩ := at_; cases same
@@ -2390,14 +2394,14 @@ theorem wrote_unwritten {program : Program} {s : State} (formed : WellFormed pro
     | removed reaches _ _ _ clears =>
       obtain ⟨place, places, same⟩ := works.placed
       cases clears with | binding _ inside _ => exact beside_clear (besideU ⟨_, reaches⟩) withdraws' reaches places (same ▸ above_of_below inside)
-    | marked _ _ _ _ at_ => cases at_
+    | marked _ _ _ at_ => cases at_
     | ended _ _ _ _ is => cases is
   | unhosted ends at_ =>
     subst at_
     cases wrote' with
     | gone _ at_ => cases at_
-    | closing works _ closed => exact shutB _ _ works closed
-    | counting works _ counted => exact countB _ _ works counted
+    | closing works closed => exact shutB _ _ works closed
+    | counting works counted => exact countB _ _ works counted
     | own owned' => exact ends.unowned formed newV .attached owned'
     | acted acting acted => exact ends.unacted (claimed _) (acting.alone formed newV) acting.acts .attached acted
     | unhosted ends' at_ => cases at_; exact ends.apart handling handling' claimed ends'
@@ -2408,7 +2412,7 @@ theorem wrote_unwritten {program : Program} {s : State} (formed : WellFormed pro
       obtain ⟨place, places, same⟩ := ends.placed
       exact beside_clear (besideU ⟨_, reaches⟩) withdraws' reaches places (same ▸ clears_unhosted formed clears .attached)
     | solely _ _ at_ => obtain ⟨_, same⟩ := at_; cases same
-    | marked _ _ _ _ at_ => cases at_
+    | marked _ _ _ at_ => cases at_
     | ended _ _ _ _ is => cases is
 
 /-- **Effects apart, footprints apart**: for any two units, what the diamond's premise says of their effects keeps every cell
@@ -2419,10 +2423,10 @@ theorem told_apart {program : Program} {s : State} (formed : WellFormed program 
     (unrelated : Unrelated u v) (freshU : s.transitions.contains u = false ∧ u ≠ .ofRoot .seed)
     (freshV : s.transitions.contains v = false ∧ v ≠ .ofRoot .seed) {own other : Effect} (apart : Apart' own other) {names : ElementId → String → Prop} {F G : Footprint}
     (told : Told names program u s own F) (told' : Told names program v s other G)
-    (besideU : (∃ base, Reaches program s other base) → Beside names program u s own F) (besideV : (∃ base, Reaches program s own base) → Beside names program v s other G)
+    (besideU : (∃ base, Reaches program s other base) → Beside names program u s other own F) (besideV : (∃ base, Reaches program s own base) → Beside names program v s own other G)
     (called : (∃ base, Reaches program s own base) → (∃ base, Reaches program s other base) → CalledOnce s)
     (resumed : (∀ used, own.uses used → ¬ other.resumes used.thing) ∧ ∀ used, other.uses used → ¬ own.resumes used.thing)
-    (rested : (BySignal u → ¬ ByIdle v) ∧ (BySignal v → ¬ ByIdle u)) (claimed : ∀ id, ¬ (own.acts id ∧ other.acts id))
+    (claimed : ∀ id, ¬ (own.acts id ∧ other.acts id))
     (solo : ∀ x (place : Place), (own.sole x → other.places place → ¬ Above place.scope x) ∧ (other.sole x → own.places place → ¬ Above place.scope x))
     (vacated : ∀ id x, Vacates names program u s own id x → ∀ place, other.places place → ¬ Above place.scope x)
     (vacated' : ∀ id x, Vacates names program v s other id x → ∀ place, own.places place → ¬ Above place.scope x)
@@ -2436,12 +2440,12 @@ theorem told_apart {program : Program} {s : State} (formed : WellFormed program 
     ⟨fun used uses both => both.elim (apart.handling.1 used uses) (resumed.1 used uses), fun used uses both => both.elim (apart.handling.2 used uses) (resumed.2 used uses)⟩
   refine ⟨fun c writes shared => ⟨fun reads => ?_, fun keyed writes' => ?_⟩, fun c writes shared reads => ?_⟩
   · exact wrote_unread formed idle unrelated freshU freshV (fun cell both => (apart.footprint cell).1 ⟨both.1, .inl both.2⟩) (fun cell both => (apart.footprint cell).2 both) clash.2 clash.1
-      out out' besideV besideU called rested.1 (fun cell both => (apart.footprint cell).1 ⟨both.1, .inr both.2⟩) claimed (fun x place => (solo x place).1) (fun x place => (solo x place).2) vacated vacated' rootedU rootedV shared reads (told.writes c writes) (told'.reads c reads)
+      out out' besideV besideU called (fun cell both => (apart.footprint cell).1 ⟨both.1, .inr both.2⟩) claimed (fun x place => (solo x place).1) (fun x place => (solo x place).2) vacated vacated' rootedU rootedV shared reads (told.writes c writes) (told'.reads c reads)
   · exact wrote_unwritten formed idle unrelated freshU freshV (fun cell both => (apart.footprint cell).1 ⟨both.1, .inr both.2⟩) (fun cell both => (apart.footprint cell).2 both)
       (fun cell both => (apart.footprint cell).1 ⟨both.1, .inl both.2⟩) clash.2 clash.1 out out' besideV besideU called
       claimed (fun x place => (solo x place).1) (fun x place => (solo x place).2) vacated vacated' rootedU rootedV shared keyed (told.writes c writes) (told'.writes c writes')
   · exact wrote_unread formed idle back freshV freshU (fun cell both => (apart.footprint cell).2 both) (fun cell both => (apart.footprint cell).1 ⟨both.1, .inl both.2⟩) clash.1 clash.2 out' out besideU besideV
-      (fun a b => called b a) rested.2 (fun cell both => (apart.footprint cell).1 ⟨both.2, .inr both.1⟩) (fun id both => claimed id ⟨both.2, both.1⟩)
+      (fun a b => called b a) (fun cell both => (apart.footprint cell).1 ⟨both.2, .inr both.1⟩) (fun id both => claimed id ⟨both.2, both.1⟩)
       (fun x place => (solo x place).2) (fun x place => (solo x place).1) vacated' vacated rootedV rootedU shared reads (told'.writes c writes) (told.reads c reads)
 
 end Kernel.Proofs.Concurrency.Equal
