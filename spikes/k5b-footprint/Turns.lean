@@ -153,7 +153,7 @@ theorem stem_apart (wired : Wired ctx) (asked : K5bDue.Asked ctx.program) (whole
   | pass o flows type_ =>
     rcases stems with ⟨_, _, _, rfl⟩ | ⟨_, _, _, _, _, _, _, rfl⟩ | ⟨_, _, _, _, _, _, _, rfl⟩
     all_goals exact sep_idle apart.sep rfl (fun x ⟨_, no, _⟩ => nomatch no) kept nofun
-  | cancel | bare | begin | job | enter | nest => exact stems.elim
+  | cancel | bare | begin | job | enter | nest | dial => exact stems.elim
 
 /-- **What a token that begins a Sub-Process queues there lies apart from the rest**: whatever works in the scope occurrence it entered and owns
 nothing yet. The start Event's begin, which it queues, is no kind here, so `Stems` names none. -/
@@ -162,6 +162,15 @@ theorem nest_apart (wired : Wired ctx) (whole : Whole ctx s) (wholeT : Whole ctx
     (ran : (Kind.nest flow scope source sub header payload start type_).next.run ctx v s = .ok t) (stands : c.own.home ∈ s.scopeMap) {ends : Bool} : Sep t ⟨scope.child sub (.fresh v 2), none, ends⟩ c.own := by
   have formed := whole.mixed.placed.1
   have new : scope.child sub (.fresh v 2) ∉ s.scopeMap := fun stood => K5bPlain.unentered formed ((Kind.NestKnown.start_ a).untabled a.unseeded) stood ⟨_, _, _, rfl, ⟨2, rfl⟩⟩
+  exact sep_new formed apart.sep (.inr ⟨new, ScopeOccurrenceId.parent?_child ..⟩) stands (fun x ⟨_, no, _⟩ => nomatch no) (region_kept wired other a apart.sep.symm wholeT.mixed.placed.1 ran other.record) nofun
+
+/-- **What a token that begins a Call queues there lies apart from the rest**: whatever works in the scope occurrence it entered and owns
+nothing yet. The start Event's begin, which it queues, is no kind here, so `Stems` names none. -/
+theorem dial_apart (wired : Wired ctx) (whole : Whole ctx s) (wholeT : Whole ctx t) {flow : FlowId} {scope : ScopeOccurrenceId} {source : Option FlowSource} {task : ElementId} {header : Header} {payload : ActivityPayload} {work : CallWork} {called : K5bCalls.Calling} {type_ : String} {c : Kind}
+    (a : (Kind.dial flow scope source task header payload work called type_).Known ctx v s) (other : c.Known ctx w s) (apart : Apart s (v, .dial flow scope source task header payload work called type_) (w, c))
+    (ran : (Kind.dial flow scope source task header payload work called type_).next.run ctx v s = .ok t) (stands : c.own.home ∈ s.scopeMap) {ends : Bool} : Sep t ⟨scope.child task (.fresh v 2), none, ends⟩ c.own := by
+  have formed := whole.mixed.placed.1
+  have new : scope.child task (.fresh v 2) ∉ s.scopeMap := fun stood => K5bPlain.unentered formed ((Kind.DialKnown.start_ a).untabled a.unseeded) stood ⟨_, _, _, rfl, ⟨2, rfl⟩⟩
   exact sep_new formed apart.sep (.inr ⟨new, ScopeOccurrenceId.parent?_child ..⟩) stands (fun x ⟨_, no, _⟩ => nomatch no) (region_kept wired other a apart.sep.symm wholeT.mixed.placed.1 ran other.record) nofun
 
 /-- An insertion's new entries are the inserted. -/

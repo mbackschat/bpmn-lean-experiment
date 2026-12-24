@@ -1,7 +1,10 @@
 module
 
 public import Survive
+public import Bound
 import all Survive
+import all Needs
+import all Bound
 import all Kinds
 import all Tells
 import all Grid
@@ -32,12 +35,36 @@ variable {ctx : Ctx} {s t u : State} {v w : UnitKey}
 /-- What holds of the whole state, whatever is pending. -/
 structure Whole (ctx : Ctx) (s : State) : Prop where
   mixed : Mixed ctx s
-  called : CalledOnce s
+  calls : Proofs.Former.CallsFormed ctx.program s
+  references : Laws.IL.ReferencesPlaced ctx.program
+  /-- A process's authored identifiers name one element each. -/
+  apart : Proofs.Former.PublicIdsApart ctx.program
   bound : VarsBound s
+
+theorem Whole.called (whole : Whole ctx s) : CalledOnce s := calledOnce_of whole.mixed.placed.1 whole.calls (whole.mixed.placed.2 whole.references).placed whole.apart
+
+theorem unreported_calls (formed : Proofs.Former.Formed ctx.program s) : Proofs.Former.CallsFormed ctx.program { s with reporting := [] } :=
+  ((Proofs.Former.formed_phases Proofs.Step.phases).toClosurePhases.unreport _ _ formed).2
+
+/-- One unit keeps the lane of called instances. -/
+theorem Kind.Known.calls (mixed : Mixed ctx s) (calls : Proofs.Former.CallsFormed ctx.program s) {k : Kind} (known : k.Known ctx v s) (ran : k.next.run ctx v s = .ok t) : Proofs.Former.CallsFormed ctx.program t := by
+  have queued := known.site.queued
+  cases work : k.next with
+  | signal next =>
+    rw [work] at queued ran
+    obtain ⟨raw, step, rfl⟩ := act_steps queued ran
+    exact unreported_calls (calls_mixed ⟨mixed.placed.1, calls⟩ mixed.between (.fired step))
+  | token flow scope source =>
+    rw [work] at queued ran
+    unfold Work.run tokenUnit at ran
+    dsimp only at ran
+    cases moved : moveToken Registry.hooks ctx v (.flow flow scope source) (s.takeToken v) with
+    | error e => rw [moved] at ran; cases ran
+    | ok a => rw [moved] at ran; cases ran; exact unreported_calls (calls_mixed ⟨mixed.placed.1, calls⟩ mixed.between (.token queued moved))
 
 theorem Whole.next (wired : Wired ctx) (asked : K5bDue.Asked ctx.program) (whole : Whole ctx s) {k : Kind} (known : k.Known ctx v s) (ran : k.next.run ctx v s = .ok t) : Whole ctx t :=
   have adds := known.adds wired ran
-  ⟨known.mixed wired asked whole.mixed ran, adds.called whole.called, adds.bound whole.bound⟩
+  ⟨known.mixed wired asked whole.mixed ran, known.calls whole.mixed whole.calls ran, whole.references, whole.apart, adds.bound whole.bound⟩
 
 theorem Kind.Known.rested (wired : Wired ctx) (asked : K5bDue.Asked ctx.program) (whole : Whole ctx s) {k : Kind} (known : k.Known ctx v s) (ran : k.next.run ctx v s = .ok t) : Rested ctx.program t :=
   have adds := known.adds wired ran
@@ -102,6 +129,7 @@ theorem Kind.Known.record {k : Kind} (known : k.Known ctx v s) : ∀ id, k.own.a
   | enter => rintro _ ⟨⟩
   | guard => rintro _ ⟨⟩
   | nest => rintro _ ⟨⟩
+  | dial => rintro _ ⟨⟩
 
 /-- **A unit that runs keeps it for the rest**, whichever of them it is. -/
 theorem Pending.next (wired : Wired ctx) (asked : K5bDue.Asked ctx.program) {before after : List Job} {job : Job} (pending : Pending ctx (before ++ job :: after) s) (ran : job.2.next.run ctx job.1 s = .ok t) :
