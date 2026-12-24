@@ -33,7 +33,7 @@ open K5bAccuracy (Wired)
 
 local instance : K5bAccuracy.Waits := .all
 
-variable {ctx : Ctx} {s t : State} {body : OccurrenceId} {x y : ScopeOccurrenceId} {loop : MultiInstance} {index : Nat} {record : MultiInstanceRecord} {kept : List (String × Value)}
+variable {ctx : Ctx} {s t : State} {body : OccurrenceId} {x y : ScopeOccurrenceId} {loop : MultiInstance} {index : Nat} {record : MultiInstanceRecord} {kept : List (String × Value)} {strings : Bool} {element : ElementId} {output : Option Value}
 
 /-! ## Maps -/
 
