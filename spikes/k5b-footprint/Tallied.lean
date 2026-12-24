@@ -440,16 +440,63 @@ theorem Tallying.filled {r : MultiInstanceRecord} {key : OccurrenceKey} (at_ : T
   rw [recordEnd_eq]
   exact ⟨⟨left.signals, left.tokens, left.intents, left.unwritten⟩, issues⟩
 
-/-- **The whole unit runs in its cells.** -/
-theorem tally_held (wired : Wired ctx) (counted : Counted ctx o loop body header payload type_) (around : Above y o.scope) (at_ : Tallying ctx v y entry o body loop index record s s) :
-    Runs (Tallying ctx v y entry o body loop index record s) (lift (tally ctx v y entry)) (tallyCells ctx v y o body s) s := by
-  let after := (Ending.completed none).on index record
-  let G := tallyCells ctx v y o body s
-  let Mid : (State → State) → State → Prop := fun f w => ∃ u, Tallying ctx v y entry o body loop index record s u ∧ w = f u
-  have mids : ∀ (f g : State → State) (w t : State) (a : Unit), Mid f w → (∀ c, G.reads c → c.Agree (f s) w) → (.ok (g w, ()) : Except Failure (State × Unit)) = .ok (t, a) → Mid (fun u => g (f u)) t := fun f g w t a held _ ran => by
-    obtain ⟨u, tallying, rfl⟩ := held; cases ran; exact ⟨u, tallying, rfl⟩
-  have none_ : ∀ {γ : Type} (f : State → State) (e : Failure), (.ok (f s, ()) : Except Failure (State × Unit)) ≠ .error e := fun _ _ no => by cases no
-  have keyed := runs_answer (Holds := Tallying ctx v y entry o body loop index record s) (t := s) (tally_covers (ctx := ctx) (v := v) (y := y) (o := o) (body := body) (s := s)) (q := fun u => (begins v u).keyOf o) fun u _ agree => by
+/-- A state the unit passes through: a function of one it starts from. -/
+def Midst (Holds : State → Prop) (f : State → State) (w : State) : Prop := ∃ u, Holds u ∧ w = f u
+
+theorem Midst.self {Holds : State → Prop} (at_ : Holds s) (f : State → State) : Midst Holds f (f s) := ⟨s, at_, rfl⟩
+
+theorem Midst.step {Holds : State → Prop} {f : State → State} (g : State → State) {w t : State} {a : Unit} (held : Midst Holds f w) (ran : (.ok (g w, ()) : Except Failure (State × Unit)) = .ok (t, a)) : Midst Holds (fun u => g (f u)) t := by
+  obtain ⟨u, holds, rfl⟩ := held; cases ran; exact ⟨u, holds, rfl⟩
+
+/-- The unit's end: the instance's key is recorded and the draft closed. -/
+abbrev tallyEnd (v : UnitKey) (y : ScopeOccurrenceId) (entry : ScopeOccurrence) (key : OccurrenceKey) : State → Except Failure (State × Unit) :=
+  andThen (fun u => .ok (u.recordEnd key .completed, ())) fun _ u => .ok (closing v (.idle y) entry.element y u, ())
+
+/-- Before it, the loop's record is written. -/
+abbrev tallyPut (v : UnitKey) (y : ScopeOccurrenceId) (entry : ScopeOccurrence) (body : OccurrenceId) (after : MultiInstanceRecord) (key : OccurrenceKey) : State → Except Failure (State × Unit) :=
+  andThen (fun u => .ok (put body after (some ()) u, ())) fun _ => tallyEnd v y entry key
+
+/-- Before that, the instance's own scope occurrence is left. -/
+abbrev tallyLeave (ctx : Ctx) (v : UnitKey) (y : ScopeOccurrenceId) (entry : ScopeOccurrence) (o : Occurrence) (body : OccurrenceId) (after : MultiInstanceRecord) (key : OccurrenceKey) : State → Except Failure (State × Unit) :=
+  andThen (fun u => .ok (u.leaveScope ctx.positionLe o.scope, ())) fun _ => tallyPut v y entry body after key
+
+theorem tallyEnd_runs (at_ : Tallying ctx v y entry o body loop index record s s) (key : OccurrenceKey) : Runs (Midst (Tallying ctx v y entry o body loop index record s) (fun u => put body ((Ending.completed none).on index record) (some ()) ((leftFor ctx v y o u).leaveScope ctx.positionLe o.scope))) (tallyEnd v y entry key) (tallyCells ctx v y o body s) ((fun u => put body ((Ending.completed none).on index record) (some ()) ((leftFor ctx v y o u).leaveScope ctx.positionLe o.scope)) s) := by
+  refine Runs.next (Then := fun w => Filled [] [] w ∧ w.issuing = v) tally_covers (running_runs (fun u u' agree => ?_) (fun u c other => by rw [recordEnd_eq]; cases c <;> first | rfl | exact absurd rfl other) _) (.self at_ (fun u => put body ((Ending.completed none).on index record) (some ()) ((leftFor ctx v y o u).leaveScope ctx.positionLe o.scope))) (fun t _ ran => ?_) fun u t a held _ ran => ?_
+  · simp only [Cell.Agree, runningOf, recordEnd_eq, Prod.mk.injEq] at agree ⊢; simp only [agree, and_self]
+  · cases ran; exact closing_runs at_.filled.1 at_.filled.2
+  · obtain ⟨u, held, rfl⟩ := held; cases ran; exact held.filled
+
+theorem tallyPut_runs (at_ : Tallying ctx v y entry o body loop index record s s) (key : OccurrenceKey) : Runs (Midst (Tallying ctx v y entry o body loop index record s) (fun u => (leftFor ctx v y o u).leaveScope ctx.positionLe o.scope)) (tallyPut v y entry body ((Ending.completed none).on index record) key) (tallyCells ctx v y o body s) ((fun u => (leftFor ctx v y o u).leaveScope ctx.positionLe o.scope) s) := by
+  refine Runs.next (Then := Midst (Tallying ctx v y entry o body loop index record s) (fun u => put body ((Ending.completed none).on index record) (some ()) ((leftFor ctx v y o u).leaveScope ctx.positionLe o.scope))) tally_covers (putting_runs _ _) (.self at_ (fun u => (leftFor ctx v y o u).leaveScope ctx.positionLe o.scope)) (fun t _ ran => ?_) fun u t a held _ ran => held.step (put body ((Ending.completed none).on index record) (some ())) ran
+  cases ran; exact tallyEnd_runs at_ key
+
+theorem tallyLeave_runs (at_ : Tallying ctx v y entry o body loop index record s s) (key : OccurrenceKey) : Runs (Midst (Tallying ctx v y entry o body loop index record s) (leftFor ctx v y o)) (tallyLeave ctx v y entry o body ((Ending.completed none).on index record) key) (tallyCells ctx v y o body s) (leftFor ctx v y o s) := by
+  have leaves := Runs.mk (leaveScope_local (le := ctx.positionLe) at_.two (F := tallyCells ctx v y o body s) tally_covers (fun _ read => .inr (.inr (.inr (.inl read)))) fun _ written => .inr (.inr (.inr (.inl written)))) (fun _ _ _ _ failed => by cases failed)
+  refine Runs.next (Then := Midst (Tallying ctx v y entry o body loop index record s) (fun u => (leftFor ctx v y o u).leaveScope ctx.positionLe o.scope)) tally_covers (leaves.on (.self at_ (leftFor ctx v y o)) (fun _ ⟨_, held, same⟩ => same ▸ held.two) fun _ _ => rfl) (.self at_ (leftFor ctx v y o)) (fun t _ ran => ?_) fun u t a held _ ran => held.step (·.leaveScope ctx.positionLe o.scope) ran
+  cases ran; exact tallyPut_runs at_ key
+
+theorem tallyOffer_runs (at_ : Tallying ctx v y entry o body loop index record s s) (key : OccurrenceKey) : Runs (Midst (Tallying ctx v y entry o body loop index record s) (fun u => (first o v u).leaveScope ctx.positionLe y)) (andThen (fun u => .ok ({ u with draft := { u.draft with offered := 0 } }, ())) fun _ => tallyLeave ctx v y entry o body ((Ending.completed none).on index record) key)
+    (tallyCells ctx v y o body s) ((fun u => (first o v u).leaveScope ctx.positionLe y) s) := by
+  refine Runs.next (Then := Midst (Tallying ctx v y entry o body loop index record s) (leftFor ctx v y o)) tally_covers (running_runs (fun u u' agree => ?_) (fun u c other => by cases c <;> first | rfl | exact absurd rfl other) _) (.self at_ (fun u => (first o v u).leaveScope ctx.positionLe y)) (fun t _ ran => ?_) fun u t a held _ ran =>
+    held.step (fun u => { u with draft := { u.draft with offered := 0 } }) ran
+  · simp only [Cell.Agree, runningOf, Prod.mk.injEq] at agree ⊢; simp only [agree, and_self]
+  · cases ran; exact tallyLeave_runs at_ key
+
+theorem tallyInner_runs (at_ : Tallying ctx v y entry o body loop index record s s) (key : OccurrenceKey) : Runs (Midst (Tallying ctx v y entry o body loop index record s) (first o v)) (andThen (fun u => .ok (u.leaveScope ctx.positionLe y, ())) fun _ => andThen (fun u => .ok ({ u with draft := { u.draft with offered := 0 } }, ())) fun _ =>
+    tallyLeave ctx v y entry o body ((Ending.completed none).on index record) key) (tallyCells ctx v y o body s) (first o v s) := by
+  have leaves := Runs.mk (leaveScope_local (le := ctx.positionLe) at_.one (F := tallyCells ctx v y o body s) tally_covers (fun _ read => .inr (.inr (.inl read))) fun _ written => .inr (.inr (.inl written))) (fun _ _ _ _ failed => by cases failed)
+  refine Runs.next (Then := Midst (Tallying ctx v y entry o body loop index record s) (fun u => (first o v u).leaveScope ctx.positionLe y)) tally_covers (leaves.on (.self at_ (first o v)) (fun _ ⟨_, held, same⟩ => same ▸ held.one) fun _ _ => rfl) (.self at_ (first o v)) (fun t _ ran => ?_) fun u t a held _ ran => held.step (·.leaveScope ctx.positionLe y) ran
+  cases ran; exact tallyOffer_runs at_ key
+
+theorem tallyRecord_runs (around : Above y o.scope) (at_ : Tallying ctx v y entry o body loop index record s s) (key : OccurrenceKey) : Runs (Midst (Tallying ctx v y entry o body loop index record s) (begins v)) (andThen (fun u => .ok (u.withoutRecord o.id, ())) fun _ => andThen (fun u => .ok (u.leaveScope ctx.positionLe y, ())) fun _ =>
+    andThen (fun u => .ok ({ u with draft := { u.draft with offered := 0 } }, ())) fun _ => tallyLeave ctx v y entry o body ((Ending.completed none).on index record) key) (tallyCells ctx v y o body s) (begins v s) := by
+  have forgets := (without_runs (s := begins v s) (t := begins v s) around at_.idles.record rfl rfl).widen (G := tallyCells ctx v y o body s) (fun _ read => .inr (.inl read)) (fun _ written => .inr (.inl written)) tally_covers
+  refine Runs.next (Then := Midst (Tallying ctx v y entry o body loop index record s) (first o v)) tally_covers (forgets.on (.self at_ (begins v)) (fun _ ⟨_, held, same⟩ => same ▸ held.idles.record) fun _ _ => rfl) (.self at_ (begins v)) (fun t _ ran => ?_) fun u t a held _ ran => held.step (·.withoutRecord o.id) ran
+  cases ran; exact tallyInner_runs at_ key
+
+/-- The key the unit records is told by its cells. -/
+theorem tallyKey_runs (around : Above y o.scope) : Runs (Tallying ctx v y entry o body loop index record s) (fun u => .ok (u, (begins v u).keyOf o)) (tallyCells ctx v y o body s) s :=
+  runs_answer (tally_covers (ctx := ctx) (v := v) (y := y) (o := o) (body := body) (s := s)) (q := fun u => (begins v u).keyOf o) fun u _ agree => by
     have := K5bCancels.named_same (id := o.id) (x := y) (o := o) (s := begins v s) (t := begins v s) (u := begins v u) around fun c read => by
       by_cases run : c = .running
       · subst run
@@ -458,36 +505,17 @@ theorem tally_held (wired : Wired ctx) (counted : Counted ctx o loop body header
         exact ⟨trivial, trivial, this.2.2⟩
       · have := agree c (.inr (.inl read)); cases c <;> first | exact this | exact absurd rfl run
     simpa [keyOf_eq] using this
-  refine (Runs.next (Then := Tallying ctx v y entry o body loop index record s) (g := fun key => andThen (fun u => .ok (begins v u, ())) fun _ => andThen (fun u => .ok (u.withoutRecord o.id, ())) fun _ =>
-    andThen (fun u => .ok (u.leaveScope ctx.positionLe y, ())) fun _ => andThen (fun u => .ok ({ u with draft := { u.draft with offered := 0 } }, ())) fun _ =>
-    andThen (fun u => .ok (u.leaveScope ctx.positionLe o.scope, ())) fun _ => andThen (fun u => .ok (put body after (some ()) u, ())) fun _ =>
-    andThen (fun u => .ok (u.recordEnd key .completed, ())) fun _ u => .ok (closing v (.idle y) entry.element y u, ()))
-    tally_covers keyed at_ (fun t key ran => ?_) fun u t _ held _ ran => by cases ran; exact held).on at_ (fun _ held => held) fun u held => ?_
+
+/-- **The whole unit runs in its cells.** -/
+theorem tally_held (wired : Wired ctx) (counted : Counted ctx o loop body header payload type_) (around : Above y o.scope) (at_ : Tallying ctx v y entry o body loop index record s s) :
+    Runs (Tallying ctx v y entry o body loop index record s) (lift (tally ctx v y entry)) (tallyCells ctx v y o body s) s := by
+  refine (Runs.next (Then := (Tallying ctx v y entry o body loop index record s)) (g := fun key => andThen (fun u => .ok (begins v u, ())) fun _ => andThen (fun u => .ok (u.withoutRecord o.id, ())) fun _ =>
+    andThen (fun u => .ok (u.leaveScope ctx.positionLe y, ())) fun _ => andThen (fun u => .ok ({ u with draft := { u.draft with offered := 0 } }, ())) fun _ => tallyLeave ctx v y entry o body ((Ending.completed none).on index record) key)
+    tally_covers (tallyKey_runs around) at_ (fun t key ran => ?_) fun u t _ held _ ran => by cases ran; exact held).on at_ (fun _ held => held) fun u held => ?_
   · cases ran
-    have self : ∀ f : State → State, Mid f (f s) := fun f => ⟨s, at_, rfl⟩
-    refine Runs.next (Then := Mid (begins v)) tally_covers (running_runs (fun u u' agree => ?_) (fun u c other => by cases c <;> first | rfl | exact absurd rfl other) s) at_ (fun t _ ran => ?_) fun u t _ held _ ran => by cases ran; exact ⟨u, held, rfl⟩
+    refine Runs.next (Then := Midst (Tallying ctx v y entry o body loop index record s) (begins v)) tally_covers (running_runs (fun u u' agree => ?_) (fun u c other => by cases c <;> first | rfl | exact absurd rfl other) s) at_ (fun t _ ran => ?_) fun u t _ held _ ran => by cases ran; exact ⟨u, held, rfl⟩
     · simp only [Cell.Agree, runningOf, Prod.mk.injEq] at agree ⊢; exact ⟨trivial, trivial, agree.2.2⟩
-    cases ran
-    refine Runs.next (Then := Mid (first o v)) tally_covers (((without_runs (s := begins v s) (t := begins v s) around at_.idles.record rfl rfl).widen (G := G) (fun _ read => .inr (.inl read)) (fun _ written => .inr (.inl written)) tally_covers).on ((self (begins v))) (fun _ ⟨_, held, same⟩ => same ▸ held.idles.record) fun _ _ => rfl)
-      (self (begins v)) (fun t _ ran => ?_) fun u t a held agree ran => mids (begins v) (·.withoutRecord o.id) u t a held agree ran
-    cases ran
-    refine Runs.next (Then := Mid fun u => (first o v u).leaveScope ctx.positionLe y) tally_covers ((Runs.mk (leaveScope_local at_.one tally_covers (fun _ read => .inr (.inr (.inl read))) fun _ written => .inr (.inr (.inl written))) (fun _ _ _ _ failed => by cases failed)).on (self (first o v)) (fun _ ⟨_, held, same⟩ => same ▸ held.one) fun _ _ => rfl)
-      (self (first o v)) (fun t _ ran => ?_) fun u t a held agree ran => mids (first o v) (·.leaveScope ctx.positionLe y) u t a held agree ran
-    cases ran
-    refine Runs.next (Then := Mid (leftFor ctx v y o)) tally_covers (running_runs (fun u u' agree => ?_) (fun u c other => by cases c <;> first | rfl | exact absurd rfl other) _) (self fun u => (first o v u).leaveScope ctx.positionLe y) (fun t _ ran => ?_) fun u t a held agree ran =>
-      mids (fun u => (first o v u).leaveScope ctx.positionLe y) (fun u => { u with draft := { u.draft with offered := 0 } }) u t a held agree ran
-    · simp only [Cell.Agree, runningOf, Prod.mk.injEq] at agree ⊢; simp only [agree, and_self]
-    cases ran
-    refine Runs.next (Then := Mid fun u => (leftFor ctx v y o u).leaveScope ctx.positionLe o.scope) tally_covers ((Runs.mk (leaveScope_local at_.two tally_covers (fun _ read => .inr (.inr (.inr (.inl read)))) fun _ written => .inr (.inr (.inr (.inl written)))) (fun _ _ _ _ failed => by cases failed)).on (self (leftFor ctx v y o)) (fun _ ⟨_, held, same⟩ => same ▸ held.two) fun _ _ => rfl)
-      (self (leftFor ctx v y o)) (fun t _ ran => ?_) fun u t a held agree ran => mids (leftFor ctx v y o) (·.leaveScope ctx.positionLe o.scope) u t a held agree ran
-    cases ran
-    refine Runs.next (Then := Mid fun u => put body after (some ()) ((leftFor ctx v y o u).leaveScope ctx.positionLe o.scope)) tally_covers (putting_runs after _) (self fun u => (leftFor ctx v y o u).leaveScope ctx.positionLe o.scope) (fun t _ ran => ?_) fun u t a held agree ran =>
-      mids (fun u => (leftFor ctx v y o u).leaveScope ctx.positionLe o.scope) (put body after (some ())) u t a held agree ran
-    cases ran
-    refine Runs.next (Then := fun w => Filled [] [] w ∧ w.issuing = v) tally_covers (running_runs (fun u u' agree => ?_) (fun u c other => by rw [recordEnd_eq]; cases c <;> first | rfl | exact absurd rfl other) _) (self fun u => put body after (some ()) ((leftFor ctx v y o u).leaveScope ctx.positionLe o.scope)) (fun t _ ran => ?_) fun u t a held _ ran => ?_
-    · simp only [Cell.Agree, runningOf, recordEnd_eq, Prod.mk.injEq] at agree ⊢; simp only [agree, and_self]
-    · cases ran; exact closing_runs at_.filled.1 at_.filled.2
-    · obtain ⟨u, held, rfl⟩ := held; cases ran; exact held.filled
+    · cases ran; exact tallyRecord_runs around at_ _
   · unfold lift
     rw [tally_eq wired counted held.idles held.fits.counting held.stands held.fits.outside]
     rfl

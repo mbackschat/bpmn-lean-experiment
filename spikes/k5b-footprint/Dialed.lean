@@ -180,6 +180,9 @@ theorem call_begins (wired : Wired ctx) (plain : PlainCall ctx task header paylo
 /-- The place it enters. -/
 abbrev line (task : ElementId) (v : UnitKey) (scope : ScopeOccurrenceId) : ScopeOccurrenceId := scope.child task (.fresh v 2)
 
+theorem entering_compact {w : State} (compact : Compact w) (program : Program) (host : Occurrence) (called : Calling) : Compact ((K5bCalls.entering program host called w).1) := by
+  unfold K5bCalls.entering; rw [enterCalled_eq]; compacts compact
+
 /-- **What stands once the called instance is entered.** -/
 theorem dials_shape (bare : called.variables = []) (unseeded : v ≠ .ofRoot .seed) (start_ : ArriveStart ctx v flow scope source s) :
     let host := begunTask v flow task scope
@@ -206,7 +209,7 @@ theorem dials_shape (bare : called.variables = []) (unseeded : v ≠ .ofRoot .se
   unfold dials
   rw [entering_id]
   generalize (openedTask v flow task scope type_ s).1 = w at *
-  have grown : Compact ((K5bCalls.entering ctx.program host called w).1) := by unfold K5bCalls.entering; rw [enterCalled_eq]; compacts compact
+  have grown : Compact ((K5bCalls.entering ctx.program host called w).1) := entering_compact compact _ _ _
   unfold K5bCalls.entering at grown ⊢
   rw [enterCalled_eq] at grown ⊢
   simp only [State.signal, issuing, next, bare] at grown ⊢

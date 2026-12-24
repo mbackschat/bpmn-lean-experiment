@@ -311,21 +311,27 @@ theorem Among.right (wired : Wired ctx) (asked : K5bDue.Asked ctx.program) (fixe
   exact ⟨start.site, ⟨start.held, ending.keyed, shrunk.seized mixed'.placed.1 ⟨_, start.held.record⟩ (by rw [fewer.scopes]; exact ending.seized.stands) ending.seized, shrunk.interior removal.site.rest.formed mixed'.placed.1 ending.interior⟩,
     by rw [tokens]; exact removal.untokened, done⟩
 
-/-- **The batch a fired boundary queues exchanges with a firing elsewhere**, the region it removes and the tokens it queues included. -/
-theorem fired_batch_meets (wired : Wired ctx) (asked : K5bDue.Asked ctx.program) (fixed : Fixed ctx v id x v' b type_ w item fired host) {xs : List Act}
-    (at_ : Among ctx v id x o v' b flows w item fired host xs [(w, .fire item.id fired)] s) {m : State} (first : K5bExchange.Path (signals ctx) s xs t) (second : K5bExchange.Path (signals ctx) t [(w, .fire item.id fired)] m) :
-    ∃ n, K5bExchange.Path (signals ctx) s [(w, .fire item.id fired)] n ∧ K5bExchange.Path (signals ctx) n xs m := by
-  refine K5bExchange.grid (At := Among ctx v id x o v' b flows w item fired host) (fun at_ ran => at_.left wired asked fixed ran) (fun at_ ran => at_.right wired asked fixed ran) (fun {as a bs y c} at_ {p q} ran ran' => ?_) at_ first second
+/-- One of the batch's units against the firing. -/
+theorem Among.meets (wired : Wired ctx) (asked : K5bDue.Asked ctx.program) (fixed : Fixed ctx v id x v' b type_ w item fired host) {a y : Act} {as bs : List Act}
+    (at_ : Among ctx v id x o v' b flows w item fired host (a :: as) (y :: bs) s) {p q : State} (ran : act ctx a.1 a.2 s = .ok p) (ran' : act ctx y.1 y.2 p = .ok q) :
+    ∃ n, act ctx y.1 y.2 s = .ok n ∧ act ctx a.1 a.2 n = .ok q := by
   obtain ⟨shape, ready⟩ := at_.firing.resolve_left nofun
   cases shape
   rcases at_.batch with ⟨shape, removal, _⟩ | ⟨shape, completion⟩ | no
   · cases shape
-    obtain ⟨n, one, two, _⟩ := removal_meets wired asked at_.mixed (removal.offered fixed ready) (ran_iff.mp ran) (ran_iff.mp ran')
-    exact ⟨n, ran_iff.mpr one, ran_iff.mpr two⟩
+    obtain ⟨n, one, two, _⟩ := removal_meets wired asked at_.mixed (removal.offered fixed ready) ran ran'
+    exact ⟨n, one, two⟩
   · cases shape
-    obtain ⟨n, one, two, _⟩ := (pass_meets wired asked fixed.passer at_.mixed (completion.beside fixed ready)).1 p (ran_iff.mp ran) (ran_iff.mp ran')
-    exact ⟨n, ran_iff.mpr one, ran_iff.mpr two⟩
+    have beside := completion.beside fixed ready
+    have both := (pass_meets (y := q) wired asked fixed.passer at_.mixed beside).1 p
+    obtain ⟨n, one, two, _⟩ := both ran ran'
+    exact ⟨n, one, two⟩
   · cases no
 
+/-- **The batch a fired boundary queues exchanges with a firing elsewhere**, the region it removes and the tokens it queues included. -/
+theorem fired_batch_meets (wired : Wired ctx) (asked : K5bDue.Asked ctx.program) (fixed : Fixed ctx v id x v' b type_ w item fired host) {xs : List Act}
+    (at_ : Among ctx v id x o v' b flows w item fired host xs [(w, .fire item.id fired)] s) {m : State} (first : K5bExchange.Path (signals ctx) s xs t) (second : K5bExchange.Path (signals ctx) t [(w, .fire item.id fired)] m) :
+    ∃ n, K5bExchange.Path (signals ctx) s [(w, .fire item.id fired)] n ∧ K5bExchange.Path (signals ctx) n xs m := by
+  exact K5bExchange.grid (At := Among ctx v id x o v' b flows w item fired host) (fun at_ ran => at_.left wired asked fixed ran) (fun at_ ran => at_.right wired asked fixed ran) (fun {_ _ _ _ _} at_ {_ _} ran ran' => (at_.meets wired asked fixed (ran_iff.mp ran) (ran_iff.mp ran')).imp fun _ both => ⟨ran_iff.mpr both.1, ran_iff.mpr both.2⟩) at_ first second
 
 end K5bBatches

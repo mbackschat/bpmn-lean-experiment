@@ -92,6 +92,47 @@ def Unconditional (ctx : Ctx) (s : State) : Prop :=
 /-- A host that has boundaries: an Activity or a Sub-Process. -/
 def Enveloped (ctx : Ctx) (host : OccurrenceId) : Prop := ((ctx.program.element? host.element).bind (·.envelope?)).isSome = true
 
+/-- **An open item of a begun occurrence is its wait**, and hangs on nothing. -/
+theorem waits_of (formed : WellFormed ctx.program s) (unique : ∀ element ∈ ctx.program.elements, ctx.program.element? element.header.id = some element) {o : Occurrence} (record : s.occurrenceMap[host]? = some o)
+    (begun : o.begun = true) {key : ItemKey} {other : OpenItem} (found : s.openItems[key]? = some other) (at_ : other.id.occurrence = host) : other.site = .wait ∧ other.attachedTo = none ∧ o.element = other.element := by
+  have listed : other ∈ itemList s.openItems := mem_itemList.mpr ⟨_, found⟩
+  obtain ⟨p, there, named, element, _⟩ := formed.owned.itemOccurrences other listed
+  have same : p = o := by have := occurrence_at formed there; rw [named, at_, record] at this; exact (Option.some.inj this).symm
+  subst same
+  have free : other.attachedTo = none := by
+    cases hangs : other.attachedTo with
+    | none => rfl
+    | some h => have := formed.attachedReserved other listed (by rw [hangs]; rfl) p there named; rw [begun] at this; cases this
+  obtain ⟨_, jobs, _, fits⟩ := formed.sited other listed
+  have waits : other.site = .wait := by
+    unfold OpenItem.attachedTo at free
+    cases site : other.site with
+    | wait => rfl
+    | start =>
+      rw [site] at fits
+      obtain ⟨_, declares⟩ := fits
+      have started : ((ctx.program.element? other.element).bind (·.start?)).isSome = true := by
+        obtain ⟨start, member, same, parent⟩ := declares
+        rw [← same, unique start member]
+        cases begins : start.start? with
+        | none => rw [begins] at parent; cases parent
+        | some _ => simp [begins]
+      have := (formed.typed other listed started).1 p there named
+      rw [begun] at this; cases this
+    | job =>
+      rw [site] at fits
+      obtain ⟨job, kind, _⟩ := fits
+      have := (jobs job (by rw [kind]; unfold OpenKind.view; dsimp only; split <;> rfl) p there named).1; rw [begun] at this; cases this
+    | staged =>
+      rw [site] at fits
+      obtain ⟨job, kind, _⟩ := fits
+      have := (jobs job (by rw [kind]; unfold OpenKind.view; dsimp only; split <;> rfl) p there named).1; rw [begun] at this; cases this
+    | boundary h => rw [site] at free; cases free
+    | arm h => rw [site] at free; cases free
+    | timeout a b => rw [site] at free; cases free
+    | delivery a => rw [site] at free; cases free
+  exact ⟨waits, free, element⟩
+
 /-- **A begun host that stands is seized.** -/
 theorem seized_of (formed : WellFormed ctx.program s) (heard : Heard ctx s) (calm : Unconditional ctx s) (unique : ∀ element ∈ ctx.program.elements, ctx.program.element? element.header.id = some element) (enveloped : Enveloped ctx host) {o : Occurrence} (record : s.occurrenceMap[host]? = some o)
     (begun : o.begun = true) : Seized ctx s host := by
@@ -133,44 +174,9 @@ theorem seized_of (formed : WellFormed ctx.program s) (heard : Heard ctx s) (cal
     | start => rw [site] at hangs; cases hangs
     | job => rw [site] at hangs; cases hangs
     | staged => rw [site] at hangs; cases hangs
-  · have listed : other ∈ itemList s.openItems := mem_itemList.mpr ⟨_, found⟩
-    obtain ⟨p, there, named, element, _⟩ := formed.owned.itemOccurrences other listed
-    have same : p = o := by have := occurrence_at formed there; rw [named, at_, record] at this; exact (Option.some.inj this).symm
-    subst same
-    have free : other.attachedTo = none := by
-      cases hangs : other.attachedTo with
-      | none => rfl
-      | some h => have := formed.attachedReserved other listed (by rw [hangs]; rfl) p there named; rw [begun] at this; cases this
-    obtain ⟨_, jobs, _, fits⟩ := formed.sited other listed
-    have waits : other.site = .wait := by
-      unfold OpenItem.attachedTo at free
-      cases site : other.site with
-      | wait => rfl
-      | start =>
-        rw [site] at fits
-        obtain ⟨_, declares⟩ := fits
-        have started : ((ctx.program.element? other.element).bind (·.start?)).isSome = true := by
-          obtain ⟨start, member, same, parent⟩ := declares
-          rw [← same, unique start member]
-          cases begins : start.start? with
-          | none => rw [begins] at parent; cases parent
-          | some _ => simp [begins]
-        have := (formed.typed other listed started).1 p there named
-        rw [begun] at this; cases this
-      | job =>
-        rw [site] at fits
-        obtain ⟨job, kind, _⟩ := fits
-        have := (jobs job (by rw [kind]; unfold OpenKind.view; dsimp only; split <;> rfl) p there named).1; rw [begun] at this; cases this
-      | staged =>
-        rw [site] at fits
-        obtain ⟨job, kind, _⟩ := fits
-        have := (jobs job (by rw [kind]; unfold OpenKind.view; dsimp only; split <;> rfl) p there named).1; rw [begun] at this; cases this
-      | boundary h => rw [site] at free; cases free
-      | arm h => rw [site] at free; cases free
-      | timeout a b => rw [site] at free; cases free
-      | delivery a => rw [site] at free; cases free
+  · obtain ⟨waits, free, element⟩ := waits_of formed unique record begun found at_
     refine ⟨heard _ _ found, ?_, free⟩
-    have : host.element = other.element := by rw [← keyed, formed.owned.occurrenceElements p there, element]
+    have : host.element = other.element := by rw [← keyed, formed.owned.occurrenceElements o inside, element]
     rw [this]; exact .wait waits
 
 /-! ## What a host owns -/

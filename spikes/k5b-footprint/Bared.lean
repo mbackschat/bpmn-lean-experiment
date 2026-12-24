@@ -262,6 +262,20 @@ theorem Baring.told (baring : Baring ctx id o s) (site : Site ctx v (.cancel id)
 
 /-! ## What it leaves -/
 
+/-- The cancellation of a host that owns no scope occurrence leaves the counts compact. -/
+theorem bare_compact {u : State} (rest : Compact u) (made : u.withdrawOccurrence id = (u.closeOwnItems id).disarm id) (marked : Bool) : Compact (noted o marked ((u.withdrawOccurrence id).withoutRecord id)) := by
+  have own : Compact (u.closeOwnItems id) := by unfold State.closeOwnItems; compacts rest
+  have disarmed : Compact ((u.closeOwnItems id).disarm id) := by unfold State.disarm; compacts own
+  have gone := withoutRecord_compact (made ▸ disarmed : Compact (u.withdrawOccurrence id)) id
+  exact ⟨gone.busyCount, gone.calledIn, gone.offerRounds, gone.tokensIn, gone.reachIn, gone.registry⟩
+
+/-- And everything but its own items and record as it was. -/
+theorem bare_shape {u : State} (made : u.withdrawOccurrence id = (u.closeOwnItems id).disarm id) (marked : Bool) :
+    let left := noted o marked ((u.withdrawOccurrence id).withoutRecord id)
+    left.scopeMap = u.scopeMap ∧ left.owners = u.owners ∧ left.instanceId = u.instanceId ∧ left.slots = u.slots ∧ left.queuedTokens = u.queuedTokens ∧ left.variables = u.variables ∧
+      left.openItems = (u.withdrawOccurrence id).openItems ∧ left.occurrenceMap = (u.withdrawOccurrence id).occurrenceMap.erase id := by
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩ <;> simp only [noted, withoutRecord_eq, made, disarm_def, closeOwnItems_def]
+
 theorem bare_leaves (wired : Wired ctx) (unseeded : v ≠ .ofRoot .seed) (baring : Baring ctx id o s) (site : Site ctx v (.cancel id) s) (ran : act ctx v (.cancel id) s = .ok t) :
     K5bWipes.Fewer s { t with issuing := s.issuing } ∧ t.slots = s.slots ∧ t.queuedTokens = s.queuedTokens ∧ t.variables = s.variables ∧ Compact t ∧ t.reporting = [] ∧ runningOf t = (.ofRoot .seed, 0, [], [], [], [], {}) := by
   have start : BareStart ctx v id o s s := ⟨site, baring.bareable⟩
@@ -272,19 +286,12 @@ theorem bare_leaves (wired : Wired ctx) (unseeded : v ≠ .ofRoot .seed) (baring
   have step := withdrawOccurrence_step (a := cancelArea id (taken v s)) (host := id) ⟨rfl, fun _ => _root_.id, fun _ => _root_.id, rfl⟩ body.alike (.refl (taken v s))
   have made := (withdrawn_leaves formed body.owned).1
   have rest := site.rest.compact
-  have own : Compact ((taken v s).closeOwnItems id) := by
-    have at_ : Compact (taken v s) := ⟨rest.busyCount, rest.calledIn, rest.offerRounds, rest.tokensIn, rest.reachIn, rest.registry⟩
-    unfold State.closeOwnItems; compacts at_
-  have disarmed : Compact (((taken v s).closeOwnItems id).disarm id) := by unfold State.disarm; compacts own
-  have compact : Compact left := by
-    cases dispatched
-    have gone := withoutRecord_compact (made ▸ disarmed : Compact ((taken v s).withdrawOccurrence id)) id
-    exact ⟨gone.busyCount, gone.calledIn, gone.offerRounds, gone.tokensIn, gone.reachIn, gone.registry⟩
+  have at_ : Compact (taken v s) := ⟨rest.busyCount, rest.calledIn, rest.offerRounds, rest.tokensIn, rest.reachIn, rest.registry⟩
+  have compact : Compact left := by cases dispatched; exact bare_compact at_ made _
   obtain ⟨scopes, owners, instance_, items, records, slots, _⟩ := ended_same (v := v) (next := .cancel id) (s := left)
   have shape : left.scopeMap = s.scopeMap ∧ left.owners = s.owners ∧ left.instanceId = s.instanceId ∧ left.slots = s.slots ∧ left.queuedTokens = s.queuedTokens ∧ left.variables = s.variables ∧
       left.openItems = ((taken v s).withdrawOccurrence id).openItems ∧ left.occurrenceMap = ((taken v s).withdrawOccurrence id).occurrenceMap.erase id := by
-    cases dispatched
-    refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩ <;> simp only [noted, withoutRecord_eq, made, disarm_def, closeOwnItems_def] <;> rfl
+    cases dispatched; exact bare_shape made _
   obtain ⟨scopes', owners', instance_', slots', tokens', variables', items', records'⟩ := shape
   refine ⟨⟨scopes.trans scopes', owners.trans owners', rfl, instance_.trans instance_', fun key item found => ?_, fun i r found => ?_, fun i entry found => ?_⟩, slots.trans slots', (ended_tokens batched.tokens).trans tokens',
     ?_, ended_compact compact, rfl, ended_running⟩
