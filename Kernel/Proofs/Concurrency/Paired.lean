@@ -553,15 +553,6 @@ def rejoinOrdered (program : Program) : Tag → Tag → Prop
         ¬ HeldBeside program other.header.id join))
   | _, _ => False
 
-/-- An Inclusive join is no Parallel one. -/
-theorem inclusive_not_parallel {join : Element} (inclusive : InclusiveJoin join) : ¬ ParallelJoin join := by
-  rintro ⟨_, _, gateway, ⟨parallel, _⟩⟩
-  obtain ⟨_, _, _, ⟨_, gateway', kind, _⟩⟩ := inclusive
-  rw [gateway] at gateway'
-  cases gateway'
-  rw [parallel] at kind
-  cases kind
-
 /-- **The round's pairing lemma**: the continuations of two joins one round fires, an Inclusive join and any other or two
 Parallel joins that may be held beside each other, and two occurrences of one Inclusive join two holder occurrences park,
 are `Concurrent .rejoined` pairs. -/

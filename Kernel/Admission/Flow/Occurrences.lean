@@ -187,9 +187,10 @@ def openTwice (reading : Reading) (program : Program) (id : ElementId) : Bool :=
 /-- Whether every occurrence of `element` lies in one of the Scope or Call `id`: `id` is a Scope around it, or its process
 is called and each of its Calls is `id` or lies in it always. A process that one Call inside a Scope and one beside it call
 may run without that Scope, which `enclosingAcross` lists. Running out of fuel, which only a Call cycle does, answers no. -/
-def alwaysAround (program : Program) (id : ElementId) : Nat → Element → Bool
-  | 0, _ => false
-  | fuel + 1, element =>
+def alwaysAround (program : Program) (id : ElementId) (fuel : Nat) (element : Element) : Bool :=
+  match fuel with
+  | 0 => false
+  | fuel + 1 =>
     (ancestors program program.elements.length element.header.parent).any (·.header.id == id) ||
       match program.processOf element.header with
       | none => false

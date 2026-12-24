@@ -685,9 +685,12 @@ theorem around_sound {reading : Reading} {program : Program} (ground : Grounded 
 /-- What `alwaysAround` finds, the law says always encloses the element. -/
 theorem alwaysAround_sound {program : Program} (canonical : Canonical program) (ended : ChainsEnd program) {id : ElementId} :
     ∀ {fuel : Nat} {element : Element}, element ∈ program.elements → alwaysAround program id fuel element = true →
-      Laws.Flow.AlwaysEncloses program id element.header.id
-  | 0, _, _, always => nomatch always
-  | fuel + 1, element, seated, always => by
+      Laws.Flow.AlwaysEncloses program id element.header.id := by
+  intro fuel
+  induction fuel with
+  | zero => intro _ _ always; cases always
+  | succ fuel deeper =>
+    intro element seated always
     unfold Kernel.Admission.Flow.Occurrences.alwaysAround at always
     rcases Bool.or_eq_true_iff.mp always with around | called
     · obtain ⟨scope, listed, same⟩ := List.any_eq_true.mp around
@@ -699,7 +702,7 @@ theorem alwaysAround_sound {program : Program} (canonical : Canonical program) (
         refine .called isTop same fun call seated' calls other => ?_
         rcases Bool.or_eq_true_iff.mp (List.all_eq_true.mp called call (calls_callers seated' calls)) with itself | inside
         · exact absurd (beq_iff_eq.mp itself) other
-        · exact alwaysAround_sound canonical ended seated' inside
+        · exact deeper seated' inside
 
 /-- A Scope or Call admission takes to hold two units in one occurrence always encloses both and is open once. -/
 theorem jointly_holds {reading : Reading} {program : Program} (resolve : TargetsResolve program) (ground : Grounded reading program)

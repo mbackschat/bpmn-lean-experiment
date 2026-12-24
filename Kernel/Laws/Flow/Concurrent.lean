@@ -1005,6 +1005,15 @@ def InclusiveJoin (element : Element) : Prop :=
 def ParallelJoin (element : Element) : Prop :=
   ∃ header payload, element.gateway? = some (header, payload) ∧ payload.kind = .parallel ∧ payload.incoming.length ≥ 2
 
+/-- An Inclusive join is no Parallel one. -/
+theorem inclusive_not_parallel {join : Element} (inclusive : InclusiveJoin join) : ¬ ParallelJoin join := by
+  rintro ⟨_, _, gateway, ⟨parallel, _⟩⟩
+  obtain ⟨_, _, _, ⟨_, gateway', kind, _⟩⟩ := inclusive
+  rw [gateway] at gateway'
+  cases gateway'
+  rw [parallel] at kind
+  cases kind
+
 /-- An element telling apart two parked occurrences of the join `join`: the Scope it lies in, or at a called process's
 level a Call of it, when that holder loops or is not solitary. -/
 def JoinHolder (program : Program) (join : Element) (holder : ElementId) : Prop :=
