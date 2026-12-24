@@ -564,10 +564,10 @@ test(`schedule oracle: ${String(occurrenceCount)} shapes of seed ${String(occurr
 
 /**
  * The fast lane's shapes in which one closure completes two compensable Activities: a fixed seed, so a failure replays, and one
- * that draws three races admission let through until it counted what a Signal or a write resumes as completed (2026-12-24; 42 of 60
- * seeds draw one).
+ * that draws three races admission let through until it counted what a Signal or a write resumes as completed, and one it let through
+ * while a loop excused a subject open twice (2026-12-24; 33 and 11 of 61 seeds draw one).
  */
-const recordSeed = 53;
+const recordSeed = 19;
 const recordCount = 40;
 
 test(`schedule oracle: ${String(recordCount)} shapes of seed ${String(recordSeed)} whose records one closure leaves hold no admitted race`, (t) => {

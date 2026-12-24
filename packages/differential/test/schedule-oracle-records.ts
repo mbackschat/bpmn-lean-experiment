@@ -6,8 +6,10 @@
  * The subjects `A` and `B` are Sub-Processes or Calls beside each other, or one after the other. Each runs through at once or
  * waits at a User Task, a Signal or a Conditional, itself or one Sub-Process deeper, for what a third path or an Event
  * Sub-Process throws or writes, or for a variable command. An Exclusive Gateway may lead from either to the other or back to
- * itself, whether a run takes that way or not, since a path orders the two handlers. The handlers write one name, or one throws
- * the Signal a boundary in the other hears, so that beginning them in either order may commit two results, or they only wait.
+ * itself, whether a run takes that way or not, since a path orders the two handlers, and a second token may enter either while its
+ * first occurrence is open, so that one input ends both. The handlers write one name, or one throws
+ * the Signal a boundary in the other hears, so that beginning them in either order may commit two results, or one throws the Signal
+ * its own boundary hears, which only two runs of it show, or they only wait.
  */
 import {
   activity, boundary, callWork, catchEvent, compensationTrigger, end, eventSubProcess, flow, gateway, hears, scope, start, text, throwing, throws, userWork, writer,
@@ -64,7 +66,10 @@ function records(draw: Drawing): Shape {
   } else { waker(null); path("U>W W>V"); }
   path("S>F F>U F>A V>Q Q>E");
   if (!chained) path("F>B");
-  // The ways out of the two subjects: at most one of them is taken, so that no run loops for ever.
+  // The subject a second token enters once `P` completes: two occurrences open at once, which a way back to it does not order.
+  const twice = draw.rand(3) === 0 ? (draw.rand(2) === 0 ? "A" : "B") : null;
+  if (twice !== null) { add(activity("P", userWork())); path(`F>P P>${twice}`); }
+  // The ways out of the two subjects: at most one of them is taken, whatever a start writes, so that no run loops for ever.
   const taken = draw.rand(4);
   const routes = (["A", "B"] as const).map((from, index) => {
     const other = from === "A" ? "B" : "A";
@@ -72,23 +77,28 @@ function records(draw: Drawing): Shape {
     if (from === "A" && chained) draw.lead("A", "B");
     else {
       if (draw.rand(4) !== 0) on.push([other, "other"]);
-      if (draw.rand(6) === 0) on.push([from, "again"]);
+      if (draw.rand(6) === 0 || (twice === from && draw.rand(2) === 0)) on.push([from, "again"]);
       add(end(`${from}e`));
       if (on.length === 0) draw.lead(from, `${from}e`);
       else {
         const names = on.map(([target]) => `${from}g_${target}`);
         add(gateway(`${from}g`, { exclusive: { candidates: names, default: `${from}g_${from}e` } }));
         path(`${from}>${from}g ${from}g>${from}e`);
-        for (const [target, how] of on) draw.flows.push(flow(`${from}g_${target}`, `${from}g`, target, { simpleBoolean: { body: { isPresent: { name: how === "other" && taken === index + 1 ? "on" : "never" } } } }));
+        for (const [target, how] of on) draw.flows.push(flow(`${from}g_${target}`, `${from}g`, target, { simpleBoolean: { body: how === "other" && taken === index + 1 ? { isPresent: { name: "on" } } : { literal: { value: false } } } }));
       }
     }
     return `${from}${inner[index]!}${from === "A" && chained ? "->B" : on.map(([, how]) => `(${how}${how === "other" && taken === index + 1 ? "!" : ""})`).join("")}`;
   });
   const marked: Json = { incoming: [], outgoing: [], forCompensation: true };
-  const handlers = (["write || write", "wait || wait", "throw || hear", "throw || hear"] as const)[draw.rand(4)]!;
+  const handlers = (["write || write", "wait || wait", "throw || hear", "throw and hear || wait"] as const)[draw.rand(4)]!;
   if (handlers === "wait || wait") for (const id of ["Ah", "Bh"]) add(activity(id, userWork(), marked));
   else if (handlers === "write || write") for (const id of ["Ah", "Bh"]) written(id, "o", null, marked);
-  else {
+  else if (handlers === "throw and hear || wait") {
+    const [both, waiting] = (twice ?? "A") === "A" ? ["Ah", "Bh"] : ["Bh", "Ah"];
+    add(scope(both, "embedded", {}, marked), start("Hs", null, [], both), throwing("T", throws("Told"), both), activity("H", userWork(), { boundaries: [boundary("Hn", hears("Told"), { interrupting: false })] }, both),
+      activity("Hd", userWork(), {}, both), end("He", "none", both), activity(waiting, userWork(), marked));
+    path("Hs>T T>H H>He Hn>Hd Hd>He");
+  } else {
     const [thrower, hearer] = draw.rand(2) === 0 ? ["Ah", "Bh"] : ["Bh", "Ah"];
     add(scope(thrower, "embedded", {}, marked), start("Ts", null, [], thrower), throwing("T", throws("Told"), thrower), activity("Tu", userWork(), {}, thrower), end("Te", "none", thrower));
     path("Ts>T T>Tu Tu>Te");
@@ -96,12 +106,13 @@ function records(draw: Drawing): Shape {
       activity("Hd", userWork(), {}, hearer), end("He", "none", hearer));
     path("Hs>H H>He Hn>Hd Hd>He");
   }
-  const tag = `records ${chained ? "chain" : "fork"} ${routes.join(" ")} ${aside ? "aside " : ""}${writes ? "write" : "throw"}, ${handlers}`;
+  const tag = `records ${chained ? "chain" : "fork"} ${routes.join(" ")} ${aside ? "aside " : ""}${twice === null ? "" : `twice ${twice} `}${writes ? "write" : "throw"}, ${handlers}`;
   const json = draw.json(processes);
   const first = { ...begun, variables: given(["on"]) } as Stimulus;
   const inside = (after: readonly Stimulus[]): Stimulus[] => waitsAfter(json, after).filter((wait) => /^[AB]w$/u.test(wait.id.elementId) && wait.userTask !== undefined).map(completed);
-  const early = [first, ...inside([first])];
-  const late = [first, at("U")];
+  const opened = twice === null ? [first] : [first, at("P")];
+  const early = [...opened, ...inside(opened)];
+  const late = [...opened, at("U")];
   const commanded = [...early, at("U", { kind: "setVariables", values: given(["y"]) })];
   return { json, tag, nodes: elements.length, scripted: [[...early, at("U"), at("V")], [...late, ...inside(late), at("V")], ...(writes ? [[...commanded, at("U"), at("V")]] : [])] };
 }

@@ -1519,25 +1519,32 @@ theorem handlers_ordered {reading : Reading} {program : Program} (resolve : Targ
     (ordered : ((Kernel.Admission.Flow.subjectsOf program left).all fun first =>
       (Kernel.Admission.Flow.subjectsOf program right).all fun second =>
         (first == second && !(program.element? first).any (Kernel.Admission.Flow.Concurrency.completesTwice reading program)) ||
-          joined first second || joined second first) = true) : Laws.Flow.Ordered program left right := by
+          (!(first == second && (program.element? first).any (runsTwice reading program (program.elements.length + 1))) &&
+            (joined first second || joined second first))) = true) : Laws.Flow.Ordered program left right := by
   intro first second one two
   have each := List.all_eq_true.mp (List.all_eq_true.mp ordered first (subjectsOf_mem one)) second (subjectsOf_mem two)
-  rcases Bool.or_eq_true_iff.mp each with each | back
-  · rcases Bool.or_eq_true_iff.mp each with same | forth
-    · obtain ⟨same, once⟩ := Bool.and_eq_true_iff.mp same
-      exact .inl ⟨beq_iff_eq.mp same, fun twice => by rw [completesTwice_of resolve ground twice] at once; cases once⟩
-    · exact .inr ((joins _ _ forth).elim .inl fun follows => .inr (.inr (.inl follows)))
-  · exact .inr ((joins _ _ back).elim (fun leads => .inr (.inl leads)) fun follows => .inr (.inr (.inr follows)))
+  rcases Bool.or_eq_true_iff.mp each with same | apart
+  · obtain ⟨same, once⟩ := Bool.and_eq_true_iff.mp same
+    exact .inl ⟨beq_iff_eq.mp same, fun twice => by rw [completesTwice_of resolve ground twice] at once; cases once⟩
+  · obtain ⟨never, either⟩ := Bool.and_eq_true_iff.mp apart
+    refine .inr ⟨fun same element located twice => ?_, ?_⟩
+    · rw [beq_iff_eq.mpr same, located, Option.any_some,
+        runsTwice_of resolve ground.faithful ground.errors twice] at never
+      cases never
+    · rcases Bool.or_eq_true_iff.mp either with forth | back
+      · exact (joins _ _ forth).elim .inl fun follows => .inr (.inr (.inl follows))
+      · exact (joins _ _ back).elim (fun leads => .inr (.inl leads)) fun follows => .inr (.inr (.inr follows))
 
 theorem ordered_symm {program : Program} {left right : Element} (ordered : Laws.Flow.Ordered program left right) :
     Laws.Flow.Ordered program right left := by
   intro first second one two
-  rcases ordered second first two one with ⟨rfl, once⟩ | one | two | three | four
+  rcases ordered second first two one with ⟨rfl, once⟩ | ⟨apart, one | two | three | four⟩
   · exact .inl ⟨rfl, once⟩
-  · exact .inr (.inr (.inl one))
-  · exact .inr (.inl two)
-  · exact .inr (.inr (.inr (.inr three)))
-  · exact .inr (.inr (.inr (.inl four)))
+  all_goals refine .inr ⟨fun same => same ▸ apart same.symm, ?_⟩
+  · exact .inr (.inl one)
+  · exact .inl two
+  · exact .inr (.inr (.inr three))
+  · exact .inr (.inr (.inl four))
 
 /-- What `compensationFanOut` compares: every two handlers of its list it leaves unordered, and each that runs twice and is
 unordered against itself. -/

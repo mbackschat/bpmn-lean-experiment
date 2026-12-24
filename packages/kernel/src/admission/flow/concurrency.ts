@@ -102,6 +102,7 @@ import {
   pendingApart,
   preempts,
   runsOnce,
+  runsTwice,
   sharedBy,
   solitary,
   withdrawsHostBoundary,
@@ -663,7 +664,9 @@ function writeFanOut(reading: Reading, program: Program, element: Element): stri
  * the records of two occurrences, which meet in one run. A data dependency is not counted, a conservative reading. Two
  * records of one closure are ordered by the program's structure (`structurallyBefore`). A handler runs once per record,
  * so one that two distinct subjects name is held against itself too, unless their records are ordered (#155), and so is
- * one whose subject may complete twice in one closure (`completesTwice`), whose records there have no order (I1 (d));
+ * one whose subject may complete twice in one closure (`completesTwice`), whose records there have no order (I1 (d)),
+ * though a path leads from the subject back to it: that orders one occurrence after another, never two open at once
+ * (`runsTwice`), which one Signal or write may end together;
  * an Event Sub-Process handler, whose one subject `subjectsOf` lists twice, is not. The records its subject kept stand in
  * the context of the one run that begins it (`feature/compensation.ts` `beginHandler`), so no other handler finds them.
  */
@@ -694,9 +697,14 @@ function compensationFanOut(reading: Reading, program: Program, element: Element
     const found = programElement(program, subject);
     return found !== null && completesTwice(reading, program, found);
   };
+  const openAgain = (subject: ElementId): boolean => {
+    const found = programElement(program, subject);
+    return found !== null && runsTwice(reading, program, program.elements.length + 1, found);
+  };
   const ordered = (left: Element, right: Element): boolean =>
     subjectsOf(program, left).every((first) => subjectsOf(program, right).every((second) =>
-      (first === second && !twice(first)) || joinedBy(first, second) || joinedBy(second, first)));
+      (first === second && !twice(first)) ||
+      (!(first === second && openAgain(first)) && (joinedBy(first, second) || joinedBy(second, first)))));
   const handlers = handlersOf(reading, program, element);
   for (const [index, handlerElement] of handlers.entries()) {
     const against = [...(handlesTwice(reading, program, handlerElement) ? [handlerElement] : []), ...handlers.slice(index + 1)];

@@ -325,7 +325,7 @@ export function arrivesTwice(program: Program, element: Element, joined = false)
  * occurrence of its level (`arrivesTwice`), or that level open twice: its Scope's, or a called process's that two Calls,
  * or one Call that runs twice, call. Running out of fuel, which only a Call cycle does, answers yes.
  */
-function runsTwice(reading: Reading, program: Program, fuel: number, element: Element): boolean {
+export function runsTwice(reading: Reading, program: Program, fuel: number, element: Element): boolean {
   if (fuel === 0) return true;
   const scope = elementScope(element);
   if (((elementEnvelope(element)?.multiInstance ?? null) !== null && !reading.nextInstance(element)) || handler(reading, element) ||

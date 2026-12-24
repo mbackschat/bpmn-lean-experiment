@@ -71,4 +71,26 @@ const continued = (called: boolean): OccurrenceWitness => {
   return { ...taken, program: { ...program, flows: program.flows.map((each) => each.id === "Ag_B" ? flow("Ag_B", "Ag", "B", { simpleBoolean: { body: { literal: { value: true } } } }) : each) } };
 };
 
-export const recordWitnesses: readonly OccurrenceWitness[] = [signalled, written, continued].flatMap((witness) => [witness(true), witness(false)]);
+/**
+ * One Signal or, where `byWrite`, one variable command ends `both` open occurrences of `B`, whose handler throws the Signal its own
+ * boundary hears. A loop leads from `B` back to it, which orders one occurrence after another and never two open at once.
+ */
+const reopened = (byWrite: boolean) => (both: boolean): OccurrenceWitness => {
+  const never: Json = { simpleBoolean: { body: { isPresent: { name: "never" } } } };
+  return {
+    name: `two occurrences of one looping Sub-Process of which one ${byWrite ? "variable command" : "Signal"} ends ${both ? "both" : "the only one"}`,
+    refused: both ? "flow.concurrentInterference" : null,
+    stimuli: [begun, done("P"), done("Bp"), ...(both ? [done("Bp", 2)] : []), ...(byWrite ? [writes("U", ["go"])] : []), done("U"), done("V")],
+    program: modelOf([
+      start("S"), gateway("F", "parallel"), user("U"), user("V"), user("P"), ...(both ? [] : [end("Pe")]),
+      ...(byWrite ? [] : [throwing("X", throws("Go"))]), throwing("Q", compensateAll), end("E"),
+      scope("B", "embedded", {}, compensable("B")), start("Bs", null, [], "B"), user("Bp", "B"), catchEvent("Bw", byWrite ? present("go") : hears("Go"), [], "B"), end("Bx", "none", "B"),
+      gateway("Bg", { exclusive: { candidates: ["Bg_B"], default: "Bg_Be" } }), end("Be"),
+      scope("Bh", "embedded", {}, marked), start("BhS", null, [], "Bh"), throwing("Y", throws("Told"), "Bh"),
+      user("C", "Bh", { boundaries: [boundary("N", hears("Told"), { interrupting: false })] }), user("D", "Bh"), end("BhE", "none", "Bh"),
+    ], [...along(`S>F F>U F>P F>B ${both ? "P>B" : "P>Pe"} ${byWrite ? "U>V" : "U>X X>V"} V>Q Q>E Bs>Bp Bp>Bw Bw>Bx B>Bg Bg>Be BhS>Y Y>C C>BhE N>D D>BhE`), flow("Bg_B", "Bg", "B", never)], ["go", "never"]),
+  };
+};
+
+export const recordWitnesses: readonly OccurrenceWitness[] =
+  [signalled, written, continued, reopened(false), reopened(true)].flatMap((witness) => [witness(true), witness(false)]);

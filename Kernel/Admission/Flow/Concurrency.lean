@@ -526,7 +526,8 @@ closure are ordered by the program's structure (`Kernel.structurallyBefore`), wh
 own order wherever `precedes` needs it (`Kernel.Admission.Flow.Order`), so the same pairs are ordered. A handler
 runs once per record, so one that two distinct subjects name is held against itself too, unless their records are
 ordered (#155), and so is one whose subject may complete twice in one closure (`completesTwice`), whose records there
-have no order (I1 (d)); an Event Sub-Process handler, whose one subject `subjectsOf` lists twice, is not. The records
+have no order (I1 (d)), though a path leads from the subject back to it: that orders one occurrence after another, never
+two open at once (`runsTwice`), which one Signal or write may end together; an Event Sub-Process handler, whose one subject `subjectsOf` lists twice, is not. The records
 its subject kept stand in the context of the one run that begins it (`Kernel.Feature.Compensation.beginHandler`), so no
 other handler finds them. -/
 def compensationFanOut (reading : Reading) (program : Program) (element : Element) : Option String :=
@@ -552,9 +553,12 @@ def compensationFanOut (reading : Reading) (program : Program) (element : Elemen
         (!reaches program [second] first && (program.element? first).any (runsOnce reading program)))
     let joined (first second : ElementId) : Bool := flowReaches program (boundariesOf first) second || follows first second
     let twice (subject : ElementId) : Bool := (program.element? subject).any (completesTwice reading program)
+    let openAgain (subject : ElementId) : Bool :=
+      (program.element? subject).any (runsTwice reading program (program.elements.length + 1))
     let ordered (left right : Element) : Bool :=
       (subjectsOf program left).all fun first => (subjectsOf program right).all fun second =>
-        (first == second && !twice first) || joined first second || joined second first
+        (first == second && !twice first) ||
+          (!(first == second && openAgain first) && (joined first second || joined second first))
     let rec pairs : List Element → Option String
       | [] => none
       | handler :: rest =>

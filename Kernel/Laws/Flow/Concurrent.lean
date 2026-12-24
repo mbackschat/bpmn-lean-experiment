@@ -452,10 +452,13 @@ def CompletesTwice (program : Program) (subject : ElementId) : Prop :=
 
 /-- Two subjects whose records `Kernel.Feature.Compensation.precedes` orders in every run (BPMN 2.0.2 §13.5.5): one
 subject that never completes twice in one closure, ordered by completion; a path from one's boundary Events to the
-other, ordered whatever the completion; or one follows the other. -/
+other, ordered whatever the completion; or one follows the other. A path from one subject back to it orders its
+occurrences only where no two are open at once. -/
 def OrderedSubjects (program : Program) (first second : ElementId) : Prop :=
-  (first = second ∧ ¬ CompletesTwice program first) ∨ BoundaryLeads program first second ∨ BoundaryLeads program second first ∨
-    Follows program first second ∨ Follows program second first
+  (first = second ∧ ¬ CompletesTwice program first) ∨
+    ((first = second → ∀ element, program.element? first = some element → ¬ RunsTwice program element) ∧
+      (BoundaryLeads program first second ∨ BoundaryLeads program second first ∨
+        Follows program first second ∨ Follows program second first))
 
 /-- Every pair of the two handlers' subjects is ordered. -/
 def Ordered (program : Program) (left right : Element) : Prop :=

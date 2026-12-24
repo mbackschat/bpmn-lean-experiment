@@ -134,7 +134,8 @@ test("a parallel Multi-Instance Sub-Process's writing handler is admitted under 
 
 for (const { name, program: json, refused } of recordWitnesses) {
   test(`${refused === null ? "admits" : "refuses"} ${name}`, () => {
-    assert.deepEqual(located(json), refused === null ? null : { code: refused, element: "A", related: ["B"], property: null });
+    const pair = refused === "compensation.unorderedDependency";
+    assert.deepEqual(located(json), refused === null ? null : { code: refused, element: pair ? "A" : "Q", related: pair ? ["B"] : [], property: null });
   });
 }
 
