@@ -5,6 +5,9 @@ import all Kernel.Proofs.Concurrency.Schedules
 
 /-! # Spike (K5b, measurement 2 of the repricing): one looser relation instead of the exchange of whole batches
 
+**Refuted on 2026-12-24 by the external review, and replaced by `Due`** ([README](README.md)): what this file proves holds, but the relation it
+describes allows orders that end elsewhere. `Due` and `Lineage` use its lemmas on keys.
+
 Every schedule runs a pending batch to its end before another batch's next signal, so two units of different batches are never offered
 one after the other's first signal, and commuting them one at a time leaves the relation. The looser relation `Loose` lets a unit run
 beside signals another line of work still has queued. It keeps what the runs showed no order may break:
