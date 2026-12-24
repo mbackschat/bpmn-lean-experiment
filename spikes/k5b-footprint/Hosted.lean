@@ -466,9 +466,14 @@ theorem hostRun_steady (wired : Wired ctx) {host : Occurrence} {boundaries : Boo
           exact armed_alike wired (.inl rfl) (.inl rfl) covers agree
         · simp only [armArming, still_eval still]
 
-theorem startsRun_steady (wired : Wired ctx) {host : Occurrence} {boundaries : Bool} {scope : ScopeOccurrenceId} {owner : Element} {level : List Element}
-    (opens : Laws.Flow.OpensLevel ctx.program owner level) :
-    ∀ one ∈ startsRun ctx scope level, Steady ctx v host boundaries (some scope) (armingNames ctx owner) one ∧ one.scope = scope ∧ one.site.host? = none := by
+/-- **Each start of a level is picked by `R`**, where the arming of every subscription there is and no opening changes it. -/
+theorem startsRun_seen (wired : Wired ctx) {Site : State → Prop} {R : Cell → Prop} {scope : ScopeOccurrenceId} {owner : Element} {level : List Element}
+    (opens : Laws.Flow.OpensLevel ctx.program owner level)
+    (alike : ∀ {subscription : Subscription}, (∀ name, Laws.IL.Holds (armingReads subscription.trigger) name → armingNames ctx owner name) → ∀ start interrupting s s', Site s → Site s' →
+      (∀ c, R c → c.Agree s s') → waitKind ctx (startArming ctx scope start interrupting s') subscription = waitKind ctx (startArming ctx scope start interrupting s) subscription)
+    (still : ∀ {subscription : Subscription} start interrupting s t, Site s → Still s t →
+      waitKind ctx (startArming ctx scope start interrupting t) subscription = waitKind ctx (startArming ctx scope start interrupting s) subscription) :
+    ∀ one ∈ startsRun ctx scope level, one.Seen Site R ∧ one.scope = scope ∧ one.site.host? = none := by
   intro one inside
   unfold startsRun at inside
   obtain ⟨child, listed, made⟩ := List.mem_filterMap.mp inside
@@ -479,32 +484,34 @@ theorem startsRun_steady (wired : Wired ctx) {host : Occurrence} {boundaries : B
   cases same
   have covers : ∀ name, Laws.IL.Holds (armingReads subscription.trigger) name → armingNames ctx owner name :=
     fun name held => ⟨_, .start opens listed ⟨_, _, typed, wired.starts begins⟩, held⟩
-  have priced : ∀ start : Option ElementId, start.bind (ctx.program.jobPrioritySource · false) = none := fun start => by
-    cases start with
-    | none => rfl
-    | some => exact K5bPriced.unpriced wired.stage.admitted _ _
-  have alike : ∀ start s s', Site v host boundaries (some scope) s → (∀ c, PickReads v (Hosts host boundaries) host.scope (armingNames ctx owner) c → c.Agree s s') →
-      waitKind ctx (startArming ctx scope start interrupting s') subscription = waitKind ctx (startArming ctx scope start interrupting s) subscription := fun start s s' site agree => by
-    obtain ⟨⟨name, index, child⟩, entry, found, -, -, parent, uncalled⟩ := site.entered scope rfl
+  dsimp only
+  unfold startOne
+  cases startEvent? ctx header.id with
+  | none =>
+    refine ⟨⟨fun s s' site site' agree => ?_, fun s t site kept => ?_⟩, rfl, rfl⟩
+    · dsimp only; rw [alike covers none interrupting s s' site site' agree]
+    · dsimp only; rw [still none interrupting s t site kept]
+  | some first => exact ⟨⟨fun s s' site site' agree => waitPick_alike (alike covers _ _ s s' site site' agree), fun s t site kept => waitPick_alike (still _ _ s t site kept)⟩, rfl, rfl⟩
+
+theorem unpriced_start (wired : Wired ctx) (start : Option ElementId) : start.bind (ctx.program.jobPrioritySource · false) = none := by
+  cases start with
+  | none => rfl
+  | some => exact K5bPriced.unpriced wired.stage.admitted _ _
+
+theorem startsRun_steady (wired : Wired ctx) {host : Occurrence} {boundaries : Bool} {scope : ScopeOccurrenceId} {owner : Element} {level : List Element}
+    (opens : Laws.Flow.OpensLevel ctx.program owner level) :
+    ∀ one ∈ startsRun ctx scope level, Steady ctx v host boundaries (some scope) (armingNames ctx owner) one ∧ one.scope = scope ∧ one.site.host? = none := by
+  refine startsRun_seen wired opens (fun covers start interrupting s s' site _ agree => ?_) fun start interrupting s t site still => ?_
+  · obtain ⟨⟨name, index, child⟩, entry, found, -, -, parent, uncalled⟩ := site.entered scope rfl
     have found' : s'.scopeOf? scope = some entry := by
       have := agree (.scope scope) (.own (child ▸ .scope ⟨index, rfl⟩))
       simp only [Cell.Agree] at this
       unfold State.scopeOf? at found ⊢
       rw [this]; exact found
-    simp only [startArming, enclosing_eq found parent uncalled, enclosing_eq found' parent uncalled, priced]
+    simp only [startArming, enclosing_eq found parent uncalled, enclosing_eq found' parent uncalled, unpriced_start wired]
     exact armed_alike wired (.inr ⟨name, index, child⟩) (.inl rfl) covers agree
-  have still : ∀ start s t, Site v host boundaries (some scope) s → Still s t →
-      waitKind ctx (startArming ctx scope start interrupting t) subscription = waitKind ctx (startArming ctx scope start interrupting s) subscription := fun start s t site still => by
-    obtain ⟨-, entry, found, -, -, parent, uncalled⟩ := site.entered scope rfl
+  · obtain ⟨-, entry, found, -, -, parent, uncalled⟩ := site.entered scope rfl
     simp only [startArming, enclosing_eq found parent uncalled, enclosing_eq ((still_scope still scope).trans found) parent uncalled, still_eval still]
-  dsimp only
-  unfold startOne
-  cases startEvent? ctx header.id with
-  | none =>
-    refine ⟨⟨fun s s' site _ agree => ?_, fun s t site kept => ?_⟩, rfl, rfl⟩
-    · dsimp only; rw [alike none s s' site agree]
-    · dsimp only; rw [still none s t site kept]
-  | some first => exact ⟨⟨fun s s' site _ agree => waitPick_alike (alike _ s s' site agree), fun s t site kept => waitPick_alike (still _ s t site kept)⟩, rfl, rfl⟩
 
 /-! ## The hook -/
 
