@@ -195,6 +195,16 @@ theorem Offered.cells (at_ : Offered ctx v id x o w item fired host s) :
 
 /-! ## What the removal leaves -/
 
+theorem cancel_rests (wired : Wired ctx) (unseeded : v ≠ .ofRoot .seed) (keyed : o.id = id) (start : CancelStart ctx v id x o s s) (ran : act ctx v (.cancel id) s = .ok t) :
+    Compact t ∧ t.reporting = [] ∧ runningOf t = (.ofRoot .seed, 0, [], [], [], [], {}) := by
+  obtain ⟨left, dispatched, -, rfl⟩ := act_ended wired unseeded (cancel_works keyed (taken v s)) start.site start.body ran
+  have body := start.body.held
+  rw [dispatch_cancel body.record keyed] at dispatched
+  cases dispatched
+  have rest := start.site.rest.compact
+  have compact := cancel_compact body.record keyed body.alike.formed body.owned ctx.positionLe ⟨rest.busyCount, rest.calledIn, rest.offerRounds, rest.tokensIn, rest.reachIn, rest.registry⟩
+  exact ⟨ended_compact compact, rfl, ended_running⟩
+
 /-- **The removal's unit writes no keyed cell that holds nothing**: what is absent before it is absent after it. -/
 theorem cancel_absent (wired : Wired ctx) (unseeded : v ≠ .ofRoot .seed) (ending : Ending ctx id x o s) (site : Site ctx v (.cancel id) s) (ran : act ctx v (.cancel id) s = .ok t) :
     (∀ key : ItemKey, s.openItems[key]? = none → t.openItems[key]? = none) ∧ (∀ i : OccurrenceId, s.slots.heldMap[i]? = none → t.slots.heldMap[i]? = none) ∧
@@ -203,13 +213,7 @@ theorem cancel_absent (wired : Wired ctx) (unseeded : v ≠ .ofRoot .seed) (endi
   have start : CancelStart ctx v id x o s s := ⟨site, ending.cancelable⟩
   obtain ⟨_, _, kept⟩ := (cancel_held wired unseeded ending.keyed ending.around start).located s start (fun c _ => .refl c s) t () (lift_ok.mpr ran)
   have still : ∀ c, ¬ (cancelUnit v id x o s).writes c → c.Agree s t := fun c unwritten => ((kept c).2 unwritten).1
-  obtain ⟨left, dispatched, -, rfl⟩ := act_ended wired unseeded (cancel_works ending.keyed (taken v s)) site start.body ran
-  have body := start.body.held
-  rw [dispatch_cancel body.record ending.keyed] at dispatched
-  cases dispatched
-  have rest := site.rest.compact
-  have compact := cancel_compact body.record ending.keyed body.alike.formed body.owned ctx.positionLe ⟨rest.busyCount, rest.calledIn, rest.offerRounds, rest.tokensIn, rest.reachIn, rest.registry⟩
-  refine ⟨fun key none_ => ?_, fun i none_ => ?_, fun i none_ => ?_, fun unit none_ => ?_, Std.ExtTreeMap.ext_getElem? fun key => ?_, ended_compact compact, rfl, ended_running⟩
+  refine ⟨fun key none_ => ?_, fun i none_ => ?_, fun i none_ => ?_, fun unit none_ => ?_, Std.ExtTreeMap.ext_getElem? fun key => ?_, cancel_rests wired unseeded ending.keyed start ran⟩
   · have := still (.item key) fun written => by
       rcases written with rim | written
       · cases rim
@@ -263,5 +267,134 @@ theorem cancel_absent (wired : Wired ctx) (unseeded : v ≠ .ofRoot .seed) (endi
         | gone gone => cases gone
         | leaves left => cases left with | cleared clears => cases clears with | run _ found => cases (show s.slots.compensation.runMap[key]? = _ from found).symm.trans none_
     simp only [Cell.Agree] at this; rw [this, none_]; simp
+
+/-! ## Each survives the other -/
+
+/-- **The pending firing survives the region's removal**: its signal, its item, and what its own region holds. -/
+theorem Offered.firing_survives (wired : Wired ctx) (asked : K5bDue.Asked ctx.program) (mixed : Mixed ctx s) (at_ : Offered ctx v id x o w item fired host s) (ran : act ctx v (.cancel id) s = .ok t) :
+    Start ctx w item fired host s t := by
+  have cells := at_.cells.1
+  obtain ⟨items, helds, bodies, _, runless, compact, quiet, running⟩ := cancel_absent wired at_.unseeded at_.ending at_.site ran
+  have kept := act_mixed wired asked mixed at_.untokened at_.site.queued ran
+  have begun : CancelStart ctx v id x o s s := ⟨at_.site, at_.ending.cancelable⟩
+  obtain ⟨_, _, agree⟩ := (cancel_held wired at_.unseeded at_.ending.keyed at_.ending.around begun).located s begun (fun c _ => .refl c s) t () (lift_ok.mpr ran)
+  have same : ∀ c, (fireCells w item host s).reads c → c ≠ .running → c.Agree s t := fun c reads own => ((agree c).2 fun writes => (cells c writes own).1 reads).1
+  have start := at_.ready.start
+  have inArea : ∀ c, WipeWrites (boundaryArea item host (taken w s)) (taken w s) c → ¬ c.Scan → c ≠ .running → c.Agree s t := fun c written keyed own => same c (.inr (.own written keyed)) own
+  have closed : ∀ key, (boundaryArea item host s).closes key → t.openItems[key]? = s.openItems[key]? := fun key closes => by
+    cases stood : s.openItems[key]? with
+    | none => exact items key stood
+    | some other => have := inArea (.item key) (.item (item := other) stood closes) (fun no => no) nofun; simp only [Cell.Agree] at this; exact this.trans stood
+  refine ⟨⟨⟨kept.placed.1, compact, quiet, running⟩, ?_, ?_⟩, (closed _ (.inl (.inl rfl))).trans start.stands, ⟨kept.placed.1, runless, closed, fun y inside i below => ?_⟩, bodies _ start.unlooped⟩
+  · have := same (.signal w) (.inl .taking) nofun
+    simp only [Cell.Agree] at this; exact this.trans start.site.queued
+  · have := same (.transition w) (.inl .transition) nofun
+    simp only [Cell.Agree] at this
+    exact (Std.ExtTreeMap.contains_eq_isSome_getElem?.trans (this ▸ rfl)).trans (Std.ExtTreeMap.contains_eq_isSome_getElem?.symm.trans start.site.unrun)
+  · cases stood : s.slots.heldMap[i]? with
+    | none => exact helds i stood
+    | some other => have := inArea (.held i) (.held (x := y) inside (.held (entry := other) below stood)) (fun no => no) nofun; simp only [Cell.Agree] at this; exact this.trans stood
+
+/-- **The pending removal survives the firing**: its signal, its host, and all the region holds. -/
+theorem Offered.removal_survives (wired : Wired ctx) (asked : K5bDue.Asked ctx.program) (mixed : Mixed ctx s) (at_ : Offered ctx v id x o w item fired host s) (ran : act ctx w (.fire item.id fired) s = .ok u) :
+    CancelStart ctx v id x o s u := by
+  have cells := at_.cells.2
+  have start := at_.ready.start
+  obtain ⟨fewer, ⟨compact, quiet, running⟩, runless, bodies, tokens⟩ := fire_leaves wired at_.firing start ran
+  have kept := act_mixed wired asked mixed at_.ready.untokened start.site.queued ran
+  obtain ⟨owner, boundary, found, interrupts⟩ := at_.firing.found
+  obtain ⟨_, _, agree⟩ := (fire_held wired at_.firing.unseeded at_.firing.queued at_.firing.site at_.firing.hangs found interrupts at_.firing.evented start).located s start (fun c _ => .refl c s) u () (lift_ok.mpr ran)
+  have same : ∀ c, (cancelUnit v id x o s).reads c → c ≠ .running → c.Agree s u := fun c reads own => ((agree c).2 fun writes => cells c writes own reads).1
+  have cancelable := at_.ending.cancelable
+  have region := at_.ending.region
+  have closed : ∀ key, (cancelArea id s).closes key → u.openItems[key]? = s.openItems[key]? := fun key closes => by
+    cases stood : s.openItems[key]? with
+    | none =>
+      cases left : u.openItems[key]? with
+      | none => rfl
+      | some other => rw [fewer.items key other left] at stood; cases stood
+    | some other => have := same (.item key) (.inr (.withdrawn (.own (.item (item := other) stood closes) fun no => no))) nofun; simp only [Cell.Agree] at this; exact this.trans stood
+  have clears : ∀ c, Clears x (taken v s) c → ¬ c.Scan → c ≠ .running → c.Agree s u := fun c clears keyed own => same c (.inr (.leaves (.left (.cleared clears) keyed))) own
+  have helds : ∀ i : OccurrenceId, atOrBelow x i.scope = true → u.slots.heldMap[i]? = s.slots.heldMap[i]? := fun i inside => by
+    cases stood : s.slots.heldMap[i]? with
+    | none =>
+      cases left : u.slots.heldMap[i]? with
+      | none => rfl
+      | some other => rw [fewer.held i other left] at stood; cases stood
+    | some other => have := clears (.held i) (.held inside stood) (fun no => no) nofun; simp only [Cell.Agree] at this; exact this.trans stood
+  have unwritten : ∀ c, ¬ (fireCells w item host s).writes c → c.Agree s u := fun c unwritten => ((agree c).2 unwritten).1
+  refine ⟨⟨⟨kept.placed.1, compact, quiet, running⟩, ?_, ?_⟩, ⟨⟨kept.placed.1, runless, closed, fun y inside i below => ?_⟩, ?_, ?_, ⟨fun y _ => by rw [fewer.scopes], fun i inside => ?_, fun key inside => closed key (.inr ⟨x, region, inside⟩),
+    fun unit token _ => by rw [tokens], fun i _ => ?_, helds, fun key _ => by rw [runless, cancelable.alike.runless], fun issue record _ => ?_, fun i run _ => by rw [bodies]⟩⟩⟩
+  · have := same (.signal v) (.inl .taking) nofun
+    simp only [Cell.Agree] at this; exact this.trans at_.site.queued
+  · have := same (.transition v) (.inl .transition) nofun
+    simp only [Cell.Agree] at this
+    exact (Std.ExtTreeMap.contains_eq_isSome_getElem?.trans (this ▸ rfl)).trans (Std.ExtTreeMap.contains_eq_isSome_getElem?.symm.trans at_.site.unrun)
+  · have owned := cancelable.owned
+    rw [owned_ids cancelable.alike.formed] at owned
+    have only : y = x := List.mem_singleton.mp (owned ▸ Std.ExtTreeMap.mem_keys.mpr inside)
+    exact helds i (only ▸ below)
+  · have := same (.record id) (.inr (.gone .record)) nofun
+    simp only [Cell.Agree] at this; exact this.trans cancelable.record
+  · have owned := cancelable.owned
+    rw [owned_ids cancelable.alike.formed] at owned
+    rw [owned_ids kept.placed.1, fewer.owners]; exact owned
+  · cases stood : s.occurrenceMap[i]? with
+    | none =>
+      cases left : u.occurrenceMap[i]? with
+      | none => rfl
+      | some other => rw [fewer.records i other left] at stood; cases stood
+    | some other => have := clears (.record i) (.record inside stood) (fun no => no) nofun; simp only [Cell.Agree] at this; exact this.trans stood
+  · have := unwritten (.parked i) fun written => by
+      rcases written with rim | written
+      · cases rim
+      · cases written with
+        | hosted _ written => cases written
+        | held _ written => cases written
+    simp only [Cell.Agree] at this; rw [this]
+  · have := unwritten (.retained issue) fun written => by
+      rcases written with rim | written
+      · cases rim
+      · cases written with
+        | hosted _ written => cases written
+        | held _ written => cases written
+    simp only [Cell.Agree] at this; rw [this]
+
+/-! ## The exchange -/
+
+theorem CancelStart.self (at_ : CancelStart ctx v id x o s u) : CancelStart ctx v id x o u u :=
+  ⟨at_.site, alike_self at_.held.alike.formed at_.held.alike.runless, at_.held.record, at_.held.owned, .refl _ _⟩
+
+/-- **Removing a region exchanges with the other stretch's pending firing**: the reference order removed first and the firing still ran, so the
+firing runs first too, the removal after it, and both orders end in one state; every state on either way keeps the invariant, accuracy included. -/
+theorem removal_meets (wired : Wired ctx) (asked : K5bDue.Asked ctx.program) (mixed : Mixed ctx s) (at_ : Offered ctx v id x o w item fired host s) {y : State}
+    (ran : act ctx v (.cancel id) s = .ok t) (ran' : act ctx w (.fire item.id fired) t = .ok y) :
+    ∃ u, act ctx w (.fire item.id fired) s = .ok u ∧ act ctx v (.cancel id) u = .ok y ∧ Mixed ctx t ∧ Mixed ctx u ∧ Mixed ctx y := by
+  obtain ⟨owner, boundary, found, interrupts⟩ := at_.firing.found
+  obtain ⟨cells, cells'⟩ := at_.cells
+  have begun : CancelStart ctx v id x o s s := ⟨at_.site, at_.ending.cancelable⟩
+  have start := at_.ready.start
+  have atT := at_.firing_survives wired asked mixed ran
+  have atU : ∀ u b, lift (act ctx w (.fire item.id fired)) s = .ok (u, b) → CancelStart ctx v id x o s u := fun u _ made => at_.removal_survives wired asked mixed (lift_ok.mp made)
+  have keptT := act_mixed wired asked mixed at_.untokened at_.site.queued ran
+  have tokensT := (cancel_absent wired at_.unseeded at_.ending at_.site ran).2.2.2.1 w at_.ready.untokened
+  have keptU : ∀ u, act ctx w (.fire item.id fired) s = .ok u → Mixed ctx u ∧ u.queuedTokens[v]? = none := fun u made =>
+    ⟨act_mixed wired asked mixed at_.ready.untokened start.site.queued made, by rw [(fire_leaves wired at_.firing start made).2.2.2.2]; exact at_.untokened⟩
+  obtain ⟨u, one, two⟩ := units_meet (a := ()) (b := ()) (lift_ok.mpr ran) (lift_ok.mpr ran') (cancel_held wired at_.unseeded at_.ending.keyed at_.ending.around begun)
+    (fire_held wired at_.firing.unseeded at_.firing.queued at_.firing.site at_.firing.hangs found interrupts at_.firing.evented start) begun start atT atU
+    at_.site.rest atT.site.rest (fun u b made => (atU u b made).site.rest)
+    (fun z _ made => by
+      obtain ⟨_, ⟨compact, quiet, running⟩, _⟩ := fire_leaves wired at_.firing atT.self (lift_ok.mp made)
+      exact ⟨(act_mixed wired asked keptT tokensT atT.site.queued (lift_ok.mp made)).placed.1, compact, quiet, running⟩)
+    (fun u b z _ made then_ => by
+      have there := atU u b made
+      obtain ⟨keptU, tokensU⟩ := keptU u (lift_ok.mp made)
+      obtain ⟨compact, quiet, running⟩ := cancel_rests wired at_.unseeded at_.ending.keyed there.self (lift_ok.mp then_)
+      exact ⟨(act_mixed wired asked keptU tokensU there.site.queued (lift_ok.mp then_)).placed.1, compact, quiet, running⟩) cells cells'
+  obtain ⟨keptU', tokensU⟩ := keptU u ((lift_ok (a := ())).mp one)
+  exact ⟨u, (lift_ok (a := ())).mp one, (lift_ok (a := ())).mp two, keptT, keptU', act_mixed wired asked keptT tokensT atT.site.queued ran'⟩
+
+#print axioms removal_meets
+#print axioms fires_meet
 
 end K5bCancels
