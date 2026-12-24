@@ -159,6 +159,9 @@ inductive Owns (unit : UnitKey) : Cell → Prop where
   | bound {parent : ScopeOccurrenceId} {element issue} : Of unit issue → Owns unit (.bound (parent.child element issue))
   /-- The instance data of a scope occurrence it entered, none but where that is a called instance's root. -/
   | calls {parent : ScopeOccurrenceId} {element issue} : Of unit issue → Owns unit (.calls (parent.child element issue))
+  /-- A completed occurrence's compensation record, under the position its completion issued (`Hooks.completed`). -/
+  | retained {issue} : Of unit issue → Owns unit (.retained issue)
+  | touchedRecord {issue} : Of unit issue → Owns unit (.touchedRecord issue)
 
 /-- Neither unit's batch queued the other. -/
 def Unrelated (u v : UnitKey) : Prop :=

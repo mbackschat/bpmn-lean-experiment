@@ -45,7 +45,7 @@ theorem unjobbed {kind : OpenKind} (waits : kind.view.conditional.isSome = true)
 
 /-- An open item's home is the scope occurrence it waits in, or one its host owns, directly within that. -/
 theorem home_lies {program : Program} (formed : WellFormed program s) {item : OpenItem} (stands : s.openItems[item.id]? = some item) {y : ScopeOccurrenceId}
-    (above : Above (homeScope s item) y) : homeScope s item ∈ s.scopeMap ∧ (Above item.id.occurrence.scope y ∨ y.parent? = some item.id.occurrence.scope) := by
+    (above : Above (homeScope s item) y) : homeScope s item ∈ s.scopeMap ∧ (Above item.id.occurrence.scope y ∨ Hosts s item y) := by
   have member := mem_itemList.mpr ⟨_, stands⟩
   refine ⟨scopeMap_of_ids formed.distinct (K5bAccuracy.home_stands formed member), ?_⟩
   obtain ⟨waited, inside, named, _, scope⟩ := formed.owned.itemOccurrences _ member
@@ -68,8 +68,9 @@ theorem home_lies {program : Program} (formed : WellFormed program s) {item : Op
     rcases List.suffix_cons_iff.mp above with whole | rest
     · refine .inr ?_
       rw [← segments] at whole
-      rw [← ScopeOccurrenceId.ofSegments_eta y, whole, ScopeOccurrenceId.ofSegments_eta]
-      exact parent
+      have whole : y = inner := by rw [← ScopeOccurrenceId.ofSegments_eta y, whole, ScopeOccurrenceId.ofSegments_eta]
+      rw [whole]
+      exact ⟨parent, _, by rw [← same, keyed]; exact stored, owned.2.1⟩
     · exact .inl rest
 
 /-- **An offer's cells are told** by any effect that writes the batch's names and wakes every woken item. -/
@@ -101,7 +102,7 @@ theorem offer_told (formed : WellFormed ctx.program s) {unit : UnitKey} {effect 
         have parent := owned_parent formed found named
         obtain ⟨_, _, home⟩ := home_stands_at formed woken.1
         rw [show (homeOwner _).scope = _ from home] at parent
-        exact .woken (wakened _ woken) (.scope (Std.ExtTreeMap.mem_iff_isSome_getElem?.mpr (by rw [found]; rfl)) (List.suffix_refl _) (.inr parent))
+        exact .woken (wakened _ woken) (.scope (Std.ExtTreeMap.mem_iff_isSome_getElem?.mpr (by rw [found]; rfl)) (List.suffix_refl _) (.inr ⟨parent, _, found, named⟩))
     | above woken above => exact .woken (wakened _ woken) (.scope (home_lies formed woken.1 above).1 above (home_lies formed woken.1 above).2)
     | deep woken above =>
       have member := mem_itemList.mpr ⟨_, woken.1⟩

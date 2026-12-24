@@ -286,7 +286,7 @@ theorem interrupt_told (formed : WellFormed ctx.program s) (issuing : s.issuing 
       · by_cases reported : c = .parkedBy s.issuing
         · subst reported; rw [issuing]; exact .own .reported
         · exact .removed does.reaches does.ends idled reported clears
-    | marked => exact .marked does.reaches does.signals rfl
+    | marked => exact .marked does.reaches places lies does.signals rfl
     | handled ends => obtain ⟨removed, removes, all⟩ := does.whole ends; exact .ended removes all places inside .handledError
   · cases read with
     | base => exact .placed places inside (.scope (lies ▸ List.suffix_refl _))

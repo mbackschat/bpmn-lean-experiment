@@ -19,7 +19,7 @@ Each has one theorem named `<hook>_held` or alike: what the hook reads and write
 
 ## Gaps the hooks found in the effect's vocabulary
 
-The draft's effect named what a unit may do to state it made or that nobody else holds. Proving the hooks one by one found four things a unit does to state an earlier unit made. Each is a widening inside `EqualEffect.lean`, with the separation theorem reproved; none adds a field to the state, the IL or a law.
+The draft's effect named what a unit may do to state it made or that nobody else holds. Proving the hooks one by one found five things a unit does to state an earlier unit made. Each is a widening inside `EqualEffect.lean`, with the separation theorem reproved; none adds a field to the state, the IL or a law.
 
 | Gap | Now | Owed by the composition (Q2) |
 |---|---|---|
@@ -27,5 +27,6 @@ The draft's effect named what a unit may do to state it made or that nobody else
 | An instance of a loop binds variables in its own scope occurrence | `sole` | `solo`: no two enabled units share it |
 | A completing occurrence ends boundaries an earlier unit armed | `Spends`, `Unhosts` | the boundary's item is armed on the occurrence the unit completes |
 | An interruption that ends the instance records the Error it handled | `Final` | none: the unit removes the whole instance |
+| A completion touches the idle scope occurrence its occurrence owns: its variables, its mark, the compensation records retained in it | `Closing`, `Closed` | `vacated`: no other enabled unit places work in it, which the idle check and the subscriptions the completion ends give |
 
 An interrupting Event Sub-Process also acts on the Sub-Process around it, whose boundaries it withdraws (`Interrupts.hostAt`); for that occurrence `claimed` follows from the removal the account charges, not from the queue naming each occurrence once.
