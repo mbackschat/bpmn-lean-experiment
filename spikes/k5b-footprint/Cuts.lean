@@ -6,7 +6,7 @@ import all Kernel.State.Items
 import all Kernel.State.Busy
 
 /-! Scratch (K5b Q3, second half): what closes a set of open items or drops a set of held entries, once for every operation that does
-(`closeItem`, `closeOwnItems`, `withdrawInside`, `withdrawHeld`), and a run of them over a list. -/
+(`closeItem`, `closeOwnItems`, `withdrawInside`, `withdrawHeld`). -/
 
 @[expose] public section
 
@@ -124,24 +124,6 @@ theorem closes_runs {op : State → State} {gone : State → List OpenItem} (cov
     · exact .inr ⟨idleReport_other _ _ own, by simp only [Cell.Agree]; rw [issuing]; exact idleReport_other _ _ own⟩
   all_goals exact .inr ⟨rfl, rfl⟩
 
-/-- A run whose premise the agreeing state owes only where it agrees. -/
-theorem runs_where {α : Type} {Holds Then : State → Prop} {f : State → Except Failure (State × α)} (runs : Runs Then f F t)
-    (owes : ∀ t', Holds t' → (∀ c, F.reads c → c.Agree t t') → Then t') : Runs Holds f F t :=
-  ⟨fun t' held agree => runs.located t' (owes t' held agree) agree, fun t' held agree => runs.fails t' (owes t' held agree) agree⟩
-
-/-- A run of operations over a list, each local from every state the run may be in. `Own` is what the run knows of its own state. -/
-theorem fold_runs {β : Type} {op : β → State → State} {Own : State → Prop} (covers : ∀ c, F.writes c → ¬ c.Scan → F.reads c) :
-    ∀ {l : List β} {t : State}, Own t → Holds t → (∀ b ∈ l, ∀ u, Own u → Own (op b u)) → (∀ b ∈ l, ∀ u, Holds u → Holds (op b u)) →
-      (∀ b ∈ l, ∀ u, Own u → Holds u → Runs Holds (fun u => .ok (op b u, ())) F u) → Runs Holds (fun u => .ok (l.foldl (fun u b => op b u) u, ())) F t
-  | [], _, _, _, _, _, _ => runs_answer covers (q := fun _ => ()) fun _ _ _ => rfl
-  | b :: rest, t, own, at_, owns, keeps, each => by
-    refine (Runs.next (Then := Holds) (g := fun _ u => .ok (rest.foldl (fun u b => op b u) u, ())) covers (each b (.head _) t own at_) at_ (fun u _ ran => ?_) fun t' u _ held _ ran => ?_).map id fun u => ?_
-    · cases ran
-      exact fold_runs covers (owns b (.head _) t own) (keeps b (.head _) t at_) (fun b inside => owns b (.tail _ inside)) (fun b inside => keeps b (.tail _ inside)) fun b inside => each b (.tail _ inside)
-    · cases ran; exact keeps b (.head _) t' held
-    · rfl
-
 end K5bCuts
 
 #print axioms K5bCuts.closes_runs
-#print axioms K5bCuts.fold_runs
