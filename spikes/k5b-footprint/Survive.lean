@@ -77,6 +77,7 @@ structure Adds (own : Own) (s t : State) : Prop where
     Lies own s key.occurrence.scope ∧ Mine' own s key.occurrence ∧ ∀ h, item.attachedTo = some h → Mine' own s h
   records : ∀ (id : OccurrenceId) o, t.occurrenceMap[id]? = some o → (∃ before, s.occurrenceMap[id]? = some before) ∨ Lies own s id.scope
   scopes : ∀ (y : ScopeOccurrenceId) entry, t.scopeMap[y]? = some entry → s.scopeMap[y]? = some entry ∨ Lies own s y ∧ ∀ h, entry.occurrence = some h → Mine' own s h
+  steady : ∀ (y : ScopeOccurrenceId) entry, t.scopeMap[y]? = some entry → s.scopeMap[y]? = some entry ∨ ∀ h, entry.occurrence = some h → s.occurrenceMap[h]? = none
   held : ∀ (id : OccurrenceId) entry, t.slots.heldMap[id]? = some entry → (∃ before, s.slots.heldMap[id]? = some before) ∨ Lies own s id.scope ∧ Mine' own s id
   parked : ∀ (id : OccurrenceId) flow, t.slots.parkedMap[id]? = some flow → (∃ before, s.slots.parkedMap[id]? = some before) ∨ Lies own s id.scope
   tokens : ∀ (unit : UnitKey) token, t.queuedTokens[unit]? = some token → s.queuedTokens[unit]? = some token ∨ Lies own s token.busyScope
@@ -116,7 +117,7 @@ theorem Kind.fire_adds (wired : Wired ctx) {item : OpenItem} {fired : Fired} {ho
       | held _ written => cases written <;> simp at which
       | _ => simp at which
   refine { compact, quiet, running, runless := fun _ => runless, called := fun called => called_fewer called fun _ _ found => fewer.scopes ▸ found, bound := fun bound y stands => ?_, items := fun key item found => .inl ⟨item, fewer.items _ _ found, rfl⟩, records := fun id o found => .inl ⟨o, fewer.records _ _ found⟩,
-           scopes := fun y entry found => .inl (fewer.scopes ▸ found), held := fun id entry found => .inl ⟨entry, fewer.held _ _ found⟩, parked := fun id flow found => .inl ⟨flow, ?_⟩,
+           scopes := fun y entry found => .inl (fewer.scopes ▸ found), steady := fun y entry found => .inl (fewer.scopes ▸ found), held := fun id entry found => .inl ⟨entry, fewer.held _ _ found⟩, parked := fun id flow found => .inl ⟨flow, ?_⟩,
            tokens := fun unit token found => .inl (tokens ▸ found), retained := fun issue record found => .inl ⟨record, ?_, rfl⟩, bodies := fun id run found => .inl ⟨run, bodies ▸ found, rfl⟩ }
   · have := plain (.inr (.inr ⟨y, rfl⟩))
     simp only [Cell.Agree] at this
@@ -154,7 +155,7 @@ theorem Kind.cancel_adds (wired : Wired ctx) {id : OccurrenceId} {x : ScopeOccur
     | none => rw [absent before] at found; cases found
     | some e' => exact ⟨e', rfl⟩
   refine { compact, quiet, running, runless := fun _ => runless, called := fun called => called_fewer called shrunk.scopes, bound := Kind.cancel_bound wired known ran, items := fun key item found => .inl ⟨item, shrunk.items _ _ found, rfl⟩, records := fun id o found => .inl (there (records id) found),
-           scopes := fun y entry found => .inl (shrunk.scopes _ _ found), held := fun id entry found => .inl (there (helds id) found), parked := fun id flow found => .inl (there (parked id) found),
+           scopes := fun y entry found => .inl (shrunk.scopes _ _ found), steady := fun y entry found => .inl (shrunk.scopes _ _ found), held := fun id entry found => .inl (there (helds id) found), parked := fun id flow found => .inl (there (parked id) found),
            tokens := fun unit token found => .inl (tokens _ _ found), retained := fun issue record found => .inl ⟨record, retained _ _ found, rfl⟩, bodies := fun id run found => .inl ⟨run, bodies _ _ found, rfl⟩ }
 
 theorem Kind.bare_adds (wired : Wired ctx) {id : OccurrenceId} {o : Occurrence} (known : (Kind.bare id o).Known ctx v s) (ran : (Kind.bare id o).next.run ctx v s = .ok t) : Adds (Kind.bare id o).own s t := by
@@ -162,7 +163,7 @@ theorem Kind.bare_adds (wired : Wired ctx) {id : OccurrenceId} {o : Occurrence} 
   obtain ⟨fewer, slots, tokens, variables, compact, quiet, running⟩ := K5bBared.bare_leaves wired unseeded baring site ran
   have scopes : t.scopeMap = s.scopeMap := fewer.scopes
   exact { compact, quiet, running, runless := fun runless => by rw [slots]; exact runless, called := fun called => called_fewer called fun _ _ found => scopes ▸ found, bound := fun bound => bound.frame scopes variables,
-          items := fun key item found => .inl ⟨item, fewer.items _ _ found, rfl⟩, records := fun id o found => .inl ⟨o, fewer.records _ _ found⟩, scopes := fun y entry found => .inl (scopes ▸ found),
+          items := fun key item found => .inl ⟨item, fewer.items _ _ found, rfl⟩, records := fun id o found => .inl ⟨o, fewer.records _ _ found⟩, scopes := fun y entry found => .inl (scopes ▸ found), steady := fun y entry found => .inl (scopes ▸ found),
           held := fun id entry found => .inl ⟨entry, slots ▸ found⟩, parked := fun id flow found => .inl ⟨flow, slots ▸ found⟩, tokens := fun unit token found => .inl (tokens ▸ found),
           retained := fun issue record found => .inl ⟨record, slots ▸ found, rfl⟩, bodies := fun id run found => .inl ⟨run, slots ▸ found, rfl⟩ }
 
@@ -178,7 +179,7 @@ theorem Kind.pass_adds (wired : Wired ctx) {o : Occurrence} {flows : List FlowId
   obtain ⟨rfl, _⟩ := same
   obtain ⟨_, _, _, shape⟩ := K5bPasses.passed_shape (ctx := ctx) (flows := flows) (type_ := type_) (u := taken v s) passer.reserved start.record
   refine { compact, quiet, running, runless := fun runless => by rw [slots]; exact runless, called := fun called => called_fewer called fun _ _ found => scopes ▸ found, bound := fun bound => ?_, items := fun key item found => .inl ⟨item, items ▸ found, rfl⟩, records := fun id o' found => .inl ?_,
-           scopes := fun y entry found => .inl (scopes ▸ found), held := fun id entry found => .inl ⟨entry, slots ▸ found⟩, parked := fun id flow found => .inl ⟨flow, slots ▸ found⟩,
+           scopes := fun y entry found => .inl (scopes ▸ found), steady := fun y entry found => .inl (scopes ▸ found), held := fun id entry found => .inl ⟨entry, slots ▸ found⟩, parked := fun id flow found => .inl ⟨flow, slots ▸ found⟩,
            tokens := fun unit token found => ?_, retained := fun issue record found => .inl ⟨record, slots ▸ found, rfl⟩, bodies := fun id run found => .inl ⟨run, slots ▸ found, rfl⟩ }
   · refine bound.frame scopes ?_
     rw [shape]; simp [K5bSignalled.ended, queueBatch_grouped_eq, Kernel.Laws.Step.journalDraft_eq, taken]
@@ -211,7 +212,7 @@ theorem Kind.begin_adds (wired : Wired ctx) {task : ElementId} {scope : ScopeOcc
   obtain ⟨scopes, _, variables, _, records, new, own, free, items⟩ := K5bBegun.begin_adds wired unseeded plain typed start ran
   have absent : s.occurrenceMap[(⟨scope, task, .fresh v 0⟩ : OccurrenceId)]? = none := of_new start.site.rest.formed (start.untabled unseeded) ⟨0, rfl⟩
   refine { compact, quiet, running, runless := fun runless => by rw [slots]; exact runless, called := fun called => called_fewer called fun _ _ found => scopes ▸ found, bound := fun bound => bound.frame scopes variables, items := fun key item found => ?_, records := fun id o found => ?_,
-           scopes := fun y entry found => .inl (scopes ▸ found), held := fun id entry found => .inl ⟨entry, slots ▸ found⟩, parked := fun id flow found => .inl ⟨flow, slots ▸ found⟩,
+           scopes := fun y entry found => .inl (scopes ▸ found), steady := fun y entry found => .inl (scopes ▸ found), held := fun id entry found => .inl ⟨entry, slots ▸ found⟩, parked := fun id flow found => .inl ⟨flow, slots ▸ found⟩,
            tokens := fun unit token found => .inl (tokens ▸ found), retained := fun issue record found => .inl ⟨record, slots ▸ found, rfl⟩, bodies := fun id run found => .inl ⟨run, slots ▸ found, rfl⟩ }
   · rw [items, Std.ExtTreeMap.getElem?_insert] at found
     split at found
@@ -228,7 +229,7 @@ theorem Kind.job_adds (wired : Wired ctx) {flow : FlowId} {scope : ScopeOccurren
   obtain ⟨scopes, slots, variables, tokens, ⟨new, own, free, items⟩, ⟨_, records⟩, compact, quiet, running⟩ := K5bStanding.job_stood wired unseeded target marked site ran
   have absent : s.occurrenceMap[(⟨scope, element, .fresh v 0⟩ : OccurrenceId)]? = none := of_new site.rest.formed (untabled_of site.rest.formed (Kind.idle_of site.rest) site.unrun unseeded) ⟨0, rfl⟩
   refine { compact, quiet, running, runless := fun runless => by rw [slots]; exact runless, called := fun called => called_fewer called fun _ _ found => scopes ▸ found, bound := fun bound => bound.frame scopes variables, items := fun key item found => ?_, records := fun id o found => ?_,
-           scopes := fun y entry found => .inl (scopes ▸ found), held := fun id entry found => .inl ⟨entry, slots ▸ found⟩, parked := fun id flow found => .inl ⟨flow, slots ▸ found⟩,
+           scopes := fun y entry found => .inl (scopes ▸ found), steady := fun y entry found => .inl (scopes ▸ found), held := fun id entry found => .inl ⟨entry, slots ▸ found⟩, parked := fun id flow found => .inl ⟨flow, slots ▸ found⟩,
            tokens := fun unit token found => .inl ?_, retained := fun issue record found => .inl ⟨record, slots ▸ found, rfl⟩, bodies := fun id run found => .inl ⟨run, slots ▸ found, rfl⟩ }
   · rw [items, Std.ExtTreeMap.getElem?_insert] at found
     split at found
@@ -249,7 +250,7 @@ theorem Kind.enter_adds (wired : Wired ctx) {flow : FlowId} {scope : ScopeOccurr
   obtain ⟨scopes, slots, variables, tokens, ⟨new, own, free, items⟩, records, compact, quiet, running⟩ := K5bArrived.arrive_leaves wired plain typed target unmarked unseeded start ran
   have absent := start.absent (task := task) unseeded
   refine { compact, quiet, running, runless := fun runless => by rw [slots]; exact runless, called := fun called => called_fewer called fun _ _ found => scopes ▸ found, bound := fun bound => bound.frame scopes variables, items := fun key item found => ?_, records := fun id o found => ?_,
-           scopes := fun y entry found => .inl (scopes ▸ found), held := fun id entry found => .inl ⟨entry, slots ▸ found⟩, parked := fun id flow found => .inl ⟨flow, slots ▸ found⟩,
+           scopes := fun y entry found => .inl (scopes ▸ found), steady := fun y entry found => .inl (scopes ▸ found), held := fun id entry found => .inl ⟨entry, slots ▸ found⟩, parked := fun id flow found => .inl ⟨flow, slots ▸ found⟩,
            tokens := fun unit token found => .inl ?_, retained := fun issue record found => .inl ⟨record, slots ▸ found, rfl⟩, bodies := fun id run found => .inl ⟨run, slots ▸ found, rfl⟩ }
   · rw [items, Std.ExtTreeMap.getElem?_insert] at found
     split at found
@@ -275,7 +276,7 @@ theorem Kind.guard_adds (wired : Wired ctx) {flow : FlowId} {scope : ScopeOccurr
   have formed := start.site.rest.formed
   refine { compact := K5bHosts.fires_compact trail.compact, quiet, running, runless := fun runless => by rw [slots, trail.slots]; exact runless, called := fun called => called_fewer called fun _ _ found => trail.scopes ▸ scopes ▸ found,
            bound := fun bound => bound.frame (scopes.trans trail.scopes) (variables.trans trail.variables), items := fun key item found => ?_, records := fun id o found => ?_,
-           scopes := fun y entry found => .inl (trail.scopes ▸ scopes ▸ found), held := fun id entry found => .inl ⟨entry, trail.slots ▸ slots ▸ found⟩, parked := fun id flow found => .inl ⟨flow, trail.slots ▸ slots ▸ found⟩,
+           scopes := fun y entry found => .inl (trail.scopes ▸ scopes ▸ found), steady := fun y entry found => .inl (trail.scopes ▸ scopes ▸ found), held := fun id entry found => .inl ⟨entry, trail.slots ▸ slots ▸ found⟩, parked := fun id flow found => .inl ⟨flow, trail.slots ▸ slots ▸ found⟩,
            tokens := fun unit token found => .inl ?_, retained := fun issue record found => .inl ⟨record, trail.slots ▸ slots ▸ found, rfl⟩, bodies := fun id run found => .inl ⟨run, trail.slots ▸ slots ▸ found, rfl⟩ }
   · rw [items] at found
     refine (trail.items key item found).imp (fun old => ⟨item, old, rfl⟩) fun ⟨_, own, at_, hung⟩ => ⟨by rw [at_]; exact Lies.here _, .inl (K5bCarried.of_new formed untabled own), fun h same => ?_⟩
