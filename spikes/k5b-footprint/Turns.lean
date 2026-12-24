@@ -79,6 +79,22 @@ theorem Kind.Known.waits (mixed : Mixed ctx s) {k : Kind} (known : k.Known ctx v
 theorem sep_idle {p q r : Own} (sep : Sep s p q) (home : r.home = p.home) (idle : ∀ x, ¬ r.region t x) (kept : ∀ {x}, q.region t x → q.region s x) (acts : ∀ id, r.acts = some id → q.acts ≠ some id) : Sep t r q :=
   ⟨acts, fun x inside => (idle x inside).elim, fun y inside => ⟨home ▸ (sep.clear' y (kept inside)).1, fun x inside => (idle x inside).elim⟩⟩
 
+/-- What stands above a new scope occurrence stands above its parent. -/
+theorem climbs {x y p : ScopeOccurrenceId} (new : x ∉ s.scopeMap) (parent : x.parent? = some p) (stands : y ∈ s.scopeMap) (above : Above x y) : Above p y := by
+  obtain ⟨_, segments⟩ := ScopeOccurrenceId.parent?_eq_some.mp parent
+  unfold Above at above ⊢
+  rw [segments, List.suffix_cons_iff] at above
+  exact above.resolve_left fun same => new (by rw [show x = y from ScopeOccurrenceId.ext (segments.trans same.symm)]; exact stands)
+
+/-- **A unit at work in a scope occurrence its producer entered is as far from the rest**: what is new there lies in no region the rest may end, and
+the rest works at nothing new. No kind asks it yet; a token that begins a Sub-Process will. -/
+theorem sep_new {program : Program} (formed : WellFormed program s) {p q r : Own} (sep : Sep s p q) (home : r.home = p.home ∨ r.home ∉ s.scopeMap ∧ r.home.parent? = some p.home) (stands : q.home ∈ s.scopeMap)
+    (fresh : ∀ x, r.region t x → x ∉ s.scopeMap ∧ x.parent? = some r.home) (kept : ∀ {x}, q.region t x → q.region s x) (acts : ∀ id, r.acts = some id → q.acts ≠ some id) : Sep t r q := by
+  have lies : ∀ {x}, q.region t x → x ∈ s.scopeMap := fun inside => (region_stands formed (kept inside)).1
+  have clear : ∀ {y}, q.region t y → ¬ Above r.home y := fun inside above => (sep.clear' _ (kept inside)).1 (home.elim (fun same => same ▸ above) fun ⟨new, parent⟩ => climbs new parent (lies inside) above)
+  exact ⟨acts, fun x inside => ⟨fun above => (fresh x inside).1 (around_stands formed stands above), fun y other above => (fresh x inside).1 (around_stands formed (lies other) above)⟩,
+    fun y inside => ⟨clear inside, fun x other above => clear inside (climbs (fresh x other).1 (fresh x other).2 (lies inside) above)⟩⟩
+
 /-- No unit apart from a firing goes on with the reservation the fired boundary waits in. -/
 theorem claimed {item : OpenItem} {fired : Fired} {host : OccurrenceId} (known : (Kind.fire item fired host).Known ctx v s) {c : Kind} (other : c.Known ctx w s) : c.own.acts ≠ some item.id.occurrence := by
   have stands := known.2.start.stands
