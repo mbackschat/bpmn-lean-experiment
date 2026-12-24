@@ -62,6 +62,10 @@ def Reaches (program : Program) (s : State) (effect : Effect) (base : ScopeOccur
   ∃ entry removed, s.scopeMap[base]? = some entry ∧ Interior program entry ∧ effect.removes removed ∧
     ∀ place : Place, place.scope ∈ s.scopeMap → Above place.scope base → entry.element ≠ some place.element → removed place
 
+theorem reached_stands {program : Program} {s : State} {effect : Effect} {base : ScopeOccurrenceId} (reaches : Reaches program s effect base) : base ∈ s.scopeMap := by
+  obtain ⟨_, _, found, _⟩ := reaches
+  exact Std.ExtTreeMap.mem_iff_isSome_getElem?.mpr (by rw [found]; rfl)
+
 /-- Each standing subscription is used at one element. -/
 theorem UsedAt.unique {program : Program} {item : OpenItem} {a b : ElementId} (one : UsedAt program item a) (two : UsedAt program item b) : a = b := by
   cases one with
@@ -120,6 +124,10 @@ structure Wakened (names : ElementId → String → Prop) (program : Program) (s
 within it (`Laws.Flow.Lifetime.removes`). -/
 def Ends (names : ElementId → String → Prop) (s : State) (effect : Effect) (base : ScopeOccurrenceId) : Prop :=
   ∀ (key : ItemKey) item, s.openItems[key]? = some item → Above key.occurrence.scope base → ∀ name, names item.element name → ∀ scope, effect.reads (scope, name)
+
+/-- What lies in `scope` ends with a removal of the unit's. -/
+def Cleared (names : ElementId → String → Prop) (program : Program) (s : State) (effect : Effect) (scope : ScopeOccurrenceId) : Prop :=
+  ∃ base, Reaches program s effect base ∧ Ends names s effect base ∧ Above scope base
 
 /-- The occurrence `item` hangs on owns the scope occurrence `y`, which lies directly within the item's. -/
 structure Hosts (s : State) (item : OpenItem) (y : ScopeOccurrenceId) : Prop where
@@ -355,16 +363,16 @@ inductive Read (names : ElementId → String → Prop) (program : Program) (unit
   | scanned {p} : (∀ item, p item = true → item.kind.view.conditional = none ∧ item.kind.view.job = none) →
       (∀ at_, at_ = HangsOn ∨ at_ = UsedAt → ∀ item, p item = true → Addressed at_ program item → ∀ id, at_ program item id → ∃ used, effect.uses used ∧ used.thing = .subscriptions id ∧ used.named = false) → Read names program unit s effect (.itemsWhere p)
   /-- A scan of the items a write wakes: whatever it meets reads a name the unit writes, and is woken unless the unit itself ended it before
-  it wrote, as a completion ends its boundaries before its outputs are offered. -/
+  it wrote, as a completion ends its boundaries before its outputs are offered, or cleared where it waited. -/
   | wakened {p} : (∀ item, p item = true → item.kind.view.job = none ∧ ∃ name scope, names item.element name ∧ effect.writes (scope, name)) →
-      (∀ (key : ItemKey) item, s.openItems[key]? = some item → p item = true → Wakened names program s effect item ∨ Ended names program s effect item) → Read names program unit s effect (.itemsWhere p)
+      (∀ (key : ItemKey) item, s.openItems[key]? = some item → p item = true → Wakened names program s effect item ∨ Ended names program s effect item ∨ Cleared names program s effect key.occurrence.scope) → Read names program unit s effect (.itemsWhere p)
   | woken {item c} : Wakened names program s effect item → Around names s item c → Read names program unit s effect c
   | acted {id c} : Acting program unit s effect id → Acted id c → Read names program unit s effect c
   | unhosting {host c} : Unhosts names program s effect host → Unhosting host c → Read names program unit s effect c
   | known {id c} : Known names program s effect id → c = .record id → Read names program unit s effect c
   /-- A scan of the held occurrences a write releases: whatever it meets waits for a name the unit writes. -/
   | releasing {p} : (∀ (id : OccurrenceId) entry, p id entry = true → ∃ name scope, Awaits program id.element name ∧ effect.writes (scope, name)) →
-      (∀ (id : OccurrenceId) entry, s.slots.heldMap[id]? = some entry → p id entry = true → Releases program s effect id) →
+      (∀ (id : OccurrenceId) entry, s.slots.heldMap[id]? = some entry → p id entry = true → Releases program s effect id ∨ Cleared names program s effect id.scope) →
       Read names program unit s effect (.heldWhere p)
   | released {id : OccurrenceId} {entry c} : s.slots.heldMap[id]? = some entry → Releases program s effect id → c = .record id → Read names program unit s effect c
   | instanceId : Read names program unit s effect .instanceId
@@ -518,6 +526,7 @@ theorem clears_unowned {program : Program} {s : State} (formed : WellFormed prog
   | retained _ found => cases owned with | retained own => exact retained_untabled formed untabled found own
   | body _ found => cases owned with | body own => exact body_untabled formed untabled found own
   | seat _ found seated => cases owned with | seat own => exact scope_untabled untabled (seat_issued formed found seated) own
+  | interrupted _ found => cases owned with | interrupted own => exact above_untabled formed untabled (standing found) (List.suffix_refl _) own
   | _ => cases owned
 
 /-- What names a place no removal around it clears. -/
@@ -1268,7 +1277,7 @@ theorem closed_unowned {program : Program} {s : State} (formed : WellFormed prog
   | scope => cases owned with | scope own => exact above_untabled formed untabled there (List.suffix_refl _) own
   | binding => cases owned with | binding _ own => exact above_untabled formed untabled there (List.suffix_refl _) own
   | bound => cases owned with | bound own => exact above_untabled formed untabled there (List.suffix_refl _) own
-  | interrupted => cases owned
+  | interrupted => cases owned with | interrupted own => exact above_untabled formed untabled there (List.suffix_refl _) own
   | retained found _ => cases owned with | retained own => exact retained_untabled formed untabled found own
   | touched found _ => cases owned with | touchedRecord own => exact retained_untabled formed untabled found own
   | body => cases owned with | body own => obtain ⟨_, found⟩ := works.stands; exact record_untabled formed untabled found own
@@ -1343,7 +1352,8 @@ theorem counted_unowned {names : ElementId → String → Prop} {program : Progr
   | bound => cases owned with | bound own => exact above_untabled formed untabled there (List.suffix_refl _) own
   | calls => cases owned with | calls own => exact above_untabled formed untabled there (List.suffix_refl _) own
   | seat => cases owned with | seat own => exact above_untabled formed untabled there (List.suffix_refl _) own
-  | interrupted | scopeOrdinal | occurrenceOrdinal => cases owned
+  | interrupted => cases owned with | interrupted own => exact above_untabled formed untabled there (List.suffix_refl _) own
+  | scopeOrdinal | occurrenceOrdinal => cases owned
   | retained found _ => cases owned with | retained own => exact retained_untabled formed untabled found own
   | touched found _ => cases owned with | touchedRecord own => exact retained_untabled formed untabled found own
   | body => cases owned with | body own => exact body_untabled formed untabled found own
@@ -1665,7 +1675,7 @@ theorem wrote_unread {program : Program} {s : State} (formed : WellFormed progra
     | transients => cases owned
     | completionBase => cases owned
     | named _ stands above _ named => exact named_unowned formed newU (around_stands formed stands above) named owned
-    | marked _ _ _ at_ => subst at_; cases owned
+    | marked _ stands _ at_ => subst at_; cases owned with | interrupted own => exact above_untabled formed newU stands (List.suffix_refl _) own
     | ended _ _ _ _ is => cases is <;> cases owned
   | binding places' stands above writes =>
     cases read with
@@ -1797,9 +1807,11 @@ theorem wrote_unread {program : Program} {s : State} (formed : WellFormed progra
     | own owned' => cases owned'
     | placed _ _ placed => cases placed
     | wakened _ each =>
-      rcases each _ _ takes.stands hit with wakes | ended
+      rcases each _ _ takes.stands hit with wakes | ended | ⟨base, reaches, _, above⟩
       · exact takes.spends.unwoken handling footprint' wakes
       · exact takes.spends.apart handling handling' claimed ended.spends
+      · obtain ⟨place, places, same⟩ := takes.placed
+        exact beside_clear (besideU ⟨_, reaches⟩) withdraws' reaches places (same ▸ above)
     | woken _ around => cases around
     | scanned _ covers =>
       cases takes.spends with
@@ -1875,8 +1887,10 @@ theorem wrote_unread {program : Program} {s : State} (formed : WellFormed progra
     | releasing _ each =>
       cases clears with
       | heldWhere within found hit =>
-        obtain ⟨place, places, same⟩ := (each _ _ found hit).placed
-        exact beside_clear beside withdraws reaches places (same ▸ above_of within)
+        rcases each _ _ found hit with releases | ⟨base, reaches', _, above⟩
+        · obtain ⟨place, places, same⟩ := releases.placed
+          exact beside_clear beside withdraws reaches places (same ▸ above_of within)
+        · exact removals_apart (besideU ⟨_, reaches'⟩) beside withdraws withdraws' reaches reaches' (above_of within) above
     | known knows at_ =>
       subst at_
       cases clears with
@@ -1905,11 +1919,12 @@ theorem wrote_unread {program : Program} {s : State} (formed : WellFormed progra
     | wakened _ each =>
       cases clears with
       | itemsWhere within found hit =>
-        rcases each _ _ found hit with wakes | ended
+        rcases each _ _ found hit with wakes | ended | ⟨base, reaches', _, above⟩
         · exact ends_woken ends wakes (by rw [formed.distinct.items _ _ found]; exact above_of within) footprint' (beside_clear beside withdraws reaches)
         · obtain ⟨place, places, same⟩ := ended.placed
           rw [formed.distinct.items _ _ found] at same
           exact beside_clear beside withdraws reaches places (same ▸ above_of within)
+        · exact removals_apart (besideU ⟨_, reaches'⟩) beside withdraws withdraws' reaches reaches' (above_of within) above
     | woken wakes around =>
       exact ends_woken ends wakes (clears_around formed wakes.stands clears around) footprint' (beside_clear beside withdraws reaches)
     | instanceId => cases clears
@@ -1945,7 +1960,7 @@ theorem wrote_unread {program : Program} {s : State} (formed : WellFormed progra
     | acted _ acted => cases acted
     | known _ at_ => cases at_
     | released _ _ at_ => cases at_
-    | own owned' => cases owned'
+    | own owned' => cases owned' with | interrupted own' => exact above_untabled formed newV (reached_stands reaches) (List.suffix_refl _) own'
     | placed _ _ placed => cases placed
     | woken _ around => cases around
     | held _ held => cases held
@@ -2188,7 +2203,7 @@ theorem wrote_unwritten {program : Program} {s : State} (formed : WellFormed pro
       refine clears_unowned formed idle freshU clears shared (fun token queued => ?_) owned
       obtain ⟨place, places, same⟩ := beside.seat token queued
       exact same ▸ beside_clear beside withdraws' reaches places
-    | marked _ _ _ at_ => subst at_; cases owned
+    | marked reaches _ _ at_ => subst at_; cases owned with | interrupted own => exact above_untabled formed newU (reached_stands reaches) (List.suffix_refl _) own
     | ended _ _ _ _ is => cases is <;> cases owned
   | binding places' stands above writes =>
     cases wrote' with
@@ -2311,7 +2326,7 @@ theorem wrote_unwritten {program : Program} {s : State} (formed : WellFormed pro
     | unhosted _ at_ => cases at_
     | solely works _ at_ => obtain ⟨_, same⟩ := at_; cases same
     | acted _ acted => cases acted
-    | own owned' => cases owned'
+    | own owned' => cases owned' with | interrupted own' => exact above_untabled formed newV (reached_stands reaches) (List.suffix_refl _) own'
     | taken _ _ held => cases held
     | removed reaches' _ _ _ clears =>
       cases clears with

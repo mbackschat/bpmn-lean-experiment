@@ -159,6 +159,8 @@ inductive Owns (unit : UnitKey) : Cell → Prop where
   | scope {parent : ScopeOccurrenceId} {element issue} : Of unit issue → Owns unit (.scope (parent.child element issue))
   | binding {parent : ScopeOccurrenceId} {element issue} (name) : Of unit issue → Owns unit (.binding (parent.child element issue) name)
   | bound {parent : ScopeOccurrenceId} {element issue} : Of unit issue → Owns unit (.bound (parent.child element issue))
+  /-- Whether an interrupting start ended the work there. -/
+  | interrupted {parent : ScopeOccurrenceId} {element issue} : Of unit issue → Owns unit (.interrupted (parent.child element issue))
   /-- The instance data of a scope occurrence it entered, none but where that is a called instance's root. -/
   | calls {parent : ScopeOccurrenceId} {element issue} : Of unit issue → Owns unit (.calls (parent.child element issue))
   /-- A completed occurrence's compensation record, under the position its completion issued (`Hooks.completed`). -/
@@ -195,6 +197,7 @@ theorem owns_apart {u v : UnitKey} (apart : Unrelated u v) {c : Cell} (one : Own
   case scope.scope one _ _ _ two => exact absurd (one.apart (child_inj (Cell.scope.inj same) ▸ two)) distinct
   case binding.binding one _ _ _ _ two => exact absurd (one.apart (child_inj (Cell.binding.inj same).1 ▸ two)) distinct
   case bound.bound one _ _ _ two => exact absurd (one.apart (child_inj (Cell.bound.inj same) ▸ two)) distinct
+  case interrupted.interrupted one _ _ _ two => exact absurd (one.apart (child_inj (Cell.interrupted.inj same) ▸ two)) distinct
   case calls.calls one _ _ _ two => exact absurd (one.apart (child_inj (Cell.calls.inj same) ▸ two)) distinct
   case seat.seat one _ _ _ _ two => exact absurd (one.apart (child_inj (Cell.seat.inj same).2 ▸ two)) distinct
   all_goals
