@@ -120,7 +120,7 @@ theorem openCatch_held (wired : Wired ctx) {occurrence : Occurrence} {owner : El
       | scope above => exact .placed covers.places stands (.scope above)
       | binding above named =>
         obtain ⟨subscription, held, holds⟩ := named
-        exact .binding stands above (covers.reads _ ⟨subscription, held, .inl holds⟩)
+        exact .binding covers.places stands above (covers.reads _ ⟨subscription, held, .inl holds⟩)
       | host no => exact no.elim
     · cases read with
       | own owned => exact .own owned

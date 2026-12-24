@@ -626,7 +626,7 @@ theorem openBegun_held (wired : Wired ctx) (formed : WellFormed ctx.program s) {
     | scope above => exact .placed covers.places stands (.scope above)
     | binding above named =>
       obtain ⟨subscription, held, holds⟩ := named
-      exact .binding stands above (covers.reads _ ⟨subscription, held, .inl holds⟩)
+      exact .binding covers.places stands above (covers.reads _ ⟨subscription, held, .inl holds⟩)
     | host hosted => obtain ⟨-, rfl⟩ := hosted; exact mine.read .owners
   · intro one inside id hangs
     rcases (steady one inside).2 with ⟨-, there⟩ | ⟨-, none_⟩

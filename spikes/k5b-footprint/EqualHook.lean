@@ -108,8 +108,8 @@ inductive EnterWrites (element : ElementId) (parent : ScopeOccurrenceId) (occurr
   | left {name} : name ∈ s.calledAt (entered element parent s) → EnterWrites element parent occurrence s (.left name)
 
 theorem enterScope_local {Holds : State → Prop} (element : ElementId) (parent : ScopeOccurrenceId) (locals : List (String × Value))
-    (occurrence : Option OccurrenceId) :
-    Local Holds (fun s => .ok (s.enterScope element parent locals occurrence))
+    (occurrence : Option OccurrenceId) (frame : Bool := false) :
+    Local Holds (fun s => .ok (s.enterScope element parent locals occurrence frame))
       fun s => ⟨EnterWrites element parent occurrence s, EnterWrites element parent occurrence s⟩ := by
   refine Local.write fun s s' _ _ agree => ?_
   have run := agree _ .running

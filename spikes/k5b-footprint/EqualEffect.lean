@@ -163,6 +163,14 @@ inductive Acted (id : OccurrenceId) : Cell → Prop where
   | owners : Acted id (.owners id)
   | attached : Acted id (.attached id)
 
+/-- The unit works alone in the standing scope occurrence `x`, which an earlier unit entered for its queue entry: an instance of a loop.
+Whatever waits in it, or right around it, is the unit's own, so nothing is as the unit starts. -/
+structure Solely (unit : UnitKey) (s : State) (effect : Effect) (x : ScopeOccurrenceId) : Prop where
+  sole : effect.sole x
+  stands : x ∈ s.scopeMap
+  placed : ∃ place, effect.places place ∧ place.scope = x
+  bare : ∀ (key : ItemKey) item, s.openItems[key]? = some item → Above key.occurrence.scope x ∨ x.parent? = some key.occurrence.scope → Of unit key.ordinal
+
 /-- The unit runs a queued signal. -/
 def BySignal (unit : UnitKey) : Prop := ∃ parent index, unit = UnitKey.signalUnit parent index
 
@@ -174,7 +182,9 @@ enters, what an occurrence whose item it takes holds with the scans that item le
 removes the work of. -/
 inductive Wrote (names : ElementId → String → Prop) (program : Program) (unit : UnitKey) (s : State) (effect : Effect) : Cell → Prop where
   | own {c} : Owns unit c → Wrote names program unit s effect c
-  | binding {base scope name} : base ∈ s.scopeMap → Above base scope → effect.writes (scope, name) → Wrote names program unit s effect (.binding scope name)
+  | binding {place : Place} {scope name} : effect.places place → place.scope ∈ s.scopeMap → Above place.scope scope → effect.writes (scope, name) → Wrote names program unit s effect (.binding scope name)
+  /-- A binding of the scope occurrence it works in alone, which its account need not name. -/
+  | solely {x c} : Solely unit s effect x → (∃ name, c = .binding x name) → Wrote names program unit s effect c
   | acted {id c} : Acting program unit s effect id → Acted id c → Wrote names program unit s effect c
   | opened {item : OpenItem} {p} : Mine program unit s effect item.id.occurrence → Addressed HangsOn program item → (∃ id, HangsOn program item id ∧ effect.opens (.subscriptions id)) →
       (∀ name, names item.element name → ∀ scope, effect.reads (scope, name)) → p item = true → Wrote names program unit s effect (.itemsWhere p)
@@ -205,9 +215,10 @@ inductive Read (names : ElementId → String → Prop) (program : Program) (unit
   | clock : Read names program unit s effect .clock
   | handledError {place : Place} : effect.places place → place.scope ∈ s.scopeMap → Read names program unit s effect .handledError
   | placed {place : Place} {c} : effect.places place → place.scope ∈ s.scopeMap → Placed s place.scope c → Read names program unit s effect c
-  | binding {base scope name} : base ∈ s.scopeMap → Above base scope → effect.reads (scope, name) → Read names program unit s effect (.binding scope name)
+  | binding {place : Place} {scope name} : effect.places place → place.scope ∈ s.scopeMap → Above place.scope scope → effect.reads (scope, name) → Read names program unit s effect (.binding scope name)
+  | solely {x c} : Solely unit s effect x → (∃ name, c = .binding x name) → Read names program unit s effect c
   /-- A binding the unit writes, which it reads to find where its write lands. -/
-  | rewritten {base scope name} : base ∈ s.scopeMap → Above base scope → effect.writes (scope, name) → Read names program unit s effect (.binding scope name)
+  | rewritten {place : Place} {scope name} : effect.places place → place.scope ∈ s.scopeMap → Above place.scope scope → effect.writes (scope, name) → Read names program unit s effect (.binding scope name)
   | scanned {p} : (∀ item, p item = true → item.kind.view.conditional = none ∧ item.kind.view.job = none) →
       (∀ at_, at_ = HangsOn ∨ at_ = UsedAt → ∀ item, p item = true → Addressed at_ program item → ∀ id, at_ program item id → ∃ used, effect.uses used ∧ used.thing = .subscriptions id ∧ used.named = false) → Read names program unit s effect (.itemsWhere p)
   /-- A scan of the items a write wakes: whatever it meets reads a name the unit writes. -/
@@ -875,6 +886,12 @@ theorem removals_apart {names : ElementId → String → Prop} {program : Progra
   · exact beside_clear beside withdraws' root' places inner
   · exact beside_clear beside' withdraws root places' inner
 
+theorem Solely.quiet {program : Program} {s : State} (formed : WellFormed program s) {unit : UnitKey} (untabled : Untabled unit s) {effect : Effect} {x : ScopeOccurrenceId}
+    (solely : Solely unit s effect x) {item : OpenItem} (stands : s.openItems[item.id]? = some item) : ¬ (Above item.id.occurrence.scope x ∨ x.parent? = some item.id.occurrence.scope) := fun lies => by
+  obtain ⟨index, same⟩ := solely.bare _ _ stands lies
+  have := (formed.issued.items item (mem_itemList.mpr ⟨_, stands⟩)).2.2 unit index same
+  rw [untabled index] at this; cases this
+
 /-- A cell one unit writes is none an effect apart from its own reads. -/
 theorem wrote_unread {program : Program} {s : State} (formed : WellFormed program s) (idle : s.issuing = .ofRoot .seed) {u v : UnitKey}
     (unrelated : Unrelated u v) (freshU : s.transitions.contains u = false ∧ u ≠ .ofRoot .seed)
@@ -886,20 +903,22 @@ theorem wrote_unread {program : Program} {s : State} (formed : WellFormed progra
     (besideV : (∃ base, Reaches program s own base) → Beside names program v s other G) (besideU : (∃ base, Reaches program s other base) → Beside names program u s own F)
     (called : (∃ base, Reaches program s own base) → (∃ base, Reaches program s other base) → CalledOnce s)
     (rested : BySignal u → ¬ ByIdle v) (doubly : ∀ cell, ¬ (own.writes cell ∧ other.writes cell))
-    (claimed : ∀ id, ¬ (own.acts id ∧ other.acts id))
+    (claimed : ∀ id, ¬ (own.acts id ∧ other.acts id)) (solo : ∀ x (place : Place), own.sole x → other.places place → ¬ Above place.scope x)
+    (solo' : ∀ x (place : Place), other.sole x → own.places place → ¬ Above place.scope x)
     {c : Cell} (shared : c ≠ .running) (reads : G.reads c) (wrote : Wrote names program u s own c) (read : Read names program v s other c) : False := by
   have newU := untabled_of formed idle freshU.1 freshU.2
   have newV := untabled_of formed idle freshV.1 freshV.2
   cases wrote with
   | own owned =>
     cases read with
+    | solely works at_ => obtain ⟨_, rfl⟩ := at_; exact above_unowned formed newU works.stands (List.suffix_refl _) (.inr (.inl ⟨_, rfl⟩)) owned
     | acted acting acted => exact acted_unowned formed (acting.alone formed newV) newU acted owned
     | own owned' => exact shared (owns_apart unrelated owned owned')
     | clock => cases owned
     | handledError => cases owned
     | placed _ stands placed => exact placed_unowned formed newU stands placed owned
-    | binding stands above _ => exact above_unowned formed newU stands above (.inr (.inl ⟨_, rfl⟩)) owned
-    | rewritten stands above _ => exact above_unowned formed newU stands above (.inr (.inl ⟨_, rfl⟩)) owned
+    | binding _ stands above _ => exact above_unowned formed newU stands above (.inr (.inl ⟨_, rfl⟩)) owned
+    | rewritten _ stands above _ => exact above_unowned formed newU stands above (.inr (.inl ⟨_, rfl⟩)) owned
     | scanned => cases owned
     | held takes held => exact held_unowned formed takes newU held owned
     | wakened => cases owned
@@ -918,14 +937,15 @@ theorem wrote_unread {program : Program} {s : State} (formed : WellFormed progra
     | named _ stands above _ named => exact named_unowned formed newU (around_stands formed stands above) named owned
     | marked _ _ _ at_ => subst at_; cases owned
     | ended _ _ _ _ is => rcases is with rfl | rfl <;> cases owned
-  | binding stands above writes =>
+  | binding places' stands above writes =>
     cases read with
+    | solely works at_ => obtain ⟨_, same⟩ := at_; cases same; exact solo' _ _ works.sole places' above
     | acted _ acted => cases acted
     | released _ _ at_ => cases at_
     | own owned' => exact above_unowned formed newV stands above (.inr (.inl ⟨_, rfl⟩)) owned'
     | placed _ _ placed => cases placed
-    | binding _ _ reads => exact footprint _ ⟨writes, reads⟩
-    | rewritten _ _ reads => exact doubly _ ⟨writes, reads⟩
+    | binding _ _ _ reads => exact footprint _ ⟨writes, reads⟩
+    | rewritten _ _ _ reads => exact doubly _ ⟨writes, reads⟩
     | held _ held => cases held
     | woken wakes around => cases around with | binding _ _ _ named => exact footprint _ ⟨writes, wakes.reads _ named _⟩
     | removing reaches ends _ _ _ clears =>
@@ -940,6 +960,7 @@ theorem wrote_unread {program : Program} {s : State} (formed : WellFormed progra
   | opened anchored addressed opens minds hit =>
     obtain ⟨id, hangs, opens⟩ := opens
     cases read with
+    | solely works at_ => obtain ⟨_, same⟩ := at_; cases same
     | acted _ acted => cases acted
     | released _ _ at_ => cases at_
     | own owned' => cases owned'
@@ -958,6 +979,7 @@ theorem wrote_unread {program : Program} {s : State} (formed : WellFormed progra
     | ended _ _ _ _ is => rcases is with h | h <;> cases h
   | stood anchored job hit =>
     cases read with
+    | solely works at_ => obtain ⟨_, same⟩ := at_; cases same
     | acted _ acted => cases acted
     | released _ _ at_ => cases at_
     | own owned' => cases owned'
@@ -972,6 +994,7 @@ theorem wrote_unread {program : Program} {s : State} (formed : WellFormed progra
     | ended _ _ _ _ is => rcases is with h | h <;> cases h
   | taken takes keyed held =>
     cases read with
+    | solely works at_ => obtain ⟨_, rfl⟩ := at_; cases held
     | acted acting acted => exact acted_unheld (acting.alone formed newV) takes acted held
     | own owned' => exact held_unowned formed takes newV held owned'
     | clock => cases held
@@ -1000,6 +1023,7 @@ theorem wrote_unread {program : Program} {s : State} (formed : WellFormed progra
     | ended _ _ _ _ is => rcases is with rfl | rfl <;> cases held
   | closed takes hit =>
     cases read with
+    | solely works at_ => obtain ⟨_, same⟩ := at_; cases same
     | acted _ acted => cases acted
     | released _ _ at_ => cases at_
     | own owned' => cases owned'
@@ -1023,6 +1047,10 @@ theorem wrote_unread {program : Program} {s : State} (formed : WellFormed progra
   | removed reaches ends idled reported clears =>
     have beside := besideV ⟨_, reaches⟩
     cases read with
+    | solely works at_ =>
+      obtain ⟨_, rfl⟩ := at_
+      obtain ⟨place, places, same⟩ := works.placed
+      cases clears with | binding _ inside _ => exact beside_clear beside withdraws reaches places (same ▸ above_of_below inside)
     | acted acting acted =>
       obtain ⟨place, places, same⟩ := acting.placed
       exact beside_clear beside withdraws reaches places (same ▸ clears_acted (acting.alone formed newV) clears acted)
@@ -1044,12 +1072,12 @@ theorem wrote_unread {program : Program} {s : State} (formed : WellFormed progra
     | clock => cases clears
     | handledError => cases clears
     | placed places _ placed => exact beside_clear beside withdraws reaches places (clears_unplaced formed clears placed)
-    | binding _ _ _ =>
+    | binding _ _ _ _ =>
       rcases beside.named _ _ (.inl reads) with ⟨place, places, lies⟩ | ⟨item, wakes, around⟩
       case inr => obtain ⟨_, both⟩ := ends_woken ends wakes (clears_around formed wakes.stands clears around); exact footprint' _ both
       cases clears with
       | binding _ inside _ => exact beside_clear beside withdraws reaches places (lies.elim (fun above => (above_of_below inside).trans above) (parent_above inside))
-    | rewritten _ _ _ =>
+    | rewritten _ _ _ _ =>
       rcases beside.named _ _ (.inl reads) with ⟨place, places, lies⟩ | ⟨item, wakes, around⟩
       case inr => obtain ⟨_, both⟩ := ends_woken ends wakes (clears_around formed wakes.stands clears around); exact footprint' _ both
       cases clears with
@@ -1086,6 +1114,7 @@ theorem wrote_unread {program : Program} {s : State} (formed : WellFormed progra
   | marked reaches signals at_ =>
     subst at_
     cases read with
+    | solely works at_ => obtain ⟨_, same⟩ := at_; cases same
     | acted _ acted => cases acted
     | released _ _ at_ => cases at_
     | own owned' => cases owned'
@@ -1104,6 +1133,7 @@ theorem wrote_unread {program : Program} {s : State} (formed : WellFormed progra
     | ended _ _ _ _ is => rcases is with h | h <;> cases h
   | ended removes all places stands is =>
     cases read with
+    | solely works at_ => obtain ⟨_, rfl⟩ := at_; rcases is with h | h <;> cases h
     | acted _ acted => rcases is with rfl | rfl <;> cases acted
     | releasing => rcases is with h | h <;> cases h
     | released _ _ at_ => rcases is with rfl | rfl <;> cases at_
@@ -1126,6 +1156,7 @@ theorem wrote_unread {program : Program} {s : State} (formed : WellFormed progra
   | recorded wakes at_ =>
     subst at_
     cases read with
+    | solely works at_ => obtain ⟨_, same⟩ := at_; cases same
     | acted _ acted => cases acted
     | released _ _ at_ => cases at_
     | own owned' => exact around_unowned (names := names) formed wakes.stands newV .item owned'
@@ -1145,6 +1176,7 @@ theorem wrote_unread {program : Program} {s : State} (formed : WellFormed progra
     | ended _ _ _ _ is => rcases is with h | h <;> cases h
   | rescanned wakes conditional hit =>
     cases read with
+    | solely works at_ => obtain ⟨_, same⟩ := at_; cases same
     | acted _ acted => cases acted
     | released _ _ at_ => cases at_
     | own owned' => cases owned'
@@ -1165,6 +1197,7 @@ theorem wrote_unread {program : Program} {s : State} (formed : WellFormed progra
     | ended _ _ _ _ is => rcases is with h | h <;> cases h
   | holding anchored minds hit =>
     cases read with
+    | solely works at_ => obtain ⟨_, same⟩ := at_; cases same
     | acted _ acted => cases acted
     | own owned' => cases owned'
     | placed _ _ placed => cases placed
@@ -1180,6 +1213,7 @@ theorem wrote_unread {program : Program} {s : State} (formed : WellFormed progra
     | ended _ _ _ _ is => rcases is with h | h <;> cases h
   | acted acting acted =>
     cases read with
+    | solely works at_ => obtain ⟨_, rfl⟩ := at_; cases acted
     | own owned' => exact acted_unowned formed (acting.alone formed newU) newV acted owned'
     | clock | handledError | instanceId | transients | binding | rewritten | scanned | wakened | releasing => cases acted
     | placed _ _ placed => exact acted_unplaced (acting.alone formed newU) acted placed
@@ -1199,6 +1233,27 @@ theorem wrote_unread {program : Program} {s : State} (formed : WellFormed progra
     | named _ _ _ _ named => exact acted_unnamed (acting.alone formed newU) named acted
     | marked _ _ _ at_ => subst at_; cases acted
     | ended _ _ _ _ is => rcases is with rfl | rfl <;> cases acted
+  | solely works at_ =>
+    obtain ⟨_, rfl⟩ := at_
+    cases read with
+    | solely works' at_ =>
+      obtain ⟨_, same⟩ := at_; cases same
+      obtain ⟨place, places, same⟩ := works'.placed
+      exact solo _ _ works.sole places (same ▸ List.suffix_refl _)
+    | acted _ acted => cases acted
+    | released _ _ at_ => cases at_
+    | own owned' => exact above_unowned formed newV works.stands (List.suffix_refl _) (.inr (.inl ⟨_, rfl⟩)) owned'
+    | placed _ _ placed => cases placed
+    | binding places _ above _ => exact solo _ _ works.sole places above
+    | rewritten places _ above _ => exact solo _ _ works.sole places above
+    | held _ held => cases held
+    | woken wakes around => cases around with | binding _ _ lies _ => exact works.quiet formed newU wakes.stands lies
+    | removing reaches _ _ _ _ clears =>
+      obtain ⟨place, places, same⟩ := works.placed
+      cases clears with | binding _ inside _ => exact beside_clear (besideU ⟨_, reaches⟩) withdraws' reaches places (same ▸ above_of_below inside)
+    | named _ _ _ _ named => exact named_unbound named
+    | marked _ _ _ at_ => cases at_
+    | ended _ _ _ _ is => rcases is with h | h <;> cases h
 
 /-- A keyed cell one unit writes is none an effect apart from its own writes. -/
 theorem wrote_unwritten {program : Program} {s : State} (formed : WellFormed program s) (idle : s.issuing = .ofRoot .seed) {u v : UnitKey}
@@ -1210,15 +1265,17 @@ theorem wrote_unwritten {program : Program} {s : State} (formed : WellFormed pro
     (withdraws' : ∀ removed place, ¬ (other.removes removed ∧ own.places place ∧ removed place))
     (besideV : (∃ base, Reaches program s own base) → Beside names program v s other G) (besideU : (∃ base, Reaches program s other base) → Beside names program u s own F)
     (called : (∃ base, Reaches program s own base) → (∃ base, Reaches program s other base) → CalledOnce s)
-    (claimed : ∀ id, ¬ (own.acts id ∧ other.acts id)) {c : Cell} (shared : c ≠ .running) (keyed : ¬ c.Scan) (wrote : Wrote names program u s own c) (wrote' : Wrote names program v s other c) : False := by
+    (claimed : ∀ id, ¬ (own.acts id ∧ other.acts id)) (solo : ∀ x (place : Place), own.sole x → other.places place → ¬ Above place.scope x)
+    (solo' : ∀ x (place : Place), other.sole x → own.places place → ¬ Above place.scope x) {c : Cell} (shared : c ≠ .running) (keyed : ¬ c.Scan) (wrote : Wrote names program u s own c) (wrote' : Wrote names program v s other c) : False := by
   have newU := untabled_of formed idle freshU.1 freshU.2
   have newV := untabled_of formed idle freshV.1 freshV.2
   cases wrote with
   | own owned =>
     cases wrote' with
+    | solely works at_ => obtain ⟨_, rfl⟩ := at_; exact above_unowned formed newU works.stands (List.suffix_refl _) (.inr (.inl ⟨_, rfl⟩)) owned
     | acted acting acted => exact acted_unowned formed (acting.alone formed newV) newU acted owned
     | own owned' => exact shared (owns_apart unrelated owned owned')
-    | binding stands above _ => exact above_unowned formed newU stands above (.inr (.inl ⟨_, rfl⟩)) owned
+    | binding _ stands above _ => exact above_unowned formed newU stands above (.inr (.inl ⟨_, rfl⟩)) owned
     | opened | stood | closed | rescanned | holding => cases owned
     | recorded wakes at_ => subst at_; exact around_unowned (names := names) formed wakes.stands newU .item owned
     | taken takes _ held => exact held_unowned formed takes newU held owned
@@ -1229,11 +1286,12 @@ theorem wrote_unwritten {program : Program} {s : State} (formed : WellFormed pro
       exact same ▸ beside_clear beside withdraws' reaches places
     | marked _ _ at_ => subst at_; cases owned
     | ended _ _ _ _ is => rcases is with rfl | rfl <;> cases owned
-  | binding stands above writes =>
+  | binding places' stands above writes =>
     cases wrote' with
+    | solely works at_ => obtain ⟨_, same⟩ := at_; cases same; exact solo' _ _ works.sole places' above
     | acted _ acted => cases acted
     | own owned' => exact above_unowned formed newV stands above (.inr (.inl ⟨_, rfl⟩)) owned'
-    | binding _ _ writes' => exact footprint _ ⟨writes, writes'⟩
+    | binding _ _ _ writes' => exact footprint _ ⟨writes, writes'⟩
     | taken _ _ held => cases held
     | removed reaches ends _ _ clears =>
       have beside := besideU ⟨_, reaches⟩
@@ -1246,6 +1304,7 @@ theorem wrote_unwritten {program : Program} {s : State} (formed : WellFormed pro
   | opened | stood | closed | rescanned | holding => exact keyed trivial
   | taken takes _ held =>
     cases wrote' with
+    | solely works at_ => obtain ⟨_, rfl⟩ := at_; cases held
     | acted acting acted => exact acted_unheld (acting.alone formed newV) takes acted held
     | own owned' => exact held_unowned formed takes newV held owned'
     | binding => cases held
@@ -1263,6 +1322,10 @@ theorem wrote_unwritten {program : Program} {s : State} (formed : WellFormed pro
   | removed reaches ends idled reported clears =>
     have beside := besideV ⟨_, reaches⟩
     cases wrote' with
+    | solely works at_ =>
+      obtain ⟨_, rfl⟩ := at_
+      obtain ⟨place, places, same⟩ := works.placed
+      cases clears with | binding _ inside _ => exact beside_clear beside withdraws reaches places (same ▸ above_of_below inside)
     | acted acting acted =>
       obtain ⟨place, places, same⟩ := acting.placed
       exact beside_clear beside withdraws reaches places (same ▸ clears_acted (acting.alone formed newV) clears acted)
@@ -1270,7 +1333,7 @@ theorem wrote_unwritten {program : Program} {s : State} (formed : WellFormed pro
       refine clears_unowned formed idle freshV clears shared (fun token queued => ?_) owned
       obtain ⟨place, places, same⟩ := beside.seat token queued
       exact same ▸ beside_clear beside withdraws reaches places
-    | binding _ _ writes =>
+    | binding _ _ _ writes =>
       rcases beside.named _ _ (.inr writes) with ⟨place, places, lies⟩ | ⟨item, wakes, around⟩
       case inr => obtain ⟨_, both⟩ := ends_woken ends wakes (clears_around formed wakes.stands clears around); exact footprint' _ both
       cases clears with
@@ -1293,6 +1356,7 @@ theorem wrote_unwritten {program : Program} {s : State} (formed : WellFormed pro
   | marked reaches _ at_ =>
     subst at_
     cases wrote' with
+    | solely works at_ => obtain ⟨_, same⟩ := at_; cases same
     | acted _ acted => cases acted
     | own owned' => cases owned'
     | taken _ _ held => cases held
@@ -1305,6 +1369,7 @@ theorem wrote_unwritten {program : Program} {s : State} (formed : WellFormed pro
     | ended _ _ _ _ is => rcases is with h | h <;> cases h
   | ended removes all places stands is =>
     cases wrote' with
+    | solely works at_ => obtain ⟨_, rfl⟩ := at_; rcases is with h | h <;> cases h
     | acted _ acted => rcases is with rfl | rfl <;> cases acted
     | own owned' => rcases is with rfl | rfl <;> cases owned'
     | binding => rcases is with h | h <;> cases h
@@ -1317,6 +1382,7 @@ theorem wrote_unwritten {program : Program} {s : State} (formed : WellFormed pro
   | recorded wakes at_ =>
     subst at_
     cases wrote' with
+    | solely works at_ => obtain ⟨_, same⟩ := at_; cases same
     | acted _ acted => cases acted
     | own owned' => exact around_unowned (names := names) formed wakes.stands newV .item owned'
     | taken takes _ held =>
@@ -1332,6 +1398,7 @@ theorem wrote_unwritten {program : Program} {s : State} (formed : WellFormed pro
     | ended _ _ _ _ is => rcases is with h | h <;> cases h
   | acted acting acted =>
     cases wrote' with
+    | solely works at_ => obtain ⟨_, rfl⟩ := at_; cases acted
     | own owned' => exact acted_unowned formed (acting.alone formed newU) newV acted owned'
     | binding => cases acted
     | opened | stood | closed | rescanned | holding => exact keyed trivial
@@ -1345,6 +1412,22 @@ theorem wrote_unwritten {program : Program} {s : State} (formed : WellFormed pro
     | recorded _ at_ => subst at_; cases acted
     | marked _ _ at_ => subst at_; cases acted
     | ended _ _ _ _ is => rcases is with rfl | rfl <;> cases acted
+  | solely works at_ =>
+    obtain ⟨_, rfl⟩ := at_
+    cases wrote' with
+    | solely works' at_ =>
+      obtain ⟨_, same⟩ := at_; cases same
+      obtain ⟨place, places, same⟩ := works'.placed
+      exact solo _ _ works.sole places (same ▸ List.suffix_refl _)
+    | acted _ acted => cases acted
+    | own owned' => exact above_unowned formed newV works.stands (List.suffix_refl _) (.inr (.inl ⟨_, rfl⟩)) owned'
+    | binding places _ above _ => exact solo _ _ works.sole places above
+    | taken _ _ held => cases held
+    | removed reaches _ _ _ clears =>
+      obtain ⟨place, places, same⟩ := works.placed
+      cases clears with | binding _ inside _ => exact beside_clear (besideU ⟨_, reaches⟩) withdraws' reaches places (same ▸ above_of_below inside)
+    | marked _ _ at_ => cases at_
+    | ended _ _ _ _ is => rcases is with h | h <;> cases h
 
 /-- **Effects apart, footprints apart**: for any two units, what the diamond's premise says of their effects keeps every cell
 one writes out of what the other touches. No two queue entries name one occurrence (`claimed`). A unit that removes asks the other how it lies beside a removal (`Beside`); two
@@ -1355,7 +1438,8 @@ theorem told_apart {program : Program} {s : State} (formed : WellFormed program 
     (told : Told names program u s own F) (told' : Told names program v s other G)
     (besideU : (∃ base, Reaches program s other base) → Beside names program u s own F) (besideV : (∃ base, Reaches program s own base) → Beside names program v s other G)
     (called : (∃ base, Reaches program s own base) → (∃ base, Reaches program s other base) → CalledOnce s)
-    (rested : (BySignal u → ¬ ByIdle v) ∧ (BySignal v → ¬ ByIdle u)) (claimed : ∀ id, ¬ (own.acts id ∧ other.acts id)) :
+    (rested : (BySignal u → ¬ ByIdle v) ∧ (BySignal v → ¬ ByIdle u)) (claimed : ∀ id, ¬ (own.acts id ∧ other.acts id))
+    (solo : ∀ x (place : Place), (own.sole x → other.places place → ¬ Above place.scope x) ∧ (other.sole x → own.places place → ¬ Above place.scope x)) :
     (∀ c, F.writes c → c ≠ .running → ¬ G.reads c ∧ (¬ c.Scan → ¬ G.writes c)) ∧
       ∀ c, G.writes c → c ≠ .running → ¬ F.reads c := by
   have back : Unrelated v u := ⟨unrelated.1.symm, fun index => ⟨(unrelated.2 index).2.2.1, (unrelated.2 index).2.2.2, (unrelated.2 index).1, (unrelated.2 index).2.1⟩⟩
@@ -1363,11 +1447,12 @@ theorem told_apart {program : Program} {s : State} (formed : WellFormed program 
   have out' := fun removed place => (apart.withdraws removed place).2
   refine ⟨fun c writes shared => ⟨fun reads => ?_, fun keyed writes' => ?_⟩, fun c writes shared reads => ?_⟩
   · exact wrote_unread formed idle unrelated freshU freshV (fun cell both => (apart.footprint cell).1 ⟨both.1, .inl both.2⟩) (fun cell both => (apart.footprint cell).2 both) apart.handling.2
-      out out' besideV besideU called rested.1 (fun cell both => (apart.footprint cell).1 ⟨both.1, .inr both.2⟩) claimed shared reads (told.writes c writes) (told'.reads c reads)
+      out out' besideV besideU called rested.1 (fun cell both => (apart.footprint cell).1 ⟨both.1, .inr both.2⟩) claimed (fun x place => (solo x place).1) (fun x place => (solo x place).2) shared reads (told.writes c writes) (told'.reads c reads)
   · exact wrote_unwritten formed idle unrelated freshU freshV (fun cell both => (apart.footprint cell).1 ⟨both.1, .inr both.2⟩) (fun cell both => (apart.footprint cell).2 both)
       (fun cell both => (apart.footprint cell).1 ⟨both.1, .inl both.2⟩) apart.handling.2 out out' besideV besideU called
-      claimed shared keyed (told.writes c writes) (told'.writes c writes')
+      claimed (fun x place => (solo x place).1) (fun x place => (solo x place).2) shared keyed (told.writes c writes) (told'.writes c writes')
   · exact wrote_unread formed idle back freshV freshU (fun cell both => (apart.footprint cell).2 both) (fun cell both => (apart.footprint cell).1 ⟨both.1, .inl both.2⟩) apart.handling.1 out' out besideU besideV
-      (fun a b => called b a) rested.2 (fun cell both => (apart.footprint cell).1 ⟨both.2, .inr both.1⟩) (fun id both => claimed id ⟨both.2, both.1⟩) shared reads (told'.writes c writes) (told.reads c reads)
+      (fun a b => called b a) rested.2 (fun cell both => (apart.footprint cell).1 ⟨both.2, .inr both.1⟩) (fun id both => claimed id ⟨both.2, both.1⟩)
+      (fun x place => (solo x place).2) (fun x place => (solo x place).1) shared reads (told'.writes c writes) (told.reads c reads)
 
 end Kernel.Proofs.Concurrency.Equal

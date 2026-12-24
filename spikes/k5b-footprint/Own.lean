@@ -211,8 +211,8 @@ theorem own_told {owner : Element} {host : OccurrenceId} {place : Place} {effect
       rw [declared, Option.bind_some] at condition
       have reads := fun scope => covers.reads (scope, _) ⟨subscription, holds, .inr ⟨_, condition, held⟩⟩
       rcases own.home with same | ⟨name, index, same⟩ <;> rw [same] at above
-      · exact .binding stands above (reads _)
-      · exact (above_child above).elim (fun same => by subst same; exact .own (.binding _ ⟨_, rfl⟩)) fun above => .binding stands above (reads _)
+      · exact .binding covers.places stands above (reads _)
+      · exact (above_child above).elim (fun same => by subst same; exact .own (.binding _ ⟨_, rfl⟩)) fun above => .binding covers.places stands above (reads _)
     | record woken => exact .own (.record (each _ woken).numbered)
     | named woken found above => exact within_read covers.places stands ((each _ woken).recorded _ found) above
 

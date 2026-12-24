@@ -182,7 +182,7 @@ theorem choosing_told {names : ElementId → String → Prop} {program : Program
     | seen read =>
       cases read with
       | scope above => exact .placed (place := place) rfl stands (.scope above)
-      | binding above held => exact .binding stands above held
+      | binding above held => exact .binding (place := place) rfl stands above held
 
 theorem choosing_sound {program : Program} {place : Place} {asked : NameSet} {bounded : Laws.Flow.Region → (Place → Prop) → Prop} {unit : WorkUnit}
     (asks : ∀ name, Laws.IL.Holds asked name → Asks program unit name) :

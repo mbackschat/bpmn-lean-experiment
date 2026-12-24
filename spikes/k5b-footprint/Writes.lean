@@ -55,7 +55,7 @@ theorem writeOutputs_held {base : ScopeOccurrenceId} {writer : Writer} (plain : 
     fun unit => ⟨fun c written => ?_, fun c read => ?_⟩, fun bounded unit charged => ?_⟩
   · cases written with
     | running => exact .own .running
-    | binding above held => exact .binding stands above ⟨above, held_targets.mp held⟩
+    | binding above held => exact .binding (place := ⟨base, element⟩) rfl stands above ⟨above, held_targets.mp held⟩
   · cases read with
     | running => exact .own .running
     | transients => exact .transients
@@ -66,7 +66,7 @@ theorem writeOutputs_held {base : ScopeOccurrenceId} {writer : Writer} (plain : 
       | chain reads =>
         cases reads with
         | scope above => exact .placed (place := ⟨base, element⟩) rfl stands (.scope above)
-        | binding above held => exact .rewritten stands above ⟨above, held_targets.mp held⟩
+        | binding above held => exact .rewritten (place := ⟨base, element⟩) rfl stands above ⟨above, held_targets.mp held⟩
   · refine ⟨fun _ read => read.elim, ?_, fun _ opened => opened.elim, fun _ used => used.elim, fun _ ended => ended.elim, fun _ removed => removed.elim⟩
     rintro ⟨scope, name⟩ ⟨_, inside⟩
     obtain ⟨entry, among, rfl⟩ := List.mem_map.mp inside
