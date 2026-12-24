@@ -192,6 +192,12 @@ def BySignal (unit : UnitKey) : Prop := ∃ parent index, unit = UnitKey.signalU
 /-- The unit is an idle check. No idle check is offered while a signal is queued (`Step.enabledUnits`). -/
 def ByIdle (unit : UnitKey) : Prop := ∃ scope, UnitKey.idleUnit? scope = some unit
 
+/-- What only the instance's end or an interruption of its whole root writes: how it ended and the Error the root's handler handles. -/
+inductive Final : Cell → Prop where
+  | status : Final .status
+  | failure : Final .failure
+  | handledError : Final .handledError
+
 /-- The cells a unit writes, as its effect tells: its own, a name, the scans an item it opened or an occurrence it held
 enters, what an occurrence whose item it takes holds with the scans that item leaves, and what stands in a scope occurrence it
 removes the work of. -/
@@ -220,9 +226,9 @@ inductive Wrote (names : ElementId → String → Prop) (program : Program) (uni
       Wrote names program unit s effect (.itemsWhere p)
   /-- The mark that an interrupting Event Sub-Process ended the work of the scope occurrence it cleared, which a begin's signal sets. -/
   | marked {base c} : Reaches program s effect base → BySignal unit → c = .interrupted base → Wrote names program unit s effect c
-  /-- The instance's status and failure, which only a removal of everything writes (`Step.endInstance`). -/
+  /-- The instance's status, failure and handled Error, which only a removal of everything writes (`Step.endInstance`, `Ctx.interruptInside`). -/
   | ended {c removed place} : effect.removes removed → (∀ place : Place, place.scope ∈ s.scopeMap → removed place) → effect.places place →
-      place.scope ∈ s.scopeMap → c = .status ∨ c = .failure → Wrote names program unit s effect c
+      place.scope ∈ s.scopeMap → Final c → Wrote names program unit s effect c
 
 /-- The cells a unit reads, as its effect tells: its own, what no unit of a closure writes, the place its work lies at with
 what names it, a name, a scan of the items whose openings its uses cover, what an occurrence whose item it takes holds, and
@@ -263,7 +269,7 @@ inductive Read (names : ElementId → String → Prop) (program : Program) (unit
   | marked {x place c} : effect.places place → x ∈ s.scopeMap → place.scope = x ∨ x.parent? = some place.scope ∧ ByIdle unit → c = .interrupted x →
       Read names program unit s effect c
   | ended {c removed place} : effect.removes removed → (∀ place : Place, place.scope ∈ s.scopeMap → removed place) → effect.places place →
-      place.scope ∈ s.scopeMap → c = .status ∨ c = .failure → Read names program unit s effect c
+      place.scope ∈ s.scopeMap → Final c → Read names program unit s effect c
 
 /-- **What one unit owes**: its effect tells of every cell its footprint touches. -/
 structure Told (names : ElementId → String → Prop) (program : Program) (unit : UnitKey) (s : State) (effect : Effect) (footprint : Footprint) : Prop where
@@ -611,8 +617,8 @@ theorem named_unscanned {s : State} {x : ScopeOccurrenceId} {p} (named : NamedRe
 theorem named_unheld_scan {s : State} {x : ScopeOccurrenceId} {p} (named : NamedReads x s (.heldWhere p)) : False := by simpa using named_shape named
 theorem named_unitem {s : State} {x : ScopeOccurrenceId} {key} (named : NamedReads x s (.item key)) : False := by simpa using named_shape named
 theorem named_unmarked {s : State} {x y : ScopeOccurrenceId} (named : NamedReads x s (.interrupted y)) : False := by simpa using named_shape named
-theorem named_unended {s : State} {x : ScopeOccurrenceId} {c : Cell} (named : NamedReads x s c) (is : c = .status ∨ c = .failure) : False := by
-  rcases is with rfl | rfl <;> simpa using named_shape named
+theorem named_unended {s : State} {x : ScopeOccurrenceId} {c : Cell} (named : NamedReads x s c) (is : Final c) : False := by
+  cases is <;> simpa using named_shape named
 theorem named_unhosted {s : State} {x : ScopeOccurrenceId} {key} (named : NamedReads x s (.attached key)) : False := by simpa using named_shape named
 
 /-! ## Woken items -/
@@ -1021,7 +1027,7 @@ theorem wrote_unread {program : Program} {s : State} (formed : WellFormed progra
     | transients => cases owned
     | named _ stands above _ named => exact named_unowned formed newU (around_stands formed stands above) named owned
     | marked _ _ _ at_ => subst at_; cases owned
-    | ended _ _ _ _ is => rcases is with rfl | rfl <;> cases owned
+    | ended _ _ _ _ is => cases is <;> cases owned
   | binding places' stands above writes =>
     cases read with
     | unhosting _ at_ => cases at_
@@ -1042,7 +1048,7 @@ theorem wrote_unread {program : Program} {s : State} (formed : WellFormed progra
       | binding _ inside _ => exact beside_clear beside withdraws' reaches places (lies.elim (fun above => (above_of_below inside).trans above) (parent_above inside))
     | named _ _ _ _ named => exact named_unbound named
     | marked _ _ _ at_ => cases at_
-    | ended _ _ _ _ is => rcases is with h | h <;> cases h
+    | ended _ _ _ _ is => cases is
   | opened anchored addressed opens minds hit =>
     obtain ⟨id, hangs, opens⟩ := opens
     cases read with
@@ -1063,7 +1069,7 @@ theorem wrote_unread {program : Program} {s : State} (formed : WellFormed progra
     | removing _ _ keyed => exact keyed trivial
     | named _ _ _ _ named => exact named_unscanned named
     | marked _ _ _ at_ => cases at_
-    | ended _ _ _ _ is => rcases is with h | h <;> cases h
+    | ended _ _ _ _ is => cases is
   | stood anchored job hit =>
     cases read with
     | unhosting _ at_ => cases at_
@@ -1079,7 +1085,7 @@ theorem wrote_unread {program : Program} {s : State} (formed : WellFormed progra
     | removing _ _ keyed => exact keyed trivial
     | named _ _ _ _ named => exact named_unscanned named
     | marked _ _ _ at_ => cases at_
-    | ended _ _ _ _ is => rcases is with h | h <;> cases h
+    | ended _ _ _ _ is => cases is
   | taken takes keyed held =>
     cases read with
     | unhosting ends at_ =>
@@ -1111,7 +1117,7 @@ theorem wrote_unread {program : Program} {s : State} (formed : WellFormed progra
     | transients => cases held
     | named _ _ _ _ named => exact named_unheld takes named held
     | marked _ _ _ at_ => subst at_; cases held
-    | ended _ _ _ _ is => rcases is with rfl | rfl <;> cases held
+    | ended _ _ _ _ is => cases is <;> cases held
   | closed takes hit =>
     cases read with
     | unhosting _ at_ => cases at_
@@ -1138,7 +1144,7 @@ theorem wrote_unread {program : Program} {s : State} (formed : WellFormed progra
     | removing _ _ keyed => exact keyed trivial
     | named _ _ _ _ named => exact named_unscanned named
     | marked _ _ _ at_ => cases at_
-    | ended _ _ _ _ is => rcases is with h | h <;> cases h
+    | ended _ _ _ _ is => cases is
   | removed reaches ends idled reported clears =>
     have beside := besideV ⟨_, reaches⟩
     cases read with
@@ -1209,7 +1215,7 @@ theorem wrote_unread {program : Program} {s : State} (formed : WellFormed progra
       subst at_
       cases clears with
       | interrupted inside _ => exact beside_clear beside withdraws reaches places (lies.elim (fun same => same ▸ above_of_below inside) fun both => parent_above inside both.1)
-    | ended _ _ _ _ is => rcases is with rfl | rfl <;> cases clears
+    | ended _ _ _ _ is => cases is <;> cases clears
   | marked reaches signals at_ =>
     subst at_
     cases read with
@@ -1230,29 +1236,29 @@ theorem wrote_unread {program : Program} {s : State} (formed : WellFormed progra
     | removing reaches' _ _ _ _ clears =>
       cases clears with
       | interrupted inside _ => exact removals_apart (besideU ⟨_, reaches'⟩) (besideV ⟨_, reaches⟩) withdraws withdraws' reaches reaches' (List.suffix_refl _) (above_of_below inside)
-    | ended _ _ _ _ is => rcases is with h | h <;> cases h
+    | ended _ _ _ _ is => cases is
   | ended removes all places stands is =>
     cases read with
-    | unhosting _ at_ => rcases is with rfl | rfl <;> cases at_
-    | solely works at_ => obtain ⟨_, rfl⟩ := at_; rcases is with h | h <;> cases h
-    | acted _ acted => rcases is with rfl | rfl <;> cases acted
-    | releasing => rcases is with h | h <;> cases h
-    | released _ _ at_ => rcases is with rfl | rfl <;> cases at_
-    | own owned' => rcases is with rfl | rfl <;> cases owned'
-    | clock => rcases is with h | h <;> cases h
-    | handledError => rcases is with h | h <;> cases h
-    | placed _ _ placed => rcases is with rfl | rfl <;> cases placed
-    | binding => rcases is with h | h <;> cases h
-    | rewritten => rcases is with h | h <;> cases h
-    | scanned => rcases is with h | h <;> cases h
-    | held _ held => rcases is with rfl | rfl <;> cases held
-    | wakened => rcases is with h | h <;> cases h
-    | woken _ around => rcases is with rfl | rfl <;> cases around
-    | instanceId => rcases is with h | h <;> cases h
-    | removing _ _ _ _ _ clears => rcases is with rfl | rfl <;> cases clears
-    | transients => rcases is with h | h <;> cases h
+    | unhosting _ at_ => cases is <;> cases at_
+    | solely works at_ => obtain ⟨_, rfl⟩ := at_; cases is
+    | acted _ acted => cases is <;> cases acted
+    | releasing => cases is
+    | released _ _ at_ => cases is <;> cases at_
+    | own owned' => cases is <;> cases owned'
+    | clock => cases is
+    | handledError places' stands' => exact withdraws _ _ ⟨removes, places', all _ stands'⟩
+    | placed _ _ placed => cases is <;> cases placed
+    | binding => cases is
+    | rewritten => cases is
+    | scanned => cases is
+    | held _ held => cases is <;> cases held
+    | wakened => cases is
+    | woken _ around => cases is <;> cases around
+    | instanceId => cases is
+    | removing _ _ _ _ _ clears => cases is <;> cases clears
+    | transients => cases is
     | named _ _ _ _ named => exact named_unended named is
-    | marked _ _ _ at_ => rcases is with rfl | rfl <;> cases at_
+    | marked _ _ _ at_ => cases is <;> cases at_
     | ended removes' all' _ _ _ => exact withdraws' _ _ ⟨removes', places, all' _ stands⟩
   | recorded wakes at_ =>
     subst at_
@@ -1274,7 +1280,7 @@ theorem wrote_unread {program : Program} {s : State} (formed : WellFormed progra
       exact footprint _ both
     | named _ _ _ _ named => exact named_unitem named
     | marked _ _ _ at_ => cases at_
-    | ended _ _ _ _ is => rcases is with h | h <;> cases h
+    | ended _ _ _ _ is => cases is
   | rescanned wakes conditional hit =>
     cases read with
     | unhosting _ at_ => cases at_
@@ -1295,7 +1301,7 @@ theorem wrote_unread {program : Program} {s : State} (formed : WellFormed progra
     | removing _ _ keyed => exact keyed trivial
     | named _ _ _ _ named => exact named_unscanned named
     | marked _ _ _ at_ => cases at_
-    | ended _ _ _ _ is => rcases is with h | h <;> cases h
+    | ended _ _ _ _ is => cases is
   | holding anchored minds hit =>
     cases read with
     | unhosting _ at_ => cases at_
@@ -1312,7 +1318,7 @@ theorem wrote_unread {program : Program} {s : State} (formed : WellFormed progra
     | removing _ _ keyed => exact keyed trivial
     | named _ _ _ _ named => exact named_unheld_scan named
     | marked _ _ _ at_ => cases at_
-    | ended _ _ _ _ is => rcases is with h | h <;> cases h
+    | ended _ _ _ _ is => cases is
   | acted acting acted =>
     cases read with
     | unhosting ends at_ => subst at_; exact ends.unacted (fun both => claimed _ ⟨both.2, both.1⟩) (acting.alone formed newU) acting.acts acted
@@ -1335,7 +1341,7 @@ theorem wrote_unread {program : Program} {s : State} (formed : WellFormed progra
       exact beside_clear (besideU ⟨_, reaches⟩) withdraws' reaches places (same ▸ clears_acted (acting.alone formed newU) clears acted)
     | named _ _ _ _ named => exact acted_unnamed (acting.alone formed newU) named acted
     | marked _ _ _ at_ => subst at_; cases acted
-    | ended _ _ _ _ is => rcases is with rfl | rfl <;> cases acted
+    | ended _ _ _ _ is => cases is <;> cases acted
   | solely works at_ =>
     obtain ⟨_, rfl⟩ := at_
     cases read with
@@ -1357,7 +1363,7 @@ theorem wrote_unread {program : Program} {s : State} (formed : WellFormed progra
       cases clears with | binding _ inside _ => exact beside_clear (besideU ⟨_, reaches⟩) withdraws' reaches places (same ▸ above_of_below inside)
     | named _ _ _ _ named => exact named_unbound named
     | marked _ _ _ at_ => cases at_
-    | ended _ _ _ _ is => rcases is with h | h <;> cases h
+    | ended _ _ _ _ is => cases is
   | unhosted ends at_ =>
     subst at_
     cases read with
@@ -1376,7 +1382,7 @@ theorem wrote_unread {program : Program} {s : State} (formed : WellFormed progra
     | solely _ at_ => obtain ⟨_, same⟩ := at_; cases same
     | released _ _ at_ => cases at_
     | marked _ _ _ at_ => cases at_
-    | ended _ _ _ _ is => rcases is with h | h <;> cases h
+    | ended _ _ _ _ is => cases is
 
 /-- A keyed cell one unit writes is none an effect apart from its own writes. -/
 theorem wrote_unwritten {program : Program} {s : State} (formed : WellFormed program s) (idle : s.issuing = .ofRoot .seed) {u v : UnitKey}
@@ -1409,7 +1415,7 @@ theorem wrote_unwritten {program : Program} {s : State} (formed : WellFormed pro
       obtain ⟨place, places, same⟩ := beside.seat token queued
       exact same ▸ beside_clear beside withdraws' reaches places
     | marked _ _ at_ => subst at_; cases owned
-    | ended _ _ _ _ is => rcases is with rfl | rfl <;> cases owned
+    | ended _ _ _ _ is => cases is <;> cases owned
   | binding places' stands above writes =>
     cases wrote' with
     | unhosted _ at_ => cases at_
@@ -1425,7 +1431,7 @@ theorem wrote_unwritten {program : Program} {s : State} (formed : WellFormed pro
       cases clears with
       | binding _ inside _ => exact beside_clear beside withdraws' reaches places (lies.elim (fun above => (above_of_below inside).trans above) (parent_above inside))
     | marked _ _ at_ => cases at_
-    | ended _ _ _ _ is => rcases is with h | h <;> cases h
+    | ended _ _ _ _ is => cases is
   | opened | stood | closed | rescanned | holding => exact keyed trivial
   | taken takes _ held =>
     cases wrote' with
@@ -1446,7 +1452,7 @@ theorem wrote_unwritten {program : Program} {s : State} (formed : WellFormed pro
       obtain ⟨place, places, same⟩ := takes.placed
       exact beside_clear (besideU ⟨_, reaches⟩) withdraws' reaches places (same ▸ clears_held formed takes clears held)
     | marked _ _ at_ => subst at_; cases held
-    | ended _ _ _ _ is => rcases is with rfl | rfl <;> cases held
+    | ended _ _ _ _ is => cases is <;> cases held
   | removed reaches ends idled reported clears =>
     have beside := besideV ⟨_, reaches⟩
     cases wrote' with
@@ -1484,7 +1490,7 @@ theorem wrote_unwritten {program : Program} {s : State} (formed : WellFormed pro
       subst at_
       cases clears with
       | interrupted inside _ => exact removals_apart (besideU ⟨_, reaches'⟩) beside withdraws withdraws' reaches reaches' (above_of_below inside) (List.suffix_refl _)
-    | ended _ _ _ _ is => rcases is with rfl | rfl <;> cases clears
+    | ended _ _ _ _ is => cases is <;> cases clears
   | marked reaches _ at_ =>
     subst at_
     cases wrote' with
@@ -1499,19 +1505,19 @@ theorem wrote_unwritten {program : Program} {s : State} (formed : WellFormed pro
     | marked reaches' _ at_ =>
       cases at_
       exact removals_apart (besideU ⟨_, reaches'⟩) (besideV ⟨_, reaches⟩) withdraws withdraws' reaches reaches' (List.suffix_refl _) (List.suffix_refl _)
-    | ended _ _ _ _ is => rcases is with h | h <;> cases h
+    | ended _ _ _ _ is => cases is
   | ended removes all places stands is =>
     cases wrote' with
-    | unhosted _ at_ => rcases is with rfl | rfl <;> cases at_
-    | solely works at_ => obtain ⟨_, rfl⟩ := at_; rcases is with h | h <;> cases h
-    | acted _ acted => rcases is with rfl | rfl <;> cases acted
-    | own owned' => rcases is with rfl | rfl <;> cases owned'
-    | binding => rcases is with h | h <;> cases h
+    | unhosted _ at_ => cases is <;> cases at_
+    | solely works at_ => obtain ⟨_, rfl⟩ := at_; cases is
+    | acted _ acted => cases is <;> cases acted
+    | own owned' => cases is <;> cases owned'
+    | binding => cases is
     | opened | stood | closed | rescanned | holding => exact keyed trivial
-    | taken _ _ held => rcases is with rfl | rfl <;> cases held
-    | removed _ _ _ _ clears => rcases is with rfl | rfl <;> cases clears
-    | recorded => rcases is with h | h <;> cases h
-    | marked _ _ at_ => rcases is with rfl | rfl <;> cases at_
+    | taken _ _ held => cases is <;> cases held
+    | removed _ _ _ _ clears => cases is <;> cases clears
+    | recorded => cases is
+    | marked _ _ at_ => cases is <;> cases at_
     | ended removes' all' _ _ _ => exact withdraws' _ _ ⟨removes', places, all' _ stands⟩
   | recorded wakes at_ =>
     subst at_
@@ -1529,7 +1535,7 @@ theorem wrote_unwritten {program : Program} {s : State} (formed : WellFormed pro
       obtain ⟨name, scope, named, writes⟩ := wakes'.written
       exact footprint' _ ⟨writes, wakes.reads name (Option.some.inj (wakes'.stands.symm.trans (ids ▸ wakes.stands)) ▸ named) scope⟩
     | marked _ _ at_ => cases at_
-    | ended _ _ _ _ is => rcases is with h | h <;> cases h
+    | ended _ _ _ _ is => cases is
   | acted acting acted =>
     cases wrote' with
     | unhosted ends at_ => subst at_; exact ends.unacted (fun both => claimed _ ⟨both.2, both.1⟩) (acting.alone formed newU) acting.acts acted
@@ -1546,7 +1552,7 @@ theorem wrote_unwritten {program : Program} {s : State} (formed : WellFormed pro
       exact beside_clear (besideU ⟨_, reaches⟩) withdraws' reaches places (same ▸ clears_acted (acting.alone formed newU) clears acted)
     | recorded _ at_ => subst at_; cases acted
     | marked _ _ at_ => subst at_; cases acted
-    | ended _ _ _ _ is => rcases is with rfl | rfl <;> cases acted
+    | ended _ _ _ _ is => cases is <;> cases acted
   | solely works at_ =>
     obtain ⟨_, rfl⟩ := at_
     cases wrote' with
@@ -1563,7 +1569,7 @@ theorem wrote_unwritten {program : Program} {s : State} (formed : WellFormed pro
       obtain ⟨place, places, same⟩ := works.placed
       cases clears with | binding _ inside _ => exact beside_clear (besideU ⟨_, reaches⟩) withdraws' reaches places (same ▸ above_of_below inside)
     | marked _ _ at_ => cases at_
-    | ended _ _ _ _ is => rcases is with h | h <;> cases h
+    | ended _ _ _ _ is => cases is
   | unhosted ends at_ =>
     subst at_
     cases wrote' with
@@ -1578,7 +1584,7 @@ theorem wrote_unwritten {program : Program} {s : State} (formed : WellFormed pro
       exact beside_clear (besideU ⟨_, reaches⟩) withdraws' reaches places (same ▸ clears_unhosted formed clears)
     | solely _ at_ => obtain ⟨_, same⟩ := at_; cases same
     | marked _ _ at_ => cases at_
-    | ended _ _ _ _ is => rcases is with h | h <;> cases h
+    | ended _ _ _ _ is => cases is
 
 /-- **Effects apart, footprints apart**: for any two units, what the diamond's premise says of their effects keeps every cell
 one writes out of what the other touches. No two queue entries name one occurrence (`claimed`). A unit that removes asks the other how it lies beside a removal (`Beside`); two

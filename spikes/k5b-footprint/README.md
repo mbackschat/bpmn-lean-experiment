@@ -7,4 +7,25 @@ What the port changed:
 - `EqualIndex` no longer derives `Compact` from `WellFormed`. That the indexes keep no zero count and no empty entry is a premise where two orders are joined; it is a property of the index operations (`EqualCompact`) and needs no field in the state's invariant.
 - `EqualSettled` drops `tokenUnit_formed`, which read the step relation's old form. Only the unit kinds' modules use it, which are not ported.
 
-Compile in this order from the checkout's root, each with `LEAN_PATH=<folder> ./scripts/lake.sh env lean -o <folder>/<Module>.olean -i <folder>/<Module>.ilean spikes/k5b-footprint/<Module>.lean`: Extra, EqualLocal, EqualBound, EqualPair, EqualHook, EqualRead, EqualClimb, EqualScan, EqualIndex, EqualUnit, EqualNames, EqualWrite, EqualAt, Offer, EqualBegin, EqualTask, EqualWriter, EqualReader, EqualApart, EqualCompact, EqualSettled, EqualInside, EqualClear, EqualEffect.
+Compile in this order from the checkout's root, each with `LEAN_PATH=<folder> ./scripts/lake.sh env lean -o <folder>/<Module>.olean -i <folder>/<Module>.ilean spikes/k5b-footprint/<Module>.lean`: Extra, EqualLocal, EqualBound, EqualPair, EqualHook, EqualRead, EqualClimb, EqualScan, EqualIndex, EqualUnit, EqualNames, EqualWrite, EqualAt, Offer, EqualBegin, EqualTask, EqualWriter, EqualReader, EqualApart, EqualCompact, EqualSettled, EqualInside, EqualClear, Contests, Offered, EqualEffect, Waking, Queues, Writes, Evaluates, Silent, Leaves, Opens, Hung, Priced, Hosted, Jobs, Caught, Own, Begins, Leads, Enters, Disarms, Scoped, Interrupts, Started. The accuracy half in `spikes/k5b-resume` compiles first; `Contests` and what follows import it.
+
+## Which hooks have their footprint proved (2026-12-24)
+
+Each has one theorem named `<hook>_held` or alike: what the hook reads and writes and that it fails alike (`Runs`), that an effect tells all of it (`Told`), and that Flow's account covers the effect (`Bridge.Sound`).
+
+- **Proved:** `written`, `completeScope`, `arriveStart`, `arriveLink`, `behaveSubProcess`, `writeOutputs`, `evaluateTaken`, `evaluateBegun`, `listen`, `take`, `cancelled`, `processListen`, `select`, `arriveGateway` (all but a join's parking), `outflow`, `openBegun`, `standBefore`, `openCatch`, `behaveCatch`, `enterEvent`, `enterActivity`, `leave`, `enterSubProcess` (`Scoped` for a token's begin, `Started` for a start's). `openRoot` runs before any closure and needs none.
+- **Open:** a join's parking, `openTimers` (does nothing in an admitted program), `completed`, `arriveThrow`, `behaveActivity`, `completeCall`, `triggerActivity`, `trigger`, `raise`, `removeVariables`, `evaluateRoot`, and the Multi-Instance hooks `enterBody`, `behaveBody`, `completeBody`, `instanceCompleted`, `instanceEnded`. The compensation hooks are outside stage one.
+- **To verify:** the hooks only a command calls (`Kernel/Step/Inputs.lean`) run before the closure and likely need none.
+
+## Gaps the hooks found in the effect's vocabulary
+
+The draft's effect named what a unit may do to state it made or that nobody else holds. Proving the hooks one by one found four things a unit does to state an earlier unit made. Each is a widening inside `EqualEffect.lean`, with the separation theorem reproved; none adds a field to the state, the IL or a law.
+
+| Gap | Now | Owed by the composition (Q2) |
+|---|---|---|
+| A unit goes on with an occurrence an earlier unit issued | `Acting`, `Mine` | `claimed`: no two enabled units act on one occurrence |
+| An instance of a loop binds variables in its own scope occurrence | `sole` | `solo`: no two enabled units share it |
+| A completing occurrence ends boundaries an earlier unit armed | `Spends`, `Unhosts` | the boundary's item is armed on the occurrence the unit completes |
+| An interruption that ends the instance records the Error it handled | `Final` | none: the unit removes the whole instance |
+
+An interrupting Event Sub-Process also acts on the Sub-Process around it, whose boundaries it withdraws (`Interrupts.hostAt`); for that occurrence `claimed` follows from the removal the account charges, not from the queue naming each occurrence once.
