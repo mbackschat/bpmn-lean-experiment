@@ -510,7 +510,8 @@ theorem propagationOps : Laws.Propagation.PropagationOps program (Laws.State.Wel
     subst held
     exact (formed.issued.occurrences _ member).scope, by
       subst named
-      exact ⟨thrower_counted formed member (begunFrom_role begunFrom), fun _ none => by cases none⟩⟩
+      exact ⟨thrower_counted formed member (begunFrom_role begunFrom), fun _ none => (by cases none),
+        fun _ _ _ raised => absurd (Option.some.inj raised) Laws.State.complete_ne_raise⟩⟩
   failScope le _ _ _ _ _ _ formed found catcher := failExit_wellFormed le formed found catcher
   terminate le _ _ formed member begun :=
     have cleared := Laws.State.clearInside_inner formed member begun (inner := none) (by simp)
@@ -551,7 +552,8 @@ theorem propagationOps : Laws.Propagation.PropagationOps program (Laws.State.Wel
     ⟨(rollsBack_counted formed rolls).congr cleared.activations (fun _ _ held => cleared.issued ▸ held), fun id left => by
       obtain ⟨entry, inside, -, rfl⟩ := host
       obtain ⟨owner, member, rfl, -⟩ := formed.owned.scopeOwners entry inside id left
-      exact cleared.occurrenceGrows _ (formed.issued.occurrences owner member)⟩⟩
+      exact cleared.occurrenceGrows _ (formed.issued.occurrences owner member),
+      fun _ _ _ raised => absurd (Option.some.inj raised) Laws.State.occur_ne_raise⟩⟩
 
 /-- The compensation hooks' operations record (`Laws.Compensation.CompensationOps`) of `WellFormed`. -/
 theorem compensationOps : Laws.Compensation.CompensationOps program (Laws.State.WellFormed program) where

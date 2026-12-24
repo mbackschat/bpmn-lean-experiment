@@ -24,7 +24,8 @@ open Kernel
 /-- What queuing `signal` asks of a well-formed state `s`: a begin names no reservation and a scope occurrence that stands (one that names a reservation
 goes through `Laws.State.signal_named_wellFormed`) and continues as issued, a completion completes an issued occurrence, no reservation a
 queued begin names and none a start Event's item of `program` waits on, an instance end records a failure exactly when
-it fails, a compensation may end as it asks, a raise names an origin it finds (`Laws.State.Raisable`) and a settled
+it fails, a compensation may end as it asks and re-raises, if it does, from a level that names its owner
+(`Laws.State.ExitsFrom`), a raise names an origin it finds (`Laws.State.Raisable`) and a settled
 host, and a firing names a key whose open item waits for it (`Laws.State.FireSound`). -/
 def Queueable (program : Program) (s : State) : Signal → Prop
   | .begin request => Laws.State.names request = [] ∧ request.scope ∈ Laws.State.scopeIds s ∧
@@ -33,8 +34,8 @@ def Queueable (program : Program) (s : State) : Signal → Prop
     (Laws.State.OccurrenceIssued s id ∧ ∀ o ∈ s.occurrences, o.id = id → ¬ Laws.State.StagedInstance o) ∧
     ∀ item ∈ itemList s.openItems, ((program.element? item.element).bind (·.start?)).isSome = true → item.id.occurrence ≠ id
   | .endInstance status failure => failure.isSome = true ↔ status = .failed
-  | .compensate _ _ trigger leave resume => (∀ next, resume = some next → Laws.State.Resumable s next) ∧
-      Laws.State.Counted s (Laws.State.triggerKey trigger) ∧ Laws.State.LeaveIssued s leave
+  | .compensate scope _ trigger leave resume => (∀ next, resume = some next → Laws.State.Resumable s next) ∧
+      Laws.State.Counted s (Laws.State.triggerKey trigger) ∧ Laws.State.LeaveIssued s leave ∧ Laws.State.ExitsFrom s scope resume
   | .raise raised origin => Laws.State.Raisable program s origin ∧
       (∀ host, origin.host = some host → Laws.State.Settled s host) ∧ Laws.State.CancelCounted s raised origin
   | .write _ _ _ => True
@@ -63,18 +64,12 @@ theorem fireSound_of_open {state : State} (formed : Laws.State.WellFormed progra
     rw [formed.distinct.items.eq_of_id inside member same]
     exact fits⟩
 
-/-- Queuing a signal a well-formed state is ready for keeps it well-formed. The default `exits` refutes a non-raising
-resume through `Laws.State`'s `Resume` lemmas, never a split here: it elaborates at each caller, and this module does not
-own `Resume` (guard 3). -/
+/-- Queuing a signal a well-formed state is ready for keeps it well-formed. -/
 theorem queue_wellFormed {state : State} (formed : Laws.State.WellFormed program state) {signal : Signal}
-    (ready : Queueable program state signal)
-    (exits : ∀ scope, Laws.State.ExitsAt signal scope → Laws.State.ExitLevel state scope := by
-      exact fun _ ⟨_, _, _, _, _, _, same⟩ => by
-        first
-        | exact absurd (Option.some.inj (Signal.compensate.inj same).2.2.2.2) Laws.State.complete_ne_raise
-        | exact absurd (Option.some.inj (Signal.compensate.inj same).2.2.2.2) Laws.State.occur_ne_raise
-        | cases same) :
-    Laws.State.WellFormed program (state.signal signal) := by
+    (ready : Queueable program state signal) : Laws.State.WellFormed program (state.signal signal) := by
+  have exits : ∀ scope, Laws.State.ExitsAt signal scope → Laws.State.ExitLevel state scope := by
+    rintro _ ⟨_, _, _, _, _, _, rfl⟩
+    exact ready.2.2.2 _ _ _ rfl
   cases signal
   case begin request =>
     exact Laws.State.signal_wellFormed formed (Laws.State.signal_queueSound formed (fun _ _ same => by simp at same)
@@ -99,7 +94,7 @@ theorem queue_wellFormed {state : State} (formed : Laws.State.WellFormed program
       (fun _ _ _ _ same => ?_) (fun _ _ same => ?_) (fun _ same => ?_) exits <;>
     first | (simp at same; done) | (cases same; exact ready) | (cases same; exact ready _ rfl) |
       (cases same; exact ready.1) | (cases same; exact ready.2.1) | (cases same; exact ready.2.2) |
-      (cases same; exact ready.1 _ rfl) | (cases same; exact ⟨resumeIssued_of ready.1, ready.2.1, ready.2.2⟩) |
+      (cases same; exact ready.1 _ rfl) | (cases same; exact ⟨resumeIssued_of ready.1, ready.2.1, ready.2.2.1⟩) |
       (cases same; exact ready.2.1 _ named)
 
 /-- An Error exit's compensation queued (`State.failExit`, R-22) keeps a state well-formed: the level it re-raises from
@@ -125,11 +120,9 @@ theorem failExit_wellFormed (le : Issue → Issue → Bool) {state : State} {lev
   dsimp only
   rw [Laws.State.activate_eq, Laws.State.issue_eq]
   refine queue_wellFormed (Laws.State.issue_wellFormed cleared _ fun _ same => by
-    cases same; exact Laws.State.instanceOf_tabled cleared.issued _) ⟨fun next same => ?_, ?_, ?_⟩
-    fun scope ⟨_, _, _, _, _, _, same⟩ => ?_
+    cases same; exact Laws.State.instanceOf_tabled cleared.issued _) ⟨fun next same => ?_, ?_, ?_, fun _ _ _ _ => ?_⟩
   rotate_left 3
-  · cases same
-    refine ⟨(grows.trans ?_).issued (named ▸ formed.issued.scopes entry standing), fun other inside same => ?_⟩
+  · refine ⟨(grows.trans ?_).issued (named ▸ formed.issued.scopes entry standing), fun other inside same => ?_⟩
     · exact .of_same rfl rfl (Laws.State.TableGrows.insert cleared.issuer.next rfl)
     have old : other ∈ state.scopes := by
       rw [← kept]; exact (Laws.State.clearInside_shrinks _ level []).1.subset inside
