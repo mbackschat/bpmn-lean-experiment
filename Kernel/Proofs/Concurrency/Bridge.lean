@@ -46,6 +46,8 @@ structure Effect extends Handling where
   acts : OccurrenceId → Prop := fun _ => False
   /-- The standing scope occurrences it works in alone: all the work there is its own queue entry's. -/
   sole : ScopeOccurrenceId → Prop := fun _ => False
+  /-- The standing subscriptions its own queue entry resumes and ends: a fired one, and what hangs beside it. -/
+  resumes : Thing → Prop := fun _ => False
 
 /-- A name set holds `name`: it names it, or every name. -/
 def Holds (set : NameSet) (name : String) : Prop := set.all = true ∨ name ∈ set.names

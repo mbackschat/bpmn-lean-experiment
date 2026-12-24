@@ -82,6 +82,10 @@ inductive Spends (names : ElementId → String → Prop) (program : Program) (ef
   | takes {id} : UsedAt program item id → effect.uses { thing := .subscriptions id, takes := true } → Spends names program effect item
   | ends {id} : UsedAt program item id → effect.ends (.subscriptions id) → effect.acts (item.attachedTo.getD item.id.occurrence) →
       (∀ name, names item.element name → ∀ scope, effect.reads (scope, name)) → Spends names program effect item
+  /-- The unit's queue entry fired it, or what hangs beside it: the law charges the broadcast or the write that queued the entry with
+  the use, not the fired unit (`Laws.Flow.Uses`), so the pair owes that the other uses nothing of it (`Clash`). -/
+  | resumes {id} : UsedAt program item id → effect.resumes (.subscriptions id) → effect.acts (item.attachedTo.getD item.id.occurrence) →
+      Spends names program effect item
 
 /-- The unit ends the open `item`, which stands and which its effect tells it ends (`Spends`), and with it the occurrence that
 waits for it alone and runs nothing. -/
@@ -551,34 +555,47 @@ theorem same_key {program : Program} {s : State} (formed : WellFormed program s)
   have eq := Laws.Compensation.same_of_nodup_map formed.distinct.keys (mem_occurrenceList.mpr ⟨_, found⟩) (mem_occurrenceList.mpr ⟨_, found'⟩) same
   rw [← formed.distinct.occurrencesKeyed _ _ found, ← formed.distinct.occurrencesKeyed _ _ found', eq]
 
+/-- `used` conflicts with what `effect` does to the thing: as the law's accounts conflict, or because the unit's queue entry resumes and ends it. -/
+def Clash (used : Use) (effect : Effect) : Prop := Contends used effect.toHandling ∨ effect.resumes used.thing
+
 /-- **No two units end one item**: one would use what the other uses up or ends, or both go on with the occurrence it hangs on. -/
-theorem Spends.apart {names : ElementId → String → Prop} {program : Program} {own other : Effect} (handling : ∀ used, other.uses used → ¬ Contends used own.toHandling)
-    (handling' : ∀ used, own.uses used → ¬ Contends used other.toHandling) (claimed : ∀ id, ¬ (own.acts id ∧ other.acts id)) {item : OpenItem}
+theorem Spends.apart {names : ElementId → String → Prop} {program : Program} {own other : Effect} (handling : ∀ used, other.uses used → ¬ Clash used own)
+    (handling' : ∀ used, own.uses used → ¬ Clash used other) (claimed : ∀ id, ¬ (own.acts id ∧ other.acts id)) {item : OpenItem}
     (one : Spends names program own item) (two : Spends names program other item) : False := by
   cases one with
   | takes hangs uses =>
     cases two with
-    | takes hangs' uses' => cases hangs.unique hangs'; exact handling _ uses' (.inl ⟨_, uses, rfl, .inl rfl⟩)
-    | ends hangs' ends' _ _ => cases hangs.unique hangs'; exact handling' _ uses (.inr ⟨rfl, .inr ends'⟩)
+    | takes hangs' uses' => cases hangs.unique hangs'; exact handling _ uses' (.inl (.inl ⟨_, uses, rfl, .inl rfl⟩))
+    | ends hangs' ends' _ _ => cases hangs.unique hangs'; exact handling' _ uses (.inl (.inr ⟨rfl, .inr ends'⟩))
+    | resumes hangs' fired _ => cases hangs.unique hangs'; exact handling' _ uses (.inr fired)
   | ends hangs ends acts _ =>
     cases two with
-    | takes hangs' uses' => cases hangs.unique hangs'; exact handling _ uses' (.inr ⟨rfl, .inr ends⟩)
+    | takes hangs' uses' => cases hangs.unique hangs'; exact handling _ uses' (.inl (.inr ⟨rfl, .inr ends⟩))
     | ends _ _ acts' _ => exact claimed _ ⟨acts, acts'⟩
+    | resumes _ _ acts' => exact claimed _ ⟨acts, acts'⟩
+  | resumes hangs fired acts =>
+    cases two with
+    | takes hangs' uses' => cases hangs.unique hangs'; exact handling _ uses' (.inr fired)
+    | ends _ _ acts' _ => exact claimed _ ⟨acts, acts'⟩
+    | resumes _ _ acts' => exact claimed _ ⟨acts, acts'⟩
 
 /-- **One unit ends what the other's writes wake**: the two use one subscription and one takes it, or the ending reads what the writes write. -/
-theorem Spends.unwoken {names : ElementId → String → Prop} {program : Program} {s : State} {taker waker : Effect} (handling : ∀ used, waker.uses used → ¬ Contends used taker.toHandling)
+theorem Spends.unwoken {names : ElementId → String → Prop} {program : Program} {s : State} {taker waker : Effect} (handling : ∀ used, waker.uses used → ¬ Clash used taker)
     (footprint : ∀ cell, ¬ (waker.writes cell ∧ taker.reads cell)) {item : OpenItem} (spends : Spends names program taker item) (wakes : Wakened names program s waker item) : False := by
   cases spends with
   | takes hangs uses =>
     obtain ⟨t, used⟩ := wakes.hangs _ hangs
-    exact handling _ used (.inl ⟨_, uses, rfl, .inl rfl⟩)
+    exact handling _ used (.inl (.inl ⟨_, uses, rfl, .inl rfl⟩))
+  | resumes hangs fired _ =>
+    obtain ⟨t, used⟩ := wakes.hangs _ hangs
+    exact handling _ used (.inr fired)
   | ends _ _ _ minds =>
     obtain ⟨name, scope, named, writes⟩ := wakes.written
     exact footprint _ ⟨writes, minds name named scope⟩
 
 /-- Two units that take what holds one cell take one thing, which the law refuses. -/
 theorem held_apart {names : ElementId → String → Prop} {program : Program} {s : State} (formed : WellFormed program s) {own other : Effect}
-    (handling : ∀ used, other.uses used → ¬ Contends used own.toHandling) (handling' : ∀ used, own.uses used → ¬ Contends used other.toHandling) (claimed : ∀ id, ¬ (own.acts id ∧ other.acts id)) {item item' : OpenItem} {occurrence occurrence' : Occurrence}
+    (handling : ∀ used, other.uses used → ¬ Clash used own) (handling' : ∀ used, own.uses used → ¬ Clash used other) (claimed : ∀ id, ¬ (own.acts id ∧ other.acts id)) {item item' : OpenItem} {occurrence occurrence' : Occurrence}
     (takes : Takes names program s own item occurrence) (takes' : Takes names program s other item' occurrence') {c : Cell}
     (held : Held s item occurrence c) (held' : Held s item' occurrence' c) : False := by
   have one : item.id.occurrence = item'.id.occurrence := by
@@ -994,8 +1011,8 @@ theorem Unhosts.unheld {names : ElementId → String → Prop} {program : Progra
   · exact ⟨_, takes.spends, waits _ _ takes.stands rfl⟩
   · exact ⟨_, takes.attended _ _ found at_, ends.takes _ _ found at_⟩
 
-theorem Unhosts.apart {names : ElementId → String → Prop} {program : Program} {s : State} {own other : Effect} (handling : ∀ used, other.uses used → ¬ Contends used own.toHandling)
-    (handling' : ∀ used, own.uses used → ¬ Contends used other.toHandling) (claimed : ∀ id, ¬ (own.acts id ∧ other.acts id)) {host : OccurrenceId} (ends : Unhosts names program s own host) (ends' : Unhosts names program s other host) : False := by
+theorem Unhosts.apart {names : ElementId → String → Prop} {program : Program} {s : State} {own other : Effect} (handling : ∀ used, other.uses used → ¬ Clash used own)
+    (handling' : ∀ used, own.uses used → ¬ Clash used other) (claimed : ∀ id, ¬ (own.acts id ∧ other.acts id)) {host : OccurrenceId} (ends : Unhosts names program s own host) (ends' : Unhosts names program s other host) : False := by
   have both : ∀ {key : ItemKey} {item}, s.openItems[key]? = some item → item.attachedTo = some host → False := fun found at_ =>
     (ends.takes _ _ found at_).apart handling handling' claimed (ends'.takes _ _ found at_)
   rcases ends.known with ⟨acts, _⟩ | ⟨_, _, found, at_⟩
@@ -1319,7 +1336,7 @@ theorem closing_unread {program : Program} {s : State} (formed : WellFormed prog
     {id : OccurrenceId} {x : ScopeOccurrenceId} (works : Closing names program s own id x) {c : Cell} (closed : Closed s id x c) (vacated : ∀ place, other.places place → ¬ Above place.scope x)
     (rooted : RootedRemoval program s other)
     (beside : (∃ base, Reaches program s other base) → Beside names program u s own F) (withdraws : ∀ removed place, ¬ (other.removes removed ∧ own.places place ∧ removed place))
-    (handling : ∀ used, other.uses used → ¬ Contends used own.toHandling) (footprint : ∀ cell, ¬ (other.writes cell ∧ own.reads cell))
+    (handling : ∀ used, other.uses used → ¬ Clash used own) (footprint : ∀ cell, ¬ (other.writes cell ∧ own.reads cell))
     (claimed : ∀ id, ¬ (own.acts id ∧ other.acts id)) (rested : ¬ ByIdle v) (read : Read names program v s other c) : False := by
   cases read with
   | own owned => exact closed_unowned formed works.toEnding untabled closed owned
@@ -1406,7 +1423,7 @@ theorem closing_unwritten {program : Program} {s : State} (formed : WellFormed p
 theorem counting_unread {program : Program} {s : State} (formed : WellFormed program s) {u v : UnitKey} (untabled : Untabled v s) {own other : Effect} {names : ElementId → String → Prop} {F : Footprint}
     {body : OccurrenceId} {x : ScopeOccurrenceId} (works : Counting names program s own body x) {c : Cell} (counted : Counted s body x c) (solo : ∀ place, other.places place → ¬ Above place.scope x)
     (beside : (∃ base, Reaches program s other base) → Beside names program u s own F) (withdraws : ∀ removed place, ¬ (other.removes removed ∧ own.places place ∧ removed place))
-    (handling : ∀ used, other.uses used → ¬ Contends used own.toHandling) (footprint : ∀ cell, ¬ (other.writes cell ∧ own.reads cell))
+    (handling : ∀ used, other.uses used → ¬ Clash used own) (footprint : ∀ cell, ¬ (other.writes cell ∧ own.reads cell))
     (claimed : ∀ id, ¬ (own.acts id ∧ other.acts id)) (rested : ¬ ByIdle v) (read : Read names program v s other c) : False := by
   obtain ⟨home, homes, lies⟩ := works.placed
   cases read with
@@ -1499,7 +1516,7 @@ theorem wrote_unread {program : Program} {s : State} (formed : WellFormed progra
     (unrelated : Unrelated u v) (freshU : s.transitions.contains u = false ∧ u ≠ .ofRoot .seed)
     (freshV : s.transitions.contains v = false ∧ v ≠ .ofRoot .seed) {own other : Effect} {names : ElementId → String → Prop} {F G : Footprint}
     (footprint : ∀ cell, ¬ (own.writes cell ∧ other.reads cell)) (footprint' : ∀ cell, ¬ (other.writes cell ∧ own.reads cell))
-    (handling : ∀ used, other.uses used → ¬ Contends used own.toHandling) (handling' : ∀ used, own.uses used → ¬ Contends used other.toHandling)
+    (handling : ∀ used, other.uses used → ¬ Clash used own) (handling' : ∀ used, own.uses used → ¬ Clash used other)
     (withdraws : ∀ removed place, ¬ (own.removes removed ∧ other.places place ∧ removed place))
     (withdraws' : ∀ removed place, ¬ (other.removes removed ∧ own.places place ∧ removed place))
     (besideV : (∃ base, Reaches program s own base) → Beside names program v s other G) (besideU : (∃ base, Reaches program s other base) → Beside names program u s own F)
@@ -1595,7 +1612,7 @@ theorem wrote_unread {program : Program} {s : State} (formed : WellFormed progra
     | placed _ _ placed => cases placed
     | scanned _ covers =>
       obtain ⟨used, uses, thing, unnamed⟩ := covers _ (.inl rfl) _ hit addressed id hangs
-      exact handling used uses (.inr ⟨unnamed, .inl (thing ▸ opens)⟩)
+      exact handling used uses (.inl (.inr ⟨unnamed, .inl (thing ▸ opens)⟩))
     | wakened meets _ =>
       obtain ⟨-, name, scope, reads, writes⟩ := meets _ hit
       exact footprint' _ ⟨writes, minds name reads scope⟩
@@ -1678,10 +1695,13 @@ theorem wrote_unread {program : Program} {s : State} (formed : WellFormed progra
       cases takes.spends with
       | takes hangs taken =>
         obtain ⟨used, uses, thing, _⟩ := covers _ (.inr rfl) _ hit takes.addressed _ hangs
-        exact handling used uses (.inl ⟨_, taken, thing.symm, .inl rfl⟩)
+        exact handling used uses (.inl (.inl ⟨_, taken, thing.symm, .inl rfl⟩))
       | ends hangs ends _ _ =>
         obtain ⟨used, uses, thing, unnamed⟩ := covers _ (.inr rfl) _ hit takes.addressed _ hangs
-        exact handling used uses (.inr ⟨unnamed, .inr (thing ▸ ends)⟩)
+        exact handling used uses (.inl (.inr ⟨unnamed, .inr (thing ▸ ends)⟩))
+      | resumes hangs fired _ =>
+        obtain ⟨used, uses, thing, _⟩ := covers _ (.inr rfl) _ hit takes.addressed _ hangs
+        exact handling used uses (.inr (thing ▸ fired))
     | held takes' held =>
       have one := takes'.alone _ _ takes.stands (held_scan held hit)
       obtain rfl := Option.some.inj (takes.stands.symm.trans (one ▸ takes'.stands))
@@ -1963,7 +1983,7 @@ theorem wrote_unwritten {program : Program} {s : State} (formed : WellFormed pro
     (unrelated : Unrelated u v) (freshU : s.transitions.contains u = false ∧ u ≠ .ofRoot .seed)
     (freshV : s.transitions.contains v = false ∧ v ≠ .ofRoot .seed) {own other : Effect} {names : ElementId → String → Prop} {F G : Footprint}
     (footprint : ∀ cell, ¬ (own.writes cell ∧ other.writes cell)) (footprint' : ∀ cell, ¬ (other.writes cell ∧ own.reads cell))
-    (footprintR : ∀ cell, ¬ (own.writes cell ∧ other.reads cell)) (handling : ∀ used, other.uses used → ¬ Contends used own.toHandling) (handling' : ∀ used, own.uses used → ¬ Contends used other.toHandling)
+    (footprintR : ∀ cell, ¬ (own.writes cell ∧ other.reads cell)) (handling : ∀ used, other.uses used → ¬ Clash used own) (handling' : ∀ used, own.uses used → ¬ Clash used other)
     (withdraws : ∀ removed place, ¬ (own.removes removed ∧ other.places place ∧ removed place))
     (withdraws' : ∀ removed place, ¬ (other.removes removed ∧ own.places place ∧ removed place))
     (besideV : (∃ base, Reaches program s own base) → Beside names program v s other G) (besideU : (∃ base, Reaches program s other base) → Beside names program u s own F)
@@ -2194,7 +2214,7 @@ theorem wrote_unwritten {program : Program} {s : State} (formed : WellFormed pro
     | ended _ _ _ _ is => cases is
 
 /-- **Effects apart, footprints apart**: for any two units, what the diamond's premise says of their effects keeps every cell
-one writes out of what the other touches. No two queue entries name one occurrence (`claimed`), and none runs in a scope occurrence whose owner another
+one writes out of what the other touches. Neither uses a subscription the other's queue entry resumes (`resumed`), no two queue entries name one occurrence (`claimed`), and none runs in a scope occurrence whose owner another
 completes (`vacated`). A unit that removes asks the other how it lies beside a removal (`Beside`); two
 that both remove lie apart of it (`removals_apart`), and an entry lies within one of them alone (`clears_apart`). -/
 theorem told_apart {program : Program} {s : State} (formed : WellFormed program s) (idle : s.issuing = .ofRoot .seed) {u v : UnitKey}
@@ -2203,6 +2223,7 @@ theorem told_apart {program : Program} {s : State} (formed : WellFormed program 
     (told : Told names program u s own F) (told' : Told names program v s other G)
     (besideU : (∃ base, Reaches program s other base) → Beside names program u s own F) (besideV : (∃ base, Reaches program s own base) → Beside names program v s other G)
     (called : (∃ base, Reaches program s own base) → (∃ base, Reaches program s other base) → CalledOnce s)
+    (resumed : (∀ used, own.uses used → ¬ other.resumes used.thing) ∧ ∀ used, other.uses used → ¬ own.resumes used.thing)
     (rested : (BySignal u → ¬ ByIdle v) ∧ (BySignal v → ¬ ByIdle u)) (claimed : ∀ id, ¬ (own.acts id ∧ other.acts id))
     (solo : ∀ x (place : Place), (own.sole x → other.places place → ¬ Above place.scope x) ∧ (other.sole x → own.places place → ¬ Above place.scope x))
     (vacated : ∀ id x, Vacates names program u s own id x → ∀ place, other.places place → ¬ Above place.scope x)
@@ -2213,13 +2234,15 @@ theorem told_apart {program : Program} {s : State} (formed : WellFormed program 
   have back : Unrelated v u := ⟨unrelated.1.symm, fun index => ⟨(unrelated.2 index).2.2.1, (unrelated.2 index).2.2.2, (unrelated.2 index).1, (unrelated.2 index).2.1⟩⟩
   have out := fun removed place => (apart.withdraws removed place).1
   have out' := fun removed place => (apart.withdraws removed place).2
+  have clash : (∀ used, own.uses used → ¬ Clash used other) ∧ ∀ used, other.uses used → ¬ Clash used own :=
+    ⟨fun used uses both => both.elim (apart.handling.1 used uses) (resumed.1 used uses), fun used uses both => both.elim (apart.handling.2 used uses) (resumed.2 used uses)⟩
   refine ⟨fun c writes shared => ⟨fun reads => ?_, fun keyed writes' => ?_⟩, fun c writes shared reads => ?_⟩
-  · exact wrote_unread formed idle unrelated freshU freshV (fun cell both => (apart.footprint cell).1 ⟨both.1, .inl both.2⟩) (fun cell both => (apart.footprint cell).2 both) apart.handling.2 apart.handling.1
+  · exact wrote_unread formed idle unrelated freshU freshV (fun cell both => (apart.footprint cell).1 ⟨both.1, .inl both.2⟩) (fun cell both => (apart.footprint cell).2 both) clash.2 clash.1
       out out' besideV besideU called rested.1 (fun cell both => (apart.footprint cell).1 ⟨both.1, .inr both.2⟩) claimed (fun x place => (solo x place).1) (fun x place => (solo x place).2) vacated vacated' rootedU rootedV shared reads (told.writes c writes) (told'.reads c reads)
   · exact wrote_unwritten formed idle unrelated freshU freshV (fun cell both => (apart.footprint cell).1 ⟨both.1, .inr both.2⟩) (fun cell both => (apart.footprint cell).2 both)
-      (fun cell both => (apart.footprint cell).1 ⟨both.1, .inl both.2⟩) apart.handling.2 apart.handling.1 out out' besideV besideU called
+      (fun cell both => (apart.footprint cell).1 ⟨both.1, .inl both.2⟩) clash.2 clash.1 out out' besideV besideU called
       claimed (fun x place => (solo x place).1) (fun x place => (solo x place).2) vacated vacated' rootedU rootedV shared keyed (told.writes c writes) (told'.writes c writes')
-  · exact wrote_unread formed idle back freshV freshU (fun cell both => (apart.footprint cell).2 both) (fun cell both => (apart.footprint cell).1 ⟨both.1, .inl both.2⟩) apart.handling.1 apart.handling.2 out' out besideU besideV
+  · exact wrote_unread formed idle back freshV freshU (fun cell both => (apart.footprint cell).2 both) (fun cell both => (apart.footprint cell).1 ⟨both.1, .inl both.2⟩) clash.1 clash.2 out' out besideU besideV
       (fun a b => called b a) rested.2 (fun cell both => (apart.footprint cell).1 ⟨both.2, .inr both.1⟩) (fun id both => claimed id ⟨both.2, both.1⟩)
       (fun x place => (solo x place).2) (fun x place => (solo x place).1) vacated' vacated rootedV rootedU shared reads (told'.writes c writes) (told.reads c reads)
 
