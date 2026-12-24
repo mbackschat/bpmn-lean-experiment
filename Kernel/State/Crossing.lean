@@ -26,8 +26,8 @@ structure BoundaryMarks where
 /-- An occurrence no boundary touches. -/
 def BoundaryMarks.none : BoundaryMarks := { before := false, after := false }
 
-/-- The one reading of the occurrence `key`'s boundaries by its role and its element's loop (guard 18's single dispatch
-owner; `marks` and `behind` read its fields).
+/-- The one reading of the boundaries of an occurrence of `element` by its role and the element's loop (guard 18's single
+dispatch owner; `boundaryMarks` and `crossable` read it).
 
 The marks its closure crosses: a Multi-Instance Activity's envelope marks its body, and its loop characteristics mark
 each instance (CIB-EXT-0027, `BpmnParse.java:2412-2426`). A mark a job stands for (PLAN:J design D) is none: an instance
@@ -40,42 +40,45 @@ without asking its marks and ends it without them, so it stands no job and runs 
 compensation (CIB-LIM-0042); admission refuses a looping handler's. An intermediate or End Event's marks read as an
 Activity's: its jobs stand for them (`Element.jobBefore`, `Element.jobAfter`), so only an `asyncBefore` of an Event its
 scope begins without a flow would stay, which admission refuses (`job.asynchronous.implicitStart`). -/
+def roleMarks (element : Element) (role : ActivationRole) : BoundaryMarks :=
+  -- A job's anchor and an Error exit's trigger carry no asynchronous mark of their element.
+  if role.isElement then
+    match element.envelope? with
+    | none =>
+      match element.event? with
+      | some (_, payload) =>
+        { before := payload.envelope.asyncBefore && !(element.jobBefore && !element.incoming.isEmpty),
+          after := payload.envelope.asyncAfter && !element.jobAfter }
+      | none => .none
+    | some envelope =>
+      if element.isCompensationActivity then .none else
+      match envelope.multiInstance with
+      -- An instance's `asyncAfter` stands its job (R-04, `Feature.MultiInstance.instanceCompleted`).
+      | some loop => { before := loop.asyncBefore && !element.instanceStanding, after := false }
+      -- A Compensation Event Sub-Process's `asyncBefore` stands its job in its handler context, and the handler
+      -- begins only in that job's run (R-07, `Element.standsHandler`).
+      | none =>
+        { before := envelope.asyncBefore && !(element.jobBefore && !element.incoming.isEmpty) && !element.standsHandler &&
+            !element.standsParent,
+          after := envelope.asyncAfter && !element.jobAfter }
+  else if role.isBody then
+    match element.envelope? with
+    -- An Event has no body, and only a looping element has one: a body key naming another names no mark.
+    | none => .none
+    | some envelope =>
+      if element.isCompensationActivity then .none else
+      match envelope.multiInstance with
+      | some _ =>
+        { before := envelope.asyncBefore && !(element.jobBefore && !element.incoming.isEmpty),
+          after := envelope.asyncAfter && !element.jobAfter }
+      | none => .none
+  else .none
+
+/-- What the boundaries of the occurrence `key` do to it (`roleMarks`). -/
 def boundaryMarks (program : Program) (key : OccurrenceKey) : BoundaryMarks :=
   match program.element? key.element with
   | none => .none
-  | some element =>
-    -- A job's anchor and an Error exit's trigger carry no asynchronous mark of their element.
-    if key.role.isElement then
-      match element.envelope? with
-      | none =>
-        match element.event? with
-        | some (_, payload) =>
-          { before := payload.envelope.asyncBefore && !(element.jobBefore && !element.incoming.isEmpty),
-            after := payload.envelope.asyncAfter && !element.jobAfter }
-        | none => .none
-      | some envelope =>
-        if element.isCompensationActivity then .none else
-        match envelope.multiInstance with
-        -- An instance's `asyncAfter` stands its job (R-04, `Feature.MultiInstance.instanceCompleted`).
-        | some loop => { before := loop.asyncBefore && !element.instanceStanding, after := false }
-        -- A Compensation Event Sub-Process's `asyncBefore` stands its job in its handler context, and the handler
-        -- begins only in that job's run (R-07, `Element.standsHandler`).
-        | none =>
-          { before := envelope.asyncBefore && !(element.jobBefore && !element.incoming.isEmpty) && !element.standsHandler &&
-              !element.standsParent,
-            after := envelope.asyncAfter && !element.jobAfter }
-    else if key.role.isBody then
-      match element.envelope? with
-      -- An Event has no body, and only a looping element has one: a body key naming another names no mark.
-      | none => .none
-      | some envelope =>
-        if element.isCompensationActivity then .none else
-        match envelope.multiInstance with
-        | some _ =>
-          { before := envelope.asyncBefore && !(element.jobBefore && !element.incoming.isEmpty),
-            after := envelope.asyncAfter && !element.jobAfter }
-        | none => .none
-    else .none
+  | some element => roleMarks element key.role
 
 /-- The `asyncBefore` and `asyncAfter` marks of the occurrence `key` that its closure crosses (`boundaryMarks`). -/
 def marks (program : Program) (key : OccurrenceKey) : Bool × Bool :=
@@ -103,14 +106,21 @@ def State.crossJob (program : Program) (state : State) (occurrence : Occurrence)
     (state.activate (state.instanceOf occurrence.scope) occurrence.element .job).1
   else state
 
+/-- Whether any occurrence of `program` could carry a mark no job stands for (`roleMarks`). -/
+def crossable (program : Program) : Bool :=
+  let marked (read : BoundaryMarks) := read.before || read.after
+  program.elements.any fun element => marked (roleMarks element .element) || marked (roleMarks element .multiInstanceBody)
+
 /-- Whether the input in progress has crossed a transaction boundary: begun an occurrence marked `asyncBefore`, or
 completed one marked `asyncAfter`, by a mark no job stands for (`marks`), in a transition of the closure or the
-micro-step's draft. The kernel reads the marks only here and where an effect host opens its effect (`behind`). -/
+micro-step's draft. The kernel reads the marks only here and where an effect host opens its effect (`behind`). A program
+no occurrence of which could carry one is answered without the scan (`crossable`, `Laws.State.crossed_scans`), which grows
+with the closure and would run again at every Signal throw of it. -/
 def crossed (program : Program) (state : State) : Bool :=
   let marked (started : List StartedFact) (ended : List (OccurrenceKey × Terminal)) :=
     started.any (fun fact => (marks program fact.occurrence).1) ||
       ended.any fun (key, terminal) => terminal == .completed && (marks program key).2
-  state.transitions.any (fun _ transition => marked transition.started transition.ended) ||
-    marked state.draft.started state.draft.ended
+  crossable program && (state.transitions.any (fun _ transition => marked transition.started transition.ended) ||
+    marked state.draft.started state.draft.ended)
 
 end Kernel

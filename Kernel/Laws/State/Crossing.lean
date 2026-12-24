@@ -1,6 +1,8 @@
 module
 
 public import Kernel.State.Crossing
+import Kernel.Laws.IL.Reads
+import Kernel.Laws.State.CallDepth
 import all Kernel.State.Crossing
 
 /-! # Laws of crossing a transaction boundary inside an input
@@ -77,6 +79,7 @@ theorem boundaryMarks_effectHostMarked {program : Program} (marked : EffectHostM
   split
   next => simp [BoundaryMarks.none]
   next element found =>
+    unfold roleMarks
     split
     next isElement =>
       have role := isElement
@@ -113,6 +116,7 @@ theorem boundaryMarks_unmarked {program : Program} (unmarked : Unmarked program)
   split
   next => rfl
   next element found =>
+    unfold roleMarks
     split
     next =>
       split
@@ -175,6 +179,41 @@ private theorem any_false {α β : Type} {cmp : α → α → Ordering} [Std.Tra
     simp only [Bool.false_eq_true, ite_false, ForIn.forIn]
     rw [Std.DTreeMap.Internal.Impl.forIn_eq_forIn_toListModel]
     induction m.inner.toListModel <;> simp_all
+
+/-- A key carrying a mark is one of a program an occurrence of which could carry one. -/
+theorem crossable_of_marked {program : Program} {key : OccurrenceKey}
+    (carries : (marks program key).1 = true ∨ (marks program key).2 = true) : crossable program = true := by
+  unfold marks boundaryMarks at carries
+  split at carries
+  next => simp [BoundaryMarks.none] at carries
+  next element found =>
+    refine List.any_eq_true.mpr ⟨element, Laws.IL.element?_mem found, ?_⟩
+    generalize key.role = role at carries
+    cases role with
+    | element => exact Bool.or_eq_true_iff.mpr (.inl (Bool.or_eq_true_iff.mpr carries))
+    | multiInstanceBody => exact Bool.or_eq_true_iff.mpr (.inr (Bool.or_eq_true_iff.mpr carries))
+    | job => simp [roleMarks, BoundaryMarks.none] at carries
+    | errorExit => simp [roleMarks, BoundaryMarks.none] at carries
+
+/-- **`crossed` answers what its scan of the closure would**: a program no occurrence of which could carry a mark has none
+to find. -/
+theorem crossed_scans (program : Program) (state : State) :
+    let crosses (started : List StartedFact) (ended : List (OccurrenceKey × Terminal)) :=
+      started.any (fun fact => (marks program fact.occurrence).1) ||
+        ended.any fun (key, terminal) => terminal == .completed && (marks program key).2
+    crossed program state = (state.transitions.any (fun _ transition => crosses transition.started transition.ended) ||
+      crosses state.draft.started state.draft.ended) := by
+  intro crosses
+  unfold crossed
+  cases able : crossable program with
+  | true => rfl
+  | false =>
+    have unmarked : ∀ key, marks program key = (false, false) := fun key => Prod.ext
+      (Bool.eq_false_iff.mpr fun one => by rw [crossable_of_marked (.inl one)] at able; cases able)
+      (Bool.eq_false_iff.mpr fun two => by rw [crossable_of_marked (.inr two)] at able; cases able)
+    have none : ∀ {γ : Type} (list : List γ), list.any (fun _ => false) = false := fun list => by
+      induction list <;> simp_all
+    simp only [crosses, unmarked, Bool.and_false, Bool.or_false, none, any_false]
 
 /-- In a program with no mark no job stands for, no input crosses a transaction boundary. -/
 theorem crossed_unmarked {program : Program} (unmarked : Unmarked program) (state : State) :

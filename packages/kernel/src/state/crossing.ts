@@ -9,7 +9,7 @@
  */
 import {
   elementEnvelope, elementEvent, elementIncoming, elementInstanceStanding, elementIsCompensationActivity, elementJobAfter,
-  elementJobBefore, elementStandsHandler, elementStandsParent, programElement, type Program,
+  elementJobBefore, elementStandsHandler, elementStandsParent, programElement, type Element, type Program,
 } from "../il/types.js";
 import {
   ActivationRole, activate, activationRoleIsElement, activationRoleIsFlowNode, instanceOf, keyOf, type Occurrence, type OccurrenceKey,
@@ -28,8 +28,8 @@ export interface BoundaryMarks {
 const untouched: BoundaryMarks = { before: false, after: false };
 
 /**
- * Lean's `boundaryMarks`: the one reading of the occurrence `key`'s boundaries by its role and its element's loop
- * (guard 18's single dispatch owner; `marks` and `behind` read its fields). The marks its closure crosses: a
+ * Lean's `roleMarks`: the one reading of the boundaries of an occurrence of `element` by its role and the element's loop
+ * (guard 18's single dispatch owner; `boundaryMarks` and `crossable` read it). The marks its closure crosses: a
  * Multi-Instance Activity's envelope marks its body, and its loop characteristics mark each instance (CIB-EXT-0027,
  * `BpmnParse.java:2412-2426`). A mark a job stands for (PLAN:J design D) is none, as the job's run is a transaction of its
  * own, its body's job for a looping element, and an instance's own job where the instance is staged behind it
@@ -41,23 +41,22 @@ const untouched: BoundaryMarks = { before: false, after: false };
  * Activity's: its jobs stand for them (`elementJobBefore`, `elementJobAfter`), so only an `asyncBefore` of an Event its
  * scope begins without a flow would stay, which admission refuses (`job.asynchronous.implicitStart`).
  */
-export function boundaryMarks(program: Program, key: OccurrenceKey): BoundaryMarks {
-  const found = programElement(program, key.element);
-  const envelope = found === null ? null : elementEnvelope(found);
-  const event = found === null || envelope !== null ? null : elementEvent(found);
-  if (found !== null && event !== null) {
+export function roleMarks(found: Element, role: ActivationRole): BoundaryMarks {
+  const envelope = elementEnvelope(found);
+  const event = envelope !== null ? null : elementEvent(found);
+  if (event !== null) {
     // An Event has no body, and a job's anchor carries no asynchronous mark of its element.
-    if (!activationRoleIsElement(key.role)) return untouched;
+    if (!activationRoleIsElement(role)) return untouched;
     return {
       before: event[1].envelope.asyncBefore && !(elementJobBefore(found) && elementIncoming(found).length > 0),
       after: event[1].envelope.asyncAfter && !elementJobAfter(found),
     };
   }
-  if (found === null || envelope === null || elementIsCompensationActivity(found)) return untouched;
+  if (envelope === null || elementIsCompensationActivity(found)) return untouched;
   // A job's anchor and an Error exit's trigger carry no asynchronous mark of their element.
-  if (!activationRoleIsFlowNode(key.role)) return untouched;
+  if (!activationRoleIsFlowNode(role)) return untouched;
   const loop = envelope.multiInstance;
-  if (!activationRoleIsElement(key.role)) {
+  if (!activationRoleIsElement(role)) {
     // Only a looping element has a body; a body key naming another names no mark.
     if (loop === null) return untouched;
     const stood = elementJobBefore(found) && elementIncoming(found).length > 0;
@@ -72,6 +71,12 @@ export function boundaryMarks(program: Program, key: OccurrenceKey): BoundaryMar
       && !elementStandsParent(found),
     after: envelope.asyncAfter && !elementJobAfter(found),
   };
+}
+
+/** Lean's `boundaryMarks`: what the boundaries of the occurrence `key` do to it (`roleMarks`). */
+export function boundaryMarks(program: Program, key: OccurrenceKey): BoundaryMarks {
+  const found = programElement(program, key.element);
+  return found === null ? untouched : roleMarks(found, key.role);
 }
 
 /** Lean's `marks`: the `asyncBefore` and `asyncAfter` marks of the occurrence `key` that its closure crosses. */
@@ -106,15 +111,24 @@ export function stateCrossJob(program: Program, state: State, occurrence: Occurr
   return activate(state, instanceOf(state, occurrence.scope), occurrence.element, ActivationRole.Job)[0];
 }
 
+/** Lean's `crossable`: whether any occurrence of `program` could carry a mark no job stands for (`roleMarks`). */
+export function crossable(program: Program): boolean {
+  const marked = ({ before, after }: BoundaryMarks): boolean => before || after;
+  return program.elements.some((element) =>
+    marked(roleMarks(element, ActivationRole.Element)) || marked(roleMarks(element, ActivationRole.MultiInstanceBody)));
+}
+
 /**
  * Whether the input in progress has crossed a transaction boundary: begun an occurrence marked `asyncBefore`, or
  * completed one marked `asyncAfter`, by a mark no job stands for (`marks`), in a transition of the closure or the
- * micro-step's draft. The kernel reads the marks only here and where an effect host opens its effect (`behind`).
+ * micro-step's draft. The kernel reads the marks only here and where an effect host opens its effect (`behind`). A
+ * program no occurrence of which could carry one is answered without the scan (`crossable`), which grows with the closure
+ * and would run again at every Signal throw of it.
  */
 export function crossed(program: Program, state: State): boolean {
   const marked = (started: readonly StartedFact[], ended: readonly (readonly [OccurrenceKey, Terminal])[]): boolean =>
     started.some((fact) => marks(program, fact.occurrence)[0]) ||
       ended.some(([key, terminal]) => terminal === Terminal.Completed && marks(program, key)[1]);
-  return orderedAny(state.transitions, (_, transition) => marked(transition.started, transition.ended)) ||
-    marked(state.draft.started, state.draft.ended);
+  return crossable(program) && (orderedAny(state.transitions, (_, transition) => marked(transition.started, transition.ended)) ||
+    marked(state.draft.started, state.draft.ended));
 }

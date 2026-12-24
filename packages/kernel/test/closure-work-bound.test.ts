@@ -13,8 +13,8 @@ import { test } from "node:test";
 import { decodeProgram, step, stimulusFromJson, runScenario } from "./lean-paired.ts";
 
 import {
-  activity, base, end, envelope, flow, gateway, juel, mapping, replace, scope, start, terminateThrow, userWork, withEventEnvelope,
-  withOptions, wired,
+  activity, base, boundary, end, envelope, flow, gateway, juel, mapping, replace, scope, signal, signalThrow, start, terminateThrow, throwing, userWork,
+  withEventEnvelope, withOptions, wired,
 } from "./admission-refusal-support.ts";
 
 type Json = Record<string, any>;
@@ -83,6 +83,27 @@ test("a closure that leaves a waiting Sub-Process at every pass answers closure-
   ], "Sub");
   const [outcome, elapsed] = timed({ ...program, flows: [...program.flows, flow("To_SubWait", "SubStart", "SubWait"), flow("To_SubEnd", "SubWait", "SubEnd")] });
   assert.deepEqual(outcome, refused);
+  assert.ok(elapsed < promptly, `answered after ${Math.round(elapsed)} ms`);
+});
+
+/**
+ * `Thrower` throws the Signal the non-interrupting boundary `Heard` of `Listener` hears, whose way on leads to `Thrower` again.
+ * Every throw asked every transition of the closure for a transaction boundary, although this program can cross none
+ * (`crossable`): 214 s until the program itself answers (measured 2026-12-24).
+ */
+test("a closure whose Signal throw starts itself answers closure-bound promptly under orderInvariant", () => {
+  const program = wired(withOptions({
+    ...base(),
+    elements: [start("S"), gateway("Split", "parallel"), activity("Listener", userWork(), { boundaries: [boundary("Heard", signal(), { interrupting: false })] }),
+      activity("Trigger", userWork()), throwing("Thrower", signalThrow), end("E")],
+    flows: [["S", "Split"], ["Split", "Listener"], ["Split", "Trigger"], ["Listener", "E"], ["Heard", "Thrower"], ["Trigger", "Thrower"], ["Thrower", "E"]]
+      .map(([source, target]) => flow(`${source!}_${target!}`, source!, target!)),
+  }, { branchSchedule: "orderInvariant" }));
+  const began = performance.now();
+  const result = runScenario(program, { stimuli: [{ kind: "start", commandId: "s", instanceId: "I", variables: [] },
+    { kind: "command", commandId: "c", occurrence: { processInstanceId: "I", elementId: "Trigger", activation: 1 }, action: { kind: "completeUserTask", values: [] } }] }) as Json;
+  const elapsed = performance.now() - began;
+  assert.deepEqual(result.trace.find((entry: Json) => entry.commandId === "c"), { ...refused, commandId: "c" });
   assert.ok(elapsed < promptly, `answered after ${Math.round(elapsed)} ms`);
 });
 
