@@ -328,7 +328,5 @@ theorem begin_clear {base : Program → State → Prop} {pick : Laws.Step.Pick} 
     exact ⟨at_, lies, called, isStart⟩
   · exact fun inScope => scope ▸ (sole _ named inScope).same facts.scopeMap same.owners
 
-#print axioms Carried.clearsPast
-#print axioms begin_clear
 
 end K5bAccuracy

@@ -145,6 +145,5 @@ theorem settled_unit (wired : Wired ctx) (unseeded : v ≠ .ofRoot .seed) {Start
   obtain ⟨left, issuing, _⟩ := settles.leaves _ t at_ (lift_ok.mp ran)
   exact (filled_runs left issuing).widen (fun _ => .inl) (fun _ => .inl) covers'
 
-#print axioms settled_unit
 
 end K5bSignalled

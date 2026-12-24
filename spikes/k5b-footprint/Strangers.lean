@@ -604,7 +604,7 @@ def Within (s : State) (host host' : OccurrenceId) (e' : ElementId) (element' : 
   ∀ x ∈ s.owners.getD host ∅, ∀ entry, s.scopeMap[x]? = some entry → entry.element ≠ some e' ∧ ∀ y ∈ s.owners.getD host' ∅, entry.element ≠ some (element' y)
 
 /-- **Effects apart keep the hosts apart**, so what the bridge gives of two units apart by their accounts is all an exchange asks. -/
-theorem K5bFired.Separate.of_apart (formed : WellFormed ctx.program s) (hosts : id ≠ id') (stands : id.scope ∈ s.scopeMap) (stands' : id'.scope ∈ s.scopeMap)
+theorem _root_.K5bFired.Separate.of_apart (formed : WellFormed ctx.program s) (hosts : id ≠ id') (stands : id.scope ∈ s.scopeMap) (stands' : id'.scope ∈ s.scopeMap)
     {element element' : ScopeOccurrenceId → ElementId} (within : Within s id id' e' element') (within' : Within s id' id e element)
     (apart : Kernel.Proofs.Concurrency.Bridge.Apart' (hostEffect ctx e id element s) (hostEffect ctx e' id' element' s)) : Separate s id id' where
   hosts := hosts
@@ -614,7 +614,7 @@ theorem K5bFired.Separate.of_apart (formed : WellFormed ctx.program s) (hosts : 
     fun x inside' above => (apart.withdraws _ ⟨x, element x⟩).2 ⟨⟨y, inside, rfl⟩, .inr ⟨x, inside', rfl⟩, owned_stands formed inside', above, fun entry found => (within' y inside entry found).2 x inside'⟩⟩
 
 /-- **Two units concurrent in an admitted program end hosts that stand apart**, where each is charged with the regions it ends. -/
-theorem K5bFired.Separate.of_concurrent {left right : Laws.Flow.WorkUnit} {mechanism : QueuingMechanism} (edge : ctx.program.options.conditionalRetrigger = .edge) (formed : WellFormed ctx.program s) (hosts : id ≠ id')
+theorem _root_.K5bFired.Separate.of_concurrent {left right : Laws.Flow.WorkUnit} {mechanism : QueuingMechanism} (edge : ctx.program.options.conditionalRetrigger = .edge) (formed : WellFormed ctx.program s) (hosts : id ≠ id')
     (stands : id.scope ∈ s.scopeMap) (stands' : id'.scope ∈ s.scopeMap) {element element' : ScopeOccurrenceId → ElementId} (within : Within s id id' e' element') (within' : Within s id' id e element)
     (admitted : Laws.Flow.Apart ctx.program) (concurrent : Laws.Flow.Concurrent ctx.program mechanism (left.account ctx.program) (right.account ctx.program))
     (charged : Charged ctx left id s) (charged' : Charged ctx right id' s)
