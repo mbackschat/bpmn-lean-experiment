@@ -667,29 +667,6 @@ theorem checkedWalk_sound {reading : Reading} {program : Program} (canonical : C
   let ⟨⟨member, inside, key, _⟩, _⟩ := walkChecked_sound canonical faithful checked walked waits started walkedTo
   ⟨member, inside, key⟩
 
-/-- `checkedWalk`'s `exposed`, when checked, holds every element the law's walk begins outside every called instance a
-Call of the walk started (`Laws.Flow.Shared`). -/
-theorem checkedWalk_exposed_sound {reading : Reading} {program : Program} (canonical : Canonical program)
-    (faithful : Faithful reading program) {walk : Kernel.Admission.Flow.Walk} {begun : List Kernel.Admission.Flow.Visit}
-    (checked : (checkedWalk reading program walk begun).checked = true) {unit : Laws.Flow.WorkUnit}
-    (walked : unit.walk = lawWalk walk) (waits : ∀ element ∈ program.elements, unit.mayWait element → walk.mayWait element = true)
-    (started : ∀ visit, unit.start visit → Seated program visit ∧ ∃ first ∈ begun, visitKey first = visitKey (ofLaw visit))
-    {element : Element} (shared : Laws.Flow.Shared program unit (.enters element)) :
-    element.header.id ∈ (checkedWalk reading program walk begun).exposed := by
-  obtain ⟨⟨member, inside, key, tagged⟩, _⟩ := walkChecked_sound canonical faithful checked walked waits started shared
-  simp only [Kernel.Admission.Flow.checkedWalk]
-  refine List.mem_filterMap.mpr ⟨member, inside, ?_⟩
-  obtain ⟨visit, top⟩ := member
-  simp only [List.head?_nil] at key tagged
-  subst tagged
-  exact entered_of_key key
-
-/-- The resumptions a checked closure lists are the program's own. -/
-theorem checkedWalk_wakes {reading : Reading} {program : Program} {walk : Kernel.Admission.Flow.Walk}
-    {begun : List Kernel.Admission.Flow.Visit} (owned : ∀ visit ∈ begun, Owned program visit) :
-    ∀ visit ∈ (checkedWalk reading program walk begun).wakes, Owned program visit :=
-  (closureWalk_owns (reading := reading) (walk := walk) owned).2
-
 /-- Two of the program's own visits with one identifier are one visit. -/
 theorem owned_unique {program : Program} (canonical : Canonical program) {member : Kernel.Admission.Flow.Visit}
     {visit : Laws.Flow.Visit} (owned : Owned program member) (seated : Seated program visit)
@@ -698,6 +675,35 @@ theorem owned_unique {program : Program} (canonical : Canonical program) {member
   have first := canonicalVisit_of_key canonical seated same
   rw [canonicalVisit_of_key canonical ownSeated rfl] at first
   exact Option.some.inj first
+
+/-- `checkedWalk`'s `exposed`, when checked, holds every element the law's walk begins or completes outside every called
+instance a Call of the walk started (`Laws.Flow.Exposes`). A visit's key names its element alone, whose envelope the
+clause reads, so the starts are the program's own (`Owned`). -/
+theorem checkedWalk_exposed_sound {reading : Reading} {program : Program} (canonical : Canonical program)
+    (faithful : Faithful reading program) {walk : Kernel.Admission.Flow.Walk} {begun : List Kernel.Admission.Flow.Visit}
+    (checked : (checkedWalk reading program walk begun).checked = true) {unit : Laws.Flow.WorkUnit}
+    (walked : unit.walk = lawWalk walk) (waits : ∀ element ∈ program.elements, unit.mayWait element → walk.mayWait element = true)
+    (owned : ∀ visit ∈ begun, Owned program visit)
+    (started : ∀ visit, unit.start visit → Seated program visit ∧ ∃ first ∈ begun, visitKey first = visitKey (ofLaw visit))
+    {element : Element} (exposes : Laws.Flow.Exposes program unit element) :
+    element.header.id ∈ (checkedWalk reading program walk begun).exposed := by
+  have taken {visit : Laws.Flow.Visit} (shared : Laws.Flow.Shared program unit visit) :
+      (ofLaw visit, none) ∈ (closureWalk reading program walk begun).taken := by
+    obtain ⟨⟨member, inside, key, tagged⟩, _⟩ := walkChecked_sound canonical faithful checked walked waits started shared
+    have same := owned_unique canonical ((closureWalk_owns owned).1 member inside)
+      (walked_seated (fun visit begins => (started visit begins).1) shared) key
+    obtain ⟨_, _⟩ := member
+    cases same; cases tagged; exact inside
+  simp only [Kernel.Admission.Flow.checkedWalk]
+  rcases exposes with begins | ⟨hosts, completes⟩
+  · exact List.mem_filterMap.mpr ⟨_, taken begins, rfl⟩
+  · exact List.mem_filterMap.mpr ⟨_, taken completes, by simp [ofLaw, Kernel.Admission.Flow.exposes, hosts]⟩
+
+/-- The resumptions a checked closure lists are the program's own. -/
+theorem checkedWalk_wakes {reading : Reading} {program : Program} {walk : Kernel.Admission.Flow.Walk}
+    {begun : List Kernel.Admission.Flow.Visit} (owned : ∀ visit ∈ begun, Owned program visit) :
+    ∀ visit ∈ (checkedWalk reading program walk begun).wakes, Owned program visit :=
+  (closureWalk_owns (reading := reading) (walk := walk) owned).2
 
 /-- The elements declared under a level are closed within the fuel `declaredChecked` gives them. -/
 theorem declaredChecked_settled {reading : Reading} {program : Program} (ground : Grounded reading program) {level : List Element}
@@ -906,7 +912,7 @@ theorem walked_widen {program : Program} {unit : Laws.Flow.WorkUnit} {walk : Ker
 /-! ## The account of a unit -/
 
 /-- `closure` holds all `account` says of a unit: every name it reads and writes, every region it may remove, every element
-it begins outside its own called instances or a use of the thing standing there, every use, and the elements whose beginning
+it begins or completes outside its own called instances or a use of the thing standing there, every use, and the elements whose beginning
 and completion open and end things. -/
 structure Covers (program : Program) (account : Laws.Flow.Account) (closure : Kernel.Admission.Flow.Closure) : Prop where
   footprint : ∀ found, account.footprint found →
@@ -1016,12 +1022,12 @@ theorem acts_counted {element : Element} (act : Laws.Flow.Acts program unit elem
   · exact ⟨seated, counted.completed element
       (.inr ⟨rfl, stopsAt_eq ▸ stop_false ground.faithful (goes_on follows.within going)⟩)⟩
 
-/-- What the unit begins outside every called instance of its own, the checked walk exposes. -/
-theorem shared_counted {element : Element} (shared : Laws.Flow.Shared program unit (.enters element)) :
+/-- What the unit begins or completes outside every called instance of its own, the checked walk exposes. -/
+theorem exposes_counted {element : Element} (exposes : Laws.Flow.Exposes program unit element) :
     element.header.id ∈ (checkedWalk reading program walk begun).exposed :=
   checkedWalk_exposed_sound ground.canonical ground.faithful checked (unit := { unit with walk := lawWalk walk }) rfl follows.waits
-    (fun visit begins => ⟨(follows.started visit begins).1, _, (follows.started visit begins).2, rfl⟩)
-    (walked_widen follows.within shared)
+    follows.owned (fun visit begins => ⟨(follows.started visit begins).1, _, (follows.started visit begins).2, rfl⟩)
+    (exposes.imp (walked_widen follows.within) (.imp id (walked_widen follows.within)))
 
 /-- **A checked closure covers the account of its unit.** -/
 theorem checkedWalk_covers : Covers program (unit.account program) (checkedWalk reading program walk begun) := by
@@ -1041,8 +1047,8 @@ theorem checkedWalk_covers : Covers program (unit.account program) (checkedWalk 
       let ⟨withdrawal, inside, same, _⟩ := withdraws_covered ground follows checked reached removed
       ⟨withdrawal, inside, same⟩
     exposed := fun id exposed => by
-      rcases exposed with ⟨element, rfl, shared⟩ | ⟨used, acted, rfl⟩
-      · exact .inl (shared_counted ground follows checked shared)
+      rcases exposed with ⟨element, rfl, exposes⟩ | ⟨used, acted, rfl⟩
+      · exact .inl (exposes_counted ground follows checked exposes)
       · obtain ⟨use, inside, thing, _⟩ := uses used acted
         refine .inr ⟨use, inside, ?_⟩
         rw [← thing]

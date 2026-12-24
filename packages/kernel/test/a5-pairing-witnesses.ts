@@ -1,12 +1,12 @@
 /**
  * The witnesses of admission's wake pairing (`pendingApart`): the A5 review's pairs, issue #211's and audit B1's, and of a
- * Conditional subscription opened beside a write or left unevaluated behind a job, shared by the refusal tables (`admission-refusals-flow-fan-out.test.ts`,
+ * Conditional subscription opened beside a write or left unevaluated behind a job, and of a completion beside a removal, shared by the refusal tables (`admission-refusals-flow-fan-out.test.ts`,
  * `admission-refusals-flow-conditional-races.test.ts`) and the schedule oracle
  * (`packages/differential/test/schedule-oracle.test.ts`), which runs each under every order of its closures: a control
  * admission must admit and the oracle finds no race in, and a twin admission must refuse.
  */
 import {
-  activity, boundary, catchEvent, end, eventSubProcess, flow, gateway, loop, mapping, model, scope, signal, start, userWork, variable, withEventEnvelope, writer,
+  activity, boundary, catchEvent, end, eventSubProcess, flow, gateway, literalValue, loop, mapping, model, scope, signal, signalThrow, start, userWork, variable, withEventEnvelope, writer,
 } from "./admission-refusal-support.ts";
 import type { Json } from "./admission-refusal-support.ts";
 
@@ -180,3 +180,17 @@ export const unevaluatedHandler = (stands: boolean) => {
   [flow("f1", "S", "U"), flow("u", "U", "E"), flow("ks", "KS", "KW"), flow("kw", "KW", "KE"), flow("gs", "GS", "GO"),
     flow("go", "GO", "GW"), flow("gw", "GW", "GE"), ...watchingInner, ...otherInner, ...outcomeInner]);
 };
+
+/**
+ * A root fork into the Signal End `T` behind the User Task `V`, the Signal catch `C`, which leads to the End `X` throwing
+ * `record`, and the Sub-Process `Q`, `U -> K`, whose output writes `outcome` and whose last element is a Signal catch:
+ * nothing follows it, or an End when `ended`. `T` resumes both catches, and without the End `Q` completes with nothing
+ * begun in it since, beside what `X` removes.
+ */
+export const completedBesideRemoval = (record: Json | string, ended = false) => (program: Json): Json =>
+  model([start("S"), gateway("F", "parallel"), activity("V", userWork()), end("T", signalThrow), catchEvent("C", signal()), end("X", record),
+    scope("Q", "embedded", {}, { outputs: [mapping("outcome", literalValue({ kind: "string", value: "v" }))] }),
+    activity("U", userWork(), {}, "Q"), catchEvent("K", signal(), [], "Q"),
+    ...(ended ? [start("QS", null, [], "Q"), end("KE", "none", "Q")] : [])],
+  [flow("s", "S", "F"), flow("fv", "F", "V"), flow("fc", "F", "C"), flow("fq", "F", "Q"), flow("v", "V", "T"), flow("c", "C", "X"),
+    flow("u", "U", "K"), ...(ended ? [flow("qs", "QS", "U"), flow("k", "K", "KE")] : [])])(program);

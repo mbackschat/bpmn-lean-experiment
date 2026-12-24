@@ -173,7 +173,7 @@ export type Use = Readonly<{ tag: UseTag; id: ElementId; takes: boolean }>;
  * standing things it may act on (`uses`, `usesOf`), and the resumptions of the Signal subscriptions it leaves open
  * (`wakes`). `taken` are the visits the walk took, each with the called instance it lies in (`Taken`), `entries` the Calls
  * it entered and `raises` the elements its raises start from or pass; `exposed` are
- * the elements it begins outside every called instance a Call of the walk started, where another unit's removal may
+ * the elements it begins or completes outside every called instance a Call of the walk started, where another unit's removal may
  * reach them, which, as `uses`, `admission/flow/check.ts` `checkedWalk` reads off what the walk found; `checked` is
  * whether `walkChecked` accepted the answer as closed under the walk's rules, which the search alone never sets.
  */

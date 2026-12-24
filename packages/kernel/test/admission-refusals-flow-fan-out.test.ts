@@ -19,7 +19,7 @@ import {
 } from "./admission-refusal-support.ts";
 import type { Json, Row } from "./admission-refusal-support.ts";
 import {
-  bodyBesideWriters, boundariesInLine, boundaryOfHeld, conditionalsInLine, disjointConditions, heldBeforeConditional,
+  bodyBesideWriters, boundariesInLine, boundaryOfHeld, completedBesideRemoval, conditionalsInLine, disjointConditions, heldBeforeConditional,
   loopItemRedeclared, unevaluatedHandler, whenPresent,
 } from "./a5-pairing-witnesses.ts";
 
@@ -945,4 +945,14 @@ test("flow fan-out: a handler that may be held twice at once is held against its
   assert.equal(refusalOf(held(false, true, "P")(base())), "flow.concurrentWrite", "in one occurrence of a Sub-Process");
   assert.equal(refusalOf(withOptions(held(true, true)(base()), { interruptedScopeEnd: "completed" })), null, "an interrupting one stands once");
   assert.equal(refusalOf(held(false, false)(base())), null, "two releases that write nothing");
+});
+
+// A Scope whose last token ends at a catch nothing follows completes at its idle check, after every signal: the resumption
+// begins no element in it, so all a removal takes from it is that completion, with its outputs.
+test("flow fan-out: a Sub-Process a resumption completes without beginning anything is held against its removal", () => {
+  for (const record of [terminateThrow, raiseError]) {
+    assert.equal(refusalOf(completedBesideRemoval(record)(base())), "flow.concurrentInterference");
+    assert.equal(refusalOf(completedBesideRemoval(record, true)(base())), "flow.concurrentInterference", "as the one that begins an End is");
+  }
+  assert.equal(refusalOf(completedBesideRemoval("none")(base())), null, "beside an End that removes nothing");
 });

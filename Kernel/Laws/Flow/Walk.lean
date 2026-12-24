@@ -787,6 +787,13 @@ may reach. A visit inside such an instance is new: no other unit removes its wor
 (BPMN 2.0.2 §10.3.6: a called process runs as a separate instance). -/
 def Shared (program : Program) (unit : WorkUnit) (visit : Visit) : Prop := Walked program unit visit []
 
+/-- A removal of `element` by another unit reaches the unit's work: the unit begins it (`Shared`), or completes it where it
+is an Activity or Scope, which stood until then. A Scope whose last token ends completes at its idle check, beside every
+other unit, though the unit begins nothing in it (`Step.idleChecks`). An Event completes as it is resumed, before any
+token moves, so another unit's removal reaches only what it leads to, or what a use of its subscription does. -/
+def Exposes (program : Program) (unit : WorkUnit) (element : Element) : Prop :=
+  Shared program unit (.enters element) ∨ (element.envelope?.isSome = true ∧ Shared program unit (.completes element))
+
 /-- `element` runs in the unit: it completes, or begins and does not stop. -/
 def Acts (program : Program) (unit : WorkUnit) (element : Element) : Prop :=
   Reaches program unit (.completes element) ∨ (Reaches program unit (.enters element) ∧ ¬ Stops unit.walk element)
@@ -848,9 +855,9 @@ structure Handling where
   ends : Thing → Prop
 
 /-- What `Apart` compares of a unit: its footprint, the regions it may remove, what it does to standing things, and
-`exposed`, the elements whose removal reaches it from the other unit of its pair: those it begins outside the called
-instances its own Calls start (`Shared`) and those the things it uses stand at, or for a second occurrence of the same work
-the element holding both. -/
+`exposed`, the elements whose removal reaches it from the other unit of its pair: those it begins or completes outside the
+called instances its own Calls start (`Exposes`) and those the things it uses stand at, or for a second occurrence of the
+same work the element holding both. -/
 structure Account extends Handling where
   footprint : Footprint → Prop
   withdraws : Region → Prop
@@ -869,7 +876,7 @@ def WorkUnit.account (program : Program) (unit : WorkUnit) : Account where
   ends
     | .subscriptions id => ∃ element, element.header.id = id ∧ element.envelope?.isSome = true ∧ Acts program unit element
     | .records _ => False
-  exposed id := (∃ element, element.header.id = id ∧ Shared program unit (.enters element)) ∨
+  exposed id := (∃ element, element.header.id = id ∧ Exposes program unit element) ∨
     ∃ used, unit.uses program used ∧ used.thing.host = id
 
 /-- The resumptions of the Signal subscriptions a unit leaves open, which one later broadcast resumes together. -/

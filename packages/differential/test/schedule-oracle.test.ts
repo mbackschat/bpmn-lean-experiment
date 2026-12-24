@@ -18,11 +18,11 @@ import { test, type TestContext } from "node:test";
 
 import {
   activity, base, boundary, callWork, catchEvent, definitionRef, duration, end, eventSubProcess, flow, gateway, literalValue, loop, mapping, model, scope, signal,
-  signalThrow, start,
+  signalThrow, start, terminateThrow,
   text as literalText, throwing, userWork, variable, wired, withOptions, writer,
 } from "../../kernel/test/admission-refusal-support.ts";
 import {
-  bodyBesideWriters, boundariesInLine, boundaryOfHeld, conditionalsInLine, disjointConditions, heldBeforeConditional, hostsBesideWriter, loopItemRedeclared, openedBesideWriter,
+  bodyBesideWriters, boundariesInLine, boundaryOfHeld, completedBesideRemoval, conditionalsInLine, disjointConditions, heldBeforeConditional, hostsBesideWriter, loopItemRedeclared, openedBesideWriter,
   unevaluatedHandler, whenPresent,
 } from "../../kernel/test/a5-pairing-witnesses.ts";
 import { arrivalBesideRound, jobReachesJoin, writeBesideCondition } from "../../kernel/test/join-round-witnesses.ts";
@@ -156,6 +156,16 @@ test("schedule oracle: a handler held twice and released by one write: admission
   assert.equal(refused.verdict.tier, RaceTier.Journal);
   assert.equal(refused.classified.action, Action.Agree);
   assert.match(refused.verdict.racing ?? "", /broadcast\(KS\) ; broadcast\(KS\)/);
+});
+
+test("schedule oracle: a Sub-Process one broadcast completes beside a Terminate End: admission refuses it and its output races", () => {
+  const admitted = judged(declared(completedBesideRemoval("none")), fixedBounds);
+  assert.equal(admitted.code, null);
+  assert.equal(admitted.verdict.tier, RaceTier.None, admitted.verdict.racing ?? "");
+  const refused = judged(declared(completedBesideRemoval(terminateThrow)), fixedBounds);
+  assert.equal(refused.verdict.tier, RaceTier.Data);
+  assert.equal(refused.code, "flow.concurrentInterference");
+  assert.equal(refused.classified.action, Action.Agree);
 });
 
 /**

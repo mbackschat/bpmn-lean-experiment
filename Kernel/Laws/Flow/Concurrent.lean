@@ -420,7 +420,7 @@ def handlerAccount (program : Program) (handler : Element) : Account :=
     opens := fun thing => begun.opens thing ∨ (runs ∧ ∃ id, thing = .records id ∧ Records program handler id)
     uses
     ends := fun thing => begun.ends thing ∨ (runs ∧ thing = .subscriptions handler.header.id ∧ handler.envelope?.isSome = true)
-    exposed := fun id => (∃ element, element.header.id = id ∧ Shared program unit (.enters element)) ∨
+    exposed := fun id => (∃ element, element.header.id = id ∧ Exposes program unit element) ∨
       ∃ used, uses used ∧ used.thing.host = id }
 
 /-! ## Blocks a Parallel join closes (#163)
