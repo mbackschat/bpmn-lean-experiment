@@ -383,6 +383,8 @@ inductive Read (names : ElementId → String → Prop) (program : Program) (unit
   | released {id : OccurrenceId} {entry c} : s.slots.heldMap[id]? = some entry → Releases program s effect id → c = .record id → Read names program unit s effect c
   | instanceId : Read names program unit s effect .instanceId
   | held {item occurrence c} : Takes names program s effect item occurrence → Held s item occurrence c → Read names program unit s effect c
+  /-- A scan of what waits for an occurrence of its own: nothing did as the unit started, and no other unit opens anything there. -/
+  | tended {p} : (∀ item : OpenItem, p item = true → Of unit item.id.occurrence.ordinal) → Read names program unit s effect (.itemsWhere p)
   | gone {item : OpenItem} {c} : Ended names program s effect item → c = .item item.id → Read names program unit s effect c
   | removing {base c} : Reaches program s effect base → Ends names s effect base → ¬ c.Scan → c ≠ .idled s.issuing → c ≠ .parkedBy s.issuing → Clears base s c →
       Read names program unit s effect c
@@ -393,6 +395,8 @@ inductive Read (names : ElementId → String → Prop) (program : Program) (unit
   /-- What gives a scope occurrence around the unit's work its name in the journal, where no compensation run holds it. -/
   | named {place : Place} {x c} : effect.places place → place.scope ∈ s.scopeMap → Above place.scope x → s.slots.compensation.holders.getD x ∅ = ∅ →
       NamedReads x s c → Read names program unit s effect c
+  /-- Whether a compensation run holds a scope occurrence, where none does: what naming one the unit entered itself asks besides (`NamedReads`). -/
+  | unheld {x : ScopeOccurrenceId} {key} : s.slots.compensation.holders.getD x ∅ = ∅ → Read names program unit s effect (.holder x key)
   /-- Whether an interrupting Event Sub-Process ended the work of the scope occurrence the unit works in. -/
   | marked {x place c} : effect.places place → x ∈ s.scopeMap → place.scope = x → c = .interrupted x →
       Read names program unit s effect c
@@ -901,6 +905,12 @@ theorem waits_at {program : Program} {s : State} (formed : WellFormed program s)
   obtain ⟨occurrence, inside, same, _⟩ := formed.owned.itemOccurrences _ (mem_itemList.mpr ⟨_, stands⟩)
   obtain ⟨key, found⟩ := mem_occurrenceList.mp inside
   exact ⟨occurrence, by rw [← same, formed.distinct.occurrencesKeyed _ _ found]; exact found⟩
+
+/-- Nothing waits for an occurrence of a unit that issued nothing. -/
+theorem waited_untabled {program : Program} {s : State} (formed : WellFormed program s) {v : UnitKey} (untabled : Untabled v s) {key : ItemKey} {item : OpenItem}
+    (found : s.openItems[key]? = some item) : ¬ Of v item.id.occurrence.ordinal := fun own => by
+  obtain ⟨_, record⟩ := waits_at formed (by rw [formed.distinct.items _ _ found]; exact found)
+  exact record_untabled formed untabled record own
 
 /-- Nothing around a standing item is a cell of a unit that issued nothing. -/
 theorem around_unowned {names : ElementId → String → Prop} {program : Program} {s : State} (formed : WellFormed program s) {item : OpenItem} (stands : s.openItems[item.id]? = some item)
@@ -1457,6 +1467,8 @@ theorem closing_unread {program : Program} {s : State} (formed : WellFormed prog
     obtain ⟨_, rfl⟩ := at_
     obtain ⟨place, places, same⟩ := sole.placed
     cases closed; exact vacated _ places (same ▸ List.suffix_refl _)
+  | unheld => cases closed
+  | tended => cases closed
   | scanned => cases closed
   | wakened => cases closed
   | releasing => cases closed
@@ -1557,6 +1569,8 @@ theorem counting_unread {program : Program} {s : State} (formed : WellFormed pro
     obtain ⟨_, rfl⟩ := at_
     obtain ⟨place, places, same⟩ := sole.placed
     cases counted; exact solo _ places (same ▸ List.suffix_refl _)
+  | unheld => cases counted
+  | tended => cases counted
   | scanned => cases counted
   | wakened => cases counted
   | releasing => cases counted
@@ -1662,6 +1676,8 @@ theorem wrote_unread {program : Program} {s : State} (formed : WellFormed progra
   | counting works counted => exact countA _ _ works counted
   | own owned =>
     cases read with
+    | unheld => cases owned
+    | tended => cases owned
     | gone ended at_ => subst at_; exact around_unowned (names := names) formed ended.stands newU .item owned
     | closing works closed => exact shutB _ _ (.inl works) closed
     | counting works counted => exact countB _ _ works counted
@@ -1727,6 +1743,7 @@ theorem wrote_unread {program : Program} {s : State} (formed : WellFormed progra
   | opened anchored addressed opens minds hit =>
     obtain ⟨id, hangs, opens⟩ := opens
     cases read with
+    | tended own => exact anchored.elim (fun other => unrelated.1 (Of.apart other (own _ hit))) fun acting => record_untabled formed newV acting.stands.choose_spec (own _ hit)
     | gone _ at_ => cases at_
     | closing works closed => exact shutB _ _ (.inl works) closed
     | counting works counted => exact countB _ _ works counted
@@ -1752,6 +1769,7 @@ theorem wrote_unread {program : Program} {s : State} (formed : WellFormed progra
     | ended _ _ _ _ is => cases is
   | stood anchored job hit =>
     cases read with
+    | tended own => exact unrelated.1 (Of.apart anchored (own _ hit))
     | gone _ at_ => cases at_
     | closing works closed => exact shutB _ _ (.inl works) closed
     | counting works counted => exact countB _ _ works counted
@@ -1773,6 +1791,8 @@ theorem wrote_unread {program : Program} {s : State} (formed : WellFormed progra
     | ended _ _ _ _ is => cases is
   | taken takes keyed held =>
     cases read with
+    | unheld => cases held
+    | tended => exact keyed trivial
     | gone ended at_ =>
       subst at_
       obtain rfl := ended.same takes.stands (held_item held)
@@ -1816,6 +1836,7 @@ theorem wrote_unread {program : Program} {s : State} (formed : WellFormed progra
     | ended _ _ _ _ is => cases is <;> cases held
   | closed takes hit =>
     cases read with
+    | tended own => exact waited_untabled formed newV takes.stands (own _ hit)
     | gone _ at_ => cases at_
     | closing works closed => exact shutB _ _ (.inl works) closed
     | counting works counted => exact countB _ _ works counted
@@ -1885,6 +1906,8 @@ theorem wrote_unread {program : Program} {s : State} (formed : WellFormed progra
   | removed reaches ends idled reported clears =>
     have beside := besideV ⟨_, reaches⟩
     cases read with
+    | unheld none => cases clears with | holder at_ _ => rw [none] at at_; simp at at_
+    | tended own => cases clears with | itemsWhere _ found hit => exact waited_untabled formed newV found (own _ hit)
     | gone ended at_ =>
       subst at_
       obtain ⟨place, places, same⟩ := ended.placed
@@ -1996,6 +2019,8 @@ theorem wrote_unread {program : Program} {s : State} (formed : WellFormed progra
     | ended _ _ _ _ is => cases is
   | ended removes all places stands is =>
     cases read with
+    | unheld => cases is
+    | tended => cases is
     | gone _ at_ => cases is <;> cases at_
     | closing works closed => exact shutB _ _ (.inl works) closed
     | counting works counted => exact countB _ _ works counted
@@ -2050,6 +2075,7 @@ theorem wrote_unread {program : Program} {s : State} (formed : WellFormed progra
     | ended _ _ _ _ is => cases is
   | rescanned wakes conditional hit =>
     cases read with
+    | tended own => have own := own _ hit; exact waited_untabled formed newV wakes.stands own
     | gone _ at_ => cases at_
     | closing works closed => exact shutB _ _ (.inl works) closed
     | counting works counted => exact countB _ _ works counted
@@ -2098,6 +2124,8 @@ theorem wrote_unread {program : Program} {s : State} (formed : WellFormed progra
     | ended _ _ _ _ is => cases is
   | acted acting acted =>
     cases read with
+    | unheld => cases acted
+    | tended => cases acted
     | gone _ at_ => subst at_; cases acted
     | closing works closed => exact shutB _ _ (.inl works) closed
     | counting works counted => exact countB _ _ works counted
