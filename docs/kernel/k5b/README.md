@@ -141,7 +141,7 @@ The independent review's findings F1-F9 were verified and accepted; why our proc
 | Settle the listener remainder before admitting execution listeners (stage G) | stage G |
 | Build stages A3 (with S21), H1 and H3 | after K5b |
 | Fix guard 6's nine `Laws` definitions defined by feature bodies and enforce the clause with a role test | after K5b |
-| Stop differential tests from rebuilding `kernelRun` silently (`prepareNativeLeanDriver`) | open |
+| Stop differential tests from rebuilding `kernelRun` silently (`nativeLeanDriver` checks and never builds) | done 2026-12-24 |
 | Split the files at their line ceiling along an owned contract before their next edit (`Laws/Work.lean`, `Proofs/Step/Contract.lean`, `Laws/State/Rename.lean`, `scripts/kernel-effects.lean`, `packages/kernel/src/step.ts`) | before their next edit |
 | Owner decision: guard 18's budgets over `Laws` and `Proofs` (recommendation: measured counts, no headroom) | owner |
 | R-49 remainder: prove frame-stands, retire the frame-gone checks and the read-only debt | after K5b |
