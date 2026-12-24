@@ -437,7 +437,7 @@ theorem removal_fewer (wired : Wired ctx) (unseeded : v ≠ .ofRoot .seed) (endi
       · cases rim
       · cases written with
         | withdrawn written => cases written with
-          | hosted _ written => 
+          | hosted _ written =>
             rename_i at_
             cases (show _ = id from at_)
             cases written with
@@ -596,6 +596,33 @@ theorem removals_meet (wired : Wired ctx) (asked : K5bDue.Asked ctx.program) (mi
   obtain ⟨keptU', tokensU⟩ := keptU u ((lift_ok (a := ())).mp one)
   exact ⟨u, (lift_ok (a := ())).mp one, (lift_ok (a := ())).mp two, keptT, keptU', act_mixed wired asked keptT tokensT atT.site.queued ran'⟩
 
+
+/-! ## Where two hosts stand apart -/
+
+/-- The elements an effect names its places by are none that a scope occurrence `host` owns runs. -/
+def Within (s : State) (host host' : OccurrenceId) (e' : ElementId) (element' : ScopeOccurrenceId → ElementId) : Prop :=
+  ∀ x ∈ s.owners.getD host ∅, ∀ entry, s.scopeMap[x]? = some entry → entry.element ≠ some e' ∧ ∀ y ∈ s.owners.getD host' ∅, entry.element ≠ some (element' y)
+
+/-- **Effects apart keep the hosts apart**, so what the bridge gives of two units apart by their accounts is all an exchange asks. -/
+theorem K5bFired.Separate.of_apart (formed : WellFormed ctx.program s) (hosts : id ≠ id') (stands : id.scope ∈ s.scopeMap) (stands' : id'.scope ∈ s.scopeMap)
+    {element element' : ScopeOccurrenceId → ElementId} (within : Within s id id' e' element') (within' : Within s id' id e element)
+    (apart : Kernel.Proofs.Concurrency.Bridge.Apart' (hostEffect ctx e id element s) (hostEffect ctx e' id' element' s)) : Separate s id id' where
+  hosts := hosts
+  outside x inside := ⟨fun above => (apart.withdraws _ ⟨id'.scope, e'⟩).1 ⟨⟨x, inside, rfl⟩, .inl rfl, stands', above, fun entry found => (within x inside entry found).1⟩,
+    fun y inside' above => (apart.withdraws _ ⟨y, element' y⟩).1 ⟨⟨x, inside, rfl⟩, .inr ⟨y, inside', rfl⟩, owned_stands formed inside', above, fun entry found => (within x inside entry found).2 y inside'⟩⟩
+  outside' y inside := ⟨fun above => (apart.withdraws _ ⟨id.scope, e⟩).2 ⟨⟨y, inside, rfl⟩, .inl rfl, stands, above, fun entry found => (within' y inside entry found).1⟩,
+    fun x inside' above => (apart.withdraws _ ⟨x, element x⟩).2 ⟨⟨y, inside, rfl⟩, .inr ⟨x, inside', rfl⟩, owned_stands formed inside', above, fun entry found => (within' y inside entry found).2 x inside'⟩⟩
+
+/-- **Two units concurrent in an admitted program end hosts that stand apart**, where each is charged with the regions it ends. -/
+theorem K5bFired.Separate.of_concurrent {left right : Laws.Flow.WorkUnit} {mechanism : QueuingMechanism} (edge : ctx.program.options.conditionalRetrigger = .edge) (formed : WellFormed ctx.program s) (hosts : id ≠ id')
+    (stands : id.scope ∈ s.scopeMap) (stands' : id'.scope ∈ s.scopeMap) {element element' : ScopeOccurrenceId → ElementId} (within : Within s id id' e' element') (within' : Within s id' id e element)
+    (admitted : Laws.Flow.Apart ctx.program) (concurrent : Laws.Flow.Concurrent ctx.program mechanism (left.account ctx.program) (right.account ctx.program))
+    (charged : Charged ctx left id s) (charged' : Charged ctx right id' s)
+    (exposed : Kernel.Proofs.Concurrency.Bridge.ExposedApart ctx.program (Kernel.Proofs.Concurrency.Removal.RunRemoves ctx.program s) (left.account ctx.program) (right.account ctx.program) (hostEffect ctx e id element s) (hostEffect ctx e' id' element' s))
+    (exposed' : Kernel.Proofs.Concurrency.Bridge.ExposedApart ctx.program (Kernel.Proofs.Concurrency.Removal.RunRemoves ctx.program s) (right.account ctx.program) (left.account ctx.program) (hostEffect ctx e' id' element' s) (hostEffect ctx e id element s)) :
+    Separate s id id' :=
+  K5bFired.Separate.of_apart formed hosts stands stands' within within'
+    (Kernel.Proofs.Concurrency.Bridge.apart'_of_concurrent admitted concurrent (charged.sound edge formed) (charged'.sound edge formed) exposed exposed')
 
 end removals
 
