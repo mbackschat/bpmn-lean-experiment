@@ -302,7 +302,7 @@ inductive Departed (id : OccurrenceId) (x : ScopeOccurrenceId) (o : Occurrence) 
   | calls : Departed id x o s (.calls x)
   | scopeOrdinal {slot : ScopeSlot} : slot.parent = x → Departed id x o s (.scopeOrdinal slot)
   | occurrenceOrdinal {slot : ScopeSlot} : slot.parent = x → Departed id x o s (.occurrenceOrdinal slot)
-  | left {name} : Departed id x o s (.left name)
+  | left {entry : ScopeOccurrence} {name} : s.scopeMap[x]? = some entry → entry.calledInstance = some name → Departed id x o s (.left name)
 
 /-- What is known of a host as its cancellation starts. -/
 structure Ending (ctx : Ctx) (id : OccurrenceId) (x : ScopeOccurrenceId) (o : Occurrence) (s : State) : Prop where
@@ -383,7 +383,7 @@ theorem Ending.tells (ending : Ending ctx id x o s) (issuing : s.issuing = v) :
     | occurrenceOrdinal lies => exact .inl (.occurrenceOrdinal lies)
     | retained at_ lies => exact .inr (.inl ⟨_, .retained at_ lies, rfl⟩)
     | owners at_ owned => cases found.symm.trans at_; cases named.symm.trans owned; exact .inr (.inl ⟨_, .owners, rfl⟩)
-    | left _ _ => exact .inl .left
+    | left found called => exact .inl (.left found called)
   have wrote : ∀ c, Leaves x s c → Departed id x o s c ∨ Wrote (conditionReads ctx) ctx.program v s (hostEffect ctx e id element s) c := fun c left => by
     rcases leaves c left with gone | ⟨_, closed, rfl⟩ | own | ⟨idled, parked, clears⟩
     · exact .inl gone
