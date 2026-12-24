@@ -10,6 +10,9 @@ import all Kernel.State.Tree
 import all Kernel.Hooks
 import all Kernel.Feature.Subscriptions
 import all Kernel.Feature.Subscriptions.Conditions
+import all Kernel.IL.Reads
+import all Kernel.IL.Footprint
+import all Kernel.Laws.IL.Reads
 
 /-! Scratch (K5b Q3, second half): the hooks in which a begin evaluates what it opened, `behaveCatch` and `evaluateBegun`. -/
 
@@ -351,12 +354,23 @@ theorem begun_runs (wired : Wired ctx) [Std.TransCmp ctx.issuerOrder] {writes : 
   rw [takes_append, takes_append, takes_seen onward' known fun c read => agree c (.inl read),
     takes_seen (scans := False) onward' known' fun c read => agree c (read.elim (fun read => .inr (.inr read)) fun asked => .inl (.inr asked))]
 
-/-- What the begin's evaluation does: it opens what hangs on its element, writes the batch and wakes what the writes reach. -/
+/-- **What an element reads as it begins is charged** to every unit whose walk enters it, whether the walk stops there or runs through. -/
+theorem begins_charged {owner : Element} {unit : WorkUnit} {chain : List ElementId} (walked : Walked ctx.program unit (.enters owner) chain) {name : String}
+    (held : Laws.IL.Holds (beginReads ctx.program owner) name) : ∃ found, (unit.account ctx.program).footprint found ∧ Kernel.Proofs.Concurrency.Bridge.Holds found.reads name := by
+  by_cases stops : Laws.Flow.Stops unit.walk owner
+  · exact ⟨_, ⟨_, _, walked, .inl (.inl ⟨stops, rfl⟩)⟩, held⟩
+  · refine ⟨_, ⟨_, _, walked, .inl (.inr ⟨stops, rfl⟩)⟩, ?_⟩
+    show Laws.IL.Holds (footprint ctx.program owner).reads name
+    unfold footprint
+    exact Laws.IL.NameSet.union_holds (.inl (Laws.IL.NameSet.union_holds (.inl (Laws.IL.NameSet.union_holds (.inl held)))))
+
+/-- What the begin's evaluation does: it opens what hangs on its element, writes the batch and wakes what the writes reach. It goes on with
+an occurrence that may have been held, so it reads what the begin reads: every name whose write releases it. -/
 def evaluatingEffect (ctx : Ctx) (owner : Element) (host : OccurrenceId) (place : Place) (writes : List WriteEvent) (s : State) : Effect where
   opens := (openingEffect ctx owner place).opens
   uses := (wakingEffect ctx writes s).uses
   ends _ := False
-  reads cell := (openingEffect ctx owner place).reads cell ∨ (wakingEffect ctx writes s).reads cell
+  reads cell := Laws.IL.Holds (beginReads ctx.program owner) cell.2 ∨ (openingEffect ctx owner place).reads cell ∨ (wakingEffect ctx writes s).reads cell
   writes := (wakingEffect ctx writes s).writes
   removes _ := False
   places := (· = place)
@@ -377,9 +391,9 @@ theorem evaluateBegun_held (wired : Wired ctx) [Std.TransCmp ctx.issuerOrder] {w
         obtain ⟨write, among, rfl⟩ := List.mem_map.mp inside
         exact ⟨write.scope, write, among, rfl⟩) fun _ woken => by
           obtain ⟨one, two, three, four⟩ := waking_wakes wired at_.formed woken
-          exact ⟨one, two, fun name reads scope => .inr (three name reads scope), four.imp id fun first => first.sole.elim⟩
+          exact ⟨one, two, fun name reads scope => .inr (.inr (three name reads scope)), four.imp id fun first => first.sole.elim⟩
     have own : Told (conditionReads ctx) ctx.program v s (evaluatingEffect ctx owner host.id ⟨host.scope, host.element⟩ writes s) (ownCells ctx v (awaited ctx host boundaries opened) s) :=
-      own_told (place := ⟨host.scope, host.element⟩) ⟨fun _ => id, fun _ => .inl, rfl⟩ mine stands fun item woken => by
+      own_told (place := ⟨host.scope, host.element⟩) ⟨fun _ => id, fun _ read => .inr (.inl read), rfl⟩ mine stands fun item woken => by
         obtain ⟨hangs, condition⟩ := Bool.and_eq_true_iff.mp woken.2
         exact at_.each _ _ woken.1 hangs condition
     refine ⟨fun c written => written.elim (offer.writes c) (own.writes c), fun c read => read.elim (fun read => read.elim (offer.reads c) ?_) (own.reads c)⟩
@@ -390,7 +404,7 @@ theorem evaluateBegun_held (wired : Wired ctx) [Std.TransCmp ctx.issuerOrder] {w
       exact .own (.scope ⟨index, rfl⟩)
   · have opening := opening_sound (place := ⟨host.scope, host.element⟩) (bounded := bounded) wired walked
     have waking := waking_sound (bounded := bounded) wired charged at_.formed
-    exact ⟨fun cell read => read.elim (opening.reads cell) (waking.reads cell), waking.writes, opening.opens, waking.uses, fun _ ends => ends.elim, fun _ removes => removes.elim⟩
+    exact ⟨fun cell read => read.elim (begins_charged walked) fun read => read.elim (opening.reads cell) (waking.reads cell), waking.writes, opening.opens, waking.uses, fun _ ends => ends.elim, fun _ removes => removes.elim⟩
 
 end K5bBegins
 

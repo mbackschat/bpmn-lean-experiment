@@ -459,7 +459,7 @@ theorem completed_held (wired : K5bAccuracy.Wired ctx) {occurrence : Occurrence}
         (Unhosts (conditionReads ctx) ctx.program s effect occurrence.id ∨ (∃ item held, Takes (conditionReads ctx) ctx.program s effect item held ∧ item.id.occurrence = occurrence.id) ∨
           ∃ x, Owning s occurrence.id x) →
         (∀ x, Owning s occurrence.id x → Closing (conditionReads ctx) ctx.program s effect occurrence.id x) →
-        (isInstance occurrence s = true → Solely v s effect occurrence.scope) → Told (conditionReads ctx) ctx.program v s effect (retainCells occurrence s)) ∧
+        (isInstance occurrence s = true → Solely s effect occurrence.scope) → Told (conditionReads ctx) ctx.program v s effect (retainCells occurrence s)) ∧
       ∀ bounded unit early, Laws.Flow.Acts ctx.program unit owner → (early = true → Charged ctx s bounded unit occurrence.id) →
         Kernel.Proofs.Concurrency.Bridge.Sound ctx.program bounded (unit.account ctx.program) (retiringEffect ctx owner occurrence early s) := by
   refine ⟨?_, fun effect places free signals root closes sole => ⟨fun c written => ?_, fun c read => ?_⟩, fun _ _ _ acts charged => retiring_sound wired.edge acts charged⟩

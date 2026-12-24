@@ -34,7 +34,7 @@ whose own module does not, from facts of the state alone. -/
 namespace K5bMeets
 
 open Kernel Kernel.Laws.State Kernel.Laws.Flow Kernel.Proofs.Concurrency.Equal Kernel.Proofs.Concurrency.Bridge
-open K5bOffered K5bWaking K5bHung K5bEnters K5bDisarms K5bCompleted K5bRaised K5bThrown K5bWorks K5bCalls K5bReturns K5bRoots
+open K5bOffered K5bWaking K5bBegins K5bHung K5bEnters K5bDisarms K5bCompleted K5bRaised K5bThrown K5bWorks K5bCalls K5bReturns K5bRoots
 open Kernel.Feature.Subscriptions (conditionOf?)
 open Kernel.Feature.Compensation (isInstance)
 open K5bAccuracy (Wired)
@@ -70,6 +70,9 @@ theorem entering_entered {owner : Element} {occurrence : Occurrence} {isInstance
 theorem calling_entered {owner : Element} {occurrence : Occurrence} :
     Entered ctx owner ⟨occurrence.scope, occurrence.element⟩ (callingEffect ctx owner occurrence) := ⟨fun _ held _ => .inl held, rfl⟩
 
+theorem evaluating_entered {owner : Element} {occurrence : Occurrence} {writes : List WriteEvent} :
+    Entered ctx owner ⟨occurrence.scope, occurrence.element⟩ (evaluatingEffect ctx owner occurrence.id ⟨occurrence.scope, occurrence.element⟩ writes s) := ⟨fun _ held _ => .inl held, rfl⟩
+
 theorem behaving_entered {owner : Element} {payload : ActivityPayload} {occurrence : Occurrence} :
     Entered ctx owner ⟨occurrence.scope, occurrence.element⟩ (behavingEffect ctx owner payload occurrence) := ⟨fun _ held _ => held, rfl⟩
 
@@ -82,10 +85,9 @@ theorem calling_invokes {owner : Element} {occurrence : Occurrence} : Invokes ct
 theorem behaving_works {owner : Element} {payload : ActivityPayload} {occurrence : Occurrence} : Works ctx owner payload occurrence (behavingEffect ctx owner payload occurrence) :=
   ⟨rfl, fun _ held _ => held, fun _ written => written, rfl⟩
 
-/-- An instance's begin works in its scope occurrence alone, where nothing waits there but what the unit opened. -/
-theorem entering_solely {owner : Element} {occurrence : Occurrence} (stands : occurrence.scope ∈ s.scopeMap)
-    (bare : ∀ (key : ItemKey) item, s.openItems[key]? = some item → Above key.occurrence.scope occurrence.scope ∨ occurrence.scope.parent? = some key.occurrence.scope → Of v key.ordinal) :
-    Solely v s (enteringEffect ctx owner occurrence true) occurrence.scope := ⟨⟨rfl, rfl⟩, stands, ⟨_, rfl, rfl⟩, bare⟩
+/-- An instance's begin works in its scope occurrence alone. -/
+theorem entering_solely {owner : Element} {occurrence : Occurrence} (stands : occurrence.scope ∈ s.scopeMap) :
+    Solely s (enteringEffect ctx owner occurrence true) occurrence.scope := ⟨⟨rfl, rfl⟩, stands, ⟨_, rfl, rfl⟩⟩
 
 theorem root_founds {call : Element} {place : Place} : Founds ctx call place (rootEffect ctx call place) := ⟨fun _ read => read, rfl, rfl⟩
 
@@ -145,17 +147,64 @@ theorem retiring_completes {owner : Element} {occurrence : Occurrence} {early : 
 
 /-- **`completed`, told of the effect its account covers.** -/
 theorem completed_meets (wired : Wired ctx) {occurrence : Occurrence} {owner : Element} {early : Bool} (at_ : Retaining ctx occurrence s s) (issuing : s.issuing = v) (stands : occurrence.scope ∈ s.scopeMap)
-    (leaves : Retired ctx owner occurrence early s) (runless : s.slots.compensation.runMap = ∅) (signals : BySignal v)
-    (bare : isInstance occurrence s = true → ∀ (key : ItemKey) item, s.openItems[key]? = some item → Above key.occurrence.scope occurrence.scope ∨ occurrence.scope.parent? = some key.occurrence.scope → Of v key.ordinal) :
+    (leaves : Retired ctx owner occurrence early s) (runless : s.slots.compensation.runMap = ∅) (signals : BySignal v) :
     Told (conditionReads ctx) ctx.program v s (retiringEffect ctx owner occurrence early s) (retainCells occurrence s) :=
   (completed_held (owner := owner) wired at_ issuing stands).2.1 _ retiring_completes.places (unheld_none leaves.formed runless _) signals (.inl (leaves.unhosts retiring_completes))
-    (fun _ owns => leaves.closing retiring_completes (fun ends x owns key item found above name reads scope => .inr ⟨ends, x, owns, key, item, found, above, reads⟩) owns) fun is => ⟨⟨is, rfl⟩, stands, ⟨_, rfl, rfl⟩, bare is⟩
+    (fun _ owns => leaves.closing retiring_completes (fun ends x owns key item found above name reads scope => .inr ⟨ends, x, owns, key, item, found, above, reads⟩) owns) fun is => ⟨⟨is, rfl⟩, stands, ⟨_, rfl, rfl⟩⟩
+
+/-! ## An occurrence that begins and completes in one unit -/
+
+/-- What a unit does that does both. -/
+def join (one two : Effect) : Effect where
+  opens thing := one.opens thing ∨ two.opens thing
+  uses used := one.uses used ∨ two.uses used
+  ends thing := one.ends thing ∨ two.ends thing
+  reads cell := one.reads cell ∨ two.reads cell
+  writes cell := one.writes cell ∨ two.writes cell
+  removes removed := one.removes removed ∨ two.removes removed
+  places place := one.places place ∨ two.places place
+  acts id := one.acts id ∨ two.acts id
+  sole x := one.sole x ∨ two.sole x
+  resumes thing := one.resumes thing ∨ two.resumes thing
+
+/-- **Two effects one account covers it covers together.** -/
+theorem join_sound {program : Program} {bounded : Region → (Place → Prop) → Prop} {account : Account} {one two : Effect}
+    (first : Kernel.Proofs.Concurrency.Bridge.Sound program bounded account one) (second : Kernel.Proofs.Concurrency.Bridge.Sound program bounded account two) :
+    Kernel.Proofs.Concurrency.Bridge.Sound program bounded account (join one two) :=
+  ⟨fun _ => (·.elim (first.reads _) (second.reads _)), fun _ => (·.elim (first.writes _) (second.writes _)), fun _ => (·.elim (first.opens _) (second.opens _)),
+    fun _ => (·.elim (first.uses _) (second.uses _)), fun _ => (·.elim (first.ends _) (second.ends _)), fun _ => (·.elim (first.withdraws _) (second.withdraws _))⟩
+
+/-- What `leave` ends of an occurrence the unit began itself: boundaries it opened for that occurrence and none else. -/
+structure Fresh (ctx : Ctx) (v : UnitKey) (owner : Element) (occurrence : Occurrence) (s : State) : Prop where
+  begins : Beginning ctx v owner occurrence s
+  each : ∀ item, Hung occurrence.id s item → item.site = .boundary occurrence.id ∧ Of v item.id.ordinal ∧ Of v item.id.occurrence.ordinal ∧
+    (∀ other, s.occurrenceMap[item.id.occurrence]? = some other → Of v other.activation) ∧ Addressed HangsOn ctx.program item ∧
+    ∃ subscription, Laws.Flow.Held ctx.program false owner subscription ∧ subscription? ctx item.element = some subscription
+
+/-- **`leave`, told of an occurrence begun in the same unit**, by what the begin and the completion do together. -/
+theorem Fresh.parts {owner : Element} {occurrence : Occurrence} (fresh : Fresh ctx v owner occurrence s) (named : occurrence.id.element = owner.header.id) :
+    Completes ctx owner occurrence (join (callingEffect ctx owner occurrence) (completingEffect ctx owner occurrence)) ∧
+      Mine ctx.program v s (join (callingEffect ctx owner occurrence) (completingEffect ctx owner occurrence)) occurrence.id ∧
+      ∀ item, Hung occurrence.id s item → Made ctx v s (join (callingEffect ctx owner occurrence) (completingEffect ctx owner occurrence)) item := by
+  have covers : Completes ctx owner occurrence (join (callingEffect ctx owner occurrence) (completingEffect ctx owner occurrence)) :=
+    ⟨.inr rfl, .inr rfl, fun held => .inr ⟨rfl, held⟩, fun held condition _ holds _ => .inr ⟨_, _, held, condition, holds⟩⟩
+  refine ⟨covers, fresh.begins.mine ⟨fun _ held _ => .inl (.inl held), .inl rfl⟩ (.inl rfl), fun item hung => ?_⟩
+  obtain ⟨site, keyed, numbered, activated, addressed, subscription, held, declared⟩ := fresh.each item hung
+  refine ⟨keyed, numbered, activated, addressed, ⟨_, .boundary site, .inl (by rw [named]; rfl)⟩, fun name reads scope => ?_⟩
+  obtain ⟨trigger, condition, holds⟩ := reads
+  unfold conditionOf? at condition
+  rw [declared] at condition
+  exact covers.reads held condition name holds scope
 
 /-! ## An idle called instance returns -/
 
 theorem returning_ends (formed : WellFormed ctx.program s) {element : Element} {owner : Occurrence} {work : CallWork} (record : s.occurrenceMap[owner.id]? = some owner)
     {x : ScopeOccurrenceId} (owns : Owning s owner.id x) : Ending s (returningEffect element owner work) owner.id x :=
   ⟨rfl, ⟨_, record⟩, ⟨_, rfl, (formed.owned.occurrenceKeys _ (mem_occurrenceList.mpr ⟨_, record⟩)).symm⟩, owning_named formed owns⟩
+
+/-- Counting a completed instance reads what the loop's completion condition may. -/
+theorem counting_reads {owner : Element} {body : OccurrenceId} {x : ScopeOccurrenceId} (name : String) (held : Laws.IL.Holds (beginReads ctx.program owner) name) (scope : ScopeOccurrenceId) :
+    (K5bCounts.countingEffect ctx owner body x true).reads (scope, name) := ⟨rfl, held⟩
 
 /-! ## A raise -/
 
@@ -197,7 +246,7 @@ theorem raising_catches {raised : Raised} {origin : Origin} {host : Option (Occu
   refine ⟨signals, ⟨_, .inl rfl, rfl⟩, fun h raises => ?_, fun h raises x owns => ?_, fun calm id thrown => ?_, fun x drops => ?_⟩
   · obtain ⟨o, e, same, rfl, record, lies, named, enveloped, waits, armed, _⟩ := raiser.hosted h raises
     have seat : o.id.scope = o.scope := formed.owned.occurrenceKeys _ (mem_occurrenceList.mpr ⟨_, record⟩)
-    refine ⟨⟨_, record⟩, ⟨_, .inl rfl, by rw [seat, lies]⟩, fun key item found at_ => ?_, 
+    refine ⟨⟨_, record⟩, ⟨_, .inl rfl, by rw [seat, lies]⟩, fun key item found at_ => ?_,
       .inl ⟨.inl raises, fun key item found at_ => waited o e same raises enveloped (by rw [formed.distinct.items _ _ found]; exact at_) (waits key item found at_)⟩⟩
     have hung : Hung o.id s item := ⟨by rw [formed.distinct.items _ _ found]; exact found, at_⟩
     exact taken o e same raises record lies named hung (armed item hung)
@@ -219,5 +268,7 @@ end K5bMeets
 
 #print axioms K5bMeets.Beginning.mine
 #print axioms K5bMeets.completed_meets
+#print axioms K5bMeets.join_sound
+#print axioms K5bMeets.Fresh.parts
 #print axioms K5bMeets.returning_ends
 #print axioms K5bMeets.raising_catches

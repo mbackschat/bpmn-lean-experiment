@@ -148,13 +148,7 @@ theorem entering_entered {owner : Element} {host : Occurrence} {isInstance : Boo
 /-- **Every visit that enters the element is charged with what it reads as it begins**, whether the walk stops there or runs through. -/
 theorem entering_sound {owner : Element} {host : Occurrence} {isInstance : Bool} {bounded : Laws.Flow.Region → (Place → Prop) → Prop} {unit : WorkUnit} {chain : List ElementId}
     (walked : Walked ctx.program unit (.enters owner) chain) : Kernel.Proofs.Concurrency.Bridge.Sound ctx.program bounded (unit.account ctx.program) (enteringEffect ctx owner host isInstance) where
-  reads cell held := by
-    by_cases stops : Laws.Flow.Stops unit.walk owner
-    · exact ⟨_, ⟨_, _, walked, .inl (.inl ⟨stops, rfl⟩)⟩, held⟩
-    · refine ⟨_, ⟨_, _, walked, .inl (.inr ⟨stops, rfl⟩)⟩, ?_⟩
-      show Laws.IL.Holds (footprint ctx.program owner).reads cell.2
-      unfold footprint
-      exact Laws.IL.NameSet.union_holds (.inl (Laws.IL.NameSet.union_holds (.inl (Laws.IL.NameSet.union_holds (.inl held)))))
+  reads _ held := K5bBegins.begins_charged walked held
   writes _ written := written.elim
   opens _ opened := opened.elim
   uses _ used := used.elim
@@ -399,12 +393,12 @@ theorem instance_runs {occurrence : Occurrence} (at_ : Entry ctx v occurrence s)
   all_goals exact .inr ⟨rfl, rfl⟩
 
 theorem instance_told {names : ElementId → String → Prop} {occurrence : Occurrence} {effect : Effect} (stands : occurrence.scope ∈ s.scopeMap) {element : ElementId} (places : effect.places ⟨occurrence.scope, element⟩)
-    (free : ∀ x, s.slots.compensation.holders.getD x ∅ = ∅) (mine : Mine ctx.program v s effect occurrence.id) (alone : Solely v s effect occurrence.scope) :
+    (free : ∀ x, s.slots.compensation.holders.getD x ∅ = ∅) (mine : Mine ctx.program v s effect occurrence.id) (alone : Solely s effect occurrence.scope) (bare : Bare v s occurrence.scope) :
     Told names ctx.program v s effect ⟨InstanceReads occurrence s, InstanceWrites occurrence⟩ where
   writes c written := by
     cases written with
     | running => exact .own .running
-    | binding name => exact .solely alone ⟨name, rfl⟩
+    | binding name => exact .solely alone bare ⟨name, rfl⟩
   reads c read := by
     cases read with
     | running => exact .own .running
@@ -540,7 +534,7 @@ theorem enterActivity_held (wired : Wired ctx) {occurrence : Occurrence} {owner 
     Runs (Entry ctx v occurrence) (Registry.hooks.enterActivity ctx header payload occurrence)
         (entryCells header.id occurrence (beginReads ctx.program owner) v (Feature.Work.instanceFrames payload) s) s ∧
       (∀ effect, Entered ctx owner ⟨occurrence.scope, occurrence.element⟩ effect → Mine ctx.program v s effect occurrence.id →
-        (Feature.Work.instanceFrames payload = true → Solely v s effect occurrence.scope) →
+        (Feature.Work.instanceFrames payload = true → Solely s effect occurrence.scope ∧ Bare v s occurrence.scope) →
         Told (conditionReads ctx) ctx.program v s effect (entryCells header.id occurrence (beginReads ctx.program owner) v (Feature.Work.instanceFrames payload) s)) ∧
       ∀ bounded unit chain, Walked ctx.program unit (.enters owner) chain →
         Kernel.Proofs.Concurrency.Bridge.Sound ctx.program bounded (unit.account ctx.program) (enteringEffect ctx owner occurrence (Feature.Work.instanceFrames payload)) := by
@@ -589,12 +583,12 @@ theorem enterActivity_held (wired : Wired ctx) {occurrence : Occurrence} {owner 
   · rcases written with entered | kept | ⟨yes, bound⟩
     · exact (frame_told at_.formed at_.issuing stands covers mine _).writes c entered
     · exact (keep_told at_ declared stands covers mine).writes c kept
-    · exact (instance_told stands covers.places free mine (alone yes)).writes c bound
+    · exact (instance_told stands covers.places free mine (alone yes).1 (alone yes).2).writes c bound
   · rcases read with frame | kept | own | ⟨yes, bound⟩
     · exact (frame_told at_.formed at_.issuing stands covers mine _).reads c frame
     · exact (keep_told at_ declared stands covers mine).reads c kept
     · exact .own own
-    · exact (instance_told stands covers.places free mine (alone yes)).reads c bound
+    · exact (instance_told stands covers.places free mine (alone yes).1 (alone yes).2).reads c bound
 
 end K5bEnters
 
