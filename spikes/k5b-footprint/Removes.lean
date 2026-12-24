@@ -1,6 +1,7 @@
 module
 
 public import Cancels
+public import Bounded
 import all Cancels
 import all Crosses
 import all Fired
@@ -393,6 +394,66 @@ theorem removal_meets (wired : Wired ctx) (asked : K5bDue.Asked ctx.program) (mi
       exact ⟨(act_mixed wired asked keptU tokensU there.site.queued (lift_ok.mp then_)).placed.1, compact, quiet, running⟩) cells cells'
   obtain ⟨keptU', tokensU⟩ := keptU u ((lift_ok (a := ())).mp one)
   exact ⟨u, (lift_ok (a := ())).mp one, (lift_ok (a := ())).mp two, keptT, keptU', act_mixed wired asked keptT tokensT atT.site.queued ran'⟩
+
+/-! ## The charges -/
+
+/-- What charges a unit that ends `host`: each scope occurrence it owns is the anchor of a region a visit of the unit withdraws, and what waits
+in there may be removed with that region. -/
+def Charged (ctx : Ctx) (unit : Laws.Flow.WorkUnit) (host : OccurrenceId) (s : State) : Prop :=
+  ∀ y ∈ s.owners.getD host ∅, ∃ visit chain region anchor, Laws.Flow.Walked ctx.program unit visit chain ∧ Laws.Flow.VisitWithdraws ctx.program unit.walk chain visit region ∧
+    s.scopeMap[y]? = some anchor ∧ Kernel.Proofs.Concurrency.Removal.Anchors ctx.program region anchor ∧
+    ∀ (key : ItemKey) item, s.openItems[key]? = some item → Above key.occurrence.scope y → K5bStarted.Removable ctx region item
+
+/-- **Such a unit does no more than its account says**, each removal bounded by the region that charges it. -/
+theorem Charged.sound {unit : Laws.Flow.WorkUnit} (edge : ctx.program.options.conditionalRetrigger = .edge) (formed : WellFormed ctx.program s) (charged : Charged ctx unit host s) :
+    Kernel.Proofs.Concurrency.Bridge.Sound ctx.program (Kernel.Proofs.Concurrency.Removal.RunRemoves ctx.program s) (unit.account ctx.program) (hostEffect ctx e host element s) :=
+  breaking_sound edge fun y inside =>
+    have ⟨visit, chain, region, _, walked, withdraws, found, anchors, items⟩ := charged y inside
+    ⟨visit, chain, region, walked, withdraws, K5bBounded.inside_removes formed found anchors, items⟩
+
+theorem Charged.kept {unit : Laws.Flow.WorkUnit} (charged : Charged ctx unit host s) (owners : t.owners.getD host ∅ = s.owners.getD host ∅)
+    (scopes : ∀ y ∈ s.owners.getD host ∅, t.scopeMap[y]? = s.scopeMap[y]?) (items : ∀ key : ItemKey, s.openItems[key]? = none → t.openItems[key]? = none)
+    (same : ∀ (key : ItemKey) y, y ∈ s.owners.getD host ∅ → Above key.occurrence.scope y → s.openItems[key]?.isSome = true → t.openItems[key]? = s.openItems[key]?) : Charged ctx unit host t := fun y inside => by
+  rw [owners] at inside
+  obtain ⟨visit, chain, region, anchor, walked, withdraws, found, anchors, removable⟩ := charged y inside
+  refine ⟨visit, chain, region, anchor, walked, withdraws, (scopes y inside).trans found, anchors, fun key item stood above => ?_⟩
+  cases before : s.openItems[key]? with
+  | none => rw [items key before] at stood; cases stood
+  | some other => exact removable key item ((same key y inside above (by rw [before]; rfl)).symm.trans stood) above
+
+/-- **The pending firing's charges survive the removal**, and so its effect stays within its account where it runs second. -/
+theorem Offered.firing_charged (wired : Wired ctx) (asked : K5bDue.Asked ctx.program) (mixed : Mixed ctx s) (at_ : Offered ctx v id x o w item fired host s) (ran : act ctx v (.cancel id) s = .ok t)
+    {unit : Laws.Flow.WorkUnit} (charged : Charged ctx unit host s) : Charged ctx unit host t := by
+  have start := at_.firing_survives wired asked mixed ran
+  obtain ⟨items, _⟩ := cancel_absent wired at_.unseeded at_.ending at_.site ran
+  have begun : CancelStart ctx v id x o s s := ⟨at_.site, at_.ending.cancelable⟩
+  obtain ⟨_, _, agree⟩ := (cancel_held wired at_.unseeded at_.ending.keyed at_.ending.around begun).located s begun (fun c _ => .refl c s) t () (lift_ok.mpr ran)
+  have owners := ((agree (.owners host)).2 fun writes => (at_.cells.1 _ writes nofun).1 (.inr (.asks rfl))).1
+  simp only [Cell.Agree] at owners
+  refine charged.kept (by rw [Std.ExtTreeMap.getD_eq_getD_getElem?, Std.ExtTreeMap.getD_eq_getD_getElem?, owners]) (fun y inside => ?_) items
+    fun key y inside above _ => start.alike.items key (.inr ⟨y, inside, atOrBelow_suffix.mpr above⟩)
+  have out : ¬ Above y x := (at_.apart.outside x at_.ending.region).2 y inside
+  have := ((agree (.scope y)).2 fun written => by
+    rcases written with rim | written
+    · cases rim
+    · cases written with
+      | withdrawn written => cases written with
+        | hosted _ written => cases written
+        | held _ written => cases written
+      | gone gone => cases gone
+      | leaves left => cases left with
+        | cleared clears => cases clears with | scope below _ => exact out (above_of_below below)
+        | scope => exact out (List.suffix_refl _)).1
+  simp only [Cell.Agree] at this; exact this
+
+/-- **The pending removal's charges survive the firing.** -/
+theorem Offered.removal_charged (wired : Wired ctx) (at_ : Offered ctx v id x o w item fired host s) (ran : act ctx w (.fire item.id fired) s = .ok u)
+    {unit : Laws.Flow.WorkUnit} (charged : Charged ctx unit id s) : Charged ctx unit id u := by
+  obtain ⟨fewer, _⟩ := fire_leaves wired at_.firing at_.ready.start ran
+  intro y inside
+  rw [fewer.owners] at inside
+  obtain ⟨visit, chain, region, anchor, walked, withdraws, found, anchors, removable⟩ := charged y inside
+  exact ⟨visit, chain, region, anchor, walked, withdraws, by rw [fewer.scopes]; exact found, anchors, fun key item stood above => removable key item (fewer.items key item stood) above⟩
 
 #print axioms removal_meets
 #print axioms fires_meet
