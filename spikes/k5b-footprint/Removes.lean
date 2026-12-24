@@ -455,7 +455,5 @@ theorem Offered.removal_charged (wired : Wired ctx) (at_ : Offered ctx v id x o 
   obtain ⟨visit, chain, region, anchor, walked, withdraws, found, anchors, removable⟩ := charged y inside
   exact ⟨visit, chain, region, anchor, walked, withdraws, by rw [fewer.scopes]; exact found, anchors, fun key item stood above => removable key item (fewer.items key item stood) above⟩
 
-#print axioms removal_meets
-#print axioms fires_meet
 
 end K5bCancels

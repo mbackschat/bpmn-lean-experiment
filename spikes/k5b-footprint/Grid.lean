@@ -185,6 +185,5 @@ theorem batch_meets (wired : Wired ctx) (asked : K5bDue.Asked ctx.program) (firi
   obtain ⟨b, one, two, _⟩ := (begin_meets wired asked plain typed at_.mixed beside).1 a (ran_iff.mp ran) (ran_iff.mp ran')
   exact ⟨b, ran_iff.mpr one, ran_iff.mpr two⟩
 
-#print axioms batch_meets
 
 end K5bBegun

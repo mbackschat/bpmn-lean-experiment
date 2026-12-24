@@ -529,6 +529,5 @@ theorem pass_meets (wired : Wired ctx) (asked : K5bDue.Asked ctx.program) (passe
       (fun c written own => ⟨cells' c written own, fun keyed both => (cells c both own).2 keyed written⟩) (fun c written own => (cells c written own).1)
     exact ⟨t, lift_ok.mp first, lift_ok.mp second, (keptT t ((lift_ok (a := ())).mp first)).1, (keptU u ran).1, (endU u () y () one (lift_ok.mpr ran')).2⟩
 
-#print axioms pass_meets
 
 end K5bPasses
