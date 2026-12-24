@@ -12,6 +12,7 @@ import {
   BranchSchedule,
   SignalNames,
   assertNever,
+  elementActivity,
   elementEnvelope,
   elementGateway,
   elementHeader,
@@ -28,6 +29,7 @@ import {
   programStandingStart,
   scopeKindStart,
   triggerView,
+  workCall,
   type Element,
   type ElementId,
   type Flow,
@@ -50,6 +52,7 @@ import {
   callers,
   catching,
   UseTag,
+  after,
   conditional,
   conditionalCatches,
   contribution,
@@ -865,14 +868,44 @@ const loopingScope = (element: Element): boolean =>
 const resumesTogether = (program: Program, element: Element): boolean =>
   mayHold(program, element) || catching((subscription) => signalled(subscription) || conditional(subscription), element).length > 0;
 
+/** Whether `element` holds work of its own that its completion waits for: a Scope's children or a Call's called instance. */
+function holdsWork(element: Element): boolean {
+  const activity = elementActivity(element);
+  return elementScope(element) !== null || (activity !== null && workCall(activity[1].work) !== null);
+}
+
+/**
+ * The walk of one closure: it stops where an element waits and at every Scope and Call, which it completes where a token
+ * inside ends (`ascends`), whatever moved that token: the closure's own entry, or a Signal, a write or a raise that
+ * resumed what waited there. So `completed` names what the closure completes, never what it only enters.
+ */
+export const closureOrder: Walk = { stop: (element) => awaitsStimulus(element) || holdsWork(element), ascends: true };
+
+/** What runs after `element` completes, in the closure it completed in; `null` where the checker does not accept the walk. */
+export function following(reading: Reading, program: Program, element: Element): Closure | null {
+  const closure = checkedWalk(reading, program, closureOrder, after(reading, program, closureOrder, element));
+  return closure.checked ? closure : null;
+}
+
+/**
+ * Whether `element` may complete again in the closure it completed in: what follows its completion begins and completes it
+ * once more, a wait it runs through (`runsThrough`) included, or the checker does not accept the walk.
+ */
+function comesAgain(reading: Reading, program: Program, element: Element): boolean {
+  const next = following(reading, program, element);
+  const id = elementHeader(element).id;
+  return next === null || (next.begun.includes(id) && next.completed.includes(id));
+}
+
 /**
  * Whether `subject` may complete twice in one closure, so that its records there have no order and their handlers run
  * together (COMPENSATION-SEMANTICS-SPEC I1 (d), DC15 (c)): it may complete without an input of its own (`endsAlone`) and does
- * not run once along one token's path (`runsOnce`), or it is a Multi-Instance Sub-Process whose instances may complete in the
- * closure that begins them (`instanceClosure`) or, whenever one Signal or write resumes them together, in a later one.
+ * not run once along one token's path (`runsOnce`), or that token may come round and complete it again (`comesAgain`), or it
+ * is a Multi-Instance Sub-Process whose instances may complete in the closure that begins them (`instanceClosure`) or,
+ * whenever one Signal or write resumes them together, in a later one.
  */
 export function completesTwice(reading: Reading, program: Program, subject: Element): boolean {
-  return !endsAlone(subject) && (!runsOnce(reading, program, subject) || (loopingScope(subject) &&
+  return !endsAlone(subject) && (!runsOnce(reading, program, subject) || comesAgain(reading, program, subject) || (loopingScope(subject) &&
     (instanceClosure(reading, program, subject).completes || program.elements.some((inner) =>
       resumesTogether(program, inner) && encompasses(program, elementHeader(subject).id, elementHeader(inner).id)))));
 }

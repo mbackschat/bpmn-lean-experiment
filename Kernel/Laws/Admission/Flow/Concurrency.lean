@@ -1301,6 +1301,42 @@ theorem resumesTogether_of {program : Program} {element : Element} (resumes : La
     rw [List.isEmpty_iff.mp empty] at listed
     cases listed
 
+/-- An element the law says may complete again in the closure it completed in, `comesAgain` finds. -/
+theorem comesAgain_of {reading : Reading} {program : Program} (ground : Grounded reading program) {element : Element}
+    (seated : element ∈ program.elements) (again : Laws.Flow.ComesAgain program element) :
+    Kernel.Admission.Flow.Concurrency.comesAgain reading program element = true := by
+  unfold Kernel.Admission.Flow.Concurrency.comesAgain Kernel.Admission.Flow.Concurrency.following
+  cases checked : (checkedWalk reading program Kernel.Admission.Flow.Concurrency.closureOrder
+      (Kernel.Admission.Flow.after reading program Kernel.Admission.Flow.Concurrency.closureOrder element)).checked with
+  | false => simp only [checked, Bool.false_eq_true, ite_false, Option.all_none]
+  | true =>
+    have halts : ∀ other, Kernel.Admission.Flow.Concurrency.closureOrder.stop other = true ↔
+        (Laws.Flow.afterCompletion program element).walk.stop other := fun other => by
+      simp only [Kernel.Admission.Flow.Concurrency.closureOrder, Kernel.Admission.Flow.Concurrency.holdsWork, Bool.or_eq_true,
+        awaitsStimulus_iff, Laws.Flow.afterCompletion]
+    have within : WalkWithin (Laws.Flow.afterCompletion program element).walk Kernel.Admission.Flow.Concurrency.closureOrder :=
+      ⟨fun other => (halts other).mp, rfl, fun _ _ => rfl⟩
+    have follows : Follows program (Laws.Flow.afterCompletion program element) Kernel.Admission.Flow.Concurrency.closureOrder
+        (Kernel.Admission.Flow.after reading program Kernel.Admission.Flow.Concurrency.closureOrder element) := by
+      rw [after_eq]
+      refine ⟨within, fun _ _ _ => rfl, fun visit begins => ?_, fun visit inside => ?_⟩
+      · rcases begins with goes | beyond
+        · refine ⟨onwardAlong_seated (.blind goes), List.mem_append_left _ (onward_sound ground.faithful ?_)⟩
+          cases goes with
+          | next continues => exact .next continues
+          | parent ascends ends quiet named into found => exact .parent rfl ends quiet named rfl found
+          | caller ascends ends quiet top located seated calls into => exact .caller rfl ends quiet top located seated calls rfl
+        · exact ⟨beyond.elim (fun raised => catcher_seated raised.2 seated) fun besides =>
+            beyondAlong_seated (chain := []) (tag := []) seated (.inr ⟨rfl, besides⟩),
+              List.mem_append_right _ (beyond_of ground seated beyond)⟩
+      · rcases List.mem_append.mp inside with goes | beyond
+        · exact onwardVisits_own visit goes
+        · exact beyond_own seated visit beyond
+    obtain ⟨⟨_, entered⟩, _, completed⟩ := again
+    simp only [checked, ite_true, Option.all_some, Bool.and_eq_true, List.contains_iff_mem, checkedWalk_begun, checkedWalk_completed]
+    exact ⟨((walked_counted ground follows checked entered).2.2.2.begun element rfl).1,
+      (walked_counted ground follows checked completed).2.2.2.completed element (.inl rfl)⟩
+
 /-- A subject the law says may complete twice in one closure, `completesTwice` finds. -/
 theorem completesTwice_of {reading : Reading} {program : Program} (resolve : TargetsResolve program)
     (ground : Grounded reading program) {subject : ElementId} (twice : Laws.Flow.CompletesTwice program subject) :
@@ -1310,8 +1346,9 @@ theorem completesTwice_of {reading : Reading} {program : Program} (resolve : Tar
   rw [located, Option.any_some]
   unfold Kernel.Admission.Flow.Concurrency.completesTwice
   refine Bool.and_eq_true_iff.mpr ⟨Bool.not_eq_true' _ ▸ Bool.eq_false_iff.mpr fun alone => joint (endsAlone_iff.mp alone),
-    Bool.or_eq_true_iff.mpr (either.imp (fun crowded => ?_) fun ⟨loops, meets⟩ => ?_)⟩
-  · exact Bool.not_eq_true' _ ▸ Bool.eq_false_iff.mpr fun once => crowded (runsOnce_sound resolve ground seated once)
+    Bool.or_eq_true_iff.mpr ((or_assoc.mpr either).imp (fun either => ?_) fun ⟨loops, meets⟩ => ?_)⟩
+  · refine Bool.or_eq_true_iff.mpr (either.imp (fun crowded => ?_) (comesAgain_of ground seated))
+    exact Bool.not_eq_true' _ ▸ Bool.eq_false_iff.mpr fun once => crowded (runsOnce_sound resolve ground seated once)
   · refine Bool.and_eq_true_iff.mpr ⟨loopingScope_iff.mpr loops, Bool.or_eq_true_iff.mpr (meets.imp ?_ ?_)⟩
     · exact fun ⟨_, _, typed, ends⟩ => instance_completes resolve ground seated typed ends
     · exact fun ⟨inner, inside, resumes, around⟩ => List.any_eq_true.mpr ⟨inner, inside,

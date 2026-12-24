@@ -576,16 +576,17 @@ test(`schedule oracle: ${String(recordCount)} shapes of seed ${String(recordSeed
 });
 
 /**
- * The fast lane's shapes whose records stand in several compensation runs, or in one closure a parked join ran on: a fixed seed, so a
- * failure replays, and one that draws two races admission let through while it trusted an order between runs and between two tokens
- * (2026-12-24; 54 of 60 seeds draw one).
+ * The fast lane's shapes whose records stand in several compensation runs, or in one closure a parked join or a returning token ran
+ * on: fixed seeds, so a failure replays, which draw five races admission let through while it trusted an order between runs and
+ * between two tokens, and that an element that waits for an input is never completed without one (2026-12-24).
  */
-const runSeed = 6;
 const runCount = 40;
 
-test(`schedule oracle: ${String(runCount)} shapes of seed ${String(runSeed)} whose records several compensation runs hold keep no admitted race`, (t) => {
-  holdNoAdmittedRace(t, runShapes(runSeed, runCount), runCount / 2, ["flow.concurrentInterference", "flow.concurrentWrite"], fastOccurrenceBounds);
-});
+for (const runSeed of [6, 17]) {
+  test(`schedule oracle: ${String(runCount)} shapes of seed ${String(runSeed)} whose records several compensation runs hold keep no admitted race`, (t) => {
+    holdNoAdmittedRace(t, runShapes(runSeed, runCount), runCount / 2, ["flow.concurrentInterference", "flow.concurrentWrite"], fastOccurrenceBounds);
+  });
+}
 
 /**
  * The fast lane's shapes with a standing job: a fixed seed, so a failure replays, and one that draws a root start standing

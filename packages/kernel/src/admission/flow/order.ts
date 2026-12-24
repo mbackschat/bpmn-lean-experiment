@@ -15,7 +15,7 @@
  *
  * A closure begins where an input begins one: the process starting, a waiting element completing, a boundary firing,
  * an Event Sub-Process starting, a variable command writing. Its walk completes a Scope or a Call only where something in
- * it ends (`closureOrder`). Every walk these checks read is checked (`checkedWalk`): one the checker does not accept may
+ * it ends (`concurrency.ts` `closureOrder`). Every walk these checks read is checked (`checkedWalk`): one the checker does not accept may
  * miss what completes, and no answer built on it is conservative, since a completion more can admit a pair as well as
  * refuse one, so a check that needs it refuses with `flow.concurrentInterference`, naming the element the walk starts
  * from, as the concurrency checks refuse a closure the checker does not accept.
@@ -23,7 +23,6 @@
 import {
   BranchSchedule,
   assertNever,
-  elementActivity,
   elementEnvelope,
   elementHeader,
   elementIncoming,
@@ -32,7 +31,6 @@ import {
   elementStart,
   programElement,
   scopeKindStart,
-  workCall,
   type Element,
   type ElementId,
   type Program,
@@ -41,19 +39,16 @@ import { meets, programInterior, subjectData } from "../../il/footprint.js";
 import { flowReaches, structurallyBefore } from "../../il/paths.js";
 import {
   VisitTag,
-  after,
   ancestors,
   handlersOf,
   subjectsOf,
   toEnter,
   awaitsStimulus,
   writeWakes,
-  type Closure,
   type Reading,
   type Visit,
-  type Walk,
 } from "./closure.js";
-import { instanceClosure, startEntered } from "./concurrency.js";
+import { closureOrder, following, instanceClosure, startEntered } from "./concurrency.js";
 import { anchorOf, passedBy } from "./occurrences.js";
 import { checkedWalk } from "./check.js";
 
@@ -129,25 +124,6 @@ function closureStarts(reading: Reading, program: Program): Array<readonly [Elem
     ];
     return starts.map((begun) => [element, begun] as const);
   })];
-}
-
-/** Whether `element` holds work of its own that its completion waits for: a Scope's children or a Call's called instance. */
-function holdsWork(element: Element): boolean {
-  const activity = elementActivity(element);
-  return elementScope(element) !== null || (activity !== null && workCall(activity[1].work) !== null);
-}
-
-/**
- * The walk of one closure: it stops where an element waits and at every Scope and Call, which it completes where a token
- * inside ends (`ascends`), whatever moved that token: the closure's own entry, or a Signal, a write or a raise that
- * resumed what waited there. So `completed` names what the closure completes, never what it only enters.
- */
-const closureOrder: Walk = { stop: (element) => awaitsStimulus(element) || holdsWork(element), ascends: true };
-
-/** What runs after `element` completes, in the closure it completed in; `null` where the checker does not accept the walk. */
-function following(reading: Reading, program: Program, element: Element): Closure | null {
-  const closure = checkedWalk(reading, program, closureOrder, after(reading, program, closureOrder, element));
-  return closure.checked ? closure : null;
 }
 
 /**

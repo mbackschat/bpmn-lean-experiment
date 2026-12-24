@@ -450,14 +450,28 @@ def LoopingScope (element : Element) : Prop :=
 def ResumesTogether (program : Program) (element : Element) : Prop :=
   MayHold program element ∨ ∃ visit, Catching (fun subscription => Signalled subscription ∨ Conditional subscription) element visit
 
+/-- What follows `element`'s completion in its closure, in a walk that completes a Scope or a Call only where something in it
+ends (`Kernel.Admission.Flow.Concurrency.following`). -/
+def afterCompletion (program : Program) (element : Element) : WorkUnit :=
+  let walk : Walk := { stop := fun other => AwaitsStimulus other ∨ other.scope?.isSome = true ∨
+                         (other.activity?.bind fun (_, payload) => payload.work.call?).isSome = true
+                       ascends := true }
+  { walk, start := fun visit => OnwardVisit program walk element visit ∨ Beyond program element visit }
+
+/-- `element` may begin and complete again in the closure it completed in (`Kernel.Admission.Flow.Concurrency.comesAgain`). -/
+def ComesAgain (program : Program) (element : Element) : Prop :=
+  (∃ chain, Walked program (afterCompletion program element) (.enters element) chain) ∧
+    ∃ chain, Walked program (afterCompletion program element) (.completes element) chain
+
 /-- `subject` may complete twice in one closure, so its records there have no order and their handlers run together
 (COMPENSATION-SEMANTICS-SPEC I1 (d), DC15 (c); `Kernel.Admission.Flow.Concurrency.completesTwice`): it may complete
-without an input of its own and does not run once along one token's path, or it is a Multi-Instance Sub-Process whose
+without an input of its own and does not run once along one token's path, or that token may come round and complete it again,
+or it is a Multi-Instance Sub-Process whose
 instances may complete in the closure that begins them, in the one a broadcast resumes them in, or in a later one, where
 one Signal or write resumes what waits inside each. -/
 def CompletesTwice (program : Program) (subject : ElementId) : Prop :=
   ∃ element, program.element? subject = some element ∧ ¬ EndsAlone element ∧
-    (¬ RunsOnce program element ∨ (LoopingScope element ∧
+    (¬ RunsOnce program element ∨ ComesAgain program element ∨ (LoopingScope element ∧
       ((∃ header payload, element.scope? = some (header, payload) ∧
         (Ends program (held program (enteredFrom program header.id)) ∨
           ∃ signal, Ends program (wake program (enteredFrom program header.id) signal))) ∨

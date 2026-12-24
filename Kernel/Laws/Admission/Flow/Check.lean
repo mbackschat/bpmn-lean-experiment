@@ -932,6 +932,14 @@ theorem checkedWalk_taken {reading : Reading} {program : Program} {walk : Kernel
     {begun : List Kernel.Admission.Flow.Visit} :
     (checkedWalk reading program walk begun).taken = (closureWalk reading program walk begun).taken := by rfl
 
+theorem checkedWalk_begun {reading : Reading} {program : Program} {walk : Kernel.Admission.Flow.Walk}
+    {begun : List Kernel.Admission.Flow.Visit} :
+    (checkedWalk reading program walk begun).begun = (closureWalk reading program walk begun).begun := by rfl
+
+theorem checkedWalk_completed {reading : Reading} {program : Program} {walk : Kernel.Admission.Flow.Walk}
+    {begun : List Kernel.Admission.Flow.Visit} :
+    (checkedWalk reading program walk begun).completed = (closureWalk reading program walk begun).completed := by rfl
+
 /-- What an escaping Error's end of the instance adds to the walk's account, it reads. -/
 theorem checkedWalk_writes {reading : Reading} {program : Program} {walk : Kernel.Admission.Flow.Walk}
     {begun : List Kernel.Admission.Flow.Visit} :

@@ -7,7 +7,7 @@
  * `packages/differential/test/schedule-oracle-records.test.ts` that each refused model races, but those marked `races: false`.
  */
 import {
-  activity, boundary, catchEvent, compensationTrigger, end, eventSubProcess, flow, gateway, hears, loop, scope, start, throwing, throws,
+  activity, boundary, catchEvent, compensationTrigger, end, eventSubProcess, flow, gateway, hears, loop, scope, start, throwing, throws, writer,
 } from "./admission-refusal-support.ts";
 import type { Json } from "./admission-refusal-support.ts";
 import { compensateAll } from "./compensation-support.ts";
@@ -180,5 +180,20 @@ const groupedCalls = (races: boolean): OccurrenceWitness => {
   };
 };
 
+/**
+ * `B`, a Multi-Instance User Task without an item, completes as it begins, and `W` sends the one token back to it once, so the start
+ * completes it twice. Where a User Task stands on the way back, each completion takes an input.
+ */
+const revisited = (mode: string) => (races: boolean): OccurrenceWitness => {
+  const [written, inner] = writer("W", "go", "W");
+  return {
+    name: `a ${mode} Multi-Instance User Task without an item one token visits twice ${races ? "in one closure" : "with a wait between"}`, refused: races ? refused : null,
+    stimuli: [{ ...begun, variables: [{ name: "items", value: { kind: "list", value: [] } }] }, ...(races ? [] : [done("P")]), done("V")],
+    program: modelOf([start("S"), user("B", null, { ...compensable("B"), multiInstance: loop({ mode }) }), gateway("G", { exclusive: { candidates: ["G_V"], default: "G_W" } }),
+      ...written, ...(races ? [] : [user("P")]), user("V"), throwing("Q", compensateAll), end("E"), ...meeting()],
+      [...along(`S>B B>G G>W ${races ? "W>B" : "W>P P>B"} V>Q Q>E ${meetingFlows}`), ...inner, flow("G_V", "G", "V", { simpleBoolean: { body: { isPresent: { name: "go" } } } })], ["go", "items"]),
+  };
+};
+
 export const recordWitnesses: readonly OccurrenceWitness[] =
-  [signalled, written, continued, reopened(false), reopened(true), parked, resumed, grouped(true), grouped(false), groupedCalls].flatMap((witness) => [witness(true), witness(false)]);
+  [signalled, written, continued, reopened(false), reopened(true), parked, resumed, grouped(true), grouped(false), groupedCalls, revisited("parallel"), revisited("sequential")].flatMap((witness) => [witness(true), witness(false)]);

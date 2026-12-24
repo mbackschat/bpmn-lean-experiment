@@ -18,7 +18,7 @@ models by ordering their records within the closure.
 
 A closure begins where an input begins one: the process starting, a waiting element completing, a boundary firing,
 an Event Sub-Process starting, a variable command writing. Its walk completes a Scope or a Call only where something in
-it ends (`closureOrder`). Every walk these checks read is checked (`checkedWalk`): one the checker does not accept may
+it ends (`Concurrency.closureOrder`). Every walk these checks read is checked (`checkedWalk`): one the checker does not accept may
 miss what completes, and no answer built on it is conservative, since a completion more can admit a pair as well as
 refuse one, so a check that needs it refuses with `flow.concurrentInterference`, naming the element the walk starts from,
 as the concurrency checks refuse a closure the checker does not accept.
@@ -81,22 +81,6 @@ def closureStarts (reading : Reading) (program : Program) : List (Element × Lis
       (if awaitsStimulus element then [[Visit.completes element]] else []) ++
       ((((element.envelope?.map (·.boundaries)).getD []).filter (!reading.compensationStart ·.subscription)).map
         fun boundary => [Visit.fires boundary])).map (element, ·)
-
-/-- Whether `element` holds work of its own that its completion waits for: a Scope's children or a Call's called
-instance. -/
-def holdsWork (element : Element) : Bool :=
-  element.scope?.isSome || (element.activity?.bind fun (_, payload) => payload.work.call?).isSome
-
-/-- The walk of one closure: it stops where an element waits and at every Scope and Call, which it completes where a
-token inside ends (`ascends`), whatever moved that token: the closure's own entry, or a Signal, a write or a raise that
-resumed what waited there. So `completed` names what the closure completes, never what it only enters. -/
-def closureOrder : Walk := { stop := fun element => awaitsStimulus element || holdsWork element, ascends := true }
-
-/-- What runs after `element` completes, in the closure it completed in; `none` where the checker does not accept the
-walk. -/
-def following (reading : Reading) (program : Program) (element : Element) : Option Closure :=
-  let closure := checkedWalk reading program closureOrder (after reading program closureOrder element)
-  if closure.checked then some closure else none
 
 /-- The refusal of two subjects, `first` declared before `second`, when one trigger may meet their records completed
 in one closure, `precedes` needs their order (a Sequence Flow path or a data dependency either way), and that one

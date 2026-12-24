@@ -424,12 +424,35 @@ may wait for its InputSet. -/
 def resumesTogether (program : Program) (element : Element) : Bool :=
   mayHold program element || !(catching (fun subscription => signalled subscription || conditional subscription) element).isEmpty
 
+/-- Whether `element` holds work of its own that its completion waits for: a Scope's children or a Call's called
+instance. -/
+def holdsWork (element : Element) : Bool :=
+  element.scope?.isSome || (element.activity?.bind fun (_, payload) => payload.work.call?).isSome
+
+/-- The walk of one closure: it stops where an element waits and at every Scope and Call, which it completes where a
+token inside ends (`ascends`), whatever moved that token: the closure's own entry, or a Signal, a write or a raise that
+resumed what waited there. So `completed` names what the closure completes, never what it only enters. -/
+def closureOrder : Walk := { stop := fun element => awaitsStimulus element || holdsWork element, ascends := true }
+
+/-- What runs after `element` completes, in the closure it completed in; `none` where the checker does not accept the
+walk. -/
+def following (reading : Reading) (program : Program) (element : Element) : Option Closure :=
+  let closure := checkedWalk reading program closureOrder (after reading program closureOrder element)
+  if closure.checked then some closure else none
+
+/-- Whether `element` may complete again in the closure it completed in: what follows its completion begins and completes it
+once more, a wait it runs through (`runsThrough`) included, or the checker does not accept the walk. -/
+def comesAgain (reading : Reading) (program : Program) (element : Element) : Bool :=
+  (following reading program element).all fun after =>
+    after.begun.contains element.header.id && after.completed.contains element.header.id
+
 /-- Whether `subject` may complete twice in one closure, so that its records there have no order and their handlers run
 together (COMPENSATION-SEMANTICS-SPEC I1 (d), DC15 (c)): it may complete without an input of its own (`endsAlone`) and does
-not run once along one token's path (`runsOnce`), or it is a Multi-Instance Sub-Process whose instances may complete in the
-closure that begins them (`instanceClosure`) or, whenever one Signal or write resumes them together, in a later one. -/
+not run once along one token's path (`runsOnce`), or that token may come round and complete it again (`comesAgain`), or it is
+a Multi-Instance Sub-Process whose instances may complete in the closure that begins them (`instanceClosure`) or, whenever
+one Signal or write resumes them together, in a later one. -/
 def completesTwice (reading : Reading) (program : Program) (subject : Element) : Bool :=
-  !endsAlone subject && (!runsOnce reading program subject || (loopingScope subject &&
+  !endsAlone subject && (!runsOnce reading program subject || comesAgain reading program subject || (loopingScope subject &&
     ((instanceClosure reading program subject).completes || program.elements.any fun inner =>
       resumesTogether program inner && encompasses program subject.header.id inner.header.id)))
 

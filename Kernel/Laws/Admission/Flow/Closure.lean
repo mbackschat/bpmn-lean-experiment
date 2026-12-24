@@ -2196,6 +2196,12 @@ theorem thrownSignal_iff {element : Element} {signal : SignalTrigger} :
 
 /-! ## What one write wakes, and what a completion queues -/
 
+/-- What follows a completion: its own way on, then what it makes beside it. -/
+theorem after_eq {reading : Reading} {program : Program} {walk : Kernel.Admission.Flow.Walk} {element : Element} :
+    Kernel.Admission.Flow.after reading program walk element =
+      Kernel.Admission.Flow.onwardVisits reading program walk element ++ Kernel.Admission.Flow.beyond reading program element true := by
+  rfl
+
 theorem queuedBeside_eq {reading : Reading} {program : Program} {element : Element} :
     Kernel.Admission.Flow.queuedBeside reading program element = Kernel.Admission.Flow.beyond reading program element true ++
       if ((element.envelope?).bind (·.multiInstance)).isSome then [.enters element] else [] := by

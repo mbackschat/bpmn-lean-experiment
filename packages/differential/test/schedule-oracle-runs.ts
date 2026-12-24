@@ -14,7 +14,7 @@ import {
 import { seededPick } from "./schedule-agreement.ts";
 import { Drawing, begun, command, completed, given, present } from "./schedule-oracle-occurrences.ts";
 import type { Shape } from "./schedule-oracle-shapes.ts";
-import { waitsAfter, type Stimulus, type Wait } from "./schedule-oracle.ts";
+import { outcomeUnder, programOf, waitsAfter, type Stimulus, type Wait } from "./schedule-oracle.ts";
 
 type Json = Record<string, unknown>;
 
@@ -33,7 +33,7 @@ const completing = (json: Json, wait: Wait): Stimulus => {
 
 /**
  * `begin`, then every User Task as it opens or, where only a wait for `y` is left, one variable command, and last the User Task
- * `V` before the throw. A model whose run stops before `V` compares nothing past that, so it is an error.
+ * `V` before the throw. A model whose run stops before the throw compares nothing past that, so it is an error.
  */
 function driven(json: Json, begin: Stimulus): Stimulus[] {
   const sequence = [begin];
@@ -48,7 +48,9 @@ function driven(json: Json, begin: Stimulus): Stimulus[] {
     else {
       const last = waits.find((wait) => wait.id.elementId === "V");
       if (last === undefined) break;
-      return [...sequence, completed(last)];
+      const whole = [...sequence, completed(last)];
+      if (!outcomeUnder(programOf(json), whole, () => 0).ok) break;
+      return whole;
     }
   }
   throw new Error(`the run stops before its throw after ${JSON.stringify(sequence.map((stimulus) => stimulus.occurrence ?? stimulus.kind))}`);
@@ -62,10 +64,12 @@ function runs(draw: Drawing): Shape {
   const place = (["root", "parked", "parallel", "sequential"] as const)[draw.rand(4)]!;
   const grouped = place !== "root" && place !== "parked";
   const level = grouped ? "M" : null;
+  // The one token of the root level may come round once more, through no wait where a Multi-Instance subject has no item.
+  const again = place === "root" && draw.rand(2) === 0;
   const compensable = (id: string): Json => ({ compensationHandlers: [`${id}h`], boundaries: [boundary(`${id}b`, compensationTrigger, { interrupting: false })] });
   const subject = (id: string): string => {
     // Only subjects that run through show what a join fired without an arrival does, so they are drawn most there.
-    const kind = place === "parked" && draw.rand(3) !== 0 ? "{-}" : (["user", "users", "{-}", "{U}", "{y?}", "{U y?}*", "{U U}*"] as const)[draw.rand(7)]!;
+    const kind = place === "parked" && draw.rand(3) !== 0 ? "{-}" : again && draw.rand(2) === 0 ? "users" : (["user", "users", "{-}", "{U}", "{y?}", "{U y?}*", "{U U}*"] as const)[draw.rand(7)]!;
     if (kind === "user" || kind === "users") {
       add(activity(id, userWork(), { ...compensable(id), ...(kind === "users" ? { multiInstance: loop() } : {}) }, level));
       return kind;
@@ -85,11 +89,11 @@ function runs(draw: Drawing): Shape {
   const alone = place !== "parked" && draw.rand(4) === 0;
   const kinds = [subject("A"), ...(alone ? [] : [subject("B")])];
   // An instance, or the token on the root level, waits here once its subjects are done.
-  const rests = place === "parked" ? "-" : (["-", "U", "y?"] as const)[draw.rand(3)]!;
+  const rests = place === "parked" || (again && draw.rand(2) === 0) ? "-" : (["-", "U", "y?"] as const)[draw.rand(3)]!;
   add(place === "root" ? activity("Z", "manual") : end("Z", "none", level));
   if (rests !== "-") { add(rests === "U" ? activity("R", userWork(), {}, level) : catchEvent("R", present("y"), [], level)); path("R>Z"); }
   const rest = rests === "-" ? "Z" : "R";
-  // A way back is never taken, so that no run loops for ever.
+  // This way back is never taken, so that no run loops for ever; `again` takes another once.
   const way = alone ? "alone" : place === "parked" || draw.rand(2) === 0 ? "either" : "line";
   if (way === "alone") path(`A>${rest}`);
   else if (way === "line") path(`A>B B>${rest}`);
@@ -107,7 +111,14 @@ function runs(draw: Drawing): Shape {
   }
   add(start("S"), activity("V", userWork()), throwing("Q", compensateAll), end("E"));
   path("V>Q Q>E");
-  if (place === "root") path("S>A Z>V");
+  if (place === "root") {
+    path("S>A");
+    if (again) {
+      const [written, inner] = writer("W", "again", "W");
+      add(gateway("Zg", { exclusive: { candidates: ["Zg_V"], default: "Zg_W" } }), ...written);
+      path("Z>Zg Zg>W W>A"); draw.flows.push(...inner, flow("Zg_V", "Zg", "V", { simpleBoolean: { body: { isPresent: { name: "again" } } } }));
+    } else path("Z>V");
+  }
   const split = grouped && way === "either" && draw.rand(2) === 0;
   if (grouped) {
     // Only a Scope whose own handler throws may compensate what `M` hands it (`compensation.implicit`).
@@ -144,8 +155,8 @@ function runs(draw: Drawing): Shape {
     else if (handlers === "throw and hear") both(id, "both");
     else both(id, id === thrower ? "throw" : "hear");
   }
-  const count = grouped || kinds.some((kind) => kind === "users" || kind.startsWith("{U y?}*") || kind.startsWith("{U U}*")) ? ([2, 2, 3, 0] as const)[draw.rand(4)]! : 0;
-  const tag = `runs ${place} ${way}${split ? " split" : ""} ${kinds.join(" ")} then ${rests}, ${String(count)} items, ${handlers}${handlers === "throw || hear" ? ` ${thrower}` : ""}`;
+  const count = grouped || kinds.some((kind) => kind === "users" || kind.startsWith("{U y?}*") || kind.startsWith("{U U}*")) ? ([2, again ? 0 : 2, 3, 0] as const)[draw.rand(4)]! : 0;
+  const tag = `runs ${place} ${way}${split ? " split" : ""}${again ? " again" : ""} ${kinds.join(" ")} then ${rests}, ${String(count)} items, ${handlers}${handlers === "throw || hear" ? ` ${thrower}` : ""}`;
   const json = draw.json();
   const first = { ...begun, variables: [list(count)] } as unknown as Stimulus;
   return { json, tag, nodes: elements.length, scripted: [driven(json, first)] };
