@@ -567,13 +567,13 @@ def DueAgrees (domain : Program → Prop) (good : Program → State → Prop) : 
 
 /-- **One relation is enough**: agreement of `due` is agreement of the kernel's order and of every order of the enabled units. -/
 theorem closuresAgree_of_due {domain : Program → Prop} {good : Program → State → Prop} (asked : ∀ program, domain program → Asked program)
-    (ready : ∀ program state, good program state → Ready program state) (agrees : DueAgrees domain good) :
+    (ready : ∀ program state, domain program → good program state → Ready program state) (agrees : DueAgrees domain good) :
     Agreement.ClosuresAgree Registry.hooks domain good := by
   intro program before input clocked start stage held opened schedule schedule' claimed claimed' trace settled left run closed
   have asks := asked program stage
   have named : (Agreement.closureCtx Registry.hooks program input).program = program := inputCtx_program
   have asks' : Asked (Agreement.closureCtx Registry.hooks program input).program := by rw [named]; exact asks
-  have along := opening_along asks (fun _ given => ready _ _ (held _ given)) opened
+  have along := opening_along asks (fun _ given => ready _ _ stage (held _ given)) opened
   have kernel := kernel_carries (hooks := Registry.hooks) (ctx := Agreement.closureCtx Registry.hooks program input) asks'.ordered
     (fun _ _ => settleCtx_orderInvariant asks.ordered)
   have free := any_carries (any_nesting asks')

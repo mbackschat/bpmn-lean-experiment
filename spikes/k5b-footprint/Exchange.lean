@@ -270,6 +270,54 @@ theorem SquareAt.ofStretches {c : γ} {x y : α} (busy : γ → Prop) (work : �
     · obtain ⟨b, ranY', m', run, close⟩ := back ranX part over ranY part' held
       exact .inl ⟨b, ranY', _, m', run, by simp; omega, close⟩
 
+/-! ## A stretch exchange is filled cell by cell -/
+
+/-- `as` runs from `c` to `m`, whether or not it is offered there: between two stretches lie states no order of the system reaches. -/
+inductive Path (S : Sys γ α) : γ → List α → γ → Prop where
+  | nil {c} : Path S c [] c
+  | cons {c a c' as m} : S.run a c = some c' → Path S c' as m → Path S c (a :: as) m
+
+theorem Path.snoc {c m t : γ} {as : List α} {a : α} (path : Path S c as m) (ran : S.run a m = some t) : Path S c (as ++ [a]) t := by
+  induction path with
+  | nil => exact .cons ran .nil
+  | cons one _ ih => exact .cons one (ih ran)
+
+/-- One cell: where `x` and then `y` run from `c`, so do `y` and then `x`, to the same end. The premise of the unit square (`ofUnits`)
+without what is offered. -/
+def Meets (S : Sys γ α) (c : γ) (x y : α) : Prop :=
+  ∀ {a m}, S.run x c = some a → S.run y a = some m → ∃ b, S.run y c = some b ∧ S.run x b = some m
+
+/-- **The grid**: `xs` and then `ys` ran, and at every state between, after some of `xs` and some of `ys`, the next of each meet. Then
+`ys` and then `xs` run, to the same end. `At` is what is known at such a state; both units keep it. -/
+theorem grid {At : List α → List α → γ → Prop}
+    (left : ∀ {as x bs c a}, At (x :: as) bs c → S.run x c = some a → At as bs a)
+    (right : ∀ {as y bs c b}, At as (y :: bs) c → S.run y c = some b → At as bs b)
+    (meets : ∀ {as x bs y c}, At (x :: as) (y :: bs) c → Meets S c x y) :
+    ∀ {ys xs : List α} {c t m : γ}, At xs ys c → Path S c xs t → Path S t ys m → ∃ b, Path S c ys b ∧ Path S b xs m := by
+  -- one unit `y` moved in front of all of `xs`
+  have row : ∀ {xs : List α} {y bs} {c t u : γ}, At xs (y :: bs) c → Path S c xs t → S.run y t = some u →
+      ∃ b, S.run y c = some b ∧ Path S b xs u := by
+    intro xs
+    induction xs with
+    | nil => intro y bs c t u _ path ran; cases path; exact ⟨u, ran, .nil⟩
+    | cons x xs ih =>
+      intro y bs c t u at_ path ran
+      cases path with
+      | cons ranX rest =>
+        obtain ⟨m, ranY, rest'⟩ := ih (left at_ ranX) rest ran
+        obtain ⟨b, ranY', ranX'⟩ := meets at_ ranX ranY
+        exact ⟨b, ranY', .cons ranX' rest'⟩
+  intro ys
+  induction ys with
+  | nil => intro xs c t m _ path rest; cases rest; exact ⟨c, .nil, path⟩
+  | cons y ys ih =>
+    intro xs c t m at_ path rest
+    cases rest with
+    | cons ranY rest =>
+      obtain ⟨b, ranY', path'⟩ := row at_ path ranY
+      obtain ⟨b', pathY, pathX⟩ := ih (right at_ ranY') path' rest
+      exact ⟨b', .cons ranY' pathY, pathX⟩
+
 end Cases
 
 end K5bExchange
