@@ -285,6 +285,250 @@ theorem pass_held (wired : Wired ctx) (unseeded : v ≠ .ofRoot .seed) (passer :
       show (K5bSignalled.settled ctx (passes o flows) u).map (·, ()) = _
       rw [dispatch_pass wired passer at_]; rfl⟩) (pass_settles wired passer)
 
-#print axioms pass_held
+/-! ## Apart from the pending firing -/
+
+/-- What each of the two is known by at the state both are offered at. -/
+structure Beside (ctx : Ctx) (v : UnitKey) (o : Occurrence) (flows : List FlowId) (w : UnitKey) (item : OpenItem) (fired : Fired) (host : OccurrenceId) (s : State) : Prop where
+  unseeded : v ≠ .ofRoot .seed
+  start : PassStart ctx v o flows s
+  stands : o.scope ∈ s.scopeMap
+  untokened : s.queuedTokens[v]? = none
+  firing : Firing ctx w item fired host
+  ready : Ready ctx w item fired host s
+  hosts : o.id ≠ host
+  outside : ∀ y ∈ s.owners.getD host ∅, ¬ Above o.scope y
+  unrelated : Unrelated v w
+
+theorem PassStart.seat (start : PassStart ctx v o flows s) : o.id.scope = o.scope := start.site.rest.formed.owned.occurrenceKeys _ (mem_occurrenceList.mpr ⟨_, start.record⟩)
+
+/-- The unit's cells but its record's, which no kind of write names. -/
+def rest (v : UnitKey) (o : Occurrence) (s : State) : Foot := ⟨fun c => (passUnit v o s).reads c ∧ ¬ Gone o.id o s c, fun c => (passUnit v o s).writes c ∧ ¬ Gone o.id o s c⟩
+
+theorem gone_taken {c : Cell} (gone : Gone o.id o (taken v s) c) : Gone o.id o s c := by
+  cases gone with
+  | record => exact .record
+  | itemOrdinal => exact .itemOrdinal
+  | endRaised => exact .endRaised
+  | ref => rw [taken_key]; exact .ref
+
+theorem rest_told (start : PassStart ctx v o flows s) (stands : o.scope ∈ s.scopeMap) : Told (conditionReads ctx) ctx.program v s (K5bQueues.idlingEffect o.id o.element) (rest v o s) := by
+  refine ⟨fun c written => ?_, fun c read => ?_⟩
+  · obtain ⟨written, other⟩ := written
+    rcases written with brim | written
+    · exact .own brim.owns
+    · cases written with
+      | own owned => exact .own owned
+      | gone gone => exact absurd (gone_taken gone) other
+  · obtain ⟨read, other⟩ := read
+    rcases read with brim | read
+    · exact .own brim.owns
+    · cases read with
+      | own owned => exact .own owned
+      | gone gone => exact absurd (gone_taken gone) other
+      | placed placed => exact .placed (place := ⟨o.id.scope, o.element⟩) rfl (start.seat ▸ stands) (start.seat.symm ▸ taken_placed placed)
+
+theorem pass_reaches {base : ScopeOccurrenceId} : ¬ Reaches ctx.program s (K5bQueues.idlingEffect o.id o.element) base := fun ⟨_, _, _, _, removes, _⟩ => removes
+
+/-- **The completed record is none the other firing touches**: nothing waits for it. -/
+theorem gone_untouched (start : PassStart ctx v o flows s) {c : Cell} (gone : Gone o.id o s c) : ¬ (fireCells w item host s).reads c ∧ ¬ (fireCells w item host s).writes c := by
+  have formed := start.site.rest.formed
+  have apart : ∀ other, Hung host (taken w s) other → other.id.occurrence ≠ o.id := fun other hung => (start.bare other (mem_itemList.mpr ⟨_, hung.1⟩)).1
+  have keys : ∀ other occurrence, Hung host (taken w s) other → (taken w s).occurrenceMap[other.id.occurrence]? = some occurrence → key (taken w s) occurrence ≠ key s o := fun other occurrence hung at_ same => by
+    rw [taken_key] at same
+    have one := (formed.refs (key s o) o.id).mpr ⟨o, start.record, rfl⟩
+    have two := (formed.refs (key s o) other.id.occurrence).mpr ⟨occurrence, at_, same⟩
+    exact apart other hung (Option.some.inj (two.symm.trans one))
+  have which : c = .record o.id ∨ c = .itemOrdinal o.id ∨ c = .ref (key s o) ∨ c = .endRaised o.id := by cases gone <;> simp
+  have disarm : ¬ DisarmWrites host (taken w s) c := fun written => by
+    cases written with
+    | record hung => simp at which; exact apart _ hung which
+    | itemOrdinal hung => simp at which; exact apart _ hung which
+    | ref hung at_ => simp at which; exact keys _ _ hung at_ which
+    | _ => simp at which
+  have wiped : ¬ WipeWrites (boundaryArea item host (taken w s)) (taken w s) c := fun written => by
+    cases written with
+    | hosted at_ written => cases (show _ = host from at_); exact disarm written
+    | held _ written => cases written <;> simp at which
+    | _ => simp at which
+  have rim : ¬ Rim w c := fun rim => by cases rim <;> simp at which
+  refine ⟨fun read => ?_, fun written => written.elim rim wiped⟩
+  rcases read with read | read
+  · exact rim read
+  · cases read with
+    | own written _ => exact wiped written
+    | hosted at_ read =>
+      cases (show _ = host from at_)
+      cases read with
+      | own written _ => exact disarm written
+      | _ => simp at which
+    | asks at_ => cases (show c = .owners host from at_); simp at which
+
+theorem Beside.cells (at_ : Beside ctx v o flows w item fired host s) :
+    (∀ c, (passUnit v o s).writes c → c ≠ .running → ¬ (fireCells w item host s).reads c ∧ (¬ c.Scan → ¬ (fireCells w item host s).writes c)) ∧
+      ∀ c, (fireCells w item host s).writes c → c ≠ .running → ¬ (passUnit v o s).reads c := by
+  obtain ⟨unseeded, start, stands, untokened, firing, ready, hosts, outside, unrelated⟩ := at_
+  have formed := start.site.rest.formed
+  have run := start.site.rest.running
+  simp only [runningOf, Prod.mk.injEq] at run
+  have seat := start.seat
+  have unowned : ∀ id x, ¬ Vacates (conditionReads ctx) ctx.program v s (K5bQueues.idlingEffect o.id o.element) id x := fun id x vacates => by
+    have ending := vacates.ending
+    obtain rfl : id = o.id := ending.acts
+    obtain ⟨entry, found, owns⟩ := ending.owned
+    have : x ∈ s.owners.getD o.id ∅ := (formed.owners.members _ _).mpr (by unfold ownerIn; rw [found]; exact owns)
+    rw [start.unowning] at this
+    exact absurd this Std.ExtTreeMap.not_mem_empty
+  let bears : ScopeOccurrenceId → ElementId := fun _ => host.element
+  obtain ⟨one, two⟩ := told_apart formed run.1 unrelated ⟨start.site.unrun, unseeded⟩ ⟨ready.start.site.unrun, firing.unseeded⟩ (own := K5bQueues.idlingEffect o.id o.element) (other := hostEffect ctx item.element host bears s)
+    ⟨fun _ => ⟨fun no => no.1, fun no => no.1⟩, ⟨fun _ no => no.elim, fun _ no => no.elim⟩, fun _ _ => ⟨fun no => no.1.elim, fun ⟨⟨y, inside, same⟩, places, removed⟩ => by
+      subst same; rw [show _ = _ from places] at removed; exact outside y inside (seat ▸ removed.2.1)⟩⟩
+    (rest_told start stands) (fire_told firing ready)
+    (fun _ => {
+      stands := fun place places => by rw [show place = _ from places]; exact seat ▸ stands
+      seat := fun token found => by rw [untokened] at found; cases found
+      named := fun x name stood reads => by
+        rcases reads with ⟨brim | read, _⟩ | written
+        · cases brim with | rim rim => cases rim
+        · cases read with
+          | own owned => cases owned with | binding _ entered => exact absurd ⟨_, _, _, rfl, entered⟩ (unentered formed (untabled_of formed run.1 start.site.unrun unseeded) stood)
+          | gone gone => cases gone
+          | placed placed => cases placed
+        · exact written.elim
+      seen := fun p key i reads => by
+        rcases reads with ⟨brim | read, _⟩
+        · cases brim with | rim rim => cases rim
+        · cases read with
+          | own owned => cases owned
+          | gone gone => cases gone
+          | placed placed => cases placed
+      outside := fun place places x entry reaches above => by
+        rw [show place = _ from places] at above
+        obtain ⟨y, inside, within⟩ := reaches_region formed reaches
+        exact absurd (List.IsSuffix.trans within above) (seat ▸ outside y inside)
+      rooted := fun _ reaches => absurd reaches pass_reaches })
+    (fun ⟨_, reaches⟩ => absurd reaches pass_reaches) (fun ⟨_, reaches⟩ => absurd reaches pass_reaches)
+    ⟨fun _ no => no.elim, fun _ no => no.elim⟩ (fun _ both => hosts (both.1.symm.trans both.2)) (fun _ _ => ⟨fun no => no.elim, fun no => no.elim⟩)
+    (fun id x vacates => absurd vacates (unowned id x)) (fun _ _ vacates place places => by rw [show place = _ from places]; exact seat ▸ outside _ (vacates_region formed vacates))
+    (fun _ reaches => absurd reaches pass_reaches) (fire_rooted formed ready.interior)
+  refine ⟨fun c written own => ?_, fun c written own read => ?_⟩
+  · by_cases gone : Gone o.id o s c
+    · exact ⟨(gone_untouched start gone).1, fun _ => (gone_untouched start gone).2⟩
+    · exact one c ⟨written, gone⟩ own
+  · by_cases gone : Gone o.id o s c
+    · exact (gone_untouched start gone).2 written
+    · exact two c written own ⟨read, gone⟩
+
+/-! ## What each leaves for the other -/
+
+theorem pass_leaves (wired : Wired ctx) (unseeded : v ≠ .ofRoot .seed) (passer : Passer ctx o type_) (start : PassStart ctx v o flows s) (ran : act ctx v (passes o flows) s = .ok t) :
+    t.openItems = s.openItems ∧ t.slots = s.slots ∧ t.scopeMap = s.scopeMap ∧ t.owners = s.owners ∧ Compact t ∧ t.reporting = [] ∧ runningOf t = (.ofRoot .seed, 0, [], [], [], [], {}) := by
+  have at_ : Passing ctx v o flows (taken v s) := ⟨s, start, rfl⟩
+  obtain ⟨h, same⟩ := settled_stages wired unseeded (pass_settles (v := v) (flows := flows) wired passer) start.site at_
+  rw [lift_ok (a := ()) |>.mpr ran] at same
+  simp only [andThen, lift, dispatch_pass wired passer at_, Except.map, Except.mapError, Except.ok.injEq, Prod.mk.injEq] at same
+  obtain ⟨rfl, _⟩ := same
+  obtain ⟨_, _, _, shape⟩ := passed_shape (ctx := ctx) (flows := flows) (type_ := type_) (u := taken v s) passer.reserved start.record
+  obtain ⟨scopes, owners, _, items, _, slots, _⟩ := ended_same (v := v) (next := passes o flows) (s := passed ctx o flows type_ (taken v s))
+  have rest := start.site.rest.compact
+  have before : Compact (taken v s) := ⟨rest.busyCount, rest.calledIn, rest.offerRounds, rest.tokensIn, rest.reachIn, rest.registry⟩
+  have begins : Compact ((taken v s).startReserved o type_).1 := by
+    simp only [State.startReserved, passer.reserved, Bool.false_eq_true, ite_false, State.recordStart, State.busyPut]
+    compacts before
+  have compact : Compact (passed ctx o flows type_ (taken v s)) := recordEnd_compact (emit_compact (withoutRecord_compact begins _) _ _ _) _ _
+  refine ⟨items.trans ?_, slots.trans ?_, scopes.trans ?_, owners.trans ?_, ended_compact compact, rfl, ended_running⟩ <;> rw [shape] <;> rfl
+
+/-- **The pending firing survives the completion**, no token of its key among those queued. -/
+theorem Beside.firing_survives (wired : Wired ctx) (asked : K5bDue.Asked ctx.program) (passer : Passer ctx o type_) (mixed : Mixed ctx s)
+    (at_ : Beside ctx v o flows w item fired host s) (ran : act ctx v (passes o flows) s = .ok t) : Start ctx w item fired host s t ∧ t.queuedTokens[w]? = none := by
+  have cells := at_.cells.1
+  obtain ⟨items, slots, _, _, compact, quiet, running⟩ := pass_leaves wired at_.unseeded passer at_.start ran
+  have kept := act_mixed wired asked mixed at_.untokened at_.start.site.queued ran
+  obtain ⟨_, _, agree⟩ := (pass_held wired at_.unseeded passer at_.start).located s at_.start (fun c _ => .refl c s) t () (lift_ok.mpr ran)
+  have same : ∀ c, (fireCells w item host s).reads c → c ≠ .running → c.Agree s t := fun c reads own => ((agree c).2 fun writes => (cells c writes own).1 reads).1
+  have start := at_.ready.start
+  refine ⟨⟨⟨⟨kept.placed.1, compact, quiet, running⟩, ?_, ?_⟩, by rw [items]; exact start.stands,
+    ⟨kept.placed.1, by rw [slots]; exact start.alike.runless, fun key _ => by rw [items], fun _ _ _ _ => by rw [slots]⟩, by unfold Unlooped; rw [slots]; exact start.unlooped⟩, ?_⟩
+  · have := same (.signal w) (.inl .taking) nofun
+    simp only [Cell.Agree] at this; exact this.trans start.site.queued
+  · have := same (.transition w) (.inl .transition) nofun
+    simp only [Cell.Agree] at this
+    exact (Std.ExtTreeMap.contains_eq_isSome_getElem?.trans (this ▸ rfl)).trans (Std.ExtTreeMap.contains_eq_isSome_getElem?.symm.trans start.site.unrun)
+  · have := ((agree (.token w)).2 fun written => by
+      rcases written with brim | written
+      · cases brim with
+        | rim rim => cases rim
+        | token index => exact (at_.unrelated.2 index).2.2.1 rfl
+      · cases written with
+        | own owned => cases owned with
+          | taken => exact at_.unrelated.1 rfl
+          | token index => exact (at_.unrelated.2 index).2.2.1 rfl
+        | gone gone => cases gone).1
+    simp only [Cell.Agree] at this; exact this.trans at_.ready.untokened
+
+/-- **The pending completion survives the firing.** -/
+theorem Beside.pass_survives (wired : Wired ctx) (asked : K5bDue.Asked ctx.program) (mixed : Mixed ctx s)
+    (at_ : Beside ctx v o flows w item fired host s) (ran : act ctx w (.fire item.id fired) s = .ok u) : PassStart ctx v o flows u := by
+  have cells := at_.cells.2
+  have start := at_.ready.start
+  obtain ⟨fewer, ⟨compact, quiet, running⟩, _, bodies, _⟩ := fire_leaves wired at_.firing start ran
+  have kept := act_mixed wired asked mixed at_.ready.untokened start.site.queued ran
+  obtain ⟨owner, boundary, found, interrupts⟩ := at_.firing.found
+  obtain ⟨_, _, agree⟩ := (fire_held wired at_.firing.unseeded at_.firing.queued at_.firing.site at_.firing.hangs found interrupts at_.firing.evented start).located s start (fun c _ => .refl c s) u () (lift_ok.mpr ran)
+  have same : ∀ c, (passUnit v o s).reads c → c ≠ .running → c.Agree s u := fun c reads own => ((agree c).2 fun writes => cells c writes own reads).1
+  refine ⟨⟨⟨kept.placed.1, compact, quiet, running⟩, ?_, ?_⟩, ?_, fun other inside => ?_, by rw [fewer.owners]; exact at_.start.unowning, by rw [bodies]; exact at_.start.unlooped⟩
+  · have := same (.signal v) (.inl (.rim .taking)) nofun
+    simp only [Cell.Agree] at this; exact this.trans at_.start.site.queued
+  · have := same (.transition v) (.inl (.rim .transition)) nofun
+    simp only [Cell.Agree] at this
+    exact (Std.ExtTreeMap.contains_eq_isSome_getElem?.trans (this ▸ rfl)).trans (Std.ExtTreeMap.contains_eq_isSome_getElem?.symm.trans at_.start.site.unrun)
+  · have := same (.record o.id) (.inr (.gone .record)) nofun
+    simp only [Cell.Agree] at this; exact this.trans at_.start.record
+  · obtain ⟨key, found⟩ := mem_itemList.mp inside
+    exact at_.start.bare other (mem_itemList.mpr ⟨key, fewer.items key other found⟩)
+
+/-! ## The exchange -/
+
+/-- **A fired boundary's completion exchanges with the other stretch's pending firing**, whichever the reference ran first; every state on
+either way keeps the invariant, accuracy included. -/
+theorem pass_meets (wired : Wired ctx) (asked : K5bDue.Asked ctx.program) (passer : Passer ctx o type_) (mixed : Mixed ctx s) (at_ : Beside ctx v o flows w item fired host s) {y : State} :
+    (∀ t, act ctx v (passes o flows) s = .ok t → act ctx w (.fire item.id fired) t = .ok y →
+      ∃ u, act ctx w (.fire item.id fired) s = .ok u ∧ act ctx v (passes o flows) u = .ok y ∧ Mixed ctx t ∧ Mixed ctx u ∧ Mixed ctx y) ∧
+    ∀ u, act ctx w (.fire item.id fired) s = .ok u → act ctx v (passes o flows) u = .ok y →
+      ∃ t, act ctx v (passes o flows) s = .ok t ∧ act ctx w (.fire item.id fired) t = .ok y ∧ Mixed ctx t ∧ Mixed ctx u ∧ Mixed ctx y := by
+  obtain ⟨owner, boundary, found, interrupts⟩ := at_.firing.found
+  obtain ⟨cells, cells'⟩ := at_.cells
+  have start := at_.ready.start
+  have passes_ := pass_held wired at_.unseeded passer at_.start
+  have fires := fire_held wired at_.firing.unseeded at_.firing.queued at_.firing.site at_.firing.hangs found interrupts at_.firing.evented start
+  have atT : ∀ t b, lift (act ctx v (passes o flows)) s = .ok (t, b) → Start ctx w item fired host s t := fun _ _ made => (at_.firing_survives wired asked passer mixed (lift_ok.mp made)).1
+  have atU : ∀ u b, lift (act ctx w (.fire item.id fired)) s = .ok (u, b) → PassStart ctx v o flows u := fun _ _ made => at_.pass_survives wired asked mixed (lift_ok.mp made)
+  have keptT : ∀ t, act ctx v (passes o flows) s = .ok t → Mixed ctx t ∧ t.queuedTokens[w]? = none := fun t ran =>
+    ⟨act_mixed wired asked mixed at_.untokened at_.start.site.queued ran, (at_.firing_survives wired asked passer mixed ran).2⟩
+  have keptU : ∀ u, act ctx w (.fire item.id fired) s = .ok u → Mixed ctx u ∧ u.queuedTokens[v]? = none := fun u ran =>
+    ⟨act_mixed wired asked mixed at_.ready.untokened start.site.queued ran, by rw [(fire_leaves wired at_.firing start ran).2.2.2.2]; exact at_.untokened⟩
+  have endT : ∀ t b y b', lift (act ctx v (passes o flows)) s = .ok (t, b) → lift (act ctx w (.fire item.id fired)) t = .ok (y, b') → Rested ctx.program y ∧ Mixed ctx y := fun t b y b' made then_ => by
+    obtain ⟨kept, untokened⟩ := keptT t (lift_ok.mp made)
+    have there := (atT t b made).self
+    obtain ⟨_, ⟨compact, quiet, running⟩, _⟩ := fire_leaves wired at_.firing there (lift_ok.mp then_)
+    have ends := act_mixed wired asked kept untokened there.site.queued (lift_ok.mp then_)
+    exact ⟨⟨ends.placed.1, compact, quiet, running⟩, ends⟩
+  have endU : ∀ u b y b', lift (act ctx w (.fire item.id fired)) s = .ok (u, b) → lift (act ctx v (passes o flows)) u = .ok (y, b') → Rested ctx.program y ∧ Mixed ctx y := fun u b y b' made then_ => by
+    obtain ⟨kept, untokened⟩ := keptU u (lift_ok.mp made)
+    have there := atU u b made
+    obtain ⟨_, _, _, _, compact, quiet, running⟩ := pass_leaves wired at_.unseeded passer there (lift_ok.mp then_)
+    have ends := act_mixed wired asked kept untokened there.site.queued (lift_ok.mp then_)
+    exact ⟨⟨ends.placed.1, compact, quiet, running⟩, ends⟩
+  refine ⟨fun t ran ran' => ?_, fun u ran ran' => ?_⟩
+  · have one := (lift_ok (a := ())).mpr ran
+    obtain ⟨u, first, second⟩ := units_meet (a := ()) (b := ()) one (lift_ok.mpr ran') passes_ fires at_.start start (atT t () one) atU
+      at_.start.site.rest (atT t () one).site.rest (fun u b made => (atU u b made).site.rest) (fun y b made => (endT t () y b one made).1) (fun u b y b' made then_ => (endU u b y b' made then_).1) cells cells'
+    exact ⟨u, lift_ok.mp first, lift_ok.mp second, (keptT t ran).1, (keptU u ((lift_ok (a := ())).mp first)).1, (endT t () y () one (lift_ok.mpr ran')).2⟩
+  · have one := (lift_ok (a := ())).mpr ran
+    obtain ⟨t, first, second⟩ := units_meet (a := ()) (b := ()) one (lift_ok.mpr ran') fires passes_ start at_.start (atU u () one) atT
+      at_.start.site.rest (atU u () one).site.rest (fun t b made => (atT t b made).site.rest) (fun y b made => (endU u () y b one made).1) (fun t b y b' made then_ => (endT t b y b' made then_).1)
+      (fun c written own => ⟨cells' c written own, fun keyed both => (cells c both own).2 keyed written⟩) (fun c written own => (cells c written own).1)
+    exact ⟨t, lift_ok.mp first, lift_ok.mp second, (keptT t ((lift_ok (a := ())).mp first)).1, (keptU u ran).1, (endU u () y () one (lift_ok.mpr ran')).2⟩
+
+#print axioms pass_meets
 
 end K5bPasses
