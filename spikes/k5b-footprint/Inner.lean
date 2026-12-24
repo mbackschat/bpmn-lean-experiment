@@ -211,4 +211,148 @@ theorem sub_begins (wired : Wired ctx) (plain : PlainScope ctx sub header payloa
   unfold Feature.Scopes.behaveSubProcess
   simp only [plain.starts, named]
 
+/-! ## The whole unit -/
+
+theorem opened_sound (unseeded : v ≠ .ofRoot .seed) (start_ : ArriveStart ctx v flow scope source s) : WellFormed ctx.program (openedTask v flow sub scope type_ s).1 := by
+  have open_ := opened_open unseeded start_.site
+  refine begin_wellFormed (opened_formed unseeded start_.site) (request sub scope flow) .element type_ ?_ (fun id inside => by cases inside) (fun _ => .inl rfl) (fun no => by cases no) ⟨?_, fun no => by cases no⟩
+  · obtain ⟨entry, found⟩ := Option.isSome_iff_exists.mp (Std.ExtTreeMap.mem_iff_isSome_getElem?.mp open_.stands)
+    exact List.mem_map.mpr ⟨entry, by rw [scopes_eq]; exact mem_scopeList.mpr ⟨_, found⟩, (opened_formed unseeded start_.site).distinct.scopesKeyed _ _ found⟩
+  · exact ⟨fun _ no => (by simp at no), fun _ no => (by simp at no)⟩
+
+/-- The begin the unit queues, in the scope occurrence it entered. -/
+abbrev inward (sub start : ElementId) (v : UnitKey) (scope : ScopeOccurrenceId) : Signal := .begin { element := start, scope := scope.child sub (.fresh v 2) }
+
+/-- What stands once the Sub-Process is entered. -/
+theorem nests_shape (unseeded : v ≠ .ofRoot .seed) (start_ : ArriveStart ctx v flow scope source s) :
+    let host := begunTask v flow sub scope
+    let t := nests sub start host (openedTask v flow sub scope type_ s).1
+    let x := scope.child sub (.fresh v 2)
+    Batched [inward sub start v scope] t ∧ t.issuing = v ∧ t.draft.offered = 0 ∧ t.slots = s.slots ∧ t.openItems = s.openItems ∧ t.queuedTokens = s.queuedTokens.erase v ∧ t.queuedSignals = s.queuedSignals ∧
+      t.occurrenceMap = s.occurrenceMap.insert host.id host ∧ t.variables = s.variables.insert x (Variables.ofBindings []) ∧
+      (∃ entry : ScopeOccurrence, entry.id = x ∧ entry.occurrence = some host.id ∧ entry.element = some sub ∧ entry.calledInstance = none ∧ t.scopeMap = s.scopeMap.insert x entry) ∧ Compact t := by
+  intro host t x
+  have run := start_.site.rest.running
+  simp only [runningOf, Prod.mk.injEq] at run
+  obtain ⟨scopes, variables, _, _, items, _, signals, intents, writes, _, issuing, slots, _⟩ := openedTask_kept (u := v) (f := flow) (d := sub) (σ := scope) (type_ := type_) s
+  obtain ⟨records, tokens, batch, _⟩ := K5bArrived.opened_shape (flow := flow) (type_ := type_) (start_.absent (task := sub) unseeded)
+  have offered : (openedTask v flow sub scope type_ s).1.draft.offered = 0 := by simp [openedTask, beginOccurrence_eq, takeToken_eq, run]
+  have next : (openedTask v flow sub scope type_ s).1.issueNext = 2 := by simp [openedTask, beginOccurrence_eq, takeToken_eq]
+  have queue : (openedTask v flow sub scope type_ s).1.queuedSignals = s.queuedSignals := by simp [openedTask, beginOccurrence_eq, takeToken_eq]
+  have compact : Compact (openedTask v flow sub scope type_ s).1 := openedTask_compact start_.site.rest.compact v flow sub scope type_
+  have made : t = ((openedTask v flow sub scope type_ s).1.enterScope sub scope [] (some host.id)).1.signal (inward sub start v scope) := by
+    show nests sub start host _ = _
+    unfold nests
+    rw [nests_room sub start, recordOwned_nil]
+    show State.signal _ (.begin { element := start, scope := scope.child sub (.fresh _ _) }) = _
+    rw [issuing, next]
+  have grown := enterScope_compact compact sub scope [] (some host.id)
+  rw [made]
+  generalize (openedTask v flow sub scope type_ s).1 = w at *
+  rw [enterScope_eq] at grown ⊢
+  simp only [State.signal, issuing, next] at grown ⊢
+  refine ⟨⟨by simp [signals, run], batch.trans run.2.2.1, intents.trans run.2.2.2.2.1, writes.trans run.2.2.2.2.2.1⟩, trivial, offered, slots, items, tokens, queue, records, by rw [variables], ⟨_, rfl, rfl, rfl, rfl, by rw [scopes]⟩, ?_⟩
+  exact ⟨grown.busyCount, grown.calledIn, grown.offerRounds, grown.tokensIn, grown.reachIn, grown.registry⟩
+
+theorem inward_ungrouped : Ungrouped ctx (fun _ => True) [inward sub start v scope] where
+  keys u _ signal inside := by
+    obtain rfl := List.mem_singleton.mp inside
+    have none_ : finishOf? ctx u (signalWork Registry.hooks ctx (inward sub start v scope)) = none := by unfold finishOf?; cases ctx.program.options.branchSchedule <;> rfl
+    have ready : readyKey? u (signalWork Registry.hooks ctx (inward sub start v scope)) = .ok none := rfl
+    simp only [groupKey?, finishKey?, none_, ready, bind, Except.bind]
+  ordered u := rfl
+
+/-- **The unit is its stages**: the begin, the Sub-Process entered, the end with the inner begin. -/
+theorem nest_stages (wired : Wired ctx) (plain : PlainScope ctx sub header payload start) (typed : ctx.program.sourceType? sub = some type_) (target : ctx.program.target? flow = some sub)
+    (unmarked : (ctx.program.element? sub).any (·.jobBefore) = false) (unseeded : v ≠ .ofRoot .seed) (s : State) (start_ : ArriveStart ctx v flow scope source s) :
+    ∃ h : Failure → Failure, lift (tokenUnit Registry.hooks ctx v (.flow flow scope source)) s =
+      (andThen (fun s => .ok ((openedTask v flow sub scope type_ s).1, ())) (fun _ => andThen (fun u => .ok (nests sub start (begunTask v flow sub scope) u, ())) fun _ t => .ok (firesEnded v flow scope sub t, ())) s).mapError h := by
+  have site := start_.site
+  have unlistened := K5bSilent.silent wired.stage.admitted
+  have run := site.rest.running
+  simp only [runningOf, Prod.mk.injEq] at run
+  have unrun : (s.takeToken v).transitions.contains v = false := by simpa [takeToken_eq] using site.unrun
+  have before : (s.takeToken v).batchSignals.length = 0 := by simp [takeToken_eq, run.2.2.2.1]
+  have body := sub_begins wired plain typed target unmarked unseeded site
+  refine ⟨locate (some sub <|> v.parent?.bind fun (parent, _) => (s.takeToken v).transitions[parent]?.bind (·.element)), ?_⟩
+  unfold tokenUnit moveToken microStep
+  simp only [target, unrun, beq_eq_false_iff_ne.mpr unseeded, Bool.or_false, Bool.false_eq_true, ite_false, Laws.Step.deferred_unmarked (K5bThrown.unmarked wired), before]
+  unfold lift
+  dsimp only
+  rw [if_neg (by rw [unrun]; exact Bool.false_ne_true)]
+  change Except.map _ (Except.map _ (Except.mapError _ ((arrive Registry.hooks ctx flow scope source (opened v s)).bind _))) = _
+  rw [body, List.length_eq_zero_iff.mp before]
+  obtain ⟨batched, _⟩ := nests_shape (sub := sub) (start := start) (type_ := type_) unseeded start_
+  generalize made : nests sub start (begunTask v flow sub scope) (openedTask v flow sub scope type_ s).1 = t at *
+  have absorbed : absorb Registry.hooks ctx 0 t = .ok t := by unfold absorb; rw [batched.signals]; rfl
+  have concluded := fires_conclude (v := v) (flow := flow) (task := sub) (scope := scope) unlistened (Asks := fun _ => True) (fun _ _ _ _ _ held => held) inward_ungrouped batched.signals batched.unwritten trivial
+  cases ends : conclude Registry.hooks ctx v (.arrive flow) (some sub) scope t with
+  | error e => rw [ends] at concluded; cases concluded
+  | ok w =>
+    rw [ends] at concluded
+    simp only [Except.map, Except.ok.injEq] at concluded
+    simp [andThen, bind, Except.bind, Except.map, Except.mapError, absorbed, ends, concluded, made]
+
+/-- What it touches: its own, for all it enters is its own, and its place. -/
+def nestCells (v : UnitKey) (scope : ScopeOccurrenceId) (s : State) : Kernel.Proofs.Concurrency.Equal.Footprint := ⟨OpenReads v scope s, Owns v⟩
+
+theorem nest_covers (c : Cell) (written : (nestCells v scope s).writes c) (_ : ¬ c.Scan) : (nestCells v scope s).reads c := .own written
+
+/-- **The whole unit runs in its own cells.** -/
+theorem nest_held (wired : Wired ctx) (plain : PlainScope ctx sub header payload start) (typed : ctx.program.sourceType? sub = some type_) (target : ctx.program.target? flow = some sub)
+    (unmarked : (ctx.program.element? sub).any (·.jobBefore) = false) (unseeded : v ≠ .ofRoot .seed) (start_ : ArriveStart ctx v flow scope source s) :
+    Runs (ArriveStart ctx v flow scope source) (lift (tokenUnit Registry.hooks ctx v (.flow flow scope source))) (nestCells v scope s) s := by
+  refine Runs.relabel ?_ start_ fun s' start' => nest_stages wired plain typed target unmarked unseeded s' start'
+  refine Runs.next (Then := fun t => ∃ s, ArriveStart ctx v flow scope source s ∧ t = (openedTask v flow sub scope type_ s).1) nest_covers
+    (((Runs.mk (openedTask_local (start_.absent unseeded)) (fun _ _ _ e ran => by cases ran) : Runs (ArriveStart ctx v flow scope source) (fun s => .ok (openedTask v flow sub scope type_ s)) _ s).map (fun _ => ()) fun _ => rfl).widen (fun _ => id) (fun _ => id) nest_covers) start_ ?_
+    fun u t _ held _ ran => by cases ran; exact ⟨u, held, rfl⟩
+  intro t _ ran
+  cases ran
+  refine Runs.next (Then := fun u => Batched u.batchSignals u ∧ u.issuing = v) nest_covers ?_ ⟨s, start_, rfl⟩ ?_ fun u t _ held _ ran => ?_
+  · have issuing : (openedTask v flow sub scope type_ s).1.issuing = v := by obtain ⟨_, _, _, _, _, _, _, _, _, _, issuing, _, _⟩ := openedTask_kept (u := v) (f := flow) (d := sub) (σ := scope) (type_ := type_) s; exact issuing
+    have own : Of v (begunTask v flow sub scope).id.ordinal := ⟨0, rfl⟩
+    have mine : ∀ c, EnterWrites sub scope (some (begunTask v flow sub scope).id) (openedTask v flow sub scope type_ s).1 c → Owns v c := fun c written =>
+      (entered_mine (opened_sound unseeded start_) issuing written).elim id fun same => same ▸ .owners own
+    have enters : Runs (fun _ => True) (fun u => .ok (u.enterScope sub scope [] (some (begunTask v flow sub scope).id))) (nestCells v scope s) (openedTask v flow sub scope type_ s).1 :=
+      (Runs.mk ((enterScope_local (Holds := fun _ => True) sub scope [] (some (begunTask v flow sub scope).id)).at trivial) (fun _ _ _ _ failed => by cases failed)).widen (fun c read => .own (mine c read)) mine nest_covers
+    refine ((Runs.next (Then := fun _ => True) (g := fun x u => .ok (u.signal (.begin { element := start, scope := x }), ())) nest_covers enters trivial (fun t x _ => (K5bScoped.signal_runs _).widen (fun c read => ?_) (fun c same => same ▸ .running) nest_covers)
+      fun _ _ _ _ _ _ => trivial).map id fun u => ?_).on ⟨s, start_, rfl⟩ (fun _ _ => trivial) fun _ _ => rfl
+    · rcases read with rfl | no
+      · exact .own .running
+      · cases no
+    · unfold nests; rw [recordOwned_nil]; rfl
+  · intro t _ ran
+    cases ran
+    obtain ⟨batched, issuing, _⟩ := nests_shape (sub := sub) (start := start) (type_ := type_) unseeded start_
+    exact (fires_end ⟨rfl, batched.tokens, batched.intents, batched.unwritten⟩ issuing).widen (fun _ rim => .own rim.owns) (fun _ rim => rim.owns) nest_covers
+  · obtain ⟨s', start', rfl⟩ := held
+    cases ran
+    obtain ⟨batched, issuing, _⟩ := nests_shape (sub := sub) (start := start) (type_ := type_) unseeded start'
+    exact ⟨⟨rfl, batched.tokens, batched.intents, batched.unwritten⟩, issuing⟩
+
+/-- **What the unit leaves**: its record, the scope occurrence it entered and the inner begin new, all else as it was. -/
+theorem nest_leaves (wired : Wired ctx) (plain : PlainScope ctx sub header payload start) (typed : ctx.program.sourceType? sub = some type_) (target : ctx.program.target? flow = some sub)
+    (unmarked : (ctx.program.element? sub).any (·.jobBefore) = false) (unseeded : v ≠ .ofRoot .seed) (start_ : ArriveStart ctx v flow scope source s)
+    (ran : tokenUnit Registry.hooks ctx v (.flow flow scope source) s = .ok t) :
+    let host := begunTask v flow sub scope
+    let x := scope.child sub (.fresh v 2)
+    t.slots = s.slots ∧ t.openItems = s.openItems ∧ t.queuedTokens = s.queuedTokens.erase v ∧ t.queuedSignals = s.queuedSignals.insert (v.signalUnit 0) (inward sub start v scope) ∧
+      t.occurrenceMap = s.occurrenceMap.insert host.id host ∧ t.variables = s.variables.insert x (Variables.ofBindings []) ∧
+      (∃ entry : ScopeOccurrence, entry.id = x ∧ entry.occurrence = some host.id ∧ entry.element = some sub ∧ entry.calledInstance = none ∧ t.scopeMap = s.scopeMap.insert x entry) ∧
+      Compact t ∧ t.reporting = [] ∧ runningOf t = (.ofRoot .seed, 0, [], [], [], [], {}) := by
+  intro host x
+  obtain ⟨_, same⟩ := nest_stages wired plain typed target unmarked unseeded s start_
+  have whole_ : lift (tokenUnit Registry.hooks ctx v (.flow flow scope source)) s = .ok (t, ()) := lift_ok.mpr ran
+  rw [same] at whole_
+  simp only [andThen, Except.mapError, Except.ok.injEq, Prod.mk.injEq, and_true] at whole_
+  subst whole_
+  obtain ⟨batched, _, _, slots, items, tokens, queue, records, variables, entry, compact⟩ := nests_shape (sub := sub) (start := start) (type_ := type_) unseeded start_
+  obtain ⟨f1, f2, f3, f4, f5, f6, f7, f8⟩ := fires_ended (v := v) (flow := flow) (scope := scope) (task := sub) batched.tokens
+  refine ⟨f4.trans slots, f2.trans items, f6.trans tokens, ?_, f3.trans records, f5.trans variables, ?_, fires_compact compact, f7, f8⟩
+  · rw [← queue]
+    simp [firesEnded, queueBatch_grouped_eq, Laws.Step.journalDraft_eq, batched.signals, batchKey_none]
+    rfl
+  · obtain ⟨e, a, b, c, d, scopes⟩ := entry
+    exact ⟨e, a, b, c, d, f1.trans scopes⟩
+
 end K5bInner
