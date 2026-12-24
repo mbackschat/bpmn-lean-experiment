@@ -174,7 +174,7 @@ theorem left_eq (item : OpenItem) (host : OccurrenceId) (boundary : Boundary) (u
 
 /-- One firing leaves what stood but its region: no item, no record and no held occurrence is new, every scope occurrence stands, and the
 indices stay compact. -/
-theorem fire_leaves (wired : Wired ctx) (firing : Firing ctx v item fired host) (start : Start ctx v item fired host s s) (seized : Seized ctx s host)
+theorem fire_leaves (wired : Wired ctx) (firing : Firing ctx v item fired host) (start : Start ctx v item fired host s s)
     (ran : act ctx v (.fire item.id fired) s = .ok t) :
     Fewer s t ∧ (Compact t ∧ t.reporting = [] ∧ runningOf t = (.ofRoot .seed, 0, [], [], [], [], {})) ∧ t.slots.compensation.runMap = ∅ ∧ t.slots.multiInstanceMap = s.slots.multiInstanceMap ∧ t.queuedTokens = s.queuedTokens := by
   obtain ⟨owner, boundary, found, interrupts⟩ := firing.found
@@ -203,5 +203,85 @@ theorem fire_leaves (wired : Wired ctx) (firing : Firing ctx v item fired host) 
   · rw [slots]; exact quiet.loops
   · refine (ended_tokens ?_).trans quiet.queue
     exact quiet.tokens.trans start.body.batches.tokens
+
+/-! ## The exchange -/
+
+/-- What leaves the reports empty keeps the invariant. -/
+theorem Mixed.unreport (wired : Wired ctx) (mixed : Mixed ctx s) : Mixed ctx { s with reporting := [] } :=
+  have phases := Proofs.Frame.phases_alongside Proofs.Step.phases Proofs.Former.placedStepAlongside Proofs.Former.placing_reissue
+  ⟨phases.toClosurePhases.unreport _ _ mixed.placed, ⟨mixed.between.untabled, mixed.between.seed, mixed.between.seeded⟩,
+    Kernel.Proofs.Concurrency.Absence.absent_phases.toClosurePhases.unreport _ _ mixed.absent, ⟨mixed.rooted.ran, mixed.rooted.signals, mixed.rooted.tokens⟩,
+    ⟨mixed.rests.settled.same rfl rfl rfl rfl rfl fun _ inside => inside, mixed.rests.drained, mixed.rests.sorts.same rfl rfl rfl rfl, mixed.rests.batches⟩,
+    (K5bAccuracy.beside_extras wired.plain wired.nested).cleared _ mixed.beside⟩
+
+/-- A signal's unit keeps it, reports emptied: no token of its key is queued. -/
+theorem act_mixed (wired : Wired ctx) (asked : K5bDue.Asked ctx.program) (mixed : Mixed ctx s) (untokened : s.queuedTokens[v]? = none) {next : Signal}
+    (queued : s.queuedSignals[v]? = some next) (ran : act ctx v next s = .ok t) : Mixed ctx t := by
+  obtain ⟨raw, step, rfl⟩ := act_steps queued ran
+  exact Mixed.unreport wired (mixed.step wired asked (fun _ _ _ _ found => by rw [untokened] at found; cases found) (.fired step))
+
+theorem Start.self (start : Start ctx v item fired host s u) : Start ctx v item fired host u u :=
+  ⟨start.site, start.stands, alike_self start.alike.formed start.alike.runless, start.unlooped⟩
+
+/-- **The pending firing survives the other's removal**: its signal, its item, and all its own region holds. -/
+theorem survives (wired : Wired ctx) (asked : K5bDue.Asked ctx.program) (mixed : Mixed ctx s) (firing : Firing ctx v item fired host) (firing' : Firing ctx w item' fired' host')
+    (ready : Ready ctx v item fired host s) (ready' : Ready ctx w item' fired' host' s) (apart : Separate s host host') (unrelated : Unrelated v w) (called : CalledOnce s)
+    (ran : act ctx v (.fire item.id fired) s = .ok t) : Start ctx w item' fired' host' s t := by
+  have cells := (fires_apart firing firing' ready ready' apart unrelated called).1
+  obtain ⟨fewer, ⟨compact, quiet, running⟩, runless, loops, tokens⟩ := fire_leaves wired firing ready.start ran
+  have kept := act_mixed wired asked mixed ready.untokened ready.start.site.queued ran
+  obtain ⟨owner, boundary, found, interrupts⟩ := firing.found
+  obtain ⟨_, _, agree⟩ := (fire_held wired firing.unseeded firing.queued firing.site firing.hangs found interrupts firing.evented ready.start).located s ready.start (fun c _ => .refl c s) t () (lift_ok.mpr ran)
+  have same : ∀ c, (fireCells w item' host' s).reads c → c ≠ .running → c.Agree s t := fun c reads own => ((agree c).2 fun writes => (cells c writes own).1 reads).1
+  have start := ready'.start
+  have inArea : ∀ c, WipeWrites (boundaryArea item' host' (taken w s)) (taken w s) c → ¬ c.Scan → c ≠ .running → c.Agree s t := fun c written keyed own => same c (.inr (.own written keyed)) own
+  have items : ∀ key, (boundaryArea item' host' s).closes key → t.openItems[key]? = s.openItems[key]? := fun key closes => by
+    cases stood : s.openItems[key]? with
+    | none =>
+      cases left : t.openItems[key]? with
+      | none => rfl
+      | some o => rw [fewer.items key o left] at stood; cases stood
+    | some o => have := inArea (.item key) (.item (item := o) stood closes) (fun no => no) nofun; simp only [Cell.Agree] at this; exact this.trans stood
+  refine ⟨⟨⟨kept.placed.1, compact, quiet, running⟩, ?_, ?_⟩, (items _ (.inl (.inl rfl))).trans start.stands, ⟨kept.placed.1, runless, items, fun x inside id below => ?_⟩, ?_⟩
+  · have := same (.signal w) (.inl .taking) nofun
+    simp only [Cell.Agree] at this; exact this.trans start.site.queued
+  · have := same (.transition w) (.inl .transition) nofun
+    simp only [Cell.Agree] at this
+    exact (Std.ExtTreeMap.contains_eq_isSome_getElem?.trans (this ▸ rfl)).trans (Std.ExtTreeMap.contains_eq_isSome_getElem?.symm.trans start.site.unrun)
+  · cases stood : s.slots.heldMap[id]? with
+    | none =>
+      cases left : t.slots.heldMap[id]? with
+      | none => rfl
+      | some o => rw [fewer.held id o left] at stood; cases stood
+    | some o => have := inArea (.held id) (.held (x := x) inside (.held (entry := o) below stood)) (fun no => no) nofun; simp only [Cell.Agree] at this; exact this.trans stood
+  · unfold Unlooped; rw [loops]; exact start.unlooped
+
+/-- **Two interrupting firings exchange**, one of each stretch, at a state where the other's signals are pending: the reference order ran both,
+so the other order runs too and ends in the same state, and every state on either way keeps the invariant, accuracy included. -/
+theorem fires_meet (wired : Wired ctx) (asked : K5bDue.Asked ctx.program) (mixed : Mixed ctx s) (firing : Firing ctx v item fired host) (firing' : Firing ctx w item' fired' host')
+    (ready : Ready ctx v item fired host s) (ready' : Ready ctx w item' fired' host' s) (apart : Separate s host host') (unrelated : Unrelated v w) (called : CalledOnce s)
+    {x : State} (ran : act ctx v (.fire item.id fired) s = .ok t) (ran' : act ctx w (.fire item'.id fired') t = .ok x) :
+    ∃ u, act ctx w (.fire item'.id fired') s = .ok u ∧ act ctx v (.fire item.id fired) u = .ok x ∧ Mixed ctx t ∧ Mixed ctx u ∧ Mixed ctx x := by
+  have unrelated' : Unrelated w v := ⟨unrelated.1.symm, fun i => ⟨(unrelated.2 i).2.2.1, (unrelated.2 i).2.2.2, (unrelated.2 i).1, (unrelated.2 i).2.1⟩⟩
+  obtain ⟨owner, boundary, found, interrupts⟩ := firing.found
+  obtain ⟨owner', boundary', found', interrupts'⟩ := firing'.found
+  obtain ⟨cells, cells'⟩ := fires_apart firing firing' ready ready' apart unrelated called
+  have atT := survives wired asked mixed firing firing' ready ready' apart unrelated called ran
+  have atU : ∀ u b, lift (act ctx w (.fire item'.id fired')) s = .ok (u, b) → Start ctx v item fired host s u := fun u _ made =>
+    survives wired asked mixed firing' firing ready' ready apart.symm unrelated' called (lift_ok.mp made)
+  have keptT := act_mixed wired asked mixed ready.untokened ready.start.site.queued ran
+  have tokensT := (fire_leaves wired firing ready.start ran).2.2.2.2
+  have after : ∀ {v item fired host a b}, Firing ctx v item fired host → Start ctx v item fired host a a → Mixed ctx a → a.queuedTokens[v]? = none → act ctx v (.fire item.id fired) a = .ok b →
+      Rested ctx.program b := fun firing start kept untokened ran =>
+    have ⟨_, ⟨compact, quiet, running⟩, _⟩ := fire_leaves wired firing start ran
+    ⟨(act_mixed wired asked kept untokened start.site.queued ran).placed.1, compact, quiet, running⟩
+  obtain ⟨u, one, two⟩ := units_meet (a := ()) (b := ()) (lift_ok.mpr ran) (lift_ok.mpr ran')
+    (fire_held wired firing.unseeded firing.queued firing.site firing.hangs found interrupts firing.evented ready.start)
+    (fire_held wired firing'.unseeded firing'.queued firing'.site firing'.hangs found' interrupts' firing'.evented ready'.start) ready.start ready'.start atT atU
+    ready.start.site.rest atT.site.rest (fun u b made => (atU u b made).site.rest) (fun y _ made => after firing' atT.self keptT (by rw [tokensT]; exact ready'.untokened) (lift_ok.mp made))
+    (fun u b y _ made then_ => after firing (atU u b made).self (act_mixed wired asked mixed ready'.untokened ready'.start.site.queued (lift_ok.mp made))
+      (by rw [(fire_leaves wired firing' ready'.start (lift_ok.mp made)).2.2.2.2]; exact ready.untokened) (lift_ok.mp then_)) cells cells'
+  exact ⟨u, lift_ok.mp one, lift_ok.mp two, keptT, act_mixed wired asked mixed ready'.untokened ready'.start.site.queued ((lift_ok (a := ())).mp one),
+    act_mixed wired asked keptT (by rw [tokensT]; exact ready'.untokened) atT.site.queued ran'⟩
 
 end K5bFired
