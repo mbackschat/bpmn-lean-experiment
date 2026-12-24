@@ -3,6 +3,7 @@ module
 public import Unit
 public import Breaks
 public import Stages
+public import EqualCompact
 import all Kernel.State
 import all Kernel.Laws.IL.Reads
 import all Kernel.State.Items
@@ -111,9 +112,19 @@ theorem conclude_batch (unlistened : Unlistened ctx) {Asks : State → Prop} (jo
 def act (ctx : Ctx) (v : UnitKey) (next : Signal) (s : State) : Outcome :=
   (runEnabled Registry.hooks ctx (.signal v next v) s).map fun made => { made.2 with reporting := [] }
 
+/-- The few of the unit's own cells that taking its signal and ending touch, whatever the signal does. -/
+inductive Rim (v : UnitKey) : Cell → Prop where
+  | running : Rim v .running
+  | taking : Rim v (.signal v)
+  | transition : Rim v (.transition v)
+  | idled : Rim v (.idled v)
+  | signal (index) : Rim v (.signal (v.signalUnit index))
+
+theorem Rim.owns {c : Cell} (rim : Rim v c) : Owns v c := by cases rim <;> constructor
+
 /-- **The end runs in the unit's own cells.** -/
 theorem ended_runs {batch : List Signal} (left : Batched batch t) (issuing : t.issuing = v) :
-    Runs (fun u => Batched batch u ∧ u.issuing = v) (fun u => .ok (ended v next u, ())) ⟨Owns v, Owns v⟩ t := by
+    Runs (fun u => Batched batch u ∧ u.issuing = v) (fun u => .ok (ended v next u, ())) ⟨Rim v, Rim v⟩ t := by
   refine ⟨fun t' held' agree u a ran => ?_, fun _ _ _ _ failed => by cases failed⟩
   cases ran
   obtain ⟨left', issuing'⟩ := held'
@@ -140,7 +151,7 @@ theorem ended_runs {batch : List Signal} (left : Batched batch t) (issuing : t.i
   all_goals exact ⟨fun h _ => agree _ h, fun _ => ⟨rfl, rfl⟩⟩
 
 /-- **Taking the signal runs in the unit's own cells.** -/
-theorem taken_runs (rest : AtRest s) : Runs AtRest (fun u => .ok (taken v u, ())) ⟨Owns v, Owns v⟩ s := by
+theorem taken_runs (rest : AtRest s) : Runs AtRest (fun u => .ok (taken v u, ())) ⟨Rim v, Rim v⟩ s := by
   refine ⟨fun s' rest' agree t a ran => ?_, fun _ _ _ e ran => by cases ran⟩
   cases ran
   refine ⟨_, rfl, fun c => ⟨fun own _ => ?_, fun unwritten => ?_⟩⟩
@@ -155,7 +166,7 @@ theorem taken_runs (rest : AtRest s) : Runs AtRest (fun u => .ok (taken v u, ())
     exact ⟨taken_agree apart.1 apart.2, taken_agree apart.1 apart.2⟩
 
 /-- What a signal's unit reads and writes: its own cells, and what the signal does. -/
-def around (v : UnitKey) (F : Foot) : Foot := ⟨fun c => Owns v c ∨ F.reads c, fun c => Owns v c ∨ F.writes c⟩
+def around (v : UnitKey) (F : Foot) : Foot := ⟨fun c => Rim v c ∨ F.reads c, fun c => Rim v c ∨ F.writes c⟩
 
 /-- What the signal's own work owes of its unit, for one batch: that it leaves the batch alone, and nothing to absorb. -/
 structure Works (ctx : Ctx) (v : UnitKey) (next : Signal) (Body Asks : State → Prop) (batch : List Signal) : Prop where
@@ -164,45 +175,47 @@ structure Works (ctx : Ctx) (v : UnitKey) (next : Signal) (Body Asks : State →
   journals : Journals Asks
   ungrouped : Ungrouped ctx Asks batch
 
+/-- The unit is its three stages. -/
+theorem stages (wired : Wired ctx) (unseeded : v ≠ .ofRoot .seed) {Body Asks : State → Prop} {batch : List Signal} (works : Works ctx v next Body Asks batch) {u : State}
+    (site : Site ctx v next u) (at_ : Body (taken v u)) : ∃ h : Failure → Failure, lift (act ctx v next) u =
+      (andThen (fun u => .ok (taken v u, ())) (fun _ => andThen (lift (dispatchSignal Registry.hooks ctx next)) fun _ t => .ok (ended v next t, ())) u).mapError h := by
+  have run := site.rest.running
+  simp only [runningOf, Prod.mk.injEq] at run
+  refine ⟨locate (none <|> v.parent?.bind fun (parent, _) => u.transitions[parent]?.bind (·.element)), ?_⟩
+  have unmarked := fun a b => Laws.Step.deferred_unmarked (K5bThrown.unmarked wired) a b
+  have micro : microStep Registry.hooks ctx v (.signal (signalName next)) none State.root (dispatchSignal Registry.hooks ctx next) { u with queuedSignals := u.queuedSignals.erase v } =
+      ((dispatchSignal Registry.hooks ctx next (taken v u)).bind fun t => (absorb Registry.hooks ctx 0 t).bind fun t => conclude Registry.hooks ctx v (.signal (signalName next)) none State.root t).mapError
+        (locate (none <|> v.parent?.bind fun (parent, _) => u.transitions[parent]?.bind (·.element))) := by
+    unfold microStep
+    dsimp only
+    have before : u.batchSignals.length = 0 := by rw [run.2.2.2.1]; rfl
+    rw [ite_eq_right (by rw [site.unrun, beq_eq_false_iff_ne.mpr unseeded]; exact Bool.false_ne_true)]
+    simp only [unmarked, before]
+    rfl
+  show (act ctx v next u).map (·, ()) = _
+  unfold act runEnabled
+  dsimp only
+  rw [micro]
+  cases ran : dispatchSignal Registry.hooks ctx next (taken v u) with
+  | error e => simp [andThen, lift, ran, bind, Except.bind, Except.map, Except.mapError]
+  | ok t =>
+    obtain ⟨left, _, asks⟩ := works.leaves _ t at_ ran
+    have concluded := conclude_batch (v := v) (next := next) (K5bSilent.silent wired.stage.admitted) works.journals works.ungrouped left asks
+    simp only [Except.bind, works.lone t left, andThen, lift, ran, Except.map]
+    cases ends : conclude Registry.hooks ctx v (.signal (signalName next)) none State.root t with
+    | error e => rw [ends] at concluded; cases concluded
+    | ok w =>
+      rw [ends] at concluded
+      simp only [Except.map, Except.ok.injEq] at concluded
+      simp [bind, Except.bind, pure, Except.pure, Except.mapError, concluded]
+
 /-- **A queued signal's whole unit runs in its own cells and those its signal touches.** -/
 theorem signal_unit (wired : Wired ctx) (unseeded : v ≠ .ofRoot .seed) {Start Body Asks : State → Prop} {batch : List Signal} {F : Foot}
     (covers : ∀ c, F.writes c → ¬ c.Scan → F.reads c) (starts : ∀ s, Start s → Site ctx v next s ∧ Body (taken v s)) (holds : Start s)
     (body : Runs Body (lift (dispatchSignal Registry.hooks ctx next)) F (taken v s)) (works : Works ctx v next Body Asks batch) :
     Runs Start (lift (act ctx v next)) (around v F) s := by
   have covers' : ∀ c, (around v F).writes c → ¬ c.Scan → (around v F).reads c := fun c wrote keyed => wrote.imp id fun wrote => covers c wrote keyed
-  have stages : ∀ u, Start u → ∃ h : Failure → Failure, lift (act ctx v next) u =
-      (andThen (fun u => .ok (taken v u, ())) (fun _ => andThen (lift (dispatchSignal Registry.hooks ctx next)) fun _ t => .ok (ended v next t, ())) u).mapError h := fun u held => by
-    obtain ⟨site, at_⟩ := starts u held
-    have run := site.rest.running
-    simp only [runningOf, Prod.mk.injEq] at run
-    refine ⟨locate (none <|> v.parent?.bind fun (parent, _) => u.transitions[parent]?.bind (·.element)), ?_⟩
-    have unmarked := fun a b => Laws.Step.deferred_unmarked (K5bThrown.unmarked wired) a b
-    have micro : microStep Registry.hooks ctx v (.signal (signalName next)) none State.root (dispatchSignal Registry.hooks ctx next) { u with queuedSignals := u.queuedSignals.erase v } =
-        ((dispatchSignal Registry.hooks ctx next (taken v u)).bind fun t => (absorb Registry.hooks ctx 0 t).bind fun t => conclude Registry.hooks ctx v (.signal (signalName next)) none State.root t).mapError
-          (locate (none <|> v.parent?.bind fun (parent, _) => u.transitions[parent]?.bind (·.element))) := by
-      unfold microStep
-      dsimp only
-      have before : u.batchSignals.length = 0 := by rw [run.2.2.2.1]; rfl
-      rw [ite_eq_right (by rw [site.unrun, beq_eq_false_iff_ne.mpr unseeded]; exact Bool.false_ne_true)]
-      simp only [unmarked, before]
-      rfl
-    show (act ctx v next u).map (·, ()) = _
-    unfold act runEnabled
-    dsimp only
-    rw [micro]
-    cases ran : dispatchSignal Registry.hooks ctx next (taken v u) with
-    | error e => simp [andThen, lift, ran, bind, Except.bind, Except.map, Except.mapError]
-    | ok t =>
-      obtain ⟨left, _, asks⟩ := works.leaves _ t at_ ran
-      have concluded := conclude_batch (v := v) (next := next) (K5bSilent.silent wired.stage.admitted) works.journals works.ungrouped left asks
-      simp only [Except.bind, works.lone t left, andThen, lift, ran, Except.map]
-      cases ends : conclude Registry.hooks ctx v (.signal (signalName next)) none State.root t with
-      | error e => rw [ends] at concluded; cases concluded
-      | ok w =>
-        rw [ends] at concluded
-        simp only [Except.map, Except.ok.injEq] at concluded
-        simp [bind, Except.bind, pure, Except.pure, Except.mapError, concluded]
-  refine Runs.relabel ?_ holds stages
+  refine Runs.relabel ?_ holds fun u held => stages wired unseeded works (starts u held).1 (starts u held).2
   obtain ⟨site, at_⟩ := starts s holds
   refine Runs.next (Then := Body) covers' (((taken_runs site.rest.running).on holds (fun u at_ => (starts u at_).1.rest.running) fun _ _ => rfl).widen (fun _ => .inl) (fun _ => .inl) covers') holds ?_
     fun u t a held _ ran => by cases ran; exact (starts u held).2
@@ -213,5 +226,32 @@ theorem signal_unit (wired : Wired ctx) (unseeded : v ≠ .ofRoot .seed) {Start 
   intro t _ ran
   obtain ⟨left, issuing, _⟩ := works.leaves _ t at_ (lift_ok.mp ran)
   exact (ended_runs left issuing).widen (fun _ => .inl) (fun _ => .inl) covers'
+
+/-- Where it ran, it ended what its signal's work left. -/
+theorem act_ended (wired : Wired ctx) (unseeded : v ≠ .ofRoot .seed) {Body Asks : State → Prop} {batch : List Signal} (works : Works ctx v next Body Asks batch)
+    (site : Site ctx v next s) (at_ : Body (taken v s)) (ran : act ctx v next s = .ok t) : ∃ left, dispatchSignal Registry.hooks ctx next (taken v s) = .ok left ∧ Batched batch left ∧ t = ended v next left := by
+  obtain ⟨h, same⟩ := stages wired unseeded works site at_
+  rw [(lift_ok (a := ())).mpr ran] at same
+  cases made : dispatchSignal Registry.hooks ctx next (taken v s) with
+  | error e => simp [andThen, lift, made, Except.map, Except.mapError] at same
+  | ok left =>
+    simp only [andThen, lift, made, Except.map, Except.mapError, Except.ok.injEq, Prod.mk.injEq] at same
+    exact ⟨left, rfl, (works.leaves _ left at_ made).1, same.1⟩
+
+/-- It is one of the relation's steps, its reports emptied after it. -/
+theorem act_steps (queued : s.queuedSignals[v]? = some next) (ran : act ctx v next s = .ok t) :
+    ∃ raw, Laws.Step.FireStep .free Registry.hooks ctx v s raw ∧ t = { raw with reporting := [] } := by
+  unfold act runEnabled at ran
+  dsimp only at ran
+  cases made : microStep Registry.hooks ctx v (.signal (signalName next)) none State.root (dispatchSignal Registry.hooks ctx next) { s with queuedSignals := s.queuedSignals.erase v } with
+  | error e => rw [made] at ran; cases ran
+  | ok raw => rw [made] at ran; cases ran; exact ⟨raw, .signal queued made, rfl⟩
+
+theorem ended_running : runningOf (ended v next s) = (.ofRoot .seed, 0, [], [], [], [], {}) := by
+  simp [runningOf, ended, queueBatch_grouped_eq, journalDraft_eq]
+
+theorem ended_compact (at_ : Compact s) : Compact (ended v next s) := by
+  have ends := queueBatch_compact (journalDraft_compact at_ v (.signal (signalName next)) none State.root) v fun _ => none
+  exact ⟨ends.busyCount, ends.calledIn, ends.offerRounds, ends.tokensIn, ends.reachIn, ends.registry⟩
 
 end K5bSignalled

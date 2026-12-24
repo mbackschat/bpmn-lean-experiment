@@ -120,6 +120,6 @@ theorem taken_read (told : Read names program v (taken v s) effect c) : Read nam
 
 /-- **The unit of a signal tells at its start what the signal's work tells once it is taken.** -/
 theorem around_told {F : K5bUnit.Foot} (told : Told names program v (taken v s) effect F) : Told names program v s effect (around v F) :=
-  ⟨fun c wrote => wrote.elim .own fun wrote => taken_wrote (told.writes c wrote), fun c read => read.elim .own fun read => taken_read (told.reads c read)⟩
+  ⟨fun c wrote => wrote.elim (.own ·.owns) fun wrote => taken_wrote (told.writes c wrote), fun c read => read.elim (.own ·.owns) fun read => taken_read (told.reads c read)⟩
 
 end K5bSignalled
