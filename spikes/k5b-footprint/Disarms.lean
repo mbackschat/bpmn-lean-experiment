@@ -251,7 +251,7 @@ theorem disarm_told (formed : WellFormed ctx.program s) (issuing : s.issuing = v
     | own written keyed =>
       cases written with
       | idled => rw [issuing]; exact .own .idled
-      | attached => exact parting.hosted.elim (·.read .attached) fun ends => .unhosting ends rfl
+      | attached => exact parting.hosted.elim (·.read .attached) fun ends => .unhosting ends .attached
       | item hung => exact (parting.each _ hung).elim (fun made => .own (.item made.keyed)) fun ⟨_, takes⟩ => .held takes .item
       | itemsWhere => exact absurd trivial keyed
       | record hung => exact (parting.each _ hung).elim (fun made => .own (.record made.numbered)) fun ⟨_, takes⟩ => .held takes .record

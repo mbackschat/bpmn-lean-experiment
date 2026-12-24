@@ -686,20 +686,12 @@ theorem held_within {program : Program} {u : State} (formed : WellFormed program
     rw [Std.ExtTreeMap.contains_eq_isSome_getElem?, stored]; rfl
   rw [there, Bool.and_true]
 
-theorem withdraw_runs (raises : Raises ctx propagation) {base : ScopeOccurrenceId} (at_ : Enactable ctx (some base) s s) :
-    Runs (Enactable ctx (some base) s) (fun u => .ok (withdraw propagation ctx (some base) u, ())) (enactCells (some base) s) s := by
-  have made : ∀ u, Enactable ctx (some base) s u → ∃ reporting busyCount reachIn, withdraw propagation ctx (some base) u = { u with
+theorem dropping_runs {op : State → State} {base : ScopeOccurrenceId} (at_ : Enactable ctx (some base) s s)
+    (made : ∀ u, Enactable ctx (some base) s u → ∃ reporting busyCount reachIn, op u = { u with
       slots := { u.slots with heldMap := u.slots.heldMap.filter fun _ entry => !(u.inside base).contains entry.scope }, reporting, busyCount, reachIn
-      idled := idleReport u.idled u.issuing (((heldList u.slots.heldMap).filter fun held => (u.inside base).contains held.scope).map (·.scope)) } := fun u at_ => by
-    have dropped : propagation.dropRuns ctx base u = { u with reporting := (u.dropRuns (u.inside base)).reporting } := by
-      rw [raises.drops]
-      unfold Feature.Compensation.dropWithin
-      rw [dropRuns_eq, drop_runless at_.runless]
-    unfold withdraw
-    dsimp only
-    rw [dropped, withdrawHeld_eq_of (s := { u with reporting := (u.dropRuns (u.inside base)).reporting }) at_.formed.rangeKeyed.held]
-    exact ⟨_, _, _, rfl⟩
-  refine ⟨LocalAt.step (w := fun u : State => (withdraw propagation ctx (some base) u, ())) (fun c written keyed => written.imp id fun ⟨x, same, written⟩ => ⟨x, same, written, keyed⟩) fun s' at' agree => ⟨rfl, fun c => ?_⟩,
+      idled := idleReport u.idled u.issuing (((heldList u.slots.heldMap).filter fun held => (u.inside base).contains held.scope).map (·.scope)) }) :
+    Runs (Enactable ctx (some base) s) (fun u => .ok (op u, ())) (enactCells (some base) s) s := by
+  refine ⟨LocalAt.step (w := fun u : State => (op u, ())) (fun c written keyed => written.imp id fun ⟨x, same, written⟩ => ⟨x, same, written, keyed⟩) fun s' at' agree => ⟨rfl, fun c => ?_⟩,
     fun _ _ _ _ failed => by cases failed⟩
   have run := agree _ (.inl rfl)
   simp only [Cell.Agree, runningOf, Prod.mk.injEq] at run
@@ -757,6 +749,18 @@ theorem withdraw_runs (raises : Raises ctx propagation) {base : ScopeOccurrenceI
       rw [listed s at_, listed s' at']
     · exact .inr ⟨idleReport_other _ _ own, by simp only [Cell.Agree]; rw [issuing]; exact idleReport_other _ _ own⟩
   all_goals exact .inr ⟨rfl, rfl⟩
+
+theorem withdraw_runs (raises : Raises ctx propagation) {base : ScopeOccurrenceId} (at_ : Enactable ctx (some base) s s) :
+    Runs (Enactable ctx (some base) s) (fun u => .ok (withdraw propagation ctx (some base) u, ())) (enactCells (some base) s) s :=
+  dropping_runs at_ fun u at_ => by
+    have dropped : propagation.dropRuns ctx base u = { u with reporting := (u.dropRuns (u.inside base)).reporting } := by
+      rw [raises.drops]
+      unfold Feature.Compensation.dropWithin
+      rw [dropRuns_eq, drop_runless at_.runless]
+    unfold withdraw
+    dsimp only
+    rw [dropped, withdrawHeld_eq_of (s := { u with reporting := (u.dropRuns (u.inside base)).reporting }) at_.formed.rangeKeyed.held]
+    exact ⟨_, _, _, rfl⟩
 
 theorem batched_queue (signals : List Signal) : Batched (queue signals) := ⟨fun _ other s => queue_agree other signals s, fun _ _ run => queue_running signals run⟩
 
