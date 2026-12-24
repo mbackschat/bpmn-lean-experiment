@@ -102,12 +102,18 @@ structure Second (ctx : Ctx) (v : UnitKey) (flow : FlowId) (scope : ScopeOccurre
   quiet : t.batchSignals = []
   cutting : Cutting ctx v flow scope task t
 
+/-- Each firing it queues is of an item that stands on the task, at a boundary of its own that interrupts. -/
+def Armed (ctx : Ctx) (v : UnitKey) (flow : FlowId) (scope : ScopeOccurrenceId) (task : ElementId) (t : State) : Prop :=
+  ∀ signal ∈ t.batchSignals, ∃ item : OpenItem, signal = .fire item.id (.condition none) ∧ t.openItems[item.id]? = some item ∧ item.attachedTo = some (begunTask v flow task scope).id ∧
+    item.site = .boundary (begunTask v flow task scope).id ∧ ∃ owner found, ctx.program.boundary? item.element = some (owner, found) ∧ found.interrupting = true
+
 structure Third (ctx : Ctx) (v : UnitKey) (flow : FlowId) (scope : ScopeOccurrenceId) (source : Option FlowSource) (task : ElementId) (cut : Bool) (s t : State) : Prop where
   start : ArriveStart ctx v flow scope source s
   formed : WellFormed ctx.program t
   trail : Trail v flow scope task s t
   behaving : t.batchSignals = [] → K5bWorks.Behaving v (begunTask v flow task scope) t
   uncut : cut = false → t.batchSignals = []
+  armed : Armed ctx v flow scope task t
 
 theorem Trail.unowned (trail : Trail v flow scope task s t) (unseeded : v ≠ .ofRoot .seed) (start : ArriveStart ctx v flow scope source s) (x : ScopeOccurrenceId) : x ∉ t.owners.getD (begunTask v flow task scope).id ∅ := fun inside => by
   rw [trail.owners] at inside
@@ -188,7 +194,7 @@ theorem Second.next (wired : Wired ctx) (unseeded : v ≠ .ofRoot .seed) (second
     obtain ⟨rfl, asked⟩ := ran
     have woken := begunItems_woken second.hosting
     have untabled := second.start.untabled unseeded
-    obtain ⟨_, known⟩ := settled_kept (awaited_blind _ _ _) second.hosting.formed woken (.refl t) first
+    obtain ⟨onward, known⟩ := settled_kept (awaited_blind _ _ _) second.hosting.formed woken (.refl t) first
     have hangs : ∀ {i}, Woken (awaited ctx (begunTask v flow task scope) true none) t i → i.attachedTo = some (begunTask v flow task scope).id := fun {i} at_ => by
       have := (Bool.and_eq_true_iff.mp at_.2).1
       unfold K5bBegins.hung at this
@@ -198,12 +204,20 @@ theorem Second.next (wired : Wired ctx) (unseeded : v ≠ .ofRoot .seed) (second
       cases old : s.openItems[i.id]? with
       | none => rfl
       | some j => exact absurd mine (item_old second.start.site.rest.formed untabled old)
-    obtain ⟨trail, unwaited, quiet⟩ := second.trail.settles wired.edge second.unwaited second.quiet (fun i inside condition => new (woken i inside condition)) (fun i inside => by
+    obtain ⟨trail, unwaited, quiet, shots⟩ := second.trail.settles wired.edge second.unwaited second.quiet (fun i inside condition => new (woken i inside condition)) (fun i inside => by
       obtain ⟨old, kind, at_, rfl⟩ := known i inside
       rcases second.trail.items _ old at_.1 with there | ⟨_, own, placed, _⟩
       · rw [new at_] at there; cases there
       · exact ⟨own, placed⟩) first
-    refine ⟨second.start, formed, trail, fun quiet => trail.behaving unseeded second.start unwaited quiet, fun uncut => quiet ?_⟩
+    refine ⟨second.start, formed, trail, fun quiet => trail.behaving unseeded second.start unwaited quiet, fun uncut => quiet ?_, ?_⟩
+    rotate_left
+    · intro signal inside
+      obtain ⟨item, among, rfl⟩ := shots signal inside
+      obtain ⟨old, kind, at_, rfl⟩ := known item among
+      obtain ⟨site, owner, found, at_', cuts⟩ := second.cutting _ old at_.1 (hangs at_)
+      obtain ⟨kind', _, stands⟩ := onward.items old.id
+      rw [at_.1] at stands
+      exact ⟨{ old with kind := kind' old }, rfl, stands, (hangs at_ : old.attachedTo = _), site, owner, found, at_', cuts⟩
     cases fires with
     | nil => rfl
     | cons i rest =>
@@ -265,6 +279,34 @@ theorem fires_unabsorbed (signals : ∀ signal ∈ t.batchSignals, Fires v scope
     obtain ⟨key, rfl, _⟩ := signals sole (by rw [batch]; exact .head _)
     rfl
   · rfl
+
+theorem First.armed (wired : Wired ctx) (unseeded : v ≠ .ofRoot .seed) (plain : HostTask ctx task header payload work) (first : First ctx v flow scope source task s t) (ran : stages ctx v flow task scope header payload t = .ok u) :
+    Armed ctx v flow scope task u := by
+  unfold stages at ran
+  cases one : Registry.hooks.openBegun ctx (begunTask v flow task scope) true none t with
+  | error => rw [one] at ran; cases ran
+  | ok w =>
+    rw [one] at ran; simp only [Except.bind] at ran
+    have second := first.next wired unseeded plain one
+    cases two : Registry.hooks.evaluateBegun ctx (begunTask v flow task scope) true none [] w with
+    | error => rw [two] at ran; cases ran
+    | ok made =>
+      obtain ⟨x, cut⟩ := made
+      rw [two] at ran; simp only at ran
+      have third := second.next wired unseeded two
+      cases cut
+      · have same : u.batchSignals = x.batchSignals := by
+          simp only [Bool.false_eq_true, ite_false] at ran
+          unfold behaves at ran
+          rw [Laws.Registry.hooks_behaveActivity] at ran
+          unfold Feature.Work.behaveActivity at ran
+          simp only [plain.user, bind, Except.bind] at ran
+          split at ran
+          · cases ran
+          · cases ran; simp [Feature.Work.openWork, openItem_eq, putItem_eq]
+        intro signal inside
+        rw [same, third.uncut rfl] at inside; cases inside
+      · cases ran; exact third.armed
 
 theorem Trail.batched (trail : Trail v flow scope task s t) : Batched t.batchSignals t := ⟨rfl, trail.batch, trail.intents, trail.writes⟩
 
@@ -541,7 +583,7 @@ theorem guard_held (wired : Wired ctx) (plain : HostTask ctx task header payload
 /-- **What the unit leaves**: its own record, items and firings new, all else that stands as it was. -/
 theorem guard_leaves (wired : Wired ctx) (plain : HostTask ctx task header payload work) (typed : ctx.program.sourceType? task = some type_) (target : ctx.program.target? flow = some task)
     (unmarked : (ctx.program.element? task).any (·.jobBefore) = false) (unseeded : v ≠ .ofRoot .seed) (start : ArriveStart ctx v flow scope source s)
-    (ran : tokenUnit Registry.hooks ctx v (.flow flow scope source) s = .ok t) : ∃ w, Trail v flow scope task s w ∧ t = firesEnded v flow scope task w := by
+    (ran : tokenUnit Registry.hooks ctx v (.flow flow scope source) s = .ok t) : ∃ w, Trail v flow scope task s w ∧ t = firesEnded v flow scope task w ∧ Armed ctx v flow scope task w := by
   obtain ⟨_, same⟩ := guard_stages wired plain typed target unmarked unseeded s start
   have whole_ : lift (tokenUnit Registry.hooks ctx v (.flow flow scope source)) s = .ok (t, ()) := lift_ok.mpr ran
   rw [same] at whole_
@@ -549,7 +591,7 @@ theorem guard_leaves (wired : Wired ctx) (plain : HostTask ctx task header paylo
   | error e => simp [andThen, lift, made, Except.map, Except.mapError] at whole_
   | ok w =>
     simp only [andThen, lift, made, Except.map, Except.mapError, Except.ok.injEq, Prod.mk.injEq, and_true] at whole_
-    exact ⟨w, (first_of (type_ := type_) unseeded plain start).whole wired unseeded plain made, whole_.symm⟩
+    exact ⟨w, (first_of (type_ := type_) unseeded plain start).whole wired unseeded plain made, whole_.symm, (first_of (type_ := type_) unseeded plain start).armed wired unseeded plain made⟩
 
 /-- An effect that only opens and reads names. -/
 theorem guard_binding (formed : WellFormed ctx.program s) (untabled : Untabled v s) {y : ScopeOccurrenceId} {name : String} (stood : y ∈ s.scopeMap)

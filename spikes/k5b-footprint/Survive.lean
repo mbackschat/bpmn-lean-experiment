@@ -269,7 +269,7 @@ theorem Kind.enter_adds (wired : Wired ctx) {flow : FlowId} {scope : ScopeOccurr
 theorem Kind.guard_adds (wired : Wired ctx) {flow : FlowId} {scope : ScopeOccurrenceId} {source : Option FlowSource} {task : ElementId} {header : Header} {payload : ActivityPayload} {work : UserWork} {type_ : String} (known : (Kind.guard flow scope source task header payload work type_).Known ctx v s)
     (ran : (Kind.guard flow scope source task header payload work type_).next.run ctx v s = .ok t) : Adds (Kind.guard flow scope source task header payload work type_).own s t := by
   obtain ⟨unseeded, target, unmarked, plain, typed, start⟩ := known
-  obtain ⟨w, trail, rfl⟩ := K5bHosts.guard_leaves wired plain typed target unmarked unseeded start ran
+  obtain ⟨w, trail, rfl, _⟩ := K5bHosts.guard_leaves wired plain typed target unmarked unseeded start ran
   obtain ⟨scopes, items, records, slots, variables, tokens, quiet, running⟩ := K5bHosts.fires_ended (v := v) (flow := flow) (scope := scope) (task := task) trail.batch
   have untabled := start.untabled unseeded
   have absent := start.absent (task := task) unseeded

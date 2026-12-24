@@ -122,7 +122,7 @@ theorem stem_apart (wired : Wired ctx) (asked : K5bDue.Asked ctx.program) (whole
   | guard flow scope source task header payload work type_ =>
     obtain ⟨item, fired, rfl⟩ := stems
     obtain ⟨unseeded, target, unmarked, plain, typed, start⟩ := a
-    obtain ⟨m, trail, rfl⟩ := K5bHosts.guard_leaves wired plain typed target unmarked unseeded start ran
+    obtain ⟨m, trail, rfl, _⟩ := K5bHosts.guard_leaves wired plain typed target unmarked unseeded start ran
     have absent := start.absent (task := task) unseeded
     refine sep_idle apart.sep rfl (fun x ⟨id, acts, inside⟩ => ?_) kept fun id acts taken_ => ?_
     · cases acts
@@ -138,6 +138,73 @@ theorem stem_apart (wired : Wired ctx) (asked : K5bDue.Asked ctx.program) (whole
     rcases stems with ⟨_, _, _, rfl⟩ | ⟨_, _, _, _, _, _, _, rfl⟩ | ⟨_, _, _, _, _, _, _, rfl⟩
     all_goals exact sep_idle apart.sep rfl (fun x ⟨_, no, _⟩ => nomatch no) kept nofun
   | cancel | bare | begin | job | enter => exact stems.elim
+
+/-- An insertion's new entries are the inserted. -/
+theorem inserted_signals {signal : Signal} {unit v : UnitKey} : ∀ (l : List (Signal × Nat)) {m : TreeMap UnitKey Signal compare},
+    (l.foldl (fun queued (signal, index) => queued.insert (batchKey v (fun _ => none) index) signal) m)[unit]? = some signal → m[unit]? = some signal ∨ ∃ index, (signal, index) ∈ l
+  | [], _, found => .inl found
+  | (a, i) :: rest, m, found => by
+    rcases inserted_signals rest found with old | ⟨index, inside⟩
+    · rw [Std.ExtTreeMap.getElem?_insert] at old
+      split at old
+      · cases old; exact .inr ⟨i, .head _⟩
+      · exact .inl old
+    · exact .inr ⟨index, .tail _ inside⟩
+
+/-- What any unit journals is itself. -/
+theorem Kind.Known.journals (asked : K5bDue.Asked ctx.program) (mixed : Mixed ctx s) {k : Kind} (known : k.Known ctx v s) (ran : k.next.run ctx v s = .ok t) {key : UnitKey} (other : key ≠ v) (unseeded : key ≠ .ofRoot .seed)
+    (unrun : s.transitions.contains key = false) : t.transitions.contains key = false := by
+  have queued := known.site.queued
+  cases work : k.next with
+  | signal next => rw [work] at queued ran; exact journals_own asked mixed queued ran other unseeded unrun
+  | token flow scope source =>
+    rw [work] at queued ran
+    unfold Work.run tokenUnit at ran
+    dsimp only at ran
+    cases moved : moveToken Registry.hooks ctx v (.flow flow scope source) (s.takeToken v) with
+    | error e => rw [moved] at ran; cases ran
+    | ok a =>
+      rw [moved] at ran; cases ran
+      obtain ⟨ran, -⟩ := K5bMixed.ran_mixed asked mixed (.token queued moved)
+      exact Bool.eq_false_iff.mpr fun found => ((ran.journal key).mp (.inl found)).elim (fun old => old.elim (fun old => by rw [unrun] at old; cases old) unseeded) other
+
+/-- **Whatever a token that begins a task with boundaries queues is a firing known where it waits.** What no law of the state says is asked of the
+state it leaves: `Heard`, `Unconditional`; of the program: identifiers name one element, and no boundary's names an Activity. -/
+theorem guard_born (wired : Wired ctx) (asked : K5bDue.Asked ctx.program) (whole : Whole ctx s) {flow : FlowId} {scope : ScopeOccurrenceId} {source : Option FlowSource} {task : ElementId} {header : Header} {payload : ActivityPayload}
+    {work : UserWork} {type_ : String} (known : (Kind.guard flow scope source task header payload work type_).Known ctx v s) (ran : (Kind.guard flow scope source task header payload work type_).next.run ctx v s = .ok t)
+    (heard : Heard ctx t) (calm : Unconditional ctx t) (unique : ∀ element ∈ ctx.program.elements, ctx.program.element? element.header.id = some element)
+    (evented : ∀ id found, ctx.program.boundary? id = some found → ((ctx.program.element? id).bind (·.activity?)) = none) {i : Nat} {next : Signal} (queued : t.queuedSignals[v.signalUnit i]? = some next) :
+    ∃ item : OpenItem, next = .fire item.id (.condition none) ∧ (Kind.fire item (.condition none) (begunTask v flow task scope).id).Known ctx (v.signalUnit i) t := by
+  have wholeT := whole.next wired asked known ran
+  have rest := known.rested wired asked whole ran
+  have formed := rest.formed
+  have journal := known.journals asked whole.mixed ran (K5bStands.signalUnit_ne v i) (child_unseeded i) (childless whole.mixed known.unseeded known.site.unrun i).1
+  obtain ⟨unseeded, target, unmarked, plain, typed, start⟩ := known
+  obtain ⟨w, trail, rfl, armed⟩ := K5bHosts.guard_leaves wired plain typed target unmarked unseeded start ran
+  obtain ⟨scopes, items, records, slots, -, tokens, -⟩ := K5bHosts.fires_ended (v := v) (flow := flow) (scope := scope) (task := task) trail.batch
+  have none_ := childless whole.mixed unseeded start.site.unrun i
+  have among : next ∈ w.batchSignals := by
+    have shape : (K5bHosts.firesEnded v flow scope task w).queuedSignals = w.batchSignals.zipIdx.foldl (fun queued (signal, index) => queued.insert (batchKey v (fun _ => none) index) signal) w.queuedSignals := by
+      simp [K5bHosts.firesEnded, queueBatch_grouped_eq, Kernel.Laws.Step.journalDraft_eq]
+    rw [shape] at queued
+    rcases inserted_signals _ queued with old | ⟨index, inside⟩
+    · rw [trail.queue, none_.2.2] at old; cases old
+    · exact (List.mem_zipIdx' inside).2 ▸ List.getElem_mem _
+  obtain ⟨item, rfl, stands, hangs, at_, owner, boundary, found, interrupts⟩ := armed next among
+  have record : (K5bHosts.firesEnded v flow scope task w).occurrenceMap[(begunTask v flow task scope).id]? = some (begunTask v flow task scope) := by rw [records]; exact trail.stands
+  have standsT : (K5bHosts.firesEnded v flow scope task w).openItems[item.id]? = some item := by rw [items]; exact stands
+  have seized := seized_of formed heard calm unique (by unfold Enveloped; simp [begunTask, plain.declared, Element.envelope?]) record rfl
+  have runless : (K5bHosts.firesEnded v flow scope task w).slots.compensation.runMap = ∅ := by rw [slots, trail.slots]; exact start.runless
+  refine ⟨item, rfl, ⟨child_unseeded i, trivial, at_, hangs, ⟨owner, boundary, found, interrupts⟩, evented _ _ found⟩, ⟨⟨⟨rest, queued, journal⟩, standsT, alike_self formed runless, (hung_alone formed ⟨standsT, hangs⟩).2.2.2.2⟩, seized, fun x inside => ?_, ?_⟩⟩
+  · have owned := (formed.owners.members _ _).mp inside
+    unfold ownerIn at owned
+    rw [scopes, trail.scopes] at owned
+    obtain ⟨entry, found, named⟩ := Option.bind_eq_some_iff.mp owned
+    exact absurd named (Kernel.Proofs.Concurrency.ownerless start.site.rest.formed (start.absent (task := task) unseeded) entry (mem_scopeList.mpr ⟨_, found⟩))
+  · rw [tokens, trail.tokens, Std.ExtTreeMap.getElem?_erase]
+    split
+    · rfl
+    · exact none_.2.1
 
 /-- A unit's run gives no occurrence that stood a scope occurrence more. -/
 theorem region_steady (wired : Wired ctx) {c b : Kind} (formed : WellFormed ctx.program s) (formedT : WellFormed ctx.program t) (known : c.Known ctx w s) (ran : c.next.run ctx w s = .ok t) (record : ∀ id, b.own.acts = some id → ∃ o, s.occurrenceMap[id]? = some o)
@@ -242,5 +309,117 @@ theorem turns_meet (wired : Wired ctx) (asked : K5bDue.Asked ctx.program) {P Q :
         have two : job'.2.next.run ctx job'.1 a = .ok m := work_iff.mp ran'
         obtain ⟨u, one, two⟩ := kinds_meet wired asked at_.whole at_.left.2.1 at_.right.2.1 apart.sep apart.unrelated one two
         exact ⟨u, work_iff.mpr one, work_iff.mpr two⟩
+
+/-! ## A real stretch from its token on -/
+
+theorem kin_signal (i : Nat) : Kin v (v.signalUnit i) := ⟨i, .inr rfl⟩
+
+theorem Apart.unkin {a b : Job} (apart : Apart s a b) : ¬ Kin a.1 b.1 := fun ⟨i, kin⟩ => kin.elim (apart.unrelated.2 i).2.2.1 (apart.unrelated.2 i).2.2.2
+
+theorem Child.kin {a b : Job} (child : Child ctx s a b) : Kin a.1 b.1 := by
+  obtain ⟨_, _, _, _, _, _, _, _, _, _, rfl | rfl⟩ := child
+  · exact kin_signal 0
+  · exact kin_signal 1
+
+theorem Child.stems {a b : Job} (child : Child ctx s a b) : Stems a.1 a.2 b.2 := by
+  obtain ⟨item, fired, host, k, o, bear, flows, type_, same, heir, which⟩ := child
+  rw [same]
+  rcases which with rfl | rfl
+  · exact heir.cancels.elim (fun ⟨x, same, _⟩ => .inl ⟨x, o, same⟩) fun ⟨same, _⟩ => .inr (.inl ⟨o, same⟩)
+  · exact .inr (.inr ⟨bear, flows, type_, rfl, heir.named⟩)
+
+/-- What waits as a stretch of firings and what they owe is known turn by turn. -/
+theorem Row.turns (wired : Wired ctx) (asked : K5bDue.Asked ctx.program) {jobs : List Job} {P : Job → Prop} {s : State} (whole : Whole ctx s) (row : Row ctx s jobs) (pending : ∀ b ∈ jobs, P b → b.2.Known ctx b.1 s)
+    (owed : ∀ b ∈ jobs, P b ∨ ∃ a ∈ jobs, Child ctx s a b) : Turns ctx P jobs s := by
+  induction jobs generalizing P s with
+  | nil => trivial
+  | cons c rest again =>
+    have first := row.head
+    have headed : P c := (owed c (.head _)).resolve_right fun ⟨a, inside, child⟩ => by
+      clear again
+      rcases List.mem_cons.mp inside with rfl | later
+      · exact child.childless child
+      · exact ((List.pairwise_cons.mp row.apart).1 a later).elim child.unapart fun no => child.childless no
+    refine ⟨headed, first, fun u ran => ?_⟩
+    have wholeU := whole.next wired asked first ran
+    have waiting : Waiting ctx (c :: rest) [] s := ⟨whole, row, ⟨fun _ no => absurd no List.not_mem_nil, .nil⟩, fun _ _ _ no => absurd no List.not_mem_nil⟩
+    have next := (waiting.next wired asked ran).left
+    have after := (List.pairwise_cons.mp row.apart).1
+    have known : ∀ b ∈ rest, P b ∨ Kin c.1 b.1 → b.2.Known ctx b.1 u := fun b inside which => by
+      rcases after b inside with apart | child
+      · have p := which.resolve_right apart.unkin
+        exact ((pending b (.tail _ inside) p).survives wired asked whole.mixed whole.called whole.bound first apart.symm.sep apart.symm.unrelated ran).1
+      · exact child.born wired asked whole first ran
+    refine ⟨fun b inside kin => ?_, known, again wholeU next known fun b inside => ?_⟩
+    · exact ((after b inside).resolve_left fun apart => apart.unkin kin).stems
+    · rcases owed b (.tail _ inside) with p | ⟨a, listed, child⟩
+      · exact .inl (.inl p)
+      · rcases List.mem_cons.mp listed with rfl | later
+        · exact .inl (.inr child.kin)
+        · rcases after a later with apart | no
+          · exact .inr ⟨a, later, child.survives wired asked whole (row.parent listed child) first apart.symm ran⟩
+          · exact (no.childless child).elim
+
+/-- A token that begins a task whose boundary's Condition holds already: its unit, the firing, the task's cancellation and the boundary's completion. -/
+def opening (v : UnitKey) (token : Kind) (i : Nat) (item : OpenItem) (fired : Fired) (host : OccurrenceId) (k : Kind) (o b : Occurrence) (flows : List FlowId) (type_ : String) : List Job :=
+  (v, token) :: units (v.signalUnit i) item fired host k o b flows type_
+
+theorem opening_turns (wired : Wired ctx) (asked : K5bDue.Asked ctx.program) (whole : Whole ctx s) {flow : FlowId} {scope : ScopeOccurrenceId} {source : Option FlowSource} {task : ElementId} {header : Header} {payload : ActivityPayload} {work : UserWork} {name : String}
+    {i : Nat} {item : OpenItem} {fired : Fired} {k : Kind} {o b : Occurrence} {flows : List FlowId} {type_ : String} (known : (Kind.guard flow scope source task header payload work name).Known ctx v s)
+    (brood : ∀ t, (Kind.guard flow scope source task header payload work name).next.run ctx v s = .ok t → Brood ctx (v.signalUnit i) item fired (begunTask v flow task scope).id k o b flows type_ t) :
+    Turns ctx (·.1 = v) (opening v (.guard flow scope source task header payload work name) i item fired (begunTask v flow task scope).id k o b flows type_) s := by
+  refine ⟨rfl, known, fun u ran => ?_⟩
+  have owes := brood u ran
+  have wholeU := whole.next wired asked known ran
+  have row := owes.row wholeU.mixed.placed.1
+  have grand : ∀ {j}, ¬ Kin v ((v.signalUnit i).signalUnit j) := fun {j} ⟨n, kin⟩ => kin.elim (UnitKey.signalUnit_ne_tokenUnit _ _ _ _) fun same => K5bStands.signalUnit_ne v i (UnitKey.signalUnit_inj.mp same).1
+  have old : ∀ {j}, (v.signalUnit i).signalUnit j ≠ v := fun {j} same => by
+    have hung := known.waits whole.mixed
+    exact absurd (hung (v.signalUnit i) _ same.symm) fun ran => ran.elim (fun ran => by rw [(childless whole.mixed known.unseeded known.site.unrun i).1] at ran; cases ran) (child_unseeded i)
+  have only : ∀ b' ∈ units (v.signalUnit i) item fired (begunTask v flow task scope).id k o b flows type_, b'.1 = v ∨ Kin v b'.1 → b' = (v.signalUnit i, .fire item fired (begunTask v flow task scope).id) := fun b' inside which => by
+    simp only [units, List.mem_cons, List.not_mem_nil, or_false] at inside
+    rcases inside with rfl | rfl | rfl
+    · rfl
+    · exact (which.elim old grand).elim
+    · exact (which.elim old grand).elim
+  refine ⟨fun b' inside kin => ?_, fun b' inside which => ?_, Row.turns wired asked wholeU row (fun b' inside which => ?_) (fun b' inside => ?_)⟩
+  · rw [only b' inside (.inr kin)]; exact ⟨item, fired, rfl⟩
+  · rw [only b' inside which]; exact owes.known
+  · rw [only b' inside which]; exact owes.known
+  · rcases row.status b' inside with _ | owed
+    · simp only [units, List.mem_cons, List.not_mem_nil, or_false] at inside
+      rcases inside with rfl | rfl | rfl
+      · exact .inl (.inr (kin_signal i))
+      · exact .inr ⟨_, .head _, ⟨_, _, _, _, _, _, _, _, rfl, owes.heir, .inl rfl⟩⟩
+      · exact .inr ⟨_, .head _, ⟨_, _, _, _, _, _, _, _, rfl, owes.heir, .inr rfl⟩⟩
+    · exact .inr owed
+
+/-- **Two real openings exchange whole.** Each token begins a task on whose boundary a Condition holds already, and its stretch goes on with that firing,
+the task's cancellation and the boundary's completion. Where both tokens wait, nothing is asked but that they are known and no batch of one queued the other. -/
+theorem openings_meet (wired : Wired ctx) (asked : K5bDue.Asked ctx.program) (whole : Whole ctx s) {flow flow' : FlowId} {scope scope' : ScopeOccurrenceId} {source source' : Option FlowSource} {task task' : ElementId} {header header' : Header}
+    {payload payload' : ActivityPayload} {work work' : UserWork} {name name' : String} {i i' : Nat} {item item' : OpenItem} {fired fired' : Fired} {k k' : Kind} {o o' b b' : Occurrence} {flows flows' : List FlowId} {type_ type_' : String}
+    (known : (Kind.guard flow scope source task header payload work name).Known ctx v s) (known' : (Kind.guard flow' scope' source' task' header' payload' work' name').Known ctx w s) (unrelated : Unrelated v w)
+    (brood : ∀ t, (Kind.guard flow scope source task header payload work name).next.run ctx v s = .ok t → Brood ctx (v.signalUnit i) item fired (begunTask v flow task scope).id k o b flows type_ t)
+    (brood' : ∀ t, (Kind.guard flow' scope' source' task' header' payload' work' name').next.run ctx w s = .ok t → Brood ctx (w.signalUnit i') item' fired' (begunTask w flow' task' scope').id k' o' b' flows' type_' t) {m : State}
+    (first : K5bExchange.Path (works ctx) s ((opening v (.guard flow scope source task header payload work name) i item fired (begunTask v flow task scope).id k o b flows type_).map Job.act) t)
+    (second : K5bExchange.Path (works ctx) t ((opening w (.guard flow' scope' source' task' header' payload' work' name') i' item' fired' (begunTask w flow' task' scope').id k' o' b' flows' type_').map Job.act) m) :
+    ∃ n, K5bExchange.Path (works ctx) s ((opening w (.guard flow' scope' source' task' header' payload' work' name') i' item' fired' (begunTask w flow' task' scope').id k' o' b' flows' type_').map Job.act) n ∧
+      K5bExchange.Path (works ctx) n ((opening v (.guard flow scope source task header payload work name) i item fired (begunTask v flow task scope).id k o b flows type_).map Job.act) m := by
+  have only : ∀ {v : UnitKey} {token : Kind} {i : Nat} {item : OpenItem} {fired : Fired} {host : OccurrenceId} {k : Kind} {o b : Occurrence} {flows : List FlowId} {type_ : String}, token.Known ctx v s →
+      ∀ a ∈ opening v token i item fired host k o b flows type_, a.1 = v → a = (v, token) := fun {v token i _ _ _ _ _ _ _ _} known a inside same => by
+    have hung := known.waits whole.mixed
+    have parent : ∀ {p : UnitKey} {j}, s.transitions.contains p = false → p ≠ .ofRoot .seed → p.signalUnit j ≠ v := fun {p j} unrun unseeded same => (hung p _ same.symm).elim (fun ran => by rw [unrun] at ran; cases ran) unseeded
+    have child := childless whole.mixed known.unseeded known.site.unrun i
+    simp only [opening, units, List.mem_cons, List.not_mem_nil, or_false] at inside
+    rcases inside with rfl | rfl | rfl | rfl
+    · rfl
+    · exact (parent known.site.unrun known.unseeded same).elim
+    · exact (parent child.1 (child_unseeded i) same).elim
+    · exact (parent child.1 (child_unseeded i) same).elim
+  refine turns_meet wired asked ⟨whole, opening_turns wired asked whole known brood, opening_turns wired asked whole known' brood', fun a inside same => ?_, fun a inside same => ?_, fun a inA same c inC same' => ?_⟩ first second
+  · rw [only known a inside same]; exact known
+  · rw [only known' a inside same]; exact known'
+  · rw [only known a inA same, only known' c inC same']
+    exact ⟨Sep.mk (fun _ no => nomatch no) (fun _ inside => by obtain ⟨_, no, _⟩ := inside; cases no) (fun _ inside => by obtain ⟨_, no, _⟩ := inside; cases no), unrelated⟩
 
 end K5bGeneral

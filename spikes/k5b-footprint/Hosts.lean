@@ -106,6 +106,7 @@ structure Trail (v : UnitKey) (flow : FlowId) (scope : ScopeOccurrenceId) (task 
   variables : t.variables = s.variables
   slots : t.slots = s.slots
   tokens : t.queuedTokens = s.queuedTokens.erase v
+  queue : t.queuedSignals = s.queuedSignals
   signals : ∀ signal ∈ t.batchSignals, Fires v scope signal
   batch : t.batchTokens = []
   intents : t.batchIntents = []
@@ -134,7 +135,7 @@ theorem trail_begins (unseeded : v ≠ .ofRoot .seed) (start : ArriveStart ctx v
   obtain ⟨records, tokens, batch, _⟩ := opened_shape (flow := flow) (type_ := type_) absent
   have none_ := fun (key : ItemKey) i (at_ : t.openItems[key]? = some i) => unwaited start.site.rest.formed absent i (mem_itemList.mpr ⟨key, (show t.openItems = s.openItems from items) ▸ at_⟩)
   have keyed := fun (key : ItemKey) i (at_ : t.openItems[key]? = some i) => start.site.rest.formed.distinct.items _ _ ((show t.openItems = s.openItems from items) ▸ at_)
-  refine ⟨{ issuing, scopes, owners, variables, slots, tokens, signals := fun signal inside => ?_, batch := batch.trans run.2.2.1, intents := intents.trans run.2.2.2.2.1, writes := writes.trans run.2.2.2.2.2.1,
+  refine ⟨{ queue := by simp [t, openedTask, beginOccurrence_eq, takeToken_eq], issuing, scopes, owners, variables, slots, tokens, signals := fun signal inside => ?_, batch := batch.trans run.2.2.1, intents := intents.trans run.2.2.2.2.1, writes := writes.trans run.2.2.2.2.2.1,
             cancelled := cancelled.trans (by rw [run.2.2.2.2.2.2]), offered := ?_, stands := found, records := fun id o at_ => ?_, items := fun key i at_ => .inl (items ▸ at_), kept := fun key i at_ => items ▸ at_,
             compact := openedTask_compact start.site.rest.compact v flow task scope type_ }, fun key i at_ => ?_, signals.trans run.2.2.2.1, fun key i at_ => (none_ key i at_).2⟩
   · rw [show t.batchSignals = [] from signals.trans run.2.2.2.1] at inside; cases inside
@@ -216,7 +217,7 @@ theorem Trail.rekind (trail : Trail v flow scope task s t) (unwaited : Unwaited 
       exact ⟨i', same ▸ at_, rfl, fun no => absurd same.symm no⟩
     · exact ⟨i, found, rfl, fun _ => rfl⟩
   have compact : Compact (t.rekindItem id kind) := by have at_ := trail.compact; rw [rekindItem_eq]; compacts at_
-  refine ⟨{ trail with compact, issuing := ?_, scopes := ?_, owners := ?_, variables := ?_, slots := ?_, tokens := ?_, signals := ?_, batch := ?_, intents := ?_, writes := ?_, cancelled := ?_, offered := ?_, stands := ?_, records := ?_, items := fun key i found => ?_, kept := fun key i found => ?_ }, fun key i found => ?_, ?_⟩
+  refine ⟨{ trail with compact, queue := by simpa [rekindItem_eq] using trail.queue, issuing := ?_, scopes := ?_, owners := ?_, variables := ?_, slots := ?_, tokens := ?_, signals := ?_, batch := ?_, intents := ?_, writes := ?_, cancelled := ?_, offered := ?_, stands := ?_, records := ?_, items := fun key i found => ?_, kept := fun key i found => ?_ }, fun key i found => ?_, ?_⟩
   rotate_right 4
   · obtain ⟨i', at_, hung, same⟩ := back key i found
     rcases trail.items key i' at_ with old | ⟨one, two, three, four⟩
@@ -268,7 +269,7 @@ theorem Trail.chains (edge : ctx.program.options.conditionalRetrigger = .edge) :
 /-- **The evaluation queues the firings of what it found true**, and adds nothing else. -/
 theorem Trail.settles (edge : ctx.program.options.conditionalRetrigger = .edge) {sel : State → List OpenItem} {fires : List OpenItem} (trail : Trail v flow scope task s t) (unwaited : Unwaited v flow scope task t) (quiet : t.batchSignals = [])
     (new : ∀ item ∈ sel t, (itemCondition? ctx item).isSome = true → s.openItems[item.id]? = none) (own : ∀ item ∈ fires, Of v item.id.occurrence.ordinal ∧ item.id.occurrence.scope = scope) (ran : K5bOwn.settled ctx sel t = .ok (u, fires)) :
-    Trail v flow scope task s u ∧ Unwaited v flow scope task u ∧ (fires = [] → u.batchSignals = []) := by
+    Trail v flow scope task s u ∧ Unwaited v flow scope task u ∧ (fires = [] → u.batchSignals = []) ∧ ∀ signal ∈ u.batchSignals, ∃ item ∈ fires, signal = .fire item.id (.condition none) := by
   unfold K5bOwn.settled andThen at ran
   cases first : evaluated ctx sel t with
   | error => simp only [first] at ran; cases ran
@@ -284,7 +285,9 @@ theorem Trail.settles (edge : ctx.program.options.conditionalRetrigger = .edge) 
       obtain ⟨rfl, rfl⟩ := ran
       rw [fireAll_eq]
       have batch : w.batchSignals = [] := same.trans quiet
-      refine ⟨{ trail' with signals := fun signal inside => ?_, compact := ?_ }, unwaited', fun none_ => by simp [State.recordDropped, batch, none_]⟩
+      refine ⟨{ trail' with signals := fun signal inside => ?_, compact := ?_ }, unwaited', fun none_ => by simp [State.recordDropped, batch, none_], fun signal inside => by
+        simp only [State.recordDropped, batch, List.nil_append] at inside
+        obtain ⟨item, among, rfl⟩ := List.mem_map.mp inside; exact ⟨item, among, rfl⟩⟩
       · simp only [State.recordDropped, batch, List.nil_append] at inside
         obtain ⟨item, among, rfl⟩ := List.mem_map.mp inside
         exact ⟨item.id, rfl, (own item among).1, (own item among).2⟩
@@ -295,7 +298,7 @@ theorem Trail.waits (trail : Trail v flow scope task s t) (at_ : Opening v t) (o
     Trail v flow scope task s (t.openItem kind (begunTask v flow task scope)) := by
   have compact := openItem_compact trail.compact kind (begunTask v flow task scope)
   have issuing := trail.issuing
-  refine { trail with compact, issuing := ?_, scopes := ?_, owners := ?_, variables := ?_, slots := ?_, tokens := ?_, signals := ?_, batch := ?_, intents := ?_, writes := ?_, cancelled := ?_, offered := ?_, stands := ?_, records := ?_, items := fun key i found => ?_, kept := fun key i found => ?_ }
+  refine { trail with compact, queue := by simpa [openItem_eq, putItem_eq] using trail.queue, issuing := ?_, scopes := ?_, owners := ?_, variables := ?_, slots := ?_, tokens := ?_, signals := ?_, batch := ?_, intents := ?_, writes := ?_, cancelled := ?_, offered := ?_, stands := ?_, records := ?_, items := fun key i found => ?_, kept := fun key i found => ?_ }
   rotate_right 2
   · simp only [openItem_eq, putItem_eq] at found
     rw [Std.ExtTreeMap.getElem?_insert] at found
