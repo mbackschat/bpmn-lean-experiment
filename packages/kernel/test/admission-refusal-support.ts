@@ -305,6 +305,13 @@ export function endAfter(program: Json, id: string): Json {
 }
 
 /**
+ * `shape` with a task in its Scope `id` that the Scope's entry begins: a Scope without a start Event or a child to begin
+ * is refused (`scope.implicitStart`).
+ */
+export const beginning = (shape: (program: Json) => Json, id = "T") => (program: Json): Json =>
+  append(shape(program), activity(`${id}Task`, "manual", { incoming: [], outgoing: [] }, id));
+
+/**
  * `T` becomes an Exclusive Gateway choosing among `candidates` with the default `fd`, a second flow to `E`: a sole
  * conditioned candidate without a default is refused (`gateway.exclusive.singleConditionWithoutDefault`).
  */

@@ -95,8 +95,7 @@ theorem membership_nodup {program : Program} (admitted : membership program = no
   split at admitted
   · rename_i holds
     simp only [Bool.and_eq_true, List.all_eq_true] at holds
-    exact (Laws.IL.eraseDups_sublist process.children).eq_of_length (beq_iff_eq.mp (holds.1.1.2 process listed).1) ▸
-      Laws.IL.eraseDups_nodup process.children
+    exact List.nodup_iff_count_of_mem.mpr fun child inside => beq_iff_eq.mp ((holds.1.1.2 process listed).1 child inside)
   · cases admitted
 
 /-- On an admitted program the first called process listing an identifier one of them lists is that one: no two list

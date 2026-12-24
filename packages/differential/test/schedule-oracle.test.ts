@@ -8,8 +8,8 @@
  * instance waits, the work after an Inclusive join, a value-blind equality or opening), and two refusals the narrowed entries "work
  * after a join" and "held body release" must not explain; one row pins the failures the order still chooses between; a seeded row shows
  * the gate fails F7, the loop-item under-refusal of the uncorrected A5 design; and a fixed seed's generated shapes must
- * hold no admitted race, those that end a compensating Event Sub-Process beside its handlers and those that open a
- * Conditional subscription beside a write of the name it reads included, nor must the joins
+ * hold no admitted race, those that end a compensating Event Sub-Process beside its handlers, those that open a
+ * Conditional subscription beside a write of the name it reads and those with a standing job included, nor must the joins
  * of one round commit two results when the order they fire in is drawn (DC16).
  * The hosted job (`schedule-oracle.hosted-test.ts`) rotates seeds and runs the scenario corpus.
  */
@@ -18,19 +18,19 @@ import { test, type TestContext } from "node:test";
 
 import {
   activity, base, boundary, callWork, catchEvent, definitionRef, duration, end, eventSubProcess, flow, gateway, literalValue, loop, mapping, model, scope, signal,
-  signalThrow, start,
+  signalThrow, start, terminateThrow,
   text as literalText, throwing, userWork, variable, wired, withOptions, writer,
 } from "../../kernel/test/admission-refusal-support.ts";
 import {
-  bodyBesideWriters, boundariesInLine, boundaryOfHeld, conditionalsInLine, disjointConditions, heldBeforeConditional, hostsBesideWriter, loopItemRedeclared, openedBesideWriter,
-  whenPresent,
+  bodyBesideWriters, boundariesInLine, boundaryOfHeld, completedBesideRemoval, conditionalsInLine, disjointConditions, heldBeforeConditional, hostsBesideWriter, loopItemRedeclared, openedBesideWriter,
+  unevaluatedHandler, whenPresent,
 } from "../../kernel/test/a5-pairing-witnesses.ts";
 import { arrivalBesideRound, jobReachesJoin, writeBesideCondition } from "../../kernel/test/join-round-witnesses.ts";
 import type { Program } from "@bpmn-lean/kernel";
 import { FailureTag, HaltTag } from "../../kernel/test/lean-paired.ts";
 import { Action, admissionOf, checkedCodes, classify, type Classified } from "./schedule-oracle-gate.ts";
-import { checkModel, declaringAll, everyOrder, outcomeUnder, programOf, RaceTier, type Bounds, type ModelVerdict, type Stimulus } from "./schedule-oracle.ts";
-import { openedBounds, openedShapes, roundShapes, shapes, undoneShapes, type Shape } from "./schedule-oracle-shapes.ts";
+import { checkModel, commandsFor, declaringAll, everyOrder, outcomeUnder, programOf, RaceTier, type Bounds, type ModelVerdict, type Stimulus, vocabularyOf } from "./schedule-oracle.ts";
+import { openedBounds, openedShapes, roundShapes, shapes, standingShapes, undoneShapes, type Shape } from "./schedule-oracle-shapes.ts";
 
 type Json = Record<string, unknown>;
 type Model = (program: Json) => Json;
@@ -70,6 +70,24 @@ for (const [name, control, twin, twinAction] of pairs) {
     assert.equal(refused.code, "flow.concurrentWrite");
   });
 }
+
+test("schedule oracle: a root start standing as its job leaves a Conditional handler unevaluated, which any write fires, so admission refuses it", () => {
+  const bounds: Bounds = { depth: 1, cap: 5040, total: 50_000 };
+  const began = judged(declared(unevaluatedHandler(false)), bounds);
+  assert.equal(began.code, null);
+  assert.equal(began.verdict.tier, RaceTier.None, began.verdict.racing ?? "");
+  const stands = declared(unevaluatedHandler(true));
+  const { code, verdict, classified } = judged(stands, bounds);
+  assert.equal(code, "flow.concurrentInterference");
+  assert.equal(verdict.tier, RaceTier.Data);
+  assert.equal(classified.action, Action.Agree);
+  // The search reaches states past a standing job, which only the job's own run leaves.
+  const program = programOf(stands);
+  const opened = outcomeUnder(program, [{ kind: "start", instanceId: "I", variables: [] }], () => 0);
+  assert.ok(opened.ok);
+  assert.deepEqual(commandsFor(program, stands, vocabularyOf(stands), opened.value, 1).map(([command]) => command).filter((command) => command.kind === "timerFire")
+    .map((command) => (command.occurrence as Json).elementId), ["S"]);
+});
 
 /**
  * A write that can only make a condition true fires it whether the boundary opens before the write or after, but under
@@ -138,6 +156,16 @@ test("schedule oracle: a handler held twice and released by one write: admission
   assert.equal(refused.verdict.tier, RaceTier.Journal);
   assert.equal(refused.classified.action, Action.Agree);
   assert.match(refused.verdict.racing ?? "", /broadcast\(KS\) ; broadcast\(KS\)/);
+});
+
+test("schedule oracle: a Sub-Process one broadcast completes beside a Terminate End: admission refuses it and its output races", () => {
+  const admitted = judged(declared(completedBesideRemoval("none")), fixedBounds);
+  assert.equal(admitted.code, null);
+  assert.equal(admitted.verdict.tier, RaceTier.None, admitted.verdict.racing ?? "");
+  const refused = judged(declared(completedBesideRemoval(terminateThrow)), fixedBounds);
+  assert.equal(refused.verdict.tier, RaceTier.Data);
+  assert.equal(refused.code, "flow.concurrentInterference");
+  assert.equal(refused.classified.action, Action.Agree);
 });
 
 /**
@@ -493,6 +521,18 @@ const openedCount = 16;
 
 test(`schedule oracle: ${String(openedCount)} shapes of seed ${String(openedSeed)} that open a Conditional beside a write hold no admitted race`, (t) => {
   holdNoAdmittedRace(t, openedShapes(openedSeed, openedCount), openedCount / 2, ["flow.concurrentWrite"], openedBounds);
+});
+
+/**
+ * The fast lane's shapes with a standing job: a fixed seed, so a failure replays, and one that draws a root start standing
+ * as its job over an unevaluated Conditional handler, a race admission let through until it refused the pair (3 of 12 seeds
+ * draw it, 2026-12-23).
+ */
+const standingSeed = 2;
+const standingCount = 40;
+
+test(`schedule oracle: ${String(standingCount)} shapes of seed ${String(standingSeed)} with a standing job hold no admitted race`, (t) => {
+  holdNoAdmittedRace(t, standingShapes(standingSeed, standingCount), standingCount / 2, checkedCodes, openedBounds);
 });
 
 /** The joins `J…` of the longest run of firings with no other unit between them, in the order they fired. */

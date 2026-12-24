@@ -1,12 +1,12 @@
 /**
  * The witnesses of admission's wake pairing (`pendingApart`): the A5 review's pairs, issue #211's and audit B1's, and of a
- * Conditional subscription opened beside a write, shared by the refusal tables (`admission-refusals-flow-fan-out.test.ts`,
+ * Conditional subscription opened beside a write or left unevaluated behind a job, and of a completion beside a removal, shared by the refusal tables (`admission-refusals-flow-fan-out.test.ts`,
  * `admission-refusals-flow-conditional-races.test.ts`) and the schedule oracle
  * (`packages/differential/test/schedule-oracle.test.ts`), which runs each under every order of its closures: a control
  * admission must admit and the oracle finds no race in, and a twin admission must refuse.
  */
 import {
-  activity, boundary, catchEvent, end, flow, gateway, loop, mapping, model, scope, start, userWork, variable, writer,
+  activity, boundary, catchEvent, end, eventSubProcess, flow, gateway, literalValue, loop, mapping, model, scope, signal, signalThrow, start, userWork, variable, withEventEnvelope, writer,
 } from "./admission-refusal-support.ts";
 import type { Json } from "./admission-refusal-support.ts";
 
@@ -164,3 +164,33 @@ export const hostsBesideWriter = (name: string) => {
   [flow("f", "S", "P"), flow("pw", "P", "W"), flow("w", "W", "E"), flow("p1", "P", "U1"), flow("p2", "P", "U2"), flow("u1", "U1", "E"),
     flow("u2", "U2", "E"), flow("b1", "B1", "V"), flow("b2", "B2", "V"), flow("v", "V", "E"), ...inner]);
 };
+
+/**
+ * The root's non-interrupting Conditional Event Sub-Process `K` on `flag` writes `outcome`; its Signal Event Sub-Process
+ * `G` writes `other`, which `K` does not read, then `outcome`. While the start `S` stands as its job when `stands`, `K`
+ * is open and unevaluated, so with `flag` set at the start the write of `other` fires it beside the write of `outcome`.
+ */
+export const unevaluatedHandler = (stands: boolean) => {
+  const [watching, watchingInner] = writer("KW", "outcome", "watched", "K");
+  const [other, otherInner] = writer("GO", "other", "x", "G");
+  const [outcome, outcomeInner] = writer("GW", "outcome", "signalled", "G");
+  return model([withEventEnvelope(start("S"), { asyncBefore: stands }), activity("U", userWork()), end("E"),
+    scope("K", eventSubProcess(whenPresent("flag"), false)), start("KS", whenPresent("flag"), [], "K"), ...watching, end("KE", "none", "K"),
+    scope("G", eventSubProcess(signal(), false)), start("GS", signal(), [], "G"), ...other, ...outcome, end("GE", "none", "G")],
+  [flow("f1", "S", "U"), flow("u", "U", "E"), flow("ks", "KS", "KW"), flow("kw", "KW", "KE"), flow("gs", "GS", "GO"),
+    flow("go", "GO", "GW"), flow("gw", "GW", "GE"), ...watchingInner, ...otherInner, ...outcomeInner]);
+};
+
+/**
+ * A root fork into the Signal End `T` behind the User Task `V`, the Signal catch `C`, which leads to the End `X` throwing
+ * `record`, and the Sub-Process `Q`, `U -> K`, whose output writes `outcome` and whose last element is a Signal catch:
+ * nothing follows it, or an End when `ended`. `T` resumes both catches, and without the End `Q` completes with nothing
+ * begun in it since, beside what `X` removes.
+ */
+export const completedBesideRemoval = (record: Json | string, ended = false) => (program: Json): Json =>
+  model([start("S"), gateway("F", "parallel"), activity("V", userWork()), end("T", signalThrow), catchEvent("C", signal()), end("X", record),
+    scope("Q", "embedded", {}, { outputs: [mapping("outcome", literalValue({ kind: "string", value: "v" }))] }),
+    activity("U", userWork(), {}, "Q"), catchEvent("K", signal(), [], "Q"),
+    ...(ended ? [start("QS", null, [], "Q"), end("KE", "none", "Q")] : [])],
+  [flow("s", "S", "F"), flow("fv", "F", "V"), flow("fc", "F", "C"), flow("fq", "F", "Q"), flow("v", "V", "T"), flow("c", "C", "X"),
+    flow("u", "U", "K"), ...(ended ? [flow("qs", "QS", "U"), flow("k", "K", "KE")] : [])])(program);

@@ -6,7 +6,7 @@
  * only with the Error catch variables (PC-ESCALATION-01, CIB-EXT-0028).
  */
 import {
-  activity, append, boundary, callWork, definitionRef, end, endAfter, escalationTrigger, eventSubProcess, withEventSubProcessStart, flow, receiveWork, refusalTests, scope,
+  activity, append, beginning, boundary, callWork, definitionRef, end, endAfter, escalationTrigger, eventSubProcess, withEventSubProcessStart, flow, receiveWork, refusalTests, scope,
   serviceWork, start, task, text, userWork, withFlows, withOptions,
 } from "./admission-refusal-support.ts";
 import type { Json } from "./admission-refusal-support.ts";
@@ -53,7 +53,7 @@ const handlers = (first: [Json, boolean], second: [Json, boolean], parent: strin
   const profiled = withOptions(program, { abnormalScopeEnd: "completesNormally", interruptedScopeEnd: "completed" });
   const [h1, h2] = [scope("H1", eventSubProcess(...first), {}, {}, parent), scope("H2", eventSubProcess(...second), {}, {}, parent)];
   return withEventSubProcessStart(parent === null ? append(task(h1)(profiled), h2)
-    : append(task(scope("T", "embedded"))(profiled), h1, h2), "H1", "H2");
+    : append(beginning(task(scope("T", "embedded")))(profiled), h1, h2), "H1", "H2");
 };
 
 /** `shape` under CIB's deployment errors, which refuse the forms CIB refuses deploying (CIB-LIM-0080). */

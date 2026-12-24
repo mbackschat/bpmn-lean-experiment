@@ -340,10 +340,28 @@ function entered(visit: Visit): ElementId | null {
 }
 
 /**
+ * The element a removal takes from a visit: one it begins, or the Activity or Scope it completes, which stood until then
+ * and which a Scope's idle check may complete with nothing begun in it since; `null` for any other visit.
+ */
+function exposes(visit: Visit): ElementId | null {
+  switch (visit.tag) {
+    case VisitTag.Enters:
+      return elementHeader(visit.element).id;
+    case VisitTag.Completes:
+      return elementEnvelope(visit.element) === null ? null : elementHeader(visit.element).id;
+    case VisitTag.Fires:
+    case VisitTag.Passes:
+    case VisitTag.Released:
+      return null;
+  }
+  return assertNever(visit);
+}
+
+/**
  * The closure walk from `begun`, its answer checked (`walkChecked`): a closure whose `checked` is false is one the search
  * may have cut short, which admission's order checks refuse. Its `withdraws` add the instances an Error ends that no chain
- * of the finished entries surely catches (`escaped`); its `exposed` are the elements its checked answer begins outside
- * every called instance a Call of the walk started (`Kernel.Laws.Flow.Shared`), its `uses` what the elements it ran and
+ * of the finished entries surely catches (`escaped`); its `exposed` are the elements its checked answer begins or
+ * completes outside every called instance a Call of the walk started (`Kernel.Laws.Flow.Exposes`), its `uses` what the elements it ran and
  * the names it wrote act on (`usesOf`).
  */
 export function checkedWalk(reading: Reading, program: Program, walk: Walk, begun: readonly Visit[]): Closure {
@@ -359,7 +377,7 @@ export function checkedWalk(reading: Reading, program: Program, walk: Walk, begu
     checked: walkChecked(reading, program, walk, begun, found),
     uses: usesOf(reading, program, found.completed, found.footprint.writes),
     exposed: found.taken.flatMap(([visit, top]) => {
-      const id = top === null ? entered(visit) : null;
+      const id = top === null ? exposes(visit) : null;
       return id === null ? [] : [id];
     }),
   };

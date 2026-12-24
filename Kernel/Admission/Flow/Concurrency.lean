@@ -77,7 +77,7 @@ def startedBy (taken : List ElementId) (unit : Closure) : Closure :=
       if use.tag != .compensates && taken.contains use.id then { use with takes := false } else use }
 
 /-- Whether `own` acts on work of `other` or on a thing both act on, so their order decides what is left: it removes a
-region holding an element `other` begins outside the called instances its own Calls start (`exposed`) or a standing thing
+region holding an element `other` begins or completes outside the called instances its own Calls start (`exposed`) or a standing thing
 `other` uses, or ends a compensation handler that may hold one (`handlersEnded`), or uses a standing thing `other` opens,
 ends or takes (`contends`). A removal that ends a Conditional subscription against `other`'s write is a race, not this
 (`closureWalk`). -/

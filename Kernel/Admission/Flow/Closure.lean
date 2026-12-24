@@ -119,7 +119,7 @@ reached (walked through, stopped at or fired), and the names written into scope 
 may do to other work in the instance (`interferes`): the elements it begins and completes, the regions it may remove,
 the standing things it may act on (`uses`, `usesOf`), and the resumptions of the Signal subscriptions it leaves open
 (`wakes`). `taken` are the visits the walk took, each with the called instance it lies in (`Taken`), `entries` the Calls it
-entered and `raises` the elements its raises start from or pass; `exposed` are the elements it begins outside
+entered and `raises` the elements its raises start from or pass; `exposed` are the elements it begins or completes outside
 every called instance a Call of the walk started, where another unit's removal may reach them, which, as `uses`, `checkedWalk` reads off what the walk found; `checked` is whether
 `Kernel.Admission.Flow.walkChecked` accepted the answer as closed under the walk's rules, which the search alone never
 sets. -/

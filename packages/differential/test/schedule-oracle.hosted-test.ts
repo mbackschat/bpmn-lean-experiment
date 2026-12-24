@@ -16,7 +16,7 @@ import { scriptTimeoutMs } from "./pipeline-target-support.ts";
 import { DiscoveredKind, discoverScenarios, scenarioKernelInput } from "./scenario-discovery.ts";
 import { Action, admissionOf, checkedCodes, classify } from "./schedule-oracle-gate.ts";
 import { checkModel, everyOrder, programOf, RaceTier, type Bounds, type Stimulus } from "./schedule-oracle.ts";
-import { openedBounds, openedShapes, roundShapes, shapes, undoneShapes } from "./schedule-oracle-shapes.ts";
+import { openedBounds, openedShapes, roundShapes, shapes, standingShapes, undoneShapes } from "./schedule-oracle-shapes.ts";
 
 type Json = Record<string, unknown>;
 const wire = (value: unknown): Json => JSON.parse(JSON.stringify(value)) as Json;
@@ -32,6 +32,8 @@ const roundsPerSeed = 10;
 const undonePerSeed = 20;
 /** Shapes drawn per seed that open a Conditional subscription beside a write. */
 const openedPerSeed = 10;
+/** Shapes drawn per seed with a job standing in them. */
+const standingPerSeed = 40;
 /** Orders per corpus scenario; the corpus's largest needed 1,440 (2026-12-09). */
 const corpusCap = 5040;
 
@@ -44,7 +46,8 @@ test("schedule oracle (hosted): generated shapes from rotating seeds hold no adm
   let checked = 0;
   while (performance.now() < deadline) {
     const drawn = [...shapes(seed, perSeed), ...roundShapes(seed, roundsPerSeed), ...undoneShapes(seed, undonePerSeed)];
-    for (const [shape, bounds] of [...drawn.map((shape) => [shape, generatedBounds] as const), ...openedShapes(seed, openedPerSeed).map((shape) => [shape, openedBounds] as const)]) {
+    const shallow = [...openedShapes(seed, openedPerSeed), ...standingShapes(seed, standingPerSeed)];
+    for (const [shape, bounds] of [...drawn.map((shape) => [shape, generatedBounds] as const), ...shallow.map((shape) => [shape, openedBounds] as const)]) {
       if (performance.now() >= deadline) break;
       const admission = admissionOf(programOf(shape.json));
       const { code } = admission;

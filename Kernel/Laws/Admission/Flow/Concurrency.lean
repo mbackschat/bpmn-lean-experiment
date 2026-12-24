@@ -481,7 +481,8 @@ theorem idle_covers {program : Program} {unit : Laws.Flow.WorkUnit} (idle : ∀ 
     footprint := fun _ ⟨_, _, reached, _⟩ => absurd reached still
     withdraws := fun _ ⟨_, _, reached, _⟩ => absurd reached still
     exposed := by
-      rintro id (⟨_, _, reached⟩ | ⟨used, uses, _⟩)
+      rintro id (⟨_, _, reached | ⟨_, reached⟩⟩ | ⟨used, uses, _⟩)
+      · exact absurd reached still
       · exact absurd reached still
       · exact absurd uses (unused used)
     uses := fun _ ⟨was, uses, _⟩ => absurd uses (unused was)
@@ -1781,7 +1782,7 @@ theorem ran_covers {reading : Reading} {program : Program} (ground : Grounded re
             (runs ∧ names = (Laws.Flow.runFootprint program element).writes)) used ∧ own used
         ends := fun thing => (unit.account program).ends thing ∨
           (runs ∧ thing = .subscriptions element.header.id ∧ element.envelope?.isSome = true)
-        exposed := fun id => (∃ other, other.header.id = id ∧ Laws.Flow.Shared program unit (.enters other)) ∨
+        exposed := fun id => (∃ other, other.header.id = id ∧ Laws.Flow.Exposes program unit other) ∨
           ∃ used, (Laws.Flow.Uses program (fun other => Laws.Flow.Acts program unit other ∨ (runs ∧ other = element))
             (fun names => Laws.Flow.Writing program unit names ∨
               (runs ∧ names = (Laws.Flow.runFootprint program element).writes)) used ∧ own used) ∧ used.thing.host = id })
@@ -1840,8 +1841,8 @@ theorem ran_covers {reading : Reading} {program : Program} (ground : Grounded re
       · obtain ⟨withdrawal, inside, same⟩ := unhandled_counted ground seated unhandled
         exact ⟨withdrawal, List.mem_append_left _ inside, same⟩
     exposed := fun id exposed => by
-      rcases exposed with ⟨other, rfl, shared⟩ | ⟨used, ⟨acted, owned⟩, rfl⟩
-      · exact .inl (shared_counted ground follows checked shared)
+      rcases exposed with ⟨other, rfl, exposes⟩ | ⟨used, ⟨acted, owned⟩, rfl⟩
+      · exact .inl (exposes_counted ground follows checked exposes)
       · obtain ⟨use, inside, thing, _⟩ := uses acted owned
         refine .inr ⟨use, inside, ?_⟩
         rw [← thing]

@@ -8,7 +8,7 @@
  * Every catching position carries a definition BPMN lists for it and a Timer a time, and an Event Sub-Process a triggered start.
  */
 import {
-  activity, append, boundary, cancelTrigger, endAfter, catchEvent, channel, compensationTrigger, condition, criterion, cycle, date, duration, end,
+  activity, append, beginning, boundary, cancelTrigger, endAfter, catchEvent, channel, compensationTrigger, condition, criterion, cycle, date, duration, end,
   errorTrigger, escalationTrigger, eventBased, eventSubProcess, withEventSubProcessStart, flow, foreign, gateway, itemDecl, itemRef, juel, literalValue, loop, bool,
   mapping, message,
   qName, receiveWork, refusalTests, replace, scope, signal, simpleBoolean, start, task, unlisted, userWork, variable, computed, text,
@@ -194,7 +194,7 @@ const eventScopeVariables = { errorCatchVariables: "eventScope" };
 
 /** `T` becomes a Transaction with a Cancel boundary `B`; `over` overrides the boundary's own fields. */
 const onTransaction = (over: Json = {}) =>
-  task(scope("T", { transaction: { payload: { method: "compensate" } } }, {}, { boundaries: [boundary("B", cancelTrigger, over)] }));
+  beginning(task(scope("T", { transaction: { payload: { method: "compensate" } } }, {}, { boundaries: [boundary("B", cancelTrigger, over)] })));
 const correlated = (...criteria: Json[]) => message(channel({ correlation: criteria }));
 
 /** `value` with every subscription it carries given `alternatives` and `parallelMultiple`. */
@@ -819,10 +819,10 @@ export const rows: readonly Row[] = [
     // PC-TX-02: one Transaction has at most one Cancel boundary; CIB refuses a second (`BpmnParse.java:1776-1779`).
     code: "boundary.cancel.duplicate",
     description: "a second Cancel boundary on one Transaction",
-    mutate: task(scope("T", { transaction: { payload: { method: "compensate" } } }, {},
-      { boundaries: [boundary("B", cancelTrigger), boundary("B2", cancelTrigger)] })),
-    control: task(scope("T", { transaction: { payload: { method: "compensate" } } }, {},
-      { boundaries: [boundary("B", cancelTrigger), boundary("B2", duration("PT1S"))] })),
+    mutate: beginning(task(scope("T", { transaction: { payload: { method: "compensate" } } }, {},
+      { boundaries: [boundary("B", cancelTrigger), boundary("B2", cancelTrigger)] }))),
+    control: beginning(task(scope("T", { transaction: { payload: { method: "compensate" } } }, {},
+      { boundaries: [boundary("B", cancelTrigger), boundary("B2", duration("PT1S"))] }))),
   },
   // Carried and refused (AD3, E12, #114).
   {

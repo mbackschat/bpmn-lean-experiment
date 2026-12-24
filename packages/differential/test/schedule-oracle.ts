@@ -22,8 +22,8 @@
  * The verdict is relative to K3's choice relation, the commands tried and the values they write: it falsifies a refusal
  * or an admission, never proves one. Commands adapt to the model (`commandsFor`): start variants, each open User Task's
  * completion, `setVariables` of every name the model reads and of each alone, aimed at the first open wait, a Signal
- * broadcast to each open Signal subscription, and `removeVariables` of the read names as `setVariables` writes them, to a
- * bounded depth; each value is the literal an equality condition on its name compares with, so a condition that a
+ * broadcast to each open Signal subscription, `removeVariables` of the read names as `setVariables` writes them, and the
+ * run of each standing job, to a bounded depth; each value is the literal an equality condition on its name compares with, so a condition that a
  * modeled writer's value makes false and the command's makes true separates the orders that write last, which a
  * presence condition (`isPresent`) never does, and a removal lets a later write land where a deleted name's declaration
  * stands (audit B1).
@@ -316,9 +316,10 @@ function signalTriggerOf(json: Json, elementId: string): Json | null {
  * with the state it commits there in that order: each open User Task's completion, bare and with every read name;
  * `setVariables` of every read name and of each alone, aimed at the first open wait, or without one at the first element
  * whose first activation takes it; then a broadcast of each open Signal subscription's Signal to it alone; then
- * `removeVariables` of every read name and of each alone, aimed as `setVariables` is. Every command but a bare completion is
- * left out where the kernel's own order does not commit it. The Signal and removal commands come after the others, so a sequence the others reach keeps its
- * place in the search.
+ * `removeVariables` of every read name and of each alone, aimed as `setVariables` is; then the run of each job that stands
+ * for an `asyncBefore` or `asyncAfter`. Every command but a bare completion is left out where the kernel's own order does
+ * not commit it. The Signal, removal and job commands come after the others, so a sequence the others reach keeps its place
+ * in the search.
  */
 export function commandsFor(program: Program, json: Json, vocabulary: Vocabulary, state: State, length: number): Array<readonly [Stimulus, State | null]> {
   const view = hostViewJson(hostView(program, state)) as { status: string; openWaits: Array<{ id: Json; userTask?: unknown; input?: string }> };
@@ -350,6 +351,7 @@ export function commandsFor(program: Program, json: Json, vocabulary: Vocabulary
     if (trigger !== null) tried({ kind: "deliver", occurrence: wait.id, trigger, broadcast: true });
   }
   firstCommitting((names) => ({ kind: "removeVariables", names }));
+  for (const wait of view.openWaits) if (wait.id.role === "job") tried({ kind: "timerFire", logicalTimeMs: 0, occurrence: wait.id });
   return out;
 }
 
@@ -414,14 +416,15 @@ export function checkModel(json: Json, bounds: Bounds, scripted: readonly (reado
   return { tier, sequences, orders, truncated, racing };
 }
 
-/** A command sequence in one line: `start(a,b) ; set(a)@C ; completeUserTask(U with a) ; broadcast(K) ; remove(a)@C`. */
+/** A command sequence in one line: `start(a,b) ; set(a)@C ; completeUserTask(U with a) ; broadcast(K) ; remove(a)@C ; job(T)`. */
 export function describe(sequence: readonly Stimulus[]): string {
   const names = (values: unknown): string => ((values as Json[] | undefined) ?? []).map((entry) => entry.name as string).join(",");
   return sequence.map((stimulus) => {
     if (stimulus.kind === "start") return `start(${names(stimulus.variables)})`;
     if (stimulus.kind === "deliver") return `${stimulus.broadcast === true ? "broadcast" : "deliver"}(${(stimulus.occurrence as Json).elementId as string})`;
-    const action = stimulus.action as Json;
     const at = (stimulus.occurrence as Json).elementId as string;
+    if (stimulus.kind === "timerFire") return `job(${at})`;
+    const action = stimulus.action as Json;
     if (action.kind === "setVariables") return `set(${names(action.values)})@${at}`;
     if (action.kind === "removeVariables") return `remove(${((action.names as string[] | undefined) ?? []).join(",")})@${at}`;
     const values = names(action.values);

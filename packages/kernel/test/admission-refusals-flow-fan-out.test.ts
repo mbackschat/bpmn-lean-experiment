@@ -19,8 +19,8 @@ import {
 } from "./admission-refusal-support.ts";
 import type { Json, Row } from "./admission-refusal-support.ts";
 import {
-  bodyBesideWriters, boundariesInLine, boundaryOfHeld, conditionalsInLine, disjointConditions, heldBeforeConditional,
-  loopItemRedeclared, whenPresent,
+  bodyBesideWriters, boundariesInLine, boundaryOfHeld, completedBesideRemoval, conditionalsInLine, disjointConditions, heldBeforeConditional,
+  loopItemRedeclared, unevaluatedHandler, whenPresent,
 } from "./a5-pairing-witnesses.ts";
 
 const raiseEscalation: Json = { escalation: { payload: { code: "X" } } };
@@ -459,22 +459,6 @@ const armingPair = (writes: boolean) => {
   ] }), end("HE"), ...first, end("NE"), ...second, end("ME")],
   [flow("f1", "S", "H"), flow("h", "H", "HE"), flow("n", "N", "NW"), flow("nw", "NW", "NE"), flow("m", "M", "MW"),
     flow("mw", "MW", "ME"), ...firstInner, ...secondInner]);
-};
-
-/**
- * The root's non-interrupting Conditional Event Sub-Process `K` on `flag` writes `outcome`; its Signal Event Sub-Process
- * `G` writes `other`, which `K` does not read, then `outcome`. While the start `S` stands as its job when `stands`, `K`
- * is open and unevaluated, so with `flag` set at the start the write of `other` fires it beside the write of `outcome`.
- */
-const unevaluatedHandler = (stands: boolean) => {
-  const [watching, watchingInner] = writer("KW", "outcome", "watched", "K");
-  const [other, otherInner] = writer("GO", "other", "x", "G");
-  const [outcome, outcomeInner] = writer("GW", "outcome", "signalled", "G");
-  return model([withEventEnvelope(start("S"), { asyncBefore: stands }), activity("U", userWork()), end("E"),
-    scope("K", eventSubProcess(whenPresent("flag"), false)), start("KS", whenPresent("flag"), [], "K"), ...watching, end("KE", "none", "K"),
-    scope("G", eventSubProcess(signal(), false)), start("GS", signal(), [], "G"), ...other, ...outcome, end("GE", "none", "G")],
-  [flow("f1", "S", "U"), flow("u", "U", "E"), flow("ks", "KS", "KW"), flow("kw", "KW", "KE"), flow("gs", "GS", "GO"),
-    flow("go", "GO", "GW"), flow("gw", "GW", "GE"), ...watchingInner, ...otherInner, ...outcomeInner]);
 };
 
 /**
@@ -986,4 +970,14 @@ test("flow fan-out: a handler that may be held keeps no start values", () => {
   assert.equal(refusalOf(handler(true, false)(base())), null, "a start that writes nothing keeps nothing");
   assert.equal(refusalOf(handler(false, true)(base())), null, "one that cannot hold writes in the firing's own unit");
   assert.equal(refusalOf(handler(true, true, "declarationDepthFirst")(base())), null);
+});
+
+// A Scope whose last token ends at a catch nothing follows completes at its idle check, after every signal: the resumption
+// begins no element in it, so all a removal takes from it is that completion, with its outputs.
+test("flow fan-out: a Sub-Process a resumption completes without beginning anything is held against its removal", () => {
+  for (const record of [terminateThrow, raiseError]) {
+    assert.equal(refusalOf(completedBesideRemoval(record)(base())), "flow.concurrentInterference");
+    assert.equal(refusalOf(completedBesideRemoval(record, true)(base())), "flow.concurrentInterference", "as the one that begins an End is");
+  }
+  assert.equal(refusalOf(completedBesideRemoval("none")(base())), null, "beside an End that removes nothing");
 });

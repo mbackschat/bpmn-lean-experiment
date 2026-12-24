@@ -152,6 +152,15 @@ def entered : Visit → Option ElementId
   | .passes _ => none
   | .released _ => none
 
+/-- The element a removal takes from a visit: one it begins, or the Activity or Scope it completes, which stood until then
+and which a Scope's idle check may complete with nothing begun in it since; `none` for any other visit. -/
+def exposes : Visit → Option ElementId
+  | .enters element => some element.header.id
+  | .completes element => if element.envelope?.isSome then some element.header.id else none
+  | .fires _ => none
+  | .passes _ => none
+  | .released _ => none
+
 /-- The names a visit writes, which arm every Conditional of the program in its closure and release what waits on them
 (`releasedBy`): a boundary's catch writes, an element's run (`running`), and an entered element only when the walk
 does not stop there. -/
@@ -194,9 +203,9 @@ def tasksLed (reading : Reading) (program : Program) (walk : Walk) (found : Clos
 
 /-- The closure walk from `begun`, its answer checked (`walkChecked`): a closure whose `checked` is false is one the
 search may have cut short, which admission's order checks refuse. Its `withdraws` add the instances an Error ends that no
-chain of the finished entries surely catches (`escaped`); its `exposed` are the elements its checked answer begins outside
-every called instance a Call of the walk started (`Kernel.Laws.Flow.Shared`), its `uses` what the elements it ran and the
-names it wrote act on (`usesOf`). -/
+chain of the finished entries surely catches (`escaped`); its `exposed` are the elements its checked answer begins or
+completes outside every called instance a Call of the walk started (`Kernel.Laws.Flow.Exposes`), its `uses` what the elements
+it ran and the names it wrote act on (`usesOf`). -/
 def checkedWalk (reading : Reading) (program : Program) (walk : Walk) (begun : List Visit) : Closure :=
   let found := closureWalk reading program walk begun
   let ended := escaped reading program found.entries
@@ -205,6 +214,6 @@ def checkedWalk (reading : Reading) (program : Program) (walk : Walk) (begun : L
                withdraws := ended ++ found.withdraws
                checked := walkChecked reading program walk begun found
                uses := usesOf reading program found.completed found.footprint.writes
-               exposed := found.taken.filterMap fun visit => if visit.2.isNone then entered visit.1 else none }
+               exposed := found.taken.filterMap fun visit => if visit.2.isNone then exposes visit.1 else none }
 
 end Kernel.Admission.Flow

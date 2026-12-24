@@ -8,7 +8,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import {
-  activity, append, base, boundary, compensationTrigger, definitionRef, duration, elementId, end, endAfter, eventSubProcess, withEventSubProcessStart, flow, gateway, loop,
+  activity, append, base, beginning, boundary, compensationTrigger, definitionRef, duration, elementId, end, endAfter, eventSubProcess, withEventSubProcessStart, flow, gateway, loop,
   mapping, receiveWork, refusalOf, refusalTests, replace, scope, simpleBoolean, start, task, userWork, variable, wired, withFlows, withOptions,
 } from "./admission-refusal-support.ts";
 import type { Json, Row } from "./admission-refusal-support.ts";
@@ -21,7 +21,7 @@ const embedding = (...children: Json[]) => (program: Json): Json =>
 const unconnected = { incoming: [], outgoing: [] };
 const noneStart = start("SS", null, [], "T");
 
-const transaction = (method: Json | string) => task(scope("T", { transaction: { payload: { method } } }));
+const transaction = (method: Json | string) => beginning(task(scope("T", { transaction: { payload: { method } } })));
 const compatibility: Json = { transactionMethods: "compatibilityAsCompensate" };
 
 const compensate: Json = { compensation: { payload: { activity: null, waitForCompletion: true } } };
@@ -32,7 +32,7 @@ const timerEventSubProcess = (env: Json = {}) => (program: Json): Json =>
 
 /** `T` becomes a Scope of `kind` with the envelope `env`, declaring the local `local` when `env` has inputs. */
 const parameterized = (kind: Json | string, env: Json) =>
-  task(scope("T", kind, { localVariables: env.inputs === undefined ? [] : ["local"] }, env));
+  beginning(task(scope("T", kind, { localVariables: env.inputs === undefined ? [] : ["local"] }, env)));
 const timerStart = eventSubProcess(duration("PT1S"), false);
 const inputParameter: Json = { inputs: [mapping("local", variable("y"))] };
 const outputParameter: Json = { outputs: [mapping("out", variable("y"))] };
@@ -56,7 +56,7 @@ const associating = (container: Json | null) => (program: Json): Json => {
   return {
     ...endAfter(append(replace(retained, "U", activity("U", userWork(), {
       compensationHandlers: ["H"], compensationAssociations: [{ handler: "H", declaredIn: container ?? root }],
-    }, "T")), scope("P", "embedded"), start("QS")), "QS"),
+    }, "T")), scope("P", "embedded"), activity("PTask", "manual", unconnected, "P"), start("QS")), "QS"),
     processes: [{ definition: definitionRef("Q"), children: ["QS", "QSEnd"], variables: [], executable: true, declarations: [], priorities: { job: null, task: null }, listeners: [] }],
   };
 };
@@ -128,7 +128,8 @@ const outerHandler = (program: Json): Json => handlerOutside(retaining()(program
 /** `T` becomes a User Task compensable by `H`, which sits in the Sub-Process `P` beside `T`, or beside `T` under `beside`. */
 const nestedHandler = (beside: boolean) => (program: Json): Json =>
   append(task(activity("T", userWork(), { compensationHandlers: ["H"] }))(program),
-    scope("P", "embedded", {}, { forCompensation: true }), activity("H", "manual", { forCompensation: true }, beside ? null : "P"));
+    scope("P", "embedded", {}, { forCompensation: true }), activity("PTask", "manual", unconnected, "P"),
+    activity("H", "manual", { forCompensation: true }, beside ? null : "P"));
 
 /**
  * `T` becomes an embedded Sub-Process `XS -> XE` whose handler is the Compensation Event Sub-Process `K` inside it,
@@ -160,7 +161,20 @@ export const rows: readonly Row[] = [
     code: "scope.implicitStart",
     description: "a Scope whose implicit start would begin a Receive Task not marked for compensation",
     mutate: embedding(activity("R", receiveWork(), unconnected, "T")),
-    control: embedding(activity("R", receiveWork(), { ...unconnected, forCompensation: true }, "T")),
+    control: embedding(activity("R", receiveWork(), { ...unconnected, forCompensation: true }, "T"), activity("A", "manual", unconnected, "T")),
+  },
+  {
+    // §13.3.4: a Sub-Process has one none start Event, or Activities and Gateways without incoming flow, to give a token.
+    code: "scope.implicitStart",
+    description: "a Scope that holds nothing",
+    mutate: embedding(),
+    control: embedding(activity("A", "manual", unconnected, "T")),
+  },
+  {
+    code: "scope.implicitStart",
+    description: "a Scope that holds only an Activity its entry never begins",
+    mutate: embedding(activity("R", receiveWork(), { ...unconnected, forCompensation: true }, "T")),
+    control: embedding(activity("R", receiveWork(), { ...unconnected, forCompensation: true }, "T"), activity("A", "manual", unconnected, "T")),
   },
   {
     code: "scope.transaction.method",
@@ -191,13 +205,13 @@ export const rows: readonly Row[] = [
     code: "scope.multiInstance",
     description: "an Event Sub-Process with a loop; a Transaction may loop",
     mutate: timerEventSubProcess({ multiInstance: loop({ outputDataItem: null }) }),
-    control: task(scope("T", { transaction: { payload: { method: "compensate" } } }, {}, { multiInstance: loop({ outputDataItem: null }) })),
+    control: beginning(task(scope("T", { transaction: { payload: { method: "compensate" } } }, {}, { multiInstance: loop({ outputDataItem: null }) }))),
   },
   {
     code: "scope.localVariableWithoutInput",
     description: "a local variable no input mapping initializes",
     mutate: task(scope("T", "embedded", { localVariables: ["local"] })),
-    control: task(scope("T", "embedded", { localVariables: ["local"] }, { inputs: [mapping("local", variable("y"))] })),
+    control: beginning(task(scope("T", "embedded", { localVariables: ["local"] }, { inputs: [mapping("local", variable("y"))] }))),
   },
   {
     code: "scope.eventSubProcess.boundary",

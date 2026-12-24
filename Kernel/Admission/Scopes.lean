@@ -18,11 +18,14 @@ def implicitChild (program : Program) (header : Header) : Bool :=
     !children.any (·.start?.isSome) && children.any fun child => child.header.id == header.id && child.beginsImplicitly
 
 /-- A Scope without a none start Event begins its Activities without incoming flow; a Gateway or Event without one would
-also begin (§13.3.4), which the kernel has no token for. -/
+also begin (§13.3.4), which the kernel has no token for. One with neither a start Event nor a child to begin, as an empty
+one, has no entry the clause defines, and `Kernel.Feature.Scopes.behaveSubProcess` begins none
+(`scope-without-start-event`). -/
 def implicitStart (program : Program) (header : Header) : Option String :=
   let children := program.children (some header.id)
   if children.any (·.start?.isSome) then none
-  else if children.any fun child => child.beginsImplicitly && child.activity?.isNone && child.scope?.isNone then
+  else if !children.any (·.beginsImplicitly) ||
+      children.any fun child => child.beginsImplicitly && child.activity?.isNone && child.scope?.isNone then
     some "scope.implicitStart"
   else none
 
@@ -143,7 +146,7 @@ def membership (program : Program) : Option String :=
   let member (element : Element) : Bool :=
     element.header.parent.all fun parent =>
       ((program.element? parent).bind (·.scope?)).any (·.2.children.contains element.header.id)
-  let distinct (children : List ElementId) : Bool := children.eraseDups.length == children.length
+  let distinct (children : List ElementId) : Bool := children.all (children.count · == 1)
   let lists (element : Element) : Bool :=
     element.scope?.all fun (header, payload) =>
       distinct payload.children && payload.children.all fun child => parentOf child == some (some header.id)

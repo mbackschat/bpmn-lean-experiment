@@ -475,7 +475,7 @@ function undoneShape(pick: (options: number, round: number) => number): Shape {
   };
 }
 
-/** The bounds of one `openedShapes` model: its closures have thousands of orders, and a race shows within the first 120. */
+/** The bounds of one `openedShapes` or `standingShapes` model: its closures have thousands of orders, and a race shows within the first 120. */
 export const openedBounds: Bounds = { depth: 2, cap: 120, total: 360 };
 
 /**
@@ -534,6 +534,64 @@ function openedShape(pick: (options: number, round: number) => number): Shape {
     json: wired(withOptions(program, { branchSchedule: "orderInvariant" })), nodes: elements.length,
     tag: `opened ${behind ? "U->" : ""}W(${writes})${entries[0] === "pw" ? " first" : ""} || ${[`H twice{U(${opened})->V}`, `MI{U(${opened})->V}`,
       `H twice{C(${reads}${equals ? "=" : "?"})->V}`, `U1, U2(${opened})->V`][kind]!}`,
+  };
+}
+
+/**
+ * `count` of `seed`'s small `shapes` with jobs standing in them: a root start, an Activity, a Gateway or a Sub-Process marked
+ * `asyncBefore` or `asyncAfter`, so a closure begins while work stands as a job, which `shapes` never draws. Each gets two
+ * more Event Sub-Processes at its root, both non-interrupting: `JK`, Conditional, whose body writes, waits or ends, and `JG`,
+ * on the Signal, whose body writes twice in line, or writes and waits. A root start that stands leaves `JK` unevaluated, so
+ * `JG`'s first write fires it whatever name it writes, beside what follows in `JG`.
+ */
+export function standingShapes(seed: number, count: number): Shape[] {
+  return shapes(seed, count, 4).map((shape, index) => standingShape(shape, seededPick(seed * 65_537 + index)));
+}
+
+function standingShape(shape: Shape, pick: (options: number, round: number) => number): Shape {
+  const rand = (options: number): number => pick(options, 0);
+  const program = structuredClone(shape.json);
+  const name = (): string => ["a", "b", "c", "d"][rand(4)]!;
+  const reads = name();
+  const on = conditionOn(reads, rand(4) === 0);
+  const elements = [...(program.elements as Json[])];
+  const flows = [...(program.flows as Json[])];
+  /** The non-interrupting Event Sub-Process `id` on `trigger`, whose body writes each of `writes` in line and then waits when `waits`. */
+  const handler = (id: string, trigger: Json, writes: readonly string[], waits: boolean): string => {
+    elements.push(scope(id, eventSubProcess(trigger, false)), start(`${id}s`, trigger, [], id), end(`${id}e`, "none", id));
+    let last = `${id}s`;
+    const next = (to: string): void => { flows.push(flow(`${last}n`, last, to)); last = to; };
+    for (const [index, written] of writes.entries()) {
+      const [parts, inner] = writer(`${id}${String(index)}`, written, id, id);
+      elements.push(...parts);
+      flows.push(...inner);
+      next(`${id}${String(index)}`);
+    }
+    if (waits) { elements.push(activity(`${id}u`, userWork(), {}, id)); next(`${id}u`); }
+    next(`${id}e`);
+    return `${id}{${[...writes.map((written) => `W(${written})`), ...(waits ? ["U"] : [])].join("->")}}`;
+  };
+  const watching = handler("JK", on, rand(2) === 0 ? [name()] : [], rand(2) === 0);
+  const signalled = handler("JG", signal(), rand(2) === 0 ? [name(), name()] : [name()], rand(2) === 0);
+  // Admission defers a job at every other place (`job.asynchronous.<place>`), so a mark there would only discard the shape.
+  const sites = (program.elements as Json[]).flatMap((element) => {
+    const [tag, body] = Object.entries(element)[0] as [string, Json];
+    const { id, parent } = body.header as { id: string; parent: string | null };
+    const { envelope, kind } = body.payload as { envelope: Json; kind?: Json | string };
+    if (tag === "start") return parent === null && id === "S" ? [{ id, envelope, marks: ["asyncBefore"] }] : [];
+    if (tag === "scope" && typeof kind === "object" && "eventSubProcess" in kind) return [];
+    return tag === "activity" || tag === "gateway" || tag === "scope" ? [{ id, envelope, marks: ["asyncBefore", "asyncAfter"] }] : [];
+  });
+  const starts = sites.filter((site) => site.id === "S" && rand(2) === 0);
+  const inside = sites.filter((site) => site.id !== "S");
+  const marked = [...starts, ...(inside.length > 0 ? [inside[rand(inside.length)]!] : [])].map((site) => {
+    const mark = site.marks[rand(site.marks.length)]!;
+    site.envelope[mark] = true;
+    return `${site.id} ${mark}`;
+  });
+  return {
+    json: wired(declaringAll({ ...program, elements, flows })), nodes: shape.nodes + 2,
+    tag: `${shape.tag} + ${watching} on ${reads} + ${signalled}, jobs ${marked.join(", ")}`,
   };
 }
 
