@@ -62,6 +62,7 @@ import {
   releasable,
   removesChecked,
   runsThrough,
+  signalled,
   signalsCaught,
   startingSubProcesses,
   subjectsOf,
@@ -90,7 +91,6 @@ import {
   contested,
   enclosingAcross,
   firstWithdrawals,
-  handledSubjects,
   handlesOnce,
   heldAgain,
   heldBeside,
@@ -102,7 +102,6 @@ import {
   pendingApart,
   preempts,
   runsOnce,
-  runsTwice,
   sharedBy,
   solitary,
   withdrawsHostBoundary,
@@ -548,15 +547,6 @@ function armingFanOut(reading: Reading, program: Program, element: Element): str
 }
 
 /**
- * Whether the compensation handler `element` may run for two records in one closure: two distinct subjects name it
- * (#155), or one may complete twice in one closure (`completesTwice`).
- */
-const handlesTwice = (reading: Reading, program: Program, element: Element): boolean => {
-  const subjects = handledSubjects(program, element);
-  return subjects.length >= 2 || subjects.some((subject) => completesTwice(reading, program, subject));
-};
-
-/**
  * What runs after `element` completes in its closure: what the completion queues by signal (`queuedBeside`) and the tokens
  * of its own way on, or with `signals` the former alone; a loop's tokens leave it only once its finish, a signal, has run,
  * so they follow either way. A compensation handler has no flow, so what follows it is its trigger's continuation and
@@ -649,26 +639,13 @@ function writeFanOut(reading: Reading, program: Program, element: Element): stri
 /**
  * Under `BranchSchedule.OrderInvariant`, the compensation handlers one Compensation throw or Cancel End may begin
  * together may not conflict: a handler's own run, without the resumption of the trigger once it completes, which comes
- * after every handler it races. `feature/compensation.ts` `precedes` orders two records by Sequence Flow from one
- * subject or its boundary Events to the other's, by data or by one subject; handlers it leaves unordered begin together,
- * in declaration order, an order no input states (BPMN 2.0.2 §13.5.5; issue #81). A pair of handlers counts as ordered
- * only when `precedes` orders every pair of their records in every run (P1 track review, change 1), which holds for two
- * subjects that are one, ordered by completion; or a path leads from one's boundary Events to the other, ordered
- * whatever the completion; or a path leads from `a` to `b`, which orders every record of `a` before a later one of `b`,
- * and a record of `a` after one of `b` is ordered too or cannot exist: a path leads back from `b` to `a`, so their
- * completion orders that pair the same way, or `a` runs once along one token's path (`runsOnce`) and no way a token can
- * go from `b` (`reaches`, which passes Activities and follows boundary flows, unlike `flowReaches`) returns to `a`.
- * Without `runsOnce` a second token completes `a` after `b` (a conditioned path from `a` to `b` beside a fork, the
- * review's witness; a fork sending a second token to `a`, though every path to `b` passes `a`); without `reaches` one
- * token returns to `a` through an Activity or a boundary flow; and a Scope around `a` entered again hands its parent
- * the records of two occurrences, which meet in one run. A data dependency is not counted, a conservative reading. Two
- * records of one closure are ordered by the program's structure (`structurallyBefore`). A handler runs once per record,
- * so one that two distinct subjects name is held against itself too, unless their records are ordered (#155), and so is
- * one whose subject may complete twice in one closure (`completesTwice`), whose records there have no order (I1 (d)),
- * though a path leads from the subject back to it: that orders one occurrence after another, never two open at once
- * (`runsTwice`), which one Signal or write may end together;
- * an Event Sub-Process handler, whose one subject `subjectsOf` lists twice, is not. The records its subject kept stand in
- * the context of the one run that begins it (`feature/compensation.ts` `beginHandler`), so no other handler finds them.
+ * after every handler it races. `feature/compensation.ts` `precedes` orders some records; handlers it leaves unordered
+ * begin together, in declaration order, an order no input states (BPMN 2.0.2 §13.5.5; issue #81). So every two handlers are
+ * compared, and each with itself, since a handler runs once per record, unless every pair of their subjects is ordered in
+ * every run (`orderedSubjects`). Two records of one closure `precedes` orders by the program's structure
+ * (`structurallyBefore`), which admission holds to the closure's own order wherever that is needed (`admission/flow/order.ts`).
+ * The records a subject kept stand in the context of the one run that begins its Event Sub-Process handler
+ * (`feature/compensation.ts` `beginHandler`), so no other handler finds them.
  */
 function compensationFanOut(reading: Reading, program: Program, element: Element): string | null {
   if (!reading.compensates(element)) return null;
@@ -682,33 +659,11 @@ function compensationFanOut(reading: Reading, program: Program, element: Element
     const kept = (use: Use): boolean => use.tag === UseTag.Compensates && subjectsOf(program, handlerElement).some((subject) => encompasses(program, subject, use.id));
     return { ...begun, footprint: all, withdraws: [...run.withdraws, ...begun.withdraws], completed, uses: usesOf(reading, program, completed, all.writes).filter((use) => !kept(use)) };
   };
-  const boundariesOf = (id: ElementId): ElementId[] => {
-    const found = programElement(program, id);
-    return (found === null ? [] : elementEnvelope(found)?.boundaries ?? []).map((attached) => attached.id);
-  };
-  const follows = (first: ElementId, second: ElementId): boolean => {
-    const subject = programElement(program, first);
-    return flowReaches(program, [first], second) && (flowReaches(program, [second], first) ||
-      (!reaches(program, [second], first) && subject !== null && runsOnce(reading, program, subject)));
-  };
-  const joinedBy = (first: ElementId, second: ElementId): boolean =>
-    flowReaches(program, boundariesOf(first), second) || follows(first, second);
-  const twice = (subject: ElementId): boolean => {
-    const found = programElement(program, subject);
-    return found !== null && completesTwice(reading, program, found);
-  };
-  const openAgain = (subject: ElementId): boolean => {
-    const found = programElement(program, subject);
-    return found !== null && runsTwice(reading, program, program.elements.length + 1, found);
-  };
   const ordered = (left: Element, right: Element): boolean =>
-    subjectsOf(program, left).every((first) => subjectsOf(program, right).every((second) =>
-      (first === second && !twice(first)) ||
-      (!(first === second && openAgain(first)) && (joinedBy(first, second) || joinedBy(second, first)))));
+    subjectsOf(program, left).every((first) => subjectsOf(program, right).every((second) => orderedSubjects(reading, program, element, first, second)));
   const handlers = handlersOf(reading, program, element);
   for (const [index, handlerElement] of handlers.entries()) {
-    const against = [...(handlesTwice(reading, program, handlerElement) ? [handlerElement] : []), ...handlers.slice(index + 1)];
-    const found = firstOf(against.filter((other) => !ordered(handlerElement, other)),
+    const found = firstOf(handlers.slice(index).filter((other) => !ordered(handlerElement, other)),
       (other) => conflict(reading, program, unit(handlerElement), unit(other)));
     if (found !== null) return found;
   }
@@ -890,15 +845,98 @@ export function instanceClosure(reading: Reading, program: Program, element: Ele
 }
 
 /**
+ * Whether each completion of `element` takes an input of its own, so that no closure completes it twice or beside another
+ * such: it waits for a stimulus and is no Multi-Instance Activity, which completes without one where it has no item.
+ */
+const endsAlone = (element: Element): boolean =>
+  awaitsStimulus(element) && (elementEnvelope(element)?.multiInstance ?? null) === null;
+
+/**
+ * Whether `element` is a Multi-Instance Sub-Process or Transaction, whose body retains the records its instances left as one
+ * group (COMPENSATION-SEMANTICS-SPEC I9).
+ */
+const loopingScope = (element: Element): boolean =>
+  elementScope(element) !== null && (elementEnvelope(element)?.multiInstance ?? null) !== null;
+
+/**
+ * Whether one Signal or write may resume several occurrences of `element`: it holds a Signal or Conditional subscription or
+ * may wait for its InputSet.
+ */
+const resumesTogether = (program: Program, element: Element): boolean =>
+  mayHold(program, element) || catching((subscription) => signalled(subscription) || conditional(subscription), element).length > 0;
+
+/**
  * Whether `subject` may complete twice in one closure, so that its records there have no order and their handlers run
- * together (COMPENSATION-SEMANTICS-SPEC I1 (d), DC15 (c)): it completes without waiting for an input and does not run
- * once along one token's path (`runsOnce`), or it is a Multi-Instance Sub-Process whose instances may complete in one
- * closure (`instanceClosure`).
+ * together (COMPENSATION-SEMANTICS-SPEC I1 (d), DC15 (c)): it may complete without an input of its own (`endsAlone`) and does
+ * not run once along one token's path (`runsOnce`), or it is a Multi-Instance Sub-Process whose instances may complete in the
+ * closure that begins them (`instanceClosure`) or, whenever one Signal or write resumes them together, in a later one.
  */
 export function completesTwice(reading: Reading, program: Program, subject: Element): boolean {
-  return (!awaitsStimulus(subject) && !runsOnce(reading, program, subject)) ||
-    (elementScope(subject) !== null && (elementEnvelope(subject)?.multiInstance ?? null) !== null &&
-      instanceClosure(reading, program, subject).completes);
+  return !endsAlone(subject) && (!runsOnce(reading, program, subject) || (loopingScope(subject) &&
+    (instanceClosure(reading, program, subject).completes || program.elements.some((inner) =>
+      resumesTogether(program, inner) && encompasses(program, elementHeader(subject).id, elementHeader(inner).id)))));
+}
+
+/**
+ * The Multi-Instance Scopes around `subject` and not around `thrower`, innermost first: each keeps `subject`'s records in a
+ * group, whose handlers begin in a run of their own (`feature/compensation.ts` `beginHandler`).
+ */
+function groupsOf(program: Program, thrower: Element, subject: ElementId): ElementId[] {
+  const around = (element: Element): Element[] => ancestors(program, elementHeader(element).parent);
+  const outside = around(thrower).map((scope) => elementHeader(scope).id);
+  const found = programElement(program, subject);
+  return found === null ? [] : around(found).filter(loopingScope).map((scope) => elementHeader(scope).id).filter((id) => !outside.includes(id));
+}
+
+/**
+ * Whether every record of `first` precedes a later one of `second`, and a record of `first` after one of `second` precedes
+ * it too or cannot exist: a path leads from `first` to `second`, `first` runs once along one token's path (`runsOnce`), and
+ * either a path leads back or no way a token can go from `second` returns (`reaches`, which passes Activities and follows
+ * boundary flows, unlike `flowReaches`). Where a second token moves, one may complete `first` after `second`, or complete both
+ * in one closure, whose records only the program's structure orders.
+ */
+function followsOnce(reading: Reading, program: Program, first: ElementId, second: ElementId): boolean {
+  const subject = programElement(program, first);
+  return flowReaches(program, [first], second) && subject !== null && runsOnce(reading, program, subject) &&
+    (flowReaches(program, [second], first) || !reaches(program, [second], first));
+}
+
+/** Whether a path leads from a boundary Event of `first` to `second`, which orders their records whenever each completed. */
+function bounds(program: Program, first: ElementId, second: ElementId): boolean {
+  const host = programElement(program, first);
+  return flowReaches(program, (host === null ? [] : elementEnvelope(host)?.boundaries ?? []).map((attached) => attached.id), second);
+}
+
+/**
+ * Whether paths lead both ways between two subjects of which no closure completes two (`endsAlone`), so that their completion
+ * orders any two of their records.
+ */
+function alternate(program: Program, first: ElementId, second: ElementId): boolean {
+  return [first, second].every((id) => { const subject = programElement(program, id); return subject !== null && endsAlone(subject); }) &&
+    flowReaches(program, [first], second) && flowReaches(program, [second], first);
+}
+
+/**
+ * Whether `feature/compensation.ts` `precedes` orders every record of `first` and every record of `second` one Compensation
+ * throw or Cancel End `thrower` meets, in every run. It orders the records of one run only, so two subjects are compared
+ * where their records, or the groups that hold them (`groupsOf`), stand in one run: the groups around both are the same and
+ * none may complete twice in one closure (`completesTwice`), which would begin two runs beside each other. There the records
+ * of one subject are ordered by completion unless it may complete twice in one closure, and those of two by a path (`bounds`,
+ * `followsOnce`, `alternate`). A data dependency is not counted, a conservative reading.
+ */
+function orderedSubjects(reading: Reading, program: Program, thrower: Element, first: ElementId, second: ElementId): boolean {
+  const once = (id: ElementId): boolean => {
+    const subject = programElement(program, id);
+    return subject === null || !completesTwice(reading, program, subject);
+  };
+  const groups = (id: ElementId): ElementId[] => groupsOf(program, thrower, id);
+  const alike = (left: readonly ElementId[], right: readonly ElementId[]): boolean =>
+    left.length === right.length && left.every((id, index) => id === right[index]);
+  return (first === second && [first, ...groups(first)].every(once)) ||
+    [first, ...groups(first)].some((left) => [second, ...groups(second)].some((right) =>
+      left !== right && alike(groups(left), groups(right)) && groups(left).every(once) &&
+        (bounds(program, left, right) || bounds(program, right, left) || followsOnce(reading, program, left, right) ||
+          followsOnce(reading, program, right, left) || alternate(program, left, right))));
 }
 
 /**

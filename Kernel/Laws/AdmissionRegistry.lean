@@ -884,9 +884,9 @@ theorem compensating_of_admit {program : Program} (admitted : AdmissionRegistry.
     (scheduled : program.options.branchSchedule = .orderInvariant) {left right : Laws.Flow.Account}
     (concurrent : Laws.Flow.Concurrent program .compensating left right) : Laws.Admission.Flow.Freed program left right := by
   cases concurrent with
-  | compensating member compensates one two twice unordered =>
+  | compensating member compensates one two unordered =>
     exact Laws.Admission.Flow.compensating_apart (Laws.Admission.Flow.references_resolve (references_of_admit admitted)) grounded member
-      (fanOuts_of_admit admitted scheduled member).compensating compensates one two twice unordered
+      (fanOuts_of_admit admitted scheduled member).compensating compensates one two unordered
 
 /-- **The joins one round of an admitted program fires go on apart** (`QueuingMechanism.rejoined`). -/
 theorem rejoined_of_admit {program : Program} (admitted : AdmissionRegistry.admit program = none)

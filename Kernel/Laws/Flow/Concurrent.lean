@@ -160,15 +160,13 @@ def BoundaryLeads (program : Program) (first second : ElementId) : Prop :=
     boundary ∈ envelope.boundaries ∧ TransitPath program boundary.id second
 
 /-- Every record of `first` precedes a later one of `second` and a record of `first` after one of `second` is ordered
-too or cannot exist: a path leads from `first` to `second`, and either one leads back, so the order of completion
-(`Laws.Compensation.CompletedBefore`) orders the pair the same way, or `first` runs once along one token's path and no
-way out of `second` returns to it. Two records of one closure are ordered by the program's structure
-(`Kernel.structurallyBefore`), which admission holds to the closure's own order wherever such a dependency needs it
-(`compensation.unorderedDependency`). -/
+too or cannot exist: `first` runs once along one token's path, a path leads from it to `second`, and either one leads back,
+so the order of completion (`Laws.Compensation.CompletedBefore`) orders the pair the same way, or no way out of `second`
+returns to it. Two records of one closure are ordered by the program's structure (`Kernel.structurallyBefore`), which
+admission holds to the closure's own order wherever such a dependency needs it (`compensation.unorderedDependency`). -/
 def Follows (program : Program) (first second : ElementId) : Prop :=
-  TransitPath program first second ∧
-    (TransitPath program second first ∨
-      (¬ Goes program second first ∧ ∃ element, program.element? first = some element ∧ RunsOnce program element))
+  TransitPath program first second ∧ (∃ element, program.element? first = some element ∧ RunsOnce program element) ∧
+    (TransitPath program second first ∨ ¬ Goes program second first)
 
 /-! ## Units -/
 
@@ -439,39 +437,64 @@ def itselfPath (program : Program) (taken : Thing → Prop) (visit : Visit) : Ac
 def itselfAt (program : Program) (taken : Thing → Prop) (visit : Visit) : Account :=
   (itselfPath program taken visit).twin program (Holder program visit) (HeldTwice program)
 
+/-- Each completion of `element` takes an input of its own: it waits for a stimulus and is no Multi-Instance Activity
+(`Kernel.Admission.Flow.Concurrency.endsAlone`). -/
+def EndsAlone (element : Element) : Prop :=
+  AwaitsStimulus element ∧ (element.envelope?).bind (·.multiInstance) = none
+
+/-- A Multi-Instance Sub-Process or Transaction, whose body retains its instances' records as one group. -/
+def LoopingScope (element : Element) : Prop :=
+  element.scope?.isSome = true ∧ ((element.envelope?).bind (·.multiInstance)).isSome = true
+
+/-- One Signal or write may resume several occurrences of `element`. -/
+def ResumesTogether (program : Program) (element : Element) : Prop :=
+  MayHold program element ∨ ∃ visit, Catching (fun subscription => Signalled subscription ∨ Conditional subscription) element visit
+
 /-- `subject` may complete twice in one closure, so its records there have no order and their handlers run together
-(COMPENSATION-SEMANTICS-SPEC I1 (d), DC15 (c); `Kernel.Admission.Flow.Concurrency.completesTwice`): it completes
-without waiting for an input and does not run once along one token's path, or it is a Multi-Instance Sub-Process whose
-instances may complete in the closure that begins them or in the one a broadcast resumes them in. -/
+(COMPENSATION-SEMANTICS-SPEC I1 (d), DC15 (c); `Kernel.Admission.Flow.Concurrency.completesTwice`): it may complete
+without an input of its own and does not run once along one token's path, or it is a Multi-Instance Sub-Process whose
+instances may complete in the closure that begins them, in the one a broadcast resumes them in, or in a later one, where
+one Signal or write resumes what waits inside each. -/
 def CompletesTwice (program : Program) (subject : ElementId) : Prop :=
-  ∃ element, program.element? subject = some element ∧
-    ((¬ AwaitsStimulus element ∧ ¬ RunsOnce program element) ∨
-      (∃ header payload loop, element.scope? = some (header, payload) ∧ (element.envelope?).bind (·.multiInstance) = some loop ∧
+  ∃ element, program.element? subject = some element ∧ ¬ EndsAlone element ∧
+    (¬ RunsOnce program element ∨ (LoopingScope element ∧
+      ((∃ header payload, element.scope? = some (header, payload) ∧
         (Ends program (held program (enteredFrom program header.id)) ∨
-          ∃ signal, Ends program (wake program (enteredFrom program header.id) signal))))
+          ∃ signal, Ends program (wake program (enteredFrom program header.id) signal))) ∨
+        ∃ inner ∈ program.elements, ResumesTogether program inner ∧ Encompasses program element.header.id inner.header.id)))
 
-/-- Two subjects whose records `Kernel.Feature.Compensation.precedes` orders in every run (BPMN 2.0.2 §13.5.5): one
-subject that never completes twice in one closure, ordered by completion; a path from one's boundary Events to the
-other, ordered whatever the completion; or one follows the other. A path from one subject back to it orders its
-occurrences only where no two are open at once. -/
-def OrderedSubjects (program : Program) (first second : ElementId) : Prop :=
-  (first = second ∧ ¬ CompletesTwice program first) ∨
-    ((first = second → ∀ element, program.element? first = some element → ¬ RunsTwice program element) ∧
-      (BoundaryLeads program first second ∨ BoundaryLeads program second first ∨
-        Follows program first second ∨ Follows program second first))
+/-- `group` is a Multi-Instance Scope around `subject` and not around `thrower`: it keeps `subject`'s records in a group,
+whose handlers begin in a run of their own (`Kernel.Feature.Compensation.beginHandler`). -/
+def GroupOf (program : Program) (thrower : Element) (subject group : ElementId) : Prop :=
+  ∃ element scope, program.element? subject = some element ∧ Ancestor program element scope ∧ LoopingScope scope ∧
+    (∀ around, Ancestor program thrower around → around.header.id ≠ scope.header.id) ∧ group = scope.header.id
 
-/-- Every pair of the two handlers' subjects is ordered. -/
-def Ordered (program : Program) (left right : Element) : Prop :=
-  ∀ first second, SubjectOf program left first → SubjectOf program right second → OrderedSubjects program first second
+/-- The records of `first` and `second` stand in one compensation run of `thrower`: the same groups hold both, and none may
+complete twice in one closure, which would begin two runs beside each other. -/
+def OneRun (program : Program) (thrower : Element) (first second : ElementId) : Prop :=
+  (∀ group, GroupOf program thrower first group ↔ GroupOf program thrower second group) ∧
+    ∀ group, GroupOf program thrower first group → ¬ CompletesTwice program group
 
-/-- Two handler runs one throw may begin together: §13.5.5 compensates records, one per completed subject, so besides
-two handlers one handler serving two subjects runs twice (#155), and so does one whose subject may complete twice in
-one closure, whose records there have no order. Other records of one subject `Ordered` orders by completion. -/
-def TwoRuns (program : Program) (left right : Element) : Prop :=
-  left.header.id ≠ right.header.id ∨
-    (left = right ∧
-      ((∃ subject, SubjectOf program left subject ∧ ∃ other, SubjectOf program left other ∧ subject ≠ other) ∨
-        ∃ subject, SubjectOf program left subject ∧ CompletesTwice program subject))
+/-- Paths lead both ways between two subjects of which no closure completes two, so completion orders their records. -/
+def Alternate (program : Program) (first second : ElementId) : Prop :=
+  (∃ element, program.element? first = some element ∧ EndsAlone element) ∧
+    (∃ element, program.element? second = some element ∧ EndsAlone element) ∧
+    TransitPath program first second ∧ TransitPath program second first
+
+/-- Two subjects whose records `Kernel.Feature.Compensation.precedes` orders in every run of `thrower` (BPMN 2.0.2 §13.5.5),
+which orders the records of one run only: one subject that never completes twice in one closure, ordered by completion; or
+two whose records, or the groups that hold them, stand in one run and are ordered there: a path from one's boundary Events
+to the other, whatever the completion, one that follows the other, or two that alternate. -/
+def OrderedSubjects (program : Program) (thrower : Element) (first second : ElementId) : Prop :=
+  (first = second ∧ OneRun program thrower first first ∧ ¬ CompletesTwice program first) ∨
+    ∃ left right, (left = first ∨ GroupOf program thrower first left) ∧ (right = second ∨ GroupOf program thrower second right) ∧
+      left ≠ right ∧ OneRun program thrower left right ∧
+      (BoundaryLeads program left right ∨ BoundaryLeads program right left ∨
+        Follows program left right ∨ Follows program right left ∨ Alternate program left right)
+
+/-- Every pair of the two handlers' subjects is ordered in every run of `thrower`. -/
+def Ordered (program : Program) (thrower left right : Element) : Prop :=
+  ∀ first second, SubjectOf program left first → SubjectOf program right second → OrderedSubjects program thrower first second
 
 /-- A parallel Sub-Process body's instance against another: what it runs from its entered children, or from what one
 broadcast resumes, its completion under a completion condition removing the body, which alone holds them apart. -/
@@ -1070,12 +1093,11 @@ inductive Concurrent (program : Program) : QueuingMechanism → Account → Acco
   (§10.4.2); `flow.concurrentWrite` and `flow.concurrentInterference` (`Kernel.Admission.Flow.Concurrency.writeFanOut`). -/
   | writes {writer : Element} {left right : Account} : writer ∈ program.elements → WritePair program writer left right →
       Concurrent program .writes left right
-  /-- The handler runs one Compensation throw or Cancel End begins together, in declaration order, unless their
-  subjects are ordered in every run: §13.5.5, two handlers or a handler serving two subjects (`TwoRuns`);
-  `flow.concurrentWrite` and `flow.concurrentInterference` (`Kernel.Admission.Flow.Concurrency.compensationFanOut`). -/
+  /-- The handler runs one Compensation throw or Cancel End begins together, in declaration order, two handlers' or one's,
+  which runs once per record (§13.5.5), unless their subjects are ordered in every run; `flow.concurrentWrite` and
+  `flow.concurrentInterference` (`Kernel.Admission.Flow.Concurrency.compensationFanOut`). -/
   | compensating {thrower first second : Element} : thrower ∈ program.elements → Compensates program thrower →
-      HandlersOf program thrower first → HandlersOf program thrower second → TwoRuns program first second →
-      ¬ Ordered program first second →
+      HandlersOf program thrower first → HandlersOf program thrower second → ¬ Ordered program thrower first second →
       Concurrent program .compensating (handlerAccount program first) (handlerAccount program second)
   /-- The Conditional items one arming finds true, beside the work the entry that armed them begins and beside each
   other: §13.4.4 gives simultaneous triggers no order (P1 census, G2); `flow.concurrentWrite` and
@@ -1194,12 +1216,10 @@ theorem prevented_contested {program : Program} {left right : Visit} (one : Prev
     Contested program left right ∧ ¬ Together program left right :=
   ⟨.inl ⟨one, .inl other⟩, fun together => together.2 (.inl ⟨one, .inl other⟩)⟩
 
-theorem shared_handler_not_apart {program : Program} {thrower handler : Element} {first second : ElementId}
+theorem shared_handler_not_apart {program : Program} {thrower handler : Element}
     (member : thrower ∈ program.elements) (compensates : Compensates program thrower) (handles : HandlersOf program thrower handler)
-    (ofFirst : SubjectOf program handler first) (ofSecond : SubjectOf program handler second) (distinct : first ≠ second)
-    (unordered : ¬ Ordered program handler handler) (runs : ¬ AwaitsStimulus handler)
+    (unordered : ¬ Ordered program thrower handler handler) (runs : ¬ AwaitsStimulus handler)
     (race : (runFootprint program handler).races (runFootprint program handler) = true) : ¬ Apart program := fun apart =>
-  (apart.1 _ (mechanism_mem_all _) _ _ (.compensating member compensates handles handles
-    (.inr ⟨rfl, .inl ⟨first, ofFirst, ⟨second, ofSecond, distinct⟩⟩⟩) unordered)).1 ⟨_, _, .inr ⟨runs, rfl⟩, .inr ⟨runs, rfl⟩, race⟩
+  (apart.1 _ (mechanism_mem_all _) _ _ (.compensating member compensates handles handles unordered)).1 ⟨_, _, .inr ⟨runs, rfl⟩, .inr ⟨runs, rfl⟩, race⟩
 
 end Kernel.Laws.Flow

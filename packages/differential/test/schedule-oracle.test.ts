@@ -32,6 +32,7 @@ import { Action, admissionOf, checkedCodes, classify, type Classified } from "./
 import { checkModel, commandsFor, declaringAll, everyOrder, outcomeUnder, programOf, RaceTier, type Bounds, type ModelVerdict, type Stimulus, vocabularyOf } from "./schedule-oracle.ts";
 import { occurrenceBounds, occurrenceShapes } from "./schedule-oracle-occurrences.ts";
 import { recordShapes } from "./schedule-oracle-records.ts";
+import { runShapes } from "./schedule-oracle-runs.ts";
 import { contestedShapes, openedBounds, openedShapes, roundShapes, shapes, standingShapes, undoneShapes, type Shape } from "./schedule-oracle-shapes.ts";
 
 type Json = Record<string, unknown>;
@@ -572,6 +573,18 @@ const recordCount = 40;
 
 test(`schedule oracle: ${String(recordCount)} shapes of seed ${String(recordSeed)} whose records one closure leaves hold no admitted race`, (t) => {
   holdNoAdmittedRace(t, recordShapes(recordSeed, recordCount), recordCount / 2, checkedCodes, fastOccurrenceBounds);
+});
+
+/**
+ * The fast lane's shapes whose records stand in several compensation runs, or in one closure a parked join ran on: a fixed seed, so a
+ * failure replays, and one that draws two races admission let through while it trusted an order between runs and between two tokens
+ * (2026-12-24; 56 of 60 seeds draw one).
+ */
+const runSeed = 6;
+const runCount = 40;
+
+test(`schedule oracle: ${String(runCount)} shapes of seed ${String(runSeed)} whose records several compensation runs hold keep no admitted race`, (t) => {
+  holdNoAdmittedRace(t, runShapes(runSeed, runCount), runCount / 2, ["flow.concurrentInterference", "flow.concurrentWrite"], fastOccurrenceBounds);
 });
 
 /**

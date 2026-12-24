@@ -454,26 +454,22 @@ def compensationArms (program : Program) (handlerOf : Nat → Element) : Tag →
   | .index run, _ => handlerAccount program (handlerOf run)
   | _, _ => Account.none
 
-/-- Two handler runs that cannot both exist (`TwoRuns`) or whose subjects every run orders (`Ordered`). -/
-def compensationOrdered (program : Program) (handlerOf : Nat → Element) : Tag → Tag → Prop
-  | .index first, .index second =>
-    ¬ TwoRuns program (handlerOf first) (handlerOf second) ∨ Ordered program (handlerOf first) (handlerOf second)
+/-- Two handler runs whose subjects every run of the throw orders (`Ordered`). -/
+def compensationOrdered (program : Program) (thrower : Element) (handlerOf : Nat → Element) : Tag → Tag → Prop
+  | .index first, .index second => Ordered program thrower (handlerOf first) (handlerOf second)
   | _, _ => False
 
 /-- **The Compensation throw's pairing lemma**: two handler runs one throw begins, run `n` of the handler
-`handlerOf n`, are a `Concurrent .compensating` pair unless they cannot both exist or their subjects are ordered. -/
+`handlerOf n`, are a `Concurrent .compensating` pair unless their subjects are ordered. -/
 def compensationFan (program : Program) (thrower : Element) (handlerOf : Nat → Element)
     (member : thrower ∈ program.elements) (compensates : Compensates program thrower) : FanOut program where
   mechanism := .compensating
   tags := compensationTags program thrower handlerOf
   arm := compensationArms program handlerOf
-  ordered := compensationOrdered program handlerOf
+  ordered := compensationOrdered program thrower handlerOf
   pairs s t _ ts tt os _ := by
     match s, t, ts, tt, os with
-    | .index first, .index second, ts, tt, os =>
-      have two : TwoRuns program (handlerOf first) (handlerOf second) :=
-        Classical.byContradiction fun no => os (.inl no)
-      exact .inl (.compensating member compensates ts tt two fun ordered => os (.inr ordered))
+    | .index _, .index _, ts, tt, os => exact .inl (.compensating member compensates ts tt os)
     | .flow _, _, ts, _, _ | .child _, _, ts, _, _ | .resumed _ _, _, ts, _, _ | .continuation, _, ts, _, _ =>
       exact ts.elim
     | .index _, .flow _, _, tt, _ | .index _, .child _, _, tt, _ | .index _, .resumed _ _, _, tt, _

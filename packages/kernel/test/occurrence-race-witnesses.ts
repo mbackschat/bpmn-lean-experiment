@@ -18,6 +18,8 @@ export type OccurrenceWitness = Readonly<{
   stimuli: readonly Json[];
   /** Admission's code, and `null` for a control. */
   refused: string | null;
+  /** `false` for a control admission refuses too, a conservative reading; else a refused model races. */
+  races?: boolean;
 }>;
 
 const interference = "flow.concurrentInterference";

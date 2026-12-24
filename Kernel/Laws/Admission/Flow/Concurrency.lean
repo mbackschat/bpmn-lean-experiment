@@ -1276,20 +1276,68 @@ theorem flowReaches_path {program : Program} {sources : List ElementId} {target 
       extends_ target (.through (steps leaves) leads (transits_element passes) path)⟩) found
   exact ⟨source, listed, extends_ target (.direct (steps leaves) leads)⟩
 
+/-- What `endsAlone` finds, the law says. -/
+theorem endsAlone_iff {element : Element} :
+    Kernel.Admission.Flow.Concurrency.endsAlone element = true ↔ Laws.Flow.EndsAlone element := by
+  unfold Kernel.Admission.Flow.Concurrency.endsAlone Laws.Flow.EndsAlone
+  rw [Bool.and_eq_true, awaitsStimulus_iff, Option.isNone_iff_eq_none]
+
+theorem loopingScope_iff {element : Element} :
+    Kernel.Admission.Flow.Concurrency.loopingScope element = true ↔ Laws.Flow.LoopingScope element := by
+  unfold Kernel.Admission.Flow.Concurrency.loopingScope Laws.Flow.LoopingScope
+  rw [Bool.and_eq_true]
+
+theorem resumesTogether_of {program : Program} {element : Element} (resumes : Laws.Flow.ResumesTogether program element) :
+    Kernel.Admission.Flow.Concurrency.resumesTogether program element = true := by
+  unfold Kernel.Admission.Flow.Concurrency.resumesTogether
+  refine Bool.or_eq_true_iff.mpr (resumes.imp mayHold_of fun ⟨visit, holds⟩ => ?_)
+  have listed := catching_mem (element := element) (visit := visit)
+    (picks := fun subscription => Kernel.Admission.Flow.signalled subscription || Kernel.Admission.Flow.conditional subscription) <| by
+      cases holds with
+      | caught has caught picks => exact .caught has caught (picks_of picks)
+      | attached has inside picks => exact .attached has inside (picks_of picks)
+      | started starting picks => exact .started starting (picks_of picks)
+  exact Bool.not_eq_true' _ ▸ Bool.eq_false_iff.mpr fun empty => by
+    rw [List.isEmpty_iff.mp empty] at listed
+    cases listed
+
 /-- A subject the law says may complete twice in one closure, `completesTwice` finds. -/
 theorem completesTwice_of {reading : Reading} {program : Program} (resolve : TargetsResolve program)
     (ground : Grounded reading program) {subject : ElementId} (twice : Laws.Flow.CompletesTwice program subject) :
     (program.element? subject).any (Kernel.Admission.Flow.Concurrency.completesTwice reading program) = true := by
-  obtain ⟨element, located, either⟩ := twice
+  obtain ⟨element, located, joint, either⟩ := twice
   have seated := element?_mem located
   rw [located, Option.any_some]
   unfold Kernel.Admission.Flow.Concurrency.completesTwice
-  refine Bool.or_eq_true_iff.mpr (either.imp (fun ⟨runs, crowded⟩ => ?_) fun ⟨header, payload, loop, ⟨typed, looped, ends⟩⟩ => ?_)
-  · rw [Bool.and_eq_true, Bool.not_eq_true', Bool.not_eq_true']
-    exact ⟨Bool.eq_false_iff.mpr fun waits => runs (awaitsStimulus_iff.mp waits),
-      Bool.eq_false_iff.mpr fun once => crowded (runsOnce_sound resolve ground seated once)⟩
-  · simp only [typed, looped, Option.isSome_some, Bool.true_and]
-    exact instance_completes resolve ground seated typed ends
+  refine Bool.and_eq_true_iff.mpr ⟨Bool.not_eq_true' _ ▸ Bool.eq_false_iff.mpr fun alone => joint (endsAlone_iff.mp alone),
+    Bool.or_eq_true_iff.mpr (either.imp (fun crowded => ?_) fun ⟨loops, meets⟩ => ?_)⟩
+  · exact Bool.not_eq_true' _ ▸ Bool.eq_false_iff.mpr fun once => crowded (runsOnce_sound resolve ground seated once)
+  · refine Bool.and_eq_true_iff.mpr ⟨loopingScope_iff.mpr loops, Bool.or_eq_true_iff.mpr (meets.imp ?_ ?_)⟩
+    · exact fun ⟨_, _, typed, ends⟩ => instance_completes resolve ground seated typed ends
+    · exact fun ⟨inner, inside, resumes, around⟩ => List.any_eq_true.mpr ⟨inner, inside,
+        Bool.and_eq_true_iff.mpr ⟨resumesTogether_of resumes, encompasses_of ground.canonical around⟩⟩
+
+/-- `groupsOf` lists the law's groups. -/
+theorem groupsOf_iff {reading : Reading} {program : Program} (ground : Grounded reading program) {thrower : Element}
+    (seated : thrower ∈ program.elements) {subject group : ElementId} :
+    group ∈ Kernel.Admission.Flow.Concurrency.groupsOf program thrower subject ↔ Laws.Flow.GroupOf program thrower subject group := by
+  unfold Kernel.Admission.Flow.Concurrency.groupsOf Laws.Flow.GroupOf
+  cases located : program.element? subject with
+  | none => simp only [Option.map_none, Option.getD_none, List.not_mem_nil, reduceCtorEq, false_and, exists_false]
+  | some element =>
+    have inside := element?_mem located
+    have apart : ∀ {scope : Element}, (!(ancestors program program.elements.length thrower.header.parent).any (·.header.id == scope.header.id)) = true ↔
+        ∀ around, Laws.Flow.Ancestor program thrower around → around.header.id ≠ scope.header.id := fun {scope} => by
+      rw [Bool.not_eq_true', List.any_eq_false]
+      exact ⟨fun none around encloses same => none around (ancestors_of ground.canonical ground.ended seated encloses) (beq_iff_eq.mpr same),
+        fun none around listed same => none around (ancestors_ancestor ground.canonical seated listed) (beq_iff_eq.mp same)⟩
+    simp only [Option.map_some, Option.getD_some, List.mem_map, List.mem_filter, Bool.and_eq_true, loopingScope_iff, apart]
+    constructor
+    · rintro ⟨scope, ⟨listed, loops, outside⟩, rfl⟩
+      exact ⟨element, scope, rfl, ancestors_ancestor ground.canonical inside listed, loops, outside, rfl⟩
+    · rintro ⟨_, scope, ⟨⟩, enclosed⟩
+      obtain ⟨around, loops, outside, rfl⟩ := enclosed
+      exact ⟨scope, ⟨ancestors_of ground.canonical ground.ended inside around, loops, outside⟩, rfl⟩
 
 /-- A unit and the run of one element beside it, that run's uses without those `outside` leaves to it: the closure that adds
 the run's contribution covers both. -/
@@ -1459,111 +1507,124 @@ theorem handler_covers {reading : Reading} {program : Program} (resolve : Target
     rw [← thing]
     simp only [useOf, beq_iff_eq.mp compensates, ite_true]
 
-/-- Two distinct subjects a handler names, or one that may complete twice, `handlesTwice` finds. -/
-theorem handlesTwice_of {reading : Reading} {program : Program} (resolve : TargetsResolve program)
-    (ground : Grounded reading program) {handler : Element}
-    (twice : (∃ subject, Laws.Flow.SubjectOf program handler subject ∧ ∃ other, Laws.Flow.SubjectOf program handler other ∧ subject ≠ other) ∨
-      ∃ subject, Laws.Flow.SubjectOf program handler subject ∧ Laws.Flow.CompletesTwice program subject) :
-    Kernel.Admission.Flow.Concurrency.handlesTwice reading program handler = true := by
-  unfold Kernel.Admission.Flow.Concurrency.handlesTwice
-  rw [Bool.or_eq_true]
-  rcases twice with ⟨subject, one, other, ⟨two, distinct⟩⟩ | ⟨subject, one, twice⟩
-  · have first := List.mem_eraseDups.mpr (subjectsOf_mem one)
-    have second := List.mem_eraseDups.mpr (subjectsOf_mem two)
-    refine .inl (decide_eq_true ?_)
-    cases listed : (Kernel.Admission.Flow.subjectsOf program handler).eraseDups with
-    | nil => rw [listed] at first; cases first
-    | cons head rest =>
-      cases rest with
-      | nil =>
-        rw [listed] at first second
-        exact absurd ((List.mem_singleton.mp first).trans (List.mem_singleton.mp second).symm) distinct
-      | cons _ _ => simp only [List.length_cons]; omega
-  · exact .inr (List.any_eq_true.mpr ⟨subject, subjectsOf_mem one, completesTwice_of resolve ground twice⟩)
+/-- A path the walk finds from one element, the law has. -/
+theorem flowReaches_from {program : Program} {source target : ElementId} (found : flowReaches program [source] target = true) :
+    Laws.Flow.TransitPath program source target := by
+  obtain ⟨_, listed, path⟩ := flowReaches_path found
+  exact List.mem_singleton.mp listed ▸ path
 
-/-- Two subjects `joined` orders, the law orders: from a boundary Event of the first, or because the second follows it. -/
-theorem joined_ordered {reading : Reading} {program : Program} (resolve : TargetsResolve program)
+theorem bounds_leads {program : Program} {first second : ElementId}
+    (found : Kernel.Admission.Flow.Concurrency.bounds program first second = true) : Laws.Flow.BoundaryLeads program first second := by
+  obtain ⟨source, listed, path⟩ := flowReaches_path found
+  cases located : program.element? first with
+  | none => rw [located] at listed; cases listed
+  | some host =>
+    cases has : host.envelope? with
+    | none => simp only [located, Option.bind_some, has, Option.map_none, Option.getD_none] at listed; cases listed
+    | some envelope =>
+      simp only [located, Option.bind_some, has, Option.map_some, Option.getD_some] at listed
+      obtain ⟨boundary, inside, rfl⟩ := List.mem_map.mp listed
+      exact ⟨host, envelope, boundary, located, has, inside, path⟩
+
+theorem followsOnce_follows {reading : Reading} {program : Program} (resolve : TargetsResolve program)
     (ground : Grounded reading program) {first second : ElementId}
-    (joined : (flowReaches program ((((program.element? first).bind (·.envelope?)).map (·.boundaries.map (·.id))).getD []) second ||
-      (flowReaches program [first] second && (flowReaches program [second] first ||
-        (!reaches program [second] first && (program.element? first).any (runsOnce reading program))))) = true) :
-    Laws.Flow.BoundaryLeads program first second ∨ Laws.Flow.Follows program first second := by
-  have from_ : ∀ {source target : ElementId}, flowReaches program [source] target = true → Laws.Flow.TransitPath program source target :=
-    fun found => by
-      obtain ⟨_, listed, path⟩ := flowReaches_path found
-      exact List.mem_singleton.mp listed ▸ path
-  simp only [Bool.or_eq_true, Bool.and_eq_true, Bool.not_eq_true'] at joined
-  rcases joined with bounded | ⟨leads, back⟩
-  · obtain ⟨source, listed, path⟩ := flowReaches_path bounded
-    cases located : program.element? first with
-    | none => rw [located] at listed; cases listed
-    | some host =>
-      cases has : host.envelope? with
-      | none => simp only [located, Option.bind_some, has, Option.map_none, Option.getD_none] at listed; cases listed
-      | some envelope =>
-        simp only [located, Option.bind_some, has, Option.map_some, Option.getD_some] at listed
-        obtain ⟨boundary, inside, rfl⟩ := List.mem_map.mp listed
-        exact .inl ⟨host, envelope, boundary, located, has, inside, path⟩
-  · refine .inr ⟨from_ leads, back.imp from_ fun ⟨never, once⟩ => ?_⟩
-    obtain ⟨element, located, once⟩ := (Option.any_eq_true _ _).mp once
-    have stays : ¬ Laws.Flow.Goes program second first := fun goes => by
-      rw [reaches_of resolve List.mem_cons_self goes] at never
-      cases never
-    exact ⟨stays, element, located, runsOnce_sound resolve ground (element?_mem located) once⟩
+    (found : Kernel.Admission.Flow.Concurrency.followsOnce reading program first second = true) : Laws.Flow.Follows program first second := by
+  unfold Kernel.Admission.Flow.Concurrency.followsOnce at found
+  simp only [Bool.or_eq_true, Bool.and_eq_true, Bool.not_eq_true'] at found
+  obtain ⟨⟨leads, once⟩, back⟩ := found
+  obtain ⟨element, located, once⟩ := (Option.any_eq_true _ _).mp once
+  refine ⟨flowReaches_from leads, ⟨element, located, runsOnce_sound resolve ground (element?_mem located) once⟩,
+    back.imp flowReaches_from fun never goes => ?_⟩
+  rw [reaches_of resolve List.mem_cons_self goes] at never
+  cases never
+
+theorem alternate_alternates {program : Program} {first second : ElementId}
+    (found : Kernel.Admission.Flow.Concurrency.alternate program first second = true) : Laws.Flow.Alternate program first second := by
+  unfold Kernel.Admission.Flow.Concurrency.alternate at found
+  simp only [Bool.and_eq_true] at found
+  obtain ⟨⟨⟨one, two⟩, forth⟩, back⟩ := found
+  have alone : ∀ {id : ElementId}, (program.element? id).any Kernel.Admission.Flow.Concurrency.endsAlone = true →
+      ∃ element, program.element? id = some element ∧ Laws.Flow.EndsAlone element := fun found => by
+    obtain ⟨element, located, ends⟩ := (Option.any_eq_true _ _).mp found
+    exact ⟨element, located, endsAlone_iff.mp ends⟩
+  exact ⟨alone one, alone two, flowReaches_from forth, flowReaches_from back⟩
+
+/-- Two subjects `orderedSubjects` orders, the law orders. -/
+theorem orderedSubjects_ordered {reading : Reading} {program : Program} (resolve : TargetsResolve program)
+    (ground : Grounded reading program) {thrower : Element} (seated : thrower ∈ program.elements) {first second : ElementId}
+    (found : Kernel.Admission.Flow.Concurrency.orderedSubjects reading program thrower first second = true) :
+    Laws.Flow.OrderedSubjects program thrower first second := by
+  unfold Kernel.Admission.Flow.Concurrency.orderedSubjects at found
+  have never : ∀ {subject : ElementId},
+      (!(program.element? subject).any (Kernel.Admission.Flow.Concurrency.completesTwice reading program)) = true →
+        ¬ Laws.Flow.CompletesTwice program subject := fun once twice => by
+    rw [completesTwice_of resolve ground twice] at once; cases once
+  have single : ∀ {subject : ElementId}, (∀ group ∈ Kernel.Admission.Flow.Concurrency.groupsOf program thrower subject,
+      (!(program.element? group).any (Kernel.Admission.Flow.Concurrency.completesTwice reading program)) = true) →
+        ∀ group, Laws.Flow.GroupOf program thrower subject group → ¬ Laws.Flow.CompletesTwice program group :=
+    fun every group holds => never (every group ((groupsOf_iff ground seated).mpr holds))
+  rcases Bool.or_eq_true_iff.mp found with same | apart
+  · obtain ⟨same, every⟩ := Bool.and_eq_true_iff.mp same
+    have every := List.all_eq_true.mp every
+    exact .inl ⟨beq_iff_eq.mp same, ⟨fun _ => .rfl, single fun group listed => every group (List.mem_cons_of_mem _ listed)⟩,
+      never (every first List.mem_cons_self)⟩
+  · obtain ⟨left, ours, apart⟩ := List.any_eq_true.mp apart
+    obtain ⟨right, theirs, apart⟩ := List.any_eq_true.mp apart
+    simp only [Bool.and_eq_true, Bool.or_eq_true, bne_iff_ne] at apart
+    obtain ⟨⟨⟨distinct, alike⟩, every⟩, ordered⟩ := apart
+    have alike := beq_iff_eq.mp alike
+    have held : ∀ {member subject : ElementId}, member ∈ subject :: Kernel.Admission.Flow.Concurrency.groupsOf program thrower subject →
+        member = subject ∨ Laws.Flow.GroupOf program thrower subject member :=
+      fun listed => (List.mem_cons.mp listed).imp_right (groupsOf_iff ground seated).mp
+    refine .inr ⟨left, right, held ours, held theirs, distinct, ⟨fun group => ?_, single (List.all_eq_true.mp every)⟩, ?_⟩
+    · rw [← groupsOf_iff ground seated, ← groupsOf_iff ground seated, alike]
+    · rcases ordered with (((one | two) | three) | four) | five
+      · exact .inl (bounds_leads one)
+      · exact .inr (.inl (bounds_leads two))
+      · exact .inr (.inr (.inl (followsOnce_follows resolve ground three)))
+      · exact .inr (.inr (.inr (.inl (followsOnce_follows resolve ground four))))
+      · exact .inr (.inr (.inr (.inr (alternate_alternates five))))
 
 /-- Two handlers whose subjects `compensationFanOut` orders, pair by pair, the law orders. -/
 theorem handlers_ordered {reading : Reading} {program : Program} (resolve : TargetsResolve program)
-    (ground : Grounded reading program) {left right : Element} {joined : ElementId → ElementId → Bool}
-    (joins : ∀ first second, joined first second = true →
-      Laws.Flow.BoundaryLeads program first second ∨ Laws.Flow.Follows program first second)
-    (ordered : ((Kernel.Admission.Flow.subjectsOf program left).all fun first =>
-      (Kernel.Admission.Flow.subjectsOf program right).all fun second =>
-        (first == second && !(program.element? first).any (Kernel.Admission.Flow.Concurrency.completesTwice reading program)) ||
-          (!(first == second && (program.element? first).any (runsTwice reading program (program.elements.length + 1))) &&
-            (joined first second || joined second first))) = true) : Laws.Flow.Ordered program left right := by
-  intro first second one two
-  have each := List.all_eq_true.mp (List.all_eq_true.mp ordered first (subjectsOf_mem one)) second (subjectsOf_mem two)
-  rcases Bool.or_eq_true_iff.mp each with same | apart
-  · obtain ⟨same, once⟩ := Bool.and_eq_true_iff.mp same
-    exact .inl ⟨beq_iff_eq.mp same, fun twice => by rw [completesTwice_of resolve ground twice] at once; cases once⟩
-  · obtain ⟨never, either⟩ := Bool.and_eq_true_iff.mp apart
-    refine .inr ⟨fun same element located twice => ?_, ?_⟩
-    · rw [beq_iff_eq.mpr same, located, Option.any_some,
-        runsTwice_of resolve ground.faithful ground.errors twice] at never
-      cases never
-    · rcases Bool.or_eq_true_iff.mp either with forth | back
-      · exact (joins _ _ forth).elim .inl fun follows => .inr (.inr (.inl follows))
-      · exact (joins _ _ back).elim (fun leads => .inr (.inl leads)) fun follows => .inr (.inr (.inr follows))
+    (ground : Grounded reading program) {thrower left right : Element} (seated : thrower ∈ program.elements)
+    (ordered : ((Kernel.Admission.Flow.subjectsOf program left).all fun first => (Kernel.Admission.Flow.subjectsOf program right).all
+      (Kernel.Admission.Flow.Concurrency.orderedSubjects reading program thrower first)) = true) :
+    Laws.Flow.Ordered program thrower left right := fun first second one two =>
+  orderedSubjects_ordered resolve ground seated
+    (List.all_eq_true.mp (List.all_eq_true.mp ordered first (subjectsOf_mem one)) second (subjectsOf_mem two))
 
-theorem ordered_symm {program : Program} {left right : Element} (ordered : Laws.Flow.Ordered program left right) :
-    Laws.Flow.Ordered program right left := by
+theorem ordered_symm {program : Program} {thrower left right : Element} (ordered : Laws.Flow.Ordered program thrower left right) :
+    Laws.Flow.Ordered program thrower right left := by
   intro first second one two
-  rcases ordered second first two one with ⟨rfl, once⟩ | ⟨apart, one | two | three | four⟩
+  rcases ordered second first two one with ⟨rfl, once⟩ | ⟨ours, theirs, held, shown⟩
   · exact .inl ⟨rfl, once⟩
-  all_goals refine .inr ⟨fun same => same ▸ apart same.symm, ?_⟩
-  · exact .inr (.inl one)
-  · exact .inl two
-  · exact .inr (.inr (.inr three))
-  · exact .inr (.inr (.inl four))
+  · obtain ⟨holds, distinct, ⟨alike, single⟩, order⟩ := shown
+    refine .inr ⟨theirs, ours, holds, held, distinct.symm, ⟨fun group => (alike group).symm,
+      fun group inside => single group ((alike group).mpr inside)⟩, ?_⟩
+    rcases order with one | two | three | four | ⟨alone, other, forth, back⟩
+    · exact .inr (.inl one)
+    · exact .inl two
+    · exact .inr (.inr (.inr (.inl three)))
+    · exact .inr (.inr (.inl four))
+    · exact .inr (.inr (.inr (.inr ⟨other, alone, back, forth⟩)))
 
-/-- What `compensationFanOut` compares: every two handlers of its list it leaves unordered, and each that runs twice and is
-unordered against itself. -/
+/-- What `compensationFanOut` compares: every two handlers of its list it leaves unordered, and each with itself. -/
 private theorem handlerPairs_free {reading : Reading} {program : Program} {unit : Element → Closure} {ordered : Element → Element → Bool} :
     ∀ {list : List Element}, Kernel.Admission.Flow.Concurrency.compensationFanOut.pairs reading program unit ordered list = none →
       (list.Pairwise fun own other => ordered own other = false → conflict reading program (unit own) (unit other) = none) ∧
-        ∀ own ∈ list, Kernel.Admission.Flow.Concurrency.handlesTwice reading program own = true → ordered own own = false →
-          conflict reading program (unit own) (unit own) = none
+        ∀ own ∈ list, ordered own own = false → conflict reading program (unit own) (unit own) = none
   | [], _ => ⟨.nil, fun _ inside => nomatch inside⟩
   | own :: rest, free => by
     unfold Kernel.Admission.Flow.Concurrency.compensationFanOut.pairs at free
     simp only [Option.orElse_eq_orElse, Option.orElse_eq_or, Option.or_eq_none_iff, List.findSome?_eq_none_iff, List.mem_filter,
-      List.mem_append, Bool.not_eq_true'] at free
+      Bool.not_eq_true'] at free
     obtain ⟨against, later⟩ := free
     obtain ⟨between, itself⟩ := handlerPairs_free later
-    refine ⟨.cons (fun other inside unordered => against other ⟨.inr inside, unordered⟩) between, fun other inside twice unordered => ?_⟩
+    refine ⟨.cons (fun other inside unordered => against other ⟨List.mem_cons_of_mem _ inside, unordered⟩) between, fun other inside unordered => ?_⟩
     rcases List.mem_cons.mp inside with rfl | inside
-    · exact against other ⟨.inl (by rw [ite_eq_left twice]; exact List.mem_cons_self), unordered⟩
-    · exact itself other inside twice unordered
+    · exact against other ⟨List.mem_cons_self, unordered⟩
+    · exact itself other inside unordered
 
 /-- **The handlers one Compensation throw or Cancel End begins together are apart** where `compensationFanOut` frees them
 (BPMN 2.0.2 §13.5.5). -/
@@ -1571,28 +1632,28 @@ theorem compensating_apart {reading : Reading} {program : Program} (resolve : Ta
     (ground : Grounded reading program) {thrower first second : Element} (seated : thrower ∈ program.elements)
     (free : compensationFanOut reading program thrower = none) (compensates : Laws.Flow.Compensates program thrower)
     (one : Laws.Flow.HandlersOf program thrower first) (two : Laws.Flow.HandlersOf program thrower second)
-    (twice : Laws.Flow.TwoRuns program first second) (unordered : ¬ Laws.Flow.Ordered program first second) :
+    (unordered : ¬ Laws.Flow.Ordered program thrower first second) :
     Freed program (Laws.Flow.handlerAccount program first) (Laws.Flow.handlerAccount program second) := by
   unfold Kernel.Admission.Flow.Concurrency.compensationFanOut at free
   simp only [ground.faithful.compensates thrower compensates, Bool.not_true, Bool.false_eq_true, ite_false] at free
   obtain ⟨between, itself⟩ := handlerPairs_free free
   have listed : ∀ {handler : Element}, Laws.Flow.HandlersOf program thrower handler →
       handler ∈ Kernel.Admission.Flow.handlersOf reading program thrower := fun holds => handlersOf_of ground seated compensates holds
-  have joins := fun first second => joined_ordered resolve ground (first := first) (second := second)
   by_cases same : first.header.id = second.header.id
-  · obtain ⟨rfl, again⟩ := twice.resolve_left fun distinct => distinct same
+  · obtain rfl : first = second := Option.some.inj ((ground.canonical.element _ (handlersOf_seated one)).symm.trans
+      (same ▸ ground.canonical.element _ (handlersOf_seated two)))
     have covers := handler_covers resolve ground (handlersOf_seated one) rfl
-    exact conflict_free ground (itself first (listed one) (handlesTwice_of resolve ground again)
-      (Bool.eq_false_iff.mpr fun ordered => unordered (handlers_ordered resolve ground joins ordered)))
+    exact conflict_free ground (itself first (listed one)
+      (Bool.eq_false_iff.mpr fun ordered => unordered (handlers_ordered resolve ground seated ordered)))
       (fun checked => covers (by split at checked <;> exact checked)) fun checked => covers (by split at checked <;> exact checked)
   · have ours := handler_covers resolve ground (handlersOf_seated one) rfl
     have theirs := handler_covers resolve ground (handlersOf_seated two) rfl
     rcases either_of_pairwise between (listed one) (listed two) fun equal => same (equal ▸ rfl) with free | free
     · exact conflict_free ground
-        (free (Bool.eq_false_iff.mpr fun ordered => unordered (handlers_ordered resolve ground joins ordered)))
+        (free (Bool.eq_false_iff.mpr fun ordered => unordered (handlers_ordered resolve ground seated ordered)))
         (fun checked => ours (by split at checked <;> exact checked)) fun checked => theirs (by split at checked <;> exact checked)
     · exact (conflict_free ground
-        (free (Bool.eq_false_iff.mpr fun ordered => unordered (ordered_symm (handlers_ordered resolve ground joins ordered))))
+        (free (Bool.eq_false_iff.mpr fun ordered => unordered (ordered_symm (handlers_ordered resolve ground seated ordered))))
         (fun checked => theirs (by split at checked <;> exact checked))
         fun checked => ours (by split at checked <;> exact checked)).symm
 

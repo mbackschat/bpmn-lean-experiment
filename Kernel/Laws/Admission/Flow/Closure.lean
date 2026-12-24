@@ -581,6 +581,10 @@ theorem signalsCaught_mem {program : Program} {element : Element} {visit : Laws.
   | attached has inside takes => exact .attached has inside (hears takes)
   | started starting takes => exact .started starting (hears takes)
 
+/-- A Signal or Conditional subscription the law names, `catching`'s picks take. -/
+theorem picks_of {subscription : Subscription} (either : Laws.Flow.Signalled subscription ∨ Laws.Flow.Conditional subscription) :
+    (signalled subscription || conditional subscription) = true := Bool.or_eq_true_iff.mpr either
+
 /-- Every Conditional catch, boundary and Event Sub-Process start of the program is among those a write arms. -/
 theorem conditionalCatches_mem {program : Program} {visit : Laws.Flow.Visit}
     (holds : Laws.Flow.ProgramCatching program Laws.Flow.Conditional visit) : ofLaw visit ∈ conditionalCatches program :=

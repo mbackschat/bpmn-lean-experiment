@@ -409,20 +409,70 @@ def instanceClosure (reading : Reading) (program : Program) (element : Element) 
           meetsSibling reading program id { beside with withdraws := run.withdraws ++ beside.withdraws }
         completes := true }
 
-/-- Whether `subject` may complete twice in one closure, so that its records there have no order and their handlers run
-together (COMPENSATION-SEMANTICS-SPEC I1 (d), DC15 (c)): it completes without waiting for an input and does not run
-once along one token's path (`runsOnce`), or it is a Multi-Instance Sub-Process whose instances may complete in one
-closure (`instanceClosure`). -/
-def completesTwice (reading : Reading) (program : Program) (subject : Element) : Bool :=
-  (!awaitsStimulus subject && !runsOnce reading program subject) ||
-    (subject.scope?.isSome && ((subject.envelope?).bind (·.multiInstance)).isSome &&
-      (instanceClosure reading program subject).completes)
+/-- Whether each completion of `element` takes an input of its own, so that no closure completes it twice or beside another
+such: it waits for a stimulus and is no Multi-Instance Activity, which completes without one where it has no item. -/
+def endsAlone (element : Element) : Bool :=
+  awaitsStimulus element && ((element.envelope?).bind (·.multiInstance)).isNone
 
-/-- Whether the compensation handler `element` may run for two records in one closure: two distinct subjects name it
-(#155), or one may complete twice in one closure (`completesTwice`). -/
-def handlesTwice (reading : Reading) (program : Program) (element : Element) : Bool :=
-  (subjectsOf program element).eraseDups.length ≥ 2 ||
-    (subjectsOf program element).any fun id => (program.element? id).any (completesTwice reading program)
+/-- Whether `element` is a Multi-Instance Sub-Process or Transaction, whose body retains the records its instances left as
+one group (COMPENSATION-SEMANTICS-SPEC I9). -/
+def loopingScope (element : Element) : Bool :=
+  element.scope?.isSome && ((element.envelope?).bind (·.multiInstance)).isSome
+
+/-- Whether one Signal or write may resume several occurrences of `element`: it holds a Signal or Conditional subscription or
+may wait for its InputSet. -/
+def resumesTogether (program : Program) (element : Element) : Bool :=
+  mayHold program element || !(catching (fun subscription => signalled subscription || conditional subscription) element).isEmpty
+
+/-- Whether `subject` may complete twice in one closure, so that its records there have no order and their handlers run
+together (COMPENSATION-SEMANTICS-SPEC I1 (d), DC15 (c)): it may complete without an input of its own (`endsAlone`) and does
+not run once along one token's path (`runsOnce`), or it is a Multi-Instance Sub-Process whose instances may complete in the
+closure that begins them (`instanceClosure`) or, whenever one Signal or write resumes them together, in a later one. -/
+def completesTwice (reading : Reading) (program : Program) (subject : Element) : Bool :=
+  !endsAlone subject && (!runsOnce reading program subject || (loopingScope subject &&
+    ((instanceClosure reading program subject).completes || program.elements.any fun inner =>
+      resumesTogether program inner && encompasses program subject.header.id inner.header.id)))
+
+/-- The Multi-Instance Scopes around `subject` and not around `thrower`, innermost first: each keeps `subject`'s records in a
+group, whose handlers begin in a run of their own (`Kernel.Feature.Compensation.beginHandler`). -/
+def groupsOf (program : Program) (thrower : Element) (subject : ElementId) : List ElementId :=
+  let around (element : Element) : List Element := ancestors program program.elements.length element.header.parent
+  ((program.element? subject).map fun element => ((around element).filter fun scope =>
+    loopingScope scope && !(around thrower).any (·.header.id == scope.header.id)).map (·.header.id)).getD []
+
+/-- Whether every record of `first` precedes a later one of `second`, and a record of `first` after one of `second` precedes
+it too or cannot exist: a path leads from `first` to `second`, `first` runs once along one token's path (`runsOnce`), and
+either a path leads back or no way a token can go from `second` returns (`reaches`, which passes Activities and follows
+boundary flows, unlike `flowReaches`). Where a second token moves, one may complete `first` after `second`, or complete both
+in one closure, whose records only the program's structure orders. -/
+def followsOnce (reading : Reading) (program : Program) (first second : ElementId) : Bool :=
+  flowReaches program [first] second && (program.element? first).any (runsOnce reading program) &&
+    (flowReaches program [second] first || !reaches program [second] first)
+
+/-- Whether a path leads from a boundary Event of `first` to `second`, which orders their records whenever each completed. -/
+def bounds (program : Program) (first second : ElementId) : Bool :=
+  flowReaches program ((((program.element? first).bind (·.envelope?)).map (·.boundaries.map (·.id))).getD []) second
+
+/-- Whether paths lead both ways between two subjects of which no closure completes two (`endsAlone`), so that their completion
+orders any two of their records. -/
+def alternate (program : Program) (first second : ElementId) : Bool :=
+  (program.element? first).any endsAlone && (program.element? second).any endsAlone &&
+    flowReaches program [first] second && flowReaches program [second] first
+
+/-- Whether `Kernel.Feature.Compensation.precedes` orders every record of `first` and every record of `second` one
+Compensation throw or Cancel End `thrower` meets, in every run. It orders the records of one run only, so two subjects are
+compared where their records, or the groups that hold them (`groupsOf`), stand in one run: the groups around both are the same
+and none may complete twice in one closure (`completesTwice`), which would begin two runs beside each other. There the
+records of one subject are ordered by completion unless it may complete twice in one closure, and those of two by a path
+(`bounds`, `followsOnce`, `alternate`). A data dependency is not counted, a conservative reading. -/
+def orderedSubjects (reading : Reading) (program : Program) (thrower : Element) (first second : ElementId) : Bool :=
+  let twice (subject : ElementId) : Bool := (program.element? subject).any (completesTwice reading program)
+  let groups (subject : ElementId) : List ElementId := groupsOf program thrower subject
+  (first == second && (first :: groups first).all (!twice ·)) ||
+    (first :: groups first).any fun left => (second :: groups second).any fun right =>
+      left != right && groups left == groups right && (groups left).all (!twice ·) &&
+        (bounds program left right || bounds program right left || followsOnce reading program left right ||
+          followsOnce reading program right left || alternate program left right)
 
 /-- What runs after `element` completes in its closure: what the completion queues by signal (`queuedBeside`) and the
 tokens of its own way on, or with `signals` the former alone; a loop's tokens leave it only once its finish, a signal,
@@ -509,27 +559,13 @@ def writeFanOut (reading : Reading) (program : Program) (element : Element) : Op
 
 /-- Under `BranchSchedule.orderInvariant`, the compensation handlers one Compensation throw or Cancel End may begin
 together may not conflict: a handler's own run, without the resumption of the trigger once it completes, which comes
-after every handler it races. `Kernel.Feature.Compensation.precedes` orders two records by Sequence Flow from one
-subject or its boundary Events to the other's, by data or by one subject; handlers it leaves unordered begin together,
-in declaration order, an order no input states (BPMN 2.0.2 §13.5.5; issue #81). A pair of handlers counts as ordered
-only when `precedes` orders every pair of their records in every run (P1 track review, change 1), which holds for two
-subjects that are one, ordered by completion; or a path leads from one's boundary Events to the other, ordered whatever
-the completion; or a path leads from `a` to `b`, which orders every record of `a` before a later one of `b`, and a record
-of `a` after one of `b` is ordered too or cannot exist: a path leads back from `b` to `a`, so their completion orders
-that pair the same way, or `a` runs once along one token's path (`runsOnce`) and no way a token can go from `b`
-(`reaches`, which passes Activities and follows boundary flows, unlike `flowReaches`) returns to `a`. Without
-`runsOnce` a second token completes `a` after `b` (a conditioned path from `a` to `b` beside a fork, the review's
-witness; a fork sending a second token to `a`, though every path to `b` passes `a`); without `reaches` one token
-returns to `a` through an Activity or a boundary flow; and a Scope around `a` entered again hands its parent the records
-of two occurrences, which meet in one run. A data dependency is not counted, a conservative reading. Two records of one
-closure are ordered by the program's structure (`Kernel.structurallyBefore`), which admission holds to the closure's
-own order wherever `precedes` needs it (`Kernel.Admission.Flow.Order`), so the same pairs are ordered. A handler
-runs once per record, so one that two distinct subjects name is held against itself too, unless their records are
-ordered (#155), and so is one whose subject may complete twice in one closure (`completesTwice`), whose records there
-have no order (I1 (d)), though a path leads from the subject back to it: that orders one occurrence after another, never
-two open at once (`runsTwice`), which one Signal or write may end together; an Event Sub-Process handler, whose one subject `subjectsOf` lists twice, is not. The records
-its subject kept stand in the context of the one run that begins it (`Kernel.Feature.Compensation.beginHandler`), so no
-other handler finds them. -/
+after every handler it races. `Kernel.Feature.Compensation.precedes` orders some records; handlers it leaves unordered
+begin together, in declaration order, an order no input states (BPMN 2.0.2 §13.5.5; issue #81). So every two handlers are
+compared, and each with itself, since a handler runs once per record, unless every pair of their subjects is ordered in
+every run (`orderedSubjects`). Two records of one closure `precedes` orders by the program's structure
+(`Kernel.structurallyBefore`), which admission holds to the closure's own order wherever that is needed
+(`Kernel.Admission.Flow.Order`). The records a subject kept stand in the context of the one run that begins its Event
+Sub-Process handler (`Kernel.Feature.Compensation.beginHandler`), so no other handler finds them. -/
 def compensationFanOut (reading : Reading) (program : Program) (element : Element) : Option String :=
   if !reading.compensates element then none
   else
@@ -546,24 +582,12 @@ def compensationFanOut (reading : Reading) (program : Program) (element : Elemen
           use.tag == .compensates && (subjectsOf program handler).any (encompasses program · use.id)
         { begun with footprint, completed, withdraws := run.withdraws ++ begun.withdraws
                      uses := (usesOf reading program completed footprint.writes).filter (!kept ·) }
-    let boundariesOf (id : ElementId) : List ElementId :=
-      (((program.element? id).bind (·.envelope?)).map (·.boundaries.map (·.id))).getD []
-    let follows (first second : ElementId) : Bool :=
-      flowReaches program [first] second && (flowReaches program [second] first ||
-        (!reaches program [second] first && (program.element? first).any (runsOnce reading program)))
-    let joined (first second : ElementId) : Bool := flowReaches program (boundariesOf first) second || follows first second
-    let twice (subject : ElementId) : Bool := (program.element? subject).any (completesTwice reading program)
-    let openAgain (subject : ElementId) : Bool :=
-      (program.element? subject).any (runsTwice reading program (program.elements.length + 1))
     let ordered (left right : Element) : Bool :=
-      (subjectsOf program left).all fun first => (subjectsOf program right).all fun second =>
-        (first == second && !twice first) ||
-          (!(first == second && openAgain first) && (joined first second || joined second first))
+      (subjectsOf program left).all fun first => (subjectsOf program right).all (orderedSubjects reading program element first)
     let rec pairs : List Element → Option String
       | [] => none
       | handler :: rest =>
-        let against := (if handlesTwice reading program handler then [handler] else []) ++ rest
-        (against.filter (!ordered handler ·)).findSome? (fun other => conflict reading program (unit handler) (unit other)) <|>
+        ((handler :: rest).filter (!ordered handler ·)).findSome? (fun other => conflict reading program (unit handler) (unit other)) <|>
           pairs rest
     pairs (handlersOf reading program element)
 
