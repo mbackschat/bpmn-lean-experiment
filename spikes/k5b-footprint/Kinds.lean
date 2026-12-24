@@ -12,6 +12,8 @@ import all Standing
 import all Arrived
 import all Hosts
 import all Guarded
+public import Inner
+import all Inner
 import all Pair
 import all Jobs
 import all Opens
@@ -43,7 +45,7 @@ import all Kernel.Laws.Step
 /-! # Spike (K5b, second trial): what one pending unit is, kind by kind
 
 `Kind` names the four units the first trial proved in pairs: an interrupting boundary's firing, the cancellation of a host, the completion of a
-fired boundary's occurrence and the begin of a plain User Task; and `bare`, the cancellation of a host that owns no scope occurrence. Every theorem here is about one kind alone: what is known of the unit where it
+fired boundary's occurrence and the begin of a plain User Task; `bare`, the cancellation of a host that owns no scope occurrence; and tokens, `nest` the one that enters a scope occurrence of its own. Every theorem here is about one kind alone: what is known of the unit where it
 waits (`Known`), that its footprint is told (`Known.tells`), that it is local (`Known.runs`), and what it may add (`Known.adds`). -/
 
 @[expose] public section
@@ -91,6 +93,7 @@ inductive Kind where
   | job (flow : FlowId) (scope : ScopeOccurrenceId) (source : Option FlowSource) (element : ElementId)
   | enter (flow : FlowId) (scope : ScopeOccurrenceId) (source : Option FlowSource) (task : ElementId) (header : Header) (payload : ActivityPayload) (work : UserWork) (type_ : String)
   | guard (flow : FlowId) (scope : ScopeOccurrenceId) (source : Option FlowSource) (task : ElementId) (header : Header) (payload : ActivityPayload) (work : UserWork) (type_ : String)
+  | nest (flow : FlowId) (scope : ScopeOccurrenceId) (source : Option FlowSource) (sub : ElementId) (header : Header) (payload : ScopePayload) (start : ElementId) (type_ : String)
 
 namespace Kind
 
@@ -103,6 +106,7 @@ def next : Kind → Work
   | job flow scope source _ => .token flow scope source
   | enter flow scope source _ _ _ _ _ => .token flow scope source
   | guard flow scope source _ _ _ _ _ => .token flow scope source
+  | nest flow scope source _ _ _ _ _ => .token flow scope source
 
 def own : Kind → Own
   | fire _ _ host => ⟨host.scope, some host, false⟩
@@ -113,6 +117,7 @@ def own : Kind → Own
   | job _ scope _ _ => ⟨scope, none, false⟩
   | enter _ scope _ _ _ _ _ _ => ⟨scope, none, false⟩
   | guard _ scope _ _ _ _ _ _ => ⟨scope, none, false⟩
+  | nest _ scope _ _ _ _ _ _ => ⟨scope, none, false⟩
 
 def effect (ctx : Ctx) (s : State) : Kind → Effect
   | fire item _ host => hostEffect ctx item.element host (fun _ => host.element) s
@@ -123,6 +128,7 @@ def effect (ctx : Ctx) (s : State) : Kind → Effect
   | job _ scope _ element => K5bLeaves.choosingEffect ⟨scope, element⟩ {}
   | enter _ scope _ task header payload _ _ => beginEffect ctx (.activity header payload) task scope
   | guard _ scope _ task header payload _ _ => K5bHosts.guardEffect ctx header payload task scope
+  | nest _ scope _ sub _ _ _ _ => K5bLeaves.choosingEffect ⟨scope, sub⟩ {}
 
 /-- What it touches. -/
 def foot (ctx : Ctx) (v : UnitKey) (s : State) : Kind → Foot
@@ -134,6 +140,7 @@ def foot (ctx : Ctx) (v : UnitKey) (s : State) : Kind → Foot
   | job flow scope _ element => K5bUnit.cells ctx v flow scope element s
   | enter _ scope _ task header payload _ _ => K5bBegun.taskCells ctx v (.activity header payload) task scope s
   | guard _ scope _ task header payload _ _ => K5bHosts.guardCells ctx v task scope header payload s
+  | nest _ scope _ _ _ _ _ _ => K5bInner.nestCells v scope s
 
 /-- With what its start asks of the state besides. -/
 def wide (ctx : Ctx) (v : UnitKey) (s : State) (k : Kind) : Foot :=
@@ -193,6 +200,14 @@ structure GuardKnown (ctx : Ctx) (v : UnitKey) (flow : FlowId) (scope : ScopeOcc
   typed : ctx.program.sourceType? task = some type_
   start : K5bArrived.ArriveStart ctx v flow scope source s
 
+structure NestKnown (ctx : Ctx) (v : UnitKey) (flow : FlowId) (scope : ScopeOccurrenceId) (source : Option FlowSource) (sub : ElementId) (header : Header) (payload : ScopePayload) (start : ElementId) (type_ : String) (s : State) : Prop where
+  unseeded : v ≠ .ofRoot .seed
+  target : ctx.program.target? flow = some sub
+  unmarked : (ctx.program.element? sub).any (·.jobBefore) = false
+  plain : K5bInner.PlainScope ctx sub header payload start
+  typed : ctx.program.sourceType? sub = some type_
+  start_ : K5bArrived.ArriveStart ctx v flow scope source s
+
 def Known (ctx : Ctx) (v : UnitKey) (s : State) : Kind → Prop
   | fire item fired host => Firing ctx v item fired host ∧ Ready ctx v item fired host s
   | cancel id x o => CancelKnown ctx v id x o s
@@ -202,6 +217,7 @@ def Known (ctx : Ctx) (v : UnitKey) (s : State) : Kind → Prop
   | job flow scope source element => JobKnown ctx v flow scope source element s
   | enter flow scope source task header payload work type_ => EnterKnown ctx v flow scope source task header payload work type_ s
   | guard flow scope source task header payload work type_ => GuardKnown ctx v flow scope source task header payload work type_ s
+  | nest flow scope source sub header payload start type_ => NestKnown ctx v flow scope source sub header payload start type_ s
 
 /-- What its run needs of a state, its cells named at `s`. -/
 def Holds (ctx : Ctx) (v : UnitKey) (s : State) : Kind → State → Prop
@@ -213,6 +229,7 @@ def Holds (ctx : Ctx) (v : UnitKey) (s : State) : Kind → State → Prop
   | job flow scope source _ => K5bUnit.Site ctx v flow scope source
   | enter flow scope source _ _ _ _ _ => K5bArrived.ArriveStart ctx v flow scope source
   | guard flow scope source _ _ _ _ _ => K5bArrived.ArriveStart ctx v flow scope source
+  | nest flow scope source _ _ _ _ _ => K5bArrived.ArriveStart ctx v flow scope source
 
 theorem Known.unseeded {k : Kind} (known : k.Known ctx v s) : v ≠ .ofRoot .seed := by
   cases k with
@@ -224,6 +241,7 @@ theorem Known.unseeded {k : Kind} (known : k.Known ctx v s) : v ≠ .ofRoot .see
   | job => exact JobKnown.unseeded known
   | enter => exact EnterKnown.unseeded known
   | guard => exact GuardKnown.unseeded known
+  | nest => exact NestKnown.unseeded known
 
 theorem Known.site {k : Kind} (known : k.Known ctx v s) : k.next.Site ctx v s := by
   have of : ∀ {next : Signal}, Site ctx v next s → (Work.signal next).Site ctx v s := fun site => ⟨site.rest, site.queued, site.unrun⟩
@@ -236,6 +254,7 @@ theorem Known.site {k : Kind} (known : k.Known ctx v s) : k.next.Site ctx v s :=
   | job => have site := JobKnown.site known; exact ⟨site.rest, site.queued, site.unrun⟩
   | enter => have site := (EnterKnown.start known).site; exact ⟨site.rest, site.queued, site.unrun⟩
   | guard => have site := (GuardKnown.start known).site; exact ⟨site.rest, site.queued, site.unrun⟩
+  | nest => have site := (NestKnown.start_ known).site; exact ⟨site.rest, site.queued, site.unrun⟩
 
 /-- No pending firing stands in a token's way: none of the kinds is a token on its way to a Terminate End. -/
 theorem Known.clear {k : Kind} (known : k.Known ctx v s) : K5bMixed.ClearEnd ctx s v := fun flow scope source target queued lands ends => by
@@ -267,6 +286,14 @@ theorem Known.clear {k : Kind} (known : k.Known ctx v s) : K5bMixed.ClearEnd ctx
     obtain ⟨header, payload, event, _⟩ := ends
     rw [(GuardKnown.plain known).declared] at event
     cases event
+  | nest flow' scope' source' element =>
+    have site := (NestKnown.start_ known).site.queued
+    rw [site] at queued; cases queued
+    have := NestKnown.target known
+    rw [lands] at this; cases this
+    obtain ⟨header, payload, event, _⟩ := ends
+    rw [(NestKnown.plain known).declared] at event
+    cases event
 
 theorem Known.holds {k : Kind} (known : k.Known ctx v s) : k.Holds ctx v s s := by
   cases k with
@@ -278,6 +305,7 @@ theorem Known.holds {k : Kind} (known : k.Known ctx v s) : k.Holds ctx v s s := 
   | job => exact JobKnown.site known
   | enter => exact EnterKnown.start known
   | guard => exact GuardKnown.start known
+  | nest => exact NestKnown.start_ known
 
 theorem Known.runs (wired : Wired ctx) {k : Kind} (known : k.Known ctx v s) : Runs (k.Holds ctx v s) (lift (k.next.run ctx v)) (k.foot ctx v s) s := by
   cases k with
@@ -306,6 +334,9 @@ theorem Known.runs (wired : Wired ctx) {k : Kind} (known : k.Known ctx v s) : Ru
   | guard =>
     obtain ⟨unseeded, target, unmarked, plain, typed, start⟩ := known
     exact K5bHosts.guard_held wired plain typed target unmarked unseeded start
+  | nest =>
+    obtain ⟨unseeded, target, unmarked, plain, typed, start_⟩ := known
+    exact K5bInner.nest_held wired plain typed target unmarked unseeded start_
 
 theorem Known.seat {k : Kind} (known : k.Known ctx v s) : ∀ id, k.own.acts = some id → id.scope = k.own.home := by
   cases k with
@@ -317,6 +348,7 @@ theorem Known.seat {k : Kind} (known : k.Known ctx v s) : ∀ id, k.own.acts = s
   | job => rintro _ ⟨⟩
   | enter => rintro _ ⟨⟩
   | guard => rintro _ ⟨⟩
+  | nest => rintro _ ⟨⟩
 
 theorem idle_of (rest : Rested ctx.program s) : s.issuing = .ofRoot .seed := by
   have run := rest.running
@@ -628,6 +660,31 @@ theorem Known.tells (wired : Wired ctx) {k : Kind} (known : k.Known ctx v s) : T
       all_goals cases no
     · rcases read with read | no | no | ⟨_, _, _, _, no⟩
       · exact read.2 p rfl
+      all_goals cases no
+  | nest flow scope source sub header payload start type_ =>
+    obtain ⟨unseeded, target, _, plain, typed, start_⟩ := known
+    have stands : scope ∈ s.scopeMap := queued_stands formed start_.site.queued
+    refine { unseeded, unrun := start_.site.unrun, seat := fun token found => ?_, unheld := nofun, waits := fun _ _ no => (nomatch no), calm := ?_,
+             writes := fun c written => .inr (.own written), reads := fun c read => .inr ?_, bindings := fun y name stood read => .inr ?_, unscanned := fun p read => ?_ }
+    · rw [start_.site.queued] at found; cases found; rfl
+    · exact { writes := fun _ no => no, uses := fun _ no => no, ends := fun _ no => no, sole := fun _ no => no.elim, acts := fun _ no => no.elim, homes := stands,
+              homed := ⟨_, rfl, rfl⟩, places := fun place same => .inl (by rw [show place = _ from same]; rfl), removes := fun _ no => no.elim, rooted := fun _ reaches => by obtain ⟨_, _, _, _, no, _⟩ := reaches; exact no.elim }
+    · rcases read with read | rfl | rfl | ⟨_, _, _, same, rfl⟩
+      · cases read with
+        | own owned => exact .own owned
+        | placed placed => exact .placed (place := ⟨scope, sub⟩) rfl stands placed
+      · exact .own .taken
+      · exact .placed (place := ⟨scope, sub⟩) rfl stands (.scope (List.suffix_refl _))
+      · cases same
+    · rcases read with read | no | no | ⟨_, _, _, _, no⟩
+      · cases read with
+        | own owned => cases owned with | binding _ entered => exact absurd ⟨_, _, _, rfl, entered⟩ (unentered formed untabled stood)
+        | placed placed => cases placed
+      all_goals cases no
+    · rcases read with read | no | no | ⟨_, _, _, _, no⟩
+      · cases read with
+        | own owned => cases owned
+        | placed placed => cases placed
       all_goals cases no
 
 end Kind

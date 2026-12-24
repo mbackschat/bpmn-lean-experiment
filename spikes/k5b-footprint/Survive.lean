@@ -288,6 +288,48 @@ theorem Kind.guard_adds (wired : Wired ctx) {flow : FlowId} {scope : ScopeOccurr
     · cases found
     · exact found
 
+/-- A token that begins a Sub-Process adds a scope occurrence: it lies where the unit works, and its owner is new. -/
+theorem Kind.nest_adds (wired : Wired ctx) {flow : FlowId} {scope : ScopeOccurrenceId} {source : Option FlowSource} {sub : ElementId} {header : Header} {payload : ScopePayload} {start : ElementId} {type_ : String} (known : (Kind.nest flow scope source sub header payload start type_).Known ctx v s)
+    (ran : (Kind.nest flow scope source sub header payload start type_).next.run ctx v s = .ok t) : Adds (Kind.nest flow scope source sub header payload start type_).own s t := by
+  obtain ⟨unseeded, target, unmarked, plain, typed, start_⟩ := known
+  obtain ⟨slots, items, tokens, _, records, variables, ⟨entry, _, owns, _, uncalled, scopes⟩, compact, quiet, running⟩ := K5bInner.nest_leaves wired plain typed target unmarked unseeded start_ ran
+  have formed := start_.site.rest.formed
+  have absent := start_.absent (task := sub) unseeded
+  have new : scope.child sub (.fresh v 2) ∉ s.scopeMap := fun stood => K5bPlain.unentered formed (start_.untabled unseeded) stood ⟨_, _, _, rfl, ⟨2, rfl⟩⟩
+  have lies : Lies ⟨scope, none, false⟩ s (scope.child sub (.fresh v 2)) := fun y stands above => by
+    unfold Above at above ⊢
+    rw [ScopeOccurrenceId.child_segments, List.suffix_cons_iff] at above
+    exact above.resolve_left fun same => new (by rw [show scope.child sub (.fresh v 2) = y from ScopeOccurrenceId.ext ((ScopeOccurrenceId.child_segments ..).trans same.symm)]; exact stands)
+  have entered : ∀ (y : ScopeOccurrenceId) e, t.scopeMap[y]? = some e → s.scopeMap[y]? = some e ∨ y = scope.child sub (.fresh v 2) ∧ e = entry := fun y e found => by
+    rw [scopes, Std.ExtTreeMap.getElem?_insert] at found
+    split at found
+    · rename_i same; cases found; exact .inr ⟨(Std.LawfulEqCmp.eq_of_compare same).symm, rfl⟩
+    · exact .inl found
+  refine { compact, quiet, running, runless := fun runless => by rw [slots]; exact runless, called := fun called y z one two name found found' one' two' => ?called, bound := fun bound y stands => ?bound, items := fun key item found => .inl ⟨item, items ▸ found, rfl⟩, records := fun id o found => ?_,
+           scopes := fun y e found => (entered y e found).imp id fun ⟨at_, is⟩ => ⟨at_ ▸ lies, fun h own => .inl ?_⟩, steady := fun y e found => (entered y e found).imp id fun ⟨_, is⟩ h own => ?_,
+           held := fun id entry found => .inl ⟨entry, slots ▸ found⟩, parked := fun id flow found => .inl ⟨flow, slots ▸ found⟩,
+           tokens := fun unit token found => .inl ?_, retained := fun issue record found => .inl ⟨record, slots ▸ found, rfl⟩, bodies := fun id run found => .inl ⟨run, slots ▸ found, rfl⟩ }
+  case called =>
+    rcases entered _ _ found with old | ⟨_, is⟩
+    · rcases entered _ _ found' with old' | ⟨_, is⟩
+      · exact called y z one two name old old' one' two'
+      · rw [is, uncalled] at two'; cases two'
+    · rw [is, uncalled] at one'; cases one'
+  case bound =>
+    rw [variables, Std.ExtTreeMap.mem_insert]
+    rw [scopes, Std.ExtTreeMap.mem_insert] at stands
+    exact stands.imp_right (bound y)
+  · rw [records, Std.ExtTreeMap.getElem?_insert] at found
+    split at found
+    · rename_i same; cases Std.LawfulEqCmp.eq_of_compare same; exact .inr (Lies.here _)
+    · exact .inl ⟨o, found⟩
+  · subst is; rw [owns] at own; cases own; exact absent
+  · subst is; rw [owns] at own; cases own; exact absent
+  · rw [tokens, Std.ExtTreeMap.getElem?_erase] at found
+    split at found
+    · cases found
+    · exact found
+
 theorem Kind.Known.adds (wired : Wired ctx) {k : Kind} (known : k.Known ctx v s) (ran : k.next.run ctx v s = .ok t) : Adds k.own s t := by
   cases k with
   | fire => exact Kind.fire_adds wired known ran
@@ -298,6 +340,7 @@ theorem Kind.Known.adds (wired : Wired ctx) {k : Kind} (known : k.Known ctx v s)
   | job => exact Kind.job_adds wired known ran
   | enter => exact Kind.enter_adds wired known ran
   | guard => exact Kind.guard_adds wired known ran
+  | nest => exact Kind.nest_adds wired known ran
 
 /-- A unit of either sort keeps what holds between two stretches. -/
 theorem Kind.Known.mixed (wired : Wired ctx) (asked : K5bDue.Asked ctx.program) (mixed : Mixed ctx s) {k : Kind} (known : k.Known ctx v s) (ran : k.next.run ctx v s = .ok t) : Mixed ctx t := by
@@ -636,6 +679,14 @@ theorem Known.survives (wired : Wired ctx) (asked : K5bDue.Asked ctx.program) (m
       · have := same (.inr (.inl rfl)) nofun; simp only [Cell.Agree] at this; exact this.trans start.site.queued
       · have := same (c := .transition v) (.inl ⟨.inl (.own .transition), nofun⟩) nofun; simp only [Cell.Agree] at this
         exact (Std.ExtTreeMap.contains_eq_isSome_getElem?.trans (this ▸ rfl)).trans (Std.ExtTreeMap.contains_eq_isSome_getElem?.symm.trans start.site.unrun)
+    exact ⟨⟨unseeded, target, unmarked, plain, typed, started⟩, started⟩
+  | nest flow scope source sub header payload start type_ =>
+    obtain ⟨unseeded, target, unmarked, plain, typed, start_⟩ := a
+    have started : K5bArrived.ArriveStart ctx v flow scope source t := by
+      refine ⟨⟨rest', ?_, ?_⟩, adds.bound bound, adds.runless start_.runless⟩
+      · have := same (.inr (.inl rfl)) nofun; simp only [Cell.Agree] at this; exact this.trans start_.site.queued
+      · have := same (c := .transition v) (.inl (.own .transition)) nofun; simp only [Cell.Agree] at this
+        exact (Std.ExtTreeMap.contains_eq_isSome_getElem?.trans (this ▸ rfl)).trans (Std.ExtTreeMap.contains_eq_isSome_getElem?.symm.trans start_.site.unrun)
     exact ⟨⟨unseeded, target, unmarked, plain, typed, started⟩, started⟩
 
 end Kind

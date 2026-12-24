@@ -87,7 +87,7 @@ theorem climbs {x y p : ScopeOccurrenceId} (new : x ∉ s.scopeMap) (parent : x.
   exact above.resolve_left fun same => new (by rw [show x = y from ScopeOccurrenceId.ext (segments.trans same.symm)]; exact stands)
 
 /-- **A unit at work in a scope occurrence its producer entered is as far from the rest**: what is new there lies in no region the rest may end, and
-the rest works at nothing new. No kind asks it yet; a token that begins a Sub-Process will. -/
+the rest works at nothing new. What a token that begins a Sub-Process queues asks it (`nest_apart`). -/
 theorem sep_new {program : Program} (formed : WellFormed program s) {p q r : Own} (sep : Sep s p q) (home : r.home = p.home ∨ r.home ∉ s.scopeMap ∧ r.home.parent? = some p.home) (stands : q.home ∈ s.scopeMap)
     (fresh : ∀ x, r.region t x → x ∉ s.scopeMap ∧ x.parent? = some r.home) (kept : ∀ {x}, q.region t x → q.region s x) (acts : ∀ id, r.acts = some id → q.acts ≠ some id) : Sep t r q := by
   have lies : ∀ {x}, q.region t x → x ∈ s.scopeMap := fun inside => (region_stands formed (kept inside)).1
@@ -153,7 +153,16 @@ theorem stem_apart (wired : Wired ctx) (asked : K5bDue.Asked ctx.program) (whole
   | pass o flows type_ =>
     rcases stems with ⟨_, _, _, rfl⟩ | ⟨_, _, _, _, _, _, _, rfl⟩ | ⟨_, _, _, _, _, _, _, rfl⟩
     all_goals exact sep_idle apart.sep rfl (fun x ⟨_, no, _⟩ => nomatch no) kept nofun
-  | cancel | bare | begin | job | enter => exact stems.elim
+  | cancel | bare | begin | job | enter | nest => exact stems.elim
+
+/-- **What a token that begins a Sub-Process queues there lies apart from the rest**: whatever works in the scope occurrence it entered and owns
+nothing yet. The start Event's begin, which it queues, is no kind here, so `Stems` names none. -/
+theorem nest_apart (wired : Wired ctx) (whole : Whole ctx s) (wholeT : Whole ctx t) {flow : FlowId} {scope : ScopeOccurrenceId} {source : Option FlowSource} {sub : ElementId} {header : Header} {payload : ScopePayload} {start : ElementId} {type_ : String} {c : Kind}
+    (a : (Kind.nest flow scope source sub header payload start type_).Known ctx v s) (other : c.Known ctx w s) (apart : Apart s (v, .nest flow scope source sub header payload start type_) (w, c))
+    (ran : (Kind.nest flow scope source sub header payload start type_).next.run ctx v s = .ok t) (stands : c.own.home ∈ s.scopeMap) {ends : Bool} : Sep t ⟨scope.child sub (.fresh v 2), none, ends⟩ c.own := by
+  have formed := whole.mixed.placed.1
+  have new : scope.child sub (.fresh v 2) ∉ s.scopeMap := fun stood => K5bPlain.unentered formed ((Kind.NestKnown.start_ a).untabled a.unseeded) stood ⟨_, _, _, rfl, ⟨2, rfl⟩⟩
+  exact sep_new formed apart.sep (.inr ⟨new, ScopeOccurrenceId.parent?_child ..⟩) stands (fun x ⟨_, no, _⟩ => nomatch no) (region_kept wired other a apart.sep.symm wholeT.mixed.placed.1 ran other.record) nofun
 
 /-- An insertion's new entries are the inserted. -/
 theorem inserted_signals {signal : Signal} {unit v : UnitKey} : ∀ (l : List (Signal × Nat)) {m : TreeMap UnitKey Signal compare},
