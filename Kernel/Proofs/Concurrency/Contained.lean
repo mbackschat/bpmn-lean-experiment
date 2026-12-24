@@ -51,7 +51,7 @@ structure Carries (hooks : Hooks) (S G : Sched) (R : Metered → Metered → Pro
   unit : ∀ {m n e key after}, R m n → m.state.status = .running → S.picks m e →
     Step.runEnabled hooks (S.body m) e m.state = .ok (key, after) →
       R (m.charge key (S.drains e) [] { after with reporting := [] }) (n.charge key (G.drains e) [] { after with reporting := [] })
-  join : ∀ {m n slot later key after}, R m n → m.state.status = .running →
+  join : ∀ {m n slot later key after}, R m n → m.state.status = .running → JoinNext hooks S m slot later →
     Step.fireJoin hooks (S.body m) slot m.state = .ok (key, after) →
       R (m.charge key none later { after with reporting := [] }) (n.charge key none later { after with reporting := [] })
 
@@ -95,7 +95,7 @@ theorem Carries.moves (carries : Carries hooks S G R) {m n m' : Metered} (relate
       (same.spendable spend) (by rw [← carries.body related, same.state]; exact ran), carries.unit related running picked ran⟩
   | join running next spend fired =>
     exact ⟨_, .join (by rw [same.state]; exact running) (carries.joinNext related next) (same.spendable spend)
-      (by rw [← carries.body related, same.state]; exact fired), carries.join related running fired⟩
+      (by rw [← carries.body related, same.state]; exact fired), carries.join related running next fired⟩
 
 theorem Carries.reaches (carries : Carries hooks S G R) {m m' : Metered} {trace : List Action} (reach : MReaches hooks S m trace m') :
     ∀ {n}, R m n → ∃ n', MReaches hooks G n trace n' ∧ R m' n' := by
@@ -196,7 +196,7 @@ theorem any_carries (hooks : Hooks) (ctx : Ctx) : Carries hooks (anySched ctx) (
       · exact .inr rfl
       · exact .inl rfl
     | token | idle => exact .inr rfl
-  join related _ _ := ⟨related.1.charge _ _ _ _ _, .inl rfl⟩
+  join related _ _ _ := ⟨related.1.charge _ _ _ _ _, .inl rfl⟩
 
 /-- **Any order of the enabled units is a run of the general schedule.** -/
 theorem any_general {hooks : Hooks} {ctx : Ctx} {m : Metered} {trace : List Action} {outcome : Except Failure (State × Step.RunLog)}
@@ -295,7 +295,7 @@ theorem kernel_carries (contract : Laws.Step.HookContract hooks hookWrites inv) 
       obtain rfl := own _ _ _ rfl
       exact (kernel_step_whole contract phases facts pipeline framing based related.holds related.between related.keyed step).2 _ picked.2
   case join =>
-    intro m n slot later key after related running fired
+    intro m n slot later key after related running _ fired
     cases Laws.Step.fireJoin_ok fired with
     | intro fires keyed stepped => exact after_ related (.join running fires keyed stepped) fun _ => whole_none _
 
