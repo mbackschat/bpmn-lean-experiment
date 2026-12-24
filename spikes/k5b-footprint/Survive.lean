@@ -5,6 +5,8 @@ import all Kinds
 import all Bared
 import all Standing
 import all Arrived
+import all Hosts
+import all Guarded
 import all Pair
 import all Unit
 import all Tells
@@ -263,6 +265,28 @@ theorem Kind.enter_adds (wired : Wired ctx) {flow : FlowId} {scope : ScopeOccurr
     · cases found
     · exact found
 
+theorem Kind.guard_adds (wired : Wired ctx) {flow : FlowId} {scope : ScopeOccurrenceId} {source : Option FlowSource} {task : ElementId} {header : Header} {payload : ActivityPayload} {work : UserWork} {type_ : String} (known : (Kind.guard flow scope source task header payload work type_).Known ctx v s)
+    (ran : (Kind.guard flow scope source task header payload work type_).next.run ctx v s = .ok t) : Adds (Kind.guard flow scope source task header payload work type_).own s t := by
+  obtain ⟨unseeded, target, unmarked, plain, typed, start⟩ := known
+  obtain ⟨w, trail, rfl⟩ := K5bHosts.guard_leaves wired plain typed target unmarked unseeded start ran
+  obtain ⟨scopes, items, records, slots, variables, tokens, quiet, running⟩ := K5bHosts.fires_ended (v := v) (flow := flow) (scope := scope) (task := task) trail.batch
+  have untabled := start.untabled unseeded
+  have absent := start.absent (task := task) unseeded
+  have formed := start.site.rest.formed
+  refine { compact := K5bHosts.fires_compact trail.compact, quiet, running, runless := fun runless => by rw [slots, trail.slots]; exact runless, called := fun called => called_fewer called fun _ _ found => trail.scopes ▸ scopes ▸ found,
+           bound := fun bound => bound.frame (scopes.trans trail.scopes) (variables.trans trail.variables), items := fun key item found => ?_, records := fun id o found => ?_,
+           scopes := fun y entry found => .inl (trail.scopes ▸ scopes ▸ found), held := fun id entry found => .inl ⟨entry, trail.slots ▸ slots ▸ found⟩, parked := fun id flow found => .inl ⟨flow, trail.slots ▸ slots ▸ found⟩,
+           tokens := fun unit token found => .inl ?_, retained := fun issue record found => .inl ⟨record, trail.slots ▸ slots ▸ found, rfl⟩, bodies := fun id run found => .inl ⟨run, trail.slots ▸ slots ▸ found, rfl⟩ }
+  · rw [items] at found
+    refine (trail.items key item found).imp (fun old => ⟨item, old, rfl⟩) fun ⟨_, own, at_, hung⟩ => ⟨by rw [at_]; exact Lies.here _, .inl (K5bCarried.of_new formed untabled own), fun h same => ?_⟩
+    rw [hung h same]; exact .inl absent
+  · rw [records] at found
+    exact (trail.records id o found).imp (fun old => ⟨o, old⟩) fun ⟨_, at_⟩ => by rw [at_]; exact Lies.here _
+  · rw [tokens, trail.tokens, Std.ExtTreeMap.getElem?_erase] at found
+    split at found
+    · cases found
+    · exact found
+
 theorem Kind.Known.adds (wired : Wired ctx) {k : Kind} (known : k.Known ctx v s) (ran : k.next.run ctx v s = .ok t) : Adds k.own s t := by
   cases k with
   | fire => exact Kind.fire_adds wired known ran
@@ -272,6 +296,7 @@ theorem Kind.Known.adds (wired : Wired ctx) {k : Kind} (known : k.Known ctx v s)
   | begin => exact Kind.begin_adds wired known ran
   | job => exact Kind.job_adds wired known ran
   | enter => exact Kind.enter_adds wired known ran
+  | guard => exact Kind.guard_adds wired known ran
 
 /-- A unit of either sort keeps what holds between two stretches. -/
 theorem Kind.Known.mixed (wired : Wired ctx) (asked : K5bDue.Asked ctx.program) (mixed : Mixed ctx s) {k : Kind} (known : k.Known ctx v s) (ran : k.next.run ctx v s = .ok t) : Mixed ctx t := by
@@ -601,6 +626,14 @@ theorem Known.survives (wired : Wired ctx) (asked : K5bDue.Asked ctx.program) (m
       refine ⟨⟨rest', ?_, ?_⟩, adds.bound bound, adds.runless start.runless⟩
       · have := same (.inr (.inl rfl)) nofun; simp only [Cell.Agree] at this; exact this.trans start.site.queued
       · have := same (c := .transition v) (.inl (.own .transition)) nofun; simp only [Cell.Agree] at this
+        exact (Std.ExtTreeMap.contains_eq_isSome_getElem?.trans (this ▸ rfl)).trans (Std.ExtTreeMap.contains_eq_isSome_getElem?.symm.trans start.site.unrun)
+    exact ⟨⟨unseeded, target, unmarked, plain, typed, started⟩, started⟩
+  | guard flow scope source task header payload work type_ =>
+    obtain ⟨unseeded, target, unmarked, plain, typed, start⟩ := a
+    have started : K5bArrived.ArriveStart ctx v flow scope source t := by
+      refine ⟨⟨rest', ?_, ?_⟩, adds.bound bound, adds.runless start.runless⟩
+      · have := same (.inr (.inl rfl)) nofun; simp only [Cell.Agree] at this; exact this.trans start.site.queued
+      · have := same (c := .transition v) (.inl ⟨.inl (.own .transition), nofun⟩) nofun; simp only [Cell.Agree] at this
         exact (Std.ExtTreeMap.contains_eq_isSome_getElem?.trans (this ▸ rfl)).trans (Std.ExtTreeMap.contains_eq_isSome_getElem?.symm.trans start.site.unrun)
     exact ⟨⟨unseeded, target, unmarked, plain, typed, started⟩, started⟩
 

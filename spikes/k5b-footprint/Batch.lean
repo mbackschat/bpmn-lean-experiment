@@ -100,6 +100,7 @@ theorem Kind.Known.record {k : Kind} (known : k.Known ctx v s) : ∀ id, k.own.a
   | begin => rintro _ ⟨⟩
   | job => rintro _ ⟨⟩
   | enter => rintro _ ⟨⟩
+  | guard => rintro _ ⟨⟩
 
 /-- **A unit that runs keeps it for the rest**, whichever of them it is. -/
 theorem Pending.next (wired : Wired ctx) (asked : K5bDue.Asked ctx.program) {before after : List Job} {job : Job} (pending : Pending ctx (before ++ job :: after) s) (ran : job.2.next.run ctx job.1 s = .ok t) :

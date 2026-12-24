@@ -410,6 +410,56 @@ theorem evaluate_told {effect : Effect} {owner : Element} {host : Occurrence} (a
   rintro rfl
   exact .placed covers.places stands (.scope (List.suffix_refl _))
 
+/-- What the unit touches: what its effect tells, and no scan: none of its hooks looks through the open items. -/
+def guardCells (ctx : Ctx) (v : UnitKey) (task : ElementId) (scope : ScopeOccurrenceId) (header : Header) (payload : ActivityPayload) (s : State) : Foot where
+  reads c := (whole (conditionReads ctx) ctx.program v s (guardEffect ctx header payload task scope)).reads c ∧ ∀ p, c ≠ .itemsWhere p
+  writes := (whole (conditionReads ctx) ctx.program v s (guardEffect ctx header payload task scope)).writes
+
+theorem guard_covers (c : Cell) (written : (guardCells ctx v task scope header payload s).writes c) (keyed : ¬ c.Scan) : (guardCells ctx v task scope header payload s).reads c :=
+  ⟨whole_covers c written keyed, fun _ same => keyed (same ▸ trivial)⟩
+
+/-- One more hook, which scans nothing. -/
+theorem hook_narrow (between : Between (conditionReads ctx) ctx.program v s (guardEffect ctx header payload task scope) t) (starts : Starts ctx.program v s (guardEffect ctx header payload task scope))
+    {α : Type} {Holds : State → Prop} {f : State → Except Failure (State × α)} {F : Foot} (holds : Holds t) (runs : Runs Holds f F t) (tells : Told (conditionReads ctx) ctx.program v t (guardEffect ctx header payload task scope) F)
+    (still : ∀ p, ¬ F.reads (.itemsWhere p)) :
+    Runs Holds f (guardCells ctx v task scope header payload s) t ∧ ∀ t' a, f t = .ok (t', a) → ∀ c, ¬ c.Agree s t' → Wrote (conditionReads ctx) ctx.program v s (guardEffect ctx header payload task scope) c := by
+  have made := starts.plain.made starts.formed starts.untabled between.told between.formed starts.runless between.seated
+  have told := made.tells starts.plain starts.formed starts.untabled between.told between.issuing starts.idle tells
+  exact ⟨runs.widen (fun c read => ⟨.inl (told.reads c read), fun p same => still p (same ▸ read)⟩) told.writes guard_covers, (between.hook starts holds runs tells).2⟩
+
+theorem open_still {hosts : OccurrenceId → Prop} {scope : ScopeOccurrenceId} {names : String → Prop} {run : List Opened} : ∀ p, ¬ RunReads v (K5bHosted.PickReads v hosts scope names) run s (.itemsWhere p) := fun p read => by
+  cases read with
+  | picks pick => cases pick with | own own => cases own
+  | opens _ reads => cases reads with
+    | own own => cases own
+    | placed placed => cases placed
+
+theorem evaluate_still {host : Occurrence} : ∀ p, ¬ (evaluates ctx v host s).reads (.itemsWhere p) := fun p read => by
+  rcases read with (own | reads) | no
+  · cases own
+  · cases reads with
+    | scan no => exact no
+    | home _ reads => cases reads
+  · cases no
+
+theorem behave_still (user : payload.work = .user work) {owner : Element} {occurrence : Occurrence} {inputs : List (String × Value)} {begun : Bool} :
+    ∀ p, ¬ (K5bWorks.behaveCells ctx v owner header payload occurrence inputs begun s).reads (.itemsWhere p) := fun p read => by
+  rcases read with reads | ⟨does, made, reads⟩
+  · rcases reads with pick | no
+    · cases pick with | own own => cases own
+    · cases no
+  · unfold K5bWorks.doing at made
+    rw [user] at made
+    dsimp only at made
+    cases detail : Feature.Work.userTaskDetail ctx (K5bWorks.inner ctx occurrence s) work inputs with
+    | error => rw [detail] at made; cases made
+    | ok d =>
+      rw [detail] at made; cases made
+      cases reads with
+      | own own => cases own
+      | placed placed => cases placed
+      | source at_ => cases at_ with | seen at_ => cases at_
+
 /-- A hook that needs an empty batch reads that it is. -/
 theorem runs_quiet {α : Type} {Holds : State → Prop} {f : State → Except Failure (State × α)} {F : Foot} (runs : Runs Holds f F t) (reads : F.reads .running) (quiet : t.batchSignals = []) :
     Runs (fun u => u.batchSignals = [] → Holds u) f F t := by
@@ -423,7 +473,7 @@ theorem runs_quiet {α : Type} {Holds : State → Prop} {f : State → Except Fa
 /-- **The whole unit runs in what its effect tells at its start**, whichever Conditions hold. -/
 theorem guard_held (wired : Wired ctx) (plain : HostTask ctx task header payload work) (typed : ctx.program.sourceType? task = some type_) (target : ctx.program.target? flow = some task)
     (unmarked : (ctx.program.element? task).any (·.jobBefore) = false) (unseeded : v ≠ .ofRoot .seed) (start : ArriveStart ctx v flow scope source s) :
-    Runs (ArriveStart ctx v flow scope source) (lift (tokenUnit Registry.hooks ctx v (.flow flow scope source))) (whole (conditionReads ctx) ctx.program v s (guardEffect ctx header payload task scope)) s := by
+    Runs (ArriveStart ctx v flow scope source) (lift (tokenUnit Registry.hooks ctx v (.flow flow scope source))) (guardCells ctx v task scope header payload s) s := by
   have site := start.site
   have run := site.rest.running
   simp only [runningOf, Prod.mk.injEq] at run
@@ -433,20 +483,22 @@ theorem guard_held (wired : Wired ctx) (plain : HostTask ctx task header payload
   have stands : scope ∈ s.scopeMap := queued_stands site.rest.formed site.queued
   have own : Of v (begunTask v flow task scope).id.ordinal := ⟨0, rfl⟩
   have there : ∀ {t}, Trail v flow scope task s t → scope ∈ t.scopeMap := fun trail => by rw [trail.scopes]; exact stands
-  have covers := whole_covers (names := conditionReads ctx) (program := ctx.program) (v := v) (s := s) (effect := guardEffect ctx header payload task scope)
+  have covers := guard_covers (ctx := ctx) (v := v) (task := task) (scope := scope) (header := header) (payload := payload) (s := s)
   have hook := fun {t} (trail : Trail v flow scope task s t) formed told => trail.between (effect := guardEffect ctx header payload task scope) unseeded start catch_mute rfl formed told
   refine Runs.relabel ?_ start fun s' start' => guard_stages wired plain typed target unmarked unseeded s' start'
-  have first : Runs (ArriveStart ctx v flow scope source) (fun s => .ok ((openedTask v flow task scope type_ s).1, ())) (whole (conditionReads ctx) ctx.program v s (guardEffect ctx header payload task scope)) s :=
-    fits (names := conditionReads ctx) (program := ctx.program) (effect := guardEffect ctx header payload task scope)
-      ((Runs.mk (openedTask_local (start.absent unseeded)) (fun _ _ _ e ran => by cases ran) : Runs _ (fun s => .ok (openedTask v flow task scope type_ s)) _ s).map (fun _ => ()) fun _ => rfl)
-      ⟨fun _ own => .own own, fun c read => by cases read with | own own => exact .own own | placed placed => exact .placed (place := ⟨scope, task⟩) rfl stands placed⟩
+  have first : Runs (ArriveStart ctx v flow scope source) (fun s => .ok ((openedTask v flow task scope type_ s).1, ())) (guardCells ctx v task scope header payload s) s :=
+    ((Runs.mk (openedTask_local (start.absent unseeded)) (fun _ _ _ e ran => by cases ran) : Runs _ (fun s => .ok (openedTask v flow task scope type_ s)) _ s).map (fun _ => ()) fun _ => rfl).widen
+      (fun c read => by cases read with
+        | own own => exact ⟨.inl (.own own), fun _ same => by subst same; cases own⟩
+        | placed placed => exact ⟨.inl (.placed (place := ⟨scope, task⟩) rfl stands placed), fun _ same => by subst same; cases placed⟩)
+      (fun _ own => .own own) covers
   have begun := first_of (task := task) (type_ := type_) unseeded plain start
   refine Runs.next (Then := fun t => ∃ s, First ctx v flow scope source task s t) covers first start ?_ fun s' t _ held _ ran => by cases ran; exact ⟨s', first_of unseeded plain held⟩
   intro t _ ran
   cases ran
   have between := hook begun.trail begun.formed (first.changed start rfl)
   have opens := openBegun_held wired begun.formed (host := begunTask v flow task scope) (boundaries := true) (opened := none) plain.declared rfl rfl (there begun.trail) (fun _ no => by cases no) (fun no => by cases no) (begun.site unseeded)
-  obtain ⟨second, told2⟩ := between.hook starts (Holds := fun t => ∃ s, First ctx v flow scope source task s t) ⟨s, begun⟩ (opens.1.on ⟨s, begun⟩ (fun _ held => held.choose_spec.site unseeded) fun _ _ => rfl) (opens.2.1 _ catch_covers (.inl own))
+  obtain ⟨second, told2⟩ := hook_narrow between starts (Holds := fun t => ∃ s, First ctx v flow scope source task s t) ⟨s, begun⟩ (opens.1.on ⟨s, begun⟩ (fun _ held => held.choose_spec.site unseeded) fun _ _ => rfl) (opens.2.1 _ catch_covers (.inl own)) open_still
   have parts : (lift (stages ctx v flow task scope header payload)) = andThen (lift (Registry.hooks.openBegun ctx (begunTask v flow task scope) true none)) fun _ => andThen (Registry.hooks.evaluateBegun ctx (begunTask v flow task scope) true none []) fun cut =>
       if cut then fun t => .ok (t, ()) else lift (behaves ctx v flow task scope header payload) := by
     funext t
@@ -467,8 +519,8 @@ theorem guard_held (wired : Wired ctx) (plain : HostTask ctx task header payload
     intro w _ ran2
     have two := begun.next wired unseeded plain (lift_ok.mp ran2)
     have between := hook two.trail two.hosting.formed (told2 w () ran2)
-    obtain ⟨third, told3⟩ := between.hook starts (Holds := fun t => ∃ s, Second ctx v flow scope source task header payload s t) ⟨s, two⟩ ((evaluate_runs wired two.hosting).on ⟨s, two⟩ (fun _ held => held.choose_spec.hosting) fun _ _ => rfl)
-      (evaluate_told two.hosting catch_covers own (there two.trail))
+    obtain ⟨third, told3⟩ := hook_narrow between starts (Holds := fun t => ∃ s, Second ctx v flow scope source task header payload s t) ⟨s, two⟩ ((evaluate_runs wired two.hosting).on ⟨s, two⟩ (fun _ held => held.choose_spec.hosting) fun _ _ => rfl)
+      (evaluate_told two.hosting catch_covers own (there two.trail)) evaluate_still
     refine Runs.next (Then := fun t => t.batchSignals = [] → K5bWorks.Behaving v (begunTask v flow task scope) t) covers third ⟨s, two⟩ ?_ fun s' t cut held _ ran => (held.choose_spec.next wired unseeded ran).behaving
     intro x cut ran3
     have three := two.next wired unseeded ran3
@@ -481,10 +533,10 @@ theorem guard_held (wired : Wired ctx) (plain : HostTask ctx task header payload
       have works : K5bWorks.Works ctx (.activity header payload) payload (begunTask v flow task scope) (guardEffect ctx header payload task scope) :=
         ⟨rfl, fun name held _ => .inr held, fun cell held => (by obtain ⟨no, _⟩ := held; cases no), rfl⟩
       have behaves_ := K5bWorks.behaveActivity_held (occurrence := begunTask v flow task scope) (owner := .activity header payload) wired [] (State.initial "" []) plain.declared rfl (by rw [plain.user]; rfl) (there three.trail) (fun y => by rw [three.trail.slots]; exact free y) behaving
-      exact runs_quiet (between.hook starts behaving behaves_.1 (behaves_.2 _ works (.inl own))).1 (.inl (.own .running)) quiet
+      exact runs_quiet (hook_narrow between starts behaving behaves_.1 (behaves_.2 _ works (.inl own)) (behave_still plain.user)).1 ⟨.inl (.own .running), nofun⟩ quiet
   · intro w _ ran
     have trail := begun.whole wired unseeded plain (lift_ok.mp ran)
-    exact (fires_end trail.batched trail.issuing).widen (fun _ rim => .inl (.own rim.owns)) (fun _ rim => .own rim.owns) covers
+    exact (fires_end trail.batched trail.issuing).widen (fun _ rim => ⟨.inl (.own rim.owns), fun _ same => by subst same; cases rim.owns⟩) (fun _ rim => .own rim.owns) covers
 
 /-- **What the unit leaves**: its own record, items and firings new, all else that stands as it was. -/
 theorem guard_leaves (wired : Wired ctx) (plain : HostTask ctx task header payload work) (typed : ctx.program.sourceType? task = some type_) (target : ctx.program.target? flow = some task)
@@ -498,6 +550,64 @@ theorem guard_leaves (wired : Wired ctx) (plain : HostTask ctx task header paylo
   | ok w =>
     simp only [andThen, lift, made, Except.map, Except.mapError, Except.ok.injEq, Prod.mk.injEq, and_true] at whole_
     exact ⟨w, (first_of (type_ := type_) unseeded plain start).whole wired unseeded plain made, whole_.symm⟩
+
+/-- An effect that only opens and reads names. -/
+theorem guard_binding (formed : WellFormed ctx.program s) (untabled : Untabled v s) {y : ScopeOccurrenceId} {name : String} (stood : y ∈ s.scopeMap)
+    (read : (guardCells ctx v task scope header payload s).reads (.binding y name)) : Above scope y := by
+  rcases read.1 with read | ⟨wrote, _⟩
+  · cases read with
+    | own owned => cases owned with | binding _ entered => exact absurd ⟨_, _, _, rfl, entered⟩ (unentered formed untabled stood)
+    | placed _ _ placed => cases placed
+    | binding places _ above _ => cases places; exact above
+    | solely sole _ => exact sole.1.elim
+    | rewritten _ _ _ writes => exact writes.elim
+    | woken wakes _ => exact wakes.written.elim (fun ⟨_, _, _, writes⟩ => writes.elim) fun first => first.sole.elim
+    | acted acting _ => exact acting.acts.elim
+    | unhosting _ no => cases no
+    | known _ no => cases no
+    | released _ _ no => cases no
+    | held _ held => cases held
+    | gone _ no => cases no
+    | removing reaches _ _ _ _ _ => obtain ⟨_, _, _, _, removes, _⟩ := reaches; exact removes.elim
+    | named _ _ _ _ named => simpa using named_shape named
+    | marked _ _ _ no => cases no
+    | ended removes _ _ _ _ => exact removes.elim
+    | closing closing _ => exact closing.acts.elim
+    | counting counting _ => exact counting.acts.elim
+    | leaving ending _ _ => exact ending.acts.elim
+  · cases wrote with
+    | own owned => cases owned with | binding _ entered => exact absurd ⟨_, _, _, rfl, entered⟩ (unentered formed untabled stood)
+    | binding _ _ _ writes => exact writes.elim
+    | solely sole _ _ => exact sole.1.elim
+    | acted acting _ => exact acting.acts.elim
+    | unhosted _ no => cases no
+    | taken _ _ held => cases held
+    | gone _ no => cases no
+    | removed reaches _ _ _ _ => obtain ⟨_, _, _, _, removes, _⟩ := reaches; exact removes.elim
+    | marked reaches _ _ _ => obtain ⟨_, _, _, _, removes, _⟩ := reaches; exact removes.elim
+    | closing closing _ => exact closing.acts.elim
+    | counting counting _ => exact counting.acts.elim
+    | ended removes _ _ _ _ => exact removes.elim
+
+/-- What it writes that is no scan it also reads. -/
+theorem guard_reads (formed : WellFormed ctx.program s) {c : Cell} (read : (guardCells ctx v task scope header payload s).reads c) : Read (conditionReads ctx) ctx.program v s (guardEffect ctx header payload task scope) c := by
+  rcases read.1 with read | ⟨wrote, keyed⟩
+  · exact read
+  · cases wrote with
+    | own owned => exact .own owned
+    | binding _ _ _ writes => exact writes.elim
+    | solely sole _ _ => exact sole.1.elim
+    | acted acting is => exact .acted acting is
+    | unhosted hosts same => subst same; exact .unhosting hosts .attached
+    | opened | stood | holding | closed | rescanned => exact absurd trivial keyed
+    | taken takes _ held => exact .held takes held
+    | gone ended same => exact .gone ended same
+    | removed reaches _ _ _ _ => obtain ⟨_, _, _, _, removes, _⟩ := reaches; exact removes.elim
+    | recorded wakes same => subst same; exact .woken wakes .item
+    | marked reaches _ _ _ => obtain ⟨_, _, _, _, removes, _⟩ := reaches; exact removes.elim
+    | closing closing _ => exact closing.acts.elim
+    | counting counting _ => exact counting.acts.elim
+    | ended removes _ _ _ _ => exact removes.elim
 
 theorem fires_ended (tokens : s.batchTokens = []) : (firesEnded v flow scope task s).scopeMap = s.scopeMap ∧ (firesEnded v flow scope task s).openItems = s.openItems ∧ (firesEnded v flow scope task s).occurrenceMap = s.occurrenceMap ∧
     (firesEnded v flow scope task s).slots = s.slots ∧ (firesEnded v flow scope task s).variables = s.variables ∧ (firesEnded v flow scope task s).queuedTokens = s.queuedTokens ∧
