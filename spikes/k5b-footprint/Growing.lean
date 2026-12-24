@@ -37,8 +37,8 @@ variable {ctx : Ctx} {s t u : State} {v w : UnitKey}
 
 /-- `b` is one of the two units the firing `a` queues. -/
 def Child (ctx : Ctx) (s : State) (a b : Job) : Prop :=
-  ∃ item fired host x o bear flows type_, a.2 = .fire item fired host ∧ Heir ctx item host x o bear flows type_ s ∧
-    (b = (a.1.signalUnit 0, .cancel host x o) ∨ b = (a.1.signalUnit 1, .pass bear flows type_))
+  ∃ item fired host k o bear flows type_, a.2 = .fire item fired host ∧ Heir ctx item host k o bear flows type_ s ∧
+    (b = (a.1.signalUnit 0, k) ∨ b = (a.1.signalUnit 1, .pass bear flows type_))
 
 /-- One stretch's units: known, or owed to a firing among them; and each apart from those after it but its own. -/
 structure Row (ctx : Ctx) (s : State) (jobs : List Job) : Prop where
@@ -56,7 +56,9 @@ theorem Waiting.symm {one two : List Job} (waiting : Waiting ctx one two s) : Wa
 
 /-- A firing is no firing's own. -/
 theorem Child.childless {a b c : Job} (one : Child ctx s a b) (two : Child ctx t b c) : False := by
-  obtain ⟨_, _, _, _, _, _, _, _, _, _, rfl | rfl⟩ := one <;> obtain ⟨_, _, _, _, _, _, _, _, no, _⟩ := two <;> cases no
+  obtain ⟨_, _, _, _, _, _, _, _, _, heir, rfl | rfl⟩ := one <;> obtain ⟨_, _, _, _, _, _, _, _, no, _⟩ := two
+  · exact heir.own.2 _ _ _ no
+  · cases no
 
 /-- What a firing owes does not lie apart from it, whichever comes first. -/
 theorem Child.unapart {a b : Job} (child : Child ctx s a b) (apart : Apart t b a) : False := by
@@ -96,7 +98,7 @@ theorem Child.born (wired : Wired ctx) (asked : K5bDue.Asked ctx.program) (whole
 theorem Row.record {jobs : List Job} (row : Row ctx s jobs) {b : Job} (inside : b ∈ jobs) {id : OccurrenceId} (acts : b.2.own.acts = some id) : ∃ o, s.occurrenceMap[id]? = some o := by
   rcases row.status b inside with known | ⟨a, _, _, _, _, _, _, _, _, _, _, heir, rfl | rfl⟩
   · exact known.record id acts
-  · cases acts; exact ⟨_, heir.record⟩
+  · rw [heir.own.1] at acts; cases acts; exact ⟨_, heir.record⟩
   · cases acts; exact ⟨_, heir.reserved⟩
 
 /-- **A unit that runs gives no waiting unit's occurrence more to own.** -/

@@ -72,18 +72,18 @@ inductive Post (host : OccurrenceId) (b : Occurrence) : Own → Prop where
   | bear {ends} : Post host b ⟨b.scope, some b.id, ends⟩
 
 /-- A firing that waits, with all it owes. -/
-structure Brood (ctx : Ctx) (v : UnitKey) (item : OpenItem) (fired : Fired) (host : OccurrenceId) (x : ScopeOccurrenceId) (o b : Occurrence) (flows : List FlowId) (type_ : String) (s : State) : Prop where
+structure Brood (ctx : Ctx) (v : UnitKey) (item : OpenItem) (fired : Fired) (host : OccurrenceId) (k : Kind) (o b : Occurrence) (flows : List FlowId) (type_ : String) (s : State) : Prop where
   known : (Kind.fire item fired host).Known ctx v s
-  heir : Heir ctx item host x o b flows type_ s
+  heir : Heir ctx item host k o b flows type_ s
 
-def units (v : UnitKey) (item : OpenItem) (fired : Fired) (host : OccurrenceId) (x : ScopeOccurrenceId) (o b : Occurrence) (flows : List FlowId) (type_ : String) : List Job :=
-  [(v, .fire item fired host), (v.signalUnit 0, .cancel host x o), (v.signalUnit 1, .pass b flows type_)]
+def units (v : UnitKey) (item : OpenItem) (fired : Fired) (host : OccurrenceId) (k : Kind) (_ b : Occurrence) (flows : List FlowId) (type_ : String) : List Job :=
+  [(v, .fire item fired host), (v.signalUnit 0, k), (v.signalUnit 1, .pass b flows type_)]
 
 section
 
-variable {item item' : OpenItem} {fired fired' : Fired} {host host' : OccurrenceId} {x x' : ScopeOccurrenceId} {o o' b b' : Occurrence} {flows flows' : List FlowId} {type_ type_' : String}
+variable {item item' : OpenItem} {fired fired' : Fired} {host host' : OccurrenceId} {k k' : Kind} {o o' b b' : Occurrence} {flows flows' : List FlowId} {type_ type_' : String}
 
-theorem Brood.facts (brood : Brood ctx v item fired host x o b flows type_ s) (formed : WellFormed ctx.program s) :
+theorem Brood.facts (brood : Brood ctx v item fired host k o b flows type_ s) (formed : WellFormed ctx.program s) :
     Hung host s item ∧ b.scope = host.scope ∧ b.id ≠ host ∧ (∀ y, y ∉ s.owners.getD b.id ∅) ∧ ∀ (key : ItemKey) other, s.openItems[key]? = some other → key.occurrence = b.id → key = item.id := by
   have hung : Hung host s item := ⟨brood.known.2.start.stands, brood.known.1.hangs⟩
   have seized := brood.known.2.seized
@@ -98,7 +98,7 @@ theorem Brood.facts (brood : Brood ctx v item fired host x o b flows type_ s) (f
     exact unowning y entry found (named ▸ owns)
 
 /-- **Hosts apart keep all six units apart.** -/
-theorem Brood.apart (one : Brood ctx v item fired host x o b flows type_ s) (two : Brood ctx w item' fired' host' x' o' b' flows' type_' s) (formed : WellFormed ctx.program s) (separate : Separate s host host') {p q : Own}
+theorem Brood.apart (one : Brood ctx v item fired host k o b flows type_ s) (two : Brood ctx w item' fired' host' k' o' b' flows' type_' s) (formed : WellFormed ctx.program s) (separate : Separate s host host') {p q : Own}
     (left : Post host b p) (right : Post host' b' q) : Sep s p q := by
   obtain ⟨hung, lies, _, bare, alone⟩ := one.facts formed
   obtain ⟨hung', lies', _, bare', alone'⟩ := two.facts formed
@@ -128,9 +128,9 @@ theorem Brood.apart (one : Brood ctx v item fired host x o b flows type_ s) (two
     fun z inside => ⟨home ▸ (separate.outside' z (within' inside)).1, fun y other => (separate.outside' z (within' inside)).2 y (within other)⟩⟩
 
 /-- A firing and what it owes wait as one stretch. -/
-theorem Brood.row (brood : Brood ctx v item fired host x o b flows type_ s) (formed : WellFormed ctx.program s) : Row ctx s (units v item fired host x o b flows type_) := by
+theorem Brood.row (brood : Brood ctx v item fired host k o b flows type_ s) (formed : WellFormed ctx.program s) : Row ctx s (units v item fired host k o b flows type_) := by
   obtain ⟨_, lies, other, bare, _⟩ := brood.facts formed
-  have cancels : Child ctx s (v, .fire item fired host) (v.signalUnit 0, .cancel host x o) := ⟨_, _, _, _, _, _, _, _, rfl, brood.heir, .inl rfl⟩
+  have cancels : Child ctx s (v, .fire item fired host) (v.signalUnit 0, k) := ⟨_, _, _, _, _, _, _, _, rfl, brood.heir, .inl rfl⟩
   have passes : Child ctx s (v, .fire item fired host) (v.signalUnit 1, .pass b flows type_) := ⟨_, _, _, _, _, _, _, _, rfl, brood.heir, .inr rfl⟩
   refine ⟨fun job inside => ?_, ?_⟩
   · simp only [units, List.mem_cons, List.not_mem_nil, or_false] at inside
@@ -145,8 +145,8 @@ theorem Brood.row (brood : Brood ctx v item fired host x o b flows type_ s) (for
       · exact .inr passes
     · obtain rfl := List.mem_singleton.mp inside
       refine .inl ⟨⟨fun id a c => ?_, fun y ⟨id, acts, within⟩ => ?_, fun y ⟨id, acts, within⟩ => ?_⟩, ?_⟩
-      · cases a; exact other (Option.some.inj c)
-      · cases acts; exact ⟨show ¬ Above b.scope y by rw [lies]; exact owned_strict formed within, fun z ⟨_, acts, none_⟩ => by cases acts; exact (bare _ none_).elim⟩
+      · have a : k.own.acts = some id := a; rw [brood.heir.own.1] at a; cases a; exact other (Option.some.inj c)
+      · have acts : k.own.acts = some id := acts; rw [brood.heir.own.1] at acts; cases acts; exact ⟨show ¬ Above b.scope y by rw [lies]; exact owned_strict formed within, fun z ⟨_, acts, none_⟩ => by cases acts; exact (bare _ none_).elim⟩
       · cases acts; exact (bare _ within).elim
       · refine ⟨fun same => absurd (UnitKey.signalUnit_inj.mp same).2 (by decide), fun k => ⟨UnitKey.signalUnit_ne_tokenUnit _ _ _ _, fun same => ?_, UnitKey.signalUnit_ne_tokenUnit _ _ _ _, fun same => ?_⟩⟩
         · exact K5bStands.signalUnit_ne v 1 (UnitKey.signalUnit_inj.mp same).1.symm
@@ -154,21 +154,21 @@ theorem Brood.row (brood : Brood ctx v item fired host x o b flows type_ s) (for
 
 /-- **Two interruptions exchange whole**: the one boundary fires, its host is cancelled and it completes, and then the other's three units; the other's
 three can run first, and both orders end in one state. All that is asked is asked where both firings wait. -/
-theorem interruptions_meet (wired : Wired ctx) (asked : K5bDue.Asked ctx.program) (whole : Whole ctx s) (one : Brood ctx v item fired host x o b flows type_ s) (two : Brood ctx w item' fired' host' x' o' b' flows' type_' s)
+theorem interruptions_meet (wired : Wired ctx) (asked : K5bDue.Asked ctx.program) (whole : Whole ctx s) (one : Brood ctx v item fired host k o b flows type_ s) (two : Brood ctx w item' fired' host' k' o' b' flows' type_' s)
     (apart : v ≠ w) (separate : Separate s host host') {m : State}
-    (first : K5bExchange.Path (signals ctx) s ((units v item fired host x o b flows type_).map Job.act) t)
-    (second : K5bExchange.Path (signals ctx) t ((units w item' fired' host' x' o' b' flows' type_').map Job.act) m) :
-    ∃ n, K5bExchange.Path (signals ctx) s ((units w item' fired' host' x' o' b' flows' type_').map Job.act) n ∧ K5bExchange.Path (signals ctx) n ((units v item fired host x o b flows type_).map Job.act) m := by
+    (first : K5bExchange.Path (signals ctx) s ((units v item fired host k o b flows type_).map Job.act) t)
+    (second : K5bExchange.Path (signals ctx) t ((units w item' fired' host' k' o' b' flows' type_').map Job.act) m) :
+    ∃ n, K5bExchange.Path (signals ctx) s ((units w item' fired' host' k' o' b' flows' type_').map Job.act) n ∧ K5bExchange.Path (signals ctx) n ((units v item fired host k o b flows type_).map Job.act) m := by
   have formed := whole.mixed.placed.1
   refine stretches_meet wired asked ⟨whole, one.row formed, two.row formed, fun a inA c inC => ?_⟩ first second
-  have post : ∀ {v item fired host x o b flows type_} {a : Job}, a ∈ units v item fired host x o b flows type_ → Bred v a.1 ∧ Post host b a.2.own := fun {v item fired host x o b flows type_ a} inside => by
+  have post : ∀ {v item fired host k o b flows type_} {a : Job}, Heir ctx item host k o b flows type_ s → a ∈ units v item fired host k o b flows type_ → Bred v a.1 ∧ Post host b a.2.own := fun {v item fired host k o b flows type_ a} heir inside => by
     simp only [units, List.mem_cons, List.not_mem_nil, or_false] at inside
     rcases inside with rfl | rfl | rfl
     · exact ⟨.inl rfl, .host⟩
-    · exact ⟨.inr ⟨0, rfl⟩, .host⟩
+    · exact ⟨.inr ⟨0, rfl⟩, by dsimp only; rw [heir.own.1]; exact .host⟩
     · exact ⟨.inr ⟨1, rfl⟩, .bear⟩
-  exact ⟨one.apart two formed separate (post inA).2 (post inC).2,
-    bred_unrelated whole.mixed one.known.site.queued two.known.site.queued one.known.site.unrun two.known.site.unrun one.known.unseeded two.known.unseeded apart (post inA).1 (post inC).1⟩
+  exact ⟨one.apart two formed separate (post one.heir inA).2 (post two.heir inC).2,
+    bred_unrelated whole.mixed one.known.site.queued two.known.site.queued one.known.site.unrun two.known.site.unrun one.known.unseeded two.known.unseeded apart (post one.heir inA).1 (post two.heir inC).1⟩
 
 end
 

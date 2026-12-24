@@ -58,15 +58,22 @@ variable {ctx : Ctx} {s t u : State} {v w : UnitKey}
 
 /-- What waits behind a firing: the host's cancellation and the boundary's own completion, by what the state holds of the host and of the
 reservation. -/
-structure Heir (ctx : Ctx) (item : OpenItem) (host : OccurrenceId) (x : ScopeOccurrenceId) (o b : Occurrence) (flows : List FlowId) (type_ : String) (s : State) : Prop where
+structure Heir (ctx : Ctx) (item : OpenItem) (host : OccurrenceId) (k : Kind) (o b : Occurrence) (flows : List FlowId) (type_ : String) (s : State) : Prop where
   record : s.occurrenceMap[host]? = some o
   keyed : o.id = host
-  owned : (s.ownedBy host).map (·.id) = [x]
+  /-- The cancellation, by whether the host owns a scope occurrence. -/
+  cancels : (∃ x, k = .cancel host x o ∧ (s.ownedBy host).map (·.id) = [x]) ∨ k = .bare host o ∧ (s.ownedBy host).map (·.id) = []
   unheld : s.slots.heldMap[host]? = none
   reserved : s.occurrenceMap[b.id]? = some b
   named : b.id = item.id.occurrence
   passer : Passer ctx b type_
   leads : ∃ owner boundary, ctx.program.boundary? item.element = some (owner, boundary) ∧ boundary.outgoing = flows
+
+theorem Heir.own {item : OpenItem} {host : OccurrenceId} {k : Kind} {o b : Occurrence} {flows : List FlowId} {type_ : String} (heir : Heir ctx item host k o b flows type_ s) :
+    k.own = ⟨host.scope, some host, true⟩ ∧ ∀ item fired host, k ≠ .fire item fired host := by
+  rcases heir.cancels with ⟨_, rfl, _⟩ | ⟨rfl, _⟩
+  · exact ⟨rfl, fun _ _ _ same => Kind.noConfusion same⟩
+  · exact ⟨rfl, fun _ _ _ same => Kind.noConfusion same⟩
 
 /-! ## The keys -/
 
@@ -156,9 +163,9 @@ theorem child_unseeded (i : Nat) : v.signalUnit i ≠ .ofRoot .seed := fun same 
   have := congrArg (·.path) same
   simp [UnitKey.ofRoot] at this
 
-theorem Heir.born (wired : Wired ctx) (asked : K5bDue.Asked ctx.program) (whole : Whole ctx s) {item : OpenItem} {fired : Fired} {host : OccurrenceId} {x : ScopeOccurrenceId} {o b : Occurrence} {flows : List FlowId} {type_ : String}
-    (known : (Kind.fire item fired host).Known ctx v s) (heir : Heir ctx item host x o b flows type_ s) (ran : act ctx v (Kind.fire item fired host).next s = .ok t) :
-    (Kind.cancel host x o).Known ctx (v.signalUnit 0) t ∧ (Kind.pass b flows type_).Known ctx (v.signalUnit 1) t := by
+theorem Heir.born (wired : Wired ctx) (asked : K5bDue.Asked ctx.program) (whole : Whole ctx s) {item : OpenItem} {fired : Fired} {host : OccurrenceId} {k : Kind} {o b : Occurrence} {flows : List FlowId} {type_ : String}
+    (known : (Kind.fire item fired host).Known ctx v s) (heir : Heir ctx item host k o b flows type_ s) (ran : act ctx v (Kind.fire item fired host).next s = .ok t) :
+    k.Known ctx (v.signalUnit 0) t ∧ (Kind.pass b flows type_).Known ctx (v.signalUnit 1) t := by
   have wholeT := whole.next wired asked known ran
   have rest := known.rested wired asked whole ran
   have unrun := known.site.unrun
@@ -197,17 +204,21 @@ theorem Heir.born (wired : Wired ctx) (asked : K5bDue.Asked ctx.program) (whole 
   have unlooped : (K5bSignalled.ended v (.fire item.id fired) (left item host boundary (taken v s))).slots.multiInstanceMap[b.id]? = none := by rw [bodies, heir.named]; exact start.unlooped
   have stands : host.scope ∈ (K5bSignalled.ended v (.fire item.id fired) (left item host boundary (taken v s))).scopeMap := by rw [fewer.scopes]; exact seized.stands
   constructor
-  · refine ⟨child_unseeded 0, ⟨rest, ?_, journal 0⟩, ⟨⟨alike_self formedT runless, record, ?_, ?_⟩, heir.keyed, ⟨⟨o, record⟩, stands, fun other hung => ?_, fun other found at_ => ?_⟩, ?_⟩, ?_, untokened 0⟩
-    · rw [queued, Std.ExtTreeMap.getElem?_insert, ite_eq_right (by simp [Std.LawfulEqCmp.compare_eq_iff_eq])]
-      exact Std.ExtTreeMap.getElem?_insert_self
-    · rw [owned_ids formedT, fewer.owners, ← owned_ids formed]; exact heir.owned
-    · exact ⟨fun _ _ => rfl, fun _ _ => rfl, fun _ _ => rfl, fun _ _ _ => .rfl, fun _ _ => rfl, fun _ _ => rfl, fun _ _ => rfl, fun _ _ _ => .rfl, fun _ _ _ => .rfl⟩
-    · exact ((bareT _ _ hung.1).2.1 hung.2).elim
-    · exact ((bareT _ _ found).1 at_).elim
-    · intro y inside entry at_; rw [fewer.owners] at inside; rw [fewer.scopes] at at_; exact ready.interior y inside entry at_
-    · cases held : (K5bSignalled.ended v (.fire item.id fired) (left item host boundary (taken v s))).slots.heldMap[host]? with
+  · have site : Site ctx (v.signalUnit 0) (.cancel host) (K5bSignalled.ended v (.fire item.id fired) (left item host boundary (taken v s))) := ⟨rest, by
+      rw [queued, Std.ExtTreeMap.getElem?_insert, ite_eq_right (by simp [Std.LawfulEqCmp.compare_eq_iff_eq])]
+      exact Std.ExtTreeMap.getElem?_insert_self, journal 0⟩
+    have owned := fun {l : List ScopeOccurrenceId} (at_ : (s.ownedBy host).map (·.id) = l) => (show ((K5bSignalled.ended v (.fire item.id fired) (left item host boundary (taken v s))).ownedBy host).map (·.id) = l by
+      rw [owned_ids formedT, fewer.owners, ← owned_ids formed]; exact at_)
+    have seizedT : Seized ctx (K5bSignalled.ended v (.fire item.id fired) (left item host boundary (taken v s))) host :=
+      ⟨⟨o, record⟩, stands, fun other hung => ((bareT _ _ hung.1).2.1 hung.2).elim, fun other found at_ => ((bareT _ _ found).1 at_).elim⟩
+    have unheld : (K5bSignalled.ended v (.fire item.id fired) (left item host boundary (taken v s))).slots.heldMap[host]? = none := by
+      cases held : (K5bSignalled.ended v (.fire item.id fired) (left item host boundary (taken v s))).slots.heldMap[host]? with
       | none => rfl
       | some e => have := fewer.held _ _ held; rw [heir.unheld] at this; cases this
+    rcases heir.cancels with ⟨x, rfl, one⟩ | ⟨rfl, none_⟩
+    · refine ⟨child_unseeded 0, site, ⟨⟨alike_self formedT runless, record, owned one, .refl _ _⟩, heir.keyed, seizedT, fun y inside entry at_ => ?_⟩, unheld, untokened 0⟩
+      rw [fewer.owners] at inside; rw [fewer.scopes] at at_; exact ready.interior y inside entry at_
+    · exact ⟨child_unseeded 0, site, ⟨⟨alike_self formedT runless, record, owned none_⟩, heir.keyed, seizedT⟩, unheld, untokened 0⟩
   · refine ⟨child_unseeded 1, heir.passer, ⟨⟨rest, ?_, journal 1⟩, reserved, fun other inside => ?_, ?_, unlooped⟩, lies ▸ stands, ?_, untokened 1⟩
     · rw [queued, Std.ExtTreeMap.getElem?_insert_self, ← heir.named, leads]
     · obtain ⟨key, found⟩ := mem_itemList.mp inside
@@ -232,9 +243,9 @@ theorem Heir.born (wired : Wired ctx) (asked : K5bDue.Asked ctx.program) (whole 
 
 /-! ## They stay owed beside any other unit -/
 
-theorem Heir.survives (wired : Wired ctx) (asked : K5bDue.Asked ctx.program) (whole : Whole ctx s) {item : OpenItem} {fired : Fired} {host : OccurrenceId} {x : ScopeOccurrenceId} {o b : Occurrence} {flows : List FlowId} {type_ : String}
+theorem Heir.survives (wired : Wired ctx) (asked : K5bDue.Asked ctx.program) (whole : Whole ctx s) {item : OpenItem} {fired : Fired} {host : OccurrenceId} {k : Kind} {o b : Occurrence} {flows : List FlowId} {type_ : String}
     {j : Kind} (a : (Kind.fire item fired host).Known ctx v s) (c : j.Known ctx w s) (sep : Sep s (Kind.fire item fired host).own j.own) (unrelated : Unrelated v w) (ran : act ctx w j.next s = .ok t)
-    (heir : Heir ctx item host x o b flows type_ s) : Heir ctx item host x o b flows type_ t := by
+    (heir : Heir ctx item host k o b flows type_ s) : Heir ctx item host k o b flows type_ t := by
   have rest := c.site.rest
   have formed := rest.formed
   have formed' := (whole.next wired asked c ran).mixed.placed.1
@@ -243,12 +254,12 @@ theorem Heir.survives (wired : Wired ctx) (asked : K5bDue.Asked ctx.program) (wh
   have same : ∀ {c}, ((Kind.fire item fired host).wide ctx v s).reads c → c ≠ .running → c.Agree s t := fun reads own => c.still wired ran fun written => apart _ written own reads
   have start := a.2.start
   have hung : Hung host (taken v s) item := ⟨start.stands, a.1.hangs⟩
-  refine { heir with record := ?_, owned := ?_, unheld := ?_, reserved := ?_ }
+  refine { heir with record := ?_, cancels := ?_, unheld := ?_, reserved := ?_ }
   · have := same (c := .record host) (.inr (.inr (.inr ⟨_, _, _, rfl, rfl⟩))) nofun; simp only [Cell.Agree] at this; exact this.trans heir.record
   · have := same (c := .owners host) (.inl (.inr (.asks rfl))) nofun; simp only [Cell.Agree] at this
-    have owned := heir.owned
-    rw [owned_ids formed] at owned
-    rw [owned_ids formed', Std.ExtTreeMap.getD_eq_getD_getElem?, this, ← Std.ExtTreeMap.getD_eq_getD_getElem?]; exact owned
+    have kept : (t.ownedBy host).map (·.id) = (s.ownedBy host).map (·.id) := by
+      rw [owned_ids formed, owned_ids formed', Std.ExtTreeMap.getD_eq_getD_getElem?, this, ← Std.ExtTreeMap.getD_eq_getD_getElem?]
+    rw [kept]; exact heir.cancels
   · cases found : t.slots.heldMap[host]? with
     | none => rfl
     | some e =>
