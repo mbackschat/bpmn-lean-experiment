@@ -36,14 +36,14 @@ type Json = Record<string, unknown>;
 /** The inputs are scripted, so the search adds none of its own but the starts. */
 export const occurrenceBounds: Bounds = { depth: 0, cap: 300, total: 1200 };
 
-const given = (names: readonly string[]): Json[] => names.map((name) => ({ name, value: { kind: "string", value: "yes" } }));
+export const given = (names: readonly string[]): Json[] => names.map((name) => ({ name, value: { kind: "string", value: "yes" } }));
 const condition = (body: Json): Json => ({ condition: { payload: { condition: { simpleBoolean: { body } }, variableName: null, variableEvents: [] } } });
-const present = (name: string): Json => condition({ isPresent: { name } });
+export const present = (name: string): Json => condition({ isPresent: { name } });
 const says = (name: string): Json => condition({ stringEquals: { name, value: "yes" } });
-const begun: Stimulus = { kind: "start", instanceId: "I", variables: [] };
-const command = (occurrence: unknown, action: Json, ranked: readonly string[] = []): Stimulus =>
+export const begun: Stimulus = { kind: "start", instanceId: "I", variables: [] };
+export const command = (occurrence: unknown, action: Json, ranked: readonly string[] = []): Stimulus =>
   ({ kind: "command", occurrence, action, conditionChoices: ranked.map((elementId) => ({ elementId })) });
-const completed = (wait: Wait): Stimulus => command(wait.id, { kind: "completeUserTask", values: [] });
+export const completed = (wait: Wait): Stimulus => command(wait.id, { kind: "completeUserTask", values: [] });
 
 /** `stimuli` and then the completion of each User Task `of` names, one after the other as they open. */
 function completing(json: Json, stimuli: readonly Stimulus[], of: (elementId: string) => boolean): Stimulus[] {
@@ -58,7 +58,7 @@ function completing(json: Json, stimuli: readonly Stimulus[], of: (elementId: st
 }
 
 /** The elements and flows of one drawn model, and the draws that extend them. */
-class Drawing {
+export class Drawing {
   readonly elements: Json[] = [];
   readonly flows: Json[] = [];
   readonly #pick: (options: number, round: number) => number;
@@ -134,7 +134,7 @@ function copies(draw: Drawing): Shape {
   return { json, tag, nodes: elements.length, scripted };
 }
 
-const processOf = (key: string, children: string[]): Json =>
+export const processOf = (key: string, children: string[]): Json =>
   ({ definition: definitionRef(key), children, variables: [], executable: true, declarations: [], priorities: { job: null, task: null }, listeners: [] });
 
 function calls(draw: Drawing): Shape {

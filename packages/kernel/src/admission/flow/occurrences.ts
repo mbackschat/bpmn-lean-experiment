@@ -196,6 +196,16 @@ export function runsOnce(reading: Reading, program: Program, element: Element): 
 }
 
 /**
+ * Whether no occurrence of `earlier` completes after one of `later`: their level moves one token, once (`runsOnce`), and
+ * no way out of `later` returns to `earlier` (`reaches`). The walk after `later` visits every subscription a throw or a
+ * write may resume, so it would find `earlier` resumed there, though the token has left it.
+ */
+export function passedBy(reading: Reading, program: Program, earlier: Element, later: Element): boolean {
+  return elementHeader(earlier).parent === elementHeader(later).parent && runsOnce(reading, program, earlier) &&
+    !reaches(program, [elementHeader(later).id], elementHeader(earlier).id);
+}
+
+/**
  * The elements whose occurrences tell apart two open occurrences of the subscription a resumption fires, which one throw
  * or write may resume together: the Scope its anchor lies in, or at a called process's level its Calls; none for a
  * solitary anchor (`solitary`), whose level is entered once at a time, and none at the root process's level, whose

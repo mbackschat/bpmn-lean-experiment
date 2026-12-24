@@ -21,27 +21,27 @@ export type OccurrenceWitness = Readonly<{
 }>;
 
 const interference = "flow.concurrentInterference";
-const along = (pairs: string): Json[] => pairs.split(" ").map((pair) => {
+export const along = (pairs: string): Json[] => pairs.split(" ").map((pair) => {
   const [source, target] = pair.split(">") as [string, string];
   return flow(`${source}_${target}`, source, target);
 });
 const asked = (body: Json): Json => ({ condition: { payload: { condition: { simpleBoolean: { body } }, variableName: null, variableEvents: [] } } });
-const present = (name: string): Json => asked({ isPresent: { name } });
+export const present = (name: string): Json => asked({ isPresent: { name } });
 const says = (name: string, value: string): Json => asked({ stringEquals: { name, value } });
-const user = (id: string, parent: string | null = null, env: Json = {}): Json => activity(id, userWork(), env, parent);
+export const user = (id: string, parent: string | null = null, env: Json = {}): Json => activity(id, userWork(), env, parent);
 const given = (name: string, value = "yes"): Json => ({ name, value: { kind: "string", value } });
-const modelOf = (elements: Json[], flows: Json[], variables: string[], processes: Json[] = []): Json =>
+export const modelOf = (elements: Json[], flows: Json[], variables: string[], processes: Json[] = []): Json =>
   wired(withOptions({ ...base(), elements, flows, variables, processes }, {
     branchSchedule: "orderInvariant", abnormalScopeEnd: "completesNormally", interruptedScopeEnd: "completed",
   }));
 
-const begun: Json = { kind: "start", commandId: "s", instanceId: "I", variables: [] };
+export const begun: Json = { kind: "start", commandId: "s", instanceId: "I", variables: [] };
 const command = (elementId: string, action: Json, activation = 1, ranked: string[] = []): Json => ({
   kind: "command", commandId: `${elementId}${String(activation)}-${String(action.kind)}`, occurrence: { processInstanceId: "I", elementId, activation }, action,
   conditionChoices: ranked.map((id) => ({ elementId: id })),
 });
-const done = (elementId: string, activation = 1): Json => command(elementId, { kind: "completeUserTask", values: [] }, activation);
-const writes = (elementId: string, names: string[], ranked: string[] = []): Json =>
+export const done = (elementId: string, activation = 1): Json => command(elementId, { kind: "completeUserTask", values: [] }, activation);
+export const writes = (elementId: string, names: string[], ranked: string[] = []): Json =>
   command(elementId, { kind: "setVariables", values: names.map((name) => given(name)) }, 1, ranked);
 const removes = (elementId: string, name: string): Json => command(elementId, { kind: "removeVariables", names: [name] });
 
@@ -175,10 +175,10 @@ const apart = (name: string, then: "writers" | "tasks"): OccurrenceWitness => {
 };
 
 /** A process that Calls call under `key`, with its elements and flows. */
-const processOf = (key: string, elements: Json[], flows: string) => ({ elements, flows,
+export const processOf = (key: string, elements: Json[], flows: string) => ({ elements, flows,
   process: { definition: definitionRef(key), children: elements.map((element) => ((Object.values(element)[0] as Json).header as Json).id), variables: [], executable: true, declarations: [],
     priorities: { job: null, task: null }, listeners: [] } });
-const callOf = (id: string, key: string, env: Json = {}, parent: string | null = null): Json => activity(id, callWork({ calledElement: text(key), outputs: [] }), env, parent);
+export const callOf = (id: string, key: string, env: Json = {}, parent: string | null = null): Json => activity(id, callWork({ calledElement: text(key), outputs: [] }), env, parent);
 /** The completion of the User Task `LU` in the instance the root process's `call` started. */
 const calledDone = (call: string): Json => ({ ...done("LU"), occurrence: { processInstanceId: `call:1:I:2:${call}:1`, elementId: "LU", activation: 1 } });
 

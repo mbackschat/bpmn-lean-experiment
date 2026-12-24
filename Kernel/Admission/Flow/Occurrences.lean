@@ -87,6 +87,13 @@ def runsOnce (reading : Reading) (program : Program) (element : Element) : Bool 
         !reaches program (scope.header.id :: boundariesOf scope) scope.header.id &&
         !concurrentLevel reading (alongFlows := true) (program.children (some scope.header.id))
 
+/-- Whether no occurrence of `earlier` completes after one of `later`: their level moves one token, once (`runsOnce`),
+and no way out of `later` returns to `earlier` (`reaches`). The walk after `later` visits every subscription a throw or
+a write may resume, so it would find `earlier` resumed there, though the token has left it. -/
+def passedBy (reading : Reading) (program : Program) (earlier later : Element) : Bool :=
+  earlier.header.parent == later.header.parent && runsOnce reading program earlier &&
+    !reaches program [later.header.id] earlier.header.id
+
 /-- The elements whose occurrences tell apart two open occurrences of the subscription a resumption fires, which one
 throw or write may resume together: the Scope its anchor lies in, or at a called process's level its Calls; none for a
 solitary anchor (`solitary`), whose level is entered once at a time, and none at the root process's level, whose

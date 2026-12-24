@@ -18,6 +18,7 @@ import {
 } from "./admission-refusal-support.ts";
 import type { Json } from "./admission-refusal-support.ts";
 import { compensateAll, handlerTask, userTask } from "./compensation-support.ts";
+import { recordWitnesses } from "./record-race-witnesses.ts";
 
 /** The located refusal of `json`, wired, or `null` when admitted. */
 function located(json: Json): ReturnType<typeof admitLocated> {
@@ -130,3 +131,25 @@ test("a parallel Multi-Instance Sub-Process's writing handler runs once per unor
 test("a parallel Multi-Instance Sub-Process's writing handler is admitted under CIB's schedule, which orders the records", () => {
   assert.equal(located(writingHandler("declarationDepthFirst")), null);
 });
+
+for (const { name, program: json, refused } of recordWitnesses) {
+  test(`${refused === null ? "admits" : "refuses"} ${name}`, () => {
+    assert.deepEqual(located(json), refused === null ? null : { code: refused, element: "A", related: ["B"], property: null });
+  });
+}
+
+/** `S -> M -> A -> G`, `G` looping back to `M` on a false condition, else to `B -> X`; `A` holds a User Task, in a Sub-Process of its own when `deeper`. */
+function chained(deeper: boolean): Json {
+  const [elements, flows] = tail("B");
+  const nested = deeper ? [scope("AI", "embedded", {}, {}, "A"), start("AIS", null, [], "AI"), userTask("AT", null, "AI"), end("AIE", "none", "AI")] : [userTask("AT", null, "A")];
+  return program([start("S"), scope("A", "embedded", {}, { compensationHandlers: ["HA"] }), start("AS", null, [], "A"), ...nested, end("AE", "none", "A"), handlerTask("HA"),
+    ...quick("B"), gateway("M", { exclusive: { candidates: [], default: null } }), gateway("G", { exclusive: { candidates: ["back"], default: "gb" } }), ...elements],
+    [flow("sm", "S", "M"), flow("ma", "M", "A"), flow("ag", "A", "G"), flow("back", "G", "M", simpleBoolean(false)), flow("gb", "G", "B"), ...inner("B"),
+      ...(deeper ? [flow("a0", "AS", "AI"), flow("a1", "AI", "AE"), flow("a2", "AIS", "AT"), flow("a3", "AT", "AIE")] : [flow("a0", "AS", "AT"), flow("a1", "AT", "AE")]), ...flows]);
+}
+
+for (const deeper of [false, true]) {
+  test(`a Sub-Process that waits ${deeper ? "one Sub-Process deeper " : ""}and may run again before its successor is admitted: it never completes again in the closure that completed it`, () => {
+    assert.equal(located(chained(deeper)), null);
+  });
+}

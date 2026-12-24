@@ -17,6 +17,7 @@ import { DiscoveredKind, discoverScenarios, scenarioKernelInput } from "./scenar
 import { Action, admissionOf, checkedCodes, classify } from "./schedule-oracle-gate.ts";
 import { checkModel, everyOrder, programOf, RaceTier, type Bounds, type Stimulus } from "./schedule-oracle.ts";
 import { occurrenceBounds, occurrenceShapes } from "./schedule-oracle-occurrences.ts";
+import { recordShapes } from "./schedule-oracle-records.ts";
 import { contestedShapes, openedBounds, openedShapes, roundShapes, shapes, standingShapes, undoneShapes } from "./schedule-oracle-shapes.ts";
 
 type Json = Record<string, unknown>;
@@ -39,6 +40,8 @@ const contestedPerSeed = 40;
 const standingPerSeed = 40;
 /** Shapes drawn per seed whose race needs two open occurrences of one element or two joins of one round. */
 const occurrencesPerSeed = 20;
+/** Shapes drawn per seed in which one closure completes two compensable Activities. */
+const recordsPerSeed = 20;
 /** Orders per corpus scenario; the corpus's largest needed 1,440 (2026-12-09). */
 const corpusCap = 5040;
 
@@ -53,7 +56,7 @@ test("schedule oracle (hosted): generated shapes from rotating seeds hold no adm
     const drawn = [...shapes(seed, perSeed), ...roundShapes(seed, roundsPerSeed), ...undoneShapes(seed, undonePerSeed)];
     const shallow = [...openedShapes(seed, openedPerSeed), ...contestedShapes(seed, contestedPerSeed), ...standingShapes(seed, standingPerSeed)];
     for (const [shape, bounds] of [...drawn.map((shape) => [shape, generatedBounds] as const), ...shallow.map((shape) => [shape, openedBounds] as const),
-      ...occurrenceShapes(seed, occurrencesPerSeed).map((shape) => [shape, occurrenceBounds] as const)]) {
+      ...[...occurrenceShapes(seed, occurrencesPerSeed), ...recordShapes(seed, recordsPerSeed)].map((shape) => [shape, occurrenceBounds] as const)]) {
       if (performance.now() >= deadline) break;
       const admission = admissionOf(programOf(shape.json));
       const { code } = admission;

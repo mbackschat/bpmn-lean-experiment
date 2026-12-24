@@ -31,6 +31,7 @@ import { FailureTag, HaltTag } from "../../kernel/test/lean-paired.ts";
 import { Action, admissionOf, checkedCodes, classify, type Classified } from "./schedule-oracle-gate.ts";
 import { checkModel, commandsFor, declaringAll, everyOrder, outcomeUnder, programOf, RaceTier, type Bounds, type ModelVerdict, type Stimulus, vocabularyOf } from "./schedule-oracle.ts";
 import { occurrenceBounds, occurrenceShapes } from "./schedule-oracle-occurrences.ts";
+import { recordShapes } from "./schedule-oracle-records.ts";
 import { contestedShapes, openedBounds, openedShapes, roundShapes, shapes, standingShapes, undoneShapes, type Shape } from "./schedule-oracle-shapes.ts";
 
 type Json = Record<string, unknown>;
@@ -559,6 +560,18 @@ const fastOccurrenceBounds: Bounds = { ...occurrenceBounds, cap: 100, total: 400
 
 test(`schedule oracle: ${String(occurrenceCount)} shapes of seed ${String(occurrenceSeed)} with two open occurrences or two joins of one round hold no admitted race`, (t) => {
   holdNoAdmittedRace(t, occurrenceShapes(occurrenceSeed, occurrenceCount), occurrenceCount / 2, checkedCodes, fastOccurrenceBounds);
+});
+
+/**
+ * The fast lane's shapes in which one closure completes two compensable Activities: a fixed seed, so a failure replays, and one
+ * that draws three races admission let through until it counted what a Signal or a write resumes as completed (2026-12-24; 42 of 60
+ * seeds draw one).
+ */
+const recordSeed = 53;
+const recordCount = 40;
+
+test(`schedule oracle: ${String(recordCount)} shapes of seed ${String(recordSeed)} whose records one closure leaves hold no admitted race`, (t) => {
+  holdNoAdmittedRace(t, recordShapes(recordSeed, recordCount), recordCount / 2, checkedCodes, fastOccurrenceBounds);
 });
 
 /**
