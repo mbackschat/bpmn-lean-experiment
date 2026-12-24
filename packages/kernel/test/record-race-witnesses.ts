@@ -216,6 +216,15 @@ const untold = (mode: string) => (races: boolean): ClosurePair => ({
     user("V"), throwing("Q", compensateAll), end("E"), ...crossed()], along(`S>A As>Ax ${races ? "A>B" : "A>P P>B"} B>V V>Q Q>E ${crossedFlows}`), ["items"]),
 });
 
+/** `A`, whose `asyncBefore` job's run completes both, before `B`: no walk starts at a job, the walk from the start passes it. */
+const deferred: ClosurePair = {
+  name: "a Sub-Process marked asyncBefore and a Multi-Instance User Task after it",
+  refusals: [[refused, "Q"]],
+  program: modelOf([start("S"), scope("A", "embedded", {}, { ...compensable("A"), asyncBefore: true }), start("As", null, [], "A"), end("Ax", "none", "A"),
+    user("B", null, { ...compensable("B"), multiInstance: loop() }), user("V"), throwing("Q", compensateAll), end("E"), ...crossed()],
+    along(`S>A As>Ax A>B B>V V>Q Q>E ${crossedFlows}`), ["items"]),
+};
+
 /** `first` before `second`, the only way back through a wait: paths lead both ways, and the structure orders them one way. */
 const returning = (first: string, second: string): ClosurePair => ({
   name: `${first} before ${second}, which only a wait leads back from`,
@@ -226,4 +235,4 @@ const returning = (first: string, second: string): ClosurePair => ({
 });
 
 export const closurePairs: readonly ClosurePair[] =
-  [...["parallel", "sequential"].flatMap((mode) => [untold(mode)(true), untold(mode)(false)]), returning("A", "B"), returning("B", "A")];
+  [...["parallel", "sequential"].flatMap((mode) => [untold(mode)(true), untold(mode)(false)]), deferred, returning("A", "B"), returning("B", "A")];

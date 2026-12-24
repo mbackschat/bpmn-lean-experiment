@@ -466,7 +466,8 @@ def groupsOf (program : Program) (thrower : Element) (subject : ElementId) : Lis
 /-- The visits each input may begin a closure with: a root start, with the root level's Conditional Event Sub-Processes
 its entry arms (`startEntered`), a waiting element's completion, an Event Sub-Process start, a boundary's firing other
 than a Compensation start's, and a variable command, whose one write may resume every Conditional subscription and
-release every held occurrence together. -/
+release every held occurrence together. A job's run is none: the walk passes an `asyncBefore` or `asyncAfter` as though its
+job ran at once, so the input that stood the job covers what its run begins. -/
 def closureStarts (reading : Reading) (program : Program) : List (List Visit) :=
   writeWakes program { all := true } :: program.elements.flatMap fun element =>
     let eventSubProcess := ((element.scope?).bind fun (_, payload) => payload.kind.start?).isSome

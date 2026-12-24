@@ -927,7 +927,8 @@ function groupsOf(program: Program, thrower: Element, subject: ElementId): Eleme
  * The visits each input may begin a closure with: a root start, with the root
  * level's Conditional Event Sub-Processes its entry arms (`startEntered`), a waiting element's completion, an Event
  * Sub-Process start, a boundary's firing other than a Compensation start's, and a variable command, whose one write may
- * resume every Conditional subscription and release every held occurrence together.
+ * resume every Conditional subscription and release every held occurrence together. A job's run is none: the walk passes an
+ * `asyncBefore` or `asyncAfter` as though its job ran at once, so the input that stood the job covers what its run begins.
  */
 function closureStarts(reading: Reading, program: Program): Visit[][] {
   return [writeWakes(program, { names: [], all: true }), ...program.elements.flatMap((element) => {

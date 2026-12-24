@@ -178,7 +178,8 @@ def settling : Walk :=
     ascends := true }
 
 /-- What one input begins a closure with (`Kernel.Admission.Flow.Concurrency.closureStarts`): one write of any names, the
-begin of a root's or an Event Sub-Process's start, a waiting element's completion, or a boundary's firing. -/
+begin of a root's or an Event Sub-Process's start, a waiting element's completion, or a boundary's firing. A walk passes a job
+as though it ran at once, so a job's run begins nothing a walk from the input before it does not reach. -/
 inductive InputStart (program : Program) : (Visit → Prop) → Prop where
   | writes : InputStart program (WriteWakes program { all := true })
   | enters {element : Element} : element ∈ program.elements → element.start? = none →
