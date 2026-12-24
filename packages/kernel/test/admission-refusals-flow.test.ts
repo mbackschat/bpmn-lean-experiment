@@ -7,7 +7,7 @@
  * the profile selects CIB's reading (CIB-EXT-0053..0056), and a flow that is not immediate is refused everywhere.
  */
 import {
-  activity, append, base, boundary, elementId, mapping, variable, withOptions, catchEvent, conditionOn, duration, end,
+  activity, append, base, boundary, elementId, mapping, variable, withOptions, catchEvent, conditionOn, continuingBoundaries, duration, end,
   endAfter, eventBased, eventSubProcess, flow, gateway, link, loop, message, receiveWork, refusalOf, refusalTests,
   replace, scope, signal, simpleBoolean, start, subscription, task, text, throwing, userWork, withFlows, writer,
 } from "./admission-refusal-support.ts";
@@ -88,6 +88,12 @@ const selecting = (over: Json, shape: (program: Json) => Json = (program) => pro
 /** The program without its flow `id`. */
 const without = (id: string) => (program: Json): Json => ({ ...program, flows: (program.flows as Json[]).filter((entry) => entry.id !== id) });
 
+/** The base program with the Signal boundary Event `B` on its Task, whose flow `fb` reaches the End when `leaving`. */
+const guarded = (interrupting: boolean, leaving: boolean) => (program: Json): Json => {
+  const hosted = replace(program, "T", activity("T", "manual", { boundaries: [boundary("B", signal(), { interrupting })] }));
+  return leaving ? withFlows(hosted, flow("fb", "B", "E")) : hosted;
+};
+
 /** `T` becomes an embedded Sub-Process whose start `XS` flows to its Task `XT`, which ends the path without an End. */
 const endlessSubProcess = (program: Json): Json =>
   withFlows(append(task(scope("T", "embedded"))(program), start("XS", null, [], "T"), activity("XT", "manual", {}, "T")), flow("xs", "XS", "XT"));
@@ -97,7 +103,7 @@ const underCib = (shape: (program: Json) => Json) => (program: Json): Json =>
   shape(withOptions(program, { deploymentErrors: "cibDeployment" }));
 
 /** The base program with a catching Link `C` of `L` that the Task's second flow `fc` enters. */
-const linkEntered = (program: Json): Json => withFlows(append(program, link("C", "linkCatch", "L")), flow("fc", "T", "C"));
+const linkEntered = (program: Json): Json => endAfter(withFlows(append(program, link("C", "linkCatch", "L")), flow("fc", "T", "C")), "C");
 
 /** The program with its flow `f2` marked not immediate (`isImmediate="false"`). */
 const notImmediate = (program: Json): Json =>
@@ -105,7 +111,7 @@ const notImmediate = (program: Json): Json =>
 
 /** Every profile selection that admits a form BPMN 2.0.2 forbids. */
 const everyCibReading = {
-  soleConditionalOutflow: "evaluated", startOutflow: "endsPath", levelEnd: "implicit", linkCatchInflow: "passesOn", gatewayFlows: "passThrough",
+  soleConditionalOutflow: "evaluated", eventOutflow: "endsPath", levelEnd: "implicit", linkCatchInflow: "passesOn", gatewayFlows: "passThrough",
 };
 
 /** `T` becomes a gateway of `kind` with no candidate and no default; `outflow` keeps its flow `f2` to `E` or drops it. */
@@ -258,7 +264,7 @@ export const rows: readonly Row[] = [
     code: "link.catch",
     description: "a throwing Link with two catching Links of its name",
     mutate: linkPair(link("C1", "linkCatch", "L"), link("C2", "linkCatch", "L")),
-    control: linkPair(link("C1", "linkCatch", "L"), link("C2", "linkCatch", "Other")),
+    control: (program) => endAfter(linkPair(link("C1", "linkCatch", "L"), link("C2", "linkCatch", "Other"))(program), "C2"),
   },
   {
     // BPMN 2.0.2 §10.5.4: an Intermediate Event "MUST be a target" and a Link "MUST NOT be both a target and a source"
@@ -382,7 +388,7 @@ export const rows: readonly Row[] = [
     code: "link.duplicateCatch",
     description: "two catching Links of one name",
     mutate: (program) => append(program, link("C1", "linkCatch", "L"), link("C2", "linkCatch", "L")),
-    control: (program) => append(program, link("C1", "linkCatch", "L"), link("C2", "linkCatch", "M")),
+    control: (program) => endAfter(endAfter(append(program, link("C1", "linkCatch", "L"), link("C2", "linkCatch", "M")), "C1"), "C2"),
   },
   {
     // BPMN 2.0.2 §8.4.13 (`BPMN-2.0.2.md:3025`); CIB evaluates it and rolls back when it is false (CIB-EXT-0053).
@@ -396,7 +402,33 @@ export const rows: readonly Row[] = [
     code: "start.withoutOutflow",
     description: "a start Event no flow leaves",
     mutate: without("f1"),
-    control: selecting({ startOutflow: "endsPath" }, without("f1")),
+    control: selecting({ eventOutflow: "endsPath" }, without("f1")),
+  },
+  // BPMN 2.0.2 §10.5.4 (`BPMN-2.0.2.md:7707`, `:7729`); CIB ends the path at the Event (CIB-EXT-0054).
+  ...([[true, "an interrupting"], [false, "a non-interrupting"]] as const).map(([interrupting, form]): Row => ({
+    code: "event.withoutOutflow",
+    description: `${form} boundary Event no flow leaves`,
+    mutate: guarded(interrupting, false),
+    control: guarded(interrupting, true),
+  })),
+  {
+    code: "event.withoutOutflow",
+    description: "a boundary Event no flow leaves, which CIB's reading admits",
+    mutate: guarded(true, false),
+    control: selecting({ eventOutflow: "endsPath" }, guarded(true, false)),
+  },
+  ...([["catching", catchEvent("T", signal())], ["throwing", throwing("T", "none")]] as const).map(([form, event]): Row => ({
+    code: "event.withoutOutflow",
+    description: `a ${form} intermediate Event no flow leaves`,
+    mutate: (program) => without("f2")(replace(program, "T", event)),
+    control: selecting({ eventOutflow: "endsPath" }, (program) => without("f2")(replace(program, "T", event))),
+  })),
+  {
+    // The clause excepts only the throwing Link, whose way on is its catching one's.
+    code: "event.withoutOutflow",
+    description: "a catching Link no flow leaves",
+    mutate: (program) => append(program, link("C", "linkCatch", "L")),
+    control: (program) => endAfter(append(program, link("C", "linkCatch", "L")), "C"),
   },
   {
     // BPMN 2.0.2 §10.5.3 (`BPMN-2.0.2.md:7490`); CIB ends each path where no flow leaves (CIB-EXT-0055).
@@ -497,11 +529,11 @@ test("flow: a held Event Sub-Process whose start writes its own input is refused
 // frames no element, and an unframed Task's hold keeps no frame to miss.
 test("flow: a framed element whose Data Input Association may hold is refused under activityLocals alone", () => {
   const inputs = { inputs: [mapping("ix", variable("x"), "dataAssociation")] };
-  const program = (envelope: Json, localValues: string): Json => withOptions({
+  const program = (envelope: Json, localValues: string): Json => withOptions(continuingBoundaries({
     ...base(), variables: ["x"],
     elements: [start("S"), activity("H", userWork(), envelope), end("E")],
     flows: [flow("s", "S", "H"), flow("h", "H", "E")],
-  }, { localValues });
+  }), { localValues });
   const bounded = { ...inputs, boundaries: [boundary("TB", signal(), { interrupting: false })] };
   assert.equal(refusalOf(program(bounded, "activityLocals")), "flow.heldFrame");
   assert.equal(refusalOf(program(bounded, "outputSet")), null, "the standards reading");

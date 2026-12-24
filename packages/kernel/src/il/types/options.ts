@@ -332,14 +332,15 @@ export enum SoleConditionalOutflow {
   Evaluated = "evaluated",
 }
 
-/** What a Start Event that no Sequence Flow leaves means. */
-export enum StartOutflow {
+/** What an Event that no Sequence Flow leaves means, where BPMN requires one. */
+export enum EventOutflow {
   /**
-   * BPMN 2.0.2 §10.5.2 (`BPMN-2.0.2.md:7430`): a Start Event is a source of a Sequence Flow, so the form is refused
-   * (`start.withoutOutflow`).
+   * BPMN 2.0.2 §10.5.2 and §10.5.4 (`BPMN-2.0.2.md:7430`, `:7707`, `:7729`): a Start Event, a boundary Event but a
+   * Compensation one and an intermediate Event but a throwing Link are sources of a Sequence Flow, so the form is refused
+   * (`start.withoutOutflow`, `event.withoutOutflow`).
    */
   Required = "required",
-  /** CIB-EXT-0054: CIB deploys it and ends the path at the start (`BpmnActivityBehavior.java:118-127`). */
+  /** CIB-EXT-0054: CIB deploys it and ends the path at the Event (`BpmnActivityBehavior.java:118-127`). */
   EndsPath = "endsPath",
 }
 
@@ -826,7 +827,7 @@ export interface ProfileOptions {
   readonly handlerEscalation: HandlerEscalation;
   readonly taskDescription: TaskDescription;
   readonly soleConditionalOutflow: SoleConditionalOutflow;
-  readonly startOutflow: StartOutflow;
+  readonly eventOutflow: EventOutflow;
   readonly levelEnd: LevelEnd;
   readonly linkCatchInflow: LinkCatchInflow;
   readonly gatewayFlows: GatewayFlows;

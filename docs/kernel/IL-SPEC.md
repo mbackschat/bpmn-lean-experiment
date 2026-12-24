@@ -129,7 +129,7 @@ One enumerated field per decision point the kernel branches on, each defaulting 
 | `handlerEscalation` | `passesHandler`, `reentersHandler` (refused as `profile.handlerEscalation.reentersHandler`): every profile passes the handler a raise originates in at any depth (CIB-INT-0022); `reentersHandler` is CIB's re-entry (CIB-DEV-0015) |
 | `taskDescription` | `informational`, `published` (CIB-EXT-0050: a User Task's `documentation`, carried as `UserWork.description`, is evaluated as a Task field when the task opens and published as its description; an expression is refused as `work.user.description` under Simple Boolean) |
 | `soleConditionalOutflow` | `refused` (as `flow.soleConditionalOutflow`), `evaluated` (CIB-EXT-0053) |
-| `startOutflow` | `required` (a start Event no flow leaves is refused as `start.withoutOutflow`), `endsPath` (CIB-EXT-0054) |
+| `eventOutflow` | `required` (a start Event no flow leaves is refused as `start.withoutOutflow`, a boundary or an intermediate Event as `event.withoutOutflow`), `endsPath` (CIB-EXT-0054) |
 | `levelEnd` | `required` (a level with a start Event and no End Event is refused as `start.withoutEnd`), `implicit` (CIB-EXT-0055) |
 | `linkCatchInflow` | `refused` (as `link.catchWithIncoming`), `passesOn` (CIB-EXT-0056) |
 | `gatewayFlows` | `mergeOrSplit` (a Gateway that neither merges nor splits is refused as `gateway.neitherMergeNorSplit`), `passThrough` (CIB-EXT-0057) |

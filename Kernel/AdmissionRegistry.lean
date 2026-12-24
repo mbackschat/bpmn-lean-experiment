@@ -128,13 +128,15 @@ def subscriptionData (program : Program) (owner : Header) (id : Option ElementId
     Admission.Data.mappings program.options [(typed program owner outputs (site program id), subscription.outputs)] <|>
     Admission.MultiInstance.counterTarget (Admission.MultiInstance.countersAt program id) (targets subscription.outputs)
 
-/-- A boundary belongs to its host's body, so its outputs are in the scope enclosing the host; its envelope follows its
-data. -/
+/-- A boundary belongs to its host's body, so its outputs are in the scope enclosing the host; its envelope
+and its outflow (`Admission.Flow.continues`) follow its data. -/
 def boundaryData (program : Program) (host : Header) (boundaries : List Boundary) : Option String :=
   boundaries.findSome? fun boundary =>
     subscriptionData program host host.parent boundary.subscription <|>
       -- A boundary's marks are its host's `deferredPosition`'s (`Admission.Work.boundaryPosition`).
-      Admission.Work.eventEnvelope Admission.Subscriptions.retryCycleAdmitted none false boundary.envelope
+      Admission.Work.eventEnvelope Admission.Subscriptions.retryCycleAdmitted none false boundary.envelope <|>
+      (if Admission.Subscriptions.compensates boundary.subscription then none
+        else Admission.Flow.continues program.options boundary.outgoing)
 
 /-- An element's own data: its envelope's mappings and its Call's, each at its site, and the outputs it writes in its
 scope, which `counterTarget` checks after `activityLoop` has refused a looping element's own outputs. A looping
@@ -407,7 +409,9 @@ def kindChecks (program : Program) (throws : List Element) : Element → Option 
         | .linkThrow _ => Admission.Flow.link program header payload) <|>
       -- An intermediate or End Event's marks stand jobs at the positions `deferredPosition` admits.
       Admission.Work.eventEnvelope Admission.Subscriptions.retryCycleAdmitted none (payload.placement == .finish)
-        payload.envelope
+        payload.envelope <|>
+      (if payload.placement == .finish || payload.linkThrow?.isSome then none
+        else Admission.Flow.continues program.options payload.outgoing)
   | .gateway _ payload =>
     Admission.Flow.gateway program payload <|>
       -- A Gateway's marks stand jobs at the positions `deferredPosition` admits.

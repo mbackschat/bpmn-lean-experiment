@@ -854,8 +854,8 @@ test("flow fan-out: a contest's paths are held against each other to where they 
   const shape = (interrupts: boolean): string | null => refusalOf(model([start("S"), activity("T", userWork(), { boundaries: [
     boundary("B1", whenPresent("flag")), boundary("B2", whenPresent("flag"), { interrupting: interrupts }),
   ] }), end("E"), throwing("Y", signalThrow), scope("P", "embedded"),
-  activity("U", userWork(), { boundaries: [boundary("N", signal())] }, "P"), end("PE")],
-  [flow("f1", "S", "T"), flow("t", "T", "E"), flow("b1", "B1", "Y"), flow("b2", "B2", "P"), flow("p", "P", "PE")])(base()));
+  activity("U", userWork(), { boundaries: [boundary("N", signal())] }, "P"), activity("NT", "manual", {}, "P"), end("PE"), end("YE")],
+  [flow("f1", "S", "T"), flow("t", "T", "E"), flow("b1", "B1", "Y"), flow("b2", "B2", "P"), flow("p", "P", "PE"), flow("y", "Y", "YE"), flow("n", "N", "NT")])(base()));
   assert.equal(shape(false), "flow.concurrentInterference");
   assert.equal(shape(true), null);
 });
@@ -970,12 +970,12 @@ test("flow fan-out: a handler that may be held twice at once is held against its
   assert.equal(refusalOf(held(false, false)(base())), null, "two releases that write nothing");
 });
 
-// A Scope whose last token ends at a catch nothing follows completes at its idle check, after every signal: the resumption
-// begins no element in it, so all a removal takes from it is that completion, with its outputs.
-test("flow fan-out: a Sub-Process a resumption completes without beginning anything is held against its removal", () => {
+// A Scope whose last element is a Scope completes at its idle check, after every signal: the resumption begins no element
+// in it, so all a removal takes from it is that completion, with its outputs.
+test("flow fan-out: a Sub-Process a resumption completes without beginning anything in it is held against its removal", () => {
   for (const record of [terminateThrow, raiseError]) {
     assert.equal(refusalOf(completedBesideRemoval(record)(base())), "flow.concurrentInterference");
-    assert.equal(refusalOf(completedBesideRemoval(record, true)(base())), "flow.concurrentInterference", "as the one that begins an End is");
+    assert.equal(refusalOf(completedBesideRemoval(record, "Q")(base())), "flow.concurrentInterference", "as the one that begins an End is");
   }
   assert.equal(refusalOf(completedBesideRemoval("none")(base())), null, "beside an End that removes nothing");
 });

@@ -146,7 +146,7 @@ def orderClasses : List OrderClass := [
   ⟨(·.handlerEscalation == .reentersHandler), unclaimed⟩,
   ⟨(·.taskDescription == .published), unclaimed⟩,
   ⟨(·.soleConditionalOutflow == .evaluated), unclaimed⟩,
-  ⟨(·.startOutflow == .endsPath), unclaimed⟩,
+  ⟨(·.eventOutflow == .endsPath), unclaimed⟩,
   ⟨(·.levelEnd == .implicit), unclaimed⟩,
   ⟨(·.linkCatchInflow == .passesOn), unclaimed⟩,
   ⟨(·.gatewayFlows == .passThrough), unclaimed⟩,

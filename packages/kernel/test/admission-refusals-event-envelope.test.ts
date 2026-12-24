@@ -11,7 +11,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import {
-  activity, append, boundary, callWork, catchEvent, compensationTrigger, definitionRef, duration, end, endAfter, eventBased,
+  activity, append, boundary, callWork, catchEvent, compensationTrigger, continuingBoundaries, definitionRef, duration, end, endAfter, eventBased,
   eventEnvelope, flow, gateway, link, literalValue, mapping, refusalOf, refusalTests, replace, scope, start, structuredMapping,
   task, terminateThrow, text, throwing, userWork, variable, withEventEnvelope, withFlows, withOptions, base,
 } from "./admission-refusal-support.ts";
@@ -43,8 +43,8 @@ const throwWith = (over: Json) => task(withEventEnvelope(throwing("T", "none"), 
 const endWith = (over: Json) => (program: Json): Json => replace(program, "E", withEventEnvelope(end("E"), over));
 
 /** `T` becomes a Task with a Timer boundary `B` whose envelope holds `over`. */
-const boundaryWith = (over: Json) =>
-  task(activity("T", "manual", { boundaries: [boundary("B", duration("PT1S"), { envelope: eventEnvelope(over) })] }));
+const boundaryWith = (over: Json) => (program: Json): Json =>
+  continuingBoundaries(task(activity("T", "manual", { boundaries: [boundary("B", duration("PT1S"), { envelope: eventEnvelope(over) })] }))(program));
 
 /** `T` becomes a pass-through Parallel Gateway, admitted under CIB's reading, with `over` in its envelope. */
 const gatewayWith = (over: Json) => (program: Json): Json =>
@@ -153,11 +153,11 @@ const armedWith = (over: Json) => (program: Json): Json =>
 
 /**
  * `T` becomes an embedded Sub-Process holding `TS -> C`, `C` the Event `element` with no outgoing flow, under
- * `LevelEnd.implicit`, the CIB profiles' reading of a level without an End.
+ * `LevelEnd.implicit` and `EventOutflow.endsPath`, the CIB profiles' readings of a level without an End and of such an Event.
  */
 const childEvent = (element: Json) => (program: Json): Json => withOptions(
   withFlows(append(task(scope("T", "embedded"))(program), start("TS", null, [], "T"), element), flow("ts", "TS", "C")),
-  { levelEnd: "implicit" });
+  { levelEnd: "implicit", eventOutflow: "endsPath" });
 
 /**
  * The Timer catch `C` beside the base process, with no incoming flow, flowing to its own End: a level with a start
@@ -273,7 +273,7 @@ test("an intermediate catch, an intermediate throw and an End stand their marks 
 
 test("an asyncAfter with no outgoing flow stands a finish job on an Event CIB keeps as no scope", () => {
   // An Event-Based Gateway's arm is no scope of its own (`BpmnParse.java:1527-1528`), nor is a None throw.
-  const armedEnd = (program: Json): Json => withOptions(armedWith({ asyncAfter: true })(program), { levelEnd: "implicit" });
+  const armedEnd = (program: Json): Json => withOptions(armedWith({ asyncAfter: true })(program), { levelEnd: "implicit", eventOutflow: "endsPath" });
   const unended = (program: Json): Json => ({ ...armedEnd(program), flows: (armedEnd(program).flows as Json[]).filter((entry) => entry.id !== "E_toEnd") });
   assert.equal(refusalOf(unended(base())), null);
   assert.equal(refusalOf(childEvent(withEventEnvelope(throwing("C", "none", "T"), { asyncAfter: true }))(base())), null);

@@ -10,7 +10,7 @@ import path from "node:path";
 /** Each extension option's field, with the register entry whose status names its selecting value. */
 export const extensionOptions: ReadonlyArray<Readonly<{ field: string; entry: string; selection: string }>> = [
   { field: "soleConditionalOutflow", entry: "CIB-EXT-0053", selection: "SoleConditionalOutflow.evaluated" },
-  { field: "startOutflow", entry: "CIB-EXT-0054", selection: "StartOutflow.endsPath" },
+  { field: "eventOutflow", entry: "CIB-EXT-0054", selection: "EventOutflow.endsPath" },
   { field: "levelEnd", entry: "CIB-EXT-0055", selection: "LevelEnd.implicit" },
   { field: "linkCatchInflow", entry: "CIB-EXT-0056", selection: "LinkCatchInflow.passesOn" },
   { field: "gatewayFlows", entry: "CIB-EXT-0057", selection: "GatewayFlows.passThrough" },

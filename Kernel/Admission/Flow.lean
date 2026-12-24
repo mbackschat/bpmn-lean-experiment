@@ -237,6 +237,15 @@ and never takes the flow (CIB-LIM-0062). -/
 def endOutflow (payload : EventPayload) : Option String :=
   if payload.placement == .finish && !payload.outgoing.isEmpty then some "event.end.outgoing" else none
 
+/-- An Event at a boundary or in normal flow "MUST be a source for a Sequence Flow" (BPMN 2.0.2 §10.5.4,
+`BPMN-2.0.2.md:7707`, `:7729`), which the caller asks of no Compensation boundary and no throwing Link, its exceptions.
+Pinned CIB ends the path at the Event, as the kernel does, so the form is refused unless the profile selects CIB's reading
+(`EventOutflow.endsPath`, CIB-EXT-0054). Under `orderInvariant` the refusal also carries a race check: an interrupting
+boundary Event of a Scope's last work ends that Scope, whose way on the closure walk does not follow from the firing
+(`Closure.firedVisits`). -/
+def continues (options : ProfileOptions) (outgoing : List FlowId) : Option String :=
+  if options.eventOutflow == .required && outgoing.isEmpty then some "event.withoutOutflow" else none
+
 /-! ## Concurrent footprints -/
 
 /-- An element a token waits at for a stimulus: a User, Service or Receive Task, a catch Event or an Event-Based
@@ -252,13 +261,13 @@ def flowTargets (program : Program) (flows : List FlowId) : List Element :=
 Start Event, then there MUST be at least one End Event" at its level, a Process or an expanded Sub-Process (§10.5.3,
 `:7490`). Pinned CIB checks neither: a start without an outgoing flow ends its path at once and a level without an End
 Event ends each path where no flow leaves (`BpmnActivityBehavior.java:118-127`), as the kernel does, so each form is
-refused unless the profile selects CIB's reading (`StartOutflow.endsPath`, CIB-EXT-0054; `LevelEnd.implicit`,
+refused unless the profile selects CIB's reading (`EventOutflow.endsPath`, CIB-EXT-0054; `LevelEnd.implicit`,
 CIB-EXT-0055). -/
 def startFlows (program : Program) (header : Header) (payload : StartPayload) : Option String :=
   let here := place program header.id
   let ends := program.elements.any fun element =>
     element.event?.any fun (other, event) => event.placement == .finish && place program other.id == here
-  if program.options.startOutflow == .required && payload.outgoing.isEmpty then some "start.withoutOutflow"
+  if program.options.eventOutflow == .required && payload.outgoing.isEmpty then some "start.withoutOutflow"
   else if program.options.levelEnd == .required && !ends then some "start.withoutEnd"
   else none
 

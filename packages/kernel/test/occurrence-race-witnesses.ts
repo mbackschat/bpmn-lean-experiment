@@ -128,7 +128,7 @@ const strayEntry = (copies: 1 | 2): OccurrenceWitness => {
   const choice = (id: string, taken: string, otherwise: string): Json => gateway(id, { exclusive: { candidates: [`${id}_${taken}`], default: `${id}_${otherwise}` } }, {}, "R");
   const program = copied(copies, [activity("M1", "manual", {}, "R"), activity("M2", "manual", {}, "R"), choice("X", "G", "B"), choice("Z", "C", "E"), throwing("G", throws("Go"), "R"),
     catchEvent("B", hears("Go"), [], "R"), activity("RE", "manual", {}, "R"), activity("E", "manual", {}, "R"), ...listening("R")],
-  "M1>X M2>Z X>G X>B B>RE Z>C Z>E N>D", [], [end("Y", throws("Told"))], "R>Y") as { flows: Json[] };
+  "M1>X M2>Z X>G G>RE X>B B>RE Z>C Z>E N>D", [], [end("Y", throws("Told"))], "R>Y") as { flows: Json[] };
   const asks = { simpleBoolean: { body: { isPresent: { name: "x" } } } };
   const flows = program.flows.map((each) => each.id === "X_G" || each.id === "Z_C" ? { ...each, condition: asks } : each);
   return {

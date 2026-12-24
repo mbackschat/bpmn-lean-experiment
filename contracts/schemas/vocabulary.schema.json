@@ -523,7 +523,7 @@
             "evaluated"
           ]
         },
-        "startOutflow": {
+        "eventOutflow": {
           "enum": [
             "required",
             "endsPath"
@@ -698,6 +698,7 @@
         "event.outputs",
         "event.parallelMultiple",
         "event.parallelMultiple.withoutDefinition",
+        "event.withoutOutflow",
         "expression.informal",
         "expression.juel.computedMethod",
         "expression.juel.decisionResult",

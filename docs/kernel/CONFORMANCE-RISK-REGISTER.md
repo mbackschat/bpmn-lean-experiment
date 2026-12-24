@@ -41,7 +41,7 @@ Every `gap`, `excluded` and refused `mapped` row of the [shape ledger](../shape-
 | d5 | 581 | 387 | 15 | 179 | 0 |
 | all | 3,205 | 1,341 | 392 | 994 | 478 |
 
-Of the 478 `gap`, 994 `excluded` and 171 refused `mapped` rows, 478 resolve to Verdicts rows, 497 to Out rows, 0 to permanent classes, 464 to classes outside conformance and 204 to their stage; 0 resolve to none. Of the 402 admission codes, 167 resolve to Verdicts rows, 70 to Out rows and 165 to permanent classes; 0 resolve to none. A row or code reaching several Verdicts rows counts under each below; "other" counts the `mapped` and `derived` rows outside the denominator that cite the row.
+Of the 478 `gap`, 994 `excluded` and 171 refused `mapped` rows, 478 resolve to Verdicts rows, 497 to Out rows, 0 to permanent classes, 464 to classes outside conformance and 204 to their stage; 0 resolve to none. Of the 403 admission codes, 167 resolve to Verdicts rows, 70 to Out rows and 166 to permanent classes; 0 resolve to none. A row or code reaching several Verdicts rows counts under each below; "other" counts the `mapped` and `derived` rows outside the denominator that cite the row.
 
 | Disposition | gap | excluded | refused | codes | other |
 |---|---:|---:|---:|---:|---:|
@@ -53,7 +53,7 @@ Of the 478 `gap`, 994 `excluded` and 171 refused `mapped` rows, 478 resolve to V
 | Out R-O6 | 0 | 105 | 0 | 0 | 0 |
 | Permanent R-P1 | 0 | 0 | 0 | 108 | 0 |
 | Permanent R-P2 | 0 | 0 | 0 | 1 | 0 |
-| Permanent R-P3 | 0 | 0 | 0 | 41 | 0 |
+| Permanent R-P3 | 0 | 0 | 0 | 42 | 0 |
 | Permanent R-P4 | 0 | 0 | 0 | 7 | 0 |
 | Permanent R-P5 | 0 | 0 | 0 | 8 | 0 |
 | Verdicts R-01 | 0 | 0 | 0 | 2 | 3 |
@@ -243,7 +243,7 @@ Every admission refusal code ([the refusal guard](../../scripts/kernel-guards-re
 | `flow.eventSubProcess` | R-P1: `flow.eventSubProcess` `BpmnParse.java:4351-4356` |
 | `flow.heldFrame` | R-49: a framed element that may hold under `activityLocals`, or an Event Sub-Process catching a raise that may hold under any `localValues` (CIB-LIM-0194, CIB-EXT-0028) |
 | `flow.notImmediate` | R-O4: CIB never reads `isImmediate` (CIB-LIM-0073) |
-| `flow.soleConditionalOutflow`, `gateway.neitherMergeNorSplit`, `link.catchWithIncoming`, `mapping.structuredParameter`, `message.correlation.modeled`, `message.nameExpression`, `signal.nameExpression`, `start.condition`, `start.form`, `start.initiator`, `start.signalNameExpression`, `start.withoutEnd`, `start.withoutOutflow`, `multiInstance.cardinality`, `multiInstance.collectionExpression`, `multiInstance.completionConditionExpression`, `multiInstance.elementVariable`, `multiInstance.mappings`, `multiInstance.outputDataItem`, `throw.message.bound`, `throw.message.unbound`, `throw.message.unboundImplementation`, `throw.signal.businessKey`, `throw.signal.payload`, `work.call.binding`, `work.call.businessKey`, `work.configuredTask`, `work.rule`, `work.script`, `work.service.unboundImplementation` | R-P3: each is refused by a `ProfileOptions` value (`Kernel/IL/Types/Options.lean:596`) and admitted by the value another profile selects; its admission site names the option |
+| `event.withoutOutflow`, `flow.soleConditionalOutflow`, `gateway.neitherMergeNorSplit`, `link.catchWithIncoming`, `mapping.structuredParameter`, `message.correlation.modeled`, `message.nameExpression`, `signal.nameExpression`, `start.condition`, `start.form`, `start.initiator`, `start.signalNameExpression`, `start.withoutEnd`, `start.withoutOutflow`, `multiInstance.cardinality`, `multiInstance.collectionExpression`, `multiInstance.completionConditionExpression`, `multiInstance.elementVariable`, `multiInstance.mappings`, `multiInstance.outputDataItem`, `throw.message.bound`, `throw.message.unbound`, `throw.message.unboundImplementation`, `throw.signal.businessKey`, `throw.signal.payload`, `work.call.binding`, `work.call.businessKey`, `work.configuredTask`, `work.rule`, `work.script`, `work.service.unboundImplementation` | R-P3: each is refused by a `ProfileOptions` value (`Kernel/IL/Types/Options.lean:596`) and admitted by the value another profile selects; its admission site names the option |
 | `gateway.eventBased.asyncAfter`, `gateway.eventBased.linkArm`, `gateway.eventBased.receiveArm`, `gateway.eventBased.sharedTarget`, `gateway.exclusive.noOutgoingFlow`, `gateway.exclusive.singleConditionWithoutDefault`, `gateway.exclusive.unconditionedFlow` | R-P1: `gateway.eventBased.asyncAfter` `BpmnParse.java:2103-2105`; `gateway.eventBased.linkArm` `BpmnParse.java:1546`; `gateway.eventBased.receiveArm` `BpmnParse.java:2139`; `gateway.eventBased.sharedTarget` `BpmnParse.java:4347-4350`; `gateway.exclusive.noOutgoingFlow` `BpmnParse.java:1464`; `gateway.exclusive.singleConditionWithoutDefault` `BpmnParse.java:1469`; `gateway.exclusive.unconditionedFlow` `BpmnParse.java:1495` |
 | `gateway.eventBased.fewerArms` | R-P1: BPMN 2.0.2 §10.6.6 requires at least two outgoing flows; CIB checks no count (CIB-LIM-0062, `BpmnParse.java:2119-2145`) |
 | `gateway.eventBased.instantiate` | R-O4: CIB never reads `instantiate` (CIB-LIM-0008) |

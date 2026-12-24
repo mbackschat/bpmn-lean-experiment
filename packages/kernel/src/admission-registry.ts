@@ -19,6 +19,7 @@ import {
   elementScope,
   elementStart,
   eventPayloadCatch,
+  eventPayloadLinkThrow,
   eventPayloadThrow,
   firstOf,
   programChildren,
@@ -265,12 +266,16 @@ function subscriptionData(program: Program, owner: Header, id: ElementId | null,
     MultiInstance.counterTarget(MultiInstance.countersAt(program, id), targets(subscription.outputs));
 }
 
-/** A boundary belongs to its host's body, so its outputs are in the scope enclosing the host; its envelope follows its data. */
+/**
+ * A boundary belongs to its host's body, so its outputs are in the scope enclosing the host; its envelope
+ * and its outflow (`FlowAdmission.continues`) follow its data.
+ */
 function boundaryData(program: Program, host: Header, boundaries: readonly Boundary[]): string | null {
   for (const boundary of boundaries) {
     const refused = subscriptionData(program, host, host.parent, boundary.subscription) ??
       // A boundary's marks are its host's `deferredPosition`'s (`boundaryPosition` in `admission/work.ts`).
-      Work.eventEnvelope(Subscriptions.retryCycleAdmitted, null, false, boundary.envelope);
+      Work.eventEnvelope(Subscriptions.retryCycleAdmitted, null, false, boundary.envelope) ??
+      (Subscriptions.compensates(boundary.subscription) ? null : FlowAdmission.continues(program.options, boundary.outgoing));
     if (refused !== null) return refused;
   }
   return null;
@@ -639,7 +644,10 @@ function kindChecks(program: Program, throws: readonly Element[], entry: Element
     case ElementTag.Event:
       return FlowAdmission.endOutflow(entry.payload) ?? eventRole(program, header, entry.payload) ??
         // An intermediate or End Event's marks stand jobs at the positions `deferredPosition` admits.
-        Work.eventEnvelope(Subscriptions.retryCycleAdmitted, null, entry.payload.placement === Placement.Finish, entry.payload.envelope);
+        Work.eventEnvelope(Subscriptions.retryCycleAdmitted, null, entry.payload.placement === Placement.Finish, entry.payload.envelope) ??
+        (entry.payload.placement === Placement.Finish || eventPayloadLinkThrow(entry.payload) !== null
+          ? null
+          : FlowAdmission.continues(program.options, entry.payload.outgoing));
     case ElementTag.Gateway:
       return FlowAdmission.gateway(program, entry.payload) ??
         // A Gateway's marks stand jobs at the positions `deferredPosition` admits.

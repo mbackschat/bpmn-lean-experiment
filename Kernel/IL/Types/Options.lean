@@ -471,12 +471,13 @@ inductive SoleConditionalOutflow where
   | evaluated
   deriving DecidableEq
 
-/-- What a Start Event that no Sequence Flow leaves means. -/
-inductive StartOutflow where
-  /-- BPMN 2.0.2 §10.5.2 (`BPMN-2.0.2.md:7430`): a Start Event is a source of a Sequence Flow, so the form is refused
-  (`start.withoutOutflow`). -/
+/-- What an Event that no Sequence Flow leaves means, where BPMN requires one. -/
+inductive EventOutflow where
+  /-- BPMN 2.0.2 §10.5.2 and §10.5.4 (`BPMN-2.0.2.md:7430`, `:7707`, `:7729`): a Start Event, a boundary Event but a
+  Compensation one and an intermediate Event but a throwing Link are sources of a Sequence Flow, so the form is refused
+  (`start.withoutOutflow`, `event.withoutOutflow`). -/
   | required
-  /-- CIB-EXT-0054: CIB deploys it and ends the path at the start (`BpmnActivityBehavior.java:118-127`). -/
+  /-- CIB-EXT-0054: CIB deploys it and ends the path at the Event (`BpmnActivityBehavior.java:118-127`). -/
   | endsPath
   deriving DecidableEq
 
@@ -704,7 +705,7 @@ structure ProfileOptions where
   handlerEscalation : HandlerEscalation := .passesHandler
   taskDescription : TaskDescription := .informational
   soleConditionalOutflow : SoleConditionalOutflow := .refused
-  startOutflow : StartOutflow := .required
+  eventOutflow : EventOutflow := .required
   levelEnd : LevelEnd := .required
   linkCatchInflow : LinkCatchInflow := .refused
   gatewayFlows : GatewayFlows := .mergeOrSplit

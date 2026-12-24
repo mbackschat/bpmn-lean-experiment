@@ -165,7 +165,7 @@ const thirdCatch = (opens: "before" | "after", dead = false) => model(
   [start("S"), throwing("A", "none"), throwing("B", "none"), catchEvent("CA", signal()), catchEvent("CB", signal()), throwing("TA", signalThrow), throwing("TB", signalThrow),
     end("E"), catchEvent("CT", signal()), ...(opens === "before" ? [gateway("J", "parallel")] : [catchEvent("CC", signal())]),
     ...(dead ? [gateway("D", { exclusive: { candidates: ["D_D"], default: "D_A" } })] : [])],
-  along(`S>A S>B A>CA B>CB CA>TA CB>TB TA>E ${opens === "before" ? "A>J B>J J>CT" : "S>CC CC>CT"}${dead ? " D>D>flag D>A" : ""}`));
+  along(`S>A S>B A>CA B>CB CA>TA CB>TB TA>E TB>E ${opens === "before" ? "A>J B>J J>CT" : "S>CC CC>CT"} CT>E${dead ? " D>D>flag D>A" : ""}`));
 
 const interference = "flow.concurrentInterference";
 const rows: readonly Row[] = [

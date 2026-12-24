@@ -8,7 +8,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import {
-  activity, allVariables, append, base, boundary, callWork, condition, duration, elementId, errorTrigger, literalValue, compensationTrigger, computed, criterion, definitionRef, end, eventSubProcess, flow, foreign, form, itemDecl, itemRef, juel, loop,
+  activity, allVariables, append, base, boundary, callWork, condition, continuingBoundaries, duration, elementId, errorTrigger, literalValue, compensationTrigger, computed, criterion, definitionRef, end, eventSubProcess, flow, foreign, form, itemDecl, itemRef, juel, loop,
   mapping, message, qName, receiveWork, refusalOf, refusalTests, ruleWork, scope, scriptWork, sendWork, serviceWork, signal, start, subscription, task, text, userWork, variable,
   withEventSubProcessStart, withFlows, withOptions, withOrigin,
 } from "./admission-refusal-support.ts";
@@ -96,7 +96,8 @@ const scopedNoOutflow: Array<[string, string, (program: Json) => Json, (program:
   ["a Receive Task with a messageRef", (marked: boolean) => [unflowed(receiveWork({ messageRef: "M", name: text("M") }))(marked)]],
   ["a Multi-Instance body", (marked: boolean) => [unflowed(userWork(), { multiInstance: loop() })(marked)]],
 ] as Array<[string, (marked: boolean) => Json[]]>).map(([what, elements]) => [
-  "job.asynchronous.noOutflowScope", `${what} with no outgoing flow marked asyncAfter`, childOf(...elements(true)), childOf(...elements(false)),
+  "job.asynchronous.noOutflowScope", `${what} with no outgoing flow marked asyncAfter`,
+  (program) => continuingBoundaries(childOf(...elements(true))(program)), (program) => continuingBoundaries(childOf(...elements(false))(program)),
 ]);
 
 /**

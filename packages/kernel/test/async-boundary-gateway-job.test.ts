@@ -16,7 +16,7 @@ import { readFileSync } from "node:fs";
 import { decodeProgram, definitionCapabilities, runScenario, valuesOf } from "./lean-paired.ts";
 import type { Outcome } from "@bpmn-lean/kernel";
 
-import { activity, base, boundary, duration, end, eventEnvelope, flow, gateway, simpleBoolean, start, userWork, wired, withEventEnvelope } from "./admission-refusal-support.ts";
+import { activity, base, boundary, duration, end, eventEnvelope, flow, gateway, simpleBoolean, start, userWork, wired, withEventEnvelope, withOptions } from "./admission-refusal-support.ts";
 import type { Json } from "./admission-refusal-support.ts";
 import { committedState, complete, driveFrom, instance } from "./compensation-support.ts";
 
@@ -46,19 +46,19 @@ function published(program: Json, stimuli: Json[]): unknown[][] {
     .map((detail) => [detail["phase"], detail["flow"] ?? null]);
 }
 
-const program = (elements: Json[], flows: Json[]): Json => {
-  const decoded = wired({ ...base(), elements, flows });
+const program = (elements: Json[], flows: Json[], options: Json = {}): Json => {
+  const decoded = wired(withOptions({ ...base(), elements, flows }, options));
   assert.ok(decodeProgram(decoded).ok);
   return decoded;
 };
 
 /** `S -> U -> E`, `U` a User Task with the Timer boundary `B` (`PT1S`), marked asyncAfter, flowing to each of `ends`. */
-const boundaryAfter = (interrupting: boolean, ends: string[]): Json => program(
+const boundaryAfter = (interrupting: boolean, ends: string[], over: Json = {}): Json => program(
   [start("S"), activity("U", userWork(), { boundaries: [boundary("B", duration("PT1S"),
     { interrupting, envelope: eventEnvelope({ asyncAfter: true }) })] }), end("E"), ...ends.map((id) => activity(id, userWork())),
   ...ends.map((id) => end(`${id}E`))],
   [flow("f1", "S", "U"), flow("f2", "U", "E"), ...ends.map((id) => flow(`b${id}`, "B", id)),
-    ...ends.map((id) => flow(`${id}e`, id, `${id}E`))]);
+    ...ends.map((id) => flow(`${id}e`, id, `${id}E`))], over);
 
 test("an interrupting boundary marked asyncAfter leaves one job per flow, in the flows' order, after its host ends", () => {
   const marked = boundaryAfter(true, ["A", "C"]);
@@ -78,7 +78,8 @@ test("a non-interrupting boundary marked asyncAfter leaves its jobs beside its l
 });
 
 test("a boundary marked asyncAfter with no outgoing flow stands a finish job whose run ends the path", () => {
-  const marked = boundaryAfter(true, []);
+  // CIB's reading of an Event no flow leaves (CIB-EXT-0054), which BPMN 2.0.2 §10.5.4 forbids at a boundary.
+  const marked = boundaryAfter(true, [], { eventOutflow: "endsPath" });
   const fired = observed(driveFrom(marked, [], fireBoundary("B")));
   assert.deepEqual(fired.waits, ["B:job"]);
   assert.equal(fired.status, "running");

@@ -17,7 +17,7 @@ import {
   MalformedTimer, MessageCorrelation, MessageNames, MessageThrowForms, MultiInstanceBinding, MultiInstanceCompensation,
   MultiInstanceCount, MultiInstanceCounters, MultiInstanceFinalBody, MultiInstanceInputFailure, MultiInstanceOutputs,
   LocalValues, OutputContext, OvertakenFiring, RaisedCallOutputs, ScopeStart, ScriptTask, SignalDelivery, SignalNames, SignalPayload,
-  SubmissionRule, TaskDescription, TechnicalFailure, SoleConditionalOutflow, StartOutflow, LevelEnd, LinkCatchInflow,
+  SubmissionRule, TaskDescription, TechnicalFailure, SoleConditionalOutflow, EventOutflow, LevelEnd, LinkCatchInflow,
   GatewayFlows, ImplementationKeys, InterruptedScopeEnd, CalledBusinessKey, StartForm, Initiator, StructuredParameters, TaskOperations, TransactionMethods, UndeclaredWrite, UnhandledError, RootOutputsRerun, assertNever,
   type CompensationHandlerFailure, type ProfileOptions,
 } from "../il/types.js";
@@ -165,7 +165,7 @@ const orderClasses: readonly OrderClass[] = [
   { selects: (selected) => selected.handlerEscalation === HandlerEscalation.ReentersHandler, needs: unclaimed },
   { selects: (selected) => selected.taskDescription === TaskDescription.Published, needs: unclaimed },
   { selects: (selected) => selected.soleConditionalOutflow === SoleConditionalOutflow.Evaluated, needs: unclaimed },
-  { selects: (selected) => selected.startOutflow === StartOutflow.EndsPath, needs: unclaimed },
+  { selects: (selected) => selected.eventOutflow === EventOutflow.EndsPath, needs: unclaimed },
   { selects: (selected) => selected.levelEnd === LevelEnd.Implicit, needs: unclaimed },
   { selects: (selected) => selected.linkCatchInflow === LinkCatchInflow.PassesOn, needs: unclaimed },
   { selects: (selected) => selected.gatewayFlows === GatewayFlows.PassThrough, needs: unclaimed },

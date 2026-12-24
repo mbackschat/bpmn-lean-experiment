@@ -231,6 +231,17 @@ const flowVariants: readonly Variant[] = [
   // Message start's path holds the level's End Event, so only the missing outflow decides.
   { id: "flow.startEvent.withoutOutgoing", bpmn: "forbidden", admittedBy: "CIB-EXT-0054", body: (flavor) =>
     start("Start") + start("Other", definitionXml("message", flavor)) + task("Task") + end("End") + flowsXml("Other", "Task", "End") },
+  // §10.5.4 (:7707, :7729): a boundary Event and an intermediate Event in normal flow MUST be a source for a Sequence
+  // Flow; CIB ends the path at once (CIB-EXT-0054).
+  { id: "flow.boundaryEvent.withoutOutgoing", bpmn: "forbidden", admittedBy: "CIB-EXT-0054", body: (flavor) =>
+    start("Start") + task("Task") + `<bpmn:boundaryEvent id="Caught" attachedToRef="Task">${definitionXml("message", flavor)}</bpmn:boundaryEvent>` +
+    end("End") + flowsXml("Start", "Task", "End") },
+  // §10.5.4 (:7705): an Event attached to a boundary MUST NOT be a target for a Sequence Flow.
+  { id: "flow.boundaryEvent.withIncoming", bpmn: "forbidden", body: () =>
+    start("Start") + task("Task") + `<bpmn:boundaryEvent id="Caught" attachedToRef="Task">${definitionXml("message", { standard: true })}</bpmn:boundaryEvent>` +
+    end("End") + flowsXml("Start", "Task", "End") + flowsXml("Start", "Caught", "End") },
+  { id: "flow.intermediateEvent.withoutOutgoing", bpmn: "forbidden", admittedBy: "CIB-EXT-0054", body: () =>
+    start("Start") + task("Task") + timerCatch("Wait") + end("End") + flowsXml("Start", "Task", "End") + flowsXml("Task", "Wait") },
   // §10.5.3 (:7490): if there is a Start Event, there MUST be at least one End Event; CIB ends each path where no flow
   // leaves (CIB-EXT-0055).
   { id: "flow.level.withoutEnd", bpmn: "forbidden", admittedBy: "CIB-EXT-0055", body: () =>

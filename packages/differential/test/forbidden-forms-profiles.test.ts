@@ -56,6 +56,15 @@ const subProcess = (ended: boolean): string => `<bpmn:startEvent id="S"/><bpmn:e
 const linked = (entered: boolean): string => `${through()}<bpmn:intermediateCatchEvent id="C"><bpmn:linkEventDefinition name="L"/>
   </bpmn:intermediateCatchEvent><bpmn:endEvent id="E2"/>${flow("fe", "C", "E2")}${entered ? flow("fc", "X", "C") : ""}`;
 
+/** `S -> X -> E`, `X` with the Timer boundary Event `B`, which leads to `E` when `leaving`. */
+const timed = (leaving: boolean): string => `${through()}<bpmn:boundaryEvent id="B" attachedToRef="X">
+  <bpmn:timerEventDefinition><bpmn:timeDuration xsi:type="bpmn:tFormalExpression">PT1S</bpmn:timeDuration></bpmn:timerEventDefinition>
+  </bpmn:boundaryEvent>${leaving ? flow("fb", "B", "E") : ""}`;
+
+/** `S -> X -> E` beside the None throw `T` that `X` also leads to, which leads to `E` when `leaving`. */
+const thrown = (leaving: boolean): string => `${through()}<bpmn:intermediateThrowEvent id="T"/>${flow("ft", "X", "T")}
+  ${leaving ? flow("te", "T", "E") : ""}`;
+
 /** `S -> G`, the Parallel Gateway `G` of `direction` leading to `E` and, when `split`, also to `E2`. */
 const gated = (split: boolean, direction = ""): string => `<bpmn:startEvent id="S"/>
   <bpmn:parallelGateway id="G" ${direction}/><bpmn:endEvent id="E"/>${flow("f1", "S", "G")}${flow("f2", "G", "E")}
@@ -69,6 +78,8 @@ const cases: ReadonlyArray<Case> = [
     "flow.soleConditionalOutflow", "CIB-EXT-0053"],
   ["a start Event no flow leaves", `<bpmn:startEvent id="S"/><bpmn:endEvent id="E"/>`,
     `<bpmn:startEvent id="S"/><bpmn:endEvent id="E"/>${flow("f1", "S", "E")}`, "start.withoutOutflow", "CIB-EXT-0054"],
+  ["a boundary Event no flow leaves", timed(false), timed(true), "event.withoutOutflow", "CIB-EXT-0054"],
+  ["an intermediate Event no flow leaves", thrown(false), thrown(true), "event.withoutOutflow", "CIB-EXT-0054"],
   ["a process level with a start Event and no End Event", through(`<bpmn:userTask id="E"/>`), through(), "start.withoutEnd", "CIB-EXT-0055"],
   ["a Sub-Process with a start Event and no End Event", subProcess(false), subProcess(true), "start.withoutEnd", "CIB-EXT-0055"],
   ["a catching Link a flow enters", linked(true), linked(false), "link.catchWithIncoming", "CIB-EXT-0056"],

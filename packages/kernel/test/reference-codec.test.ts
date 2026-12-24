@@ -58,7 +58,7 @@ const everyOption: Json = {
   signalPayload: "variables", signalDelivery: "occurrenceTargeted", conditionalStart: "submittedContext",
   calledElementResolution: "cibKey", messageThrowForms: "cibForms", deploymentErrors: "cibDeployment",
   handlerEscalation: "reentersHandler", taskDescription: "published", soleConditionalOutflow: "evaluated",
-  startOutflow: "endsPath", levelEnd: "implicit", linkCatchInflow: "passesOn", gatewayFlows: "passThrough",
+  eventOutflow: "endsPath", levelEnd: "implicit", linkCatchInflow: "passesOn", gatewayFlows: "passThrough",
   implementationKeys: "opaque", calledBusinessKey: "evaluated", startForm: "initialMetadata",
   initiator: "installsActor", structuredParameters: "built", taskOperations: "taskService", defaultRetryCycle: "R3/PT5M", defaultJobRetries: 5,
   inertExtensions: [

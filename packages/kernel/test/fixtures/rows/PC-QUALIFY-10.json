@@ -117,7 +117,7 @@
     "handlerEscalation": "passesHandler",
     "taskDescription": "informational",
     "soleConditionalOutflow": "refused",
-    "startOutflow": "required",
+    "eventOutflow": "required",
     "levelEnd": "required",
     "linkCatchInflow": "refused",
     "gatewayFlows": "mergeOrSplit",

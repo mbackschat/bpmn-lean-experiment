@@ -15,7 +15,7 @@ import {
   LinkCatchInflow,
   Placement,
   SoleConditionalOutflow,
-  StartOutflow,
+  EventOutflow,
   assertNever,
   distinctCount,
   elementEnvelope,
@@ -364,6 +364,18 @@ export function endOutflow(payload: EventPayload): string | null {
   return payload.placement === Placement.Finish && payload.outgoing.length > 0 ? "event.end.outgoing" : null;
 }
 
+/**
+ * An Event at a boundary or in normal flow "MUST be a source for a Sequence Flow" (BPMN 2.0.2 §10.5.4,
+ * `BPMN-2.0.2.md:7707`, `:7729`), which the caller asks of no Compensation boundary and no throwing Link, its exceptions.
+ * Pinned CIB ends the path at the Event, as the kernel does, so the form is refused unless the profile selects CIB's
+ * reading (`EventOutflow.EndsPath`, CIB-EXT-0054). Under `orderInvariant` the refusal also carries a race check: an
+ * interrupting boundary Event of a Scope's last work ends that Scope, whose way on the closure walk does not follow from
+ * the firing (`firedVisits` in `admission/flow/closure.ts`).
+ */
+export function continues(options: ProfileOptions, outgoing: readonly FlowId[]): string | null {
+  return options.eventOutflow === EventOutflow.Required && outgoing.length === 0 ? "event.withoutOutflow" : null;
+}
+
 // Concurrent footprints.
 
 /**
@@ -388,7 +400,7 @@ export const flowTargets = (program: Program, flows: readonly FlowId[]): readonl
  * Start Event, then there MUST be at least one End Event" at its level, a Process or an expanded Sub-Process (§10.5.3,
  * `:7490`). Pinned CIB checks neither: a start without an outgoing flow ends its path at once and a level without an End
  * Event ends each path where no flow leaves (`BpmnActivityBehavior.java:118-127`), as the kernel does, so each form is
- * refused unless the profile selects CIB's reading (`StartOutflow.EndsPath`, CIB-EXT-0054; `LevelEnd.Implicit`,
+ * refused unless the profile selects CIB's reading (`EventOutflow.EndsPath`, CIB-EXT-0054; `LevelEnd.Implicit`,
  * CIB-EXT-0055).
  */
 export function startFlows(program: Program, header: Header, payload: StartPayload): string | null {
@@ -397,7 +409,7 @@ export function startFlows(program: Program, header: Header, payload: StartPaylo
     const event = elementEvent(element);
     return event !== null && event[1].placement === Placement.Finish && place(program, event[0].id) === here;
   });
-  if (program.options.startOutflow === StartOutflow.Required && payload.outgoing.length === 0) return "start.withoutOutflow";
+  if (program.options.eventOutflow === EventOutflow.Required && payload.outgoing.length === 0) return "start.withoutOutflow";
   return program.options.levelEnd === LevelEnd.Required && !ends ? "start.withoutEnd" : null;
 }
 

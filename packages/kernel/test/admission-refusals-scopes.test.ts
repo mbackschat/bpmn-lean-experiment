@@ -86,7 +86,7 @@ const cancellingAfterRetaining = (program: Json): Json =>
     start("XS", null, [], "T"), scope("P", "embedded", {}, {}, "T"), end("X", "cancel", "T"),
     start("PS", null, [], "P"), activity("W", userWork(), { compensationHandlers: ["HW"] }, "P"), end("PE", "none", "P"),
     activity("HW", "manual", { forCompensation: true }, "P")),
-  flow("xp", "XS", "P"), flow("px", "P", "X"), flow("pw", "PS", "W"), flow("wp", "W", "PE"));
+  flow("xp", "XS", "P"), flow("px", "P", "X"), flow("pw", "PS", "W"), flow("wp", "W", "PE"), flow("xb", "XB", "E"));
 
 /** `T` hands its records to its handler `K`, a Sub-Process `KS -> KE` whose End throws `record`. */
 const handledScope = (record: Json | string) => (program: Json): Json =>

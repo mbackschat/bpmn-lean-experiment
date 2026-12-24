@@ -202,7 +202,7 @@ const cibseven = {
   scopeStart: "required", signalNames: "addresses", signalPayload: "variables", signalDelivery: "occurrenceTargeted",
   transactionMethods: "compatibilityAsCompensate", calledBusinessKey: "evaluated", startForm: "initialMetadata",
   implementationKeys: "opaque", initiator: "installsActor", structuredParameters: "built", taskDescription: "published",
-  deploymentErrors: "cibDeployment", soleConditionalOutflow: "evaluated", startOutflow: "endsPath", levelEnd: "implicit",
+  deploymentErrors: "cibDeployment", soleConditionalOutflow: "evaluated", eventOutflow: "endsPath", levelEnd: "implicit",
   linkCatchInflow: "passesOn", gatewayFlows: "passThrough",
 };
 const underCib = (program: Json): Json => wired(withOptions(program, cibseven));

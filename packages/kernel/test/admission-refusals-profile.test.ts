@@ -178,7 +178,7 @@ const unclaimed: Json = {
   businessRuleTask: "decisionTable", scriptTask: "javascript", configuredTask: "refused", conditionalRetrigger: "eachWrite",
   malformedTimer: "rollsBackArming", scopeStart: "required", signalPayload: "variables", signalDelivery: "occurrenceTargeted",
   conditionalStart: "submittedContext", calledElementResolution: "cibKey", messageThrowForms: "cibForms",
-  deploymentErrors: "cibDeployment", taskDescription: "published", soleConditionalOutflow: "evaluated", startOutflow: "endsPath",
+  deploymentErrors: "cibDeployment", taskDescription: "published", soleConditionalOutflow: "evaluated", eventOutflow: "endsPath",
   levelEnd: "implicit", linkCatchInflow: "passesOn", gatewayFlows: "passThrough", implementationKeys: "opaque",
   calledBusinessKey: "evaluated", startForm: "initialMetadata", initiator: "installsActor", structuredParameters: "built",
   taskOperations: "taskService",

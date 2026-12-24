@@ -491,7 +491,7 @@ test("the profile options are the full record, each non-default selected by the 
     handlerEscalation: "passesHandler",
     taskDescription: "informational",
     soleConditionalOutflow: "refused",
-    startOutflow: "required",
+    eventOutflow: "required",
     levelEnd: "required",
     linkCatchInflow: "refused",
     gatewayFlows: "mergeOrSplit",
@@ -567,7 +567,7 @@ test("the profile options are the full record, each non-default selected by the 
     handlerEscalation: "passesHandler",
     taskDescription: "informational",
     soleConditionalOutflow: "refused",
-    startOutflow: "required",
+    eventOutflow: "required",
     levelEnd: "required",
     linkCatchInflow: "refused",
     gatewayFlows: "mergeOrSplit",
@@ -586,10 +586,10 @@ test("the profile options are the full record, each non-default selected by the 
   assert.equal(kernelProfileOptions(["CIB-CFG-0022"]).defaultJobRetries, 3);
   // CIB-EXT-0053..0056 each admit one form BPMN 2.0.2 forbids; a profile selects each on its own.
   assert.deepEqual(
-    [["CIB-EXT-0053", "soleConditionalOutflow"], ["CIB-EXT-0054", "startOutflow"], ["CIB-EXT-0055", "levelEnd"],
+    [["CIB-EXT-0053", "soleConditionalOutflow"], ["CIB-EXT-0054", "eventOutflow"], ["CIB-EXT-0055", "levelEnd"],
       ["CIB-EXT-0056", "linkCatchInflow"], ["CIB-EXT-0057", "gatewayFlows"]].map(([relation, field]) =>
       [field, (kernelProfileOptions([relation!]) as Record<string, unknown>)[field!]]),
-    [["soleConditionalOutflow", "evaluated"], ["startOutflow", "endsPath"], ["levelEnd", "implicit"],
+    [["soleConditionalOutflow", "evaluated"], ["eventOutflow", "endsPath"], ["levelEnd", "implicit"],
       ["linkCatchInflow", "passesOn"], ["gatewayFlows", "passThrough"]]);
   // A2's window relations each select one option on its own.
   assert.deepEqual(

@@ -8,7 +8,7 @@
  * Every catching position carries a definition BPMN lists for it and a Timer a time, and an Event Sub-Process a triggered start.
  */
 import {
-  activity, append, beginning, boundary, cancelTrigger, endAfter, catchEvent, channel, compensationTrigger, condition, criterion, cycle, date, duration, end,
+  activity, append, beginning, boundary, cancelTrigger, endAfter, catchEvent, channel, compensationTrigger, condition, continued, criterion, cycle, date, duration, end,
   errorTrigger, escalationTrigger, eventBased, eventSubProcess, withEventSubProcessStart, flow, foreign, gateway, itemDecl, itemRef, juel, literalValue, loop, bool,
   mapping, message,
   qName, receiveWork, refusalTests, replace, scope, signal, simpleBoolean, start, task, unlisted, userWork, variable, computed, text,
@@ -950,4 +950,4 @@ export const rows: readonly Row[] = [
   },
 ];
 
-refusalTests("subscriptions", rows);
+refusalTests("subscriptions", rows.map(continued));

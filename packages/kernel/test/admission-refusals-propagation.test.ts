@@ -8,7 +8,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import {
-  activity, allVariables, append, base, boundary, compensationTrigger, computed, copies, duration, end, structuredMapping, eventSubProcess, flow, literalValue, mapping, qName,
+  activity, allVariables, append, base, boundary, compensationTrigger, computed, continuingBoundaries, copies, duration, end, structuredMapping, eventSubProcess, flow, literalValue, mapping, qName,
   refusalOf, refusalTests, replace, scope, start, task, terminateThrow, text, throwing as intermediateThrow, unlisted, variable,
   withEventEnvelope, withFlows, withOptions,
 } from "./admission-refusal-support.ts";
@@ -26,8 +26,8 @@ const referencing = (event: Json, refs: string[]): Json => {
 };
 /** `T` becomes a Transaction whose start `XS` reaches a Cancel End `X`, with the boundaries `envelope` names. */
 const cancelling = (envelope: Json) => (program: Json): Json =>
-  withFlows(append(task(scope("T", { transaction: { payload: { method: "compensate" } } }, {}, envelope))(program),
-    start("XS", null, [], "T"), end("X", "cancel", "T")), flow("fx", "XS", "X"));
+  continuingBoundaries(withFlows(append(task(scope("T", { transaction: { payload: { method: "compensate" } } }, {}, envelope))(program),
+    start("XS", null, [], "T"), end("X", "cancel", "T")), flow("fx", "XS", "X")));
 /** A Transaction whose Cancel End its Cancel boundary `XB` catches. */
 const cancelledTransaction = cancelling({ boundaries: [boundary("XB", "cancel")] });
 
@@ -36,8 +36,8 @@ const throwingOnTheWay = (record: Json | string) => task(intermediateThrow("T", 
 
 /** `cancelledTransaction` whose start `XS` reaches an intermediate Cancel throw `X`, then a None End `XE`. */
 const cancelledOnTheWay = (program: Json): Json =>
-  withFlows(append(task(scope("T", { transaction: { payload: { method: "compensate" } } }, {}, { boundaries: [boundary("XB", "cancel")] }))(program),
-    start("XS", null, [], "T"), intermediateThrow("X", "cancel", "T"), end("XE", "none", "T")), flow("fx", "XS", "X"), flow("fe", "X", "XE"));
+  continuingBoundaries(withFlows(append(task(scope("T", { transaction: { payload: { method: "compensate" } } }, {}, { boundaries: [boundary("XB", "cancel")] }))(program),
+    start("XS", null, [], "T"), intermediateThrow("X", "cancel", "T"), end("XE", "none", "T")), flow("fx", "XS", "X"), flow("fe", "X", "XE")));
 
 /** A Signal throw with `over` replacing its fields. */
 const signalThrow = (over: Json): Json => ({

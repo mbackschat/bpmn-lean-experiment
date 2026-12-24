@@ -145,7 +145,7 @@ export type KernelProfileOptions = Readonly<{
   handlerEscalation: "passesHandler" | "reentersHandler";
   taskDescription: "informational" | "published";
   soleConditionalOutflow: "refused" | "evaluated";
-  startOutflow: "required" | "endsPath";
+  eventOutflow: "required" | "endsPath";
   levelEnd: "required" | "implicit";
   linkCatchInflow: "refused" | "passesOn";
   gatewayFlows: "mergeOrSplit" | "passThrough";
@@ -402,7 +402,7 @@ export function kernelProfileOptions(relations: readonly string[]): KernelProfil
     taskOperations: selects("CIB-EXT-0065") ? "taskService" : "refused",
     taskDescription: selects("CIB-EXT-0050") ? "published" : "informational",
     soleConditionalOutflow: selects("CIB-EXT-0053") ? "evaluated" : "refused",
-    startOutflow: selects("CIB-EXT-0054") ? "endsPath" : "required",
+    eventOutflow: selects("CIB-EXT-0054") ? "endsPath" : "required",
     levelEnd: selects("CIB-EXT-0055") ? "implicit" : "required",
     linkCatchInflow: selects("CIB-EXT-0056") ? "passesOn" : "refused",
     gatewayFlows: selects("CIB-EXT-0057") ? "passThrough" : "mergeOrSplit",

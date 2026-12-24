@@ -2850,6 +2850,83 @@
       }
     },
     {
+      "id": "flow.boundaryEvent.withoutOutgoing",
+      "bpmn": "forbidden",
+      "admittedBy": "CIB-EXT-0054",
+      "outcomes": {
+        "bpmn-2.0.2": {
+          "refused": "event.withoutOutflow"
+        },
+        "cibseven-2.2.0": {
+          "admitted": [
+            "interruptingUserTaskBoundaryMessageEvent",
+            "messageBoundaryEvent",
+            "noneEndEvent",
+            "noneStartEvent",
+            "process",
+            "sequenceFlow",
+            "userTask"
+          ]
+        },
+        "cibseven-2.2.0-scope-chain": {
+          "admitted": [
+            "interruptingUserTaskBoundaryMessageEvent",
+            "messageBoundaryEvent",
+            "noneEndEvent",
+            "noneStartEvent",
+            "process",
+            "sequenceFlow",
+            "userTask"
+          ]
+        }
+      }
+    },
+    {
+      "id": "flow.boundaryEvent.withIncoming",
+      "bpmn": "forbidden",
+      "outcomes": {
+        "bpmn-2.0.2": {
+          "refused": "il.reference"
+        },
+        "cibseven-2.2.0": {
+          "refused": "il.reference"
+        },
+        "cibseven-2.2.0-scope-chain": {
+          "refused": "il.reference"
+        }
+      }
+    },
+    {
+      "id": "flow.intermediateEvent.withoutOutgoing",
+      "bpmn": "forbidden",
+      "admittedBy": "CIB-EXT-0054",
+      "outcomes": {
+        "bpmn-2.0.2": {
+          "refused": "event.withoutOutflow"
+        },
+        "cibseven-2.2.0": {
+          "admitted": [
+            "intermediateCatchTimerEvent",
+            "noneEndEvent",
+            "noneStartEvent",
+            "process",
+            "sequenceFlow",
+            "userTask"
+          ]
+        },
+        "cibseven-2.2.0-scope-chain": {
+          "admitted": [
+            "intermediateCatchTimerEvent",
+            "noneEndEvent",
+            "noneStartEvent",
+            "process",
+            "sequenceFlow",
+            "userTask"
+          ]
+        }
+      }
+    },
+    {
       "id": "flow.level.withoutEnd",
       "bpmn": "forbidden",
       "admittedBy": "CIB-EXT-0055",

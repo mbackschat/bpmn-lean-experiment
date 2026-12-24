@@ -183,17 +183,17 @@ export const unevaluatedHandler = (stands: boolean) => {
 
 /**
  * A root fork into the Signal End `T` behind the User Task `V`, the Signal catch `C`, which leads to the End `X` throwing
- * `record`, and the Sub-Process `Q`, `U -> K`, whose output writes `outcome` and whose last element is a Signal catch:
- * nothing follows it, or an End when `ended`. `T` resumes both catches, and without the End `Q` completes with nothing
- * begun in it since, beside what `X` removes.
+ * `record`, and the Sub-Process `Q`, whose output writes `outcome` and which runs `U -> K -> KE` itself or in the
+ * Sub-Process `P`, as `level` says. `T` resumes both catches, and with `P`, `Q` completes with nothing begun in it since,
+ * beside what `X` removes.
  */
-export const completedBesideRemoval = (record: Json | string, ended = false) => (program: Json): Json =>
+export const completedBesideRemoval = (record: Json | string, level: "P" | "Q" = "P") => (program: Json): Json =>
   model([start("S"), gateway("F", "parallel"), activity("V", userWork()), end("T", signalThrow), catchEvent("C", signal()), end("X", record),
     scope("Q", "embedded", {}, { outputs: [mapping("outcome", literalValue({ kind: "string", value: "v" }))] }),
-    activity("U", userWork(), {}, "Q"), catchEvent("K", signal(), [], "Q"),
-    ...(ended ? [start("QS", null, [], "Q"), end("KE", "none", "Q")] : [])],
+    ...(level === "P" ? [scope("P", "embedded", {}, {}, "Q")] : []),
+    start("US", null, [], level), activity("U", userWork(), {}, level), catchEvent("K", signal(), [], level), end("KE", "none", level)],
   [flow("s", "S", "F"), flow("fv", "F", "V"), flow("fc", "F", "C"), flow("fq", "F", "Q"), flow("v", "V", "T"), flow("c", "C", "X"),
-    flow("u", "U", "K"), ...(ended ? [flow("qs", "QS", "U"), flow("k", "K", "KE")] : [])])(program);
+    flow("us", "US", "U"), flow("u", "U", "K"), flow("k", "K", "KE")])(program);
 
 /**
  * The User Task `H` with the Conditional boundaries `N` and `M` on one name, interrupting as `interrupts` says, whose paths

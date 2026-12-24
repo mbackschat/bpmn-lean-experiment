@@ -361,6 +361,27 @@ export type Row = Readonly<{
 const payloadOf = (element: Json): Json => (Object.values(element)[0] as Json).payload as Json;
 
 /**
+ * `program` with an End Event `<id>End` beside its host for each boundary Event `id` the program gives no flow, entered by
+ * a flow from it, as BPMN 2.0.2 requires of every boundary Event but a Compensation one (`event.withoutOutflow`).
+ */
+export function continuingBoundaries(program: Json): Json {
+  const left = new Set((program.flows as Json[]).map((entry) => entry.source));
+  const bare = (program.elements as Json[]).flatMap((element) =>
+    (((payloadOf(element).envelope as Json | undefined)?.boundaries as Json[] | undefined) ?? [])
+      .filter((entry) => !left.has(entry.id) && (entry.subscription as Json).trigger !== compensationTrigger)
+      .map((entry) => ({ id: entry.id as string, parent: ((Object.values(element)[0] as Json).header as Json).parent as string | null })));
+  return withFlows(append(program, ...bare.map(({ id, parent }) => end(`${id}End`, "none", parent))),
+    ...bare.map(({ id }) => flow(`${id}_toEnd`, id, `${id}End`)));
+}
+
+/** `row` with both its forms' boundary Events continued (`continuingBoundaries`). */
+export const continued = (row: Row): Row => {
+  const { control } = row;
+  return { ...row, mutate: (program) => continuingBoundaries(row.mutate(program)),
+    ...(control === undefined ? {} : { control: (program: Json): Json => continuingBoundaries(control(program)) }) };
+};
+
+/**
  * The program with the flows whose endpoints it lacks removed, every element's and boundary's flow lists rebuilt from
  * the remaining flows, and every Scope's children rebuilt from the elements naming it as parent.
  */

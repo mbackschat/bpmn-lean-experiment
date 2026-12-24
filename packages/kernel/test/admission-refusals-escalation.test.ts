@@ -6,10 +6,10 @@
  * only with the Error catch variables (PC-ESCALATION-01, CIB-EXT-0028).
  */
 import {
-  activity, append, beginning, boundary, callWork, definitionRef, end, endAfter, escalationTrigger, eventSubProcess, withEventSubProcessStart, flow, receiveWork, refusalTests, scope,
+  activity, append, beginning, boundary, callWork, continued, definitionRef, end, endAfter, escalationTrigger, eventSubProcess, withEventSubProcessStart, flow, receiveWork, refusalTests, scope,
   serviceWork, start, task, text, userWork, withFlows, withOptions,
 } from "./admission-refusal-support.ts";
-import type { Json } from "./admission-refusal-support.ts";
+import type { Json, Row } from "./admission-refusal-support.ts";
 
 const exact = (code: string) => escalationTrigger({ code });
 const catchAll = escalationTrigger();
@@ -60,7 +60,7 @@ const handlers = (first: [Json, boolean], second: [Json, boolean], parent: strin
 const underCib = (shape: (program: Json) => Json) => (program: Json): Json =>
   shape(withOptions(program, { deploymentErrors: "cibDeployment" }));
 
-refusalTests("escalation declarations", [
+const rows: Row[] = [
   // Pinned CIB admits an Escalation boundary only on a Sub-Process, a Transaction, a Call Activity or a User Task
   // (`BpmnParse.java:3335-3342`); BPMN 2.0.2 §10.5.4 attaches one to any Activity, so the standards reading admits it.
   {
@@ -146,4 +146,6 @@ refusalTests("escalation declarations", [
     mutate: nested(coded),
     control: catchVariables(nested(coded)),
   },
-]);
+];
+
+refusalTests("escalation declarations", rows.map(continued));
