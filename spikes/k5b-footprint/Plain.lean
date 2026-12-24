@@ -279,18 +279,24 @@ theorem Made.start (formed : WellFormed program s) (untabled : Untabled v s) (ru
   holds id entry found own := by rw [unissued_held formed untabled own] at found; cases found
   runless := runless
 
+include plain formed untabled told in
+/-- What a hook tells of the state it runs in it tells of the state the unit starts from, whether it succeeds or fails. -/
+theorem Made.tells {F : Kernel.Proofs.Concurrency.Equal.Footprint} (made : Made names program v s effect t) (issuing : t.issuing = v) (idle : s.issuing = .ofRoot .seed)
+    (tells : Told names program v t effect F) : Told names program v s effect F := by
+  have carried := made.carried plain formed untabled told
+  have owes := (made.began plain formed untabled told).owes plain carried formed untabled
+  exact ⟨fun c written => owes.wrote carried formed untabled issuing idle (tells.writes c written), fun c read => owes.read carried formed untabled (tells.reads c read)⟩
+
 /-- **One more hook of a plain unit.** Where the unit stands at `t`, a hook that tells what it does there tells it at the unit's start, for what it
 reads and for all the unit has written once it ran. Nothing of the hook is asked again. -/
 theorem Made.next {α : Type} {Holds : State → Prop} {f : State → Except Failure (State × α)} {F : Kernel.Proofs.Concurrency.Equal.Footprint} {t' : State} {a : α}
     (made : Made names program v s effect t) (issuing : t.issuing = v) (idle : s.issuing = .ofRoot .seed)
     (holds : Holds t) (runs : K5bOffered.Runs Holds f F t) (tells : Told names program v t effect F) (ran : f t = .ok (t', a)) :
     Told names program v s effect F ∧ ∀ c, ¬ c.Agree s t' → Wrote names program v s effect c := by
-  have carried := made.carried plain formed untabled told
-  have owes := (made.began plain formed untabled told).owes plain carried formed untabled
-  have back : ∀ c, F.writes c → Wrote names program v s effect c := fun c written => owes.wrote carried formed untabled issuing idle (tells.writes c written)
-  refine ⟨⟨back, fun c read => owes.read carried formed untabled (tells.reads c read)⟩, fun c changed => ?_⟩
+  have back := made.tells plain formed untabled told issuing idle tells
+  refine ⟨back, fun c changed => ?_⟩
   by_cases written : F.writes c
-  · exact back c written
+  · exact back.writes c written
   · obtain ⟨_, _, cells⟩ := runs.located t holds (fun c _ => .refl c t) t' a ran
     exact told c fun before => changed (before.trans ((cells c).2 written).1)
 
