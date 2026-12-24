@@ -851,7 +851,7 @@ export function instanceClosure(reading: Reading, program: Program, element: Ele
  * Whether each completion of `element` takes an input of its own, so that no closure completes it twice or beside another
  * such: it waits for a stimulus and is no Multi-Instance Activity, which completes without one where it has no item.
  */
-const endsAlone = (element: Element): boolean =>
+export const endsAlone = (element: Element): boolean =>
   awaitsStimulus(element) && (elementEnvelope(element)?.multiInstance ?? null) === null;
 
 /**

@@ -137,7 +137,7 @@ def unorderedRecords (reading : Reading) (program : Program) : Option (String ×
           some ("compensation.sequentialInstancesInClosure", subject.header.id, [])
         else none
       let alone := (subjects program).findSome? fun subject =>
-        if !awaitsStimulus subject then
+        if !endsAlone subject then
           match following reading program subject with
           | none => some ("flow.concurrentInterference", subject.header.id, [])
           | some after =>

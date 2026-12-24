@@ -14,7 +14,7 @@ import { test } from "node:test";
 
 import { admitLocated, decodeProgram } from "./lean-paired.ts";
 import {
-  activity, base, end, flow, gateway, loop, scope, simpleBoolean, start, wired, withOptions, writer,
+  activity, base, end, flow, gateway, loop, scope, simpleBoolean, start, userWork, wired, withOptions, writer,
 } from "./admission-refusal-support.ts";
 import type { Json } from "./admission-refusal-support.ts";
 import { compensateAll, handlerTask, userTask } from "./compensation-support.ts";
@@ -74,14 +74,14 @@ test("two dependent Sub-Processes, one of which waits, complete in different clo
 });
 
 /** `S -> M -> A -> G`, `G` looping back to `M` on a false condition, else to `X`; `U` a User Task between `A` and `G` when `waits`. */
-function looping(waits: boolean): Json {
+function looping(waits: boolean, subject: Json[] = quick("A"), within: Json[] = inner("A")): Json {
   const [elements, flows] = tail("G");
   const gate = gateway("G", { exclusive: { candidates: ["back"], default: "tx" } });
   const middle = waits ? [userTask("U")] : [];
   const route = waits ? [flow("au", "A", "U"), flow("ug", "U", "G")] : [flow("ag", "A", "G")];
   return program(
-    [start("S"), gateway("M", { exclusive: { candidates: [], default: null } }), ...quick("A"), ...middle, gate, ...elements],
-    [flow("sm", "S", "M"), flow("ma", "M", "A"), ...route, flow("back", "G", "M", simpleBoolean(false)), ...inner("A"), ...flows],
+    [start("S"), gateway("M", { exclusive: { candidates: [], default: null } }), ...subject, ...middle, gate, ...elements],
+    [flow("sm", "S", "M"), flow("ma", "M", "A"), ...route, flow("back", "G", "M", simpleBoolean(false)), ...within, ...flows],
   );
 }
 
@@ -92,6 +92,18 @@ test("a Sub-Process that may complete again after itself in one closure is refus
 test("a Sub-Process whose loop passes a wait is admitted: each completion is in a closure of its own", () => {
   assert.equal(located(looping(true)), null);
 });
+
+for (const mode of ["parallel", "sequential"]) {
+  const items = [activity("A", userWork(), { compensationHandlers: ["HA"], multiInstance: loop({ mode }) }), handlerTask("HA")];
+
+  test(`a ${mode} Multi-Instance User Task one token revisits is refused, since it completes without a wait where it has no item`, () => {
+    assert.deepEqual(located(looping(false, items, [])), { code: "compensation.repeatsInClosure", element: "A", related: [], property: null });
+  });
+
+  test(`a ${mode} Multi-Instance User Task whose loop passes a wait is admitted`, () => {
+    assert.equal(located(looping(true, items, [])), null);
+  });
+}
 
 /** `S -> M -> X -> E`, `M` a Multi-Instance Sub-Process of `mode` over `items`, its body non-waiting unless `waits`. */
 function instances(mode: string, waits: boolean): Json {

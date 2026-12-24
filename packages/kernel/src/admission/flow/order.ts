@@ -48,7 +48,7 @@ import {
   type Reading,
   type Visit,
 } from "./closure.js";
-import { closureOrder, following, instanceClosure, startEntered } from "./concurrency.js";
+import { closureOrder, endsAlone, following, instanceClosure, startEntered } from "./concurrency.js";
 import { anchorOf, passedBy } from "./occurrences.js";
 import { checkedWalk } from "./check.js";
 
@@ -183,7 +183,7 @@ export function unorderedRecords(reading: Reading, program: Program): Unordered 
         closures.some((completed) => completed.includes(first) && completed.includes(second));
       for (const subject of subjects(program)) {
         const id = elementHeader(subject).id;
-        if (!awaitsStimulus(subject)) {
+        if (!endsAlone(subject)) {
           const after = following(reading, program, subject);
           if (after === null) return ["flow.concurrentInterference", id, []];
           if (after.begun.includes(id) && after.completed.includes(id)) return ["compensation.repeatsInClosure", id, []];
