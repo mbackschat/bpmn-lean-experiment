@@ -263,7 +263,7 @@ theorem arriveThrow_runs (wired : Wired ctx) {header : Header} {payload : EventP
         simp only [*, issuer_recorded wired, bind, Except.bind]
         rfl
       rw [made]
-      exact ⟨(openItem_at (s := s) (names := {}) own _ at_.begun (kinds := (· = thrownEffect ctx binding)) rfl at_.unwaiting).weaken fun _ held => held.begun, fun _ _ _ _ ran => by cases ran⟩
+      exact ⟨(openItem_at (s := s) (names := {}) _ at_.begun (kinds := (· = thrownEffect ctx binding)) rfl at_.unwaiting).weaken fun _ held => held.begun, fun _ _ _ _ ran => by cases ran⟩
   | signal record =>
     have reads : throwReads owner = (valuesRead record.name.toList).union ((copyReads record.payload).union ((record.businessKey.map expressionReads).getD {})) := by
       unfold throwReads; simp only [typed, Option.bind_some, throws, throwView, Option.map_some, Option.getD_some]

@@ -105,7 +105,7 @@ theorem openCatch_held (wired : Wired ctx) {occurrence : Occurrence} {owner : El
     · obtain ⟨same, inner⟩ := ownScope_framed (agree _ (.own (.owners own))) at_.framing fun c owned => agree c (.own owned)
       unfold catchWait catchArming
       rw [same, K5bPriced.unpriced wired.stage.admitted, armed_alike wired inner inner names agree]
-    · exact (openItem_at (s := s) (names := {}) own kind at_.begun (kinds := (· = kind)) rfl at_.unwaiting).weaken fun _ held => held.begun
+    · exact (openItem_at (s := s) (names := {}) kind at_.begun (kinds := (· = kind)) rfl at_.unwaiting).weaken fun _ held => held.begun
   · obtain ⟨kind, waits, written⟩ := written
     obtain ⟨arming, waited⟩ := catchWait_waits waits
     cases written with

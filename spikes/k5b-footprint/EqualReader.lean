@@ -125,7 +125,7 @@ theorem item_covers {v : UnitKey} {occurrence : Occurrence} {kinds : OpenKind �
   | scanned => exact absurd trivial keyed
 
 /-- Opening the unit's item writes, of what the unit does not own, only the scans of the open items that item enters. -/
-theorem openItem_at (own : Of v occurrence.id.ordinal) (kind : OpenKind) {t : State} (at_ : Begun occurrence v t)
+theorem openItem_at (kind : OpenKind) {t : State} (at_ : Begun occurrence v t)
     {kinds : OpenKind → Prop} (opens : kinds kind)
     (absent : ∀ index, t.openItems[(⟨occurrence.id, .wait, .fresh v index⟩ : ItemKey)]? = none) :
     LocalAt (Begun occurrence v) (fun t => .ok (t.openItem kind occurrence, ()))
