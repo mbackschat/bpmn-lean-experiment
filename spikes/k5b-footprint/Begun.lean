@@ -456,4 +456,135 @@ theorem Beside.cells (wired : Wired ctx) (plain : PlainTask ctx task header payl
       exact absurd (List.IsSuffix.trans within above) (outside y inside)
   · rw [show place = _ from places]; exact outside _ (vacates_region formed vacates)
 
+/-! ## What each leaves for the other -/
+
+/-- The begin adds its item and its record and touches nothing else that stands. -/
+theorem begin_leaves (wired : Wired ctx) (unseeded : v ≠ .ofRoot .seed) (plain : PlainTask ctx task header payload work) (typed : ctx.program.sourceType? task = some type_) (start : BeginStart ctx v task scope s)
+    (ran : act ctx v (.begin (asks task scope)) s = .ok t) :
+    (∀ key : ItemKey, key.occurrence ≠ ⟨scope, task, .fresh v 0⟩ → t.openItems[key]? = s.openItems[key]?) ∧ t.slots = s.slots ∧ t.queuedTokens = s.queuedTokens ∧
+      Compact t ∧ t.reporting = [] ∧ runningOf t = (.ofRoot .seed, 0, [], [], [], [], {}) := by
+  have opened : Opened ctx v task scope (taken v s) := ⟨s, start, rfl⟩
+  obtain ⟨left, dispatched, batched, rfl⟩ := act_ended wired unseeded (begin_works wired unseeded plain typed) start.site opened ran
+  rw [dispatch_begin wired plain typed opened] at dispatched
+  cases made_ : behaves ctx v task scope header payload (begun task scope type_ (taken v s)) with
+  | error e => rw [made_] at dispatched; cases dispatched
+  | ok t' =>
+    rw [made_] at dispatched; cases dispatched
+    obtain ⟨detail, rfl⟩ := behaves_opens plain made_
+    have rest := start.site.rest.compact
+    have began : Compact (taken v s) := ⟨rest.busyCount, rest.calledIn, rest.offerRounds, rest.tokensIn, rest.reachIn, rest.registry⟩
+    have compact : Compact (begun task scope type_ (taken v s)) := beginOccurrence_compact began rfl _ _
+    have after := openItem_compact compact (.userTask detail) (made v task scope)
+    obtain ⟨_, _, items, _, slots, tokens, _⟩ := begun_same (t := taken v s) (v := v) (type_ := type_) rfl rfl (opened.absent unseeded)
+    obtain ⟨_, _, _, items', _, slots', _⟩ := ended_same (v := v) (next := .begin (asks task scope)) (s := (begun task scope type_ (taken v s)).openItem (.userTask detail) (made v task scope))
+    have tokens' := ended_tokens (v := v) (next := .begin (asks task scope)) batched.tokens
+    refine ⟨fun key other => ?_, slots'.trans (.trans ?_ slots), tokens'.trans (.trans ?_ tokens), ended_compact after, rfl, ended_running⟩
+    · rw [items', openItem_eq, putItem_eq]
+      simp only [Std.ExtTreeMap.getElem?_insert]
+      split
+      · rename_i same
+        cases Std.LawfulEqCmp.eq_of_compare same
+        exact absurd rfl other
+      · exact congrArg (·[key]?) items
+    · rw [openItem_eq, putItem_eq]
+    · rw [openItem_eq, putItem_eq]
+
+/-- **The pending firing survives the begin.** -/
+theorem Beside.firing_survives (wired : Wired ctx) (asked : K5bDue.Asked ctx.program) (plain : PlainTask ctx task header payload work) (typed : ctx.program.sourceType? task = some type_) (mixed : Mixed ctx s)
+    (at_ : Beside ctx v task scope w item fired host s) (ran : act ctx v (.begin (asks task scope)) s = .ok t) : Start ctx w item fired host s t := by
+  have cells := (at_.cells wired plain).1
+  obtain ⟨items, slots, _, compact, quiet, running⟩ := begin_leaves wired at_.unseeded plain typed at_.start ran
+  have kept := act_mixed wired asked mixed at_.untokened at_.start.site.queued ran
+  obtain ⟨_, _, agree⟩ := (begin_held wired at_.unseeded plain typed at_.start).located s at_.start (fun c _ => .refl c s) t () (lift_ok.mpr ran)
+  have same : ∀ c, (fireCells w item host s).reads c → c ≠ .running → c.Agree s t := fun c reads own => ((agree c).2 fun writes => (cells c writes own).1 reads).1
+  have start := at_.ready.start
+  have formed := start.site.rest.formed
+  have absent : s.occurrenceMap[(⟨scope, task, .fresh v 0⟩ : OccurrenceId)]? = none := of_new formed (at_.start.untabled at_.unseeded) ⟨0, rfl⟩
+  have away : ∀ key, (boundaryArea item host s).closes key → key.occurrence ≠ ⟨scope, task, .fresh v 0⟩ := fun key closes made_ => by
+    rcases closes with (rfl | hosted) | ⟨y, inside, below⟩
+    · exact absurd made_ (unwaited formed absent item (mem_itemList.mpr ⟨_, start.stands⟩)).1
+    · obtain ⟨o, stood⟩ := at_.ready.seized.record
+      rw [← show key.occurrence = host from hosted, made_, absent] at stood; cases stood
+    · rw [made_] at below; exact at_.outside y inside (above_of below)
+  refine ⟨⟨⟨kept.placed.1, compact, quiet, running⟩, ?_, ?_⟩, (items _ (away _ (.inl (.inl rfl)))).trans start.stands,
+    ⟨kept.placed.1, by rw [slots]; exact start.alike.runless, fun key closes => items key (away key closes), fun _ _ _ _ => by rw [slots]⟩, by unfold Unlooped; rw [slots]; exact start.unlooped⟩
+  · have := same (.signal w) (.inl .taking) nofun
+    simp only [Cell.Agree] at this; exact this.trans start.site.queued
+  · have := same (.transition w) (.inl .transition) nofun
+    simp only [Cell.Agree] at this
+    exact (Std.ExtTreeMap.contains_eq_isSome_getElem?.trans (this ▸ rfl)).trans (Std.ExtTreeMap.contains_eq_isSome_getElem?.symm.trans start.site.unrun)
+
+/-- **The pending begin survives the firing**: a withdrawal takes no scope occurrence and no variable. -/
+theorem Beside.begin_survives (wired : Wired ctx) (asked : K5bDue.Asked ctx.program) (plain : PlainTask ctx task header payload work) (mixed : Mixed ctx s)
+    (at_ : Beside ctx v task scope w item fired host s) (ran : act ctx w (.fire item.id fired) s = .ok u) : BeginStart ctx v task scope u := by
+  have cells := (at_.cells wired plain).2
+  have start := at_.ready.start
+  obtain ⟨fewer, ⟨compact, quiet, running⟩, runless, _, _⟩ := fire_leaves wired at_.firing start ran
+  have kept := act_mixed wired asked mixed at_.ready.untokened start.site.queued ran
+  obtain ⟨owner, boundary, found, interrupts⟩ := at_.firing.found
+  obtain ⟨_, _, agree⟩ := (fire_held wired at_.firing.unseeded at_.firing.queued at_.firing.site at_.firing.hangs found interrupts at_.firing.evented start).located s start (fun c _ => .refl c s) u () (lift_ok.mpr ran)
+  have same : ∀ c, (beginCells ctx v (.activity header payload) task scope s).reads c → c ≠ .running → c.Agree s u := fun c reads own => ((agree c).2 fun writes => cells c writes own reads).1
+  have unbound : ∀ x, ¬ (fireCells w item host s).writes (.bound x) := fun x written => by
+    rcases written with rim | written
+    · cases rim
+    · cases written with
+      | hosted _ written => cases written
+      | held _ written => cases written
+  refine ⟨⟨⟨kept.placed.1, compact, quiet, running⟩, ?_, ?_⟩, by rw [fewer.scopes]; exact at_.start.stands, fun x stands => ?_, runless⟩
+  · have := same (.signal v) (.inl .taking) nofun
+    simp only [Cell.Agree] at this; exact this.trans at_.start.site.queued
+  · have := same (.transition v) (.inl .transition) nofun
+    simp only [Cell.Agree] at this
+    exact (Std.ExtTreeMap.contains_eq_isSome_getElem?.trans (this ▸ rfl)).trans (Std.ExtTreeMap.contains_eq_isSome_getElem?.symm.trans at_.start.site.unrun)
+  · rw [fewer.scopes] at stands
+    have := ((agree (.bound x)).2 (unbound x)).1
+    simp only [Cell.Agree] at this
+    exact Std.ExtTreeMap.mem_iff_isSome_getElem?.mpr (this.trans (at_.start.bound.isSome stands))
+
+/-! ## The exchange -/
+
+/-- **A queued begin exchanges with the other stretch's pending firing**, whichever the reference ran first; every state on either way keeps the
+invariant, accuracy included. -/
+theorem begin_meets (wired : Wired ctx) (asked : K5bDue.Asked ctx.program) (plain : PlainTask ctx task header payload work) (typed : ctx.program.sourceType? task = some type_) (mixed : Mixed ctx s)
+    (at_ : Beside ctx v task scope w item fired host s) {y : State} :
+    (∀ t, act ctx v (.begin (asks task scope)) s = .ok t → act ctx w (.fire item.id fired) t = .ok y →
+      ∃ u, act ctx w (.fire item.id fired) s = .ok u ∧ act ctx v (.begin (asks task scope)) u = .ok y ∧ Mixed ctx t ∧ Mixed ctx u ∧ Mixed ctx y) ∧
+    ∀ u, act ctx w (.fire item.id fired) s = .ok u → act ctx v (.begin (asks task scope)) u = .ok y →
+      ∃ t, act ctx v (.begin (asks task scope)) s = .ok t ∧ act ctx w (.fire item.id fired) t = .ok y ∧ Mixed ctx t ∧ Mixed ctx u ∧ Mixed ctx y := by
+  obtain ⟨owner, boundary, found, interrupts⟩ := at_.firing.found
+  obtain ⟨cells, cells'⟩ := at_.cells wired plain
+  have start := at_.ready.start
+  have begins := begin_held wired at_.unseeded plain typed at_.start
+  have fires := fire_held wired at_.firing.unseeded at_.firing.queued at_.firing.site at_.firing.hangs found interrupts at_.firing.evented start
+  have atT : ∀ t b, lift (act ctx v (.begin (asks task scope))) s = .ok (t, b) → Start ctx w item fired host s t := fun _ _ made => at_.firing_survives wired asked plain typed mixed (lift_ok.mp made)
+  have atU : ∀ u b, lift (act ctx w (.fire item.id fired)) s = .ok (u, b) → BeginStart ctx v task scope u := fun _ _ made => at_.begin_survives wired asked plain mixed (lift_ok.mp made)
+  have keptT : ∀ t, act ctx v (.begin (asks task scope)) s = .ok t → Mixed ctx t ∧ t.queuedTokens[w]? = none := fun t ran =>
+    ⟨act_mixed wired asked mixed at_.untokened at_.start.site.queued ran, by rw [(begin_leaves wired at_.unseeded plain typed at_.start ran).2.2.1]; exact at_.ready.untokened⟩
+  have keptU : ∀ u, act ctx w (.fire item.id fired) s = .ok u → Mixed ctx u ∧ u.queuedTokens[v]? = none := fun u ran =>
+    ⟨act_mixed wired asked mixed at_.ready.untokened start.site.queued ran, by rw [(fire_leaves wired at_.firing start ran).2.2.2.2]; exact at_.untokened⟩
+  have endT : ∀ t b y b', lift (act ctx v (.begin (asks task scope))) s = .ok (t, b) → lift (act ctx w (.fire item.id fired)) t = .ok (y, b') → Rested ctx.program y ∧ Mixed ctx y := fun t b y b' made then_ => by
+    obtain ⟨kept, untokened⟩ := keptT t (lift_ok.mp made)
+    have there := (atT t b made).self
+    obtain ⟨_, ⟨compact, quiet, running⟩, _⟩ := fire_leaves wired at_.firing there (lift_ok.mp then_)
+    have ends := act_mixed wired asked kept untokened there.site.queued (lift_ok.mp then_)
+    exact ⟨⟨ends.placed.1, compact, quiet, running⟩, ends⟩
+  have endU : ∀ u b y b', lift (act ctx w (.fire item.id fired)) s = .ok (u, b) → lift (act ctx v (.begin (asks task scope))) u = .ok (y, b') → Rested ctx.program y ∧ Mixed ctx y := fun u b y b' made then_ => by
+    obtain ⟨kept, untokened⟩ := keptU u (lift_ok.mp made)
+    have there := atU u b made
+    obtain ⟨_, _, _, compact, quiet, running⟩ := begin_leaves wired at_.unseeded plain typed there (lift_ok.mp then_)
+    have ends := act_mixed wired asked kept untokened there.site.queued (lift_ok.mp then_)
+    exact ⟨⟨ends.placed.1, compact, quiet, running⟩, ends⟩
+  refine ⟨fun t ran ran' => ?_, fun u ran ran' => ?_⟩
+  · have one := (lift_ok (a := ())).mpr ran
+    obtain ⟨u, first, second⟩ := units_meet (a := ()) (b := ()) one (lift_ok.mpr ran') begins fires at_.start start (atT t () one) atU
+      at_.start.site.rest (atT t () one).site.rest (fun u b made => (atU u b made).site.rest) (fun y b made => (endT t () y b one made).1) (fun u b y b' made then_ => (endU u b y b' made then_).1) cells cells'
+    exact ⟨u, lift_ok.mp first, lift_ok.mp second, (keptT t ran).1, (keptU u ((lift_ok (a := ())).mp first)).1, (endT t () y () one (lift_ok.mpr ran')).2⟩
+  · have one := (lift_ok (a := ())).mpr ran
+    obtain ⟨t, first, second⟩ := units_meet (a := ()) (b := ()) one (lift_ok.mpr ran') fires begins start at_.start (atU u () one) atT
+      at_.start.site.rest (atU u () one).site.rest (fun t b made => (atT t b made).site.rest) (fun y b made => (endU u () y b one made).1) (fun t b y b' made then_ => (endT t b y b' made then_).1)
+      (fun c written own => ⟨cells' c written own, fun keyed both => (cells c both own).2 keyed written⟩) (fun c written own => (cells c written own).1)
+    exact ⟨t, lift_ok.mp first, lift_ok.mp second, (keptT t ((lift_ok (a := ())).mp first)).1, (keptU u ran).1, (endU u () y () one (lift_ok.mpr ran')).2⟩
+
+#print axioms begin_meets
+
 end K5bBegun
