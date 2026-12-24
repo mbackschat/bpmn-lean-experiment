@@ -237,7 +237,7 @@ theorem disarm_told (formed : WellFormed ctx.program s) (issuing : s.issuing = v
     | attached => exact parting.hosted.elim (·.wrote .attached) fun ends => .unhosted ends rfl
     | item hung => exact (parting.each _ hung).elim (fun made => .own (.item made.keyed)) fun ⟨_, takes⟩ => .taken takes (fun h => h) .item
     | itemsWhere hung hit =>
-      exact (parting.each _ hung).elim (fun made => .opened (.inl made.numbered) made.addressed made.hangs made.minds hit) fun ⟨_, takes⟩ => .closed takes hit
+      exact (parting.each _ hung).elim (fun made => .opened (.inl made.numbered) made.addressed made.hangs made.minds hit) fun ⟨_, takes⟩ => .closed takes.ended hit
     | record hung => exact (parting.each _ hung).elim (fun made => .own (.record made.numbered)) fun ⟨_, takes⟩ => .taken takes (fun h => h) .record
     | itemOrdinal hung => exact (parting.each _ hung).elim (fun made => .own (.itemOrdinal made.numbered)) fun ⟨_, takes⟩ => .taken takes (fun h => h) .itemOrdinal
     | ref hung found =>

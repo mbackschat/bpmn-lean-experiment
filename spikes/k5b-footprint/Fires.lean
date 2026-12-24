@@ -324,7 +324,7 @@ theorem catch_told (at_ : Waits ctx item s) (issuing : s.issuing = v) {effect : 
     | item written =>
       cases written with
       | item => exact .taken takes (fun h => h) .item
-      | itemsWhere hit => exact .closed takes hit
+      | itemsWhere hit => exact .closed takes.ended hit
       | attached hangs => exact (disarm_told at_.formed issuing (does.arms _ (does.hangs _ hangs))).writes _ .attached
       | idled => rw [issuing]; exact .own .idled
   · cases read with

@@ -196,6 +196,17 @@ structure Solely (unit : UnitKey) (s : State) (effect : Effect) (x : ScopeOccurr
   placed : ∃ place, effect.places place ∧ place.scope = x
   bare : ∀ (key : ItemKey) item, s.openItems[key]? = some item → Above key.occurrence.scope x ∨ x.parent? = some key.occurrence.scope → Of unit key.ordinal
 
+/-- The unit ends the standing `item`, whatever its occurrence holds besides: a host whose boundary fired loses the item it waits for, yet
+its record and its frame stand until its own cancellation runs. -/
+structure Ended (names : ElementId → String → Prop) (program : Program) (s : State) (effect : Effect) (item : OpenItem) : Prop where
+  stands : s.openItems[item.id]? = some item
+  addressed : Addressed UsedAt program item
+  spends : Spends names program effect item
+  placed : ∃ place, effect.places place ∧ place.scope = item.id.occurrence.scope
+
+theorem Takes.ended {names : ElementId → String → Prop} {program : Program} {s : State} {effect : Effect} {item : OpenItem} {occurrence : Occurrence}
+    (takes : Takes names program s effect item occurrence) : Ended names program s effect item := ⟨takes.stands, takes.addressed, takes.spends, takes.placed⟩
+
 /-- The unit ends all that hangs on the standing occurrence `host`: it goes on with it by its queue entry, and then with what waits
 for it, or something hangs there. -/
 structure Unhosts (names : ElementId → String → Prop) (program : Program) (s : State) (effect : Effect) (host : OccurrenceId) : Prop where
@@ -301,7 +312,8 @@ inductive Wrote (names : ElementId → String → Prop) (program : Program) (uni
   | holding {id : OccurrenceId} {entry : HeldEntry} {p} : Mine program unit s effect id → (∀ name, Awaits program id.element name → ∀ scope, effect.reads (scope, name)) →
       p id entry = true → Wrote names program unit s effect (.heldWhere p)
   | taken {item occurrence c} : Takes names program s effect item occurrence → ¬ c.Scan → Held s item occurrence c → Wrote names program unit s effect c
-  | closed {item occurrence p} : Takes names program s effect item occurrence → p item = true → Wrote names program unit s effect (.itemsWhere p)
+  | gone {item : OpenItem} {c} : Ended names program s effect item → c = .item item.id → Wrote names program unit s effect c
+  | closed {item p} : Ended names program s effect item → p item = true → Wrote names program unit s effect (.itemsWhere p)
   | removed {base c} : Reaches program s effect base → Ends names s effect base → c ≠ .idled s.issuing → c ≠ .parkedBy s.issuing → Clears base s c → Wrote names program unit s effect c
   /-- What a woken item's condition read, recorded in the item. -/
   | recorded {item key} : Wakened names program s effect item → key = item.id → Wrote names program unit s effect (.item key)
@@ -344,6 +356,7 @@ inductive Read (names : ElementId → String → Prop) (program : Program) (unit
   | released {id : OccurrenceId} {entry c} : s.slots.heldMap[id]? = some entry → Releases program s effect id → c = .record id → Read names program unit s effect c
   | instanceId : Read names program unit s effect .instanceId
   | held {item occurrence c} : Takes names program s effect item occurrence → Held s item occurrence c → Read names program unit s effect c
+  | gone {item : OpenItem} {c} : Ended names program s effect item → c = .item item.id → Read names program unit s effect c
   | removing {base c} : Reaches program s effect base → Ends names s effect base → ¬ c.Scan → c ≠ .idled s.issuing → c ≠ .parkedBy s.issuing → Clears base s c →
       Read names program unit s effect c
   /-- The closure's transient variables, which no unit writes. -/
@@ -590,6 +603,17 @@ theorem Spends.apart {names : ElementId → String → Prop} {program : Program}
     | takes hangs' uses' => cases hangs.unique hangs'; exact handling _ uses' (.inr fired)
     | ends _ _ acts' _ => exact claimed _ ⟨acts, acts'⟩
     | resumes _ _ acts' => exact claimed _ ⟨acts, acts'⟩
+
+/-- An ended item is the one that stands under its key. -/
+theorem Ended.same {names : ElementId → String → Prop} {program : Program} {s : State} {own : Effect} {item item' : OpenItem} (ended : Ended names program s own item)
+    (stands : s.openItems[item'.id]? = some item') (ids : item.id = item'.id) : item = item' :=
+  Option.some.inj (ended.stands.symm.trans (ids ▸ stands))
+
+/-- What an ended occurrence holds of the open items is its own. -/
+theorem held_item {s : State} {item : OpenItem} {occurrence : Occurrence} {key : ItemKey} (held : Held s item occurrence (.item key)) : key = item.id := by
+  generalize same : Cell.item key = c at held
+  cases held <;> cases same
+  rfl
 
 /-- **One unit ends what the other's writes wake**: the two use one subscription and one takes it, or the ending reads what the writes write. -/
 theorem Spends.unwoken {names : ElementId → String → Prop} {program : Program} {s : State} {taker waker : Effect} (handling : ∀ used, waker.uses used → ¬ Clash used taker)
@@ -1403,6 +1427,7 @@ theorem closing_unread {program : Program} {s : State} (formed : WellFormed prog
       exact (works.takes _ (keyed ▸ found) (.inr (by rw [at_]; rfl))).apart handling handling' claimed (ends.takes _ _ found at_)
   | released _ _ at_ => subst at_; cases closed
   | instanceId => cases closed
+  | gone _ at_ => subst at_; cases closed
   | held takes held =>
     generalize same : c = c' at held
     obtain ⟨_, found, named⟩ := works.owned
@@ -1449,6 +1474,7 @@ theorem closing_unwritten {program : Program} {s : State} (formed : WellFormed p
   | removed reaches _ _ _ clears =>
     exact closing_kept formed works vacated rooted beside withdraws reaches clears closed
   | recorded _ at_ => subst at_; cases closed
+  | gone _ at_ => subst at_; cases closed
   | marked _ places lies _ at_ => subst at_; cases closed; exact vacated _ places (lies ▸ List.suffix_refl _)
   | ended _ _ _ _ is => cases is <;> cases closed
   | closing works' _ closed' => exact claimed _ ⟨works.acts, works.same works'.toEnding closed closed' ▸ works'.acts⟩
@@ -1492,6 +1518,7 @@ theorem counting_unread {program : Program} {s : State} (formed : WellFormed pro
   | unhosting _ hosts => cases hosts <;> cases counted
   | released _ _ at_ => subst at_; cases counted
   | instanceId => cases counted
+  | gone _ at_ => subst at_; cases counted
   | held takes held =>
     obtain ⟨_, _, found, named⟩ := works.owned formed
     generalize same : c = c' at held
@@ -1541,6 +1568,7 @@ theorem counting_unwritten {program : Program} {s : State} (formed : WellFormed 
     exact takes.unowning _ _ found named
   | removed reaches _ _ _ clears => exact beside_clear (beside ⟨_, reaches⟩) withdraws reaches homes (lies ▸ clears_counted works clears counted)
   | recorded _ at_ => subst at_; cases counted
+  | gone _ at_ => subst at_; cases counted
   | marked _ places lies _ at_ => subst at_; cases counted; exact solo _ places (lies ▸ List.suffix_refl _)
   | ended _ _ _ _ is => cases is <;> cases counted
   | closing works' _ closed => exact counted_open works works'.toEnding claimed counted closed
@@ -1578,6 +1606,7 @@ theorem wrote_unread {program : Program} {s : State} (formed : WellFormed progra
   | counting works signals counted => exact countA _ _ works signals counted
   | own owned =>
     cases read with
+    | gone ended at_ => subst at_; exact around_unowned (names := names) formed ended.stands newU .item owned
     | closing works _ closed => exact shutB _ _ (.inl works) closed
     | counting works _ counted => exact countB _ _ works counted
     | leaving works rests closed => exact shutB _ _ (.inr ⟨rests, works⟩) closed
@@ -1611,6 +1640,7 @@ theorem wrote_unread {program : Program} {s : State} (formed : WellFormed progra
     | ended _ _ _ _ is => cases is <;> cases owned
   | binding places' stands above writes =>
     cases read with
+    | gone _ at_ => cases at_
     | closing works _ closed => exact shutB _ _ (.inl works) closed
     | counting works _ counted => exact countB _ _ works counted
     | leaving works rests closed => exact shutB _ _ (.inr ⟨rests, works⟩) closed
@@ -1636,6 +1666,7 @@ theorem wrote_unread {program : Program} {s : State} (formed : WellFormed progra
   | opened anchored addressed opens minds hit =>
     obtain ⟨id, hangs, opens⟩ := opens
     cases read with
+    | gone _ at_ => cases at_
     | closing works _ closed => exact shutB _ _ (.inl works) closed
     | counting works _ counted => exact countB _ _ works counted
     | leaving works rests closed => exact shutB _ _ (.inr ⟨rests, works⟩) closed
@@ -1659,6 +1690,7 @@ theorem wrote_unread {program : Program} {s : State} (formed : WellFormed progra
     | ended _ _ _ _ is => cases is
   | stood anchored job hit =>
     cases read with
+    | gone _ at_ => cases at_
     | closing works _ closed => exact shutB _ _ (.inl works) closed
     | counting works _ counted => exact countB _ _ works counted
     | leaving works rests closed => exact shutB _ _ (.inr ⟨rests, works⟩) closed
@@ -1678,6 +1710,10 @@ theorem wrote_unread {program : Program} {s : State} (formed : WellFormed progra
     | ended _ _ _ _ is => cases is
   | taken takes keyed held =>
     cases read with
+    | gone ended at_ =>
+      subst at_
+      obtain rfl := ended.same takes.stands (held_item held)
+      exact takes.spends.apart handling handling' claimed ended.spends
     | closing works _ closed => exact shutB _ _ (.inl works) closed
     | counting works _ counted => exact countB _ _ works counted
     | leaving works rests closed => exact shutB _ _ (.inr ⟨rests, works⟩) closed
@@ -1713,6 +1749,7 @@ theorem wrote_unread {program : Program} {s : State} (formed : WellFormed progra
     | ended _ _ _ _ is => cases is <;> cases held
   | closed takes hit =>
     cases read with
+    | gone _ at_ => cases at_
     | closing works _ closed => exact shutB _ _ (.inl works) closed
     | counting works _ counted => exact countB _ _ works counted
     | leaving works rests closed => exact shutB _ _ (.inr ⟨rests, works⟩) closed
@@ -1723,7 +1760,7 @@ theorem wrote_unread {program : Program} {s : State} (formed : WellFormed progra
     | own owned' => cases owned'
     | placed _ _ placed => cases placed
     | wakened _ each =>
-      exact (held_around takes (each _ _ takes.stands hit) .item .item).unwoken handling footprint' (each _ _ takes.stands hit)
+      exact takes.spends.unwoken handling footprint' (each _ _ takes.stands hit)
     | woken _ around => cases around
     | scanned _ covers =>
       cases takes.spends with
@@ -1739,14 +1776,45 @@ theorem wrote_unread {program : Program} {s : State} (formed : WellFormed progra
     | held takes' held =>
       have one := takes'.alone _ _ takes.stands (held_scan held hit)
       obtain rfl := Option.some.inj (takes.stands.symm.trans (one ▸ takes'.stands))
-      exact held_apart formed handling handling' claimed takes takes' .item .item
+      exact takes.spends.apart handling handling' claimed takes'.spends
     | removing _ _ keyed => exact keyed trivial
     | named _ _ _ _ named => exact named_unscanned named
+    | marked _ _ _ at_ => cases at_
+    | ended _ _ _ _ is => cases is
+  | gone ended at_ =>
+    subst at_
+    cases read with
+    | closing works _ closed => exact shutB _ _ (.inl works) closed
+    | counting works _ counted => exact countB _ _ works counted
+    | leaving works rests closed => exact shutB _ _ (.inr ⟨rests, works⟩) closed
+    | unhosting _ hosts => cases hosts
+    | released _ _ at_ => cases at_
+    | solely _ at_ => obtain ⟨_, same⟩ := at_; cases same
+    | acted _ acted => cases acted
+    | own owned' => exact around_unowned (names := names) formed ended.stands newV .item owned'
+    | placed _ _ placed => cases placed
+    | held takes held =>
+      obtain rfl := ended.same takes.stands (held_item held)
+      exact ended.spends.apart handling handling' claimed takes.spends
+    | gone ended' at_ =>
+      obtain rfl := ended.same ended'.stands (Cell.item.inj at_)
+      exact ended.spends.apart handling handling' claimed ended'.spends
+    | woken wakes around =>
+      obtain rfl := ended.same wakes.stands (around_item around)
+      exact ended.spends.unwoken handling footprint' wakes
+    | removing reaches _ _ _ _ clears =>
+      obtain ⟨place, places, same⟩ := ended.placed
+      cases clears with | item within _ => exact beside_clear (besideU ⟨_, reaches⟩) withdraws' reaches places (same ▸ above_of within)
+    | named _ _ _ _ named => exact named_unitem named
     | marked _ _ _ at_ => cases at_
     | ended _ _ _ _ is => cases is
   | removed reaches ends idled reported clears =>
     have beside := besideV ⟨_, reaches⟩
     cases read with
+    | gone ended at_ =>
+      subst at_
+      obtain ⟨place, places, same⟩ := ended.placed
+      cases clears with | item within _ => exact beside_clear beside withdraws reaches places (same ▸ above_of within)
     | closing works _ closed => exact shutB _ _ (.inl works) closed
     | counting works _ counted => exact countB _ _ works counted
     | leaving works rests closed => exact shutB _ _ (.inr ⟨rests, works⟩) closed
@@ -1818,6 +1886,7 @@ theorem wrote_unread {program : Program} {s : State} (formed : WellFormed progra
   | marked reaches _ _ signals at_ =>
     subst at_
     cases read with
+    | gone _ at_ => cases at_
     | closing works _ closed => exact shutB _ _ (.inl works) closed
     | counting works _ counted => exact countB _ _ works counted
     | leaving works rests closed => exact shutB _ _ (.inr ⟨rests, works⟩) closed
@@ -1841,6 +1910,7 @@ theorem wrote_unread {program : Program} {s : State} (formed : WellFormed progra
     | ended _ _ _ _ is => cases is
   | ended removes all places stands is =>
     cases read with
+    | gone _ at_ => cases is <;> cases at_
     | closing works _ closed => exact shutB _ _ (.inl works) closed
     | counting works _ counted => exact countB _ _ works counted
     | leaving works rests closed => exact shutB _ _ (.inr ⟨rests, works⟩) closed
@@ -1869,6 +1939,9 @@ theorem wrote_unread {program : Program} {s : State} (formed : WellFormed progra
   | recorded wakes at_ =>
     subst at_
     cases read with
+    | gone ended at_ =>
+      obtain rfl := ended.same wakes.stands (Cell.item.inj at_).symm
+      exact ended.spends.unwoken handling' footprint wakes
     | closing works _ closed => exact shutB _ _ (.inl works) closed
     | counting works _ counted => exact countB _ _ works counted
     | leaving works rests closed => exact shutB _ _ (.inr ⟨rests, works⟩) closed
@@ -1889,6 +1962,7 @@ theorem wrote_unread {program : Program} {s : State} (formed : WellFormed progra
     | ended _ _ _ _ is => cases is
   | rescanned wakes conditional hit =>
     cases read with
+    | gone _ at_ => cases at_
     | closing works _ closed => exact shutB _ _ (.inl works) closed
     | counting works _ counted => exact countB _ _ works counted
     | leaving works rests closed => exact shutB _ _ (.inr ⟨rests, works⟩) closed
@@ -1913,6 +1987,7 @@ theorem wrote_unread {program : Program} {s : State} (formed : WellFormed progra
     | ended _ _ _ _ is => cases is
   | holding anchored minds hit =>
     cases read with
+    | gone _ at_ => cases at_
     | closing works _ closed => exact shutB _ _ (.inl works) closed
     | counting works _ counted => exact countB _ _ works counted
     | leaving works rests closed => exact shutB _ _ (.inr ⟨rests, works⟩) closed
@@ -1933,6 +2008,7 @@ theorem wrote_unread {program : Program} {s : State} (formed : WellFormed progra
     | ended _ _ _ _ is => cases is
   | acted acting acted =>
     cases read with
+    | gone _ at_ => subst at_; cases acted
     | closing works _ closed => exact shutB _ _ (.inl works) closed
     | counting works _ counted => exact countB _ _ works counted
     | leaving works rests closed => exact shutB _ _ (.inr ⟨rests, works⟩) closed
@@ -1960,6 +2036,7 @@ theorem wrote_unread {program : Program} {s : State} (formed : WellFormed progra
   | solely works at_ =>
     obtain ⟨_, rfl⟩ := at_
     cases read with
+    | gone _ at_ => cases at_
     | closing works _ closed => exact shutB _ _ (.inl works) closed
     | counting works _ counted => exact countB _ _ works counted
     | leaving works rests closed => exact shutB _ _ (.inr ⟨rests, works⟩) closed
@@ -1985,6 +2062,7 @@ theorem wrote_unread {program : Program} {s : State} (formed : WellFormed progra
   | unhosted ends at_ =>
     subst at_
     cases read with
+    | gone _ at_ => cases at_
     | closing works _ closed => exact shutB _ _ (.inl works) closed
     | counting works _ counted => exact countB _ _ works counted
     | leaving works rests closed => exact shutB _ _ (.inr ⟨rests, works⟩) closed
@@ -2035,6 +2113,7 @@ theorem wrote_unwritten {program : Program} {s : State} (formed : WellFormed pro
   | counting works _ counted => exact countA _ _ works counted
   | own owned =>
     cases wrote' with
+    | gone ended at_ => subst at_; exact around_unowned (names := names) formed ended.stands newU .item owned
     | closing works _ closed => exact shutB _ _ works closed
     | counting works _ counted => exact countB _ _ works counted
     | unhosted ends at_ => subst at_; exact ends.unowned formed newU .attached owned
@@ -2054,6 +2133,7 @@ theorem wrote_unwritten {program : Program} {s : State} (formed : WellFormed pro
     | ended _ _ _ _ is => cases is <;> cases owned
   | binding places' stands above writes =>
     cases wrote' with
+    | gone _ at_ => cases at_
     | closing works _ closed => exact shutB _ _ works closed
     | counting works _ counted => exact countB _ _ works counted
     | unhosted _ at_ => cases at_
@@ -2073,6 +2153,10 @@ theorem wrote_unwritten {program : Program} {s : State} (formed : WellFormed pro
   | opened | stood | closed | rescanned | holding => exact keyed trivial
   | taken takes _ held =>
     cases wrote' with
+    | gone ended at_ =>
+      subst at_
+      obtain rfl := ended.same takes.stands (held_item held)
+      exact takes.spends.apart handling handling' claimed ended.spends
     | closing works _ closed => exact shutB _ _ works closed
     | counting works _ counted => exact countB _ _ works counted
     | unhosted ends at_ =>
@@ -2093,9 +2177,36 @@ theorem wrote_unwritten {program : Program} {s : State} (formed : WellFormed pro
       exact beside_clear (besideU ⟨_, reaches⟩) withdraws' reaches places (same ▸ clears_held formed takes clears held)
     | marked _ _ _ _ at_ => subst at_; cases held
     | ended _ _ _ _ is => cases is <;> cases held
+  | gone ended at_ =>
+    subst at_
+    cases wrote' with
+    | closing works _ closed => exact shutB _ _ works closed
+    | counting works _ counted => exact countB _ _ works counted
+    | unhosted _ at_ => cases at_
+    | solely _ at_ => obtain ⟨_, same⟩ := at_; cases same
+    | acted _ acted => cases acted
+    | own owned' => exact around_unowned (names := names) formed ended.stands newV .item owned'
+    | taken takes _ held =>
+      obtain rfl := ended.same takes.stands (held_item held)
+      exact ended.spends.apart handling handling' claimed takes.spends
+    | gone ended' at_ =>
+      obtain rfl := ended.same ended'.stands (Cell.item.inj at_)
+      exact ended.spends.apart handling handling' claimed ended'.spends
+    | recorded wakes at_ =>
+      obtain rfl := ended.same wakes.stands at_
+      exact ended.spends.unwoken handling footprint' wakes
+    | removed reaches _ _ _ clears =>
+      obtain ⟨place, places, same⟩ := ended.placed
+      cases clears with | item within _ => exact beside_clear (besideU ⟨_, reaches⟩) withdraws' reaches places (same ▸ above_of within)
+    | marked _ _ _ _ at_ => cases at_
+    | ended _ _ _ _ is => cases is
   | removed reaches ends idled reported clears =>
     have beside := besideV ⟨_, reaches⟩
     cases wrote' with
+    | gone ended at_ =>
+      subst at_
+      obtain ⟨place, places, same⟩ := ended.placed
+      cases clears with | item within _ => exact beside_clear beside withdraws reaches places (same ▸ above_of within)
     | closing works _ closed => exact shutB _ _ works closed
     | counting works _ counted => exact countB _ _ works counted
     | unhosted ends_ at_ =>
@@ -2135,6 +2246,7 @@ theorem wrote_unwritten {program : Program} {s : State} (formed : WellFormed pro
   | marked reaches _ _ _ at_ =>
     subst at_
     cases wrote' with
+    | gone _ at_ => cases at_
     | closing works _ closed => exact shutB _ _ works closed
     | counting works _ counted => exact countB _ _ works counted
     | unhosted _ at_ => cases at_
@@ -2151,6 +2263,7 @@ theorem wrote_unwritten {program : Program} {s : State} (formed : WellFormed pro
     | ended _ _ _ _ is => cases is
   | ended removes all places stands is =>
     cases wrote' with
+    | gone _ at_ => cases is <;> cases at_
     | closing works _ closed => exact shutB _ _ works closed
     | counting works _ counted => exact countB _ _ works counted
     | unhosted _ at_ => cases is <;> cases at_
@@ -2167,6 +2280,9 @@ theorem wrote_unwritten {program : Program} {s : State} (formed : WellFormed pro
   | recorded wakes at_ =>
     subst at_
     cases wrote' with
+    | gone ended at_ =>
+      obtain rfl := ended.same wakes.stands (Cell.item.inj at_).symm
+      exact ended.spends.unwoken handling' footprintR wakes
     | closing works _ closed => exact shutB _ _ works closed
     | counting works _ counted => exact countB _ _ works counted
     | unhosted _ at_ => cases at_
@@ -2183,6 +2299,7 @@ theorem wrote_unwritten {program : Program} {s : State} (formed : WellFormed pro
     | ended _ _ _ _ is => cases is
   | acted acting acted =>
     cases wrote' with
+    | gone _ at_ => subst at_; cases acted
     | closing works _ closed => exact shutB _ _ works closed
     | counting works _ counted => exact countB _ _ works counted
     | unhosted ends at_ => subst at_; exact ends.unacted (fun both => claimed _ ⟨both.2, both.1⟩) (acting.alone formed newU) acting.acts .attached acted
@@ -2203,6 +2320,7 @@ theorem wrote_unwritten {program : Program} {s : State} (formed : WellFormed pro
   | solely works at_ =>
     obtain ⟨_, rfl⟩ := at_
     cases wrote' with
+    | gone _ at_ => cases at_
     | closing works _ closed => exact shutB _ _ works closed
     | counting works _ counted => exact countB _ _ works counted
     | unhosted _ at_ => cases at_
@@ -2222,6 +2340,7 @@ theorem wrote_unwritten {program : Program} {s : State} (formed : WellFormed pro
   | unhosted ends at_ =>
     subst at_
     cases wrote' with
+    | gone _ at_ => cases at_
     | closing works _ closed => exact shutB _ _ works closed
     | counting works _ counted => exact countB _ _ works counted
     | own owned' => exact ends.unowned formed newV .attached owned'
