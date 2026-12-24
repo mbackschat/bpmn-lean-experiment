@@ -88,6 +88,7 @@ theorem Kind.Known.record {k : Kind} (known : k.Known ctx v s) : ∀ id, k.own.a
   cases k with
   | fire => rintro _ ⟨⟩; exact known.2.seized.record
   | cancel => rintro _ ⟨⟩; exact ⟨_, (CancelKnown.ending known).cancelable.record⟩
+  | bare => rintro _ ⟨⟩; exact ⟨_, (BareKnown.baring known).bareable.record⟩
   | pass => rintro _ ⟨⟩; exact ⟨_, (PassKnown.start known).record⟩
   | begin => rintro _ ⟨⟩
 
