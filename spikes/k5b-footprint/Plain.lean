@@ -294,7 +294,174 @@ theorem Made.next {α : Type} {Holds : State → Prop} {f : State → Except Fai
   · obtain ⟨_, _, cells⟩ := runs.located t holds (fun c _ => .refl c t) t' a ran
     exact told c fun before => changed (before.trans ((cells c).2 written).1)
 
+/-! ## What needs no proof hook by hook
+
+What a unit wrote so far is told of cell by cell, and the indexes of a well-formed state hold every item and scope occurrence under what it
+hangs on or belongs to. So whatever the unit made shows in a cell that only its own may have changed: most of `Made` follows, for every hook at
+once, and a hook owes `Seated` alone. -/
+
+/-- What the cells do not say of a plain unit: where the occurrences it issued lie, and what it writes of what it reads itself. -/
+structure Seated (names : ElementId → String → Prop) (program : Program) (v : UnitKey) (s : State) (effect : Effect) (t : State) : Prop where
+  record : ∀ (id : OccurrenceId) o, t.occurrenceMap[id]? = some o → Of v id.ordinal → Seat v s effect t id.scope
+  /-- An instance's scope occurrence belongs to no occurrence. -/
+  inner : ∀ (x : ScopeOccurrenceId) entry, t.scopeMap[x]? = some entry → entry.occurrence = none → Entered v x → ∀ parent, x.parent? = some parent → Seat v s effect t parent
+  /-- It takes no wait, and rewrites none but a condition's. -/
+  kept : ∀ (key : ItemKey) i, s.openItems[key]? = some i → ∃ now, t.openItems[key]? = some now ∧ (now = i ∨ i.kind.view.conditional.isSome = true)
+  woken : ∀ i, Of v i.id.ordinal → Wakened names program t effect i → i.kind.view.conditional.isSome = true
+  holds : ∀ (id : OccurrenceId) entry, t.slots.heldMap[id]? = some entry → Of v id.ordinal → ¬ Releases program t effect id
+
+/-- An item that did not stand so as the unit started waits for an occurrence of the unit, or the unit evaluated it. -/
+theorem Plain.opened {key : ItemKey} {i : OpenItem} (found : t.openItems[key]? = some i) (keyed : i.id = key) (new : s.openItems[key]? ≠ some i) :
+    Of v i.id.occurrence.ordinal ∨ ∃ before kind, Wakened names program s effect before ∧ kind.view.conditional.isSome = true ∧ i = { before with kind } := by
+  classical
+  have fresh : ∀ {key' : ItemKey} {other : OpenItem}, s.openItems[key']? = some other → other ≠ i := fun there same => by
+    have := formed.distinct.items _ _ there
+    subst same
+    exact new (by rw [← keyed, this]; exact there)
+  have wrote := told (.itemsWhere fun other => decide (other = i)) fun agree => by
+    have := congrArg (·[key]?) agree
+    simp only [Std.ExtTreeMap.getElem?_filter, found] at this
+    cases there : s.openItems[key]? with
+    | none => rw [there] at this; simp at this
+    | some other => rw [there] at this; simp [Option.filter, fresh there] at this
+  generalize is : Cell.itemsWhere (fun other => decide (other = i)) = c at wrote
+  cases wrote with
+  | own owned => subst is; cases owned
+  | opened mine _ _ _ there =>
+    cases is; cases of_decide_eq_true there
+    exact .inl (mine.resolve_right fun acting => plain.unacted formed untabled acting.stands acting.acts)
+  | stood own _ there => cases is; cases of_decide_eq_true there; exact .inl own
+  | closed ended there => cases is; exact absurd (of_decide_eq_true there) (fresh ended.stands)
+  | rescanned wakes conditional there => cases is; exact .inr ⟨_, _, wakes, conditional, (of_decide_eq_true there).symm⟩
+  | removed reaches => exact absurd reaches plain.unreached
+  | acted _ acted => subst is; cases acted
+  | taken _ scan _ => subst is; exact absurd trivial scan
+  | closing _ closed => subst is; cases closed
+  | counting _ counted => subst is; cases counted
+  | solely _ _ at_ => obtain ⟨_, at_⟩ := at_; subst is; cases at_
+  | marked _ _ _ at_ => subst is; cases at_
+  | unhosted _ at_ => subst is; cases at_
+  | gone _ at_ => subst is; cases at_
+  | ended _ _ _ _ final => subst is; cases final
+  | _ => cases is
+
+/-- What stood where the unit started has the key it had. -/
+theorem Plain.named {id : OccurrenceId} {o : Occurrence} (stood : s.occurrenceMap[id]? = some o) : key t o = key s o := by
+  have named := plain.same formed untabled told (c := .instanceId) (fun h => h) (fun _ _ h => by cases h) (fun _ h => by cases h)
+  have stands := scopeMap_of_ids formed.distinct (formed.owned.occurrenceScopes o (mem_occurrenceList.mpr ⟨_, stood⟩))
+  simp only [key]
+  rw [instanceOf_seen (s := s) (fun c chain => ?_) (named.resolve_right fun own => by cases own)]
+  cases chain with
+  | scope above =>
+    refine (plain.same formed untabled told (c := .scope _) (fun h => h) (fun _ _ h => by cases h) (fun _ h => by cases h)).resolve_right fun own => ?_
+    cases own with | scope own => exact above_untabled formed untabled stands above own
+
+/-- **All of `Made` but `Seated` follows from what the unit told.** -/
+theorem Plain.made (formed' : WellFormed program t) (runless : s.slots.compensation.runMap = ∅ ∧ ∀ x, s.slots.compensation.holders.getD x ∅ = ∅)
+    (seated : Seated names program v s effect t) : Made names program v s effect t := by
+  have scope : ∀ x entry, t.scopeMap[x]? = some entry → s.scopeMap[x]? = some entry ∨ Entered v x := fun x entry found => by
+    rcases plain.same formed untabled told (c := .scope x) (fun h => h) (fun _ _ h => by cases h) (fun _ h => by cases h) with same | own
+    · exact .inl ((Eq.symm same).trans found)
+    · cases own with | scope own => exact .inr ⟨_, _, _, rfl, own⟩
+  have waits : ∀ (key : ItemKey) i, t.openItems[key]? = some i → Of v key.ordinal → Of v key.occurrence.ordinal := fun key i found own => by
+    obtain rfl := formed'.distinct.items _ _ found
+    rcases plain.opened formed untabled told found rfl (fun there => item_old formed untabled there own) with own | ⟨before, kind, wakes, _, rfl⟩
+    · exact own
+    · exact absurd own (item_old formed untabled wakes.stands)
+  have housed : ∀ (id : OccurrenceId) o, t.occurrenceMap[id]? = some o → o.id = id ∧ id.scope = o.scope := fun id o found => by
+    have ids := formed'.distinct.occurrencesKeyed _ _ found
+    exact ⟨ids, ids ▸ formed'.owned.occurrenceKeys o (mem_occurrenceList.mpr ⟨_, found⟩)⟩
+  have owner : ∀ (x : ScopeOccurrenceId) entry id, t.scopeMap[x]? = some entry → Entered v x → entry.occurrence = some id → Of v id.ordinal :=
+    fun x entry id found entered owned => by
+      have now : x ∈ t.owners.getD id ∅ := (formed'.owners.members id x).mpr (by simp [ownerIn, found, owned])
+      refine (plain.same formed untabled told (c := .owners id) (fun h => h) (fun _ _ h => by cases h) (fun _ h => by cases h)).elim (fun same => ?_)
+        fun own => by cases own with | owners own => exact own
+      rw [Std.ExtTreeMap.getD_eq_getD_getElem?, show t.owners[id]? = s.owners[id]? from same, ← Std.ExtTreeMap.getD_eq_getD_getElem?] at now
+      have there := (formed.owners.members id x).mp now
+      unfold ownerIn at there
+      cases here : s.scopeMap[x]? with
+      | none => rw [here] at there; cases there
+      | some _ => exact absurd entered (unentered formed untabled (Std.ExtTreeMap.mem_iff_isSome_getElem?.mpr (by rw [here]; rfl)))
+  have hosted : ∀ (x : ScopeOccurrenceId) entry id o, t.scopeMap[x]? = some entry → Entered v x → entry.occurrence = some id → t.occurrenceMap[id]? = some o → Seat v s effect t o.scope :=
+    fun x entry id o found entered owned there => (housed _ _ there).2 ▸ seated.record id o there (owner x entry id found entered owned)
+  refine { item := fun key i found => ?_, kept := fun key i found => (seated.kept key i found).imp fun _ => And.left, keyed := fun id o found => ?_, tends := fun key i found own => ⟨waits key i found own, ?_, ?_⟩,
+           nested := fun x stands entered parent up => ?_, seats := fun place places stands => ?_, hosted, owner, woken := seated.woken, holds := seated.holds, runless := ⟨?_, runless.2⟩ }
+  · have keyed := formed'.distinct.items _ _ found
+    refine ⟨keyed, ?_⟩
+    by_cases own : Of v key.ordinal
+    · exact .inl own
+    · refine .inr ?_
+      cases here : s.openItems[key]? with
+      | none =>
+        rcases plain.wrote formed untabled (told (.item key) fun same => by rw [show t.openItems[key]? = s.openItems[key]? from same, here] at found; cases found) (fun h => h) with mine | ⟨_, _, no⟩ | ⟨before, wakes, at_⟩
+        · cases mine with | item mine => exact absurd mine own
+        · cases no
+        · cases at_; rw [wakes.stands] at here; cases here
+      | some before =>
+        obtain ⟨now, there, kept⟩ := seated.kept key before here
+        rw [found] at there; cases there
+        refine ⟨before, rfl, ?_⟩
+        rcases kept with rfl | conditional
+        · exact .inl rfl
+        · by_cases new : s.openItems[key]? = some i
+          · rw [here] at new; cases new; exact .inl rfl
+          · rcases plain.opened formed untabled told found keyed new with mine | ⟨old, kind, wakes, reads, rfl⟩
+            · rw [keyed, ← formed.distinct.items _ _ here] at mine
+              exact absurd mine (waited_untabled formed untabled here)
+            · have there := wakes.stands
+              rw [show old.id = key from keyed, here] at there; cases there
+              exact .inr ⟨conditional, reads, rfl⟩
+  · by_cases own : Of v id.ordinal
+    · refine .inl ⟨own, ?_⟩
+      have now := (formed'.refs (key t o) id).mpr ⟨o, found, rfl⟩
+      refine (plain.same formed untabled told (c := .ref (key t o)) (fun h => h) (fun _ _ h => by cases h) (fun _ h => by cases h)).elim (fun same => ?_)
+        fun own => by cases own with | ref own => exact own
+      obtain ⟨_, there, _⟩ := (formed.refs (key t o) id).mp ((Eq.symm same).trans now)
+      exact absurd own (record_untabled formed untabled there)
+    · have here : s.occurrenceMap[id]? = some o := by
+        rcases plain.same formed untabled told (c := .record id) (fun h => h) (fun _ _ h => by cases h) (fun _ h => by cases h) with same | mine
+        · exact (Eq.symm same).trans found
+        · cases mine with | record mine => exact absurd mine own
+      exact .inr ⟨o, here, plain.named formed untabled told here⟩
+  · cases hangs : i.attachedTo with
+    | none => exact waits key i found own
+    | some host =>
+      have now : key ∈ t.attached.getD host ∅ := (formed'.attached.members host key).mpr (by simp [namedIn, found, hangs])
+      refine (plain.same formed untabled told (c := .attached host) (fun h => h) (fun _ _ h => by cases h) (fun _ h => by cases h)).elim (fun same => ?_)
+        fun own => by cases own with | attached own => exact own
+      rw [Std.ExtTreeMap.getD_eq_getD_getElem?, show t.attached[host]? = s.attached[host]? from same, ← Std.ExtTreeMap.getD_eq_getD_getElem?] at now
+      have there := (formed.attached.members host key).mp now
+      unfold namedIn at there
+      cases here : s.openItems[key]? with
+      | none => rw [here] at there; cases there
+      | some _ => exact absurd own (item_old formed untabled here)
+  · obtain rfl := formed'.distinct.items _ _ found
+    obtain ⟨_, there⟩ := waits_at formed' found
+    exact seated.record _ _ there (waits _ i found own)
+  · obtain ⟨entry, found⟩ := Option.isSome_iff_exists.mp (Std.ExtTreeMap.mem_iff_isSome_getElem?.mp stands)
+    cases owned : entry.occurrence with
+    | none => exact seated.inner x entry found owned entered parent up
+    | some id =>
+      have member : entry ∈ t.scopes := by rw [scopes_eq]; exact mem_scopeList.mpr ⟨_, found⟩
+      obtain ⟨o, inside, same, _⟩ := formed'.owned.scopeOwners _ member _ owned
+      obtain ⟨_, there⟩ := mem_occurrenceList.mp inside
+      have below := formed'.ownedBelow _ member o inside (by rw [owned, same])
+      have ids := formed'.distinct.occurrencesKeyed _ _ there
+      have at_ : parent = o.scope := by
+        have xs := formed'.distinct.scopesKeyed _ _ found
+        rw [ScopeOccurrence.parent_eq, xs, up] at below; exact Option.some.inj below
+      exact at_ ▸ hosted x entry id o found entered owned (by rw [← same, ids]; exact there)
+  · obtain ⟨entry, found⟩ := Option.isSome_iff_exists.mp (Std.ExtTreeMap.mem_iff_isSome_getElem?.mp stands)
+    rcases scope _ _ found with here | entered
+    · exact .inr ⟨place, places, Std.ExtTreeMap.mem_iff_isSome_getElem?.mpr (by rw [here]; rfl), rfl⟩
+    · exact .inl ⟨entered, stands⟩
+  · refine Std.ExtTreeMap.ext_getElem? fun key => ?_
+    rw [← runless.1]
+    exact (plain.same formed untabled told (c := .run key) (fun h => h) (fun _ _ h => by cases h) (fun _ h => by cases h)).resolve_right fun own => by cases own
+
 end K5bPlain
 
 #print axioms K5bPlain.Began.owes
 #print axioms K5bPlain.Made.next
+
+#print axioms K5bPlain.Plain.made
