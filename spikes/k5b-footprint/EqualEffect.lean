@@ -400,6 +400,13 @@ theorem body_untabled {program : Program} {s : State} (formed : WellFormed progr
   rw [untabled index] at issued
   cases issued
 
+theorem parked_untabled {program : Program} {s : State} (formed : WellFormed program s) {v : UnitKey} (untabled : Untabled v s) {id : OccurrenceId} {flow : FlowId}
+    (found : s.slots.parkedMap[id]? = some flow) : ¬ Of v id.ordinal := by
+  rintro ⟨index, same⟩
+  have issued := (formed.settled.parked ⟨id, flow⟩ (by rw [parked_eq]; exact mem_parkedList.mpr found)).1.2.2.2 v index same
+  rw [untabled index] at issued
+  cases issued
+
 /-- A scope occurrence an instance runs in was issued. -/
 theorem seat_issued {program : Program} {s : State} (formed : WellFormed program s) {id : OccurrenceId} {record : MultiInstanceRecord} {x : ScopeOccurrenceId} {index : Nat}
     (found : s.slots.multiInstanceMap[id]? = some record) (seated : (record.asRun id).activeIndex x = some index) : ScopeIssued s x := by
@@ -461,6 +468,9 @@ theorem clears_unowned {program : Program} {s : State} (formed : WellFormed prog
       have tabled := (formed.covered.held _ _ found).2.2.2.2.2 v index same
       rw [untabled index] at tabled
       cases tabled
+  | parked _ found =>
+    cases owned with
+    | parked own => exact parked_untabled formed untabled found own
   | endRaised _ found => cases owned with | endRaised own => exact record_untabled formed untabled found own
   | retained _ found => cases owned with | retained own => exact retained_untabled formed untabled found own
   | body _ found => cases owned with | body own => exact body_untabled formed untabled found own

@@ -148,6 +148,8 @@ inductive Owns (unit : UnitKey) : Cell → Prop where
   | record {id} : Of unit id.ordinal → Owns unit (.record id)
   | itemOrdinal {id} : Of unit id.ordinal → Owns unit (.itemOrdinal id)
   | held {id} : Of unit id.ordinal → Owns unit (.held id)
+  /-- Its own occurrence's arrival, parked at a join. -/
+  | parked {id} : Of unit id.ordinal → Owns unit (.parked id)
   /-- Whether its own occurrence's end listeners raised, which its record's removal erases (`State.withoutRecord`). -/
   | endRaised {id} : Of unit id.ordinal → Owns unit (.endRaised id)
   | owners {id} : Of unit id.ordinal → Owns unit (.owners id)
