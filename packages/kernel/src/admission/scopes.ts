@@ -44,14 +44,15 @@ export function implicitChild(program: Program, header: Header): boolean {
 
 /**
  * A Scope without a none start Event begins its Activities without incoming flow; a Gateway or Event without one would
- * also begin (§13.3.4), which the kernel has no token for.
+ * also begin (§13.3.4), which the kernel has no token for. One with neither a start Event nor a child to begin, as an
+ * empty one, has no entry the clause defines, and `behaveSubProcess` begins none (`scope-without-start-event`).
  */
 function implicitStart(program: Program, header: Header): string | null {
   const children = programChildren(program, header.id);
   if (children.some((child) => elementStart(child) !== null)) return null;
-  const tokenless = children.some((child) =>
-    elementBeginsImplicitly(child) && elementActivity(child) === null && elementScope(child) === null);
-  return tokenless ? "scope.implicitStart" : null;
+  const begun = children.filter(elementBeginsImplicitly);
+  const tokenless = begun.some((child) => elementActivity(child) === null && elementScope(child) === null);
+  return begun.length === 0 || tokenless ? "scope.implicitStart" : null;
 }
 
 /** The Transaction a Scope is, `null` for any other Scope. */
