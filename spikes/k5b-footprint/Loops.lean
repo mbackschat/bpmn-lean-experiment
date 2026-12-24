@@ -65,13 +65,20 @@ theorem body_told {effect : Effect} {id : OccurrenceId} {x : ScopeOccurrenceId} 
     · exact .own .running
     · exact .leaving ends idle (.body within)
 
-/-- **The second half of Q3 for `completeBody`**, run by the idle check of the body's scope occurrence. The account owes nothing: it only
-queues the body's completion. -/
-theorem completeBody_held (header : Header) (envelope : Envelope) (loop : MultiInstance) (occurrence : Occurrence) :
+/-- The effect of an idle check that ends a loop: it goes on with the loop's occurrence and places its work there. -/
+def idlingEffect (id : OccurrenceId) (element : ElementId) : Effect :=
+  { K5bQueues.placing (· = ⟨id.scope, element⟩) with acts := (· = id) }
+
+/-- **The second half of Q3 for `completeBody`**, run by the idle check of the body's scope occurrence. It only queues the body's completion,
+so every account covers it. -/
+theorem completeBody_held (header : Header) (envelope : Envelope) (loop : MultiInstance) (occurrence : Occurrence) (element : ElementId) (idle : ByIdle v)
+    (stands : ∃ record, s.occurrenceMap[occurrence.id]? = some record) {x : ScopeOccurrenceId} (owned : ∃ entry, s.scopeMap[x]? = some entry ∧ entry.occurrence = some occurrence.id)
+    (within : ∀ run : MultiInstanceRecord, s.slots.multiInstanceMap[occurrence.id]? = some run → run.scope = x) :
     Runs Any (lift (Registry.hooks.completeBody ctx header envelope loop occurrence)) (bodyCells occurrence.id) s ∧
-      ∀ effect x, ByIdle v → Ending s effect occurrence.id x → (∀ run : MultiInstanceRecord, s.slots.multiInstanceMap[occurrence.id]? = some run → run.scope = x) →
-        Told (conditionReads ctx) ctx.program v s effect (bodyCells occurrence.id) :=
-  ⟨completeBody_runs header envelope loop occurrence, fun _ _ idle ends within => body_told idle ends within⟩
+      Told (conditionReads ctx) ctx.program v s (idlingEffect occurrence.id element) (bodyCells occurrence.id) ∧
+      ∀ bounded (unit : WorkUnit), Kernel.Proofs.Concurrency.Bridge.Sound ctx.program bounded (unit.account ctx.program) (idlingEffect occurrence.id element) :=
+  ⟨completeBody_runs header envelope loop occurrence, body_told idle ⟨rfl, stands, ⟨_, rfl, rfl⟩, owned⟩ within, fun _ _ =>
+    ⟨fun _ no => no.elim, fun _ no => no.elim, fun _ no => no.elim, fun _ no => no.elim, fun _ no => no.elim, fun _ no => no.elim⟩⟩
 
 /-! ## A body is entered -/
 

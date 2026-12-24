@@ -624,7 +624,7 @@ theorem counting_counts (vacant : Vacant x s) (signals : BySignal v) (runs : ∃
   signals := signals
   counting := by
     obtain ⟨entry, found, bare, _⟩ := vacant.entry
-    exact ⟨rfl, rfl, ⟨_, rfl, rfl⟩, ⟨entry, found, bare⟩, runs, fun item stands above => absurd (atOrBelow_suffix.mpr above) (vacant.items _ _ stands)⟩
+    exact ⟨rfl, rfl, ⟨_, rfl, rfl⟩, ⟨entry, found, bare⟩, runs, fun key item found above => absurd (atOrBelow_suffix.mpr above) (vacant.items _ _ found)⟩
 
 /-- What a completed instance's condition reads. -/
 abbrev Condition (ctx : Ctx) (owner : Element) (x : ScopeOccurrenceId) : Cell → Prop := EvalAt x (beginReads ctx.program owner)

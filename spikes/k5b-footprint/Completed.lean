@@ -433,7 +433,7 @@ theorem completed_held (wired : K5bAccuracy.Wired ctx) {occurrence : Occurrence}
     (stands : occurrence.scope ∈ s.scopeMap) :
     Runs (Retaining ctx occurrence s) (lift (Registry.hooks.completed ctx occurrence)) (retainCells occurrence s) s ∧
       (∀ effect, effect.places ⟨occurrence.scope, occurrence.element⟩ → s.slots.compensation.holders.getD occurrence.scope ∅ = ∅ → BySignal v →
-        (Mine ctx.program v s effect occurrence.id ∨ (∃ item held, Takes (conditionReads ctx) ctx.program s effect item held ∧ item.id.occurrence = occurrence.id) ∨
+        (Unhosts (conditionReads ctx) ctx.program s effect occurrence.id ∨ (∃ item held, Takes (conditionReads ctx) ctx.program s effect item held ∧ item.id.occurrence = occurrence.id) ∨
           ∃ x, Owning s occurrence.id x) →
         (∀ x, Owning s occurrence.id x → Closing (conditionReads ctx) ctx.program s effect occurrence.id x) →
         (isInstance occurrence s = true → Solely v s effect occurrence.scope) → Told (conditionReads ctx) ctx.program v s effect (retainCells occurrence s)) ∧
@@ -464,8 +464,8 @@ theorem completed_held (wired : K5bAccuracy.Wired ctx) {occurrence : Occurrence}
     | running => exact .own .running
     | completionBase => exact .completionBase
     | owners =>
-      rcases root with mine | ⟨item, held, takes, same⟩ | ⟨x, owns⟩
-      · exact mine.read .owners
+      rcases root with ends | ⟨item, held, takes, same⟩ | ⟨x, owns⟩
+      · exact .unhosting ends .owners
       · exact .held takes (same ▸ .owners)
       · exact .closing (closes _ owns) signals .owners
     | closed owns closed => exact .closing (closes _ owns) signals closed
