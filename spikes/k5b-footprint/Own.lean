@@ -73,15 +73,21 @@ theorem own_back (blind : Blind W) (onward : Onward s t) :
 /-- The items `sel` picks are evaluated in the order it gives them. -/
 def evaluated (ctx : Ctx) (sel : State → List OpenItem) (u : State) : Except Failure (State × List OpenItem) := chain ctx [] (paired ctx (sel u)) u
 
-theorem evaluated_runs (declared : Declared ctx) (blind : Blind W) {Holds : State → Prop} {sel : State → List OpenItem} (onward : Onward s t)
-    (seen : ∀ t', Holds t' → (∀ c, Owns v c → c.Agree t t') → sel t' = sel t)
-    (woken : ∀ item ∈ sel t, (itemCondition? ctx item).isSome = true → Woken W t item) : Runs Holds (evaluated ctx sel) (ownCells ctx v W s) t := by
+theorem evaluated_over {F : Kernel.Proofs.Concurrency.Equal.Footprint} (covers : ∀ c, F.writes c → ¬ c.Scan → F.reads c) (reads : ∀ c, OfferReads ctx W False s c → F.reads c)
+    (writes : ∀ c, OfferWrites W s c → F.writes c) (declared : Declared ctx) (blind : Blind W) {Holds : State → Prop} {sel : State → List OpenItem} (onward : Onward s t)
+    (seen : ∀ t', Holds t' → (∀ c, F.reads c → c.Agree t t') → sel t' = sel t)
+    (woken : ∀ item ∈ sel t, (itemCondition? ctx item).isSome = true → Woken W t item) : Runs Holds (evaluated ctx sel) F t := by
   have inner := chain_runs (W := W) (scans := False) (s := t) declared (paired ctx (sel t)) [] t
     (fun pair inside => ⟨woken _ (mem_paired inside).1 (by rw [(mem_paired inside).2]; rfl), (mem_paired inside).2⟩) (.refl t)
-  refine Runs.widen (F := ⟨fun c => Owns v c ∨ (offerCells ctx W False t).reads c, (offerCells ctx W False t).writes⟩)
+  refine Runs.widen (F := ⟨fun c => F.reads c ∨ (offerCells ctx W False t).reads c, (offerCells ctx W False t).writes⟩)
     ⟨LocalAt.select (sel := sel) (g := fun items => chain ctx [] (paired ctx items)) (inner.located.weaken fun _ _ => trivial) seen,
       FailsAt.select (sel := sel) (g := fun items => chain ctx [] (paired ctx items)) (inner.fails.weaken fun _ _ => trivial) seen⟩
-    (own_back blind onward).1 (own_back (ctx := ctx) (v := v) blind onward).2 own_covers
+    (fun c read => read.elim id fun read => reads c ((cells_back blind onward).1 c read)) (fun c written => writes c ((cells_back (ctx := ctx) (scans := False) blind onward).2 c written)) covers
+
+theorem evaluated_runs (declared : Declared ctx) (blind : Blind W) {Holds : State → Prop} {sel : State → List OpenItem} (onward : Onward s t)
+    (seen : ∀ t', Holds t' → (∀ c, Owns v c → c.Agree t t') → sel t' = sel t)
+    (woken : ∀ item ∈ sel t, (itemCondition? ctx item).isSome = true → Woken W t item) : Runs Holds (evaluated ctx sel) (ownCells ctx v W s) t :=
+  evaluated_over own_covers (fun _ => .inr) (fun _ => id) declared blind onward (fun t' held agree => seen t' held fun c own => agree c (.inl own)) woken
 
 theorem evaluated_kept {sel : State → List OpenItem} (formed : WellFormed ctx.program s)
     (woken : ∀ item ∈ sel s, (itemCondition? ctx item).isSome = true → Woken W s item) {fired : List OpenItem} (ran : evaluated ctx sel s = .ok (t, fired)) :
@@ -104,16 +110,25 @@ theorem own_wide {α : Type} {Holds : State → Prop} {f : State → Except Fail
 def settled (ctx : Ctx) (sel : State → List OpenItem) : State → Except Failure (State × List OpenItem) :=
   andThen (evaluated ctx sel) fun fired => andThen (contested ctx [] fired) fun r => finish none [] r
 
+theorem settled_over {F : Kernel.Proofs.Concurrency.Equal.Footprint} (covers : ∀ c, F.writes c → ¬ c.Scan → F.reads c) (reads : ∀ c, OfferReads ctx W False s c → F.reads c)
+    (writes : ∀ c, OfferWrites W s c → F.writes c) (declared : Declared ctx) (blind : Blind W) {Holds : State → Prop} (implies : ∀ u, Holds u → WellFormed ctx.program u)
+    {sel : State → List OpenItem} (selected : ∀ u, Holds u → ∀ item ∈ sel u, (itemCondition? ctx item).isSome = true → Woken W u item)
+    (onward : Onward s t) (at_ : Holds t) (seen : ∀ t', Holds t' → (∀ c, F.reads c → c.Agree t t') → sel t' = sel t) :
+    Runs Holds (settled ctx sel) F t := by
+  have wide : ∀ {α : Type} {Holds : State → Prop} {f : State → Except Failure (State × α)} {t : State}, Runs Holds f (offerCells ctx W False s) t → Runs Holds f F t :=
+    fun runs => runs.widen reads writes covers
+  refine Runs.next (Then := WellFormed ctx.program) covers (evaluated_over covers reads writes declared blind onward seen (selected t at_)) at_ (fun u fired ran => ?_)
+    fun s' u fired at' _ ran => (evaluated_kept (implies _ at') (selected _ at') ran).1
+  obtain ⟨formed, stepped, woken⟩ := evaluated_kept (implies t at_) (selected t at_) ran
+  exact Runs.next (Then := fun _ => True) covers
+    (wide (contested_runs (fun a inside => (List.mem_append.mp inside).elim (fun none_ => by cases none_) fun there => (woken a there).back blind onward) (onward.trans stepped) formed)) formed
+    (fun w r _ => wide finish_runs) fun _ _ _ _ _ _ => trivial
+
 theorem settled_runs (declared : Declared ctx) (blind : Blind W) {Holds : State → Prop} (implies : ∀ u, Holds u → WellFormed ctx.program u) {sel : State → List OpenItem}
     (selected : ∀ u, Holds u → ∀ item ∈ sel u, (itemCondition? ctx item).isSome = true → Woken W u item)
     (onward : Onward s t) (at_ : Holds t) (seen : ∀ t', Holds t' → (∀ c, Owns v c → c.Agree t t') → sel t' = sel t) :
-    Runs Holds (settled ctx sel) (ownCells ctx v W s) t := by
-  refine Runs.next (Then := WellFormed ctx.program) own_covers (evaluated_runs declared blind onward seen (selected t at_)) at_ (fun u fired ran => ?_)
-    fun s' u fired at' _ ran => (evaluated_kept (implies _ at') (selected _ at') ran).1
-  obtain ⟨formed, stepped, woken⟩ := evaluated_kept (implies t at_) (selected t at_) ran
-  exact Runs.next (Then := fun _ => True) own_covers
-    (own_wide (contested_runs (fun a inside => (List.mem_append.mp inside).elim (fun none_ => by cases none_) fun there => (woken a there).back blind onward) (onward.trans stepped) formed)) formed
-    (fun w r _ => own_wide finish_runs) fun _ _ _ _ _ _ => trivial
+    Runs Holds (settled ctx sel) (ownCells ctx v W s) t :=
+  settled_over own_covers (fun _ => .inr) (fun _ => id) declared blind implies selected onward at_ fun t' held agree => seen t' held fun c own => agree c (.inl own)
 
 theorem settled_kept (blind : Blind W) {sel : State → List OpenItem} (formed : WellFormed ctx.program t)
     (selected : ∀ item ∈ sel t, (itemCondition? ctx item).isSome = true → Woken W t item) (onward : Onward s t) {u : State} {firings : List OpenItem}

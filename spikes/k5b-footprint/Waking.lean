@@ -73,10 +73,11 @@ theorem home_lies {program : Program} (formed : WellFormed program s) {item : Op
       exact ⟨parent, _, by rw [← same, keyed]; exact stored, owned.2.1⟩
     · exact .inl rest
 
-/-- **An offer's cells are told** by any effect that writes the batch's names and wakes every woken item. -/
-theorem offer_told (formed : WellFormed ctx.program s) {unit : UnitKey} {effect : Effect} (writes : ∀ name ∈ names, ∃ scope, effect.writes (scope, name))
-    (wakened : ∀ item, Woken (wakes ctx names) s item → Wakened (conditionReads ctx) ctx.program s effect item) :
-    Told (conditionReads ctx) ctx.program unit s effect (offerCells ctx (wakes ctx names) True s) where
+/-- **Evaluating the items `W` is told** by any effect that wakes each of them, and where it scans for them, writes a name the condition of each reads. -/
+theorem evaluation_told {W : OpenItem → Bool} {scans : Prop} (formed : WellFormed ctx.program s) {unit : UnitKey} {effect : Effect}
+    (meets : scans → ∀ item, W item = true → item.kind.view.job = none ∧ ∃ name scope, conditionReads ctx item.element name ∧ effect.writes (scope, name))
+    (wakened : ∀ item, Woken W s item → Wakened (conditionReads ctx) ctx.program s effect item) :
+    Told (conditionReads ctx) ctx.program unit s effect (offerCells ctx W scans s) where
   writes c written := by
     cases written with
     | running => exact .own .running
@@ -87,11 +88,7 @@ theorem offer_told (formed : WellFormed ctx.program s) {unit : UnitKey} {effect 
     | running => exact .own .running
     | clock => exact .clock
     | instanceId => exact .instanceId
-    | scan =>
-      refine .wakened (fun item awake => ?_) fun key item found awake => wakened _ ⟨by rw [formed.distinct.items _ _ found]; exact found, awake⟩
-      obtain ⟨name, inside, named⟩ := Woken.meets awake
-      obtain ⟨scope, written⟩ := writes name inside
-      exact ⟨unjobbed (wakes_iff.mp awake).1, name, scope, named, written⟩
+    | scan scans => exact .wakened (meets scans) fun key item found awake => wakened _ ⟨by rw [formed.distinct.items _ _ found]; exact found, awake⟩
     | entry woken => exact .woken (wakened _ woken) .item
     | home woken home =>
       cases home with
@@ -123,6 +120,15 @@ theorem offer_told (formed : WellFormed ctx.program s) {unit : UnitKey} {effect 
       rw [named, scope] at here
       refine .woken (wakened _ woken) (.scope (scopeMap_of_ids formed.distinct (formed.owned.itemScopes _ member)) ?_ (.inl (at_ ▸ above)))
       rw [← here, at_]; exact above
+
+/-- **An offer's cells are told** by any effect that writes the batch's names and wakes every woken item. -/
+theorem offer_told (formed : WellFormed ctx.program s) {unit : UnitKey} {effect : Effect} (writes : ∀ name ∈ names, ∃ scope, effect.writes (scope, name))
+    (wakened : ∀ item, Woken (wakes ctx names) s item → Wakened (conditionReads ctx) ctx.program s effect item) :
+    Told (conditionReads ctx) ctx.program unit s effect (offerCells ctx (wakes ctx names) True s) := by
+  refine evaluation_told formed (fun _ item awake => ?_) wakened
+  obtain ⟨name, inside, named⟩ := Woken.meets awake
+  obtain ⟨scope, written⟩ := writes name inside
+  exact ⟨unjobbed (wakes_iff.mp awake).1, name, scope, named, written⟩
 
 /-! ## The visit that resumes a woken item -/
 
@@ -279,7 +285,7 @@ theorem waking_wakes (wired : Wired ctx) (formed : WellFormed ctx.program s) {wr
     · exact ⟨true, item, name, visit, subscription, trigger, id, true, woken, inside, condition, holds, catching, subscribed, conditional, anchors id used, ⟨fun _ => takes, fun _ => rfl⟩, rfl⟩
     · exact ⟨false, item, name, visit, subscription, trigger, id, false, woken, inside, condition, holds, catching, subscribed, conditional, anchors id used, ⟨nofun, fun holds => absurd holds takes⟩, rfl⟩
   · obtain ⟨write, among, rfl⟩ := List.mem_map.mp inside
-    exact ⟨_, write.scope, ⟨trigger, condition, holds⟩, write, among, rfl⟩
+    exact .inl ⟨_, write.scope, ⟨trigger, condition, holds⟩, write, among, rfl⟩
 
 /-- One of the unit's visits writes `name` in its run. Each name of a batch may have a visit of its own. -/
 def Charged (program : Program) (unit : WorkUnit) (name : String) : Prop :=

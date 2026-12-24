@@ -377,7 +377,7 @@ theorem evaluateBegun_held (wired : Wired ctx) [Std.TransCmp ctx.issuerOrder] {w
         obtain ⟨write, among, rfl⟩ := List.mem_map.mp inside
         exact ⟨write.scope, write, among, rfl⟩) fun _ woken => by
           obtain ⟨one, two, three, four⟩ := waking_wakes wired at_.formed woken
-          exact ⟨one, two, fun name reads scope => .inr (three name reads scope), four⟩
+          exact ⟨one, two, fun name reads scope => .inr (three name reads scope), four.imp id fun first => first.sole.elim⟩
     have own : Told (conditionReads ctx) ctx.program v s (evaluatingEffect ctx owner host.id ⟨host.scope, host.element⟩ writes s) (ownCells ctx v (awaited ctx host boundaries opened) s) :=
       own_told (place := ⟨host.scope, host.element⟩) ⟨fun _ => id, fun _ => .inl, rfl⟩ mine stands fun item woken => by
         obtain ⟨hangs, condition⟩ := Bool.and_eq_true_iff.mp woken.2

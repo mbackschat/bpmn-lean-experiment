@@ -148,7 +148,7 @@ theorem asked_held (wired : Wired ctx) {writes : List WriteEvent} (formed : Well
         exact ⟨write.scope, write, among, rfl⟩) fun _ woken => by
           have base := waking_wakes wired formed woken
           obtain ⟨one, two, three, four⟩ := base
-          exact ⟨one, two, three, four⟩
+          exact ⟨one, two, three, four.imp id fun first => first.sole.elim⟩
     refine ⟨fun c written => offer.writes c written, fun c read => ?_⟩
     rcases read with offered | ⟨y, among, rfl⟩
     · exact offer.reads c offered

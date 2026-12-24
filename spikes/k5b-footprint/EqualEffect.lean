@@ -100,14 +100,21 @@ structure Takes (names : ElementId → String → Prop) (program : Program) (s :
   /-- What hangs on that occurrence ends with it. -/
   attended : ∀ (key : ItemKey) other, s.openItems[key]? = some other → other.attachedTo = some item.id.occurrence → Spends names program effect other
 
-/-- The unit's writes wake the open `item`: they write a name its condition reads (`names`, by the element whose condition it
+/-- The unit evaluates the open `item` for the first time: it works alone in the called instance whose start it begins, where an earlier
+unit, its Call's, opened the item, which no use names (`UsedAt`). -/
+structure First (program : Program) (effect : Effect) (item : OpenItem) : Prop where
+  sole : effect.sole item.id.occurrence.scope
+  placed : ∃ place, effect.places place ∧ place.scope = item.id.occurrence.scope
+  unnamed : ∀ id, ¬ UsedAt program item id
+
+/-- The unit's writes wake the open `item`, or it evaluates it first (`First`): the writes write a name its condition reads (`names`, by the element whose condition it
 is), so the unit evaluates the whole condition and uses the item, where it hangs on an element, in a way names order. An effect
 says of a name the condition reads that it is read at every scope: admission compares names alone. -/
 structure Wakened (names : ElementId → String → Prop) (program : Program) (s : State) (effect : Effect) (item : OpenItem) : Prop where
   stands : s.openItems[item.id]? = some item
   hangs : ∀ id, UsedAt program item id → ∃ takes, effect.uses { thing := .subscriptions id, takes, named := true }
   reads : ∀ name, names item.element name → ∀ scope, effect.reads (scope, name)
-  written : ∃ name scope, names item.element name ∧ effect.writes (scope, name)
+  written : (∃ name scope, names item.element name ∧ effect.writes (scope, name)) ∨ First program effect item
 
 /-- The effect reads the names of every condition it ends within `base`, at every scope: a removal ends the subscriptions
 within it (`Laws.Flow.Lifetime.removes`). -/
@@ -589,9 +596,22 @@ theorem Spends.unwoken {names : ElementId → String → Prop} {program : Progra
   | resumes hangs fired _ =>
     obtain ⟨t, used⟩ := wakes.hangs _ hangs
     exact handling _ used (.inr fired)
-  | ends _ _ _ minds =>
-    obtain ⟨name, scope, named, writes⟩ := wakes.written
-    exact footprint _ ⟨writes, minds name named scope⟩
+  | ends hangs _ _ minds =>
+    rcases wakes.written with ⟨name, scope, named, writes⟩ | first
+    · exact footprint _ ⟨writes, minds name named scope⟩
+    · exact first.unnamed _ hangs
+
+/-- **No two units evaluate one item**: one would write what the other's evaluation reads, or both would work alone in one called instance. -/
+theorem Wakened.apart {names : ElementId → String → Prop} {program : Program} {s : State} {own other : Effect} {item item' : OpenItem} (wakes : Wakened names program s own item)
+    (wakes' : Wakened names program s other item') (ids : item.id = item'.id) (footprint : ∀ cell, ¬ (own.writes cell ∧ other.reads cell))
+    (footprint' : ∀ cell, ¬ (other.writes cell ∧ own.reads cell)) (solo : ∀ x (place : Place), own.sole x → other.places place → ¬ Above place.scope x) : False := by
+  obtain rfl := Option.some.inj (wakes.stands.symm.trans (ids ▸ wakes'.stands))
+  rcases wakes.written with ⟨name, scope, named, writes⟩ | first
+  · exact footprint _ ⟨writes, wakes'.reads name named scope⟩
+  · rcases wakes'.written with ⟨name, scope, named, writes⟩ | first'
+    · exact footprint' _ ⟨writes, wakes.reads name named scope⟩
+    · obtain ⟨place, places, same⟩ := first'.placed
+      exact solo _ _ first.sole places (same ▸ List.suffix_refl _)
 
 /-- Two units that take what holds one cell take one thing, which the law refuses. -/
 theorem held_apart {names : ElementId → String → Prop} {program : Program} {s : State} (formed : WellFormed program s) {own other : Effect}
@@ -866,12 +886,14 @@ theorem held_around {program : Program} {s : State} {names : ElementId → Strin
       rw [named, Option.getD_some] at at_
       exact takes.attended _ _ wakes.stands (by rw [named, at_])
 
-/-- **A removal around a woken item reads what the waking writes.** -/
+/-- **No removal lies around a woken item**: it would read what the waking writes, or reach the place of the unit that evaluates it first. -/
 theorem ends_woken {names : ElementId → String → Prop} {program : Program} {s : State} {remover waker : Effect} {base : ScopeOccurrenceId} {item : OpenItem}
-    (ends : Ends names s remover base) (wakes : Wakened names program s waker item) (above : Above item.id.occurrence.scope base) :
-    ∃ cell, waker.writes cell ∧ remover.reads cell := by
-  obtain ⟨name, scope, named, writes⟩ := wakes.written
-  exact ⟨_, writes, ends _ _ wakes.stands above name named scope⟩
+    (ends : Ends names s remover base) (wakes : Wakened names program s waker item) (above : Above item.id.occurrence.scope base)
+    (footprint : ∀ cell, ¬ (waker.writes cell ∧ remover.reads cell)) (clear : ∀ {place : Place}, waker.places place → ¬ Above place.scope base) : False := by
+  rcases wakes.written with ⟨name, scope, named, writes⟩ | first
+  · exact footprint _ ⟨writes, ends _ _ wakes.stands above name named scope⟩
+  · obtain ⟨place, places, same⟩ := first.placed
+    exact clear places (same ▸ above)
 
 /-! ## The occurrence a queue entry names -/
 
@@ -1592,7 +1614,7 @@ theorem wrote_unread {program : Program} {s : State} (formed : WellFormed progra
     | removing reaches ends _ _ _ clears =>
       have beside := besideU ⟨_, reaches⟩
       rcases beside.named _ _ (.inr writes) with ⟨place, places, lies⟩ | ⟨item, wakes, around⟩
-      case inr => obtain ⟨_, both⟩ := ends_woken ends wakes (clears_around formed wakes.stands clears around); exact footprint _ both
+      case inr => exact ends_woken ends wakes (clears_around formed wakes.stands clears around) footprint (beside_clear beside withdraws' reaches)
       cases clears with
       | binding _ inside _ => exact beside_clear beside withdraws' reaches places (lies.elim (fun above => (above_of_below inside).trans above) (parent_above inside))
     | named _ _ _ _ named => exact named_unbound named
@@ -1747,30 +1769,27 @@ theorem wrote_unread {program : Program} {s : State} (formed : WellFormed progra
     | placed places _ placed => exact beside_clear beside withdraws reaches places (clears_unplaced formed clears placed)
     | binding _ _ _ _ =>
       rcases beside.named _ _ (.inl reads) with ⟨place, places, lies⟩ | ⟨item, wakes, around⟩
-      case inr => obtain ⟨_, both⟩ := ends_woken ends wakes (clears_around formed wakes.stands clears around); exact footprint' _ both
+      case inr => exact ends_woken ends wakes (clears_around formed wakes.stands clears around) footprint' (beside_clear beside withdraws reaches)
       cases clears with
       | binding _ inside _ => exact beside_clear beside withdraws reaches places (lies.elim (fun above => (above_of_below inside).trans above) (parent_above inside))
     | rewritten _ _ _ _ =>
       rcases beside.named _ _ (.inl reads) with ⟨place, places, lies⟩ | ⟨item, wakes, around⟩
-      case inr => obtain ⟨_, both⟩ := ends_woken ends wakes (clears_around formed wakes.stands clears around); exact footprint' _ both
+      case inr => exact ends_woken ends wakes (clears_around formed wakes.stands clears around) footprint' (beside_clear beside withdraws reaches)
       cases clears with
       | binding _ inside _ => exact beside_clear beside withdraws reaches places (lies.elim (fun above => (above_of_below inside).trans above) (parent_above inside))
     | wakened _ each =>
       cases clears with
       | itemsWhere within found hit =>
-        obtain ⟨_, both⟩ := ends_woken ends (each _ _ found hit) (by rw [formed.distinct.items _ _ found]; exact above_of within)
-        exact footprint' _ both
+        exact ends_woken ends (each _ _ found hit) (by rw [formed.distinct.items _ _ found]; exact above_of within) footprint' (beside_clear beside withdraws reaches)
     | woken wakes around =>
-      obtain ⟨_, both⟩ := ends_woken ends wakes (clears_around formed wakes.stands clears around)
-      exact footprint' _ both
+      exact ends_woken ends wakes (clears_around formed wakes.stands clears around) footprint' (beside_clear beside withdraws reaches)
     | instanceId => cases clears
     | scanned =>
       cases clears with
       | itemsWhere within found hit =>
         rcases beside.seen _ _ _ reads found hit with ⟨place, places, same⟩ | wakes
         case inr =>
-          obtain ⟨_, both⟩ := ends_woken ends wakes (by rw [formed.distinct.items _ _ found]; exact above_of within)
-          exact footprint' _ both
+          exact ends_woken ends wakes (by rw [formed.distinct.items _ _ found]; exact above_of within) footprint' (beside_clear beside withdraws reaches)
         exact beside_clear beside withdraws reaches places (same ▸ above_of within)
     | held takes held =>
       obtain ⟨place, places, same⟩ := takes.placed
@@ -1851,12 +1870,9 @@ theorem wrote_unread {program : Program} {s : State} (formed : WellFormed progra
     | held takes held =>
       exact (held_around takes wakes held .item).unwoken handling' footprint wakes
     | woken wakes' around =>
-      obtain ⟨name, scope, named, writes⟩ := wakes.written
-      have ids := around_item around
-      exact footprint _ ⟨writes, wakes'.reads name (Option.some.inj (wakes.stands.symm.trans (ids ▸ wakes'.stands)) ▸ named) scope⟩
-    | removing _ ends _ _ _ clears =>
-      obtain ⟨_, both⟩ := ends_woken ends wakes (clears_around (names := names) formed wakes.stands clears .item)
-      exact footprint _ both
+      exact wakes.apart wakes' (around_item around) footprint footprint' solo
+    | removing reaches ends _ _ _ clears =>
+      exact ends_woken ends wakes (clears_around (names := names) formed wakes.stands clears .item) footprint (beside_clear (besideU ⟨_, reaches⟩) withdraws' reaches)
     | named _ _ _ _ named => exact named_unitem named
     | marked _ _ _ at_ => cases at_
     | ended _ _ _ _ is => cases is
@@ -2038,7 +2054,7 @@ theorem wrote_unwritten {program : Program} {s : State} (formed : WellFormed pro
     | removed reaches ends _ _ clears =>
       have beside := besideU ⟨_, reaches⟩
       rcases beside.named _ _ (.inr writes) with ⟨place, places, lies⟩ | ⟨item, wakes, around⟩
-      case inr => obtain ⟨_, both⟩ := ends_woken ends wakes (clears_around formed wakes.stands clears around); exact footprintR _ both
+      case inr => exact ends_woken ends wakes (clears_around formed wakes.stands clears around) footprintR (beside_clear beside withdraws' reaches)
       cases clears with
       | binding _ inside _ => exact beside_clear beside withdraws' reaches places (lies.elim (fun above => (above_of_below inside).trans above) (parent_above inside))
     | marked _ _ _ _ at_ => cases at_
@@ -2088,7 +2104,7 @@ theorem wrote_unwritten {program : Program} {s : State} (formed : WellFormed pro
       exact same ▸ beside_clear beside withdraws reaches places
     | binding _ _ _ writes =>
       rcases beside.named _ _ (.inr writes) with ⟨place, places, lies⟩ | ⟨item, wakes, around⟩
-      case inr => obtain ⟨_, both⟩ := ends_woken ends wakes (clears_around formed wakes.stands clears around); exact footprint' _ both
+      case inr => exact ends_woken ends wakes (clears_around formed wakes.stands clears around) footprint' (beside_clear beside withdraws reaches)
       cases clears with
       | binding _ inside _ => exact beside_clear beside withdraws reaches places (lies.elim (fun above => (above_of_below inside).trans above) (parent_above inside))
     | opened | stood | closed | rescanned | holding => exact keyed trivial
@@ -2097,8 +2113,7 @@ theorem wrote_unwritten {program : Program} {s : State} (formed : WellFormed pro
       exact beside_clear beside withdraws reaches places (same ▸ clears_held formed takes clears held)
     | recorded wakes at_ =>
       subst at_
-      obtain ⟨_, both⟩ := ends_woken ends wakes (clears_around (names := names) formed wakes.stands clears .item)
-      exact footprint' _ both
+      exact ends_woken ends wakes (clears_around (names := names) formed wakes.stands clears .item) footprint' (beside_clear beside withdraws reaches)
     | removed reaches' _ _ _ clears' =>
       exact clears_apart formed (called ⟨_, reaches⟩ ⟨_, reaches'⟩) (removals_apart (besideU ⟨_, reaches'⟩) beside withdraws withdraws' reaches reaches') shared idled reported keyed clears clears'
     | marked reaches' _ _ _ at_ =>
@@ -2150,11 +2165,9 @@ theorem wrote_unwritten {program : Program} {s : State} (formed : WellFormed pro
     | taken takes _ held =>
       exact (held_around takes wakes held .item).unwoken handling' footprintR wakes
     | removed reaches ends _ _ clears =>
-      obtain ⟨_, both⟩ := ends_woken ends wakes (clears_around (names := names) formed wakes.stands clears .item)
-      exact footprintR _ both
+      exact ends_woken ends wakes (clears_around (names := names) formed wakes.stands clears .item) footprintR (beside_clear (besideU ⟨_, reaches⟩) withdraws' reaches)
     | recorded wakes' ids =>
-      obtain ⟨name, scope, named, writes⟩ := wakes'.written
-      exact footprint' _ ⟨writes, wakes.reads name (Option.some.inj (wakes'.stands.symm.trans (ids ▸ wakes.stands)) ▸ named) scope⟩
+      exact wakes.apart wakes' ids footprintR footprint' solo
     | marked _ _ _ _ at_ => cases at_
     | ended _ _ _ _ is => cases is
   | acted acting acted =>
