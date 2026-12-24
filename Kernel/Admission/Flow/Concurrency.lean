@@ -182,11 +182,16 @@ def concurrentBranches (reading : Reading) (program : Program) (flow : Flow) : O
     else branchesAgainst reading program walk (branch flow.id)
       (((leaving program flow.source).filter (· != flow.id)).map branch)
 
-/-- The walk of a resumption's or catcher's path, stopping where it waits and passing every join, beside a unit from
-`other`. -/
-def pathOf (reading : Reading) (program : Program) (visit : Visit) (other : Option Element) (join : Option ElementId := none) :
-    Closure :=
-  checkedWalk reading program (stoppingAt join (sharedBy program (anchorOf program visit) other)) [visit]
+/-- The walk of a catcher's or an arming's path, stopping where it waits and passing every join, beside a unit from `other`
+in the same occurrence of what encloses both. -/
+def pathOf (reading : Reading) (program : Program) (visit : Visit) (other : Option Element) : Closure :=
+  checkedWalk reading program (stoppingAt none (sharedBy program (anchorOf program visit) other)) [visit]
+
+/-- The walk of a resumption's path beside a unit from `other`, whichever occurrences the two run in: it ascends into the
+completion of every Scope and Call but those surely holding both (`jointly`). -/
+def pathBeside (reading : Reading) (program : Program) (visit : Visit) (other : Option Element)
+    (join : Option ElementId := none) : Closure :=
+  checkedWalk reading program (stoppingAt join (jointly reading program (anchorOf program visit) other)) [visit]
 
 /-- A resumption against itself, when its subscription may be open twice at once (`holders`, `againstHolders`), along a
 path that ascends into the completion of every Scope and Call but those that hold both occurrences (`sharedBy`,
@@ -198,8 +203,7 @@ so only a catch and a host that runs no loop wait twice there. A release resumes
 held occurrences of one element may stand together too (`heldAgain`). -/
 def againstItself (reading : Reading) (program : Program) (visit : Visit) (taken : List ElementId) : Option String :=
   let anchor := anchorOf program visit
-  let shared := (sharedBy program anchor anchor).filter (!openTwice reading program ·)
-  let wake := startedBy taken (checkedWalk reading program (stoppingAt none shared) [visit])
+  let wake := startedBy taken (pathBeside reading program visit anchor)
   let together := (!(visit matches .enters _) && anchor.any (arrivesTwice program · true)) ||
     match visit with
     | .released element => heldAgain reading program element
@@ -212,7 +216,7 @@ paths stop at the join closing a block that holds them apart (`joinBetween`, #16
 def pairConflict (reading : Reading) (program : Program) (left right : Visit) (taken : List ElementId) :
     Option String :=
   let join := joinBetween program left right
-  let path (visit other : Visit) : Closure := startedBy taken (pathOf reading program visit (anchorOf program other) join)
+  let path (visit other : Visit) : Closure := startedBy taken (pathBeside reading program visit (anchorOf program other) join)
   conflict reading program (path left right) (path right left)
 
 /-- What a token leaving `element` runs next in its closure, through every join: its flows and, ascending, the
@@ -254,7 +258,7 @@ def signalFanOut (reading : Reading) (program : Program) (element : Element) : O
             some "flow.concurrentInterference"
           else pairConflict reading program visit other taken) <|> pairs rest
     (wakes.filter (!preempts reading program · element)).findSome? (fun visit =>
-        conflict reading program own (startedBy taken (pathOf reading program visit (some element)))) <|>
+        conflict reading program own (startedBy taken (pathBeside reading program visit (some element)))) <|>
       pairs wakes <|> wakes.findSome? (againstItself reading program · taken)
 
 /-- Under `BranchSchedule.orderInvariant`, an Escalation thrower's continuation may not conflict with what a catcher
@@ -446,7 +450,7 @@ def writeFanOut (reading : Reading) (program : Program) (element : Element) : Op
     ((writeWakes program written).filter fun visit => match visit with
       | .released held => !(closedAt reading program element visit || holdsWriter reading program element held)
       | _ => true).map
-      fun visit => (visit, pathOf reading program visit (some element))
+      fun visit => (visit, pathBeside reading program visit (some element))
   let written := (contribution reading program element).footprint.writes
   let inside : List Visit := if ((element.scope?).bind fun (_, payload) => payload.kind.start?).isSome then
       (begunInside program element).map Visit.enters
@@ -561,26 +565,34 @@ def joinHolders (reading : Reading) (program : Program) (element : Element) : Li
   (around.filter fun holder =>
     ((holder.envelope?).bind (·.multiInstance)).isSome || !solitary reading program holder).map (·.header.id)
 
-/-- Whether a quiescent closure may offer `element` beside an Inclusive join: another Inclusive join, or a Parallel join,
-which under `orderInvariant` fires only when offered (`Kernel.Feature.Flow.parksOnly`). -/
-def offeredBeside (element : Element) : Bool :=
-  inclusiveJoin element || element.gateway?.any fun (_, payload) =>
+/-- Whether `element` is a Parallel join, which under `orderInvariant` fires only when a quiescent closure offers it
+(`Kernel.Feature.Flow.parksOnly`). -/
+def parallelJoin (element : Element) : Bool :=
+  element.gateway?.any fun (_, payload) =>
     (routing payload).concurrent && (routing payload).conditional.isNone && payload.incoming.length ≥ 2
 
 /-- Under `BranchSchedule.orderInvariant`, the continuation of an Inclusive join one quiescent closure may offer again
-may not conflict with that of another join it may offer beside it (`offeredBeside`), nor two occurrences of one join
+may not conflict with that of another Inclusive or a Parallel join it may offer beside it, nor two occurrences of one join
 that two occurrences of its Scope or called process may park at once (`joinHolders`, `againstHolders`): the joins ready
 at one rest fire in one round (`Kernel.Step.readyJoins`, DC16), so the continuations of two joins Table 13.3 activates by
 one state are enabled together and run in an order no input states (issue #81; P1 census, G4). A Parallel join counts
 because the Inclusive join may become ready with no arrival of its own in the closure, when the unit that fills the
-Parallel join takes away the last position reaching its empty flows, and then no split holds the two apart. Two Parallel
-joins are not held here: each fires in the closure of its last arrival, whose fan-out pairs them. Any such pair counts,
-a conservative bound: whether both can be parked and ready at once is the run's. -/
+Parallel join takes away the last position reaching its empty flows, and then no split holds the two apart. Any such pair
+counts, a conservative bound: whether both can be parked and ready at once is the run's.
+
+Two Parallel joins are a pair where both may be held at once (`heldBeside`). The fan-out their last arrivals part at does
+not always pair them: two resumptions in distinct regions of a block stop at the join closing it (`joinBetween`, #163),
+and what one of them completes elsewhere, a second join a stray branch of the block or a Signal thrown on one reaches,
+fires in the same round as that join. -/
 def rejoinFanOut (reading : Reading) (program : Program) (element : Element) : Option String :=
-  if !inclusiveJoin element then none
+  if parallelJoin element then
+    (program.elements.filter fun other => parallelJoin other && other.header.id != element.header.id &&
+        heldBeside reading program element.header.id other).findSome?
+      fun other => pairConflict reading program (.completes element) (.completes other) []
+  else if !inclusiveJoin element then none
   else
     let own := continuation reading program element
-    ((program.elements.filter fun other => offeredBeside other && other.header.id != element.header.id).findSome?
+    ((program.elements.filter fun other => (inclusiveJoin other || parallelJoin other) && other.header.id != element.header.id).findSome?
         fun other => conflict reading program own (continuation reading program other)) <|>
       againstHolders reading program (joinHolders reading program element) (openTwice reading program)
         (pathOf reading program (.completes element) (some element))

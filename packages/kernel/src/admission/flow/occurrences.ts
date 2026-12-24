@@ -9,7 +9,6 @@
  */
 import {
   assertNever,
-  definitionRefEquals,
   elementActivity,
   elementBeginsImplicitly,
   elementEnvelope,
@@ -48,6 +47,7 @@ import {
   originsOf,
   removal,
   subjectsOf,
+  sameProcess,
   surelyRemoves,
   type Reading,
   type Visit,
@@ -219,13 +219,8 @@ export function closedAt(reading: Reading, program: Program, thrower: Element, v
   const held = visit.tag === VisitTag.Enters ? null : anchorOf(program, visit);
   if (held === null || !solitary(reading, program, held)) return false;
   const heldHeader = elementHeader(held);
-  const heldProcess = programProcessOf(program, heldHeader);
-  const sameLevel = (holder: Element): boolean => {
-    const header = elementHeader(holder);
-    const process = programProcessOf(program, header);
-    return header.parent === heldHeader.parent &&
-      (process === null || heldProcess === null ? process === heldProcess : definitionRefEquals(process.definition, heldProcess.definition));
-  };
+  const sameLevel = (holder: Element): boolean =>
+    elementHeader(holder).parent === heldHeader.parent && sameProcess(program, holder, held);
   return [thrower, ...ancestors(program, elementHeader(thrower).parent)].some((holder) =>
     sameLevel(holder) && elementHeader(holder).id !== heldHeader.id);
 }
@@ -249,15 +244,36 @@ export function firstWithdrawals(reading: Reading, program: Program, visit: Visi
 }
 
 /**
+ * Whether what `withdrawal` removes stands once: the host of an interrupting boundary but for its loop's instances, which
+ * go with it (`beginsTwice`), the Scope it empties (`runsTwice`), or the process level of its source (`levelOnce`).
+ */
+function regionOnce(reading: Reading, program: Program, withdrawal: Withdrawal, holder: Element): boolean {
+  if (withdrawal.root === null) return levelOnce(reading, program, holder);
+  return withdrawal.inclusive ? !beginsTwice(reading, program, holder) : !runsTwice(reading, program, program.elements.length + 1, holder);
+}
+
+/**
+ * Whether `withdrawal` removes every open occurrence of `element`, so that its removal excuses a conflict with whichever
+ * occurrence the other unit runs in: it surely removes the element (`surelyRemoves`), which itself stands once
+ * (`runsTwice`), or lies in the process of a region that does (`regionOnce`). A removal in one of two open copies of a
+ * Scope leaves the other copy's work, and the other instance of a process that two Calls call.
+ */
+function removesEvery(reading: Reading, program: Program, withdrawal: Withdrawal, element: Element): boolean {
+  if (!surelyRemoves(program, withdrawal, elementHeader(element).id)) return false;
+  if (!runsTwice(reading, program, program.elements.length + 1, element)) return true;
+  const holder = programElement(program, withdrawal.root ?? withdrawal.source);
+  return holder !== null && sameProcess(program, holder, element) && regionOnce(reading, program, withdrawal, holder);
+}
+
+/**
  * Whether a resumption's first visit removes `element` together with the level its token goes on in, so the
  * continuation never moves beside the resumption: the removal reaches `element` and is not an interruption of `element`
  * itself, whose outflow lies outside it. What the completion queues by signal runs beside that removal, a signal too, so
  * it is never excluded (`queuedBeside`).
  */
 export function preempts(reading: Reading, program: Program, visit: Visit, element: Element): boolean {
-  const id = elementHeader(element).id;
   return firstWithdrawals(reading, program, visit).some((withdrawal) =>
-    withdrawal.root !== id && surelyRemoves(program, withdrawal, id));
+    withdrawal.root !== elementHeader(element).id && removesEvery(reading, program, withdrawal, element));
 }
 
 /**
@@ -329,6 +345,15 @@ function heldTwice(reading: Reading, program: Program, holder: Element): boolean
     programCaller(program, elementHeader(holder)), work).some((process) => callers(program, process).length >= 2);
 }
 
+/**
+ * The Scopes and Calls that surely hold the units at `left` and `right` in one occurrence, and so complete only after
+ * both: those enclosing both (`sharedBy`) that are not open twice at once (`openTwice`).
+ */
+export function jointly(reading: Reading, program: Program, left: Element | null, right: Element | null): ElementId[] {
+  const apart = openTwice(reading, program);
+  return sharedBy(program, left, right).filter((id) => !apart(id));
+}
+
 /** Whether the Scope or Call `id` may be open twice at once (`heldTwice`). */
 export const openTwice = (reading: Reading, program: Program) => (id: ElementId): boolean => {
   const holder = programElement(program, id);
@@ -350,13 +375,14 @@ export function withdrawsHostBoundary(reading: Reading, program: Program, first:
 }
 
 /**
- * Whether `second` fires nothing after `first`, whose first visit removes its anchor or withdraws its boundary
- * (`withdrawsHostBoundary`).
+ * Whether `second` fires nothing after `first`, in whichever occurrence each runs: the first visit of `first` removes its
+ * every anchor (`removesEvery`), or withdraws its boundary (`withdrawsHostBoundary`) from a host that stands once.
  */
 function prevents(reading: Reading, program: Program, first: Visit, second: Visit): boolean {
   const anchor = anchorOf(program, second);
-  return (anchor !== null && firstWithdrawals(reading, program, first).some((withdrawal) =>
-    surelyRemoves(program, withdrawal, elementHeader(anchor).id))) || withdrawsHostBoundary(reading, program, first, second);
+  if (anchor === null) return false;
+  return firstWithdrawals(reading, program, first).some((withdrawal) => removesEvery(reading, program, withdrawal, anchor)) ||
+    (withdrawsHostBoundary(reading, program, first, second) && !runsTwice(reading, program, program.elements.length + 1, anchor));
 }
 
 /**
@@ -374,7 +400,8 @@ function excludes(reading: Reading, program: Program, first: Visit, second: Visi
 
 /**
  * Whether two Conditional resumptions are one contest, of which one path alone goes on: one excludes the other
- * (`excludes`), or both are arms of one Event-Based Gateway.
+ * (`excludes`), or both are arms of one Event-Based Gateway that stands once (`runsTwice`), since each of two waiting
+ * occurrences takes an arm of its own.
  */
 export function contested(reading: Reading, program: Program, left: Visit, right: Visit): boolean {
   const rightAnchors = anchors(program, right);
@@ -382,7 +409,8 @@ export function contested(reading: Reading, program: Program, left: Visit, right
     anchors(program, left).some((id) => {
     const gateway = rightAnchors.includes(id) ? programElement(program, id) : null;
     const payload = gateway === null ? null : elementGateway(gateway);
-    return payload !== null && routing(payload[1]).waits;
+    return gateway !== null && payload !== null && routing(payload[1]).waits &&
+      !runsTwice(reading, program, program.elements.length + 1, gateway);
   });
 }
 

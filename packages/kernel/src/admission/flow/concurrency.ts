@@ -96,6 +96,7 @@ import {
   heldBeside,
   holders,
   holdsWriter,
+  jointly,
   openTwice,
   pendingApart,
   preempts,
@@ -333,17 +334,22 @@ function againstHolders(reading: Reading, program: Program, held: readonly Eleme
  */
 function againstItself(reading: Reading, program: Program, visit: Visit, taken: ReadonlySet<ElementId>): string | null {
   const anchor = anchorOf(program, visit);
-  const apart = openTwice(reading, program);
-  const shared = sharedBy(program, anchor, anchor).filter((id) => !apart(id));
-  const wake = startedBy(taken, checkedWalk(reading, program, stoppingAt(null, shared), [visit]));
+  const wake = startedBy(taken, pathBeside(reading, program, visit, anchor));
   const together = (anchor !== null && visit.tag !== VisitTag.Enters && arrivesTwice(program, anchor, true)) ||
     (visit.tag === VisitTag.Released && heldAgain(reading, program, visit.element));
-  return (together ? conflict(reading, program, wake, wake) : null) ?? againstHolders(reading, program, holders(reading, program, visit), apart, wake);
+  return (together ? conflict(reading, program, wake, wake) : null) ?? againstHolders(reading, program, holders(reading, program, visit), openTwice(reading, program), wake);
 }
 
-/** The walk of a resumption's or catcher's path, stopping where it waits and passing every join, beside a unit from `other`. */
-const pathOf = (reading: Reading, program: Program, visit: Visit, other: Element | null, join: ElementId | null = null): Closure =>
-  checkedWalk(reading, program, stoppingAt(join, sharedBy(program, anchorOf(program, visit), other)), [visit]);
+/** The walk of a catcher's or an arming's path, stopping where it waits and passing every join, beside a unit from `other` in the same occurrence of what encloses both. */
+const pathOf = (reading: Reading, program: Program, visit: Visit, other: Element | null): Closure =>
+  checkedWalk(reading, program, stoppingAt(null, sharedBy(program, anchorOf(program, visit), other)), [visit]);
+
+/**
+ * The walk of a resumption's path beside a unit from `other`, whichever occurrences the two run in: it ascends into the
+ * completion of every Scope and Call but those surely holding both (`jointly`).
+ */
+const pathBeside = (reading: Reading, program: Program, visit: Visit, other: Element | null, join: ElementId | null = null): Closure =>
+  checkedWalk(reading, program, stoppingAt(join, jointly(reading, program, anchorOf(program, visit), other)), [visit]);
 
 /**
  * Two resumptions against each other, of the broadcast that took `taken` or of one write, which takes nothing: their paths
@@ -352,7 +358,7 @@ const pathOf = (reading: Reading, program: Program, visit: Visit, other: Element
 function pairConflict(reading: Reading, program: Program, left: Visit, right: Visit, taken: ReadonlySet<ElementId>): string | null {
   const join = joinBetween(program, left, right);
   const path = (visit: Visit, other: Visit): Closure =>
-    startedBy(taken, pathOf(reading, program, visit, anchorOf(program, other), join));
+    startedBy(taken, pathBeside(reading, program, visit, anchorOf(program, other), join));
   return conflict(reading, program, path(left, right), path(right, left));
 }
 
@@ -402,7 +408,7 @@ function signalFanOut(reading: Reading, program: Program, element: Element): str
     }
     return null;
   };
-  return firstOf(wakes.filter((visit) => !preempts(reading, program, visit, element)), (visit) => conflict(reading, program, own, startedBy(taken, pathOf(reading, program, visit, element)))) ??
+  return firstOf(wakes.filter((visit) => !preempts(reading, program, visit, element)), (visit) => conflict(reading, program, own, startedBy(taken, pathBeside(reading, program, visit, element)))) ??
     pairs(wakes) ?? firstOf(wakes, (visit) => againstItself(reading, program, visit, taken));
 }
 
@@ -577,7 +583,7 @@ function writeFanOut(reading: Reading, program: Program, element: Element): stri
   const resumed = (written: NameSet): Array<readonly [Visit, Closure]> =>
     writeWakes(program, written).filter((visit) => visit.tag !== VisitTag.Released ||
       !(closedAt(reading, program, element, visit) || holdsWriter(reading, program, element, visit.element)))
-      .map((visit) => [visit, pathOf(reading, program, visit, element)] as const);
+      .map((visit) => [visit, pathBeside(reading, program, visit, element)] as const);
   const written = contribution(reading, program, element).footprint.writes;
   const scope = elementScope(element);
   const inside = scope !== null && scopeKindStart(scope[1].kind) !== null ? begunInside(program, element).map(toEnter) : [];
@@ -719,12 +725,8 @@ function joinHolders(reading: Reading, program: Program, element: Element): Elem
     .map((holder) => elementHeader(holder).id);
 }
 
-/**
- * Whether a quiescent closure may offer `element` beside an Inclusive join: another Inclusive join, or a Parallel join,
- * which under `orderInvariant` fires only when offered (`parksOnly` in `feature/flow.ts`).
- */
-function offeredBeside(element: Element): boolean {
-  if (inclusiveJoin(element)) return true;
+/** Whether `element` is a Parallel join, which under `orderInvariant` fires only when a quiescent closure offers it (`parksOnly` in `feature/flow.ts`). */
+function parallelJoin(element: Element): boolean {
   const gateway = elementGateway(element);
   if (gateway === null) return false;
   const routed = routing(gateway[1]);
@@ -733,20 +735,29 @@ function offeredBeside(element: Element): boolean {
 
 /**
  * Under `BranchSchedule.OrderInvariant`, the continuation of an Inclusive join one quiescent closure may offer again may
- * not conflict with that of another join it may offer beside it (`offeredBeside`), nor two occurrences of one join that
+ * not conflict with that of another Inclusive or a Parallel join it may offer beside it, nor two occurrences of one join that
  * two occurrences of its Scope or called process may park at once (`joinHolders`, `againstHolders`): the joins ready at
  * one rest fire in one round (`readyJoins` in `step/offer.ts`, DC16), so the continuations of two joins Table 13.3
  * activates by one state are enabled together and run in an order no input states (issue #81; P1 census, G4). A
  * Parallel join counts because the Inclusive join may become ready with no arrival of its own in the closure, when the
  * unit that fills the Parallel join takes away the last position reaching its empty flows, and then no split holds the
- * two apart. Two Parallel joins are not held here: each fires in the closure of its last arrival, whose fan-out pairs
- * them. Any such pair counts, a conservative bound: whether both can be parked and ready at once is the run's.
+ * two apart. Any such pair counts, a conservative bound: whether both can be parked and ready at once is the run's.
+ *
+ * Two Parallel joins are a pair where both may be held at once (`heldBeside`). The fan-out their last arrivals part at
+ * does not always pair them: two resumptions in distinct regions of a block stop at the join closing it (`joinBetween`,
+ * #163), and what one of them completes elsewhere, a second join a stray branch of the block or a Signal thrown on one
+ * reaches, fires in the same round as that join.
  */
 function rejoinFanOut(reading: Reading, program: Program, element: Element): string | null {
-  if (!inclusiveJoin(element)) return null;
   const id = elementHeader(element).id;
+  if (parallelJoin(element)) {
+    const beside = heldBeside(reading, program, id);
+    return firstOf(program.elements.filter((other) => parallelJoin(other) && elementHeader(other).id !== id && beside(other)),
+      (other) => pairConflict(reading, program, toComplete(element), toComplete(other), new Set()));
+  }
+  if (!inclusiveJoin(element)) return null;
   const own = continuation(reading, program, element);
-  return firstOf(program.elements.filter((other) => offeredBeside(other) && elementHeader(other).id !== id),
+  return firstOf(program.elements.filter((other) => (inclusiveJoin(other) || parallelJoin(other)) && elementHeader(other).id !== id),
     (other) => conflict(reading, program, own, continuation(reading, program, other))) ??
     againstHolders(reading, program, joinHolders(reading, program, element), openTwice(reading, program), pathOf(reading, program, toComplete(element), element));
 }

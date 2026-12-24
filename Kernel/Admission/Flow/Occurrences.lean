@@ -127,15 +127,6 @@ def withdrawsHostBoundary (reading : Reading) (program : Program) : Visit → Vi
         started.header.parent == some host.header.id && ((host.envelope?).bind (·.multiInstance)).isNone)
   | _, _ => false
 
-/-- Whether a resumption's first visit removes `element` together with the level its token goes on in, so the
-continuation never moves beside the resumption: the removal reaches `element` and is not an interruption of `element`
-itself, whose outflow lies outside it. What the completion queues by signal runs beside that removal, a signal too, so it
-is never excluded (`queuedBeside`). -/
-def preempts (reading : Reading) (program : Program) (visit : Visit) (element : Element) : Bool :=
-  (firstWithdrawals reading program visit).any fun withdrawal =>
-    withdrawal.root != some element.header.id &&
-      surelyRemoves program withdrawal element.header.id
-
 /-- Whether two tokens may arrive at `element` within one occurrence of its level, each beginning an occurrence while
 the other may still be open: two flows of one split lead to it, a boundary that does not interrupt, and so may fire
 beside its host and again, leads to it, a boundary leads to it along two flows, or two of the level's starts or
@@ -185,6 +176,11 @@ def heldTwice (reading : Reading) (program : Program) (holder : Element) : Bool 
 /-- Whether the Scope or Call `id` may be open twice at once (`heldTwice`). -/
 def openTwice (reading : Reading) (program : Program) (id : ElementId) : Bool :=
   (program.element? id).any (heldTwice reading program)
+
+/-- The Scopes and Calls that surely hold the units at `left` and `right` in one occurrence, and so complete only after
+both: those enclosing both (`sharedBy`) that are not open twice at once (`openTwice`). -/
+def jointly (reading : Reading) (program : Program) (left right : Option Element) : List ElementId :=
+  (sharedBy program left right).filter (!openTwice reading program ·)
 
 /-- Whether `element`'s level is open at most once at a time: its Scope, or the Call of its called process, never runs
 twice (`runsTwice`). -/
@@ -240,11 +236,47 @@ def heldAgain (reading : Reading) (program : Program) (element : Element) : Bool
   if handler reading element then !handlesOnce reading program element
   else ((element.scope?).bind fun (_, payload) => payload.kind.start?).isSome && !reading.interrupts element
 
-/-- Whether `second` fires nothing after `first`, whose first visit removes its anchor or withdraws its boundary
-(`withdrawsHostBoundary`). -/
+/-- Whether two occurrences of `element` may be open at once apart from one loop's instances: it `runsTwice` by more than
+its own parallel loop. -/
+def beginsTwice (reading : Reading) (program : Program) (element : Element) : Bool :=
+  handler reading element ||
+    (((element.scope?).bind fun (_, payload) => payload.kind.start?).isSome && !reading.interrupts element) ||
+    arrivesTwice program element || !levelOnce reading program element
+
+/-- Whether what `withdrawal` removes stands once: the host of an interrupting boundary but for its loop's instances, which
+go with it (`beginsTwice`), the Scope it empties (`runsTwice`), or the process level of its source (`levelOnce`). -/
+def regionOnce (reading : Reading) (program : Program) (withdrawal : Withdrawal) (holder : Element) : Bool :=
+  match withdrawal.root with
+  | none => levelOnce reading program holder
+  | some _ =>
+    if withdrawal.inclusive then !beginsTwice reading program holder
+    else !runsTwice reading program (program.elements.length + 1) holder
+
+/-- Whether `withdrawal` removes every open occurrence of `element`, so that its removal excuses a conflict with whichever
+occurrence the other unit runs in: it surely removes the element (`surelyRemoves`), which itself stands once
+(`runsTwice`), or lies in the process of a region that does (`regionOnce`). A removal in one of two open copies of a Scope
+leaves the other copy's work, and the other instance of a process that two Calls call. -/
+def removesEvery (reading : Reading) (program : Program) (withdrawal : Withdrawal) (element : Element) : Bool :=
+  surelyRemoves program withdrawal element.header.id &&
+    (!runsTwice reading program (program.elements.length + 1) element ||
+      (program.element? (withdrawal.root.getD withdrawal.source)).any fun holder =>
+        (program.processOf holder.header).map (·.definition) == (program.processOf element.header).map (·.definition) &&
+          regionOnce reading program withdrawal holder)
+
+/-- Whether a resumption's first visit removes `element` together with the level its token goes on in, so the
+continuation never moves beside the resumption: the removal reaches `element` and is not an interruption of `element`
+itself, whose outflow lies outside it. What the completion queues by signal runs beside that removal, a signal too, so it
+is never excluded (`queuedBeside`). -/
+def preempts (reading : Reading) (program : Program) (visit : Visit) (element : Element) : Bool :=
+  (firstWithdrawals reading program visit).any fun withdrawal =>
+    withdrawal.root != some element.header.id && removesEvery reading program withdrawal element
+
+/-- Whether `second` fires nothing after `first`, in whichever occurrence each runs: the first visit of `first` removes its
+every anchor (`removesEvery`), or withdraws its boundary (`withdrawsHostBoundary`) from a host that stands once. -/
 def prevents (reading : Reading) (program : Program) (first second : Visit) : Bool :=
-  ((firstWithdrawals reading program first).any fun withdrawal =>
-    (anchorOf program second).any (surelyRemoves program withdrawal ·.header.id)) || withdrawsHostBoundary reading program first second
+  (anchorOf program second).any fun anchor =>
+    (firstWithdrawals reading program first).any (removesEvery reading program · anchor) ||
+      (withdrawsHostBoundary reading program first second && !runsTwice reading program (program.elements.length + 1) anchor)
 
 /-- Whether the paths of two Conditional resumptions never both go on, whichever the input ranks first
 (`Kernel.Feature.Subscriptions.resolveContests`, CIB-LIM-0053): `first` prevents `second`, and where `second` came before
@@ -256,18 +288,13 @@ def excludes (reading : Reading) (program : Program) (first second : Visit) : Bo
     (prevents reading program second first || (anchorOf program second).any (preempts reading program first))
 
 /-- Whether two Conditional resumptions are one contest, of which one path alone goes on: one excludes the other
-(`excludes`), or both are arms of one Event-Based Gateway. -/
+(`excludes`), or both are arms of one Event-Based Gateway that stands once (`runsTwice`), since each of two waiting
+occurrences takes an arm of its own. -/
 def contested (reading : Reading) (program : Program) (left right : Visit) : Bool :=
   excludes reading program left right || excludes reading program right left ||
     (anchors program left).any fun id => (anchors program right).contains id &&
-      (program.element? id).any (·.gateway?.any fun (_, payload) => (routing payload).waits)
-
-/-- Whether two occurrences of `element` may be open at once apart from one loop's instances: it `runsTwice` by more than
-its own parallel loop. -/
-def beginsTwice (reading : Reading) (program : Program) (element : Element) : Bool :=
-  handler reading element ||
-    (((element.scope?).bind fun (_, payload) => payload.kind.start?).isSome && !reading.interrupts element) ||
-    arrivesTwice program element || !levelOnce reading program element
+      (program.element? id).any fun gateway => (gateway.gateway?.any fun (_, payload) => (routing payload).waits) &&
+        !runsTwice reading program (program.elements.length + 1) gateway
 
 /-- Whether at most one occurrence of `element` may be held at a time and, while it is, nothing in it or on it is open: it
 does not begin twice (`beginsTwice`), and it holds no looping instance apart from its body, whose own boundaries are

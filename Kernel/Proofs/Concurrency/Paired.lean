@@ -280,7 +280,7 @@ def escalationFan (program : Program) (thrower : Element) (member : thrower ∈ 
 /-- A Conditional resumption's path against another of one write or arming, below the Scopes and Calls the two share and no
 further than the join closing the block that parts them. -/
 def rivalArm (program : Program) (cross : Visit → Visit → Option ElementId) (visit other : Visit) : Account :=
-  (pathOf program visit (Around program other) (cross visit other)).account program
+  (pathBeside program visit (Around program other) (cross visit other)).account program
 
 open Classical in
 /-- A Conditional resumption's path against another of one write, a second occurrence of itself included (`twinArm`). -/
@@ -529,35 +529,48 @@ def armFan (program : Program) (element : Element) (cross : Visit → Visit → 
 /-! ## rejoined -/
 
 /-- A continuation one round of joins fires, numbered by its parked occurrence: an Inclusive join's, one past the first
-needing a holder telling the occurrences apart (`JoinHolder`), or that of the Parallel join `beside` fired with them. One
-Parallel join per fan-out instance: two Parallel joins are no `rejoined` pair, since each fires in the closure of its last
-arrival, whose fan-out pairs them. -/
-def rejoinTags (program : Program) (beside : Option ElementId) : Tag → Prop
+needing a holder telling the occurrences apart (`JoinHolder`), or a Parallel join's. A second occurrence of one Parallel join is
+no tag: the resumptions that fill the two pass the join against themselves (`Laws.Flow.itselfPath`). -/
+def rejoinTags (program : Program) : Tag → Prop
   | .resumed (.completes join) occurrence => join ∈ program.elements ∧
       ((InclusiveJoin join ∧ (occurrence = 0 ∨ ∃ holder, JoinHolder program join holder)) ∨
-        (ParallelJoin join ∧ beside = some join.header.id ∧ occurrence = 0))
+        (ParallelJoin join ∧ occurrence = 0))
   | _ => False
 
 open Classical in
-noncomputable def rejoinArms (program : Program) : Tag → Tag → Account
+noncomputable def rejoinArms (program : Program) (cross : Visit → Visit → Option ElementId) : Tag → Tag → Account
   | .resumed (.completes join) _, .resumed (.completes other) _ =>
     if join = other then joinAgain program join
+    else if ParallelJoin join ∧ ParallelJoin other then rivalArm program cross (.completes join) (.completes other)
     else (continuationOf program join).account program
   | _, _ => Account.none
 
-/-- Two distinct joins sharing one identifier, which admission's unique identifiers exclude. -/
-def rejoinOrdered : Tag → Tag → Prop
-  | .resumed (.completes join) _, .resumed (.completes other) _ => join ≠ other ∧ join.header.id = other.header.id
+/-- Two distinct joins sharing one identifier, which admission's unique identifiers exclude, or two Parallel joins of which
+neither may be held beside the other (`HeldBeside`), which no round fires together. -/
+def rejoinOrdered (program : Program) : Tag → Tag → Prop
+  | .resumed (.completes join) _, .resumed (.completes other) _ => join ≠ other ∧ (join.header.id = other.header.id ∨
+      (ParallelJoin join ∧ ParallelJoin other ∧ ¬ HeldBeside program join.header.id other ∧
+        ¬ HeldBeside program other.header.id join))
   | _, _ => False
 
-/-- **The round's pairing lemma**: the continuations of two Inclusive joins one round fires, of an
-Inclusive join and the Parallel join `beside`, and two occurrences of one Inclusive join two holder occurrences park,
+/-- An Inclusive join is no Parallel one. -/
+theorem inclusive_not_parallel {join : Element} (inclusive : InclusiveJoin join) : ¬ ParallelJoin join := by
+  rintro ⟨_, _, gateway, ⟨parallel, _⟩⟩
+  obtain ⟨_, _, _, ⟨_, gateway', kind, _⟩⟩ := inclusive
+  rw [gateway] at gateway'
+  cases gateway'
+  rw [parallel] at kind
+  cases kind
+
+/-- **The round's pairing lemma**: the continuations of two joins one round fires, an Inclusive join and any other or two
+Parallel joins that may be held beside each other, and two occurrences of one Inclusive join two holder occurrences park,
 are `Concurrent .rejoined` pairs. -/
-noncomputable def rejoinFan (program : Program) (beside : Option ElementId) : FanOut program where
+noncomputable def rejoinFan (program : Program) (cross : Visit → Visit → Option ElementId) (crossing : Crossing program cross) :
+    FanOut program where
   mechanism := .rejoined
-  tags := rejoinTags program beside
-  arm := rejoinArms program
-  ordered := rejoinOrdered
+  tags := rejoinTags program
+  arm := rejoinArms program cross
+  ordered := rejoinOrdered program
   pairs s t distinct ts tt os _ := by
     match s, t, ts, tt, os with
     | .resumed (.completes join) n, .resumed (.completes other) m, ⟨own, kind⟩, ⟨other', kind'⟩, os =>
@@ -569,24 +582,33 @@ noncomputable def rejoinFan (program : Program) (beside : Option ElementId) : Fa
         simp only [↓reduceIte]
         -- One of the two is an Inclusive occurrence past the first, whose tag needs the holder telling them apart.
         obtain ⟨inclusive, holder, held⟩ : InclusiveJoin join ∧ ∃ holder, JoinHolder program join holder := by
-          rcases kind with ⟨inclusive, rfl | held⟩ | ⟨_, _, rfl⟩
-          · rcases kind' with ⟨_, rfl | held⟩ | ⟨_, _, rfl⟩
+          rcases kind with ⟨inclusive, rfl | held⟩ | ⟨parallel, rfl⟩
+          · rcases kind' with ⟨_, rfl | held⟩ | ⟨parallel, _⟩
             · exact absurd rfl apart
             · exact ⟨inclusive, held⟩
-            · exact absurd rfl apart
+            · exact absurd parallel (inclusive_not_parallel inclusive)
           · exact ⟨inclusive, held⟩
-          · rcases kind' with ⟨inclusive, rfl | held⟩ | ⟨_, _, rfl⟩
-            · exact absurd rfl apart
-            · exact ⟨inclusive, held⟩
+          · rcases kind' with ⟨inclusive, _⟩ | ⟨_, rfl⟩
+            · exact absurd parallel (inclusive_not_parallel inclusive)
             · exact absurd rfl apart
         exact .rejoinedItself own inclusive held
       · simp only [same, Ne.symm same, ↓reduceIte]
-        have ids : join.header.id ≠ other.header.id := fun h => os ⟨same, h⟩
-        rcases kind with ⟨inclusive, _⟩ | ⟨parallel, near, _⟩
-        · exact .inl (.rejoined own other' inclusive (kind'.imp And.left And.left) ids)
-        · rcases kind' with ⟨inclusive', _⟩ | ⟨_, near', _⟩
-          · exact .inr (.rejoined other' own inclusive' (.inr parallel) (Ne.symm ids))
-          · exact absurd (Option.some.inj (near.symm.trans near')) ids
+        have ids : join.header.id ≠ other.header.id := fun h => os ⟨same, .inl h⟩
+        rcases kind with ⟨inclusive, _⟩ | ⟨parallel, _⟩
+        · simp only [inclusive_not_parallel inclusive, false_and, and_false, ↓reduceIte]
+          exact .inl (.rejoined own other' inclusive (kind'.imp And.left And.left) ids)
+        · rcases kind' with ⟨inclusive', _⟩ | ⟨parallel', _⟩
+          · simp only [inclusive_not_parallel inclusive', false_and, and_false, ↓reduceIte]
+            exact .inr (.rejoined other' own inclusive' (.inr parallel) (Ne.symm ids))
+          · simp only [parallel, parallel', and_self, ↓reduceIte, rivalArm]
+            rw [crossing.comm (.completes other) (.completes join)]
+            by_cases beside : HeldBeside program join.header.id other
+            · exact .inl (.rejoinedBeside own other' parallel parallel' ids beside (crossing.parted _ _))
+            · have beside' : HeldBeside program other.header.id join := Classical.byContradiction fun no =>
+                os ⟨same, .inr ⟨parallel, parallel', beside, no⟩⟩
+              refine .inr ?_
+              rw [crossing.comm (.completes join) (.completes other)]
+              exact .rejoinedBeside other' own parallel' parallel (Ne.symm ids) beside' (crossing.parted _ _)
     | .resumed (.enters _) _, _, ts, _, _ | .resumed (.fires _) _, _, ts, _, _ | .resumed (.passes _) _, _, ts, _, _
     | .resumed (.released _) _, _, ts, _, _
     | .flow _, _, ts, _, _ | .child _, _, ts, _, _ | .index _, _, ts, _, _ | .continuation, _, ts, _, _ => exact ts.elim
@@ -778,14 +800,16 @@ birth, valid from the derived lineages, and a unit that runs none, which runs on
 
 For a round, `rests` parts the items the firings of its joins queued: those of one join as its outflow's fan-out does, and
 those of two joins at two siblings whose accounts cover them, per join kind, carrying no lineage across commits:
-- two Parallel joins through the lineages of their arrivals parked in the closure: a commit holds no ready Parallel join,
-  since a round fires it once nothing else is enabled (`fire`, `Complete`), and only a park fills one, so each holds an
-  arrival parked in the closure, which the rule's births may give every arrival of its slot, parked arrivals lying outside
-  `Active`. An arrival of a closed block left parked once its join fired (#163) is paired here too;
-- a pair holding an Inclusive join through the fan-out of the round's joins (`Ghost.rejoinFan`), since the state that
-  activates an Inclusive join need hold no arrival of it: two Inclusive joins through `rejoined`, the identifiers distinct
-  by admission, one join in two scope occurrences through `rejoinedItself`, and an Inclusive join and the Parallel join
-  beside it through `rejoined`'s Parallel half.
+- two occurrences of one Parallel join through the lineages of their arrivals parked in the closure: a commit holds no ready
+  Parallel join, since a round fires it once nothing else is enabled (`fire`, `Complete`), and only a park fills one, so each
+  holds an arrival parked in the closure, which the rule's births may give every arrival of its slot, parked arrivals lying
+  outside `Active`. An arrival of a closed block left parked once its join fired (#163) is paired here too;
+- two distinct joins through the fan-out of the round's joins (`Ghost.rejoinFan`). The lineages of their arrivals do not pair
+  two Parallel joins: resumptions in distinct regions of a block stop at the join closing it, and one of them may fill the
+  other join elsewhere, so they are a pair wherever both may be held (`rejoinedBeside`), and two that may not are the
+  fan's `ordered`, whose absence from one round the rule owes. The state that activates an Inclusive join need hold no
+  arrival of it: it pairs with any other join through `rejoined`, the identifiers distinct by admission, and with itself in
+  two scope occurrences through `rejoinedItself`.
 
 **Risk, costly if it materializes:** an Inclusive join parked in two scope occurrences of a holder `Laws.Flow.JoinHolder`
 misses has no `rejoined` pair, and would bring back a history-carrying ghost: lineages carried over committed states, a

@@ -962,6 +962,13 @@ export function originsOf(program: Program, element: Element): Element[] | null 
   return origins.every((member) => callersOf(program, member).every((call) => holdsId(origins, call))) ? origins : null;
 }
 
+/** Whether `left` and `right` lie in one process: the root process, or one called process. */
+export function sameProcess(program: Program, left: Element, right: Element): boolean {
+  const own = programProcessOf(program, elementHeader(left));
+  const there = programProcessOf(program, elementHeader(right));
+  return own === null || there === null ? own === there : definitionRefEquals(own.definition, there.definition);
+}
+
 /**
  * Whether `withdrawal`'s region holds `element` itself, read from `chain`, the Scopes enclosing it: its root's own
  * occurrence when `inclusive`, an element inside its root, or at `root = null` an element of its source's process level.
@@ -972,10 +979,7 @@ function regionHolds(program: Program, withdrawal: Withdrawal, element: Element,
     return (withdrawal.inclusive && elementHeader(element).id === root) || chain.some((enclosing) => elementHeader(enclosing).id === root);
   }
   const source = programElement(program, withdrawal.source);
-  if (source === null) return false;
-  const own = programProcessOf(program, elementHeader(source));
-  const there = programProcessOf(program, elementHeader(element));
-  return own === null || there === null ? own === there : definitionRefEquals(own.definition, there.definition);
+  return source !== null && sameProcess(program, source, element);
 }
 
 /**

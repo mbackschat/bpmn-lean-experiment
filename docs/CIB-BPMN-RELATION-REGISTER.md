@@ -136,7 +136,7 @@ At that point every position is one `Feature.Flow.positions` sees. A completion 
 
 Every closure passes that point before it ends, whatever removed the last position. That includes an uncaught business Error that ends its path without an outflow (`raised-path-parked-then-failed`, CIB-INT-0013). This is stronger than the weak fairness the reading needs (a join whose condition holds from some point on fires eventually).
 
-Ready joins are independent. When they are offered, the arrivals parked at one join are positions every other join sees, so a ready join cannot be reached by another's parked tokens. Under `orderInvariant` the joins ready at one state therefore fire in one round, before any completion they queue runs, so no order between them decides anything but the journal's; under `declarationDepthFirst` they are offered in parking order, one at a time.
+Ready joins are independent. When they are offered, the arrivals parked at one join are positions every other join sees, so a ready join cannot be reached by another's parked tokens. Under `orderInvariant` the joins ready at one state therefore fire in one round, before any completion they queue runs, and admission refuses two whose continuations race, so no order between them decides anything but the journal's; under `declarationDepthFirst` they are offered in parking order, one at a time.
 
 **Alternative explanations excluded:**
 

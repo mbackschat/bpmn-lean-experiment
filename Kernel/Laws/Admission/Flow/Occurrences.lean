@@ -20,7 +20,7 @@ open Kernel.Admission.Flow (Closure Reading ancestors awaitsStimulus callers cal
   checkedWalk closureWalk handler handlersEnded mayRemove onwardVisits opened originsOf reaches routing runsThrough)
 open Kernel.Admission.Flow.Occurrences (anchorOf arrivesTwice atOrAround beginsTwice closedAt concurrentLevel contested
   enclosingAcross excludes firstWithdrawals handlesOnce heldAgain heldBeside heldTwice holders holdsAlone holdsWriter
-  levelOnce openTwice pendingApart preempts prevents recordsOnce runsOnce runsTwice sharedBy solitary
+  jointly levelOnce openTwice pendingApart preempts prevents recordsOnce regionOnce removesEvery runsOnce runsTwice sharedBy solitary
   withdrawsHostBoundary)
 open Kernel.Admission.Flow.Level (entryBlock)
 
@@ -475,15 +475,6 @@ theorem firstRemoves_sound {reading : Reading} {program : Program} (ground : Gro
     Laws.Flow.FirstWithdrawal program visit (regionOf withdrawal) ∧ Laws.Flow.Removes program (regionOf withdrawal) id :=
   ⟨firstWithdrawals_sound ground listed, removes_of_surely ground.canonical ground.ended removes⟩
 
-theorem preempts_sound {reading : Reading} {program : Program} (ground : Grounded reading program) {visit : Laws.Flow.Visit}
-    {element : Element} (preempted : preempts reading program (ofLaw visit) element = true) :
-    Laws.Flow.Preempts program visit element := by
-  obtain ⟨withdrawal, listed, removes⟩ := List.any_eq_true.mp preempted
-  obtain ⟨elsewhere, removes⟩ := Bool.and_eq_true_iff.mp removes
-  obtain ⟨first, removed⟩ := firstRemoves_sound ground listed removes
-  have other : withdrawal.root ≠ some element.header.id := by simpa only [bne_iff_ne, ne_eq] using elsewhere
-  exact ⟨regionOf withdrawal, first, other, removed⟩
-
 /-- A boundary the law says a resumption withdraws, `withdrawsHostBoundary` finds. -/
 theorem withdrawsHostBoundary_of {reading : Reading} {program : Program} (ground : Grounded reading program)
     {visit other : Laws.Flow.Visit} (withdraws : Laws.Flow.WithdrawsBoundary program visit other) :
@@ -567,47 +558,6 @@ theorem heldAgain_of {reading : Reading} {program : Program} (resolve : TargetsR
       Bool.eq_false_iff.mpr fun interrupting => notInterrupts (ground.errors.interrupts _ interrupting)]
     simp only [has, Option.bind_some, starts, Option.isSome_some, Bool.not_false, Bool.and_self]
 
-theorem prevents_sound {reading : Reading} {program : Program} (ground : Grounded reading program) {first second : Laws.Flow.Visit}
-    (seated : Seated program second) (holds : prevents reading program (ofLaw first) (ofLaw second) = true) :
-    Laws.Flow.Prevents program first second := by
-  unfold Kernel.Admission.Flow.Occurrences.prevents at holds
-  rcases Bool.or_eq_true_iff.mp holds with taken | withdraws
-  · obtain ⟨withdrawal, listed, holds⟩ := List.any_eq_true.mp taken
-    obtain ⟨anchor, found, holds⟩ := (Option.any_eq_true _ _).mp holds
-    obtain ⟨withdraws, removed⟩ := firstRemoves_sound ground listed holds
-    exact .inl ⟨_, anchor, withdraws, (anchorOf_anchor seated found).1, removed⟩
-  · exact .inr (withdrawsHostBoundary_sound ground withdraws)
-
-theorem excludes_sound {reading : Reading} {program : Program} (ground : Grounded reading program) {first second : Laws.Flow.Visit}
-    (seated : Seated program first) (seated' : Seated program second) (holds : excludes reading program (ofLaw first) (ofLaw second) = true) :
-    Laws.Flow.Excludes program first second := by
-  unfold Kernel.Admission.Flow.Occurrences.excludes at holds
-  obtain ⟨one, ends⟩ := Bool.and_eq_true_iff.mp holds
-  refine ⟨prevents_sound ground seated' one, (Bool.or_eq_true_iff.mp ends).imp (prevents_sound ground seated) fun removed => ?_⟩
-  obtain ⟨anchor, found, removed⟩ := (Option.any_eq_true _ _).mp removed
-  exact ⟨anchor, (anchorOf_anchor seated' found).1, preempts_sound ground removed⟩
-
-theorem contested_sound {reading : Reading} {program : Program} (ground : Grounded reading program)
-    {visit other : Laws.Flow.Visit} (seated : Seated program visit) (seated' : Seated program other)
-    (contest : contested reading program (ofLaw visit) (ofLaw other) = true) : Laws.Flow.Contested program visit other := by
-  unfold Kernel.Admission.Flow.Occurrences.contested at contest
-  simp only [Bool.or_eq_true] at contest
-  rcases contest with (first | second) | gateway
-  · exact .inl (excludes_sound ground seated seated' first)
-  · exact .inr (.inl (excludes_sound ground seated' seated second))
-  · obtain ⟨id, one, holds⟩ := List.any_eq_true.mp gateway
-    obtain ⟨two, waits⟩ := Bool.and_eq_true_iff.mp holds
-    obtain ⟨element, located, waits⟩ := (Option.any_eq_true _ _).mp waits
-    exact .inr (.inr ⟨id, element, anchors_of one, anchors_of (List.contains_iff_mem.mp two), located,
-      waits_of_routing waits⟩)
-
-theorem loopless_sound {element : Element}
-    (loopless : (!(((element.envelope?).bind (·.multiInstance)).isSome && Kernel.Admission.Flow.holdsInput element)) = true) :
-    ¬ ((element.envelope?).bind (·.multiInstance) ≠ none ∧ Laws.Flow.Associated element) := by
-  rintro ⟨loops, associated⟩
-  rw [holdsInput_of associated, Option.isSome_iff_ne_none.mpr loops] at loopless
-  cases loopless
-
 /-- An element the law says may begin twice, `beginsTwice` finds. -/
 theorem beginsTwice_of {reading : Reading} {program : Program} (resolve : TargetsResolve program)
     (faithful : Faithful reading program) (errors : Exact reading program) {element : Element}
@@ -619,6 +569,101 @@ theorem beginsTwice_of {reading : Reading} {program : Program} (resolve : Target
     simp only [has, Option.bind_some, starts, Option.isSome_some, quiet, Bool.not_false, Bool.and_self, Bool.true_or, Bool.or_true]
   · simp only [arrivesTwice_of resolve arriving, Bool.true_or, Bool.or_true]
   · simp only [levelOnce_of resolve faithful errors level, Bool.not_false, Bool.or_true]
+
+/-- A region admission says stands once, the law does. -/
+theorem regionOnce_sound {reading : Reading} {program : Program} (resolve : TargetsResolve program) (ground : Grounded reading program)
+    {withdrawal : Kernel.Admission.Flow.Withdrawal} {holder : Element}
+    (once : regionOnce reading program withdrawal holder = true) : Laws.Flow.RegionOnce program (regionOf withdrawal) holder := by
+  obtain ⟨source, root, inclusive, everything⟩ := withdrawal
+  cases root with
+  | none =>
+    intro twice
+    rw [show regionOnce reading program ⟨source, none, inclusive, everything⟩ holder = levelOnce reading program holder from rfl,
+      levelOnce_of resolve ground.faithful ground.errors twice] at once
+    cases once
+  | some root =>
+    cases inclusive with
+    | true =>
+      intro twice
+      rw [show regionOnce reading program ⟨source, some root, true, everything⟩ holder = !beginsTwice reading program holder from rfl,
+        beginsTwice_of resolve ground.faithful ground.errors twice] at once
+      cases once
+    | false =>
+      intro twice
+      rw [show regionOnce reading program ⟨source, some root, false, everything⟩ holder =
+          !runsTwice reading program (program.elements.length + 1) holder from rfl,
+        runsTwice_of resolve ground.faithful ground.errors twice] at once
+      cases once
+
+/-- An element admission says stands once, the law does. -/
+theorem standsOnce_sound {reading : Reading} {program : Program} (resolve : TargetsResolve program) (ground : Grounded reading program)
+    {element : Element} {fuel : Nat} (once : (!runsTwice reading program fuel element) = true) : ¬ Laws.Flow.RunsTwice program element :=
+  fun twice => by rw [runsTwice_of resolve ground.faithful ground.errors twice] at once; cases once
+
+/-- What admission says a first visit removes in every occurrence, the law does. -/
+theorem removesEvery_sound {reading : Reading} {program : Program} (resolve : TargetsResolve program) (ground : Grounded reading program)
+    {visit : Laws.Flow.Visit} {withdrawal : Kernel.Admission.Flow.Withdrawal} {element : Element}
+    (listed : withdrawal ∈ firstWithdrawals reading program (ofLaw visit))
+    (removes : removesEvery reading program withdrawal element = true) :
+    Laws.Flow.FirstWithdrawal program visit (regionOf withdrawal) ∧ Laws.Flow.RemovesEvery program (regionOf withdrawal) element := by
+  obtain ⟨surely, stands⟩ := Bool.and_eq_true_iff.mp removes
+  obtain ⟨first, removed⟩ := firstRemoves_sound ground listed surely
+  refine ⟨first, removed, (Bool.or_eq_true_iff.mp stands).imp (standsOnce_sound resolve ground) fun region => ?_⟩
+  obtain ⟨holder, located, holds⟩ := (Option.any_eq_true _ _).mp region
+  obtain ⟨same, once⟩ := Bool.and_eq_true_iff.mp holds
+  exact ⟨holder, located, beq_iff_eq.mp same, regionOnce_sound resolve ground once⟩
+
+theorem preempts_sound {reading : Reading} {program : Program} (resolve : TargetsResolve program) (ground : Grounded reading program)
+    {visit : Laws.Flow.Visit} {element : Element} (preempted : preempts reading program (ofLaw visit) element = true) :
+    Laws.Flow.Preempts program visit element := by
+  obtain ⟨withdrawal, listed, removes⟩ := List.any_eq_true.mp preempted
+  obtain ⟨elsewhere, removes⟩ := Bool.and_eq_true_iff.mp removes
+  obtain ⟨first, removed⟩ := removesEvery_sound resolve ground listed removes
+  have other : withdrawal.root ≠ some element.header.id := by simpa only [bne_iff_ne, ne_eq] using elsewhere
+  exact ⟨regionOf withdrawal, first, other, removed⟩
+
+theorem prevents_sound {reading : Reading} {program : Program} (resolve : TargetsResolve program) (ground : Grounded reading program)
+    {first second : Laws.Flow.Visit} (seated : Seated program second)
+    (holds : prevents reading program (ofLaw first) (ofLaw second) = true) : Laws.Flow.Prevents program first second := by
+  unfold Kernel.Admission.Flow.Occurrences.prevents at holds
+  obtain ⟨anchor, found, holds⟩ := (Option.any_eq_true _ _).mp holds
+  refine ⟨anchor, (anchorOf_anchor seated found).1, ?_⟩
+  rcases Bool.or_eq_true_iff.mp holds with taken | withdraws
+  · obtain ⟨withdrawal, listed, holds⟩ := List.any_eq_true.mp taken
+    exact .inl ⟨_, removesEvery_sound resolve ground listed holds⟩
+  · obtain ⟨withdraws, once⟩ := Bool.and_eq_true_iff.mp withdraws
+    exact .inr ⟨withdrawsHostBoundary_sound ground withdraws, standsOnce_sound resolve ground once⟩
+
+theorem excludes_sound {reading : Reading} {program : Program} (resolve : TargetsResolve program) (ground : Grounded reading program)
+    {first second : Laws.Flow.Visit} (seated : Seated program first) (seated' : Seated program second)
+    (holds : excludes reading program (ofLaw first) (ofLaw second) = true) : Laws.Flow.Excludes program first second := by
+  unfold Kernel.Admission.Flow.Occurrences.excludes at holds
+  obtain ⟨one, ends⟩ := Bool.and_eq_true_iff.mp holds
+  refine ⟨prevents_sound resolve ground seated' one, (Bool.or_eq_true_iff.mp ends).imp (prevents_sound resolve ground seated) fun removed => ?_⟩
+  obtain ⟨anchor, found, removed⟩ := (Option.any_eq_true _ _).mp removed
+  exact ⟨anchor, (anchorOf_anchor seated' found).1, preempts_sound resolve ground removed⟩
+
+theorem contested_sound {reading : Reading} {program : Program} (resolve : TargetsResolve program) (ground : Grounded reading program)
+    {visit other : Laws.Flow.Visit} (seated : Seated program visit) (seated' : Seated program other)
+    (contest : contested reading program (ofLaw visit) (ofLaw other) = true) : Laws.Flow.Contested program visit other := by
+  unfold Kernel.Admission.Flow.Occurrences.contested at contest
+  simp only [Bool.or_eq_true] at contest
+  rcases contest with (first | second) | gateway
+  · exact .inl (excludes_sound resolve ground seated seated' first)
+  · exact .inr (.inl (excludes_sound resolve ground seated' seated second))
+  · obtain ⟨id, one, holds⟩ := List.any_eq_true.mp gateway
+    obtain ⟨two, waits⟩ := Bool.and_eq_true_iff.mp holds
+    obtain ⟨element, located, waits⟩ := (Option.any_eq_true _ _).mp waits
+    obtain ⟨waits, once⟩ := Bool.and_eq_true_iff.mp waits
+    exact .inr (.inr ⟨id, element, anchors_of one, anchors_of (List.contains_iff_mem.mp two), located,
+      waits_of_routing waits, standsOnce_sound resolve ground once⟩)
+
+theorem loopless_sound {element : Element}
+    (loopless : (!(((element.envelope?).bind (·.multiInstance)).isSome && Kernel.Admission.Flow.holdsInput element)) = true) :
+    ¬ ((element.envelope?).bind (·.multiInstance) ≠ none ∧ Laws.Flow.Associated element) := by
+  rintro ⟨loops, associated⟩
+  rw [holdsInput_of associated, Option.isSome_iff_ne_none.mpr loops] at loopless
+  cases loopless
 
 theorem holdsAlone_sound {reading : Reading} {program : Program} (resolve : TargetsResolve program)
     (ground : Grounded reading program) {element : Element}
@@ -636,6 +681,15 @@ theorem around_sound {reading : Reading} {program : Program} (ground : Grounded 
   obtain ⟨found, listed, same⟩ := List.any_eq_true.mp inside
   have around := ancestors_ancestor ground.canonical seated listed
   exact unique ground.canonical (element?_mem around.2) seated' (beq_iff_eq.mp same) ▸ around
+
+/-- A Scope or Call admission takes to hold two units in one occurrence encloses both and is open once. -/
+theorem jointly_holds {reading : Reading} {program : Program} (resolve : TargetsResolve program) (ground : Grounded reading program)
+    {left right : Option Element} {id : ElementId} (inside : id ∈ jointly reading program left right) :
+    id ∈ sharedBy program left right ∧ ¬ Laws.Flow.HeldTwice program id := by
+  obtain ⟨shared, once⟩ := List.mem_filter.mp inside
+  refine ⟨shared, fun twice => ?_⟩
+  rw [openTwice_of resolve ground twice] at once
+  cases once
 
 /-- **Two wakes admission says can never be pending together, the law does.** -/
 theorem pendingApart_sound {reading : Reading} {program : Program} (resolve : TargetsResolve program)

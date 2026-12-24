@@ -30,7 +30,7 @@ open Kernel.Admission.Flow (Closure Reading ancestors awaitsStimulus callers cal
   checkedWalk closureWalk handler handlersEnded mayRemove onwardVisits opened originsOf reaches routing runsThrough)
 open Kernel.Admission.Flow.Concurrency (againstHolders againstItself armedOn armingFanOut branchesAgainst
   compensationFanOut concurrentBranches conflict continuation disarmedByFinish encompasses escalationFanOut fanOutConflict
-  implicitFanOut inclusiveJoin instanceClosure joinBetween meetsSibling offeredBeside pairConflict placeOf rejoinFanOut
+  implicitFanOut inclusiveJoin instanceClosure joinBetween meetsSibling pairConflict parallelJoin placeOf rejoinFanOut
   resumption signalFanOut startedBy surelyHeard takenBy writeFanOut)
 open Kernel.Admission.Flow.Occurrences (anchorOf arrivesTwice atOrAround closedAt concurrentLevel contested
   enclosingAcross excludes firstWithdrawals handlesOnce heldAgain heldBeside heldTwice holders holdsAlone holdsWriter
@@ -530,16 +530,34 @@ theorem continuation_covers {reading : Reading} {program : Program} (ground : Gr
     | caller ascends ends quiet top located seated calls into => exact .caller ascends ends quiet top located seated calls rfl
   · exact onwardVisits_own visit inside
 
-/-- The path of one resumption beside a unit the elements `other` enclose, `pathOf` covers. -/
-theorem pathOf_covers {reading : Reading} {program : Program} (ground : Grounded reading program) {visit : Laws.Flow.Visit}
-    (seated : Seated program visit) {beside : Option Element} {other : ElementId → Prop} {join joined : Option ElementId}
-    (joins : ∀ id, joined = some id → join = some id)
+/-- The path of one resumption beside a unit the elements `other` enclose, `pathBeside` covers. -/
+theorem pathBeside_covers {reading : Reading} {program : Program} (resolve : TargetsResolve program) (ground : Grounded reading program)
+    {visit : Laws.Flow.Visit} (seated : Seated program visit) {beside : Option Element} {other : ElementId → Prop}
+    {join joined : Option ElementId} (joins : ∀ id, joined = some id → join = some id)
     (others : ∀ id element, beside = some element → (element ∈ program.elements → Laws.Flow.Encloses program element.header.id id) →
       other id)
-    (checked : (Kernel.Admission.Flow.Concurrency.pathOf reading program (ofLaw visit) beside joined).checked = true) :
-    Covers program ((Laws.Flow.pathOf program visit other join).account program)
-      (Kernel.Admission.Flow.Concurrency.pathOf reading program (ofLaw visit) beside joined) := by
+    (checked : (Kernel.Admission.Flow.Concurrency.pathBeside reading program (ofLaw visit) beside joined).checked = true) :
+    Covers program ((Laws.Flow.pathBeside program visit other join).account program)
+      (Kernel.Admission.Flow.Concurrency.pathBeside reading program (ofLaw visit) beside joined) := by
   refine checkedWalk_covers ground ⟨stoppingAt_within (mayWait := fun _ => true) joins fun id inside => ?_, fun _ _ _ => rfl, ?_, ?_⟩
+    checked
+  · obtain ⟨shared, once⟩ := jointly_holds resolve ground inside
+    obtain ⟨⟨anchor, found, encloses⟩, element, named, around⟩ := sharedBy_encloses ground.canonical ground.ended shared
+    obtain ⟨anchored, held⟩ := anchorOf_anchor seated found
+    exact ⟨⟨⟨anchor, anchored, encloses held⟩, others id element named around⟩, once⟩
+  · rintro _ rfl
+    exact ⟨seated, List.mem_cons_self⟩
+  · exact fun _ inside => List.mem_singleton.mp inside ▸ ⟨visit, rfl, seated⟩
+
+/-- The path of a catcher or an arming's firing beside a unit the elements `other` enclose, `pathOf` covers. -/
+theorem pathOf_covers {reading : Reading} {program : Program} (ground : Grounded reading program) {visit : Laws.Flow.Visit}
+    (seated : Seated program visit) {beside : Option Element} {other : ElementId → Prop}
+    (others : ∀ id element, beside = some element → (element ∈ program.elements → Laws.Flow.Encloses program element.header.id id) →
+      other id)
+    (checked : (Kernel.Admission.Flow.Concurrency.pathOf reading program (ofLaw visit) beside).checked = true) :
+    Covers program ((Laws.Flow.pathOf program visit other).account program)
+      (Kernel.Admission.Flow.Concurrency.pathOf reading program (ofLaw visit) beside) := by
+  refine checkedWalk_covers ground ⟨stoppingAt_within (mayWait := fun _ => true) (fun _ none => none) fun id inside => ?_, fun _ _ _ => rfl, ?_, ?_⟩
     checked
   · obtain ⟨⟨anchor, found, encloses⟩, element, named, around⟩ := sharedBy_encloses ground.canonical ground.ended inside
     obtain ⟨anchored, held⟩ := anchorOf_anchor seated found
@@ -586,8 +604,9 @@ theorem rivals_free {reading : Reading} {program : Program} (ground : Grounded r
     {held : List ElementId} {taken : Laws.Flow.Thing → Prop} (took : ∀ id ∈ held, taken (.subscriptions id))
     (free : pairConflict reading program (ofLaw visit) (ofLaw other) held = none) {join : Option ElementId}
     (parted : Laws.Flow.Parted program visit other join) :
-    Freed program (((Laws.Flow.pathOf program visit (Laws.Flow.Around program other) join).account program).startedBy taken)
-      (((Laws.Flow.pathOf program other (Laws.Flow.Around program visit) join).account program).startedBy taken) := by
+    Freed program (((Laws.Flow.pathBeside program visit (Laws.Flow.Around program other) join).account program).startedBy taken)
+      (((Laws.Flow.pathBeside program other (Laws.Flow.Around program visit) join).account program).startedBy taken) := by
+  have resolve := references_resolve placed.admitted
   have joins : ∀ id, joinBetween program (ofLaw visit) (ofLaw other) = some id → join = some id := fun id found =>
     parted_join placed.admitted ground.ended placed.levelled parted found (placeOf_place ground.canonical seated)
       (placeOf_place ground.canonical seated')
@@ -597,8 +616,8 @@ theorem rivals_free {reading : Reading} {program : Program} (ground : Grounded r
       let ⟨anchored, held⟩ := anchorOf_anchor seated found
       ⟨element, anchored, encloses held⟩
   exact conflict_free ground free
-    (fun checked => startedBy_covers took (pathOf_covers ground seated joins (around seated') checked))
-    (fun checked => startedBy_covers took (pathOf_covers ground seated' joins (around seated) checked))
+    (fun checked => startedBy_covers took (pathBeside_covers resolve ground seated joins (around seated') checked))
+    (fun checked => startedBy_covers took (pathBeside_covers resolve ground seated' joins (around seated) checked))
 
 /-- **A resumption `againstItself` frees is apart from a second open occurrence of itself**, in another occurrence of a
 holder and at one anchor two tokens wait at. -/
@@ -613,25 +632,15 @@ theorem itself_free {reading : Reading} {program : Program} (ground : Grounded r
   unfold Kernel.Admission.Flow.Concurrency.againstItself at free
   simp only [Option.orElse_eq_orElse, Option.orElse_eq_or, Option.or_eq_none_iff] at free
   have covers : ∀ checked, Covers program (Laws.Flow.itselfPath program taken visit) _ := fun checked =>
-    startedBy_covers took (checkedWalk_covers ground (walk := Kernel.Admission.Flow.Concurrency.stoppingAt none
-      ((sharedBy program (anchorOf program (ofLaw visit)) (anchorOf program (ofLaw visit))).filter (!openTwice reading program ·)))
-      (begun := [ofLaw visit]) ⟨stoppingAt_within (mayWait := fun _ => true) (fun _ none => none) fun id inside => ?_,
-        fun _ _ _ => rfl, ?_, ?_⟩ checked)
+    startedBy_covers took (pathBeside_covers resolve ground seated (fun _ none => none) (fun id element found encloses =>
+      let ⟨anchored, held⟩ := anchorOf_anchor seated found
+      ⟨element, anchored, encloses held⟩) checked)
   · refine ⟨fun holder holds => againstHolders_free resolve ground free.2 covers (fun _ => holders_mem ground seated) ⟨holder, holds⟩,
       fun twice => conflict_free (ours := startedBy held _) (theirs := startedBy held _) ground ((ite_eq_left ?_).symm.trans free.1) covers covers⟩
     rcases twice with ⟨waits, anchor, anchored, twice⟩ | ⟨element, rfl, again⟩
     · rw [anchor_of anchored, Option.any_some, waitsTwice_of resolve twice]
       cases visit <;> first | exact absurd rfl (waits _) | rfl
     · exact Bool.or_eq_true_iff.mpr (.inr (heldAgain_of resolve ground again))
-  · obtain ⟨shared, once⟩ := List.mem_filter.mp inside
-    obtain ⟨⟨anchor, found, encloses⟩, _⟩ := sharedBy_encloses ground.canonical ground.ended shared
-    obtain ⟨anchored, held⟩ := anchorOf_anchor seated found
-    refine ⟨⟨anchor, anchored, encloses held⟩, fun twice => ?_⟩
-    rw [openTwice_of resolve ground twice] at once
-    cases once
-  · rintro _ rfl
-    exact ⟨seated, List.mem_cons_self⟩
-  · exact fun _ inside => List.mem_singleton.mp inside ▸ ⟨visit, rfl, seated⟩
 
 /-! ## The split -/
 
@@ -804,7 +813,7 @@ theorem escalated_apart {reading : Reading} {program : Program} (ground : Ground
   · rename_i caught checked
     refine conflict_free ground (List.findSome?_eq_none_iff.mp free (ofLaw visit) (List.mem_filter.mpr
       ⟨catchersChecked_sound ground.canonical ground.faithful seated checked catcher, ?_⟩)) (continuation_covers ground)
-      (pathOf_covers ground (catcher_seated catcher seated) (fun _ none => none)
+      (pathOf_covers ground (catcher_seated catcher seated)
         (fun id element named around => Option.some.inj named ▸ around (Option.some.inj named ▸ seated)))
     cases visit with
     | fires boundary =>
@@ -825,12 +834,18 @@ theorem inclusiveJoin_of {element : Element} (joins : Laws.Flow.InclusiveJoin el
   simp only [Kernel.Admission.Flow.Concurrency.inclusiveJoin, gateway, Option.any_some, routing_inclusive kind,
     decide_eq_true many, Bool.and_self]
 
-theorem offeredBeside_of {element : Element} (offered : Laws.Flow.InclusiveJoin element ∨ Laws.Flow.ParallelJoin element) :
-    offeredBeside element = true := by
-  unfold Kernel.Admission.Flow.Concurrency.offeredBeside
-  rcases offered with inclusive | ⟨header, payload, gateway, ⟨kind, many⟩⟩
-  · simp only [inclusiveJoin_of inclusive, Bool.true_or]
-  · simp only [gateway, Option.any_some, routing_parallel kind, decide_eq_true many, Bool.and_self, Bool.or_true]
+theorem parallelJoin_of {element : Element} (joins : Laws.Flow.ParallelJoin element) : parallelJoin element = true := by
+  obtain ⟨header, payload, gateway, ⟨kind, many⟩⟩ := joins
+  unfold Kernel.Admission.Flow.Concurrency.parallelJoin
+  simp only [gateway, Option.any_some, routing_parallel kind, decide_eq_true many, Bool.and_self]
+
+/-- An Inclusive join is no Parallel one. -/
+theorem inclusive_not_parallel {element : Element} (joins : Laws.Flow.InclusiveJoin element) : parallelJoin element = false := by
+  obtain ⟨header, payload, candidates, ⟨default, gateway, kind, _⟩⟩ := joins
+  unfold Kernel.Admission.Flow.Concurrency.parallelJoin
+  have some_ : (routing payload).conditional.isNone = false := by
+    rw [← Option.not_isSome, (routing_inclusive kind).2]; rfl
+  simp only [gateway, Option.any_some, some_, Bool.and_false, Bool.false_and]
 
 /-- **The continuations of two joins one round fires are apart** where `rejoinFanOut` frees them (BPMN 2.0.2 Table
 13.3). -/
@@ -841,12 +856,33 @@ theorem rejoined_apart {reading : Reading} {program : Program} (ground : Grounde
     Freed program ((Laws.Flow.continuationOf program first).account program)
       ((Laws.Flow.continuationOf program second).account program) := by
   unfold Kernel.Admission.Flow.Concurrency.rejoinFanOut at free
-  simp only [inclusiveJoin_of joins, Bool.not_true, Bool.false_eq_true, ite_false, Option.orElse_eq_orElse, Option.orElse_eq_or,
-    Option.or_eq_none_iff] at free
+  simp only [inclusive_not_parallel joins, inclusiveJoin_of joins, Bool.not_true, Bool.false_eq_true, ite_false,
+    Option.orElse_eq_orElse, Option.orElse_eq_or, Option.or_eq_none_iff] at free
   refine conflict_free ground (List.findSome?_eq_none_iff.mp free.1 second (List.mem_filter.mpr ⟨seated, ?_⟩))
     (continuation_covers ground) (continuation_covers ground)
-  simp only [offeredBeside_of offered, Bool.true_and, bne_iff_ne, ne_eq]
+  rw [Bool.or_eq_true_iff.mpr (offered.imp inclusiveJoin_of parallelJoin_of), Bool.true_and, bne_iff_ne]
   exact fun same => distinct same.symm
+
+/-- **The continuations of two Parallel joins one round fires are apart** where `rejoinFanOut` frees them, up to the join
+closing a block that parts them. -/
+theorem rejoined_beside {reading : Reading} {program : Program} (ground : Grounded reading program) (placed : Placed program)
+    {first second : Element} (seated : first ∈ program.elements) (seated' : second ∈ program.elements)
+    (free : rejoinFanOut reading program first = none) (joins : Laws.Flow.ParallelJoin first)
+    (joins' : Laws.Flow.ParallelJoin second) (distinct : first.header.id ≠ second.header.id)
+    (held : Laws.Flow.HeldBeside program first.header.id second) {join : Option ElementId}
+    (parted : Laws.Flow.Parted program (.completes first) (.completes second) join) :
+    Freed program
+      ((Laws.Flow.pathBeside program (.completes first) (Laws.Flow.Around program (.completes second)) join).account program)
+      ((Laws.Flow.pathBeside program (.completes second) (Laws.Flow.Around program (.completes first)) join).account program) := by
+  unfold Kernel.Admission.Flow.Concurrency.rejoinFanOut at free
+  simp only [parallelJoin_of joins, ite_true] at free
+  have each := List.findSome?_eq_none_iff.mp free second (List.mem_filter.mpr ⟨seated', by
+    rw [parallelJoin_of joins', heldBeside_sound ground.canonical (fun _ _ => levelOnce_of (references_resolve placed.admitted)
+      ground.faithful ground.errors) seated' held, Bool.true_and, Bool.and_true, bne_iff_ne]
+    exact fun same => distinct same.symm⟩)
+  have apart := rivals_free (visit := .completes first) (other := .completes second) ground placed seated seated' (held := [])
+    (taken := fun _ => False) (fun _ inside => nomatch inside) each parted
+  rwa [startedBy_nothing, startedBy_nothing] at apart
 
 /-- **An Inclusive join's continuation and that of a second occurrence of the join are apart** where `rejoinFanOut` frees
 them. -/
@@ -856,9 +892,9 @@ theorem rejoined_again {reading : Reading} {program : Program} (resolve : Target
     (holds : Laws.Flow.JoinHolder program join holder) :
     Freed program (Laws.Flow.joinAgain program join) (Laws.Flow.joinAgain program join) := by
   unfold Kernel.Admission.Flow.Concurrency.rejoinFanOut at free
-  simp only [inclusiveJoin_of joins, Bool.not_true, Bool.false_eq_true, ite_false, Option.orElse_eq_orElse, Option.orElse_eq_or,
-    Option.or_eq_none_iff] at free
-  refine againstHolders_free resolve ground free.2 (pathOf_covers ground (visit := .completes join) seated (fun _ none => none)
+  simp only [inclusive_not_parallel joins, inclusiveJoin_of joins, Bool.not_true, Bool.false_eq_true, ite_false,
+    Option.orElse_eq_orElse, Option.orElse_eq_or, Option.or_eq_none_iff] at free
+  refine againstHolders_free resolve ground free.2 (pathOf_covers ground (visit := .completes join) seated
     (fun id element named around => Option.some.inj named ▸ around (Option.some.inj named ▸ seated))) ?_ ⟨holder, holds⟩
   rintro holder ⟨around, lies, ⟨loops, rfl⟩⟩
   unfold Kernel.Admission.Flow.Concurrency.joinHolders
@@ -1433,6 +1469,7 @@ theorem signalled_apart {reading : Reading} {program : Program} (ground : Ground
     (∀ {left right : Laws.Flow.Account}, Laws.Flow.SignalPair program thrower left right → Freed program left right) ∧
       ∀ visit other, Laws.Flow.SignalWake program thrower visit → Laws.Flow.SignalWake program thrower other →
         ¬ Laws.Flow.WithdrawsBoundary program visit other := by
+  have resolve := references_resolve placed.admitted
   have listed : ∀ {visit : Laws.Flow.Visit}, Laws.Flow.SignalWake program thrower visit → Seated program visit ∧
       ofLaw visit ∈ (Kernel.Admission.Flow.signalsCaught program thrower).filter (!closedAt reading program thrower ·) := by
     intro visit wakes
@@ -1464,9 +1501,9 @@ theorem signalled_apart {reading : Reading} {program : Program} (ground : Ground
   · cases pair with
     | @continuation visit wakes continues =>
       have each := List.findSome?_eq_none_iff.mp (parts wakes).1 (ofLaw visit) (List.mem_filter.mpr ⟨(listed wakes).2,
-        Bool.not_eq_true' _ ▸ Bool.eq_false_iff.mpr fun first => continues (preempts_sound ground first)⟩)
+        Bool.not_eq_true' _ ▸ Bool.eq_false_iff.mpr fun first => continues (preempts_sound resolve ground first)⟩)
       exact conflict_free ground each (fun checked => startedBy_covers thrown_took (continuation_covers ground checked))
-        (fun checked => startedBy_covers thrown_took (pathOf_covers ground (listed wakes).1 (fun _ none => none)
+        (fun checked => startedBy_covers thrown_took (pathBeside_covers resolve ground (listed wakes).1 (fun _ none => none)
           (fun id element named around => Option.some.inj named ▸ around (Option.some.inj named ▸ seated)) checked))
     | resumed one two distinct parted =>
       rcases pairs one two distinct with ⟨_, _, free⟩ | ⟨_, _, free⟩
@@ -1613,10 +1650,10 @@ theorem written_apart {reading : Reading} {program : Program} (ground : Grounded
     | fires _ => rfl
     | passes _ => rfl
   have path : ∀ {visit : Laws.Flow.Visit}, Seated program visit →
-      (Kernel.Admission.Flow.Concurrency.pathOf reading program (ofLaw visit) (some writer)).checked = true →
+      (Kernel.Admission.Flow.Concurrency.pathBeside reading program (ofLaw visit) (some writer)).checked = true →
       Covers program (Laws.Flow.wakePath program writer visit)
-        (Kernel.Admission.Flow.Concurrency.pathOf reading program (ofLaw visit) (some writer)) := fun seated' =>
-    pathOf_covers ground seated' (fun _ none => none)
+        (Kernel.Admission.Flow.Concurrency.pathBeside reading program (ofLaw visit) (some writer)) := fun seated' =>
+    pathBeside_covers resolve ground seated' (fun _ none => none)
       (fun id element named around => Option.some.inj named ▸ around (Option.some.inj named ▸ seated))
   have writes := fun {visit : Laws.Flow.Visit}
       (named : (Laws.Flow.Written program writer).names ≠ [] ∨ (Laws.Flow.Written program writer).all = true)
@@ -1637,7 +1674,7 @@ theorem written_apart {reading : Reading} {program : Program} (ground : Grounded
     have free := undisarmed (writes named wakes open_)
     split at free
     · rename_i first
-      exact absurd (preempts_sound ground first) continues
+      exact absurd (preempts_sound resolve ground first) continues
     · exact conflict_free ground (Option.or_eq_none_iff.mp free).1
         (resumption_covers resolve ground seated fun off => nomatch off) (path (resumes wakes open_).1)
   | @signals visit named wakes open_ _ =>
@@ -1651,7 +1688,7 @@ theorem written_apart {reading : Reading} {program : Program} (ground : Grounded
     have same : writer.header = header := ground.headed writer seated header payload has
     split at free
     · rename_i first
-      exact absurd (preempts_sound ground first) continues
+      exact absurd (preempts_sound resolve ground first) continues
     · have free := (Option.or_eq_none_iff.mp free).2
       simp only [begunInside_eq, has, Option.bind_some, starts, Option.isSome_some, ite_true, Option.map_some, Option.getD_some,
         ← same] at free
@@ -1688,7 +1725,7 @@ theorem written_apart {reading : Reading} {program : Program} (ground : Grounded
       rwa [startedBy_nothing, startedBy_nothing] at apart
     · simp only [Bool.and_eq_true, Bool.not_eq_true', bne_iff_ne, ne_eq]
       refine ⟨⟨fun same => together.1 (ofLaw_injective (owned_unique ground.canonical ⟨visit, rfl, seated'⟩ seated'' same)),
-        Bool.eq_false_iff.mpr fun contest => together.2 (contested_sound ground seated' seated'' contest)⟩,
+        Bool.eq_false_iff.mpr fun contest => together.2 (contested_sound resolve ground seated' seated'' contest)⟩,
         Bool.eq_false_iff.mpr fun apart => open_ (pendingApart_sound resolve ground seated' seated'' apart)⟩
 
 /-! ## What one arming finds true -/
@@ -1829,6 +1866,7 @@ private theorem armedRivals_free {reading : Reading} {program : Program} :
 theorem armed_apart {reading : Reading} {program : Program} (ground : Grounded reading program) (placed : Placed program)
     {element : Element} (seated : element ∈ program.elements) (free : armingFanOut reading program element = none)
     {left right : Laws.Flow.Account} (pair : Laws.Flow.ArmPair program element left right) : Freed program left right := by
+  have resolve := references_resolve placed.admitted
   unfold Kernel.Admission.Flow.Concurrency.armingFanOut at free
   dsimp only at free
   split at free
@@ -1851,7 +1889,7 @@ theorem armed_apart {reading : Reading} {program : Program} (ground : Grounded r
     have each := List.findSome?_eq_none_iff.mp entry (ofLaw visit) (List.mem_filter.mpr ⟨listed, ?_⟩)
     · cases visit with
       | fires boundary =>
-        refine conflict_free ground each (pathOf_covers ground seated' (fun _ none => none)
+        refine conflict_free ground each (pathOf_covers ground seated'
           fun id found named around => Option.some.inj named ▸ around (Option.some.inj named ▸ seated)) ?_
         refine checkedWalk_covers ground ⟨stoppingAt_within (mayWait := fun _ => true) (fun _ none => none) fun id inside => ?_,
           fun _ _ _ => rfl, fun visit starts => ?_, fun visit inside => ?_⟩
@@ -1870,7 +1908,7 @@ theorem armed_apart {reading : Reading} {program : Program} (ground : Grounded r
             · exact List.mem_singleton.mp ends ▸ .completes seated
             · cases ends
       | enters start =>
-        refine conflict_free ground each (pathOf_covers ground seated' (fun _ none => none) fun id found named around => ?_) ?_
+        refine conflict_free ground each (pathOf_covers ground seated' fun id found named around => ?_) ?_
         · cases listing : (armedOn program element).2 with
           | nil =>
             rw [listing] at named
@@ -1899,10 +1937,10 @@ theorem armed_apart {reading : Reading} {program : Program} (ground : Grounded r
     obtain ⟨seated'', listed'⟩ := armed_mem seated armed'
     rcases either_of_pairwise (armedRivals_free rivals) listed listed' fun same => distinct (ofLaw_injective same) with free | free
     · have apart := rivals_free ground placed seated' seated'' (held := []) (taken := fun _ => False) (fun _ inside => nomatch inside)
-        (free (Bool.eq_false_iff.mpr fun contest => open_ (contested_sound ground seated' seated'' contest))) parted
+        (free (Bool.eq_false_iff.mpr fun contest => open_ (contested_sound resolve ground seated' seated'' contest))) parted
       rwa [startedBy_nothing, startedBy_nothing] at apart
     · have apart := rivals_free ground placed seated'' seated' (held := []) (taken := fun _ => False) (fun _ inside => nomatch inside)
-        (free (Bool.eq_false_iff.mpr fun contest => open_ (contested_symm (contested_sound ground seated'' seated' contest))))
+        (free (Bool.eq_false_iff.mpr fun contest => open_ (contested_symm (contested_sound resolve ground seated'' seated' contest))))
         (parted_symm parted)
       rw [startedBy_nothing, startedBy_nothing] at apart
       exact apart.symm

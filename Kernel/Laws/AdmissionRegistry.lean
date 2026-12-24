@@ -897,6 +897,9 @@ theorem rejoined_of_admit {program : Program} (admitted : AdmissionRegistry.admi
   | rejoined member other joins offered distinct =>
     exact Laws.Admission.Flow.rejoined_apart grounded other
       (fanOuts_of_admit admitted scheduled member).rejoined joins offered distinct
+  | rejoinedBeside member other joins joins' distinct held parted =>
+    exact Laws.Admission.Flow.rejoined_beside grounded (placed_of_admit admitted) member other
+      (fanOuts_of_admit admitted scheduled member).rejoined joins joins' distinct held parted
   | rejoinedItself member joins holds =>
     exact Laws.Admission.Flow.rejoined_again (Laws.Admission.Flow.references_resolve (references_of_admit admitted)) grounded member
       (fanOuts_of_admit admitted scheduled member).rejoined joins holds
