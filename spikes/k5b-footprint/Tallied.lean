@@ -56,8 +56,9 @@ namespace K5bTallied
 open Kernel Kernel.Step Kernel.Proofs.Concurrency.Equal K5bOffered K5bSiblings K5bInstances K5bPasses
 open Kernel.Laws.State hiding ordered HangsOn Fired
 open Kernel.State (atOrBelow below)
-open K5bCancels (cancelCells cancel_covers without_runs)
+open K5bCancels (cancelArea cancelCells cancel_covers without_runs)
 open K5bBegins (runs_answer)
+open K5bWipes (WipeWrites WipeReads)
 open K5bSignalled (Rim Filled)
 open K5bAccuracy (Wired)
 
@@ -525,5 +526,578 @@ theorem tallies_meet (wired : Wired ctx) (counted : Counted ctx o loop body head
     (at_.fits.after instances scopes at'.fits.counting.inside third) (at'.fits.after (Ne.symm instances) (Ne.symm scopes) at_.fits.counting.inside third)
     (endings_meet _ _ (Ne.symm instances) (Ne.symm scopes) at_.fits.counting.inside at'.fits.counting.inside) rest restT (fun u _ ran => restU u (back ran)) restZ (fun u _ x _ ran ran' => restY u x (back ran) (back ran')) apart apart'
   exact ⟨u, back one, back two⟩
+
+/-! ## Their cells -/
+
+/-- Nothing stands in the scope occurrence `z`, or below it, but itself. -/
+structure Bare (z : ScopeOccurrenceId) (owner : Option OccurrenceId) (t : State) : Prop where
+  entry : ∃ entry, t.scopeMap[z]? = some entry ∧ entry.occurrence = owner ∧ entry.calledInstance = none
+  nested : ∀ (x : ScopeOccurrenceId) entry, t.scopeMap[x]? = some entry → ¬ below z.segments x.segments = true
+  records : ∀ (id : OccurrenceId) occurrence, t.occurrenceMap[id]? = some occurrence → ¬ atOrBelow z id.scope = true
+  items : ∀ (key : ItemKey) item, t.openItems[key]? = some item → ¬ atOrBelow z key.occurrence.scope = true
+  tokens : ∀ (unit : UnitKey) (token : Token), t.queuedTokens[unit]? = some token → ¬ atOrBelow z token.busyScope = true
+  parked : ∀ (id : OccurrenceId) flow, t.slots.parkedMap[id]? = some flow → ¬ atOrBelow z id.scope = true
+  held : ∀ (id : OccurrenceId) entry, t.slots.heldMap[id]? = some entry → ¬ atOrBelow z id.scope = true
+  bodies : ∀ (id : OccurrenceId) (run : MultiInstanceRecord), t.slots.multiInstanceMap[id]? = some run → ¬ atOrBelow z run.scope = true
+  retained : ∀ (issue : Issue) (record : Compensable), t.slots.compensation.retained[issue]? = some record → record.scope ≠ z ∧ ¬ below z.segments record.scope.segments = true
+  runs : ∀ (key : RunKey) record, t.slots.compensation.runMap[key]? = some record → ¬ atOrBelow z key.scope = true
+  holders : ∀ (context : ScopeOccurrenceId) (key : RunKey), key ∈ t.slots.compensation.holders.getD context ∅ → ¬ atOrBelow z key.scope = true
+
+/-- What stands of a scope occurrence that holds nothing. -/
+inductive Kept (z : ScopeOccurrenceId) : Cell → Prop where
+  | scope : Kept z (.scope z)
+  | binding (name) : Kept z (.binding z name)
+  | bound : Kept z (.bound z)
+  | interrupted : Kept z (.interrupted z)
+  | calls : Kept z (.calls z)
+  | scopeOrdinal {slot : ScopeSlot} : slot.parent = z → Kept z (.scopeOrdinal slot)
+  | occurrenceOrdinal {slot : ScopeSlot} : slot.parent = z → Kept z (.occurrenceOrdinal slot)
+
+/-- The cells of one unit, by what it is about: its key, its Sub-Process's occurrence and that one's two scope occurrences. -/
+inductive Mine (v : UnitKey) (id : OccurrenceId) (ref : OccurrenceKey) (y x : ScopeOccurrenceId) (body : OccurrenceId) : Cell → Prop where
+  | rim {c} : Rim v c → Mine v id ref y x body c
+  | reported : Mine v id ref y x body (.parkedBy v)
+  | record : Mine v id ref y x body (.record id)
+  | itemOrdinal : Mine v id ref y x body (.itemOrdinal id)
+  | endRaised : Mine v id ref y x body (.endRaised id)
+  | ref : Mine v id ref y x body (.ref ref)
+  | attached : Mine v id ref y x body (.attached id)
+  | owners : Mine v id ref y x body (.owners id)
+  | inner {c} : Kept y c → Mine v id ref y x body c
+  | outer {c} : Kept x c → Mine v id ref y x body c
+  | loop {c} : OfLoop body c → Mine v id ref y x body c
+
+theorem Bare.leaves {z : ScopeOccurrenceId} {owner : Option OccurrenceId} {t : State} (bare : Bare z owner t) {c : Cell} (leaves : Leaves z t c) :
+    c = .running ∨ c = .idled t.issuing ∨ c = .parkedBy t.issuing ∨ (∃ id, owner = some id ∧ c = .owners id) ∨ Kept z c := by
+  obtain ⟨entry, stood, owns, called⟩ := bare.entry
+  cases leaves with
+  | scope => exact .inr (.inr (.inr (.inr .scope)))
+  | binding name => exact .inr (.inr (.inr (.inr (.binding name))))
+  | bound => exact .inr (.inr (.inr (.inr .bound)))
+  | interrupted => exact .inr (.inr (.inr (.inr .interrupted)))
+  | calls => exact .inr (.inr (.inr (.inr .calls)))
+  | scopeOrdinal lies => exact .inr (.inr (.inr (.inr (.scopeOrdinal lies))))
+  | occurrenceOrdinal lies => exact .inr (.inr (.inr (.inr (.occurrenceOrdinal lies))))
+  | retained found lies => exact absurd lies (bare.retained _ _ found).1
+  | owners found owned => cases found.symm.trans stood; exact .inr (.inr (.inr (.inl ⟨_, owns.symm.trans owned, rfl⟩)))
+  | left found named => cases found.symm.trans stood; cases called.symm.trans named
+  | cleared clears =>
+    cases clears with
+    | running => exact .inl rfl
+    | idled => exact .inr (.inl rfl)
+    | reported => exact .inr (.inr (.inl rfl))
+    | run inside found => exact absurd inside (bare.runs _ _ found)
+    | retained inside found => exact absurd inside (bare.retained _ _ found).2
+    | scope inside found | scopeOrdinal inside found | occurrenceOrdinal inside found | binding _ inside found | bound inside found | calls inside found | owners inside found _
+      | left inside found _ | interrupted inside found => exact absurd inside (bare.nested _ _ found)
+    | body inside found | seat inside found _ => exact absurd inside (bare.bodies _ _ found)
+    | record inside found | itemOrdinal inside found | ref inside found | endRaised inside found => exact absurd inside (bare.records _ _ found)
+    | item inside found | itemsWhere inside found _ | attached inside found _ => exact absurd inside (bare.items _ _ found)
+    | token inside found => exact absurd inside (bare.tokens _ _ found)
+    | parked inside found => exact absurd inside (bare.parked _ _ found)
+    | held inside found | heldWhere inside found _ => exact absurd inside (bare.held _ _ found)
+    | holder member inside => exact absurd inside (bare.holders _ _ member)
+
+/-- What the unit starts from, for its cells: its Sub-Process holds nothing but the one scope occurrence, and each scope occurrence is empty when it is left. -/
+structure Lone (ctx : Ctx) (v : UnitKey) (y : ScopeOccurrenceId) (o : Occurrence) (s : State) : Prop where
+  region : ∀ x ∈ s.owners.getD o.id ∅, x = y
+  waits : ∀ (key : ItemKey) item, s.openItems[key]? = some item → key.occurrence ≠ o.id ∧ item.attachedTo ≠ some o.id
+  start : Bare y (some o.id) (begins v s)
+  one : Bare y (some o.id) (first o v s)
+  two : Bare o.scope none (leftFor ctx v y o s)
+  issues : (leftFor ctx v y o s).issuing = v
+
+theorem begins_key : key (begins v s) o = key s o :=
+  key_congr (instanceOf_seen (base := o.scope) (s := s) (s' := begins v s) (fun c chain => by cases chain; rfl) rfl)
+
+/-- **The unit writes its own cells.** -/
+theorem Lone.writes (lone : Lone ctx v y o s) {c : Cell} (written : (tallyCells ctx v y o body s).writes c) : Mine v o.id (key s o) y o.scope body c := by
+  have owned : ∀ {id}, some o.id = some id → Cell.owners id = Cell.owners o.id := fun same => by cases same; rfl
+  have wipe : ∀ {c}, WipeWrites (cancelArea o.id (begins v s)) (begins v s) c → Mine v o.id (key s o) y o.scope body c := fun written => by
+    cases written with
+    | running => exact .rim .running
+    | idled => exact .rim .idled
+    | item found closes | itemsWhere found closes _ | attached found closes _ =>
+      rcases closes with own | ⟨x, inside, within⟩
+      · exact absurd own (lone.waits _ _ found).1
+      · cases lone.region _ inside; exact absurd within (lone.start.items _ _ found)
+    | hosted host disarms =>
+      cases host
+      cases disarms with
+      | idled => exact .rim .idled
+      | attached => exact .attached
+      | item hung | itemsWhere hung _ | record hung | itemOrdinal hung | ref hung _ => exact absurd hung.2 (lone.waits _ _ hung.1).2
+    | held inside gone =>
+      cases lone.region _ inside
+      cases gone with
+      | held within found | scanned within found _ => exact absurd within (lone.start.held _ _ found)
+      | idled => exact .rim .idled
+  rcases written with rim | gone | one | two | loop
+  · exact .rim rim
+  · cases gone with
+    | withdrawn written => exact wipe written
+    | gone gone =>
+      cases gone with
+      | record => exact .record
+      | itemOrdinal => exact .itemOrdinal
+      | endRaised => exact .endRaised
+      | ref => rw [begins_key]; exact .ref
+    | leaves leaves =>
+      rcases lone.start.leaves leaves with rfl | rfl | rfl | ⟨id, same, rfl⟩ | kept
+      · exact .rim .running
+      · exact .rim .idled
+      · exact .reported
+      · rw [owned same]; exact .owners
+      · exact .inner kept
+  · rcases lone.one.leaves one with rfl | rfl | rfl | ⟨id, same, rfl⟩ | kept
+    · exact .rim .running
+    · exact .rim .idled
+    · exact .reported
+    · rw [owned same]; exact .owners
+    · exact .inner kept
+  · rcases lone.two.leaves two with rfl | rfl | rfl | ⟨id, same, _⟩ | kept
+    · exact .rim .running
+    · rw [lone.issues]; exact .rim .idled
+    · rw [lone.issues]; exact .reported
+    · cases same
+    · exact .outer kept
+  · exact .loop loop
+
+/-- And reads those, with the scope occurrences around them. -/
+theorem Lone.reads (lone : Lone ctx v y o s) (around : Above y o.scope) {c : Cell} (read : (tallyCells ctx v y o body s).reads c) :
+    Mine v o.id (key s o) y o.scope body c ∨ c = .instanceId ∨ ∃ x, Above y x ∧ c = .scope x := by
+  have mine : ∀ {c}, (tallyCells ctx v y o body s).writes c → Mine v o.id (key s o) y o.scope body c ∨ c = .instanceId ∨ ∃ x, Above y x ∧ c = .scope x := fun written => .inl (lone.writes written)
+  rcases read with rim | gone | one | two | loop
+  · exact .inl (.rim rim)
+  · cases gone with
+    | withdrawn read =>
+      cases read with
+      | own written _ => exact mine (.inr (.inl (.withdrawn written)))
+      | hosted host disarms =>
+        cases host
+        cases disarms with
+        | own written _ => exact mine (.inr (.inl (.withdrawn (.hosted rfl written))))
+        | running => exact .inl (.rim .running)
+        | chain hung _ _ => exact absurd hung.2 (lone.waits _ _ hung.1).2
+        | instanceId => exact .inr (.inl rfl)
+      | asks asked => cases asked; exact .inl .owners
+    | gone gone => exact mine (.inr (.inl (.gone gone)))
+    | leaves read =>
+      cases read with
+      | left leaves _ => exact mine (.inr (.inl (.leaves leaves)))
+      | above above => exact .inr (.inr ⟨_, above, rfl⟩)
+      | instanceId => exact .inr (.inl rfl)
+  · cases one with
+    | left leaves _ => exact mine (.inr (.inr (.inl leaves)))
+    | above above => exact .inr (.inr ⟨_, above, rfl⟩)
+    | instanceId => exact .inr (.inl rfl)
+  · cases two with
+    | left leaves _ => exact mine (.inr (.inr (.inr (.inl leaves))))
+    | above above => exact .inr (.inr ⟨_, List.IsSuffix.trans above around, rfl⟩)
+    | instanceId => exact .inr (.inl rfl)
+  · exact .inl (.loop loop)
+
+theorem kept_apart {z z' : ScopeOccurrenceId} (apart : z ≠ z') {c : Cell} (one : Kept z c) (two : Kept z' c) : False := by
+  cases one <;> cases two <;> first | exact apart rfl | (rename_i lies lies'; exact apart (lies.symm.trans lies'))
+
+/-- **Two of them share the loop's cells alone.** -/
+theorem mine_apart (unrelated : Unrelated v w) {id id' : OccurrenceId} {ref ref' : OccurrenceKey} {y x y' x' : ScopeOccurrenceId} (ids : id ≠ id') (refs : ref ≠ ref')
+    (inner : y ≠ y') (outer : x ≠ x') (cross : y ≠ x') (cross' : x ≠ y') {c : Cell} (other : ¬ OfLoop body c) (one : Mine v id ref y x body c) (two : Mine w id' ref' y' x' body c) : c = .running := by
+  cases one with
+  | loop loop => exact absurd loop other
+  | rim rim =>
+    cases two with
+    | rim rim' => exact owns_apart unrelated rim.owns rim'.owns
+    | loop loop => exact absurd loop other
+    | inner kept | outer kept => cases kept <;> cases rim
+    | _ => cases rim
+  | inner kept =>
+    cases two with
+    | inner kept' => exact (kept_apart inner kept kept').elim
+    | outer kept' => exact (kept_apart cross kept kept').elim
+    | loop loop => exact absurd loop other
+    | rim rim => cases kept <;> cases rim
+    | _ => cases kept
+  | outer kept =>
+    cases two with
+    | inner kept' => exact (kept_apart cross' kept kept').elim
+    | outer kept' => exact (kept_apart outer kept kept').elim
+    | loop loop => exact absurd loop other
+    | rim rim => cases kept <;> cases rim
+    | _ => cases kept
+  | _ =>
+    cases two with
+    | inner kept | outer kept => cases kept
+    | rim rim => cases rim
+    | loop loop => exact absurd loop other
+    | _ => first | exact absurd rfl ids | exact absurd rfl refs | exact absurd rfl unrelated.1
+
+/-- **What `tallies_meet` asks of the cells.** -/
+theorem tallies_apart (unrelated : Unrelated v w) (lone : Lone ctx v y o s) (lone' : Lone ctx w y' o' s) (around' : Above y' o'.scope) (ids : o.id ≠ o'.id) (refs : key s o ≠ key s o')
+    (outsideY : ¬ Above y' y) (outsideX : ¬ Above y' o.scope) (outer : o.scope ≠ o'.scope) (cross : y ≠ o'.scope) (cross' : o.scope ≠ y')
+    (c : Cell) (other : ¬ OfLoop body c) (written : (tallyCells ctx v y o body s).writes c) (shared : c ≠ .running) :
+    ¬ (tallyCells ctx w y' o' body s).reads c ∧ (¬ c.Scan → ¬ (tallyCells ctx w y' o' body s).writes c) := by
+  have mine := lone.writes written
+  have inner : y ≠ y' := fun same => outsideY (same ▸ List.suffix_refl _)
+  refine ⟨fun read => ?_, fun _ written' => shared (mine_apart unrelated ids refs inner outer cross cross' other mine (lone'.writes written'))⟩
+  rcases lone'.reads around' read with mine' | rfl | ⟨x, above, rfl⟩
+  · exact shared (mine_apart unrelated ids refs inner outer cross cross' other mine mine')
+  · cases mine with
+    | rim rim => cases rim
+    | inner kept | outer kept => cases kept
+    | loop loop => cases loop
+  · cases mine with
+    | rim rim => cases rim
+    | inner kept => cases kept; exact outsideY above
+    | outer kept => cases kept; exact outsideX above
+    | loop loop => cases loop
+
+/-! ## The other unit is still there -/
+
+/-- `t` holds only what `s` holds, a loop's record at least in the same scope occurrence. -/
+structure Less (s t : State) : Prop where
+  scopes : ∀ (z : ScopeOccurrenceId) entry, t.scopeMap[z]? = some entry → s.scopeMap[z]? = some entry
+  records : ∀ (id : OccurrenceId) occurrence, t.occurrenceMap[id]? = some occurrence → s.occurrenceMap[id]? = some occurrence
+  items : ∀ (key : ItemKey) item, t.openItems[key]? = some item → s.openItems[key]? = some item
+  tokens : ∀ (unit : UnitKey) (token : Token), t.queuedTokens[unit]? = some token → s.queuedTokens[unit]? = some token
+  parked : ∀ (id : OccurrenceId) flow, t.slots.parkedMap[id]? = some flow → s.slots.parkedMap[id]? = some flow
+  held : ∀ (id : OccurrenceId) entry, t.slots.heldMap[id]? = some entry → s.slots.heldMap[id]? = some entry
+  retained : ∀ (issue : Issue) (record : Compensable), t.slots.compensation.retained[issue]? = some record → s.slots.compensation.retained[issue]? = some record
+  runs : ∀ (key : RunKey) record, t.slots.compensation.runMap[key]? = some record → s.slots.compensation.runMap[key]? = some record
+  bodies : ∀ (id : OccurrenceId) (run : MultiInstanceRecord), t.slots.multiInstanceMap[id]? = some run → ∃ run', s.slots.multiInstanceMap[id]? = some run' ∧ run'.scope = run.scope
+
+theorem Less.trans {s t u : State} (one : Less s t) (two : Less t u) : Less s u where
+  scopes z e h := one.scopes z e (two.scopes z e h)
+  records z e h := one.records z e (two.records z e h)
+  items z e h := one.items z e (two.items z e h)
+  tokens z e h := one.tokens z e (two.tokens z e h)
+  parked z e h := one.parked z e (two.parked z e h)
+  held z e h := one.held z e (two.held z e h)
+  retained z e h := one.retained z e (two.retained z e h)
+  runs z e h := one.runs z e (two.runs z e h)
+  bodies z e h := let ⟨_, h1, e1⟩ := two.bodies z e h; let ⟨r, h2, e2⟩ := one.bodies z _ h1; ⟨r, h2, e2.trans e1⟩
+
+theorem filter_less {κ ν : Type} [Ord κ] [Std.TransOrd κ] [Std.LawfulEqOrd κ] {m : TreeMap κ ν compare} {p : κ → ν → Bool} {k : κ} {w : ν} (found : (m.filter p)[k]? = some w) : m[k]? = some w := by
+  rw [Std.ExtTreeMap.getElem?_filter'] at found; exact (Option.filter_eq_some_iff.mp found).1
+
+theorem erase_less {κ ν : Type} [Ord κ] [Std.TransOrd κ] [Std.LawfulEqOrd κ] {m : TreeMap κ ν compare} {g k : κ} {w : ν} (found : (m.erase g)[k]? = some w) : m[k]? = some w := by
+  rw [Std.ExtTreeMap.getElem?_erase] at found; split at found
+  · cases found
+  · exact found
+
+theorem erased_less {κ ν : Type} [Ord κ] [Std.TransOrd κ] [Std.LawfulEqOrd κ] {k : κ} {a : ν} : ∀ (gone : List κ) {m : TreeMap κ ν compare}, (gone.foldl (·.erase ·) m)[k]? = some a → m[k]? = some a
+  | [], _, found => found
+  | _ :: rest, _, found => erase_less (erased_less rest found)
+
+theorem leave_less {le : Issue → Issue → Bool} (u : State) (z : ScopeOccurrenceId) : Less u (u.leaveScope le z) := by
+  rw [leave_erased]
+  obtain ⟨_, made⟩ := Laws.State.clearInside_eq (le := le) u z []
+  rw [made]
+  exact ⟨fun _ _ found => filter_less (erase_less found), fun _ _ found => filter_less found, fun _ _ found => filter_less found, fun _ _ found => erased_less _ found, fun _ _ found => filter_less found, fun _ _ found => filter_less found,
+    fun _ _ found => Laws.State.dropRetainedIn_sub _ _ _ _ (Laws.State.dropRetainedIn_sub _ _ _ _ found), fun key _ found => by
+      simp only [erased, Laws.State.dropRetainedIn_runMap, Laws.State.dropScopes_runMap] at found; exact filter_less found,
+    fun _ run found => ⟨run, Laws.State.clearRuns_sub _ found, rfl⟩⟩
+
+theorem without_less (u : State) (id : OccurrenceId) : Less u (u.withoutRecord id) := by
+  rw [Laws.State.withoutRecord_eq]
+  exact ⟨fun _ _ h => h, fun _ _ found => erase_less found, fun _ _ h => h, fun _ _ h => h, fun _ _ h => h, fun _ _ h => h, fun _ _ h => h, fun _ _ h => h, fun _ run h => ⟨run, h, rfl⟩⟩
+
+theorem put_less {u : State} {r r' : MultiInstanceRecord} (stands : u.slots.multiInstanceMap[body]? = some r) (scope : r.scope = r'.scope) (touched : Option Unit) : Less u (put body r' touched u) :=
+  ⟨fun _ _ h => h, fun _ _ h => h, fun _ _ h => h, fun _ _ h => h, fun _ _ h => h, fun _ _ h => h, fun _ _ h => h, fun _ _ h => h, fun id run found => by
+    simp only [put, Std.ExtTreeMap.getElem?_insert] at found
+    split at found
+    · rename_i same; cases Std.LawfulEqCmp.eq_of_compare same; cases found; exact ⟨r, stands, scope⟩
+    · exact ⟨run, found, rfl⟩⟩
+
+theorem closing_less (u : State) (key : OccurrenceKey) (cause : Cause) (element : Option ElementId) (z : ScopeOccurrenceId) (tokens : u.batchTokens = []) : Less u (closing v cause element z (u.recordEnd key .completed)) := by
+  have none_ : (u.recordEnd key .completed).batchTokens = [] := by rw [recordEnd_eq]; exact tokens
+  simp only [closing, queueBatch_grouped_eq, Laws.Step.journalDraft_eq, none_, recordEnd_eq]
+  exact ⟨fun _ _ h => h, fun _ _ h => h, fun _ _ h => h, fun _ _ h => (by rw [tokens] at h; simpa using h), fun _ _ h => h, fun _ _ h => h, fun _ _ h => h, fun _ _ h => h, fun _ run h => ⟨run, h, rfl⟩⟩
+
+/-- The indices a scope occurrence is cleared by. -/
+structure Indexed (t : State) : Prop where
+  ready : Laws.State.RangeKeyed t
+  tokens : Laws.State.TokensIndexed t
+  records : Laws.State.RetainedIndexed t.slots.compensation
+  holders : Laws.State.HoldersIndexed t.slots.compensation
+
+theorem Indexed.of {program : Program} (formed : WellFormed program s) : Indexed s := ⟨formed.rangeKeyed, formed.tokensIn, formed.retainedIn, formed.holders⟩
+
+theorem Indexed.forgets (at_ : Indexed s) (id : OccurrenceId) : Indexed (s.withoutRecord id) :=
+  ⟨Laws.State.withoutRecord_rangeKeyed at_.ready id, by rw [Laws.State.withoutRecord_eq]; exact at_.tokens, by rw [Laws.State.withoutRecord_eq]; exact at_.records, by rw [Laws.State.withoutRecord_eq]; exact at_.holders⟩
+
+theorem Indexed.leaves {le : Issue → Issue → Bool} (at_ : Indexed s) (z : ScopeOccurrenceId) : Indexed (s.leaveScope le z) :=
+  ⟨Laws.State.leaveScope_rangeKeyed at_.ready z, Laws.State.leaveScope_tokensIn at_.tokens z, Laws.State.leaveScope_retainedIn at_.records z, Laws.State.leaveScope_indexed at_.holders z⟩
+
+/-- **What the unit is alone with**: within the instance's scope occurrence stands its Sub-Process with its one scope occurrence, and nothing else. -/
+structure Sole (y : ScopeOccurrenceId) (o : Occurrence) (s : State) : Prop where
+  scopes : ∀ (z : ScopeOccurrenceId) entry, s.scopeMap[z]? = some entry → atOrBelow o.scope z = true → z = o.scope ∨ z = y
+  records : ∀ (id : OccurrenceId) occurrence, s.occurrenceMap[id]? = some occurrence → atOrBelow o.scope id.scope = true → id = o.id
+  items : ∀ (key : ItemKey) item, s.openItems[key]? = some item → ¬ atOrBelow o.scope key.occurrence.scope = true ∧ item.attachedTo ≠ some o.id
+  tokens : ∀ (unit : UnitKey) (token : Token), s.queuedTokens[unit]? = some token → ¬ atOrBelow o.scope token.busyScope = true
+  parked : ∀ (id : OccurrenceId) flow, s.slots.parkedMap[id]? = some flow → ¬ atOrBelow o.scope id.scope = true
+  held : ∀ (id : OccurrenceId) entry, s.slots.heldMap[id]? = some entry → ¬ atOrBelow o.scope id.scope = true
+  retained : ∀ (issue : Issue) (record : Compensable), s.slots.compensation.retained[issue]? = some record → ¬ atOrBelow o.scope record.scope = true
+  runs : ∀ (key : RunKey) record, s.slots.compensation.runMap[key]? = some record → ¬ atOrBelow o.scope key.scope = true
+  bodies : ∀ (id : OccurrenceId) (run : MultiInstanceRecord), s.slots.multiInstanceMap[id]? = some run → ¬ atOrBelow o.scope run.scope = true
+
+theorem Sole.less {t : State} (sole : Sole y o s) (less : Less s t) : Sole y o t where
+  scopes z e h := sole.scopes z e (less.scopes z e h)
+  records z e h := sole.records z e (less.records z e h)
+  items z e h := sole.items z e (less.items z e h)
+  tokens z e h := sole.tokens z e (less.tokens z e h)
+  parked z e h := sole.parked z e (less.parked z e h)
+  held z e h := sole.held z e (less.held z e h)
+  retained z e h := sole.retained z e (less.retained z e h)
+  runs z e h := sole.runs z e (less.runs z e h)
+  bodies z e h := let ⟨r, found, same⟩ := less.bodies z e h; same ▸ sole.bodies z r found
+
+/-- What stands at the unit's own places. -/
+structure Stands (y : ScopeOccurrenceId) (o : Occurrence) (s : State) : Prop where
+  inner : ∃ entry, s.scopeMap[y]? = some entry ∧ entry.occurrence = some o.id ∧ entry.calledInstance = none
+  outer : ∃ entry, s.scopeMap[o.scope]? = some entry ∧ entry.occurrence = none ∧ entry.calledInstance = none
+  /-- The Sub-Process lies in the instance's scope occurrence, and its own scope occurrence strictly below. -/
+  scope : o.id.scope = o.scope
+  strict : below o.scope.segments y.segments = true
+
+theorem below_of {a b : ScopeOccurrenceId} (within : below a.segments b.segments = true) : atOrBelow a b = true := by simp [State.atOrBelow, within]
+
+theorem below_self (a : ScopeOccurrenceId) : ¬ below a.segments a.segments = true := fun inside => Nat.lt_irrefl _ (Laws.State.below_length inside)
+
+theorem Sole.inner (sole : Sole y o s) (stands : Stands y o s) (indexed : Indexed s) : Bare y (some o.id) s := by
+  have up : ∀ {z}, atOrBelow y z = true → atOrBelow o.scope z = true := fun inside => atOrBelow_suffix.mpr (List.IsSuffix.trans (atOrBelow_suffix.mp (below_of stands.strict)) (atOrBelow_suffix.mp inside))
+  have outside : ¬ atOrBelow y o.scope = true := fun inside => by
+    have one := (atOrBelow_suffix.mp inside).length_le
+    have two := Laws.State.below_length stands.strict
+    omega
+  exact ⟨stands.inner, fun z e found inside => by
+      rcases sole.scopes z e found (up (below_of inside)) with rfl | rfl
+      · exact outside (below_of inside)
+      · exact below_self _ inside,
+    fun id e found inside => by cases sole.records id e found (up inside); exact outside (stands.scope ▸ inside),
+    fun k e found inside => (sole.items k e found).1 (up inside), fun k e found inside => sole.tokens k e found (up inside), fun k e found inside => sole.parked k e found (up inside),
+    fun k e found inside => sole.held k e found (up inside), fun k e found inside => sole.bodies k e found (up inside),
+    fun k e found => ⟨fun same => sole.retained k e found (up (same ▸ self_within)), fun inside => sole.retained k e found (up (below_of inside))⟩, fun k e found inside => sole.runs k e found (up inside),
+    fun context k member inside => by obtain ⟨r, found, _⟩ := (indexed.holders context k).mp member; exact sole.runs k r found (up inside)⟩
+
+/-- Once the Sub-Process and its scope occurrence are gone, the instance's is empty too. -/
+theorem Sole.outer (sole : Sole y o s) (stands : ∃ entry, s.scopeMap[o.scope]? = some entry ∧ entry.occurrence = none ∧ entry.calledInstance = none) (indexed : Indexed s) (left : s.scopeMap[y]? = none) (forgot : s.occurrenceMap[o.id]? = none) :
+    Bare o.scope none s :=
+  ⟨stands, fun z e found inside => by
+      rcases sole.scopes z e found (below_of inside) with rfl | rfl
+      · exact below_self _ inside
+      · exact absurd (left.symm.trans found) (by simp),
+    fun id e found inside => by have same := sole.records id e found inside; subst same; exact absurd (forgot.symm.trans found) (by simp),
+    fun k e found => (sole.items k e found).1, fun k e found => sole.tokens k e found, fun k e found => sole.parked k e found, fun k e found => sole.held k e found, fun k e found => sole.bodies k e found,
+    fun k e found => ⟨fun same => sole.retained k e found (same ▸ self_within), fun inside => sole.retained k e found (below_of inside)⟩, fun k e found => sole.runs k e found,
+    fun context k member inside => by obtain ⟨r, found, _⟩ := (indexed.holders context k).mp member; exact sole.runs k r found inside⟩
+
+/-- Two states that hold nothing in a scope occurrence hold the same in it. -/
+theorem Bare.same {z : ScopeOccurrenceId} {owner : Option OccurrenceId} {t t' : State} (one : Bare z owner t) (two : Bare z owner t') (scope : t'.scopeMap[z]? = t.scopeMap[z]?) : SameInside z t t' := by
+  have none_ : ∀ {α : Type} {a b : Option α}, (∀ x, a = some x → False) → (∀ x, b = some x → False) → b = a := fun {_ a b} no no' => by
+    cases a with
+    | some x => exact (no x rfl).elim
+    | none => cases b with
+      | some x => exact (no' x rfl).elim
+      | none => rfl
+  refine ⟨fun x inside => ?_, fun id inside => none_ (fun x h => one.records _ _ h inside) (fun x h => two.records _ _ h inside), fun id inside => none_ (fun x h => one.items _ _ h inside) (fun x h => two.items _ _ h inside),
+    fun u k inside => ⟨fun h => absurd inside (two.tokens _ _ h), fun h => absurd inside (one.tokens _ _ h)⟩, fun id inside => none_ (fun x h => one.parked _ _ h inside) (fun x h => two.parked _ _ h inside),
+    fun id inside => none_ (fun x h => one.held _ _ h inside) (fun x h => two.held _ _ h inside), fun id inside => none_ (fun x h => one.runs _ _ h inside) (fun x h => two.runs _ _ h inside),
+    fun u k inside => ?_, fun u k inside => ⟨fun h => absurd inside (two.bodies _ _ h), fun h => absurd inside (one.bodies _ _ h)⟩⟩
+  · by_cases same : x = z
+    · subst same; exact scope
+    · have strict : below z.segments x.segments = true := by
+        simp only [State.atOrBelow, Bool.or_eq_true, beq_iff_eq] at inside
+        rcases inside with eq | inside
+        · exact absurd (by first | exact eq | exact eq.symm) same
+        · exact inside
+      exact none_ (fun e h => one.nested _ _ h strict) (fun e h => two.nested _ _ h strict)
+  · have no : ∀ {t}, Bare z owner t → ∀ {i : Issue} {r : Compensable}, atOrBelow z r.scope = true → t.slots.compensation.retained[i]? = some r → False := @fun _ bare i r inside found => by
+      obtain ⟨other, nested⟩ := bare.retained _ _ found
+      simp only [State.atOrBelow, Bool.or_eq_true, beq_iff_eq] at inside
+      rcases inside with eq | inside
+      · exact other (by first | exact eq | exact eq.symm)
+      · exact nested inside
+    exact ⟨fun h => (no two inside h).elim, fun h => (no one inside h).elim⟩
+
+/-- **What the unit needs of a state**, in facts another unit can only make truer, or does not touch. -/
+structure Alone (y : ScopeOccurrenceId) (o : Occurrence) (s : State) : Prop where
+  sole : Sole y o s
+  stands : Stands y o s
+  indexed : Indexed s
+
+theorem begins_less : Less s (begins v s) := ⟨fun _ _ h => h, fun _ _ h => h, fun _ _ h => h, fun _ _ h => h, fun _ _ h => h, fun _ _ h => h, fun _ _ h => h, fun _ _ h => h, fun _ run h => ⟨run, h, rfl⟩⟩
+
+theorem Alone.opened (alone : Alone y o s) : Alone y o (begins v s) :=
+  ⟨alone.sole.less begins_less, ⟨alone.stands.inner, alone.stands.outer, alone.stands.scope, alone.stands.strict⟩,
+    ⟨⟨alone.indexed.ready.1, alone.indexed.ready.2, alone.indexed.ready.3, alone.indexed.ready.4, alone.indexed.ready.5, alone.indexed.ready.6⟩, alone.indexed.tokens, alone.indexed.records, alone.indexed.holders⟩⟩
+
+theorem Alone.forgets (alone : Alone y o s) : Alone y o (first o v s) := by
+  have at_ := alone.opened (v := v)
+  refine ⟨at_.sole.less (without_less _ _), ?_, at_.indexed.forgets _⟩
+  unfold K5bTallied.first; rw [Laws.State.withoutRecord_eq]; exact ⟨at_.stands.inner, at_.stands.outer, at_.stands.scope, at_.stands.strict⟩
+
+theorem leave_scopes {le : Issue → Issue → Bool} (u : State) (z x : ScopeOccurrenceId) : (u.leaveScope le z).scopeMap[x]? = if z = x ∨ below z.segments x.segments = true then none else u.scopeMap[x]? := by
+  rw [leave_erased]
+  show ((u.clearInside le z).scopeMap.erase z)[x]? = _
+  rw [Laws.State.clearInside_scopeMap_keys, Std.ExtTreeMap.getElem?_erase, Std.ExtTreeMap.getElem?_filter']
+  by_cases same : z = x
+  · simp [same]
+  · cases inside : below z.segments x.segments <;> cases found : u.scopeMap[x]? <;> simp [same, inside, Option.filter]
+
+theorem Less.drafted {t : State} (less : Less s t) (d : Draft) : Less s { t with draft := d } := ⟨less.1, less.2, less.3, less.4, less.5, less.6, less.7, less.8, less.9⟩
+
+theorem Indexed.drafted (at_ : Indexed s) (d : Draft) : Indexed { s with draft := d } :=
+  ⟨⟨at_.ready.1, at_.ready.2, at_.ready.3, at_.ready.4, at_.ready.5, at_.ready.6⟩, at_.tokens, at_.records, at_.holders⟩
+
+theorem left_less : Less (first o v s) (leftFor ctx v y o s) := (leave_less (le := ctx.positionLe) (first o v s) y).drafted _
+
+theorem Alone.two (alone : Alone y o s) : Bare o.scope none (leftFor ctx v y o s) ∧ Indexed (leftFor ctx v y o s) := by
+  have at_ := alone.forgets (v := v)
+  have less : Less (first o v s) (leftFor ctx v y o s) := left_less
+  have indexed : Indexed (leftFor ctx v y o s) := (at_.indexed.leaves (le := ctx.positionLe) y).drafted _
+  have scopes := leave_scopes (le := ctx.positionLe) (first o v s) y
+  refine ⟨(at_.sole.less less).outer ?_ indexed ((scopes y).trans (by simp)) ?_, indexed⟩
+  · obtain ⟨entry, found, bare⟩ := at_.stands.outer
+    refine ⟨entry, (scopes o.scope).trans ?_, bare⟩
+    have two := Laws.State.below_length at_.stands.strict
+    have apart : ¬ (y = o.scope ∨ below y.segments o.scope.segments = true) := fun no => by
+      rcases no with same | inside
+      · rw [same] at two; omega
+      · have := Laws.State.below_length inside; omega
+    rw [ite_eq_right apart]; exact found
+  · cases stood : (leftFor ctx v y o s).occurrenceMap[o.id]? with
+    | none => rfl
+    | some r =>
+      have := less.records _ _ stood
+      unfold K5bTallied.first at this; rw [Laws.State.withoutRecord_eq] at this; simp at this
+
+/-- **Two states it is alone in, holding the same at its two scope occurrences, let it leave them alike.** -/
+theorem Alone.clears (one : Alone y o s) {u : State} (two : Alone y o u) (inner : u.scopeMap[y]? = s.scopeMap[y]?) (outer : u.scopeMap[o.scope]? = s.scopeMap[o.scope]?) :
+    Clearable y (first o v s) (first o v u) ∧ Clearable o.scope (leftFor ctx v y o s) (leftFor ctx v y o u) := by
+  have a := one.forgets (v := v)
+  have b := two.forgets (v := v)
+  have kept : ∀ (w : State) (z : ScopeOccurrenceId), (first o v w).scopeMap[z]? = w.scopeMap[z]? := fun w z => by unfold K5bTallied.first; rw [Laws.State.withoutRecord_eq]
+  obtain ⟨bareA, indexedA⟩ := one.two (ctx := ctx) (v := v)
+  obtain ⟨bareB, indexedB⟩ := two.two (ctx := ctx) (v := v)
+  have standing : ∀ {z owner t}, Bare z owner t → t.scopeMap[z]?.isSome = true := fun bare => by obtain ⟨e, found, _⟩ := bare.entry; rw [found]; rfl
+  refine ⟨⟨b.indexed.ready, b.indexed.tokens, b.indexed.records, standing (b.sole.inner b.stands b.indexed), (a.sole.inner a.stands a.indexed).same (b.sole.inner b.stands b.indexed) ?_, b.indexed.holders⟩,
+    ⟨indexedB.ready, indexedB.tokens, indexedB.records, standing bareB, bareA.same bareB ?_, indexedB.holders⟩⟩
+  · rw [kept, kept, inner]
+  · refine (leave_scopes (first o v u) y o.scope).trans (.trans ?_ (leave_scopes (first o v s) y o.scope).symm)
+    rw [kept, kept, outer]
+
+/-- The cells it starts from, off the same facts. -/
+theorem Alone.lone (alone : Alone y o s) (idles : Idles ctx v y entry o s) (formed : WellFormed ctx.program s) : Lone ctx v y o s where
+  region x inside := by
+    have owned := idles.owned
+    rw [K5bWipes.owned_ids formed] at owned
+    have := Std.ExtTreeMap.mem_keys.mpr inside
+    rw [owned] at this; simpa using this
+  waits key item found := ⟨fun same => (alone.sole.items key item found).1 (by rw [same, alone.stands.scope]; exact self_within), (alone.sole.items key item found).2⟩
+  start := let at_ := alone.opened (v := v); at_.sole.inner at_.stands at_.indexed
+  one := let at_ := alone.forgets (v := v); at_.sole.inner at_.stands at_.indexed
+  two := alone.two.1
+  issues := rfl
+
+theorem Less.puts {t : State} {r r' : MultiInstanceRecord} (less : Less s t) (stands : s.slots.multiInstanceMap[body]? = some r) (scope : r.scope = r'.scope) (touched : Option Unit) : Less s (put body r' touched t) :=
+  ⟨less.1, less.2, less.3, less.4, less.5, less.6, less.7, less.8, fun id run found => by
+    simp only [put, Std.ExtTreeMap.getElem?_insert] at found
+    split at found
+    · rename_i same; cases Std.LawfulEqCmp.eq_of_compare same; cases found; exact ⟨r, stands, scope⟩
+    · exact less.9 id run found⟩
+
+/-- **The unit leaves nothing that did not stand.** -/
+theorem Tallying.shrinks (wired : Wired ctx) (counted : Counted ctx o loop body header payload type_) (at_ : Tallying ctx v y entry o body loop index record s s) {t : State} (ran : tally ctx v y entry s = .ok t) : Less s t := by
+  rw [tally_eq wired counted at_.idles at_.fits.counting at_.stands at_.fits.outside] at ran
+  cases ran
+  have less : Less s (leftFor ctx v y o s) := (begins_less (v := v)).trans ((without_less (begins v s) o.id).trans left_less)
+  have filled := (at_.filled (r := (Ending.completed none).on index record) (key := (begins v s).keyOf o)).1.tokens
+  have last : Less s ((leftFor ctx v y o s).leaveScope ctx.positionLe o.scope) := less.trans (leave_less _ _)
+  unfold tallied
+  generalize (leftFor ctx v y o s).leaveScope ctx.positionLe o.scope = u at filled last ⊢
+  have counts := last.puts at_.stands (show record.scope = ((Ending.completed none).on index record).scope from rfl) (some ())
+  generalize put body ((Ending.completed none).on index record) (some ()) u = u' at filled counts ⊢
+  rw [recordEnd_eq] at filled
+  exact counts.trans (closing_less u' _ _ _ _ filled)
+
+/-- **The other unit still starts as it did**, once this one ran and whatever the loop's record says. -/
+theorem Tallying.survives (wired : Wired ctx) (counted : Counted ctx o loop body header payload type_) (around : Above y o.scope) (at_ : Tallying ctx v y entry o body loop index record s s)
+    (at' : Tallying ctx w y' entry' o' body loop index' record s s) (rest : Rested ctx.program s) (alone : Alone y o s) (alone' : Alone y' o' s) (unrelated : Unrelated v w) (ids : o.id ≠ o'.id) (refs : key s o ≠ key s o') (other' : o'.id ≠ body)
+    (inner : y ≠ y') (outer : o.scope ≠ o'.scope) (cross : y ≠ o'.scope) (cross' : o.scope ≠ y') {t : State} (ran : tally ctx v y entry s = .ok t) (restT : Rested ctx.program t) (touched : Option Unit) :
+    Tallying ctx w y' entry' o' body loop index' record s (put body record touched t) := by
+  have less := (at_.shrinks wired counted ran).puts at_.stands rfl touched (r' := record)
+  have lone := alone.lone at_.idles rest.formed
+  obtain ⟨t', ran', cells⟩ := (tally_held wired counted around at_).located s at_ (fun c _ => .refl c s) t () (by unfold lift; rw [ran]; rfl)
+  have kept : ∀ c, Mine w o'.id (key s o') y' o'.scope body c → c ≠ .running → ¬ OfLoop body c → c.Agree s t := fun c mine shared loop =>
+    ((cells c).2 fun written => shared (mine_apart unrelated ids refs inner outer cross cross' loop (lone.writes written) mine)).1
+  have scopeY := kept (.scope y') (.inner .scope) (by simp) (fun no => nomatch no)
+  have scopeX := kept (.scope o'.scope) (.outer .scope) (by simp) (fun no => nomatch no)
+  have record' := kept (.record o'.id) .record (by simp) (fun no => nomatch no)
+  have owners := kept (.owners o'.id) .owners (by simp) (fun no => nomatch no)
+  have mark := kept (.interrupted y') (.inner .interrupted) (by simp) (fun no => nomatch no)
+  have ran_ := kept (.transition w) (.rim .transition) (by simp) (fun no => nomatch no)
+  simp only [Cell.Agree] at scopeY scopeX record' owners mark ran_
+  have indexed := Indexed.of restT.formed
+  have alone'' : Alone y' o' (put body record touched t) := by
+    refine ⟨alone'.sole.less less, ⟨?_, ?_, alone'.stands.scope, alone'.stands.strict⟩, ⟨⟨indexed.ready.1, indexed.ready.2, indexed.ready.3, indexed.ready.4, indexed.ready.5, indexed.ready.6⟩, indexed.tokens, indexed.records, indexed.holders⟩⟩
+    · obtain ⟨e, found, rest⟩ := alone'.stands.inner; exact ⟨e, scopeY.trans found, rest⟩
+    · obtain ⟨e, found, rest⟩ := alone'.stands.outer; exact ⟨e, scopeX.trans found, rest⟩
+  obtain ⟨one, two⟩ := alone'.clears (ctx := ctx) (v := w) alone'' scopeY scopeX
+  refine ⟨?_, at'.fits, by simp [put], one, two⟩
+  have idles := at'.idles
+  refine ⟨⟨t, restT, rfl, rfl, rfl⟩, ?_, idles.unseeded, idles.unoffered, idles.named, idles.owner, idles.element, record'.trans idles.record, fun item inside => ?_, ?_, ?_, ?_, ?_⟩
+  · have := idles.unrun
+    rw [Std.ExtTreeMap.contains_eq_isSome_getElem?] at this ⊢
+    rw [← this]; exact congrArg Option.isSome ran_
+  · obtain ⟨key, found⟩ := mem_itemList.mp inside
+    exact idles.bare item (mem_itemList.mpr ⟨key, less.items key item found⟩)
+  · have owned := idles.owned
+    rw [K5bWipes.owned_ids rest.formed] at owned
+    refine (K5bWipes.owned_ids restT.formed o'.id).trans (.trans ?_ owned)
+    rw [Std.ExtTreeMap.getD_eq_getD_getElem?, Std.ExtTreeMap.getD_eq_getD_getElem?, owners]
+  · have := idles.uninterrupted
+    rw [Std.ExtTreeMap.contains_eq_isSome_getElem?] at this ⊢
+    rw [← this]; exact congrArg Option.isSome mark
+  · show t.slots.compensation.retainedWithin [y'] = []
+    rw [Laws.State.retainedWithin_eq indexed.records]
+    refine List.filter_eq_nil_iff.mpr fun r inside hit => ?_
+    rw [Laws.State.Keyed.values_eq, Laws.State.Keyed.values] at inside
+    obtain ⟨⟨issue, _⟩, listed, rfl⟩ := List.mem_map.mp inside
+    have found := Std.ExtTreeMap.mem_toList_iff_getElem?_eq_some.mp listed
+    have same := by simpa using hit
+    exact alone''.sole.retained issue _ found (by rw [same]; exact below_of alone'.stands.strict)
+  · cases stood : (put body record touched t).slots.multiInstanceMap[o'.id]? with
+    | none => rfl
+    | some run => obtain ⟨_, found, _⟩ := less.bodies _ _ stood; exact nomatch idles.unlooped.symm.trans found
+
+/-- **Two instances of one loop that both go idle are counted in either order.** What it asks beyond the starting state: that each state between
+is a rest state, and that a third instance still runs, so neither count finishes the loop. -/
+theorem idles_meet (wired : Wired ctx) (counted : Counted ctx o loop body header payload type_) (counted' : Counted ctx o' loop body header' payload' type')
+    (around : Above y o.scope) (around' : Above y' o'.scope) (other : o.id ≠ body) (other' : o'.id ≠ body)
+    (idles : Idles ctx v y entry o s) (idles' : Idles ctx w y' entry' o' s) (fits : Fits ctx body o y loop index record) (fits' : Fits ctx body o' y' loop index' record)
+    (stands : s.slots.multiInstanceMap[body]? = some record) (alone : Alone y o s) (alone' : Alone y' o' s)
+    (unrelated : Unrelated v w) (ids : o.id ≠ o'.id) (refs : key s o ≠ key s o')
+    (outside : ¬ Above y' y) (outside' : ¬ Above y y') (beyond : ¬ Above y' o.scope) (beyond' : ¬ Above y o'.scope) (outer : o.scope ≠ o'.scope)
+    (instances : index' ≠ index) (third : record.completed + record.terminated + 2 < record.iterations.size)
+    {t z : State} (ranF : tally ctx v y entry s = .ok t) (ranG : tally ctx w y' entry' t = .ok z)
+    (rest : Rested ctx.program s) (restT : Rested ctx.program t) (restU : ∀ u, tally ctx w y' entry' s = .ok u → Rested ctx.program u) (restZ : Rested ctx.program z)
+    (restY : ∀ u x, tally ctx w y' entry' s = .ok u → tally ctx v y entry u = .ok x → Rested ctx.program x) :
+    ∃ u, tally ctx w y' entry' s = .ok u ∧ tally ctx v y entry u = .ok z := by
+  have inner : y ≠ y' := fun same => outside (same ▸ List.suffix_refl _)
+  have cross : y ≠ o'.scope := fun same => beyond' (same ▸ List.suffix_refl _)
+  have cross' : o.scope ≠ y' := fun same => beyond (same ▸ List.suffix_refl _)
+  have clears := alone.clears (ctx := ctx) (v := v) alone rfl rfl
+  have clears' := alone'.clears (ctx := ctx) (v := w) alone' rfl rfl
+  have at_ : Tallying ctx v y entry o body loop index record s s := ⟨idles, fits, stands, clears.1, clears.2⟩
+  have at' : Tallying ctx w y' entry' o' body loop index' record s s := ⟨idles', fits', stands, clears'.1, clears'.2⟩
+  have back : Unrelated w v := ⟨unrelated.1.symm, fun index => ⟨(unrelated.2 index).2.2.1, (unrelated.2 index).2.2.2, (unrelated.2 index).1, (unrelated.2 index).2.1⟩⟩
+  have lone := alone.lone idles rest.formed
+  have lone' := alone'.lone idles' rest.formed
+  exact tallies_meet wired counted counted' around around' other other' at_ at' instances outer.symm third ranF ranG
+    (at_.survives wired counted around at' rest alone alone' unrelated ids refs other' inner outer cross cross' ranF restT _)
+    (fun u ran => at'.survives wired counted' around' at_ rest alone' alone back ids.symm refs.symm other inner.symm outer.symm cross'.symm cross.symm ran (restU u ran) _)
+    rest restT restU restZ restY (tallies_apart unrelated lone lone' around' ids refs outside beyond outer cross cross')
+    fun c loop written shared => (tallies_apart back lone' lone around ids.symm refs.symm outside' beyond' outer.symm cross'.symm cross.symm c loop written shared).1
 
 end K5bTallied
