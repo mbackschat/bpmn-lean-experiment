@@ -20,7 +20,7 @@ import all Kernel.Laws.State
 /-! # Spike (K5b, second trial): what a pending unit needs, from the invariant
 
 What `Known` (Kinds) asks where a unit waits, derived from the state's laws. What no law says is a hypothesis with a name of its own
-(`Heard`, `Unconditional`, `Sprung`): each is what its own opener or its own firing knows, and is true at every state the probe reached. -/
+(`Heard`, `Unconditional`, the `closed` premise of `passBare_of`): each is what its own opener or its own firing knows, and is true at every state the probe reached. -/
 
 @[expose] public section
 
