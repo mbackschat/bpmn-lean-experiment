@@ -232,12 +232,12 @@ The external review cleared the public statements on 2026-12-23 (`8d6d70a10`) an
 
 ## Q3: what is proved and what is open (2026-12-24)
 
-**Q3 has two halves. The first is proved. The second was called closed at `d2065b797`, and the external review reopened it the same day**: two of its named effects did not tell of what admitted runs do, because `Told` asked for a queued signal's key where a token's or an idle check's unit completes. That and two more premises were repaired; a second review the same day found three more gaps, repaired in turn ([which](../k5b-footprint/README.md#what-each-theorem-assumes-of-the-state-and-how-that-was-checked)); the row closes when the review clears the repair. The sections below are the way there; where they call something open, this one is newer.
+**Q3 has two halves. The first is proved. The second was called closed at `d2065b797`, and the external review reopened it the same day**: two of its named effects did not tell of what admitted runs do, because `Told` asked for a queued signal's key where a token's or an idle check's unit completes. That and two more premises were repaired; a second review the same day found three more gaps, repaired in turn ([which](../k5b-footprint/README.md#what-each-theorem-assumes-of-the-state-and-how-that-was-checked)). **The review cleared the row at `986ba453a2cfc3bce000be5494da1f1d941183db` on 2026-12-24**, for hook contracts that hold under their stated premises; what composes them into units is Q2's and Q4's and is not cleared. The sections below are the way there; where they call something open, this one is newer.
 
 | Half | State |
 |---|---|
 | Conditions stay accurate along every schedule | proved, `Accuracy.lean` and `Stands.lean`, standard axioms |
-| What each hook reads, writes and does when it fails, for the real offers and listeners (the draft's `HookSound`) | proved per hook after the repair, standard axioms, review pending ([which hooks, and what each assumes](../k5b-footprint/README.md)). The facts of the state each hook starts from were checked on runs, not proved; Q2 owes them |
+| What each hook reads, writes and does when it fails, for the real offers and listeners (the draft's `HookSound`) | proved per hook after two repairs, standard axioms, cleared by the external review ([which hooks, and what each assumes](../k5b-footprint/README.md)). The facts of the state each hook starts from were checked on runs, not proved; Q2 owes them |
 
 **The statement** (`K5bStands.opening_beside`). The program is of stage one, the state before was committed by a run of it, and the input's opening succeeds. Then at every point any run of the general schedule reaches from `Metered.initial`, where `Agreement.GeneralAgrees` starts, each open Conditional item is one of:
 
