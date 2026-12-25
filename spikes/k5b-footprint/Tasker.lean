@@ -1,8 +1,5 @@
 module
-public import Onward
-public import Committing
-public import Deciding
-public import Arrived
+public import Lasting
 
 import all Homing
 import all Mingling
@@ -456,12 +453,17 @@ import all Kernel.Laws.Step.Inputs
 import all Onward
 import all Committing
 import all Deciding
+import all Arriving
+import all Kernel.Proofs.State
+import all Kernel.Laws.Step.Compacted
+import all Lasting
 
 /-!
-# Spike (K5b, eleventh pilot): an admitted program whose split comes after a User Task
+# Spike (K5b, eleventh pilot): two orders agree from every reachable resting state of one admitted program
 
-`Splitter`'s program behind a User Task: its split runs in the closure of the task's completion, so from a committed state. The program's side is
-`Stepping`'s and `Deciding`'s, over this program.
+A User Task, then `Splitter`'s split, with a second User Task inside the first Sub-Process. So the split runs in the closure of a completion, one of its
+sides comes to rest while the other writes and leaves, and the state that is committed there has a Sub-Process open. The program's side is `Stepping`'s
+and `Deciding`'s, over this program; of its states only the one the start's opening leaves is computed.
 -/
 
 @[expose] public section
@@ -475,26 +477,29 @@ local instance waitsTasked : Waits := .all
 
 def header (id sourceType : String) (parent : Option ElementId := none) : Header := { id := ⟨id⟩, origin := { sourceId := id }, sourceType, parent }
 
+/-- What stands in a Sub-Process: its start and its end, and between them in the first a User Task. -/
+def within (start : String) : List ElementId := if start = "SY" then [⟨"SY"⟩, ⟨"U"⟩, ⟨"SYE"⟩] else [⟨start⟩, ⟨start ++ "E"⟩]
+
+def activity (incoming outgoing : String) : ActivityPayload := { work := .user {}, envelope := { incoming := [⟨incoming⟩], outgoing := [⟨outgoing⟩] } }
+
+def user (id incoming outgoing : String) (parent : Option ElementId) : Element := .activity (header id "userTask" parent) (activity incoming outgoing)
+
 def writer (id start target : String) (value : Bool) (incoming outgoing : String) : Element :=
-  .scope (header id "subProcess") { kind := .embedded, children := [⟨start⟩, ⟨start ++ "E"⟩], envelope := { incoming := [⟨incoming⟩], outgoing := [⟨outgoing⟩], outputs := [{ target, source := .expression (.literal (.bool value)) }] } }
+  .scope (header id "subProcess") { kind := .embedded, children := within start, envelope := { incoming := [⟨incoming⟩], outgoing := [⟨outgoing⟩], outputs := [{ target, source := .expression (.literal (.bool value)) }] } }
 
 def begins (id leave : String) (parent : Option ElementId) : Element := .start (header id "startEvent" parent) { subscription := none, outgoing := [⟨leave⟩] }
 
 def ends (id reach : String) (parent : Option ElementId) : Element := .event (header id "endEvent" parent) { role := .throw .none, placement := .finish, incoming := [⟨reach⟩] }
 
-def activity : ActivityPayload := { work := .user {}, envelope := { incoming := [⟨"e0"⟩], outgoing := [⟨"f0"⟩] } }
-
-def task : Element := .activity (header "A" "userTask") activity
-
 def program : Program where
   identity := { processId := "tasker", sourceSha256 := "", profile := "" }
   variables := ["a", "b"]
-  elements := [begins "S" "e0" none, task, .gateway (header "P" "parallelGateway") { kind := .parallel, incoming := [⟨"f0"⟩], outgoing := [⟨"f1"⟩, ⟨"f2"⟩] },
-    writer "Y" "SY" "a" true "f1" "f3", begins "SY" "g1" (some ⟨"Y"⟩), ends "SYE" "g1" (some ⟨"Y"⟩),
+  elements := [begins "S" "e0" none, user "A" "e0" "f0" none, .gateway (header "P" "parallelGateway") { kind := .parallel, incoming := [⟨"f0"⟩], outgoing := [⟨"f1"⟩, ⟨"f2"⟩] },
+    writer "Y" "SY" "a" true "f1" "f3", begins "SY" "g1" (some ⟨"Y"⟩), user "U" "g1" "h1" (some ⟨"Y"⟩), ends "SYE" "h1" (some ⟨"Y"⟩),
     writer "Z" "SZ" "b" false "f2" "f4", begins "SZ" "g2" (some ⟨"Z"⟩), ends "SZE" "g2" (some ⟨"Z"⟩), ends "EY" "f3" none, ends "EZ" "f4" none]
   flows := [{ id := ⟨"e0"⟩, source := ⟨"S"⟩, target := ⟨"A"⟩ }, { id := ⟨"f0"⟩, source := ⟨"A"⟩, target := ⟨"P"⟩ }, { id := ⟨"f1"⟩, source := ⟨"P"⟩, target := ⟨"Y"⟩ }, { id := ⟨"f2"⟩, source := ⟨"P"⟩, target := ⟨"Z"⟩ },
     { id := ⟨"f3"⟩, source := ⟨"Y"⟩, target := ⟨"EY"⟩ }, { id := ⟨"f4"⟩, source := ⟨"Z"⟩, target := ⟨"EZ"⟩ },
-    { id := ⟨"g1"⟩, source := ⟨"SY"⟩, target := ⟨"SYE"⟩ }, { id := ⟨"g2"⟩, source := ⟨"SZ"⟩, target := ⟨"SZE"⟩ }]
+    { id := ⟨"g1"⟩, source := ⟨"SY"⟩, target := ⟨"U"⟩ }, { id := ⟨"h1"⟩, source := ⟨"U"⟩, target := ⟨"SYE"⟩ }, { id := ⟨"g2"⟩, source := ⟨"SZ"⟩, target := ⟨"SZE"⟩ }]
 
 theorem admitted : AdmissionRegistry.admit program = none := by decide +kernel
 
@@ -849,7 +854,7 @@ theorem typed_ (id type_ : String) (found : (program.sourceType? ⟨id⟩ == som
 
 def header_ (id : String) : Header := header id "subProcess"
 def payload_ (start target : String) (value : Bool) (incoming outgoing : String) : ScopePayload :=
-  { kind := .embedded, children := [⟨start⟩, ⟨start ++ "E"⟩], envelope := { incoming := [⟨incoming⟩], outgoing := [⟨outgoing⟩], outputs := [{ target, source := .expression (.literal (.bool value)) }] } }
+  { kind := .embedded, children := within start, envelope := { incoming := [⟨incoming⟩], outgoing := [⟨outgoing⟩], outputs := [{ target, source := .expression (.literal (.bool value)) }] } }
 
 theorem writer_eq (id start target : String) (value : Bool) (incoming outgoing : String) : writer id start target value incoming outgoing = .scope (header_ id) (payload_ start target value incoming outgoing) := rfl
 
@@ -1011,14 +1016,14 @@ theorem start_Y : Through at_ ⟨"SY"⟩ "startEvent" .outgoing [⟨"g1"⟩] ∧
   ⟨through_of (e := begins "SY" "g1" (some ⟨"Y"⟩)) rfl (by decide +kernel) rfl (.inr ⟨rfl, by decide +kernel⟩), passing_one (e := begins "SY" "g1" (some ⟨"Y"⟩)) rfl (by decide +kernel) (by decide)⟩
 theorem start_Z : Through at_ ⟨"SZ"⟩ "startEvent" .outgoing [⟨"g2"⟩] ∧ Passing at_ rooms ⟨"SZ"⟩ (begins "SZ" "g2" (some ⟨"Z"⟩)) [⟨"g2"⟩] :=
   ⟨through_of (e := begins "SZ" "g2" (some ⟨"Z"⟩)) rfl (by decide +kernel) rfl (.inr ⟨rfl, by decide +kernel⟩), passing_one (e := begins "SZ" "g2" (some ⟨"Z"⟩)) rfl (by decide +kernel) (by decide)⟩
-theorem end_Y : Through at_ ⟨"SYE"⟩ "endEvent" (.flows []) [] ∧ Passing at_ rooms ⟨"SYE"⟩ (ends "SYE" "g1" (some ⟨"Y"⟩)) [] :=
-  ⟨through_of (e := ends "SYE" "g1" (some ⟨"Y"⟩)) rfl (by decide +kernel) rfl (.inl rfl), passing_one (e := ends "SYE" "g1" (some ⟨"Y"⟩)) rfl (by decide +kernel) (by decide)⟩
+theorem end_Y : Through at_ ⟨"SYE"⟩ "endEvent" (.flows []) [] ∧ Passing at_ rooms ⟨"SYE"⟩ (ends "SYE" "h1" (some ⟨"Y"⟩)) [] :=
+  ⟨through_of (e := ends "SYE" "h1" (some ⟨"Y"⟩)) rfl (by decide +kernel) rfl (.inl rfl), passing_one (e := ends "SYE" "h1" (some ⟨"Y"⟩)) rfl (by decide +kernel) (by decide)⟩
 theorem end_Z : Through at_ ⟨"SZE"⟩ "endEvent" (.flows []) [] ∧ Passing at_ rooms ⟨"SZE"⟩ (ends "SZE" "g2" (some ⟨"Z"⟩)) [] :=
   ⟨through_of (e := ends "SZE" "g2" (some ⟨"Z"⟩)) rfl (by decide +kernel) rfl (.inl rfl), passing_one (e := ends "SZE" "g2" (some ⟨"Z"⟩)) rfl (by decide +kernel) (by decide)⟩
 
 /-! ## The program is laid -/
 
-def flowsOf (flow : FlowId) : Prop := flow ∈ (program.flows.map (·.id)).drop 1
+def flowsOf (flow : FlowId) : Prop := flow ∈ program.flows.map (·.id)
 def startsOf (e : ElementId) : Prop := e = ⟨"SY"⟩ ∨ e = ⟨"SZ"⟩
 
 theorem last_Y : Through at_ ⟨"EY"⟩ "endEvent" (.flows []) [] ∧ Passing at_ rooms ⟨"EY"⟩ (ends "EY" "f3" none) [] :=
@@ -1037,40 +1042,111 @@ theorem homeward : Homeward at_ rooms := fun o inside begun role continues => by
   · exact ⟨_, _, _, _, _, model_of (id := "Y") (start := "SY") (target := "a") (value := true) (incoming := "f1") (outgoing := "f3") rfl (by decide +kernel) (by decide +kernel) is_ begun role continues, by rw [is_]; exact room_Y⟩
   · exact ⟨_, _, _, _, _, model_of (id := "Z") (start := "SZ") (target := "b") (value := false) (incoming := "f2") (outgoing := "f4") rfl (by decide +kernel) (by decide +kernel) is_ begun role continues, by rw [is_]; exact room_Z⟩
 
-theorem every_flow {flow : FlowId} (inside : flow ∈ ([⟨"f1"⟩, ⟨"f2"⟩, ⟨"f3"⟩, ⟨"f4"⟩, ⟨"g1"⟩, ⟨"g2"⟩, ⟨"f0"⟩] : List FlowId)) : flowsOf flow := by
-  unfold flowsOf program; simp only [List.map_cons, List.map_nil, List.drop_succ_cons, List.drop_zero]
+theorem every_flow {flow : FlowId} (inside : flow ∈ ([⟨"f1"⟩, ⟨"f2"⟩, ⟨"f3"⟩, ⟨"f4"⟩, ⟨"g1"⟩, ⟨"g2"⟩, ⟨"f0"⟩, ⟨"e0"⟩, ⟨"h1"⟩] : List FlowId)) : flowsOf flow := by
+  unfold flowsOf program; simp only [List.map_cons, List.map_nil]
   simp only [List.mem_cons, List.not_mem_nil, or_false] at inside ⊢
-  rcases inside with h | h | h | h | h | h | h <;> simp [h]
+  rcases inside with h | h | h | h | h | h | h | h | h <;> simp [h]
+
+/-! ### The User Tasks -/
+
+theorem halts_of {id incoming outgoing : String} {parent : Option ElementId} (declared : program.element? ⟨id⟩ = some (user id incoming outgoing parent)) (typed : (program.sourceType? ⟨id⟩ == some "userTask") = true)
+    (unframed : program.framesElement (user id incoming outgoing parent) = false) (unread : (beginReads program (user id incoming outgoing parent)).all = false ∧ (beginReads program (user id incoming outgoing parent)).names.isEmpty = true) :
+    Halts at_ ⟨id⟩ (header id "userTask" parent) (activity incoming outgoing) {} "userTask" where
+  plain := { declared := by rw [named]; exact declared, user := rfl, unmapped := rfl, unframed := by rw [named]; exact unframed, unbound := rfl, single := rfl, untimed := rfl }
+  typed := typed_ _ _ typed
+  unmarked := by rw [named, declared]; rfl
+  unread := fun name reads => by
+    rw [named] at reads
+    rcases reads with all | inside
+    · exact Bool.false_ne_true (unread.1.symm.trans all)
+    · have none_ := List.isEmpty_iff.mp unread.2
+      rw [show (Element.activity (header id "userTask" parent) (activity incoming outgoing)) = user id incoming outgoing parent from rfl, none_] at inside; cases inside
+
+theorem halts_A : Halting at_ ⟨"A"⟩ := ⟨_, _, _, _, halts_of (id := "A") (incoming := "e0") (outgoing := "f0") (parent := none) rfl (by decide +kernel) (by decide +kernel) (by decide +kernel)⟩
+theorem halts_U : Halting at_ ⟨"U"⟩ := ⟨_, _, _, _, halts_of (id := "U") (incoming := "g1") (outgoing := "h1") (parent := some ⟨"Y"⟩) rfl (by decide +kernel) (by decide +kernel) (by decide +kernel)⟩
+
+theorem task_of {id incoming outgoing : String} {parent : Option ElementId} {o : Occurrence} (declared : program.element? ⟨id⟩ = some (user id incoming outgoing parent)) (typed : (program.sourceType? ⟨id⟩ == some "userTask") = true)
+    (free : ((user id incoming outgoing parent).outgoing.all (fun flow => (program.flow? flow).any (·.condition.isNone)) && ((user id incoming outgoing parent).envelope?.bind (·.defaultFlow)).isNone) = true)
+    (is_ : o.element = ⟨id⟩) (begun : o.begun = true) (continues : o.continuation = .flow) : K5bServing.Task at_ o (header id "userTask" parent) (activity incoming outgoing) "userTask" [⟨outgoing⟩] where
+  submits := by rw [named]; rfl
+  unlimited := by rw [named]; rfl
+  declared := by rw [named, is_]; exact declared
+  single := rfl
+  unhandled := rfl
+  typed := by rw [is_]; exact typed_ _ _ typed
+  begun := begun
+  continues := continues
+  jobless := no_after _ o is_
+  resolves := fun u => by
+    unfold resolveOutputs
+    simp only [named, is_, declared]
+    simp [user, activity, Element.envelope?, Ctx.completionOutputs, Ctx.evaluateMappingsWith, bind, Except.bind, pure, Except.pure]
+    simp [lastWrites, Kernel.keyed]
+  selects := flows_of (e := user id incoming outgoing parent) free
+  ordered := ordered_
+
+def isUser : Element → Bool
+  | .activity header _ => header.id == ⟨"A"⟩ || header.id == ⟨"U"⟩
+  | _ => true
+
+theorem exit_of {id incoming outgoing : String} {parent : Option ElementId} (declared : program.element? ⟨id⟩ = some (user id incoming outgoing parent)) (typed : (program.sourceType? ⟨id⟩ == some "userTask") = true)
+    (free : ((user id incoming outgoing parent).outgoing.all (fun flow => (program.flow? flow).any (·.condition.isNone)) && ((user id incoming outgoing parent).envelope?.bind (·.defaultFlow)).isNone) = true) (inside : flowsOf ⟨outgoing⟩)
+    (level : ((program.target? ⟨outgoing⟩).bind program.element?).all (fun target => target.header.parent == parent) = true)
+    {o : Occurrence} (is_ : o.element = ⟨id⟩) (begun : o.begun = true) (continues : o.continuation = .flow) {header' : Header} {payload' : ActivityPayload} {type_ : String} (declared' : program.element? o.element = some (.activity header' payload')) (typed' : at_.program.sourceType? o.element = some type_) :
+    ∃ flow, K5bServing.Task at_ o header' payload' type_ [flow] ∧ flowsOf flow ∧ ∀ target, Laws.Flow.Targets at_.program flow target → target.header.parent = header'.parent := by
+  rw [is_] at declared' typed'
+  obtain ⟨rfl, rfl⟩ := Element.activity.inj (Option.some.inj (declared.symm.trans declared'))
+  obtain rfl := Option.some.inj ((typed_ _ _ typed).symm.trans typed')
+  refine ⟨⟨outgoing⟩, task_of declared typed free is_ begun continues, inside, fun target targets => ?_⟩
+  rw [named] at targets
+  obtain ⟨to, at_to, found⟩ := targets
+  rw [at_to, Option.bind_some, found] at level
+  exact beq_iff_eq.mp level
+
+/-- **Each User Task of the program goes on by its one flow.** -/
+theorem exits : K5bOnward.Exits at_ flowsOf := fun o begun _ continues header' payload' work type_ halts => by
+  have declared := halts.plain.declared
+  rw [named] at declared
+  have which := every isUser (by decide +kernel) declared
+  have same : header'.id = o.element := Laws.IL.element?_header declared
+  simp only [isUser, Bool.or_eq_true, beq_iff_eq] at which
+  rcases which with is_ | is_
+  · exact exit_of (id := "A") (incoming := "e0") (outgoing := "f0") (parent := none) rfl (by decide +kernel) (by decide +kernel) (every_flow (by simp)) (by decide +kernel) (same.symm.trans is_) begun continues declared halts.typed
+  · exact exit_of (id := "U") (incoming := "g1") (outgoing := "h1") (parent := some ⟨"Y"⟩) rfl (by decide +kernel) (by decide +kernel) (every_flow (by simp)) (by decide +kernel) (same.symm.trans is_) begun continues declared halts.typed
 
 /-- Where a flow of the program leads. -/
 def Leads (flow : FlowId) : Prop := ∃ e, at_.program.target? flow = some e ∧
-  ((∃ element type_ leave flows, Passes at_ rooms flowsOf e element type_ leave flows ∧ element.jobBefore = false ∧ ∀ v scope u, Sends at_ leave (begunTask v flow e scope) u) ∨ ∃ header payload start type_, Enters at_ rooms startsOf e header payload start type_)
+  ((∃ element type_ leave flows, Passes at_ rooms flowsOf e element type_ leave flows ∧ element.jobBefore = false ∧ ∀ v scope u, Sends at_ leave (begunTask v flow e scope) u) ∨ (∃ header payload start type_, Enters at_ rooms startsOf e header payload start type_) ∨ Halting at_ e)
 
 theorem split_passes : Passes at_ rooms flowsOf ⟨"P"⟩ split "parallelGateway" (.flows [⟨"f1"⟩, ⟨"f2"⟩]) [⟨"f1"⟩, ⟨"f2"⟩] := ⟨split_through, split_passing, fun flow at_ => every_flow (by
   have : flow ∈ ([⟨"f1"⟩, ⟨"f2"⟩] : List FlowId) := at_
   simp only [List.mem_cons, List.not_mem_nil, or_false] at this ⊢; rcases this with h | h <;> simp [h])⟩
 
+theorem on_e0 : Leads ⟨"e0"⟩ := ⟨⟨"A"⟩, by rw [named]; rfl, .inr (.inr halts_A)⟩
+theorem on_g1 : Leads ⟨"g1"⟩ := ⟨⟨"U"⟩, by rw [named]; rfl, .inr (.inr halts_U)⟩
 theorem on_f0 : Leads ⟨"f0"⟩ := ⟨⟨"P"⟩, by rw [named]; rfl, .inl ⟨split, _, _, _, split_passes, rfl,
   fun v scope u => split_sends (header := header "P" "parallelGateway") (payload := { kind := .parallel, incoming := [⟨"f0"⟩], outgoing := [⟨"f1"⟩, ⟨"f2"⟩] }) (by rw [named]; rfl) rfl (by decide) rfl⟩⟩
-theorem on_f1 : Leads ⟨"f1"⟩ := ⟨⟨"Y"⟩, by rw [named]; rfl, .inr ⟨_, _, _, _, nest_Y, .inl rfl⟩⟩
-theorem on_f2 : Leads ⟨"f2"⟩ := ⟨⟨"Z"⟩, by rw [named]; rfl, .inr ⟨_, _, _, _, nest_Z, .inr rfl⟩⟩
+theorem on_f1 : Leads ⟨"f1"⟩ := ⟨⟨"Y"⟩, by rw [named]; rfl, .inr (.inl ⟨_, _, _, _, nest_Y, .inl rfl⟩)⟩
+theorem on_f2 : Leads ⟨"f2"⟩ := ⟨⟨"Z"⟩, by rw [named]; rfl, .inr (.inl ⟨_, _, _, _, nest_Z, .inr rfl⟩)⟩
 
 theorem ends_passes {id type_ : String} {element : Element} (last : Through at_ ⟨id⟩ type_ (.flows []) [] ∧ Passing at_ rooms ⟨id⟩ element []) : Passes at_ rooms flowsOf ⟨id⟩ element type_ (.flows []) [] := ⟨last.1, last.2, fun _ no => (nomatch no)⟩
 theorem on_f3 : Leads ⟨"f3"⟩ := ⟨⟨"EY"⟩, by rw [named]; rfl, .inl ⟨_, _, _, _, ends_passes last_Y, rfl, fun v scope u => last_send "EY" "f3" none v scope _ rfl u (by decide +kernel)⟩⟩
 theorem on_f4 : Leads ⟨"f4"⟩ := ⟨⟨"EZ"⟩, by rw [named]; rfl, .inl ⟨_, _, _, _, ends_passes last_Z, rfl, fun v scope u => last_send "EZ" "f4" none v scope _ rfl u (by decide +kernel)⟩⟩
-theorem on_g1 : Leads ⟨"g1"⟩ := ⟨⟨"SYE"⟩, by rw [named]; rfl, .inl ⟨_, _, _, _, ends_passes end_Y, rfl, fun v scope u => last_send "SYE" "g1" _ v scope _ rfl u (by decide +kernel)⟩⟩
+theorem on_h1 : Leads ⟨"h1"⟩ := ⟨⟨"SYE"⟩, by rw [named]; rfl, .inl ⟨_, _, _, _, ends_passes end_Y, rfl, fun v scope u => last_send "SYE" "h1" _ v scope _ rfl u (by decide +kernel)⟩⟩
 theorem on_g2 : Leads ⟨"g2"⟩ := ⟨⟨"SZE"⟩, by rw [named]; rfl, .inl ⟨_, _, _, _, ends_passes end_Z, rfl, fun v scope u => last_send "SZE" "g2" _ v scope _ rfl u (by decide +kernel)⟩⟩
 
 theorem leads (flow : FlowId) (inside : flowsOf flow) : Leads flow := by
   unfold flowsOf program at inside
-  simp only [List.map_cons, List.map_nil, List.drop_succ_cons, List.drop_zero, List.mem_cons, List.not_mem_nil, or_false] at inside
-  rcases inside with rfl | rfl | rfl | rfl | rfl | rfl | rfl
+  simp only [List.map_cons, List.map_nil, List.mem_cons, List.not_mem_nil, or_false] at inside
+  rcases inside with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
+  · exact on_e0
   · exact on_f0
   · exact on_f1
   · exact on_f2
   · exact on_f3
   · exact on_f4
   · exact on_g1
+  · exact on_h1
   · exact on_g2
 
 theorem one_flow {id : String} (inside : flowsOf ⟨id⟩) : ∀ flow ∈ queued at_ false [⟨id⟩], flowsOf flow := fun flow at_ => by
@@ -1101,9 +1177,55 @@ theorem laid : Laid at_ rooms startsOf flowsOf where
     · obtain rfl := only (start := "SZ") (target := "b") (value := false) (incoming := "f2") (outgoing := "f4") is_ rfl (by decide +kernel)
       exact one_flow (every_flow (by simp))
 
+/-! ## The state its closure begins in -/
+
+theorem begins_along : K5bLanes.Along at_ rooms startsOf flowsOf first where
+  flat := flat
+  lined := ⟨_, lined⟩
+  seated := fun x entry o _ _ found owns _ _ _ _ => by rw [(root_only x entry found).2.2] at owns; cases owns
+  tokens := fun key token found => by obtain ⟨_, source, same⟩ := token_only key token found; exact ⟨_, _, source, same, every_flow (by simp)⟩
+  signals := fun key signal found => (no_signals key signal found).elim
+  stays := ⟨fun id o found => (no_records id o found).elim, fun key item found => (no_items key item found).elim, fun x entry found => (root_only x entry found).2.1, fun id o found => (no_records id o found).elim⟩
+
+theorem begins_silent : Silent first := fun key => by
+  cases found : first.queuedSignals[key]? with
+  | none => rfl
+  | some signal => exact (no_signals key signal found).elim
+
+/-! ## Every reachable state -/
+
+/-- The start that is compared: an instance of the name `I`, which brings no variable. -/
+def Begins (payload : StartInput) : Prop := payload = { instanceId := "I" }
+
+theorem owes : K5bLasting.Owes program Begins rooms startsOf flowsOf where
+  stage := stage
+  rolled := rfl
+  submits := rfl
+  unlimited := rfl
+  laid := laid
+  exits := exits
+  plain := fun _ is_ => by rw [is_]; exact ⟨rfl, rfl, rfl⟩
+  begins := fun payload clocked start is_ opened => by
+    subst is_
+    have same := opened_ok.symm.trans opened
+    cases same
+    exact ⟨begins_along, begins_silent.sole⟩
+
+open Kernel.Proofs.Concurrency.Metered Kernel.Proofs.Concurrency.Agreement Kernel.Proofs.Concurrency.Schedules in
+/-- **Two orders agree from every reachable resting state.** From whatever state the program's start and any completions of its User Tasks lead to, and the
+completion of any User Task there, one schedule's commit is every claimed schedule's. -/
+theorem tasker_agrees {b clocked start : State} (served : K5bLasting.Served program Begins b) {data : CommandInput} (asked : K5bLasting.Completes_ data)
+    (opened : inputOpening Registry.hooks program (some b) (.command data) = .ok (clocked, start)) :
+    ∀ (schedule schedule' : Sched), Claimed (closureCtx Registry.hooks program (.command data)) schedule → Claimed (closureCtx Registry.hooks program (.command data)) schedule' →
+      ∀ (trace : List Action) (settled : State × Step.RunLog) (left : State),
+      MRuns Registry.hooks schedule (Metered.initial (closureCtx Registry.hooks program (.command data)) start) trace (.ok settled) → Laws.Step.closing program clocked (.ok settled) = .ok left →
+      Agrees Registry.hooks program (closureCtx Registry.hooks program (.command data)) clocked start left schedule' :=
+  K5bLasting.served_agrees owes served asked opened
 
 end K5bTasker
 
 #print axioms K5bTasker.admitted
-#print axioms K5bTasker.flat
 #print axioms K5bTasker.laid
+#print axioms K5bTasker.exits
+#print axioms K5bTasker.owes
+#print axioms K5bTasker.tasker_agrees
