@@ -9,7 +9,9 @@ What the port changed:
 
 Compile in this order from the checkout's root, each with `LEAN_PATH=<folder> ./scripts/lake.sh env lean -o <folder>/<Module>.olean -i <folder>/<Module>.ilean spikes/k5b-footprint/<Module>.lean`: Extra, EqualLocal, EqualBound, EqualPair, EqualHook, EqualRead, EqualClimb, EqualScan, EqualIndex, EqualUnit, EqualNames, EqualWrite, EqualAt, Offer, EqualBegin, EqualTask, EqualWriter, EqualReader, EqualApart, EqualCompact, EqualSettled, EqualInside, EqualClear, EqualLeave, Contests, Offered, EqualEffect, Waking, Queues, Writes, Evaluates, Silent, Leaves, Opens, Priced, Hung, Hosted, Jobs, Caught, Own, Begins, Roots, Leads, Enters, Disarms, Scoped, Interrupts, Started, Completed, Raised, Parks, Thrown, Works, Calls, Returns, Loops, Instances, Counts, Cuts, Fires, Wipes, Breaks, Meets. The modules on one Compensation throw (2026-12-25) follow: Waits, Reverse, Covered, Both, NoClause and Retention need the library alone, Selects also needs Completed. The accuracy half in `spikes/k5b-resume` compiles first; `Contests` and what follows import it.
 
-The second pilot's modules (one connected case from the opening unit to the agreement) compile last, in this order: Ties, Queued, Twins, Fork, Lines, Accounts, Tended, Closes.
+The second pilot's modules (one connected case from the opening unit to the agreement) follow, in this order: Ties, Queued, Twins, Fork, Lines, Accounts, Tended, Closes.
+
+The third pilot's modules (two Sub-Process completions that write, from a split's births to their exchange, with one concrete program) compile last, in this order: Closers, Scribes, Exits, Crossing, Allots, Throughs, Passages, Lanes, Paths, Splitter, Splitting, Stepping, Running, Walking, Meeting, Going, Mixing, Tying.
 
 ## Which hooks have their footprint proved (2026-12-24)
 
