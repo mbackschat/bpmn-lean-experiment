@@ -289,7 +289,7 @@ theorem raising_catches {raised : Raised} {origin : Origin} {host : Option (Occu
       have hung : Hung o.id s item := ⟨found, by rw [attached]; exact congrArg some at_⟩
       exact taken o e same raises record lies named hung (armed item hung)
   · obtain ⟨stands, lies, quiet⟩ := raiser.thrower calm id thrown
-    exact ⟨.inr thrown, stands, ⟨_, .inl rfl, lies.symm⟩, fun _ _ found at_ => absurd at_ (quiet _ _ found)⟩
+    exact .known ⟨.inr thrown, stands, ⟨_, .inl rfl, lies.symm⟩, fun _ _ found at_ => absurd at_ (quiet _ _ found)⟩ rfl
   · obtain ⟨stands, interior⟩ := clears x drops
     exact raising_drops drops stands interior
 

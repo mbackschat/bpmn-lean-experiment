@@ -144,7 +144,9 @@ theorem idle_stays (wired : Wired ctx) (model : Model ctx o header payload type_
       · exact free _ (.token (less.tokens _ _ old) same)
       · refine other.closes.beside pends.closes ?_
         rw [← new, same]; exact List.suffix_refl _
-    | item there waits same => exact free _ (.item (less.items _ _ (items ▸ there)) waits same)
+    | item there waits same =>
+      obtain ⟨_, was⟩ := items _ _ there
+      exact free _ (.item (less.items _ _ was) waits same)
     | record there begun same => exact free _ (.record (less.records _ _ (records ▸ there)) begun same)
     | scope there same => exact free _ (.scope (less.scopes _ _ (scopes ▸ there)) same)
     | parked there same => exact free _ (.parked (less.parked _ _ (slots ▸ there)) same)
