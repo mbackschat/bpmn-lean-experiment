@@ -40,7 +40,7 @@ open K5bFired (Separate owned_stands)
 open K5bAccuracy (Wired)
 open Kernel.Laws.Flow (Visit Contested AnchorOf Interruption FirstWithdrawal Region Removes)
 
-local instance : K5bAccuracy.Waits := .all
+local instance waitsFork : K5bAccuracy.Waits := .all
 
 variable {ctx : Ctx} {s t : State} {v w : UnitKey}
 
