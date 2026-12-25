@@ -6,8 +6,10 @@
  * in, which no input states (COMPENSATION-SEMANTICS-SPEC I1 (d), DC15 (c)). So these checks guarantee, for any two records
  * that one closure completes and one Compensation throw or Cancel End may meet:
  *
- * 1. Of two subjects, where the second really read a name the first wrote, in this closure or an earlier one, or a token
- *    went from the first to the second, the structural order has the first before the second.
+ * 1. Of two subjects, where the second really read a value the first wrote and nothing had replaced, in this closure or an
+ *    earlier one, or a token went from the first to the second through Gateways and intermediate Events only (`flowReaches`),
+ *    the structural order has the first before the second, so the second's handler finishes before the first's begins. What
+ *    runs inside a subject counts as its own.
  * 2. Of one subject, neither record came about because of the other: two tokens, or two instances of a parallel
  *    Multi-Instance Sub-Process, which §13.5.5 lets compensate in parallel, may leave records without an order.
  *
@@ -51,6 +53,7 @@ import {
   type Reading,
   type Visit,
   VisitTag,
+  visitSubscription,
 } from "./closure.js";
 import { checkedWalk } from "./check.js";
 import { begunBy, closureOrder, endsAlone, holdsWork, inputClosures, instanceClosure, settledWalk } from "./concurrency.js";
@@ -181,7 +184,10 @@ const resumesInside = (program: Program, closure: Closure, subject: Element): bo
   return at !== null && liesWithin(program, at, subject);
 });
 
-/** The element whose wait `visit` may end: none for one that begins or passes an element, or completes one for what it holds. */
+/**
+ * The element whose wait `visit` may end, an Event Sub-Process for the Scope it starts in, whose own work it may cut short: none for
+ * one that begins any other element, passes one, or completes one for what it holds.
+ */
 function waitOf(program: Program, visit: Visit): Element | null {
   switch (visit.tag) {
     case VisitTag.Completes:
@@ -190,6 +196,7 @@ function waitOf(program: Program, visit: Visit): Element | null {
     case VisitTag.Released:
       return anchorOf(program, visit);
     case VisitTag.Enters:
+      return visitSubscription(visit) === null ? null : visit.element;
     case VisitTag.Passes:
       return null;
   }

@@ -7,7 +7,7 @@
  * `packages/differential/test/schedule-oracle-records.test.ts` that each refused model races, but those marked `races: false`.
  */
 import {
-  activity, boundary, catchEvent, compensationTrigger, end, eventSubProcess, flow, gateway, hears, literalValue, loop, mapping, scope, start, throwing, throws, variable, writer,
+  activity, boundary, catchEvent, compensationTrigger, end, eventBased, eventSubProcess, flow, gateway, hears, literalValue, loop, mapping, scope, start, throwing, throws, variable, writer,
 } from "./admission-refusal-support.ts";
 import type { Json } from "./admission-refusal-support.ts";
 import { compensateAll } from "./compensation-support.ts";
@@ -427,21 +427,42 @@ const cameRound = (joined: Joined) => (waits: boolean): ToldPair => {
   };
 };
 
+/** The ways one Signal, or one write of `go`, ends the wait at `Xw` inside `X`: the elements, their flows on from `Xw`, and a called process. */
+type Ending = Readonly<{ by: string; write?: true; elements: Json[]; flows: string; called?: ReturnType<typeof processOf> }>;
+const nested = (id: string, inside: Json[]): Json[] => [scope(id, "embedded", {}, {}, "X"), start(`${id}s`, null, [], id), ...inside, end(`${id}x`, "none", id)];
+const beside = (trigger: Json, parent: string): Json[] =>
+  [scope("K", eventSubProcess(trigger, true), {}, {}, parent), start("Ks", trigger, [], "K"), end("Kx", "none", "K")];
+const onward = "Xw>Xx";
+const endings: readonly Ending[] = [
+  { by: "a catch", elements: [catchEvent("Xw", hears("Go"), [], "X")], flows: onward },
+  { by: "a Conditional catch", write: true, elements: [catchEvent("Xw", present("go"), [], "X")], flows: onward },
+  { by: "a boundary Event", elements: [user("Xw", "X", { boundaries: [boundary("Xg", hears("Go"), { outgoing: ["Xg_Xx"] })] })], flows: `${onward} Xg>Xx` },
+  { by: "an arm of an Event-Based Gateway", elements: [gateway("Xw", eventBased(), {}, "X"), catchEvent("Xg", hears("Go"), [], "X"), catchEvent("Xo", hears("Other"), [], "X")], flows: "Xw>Xg Xw>Xo Xg>Xx Xo>Xx" },
+  { by: "a catch in a Sub-Process inside it", elements: nested("Xw", [catchEvent("Xg", hears("Go"), [], "Xw")]), flows: `${onward} Xws>Xg Xg>Xwx` },
+  { by: "a catch in a process it calls", elements: [callOf("Xw", "L", {}, "X")], flows: onward, called: processOf("L", [start("Ls"), catchEvent("Lw", hears("Go")), end("Lx")], "Ls>Lw Lw>Lx") },
+  { by: "an Event Sub-Process", elements: [user("Xw", "X"), ...beside(hears("Go"), "X")], flows: `${onward} Ks>Kx` },
+  { by: "a Conditional Event Sub-Process", write: true, elements: [user("Xw", "X"), ...beside(present("go"), "X")], flows: `${onward} Ks>Kx` },
+  { by: "an Event Sub-Process of a Sub-Process inside it", elements: [...nested("Xw", [user("Xg", "Xw")]), ...beside(hears("Go"), "Xw")], flows: `${onward} Xws>Xg Xg>Xwx Ks>Kx` },
+];
+
 /**
- * `X` writes `x` in one closure and stays open at `Xw`; one Signal ends it and `Y`, which reads `x` as it completes, so their closure
- * holds the read alone and no race. An untaken way back puts `Y` first in the program's structure.
+ * `X` writes `x` in one closure and stays open at `Xw`. `T` ends `Y`, which reads `x`, and what `Y` leads to ends `X` (`ending`) in the
+ * same closure, which holds the read alone and no race. An untaken way back puts `Y` first in the program's structure. With `waits`, `Y`
+ * itself ends `X` and completes only after `P`.
  */
-const leftOpen = (waits: boolean): ToldPair => {
-  const [gate, ways] = aside("G", "X", "V"), [thrower] = throwAfter("G");
+const leftOpen = (ending: Ending) => (waits: boolean): ToldPair => {
+  const [gate, ways] = aside("G", "X", waits ? "V" : "Z"), [thrower] = throwAfter("G"), parent = waits ? "Y" : null;
+  const [tells, tellsFlows] = ending.write === true ? writer("Z", "go", "yes", parent) : [[throwing("Z", throws("Go"), parent)], []];
   return {
-    name: `a Sub-Process that wrote before one Signal ends it and the one that reads it${waits ? ", a wait in that one after the Signal" : ""}`,
+    name: `a Sub-Process that wrote before one input ends it, by ${ending.by}, and the one that read it${waits ? ", a wait in that one after the end" : ""}`,
     refusals: waits ? [] : [["compensation.unorderedDependency", "X"]], open: waits ? ["Yh"] : ["Xh"],
     stimuli: [begun, done("U"), done("T"), ...(waits ? [done("P")] : []), done("V")],
-    program: modelOf([start("S"), gateway("F", "parallel"), user("U"), user("T"), throwing("Z", throws("Go")), end("Zz"), end("Xz"),
+    program: modelOf([start("S"), gateway("F", "parallel"), user("U"), ...tells, end("Xz"),
       scope("X", "embedded", {}, compensable("X")), start("Xs", null, [], "X"), gateway("H", { exclusive: { candidates: ["H_Xx"], default: "H_R" } }, {}, "X"),
-      scope("R", "embedded", {}, { outputs: [mapping("x", literalValue(yes))] }, "X"), start("Rs", null, [], "R"), end("Rx", "none", "R"), catchEvent("Xw", hears("Go"), [], "X"), end("Xx", "none", "X"),
-      ...telling("Y", false, [catchEvent("Yw", hears("Go"), [], "Y"), ...(waits ? [user("P", "Y")] : [])]), gate, ...thrower, ...undoing("X", "Y")],
-      [...along(`S>F F>U F>T F>Y U>X X>Xz T>Z Z>Zz Xs>H H>R Rs>Rx R>Xw Xw>Xx Ys>Yw ${waits ? "Yw>P P>Yx" : "Yw>Yx"} Y>G V>Q Q>E`), flow("H_Xx", "H", "Xx", never), ...ways], ["never", "saved", "x"]),
+      scope("R", "embedded", {}, { outputs: [mapping("x", literalValue(yes))] }, "X"), start("Rs", null, [], "R"), end("Rx", "none", "R"), ...ending.elements, end("Xx", "none", "X"), ...(ending.called?.elements ?? []),
+      ...telling("Y", false, [user("T", "Y"), ...(waits ? [user("P", "Y")] : [])]), gate, ...thrower, ...undoing("X", "Y")],
+      [...along(`S>F F>U F>Y U>X X>Xz Xs>H H>R Rs>Rx R>Xw ${ending.flows} Ys>T ${waits ? "T>Z Z>P P>Yx" : "T>Yx Z>V"} Y>G V>Q Q>E${ending.called === undefined ? "" : ` ${ending.called.flows}`}`), flow("H_Xx", "H", "Xx", never), ...ways, ...tellsFlows],
+    ["go", "never", "saved", "x"], ending.called === undefined ? [] : [ending.called.process]),
   };
 };
 
@@ -459,4 +480,4 @@ const passedWait = (byName: boolean): ToldPair => {
 export const toldPairs: readonly ToldPair[] = [upstream(true), upstream(false), woken(true), woken(false), wokenAgain(true), wokenAgain(false),
   doubled(false, false), doubled(true, false), doubled(false, true), doubled(true, true), cameBack, rounds, successive,
   bothFlows("Parallel", false), bothFlows("Parallel", true), bothFlows("Inclusive", false), bothFlows("Inclusive", true), copied("Parallel", false), copied("Parallel", true), copied("Inclusive", false), copied(null, false),
-  cameRound("Parallel"), cameRound("Inclusive"), cameRound(null), leftOpen, passedWait].flatMap((pair) => [pair(false), pair(true)]);
+  cameRound("Parallel"), cameRound("Inclusive"), cameRound(null), ...endings.filter(({ write }) => write !== true).map(leftOpen), passedWait].flatMap((pair) => [pair(false), pair(true)]).concat(endings.filter(({ write }) => write === true).map((ending) => leftOpen(ending)(false)));

@@ -9,8 +9,10 @@ one closure by the structural order of their subjects (`Kernel.structurallyBefor
 them in, which no input states (COMPENSATION-SEMANTICS-SPEC I1 (d), DC15 (c)). So these checks guarantee, for any two records
 that one closure completes and one Compensation throw or Cancel End may meet:
 
-1. Of two subjects, where the second really read a name the first wrote, in this closure or an earlier one, or a token went
-   from the first to the second, the structural order has the first before the second.
+1. Of two subjects, where the second really read a value the first wrote and nothing had replaced, in this closure or an
+   earlier one, or a token went from the first to the second through Gateways and intermediate Events only (`flowReaches`), the
+   structural order has the first before the second, so the second's handler finishes before the first's begins. What runs
+   inside a subject counts as its own.
 2. Of one subject, neither record came about because of the other: two tokens, or two instances of a parallel Multi-Instance
    Sub-Process, which §13.5.5 lets compensate in parallel, may leave records without an order.
 
@@ -129,11 +131,13 @@ def laterThan (reading : Reading) (program : Program) (walks : List Closure) (be
     begunAt program [within] fun element => !liesWithin program element subject && openBeside program beside subject element)
   if within.checked && closure.checked then some closure else none
 
-/-- The element whose wait `visit` may end: none for one that begins or passes an element, or completes one for what it holds. -/
+/-- The element whose wait `visit` may end, an Event Sub-Process for the Scope it starts in, whose own work it may cut short: none
+for one that begins any other element, passes one, or completes one for what it holds. -/
 def waitOf (program : Program) : Visit → Option Element
   | .completes element => if holdsWork element then none else some element
   | visit@(.fires _) | visit@(.released _) => anchorOf program visit
-  | .enters _ | .passes _ => none
+  | visit@(.enters element) => (visitSubscription visit).map fun _ => element
+  | .passes _ => none
 
 /-- Whether `closure` goes on from a wait inside `subject`, so that it may complete an occurrence an earlier input left open. -/
 def resumesInside (program : Program) (closure : Closure) (subject : Element) : Bool :=
