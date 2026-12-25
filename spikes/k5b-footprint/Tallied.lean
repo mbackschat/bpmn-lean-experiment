@@ -406,7 +406,7 @@ theorem tally_covers (c : Cell) (written : (tallyCells ctx v y o body s).writes 
 /-- The states the unit runs in, `s` being the one its cells are named at. -/
 structure Tallying (ctx : Ctx) (v : UnitKey) (y : ScopeOccurrenceId) (entry : ScopeOccurrence) (o : Occurrence) (body : OccurrenceId) (loop : MultiInstance) (index : Nat) (record : MultiInstanceRecord) (s u : State) : Prop where
   idles : Idles ctx v y entry o u
-  fits : Fits ctx body o y loop index record
+  outside : ¬ atOrBelow y record.scope = true
   stands : u.slots.multiInstanceMap[body]? = some record
   one : Clearable y (first o v s) (first o v u)
   two : Clearable o.scope (leftFor ctx v y o s) (leftFor ctx v y o u)
@@ -531,8 +531,8 @@ theorem tallyKey_runs (around : Above y o.scope) : Runs (Tallying ctx v y entry 
     simpa [keyOf_eq] using this
 
 /-- **The whole unit runs in its cells.** -/
-theorem tally_held (wired : Wired ctx) (counted : Counted ctx o loop body header payload type_) (around : Above y o.scope) (at_ : Tallying ctx v y entry o body loop index record s s) :
-    Runs (Tallying ctx v y entry o body loop index record s) (lift (tally ctx v y entry)) (tallyCells ctx v y o body s) s := by
+theorem tallied_held (around : Above y o.scope) (at_ : Tallying ctx v y entry o body loop index record s s) :
+    Runs (Tallying ctx v y entry o body loop index record s) (fun u => .ok (tallied ctx v y entry o body index record u, ())) (tallyCells ctx v y o body s) s := by
   refine (Runs.next (Then := (Tallying ctx v y entry o body loop index record s)) (g := fun key => andThen (fun u => .ok (begins v u, ())) fun _ => andThen (fun u => .ok (u.withoutRecord o.id, ())) fun _ =>
     andThen (fun u => .ok (u.leaveScope ctx.positionLe y, ())) fun _ => andThen (fun u => .ok ({ u with draft := { u.draft with offered := 0 } }, ())) fun _ => tallyLeave ctx v y entry o body ((Ending.completed none).on index record) key)
     tally_covers (tallyKey_runs around) at_ (fun t key ran => ?_) fun u t _ held _ ran => by cases ran; exact held).on at_ (fun _ held => held) fun u held => ?_
@@ -540,8 +540,13 @@ theorem tally_held (wired : Wired ctx) (counted : Counted ctx o loop body header
     refine Runs.next (Then := Midst (Tallying ctx v y entry o body loop index record s) (begins v)) tally_covers (running_runs (fun u u' agree => ?_) (fun u c other => by cases c <;> first | rfl | exact absurd rfl other) s) at_ (fun t _ ran => ?_) fun u t _ held _ ran => by cases ran; exact ⟨u, held, rfl⟩
     · simp only [Cell.Agree, runningOf, Prod.mk.injEq] at agree ⊢; exact ⟨trivial, trivial, agree.2.2⟩
     · cases ran; exact tallyRecord_runs around at_ _
-  · unfold lift
-    rw [tally_eq wired counted held.idles held.fits.counting held.stands held.fits.outside]
+  · rfl
+
+theorem tally_held (wired : Wired ctx) (counted : Counted ctx o loop body header payload type_) (around : Above y o.scope) (fits : Fits ctx body o y loop index record) (at_ : Tallying ctx v y entry o body loop index record s s) :
+    Runs (Tallying ctx v y entry o body loop index record s) (lift (tally ctx v y entry)) (tallyCells ctx v y o body s) s :=
+  (tallied_held around at_).on at_ (fun _ held => held) fun u held => by
+    unfold lift
+    rw [tally_eq wired counted held.idles fits.counting held.stands held.outside]
     rfl
 
 /-! ## Two of them -/
@@ -558,7 +563,7 @@ record that stood) and they share no cell but the loop's (`apart`, `apart'`). -/
 theorem tallies_meet (wired : Wired ctx) (counted : Counted ctx o loop body header payload type_) (counted' : Counted ctx o' loop body header' payload' type')
     (around : Above y o.scope) (around' : Above y' o'.scope) (other : o.id ≠ body) (other' : o'.id ≠ body)
     (at_ : Tallying ctx v y entry o body loop index record s s) (at' : Tallying ctx w y' entry' o' body loop index' record s s)
-    (instances : index' ≠ index) (scopes : o'.scope ≠ o.scope) (third : record.completed + record.terminated + 2 < record.iterations.size)
+    (fits : Fits ctx body o y loop index record) (fits' : Fits ctx body o' y' loop index' record) (instances : index' ≠ index) (scopes : o'.scope ≠ o.scope) (third : record.completed + record.terminated + 2 < record.iterations.size)
     {t z : State} (ranF : tally ctx v y entry s = .ok t) (ranG : tally ctx w y' entry' t = .ok z)
     (atT : Tallying ctx w y' entry' o' body loop index' record s (put body record (s.slots.touchedBodies[body]?) t))
     (atU : ∀ u, tally ctx w y' entry' s = .ok u → Tallying ctx v y entry o body loop index record s (put body record (s.slots.touchedBodies[body]?) u))
@@ -572,11 +577,11 @@ theorem tallies_meet (wired : Wired ctx) (counted : Counted ctx o loop body head
     | error _ => rw [made] at ran; cases ran
     | ok _ => rw [made] at ran; cases ran; rfl
   have forth : ∀ {f : State → Outcome} {u u' : State}, f u = .ok u' → lift f u = .ok (u', ()) := fun ran => by unfold lift; rw [ran]; rfl
-  obtain ⟨u, one, two⟩ := countings_meet (program := ctx.program) (body := body) (s := s) at_.stands (forth ranF) (forth ranG) (tally_held wired counted around at_) (tally_held wired counted' around' at') at_ at' atT
-    (fun u _ ran => atU u (back ran)) (tally_even wired counted at_.idles other at_.fits at_.stands) (fun u _ ran => tally_even wired counted (atU u (back ran)).idles other (atU u (back ran)).fits (atU u (back ran)).stands)
-    (tally_even wired counted' at'.idles other' at'.fits at'.stands) (tally_even wired counted' atT.idles other' atT.fits atT.stands) at_.fits at'.fits
-    (at_.fits.after instances scopes at'.fits.counting.inside third) (at'.fits.after (Ne.symm instances) (Ne.symm scopes) at_.fits.counting.inside third)
-    (endings_meet _ _ (Ne.symm instances) (Ne.symm scopes) at_.fits.counting.inside at'.fits.counting.inside) rest restT (fun u _ ran => restU u (back ran)) restZ (fun u _ x _ ran ran' => restY u x (back ran) (back ran')) apart apart'
+  obtain ⟨u, one, two⟩ := countings_meet (program := ctx.program) (body := body) (s := s) at_.stands (forth ranF) (forth ranG) (tally_held wired counted around fits at_) (tally_held wired counted' around' fits' at') at_ at' atT
+    (fun u _ ran => atU u (back ran)) (tally_even wired counted at_.idles other fits at_.stands) (fun u _ ran => tally_even wired counted (atU u (back ran)).idles other fits (atU u (back ran)).stands)
+    (tally_even wired counted' at'.idles other' fits' at'.stands) (tally_even wired counted' atT.idles other' fits' atT.stands) fits fits'
+    (fits.after instances scopes fits'.counting.inside third) (fits'.after (Ne.symm instances) (Ne.symm scopes) fits.counting.inside third)
+    (endings_meet _ _ (Ne.symm instances) (Ne.symm scopes) fits.counting.inside fits'.counting.inside) rest restT (fun u _ ran => restU u (back ran)) restZ (fun u _ x _ ran ran' => restY u x (back ran) (back ran')) apart apart'
   exact ⟨u, back one, back two⟩
 
 /-! ## Their cells -/
@@ -1060,9 +1065,7 @@ theorem Less.puts {t : State} {r r' : MultiInstanceRecord} (less : Less s t) (st
     · exact less.9 id run found⟩
 
 /-- **The unit leaves nothing that did not stand.** -/
-theorem Tallying.shrinks (wired : Wired ctx) (counted : Counted ctx o loop body header payload type_) (at_ : Tallying ctx v y entry o body loop index record s s) {t : State} (ran : tally ctx v y entry s = .ok t) : Less s t := by
-  rw [tally_eq wired counted at_.idles at_.fits.counting at_.stands at_.fits.outside] at ran
-  cases ran
+theorem Tallying.less (at_ : Tallying ctx v y entry o body loop index record s s) : Less s (tallied ctx v y entry o body index record s) := by
   have less : Less s (leftFor ctx v y o s) := (begins_less (v := v)).trans ((without_less (begins v s) o.id).trans left_less)
   have filled := (at_.filled (r := (Ending.completed none).on index record) (key := (begins v s).keyOf o)).1.tokens
   have last : Less s ((leftFor ctx v y o s).leaveScope ctx.positionLe o.scope) := less.trans (leave_less _ _)
@@ -1074,13 +1077,17 @@ theorem Tallying.shrinks (wired : Wired ctx) (counted : Counted ctx o loop body 
   exact counts.trans (closing_less u' _ _ _ _ filled)
 
 /-- **The other unit still starts as it did**, once this one ran and whatever the loop's record says. -/
-theorem Tallying.survives (wired : Wired ctx) (counted : Counted ctx o loop body header payload type_) (around : Above y o.scope) (at_ : Tallying ctx v y entry o body loop index record s s)
+theorem Tallying.shrinks (wired : Wired ctx) (counted : Counted ctx o loop body header payload type_) (fits : Fits ctx body o y loop index record) (at_ : Tallying ctx v y entry o body loop index record s s) {t : State} (ran : tally ctx v y entry s = .ok t) : Less s t := by
+  rw [tally_eq wired counted at_.idles fits.counting at_.stands at_.outside] at ran
+  cases ran; exact at_.less
+
+theorem Tallying.survives (wired : Wired ctx) (counted : Counted ctx o loop body header payload type_) (around : Above y o.scope) (fits : Fits ctx body o y loop index record) (at_ : Tallying ctx v y entry o body loop index record s s)
     (at' : Tallying ctx w y' entry' o' body loop index' record s s) (rest : Rested ctx.program s) (alone : Alone y o s) (alone' : Alone y' o' s) (unrelated : Unrelated v w) (ids : o.id ≠ o'.id) (refs : key s o ≠ key s o') (other' : o'.id ≠ body)
     (inner : y ≠ y') (outer : o.scope ≠ o'.scope) (cross : y ≠ o'.scope) (cross' : o.scope ≠ y') {t : State} (ran : tally ctx v y entry s = .ok t) (restT : Rested ctx.program t) (touched : Option Unit) :
     Tallying ctx w y' entry' o' body loop index' record s (put body record touched t) := by
-  have less := (at_.shrinks wired counted ran).puts at_.stands rfl touched (r' := record)
+  have less := (at_.shrinks wired counted fits ran).puts at_.stands rfl touched (r' := record)
   have lone := alone.lone at_.idles rest.formed
-  obtain ⟨t', ran', cells⟩ := (tally_held wired counted around at_).located s at_ (fun c _ => .refl c s) t () (by unfold lift; rw [ran]; rfl)
+  obtain ⟨t', ran', cells⟩ := (tally_held wired counted around fits at_).located s at_ (fun c _ => .refl c s) t () (by unfold lift; rw [ran]; rfl)
   have kept : ∀ c, Mine w o'.id (key s o') y' o'.scope body c → c ≠ .running → ¬ OfLoop body c → c.Agree s t := fun c mine shared loop =>
     ((cells c).2 fun written => shared (mine_apart unrelated ids refs inner outer cross cross' loop (lone.writes written) mine)).1
   have scopeY := kept (.scope y') (.inner .scope) (by simp) (fun no => nomatch no)
@@ -1096,7 +1103,7 @@ theorem Tallying.survives (wired : Wired ctx) (counted : Counted ctx o loop body
     · obtain ⟨e, found, rest⟩ := alone'.stands.inner; exact ⟨e, scopeY.trans found, rest⟩
     · obtain ⟨e, found, rest⟩ := alone'.stands.outer; exact ⟨e, scopeX.trans found, rest⟩
   obtain ⟨one, two⟩ := alone'.clears (ctx := ctx) (v := w) alone'' scopeY scopeX
-  refine ⟨?_, at'.fits, by simp [put], one, two⟩
+  refine ⟨?_, at'.outside, by simp [put], one, two⟩
   have idles := at'.idles
   refine ⟨⟨t, restT, rfl, rfl, rfl⟩, ?_, idles.unseeded, idles.unoffered, idles.named, idles.owner, idles.element, record'.trans idles.record, fun item inside => ?_, ?_, ?_, ?_, ?_⟩
   · have := idles.unrun
@@ -1141,14 +1148,14 @@ theorem idles_meet (wired : Wired ctx) (counted : Counted ctx o loop body header
   have cross' : o.scope ≠ y' := fun same => beyond (same ▸ List.suffix_refl _)
   have clears := alone.clears (ctx := ctx) (v := v) alone rfl rfl
   have clears' := alone'.clears (ctx := ctx) (v := w) alone' rfl rfl
-  have at_ : Tallying ctx v y entry o body loop index record s s := ⟨idles, fits, stands, clears.1, clears.2⟩
-  have at' : Tallying ctx w y' entry' o' body loop index' record s s := ⟨idles', fits', stands, clears'.1, clears'.2⟩
+  have at_ : Tallying ctx v y entry o body loop index record s s := ⟨idles, fits.outside, stands, clears.1, clears.2⟩
+  have at' : Tallying ctx w y' entry' o' body loop index' record s s := ⟨idles', fits'.outside, stands, clears'.1, clears'.2⟩
   have back : Unrelated w v := ⟨unrelated.1.symm, fun index => ⟨(unrelated.2 index).2.2.1, (unrelated.2 index).2.2.2, (unrelated.2 index).1, (unrelated.2 index).2.1⟩⟩
   have lone := alone.lone idles rest.formed
   have lone' := alone'.lone idles' rest.formed
-  exact tallies_meet wired counted counted' around around' other other' at_ at' instances outer.symm third ranF ranG
-    (at_.survives wired counted around at' rest alone alone' unrelated ids refs other' inner outer cross cross' ranF restT _)
-    (fun u ran => at'.survives wired counted' around' at_ rest alone' alone back ids.symm refs.symm other inner.symm outer.symm cross'.symm cross.symm ran (restU u ran) _)
+  exact tallies_meet wired counted counted' around around' other other' at_ at' fits fits' instances outer.symm third ranF ranG
+    (at_.survives wired counted around fits at' rest alone alone' unrelated ids refs other' inner outer cross cross' ranF restT _)
+    (fun u ran => at'.survives wired counted' around' fits' at_ rest alone' alone back ids.symm refs.symm other inner.symm outer.symm cross'.symm cross.symm ran (restU u ran) _)
     rest restT restU restZ restY (tallies_apart unrelated lone lone' around' ids refs outside beyond outer cross cross')
     fun c loop written shared => (tallies_apart back lone' lone around ids.symm refs.symm outside' beyond' outer.symm cross'.symm cross.symm c loop written shared).1
 

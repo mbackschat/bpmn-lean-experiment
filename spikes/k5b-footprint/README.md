@@ -13,7 +13,7 @@ The second pilot's modules (one connected case from the opening unit to the agre
 
 The third pilot's modules (two Sub-Process completions that write, from a split's births to their exchange, with one concrete program) compile last, in this order: Closers, Scribes, Exits, Crossing, Allots, Throughs, Passages, Lanes, Paths, Splitter, Splitting, Stepping, Running, Walking, Meeting, Going, Mixing, Tying.
 
-The sixth pilot's modules compile after Tying, in this order, except that Voids and Finishing need only Siblings and Tallied: Voids, Finishing, Overheard, Hearing, Blending, Neighbours, Rising, Audible, Looping, Tapping, Occurring, Queueing, Sounding. It changed Siblings, Tallied, Closers, Scribes, Exits, Crossing, Raised, Meets, Meeting, Allots and Mixing, so what imports them compiles again.
+The sixth pilot's modules compile after Tying, in this order, except that Voids and Finishing need only Siblings and Tallied: Voids, Finishing, Overheard, Hearing, Blending, Neighbours, Rising, Audible, Looping, Lasting, Tapping, Occurring, Queueing, Sounding. It changed Siblings, Tallied, Closers, Scribes, Exits, Crossing, Raised, Meets, Meeting, Allots and Mixing, so what imports them compiles again.
 
 ## Which hooks have their footprint proved (2026-12-24)
 

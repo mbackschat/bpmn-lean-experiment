@@ -123,7 +123,7 @@ variable {ctx : Ctx} {s t u : State} {v w : UnitKey} {y : ScopeOccurrenceId} {en
 /-- **What is known of the pending end of an instance** that is not the loop's last. -/
 structure Ends' (ctx : Ctx) (v : UnitKey) (y : ScopeOccurrenceId) (entry : ScopeOccurrence) (o : Occurrence) (body : OccurrenceId) (loop : MultiInstance) (index : Nat) (record : MultiInstanceRecord) (s : State) : Prop where
   idles : Idles ctx v y entry o s
-  fits : Fits ctx body o y loop index record
+  outside : ¬ atOrBelow y record.scope = true
   stands : s.slots.multiInstanceMap[body]? = some record
   alone : Alone y o s
   found : s.scopeMap[y]? = some entry
@@ -148,7 +148,7 @@ theorem Ends'.closes (a : Ends' ctx v y entry o body loop index record s) (rest 
 
 theorem Ends'.tallying (a : Ends' ctx v y entry o body loop index record s) : Tallying ctx v y entry o body loop index record s s :=
   have clears := a.alone.clears (ctx := ctx) (v := v) a.alone rfl rfl
-  ⟨a.idles, a.fits, a.stands, clears.1, clears.2⟩
+  ⟨a.idles, a.outside, a.stands, clears.1, clears.2⟩
 
 /-- What the count alone does: it goes on with the loop from the instance's scope occurrence, alone there. -/
 def countEffect (o : Occurrence) (body : OccurrenceId) : Effect where
@@ -341,11 +341,11 @@ theorem tallied_bound (bound : VarsBound s) (keyed : ScopesKeyed s.scopeMap) : V
     simp [K5bTallied.tallied, K5bTallied.closing, queueBatch_grouped_eq, Laws.Step.journalDraft_eq, recordEnd_eq, K5bSiblings.put]
 
 /-- **What the end of an instance leaves**: nothing that did not stand, at rest. -/
-theorem tally_leaves (wired : Wired ctx) (asked : K5bDue.Asked ctx.program) (counted : K5bTallied.Counted ctx o loop body header payload type_) (whole : Whole ctx s) (pends : Pends ctx v y entry o s) (untokened : s.queuedTokens[v]? = none)
+theorem tally_leaves (wired : Wired ctx) (asked : K5bDue.Asked ctx.program) (counted : K5bTallied.Counted ctx o loop body header payload type_) (fits : Fits ctx body o y loop index record) (whole : Whole ctx s) (pends : Pends ctx v y entry o s) (untokened : s.queuedTokens[v]? = none)
     (at_ : Tallying ctx v y entry o body loop index record s s) (ran : tally ctx v y entry s = .ok t) : Adds (closerOwn o) s t ∧ Whole ctx t ∧ Rested ctx.program t := by
-  have less := at_.shrinks wired counted ran
+  have less := at_.shrinks wired counted fits ran
   have made := ran
-  rw [K5bTallied.tally_eq wired counted at_.idles at_.fits.counting at_.stands at_.fits.outside] at made
+  rw [K5bTallied.tally_eq wired counted at_.idles fits.counting at_.stands at_.outside] at made
   have formed := whole.mixed.placed.1
   cases made
   have compact := tallied_compact (ctx := ctx) (v := v) (y := y) (entry := entry) (o := o) (body := body) (index := index) (record := record) pends.closes.rest.compact
@@ -404,14 +404,14 @@ theorem Ends'.lasts (asked : K5bDue.Asked ctx.program) (whole : Whole ctx s) (re
     indexed := .of rest'.formed }
   have clears := old.clears (ctx := ctx) (v := v) alone inner outer
   have clears' := alone.clears (ctx := ctx) (v := v) alone rfl rfl
-  exact ⟨pends, untokened, ⟨pends.closes.idles, a.fits, body_.trans a.stands, clears.1, clears.2⟩, ⟨pends.closes.idles, a.fits, body_.trans a.stands, clears'.1, clears'.2⟩⟩
+  exact ⟨pends, untokened, ⟨pends.closes.idles, a.outside, body_.trans a.stands, clears.1, clears.2⟩, ⟨pends.closes.idles, a.outside, body_.trans a.stands, clears'.1, clears'.2⟩⟩
 
 /-! ## The exchange -/
 
 section
-variable (wired : Wired ctx) (asked : K5bDue.Asked ctx.program) (whole : Whole ctx s) (rest : Rested ctx.program s) (counted : K5bTallied.Counted ctx o loop body header payload type_) (a : Ends' ctx v y entry o body loop index record s) (b : Neighbour ctx w q e' F W run Holds s)
+variable (wired : Wired ctx) (asked : K5bDue.Asked ctx.program) (whole : Whole ctx s) (rest : Rested ctx.program s) (counted : K5bTallied.Counted ctx o loop body header payload type_) (fits : Fits ctx body o y loop index record) (a : Ends' ctx v y entry o body loop index record s) (b : Neighbour ctx w q e' F W run Holds s)
   (outside : Outside s o body q W) (unrelated : Unrelated v w)
-include wired asked whole rest counted a b outside unrelated
+include wired asked whole rest counted fits a b outside unrelated
 
 /-- All the exchange asks, both ways: the cells, the unit after the instance's end and the end after the unit. -/
 theorem looping_parts : ((∀ c, (tallyCells ctx v y o body s).writes c → c ≠ .running → ¬ W.reads c ∧ (¬ c.Scan → ¬ W.writes c)) ∧ ∀ c, W.writes c → c ≠ .running → ¬ (tallyCells ctx v y o body s).reads c) ∧
@@ -421,8 +421,8 @@ theorem looping_parts : ((∀ c, (tallyCells ctx v y o body s).writes c → c �
   have closes := a.closes rest whole.bound
   have waits : ∀ item : OpenItem, s.openItems[item.id]? = some item → (closerOwn o).acts = some item.id.occurrence → item.attachedTo = none := fun item stood acts => absurd (Option.some.inj acts).symm (closes.waits _ item stood).1
   refine ⟨cells, fun t ran => ?_, fun u ran => ?_⟩
-  · obtain ⟨adds, whole', rest'⟩ := tally_leaves wired asked counted whole (a.pends rest whole.bound) a.untokened a.tallying ran
-    obtain ⟨_, _, agree⟩ := (tally_held wired counted a.around a.tallying).located s a.tallying (fun c _ => .refl c s) t () (lift_ok.mpr ran)
+  · obtain ⟨adds, whole', rest'⟩ := tally_leaves wired asked counted fits whole (a.pends rest whole.bound) a.untokened a.tallying ran
+    obtain ⟨_, _, agree⟩ := (tally_held wired counted a.around fits a.tallying).located s a.tallying (fun c _ => .refl c s) t () (lift_ok.mpr ran)
     have lasts := b.lasts (closerOwn o) t outside.sep waits adds whole' fun c read own => ((agree c).2 fun written => (cells.1 c written own).1 read).1
     exact ⟨rest', lasts⟩
   · have rest' := b.rested ran
@@ -432,20 +432,20 @@ theorem looping_parts : ((∀ c, (tallyCells ctx v y o body s).writes c → c �
     obtain ⟨pends, untokened, held, own⟩ := a.lasts asked whole rest outside b.tells (b.adds u ran) (b.whole u ran) rest'
       (fun {c} read own => b.still ran fun written => two c (b.writes c written) own read)
       (fun {c} read => b.still ran fun written => two' c (b.writes c written) (fun no => by subst no; rcases read with kept | no | no <;> first | cases kept | cases no) read)
-    exact ⟨rest', held, fun z ran' => (tally_leaves wired asked counted (b.whole u ran) pends untokened own ran').2.2⟩
+    exact ⟨rest', held, fun z ran' => (tally_leaves wired asked counted fits (b.whole u ran) pends untokened own ran').2.2⟩
 
 /-- **The end of an instance, then a unit outside the loop.** -/
 theorem loop_neighbour_meet {z : State} (ran : tally ctx v y entry s = .ok t) (ran' : run t = .ok z) : ∃ u, run s = .ok u ∧ tally ctx v y entry u = .ok z := by
-  obtain ⟨⟨cells, cells'⟩, afterA, afterB⟩ := looping_parts wired asked whole rest counted a b outside unrelated
-  obtain ⟨u, one, two⟩ := units_meet (a := ()) (b := ()) (lift_ok.mpr ran) (lift_ok.mpr ran') (tally_held wired counted a.around a.tallying) b.runs a.tallying b.holds (afterA t ran).2.1 (fun u _ made => (afterB u (lift_ok.mp made)).2.1)
+  obtain ⟨⟨cells, cells'⟩, afterA, afterB⟩ := looping_parts wired asked whole rest counted fits a b outside unrelated
+  obtain ⟨u, one, two⟩ := units_meet (a := ()) (b := ()) (lift_ok.mpr ran) (lift_ok.mpr ran') (tally_held wired counted a.around fits a.tallying) b.runs a.tallying b.holds (afterA t ran).2.1 (fun u _ made => (afterB u (lift_ok.mp made)).2.1)
     rest (afterA t ran).1 (fun u _ made => (afterB u (lift_ok.mp made)).1) (fun z _ made => (afterA t ran).2.2 z (lift_ok.mp made)) (fun u _ z _ made then_ => (afterB u (lift_ok.mp made)).2.2 z (lift_ok.mp then_))
     (fun c written own => ⟨fun read => (cells c written own).1 (b.reads c read), fun keyed written' => (cells c written own).2 keyed (b.writes c written')⟩) fun c written own => cells' c (b.writes c written) own
   exact ⟨u, (lift_ok (a := ())).mp one, (lift_ok (a := ())).mp two⟩
 
 /-- **The unit, then the end of the instance.** -/
 theorem neighbour_loop_meet {z : State} (ran : run s = .ok t) (ran' : tally ctx v y entry t = .ok z) : ∃ u, tally ctx v y entry s = .ok u ∧ run u = .ok z := by
-  obtain ⟨⟨cells, cells'⟩, afterA, afterB⟩ := looping_parts wired asked whole rest counted a b outside unrelated
-  obtain ⟨u, one, two⟩ := units_meet (a := ()) (b := ()) (lift_ok.mpr ran) (lift_ok.mpr ran') b.runs (tally_held wired counted a.around a.tallying) b.holds a.tallying (afterB t ran).2.1 (fun u _ made => (afterA u (lift_ok.mp made)).2.1)
+  obtain ⟨⟨cells, cells'⟩, afterA, afterB⟩ := looping_parts wired asked whole rest counted fits a b outside unrelated
+  obtain ⟨u, one, two⟩ := units_meet (a := ()) (b := ()) (lift_ok.mpr ran) (lift_ok.mpr ran') b.runs (tally_held wired counted a.around fits a.tallying) b.holds a.tallying (afterB t ran).2.1 (fun u _ made => (afterA u (lift_ok.mp made)).2.1)
     rest (afterB t ran).1 (fun u _ made => (afterA u (lift_ok.mp made)).1) (fun z _ made => (afterB t ran).2.2 z (lift_ok.mp made)) (fun u _ z _ made then_ => (afterA u (lift_ok.mp made)).2.2 z (lift_ok.mp then_))
     (fun c written own => ⟨cells' c (b.writes c written) own, fun keyed written' => (cells c written' own).2 keyed (b.writes c written)⟩) fun c written own read => (cells c written own).1 (b.reads c read)
   exact ⟨u, (lift_ok (a := ())).mp one, (lift_ok (a := ())).mp two⟩

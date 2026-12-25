@@ -236,11 +236,9 @@ theorem plain_even (stands : s.slots.multiInstanceMap[body]? = some record) :
   simp only [Except.map, tallied, keys, ((leftFor_same (ctx := ctx) (v := v) (y := y) (o := o) (body := body) (s := s) r touched).leave ctx.positionLe o.scope).puts]
   rw [closing_put _ ((Ending.completed none).on index record)]
 
-theorem plain_held (wired : Wired ctx) (counted : K5bTallied.Counted ctx o loop body header payload type_) (around : Above y o.scope) (at_ : Tallying ctx v y entry o body loop index record s s) :
+theorem plain_held (around : Above y o.scope) (at_ : Tallying ctx v y entry o body loop index record s s) :
     Runs (Tallying ctx v y entry o body loop index record s) (fun s => .ok (plain ctx v y entry o body index s, ())) (tallyCells ctx v y o body s) s :=
-  (tally_held wired counted around at_).on at_ (fun _ held => held) fun u held => by
-    unfold lift
-    rw [tally_eq wired counted held.idles held.fits.counting held.stands held.fits.outside, plain_eq held.stands]; rfl
+  (K5bTallied.tallied_held around at_).on at_ (fun _ held => held) fun u held => by rw [plain_eq held.stands]
 
 /-- Two states that agree on every cell finish under one key. -/
 theorem finishKey_seen {signal : Signal} {writes : List (String × Value)} (is : signal = .complete body .outgoing (.values writes) .outward) (agree : ∀ c : Cell, c.Agree s t) :
@@ -278,8 +276,8 @@ theorem lasts_meet (wired : Wired ctx) (counted : K5bTallied.Counted ctx o loop 
   have cross' : o.scope ≠ y' := fun same => beyond (same ▸ List.suffix_refl _)
   have clears := alone.clears (ctx := ctx) (v := v) alone rfl rfl
   have clears' := alone'.clears (ctx := ctx) (v := w) alone' rfl rfl
-  have at_ : Tallying ctx v y entry o body loop index record s s := ⟨idles, fits, stands, clears.1, clears.2⟩
-  have at' : Tallying ctx w y' entry' o' body loop index' record s s := ⟨idles', fits', stands, clears'.1, clears'.2⟩
+  have at_ : Tallying ctx v y entry o body loop index record s s := ⟨idles, fits.outside, stands, clears.1, clears.2⟩
+  have at' : Tallying ctx w y' entry' o' body loop index' record s s := ⟨idles', fits'.outside, stands, clears'.1, clears'.2⟩
   have back : Unrelated w v := ⟨unrelated.1.symm, fun index => ⟨(unrelated.2 index).2.2.1, (unrelated.2 index).2.2.2, (unrelated.2 index).1, (unrelated.2 index).2.1⟩⟩
   have lone := alone.lone idles rest.formed
   have lone' := alone'.lone idles' rest.formed
@@ -293,15 +291,15 @@ theorem lasts_meet (wired : Wired ctx) (counted : K5bTallied.Counted ctx o loop 
   have restU' := restU u ranU
   have standsT : t.slots.multiInstanceMap[body]? = some ((Ending.completed none).on index record) := by rw [isT, plain_eq stands]; exact tallied_stands ..
   have standsU : u.slots.multiInstanceMap[body]? = some ((Ending.completed none).on index' record) := by rw [← made, plain_eq stands]; exact tallied_stands ..
-  have atT := at_.survives wired counted around at' rest alone alone' unrelated ids refs other' inner outer cross cross' ranF restT (s.slots.touchedBodies[body]?)
-  have atU := at'.survives wired counted' around' at_ rest alone' alone back ids.symm refs.symm other inner.symm outer.symm cross'.symm cross.symm ranU restU' (s.slots.touchedBodies[body]?)
+  have atT := at_.survives wired counted around fits at' rest alone alone' unrelated ids refs other' inner outer cross cross' ranF restT (s.slots.touchedBodies[body]?)
+  have atU := at'.survives wired counted' around' fits' at_ rest alone' alone back ids.symm refs.symm other inner.symm outer.symm cross'.symm cross.symm ranU restU' (s.slots.touchedBodies[body]?)
   -- the counts agree
   have apart := tallies_apart (body := body) unrelated lone lone' around' ids refs outside beyond outer cross cross'
   have apart' := fun c loop written shared => (tallies_apart (body := body) back lone' lone around ids.symm refs.symm outside' beyond' outer.symm cross'.symm cross.symm c loop written shared).1
   have running : ∀ {v y entry o index r s x}, plain ctx v y entry o body index s = x → s.slots.multiInstanceMap[body]? = some r → runningOf x = (.ofRoot .seed, 0, [], [], [], [], {}) := fun is stands => by rw [← is, plain_eq stands]; exact tallied_running ..
   have meets := endings_meet (.completed none) (.completed none) (Ne.symm instances) (fun same => outer same) fits.counting.inside fits'.counting.inside
   obtain ⟨u', one, x, two, agree⟩ := countings_agree (z := plain ctx w y' entry' o' body index' t) stands (show (.ok (plain ctx v y entry o body index s, ()) : Except Failure (State × Unit)) = .ok (t, ()) by rw [isT]) rfl
-    (plain_held wired counted around at_) (plain_held wired counted' around' at') at_ at' atT (fun u'' _ ran => by cases ran; rw [made]; exact atU)
+    (plain_held around at_) (plain_held around' at') at_ at' atT (fun u'' _ ran => by cases ran; rw [made]; exact atU)
     (plain_even stands) (fun u'' _ ran => plain_even (record := record) (by simp [put])) (plain_even stands) (plain_even (record := record) (by simp [put])) trivial trivial trivial trivial meets
     (still rest restT) (fun u'' _ ran => by cases ran; rw [made]; exact still rest restU')
     (fun u'' _ x _ ran ran' => by
