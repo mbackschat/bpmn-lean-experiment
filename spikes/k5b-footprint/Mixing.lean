@@ -242,7 +242,7 @@ theorem mixed_apart (closes : Closes ctx v x entry o s) (b : Tells names ctx.pro
     (unheld : s.slots.heldMap[o.id]? = none) (untokened : s.queuedTokens[v]? = none) (apart : Apart' (closerEffect o writes) e') :
     (∀ c, (closerCells v o x writes s).writes c → c ≠ .running → ¬ G.reads c ∧ (¬ c.Scan → ¬ G.writes c)) ∧ ∀ c, G.writes c → c ≠ .running → ¬ ((closerCells v o x writes s).reads c ∨ c = .token v) := by
   have formed := closes.rest.formed
-  have told := closer_told (names := names) (writes := writes) closes free
+  have told := closer_told (names := names) (writes := writes) (reads := fun _ => False) (uses := fun _ => False) closes free
   have told_ : Told names ctx.program v s (closerEffect o writes) (openly v o x writes s) := ⟨told.writes, fun c read => read.elim (told.reads c) fun same => same ▸ .own .taken⟩
   have inside := closes.regioned
   have mine := fun {c} => (Foreign.departed (names := names) (program := ctx.program) (w := w) (effect := e') (c := c) (id := o.id) (o := o) (x := x) (s := s)

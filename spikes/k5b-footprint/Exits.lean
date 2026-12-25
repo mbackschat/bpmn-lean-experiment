@@ -74,10 +74,14 @@ open K5bAccuracy (Wired)
 local instance waitsExits : K5bAccuracy.Waits := .all
 
 variable {ctx : Ctx} {s t u m : State} {v w : UnitKey} {x x' : ScopeOccurrenceId} {entry entry' : ScopeOccurrence} {o o' : Occurrence}
-  {writes writes' : List (String × Value)} {names : ElementId → String → Prop}
+  {writes writes' : List (String × Value)} {names : ElementId → String → Prop} {reads reads' : ScopeOccurrenceId × String → Prop} {uses uses' : Laws.Flow.Use → Prop}
 
 /-- **What the completion does**, in the vocabulary of effects: it goes on with the Sub-Process and writes its outputs where that stands. -/
-def closerEffect (o : Occurrence) (writes : List (String × Value)) : Effect := { K5bWrites.outputEffect o.scope o.element writes with acts := (· = o.id) }
+def hearing (o : Occurrence) (writes : List (String × Value)) (reads : ScopeOccurrenceId × String → Prop) (uses : Laws.Flow.Use → Prop) : Effect :=
+  { K5bWrites.outputEffect o.scope o.element writes with acts := (· = o.id), reads, uses }
+
+/-- And where no condition hears it, it reads and uses nothing. -/
+abbrev closerEffect (o : Occurrence) (writes : List (String × Value)) : Effect := hearing o writes (fun _ => False) fun _ => False
 
 /-- The cells the effect names; the others are those of the record and the scope occurrence it leaves by (`Departed`). -/
 def spoken (v : UnitKey) (o : Occurrence) (x : ScopeOccurrenceId) (writes : List (String × Value)) (s : State) : Foot :=
@@ -88,7 +92,7 @@ theorem Closes.homed (closes : Closes ctx v x entry o s) : o.id.scope = o.scope 
 theorem Closes.stands (closes : Closes ctx v x entry o s) : o.scope ∈ s.scopeMap :=
   scopeMap_of_ids closes.rest.formed.distinct (closes.rest.formed.owned.occurrenceScopes _ (mem_occurrenceList.mpr ⟨_, closes.idles.record⟩))
 
-theorem Closes.closing (closes : Closes ctx v x entry o s) : Closing names ctx.program s (closerEffect o writes) o.id x where
+theorem Closes.closing (closes : Closes ctx v x entry o s) : Closing names ctx.program s (hearing o writes reads uses) o.id x where
   acts := rfl
   stands := ⟨o, closes.idles.record⟩
   placed := ⟨⟨o.scope, o.element⟩, rfl, closes.homed.symm⟩
@@ -100,16 +104,16 @@ theorem Closes.closing (closes : Closes ctx v x entry o s) : Closing names ctx.p
     | some host => rw [attached] at hangs two; exact absurd (congrArg some hangs) two
   ends key item stands above := absurd (atOrBelow_suffix.mpr above) (closes.bare.items key item stands)
 
-theorem Closes.unhosts (closes : Closes ctx v x entry o s) : Unhosts names ctx.program s (closerEffect o writes) o.id where
+theorem Closes.unhosts (closes : Closes ctx v x entry o s) : Unhosts names ctx.program s (hearing o writes reads uses) o.id where
   stands := ⟨o, closes.idles.record⟩
   placed := ⟨⟨o.scope, o.element⟩, rfl, closes.homed.symm⟩
   takes key item stands attached := absurd attached (closes.waits key item stands).2
   known := .inl ⟨rfl, fun key item stands same => absurd same (closes.waits key item stands).1⟩
 
 /-- **Its effect tells of its cells**, where no compensation run holds a scope occurrence. -/
-theorem closer_told (closes : Closes ctx v x entry o s) (free : ∀ y, s.slots.compensation.holders.getD y ∅ = ∅) : Told names ctx.program v s (closerEffect o writes) (spoken v o x writes s) := by
-  have closing : Closing names ctx.program s (closerEffect o writes) o.id x := closes.closing
-  have place : (closerEffect o writes).places ⟨o.scope, o.element⟩ := rfl
+theorem closer_told (closes : Closes ctx v x entry o s) (free : ∀ y, s.slots.compensation.holders.getD y ∅ = ∅) : Told names ctx.program v s (hearing o writes reads uses) (spoken v o x writes s) := by
+  have closing : Closing names ctx.program s (hearing o writes reads uses) o.id x := closes.closing
+  have place : (hearing o writes reads uses).places ⟨o.scope, o.element⟩ := rfl
   refine ⟨fun c written => ?_, fun c read => ?_⟩
   · obtain ⟨written, other⟩ := written
     rcases written with leaving | written
@@ -191,11 +195,11 @@ theorem Pair.symm (pair : Pair v w o o') : Pair w v o' o := ⟨K5bGeneral.Unrela
 theorem Closes.beside (closes : Closes ctx v x entry o s) (other : Closes ctx w x' entry' o' s) : ¬ Above o'.scope x := fun above =>
   closes.bare.records _ _ other.idles.record (atOrBelow_suffix.mpr (other.homed.symm ▸ above))
 
-theorem closer_reaches {base : ScopeOccurrenceId} : ¬ Reaches ctx.program s (closerEffect o writes) base := fun ⟨_, _, _, _, removes, _⟩ => removes
+theorem closer_reaches {base : ScopeOccurrenceId} : ¬ Reaches ctx.program s (hearing o writes reads uses) base := fun ⟨_, _, _, _, removes, _⟩ => removes
 
 /-- What the one leaves by, the other tells nothing of. -/
 theorem closer_foreign (closes : Closes ctx v x entry o s) (other : Closes ctx w x' entry' o' s) (pair : Pair v w o o') (called : CalledOnce s) (unheld : s.slots.heldMap[o.id]? = none) :
-    Foreign names ctx.program w s (closerEffect o' writes') o.id o x where
+    Foreign names ctx.program w s (hearing o' writes' reads' uses') o.id o x where
   formed := closes.rest.formed
   untabled := untabled_of closes.rest.formed (congrArg Prod.fst closes.rest.running) other.idles.unrun other.idles.unseeded
   record := closes.idles.record
@@ -236,19 +240,30 @@ theorem departed_apart (closes : Closes ctx v x entry o s) (other : Closes ctx w
   | occurrenceOrdinal lies => cases two with | gone gone => cases gone | occurrenceOrdinal lies' => exact scopes (lies.symm.trans lies')
   | left at_ named => cases found.symm.trans at_; cases uncalled.symm.trans named
 
-/-- **Two completions that write touch no cell the other writes**, from their effects lying apart and nothing else of the pair. -/
-theorem closers_apart (closes : Closes ctx v x entry o s) (other : Closes ctx w x' entry' o' s) (pair : Pair v w o o') (called : CalledOnce s) (free : ∀ y, s.slots.compensation.holders.getD y ∅ = ∅)
-    (unheld : s.slots.heldMap[o.id]? = none) (unheld' : s.slots.heldMap[o'.id]? = none) (apart : Apart' (closerEffect o writes) (closerEffect o' writes')) :
-    (∀ c, (closerCells v o x writes s).writes c → c ≠ .running → ¬ (closerCells w o' x' writes' s).reads c ∧ (¬ c.Scan → ¬ (closerCells w o' x' writes' s).writes c)) ∧
-      ∀ c, (closerCells w o' x' writes' s).writes c → c ≠ .running → ¬ (closerCells v o x writes s).reads c := by
-  let names : ElementId → String → Prop := fun _ _ => False
-  have told : Told names ctx.program v s (closerEffect o writes) (spoken v o x writes s) := closer_told closes free
-  have told' : Told names ctx.program w s (closerEffect o' writes') (spoken w o' x' writes' s) := closer_told other free
-  have mine := fun {c} => (closer_foreign (names := names) (writes' := writes') closes other pair called unheld).departed (c := c)
-  have theirs := fun {c} => (closer_foreign (names := names) (writes' := writes) other closes pair.symm called unheld').departed (c := c)
+/-- **Two completions that write touch no cell the other writes, whoever hears them**, from their effects lying apart and nothing else of the pair. `H` and
+`H'` are what each touches beside the completion's own cells, told by its effect. -/
+theorem hearings_apart (closes : Closes ctx v x entry o s) (other : Closes ctx w x' entry' o' s) (pair : Pair v w o o') (called : CalledOnce s) (free : ∀ y, s.slots.compensation.holders.getD y ∅ = ∅)
+    (unheld : s.slots.heldMap[o.id]? = none) (unheld' : s.slots.heldMap[o'.id]? = none) (apart : Apart' (hearing o writes reads uses) (hearing o' writes' reads' uses')) {H H' : Foot}
+    (hears : Told names ctx.program v s (hearing o writes reads uses) H) (hears' : Told names ctx.program w s (hearing o' writes' reads' uses') H') :
+    (∀ c, ((closerCells v o x writes s).writes c ∨ H.writes c) → c ≠ .running → ¬ ((closerCells w o' x' writes' s).reads c ∨ H'.reads c) ∧ (¬ c.Scan → ¬ ((closerCells w o' x' writes' s).writes c ∨ H'.writes c))) ∧
+      ∀ c, ((closerCells w o' x' writes' s).writes c ∨ H'.writes c) → c ≠ .running → ¬ ((closerCells v o x writes s).reads c ∨ H.reads c) := by
+  have with_ : ∀ {k : UnitKey} {E : Effect} {A B : Foot}, Told names ctx.program k s E A → Told names ctx.program k s E B → Told names ctx.program k s E ⟨fun c => A.reads c ∨ B.reads c, fun c => A.writes c ∨ B.writes c⟩ :=
+    fun one two => ⟨fun c => (Or.elim · (one.writes c) (two.writes c)), fun c => (Or.elim · (one.reads c) (two.reads c))⟩
+  have told := with_ (closer_told (names := names) (writes := writes) (reads := reads) (uses := uses) closes free) hears
+  have told' := with_ (closer_told (names := names) (writes := writes') (reads := reads') (uses := uses') other free) hears'
+  have split : ∀ {k : UnitKey} {p : Occurrence} {z : ScopeOccurrenceId} {ws : List (String × Value)} {B : Foot} {c : Cell}, ((closerCells k p z ws s).reads c ∨ B.reads c) → Departed p.id z p s c ∨ ((spoken k p z ws s).reads c ∨ B.reads c) := fun {_ p z _ _ c} read => by
+    by_cases extra : Departed p.id z p s c
+    · exact .inl extra
+    · exact .inr (read.imp (⟨·, extra⟩) id)
+  have split' : ∀ {k : UnitKey} {p : Occurrence} {z : ScopeOccurrenceId} {ws : List (String × Value)} {B : Foot} {c : Cell}, ((closerCells k p z ws s).writes c ∨ B.writes c) → Departed p.id z p s c ∨ ((spoken k p z ws s).writes c ∨ B.writes c) := fun {_ p z _ _ c} written => by
+    by_cases extra : Departed p.id z p s c
+    · exact .inl extra
+    · exact .inr (written.imp (⟨·, extra⟩) id)
+  have mine := fun {c} => (closer_foreign (names := names) (writes' := writes') (reads' := reads') (uses' := uses') closes other pair called unheld).departed (c := c)
+  have theirs := fun {c} => (closer_foreign (names := names) (writes' := writes) (reads' := reads) (uses' := uses) other closes pair.symm called unheld').departed (c := c)
   have both := fun {c} => departed_apart closes other pair.acts (c := c)
   obtain ⟨one, two⟩ := told_apart closes.rest.formed (congrArg Prod.fst closes.rest.running) pair.unrelated ⟨closes.idles.unrun, closes.idles.unseeded⟩ ⟨other.idles.unrun, other.idles.unseeded⟩ apart told told'
-    (fun ⟨_, reaches⟩ => absurd reaches closer_reaches) (fun ⟨_, reaches⟩ => absurd reaches closer_reaches) (fun ⟨_, reaches⟩ => absurd reaches closer_reaches) ⟨fun _ used => used.elim, fun _ used => used.elim⟩
+    (fun ⟨_, reaches⟩ => absurd reaches closer_reaches) (fun ⟨_, reaches⟩ => absurd reaches closer_reaches) (fun ⟨_, reaches⟩ => absurd reaches closer_reaches) ⟨fun _ _ no => no, fun _ _ no => no⟩
     (fun id ⟨a, b⟩ => pair.acts (a.symm.trans b)) (fun _ _ => ⟨fun sole => sole.elim, fun sole => sole.elim⟩)
     (fun id y vacates place places => by
       obtain ⟨e, found, owns⟩ := vacates.ending.owned
@@ -261,26 +276,31 @@ theorem closers_apart (closes : Closes ctx v x entry o s) (other : Closes ctx w 
       cases other.region y ((closes.rest.formed.owners.members _ _).mpr (by unfold ownerIn; rw [found]; exact owns))
       exact other.beside closes)
     (fun _ reaches => absurd reaches closer_reaches) (fun _ reaches => absurd reaches closer_reaches)
-  refine ⟨fun c written own => ?_, fun c written own read => ?_⟩
-  · by_cases extra : Departed o.id x o s c
-    · refine ⟨fun read => ?_, fun _ written' => ?_⟩
-      · by_cases extra' : Departed o'.id x' o' s c
-        · exact both extra extra'
-        · exact (mine extra).2 (told'.reads c ⟨read, extra'⟩)
-      · by_cases extra' : Departed o'.id x' o' s c
-        · exact both extra extra'
-        · exact (mine extra).1 (told'.writes c ⟨written', extra'⟩)
-    · have := one c ⟨written, extra⟩ own
-      by_cases extra' : Departed o'.id x' o' s c
-      · exact absurd (told.writes c ⟨written, extra⟩) (theirs extra').1
-      · exact ⟨fun read => this.1 ⟨read, extra'⟩, fun keyed written' => this.2 keyed ⟨written', extra'⟩⟩
-  · by_cases extra : Departed o.id x o s c
-    · by_cases extra' : Departed o'.id x' o' s c
-      · exact both extra extra'
-      · exact (mine extra).1 (told'.writes c ⟨written, extra'⟩)
-    · by_cases extra' : Departed o'.id x' o' s c
-      · exact (theirs extra').2 (told.reads c ⟨read, extra⟩)
-      · exact two c ⟨written, extra'⟩ own ⟨read, extra⟩
+  refine ⟨fun c written own => ⟨fun read => ?_, fun keyed written' => ?_⟩, fun c written own read => ?_⟩
+  · rcases split' written with gone | spoke <;> rcases split read with gone' | spoke'
+    · exact both gone gone'
+    · exact (mine gone).2 (told'.reads c spoke')
+    · exact (theirs gone').1 (told.writes c spoke)
+    · exact (one c spoke own).1 spoke'
+  · rcases split' written with gone | spoke <;> rcases split' written' with gone' | spoke'
+    · exact both gone gone'
+    · exact (mine gone).1 (told'.writes c spoke')
+    · exact (theirs gone').1 (told.writes c spoke)
+    · exact (one c spoke own).2 keyed spoke'
+  · rcases split read with gone | spoke <;> rcases split' written with gone' | spoke'
+    · exact both gone gone'
+    · exact (mine gone).1 (told'.writes c spoke')
+    · exact (theirs gone').2 (told.reads c spoke)
+    · exact two c spoke' own spoke
+
+/-- **Two completions that write touch no cell the other writes**, where nothing hears them. -/
+theorem closers_apart (closes : Closes ctx v x entry o s) (other : Closes ctx w x' entry' o' s) (pair : Pair v w o o') (called : CalledOnce s) (free : ∀ y, s.slots.compensation.holders.getD y ∅ = ∅)
+    (unheld : s.slots.heldMap[o.id]? = none) (unheld' : s.slots.heldMap[o'.id]? = none) (apart : Apart' (closerEffect o writes) (closerEffect o' writes')) :
+    (∀ c, (closerCells v o x writes s).writes c → c ≠ .running → ¬ (closerCells w o' x' writes' s).reads c ∧ (¬ c.Scan → ¬ (closerCells w o' x' writes' s).writes c)) ∧
+      ∀ c, (closerCells w o' x' writes' s).writes c → c ≠ .running → ¬ (closerCells v o x writes s).reads c := by
+  have none_ : ∀ {k : UnitKey} {E : Effect}, Told (fun _ _ => False) ctx.program k s E ⟨fun _ => False, fun _ => False⟩ := ⟨fun _ no => no.elim, fun _ no => no.elim⟩
+  obtain ⟨one, two⟩ := hearings_apart closes other pair called free unheld unheld' apart none_ none_
+  exact ⟨fun c written own => ⟨fun read => (one c (.inl written) own).1 (.inl read), fun keyed written' => (one c (.inl written) own).2 keyed (.inl written')⟩, fun c written own read => two c (.inl written) own (.inl read)⟩
 
 end K5bClosers
 

@@ -72,9 +72,9 @@ local instance waitsClosers : K5bAccuracy.Waits := .all
 variable {ctx : Ctx} {s t u : State} {v w : UnitKey} {x : ScopeOccurrenceId} {entry : ScopeOccurrence} {o : Occurrence} {header : Header} {payload : ScopePayload} {type_ : String}
   {writes : List (String × Value)} {flows : List FlowId}
 
-/-- What the model says of the Sub-Process: it is embedded, in no loop, writes `writes`, and leaves by tokens on `flows`; no condition and no InputSet of
-the program waits for a write. -/
-structure Model (ctx : Ctx) (o : Occurrence) (header : Header) (payload : ScopePayload) (type_ : String) (writes : List (String × Value)) (flows : List FlowId) : Prop where
+/-- What the model says of the Sub-Process: it is embedded, in no loop, writes `writes`, and leaves by tokens on `flows`; no InputSet of the program waits
+for a write. A condition may. -/
+structure Frame (ctx : Ctx) (o : Occurrence) (header : Header) (payload : ScopePayload) (type_ : String) (writes : List (String × Value)) (flows : List FlowId) : Prop where
   declared : ctx.program.element? o.element = some (.scope header payload)
   unstarted : ctx.eventStart payload = none
   unhandled : payload.envelope.compensationHandlers = []
@@ -87,8 +87,12 @@ structure Model (ctx : Ctx) (o : Occurrence) (header : Header) (payload : ScopeP
   resolves : ∀ (u : State) y, u.interrupted.contains y = false → resolveOutputs ctx o (.scope y) u = .ok writes
   selects : ∀ context, ownFlows ctx (.scope header payload) context = .ok flows
   ordered : ∀ s id, ctx.takeOrder s id = .declared
-  deaf : Unoffered Registry.hooks ctx
   unreleased : ∀ events u, releases ctx events u = []
+
+/-- And no condition waits for a write. -/
+structure Model (ctx : Ctx) (o : Occurrence) (header : Header) (payload : ScopePayload) (type_ : String) (writes : List (String × Value)) (flows : List FlowId) : Prop
+    extends Frame ctx o header payload type_ writes flows where
+  deaf : Unoffered Registry.hooks ctx
 
 /-- What the unit starts from. -/
 structure Closes (ctx : Ctx) (v : UnitKey) (x : ScopeOccurrenceId) (entry : ScopeOccurrence) (o : Occurrence) (s : State) : Prop where
@@ -173,7 +177,7 @@ theorem closes_written (unlistened : Unlistened ctx) (deaf : Unoffered Registry.
   simp [Except.map, K5bTallied.closing, groupsFresh, writeAheadOfEnd]
 
 /-- The Sub-Process completes. -/
-theorem completes (wired : Wired ctx) (model : Model ctx o header payload type_ writes flows) (idles : Idles ctx v x entry o s) :
+theorem completes (wired : Wired ctx) (model : Frame ctx o header payload type_ writes flows) (idles : Idles ctx v x entry o s) :
     complete Registry.hooks ctx o.id .outgoing (.scope x) .outward [] (begins v s) =
       (wrote ctx o writes (key s o) (begins v s)).map fun u =>
         ((((u.withoutRecord o.id).leaveScope ctx.positionLe x).emit (queued ctx false flows) o.scope (leaveSource o)).recordEnd (key s o) .completed) := by
@@ -249,9 +253,22 @@ theorem completes (wired : Wired ctx) (model : Model ctx o header payload type_ 
     simp only [model.declared, K5bLeaves.rerun_none wired, Bool.and_false, Bool.false_eq_true, ite_false, model.selects, model.ordered, model.jobless, lastFirst, bind, Except.bind, pure, Except.pure]
     rfl
 
-/-- **The unit in one piece**: its outputs are written, or it fails as they do; then the rest is a function. -/
-theorem closer_eq (wired : Wired ctx) (model : Model ctx o header payload type_ writes flows) (idles : Idles ctx v x entry o s) :
-    ∃ h : Failure → Failure, tally ctx v x entry s = ((wrote ctx o writes (key s o) (begins v s)).map (closed ctx v x entry o flows (key s o))).mapError h := by
+/-- What the unit is at once its Sub-Process completed: what `conclude` takes. -/
+def parted (ctx : Ctx) (x : ScopeOccurrenceId) (o : Occurrence) (flows : List FlowId) (ref : OccurrenceKey) (u : State) : State :=
+  (((u.withoutRecord o.id).leaveScope ctx.positionLe x).emit (queued ctx false flows) o.scope (leaveSource o)).recordEnd ref .completed
+
+/-- The completion the idle check queues, which its own unit runs. -/
+abbrev soleOf (o : Occurrence) (x : ScopeOccurrenceId) : Signal := .complete o.id .outgoing (.scope x) .outward
+
+/-- How the unit goes: it fails as its writes do, or it queues its completion, runs that at once and concludes from what that leaves. -/
+structure Stepped (ctx : Ctx) (v : UnitKey) (x : ScopeOccurrenceId) (entry : ScopeOccurrence) (o : Occurrence) (writes : List (String × Value)) (flows : List FlowId) (s : State) : Prop where
+  fails : ∀ e, wrote ctx o writes (key s o) (begins v s) = .error e → ∃ e', tally ctx v x entry s = .error e'
+  idle : completeIdleScope Registry.hooks ctx entry (begins v s) = .ok ((begins v s).signal (soleOf o x))
+  done : ∀ m, wrote ctx o writes (key s o) (begins v s) = .ok m → absorb Registry.hooks ctx 0 ((begins v s).signal (soleOf o x)) = .ok (parted ctx x o flows (key s o) m) ∧
+    ∃ h : Failure → Failure, tally ctx v x entry s =
+      ((conclude Registry.hooks ctx v (.idle x) entry.element x (parted ctx x o flows (key s o) m)).map fun u => { u with reporting := [] }).mapError h
+
+theorem closer_steps (wired : Wired ctx) (model : Frame ctx o header payload type_ writes flows) (idles : Idles ctx v x entry o s) : Stepped ctx v x entry o writes flows s := by
   obtain ⟨base, restB, itemsB, attachedB, runB⟩ := idles.rest
   have run := runB.symm.trans restB.running
   simp only [runningOf, Prod.mk.injEq] at run
@@ -297,26 +314,40 @@ theorem closer_eq (wired : Wired ctx) (model : Model ctx o header payload type_ 
   have seeds : (v == UnitKey.ofRoot .seed) = false := by simpa using idles.unseeded
   have none_ : (begins v s).batchSignals.length = 0 := by rw [before]; rfl
   rw [done] at absorbed
-  unfold tally microStep
-  simp only [idles.unrun, seeds, Bool.or_self, Bool.false_eq_true, ite_false, deferred_, bind, Except.bind, queued_, none_, absorbed]
+  obtain ⟨g, whole⟩ : ∃ g : Failure → Failure, tally ctx v x entry s = (((absorb Registry.hooks ctx 0 ((begins v s).signal sole)).bind
+      (conclude Registry.hooks ctx v (.idle x) entry.element x)).mapError g).map fun u => { u with reporting := [] } := by
+    refine ⟨locate (entry.element <|> v.parent?.bind fun (parent, _) => s.transitions[parent]?.bind (·.element)), ?_⟩
+    unfold tally microStep
+    simp only [idles.unrun, seeds, Bool.or_self, Bool.false_eq_true, ite_false, deferred_, bind, Except.bind, queued_, none_]
+  refine ⟨fun e ran => ?_, queued_, fun m ran => ?_⟩
+  · rw [whole, absorbed, ran]; exact ⟨_, rfl⟩
+  · have made : absorb Registry.hooks ctx 0 ((begins v s).signal sole) = .ok (parted ctx x o flows (key s o) m) := by rw [absorbed, ran]; rfl
+    refine ⟨made, g, ?_⟩
+    rw [whole, made]
+    simp only [Except.bind]
+    cases conclude Registry.hooks ctx v (.idle x) entry.element x (parted ctx x o flows (key s o) m) <;> rfl
+
+/-- Nothing is batched where the completion has gone but its tokens. -/
+theorem parted_quiet {ref : OccurrenceKey} (rest : runningOf s = (.ofRoot .seed, 0, [], [], [], [], {})) (ran : wrote ctx o writes ref (begins v s) = .ok t) :
+    (parted ctx x o flows ref t).batchSignals = [] := by
+  simp only [runningOf, Prod.mk.injEq] at rest
+  obtain ⟨variables, events, facts, rfl⟩ := (wrote_penned ran).same
+  unfold parted
+  rw [recordEnd_eq, emit_eq]
+  show (State.leaveScope _ ctx.positionLe x).batchSignals = []
+  rw [(leave_kept _ _ _).1, withoutRecord_eq]; exact rest.2.2.2.1
+
+/-- **The unit in one piece**: its outputs are written, or it fails as they do; then the rest is a function. -/
+theorem closer_eq (wired : Wired ctx) (model : Model ctx o header payload type_ writes flows) (idles : Idles ctx v x entry o s) :
+    ∃ h : Failure → Failure, tally ctx v x entry s = ((wrote ctx o writes (key s o) (begins v s)).map (closed ctx v x entry o flows (key s o))).mapError h := by
+  have steps := closer_steps wired model.toFrame idles
   cases ran : wrote ctx o writes (key s o) (begins v s) with
-  | error e =>
-    refine ⟨fun e => locate (entry.element <|> v.parent?.bind fun (parent, _) => s.transitions[parent]?.bind (·.element)) (h e), ?_⟩
-    simp only [Except.map, Except.mapError]
-  | ok r =>
-    refine ⟨id, ?_⟩
-    obtain ⟨variables, events, facts, shape⟩ := (wrote_penned ran).same
-    simp only [Except.map, Except.mapError]
-    generalize left : ((((r.withoutRecord o.id).leaveScope ctx.positionLe x).emit (queued ctx false flows) o.scope (leaveSource o)).recordEnd (key s o) .completed) = m
-    have quiet : m.batchSignals = [] := by
-      rw [← left, recordEnd_eq, emit_eq]
-      show ((r.withoutRecord o.id).leaveScope ctx.positionLe x).batchSignals = []
-      rw [(leave_kept _ _ _).1, withoutRecord_eq, shape]; exact before
-    have after := closes_written (v := v) unlistened model.deaf model.unreleased (cause := .idle x) (element := entry.element) (owner := x) quiet
-    unfold closed finishes
-    rw [left]
-    cases concluded : conclude Registry.hooks ctx v (.idle x) entry.element x m with
-    | error _ => rw [concluded] at after; cases after
-    | ok _ => rw [concluded] at after; exact after
+  | error e => obtain ⟨e', failed⟩ := steps.fails e ran; exact ⟨fun _ => e', failed⟩
+  | ok m =>
+    obtain ⟨-, h, same⟩ := steps.done m ran
+    obtain ⟨base, restB, -, -, runB⟩ := idles.rest
+    refine ⟨h, ?_⟩
+    rw [same, closes_written (v := v) (K5bSilent.silent wired.stage.admitted) model.deaf model.unreleased (cause := .idle x) (element := entry.element) (owner := x) (parted_quiet (runB.symm.trans restB.running) ran)]
+    rfl
 
 end K5bClosers

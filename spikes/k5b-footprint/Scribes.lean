@@ -267,9 +267,12 @@ theorem finishes_runs (quiet : Quieted v t) : Runs (Quieted v) (fun u => .ok (fi
 theorem closer_key (closes : Closes ctx v x entry o s) (agree : ∀ c, (closerCells v o x writes s).reads c → c.Agree s u) : key u o = key s o :=
   key_congr (instanceOf_seen (base := o.scope) (fun c chain => by cases chain with | scope above => exact agree _ (.inr (.inl (.scope (List.IsSuffix.trans above closes.around))))) (agree _ (.inr (.inl .instanceId))))
 
-/-- The unit's removal, once it wrote. -/
+/-- The unit's removal, once it wrote, and how it ends. -/
+abbrev parting {α : Type} (ctx : Ctx) (x : ScopeOccurrenceId) (o : Occurrence) (last : State → Except Failure (State × α)) : State → Except Failure (State × α) :=
+  andThen (fun u => .ok (u.withoutRecord o.id, ())) fun _ => andThen (fun u => .ok (u.leaveScope ctx.positionLe x, ())) fun _ => last
+
 abbrev removal (ctx : Ctx) (v : UnitKey) (x : ScopeOccurrenceId) (entry : ScopeOccurrence) (o : Occurrence) (flows : List FlowId) (ref : OccurrenceKey) : State → Except Failure (State × Unit) :=
-  andThen (fun u => .ok (u.withoutRecord o.id, ())) fun _ => andThen (fun u => .ok (u.leaveScope ctx.positionLe x, ())) fun _ u => .ok (finishes ctx v x entry o flows ref u, ())
+  parting ctx x o fun u => .ok (finishes ctx v x entry o flows ref u, ())
 
 theorem Dry.quieted (dry : Dry v x o s m) (le : Issue → Issue → Bool) : Quieted v ((m.withoutRecord o.id).leaveScope le x) := by
   rw [leave_erased]
@@ -277,7 +280,8 @@ theorem Dry.quieted (dry : Dry v x o s m) (le : Issue → Issue → Bool) : Quie
   rw [withoutRecord_eq] at signals tokens intents issues ⊢
   exact ⟨signals.trans dry.signals, tokens dry.tokens, intents.trans dry.intents, issues.trans dry.issuing⟩
 
-theorem removal_runs (dry : Dry v x o s m) (named : key m o = key s o) : Runs (Dry v x o s) (removal ctx v x entry o flows ref) (closerCells v o x writes s) m := by
+theorem parting_runs {α : Type} {last : State → Except Failure (State × α)} (ends : ∀ t, Quieted v t → Runs (Quieted v) last ⟨Brim v, Brim v⟩ t) (dry : Dry v x o s m) (named : key m o = key s o) :
+    Runs (Dry v x o s) (parting ctx x o last) (closerCells v o x writes s) m := by
   have forgets := (without_runs (s := m) (t := m) (x := x) (o := o) (id := o.id) dry.around dry.record rfl rfl).widen (G := closerCells v o x writes s) (fun _ read => (dry.asked named read).imp id .inl)
     (fun _ written => .inl (dry.lost named written)) closer_covers
   refine Runs.next (Then := fun w => ∃ m', Dry v x o s m' ∧ w = m'.withoutRecord o.id) closer_covers (forgets.on dry (fun _ held => held.record) fun _ _ => rfl) dry (fun t _ ran => ?_) fun u t a held _ ran => by cases ran; exact ⟨u, held, rfl⟩
@@ -297,7 +301,7 @@ theorem removal_runs (dry : Dry v x o s m) (named : key m o = key s o) : Runs (D
     | instanceId => exact .inr (.inl .instanceId)) fun _ written => .inl (mine written)) (fun _ _ _ _ failed => by cases failed)
   refine Runs.next (Then := Quieted v) closer_covers (leaves.on ⟨m, dry, rfl⟩ (fun _ ⟨_, held, same⟩ => same ▸ dry.clears held) fun _ _ => rfl) ⟨m, dry, rfl⟩ (fun t _ ran => ?_) fun u t a held _ ran => ?_
   · cases ran
-    exact (finishes_runs (dry.quieted ctx.positionLe)).widen (fun _ read => .inl (.brim read)) (fun _ written => .inl (.brim written)) closer_covers
+    exact (ends _ (dry.quieted ctx.positionLe)).widen (fun _ read => .inl (.brim read)) (fun _ written => .inl (.brim written)) closer_covers
   · obtain ⟨m', held, rfl⟩ := held; cases ran; exact held.quieted ctx.positionLe
 
 theorem opened_sound (rest : Rested ctx.program s) (bound : VarsBound s) : Proofs.Concurrency.Equal.Sound (begins v s) :=
@@ -305,35 +309,39 @@ theorem opened_sound (rest : Rested ctx.program s) (bound : VarsBound s) : Proof
 
 theorem opened_reads {base : ScopeOccurrenceId} {names : NameSet} : NameReads base names (begins v s) = NameReads base names s := writeCells_congr rfl rfl rfl
 
-/-- **The whole unit runs in its cells**, writes and removal together, in success and in failure. -/
+/-- **What the unit does until it ends runs in its cells**, writes and removal together, in success and in failure, however it ends. -/
+theorem closer_through {α : Type} {last : OccurrenceKey → State → Except Failure (State × α)} (ends : ∀ ref t, Quieted v t → Runs (Quieted v) (last ref) ⟨Brim v, Brim v⟩ t) (closes : Closes ctx v x entry o s) :
+    Runs (At ctx v x entry o s) (andThen (fun u => .ok (u, key u o)) fun ref => andThen (fun u => .ok (begins v u, ())) fun _ => andThen (lift (wrote ctx o writes ref)) fun _ => parting ctx x o (last ref)) (closerCells v o x writes s) s := by
+  have at_ : At ctx v x entry o s s := ⟨closes, rfl⟩
+  refine Runs.next (Then := At ctx v x entry o s) closer_covers (runs_answer closer_covers fun u _ agree => closer_key closes agree) at_ (fun t ref ran => ?_) fun u t _ held _ ran => by cases ran; exact held
+  cases ran
+  refine Runs.next (Then := fun w => ∃ u, At ctx v x entry o s u ∧ w = begins v u) closer_covers ⟨LocalAt.step closer_covers fun u _ agree => ⟨rfl, fun c => ?_⟩, fun _ _ _ _ failed => by cases failed⟩ at_ (fun t _ ran => ?_)
+    fun u t _ held _ ran => by cases ran; exact ⟨u, held, rfl⟩
+  · by_cases run : c = .running
+    · subst run
+      refine .inl ⟨.inl (.brim (.rim .running)), fun _ => ?_⟩
+      have := agree _ (.inl (.brim (.rim .running)))
+      simp only [Cell.Agree, runningOf, Prod.mk.injEq] at this ⊢; exact ⟨trivial, trivial, this.2.2⟩
+    · exact .inr (by cases c <;> first | exact absurd rfl run | exact ⟨rfl, rfl⟩)
+  · cases ran
+    have writing := (K5bWrites.runs_of_local (writeOutputs_local ctx o.scope (penned_plain (key s o)) fun entry inside => held_targets.mpr (List.mem_map_of_mem inside)) (opened_sound (v := v) closes.rest closes.bound)).widen
+      (G := closerCells v o x writes s) (fun c read => .inr (.inr (opened_reads (v := v) ▸ read))) (fun _ written => .inr written) closer_covers
+    refine Runs.next (Then := Dry v x o s) closer_covers (writing.on ⟨s, at_, rfl⟩ (fun _ ⟨_, held, same⟩ => same ▸ opened_sound held.closes.rest held.closes.bound) fun _ _ => rfl) ⟨s, at_, rfl⟩ (fun t _ ran => ?_) fun u t a held _ ran => ?_
+    · have wet : Wet ctx v x entry o writes (key s o) s t := ⟨s, at_, lift_ok.mp ran⟩
+      refine parting_runs (ends _) wet.dry ?_
+      obtain ⟨variables, events, facts, rfl⟩ := (wrote_penned (lift_ok.mp ran)).same
+      exact key_congr (instanceOf_seen (base := o.scope) (fun c chain => by cases chain; rfl) rfl)
+    · obtain ⟨u', held, rfl⟩ := held
+      exact (Wet.mk ⟨u', held, lift_ok.mp ran⟩ : Wet ctx v x entry o writes (key s o) s t).dry
+
+/-- **The whole unit runs in its cells**, where no condition hears what it writes. -/
 theorem closer_held (wired : Wired ctx) (model : Model ctx o header payload type_ writes flows) (closes : Closes ctx v x entry o s) :
     Runs (At ctx v x entry o s) (lift (tally ctx v x entry)) (closerCells v o x writes s) s := by
-  have at_ : At ctx v x entry o s s := ⟨closes, rfl⟩
-  refine Runs.relabel (g := andThen (fun u => .ok (u, key u o)) fun ref => andThen (fun u => .ok (begins v u, ())) fun _ => andThen (lift (wrote ctx o writes ref)) fun _ => removal ctx v x entry o flows ref) ?_ at_ fun u held => ?_
-  · refine Runs.next (Then := At ctx v x entry o s) closer_covers (runs_answer closer_covers fun u _ agree => closer_key closes agree) at_ (fun t ref ran => ?_) fun u t _ held _ ran => by cases ran; exact held
-    cases ran
-    refine Runs.next (Then := fun w => ∃ u, At ctx v x entry o s u ∧ w = begins v u) closer_covers ⟨LocalAt.step closer_covers fun u _ agree => ⟨rfl, fun c => ?_⟩, fun _ _ _ _ failed => by cases failed⟩ at_ (fun t _ ran => ?_)
-      fun u t _ held _ ran => by cases ran; exact ⟨u, held, rfl⟩
-    · by_cases run : c = .running
-      · subst run
-        refine .inl ⟨.inl (.brim (.rim .running)), fun _ => ?_⟩
-        have := agree _ (.inl (.brim (.rim .running)))
-        simp only [Cell.Agree, runningOf, Prod.mk.injEq] at this ⊢; exact ⟨trivial, trivial, this.2.2⟩
-      · exact .inr (by cases c <;> first | exact absurd rfl run | exact ⟨rfl, rfl⟩)
-    · cases ran
-      have writing := (K5bWrites.runs_of_local (writeOutputs_local ctx o.scope (penned_plain (key s o)) fun entry inside => held_targets.mpr (List.mem_map_of_mem inside)) (opened_sound (v := v) closes.rest closes.bound)).widen
-        (G := closerCells v o x writes s) (fun c read => .inr (.inr (opened_reads (v := v) ▸ read))) (fun _ written => .inr written) closer_covers
-      refine Runs.next (Then := Dry v x o s) closer_covers (writing.on ⟨s, at_, rfl⟩ (fun _ ⟨_, held, same⟩ => same ▸ opened_sound held.closes.rest held.closes.bound) fun _ _ => rfl) ⟨s, at_, rfl⟩ (fun t _ ran => ?_) fun u t a held _ ran => ?_
-      · have wet : Wet ctx v x entry o writes (key s o) s t := ⟨s, at_, lift_ok.mp ran⟩
-        refine removal_runs wet.dry ?_
-        obtain ⟨variables, events, facts, rfl⟩ := (wrote_penned (lift_ok.mp ran)).same
-        exact key_congr (instanceOf_seen (base := o.scope) (fun c chain => by cases chain; rfl) rfl)
-      · obtain ⟨u', held, rfl⟩ := held
-        exact (Wet.mk ⟨u', held, lift_ok.mp ran⟩ : Wet ctx v x entry o writes (key s o) s t).dry
-  · obtain ⟨h, same⟩ := closer_eq (v := v) wired model held.closes.idles
-    refine ⟨h, ?_⟩
-    unfold lift
-    rw [same]
-    cases ran : wrote ctx o writes (key u o) (begins v u) <;> simp [andThen, removal, closed, ran, bind, Except.bind, Except.map, Except.mapError]
+  refine Runs.relabel (closer_through (last := fun ref u => .ok (finishes ctx v x entry o flows ref u, ())) (fun _ _ => finishes_runs) closes) ⟨closes, rfl⟩ fun u held => ?_
+  obtain ⟨h, same⟩ := closer_eq (v := v) wired model held.closes.idles
+  refine ⟨h, ?_⟩
+  unfold lift
+  rw [same]
+  cases ran : wrote ctx o writes (key u o) (begins v u) <;> simp [andThen, closed, ran, bind, Except.bind, Except.map, Except.mapError]
 
 end K5bClosers
