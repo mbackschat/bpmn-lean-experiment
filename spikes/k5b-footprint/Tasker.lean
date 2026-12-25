@@ -1,5 +1,5 @@
 module
-public import Lasting
+public import Enduring
 
 import all Homing
 import all Mingling
@@ -456,7 +456,7 @@ import all Deciding
 import all Arriving
 import all Kernel.Proofs.State
 import all Kernel.Laws.Step.Compacted
-import all Lasting
+import all Enduring
 
 /-!
 # Spike (K5b, eleventh pilot): two orders agree from every reachable resting state of one admitted program
@@ -1197,7 +1197,7 @@ theorem begins_silent : Silent first := fun key => by
 /-- The start that is compared: an instance of the name `I`, which brings no variable. -/
 def Begins (payload : StartInput) : Prop := payload = { instanceId := "I" }
 
-theorem owes : K5bLasting.Owes program Begins rooms startsOf flowsOf where
+theorem owes : K5bEnduring.Owes program Begins rooms startsOf flowsOf where
   stage := stage
   rolled := rfl
   submits := rfl
@@ -1214,13 +1214,13 @@ theorem owes : K5bLasting.Owes program Begins rooms startsOf flowsOf where
 open Kernel.Proofs.Concurrency.Metered Kernel.Proofs.Concurrency.Agreement Kernel.Proofs.Concurrency.Schedules in
 /-- **Two orders agree from every reachable resting state.** From whatever state the program's start and any completions of its User Tasks lead to, and the
 completion of any User Task there, one schedule's commit is every claimed schedule's. -/
-theorem tasker_agrees {b clocked start : State} (served : K5bLasting.Served program Begins b) {data : CommandInput} (asked : K5bLasting.Completes_ data)
+theorem tasker_agrees {b clocked start : State} (served : K5bEnduring.Served program Begins b) {data : CommandInput} (asked : K5bEnduring.Completes_ data)
     (opened : inputOpening Registry.hooks program (some b) (.command data) = .ok (clocked, start)) :
     ∀ (schedule schedule' : Sched), Claimed (closureCtx Registry.hooks program (.command data)) schedule → Claimed (closureCtx Registry.hooks program (.command data)) schedule' →
       ∀ (trace : List Action) (settled : State × Step.RunLog) (left : State),
       MRuns Registry.hooks schedule (Metered.initial (closureCtx Registry.hooks program (.command data)) start) trace (.ok settled) → Laws.Step.closing program clocked (.ok settled) = .ok left →
       Agrees Registry.hooks program (closureCtx Registry.hooks program (.command data)) clocked start left schedule' :=
-  K5bLasting.served_agrees owes served asked opened
+  K5bEnduring.served_agrees owes served asked opened
 
 end K5bTasker
 
