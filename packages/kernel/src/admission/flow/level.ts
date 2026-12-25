@@ -306,6 +306,9 @@ function awaited(element: Element): readonly FlowId[] {
   return routed.concurrent && routed.conditional === null && gateway[1].incoming.length >= 2 ? gateway[1].incoming : [];
 }
 
+/** Whether `element` is a join, which fires once a closure rests (`feature/flow.ts` `parksOnly`): an Inclusive or a Parallel one. */
+export const firesAtRest = (element: Element): boolean => inclusiveJoin(element) || awaited(element).length > 0;
+
 /** The flows on which a token must rest before an element takes one, while another token rests at a place. */
 type Awaits = (element: Element, place: Place) => readonly FlowId[];
 

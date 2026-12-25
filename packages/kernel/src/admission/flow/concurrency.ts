@@ -861,7 +861,7 @@ const resumesTogether = (program: Program, element: Element): boolean =>
   mayHold(program, element) || catching((subscription) => signalled(subscription) || conditional(subscription), element).length > 0;
 
 /** Whether `element` holds work of its own that its completion waits for: a Scope's children or a Call's called instance. */
-function holdsWork(element: Element): boolean {
+export function holdsWork(element: Element): boolean {
   const activity = elementActivity(element);
   return elementScope(element) !== null || (activity !== null && workCall(activity[1].work) !== null);
 }

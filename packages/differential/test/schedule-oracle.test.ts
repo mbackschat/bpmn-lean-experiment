@@ -590,10 +590,10 @@ for (const runSeed of [6, 17]) {
 }
 
 /**
- * The fast lane's shapes whose data tell the compensation order: a fixed seed, so a failure replays, which draws two models each
- * version of the order check before 2026-12-25 admitted though two handlers of one Activity began at once.
+ * The fast lane's shapes whose data tell the compensation order: a fixed seed, so a failure replays, which draws three models the
+ * order check admitted before 2026-12-25 though handlers of theirs began too early.
  */
-const chainSeed = 31;
+const chainSeed = 79;
 const chainCount = 40;
 
 test(`schedule oracle: ${String(chainCount)} shapes of seed ${String(chainSeed)} begin each admitted model's handlers in the order the data tell`, () => {

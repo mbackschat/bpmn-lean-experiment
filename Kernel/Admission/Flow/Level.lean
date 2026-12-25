@@ -277,6 +277,11 @@ def inclusiveJoin (element : Element) : Bool :=
   element.gateway?.any fun (_, payload) =>
     (routing payload).concurrent && (routing payload).conditional.isSome && payload.incoming.length ≥ 2
 
+/-- Whether `element` is a join, which fires once a closure rests (`Kernel.Feature.Flow.parksOnly`): an Inclusive or a Parallel
+one. -/
+def firesAtRest (element : Element) : Bool :=
+  inclusiveJoin element || !(awaited element).isEmpty
+
 /-- Whether a token leaving `element` could still go to the join `join` of `level`: on by its own flows, a boundary Event's
 or, where `element` is an arm of an Event-Based Gateway, another arm's. -/
 def mayGo (program : Program) (level : List Element) (element join : Element) : Bool :=

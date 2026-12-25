@@ -4,10 +4,11 @@
  * time only, the last completed Activity's first (BPMN 2.0.2 §13.5.5). A wrong order that every schedule yields alike shows here,
  * which the comparison of two orders never does (`everyOrder`).
  *
- * A model grows from a split joined by an Inclusive Gateway (`bases`), by drawn edits of any of its flows: a node put on a flow, a way from one flow to
- * another, a way out, a way back. So no shape is drawn because a check already follows it (ledger C30).
+ * A model grows from a single step or a split joined by an Inclusive or a Parallel Gateway (`bases`), by drawn edits of any of its flows: a node put on
+ * a flow, a way from one flow to another, a way out, a way back. So no shape is drawn because a check already follows it (ledger C30), and no kind of
+ * join is in all of them (C31).
  */
-import { activity, boundary, catchEvent, compensationTrigger, end, flow, gateway, hears, literalValue, mapping, scope, start, throwing, userWork, variable } from "../../kernel/test/admission-refusal-support.ts";
+import { activity, boundary, catchEvent, compensationTrigger, end, flow, gateway, hears, literalValue, mapping, scope, start, throwing, throws, userWork, variable } from "../../kernel/test/admission-refusal-support.ts";
 
 import { seededPick } from "./schedule-agreement.ts";
 import { Drawing, begun, completed } from "./schedule-oracle-occurrences.ts";
@@ -24,8 +25,8 @@ const always = (value: boolean): Json => ({ simpleBoolean: { body: { literal: { 
 const reached = (subject: string): Json =>
   ({ condition: { payload: { condition: { simpleBoolean: { body: { stringEquals: { name: "last", value: subject } } } }, variableName: null, variableEvents: [] } } });
 
-/** What a drawn node is: a compensable Sub-Process that runs through, waits for a User Task or for a subject; a wait or step; a Gateway. */
-const steps = ["through", "through", "through", "user", "until", "catch", "manual"] as const;
+/** What a drawn node is: a compensable Sub-Process that runs through, waits for a User Task or for a subject, or sets off more work from inside; a wait or step; a Gateway. */
+const steps = ["through", "through", "through", "sets", "user", "until", "catch", "manual"] as const;
 const gates = ["exclusive", "exclusive", "inclusive", "parallel"] as const;
 type Kind = typeof steps[number] | typeof gates[number] | "task" | "go";
 
@@ -34,10 +35,13 @@ const handlerOf = (subject: string): string => `${subject}h`;
 /** The Activity whose handler `id` is, `null` for an element that is none. */
 const subjectOf = (id: string): string | null => id.endsWith(handlerOf("")) ? id.slice(0, -handlerOf("").length) : null;
 
-/** The splits a model grows from, both joined at `J`: one way waits there while the other may still come, or two tokens wait on one flow for a third. */
+/** What a model grows from: one compensable step, or a split joined at `J`, where one way waits while the other may still come, or two tokens on one flow for a third. */
 const bases: readonly (readonly [readonly (readonly [string, Kind])[], string])[] = [
+  [[["A", "through"]], "S>A A>V"],
   [[["F", "parallel"], ["J", "inclusive"], ["T", "task"], ["A", "through"], ["X", "exclusive"]], "S>F F>J F>T T>A A>X X>Xz X>J J>V"],
   [[["F", "parallel"], ["J", "inclusive"], ["T", "task"], ["TU", "task"], ["TW", "task"], ["X", "exclusive"], ["A", "through"]],
+    "S>F F>T F>TU F>TW T>X TU>X X>J TW>J J>A A>V"],
+  [[["F", "parallel"], ["J", "parallel"], ["T", "task"], ["TU", "task"], ["TW", "task"], ["X", "exclusive"], ["A", "through"]],
     "S>F F>T F>TU F>TW T>X TU>X X>J TW>J J>A A>V"],
 ];
 
@@ -64,7 +68,7 @@ function chain(draw: Drawing): Shape {
   const between = (list: readonly (readonly [string, string])[]): readonly [string, string] => list[draw.rand(list.length)]!;
   const cut = (way: readonly [string, string]): void => { ways = ways.filter((each) => each !== way); };
   const put = (way: readonly [string, string], kind: Kind): string => {
-    const id = `${{ through: "P", user: "U", until: "C", catch: "W", manual: "M", exclusive: "X", inclusive: "I", parallel: "Y", task: "T", go: "G" }[kind]}${String(nodes.size)}`;
+    const id = `${{ through: "P", sets: "D", user: "U", until: "C", catch: "W", manual: "M", exclusive: "X", inclusive: "I", parallel: "Y", task: "T", go: "G" }[kind]}${String(nodes.size)}`;
     nodes.set(id, kind); cut(way); ways.push([way[0], id], [id, way[1]]);
     return id;
   };
@@ -75,7 +79,9 @@ function chain(draw: Drawing): Shape {
     else if (edit === 3) { const out = put(way, gates[draw.rand(2) * 3]!); ways.push([out, `${out}z`]); }
     else {
       const from = put(way, edit === 4 ? gates[draw.rand(gates.length)]! : "exclusive");
-      const other = between(ways.filter(([source, target]) => source !== from && target !== from));
+      const others = ways.filter(([source, target]) => source !== from && target !== from);
+      if (others.length === 0) { ways.push([from, `${from}z`]); continue; }
+      const other = between(others);
       // A way back or across leads to a Gateway the other flow leads to, or to one of its own, at times after one more step.
       const merges = ["exclusive", "inclusive"].includes(nodes.get(other[1]) ?? "") && draw.rand(2) === 0;
       const into = merges ? other[1] : put(other, (["inclusive", "exclusive"] as const)[draw.rand(2)]!);
@@ -85,7 +91,7 @@ function chain(draw: Drawing): Shape {
     }
   }
   const { elements } = draw;
-  const subjects = [...nodes].filter(([, kind]) => kind === "through" || kind === "user" || kind === "until").map(([id]) => id);
+  const subjects = [...nodes].filter(([, kind]) => ["through", "sets", "user", "until"].includes(kind)).map(([id]) => id);
   // The throw waits for `V`, or runs in the closure that reaches it and claims what that closure completed.
   elements.push(start("S"), draw.rand(4) === 0 ? activity("V", "manual") : activity("V", userWork()), throwing("Q", compensateAll), end("E"));
   draw.lead("V", "Q"); draw.lead("Q", "E");
@@ -106,12 +112,22 @@ function chain(draw: Drawing): Shape {
       case "manual": elements.push(activity(id, "manual")); break;
       case "catch": elements.push(catchEvent(id, reached(subjects[draw.rand(subjects.length)]!))); break;
       case "go": elements.push(draw.rand(2) === 0 ? activity(id, "manual") : catchEvent(id, hears("Go"))); break;
-      case "through": case "user": case "until": {
+      case "through": case "sets": case "user": case "until": {
+        const outputs = [mapping(`before${id}`, variable("last")), mapping("last", literalValue({ kind: "string", value: id }))];
         elements.push(scope(id, "embedded", {}, {
-          compensationHandlers: [handlerOf(id)], boundaries: [boundary(`${id}b`, compensationTrigger, { interrupting: false })],
-          outputs: [mapping(`before${id}`, variable("last")), mapping("last", literalValue({ kind: "string", value: id }))],
+          compensationHandlers: [handlerOf(id)], boundaries: [boundary(`${id}b`, compensationTrigger, { interrupting: false })], outputs: kind === "sets" ? [] : outputs,
         }), start(`${id}s`, null, [], id), end(`${id}x`, "none", id), activity(handlerOf(id), userWork(), { incoming: [], outgoing: [], forCompensation: true }));
         if (kind === "through") { draw.lead(`${id}s`, `${id}x`); break; }
+        if (kind === "sets") {
+          // It writes inside and then throws, so what that sets off may read the write, and complete, before it does.
+          const [waits, writes, tells] = ["w", "r", "t"].map((part) => `${id}${part}`) as [string, string, string];
+          const inner = [`${id}s`, ...(draw.rand(2) === 0 ? [waits] : []), writes, tells, `${id}x`];
+          if (inner.includes(waits)) elements.push(activity(waits, userWork(), {}, id));
+          elements.push(scope(writes, "embedded", {}, { outputs }, id), start(`${writes}s`, null, [], writes), end(`${writes}x`, "none", writes), throwing(tells, throws("Go"), id));
+          draw.lead(`${writes}s`, `${writes}x`);
+          for (const [index, part] of inner.slice(1).entries()) draw.lead(inner[index]!, part);
+          break;
+        }
         elements.push(kind === "user" ? activity(`${id}w`, userWork(), {}, id) : catchEvent(`${id}w`, reached(subjects[draw.rand(subjects.length)]!), [], id));
         draw.lead(`${id}s`, `${id}w`); draw.lead(`${id}w`, `${id}x`);
         break;
@@ -151,12 +167,13 @@ export interface Undoing {
  * Wrong is that one input begins two handlers at once, or one though another Activity completed later: a throw begins the handler of
  * the Activity that completed last, and that handler's completion begins the one of the Activity whose id it read. A handler an
  * earlier throw began may still be open. An Activity completed twice tells of its last completion only, so from its second handler
- * on only their number is checked.
+ * on only their number is checked, and so from the handler of one on that completed again after the first throw.
  */
 export function undoing(json: Json, stimuli: readonly Stimulus[]): Undoing {
   const known = new Set<string>();
   const undone = new Set<string>();
   let told = true;
+  let thrown = 0;
   for (let count = 1; count <= stimuli.length; count += 1) {
     const inputs = stimuli.slice(0, count);
     const fresh = waitsAfter(json, inputs).map(({ id }) => id).filter((id) => subjectOf(id.elementId) !== null && !known.has(JSON.stringify(id)));
@@ -165,10 +182,12 @@ export function undoing(json: Json, stimuli: readonly Stimulus[]): Undoing {
     const [only] = fresh;
     if (only === undefined) continue;
     const subject = subjectOf(only.elementId)!;
-    told &&= !undone.has(subject);
-    undone.add(subject);
+    if (thrown === 0) thrown = count;
     const ended = subjectOf((stimuli[count - 1]!.occurrence as Wait["id"] | undefined)?.elementId ?? "");
-    const due = textAfter(json, inputs, ended === null ? "last" : `before${ended}`);
+    const tells = ended === null ? "last" : `before${ended}`;
+    const due = textAfter(json, inputs, tells);
+    told &&= !undone.has(subject) && (ended === null || textAfter(json, stimuli.slice(0, thrown), tells) === due);
+    undone.add(subject);
     if (told && due !== subject) return { begun: known.size, wrong: `${handlerOf(subject)} where ${handlerOf(due ?? none)} is due` };
   }
   return { begun: known.size, wrong: null };

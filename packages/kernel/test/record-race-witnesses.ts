@@ -374,5 +374,89 @@ const successive = (waits: boolean): ToldPair => ({
     along(`S>F F>T F>U T>I U>I I>Y Y>K Y>L K>J L>J ${beyond(waits, "B")} Bs>Bx V>Q Q>E`), ["x"]),
 });
 
+/** A Parallel or an Inclusive join, or none: what leads into it leads on. */
+type Joined = "Parallel" | "Inclusive" | null;
+const joins = (joined: Joined): Json[] => joined === null ? [] : [joined === "Parallel" ? gateway("J", "parallel") : joining];
+
+/**
+ * Two tokens arrive on each flow into `J`, which takes one of each every time it goes on: `T` and `U` bring those of the one flow, and
+ * `W`'s completion those of the other, through a split or by a Signal (`bySignal`) two catches hear. So `A` completes twice, the
+ * second time because `J` went on again once all that followed the first had come to rest.
+ */
+const bothFlows = (joined: Joined, bySignal: boolean) => (waits: boolean): ToldPair => ({
+  name: `a Sub-Process after ${joined === "Parallel" ? "a" : "an"} ${joined!} join that goes on twice for two tokens ${bySignal ? "a Signal" : "a split"} sends to each flow${waits ? ", a wait between them" : ""}`,
+  refusals: waits ? [] : [["compensation.repeatsInClosure", "A"]], open: waits ? ["Ah"] : ["Ah", "Ah"],
+  stimuli: [begun, done("T"), done("U"), done("W"), ...(waits ? [done("P"), done("P", 2)] : []), done("V")],
+  program: modelOf([start("S"), gateway("F", "parallel"), user("T"), user("U"), user("W"), ...["M", "N"].map((id) => gateway(id, { exclusive: { candidates: [`${id}_J`], default: null } })), ...joins(joined),
+    ...(bySignal ? [throwing("K", throws("Go")), end("Kz"), catchEvent("K1", hears("Go")), catchEvent("K2", hears("Go"))] : [gateway("K", "parallel"), activity("K1", "manual")]),
+    ...(waits ? [user("P")] : []), ...through("A"), ...throwAfter("A")[0], ...undoing("A")],
+    along(`S>F F>T F>U F>W T>M U>M M>J N>J W>K ${bySignal ? "K>Kz F>K1 F>K2 K1>N K2>N" : "K>N K>K1 K1>N"} ${waits ? "J>P P>A" : "J>A"} As>Ax A>V V>Q Q>E`), []),
+});
+
+/** `X` writes `x` inside and throws `Go` before it completes: `Y`, on another token's path, hears it, and `X` ends only once `T`, or no wait where `skip` holds, let it. */
+const settingOff = (skip: Json): readonly [Json[], Json[]] => [
+  [scope("X", "embedded", {}, compensable("X")), start("Xs", null, [], "X"), gateway("H", { exclusive: { candidates: ["H_Xx"], default: "H_T" } }, {}, "X"), user("T", "X"),
+    scope("R", "embedded", {}, { outputs: [mapping("x", literalValue(yes))] }, "X"), start("Rs", null, [], "R"), end("Rx", "none", "R"), throwing("Z", throws("Go"), "X"), end("Xx", "none", "X")],
+  [...along("Xs>H H>T T>R Rs>Rx R>Z Z>Xx"), flow("H_Xx", "H", "Xx", skip)]];
+
+/**
+ * What `X` throws from inside leads through `C`, and `J` where there is one, to `Y`, which reads what `X` wrote and may complete before
+ * `X` does. An untaken way back from `Y` to `X`, straight or through a Manual Task, puts `Y` first in the program's structure.
+ */
+const copied = (joined: Joined, manual: boolean) => (waits: boolean): ToldPair => {
+  const [x, xFlows] = settingOff(never), [gate, ways] = aside("G", manual ? "M" : "X", "V"), [thrower] = throwAfter("G"), before = joined === null ? "C" : "J";
+  return {
+    name: `a Sub-Process whose own work, still running, sets off the one that reads what it wrote${joined === null ? "" : `, through ${joined === "Parallel" ? "a" : "an"} ${joined} join`}, a ${manual ? "Manual Task on the" : "straight"} way back${waits ? ", a wait before it" : ""}`,
+    refusals: waits ? [] : [["compensation.repeatsInClosure", "X"]], open: waits ? ["Yh"] : manual ? ["Xh", "Yh"] : ["Xh"],
+    stimuli: [begun, done("U"), done("T"), ...(waits ? [done("P")] : []), done("V")],
+    program: modelOf([start("S"), gateway("F", "parallel"), user("U"), ...joins(joined), catchEvent("C", hears("Go")), ...x, end("Xz"), ...(waits ? [user("P")] : []), ...telling("Y", false),
+      gate, ...(manual ? [activity("M", "manual")] : []), ...thrower, ...undoing("X", "Y")],
+      [...along(`S>F F>U U>X X>Xz F>C ${joined === null ? "" : "F>J C>J"} ${waits ? `${before}>P P>Y` : `${before}>Y`} Ys>Yx Y>G V>Q Q>E ${manual ? "M>X" : ""}`.replace(/ +/g, " ").trim()), ...xFlows, ...ways], ["never", "saved", "x"]),
+  };
+};
+
+/** The same, where `Y` leads on to `X`, which its second time runs through: so one closure completes `X` twice, the second time after `Y`. */
+const cameRound = (joined: Joined) => (waits: boolean): ToldPair => {
+  const [x, xFlows] = settingOff({ simpleBoolean: { body: { isPresent: { name: "saved" } } } }), before = joined === null ? "C" : "J";
+  return {
+    name: `a Sub-Process whose own work, still running, sets off another that leads back to it${joined === null ? "" : `, through ${joined === "Parallel" ? "a" : "an"} ${joined} join`}${waits ? ", a wait between them" : ""}`,
+    refusals: waits ? [] : [["compensation.repeatsInClosure", "X"]], open: waits ? ["Xh"] : ["Xh", "Xh"],
+    stimuli: [begun, done("U"), done("T"), ...(waits ? [done("P")] : []), done("V")],
+    program: modelOf([start("S"), gateway("F", "parallel"), user("U"), ...joins(joined), catchEvent("C", hears("Go")), ...x, ...(waits ? [user("P")] : []), ...telling("Y", false), ...throwAfter("X")[0], ...undoing("X", "Y")],
+      [...along(`S>F F>U U>X X>V F>C ${joined === null ? "" : "F>J C>J "}${waits ? `${before}>P P>Y` : `${before}>Y`} Ys>Yx Y>X V>Q Q>E`), ...xFlows], ["saved", "x"]),
+  };
+};
+
+/**
+ * `X` writes `x` in one closure and stays open at `Xw`; one Signal ends it and `Y`, which reads `x` as it completes, so their closure
+ * holds the read alone and no race. An untaken way back puts `Y` first in the program's structure.
+ */
+const leftOpen = (waits: boolean): ToldPair => {
+  const [gate, ways] = aside("G", "X", "V"), [thrower] = throwAfter("G");
+  return {
+    name: `a Sub-Process that wrote before one Signal ends it and the one that reads it${waits ? ", a wait in that one after the Signal" : ""}`,
+    refusals: waits ? [] : [["compensation.unorderedDependency", "X"]], open: waits ? ["Yh"] : ["Xh"],
+    stimuli: [begun, done("U"), done("T"), ...(waits ? [done("P")] : []), done("V")],
+    program: modelOf([start("S"), gateway("F", "parallel"), user("U"), user("T"), throwing("Z", throws("Go")), end("Zz"), end("Xz"),
+      scope("X", "embedded", {}, compensable("X")), start("Xs", null, [], "X"), gateway("H", { exclusive: { candidates: ["H_Xx"], default: "H_R" } }, {}, "X"),
+      scope("R", "embedded", {}, { outputs: [mapping("x", literalValue(yes))] }, "X"), start("Rs", null, [], "R"), end("Rx", "none", "R"), catchEvent("Xw", hears("Go"), [], "X"), end("Xx", "none", "X"),
+      ...telling("Y", false, [catchEvent("Yw", hears("Go"), [], "Y"), ...(waits ? [user("P", "Y")] : [])]), gate, ...thrower, ...undoing("X", "Y")],
+      [...along(`S>F F>U F>T F>Y U>X X>Xz T>Z Z>Zz Xs>H H>R Rs>Rx R>Xw Xw>Xx Ys>Yw ${waits ? "Yw>P P>Yx" : "Yw>Yx"} Y>G V>Q Q>E`), flow("H_Xx", "H", "Xx", never), ...ways], ["never", "saved", "x"]),
+  };
+};
+
+/** The one token has passed `W`, or `U` and its boundary, when `X`, from inside, does what that waited for: nothing waits there any more, so `X` runs once. */
+const passedWait = (byName: boolean): ToldPair => {
+  const [x, xFlows] = settingOff(never), wait = byName ? present("x") : hears("Go");
+  return {
+    name: `a Sub-Process whose own work ${byName ? "writes the name" : "throws the Signal"} the wait before it, already over, was for`,
+    refusals: [], open: ["Xh"], stimuli: [{ ...begun, variables: [{ name: "x", value: yes }] }, ...(byName ? [] : [done("U")]), done("T"), done("V")],
+    program: modelOf([start("S"), ...(byName ? [catchEvent("W", wait)] : [user("U", null, { boundaries: [boundary("Ub", wait, { outgoing: ["Ub_X"] })] })]), ...x, ...throwAfter("X")[0], ...undoing("X")],
+      [...along(`${byName ? "S>W W>X" : "S>U U>X Ub>X"} X>V V>Q Q>E`), ...xFlows], ["never", "x"]),
+  };
+};
+
 export const toldPairs: readonly ToldPair[] = [upstream(true), upstream(false), woken(true), woken(false), wokenAgain(true), wokenAgain(false),
-  doubled(false, false), doubled(true, false), doubled(false, true), doubled(true, true), cameBack, rounds, successive].flatMap((pair) => [pair(false), pair(true)]);
+  doubled(false, false), doubled(true, false), doubled(false, true), doubled(true, true), cameBack, rounds, successive,
+  bothFlows("Parallel", false), bothFlows("Parallel", true), bothFlows("Inclusive", false), bothFlows("Inclusive", true), copied("Parallel", false), copied("Parallel", true), copied("Inclusive", false), copied(null, false),
+  cameRound("Parallel"), cameRound("Inclusive"), cameRound(null), leftOpen, passedWait].flatMap((pair) => [pair(false), pair(true)]);
