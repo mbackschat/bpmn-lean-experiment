@@ -69,7 +69,7 @@ def nothing (_ : ElementId) : List String := []
 
 def precedesAB : Compensable → Compensable → Prop :=
   Precedes flowAB noBoundaries
-    (fun record other => Issue.notAfter UnitKey.breadth.val other.completion record.completion = false) nothing nothing
+    (fun record other => Issue.notAfter UnitKey.breadth.val other.completion record.completion = false) nothing nothing fun _ _ => False
 
 def trigger : OccurrenceName := { processInstanceId := .named "p", element := ⟨"Throw"⟩, activation := 1, role := .element }
 def both : CompensationRun :=

@@ -159,3 +159,41 @@ for (const way of ways) {
     });
   }
 }
+
+// Under `implicitCompensation = everySubProcess` a Sub-Process without a handler keeps its inner records as one group, which the
+// trigger orders as one record: by what the whole Sub-Process reads and writes, and by when it completed.
+type Grouped = Readonly<{ name: string; writer: "group" | "handler"; reader: "group" | "handler"; last?: string; steps: Json[]; refused: boolean; handlers: string[] }>;
+const inner = (id: string, parent: string): Json[] => [activity(id, userWork(), compensable(id), parent), user(`${id}h`, parent, marked)];
+const grouped: readonly Grouped[] = [
+  { name: "a group that stays open after the write", writer: "group", reader: "handler", last: "T", steps: [submits("R"), complete("W"), complete("T")], refused: true, handlers: ["Bh", "Rh"] },
+  { name: "a group that completes with the write", writer: "group", reader: "handler", steps: [submits("R"), complete("W")], refused: false, handlers: ["Bh"] },
+  { name: "a reader that is a group", writer: "handler", reader: "group", last: "T", steps: [submits("R"), complete("W"), complete("K"), complete("T")], refused: true, handlers: ["Ah", "Kh"] },
+  { name: "a reader that is a group, beside a writer that completes with the write", writer: "handler", reader: "group", steps: [submits("R"), complete("W"), complete("K")], refused: false, handlers: ["Kh"] },
+  { name: "two groups", writer: "group", reader: "group", last: "T", steps: [submits("R"), complete("W"), complete("K"), complete("T")], refused: true, handlers: ["Kh", "Rh"] },
+];
+for (const { name, writer: writes, reader, last, steps, refused, handlers } of grouped) {
+  test(`${refused ? "refused, since the writer's handler begins too early" : "admitted, the reader's handler first"}: ${name}, everySubProcess`, () => {
+    const inside = [...(writes === "group" ? inner("R", "A") : [user("R", "A")]), ...(last === undefined ? [] : [user(last, "A")])];
+    const saved: Json = { outputs: [mapping("saved", variable("x"))] };
+    const model = modelOf([start("S"), gateway("F", "parallel"), user("W"), gateway("J", "parallel"), user("V"), throwing("Q", compensateAll), end("E"),
+      ...inScope("A", inside, null, writes === "group" ? {} : compensable("A")), ...(writes === "group" ? [] : [user("Ah", null, marked)]),
+      ...inScope("B", reader === "group" ? inner("K", "B") : [], null, { ...(reader === "group" ? {} : compensable("B")), ...saved }), ...(reader === "group" ? [] : [user("Bh", null, marked)])],
+    along(`S>F F>A F>W W>B A>J B>J J>V V>Q Q>E As>R ${last === undefined ? "R>Ax" : `R>${last} ${last}>Ax`} ${reader === "group" ? "Bs>K K>Bx" : "Bs>Bx"}`), ["saved", "x"]);
+    const json: Json = { ...model, options: { ...(model.options as Json), ...submitting.options, branchSchedule: "declarationDepthFirst", implicitCompensation: "everySubProcess" } };
+    const decoded = decodeProgram(json);
+    assert.ok(decoded.ok, decoded.ok ? "" : decoded.refusal);
+    assert.deepEqual(admitLocated(decoded.value), refused ? { code: "compensation.dependency.whileOpen", element: "A", related: ["B"], property: null } : null);
+    assert.deepEqual(waiting(driveFrom(json, initial, ...steps, complete("V"))), handlers);
+  });
+}
+
+test("refused, everySubProcess: a throw in an Event Sub-Process meets its own level's records and those of the level around it", () => {
+  const program = modelOf([start("S"), ...inScope("P", [user("Pt", "P"),
+    ...inScope("Z", [gateway("F", "parallel", {}, "Z"), ...inScope("A", [user("R", "A"), user("T", "A")], "Z", compensable("A")), user("Ah", "Z", marked), user("V", "Z"), throwing("Q", compensateAll, "Z")], "P",
+      {}, eventSubProcess(ending, false), ending), activity("B", userWork(), { ...compensable("B"), outputs: [mapping("saved", variable("x"))] }, "P"), user("Bh", "P", marked)], null), end("E")],
+  along("S>P P>E Ps>B B>Pt Pt>Px Zs>F F>A F>V V>Q Q>Zx A>Zx As>R R>T T>Ax"), ["saved", "x"]);
+  const json: Json = { ...program, options: { ...(program.options as Json), ...submitting.options, branchSchedule: "declarationDepthFirst", implicitCompensation: "everySubProcess" } };
+  const decoded = decodeProgram(json);
+  assert.ok(decoded.ok, decoded.ok ? "" : decoded.refusal);
+  assert.deepEqual(admitLocated(decoded.value), { code: "compensation.dependency.whileOpen", element: "A", related: ["B"], property: null });
+});

@@ -49,6 +49,53 @@ def flowReaches (program : Program) (sources : List ElementId) (target : Element
       next.contains target || (!fresh.isEmpty && go fuel (seen ++ fresh) fresh)
   go (program.elements.length + 1) [] sources
 
+/-- The ways a token enters `element`, one for each Sequence Flow or Link: the element it comes from, and whether each completion of
+that one sends it once, as all do but a non-interrupting boundary Event, which may occur again. A catching Link no flow enters
+sends none: its throws stand for it (`onward`). One a flow enters passes that token on too (`LinkCatchInflow.passesOn`). -/
+def waysInto (program : Program) (element : Element) : List (ElementId × Bool) :=
+  program.elements.flatMap fun source =>
+    let own := if (source.event?.bind (·.2.linkCatch?)).isSome && source.incoming.isEmpty then [] else (onward program source).map (·, true)
+    let caught := ((source.envelope?.map (·.boundaries)).getD []).flatMap fun boundary => boundary.outgoing.map (·, boundary.interrupting)
+    (own ++ caught).filterMap fun (flow, once) =>
+      if program.target? flow == some element.header.id then some (source.header.id, once) else none
+
+/-- What `element` may begin after: each element a token enters it from (`waysInto`), or for an element no flow enters the Scope
+around it, whose entry, Event Sub-Process trigger or compensation begins it. -/
+def sourcesOf (program : Program) (element : Element) : List ElementId :=
+  let sources := (waysInto program element).map (·.1)
+  if sources.isEmpty then element.header.parent.toList else sources
+
+/-- Whether the flows show that a process instance begins `id` at most once: one way leads to it, from an element that is begun once
+itself, or none does and the Scope around it begins it once. An Event Sub-Process, a compensation handler, what lies in a loop's
+rounds or instances and what two flows enter may begin again, or are not shown not to. The instances of `id`'s own loop are not
+counted: `laterReads` holds all they read. -/
+def beginsOnce (program : Program) (id : ElementId) : Bool :=
+  let rec go : Nat → ElementId → Bool
+    | 0, _ => false
+    | fuel + 1, id =>
+      (program.element? id).any fun element =>
+        match waysInto program element with
+        | [] =>
+          !element.isCompensationActivity && ((element.scope?).bind fun (_, payload) => payload.kind.start?).isNone &&
+            element.header.parent.all fun parent =>
+              (((program.element? parent).bind (·.envelope?)).all fun envelope =>
+                envelope.multiInstance.isNone && envelope.standardLoop.isNone) && go fuel parent
+        | [(source, once)] => once && go fuel source
+        | _ => false
+  go (program.elements.length + 1) id
+
+/-- Whether no occurrence of `later` begins in a process instance before one of `first` has: every way to it, back through the
+flows that enter it and the Scopes around it (`sourcesOf`), comes by `first`. Each round visits only elements not visited before, so
+the element count bounds the walk. -/
+def beginsAfter (program : Program) (first later : ElementId) : Bool :=
+  let rec go : Nat → List ElementId → List ElementId → Bool
+    | 0, _, _ => false
+    | fuel + 1, seen, frontier =>
+      let sources := frontier.map fun id => ((program.element? id).map (sourcesOf program)).getD []
+      let fresh := (sources.flatten.filter fun id => id != first && !seen.contains id).eraseDups
+      !sources.any (·.isEmpty) && (fresh.isEmpty || go fuel (seen ++ fresh) fresh)
+  go (program.elements.length + 1) [later] [later]
+
 /-- The children an occurrence of the Scope `id` begins on entry: its start Events, or, without one, the children
 that begin implicitly (`Element.beginsImplicitly`), as `Kernel.Feature.Scopes.implicitStart` begins them. -/
 def Program.enteredChildren (program : Program) (id : ElementId) : List Element :=

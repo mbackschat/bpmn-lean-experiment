@@ -147,21 +147,24 @@ def completedBefore (ctx : Ctx) (record other : Compensable) : Bool :=
     (rankBefore record.rank other.rank ||
       record.rank == other.rank && structurallyBefore ctx.program record.subject other.subject)
 
+/-- Whether `reader` read nothing `writer` wrote in a process instance: `reader` begins there once (`beginsOnce`) and `writer` only
+after it (`beginsAfter`), so what it read as it began was there before, and `writer` writes nothing it may read later
+(`laterReads`). It asks the program only: a record's activation number changes as its closure commits, and the order may not. -/
+def readsBefore (program : Program) (reader writer : ElementId) : Bool :=
+  beginsOnce program reader && beginsAfter program reader writer && !(laterReads program reader).meets (subjectData program writer).writes
+
 /-- `record`'s subject ran before `other`'s in a way §13.5.5 orders, so `other`'s handler completes before `record`'s
 starts: (b) a Sequence Flow path (`flowReaches`) leads from a boundary Event attached to `record`'s subject to
 `other`'s, a different one, whose record may complete while the subject still runs; or `record` completed first
 (`completedBefore`) and (a) a Sequence Flow path leads from its subject to `other`'s, (c) `other`'s subject reads a
-name `record`'s can write (`subjectData`), or (d) both are records of one subject. (c) leaves out a `record` that (b) orders the
-other way: a boundary Event of `other`'s subject led to its own, so `other`'s had begun before it wrote, and admission refuses the
-pair where `other`'s may read the name later (`compensation.dependency.boundary`). -/
+name `record`'s can write (`subjectData`), or (d) both are records of one subject. (c) leaves out what `other`
+cannot have read (`readsBefore`). -/
 def precedes (ctx : Ctx) (record other : Compensable) : Bool :=
-  let catches (host target : ElementId) : Bool :=
-    host != target && flowReaches ctx.program ((((ctx.program.element? host).bind (·.envelope?)).map fun envelope =>
-      envelope.boundaries.map (·.id)).getD []) target
-  catches record.subject other.subject ||
+  (record.subject != other.subject && flowReaches ctx.program ((((ctx.program.element? record.subject).bind (·.envelope?)).map
+    fun envelope => envelope.boundaries.map (·.id)).getD []) other.subject) ||
     (completedBefore ctx record other &&
       (record.subject == other.subject || flowReaches ctx.program [record.subject] other.subject ||
-        (!catches other.subject record.subject &&
+        (!readsBefore ctx.program other.subject record.subject &&
           (subjectData ctx.program other.subject).reads.meets (subjectData ctx.program record.subject).writes)))
 
 def position (ctx : Ctx) (element : ElementId) : Nat :=

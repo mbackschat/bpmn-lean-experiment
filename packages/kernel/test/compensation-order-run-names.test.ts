@@ -8,7 +8,7 @@ import { test } from "node:test";
 
 import { admitLocated, decodeProgram } from "./lean-paired.ts";
 import {
-  activity, boundary, catchEvent, compensationTrigger, end, externalWork, gateway, hears, literalValue, mapping, message, receiveWork, scope, scriptWork, serviceWork, start, text, throwing, throws, variable,
+  activity, boundary, catchEvent, compensationTrigger, end, externalWork, gateway, hears, link as linked, literalValue, loop, mapping, message, receiveWork, scope, scriptWork, serviceWork, start, text, throwing, throws, userWork, variable,
 } from "./admission-refusal-support.ts";
 import type { Json } from "./admission-refusal-support.ts";
 import { compensateAll, complete, driveFrom, waiting } from "./compensation-support.ts";
@@ -70,29 +70,73 @@ for (const { name, inside, around = [], flows = "", steps, options = {}, ordered
   });
 }
 
-// `N`, a boundary Event of `A`, leads to `B`, whose Message may write every name. So `B`'s handler completes before `A`'s begins, for the
-// Event (§13.5.5), and the data ask for the reverse only where `A` may read after `B` wrote.
-type Host = Readonly<{ name: string; env: Json; interrupting?: true; again?: true; refused: boolean }>;
+// `N`, a boundary Event of `A`, leads to `B`, whose Message may write every name. `B`'s handler completes before `A`'s begins, for the
+// Event (§13.5.5). The data ask for the reverse only where `A` may have read after `B` wrote; then no order serves both, and the run
+// refuses the trigger (`compensation-dependency-cycle`, CIB-INT-0047) and never takes one of the two orders for right.
+type Host = Readonly<{ name: string; env: Json; interrupting?: true; again?: true; rounds?: true; between?: "Activity" | "Link"; cycle: boolean }>;
 const entered: Json = { inputs: [mapping("own", variable("x"))] };
 const hosts: readonly Host[] = [
-  { name: "reads the value only as it begins", env: entered, refused: false },
-  { name: "reads the value as it completes too", env: { ...entered, outputs: [mapping("saved", variable("x"))] }, refused: true },
-  { name: "reads the value only as it begins, and may begin again", env: entered, again: true, refused: true },
-  { name: "would read the value as it completes, had the Event not ended it", env: { outputs: [mapping("saved", variable("x"))] }, interrupting: true, refused: false },
+  { name: "reads the value only as it begins", env: entered, cycle: false },
+  { name: "reads the value only as it begins, with another compensable Activity on the way", env: entered, between: "Activity", cycle: false },
+  { name: "reads the value only as it begins, with a Link on the way", env: entered, between: "Link", cycle: false },
+  { name: "reads the value as it completes too", env: { ...entered, outputs: [mapping("saved", variable("x"))] }, cycle: true },
+  { name: "reads the value only as it begins, and begins again after the write", env: entered, again: true, cycle: true },
+  { name: "reads the value as each of its instances begins", env: { ...entered, multiInstance: loop({ mode: "sequential", count: { cardinality: { count: { literal: { value: { kind: "integer", value: 2 } } } } }, inputDataItem: null, outputDataItem: null }) }, rounds: true, cycle: true },
+  { name: "would read the value as it completes, had the Event not ended it", env: { outputs: [mapping("saved", variable("x"))] }, interrupting: true, cycle: false },
 ];
-for (const { name, env, interrupting = false, again = false, refused } of hosts) {
-  test(`${refused ? "refused" : "admitted, no handler waiting for itself"}: an Activity whose boundary Event leads to a writer ${name}`, () => {
-    const attached = [boundary("Ab", compensationTrigger, { interrupting: false }), boundary("N", hears("Go"), { interrupting, outgoing: ["N_B"] })];
+const cycle = { tag: "unsupported", code: "compensation-dependency-cycle" };
+for (const { name, env, interrupting = false, again = false, rounds = false, between = null, cycle: contradicts } of hosts) {
+  test(`${contradicts ? "no order serves the Event and the data" : "the led Activity's handler first"}: an Activity whose boundary Event leads to a writer ${name}`, () => {
+    const attached = [boundary("Ab", compensationTrigger, { interrupting: false }), boundary("N", hears("Go"), { interrupting, outgoing: [between === null ? "N_B" : "N_D"] })];
     const model = modelOf([start("S"), gateway("F", "parallel"), ...inScope("A", [user("T", "A")], { boundaries: attached, ...env }), user("G"), throwing("Gt", throws("Go")), end("Gx"),
-      ...inScope("B", [catchEvent("C", onM, [], "B")]), end("Be"), user("W"), end("We"), user("V"), throwing("Q", compensateAll), end("E"),
+      ...inScope("B", [catchEvent("C", onM, [], "B")]), ...(between === "Activity" ? inScope("D", []) : between === "Link" ? [linked("D", "linkThrow", "L"), linked("Dc", "linkCatch", "L")] : []), end("Be"), user("W"), end("We"), user("V"), throwing("Q", compensateAll), end("E"),
       ...(again ? [gateway("X", { exclusive: { candidates: ["X_A"], default: "X_W" } })] : [])],
-    [...along(`S>F F>A F>G G>Gt Gt>Gx F>V As>T T>Ax N>B Bs>C C>Bx B>Be ${again ? "A>X X>W" : "A>W"} W>We V>Q Q>E`),
-      ...(again ? [{ id: "X_A", source: "X", target: "A", condition: { simpleBoolean: { body: { stringEquals: { name: "x", value: "never" } } } }, immediate: true, listeners: [] }] : [])], ["own", "saved", "x"]);
-    const json: Json = { ...model, options: { ...(model.options as Json), branchSchedule: "declarationDepthFirst", ...installing, ...(again ? { evaluator: "simpleBoolean" } : {}) } };
+    [...along(`S>F F>A F>G G>Gt Gt>Gx F>V As>T T>Ax ${between === "Activity" ? "N>D D>B Ds>Dx" : between === "Link" ? "N>D Dc>B" : "N>B"} Bs>C C>Bx B>Be ${again ? "A>X X>W" : "A>W"} W>We V>Q Q>E`),
+      ...(again ? [{ id: "X_A", source: "X", target: "A", condition: { simpleBoolean: { body: { stringEquals: { name: "x", value: "sent" } } } }, immediate: true, listeners: [] }] : [])], ["own", "saved", "x"]);
+    const json: Json = { ...model, options: { ...(model.options as Json), branchSchedule: "declarationDepthFirst", ...installing, ...(again ? { evaluator: "simpleBoolean" } : {}), ...(rounds ? { multiInstanceBinding: "loopReferences", multiInstanceCounters: "cibLocals", multiInstanceInputFailure: "rollback", multiInstanceCount: "javaInt" } : {}) } };
     const decoded = decodeProgram(json);
     assert.ok(decoded.ok, decoded.ok ? "" : decoded.refusal);
-    assert.deepEqual(admitLocated(decoded.value), refused ? { code: "compensation.dependency.boundary", element: "B", related: ["A"], property: null } : null);
-    const outcome = driveFrom(json, [{ name: "x", value: { kind: "string", value: "before" } }], complete("G"), received("C"), ...(interrupting ? [] : [complete("T")]), complete("V"));
-    assert.deepEqual(waiting(outcome).filter((id) => id.endsWith("h")), ["Bh"]);
+    assert.equal(admitLocated(decoded.value), null);
+    const outcome = driveFrom(json, [{ name: "x", value: { kind: "string", value: "before" } }], complete("G"), received("C"),
+      ...(interrupting ? [] : [complete("T")]), ...(again || rounds ? [complete("T", 2)] : []), complete("V"));
+    if (contradicts) assert.deepEqual(outcome, { ok: false, failure: cycle });
+    else assert.deepEqual(waiting(outcome).filter((id) => id.endsWith("h")), ["Bh"]);
   });
 }
+
+// The same Event, which never occurs: `B`, a Sub-Process without a handler that keeps `C`'s record, runs beside `A` and writes `x`, which `A` reads.
+for (const attachedToo of [true, false]) {
+  test(`a boundary Event that never occurs does not turn the order of the data around: ${attachedToo ? "with" : "without"} the Event`, () => {
+    const led = attachedToo ? [boundary("N", hears("Go"), { interrupting: false, outgoing: ["N_B"] })] : [];
+    const model = modelOf([start("S"), gateway("F", "parallel"),
+      ...inScope("A", [user("T", "A")], { boundaries: [boundary("Ab", compensationTrigger, { interrupting: false }), ...led], outputs: [mapping("saved", variable("x"))] }),
+      scope("B", "embedded", {}, { outputs: [mapping("x", literalValue({ kind: "string", value: "sent" }))] }), start("Bs", null, [], "B"),
+      activity("C", userWork(), { compensationHandlers: ["Ch"], boundaries: [boundary("Cb", compensationTrigger, { interrupting: false })] }, "B"), user("Ch", "B", marked), end("Bx", "none", "B"),
+      end("Be"), user("V"), throwing("Q", compensateAll), end("E")],
+    along(`S>F F>A F>B As>T T>Ax Bs>C C>Bx B>Be ${attachedToo ? "N>B " : ""}A>V V>Q Q>E`), ["saved", "x"]);
+    const json: Json = { ...model, options: { ...(model.options as Json), branchSchedule: "declarationDepthFirst", implicitCompensation: "everySubProcess" } };
+    const decoded = decodeProgram(json);
+    assert.ok(decoded.ok, decoded.ok ? "" : decoded.refusal);
+    assert.equal(admitLocated(decoded.value), null);
+    const outcome = driveFrom(json, [{ name: "x", value: { kind: "string", value: "before" } }], complete("C"), complete("T"), complete("V"));
+    if (attachedToo) assert.deepEqual(outcome, { ok: false, failure: cycle });
+    else assert.deepEqual(waiting(outcome).filter((id) => id.endsWith("h")), ["Ah"]);
+  });
+}
+
+// A flow enters the catching Link too, which passes its token on as CIB does (CIB-EXT-0056): `B` begins before `A`, by a way no Event of `A` leads.
+test("a flow into the catching Link lets the writer begin before the reader, whose dependency stands", () => {
+  const model = modelOf([start("S"), gateway("F", "parallel"), user("P"),
+    ...inScope("A", [user("T", "A")], { boundaries: [boundary("Ab", compensationTrigger, { interrupting: false }), boundary("N", hears("Go"), { interrupting: false, outgoing: ["N_D"] })], ...entered }),
+    linked("D", "linkThrow", "L"), linked("Dc", "linkCatch", "L"),
+    scope("B", "embedded", {}, { outputs: [mapping("x", literalValue({ kind: "string", value: "sent" }))] }), start("Bs", null, [], "B"),
+    activity("C", userWork(), { compensationHandlers: ["Ch"], boundaries: [boundary("Cb", compensationTrigger, { interrupting: false })] }, "B"), user("Ch", "B", marked), end("Bx", "none", "B"),
+    end("Be"), user("V"), throwing("Q", compensateAll), end("E")],
+  along("S>F F>P P>A F>Dc N>D Dc>B As>T T>Ax Bs>C C>Bx B>Be A>V V>Q Q>E"), ["own", "x"]);
+  const json: Json = { ...model, options: { ...(model.options as Json), branchSchedule: "declarationDepthFirst", implicitCompensation: "everySubProcess", linkCatchInflow: "passesOn" } };
+  const decoded = decodeProgram(json);
+  assert.ok(decoded.ok, decoded.ok ? "" : decoded.refusal);
+  assert.equal(admitLocated(decoded.value), null);
+  const outcome = driveFrom(json, [{ name: "x", value: { kind: "string", value: "before" } }], complete("C"), complete("P"), complete("T"), complete("V"));
+  assert.deepEqual(outcome, { ok: false, failure: cycle });
+});

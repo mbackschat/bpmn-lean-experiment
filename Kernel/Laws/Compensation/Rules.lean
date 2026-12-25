@@ -24,8 +24,8 @@ finds (`Keyed`, `Holds`, `FirstOf`) and of the handlers an advance begins (`Begi
 
 The laws take the program's relations as parameters, `flowFrom` for "a Sequence Flow path leads from one of these
 elements to that one" (`flowReaches` in `Kernel.IL.Paths`), `boundaries` for a subject's boundary Events and `reads` and
-`writes` for the names an element reads and can write, since reading them is the IL's; the proof wave relates them to
-the program. Each law has its non-vacuity witness in `Kernel.Laws.Compensation.Witnesses`: values that satisfy it and,
+`writes` for the names an element reads and can write, since reading them is the IL's, and `earlier` for a subject that had read
+all it read before another wrote; the proof wave relates them to the program. Each law has its non-vacuity witness in `Kernel.Laws.Compensation.Witnesses`: values that satisfy it and,
 where the law could otherwise hold of everything, values that violate it. Nothing executable imports this module.
 -/
 
@@ -116,14 +116,14 @@ theorem ReleasesOwn.othersKept {context : ScopeOccurrenceId} {before after : Lis
 /-- §13.5.5's dependency between two records of one trigger (I1): `record`'s handler waits until `other`'s completed when
 a Sequence Flow path leads from a boundary Event of `record`'s subject to `other`'s, a different one, or `record`
 completed first (`before`) and a Sequence Flow path leads from its subject to `other`'s, `other`'s subject reads a name
-`record`'s can write and no boundary Event of its led to `record`'s, or both are records of one subject. -/
+`record`'s can write, unless `other`'s had read all it read before `record`'s wrote (`earlier`), or both are records of one subject. -/
 def Precedes (flowFrom : List ElementId → ElementId → Bool) (boundaries : ElementId → List ElementId)
-    (before : Compensable → Compensable → Prop) (reads writes : ElementId → List String) (record other : Compensable) :
-    Prop :=
+    (before : Compensable → Compensable → Prop) (reads writes : ElementId → List String)
+    (earlier : ElementId → ElementId → Prop) (record other : Compensable) : Prop :=
   (record.subject ≠ other.subject ∧ flowFrom (boundaries record.subject) other.subject = true) ∨
     (before record other ∧
       (record.subject = other.subject ∨ flowFrom [record.subject] other.subject = true ∨
-        (¬ (other.subject ≠ record.subject ∧ flowFrom (boundaries other.subject) record.subject = true) ∧
+        (¬ earlier other.subject record.subject ∧
           ∃ name ∈ reads other.subject, name ∈ writes record.subject)))
 
 /-- A pending handler may start when no pending or running handler must complete before it, unless it is a join whose
@@ -148,8 +148,9 @@ theorem Advances.respectsOrder {precedes : Compensable → Compensable → Prop}
 
 /-- In particular a Sequence Flow from an earlier record's subject keeps its handler waiting for the later one's. -/
 theorem Advances.flowOrder {flowFrom : List ElementId → ElementId → Bool} {boundaries : ElementId → List ElementId}
-    {before : Compensable → Compensable → Prop} {reads writes : ElementId → List String} {run after : CompensationRun}
-    {started : List Compensable} (law : Advances (Precedes flowFrom boundaries before reads writes) run after started)
+    {before : Compensable → Compensable → Prop} {reads writes : ElementId → List String}
+    {unread : ElementId → ElementId → Prop} {run after : CompensationRun} {started : List Compensable}
+    (law : Advances (Precedes flowFrom boundaries before reads writes unread) run after started)
     {record other : Compensable} (earlier : before record other) (flow : flowFrom [record.subject] other.subject = true)
     (waiting : other ∈ run.pending.values ++ run.running.values) : record ∉ started := fun begun =>
   law.respectsOrder begun waiting (.inr ⟨earlier, .inr (.inl flow)⟩)

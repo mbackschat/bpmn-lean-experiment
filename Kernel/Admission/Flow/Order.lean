@@ -25,9 +25,8 @@ states the guarantee yet.
 
 Records of two closures keep the order their inputs came in, under every schedule. That order is wrong where a subject read what
 another wrote while still open and completed before it, so under every schedule a pair that may do so is refused unless the writer
-is shown to complete with each such write (`openRead`, `compensation.dependency.whileOpen`), and so is an Activity that may read
-what one its own boundary Event led to wrote (`readsBack`, `compensation.dependency.boundary`). What is left for the checks above
-are the reads one closure makes.
+is shown to complete with each such write (`openRead`, `compensation.dependency.whileOpen`). What is left for the checks above are
+the reads one closure makes.
 
 What may follow a subject (`laterThan`) has to hold all that might, since what it leaves out is taken never to come later. In the
 closure that completes the subject a dependency has two times: before it completes, by what its own work sets off; and after it
@@ -58,20 +57,27 @@ def compensable (element : Element) : Bool :=
 def multiInstanceScope (element : Element) : Bool :=
   element.scope?.isSome && ((element.envelope?).bind (·.multiInstance)).isSome
 
-/-- A Multi-Instance Sub-Process without a handler of its own holding compensable work: each instance leaves one group
-record of the records inside it (I9). -/
+/-- Whether a completed `element` keeps the records inside it as the children of its own: a Scope with a handler, the body of a
+Multi-Instance one (I9), and under `ImplicitCompensation.everySubProcess` every Sub-Process (I5). -/
+def keepsRecords (program : Program) (element : Element) : Bool :=
+  compensable element || multiInstanceScope element ||
+    (element.scope?.isSome && program.options.implicitCompensation == .everySubProcess)
+
+/-- A Sub-Process without a handler of its own that keeps the records of the compensable work it holds: it leaves them as one group
+record, a Multi-Instance one for each instance. -/
 def group (program : Program) (element : Element) : Bool :=
-  multiInstanceScope element && !compensable element && (program.interior element).any compensable
+  keepsRecords program element && !compensable element && (program.interior element).any compensable
 
 /-- The subjects of compensation records: the compensable elements, then the groups, each in program order. -/
 def subjects (program : Program) : List Element :=
   program.elements.filter compensable ++ program.elements.filter (group program)
 
-/-- Where `element`'s records are kept while a trigger may meet them: the nearest enclosing Scope that keeps records as
-its children, one with a handler or a Multi-Instance body; `none` at the process level. -/
+/-- Where `element`'s records are kept while a trigger may meet them: the nearest enclosing Scope that keeps records as its children
+(`keepsRecords`) and is no Event Sub-Process, in which a throw also meets the records of the level around it (I2); `none` at the
+process level. -/
 def home (program : Program) (element : Element) : Option ElementId :=
   ((ancestors program program.elements.length element.header.parent).find? fun scope =>
-    compensable scope || multiInstanceScope scope).map (·.header.id)
+    keepsRecords program scope && !((scope.scope?).bind fun (_, payload) => payload.kind.start?).isSome).map (·.header.id)
 
 /-- Whether one Compensation throw or Cancel End may compensate records of both subjects: a group's are found through
 the records inside it. -/
@@ -233,27 +239,6 @@ def openRead (reading : Reading) (program : Program) (beside : Option Pairs) : O
             resumes program writer (written.map (·.header.id)) begun closure))).map
       fun reader => ("compensation.dependency.whileOpen", id, [reader.header.id])
 
-/-- The first subject that a boundary Event of a compensable Activity leads to, and that writes what the Activity may read after that:
-once begun (`laterReads`), which a boundary Event that ends it leaves no record of, or as it begins again for the same trigger.
-§13.5.5 has the subject's handler complete before the Activity's, for the Event, and after it, for the data, and
-`Kernel.Feature.Compensation.precedes` reads the Event alone. -/
-def readsBack (program : Program) (beside : Option Pairs) : Option (String × ElementId × List ElementId) :=
-  (program.elements.filter compensable).findSome? fun host =>
-    let id := host.header.id
-    let boundaries := (host.envelope?.map (·.boundaries)).getD []
-    let reads := (subjectData program id).reads
-    let scopes := ancestors program program.elements.length host.header.parent
-    let inner := host :: ((home program host).map fun keeps => scopes.takeWhile (·.header.id != keeps)).getD scopes
-    let again := inner.any fun scope =>
-      let id := scope.header.id
-      repeats scope || leadsTo program scope id || restAt beside id id
-    let leads (origins : List Boundary) (other : Element) : Bool := flowReaches program (origins.map (·.id)) other.header.id
-    (program.elements.find? fun other =>
-      let writes := (subjectData program other.header.id).writes
-      compensable other && other.header.id != id && reads.meets writes && ((again && leads boundaries other) ||
-        (leads (boundaries.filter (!·.interrupting)) other && (laterReads program id).meets writes))).map
-      fun led => ("compensation.dependency.boundary", led.header.id, [id])
-
 /-- Whether `reader` reads a name `writer` may write, §13.5.5's data dependency. -/
 def readsFrom (program : Program) (reader writer : Element) : Bool :=
   (subjectData program reader.header.id).reads.meets (subjectData program writer.header.id).writes
@@ -294,7 +279,7 @@ def unorderedPairs (reading : Reading) (program : Program) (sameClosure : Elemen
 code, the subject it names and the other subject of a pair. -/
 def unorderedRecords (reading : Reading) (program : Program) : Option (String × ElementId × List ElementId) :=
   let (beside, reading) := exactly reading program
-  let early (_ : Unit) := readsBack program beside <|> openRead reading program beside
+  let early (_ : Unit) := openRead reading program beside
   match program.options.branchSchedule with
   | .declarationDepthFirst => early ()
   | .orderInvariant =>

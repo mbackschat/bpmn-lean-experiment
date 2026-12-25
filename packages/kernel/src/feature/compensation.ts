@@ -42,8 +42,8 @@ import { programJobPrioritySource,
   type ElementId,
   type Program,
 } from "../il/types.js";
-import { meets, subjectData } from "../il/footprint.js";
-import { flowReaches, structurallyBefore } from "../il/paths.js";
+import { laterReads, meets, subjectData } from "../il/footprint.js";
+import { beginsAfter, beginsOnce, flowReaches, structurallyBefore } from "../il/paths.js";
 import {
   scopeOccurrenceParent,
   ContinuationTag,
@@ -265,23 +265,29 @@ function completedBefore(ctx: Ctx, record: Compensable, other: Compensable): boo
 }
 
 /**
+ * Whether `reader` read nothing `writer` wrote in a process instance: `reader` begins there once (`beginsOnce`) and `writer` only
+ * after it (`beginsAfter`), so what it read as it began was there before, and `writer` writes nothing it may read later
+ * (`laterReads`). It asks the program only: a record's activation number changes as its closure commits, and the order may not.
+ */
+function readsBefore(program: Program, reader: ElementId, writer: ElementId): boolean {
+  return beginsOnce(program, reader) && beginsAfter(program, reader, writer) && !meets(laterReads(program, reader), subjectData(program, writer).writes);
+}
+
+/**
  * `record`'s subject ran before `other`'s in a way §13.5.5 orders, so `other`'s handler completes before `record`'s
  * starts: (b) a Sequence Flow path (`flowReaches`) leads from a boundary Event attached to `record`'s subject to
  * `other`'s, a different one, whose record may complete while the subject still runs; or `record` completed first
  * (`completedBefore`) and (a) a Sequence Flow path leads from its subject to `other`'s, (c) `other`'s subject reads a
- * name `record`'s can write (`subjectData`), or (d) both are records of one subject. (c) leaves out a `record` that (b) orders the
- * other way: a boundary Event of `other`'s subject led to its own, so `other`'s had begun before it wrote, and admission refuses
- * the pair where `other`'s may read the name later (`compensation.dependency.boundary`).
+ * name `record`'s can write (`subjectData`), or (d) both are records of one subject. (c) leaves out what `other` cannot have read
+ * (`readsBefore`).
  */
 function precedes(ctx: Ctx, record: Compensable, other: Compensable): boolean {
-  const catches = (host: ElementId, target: ElementId): boolean => {
-    const subject = programElement(ctx.program, host);
-    return host !== target && flowReaches(ctx.program, ((subject === null ? null : elementEnvelope(subject))?.boundaries ?? []).map((boundary) => boundary.id), target);
-  };
-  return catches(record.subject, other.subject) ||
+  const subject = programElement(ctx.program, record.subject);
+  const boundaries = ((subject === null ? null : elementEnvelope(subject))?.boundaries ?? []).map((boundary) => boundary.id);
+  return (record.subject !== other.subject && flowReaches(ctx.program, boundaries, other.subject)) ||
     (completedBefore(ctx, record, other) &&
       (record.subject === other.subject || flowReaches(ctx.program, [record.subject], other.subject) ||
-        (!catches(other.subject, record.subject) && meets(subjectData(ctx.program, other.subject).reads, subjectData(ctx.program, record.subject).writes))));
+        (!readsBefore(ctx.program, other.subject, record.subject) && meets(subjectData(ctx.program, other.subject).reads, subjectData(ctx.program, record.subject).writes))));
 }
 
 function position(ctx: Ctx, element: ElementId): number {

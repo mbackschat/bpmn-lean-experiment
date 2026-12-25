@@ -21,9 +21,8 @@
  *
  * Records of two closures keep the order their inputs came in, under every schedule. That order is wrong where a subject read
  * what another wrote while still open and completed before it, so under every schedule a pair that may do so is refused unless
- * the writer is shown to complete with each such write (`openRead`, `compensation.dependency.whileOpen`), and so is an Activity
- * that may read what one its own boundary Event led to wrote (`readsBack`, `compensation.dependency.boundary`). What is left for
- * the checks above are the reads one closure makes.
+ * the writer is shown to complete with each such write (`openRead`, `compensation.dependency.whileOpen`). What is left for the
+ * checks above are the reads one closure makes.
  *
  * What may follow a subject (`laterThan`) has to hold all that might, since what it leaves out is taken never to come later.
  * In the closure that completes the subject a dependency has two times: before it completes, by what its own work sets off;
@@ -38,6 +37,7 @@
  */
 import {
   BranchSchedule,
+  ImplicitCompensation,
   RaisedCallOutputs,
   assertNever,
   elementActivity,
@@ -50,6 +50,7 @@ import {
   eventPayloadThrow,
   programElement,
   programSiblings,
+  scopeKindStart,
   throwView,
   workCall,
   workUser,
@@ -58,7 +59,7 @@ import {
   type Program,
 } from "../../il/types.js";
 import {
-  carriesVariables, laterReads, meets, noNames, programInterior, reportsFailures, runData, runNamed, subjectData, union, type NameSet,
+  carriesVariables, meets, noNames, programInterior, reportsFailures, runData, runNamed, subjectData, union, type NameSet,
 } from "../../il/footprint.js";
 import { flowReaches, structurallyBefore } from "../../il/paths.js";
 import {
@@ -94,11 +95,20 @@ function multiInstanceScope(element: Element): boolean {
 }
 
 /**
- * A Multi-Instance Sub-Process without a handler of its own holding compensable work: each instance leaves one group
- * record of the records inside it (I9).
+ * Whether a completed `element` keeps the records inside it as the children of its own: a Scope with a handler, the body of a
+ * Multi-Instance one (I9), and under `ImplicitCompensation.EverySubProcess` every Sub-Process (I5).
+ */
+function keepsRecords(program: Program, element: Element): boolean {
+  return compensable(element) || multiInstanceScope(element) ||
+    (elementScope(element) !== null && program.options.implicitCompensation === ImplicitCompensation.EverySubProcess);
+}
+
+/**
+ * A Sub-Process without a handler of its own that keeps the records of the compensable work it holds: it leaves them as one
+ * group record, a Multi-Instance one for each instance.
  */
 function group(program: Program, element: Element): boolean {
-  return multiInstanceScope(element) && !compensable(element) && programInterior(program, element).some(compensable);
+  return keepsRecords(program, element) && !compensable(element) && programInterior(program, element).some(compensable);
 }
 
 /** The subjects of compensation records: the compensable elements, then the groups, each in program order. */
@@ -107,11 +117,15 @@ function subjects(program: Program): Element[] {
 }
 
 /**
- * Where `element`'s records are kept while a trigger may meet them: the nearest enclosing Scope that keeps records as
- * its children, one with a handler or a Multi-Instance body; `null` at the process level.
+ * Where `element`'s records are kept while a trigger may meet them: the nearest enclosing Scope that keeps records as its
+ * children (`keepsRecords`) and is no Event Sub-Process, in which a throw also meets the records of the level around it (I2);
+ * `null` at the process level.
  */
 function home(program: Program, element: Element): ElementId | null {
-  const scope = ancestors(program, elementHeader(element).parent).find((entry) => compensable(entry) || multiInstanceScope(entry));
+  const scope = ancestors(program, elementHeader(element).parent).find((entry) => {
+    const payload = elementScope(entry);
+    return keepsRecords(program, entry) && (payload === null || scopeKindStart(payload[1].kind) === null);
+  });
   return scope === undefined ? null : elementHeader(scope).id;
 }
 
@@ -331,33 +345,6 @@ function resumes(program: Program, subject: Element, sites: readonly Element[], 
     waited.some(([key, at]) => (at === subject || !liesWithin(program, at, subject)) && !own.includes(key));
 }
 
-/**
- * The first subject that a boundary Event of a compensable Activity leads to, and that writes what the Activity may read after
- * that: once begun (`laterReads`), which a boundary Event that ends it leaves no record of, or as it begins again for the same
- * trigger. §13.5.5 has the subject's handler complete before the Activity's, for the Event, and after it, for the data, and
- * `feature/compensation.ts` `precedes` reads the Event alone.
- */
-function readsBack(program: Program, beside: Beside): Unordered | null {
-  for (const host of program.elements.filter(compensable)) {
-    const { id } = elementHeader(host), boundaries = elementEnvelope(host)?.boundaries ?? [];
-    const { reads } = subjectData(program, id);
-    const scopes = ancestors(program, elementHeader(host).parent), keeps = home(program, host);
-    const inner = [host, ...(keeps === null ? scopes : scopes.slice(0, scopes.findIndex((scope) => elementHeader(scope).id === keeps)))];
-    const again = inner.some((scope) => {
-      const at = elementHeader(scope).id;
-      return repeats(scope) || leadsTo(program, scope, at) || restAt(beside, at, at);
-    });
-    const leads = (from: typeof boundaries, other: Element): boolean => flowReaches(program, from.map((boundary) => boundary.id), elementHeader(other).id);
-    const led = program.elements.find((other) => {
-      const { writes } = subjectData(program, elementHeader(other).id);
-      return compensable(other) && other !== host && meets(reads, writes) && ((again && leads(boundaries, other)) ||
-        (leads(boundaries.filter(({ interrupting }) => !interrupting), other) && meets(laterReads(program, id), writes)));
-    });
-    if (led !== undefined) return ["compensation.dependency.boundary", elementHeader(led).id, [id]];
-  }
-  return null;
-}
-
 /** Whether `reader` reads a name `writer` may write, §13.5.5's data dependency. */
 const readsFrom = (program: Program, reader: Element, writer: Element): boolean =>
   meets(subjectData(program, elementHeader(reader).id).reads, subjectData(program, elementHeader(writer).id).writes);
@@ -409,7 +396,7 @@ function unorderedPairs(reading: Reading, program: Program,
  */
 export function unorderedRecords(read: Reading, program: Program): Unordered | null {
   const [beside, reading] = exactly(read, program);
-  const early = (): Unordered | null => readsBack(program, beside) ?? openRead(reading, program, beside);
+  const early = (): Unordered | null => openRead(reading, program, beside);
   switch (program.options.branchSchedule) {
     case BranchSchedule.DeclarationDepthFirst:
       return early();
