@@ -395,8 +395,66 @@ theorem heard_fires_meet (perch : Perch ctx o item host s) {k k' : Kind} {h b : 
     · exact bears'
 end
 
+/-! ## Two stretches, each begun by a write -/
+
+/-- **What a waiting completion must share no cell with, unit by unit**: at every state the row `jobs` passes, the completion is pending, the next unit is known and the two blend. -/
+def Alongside (ctx : Ctx) (v : UnitKey) (x : ScopeOccurrenceId) (entry : ScopeOccurrence) (o : Occurrence) (writes : List (String × Value)) : List Job → State → Prop
+  | [], _ => True
+  | job :: jobs, s => Whole ctx s ∧ Listened ctx v x entry o s ∧ job.2.Known ctx job.1 s ∧ Blends ctx v job.1 o writes job.2 s ∧ (∀ r, tally ctx v x entry s = .ok r → r.draft = {}) ∧
+      ∀ r, job.2.next.run ctx job.1 s = .ok r → Attuned ctx r ∧ Alongside ctx v x entry o writes jobs r
+
+section
+variable [Std.TransCmp ctx.issuerOrder] (wired : Wired ctx) (asked : K5bDue.Asked ctx.program) (frame : Frame ctx o header payload type_ writes flows)
+include wired asked frame
+
+/-- The completion passes a row to its left. -/
+theorem heard_before {jobs : List Job} : ∀ {s z y : State}, Alongside ctx v x entry o writes jobs s → K5bExchange.Path (works ctx) s (jobs.map Job.act) z → tally ctx v x entry z = .ok y →
+    ∃ r, tally ctx v x entry s = .ok r ∧ K5bExchange.Path (works ctx) r (jobs.map Job.act) y := by
+  induction jobs with
+  | nil => intro s z y _ path ran; cases path; exact ⟨y, ran, .nil⟩
+  | cons job jobs ih =>
+    intro s z y at_ path ran
+    obtain ⟨whole, c, a, blends, draftless, next⟩ := at_
+    cases path with
+    | cons one rest =>
+      have one := work_iff.mp one
+      obtain ⟨attuned, at'⟩ := next _ one
+      obtain ⟨r, ran, rest⟩ := ih at' rest ran
+      obtain ⟨u, ran, one⟩ := kind_heard_meet wired asked whole frame c a blends draftless one attuned ran
+      exact ⟨u, ran, .cons (work_iff.mpr one) rest⟩
+
+/-- The completion passes a row to its right. -/
+theorem heard_behind {jobs : List Job} : ∀ {s r y : State}, Alongside ctx v x entry o writes jobs s → tally ctx v x entry s = .ok r → K5bExchange.Path (works ctx) r (jobs.map Job.act) y →
+    ∃ z, K5bExchange.Path (works ctx) s (jobs.map Job.act) z ∧ tally ctx v x entry z = .ok y := by
+  induction jobs with
+  | nil => intro s r y _ ran path; cases path; exact ⟨s, .nil, ran⟩
+  | cons job jobs ih =>
+    intro s r y at_ ran path
+    obtain ⟨whole, c, a, blends, draftless, next⟩ := at_
+    cases path with
+    | cons one rest =>
+      obtain ⟨u, one, ran⟩ := heard_kind_meet wired asked whole frame c a blends draftless (fun r made => (next r made).1) ran (work_iff.mp one)
+      obtain ⟨z, rest, ran⟩ := ih (next u one).2 ran rest
+      exact ⟨z, .cons (work_iff.mpr one) rest, ran⟩
+
+/-- **Two writes that conditions hear, each with all that follows from it.** -/
+theorem heard_stretches_meet {o' : Occurrence} {header' : Header} {payload' : ScopePayload} {type' : String} {writes' : List (String × Value)} {flows' : List FlowId} {x' : ScopeOccurrenceId} {entry' : ScopeOccurrence}
+    (whole : Whole ctx s) (frame' : Frame ctx o' header' payload' type' writes' flows') (a : Listened ctx v x entry o s) (b : Listened ctx w x' entry' o' s) (pair : Pair v w o o') (apart : Apart' (heardEffect ctx o writes s) (heardEffect ctx o' writes' s))
+    (draftless : ∀ r, tally ctx v x entry s = .ok r → r.draft = {}) (draftless' : ∀ r, tally ctx w x' entry' s = .ok r → r.draft = {}) {one two : List Job} {z y m : State}
+    (ran : tally ctx v x entry s = .ok t) (left : Alongside ctx w x' entry' o' writes' one t) (follows : K5bExchange.Path (works ctx) t (one.map Job.act) z)
+    (ran' : tally ctx w x' entry' z = .ok y) (follows' : K5bExchange.Path (works ctx) y (two.map Job.act) m)
+    (right : ∀ u, tally ctx w x' entry' s = .ok u → Alongside ctx v x entry o writes two u) (waiting : ∀ r, tally ctx w x' entry' t = .ok r → Waiting ctx one two r) :
+    ∃ u p q, tally ctx w x' entry' s = .ok u ∧ K5bExchange.Path (works ctx) u (two.map Job.act) p ∧ tally ctx v x entry p = .ok q ∧ K5bExchange.Path (works ctx) q (one.map Job.act) m := by
+  obtain ⟨r, passed, first⟩ := heard_before wired asked frame' left follows ran'
+  obtain ⟨u, two', one'⟩ := heard_meet wired asked whole frame frame' a b pair apart draftless draftless' ran passed
+  obtain ⟨n, second, first⟩ := stretches_meet wired asked (waiting r passed) first follows'
+  obtain ⟨p, second, last⟩ := heard_behind wired asked frame (right u two') one' second
+  exact ⟨u, p, n, two', second, last, first⟩
+end
+
 end K5bClosers
 
 #print axioms K5bClosers.Perch.born
 #print axioms K5bClosers.heard_stretch_meet
 #print axioms K5bClosers.heard_fires_meet
+#print axioms K5bClosers.heard_stretches_meet
