@@ -91,20 +91,24 @@ def writes (element : Element) : NameSet :=
 def reportsFailures (program : Program) (element : Element) : Bool :=
   (element.activity?.any (·.2.work.isExternalTask)) && program.options.technicalFailure == .incident
 
-/-- Whether the result of `element`'s work at a host may write names the model does not show (`Feature.Work.effectResult`): an
+/-- The Errors a Service Task declares over its host's report (`Feature.Work.definedError`). -/
+def declaredErrors (element : Element) : List ExternalErrorDefinition :=
+  ((element.activity?.bind (·.2.work.service?)).bind (·.declared)).elim [] (·.errorDefinitions)
+
+/-- Whether the result of `element`'s work at a host may write names the model does not show (`Feature.Work.effectResult`): every
+value of a report that raises an Error the task declares, whatever implements the task and whether it has a frame; an
 external task's worker's variables, under `LocalValues.activityLocals` or in a failed attempt (`reportsFailures`); and under
 `activityLocals` the values no output names of a Service Task or a Message throw that has no frame to keep them in, neither its
 own (`Program.framesElement`) nor its instance's. -/
 def reportsNames (program : Program) (element : Element) : Bool :=
   let unframed := !program.framesElement element && ((element.envelope?).bind (·.multiInstance)).isNone
-  reportsFailures program element || program.options.localValues == .activityLocals &&
+  reportsFailures program element || !(declaredErrors element).isEmpty || program.options.localValues == .activityLocals &&
     ((element.activity?.any fun (_, payload) => payload.work.isExternalTask || (payload.work.isService && unframed)) ||
       (((element.event?.bind (·.2.throw?)).bind Throw.effect?).isSome && unframed))
 
-/-- What an external task's error definitions evaluate on its worker's report (`Feature.Work.definedError`). -/
+/-- What the Errors a Service Task declares evaluate on its host's report (`declaredErrors`). -/
 def reportReads (element : Element) : NameSet :=
-  let declared := ((element.activity?.bind (·.2.work.service?)).bind (·.declared)).elim [] (·.errorDefinitions)
-  (declared.filterMap (·.expression)).foldl (fun found expression => found.union (expressionReads expression)) {}
+  ((declaredErrors element).filterMap (·.expression)).foldl (fun found expression => found.union (expressionReads expression)) {}
 
 /-- Whether the run chooses names `element` itself writes, so that it may write every name: a User Task's submission under
 `SubmissionRule.installsVariables`, what a host's work reports (`reportsNames`), the operations of a Script Task's script
@@ -124,18 +128,33 @@ def Program.interior (program : Program) (element : Element) : List Element :=
       | none => []
   go program.elements.length ((element.scope?.map (·.2.children)).getD [])
 
-/-- What `subscriptions` evaluate over their lives: what opening each reads (`armingReads`) and its condition. -/
-def subscriptionReads (subscriptions : List Subscription) : NameSet :=
-  subscriptions.foldl (fun found subscription => found.union ((armingReads subscription.trigger).union
-    ((subscription.trigger.condition?.map fun trigger => expressionReads trigger.condition).getD {}))) {}
+/-- `element`'s own and its boundaries' subscriptions. -/
+def carriedSubscriptions (element : Element) : List Subscription :=
+  ((element.envelope?.map (·.boundaries)).getD []).map (·.subscription) ++ ownSubscriptions element
 
-/-- What `element`'s own and its boundaries' subscriptions evaluate (`subscriptionReads`). -/
+/-- What `element`'s own and its boundaries' subscriptions evaluate over their lives: what opening each reads (`armingReads`),
+its condition, and the keys a Message is matched with as it is delivered (`Feature.Correlation.correlationMatches`). -/
 def heldReads (element : Element) : NameSet :=
-  subscriptionReads (((element.envelope?.map (·.boundaries)).getD []).map (·.subscription) ++ ownSubscriptions element)
+  (carriedSubscriptions element).foldl (fun found subscription =>
+    let view := triggerView subscription.trigger
+    ((view.condition.map (·.condition)).toList ++ ((view.message.map (·.correlation)).getD []).map (·.value)).foldl
+      (fun reads expression => reads.union (expressionReads expression)) (found.union (armingReads subscription.trigger))) {}
+
+/-- What the criteria read that a caller matches a Message with as it delivers it to `element` or a boundary of it: under
+`MessageCorrelation.apiCriteria` every name, as the caller chooses them (`Feature.Correlation.criteriaHold`). -/
+def criteriaReads (program : Program) (element : Element) : NameSet :=
+  let receives := (element.activity?.any (·.2.work.receive?.isSome)) ||
+    (carriedSubscriptions element).any fun subscription => (triggerView subscription.trigger).message.isSome
+  { all := receives && program.options.messageCorrelation == .apiCriteria }
+
+/-- What `element` evaluates between its begin and its leaving, when an input reaches it: through its subscriptions
+(`heldReads`), to match a delivery (`criteriaReads`) and on a report (`reportReads`). -/
+def servedReads (program : Program) (element : Element) : NameSet :=
+  (heldReads element).union ((criteriaReads program element).union (reportReads element))
 
 /-- What `element` itself reads and writes over its whole run, over-approximated: the IL's one account of its run
-(`footprint`, with its work's own reads, `workReads`), what its own and its boundaries' subscriptions evaluate
-(`heldReads`), what a worker's report decides an Error on (`reportReads`), what it writes when it runs (`writes`) and what its boundaries
+(`footprint`, with its work's own reads, `workReads`), what it evaluates when an input reaches it (`servedReads`), what it writes
+when it runs (`writes`) and what its boundaries
 write when they fire (`catchWrites`), a Multi-Instance element's output data item, every name where the run chooses the names it
 (`runNamed`) or a boundary of it (`carriesVariables`) writes, and every name for work whose data the model does not show, a
 plain or Manual Task (none of User, Service, Call, Receive, Script or Business Rule work), as COMPENSATION-SEMANTICS-SPEC D1 (c) reads it:
@@ -146,7 +165,7 @@ def runData (program : Program) (element : Element) : Footprint :=
   let item := ((element.envelope?.bind (·.multiInstance)).bind (·.outputDataItem)).toList
   let chosen := runNamed program element || attached.any (carriesVariables program)
   let caught : Footprint :=
-    { reads := (heldReads element).union (reportReads element), writes := (writes element).union { names := boundaries ++ item, all := chosen } }
+    { reads := servedReads program element, writes := (writes element).union { names := boundaries ++ item, all := chosen } }
   let work : Footprint := match element.activity? with
     | some (_, payload) =>
       let abstract := !(payload.work.isUser || payload.work.isService || payload.work.call?.isSome ||
@@ -176,7 +195,7 @@ def laterReads (program : Program) (subject : ElementId) : NameSet :=
     if loops || released.all || !released.names.isEmpty ||
         ((runData program element).reads.all && !(beginReads program element).all) then all
     else (program.interior element).foldl (fun found inner => found.union (runData program inner).reads)
-      ((leavingReads program element).union ((heldReads element).union (reportReads element)))
+      ((leavingReads program element).union (servedReads program element))
 
 /-- A mechanism of the kernel that queues more than one unit of work in one closure, in an order no input states (P1's
 census of the queuing sites). Admission's order checks under `BranchSchedule.orderInvariant` and

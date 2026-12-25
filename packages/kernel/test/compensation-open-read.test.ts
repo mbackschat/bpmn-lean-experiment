@@ -48,6 +48,8 @@ type Way = Readonly<{
   /** More of `A`'s envelope, and its handler where that is not `Ah`. */
   env?: Json;
   handler?: string;
+  /** What `B` reads `x` with, in place of its output, and the flows to it. */
+  reader?: Readonly<{ inside: Json[]; flows: string }>;
   /** Whether both handlers begin, since `B` never reads what `A` writes. */
   unread?: true;
   /** Whether `A`'s handler begins alone, since `A` reads what instances run over. */
@@ -63,6 +65,10 @@ const signalled = { around: [user("G"), throwing("Gt", throws("Go")), end("Gx")]
 const submitting = { schedules: depthFirst, options: { submission: "installsVariables", deliveryVariables: "installs", undeclaredWrite: "atInstanceRoot" } };
 const onM = message({ messageRef: "M", name: { literal: { value: "M" } } });
 const ending = message({ messageRef: "K", name: { literal: { value: "K" } } });
+/** A Message whose modeled key is bound to `x`, and the delivery to `C` that names `made` for `name`. */
+const keyed = message({ messageRef: "K", name: { literal: { value: "K" } }, interfaceRef: "I", operationRef: "O", correlation: [{ key: "OrderKey", keyProperties: ["P"], property: "P", value: variable("x") }] });
+const matched = (name: string, channel: Json): Json => ({ kind: "deliver", occurrence: { processInstanceId: "I", elementId: "C", activation: 1 }, trigger: { kind: "message", channel },
+  correlation: [{ target: { kind: "processVariable", name }, expected: text("made") }] });
 const received = (element: string, values: [string, Json][]): Json => ({ kind: "deliver", occurrence: { processInstanceId: "I", elementId: element, activation: 1 },
   trigger: { kind: "message", channel: { kind: "directMessage", messageId: "M" } }, variables: values.map(([name, value]) => ({ name, value })) });
 /** What a host answers for `element`'s work: that it succeeded, or a worker's failed attempt that reports `x` and leaves one more. */
@@ -149,6 +155,15 @@ const ways: readonly Way[] = [
     steps: [received("N", [["x", text("made")]]), complete("W"), complete("T")], refused: true, ...submitting },
   { name: "instances of its own, one User Task each", subject: [activity("A", userWork(), { ...compensable("A"), ...instances() })], flows: "",
     steps: [submits("A"), complete("W"), complete("A", 2)], refused: true, alone: true, ...submitting },
+  { name: "a service whose report raises its declared Error, and a wait after it",
+    inside: [activity("T", externalWork([{ errorRef: "Err", code: "E1", expression: variable("err"), codeVariable: null, messageVariable: null }]), { boundaries: [
+      boundary("N", { error: { payload: { code: "E1", codeVariable: null, messageVariable: null } } }, { interrupting: true, outgoing: ["N_I"] })] }, "A"), user("I", "A")], flows: "As>T T>I N>I I>Ax",
+    steps: [{ kind: "effectResult", occurrence: { processInstanceId: "I", elementId: "T", activation: 1 }, outcome: { kind: "success", outputs: [{ name: "err", value: { kind: "boolean", value: true } }, { name: "x", value: text("made") }] } },
+      complete("W"), complete("I")], refused: true, schedules: depthFirst, options: { evaluator: "juel", undeclaredWrite: "atInstanceRoot" } },
+  { name: "a wait after the write, beside a reader whose Message's key is the value", inside: [...writing("A"), user("T", "A")], flows: "As>R R>T T>Ax", extra: written, reader: { inside: [catchEvent("C", keyed, [], "B")], flows: "Bs>C C>Bx" },
+    steps: [complete("W"), matched("OrderKey", { kind: "operationMessage", messageId: "K", interfaceId: "I", interfaceOperationId: "O" }), complete("T")], refused: true },
+  { name: "a wait after the write, beside a reader whose Message's caller names the value", inside: [...writing("A"), user("T", "A")], flows: "As>R R>T T>Ax", extra: written, reader: { inside: [catchEvent("C", ending, [], "B")], flows: "Bs>C C>Bx" },
+    steps: [complete("W"), matched("x", { kind: "directMessage", messageId: "K" }), complete("T")], refused: true, schedules: depthFirst, options: { messageCorrelation: "apiCriteria" } },
   { name: "nothing after the write", inside: writing("A"), flows: "As>R R>Ax", extra: written, steps: [complete("W")], refused: false },
   { name: "nothing after the User Task that submits the value", inside: [user("T", "A")], flows: "As>T T>Ax", steps: [submits("T"), complete("W")], refused: false, ...submitting },
 ];
@@ -156,9 +171,9 @@ const ways: readonly Way[] = [
 const program = (way: Way, schedule: string): Json => {
   const model = modelOf([start("S"), gateway("F", "parallel"), user("U"), ...(way.leads === undefined ? [user("W")] : []), gateway("J", "parallel"), user("V"), throwing("Q", compensateAll), end("E"),
     ...(way.subject ?? inScope("A", way.inside ?? [], null, { ...compensable("A", way.boundaries ?? []), ...way.env, ...(way.handler === undefined ? {} : { compensationHandlers: [way.handler], boundaries: [] }) })),
-    ...inScope("B", [], null, { ...compensable("B"), outputs: [mapping("saved", variable("x"))] }), ...(way.handler === undefined ? [user("Ah", null, marked)] : []), user("Bh", null, marked),
+    ...inScope("B", way.reader?.inside ?? [], null, { ...compensable("B"), ...(way.reader === undefined ? { outputs: [mapping("saved", variable("x"))] } : {}) }), ...(way.handler === undefined ? [user("Ah", null, marked)] : []), user("Bh", null, marked),
     ...(way.around ?? []), ...(way.processes ?? []).flatMap(({ elements }) => elements)],
-  [...along(`S>F F>U U>A ${way.leads ?? "F>W W>B"} Bs>Bx A>J B>J J>V V>Q Q>E ${way.flows} ${(way.processes ?? []).map(({ flows }) => flows).join(" ")}`.trim().replace(/\s+/g, " ")), ...(way.extra ?? [])],
+  [...along(`S>F F>U U>A ${way.leads ?? "F>W W>B"} ${way.reader?.flows ?? "Bs>Bx"} A>J B>J J>V V>Q Q>E ${way.flows} ${(way.processes ?? []).map(({ flows }) => flows).join(" ")}`.trim().replace(/\s+/g, " ")), ...(way.extra ?? [])],
   ["items", "saved", "x"], (way.processes ?? []).map(({ process }) => process));
   return { ...model, options: { ...(model.options as Json), submission: "outputSet", ...way.options, branchSchedule: schedule } };
 };

@@ -13,6 +13,7 @@ import {
   DeliveryVariables,
   SignalPayload,
   LocalValues,
+  MessageCorrelation,
   SubmissionRule,
   TechnicalFailure,
   assertNever,
@@ -46,7 +47,7 @@ import {
 import {
   armingReads, beginReads, expressionReads, mappingReads, meets, noNames, releaseReads, retryReads, union, type NameSet,
 } from "./reads.js";
-import { workReader, workService } from "./types/work.js";
+import { workReader, workService, type ExternalErrorDefinition } from "./types/work.js";
 
 export { beginReads, expressionReads, mappingReads, meets, noNames, releaseReads, union, type NameSet };
 
@@ -175,14 +176,21 @@ export function reportsFailures(program: Program, element: Element): boolean {
   return work !== undefined && workIsExternalTask(work) && program.options.technicalFailure === TechnicalFailure.Incident;
 }
 
+/** The Errors a Service Task declares over its host's report (`feature/work.ts` `definedError`). */
+function declaredErrors(element: Element): readonly ExternalErrorDefinition[] {
+  const work = elementActivity(element)?.[1].work;
+  return (work === undefined ? null : workService(work))?.declared?.errorDefinitions ?? [];
+}
+
 /**
- * Whether the result of `element`'s work at a host may write names the model does not show (`feature/work.ts` `effectResult`): an
+ * Whether the result of `element`'s work at a host may write names the model does not show (`feature/work.ts` `effectResult`): every
+ * value of a report that raises an Error the task declares, whatever implements the task and whether it has a frame; an
  * external task's worker's variables, under `LocalValues.ActivityLocals` or in a failed attempt (`reportsFailures`); and under
  * `ActivityLocals` the values no output names of a Service Task or a Message throw that has no frame to keep them in, neither
  * its own (`programFramesElement`) nor its instance's.
  */
 function reportsNames(program: Program, element: Element): boolean {
-  if (reportsFailures(program, element)) return true;
+  if (reportsFailures(program, element) || declaredErrors(element).length > 0) return true;
   if (program.options.localValues !== LocalValues.ActivityLocals) return false;
   const work = elementActivity(element)?.[1].work, event = elementEvent(element);
   const thrown = event === null ? null : eventPayloadThrow(event[1]);
@@ -191,12 +199,9 @@ function reportsNames(program: Program, element: Element): boolean {
     (thrown !== null && throwView(thrown).effect !== null && unframed);
 }
 
-/** What an external task's error definitions evaluate on its worker's report (`feature/work.ts` `definedError`). */
-function reportReads(element: Element): NameSet {
-  const work = elementActivity(element)?.[1].work;
-  return ((work === undefined ? null : workService(work))?.declared?.errorDefinitions ?? [])
-    .reduce((found, { expression }) => expression === null ? found : union(found, expressionReads(expression)), noNames);
-}
+/** What the Errors a Service Task declares evaluate on its host's report (`declaredErrors`). */
+const reportReads = (element: Element): NameSet =>
+  declaredErrors(element).reduce((found, { expression }) => expression === null ? found : union(found, expressionReads(expression)), noNames);
 
 /**
  * Whether the run chooses names `element` itself writes, so that it may write every name: a User Task's submission under
@@ -220,21 +225,42 @@ export function programInterior(program: Program, element: Element): Element[] {
   return go(program.elements.length, elementScope(element)?.[1].children ?? []);
 }
 
-/** What `subscriptions` evaluate over their lives: what opening each reads (`armingReads`) and its condition. */
-const subscriptionReads = (subscriptions: readonly Subscription[]): NameSet =>
-  subscriptions.reduce((found, subscription) => {
-    const condition = triggerView(subscription.trigger).condition;
-    return union(found, union(armingReads(subscription.trigger), condition === null ? noNames : expressionReads(condition.condition)));
+/** `element`'s own and its boundaries' subscriptions. */
+const carriedSubscriptions = (element: Element): Subscription[] =>
+  [...(elementEnvelope(element)?.boundaries ?? []).map((boundary) => boundary.subscription), ...ownSubscriptions(element)];
+
+/**
+ * What `element`'s own and its boundaries' subscriptions evaluate over their lives: what opening each reads (`armingReads`), its
+ * condition, and the keys a Message is matched with as it is delivered (`feature/correlation.ts` `correlationMatches`).
+ */
+export const heldReads = (element: Element): NameSet =>
+  carriedSubscriptions(element).reduce((found, subscription) => {
+    const { condition, message } = triggerView(subscription.trigger);
+    return [...(condition === null ? [] : [condition.condition]), ...(message?.correlation ?? []).map(({ value }) => value)]
+      .reduce((reads, expression) => union(reads, expressionReads(expression)), union(found, armingReads(subscription.trigger)));
   }, noNames);
 
-/** What `element`'s own and its boundaries' subscriptions evaluate (`subscriptionReads`). */
-export const heldReads = (element: Element): NameSet =>
-  subscriptionReads([...(elementEnvelope(element)?.boundaries ?? []).map((boundary) => boundary.subscription), ...ownSubscriptions(element)]);
+/**
+ * What the criteria read that a caller matches a Message with as it delivers it to `element` or a boundary of it: under
+ * `MessageCorrelation.ApiCriteria` every name, as the caller chooses them (`feature/correlation.ts` `criteriaHold`).
+ */
+function criteriaReads(program: Program, element: Element): NameSet {
+  const work = elementActivity(element)?.[1].work;
+  const receives = (work !== undefined && workReceive(work) !== null) ||
+    carriedSubscriptions(element).some((subscription) => triggerView(subscription.trigger).message !== null);
+  return { names: [], all: receives && program.options.messageCorrelation === MessageCorrelation.ApiCriteria };
+}
+
+/**
+ * What `element` evaluates between its begin and its leaving, when an input reaches it: through its subscriptions (`heldReads`), to
+ * match a delivery (`criteriaReads`) and on a report (`reportReads`).
+ */
+const servedReads = (program: Program, element: Element): NameSet =>
+  union(heldReads(element), union(criteriaReads(program, element), reportReads(element)));
 
 /**
  * What `element` itself reads and writes over its whole run, over-approximated: the IL's one account of its run
- * (`footprint`, with its work's own reads, `workReads`), what its own and its boundaries' subscriptions evaluate
- * (`heldReads`), what a worker's report decides an Error on (`reportReads`), what it writes when it runs (`writes`) and what its boundaries
+ * (`footprint`, with its work's own reads, `workReads`), what it evaluates when an input reaches it (`servedReads`), what it writes when it runs (`writes`) and what its boundaries
  * write when they fire (`catchWrites`), a Multi-Instance element's output data item, every name where the run chooses the
  * names it (`runNamed`) or a boundary of it (`carriesVariables`) writes, and every name for work whose data the model does
  * not show, a plain or Manual Task (none of User, Service, Call, Receive, Script or Business Rule work), as COMPENSATION-SEMANTICS-SPEC D1 (c)
@@ -245,7 +271,7 @@ export function runData(program: Program, element: Element): Footprint {
   const boundaries = attached.flatMap(catchWrites);
   const item = elementEnvelope(element)?.multiInstance?.outputDataItem ?? null;
   const chosen = runNamed(program, element) || attached.some((subscription) => carriesVariables(program, subscription));
-  const caught: Footprint = { reads: union(heldReads(element), reportReads(element)), writes: union(writes(element), { names: [...boundaries, ...(item === null ? [] : [item])], all: chosen }) };
+  const caught: Footprint = { reads: servedReads(program, element), writes: union(writes(element), { names: [...boundaries, ...(item === null ? [] : [item])], all: chosen }) };
   const activity = elementActivity(element);
   let work: Footprint = { reads: noNames, writes: noNames };
   if (activity !== null) {
@@ -279,7 +305,7 @@ export function laterReads(program: Program, subject: ElementId): NameSet {
   if (element === null || envelope === null || envelope.multiInstance !== null || envelope.standardLoop !== null || released.all || released.names.length > 0 ||
     (runData(program, element).reads.all && !beginReads(program, element).all)) return subjectData(program, subject).reads;
   return programInterior(program, element).reduce((found, inner) => union(found, runData(program, inner).reads),
-    union(leavingReads(program, element), union(heldReads(element), reportReads(element))));
+    union(leavingReads(program, element), servedReads(program, element)));
 }
 
 /**

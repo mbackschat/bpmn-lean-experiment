@@ -31,6 +31,21 @@ const attempted: Json = { kind: "effectResult", occurrence: occurrence("T"), out
 const performed: Json = { message: { payload: { binding: { protocol: "urn:p", operation: "urn:send" }, messageRef: null, operationRef: null, keyed: false, delegateRoot: null, fields: [], payload: [],
   implementation: null, resultVariable: null, properties: [], connector: null } } };
 const locals: Json = { localValues: "activityLocals" };
+/** A Service Task whose report raises its declared Error where the report's `err` is true, and that report, which also sets `x`. */
+const raising = (family: string): Json => {
+  const work = externalWork([{ errorRef: "Err", code: "E1", expression: variable("err"), codeVariable: null, messageVariable: null }]) as { service: { payload: { declared: Json } } };
+  const declared: Json = { ...work.service.payload.declared, ...(family === "externalTask" ? {} : { family, topic: null }) };
+  return { service: { payload: { ...work.service.payload, declared } } };
+};
+const caught: Json = { boundaries: [boundary("N", { error: { payload: { code: "E1", codeVariable: null, messageVariable: null } } }, { interrupting: true, outgoing: ["N_Ax"] })] };
+const raised = answered([{ name: "err", value: { kind: "boolean", value: true } }, ...sent]);
+/** A Message whose modeled key is bound to `name`, and one with no key; each delivered with the criterion that `target` holds `sent`. */
+const operation: Json = { messageRef: "K", name: text("K"), interfaceRef: "I", operationRef: "O" };
+const keyed = (name: string): Json => message({ ...operation, correlation: [{ key: "OrderKey", keyProperties: ["P"], property: "P", value: variable(name) }] });
+const matched = (element: string, target: Json, keyless = false): Json => ({ kind: "deliver", occurrence: occurrence(element),
+  trigger: { kind: "message", channel: keyless ? { kind: "directMessage", messageId: "K" } : { kind: "operationMessage", messageId: "K", interfaceId: "I", interfaceOperationId: "O" } },
+  correlation: [{ target, expected: { kind: "string", value: "sent" } }] });
+const byKey: Json = { kind: "processVariable", name: "OrderKey" };
 /** A Signal `Go` thrown beside `A` that carries `x`. */
 const carrying: Json = { signal: { payload: { ...((throws("Go").signal as Json).payload as Json), payload: [{ copy: { mapping: mapping("x", literalValue({ kind: "string", value: "sent" })) } }] } } };
 
@@ -53,6 +68,11 @@ const writers: readonly Writer[] = [
   { name: "a result of a Service Task that has no frame to keep it in", inside: [activity("T", serviceWork(), {}, "A")], steps: [answered()], options: locals },
   { name: "a result of a Service Task whose frame keeps it", inside: [activity("T", serviceWork(), { inputs: [mapping("own", variable("x"))] }, "A")], steps: [answered()], options: locals, ordered: false },
   { name: "a result of a Message throw that has no frame to keep it in", inside: [throwing("T", performed, "A")], steps: [answered()], options: { ...locals, messageThrowForms: "cibForms" } },
+  ...["externalTask", "javaClass"].flatMap((family): Writer[] => [
+    { name: `a report of a Service Task (${family}) that raises its declared Error`, inside: [activity("T", raising(family), caught, "A")], flows: "N>Ax", steps: [raised] },
+    { name: `a report of a Service Task (${family}) with a frame that raises its declared Error`, inside: [activity("T", raising(family), { ...caught, inputs: [mapping("own", variable("x"))] }, "A")],
+      flows: "N>Ax", steps: [raised] },
+  ]),
   { name: "a Message catch whose delivery carries no variables under the profile", inside: [catchEvent("T", onM, [], "A")], steps: [received("T", [])],
     options: { deliveryVariables: "mappedOnly" }, ordered: false },
 ];
@@ -70,27 +90,55 @@ for (const { name, inside, around = [], flows = "", steps, options = {}, ordered
   });
 }
 
+// `B` reads what `A` wrote only as its Message is delivered: through the key the model binds, or through the criteria the caller names, which
+// no element shows.
+type Reader = Readonly<{ name: string; inside: Json[]; flows?: string; steps: Json[]; api?: true; ordered?: false }>;
+const byName: Json = { kind: "processVariable", name: "x" };
+const direct = message({ messageRef: "K", name: text("K") });
+const readers: readonly Reader[] = [
+  { name: "a Message catch's modeled key", inside: [catchEvent("T", keyed("x"), [], "B")], steps: [matched("T", byKey)] },
+  { name: "a Message catch's modeled key, bound to another name", inside: [catchEvent("T", keyed("y"), [], "B")], steps: [matched("T", byKey)], ordered: false },
+  { name: "the criteria of a Message catch's delivery", inside: [catchEvent("T", direct, [], "B")], steps: [matched("T", byName, true)], api: true },
+  { name: "the criteria of a Receive Task's delivery", inside: [activity("T", receiveWork({ messageRef: "K", name: text("K") }), {}, "B")], steps: [matched("T", byName, true)], api: true },
+  { name: "the criteria of a Message boundary Event's delivery", inside: [activity("T", userWork(), { boundaries: [boundary("N", direct, { interrupting: true, outgoing: ["N_Bx"] })] }, "B")],
+    flows: "N>Bx", steps: [matched("N", byName, true)], api: true },
+  { name: "a User Task under caller-named criteria, which no Message reaches", inside: [user("T", "B")], steps: [complete("T")], api: true, ordered: false },
+];
+for (const { name, inside, flows = "", steps, api = false, ordered = true } of readers) {
+  test(`${ordered ? "the reader's handler first" : "both handlers at once"}: ${name}`, () => {
+    const model = modelOf([start("S"), ...inScope("A", [], { outputs: [mapping("x", literalValue({ kind: "string", value: "sent" }))] }), user("P"), ...inScope("B", inside), user("V"), throwing("Q", compensateAll), end("E")],
+      along(`S>A A>P P>B B>V V>Q Q>E As>Ax Bs>T T>Bx ${flows}`.trim()), ["x", "y"]);
+    const json: Json = { ...model, options: { ...(model.options as Json), branchSchedule: "declarationDepthFirst", messageCorrelation: api ? "apiCriteria" : "modeledKey" } };
+    const decoded = decodeProgram(json);
+    assert.ok(decoded.ok, decoded.ok ? "" : decoded.refusal);
+    assert.equal(admitLocated(decoded.value), null);
+    const outcome = driveFrom(json, [{ name: "x", value: { kind: "string", value: "before" } }, { name: "y", value: { kind: "string", value: "sent" } }], complete("P"), ...steps, complete("V"));
+    assert.deepEqual(waiting(outcome), ordered ? ["Bh"] : ["Ah", "Bh"]);
+  });
+}
+
 // `N`, a boundary Event of `A`, leads to `B`, whose Message may write every name. `B`'s handler completes before `A`'s begins, for the
 // Event (§13.5.5). The data ask for the reverse only where `A` may have read after `B` wrote; then no order serves both, and the run
 // refuses the trigger (`compensation-dependency-cycle`, CIB-INT-0047) and never takes one of the two orders for right. Admission refuses an
 // `A` that may begin again itself, since `B`'s record does not show which of its rounds the Event occurred in.
-type Host = Readonly<{ name: string; env: Json; interrupting?: true; again?: true; rounds?: true; between?: "Activity" | "Link"; cycle: boolean }>;
+type Host = Readonly<{ name: string; env: Json; waits?: readonly [Json, Json]; interrupting?: true; again?: true; rounds?: true; between?: "Activity" | "Link"; cycle: boolean }>;
 const entered: Json = { inputs: [mapping("own", variable("x"))] };
 const hosts: readonly Host[] = [
   { name: "reads the value only as it begins", env: entered, cycle: false },
   { name: "reads the value only as it begins, with another compensable Activity on the way", env: entered, between: "Activity", cycle: false },
   { name: "reads the value only as it begins, with a Link on the way", env: entered, between: "Link", cycle: false },
   { name: "reads the value as it completes too", env: { ...entered, outputs: [mapping("saved", variable("x"))] }, cycle: true },
+  { name: "reads the value as it begins and in the key its Message is matched with", env: entered, waits: [catchEvent("T", keyed("x"), [], "A"), matched("T", byKey)], cycle: true },
   { name: "reads the value only as it begins, and begins again after the write", env: entered, again: true, cycle: true },
   { name: "reads the value as each of its instances begins", env: { ...entered, multiInstance: loop({ mode: "sequential", count: { cardinality: { count: { literal: { value: { kind: "integer", value: 2 } } } } }, inputDataItem: null, outputDataItem: null }) }, rounds: true, cycle: true },
   { name: "would read the value as it completes, had the Event not ended it", env: { outputs: [mapping("saved", variable("x"))] }, interrupting: true, cycle: false },
 ];
 const ambiguous = { code: "compensation.dependency.boundary", element: "B", related: [], property: null };
 const cycle = { tag: "unsupported", code: "compensation-dependency-cycle" };
-for (const { name, env, interrupting = false, again = false, rounds = false, between = null, cycle: contradicts } of hosts) {
+for (const { name, env, waits = [user("T", "A"), complete("T")], interrupting = false, again = false, rounds = false, between = null, cycle: contradicts } of hosts) {
   test(`${contradicts ? "no order serves the Event and the data" : "the led Activity's handler first"}: an Activity whose boundary Event leads to a writer ${name}`, () => {
     const attached = [boundary("Ab", compensationTrigger, { interrupting: false }), boundary("N", hears("Go"), { interrupting, outgoing: [between === null ? "N_B" : "N_D"] })];
-    const model = modelOf([start("S"), gateway("F", "parallel"), ...inScope("A", [user("T", "A")], { boundaries: attached, ...env }), user("G"), throwing("Gt", throws("Go")), end("Gx"),
+    const model = modelOf([start("S"), gateway("F", "parallel"), ...inScope("A", [waits[0]], { boundaries: attached, ...env }), user("G"), throwing("Gt", throws("Go")), end("Gx"),
       ...inScope("B", [catchEvent("C", onM, [], "B")]), ...(between === "Activity" ? inScope("D", []) : between === "Link" ? [linked("D", "linkThrow", "L"), linked("Dc", "linkCatch", "L")] : []), end("Be"), user("W"), end("We"), user("V"), throwing("Q", compensateAll), end("E"),
       ...(again ? [gateway("X", { exclusive: { candidates: ["X_A"], default: "X_W" } })] : [])],
     [...along(`S>F F>A F>G G>Gt Gt>Gx F>V As>T T>Ax ${between === "Activity" ? "N>D D>B Ds>Dx" : between === "Link" ? "N>D Dc>B" : "N>B"} Bs>C C>Bx B>Be ${again ? "A>X X>W" : "A>W"} W>We V>Q Q>E`),
@@ -100,7 +148,7 @@ for (const { name, env, interrupting = false, again = false, rounds = false, bet
     assert.ok(decoded.ok, decoded.ok ? "" : decoded.refusal);
     assert.deepEqual(admitLocated(decoded.value), again ? ambiguous : null);
     const outcome = driveFrom(json, [{ name: "x", value: { kind: "string", value: "before" } }], complete("G"), received("C"),
-      ...(interrupting ? [] : [complete("T")]), ...(again || rounds ? [complete("T", 2)] : []), complete("V"));
+      ...(interrupting ? [] : [waits[1]]), ...(again || rounds ? [complete("T", 2)] : []), complete("V"));
     if (contradicts) assert.deepEqual(outcome, { ok: false, failure: cycle });
     else assert.deepEqual(waiting(outcome).filter((id) => id.endsWith("h")), ["Bh"]);
   });
