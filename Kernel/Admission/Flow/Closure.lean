@@ -22,7 +22,7 @@ structure Reading where
   counters and each instance's items. -/
   locals : Element → List String := fun _ => []
   /-- What a boundary writes when it fires: its outputs and catch variables. -/
-  fires : Boundary → List String := fun _ => []
+  fires : Boundary → NameSet := fun _ => {}
   /-- Whether an element's run may raise an Error, Escalation or Cancel in its closure. -/
   raises : Element → Bool := fun _ => false
   /-- Whether a subscription catches a raised Error, Escalation or Cancel. -/
@@ -875,7 +875,7 @@ def closureWalk (reading : Reading) (program : Program) (walk : Walk) (begun : L
               visiting (beyond.besides reading program element true) none)
         let (found, next) : Closure × List Task := match visit with
           | .fires boundary =>
-            ({ add { footprint := { writes := { names := reading.fires boundary } }, locals := [], withdraws := [] }
+            ({ add { footprint := { writes := reading.fires boundary }, locals := [], withdraws := [] }
                 (reach boundary.id found) with
                 withdraws := interruption program boundary ++ found.withdraws },
               visiting (firedVisits program boundary) top)

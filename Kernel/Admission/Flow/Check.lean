@@ -165,7 +165,7 @@ def exposes : Visit → Option ElementId
 (`releasedBy`): a boundary's catch writes, an element's run (`running`), and an entered element only when the walk
 does not stop there. -/
 def writesIn (reading : Reading) (program : Program) (walk : Walk) : Visit → NameSet
-  | .fires boundary => { names := reading.fires boundary }
+  | .fires boundary => reading.fires boundary
   | .passes element => (running reading program element).footprint.writes
   | .completes element => (running reading program element).footprint.writes
   | .enters element =>

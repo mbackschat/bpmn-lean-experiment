@@ -2227,7 +2227,7 @@ theorem written_apart {reading : Reading} {program : Program} (ground : Grounded
         (path (resumes wakes open_).1)
   | @fired envelope boundary visit has inside writes wakes open_ =>
     have free := List.findSome?_eq_none_iff.mp fired boundary (by simpa only [has, Option.map_some, Option.getD_some] using inside)
-    rw [ground.faithful.boundaryWrites, ite_eq_right (by simpa only [List.isEmpty_iff] using writes)] at free
+    rw [ground.faithful.boundaryWrites, ite_eq_right (by simpa only [Bool.not_false, Bool.and_true, List.isEmpty_iff] using writes)] at free
     have free := List.findSome?_eq_none_iff.mp free _ (List.mem_map.mpr ⟨_, (resumes wakes open_).2, rfl⟩)
     refine conflict_free ground free (checkedWalk_covers ground ⟨⟨fun _ stops => awaitsStimulus_iff.mp stops, rfl,
       fun _ _ => rfl⟩, fun _ _ _ => rfl, ?_, fun visit inside => ?_⟩) (path (resumes wakes open_).1)

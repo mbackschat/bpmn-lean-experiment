@@ -84,7 +84,7 @@ structure Faithful (reading : Reading) (program : Program) : Prop where
   nextInstance : ∀ element, Laws.Flow.NextInstance program element → reading.nextInstance element = true
   interrupts : ∀ element, Laws.Flow.Interrupts element → reading.interrupts element = true
   writes : ∀ element, reading.writes element = Kernel.writes element
-  boundaryWrites : ∀ boundary, reading.fires boundary = catchWrites boundary.subscription
+  boundaryWrites : ∀ boundary, reading.fires boundary = { names := catchWrites boundary.subscription }
   begins : reading.begins = Kernel.Admission.Flow.handlersBegun reading program
   releases : reading.releases = Kernel.Admission.Flow.Level.unblocks program
 
@@ -1321,7 +1321,7 @@ theorem stopsAt_eq {reading : Reading} {walk : Kernel.Admission.Flow.Walk} {elem
 /-- What a visit's run reads and writes, by the walk's account. -/
 @[expose] def ranNames (reading : Reading) (program : Program) (walk : Kernel.Admission.Flow.Walk) :
     Kernel.Admission.Flow.Visit → Footprint
-  | .fires boundary => { writes := { names := reading.fires boundary } }
+  | .fires boundary => { writes := reading.fires boundary }
   | .passes element => (running reading program element).footprint
   | .completes element => (running reading program element).footprint
   | .released _ => {}
@@ -1507,7 +1507,7 @@ private theorem search_counts {reading : Reading} {program : Program} {walk : Ke
       · exact ih _ _ _ _ counts
       · cases visit with
         | fires boundary =>
-          refine ih _ _ _ _ (visit_counts counts (visit := .fires boundary) (top := top) rfl (found.footprint.union { writes := { names := reading.fires boundary } })
+          refine ih _ _ _ _ (visit_counts counts (visit := .fires boundary) (top := top) rfl (found.footprint.union { writes := reading.fires boundary })
             (by dsimp only [lifetimeNames, removedBy]; rw [take_new])
             (footprint_left _ _) (footprint_right _ _) rfl ⟨fun _ => id, fun _ same => (nomatch same)⟩ ⟨fun _ => id, fun _ same => (nomatch same)⟩
             ⟨fun _ => id, fun _ same => same.elim (fun same => (nomatch same)) fun same => (nomatch same.1)⟩

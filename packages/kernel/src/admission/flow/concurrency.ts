@@ -627,10 +627,10 @@ function writeFanOut(reading: Reading, program: Program, element: Element): stri
     });
   };
   const fired = (): string | null => firstOf(elementEnvelope(element)?.boundaries ?? [], (attached) => {
-    const names = reading.fires(attached);
-    if (names.length === 0) return null;
+    const written = reading.fires(attached);
+    if (written.names.length === 0 && !written.all) return null;
     const next = checkedWalk(reading, program, { stop: awaitsStimulus, ascends: true }, flowTargets(program, attached.outgoing).map(toEnter));
-    return firstOf(resumed({ names, all: false }), ([, wake]) => conflict(reading, program, next, wake));
+    return firstOf(resumed(written), ([, wake]) => conflict(reading, program, next, wake));
   });
   const together = (left: Visit) => (right: Visit): boolean =>
     visitKey(left) !== visitKey(right) && !contested(reading, program, left, right);

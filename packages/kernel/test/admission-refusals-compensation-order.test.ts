@@ -154,7 +154,7 @@ for (const { name, program: json, refused } of recordWitnesses) {
 }
 
 for (const { name, program: json, refusals } of [...closurePairs, ...toldPairs]) {
-  test(`the throw itself holds ${name}, ${refusals.length === 0 ? "ordered" : "unordered in one closure"}`, () => {
+  test(`the throw itself holds ${name}, ${refusals.length === 0 ? "admitted" : "refused"}`, () => {
     const decoded = decodeProgram(json);
     assert.ok(decoded.ok);
     assert.deepEqual(admitAll(decoded.value).refusals.map(({ code, element }) => [code, element]), refusals);

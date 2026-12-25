@@ -624,11 +624,12 @@ def writeFanOut (reading : Reading) (program : Program) (element : Element) : Op
         else if preempts reading program visit element then conflict reading program signals wake
         else conflict reading program next wake <|> conflict reading program begun wake
   let fired := ((element.envelope?.map (·.boundaries)).getD []).findSome? fun boundary =>
-    if (reading.fires boundary).isEmpty then none
+    let written := reading.fires boundary
+    if written.names.isEmpty && !written.all then none
     else
       let next := checkedWalk reading program { stop := awaitsStimulus, ascends := true }
         ((flowTargets program boundary.outgoing).map Visit.enters)
-      (resumed { names := reading.fires boundary }).findSome? fun (_, wake) => conflict reading program next wake
+      (resumed written).findSome? fun (_, wake) => conflict reading program next wake
   let together (left right : Visit) : Bool := visitKey left != visitKey right && !contested reading program left right
   let owned := catching conditional element ++ if mayHold program element then [Visit.released element] else []
   let wakes := conditionalCatches program ++ releasable program

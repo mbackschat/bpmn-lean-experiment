@@ -764,7 +764,7 @@ function reading(program: Program): FlowClosure.Reading {
       const found = loop(element);
       return found === null ? [] : MultiInstance.loopLocals(found);
     },
-    fires: (attached) => catchWrites(attached.subscription),
+    fires: (attached) => ({ names: catchWrites(attached.subscription), all: false }),
     raises: (element) => traits(element)?.raises === true || thrownOf(element)?.raises === true,
     catchesRaise: (subscription) => Subscriptions.catchView(subscription).raised,
     compensates: (element) => thrownOf(element)?.compensates === true || exits(element),

@@ -259,6 +259,8 @@ export interface ToldPair extends ClosurePair {
   readonly stimuli: Json[];
   /** The later Activity's alone where the pair is admitted; of a refused one both at once, or the earlier one's first. */
   readonly open: readonly string[];
+  /** A pair refused though its run undoes it in order: admission cannot tell that from the refused twin. */
+  readonly conservative?: true;
 }
 
 const yes: Json = { kind: "string", value: "yes" };
@@ -455,7 +457,7 @@ const leftOpen = (ending: Ending) => (waits: boolean): ToldPair => {
   const [tells, tellsFlows] = ending.write === true ? writer("Z", "go", "yes", parent) : [[throwing("Z", throws("Go"), parent)], []];
   return {
     name: `a Sub-Process that wrote before one input ends it, by ${ending.by}, and the one that read it${waits ? ", a wait in that one after the end" : ""}`,
-    refusals: waits ? [] : [["compensation.unorderedDependency", "X"]], open: waits ? ["Yh"] : ["Xh"],
+    refusals: [["compensation.dependency.whileOpen", "X"]], ...(waits ? { conservative: true as const } : {}), open: waits ? ["Yh"] : ["Xh"],
     stimuli: [begun, done("U"), done("T"), ...(waits ? [done("P")] : []), done("V")],
     program: modelOf([start("S"), gateway("F", "parallel"), user("U"), ...tells, end("Xz"),
       scope("X", "embedded", {}, compensable("X")), start("Xs", null, [], "X"), gateway("H", { exclusive: { candidates: ["H_Xx"], default: "H_R" } }, {}, "X"),

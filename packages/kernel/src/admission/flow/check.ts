@@ -277,7 +277,7 @@ function raiseSteps(reading: Reading, program: Program, entries: readonly Entry[
 function writesIn(reading: Reading, program: Program, walk: Walk, visit: Visit): NameSet {
   switch (visit.tag) {
     case VisitTag.Fires:
-      return { names: reading.fires(visit.boundary), all: false };
+      return reading.fires(visit.boundary);
     case VisitTag.Passes:
     case VisitTag.Completes:
       return running(reading, program, visit.element).footprint.writes;

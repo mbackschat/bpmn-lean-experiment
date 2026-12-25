@@ -491,7 +491,7 @@ def reading (program : Program) : Admission.Flow.Reading :=
   let read : Admission.Flow.Reading :=
   { writes := Kernel.writes
     locals := fun element => ((loop element).map Admission.MultiInstance.loopLocals).getD []
-    fires := fun boundary => catchWrites boundary.subscription
+    fires := fun boundary => { names := catchWrites boundary.subscription }
     raises := fun element => (traits element).any (·.raises) || (thrownOf element).any (·.raises)
     catchesRaise := fun subscription => (Admission.Subscriptions.catchView subscription).raised
     compensates := fun element => (thrownOf element).any (·.compensates) || exits element

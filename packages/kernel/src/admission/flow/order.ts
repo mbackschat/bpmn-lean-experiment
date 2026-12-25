@@ -19,10 +19,13 @@
  * structurally later one may follow the other and never the other way round (`compensation.unorderedDependency`). This is a
  * forward-compatible restriction: a later causal order may admit these models by ordering their records within the closure.
  *
- * What may follow a subject (`laterThan`, `besideOpen`) has to hold all that might, since what it leaves out is taken never
- * to come later. A dependency needs a write the other may still read, and there are three times for it: before the subject
- * completes, in the closure that completes it, by what its own work sets off; before that closure, where an earlier input
- * left it open; and after it completes, when a join fires too, which waits for the closure to rest and may fire again there.
+ * Records of two closures keep the order their inputs came in, under every schedule. That order is wrong where a subject read
+ * what another wrote while still open and completed before it, so such a pair is refused under every schedule (`openRead`,
+ * `compensation.dependency.whileOpen`). What is left for the checks above are the reads one closure makes.
+ *
+ * What may follow a subject (`laterThan`) has to hold all that might, since what it leaves out is taken never to come later.
+ * In the closure that completes the subject a dependency has two times: before it completes, by what its own work sets off;
+ * and after it completes, when a join fires too, which waits for the closure to rest and may fire again there.
  *
  * A closure begins where an input begins one: the process starting, a waiting element completing, a boundary firing,
  * an Event Sub-Process starting, a variable command writing. Its walk completes a Scope or a Call only where something in
@@ -42,17 +45,21 @@ import {
   type ElementId,
   type Program,
 } from "../../il/types.js";
-import { meets, programInterior, subjectData } from "../../il/footprint.js";
+import { carriesVariables, meets, noNames, programInterior, runData, runNamed, subjectData, union } from "../../il/footprint.js";
 import { flowReaches, structurallyBefore } from "../../il/paths.js";
 import {
   ancestors,
+  awaitsStimulus,
   handlersOf,
+  mayHold,
   subjectsOf,
   toComplete,
   type Closure,
   type Reading,
   type Visit,
   VisitTag,
+  takesSubscription,
+  visitKey,
   visitSubscription,
 } from "./closure.js";
 import { checkedWalk } from "./check.js";
@@ -120,11 +127,17 @@ type Later = (subject: Element) => Closure | null;
 /**
  * What the checks of this module walk with: where two tokens of one level may rest at once (`restBeside`), asked only where the
  * program holds an Inclusive join or keeps a record, and the reading whose parked joins it gives. The concurrency checks read a looser table, the
- * one their law states; here a join too many would refuse a loop whose rounds an input separates.
+ * one their law states; here a join too many would refuse a loop whose rounds an input separates. The reading also has the
+ * names a run chooses (`runNamed`, `carriesVariables`), which wake a Conditional too; the profiles those checks run under have none.
  */
 function exactly(read: Reading, program: Program): readonly [Beside, Reading] {
   const beside: Beside = program.elements.some((element) => inclusiveJoin(element) || compensable(element)) ? restBeside(program) : () => true;
-  return [beside, { ...read, releases: releasedBeside(program, (join, id) => parkedAt(beside, join, id)) }];
+  return [beside, {
+    ...read,
+    releases: releasedBeside(program, (join, id) => parkedAt(beside, join, id)),
+    writes: (element) => union(read.writes(element), { names: [], all: runNamed(program, element) }),
+    fires: (attached) => union(read.fires(attached), { names: [], all: carriesVariables(program, attached.subscription) }),
+  }];
 }
 
 /** What each closure an input begins may complete, `null` for one the checker does not accept. */
@@ -178,12 +191,6 @@ function laterThan(reading: Reading, program: Program, walks: readonly Closure[]
   return within.checked && closure.checked ? closure : null;
 }
 
-/** Whether `closure` goes on from a wait inside `subject`, so that it may complete an occurrence an earlier input left open. */
-const resumesInside = (program: Program, closure: Closure, subject: Element): boolean => closure.taken.some(([visit]) => {
-  const at = waitOf(program, visit);
-  return at !== null && liesWithin(program, at, subject);
-});
-
 /**
  * The element whose wait `visit` may end, an Event Sub-Process for the Scope it starts in, whose own work it may cut short: none for
  * one that begins any other element, passes one, or completes one for what it holds.
@@ -203,51 +210,131 @@ function waitOf(program: Program, visit: Visit): Element | null {
   return assertNever(visit);
 }
 
+/** Whether `visit` fires a catch that leaves open what it catches beside: its host, or the Scope an Event Sub-Process starts in. */
+const leavesOpen = (reading: Reading, visit: Visit): boolean => visitSubscription(visit) !== null && !takesSubscription(reading, visit);
+
+/** Whether one occurrence of `element` runs its work more than once, so that it stays open between two rounds or two instances. */
+function repeats(element: Element): boolean {
+  const envelope = elementEnvelope(element);
+  return envelope !== null && (envelope.multiInstance !== null || envelope.standardLoop !== null);
+}
+
+/** Whether an occurrence of `element` may rest: until an input, a write that releases it, or the end of the handlers it began. */
+const mayRest = (reading: Reading, program: Program, element: Element): boolean =>
+  awaitsStimulus(element) || mayHold(program, element) || reading.compensates(element);
+
 /**
- * All that may run beside an occurrence of `subject` an earlier input left open, in the closure, one of `walks`, that completes
- * it, or after what does: it may have read what the open occurrence wrote before this closure, which no race of this one shows.
+ * Whether `subject` may be open still once `closure` has run in it: something in it waits, which the closure began or which rests
+ * beside a wait of it the closure ended, or that wait goes on beside what it caught, or comes again.
  */
-function besideOpen(reading: Reading, program: Program, walks: readonly Closure[], beside: Beside, subject: Element): Closure | null {
-  const own = walks.filter((walk) => walk.completed.includes(elementHeader(subject).id) && resumesInside(program, walk, subject));
-  const closure = settledWalk(reading, program, [subject], begunAt(program, own, (element) => openBeside(program, beside, subject, element)));
-  return closure.checked ? closure : null;
+function mayStayOpen(reading: Reading, program: Program, beside: Beside, closure: Closure, subject: Element): boolean {
+  const { id } = elementHeader(subject);
+  const inside = (element: Element): boolean => elementHeader(element).id !== id && liesWithin(program, element, subject);
+  const upTo = (element: Element): readonly ElementId[] | null => {
+    const around = enclosingAcross(program, element);
+    return around === null ? null : [elementHeader(element).id, ...around.slice(0, around.indexOf(id))];
+  };
+  const waits = program.elements.filter((element) => inside(element) && mayRest(reading, program, element));
+  return waits.some((wait) => closure.begun.includes(elementHeader(wait).id)) || closure.taken.some(([visit]) => {
+    const ended = waitOf(program, visit);
+    if (ended === null || !inside(ended)) return false;
+    const around = upTo(ended);
+    return leavesOpen(reading, visit) || around === null || program.elements.some((element) => around.includes(elementHeader(element).id) && repeats(element)) ||
+      waits.some((wait) => {
+        const over = upTo(wait);
+        return over === null || around.some((first) => over.some((second) =>
+          (first !== second || elementHeader(ended).id === elementHeader(wait).id) && restAt(beside, first, second)));
+      });
+  });
+}
+
+/** Two subjects one trigger may meet, of which the second may read what the first writes at `sites` before it completes. */
+type OpenRead = Readonly<{ writer: Element; reader: Element; sites: readonly Element[] }>;
+
+/**
+ * The pairs, a subject with itself included, whose second subject may run beside the first and reads a name written inside it, or
+ * by the first itself in one of several rounds or as a boundary Event it goes on beside catches.
+ */
+function openReads(reading: Reading, program: Program, beside: Beside): OpenRead[] {
+  const all = subjects(program);
+  return all.flatMap((writer) => {
+    const goesOn = (elementEnvelope(writer)?.boundaries ?? []).filter(({ interrupting }) => !interrupting).map(reading.fires).reduce(union, noNames);
+    const inside = programInterior(program, writer).map((element) => [element, runData(program, element).writes] as const);
+    const own = [writer, repeats(writer) ? subjectData(program, elementHeader(writer).id).writes : goesOn] as const;
+    return all.flatMap((reader) => {
+      const { reads } = subjectData(program, elementHeader(reader).id);
+      const sites = [own, ...inside].filter(([, writes]) => meets(reads, writes)).map(([element]) => element);
+      return sites.length > 0 && mayMeet(reading, program, writer, reader) && openBeside(program, beside, writer, reader) ? [{ writer, reader, sites }] : [];
+    });
+  });
+}
+
+/**
+ * The first of `pairs` whose reader may read, and complete, while the writer is open after the write. `precedes` takes the record
+ * that completed last for the dependent one, but §13.5.5 has the reader's handler complete before the writer's begins whichever
+ * completed first, and an Activity may produce data while it runs (§10.4.1), so the two would run at once. The writer is still
+ * open where it itself writes, where it may stay open after a closure that writes (`mayStayOpen`), or where that closure also
+ * fires a catch outside it, beyond the input's own, on the way to the reader. No key of a record says what its subject read,
+ * so admission refuses the pair, under every schedule.
+ */
+function openRead(reading: Reading, program: Program, beside: Beside, pairs: readonly OpenRead[]): Unordered | null {
+  if (pairs.length === 0) return null;
+  const walks = inputClosures(reading, program);
+  const found = pairs.find(({ writer, reader, sites }) => {
+    const { id } = elementHeader(writer);
+    const within = [reader, ...programInterior(program, reader)].map((element) => elementHeader(element).id);
+    return sites.includes(writer) || walks.some(([begun, closure]) => {
+      if (!closure.checked) return true;
+      const waited = closure.taken.flatMap(([visit]) => {
+        const at = waitOf(program, visit);
+        return at === null ? [] : [[visit, at] as const];
+      });
+      const ran = sites.some((site) => closure.completed.includes(elementHeader(site).id) || waited.some(([, at]) => at === site));
+      return ran && (mayStayOpen(reading, program, beside, closure, writer) || (within.some((read) => closure.completed.includes(read)) &&
+        waited.some(([visit, at]) => (elementHeader(at).id === id || !liesWithin(program, at, writer)) && !begun.some((first) => visitKey(first) === visitKey(visit)))));
+    });
+  });
+  return found === undefined ? null : ["compensation.dependency.whileOpen", elementHeader(found.writer).id, [elementHeader(found.reader).id]];
 }
 
 /** Whether `reader` reads a name `writer` may write, §13.5.5's data dependency. */
 const readsFrom = (program: Program, reader: Element, writer: Element): boolean =>
   meets(subjectData(program, elementHeader(reader).id).reads, subjectData(program, elementHeader(writer).id).writes);
 
+/** Whether one run of a trigger may meet records of both subjects, side by side. */
+const mayMeet = (reading: Reading, program: Program, first: Element, second: Element): boolean =>
+  !liesIn(program, first, elementHeader(second).id) && !liesIn(program, second, elementHeader(first).id) &&
+  home(program, first) === home(program, second) && together(reading, program, first, second);
+
 /**
  * The refusal of two subjects, `first` declared before `second`, when one trigger may meet their records completed in
  * one closure and `precedes` needs their order (a Sequence Flow path or a data dependency either way), unless the one the
- * structural order has later may follow the other there and the other never follows it: neither because it ran (`later`) nor,
- * where it may read what the later one wrote, beside an occurrence left open (`along`). A walk the checker does not accept
- * refuses the pair once it depends on it.
+ * structural order has later may follow the other there and the other never follows it (`later`). A walk the checker does not
+ * accept refuses the pair once it depends on it.
  */
 function unorderedPair(reading: Reading, program: Program,
-  sameClosure: (first: ElementId, second: ElementId) => boolean, later: Later, along: Later, first: Element, second: Element): Unordered | null {
+  sameClosure: (first: ElementId, second: ElementId) => boolean, later: Later, first: Element, second: Element): Unordered | null {
   const a = elementHeader(first).id;
   const b = elementHeader(second).id;
-  if (liesIn(program, first, b) || liesIn(program, second, a) || home(program, first) !== home(program, second) ||
-    !together(reading, program, first, second) || !sameClosure(a, b)) return null;
+  if (!mayMeet(reading, program, first, second) || !sameClosure(a, b)) return null;
   const dependent = flowReaches(program, [a], b) || flowReaches(program, [b], a) || readsFrom(program, second, first) || readsFrom(program, first, second);
   if (!dependent) return null;
   const order = structurallyBefore(program, a, b) ? [first, second] as const : structurallyBefore(program, b, a) ? [second, first] as const : null;
   if (order === null) return ["compensation.unorderedDependency", a, [b]];
   const [before, after] = order;
-  const forward = later(before), back = later(after), open = readsFrom(program, before, after) ? along(after) : back;
-  if (forward === null || back === null || open === null) return ["flow.concurrentInterference", a, [b]];
+  const forward = later(before), back = later(after);
+  if (forward === null || back === null) return ["flow.concurrentInterference", a, [b]];
   const follows = (closure: Closure, one: Element, other: Element): boolean =>
     closure.completed.includes(elementHeader(one).id) && !passedBy(reading, program, one, other);
-  return follows(forward, after, before) && !follows(back, before, after) && !follows(open, before, after) ? null : ["compensation.unorderedDependency", a, [b]];
+  return follows(forward, after, before) && !follows(back, before, after) ? null : ["compensation.unorderedDependency", a, [b]];
 }
 
 /** The first pair of `candidates` `unorderedPair` refuses. */
 function unorderedPairs(reading: Reading, program: Program,
-  sameClosure: (first: ElementId, second: ElementId) => boolean, later: Later, along: Later, candidates: readonly Element[]): Unordered | null {
+  sameClosure: (first: ElementId, second: ElementId) => boolean, later: Later, candidates: readonly Element[]): Unordered | null {
   for (let index = 0; index < candidates.length; index += 1) {
     for (const second of candidates.slice(index + 1)) {
-      const refused = unorderedPair(reading, program, sameClosure, later, along, candidates[index]!, second);
+      const refused = unorderedPair(reading, program, sameClosure, later, candidates[index]!, second);
       if (refused !== null) return refused;
     }
   }
@@ -255,15 +342,17 @@ function unorderedPairs(reading: Reading, program: Program,
 }
 
 /**
- * Under `BranchSchedule.OrderInvariant`, the first refusal of a model whose records of one closure the structural order
- * cannot order where `precedes` needs it: its code, the subject it names and the other subject of a pair.
+ * The first refusal of a model whose records `precedes` cannot order as §13.5.5 asks: a value read from work still open
+ * (`openRead`), and, under `BranchSchedule.OrderInvariant`, records of one closure the structural order cannot order. It gives
+ * its code, the subject it names and the other subject of a pair.
  */
 export function unorderedRecords(read: Reading, program: Program): Unordered | null {
+  const [beside, reading] = exactly(read, program);
+  const early = (): Unordered | null => openRead(reading, program, beside, openReads(reading, program, beside));
   switch (program.options.branchSchedule) {
     case BranchSchedule.DeclarationDepthFirst:
-      return null;
+      return early();
     case BranchSchedule.OrderInvariant: {
-      const [beside, reading] = exactly(read, program);
       const walks = inputClosures(reading, program);
       for (const [begun, closure] of walks) {
         const at = closure.checked || begun[0] === undefined ? null : anchorOf(program, begun[0]);
@@ -284,24 +373,18 @@ export function unorderedRecords(read: Reading, program: Program): Unordered | n
         };
       };
       const later = once((subject) => laterThan(reading, program, closures, beside, subject));
-      const along = once((subject) => besideOpen(reading, program, closures, beside, subject));
       for (const subject of subjects(program)) {
         const id = elementHeader(subject).id;
         if (!endsAlone(subject)) {
           const after = later(subject);
           if (after === null) return ["flow.concurrentInterference", id, []];
           if (after.begun.includes(id) && after.completed.includes(id)) return ["compensation.repeatsInClosure", id, []];
-          if (readsFrom(program, subject, subject)) {
-            const open = along(subject);
-            if (open === null) return ["flow.concurrentInterference", id, []];
-            if (open.completed.includes(id)) return ["compensation.repeatsInClosure", id, []];
-          }
         }
         if (multiInstanceScope(subject) && reading.nextInstance(subject) && instanceClosure(reading, program, subject).completes) {
           return ["compensation.sequentialInstancesInClosure", id, []];
         }
       }
-      return unorderedPairs(reading, program, sameClosure, later, along, subjects(program));
+      return unorderedPairs(reading, program, sameClosure, later, subjects(program)) ?? early();
     }
   }
   return assertNever(program.options.branchSchedule);

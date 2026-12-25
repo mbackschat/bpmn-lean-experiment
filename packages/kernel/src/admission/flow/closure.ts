@@ -74,7 +74,7 @@ export { awaitsStimulus, noNames, union, type NameSet };
 export type Reading = Readonly<{
   writes: (element: Element) => NameSet;
   locals: (element: Element) => readonly string[];
-  fires: (attached: Boundary) => readonly string[];
+  fires: (attached: Boundary) => NameSet;
   raises: (element: Element) => boolean;
   catchesRaise: (subscription: Subscription) => boolean;
   compensates: (element: Element) => boolean;
@@ -1220,7 +1220,7 @@ export function closureWalk(reading: Reading, program: Program, walk: Walk, begu
     switch (visit.tag) {
       case VisitTag.Fires:
         reached.unshift(visit.boundary.id);
-        add({ footprint: { reads: noNames, writes: { names: reading.fires(visit.boundary), all: false } }, locals: [], withdraws: [] });
+        add({ footprint: { reads: noNames, writes: reading.fires(visit.boundary) }, locals: [], withdraws: [] });
         withdraws.unshift(...interruption(program, visit.boundary));
         return visiting(firedVisits(program, visit.boundary), top);
       case VisitTag.Passes: {

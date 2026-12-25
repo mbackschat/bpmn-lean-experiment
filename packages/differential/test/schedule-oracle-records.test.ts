@@ -22,8 +22,8 @@ for (const { name, program, stimuli, refused, races = refused !== null } of reco
 }
 
 // Every order runs these alike, so only the handlers a run begins show what the refusal prevents.
-for (const { name, program, stimuli, refusals, open } of toldPairs) {
-  test(`${refusals.length === 0 ? "the later handler first" : "a handler too early"}: ${name}`, () => {
+for (const { name, program, stimuli, refusals, open, conservative = false } of toldPairs) {
+  test(`${refusals.length === 0 || conservative ? "the later handler first" : "a handler too early"}: ${name}`, () => {
     assert.equal(everyOrder(programOf(program), stimuli, orders).tier, RaceTier.None);
     assert.deepEqual(waitsAfter(program, stimuli).map(({ id }) => id.elementId).filter((id) => id.endsWith("h")).sort(), open);
   });

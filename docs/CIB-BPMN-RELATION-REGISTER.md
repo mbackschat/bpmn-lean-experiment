@@ -30,7 +30,7 @@ The counts below cover only live entries recorded by this project, one lane per 
 | CIB interpretations of BPMN gaps or inconsistencies | 51 | 0 | CIB selects an operational meaning where BPMN does not uniquely settle it |
 | CIB extension records | 63 | 4 | Project profile deliberately includes behavior beyond bare BPMN execution; candidates remain unselected |
 | Configuration-specific realizations | 15 | 0 | Behavior is permitted or meaningful only under a declared CIB environment |
-| Known CIB limitations within reviewed scope | 139 | 0 | Unsupported or incomplete behavior that is not yet classified as a normative deviation |
+| Known CIB limitations within reviewed scope | 140 | 0 | Unsupported or incomplete behavior that is not yet classified as a normative deviation |
 
 The sequential User Task account has no recorded CIB deviation within its clauses; a default flow on a looping Activity, outside them, is the candidate CIB-DEV-0017. That statement is bounded to its clauses, pinned environment, witnesses, and observation surface; it is not a general CIB conformance result.
 
@@ -1595,6 +1595,16 @@ CIB starts a called instance with the Call's input variables (`processInstance.s
 **Evidence:** The pinned source of CIB-INT-0100; the retained answer of [root-start-offers](../scenarios/open-rows/root-start-offers/README.md) `called-start-inputs` (Verify run 50495099934): CIB stands `Chase` twice in the called instance, where the kernel stood it once and now refuses the start input; `packages/kernel/test/called-start-writes.test.ts`.
 
 **Boundary:** Called starts under `eachWrite`. A Call passing no input to a process without an initiator, a filter no input passes, a condition false at the first evaluation, an interrupting called start, a Call removed before it starts its instance and `edge` are unaffected. A called process's initiator (`start.initiator.called`) and a called start marked `asyncBefore` (`job.asynchronous.calledStart`) are refused at admission.
+
+### CIB-LIM-0201 — a compensable Activity that may read from a compensable one still open is refused
+
+**Status:** Known limitation within reviewed scope under every profile; the kernel refuses at admission models CIB deploys and runs; a forward-compatible restriction, not a deviation
+
+BPMN 2.0.2 §13.5.5 has default compensation consider "a data dependency between Activities A and B", B's handler before A's, without asking which completed first, and an Activity may produce data while it executes (§10.4.1). So where B reads a value written inside a Sub-Process A that is still open, and completes before A, B's handler has to complete before A's begins. A compensation record holds when its subject completed and not what it read, so the kernel would begin both handlers at once, or A's first. It refuses the pair instead (`compensation.dependency.whileOpen`, [R-73](kernel/CONFORMANCE-RISK-REGISTER.md#verdicts)). CIB Seven `2.2.0` runs such a model and starts all handlers of one trigger at once ([CIB-DEV-0011](#cib-dev-0011--cib-starts-every-compensation-handler-of-one-trigger-at-once)).
+
+**Evidence:** The pinned source of CIB-DEV-0011; the external interpretation review of 2026-12-25; `packages/kernel/test/compensation-open-read.test.ts`, which runs each refused program without admission. No retained CIB answer covers such a model.
+
+**Boundary:** Two compensable Activities one trigger may meet that may run beside each other, or one beside itself, where the reader may complete while the writer is open after the write. Which value a run really reads is not asked, so a pair whose data never meet in a run is refused too. A writer with nothing left to wait for after the write is unaffected.
 
 ### CIB-LIM-0014: the portable value domain rejects at ingress a value CIB stores
 
