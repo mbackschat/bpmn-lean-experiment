@@ -730,11 +730,14 @@ theorem command_ctx {data : CommandInput} (choices : data.conditionChoices = [])
   unfold plainCtx Agreement.closureCtx inputCtx
   simp only [untaken, inputHead, inputAnswers, choices, issuer, answers]
 
+/-- Admission refuses the other values of both options under this order. -/
+theorem options_of_stage (stage : StageOne program) : program.options.continuationFailure = .rolledBack ∧ program.options.submission = .outputSet := by
+  have same := Laws.AdmissionRegistry.standards_of_admit stage.admitted stage.invariant
+  rw [same]; exact ⟨rfl, rfl⟩
+
 /-- **What the program owes**, in one place. -/
 structure Owes (program : Program) (starts : StartInput → Prop) (R opens : ElementId → Prop) (good : FlowId → Prop) : Prop where
   stage : StageOne program
-  rolled : program.options.continuationFailure = .rolledBack
-  submits : program.options.submission = .outputSet
   unlimited : program.options.scopeChainSubmissionBytes = none
   laid : Laid (plainCtx program) R opens good
   exits : Exits (plainCtx program) good
@@ -775,18 +778,18 @@ theorem opening_running {clocked start : State} (opened : inputOpening Registry.
 theorem Served.standing (owes : Owes program starts R opens good) (served : Served program starts b) (running : b.status = .running) : Standing program R b ∧ Named (plainCtx program) R b := by
   induction served with
   | @start payload b asked ran =>
-    obtain ⟨clocked, start, opened⟩ := opening_of owes.rolled ran
+    obtain ⟨clocked, start, opened⟩ := opening_of (options_of_stage owes.stage).1 ran
     obtain ⟨choices, issuer, answers⟩ := owes.plain payload asked
     have same := start_ctx (program := program) choices issuer answers
     obtain ⟨along, sole⟩ := owes.begins _ _ _ asked opened
-    have := lasts owes.stage owes.rolled (fun _ none_ => by cases none_) opened (same ▸ owes.laid) (same ▸ along) sole ran running
+    have := lasts owes.stage (options_of_stage owes.stage).1 (fun _ none_ => by cases none_) opened (same ▸ owes.laid) (same ▸ along) sole ran running
     rw [same] at this; exact this
   | @next b b' data served asked ran ih =>
-    obtain ⟨clocked, start, opened⟩ := opening_of owes.rolled ran
+    obtain ⟨clocked, start, opened⟩ := opening_of (options_of_stage owes.stage).1 ran
     have same := command_ctx (program := program) asked.choices asked.issuer asked.answers
     obtain ⟨standing, names⟩ := ih (opening_running opened)
-    obtain ⟨along, sole⟩ := task_begins owes.stage served.committed standing (same ▸ owes.laid) (same ▸ names) (same ▸ owes.exits) owes.submits owes.unlimited asked.action opened
-    have := lasts owes.stage owes.rolled (fun _ given => by cases given; exact served.committed) opened (same ▸ owes.laid) along sole ran running
+    obtain ⟨along, sole⟩ := task_begins owes.stage served.committed standing (same ▸ owes.laid) (same ▸ names) (same ▸ owes.exits) (options_of_stage owes.stage).2 owes.unlimited asked.action opened
+    have := lasts owes.stage (options_of_stage owes.stage).1 (fun _ given => by cases given; exact served.committed) opened (same ▸ owes.laid) along sole ran running
     rw [same] at this; exact this
 
 /-- **The conclusion of `ClosuresAgree` at every reachable state**: from any state a start and completions of User Tasks lead to, and the completion of any
@@ -798,7 +801,7 @@ theorem served_agrees (owes : Owes program starts R opens good) (served : Served
       Agrees Registry.hooks program (closureCtx Registry.hooks program (.command data)) clocked start left schedule' := by
   obtain ⟨standing, names⟩ := served.standing owes (opening_running opened)
   have same := command_ctx (program := program) asked.choices asked.issuer asked.answers
-  exact task_agrees owes.stage served.committed standing (same ▸ owes.laid) (same ▸ names) (same ▸ owes.exits) owes.submits owes.unlimited asked.action opened
+  exact task_agrees owes.stage served.committed standing (same ▸ owes.laid) (same ▸ names) (same ▸ owes.exits) (options_of_stage owes.stage).2 owes.unlimited asked.action opened
 
 /-- And at the start. -/
 theorem started_agrees (owes : Owes program starts R opens good) {payload : StartInput} (asked : starts payload) {clocked start : State} (opened : inputOpening Registry.hooks program none (.start payload) = .ok (clocked, start)) :

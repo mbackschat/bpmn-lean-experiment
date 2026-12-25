@@ -1199,8 +1199,6 @@ def Begins (payload : StartInput) : Prop := payload = { instanceId := "I" }
 
 theorem owes : K5bEnduring.Owes program Begins rooms startsOf flowsOf where
   stage := stage
-  rolled := rfl
-  submits := rfl
   unlimited := rfl
   laid := laid
   exits := exits
