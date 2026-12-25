@@ -109,7 +109,7 @@ function juelCount(juel: LoopExpression, cardinality: LoopCardinality, count: In
 }
 
 /** Whether the loop runs its instances at once, not one after another (BPMN 2.0.2 §13.3.7). */
-function runsAtOnce(loop: MultiInstance): boolean {
+export function runsAtOnce(loop: MultiInstance): boolean {
   switch (loop.mode) {
     case MultiInstanceMode.Parallel:
       return true;

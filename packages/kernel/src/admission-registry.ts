@@ -778,6 +778,10 @@ function reading(program: Program): FlowClosure.Reading {
       const found = loop(element);
       return found !== null && MultiInstance.beginsNext(program.options, found);
     },
+    runsAtOnce: (element) => {
+      const found = loop(element);
+      return found !== null && MultiInstance.runsAtOnce(found);
+    },
     interrupts: (element) => {
       const scope = elementScope(element);
       return scope !== null && interruptingEventSubProcess(scope[1]);

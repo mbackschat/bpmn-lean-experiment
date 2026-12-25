@@ -218,8 +218,14 @@ def firstPairs (program : Program) (level : List Element) : List Pair :=
           pairsOf (boundary.outgoing.map .inr) ++ if boundary.interrupting then [] else
             boundary.outgoing.flatMap fun flow => [(.inl element.header.id, .inr flow), (.inr flow, .inr flow)]
 
-/-- Whether an occurrence of a level never holds two tokens, nor an Event Sub-Process beside its token. -/
-def oneTokenAt (program : Program) (level : List Element) : Bool := (firstPairs program level).isEmpty
+/-- Whether a non-interrupting boundary Event of `element` that no flow leaves stands a job as it ends (`JobPhase.finish`): no token,
+but the level stays open for it. -/
+def endsByJob (element : Element) : Bool :=
+  ((element.envelope?.map (·.boundaries)).getD []).any fun boundary =>
+    !boundary.interrupting && boundary.outgoing.isEmpty && boundary.envelope.asyncAfter
+
+/-- Whether an occurrence of a level never holds anything open beside its one token: a second one, an Event Sub-Process or a job. -/
+def oneTokenAt (program : Program) (level : List Element) : Bool := (firstPairs program level).isEmpty && !level.any endsByJob
 
 /-- The flows whose tokens `element` waits for together: a Parallel join's, none for an element one token begins. -/
 def awaited (element : Element) : List FlowId :=

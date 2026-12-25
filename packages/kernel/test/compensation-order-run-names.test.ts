@@ -8,7 +8,7 @@ import { test } from "node:test";
 
 import { admitLocated, decodeProgram } from "./lean-paired.ts";
 import {
-  activity, boundary, catchEvent, compensationTrigger, end, externalWork, gateway, hears, link as linked, literalValue, loop, mapping, message, receiveWork, scope, scriptWork, serviceWork, start, text, throwing, throws, userWork, variable,
+  activity, boundary, catchEvent, compensationTrigger, conditionOn, end, externalWork, gateway, hears, link as linked, literalValue, loop, mapping, message, receiveWork, scope, scriptWork, serviceWork, start, text, throwing, throws, userWork, variable,
 } from "./admission-refusal-support.ts";
 import type { Json } from "./admission-refusal-support.ts";
 import { compensateAll, complete, driveFrom, waiting } from "./compensation-support.ts";
@@ -72,7 +72,8 @@ for (const { name, inside, around = [], flows = "", steps, options = {}, ordered
 
 // `N`, a boundary Event of `A`, leads to `B`, whose Message may write every name. `B`'s handler completes before `A`'s begins, for the
 // Event (§13.5.5). The data ask for the reverse only where `A` may have read after `B` wrote; then no order serves both, and the run
-// refuses the trigger (`compensation-dependency-cycle`, CIB-INT-0047) and never takes one of the two orders for right.
+// refuses the trigger (`compensation-dependency-cycle`, CIB-INT-0047) and never takes one of the two orders for right. Admission refuses an
+// `A` that may begin again itself, since `B`'s record does not show which of its rounds the Event occurred in.
 type Host = Readonly<{ name: string; env: Json; interrupting?: true; again?: true; rounds?: true; between?: "Activity" | "Link"; cycle: boolean }>;
 const entered: Json = { inputs: [mapping("own", variable("x"))] };
 const hosts: readonly Host[] = [
@@ -84,6 +85,7 @@ const hosts: readonly Host[] = [
   { name: "reads the value as each of its instances begins", env: { ...entered, multiInstance: loop({ mode: "sequential", count: { cardinality: { count: { literal: { value: { kind: "integer", value: 2 } } } } }, inputDataItem: null, outputDataItem: null }) }, rounds: true, cycle: true },
   { name: "would read the value as it completes, had the Event not ended it", env: { outputs: [mapping("saved", variable("x"))] }, interrupting: true, cycle: false },
 ];
+const ambiguous = { code: "compensation.dependency.boundary", element: "B", related: [], property: null };
 const cycle = { tag: "unsupported", code: "compensation-dependency-cycle" };
 for (const { name, env, interrupting = false, again = false, rounds = false, between = null, cycle: contradicts } of hosts) {
   test(`${contradicts ? "no order serves the Event and the data" : "the led Activity's handler first"}: an Activity whose boundary Event leads to a writer ${name}`, () => {
@@ -96,7 +98,7 @@ for (const { name, env, interrupting = false, again = false, rounds = false, bet
     const json: Json = { ...model, options: { ...(model.options as Json), branchSchedule: "declarationDepthFirst", ...installing, ...(again ? { evaluator: "simpleBoolean" } : {}), ...(rounds ? { multiInstanceBinding: "loopReferences", multiInstanceCounters: "cibLocals", multiInstanceInputFailure: "rollback", multiInstanceCount: "javaInt" } : {}) } };
     const decoded = decodeProgram(json);
     assert.ok(decoded.ok, decoded.ok ? "" : decoded.refusal);
-    assert.equal(admitLocated(decoded.value), null);
+    assert.deepEqual(admitLocated(decoded.value), again ? ambiguous : null);
     const outcome = driveFrom(json, [{ name: "x", value: { kind: "string", value: "before" } }], complete("G"), received("C"),
       ...(interrupting ? [] : [complete("T")]), ...(again || rounds ? [complete("T", 2)] : []), complete("V"));
     if (contradicts) assert.deepEqual(outcome, { ok: false, failure: cycle });
@@ -106,7 +108,6 @@ for (const { name, env, interrupting = false, again = false, rounds = false, bet
 
 // The same Event, which never occurs: `B`, a Sub-Process without a handler that keeps `C`'s record, runs beside `A` and writes `x`, which `A` reads.
 // Its record cannot show which way led to it, so admission refuses it as it does an Activity with a handler. The run, asked all the same, takes no order.
-const ambiguous = { code: "compensation.dependency.boundary", element: "B", related: [], property: null };
 for (const attachedToo of [true, false]) {
   test(`a boundary Event that never occurs does not turn the order of the data around: ${attachedToo ? "with" : "without"} the Event`, () => {
     const led = attachedToo ? [boundary("N", hears("Go"), { interrupting: false, outgoing: ["N_B"] })] : [];
@@ -153,5 +154,20 @@ test("refused: a writer two ways lead to, one from a boundary Event of a Sub-Pro
     const decoded = decodeProgram({ ...model, options: { ...(model.options as Json), branchSchedule: "declarationDepthFirst", implicitCompensation: "everySubProcess" } });
     assert.ok(decoded.ok, decoded.ok ? "" : decoded.refusal);
     assert.deepEqual(admitLocated(decoded.value), attached ? ambiguous : null);
+  }
+});
+
+// `A` runs again after a round in which its Event led to `B`. `B`'s record shows that the Event occurred, but not in which round, so the
+// second round's record, whose Event never occurred, would wait for `B`'s handler too.
+test("refused: an Activity that a boundary Event of a Sub-Process that may run again leads to", () => {
+  for (const again of [true, false]) {
+    const model = modelOf([start("S"), ...inScope("A", [user("T", "A")],
+      { boundaries: [boundary("Ab", compensationTrigger, { interrupting: false }), boundary("N", hears("Go"), { interrupting: false, outgoing: ["N_B"] })] }), ...inScope("B", []), end("Be"),
+    user("V"), ...(again ? [gateway("X", { exclusive: { candidates: ["X_A"], default: "X_Q" } })] : []), throwing("Q", compensateAll), end("E")],
+    along(`S>A As>T T>Ax N>B Bs>Bx B>Be A>V ${again ? "V>X X>A X>Q" : "V>Q"} Q>E`), ["again"]);
+    const json: Json = again ? conditionOn(model, "X_A", { simpleBoolean: { body: { isPresent: { name: "again" } } } }) : model;
+    const decoded = decodeProgram({ ...json, options: { ...(json.options as Json), branchSchedule: "declarationDepthFirst" } });
+    assert.ok(decoded.ok, decoded.ok ? "" : decoded.refusal);
+    assert.deepEqual(admitLocated(decoded.value), again ? ambiguous : null);
   }
 });

@@ -499,6 +499,7 @@ def reading (program : Program) : Admission.Flow.Reading :=
     compensationStart := Admission.Subscriptions.compensates
     mayRunNone := fun element => (loop element).any Admission.MultiInstance.mayRunNone
     nextInstance := fun element => (loop element).any (Admission.MultiInstance.beginsNext program.options)
+    runsAtOnce := fun element => (loop element).any Admission.MultiInstance.runsAtOnce
     interrupts := fun element => element.scope?.any fun (_, payload) => interruptingEventSubProcess payload
     errorCode := fun element =>
       (thrownOf element).bind (·.errorCode) <|> if (traits element).any (·.raises) then some none else none

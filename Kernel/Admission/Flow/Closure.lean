@@ -39,6 +39,8 @@ structure Reading where
   mayRunNone : Element → Bool := fun _ => false
   /-- Whether completing an instance of a looping element may begin another in the same closure. -/
   nextInstance : Element → Bool := fun _ => false
+  /-- Whether a looping element's instances run at once, not one after another. -/
+  runsAtOnce : Element → Bool := fun _ => false
   /-- Whether beginning an element removes everything else in its parent's interior: an interrupting Event
   Sub-Process. -/
   interrupts : Element → Bool := fun _ => false

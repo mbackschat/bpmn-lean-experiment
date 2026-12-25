@@ -298,8 +298,16 @@ function firstPairs(program: Program, level: readonly Element[]): Pair[] {
   ];
 }
 
-/** Whether an occurrence of a level never holds two tokens, nor an Event Sub-Process beside its token. */
-export const oneTokenAt = (program: Program, level: readonly Element[]): boolean => firstPairs(program, level).length === 0;
+/**
+ * Whether a non-interrupting boundary Event of `element` that no flow leaves stands a job as it ends (`JobPhaseTag.Finish`): no
+ * token, but the level stays open for it.
+ */
+const endsByJob = (element: Element): boolean => (elementEnvelope(element)?.boundaries ?? [])
+  .some(({ interrupting, outgoing, envelope }) => !interrupting && outgoing.length === 0 && envelope.asyncAfter);
+
+/** Whether an occurrence of a level never holds anything open beside its one token: a second one, an Event Sub-Process or a job. */
+export const oneTokenAt = (program: Program, level: readonly Element[]): boolean =>
+  firstPairs(program, level).length === 0 && !level.some(endsByJob);
 
 /** The flows whose tokens `element` waits for together: a Parallel join's, none for an element one token begins. */
 function awaited(element: Element): readonly FlowId[] {

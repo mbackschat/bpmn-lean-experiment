@@ -64,7 +64,7 @@ export { awaitsStimulus, noNames, union, type NameSet };
  * whether an element's run may raise an Error, Escalation or Cancel in its closure, whether a subscription catches such
  * a raise, whether an element begins compensation handlers, whether a subscription starts a Compensation Event
  * Sub-Process, whether a looping element may run no instance and whether completing one of its instances may begin
- * another in the same closure, whether beginning an element removes everything else in its parent's interior (an
+ * another in the same closure, whether its instances run at once, whether beginning an element removes everything else in its parent's interior (an
  * interrupting Event Sub-Process), the code of an Error an element's run may raise in its closure (`{ code }` for a
  * thrown Error, `{ code: null }` for one of any code a work may raise, `null` for none; a Call's codes are what its
  * called processes let escape, `escaping`, so this reading is not consulted for one), whether a subscription takes
@@ -82,6 +82,7 @@ export type Reading = Readonly<{
   compensationStart: (subscription: Subscription) => boolean;
   mayRunNone: (element: Element) => boolean;
   nextInstance: (element: Element) => boolean;
+  runsAtOnce: (element: Element) => boolean;
   interrupts: (element: Element) => boolean;
   errorCode: (element: Element) => Readonly<{ code: string | null }> | null;
   catchesError: (subscription: Subscription, code: string | null) => boolean;

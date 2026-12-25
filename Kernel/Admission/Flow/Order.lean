@@ -209,12 +209,11 @@ def endsWith (reading : Reading) (program : Program) (writer site : Element) : B
       !defersLeave inner && (inner.header.id == site.header.id || !repeats inner) && oneTokenAt program level &&
         level.all fun element => runsThrough reading program element || !leadsTo program inner element.header.id
 
-/-- Whether `closure`, which `begun` begins, runs one of `sites` and also ends a wait outside `subject`, beyond the input's own. -/
-def resumes (program : Program) (subject : Element) (sites : List ElementId) (begun : List Visit) (closure : Closure) : Bool :=
+/-- Whether `closure`, which `begun` begins, runs one of `sites` and also ends a wait that `outside` accepts, beyond the input's own. -/
+def resumes (program : Program) (outside : Element → Bool) (sites : List ElementId) (begun : List Visit) (closure : Closure) : Bool :=
   let waited := closure.taken.filterMap fun (visit, _) => (waitOf program visit).map (visit, ·)
   (sites.any fun site => closure.completed.contains site || waited.any (·.2.header.id == site)) &&
-    waited.any fun (visit, ended) => (ended.header.id == subject.header.id || !liesWithin program ended subject) &&
-      !(begun.map visitKey).contains (visitKey visit)
+    waited.any fun (visit, ended) => outside ended && !(begun.map visitKey).contains (visitKey visit)
 
 /-- The first pair of subjects one trigger may meet and that may run beside each other, a subject with itself included, whose second
 may read a value the first wrote, and complete, before the first's record exists. `precedes` takes the record that completed last for
@@ -227,23 +226,31 @@ which its record goes with,
 2. has the writer complete in its closure (`endsWith`), and
 3. has no closure that makes it end a wait outside the writer, beyond the input's own (`resumes`), and complete the reader.
 
-Two instances of one parallel Sub-Process are no such pair: §13.5.5 lets them compensate in parallel, whatever they read. -/
+Two instances of one parallel Sub-Process have no order as such, which §13.5.5 lets compensate in parallel. But a subject inside one
+may read what an Activity in another wrote, a pair as any other. The instance is the writer then: its record goes with all inside
+it, and a wait of the other instance is outside it, though of the same element. -/
 def openRead (reading : Reading) (program : Program) (beside : Option Pairs) : Option (String × ElementId × List ElementId) :=
   let all := subjects program
   let walks : Thunk (List (List Visit × Closure)) := .mk fun _ => inputClosures reading program
   all.findSome? fun writer =>
     let id := writer.header.id
     let inside := runsInside reading program writer
-    let early := ((writer :: inside).map (earlyWrites reading program)).foldl NameSet.union
-      (if repeats writer then (subjectData program id).writes else {})
+    let within := (inside.map (earlyWrites reading program)).foldl NameSet.union {}
+    let whole := if repeats writer then (subjectData program id).writes else earlyWrites reading program writer
+    let byJob := ((writer.envelope?).bind (·.multiInstance)).any (·.asyncAfter)
     let sites := inside.map fun element => (element, (runData program element).writes)
     (all.find? fun reader =>
+      let inInstance := liesIn program reader id
+      let early := if inInstance && !byJob then within else within.union whole
       let reads := (subjectData program reader.header.id).reads
       let written := (sites.filter fun (_, writes) => reads.meets writes).map (·.1)
-      (reads.meets early || !written.isEmpty) && mayMeet reading program writer reader && openBeside program beside writer reader &&
+      let outside (ended : Element) : Bool := inInstance || ended.header.id == id || !liesWithin program ended writer
+      (reads.meets early || !written.isEmpty) &&
+        (if inInstance then multiInstanceScope writer && reading.runsAtOnce writer && together reading program reader reader
+          else mayMeet reading program writer reader && openBeside program beside writer reader) &&
         (reads.meets early || written.any (!endsWith reading program writer ·) || walks.get.any fun (begun, closure) =>
           !closure.checked || (closure.completed.contains reader.header.id &&
-            resumes program writer (written.map (·.header.id)) begun closure))).map
+            resumes program outside (written.map (·.header.id)) begun closure))).map
       fun reader => ("compensation.dependency.whileOpen", id, [reader.header.id])
 
 /-- Whether `reader` reads a name `writer` may write, §13.5.5's data dependency. -/
@@ -322,14 +329,16 @@ performed before compensation of A if that particular Event occurred." Compensat
 path (`flowReaches`) leads from a boundary of A to B, but B's record shows only that B completed, so it shows the Event
 occurred only when every path into B starts at a boundary of A. A path's origin is the element or boundary Event it
 starts at, one that `transits` does not pass; a B whose origins include a boundary of A and anything else is refused, since its
-record cannot show which arrival it stems from. Either may be compensable or a `group`, which leaves a record too. -/
+record cannot show which arrival it stems from. Either may be compensable or a `group`, which leaves a record too. So is
+a B that a boundary of an A leads to which may run again (`beginsOnce`): the Event occurred in one round of A, and B's record does not
+show in which. -/
 def boundaryDependency (program : Program) (header : Header) : Option String :=
   let origins := (program.elements.flatMap fun element =>
       element.header.id :: ((element.envelope?.map fun envelope => envelope.boundaries.map (·.id)).getD [])).filter
     fun id => !transits program id && flowReaches program [id] header.id
   let hosts := origins.map fun origin => (program.boundary? origin).map (·.1.header.id)
   let records (id : ElementId) : Bool := (program.element? id).any fun element => compensable element || group program element
-  if hosts.any (fun host => host.any records && hosts.any (· != host)) && records header.id then
+  if hosts.any (fun host => host.any fun id => records id && (!beginsOnce program id || hosts.any (· != host))) && records header.id then
     some "compensation.dependency.boundary"
   else none
 

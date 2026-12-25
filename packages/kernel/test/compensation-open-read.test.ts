@@ -9,7 +9,7 @@ import { test } from "node:test";
 
 import { admitLocated, decodeProgram } from "./lean-paired.ts";
 import {
-  activity, boundary, callWork, catchEvent, compensationTrigger, end, eventEnvelope, eventSubProcess, externalWork, gateway, hears, literalValue, loop, mapping, message, scope, start,
+  activity, boundary, callWork, catchEvent, compensationTrigger, conditionOn, end, eventEnvelope, eventSubProcess, externalWork, gateway, hears, literalValue, loop, mapping, message, scope, start,
   text as literal, throwing, throws, userWork, variable, writer,
 } from "./admission-refusal-support.ts";
 import type { Json } from "./admission-refusal-support.ts";
@@ -102,6 +102,16 @@ const ways: readonly Way[] = [
     steps: [{ ...received("N", []), payload: text("made") }, complete("W"), jobFires("N")], refused: true },
   { name: "a job of the boundary Event that catches the value, which no flow leaves", options: { eventOutflow: "endsPath" }, schedules: depthFirst, inside: [activity("T", userWork(), { boundaries: [boundary("N", onM, { interrupting: true, outgoing: [], envelope: eventEnvelope({ asyncAfter: true }) }, [mapping("x", variable("payload"))])] }, "A")], flows: "As>T T>Ax",
     steps: [{ ...received("N", []), payload: text("made") }, complete("W"), jobFires("N")], refused: true },
+  ...([["with a job, which no flow leaves", true], ["which no flow leaves", false]] as const).flatMap(([kind, job]): Way[] => {
+    const attached = { boundaries: [boundary("N", onM, { interrupting: false, outgoing: [], envelope: eventEnvelope({ asyncAfter: job }) })] };
+    const after = { extra: written, options: { eventOutflow: "endsPath" }, schedules: depthFirst, refused: job };
+    const steps = [received("N", []), complete("T"), complete("W"), ...(job ? [jobFires("N")] : [])];
+    return [
+      { name: `a non-interrupting boundary Event ${kind}, of a step before the one that writes`, inside: [activity("T", userWork(), attached, "A"), ...writing("A")], flows: "As>T T>R R>Ax", steps, ...after },
+      { name: `a non-interrupting boundary Event ${kind}, of a step before the Sub-Process that writes`, inside: [activity("T", userWork(), attached, "A"), ...inScope("M", writing("M"), "A")],
+        flows: "As>T T>M M>Ax Ms>R R>Mx", steps, ...after },
+    ];
+  }),
   { name: "an interrupting boundary Event that catches the value", inside: [activity("T", userWork(), { boundaries: [boundary("N", onM, { interrupting: true, outgoing: ["N_Ax"] }, [mapping("x", variable("payload"))])] }, "A")], flows: "As>T T>Ax N>Ax",
     steps: [{ ...received("N", []), payload: text("made") }, complete("W")], refused: false },
   { name: "a wait after the write", inside: [...writing("A"), user("T", "A")], flows: "As>R R>T T>Ax", extra: written, steps: [complete("W"), complete("T")], refused: true },
@@ -193,16 +203,30 @@ for (const { name, writer: writes, reader, last, steps, refused, handlers } of g
   });
 }
 
-// The second instance reads what the first wrote and completes before it. §13.5.5 orders no two instances of a parallel Sub-Process ("can
-// be compensated in parallel"), so the kernel's order, the last completed first (CIB-INT-0040), stands.
-test("admitted: a parallel instance that reads what another, still open, wrote", () => {
-  const model = modelOf([start("S"), ...inScope("U", [activity("K", userWork(), { ...compensable("K"), outputs: [mapping("saved", variable("x"))] }, "U"), user("Kh", "U", marked),
-    activity("R", userWork(), { ...compensable("R"), outputs: [mapping("x", literalValue(text("made")))] }, "U"), user("Rh", "U", marked), user("T", "U")], null, instances()),
-  user("V"), throwing("Q", compensateAll), end("E")], along("S>U U>V V>Q Q>E Us>K K>R R>T T>Ux"), ["items", "saved", "x"]);
-  const decoded = decodeProgram({ ...model, options: { ...(model.options as Json), branchSchedule: "declarationDepthFirst", implicitCompensation: "everySubProcess" } });
-  assert.ok(decoded.ok, decoded.ok ? "" : decoded.refusal);
-  assert.equal(admitLocated(decoded.value), null);
-});
+// Two instances of `U` run beside each other: the one for "one" does `R`, which writes `x`, and the other `B`, which may read it. §13.5.5 lets
+// the instances compensate in parallel, but `B` depends on `R` as any two Activities may. The instances' records keep the order they completed in.
+type Instance = Readonly<{ name: string; last?: true; reads?: false; mode?: string; steps: Json[]; refused: boolean; handlers: string[] }>;
+const besides: readonly Instance[] = [
+  { name: "a parallel instance that reads what another, still open, wrote", last: true, steps: [complete("R"), complete("P"), complete("T")], refused: true, handlers: ["Rh"] },
+  { name: "a parallel instance that reads what another wrote as it completed", steps: [complete("R"), complete("P")], refused: false, handlers: ["Bh"] },
+  { name: "a parallel instance whose records read nothing", last: true, reads: false, steps: [complete("R"), complete("P"), complete("T")], refused: false, handlers: ["Rh"] },
+  { name: "a sequential instance that reads what the one before wrote", last: true, mode: "sequential", steps: [complete("R"), complete("T"), complete("P")], refused: false, handlers: ["Bh"] },
+];
+for (const { name, last, reads, mode, steps, refused, handlers } of besides) {
+  test(`${refused ? "refused, since the writer's handler begins too early" : "admitted"}: ${name}`, () => {
+    const model = modelOf([start("S"), ...inScope("U", [gateway("G", { exclusive: { candidates: ["G_R"], default: "G_P" } }, {}, "U"),
+      activity("R", userWork(), { ...compensable("R"), outputs: [mapping("x", literalValue(text("made")))] }, "U"), user("Rh", "U", marked), ...(last ? [user("T", "U")] : []), user("P", "U"),
+      ...inScope("B", [], "U", { ...compensable("B"), ...(reads === false ? {} : { outputs: [mapping("saved", variable("x"))] }) }), user("Bh", "U", marked)], null, instances(mode)),
+    user("V"), throwing("Q", compensateAll), end("E")],
+    along(`S>U U>V V>Q Q>E Us>G G>R G>P ${last ? "R>T T>Ux" : "R>Ux"} P>B Bs>Bx B>Ux`), ["items", "item", "saved", "x"]);
+    const choosing = conditionOn(model, "G_R", { simpleBoolean: { body: { stringEquals: { name: "item", value: "one" } } } });
+    const json: Json = { ...choosing, options: { ...(choosing.options as Json), branchSchedule: "declarationDepthFirst", implicitCompensation: "everySubProcess" } };
+    const decoded = decodeProgram(json);
+    assert.ok(decoded.ok, decoded.ok ? "" : decoded.refusal);
+    assert.deepEqual(admitLocated(decoded.value), refused ? { code: "compensation.dependency.whileOpen", element: "U", related: ["B"], property: null } : null);
+    assert.deepEqual(waiting(driveFrom(json, initial, ...steps, complete("V"))), handlers);
+  });
+}
 
 test("refused, everySubProcess: a throw in an Event Sub-Process meets its own level's records and those of the level around it", () => {
   const program = modelOf([start("S"), ...inScope("P", [user("Pt", "P"),

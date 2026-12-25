@@ -63,7 +63,7 @@ import {
 import {
   carriesVariables, meets, noNames, programInterior, reportsFailures, runData, runNamed, subjectData, union, type NameSet,
 } from "../../il/footprint.js";
-import { flowReaches, structurallyBefore, transits } from "../../il/paths.js";
+import { beginsOnce, flowReaches, structurallyBefore, transits } from "../../il/paths.js";
 import {
   ancestors,
   awaitsStimulus,
@@ -322,7 +322,9 @@ function endsWith(reading: Reading, program: Program, writer: Element, site: Ele
  * 2. has the writer complete in its closure (`endsWith`), and
  * 3. has no closure that makes it end a wait outside the writer, beyond the input's own (`resumes`), and complete the reader.
  *
- * Two instances of one parallel Sub-Process are no such pair: §13.5.5 lets them compensate in parallel, whatever they read.
+ * Two instances of one parallel Sub-Process have no order as such, which §13.5.5 lets compensate in parallel. But a subject inside
+ * one may read what an Activity in another wrote, a pair as any other. The instance is the writer then: its record goes with
+ * all inside it, and a wait of the other instance is outside it, though of the same element.
  */
 function openRead(reading: Reading, program: Program, beside: Beside): Unordered | null {
   const all = subjects(program);
@@ -331,30 +333,36 @@ function openRead(reading: Reading, program: Program, beside: Beside): Unordered
   for (const writer of all) {
     const { id } = elementHeader(writer);
     const inside = runsInside(reading, program, writer);
-    const early = [writer, ...inside].map((element) => earlyWrites(reading, program, element))
-      .reduce(union, repeats(writer) ? subjectData(program, id).writes : noNames);
+    const within = inside.map((element) => earlyWrites(reading, program, element)).reduce(union, noNames);
+    const whole = repeats(writer) ? subjectData(program, id).writes : earlyWrites(reading, program, writer);
+    const byJob = elementEnvelope(writer)?.multiInstance?.asyncAfter ?? false;
     const sites = inside.map((element) => [element, runData(program, element).writes] as const);
     const reader = all.find((other) => {
+      const instance = liesIn(program, other, id);
+      const early = instance && !byJob ? within : union(within, whole);
       const { reads } = subjectData(program, elementHeader(other).id);
       const written = sites.filter(([, writes]) => meets(reads, writes)).map(([element]) => element);
-      if ((!meets(reads, early) && written.length === 0) || !mayMeet(reading, program, writer, other) || !openBeside(program, beside, writer, other)) return false;
+      if (!meets(reads, early) && written.length === 0) return false;
+      if (instance ? !multiInstanceScope(writer) || !reading.runsAtOnce(writer) || !together(reading, program, other, other)
+        : !mayMeet(reading, program, writer, other) || !openBeside(program, beside, writer, other)) return false;
+      const outside = (ended: Element): boolean => instance || ended === writer || !liesWithin(program, ended, writer);
       return meets(reads, early) || written.some((site) => !endsWith(reading, program, writer, site)) ||
-        walks().some(([begun, closure]) => !closure.checked || (closure.completed.includes(elementHeader(other).id) && resumes(program, writer, written, begun, closure)));
+        walks().some(([begun, closure]) => !closure.checked || (closure.completed.includes(elementHeader(other).id) && resumes(program, outside, written, begun, closure)));
     });
     if (reader !== undefined) return ["compensation.dependency.whileOpen", id, [elementHeader(reader).id]];
   }
   return null;
 }
 
-/** Whether `closure`, which `begun` begins, runs one of `sites` and also ends a wait outside `subject`, beyond the input's own. */
-function resumes(program: Program, subject: Element, sites: readonly Element[], begun: readonly Visit[], closure: Closure): boolean {
+/** Whether `closure`, which `begun` begins, runs one of `sites` and also ends a wait that `outside` accepts, beyond the input's own. */
+function resumes(program: Program, outside: (ended: Element) => boolean, sites: readonly Element[], begun: readonly Visit[], closure: Closure): boolean {
   const own = begun.map(visitKey);
   const waited = closure.taken.flatMap(([visit]) => {
     const at = waitOf(program, visit);
     return at === null ? [] : [[visitKey(visit), at] as const];
   });
   return sites.some((site) => closure.completed.includes(elementHeader(site).id) || waited.some(([, at]) => at === site)) &&
-    waited.some(([key, at]) => (at === subject || !liesWithin(program, at, subject)) && !own.includes(key));
+    waited.some(([key, at]) => outside(at) && !own.includes(key));
 }
 
 /** Whether `reader` reads a name `writer` may write, §13.5.5's data dependency. */
@@ -457,7 +465,8 @@ export function unorderedRecords(read: Reading, program: Program): Unordered | n
  * Event occurred only when every path into B starts at a boundary of A. A path's origin is the element or boundary
  * Event it starts at, one that `transits` does not pass; a B whose origins include a boundary of A and anything else is
  * refused, since its record cannot show which arrival it stems from. Either may be compensable or a `group`, which leaves a
- * record too.
+ * record too. So is a B that a boundary of an A leads to which may run again (`beginsOnce`): the Event occurred in one round of A, and
+ * B's record does not show in which.
  */
 export function boundaryDependency(program: Program, header: Header): string | null {
   const origins = program.elements
@@ -471,7 +480,7 @@ export function boundaryDependency(program: Program, header: Header): string | n
     const element = programElement(program, id);
     return element !== null && (compensable(element) || group(program, element));
   };
-  return hosts.some((host) => host !== null && records(host) && hosts.some((other) => other !== host)) && records(header.id)
+  return hosts.some((host) => host !== null && records(host) && (!beginsOnce(program, host) || hosts.some((other) => other !== host))) && records(header.id)
     ? "compensation.dependency.boundary"
     : null;
 }
