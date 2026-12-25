@@ -162,8 +162,8 @@ const ways: readonly Way[] = [
       complete("W"), complete("I")], refused: true, schedules: depthFirst, options: { evaluator: "juel", undeclaredWrite: "atInstanceRoot" } },
   { name: "a wait after the write, beside a reader whose Message's key is the value", inside: [...writing("A"), user("T", "A")], flows: "As>R R>T T>Ax", extra: written, reader: { inside: [catchEvent("C", keyed, [], "B")], flows: "Bs>C C>Bx" },
     steps: [complete("W"), matched("OrderKey", { kind: "operationMessage", messageId: "K", interfaceId: "I", interfaceOperationId: "O" }), complete("T")], refused: true },
-  { name: "a wait after the write, beside a reader whose Message's caller names the value", inside: [...writing("A"), user("T", "A")], flows: "As>R R>T T>Ax", extra: written, reader: { inside: [catchEvent("C", ending, [], "B")], flows: "Bs>C C>Bx" },
-    steps: [complete("W"), matched("x", { kind: "directMessage", messageId: "K" }), complete("T")], refused: true, schedules: depthFirst, options: { messageCorrelation: "apiCriteria" } },
+  { name: "a wait after the write, beside an Activity whose Message a caller matches by the value", inside: [...writing("A"), user("T", "A")], flows: "As>R R>T T>Ax", extra: written, reader: { inside: [catchEvent("C", ending, [], "B")], flows: "Bs>C C>Bx" },
+    steps: [complete("W"), matched("x", { kind: "directMessage", messageId: "K" }), complete("T")], refused: false, unread: true, schedules: depthFirst, options: { messageCorrelation: "apiCriteria" } },
   { name: "nothing after the write", inside: writing("A"), flows: "As>R R>Ax", extra: written, steps: [complete("W")], refused: false },
   { name: "nothing after the User Task that submits the value", inside: [user("T", "A")], flows: "As>T T>Ax", steps: [submits("T"), complete("W")], refused: false, ...submitting },
 ];

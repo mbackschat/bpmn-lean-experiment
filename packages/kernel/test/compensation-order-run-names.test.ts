@@ -90,19 +90,18 @@ for (const { name, inside, around = [], flows = "", steps, options = {}, ordered
   });
 }
 
-// `B` reads what `A` wrote only as its Message is delivered: through the key the model binds, or through the criteria the caller names, which
-// no element shows.
+// `B` reads what `A` wrote only as its Message is delivered, through the key the model binds. What a caller names to select the recipient is no
+// data dependency of `B` (§13.5.5): no part of the model refers to it, and `B` is given none of it.
 type Reader = Readonly<{ name: string; inside: Json[]; flows?: string; steps: Json[]; api?: true; ordered?: false }>;
 const byName: Json = { kind: "processVariable", name: "x" };
 const direct = message({ messageRef: "K", name: text("K") });
 const readers: readonly Reader[] = [
   { name: "a Message catch's modeled key", inside: [catchEvent("T", keyed("x"), [], "B")], steps: [matched("T", byKey)] },
   { name: "a Message catch's modeled key, bound to another name", inside: [catchEvent("T", keyed("y"), [], "B")], steps: [matched("T", byKey)], ordered: false },
-  { name: "the criteria of a Message catch's delivery", inside: [catchEvent("T", direct, [], "B")], steps: [matched("T", byName, true)], api: true },
-  { name: "the criteria of a Receive Task's delivery", inside: [activity("T", receiveWork({ messageRef: "K", name: text("K") }), {}, "B")], steps: [matched("T", byName, true)], api: true },
+  { name: "the criteria of a Message catch's delivery", inside: [catchEvent("T", direct, [], "B")], steps: [matched("T", byName, true)], api: true, ordered: false },
+  { name: "the criteria of a Receive Task's delivery", inside: [activity("T", receiveWork({ messageRef: "K", name: text("K") }), {}, "B")], steps: [matched("T", byName, true)], api: true, ordered: false },
   { name: "the criteria of a Message boundary Event's delivery", inside: [activity("T", userWork(), { boundaries: [boundary("N", direct, { interrupting: true, outgoing: ["N_Bx"] })] }, "B")],
-    flows: "N>Bx", steps: [matched("N", byName, true)], api: true },
-  { name: "a User Task under caller-named criteria, which no Message reaches", inside: [user("T", "B")], steps: [complete("T")], api: true, ordered: false },
+    flows: "N>Bx", steps: [matched("N", byName, true)], api: true, ordered: false },
 ];
 for (const { name, inside, flows = "", steps, api = false, ordered = true } of readers) {
   test(`${ordered ? "the reader's handler first" : "both handlers at once"}: ${name}`, () => {
@@ -121,7 +120,7 @@ for (const { name, inside, flows = "", steps, api = false, ordered = true } of r
 // Event (§13.5.5). The data ask for the reverse only where `A` may have read after `B` wrote; then no order serves both, and the run
 // refuses the trigger (`compensation-dependency-cycle`, CIB-INT-0047) and never takes one of the two orders for right. Admission refuses an
 // `A` that may begin again itself, since `B`'s record does not show which of its rounds the Event occurred in.
-type Host = Readonly<{ name: string; env: Json; waits?: readonly [Json, Json]; interrupting?: true; again?: true; rounds?: true; between?: "Activity" | "Link"; cycle: boolean }>;
+type Host = Readonly<{ name: string; env: Json; waits?: readonly [Json, Json]; options?: Json; interrupting?: true; again?: true; rounds?: true; between?: "Activity" | "Link"; cycle: boolean }>;
 const entered: Json = { inputs: [mapping("own", variable("x"))] };
 const hosts: readonly Host[] = [
   { name: "reads the value only as it begins", env: entered, cycle: false },
@@ -129,13 +128,14 @@ const hosts: readonly Host[] = [
   { name: "reads the value only as it begins, with a Link on the way", env: entered, between: "Link", cycle: false },
   { name: "reads the value as it completes too", env: { ...entered, outputs: [mapping("saved", variable("x"))] }, cycle: true },
   { name: "reads the value as it begins and in the key its Message is matched with", env: entered, waits: [catchEvent("T", keyed("x"), [], "A"), matched("T", byKey)], cycle: true },
+  { name: "waits for a Message a caller matches by the value", env: {}, waits: [catchEvent("T", direct, [], "A"), matched("T", byName, true)], options: { messageCorrelation: "apiCriteria" }, cycle: false },
   { name: "reads the value only as it begins, and begins again after the write", env: entered, again: true, cycle: true },
   { name: "reads the value as each of its instances begins", env: { ...entered, multiInstance: loop({ mode: "sequential", count: { cardinality: { count: { literal: { value: { kind: "integer", value: 2 } } } } }, inputDataItem: null, outputDataItem: null }) }, rounds: true, cycle: true },
   { name: "would read the value as it completes, had the Event not ended it", env: { outputs: [mapping("saved", variable("x"))] }, interrupting: true, cycle: false },
 ];
 const ambiguous = { code: "compensation.dependency.boundary", element: "B", related: [], property: null };
 const cycle = { tag: "unsupported", code: "compensation-dependency-cycle" };
-for (const { name, env, waits = [user("T", "A"), complete("T")], interrupting = false, again = false, rounds = false, between = null, cycle: contradicts } of hosts) {
+for (const { name, env, waits = [user("T", "A"), complete("T")], options = {}, interrupting = false, again = false, rounds = false, between = null, cycle: contradicts } of hosts) {
   test(`${contradicts ? "no order serves the Event and the data" : "the led Activity's handler first"}: an Activity whose boundary Event leads to a writer ${name}`, () => {
     const attached = [boundary("Ab", compensationTrigger, { interrupting: false }), boundary("N", hears("Go"), { interrupting, outgoing: [between === null ? "N_B" : "N_D"] })];
     const model = modelOf([start("S"), gateway("F", "parallel"), ...inScope("A", [waits[0]], { boundaries: attached, ...env }), user("G"), throwing("Gt", throws("Go")), end("Gx"),
@@ -143,7 +143,7 @@ for (const { name, env, waits = [user("T", "A"), complete("T")], interrupting = 
       ...(again ? [gateway("X", { exclusive: { candidates: ["X_A"], default: "X_W" } })] : [])],
     [...along(`S>F F>A F>G G>Gt Gt>Gx F>V As>T T>Ax ${between === "Activity" ? "N>D D>B Ds>Dx" : between === "Link" ? "N>D Dc>B" : "N>B"} Bs>C C>Bx B>Be ${again ? "A>X X>W" : "A>W"} W>We V>Q Q>E`),
       ...(again ? [{ id: "X_A", source: "X", target: "A", condition: { simpleBoolean: { body: { stringEquals: { name: "x", value: "sent" } } } }, immediate: true, listeners: [] }] : [])], ["own", "saved", "x"]);
-    const json: Json = { ...model, options: { ...(model.options as Json), branchSchedule: "declarationDepthFirst", ...installing, ...(again ? { evaluator: "simpleBoolean" } : {}), ...(rounds ? { multiInstanceBinding: "loopReferences", multiInstanceCounters: "cibLocals", multiInstanceInputFailure: "rollback", multiInstanceCount: "javaInt" } : {}) } };
+    const json: Json = { ...model, options: { ...(model.options as Json), branchSchedule: "declarationDepthFirst", ...installing, ...(again ? { evaluator: "simpleBoolean" } : {}), ...(rounds ? { multiInstanceBinding: "loopReferences", multiInstanceCounters: "cibLocals", multiInstanceInputFailure: "rollback", multiInstanceCount: "javaInt" } : {}), ...options } };
     const decoded = decodeProgram(json);
     assert.ok(decoded.ok, decoded.ok ? "" : decoded.refusal);
     assert.deepEqual(admitLocated(decoded.value), again ? ambiguous : null);

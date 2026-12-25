@@ -140,17 +140,11 @@ def heldReads (element : Element) : NameSet :=
     ((view.condition.map (·.condition)).toList ++ ((view.message.map (·.correlation)).getD []).map (·.value)).foldl
       (fun reads expression => reads.union (expressionReads expression)) (found.union (armingReads subscription.trigger))) {}
 
-/-- What the criteria read that a caller matches a Message with as it delivers it to `element` or a boundary of it: under
-`MessageCorrelation.apiCriteria` every name, as the caller chooses them (`Feature.Correlation.criteriaHold`). -/
-def criteriaReads (program : Program) (element : Element) : NameSet :=
-  let receives := (element.activity?.any (·.2.work.receive?.isSome)) ||
-    (carriedSubscriptions element).any fun subscription => (triggerView subscription.trigger).message.isSome
-  { all := receives && program.options.messageCorrelation == .apiCriteria }
-
 /-- What `element` evaluates between its begin and its leaving, when an input reaches it: through its subscriptions
-(`heldReads`), to match a delivery (`criteriaReads`) and on a report (`reportReads`). -/
-def servedReads (program : Program) (element : Element) : NameSet :=
-  (heldReads element).union ((criteriaReads program element).union (reportReads element))
+(`heldReads`) and on a report (`reportReads`). What a caller names to select a Message's recipient is none of it: it is the
+command's condition, which no part of the model states and `element` is not given (COMPENSATION-SEMANTICS-SPEC I1 (c)). -/
+def servedReads (element : Element) : NameSet :=
+  (heldReads element).union (reportReads element)
 
 /-- What `element` itself reads and writes over its whole run, over-approximated: the IL's one account of its run
 (`footprint`, with its work's own reads, `workReads`), what it evaluates when an input reaches it (`servedReads`), what it writes
@@ -165,7 +159,7 @@ def runData (program : Program) (element : Element) : Footprint :=
   let item := ((element.envelope?.bind (·.multiInstance)).bind (·.outputDataItem)).toList
   let chosen := runNamed program element || attached.any (carriesVariables program)
   let caught : Footprint :=
-    { reads := servedReads program element, writes := (writes element).union { names := boundaries ++ item, all := chosen } }
+    { reads := servedReads element, writes := (writes element).union { names := boundaries ++ item, all := chosen } }
   let work : Footprint := match element.activity? with
     | some (_, payload) =>
       let abstract := !(payload.work.isUser || payload.work.isService || payload.work.call?.isSome ||
@@ -195,7 +189,7 @@ def laterReads (program : Program) (subject : ElementId) : NameSet :=
     if loops || released.all || !released.names.isEmpty ||
         ((runData program element).reads.all && !(beginReads program element).all) then all
     else (program.interior element).foldl (fun found inner => found.union (runData program inner).reads)
-      ((leavingReads program element).union (servedReads program element))
+      ((leavingReads program element).union (servedReads element))
 
 /-- A mechanism of the kernel that queues more than one unit of work in one closure, in an order no input states (P1's
 census of the queuing sites). Admission's order checks under `BranchSchedule.orderInvariant` and

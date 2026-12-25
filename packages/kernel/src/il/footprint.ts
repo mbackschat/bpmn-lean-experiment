@@ -13,7 +13,6 @@ import {
   DeliveryVariables,
   SignalPayload,
   LocalValues,
-  MessageCorrelation,
   SubmissionRule,
   TechnicalFailure,
   assertNever,
@@ -241,22 +240,11 @@ export const heldReads = (element: Element): NameSet =>
   }, noNames);
 
 /**
- * What the criteria read that a caller matches a Message with as it delivers it to `element` or a boundary of it: under
- * `MessageCorrelation.ApiCriteria` every name, as the caller chooses them (`feature/correlation.ts` `criteriaHold`).
+ * What `element` evaluates between its begin and its leaving, when an input reaches it: through its subscriptions (`heldReads`)
+ * and on a report (`reportReads`). What a caller names to select a Message's recipient is none of it: it is the command's condition, which
+ * no part of the model states and `element` is not given (COMPENSATION-SEMANTICS-SPEC I1 (c)).
  */
-function criteriaReads(program: Program, element: Element): NameSet {
-  const work = elementActivity(element)?.[1].work;
-  const receives = (work !== undefined && workReceive(work) !== null) ||
-    carriedSubscriptions(element).some((subscription) => triggerView(subscription.trigger).message !== null);
-  return { names: [], all: receives && program.options.messageCorrelation === MessageCorrelation.ApiCriteria };
-}
-
-/**
- * What `element` evaluates between its begin and its leaving, when an input reaches it: through its subscriptions (`heldReads`), to
- * match a delivery (`criteriaReads`) and on a report (`reportReads`).
- */
-const servedReads = (program: Program, element: Element): NameSet =>
-  union(heldReads(element), union(criteriaReads(program, element), reportReads(element)));
+const servedReads = (element: Element): NameSet => union(heldReads(element), reportReads(element));
 
 /**
  * What `element` itself reads and writes over its whole run, over-approximated: the IL's one account of its run
@@ -271,7 +259,7 @@ export function runData(program: Program, element: Element): Footprint {
   const boundaries = attached.flatMap(catchWrites);
   const item = elementEnvelope(element)?.multiInstance?.outputDataItem ?? null;
   const chosen = runNamed(program, element) || attached.some((subscription) => carriesVariables(program, subscription));
-  const caught: Footprint = { reads: servedReads(program, element), writes: union(writes(element), { names: [...boundaries, ...(item === null ? [] : [item])], all: chosen }) };
+  const caught: Footprint = { reads: servedReads(element), writes: union(writes(element), { names: [...boundaries, ...(item === null ? [] : [item])], all: chosen }) };
   const activity = elementActivity(element);
   let work: Footprint = { reads: noNames, writes: noNames };
   if (activity !== null) {
@@ -305,7 +293,7 @@ export function laterReads(program: Program, subject: ElementId): NameSet {
   if (element === null || envelope === null || envelope.multiInstance !== null || envelope.standardLoop !== null || released.all || released.names.length > 0 ||
     (runData(program, element).reads.all && !beginReads(program, element).all)) return subjectData(program, subject).reads;
   return programInterior(program, element).reduce((found, inner) => union(found, runData(program, inner).reads),
-    union(leavingReads(program, element), servedReads(program, element)));
+    union(leavingReads(program, element), servedReads(element)));
 }
 
 /**
