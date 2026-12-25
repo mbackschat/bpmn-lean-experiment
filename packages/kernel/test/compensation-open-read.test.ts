@@ -181,7 +181,7 @@ const initial: Json[] = [{ name: "items", value: { kind: "list", value: [text("o
 
 for (const way of ways) {
   for (const schedule of way.schedules ?? ["declarationDepthFirst", "orderInvariant"]) {
-    test(`${way.refused ? "refused, since the writer's handler begins too early" : "admitted, the reader's handler first"}: ${way.name}, ${schedule}`, () => {
+    test(`${way.refused ? "refused, since the writer's handler begins too early" : way.unread ? "admitted, no order between the handlers" : "admitted, the reader's handler first"}: ${way.name}, ${schedule}`, () => {
       const model = program(way, schedule);
       const decoded = decodeProgram(model);
       assert.ok(decoded.ok, decoded.ok ? "" : decoded.refusal);
