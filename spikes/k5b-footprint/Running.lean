@@ -436,6 +436,8 @@ structure Reached (M : TreeMap UnitKey Token compare) (Q : TreeMap UnitKey Signa
   stands : ∀ x ∈ X, ∃ entry, s.scopeMap[x]? = some entry
   records : ∀ (id : OccurrenceId) (o : Occurrence), s.occurrenceMap[id]? = some o → o.scope = State.root
   items : ∀ (k : ItemKey) (item : OpenItem), s.openItems[k]? ≠ some item
+  durable : s.transients = [] ∧ s.status = .running
+  slots : s.slots = first.slots
   past : ∀ w : UnitKey, s.transitions[w]? ≠ none → w ∈ ran
 
 variable {M : TreeMap UnitKey Token compare} {Q : TreeMap UnitKey Signal compare} {X : List ScopeOccurrenceId} {ran : List UnitKey} {s : State} {v : UnitKey}
@@ -463,6 +465,8 @@ theorem Reached.after {t : State} (at_s : Reached M Q X ran s) {tokens : List To
   stands := by rw [passed.scopes]; exact at_s.stands
   records := by rw [passed.records]; exact at_s.records
   items := by rw [passed.items]; exact at_s.items
+  durable := ⟨passed.durable.1.trans at_s.durable.1, passed.durable.2.trans at_s.durable.2⟩
+  slots := passed.slots.trans at_s.slots
   past := past_after at_s passed.ran
 
 /-- **An element a token reaches.** -/
@@ -505,7 +509,7 @@ open K5bInner in
 /-- The scope occurrence a Sub-Process is entered as is no frame. -/
 theorem nest_frame {ctx : Ctx} {t : State} (wired : Wired ctx) {R : ElementId → Prop} {sub start : ElementId} {header : Header} {payload : ScopePayload} {type_ : String} (nesting : Nesting ctx R sub header payload start type_) {flow : FlowId} {scope : ScopeOccurrenceId} {source : Option FlowSource}
     (target : ctx.program.target? flow = some sub) (unseeded : v ≠ .ofRoot .seed) (start_ : K5bArrived.ArriveStart ctx v flow scope source s) (ran : tokenUnit Registry.hooks ctx v (.flow flow scope source) s = .ok t) :
-    ∃ entry : ScopeOccurrence, t.scopeMap[(scope.child sub (.fresh v 2) : ScopeOccurrenceId)]? = some entry ∧ entry.frame = false ∧ entry.id = scope.child sub (.fresh v 2) := by
+    ∃ entry : ScopeOccurrence, t.scopeMap[(scope.child sub (.fresh v 2) : ScopeOccurrenceId)]? = some entry ∧ entry.frame = false ∧ entry.id = scope.child sub (.fresh v 2) ∧ (t.transients = s.transients ∧ t.status = s.status) := by
   obtain ⟨_, same⟩ := nest_stages wired nesting.plain nesting.typed target nesting.unmarked unseeded s start_
   have whole_ : lift (tokenUnit Registry.hooks ctx v (.flow flow scope source)) s = .ok (t, ()) := lift_ok.mpr ran
   rw [same] at whole_
@@ -551,12 +555,12 @@ theorem entry_parent {scope : ScopeOccurrenceId} {sub : ElementId} {issue : Issu
 theorem nest_grown {ctx : Ctx} {t : State} (wired : Wired ctx) {R : ElementId → Prop} {sub start : ElementId} {header : Header} {payload : ScopePayload} {type_ : String} (nesting : Nesting ctx R sub header payload start type_) {flow : FlowId} {scope : ScopeOccurrenceId} {source : Option FlowSource}
     (target : ctx.program.target? flow = some sub) (unseeded : v ≠ .ofRoot .seed) (start_ : K5bArrived.ArriveStart ctx v flow scope source s) (ran : tokenUnit Registry.hooks ctx v (.flow flow scope source) s = .ok t) :
     t.openItems = s.openItems ∧ t.queuedTokens = s.queuedTokens.erase v ∧ t.queuedSignals = s.queuedSignals.insert (v.signalUnit 0) (K5bInner.inward sub start v scope) ∧ (∃ host : Occurrence, host.scope = scope ∧ t.occurrenceMap = s.occurrenceMap.insert host.id host) ∧
-      ∃ entry : ScopeOccurrence, t.scopeMap = s.scopeMap.insert (scope.child sub (.fresh v 2)) entry ∧ entry.frame = false ∧ entry.parent = some scope := by
-  obtain ⟨-, items, tokens, signals, records, _, ⟨entry, _, -, -, -, scopes⟩, _⟩ := K5bInner.nest_leaves wired nesting.plain nesting.typed target nesting.unmarked unseeded start_ ran
-  obtain ⟨entry', stands, unframed, id_⟩ := nest_frame wired nesting target unseeded start_ ran
+      ∃ entry : ScopeOccurrence, t.scopeMap = s.scopeMap.insert (scope.child sub (.fresh v 2)) entry ∧ entry.frame = false ∧ entry.parent = some scope ∧ (t.transients = s.transients ∧ t.status = s.status) ∧ t.slots = s.slots := by
+  obtain ⟨slots, items, tokens, signals, records, _, ⟨entry, _, -, -, -, scopes⟩, _⟩ := K5bInner.nest_leaves wired nesting.plain nesting.typed target nesting.unmarked unseeded start_ ran
+  obtain ⟨entry', stands, unframed, id_, durable⟩ := nest_frame wired nesting target unseeded start_ ran
   rw [scopes, Std.ExtTreeMap.getElem?_insert_self] at stands
   cases stands
-  exact ⟨items, tokens, signals, ⟨_, rfl, records⟩, _, scopes, unframed, entry_parent id_⟩
+  exact ⟨items, tokens, signals, ⟨_, rfl, records⟩, _, scopes, unframed, entry_parent id_, durable, slots⟩
 
 /-- **A Sub-Process is entered** from the process's level. -/
 theorem Reached.nests {p : UnitKey} {i : Nat} (at_s : Reached M Q X ran s) {flow : FlowId} {source : Option FlowSource} {sub start : ElementId} {header : Header} {payload : ScopePayload} {type_ : String}
@@ -567,9 +571,9 @@ theorem Reached.nests {p : UnitKey} {i : Nat} (at_s : Reached M Q X ran s) {flow
   have target_ : at_.program.target? flow = some sub := by rw [named]; exact target
   have start_ : K5bArrived.ArriveStart at_ (p.tokenUnit i) flow State.root source s := ⟨⟨flat.rest, queued, at_s.unran new⟩, flat.whole.bound, flat.runless⟩
   obtain ⟨t, done⟩ := nest_runs wired nesting target_ (unseeded_token p i) start_
-  obtain ⟨items, tokens, signals, ⟨host, lies, records⟩, entry, scopes, unframed, parent⟩ := nest_grown wired nesting target_ (unseeded_token p i) start_ done
+  obtain ⟨items, tokens, signals, ⟨host, lies, records⟩, entry, scopes, unframed, parent, durable, slots⟩ := nest_grown wired nesting target_ (unseeded_token p i) start_ done
   have grown := scopes_grown at_s scopes unframed parent
-  refine ⟨t, ⟨at_s.path.step (.nests queued target_ nesting done), by rw [tokens, at_s.tokens], by rw [signals, at_s.signals], grown.1, grown.2, fun id o there => ?_, by rw [items]; exact at_s.items,
+  refine ⟨t, ⟨at_s.path.step (.nests queued target_ nesting done), by rw [tokens, at_s.tokens], by rw [signals, at_s.signals], grown.1, grown.2, fun id o there => ?_, by rw [items]; exact at_s.items, ⟨durable.1.trans at_s.durable.1, durable.2.trans at_s.durable.2⟩, slots.trans at_s.slots,
     past_after at_s (nest_marks wired nesting target_ (unseeded_token p i) start_ done).2⟩⟩
   rw [records, Std.ExtTreeMap.getElem?_insert] at there
   split at there

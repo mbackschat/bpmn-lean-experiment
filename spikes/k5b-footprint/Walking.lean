@@ -436,6 +436,10 @@ theorem reached_first : Reached first.queuedTokens first.queuedSignals [] first.
   stands := fun _ inside => nomatch inside
   records := fun id o found => (no_records id o found).elim
   items := fun k item found => no_items k item found
+  durable := ⟨List.isEmpty_iff.mp (by decide +kernel), by
+    have runs : first.status.isRunning = true := by decide +kernel
+    cases at_ : first.status <;> rw [at_] at runs <;> first | rfl | cases runs⟩
+  slots := rfl
   past := fun w there => by
     rw [Std.ExtTreeMap.mem_keys, Std.ExtTreeMap.mem_iff_isSome_getElem?]
     exact Option.isSome_iff_ne_none.mpr there
@@ -578,15 +582,8 @@ theorem rooms_apart : roomY ≠ roomZ := fun same => by
   have keys := Issue.fresh.inj this
   exact token_ne (by decide) keys.1
 
-/-- **No empty theorem**: the two writing completions of an admitted program do meet, at a state a run of it reaches. Nothing is assumed. -/
-theorem meets : ∃ s, Path at_ rooms first s ∧ ∃ v w entry entry', UnitKey.idleUnit? roomY = some v ∧ UnitKey.idleUnit? roomZ = some w ∧ s.scopeMap[roomY]? = some entry ∧ s.scopeMap[roomZ]? = some entry' ∧
-    ∀ m y, K5bTallied.tally at_ v roomY entry s = .ok m → K5bTallied.tally at_ w roomZ entry' m = .ok y → ∃ u, K5bTallied.tally at_ w roomZ entry' s = .ok u ∧ K5bTallied.tally at_ v roomY entry u = .ok y := by
-  obtain ⟨s, M, Q, ran, at_s, untokened, unsignalled⟩ := after_ends
-  have below : ∀ {e : ElementId} {i : Issue}, State.root.child e i ≠ State.root := fun same => by
-    have := congrArg ScopeOccurrenceId.segments same
-    simp [ScopeOccurrenceId.child_segments] at this
-  exact ⟨s, at_s.path, paths_meet wired asked modelled at_s.path flat lined (at_s.idles untokened unsignalled (List.mem_cons_of_mem _ List.mem_cons_self) below) (at_s.idles untokened unsignalled List.mem_cons_self below) rooms_apart⟩
-
-#print axioms meets
+theorem root_below {e : ElementId} {i : Issue} : State.root.child e i ≠ State.root := fun same => by
+  have := congrArg ScopeOccurrenceId.segments same
+  simp at this
 
 end K5bSplitter

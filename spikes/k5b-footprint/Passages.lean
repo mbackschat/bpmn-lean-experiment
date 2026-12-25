@@ -100,16 +100,17 @@ structure Passed (v : UnitKey) (tokens : List Token) (s t : State) : Prop where
   compact : Compact t
   quiet : t.reporting = []
   running : runningOf t = (.ofRoot .seed, 0, [], [], [], [], {})
+  durable : t.transients = s.transients ∧ t.status = s.status
 
 theorem closing_left (cause : Cause) (element : Option ElementId) (owner : ScopeOccurrenceId) (signals : u.batchSignals = []) (tokens : u.batchTokens = []) (compact : Compact u) (intents : u.batchIntents = []) :
     let t := K5bTallied.closing v cause element owner (left ctx o flows u)
     t.scopeMap = u.scopeMap ∧ t.occurrenceMap = u.occurrenceMap.erase o.id ∧ t.openItems = u.openItems ∧ t.slots = u.slots ∧ t.interrupted = u.interrupted ∧ t.variables = u.variables ∧
-      t.queuedTokens = queuing v ((queued ctx false flows).map (Token.flow · o.scope (leaveSource o))) u.queuedTokens ∧ t.queuedSignals = u.queuedSignals ∧ (∀ w : UnitKey, w ≠ v → t.transitions[w]? = u.transitions[w]?) ∧ Compact t ∧ t.reporting = [] ∧ runningOf t = (.ofRoot .seed, 0, [], [], [], [], {}) := by
+      t.queuedTokens = queuing v ((queued ctx false flows).map (Token.flow · o.scope (leaveSource o))) u.queuedTokens ∧ t.queuedSignals = u.queuedSignals ∧ (∀ w : UnitKey, w ≠ v → t.transitions[w]? = u.transitions[w]?) ∧ Compact t ∧ t.reporting = [] ∧ runningOf t = (.ofRoot .seed, 0, [], [], [], [], {}) ∧ t.transients = u.transients ∧ t.status = u.status := by
   have ends := queueBatch_compact (journalDraft_compact (recordEnd_compact (emit_compact (withoutRecord_compact compact o.id) (queued ctx false flows) o.scope (leaveSource o)) (key u o) .completed) v cause element owner) v fun _ => none
   have small : Compact (K5bTallied.closing v cause element owner (left ctx o flows u)) := ⟨ends.busyCount, ends.calledIn, ends.offerRounds, ends.tokensIn, ends.reachIn, ends.registry⟩
   unfold K5bTallied.closing left at small ⊢
   simp only [queueBatch_grouped_eq, Laws.Step.journalDraft_eq, recordEnd_eq, emit_eq, withoutRecord_eq, tokens, signals, List.nil_append] at small ⊢
-  exact ⟨trivial, trivial, trivial, trivial, trivial, trivial, trivial, rfl, fun w other => by rw [Std.ExtTreeMap.getElem?_insert, ite_eq_right (fun same => other (Std.LawfulEqCmp.eq_of_compare same).symm)], small, trivial, by simp [runningOf, intents]⟩
+  exact ⟨trivial, trivial, trivial, trivial, trivial, trivial, trivial, rfl, fun w other => by rw [Std.ExtTreeMap.getElem?_insert, ite_eq_right (fun same => other (Std.LawfulEqCmp.eq_of_compare same).symm)], small, trivial, by simp [runningOf, intents], trivial, trivial⟩
 
 theorem set_empty (m : TreeMap ScopeOccurrenceId Unit compare) (none_ : ∀ x, x ∉ m) : m = ∅ := Std.ExtTreeMap.eq_empty_iff_forall_not_mem.mpr none_
 
@@ -160,9 +161,9 @@ theorem token_passes (wired : Wired ctx) (through : Through ctx e type_ leave fl
   have fresh := token_fresh (e := e) (type_ := type_) unseeded unoffered start unlooped
   rw [token_through wired through target unmarked unseeded start.site fresh (sends _)] at ran
   cases ran
-  obtain ⟨a, b, c, d, f, g, h, i, r, j, k, l⟩ := closing_left (ctx := ctx) (v := v) (o := begunTask v flow e scope) (flows := flows) (.arrive flow) (some e) scope fresh.signals fresh.tokens (openedTask_compact start.site.rest.compact v flow e scope type_) (intents.trans run.2.2.2.2.1)
+  obtain ⟨a, b, c, d, f, g, h, i, r, j, k, l, n⟩ := closing_left (ctx := ctx) (v := v) (o := begunTask v flow e scope) (flows := flows) (.arrive flow) (some e) scope fresh.signals fresh.tokens (openedTask_compact start.site.rest.compact v flow e scope type_) (intents.trans run.2.2.2.2.1)
   have marks : (openedTask v flow e scope type_ s).1.interrupted = s.interrupted ∧ (openedTask v flow e scope type_ s).1.queuedSignals = s.queuedSignals ∧ (openedTask v flow e scope type_ s).1.transitions = s.transitions := by simp [openedTask, beginOccurrence_eq, takeToken_eq]
-  refine ⟨a.trans scopes, ?_, c.trans items, d.trans slots, f.trans marks.1, g.trans variables, h.trans (by rw [tokens]), i.trans (marks.2.1.trans (K5bSiblings.erased_none unsignalled).symm), fun w other => (r w other).trans (by rw [marks.2.2]), j, k, l⟩
+  refine ⟨a.trans scopes, ?_, c.trans items, d.trans slots, f.trans marks.1, g.trans variables, h.trans (by rw [tokens]), i.trans (marks.2.1.trans (K5bSiblings.erased_none unsignalled).symm), fun w other => (r w other).trans (by rw [marks.2.2]), j, k, l, n.1.trans (by simp [openedTask, beginOccurrence_eq, takeToken_eq]), n.2.trans (by simp [openedTask, beginOccurrence_eq, takeToken_eq])⟩
   rw [b, records]; exact put_erase gone
 
 /-- **The unit succeeds.** -/
@@ -207,8 +208,8 @@ theorem signal_passes (wired : Wired ctx) (through : Through ctx e type_ leave f
   cases ran
   have rest := start.site.rest.compact
   have small : Compact (begun e scope type_ (taken v s)) := beginOccurrence_compact (s := taken v s) ⟨rest.busyCount, rest.calledIn, rest.offerRounds, rest.tokensIn, rest.reachIn, rest.registry⟩ rfl .element type_
-  obtain ⟨a, b, c, d, f, g, h, i, r, j, k, l⟩ := closing_left (ctx := ctx) (v := v) (o := made v e scope) (flows := flows) (.signal (signalName (.begin (asks e scope)))) none State.root fresh.signals fresh.tokens small (intents.trans run.2.2.2.2.1)
-  refine ⟨a.trans scopes, ?_, c.trans items, d.trans slots, f.trans marks, g.trans variables, h.trans (by rw [tokens, K5bSiblings.erased_none untokened]), i.trans queue, fun w other => (r w other).trans (by rw [past]), j, k, l⟩
+  obtain ⟨a, b, c, d, f, g, h, i, r, j, k, l, n⟩ := closing_left (ctx := ctx) (v := v) (o := made v e scope) (flows := flows) (.signal (signalName (.begin (asks e scope)))) none State.root fresh.signals fresh.tokens small (intents.trans run.2.2.2.2.1)
+  refine ⟨a.trans scopes, ?_, c.trans items, d.trans slots, f.trans marks, g.trans variables, h.trans (by rw [tokens, K5bSiblings.erased_none untokened]), i.trans queue, fun w other => (r w other).trans (by rw [past]), j, k, l, n.1.trans (by rw [shape]; rfl), n.2.trans (by rw [shape]; rfl)⟩
   rw [b, records]; exact put_erase gone
 
 /-- What an occurrence a queued begin began is, before its completion. -/

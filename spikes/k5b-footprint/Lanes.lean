@@ -364,7 +364,7 @@ structure Passing (ctx : Ctx) (R : ElementId → Prop) (e : ElementId) (element 
 theorem Flat.passes (flat : Flat ctx R s) {flows : List FlowId} {e : ElementId} {element : Element} (passing : Passing ctx R e element flows) {σ : ScopeOccurrenceId} {source : Option FlowSource} (whole : Whole ctx t)
     (passed : K5bThroughs.Passed v (flows.map (Token.flow · σ source)) s t) (shaped : (∃ (p : UnitKey) (i : Nat), v = p.tokenUnit i) ∨ ∃ (p : UnitKey) (i : Nat), v = p.signalUnit i)
     (level : ∀ entry, s.scopeMap[σ]? = some entry → σ ≠ State.root → element.header.parent = entry.element) : Flat ctx R t := by
-  obtain ⟨scopes, records, items, slots, marks, _, tokens, signals, ran, compact, quiet, running⟩ := passed
+  obtain ⟨scopes, records, items, slots, marks, _, tokens, signals, ran, compact, quiet, running, _⟩ := passed
   have either : ∀ (key : UnitKey) token, t.queuedTokens[key]? = some token → (∃ i flow, flow ∈ flows ∧ key = v.tokenUnit i ∧ token = .flow flow σ source) ∨ s.queuedTokens[key]? = some token := fun key token found => by
     rw [tokens] at found
     rcases K5bSolo.inserted_tokens _ found with old | ⟨i, inside, same⟩

@@ -171,6 +171,12 @@ theorem idle_quiet (due : Due s (.idle entry)) : ∀ k : UnitKey, s.queuedSignal
   | none => rfl
   | some sig => obtain ⟨_, _, same, _⟩ := (K5bTwins.due_signal found).mp due; cases same
 
+theorem entry_at (flat : Flat ctx R s) {e : ScopeOccurrence} (inside : e ∈ idleChecks s) : s.scopeMap[e.id]? = some e := by
+  rw [Laws.Step.idleChecks_eq] at inside
+  obtain ⟨k, stands⟩ := mem_scopeList.mp (by have := (List.mem_filter.mp inside).1; rwa [scopes_eq] at this)
+  have := flat.rest.formed.distinct.scopesKeyed _ _ stands
+  subst this; exact stands
+
 /-- **Two due idle checks change places.** -/
 theorem idles_square (wired : Wired ctx) (asked : K5bDue.Asked ctx.program) (modelled : Modelled ctx R) {c : Config} (flat : Flat ctx R c.state) {g : Lineage ctx.program} (lined : Lined ctx.program R c.state g) (running : c.state.status = .running)
     (due : Due c.state (.idle entry)) (due' : Due c.state (.idle entry')) (other : entry ≠ entry') : SquareAt (closure Registry.hooks ctx) Eq c (.unit (.idle entry)) (.unit (.idle entry')) := by
@@ -181,11 +187,7 @@ theorem idles_square (wired : Wired ctx) (asked : K5bDue.Asked ctx.program) (mod
     · cases same; exact inside
   have inside := mem due
   have inside' := mem due'
-  have entryAt : ∀ {e : ScopeOccurrence}, e ∈ idleChecks c.state → c.state.scopeMap[e.id]? = some e := fun inside => by
-    rw [Laws.Step.idleChecks_eq] at inside
-    obtain ⟨k, stands⟩ := mem_scopeList.mp (by have := (List.mem_filter.mp inside).1; rwa [scopes_eq] at this)
-    have := flat.rest.formed.distinct.scopesKeyed _ _ stands
-    subst this; exact stands
+  have entryAt := fun {e : ScopeOccurrence} (inside : e ∈ idleChecks c.state) => entry_at flat inside
   have ids : entry.id ≠ entry'.id := fun same => other (Option.some.inj ((entryAt inside).symm.trans (same ▸ entryAt inside')))
   have live : ∀ {e : ScopeOccurrence}, e ∈ idleChecks c.state → K5bLanes.Live c.state (.idle e.id) := fun inside => ⟨⟨_, inside, rfl⟩, fun key _ queued => by rw [quiet key] at queued; cases queued⟩
   obtain ⟨v, w, e, e', o, o', _, _, _, _, _, _, writes, writes', _, _, model, model', pends, pends', bare, bare', pair, apart⟩ := idles_apart wired asked modelled flat lined (live inside) (live inside') ids
