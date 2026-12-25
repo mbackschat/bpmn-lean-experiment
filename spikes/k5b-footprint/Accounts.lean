@@ -327,6 +327,31 @@ theorem Lined.clear (wired : Wired ctx) (ordered : ctx.program.options.branchSch
   · exact (apart.1 _ (Laws.Flow.mechanism_mem_all _) _ _ pair).2.1 clash
   · exact (apart.1 _ (Laws.Flow.mechanism_mem_all _) _ _ pair).2.2 clash
 
+/-- **No two live units are rivals by their accounts**, in any clause of admission's `Apart`, variables included. `Lined.clear` uses one half of it; a kind
+that writes variables needs the other. -/
+theorem Lined.unrivalled (wired : Wired ctx) (ordered : ctx.program.options.branchSchedule = .orderInvariant) {g : Lineage ctx.program} (lined : Lined ctx.program s g) {x y : Item} (live : Live s x) (live' : Live s y) (other : x ≠ y) :
+    ∃ own rival : Account, Covers ctx.program s own x ∧ Covers ctx.program s rival y ∧ (¬ Laws.Flow.Races own rival ∨ ¬ Laws.Flow.Races rival own) ∧ ¬ Laws.Flow.Interferes ctx.program own rival ∧ ¬ Laws.Flow.Interferes ctx.program rival own := by
+  have admitted := wired.stage.admitted
+  have apart := Laws.AdmissionRegistry.apart_of_admit admitted (Laws.AdmissionRegistry.grounded_of_admit admitted fun _ _ _ _ typed => Laws.Step.scope?_header typed) ordered
+  obtain ⟨parting, paired⟩ := lined.holds.paired live live' other
+  have pair := paired fun either => either.elim (lined.free _ _ parting.inLeft _ (by obtain ⟨common, ⟨rest, same⟩, _⟩ := parting.parts.splits; rw [same]; simp) _ _) (lined.free _ _ parting.inLeft _ (by obtain ⟨common, ⟨rest, same⟩, _⟩ := parting.parts.splits; rw [same]; simp) _ _)
+  refine ⟨_, _, parting.coverLeft, parting.coverRight, ?_⟩
+  rcases pair with pair | pair
+  · obtain ⟨races, one, two⟩ := apart.1 _ (Laws.Flow.mechanism_mem_all _) _ _ pair; exact ⟨.inl races, one, two⟩
+  · obtain ⟨races, one, two⟩ := apart.1 _ (Laws.Flow.mechanism_mem_all _) _ _ pair; exact ⟨.inr races, two, one⟩
+
+open Kernel.Proofs.Concurrency.Bridge (Effect Place ExposedApart Apart' Sound apart'_of_accounts) in
+/-- **Two live units have effects apart**, whatever kind each is and whatever variables it writes: what `told_apart` asks of a pair that `kinds_meet` does
+not cover, since a `Calm` unit writes none. Owed per kind: that an account that covers the unit bounds its effect, and what it exposes to a removal. -/
+theorem Lined.effects_apart (wired : Wired ctx) (ordered : ctx.program.options.branchSchedule = .orderInvariant) {g : Lineage ctx.program} (lined : Lined ctx.program s g) {x y : Item} (live : Live s x) (live' : Live s y) (other : x ≠ y)
+    {bounded : Region → (Place → Prop) → Prop} {e e' : Effect} (sound : ∀ account, Covers ctx.program s account x → Sound ctx.program bounded account e) (sound' : ∀ account, Covers ctx.program s account y → Sound ctx.program bounded account e')
+    (exposed : ∀ own rival, Covers ctx.program s own x → Covers ctx.program s rival y → ExposedApart ctx.program bounded own rival e e' ∧ ExposedApart ctx.program bounded rival own e' e) : Apart' e e' := by
+  obtain ⟨own, rival, covers, covers', races, one, two⟩ := lined.unrivalled wired ordered live live' other
+  obtain ⟨here, there⟩ := exposed own rival covers covers'
+  rcases races with races | races
+  · exact apart'_of_accounts races one two (sound _ covers) (sound' _ covers') here there
+  · exact (apart'_of_accounts races two one (sound' _ covers') (sound _ covers) there here).symm
+
 /-- **The separation the exchange asks, from the accounts and one fact they do not hold**: that the two units act on different occurrences. Two units that
 withdraw one host do not interfere by their accounts, since neither exposes it. -/
 theorem Lined.sep (wired : Wired ctx) (ordered : ctx.program.options.branchSchedule = .orderInvariant) (seated : Seated ctx s) (inv : Inv ctx jobs s) {g : Lineage ctx.program} (lined : Lined ctx.program s g) {a b : Job} (inA : a ∈ jobs) (inB : b ∈ jobs) (known : a.2.Known ctx a.1 s) (known' : b.2.Known ctx b.1 s)
