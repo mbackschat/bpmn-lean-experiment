@@ -216,7 +216,6 @@ structure Perch (ctx : Ctx) (o : Occurrence) (item : OpenItem) (host : Occurrenc
   stood : s.openItems[item.id]? = some item
   site : item.site = .boundary host
   hangs : item.attachedTo = some host
-  found : ∃ owner boundary, ctx.program.boundary? item.element = some (owner, boundary) ∧ boundary.interrupting = true
   evented : ((ctx.program.element? item.element).bind (·.activity?)) = none
   seized : Seized ctx s host
   interior : ∀ x ∈ s.owners.getD host ∅, ∀ entry, s.scopeMap[x]? = some entry → Interior ctx.program entry
@@ -272,8 +271,8 @@ theorem Perch.after [Std.TransCmp ctx.issuerOrder] (wired : Wired ctx) (whole : 
     exact ⟨addressed same one, used_rekinded.mp two, three⟩
 
 /-- **The firing a write queued is one the exchange knows**, in the state the write left. -/
-theorem Perch.born [Std.TransCmp ctx.issuerOrder] (wired : Wired ctx) (asked : K5bDue.Asked ctx.program) (whole : Whole ctx s) (frame : Frame ctx o header payload type_ writes flows) (c : Listened ctx v x entry o s) (perch : Perch ctx o item host s) (ran : tally ctx v x entry s = .ok t) (draftless : t.draft = {})
-    {i : Nat} {write : Option WriteEvent} (queued : t.queuedSignals[v.signalUnit i]? = some (.fire item.id (.condition write))) {now : OpenItem} (stands : t.openItems[item.id]? = some now) :
+theorem Perch.born [Std.TransCmp ctx.issuerOrder] (wired : Wired ctx) (asked : K5bDue.Asked ctx.program) (whole : Whole ctx s) (frame : Frame ctx o header payload type_ writes flows) (c : Listened ctx v x entry o s) (perch : Perch ctx o item host s)
+    (interrupts : ∃ owner boundary, ctx.program.boundary? item.element = some (owner, boundary) ∧ boundary.interrupting = true) (ran : tally ctx v x entry s = .ok t) (draftless : t.draft = {}) {i : Nat} {write : Option WriteEvent} (queued : t.queuedSignals[v.signalUnit i]? = some (.fire item.id (.condition write))) {now : OpenItem} (stands : t.openItems[item.id]? = some now) :
     (Kind.fire now (.condition write) host).Known ctx (v.signalUnit i) t := by
   have left := heard_left wired frame c.pends.closes c.pends.found c.attuned whole.mixed.rests.sorts ran draftless
   have wholeT := closer_whole wired asked whole c.pends c.untokened left.bound ran
@@ -293,7 +292,7 @@ theorem Perch.born [Std.TransCmp ctx.issuerOrder] (wired : Wired ctx) (asked : K
     refine Bool.eq_false_iff.mpr fun found => ((ran.journal _).mp (.inl found)).elim (fun old => old.elim (fun old => by rw [unrun] at old; cases old) (child_unseeded i)) fun same => ?_
     have := congrArg (·.path.length) same
     simp [UnitKey.signalUnit] at this
-  refine ⟨⟨child_unseeded i, trivial, perch.site, perch.hangs, perch.found, perch.evented⟩, ⟨⟨⟨rest, queued, unrunT⟩, stands, alike_self formedT runless, ?_⟩, perch.after wired whole frame c ran draftless,
+  refine ⟨⟨child_unseeded i, trivial, perch.site, perch.hangs, interrupts, perch.evented⟩, ⟨⟨⟨rest, queued, unrunT⟩, stands, alike_self formedT runless, ?_⟩, perch.after wired whole frame c ran draftless,
     interior_beside formed formedT left.adds perch.seized.record (fun same => perch.other (Option.some.inj same).symm) perch.interior, ?_⟩⟩
   · unfold Unlooped
     cases found : t.slots.multiInstanceMap[now.id.occurrence]? with
@@ -371,14 +370,14 @@ theorem Perch.heir (perch : Perch ctx o item host s) {k : Kind} {h b : Occurrenc
 include asked in
 /-- **A write that fires an interrupting boundary, with the firing, the host's cancellation and the boundary's completion, against a unit of another branch**: known where the
 completion waits, the unit passes all four. -/
-theorem heard_fires_meet (perch : Perch ctx o item host s) {k k' : Kind} {h b : Occurrence} {out : List FlowId} {sort : String} (heir : Heir ctx item host k' h b out sort s) (a : k.Known ctx w s) (blends : Blends ctx v w o writes k s)
+theorem heard_fires_meet (perch : Perch ctx o item host s) (interrupts : ∃ owner boundary, ctx.program.boundary? item.element = some (owner, boundary) ∧ boundary.interrupting = true) {k k' : Kind} {h b : Occurrence} {out : List FlowId} {sort : String} (heir : Heir ctx item host k' h b out sort s) (a : k.Known ctx w s) (blends : Blends ctx v w o writes k s)
     (hosts : Sep s ⟨host.scope, some host, true⟩ k.own) (bears : Sep s ⟨b.scope, some b.id, true⟩ k.own)
     (draftless : ∀ r, tally ctx v x entry s = .ok r → r.draft = {}) (attuned : ∀ r, k.next.run ctx w s = .ok r → Attuned ctx r) {i : Nat} {write : Option WriteEvent} {now : OpenItem} {z y : State}
     (keys : ∀ job ∈ units (v.signalUnit i) now (.condition write) host k' h b out sort, Unrelated job.1 w) (ran : tally ctx v x entry s = .ok t) (queued : t.queuedSignals[v.signalUnit i]? = some (.fire item.id (.condition write))) (stands : t.openItems[item.id]? = some now)
     (follows : K5bExchange.Path (works ctx) t ((units (v.signalUnit i) now (.condition write) host k' h b out sort).map Job.act) z) (last : k.next.run ctx w z = .ok y) :
     ∃ u u', k.next.run ctx w s = .ok u ∧ tally ctx v x entry u = .ok u' ∧ K5bExchange.Path (works ctx) u' ((units (v.signalUnit i) now (.condition write) host k' h b out sort).map Job.act) y := by
   have empty := draftless t ran
-  have brood : Brood ctx (v.signalUnit i) now (.condition write) host k' h b out sort t := ⟨perch.born wired asked whole frame c ran empty queued stands, perch.heir wired asked whole frame c heir ran empty stands⟩
+  have brood : Brood ctx (v.signalUnit i) now (.condition write) host k' h b out sort t := ⟨perch.born wired asked whole frame c interrupts ran empty queued stands, perch.heir wired asked whole frame c heir ran empty stands⟩
   obtain ⟨wholeT, _, knownT, _⟩ := kind_after wired asked whole frame c a blends ran empty
   have mine : k.own.acts ≠ some o.id := fun same => blends.sep.acts o.id rfl same
   have bear : b.id ≠ o.id := fun same => (c.pends.closes.waits _ _ perch.stood).1 (heir.named.symm.trans same)
