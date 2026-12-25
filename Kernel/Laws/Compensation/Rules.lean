@@ -116,14 +116,15 @@ theorem ReleasesOwn.othersKept {context : ScopeOccurrenceId} {before after : Lis
 /-- §13.5.5's dependency between two records of one trigger (I1): `record`'s handler waits until `other`'s completed when
 a Sequence Flow path leads from a boundary Event of `record`'s subject to `other`'s, a different one, or `record`
 completed first (`before`) and a Sequence Flow path leads from its subject to `other`'s, `other`'s subject reads a name
-`record`'s can write, or both are records of one subject. -/
+`record`'s can write and no boundary Event of its led to `record`'s, or both are records of one subject. -/
 def Precedes (flowFrom : List ElementId → ElementId → Bool) (boundaries : ElementId → List ElementId)
     (before : Compensable → Compensable → Prop) (reads writes : ElementId → List String) (record other : Compensable) :
     Prop :=
   (record.subject ≠ other.subject ∧ flowFrom (boundaries record.subject) other.subject = true) ∨
     (before record other ∧
       (record.subject = other.subject ∨ flowFrom [record.subject] other.subject = true ∨
-        ∃ name ∈ reads other.subject, name ∈ writes record.subject))
+        (¬ (other.subject ≠ record.subject ∧ flowFrom (boundaries other.subject) record.subject = true) ∧
+          ∃ name ∈ reads other.subject, name ∈ writes record.subject)))
 
 /-- A pending handler may start when no pending or running handler must complete before it, unless it is a join whose
 readiness is queued (`CompensationRun.readied`), which only its own readiness unit starts (DC30). -/

@@ -298,6 +298,9 @@ function firstPairs(program: Program, level: readonly Element[]): Pair[] {
   ];
 }
 
+/** Whether an occurrence of a level never holds two tokens, nor an Event Sub-Process beside its token. */
+export const oneTokenAt = (program: Program, level: readonly Element[]): boolean => firstPairs(program, level).length === 0;
+
 /** The flows whose tokens `element` waits for together: a Parallel join's, none for an element one token begins. */
 function awaited(element: Element): readonly FlowId[] {
   const gateway = elementGateway(element);

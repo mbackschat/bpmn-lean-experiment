@@ -14,6 +14,7 @@ import {
   SignalPayload,
   LocalValues,
   SubmissionRule,
+  TechnicalFailure,
   assertNever,
   elementActivity,
   elementEnvelope,
@@ -25,6 +26,7 @@ import {
   eventPayloadThrow,
   programElement,
   programFlow,
+  programFramesElement,
   scopeKindStart,
   throwView,
   triggerView,
@@ -44,7 +46,7 @@ import {
 import {
   armingReads, beginReads, expressionReads, mappingReads, meets, noNames, releaseReads, retryReads, union, type NameSet,
 } from "./reads.js";
-import { workReader } from "./types/work.js";
+import { workReader, workService } from "./types/work.js";
 
 export { beginReads, expressionReads, meets, noNames, releaseReads, union, type NameSet };
 
@@ -99,6 +101,15 @@ export function deliveredWrites(program: Program, element: Element): boolean {
   return start !== null && carriesVariables(program, start);
 }
 
+/** What `element` reads as it leaves: its outputs' sources, its outgoing conditions and a failed job's retry cycle (`retryReads`). */
+function leavingReads(program: Program, element: Element): NameSet {
+  const conditions = elementOutgoing(element).flatMap((id) => {
+    const condition = programFlow(program, id)?.condition ?? null;
+    return condition === null ? [] : [condition];
+  }).reduce((found, condition) => union(found, expressionReads(condition)), noNames);
+  return union(union(mappingReads(elementEnvelope(element)?.outputs ?? []), conditions), retryReads(element));
+}
+
 /**
  * What `element` reads and writes when it runs through in the closure: it begins, its outputs read their sources and
  * write their targets, a Call maps its inputs and outputs, its outgoing conditions are evaluated, a failed job of it
@@ -109,12 +120,8 @@ export function footprint(program: Program, element: Element): Footprint {
   const outputs = elementEnvelope(element)?.outputs ?? [];
   const activity = elementActivity(element);
   const call = activity === null ? null : workCall(activity[1].work);
-  const conditions = elementOutgoing(element).flatMap((id) => {
-    const condition = programFlow(program, id)?.condition ?? null;
-    return condition === null ? [] : [condition];
-  }).reduce((found, condition) => union(found, expressionReads(condition)), noNames);
   return {
-    reads: union(union(union(beginReads(program, element), mappingReads(outputs)), conditions), retryReads(element)),
+    reads: union(beginReads(program, element), leavingReads(program, element)),
     writes: {
       names: [...outputs.map((mapping) => mapping.target), ...copiedMappings(call?.outputs ?? []).map((mapping) => mapping.target)],
       all: allVariables(call?.outputs ?? []).length > 0 || deliveredWrites(program, element),
@@ -162,17 +169,44 @@ export function writes(element: Element): NameSet {
   };
 }
 
+/** Whether an external task's worker may write names of its choice in a failed attempt, after which the task stays open (R-N3 E3). */
+export function reportsFailures(program: Program, element: Element): boolean {
+  const work = elementActivity(element)?.[1].work;
+  return work !== undefined && workIsExternalTask(work) && program.options.technicalFailure === TechnicalFailure.Incident;
+}
+
+/**
+ * Whether the result of `element`'s work at a host may write names the model does not show (`feature/work.ts` `effectResult`): an
+ * external task's worker's variables, under `LocalValues.ActivityLocals` or in a failed attempt (`reportsFailures`); and under
+ * `ActivityLocals` the values no output names of a Service Task or a Message throw that has no frame to keep them in, neither
+ * its own (`programFramesElement`) nor its instance's.
+ */
+function reportsNames(program: Program, element: Element): boolean {
+  if (reportsFailures(program, element)) return true;
+  if (program.options.localValues !== LocalValues.ActivityLocals) return false;
+  const work = elementActivity(element)?.[1].work, event = elementEvent(element);
+  const thrown = event === null ? null : eventPayloadThrow(event[1]);
+  const unframed = !programFramesElement(program, element) && (elementEnvelope(element)?.multiInstance ?? null) === null;
+  return (work !== undefined && (workIsExternalTask(work) || (workIsService(work) && unframed))) ||
+    (thrown !== null && throwView(thrown).effect !== null && unframed);
+}
+
+/** What an external task's error definitions evaluate on its worker's report (`feature/work.ts` `definedError`). */
+function reportReads(element: Element): NameSet {
+  const work = elementActivity(element)?.[1].work;
+  return ((work === undefined ? null : workService(work))?.declared?.errorDefinitions ?? [])
+    .reduce((found, { expression }) => expression === null ? found : union(found, expressionReads(expression)), noNames);
+}
+
 /**
  * Whether the run chooses names `element` itself writes, so that it may write every name: a User Task's submission under
- * `SubmissionRule.InstallsVariables`, an external task's worker's report under `LocalValues.ActivityLocals`
- * (`feature/work.ts` `effectResult`), the operations of a Script Task's script (R-48), and what its own subscription or a
- * Receive Task's Message carries (`carriesVariables`).
+ * `SubmissionRule.InstallsVariables`, what a host's work reports (`reportsNames`), the operations of a Script Task's script
+ * (R-48), and what its own subscription or a Receive Task's Message carries (`carriesVariables`).
  */
 export function runNamed(program: Program, element: Element): boolean {
-  if (ownSubscriptions(element).some((subscription) => carriesVariables(program, subscription))) return true;
+  if (ownSubscriptions(element).some((subscription) => carriesVariables(program, subscription)) || reportsNames(program, element)) return true;
   const work = elementActivity(element)?.[1].work;
   return work !== undefined && ((workIsUser(work) && program.options.submission === SubmissionRule.InstallsVariables) ||
-    (workIsExternalTask(work) && program.options.localValues === LocalValues.ActivityLocals) ||
     (workReceive(work) !== null && program.options.deliveryVariables === DeliveryVariables.Installs) || workReader(work)?.script != null);
 }
 
@@ -200,7 +234,7 @@ export const heldReads = (element: Element): NameSet =>
 /**
  * What `element` itself reads and writes over its whole run, over-approximated: the IL's one account of its run
  * (`footprint`, with its work's own reads, `workReads`), what its own and its boundaries' subscriptions evaluate
- * (`heldReads`), what it writes when it runs (`writes`) and what its boundaries
+ * (`heldReads`), what a worker's report decides an Error on (`reportReads`), what it writes when it runs (`writes`) and what its boundaries
  * write when they fire (`catchWrites`), a Multi-Instance element's output data item, every name where the run chooses the
  * names it (`runNamed`) or a boundary of it (`carriesVariables`) writes, and every name for work whose data the model does
  * not show, a plain or Manual Task (none of User, Service, Call, Receive, Script or Business Rule work), as COMPENSATION-SEMANTICS-SPEC D1 (c)
@@ -211,7 +245,7 @@ export function runData(program: Program, element: Element): Footprint {
   const boundaries = attached.flatMap(catchWrites);
   const item = elementEnvelope(element)?.multiInstance?.outputDataItem ?? null;
   const chosen = runNamed(program, element) || attached.some((subscription) => carriesVariables(program, subscription));
-  const caught: Footprint = { reads: heldReads(element), writes: union(writes(element), { names: [...boundaries, ...(item === null ? [] : [item])], all: chosen }) };
+  const caught: Footprint = { reads: union(heldReads(element), reportReads(element)), writes: union(writes(element), { names: [...boundaries, ...(item === null ? [] : [item])], all: chosen }) };
   const activity = elementActivity(element);
   let work: Footprint = { reads: noNames, writes: noNames };
   if (activity !== null) {
@@ -231,6 +265,21 @@ export function subjectData(program: Program, subject: ElementId): Footprint {
   const element = programElement(program, subject);
   return element === null ? { reads: noNames, writes: noNames }
     : [element, ...programInterior(program, element)].reduce((found, inner) => joined(found, runData(program, inner)), { reads: noNames, writes: noNames });
+}
+
+/**
+ * What a run of `subject` may read once it has begun, of what `subjectData` says it reads: all but what one occurrence evaluates
+ * only as it begins (`beginReads`). Nothing is left out for work whose data the model does not show, for a subject that begins
+ * more than once (a loop) and for one that may wait Ready, whose inputs are read again at its release (`releaseReads`).
+ */
+export function laterReads(program: Program, subject: ElementId): NameSet {
+  const element = programElement(program, subject);
+  const envelope = element === null ? null : elementEnvelope(element);
+  const released = element === null ? noNames : releaseReads(program, element);
+  if (element === null || envelope === null || envelope.multiInstance !== null || envelope.standardLoop !== null || released.all || released.names.length > 0 ||
+    (runData(program, element).reads.all && !beginReads(program, element).all)) return subjectData(program, subject).reads;
+  return programInterior(program, element).reduce((found, inner) => union(found, runData(program, inner).reads),
+    union(leavingReads(program, element), union(heldReads(element), reportReads(element))));
 }
 
 /**

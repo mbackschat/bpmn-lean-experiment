@@ -44,6 +44,12 @@ def carriesVariables (program : Program) (subscription : Subscription) : Bool :=
 def deliveredWrites (program : Program) (element : Element) : Bool :=
   ((element.scope?).bind fun (_, payload) => payload.kind.start?).any (carriesVariables program)
 
+/-- What `element` reads as it leaves: its outputs' sources, its outgoing conditions and a failed job's retry cycle (`retryReads`). -/
+def leavingReads (program : Program) (element : Element) : NameSet :=
+  let conditions := (element.outgoing.filterMap fun flow => (program.flow? flow).bind (·.condition)).foldl
+    (fun found condition => found.union (expressionReads condition)) {}
+  ((mappingReads ((element.envelope?.map (·.outputs)).getD [])).union conditions).union (retryReads element)
+
 /-- What `element` reads and writes when it runs through in the closure: it begins (`beginReads`), its outputs read their sources
 and write their targets, a Call maps its inputs and outputs, its outgoing conditions are evaluated, a failed job of it
 evaluates its retry cycle (`retryReads`), and an Event Sub-Process whose start carries a delivery's variables writes
@@ -51,10 +57,8 @@ every name (`deliveredWrites`). -/
 def footprint (program : Program) (element : Element) : Footprint :=
   let outputs := (element.envelope?.map (·.outputs)).getD []
   let call := element.activity?.bind fun (_, payload) => payload.work.call?
-  let conditions := (element.outgoing.filterMap fun flow => (program.flow? flow).bind (·.condition)).foldl
-    (fun found condition => found.union (expressionReads condition)) {}
   let callOutputs := (call.map fun work => (copiedMappings work.outputs).map (·.target)).getD []
-  { reads := (((beginReads program element).union (mappingReads outputs)).union conditions).union (retryReads element),
+  { reads := (beginReads program element).union (leavingReads program element),
     writes := { names := outputs.map (·.target) ++ callOutputs,
                 all := call.any (fun work => !(allVariables work.outputs).isEmpty) || deliveredWrites program element } }
 
@@ -82,14 +86,32 @@ def writes (element : Element) : NameSet :=
   { names := work ++ caught.flatMap catchWrites ++ ((thrown.map (·.installs)).getD []) ++ collection.toList
     all := thrown.any (·.installsAll) }
 
+/-- Whether an external task's worker may write names of its choice in a failed attempt, after which the task stays open
+(R-N3 E3). -/
+def reportsFailures (program : Program) (element : Element) : Bool :=
+  (element.activity?.any (·.2.work.isExternalTask)) && program.options.technicalFailure == .incident
+
+/-- Whether the result of `element`'s work at a host may write names the model does not show (`Feature.Work.effectResult`): an
+external task's worker's variables, under `LocalValues.activityLocals` or in a failed attempt (`reportsFailures`); and under
+`activityLocals` the values no output names of a Service Task or a Message throw that has no frame to keep them in, neither its
+own (`Program.framesElement`) nor its instance's. -/
+def reportsNames (program : Program) (element : Element) : Bool :=
+  let unframed := !program.framesElement element && ((element.envelope?).bind (·.multiInstance)).isNone
+  reportsFailures program element || program.options.localValues == .activityLocals &&
+    ((element.activity?.any fun (_, payload) => payload.work.isExternalTask || (payload.work.isService && unframed)) ||
+      (((element.event?.bind (·.2.throw?)).bind Throw.effect?).isSome && unframed))
+
+/-- What an external task's error definitions evaluate on its worker's report (`Feature.Work.definedError`). -/
+def reportReads (element : Element) : NameSet :=
+  let declared := ((element.activity?.bind (·.2.work.service?)).bind (·.declared)).elim [] (·.errorDefinitions)
+  (declared.filterMap (·.expression)).foldl (fun found expression => found.union (expressionReads expression)) {}
+
 /-- Whether the run chooses names `element` itself writes, so that it may write every name: a User Task's submission under
-`SubmissionRule.installsVariables`, an external task's worker's report under `LocalValues.activityLocals`
-(`Feature.Work.effectResult`), the operations of a Script Task's script (R-48), and what its own subscription or a Receive
-Task's Message carries (`carriesVariables`). -/
+`SubmissionRule.installsVariables`, what a host's work reports (`reportsNames`), the operations of a Script Task's script
+(R-48), and what its own subscription or a Receive Task's Message carries (`carriesVariables`). -/
 def runNamed (program : Program) (element : Element) : Bool :=
-  (ownSubscriptions element).any (carriesVariables program) || element.activity?.any fun (_, payload) =>
+  (ownSubscriptions element).any (carriesVariables program) || reportsNames program element || element.activity?.any fun (_, payload) =>
     (payload.work.isUser && program.options.submission == .installsVariables) ||
-      (payload.work.isExternalTask && program.options.localValues == .activityLocals) ||
       (payload.work.receive?.isSome && program.options.deliveryVariables == .installs) || payload.work.reader?.any Sum.isLeft
 
 /-- Every element declared inside `element`, at any depth. -/
@@ -113,7 +135,7 @@ def heldReads (element : Element) : NameSet :=
 
 /-- What `element` itself reads and writes over its whole run, over-approximated: the IL's one account of its run
 (`footprint`, with its work's own reads, `workReads`), what its own and its boundaries' subscriptions evaluate
-(`heldReads`), what it writes when it runs (`writes`) and what its boundaries
+(`heldReads`), what a worker's report decides an Error on (`reportReads`), what it writes when it runs (`writes`) and what its boundaries
 write when they fire (`catchWrites`), a Multi-Instance element's output data item, every name where the run chooses the names it
 (`runNamed`) or a boundary of it (`carriesVariables`) writes, and every name for work whose data the model does not show, a
 plain or Manual Task (none of User, Service, Call, Receive, Script or Business Rule work), as COMPENSATION-SEMANTICS-SPEC D1 (c) reads it:
@@ -124,7 +146,7 @@ def runData (program : Program) (element : Element) : Footprint :=
   let item := ((element.envelope?.bind (·.multiInstance)).bind (·.outputDataItem)).toList
   let chosen := runNamed program element || attached.any (carriesVariables program)
   let caught : Footprint :=
-    { reads := heldReads element, writes := (writes element).union { names := boundaries ++ item, all := chosen } }
+    { reads := (heldReads element).union (reportReads element), writes := (writes element).union { names := boundaries ++ item, all := chosen } }
   let work : Footprint := match element.activity? with
     | some (_, payload) =>
       let abstract := !(payload.work.isUser || payload.work.isService || payload.work.call?.isSome ||
@@ -140,6 +162,21 @@ def subjectData (program : Program) (subject : ElementId) : Footprint :=
   match program.element? subject with
   | some element => (element :: program.interior element).foldl (fun found inner => found.union (runData program inner)) {}
   | none => {}
+
+/-- What a run of `subject` may read once it has begun, of what `subjectData` says it reads: all but what one occurrence evaluates
+only as it begins (`beginReads`). Nothing is left out for work whose data the model does not show, for a subject that begins more
+than once (a loop) and for one that may wait Ready, whose inputs are read again at its release (`releaseReads`). -/
+def laterReads (program : Program) (subject : ElementId) : NameSet :=
+  let all := (subjectData program subject).reads
+  match program.element? subject with
+  | none => all
+  | some element =>
+    let released := releaseReads program element
+    let loops := element.envelope?.all fun envelope => envelope.multiInstance.isSome || envelope.standardLoop.isSome
+    if loops || released.all || !released.names.isEmpty ||
+        ((runData program element).reads.all && !(beginReads program element).all) then all
+    else (program.interior element).foldl (fun found inner => found.union (runData program inner).reads)
+      ((leavingReads program element).union ((heldReads element).union (reportReads element)))
 
 /-- A mechanism of the kernel that queues more than one unit of work in one closure, in an order no input states (P1's
 census of the queuing sites). Admission's order checks under `BranchSchedule.orderInvariant` and

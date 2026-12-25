@@ -176,7 +176,7 @@ export function heldBeside(reading: Reading, program: Program, source: ElementId
 }
 
 /** Whether a token leaving `source`, or one of its boundary Events, may reach `target`. */
-const leadsTo = (program: Program, source: Element, target: ElementId): boolean =>
+export const leadsTo = (program: Program, source: Element, target: ElementId): boolean =>
   reaches(program, [elementHeader(source).id, ...(elementEnvelope(source)?.boundaries ?? []).map((attached) => attached.id)], target);
 
 /**

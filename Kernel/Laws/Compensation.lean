@@ -97,9 +97,13 @@ theorem precedes_spec (ctx : Ctx) (record other : Compensable) :
             envelope.boundaries.map (·.id)).getD []) other.subject = true) ∨
         (CompletedBefore ctx.program record other ∧
           (record.subject = other.subject ∨ flowReaches ctx.program [record.subject] other.subject = true ∨
-            (subjectData ctx.program other.subject).reads.meets (subjectData ctx.program record.subject).writes = true)) := by
+            (¬ (other.subject ≠ record.subject ∧ flowReaches ctx.program
+                ((((ctx.program.element? other.subject).bind (·.envelope?)).map fun envelope =>
+                  envelope.boundaries.map (·.id)).getD []) record.subject = true) ∧
+              (subjectData ctx.program other.subject).reads.meets (subjectData ctx.program record.subject).writes = true))) := by
   unfold Feature.Compensation.precedes
-  simp only [Bool.or_eq_true, Bool.and_eq_true, bne_iff_ne, ne_eq, beq_iff_eq, or_assoc, completedBefore_iff]
+  simp only [Bool.or_eq_true, Bool.and_eq_true, Bool.not_eq_true', ← Bool.not_eq_true, bne_iff_ne, ne_eq, beq_iff_eq, or_assoc,
+    completedBefore_iff]
 
 /-- The kernel's dependency reads only the program and the records, never the closure's order of positions, so every
 context of one program orders records alike. -/

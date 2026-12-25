@@ -90,7 +90,7 @@ in the IL's one account, as its effect opens with every visible variable (`Kerne
 theorem script_il_reads_all (program : Program) (header : Header) (work : ScriptWork) (envelope : Envelope) :
     (footprint program (.activity header { work := .script work, envelope })).reads.all = true := by
   unfold footprint
-  exact NameSet.union_every (NameSet.union_every (NameSet.union_every (beginReads_script program header work envelope)))
+  exact NameSet.union_every (beginReads_script program header work envelope)
 
 /-- **`rule_il_reads_inputs`** (probe P14's witness, restated): a Business Rule Task whose literal key names a decision
 table reads, in the IL's one account, each variable input of that table, as its decision does
@@ -103,8 +103,7 @@ theorem rule_il_reads_inputs (program : Program) (header : Header) (work : RuleW
     (footprint program (.activity header { work := .rule work, envelope })).reads.all = true ∨
       name ∈ (footprint program (.activity header { work := .rule work, envelope })).reads.names := by
   unfold footprint
-  exact NameSet.union_holds (.inl (NameSet.union_holds (.inl (NameSet.union_holds
-    (.inl (beginReads_rule program header work envelope found logic listed reads))))))
+  exact NameSet.union_holds (.inl (beginReads_rule program header work envelope found logic listed reads))
 
 /-- A subject the program does not declare reads and writes nothing. -/
 theorem subjectData_missing {program : Program} {subject : ElementId} (missing : program.element? subject = none) :
@@ -306,7 +305,7 @@ theorem structurallyBefore_trans {program : Program} {first middle last : Elemen
 theorem beginReads_within {program : Program} {element : Element} :
     NamesWithin (beginReads program element) (footprint program element).reads := by
   unfold footprint
-  exact (NamesWithin.refl _).left.left.left
+  exact (NamesWithin.refl _).left
 
 /-- The flows `flowReaches` follows from an element or a boundary Event. -/
 @[expose] def flowsFrom (program : Program) (id : ElementId) : List FlowId :=

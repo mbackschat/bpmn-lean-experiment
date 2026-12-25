@@ -151,14 +151,18 @@ def completedBefore (ctx : Ctx) (record other : Compensable) : Bool :=
 starts: (b) a Sequence Flow path (`flowReaches`) leads from a boundary Event attached to `record`'s subject to
 `other`'s, a different one, whose record may complete while the subject still runs; or `record` completed first
 (`completedBefore`) and (a) a Sequence Flow path leads from its subject to `other`'s, (c) `other`'s subject reads a
-name `record`'s can write (`subjectData`), or (d) both are records of one subject. -/
+name `record`'s can write (`subjectData`), or (d) both are records of one subject. (c) leaves out a `record` that (b) orders the
+other way: a boundary Event of `other`'s subject led to its own, so `other`'s had begun before it wrote, and admission refuses the
+pair where `other`'s may read the name later (`compensation.dependency.boundary`). -/
 def precedes (ctx : Ctx) (record other : Compensable) : Bool :=
-  let boundaries := (((ctx.program.element? record.subject).bind (·.envelope?)).map fun envelope =>
-    envelope.boundaries.map (·.id)).getD []
-  (record.subject != other.subject && flowReaches ctx.program boundaries other.subject) ||
+  let catches (host target : ElementId) : Bool :=
+    host != target && flowReaches ctx.program ((((ctx.program.element? host).bind (·.envelope?)).map fun envelope =>
+      envelope.boundaries.map (·.id)).getD []) target
+  catches record.subject other.subject ||
     (completedBefore ctx record other &&
       (record.subject == other.subject || flowReaches ctx.program [record.subject] other.subject ||
-        (subjectData ctx.program other.subject).reads.meets (subjectData ctx.program record.subject).writes))
+        (!catches other.subject record.subject &&
+          (subjectData ctx.program other.subject).reads.meets (subjectData ctx.program record.subject).writes)))
 
 def position (ctx : Ctx) (element : ElementId) : Nat :=
   (ctx.program.elements.map (·.header.id)).idxOf element

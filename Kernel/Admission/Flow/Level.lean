@@ -218,6 +218,9 @@ def firstPairs (program : Program) (level : List Element) : List Pair :=
           pairsOf (boundary.outgoing.map .inr) ++ if boundary.interrupting then [] else
             boundary.outgoing.flatMap fun flow => [(.inl element.header.id, .inr flow), (.inr flow, .inr flow)]
 
+/-- Whether an occurrence of a level never holds two tokens, nor an Event Sub-Process beside its token. -/
+def oneTokenAt (program : Program) (level : List Element) : Bool := (firstPairs program level).isEmpty
+
 /-- The flows whose tokens `element` waits for together: a Parallel join's, none for an element one token begins. -/
 def awaited (element : Element) : List FlowId :=
   ((element.gateway?).map fun (_, payload) =>

@@ -269,15 +269,19 @@ function completedBefore(ctx: Ctx, record: Compensable, other: Compensable): boo
  * starts: (b) a Sequence Flow path (`flowReaches`) leads from a boundary Event attached to `record`'s subject to
  * `other`'s, a different one, whose record may complete while the subject still runs; or `record` completed first
  * (`completedBefore`) and (a) a Sequence Flow path leads from its subject to `other`'s, (c) `other`'s subject reads a
- * name `record`'s can write (`subjectData`), or (d) both are records of one subject.
+ * name `record`'s can write (`subjectData`), or (d) both are records of one subject. (c) leaves out a `record` that (b) orders the
+ * other way: a boundary Event of `other`'s subject led to its own, so `other`'s had begun before it wrote, and admission refuses
+ * the pair where `other`'s may read the name later (`compensation.dependency.boundary`).
  */
 function precedes(ctx: Ctx, record: Compensable, other: Compensable): boolean {
-  const subject = programElement(ctx.program, record.subject);
-  const boundaries = ((subject === null ? null : elementEnvelope(subject))?.boundaries ?? []).map((boundary) => boundary.id);
-  return (record.subject !== other.subject && flowReaches(ctx.program, boundaries, other.subject)) ||
+  const catches = (host: ElementId, target: ElementId): boolean => {
+    const subject = programElement(ctx.program, host);
+    return host !== target && flowReaches(ctx.program, ((subject === null ? null : elementEnvelope(subject))?.boundaries ?? []).map((boundary) => boundary.id), target);
+  };
+  return catches(record.subject, other.subject) ||
     (completedBefore(ctx, record, other) &&
       (record.subject === other.subject || flowReaches(ctx.program, [record.subject], other.subject) ||
-        meets(subjectData(ctx.program, other.subject).reads, subjectData(ctx.program, record.subject).writes)));
+        (!catches(other.subject, record.subject) && meets(subjectData(ctx.program, other.subject).reads, subjectData(ctx.program, record.subject).writes))));
 }
 
 function position(ctx: Ctx, element: ElementId): number {

@@ -134,6 +134,10 @@ def withdrawsHostBoundary (reading : Reading) (program : Program) : Visit → Vi
         started.header.parent == some host.header.id && ((host.envelope?).bind (·.multiInstance)).isNone)
   | _, _ => false
 
+/-- Whether a token leaving `source`, or one of its boundary Events, may reach `target`. -/
+def leadsTo (program : Program) (source : Element) (target : ElementId) : Bool :=
+  reaches program (source.header.id :: ((source.envelope?.map (·.boundaries)).getD []).map (·.id)) target
+
 /-- Whether two tokens may arrive at `element` within one occurrence of its level, each beginning an occurrence while
 the other may still be open: two flows of one split lead to it, a boundary that does not interrupt, and so may fire
 beside its host and again, leads to it, a boundary leads to it along two flows, or two of the level's starts or

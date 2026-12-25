@@ -1,5 +1,5 @@
 /**
- * A value read from work that is still open (BPMN 2.0.2 §13.5.5, R-73). `A` writes `x` and stays open while `B` reads `x` and
+ * A value read from work that is still open (BPMN 2.0.2 §13.5.5, R-73). `A` writes `x` and stays open, or may, while `B` reads `x` and
  * completes. `B`'s handler then has to complete before `A`'s begins, yet the records say `A` completed last. So admission refuses the
  * pair (`compensation.dependency.whileOpen`), in every way an occurrence can stay open after an inner write. Each program runs too,
  * without admission: a refused one begins `A`'s handler at once, and an admitted one only `B`'s.
@@ -9,8 +9,8 @@ import { test } from "node:test";
 
 import { admitLocated, decodeProgram } from "./lean-paired.ts";
 import {
-  activity, boundary, catchEvent, compensationTrigger, end, eventSubProcess, gateway, hears, literalValue, loop, mapping, message, scope, start, throwing,
-  throws, userWork, variable, writer,
+  activity, boundary, callWork, catchEvent, compensationTrigger, end, eventSubProcess, externalWork, gateway, hears, literalValue, loop, mapping, message, scope, start,
+  text as literal, throwing, throws, userWork, variable, writer,
 } from "./admission-refusal-support.ts";
 import type { Json } from "./admission-refusal-support.ts";
 import { compensateAll, complete, driveFrom, waiting } from "./compensation-support.ts";
@@ -20,7 +20,7 @@ const marked: Json = { forCompensation: true, incoming: [], outgoing: [] };
 const compensable = (id: string, boundaries: Json[] = []): Json =>
   ({ compensationHandlers: [`${id}h`], boundaries: [boundary(`${id}b`, compensationTrigger, { interrupting: false }), ...boundaries] });
 const text = (value: string): Json => ({ kind: "string", value });
-const inScope = (id: string, inside: Json[], parent: string | null, env: Json = {}, kind: Json | string = "embedded", trigger: Json | null = null): Json[] =>
+const inScope = (id: string, inside: Json[], parent: string | null, env: Json = {}, kind: Json | string = "embedded", trigger: Json | string | null = null): Json[] =>
   [scope(id, kind, {}, env, parent), start(`${id}s`, trigger, [], id), ...inside, end(`${id}x`, "none", id)];
 /** `R` writes `x` in the Scope `parent`. */
 const writing = (parent: string): Json[] => writer("R", "x", "made", parent)[0];
@@ -44,6 +44,11 @@ type Way = Readonly<{
   /** What completes after `U` has begun `A`, in this order, before `V`. */
   steps: Json[];
   refused: boolean;
+  /** More of `A`'s envelope, and its handler where that is not `Ah`. */
+  env?: Json;
+  handler?: string;
+  /** Whether both handlers begin, since `B` never reads what `A` writes. */
+  unread?: true;
   /** Whether `A`'s handler begins alone, since `A` reads what instances run over. */
   alone?: true;
   /** The schedules admission does not refuse for another reason, both by default. */
@@ -56,9 +61,43 @@ const depthFirst = ["declarationDepthFirst"];
 const signalled = { around: [user("G"), throwing("Gt", throws("Go")), end("Gx")], flows: "F>G G>Gt Gt>Gx" };
 const submitting = { schedules: depthFirst, options: { submission: "installsVariables", deliveryVariables: "installs", undeclaredWrite: "atInstanceRoot" } };
 const onM = message({ messageRef: "M", name: { literal: { value: "M" } } });
+const ending = message({ messageRef: "K", name: { literal: { value: "K" } } });
 const received = (element: string, values: [string, Json][]): Json => ({ kind: "deliver", occurrence: { processInstanceId: "I", elementId: element, activation: 1 },
   trigger: { kind: "message", channel: { kind: "directMessage", messageId: "M" } }, variables: values.map(([name, value]) => ({ name, value })) });
+/** What a host answers for `element`'s work: that it succeeded, or a worker's failed attempt that reports `x` and leaves one more. */
+const answered = (element: string, failed = false): Json => ({ kind: "effectResult", occurrence: { processInstanceId: "I", elementId: element, activation: 1 },
+  outcome: failed ? { kind: "technicalFailure", worker: { retries: 1, variables: [{ name: "x", value: text("made") }], locals: [] } } : { kind: "success", outputs: [] } });
+const jobFires = (element: string): Json => ({ kind: "timerFire", logicalTimeMs: 0, occurrence: { processInstanceId: "I", elementId: element, activation: 1, role: "job" } });
+const incidents = { schedules: depthFirst, options: { technicalFailure: "incident" } };
+/** A Call of `L`, which throws an Escalation nothing catches before its User Task: the Call writes `x` as it passes the Escalation on, and again as it completes. */
+const calling = (id: string, env: Json, parent: string | null): Json => activity(id, callWork({ calledElement: literal("L"), outputs: [mapping("x", literalValue(text("made")))] }), env, parent);
+const called = { processes: [processOf("L", [start("LS"), throwing("LX", { escalation: { payload: { code: "X" } } }), user("LU"), end("LE")], "LS>LX LX>LU LU>LE")],
+  schedules: depthFirst, options: { raisedCallOutputs: "atCalledRoot" } };
+const inCall = (call: string, element: string): Json => ({ ...complete(element), occurrence: { processInstanceId: call, elementId: element, activation: 1 } });
 const ways: readonly Way[] = [
+  { name: "a worker that reports the value with a failed attempt and goes on", subject: [activity("A", externalWork(), compensable("A"))], flows: "",
+    steps: [answered("A", true), complete("W"), answered("A")], refused: true, ...incidents },
+  { name: "a worker inside it that reports the value with a failed attempt and goes on", inside: [activity("T", externalWork(), {}, "A")], flows: "As>T T>Ax",
+    steps: [answered("T", true), complete("W"), answered("T")], refused: true, ...incidents },
+  { name: "a worker whose failed attempt reports nothing under the profile", inside: [activity("T", externalWork(), {}, "A")], flows: "As>T T>Ax",
+    steps: [complete("W"), answered("T")], refused: false, schedules: depthFirst, unread: true },
+  { name: "a Call that writes its outputs as it passes an Escalation on, and goes on", subject: [calling("A", compensable("A"), null)], flows: "",
+    steps: [complete("W"), inCall("call:1:I:1:A:1", "LU")], refused: true, ...called },
+  { name: "a Call inside it that writes its outputs as it passes an Escalation on, and goes on", inside: [calling("K", {}, "A")], flows: "As>K K>Ax",
+    steps: [complete("W"), inCall("call:1:I:1:K:1", "LU")], refused: true, ...called },
+  { name: "a job after the write, of the element that writes", inside: writer("R", "x", "made", "A", { asyncAfter: true })[0], flows: "As>R R>Ax", extra: written,
+    steps: [complete("W"), jobFires("R")], refused: true },
+  { name: "a job before the element after the write", inside: [...writing("A"), activity("T", "manual", { asyncBefore: true }, "A")], flows: "As>R R>T T>Ax", extra: written,
+    steps: [complete("W"), jobFires("T")], refused: true, alone: true },
+  { name: "a job of its own after it, which its record goes ahead of", inside: writing("A"), env: { asyncAfter: true }, flows: "As>R R>Ax", extra: written,
+    steps: [jobFires("A"), complete("W")], refused: false },
+  { name: "a token that waits after the write at a Parallel join until an Event Sub-Process ends it",
+    inside: [activity("T", userWork(), { boundaries: [boundary("N", onM, { interrupting: true, outgoing: ["N_P"] }, [mapping("x", variable("payload"))])] }, "A"), gateway("P", "parallel", {}, "A"),
+      ...inScope("K", [], "A", {}, eventSubProcess(ending, true), ending)], flows: "As>T T>P N>P P>Ax Ks>Kx",
+    steps: [{ ...received("N", []), payload: text("made") }, complete("W"), { ...received("Ks", []), trigger: { kind: "message", channel: { kind: "directMessage", messageId: "K" } } }], refused: true },
+  { name: "a compensation handler of its own, an Event Sub-Process, which cannot run while it is open", handler: "K",
+    inside: [user("T", "A"), user("Kt", "K"), ...inScope("K", [], "A", marked, eventSubProcess(compensationTrigger, true), compensationTrigger)], flows: "As>T T>Ax Ks>Kt Kt>Kx",
+    steps: [submits("T"), complete("W")], refused: false, ...submitting },
   { name: "a wait after the write", inside: [...writing("A"), user("T", "A")], flows: "As>R R>T T>Ax", extra: written, steps: [complete("W"), complete("T")], refused: true },
   { name: "a wait beside the write", inside: [gateway("P", "parallel", {}, "A"), user("I", "A"), ...writing("A"), user("T", "A")], flows: "As>P P>I I>R R>Ax P>T T>Ax", extra: written,
     steps: [complete("I"), complete("W"), complete("T")], refused: true },
@@ -99,8 +138,8 @@ const ways: readonly Way[] = [
 
 const program = (way: Way, schedule: string): Json => {
   const model = modelOf([start("S"), gateway("F", "parallel"), user("U"), ...(way.leads === undefined ? [user("W")] : []), gateway("J", "parallel"), user("V"), throwing("Q", compensateAll), end("E"),
-    ...(way.subject ?? inScope("A", way.inside ?? [], null, compensable("A", way.boundaries ?? []))),
-    ...inScope("B", [], null, { ...compensable("B"), outputs: [mapping("saved", variable("x"))] }), user("Ah", null, marked), user("Bh", null, marked),
+    ...(way.subject ?? inScope("A", way.inside ?? [], null, { ...compensable("A", way.boundaries ?? []), ...way.env, ...(way.handler === undefined ? {} : { compensationHandlers: [way.handler], boundaries: [] }) })),
+    ...inScope("B", [], null, { ...compensable("B"), outputs: [mapping("saved", variable("x"))] }), ...(way.handler === undefined ? [user("Ah", null, marked)] : []), user("Bh", null, marked),
     ...(way.around ?? []), ...(way.processes ?? []).flatMap(({ elements }) => elements)],
   [...along(`S>F F>U U>A ${way.leads ?? "F>W W>B"} Bs>Bx A>J B>J J>V V>Q Q>E ${way.flows} ${(way.processes ?? []).map(({ flows }) => flows).join(" ")}`.trim().replace(/\s+/g, " ")), ...(way.extra ?? [])],
   ["items", "saved", "x"], (way.processes ?? []).map(({ process }) => process));
@@ -116,7 +155,7 @@ for (const way of ways) {
       assert.ok(decoded.ok, decoded.ok ? "" : decoded.refusal);
       assert.deepEqual(admitLocated(decoded.value), way.refused ? { code: "compensation.dependency.whileOpen", element: "A", related: ["B"], property: null } : null);
       const outcome = driveFrom(model, initial, complete("U"), ...way.steps, complete("V"));
-      assert.deepEqual(waiting(outcome), way.alone ? ["Ah"] : way.refused ? ["Ah", "Bh"] : ["Bh"]);
+      assert.deepEqual(waiting(outcome), way.alone ? ["Ah"] : way.refused || way.unread ? ["Ah", "Bh"] : ["Bh"]);
     });
   }
 }

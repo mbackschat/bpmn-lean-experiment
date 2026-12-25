@@ -24,8 +24,10 @@ forward-compatible restriction: a later causal order may admit these models by o
 states the guarantee yet.
 
 Records of two closures keep the order their inputs came in, under every schedule. That order is wrong where a subject read what
-another wrote while still open and completed before it, so such a pair is refused under every schedule (`openRead`,
-`compensation.dependency.whileOpen`). What is left for the checks above are the reads one closure makes.
+another wrote while still open and completed before it, so under every schedule a pair that may do so is refused unless the writer
+is shown to complete with each such write (`openRead`, `compensation.dependency.whileOpen`), and so is an Activity that may read
+what one its own boundary Event led to wrote (`readsBack`, `compensation.dependency.boundary`). What is left for the checks above
+are the reads one closure makes.
 
 What may follow a subject (`laterThan`) has to hold all that might, since what it leaves out is taken never to come later. In the
 closure that completes the subject a dependency has two times: before it completes, by what its own work sets off; and after it
@@ -45,8 +47,8 @@ namespace Kernel.Admission.Flow.Order
 
 open Kernel.Admission.Flow
 open Kernel.Admission.Flow.Concurrency
-open Kernel.Admission.Flow.Level (Pairs inclusiveJoin firesAtRest parkedAt releasedBeside restAt restBeside)
-open Kernel.Admission.Flow.Occurrences (anchorOf enclosingAcross passedBy)
+open Kernel.Admission.Flow.Level (Pairs inclusiveJoin firesAtRest parkedAt releasedBeside oneTokenAt restAt restBeside)
+open Kernel.Admission.Flow.Occurrences (anchorOf enclosingAcross leadsTo passedBy)
 
 /-- Whether `element` names a compensation handler. -/
 def compensable (element : Element) : Bool :=
@@ -146,84 +148,111 @@ def waitOf (program : Program) : Visit → Option Element
   | visit@(.enters element) => (visitSubscription visit).map fun _ => element
   | .passes _ => none
 
-/-- Whether `visit` fires a catch that leaves open what it catches beside: its host, or the Scope an Event Sub-Process starts in. -/
-def leavesOpen (reading : Reading) (visit : Visit) : Bool :=
-  (visitSubscription visit).isSome && !takesSubscription reading visit
-
 /-- Whether one occurrence of `element` runs its work more than once, so that it stays open between two rounds or two instances. -/
 def repeats (element : Element) : Bool :=
   element.envelope?.any fun envelope => envelope.multiInstance.isSome || envelope.standardLoop.isSome
-
-/-- Whether an occurrence of `element` may rest: until an input, a write that releases it, or the end of the handlers it began. -/
-def mayRest (reading : Reading) (program : Program) (element : Element) : Bool :=
-  awaitsStimulus element || mayHold program element || reading.compensates element
-
-/-- Whether `subject` may be open still once `closure` has run in it: something in it waits, which the closure began or which
-rests beside a wait of it the closure ended, or that wait goes on beside what it caught, or comes again. -/
-def mayStayOpen (reading : Reading) (program : Program) (beside : Option Pairs) (closure : Closure) (subject : Element) : Bool :=
-  let id := subject.header.id
-  let inside (element : Element) : Bool := element.header.id != id && liesWithin program element subject
-  let upTo (element : Element) : Option (List ElementId) :=
-    (enclosingAcross program element).map fun around => element.header.id :: around.takeWhile (· != id)
-  let waits := program.elements.filter fun element => inside element && mayRest reading program element
-  waits.any (closure.begun.contains ·.header.id) || closure.taken.any fun (visit, _) =>
-    (waitOf program visit).any fun ended => inside ended && (leavesOpen reading visit || match upTo ended with
-      | none => true
-      | some around => program.elements.any (fun element => around.contains element.header.id && repeats element) ||
-        waits.any fun wait => match upTo wait with
-          | none => true
-          | some over => around.any fun first => over.any fun second =>
-            (first != second || ended.header.id == wait.header.id) && restAt beside first second)
-
-/-- Two subjects one trigger may meet, of which the second may read what the first writes at `sites` before it completes. -/
-structure OpenRead where
-  writer : Element
-  reader : Element
-  sites : List ElementId
 
 /-- Whether one run of a trigger may meet records of both subjects, side by side. -/
 def mayMeet (reading : Reading) (program : Program) (first second : Element) : Bool :=
   !liesIn program first second.header.id && !liesIn program second first.header.id &&
     home program first == home program second && together reading program first second
 
-/-- The pairs, a subject with itself included, whose second subject may run beside the first and reads a name written inside
-it, or by the first itself in one of several rounds or as a boundary Event it goes on beside catches. -/
-def openReads (reading : Reading) (program : Program) (beside : Option Pairs) : List OpenRead :=
-  let all := subjects program
-  all.flatMap fun writer =>
-    let goesOn := (((writer.envelope?.map (·.boundaries)).getD []).filter (!·.interrupting)).foldl
-      (fun found attached => found.union (reading.fires attached)) {}
-    let own := if repeats writer then (subjectData program writer.header.id).writes else goesOn
-    let written := (writer.header.id, own) ::
-      (program.interior writer).map fun element => (element.header.id, (runData program element).writes)
-    all.filterMap fun reader =>
-      let reads := (subjectData program reader.header.id).reads
-      let sites := (written.filter fun (_, writes) => reads.meets writes).map (·.1)
-      if !sites.isEmpty && mayMeet reading program writer reader && openBeside program beside writer reader then
-        some { writer, reader, sites }
-      else none
-
-/-- The first of `pairs` whose reader may read, and complete, while the writer is open after the write. `precedes` takes the
-record that completed last for the dependent one, but §13.5.5 has the reader's handler complete before the writer's begins
-whichever completed first, and an Activity may produce data while it runs (§10.4.1), so the two would run at once. The writer is
-still open where it itself writes, where it may stay open after a closure that writes (`mayStayOpen`), or where that closure
-also fires a catch outside it, beyond the input's own, on the way to the reader. No key of a record says what its subject read,
-so admission refuses the pair, under every schedule. -/
-def openRead (reading : Reading) (program : Program) (beside : Option Pairs) (pairs : List OpenRead) :
-    Option (String × ElementId × List ElementId) :=
-  if pairs.isEmpty then none
+/-- What an occurrence of `element` may write and stay open after: what a non-interrupting boundary Event of its catches, a User Task's
+properties, which its entry writes (R-51), a worker's failed report (`reportsFailures`), and all it writes for a loop's rounds and for a
+Call, whose outputs an Error or Escalation it passes on writes too (CIB-EXT-0034). -/
+def earlyWrites (reading : Reading) (program : Program) (element : Element) : NameSet :=
+  let passes := (element.activity?.any (·.2.work.call?.isSome)) && program.options.raisedCallOutputs != .none
+  if repeats element || passes then (runData program element).writes
   else
-    let walks := inputClosures reading program
-    (pairs.find? fun pair =>
-      let id := pair.writer.header.id
-      let within := (pair.reader :: program.interior pair.reader).map (·.header.id)
-      pair.sites.contains id || walks.any fun (begun, closure) =>
-        let waited := closure.taken.filterMap fun (visit, _) => (waitOf program visit).map (visit, ·)
-        let ran := pair.sites.any fun site => closure.completed.contains site || waited.any (·.2.header.id == site)
-        !closure.checked || (ran && (mayStayOpen reading program beside closure pair.writer ||
-          (within.any closure.completed.contains && waited.any fun (visit, ended) =>
-            (ended.header.id == id || !liesWithin program ended pair.writer) && !(begun.map visitKey).contains (visitKey visit))))).map
-      fun pair => ("compensation.dependency.whileOpen", pair.writer.header.id, [pair.reader.header.id])
+    let properties := ((element.activity?.bind (·.2.work.user?)).map fun task => task.properties.map (·.target)).getD []
+    (((element.envelope?.map (·.boundaries)).getD []).filter (!·.interrupting)).foldl
+      (fun found attached => found.union (reading.fires attached)) { names := properties, all := reportsFailures program element }
+
+/-- Whether a token surely runs through `element` in the closure that brings it there. All else may keep it: a wait for an input
+or a host, an Activity that may wait Ready, a Scope or Call, a loop, a join, a job, and the end of the handlers a throw begins. -/
+def runsThrough (reading : Reading) (program : Program) (element : Element) : Bool :=
+  !awaitsStimulus element && !mayHold program element && !holdsWork element && !repeats element && !firesAtRest element &&
+    !element.jobBefore && !element.jobAfter && !reading.compensates element &&
+    ((element.event?.bind (·.2.throw?)).bind Throw.effect?).isNone
+
+/-- Whether `element` is a compensation handler of some element. -/
+def handles (program : Program) (element : Element) : Bool :=
+  program.elements.any fun subject => ((subject.envelope?.map (·.compensationHandlers)).getD []).contains element.header.id
+
+/-- What may run inside `subject` while it is open: all of it but the compensation handlers and what lies in them, an Event Sub-Process
+that is one included, where nothing inside begins them. They run once it, or what they undo, has completed. -/
+def runsInside (reading : Reading) (program : Program) (subject : Element) : List Element :=
+  let inside := program.interior subject
+  if inside.any reading.compensates then inside
+  else
+    let undoing := (inside.filter (handles program)).map (·.header.id)
+    inside.filter fun element => !undoing.any fun handler => handler == element.header.id || liesIn program element handler
+
+/-- Whether `writer` surely completes in the closure in which `site`, inside it, completes or a boundary Event of `site` fires: no
+handlers run in it, each level from `site` outward to `writer` holds one token and no Event Sub-Process, each Scope between them
+runs once, and all the token may come to on its way out runs through. -/
+def endsWith (reading : Reading) (program : Program) (writer site : Element) : Bool :=
+  !(program.interior writer).any reading.compensates &&
+    (site :: (ancestors program program.elements.length site.header.parent).takeWhile (·.header.id != writer.header.id)).all fun inner =>
+      let level := (program.siblings inner.header).filter (!handles program ·)
+      !inner.jobAfter && (inner.header.id == site.header.id || !repeats inner) && oneTokenAt program level &&
+        level.all fun element => runsThrough reading program element || !leadsTo program inner element.header.id
+
+/-- Whether `closure`, which `begun` begins, runs one of `sites` and also ends a wait outside `subject`, beyond the input's own. -/
+def resumes (program : Program) (subject : Element) (sites : List ElementId) (begun : List Visit) (closure : Closure) : Bool :=
+  let waited := closure.taken.filterMap fun (visit, _) => (waitOf program visit).map (visit, ·)
+  (sites.any fun site => closure.completed.contains site || waited.any (·.2.header.id == site)) &&
+    waited.any fun (visit, ended) => (ended.header.id == subject.header.id || !liesWithin program ended subject) &&
+      !(begun.map visitKey).contains (visitKey visit)
+
+/-- The first pair of subjects one trigger may meet and that may run beside each other, a subject with itself included, whose second
+may read a value the first wrote, and complete, before the first's record exists. `precedes` takes the record that completed last for
+the dependent one, but §13.5.5 has the reader's handler complete before the writer's begins whichever completed first, and an
+Activity may produce data while it runs (§10.4.1), so the two would run at once. No key of a record says what its subject read, so
+admission accepts a pair, under every schedule, only where each write the reader may read, the writer's own as it completes aside,
+which its record goes with,
+
+1. is none the writer or an element inside it makes while it stays open (`earlyWrites`),
+2. has the writer complete in its closure (`endsWith`), and
+3. has no closure that makes it end a wait outside the writer, beyond the input's own (`resumes`), and complete the reader. -/
+def openRead (reading : Reading) (program : Program) (beside : Option Pairs) : Option (String × ElementId × List ElementId) :=
+  let all := subjects program
+  let walks : Thunk (List (List Visit × Closure)) := .mk fun _ => inputClosures reading program
+  all.findSome? fun writer =>
+    let id := writer.header.id
+    let inside := runsInside reading program writer
+    let early := ((writer :: inside).map (earlyWrites reading program)).foldl NameSet.union
+      (if repeats writer then (subjectData program id).writes else {})
+    let sites := inside.map fun element => (element, (runData program element).writes)
+    (all.find? fun reader =>
+      let reads := (subjectData program reader.header.id).reads
+      let written := (sites.filter fun (_, writes) => reads.meets writes).map (·.1)
+      (reads.meets early || !written.isEmpty) && mayMeet reading program writer reader && openBeside program beside writer reader &&
+        (reads.meets early || written.any (!endsWith reading program writer ·) || walks.get.any fun (begun, closure) =>
+          !closure.checked || (closure.completed.contains reader.header.id &&
+            resumes program writer (written.map (·.header.id)) begun closure))).map
+      fun reader => ("compensation.dependency.whileOpen", id, [reader.header.id])
+
+/-- The first subject that a boundary Event of a compensable Activity leads to, and that writes what the Activity may read after that:
+once begun (`laterReads`), which a boundary Event that ends it leaves no record of, or as it begins again for the same trigger.
+§13.5.5 has the subject's handler complete before the Activity's, for the Event, and after it, for the data, and
+`Kernel.Feature.Compensation.precedes` reads the Event alone. -/
+def readsBack (program : Program) (beside : Option Pairs) : Option (String × ElementId × List ElementId) :=
+  (program.elements.filter compensable).findSome? fun host =>
+    let id := host.header.id
+    let boundaries := (host.envelope?.map (·.boundaries)).getD []
+    let reads := (subjectData program id).reads
+    let scopes := ancestors program program.elements.length host.header.parent
+    let inner := host :: ((home program host).map fun keeps => scopes.takeWhile (·.header.id != keeps)).getD scopes
+    let again := inner.any fun scope =>
+      let id := scope.header.id
+      repeats scope || leadsTo program scope id || restAt beside id id
+    let leads (origins : List Boundary) (other : Element) : Bool := flowReaches program (origins.map (·.id)) other.header.id
+    (program.elements.find? fun other =>
+      let writes := (subjectData program other.header.id).writes
+      compensable other && other.header.id != id && reads.meets writes && ((again && leads boundaries other) ||
+        (leads (boundaries.filter (!·.interrupting)) other && (laterReads program id).meets writes))).map
+      fun led => ("compensation.dependency.boundary", led.header.id, [id])
 
 /-- Whether `reader` reads a name `writer` may write, §13.5.5's data dependency. -/
 def readsFrom (program : Program) (reader writer : Element) : Bool :=
@@ -265,7 +294,7 @@ def unorderedPairs (reading : Reading) (program : Program) (sameClosure : Elemen
 code, the subject it names and the other subject of a pair. -/
 def unorderedRecords (reading : Reading) (program : Program) : Option (String × ElementId × List ElementId) :=
   let (beside, reading) := exactly reading program
-  let early (_ : Unit) := openRead reading program beside (openReads reading program beside)
+  let early (_ : Unit) := readsBack program beside <|> openRead reading program beside
   match program.options.branchSchedule with
   | .declarationDepthFirst => early ()
   | .orderInvariant =>

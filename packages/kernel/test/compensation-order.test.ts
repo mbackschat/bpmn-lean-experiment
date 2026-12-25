@@ -122,7 +122,7 @@ test("a later subject whose field or boundary reads a name an earlier one writes
   }
 });
 
-test("an external task counts as writing every name, since its worker's variables outlive it, and a delegate does not", () => {
+test("work whose result outlives it counts as writing every name: an external task's, and a delegate's that has no frame to keep it in", () => {
   const locals = { localValues: "activityLocals", undeclaredWrite: "atInstanceRoot" };
   const done: Json = {
     kind: "effectResult", commandId: "worker", occurrence: { processInstanceId: "I", elementId: "A", activation: 1 },
@@ -133,7 +133,19 @@ test("an external task counts as writing every name, since its worker's variable
   ), options), bound, work === external ? done : { ...done, outcome: { kind: "success", outputs: [] } }, complete("B"), complete("X")));
   assert.deepEqual(compensated(external, locals, "x"), ["HB"]);
   assert.deepEqual(compensated(external, locals, "y"), ["HB"]);
-  assert.deepEqual(compensated(serviceWork(), locals, "x"), ["HA", "HB"]);
+  assert.deepEqual(compensated(serviceWork(), locals, "x"), ["HB"]);
+  assert.deepEqual(compensated(serviceWork(), {}, "x"), ["HA", "HB"]);
+});
+
+test("a later external task whose error definition reads a name an earlier subject writes is compensated first", () => {
+  const compensated = (name: string): string[] => waiting(driveFrom(withOptions(forked(
+    [writing("A", "HA", [mapping("x", text("a"))]),
+      activity("B", externalWork([{ errorRef: null, code: "E", expression: { simpleBoolean: { body: { stringEquals: { name, value: "never" } } } }, codeVariable: null, messageVariable: null }]), { compensationHandlers: ["HB"] })],
+    [handlerTask("HA"), handlerTask("HB")],
+  ), {}), bound, complete("A"),
+  { kind: "effectResult", commandId: "worker", occurrence: { processInstanceId: "I", elementId: "B", activation: 1 }, outcome: { kind: "success", outputs: [] } }, complete("X")));
+  assert.deepEqual(compensated("x"), ["HB"]);
+  assert.deepEqual(compensated("y"), ["HA", "HB"]);
 });
 
 /** `A`, a Sub-Process holding `inner` between `AS` and `AE` and `extra`, beside `B`, which reads `y`. */
