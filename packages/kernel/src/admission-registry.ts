@@ -606,7 +606,7 @@ function kindChecks(program: Program, throws: readonly Element[], entry: Element
         () => Subscriptions.payloadHostLocal(payload.envelope.inputs.map((input) => input.target), payload.envelope.boundaries),
         () => boundaryData(program, header, payload.envelope.boundaries),
         () => Scopes.nestedCompensation(program, interruptingEventSubProcess, throws, header, payload.envelope),
-        () => Scopes.boundaryDependency(program, header, payload.envelope),
+        () => Order.boundaryDependency(program, header),
       );
     }
     case ElementTag.Scope: {
@@ -640,7 +640,7 @@ function kindChecks(program: Program, throws: readonly Element[], entry: Element
         () => Subscriptions.payloadHostLocal(payload.envelope.inputs.map((input) => input.target), payload.envelope.boundaries),
         () => boundaryData(program, header, payload.envelope.boundaries),
         () => Scopes.nestedCompensation(program, interruptingEventSubProcess, throws, header, payload.envelope),
-        () => Scopes.boundaryDependency(program, header, payload.envelope),
+        () => Order.boundaryDependency(program, header),
       );
     }
     case ElementTag.Event:

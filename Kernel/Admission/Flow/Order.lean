@@ -174,11 +174,16 @@ def earlyWrites (reading : Reading) (program : Program) (element : Element) : Na
     (((element.envelope?.map (·.boundaries)).getD []).filter (!·.interrupting)).foldl
       (fun found attached => found.union (reading.fires attached)) { names := properties, all := reportsFailures program element }
 
+/-- Whether `element` or a boundary Event of it leaves by a job, so that what comes after it waits for the job's run, or nothing does
+and its Scope ends only then. -/
+def defersLeave (element : Element) : Bool :=
+  element.jobAfter || ((element.envelope?.map (·.boundaries)).getD []).any fun attached => attached.envelope.asyncBefore || attached.envelope.asyncAfter
+
 /-- Whether a token surely runs through `element` in the closure that brings it there. All else may keep it: a wait for an input
 or a host, an Activity that may wait Ready, a Scope or Call, a loop, a join, a job, and the end of the handlers a throw begins. -/
 def runsThrough (reading : Reading) (program : Program) (element : Element) : Bool :=
   !awaitsStimulus element && !mayHold program element && !holdsWork element && !repeats element && !firesAtRest element &&
-    !element.jobBefore && !element.jobAfter && !reading.compensates element &&
+    !element.jobBefore && !defersLeave element && !reading.compensates element &&
     ((element.event?.bind (·.2.throw?)).bind Throw.effect?).isNone
 
 /-- Whether `element` is a compensation handler of some element. -/
@@ -195,13 +200,13 @@ def runsInside (reading : Reading) (program : Program) (subject : Element) : Lis
     inside.filter fun element => !undoing.any fun handler => handler == element.header.id || liesIn program element handler
 
 /-- Whether `writer` surely completes in the closure in which `site`, inside it, completes or a boundary Event of `site` fires: no
-handlers run in it, each level from `site` outward to `writer` holds one token and no Event Sub-Process, each Scope between them
+handlers run in it, no job stands where the token leaves (`defersLeave`), each level from `site` outward to `writer` holds one token and no Event Sub-Process, each Scope between them
 runs once, and all the token may come to on its way out runs through. -/
 def endsWith (reading : Reading) (program : Program) (writer site : Element) : Bool :=
   !(program.interior writer).any reading.compensates &&
     (site :: (ancestors program program.elements.length site.header.parent).takeWhile (·.header.id != writer.header.id)).all fun inner =>
       let level := (program.siblings inner.header).filter (!handles program ·)
-      !inner.jobAfter && (inner.header.id == site.header.id || !repeats inner) && oneTokenAt program level &&
+      !defersLeave inner && (inner.header.id == site.header.id || !repeats inner) && oneTokenAt program level &&
         level.all fun element => runsThrough reading program element || !leadsTo program inner element.header.id
 
 /-- Whether `closure`, which `begun` begins, runs one of `sites` and also ends a wait outside `subject`, beyond the input's own. -/
@@ -220,7 +225,9 @@ which its record goes with,
 
 1. is none the writer or an element inside it makes while it stays open (`earlyWrites`),
 2. has the writer complete in its closure (`endsWith`), and
-3. has no closure that makes it end a wait outside the writer, beyond the input's own (`resumes`), and complete the reader. -/
+3. has no closure that makes it end a wait outside the writer, beyond the input's own (`resumes`), and complete the reader.
+
+Two instances of one parallel Sub-Process are no such pair: §13.5.5 lets them compensate in parallel, whatever they read. -/
 def openRead (reading : Reading) (program : Program) (beside : Option Pairs) : Option (String × ElementId × List ElementId) :=
   let all := subjects program
   let walks : Thunk (List (List Visit × Closure)) := .mk fun _ => inputClosures reading program
@@ -309,5 +316,21 @@ def unorderedRecords (reading : Reading) (program : Program) : Option (String ×
             else sequential subject
         else sequential subject
       alone <|> unorderedPairs reading program sameClosure later (subjects program) <|> early ()
+
+/-- BPMN 2.0.2 §13.5.5: "If a Sub-Process A has a boundary Event connected to Activity B, then compensation of B MUST be
+performed before compensation of A if that particular Event occurred." Compensation orders B's handler first whenever a
+path (`flowReaches`) leads from a boundary of A to B, but B's record shows only that B completed, so it shows the Event
+occurred only when every path into B starts at a boundary of A. A path's origin is the element or boundary Event it
+starts at, one that `transits` does not pass; a B whose origins include a boundary of A and anything else is refused, since its
+record cannot show which arrival it stems from. Either may be compensable or a `group`, which leaves a record too. -/
+def boundaryDependency (program : Program) (header : Header) : Option String :=
+  let origins := (program.elements.flatMap fun element =>
+      element.header.id :: ((element.envelope?.map fun envelope => envelope.boundaries.map (·.id)).getD [])).filter
+    fun id => !transits program id && flowReaches program [id] header.id
+  let hosts := origins.map fun origin => (program.boundary? origin).map (·.1.header.id)
+  let records (id : ElementId) : Bool := (program.element? id).any fun element => compensable element || group program element
+  if hosts.any (fun host => host.any records && hosts.any (· != host)) && records header.id then
+    some "compensation.dependency.boundary"
+  else none
 
 end Kernel.Admission.Flow.Order

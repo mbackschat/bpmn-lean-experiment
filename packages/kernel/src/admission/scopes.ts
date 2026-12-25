@@ -32,7 +32,6 @@ import {
   type Subscription,
   type TransactionScope,
 } from "../il/types.js";
-import { flowReaches, transits } from "../il/paths.js";
 
 /** Whether the Activity is begun by its parent Scope's implicit start. */
 export function implicitChild(program: Program, header: Header): boolean {
@@ -296,30 +295,4 @@ export function nestedCompensation(
   program: Program, interrupts: (payload: ScopePayload) => boolean, throws: readonly Element[], header: Header, envelope: Envelope,
 ): string | null {
   return envelope.compensationHandlers.length === 0 ? null : handOn(program, interrupts, throws, program.elements.length + 1, header.parent);
-}
-
-/**
- * BPMN 2.0.2 §13.5.5: "If a Sub-Process A has a boundary Event connected to Activity B, then compensation of B MUST be
- * performed before compensation of A if that particular Event occurred." Compensation orders B's handler first whenever
- * a path (`flowReaches`) leads from a boundary of A to B, but B's record shows only that B completed, so it shows the
- * Event occurred only when every path into B starts at a boundary of A. A path's origin is the element or boundary
- * Event it starts at, one that `transits` does not pass; a compensable B whose origins include a boundary of a
- * compensable A and anything else is refused, since its record cannot show which arrival it stems from.
- */
-export function boundaryDependency(program: Program, header: Header, envelope: Envelope): string | null {
-  const origins = program.elements
-    .flatMap((element) => [elementHeader(element).id, ...(elementEnvelope(element)?.boundaries ?? []).map((boundary) => boundary.id)])
-    .filter((id) => !transits(program, id) && flowReaches(program, [id], header.id));
-  const hosts = origins.map((origin) => {
-    const found = programBoundary(program, origin);
-    return found === null ? null : elementHeader(found[0]).id;
-  });
-  const compensable = (host: ElementId): boolean => {
-    const element = programElement(program, host);
-    return element !== null && (elementEnvelope(element)?.compensationHandlers.length ?? 0) > 0;
-  };
-  return envelope.compensationHandlers.length > 0 &&
-      hosts.some((host) => host !== null && compensable(host) && hosts.some((other) => other !== host))
-    ? "compensation.dependency.boundary"
-    : null;
 }

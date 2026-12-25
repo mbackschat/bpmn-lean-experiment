@@ -105,6 +105,8 @@ for (const { name, env, interrupting = false, again = false, rounds = false, bet
 }
 
 // The same Event, which never occurs: `B`, a Sub-Process without a handler that keeps `C`'s record, runs beside `A` and writes `x`, which `A` reads.
+// Its record cannot show which way led to it, so admission refuses it as it does an Activity with a handler. The run, asked all the same, takes no order.
+const ambiguous = { code: "compensation.dependency.boundary", element: "B", related: [], property: null };
 for (const attachedToo of [true, false]) {
   test(`a boundary Event that never occurs does not turn the order of the data around: ${attachedToo ? "with" : "without"} the Event`, () => {
     const led = attachedToo ? [boundary("N", hears("Go"), { interrupting: false, outgoing: ["N_B"] })] : [];
@@ -117,7 +119,7 @@ for (const attachedToo of [true, false]) {
     const json: Json = { ...model, options: { ...(model.options as Json), branchSchedule: "declarationDepthFirst", implicitCompensation: "everySubProcess" } };
     const decoded = decodeProgram(json);
     assert.ok(decoded.ok, decoded.ok ? "" : decoded.refusal);
-    assert.equal(admitLocated(decoded.value), null);
+    assert.deepEqual(admitLocated(decoded.value), attachedToo ? ambiguous : null);
     const outcome = driveFrom(json, [{ name: "x", value: { kind: "string", value: "before" } }], complete("C"), complete("T"), complete("V"));
     if (attachedToo) assert.deepEqual(outcome, { ok: false, failure: cycle });
     else assert.deepEqual(waiting(outcome).filter((id) => id.endsWith("h")), ["Ah"]);
@@ -136,7 +138,20 @@ test("a flow into the catching Link lets the writer begin before the reader, who
   const json: Json = { ...model, options: { ...(model.options as Json), branchSchedule: "declarationDepthFirst", implicitCompensation: "everySubProcess", linkCatchInflow: "passesOn" } };
   const decoded = decodeProgram(json);
   assert.ok(decoded.ok, decoded.ok ? "" : decoded.refusal);
-  assert.equal(admitLocated(decoded.value), null);
+  assert.deepEqual(admitLocated(decoded.value), ambiguous);
   const outcome = driveFrom(json, [{ name: "x", value: { kind: "string", value: "before" } }], complete("C"), complete("P"), complete("T"), complete("V"));
   assert.deepEqual(outcome, { ok: false, failure: cycle });
+});
+
+test("refused: a writer two ways lead to, one from a boundary Event of a Sub-Process that keeps records without a handler", () => {
+  for (const attached of [true, false]) {
+    const model = modelOf([start("S"), gateway("F", "parallel"),
+      scope("A", "embedded", {}, { boundaries: attached ? [boundary("N", hears("Go"), { interrupting: false, outgoing: ["N_B"] })] : [] }), start("As", null, [], "A"),
+      activity("C", userWork(), { compensationHandlers: ["Ch"], boundaries: [boundary("Cb", compensationTrigger, { interrupting: false })] }, "A"), user("Ch", "A", marked), end("Ax", "none", "A"),
+      ...inScope("B", []), end("Be"), user("V"), throwing("Q", compensateAll), end("E")],
+    along(`S>F F>A F>B ${attached ? "N>B " : ""}As>C C>Ax Bs>Bx B>Be A>V V>Q Q>E`), []);
+    const decoded = decodeProgram({ ...model, options: { ...(model.options as Json), branchSchedule: "declarationDepthFirst", implicitCompensation: "everySubProcess" } });
+    assert.ok(decoded.ok, decoded.ok ? "" : decoded.refusal);
+    assert.deepEqual(admitLocated(decoded.value), attached ? ambiguous : null);
+  }
 });

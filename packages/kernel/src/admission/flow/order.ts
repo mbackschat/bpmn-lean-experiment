@@ -48,6 +48,7 @@ import {
   elementJobBefore,
   elementScope,
   eventPayloadThrow,
+  programBoundary,
   programElement,
   programSiblings,
   scopeKindStart,
@@ -56,12 +57,13 @@ import {
   workUser,
   type Element,
   type ElementId,
+  type Header,
   type Program,
 } from "../../il/types.js";
 import {
   carriesVariables, meets, noNames, programInterior, reportsFailures, runData, runNamed, subjectData, union, type NameSet,
 } from "../../il/footprint.js";
-import { flowReaches, structurallyBefore } from "../../il/paths.js";
+import { flowReaches, structurallyBefore, transits } from "../../il/paths.js";
 import {
   ancestors,
   awaitsStimulus,
@@ -258,6 +260,14 @@ function earlyWrites(reading: Reading, program: Program, element: Element): Name
 }
 
 /**
+ * Whether `element` or a boundary Event of it leaves by a job, so that what comes after it waits for the job's run, or nothing
+ * does and its Scope ends only then.
+ */
+function defersLeave(element: Element): boolean {
+  return elementJobAfter(element) || (elementEnvelope(element)?.boundaries ?? []).some(({ envelope }) => envelope.asyncBefore || envelope.asyncAfter);
+}
+
+/**
  * Whether a token surely runs through `element` in the closure that brings it there. All else may keep it: a wait for an input or
  * a host, an Activity that may wait Ready, a Scope or Call, a loop, a join, a job, and the end of the handlers a throw begins.
  */
@@ -265,7 +275,7 @@ function runsThrough(reading: Reading, program: Program, element: Element): bool
   const activity = elementActivity(element), event = elementEvent(element);
   const thrown = event === null ? null : eventPayloadThrow(event[1]);
   return !awaitsStimulus(element) && !mayHold(program, element) && elementScope(element) === null && !repeats(element) && !firesAtRest(element) &&
-    !elementJobBefore(element) && !elementJobAfter(element) && !reading.compensates(element) &&
+    !elementJobBefore(element) && !defersLeave(element) && !reading.compensates(element) &&
     (activity === null || workCall(activity[1].work) === null) && (thrown === null || throwView(thrown).effect === null);
 }
 
@@ -286,7 +296,7 @@ const handles = (program: Program, element: Element): boolean =>
 
 /**
  * Whether `writer` surely completes in the closure in which `site`, inside it, completes or a boundary Event of `site` fires: no
- * handlers run in it, each level from `site` outward to `writer` holds one token and no Event Sub-Process, each Scope between
+ * handlers run in it, no job stands where the token leaves (`defersLeave`), each level from `site` outward to `writer` holds one token and no Event Sub-Process, each Scope between
  * them runs once, and all the token may come to on its way out runs through.
  */
 function endsWith(reading: Reading, program: Program, writer: Element, site: Element): boolean {
@@ -295,7 +305,7 @@ function endsWith(reading: Reading, program: Program, writer: Element, site: Ele
   const out = [site, ...scopes.slice(0, scopes.findIndex((scope) => elementHeader(scope).id === elementHeader(writer).id))];
   return out.every((inner) => {
     const level = programSiblings(program, elementHeader(inner)).filter((element) => !handles(program, element));
-    return !elementJobAfter(inner) && (inner === site || !repeats(inner)) && oneTokenAt(program, level) &&
+    return !defersLeave(inner) && (inner === site || !repeats(inner)) && oneTokenAt(program, level) &&
       level.every((element) => runsThrough(reading, program, element) || !leadsTo(program, inner, elementHeader(element).id));
   });
 }
@@ -311,6 +321,8 @@ function endsWith(reading: Reading, program: Program, writer: Element, site: Ele
  * 1. is none the writer or an element inside it makes while it stays open (`earlyWrites`),
  * 2. has the writer complete in its closure (`endsWith`), and
  * 3. has no closure that makes it end a wait outside the writer, beyond the input's own (`resumes`), and complete the reader.
+ *
+ * Two instances of one parallel Sub-Process are no such pair: §13.5.5 lets them compensate in parallel, whatever they read.
  */
 function openRead(reading: Reading, program: Program, beside: Beside): Unordered | null {
   const all = subjects(program);
@@ -436,4 +448,30 @@ export function unorderedRecords(read: Reading, program: Program): Unordered | n
     }
   }
   return assertNever(program.options.branchSchedule);
+}
+
+/**
+ * BPMN 2.0.2 §13.5.5: "If a Sub-Process A has a boundary Event connected to Activity B, then compensation of B MUST be
+ * performed before compensation of A if that particular Event occurred." Compensation orders B's handler first whenever
+ * a path (`flowReaches`) leads from a boundary of A to B, but B's record shows only that B completed, so it shows the
+ * Event occurred only when every path into B starts at a boundary of A. A path's origin is the element or boundary
+ * Event it starts at, one that `transits` does not pass; a B whose origins include a boundary of A and anything else is
+ * refused, since its record cannot show which arrival it stems from. Either may be compensable or a `group`, which leaves a
+ * record too.
+ */
+export function boundaryDependency(program: Program, header: Header): string | null {
+  const origins = program.elements
+    .flatMap((element) => [elementHeader(element).id, ...(elementEnvelope(element)?.boundaries ?? []).map((boundary) => boundary.id)])
+    .filter((id) => !transits(program, id) && flowReaches(program, [id], header.id));
+  const hosts = origins.map((origin) => {
+    const found = programBoundary(program, origin);
+    return found === null ? null : elementHeader(found[0]).id;
+  });
+  const records = (id: ElementId): boolean => {
+    const element = programElement(program, id);
+    return element !== null && (compensable(element) || group(program, element));
+  };
+  return hosts.some((host) => host !== null && records(host) && hosts.some((other) => other !== host)) && records(header.id)
+    ? "compensation.dependency.boundary"
+    : null;
 }

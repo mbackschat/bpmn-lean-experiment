@@ -372,7 +372,7 @@ def kindChecks (program : Program) (throws : List Element) : Element → Option 
       Admission.Subscriptions.payloadHostLocal (payload.envelope.inputs.map (·.target)) payload.envelope.boundaries <|>
       boundaryData program header payload.envelope.boundaries <|>
       Admission.Scopes.nestedCompensation program interruptingEventSubProcess throws header payload.envelope <|>
-      Admission.Scopes.boundaryDependency program header payload.envelope
+      Admission.Flow.Order.boundaryDependency program header
   | .scope header payload =>
     envelopeData program header payload.envelope [] <|>
       Admission.Work.handlerCount payload.envelope <|> Admission.Work.jobs Admission.Subscriptions.retryCycleAdmitted payload.envelope <|>
@@ -394,7 +394,7 @@ def kindChecks (program : Program) (throws : List Element) : Element → Option 
       Admission.Subscriptions.payloadHostLocal (payload.envelope.inputs.map (·.target)) payload.envelope.boundaries <|>
       boundaryData program header payload.envelope.boundaries <|>
       Admission.Scopes.nestedCompensation program interruptingEventSubProcess throws header payload.envelope <|>
-      Admission.Scopes.boundaryDependency program header payload.envelope
+      Admission.Flow.Order.boundaryDependency program header
   | .event header payload =>
     Admission.Flow.endOutflow payload <|>
       Admission.Subscriptions.definitionRefs payload.definitionRefs <|>

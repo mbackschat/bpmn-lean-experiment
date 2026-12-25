@@ -1,7 +1,6 @@
 module
 
 public import Kernel.IL.Types
-public import Kernel.IL.Paths
 
 /-! # Admission of Scopes and scope membership. A refusal carries a stable code. -/
 
@@ -204,24 +203,6 @@ def handOn (program : Program) (interrupts : ScopePayload → Bool) (throws : Li
 def nestedCompensation (program : Program) (interrupts : ScopePayload → Bool) (throws : List Element) (header : Header)
     (envelope : Envelope) : Option String :=
   if !envelope.compensationHandlers.isEmpty then handOn program interrupts throws (program.elements.length + 1) header.parent
-  else none
-
-/-- BPMN 2.0.2 §13.5.5: "If a Sub-Process A has a boundary Event connected to Activity B, then compensation of B MUST be
-performed before compensation of A if that particular Event occurred." Compensation orders B's handler first whenever a
-path (`flowReaches`) leads from a boundary of A to B, but B's record shows only that B completed, so it shows the Event
-occurred only when every path into B starts at a boundary of A. A path's origin is the element or boundary Event it
-starts at, one that `transits` does not pass; a compensable B whose origins include a boundary of a compensable A and
-anything else is refused, since its record cannot show which arrival it stems from. -/
-def boundaryDependency (program : Program) (header : Header) (envelope : Envelope) : Option String :=
-  let origins := (program.elements.flatMap fun element =>
-      element.header.id :: ((element.envelope?.map fun envelope => envelope.boundaries.map (·.id)).getD [])).filter
-    fun id => !transits program id && flowReaches program [id] header.id
-  let hosts := origins.map fun origin => (program.boundary? origin).map (·.1.header.id)
-  let compensable (host : ElementId) : Bool :=
-    ((program.element? host).bind (·.envelope?)).any fun hostEnvelope => !hostEnvelope.compensationHandlers.isEmpty
-  if !envelope.compensationHandlers.isEmpty &&
-      hosts.any fun host => host.any compensable && hosts.any (· != host) then
-    some "compensation.dependency.boundary"
   else none
 
 end Kernel.Admission.Scopes
