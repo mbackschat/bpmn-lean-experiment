@@ -150,13 +150,13 @@ theorem wrote_sound {ref : OccurrenceKey} (sound : Proofs.Concurrency.Equal.Soun
     | error e => rw [one] at ran; cases ran
     | ok m => rw [one] at ran; exact ih (write_sound (penned_plain ref) sound one) ran
 
-/-- What stands after the unit stood before it, but the tokens it leaves by. -/
+/-- What stands after the unit stood before it, but the tokens it leaves by and what a condition was last seen as. -/
 structure Left (o : Occurrence) (s t : State) : Prop where
   bound : VarsBound t
   compact : Compact t
   quiet : t.reporting = []
   running : runningOf t = (.ofRoot .seed, 0, [], [], [], [], {})
-  less : ∃ r, Less s r ∧ t.scopeMap = r.scopeMap ∧ t.occurrenceMap = r.occurrenceMap ∧ t.openItems = r.openItems ∧ t.slots = r.slots ∧
+  less : ∃ r, Less s r ∧ t.scopeMap = r.scopeMap ∧ t.occurrenceMap = r.occurrenceMap ∧ (∀ (key : ItemKey) item, t.openItems[key]? = some item → ∃ kind, r.openItems[key]? = some { item with kind }) ∧ t.slots = r.slots ∧
     ∀ (unit : UnitKey) (token : Token), t.queuedTokens[unit]? = some token → r.queuedTokens[unit]? = some token ∨ token.busyScope = o.scope
 
 theorem closer_left (wired : Wired ctx) (model : Model ctx o header payload type_ writes flows) (closes : Closes ctx v x entry o s) (ran : tally ctx v x entry s = .ok t) : Left o s t := by
@@ -179,75 +179,83 @@ theorem closer_left (wired : Wired ctx) (model : Model ctx o header payload type
     have quiet := dry.quieted ctx.positionLe
     unfold closed finishes
     simp only [runningOf, K5bTallied.closing, queueBatch_grouped_eq, Laws.Step.journalDraft_eq],
-    _, (lessM.trans (without_less m o.id)).trans (leave_less _ _), scopes, records, items, slots, queue⟩
+    _, (lessM.trans (without_less m o.id)).trans (leave_less _ _), scopes, records, fun _ item there => ⟨item.kind, items ▸ there⟩, slots, queue⟩
 
-/-- **The other completion still starts as it did.** -/
-theorem Pends.survives (wired : Wired ctx) (model : Model ctx o header payload type_ writes flows) (pends : Pends ctx v x entry o s) (other : Pends ctx w x' entry' o' s) (pair : Pair v w o o')
-    (formed : WellFormed ctx.program t) (ran : tally ctx v x entry s = .ok t) : Pends ctx w x' entry' o' t := by
+/-- Whether a cell speaks of open items: all that an offer writes. -/
+def Itemed : Cell → Prop
+  | .item _ | .itemsWhere _ => True
+  | _ => False
+
+/-- What the other completion starts from is none of the cells this one writes. -/
+theorem closer_untouched (unrelated : Unrelated v w) (acts : o.id ≠ o'.id) (apartX : x ≠ x') : ¬ (closerCells v o x writes s).writes (.scope x') ∧ ¬ (closerCells v o x writes s).writes (.record o'.id) ∧ ¬ (closerCells v o x writes s).writes (.owners o'.id) ∧
+    ¬ (closerCells v o x writes s).writes (.interrupted x') ∧ ¬ (closerCells v o x writes s).writes (.transition w) ∧ ¬ (closerCells v o x writes s).writes (.body o'.id) ∧ ¬ (closerCells v o x writes s).writes (.held o'.id) := by
+  refine ⟨fun written => ?_, fun written => ?_, fun written => ?_, fun written => ?_, fun written => ?_, fun written => ?_, fun written => ?_⟩
+  · rcases written with mine | written
+    · cases mine with
+      | brim brim => cases brim with | rim rim => cases rim
+      | inner kept => cases kept; exact apartX rfl
+    · cases written
+  · rcases written with mine | written
+    · generalize at_ : Cell.record o'.id = c at mine
+      cases mine with
+      | brim brim => cases brim with | rim rim => cases rim <;> cases at_ | token => cases at_
+      | record => exact acts (Cell.record.inj at_).symm
+      | inner kept => cases kept <;> cases at_
+      | _ => cases at_
+    · cases written
+  · rcases written with mine | written
+    · generalize at_ : Cell.owners o'.id = c at mine
+      cases mine with
+      | brim brim => cases brim with | rim rim => cases rim <;> cases at_ | token => cases at_
+      | owners => exact acts (Cell.owners.inj at_).symm
+      | inner kept => cases kept <;> cases at_
+      | _ => cases at_
+    · cases written
+  · rcases written with mine | written
+    · cases mine with
+      | brim brim => cases brim with | rim rim => cases rim
+      | inner kept => cases kept; exact apartX rfl
+    · cases written
+  · rcases written with mine | written
+    · cases mine with
+      | brim brim => cases brim with | rim rim => cases rim; exact unrelated.1 rfl
+      | inner kept => cases kept
+    · cases written
+  · rcases written with mine | written
+    · cases mine with
+      | brim brim => cases brim with | rim rim => cases rim
+      | inner kept => cases kept
+    · cases written
+  · rcases written with mine | written
+    · cases mine with
+      | brim brim => cases brim with | rim rim => cases rim
+      | inner kept => cases kept
+    · cases written
+
+/-- **The other completion still starts as it did**, after any end that leaves what `Left` says and touches the completion's cells and items. -/
+theorem Pends.outlasts (pends : Pends ctx v x entry o s) (other : Pends ctx w x' entry' o' s) (pair : Pair v w o o') (formed : WellFormed ctx.program t) (left : Left o s t)
+    (still : ∀ c, ¬ (closerCells v o x writes s).writes c → ¬ Itemed c → c.Agree s t) : Pends ctx w x' entry' o' t := by
   have closes := pends.closes
   have closes' := other.closes
-  have left := closer_left wired model closes ran
   obtain ⟨r, less, scopes, records, items, slots, queue⟩ := left.less
   have rest : Rested ctx.program t := ⟨formed, left.compact, left.quiet, left.running⟩
-  obtain ⟨t', ran', cells⟩ := (closer_held wired model closes).located s ⟨closes, rfl⟩ (fun c _ => .refl c s) t () (lift_ok.mpr ran)
-  have still : ∀ c, ¬ (closerCells v o x writes s).writes c → c.Agree s t := fun c unwritten => ((cells c).2 unwritten).1
   have keys : key s o ≠ key s o' := fun same => pair.acts (Option.some.inj (((closes.rest.formed.refs (key s o) o.id).mpr ⟨o, closes.idles.record, rfl⟩).symm.trans ((closes.rest.formed.refs (key s o) o'.id).mpr ⟨o', closes'.idles.record, same.symm⟩)))
   obtain ⟨e, found, owns, uncalled⟩ := closes'.bare.entry
   have apartX : x ≠ x' := fun same => by
     subst same
     obtain ⟨e', found', owns', _⟩ := closes.bare.entry
     cases found.symm.trans found'; exact pair.acts (Option.some.inj (owns'.symm.trans owns))
-  have scopeT : t.scopeMap[x']? = s.scopeMap[x']? := still (.scope x') fun written => by
-    rcases written with mine | written
-    · cases mine with
-      | brim brim => cases brim with | rim rim => cases rim
-      | inner kept => cases kept; exact apartX rfl
-    · cases written
-  have recordT : t.occurrenceMap[o'.id]? = s.occurrenceMap[o'.id]? := still (.record o'.id) fun written => by
-    rcases written with mine | written
-    · generalize at_ : Cell.record o'.id = c at mine
-      cases mine with
-      | brim brim => cases brim with | rim rim => cases rim <;> cases at_ | token => cases at_
-      | record => exact pair.acts (Cell.record.inj at_).symm
-      | inner kept => cases kept <;> cases at_
-      | _ => cases at_
-    · cases written
-  have ownersT : t.owners[o'.id]? = s.owners[o'.id]? := still (.owners o'.id) fun written => by
-    rcases written with mine | written
-    · generalize at_ : Cell.owners o'.id = c at mine
-      cases mine with
-      | brim brim => cases brim with | rim rim => cases rim <;> cases at_ | token => cases at_
-      | owners => exact pair.acts (Cell.owners.inj at_).symm
-      | inner kept => cases kept <;> cases at_
-      | _ => cases at_
-    · cases written
-  have markT : t.interrupted[x']? = s.interrupted[x']? := still (.interrupted x') fun written => by
-    rcases written with mine | written
-    · cases mine with
-      | brim brim => cases brim with | rim rim => cases rim
-      | inner kept => cases kept; exact apartX rfl
-    · cases written
-  have ranT : t.transitions[w]? = s.transitions[w]? := still (.transition w) fun written => by
-    rcases written with mine | written
-    · cases mine with
-      | brim brim => cases brim with | rim rim => cases rim; exact pair.unrelated.1 rfl
-      | inner kept => cases kept
-    · cases written
-  have bodyT : t.slots.multiInstanceMap[o'.id]? = s.slots.multiInstanceMap[o'.id]? := still (.body o'.id) fun written => by
-    rcases written with mine | written
-    · cases mine with
-      | brim brim => cases brim with | rim rim => cases rim
-      | inner kept => cases kept
-    · cases written
-  have heldT : t.slots.heldMap[o'.id]? = s.slots.heldMap[o'.id]? := still (.held o'.id) fun written => by
-    rcases written with mine | written
-    · cases mine with
-      | brim brim => cases brim with | rim rim => cases rim
-      | inner kept => cases kept
-    · cases written
+  have untouched := closer_untouched (writes := writes) (s := s) (v := v) pair.unrelated pair.acts apartX
+  have scopeT : t.scopeMap[x']? = s.scopeMap[x']? := still (.scope x') untouched.1 id
+  have recordT : t.occurrenceMap[o'.id]? = s.occurrenceMap[o'.id]? := still (.record o'.id) untouched.2.1 id
+  have ownersT : t.owners[o'.id]? = s.owners[o'.id]? := still (.owners o'.id) untouched.2.2.1 id
+  have markT : t.interrupted[x']? = s.interrupted[x']? := still (.interrupted x') untouched.2.2.2.1 id
+  have ranT : t.transitions[w]? = s.transitions[w]? := still (.transition w) untouched.2.2.2.2.1 id
+  have bodyT : t.slots.multiInstanceMap[o'.id]? = s.slots.multiInstanceMap[o'.id]? := still (.body o'.id) untouched.2.2.2.2.2.1 id
+  have heldT : t.slots.heldMap[o'.id]? = s.slots.heldMap[o'.id]? := still (.held o'.id) untouched.2.2.2.2.2.2 id
   have bare := closes'.bare
   have bareT : Bare x' (some o'.id) t := ⟨⟨e, scopeT.trans found, owns, uncalled⟩, fun z e h => bare.nested z e (less.scopes z e (scopes ▸ h)), fun z e h => bare.records z e (less.records z e (records ▸ h)),
-    fun z e h => bare.items z e (less.items z e (items ▸ h)), fun unit token h inside => by
+    fun z e h => (items z e h).elim fun _ there => bare.items z _ (less.items z _ there), fun unit token h inside => by
       rcases queue unit token h with old | new
       · exact bare.tokens unit token (less.tokens _ _ old) inside
       · rw [new] at inside; exact closes'.beside closes (atOrBelow_suffix.mp inside),
@@ -262,7 +270,8 @@ theorem Pends.survives (wired : Wired ctx) (model : Model ctx o header payload t
     rw [Std.ExtTreeMap.contains_eq_isSome_getElem?] at this ⊢
     rw [ranT]; exact this
   · obtain ⟨key, there⟩ := mem_itemList.mp inside
-    exact idles.bare item (mem_itemList.mpr ⟨key, less.items key item (items ▸ there)⟩)
+    obtain ⟨kind, there⟩ := items key item there
+    exact idles.bare { item with kind } (mem_itemList.mpr ⟨key, less.items key _ there⟩)
   · have owned := idles.owned
     rw [K5bWipes.owned_ids closes.rest.formed] at owned
     refine (K5bWipes.owned_ids formed o'.id).trans (.trans ?_ owned)
@@ -276,6 +285,11 @@ theorem Pends.survives (wired : Wired ctx) (model : Model ctx o header payload t
     obtain ⟨⟨issue, _⟩, listed, rfl⟩ := List.mem_map.mp inside
     have found := Std.ExtTreeMap.mem_toList_iff_getElem?_eq_some.mp listed
     exact (bareT.retained issue _ found).1 (by simpa using hit)
+
+theorem Pends.survives (wired : Wired ctx) (model : Model ctx o header payload type_ writes flows) (pends : Pends ctx v x entry o s) (other : Pends ctx w x' entry' o' s) (pair : Pair v w o o')
+    (formed : WellFormed ctx.program t) (ran : tally ctx v x entry s = .ok t) : Pends ctx w x' entry' o' t := by
+  obtain ⟨_, _, cells⟩ := (closer_held wired model pends.closes).located s ⟨pends.closes, rfl⟩ (fun c _ => .refl c s) t () (lift_ok.mpr ran)
+  exact pends.outlasts (writes := writes) other pair formed (closer_left wired model pends.closes ran) fun c unwritten _ => ((cells c).2 unwritten).1
 
 /-- **Two completions that write run in either order**: the pair's effects lie apart (`Apart'`), and nothing else is asked of what the two write. -/
 theorem closers_meet (wired : Wired ctx) (asked : K5bDue.Asked ctx.program) (whole : Whole ctx s) (model : Model ctx o header payload type_ writes flows) (model' : Model ctx o' header' payload' type' writes' flows')

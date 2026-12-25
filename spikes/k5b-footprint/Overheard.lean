@@ -176,12 +176,16 @@ structure Offers (s t : State) : Prop where
   tokens : t.batchTokens = s.batchTokens
   intents : t.batchIntents = s.batchIntents
   issuing : t.issuing = s.issuing
+  /-- Nothing else changed but what a condition was last seen as and what counts by that. -/
+  rest : ∃ openItems reachIn reporting batchSignals draft, t = { s with openItems, reachIn, reporting, batchSignals, draft }
+  reached : (∀ (k : ScopeOccurrenceId) inner, s.reachIn[k]? = some inner → inner ≠ ∅) → ∀ (k : ScopeOccurrenceId) inner, t.reachIn[k]? = some inner → inner ≠ ∅
 
-theorem Offers.refl (s : State) : Offers s s := ⟨⟨[], by simp, by simp⟩, rfl, rfl, rfl⟩
+theorem Offers.refl (s : State) : Offers s s := ⟨⟨[], by simp, by simp⟩, rfl, rfl, rfl, ⟨_, _, _, _, _, rfl⟩, id⟩
 theorem Offers.trans (one : Offers s t) (two : Offers t u) : Offers s u := by
   obtain ⟨a, one1, a'⟩ := one.signals
   obtain ⟨b, two1, b'⟩ := two.signals
-  exact ⟨⟨a ++ b, by rw [two1, one1, List.append_assoc], fun signal inside => (List.mem_append.mp inside).elim (a' signal) (b' signal)⟩, two.tokens.trans one.tokens, two.intents.trans one.intents, two.issuing.trans one.issuing⟩
+  exact ⟨⟨a ++ b, by rw [two1, one1, List.append_assoc], fun signal inside => (List.mem_append.mp inside).elim (a' signal) (b' signal)⟩, two.tokens.trans one.tokens, two.intents.trans one.intents, two.issuing.trans one.issuing,
+    by obtain ⟨_, _, _, _, _, rfl⟩ := one.rest; obtain ⟨_, _, _, _, _, rfl⟩ := two.rest; exact ⟨_, _, _, _, _, rfl⟩, two.reached ∘ one.reached⟩
 
 theorem evaluate_offers {item : OpenItem} {trigger : ConditionTrigger} {fires : Bool} (ran : Feature.Subscriptions.evaluateItem ctx item trigger s = .ok (t, fires)) : Offers s t := by
   unfold Feature.Subscriptions.evaluateItem at ran
@@ -189,7 +193,7 @@ theorem evaluate_offers {item : OpenItem} {trigger : ConditionTrigger} {fires : 
   repeat' split at ran
   all_goals first
     | (cases ran; done)
-    | (cases ran; first | exact .refl _ | (rw [rekindItem_eq]; exact ⟨⟨[], by simp, by simp⟩, rfl, rfl, rfl⟩))
+    | (cases ran; first | exact .refl _ | (rw [rekindItem_eq]; exact ⟨⟨[], by simp, by simp⟩, rfl, rfl, rfl, ⟨_, _, _, _, _, rfl⟩, fun full => NoEmpty.reachUnmark (NoEmpty.reachMark full)⟩))
 
 theorem written_offers {events : List WriteEvent} (ran : Registry.hooks.written ctx events s = .ok t) : Offers s t := by
   rw [Laws.Registry.hooks_written] at ran
@@ -208,7 +212,7 @@ theorem written_offers {events : List WriteEvent} (ran : Registry.hooks.written 
     exact held.trans (evaluate_offers evaluated)
   refine toV.trans ?_
   rw [K5bQ3.Offer.fireAll_eq, recordDropped_eq]
-  exact ⟨⟨_, rfl, fun signal inside => by obtain ⟨item, _, rfl⟩ := List.mem_map.mp inside; exact ⟨_, _, rfl⟩⟩, rfl, rfl, rfl⟩
+  exact ⟨⟨_, rfl, fun signal inside => by obtain ⟨item, _, rfl⟩ := List.mem_map.mp inside; exact ⟨_, _, rfl⟩⟩, rfl, rfl, rfl, ⟨_, _, _, _, _, rfl⟩, id⟩
 
 /-- **How any unit ends that queues tokens alone, whatever it wrote and whoever hears it**: it offers what it wrote, and queues. -/
 theorem closes_heard (unlistened : Unlistened ctx) (unreleased : ∀ events u, releases ctx events u = []) {cause : Cause} {element : Option ElementId} {owner : ScopeOccurrenceId} (signals : t.batchSignals = []) :
