@@ -38,7 +38,6 @@
 import {
   BranchSchedule,
   ImplicitCompensation,
-  MultiInstanceCounters,
   RaisedCallOutputs,
   assertNever,
   elementActivity,
@@ -49,7 +48,6 @@ import {
   elementJobBefore,
   elementScope,
   eventPayloadThrow,
-  multiInstanceCounterNames,
   programBoundary,
   programElement,
   programSiblings,
@@ -63,7 +61,7 @@ import {
   type Program,
 } from "../../il/types.js";
 import {
-  carriesVariables, mappingReads, meets, multiInstanceItemUnder, noNames, programInterior, reportsFailures, runData, runNamed, subjectData, union, type NameSet,
+  carriesVariables, mappingReads, meets, noNames, programInterior, reportsFailures, runData, runNamed, subjectData, union, type NameSet,
 } from "../../il/footprint.js";
 import { beginsOnce, flowReaches, structurallyBefore, transits } from "../../il/paths.js";
 import {
@@ -367,17 +365,14 @@ function besideItself(reading: Reading, program: Program, subject: Element): boo
 }
 
 /**
- * What an instance of the Multi-Instance Sub-Process `subject` may read of what the others see: what it maps and what runs in it, but
- * not the names its loop binds for it alone under the profile: a name the loop only mentions is a variable all share. The loop's
- * count and condition are none of an instance's.
+ * What an instance of the Multi-Instance Sub-Process `subject` may read of what the others see: what it maps and what runs in it. The
+ * names its loop binds for it alone count too, since a command may delete such a local (`removeVariables`) and the name then means
+ * the variable all share. The loop's count and condition are none of an instance's.
  */
 function instanceReads(reading: Reading, program: Program, subject: Element): NameSet {
-  const envelope = elementEnvelope(subject), loop = envelope?.multiInstance ?? null;
-  const item = loop === null ? null : multiInstanceItemUnder(loop, program.options.multiInstanceBinding);
-  const counters: readonly string[] = program.options.multiInstanceCounters === MultiInstanceCounters.CibLocals ? multiInstanceCounterNames : [];
-  const { names, all } = runsInside(reading, program, subject).map((element) => runData(program, element).reads).reduce(union, noNames);
-  return union(mappingReads([...envelope?.inputs ?? [], ...envelope?.outputs ?? []]),
-    { names: names.filter((name) => name !== item && !counters.includes(name)), all });
+  const envelope = elementEnvelope(subject);
+  return runsInside(reading, program, subject).map((element) => runData(program, element).reads)
+    .reduce(union, mappingReads([...envelope?.inputs ?? [], ...envelope?.outputs ?? []]));
 }
 
 /** Whether `closure`, which `begun` begins, runs one of `sites` and also ends a wait that `outside` accepts, beyond the input's own. */

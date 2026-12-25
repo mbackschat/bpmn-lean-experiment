@@ -221,15 +221,12 @@ def besideItself (reading : Reading) (program : Program) (subject : Element) : B
   multiInstanceScope subject && reading.runsAtOnce subject && together reading program subject subject
     fun thrower => !liesIn program thrower subject.header.id || reading.exitCompensates thrower
 
-/-- What an instance of the Multi-Instance Sub-Process `subject` may read of what the others see: what it maps and what runs in it, but
-not the names its loop binds for it alone under the profile: a name the loop only mentions is a variable all share. The loop's count
-and condition are none of an instance's. -/
+/-- What an instance of the Multi-Instance Sub-Process `subject` may read of what the others see: what it maps and what runs in it. The
+names its loop binds for it alone count too, since a command may delete such a local (`removeVariables`) and the name then means the
+variable all share. The loop's count and condition are none of an instance's. -/
 def instanceReads (reading : Reading) (program : Program) (subject : Element) : NameSet :=
-  let item := (subject.envelope?.bind (·.multiInstance)).bind (·.itemUnder program.options.multiInstanceBinding)
-  let counters := if program.options.multiInstanceCounters == .cibLocals then multiInstanceCounterNames else []
-  let reads := ((runsInside reading program subject).map fun element => (runData program element).reads).foldl NameSet.union {}
-  (mappingReads ((subject.envelope?.map fun envelope => envelope.inputs ++ envelope.outputs).getD [])).union
-    { reads with names := reads.names.filter fun name => item != some name && !counters.contains name }
+  ((runsInside reading program subject).map fun element => (runData program element).reads).foldl NameSet.union
+    (mappingReads ((subject.envelope?.map fun envelope => envelope.inputs ++ envelope.outputs).getD []))
 
 /-- The first pair of subjects one trigger may meet and that may run beside each other, a subject with itself included, whose second
 may read a value the first wrote, and complete, before the first's record exists. `precedes` takes the record that completed last for

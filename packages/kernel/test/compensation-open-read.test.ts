@@ -14,6 +14,7 @@ import {
 } from "./admission-refusal-support.ts";
 import type { Json } from "./admission-refusal-support.ts";
 import { compensateAll, complete, driveFrom, waiting } from "./compensation-support.ts";
+import { rootValue } from "./decision-support.ts";
 import { along, callOf, modelOf, present, processOf, user } from "./occurrence-race-witnesses.ts";
 
 const marked: Json = { forCompensation: true, incoming: [], outgoing: [] };
@@ -206,9 +207,9 @@ for (const { name, writer: writes, reader, last, steps, refused, handlers } of g
 // Two instances of `U` run beside each other: the one for "one" does `R`, which writes `x`, and the other `B`, which may read it. §13.5.5 lets
 // the instances compensate in parallel, but `B` depends on `R` as any two Activities may. The instances' records keep the order they completed in,
 // each for all its instance ran. A handler of `U`'s own, the Event Sub-Process `H`, begins `Hr` for the instance that wrote and `Hb` for the other.
-type Instance = Readonly<{ name: string; last?: true; reads?: false; shared?: string; over?: Json; options?: Json; mode?: string; keeps?: "R and B" | "R and K" | "U"; thrower?: "inside"; steps: Json[]; refused: boolean; handlers: string[] }>;
+type Instance = Readonly<{ name: string; last?: true; reads?: false; shared?: string; mode?: string; keeps?: "R and B" | "R and K" | "U"; thrower?: "inside"; steps: Json[]; refused: boolean; handlers: string[] }>;
 const [stays, through] = [[complete("R"), complete("P"), complete("T")], [complete("R"), complete("P")]];
-const named = { over: { inputDataItem: "lot", inputDataItemName: "item" }, options: { multiInstanceBinding: "loopReferences" } };
+const removed = (elementId: string): Json => ({ kind: "command", occurrence: { processInstanceId: "I", elementId, activation: 1 }, action: { kind: "removeVariables", names: ["item"] } });
 const besides: readonly Instance[] = [
   { name: "a parallel instance that reads what another, still open, wrote", last: true, steps: stays, refused: true, handlers: ["Rh"] },
   { name: "a parallel instance that reads what another wrote as it completed", steps: through, refused: false, handlers: ["Bh"] },
@@ -218,13 +219,10 @@ const besides: readonly Instance[] = [
   { name: "a parallel instance whose own handler undoes it, that reads what another, still open, wrote", last: true, keeps: "U", steps: stays, refused: true, handlers: ["Hr"] },
   { name: "a parallel instance whose own handler undoes it, that reads what another wrote as it completed", keeps: "U", steps: through, refused: false, handlers: ["Hb"] },
   { name: "a parallel instance whose own handler undoes it, that reads nothing", last: true, keeps: "U", reads: false, steps: stays, refused: false, handlers: ["Hr"] },
-  { name: "a parallel instance that reads its own item, which another writes in its own", last: true, shared: "item", steps: stays, refused: false, handlers: ["Rh"] },
-  { name: "a parallel instance that reads a shared loopCounter, which the standards profile binds in none", last: true, shared: "loopCounter", steps: stays, refused: true, handlers: ["Rh"] },
-  { name: "a parallel instance that reads what the item's Data Input is called, where the item goes by its name", last: true, shared: "lot", ...named, steps: stays, refused: true, handlers: ["Rh"] },
-  { name: "a parallel instance that reads its own item by its name", last: true, shared: "item", ...named, steps: stays, refused: false, handlers: ["Rh"] },
+  { name: "a parallel instance that reads the item's name, once a command deleted it in both instances", last: true, shared: "item", steps: [removed("R"), removed("P"), ...stays], refused: true, handlers: ["Rh"] },
   { name: "parallel instances whose records only a throw inside each of them meets", last: true, thrower: "inside", steps: [complete("R"), complete("P"), complete("T")], refused: false, handlers: ["Bh", "Rh"] },
 ];
-for (const { name, last, reads, shared = "x", over = {}, options = {}, mode, keeps = "R and B", thrower, steps, refused, handlers } of besides) {
+for (const { name, last, reads, shared = "x", mode, keeps = "R and B", thrower, steps, refused, handlers } of besides) {
   test(`${refused ? "refused, since the writer's handler begins too early" : "admitted"}: ${name}`, () => {
     const kept = (id: string): Json => (keeps.includes(id) ? compensable(id) : {}), undo = ["R", "B", "K"].filter((id) => keeps.includes(id)).map((id) => user(`${id}h`, "U", marked));
     const own = keeps === "U" ? [...inScope("H", [gateway("Hg", { exclusive: { candidates: ["Hg_Hr"], default: "Hg_Hb" } }, {}, "H"), user("Hr", "H"), user("Hb", "H")], "U", marked,
@@ -232,17 +230,19 @@ for (const { name, last, reads, shared = "x", over = {}, options = {}, mode, kee
     const model = modelOf([start("S"), ...inScope("U", [gateway("G", { exclusive: { candidates: ["G_R"], default: "G_P" } }, {}, "U"),
       activity("R", userWork(), { ...kept("R"), outputs: [mapping(shared, literalValue(text("made")))] }, "U"), ...undo, ...own, ...(last ? [user("T", "U")] : []), user("P", "U"),
       ...inScope("B", [], "U", { ...kept("B"), ...(reads === false ? {} : { outputs: [mapping("saved", variable(shared))] }) }), ...(keeps === "R and K" ? inScope("K", [], "U", compensable("K")) : []),
-      ...(thrower === undefined ? [] : [throwing("Qi", compensateAll, "U")])], null, { multiInstance: loop({ mode: mode ?? "parallel", outputDataItem: null, ...over }), ...(keeps === "U" ? { compensationHandlers: ["H"] } : {}) }),
+      ...(thrower === undefined ? [] : [throwing("Qi", compensateAll, "U")])], null, { ...instances(mode), ...(keeps === "U" ? { compensationHandlers: ["H"] } : {}) }),
     user("V"), ...(thrower === undefined ? [throwing("Q", compensateAll)] : []), end("E")],
     along([`S>U Us>G G>R G>P P>B Bs>Bx ${last ? "R>T T" : "R"}>${thrower === undefined ? "Ux" : "Qi Qi>Ux"}`, keeps === "R and K" ? "B>K Ks>Kx K>Ux" : thrower === undefined ? "B>Ux" : "B>Qi",
-      thrower === undefined ? "U>V V>Q Q>E" : "U>V V>E", ...(keeps === "U" ? ["Hs>Hg Hg>Hr Hg>Hb Hr>Hx Hb>Hx"] : [])].join(" ")), [...new Set(["items", "item", "saved", "x", shared])]);
+      thrower === undefined ? "U>V V>Q Q>E" : "U>V V>E", ...(keeps === "U" ? ["Hs>Hg Hg>Hr Hg>Hb Hr>Hx Hb>Hx"] : [])].join(" ")), ["items", "item", "saved", "x"]);
     const one: Json = { simpleBoolean: { body: { stringEquals: { name: "item", value: "one" } } } };
     const choosing = conditionOn(conditionOn(model, "G_R", one), "Hg_Hr", one);
-    const json: Json = { ...choosing, options: { ...(choosing.options as Json), branchSchedule: "declarationDepthFirst", implicitCompensation: "everySubProcess", ...options } };
+    const json: Json = { ...choosing, options: { ...(choosing.options as Json), branchSchedule: "declarationDepthFirst", implicitCompensation: "everySubProcess" } };
     const decoded = decodeProgram(json);
     assert.ok(decoded.ok, decoded.ok ? "" : decoded.refusal);
     assert.deepEqual(admitLocated(decoded.value), refused ? { code: "compensation.dependency.whileOpen", element: "U", related: ["U"], property: null } : null);
-    assert.deepEqual(waiting(driveFrom(json, ["x", "item"].includes(shared) ? initial : [...initial.slice(0, 1), { name: shared, value: text("before") }, ...initial.slice(1)], ...steps, ...(thrower === undefined ? [complete("V")] : []))), handlers);
+    const outcome = driveFrom(json, shared === "item" ? [{ name: "item", value: text("outer") }, ...initial] : initial, ...steps, ...(thrower === undefined ? [complete("V")] : []));
+    if (refused) assert.deepEqual(rootValue(outcome, "saved"), { tag: "string", value: "made" });
+    assert.deepEqual(waiting(outcome), handlers);
   });
 }
 
