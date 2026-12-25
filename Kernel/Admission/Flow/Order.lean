@@ -80,12 +80,12 @@ def home (program : Program) (element : Element) : Option ElementId :=
     keepsRecords program scope && !((scope.scope?).bind fun (_, payload) => payload.kind.start?).isSome).map (·.header.id)
 
 /-- Whether one Compensation throw or Cancel End may compensate records of both subjects: a group's are found through
-the records inside it. -/
-def together (reading : Reading) (program : Program) (first second : Element) : Bool :=
+the records inside it. `reaches` leaves out throwers. -/
+def together (reading : Reading) (program : Program) (first second : Element) (reaches : Element → Bool := fun _ => true) : Bool :=
   let covers (covered : List ElementId) (subject : Element) : Bool :=
     covered.contains subject.header.id ||
       (group program subject && (program.interior subject).any (covered.contains ·.header.id))
-  (program.elements.filter reading.compensates).any fun thrower =>
+  (program.elements.filter fun element => reading.compensates element && reaches element).any fun thrower =>
     let covered := (handlersOf reading program thrower).flatMap (subjectsOf program)
     covers covered first && covers covered second
 
@@ -191,19 +191,19 @@ def handles (program : Program) (element : Element) : Bool :=
   program.elements.any fun subject => ((subject.envelope?.map (·.compensationHandlers)).getD []).contains element.header.id
 
 /-- What may run inside `subject` while it is open: all of it but the compensation handlers and what lies in them, an Event Sub-Process
-that is one included, where nothing inside begins them. They run once it, or what they undo, has completed. -/
+that is one included, where nothing inside begins them. They run once what they undo has completed, so its own never does. -/
 def runsInside (reading : Reading) (program : Program) (subject : Element) : List Element :=
-  let inside := program.interior subject
+  let leaves (handlers : List ElementId) (element : Element) : Bool :=
+    !handlers.any fun handler => handler == element.header.id || liesIn program element handler
+  let inside := (program.interior subject).filter (leaves ((subject.envelope?.map (·.compensationHandlers)).getD []))
   if inside.any reading.compensates then inside
-  else
-    let undoing := (inside.filter (handles program)).map (·.header.id)
-    inside.filter fun element => !undoing.any fun handler => handler == element.header.id || liesIn program element handler
+  else inside.filter (leaves ((inside.filter (handles program)).map (·.header.id)))
 
 /-- Whether `writer` surely completes in the closure in which `site`, inside it, completes or a boundary Event of `site` fires: no
 handlers run in it, no job stands where the token leaves (`defersLeave`), each level from `site` outward to `writer` holds one token and no Event Sub-Process, each Scope between them
 runs once, and all the token may come to on its way out runs through. -/
 def endsWith (reading : Reading) (program : Program) (writer site : Element) : Bool :=
-  !(program.interior writer).any reading.compensates &&
+  !(runsInside reading program writer).any reading.compensates &&
     (site :: (ancestors program program.elements.length site.header.parent).takeWhile (·.header.id != writer.header.id)).all fun inner =>
       let level := (program.siblings inner.header).filter (!handles program ·)
       !defersLeave inner && (inner.header.id == site.header.id || !repeats inner) && oneTokenAt program level &&
@@ -214,6 +214,22 @@ def resumes (program : Program) (outside : Element → Bool) (sites : List Eleme
   let waited := closure.taken.filterMap fun (visit, _) => (waitOf program visit).map (visit, ·)
   (sites.any fun site => closure.completed.contains site || waited.any (·.2.header.id == site)) &&
     waited.any fun (visit, ended) => outside ended && !(begun.map visitKey).contains (visitKey visit)
+
+/-- Whether one run of a trigger may meet the records of two instances of `subject` that ran beside each other. A throw or Cancel End
+inside an instance meets its own only, but an Error that leaves it may compensate the Scopes around it (`Reading.exitCompensates`). -/
+def besideItself (reading : Reading) (program : Program) (subject : Element) : Bool :=
+  multiInstanceScope subject && reading.runsAtOnce subject && together reading program subject subject
+    fun thrower => !liesIn program thrower subject.header.id || reading.exitCompensates thrower
+
+/-- What an instance of the Multi-Instance Sub-Process `subject` may read of what the others see: what it maps and what runs in it, but
+not the names its loop binds for it alone under the profile: a name the loop only mentions is a variable all share. The loop's count
+and condition are none of an instance's. -/
+def instanceReads (reading : Reading) (program : Program) (subject : Element) : NameSet :=
+  let item := (subject.envelope?.bind (·.multiInstance)).bind (·.itemUnder program.options.multiInstanceBinding)
+  let counters := if program.options.multiInstanceCounters == .cibLocals then multiInstanceCounterNames else []
+  let reads := ((runsInside reading program subject).map fun element => (runData program element).reads).foldl NameSet.union {}
+  (mappingReads ((subject.envelope?.map fun envelope => envelope.inputs ++ envelope.outputs).getD [])).union
+    { reads with names := reads.names.filter fun name => item != some name && !counters.contains name }
 
 /-- The first pair of subjects one trigger may meet and that may run beside each other, a subject with itself included, whose second
 may read a value the first wrote, and complete, before the first's record exists. `precedes` takes the record that completed last for
@@ -226,9 +242,9 @@ which its record goes with,
 2. has the writer complete in its closure (`endsWith`), and
 3. has no closure that makes it end a wait outside the writer, beyond the input's own (`resumes`), and complete the reader.
 
-Two instances of one parallel Sub-Process have no order as such, which §13.5.5 lets compensate in parallel. But a subject inside one
-may read what an Activity in another wrote, a pair as any other. The instance is the writer then: its record goes with all inside
-it, and a wait of the other instance is outside it, though of the same element. -/
+Two instances of one parallel Sub-Process have no order as such, which §13.5.5 lets compensate in parallel. But what one runs may read
+what an Activity in another wrote, so the two are a pair as any other (`besideItself`), each with a record for all it runs
+(`instanceReads`). A wait of the other instance is outside the writer then, though of the same element. -/
 def openRead (reading : Reading) (program : Program) (beside : Option Pairs) : Option (String × ElementId × List ElementId) :=
   let all := subjects program
   let walks : Thunk (List (List Visit × Closure)) := .mk fun _ => inputClosures reading program
@@ -236,22 +252,23 @@ def openRead (reading : Reading) (program : Program) (beside : Option Pairs) : O
     let id := writer.header.id
     let inside := runsInside reading program writer
     let within := (inside.map (earlyWrites reading program)).foldl NameSet.union {}
-    let whole := if repeats writer then (subjectData program id).writes else earlyWrites reading program writer
-    let byJob := ((writer.envelope?).bind (·.multiInstance)).any (·.asyncAfter)
+    let early := within.union (if repeats writer then (subjectData program id).writes else earlyWrites reading program writer)
     let sites := inside.map fun element => (element, (runData program element).writes)
-    (all.find? fun reader =>
-      let inInstance := liesIn program reader id
-      let early := if inInstance && !byJob then within else within.union whole
-      let reads := (subjectData program reader.header.id).reads
+    let opens (reads made : NameSet) (pair : Unit → Bool) (follows : Closure → List ElementId → List Visit → Bool) : Bool :=
       let written := (sites.filter fun (_, writes) => reads.meets writes).map (·.1)
-      let outside (ended : Element) : Bool := inInstance || ended.header.id == id || !liesWithin program ended writer
-      (reads.meets early || !written.isEmpty) &&
-        (if inInstance then multiInstanceScope writer && reading.runsAtOnce writer && together reading program reader reader
-          else mayMeet reading program writer reader && openBeside program beside writer reader) &&
-        (reads.meets early || written.any (!endsWith reading program writer ·) || walks.get.any fun (begun, closure) =>
-          !closure.checked || (closure.completed.contains reader.header.id &&
-            resumes program outside (written.map (·.header.id)) begun closure))).map
-      fun reader => ("compensation.dependency.whileOpen", id, [reader.header.id])
+      (reads.meets made || !written.isEmpty) && pair () &&
+        (reads.meets made || written.any (!endsWith reading program writer ·) || walks.get.any fun (begun, closure) =>
+          !closure.checked || follows closure (written.map (·.header.id)) begun)
+    let byJob := ((writer.envelope?).bind (·.multiInstance)).any (·.asyncAfter)
+    if opens (instanceReads reading program writer) (if byJob then early else within) (fun _ => besideItself reading program writer)
+        fun closure written begun => resumes program (fun _ => true) written begun closure then
+      some ("compensation.dependency.whileOpen", id, [id])
+    else
+      let outside (ended : Element) : Bool := ended.header.id == id || !liesWithin program ended writer
+      (all.find? fun reader => opens (subjectData program reader.header.id).reads early
+          (fun _ => mayMeet reading program writer reader && openBeside program beside writer reader)
+          fun closure written begun => closure.completed.contains reader.header.id && resumes program outside written begun closure).map
+        fun reader => ("compensation.dependency.whileOpen", id, [reader.header.id])
 
 /-- Whether `reader` reads a name `writer` may write, §13.5.5's data dependency. -/
 def readsFrom (program : Program) (reader writer : Element) : Bool :=

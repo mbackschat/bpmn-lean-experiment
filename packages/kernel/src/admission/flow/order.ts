@@ -38,6 +38,7 @@
 import {
   BranchSchedule,
   ImplicitCompensation,
+  MultiInstanceCounters,
   RaisedCallOutputs,
   assertNever,
   elementActivity,
@@ -48,6 +49,7 @@ import {
   elementJobBefore,
   elementScope,
   eventPayloadThrow,
+  multiInstanceCounterNames,
   programBoundary,
   programElement,
   programSiblings,
@@ -61,7 +63,7 @@ import {
   type Program,
 } from "../../il/types.js";
 import {
-  carriesVariables, meets, noNames, programInterior, reportsFailures, runData, runNamed, subjectData, union, type NameSet,
+  carriesVariables, mappingReads, meets, multiInstanceItemUnder, noNames, programInterior, reportsFailures, runData, runNamed, subjectData, union, type NameSet,
 } from "../../il/footprint.js";
 import { beginsOnce, flowReaches, structurallyBefore, transits } from "../../il/paths.js";
 import {
@@ -133,13 +135,13 @@ function home(program: Program, element: Element): ElementId | null {
 
 /**
  * Whether one Compensation throw or Cancel End may compensate records of both subjects: a group's are found through
- * the records inside it.
+ * the records inside it. `reaches` leaves out throwers.
  */
-function together(reading: Reading, program: Program, first: Element, second: Element): boolean {
+function together(reading: Reading, program: Program, first: Element, second: Element, reaches: (thrower: Element) => boolean = () => true): boolean {
   const covers = (covered: readonly ElementId[], subject: Element): boolean =>
     covered.includes(elementHeader(subject).id) ||
     (group(program, subject) && programInterior(program, subject).some((inner) => covered.includes(elementHeader(inner).id)));
-  return program.elements.filter(reading.compensates).some((thrower) => {
+  return program.elements.filter((element) => reading.compensates(element) && reaches(element)).some((thrower) => {
     const covered = handlersOf(reading, program, thrower).flatMap((handlerElement) => subjectsOf(program, handlerElement));
     return covers(covered, first) && covers(covered, second);
   });
@@ -281,10 +283,11 @@ function runsThrough(reading: Reading, program: Program, element: Element): bool
 
 /**
  * What may run inside `subject` while it is open: all of it but the compensation handlers and what lies in them, an Event
- * Sub-Process that is one included, where nothing inside begins them. They run once it, or what they undo, has completed.
+ * Sub-Process that is one included, where nothing inside begins them. They run once what they undo has completed, so its own never does.
  */
 function runsInside(reading: Reading, program: Program, subject: Element): Element[] {
-  const inside = programInterior(program, subject);
+  const own = elementEnvelope(subject)?.compensationHandlers ?? [];
+  const inside = programInterior(program, subject).filter((element) => !own.some((id) => id === elementHeader(element).id || liesIn(program, element, id)));
   if (inside.some(reading.compensates)) return inside;
   const undoing = inside.filter((element) => handles(program, element));
   return inside.filter((element) => !undoing.some((handler) => handler === element || liesIn(program, element, elementHeader(handler).id)));
@@ -300,7 +303,7 @@ const handles = (program: Program, element: Element): boolean =>
  * them runs once, and all the token may come to on its way out runs through.
  */
 function endsWith(reading: Reading, program: Program, writer: Element, site: Element): boolean {
-  if (programInterior(program, writer).some(reading.compensates)) return false;
+  if (runsInside(reading, program, writer).some(reading.compensates)) return false;
   const scopes = ancestors(program, elementHeader(site).parent);
   const out = [site, ...scopes.slice(0, scopes.findIndex((scope) => elementHeader(scope).id === elementHeader(writer).id))];
   return out.every((inner) => {
@@ -322,9 +325,9 @@ function endsWith(reading: Reading, program: Program, writer: Element, site: Ele
  * 2. has the writer complete in its closure (`endsWith`), and
  * 3. has no closure that makes it end a wait outside the writer, beyond the input's own (`resumes`), and complete the reader.
  *
- * Two instances of one parallel Sub-Process have no order as such, which §13.5.5 lets compensate in parallel. But a subject inside
- * one may read what an Activity in another wrote, a pair as any other. The instance is the writer then: its record goes with
- * all inside it, and a wait of the other instance is outside it, though of the same element.
+ * Two instances of one parallel Sub-Process have no order as such, which §13.5.5 lets compensate in parallel. But what one runs may
+ * read what an Activity in another wrote, so the two are a pair as any other (`besideItself`), each with a record for all it runs
+ * (`instanceReads`). A wait of the other instance is outside the writer then, though of the same element.
  */
 function openRead(reading: Reading, program: Program, beside: Beside): Unordered | null {
   const all = subjects(program);
@@ -334,24 +337,47 @@ function openRead(reading: Reading, program: Program, beside: Beside): Unordered
     const { id } = elementHeader(writer);
     const inside = runsInside(reading, program, writer);
     const within = inside.map((element) => earlyWrites(reading, program, element)).reduce(union, noNames);
-    const whole = repeats(writer) ? subjectData(program, id).writes : earlyWrites(reading, program, writer);
-    const byJob = elementEnvelope(writer)?.multiInstance?.asyncAfter ?? false;
+    const early = union(within, repeats(writer) ? subjectData(program, id).writes : earlyWrites(reading, program, writer));
     const sites = inside.map((element) => [element, runData(program, element).writes] as const);
-    const reader = all.find((other) => {
-      const instance = liesIn(program, other, id);
-      const early = instance && !byJob ? within : union(within, whole);
-      const { reads } = subjectData(program, elementHeader(other).id);
+    const opens = (reads: NameSet, made: NameSet, pair: () => boolean, follows: (closure: Closure, written: readonly Element[], begun: readonly Visit[]) => boolean): boolean => {
       const written = sites.filter(([, writes]) => meets(reads, writes)).map(([element]) => element);
-      if (!meets(reads, early) && written.length === 0) return false;
-      if (instance ? !multiInstanceScope(writer) || !reading.runsAtOnce(writer) || !together(reading, program, other, other)
-        : !mayMeet(reading, program, writer, other) || !openBeside(program, beside, writer, other)) return false;
-      const outside = (ended: Element): boolean => instance || ended === writer || !liesWithin(program, ended, writer);
-      return meets(reads, early) || written.some((site) => !endsWith(reading, program, writer, site)) ||
-        walks().some(([begun, closure]) => !closure.checked || (closure.completed.includes(elementHeader(other).id) && resumes(program, outside, written, begun, closure)));
-    });
+      if ((!meets(reads, made) && written.length === 0) || !pair()) return false;
+      return meets(reads, made) || written.some((site) => !endsWith(reading, program, writer, site)) ||
+        walks().some(([begun, closure]) => !closure.checked || follows(closure, written, begun));
+    };
+    const byJob = elementEnvelope(writer)?.multiInstance?.asyncAfter ?? false;
+    if (opens(instanceReads(reading, program, writer), byJob ? early : within, () => besideItself(reading, program, writer),
+      (closure, written, begun) => resumes(program, () => true, written, begun, closure))) return ["compensation.dependency.whileOpen", id, [id]];
+    const outside = (ended: Element): boolean => ended === writer || !liesWithin(program, ended, writer);
+    const reader = all.find((other) => opens(subjectData(program, elementHeader(other).id).reads, early,
+      () => mayMeet(reading, program, writer, other) && openBeside(program, beside, writer, other),
+      (closure, written, begun) => closure.completed.includes(elementHeader(other).id) && resumes(program, outside, written, begun, closure)));
     if (reader !== undefined) return ["compensation.dependency.whileOpen", id, [elementHeader(reader).id]];
   }
   return null;
+}
+
+/**
+ * Whether one run of a trigger may meet the records of two instances of `subject` that ran beside each other. A throw or Cancel End
+ * inside an instance meets its own only, but an Error that leaves it may compensate the Scopes around it (`Reading.exitCompensates`).
+ */
+function besideItself(reading: Reading, program: Program, subject: Element): boolean {
+  return multiInstanceScope(subject) && reading.runsAtOnce(subject) && together(reading, program, subject, subject,
+    (thrower) => !liesIn(program, thrower, elementHeader(subject).id) || reading.exitCompensates(thrower));
+}
+
+/**
+ * What an instance of the Multi-Instance Sub-Process `subject` may read of what the others see: what it maps and what runs in it, but
+ * not the names its loop binds for it alone under the profile: a name the loop only mentions is a variable all share. The loop's
+ * count and condition are none of an instance's.
+ */
+function instanceReads(reading: Reading, program: Program, subject: Element): NameSet {
+  const envelope = elementEnvelope(subject), loop = envelope?.multiInstance ?? null;
+  const item = loop === null ? null : multiInstanceItemUnder(loop, program.options.multiInstanceBinding);
+  const counters: readonly string[] = program.options.multiInstanceCounters === MultiInstanceCounters.CibLocals ? multiInstanceCounterNames : [];
+  const { names, all } = runsInside(reading, program, subject).map((element) => runData(program, element).reads).reduce(union, noNames);
+  return union(mappingReads([...envelope?.inputs ?? [], ...envelope?.outputs ?? []]),
+    { names: names.filter((name) => name !== item && !counters.includes(name)), all });
 }
 
 /** Whether `closure`, which `begun` begins, runs one of `sites` and also ends a wait that `outside` accepts, beyond the input's own. */

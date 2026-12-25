@@ -44,11 +44,11 @@ import {
   type Subscription,
 } from "./types.js";
 import {
-  armingReads, beginReads, expressionReads, mappingReads, meets, noNames, releaseReads, retryReads, union, type NameSet,
+  armingReads, beginReads, expressionReads, mappingReads, meets, multiInstanceItemUnder, noNames, releaseReads, retryReads, union, type NameSet,
 } from "./reads.js";
 import { workReader, workService } from "./types/work.js";
 
-export { beginReads, expressionReads, meets, noNames, releaseReads, union, type NameSet };
+export { beginReads, expressionReads, mappingReads, meets, multiInstanceItemUnder, noNames, releaseReads, union, type NameSet };
 
 /** What a branch reads and writes within one closure. */
 export type Footprint = Readonly<{ reads: NameSet; writes: NameSet }>;
