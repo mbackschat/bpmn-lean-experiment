@@ -173,9 +173,9 @@ theorem put_loop {record : MultiInstanceRecord} {c : Cell} (own : OfLoop body c)
 
 /-! ## The exchange -/
 
-/-- **Two units that count in one loop, and lie apart but for its record, run in either order.** `Runs` is asked of each as it stands, with
-the record among its cells; `Even` is all that counting adds. -/
-theorem countings_meet {α β : Type} {program : Program} {HoldsF HoldsG : State → Prop} {f : State → Except Failure (State × α)} {g : State → Except Failure (State × β)}
+/-- **Two units that count in one loop, and lie apart but for its record, agree in either order.** `Runs` is asked of each as it stands, with
+the record among its cells; `Even` is all that counting adds. Of the states passed it asks only that nothing of a micro-step is left. -/
+theorem countings_agree {α β : Type} {HoldsF HoldsG : State → Prop} {f : State → Except Failure (State × α)} {g : State → Except Failure (State × β)}
     {F G : Kernel.Proofs.Concurrency.Equal.Footprint} {t z : State} {a : α} {b : β} {record : MultiInstanceRecord} {FitsF FitsG : MultiInstanceRecord → Prop} {countF countG : MultiInstanceRecord → MultiInstanceRecord}
     (stands : s.slots.multiInstanceMap[body]? = some record) (ranF : f s = .ok (t, a)) (ranG : g t = .ok (z, b))
     (runsF : Runs HoldsF f F s) (runsG : Runs HoldsG g G s) (holdsF : HoldsF s) (holdsG : HoldsG s)
@@ -183,11 +183,9 @@ theorem countings_meet {α β : Type} {program : Program} {HoldsF HoldsG : State
     (evenF : Even body FitsF countF f s) (evenF' : ∀ u b, g s = .ok (u, b) → Even body FitsF countF f (put body record (s.slots.touchedBodies[body]?) u))
     (evenG : Even body FitsG countG g s) (evenG' : Even body FitsG countG g (put body record (s.slots.touchedBodies[body]?) t))
     (fitsF : FitsF record) (fitsG : FitsG record) (fitsF' : FitsF (countG record)) (fitsG' : FitsG (countF record)) (meets : countG (countF record) = countF (countG record))
-    (rest : Rested program s) (restT : Rested program t) (restU : ∀ u b, g s = .ok (u, b) → Rested program u) (restZ : Rested program z)
-    (restY : ∀ u b y a, g s = .ok (u, b) → f u = .ok (y, a) → Rested program y)
+    (restT : Cell.running.Agree s t) (restU : ∀ u b, g s = .ok (u, b) → Cell.running.Agree s u) (restZ : ∀ u b y a, g s = .ok (u, b) → f u = .ok (y, a) → Cell.running.Agree z y)
     (apart : ∀ c, ¬ OfLoop body c → F.writes c → c ≠ .running → ¬ G.reads c ∧ (¬ c.Scan → ¬ G.writes c)) (apart' : ∀ c, ¬ OfLoop body c → G.writes c → c ≠ .running → ¬ F.reads c) :
-    ∃ u, g s = .ok (u, b) ∧ f u = .ok (z, a) := by
-  have still : ∀ {s t : State}, Rested program s → Rested program t → Cell.running.Agree s t := fun a b => b.running.trans a.running.symm
+    ∃ u, g s = .ok (u, b) ∧ ∃ y, f u = .ok (y, a) ∧ ∀ c : Cell, c.Agree z y := by
   generalize marked : s.slots.touchedBodies[body]? = touched at *
   have self : put body record touched s = s := marked ▸ put_self stands
   -- what the first leaves is the record counted
@@ -205,7 +203,7 @@ theorem countings_meet {α β : Type} {program : Program} {HoldsF HoldsG : State
     · exact self ▸ put_loop own s t
     · refine .trans ?_ (put_agrees own t)
       by_cases run : c = .running
-      · subst run; exact still rest restT
+      · subst run; exact restT
       · exact ((keptF c).2 fun writes => (apart c own writes run).1 reads).1
   have asT : ∀ out, g (put body record touched t) = out → g t = out.map fun made => (put body (countG (countF record)) (some ()) made.1, made.2) := fun out ran => by
     rw [leftT, ← put_put (body := body) (countF record) record (some ()) touched t, evenG' _ _ fitsG', ran]
@@ -223,7 +221,7 @@ theorem countings_meet {α β : Type} {program : Program} {HoldsF HoldsG : State
       · exact self ▸ put_loop own s u
       · refine .trans ?_ (put_agrees own u)
         by_cases run : c = .running
-        · subst run; exact still rest (restU u b' made)
+        · subst run; exact restU u b' made
         · exact ((keptG c).2 fun writes => apart' c own writes run reads).1
     obtain ⟨z', ranZ, atZ⟩ := runsG.located _ atT agreeT u b' made
     obtain ⟨y', ranY, atY⟩ := runsF.located _ (atU u b' made) agreeU t a ranF
@@ -233,12 +231,12 @@ theorem countings_meet {α β : Type} {program : Program} {HoldsF HoldsG : State
     obtain ⟨rfl, rfl⟩ := isZ
     have isY : f u = .ok (put body (countF (countG record)) (some ()) y', a) := by
       rw [leftU, ← put_put (body := body) (countG record) record (some ()) touched u, evenF' u b made _ _ fitsF', ranY]; rfl
-    have restY' := restY u b _ _ made isY
+    have restY' := restZ u b _ _ made isY
     have agree : ∀ c : Cell, c.Agree (put body (countG (countF record)) (some ()) z') (put body (countF (countG record)) (some ()) y') := Cell.Agree.keyed fun c keyed => by
       by_cases own : OfLoop body c
       · rw [meets]; exact put_loop own z' y'
       by_cases run : c = .running
-      · subst run; exact still restZ restY'
+      · subst run; exact restY'
       refine .trans (.symm (put_agrees own z')) (.trans ?_ (put_agrees own y'))
       by_cases byF : F.writes c
       · have notG := (apart c own byF run).2 keyed
@@ -246,8 +244,27 @@ theorem countings_meet {α β : Type} {program : Program} {HoldsF HoldsG : State
       · by_cases byG : G.writes c
         · exact ((atZ c).1 byG fun scan => absurd scan keyed).symm.trans ((put_agrees own u).trans ((atY c).2 byF).2)
         · exact ((atZ c).2 byG).2.symm.trans ((put_agrees own t).symm.trans (((keptF c).2 byF).1.symm.trans (((keptG c).2 byG).1.trans ((put_agrees own u).trans ((atY c).2 byF).2))))
-    have same := Cell.ext agree (gathered_of restZ.formed restY'.formed restZ.compact restY'.compact agree restZ.quiet restY'.quiet)
-    exact ⟨u, rfl, same ▸ isY⟩
+    exact ⟨u, rfl, _, isY, agree⟩
+
+/-- **Two units that count in one loop, and lie apart but for its record, run in either order.** `Runs` is asked of each as it stands, with
+the record among its cells; `Even` is all that counting adds. -/
+theorem countings_meet {α β : Type} {program : Program} {HoldsF HoldsG : State → Prop} {f : State → Except Failure (State × α)} {g : State → Except Failure (State × β)}
+    {F G : Kernel.Proofs.Concurrency.Equal.Footprint} {t z : State} {a : α} {b : β} {record : MultiInstanceRecord} {FitsF FitsG : MultiInstanceRecord → Prop} {countF countG : MultiInstanceRecord → MultiInstanceRecord}
+    (stands : s.slots.multiInstanceMap[body]? = some record) (ranF : f s = .ok (t, a)) (ranG : g t = .ok (z, b))
+    (runsF : Runs HoldsF f F s) (runsG : Runs HoldsG g G s) (holdsF : HoldsF s) (holdsG : HoldsG s)
+    (atT : HoldsG (put body record (s.slots.touchedBodies[body]?) t)) (atU : ∀ u b, g s = .ok (u, b) → HoldsF (put body record (s.slots.touchedBodies[body]?) u))
+    (evenF : Even body FitsF countF f s) (evenF' : ∀ u b, g s = .ok (u, b) → Even body FitsF countF f (put body record (s.slots.touchedBodies[body]?) u))
+    (evenG : Even body FitsG countG g s) (evenG' : Even body FitsG countG g (put body record (s.slots.touchedBodies[body]?) t))
+    (fitsF : FitsF record) (fitsG : FitsG record) (fitsF' : FitsF (countG record)) (fitsG' : FitsG (countF record)) (meets : countG (countF record) = countF (countG record))
+    (rest : Rested program s) (restT : Rested program t) (restU : ∀ u b, g s = .ok (u, b) → Rested program u) (restZ : Rested program z)
+    (restY : ∀ u b y a, g s = .ok (u, b) → f u = .ok (y, a) → Rested program y)
+    (apart : ∀ c, ¬ OfLoop body c → F.writes c → c ≠ .running → ¬ G.reads c ∧ (¬ c.Scan → ¬ G.writes c)) (apart' : ∀ c, ¬ OfLoop body c → G.writes c → c ≠ .running → ¬ F.reads c) :
+    ∃ u, g s = .ok (u, b) ∧ f u = .ok (z, a) := by
+  have still : ∀ {s t : State}, Rested program s → Rested program t → Cell.running.Agree s t := fun a b => b.running.trans a.running.symm
+  obtain ⟨u, one, y, two, agree⟩ := countings_agree stands ranF ranG runsF runsG holdsF holdsG atT atU evenF evenF' evenG evenG' fitsF fitsG fitsF' fitsG' meets (still rest restT)
+    (fun u b ran => still rest (restU u b ran)) (fun u b y a ran ran' => still restZ (restY u b y a ran ran')) apart apart'
+  have restY' := restY u _ _ _ one two
+  exact ⟨u, one, Cell.ext agree (gathered_of restZ.formed restY'.formed restZ.compact restY'.compact agree restZ.quiet restY'.quiet) ▸ two⟩
 
 /-! ## The kernel's counts -/
 

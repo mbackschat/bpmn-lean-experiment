@@ -153,11 +153,16 @@ theorem cleared_apart {le : Issue → Issue → Bool} (apart : ∀ z, atOrBelow 
     rw [clearRun_at, stands]
     simp [inside z (.head _)]
 
-/-- The Sub-Process completes, and its loop counts it. -/
-theorem completes (wired : Wired ctx) (counted : Counted ctx o loop body header payload type_) (idles : Idles ctx v y entry o s) (counting : Counting ctx body o.scope loop index record)
+/-- What the instance brings is checked against nothing: its loop names no output. -/
+theorem checks_nothing (wired : Wired ctx) (counted : Counted ctx o loop body header payload type_) (u : State) :
+    Feature.MultiInstance.checkInstance ctx loop (record.asRun body) index o.scope [] (Feature.MultiInstance.resultNames ctx loop (record.asRun body) []) u = .ok none := by
+  simp [Feature.MultiInstance.checkInstance, Feature.MultiInstance.submitted, Feature.MultiInstance.resultNames, Feature.MultiInstance.holdsCounts, uncounted wired, counted.outputless, bind, Except.bind]
+
+/-- The Sub-Process completes, and its loop does `counts` with it. -/
+theorem completes_by {counts : State → State} (wired : Wired ctx) (counted : Counted ctx o loop body header payload type_) (idles : Idles ctx v y entry o s)
+    (does : ∀ u : State, u.slots.multiInstanceMap[body]? = some record → Registry.hooks.instanceCompleted ctx body o [] .counted u = .ok (counts u))
     (stands : s.slots.multiInstanceMap[body]? = some record) (outside : ¬ atOrBelow y record.scope = true) :
-    complete Registry.hooks ctx o.id .outgoing (.scope y) .outward [] (begins v s) =
-      .ok ((put body ((Ending.completed none).on index record) (some ()) ((leftFor ctx v y o s).leaveScope ctx.positionLe o.scope)).recordEnd ((begins v s).keyOf o) .completed) := by
+    complete Registry.hooks ctx o.id .outgoing (.scope y) .outward [] (begins v s) = .ok ((counts (leftFor ctx v y o s)).recordEnd ((begins v s).keyOf o) .completed) := by
   obtain ⟨base, restB, itemsB, attachedB, runB⟩ := idles.rest
   have run := runB.symm.trans restB.running
   simp only [runningOf, Prod.mk.injEq] at run
@@ -229,11 +234,17 @@ theorem completes (wired : Wired ctx) (counted : Counted ctx o loop body header 
   have dropped : w.writes.drop w.draft.offered = [] := by rw [unwritten]; exact List.drop_nil
   have marked : markOffered .ran w w = { w with draft := { w.draft with offered := 0 } } := by simp [markOffered, unwritten]
   simp only [dropped, Feature.Subscriptions.evaluateTaken, Feature.Subscriptions.offerBeside, List.foldlM_nil, bind, Except.bind, pure, Except.pure, List.any_nil, Bool.false_eq_true, ite_false, marked]
-  rw [completed_counts wired (kept := []) (u := { w with draft := { w.draft with offered := 0 } }) counting counted.unconditional (.inr ⟨by rw [counted.role]; rfl, counted.jobless, rfl⟩) still]
-  have checked : ∀ u, Feature.MultiInstance.checkInstance ctx loop (record.asRun body) index o.scope [] (Feature.MultiInstance.resultNames ctx loop (record.asRun body) []) u = .ok none := fun u => by
-    simp [Feature.MultiInstance.checkInstance, Feature.MultiInstance.submitted, Feature.MultiInstance.resultNames, Feature.MultiInstance.holdsCounts, uncounted wired, counted.outputless, bind, Except.bind]
-  rw [checked]
+  rw [does _ (by exact still)]
   subst made
+  rfl
+
+/-- The Sub-Process completes, and its loop counts it. -/
+theorem completes (wired : Wired ctx) (counted : Counted ctx o loop body header payload type_) (idles : Idles ctx v y entry o s) (counting : Counting ctx body o.scope loop index record)
+    (stands : s.slots.multiInstanceMap[body]? = some record) (outside : ¬ atOrBelow y record.scope = true) :
+    complete Registry.hooks ctx o.id .outgoing (.scope y) .outward [] (begins v s) =
+      .ok ((put body ((Ending.completed none).on index record) (some ()) ((leftFor ctx v y o s).leaveScope ctx.positionLe o.scope)).recordEnd ((begins v s).keyOf o) .completed) := by
+  refine completes_by (counts := fun u => put body ((Ending.completed none).on index record) (some ()) (u.leaveScope ctx.positionLe o.scope)) wired counted idles (fun u stands => ?_) stands outside
+  rw [completed_counts wired (kept := []) counting counted.unconditional (.inr ⟨by rw [counted.role]; rfl, counted.jobless, rfl⟩) stands, checks_nothing wired counted]
   rfl
 
 theorem leave_kept (u : State) (le : Issue → Issue → Bool) (z : ScopeOccurrenceId) : (u.leaveScope le z).batchSignals = u.batchSignals ∧ (u.leaveScope le z).writes = u.writes := ⟨rfl, rfl⟩
@@ -249,9 +260,10 @@ def tallied (ctx : Ctx) (v : UnitKey) (y : ScopeOccurrenceId) (entry : ScopeOccu
   closing v (.idle y) entry.element y
     ((put body ((Ending.completed none).on index record) (some ()) ((leftFor ctx v y o s).leaveScope ctx.positionLe o.scope)).recordEnd ((begins v s).keyOf o) .completed)
 
-/-- **The unit in one piece.** -/
-theorem tally_eq (wired : Wired ctx) (counted : Counted ctx o loop body header payload type_) (idles : Idles ctx v y entry o s) (counting : Counting ctx body o.scope loop index record)
-    (stands : s.slots.multiInstanceMap[body]? = some record) (outside : ¬ atOrBelow y record.scope = true) : tally ctx v y entry s = .ok (tallied ctx v y entry o body index record s) := by
+/-- **The unit is its one completion and its end**, whatever the loop did with it. -/
+theorem tally_by (wired : Wired ctx) (counted : Counted ctx o loop body header payload type_) (idles : Idles ctx v y entry o s)
+    {w : State} (done : complete Registry.hooks ctx o.id .outgoing (.scope y) .outward [] (begins v s) = .ok w) :
+    ∃ place : Failure → Failure, tally ctx v y entry s = ((conclude Registry.hooks ctx v (.idle y) entry.element y w).mapError place).map fun t => { t with reporting := [] } := by
   obtain ⟨base, restB, itemsB, attachedB, runB⟩ := idles.rest
   have run := runB.symm.trans restB.running
   simp only [runningOf, Prod.mk.injEq] at run
@@ -269,14 +281,6 @@ theorem tally_eq (wired : Wired ctx) (counted : Counted ctx o loop body header p
     simp only [idles.named, calm, counted.unstarted, Feature.Scopes.leaveOf, Option.any_none, Bool.false_and, Bool.false_eq_true, ite_false]
     rfl
   have before : (begins v s).batchSignals = [] := run.2.2.2.1
-  have done := completes wired counted idles counting stands outside
-  generalize left : (put body ((Ending.completed none).on index record) (some ()) ((leftFor ctx v y o s).leaveScope ctx.positionLe o.scope)).recordEnd ((begins v s).keyOf o) .completed = w at done
-  have quiet : w.batchSignals = [] ∧ w.writes = [] := by
-    rw [← left]
-    have one := leave_kept ((begins v s).withoutRecord o.id) ctx.positionLe y
-    have two := leave_kept (leftFor ctx v y o s) ctx.positionLe o.scope
-    have start : (leftFor ctx v y o s).batchSignals = [] ∧ (leftFor ctx v y o s).writes = [] := ⟨one.1.trans run.2.2.2.1, one.2.trans run.2.2.2.2.2.1⟩
-    exact ⟨((ended_kept _ _ _).1.trans (put_kept _ _ _ _).1).trans (two.1.trans start.1), ((ended_kept _ _ _).2.trans (put_kept _ _ _ _).2).trans (two.2.trans start.2)⟩
   have absorbed : absorb Registry.hooks ctx 0 ((begins v s).signal sole) = .ok w := by
     unfold absorb
     have batch : ((begins v s).signal sole).batchSignals.drop 0 = [sole] := by
@@ -300,12 +304,32 @@ theorem tally_eq (wired : Wired ctx) (counted : Counted ctx o loop body header p
     rw [standing, ungone]
     show (if (true && true && !false) = true then (complete Registry.hooks ctx o.id .outgoing (.scope y) .outward [] (begins v s)).mapError _ else _) = _
     rw [done]; rfl
-  have after := closes (v := v) unlistened (cause := .idle y) (element := entry.element) (owner := y) quiet.1 quiet.2
-  unfold tally microStep tallied
-  rw [left]
+  unfold tally microStep
   have seeds : (v == UnitKey.ofRoot .seed) = false := by simpa using idles.unseeded
   have none_ : (begins v s).batchSignals.length = 0 := by rw [before]; rfl
   simp only [idles.unrun, seeds, Bool.or_self, Bool.false_eq_true, ite_false, deferred_, bind, Except.bind, queued, none_, absorbed]
+  exact ⟨_, rfl⟩
+
+/-- **The unit in one piece.** -/
+theorem tally_eq (wired : Wired ctx) (counted : Counted ctx o loop body header payload type_) (idles : Idles ctx v y entry o s) (counting : Counting ctx body o.scope loop index record)
+    (stands : s.slots.multiInstanceMap[body]? = some record) (outside : ¬ atOrBelow y record.scope = true) : tally ctx v y entry s = .ok (tallied ctx v y entry o body index record s) := by
+  obtain ⟨base, restB, itemsB, attachedB, runB⟩ := idles.rest
+  have run := runB.symm.trans restB.running
+  simp only [runningOf, Prod.mk.injEq] at run
+  have unlistened := K5bSilent.silent wired.stage.admitted
+  have done := completes wired counted idles counting stands outside
+  generalize left : (put body ((Ending.completed none).on index record) (some ()) ((leftFor ctx v y o s).leaveScope ctx.positionLe o.scope)).recordEnd ((begins v s).keyOf o) .completed = w at done
+  have quiet : w.batchSignals = [] ∧ w.writes = [] := by
+    rw [← left]
+    have one := leave_kept ((begins v s).withoutRecord o.id) ctx.positionLe y
+    have two := leave_kept (leftFor ctx v y o s) ctx.positionLe o.scope
+    have start : (leftFor ctx v y o s).batchSignals = [] ∧ (leftFor ctx v y o s).writes = [] := ⟨one.1.trans run.2.2.2.1, one.2.trans run.2.2.2.2.2.1⟩
+    exact ⟨((ended_kept _ _ _).1.trans (put_kept _ _ _ _).1).trans (two.1.trans start.1), ((ended_kept _ _ _).2.trans (put_kept _ _ _ _).2).trans (two.2.trans start.2)⟩
+  have after := closes (v := v) unlistened (cause := .idle y) (element := entry.element) (owner := y) quiet.1 quiet.2
+  obtain ⟨place, one⟩ := tally_by wired counted idles done
+  rw [one]
+  unfold tallied
+  rw [left]
   cases concluded : conclude Registry.hooks ctx v (.idle y) entry.element y w with
   | error _ => rw [concluded] at after; cases after
   | ok _ => rw [concluded] at after; exact after
