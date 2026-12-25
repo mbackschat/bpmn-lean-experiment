@@ -313,6 +313,47 @@ theorem after_queued (state : State) (item : OpenItem) : (Feature.Subscriptions.
   · exact ⟨by rw [closeItem_eq], by rw [closeItem_eq], by rw [closeItem_eq], fun _ is => (Option.some.inj is).symm⟩
   · exact ⟨by rw [closeItem_eq]; rfl, by rw [closeItem_eq]; rfl, by rw [closeItem_eq]; rfl, fun _ is => (Option.some.inj is).symm⟩
 
+/-- What an interrupting start's firing clears queues and writes nothing. -/
+theorem withdrawn_quiet (id : ItemKey) (scope : ScopeOccurrenceId) (q : State) :
+    ((((q.closeItem id).withdrawHost scope).withdrawInside scope).withdrawHeld scope).batchSignals = q.batchSignals ∧
+      ((((q.closeItem id).withdrawHost scope).withdrawInside scope).withdrawHeld scope).writes = q.writes ∧
+        ((((q.closeItem id).withdrawHost scope).withdrawInside scope).withdrawHeld scope).queuedSignals = q.queuedSignals := by
+  have closed : (q.closeItem id).batchSignals = q.batchSignals ∧ (q.closeItem id).writes = q.writes ∧ (q.closeItem id).queuedSignals = q.queuedSignals := by
+    rw [closeItem_eq]; exact ⟨rfl, rfl, rfl⟩
+  have host : ((q.closeItem id).withdrawHost scope).batchSignals = q.batchSignals ∧ ((q.closeItem id).withdrawHost scope).writes = q.writes ∧
+      ((q.closeItem id).withdrawHost scope).queuedSignals = q.queuedSignals := by
+    rcases withdrawHost_cases (q.closeItem id) scope with same | ⟨other, same⟩ <;> rw [same]
+    · exact closed
+    · rw [disarm_def]; exact closed
+  rw [withdrawHeld_eq]
+  dsimp only
+  rw [withdrawInside_eq]
+  exact host
+
+/-- What a firing writes in the scope occurrence it begins in queues no begin. -/
+theorem targets_hands {item : OpenItem} {eventSubProcess : ElementId} {fired : Fired} {p q : State}
+    (targets : Feature.Subscriptions.eventStartTargets ctx eventSubProcess item fired p = .ok q) : Hands ctx.program p q := by
+  unfold Feature.Subscriptions.eventStartTargets at targets
+  dsimp only at targets
+  repeat' split at targets
+  all_goals first
+    | (cases targets; done)
+    | (cases targets; exact ⟨fun _ => .inl, rfl, rfl⟩)
+    | (cases targets; exact Hands.push ⟨fun _ => .inl, rfl, rfl⟩ (fun _ is => by cases is))
+
+/-- Standing an Event Sub-Process as a job queues its values' write alone. -/
+theorem stood_hands {item : OpenItem} {eventSubProcess : ElementId} {values : List (String × Value)} {p f t : State} (kept : Hands ctx.program p f)
+    (stands : Registry.subscriptionsHooks.standBefore ctx eventSubProcess none item.scope
+      (f.signal (.write item.scope values { rule := .outward, source := f.scopeSource item.scope })) = .ok t) : Hands ctx.program p t := by
+  rw [Laws.Registry.subscriptionsHooks_standBefore] at stands
+  unfold Feature.Flow.standBefore Feature.Flow.openJob at stands
+  have kept := kept.push (signal := .write item.scope values { rule := .outward, source := f.scopeSource item.scope }) (fun _ is => by cases is)
+  split at stands
+  · obtain ⟨_, _, stands⟩ := Laws.ok_bind stands
+    cases stands
+    exact kept.same rfl rfl rfl
+  · cases stands
+
 /-- **Every begin the firing of an Event Sub-Process's start queues names an inner start of its own element**, whatever fired it. -/
 theorem firing_homes {item : OpenItem} {eventSubProcess : ElementId} {fired : Fired} {p t : State}
     (parent : ilParent ctx.program item.id.occurrence.element = some eventSubProcess)
@@ -330,25 +371,7 @@ theorem firing_homes {item : OpenItem} {eventSubProcess : ElementId} {fired : Fi
   obtain rfl := Laws.Subscriptions.admitFiring_state admitted
   dsimp only at ran
   obtain ⟨q, targets, ran⟩ := Laws.ok_bind ran
-  have held : Hands ctx.program state q := by
-    unfold Feature.Subscriptions.eventStartTargets at targets
-    dsimp only at targets
-    repeat' split at targets
-    all_goals first
-      | (cases targets; done)
-      | (cases targets; exact ⟨fun _ => .inl, rfl, rfl⟩)
-      | (cases targets; exact Hands.push ⟨fun _ => .inl, rfl, rfl⟩ (fun _ is => by cases is))
-  have stood : ∀ {f : State}, Hands ctx.program state f → Registry.subscriptionsHooks.standBefore ctx eventSubProcess none item.scope
-      (f.signal (.write item.scope values { rule := .outward, source := f.scopeSource item.scope })) = .ok t → Hands ctx.program state t := by
-    intro f kept stands
-    rw [Laws.Registry.subscriptionsHooks_standBefore] at stands
-    unfold Feature.Flow.standBefore Feature.Flow.openJob at stands
-    have kept := kept.push (signal := .write item.scope values { rule := .outward, source := f.scopeSource item.scope }) (fun _ is => by cases is)
-    split at stands
-    · obtain ⟨_, _, stands⟩ := Laws.ok_bind stands
-      cases stands
-      exact kept.same rfl rfl rfl
-    · cases stands
+  have held := targets_hands targets
   have after := after_queued q item
   split at ran
   · unfold Feature.Subscriptions.standFired at ran
@@ -356,18 +379,14 @@ theorem firing_homes {item : OpenItem} {eventSubProcess : ElementId} {fired : Fi
     split at ran
     · cases ran
     split at ran
-    · exact stood (held.same (interrupt_quiet _ _ q).2.2.1 (interrupt_quiet _ _ q).1 (interrupt_queued _ _ q)) ran
+    · exact stood_hands (held.same (interrupt_quiet _ _ q).2.2.1 (interrupt_quiet _ _ q).1 (interrupt_queued _ _ q)) ran
     · split at ran
-      · rename_i same; rw [same] at after; exact stood (held.same after.1 after.2.1 after.2.2.1) ran
-      · rename_i same; rw [same] at after; exact stood ((held.same after.1 after.2.1 after.2.2.1).push (fun _ is => by cases is)) ran
+      · rename_i same; rw [same] at after; exact stood_hands (held.same after.1 after.2.1 after.2.2.1) ran
+      · rename_i same; rw [same] at after; exact stood_hands ((held.same after.1 after.2.1 after.2.2.1).push (fun _ is => by cases is)) ran
   · split at ran
     · cases ran
-      refine Hands.push (held.same ?_ ?_ ?_) (begins rfl fun id is => by dsimp only at is; split at is <;> cases is; rfl) <;>
-      · rw [withdrawHeld_eq]
-        dsimp only
-        rw [withdrawInside_eq]
-        dsimp only
-        rcases withdrawHost_cases (q.closeItem item.id) item.scope with same | ⟨other, same⟩ <;> rw [same] <;> (try rw [disarm_def]) <;> rw [closeItem_eq]
+      have quiet := withdrawn_quiet item.id item.scope q
+      exact Hands.push (held.same quiet.1 quiet.2.1 quiet.2.2) (begins rfl fun id is => by dsimp only at is; split at is <;> cases is; rfl)
     · split at ran
       · cases ran
         cases reserved : (Feature.Subscriptions.afterFiring q item).2 with
