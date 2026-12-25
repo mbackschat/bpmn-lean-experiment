@@ -327,4 +327,45 @@ theorem Lined.clear (wired : Wired ctx) (ordered : ctx.program.options.branchSch
   · exact (apart.1 _ (Laws.Flow.mechanism_mem_all _) _ _ pair).2.1 clash
   · exact (apart.1 _ (Laws.Flow.mechanism_mem_all _) _ _ pair).2.2 clash
 
+/-- **The separation the exchange asks, from the accounts and one fact they do not hold**: that the two units act on different occurrences. Two units that
+withdraw one host do not interfere by their accounts, since neither exposes it. -/
+theorem Lined.sep (wired : Wired ctx) (ordered : ctx.program.options.branchSchedule = .orderInvariant) (seated : Seated ctx s) (inv : Inv ctx jobs s) {g : Lineage ctx.program} (lined : Lined ctx.program s g) {a b : Job} (inA : a ∈ jobs) (inB : b ∈ jobs) (known : a.2.Known ctx a.1 s) (known' : b.2.Known ctx b.1 s)
+    (live : Live s (itemOf a)) (live' : Live s (itemOf b)) (other : itemOf a ≠ itemOf b) (acts : ∀ id, a.2.own.acts = some id → b.2.own.acts ≠ some id) : Sep s a.2.own b.2.own := by
+  have formed := inv.whole.mixed.placed.1
+  have one := fun {x} => lined.clear wired ordered seated inv inA inB known known' live live' other (x := x)
+  have two := fun {x} => lined.clear wired ordered seated inv inB inA known' known live' live other.symm (x := x)
+  -- what an occurrence owns lies directly below it, so it lies in another's only with the occurrence
+  have step : ∀ {p q : Job} {x y}, q.2.Known ctx q.1 s → (∀ id, p.2.own.acts = some id → q.2.own.acts ≠ some id) → p.2.own.region s x → q.2.own.region s y → Above y x → Above q.2.own.home x := fun {p q x y} known apart ⟨i, actsP, inP⟩ ⟨j, actsQ, inQ⟩ above => by
+    have here := (formed.owners.members _ _).mp inP
+    have there := (formed.owners.members _ _).mp inQ
+    unfold ownerIn at here there
+    obtain ⟨entry, found, named⟩ := Option.bind_eq_some_iff.mp there
+    rw [← known.seat _ actsQ]
+    refine (above_or_eq above (owned_parent formed found named)).resolve_right fun same => ?_
+    subst same
+    obtain ⟨entry', found', named'⟩ := Option.bind_eq_some_iff.mp here
+    rw [found] at found'; cases found'
+    exact apart _ actsP ((Option.some.inj (named'.symm.trans named)) ▸ actsQ)
+  exact ⟨acts, fun x inside => ⟨one inside, fun y inside' above => one inside (step known' acts inside inside' above)⟩,
+    fun y inside => ⟨two inside, fun x inside' above => two inside (step known (fun id i j => acts id j i) inside inside' above)⟩⟩
+
+/-- **A due signal waits behind no cancellation of its own stretch**, so it is live. -/
+theorem due_live {e : Enabled} (due : Due s e) {k : UnitKey} {sig : Signal} (is_ : e = .signal k sig (batchOf k)) : Live s (.signal k) := by
+  subst is_
+  have loud : ∃ (j : UnitKey) (n : Signal), s.queuedSignals[j]? = some n := by
+    rcases Classical.em (∃ (j : UnitKey) (n : Signal), s.queuedSignals[j]? = some n) with loud | quiet
+    · exact loud
+    · have quiet : ∀ j : UnitKey, s.queuedSignals[j]? = none := fun j => by
+        cases found : s.queuedSignals[j]? with
+        | none => rfl
+        | some n => exact (quiet ⟨j, n, found⟩).elim
+      rcases (due_rest quiet).mp due with ⟨_, _, no, _⟩ | ⟨_, _, no⟩ <;> cases no
+  obtain ⟨j, n, found⟩ := loud
+  obtain ⟨_, _, same, head, _⟩ := (due_signal found).mp due
+  cases same
+  refine ⟨⟨_, head.queued⟩, fun ⟨p, id, same, ahead⟩ => ?_⟩
+  subst same
+  refine head.least _ _ ahead (by rw [batchOf_signalUnit, batchOf_signalUnit]) ?_
+  rw [show p.signalUnit 0 = p.push (.signal 0) from rfl, show p.signalUnit 1 = p.push (.signal 1) from rfl, UnitKey.breadth_siblings, UnitKey.compare_signal]; rfl
+
 end K5bLines
