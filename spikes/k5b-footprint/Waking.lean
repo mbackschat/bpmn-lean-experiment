@@ -169,25 +169,23 @@ theorem wait_typed {program : Program} (formed : WellFormed program s) {item : O
     dsimp only at unjobbed
     split at unjobbed <;> cases unjobbed
 
-/-- **An open item whose element declares a condition is resumed by a visit of the law**, which anchors where the item is
-used. -/
-theorem item_visit (wired : Wired ctx) (formed : WellFormed ctx.program s) {item : OpenItem} (stands : s.openItems[item.id]? = some item)
-    {trigger : ConditionTrigger} (condition : conditionOf? ctx item.element = some trigger) :
-    ∃ visit subscription, ProgramCatching ctx.program Conditional visit ∧ visitSubscription visit = some subscription ∧
-      subscription.trigger.condition? = some trigger ∧ ∀ id, UsedAt ctx.program item id → Anchors ctx.program visit id := by
+/-- **An open item whose element has a subscription is resumed by a visit of the law**, which catches with that subscription and anchors where the
+item is used. -/
+theorem item_catching (wired : Wired ctx) (formed : WellFormed ctx.program s) {item : OpenItem} (stands : s.openItems[item.id]? = some item)
+    {subscription : Subscription} (subscribed : Kernel.subscription? ctx item.element = some subscription) {waits : Subscription → Prop} (picks : waits subscription) :
+    ∃ visit, ProgramCatching ctx.program waits visit ∧ visitSubscription visit = some subscription ∧
+      ∀ id, UsedAt ctx.program item id → Anchors ctx.program visit id := by
   have unbound := wired.admits.unbound
   have named := wired.admits.named
   have member := mem_itemList.mpr ⟨_, stands⟩
   obtain ⟨sited, -, -, fits⟩ := formed.sited _ member
-  obtain ⟨subscription, subscribed, conditional⟩ := Option.bind_eq_some_iff.mp condition
-  have picks : Conditional subscription := by unfold Conditional; rw [conditional]; rfl
   have found := subscribed
   unfold Kernel.subscription? at found
   split at found
   · rename_i host boundary bounded
     cases found
     obtain ⟨hosted, envelope, has, inside, same⟩ := Laws.IL.boundary?_declared bounded
-    refine ⟨.fires boundary, _, ⟨host, hosted, .attached has inside picks⟩, rfl, conditional, fun id hangs => ?_⟩
+    refine ⟨.fires boundary, ⟨host, hosted, .attached has inside picks⟩, rfl, fun id hangs => ?_⟩
     refine ⟨host, boundary, by rw [same]; exact bounded, ?_⟩
     cases hangs with
     | boundary site =>
@@ -214,7 +212,7 @@ theorem item_visit (wired : Wired ctx) (formed : WellFormed ctx.program s) {item
     · obtain ⟨⟨header, payload⟩, evented, caught⟩ := Option.bind_eq_some_iff.mp caught
       obtain ⟨event, located, evented⟩ := Option.bind_eq_some_iff.mp evented
       have same := Laws.IL.element?_header located
-      refine ⟨.completes event, _, ⟨event, Laws.IL.element?_mem located, .caught evented caught picks⟩, by simp only [visitSubscription, evented, Option.bind_some, caught], conditional, fun id hangs => ?_⟩
+      refine ⟨.completes event, ⟨event, Laws.IL.element?_mem located, .caught evented caught picks⟩, by simp only [visitSubscription, evented, Option.bind_some, caught], fun id hangs => ?_⟩
       cases hangs with
       | wait _ => exact .inl same.symm
       | boundary site =>
@@ -234,14 +232,14 @@ theorem item_visit (wired : Wired ctx) (formed : WellFormed ctx.program s) {item
       obtain ⟨parent, parented, handled⟩ := Option.bind_eq_some_iff.mp handled
       obtain ⟨start, starts, rfl⟩ := Option.map_eq_some_iff.mp started
       have starts := wired.starts starts
-      refine ⟨.enters handler, _, ⟨handler, Laws.IL.element?_mem handled, .started ⟨header, payload, within, starts⟩ picks⟩, by simp only [visitSubscription, within, Option.bind_some, starts], conditional, fun id hangs => ?_⟩
+      refine ⟨.enters handler, ⟨handler, Laws.IL.element?_mem handled, .started ⟨header, payload, within, starts⟩ picks⟩, by simp only [visitSubscription, within, Option.bind_some, starts], fun id hangs => ?_⟩
       obtain ⟨⟨startHeader, startPayload⟩, typed, parented⟩ := Option.bind_eq_some_iff.mp parented
       obtain ⟨own, located, typed⟩ := Option.bind_eq_some_iff.mp typed
       cases hangs with
       | wait site =>
         rcases wait_typed formed stands site with activity | evented
-        · obtain ⟨found, activity⟩ := Option.isSome_iff_exists.mp activity
-          rw [K5bAccuracy.activity_conditionless unbound activity] at condition; cases condition
+        · rw [located, Option.bind_some] at activity
+          cases own <;> simp_all [Element.activity?, Element.start?]
         · rw [located, Option.bind_some] at evented
           rw [unstarted_event typed] at evented; cases evented
       | boundary site =>
@@ -263,6 +261,16 @@ theorem item_visit (wired : Wired ctx) (formed : WellFormed ctx.program s) {item
         rw [handled] at at_
         cases at_
         exact .inl second
+
+/-- **An open item whose element declares a condition is resumed by a visit of the law**, which anchors where the item is
+used. -/
+theorem item_visit (wired : Wired ctx) (formed : WellFormed ctx.program s) {item : OpenItem} (stands : s.openItems[item.id]? = some item)
+    {trigger : ConditionTrigger} (condition : conditionOf? ctx item.element = some trigger) :
+    ∃ visit subscription, ProgramCatching ctx.program Conditional visit ∧ visitSubscription visit = some subscription ∧
+      subscription.trigger.condition? = some trigger ∧ ∀ id, UsedAt ctx.program item id → Anchors ctx.program visit id := by
+  obtain ⟨subscription, subscribed, conditional⟩ := Option.bind_eq_some_iff.mp condition
+  obtain ⟨visit, catching, visits, anchors⟩ := item_catching wired formed stands subscribed (waits := Conditional) (by unfold Conditional; rw [conditional]; rfl)
+  exact ⟨visit, subscription, catching, visits, conditional, anchors⟩
 
 /-! ## The offer's own effect, and the account over it -/
 

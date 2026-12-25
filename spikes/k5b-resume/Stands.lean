@@ -850,7 +850,7 @@ theorem Sorted.unbegun {one two : Waits} {signal : Signal} (plain : ∀ request,
 theorem Sorts.mode {one two : Waits} (signals : ∀ signal ∈ allSignals s, @Sorted one ctx signal → @Sorted two ctx signal) (sorts : @Sorts one ctx s) : @Sorts two ctx s :=
   @Sorts.mk two _ _ (fun signal inside => ⟨signals signal inside (@Sorts.signals one _ _ sorts signal inside).1, (@Sorts.signals one _ _ sorts signal inside).2⟩)
     (@Sorts.stood one _ _ sorts) (@Sorts.undeferred one _ _ sorts) (@Sorts.starts one _ _ sorts) (@Sorts.single one _ _ sorts) (@Sorts.unhung one _ _ sorts)
-    (@Sorts.lasting one _ _ sorts) (@Sorts.silent one _ _ sorts)
+    (@Sorts.lasting one _ _ sorts) (@Sorts.silent one _ _ sorts) (@Sorts.heard one _ _ sorts)
 
 theorem Rests.mode {one two : Waits} (may : ∀ key write, one.may key → Signal.fire key (.condition write) ∈ allSignals s → two.may key)
     (signals : ∀ signal ∈ allSignals s, @Sorted one ctx signal → @Sorted two ctx signal) (rests : @Rests one ctx s) : @Rests two ctx s :=

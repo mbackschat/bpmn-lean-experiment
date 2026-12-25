@@ -264,6 +264,7 @@ An input queues at most one begin that carries values (`valued_or_laden`): a loo
 ```sh
 mkdir -p .lake/k5b
 for m in Extra EqualLocal EqualBound EqualPair EqualHook EqualRead; do LEAN_PATH=$PWD/.lake/k5b ./scripts/lake.sh env lean -o .lake/k5b/$m.olean -i .lake/k5b/$m.ilean spikes/k5b-footprint/$m.lean; done
+LEAN_PATH=$PWD/.lake/k5b ./scripts/lake.sh env lean -o .lake/k5b/AccuracyLaws.olean -i .lake/k5b/AccuracyLaws.ilean spikes/k5b-resume/AccuracyLaws.lean
 LEAN_PATH=$PWD/.lake/k5b ./scripts/lake.sh env lean -o .lake/k5b/Accuracy.olean -i .lake/k5b/Accuracy.ilean spikes/k5b-resume/Accuracy.lean
 LEAN_PATH=$PWD/.lake/k5b ./scripts/lake.sh env lean -o .lake/k5b/Along.olean -i .lake/k5b/Along.ilean spikes/k5b-resume/Along.lean
 LEAN_PATH=$PWD/.lake/k5b ./scripts/lake.sh env lean spikes/k5b-resume/Stands.lean

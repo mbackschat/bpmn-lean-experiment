@@ -27,40 +27,11 @@ open Kernel.Laws.Flow (WorkUnit Walked Visit Anchors ProgramCatching)
 open Kernel.Feature.Subscriptions
 open K5bAccuracy (Wired)
 
+export K5bAccuracy (waitKind_signal created_signal)
+
 local instance : K5bAccuracy.Waits := .all
 
 variable {ctx : Ctx} {s : State} {v : UnitKey}
-
-/-- A wait for a Signal is for the Signal its subscription names, at the address the program's text gives. -/
-theorem waitKind_signal {arming : Arming} {subscription : Subscription} {kind : OpenKind} (opens : waitKind ctx arming subscription = .ok (some kind))
-    {detail : SignalWaitDetail} (waits : kind.view.signal = some detail) :
-    ∃ signal, (triggerView subscription.trigger).signal = some signal ∧
-      (ctx.program.options.signalNames = .identifier → signal.signalRef.map SignalAddress.qualified = some detail.address) := by
-  unfold waitKind at opens
-  cases trigger : subscription.trigger with
-  | signal payload =>
-    refine ⟨payload, by rw [Laws.IL.triggerView_signal], fun named => ?_⟩
-    rw [trigger] at opens
-    simp only [signalAddress, named, bind, Except.bind, pure, Except.pure] at opens
-    cases ref : payload.signalRef with
-    | none => simp only [ref] at opens; cases opens
-    | some text => simp only [ref] at opens; cases opens; cases waits; rfl
-  | timer payload =>
-    simp only [trigger, Functor.map, Except.map, Function.comp_def] at opens
-    cases made : timerDetail ctx arming payload with
-    | error e => simp only [made] at opens; cases opens
-    | ok timer => simp only [made] at opens; cases opens; rw [Laws.State.timer_unsignalled] at waits; cases waits
-  | message payload =>
-    simp only [trigger, bind, Except.bind, pure, Except.pure] at opens
-    cases made : resolveName ctx arming.names payload.name with
-    | error e => simp only [made] at opens; cases opens
-    | ok name =>
-      simp only [made] at opens
-      by_cases many : payload.correlation.length > 1
-      · simp only [many, ite_true, throw, throwThe, MonadExceptOf.throw] at opens; cases opens
-      · simp only [many, ite_false] at opens; cases opens; rw [Laws.State.message_unsignalled] at waits; cases waits
-  | condition => simp only [trigger] at opens; cases opens; rw [Laws.State.conditional_unsignalled] at waits; cases waits
-  | error | escalation | compensation | cancel | unlisted => simp only [trigger] at opens; cases opens
 
 /-- The opening `one` is the subscription `subscription` of the entered element `owner`, which `visit` resumes. -/
 structure Subscribes (ctx : Ctx) (owner : Element) (one : Opened) (subscription : Subscription) (visit : Visit) : Prop where
@@ -82,18 +53,6 @@ def openingEffect (ctx : Ctx) (owner : Element) (place : Place) : Effect where
   writes _ := False
   removes _ := False
   places := (· = place)
-
-/-- A kind waits for no Signal but its own, whatever a job definition's suspension marks as it is created. -/
-theorem created_signal {kind : OpenKind} {suspended : JobDefinitionRef → Bool} {element : ElementId} {detail : SignalWaitDetail}
-    (waits : (kind.created suspended element).view.signal = some detail) : kind.view.signal = some detail := by
-  cases own : kind.view.signal with
-  | none => rw [Laws.State.created_unsignalled suspended element own] at waits; cases waits
-  | some other =>
-    cases kind with
-    | signal => rw [← own]; exact waits
-    | timer => rw [Laws.State.timer_unsignalled] at own; cases own
-    | job => unfold OpenKind.view at own; dsimp only at own; split at own <;> cases own
-    | _ => cases own
 
 /-- `effect` does at least what opening subscriptions of `owner` at `place` does. -/
 structure Covers (ctx : Ctx) (owner : Element) (place : Place) (effect : Effect) : Prop where

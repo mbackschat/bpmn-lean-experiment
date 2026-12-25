@@ -144,7 +144,7 @@ theorem arriveThrow_clear (ops : Laws.Propagation.PropagationOps ctx.program (We
     all_goals try cases ran
     · exact kept.signal (.complete may)
     · exact (Carried.waits (awaits := fun _ => False) ⟨formed, kept⟩ host (by simp [OpenKind.created, OpenKind.view])
-        (ops.openEffect _ _ _ formed member begun unstarted role event)).2
+        (.mute (Laws.State.effect_unsignalled _)) (ops.openEffect _ _ _ formed member begun unstarted role event)).2
   | signal record =>
     dsimp only at ran
     unfold Feature.Propagation.throwSignal at ran
@@ -261,8 +261,9 @@ theorem dispatch_clear {base : Program → State → Prop} {pick : Laws.Step.Pic
     exact beginScope_upkept implies phases contract pipeline begins admits laws.scopes laws.flow based kept' member begun role named unowned inScope (Laws.IL.scope_envelope inScope) (unhung_bare bare) unheld (early unstarted)
       (fun item inside => (bare item inside).2) inner calm (sole (by rw [inScope]; rfl)) (fun item inside _ _ hangs => absurd hangs (bare item inside).1) ran
   | atGateway named ran => exact beginGateway_upkept implies phases contract pipeline begins admits laws.join laws.ends based kept' member begun standing unheld (early unstarted).1 named bare ran
-  | atCatch named reservable caught isCatch ran =>
-    exact beginCatch_upkept implies phases contract pipeline begins admits based kept' member begun standing unheld unstarted role unowned named isCatch reservable caught bare ran
+  | atCatch _ reservable caught _ _ =>
+    obtain ⟨_, _, _, named, carries, isCatch, stages⟩ := K5bAccuracy.dispatch_catch ran caught
+    exact beginCatch_upkept implies phases contract pipeline begins admits based kept' member begun standing unheld unstarted role unowned named isCatch reservable carries bare stages
   | atThrow named event isThrow ran =>
     exact beginThrow_clear implies contract pipeline begins laws.propagation based kept' member begun unstarted role unowned named isThrow event
       (fun is => clear ⟨_, _, event, by rw [isThrow, is]⟩) bare ran
