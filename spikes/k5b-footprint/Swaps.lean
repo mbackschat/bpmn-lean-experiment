@@ -193,9 +193,10 @@ theorem unit_moves (wired : Wired ctx) (asked : K5bDue.Asked ctx.program) (laid 
   | token _ token =>
     cases key
     obtain ⟨flow, scope, source, rfl, inside⟩ := along.tokens _ _ waits
-    obtain ⟨sub, target, ⟨element, type_, leave, flows, passes, unmarked, sends⟩ | ⟨header, payload, start, type_, enters⟩⟩ := laid.onto flow inside
+    obtain ⟨sub, target, ⟨element, type_, leave, flows, passes, unmarked, sends⟩ | ⟨header, payload, start, type_, enters⟩ | ⟨header, payload, work, type_, halts⟩⟩ := laid.onto flow inside
     · obtain ⟨a, b, c⟩ := token_moves wired asked laid along waits target passes unmarked (sends v scope) (token_run.mp ran); exact ⟨a, b, .inl c⟩
     · obtain ⟨a, b, _⟩ := nest_moves wired asked along waits target enters (token_run.mp ran); exact ⟨a, b, .inr ⟨_, _, _, _, _, _, _, _, _, _, rfl, target, enters, rfl⟩⟩
+    · obtain ⟨a, b, c⟩ := halt_moves wired asked along waits target halts (token_run.mp ran); exact ⟨a, b, .inl c⟩
   | signal _ signal batch =>
     cases key
     obtain ⟨e, scope, rfl, inside⟩ := along.signals _ _ waits.1
@@ -213,9 +214,23 @@ theorem others_wait (wired : Wired ctx) (asked : K5bDue.Asked ctx.program) (laid
 
 /-! ## Two units apart -/
 
+theorem closer_quiet {writes : List (String × Value)} {place : Place} : Apart' (closerEffect o writes) (K5bLeaves.choosingEffect place {}) := by
+  refine ⟨fun cell => ⟨fun no => ?_, fun no => no.1⟩, ⟨fun _ no => no.elim, fun _ no => no.elim⟩, fun removed place' => ⟨fun no => no.1.elim, fun no => no.1.elim⟩⟩
+  rcases no.2 with read | no
+  · simp [K5bLeaves.choosingEffect, Laws.IL.Holds] at read
+  · exact no
+
+/-- And what a User Task's begin reads is nothing a completion writes. -/
+theorem closer_halts {e : ElementId} {header : Header} {payload : ActivityPayload} {work : UserWork} {type_ : String} (halts : Halts ctx e header payload work type_) {writes : List (String × Value)} {scope : ScopeOccurrenceId} :
+    Apart' (closerEffect o writes) (K5bBegun.beginEffect ctx (.activity header payload) e scope) := by
+  refine ⟨fun cell => ⟨fun no => ?_, fun no => no.1⟩, ⟨fun _ no => no.elim, fun _ no => no.elim⟩, fun removed place' => ⟨fun no => no.1.elim, fun no => no.1.elim⟩⟩
+  rcases no.2 with read | no
+  · exact halts.unread _ read
+  · exact no
+
 /-- **A token or a queued begin of the class** is a unit any other may stand beside, and it works in no idle Sub-Process. -/
 theorem quiet_neighbour (wired : Wired ctx) (asked : K5bDue.Asked ctx.program) (laid : Laid ctx R opens good) (along : Along ctx R opens good s) {e : Enabled} (waits : Waits s e) (key : Keyed v e) (busy : ∀ entry, e ≠ .idle entry) (unrun : s.transitions.contains v = false) (unseeded : v ≠ .ofRoot .seed) :
-    ∃ (σ : ScopeOccurrenceId) (el : ElementId) (F W : Foot) (run : State → Outcome) (Holds : State → Prop), Neighbour ctx v ⟨σ, none, false⟩ (K5bLeaves.choosingEffect ⟨σ, el⟩ {}) F W run Holds s ∧
+    ∃ (σ : ScopeOccurrenceId) (effect : Effect) (F W : Foot) (run : State → Outcome) (Holds : State → Prop), Neighbour ctx v ⟨σ, none, false⟩ effect F W run Holds s ∧ (∀ o writes, Apart' (closerEffect o writes) effect) ∧
       (∀ u y, ranUnit Registry.hooks ctx e u = some y ↔ run u = .ok y) ∧ ∀ entry, Waits s (.idle entry) → ¬ Above σ entry.id := by
   have flat := along.flat
   cases e with
@@ -227,15 +242,17 @@ theorem quiet_neighbour (wired : Wired ctx) (asked : K5bDue.Asked ctx.program) (
       exact pends.closes.bare.tokens _ _ waits (atOrBelow_suffix.mpr above)
     have start : K5bArrived.ArriveStart ctx v flow scope source s := ⟨⟨flat.rest, waits, unrun⟩, flat.whole.bound, flat.runless⟩
     obtain ⟨p, i, shape⟩ := flat.tokens _ _ waits
-    obtain ⟨sub, target, ⟨element, type_, leave, flows, passes, unmarked, sends⟩ | ⟨header, payload, st, type_, enters⟩⟩ := laid.onto flow inside
+    obtain ⟨sub, target, ⟨element, type_, leave, flows, passes, unmarked, sends⟩ | ⟨header, payload, st, type_, enters⟩ | ⟨header, payload, work, type_, halts⟩⟩ := laid.onto flow inside
     · have unsignalled : s.queuedSignals[v]? = none := by
         cases found : s.queuedSignals[v]? with
         | none => rfl
         | some _ => obtain ⟨q, j, two⟩ := flat.signals _ _ found; exact (unlike (shape.symm.trans two)).elim
-      exact ⟨scope, sub, _, _, _, _, token_neighbour wired asked flat.whole passes.through target (by rw [passes.passing.declared]; exact unmarked) passes.passing.quiet (sends v scope) unseeded (by rw [shape]; exact tokenUnit_unoffered) ⟨start, unsignalled⟩,
-        fun _ _ => token_run, away⟩
+      exact ⟨scope, _, _, _, _, _, token_neighbour wired asked flat.whole passes.through target (by rw [passes.passing.declared]; exact unmarked) passes.passing.quiet (sends v scope) unseeded (by rw [shape]; exact tokenUnit_unoffered) ⟨start, unsignalled⟩,
+        fun _ _ => closer_quiet, fun _ _ => token_run, away⟩
     · have known : (Kind.nest flow scope source sub header payload st type_).Known ctx v s := ⟨unseeded, target, enters.nesting.unmarked, enters.nesting.plain, enters.nesting.typed, start⟩
-      exact ⟨scope, sub, _, _, _, _, known_neighbour wired asked flat.whole known, fun _ _ => token_run, away⟩
+      exact ⟨scope, _, _, _, _, _, known_neighbour wired asked flat.whole known, fun _ _ => closer_quiet, fun _ _ => token_run, away⟩
+    · have known : (Kind.enter flow scope source sub header payload work type_).Known ctx v s := ⟨unseeded, target, halts.unmarked, halts.plain, halts.typed, start⟩
+      exact ⟨scope, _, _, _, _, _, known_neighbour wired asked flat.whole known, fun _ _ => closer_halts halts, fun _ _ => token_run, away⟩
   | signal _ signal batch =>
     cases key
     obtain ⟨el, scope, rfl, inside⟩ := along.signals _ _ waits.1
@@ -246,8 +263,8 @@ theorem quiet_neighbour (wired : Wired ctx) (asked : K5bDue.Asked ctx.program) (
       cases found : s.queuedTokens[v]? with
       | none => rfl
       | some _ => obtain ⟨q, j, two⟩ := flat.tokens _ _ found; exact (unlike (two.symm.trans shape)).elim
-    refine ⟨scope, el, _, _, _, _, begin_neighbour wired asked flat.whole passes.through (sends v scope) unseeded (by rw [shape]; exact signalUnit_unoffered)
-      ⟨⟨⟨flat.rest, waits.1, unrun⟩, Std.ExtTreeMap.mem_iff_isSome_getElem?.mpr (by rw [stands]; rfl), flat.whole.bound, flat.runless⟩, untokened, inner_start flat stands rootless rfl⟩, fun _ _ => signal_run, fun entry idle above => ?_⟩
+    refine ⟨scope, _, _, _, _, _, begin_neighbour wired asked flat.whole passes.through (sends v scope) unseeded (by rw [shape]; exact signalUnit_unoffered)
+      ⟨⟨⟨flat.rest, waits.1, unrun⟩, Std.ExtTreeMap.mem_iff_isSome_getElem?.mpr (by rw [stands]; rfl), flat.whole.bound, flat.runless⟩, untokened, inner_start flat stands rootless rfl⟩, fun _ _ => closer_quiet, fun _ _ => signal_run, fun entry idle above => ?_⟩
     obtain ⟨_, _, _, pends, _⟩ := flat.pends ⟨entry, idle.1, rfl⟩
     have inside := atOrBelow_suffix.mpr above
     simp only [State.atOrBelow, Bool.or_eq_true, beq_iff_eq] at inside
@@ -274,12 +291,6 @@ theorem quiet_sep {σ σ' : ScopeOccurrenceId} : Sep s ⟨σ, none, false⟩ ⟨
 theorem closer_sep (closes : Closes ctx v x entry o s) {σ : ScopeOccurrenceId} (away : ¬ Above σ x) : Sep s (closerOwn o) ⟨σ, none, false⟩ :=
   ⟨nofun, fun y inside => by rw [closes.regions inside]; exact ⟨away, fun _ ⟨_, no, _⟩ => (nomatch no)⟩, fun _ ⟨_, no, _⟩ => (nomatch no)⟩
 
-theorem closer_quiet {writes : List (String × Value)} {place : Place} : Apart' (closerEffect o writes) (K5bLeaves.choosingEffect place {}) := by
-  refine ⟨fun cell => ⟨fun no => ?_, fun no => no.1⟩, ⟨fun _ no => no.elim, fun _ no => no.elim⟩, fun removed place' => ⟨fun no => no.1.elim, fun no => no.1.elim⟩⟩
-  rcases no.2 with read | no
-  · simp [K5bLeaves.choosingEffect, Laws.IL.Holds] at read
-  · exact no
-
 /-- **Any two waiting units change places.** -/
 theorem units_exchange (wired : Wired ctx) (asked : K5bDue.Asked ctx.program) (laid : Laid ctx R opens good) (along : Along ctx R opens good s) {e e' : Enabled} (waits : Waits s e) (waits' : Waits s e') (other : e ≠ e') {y : State}
     (ran : ranUnit Registry.hooks ctx e s = some t) (ran' : ranUnit Registry.hooks ctx e' t = some y) : ∃ u, ranUnit Registry.hooks ctx e' s = some u ∧ ranUnit Registry.hooks ctx e u = some y := by
@@ -305,23 +316,23 @@ theorem units_exchange (wired : Wired ctx) (asked : K5bDue.Asked ctx.program) (l
     obtain ⟨u, a, b⟩ := closers_meet wired asked flat.whole model model' pends pends' pair bare bare' apart' ((idle_run pends.unit).mp ran) ((idle_run pends'.unit).mp ran')
     exact ⟨u, (idle_run pends'.unit).mpr a, (idle_run pends.unit).mpr b⟩
   · obtain ⟨entry, rfl⟩ := one
-    obtain ⟨σ, el, F, W, run, Holds, b, runs, away⟩ := quiet_neighbour wired asked laid along waits' key' (fun entry same => two ⟨entry, same⟩) unrun' unseeded'
+    obtain ⟨σ, effect, F, W, run, Holds, b, quiet, runs, away⟩ := quiet_neighbour wired asked laid along waits' key' (fun entry same => two ⟨entry, same⟩) unrun' unseeded'
     obtain ⟨v', e, o, pends, room, begun, role, continues, bare⟩ := flat.pends ⟨entry, waits.1, rfl⟩
     obtain rfl := Option.some.inj ((show UnitKey.idleUnit? entry.id = some v from key).symm.trans pends.unit)
     obtain rfl := Option.some.inj ((entry_at flat waits.1).symm.trans pends.found)
     obtain ⟨_, _, _, _, _, model, _⟩ := laid.homes o room begun role continues
-    obtain ⟨u, a, c⟩ := closer_neighbour_meet wired asked flat.whole model pends bare b (closer_sep pends.closes (away entry waits)) unrelated closer_quiet ((idle_run key).mp ran) ((runs _ _).mp ran')
+    obtain ⟨u, a, c⟩ := closer_neighbour_meet wired asked flat.whole model pends bare b (closer_sep pends.closes (away entry waits)) unrelated (quiet _ _) ((idle_run key).mp ran) ((runs _ _).mp ran')
     exact ⟨u, (runs _ _).mpr a, (idle_run key).mpr c⟩
   · obtain ⟨entry, rfl⟩ := two
-    obtain ⟨σ, el, F, W, run, Holds, b, runs, away⟩ := quiet_neighbour wired asked laid along waits key (fun entry same => one ⟨entry, same⟩) unrun unseeded
+    obtain ⟨σ, effect, F, W, run, Holds, b, quiet, runs, away⟩ := quiet_neighbour wired asked laid along waits key (fun entry same => one ⟨entry, same⟩) unrun unseeded
     obtain ⟨v', e, o, pends, room, begun, role, continues, bare⟩ := flat.pends ⟨entry, waits'.1, rfl⟩
     obtain rfl := Option.some.inj ((show UnitKey.idleUnit? entry.id = some w from key').symm.trans pends.unit)
     obtain rfl := Option.some.inj ((entry_at flat waits'.1).symm.trans pends.found)
     obtain ⟨_, _, _, _, _, model, _⟩ := laid.homes o room begun role continues
-    obtain ⟨u, a, c⟩ := neighbour_closer_meet wired asked flat.whole model pends bare b (closer_sep pends.closes (away entry waits')) (K5bGeneral.Unrelated.symm unrelated) closer_quiet ((runs _ _).mp ran) ((idle_run key').mp ran')
+    obtain ⟨u, a, c⟩ := neighbour_closer_meet wired asked flat.whole model pends bare b (closer_sep pends.closes (away entry waits')) (K5bGeneral.Unrelated.symm unrelated) (quiet _ _) ((runs _ _).mp ran) ((idle_run key').mp ran')
     exact ⟨u, (idle_run key').mpr a, (runs _ _).mpr c⟩
-  · obtain ⟨σ, el, F, W, run, Holds, a, runs, _⟩ := quiet_neighbour wired asked laid along waits key (fun entry same => one ⟨entry, same⟩) unrun unseeded
-    obtain ⟨σ', el', F', W', run', Holds', b, runs', _⟩ := quiet_neighbour wired asked laid along waits' key' (fun entry same => two ⟨entry, same⟩) unrun' unseeded'
+  · obtain ⟨σ, el, F, W, run, Holds, a, _, runs, _⟩ := quiet_neighbour wired asked laid along waits key (fun entry same => one ⟨entry, same⟩) unrun unseeded
+    obtain ⟨σ', el', F', W', run', Holds', b, _, runs', _⟩ := quiet_neighbour wired asked laid along waits' key' (fun entry same => two ⟨entry, same⟩) unrun' unseeded'
     obtain ⟨u, c, d⟩ := neighbours_meet flat.whole flat.rest a b quiet_sep unrelated ((runs _ _).mp ran) ((runs' _ _).mp ran')
     exact ⟨u, (runs' _ _).mpr c, (runs _ _).mpr d⟩
 

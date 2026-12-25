@@ -6,8 +6,10 @@ public import Paths
 public import Mingling
 public import Passers
 public import Homing
+public import Arriving
 
 import all Homing
+import all Arriving
 import all Mingling
 import all Passers
 import all Neighbours
@@ -125,6 +127,42 @@ local instance waitsMoves : K5bAccuracy.Waits := .all
 
 variable {ctx : Ctx} {R opens : ElementId → Prop} {good : FlowId → Prop} {s t : State} {v w : UnitKey} {x : ScopeOccurrenceId} {entry : ScopeOccurrence} {o : Occurrence}
 
+/-! ## What stands -/
+
+/-- An element where a token waits for a completion. -/
+def Halting (ctx : Ctx) (e : ElementId) : Prop := ∃ header payload work type_, Halts ctx e header payload work type_
+
+/-- **What the next opening reads of what stands**: each occurrence is a Sub-Process entered or a User Task that waits, at the level of its scope occurrence. -/
+structure Stays (ctx : Ctx) (R : ElementId → Prop) (s : State) : Prop where
+  levels : ∀ (id : OccurrenceId) o, s.occurrenceMap[id]? = some o → ∀ element, ctx.program.element? o.element = some element → o.scope ≠ State.root → ∀ outer, s.scopeMap[o.scope]? = some outer → element.header.parent = outer.element
+  unattached : ∀ (key : ItemKey) item, s.openItems[key]? = some item → item.attachedTo = none
+  uncalled : ∀ (x : ScopeOccurrenceId) entry, s.scopeMap[x]? = some entry → entry.calledInstance = none
+  named : ∀ (id : OccurrenceId) o, s.occurrenceMap[id]? = some o → o.role = .element ∧ o.continuation = .flow ∧ (R o.element ∨ Halting ctx o.element)
+
+/-- A unit keeps it whose new occurrence is such a one. -/
+theorem Stays.next (stays : Stays ctx R s) (formed : WellFormed ctx.program s) (scopes : ∀ (z : ScopeOccurrenceId) e, t.scopeMap[z]? = some e → s.scopeMap[z]? = some e ∨ s.scopeMap[z]? = none ∧ e.calledInstance = none)
+    (items : ∀ (key : ItemKey) item, t.openItems[key]? = some item → s.openItems[key]? = some item ∨ item.attachedTo = none)
+    (records : ∀ (id : OccurrenceId) o, t.occurrenceMap[id]? = some o → s.occurrenceMap[id]? = some o ∨ (o.role = .element ∧ o.continuation = .flow ∧ (R o.element ∨ Halting ctx o.element)) ∧ o.scope ∈ scopeIds s ∧
+      ∀ element, ctx.program.element? o.element = some element → o.scope ≠ State.root → ∀ outer, s.scopeMap[o.scope]? = some outer → element.header.parent = outer.element) : Stays ctx R t where
+  levels id o found element declared rootless outer around := by
+    have old : o.scope ∈ scopeIds s → s.scopeMap[o.scope]? = some outer := fun stands => by
+      rcases scopes _ _ around with was | ⟨new, _⟩
+      · exact was
+      · obtain ⟨e, inside, same⟩ := List.mem_map.mp stands
+        obtain ⟨k, there⟩ := mem_scopeList.mp inside
+        rw [← formed.distinct.scopesKeyed _ _ there, same, new] at there; cases there
+    rcases records _ _ found with was | ⟨_, stands, level⟩
+    · exact stays.levels id o was element declared rootless outer (old (formed.owned.occurrenceScopes _ (mem_occurrenceList.mpr ⟨_, was⟩)))
+    · exact level element declared rootless outer (old stands)
+  unattached key item found := (items _ _ found).elim (stays.unattached key item) id
+  uncalled x entry found := (scopes _ _ found).elim (stays.uncalled x entry) And.right
+  named id o found := (records _ _ found).elim (stays.named id o) And.left
+
+/-- What a token's unit begins stands at the token's level. -/
+theorem token_level (flat : Flat ctx R s) {flow : FlowId} {scope : ScopeOccurrenceId} {source : Option FlowSource} {e : ElementId} (queued_ : s.queuedTokens[v]? = some (.flow flow scope source)) (target : ctx.program.target? flow = some e) :
+    scope ∈ scopeIds s ∧ ∀ element, ctx.program.element? e = some element → scope ≠ State.root → ∀ outer, s.scopeMap[scope]? = some outer → element.header.parent = outer.element :=
+  ⟨flat.rest.formed.owned.tokenScopes _ (List.mem_append_left _ (Laws.State.mem_values.mpr ⟨_, queued_⟩)), fun element declared rootless outer around => flat.level _ _ _ _ queued_ _ ⟨e, target, declared⟩ outer around rootless⟩
+
 /-! ## The program -/
 
 /-- An element that a token or a queued begin runs through in one unit. -/
@@ -141,7 +179,7 @@ structure Enters (ctx : Ctx) (R opens : ElementId → Prop) (sub : ElementId) (h
 /-- **What the program owes.** -/
 structure Laid (ctx : Ctx) (R opens : ElementId → Prop) (good : FlowId → Prop) : Prop where
   onto : ∀ flow, good flow → ∃ e, ctx.program.target? flow = some e ∧
-    ((∃ element type_ leave flows, Passes ctx R good e element type_ leave flows ∧ element.jobBefore = false ∧ ∀ v scope u, Sends ctx leave (begunTask v flow e scope) u) ∨ ∃ header payload start type_, Enters ctx R opens e header payload start type_)
+    ((∃ element type_ leave flows, Passes ctx R good e element type_ leave flows ∧ element.jobBefore = false ∧ ∀ v scope u, Sends ctx leave (begunTask v flow e scope) u) ∨ (∃ header payload start type_, Enters ctx R opens e header payload start type_) ∨ Halting ctx e)
   starts : ∀ e, opens e → ∃ element type_ leave flows, Passes ctx R good e element type_ leave flows ∧ ∀ v scope u, startsInstance u scope = false → Sends ctx leave (K5bBegun.made v e scope) u
   homes : Homeward ctx R
   leaves : ∀ (o : Occurrence) header payload type_ writes flows, R o.element → Model ctx o header payload type_ writes flows → ∀ flow ∈ queued ctx false flows, good flow
@@ -155,6 +193,7 @@ structure Along (ctx : Ctx) (R opens : ElementId → Prop) (good : FlowId → Pr
   seated : Seated ctx.program s
   tokens : ∀ (key : UnitKey) token, s.queuedTokens[key]? = some token → ∃ flow scope source, token = .flow flow scope source ∧ good flow
   signals : ∀ (key : UnitKey) signal, s.queuedSignals[key]? = some signal → ∃ e scope, signal = .begin (K5bBegun.asks e scope) ∧ opens e
+  stays : Stays ctx R s
 
 /-- That a unit waits, whether or not it is offered. -/
 def Waits (s : State) : Enabled → Prop
@@ -225,7 +264,7 @@ theorem Shifted.waits (flat : Flat ctx R s) (flat' : Flat ctx R t) {e e' : Enabl
 /-- What makes nothing busy but the scope occurrence `σ`, which was busy already. -/
 theorem still_idle (flat : Flat ctx R s) {σ : ScopeOccurrenceId} {e : Enabled} (away : ∀ entry, Waits s (.idle entry) → entry.id ≠ σ)
     (tokens : ∀ (key : UnitKey) token, t.queuedTokens[key]? = some token → s.queuedTokens[key]? = some token ∨ token.busyScope = σ) (records : ∀ (id : OccurrenceId) r, t.occurrenceMap[id]? = some r → s.occurrenceMap[id]? = some r ∨ r.scope = σ)
-    (scopes : ∀ (z : ScopeOccurrenceId) e, t.scopeMap[z]? = some e → s.scopeMap[z]? = some e ∨ e.parent = some σ) (items : ∀ key : ItemKey, t.openItems[key]? = s.openItems[key]?)
+    (scopes : ∀ (z : ScopeOccurrenceId) e, t.scopeMap[z]? = some e → s.scopeMap[z]? = some e ∨ e.parent = some σ) (items : ∀ (key : ItemKey) one, t.openItems[key]? = some one → s.openItems[key]? = some one ∨ one.scope = σ)
     (parked : t.slots.parkedMap = ∅) (held : t.slots.heldMap = ∅) : ∀ y c, (∀ entry, Waits s (.idle entry) → ¬ Closed e entry.id → entry.id = y → ¬ Busies t y c) := by
   rintro _ c entry waits - rfl busy
   have run := flat.rest.running
@@ -234,7 +273,7 @@ theorem still_idle (flat : Flat ctx R s) {σ : ScopeOccurrenceId} {e : Enabled} 
   have apart := away entry waits
   cases busy with
   | token found at_ => rcases tokens _ _ found with was | new; exact free _ (.token was at_); exact apart (at_.symm.trans new)
-  | item found waits at_ => exact free _ (.item ((items _).symm.trans found) waits at_)
+  | item found waits at_ => rcases items _ _ found with was | new; exact free _ (.item was waits at_); exact apart (at_.symm.trans new)
   | record found begun at_ => rcases records _ _ found with was | new; exact free _ (.record was begun at_); exact apart (at_.symm.trans new)
   | scope found up => rcases scopes _ _ found with was | new; exact free _ (.scope was up); exact apart (Option.some.inj (up.symm.trans new))
   | parked found _ => rw [parked] at found; simp at found
@@ -284,14 +323,14 @@ theorem passed_moves (along : Along ctx R opens good s) (flat' : Flat ctx R t) (
     · exact .inl (erased_back was).2
     · obtain ⟨flow, inside, same⟩ := List.mem_map.mp new; exact .inr ⟨flow, inside, same.symm⟩
   have fewer : Fewer v s t := fun key signal found => erased_back (passed.signals ▸ found)
-  refine ⟨⟨flat', lined', along.seated.still passed.scopes passed.records, fun key token found => ?_, fun key signal found => along.signals key signal (fewer key signal found).2⟩, ⟨passed.ran, fun key token other found => ?_, fun key signal other found => ?_, fun key request found => .inl (fewer key _ found).2,
+  refine ⟨⟨flat', lined', along.seated.still passed.scopes passed.records, fun key token found => ?_, fun key signal found => along.signals key signal (fewer key signal found).2, along.stays.next along.flat.rest.formed (fun z e found => .inl (passed.scopes ▸ found)) (fun key one found => .inl (passed.items ▸ found)) fun id r found => .inl (passed.records ▸ found)⟩, ⟨passed.ran, fun key token other found => ?_, fun key signal other found => ?_, fun key request found => .inl (fewer key _ found).2,
     fun z e _ found => by rw [passed.scopes]; exact found, passed.durable.2, ?_⟩, fewer⟩
   · rcases back key token found with was | ⟨flow, inside, same⟩
     · exact along.tokens key token was
     · exact ⟨flow, σ, source, same, onward flow inside⟩
   · rw [passed.tokens, queuing_other fun i same => (by rw [same, childless.1 i] at found; cases found), erased_other other]; exact found
   · rw [passed.signals, erased_other other]; exact found
-  · exact still_idle along.flat away (fun key token found => (back key token found).imp id fun ⟨_, _, same⟩ => by rw [same]; rfl) (fun id r found => .inl (passed.records ▸ found)) (fun z e found => .inl (passed.scopes ▸ found)) (fun key => by rw [passed.items]) flat'.unparked flat'.unheld
+  · exact still_idle along.flat away (fun key token found => (back key token found).imp id fun ⟨_, _, same⟩ => by rw [same]; rfl) (fun id r found => .inl (passed.records ▸ found)) (fun z e found => .inl (passed.scopes ▸ found)) (fun key one found => .inl (passed.items ▸ found)) flat'.unparked flat'.unheld
 
 /-- A token that runs its element through. -/
 theorem token_moves (wired : Wired ctx) (asked : K5bDue.Asked ctx.program) (laid : Laid ctx R opens good) (along : Along ctx R opens good s) {flow : FlowId} {scope : ScopeOccurrenceId} {source : Option FlowSource} {e : ElementId} {element : Element} {type_ : String} {leave : Leave} {flows : List FlowId}
@@ -360,8 +399,19 @@ theorem nest_moves (wired : Wired ctx) (asked : K5bDue.Asked ctx.program) (along
     | some _ => exact (K5bPlain.unentered flat.rest.formed (start_.untabled unseeded) (Std.ExtTreeMap.mem_iff_isSome_getElem?.mpr (by rw [found]; rfl)) ⟨_, _, _, rfl, ⟨_, rfl⟩⟩).elim
   have nested : Nested v scope sub start (begunTask v flow sub scope) entry s t := ⟨slots, items, tokens, signals, records, scopes, marks, past, owns, element, uncalled, unhosted, unentered, rfl, rfl, rfl, rfl⟩
   have seated' := along.seated.nests flat.rest.formed nested rfl fun element outer declared around rootless => flat.level _ _ _ _ queued_ _ ⟨sub, target, declared⟩ outer around rootless
+  have stays' : Stays ctx R t := by
+    have level := token_level flat queued_ target
+    refine along.stays.next flat.rest.formed (fun z e found => ?_) (fun key one found => .inl (items ▸ found)) fun id r found => ?_
+    · rw [scopes, Std.ExtTreeMap.getElem?_insert] at found
+      split at found
+      · rename_i same; cases found; exact .inr ⟨by rw [← Std.LawfulEqCmp.eq_of_compare same]; exact unentered, uncalled⟩
+      · exact .inl found
+    · rw [records, Std.ExtTreeMap.getElem?_insert] at found
+      split at found
+      · cases found; exact .inr ⟨⟨rfl, rfl, .inl nesting.room⟩, level.1, level.2⟩
+      · exact .inl found
   have running := nest_status wired nesting target unseeded start_ ran
-  refine ⟨⟨flat', lined', seated', fun key token found => along.tokens key token (erased_back (tokens ▸ found)).2, fun key signal found => ?_⟩, ⟨past, fun key token other found => ?_, fun key signal other found => ?_, fun key request found => ?_, fun z e _ found => ?_, running, ?_⟩, signals⟩
+  refine ⟨⟨flat', lined', seated', fun key token found => along.tokens key token (erased_back (tokens ▸ found)).2, fun key signal found => ?_, stays'⟩, ⟨past, fun key token other found => ?_, fun key signal other found => ?_, fun key request found => ?_, fun z e _ found => ?_, running, ?_⟩, signals⟩
   · rw [signals, Std.ExtTreeMap.getElem?_insert] at found
     split at found
     · cases found; exact ⟨start, _, rfl, enters.opens_⟩
@@ -379,7 +429,7 @@ theorem nest_moves (wired : Wired ctx) (asked : K5bDue.Asked ctx.program) (along
     split
     · rename_i same; rw [← Std.LawfulEqCmp.eq_of_compare same, unentered] at found; cases found
     · exact found
-  · refine still_idle flat (σ := scope) (fun entry waits => idle_away flat ⟨_, .token queued_ rfl⟩ waits) (fun key token found => .inl (erased_back (tokens ▸ found)).2) (fun id r found => ?_) (fun z e found => ?_) (fun key => by rw [items]) flat'.unparked flat'.unheld
+  · refine still_idle flat (σ := scope) (fun entry waits => idle_away flat ⟨_, .token queued_ rfl⟩ waits) (fun key token found => .inl (erased_back (tokens ▸ found)).2) (fun id r found => ?_) (fun z e found => ?_) (fun key one found => .inl (items ▸ found)) flat'.unparked flat'.unheld
     · rw [records, Std.ExtTreeMap.getElem?_insert] at found
       split at found
       · cases found; exact .inr rfl
@@ -388,6 +438,31 @@ theorem nest_moves (wired : Wired ctx) (asked : K5bDue.Asked ctx.program) (along
       split at found
       · cases found; exact .inr (by rw [ScopeOccurrence.parent_eq, id_]; simp)
       · exact .inl found
+
+/-- A token that stops at a User Task. -/
+theorem halt_moves (wired : Wired ctx) (asked : K5bDue.Asked ctx.program) (along : Along ctx R opens good s) {flow : FlowId} {scope : ScopeOccurrenceId} {source : Option FlowSource} {e : ElementId} {header : Header} {payload : ActivityPayload} {work : UserWork} {type_ : String}
+    (queued_ : s.queuedTokens[v]? = some (.flow flow scope source)) (target : ctx.program.target? flow = some e) (halts : Halts ctx e header payload work type_) (ran : tokenUnit Registry.hooks ctx v (.flow flow scope source) s = .ok t) {e' : Enabled} :
+    Along ctx R opens good t ∧ Shifted v e' s t ∧ Fewer v s t := by
+  have flat := along.flat
+  obtain ⟨unran, unseeded⟩ := token_unran ran
+  have shaped := flat.tokens _ _ queued_
+  have start : K5bArrived.ArriveStart ctx v flow scope source s := ⟨⟨flat.rest, queued_, unran⟩, flat.whole.bound, flat.runless⟩
+  obtain ⟨item, halted⟩ := halted_of wired halts target unseeded start ran
+  have known : (K5bGeneral.Kind.enter flow scope source e header payload work type_).Known ctx v s := ⟨unseeded, target, halts.unmarked, halts.plain, halts.typed, start⟩
+  have flat' := flat.halts (flat.whole.next wired asked known ran) (known.rested wired asked flat.whole ran) halted shaped
+  obtain ⟨g, lined⟩ := along.lined
+  have unsignalled : ∀ signal, s.queuedSignals[v]? ≠ some signal := fun _ found => by obtain ⟨p, i, one⟩ := shaped; obtain ⟨q, j, two⟩ := flat.signals _ _ found; exact unlike (one.symm.trans two)
+  have fewer : Fewer v s t := fun key signal found => by
+    rw [halted.signals] at found
+    exact ⟨fun same => unsignalled signal (same ▸ found), found⟩
+  have level := token_level flat queued_ target
+  refine ⟨⟨flat', lined.halts flat flat' halted queued_, along.seated.halts flat.rest.formed halted, fun key token found => along.tokens key token (halted.fewer found).1, fun key signal found => along.signals key signal (fewer key signal found).2,
+      along.stays.next flat.rest.formed (fun z e found => .inl (halted.scopes ▸ found)) (fun key one found => (halted.opened_ found).symm.imp id fun same => by rw [same]; exact halted.free.2) fun k r found => (halted.record found).symm.imp id fun ⟨same, _⟩ => by
+        subst same; exact ⟨⟨rfl, rfl, .inr ⟨_, _, _, _, halts⟩⟩, level.1, level.2⟩⟩,
+    ⟨halted.ran, fun key token other found => ?_, fun key signal other found => by rw [halted.signals]; exact found, fun key request found => .inl (fewer key _ found).2, fun z e _ found => by rw [halted.scopes]; exact found, halted.status, ?_⟩, fewer⟩
+  · rw [halted.tokens, erased_other other]; exact found
+  · exact still_idle flat (σ := scope) (fun entry waits => idle_away flat ⟨_, .token queued_ rfl⟩ waits) (fun key token found => .inl (halted.fewer found).1) (fun k r found => (halted.record found).symm.imp id fun ⟨same, _⟩ => by rw [same]) (fun z e found => .inl (halted.scopes ▸ found))
+      (fun key one found => (halted.opened_ found).symm.imp id fun same => by rw [same]; exact halted.within) flat'.unparked flat'.unheld
 
 /-- An idle Sub-Process's completion. -/
 theorem idle_moves (wired : Wired ctx) (asked : K5bDue.Asked ctx.program) (laid : Laid ctx R opens good) (along : Along ctx R opens good s) (waits : Waits s (.idle entry)) (unit : UnitKey.idleUnit? entry.id = some v) (ran : tally ctx v entry.id entry s = .ok t) :
@@ -411,14 +486,14 @@ theorem idle_moves (wired : Wired ctx) (asked : K5bDue.Asked ctx.program) (laid 
     rw [homed.signals] at found
     obtain ⟨p, i, same⟩ := flat.signals _ _ found
     exact ⟨fun is_ => unsignal p i (is_.symm.trans same), found⟩
-  refine ⟨⟨flat', lined', seated', fun key token found => ?_, fun key signal found => along.signals key signal (fewer key signal found).2⟩, ⟨homed.ran, fun key token _ found => ?_, fun key signal _ found => by rw [homed.signals]; exact found, fun key request found => .inl (fewer key _ found).2,
+  refine ⟨⟨flat', lined', seated', fun key token found => ?_, fun key signal found => along.signals key signal (fewer key signal found).2, along.stays.next flat.rest.formed (fun z e found => .inl (homed.stood found).2) (fun key one found => .inl (by rw [← homed.items]; exact found)) fun id r found => .inl (homed.recorded found).2⟩, ⟨homed.ran, fun key token _ found => ?_, fun key signal _ found => by rw [homed.signals]; exact found, fun key request found => .inl (fewer key _ found).2,
     fun z e apart found => (homed.scopes z fun same => apart ⟨entry, rfl, same⟩).trans found, homed.status, ?_⟩, fewer⟩
   · rcases back key token found with was | ⟨flow, inside, same⟩
     · exact along.tokens key token was
     · exact ⟨flow, _, _, same, laid.leaves o header payload type_ writes flows room model flow inside⟩
   · exact (homed.queue key fun i same => by rw [same, childless.1 i] at found; cases found).trans found
   · exact still_idle flat (σ := o.scope) (fun entry' waits' => idle_away flat ⟨_, .record record (flat.begun _ _ record) rfl⟩ waits') (fun key token found => (back key token found).imp id fun ⟨_, _, same⟩ => by rw [same]; rfl)
-      (fun id r found => .inl (homed.recorded found).2) (fun z e found => .inl (homed.stood found).2) homed.items flat'.unparked flat'.unheld
+      (fun id r found => .inl (homed.recorded found).2) (fun z e found => .inl (homed.stood found).2) (fun key one found => .inl (by rw [← homed.items]; exact found)) flat'.unparked flat'.unheld
 
 end K5bLanes
 
@@ -426,4 +501,5 @@ end K5bLanes
 #print axioms K5bLanes.token_moves
 #print axioms K5bLanes.begin_moves
 #print axioms K5bLanes.nest_moves
+#print axioms K5bLanes.halt_moves
 #print axioms K5bLanes.idle_moves

@@ -387,9 +387,24 @@ theorem starts_flat {ctx : Ctx} {o : Occurrence} {header : Header} {flow : FlowI
       obtain ⟨inside', rfl⟩ := reads.entered found'
       exact resting.sole entry inside entry' inside' h owns owns' }
 
+/-- What stands is a Sub-Process entered or a User Task that waits. -/
+def Named (ctx : Ctx) (R : ElementId → Prop) (b : State) : Prop := ∀ o ∈ b.occurrences, o.role = .element ∧ o.continuation = .flow ∧ (R o.element ∨ K5bLanes.Halting ctx o.element)
+
+/-- **The program's User Tasks go on**: the completion of each leaves by one flow of the class. -/
+def Exits (ctx : Ctx) (good : FlowId → Prop) : Prop := ∀ o : Occurrence, o.begun = true → o.role = .element → o.continuation = .flow → ∀ header payload work type_, K5bLanes.Halts ctx o.element header payload work type_ →
+  ∃ flow, K5bServing.Task ctx o header payload type_ [flow] ∧ good flow ∧ ∀ target, Laws.Flow.Targets ctx.program flow target → target.header.parent = header.parent
+
+theorem Named.tasks {ctx : Ctx} (named : Named ctx R b) (homes : K5bLanes.Homeward ctx R) (exits : Exits ctx good) (standing : Standing ctx.program R b) : Tasks ctx good b := fun o inside header payload declared => by
+  obtain ⟨role, continues, room | ⟨header', payload', work, type_, halts⟩⟩ := named o inside
+  · obtain ⟨_, _, _, _, _, model, _⟩ := homes o room (standing.resting.begun o inside) role continues
+    cases declared.symm.trans model.declared
+  · cases declared.symm.trans halts.plain.declared
+    obtain ⟨flow, more⟩ := exits o (standing.resting.begun o inside) role continues _ _ _ _ halts
+    exact ⟨type_, flow, more⟩
+
 /-- **The path starts where a waiting User Task completes.** -/
 theorem starts_along {ctx : Ctx} {o : Occurrence} {header : Header} {flow : FlowId} (left : Leaves ctx good b c t o header flow) (fresh : Fresh b c) (rest : AtRest Registry.hooks ctx.program b) (standing : Standing ctx.program R b)
-    (whole : K5bGeneral.Whole ctx t) : K5bLanes.Along ctx R opens good t where
+    (named : Named ctx R b) (whole : K5bGeneral.Whole ctx t) : K5bLanes.Along ctx R opens good t where
   flat := starts_flat left fresh rest standing whole
   lined := ⟨_, starts_lined left fresh rest standing whole.mixed.placed.1⟩
   seated := fun x entry r element outer found owns stood declared rootless around => by
@@ -399,6 +414,15 @@ theorem starts_along {ctx : Ctx} {o : Occurrence} {header : Header} {flow : Flow
     exact standing.resting.seated entry inside r (reads.record stood) element outer inside' owns declared rootless is_
   tokens := fun key token found => ⟨flow, o.scope, _, (left.token fresh rest.committed found).2, left.onto⟩
   signals := fun key signal found => nomatch (left.silent fresh rest.committed key).symm.trans found
+  stays := by
+    have reads := reads_of left fresh rest
+    exact {
+      levels := fun id r found element declared rootless outer around => by
+        obtain ⟨inside, is_⟩ := reads.entered around
+        exact standing.levels r (reads.record found) element outer inside declared rootless is_
+      unattached := fun key item found => standing.unattached item (reads.items (mem_itemList.mpr ⟨key, found⟩))
+      uncalled := fun x entry found => standing.uncalled entry (reads.entered found).1
+      named := fun id r found => named r (reads.record found) }
 
 /-- What the opening of a command runs. -/
 theorem opening_runs {data : CommandInput} {clocked start : State} (stage : StageOne program) (opened : inputOpening Registry.hooks program (some b) (.command data) = .ok (clocked, start)) :
@@ -415,27 +439,36 @@ theorem clocked_formed {clocked start : State} (stage : StageOne program) (reach
   cases inputOpening_ok opened with
   | running running runs advanced stepped => exact (advanceClock_keeps phases.toBodyPhases (Proofs.Former.placed_reset ready.placed ready.rest.committed) advanced).1
 
+/-- **What the opening of a User Task's completion leaves is of the class**, from any committed state of the class. -/
+theorem task_begins {data : CommandInput} {clocked start : State} (stage : StageOne program) (reached : Proofs.Concurrency.Committed Registry.hooks program b) (standing : Standing program R b)
+    (laid : Laid (closureCtx Registry.hooks program (.command data)) R opens good) (standing_ : Named (closureCtx Registry.hooks program (.command data)) R b) (exits : Exits (closureCtx Registry.hooks program (.command data)) good)
+    (submits : program.options.submission = .outputSet) (unlimited : program.options.scopeChainSubmissionBytes = none) (action : data.action = .completeUserTask [])
+    (opened : inputOpening Registry.hooks program (some b) (.command data) = .ok (clocked, start)) :
+    K5bLanes.Along (closureCtx Registry.hooks program (.command data)) R opens good { start with reporting := [] } ∧ K5bLanes.Sole { start with reporting := [] } := by
+  have named : (closureCtx Registry.hooks program (.command data)).program = program := inputCtx_program
+  have wired : Wired (closureCtx Registry.hooks program (.command data)) := K5bAccuracy.wired_input stage
+  have rest := Proofs.Step.committed_atRest reached
+  obtain ⟨fresh, ran⟩ := opening_runs stage opened
+  have formed := clocked_formed stage reached opened
+  obtain ⟨o, header, flow, left_⟩ := opened_after (b := b) (c := clocked) wired (by rw [named]; exact rest) (by rw [named]; exact standing) (standing_.tasks laid.homes exits (by rw [named]; exact standing)) (by rw [named]; exact submits) (by rw [named]; exact unlimited) action fresh
+    (by rw [named]; exact formed) ran
+  have silent := left_.silent fresh rest.committed
+  have whole := whole_of stage (fun state given => by cases given; exact reached) opened silent (standing.bound.frame (left_.scopes fresh) (left_.after.bindings.trans fresh.bindings))
+    fun entry inside => standing.uncalled entry (scopes_congr (left_.scopes fresh) ▸ inside)
+  exact ⟨starts_along left_ fresh (by rw [named]; exact rest) (by rw [named]; exact standing) standing_ whole, silent.sole⟩
+
 open Kernel.Proofs.Concurrency.Metered Kernel.Proofs.Concurrency.Agreement Kernel.Proofs.Concurrency.Schedules in
 /-- **The conclusion of `ClosuresAgree`** from any committed state of the class and the completion of a User Task that waits there, for every pair of claimed schedules. -/
 theorem task_agrees {data : CommandInput} {clocked start : State} (stage : StageOne program) (reached : Proofs.Concurrency.Committed Registry.hooks program b) (standing : Standing program R b)
-    (laid : Laid (closureCtx Registry.hooks program (.command data)) R opens good) (tasks : Tasks (closureCtx Registry.hooks program (.command data)) good b)
+    (laid : Laid (closureCtx Registry.hooks program (.command data)) R opens good) (standing_ : Named (closureCtx Registry.hooks program (.command data)) R b) (exits : Exits (closureCtx Registry.hooks program (.command data)) good)
     (submits : program.options.submission = .outputSet) (unlimited : program.options.scopeChainSubmissionBytes = none) (action : data.action = .completeUserTask [])
     (opened : inputOpening Registry.hooks program (some b) (.command data) = .ok (clocked, start)) :
     ∀ (schedule schedule' : Sched), Claimed (closureCtx Registry.hooks program (.command data)) schedule → Claimed (closureCtx Registry.hooks program (.command data)) schedule' →
       ∀ (trace : List Action) (settled : State × Step.RunLog) (left : State),
       MRuns Registry.hooks schedule (Kernel.Proofs.Concurrency.Metered.initial (closureCtx Registry.hooks program (.command data)) start) trace (.ok settled) → Laws.Step.closing program clocked (.ok settled) = .ok left →
       Agrees Registry.hooks program (closureCtx Registry.hooks program (.command data)) clocked start left schedule' := by
-  have named : (closureCtx Registry.hooks program (.command data)).program = program := inputCtx_program
-  have wired : Wired (closureCtx Registry.hooks program (.command data)) := K5bAccuracy.wired_input stage
-  have rest := Proofs.Step.committed_atRest reached
-  obtain ⟨fresh, ran⟩ := opening_runs stage opened
-  have formed := clocked_formed stage reached opened
-  obtain ⟨o, header, flow, left_⟩ := opened_after (b := b) (c := clocked) wired (by rw [named]; exact rest) (by rw [named]; exact standing) tasks (by rw [named]; exact submits) (by rw [named]; exact unlimited) action fresh
-    (by rw [named]; exact formed) ran
-  have silent := left_.silent fresh rest.committed
-  have whole := whole_of stage (fun state given => by cases given; exact reached) opened silent (standing.bound.frame (left_.scopes fresh) (left_.after.bindings.trans fresh.bindings))
-    fun entry inside => standing.uncalled entry (scopes_congr (left_.scopes fresh) ▸ inside)
-  exact committed_agrees stage (fun state given => by cases given; exact reached) opened laid (starts_along left_ fresh (by rw [named]; exact rest) (by rw [named]; exact standing) whole) silent.sole
+  have begins := task_begins stage reached standing laid standing_ exits submits unlimited action opened
+  exact committed_agrees stage (fun state given => by cases given; exact reached) opened laid begins.1 begins.2
 
 end K5bOnward
 

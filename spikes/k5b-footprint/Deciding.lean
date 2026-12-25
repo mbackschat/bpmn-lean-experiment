@@ -556,7 +556,7 @@ theorem every_flow {flow : FlowId} (inside : flow ∈ ([⟨"f1"⟩, ⟨"f2"⟩, 
 
 /-- Where a flow of the program leads. -/
 def Leads (flow : FlowId) : Prop := ∃ e, at_.program.target? flow = some e ∧
-  ((∃ element type_ leave flows, Passes at_ rooms flowsOf e element type_ leave flows ∧ element.jobBefore = false ∧ ∀ v scope u, Sends at_ leave (begunTask v flow e scope) u) ∨ ∃ header payload start type_, Enters at_ rooms startsOf e header payload start type_)
+  ((∃ element type_ leave flows, Passes at_ rooms flowsOf e element type_ leave flows ∧ element.jobBefore = false ∧ ∀ v scope u, Sends at_ leave (begunTask v flow e scope) u) ∨ (∃ header payload start type_, Enters at_ rooms startsOf e header payload start type_) ∨ Halting at_ e)
 
 theorem split_passes : Passes at_ rooms flowsOf ⟨"P"⟩ split "parallelGateway" (.flows [⟨"f1"⟩, ⟨"f2"⟩]) [⟨"f1"⟩, ⟨"f2"⟩] := ⟨split_through, split_passing, fun flow at_ => every_flow (by
   have : flow ∈ ([⟨"f1"⟩, ⟨"f2"⟩] : List FlowId) := at_
@@ -564,8 +564,8 @@ theorem split_passes : Passes at_ rooms flowsOf ⟨"P"⟩ split "parallelGateway
 
 theorem on_f0 : Leads ⟨"f0"⟩ := ⟨⟨"P"⟩, by rw [named]; rfl, .inl ⟨split, _, _, _, split_passes, rfl,
   fun v scope u => split_sends (header := header "P" "parallelGateway") (payload := { kind := .parallel, incoming := [⟨"f0"⟩], outgoing := [⟨"f1"⟩, ⟨"f2"⟩] }) (by rw [named]; rfl) rfl (by decide) rfl⟩⟩
-theorem on_f1 : Leads ⟨"f1"⟩ := ⟨⟨"Y"⟩, by rw [named]; rfl, .inr ⟨_, _, _, _, nest_Y, .inl rfl⟩⟩
-theorem on_f2 : Leads ⟨"f2"⟩ := ⟨⟨"Z"⟩, by rw [named]; rfl, .inr ⟨_, _, _, _, nest_Z, .inr rfl⟩⟩
+theorem on_f1 : Leads ⟨"f1"⟩ := ⟨⟨"Y"⟩, by rw [named]; rfl, .inr (.inl ⟨_, _, _, _, nest_Y, .inl rfl⟩)⟩
+theorem on_f2 : Leads ⟨"f2"⟩ := ⟨⟨"Z"⟩, by rw [named]; rfl, .inr (.inl ⟨_, _, _, _, nest_Z, .inr rfl⟩)⟩
 
 theorem ends_passes {id type_ : String} {element : Element} (last : Through at_ ⟨id⟩ type_ (.flows []) [] ∧ Passing at_ rooms ⟨id⟩ element []) : Passes at_ rooms flowsOf ⟨id⟩ element type_ (.flows []) [] := ⟨last.1, last.2, fun _ no => (nomatch no)⟩
 theorem on_f3 : Leads ⟨"f3"⟩ := ⟨⟨"EY"⟩, by rw [named]; rfl, .inl ⟨_, _, _, _, ends_passes last_Y, rfl, fun v scope u => last_send "EY" "f3" none v scope _ rfl u (by decide +kernel)⟩⟩
@@ -621,6 +621,7 @@ theorem begins_along : K5bLanes.Along at_ rooms startsOf flowsOf first where
   seated := fun x entry o _ _ found owns _ _ _ _ => by rw [(root_only x entry found).2.2] at owns; cases owns
   tokens := fun key token found => by obtain ⟨_, source, same⟩ := token_only key token found; exact ⟨_, _, source, same, every_flow (by simp)⟩
   signals := fun key signal found => (no_signals key signal found).elim
+  stays := ⟨fun id o found => (no_records id o found).elim, fun key item found => (no_items key item found).elim, fun x entry found => (root_only x entry found).2.1, fun id o found => (no_records id o found).elim⟩
 
 theorem begins_silent : Silent first := fun key => by
   cases found : first.queuedSignals[key]? with
