@@ -27,7 +27,9 @@ abbrev Earlier := State → Compensable → Compensable → Prop
 /-- One trigger holds both, pending or running. Two records of different groups part in the run that holds the groups' records. -/
 def Together (s : State) (a b : Compensable) : Prop := ∃ run ∈ s.slots.compensation.runs, a ∈ claimed run ∧ b ∈ claimed run
 
-/-- **The premise admission must guarantee**: for two records one trigger holds together, what really happened is ordered by the records themselves. -/
+/-- **The premise admission must guarantee**: for two records one trigger holds together, what really happened is ordered by the records themselves.
+`reached` is for the discharge to choose, the states an admitted program's inputs reach: of every state `Whole` allows the premise is false, since such a
+state may hold two records of one subject and closure (`repeated_unordered`). -/
 def Recorded (program : Program) (earlier : Earlier) (reached : State → Prop) : Prop :=
   ∀ s, reached s → ∀ a b, Together s a b → earlier s a b → depends program a b
 
@@ -36,23 +38,22 @@ def Whole (program : Program) (s : State) : Prop := RegisteredFormed program s �
 
 /-- **The reverse wait, under every schedule**: at every state the closure relation reaches, whichever enabled unit ran at each step, no handler that
 has begun has a later record the run still holds, pending or running; a claim that is immediate is no exception. -/
-theorem reverse_wait {earlier : Earlier} {ctx : Ctx} {d d' : Option UnitKey} {log log' : Step.RunLog} {state after : State}
-    (recorded : Recorded ctx.program earlier (Whole ctx.program))
+theorem reverse_wait {earlier : Earlier} {reached : State → Prop} {ctx : Ctx} {d d' : Option UnitKey} {log log' : Step.RunLog} {state after : State}
+    (recorded : Recorded ctx.program earlier reached) (there : reached after)
     (reach : Proofs.Concurrency.Reaches Registry.hooks ctx d log state d' log' after) (holds : Whole ctx.program state)
     (between : Laws.Step.Between state) {run : CompensationRun} (stands : run ∈ after.slots.compensation.runs) {a b : Compensable}
     (begun : a ∈ run.running.values) (waits : b ∈ claimed run) : ¬ earlier after a b := fun really =>
-  have formed := (reaches_registeredFormed reach holds.1 between).1
   have ordered := (reaches_ordered reach ⟨holds.1.1, holds.2⟩ between).1.2
-  ordered run stands a begun b waits (recorded after ⟨formed, ordered⟩ a b ⟨run, stands, List.mem_append_right _ begun, waits⟩ really)
+  ordered run stands a begun b waits (recorded after there a b ⟨run, stands, List.mem_append_right _ begun, waits⟩ really)
 
 /-- **So a group's records wait with it**: while `owner` holds the later record, no run stands in the context of the earlier group, so none of the
 handlers of its records has begun. -/
-theorem reverse_wait_group {earlier : Earlier} {ctx : Ctx} {d d' : Option UnitKey} {log log' : Step.RunLog} {state after : State}
-    (recorded : Recorded ctx.program earlier (Whole ctx.program))
+theorem reverse_wait_group {earlier : Earlier} {reached : State → Prop} {ctx : Ctx} {d d' : Option UnitKey} {log log' : Step.RunLog} {state after : State}
+    (recorded : Recorded ctx.program earlier reached) (there : reached after)
     (reach : Proofs.Concurrency.Reaches Registry.hooks ctx d log state d' log' after) (holds : Whole ctx.program state)
     (between : Laws.Step.Between state) {owner inner : CompensationRun} (stands : owner ∈ after.slots.compensation.runs) {group b : Compensable}
     (waits : b ∈ claimed owner) (really : earlier after group b) : owner.running[inner.scope]? ≠ some group := fun held =>
-  reverse_wait recorded reach holds between stands (Laws.State.Keyed.mem_values_iff.mpr ⟨_, held⟩) waits really
+  reverse_wait recorded there reach holds between stands (Laws.State.Keyed.mem_values_iff.mpr ⟨_, held⟩) waits really
 
 /-- A committed input starts the next closure from the same relations. -/
 theorem commit_whole {before : Option State} {input : Input} {after : State}
