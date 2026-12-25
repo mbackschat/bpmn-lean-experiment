@@ -32,15 +32,17 @@ def conditionNames (retrigger : ConditionalRetrigger) (opening : Bool) (trigger 
     if opening then reads.union filtered else filtered
   | .edge => reads
 
-/-- Whether an Event Sub-Process writes every name when its start begins it: a delivery's own variables are input
-data, unknown at admission, which the begin writes outward from the new occurrence (`Step.writeStart`) under
-`DeliveryVariables.installs` for a Message start (CIB-EXT-0025) and `SignalPayload.variables` for a Signal start
-(CIB-EXT-0043). -/
+/-- Whether what `subscription` catches may carry variables of its own, input data whose names admission cannot know: under
+`DeliveryVariables.installs` a Message's (CIB-EXT-0025), under `SignalPayload.variables` a Signal's (CIB-EXT-0043). -/
+def carriesVariables (program : Program) (subscription : Subscription) : Bool :=
+  let view := triggerView subscription.trigger
+  (view.message.isSome && program.options.deliveryVariables == .installs) ||
+    (view.signal.isSome && program.options.signalPayload == .variables)
+
+/-- Whether an Event Sub-Process writes every name when its start begins it: the begin writes a delivery's own variables
+(`carriesVariables`) outward from the new occurrence (`Step.writeStart`). -/
 def deliveredWrites (program : Program) (element : Element) : Bool :=
-  ((element.scope?).bind fun (_, payload) => payload.kind.start?).any fun start =>
-    let view := triggerView start.trigger
-    (view.message.isSome && program.options.deliveryVariables == .installs) ||
-      (view.signal.isSome && program.options.signalPayload == .variables)
+  ((element.scope?).bind fun (_, payload) => payload.kind.start?).any (carriesVariables program)
 
 /-- What `element` reads and writes when it runs through in the closure: it begins (`beginReads`), its outputs read their sources
 and write their targets, a Call maps its inputs and outputs, its outgoing conditions are evaluated, a failed job of it
@@ -80,6 +82,16 @@ def writes (element : Element) : NameSet :=
   { names := work ++ caught.flatMap catchWrites ++ ((thrown.map (·.installs)).getD []) ++ collection.toList
     all := thrown.any (·.installsAll) }
 
+/-- Whether the run chooses names `element` itself writes, so that it may write every name: a User Task's submission under
+`SubmissionRule.installsVariables`, an external task's worker's report under `LocalValues.activityLocals`
+(`Feature.Work.effectResult`), the operations of a Script Task's script (R-48), and what its own subscription or a Receive
+Task's Message carries (`carriesVariables`). -/
+def runNamed (program : Program) (element : Element) : Bool :=
+  (ownSubscriptions element).any (carriesVariables program) || element.activity?.any fun (_, payload) =>
+    (payload.work.isUser && program.options.submission == .installsVariables) ||
+      (payload.work.isExternalTask && program.options.localValues == .activityLocals) ||
+      (payload.work.receive?.isSome && program.options.deliveryVariables == .installs) || payload.work.reader?.any Sum.isLeft
+
 /-- Every element declared inside `element`, at any depth. -/
 def Program.interior (program : Program) (element : Element) : List Element :=
   let rec go : Nat → List ElementId → List Element
@@ -102,23 +114,22 @@ def heldReads (element : Element) : NameSet :=
 /-- What `element` itself reads and writes over its whole run, over-approximated: the IL's one account of its run
 (`footprint`, with its work's own reads, `workReads`), what its own and its boundaries' subscriptions evaluate
 (`heldReads`), what it writes when it runs (`writes`) and what its boundaries
-write when they fire (`catchWrites`), a Multi-Instance element's output data item, every name a User Task installs under
-`SubmissionRule.installsVariables` or an external task's worker reports under `LocalValues.activityLocals`
-(`Feature.Work.effectResult`), and every name for work whose data the model does not show, a plain or Manual Task
-(none of User, Service, Call, Receive, Script or Business Rule work), as COMPENSATION-SEMANTICS-SPEC D1 (c) reads it:
+write when they fire (`catchWrites`), a Multi-Instance element's output data item, every name where the run chooses the names it
+(`runNamed`) or a boundary of it (`carriesVariables`) writes, and every name for work whose data the model does not show, a
+plain or Manual Task (none of User, Service, Call, Receive, Script or Business Rule work), as COMPENSATION-SEMANTICS-SPEC D1 (c) reads it:
 the account says such work touches no name, which holds for the closure, not for §13.5.5's dependency. -/
 def runData (program : Program) (element : Element) : Footprint :=
   let attached := ((element.envelope?.map (·.boundaries)).getD []).map (·.subscription)
   let boundaries := attached.flatMap catchWrites
   let item := ((element.envelope?.bind (·.multiInstance)).bind (·.outputDataItem)).toList
-  let caught : Footprint := { reads := heldReads element, writes := (writes element).union { names := boundaries ++ item } }
+  let chosen := runNamed program element || attached.any (carriesVariables program)
+  let caught : Footprint :=
+    { reads := heldReads element, writes := (writes element).union { names := boundaries ++ item, all := chosen } }
   let work : Footprint := match element.activity? with
     | some (_, payload) =>
       let abstract := !(payload.work.isUser || payload.work.isService || payload.work.call?.isSome ||
         payload.work.receive?.isSome || payload.work.reader?.isSome)
-      let installs := (payload.work.isUser && program.options.submission == .installsVariables) ||
-        (payload.work.isExternalTask && program.options.localValues == .activityLocals)
-      { reads := { all := abstract }, writes := { all := abstract || installs } }
+      { reads := { all := abstract }, writes := { all := abstract } }
     | none => {}
   ((footprint program element).union caught).union work
 

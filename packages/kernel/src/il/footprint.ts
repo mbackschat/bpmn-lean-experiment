@@ -80,18 +80,23 @@ export function conditionNames(retrigger: ConditionalRetrigger, opening: boolean
 }
 
 /**
- * Whether an Event Sub-Process writes every name when its start begins it: a delivery's own variables are input data,
- * unknown at admission, which the begin writes outward from the new occurrence (`step.ts#writeStart`) under
- * `DeliveryVariables.Installs` for a Message start (CIB-EXT-0025) and `SignalPayload.Variables` for a Signal start
- * (CIB-EXT-0043).
+ * Whether what `subscription` catches may carry variables of its own, input data whose names admission cannot know: under
+ * `DeliveryVariables.Installs` a Message's (CIB-EXT-0025), under `SignalPayload.Variables` a Signal's (CIB-EXT-0043).
+ */
+export function carriesVariables(program: Program, subscription: Subscription): boolean {
+  const view = triggerView(subscription.trigger);
+  return (view.message !== null && program.options.deliveryVariables === DeliveryVariables.Installs) ||
+    (view.signal !== null && program.options.signalPayload === SignalPayload.Variables);
+}
+
+/**
+ * Whether an Event Sub-Process writes every name when its start begins it: the begin writes a delivery's own variables
+ * (`carriesVariables`) outward from the new occurrence (`step.ts#writeStart`).
  */
 export function deliveredWrites(program: Program, element: Element): boolean {
   const scope = elementScope(element);
   const start = scope === null ? null : scopeKindStart(scope[1].kind);
-  if (start === null) return false;
-  const view = triggerView(start.trigger);
-  return (view.message !== null && program.options.deliveryVariables === DeliveryVariables.Installs) ||
-    (view.signal !== null && program.options.signalPayload === SignalPayload.Variables);
+  return start !== null && carriesVariables(program, start);
 }
 
 /**
@@ -157,6 +162,20 @@ export function writes(element: Element): NameSet {
   };
 }
 
+/**
+ * Whether the run chooses names `element` itself writes, so that it may write every name: a User Task's submission under
+ * `SubmissionRule.InstallsVariables`, an external task's worker's report under `LocalValues.ActivityLocals`
+ * (`feature/work.ts` `effectResult`), the operations of a Script Task's script (R-48), and what its own subscription or a
+ * Receive Task's Message carries (`carriesVariables`).
+ */
+export function runNamed(program: Program, element: Element): boolean {
+  if (ownSubscriptions(element).some((subscription) => carriesVariables(program, subscription))) return true;
+  const work = elementActivity(element)?.[1].work;
+  return work !== undefined && ((workIsUser(work) && program.options.submission === SubmissionRule.InstallsVariables) ||
+    (workIsExternalTask(work) && program.options.localValues === LocalValues.ActivityLocals) ||
+    (workReceive(work) !== null && program.options.deliveryVariables === DeliveryVariables.Installs) || workReader(work)?.script != null);
+}
+
 /** Every element declared inside `element`, at any depth. */
 export function programInterior(program: Program, element: Element): Element[] {
   const go = (fuel: number, ids: readonly ElementId[]): Element[] =>
@@ -182,25 +201,23 @@ export const heldReads = (element: Element): NameSet =>
  * What `element` itself reads and writes over its whole run, over-approximated: the IL's one account of its run
  * (`footprint`, with its work's own reads, `workReads`), what its own and its boundaries' subscriptions evaluate
  * (`heldReads`), what it writes when it runs (`writes`) and what its boundaries
- * write when they fire (`catchWrites`), a Multi-Instance element's output data item, every name a User Task installs
- * under `SubmissionRule.InstallsVariables` or an external task's worker reports under `LocalValues.ActivityLocals`
- * (`feature/work.ts` `effectResult`), and every name for work whose data the model does not show, a plain or
- * Manual Task (none of User, Service, Call, Receive, Script or Business Rule work), as COMPENSATION-SEMANTICS-SPEC D1 (c)
+ * write when they fire (`catchWrites`), a Multi-Instance element's output data item, every name where the run chooses the
+ * names it (`runNamed`) or a boundary of it (`carriesVariables`) writes, and every name for work whose data the model does
+ * not show, a plain or Manual Task (none of User, Service, Call, Receive, Script or Business Rule work), as COMPENSATION-SEMANTICS-SPEC D1 (c)
  * reads it: the account says such work touches no name, which holds for the closure, not for §13.5.5's dependency.
  */
 export function runData(program: Program, element: Element): Footprint {
   const attached = (elementEnvelope(element)?.boundaries ?? []).map((boundary) => boundary.subscription);
   const boundaries = attached.flatMap(catchWrites);
   const item = elementEnvelope(element)?.multiInstance?.outputDataItem ?? null;
-  const caught: Footprint = { reads: heldReads(element), writes: union(writes(element), { names: [...boundaries, ...(item === null ? [] : [item])], all: false }) };
+  const chosen = runNamed(program, element) || attached.some((subscription) => carriesVariables(program, subscription));
+  const caught: Footprint = { reads: heldReads(element), writes: union(writes(element), { names: [...boundaries, ...(item === null ? [] : [item])], all: chosen }) };
   const activity = elementActivity(element);
   let work: Footprint = { reads: noNames, writes: noNames };
   if (activity !== null) {
     const kind = activity[1].work;
     const abstract = !(workIsUser(kind) || workIsService(kind) || workCall(kind) !== null || workReceive(kind) !== null || workReader(kind) !== null);
-    const installs = (workIsUser(kind) && program.options.submission === SubmissionRule.InstallsVariables) ||
-      (workIsExternalTask(kind) && program.options.localValues === LocalValues.ActivityLocals);
-    work = { reads: { names: [], all: abstract }, writes: { names: [], all: abstract || installs } };
+    work = { reads: { names: [], all: abstract }, writes: { names: [], all: abstract } };
   }
   return joined(joined(footprint(program, element), caught), work);
 }
