@@ -187,6 +187,231 @@ theorem body_dispatches (wired : Wired ctx) {host : Occurrence} {owner : Element
       have e_ : ({ x with draft := { x.draft with offered := 0 } } : State) = x := by rw [← none_]
       simpa [unbound, unlistened.listen, bind, Except.bind, pure, Except.pure, show ((Listened.silent == Listened.raised) = true) = False from by decide, evaluates_bare, quiet, none_, e_] using ran
 
+/-! ### An Event Sub-Process's begin with the reservation of its start -/
+
+/-- An Event Sub-Process whose begin enters it and begins its start Event, and nothing else. -/
+structure PlainHandler (ctx : Ctx) (sub : ElementId) (header : Header) (payload : ScopePayload) (start : ElementId) (interrupting : Bool) : Prop where
+  declared : ctx.program.element? sub = some (.scope header payload)
+  handler : ∃ subscription flag, payload.kind = .eventSubProcess subscription flag
+  reads : ∃ subscription, ctx.eventStart payload = some (subscription, interrupting)
+  unmapped : payload.envelope.inputs = []
+  unbound : payload.envelope.boundaries = []
+  single : payload.envelope.multiInstance = none
+  level : ∀ child ∈ ctx.program.children (some sub), startOf ctx child = none
+  unstood : ctx.program.standingScopeStart? sub = none
+  starts : Feature.Scopes.innerStart? ctx sub payload = some start
+
+/-- The state the handler enters in: an interrupting one clears the scope occurrence around it first, unless its firing did. -/
+def handled (ctx : Ctx) (sub : ElementId) (interrupting : Bool) (host : Occurrence) (inner : Option OccurrenceId) (w : State) : State :=
+  if interrupting && !ctx.program.standsParent sub then ctx.interruptInside host.scope (host.id :: inner.toList) none w else w
+
+theorem interrupt_quiet (scope : ScopeOccurrenceId) (keep : List OccurrenceId) (w : State) :
+    (ctx.interruptInside scope keep none w).writes = w.writes ∧ (ctx.interruptInside scope keep none w).draft.offered = w.draft.offered ∧
+      (ctx.interruptInside scope keep none w).batchSignals = w.batchSignals ∧ (ctx.interruptInside scope keep none w).issuing = w.issuing := by
+  have clear : ∀ u : State, (u.clearInside ctx.positionLe scope keep).writes = u.writes ∧ (u.clearInside ctx.positionLe scope keep).draft.offered = u.draft.offered ∧
+      (u.clearInside ctx.positionLe scope keep).batchSignals = u.batchSignals ∧ (u.clearInside ctx.positionLe scope keep).issuing = u.issuing := fun u => ⟨rfl, rfl, rfl, rfl⟩
+  have host : (w.withdrawHost scope).writes = w.writes ∧ (w.withdrawHost scope).draft.offered = w.draft.offered ∧
+      (w.withdrawHost scope).batchSignals = w.batchSignals ∧ (w.withdrawHost scope).issuing = w.issuing := by
+    rcases withdrawHost_cases w scope with same | ⟨other, same⟩ <;> rw [same]
+    · exact ⟨rfl, rfl, rfl, rfl⟩
+    · rw [disarm_def]; exact ⟨rfl, rfl, rfl, rfl⟩
+  have both := clear (w.withdrawHost scope)
+  rw [host.1, host.2.1, host.2.2.1, host.2.2.2] at both
+  rw [Laws.Hooks.interruptInside_eq]
+  dsimp only
+  split <;> split <;> exact both
+
+theorem interrupt_queued (scope : ScopeOccurrenceId) (keep : List OccurrenceId) (w : State) : (ctx.interruptInside scope keep none w).queuedSignals = w.queuedSignals := by
+  have host : (w.withdrawHost scope).queuedSignals = w.queuedSignals := by
+    rcases withdrawHost_cases w scope with same | ⟨other, same⟩ <;> rw [same]
+    rw [disarm_def]
+  have both : ((w.withdrawHost scope).clearInside ctx.positionLe scope keep).queuedSignals = w.queuedSignals := host
+  rw [Laws.Hooks.interruptInside_eq]
+  dsimp only
+  split <;> split <;> exact both
+
+theorem handled_quiet (interrupting : Bool) (host : Occurrence) (inner : Option OccurrenceId) (w : State) :
+    (handled ctx sub interrupting host inner w).writes = w.writes ∧ (handled ctx sub interrupting host inner w).draft.offered = w.draft.offered := by
+  unfold handled
+  split
+  · exact ⟨(interrupt_quiet _ _ w).1, (interrupt_quiet _ _ w).2.1⟩
+  · exact ⟨rfl, rfl⟩
+
+/-- **The begin of an Event Sub-Process enters it behind its interruption and begins its start with the reservation it was handed.** -/
+theorem handler_dispatches (wired : Wired ctx) {interrupting : Bool} (plain : PlainHandler ctx sub header payload start interrupting) {host : Occurrence} (named : host.element = sub) (unflowed : host.incoming = none)
+    {inner : Option OccurrenceId} {w t : State} (quiet : w.writes = []) (none_ : w.draft.offered = 0) (ran : dispatch Registry.hooks ctx host { inner } [] w = .ok t) :
+    t = ((handled ctx sub interrupting host inner w).enterScope sub host.scope [] (some host.id)).1.signal
+      (.begin { element := start, scope := room sub host (handled ctx sub interrupting host inner w), reserved := inner }) := by
+  have unlistened := K5bSilent.silent wired.stage.admitted
+  have id_ : header.id = sub := Laws.IL.element?_header plain.declared
+  obtain ⟨subscription, flag, handler⟩ := plain.handler
+  obtain ⟨_, reads⟩ := plain.reads
+  have loops : bodyLoop? (.scope header payload) host = none := by unfold bodyLoop?; simp [Element.envelope?, plain.single]
+  have picked : ∀ c, ctx.evaluateMappings c [] = .ok (some []) := fun _ => by
+    unfold Ctx.evaluateMappings Ctx.evaluateMappingsWith
+    simp only [bind, Except.bind, List.foldlM_nil, pure, Except.pure, ↓reduceIte, Except.ok.injEq, Option.some.injEq]
+    exact List.eq_nil_of_length_eq_zero (by unfold lastWrites; rw [List.length_mergeSort]; rfl)
+  unfold dispatch runStages entryOf at ran
+  simp only [named, plain.declared, loops] at ran
+  unfold scopeEntry at ran
+  rw [Laws.Registry.hooks_enterSubProcess] at ran
+  unfold Feature.Scopes.enterSubProcess at ran
+  simp only [handler, unflowed, reads, Option.isSome_none, Bool.false_eq_true, ite_false, id_] at ran
+  have shape := handled_quiet (ctx := ctx) (sub := sub) interrupting host inner w
+  unfold handled at shape ⊢
+  revert ran shape
+  generalize (if (interrupting && !ctx.program.standsParent sub) = true then ctx.interruptInside host.scope (host.id :: inner.toList) none w else w) = l
+  intro ran shape
+  unfold Feature.Scopes.enter at ran
+  simp only [plain.unmapped, picked, id_, bind, Except.bind, recordOwned_nil] at ran
+  have children := room_children (ctx := ctx) sub host l
+  obtain ⟨opens, bare⟩ := startless plain.level host _ _ children
+  obtain ⟨_, evaluates, rfl⟩ := unevaluated (ctx := ctx) host _ _ bare
+  have quiet' : (l.enterScope sub host.scope [] (some host.id)).1.writes = [] := by rw [enterScope_eq]; exact shape.1.trans quiet
+  have offered : (l.enterScope sub host.scope [] (some host.id)).1.draft.offered = 0 := by rw [enterScope_eq]; exact shape.2.trans none_
+  have second : (l.enterScope sub host.scope [] (some host.id)).2 = room sub host l := by rw [enterScope_eq]
+  rw [second] at ran
+  generalize (l.enterScope sub host.scope [] (some host.id)).1 = e at *
+  unfold afterEntry openStage opensBoundaries writeStart at ran
+  simp only [plain.unbound, List.isEmpty_nil, Bool.not_true, Bool.false_and, Bool.not_false, Option.isNone_some, Bool.true_and, Bool.and_false, ite_true, unlistened.listen, opens, pure, Except.pure, bind, Except.bind, quiet', offered, List.drop_nil, List.nil_append, evaluates,
+    Bool.false_eq_true, ite_false, show ((Listened.silent == Listened.raised) = true) = False from by decide, List.length_nil] at ran
+  have e_ : ({ e with writes := [], draft := { e.draft with offered := 0 } } : State) = e := by rw [← quiet', ← offered]
+  replace ran := (congrArg (scopeBehave Registry.hooks ctx header payload { inner } (room sub host l)) e_).symm.trans ran
+  unfold scopeBehave installLocals at ran
+  simp only [List.isEmpty_nil, ite_true, plain.unstood, id_, Laws.Registry.hooks_behaveSubProcess, bind, Except.bind] at ran
+  unfold Feature.Scopes.behaveSubProcess at ran
+  simp only [plain.starts, id_] at ran
+  cases ran
+  rfl
+
+/-- Where a begin's inner start lies: in the element begun. -/
+def Homed (program : Program) (signal : Signal) : Prop :=
+  ∀ request, signal = .begin request → ∀ id, request.inner = some id → ilParent program id.element = some request.element
+
+/-- What a start's firing adds behind `p`: signals that complete nothing and whose begins are `Homed`; it writes no variable itself. -/
+structure Hands (program : Program) (p t : State) : Prop where
+  signals : ∀ signal ∈ t.batchSignals, signal ∈ p.batchSignals ∨ Homed program signal ∧ ∀ id leave writes rule, signal ≠ .complete id leave writes rule
+  writes : t.writes = p.writes
+  queued : t.queuedSignals = p.queuedSignals
+
+theorem Hands.push {program : Program} {p q : State} (hands : Hands program p q) {signal : Signal} (homed : Homed program signal)
+    (other : ∀ id leave writes rule, signal ≠ .complete id leave writes rule := by exact nofun) : Hands program p (q.signal signal) where
+  signals x inside := by
+    rcases List.mem_append.mp (show x ∈ _ ++ [_] from inside) with old | same
+    · exact hands.signals x old
+    · exact .inr (List.mem_singleton.mp same ▸ ⟨homed, other⟩)
+  writes := hands.writes
+  queued := hands.queued
+
+theorem Hands.same {program : Program} {p q t : State} (hands : Hands program p q) (batch : t.batchSignals = q.batchSignals) (writes : t.writes = q.writes) (queued : t.queuedSignals = q.queuedSignals) : Hands program p t :=
+  ⟨batch ▸ hands.signals, writes.trans hands.writes, queued.trans hands.queued⟩
+
+theorem after_queued (state : State) (item : OpenItem) : (Feature.Subscriptions.afterFiring state item).1.batchSignals = state.batchSignals ∧
+    (Feature.Subscriptions.afterFiring state item).1.writes = state.writes ∧ (Feature.Subscriptions.afterFiring state item).1.queuedSignals = state.queuedSignals ∧ ∀ id, (Feature.Subscriptions.afterFiring state item).2 = some id → id = item.id.occurrence := by
+  rcases Laws.Subscriptions.afterFiring_cases state item with same | same | ⟨detail, _, same⟩ <;> rw [same]
+  · exact ⟨rfl, rfl, rfl, nofun⟩
+  · exact ⟨by rw [closeItem_eq], by rw [closeItem_eq], by rw [closeItem_eq], fun _ is => (Option.some.inj is).symm⟩
+  · exact ⟨by rw [closeItem_eq]; rfl, by rw [closeItem_eq]; rfl, by rw [closeItem_eq]; rfl, fun _ is => (Option.some.inj is).symm⟩
+
+/-- **Every begin the firing of an Event Sub-Process's start queues names an inner start of its own element**, whatever fired it. -/
+theorem firing_homes {item : OpenItem} {eventSubProcess : ElementId} {fired : Fired} {p t : State}
+    (parent : ilParent ctx.program item.id.occurrence.element = some eventSubProcess)
+    (ran : Feature.Subscriptions.fireEventStart Registry.subscriptionsHooks ctx eventSubProcess item fired p = .ok t) : Hands ctx.program p t := by
+  have begins : ∀ {request : BeginRequest}, request.element = eventSubProcess → (∀ id, request.inner = some id → id = item.id.occurrence) → Homed ctx.program (.begin request) :=
+    fun same own _ is id inner => by cases is; rw [own id inner, parent, same]
+  unfold Feature.Subscriptions.fireEventStart at ran
+  dsimp only at ran
+  split at ran
+  · cases ran
+  obtain ⟨⟨state, values⟩, admitted, rest⟩ := Laws.ok_bind ran
+  clear ran
+  have ran := rest
+  clear rest
+  obtain rfl := Laws.Subscriptions.admitFiring_state admitted
+  dsimp only at ran
+  obtain ⟨q, targets, ran⟩ := Laws.ok_bind ran
+  have held : Hands ctx.program state q := by
+    unfold Feature.Subscriptions.eventStartTargets at targets
+    dsimp only at targets
+    repeat' split at targets
+    all_goals first
+      | (cases targets; done)
+      | (cases targets; exact ⟨fun _ => .inl, rfl, rfl⟩)
+      | (cases targets; exact Hands.push ⟨fun _ => .inl, rfl, rfl⟩ (fun _ is => by cases is))
+  have stood : ∀ {f : State}, Hands ctx.program state f → Registry.subscriptionsHooks.standBefore ctx eventSubProcess none item.scope
+      (f.signal (.write item.scope values { rule := .outward, source := f.scopeSource item.scope })) = .ok t → Hands ctx.program state t := by
+    intro f kept stands
+    rw [Laws.Registry.subscriptionsHooks_standBefore] at stands
+    unfold Feature.Flow.standBefore Feature.Flow.openJob at stands
+    have kept := kept.push (signal := .write item.scope values { rule := .outward, source := f.scopeSource item.scope }) (fun _ is => by cases is)
+    split at stands
+    · obtain ⟨_, _, stands⟩ := Laws.ok_bind stands
+      cases stands
+      exact kept.same rfl rfl rfl
+    · cases stands
+  have after := after_queued q item
+  split at ran
+  · unfold Feature.Subscriptions.standFired at ran
+    dsimp only at ran
+    split at ran
+    · cases ran
+    split at ran
+    · exact stood (held.same (interrupt_quiet _ _ q).2.2.1 (interrupt_quiet _ _ q).1 (interrupt_queued _ _ q)) ran
+    · split at ran
+      · rename_i same; rw [same] at after; exact stood (held.same after.1 after.2.1 after.2.2.1) ran
+      · rename_i same; rw [same] at after; exact stood ((held.same after.1 after.2.1 after.2.2.1).push (fun _ is => by cases is)) ran
+  · split at ran
+    · cases ran
+      refine Hands.push (held.same ?_ ?_ ?_) (begins rfl fun id is => by dsimp only at is; split at is <;> cases is; rfl) <;>
+      · rw [withdrawHeld_eq]
+        dsimp only
+        rw [withdrawInside_eq]
+        dsimp only
+        rcases withdrawHost_cases (q.closeItem item.id) item.scope with same | ⟨other, same⟩ <;> rw [same] <;> (try rw [disarm_def]) <;> rw [closeItem_eq]
+    · split at ran
+      · cases ran
+        cases reserved : (Feature.Subscriptions.afterFiring q item).2 with
+        | none => exact (held.same after.1 after.2.1 after.2.2.1).push (begins rfl nofun)
+        | some id => exact ((held.same after.1 after.2.1 after.2.2.1).push (fun _ is => by cases is)).push (begins rfl nofun)
+      · cases ran
+        exact (held.same after.1 after.2.1 after.2.2.1).push (begins rfl after.2.2.2)
+
+/-- **What the firing of a start's item queues**, by an input or by a queued signal: `Step.fireItem` is what both run. -/
+theorem start_homes (refs : Laws.IL.ReferencesPlaced ctx.program) {item : OpenItem} {fired : Fired} {p t : State} (formed : WellFormed ctx.program p) (openI : item ∈ itemList p.openItems) (site : item.site = .start)
+    (ran : fireItem Registry.hooks ctx item fired p = .ok t) : Hands ctx.program p t := by
+  have triggered : Registry.hooks.trigger ctx item fired p = .ok t ∨ ∃ found, (ctx.program.element? item.element).bind (·.activity?) = some found := by
+    rw [Laws.Step.fireItem_eq] at ran
+    split at ran
+    · exact .inl ran
+    · cases active : (ctx.program.element? item.element).bind (·.activity?) with
+      | none => rw [active] at ran; exact .inl ran
+      | some found => exact .inr ⟨found, rfl⟩
+  have fits := (formed.sited item openI).2.2.2
+  rw [site] at fits
+  obtain ⟨_, start, inside, named, starts⟩ := fits
+  have declared : ctx.program.element? item.element = some start := named ▸ Kernel.Proofs.Former.element?_member refs.ids inside
+  obtain ⟨anchor, anchored, id_, element, -⟩ := formed.owned.itemOccurrences item openI
+  have same : item.id.occurrence.element = item.element := by rw [← id_, formed.owned.occurrenceElements anchor anchored, element]
+  rcases triggered with ran | ⟨found, active⟩
+  · rw [Laws.Registry.hooks_trigger] at ran
+    unfold Feature.Subscriptions.trigger at ran
+    split at ran
+    · cases ran
+    simp only [site] at ran
+    split at ran
+    · rename_i eventSubProcess parent
+      refine firing_homes ?_ ran
+      rw [same]
+      obtain ⟨⟨header, typed⟩, begins, under⟩ := Option.bind_eq_some_iff.mp parent
+      obtain ⟨element, found, is⟩ := Option.bind_eq_some_iff.mp begins
+      unfold ilParent
+      rw [found]
+      cases element <;> cases is
+      exact under
+    · cases ran
+  · rw [declared] at active
+    cases start <;> first | (cases starts; done) | (cases active; done)
+
 theorem sub_begins (wired : Wired ctx) (plain : PlainScope ctx sub header payload start) (typed : ctx.program.sourceType? sub = some type_) (target : ctx.program.target? flow = some sub)
     (unmarked : (ctx.program.element? sub).any (·.jobBefore) = false) (unseeded : v ≠ .ofRoot .seed) (site : K5bUnit.Site ctx v flow scope source s) :
     arrive Registry.hooks ctx flow scope source (opened v s) = .ok (nests sub start (begunTask v flow sub scope) (openedTask v flow sub scope type_ s).1) := by
