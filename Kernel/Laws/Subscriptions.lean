@@ -388,7 +388,7 @@ theorem fireAll_keeps {inv : State → Prop} (ops : SubscriptionsOps program inv
     exact fireable other (List.mem_cons_of_mem _ inside)
 
 /-- A fold keeps what each of its steps keeps. -/
-private theorem foldl_inv {α β : Type} {P : α → Prop} {f : α → β → α} :
+theorem foldl_inv {α β : Type} {P : α → Prop} {f : α → β → α} :
     ∀ (entries : List β), (∀ a b, b ∈ entries → P a → P (f a b)) → ∀ a, P a → P (entries.foldl f a)
   | [], _, _, held => held
   | b :: rest, step, a, held =>
@@ -2589,5 +2589,71 @@ theorem trigger_takes {hooks : Feature.Subscriptions.SubscriptionsHooks} {ctx : 
     · cases ran
   · cases ran
   · rw [unjobbed] at ran; cases ran
+
+/-- What a subscription opens waits for no Signal but the one its trigger declares. -/
+theorem waitKind_signal {ctx : Ctx} {arming : Feature.Subscriptions.Arming} {subscription : Subscription} {kind : OpenKind} (opens : Feature.Subscriptions.waitKind ctx arming subscription = .ok (some kind))
+    {detail : SignalWaitDetail} (waits : kind.view.signal = some detail) :
+    ∃ signal, (triggerView subscription.trigger).signal = some signal ∧
+      (ctx.program.options.signalNames = .identifier → signal.signalRef.map SignalAddress.qualified = some detail.address) := by
+  unfold Feature.Subscriptions.waitKind at opens
+  cases trigger : subscription.trigger with
+  | signal payload =>
+    refine ⟨payload, by rw [Laws.IL.triggerView_signal], fun named => ?_⟩
+    rw [trigger] at opens
+    simp only [Feature.Subscriptions.signalAddress, named, bind, Except.bind, pure, Except.pure] at opens
+    cases ref : payload.signalRef with
+    | none => simp only [ref] at opens; cases opens
+    | some text => simp only [ref] at opens; cases opens; rw [Laws.State.signal_signalled] at waits; cases waits; rfl
+  | timer payload =>
+    simp only [trigger, Functor.map, Except.map, Function.comp_def] at opens
+    cases made : Feature.Subscriptions.timerDetail ctx arming payload with
+    | error e => simp only [made] at opens; cases opens
+    | ok timer => simp only [made] at opens; cases opens; rw [Laws.State.timer_unsignalled] at waits; cases waits
+  | message payload =>
+    simp only [trigger, bind, Except.bind, pure, Except.pure] at opens
+    cases made : Feature.Subscriptions.resolveName ctx arming.names payload.name with
+    | error e => simp only [made] at opens; cases opens
+    | ok name =>
+      simp only [made] at opens
+      by_cases many : payload.correlation.length > 1
+      · simp only [many, ite_true, throw, throwThe, MonadExceptOf.throw] at opens; cases opens
+      · simp only [many, ite_false] at opens; cases opens; rw [Laws.State.message_unsignalled] at waits; cases waits
+  | condition => simp only [trigger] at opens; cases opens; rw [Laws.State.conditional_unsignalled] at waits; cases waits
+  | error | escalation | compensation | cancel | unlisted => simp only [trigger] at opens; cases opens
+
+/-- **A catch Event's hook opens one item** (`Proofs.Concurrency.CatchHook`): its kind reads what is visible in the occurrence's
+own scope occurrence, of the variables there only those `armingReads` names, and announces what the subscription declares. -/
+theorem openCatch_waits {ctx : Ctx} (declared : Declared ctx) (subscription : Subscription) (occurrence : Occurrence)
+    (unpriced : ctx.program.jobPrioritySource occurrence.element false = none) :
+    ∃ wait : EvalContext → Except Failure OpenKind,
+      (∀ state, Feature.Subscriptions.openCatch ctx subscription occurrence state =
+        (wait (state.evalContext ctx.program (state.ownScope occurrence.id occurrence.scope))).map fun kind => state.openItem kind occurrence) ∧
+      (∀ context variables, SameAt (armingReads subscription.trigger) context.variables variables → wait { context with variables } = wait context) ∧
+      ∀ context kind, wait context = .ok kind → ∀ detail, kind.view.signal = some detail → ∃ signal, (triggerView subscription.trigger).signal = some signal ∧
+        (ctx.program.options.signalNames = .identifier → signal.signalRef.map SignalAddress.qualified = some detail.address) := by
+  refine ⟨fun context => (Feature.Subscriptions.waitKind ctx { values := context, jobPriority := none } subscription).bind fun
+      | some kind => .ok kind
+      | none => .error (.unsupported "event-catch-error"), fun state => ?_, fun context variables same => ?_, fun context kind made detail waits => ?_⟩
+  · unfold Feature.Subscriptions.openCatch
+    simp only [unpriced, bind, Except.bind]
+    cases Feature.Subscriptions.waitKind ctx { values := state.evalContext ctx.program (state.ownScope occurrence.id occurrence.scope), jobPriority := none } subscription with
+    | error => rfl
+    | ok found => cases found <;> rfl
+  · have alike := waitKind_reads (repeats := false) (priority := none) declared same same (Laws.IL.valuesRead_nil _ _)
+    dsimp only
+    rw [alike]
+  · dsimp only at made
+    cases opens : Feature.Subscriptions.waitKind ctx { values := context, jobPriority := none } subscription with
+    | error => rw [opens] at made; cases made
+    | ok found => cases found with
+      | none => rw [opens] at made; cases made
+      | some => rw [opens] at made; cases made; exact waitKind_signal opens waits
+
+/-- An Activity that is no boundary waits on no condition. -/
+theorem conditionOf?_activity {ctx : Ctx} {id : ElementId} {header : Header} {payload : ActivityPayload}
+    (declared : ctx.program.element? id = some (.activity header payload)) (unbound : ctx.program.boundary? id = none) :
+    Feature.Subscriptions.conditionOf? ctx id = none := by
+  unfold Feature.Subscriptions.conditionOf?
+  rw [Laws.Hooks.subscription?_activity declared unbound]; rfl
 
 end Kernel.Laws.Subscriptions

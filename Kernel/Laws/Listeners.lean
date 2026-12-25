@@ -339,4 +339,20 @@ theorem cancelledEnds_silent {ctx : Ctx} {hooks : Feature.Listeners.ListenersHoo
     rw [Laws.State.rewriteFrames_eq]; exact ⟨_, rfl⟩
   · rw [← Except.ok.inj calls]; exact ⟨_, rfl⟩
 
+/-- A cancellation in a program whose elements and called processes declare no listener returns, and changes at most the
+draft's removed frames. -/
+theorem cancelledEnds_unheard {ctx : Ctx} {hooks : Feature.Listeners.ListenersHooks} (executions : ∀ id, ctx.program.executionListeners id = [])
+    (called : ∀ element process, hooks.calledProcess ctx element = some process → process.listeners = []) (occurrence : Occurrence) (state : State) :
+    ∃ frames, Feature.Listeners.cancelledEnds hooks ctx occurrence state = .ok { state with draft := { state.draft with frames } } := by
+  have own : (ctx.program.executionListeners occurrence.element).filter (·.event == some "end") = [] := by rw [executions]; rfl
+  unfold Feature.Listeners.cancelledEnds Feature.Listeners.calledEnds
+  split
+  · rename_i frame name process _ resolved
+    refine ⟨(state.rewriteFrames [frame]).draft.frames, ?_⟩
+    simp only [called _ _ resolved, List.filter_nil, Feature.Listeners.runAt, bind, Except.bind, own]
+    split <;> simp [Laws.State.rewriteFrames_eq]
+  · refine ⟨state.draft.frames, ?_⟩
+    simp only [bind, Except.bind, own]
+    split <;> rfl
+
 end Kernel.Laws.Listeners

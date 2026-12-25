@@ -297,6 +297,12 @@ theorem evaluateMappings_failed {ctx : Ctx} {context : EvalContext} {mapping : M
   simp only [List.foldlM_cons, List.foldlM_nil, unresolved]
   cases mapping.dialect <;> rfl
 
+/-- No mappings bind nothing. -/
+theorem evaluateMappings_nil (ctx : Ctx) (context : EvalContext) : ctx.evaluateMappings context [] = .ok (some []) := by
+  unfold Ctx.evaluateMappings Ctx.evaluateMappingsWith
+  simp only [bind, Except.bind, List.foldlM_nil, pure, Except.pure, ↓reduceIte, Except.ok.injEq, Option.some.injEq]
+  exact List.eq_nil_of_length_eq_zero (by unfold lastWrites; rw [List.length_mergeSort, Laws.State.keyed_eq.1]; rfl)
+
 /-- An expression source evaluates by the profile's evaluator, so `evaluateMappings_failed` reads a failing expression
 as before structured sources were carried. -/
 theorem evaluateSource_expression {ctx : Ctx} {context : EvalContext} {body : Expression} :
@@ -629,5 +635,12 @@ theorem jobPriority_unfailing {ctx : Ctx} {context : EvalContext} {source : Opti
       simp [Laws.State.failure?_failure]
     · split at ran <;> cases ran <;> simp [Laws.State.failure?_failure, Laws.State.failure?_request]
   exact fun failed => viewed _ failed (Laws.State.failure?_failure _)
+
+/-- An Activity that is no boundary has no subscription of its own. -/
+theorem subscription?_activity {ctx : Ctx} {id : ElementId} {header : Header} {payload : ActivityPayload}
+    (declared : ctx.program.element? id = some (.activity header payload)) (unbound : ctx.program.boundary? id = none) :
+    subscription? ctx id = none := by
+  unfold subscription?
+  simp [unbound, declared, Laws.IL.event?_activity, Laws.IL.start?_activity]
 
 end Kernel.Laws.Hooks

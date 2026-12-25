@@ -19,6 +19,9 @@ public import Kernel.Proofs.Former.Values
 public import Kernel.Proofs.Former.Calls
 public import Kernel.Proofs.Former.PlacedFrame
 public import Kernel.Proofs.Concurrency.Loop
+public import Kernel.Proofs.Concurrency.Tasks
+public import Kernel.Proofs.Concurrency.Offer
+public import Kernel.Laws.Subscriptions.Conditions
 public import Kernel.Laws.Step.Bodied
 public import Kernel.Laws.Step.Held
 public import Kernel.Laws.Step.Nested
@@ -1240,6 +1243,38 @@ take of their hooks, so both hold of the real hooks from a state that logged no 
 theorem registered_unwritten (ctx : Ctx) (t : State) : Registry.hooks.written ctx [] t = .ok t := by
   rw [Laws.Registry.hooks_written]
   exact Laws.Subscriptions.offerWrites_nil ctx t
+
+/-- The registered hooks begin a plain User Task as the concurrency proofs ask. -/
+theorem registered_tasks {ctx : Ctx} (declared : Laws.Hooks.Declared ctx) : Concurrency.TaskHooks Registry.hooks ctx where
+  enters user bare unmapped single unframed _ _ := by rw [Laws.Registry.hooks_enterActivity]; exact Laws.Work.enterActivity_plain user bare unmapped single unframed ..
+  timers user untimed _ _ := by rw [Laws.Registry.hooks_openTimers]; exact Laws.Work.openTimers_untimed user untimed ..
+  behaves user occurrence inputs := by rw [Laws.Registry.hooks_behaveActivity]; exact Laws.Work.behaveActivity_user declared user occurrence inputs
+
+/-- The registered hooks open a catch Event's item as the concurrency proofs ask. -/
+theorem registered_catch {ctx : Ctx} (declared : Laws.Hooks.Declared ctx) : Concurrency.CatchHook Registry.hooks ctx where
+  opens subscription occurrence unpriced := by
+    rw [Laws.Registry.hooks_openCatch]; exact Laws.Subscriptions.openCatch_waits declared subscription occurrence unpriced
+
+/-- The registered hooks end a unit quietly in a program that declares no listener. -/
+theorem registered_quiet {ctx : Ctx} (executions : ∀ id, ctx.program.executionListeners id = []) (takes : ∀ flow record, ctx.program.flow? flow = some record → record.listeners = [])
+    (own : ctx.program.listeners = []) (called : ∀ process ∈ ctx.program.processes, process.listeners = []) : Concurrency.QuietHooks Registry.hooks ctx where
+  listen _ _ _ _ := by rw [Laws.Registry.hooks_listen]; exact Laws.Listeners.listen_silent executions
+  take _ _ _ _ := by rw [Laws.Registry.hooks_take]; exact Laws.Listeners.take_silent takes
+  process _ _ _ := by rw [Laws.Registry.hooks_processListen]; exact Laws.Listeners.processListen_silent own called
+  cancelled occurrence state := by
+    rw [Laws.Registry.hooks_cancelled]
+    refine Laws.Listeners.cancelledEnds_unheard executions (fun _ _ named => ?_) occurrence state
+    obtain ⟨_, _, resolved⟩ := Laws.Registry.listenersHooks_calledProcess named
+    exact called _ (Laws.Work.calledProcess_mem resolved)
+  written := registered_unwritten ctx
+
+/-- The registered hooks offer a commit's writes as the concurrency proofs ask. -/
+theorem registered_offer {ctx : Ctx} [Std.TransCmp ctx.issuerOrder] (declared : Laws.Hooks.Declared ctx) :
+    Concurrency.OfferHook Registry.hooks ctx (Feature.Subscriptions.predicateHolds ctx) where
+  offers edge := ⟨PilotOffered.wakes ctx, fun writes s formed ready => by
+    have : PilotAccuracy.OpsHold := ⟨fun _ => subscriptionsOps⟩
+    rw [Laws.Registry.hooks_written]
+    exact Laws.Subscriptions.offerWrites_runs declared edge writes formed ready⟩
 
 /-! ## A Timer's fire at an Activity
 

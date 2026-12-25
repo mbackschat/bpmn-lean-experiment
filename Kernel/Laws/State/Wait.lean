@@ -213,6 +213,8 @@ theorem job_unworked (detail : JobDetail) : (OpenKind.job detail).view.userTask 
   simp [OpenKind.view]
 
 /-- Only a Signal's view holds a Signal: each other kind's, read through its own view (`OpenKind.view`). -/
+theorem signal_signalled (detail : SignalWaitDetail) : (OpenKind.signal detail).view.signal = some detail := by
+  simp only [OpenKind.view]
 @[simp] theorem timer_unsignalled (detail : TimerDetail) : (OpenKind.timer detail).view.signal = none := by
   cases open_ : detail.incidentOpen <;> simp [OpenKind.view, open_]
 @[simp] theorem message_unsignalled (detail : MessageWaitDetail) : (OpenKind.message detail).view.signal = none := by

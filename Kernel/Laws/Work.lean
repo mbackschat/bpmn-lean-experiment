@@ -1464,4 +1464,45 @@ theorem raisedLocalTarget_some {ctx : Ctx} {root : ScopeOccurrence} {own : List 
       · split at placed <;> (try split at placed) <;> cases placed
   · cases ran
 
+/-! ## A plain User Task's hooks
+
+What the concurrency proofs take of `Hooks.enterActivity`, `Hooks.openTimers` and `Hooks.behaveActivity`
+(`Proofs.Concurrency.TaskHooks`). -/
+
+/-- A User Task without properties, input mappings, a loop or a frame of its own enters unchanged. -/
+theorem enterActivity_plain {write : Ctx → ScopeOccurrenceId → List (String × Value) → Writer → State → Outcome} {ctx : Ctx} {header : Header}
+    {payload : ActivityPayload} {work : UserWork} (user : payload.work = .user work) (bare : work.properties = [])
+    (unmapped : payload.envelope.inputs = []) (single : payload.envelope.multiInstance = none)
+    (unframed : ctx.program.framesElement (.activity header payload) = false) (occurrence : Occurrence) (state : State) :
+    Feature.Work.enterActivity write ctx header payload occurrence state = .ok (state, some []) := by
+  have same : Feature.Work.enterLocal ctx.program header payload [] occurrence state = state := by
+    unfold Feature.Work.enterLocal
+    rw [unframed]; simp [Feature.Work.instanceFrames, single, enterInputs_eq]
+  unfold Feature.Work.enterActivity
+  simp only [user, Laws.IL.user?_user, Laws.IL.call?_user, Option.map_some, Option.getD_some, bare, List.isEmpty_nil, ite_true, unmapped, Laws.Hooks.evaluateMappings_nil, same, bind, Except.bind,
+    Option.any_none, Bool.false_eq_true, ite_false]
+
+/-- A User Task without a timeout listener opens no Timer. -/
+theorem openTimers_untimed {hooks : Feature.Work.WorkHooks} {ctx : Ctx} {payload : ActivityPayload} {work : UserWork} (user : payload.work = .user work)
+    (untimed : work.timeouts = []) (occurrence : Occurrence) (state : State) :
+    Feature.Work.openTimers hooks ctx payload occurrence state = .ok state := by
+  unfold Feature.Work.openTimers
+  simp only [user, Laws.IL.user?_user, Option.map_some, Option.getD_some, untimed, List.foldlM_nil, pure, Except.pure]
+
+/-- **A User Task's behaviour opens one item**, whose detail reads what is visible in the occurrence's own scope
+occurrence, of the variables there only those `userReads` names. -/
+theorem behaveActivity_user {hooks : Feature.Work.WorkHooks} {write : Ctx → ScopeOccurrenceId → List (String × Value) → Writer → State → Outcome} {ctx : Ctx}
+    (declared : Declared ctx) {header : Header} {payload : ActivityPayload} {work : UserWork} (user : payload.work = .user work) (occurrence : Occurrence)
+    (inputs : List (String × Value)) :
+    ∃ detail : EvalContext → Except Failure UserTaskDetail,
+      (∀ arrived state, Feature.Work.behaveActivity hooks write ctx header payload occurrence inputs arrived state =
+        (detail (state.evalContext ctx.program (state.ownScope occurrence.id occurrence.scope))).map fun made =>
+          state.openItem (.userTask made) occurrence) ∧
+      ∀ context variables, SameAt (userReads ctx.program.options work) context.variables variables →
+        detail { context with variables } = detail context := by
+  refine ⟨fun context => Feature.Work.userTaskDetail ctx context work inputs, fun arrived state => ?_, fun _ _ same => userTaskDetail_reads declared same⟩
+  unfold Feature.Work.behaveActivity
+  simp only [user]
+  cases Feature.Work.userTaskDetail ctx (state.evalContext ctx.program (state.ownScope occurrence.id occurrence.scope)) work inputs <;> rfl
+
 end Kernel.Laws.Work

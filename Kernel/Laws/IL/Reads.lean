@@ -462,6 +462,11 @@ theorem SameAt.computed {body : Expression} (same : SameAt (valueReads (.express
     SameAt (expressionReads body) left right := same
 
 /-- A list of values covers each of its members' reads. -/
+theorem valuesRead_nil (left right : List (String × Value)) : SameAt (valuesRead []) left right := by
+  refine ⟨fun every => ?_, fun name held => ?_⟩
+  · simp [valuesRead] at every
+  · simp [valuesRead, Holds] at held
+
 theorem valuesRead_member {values : List ValueSource} {value : ValueSource}
     (same : SameAt (valuesRead values) left right) (inside : value ∈ values) :
     SameAt (valueReads value) left right :=
