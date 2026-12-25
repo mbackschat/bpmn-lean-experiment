@@ -1,7 +1,12 @@
 module
 
-public import Twins
+public import Tended
+public import Accounts
 public import Ties
+import all Tended
+import all Accounts
+import all Lines
+import all Fork
 public import Alone
 import all Alone
 import all Twins
@@ -48,12 +53,13 @@ namespace K5bTwins
 
 open Kernel Kernel.Step Kernel.Laws.Step Kernel.Laws.State Kernel.Proofs.Concurrency.Equal Kernel.Proofs.Concurrency
 open Kernel.Proofs.Concurrency.Metered Kernel.Proofs.Concurrency.Schedules
-open K5bGeneral K5bSignalled K5bDue K5bExchange K5bTies
+open K5bGeneral K5bSignalled K5bDue K5bExchange K5bTies K5bLines
 open K5bStrands (ne_push Leaves Issued)
 open K5bAccuracy (Wired)
 open K5bMixed (Mixed)
+open Kernel.Proofs.Concurrency.Paired (Lineage)
 
-local instance : K5bAccuracy.Waits := .all
+local instance waitsCloses : K5bAccuracy.Waits := .all
 
 variable {ctx : Ctx} {s t : State} {v w : UnitKey} {jobs : List Job}
 
@@ -200,7 +206,7 @@ theorem offer_apart (inv : Inv ctx jobs s) {a b : Job} (inA : a ∈ jobs) (inB :
     · exact front.once (List.mem_append_right _ two) same.symm
 
 theorem jobs_square (wired : Wired ctx) (asked : Asked ctx.program) {c : Config} (inv : Inv ctx jobs c.state) (running : c.state.status = .running)
-    {a b : Job} (inA : a ∈ jobs) (inB : b ∈ jobs) (knownA : a.2.Known ctx a.1 c.state) (knownB : b.2.Known ctx b.1 c.state) (dueA : Due c.state (offer a)) (dueB : Due c.state (offer b)) (other : a.1 ≠ b.1) :
+    {a b : Job} (inA : a ∈ jobs) (inB : b ∈ jobs) (knownA : a.2.Known ctx a.1 c.state) (knownB : b.2.Known ctx b.1 c.state) (dueA : Due c.state (offer a)) (dueB : Due c.state (offer b)) (other : a.1 ≠ b.1) (apart : Apart c.state a b) :
     SquareAt (closure Registry.hooks ctx) Eq c (.unit (offer a)) (.unit (offer b)) := by
   have stands : ∀ {a b : Job}, a ∈ jobs → b ∈ jobs → a.2.Known ctx a.1 c.state → b.2.Known ctx b.1 c.state → Due c.state (offer a) → Due c.state (offer b) → a.1 ≠ b.1 →
       ∀ {t}, a.2.next.run ctx a.1 c.state = .ok t → (closure Registry.hooks ctx).offered ⟨[], false, t⟩ (.unit (offer b)) := fun {a b} inA inB knownA knownB dueA dueB other {t} ran =>
@@ -212,28 +218,54 @@ theorem jobs_square (wired : Wired ctx) (asked : Asked ctx.program) {c : Config}
     obtain ⟨y, ran', rfl⟩ := unit_run.mp made'
     have ran := job_run.mp ran
     have ran' := job_run.mp ran'
-    have apart := inv.row.meets inv.whole.mixed inA inB knownA knownB other
     obtain ⟨u, one, two⟩ := kinds_meet wired asked inv.whole knownA knownB apart.sep apart.unrelated ran ran'
     exact ⟨_, unit_run.mpr ⟨u, job_run.mpr one, rfl⟩, stands inB inA knownB knownA dueB dueA other.symm one, _, unit_run.mpr ⟨y, job_run.mpr two, rfl⟩, rfl⟩
 
 /-! ## The closure -/
 
+/-- What holds of all that waits between two units. -/
+structure Stage (ctx : Ctx) (jobs : List Job) (s : State) : Prop where
+  inv : Inv ctx jobs s
+  strung : Strung ctx.program s
+  tended : Tended s
+
+/-- A due job is live. -/
+theorem due_lives {s : State} {job : Job} (known : job.2.Known ctx job.1 s) (due : Due s (offer job)) : Live s (itemOf job) := by
+  have queued := known.site.queued
+  cases work : job.2.next with
+  | signal sig => simp only [itemOf, work]; exact due_live due (k := job.1) (sig := sig) (by simp [offer, work])
+  | token flow scope source => rw [work] at queued; simp only [itemOf, work]; exact ⟨_, queued⟩
+
 /-- **The case**, at the state the input's opening leaves. -/
 structure Case (ctx : Ctx) (start : State) (v : UnitKey) (next : Signal) : Prop where
   wired : Wired ctx
   asked : Asked ctx.program
+  listed : Listed ctx
+  onward : Onward ctx.program
   /-- The input queued one signal, its write. -/
   queued : start.queuedSignals[v]? = some next
   sole : ∀ (k : UnitKey) sig, start.queuedSignals[k]? = some sig → k = v
-  /-- What the write's unit leaves waits known and apart: its firings. -/
-  woken : ∀ t, act ctx v next { start with reporting := [] } = .ok t → ∃ jobs, Inv ctx jobs t
-  /-- No scope occurrence is idle where no signal is queued. -/
-  tended : ∀ trace c, Runs (closure Registry.hooks ctx) (at_ (Metered.initial ctx start)) trace c → c.over = false → (∀ k : UnitKey, c.state.queuedSignals[k]? = none) → idleChecks c.state = []
+  /-- What the write's unit leaves waits: firings of interrupting boundaries that no contest binds, and nothing idle. -/
+  woken : ∀ t, act ctx v next { start with reporting := [] } = .ok t → Forked ctx t ∧ idleChecks t = []
 
-/-- What holds along the closure. -/
-def Good (ctx : Ctx) (start : State) (c : Config) : Prop :=
-  (∃ trace, Runs (closure Registry.hooks ctx) (at_ (Metered.initial ctx start)) trace c) ∧
-    (c.over = true ∨ c.over = false ∧ c.round = [] ∧ (c.state = { start with reporting := [] } ∨ ∃ jobs, Inv ctx jobs c.state))
+/-- What holds along the closure, and with it `More`. -/
+def Good (ctx : Ctx) (start : State) (More : State → Prop) (c : Config) : Prop :=
+  c.over = true ∨ c.over = false ∧ c.round = [] ∧ (c.state = { start with reporting := [] } ∨ (∃ jobs, Stage ctx jobs c.state) ∧ More c.state)
+
+/-- `More` holds from the first fork on. -/
+structure Lasts (ctx : Ctx) (start : State) (v : UnitKey) (next : Signal) (More : State → Prop) : Prop where
+  first : ∀ t, act ctx v next { start with reporting := [] } = .ok t → More t
+  later : ∀ {jobs s t} {c : Job}, Stage ctx jobs s → More s → c ∈ jobs → c.2.Known ctx c.1 s → Live s (itemOf c) → c.2.next.run ctx c.1 s = .ok t → More t
+
+/-- Before the first fork's units run, nothing else is queued. -/
+theorem Forked.strung {t : State} (forked : Forked ctx t) : Strung ctx.program t where
+  followed k id found := by obtain ⟨strike, rfl, stands⟩ := forked.struck _ _ found; exact nomatch stands.brood.known.site.queued.symm.trans found
+  drawn k o flows writes rule found := by obtain ⟨strike, rfl, stands⟩ := forked.struck _ _ found; exact nomatch stands.brood.known.site.queued.symm.trans found
+
+theorem Stage.next (wired : Wired ctx) (asked : Asked ctx.program) (listed : Listed ctx) (onward : Onward ctx.program) (stage : Stage ctx jobs s) {c : Job} (inside : c ∈ jobs) (known : c.2.Known ctx c.1 s) (live : Live s (itemOf c)) (ran : c.2.next.run ctx c.1 s = .ok t) :
+    ∃ jobs, Stage ctx jobs t := by
+  obtain ⟨jobs', inv⟩ := stage.inv.next wired asked inside known ran
+  exact ⟨jobs', inv, (stage.strung.next wired asked listed stage.inv inside known live ran).1, stage.tended.next wired asked onward stage.inv stage.strung inside known ran⟩
 
 theorem Case.sole_due {start : State} {next : Signal} (case_ : Case ctx start v next) {e : Enabled} (due : Due { start with reporting := [] } e) : e = .signal v next (batchOf v) := by
   obtain ⟨key, signal, rfl, head, _⟩ := (due_signal (s := { start with reporting := [] }) case_.queued).mp due
@@ -241,37 +273,38 @@ theorem Case.sole_due {start : State} {next : Signal} (case_ : Case ctx start v 
   have := head.queued.symm.trans case_.queued
   cases this; rfl
 
-theorem Case.keeps {start : State} {next : Signal} (case_ : Case ctx start v next) {c c' : Config} {a : Action} (good : Good ctx start c) (offered : (closure Registry.hooks ctx).offered c a)
-    (made : (closure Registry.hooks ctx).run a c = some c') : Good ctx start c' := by
-  obtain ⟨⟨trace, runs⟩, either⟩ := good
-  refine ⟨⟨_, runs.snoc offered made⟩, ?_⟩
+theorem Case.keeps {start : State} {next : Signal} (case_ : Case ctx start v next) {More : State → Prop} (lasts : Lasts ctx start v next More) {c c' : Config} {a : Action} (good : Good ctx start More c) (offered : (closure Registry.hooks ctx).offered c a)
+    (made : (closure Registry.hooks ctx).run a c = some c') : Good ctx start More c' := by
   obtain ⟨over, running, offers⟩ := offered
-  obtain ⟨-, round, stage⟩ := either.resolve_left fun no => by rw [over] at no; cases no
+  obtain ⟨-, round, stage⟩ := good.resolve_left fun no => by rw [over] at no; cases no
   cases a with
   | unit e =>
     obtain ⟨t, ran, rfl⟩ := unit_run.mp made
     refine .inr ⟨rfl, rfl, .inr ?_⟩
-    rcases stage with fresh | ⟨jobs, inv⟩
+    rcases stage with fresh | ⟨⟨jobs, stage⟩, more⟩
     · have due := offers.2
       rw [fresh] at due ran
       obtain rfl := case_.sole_due due
-      refine case_.woken t ?_
+      suffices made_ : act ctx v next { start with reporting := [] } = .ok t from by
+        obtain ⟨forked, busy⟩ := case_.woken t made_
+        obtain ⟨jobs, inv⟩ := forked.inv case_.wired
+        exact ⟨⟨jobs, inv, forked.strung, fun entry inside => by rw [busy] at inside; cases inside⟩, lasts.first t made_⟩
       simp only [ranUnit, act, runEnabled] at ran ⊢
       revert ran
       cases microStep Registry.hooks ctx v (.signal (signalName next)) none State.root (dispatchSignal Registry.hooks ctx next) { ({ start with reporting := [] } : State) with queuedSignals := start.queuedSignals.erase v } with
       | error => intro ran; cases ran
       | ok made => intro ran; cases ran; rfl
-    · obtain ⟨job, inside, known, rfl⟩ := due_job inv (case_.tended _ _ runs over) offers.2
-      exact inv.next case_.wired case_.asked inside known (job_run.mp ran)
+    · obtain ⟨job, inside, known, rfl⟩ := due_job stage.inv stage.tended.quiet offers.2
+      exact ⟨stage.next case_.wired case_.asked case_.listed case_.onward inside known (due_lives known offers.2) (job_run.mp ran), lasts.later stage more inside known (due_lives known offers.2) (job_run.mp ran)⟩
   | join slot =>
     obtain ⟨later, one | ⟨_, rests, ready⟩⟩ := offers
     · rw [round] at one; cases one
-    · rcases stage with fresh | ⟨jobs, inv⟩
+    · rcases stage with fresh | ⟨⟨jobs, stage⟩, more⟩
       · have due := (due_signal (s := { start with reporting := [] }) case_.queued).mpr ⟨v, next, rfl, ⟨case_.queued, fun k _ queued _ lt => ?_⟩, fun k _ queued _ ahead => ?_⟩
         · have := due.1; rw [← fresh, rests] at this; cases this
         · rw [case_.sole _ _ queued, Laws.State.UnitKey.breadth_eq_eq.mpr rfl] at lt; cases lt
         · rw [case_.sole _ _ queued] at ahead; exact ahead.2 rfl
-      · rw [no_joins inv] at ready; cases ready
+      · rw [no_joins stage.inv] at ready; cases ready
   | finish =>
     refine .inl ?_
     simp only [closure] at made
@@ -279,23 +312,23 @@ theorem Case.keeps {start : State} {next : Signal} (case_ : Case ctx start v nex
     · cases made
     · obtain ⟨_, _, rfl⟩ := Option.map_eq_some_iff.mp made; rfl
 
-theorem Case.square {start : State} {next : Signal} (case_ : Case ctx start v next) : Square (closure Registry.hooks ctx) (Good ctx start) Eq := by
+theorem Case.square {start : State} {next : Signal} (case_ : Case ctx start v next) : Square (closure Registry.hooks ctx) (Good ctx start fun _ => True) Eq := by
   refine square_of_units fun {c e e'} good over running round due due' other => ?_
-  obtain ⟨⟨_, runs⟩, either⟩ := good
-  obtain ⟨-, -, stage⟩ := either.resolve_left fun no => by rw [over] at no; cases no
-  rcases stage with fresh | ⟨jobs, inv⟩
+  obtain ⟨-, -, stage⟩ := good.resolve_left fun no => by rw [over] at no; cases no
+  rcases stage with fresh | ⟨⟨jobs, stage⟩, more⟩
   · rw [fresh] at due due'
     exact (other ((case_.sole_due due).trans (case_.sole_due due').symm)).elim
-  · have tended := case_.tended _ _ runs over
+  · have tended := stage.tended.quiet
+    have inv := stage.inv
     obtain ⟨a, inA, knownA, rfl⟩ := due_job inv tended due
     obtain ⟨b, inB, knownB, rfl⟩ := due_job inv tended due'
-    exact fun {_} => jobs_square case_.wired case_.asked inv running inA inB knownA knownB due due' (offer_apart inv inA inB knownA other)
+    exact fun {_} => jobs_square case_.wired case_.asked inv running inA inB knownA knownB due due' (offer_apart inv inA inB knownA other) (inv.row.meets inv.whole.mixed inA inB knownA knownB (offer_apart inv inA inB knownA other))
 
 /-- **The chain closes on the case**: one commit of `due` fixes what every run of it does. -/
 theorem Case.agrees {program : Program} (same : ctx.program = program) {clocked start first : State} {next : Signal} (case_ : Case ctx start v next) {trace : List Action} {settled : State × RunLog}
     (run : MRuns Registry.hooks (due ctx) (Metered.initial ctx start) trace (.ok settled)) (closed : closing program clocked (.ok settled) = .ok first) :
     Agreement.Agrees Registry.hooks program ctx clocked start first (due ctx) :=
-  agrees_of_square (good := Good ctx start) (same ▸ case_.asked.ordered) case_.square case_.keeps ⟨⟨[], .nil⟩, .inr ⟨rfl, rfl, .inl rfl⟩⟩ run closed
+  agrees_of_square (good := Good ctx start fun _ => True) (same ▸ case_.asked.ordered) case_.square (case_.keeps ⟨fun _ _ => trivial, fun _ _ _ _ _ _ => trivial⟩) (.inr ⟨rfl, rfl, .inl rfl⟩) run closed
 
 /-- **Every two schedules of the closure agree**, for one input whose closure is the case: what `ClosuresAgree` says of that program, state and input. -/
 theorem closure_agrees {program : Program} {before : Option State} {input : Input} {clocked start : State} {v : UnitKey} {next : Signal} (asks : Asked program)
@@ -319,5 +352,37 @@ theorem closure_agrees {program : Program} {before : Option State} {input : Inpu
   rcases claimed' with rfl | rfl
   · exact general_.of_carries free ⟨start_, along⟩
   · exact general_.of_carries kernel start_
+
+/-! ## The same separation from the lineage
+
+The closure above keeps the units apart by where they work (`Inv.next`). Below, the lineage is carried along the same closure, and at every step it gives
+the separation the square takes. It asks more: `Wakes` of the first fork and `Seated` of the state. -/
+
+/-- **A lineage of all that is live holds in every state the closure reaches.** -/
+theorem Case.lineage {start : State} {next : Signal} (case_ : Case ctx start v next) (wakes : ∀ t, act ctx v next { start with reporting := [] } = .ok t → Wakes ctx t) {trace : List Action} {c : Config}
+    (runs : Runs (closure Registry.hooks ctx) (at_ (Metered.initial ctx start)) trace c) (over : c.over = false) (after : c.state ≠ { start with reporting := [] }) : ∃ jobs g, Stage ctx jobs c.state ∧ Lined ctx.program c.state g := by
+  have lasts : Lasts ctx start v next fun s => ∃ g, Lined ctx.program s g :=
+    ⟨fun t made => forked_lined case_.wired (case_.woken t made).1 (wakes t made) v, fun stage ⟨_, lined⟩ inside known live ran => lined.next case_.wired case_.asked case_.listed stage.inv inside known live ran⟩
+  have good : ∀ {b c : Config} {trace : List Action}, Runs (closure Registry.hooks ctx) b trace c → Good ctx start (fun s => ∃ g, Lined ctx.program s g) b → Good ctx start (fun s => ∃ g, Lined ctx.program s g) c := fun runs => by
+    induction runs with
+    | nil => exact id
+    | cons offered made _ later => exact fun good => later (case_.keeps lasts good offered made)
+  rcases good runs (.inr ⟨rfl, rfl, .inl rfl⟩) with no | ⟨_, _, fresh | ⟨⟨jobs, stage⟩, g, lined⟩⟩
+  · rw [over] at no; cases no
+  · exact (after fresh).elim
+  · exact ⟨jobs, g, stage, lined⟩
+
+/-- **Two due units stand apart by their lineage**, wherever the scope tree is seated. What the lineage does not say is that they act on two occurrences;
+`other` is that, and the invariant holds it. -/
+theorem Stage.apart_by_lineage (wired : Wired ctx) (asked : Asked ctx.program) (seated : Seated ctx s) (stage : Stage ctx jobs s) {g : Lineage ctx.program} (lined : Lined ctx.program s g) {a b : Job} (inA : a ∈ jobs) (inB : b ∈ jobs)
+    (knownA : a.2.Known ctx a.1 s) (knownB : b.2.Known ctx b.1 s) (dueA : Due s (offer a)) (dueB : Due s (offer b)) (keys : a.1 ≠ b.1) : Apart s a b := by
+  have apart := stage.inv.row.meets stage.inv.whole.mixed inA inB knownA knownB keys
+  refine ⟨lined.sep wired asked.ordered seated stage.inv inA inB knownA knownB (due_lives knownA dueA) (due_lives knownB dueB) (fun same => keys ?_) apart.sep.acts, apart.unrelated⟩
+  obtain ⟨p, k⟩ := a
+  obtain ⟨q, j⟩ := b
+  unfold itemOf at same
+  dsimp only at same ⊢
+  revert same
+  cases k.next <;> cases j.next <;> intro same <;> first | cases same; done | (cases same; rfl)
 
 end K5bTwins

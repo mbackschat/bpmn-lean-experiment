@@ -1,8 +1,7 @@
 module
 
-public import Closes
 public import Lines
-import all Closes
+public import Twins
 import all Lines
 import all Twins
 import all Queued
