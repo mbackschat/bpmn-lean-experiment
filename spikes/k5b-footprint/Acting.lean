@@ -1,0 +1,288 @@
+module
+
+public import Shifting
+public import Swaps
+public import Moves
+public import Meeting
+public import Closes
+public import Paths
+public import Mingling
+public import Passers
+public import Homing
+import all Homing
+import all Mingling
+import all Passers
+import all Neighbours
+import all Mixing
+import all EqualLeave
+import all EqualEffect
+import all Tended
+import all Broods
+import all Meeting
+import all Paths
+import all Closes
+import all Queued
+import all Lanes
+import all Allots
+import all Passages
+import all Throughs
+import all Crossing
+import all Exits
+import all Closers
+import all Born
+import all Lines
+import all Kinds
+import all Batch
+import all Survive
+import all Inner
+import all Solo
+import all Signalled
+import all Tallied
+import all Writes
+import all Strangers
+import all Siblings
+import all Passes
+import all Counts
+import all Settles
+import all Removes
+import all Works
+import all Cancels
+import all Crosses
+import all Fired
+import all Stages
+import all Unit
+import all Leaves
+import all Mixed
+import all Lineage
+import all EqualWrite
+import all EqualNames
+import all Kernel.State
+import all Kernel.State.Items
+import all Kernel.State.Wait
+import all Kernel.State.Token
+import all Kernel.State.Removal
+import all Kernel.State.Busy
+import all Kernel.State.Draft
+import all Kernel.Hooks
+import all Kernel.IL.Types
+import all Kernel.Step
+import all Kernel.Step.Begin
+import all Kernel.Step.Stale
+import all Kernel.Step.Outputs
+import all Kernel.Step.Release
+import all Kernel.Registry
+import all Kernel.Feature.Flow
+import all Kernel.Feature.Data
+import all Kernel.Feature.Compensation
+import all Kernel.Feature.Subscriptions
+import all Kernel.Laws.Step
+import all Kernel.Step.Finish
+import all Kernel.State.Tree
+import all Kernel.Feature.Scopes
+import all Kernel.Laws.Hooks
+import all Accounts
+import all Fork
+import all Alone
+import all Twins
+import all Ties
+import all Exchange
+import all Growing
+import all Due
+import all Heirs
+import all Tells
+import all Bared
+import all Arrived
+import all Begun
+import all Strands
+import all Kernel.State.ParkedOrder
+import all Kernel.Laws.State
+import all Kernel.Step.Order
+import all Kernel.Step.Offer
+import all Moves
+import all Tying
+import all Swaps
+import all Always
+import all Swaps
+import all Homing
+import all Arriving
+import all Shifting
+import all Queued
+import all Mingling
+import all Mixing
+import all Exchange
+import all Ties
+import all Due
+import all Paths
+import all Closes
+import all Squares
+
+/-!
+# Spike (K5b, twelfth pilot): exchange and agreement, for any class of kinds
+
+A kind owes one thing: what each of its waiting units does (`Acts`). From that alone any two waiting units change places, whoever they are. The closure is compared
+in a freer system, `freely`, where whatever waits may run, a signal only as the head of its batch: there each square is of two units, however many signals a unit
+queues and however many batches stand beside each other. The kernel's schedules are runs of it.
+-/
+
+@[expose] public section
+
+namespace K5bAlways
+
+open Kernel Kernel.Step Kernel.Laws.Step Kernel.Proofs.Concurrency Kernel.Proofs.Concurrency.Equal Kernel.Proofs.Concurrency.Bridge
+open Kernel.Laws.State hiding ordered HangsOn Fired
+open Kernel.Proofs.Concurrency.Metered Kernel.Proofs.Concurrency.Schedules
+open Kernel.State (atOrBelow below)
+open K5bGeneral K5bClosers K5bDue K5bTies K5bExchange K5bUnit
+open K5bTallied (tally)
+open K5bAccuracy (Wired)
+open K5bTwins (Busies)
+
+local instance waitsActing : K5bAccuracy.Waits := .all
+
+variable {ctx : Ctx} {s t : State} {v w : UnitKey} {Loose : ElementId → Prop} {Cls : State → Thing → Prop} {e e' : Enabled}
+
+/-- **What a kind owes of a unit that waits**: it is a neighbour that writes no variable, or the completion of a Sub-Process, and what it does to what waits. -/
+inductive Acts (ctx : Ctx) (Loose : ElementId → Prop) (Cls : State → Thing → Prop) (v : UnitKey) (e : Enabled) (s : State) : Prop where
+  | quiet {own : K5bGeneral.Own} {effect : Effect} {F W : Foot} {run : State → Outcome} {Holds : State → Prop} (beside : Neighbour ctx v own effect F W run Holds s) (runs : ∀ u y, ranUnit Registry.hooks ctx e u = some y ↔ run u = .ok y)
+      (seat : sits (thing e) = some own.home) (stands : own.home ∈ scopeIds s) (bare : ∀ x, ¬ own.region s x) (rests : ∀ id, own.acts = some id → on s (thing e) = some id) (unread : ∀ o writes, Apart' (closerEffect o writes) effect)
+      (moved : ∀ t, ranUnit Registry.hooks ctx e s = some t → Moved Loose Cls (· = thing e) (fun id => own.acts = some id) v own.home s t)
+  | writes {entry : ScopeOccurrence} {o : Occurrence} {header : Header} {payload : ScopePayload} {type_ : String} {writes : List (String × Value)} {flows : List FlowId} (is_ : e = .idle entry) (room : Room ctx Loose entry.id entry v o s)
+      (model : Model ctx o header payload type_ writes flows) (moved : ∀ t, ranUnit Registry.hooks ctx e s = some t → Moved Loose Cls (· = thing e) (· = o.id) v o.scope s t)
+
+/-- What a class of kinds is: claims that last, and a unit known of each. -/
+structure Class (ctx : Ctx) (Loose : ElementId → Prop) (Cls : State → Thing → Prop) : Prop where
+  keeps : Keeps ctx Loose Cls
+  acts : ∀ {s : State} {e : Enabled} {v : UnitKey}, Good ctx Cls s → Waits s e → Keyed v e → s.transitions.contains v = false → v ≠ .ofRoot .seed → Acts ctx Loose Cls v e s
+  /-- Two completions that wait write apart. -/
+  fair : ∀ {s : State} {entry entry' : ScopeOccurrence} {v w : UnitKey} {o o' : Occurrence} {header header' : Header} {payload payload' : ScopePayload} {type_ type' : String} {writes writes' : List (String × Value)} {flows flows' : List FlowId}, Good ctx Cls s →
+    Idling s entry → Idling s entry' → entry ≠ entry' → Room ctx Loose entry.id entry v o s → Room ctx Loose entry'.id entry' w o' s → Model ctx o header payload type_ writes flows → Model ctx o' header' payload' type' writes' flows' →
+    Apart' (closerEffect o writes) (closerEffect o' writes')
+
+theorem thing_inj {a b : Enabled} (one : ∀ k signal batch, a = .signal k signal batch → batch = batchOf k) (two : ∀ k signal batch, b = .signal k signal batch → batch = batchOf k) (same : thing a = thing b) : a = b := by
+  cases a <;> cases b <;> simp only [thing, Thing.token.injEq, Thing.signal.injEq, Thing.room.injEq, reduceCtorEq] at same
+  · obtain ⟨rfl, rfl⟩ := same; rw [one _ _ _ rfl, two _ _ _ rfl]
+  · obtain ⟨rfl, rfl⟩ := same; rfl
+  · obtain ⟨_, rfl⟩ := same; rfl
+
+theorem Waits.there (always : Always ctx s) (waits : Waits s e) : There s (thing e) := by
+  cases e with
+  | token => exact waits
+  | signal => exact waits.1
+  | idle entry => exact ⟨entry_at always waits.1, (K5bLanes.idle_free always.rest.formed ⟨_, waits.1, rfl⟩).2.1⟩
+
+theorem Waits.other (waits : Waits s e) (waits' : Waits s e') (other : e ≠ e') : thing e' ≠ thing e := fun same => other (thing_inj (fun _ _ _ is_ => by subst is_; exact waits.2) (fun _ _ _ is_ => by subst is_; exact waits'.2) same.symm)
+
+theorem Waits.keyed (cls : Good ctx Cls s) (rooms : ∀ entry, Idling s entry → ∃ v, UnitKey.idleUnit? entry.id = some v) (waits : Waits s e) : ∃ v, Keyed v e := by
+  cases e with
+  | token key _ => exact ⟨key, rfl⟩
+  | signal key _ _ => exact ⟨key, rfl⟩
+  | idle entry => exact rooms entry waits
+
+/-- What runs had not run before. -/
+theorem ran_fresh (key : Keyed v e) (waits : Waits s e) (unrun : ∀ entry, e = .idle entry → s.transitions[v]? = none) (ran : ranUnit Registry.hooks ctx e s = some t) : s.transitions.contains v = false ∧ v ≠ .ofRoot .seed := by
+  cases e with
+  | token _ token => cases key; exact K5bLanes.token_unran (K5bLanes.token_run.mp ran)
+  | signal _ signal batch => cases key; obtain ⟨_, step, _⟩ := K5bSignalled.act_steps waits.1 (K5bLanes.signal_run.mp ran); exact Laws.Step.fireStep_fresh step
+  | idle entry => exact ⟨by rw [Std.ExtTreeMap.contains_eq_isSome_getElem?, unrun entry rfl]; rfl, (K5bLanes.idleUnit_other (ctx := ctx) key).1⟩
+
+/-- **A unit leaves the class**, and every other one still waits. -/
+theorem Acts.leaves (wired : Wired ctx) (asked : K5bDue.Asked ctx.program) (keeps : Keeps ctx Loose Cls) (good : Good ctx Cls s) (waits : Waits s e) (acts : Acts ctx Loose Cls v e s) (ran : ranUnit Registry.hooks ctx e s = some t) :
+    Good ctx Cls t ∧ ∃ (mine : OccurrenceId → Prop) (σ : ScopeOccurrenceId), Moved Loose Cls (· = thing e) mine v σ s t := by
+  cases acts with
+  | quiet beside runs _ _ _ _ _ moved =>
+    have made := (runs s t).mp ran
+    exact ⟨good.moved keeps (beside.whole t made) (beside.rested made) (moved t ran), _, _, moved t ran⟩
+  | @writes entry o _ _ _ _ _ is_ room model moved =>
+    subst is_
+    have pends := room.pends good.always asked waits.1
+    have bare : s.queuedTokens[v]? = none := by
+      cases found : s.queuedTokens[v]? with
+      | none => rfl
+      | some token => obtain ⟨p, i, same⟩ := good.always.tokenKeys _ _ found; exact ((K5bLanes.idleUnit_other (ctx := ctx) room.unit).2.1 p i same).elim
+    have made := (K5bLanes.idle_run room.unit).mp ran
+    have left := closer_left wired model pends.closes made
+    have whole := closer_whole wired asked good.always.whole pends bare left.bound made
+    exact ⟨good.moved keeps whole ⟨whole.mixed.placed.1, left.compact, left.quiet, left.running⟩ (moved t ran), _, _, moved t ran⟩
+
+/-! ## Any two change places -/
+
+theorem Acts.seat (acts : Acts ctx Loose Cls v e s) (always : Always ctx s) (waits : Waits s e) {entry : ScopeOccurrence} (idle : Idling s entry) (other : e ≠ .idle entry) {own : K5bGeneral.Own} (at_ : sits (thing e) = some own.home) (stands : own.home ∈ scopeIds s) : ¬ Above own.home entry.id := fun above => by
+  have formed := always.rest.formed
+  have inside := atOrBelow_suffix.mpr above
+  simp only [atOrBelow, Bool.or_eq_true, beq_iff_eq] at inside
+  rcases inside with same | under
+  · cases e with
+    | token k token => exact idle.away always ⟨_, .token waits (Option.some.inj at_)⟩ (by first | exact same | exact same.symm)
+    | signal k signal batch => exact idle.2 k signal waits.1 (by rw [show home signal = some own.home from at_]; first | rw [same] | rw [← same])
+    | idle entry' => cases at_
+  · obtain ⟨r, among, named⟩ := List.mem_map.mp stands
+    obtain ⟨k, there⟩ := mem_scopeList.mp among
+    have := formed.distinct.scopesKeyed _ _ there
+    obtain ⟨_, _, free⟩ := K5bLanes.idle_free formed ⟨entry, idle.1, rfl⟩
+    exact K5bLanes.idle_leaf formed free (this ▸ there) (named ▸ under)
+
+/-- Neither key is one the other gives out. -/
+theorem unparented (always : Always ctx s) (waits : Waits s e) (key : Keyed v e) (unrun : s.transitions.contains w = false) (unseeded : w ≠ .ofRoot .seed) : ∀ i, v ≠ w.tokenUnit i ∧ v ≠ w.signalUnit i := fun i => by
+  obtain ⟨tokens, signals⟩ := always.childless unrun unseeded
+  cases e with
+  | token _ token =>
+    cases key
+    obtain ⟨p, j, shape⟩ := always.tokenKeys _ _ waits
+    exact ⟨fun same => (by have := tokens i; rw [← same] at this; cases this.symm.trans waits), fun same => K5bLanes.unlike (shape.symm.trans same)⟩
+  | signal _ signal batch =>
+    cases key
+    exact ⟨(always.signalKeys _ _ waits.1).1 w i, fun same => by have := signals i; rw [← same] at this; cases this.symm.trans waits.1⟩
+  | idle entry => exact ⟨(K5bLanes.idleUnit_other (ctx := ctx) key).2.1 w i, (K5bLanes.idleUnit_other (ctx := ctx) key).2.2.1 w i⟩
+
+theorem untokened (always : Always ctx s) {y : ScopeOccurrenceId} (unit : UnitKey.idleUnit? y = some v) : s.queuedTokens[v]? = none := by
+  cases found : s.queuedTokens[v]? with
+  | none => rfl
+  | some token => obtain ⟨p, i, same⟩ := always.tokenKeys _ _ found; exact ((K5bLanes.idleUnit_other (ctx := ctx) unit).2.1 p i same).elim
+
+/-- **Any two waiting units change places**, whatever their kinds. -/
+theorem exchange (wired : Wired ctx) (asked : K5bDue.Asked ctx.program) (cls : Class ctx Loose Cls) (good : Good ctx Cls s) (waits : Waits s e) (waits' : Waits s e') (other : e ≠ e') (key : Keyed v e) (key' : Keyed w e')
+    (acts : Acts ctx Loose Cls v e s) (acts' : Acts ctx Loose Cls w e' s) (unrelated : Unrelated v w) {y : State} (ran : ranUnit Registry.hooks ctx e s = some t) (ran' : ranUnit Registry.hooks ctx e' t = some y) :
+    ∃ u, ranUnit Registry.hooks ctx e' s = some u ∧ ranUnit Registry.hooks ctx e u = some y := by
+  have always := good.always
+  have there := waits.there always
+  have there' := waits'.there always
+  cases acts with
+  | @quiet own effect F W run Holds a runs seat stands bare rests unread moved =>
+    have mine := (moved t ran).others _ there' (waits.other waits' other)
+    cases acts' with
+    | @quiet own' effect' F' W' run' Holds' b runs' seat' stands' bare' rests' unread' moved' =>
+      have sep : Sep s own own' := by
+        exact ⟨fun id one two => mine.2 id (rests' id two) one, fun x inside => (bare x inside).elim, fun x inside => (bare' x inside).elim⟩
+      obtain ⟨u, c, d⟩ := neighbours_meet always.whole always.rest a b sep unrelated ((runs _ _).mp ran) ((runs' _ _).mp ran')
+      exact ⟨u, (runs' _ _).mpr c, (runs _ _).mpr d⟩
+    | @writes entry o _ _ _ _ _ is_ room model moved' =>
+      subst is_
+      have pends := room.pends always asked waits'.1
+      have sep : Sep s (closerOwn o) own := by
+        refine ⟨fun id one two => ?_, fun x inside => by rw [pends.closes.regions inside]; exact ⟨Acts.seat (.quiet a runs seat stands bare rests unread moved) always waits waits' other seat stands, fun x inside => (bare x inside).elim⟩, fun x inside => (bare x inside).elim⟩
+        cases one; exact mine.2 _ room.owner two
+      obtain ⟨u, c, d⟩ := neighbour_closer_meet wired asked always.whole model pends (untokened always room.unit) a sep (K5bGeneral.Unrelated.symm unrelated) (unread _ _) ((runs _ _).mp ran) ((K5bLanes.idle_run key').mp ran')
+      exact ⟨u, (K5bLanes.idle_run key').mpr c, (runs _ _).mpr d⟩
+  | @writes entry o _ _ _ _ _ is_ room model moved =>
+    subst is_
+    have pends := room.pends always asked waits.1
+    have mine := (moved t ran).others _ there' (waits.other waits' other)
+    cases acts' with
+    | @quiet own' effect' F' W' run' Holds' b runs' seat' stands' bare' rests' unread' moved' =>
+      have sep : Sep s (closerOwn o) own' := by
+        refine ⟨fun id one two => ?_, fun x inside => by rw [pends.closes.regions inside]; exact ⟨Acts.seat (.quiet b runs' seat' stands' bare' rests' unread' moved') always waits' waits other.symm seat' stands', fun x inside => (bare' x inside).elim⟩, fun x inside => (bare' x inside).elim⟩
+        cases one; exact mine.2 _ (rests' _ two) rfl
+      obtain ⟨u, c, d⟩ := closer_neighbour_meet wired asked always.whole model pends (untokened always room.unit) b sep unrelated (unread' _ _) ((K5bLanes.idle_run key).mp ran) ((runs' _ _).mp ran')
+      exact ⟨u, (runs' _ _).mpr c, (K5bLanes.idle_run key).mpr d⟩
+    | @writes entry' o' _ _ _ _ _ is_ room' model' moved' =>
+      subst is_
+      have pends' := room'.pends always asked waits'.1
+      have distinct : entry ≠ entry' := fun same => other (by rw [same])
+      obtain ⟨u, c, d⟩ := closers_meet wired asked always.whole model model' pends pends' ⟨unrelated, fun same => mine.2 o'.id room'.owner same.symm⟩ (untokened always room.unit) (untokened always room'.unit)
+        (cls.fair good waits waits' distinct room room' model model') ((K5bLanes.idle_run key).mp ran) ((K5bLanes.idle_run key').mp ran')
+      exact ⟨u, (K5bLanes.idle_run key').mpr c, (K5bLanes.idle_run key).mpr d⟩
+
+end K5bAlways
+
+#print axioms K5bAlways.Acts.leaves
+#print axioms K5bAlways.exchange
