@@ -30,7 +30,7 @@ local instance waitsAllots : K5bAccuracy.Waits := .all
 variable {ctx : Ctx} {o o' : Occurrence} {header header' : Header} {payload payload' : ScopePayload} {type_ type' : String} {writes writes' : List (String × Value)} {flows flows' : List FlowId}
 
 /-- What the completion writes, its output mappings name. -/
-theorem Model.targets (model : Model ctx o header payload type_ writes flows) : ∀ entry ∈ writes, ∃ mapping ∈ payload.envelope.outputs, mapping.target = entry.1 := by
+theorem Frame.targets (model : Frame ctx o header payload type_ writes flows) : ∀ entry ∈ writes, ∃ mapping ∈ payload.envelope.outputs, mapping.target = entry.1 := by
   have made := model.resolves { instanceId := default } State.root (by simp)
   unfold resolveOutputs at made
   simp only [model.declared, Option.bind_some, Element.envelope?, Option.map_some, Option.getD_some] at made
@@ -42,7 +42,7 @@ theorem Model.targets (model : Model ctx o header payload type_ writes flows) : 
   | some bindings => cases made; exact Kernel.Proofs.Concurrency.Equal.evaluateMappingsWith_targets evaluated
 
 /-- **A unit whose walk completes the Sub-Process is charged with every name it writes.** -/
-theorem Model.charged (model : Model ctx o header payload type_ writes flows) {unit : WorkUnit} (reached : Shared ctx.program unit (.completes (.scope header payload))) :
+theorem Frame.charged (model : Frame ctx o header payload type_ writes flows) {unit : WorkUnit} (reached : Shared ctx.program unit (.completes (.scope header payload))) :
     ∀ entry ∈ writes, ∃ found, (unit.account ctx.program).footprint found ∧ Laws.IL.Holds found.writes entry.1 := fun entry inside => by
   obtain ⟨mapping, listed, same⟩ := model.targets entry inside
   refine ⟨_, ⟨_, _, reached, .inl rfl⟩, .inr ?_⟩
