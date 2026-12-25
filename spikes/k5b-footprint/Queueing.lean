@@ -2,8 +2,10 @@ module
 
 public import Neighbours
 public import Growing
+public import Broods
 import all Neighbours
 import all Growing
+import all Broods
 import all Heirs
 import all Raised
 import all Queues
@@ -319,7 +321,82 @@ theorem heard_stretch_meet [Std.TransCmp ctx.issuerOrder] (wired : Wired ctx) (a
     obtain ⟨u, before, after⟩ := heard_kind_meet wired asked whole frame c a blends draftless attuned ran (work_iff.mp one)
     exact ⟨u, _, before, after, second⟩
 
+/-! ## The whole stretch of a write that fires an interrupting boundary -/
+
+section
+variable [Std.TransCmp ctx.issuerOrder] (wired : Wired ctx) (asked : K5bDue.Asked ctx.program) (whole : Whole ctx s) (frame : Frame ctx o header payload type_ writes flows) (c : Listened ctx v x entry o s)
+include wired whole frame c
+
+/-- Nothing but the completed occurrence loses what it owns. -/
+theorem heard_owners (ran : tally ctx v x entry s = .ok t) {id : OccurrenceId} (other : id ≠ o.id) : t.owners[id]? = s.owners[id]? := by
+  obtain ⟨_, _, kept⟩ := (heard_held wired frame (c.tuned whole)).located s (c.tuned whole) (fun c _ => .refl c s) t () (lift_ok.mpr ran)
+  exact ((kept (.owners id)).2 fun written => other (heard_touches written)).1
+
+/-- Two units apart from the completion are as far apart after it. -/
+theorem sep_after (ran : tally ctx v x entry s = .ok t) {p q : Own} (sep : Sep s p q) (one : p.acts ≠ some o.id) (two : q.acts ≠ some o.id) : Sep t p q := by
+  have same : ∀ {r : Own}, r.acts ≠ some o.id → ∀ {y}, r.region t y → r.region s y := fun {r} other {y} ⟨id, acts, inside⟩ => by
+    refine ⟨id, acts, ?_⟩
+    rw [Std.ExtTreeMap.getD_eq_getD_getElem?, heard_owners wired whole frame c ran (fun no => other (no ▸ acts)), ← Std.ExtTreeMap.getD_eq_getD_getElem?] at inside
+    exact inside
+  exact ⟨sep.acts, fun y inside => ⟨(sep.clear y (same one inside)).1, fun z other => (sep.clear y (same one inside)).2 z (same two other)⟩, fun z inside => ⟨(sep.clear' z (same two inside)).1, fun y other => (sep.clear' z (same two inside)).2 y (same one other)⟩⟩
+
+include asked in
+/-- What the firing will owe is owed after the write as before it. -/
+theorem Perch.heir (perch : Perch ctx o item host s) {k : Kind} {h b : Occurrence} {out : List FlowId} {sort : String} (heir : Heir ctx item host k h b out sort s) (ran : tally ctx v x entry s = .ok t) (draftless : t.draft = {}) {now : OpenItem} (stands : t.openItems[item.id]? = some now) :
+    Heir ctx now host k h b out sort t := by
+  have left := heard_left wired frame c.pends.closes c.pends.found c.attuned whole.mixed.rests.sorts ran draftless
+  obtain ⟨_, _, kept⟩ := (heard_held wired frame (c.tuned whole)).located s (c.tuned whole) (fun c _ => .refl c s) t () (lift_ok.mpr ran)
+  have records : ∀ {id : OccurrenceId}, id ≠ o.id → t.occurrenceMap[id]? = s.occurrenceMap[id]? := fun {id} other => ((kept (.record id)).2 fun written => other (heard_touches written)).1
+  obtain ⟨kind, was, _⟩ := heard_kinds wired whole frame c ran stands
+  obtain rfl : item = { now with kind } := Option.some.inj (perch.stood.symm.trans was)
+  have owners := heard_owners wired whole frame c ran perch.other
+  have formed := whole.mixed.placed.1
+  have owned : (t.ownedBy host).map (·.id) = (s.ownedBy host).map (·.id) := by
+    rw [K5bWipes.owned_ids formed, K5bWipes.owned_ids (closer_whole wired asked whole c.pends c.untokened left.bound ran).mixed.placed.1, Std.ExtTreeMap.getD_eq_getD_getElem?, owners, ← Std.ExtTreeMap.getD_eq_getD_getElem?]
+  exact {
+    record := (records perch.other).trans heir.record
+    keyed := heir.keyed
+    cancels := by rw [owned]; exact heir.cancels
+    unheld := by
+      cases found : t.slots.heldMap[host]? with
+      | none => rfl
+      | some e =>
+        obtain ⟨_, less, _, _, _, slots, _⟩ := left.less
+        exact nomatch heir.unheld.symm.trans (less.held _ _ (slots ▸ found))
+    reserved := (records (fun same => (c.pends.closes.waits _ _ perch.stood).1 (heir.named.symm.trans same))).trans heir.reserved
+    named := heir.named
+    passer := heir.passer
+    leads := heir.leads }
+
+include asked in
+/-- **A write that fires an interrupting boundary, with the firing, the host's cancellation and the boundary's completion, against a unit of another branch**: known where the
+completion waits, the unit passes all four. -/
+theorem heard_fires_meet (perch : Perch ctx o item host s) {k k' : Kind} {h b : Occurrence} {out : List FlowId} {sort : String} (heir : Heir ctx item host k' h b out sort s) (a : k.Known ctx w s) (blends : Blends ctx v w o writes k s)
+    (hosts : Sep s ⟨host.scope, some host, true⟩ k.own) (bears : Sep s ⟨b.scope, some b.id, true⟩ k.own)
+    (draftless : ∀ r, tally ctx v x entry s = .ok r → r.draft = {}) (attuned : ∀ r, k.next.run ctx w s = .ok r → Attuned ctx r) {i : Nat} {write : Option WriteEvent} {now : OpenItem} {z y : State}
+    (keys : ∀ job ∈ units (v.signalUnit i) now (.condition write) host k' h b out sort, Unrelated job.1 w) (ran : tally ctx v x entry s = .ok t) (queued : t.queuedSignals[v.signalUnit i]? = some (.fire item.id (.condition write))) (stands : t.openItems[item.id]? = some now)
+    (follows : K5bExchange.Path (works ctx) t ((units (v.signalUnit i) now (.condition write) host k' h b out sort).map Job.act) z) (last : k.next.run ctx w z = .ok y) :
+    ∃ u u', k.next.run ctx w s = .ok u ∧ tally ctx v x entry u = .ok u' ∧ K5bExchange.Path (works ctx) u' ((units (v.signalUnit i) now (.condition write) host k' h b out sort).map Job.act) y := by
+  have empty := draftless t ran
+  have brood : Brood ctx (v.signalUnit i) now (.condition write) host k' h b out sort t := ⟨perch.born wired asked whole frame c ran empty queued stands, perch.heir wired asked whole frame c heir ran empty stands⟩
+  obtain ⟨wholeT, _, knownT, _⟩ := kind_after wired asked whole frame c a blends ran empty
+  have mine : k.own.acts ≠ some o.id := fun same => blends.sep.acts o.id rfl same
+  have bear : b.id ≠ o.id := fun same => (c.pends.closes.waits _ _ perch.stood).1 (heir.named.symm.trans same)
+  have hosts' := sep_after wired whole frame c ran hosts (fun same => perch.other (Option.some.inj same)) mine
+  have bears' := sep_after wired whole frame c ran bears (fun same => bear (Option.some.inj same)) mine
+  refine heard_stretch_meet wired asked whole frame c a blends draftless attuned ran ⟨wholeT, brood.row wholeT.mixed.placed.1, ⟨fun job inside => ?_, List.pairwise_singleton _ _⟩, fun one inside two only => ?_⟩ follows last
+  · obtain rfl := List.mem_singleton.mp inside; exact .inl knownT
+  · obtain rfl := List.mem_singleton.mp only
+    refine ⟨?_, keys one inside⟩
+    simp only [units, List.mem_cons, List.not_mem_nil, or_false] at inside
+    rcases inside with rfl | rfl | rfl
+    · exact ⟨hosts'.acts, hosts'.clear, hosts'.clear'⟩
+    · dsimp only; rw [brood.heir.own.1]; exact hosts'
+    · exact bears'
+end
+
 end K5bClosers
 
 #print axioms K5bClosers.Perch.born
 #print axioms K5bClosers.heard_stretch_meet
+#print axioms K5bClosers.heard_fires_meet
