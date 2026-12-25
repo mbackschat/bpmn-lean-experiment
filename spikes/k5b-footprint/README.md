@@ -15,6 +15,20 @@ The third pilot's modules (two Sub-Process completions that write, from a split'
 
 The sixth pilot's modules compile after Tying, in this order, except that Voids and Finishing need only Siblings and Tallied: Voids, Finishing, Overheard, Hearing, Blending, Neighbours, Rising, Audible, Looping, Lasting, Tapping, Occurring, Queueing, Sounding. It changed Siblings, Tallied, Closers, Scribes, Exits, Crossing, Raised, Meets, Meeting, Allots and Mixing, so what imports them compiles again.
 
+The eleventh pilot's modules (the whole chain on one program, over every state that program reaches) compile after the sixth pilot's, in this order: Passers, Mingling, Homing, Arriving, Moves, Swaps, Squares, Deciding, Resting, Persisting, Serving, Opening, Onward, Committing, Enduring, Tasker, Reached. They change no earlier module.
+
+| Module | What it gives |
+|---|---|
+| Passers, Mingling | a token or a begin that passes an element, as one more quiet unit (`Neighbour`), and its exchange with a Sub-Process completion that writes |
+| Homing, Arriving | the facts of the class (`Flat`, `Lined`, `Seated`) after a Sub-Process's completion and after a token's arrival at a waiting User Task |
+| Moves | the class of programs (`Laid`), the class of states (`Along`), and that every unit of the class keeps it |
+| Swaps, Squares | any two waiting units exchange; any two due ones do, each with the begin it queues; every schedule of such a closure agrees (`agrees_laid`) |
+| Deciding | `splitter_agrees`: the start of `Splitter`, with no hypothesis left |
+| Resting, Persisting, Committing | the resting facts of a committed state, over the commit's renaming and compaction |
+| Serving, Opening, Onward | what the completion of a User Task leaves, and that a closure's path begins there (`task_begins`, `task_agrees`) |
+| Enduring | the class lasts from the start through every completion (`Served.standing`), so `ClosuresAgree`'s conclusion holds at every reachable state (`served_agrees`) |
+| Tasker, Reached | one admitted program with two User Tasks: `tasker_agrees`; `Reached` runs the kernel to show that its two resting states are reached |
+
 ## Which hooks have their footprint proved (2026-12-24)
 
 Each has one theorem named `<hook>_held` or alike: what the hook reads and writes and that it fails alike (`Runs`), that an effect tells all of it (`Told`), and that Flow's account covers the effect (`Bridge.Sound`).
