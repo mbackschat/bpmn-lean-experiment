@@ -347,14 +347,14 @@ theorem Left.adds (left : Left o s t) : Adds (closerOwn o) s t := by
 
 theorem closer_adds (wired : Wired ctx) (model : Model ctx o header payload type_ writes flows) (closes : Closes ctx v x entry o s) (ran : tally ctx v x entry s = .ok t) : Adds (closerOwn o) s t := (closer_left wired model closes ran).adds
 
-/-- **The kind still starts as it did** after any end of the completion that adds what `Adds` says and leaves what the kind reads. -/
-theorem kind_outlasts (wired : Wired ctx) (whole : Whole ctx s) (c : Pends ctx v x entry o s) {k : Kind} (a : k.Known ctx w s) (sep : Sep s (closerOwn o) k.own) (adds : Adds (closerOwn o) s t) (formed' : WellFormed ctx.program t)
-    (same : ∀ {c}, (k.wide ctx w s).reads c → c ≠ .running → c.Agree s t) : k.Known ctx w t ∧ k.Holds ctx w s t := by
+/-- **A kind still starts as it did after any unit** that adds what `Adds` says, lies apart from it and leaves what the kind reads. -/
+theorem kind_lasts (wired : Wired ctx) (bound : VarsBound s) {p : Own} {k : Kind} (a : k.Known ctx w s) (sep : Sep s p k.own) (waits : ∀ item : OpenItem, s.openItems[item.id]? = some item → p.acts = some item.id.occurrence → item.attachedTo = none)
+    (adds : Adds p s t) (formed' : WellFormed ctx.program t) (same : ∀ {c}, (k.wide ctx w s).reads c → c ≠ .running → c.Agree s t) : k.Known ctx w t ∧ k.Holds ctx w s t := by
   have rest := a.site.rest
   have formed := rest.formed
   have tells := a.tells wired
   have rest' : Rested ctx.program t := ⟨formed', adds.compact, adds.quiet, adds.running⟩
-  have unlies : ∀ {y z}, k.own.region s y → Above z y → ¬ Lies (closerOwn o) s z := fun inside above lies => (sep.clear' _ inside).1 (lies _ (region_stands formed inside).1 above)
+  have unlies : ∀ {y z}, k.own.region s y → Above z y → ¬ Lies (p) s z := fun inside above lies => (sep.clear' _ inside).1 (lies _ (region_stands formed inside).1 above)
   have site : ∀ {next : Signal}, k.next = .signal next → (k.foot ctx w s).reads (.signal w) → (k.foot ctx w s).reads (.transition w) → K5bSignalled.Site ctx w next t := fun {next} work one two => by
     have queued : s.queuedSignals[w]? = some next := by have := a.site.queued; rw [work] at this; exact this
     refine ⟨rest', ?_, ?_⟩
@@ -374,8 +374,7 @@ theorem kind_outlasts (wired : Wired ctx) (whole : Whole ctx s) (c : Pends ctx v
       rcases adds.held i e found with ⟨_, no⟩ | ⟨_, new⟩
       · rw [none_] at no; cases no
       · exact new.elim (fun no => by rw [record] at no; cases no) fun no => absurd acts (sep.acts i no)
-  have spared : Kind.Spared ctx w k (closerOwn o) s t := ⟨formed, rest', adds, fun id one two => sep.acts id two one, same, fun item stands acts => absurd (Option.some.inj acts).symm (c.closes.waits _ item stands).1, unlies, site, untokened', home, helds, unheld⟩
-  have bound := whole.bound
+  have spared : Kind.Spared ctx w k (p) s t := ⟨formed, rest', adds, fun id one two => sep.acts id two one, same, waits, unlies, site, untokened', home, helds, unheld⟩
   cases k with
   | fire => exact Kind.fire_survives bound a spared
   | cancel => exact Kind.cancel_survives bound a spared
@@ -388,6 +387,11 @@ theorem kind_outlasts (wired : Wired ctx) (whole : Whole ctx s) (c : Pends ctx v
   | nest => exact Kind.nest_survives bound a spared
   | dial => exact Kind.dial_survives bound a spared
 
+/-- **The kind still starts as it did** after any end of the completion that adds what `Adds` says and leaves what the kind reads. -/
+theorem kind_outlasts (wired : Wired ctx) (whole : Whole ctx s) (c : Pends ctx v x entry o s) {k : Kind} (a : k.Known ctx w s) (sep : Sep s (closerOwn o) k.own) (adds : Adds (closerOwn o) s t) (formed' : WellFormed ctx.program t)
+    (same : ∀ {c}, (k.wide ctx w s).reads c → c ≠ .running → c.Agree s t) : k.Known ctx w t ∧ k.Holds ctx w s t :=
+  kind_lasts wired whole.bound a sep (fun item stands acts => absurd (Option.some.inj acts).symm (c.closes.waits _ item stands).1) adds formed' same
+
 /-- **The kind still starts as it did after the completion.** -/
 theorem kind_survives (wired : Wired ctx) (asked : K5bDue.Asked ctx.program) (whole : Whole ctx s) (model : Model ctx o header payload type_ writes flows) (c : Pends ctx v x entry o s) (untokened : s.queuedTokens[v]? = none) {k : Kind} (a : k.Known ctx w s)
     (sep : Sep s (closerOwn o) k.own) (unrelated : Unrelated v w) (apart : Apart' (closerEffect o writes) (k.effect ctx s)) (ran : tally ctx v x entry s = .ok t) : k.Known ctx w t ∧ k.Holds ctx w s t := by
@@ -396,25 +400,23 @@ theorem kind_survives (wired : Wired ctx) (asked : K5bDue.Asked ctx.program) (wh
   obtain ⟨_, _, kept⟩ := (closer_held wired model c.closes).located s ⟨c.closes, rfl⟩ (fun c _ => .refl c s) t () (lift_ok.mpr ran)
   exact kind_outlasts wired whole c a sep adds (closer_whole wired asked whole c untokened (adds.bound whole.bound) ran).mixed.placed.1 fun reads own => ((kept _).2 fun written => (cells _ written own).1 reads).1
 
-/-- **The completion still starts as it did after the kind**, which writes nothing it reads. -/
-theorem closer_outstays (wired : Wired ctx) (asked : K5bDue.Asked ctx.program) (whole : Whole ctx s) (c : Pends ctx v x entry o s) (untokened : s.queuedTokens[v]? = none) {k : Kind} (a : k.Known ctx w s)
-    (sep : Sep s (closerOwn o) k.own) (cells : ∀ c, (k.foot ctx w s).writes c → c ≠ .running → ¬ ((closerCells v o x writes s).reads c ∨ c = .token v)) (ran : k.next.run ctx w s = .ok t) : Pends ctx v x entry o t ∧ t.queuedTokens[v]? = none := by
+/-- **The completion still starts as it did after any unit** that adds what `Adds` says, lies apart from it and leaves what the completion reads. -/
+theorem closer_lasts (asked : K5bDue.Asked ctx.program) (whole : Whole ctx s) (c : Pends ctx v x entry o s) (untokened : s.queuedTokens[v]? = none) {q : Own}
+    (sep : Sep s (closerOwn o) q) (adds : Adds q s t) (rest : Rested ctx.program t) (kept : ∀ {c}, ((closerCells v o x writes s).reads c ∨ c = .token v) → c ≠ .running → c.Agree s t) : Pends ctx v x entry o t ∧ t.queuedTokens[v]? = none := by
   have closes := c.closes
   have formed := closes.rest.formed
-  have adds := a.adds wired ran
-  have rest := a.rested wired asked whole ran
   have formed' := rest.formed
-  have same : ∀ {c}, (closerCells v o x writes s).reads c → c ≠ .running → c.Agree s t := fun reads own => a.still wired ran fun written => cells _ written own (.inl reads)
+  have same : ∀ {c}, (closerCells v o x writes s).reads c → c ≠ .running → c.Agree s t := fun reads own => kept (.inl reads) own
   have inside := closes.regioned
-  have lies : ∀ {z}, atOrBelow x z = true → ¬ Lies k.own s z := fun above lies => (sep.clear x inside).1 (lies x (region_stands formed inside).1 (atOrBelow_suffix.mp above))
-  have mine : ¬ Mine' k.own s o.id := fun new => new.elim (fun no => by rw [closes.idles.record] at no; cases no) (sep.acts o.id rfl)
+  have lies : ∀ {z}, atOrBelow x z = true → ¬ Lies q s z := fun above lies => (sep.clear x inside).1 (lies x (region_stands formed inside).1 (atOrBelow_suffix.mp above))
+  have mine : ¬ Mine' q s o.id := fun new => new.elim (fun no => by rw [closes.idles.record] at no; cases no) (sep.acts o.id rfl)
   obtain ⟨e, found, owns, uncalled⟩ := closes.bare.entry
   have scopeT : t.scopeMap[x]? = s.scopeMap[x]? := same (.inl (.inner .scope)) nofun
   have recordT : t.occurrenceMap[o.id]? = s.occurrenceMap[o.id]? := same (.inl .record) nofun
   have ownersT : t.owners[o.id]? = s.owners[o.id]? := same (.inl .owners) nofun
   have markT : t.interrupted[x]? = s.interrupted[x]? := same (.inl (.inner .interrupted)) nofun
   have ranT : t.transitions[v]? = s.transitions[v]? := same (.inl (.brim (.rim .transition))) nofun
-  have tokenT : t.queuedTokens[v]? = s.queuedTokens[v]? := a.still wired ran (c := .token v) fun written => cells _ written nofun (.inr rfl)
+  have tokenT : t.queuedTokens[v]? = s.queuedTokens[v]? := kept (.inr rfl) nofun
   have bare := closes.bare
   have runless := adds.runless (Std.ExtTreeMap.ext_getElem? fun key => (Kernel.Proofs.Concurrency.Absence.no_run (whole.mixed.absent.2 asked.plain) key).trans Std.ExtTreeMap.getElem?_empty.symm)
   have deep : ∀ {z : ScopeOccurrenceId}, below x.segments z.segments = true → atOrBelow x z = true := fun inside => atOrBelow_below inside
@@ -465,6 +467,11 @@ theorem closer_outstays (wired : Wired ctx) (asked : K5bDue.Asked ctx.program) (
       rcases adds.held _ _ there with ⟨_, old⟩ | ⟨_, new⟩
       · rw [c.unheld] at old; cases old
       · exact (mine new).elim
+
+/-- **The completion still starts as it did after the kind**, which writes nothing it reads. -/
+theorem closer_outstays (wired : Wired ctx) (asked : K5bDue.Asked ctx.program) (whole : Whole ctx s) (c : Pends ctx v x entry o s) (untokened : s.queuedTokens[v]? = none) {k : Kind} (a : k.Known ctx w s)
+    (sep : Sep s (closerOwn o) k.own) (cells : ∀ c, (k.foot ctx w s).writes c → c ≠ .running → ¬ ((closerCells v o x writes s).reads c ∨ c = .token v)) (ran : k.next.run ctx w s = .ok t) : Pends ctx v x entry o t ∧ t.queuedTokens[v]? = none :=
+  closer_lasts (writes := writes) asked whole c untokened sep (a.adds wired ran) (a.rested wired asked whole ran) fun reads own => a.still wired ran fun written => cells _ written own reads
 
 /-- **The completion still starts as it did after the kind.** -/
 theorem closer_survives (wired : Wired ctx) (asked : K5bDue.Asked ctx.program) (whole : Whole ctx s) (c : Pends ctx v x entry o s) (untokened : s.queuedTokens[v]? = none) {k : Kind} (a : k.Known ctx w s)
