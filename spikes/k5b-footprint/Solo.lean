@@ -499,6 +499,24 @@ theorem leaves_once (read : Read ctx.program) {id : ElementId} {host : Element} 
       rw [read.canonical host member] at at_; cases at_
       rw [around] at names; cases names
 
+/-- What the completion of a fired boundary's occurrence leaves queued and standing: a token on each flow, its own signal and its record gone. -/
+theorem pass_shape (wired : Wired ctx) {o : Occurrence} {flows : List FlowId} {type_ : String} (unseeded : v ≠ .ofRoot .seed) (passer : K5bPasses.Passer ctx o type_)
+    (start : K5bPasses.PassStart ctx v o flows s) (ran : act ctx v (K5bPasses.passes o flows) s = .ok t) :
+    t.queuedTokens = (((queued ctx false flows).map (Token.flow · o.scope (leaveSource (K5bPasses.entered o)))).zipIdx.foldl (fun queued (token, index) => queued.insert (v.tokenUnit index) token) s.queuedTokens) ∧
+      t.queuedSignals = s.queuedSignals.erase v ∧ t.occurrenceMap = (s.occurrenceMap.insert o.id (K5bPasses.entered o)).erase o.id := by
+  have at_ : K5bPasses.Passing ctx v o flows (K5bSignalled.taken v s) := ⟨s, start, rfl⟩
+  obtain ⟨h, same⟩ := K5bSignalled.settled_stages wired unseeded (K5bPasses.pass_settles (v := v) (flows := flows) wired passer) start.site at_
+  rw [lift_ok (a := ()) |>.mpr ran] at same
+  simp only [andThen, lift, K5bPasses.dispatch_pass wired passer at_, Except.map, Except.mapError, Except.ok.injEq, Prod.mk.injEq] at same
+  obtain ⟨rfl, _⟩ := same
+  obtain ⟨_, _, _, shape⟩ := K5bPasses.passed_shape (ctx := ctx) (flows := flows) (type_ := type_) (u := K5bSignalled.taken v s) passer.reserved start.record
+  have run := start.site.rest.running
+  simp only [runningOf, Prod.mk.injEq] at run
+  have noTokens : s.batchTokens = [] := run.2.2.1
+  have noSignals : s.batchSignals = [] := run.2.2.2.1
+  simp only [K5bSignalled.ended, queueBatch_grouped_eq, Laws.Step.journalDraft_eq, shape]
+  refine ⟨?_, ?_, rfl⟩ <;> simp [K5bSignalled.taken, noTokens, noSignals]
+
 /-- **The completion of a fired boundary's occurrence keeps it**: the one piece of its level goes on as the one token its one flow takes. `level`
 holds of an admitted program, whose flow ends on the level of the boundary's host. `alive`: no cancellation of it waits beside its completion. -/
 theorem pass_sole (wired : Wired ctx) {o : Occurrence} {flows : List FlowId} {type_ : String} (unseeded : v ≠ .ofRoot .seed) (passer : K5bPasses.Passer ctx o type_)
@@ -512,21 +530,7 @@ theorem pass_sole (wired : Wired ctx) {o : Occurrence} {flows : List FlowId} {ty
     rcases declared with at_ | ⟨record, at_⟩
     · rw [passer.alien] at at_; cases at_
     · rw [found] at at_; cases at_; exact leaves_once read found solitary
-  have shape : t.queuedTokens = (((queued ctx false flows).map (Token.flow · o.scope (leaveSource (K5bPasses.entered o)))).zipIdx.foldl (fun queued (token, index) => queued.insert (v.tokenUnit index) token) s.queuedTokens) ∧
-      t.queuedSignals = s.queuedSignals.erase v ∧ t.occurrenceMap = (s.occurrenceMap.insert o.id (K5bPasses.entered o)).erase o.id := by
-    have at_ : K5bPasses.Passing ctx v o flows (K5bSignalled.taken v s) := ⟨s, start, rfl⟩
-    obtain ⟨h, same⟩ := K5bSignalled.settled_stages wired unseeded (K5bPasses.pass_settles (v := v) (flows := flows) wired passer) start.site at_
-    rw [lift_ok (a := ()) |>.mpr ran] at same
-    simp only [andThen, lift, K5bPasses.dispatch_pass wired passer at_, Except.map, Except.mapError, Except.ok.injEq, Prod.mk.injEq] at same
-    obtain ⟨rfl, _⟩ := same
-    obtain ⟨_, _, _, shape⟩ := K5bPasses.passed_shape (ctx := ctx) (flows := flows) (type_ := type_) (u := K5bSignalled.taken v s) passer.reserved start.record
-    have run := start.site.rest.running
-    simp only [runningOf, Prod.mk.injEq] at run
-    have noTokens : s.batchTokens = [] := run.2.2.1
-    have noSignals : s.batchSignals = [] := run.2.2.2.1
-    simp only [K5bSignalled.ended, queueBatch_grouped_eq, Laws.Step.journalDraft_eq, shape]
-    refine ⟨?_, ?_, rfl⟩ <;> simp [K5bSignalled.taken, noTokens, noSignals]
-  obtain ⟨tokens, signals, records⟩ := shape
+  obtain ⟨tokens, signals, records⟩ := pass_shape wired unseeded passer start ran
   have older : ∀ {key : UnitKey} {sig}, t.queuedSignals[key]? = some sig → key ≠ v ∧ s.queuedSignals[key]? = some sig := fun {key} {sig} found => by
     rw [signals, Std.ExtTreeMap.getElem?_erase] at found
     split at found
