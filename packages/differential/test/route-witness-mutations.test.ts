@@ -43,10 +43,11 @@ type MakeMutant = () => Mutant;
 
 const registered: Mutant = { applied: () => 0 };
 
-/** The compared field a disagreement location names: what the README calls the command outcome, status, variable or open wait. */
+/** The compared field a disagreement location names: what the README calls the command, its outcome, status, variable or open wait. */
 function fieldOf(location: string): string {
   const member = /^trace\[\d+\]\.(\w+)/u.exec(location)?.[1];
   switch (member) {
+    case "commandId": return "command";
     case "outcome": return "commandOutcome";
     case "status": return "processStatus";
     case "variables": return "variable";
@@ -419,8 +420,8 @@ test("PC-ERROR-03: a fork that drops the Review branch opens no Assess wait", as
   await separates("error-multi-instance", "parallel-second-child-fails", "openWait", leavingBy("Gateway_Fork", ["Flow_Fork_Notify"]));
 });
 
-test("observation limit: the Notify branch's instances leave nothing the result carries (error-multi-instance/README)", async () => {
-  await cannotSeparate("error-multi-instance", "parallel-second-child-fails", leavingBy("Gateway_Fork", ["Flow_Fork_Review"]));
+test("PC-ERROR-03: a fork that drops the Notify branch rejects the answers CIB's delegates consumed inside the start", async () => {
+  await separates("error-multi-instance", "parallel-second-child-fails", "command", leavingBy("Gateway_Fork", ["Flow_Fork_Review"]));
 });
 
 test("CIB-EXT-0025: a delivery whose variable is not installed does not commit", async () => {

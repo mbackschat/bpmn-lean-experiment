@@ -348,13 +348,24 @@ const commandIdOf = (observation: Readonly<{ kind: string }>): string | null => 
   return observation.kind === "command" && typeof commandId === "string" ? commandId : null;
 };
 
+/** Whether `observation` is a state in which an effect wait is open. */
+function awaitsEffect(observation: Readonly<{ kind: string }> | undefined): boolean {
+  if (observation?.kind !== "state") return false;
+  const waits = (observation as Readonly<Record<string, unknown>>)["openWaits"];
+  return Array.isArray(waits) && waits.some((wait: unknown) => {
+    const detail = isJsonRecord(wait) ? wait["detail"] : undefined;
+    return isJsonRecord(detail) && detail["kind"] === "effect";
+  });
+}
+
 /**
  * The candidate trace at the observation boundary of a synchronous CIB delegate (`CIB-OP-0002`, `CIB-OP-0003`,
  * `CIB-OP-0007`): CIB runs the delegate inside the command that reached it and exposes no state in between, while the
- * kernel opens an effect wait and takes the outcome as an input of its own. An effect input the reference never observed,
- * following a command after which the reference recorded a delegate run, is dropped with the open-effect state before
- * it, so the final observations of that command are compared; every other observation is kept, so any other gap still
- * fails as a trace disagreement.
+ * kernel opens an effect wait and takes the outcome as an input of its own. A committed effect input the reference never
+ * observed, following a command after which the reference recorded a delegate run, is dropped with the open-effect state
+ * before it, so the final observations of that command are compared; every other observation is kept, so any other gap
+ * still fails as a trace disagreement. An input the kernel did not commit, or that no open effect awaited, is such a gap:
+ * the kernel never ran what CIB ran there.
  */
 export function foldSynchronousEffects(
   candidate: CanonicalResult,
@@ -367,7 +378,8 @@ export function foldSynchronousEffects(
   for (const observation of candidate.trace) {
     const commandId = commandIdOf(observation);
     const folds = commandId !== null && effectInputs.has(commandId) && !observed.has(commandId) &&
-      lastCommand !== null && synchronousAfter.has(lastCommand) && trace.at(-1)?.kind === "state";
+      lastCommand !== null && synchronousAfter.has(lastCommand) &&
+      (observation as Readonly<Record<string, unknown>>)["outcome"] === "committed" && awaitsEffect(trace.at(-1));
     if (folds) {
       trace.pop();
       continue;

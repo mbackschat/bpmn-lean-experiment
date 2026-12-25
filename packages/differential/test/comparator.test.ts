@@ -314,6 +314,21 @@ test("keeps an effect input the reference observed, one after a command without 
   keeps(["start"], []);
 });
 
+test("keeps an effect input the kernel did not commit, or one that no open effect awaited", () => {
+  const fold = (candidate: CanonicalResult) =>
+    foldSynchronousEffects(candidate, synchronousEvidence, { synchronousAfter: new Set(["start"]), effectInputs: new Set(["complete-effect"]) }).trace;
+  const between = (openWaits: ReadonlyArray<unknown>, outcome: string): CanonicalResult => ({
+    ...effectInputKernel,
+    trace: [deployed, committed("start"), state("running", [], openWaits), { kind: "command", commandId: "complete-effect", outcome }, done],
+  });
+  for (const outcome of ["rejected", "rolledBack", "semanticFailure", "unsupported"]) {
+    const answered = between([wait("Task_Effect", "effect")], outcome);
+    assert.deepEqual(fold(answered), answered.trace, outcome);
+  }
+  const unawaited = between([wait("Task_A", "userTask")], "committed");
+  assert.deepEqual(fold(unawaited), unawaited.trace);
+});
+
 test("a result whose outcome is not semantic is refused, never compared, even against an identical one", () => {
   for (const kind of ["harnessFailure", "infrastructureFailure"]) {
     const failed: CanonicalResult = { ...recut([], null), outcome: { kind } };
