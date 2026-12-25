@@ -150,6 +150,43 @@ theorem unevaluated (host : Occurrence) (scope : ScopeOccurrenceId) (w : State) 
   simp only [bare, bind, Except.bind, pure, Except.pure, Feature.Subscriptions.evaluateItems, Option.map_some, Option.getD_some, List.nil_append, List.append_nil, List.foldlM_nil, List.isEmpty_nil, ite_true, Bool.false_eq_true, ite_false, List.any_nil, settled, kept]
   rfl
 
+/-- With nothing opened, nothing written and no boundaries, a begin's evaluation is idle. -/
+theorem evaluates_bare (host : Occurrence) (w : State) : Registry.hooks.evaluateBegun ctx host false none [] w = .ok (w, false) := by
+  rw [Laws.Registry.hooks_evaluateBegun]
+  unfold Feature.Subscriptions.evaluateBegun Feature.Subscriptions.offerBeside
+  have settled : Feature.Subscriptions.resolveContests ctx w [] [] = .ok ([], []) := rfl
+  have kept : w.recordDropped [] = w := by
+    have : w.draft.dropped ++ [] = w.draft.dropped := List.append_nil _
+    unfold State.recordDropped; rw [this]
+  simp only [bind, Except.bind, pure, Except.pure, Feature.Subscriptions.evaluateItems, Option.map_none, Option.getD_none, List.append_nil, List.foldlM_nil, Bool.false_eq_true, ite_false, List.any_nil, settled, kept]
+  rfl
+
+/-- **The begin of a loop that opens nothing beside its instances is its body's entry, then its behaviour.** -/
+theorem body_dispatches (wired : Wired ctx) {host : Occurrence} {owner : Element} {envelope : Envelope} {loop : MultiInstance} {entry : ScopeEntry} {w t : State}
+    (declared : ctx.program.element? host.element = some owner) (enveloped : owner.envelope? = some envelope) (looped : envelope.multiInstance = some loop)
+    (unbound : envelope.boundaries = []) (role : host.role = .multiInstanceBody) (ran : dispatch Registry.hooks ctx host entry [] w = .ok t) :
+    ∃ x inner, Registry.hooks.enterBody ctx owner.header envelope loop host w = .ok (x, inner) ∧ (inner = none ∧ t = x ∨
+      ∃ y, inner = some y ∧ (x.writes = [] → x.draft.offered = 0 → Registry.hooks.behaveBody ctx owner.header envelope loop host y x = .ok t)) := by
+  have unlistened := K5bSilent.silent wired.stage.admitted
+  have loops : bodyLoop? owner host = some (envelope, loop) := by unfold bodyLoop?; simp [enveloped, looped, role]
+  unfold dispatch runStages entryOf at ran
+  simp only [declared, loops, List.isEmpty_nil, ite_true] at ran
+  unfold bodyEntry at ran
+  cases entered : Registry.hooks.enterBody ctx owner.header envelope loop host w with
+  | error e => rw [entered] at ran; cases ran
+  | ok both =>
+    obtain ⟨x, inner⟩ := both
+    rw [entered] at ran
+    refine ⟨x, inner, rfl, ?_⟩
+    cases inner with
+    | none => cases ran; exact .inl ⟨rfl, rfl⟩
+    | some y =>
+      refine .inr ⟨y, rfl, fun quiet none_ => ?_⟩
+      simp only [bind, Except.bind, Option.map_some] at ran
+      unfold afterEntry openStage at ran
+      have e_ : ({ x with draft := { x.draft with offered := 0 } } : State) = x := by rw [← none_]
+      simpa [unbound, unlistened.listen, bind, Except.bind, pure, Except.pure, show ((Listened.silent == Listened.raised) = true) = False from by decide, evaluates_bare, quiet, none_, e_] using ran
+
 theorem sub_begins (wired : Wired ctx) (plain : PlainScope ctx sub header payload start) (typed : ctx.program.sourceType? sub = some type_) (target : ctx.program.target? flow = some sub)
     (unmarked : (ctx.program.element? sub).any (·.jobBefore) = false) (unseeded : v ≠ .ofRoot .seed) (site : K5bUnit.Site ctx v flow scope source s) :
     arrive Registry.hooks ctx flow scope source (opened v s) = .ok (nests sub start (begunTask v flow sub scope) (openedTask v flow sub scope type_ s).1) := by
