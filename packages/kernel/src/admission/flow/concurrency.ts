@@ -79,6 +79,7 @@ import {
   toRelease,
   visitKey,
   usesOf,
+  running,
   writeWakes,
   type Closure,
   type Reading,
@@ -86,8 +87,8 @@ import {
   type Visit,
   type Walk,
 } from "./closure.js";
-import { awaitsStimulus, begunInside, continuing, flowTargets, leaving, reaches, routing } from "../flow.js";
-import { besideIn, crossJoin, entryBlock, sourceBlock } from "./level.js";
+import { awaitsStimulus, begunInside, flowTargets, leaving, reaches, routing } from "../flow.js";
+import { crossJoin, entryBlock, inclusiveJoin, sourceBlock } from "./level.js";
 import { catchersChecked, checkedWalk } from "./check.js";
 import {
   anchorOf,
@@ -695,17 +696,6 @@ function implicitFanOut(reading: Reading, program: Program, element: Element): s
 }
 
 /**
- * Whether `element` is an Inclusive join, which parks a token while a position may still reach an empty incoming flow
- * (`feature/flow.ts` `join`).
- */
-function inclusiveJoin(element: Element): boolean {
-  const gateway = elementGateway(element);
-  if (gateway === null) return false;
-  const routed = routing(gateway[1]);
-  return routed.concurrent && routed.conditional !== null && gateway[1].incoming.length >= 2;
-}
-
-/**
  * The elements telling apart two parked occurrences of the join `element` that one closure may offer again: the Scope it
  * lies in, or at a called process's level a Call of it, when that holder may run twice at once, since it loops or is not
  * `solitary`. Two occurrences parked in one scope occurrence run one continuation twice, which no order changes.
@@ -884,40 +874,32 @@ function holdsWork(element: Element): boolean {
 export const closureOrder: Walk = { stop: (element) => awaitsStimulus(element) || holdsWork(element), ascends: true };
 
 /**
- * Whether a token leaving `element` may release the Inclusive join `join` parked beside it: the two lie in one level whose
- * tokens may rest on both at once (`besideIn`), and the token could still go to the join, on by its own flows, a boundary
- * Event's or, where `element` is an arm of an Event-Based Gateway, another arm's.
- */
-function unblocks(program: Program, join: Element, element: Element): boolean {
-  const { id } = elementHeader(element), level = programSiblings(program, elementHeader(join));
-  if (!level.some((other) => elementHeader(other).id === id)) return false;
-  const gateways = level.filter((other) => awaitsStimulus(other) && elementGateway(other) !== null &&
-    continuing(program, other).some((arm) => elementHeader(arm).id === id));
-  return reaches(program, [id, ...(elementEnvelope(element)?.boundaries ?? []).map((attached) => attached.id),
-    ...gateways.map((gateway) => elementHeader(gateway).id)], elementHeader(join).id) && besideIn(program, level, element)(join);
-}
-
-/**
  * The whole closure `begun` begins after `left` completed: its walk, with the way on from every Inclusive join a token the
- * closure moves may release (`unblocks`). Such a join fires at rest though no token arrives at it in this closure
+ * closure moves may release (`Reading.releases`). Such a join fires at rest though no token arrives at it in this closure
  * (`step/offer.ts` `readyJoins`), and what it releases may release another.
  */
-function settledWalk(reading: Reading, program: Program, left: readonly Element[], begun: readonly Visit[]): Closure {
-  const joins = program.elements.filter(inclusiveJoin);
-  let visits = begun, released: readonly Element[] = [];
+export function settledWalk(reading: Reading, program: Program, left: readonly Element[], begun: readonly Visit[]): Closure {
+  let visits = begun;
+  const released = new Set<ElementId>();
   for (;;) {
     const closure = checkedWalk(reading, program, closureOrder, visits);
     const moved = [...left, ...closure.taken.flatMap(([visit]) => { const anchor = anchorOf(program, visit); return anchor === null ? [] : [anchor]; })];
-    const more = joins.filter((join) => !released.includes(join) && moved.some((element) => unblocks(program, join, element)));
+    const freed = new Set(moved.flatMap((element) => reading.releases.get(elementHeader(element).id) ?? []));
+    const more = program.elements.filter((join) => { const { id } = elementHeader(join); return freed.has(id) && !released.has(id); });
     if (more.length === 0) return closure;
-    released = [...released, ...more];
+    for (const join of more) released.add(elementHeader(join).id);
     visits = [...visits, ...more.map(toComplete)];
   }
 }
 
-/** What runs after `element` completes, in the closure it completed in; `null` where the checker does not accept the walk. */
+/** What `element`'s completion begins in its closure: what runs after it (`after`) and what its own writes may wake. */
+export function begunBy(reading: Reading, program: Program, element: Element): Visit[] {
+  return [...after(reading, program, closureOrder, element), ...writeWakes(program, running(reading, program, element).footprint.writes)];
+}
+
+/** What runs because `element` completes, in the closure it completed in; `null` where the checker does not accept the walk. */
 export function following(reading: Reading, program: Program, element: Element): Closure | null {
-  const closure = settledWalk(reading, program, [element], after(reading, program, closureOrder, element));
+  const closure = settledWalk(reading, program, [element], begunBy(reading, program, element));
   return closure.checked ? closure : null;
 }
 

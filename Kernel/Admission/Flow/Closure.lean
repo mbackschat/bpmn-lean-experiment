@@ -53,6 +53,9 @@ structure Reading where
   /-- Each Compensation throw and Cancel End with the handlers it may begin, read once per admission check, since every
   completion of a handler asks it of every throw (`handlersBegun`, which leaves out a throw whose handlers are not settled). -/
   begins : List (ElementId × List ElementId) := []
+  /-- The parked Inclusive joins a token leaving an element may release, read once per admission check, since every closure
+  asks it of every element its tokens leave (`Level.unblocks`). An element may have several entries. -/
+  releases : List (ElementId × List ElementId) := []
 
 /-- One step of a closure walk: an element a token begins, one that completes, a boundary that fires, an element a raise
 passes, which writes its outputs (`interruptedOutputs`, a Call's raised outputs) and goes no further, or the release of a

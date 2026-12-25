@@ -24,10 +24,10 @@ public section
 namespace Kernel.Laws.Admission.Flow
 
 open Kernel Kernel.Laws.IL
-open Kernel.Admission.Flow (routing leavingOn around)
+open Kernel.Admission.Flow (routing leavingOn around reaches)
 open Kernel.Admission.Flow.Level (spread closedIn mayReach mayArrive arrivesTwiceChecked emitsTwo parallelJoin disjoint
   closingJoin sourceBlock entryBlock blocks crossJoin begunOnEntry Pair beginsAside pairsOf placesOf firstPairs awaited moved
-  holds closedPairs besideIn)
+  Pairs holds closedPairs besideAmong restAt besideIn inclusiveJoin unblocks)
 
 /-! ## Lists -/
 
@@ -670,8 +670,14 @@ theorem crossRegion_of {program : Program} {left right : List ElementId} {join :
 
 /-! ## The concurrency relation -/
 
-theorem holds_iff {found : List Pair} {pair : Pair} : holds found pair = true ↔ pair ∈ found := by
-  simp only [Kernel.Admission.Flow.Level.holds, List.any_eq_true, decide_eq_true_eq, exists_eq_right]
+theorem mem_of_holds {found : Pairs} {pair : Pair} (held : holds found pair = true) : pair ∈ found.toList.flatten := by
+  unfold Kernel.Admission.Flow.Level.holds at held
+  obtain ⟨other, inside, same⟩ := List.any_eq_true.mp held
+  cases at_ : found[Kernel.Admission.Flow.Level.bucketOf found pair]? with
+  | none => rw [at_] at inside; cases inside
+  | some bucket =>
+    rw [at_] at inside
+    exact of_decide_eq_true same ▸ List.mem_flatten.mpr ⟨bucket, Array.mem_toList_iff.mpr (Array.mem_of_getElem? at_), inside⟩
 
 /-- Two distinct members of a list are a pair of it, one way or the other. -/
 theorem pairsOf_mem : ∀ {places : List (ElementId ⊕ FlowId)} {first second : ElementId ⊕ FlowId}, first ∈ places →
@@ -721,16 +727,18 @@ theorem awaited_parallel {element : Element} {flow : FlowId} (waits : flow ∈ a
       exact ⟨header, payload, rfl, parallel_of_routing joins.1.1 joins.1.2, waits⟩
     · cases waits
 
-/-- **What `closedPairs` accepts holds the law's whole relation.** -/
-theorem closedPairs_sound {program : Program} {level : List Element} {found : List Pair}
+/-- **What `closedPairs` accepts holds the law's whole relation**, for each of its levels. -/
+theorem closedPairs_sound {program : Program} {levels : List (List Element)} {level : List Element} (among : level ∈ levels) {found : Pairs}
     (seated : ∀ element ∈ level, program.element? element.header.id = some element)
-    (closed : closedPairs program level found = true) {first second : ElementId ⊕ FlowId}
-    (beside : Laws.Flow.Beside program level first second) : (first, second) ∈ found := by
-  simp only [Kernel.Admission.Flow.Level.closedPairs, Bool.and_eq_true, List.all_eq_true, holds_iff] at closed
-  obtain ⟨starts, steps⟩ := closed
-  have flip : ∀ {first second}, (first, second) ∈ found → (second, first) ∈ found := fun held => (steps _ held).1
+    (closed : closedPairs program (fun element _ => awaited element) levels found = true) {first second : ElementId ⊕ FlowId}
+    (beside : Laws.Flow.Beside program level first second) : holds found (first, second) = true := by
+  simp only [Kernel.Admission.Flow.Level.closedPairs, Bool.and_eq_true, List.all_eq_true] at closed
+  obtain ⟨starts, listed⟩ := closed
+  replace starts := starts level among
+  have steps := fun (pair : Pair) (held : holds found pair = true) => listed pair (mem_of_holds held)
+  have flip : ∀ {first second}, holds found (first, second) = true → holds found (second, first) = true := fun held => (steps _ held).1
   have either : ∀ {first second}, (first, second) ∈ firstPairs program level ∨ (second, first) ∈ firstPairs program level →
-      (first, second) ∈ found := fun held => held.elim (starts _) fun other => flip (starts _ other)
+      holds found (first, second) = true := fun held => held.elim (starts _) fun other => flip (starts _ other)
   have atBoundary : ∀ {element : Element} {envelope : Envelope} {boundary : Boundary} {pair : Pair}, element ∈ level →
       element.envelope? = some envelope → boundary ∈ envelope.boundaries →
         (pair ∈ pairsOf (boundary.outgoing.map .inr) ∨ (boundary.interrupting = false ∧ ∃ flow ∈ boundary.outgoing,
@@ -800,16 +808,53 @@ theorem closedPairs_sound {program : Program} {level : List Element} {found : Li
       List.all_eq_true.mpr fun incoming waits => by
         obtain ⟨_, _, ⟨located, _, inside⟩⟩ := awaited_parallel waits
         obtain ⟨_, rfl⟩ := Prod.mk.inj (Option.some.inj (gateway.symm.trans located))
-        exact holds_iff.mpr (every incoming inside)
+        exact every incoming inside
     simp only [Kernel.Admission.Flow.Level.moved, leads, Option.bind_some, located, Option.map_some, Option.getD_some,
       together, ite_true, List.mem_singleton]
+
+/-- What `restAt` denies of the pairs found for `levels`, the law does in each of them. -/
+theorem restAt_sound {program : Program} {levels : List (List Element)} {level : List Element} (among : level ∈ levels) {first second : ElementId}
+    (seated : ∀ element ∈ level, program.element? element.header.id = some element)
+    (apart : restAt (besideAmong program (fun element _ => awaited element) levels) first second = false) :
+    ¬ Laws.Flow.Beside program level (.inl first) (.inl second) := by
+  unfold Kernel.Admission.Flow.Level.restAt Kernel.Admission.Flow.Level.besideAmong at apart
+  dsimp only at apart
+  split at apart
+  · rename_i closed
+    exact fun beside => Bool.eq_false_iff.mp apart (closedPairs_sound among seated closed beside)
+  · cases apart
 
 /-- What `besideIn` denies, the law does: no two tokens of one occurrence of `level` rest on `other` and `element`. -/
 theorem besideIn_sound {program : Program} {level : List Element} {element other : Element}
     (seated : ∀ element ∈ level, program.element? element.header.id = some element)
     (apart : besideIn program level element other = false) :
-    ¬ Laws.Flow.Beside program level (.inl other.header.id) (.inl element.header.id) := by
-  simp only [Kernel.Admission.Flow.Level.besideIn, Bool.or_eq_false_iff, Bool.not_eq_eq_eq_not, Bool.not_false] at apart
-  exact fun beside => Bool.eq_false_iff.mp apart.2 (holds_iff.mpr (closedPairs_sound seated apart.1 beside))
+    ¬ Laws.Flow.Beside program level (.inl other.header.id) (.inl element.header.id) :=
+  restAt_sound List.mem_cons_self seated apart
+
+theorem inclusiveJoin_of {element : Element} (joins : Laws.Flow.InclusiveJoin element) : inclusiveJoin element = true := by
+  obtain ⟨header, payload, candidates, ⟨default, gateway, kind, many⟩⟩ := joins
+  simp only [Kernel.Admission.Flow.Level.inclusiveJoin, gateway, Option.any_some, routing_inclusive kind,
+    decide_eq_true many, Bool.and_self]
+
+/-- A join the law says a token leaving `element` may release, `unblocks` lists beside the element. -/
+theorem unblocks_of {program : Program} (resolve : TargetsResolve program) (canonical : Canonical program) {join element : Element}
+    (frees : Laws.Flow.Unblocks program join element) : (element.header.id, [join.header.id]) ∈ unblocks program := by
+  unfold Kernel.Admission.Flow.Level.unblocks Kernel.Admission.Flow.Level.releasedBeside
+  refine List.mem_flatMap.mpr ⟨join, List.mem_filter.mpr ⟨frees.seated, inclusiveJoin_of frees.inclusive⟩,
+    List.mem_map.mpr ⟨element, List.mem_filter.mpr ⟨frees.level, Bool.and_eq_true_iff.mpr ⟨?_, ?_⟩⟩, rfl⟩⟩
+  · refine Bool.not_eq_false _ ▸ fun apart => ?_
+    refine restAt_sound (List.mem_map.mpr ⟨join, List.mem_filter.mpr ⟨frees.seated, inclusiveJoin_of frees.inclusive⟩, rfl⟩)
+      (fun other inside => canonical.element other (mem_siblings inside)) apart frees.beside
+  · unfold Kernel.Admission.Flow.Level.mayGo
+    cases frees.goes with
+    | on goes => exact reaches_of resolve List.mem_cons_self goes
+    | @aside envelope boundary has inside goes =>
+      refine reaches_of resolve (List.mem_cons_of_mem _ (List.mem_append_left _ ?_)) goes
+      simp only [has, Option.map_some, Option.getD_some]
+      exact List.mem_map.mpr ⟨boundary, inside, rfl⟩
+    | @arm gateway seated waits continues goes =>
+      refine reaches_of resolve (List.mem_cons_of_mem _ (List.mem_append_right _ (List.mem_map.mpr ⟨gateway, ?_, rfl⟩))) goes
+      exact List.mem_filter.mpr ⟨seated, Bool.and_eq_true_iff.mpr
+        ⟨routing_waits waits, List.any_eq_true.mpr ⟨element, continuing_mem continues, beq_self_eq_true _⟩⟩⟩
 
 end Kernel.Laws.Admission.Flow

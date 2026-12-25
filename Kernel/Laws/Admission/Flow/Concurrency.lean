@@ -30,13 +30,13 @@ open Kernel.Admission.Flow (Closure Reading ancestors awaitsStimulus callers cal
   checkedWalk closureWalk handler handlersEnded mayRemove onwardVisits opened originsOf reaches routing runsThrough)
 open Kernel.Admission.Flow.Concurrency (againstHolders againstItself armedOn armingFanOut branchesAgainst
   compensationFanOut concurrentBranches conflict continuation disarmedByFinish encompasses escalationFanOut fanOutConflict
-  Holding heldWalk holding implicitFanOut inclusiveJoin instanceClosure joinBetween meetsSibling pairConflict parallelJoin placeOf rejoinFanOut
+  Holding heldWalk holding implicitFanOut instanceClosure joinBetween meetsSibling pairConflict parallelJoin placeOf rejoinFanOut
   resumption signalFanOut startedBy surelyHeard takenBy wanders writeFanOut)
 open Kernel.Admission.Flow.Occurrences (anchorOf arrivesTwice atOrAround closedAt concurrentLevel contested
   enclosingAcross excludes firstWithdrawals handlesOnce heldAgain heldBeside heldTwice holders holdsAlone holdsWriter
   lasting levelOnce openTwice pendingApart preempts prevents recordsOnce runsOnce runsTwice sharedBy solitary
   withdrawsHostBoundary)
-open Kernel.Admission.Flow.Level (entryBlock)
+open Kernel.Admission.Flow.Level (entryBlock inclusiveJoin)
 
 /-! ## The table over standing things -/
 
@@ -964,11 +964,6 @@ theorem escalated_apart {reading : Reading} {program : Program} (resolve : Targe
 
 /-! ## Two joins one round fires -/
 
-theorem inclusiveJoin_of {element : Element} (joins : Laws.Flow.InclusiveJoin element) : inclusiveJoin element = true := by
-  obtain ⟨header, payload, candidates, ⟨default, gateway, kind, many⟩⟩ := joins
-  simp only [Kernel.Admission.Flow.Concurrency.inclusiveJoin, gateway, Option.any_some, routing_inclusive kind,
-    decide_eq_true many, Bool.and_self]
-
 theorem parallelJoin_of {element : Element} (joins : Laws.Flow.ParallelJoin element) : parallelJoin element = true := by
   obtain ⟨header, payload, gateway, ⟨kind, many⟩⟩ := joins
   unfold Kernel.Admission.Flow.Concurrency.parallelJoin
@@ -1306,25 +1301,14 @@ theorem settling_within : WalkWithin Laws.Flow.settling Kernel.Admission.Flow.Co
   simpa only [Kernel.Admission.Flow.Concurrency.closureOrder, Kernel.Admission.Flow.Concurrency.holdsWork, Bool.or_eq_true,
     awaitsStimulus_iff, Laws.Flow.settling] using stopped
 
-/-- A join the law says a token leaving `element` may release, `unblocks` finds. -/
-theorem unblocks_of {program : Program} (resolve : TargetsResolve program) (canonical : Canonical program) {join element : Element}
-    (frees : Laws.Flow.Unblocks program join element) :
-    Kernel.Admission.Flow.Concurrency.unblocks program join element = true := by
-  unfold Kernel.Admission.Flow.Concurrency.unblocks
-  simp only [Bool.and_eq_true]
-  refine ⟨⟨List.any_eq_true.mpr ⟨element, frees.level, beq_self_eq_true _⟩, ?_⟩, ?_⟩
-  · refine Bool.not_eq_false _ ▸ fun apart => ?_
-    exact besideIn_sound (fun other inside => canonical.element other (mem_siblings inside)) apart frees.beside
-  · cases frees.goes with
-    | on goes => exact reaches_of resolve List.mem_cons_self goes
-    | @aside envelope boundary has inside goes =>
-      refine reaches_of resolve (List.mem_cons_of_mem _ (List.mem_append_left _ ?_)) goes
-      simp only [has, Option.map_some, Option.getD_some]
-      exact List.mem_map.mpr ⟨boundary, inside, rfl⟩
-    | @arm gateway seated waits continues goes =>
-      refine reaches_of resolve (List.mem_cons_of_mem _ (List.mem_append_right _ (List.mem_map.mpr ⟨gateway, ?_, rfl⟩))) goes
-      exact List.mem_filter.mpr ⟨seated, Bool.and_eq_true_iff.mpr
-        ⟨routing_waits waits, List.any_eq_true.mpr ⟨element, continuing_mem continues, beq_self_eq_true _⟩⟩⟩
+/-- A join the law says a token leaving `element` may release, `Reading.releases` lists. -/
+theorem freedBy_of {reading : Reading} {program : Program} (resolve : TargetsResolve program) (ground : Grounded reading program)
+    {join element : Element} (frees : Laws.Flow.Unblocks program join element) :
+    join.header.id ∈ Kernel.Admission.Flow.Concurrency.freedBy reading element := by
+  unfold Kernel.Admission.Flow.Concurrency.freedBy
+  rw [ground.faithful.releases]
+  refine List.mem_flatMap.mpr ⟨(element.header.id, [join.header.id]), List.mem_filter.mpr ⟨?_, beq_self_eq_true _⟩, List.mem_cons_self⟩
+  exact unblocks_of resolve ground.canonical frees
 
 /-- An accepted `settledWalk` is the checked walk from its start and the joins it added, and every join a token the closure
 moves may release is among them. -/
@@ -1334,10 +1318,10 @@ theorem settledWalk_closed {reading : Reading} {program : Program} {left : List 
     ∃ released : List Element, (∀ join ∈ released, join ∈ program.elements) ∧
       Kernel.Admission.Flow.Concurrency.settledWalk reading program left begun =
         checkedWalk reading program Kernel.Admission.Flow.Concurrency.closureOrder (begun ++ released.map .completes) ∧
-      ∀ join ∈ program.elements, inclusiveJoin join = true → ∀ element ∈ left ++
+      ∀ join ∈ program.elements, ∀ element ∈ left ++
           (checkedWalk reading program Kernel.Admission.Flow.Concurrency.closureOrder
             (begun ++ released.map .completes)).taken.filterMap (anchorOf program ·.1),
-        Kernel.Admission.Flow.Concurrency.unblocks program join element = true → join.header.id ∈ released.map (·.header.id) := by
+        join.header.id ∈ Kernel.Admission.Flow.Concurrency.freedBy reading element → join.header.id ∈ released.map (·.header.id) := by
   unfold Kernel.Admission.Flow.Concurrency.settledWalk at checked ⊢
   generalize program.elements.length + 1 = fuel at checked ⊢
   have listed : ∀ join ∈ ([] : List Element), join ∈ program.elements := fun _ none_ => absurd none_ List.not_mem_nil
@@ -1352,15 +1336,13 @@ theorem settledWalk_closed {reading : Reading} {program : Program} {left : List 
     split at checked
     · rename_i none_
       rw [ite_eq_left none_]
-      refine ⟨released, listed, rfl, fun join seated joins element moved frees => ?_⟩
+      refine ⟨released, listed, rfl, fun join seated element moved frees => ?_⟩
       have out := List.filter_eq_nil_iff.mp (List.isEmpty_iff.mp none_) join seated
-      simp only [joins, Bool.true_and, Bool.and_eq_true, Bool.not_eq_true', not_and, Bool.not_eq_true] at out
-      refine Classical.byContradiction fun absent => ?_
-      have unlisted : (released.any (·.header.id == join.header.id)) = false := by
-        refine Bool.eq_false_iff.mpr fun found => ?_
-        obtain ⟨other, inside, same⟩ := List.any_eq_true.mp found
-        exact absent (List.mem_map.mpr ⟨other, inside, beq_iff_eq.mp same⟩)
-      exact Bool.eq_false_iff.mp (out unlisted) (List.any_eq_true.mpr ⟨element, moved, frees⟩)
+      have freed := List.contains_iff_mem.mpr (List.mem_flatMap.mpr ⟨element, moved, frees⟩)
+      refine Classical.byContradiction fun absent => out (Bool.and_eq_true_iff.mpr ⟨freed, ?_⟩)
+      refine Bool.not_eq_true' _ ▸ Bool.eq_false_iff.mpr fun found => ?_
+      obtain ⟨other, inside, same⟩ := List.any_eq_true.mp found
+      exact absent (List.mem_map.mpr ⟨other, inside, beq_iff_eq.mp same⟩)
     · rename_i some_
       rw [ite_eq_right some_]
       exact ih _ checked fun join inside => (List.mem_append.mp inside).elim (listed join) fun more => (List.mem_filter.mp more).1
@@ -1378,21 +1360,21 @@ theorem withReleased_follows {reading : Reading} {program : Program} (resolve : 
         checkedWalk reading program Kernel.Admission.Flow.Concurrency.closureOrder (begun ++ released.map .completes) ∧
       Follows program { walk := Laws.Flow.settling, start } Kernel.Admission.Flow.Concurrency.closureOrder
         (begun ++ released.map .completes) ∧
-      ∀ join ∈ program.elements, inclusiveJoin join = true → ∀ element ∈ left ++
+      ∀ join ∈ program.elements, ∀ element ∈ left ++
           (checkedWalk reading program Kernel.Admission.Flow.Concurrency.closureOrder
             (begun ++ released.map .completes)).taken.filterMap (anchorOf program ·.1),
-        Kernel.Admission.Flow.Concurrency.unblocks program join element = true → join ∈ released := by
+        join.header.id ∈ Kernel.Admission.Flow.Concurrency.freedBy reading element → join ∈ released := by
   induction goesOn with
   | begins =>
     obtain ⟨released, seated, same, closed⟩ := settledWalk_closed checked
     refine ⟨released, same, ⟨settling_within, fun _ _ _ => rfl,
       fun visit from_ => ⟨(started visit from_).1, List.mem_append_left _ (started visit from_).2⟩, fun visit inside => ?_⟩,
-      fun join inside joins element moved frees => ?_⟩
+      fun join inside element moved frees => ?_⟩
     · rcases List.mem_append.mp inside with inside | inside
       · exact owned visit inside
       · obtain ⟨join, among, rfl⟩ := List.mem_map.mp inside
         exact .completes (seated join among)
-    · obtain ⟨other, among, alike⟩ := List.mem_map.mp (closed join inside joins element moved frees)
+    · obtain ⟨other, among, alike⟩ := List.mem_map.mp (closed join inside element moved frees)
       exact unique ground.canonical (seated other among) inside alike ▸ among
   | @released start element join _ moved frees ih =>
     obtain ⟨released, same, follows, closed⟩ := ih
@@ -1400,7 +1382,7 @@ theorem withReleased_follows {reading : Reading} {program : Program} (resolve : 
     rcases from_ with from_ | rfl
     · exact follows.started other from_
     · refine ⟨frees.seated, List.mem_append_right _ (List.mem_map.mpr ⟨join, ?_, rfl⟩)⟩
-      refine closed join frees.seated (inclusiveJoin_of frees.inclusive) element ?_ (unblocks_of resolve ground.canonical frees)
+      refine closed join frees.seated element ?_ (freedBy_of resolve ground frees)
       rcases moved with before | ⟨visit, chain, reached, anchors⟩
       · exact List.mem_append_left _ (completed element before)
       · refine List.mem_append_right _ (List.mem_filterMap.mpr ⟨(ofLaw visit, chain.head?), ?_, anchor_of anchors⟩)
@@ -1413,29 +1395,34 @@ theorem comesAgain_of {reading : Reading} {program : Program} (resolve : Targets
     Kernel.Admission.Flow.Concurrency.comesAgain reading program element = true := by
   unfold Kernel.Admission.Flow.Concurrency.comesAgain Kernel.Admission.Flow.Concurrency.following
   cases checked : (Kernel.Admission.Flow.Concurrency.settledWalk reading program [element]
-      (Kernel.Admission.Flow.after reading program Kernel.Admission.Flow.Concurrency.closureOrder element)).checked with
+      (Kernel.Admission.Flow.Concurrency.begunBy reading program element)).checked with
   | false => simp only [checked, Bool.false_eq_true, ite_false, Option.all_none]
   | true =>
     obtain ⟨start, goesOn, ⟨⟨_, entered⟩, ⟨_, completed⟩⟩⟩ := again
-    have started : ∀ visit, Laws.Flow.OnwardVisit program Laws.Flow.settling element visit ∨ Laws.Flow.Beyond program element visit →
-        Seated program visit ∧ ofLaw visit ∈
-          Kernel.Admission.Flow.after reading program Kernel.Admission.Flow.Concurrency.closureOrder element := fun visit begins => by
+    have started : ∀ visit, Laws.Flow.BegunBy program element visit → Seated program visit ∧
+        ofLaw visit ∈ Kernel.Admission.Flow.Concurrency.begunBy reading program element := fun visit begins => by
+      unfold Kernel.Admission.Flow.Concurrency.begunBy
       rw [after_eq]
-      rcases begins with goes | beyond
-      · refine ⟨onwardAlong_seated (.blind goes), List.mem_append_left _ (onward_sound ground.faithful ?_)⟩
+      rcases begins with goes | beyond | wakes
+      · refine ⟨onwardAlong_seated (.blind goes), List.mem_append_left _ (List.mem_append_left _ (onward_sound ground.faithful ?_))⟩
         cases goes with
         | next continues => exact .next continues
         | parent ascends ends quiet named into found => exact .parent rfl ends quiet named rfl found
         | caller ascends ends quiet top located seated calls into => exact .caller rfl ends quiet top located seated calls rfl
       · exact ⟨beyond.elim (fun raised => catcher_seated raised.2 seated) fun besides =>
           beyondAlong_seated (chain := []) (tag := []) seated (.inr ⟨rfl, besides⟩),
-            List.mem_append_right _ (beyond_of ground seated beyond)⟩
-    have owned : ∀ visit ∈ Kernel.Admission.Flow.after reading program Kernel.Admission.Flow.Concurrency.closureOrder element,
+            List.mem_append_left _ (List.mem_append_right _ (beyond_of ground seated beyond))⟩
+      · refine ⟨writeWakes_seated wakes, List.mem_append_right _ (writeWakes_mem ?_)⟩
+        rwa [running_footprint ground.faithful]
+    have owned : ∀ visit ∈ Kernel.Admission.Flow.Concurrency.begunBy reading program element,
         Owned program visit := fun visit inside => by
+      unfold Kernel.Admission.Flow.Concurrency.begunBy at inside
       rw [after_eq] at inside
-      rcases List.mem_append.mp inside with goes | beyond
-      · exact onwardVisits_own visit goes
-      · exact beyond_own seated visit beyond
+      rcases List.mem_append.mp inside with inside | wakes
+      · rcases List.mem_append.mp inside with goes | beyond
+        · exact onwardVisits_own visit goes
+        · exact beyond_own seated visit beyond
+      · exact writeWakes_own visit wakes
     obtain ⟨_, same, follows, _⟩ :=
       withReleased_follows resolve ground started owned (fun _ same => List.mem_singleton.mpr same) checked goesOn
     simp only [checked, ite_true, Option.all_some, Bool.and_eq_true, List.contains_iff_mem]

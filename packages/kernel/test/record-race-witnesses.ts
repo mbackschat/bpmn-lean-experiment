@@ -7,7 +7,7 @@
  * `packages/differential/test/schedule-oracle-records.test.ts` that each refused model races, but those marked `races: false`.
  */
 import {
-  activity, boundary, catchEvent, compensationTrigger, end, eventSubProcess, flow, gateway, hears, loop, scope, start, throwing, throws, writer,
+  activity, boundary, catchEvent, compensationTrigger, end, eventSubProcess, flow, gateway, hears, literalValue, loop, mapping, scope, start, throwing, throws, variable, writer,
 } from "./admission-refusal-support.ts";
 import type { Json } from "./admission-refusal-support.ts";
 import { compensateAll } from "./compensation-support.ts";
@@ -253,3 +253,126 @@ const released = (back: boolean) => (waits: boolean): ClosurePair => ({
 export const closurePairs: readonly ClosurePair[] =
   [...["parallel", "sequential"].flatMap((mode) => [untold(mode)(true), untold(mode)(false)]), deferred, returning("A", "B"), returning("B", "A"),
     ...[false, true].flatMap((back) => [released(back)(false), released(back)(true)])];
+
+/** A pair whose data tell the order its Activities completed in, with the inputs up to the throw and the handlers open then. */
+export interface ToldPair extends ClosurePair {
+  readonly stimuli: Json[];
+  /** The later Activity's alone where the pair is admitted; of a refused one both at once, or the earlier one's first. */
+  readonly open: readonly string[];
+}
+
+const yes: Json = { kind: "string", value: "yes" };
+/** A compensable Sub-Process that runs through `inside`: `writes` the name `x`, or keeps in `saved` what `x` held. */
+const telling = (id: string, writing: boolean, inside: Json[] = []): Json[] => [
+  scope(id, "embedded", {}, { ...compensable(id), outputs: [writing ? mapping("x", literalValue(yes)) : mapping("saved", variable("x"))] }),
+  start(`${id}s`, null, [], id), ...inside, end(`${id}x`, "none", id)];
+const throwAfter = (id: string): readonly [Json[], string] => [[user("V"), throwing("Q", compensateAll), end("E")], `${id}>V V>Q Q>E`];
+const undoing = (...ids: string[]): Json[] => ids.map((id) => user(`${id}h`, null, marked));
+/** The Gateway `gate`, whose way to `other` is never taken. */
+const aside = (gate: string, other: string, usual: string): readonly [Json, Json[]] => [
+  gateway(gate, { exclusive: { candidates: [`${gate}_${other}`], default: `${gate}_${usual}` } }), [flow(`${gate}_${other}`, gate, other, never), ...along(`${gate}>${usual}`)]];
+const joining = gateway("J", { inclusive: { candidates: [], default: null } });
+/** Where the program's structure puts `B` before `A`: a way back that is never taken, straight or through a Manual Task. */
+const wayBack = (manual: boolean): readonly [Json[], Json[]] => {
+  const [gate, ways] = aside("G", manual ? "M" : "A", "V");
+  return [[gate, ...(manual ? [activity("M", "manual")] : [])], [...ways, ...along(`B>G${manual ? " M>A" : ""}`)]];
+};
+
+/**
+ * The end of `T` leads the token past `J`, which lets `J` go on to `B`, and then through `A`: no way leads from `A` to `B`, yet a
+ * join goes on only once the closure rests, so `B` always runs after `A` and reads what it wrote.
+ */
+const upstream = (manual: boolean) => (waits: boolean): ToldPair => {
+  const [back, backWays] = wayBack(manual), [split, splitWays] = aside("X", "L", "A"), [thrower, throwWays] = throwAfter("G");
+  return {
+    name: `a Sub-Process on the way of a token that releases a parked Inclusive join and the one after the join, a ${manual ? "Manual Task on the" : "straight"} way back${waits ? ", a wait before it" : ""}`,
+    refusals: waits ? [] : [["compensation.repeatsInClosure", "A"]], open: waits ? ["Bh"] : manual ? ["Ah", "Bh"] : ["Ah"],
+    stimuli: [begun, done("T"), ...(waits ? [done("P")] : []), done("V")],
+    program: modelOf([start("S"), gateway("F", "parallel"), joining, user("T"), user("L"), end("Az"), ...telling("A", true), ...telling("B", false), ...(waits ? [user("P")] : []),
+      split, ...back, ...thrower, ...undoing("A", "B")],
+      [...along(`S>F F>J F>T T>X L>J A>Az ${waits ? "J>P P>B" : "J>B"} As>Ax Bs>Bx ${throwWays}`).filter((each) => each.id !== "G_V"), ...splitWays, ...backWays], ["never", "saved", "x"]),
+  };
+};
+
+/** `A`, once its User Task `T` completes, writes the name that the Conditional in the open `B` waits for, so `B` ends in the same closure. */
+const woken = (manual: boolean) => (waits: boolean): ToldPair => {
+  const [back, backWays] = wayBack(manual), [thrower, throwWays] = throwAfter("G");
+  const [skip, skipWays] = [gateway("Z", { exclusive: { candidates: ["Z_Ax"], default: "Z_T" } }, {}, "A"), [flow("Z_Ax", "Z", "Ax", never), ...along("Z>T")]];
+  return {
+    name: `a Sub-Process whose own output ends the one that waits for it, a ${manual ? "Manual Task on the" : "straight"} way back${waits ? ", a wait after the Conditional" : ""}`,
+    refusals: waits ? [] : [["compensation.repeatsInClosure", "A"]], open: waits ? ["Bh"] : manual ? ["Ah", "Bh"] : ["Ah"],
+    stimuli: [begun, done("U"), done("W"), done("T"), ...(waits ? [done("P")] : []), done("V")],
+    program: modelOf([start("S"), gateway("F", "parallel"), user("U"), user("W"), end("Az"), ...telling("A", true, [skip, user("T", "A")]),
+      ...telling("B", false, [catchEvent("Bw", present("x"), [], "B"), ...(waits ? [user("P", "B")] : [])]), ...back, ...thrower, ...undoing("A", "B")],
+      [...along(`S>F F>U F>W U>A W>B A>Az As>Z T>Ax Bs>Bw ${waits ? "Bw>P P>Bx" : "Bw>Bx"} ${throwWays}`).filter((each) => each.id !== "G_V"), ...skipWays, ...backWays], ["never", "saved", "x"]),
+  };
+};
+
+/** What `A` writes ends the wait of the token that keeps `J` from going on, a Conditional or an activity held for its input, and `J` leads to `A` again. */
+const wokenAgain = (held: boolean) => (waits: boolean): ToldPair => {
+  const [split, splitWays] = aside("X", "L", "Hz"), [thrower, throwWays] = throwAfter("A");
+  const waiter = held ? [scope("H", "embedded", {}, { inputs: [mapping("input", variable("x"), "dataAssociation")] }), start("Hs", null, [], "H"), end("Hx", "none", "H")] : [catchEvent("H", present("x"))];
+  return {
+    name: `a Sub-Process whose own output ends ${held ? "the wait of an activity for its input" : "a Conditional"} and so releases a join that leads to it again${waits ? ", a wait between them" : ""}`,
+    refusals: waits ? [] : [["compensation.repeatsInClosure", "A"]], open: waits ? ["Ah"] : ["Ah", "Ah"],
+    stimuli: [begun, done("W"), done("T"), ...(waits ? [done("P")] : []), done("V")],
+    program: modelOf([start("S"), gateway("F", "parallel"), joining, user("T"), user("W"), ...telling("A", true), ...waiter, split, catchEvent("L", hears("Go")), end("Hz"),
+      ...(waits ? [user("P")] : []), ...thrower, ...undoing("A")],
+      [...along(`S>F F>J F>W F>T W>H T>A H>X L>J ${waits ? "J>P P>A" : "J>A"} As>Ax ${held ? "Hs>Hx " : ""}${throwWays}`), ...splitWays], ["input", "never", "x"]),
+  };
+};
+
+/** What `J` leads to, through the User Task `P` where `waits`: `ids`, one after the other, and then the throw. */
+const beyond = (waits: boolean, ...ids: string[]): string => ["J", ...(waits ? ["P"] : []), ...ids].map((id, index, all) => `${id}>${all[index + 1] ?? "V"}`).join(" ");
+
+/**
+ * Two tokens rest on one flow into `J`, which takes one of them each time it goes on: once `W` completes, `J` goes on twice in one
+ * closure, and what follows it completes twice, the second time after the first. The second token rests there from an input
+ * before, as `T`'s does, or arrives with `W`'s (`arriving`). `C` writes what `B` reads where `follows`.
+ */
+const doubled = (arriving: boolean, follows: boolean) => (waits: boolean): ToldPair => {
+  const [thrower] = throwAfter("B"), [split, splitWays] = aside("X", "J", "M");
+  const ran = follows ? ["B", "C"] : ["B"], last = `${ran.at(-1)!}h`;
+  return {
+    name: `an Inclusive join that goes on twice for two tokens on one flow, ${arriving ? "one there before" : "both there before"}, and ${follows ? "two Sub-Processes" : "the Sub-Process"} after it${waits ? ", a wait between them" : ""}`,
+    refusals: waits ? [] : [["compensation.repeatsInClosure", "B"]], open: waits ? [last] : [last, last],
+    stimuli: [{ ...begun, variables: [{ name: "x", value: yes }] }, done("T"), ...(arriving ? [] : [done("U")]), done("W"), ...(waits ? [done("P"), done("P", 2)] : []), done("V")],
+    program: modelOf([start("S"), gateway("F", "parallel"), user("T"), ...(arriving ? [split] : [user("U")]), user("W"), gateway("M", { exclusive: { candidates: ["M_J"], default: null } }), joining,
+      ...(waits ? [user("P")] : []), ...telling("B", !follows), ...(follows ? telling("C", true) : []), ...thrower, ...undoing(...ran)],
+      [...along(`S>F F>T F>W T>M M>J ${arriving ? "W>X" : "F>U U>M W>J"} ${beyond(waits, ...ran)} Bs>Bx ${follows ? "Cs>Cx " : ""}V>Q Q>E`), ...(arriving ? splitWays : [])], ["never", "saved", "x"]),
+  };
+};
+
+/** `J` sends one token on through `B` and one through `D` back to itself, until `D` has written `y`: so `B` completes twice, the second time after `D`. */
+const cameBack = (waits: boolean): ToldPair => ({
+  name: `an Inclusive join a token it sent on comes back to, and the Sub-Process its other token runs${waits ? ", a wait before it" : ""}`,
+  refusals: waits ? [] : [["compensation.repeatsInClosure", "B"]], open: waits ? ["Bh"] : ["Bh", "Bh"],
+  stimuli: [begun, done("T"), done("U"), ...(waits ? [done("P"), done("P", 2)] : []), done("V")],
+  program: modelOf([start("S"), gateway("F", "parallel"), user("T"), user("U"), joining, gateway("Y", "parallel"), gateway("G", { exclusive: { candidates: ["G_Gz"], default: "G_D" } }), end("Gz"),
+    scope("D", "embedded", {}, { outputs: [mapping("y", literalValue(yes))] }), start("Ds", null, [], "D"), end("Dx", "none", "D"), ...(waits ? [user("P")] : []),
+    scope("B", "embedded", {}, compensable("B")), start("Bs", null, [], "B"), end("Bx", "none", "B"), ...throwAfter("B")[0], ...undoing("B")],
+    [...along(`S>F F>T F>U T>J U>J J>Y Y>G G>D D>J Ds>Dx ${waits ? "Y>P P>B" : "Y>B"} Bs>Bx B>V V>Q Q>E`), flow("G_Gz", "G", "Gz", { simpleBoolean: { body: { isPresent: { name: "y" } } } })], ["y"]),
+});
+
+/** A way back leads from `B` to `J` until `D` has written `y`, once round: `B` completes twice, in two closures where `W` waits on that way. */
+const rounds = (waits: boolean): ToldPair => ({
+  name: `a Sub-Process after an Inclusive join a way back enters again${waits ? ", a wait on that way" : ""}`,
+  refusals: waits ? [] : [["compensation.repeatsInClosure", "B"]], open: waits ? ["Bh"] : ["Bh", "Bh"],
+  stimuli: [begun, done("T"), done("U"), ...(waits ? [done("W")] : []), done("V")],
+  program: modelOf([start("S"), gateway("F", "parallel"), user("T"), user("U"), joining, gateway("G", { exclusive: { candidates: ["G_V"], default: waits ? "G_W" : "G_D" } }), ...(waits ? [user("W")] : []),
+    scope("D", "embedded", {}, { outputs: [mapping("y", literalValue(yes))] }), start("Ds", null, [], "D"), end("Dx", "none", "D"),
+    scope("B", "embedded", {}, compensable("B")), start("Bs", null, [], "B"), end("Bx", "none", "B"), ...throwAfter("B")[0], ...undoing("B")],
+    [...along(`S>F F>T F>U T>J U>J J>B B>G ${waits ? "G>W W>D" : "G>D"} D>J Ds>Dx Bs>Bx V>Q Q>E`), flow("G_V", "G", "V", { simpleBoolean: { body: { isPresent: { name: "y" } } } })], ["y"]),
+});
+
+/** Two splits, each closed by an Inclusive join before the next step: a join waits for every token of its split, so none follows the first and `B` runs once. */
+const successive = (waits: boolean): ToldPair => ({
+  name: `a Sub-Process after two splits, each closed by an Inclusive join${waits ? ", a wait between them" : ""}`,
+  refusals: [], open: ["Bh"], stimuli: [begun, done("T"), done("U"), done("K"), done("L"), ...(waits ? [done("P")] : []), done("V")],
+  program: modelOf([start("S"), gateway("F", "parallel"), user("T"), user("U"), gateway("I", { inclusive: { candidates: [], default: null } }), gateway("Y", "parallel"), user("K"), user("L"), joining,
+    ...(waits ? [user("P")] : []), ...telling("B", true), ...throwAfter("B")[0], ...undoing("B")],
+    along(`S>F F>T F>U T>I U>I I>Y Y>K Y>L K>J L>J ${beyond(waits, "B")} Bs>Bx V>Q Q>E`), ["x"]),
+});
+
+export const toldPairs: readonly ToldPair[] = [upstream(true), upstream(false), woken(true), woken(false), wokenAgain(true), wokenAgain(false),
+  doubled(false, false), doubled(true, false), doubled(false, true), doubled(true, true), cameBack, rounds, successive].flatMap((pair) => [pair(false), pair(true)]);

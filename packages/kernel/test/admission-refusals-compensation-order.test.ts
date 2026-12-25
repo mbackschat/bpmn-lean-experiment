@@ -5,7 +5,7 @@
  * Compensation throw or Cancel End may meet two records of one closure whose order `precedes` needs and that order
  * cannot give: two dependent subjects neither of which follows the other in one direction only
  * (`compensation.unorderedDependency`), a subject that completes again after itself in one closure
- * (`compensation.repeatsInClosure`), and a sequential Multi-Instance Sub-Process whose instances complete in one closure
+ * (`compensation.repeatsInClosure`), also behind an Inclusive join that fires twice, and a sequential Multi-Instance Sub-Process whose instances complete in one closure
  * (`compensation.sequentialInstancesInClosure`). A refusal of a pair names both subjects. Records of one closure
  * that BPMN 2.0.2 §13.5.5 leaves unordered (parallel instances, independent subjects) stay admitted.
  */
@@ -18,7 +18,7 @@ import {
 } from "./admission-refusal-support.ts";
 import type { Json } from "./admission-refusal-support.ts";
 import { compensateAll, handlerTask, userTask } from "./compensation-support.ts";
-import { closurePairs, recordWitnesses } from "./record-race-witnesses.ts";
+import { closurePairs, recordWitnesses, toldPairs } from "./record-race-witnesses.ts";
 
 /** The located refusal of `json`, wired, or `null` when admitted. */
 function located(json: Json): ReturnType<typeof admitLocated> {
@@ -153,7 +153,7 @@ for (const { name, program: json, refused } of recordWitnesses) {
   });
 }
 
-for (const { name, program: json, refusals } of closurePairs) {
+for (const { name, program: json, refusals } of [...closurePairs, ...toldPairs]) {
   test(`the throw itself holds ${name}, ${refusals.length === 0 ? "ordered" : "unordered in one closure"}`, () => {
     const decoded = decodeProgram(json);
     assert.ok(decoded.ok);

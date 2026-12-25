@@ -434,27 +434,14 @@ token inside ends (`ascends`), whatever moved that token: the closure's own entr
 resumed what waited there. So `completed` names what the closure completes, never what it only enters. -/
 def closureOrder : Walk := { stop := fun element => awaitsStimulus element || holdsWork element, ascends := true }
 
-/-- Whether `element` is an Inclusive join, which parks a token while a position may still reach an empty incoming flow
-(`Kernel.Feature.Flow.join`). -/
-def inclusiveJoin (element : Element) : Bool :=
-  element.gateway?.any fun (_, payload) =>
-    (routing payload).concurrent && (routing payload).conditional.isSome && payload.incoming.length ≥ 2
-
-/-- Whether a token leaving `element` may release the Inclusive join `join` parked beside it: the two lie in one level whose
-tokens may rest on both at once (`besideIn`), and the token could still go to the join, on by its own flows, a boundary
-Event's or, where `element` is an arm of an Event-Based Gateway, another arm's. -/
-def unblocks (program : Program) (join element : Element) : Bool :=
-  let level := program.siblings join.header
-  let gateways := level.filter fun other => (other.gateway?.any fun (_, payload) => (routing payload).waits) &&
-    (continuing program other).any (·.header.id == element.header.id)
-  level.any (·.header.id == element.header.id) && besideIn program level element join &&
-    reaches program (element.header.id :: ((element.envelope?.map (·.boundaries)).getD []).map (·.id) ++ gateways.map (·.header.id))
-      join.header.id
+/-- The Inclusive joins a token leaving `element` may release (`Reading.releases`). -/
+def freedBy (reading : Reading) (element : Element) : List ElementId :=
+  (reading.releases.filter (·.1 == element.header.id)).flatMap (·.2)
 
 /-- The whole closure `begun` begins after `left` completed: its walk, with the way on from every Inclusive join a token the
-closure moves may release (`unblocks`). Such a join fires at rest though no token arrives at it in this closure
-(`Kernel.Step.readyJoins`), and what it releases may release another. Each round adds a join, so the fuel suffices; a walk it
-cut short would count as not accepted. -/
+closure moves may release (`Reading.releases`). Such a join fires at rest though no token arrives at it in this closure
+(`Kernel.Step.readyJoins`), and what it releases may release another. Each round adds a join, so the fuel suffices; a
+walk it cut short would count as not accepted. -/
 def settledWalk (reading : Reading) (program : Program) (left : List Element) (begun : List Visit) : Closure :=
   go (program.elements.length + 1) []
 where
@@ -462,15 +449,19 @@ where
     | 0, released => { checkedWalk reading program closureOrder (begun ++ released.map Visit.completes) with checked := false }
     | fuel + 1, released =>
       let closure := checkedWalk reading program closureOrder (begun ++ released.map Visit.completes)
-      let moved := left ++ closure.taken.filterMap (anchorOf program ·.1)
-      let more := program.elements.filter fun join => inclusiveJoin join && !released.any (·.header.id == join.header.id) &&
-        moved.any (unblocks program join)
+      let freed := (left ++ closure.taken.filterMap (anchorOf program ·.1)).flatMap (freedBy reading)
+      let more := program.elements.filter fun join => freed.contains join.header.id &&
+        !released.any (·.header.id == join.header.id)
       if more.isEmpty then closure else go fuel (released ++ more)
 
-/-- What runs after `element` completes, in the closure it completed in; `none` where the checker does not accept the
+/-- What `element`'s completion begins in its closure: what runs after it (`after`) and what its own writes may wake. -/
+def begunBy (reading : Reading) (program : Program) (element : Element) : List Visit :=
+  after reading program closureOrder element ++ writeWakes program (running reading program element).footprint.writes
+
+/-- What runs because `element` completes, in the closure it completed in; `none` where the checker does not accept the
 walk. -/
 def following (reading : Reading) (program : Program) (element : Element) : Option Closure :=
-  let closure := settledWalk reading program [element] (after reading program closureOrder element)
+  let closure := settledWalk reading program [element] (begunBy reading program element)
   if closure.checked then some closure else none
 
 /-- Whether `element` may complete again in the closure it completed in: what follows its completion begins and completes it

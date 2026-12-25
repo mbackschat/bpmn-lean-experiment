@@ -2,14 +2,15 @@
  * What the closure walk costs where called processes nest (issue #361): it takes each visit once per innermost Call, so
  * its visits grow with the model and not with the ways through the Calls. Where throws share their compensation handlers, a
  * handler's completion leads to each handler and throw once, and not once per throw. The witnesses count visits and the
- * tasks they lead to, not seconds, and the unit pairing holds Lean's walk to the same counts (`packages/differential/test/kernel-unit-pairing.integration-test.ts`).
+ * tasks they lead to, not seconds, or only that admission answers at all, and the unit pairing holds Lean's walk to the same counts (`packages/differential/test/kernel-unit-pairing.integration-test.ts`).
  */
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { fixture } from "./lean-paired.ts";
 import { chain, compensateAll, handlerScope, parts, throwing, userTask } from "./compensation-support.ts";
-import { activity, base, callWork, definitionRef, elementId, end, flow, refusalOf, start, text, wired, type Json } from "./admission-refusal-support.ts";
+import { activity, base, boundary, callWork, compensationTrigger, definitionRef, elementId, end, flow, gateway, refusalOf, scope, start, text, wired, type Json } from "./admission-refusal-support.ts";
+import { along, user } from "./occurrence-race-witnesses.ts";
 
 const escalation: Json = { escalation: { payload: { code: "X" } } };
 const error: Json = { error: { payload: { code: "X", message: null } } };
@@ -63,6 +64,16 @@ for (const count of [4, 8, 16]) {
 test("admission settles twelve levels of doubled Calls, whatever the innermost process raises", () => {
   assert.equal(refusalOf(nested(12, escalation), true), null);
   assert.equal(refusalOf(nested(12, error), true), null);
+});
+
+// Which tokens rest beside each other is searched once a level. Once a join, over a list of pairs, twelve joins took Lean over 250 s (2026-12-25).
+test("admission settles sixteen splits in a row, each closed by an Inclusive join, before a compensable Sub-Process", () => {
+  const rounds = [...Array(16).keys()].map(String);
+  const elements = [start("S"), ...rounds.flatMap((round) => [gateway(`F${round}`, "parallel"), user(`T${round}`), user(`U${round}`), gateway(`J${round}`, { inclusive: { candidates: [], default: null } })]),
+    scope("A", "embedded", {}, { compensationHandlers: ["Ah"], boundaries: [boundary("Ab", compensationTrigger, { interrupting: false })] }), start("As", null, [], "A"), end("Ax", "none", "A"),
+    user("Ah", null, { forCompensation: true, incoming: [], outgoing: [] }), user("V"), throwing("Q", compensateAll), end("E")];
+  const flows = along(`S>F0 ${rounds.map((round) => `F${round}>T${round} F${round}>U${round} T${round}>J${round} U${round}>J${round} J${round}>${round === rounds.at(-1) ? "A" : `F${String(Number(round) + 1)}`}`).join(" ")} As>Ax A>V V>Q Q>E`);
+  assert.equal(refusalOf(wired({ ...base(), elements, flows }), true), null);
 });
 
 // The call-cycle check visits each process once; following every way there took over 100 s here (2026-12-17).

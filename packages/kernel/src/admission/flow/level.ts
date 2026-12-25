@@ -13,13 +13,16 @@
  * The second half is the concurrency relation of a level's token game. The places are the level's elements and Sequence
  * Flows, a token waiting at a Parallel join resting on its flow, and two are beside each other when two tokens of one
  * occurrence of the level may rest on them together. Again an untrusted search finds it (`besidePairs`), and it stands
- * only once every rule closes over it (`closedPairs`), so a search cut short answers that all are.
+ * only once every rule closes over it (`closedPairs`), so a search cut short answers that all are. From it follows which
+ * parked Inclusive joins a token leaving an element may release (`unblocks`). `restBeside` narrows it by what an Inclusive
+ * join waits for, which the law's relation leaves out.
  */
 import {
   elementBeginsImplicitly,
   elementEnvelope,
   elementGateway,
   elementHeader,
+  elementIncoming,
   elementIsCompensationActivity,
   elementOutgoing,
   elementScope,
@@ -36,7 +39,7 @@ import {
   type FlowId,
   type Program,
 } from "../../il/types.js";
-import { around, leavingOn, routing } from "../flow.js";
+import { around, continuing, leavingOn, reaches, routing } from "../flow.js";
 
 /**
  * Whether `element` begins with its level rather than by a token: a start Event, or without one an element that begins
@@ -295,30 +298,32 @@ function firstPairs(program: Program, level: readonly Element[]): Pair[] {
   ];
 }
 
-/** The flows whose tokens `element` waits for together: a Parallel join's, `null` for an element one token begins. */
-function awaited(element: Element): readonly FlowId[] | null {
+/** The flows whose tokens `element` waits for together: a Parallel join's, none for an element one token begins. */
+function awaited(element: Element): readonly FlowId[] {
   const gateway = elementGateway(element);
-  if (gateway === null) return null;
+  if (gateway === null) return [];
   const routed = routing(gateway[1]);
-  return routed.concurrent && routed.conditional === null && gateway[1].incoming.length >= 2 ? gateway[1].incoming : null;
+  return routed.concurrent && routed.conditional === null && gateway[1].incoming.length >= 2 ? gateway[1].incoming : [];
 }
 
+/** The flows on which a token must rest before an element takes one, while another token rests at a place. */
+type Awaits = (element: Element, place: Place) => readonly FlowId[];
+
 /** Where the token of the pair's first place may go next while the second's stays: past its element, or into its flow's target. */
-function moved(program: Program, held: (pair: Pair) => boolean, [first, second]: Pair): Pair[] {
+function moved(program: Program, awaits: Awaits, held: (pair: Pair) => boolean, [first, second]: Pair): Pair[] {
   if (first.startsWith("flow:")) {
     const target = programTarget(program, first.slice("flow:".length) as FlowId);
     const element = target === null ? null : programElement(program, target);
     if (element === null) return [];
-    const together = awaited(element);
-    return together === null || together.every((flow) => held([on(flow), second])) ? [[at(element), second]] : [];
+    return awaits(element, second).every((flow) => held([on(flow), second])) ? [[at(element), second]] : [];
   }
   return around(program, first.slice("element:".length) as ElementId).map((flow): Pair => [on(flow), second]);
 }
 
-/** The pairs of `level`'s places the rules reach, each in both directions: a search whose fuel bounds its rounds. */
-function besidePairs(program: Program, level: readonly Element[]): ReadonlyMap<string, Pair> {
+/** The pairs of the places of `levels` the rules reach, each in both directions: a search whose fuel bounds its rounds. */
+function besidePairs(program: Program, awaits: Awaits, levels: readonly (readonly Element[])[]): ReadonlyMap<string, Pair> {
   const found = new Map<string, Pair>();
-  let next: readonly Pair[] = firstPairs(program, level);
+  let next: readonly Pair[] = levels.flatMap((level) => firstPairs(program, level));
   for (let fuel = (program.elements.length + program.flows.length + 1) ** 2; fuel > 0 && next.length > 0; fuel -= 1) {
     const fresh: Pair[] = [];
     for (const [first, second] of next) {
@@ -328,19 +333,126 @@ function besidePairs(program: Program, level: readonly Element[]): ReadonlyMap<s
         fresh.push(pair);
       }
     }
-    next = fresh.flatMap((pair) => moved(program, (other) => found.has(pairKey(other)), pair));
+    next = fresh.flatMap((pair) => moved(program, awaits, (other) => found.has(pairKey(other)), pair));
   }
   return found;
 }
 
-/** Whether `found` holds a level's first pairs and, with each pair, its converse and every move of it. */
-const closedPairs = (program: Program, level: readonly Element[], found: ReadonlyMap<string, Pair>): boolean =>
-  firstPairs(program, level).every((pair) => found.has(pairKey(pair))) && [...found.values()].every(([first, second]) =>
-    found.has(pairKey([second, first])) && moved(program, (other) => found.has(pairKey(other)), [first, second]).every((pair) => found.has(pairKey(pair))));
+/** Whether `found` holds the first pairs of `levels` and, with each pair, its converse and every move of it. */
+const closedPairs = (program: Program, awaits: Awaits, levels: readonly (readonly Element[])[], found: ReadonlyMap<string, Pair>): boolean =>
+  levels.every((level) => firstPairs(program, level).every((pair) => found.has(pairKey(pair)))) && [...found.values()].every(([first, second]) =>
+    found.has(pairKey([second, first])) &&
+    moved(program, awaits, (other) => found.has(pairKey(other)), [first, second]).every((pair) => found.has(pairKey(pair))));
+
+/** Whether two tokens may rest at two places at once, or both at one. */
+export type Beside = (first: Place, second: Place) => boolean;
+
+/** At which places of `levels` tokens may rest together: the pairs found, all of them where the search was cut short. */
+function besideAmong(program: Program, awaits: Awaits, levels: readonly (readonly Element[])[]): Beside {
+  const found = besidePairs(program, awaits, levels);
+  if (!closedPairs(program, awaits, levels, found)) return () => true;
+  return (first, second) => found.has(pairKey([first, second]));
+}
+
+/** Whether two tokens may rest at the elements `first` and `second` at once, or both at one. */
+export function restAt(beside: Beside, first: ElementId, second: ElementId): boolean {
+  return beside(`element:${first}`, `element:${second}`);
+}
+
+/** Whether a token may be parked before the join `join`, on one of its incoming flows, while another rests at `id`. */
+export function parkedAt(beside: Beside, join: Element, id: ElementId): boolean {
+  return elementIncoming(join).some((flow) => beside(`flow:${flow}`, `element:${id}`));
+}
 
 /** Of which elements of `level` an occurrence may be open beside one of `element`, itself included for a second one of it. */
 export function besideIn(program: Program, level: readonly Element[], element: Element): (other: Element) => boolean {
-  const found = besidePairs(program, level);
-  if (!closedPairs(program, level, found)) return () => true;
-  return (other) => found.has(pairKey([at(other), at(element)]));
+  const beside = besideAmong(program, awaited, [level]);
+  return (other) => restAt(beside, elementHeader(other).id, elementHeader(element).id);
+}
+
+/**
+ * Whether `element` is an Inclusive join, which parks a token while a position may still reach an empty incoming flow
+ * (`feature/flow.ts` `join`).
+ */
+export function inclusiveJoin(element: Element): boolean {
+  const gateway = elementGateway(element);
+  if (gateway === null) return false;
+  const routed = routing(gateway[1]);
+  return routed.concurrent && routed.conditional !== null && gateway[1].incoming.length >= 2;
+}
+
+/**
+ * Whether a token leaving `element` could still go to the join `join` of `level`: on by its own flows, a boundary Event's or,
+ * where `element` is an arm of an Event-Based Gateway, another arm's.
+ */
+function mayGo(program: Program, level: readonly Element[], element: Element, join: Element): boolean {
+  const { id } = elementHeader(element);
+  const gateways = level.filter((other) => {
+    const gateway = elementGateway(other);
+    return gateway !== null && routing(gateway[1]).waits && continuing(program, other).some((arm) => elementHeader(arm).id === id);
+  });
+  return reaches(program, [id, ...(elementEnvelope(element)?.boundaries ?? []).map((attached) => attached.id),
+    ...gateways.map((gateway) => elementHeader(gateway).id)], elementHeader(join).id);
+}
+
+/** The levels of `elements`, each once. */
+function levelsOf(program: Program, elements: readonly Element[]): (readonly Element[])[] {
+  const levels = new Map<ElementId, readonly Element[]>();
+  for (const element of elements) {
+    const level = programSiblings(program, elementHeader(element));
+    levels.set(elementHeader(level[0]!).id, level);
+  }
+  return [...levels.values()];
+}
+
+/**
+ * The Inclusive joins of its level a token leaving each element may release: a token may be parked before the join while one
+ * rests at the element (`parked`), and the one that leaves could still go to the join (`mayGo`).
+ */
+export function releasedBeside(program: Program, parked: (join: Element, id: ElementId) => boolean): ReadonlyMap<ElementId, readonly ElementId[]> {
+  const found = new Map<ElementId, ElementId[]>();
+  for (const join of program.elements.filter(inclusiveJoin)) {
+    const level = programSiblings(program, elementHeader(join));
+    for (const element of level) {
+      const { id } = elementHeader(element);
+      if (parked(join, id) && mayGo(program, level, element, join)) found.set(id, [...(found.get(id) ?? []), elementHeader(join).id]);
+    }
+  }
+  return found;
+}
+
+/** `releasedBeside` by the law's relation (`besideIn`), in which a token parked before an Inclusive join counts as one at it. */
+export function unblocks(program: Program): ReadonlyMap<ElementId, readonly ElementId[]> {
+  const levels = program.elements.filter(inclusiveJoin).map((join) => programSiblings(program, elementHeader(join)));
+  const beside = besideAmong(program, awaited, levels);
+  return releasedBeside(program, (join, id) => restAt(beside, elementHeader(join).id, id));
+}
+
+/** The incoming flows of the join `join` by which a token at the element `id` may still arrive without passing it. */
+function arrivals(program: Program, join: Element, id: ElementId): FlowId[] {
+  const later = new Set(spread(program, [elementHeader(join).id], [id]).flatMap((passed) => around(program, passed)));
+  return elementIncoming(join).filter((flow) => later.has(flow));
+}
+
+/**
+ * Whether two tokens of one occurrence may rest at two elements at once, for any two of one level. It is the level's relation
+ * less what an Inclusive join waits for: the join takes no token while one rests where it may still arrive by an empty flow
+ * (`feature/flow/reach.ts`), so past the join of one split no second token follows. No law rests on it.
+ */
+export function restBeside(program: Program): Beside {
+  const known = new Map<string, readonly FlowId[]>();
+  const awaits: Awaits = (element, place) => {
+    if (!inclusiveJoin(element)) return awaited(element);
+    const from = (id: ElementId): readonly FlowId[] => {
+      const key = JSON.stringify([elementHeader(element).id, id]);
+      const flows = known.get(key) ?? arrivals(program, element, id);
+      known.set(key, flows);
+      return flows;
+    };
+    if (!place.startsWith("flow:")) return from(place.slice("element:".length) as ElementId);
+    const flow = place.slice("flow:".length) as FlowId;
+    const target = programTarget(program, flow);
+    return elementIncoming(element).includes(flow) ? [flow] : target === null ? [] : from(target);
+  };
+  return besideAmong(program, awaits, levelsOf(program, program.elements));
 }

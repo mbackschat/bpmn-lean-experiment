@@ -74,6 +74,7 @@ import * as FlowAdmission from "./admission/flow.js";
 import * as FlowCheck from "./admission/flow/check.js";
 import * as FlowClosure from "./admission/flow/closure.js";
 import * as Concurrency from "./admission/flow/concurrency.js";
+import * as Level from "./admission/flow/level.js";
 import * as Order from "./admission/flow/order.js";
 import * as Decision from "./admission/work/decision.js";
 import * as Listeners from "./admission/listeners.js";
@@ -785,6 +786,7 @@ function reading(program: Program): FlowClosure.Reading {
     catchesError: Subscriptions.catchesError,
     escalates: (element) => thrownOf(element)?.escalates === true,
     begins: [],
+    releases: Level.unblocks(program),
   };
   return { ...read, begins: FlowCheck.handlersBegun(read, program) };
 }
@@ -849,12 +851,12 @@ export function closureCost(program: Program): readonly [visits: number, tasks: 
 }
 
 /**
- * What each closure an input begins may complete (`admission/flow/concurrency.ts` `inputClosures`), `null` for one the walk
+ * What each closure an input begins may complete (`admission/flow/order.ts` `completions`), `null` for one the walk
  * checker does not accept: the compensation order checks answer from these, and the schedule oracle holds every run's records
  * to them (`packages/differential/test/schedule-oracle.ts` `unforeseenRecords`).
  */
 export function inputCompletions(program: Program): Array<readonly ElementId[] | null> {
-  return Concurrency.inputClosures(reading(program), program).map(([, closure]) => (closure.checked ? closure.completed : null));
+  return Order.completions(reading(program), program);
 }
 
 /**
@@ -1143,8 +1145,11 @@ function prerequisites(check: Check): readonly Check[] {
   return assertNever(check);
 }
 
-/** The refusals of one check, each naming its subject; a subject's own check reports its first code. */
-function checkFindings(program: Program, check: Check): AdmissionRefusal[] {
+/**
+ * The refusals of one check, each naming its subject; a subject's own check reports its first code. `read` gives the
+ * program's reading, which every check of one admission shares, since filling it searches the program (`releases`).
+ */
+function checkFindings(program: Program, read: () => FlowClosure.Reading, check: Check): AdmissionRefusal[] {
   const elementId = (entry: Element): string => elementHeader(entry).id;
   switch (check) {
     case Check.References:
@@ -1187,25 +1192,19 @@ function checkFindings(program: Program, check: Check): AdmissionRefusal[] {
         ...program.processes.map((entry) => [entry.definition.key, entry.definition.tenant] as const)],
       ([key]) => key, ([, tenant]) => definitionBinding(tenant));
     case Check.EventSubProcesses: return levelRefusals(program, (elements) => processEventSubProcesses(elements));
-    case Check.Flows: {
-      const read = reading(program);
-      return located(program.flows, (entry) => entry.id, (entry) => flow(read, program, entry));
-    }
+    case Check.Flows:
+      return located(program.flows, (entry) => entry.id, (entry) => flow(read(), program, entry));
     case Check.Elements: {
-      const throws = program.elements.filter(reading(program).compensates);
+      const throws = program.elements.filter(read().compensates);
       return located(program.elements, elementId, (entry) => element(program, throws, entry));
     }
     case Check.ProcessStarts: return levelRefusals(program, (elements) => processStart(elements));
-    case Check.LoopInstances: {
-      const read = reading(program);
-      return located(program.elements, elementId, (entry) => loopInstances(read, program, entry));
-    }
-    case Check.FanOut: {
-      const read = reading(program);
-      return located(program.elements, elementId, (entry) => Concurrency.fanOutConflict(read, program, entry));
-    }
+    case Check.LoopInstances:
+      return located(program.elements, elementId, (entry) => loopInstances(read(), program, entry));
+    case Check.FanOut:
+      return located(program.elements, elementId, (entry) => Concurrency.fanOutConflict(read(), program, entry));
     case Check.CompensationOrder: {
-      const refused = Order.unorderedRecords(reading(program), program);
+      const refused = Order.unorderedRecords(read(), program);
       return refused === null ? [] : [{ code: refused[0], element: refused[1], related: refused[2], property: null }];
     }
     case Check.StartConditions: return levelRefusals(program, (elements) => Starts.startConditions(program.options, elements));
@@ -1232,12 +1231,14 @@ export function admitAll(program: Program): AdmissionReport {
   const refusals: AdmissionRefusal[] = [];
   const skipped: Check[] = [];
   const refused = new Set<Check>();
+  let filled: FlowClosure.Reading | null = null;
+  const read = (): FlowClosure.Reading => (filled ??= reading(program));
   for (const check of checkSequence) {
     if (prerequisites(check).some((prerequisite) => refused.has(prerequisite))) {
       skipped.push(check);
       continue;
     }
-    const found = checkFindings(program, check);
+    const found = checkFindings(program, read, check);
     if (found.length > 0) refused.add(check);
     refusals.push(...found);
   }

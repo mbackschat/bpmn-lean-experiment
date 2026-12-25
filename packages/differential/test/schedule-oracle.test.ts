@@ -10,7 +10,7 @@
  * the gate fails F7, the loop-item under-refusal of the uncorrected A5 design; and a fixed seed's generated shapes must
  * hold no admitted race, those that end a compensating Event Sub-Process beside its handlers, those that open a
  * Conditional subscription beside a write of the name it reads, those whose handlers contest one input and those with a standing job included, nor must the joins
- * of one round commit two results when the order they fire in is drawn (DC16).
+ * of one round commit two results when the order they fire in is drawn (DC16). The shapes whose data tell the compensation order must run it so.
  * The hosted job (`schedule-oracle.hosted-test.ts`) rotates seeds and runs the scenario corpus.
  */
 import assert from "node:assert/strict";
@@ -30,6 +30,7 @@ import type { Program } from "@bpmn-lean/kernel";
 import { FailureTag, HaltTag } from "../../kernel/test/lean-paired.ts";
 import { Action, admissionOf, checkedCodes, classify, type Classified } from "./schedule-oracle-gate.ts";
 import { checkModel, commandsFor, declaringAll, everyOrder, outcomeUnder, programOf, RaceTier, unforeseenRecords, type Bounds, type ModelVerdict, type Stimulus, vocabularyOf } from "./schedule-oracle.ts";
+import { chainShapes, undoing } from "./schedule-oracle-chains.ts";
 import { occurrenceBounds, occurrenceShapes } from "./schedule-oracle-occurrences.ts";
 import { recordShapes } from "./schedule-oracle-records.ts";
 import { runShapes } from "./schedule-oracle-runs.ts";
@@ -587,6 +588,22 @@ for (const runSeed of [6, 17]) {
     holdNoAdmittedRace(t, runShapes(runSeed, runCount), runCount / 2, ["flow.concurrentInterference", "flow.concurrentWrite"], fastOccurrenceBounds);
   });
 }
+
+/**
+ * The fast lane's shapes whose data tell the compensation order: a fixed seed, so a failure replays, which draws two models each
+ * version of the order check before 2026-12-25 admitted though two handlers of one Activity began at once.
+ */
+const chainSeed = 31;
+const chainCount = 40;
+
+test(`schedule oracle: ${String(chainCount)} shapes of seed ${String(chainSeed)} begin each admitted model's handlers in the order the data tell`, () => {
+  const ran = chainShapes(chainSeed, chainCount).map(({ json, tag, scripted = [] }) =>
+    ({ tag, admitted: admissionOf(programOf(json)).code === null, ...undoing(json, scripted[0] ?? []) }));
+  assert.deepEqual(ran.filter(({ admitted, wrong }) => admitted && wrong !== null), []);
+  // Neither side is empty: admitted models begin several handlers, and the data show a wrong order where admission refuses one.
+  assert.ok(ran.filter(({ admitted, begun }) => admitted && begun > 1).length >= 5);
+  assert.ok(ran.filter(({ admitted, wrong }) => !admitted && wrong !== null).length >= 2);
+});
 
 /** Of the same shapes, those in which one closure completes two subjects: admission must foresee it (`unforeseenRecords`), which it did not where an input releases a parked join (2026-12-25). */
 test("schedule oracle: admission foresees every two subjects one closure completes, a parked join it releases included", () => {

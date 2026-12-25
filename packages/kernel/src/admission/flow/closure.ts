@@ -91,6 +91,11 @@ export type Reading = Readonly<{
    * completion of a handler asks it of every throw (`handlersBegun`, which leaves out a throw whose handlers are not settled).
    */
   begins: readonly (readonly [ElementId, readonly ElementId[]])[];
+  /**
+   * The parked Inclusive joins a token leaving an element may release, read once per admission check, since every closure
+   * asks it of every element its tokens leave (`level.ts` `unblocks`).
+   */
+  releases: ReadonlyMap<ElementId, readonly ElementId[]>;
 }>;
 
 /**

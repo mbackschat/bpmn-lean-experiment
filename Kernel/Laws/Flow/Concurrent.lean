@@ -263,7 +263,7 @@ inductive MayGo (program : Program) (level : List Element) (element : Element) (
       Goes program gateway.header.id target → MayGo program level element target
 
 /-- A token leaving `element` may release the Inclusive join `join` parked beside it: until it left, it could still go to the
-join (`Kernel.Admission.Flow.Concurrency.unblocks`). -/
+join (`Kernel.Admission.Flow.Level.unblocks`). -/
 structure Unblocks (program : Program) (join element : Element) : Prop where
   seated : join ∈ program.elements
   inclusive : InclusiveJoin join
@@ -581,10 +581,16 @@ def LoopingScope (element : Element) : Prop :=
 def ResumesTogether (program : Program) (element : Element) : Prop :=
   MayHold program element ∨ ∃ visit, Catching (fun subscription => Signalled subscription ∨ Conditional subscription) element visit
 
-/-- `element` may begin and complete again in the closure it completed in, which goes on from what follows that completion
+/-- What the completion of `element` begins in its closure: its own way on, what it makes beside, and what its own writes
+wake (`Kernel.Admission.Flow.Concurrency.begunBy`). -/
+def BegunBy (program : Program) (element : Element) (visit : Visit) : Prop :=
+  OnwardVisit program settling element visit ∨ Beyond program element visit ∨
+    WriteWakes program (runFootprint program element).writes visit
+
+/-- `element` may begin and complete again in the closure it completed in, which goes on from what that completion begins
 (`Kernel.Admission.Flow.Concurrency.following`, `comesAgain`). -/
 def ComesAgain (program : Program) (element : Element) : Prop :=
-  ∃ start, WithReleased program (· = element) (fun visit => OnwardVisit program settling element visit ∨ Beyond program element visit) start ∧
+  ∃ start, WithReleased program (· = element) (BegunBy program element) start ∧
     (∃ chain, Walked program { walk := settling, start } (.enters element) chain) ∧
       ∃ chain, Walked program { walk := settling, start } (.completes element) chain
 

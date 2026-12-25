@@ -222,6 +222,7 @@ theorem faithful (program : Program) : Laws.Admission.Flow.Faithful (reading pro
   begins := by
     unfold reading
     exact (Laws.Admission.Flow.handlersBegun_begins _ program _).symm
+  releases := by simp only [reading]
 
 /-- **KD4 on admitted programs.** The closure walk's answer, when the checker accepts it, holds every visit the law's
 walk reaches from its starts, on every program admission admits: the checker's soundness

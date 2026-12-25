@@ -2,6 +2,7 @@ module
 
 public import Kernel.Admission.Flow.Check
 public import Kernel.Admission.Flow.Closure
+public import Kernel.Admission.Flow.Level
 public import Kernel.Laws.Admission.Flow
 public import Kernel.Laws.Flow.Concurrent
 public import Kernel.Laws.IL.Reads
@@ -85,6 +86,7 @@ structure Faithful (reading : Reading) (program : Program) : Prop where
   writes : ∀ element, reading.writes element = Kernel.writes element
   boundaryWrites : ∀ boundary, reading.fires boundary = catchWrites boundary.subscription
   begins : reading.begins = Kernel.Admission.Flow.handlersBegun reading program
+  releases : reading.releases = Kernel.Admission.Flow.Level.unblocks program
 
 /-- `Reading.begins` lists, for every Compensation throw and Cancel End, every handler the law says it may begin, as it does on
 an admitted program (`Check.lean`'s `begins_handlers`). -/
@@ -3156,6 +3158,10 @@ theorem withdraws_removed {reading : Reading} {program : Program} (ground : Grou
     · refine unhandled seated ?_ escapes
       simp only [ofLaw, Kernel.Admission.Flow.ranElement, stopsAt_eq, stop_false ground.faithful going, Bool.false_eq_true, ite_false]
 
+theorem running_footprint {reading : Reading} {program : Program} (faithful : Faithful reading program) {element : Element} :
+    (running reading program element).footprint = Laws.Flow.runFootprint program element := by
+  simp only [Kernel.Admission.Flow.running, faithful.writes, Laws.Flow.runFootprint]
+
 /-- What a visit's run reads and writes, the admission walk counts (`ranNames`): an element the law's walk stops at and
 admission's runs through reads at least what it reads as it begins. -/
 theorem run_counted {reading : Reading} {program : Program} (faithful : Faithful reading program)
@@ -3163,9 +3169,8 @@ theorem run_counted {reading : Reading} {program : Program} (faithful : Faithful
     (run : Laws.Flow.VisitRun program (lawWalk walk) visit found) :
     NamesWithin found.reads (ranNames reading program walk (ofLaw visit)).reads ∧
       NamesWithin found.writes (ranNames reading program walk (ofLaw visit)).writes := by
-  have runs : ∀ element, (running reading program element).footprint = Laws.Flow.runFootprint program element := by
-    intro element
-    simp only [Kernel.Admission.Flow.running, faithful.writes, Laws.Flow.runFootprint]
+  have runs : ∀ element, (running reading program element).footprint = Laws.Flow.runFootprint program element :=
+    fun _ => running_footprint faithful
   cases visit with
   | fires boundary =>
     have run : found = { writes := { names := catchWrites boundary.subscription } } := run

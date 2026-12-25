@@ -16,7 +16,8 @@ The second half is the concurrency relation of a level's token game (`Kernel.Law
 element (`.inl`) or a Sequence Flow (`.inr`), on which a token waiting at a Parallel join rests, and two are beside each
 other when two tokens of one occurrence of the level may rest on them together. Again an untrusted search finds it
 (`besidePairs`), and it stands only once every rule closes over it (`closedPairs`), so a search cut short answers that all
-are. -/
+are. From it follows which parked Inclusive joins a token leaving an element may release (`unblocks`). `restBeside` narrows
+it by what an Inclusive join waits for, which the law's relation leaves out. -/
 
 public section
 
@@ -175,6 +176,22 @@ def crossJoin (program : Program) (left right : List ElementId) : Option Element
 /-- Two places, an element by `.inl` and a flow by `.inr`. -/
 abbrev Pair := (ElementId ⊕ FlowId) × (ElementId ⊕ FlowId)
 
+/-- Core hashes no sum. -/
+instance : Hashable (ElementId ⊕ FlowId) where
+  hash
+    | .inl id => mixHash 7 (hash id)
+    | .inr flow => mixHash 11 (hash flow)
+
+/-- The pairs a search found, in buckets by hash, since a level has too many to look through one list for each. The kernel
+takes no container from outside it but the state's map (guard 4). -/
+abbrev Pairs := Array (List Pair)
+
+/-- The bucket `pair` is in where `found` holds it. -/
+def bucketOf (found : Pairs) (pair : Pair) : Nat := (hash pair).toNat % found.size
+
+/-- The flows on which a token must rest before an element takes one, while another token rests at a place. -/
+abbrev Awaits := Element → ElementId ⊕ FlowId → List FlowId
+
 /-- Whether `element` begins beside its level's tokens, by no token of it: an Event Sub-Process or a compensation
 handler. -/
 def beginsAside (element : Element) : Bool :=
@@ -209,38 +226,103 @@ def awaited (element : Element) : List FlowId :=
 
 /-- Where the token of the pair's first place may go next while the second's stays: past its element, or into its flow's
 target. -/
-def moved (program : Program) (held : Pair → Bool) : Pair → List Pair
+def moved (program : Program) (awaits : Awaits) (held : Pair → Bool) : Pair → List Pair
   | (.inl id, second) => (around program id).map (.inr ·, second)
   | (.inr flow, second) => (((program.target? flow).bind program.element?).map fun element =>
-      if (awaited element).all fun other => held (.inr other, second) then [(.inl element.header.id, second)] else []).getD []
+      if (awaits element second).all fun other => held (.inr other, second) then [(.inl element.header.id, second)] else []).getD []
 
-/-- Whether `found` lists `pair`. Core's `BEq` of a sum has no lawfulness to prove membership by, so this decides
-equality instead. -/
-def holds (found : List Pair) (pair : Pair) : Bool :=
-  found.any fun other => decide (other = pair)
+/-- Whether `found` holds `pair`. -/
+def holds (found : Pairs) (pair : Pair) : Bool := ((found[bucketOf found pair]?).getD []).any (decide <| · = pair)
 
-/-- The pairs of `level`'s places the rules reach, each in both directions: a search whose fuel bounds its rounds. -/
-def besidePairs (program : Program) (level : List Element) : List Pair :=
-  let rec go : Nat → List Pair → List Pair → List Pair
+/-- The pairs of the places of `levels` the rules reach, each in both directions: a search whose fuel bounds its rounds. -/
+def besidePairs (program : Program) (awaits : Awaits) (levels : List (List Element)) : Pairs :=
+  let rec go : Nat → Pairs → List Pair → Pairs
     | 0, found, _ => found
     | fuel + 1, found, next =>
-      let fresh := ((next.flatMap fun (first, second) => [(first, second), (second, first)]).filter (!holds found ·)).eraseDups
-      if fresh.isEmpty then found
-      else
-        let found := found ++ fresh
-        go fuel found (fresh.flatMap (moved program (holds found)))
+      let (found, fresh) := next.foldl (init := (found, [])) fun known (first, second) =>
+        [(first, second), (second, first)].foldl (init := known) fun (found, fresh) pair =>
+          if holds found pair then (found, fresh) else (found.modify (bucketOf found pair) (pair :: ·), pair :: fresh)
+      if fresh.isEmpty then found else go fuel found (fresh.flatMap (moved program awaits (holds found)))
   let places := program.elements.length + program.flows.length + 1
-  go (places * places) [] (firstPairs program level)
+  go (places * places) (Array.replicate (64 * places) []) (levels.flatMap (firstPairs program))
 
-/-- Whether `found` holds a level's first pairs and, with each pair, its converse and every move of it. -/
-def closedPairs (program : Program) (level : List Element) (found : List Pair) : Bool :=
-  (firstPairs program level).all (holds found) && found.all fun pair =>
-    holds found (pair.2, pair.1) && (moved program (holds found) pair).all (holds found)
+/-- Whether `found` holds the first pairs of `levels` and, with each pair, its converse and every move of it. -/
+def closedPairs (program : Program) (awaits : Awaits) (levels : List (List Element)) (found : Pairs) : Bool :=
+  (levels.all fun level => (firstPairs program level).all (holds found)) && found.toList.flatten.all fun pair =>
+    holds found (pair.2, pair.1) && (moved program awaits (holds found) pair).all (holds found)
+
+/-- The pairs found for `levels`, `none` where the search was cut short. -/
+def besideAmong (program : Program) (awaits : Awaits) (levels : List (List Element)) : Option Pairs :=
+  let found := besidePairs program awaits levels
+  if closedPairs program awaits levels found then some found else none
+
+/-- Whether two tokens may rest at the elements `first` and `second` at once, or both at one: always where `found` is `none`. -/
+def restAt (found : Option Pairs) (first second : ElementId) : Bool :=
+  found.all (holds · (.inl first, .inl second))
+
+/-- Whether a token may be parked before the join `join`, on one of its incoming flows, while another rests at `id`. -/
+def parkedAt (found : Option Pairs) (join : Element) (id : ElementId) : Bool :=
+  found.all fun pairs => join.incoming.any fun flow => holds pairs (.inr flow, .inl id)
 
 /-- Whether an occurrence of `other` may be open beside one of `element`, both of `level`; of `element` itself, whether
 a second one of it may. -/
 def besideIn (program : Program) (level : List Element) (element other : Element) : Bool :=
-  let found := besidePairs program level
-  !closedPairs program level found || holds found (.inl other.header.id, .inl element.header.id)
+  restAt (besideAmong program (fun element _ => awaited element) [level]) other.header.id element.header.id
+
+/-! ## The joins a token releases -/
+
+/-- Whether `element` is an Inclusive join, which parks a token while a position may still reach an empty incoming flow
+(`Kernel.Feature.Flow.join`). -/
+def inclusiveJoin (element : Element) : Bool :=
+  element.gateway?.any fun (_, payload) =>
+    (routing payload).concurrent && (routing payload).conditional.isSome && payload.incoming.length ≥ 2
+
+/-- Whether a token leaving `element` could still go to the join `join` of `level`: on by its own flows, a boundary Event's
+or, where `element` is an arm of an Event-Based Gateway, another arm's. -/
+def mayGo (program : Program) (level : List Element) (element join : Element) : Bool :=
+  let gateways := level.filter fun other => (other.gateway?.any fun (_, payload) => (routing payload).waits) &&
+    (continuing program other).any (·.header.id == element.header.id)
+  reaches program (element.header.id :: ((element.envelope?.map (·.boundaries)).getD []).map (·.id) ++ gateways.map (·.header.id))
+    join.header.id
+
+/-- The levels of `elements`, each once. -/
+def levelsOf (program : Program) (elements : List Element) : List (List Element) :=
+  let first (element : Element) : Option ElementId := (program.siblings element.header).head?.map (·.header.id)
+  let heads := (elements.filterMap first).eraseDups
+  heads.filterMap fun id => (program.element? id).map fun element => program.siblings element.header
+
+/-- Each element beside each Inclusive join of its level a token leaving it may release: a token may be parked before the join
+while one rests at the element (`parked`), and the one that leaves could still go to the join (`mayGo`). -/
+def releasedBeside (program : Program) (parked : Element → ElementId → Bool) : List (ElementId × List ElementId) :=
+  (program.elements.filter inclusiveJoin).flatMap fun join =>
+    let level := program.siblings join.header
+    (level.filter fun element => parked join element.header.id && mayGo program level element join).map
+      fun element => (element.header.id, [join.header.id])
+
+/-- `releasedBeside` by the law's relation (`besideIn`), in which a token parked before an Inclusive join counts as one at it. -/
+def unblocks (program : Program) : List (ElementId × List ElementId) :=
+  let found := besideAmong program (fun element _ => awaited element) <|
+    (program.elements.filter inclusiveJoin).map fun join => program.siblings join.header
+  releasedBeside program fun join => restAt found join.header.id
+
+/-- The incoming flows of the join `join` by which a token at the element `id` may still arrive without passing it. -/
+def arrivals (program : Program) (join : Element) (id : ElementId) : List FlowId :=
+  let later := (spread program [join.header.id] [id]).flatMap (around program)
+  join.incoming.filter later.contains
+
+/-- The pairs two tokens of one occurrence may rest at together, in every level. It is each level's relation less what an
+Inclusive join waits for: the join takes no token while one rests where it may still arrive by an empty flow
+(`Kernel.Feature.Flow.reaches`), so past the join of one split no second token follows. No law rests on it. -/
+def restBeside (program : Program) : Option Pairs :=
+  let known := (program.elements.filter inclusiveJoin).map fun join =>
+    (join.header.id, (program.siblings join.header).map fun element => (element.header.id, arrivals program join element.header.id))
+  let awaits (element : Element) (place : ElementId ⊕ FlowId) : List FlowId :=
+    if !inclusiveJoin element then awaited element
+    else
+      let from_ (id : ElementId) : List FlowId := (((known.lookup element.header.id).getD []).lookup id).getD []
+      match place with
+      | .inl id => from_ id
+      | .inr flow => if element.incoming.contains flow then [flow] else ((program.target? flow).map from_).getD []
+  besideAmong program awaits (levelsOf program program.elements)
 
 end Kernel.Admission.Flow.Level

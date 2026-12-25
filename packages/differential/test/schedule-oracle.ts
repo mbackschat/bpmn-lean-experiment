@@ -208,6 +208,15 @@ export function waitsAfter(json: Json, stimuli: readonly Stimulus[]): readonly W
   return outcome.ok ? (hostViewJson(hostView(program, outcome.value)) as unknown as { openWaits: Wait[] }).openWaits : [];
 }
 
+/** The text the instance's own variable `name` holds after `stimuli`, or `null` where it holds none or the kernel commits none of them. */
+export function textAfter(json: Json, stimuli: readonly Stimulus[], name: string): string | null {
+  const outcome = outcomeUnder(programOf(json), stimuli, () => 0);
+  if (!outcome.ok) return null;
+  const [, own] = encodeState(outcome.value).variables.find(([scope]) => scope === "") ?? [];
+  const value = own?.find(([held]) => held === name)?.[1];
+  return value?.tag === "string" ? value.value : null;
+}
+
 /**
  * Every order of `stimuli`'s closures, up to `cap` runs and until `deadline` (a `performance.now()` time), either bound
  * marking the verdict truncated (see the module comment).

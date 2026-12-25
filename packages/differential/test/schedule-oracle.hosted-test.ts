@@ -2,7 +2,8 @@
  * The schedule oracle's hosted job (`test:schedule-oracle:hosted`): generated shapes from rotating seeds for a bounded
  * wall time, and every admitted `orderInvariant` scenario of the corpus under every order of its own stimuli. The gate
  * (`schedule-oracle-gate.ts`) fails an admitted model whose orders differ in data or in the journal multiset; a refused
- * model no order races in is reported unless an allowlist entry names its class. `SCHEDULE_ORACLE_SECONDS` bounds the
+ * model no order races in is reported unless an allowlist entry names its class. Of the shapes whose data tell the compensation order,
+ * an admitted one also fails where a handler begins out of it. `SCHEDULE_ORACLE_SECONDS` bounds the
  * generated part (default 1,200) and `SCHEDULE_ORACLE_SEED` fixes its first seed, which otherwise rotates with the hosted
  * run (`GITHUB_RUN_ID`) or the clock; the seed is reported first, so a failure replays.
  */
@@ -16,6 +17,7 @@ import { scriptTimeoutMs } from "./pipeline-target-support.ts";
 import { DiscoveredKind, discoverScenarios, scenarioKernelInput } from "./scenario-discovery.ts";
 import { Action, admissionOf, checkedCodes, classify } from "./schedule-oracle-gate.ts";
 import { checkModel, everyOrder, programOf, RaceTier, unforeseenRecords, type Bounds, type Stimulus } from "./schedule-oracle.ts";
+import { chainShapes, undoing } from "./schedule-oracle-chains.ts";
 import { occurrenceBounds, occurrenceShapes } from "./schedule-oracle-occurrences.ts";
 import { recordShapes } from "./schedule-oracle-records.ts";
 import { runShapes } from "./schedule-oracle-runs.ts";
@@ -45,6 +47,8 @@ const occurrencesPerSeed = 20;
 const recordsPerSeed = 20;
 /** Shapes drawn per seed whose records stand in several compensation runs. */
 const runsPerSeed = 20;
+/** Shapes drawn per seed whose data tell the compensation order. */
+const chainsPerSeed = 20;
 /** Orders per corpus scenario; the corpus's largest needed 1,440 (2026-12-09). */
 const corpusCap = 5040;
 
@@ -58,8 +62,9 @@ test("schedule oracle (hosted): generated shapes from rotating seeds hold no adm
   while (performance.now() < deadline) {
     const drawn = [...shapes(seed, perSeed), ...roundShapes(seed, roundsPerSeed), ...undoneShapes(seed, undonePerSeed)];
     const shallow = [...openedShapes(seed, openedPerSeed), ...contestedShapes(seed, contestedPerSeed), ...standingShapes(seed, standingPerSeed)];
+    const told = chainShapes(seed, chainsPerSeed);
     for (const [shape, bounds] of [...drawn.map((shape) => [shape, generatedBounds] as const), ...shallow.map((shape) => [shape, openedBounds] as const),
-      ...[...occurrenceShapes(seed, occurrencesPerSeed), ...recordShapes(seed, recordsPerSeed), ...runShapes(seed, runsPerSeed)].map((shape) => [shape, occurrenceBounds] as const)]) {
+      ...[...occurrenceShapes(seed, occurrencesPerSeed), ...recordShapes(seed, recordsPerSeed), ...runShapes(seed, runsPerSeed), ...told].map((shape) => [shape, occurrenceBounds] as const)]) {
       if (performance.now() >= deadline) break;
       const admission = admissionOf(programOf(shape.json));
       const { code } = admission;
@@ -74,6 +79,10 @@ test("schedule oracle (hosted): generated shapes from rotating seeds hold no adm
       if (action === Action.Fail) failures.push(`seed ${String(seed)}: ${shape.tag}: ${verdict.tier} race on ${verdict.racing ?? ""}`);
       for (const stimuli of shape.scripted ?? []) {
         for (const pair of unforeseenRecords(programOf(shape.json), stimuli).unforeseen) failures.push(`seed ${String(seed)}: ${shape.tag}: one closure completes ${pair} unforeseen`);
+      }
+      if (code === null && told.includes(shape)) {
+        const wrong = (shape.scripted ?? []).map((stimuli) => undoing(shape.json, stimuli).wrong).find((found) => found !== null);
+        if (wrong !== undefined) failures.push(`seed ${String(seed)}: ${shape.tag}: ${wrong}`);
       }
       if (action === Action.Report) t.diagnostic(`report, seed ${String(seed)}: ${code ?? ""} refuses ${shape.tag}, no race in ${String(verdict.orders)} orders`);
       if (action === Action.ListOrder) t.diagnostic(`list order only (#216), seed ${String(seed)}: ${shape.tag} on ${verdict.racing ?? ""}`);
