@@ -221,13 +221,12 @@ theorem soft_lone {batch : List Signal} (soft : ∀ signal ∈ batch, Soft signa
 
 /-! ## What it starts from -/
 
-/-- What a raise is, whatever the state: from an End Event, or an Escalation whose throw does not go on, by no handler. -/
+/-- What a raise is, whatever the state: thrown by an Event, not by an Activity, and by no handler. -/
 structure Throw (ctx : Ctx) (raised : Raised) (origin : Origin) (verdict : Verdict) : Prop where
   uncancelled : raised.isCancel = false
   undecided : origin.decided = none
   bare : origin.offers = []
   hostless : origin.host = none
-  throwless : ¬ Errs raised → origin.thrower = none
   critical : Critical ctx raised
   /-- It is caught at the scope occurrence it stands in, by what interrupts. -/
   based : verdict.base = some origin.scope
@@ -380,6 +379,8 @@ structure Raises' (ctx : Ctx) (v : UnitKey) (raised : Raised) (origin : Origin) 
   untokened : s.queuedTokens[v]? = none
   owned : origin.scope ∈ s.owners.getD h ∅
   seated : h.scope ∈ s.scopeMap
+  /-- An Escalation's throw stands where it was thrown, and so goes with the region. -/
+  thrown : ¬ Errs raised → ∀ id, origin.thrower = some id → id.scope = origin.scope ∧ ∃ o, s.occurrenceMap[id]? = some o
   /-- What waits for the host itself hangs nowhere. -/
   waits : ∀ item : OpenItem, s.openItems[item.id]? = some item → item.id.occurrence = h → item.attachedTo = none
   interior : ∀ y ∈ s.owners.getD h ∅, ∀ entry, s.scopeMap[y]? = some entry → Interior ctx.program entry
@@ -423,7 +424,10 @@ theorem Raises'.told (wired : Wired ctx) (known : Raises' ctx v raised origin ve
     placed := ⟨⟨origin.scope, h.element⟩, .inr ⟨origin.scope, known.owned, rfl⟩, rfl⟩
     hosted := fun host hosted => by rw [known.throw.hostless] at hosted; cases hosted
     framed := fun host hosted => by rw [known.throw.hostless] at hosted; cases hosted
-    thrown := fun calm id thrown => by rw [known.throw.throwless calm] at thrown; cases thrown
+    thrown := fun calm id thrown => by
+      obtain ⟨lies, o, record⟩ := known.thrown calm id thrown
+      have drops := breaking_drops (ctx := ctx) (s := taken v s) (home := (· = ⟨h.scope, h.element⟩)) (acts := (· = h)) (anchor := (· = h.element)) (region := (· ∈ s.owners.getD h ∅)) (element := fun _ => h.element) known.owned (owned_stands formed known.owned) (known.interior _ known.owned)
+      exact .removing drops.1 drops.2 (fun no => no) nofun nofun (.record (atOrBelow_suffix.mpr (lies ▸ List.suffix_refl _)) record)
     drops := fun x ⟨made, decided, based⟩ => by
       cases (known.rises.taken known.throw).symm.trans decided
       cases known.throw.based.symm.trans based
@@ -475,7 +479,7 @@ theorem Raises'.lasts (known : Raises' ctx v raised origin verdict h s) {p : Own
       | named above named => exact .named above named
       | owners hosted => rw [known.throw.hostless] at hosted; cases hosted
       | frame hosted _ => rw [known.throw.hostless] at hosted; cases hosted
-      | thrower calm thrown => rw [known.throw.throwless calm] at thrown; cases thrown
+      | thrower calm thrown => exact .thrower calm thrown
     refine same c (.inl (.inr (.inr (.inl there)))) fun own => ?_
     subst own
     cases read with

@@ -850,7 +850,7 @@ structure Catching (ctx : Ctx) (v : UnitKey) (raised : Raised) (origin : Origin)
   placed : ∃ place, effect.places place ∧ place.scope = origin.scope
   hosted : ∀ host, origin.host = some host → Unhosts (conditionReads ctx) ctx.program s effect host
   framed : ∀ host, origin.host = some host → ∀ x, Owning s host x → Closing (conditionReads ctx) ctx.program s effect host x
-  thrown : ¬ Errs raised → ∀ id, origin.thrower = some id → Known (conditionReads ctx) ctx.program s effect id
+  thrown : ¬ Errs raised → ∀ id, origin.thrower = some id → Read (conditionReads ctx) ctx.program v s effect (.record id)
   drops : ∀ x, Drops ctx raised origin s x → Reaches ctx.program s effect x ∧ Ends (conditionReads ctx) s effect x
 
 theorem unheld_none {program : Program} (formed : WellFormed program s) (runless : s.slots.compensation.runMap = ∅) (x : ScopeOccurrenceId) : s.slots.compensation.holders.getD x ∅ = ∅ := by
@@ -877,7 +877,7 @@ theorem raise_told (at_ : Raising ctx raised origin s s) (issuing : s.issuing = 
       | owners hosted =>
         exact .unhosting (does.hosted _ hosted) .owners
       | frame hosted owns => exact .closing (does.framed _ hosted _ owns) .scope
-      | thrower calm thrown => exact .known (does.thrown calm _ thrown) rfl
+      | thrower calm thrown => exact does.thrown calm _ thrown
     · by_cases idled : c = .idled s.issuing
       · subst idled; rw [issuing]; exact .own .idled
       · exact .removing (does.drops x drops).1 (does.drops x drops).2 keyed idled (unparked written) written.clears
