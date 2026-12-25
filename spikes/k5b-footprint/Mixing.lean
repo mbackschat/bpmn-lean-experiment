@@ -96,7 +96,7 @@ open K5bAccuracy (Wired)
 local instance waitsMixing : K5bAccuracy.Waits := .all
 
 variable {ctx : Ctx} {s t u : State} {v w : UnitKey} {x : ScopeOccurrenceId} {entry : ScopeOccurrence} {o : Occurrence} {header : Header} {payload : ScopePayload} {type_ : String} {writes : List (String × Value)} {flows : List FlowId}
-  {names : ElementId → String → Prop} {q : Own} {e' : Effect} {G : Foot}
+  {names : ElementId → String → Prop} {q : Own} {e' : Effect} {G : Foot} {reads : ScopeOccurrenceId × String → Prop} {uses : Laws.Flow.Use → Prop}
 
 /-- What the completion owes a pair, in the vocabulary of the kinds. -/
 def closerOwn (o : Occurrence) : Own := ⟨o.scope, some o.id, true⟩
@@ -115,22 +115,37 @@ theorem closer_wakes {item : OpenItem} : ¬ Wakened names ctx.program s (closerE
   · exact wakened.reads name named scope
   · exact first.sole
 
+/-- **What a pair of a completion and a kind owes beside `Sep`, where conditions hear the completion.** `E` is the completion's effect. -/
+structure Unwoken (names : ElementId → String → Prop) (program : Program) (s : State) (E e' : Effect) (q : Own) : Prop where
+  /-- The kind goes on with nothing the writes wake. -/
+  resumed : ∀ used, E.uses used → ¬ e'.resumes used.thing
+  /-- What waits for the occurrence it ends hears nothing. -/
+  quiet : ∀ item : OpenItem, s.openItems[item.id]? = some item → q.ends = true → q.acts = some item.id.occurrence → ¬ Spends names program E item ∧ ¬ Wakened names program s E item
+  /-- What hears the writes looks at no scope occurrence that ends with it. -/
+  away : ∀ item, Wakened names program s E item → ∀ x y, q.region s x → Above y x → ¬ (Above item.id.occurrence.scope y ∨ Hosts s item y)
+
+/-- Where nothing hears the writes, nothing is owed. -/
+theorem unwoken_deaf (closes : Closes ctx v x entry o s) (b : Tells names ctx.program w q e' G s) (sep : Sep s (closerOwn o) q) : Unwoken names ctx.program s (closerEffect o writes) e' q where
+  resumed _ used := used.elim
+  away _ wakened := absurd wakened closer_wakes
+  quiet item stood ends acts := by
+    refine ⟨fun spends => ?_, closer_wakes⟩
+    have free := b.waits item stood acts
+    cases spends with
+    | takes _ uses => exact uses
+    | ends _ ends => exact ends
+    | resumes _ resumes _ => exact resumes
+    | hung attached => rw [free] at attached; cases attached
+
 /-- **What the kind leaves by, the writer tells nothing of.** -/
-theorem kind_foreign (closes : Closes ctx v x entry o s) (b : Tells names ctx.program w q e' G s) (sep : Sep s (closerOwn o) q) (called : CalledOnce s) {c : Cell} (extra : Extra q s c) :
-    ¬ Wrote names ctx.program v s (closerEffect o writes) c ∧ ¬ Read names ctx.program v s (closerEffect o writes) c := by
+theorem kind_foreign (closes : Closes ctx v x entry o s) (b : Tells names ctx.program w q e' G s) (sep : Sep s (closerOwn o) q) (called : CalledOnce s) (unwoken : Unwoken names ctx.program s (hearing o writes reads uses) e' q) {c : Cell} (extra : Extra q s c) :
+    ¬ Wrote names ctx.program v s (hearing o writes reads uses) c ∧ ¬ Read names ctx.program v s (hearing o writes reads uses) c := by
   have formed := closes.rest.formed
   have untabled := untabled_of formed (congrArg Prod.fst closes.rest.running) closes.idles.unrun closes.idles.unseeded
-  have stranger : ∀ {id : OccurrenceId} {r : Occurrence}, q.ends = true → q.acts = some id → s.occurrenceMap[id]? = some r → Stranger names ctx.program v s (closerEffect o writes) id r := fun {id r} ends acts record =>
+  have stranger : ∀ {id : OccurrenceId} {r : Occurrence}, q.ends = true → q.acts = some id → s.occurrenceMap[id]? = some r → Stranger names ctx.program v s (hearing o writes reads uses) id r := fun {id r} ends acts record =>
     { formed, untabled, record
       idle := fun no => sep.acts o.id rfl ((show id = o.id from no) ▸ acts)
-      quiet := fun item stood at_ => by
-        have free := b.waits item stood (at_ ▸ acts)
-        refine ⟨fun spends => ?_, closer_wakes⟩
-        cases spends with
-        | takes _ uses => exact uses
-        | ends _ ends => exact ends
-        | resumes _ _ acts' => rw [free] at acts'; exact sep.acts o.id rfl ((show id = o.id from at_ ▸ acts') ▸ acts)
-        | hung attached => rw [free] at attached; cases attached
+      quiet := fun item stood at_ => unwoken.quiet item stood ends (at_ ▸ acts)
       unheld := b.unheld id ends acts
       outside := fun _ reaches => absurd reaches closer_reaches
       away := fun y e found owns place places => by cases places; exact (sep.clear' y (region_of formed acts found owns)).1 }
@@ -147,7 +162,7 @@ theorem kind_foreign (closes : Closes ctx v x entry o s) (b : Tells names ctx.pr
       | binding _ entered => cases at_; exact unentered formed untabled stands ⟨_, _, _, rfl, entered⟩
       | _ => cases at_
     have away : ¬ Above o.scope y := fun around => (sep.clear' x' inside).1 (List.IsSuffix.trans above around)
-    have ending : ∀ {id z}, Ending s (closerEffect o writes) id z → z ≠ y := fun {id z} ending same => by
+    have ending : ∀ {id z}, Ending s (hearing o writes reads uses) id z → z ≠ y := fun {id z} ending same => by
       obtain ⟨e, found, owns⟩ := ending.owned
       exact (sep.clear' x' inside).2 z (region_of formed (congrArg some ending.acts.symm) found owns) (same ▸ above)
     refine ⟨fun wrote => ?_, fun read => ?_⟩
@@ -177,7 +192,10 @@ theorem kind_foreign (closes : Closes ctx v x entry o s) (b : Tells names ctx.pr
       | binding places _ around _ => cases at_; cases places; exact away around
       | solely solely _ => exact solely.sole
       | rewritten _ _ _ writes => cases at_; exact away writes.1
-      | woken wakened _ => exact closer_wakes wakened
+      | woken wakened around =>
+        cases around with
+        | binding _ _ lies _ => cases at_; exact unwoken.away _ wakened _ _ inside above lies
+        | _ => cases at_
       | acted _ at_c => cases at_c <;> cases at_
       | unhosting _ at_c => cases at_c <;> cases at_
       | known _ at_c => cases at_.trans at_c
@@ -202,12 +220,24 @@ theorem kind_foreign (closes : Closes ctx v x entry o s) (b : Tells names ctx.pr
 /-- Its cells, with its own token's, which it never takes. -/
 def openly (v : UnitKey) (o : Occurrence) (x : ScopeOccurrenceId) (writes : List (String × Value)) (s : State) : Foot := ⟨fun c => (spoken v o x writes s).reads c ∨ c = .token v, (spoken v o x writes s).writes⟩
 
+/-- What a completion touches beside its own cells where conditions hear it: its effect tells of it, and it reads for the items its writes wake. -/
+structure Hearkens (names : ElementId → String → Prop) (program : Program) (v : UnitKey) (s : State) (E : Effect) (H : Foot) : Prop where
+  told : Told names program v s E H
+  named : ∀ scope name, H.reads (.binding scope name) → ∃ item, Wakened names program s E item ∧ Around names s item (.binding scope name)
+  seen : ∀ p (key : ItemKey) item, H.reads (.itemsWhere p) → s.openItems[key]? = some item → p item = true → Wakened names program s E item
+
+theorem hearkens_none {E : Effect} : Hearkens names ctx.program v s E ⟨fun _ => False, fun _ => False⟩ := ⟨⟨fun _ no => no.elim, fun _ no => no.elim⟩, fun _ _ no => no.elim, fun _ _ _ no => no.elim⟩
+
+/-- The completion's cells with those, and its own token's. -/
+def aloud (v : UnitKey) (o : Occurrence) (x : ScopeOccurrenceId) (writes : List (String × Value)) (s : State) (H : Foot) : Foot := ⟨fun c => (openly v o x writes s).reads c ∨ H.reads c, fun c => (openly v o x writes s).writes c ∨ H.writes c⟩
+
 /-- What a kind's removal must know of the writer: where it works and which names it reads. -/
-theorem closer_beside (closes : Closes ctx v x entry o s) (b : Tells names ctx.program w q e' G s) (sep : Sep s (closerOwn o) q) (untokened : s.queuedTokens[v]? = none) : Beside names ctx.program v s e' (closerEffect o writes) (openly v o x writes s) where
+theorem closer_beside (closes : Closes ctx v x entry o s) (b : Tells names ctx.program w q e' G s) (sep : Sep s (closerOwn o) q) (untokened : s.queuedTokens[v]? = none) {H : Foot}
+    (hears : Hearkens names ctx.program v s (hearing o writes reads uses) H) : Beside names ctx.program v s e' (hearing o writes reads uses) (aloud v o x writes s H) where
   stands place places := by cases places; exact closes.stands
   seat token found := by rw [untokened] at found; cases found
   named scope name stands reads := by
-    rcases reads with (⟨read, _⟩ | no) | written
+    rcases reads with ((⟨read, _⟩ | no) | heard) | written
     · rcases read with leaving | naming | read
       · cases leaving with
         | brim brim => cases brim with | rim rim => cases rim
@@ -222,9 +252,10 @@ theorem closer_beside (closes : Closes ctx v x entry o s) (b : Tells names ctx.p
           cases landing with
           | chain reads => cases reads with | binding above _ => exact .inl ⟨⟨o.scope, o.element⟩, rfl, .inl above⟩
     · cases no
+    · exact .inr (hears.named scope name heard)
     · exact .inl ⟨⟨o.scope, o.element⟩, rfl, .inl written.1⟩
-  seen p _ _ reads := by
-    rcases reads with ⟨read, _⟩ | no
+  seen p key item reads found hit := by
+    rcases reads with (⟨read, _⟩ | no) | heard
     · rcases read with leaving | naming | read
       · cases leaving with
         | brim brim => cases brim with | rim rim => cases rim
@@ -234,26 +265,31 @@ theorem closer_beside (closes : Closes ctx v x entry o s) (b : Tells names ctx.p
         | named _ at_ => exact (named_unscanned at_).elim
         | landing landing => cases landing with | chain reads => cases reads
     · cases no
+    · exact .inr (hears.seen p key item heard found hit)
   outside place places y _ reaches above _ _ := by cases places; exact (sep.outside b.calm reaches above).elim
   rooted := fun _ reaches => absurd reaches closer_reaches
 
-/-- **A completion that writes and a kind that does not touch no cell the other writes**, from their effects lying apart and `Sep`. -/
-theorem mixed_apart (closes : Closes ctx v x entry o s) (b : Tells names ctx.program w q e' G s) (sep : Sep s (closerOwn o) q) (unrelated : Unrelated v w) (called : CalledOnce s) (free : ∀ y, s.slots.compensation.holders.getD y ∅ = ∅)
-    (unheld : s.slots.heldMap[o.id]? = none) (untokened : s.queuedTokens[v]? = none) (apart : Apart' (closerEffect o writes) e') :
-    (∀ c, (closerCells v o x writes s).writes c → c ≠ .running → ¬ G.reads c ∧ (¬ c.Scan → ¬ G.writes c)) ∧ ∀ c, G.writes c → c ≠ .running → ¬ ((closerCells v o x writes s).reads c ∨ c = .token v) := by
+/-- **A completion that writes and a kind that does not touch no cell the other writes, whoever hears the completion**, from their effects lying apart, `Sep` and
+`Unwoken`. -/
+theorem mixing_apart (closes : Closes ctx v x entry o s) (b : Tells names ctx.program w q e' G s) (sep : Sep s (closerOwn o) q) (unrelated : Unrelated v w) (called : CalledOnce s) (free : ∀ y, s.slots.compensation.holders.getD y ∅ = ∅)
+    (unheld : s.slots.heldMap[o.id]? = none) (untokened : s.queuedTokens[v]? = none) (apart : Apart' (hearing o writes reads uses) e') (unwoken : Unwoken names ctx.program s (hearing o writes reads uses) e' q) {H : Foot}
+    (hears : Hearkens names ctx.program v s (hearing o writes reads uses) H) :
+    (∀ c, ((closerCells v o x writes s).writes c ∨ H.writes c) → c ≠ .running → ¬ G.reads c ∧ (¬ c.Scan → ¬ G.writes c)) ∧
+      ∀ c, G.writes c → c ≠ .running → ¬ (((closerCells v o x writes s).reads c ∨ H.reads c) ∨ c = .token v) := by
   have formed := closes.rest.formed
-  have told := closer_told (names := names) (writes := writes) (reads := fun _ => False) (uses := fun _ => False) closes free
-  have told_ : Told names ctx.program v s (closerEffect o writes) (openly v o x writes s) := ⟨told.writes, fun c read => read.elim (told.reads c) fun same => same ▸ .own .taken⟩
+  have told := closer_told (names := names) (writes := writes) (reads := reads) (uses := uses) closes free
+  have told_ : Told names ctx.program v s (hearing o writes reads uses) (aloud v o x writes s H) :=
+    ⟨fun c written => written.elim (told.writes c) (hears.told.writes c), fun c read => read.elim (·.elim (told.reads c) fun same => same ▸ .own .taken) (hears.told.reads c)⟩
   have inside := closes.regioned
   have mine := fun {c} => (Foreign.departed (names := names) (program := ctx.program) (w := w) (effect := e') (c := c) (id := o.id) (o := o) (x := x) (s := s)
     { formed, untabled := untabled_of formed (congrArg Prod.fst closes.rest.running) b.unrun b.unseeded, record := closes.idles.record, idle := fun no => sep.acts o.id rfl (b.calm.acts _ no),
       quiet := fun item stands same => absurd same (closes.waits _ item stands).1, unheld, outside := fun _ reaches => closes.homed ▸ sep.outside b.calm reaches,
       away := fun y e found owns place places => sep.unplaced b.calm (region_of formed rfl found owns) places, owned := let ⟨e, found, owns, _⟩ := closes.bare.entry; ⟨e, found, owns⟩,
       beyond := fun _ reaches => (sep.unreached b.calm inside reaches).1, called })
-  have theirs := fun {c} => kind_foreign (writes := writes) closes b sep called (c := c)
+  have theirs := fun {c} => kind_foreign (writes := writes) closes b sep called unwoken (c := c)
   have both := fun {c} (one : Departed o.id x o s c) (two : Extra q s c) => extras_apart formed called sep (.departed (own := closerOwn o) rfl rfl inside closes.idles.record one) two
   obtain ⟨one, two⟩ := told_apart formed (congrArg Prod.fst closes.rest.running) unrelated ⟨closes.idles.unrun, closes.idles.unseeded⟩ ⟨b.unrun, b.unseeded⟩ apart told_ b.told
-    (fun _ => closer_beside closes b sep untokened) (fun ⟨_, reaches⟩ => absurd reaches closer_reaches) (fun ⟨_, reaches⟩ => absurd reaches closer_reaches) ⟨fun _ used => used.elim, fun _ used => (b.calm.uses _ used).elim⟩
+    (fun _ => closer_beside closes b sep untokened hears) (fun ⟨_, reaches⟩ => absurd reaches closer_reaches) (fun ⟨_, reaches⟩ => absurd reaches closer_reaches) ⟨fun used uses => unwoken.resumed used uses, fun _ used => (b.calm.uses _ used).elim⟩
     (fun id ⟨a, c⟩ => sep.acts o.id rfl ((show id = o.id from a) ▸ b.calm.acts _ c)) (fun y _ => ⟨fun sole => sole.elim, fun sole => (b.calm.sole y sole).elim⟩)
     (fun id y vacates place places => by
       obtain ⟨e, found, owns⟩ := vacates.ending.owned
@@ -265,27 +301,33 @@ theorem mixed_apart (closes : Closes ctx v x entry o s) (b : Tells names ctx.pro
   refine ⟨fun c written own => ?_, fun c written own read => ?_⟩
   · by_cases extra : Departed o.id x o s c
     · exact ⟨fun read => (b.reads c read).elim (both extra) (mine extra).2, fun _ written' => (b.writes c written').elim (both extra) (mine extra).1⟩
-    · have := one c ⟨written, extra⟩ own
+    · have spoke : (aloud v o x writes s H).writes c := written.imp (⟨·, extra⟩) id
+      have := one c spoke own
       by_cases extra' : Extra q s c
-      · exact absurd (told.writes c ⟨written, extra⟩) (theirs extra').1
+      · exact absurd (told_.writes c spoke) (theirs extra').1
       · exact ⟨fun read => this.1 ⟨read, extra'⟩, fun keyed written' => this.2 keyed ⟨written', extra'⟩⟩
-  · by_cases extra' : Extra q s c
-    · rcases read with read | same
-      · by_cases extra : Departed o.id x o s c
-        · exact both extra extra'
-        · exact (theirs extra').2 (told.reads c ⟨read, extra⟩)
-      · exact (theirs extra').2 (told_.reads c (.inr same))
-    · rcases read with read | same
-      · by_cases extra : Departed o.id x o s c
-        · exact (mine extra).1 ((b.writes c written).resolve_left extra')
-        · exact two c ⟨written, extra'⟩ own (.inl ⟨read, extra⟩)
-      · exact two c ⟨written, extra'⟩ own (.inr same)
+  · by_cases extra : Departed o.id x o s c
+    · exact (b.writes c written).elim (both extra) (mine extra).1
+    · have spoke : (aloud v o x writes s H).reads c := by
+        rcases read with (read | heard) | same
+        · exact .inl (.inl ⟨read, extra⟩)
+        · exact .inr heard
+        · exact .inl (.inr same)
+      by_cases extra' : Extra q s c
+      · exact (theirs extra').2 (told_.reads c spoke)
+      · exact two c ⟨written, extra'⟩ own spoke
+
+/-- **A completion that writes and a kind that does not touch no cell the other writes**, from their effects lying apart and `Sep`. -/
+theorem mixed_apart (closes : Closes ctx v x entry o s) (b : Tells names ctx.program w q e' G s) (sep : Sep s (closerOwn o) q) (unrelated : Unrelated v w) (called : CalledOnce s) (free : ∀ y, s.slots.compensation.holders.getD y ∅ = ∅)
+    (unheld : s.slots.heldMap[o.id]? = none) (untokened : s.queuedTokens[v]? = none) (apart : Apart' (closerEffect o writes) e') :
+    (∀ c, (closerCells v o x writes s).writes c → c ≠ .running → ¬ G.reads c ∧ (¬ c.Scan → ¬ G.writes c)) ∧ ∀ c, G.writes c → c ≠ .running → ¬ ((closerCells v o x writes s).reads c ∨ c = .token v) := by
+  obtain ⟨one, two⟩ := mixing_apart closes b sep unrelated called free unheld untokened apart (unwoken_deaf closes b sep) hearkens_none
+  exact ⟨fun c written => one c (.inl written), fun c written own read => two c written own (read.imp .inl id)⟩
 
 /-! ## Each still waits after the other -/
 
-/-- What is new after the completion is its tokens, where the Sub-Process stands. -/
-theorem closer_adds (wired : Wired ctx) (model : Model ctx o header payload type_ writes flows) (closes : Closes ctx v x entry o s) (ran : tally ctx v x entry s = .ok t) : Adds (closerOwn o) s t := by
-  have left := closer_left wired model closes ran
+/-- What is new after a completion is its tokens, where the Sub-Process stands. -/
+theorem Left.adds (left : Left o s t) : Adds (closerOwn o) s t := by
   obtain ⟨r, less, scopes, records, items, slots, queue⟩ := left.less
   exact {
     compact := left.compact, quiet := left.quiet, running := left.running, bound := fun _ => left.bound
@@ -293,7 +335,7 @@ theorem closer_adds (wired : Wired ctx) (model : Model ctx o header payload type
       cases found : t.slots.compensation.runMap[key]? with
       | none => simp
       | some run => have := less.runs key run (slots ▸ found); rw [none_] at this; simp at this
-    items := fun key item found => .inl ⟨item, less.items _ _ (items ▸ found), rfl⟩
+    items := fun key item found => .inl ((items key item found).elim fun kind there => ⟨_, less.items _ _ there, rfl⟩)
     records := fun id r found => .inl ⟨r, less.records _ _ (records ▸ found)⟩
     scopes := fun y e found => .inl (less.scopes _ _ (scopes ▸ found))
     steady := fun y e found => .inl (less.scopes _ _ (scopes ▸ found))
@@ -303,17 +345,14 @@ theorem closer_adds (wired : Wired ctx) (model : Model ctx o header payload type
     retained := fun issue r found => .inl ⟨r, less.retained _ _ (slots ▸ found), rfl⟩
     bodies := fun id run found => .inl (less.bodies id run (slots ▸ found)) }
 
-/-- **The kind still starts as it did after the completion.** -/
-theorem kind_survives (wired : Wired ctx) (asked : K5bDue.Asked ctx.program) (whole : Whole ctx s) (model : Model ctx o header payload type_ writes flows) (c : Pends ctx v x entry o s) (untokened : s.queuedTokens[v]? = none) {k : Kind} (a : k.Known ctx w s)
-    (sep : Sep s (closerOwn o) k.own) (unrelated : Unrelated v w) (apart : Apart' (closerEffect o writes) (k.effect ctx s)) (ran : tally ctx v x entry s = .ok t) : k.Known ctx w t ∧ k.Holds ctx w s t := by
+theorem closer_adds (wired : Wired ctx) (model : Model ctx o header payload type_ writes flows) (closes : Closes ctx v x entry o s) (ran : tally ctx v x entry s = .ok t) : Adds (closerOwn o) s t := (closer_left wired model closes ran).adds
+
+/-- **The kind still starts as it did** after any end of the completion that adds what `Adds` says and leaves what the kind reads. -/
+theorem kind_outlasts (wired : Wired ctx) (whole : Whole ctx s) (c : Pends ctx v x entry o s) {k : Kind} (a : k.Known ctx w s) (sep : Sep s (closerOwn o) k.own) (adds : Adds (closerOwn o) s t) (formed' : WellFormed ctx.program t)
+    (same : ∀ {c}, (k.wide ctx w s).reads c → c ≠ .running → c.Agree s t) : k.Known ctx w t ∧ k.Holds ctx w s t := by
   have rest := a.site.rest
   have formed := rest.formed
-  have adds := closer_adds wired model c.closes ran
-  have formed' := (closer_whole wired asked whole c untokened (adds.bound whole.bound) ran).mixed.placed.1
   have tells := a.tells wired
-  have cells := (mixed_apart c.closes tells sep unrelated whole.called (free_of asked whole) c.unheld untokened apart).1
-  obtain ⟨_, _, kept⟩ := (closer_held wired model c.closes).located s ⟨c.closes, rfl⟩ (fun c _ => .refl c s) t () (lift_ok.mpr ran)
-  have same : ∀ {c}, (k.wide ctx w s).reads c → c ≠ .running → c.Agree s t := fun reads own => ((kept _).2 fun written => (cells _ written own).1 reads).1
   have rest' : Rested ctx.program t := ⟨formed', adds.compact, adds.quiet, adds.running⟩
   have unlies : ∀ {y z}, k.own.region s y → Above z y → ¬ Lies (closerOwn o) s z := fun inside above lies => (sep.clear' _ inside).1 (lies _ (region_stands formed inside).1 above)
   have site : ∀ {next : Signal}, k.next = .signal next → (k.foot ctx w s).reads (.signal w) → (k.foot ctx w s).reads (.transition w) → K5bSignalled.Site ctx w next t := fun {next} work one two => by
@@ -349,15 +388,22 @@ theorem kind_survives (wired : Wired ctx) (asked : K5bDue.Asked ctx.program) (wh
   | nest => exact Kind.nest_survives bound a spared
   | dial => exact Kind.dial_survives bound a spared
 
-/-- **The completion still starts as it did after the kind.** -/
-theorem closer_survives (wired : Wired ctx) (asked : K5bDue.Asked ctx.program) (whole : Whole ctx s) (c : Pends ctx v x entry o s) (untokened : s.queuedTokens[v]? = none) {k : Kind} (a : k.Known ctx w s)
-    (sep : Sep s (closerOwn o) k.own) (unrelated : Unrelated v w) (apart : Apart' (closerEffect o writes) (k.effect ctx s)) (ran : k.next.run ctx w s = .ok t) : Pends ctx v x entry o t ∧ t.queuedTokens[v]? = none := by
+/-- **The kind still starts as it did after the completion.** -/
+theorem kind_survives (wired : Wired ctx) (asked : K5bDue.Asked ctx.program) (whole : Whole ctx s) (model : Model ctx o header payload type_ writes flows) (c : Pends ctx v x entry o s) (untokened : s.queuedTokens[v]? = none) {k : Kind} (a : k.Known ctx w s)
+    (sep : Sep s (closerOwn o) k.own) (unrelated : Unrelated v w) (apart : Apart' (closerEffect o writes) (k.effect ctx s)) (ran : tally ctx v x entry s = .ok t) : k.Known ctx w t ∧ k.Holds ctx w s t := by
+  have adds := closer_adds wired model c.closes ran
+  have cells := (mixed_apart c.closes (a.tells wired) sep unrelated whole.called (free_of asked whole) c.unheld untokened apart).1
+  obtain ⟨_, _, kept⟩ := (closer_held wired model c.closes).located s ⟨c.closes, rfl⟩ (fun c _ => .refl c s) t () (lift_ok.mpr ran)
+  exact kind_outlasts wired whole c a sep adds (closer_whole wired asked whole c untokened (adds.bound whole.bound) ran).mixed.placed.1 fun reads own => ((kept _).2 fun written => (cells _ written own).1 reads).1
+
+/-- **The completion still starts as it did after the kind**, which writes nothing it reads. -/
+theorem closer_outstays (wired : Wired ctx) (asked : K5bDue.Asked ctx.program) (whole : Whole ctx s) (c : Pends ctx v x entry o s) (untokened : s.queuedTokens[v]? = none) {k : Kind} (a : k.Known ctx w s)
+    (sep : Sep s (closerOwn o) k.own) (cells : ∀ c, (k.foot ctx w s).writes c → c ≠ .running → ¬ ((closerCells v o x writes s).reads c ∨ c = .token v)) (ran : k.next.run ctx w s = .ok t) : Pends ctx v x entry o t ∧ t.queuedTokens[v]? = none := by
   have closes := c.closes
   have formed := closes.rest.formed
   have adds := a.adds wired ran
   have rest := a.rested wired asked whole ran
   have formed' := rest.formed
-  have cells := (mixed_apart closes (a.tells wired) sep unrelated whole.called (free_of asked whole) c.unheld untokened apart).2
   have same : ∀ {c}, (closerCells v o x writes s).reads c → c ≠ .running → c.Agree s t := fun reads own => a.still wired ran fun written => cells _ written own (.inl reads)
   have inside := closes.regioned
   have lies : ∀ {z}, atOrBelow x z = true → ¬ Lies k.own s z := fun above lies => (sep.clear x inside).1 (lies x (region_stands formed inside).1 (atOrBelow_suffix.mp above))
@@ -419,6 +465,11 @@ theorem closer_survives (wired : Wired ctx) (asked : K5bDue.Asked ctx.program) (
       rcases adds.held _ _ there with ⟨_, old⟩ | ⟨_, new⟩
       · rw [c.unheld] at old; cases old
       · exact (mine new).elim
+
+/-- **The completion still starts as it did after the kind.** -/
+theorem closer_survives (wired : Wired ctx) (asked : K5bDue.Asked ctx.program) (whole : Whole ctx s) (c : Pends ctx v x entry o s) (untokened : s.queuedTokens[v]? = none) {k : Kind} (a : k.Known ctx w s)
+    (sep : Sep s (closerOwn o) k.own) (unrelated : Unrelated v w) (apart : Apart' (closerEffect o writes) (k.effect ctx s)) (ran : k.next.run ctx w s = .ok t) : Pends ctx v x entry o t ∧ t.queuedTokens[v]? = none := by
+  exact closer_outstays (writes := writes) wired asked whole c untokened a sep (mixed_apart c.closes (a.tells wired) sep unrelated whole.called (free_of asked whole) c.unheld untokened apart).2 ran
 
 /-! ## The exchange, in both orders -/
 
