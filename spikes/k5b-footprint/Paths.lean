@@ -81,6 +81,18 @@ local instance waitsPaths : K5bAccuracy.Waits := .all
 
 variable {ctx : Ctx} {R : ElementId → Prop} {s t : State} {v : UnitKey}
 
+/-- A Sub-Process's own start starts no instance. -/
+theorem inner_start (flat : Flat ctx R s) {scope : ScopeOccurrenceId} {entry : ScopeOccurrence} (stands : s.scopeMap[scope]? = some entry) (rootless : scope ≠ State.root) {u : State} (alike : u.scopeMap = s.scopeMap) : startsInstance u scope = false := by
+  have named := flat.rest.formed.distinct.scopesKeyed _ _ stands
+  have uncalled := (flat.rooms _ _ stands rootless).2.1
+  unfold startsInstance State.scopeOf?
+  rw [alike, show s.scopeMap[scope]? = some entry from stands]
+  simp only [Option.filter, Option.any]
+  split
+  · split at *
+    all_goals simp_all
+  · rfl
+
 theorem step_begin (wired : Wired ctx) (asked : K5bDue.Asked ctx.program) (modelled : Modelled ctx R) (flat : Flat ctx R s) {scope : ScopeOccurrenceId} {e : ElementId} {element : Element} {type_ : String} {leave : Leave} {flows : List FlowId}
     (queued : s.queuedSignals[v]? = some (.begin (K5bBegun.asks e scope))) (through : K5bThroughs.Through ctx e type_ leave flows)
     (passing : Passing ctx R e element (Feature.Flow.queued ctx false flows)) (sends : ∀ u, startsInstance u scope = false → K5bThroughs.Sends ctx leave (K5bBegun.made v e scope) u) (ran : K5bSignalled.act ctx v (.begin (K5bBegun.asks e scope)) s = .ok t) {g : Lineage ctx.program} (lined : Lined ctx.program R s g) :
@@ -93,16 +105,7 @@ theorem step_begin (wired : Wired ctx) (asked : K5bDue.Asked ctx.program) (model
     | none => rfl
     | some _ => obtain ⟨p, i, one⟩ := shaped; obtain ⟨q, j, two⟩ := flat.tokens _ _ found; exact (unlike (two.symm.trans one)).elim
   obtain ⟨rootless, entry, stands⟩ := flat.stands _ _ queued
-  have inner : ∀ u : State, u.scopeMap = s.scopeMap → startsInstance u scope = false := fun u alike => by
-    have named := flat.rest.formed.distinct.scopesKeyed _ _ stands
-    have uncalled := (flat.rooms _ _ stands rootless).2.1
-    unfold startsInstance State.scopeOf?
-    rw [alike, show s.scopeMap[scope]? = some entry from stands]
-    simp only [Option.filter, Option.any]
-    split
-    · split at *
-      all_goals simp_all
-    · rfl
+  have inner := fun (u : State) (alike : u.scopeMap = s.scopeMap) => inner_start flat stands rootless alike
   have passed := K5bThroughs.signal_passes wired through unseeded (by obtain ⟨p, i, rfl⟩ := shaped; exact signalUnit_unoffered) ⟨⟨flat.rest, queued, unran⟩, Std.ExtTreeMap.mem_iff_isSome_getElem?.mpr (by rw [stands]; rfl), flat.whole.bound, flat.runless⟩ flat.unlooped untokened (fun u alike => sends u (inner u alike)) ran
   have whole := flat.whole
   have whole' : Whole ctx t := by

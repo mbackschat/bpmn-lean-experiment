@@ -120,12 +120,9 @@ theorem put_erase {m : TreeMap OccurrenceId Occurrence compare} {id : Occurrence
   · rename_i same; rw [← Std.LawfulEqCmp.eq_of_compare same, absent]
   · rfl
 
-/-- **Reached by a token.** -/
-theorem token_passes (wired : Wired ctx) (through : Through ctx e type_ leave flows) {flow : FlowId} {scope : ScopeOccurrenceId} {source : Option FlowSource} (target : ctx.program.target? flow = some e)
-    (unmarked : (ctx.program.element? e).any (·.jobBefore) = false) (unseeded : v ≠ .ofRoot .seed) (unoffered : ∀ s' : State, s'.issuing = v → offerFiring ctx s' = false) (start : ArriveStart ctx v flow scope source s)
-    (unlooped : s.slots.multiInstanceMap = ∅) (unsignalled : s.queuedSignals[v]? = none)
-    (sends : ∀ u, Sends ctx leave (begunTask v flow e scope) u) (ran : tokenUnit Registry.hooks ctx v (.flow flow scope source) s = .ok t) :
-    Passed v ((queued ctx false flows).map (Token.flow · scope (leaveSource (begunTask v flow e scope)))) s t := by
+/-- What an occurrence a token began is, before its completion. -/
+theorem token_fresh {e : ElementId} {type_ : String} (unseeded : v ≠ .ofRoot .seed) (unoffered : ∀ s' : State, s'.issuing = v → offerFiring ctx s' = false) {flow : FlowId} {scope : ScopeOccurrenceId} {source : Option FlowSource} (start : ArriveStart ctx v flow scope source s)
+    (unlooped : s.slots.multiInstanceMap = ∅) : Fresh ctx v (begunTask v flow e scope) (openedTask v flow e scope type_ s).1 := by
   have formed := start.site.rest.formed
   have run := start.site.rest.running
   simp only [runningOf, Prod.mk.injEq] at run
@@ -142,19 +139,37 @@ theorem token_passes (wired : Wired ctx) (through : Through ctx e type_ leave fl
     have keyed := formed.distinct.occurrencesKeyed _ _ found
     rw [← keyed, same] at found
     exact absurd (found.symm.trans gone) (by simp)
-  have fresh : Fresh ctx v (begunTask v flow e scope) (openedTask v flow e scope type_ s).1 := by
-    refine ⟨found, rfl, rfl, rfl, ⟨s, formed, items, attached, fun item inside => ?_⟩, ?_, by rw [slots, unlooped]; simp, signals.trans run.2.2.2.1, batch.trans run.2.2.1, issuing, unoffered⟩
-    · obtain ⟨one, among, same, _⟩ := formed.owned.itemOccurrences item inside
-      exact ⟨fun is_ => none_ among (same.trans is_), fun hangs => by
-        obtain ⟨host, among, same, _⟩ := formed.owned.attachments item inside _ hangs
-        exact none_ among same⟩
-    · rw [owners]; exact set_empty _ unowned
+  refine ⟨found, rfl, rfl, rfl, ⟨s, formed, items, attached, fun item inside => ?_⟩, ?_, by rw [slots, unlooped]; simp, signals.trans run.2.2.2.1, batch.trans run.2.2.1, issuing, unoffered⟩
+  · obtain ⟨one, among, same, _⟩ := formed.owned.itemOccurrences item inside
+    exact ⟨fun is_ => none_ among (same.trans is_), fun hangs => by
+      obtain ⟨host, among, same, _⟩ := formed.owned.attachments item inside _ hangs
+      exact none_ among same⟩
+  · rw [owners]; exact set_empty _ unowned
+
+/-- **Reached by a token.** -/
+theorem token_passes (wired : Wired ctx) (through : Through ctx e type_ leave flows) {flow : FlowId} {scope : ScopeOccurrenceId} {source : Option FlowSource} (target : ctx.program.target? flow = some e)
+    (unmarked : (ctx.program.element? e).any (·.jobBefore) = false) (unseeded : v ≠ .ofRoot .seed) (unoffered : ∀ s' : State, s'.issuing = v → offerFiring ctx s' = false) (start : ArriveStart ctx v flow scope source s)
+    (unlooped : s.slots.multiInstanceMap = ∅) (unsignalled : s.queuedSignals[v]? = none)
+    (sends : ∀ u, Sends ctx leave (begunTask v flow e scope) u) (ran : tokenUnit Registry.hooks ctx v (.flow flow scope source) s = .ok t) :
+    Passed v ((queued ctx false flows).map (Token.flow · scope (leaveSource (begunTask v flow e scope)))) s t := by
+  have run := start.site.rest.running
+  simp only [runningOf, Prod.mk.injEq] at run
+  have gone := start.absent (task := e) unseeded
+  obtain ⟨scopes, variables, _, owners, items, attached, signals, intents, _, _, issuing, slots, found⟩ := openedTask_kept (u := v) (f := flow) (d := e) (σ := scope) (type_ := type_) s
+  obtain ⟨records, tokens, batch, _⟩ := K5bArrived.opened_shape (flow := flow) (type_ := type_) gone
+  have fresh := token_fresh (e := e) (type_ := type_) unseeded unoffered start unlooped
   rw [token_through wired through target unmarked unseeded start.site fresh (sends _)] at ran
   cases ran
   obtain ⟨a, b, c, d, f, g, h, i, r, j, k, l⟩ := closing_left (ctx := ctx) (v := v) (o := begunTask v flow e scope) (flows := flows) (.arrive flow) (some e) scope fresh.signals fresh.tokens (openedTask_compact start.site.rest.compact v flow e scope type_) (intents.trans run.2.2.2.2.1)
   have marks : (openedTask v flow e scope type_ s).1.interrupted = s.interrupted ∧ (openedTask v flow e scope type_ s).1.queuedSignals = s.queuedSignals ∧ (openedTask v flow e scope type_ s).1.transitions = s.transitions := by simp [openedTask, beginOccurrence_eq, takeToken_eq]
   refine ⟨a.trans scopes, ?_, c.trans items, d.trans slots, f.trans marks.1, g.trans variables, h.trans (by rw [tokens]), i.trans (marks.2.1.trans (K5bSiblings.erased_none unsignalled).symm), fun w other => (r w other).trans (by rw [marks.2.2]), j, k, l⟩
   rw [b, records]; exact put_erase gone
+
+/-- **The unit succeeds.** -/
+theorem token_runs (wired : Wired ctx) (through : Through ctx e type_ leave flows) {flow : FlowId} {scope : ScopeOccurrenceId} {source : Option FlowSource} (target : ctx.program.target? flow = some e)
+    (unmarked : (ctx.program.element? e).any (·.jobBefore) = false) (unseeded : v ≠ .ofRoot .seed) (unoffered : ∀ s' : State, s'.issuing = v → offerFiring ctx s' = false) (start : ArriveStart ctx v flow scope source s)
+    (unlooped : s.slots.multiInstanceMap = ∅) (sends : ∀ u, Sends ctx leave (begunTask v flow e scope) u) : ∃ t, tokenUnit Registry.hooks ctx v (.flow flow scope source) s = .ok t :=
+  ⟨_, token_through wired through target unmarked unseeded start.site (token_fresh unseeded unoffered start unlooped) (sends _)⟩
 
 /-- **Reached by a queued begin.** -/
 theorem signal_passes (wired : Wired ctx) (through : Through ctx e type_ leave flows) {scope : ScopeOccurrenceId} (unseeded : v ≠ .ofRoot .seed) (unoffered : ∀ s' : State, s'.issuing = v → offerFiring ctx s' = false) (start : BeginStart ctx v e scope s)
@@ -195,5 +210,43 @@ theorem signal_passes (wired : Wired ctx) (through : Through ctx e type_ leave f
   obtain ⟨a, b, c, d, f, g, h, i, r, j, k, l⟩ := closing_left (ctx := ctx) (v := v) (o := made v e scope) (flows := flows) (.signal (signalName (.begin (asks e scope)))) none State.root fresh.signals fresh.tokens small (intents.trans run.2.2.2.2.1)
   refine ⟨a.trans scopes, ?_, c.trans items, d.trans slots, f.trans marks, g.trans variables, h.trans (by rw [tokens, K5bSiblings.erased_none untokened]), i.trans queue, fun w other => (r w other).trans (by rw [past]), j, k, l⟩
   rw [b, records]; exact put_erase gone
+
+/-- What an occurrence a queued begin began is, before its completion. -/
+theorem signal_fresh {e : ElementId} {type_ : String} (unseeded : v ≠ .ofRoot .seed) (unoffered : ∀ s' : State, s'.issuing = v → offerFiring ctx s' = false) {scope : ScopeOccurrenceId} (start : BeginStart ctx v e scope s)
+    (unlooped : s.slots.multiInstanceMap = ∅) : Fresh ctx v (made v e scope) (begun e scope type_ (taken v s)) ∧ (begun e scope type_ (taken v s)).scopeMap = s.scopeMap := by
+  have formed := start.site.rest.formed
+  have run := start.site.rest.running
+  simp only [runningOf, Prod.mk.injEq] at run
+  have gone : s.occurrenceMap[(made v e scope).id]? = none := K5bBegun.Opened.absent (t := taken v s) unseeded ⟨s, start, rfl⟩
+  have shape := K5bBegun.begun_shape (type_ := type_) (task := e) (scope := scope) (t := taken v s) (v := v) rfl rfl gone
+  have none_ : ∀ {o : Occurrence}, o ∈ occurrenceList s.occurrenceMap → o.id ≠ (made v e scope).id := fun {o} inside same => by
+    obtain ⟨k, found⟩ := mem_occurrenceList.mp inside
+    have keyed := formed.distinct.occurrencesKeyed _ _ found
+    rw [← keyed, same] at found
+    exact absurd (found.symm.trans gone) (by simp)
+  have unowned : ∀ x, x ∉ s.owners.getD (made v e scope).id ∅ := fun x inside => by
+    have owner := (formed.owners.members _ _).mp inside
+    unfold ownerIn at owner
+    obtain ⟨entry, found, named⟩ := Option.bind_eq_some_iff.mp owner
+    exact absurd named (Kernel.Proofs.Concurrency.ownerless formed gone entry (mem_scopeList.mpr ⟨_, found⟩))
+  have facts : (begun e scope type_ (taken v s)).occurrenceMap = s.occurrenceMap.insert (made v e scope).id (made v e scope) ∧ (begun e scope type_ (taken v s)).openItems = s.openItems ∧ (begun e scope type_ (taken v s)).attached = s.attached ∧
+      (begun e scope type_ (taken v s)).owners = s.owners ∧ (begun e scope type_ (taken v s)).slots = s.slots ∧ (begun e scope type_ (taken v s)).batchSignals = s.batchSignals ∧ (begun e scope type_ (taken v s)).batchTokens = s.batchTokens ∧
+      (begun e scope type_ (taken v s)).issuing = v ∧ (begun e scope type_ (taken v s)).scopeMap = s.scopeMap ∧ (begun e scope type_ (taken v s)).interrupted = s.interrupted ∧ (begun e scope type_ (taken v s)).variables = s.variables ∧
+      (begun e scope type_ (taken v s)).queuedTokens = s.queuedTokens ∧ (begun e scope type_ (taken v s)).queuedSignals = s.queuedSignals.erase v ∧ (begun e scope type_ (taken v s)).batchIntents = s.batchIntents ∧ (begun e scope type_ (taken v s)).transitions = s.transitions := by
+    rw [shape]; exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+  obtain ⟨records, items, attached, owners, slots, signals, batch, issuing, scopes, marks, variables, tokens, queue, intents, past⟩ := facts
+  refine ⟨?_, scopes⟩
+  refine ⟨by rw [records]; simp, rfl, rfl, rfl, ⟨s, formed, items, attached, fun item inside => ?_⟩, ?_, by rw [slots, unlooped]; simp, signals.trans run.2.2.2.1, batch.trans run.2.2.1, issuing, unoffered⟩
+  · obtain ⟨one, among, same, _⟩ := formed.owned.itemOccurrences item inside
+    exact ⟨fun is_ => none_ among (same.trans is_), fun hangs => by
+      obtain ⟨host, among, same, _⟩ := formed.owned.attachments item inside _ hangs
+      exact none_ among same⟩
+  · rw [owners]; exact set_empty _ unowned
+
+/-- **The unit succeeds.** -/
+theorem signal_runs (wired : Wired ctx) (through : Through ctx e type_ leave flows) {scope : ScopeOccurrenceId} (unseeded : v ≠ .ofRoot .seed) (unoffered : ∀ s' : State, s'.issuing = v → offerFiring ctx s' = false) (start : BeginStart ctx v e scope s)
+    (unlooped : s.slots.multiInstanceMap = ∅) (sends : ∀ u, u.scopeMap = s.scopeMap → Sends ctx leave (made v e scope) u) : ∃ t, act ctx v (.begin (asks e scope)) s = .ok t :=
+  have fresh := signal_fresh (type_ := type_) unseeded unoffered start unlooped
+  ⟨_, signal_through wired through unseeded start fresh.1 (sends _ fresh.2)⟩
 
 end K5bThroughs
