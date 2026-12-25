@@ -105,7 +105,9 @@ theorem forked_lined (wired : Wired ctx) (forked : Forked ctx s) (wakes : Wakes 
       obtain ⟨_, _, _, _, same⟩ := Laws.IL.boundary?_declared declared; rw [same]; exact declared
     | idle => exact live.elim
     | parked => exact live.elim
-  refine ⟨g, ⟨fun x live => ?_, fun x y live live' apart => ?_⟩, fun x l held a inside p q => ?_, fun k id found => ?_, fun k o flows writes rule found => ?_⟩
+  refine ⟨g, ⟨fun k id found => ?_, fun k o flows writes rule found => ?_⟩, ⟨fun x live => ?_, fun x y live live' apart => ?_⟩, fun x l held a inside p q => ?_⟩
+  · obtain ⟨_, _, no, _⟩ := fires found; cases no
+  · obtain ⟨_, _, no, _⟩ := fires found; cases no
   · obtain ⟨k, visit, rfl, woken, _⟩ := wokenAt live
     exact ⟨_, k, visit, rfl, woken, rfl⟩
   · obtain ⟨k, visit, rfl, woken, meets⟩ := wokenAt live
@@ -118,8 +120,6 @@ theorem forked_lined (wired : Wired ctx) (forked : Forked ctx s) (wakes : Wakes 
              coverLeft := ⟨_, rfl, meets _ (.start rfl)⟩, coverRight := ⟨_, rfl, meets' _ (.start rfl)⟩ }⟩
   · obtain ⟨_, _, _, _, rfl⟩ := held
     cases List.mem_singleton.mp inside; exact fun no => no
-  · obtain ⟨_, _, no, _⟩ := fires found; cases no
-  · obtain ⟨_, _, no, _⟩ := fires found; cases no
 
 /-! ## The separation the accounts give -/
 

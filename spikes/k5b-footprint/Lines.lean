@@ -155,12 +155,19 @@ def Followed (program : Program) (s : State) : Prop := ∀ (k : UnitKey) (id : O
 def Drawn (program : Program) (s : State) : Prop := ∀ (k : UnitKey) o flows writes rule, s.queuedSignals[k]? = some (.complete o (.flows flows) writes rule) →
   ∃ owner boundary, program.boundary? o.element = some (owner, boundary) ∧ boundary.outgoing = flows
 
-/-- **The lineage of the case**: any two units that may run part at a fan-out's branches, none of them ordered. -/
-structure Lined (program : Program) (s : State) (g : Lineage program) : Prop where
-  holds : Holds program (Live s) (Covers program s) g
-  free : Free g
+/-- What the queue says of its stretches. -/
+structure Strung (program : Program) (s : State) : Prop where
   followed : Followed program s
   drawn : Drawn program s
+
+/-- **The lineage of the case**: any two units that may run part at a fan-out's branches, none of them ordered. -/
+structure Lined (program : Program) (s : State) (g : Lineage program) : Prop extends Strung program s where
+  holds : Holds program (Live s) (Covers program s) g
+  free : Free g
+
+/-- What a step carries: the stretches, and any lineage there is. -/
+def Passed (program : Program) (s t : State) : Prop :=
+  Strung program t ∧ ∀ {g : Lineage program}, Holds program (Live s) (Covers program s) g → Free g → ∃ g', Holds program (Live t) (Covers program t) g' ∧ Free g'
 
 /-! ## One step -/
 
@@ -242,12 +249,12 @@ theorem inserted {m : TreeMap UnitKey Signal compare} {k : UnitKey} {sig new : S
     exact ⟨fun found => .inr ⟨other, found⟩, fun either => either.elim (fun ⟨same, _⟩ => (other same).elim) (·.2)⟩
 
 /-- **A removal frees its stretch's completion**: a cancellation, whether its host owned a scope occurrence or not. -/
-theorem Lined.cancels {g : Lineage ctx.program} (lined : Lined ctx.program s g) {id : OccurrenceId} (queued : s.queuedSignals[v]? = some (.cancel id)) (live : Live s (.signal v))
-    (signals : t.queuedSignals = s.queuedSignals.erase v) (tokens : ∀ (k : UnitKey) token, t.queuedTokens[k]? = some token → s.queuedTokens[k]? = some token) : ∃ g', Lined ctx.program t g' := by
-  obtain ⟨p, rfl, o, flows, writes, rule, after, _⟩ := lined.followed _ _ queued
+theorem Strung.cancels (strung : Strung ctx.program s) {id : OccurrenceId} (queued : s.queuedSignals[v]? = some (.cancel id)) (live : Live s (.signal v))
+    (signals : t.queuedSignals = s.queuedSignals.erase v) (tokens : ∀ (k : UnitKey) token, t.queuedTokens[k]? = some token → s.queuedTokens[k]? = some token) : Passed ctx.program s t := by
+  obtain ⟨p, rfl, o, flows, writes, rule, after, _⟩ := strung.followed _ _ queued
   have at_ : ∀ {k : UnitKey} {sig}, t.queuedSignals[k]? = some sig ↔ s.queuedSignals[k]? = some sig ∧ k ≠ p.signalUnit 0 := by rw [signals]; exact erased
   have sides : p.signalUnit 1 ≠ p.signalUnit 0 := fun same => absurd (UnitKey.signalUnit_inj.mp same).2 (by decide)
-  obtain ⟨g', holds, free⟩ := carried (t := t) (born := (· = .signal (p.signalUnit 1))) (ext := fun _ => []) lined.holds lined.free live (fun ⟨⟨_, still⟩, _⟩ => (at_.mp still).2 rfl)
+  have carry : ∀ {g : Lineage ctx.program}, Holds ctx.program (Live s) (Covers ctx.program s) g → Free g → ∃ g', Holds ctx.program (Live t) (Covers ctx.program t) g' ∧ Free g' := fun holds free => carried (t := t) (born := (· = .signal (p.signalUnit 1))) (ext := fun _ => []) holds free live (fun ⟨⟨_, still⟩, _⟩ => (at_.mp still).2 rfl)
     (fun k sig found _ _ => (at_.mp found).1) (fun k sig found other => at_.mpr ⟨found, fun same => other (by rw [same])⟩) (fun k token found _ => tokens k token found)
     (fun q _ same _ => by rw [(UnitKey.signalUnit_inj.mp (Item.signal.inj same)).1])
     (fun y _ is_ unit reached => by
@@ -260,14 +267,14 @@ theorem Lined.cancels {g : Lineage ctx.program} (lined : Lined ctx.program s g) 
       | cancel keyed _ there named => rw [← (UnitKey.signalUnit_inj.mp keyed).1, after] at there; cases there; exact .pass after' named
       | pass found _ => rw [queued] at found; cases found)
     (fun _ _ no => nomatch no) (fun y z _ _ one two other => (other (one.trans two.symm)).elim)
-  refine ⟨g', holds, free, fun k id' found => ?_, fun k o flows writes rule found => lined.drawn k _ _ _ _ (at_.mp found).1⟩
+  refine ⟨⟨fun k id' found => ?_, fun k o flows writes rule found => strung.drawn k _ _ _ _ (at_.mp found).1⟩, carry⟩
   obtain ⟨found, other⟩ := at_.mp found
-  obtain ⟨q, rfl, o', flows', writes', rule', then_, bears⟩ := lined.followed _ _ found
+  obtain ⟨q, rfl, o', flows', writes', rule', then_, bears⟩ := strung.followed _ _ found
   exact ⟨q, rfl, o', flows', writes', rule', at_.mpr ⟨then_, fun same => absurd (UnitKey.signalUnit_inj.mp same).2 (by decide)⟩, bears⟩
 
 /-- **A firing begets its stretch.** -/
-theorem Lined.fires (wired : Wired ctx) (mixed : Mixed ctx s) {g : Lineage ctx.program} (lined : Lined ctx.program s g) {item : OpenItem} {fired : Fired} {host : OccurrenceId} {k : Kind} {o b : Occurrence} {flows : List FlowId} {type_ : String}
-    (known : (Kind.fire item fired host).Known ctx v s) (heir : Heir ctx item host k o b flows type_ s) (live : Live s (.signal v)) (ran : (Kind.fire item fired host).next.run ctx v s = .ok t) : ∃ g', Lined ctx.program t g' := by
+theorem Strung.fires (wired : Wired ctx) (mixed : Mixed ctx s) (strung : Strung ctx.program s) {item : OpenItem} {fired : Fired} {host : OccurrenceId} {k : Kind} {o b : Occurrence} {flows : List FlowId} {type_ : String}
+    (known : (Kind.fire item fired host).Known ctx v s) (heir : Heir ctx item host k o b flows type_ s) (live : Live s (.signal v)) (ran : (Kind.fire item fired host).next.run ctx v s = .ok t) : Passed ctx.program s t := by
   have queued : s.queuedSignals[v]? = some (.fire item.id fired) := known.site.queued
   have formed := mixed.placed.1
   have place : b.id.element = item.element := by
@@ -290,7 +297,7 @@ theorem Lined.fires (wired : Wired ctx) (mixed : Mixed ctx s) {g : Lineage ctx.p
   have stays : ∀ (k : UnitKey) sig, s.queuedSignals[k]? = some sig → k ≠ v → t.queuedSignals[k]? = some sig := fun k sig found other =>
     at_.mpr (.inr ⟨fun same => (by rw [same, fresh] at found; cases found), .inr ⟨fun same => (by rw [same, fresh] at found; cases found), found, other⟩⟩)
   have own := fun i => K5bStands.signalUnit_ne v i
-  obtain ⟨g', holds, free⟩ := carried (t := t) (born := (· = .signal (v.signalUnit 0))) (ext := fun _ => []) lined.holds lined.free live
+  have carry : ∀ {g : Lineage ctx.program}, Holds ctx.program (Live s) (Covers ctx.program s) g → Free g → ∃ g', Holds ctx.program (Live t) (Covers ctx.program t) g' ∧ Free g' := fun holds free => carried (t := t) (born := (· = .signal (v.signalUnit 0))) (ext := fun _ => []) holds free live
     (fun ⟨⟨_, still⟩, _⟩ => by
       rcases at_.mp still with ⟨same, _⟩ | ⟨_, ⟨same, _⟩ | ⟨_, _, no⟩⟩
       · exact own 1 same.symm
@@ -313,11 +320,11 @@ theorem Lined.fires (wired : Wired ctx) (mixed : Mixed ctx s) {g : Lineage ctx.p
       | cancel _ found _ _ => rw [queued] at found; cases found
       | pass found _ => rw [queued] at found; cases found)
     (fun _ _ no => nomatch no) (fun y z _ _ one two other => (other (one.trans two.symm)).elim)
-  refine ⟨g', holds, free, fun k id' found => ?_, fun k o' flows' writes rule found => ?_⟩
+  refine ⟨⟨fun k id' found => ?_, fun k o' flows' writes rule found => ?_⟩, carry⟩
   · rcases at_.mp found with ⟨_, no⟩ | ⟨_, ⟨rfl, same⟩ | ⟨_, was, other⟩⟩
     · cases no
     · cases same; exact ⟨v, rfl, _, _, _, _, two, bears⟩
-    · obtain ⟨q, rfl, o', flows', writes', rule', then_, bears⟩ := lined.followed _ _ was
+    · obtain ⟨q, rfl, o', flows', writes', rule', then_, bears⟩ := strung.followed _ _ was
       refine ⟨q, rfl, o', flows', writes', rule', stays _ _ then_ fun same => ?_, bears⟩
       rw [same, queued] at then_; cases then_
   · rcases at_.mp found with ⟨_, same⟩ | ⟨_, ⟨_, no⟩ | ⟨_, was, _⟩⟩
@@ -325,7 +332,7 @@ theorem Lined.fires (wired : Wired ctx) (mixed : Mixed ctx s) {g : Lineage ctx.p
       obtain ⟨owner, boundary, declared, leads⟩ := heir.leads
       exact ⟨owner, boundary, place ▸ declared, leads⟩
     · cases no
-    · exact lined.drawn k _ _ _ _ was
+    · exact strung.drawn k _ _ _ _ was
 
 /-- A boundary's split as a fan-out, by what a birth asks of it. -/
 theorem boundary_fan (listed : Listed ctx) {source : ElementId} (alien : ctx.program.element? source = none) {owner : Element} {boundary : Boundary} (declared : ctx.program.boundary? source = some (owner, boundary)) :
@@ -336,14 +343,14 @@ theorem boundary_fan (listed : Listed ctx) {source : ElementId} (alien : ctx.pro
     fun flow _ => ⟨_, rfl, fun target lands => .start ⟨target, lands, rfl⟩⟩⟩
 
 /-- **A completion begets its boundary's branches**, which part at the boundary's split. -/
-theorem Lined.passes (wired : Wired ctx) (whole : Whole ctx s) (listed : Listed ctx) (ordered : ctx.program.options.branchSchedule = .orderInvariant) {g : Lineage ctx.program} (lined : Lined ctx.program s g) {o : Occurrence} {flows : List FlowId} {type_ : String}
-    (known : (Kind.pass o flows type_).Known ctx v s) (live : Live s (.signal v)) (ran : (Kind.pass o flows type_).next.run ctx v s = .ok t) : ∃ g', Lined ctx.program t g' := by
+theorem Strung.passes (wired : Wired ctx) (whole : Whole ctx s) (listed : Listed ctx) (ordered : ctx.program.options.branchSchedule = .orderInvariant) (strung : Strung ctx.program s) {o : Occurrence} {flows : List FlowId} {type_ : String}
+    (known : (Kind.pass o flows type_).Known ctx v s) (live : Live s (.signal v)) (ran : (Kind.pass o flows type_).next.run ctx v s = .ok t) : Passed ctx.program s t := by
   have queued : s.queuedSignals[v]? = some (K5bPasses.passes o flows) := known.start.site.queued
   have same : Feature.Flow.queued ctx false flows = flows := by unfold Feature.Flow.queued; rw [ordered]
   have signals := (K5bSolo.pass_shape wired known.unseeded known.passer known.start ran).2.1
   obtain ⟨waits, -, -, stand⟩ := K5bBorn.pass_waits wired whole known ran
   rw [same] at waits stand
-  obtain ⟨owner, boundary, declared, leads⟩ := lined.drawn _ _ _ _ _ queued
+  obtain ⟨owner, boundary, declared, leads⟩ := strung.drawn _ _ _ _ _ queued
   have keyed : o.id.element = o.element := whole.mixed.placed.1.owned.occurrenceElements _ (mem_occurrenceList.mpr ⟨_, known.start.record⟩)
   rw [keyed] at declared
   have at_ : ∀ {k : UnitKey} {sig}, t.queuedSignals[k]? = some sig ↔ s.queuedSignals[k]? = some sig ∧ k ≠ v := by rw [signals]; exact erased
@@ -356,7 +363,7 @@ theorem Lined.passes (wired : Wired ctx) (whole : Whole ctx s) (listed : Listed 
     rcases waits _ _ there with ⟨j, flow, at_j, keyed, rfl⟩ | ⟨_, no⟩
     · cases (UnitKey.tokenUnit_inj.mp keyed).2; exact ⟨i, flow, is_, at_j, there⟩
     · exact (no i rfl).elim
-  obtain ⟨g', holds, free⟩ := carried (t := t) (born := fun y => ∃ i, i < flows.length ∧ y = .token (v.tokenUnit i)) (ext := K5bBorn.branchOf fan v t) lined.holds lined.free live (fun ⟨⟨_, still⟩, _⟩ => (at_.mp still).2 rfl)
+  have carry : ∀ {g : Lineage ctx.program}, Holds ctx.program (Live s) (Covers ctx.program s) g → Free g → ∃ g', Holds ctx.program (Live t) (Covers ctx.program t) g' ∧ Free g' := fun holds free => carried (t := t) (born := fun y => ∃ i, i < flows.length ∧ y = .token (v.tokenUnit i)) (ext := K5bBorn.branchOf fan v t) holds free live (fun ⟨⟨_, still⟩, _⟩ => (at_.mp still).2 rfl)
     (fun k sig found _ _ => (at_.mp found).1) (fun k sig found other => at_.mpr ⟨found, fun same => other (by rw [same])⟩)
     (fun k token found old => by
       rcases waits _ _ found with ⟨i, flow, at_i, rfl, _⟩ | ⟨was, _⟩
@@ -386,14 +393,14 @@ theorem Lined.passes (wired : Wired ctx) (whole : Whole ctx s) (listed : Listed 
       · simp only [K5bBorn.branchOf, there']; exact congrArg (lu ++ ·) (dite_eq_left (tagged at_j))
       · obtain ⟨unit, same, reached⟩ := arms flow (.flow flow'); exact ⟨unit, same, flow, _, _, there, reached⟩
       · obtain ⟨unit, same, reached⟩ := arms flow' (.flow flow); exact ⟨unit, same, flow', _, _, there', reached⟩)
-  refine ⟨g', holds, free, fun k id found => ?_, fun k _ _ _ _ found => lined.drawn k _ _ _ _ (at_.mp found).1⟩
+  refine ⟨⟨fun k id found => ?_, fun k _ _ _ _ found => strung.drawn k _ _ _ _ (at_.mp found).1⟩, carry⟩
   obtain ⟨found, other⟩ := at_.mp found
-  obtain ⟨q, rfl, o', flows', writes', rule', then_, bears⟩ := lined.followed _ _ found
+  obtain ⟨q, rfl, o', flows', writes', rule', then_, bears⟩ := strung.followed _ _ found
   exact ⟨q, rfl, o', flows', writes', rule', at_.mpr ⟨then_, fun same => live.2 ⟨q, id, same.symm, found⟩⟩, bears⟩
 
 /-- An arrival begets nothing. -/
-theorem Lined.enters (wired : Wired ctx) {g : Lineage ctx.program} (lined : Lined ctx.program s g) {flow : FlowId} {scope : ScopeOccurrenceId} {source : Option FlowSource} {task : ElementId} {header : Header} {payload : ActivityPayload} {work : UserWork} {type_ : String}
-    (known : (Kind.enter flow scope source task header payload work type_).Known ctx v s) (ran : (Kind.enter flow scope source task header payload work type_).next.run ctx v s = .ok t) : ∃ g', Lined ctx.program t g' := by
+theorem Strung.enters (wired : Wired ctx) (strung : Strung ctx.program s) {flow : FlowId} {scope : ScopeOccurrenceId} {source : Option FlowSource} {task : ElementId} {header : Header} {payload : ActivityPayload} {work : UserWork} {type_ : String}
+    (known : (Kind.enter flow scope source task header payload work type_).Known ctx v s) (ran : (Kind.enter flow scope source task header payload work type_).next.run ctx v s = .ok t) : Passed ctx.program s t := by
   have signals := enter_signals wired known ran
   have tokens := (K5bArrived.arrive_leaves wired known.plain known.typed known.target known.unmarked known.unseeded known.start ran).2.2.2.1
   have at_ : ∀ {k : UnitKey} {token}, t.queuedTokens[k]? = some token → s.queuedTokens[k]? = some token ∧ k ≠ v := fun {k token} found => by
@@ -401,18 +408,24 @@ theorem Lined.enters (wired : Wired ctx) {g : Lineage ctx.program} (lined : Line
     split at found
     · cases found
     · rename_i other; exact ⟨found, fun same => other (by rw [same]; exact Std.ReflCmp.compare_self)⟩
-  obtain ⟨g', holds, free⟩ := carried (t := t) (x := .token v) (born := fun _ => False) (ext := fun _ => []) lined.holds lined.free ⟨_, known.start.site.queued⟩ (fun ⟨_, still⟩ => (at_ still).2 rfl)
+  have carry : ∀ {g : Lineage ctx.program}, Holds ctx.program (Live s) (Covers ctx.program s) g → Free g → ∃ g', Holds ctx.program (Live t) (Covers ctx.program t) g' ∧ Free g' := fun holds free => carried (t := t) (x := .token v) (born := fun _ => False) (ext := fun _ => []) holds free ⟨_, known.start.site.queued⟩ (fun ⟨_, still⟩ => (at_ still).2 rfl)
     (fun k sig found _ _ => signals ▸ found) (fun k sig found _ => signals ▸ found) (fun k token found _ => (at_ found).1) (fun _ _ same => nomatch same) (fun _ _ no => no.elim) (fun _ _ no => nomatch no) (fun _ _ _ _ no => no.elim)
-  exact ⟨g', holds, free, fun k id found => signals ▸ lined.followed k id (signals ▸ found), fun k _ _ _ _ found => lined.drawn k _ _ _ _ (signals ▸ found)⟩
+  exact ⟨⟨fun k id found => signals ▸ strung.followed k id (signals ▸ found), fun k _ _ _ _ found => strung.drawn k _ _ _ _ (signals ▸ found)⟩, carry⟩
 
-/-- **Whatever is due keeps the lineage of the case.** `live`: a due unit waits behind no cancellation of its own stretch. -/
-theorem Lined.next (wired : Wired ctx) (asked : Asked ctx.program) (listed : Listed ctx) (inv : Inv ctx jobs s) {g : Lineage ctx.program} (lined : Lined ctx.program s g) {c : Job} (inside : c ∈ jobs) (known : c.2.Known ctx c.1 s) (live : Live s (itemOf c))
-    (ran : c.2.next.run ctx c.1 s = .ok t) : ∃ g', Lined ctx.program t g' := by
+/-- **Whatever is due keeps the stretches and the lineage of the case.** `live`: a due unit waits behind no cancellation of its own stretch. -/
+theorem Strung.next (wired : Wired ctx) (asked : Asked ctx.program) (listed : Listed ctx) (inv : Inv ctx jobs s) (strung : Strung ctx.program s) {c : Job} (inside : c ∈ jobs) (known : c.2.Known ctx c.1 s) (live : Live s (itemOf c))
+    (ran : c.2.next.run ctx c.1 s = .ok t) : Passed ctx.program s t := by
   cases inv.shaped c inside with
-  | fire heir => exact lined.fires wired inv.whole.mixed known heir live ran
-  | cancel => exact lined.cancels (id := _) known.site.queued live (cancel_signals wired known ran) (K5bCancels.removal_shrinks wired known.unseeded known.ending (Kind.CancelKnown.site known) ran).1
-  | bare => exact lined.cancels (id := _) known.site.queued live (bare_signals wired known ran) fun k token found => (K5bBared.bare_leaves wired known.unseeded known.baring (Kind.BareKnown.site known) ran).2.2.1 ▸ found
-  | pass => exact lined.passes wired inv.whole listed asked.ordered known live ran
-  | enter => exact lined.enters wired known ran
+  | fire heir => exact strung.fires wired inv.whole.mixed known heir live ran
+  | cancel => exact strung.cancels (id := _) known.site.queued live (cancel_signals wired known ran) (K5bCancels.removal_shrinks wired known.unseeded known.ending (Kind.CancelKnown.site known) ran).1
+  | bare => exact strung.cancels (id := _) known.site.queued live (bare_signals wired known ran) fun k token found => (K5bBared.bare_leaves wired known.unseeded known.baring (Kind.BareKnown.site known) ran).2.2.1 ▸ found
+  | pass => exact strung.passes wired inv.whole listed asked.ordered known live ran
+  | enter => exact strung.enters wired known ran
+
+theorem Lined.next (wired : Wired ctx) (asked : Asked ctx.program) (listed : Listed ctx) (inv : Inv ctx jobs s) {g : Lineage ctx.program} (lined : Lined ctx.program s g) {c : Job} (inside : c ∈ jobs) (known : c.2.Known ctx c.1 s) (live : Live s (itemOf c))
+    (ran : c.2.next.run ctx c.1 s = .ok t) : ∃ g', Lined ctx.program t g' :=
+  have ⟨strung, carry⟩ := lined.toStrung.next wired asked listed inv inside known live ran
+  have ⟨g', holds, free⟩ := carry lined.holds lined.free
+  ⟨g', strung, holds, free⟩
 
 end K5bLines
