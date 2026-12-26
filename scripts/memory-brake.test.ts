@@ -40,7 +40,7 @@ async function withFakeLake(
 }
 
 function runWrapper(fakeBin: string, brakeMib: string, extra: Readonly<Record<string, string>> = {}) {
-  const { LEAN_FULL_GATE: _gate, LEAN_MEMORY_BRAKE_MIB: _brake, LEAN_MEMORY_PEAK_FILE: _peak, ...ambient } = process.env;
+  const { LEAN_MEMORY_BRAKE_MIB: _brake, LEAN_MEMORY_PEAK_FILE: _peak, ...ambient } = process.env;
   return spawnSync(lakeWrapperPath, ["build", "Kernel.Fake"], {
     encoding: "utf8",
     timeout: 60_000,

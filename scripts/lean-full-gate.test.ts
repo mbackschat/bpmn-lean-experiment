@@ -8,6 +8,7 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
 const lakeWrapperPath = fileURLToPath(new URL("./lake.sh", import.meta.url));
+const pnpmWrapperPath = fileURLToPath(new URL("./pnpm.sh", import.meta.url));
 
 /**
  * A scratch `PATH` whose `id` names a lock no real build holds and whose `lake` echoes its arguments. The wrapper's lock
@@ -19,75 +20,59 @@ async function fakeToolchain() {
   const lockPath = `/tmp/bpmn-lean-experiment-${lockOwner}.lake-build.lock`;
   await writeFile(path.join(fakeBin, "id"), `#!/bin/sh\nprintf '%s\\n' '${lockOwner}'\n`, { mode: 0o755 });
   await writeFile(path.join(fakeBin, "lake"), "#!/bin/sh\nprintf '%s\\n' \"$*\"\n", { mode: 0o755 });
-  const { LEAN_FULL_GATE: _ambientGate, ...ambient } = process.env;
-  return { fakeBin, lockPath, undeclared: { ...ambient, PATH: `${fakeBin}:${process.env.PATH ?? ""}` } };
+  const { GITHUB_ACTIONS: _hosted, ...ambient } = process.env;
+  return { fakeBin, lockPath, local: { ...ambient, PATH: `${fakeBin}:${process.env.PATH ?? ""}` } };
 }
 
 /**
- * A full-library build must be a declared gate, never a reflex.
- *
- * Lake rebuilds every module downstream of an edit, so a full build during development of a widely
- * imported owner costs up to the cold library time per run, while a narrow build compiles only the
- * named targets' import closure. Full builds started as consumer discovery or as "is it still red"
- * probes recurred (Finding 75 of the retired process assessment ledger), which a self-assessment
- * question alone did not stop. Classification is fail-closed: only the `Kernel` library, one of its modules or a
- * declared `lean_exe` is narrow, so a package, facet or default-target spelling cannot slip past as focused,
- * and more than 16 narrow targets are a wide build, so enumerating a reverse closure cannot either.
- * The pass-through stays silent because retained memory receipts hash the build output.
+ * The owner's computer must stay usable at any time (2026-12-26), so a full Lean build runs only on GitHub's hosted
+ * runners. Classification is fail-closed: up to three named modules are targeted, and every other spelling is full. The
+ * owner's option is the only way round it, and it needs a terminal, which no agent has. The pass-through stays silent because retained memory receipts hash the build
+ * output.
  */
-test("the Lean wrapper requires a declared gate for every full-library build", async () => {
-  const { fakeBin, lockPath, undeclared } = await fakeToolchain();
-  const run = (args: ReadonlyArray<string>, gate?: string) =>
-    spawnSync(lakeWrapperPath, args, {
-      encoding: "utf8",
-      timeout: 10_000,
-      env: gate === undefined ? undeclared : { ...undeclared, LEAN_FULL_GATE: gate },
-    });
+test("the Lean wrapper refuses every full build off GitHub's runners without the owner's option", async () => {
+  const { fakeBin, lockPath, local } = await fakeToolchain();
+  const run = (args: ReadonlyArray<string>) => spawnSync(lakeWrapperPath, args, { encoding: "utf8", timeout: 10_000, env: local });
+  const full = [
+    ["build"], ["build", "-v"], ["test"], ["exe", "kernelRun"], ["build", "Kernel"], ["build", "kernelRun"],
+    ["build", "Kernel.Step", "kernelRun"], ["build", "@bpmn-lean-experiment"], ["build", "Kernel:olean"],
+    ["build", "Kernel.Step", ":default"], ["build", "Kernel.A", "Kernel.B", "Kernel.C", "Kernel.D"],
+  ];
   try {
-    for (const args of [
-      ["build"],
-      ["build", "-v"],
-      ["test"],
-      ["build", "@bpmn-lean-experiment"],
-      ["build", "+Kernel"],
-      ["build", "Kernel:olean"],
-      ["build", "Kernel.Step", ":default"],
-    ]) {
+    for (const args of full) {
       const refused = run(args);
       assert.equal(refused.status, 64, `${args.join(" ")}: ${refused.stdout}${refused.stderr}`);
       assert.equal(refused.stdout, "", `${args.join(" ")} reached Lake`);
-      assert.match(refused.stderr, /LEAN_BUILD_REFUSED .*LEAN_FULL_GATE/u);
+      assert.match(refused.stderr, /LEAN_BUILD_REFUSED .*GitHub CI/u);
+      const hidden = run(["--full-build", ...args]);
+      assert.equal(hidden.status, 64, `--full-build ${args.join(" ")} passed without a terminal`);
+      assert.equal(hidden.stdout, "", `--full-build ${args.join(" ")} reached Lake`);
     }
-    for (const gate of ["", "two words", "-leading"]) {
-      const malformed = run(["build"], gate);
-      assert.equal(malformed.status, 64, `label ${JSON.stringify(gate)} was accepted`);
-      assert.equal(malformed.stdout, "");
-    }
-    for (const [args, gate] of [
-      [["build"], "effect-data-shared-batch"],
-      [["test"], "verify-lean-library"],
-      [["build", "Kernel.Step", "+Kernel.State:olean"], undefined],
-      [["build", "Kernel", "kernelRun"], undefined],
-      [["--version"], undefined],
-    ] as const) {
-      const allowed = run(args, gate);
+    for (const args of [["build", "Kernel.Step"], ["build", "Kernel.Step", "+Kernel.State:olean"], ["--version"]]) {
+      const allowed = run(args);
       assert.equal(allowed.status, 0, `${args.join(" ")}: ${allowed.stderr}`);
       assert.equal(allowed.stdout, `${args.join(" ")}\n`);
       assert.equal(allowed.stderr, "", "a permitted invocation must add no output");
     }
-    const submodules = (count: number) =>
-      ["build", ...Array.from({ length: count }, (_, index) => `Kernel.Module${index}`)];
-    const enumerated = run(submodules(17));
-    assert.equal(enumerated.status, 64, `17 narrow targets: ${enumerated.stdout}${enumerated.stderr}`);
-    assert.equal(enumerated.stdout, "", "an enumerated wide build reached Lake");
-    assert.match(enumerated.stderr, /LEAN_BUILD_REFUSED .*16 .*LEAN_FULL_GATE/u);
-    for (const [args, gate] of [[submodules(16), undefined], [submodules(17), "effect-data-shared-batch"]] as const) {
-      const allowed = run(args, gate);
-      assert.equal(allowed.status, 0, `${args.length - 1} targets: ${allowed.stderr}`);
-      assert.equal(allowed.stderr, "", "a permitted invocation must add no output");
-    }
   } finally {
     await rm(lockPath, { recursive: true, force: true });
+    await rm(fakeBin, { recursive: true, force: true });
+  }
+});
+
+/** Whole suites and product builds follow the same rule in the pnpm wrapper, which refuses before it looks for pnpm. */
+test("the pnpm wrapper refuses whole suites and product builds off GitHub's runners", async () => {
+  const { fakeBin, local } = await fakeToolchain();
+  try {
+    for (const args of [
+      ["run", "test:kernel"], ["test:differential:built"], ["--filter", "@bpmn-lean/engine-api", "test"], ["-r", "build"],
+      ["run", "build:release-product2"], ["run", "replace:cib-evidence"], ["--full-build", "run", "test:kernel"],
+    ]) {
+      const refused = spawnSync(pnpmWrapperPath, args, { encoding: "utf8", timeout: 10_000, env: local });
+      assert.equal(refused.status, 64, `${args.join(" ")}: ${refused.stdout}${refused.stderr}`);
+      assert.match(refused.stderr, /PNPM_REFUSED .*(GitHub CI|terminal)/u);
+    }
+  } finally {
     await rm(fakeBin, { recursive: true, force: true });
   }
 });
@@ -99,8 +84,8 @@ test("the Lean wrapper requires a declared gate for every full-library build", a
  * multiply the bounded memory peak.
  */
 test("the Lean wrapper refuses a build with exit 75 while the project lock is held and leaves that lock alone", async () => {
-  const { fakeBin, lockPath, undeclared } = await fakeToolchain();
-  const run = () => spawnSync(lakeWrapperPath, ["build", "Kernel.Step"], { encoding: "utf8", timeout: 10_000, env: undeclared });
+  const { fakeBin, lockPath, local } = await fakeToolchain();
+  const run = () => spawnSync(lakeWrapperPath, ["build", "Kernel.Step"], { encoding: "utf8", timeout: 10_000, env: local });
   try {
     await mkdir(lockPath);
     const refused = run();

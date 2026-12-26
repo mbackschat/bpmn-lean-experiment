@@ -3,6 +3,29 @@
 set -eu
 
 script_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+
+# No whole suite and no build of a whole product runs on a development computer (owner, 2026-12-26: it must stay usable
+# at any time): GitHub's hosted runners run them, and only the owner lifts the refusal, with `--full-build` as the first
+# argument. A single package's build, a type check and a generator stay open; a test is run by its file.
+if [ "${1:-}" = "--full-build" ]; then
+  # Agents have no terminal, so the option hidden in a script of theirs stays refused.
+  if [ ! -t 0 ] || [ -n "${CLAUDECODE:-}" ]; then
+    echo "PNPM_REFUSED --full-build is the owner's, in a terminal of their own" >&2
+    exit 64
+  fi
+  shift
+elif [ "${GITHUB_ACTIONS:-}" != true ] || [ "${RUNNER_ENVIRONMENT:-}" != github-hosted ]; then
+  for word in "$@"; do
+    case "$word" in
+      test | test:* | verify* | build | build:verification-typescript | build:release* | build:showcase* | \
+        build:platform-checkpoint | build:platform-foundation | build:platform-postgresql | replace:* | walkthrough:*)
+        echo "PNPM_REFUSED $word runs only in GitHub CI; run at most five named test files here. Only the owner may add --full-build" >&2
+        exit 64
+        ;;
+    esac
+  done
+fi
+
 eval "$("$script_dir/pinned-toolchain.sh")"
 
 node_major=${required_node_version%%.*}

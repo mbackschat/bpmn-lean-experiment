@@ -33,10 +33,23 @@ eval "$("$script_dir/pinned-toolchain.sh")"
 # host with 16 GB for public repositories (docs.github.com, "GitHub-hosted runners" reference), so it
 # takes the manifest's CI pair; the brake still terminates its tree fail-closed above the CI limit.
 # A self-hosted runner, or a local shell that merely sets GITHUB_ACTIONS, keeps the development pin.
+github_hosted=false
 if [ "${GITHUB_ACTIONS:-}" = true ] && [ "${RUNNER_ENVIRONMENT:-}" = github-hosted ] &&
   [ "$(uname -s)" = Linux ]; then
+  github_hosted=true
   required_lean_build_threads=$required_lean_ci_build_threads
   required_lean_memory_brake_mib=$required_lean_ci_memory_brake_mib
+fi
+
+owner_full_build=false
+if [ "${1:-}" = "--full-build" ]; then
+  # Agents have no terminal, so the option hidden in a script of theirs stays refused.
+  if [ ! -t 0 ] || [ -n "${CLAUDECODE:-}" ]; then
+    echo "LEAN_BUILD_REFUSED --full-build is the owner's, in a terminal of their own" >&2
+    exit 64
+  fi
+  owner_full_build=true
+  shift
 fi
 
 if [ "${1:-}" = "run" ]; then
@@ -48,49 +61,30 @@ if [ "${1:-}" = "run" ]; then
   set -- env lean --run "$@"
 fi
 
-# A full-library build recompiles every module downstream of an edit, so it must name the gate or
-# Lean batch that owns it; full builds started as consumer discovery or "still red?" probes are
-# Finding 75 of the retired process assessment ledger. Classification fails closed: only the whole `Kernel` library
-# (bounded by the kernel's 3-minute clean build), one of its modules, or a declared `lean_exe` is narrow, so package,
-# facet and default-target spellings count as full. A target list longer than 16 needs the same declaration, so an enumerated
-# reverse closure (877 modules, 1434 s, run as consumer discovery on 2026-11-07) cannot pass as
-# focused; the cap refuses lists, it does not measure the rebuild set. It admits the largest maintained
-# invocation (11 targets in scripts/verify.sh) and refuses enumerating a hub's direct importers (106 to
-# 661 per hub), both measured 2026-11-07. It does not stop consecutive builds of 16 or fewer targets,
-# a deep single target, or a build started through the `env` subcommand, which this classification
-# never sees. A permitted
-# invocation prints nothing, because retained Lean memory receipts hash the build output.
-wide_build_targets=16
-full_gate_required=false
-if [ "${1:-}" = "test" ]; then
-  full_gate_required=true
-elif [ "${1:-}" = "build" ]; then
-  declared_executables=$(awk '/^\[\[lean_exe\]\]/ { executable = 1; next } /^\[/ { executable = 0 } executable && /^name = "/ { sub(/^name = "/, ""); sub(/".*/, ""); print }' "$script_dir/../lakefile.toml")
-  narrow_targets=0
-  shift_done=false
-  for target in "$@"; do
-    if [ "$shift_done" = false ]; then
-      shift_done=true
-      continue
-    fi
-    case "$target" in
-      -*) continue ;;
-      Kernel | Kernel.?* | +Kernel.?*) ;;
-      *)
-        if ! printf '%s\n' "$declared_executables" | grep -Fqx -- "$target"; then
-          full_gate_required=true
-        fi
-        ;;
-    esac
-    narrow_targets=$((narrow_targets + 1))
-  done
-  if [ "$narrow_targets" -eq 0 ] || [ "$narrow_targets" -gt "$wide_build_targets" ]; then
-    full_gate_required=true
-  fi
-fi
-if [ "$full_gate_required" = true ] &&
-  ! printf '%s' "${LEAN_FULL_GATE:-}" | grep -Eqx '[A-Za-z0-9][A-Za-z0-9_.:/-]{0,127}'; then
-  echo "LEAN_BUILD_REFUSED a full-library build, or one naming more than $wide_build_targets targets, requires LEAN_FULL_GATE=<gate-or-batch-id>; during development build only the changed modules and their direct importers" >&2
+# No full Lean build runs on a development computer (owner, 2026-12-26: it must stay usable at any time): GitHub's
+# hosted runners build the library, and only the owner lifts the refusal, with `--full-build` as the first argument.
+# Classification fails closed: only up to three named modules of `Kernel` are targeted; the whole library, an
+# executable, Lake's tests and every package, facet or default-target spelling count as full. It does not measure the
+# rebuild set, and never sees a build started through the `env` subcommand. A permitted invocation prints nothing,
+# because retained Lean memory receipts hash the build output.
+targeted_modules=3
+full_build=false
+case "${1:-}" in
+  test | exe) full_build=true ;;
+  build)
+    modules=0
+    for target in "$@"; do
+      case "$target" in
+        build | -*) ;;
+        Kernel.?* | +Kernel.?*) modules=$((modules + 1)) ;;
+        *) full_build=true ;;
+      esac
+    done
+    if [ "$modules" -eq 0 ] || [ "$modules" -gt "$targeted_modules" ]; then full_build=true; fi
+    ;;
+esac
+if [ "$full_build" = true ] && [ "$github_hosted" = false ] && [ "$owner_full_build" = false ]; then
+  echo "LEAN_BUILD_REFUSED a full Lean build runs only in GitHub CI; build at most $targeted_modules named Kernel.* modules here. Only the owner may add --full-build" >&2
   exit 64
 fi
 
