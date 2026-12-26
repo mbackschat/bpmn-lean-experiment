@@ -189,18 +189,18 @@ theorem Lone.moved (lone : Lone o s) (moved : Moved Loose Cls spent mine v σ s 
 
 /-- **The claim on a queued completion** that a join leaves by `flows`. -/
 def Departing (ctx : Ctx) (goes : ElementId → List FlowId → Prop) (s : State) : Thing → Prop
-  | .signal key signal => (∀ s' : State, s'.issuing = key → offerFiring ctx s' = false) ∧ ∃ o flows, signal = passes o flows ∧ goes o.element flows ∧ Lone o s ∧ s.slots.parkedMap[o.id]? = none ∧
+  | .signal key signal => (∀ s' : State, s'.issuing = key → offerFiring ctx s' = false) ∧ ∃ o flows, signal = passes o flows ∧ goes o.element flows ∧ OccurrenceIssued s o.id ∧ Lone o s ∧ s.slots.parkedMap[o.id]? = none ∧
       ∀ (key' : UnitKey) signal', s.queuedSignals[key']? = some signal' → names signal' = some o.id → key' = key
   | _ => False
 
-theorem departing_keeps {goes : ElementId → List FlowId → Prop} : Keeps ctx Loose (Departing ctx goes) := fun {s t _ _ _ _ _ th} _ _ moved there other claim => by
+theorem departing_keeps {goes : ElementId → List FlowId → Prop} : Keeps ctx Loose (Departing ctx goes) := fun {s t _ _ _ _ _ th} _ always' moved there other claim => by
   cases th with
   | signal key signal =>
-    obtain ⟨unoffered, o, flows, rfl, inside, lone, unparked, alone⟩ := claim
+    obtain ⟨unoffered, o, flows, rfl, inside, _, lone, unparked, alone⟩ := claim
     have ends := (moved.others _ there other).2 o.id rfl
     have stood : ∀ {id : OccurrenceId}, _ ∨ s.occurrenceMap[id]? = none → id ≠ o.id := fun gone same => by
       subst same; exact gone.elim ends fun gone => nomatch gone.symm.trans lone.record
-    refine ⟨unoffered, o, flows, rfl, inside, lone.moved moved ends, ?_, fun key' signal' at_ same => ?_⟩
+    refine ⟨unoffered, o, flows, rfl, inside, always'.rest.formed.issued.occurrences o (mem_occurrenceList.mpr ⟨_, (lone.moved moved ends).record⟩), lone.moved moved ends, ?_, fun key' signal' at_ same => ?_⟩
     · cases at_ : t.slots.parkedMap[o.id]? with
       | none => rfl
       | some r => exact (moved.parked _ _ at_).elim (fun was => nomatch unparked.symm.trans was) fun new => (stood new.2 rfl).elim
@@ -523,11 +523,11 @@ theorem leave_neighbour (wired : Wired ctx) (asked : K5bDue.Asked ctx.program) (
   exact ⟨at_, fun y ran => ⟨(wholes whole' at_ ran).mixed.placed.1, (lefts at_ ran).compact, (lefts at_ ran).quiet, (lefts at_ ran).running⟩⟩
 
 theorem Left.back {flows : List FlowId} {source : Option FlowSource} (left_ : Left v o (flows.map (Token.flow · σ source)) s t) {key : UnitKey} {token : Token} (found : t.queuedTokens[key]? = some token) :
-    s.queuedTokens[key]? = some token ∨ ∃ flow ∈ flows, token = .flow flow σ source ∧ ∃ i, key = v.tokenUnit i := by
+    s.queuedTokens[key]? = some token ∨ ∃ flow i, flows[i]? = some flow ∧ token = .flow flow σ source ∧ key = v.tokenUnit i := by
   rw [left_.tokens] at found
   rcases K5bSolo.inserted_tokens _ found with was | ⟨i, inside, same⟩
   · exact .inl was
-  · obtain ⟨flow, inside, made⟩ := List.mem_map.mp (List.mem_of_getElem? (List.mem_zipIdx_iff_getElem?.mp inside)); exact .inr ⟨flow, inside, made.symm, i, same⟩
+  · obtain ⟨flow, inside, made⟩ := Option.map_eq_some_iff.mp (List.getElem?_map ▸ List.mem_zipIdx_iff_getElem?.mp inside); exact .inr ⟨flow, i, inside, made.symm, same⟩
 
 theorem Left.kept {tokens : List Token} (left_ : Left v o tokens s t) {id : OccurrenceId} {r : Occurrence} (found : t.occurrenceMap[id]? = some r) : s.occurrenceMap[id]? = some r := by
   rw [left_.records, Std.ExtTreeMap.getElem?_erase] at found
@@ -555,11 +555,11 @@ theorem Left.stays {tokens : List Token} (left_ : Left v o tokens s t) (childles
   | room y entry => exact ⟨left_.scopes ▸ there.1, there.2⟩
   | arrival id flow => show t.slots.parkedMap[id]? = some flow; rw [left_.slots]; exact there
 
-theorem Left.earlier {flows : List FlowId} {source : Option FlowSource} (left_ : Left v o (flows.map (Token.flow · σ source)) s t) {signal : Signal} (onward : ∀ i, ∀ flow ∈ flows, Cls t (.token (v.tokenUnit i) (.flow flow σ source))) (th : Thing) (there : There t th) :
+theorem Left.earlier {flows : List FlowId} {source : Option FlowSource} (left_ : Left v o (flows.map (Token.flow · σ source)) s t) {signal : Signal} (onward : ∀ (i : Nat) flow, flows[i]? = some flow → Cls t (.token (v.tokenUnit i) (.flow flow σ source))) (th : Thing) (there : There t th) :
     There s th ∧ ¬ th = .signal v signal ∨ Cls t th := by
   cases th with
   | token k token =>
-    rcases left_.back there with was | ⟨flow, inside, rfl, i, rfl⟩
+    rcases left_.back there with was | ⟨flow, i, inside, rfl, rfl⟩
     · exact .inl ⟨was, fun same => nomatch same⟩
     · exact .inr (onward i flow inside)
   | signal k one =>
@@ -573,11 +573,11 @@ theorem Left.earlier {flows : List FlowId} {source : Option FlowSource} (left_ :
 /-- **What it does to what waits.** -/
 theorem left_moved (always : Always ctx s) {signal : Signal} (waits : s.queuedSignals[v]? = some signal) (unrun : s.transitions.contains v = false) (unseeded : v ≠ .ofRoot .seed) (lone : Lone o s) (unparked : s.slots.parkedMap[o.id]? = none)
     (alone : ∀ (key' : UnitKey) signal', s.queuedSignals[key']? = some signal' → names signal' = some o.id → key' = v) {flows : List FlowId} {source : Option FlowSource} (left_ : Left v o (flows.map (Token.flow · o.scope source)) s t)
-    (onward : ∀ i, ∀ flow ∈ flows, Cls t (.token (v.tokenUnit i) (.flow flow o.scope source))) : Moved Loose Cls (· = .signal v signal) (· = o.id) v o.scope s t := by
+    (onward : ∀ (i : Nat) flow, flows[i]? = some flow → Cls t (.token (v.tokenUnit i) (.flow flow o.scope source))) : Moved Loose Cls (· = .signal v signal) (· = o.id) v o.scope s t := by
   have childless := always.childless unrun unseeded
   have others := lone.others always waits unparked alone
   refine { ran := left_.ran, status := left_.status, keeps := fun th there other => left_.stays childless.1 there (others th there other).1, back := left_.earlier onward, away := fun entry idle _ => idle.away always ⟨_, .record lone.record lone.begun rfl⟩, others := others, housed := fun _ y entry _ _ _ _ same => (nomatch same),
-           tokens := fun k token found => (left_.back found).imp (fun h => h) fun ⟨_, _, same, there⟩ => ⟨by rw [same]; rfl, there⟩, signals := fun k one found => .inl (erased_back (left_.signals ▸ found)).2,
+           tokens := fun k token found => (left_.back found).imp (fun h => h) fun ⟨_, i, _, same, there⟩ => ⟨by rw [same]; rfl, i, there⟩, signals := fun k one found => .inl (erased_back (left_.signals ▸ found)).2,
            held := fun id r found other => ?_, records := fun id r found => .inl (left_.kept found), scopes := fun z r found => .inl (left_.scopes ▸ found), items := fun k item found => .inl (left_.items ▸ found), parked := fun id r found => .inl (left_.slots ▸ found),
            waiting := fun id r found => .inl (left_.slots ▸ found), bodies := fun id run found => .inl ⟨run, left_.slots ▸ found⟩, marks := fun z => .inr ⟨by rw [left_.marks], fun entry same => nomatch same⟩,
            tidies := fun z tidy => .inl (tidy.fewer (fun id r found => .inl (left_.kept found)) (fun k item found => .inl (left_.items ▸ found)) fun issue r found => left_.slots ▸ found) }
@@ -589,10 +589,10 @@ theorem closer_idles {o' : Occurrence} {writes : List (String × Value)} {id : O
 
 /-- **The kind**: where the claim holds, the signal's unit is one the class may hold. -/
 theorem departs_acts (wired : Wired ctx) (asked : K5bDue.Asked ctx.program) (good : Good ctx Cls s) {signal : Signal} (waits : s.queuedSignals[v]? = some signal) (unrun : s.transitions.contains v = false) (unseeded : v ≠ .ofRoot .seed) {goes : ElementId → List FlowId → Prop}
-    (program : ∀ e flows, goes e flows → (∃ type_, K5bThroughs.Through ctx e type_ (.flows flows) flows) ∧ ∀ flow ∈ queued ctx false flows, Lands Cls flow) (claim : Departing ctx goes s (.signal v signal)) : Acts ctx Loose Cls v (.signal v signal (batchOf v)) s := by
+    (program : ∀ e flows, goes e flows → (∃ type_, K5bThroughs.Through ctx e type_ (.flows flows) flows) ∧ Lands Cls v (queued ctx false flows)) (claim : Departing ctx goes s (.signal v signal)) : Acts ctx Loose Cls v (.signal v signal (batchOf v)) s := by
   have always := good.always
   have formed := always.rest.formed
-  obtain ⟨unoffered, o, flows, rfl, inside, lone, unparked, alone⟩ := claim
+  obtain ⟨unoffered, o, flows, rfl, inside, _, lone, unparked, alone⟩ := claim
   obtain ⟨⟨type_, through⟩, onward⟩ := program _ _ inside
   have untokened : s.queuedTokens[v]? = none := by
     cases found : s.queuedTokens[v]? with
@@ -615,7 +615,7 @@ theorem departs_acts (wired : Wired ctx) (asked : K5bDue.Asked ctx.program) (goo
   have gone := act_left wired through unseeded start.1 (left_fresh own start.1 unoffered) (K5bLanes.signal_run.mp ran)
   have same : (fun id : OccurrenceId => (leaveOwn o).acts = some id) = (· = o.id) := by funext id; exact propext ⟨fun h => (Option.some.inj h).symm, fun h => congrArg some h.symm⟩
   rw [same]
-  exact left_moved always waits unrun unseeded lone unparked alone gone fun i flow inside => onward flow inside _ _ _ _
+  exact left_moved always waits unrun unseeded lone unparked alone gone fun i flow inside => onward _ _ _ i flow inside
 
 end K5bAlways
 

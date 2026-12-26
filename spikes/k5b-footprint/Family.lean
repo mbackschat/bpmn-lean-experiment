@@ -174,19 +174,19 @@ structure Passable (ctx : Ctx) (e : ElementId) (type_ : String) (leave : Leave) 
   through : Through ctx e type_ leave flows
   quiet : ¬ K5bAccuracy.Terminates ctx e
 
-/-- That a flow's token is of the class wherever it waits. -/
-def Lands (Cls : State → Thing → Prop) (flow : FlowId) : Prop := ∀ s key σ source, Cls s (.token key (.flow flow σ source))
+/-- That the tokens a unit queues are of the class wherever they wait, each under its key. -/
+def Lands (Cls : State → Thing → Prop) (v : UnitKey) (flows : List FlowId) : Prop := ∀ s σ source (i : Nat) flow, flows[i]? = some flow → Cls s (.token (v.tokenUnit i) (.flow flow σ source))
 
 theorem through_acts (wired : Wired ctx) (asked : K5bDue.Asked ctx.program) (good : Good ctx Cls s) (waits : s.queuedTokens[v]? = some (.flow flow σ source)) (unrun : s.transitions.contains v = false) (unseeded : v ≠ .ofRoot .seed)
     {e : ElementId} {type_ : String} {leave : Leave} {flows : List FlowId} (target : ctx.program.target? flow = some e) (pass : Passable ctx e type_ leave flows) (unmarked : (ctx.program.element? e).any (·.jobBefore) = false)
-    (sends : ∀ u, Sends ctx leave (begunTask v flow e σ) u) (onward : ∀ flow ∈ queued ctx false flows, Lands Cls flow) : Acts ctx Loose Cls v (.token v (.flow flow σ source)) s := by
+    (sends : ∀ u, Sends ctx leave (begunTask v flow e σ) u) (onward : Lands Cls v (queued ctx false flows)) : Acts ctx Loose Cls v (.token v (.flow flow σ source)) s := by
   have always := good.always
   obtain ⟨p, i, shape⟩ := always.tokenKeys _ _ waits
   have start := arrives always asked waits unrun
   have unoffered : ∀ s' : State, s'.issuing = v → offerFiring ctx s' = false := by rw [shape]; exact tokenUnit_unoffered
   refine .quiet (token_neighbour wired asked always.whole pass.through target unmarked pass.quiet sends unseeded unoffered ⟨start, unsignalled always waits⟩) (fun _ _ => token_run) rfl (token_stands always waits) plain_own (fun _ no => nomatch no) (fun _ _ => closer_quiet) fun t ran => ?_
   have passed := token_passes_ wired pass.through target unmarked unseeded unoffered start (unsignalled always waits) sends (token_run.mp ran)
-  exact moved_plain (passed_moved (e := .token v (.flow flow σ source)) always waits rfl (fun _ _ same => nomatch same) unrun unseeded passed (fun entry idle => idle.away always ⟨_, .token waits rfl⟩) fun i flow inside => onward flow inside _ _ _ _)
+  exact moved_plain (passed_moved (e := .token v (.flow flow σ source)) always waits rfl (fun _ _ same => nomatch same) unrun unseeded passed (fun entry idle => idle.away always ⟨_, .token waits rfl⟩) fun i flow inside => onward _ _ _ i flow inside)
 
 /-! ## A queued begin -/
 
@@ -214,7 +214,7 @@ theorem uncalled_start (always : Always ctx s) {scope : ScopeOccurrenceId} {r : 
 
 theorem begins_acts (wired : Wired ctx) (asked : K5bDue.Asked ctx.program) (good : Good ctx Cls s) {e : ElementId} (waits : s.queuedSignals[v]? = some (.begin (K5bBegun.asks e σ))) (unrun : s.transitions.contains v = false) (unseeded : v ≠ .ofRoot .seed)
     (unoffered : ∀ s' : State, s'.issuing = v → offerFiring ctx s' = false) {r : ScopeOccurrence} (stands : s.scopeMap[σ]? = some r) (uncalled : r.calledInstance = none) (rootless : σ ≠ State.root) {type_ : String} {leave : Leave} {flows : List FlowId} (pass : Passable ctx e type_ leave flows)
-    (sends : ∀ u, startsInstance u σ = false → Sends ctx leave (K5bBegun.made v e σ) u) (onward : ∀ flow ∈ queued ctx false flows, Lands Cls flow) : Acts ctx Loose Cls v (.signal v (.begin (K5bBegun.asks e σ)) (batchOf v)) s := by
+    (sends : ∀ u, startsInstance u σ = false → Sends ctx leave (K5bBegun.made v e σ) u) (onward : Lands Cls v (queued ctx false flows)) : Acts ctx Loose Cls v (.signal v (.begin (K5bBegun.asks e σ)) (batchOf v)) s := by
   have always := good.always
   have inner := uncalled_start always stands uncalled rootless
   have untokened : s.queuedTokens[v]? = none := by
@@ -225,7 +225,7 @@ theorem begins_acts (wired : Wired ctx) (asked : K5bDue.Asked ctx.program) (good
   have there : σ ∈ scopeIds s := List.mem_map.mpr ⟨r, mem_scopeList.mpr ⟨_, stands⟩, always.rest.formed.distinct.scopesKeyed _ _ stands⟩
   refine .quiet (begin_neighbour wired asked always.whole pass.through sends unseeded unoffered start) (fun _ _ => signal_run) rfl there plain_own (fun _ no => nomatch no) (fun _ _ => closer_quiet) fun t ran => ?_
   have passed := signal_passes_ wired pass.through unseeded unoffered start.1 untokened (fun u same => sends u ((begins_alike (by rw [same])).trans inner)) (signal_run.mp ran)
-  exact moved_plain (passed_moved (e := .signal v (.begin (K5bBegun.asks e σ)) (batchOf v)) always waits rfl (fun _ _ same => nomatch same) unrun unseeded passed (fun entry idle same => idle.2 _ _ waits (by rw [same]; rfl)) fun i flow inside => onward flow inside _ _ _ _)
+  exact moved_plain (passed_moved (e := .signal v (.begin (K5bBegun.asks e σ)) (batchOf v)) always waits rfl (fun _ _ same => nomatch same) unrun unseeded passed (fun entry idle same => idle.2 _ _ waits (by rw [same]; rfl)) fun i flow inside => onward _ _ _ i flow inside)
 
 /-! ## A User Task's begin -/
 
@@ -253,7 +253,7 @@ def Named (Cls : State → Thing → Prop) : Prop := ∀ (s : State) (key : Unit
 
 theorem nests_acts (wired : Wired ctx) (asked : K5bDue.Asked ctx.program) (good : Good ctx Cls s) (named : Named Cls) (waits : s.queuedTokens[v]? = some (.flow flow σ source)) (unrun : s.transitions.contains v = false) (unseeded : v ≠ .ofRoot .seed)
     {sub start : ElementId} {header : Header} {payload : ScopePayload} {type_ : String} (target : ctx.program.target? flow = some sub) (enters : Enterable ctx Loose sub header payload start type_)
-    (begins : ∀ t key scope r, scope ≠ State.root → t.scopeMap[scope]? = some r → r.calledInstance = none → Cls t (.signal key (.begin (K5bBegun.asks start scope)))) (rooms : ∀ t y entry w o, Room ctx Loose y entry w o t → o.element = sub → Cls t (.room y entry)) :
+    (begins : ∀ t scope r, scope ≠ State.root → t.scopeMap[scope]? = some r → r.calledInstance = none → Cls t (.signal (v.signalUnit 0) (.begin (K5bBegun.asks start scope)))) (rooms : ∀ t y entry w o, Room ctx Loose y entry w o t → o = begunTask v flow sub σ → Cls t (.room y entry)) :
     Acts ctx Loose Cls v (.token v (.flow flow σ source)) s := by
   have always := good.always
   have start_ := arrives always asked waits unrun
@@ -276,16 +276,16 @@ theorem nests_acts (wired : Wired ctx) (asked : K5bDue.Asked ctx.program) (good 
   -- the record is kept whatever the class is
   have always' : Always ctx t := always.next (Loose := Loose) whole rest (nested_moved (Cls := fun _ _ => True) always waits rfl nested status rfl parent trivial trivial unrun unseeded)
   have room := nested_room always always' nested enters.strict unrun unseeded ⟨0, rfl⟩ rfl fun key signal at_ => named s key signal (good.claims (.signal key signal) at_)
-  exact moved_plain (nested_moved always waits rfl nested status rfl parent (begins t _ _ _ (fun same => by have := congrArg (·.segments.length) same; simp [State.root] at this) stands nested.uncalled) (rooms t _ _ _ _ room rfl) unrun unseeded)
+  exact moved_plain (nested_moved always waits rfl nested status rfl parent (begins t _ _ (fun same => by have := congrArg (·.segments.length) same; simp [State.root] at this) stands nested.uncalled) (rooms t _ _ _ _ room rfl) unrun unseeded)
 
 /-! ## A Sub-Process completed -/
 
 theorem closes_acts (wired : Wired ctx) (asked : K5bDue.Asked ctx.program) (good : Good ctx Cls s) {entry : ScopeOccurrence} {o : Occurrence} (idle : Idling s entry) (room : Room ctx Loose entry.id entry v o s) {header : Header} {payload : ScopePayload} {type_ : String} {writes : List (String × Value)} {flows : List FlowId}
-    (model : Model ctx o header payload type_ writes flows) (onward : ∀ flow ∈ queued ctx false flows, Lands Cls flow) : Acts ctx Loose Cls v (.idle entry) s :=
+    (model : Model ctx o header payload type_ writes flows) (onward : Lands Cls v (queued ctx false flows)) : Acts ctx Loose Cls v (.idle entry) s :=
   .writes rfl room model fun _ ran =>
     have closes := (room.pends good.always asked idle.1).closes
     have ran := (idle_run room.unit).mp ran
-    homed_moved good.always room idle (K5bLanes.closer_homes wired model closes ran) (closer_parks wired model closes ran) fun _ flow inside => onward flow inside _ _ _ _
+    homed_moved good.always room idle (K5bLanes.closer_homes wired model closes ran) (closer_parks wired model closes ran) fun i flow inside => onward _ _ _ i flow inside
 
 end K5bAlways
 

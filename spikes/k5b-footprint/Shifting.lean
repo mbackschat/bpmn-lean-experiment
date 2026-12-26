@@ -199,14 +199,14 @@ theorem quiet_others (always : Always ctx s) (waits : There s (thing e)) (key : 
 /-- **A token or a queued begin that runs its element through.** -/
 theorem passed_moved (always : Always ctx s) (waits : There s (thing e)) (key : Keyed v e) (busy : ∀ y entry, thing e ≠ .room y entry) (unrun : s.transitions.contains v = false) (unseeded : v ≠ .ofRoot .seed)
     {flows : List FlowId} {source : Option FlowSource} (passed : Passed v (flows.map (Token.flow · σ source)) s t) (away : ∀ entry, Idling s entry → entry.id ≠ σ)
-    (onward : ∀ i, ∀ flow ∈ flows, Cls t (.token (v.tokenUnit i) (.flow flow σ source))) : Moved Loose Cls (· = thing e) (fun _ => False) v σ s t := by
+    (onward : ∀ (i : Nat) flow, flows[i]? = some flow → Cls t (.token (v.tokenUnit i) (.flow flow σ source))) : Moved Loose Cls (· = thing e) (fun _ => False) v σ s t := by
   have childless := always.childless unrun unseeded
   have others := quiet_others always waits key
-  have back : ∀ (key : UnitKey) token, t.queuedTokens[key]? = some token → key ≠ v ∧ s.queuedTokens[key]? = some token ∨ ∃ flow ∈ flows, token = .flow flow σ source ∧ ∃ i, key = v.tokenUnit i := fun key token found => by
+  have back : ∀ (key : UnitKey) token, t.queuedTokens[key]? = some token → key ≠ v ∧ s.queuedTokens[key]? = some token ∨ ∃ flow i, flows[i]? = some flow ∧ token = .flow flow σ source ∧ key = v.tokenUnit i := fun key token found => by
     rw [passed.tokens] at found
     rcases K5bSolo.inserted_tokens _ found with was | ⟨i, inside, same⟩
     · exact .inl (erased_back was)
-    · obtain ⟨flow, inside, made⟩ := List.mem_map.mp (List.mem_of_getElem? (List.mem_zipIdx_iff_getElem?.mp inside)); exact .inr ⟨flow, inside, made.symm, i, same⟩
+    · obtain ⟨flow, inside, made⟩ := Option.map_eq_some_iff.mp (List.getElem?_map ▸ List.mem_zipIdx_iff_getElem?.mp inside); exact .inr ⟨flow, i, inside, made.symm, same⟩
   have old : ∀ {th : Thing}, There s th → ¬ KeyOf v th → There s th ∧ ¬ th = thing e := fun there no => ⟨there, fun same => no (same ▸ key)⟩
   refine { ran := passed.ran, status := passed.durable.2, keeps := fun th there other => ?_, back := fun th there => ?_, away := fun entry idle _ => away entry idle, others := others, housed := fun _ y entry _ _ _ _ same => busy y entry same.symm,
            tokens := fun k token found => ?_, signals := fun k signal found => .inl (erased_back (passed.signals ▸ found)).2, held := fun id r found _ => passed.records ▸ found, records := fun id r found => .inl (passed.records ▸ found),
@@ -223,13 +223,13 @@ theorem passed_moved (always : Always ctx s) (waits : There s (thing e)) (key : 
     | arrival id flow => show t.slots.parkedMap[id]? = some flow; rw [passed.slots]; exact there
   · cases th with
     | token k token =>
-      rcases back k token there with ⟨other, was⟩ | ⟨flow, inside, rfl, i, rfl⟩
+      rcases back k token there with ⟨other, was⟩ | ⟨flow, i, inside, rfl, rfl⟩
       · exact .inl (old (th := .token k token) was other)
       · exact .inr (onward i flow inside)
     | signal k signal => have := erased_back (m := s.queuedSignals) (passed.signals ▸ (show t.queuedSignals[k]? = some signal from there)); exact .inl (old (th := .signal k signal) this.2 this.1)
     | room y entry => exact .inl ⟨⟨passed.scopes ▸ there.1, there.2⟩, fun same => busy y entry same.symm⟩
     | arrival id flow => exact .inl ⟨(show s.slots.parkedMap[id]? = some flow from passed.slots ▸ there), fun same => by cases e <;> cases same⟩
-  · exact (back k token found).imp And.right fun ⟨_, _, same, there⟩ => ⟨by rw [same]; rfl, there⟩
+  · exact (back k token found).imp And.right fun ⟨_, i, _, same, there⟩ => ⟨by rw [same]; rfl, i, there⟩
 
 /-! ## A User Task's begin, where a token waits -/
 
@@ -427,7 +427,7 @@ theorem closer_parks (wired : Wired ctx) {header : Header} {payload : ScopePaylo
   · cases written
 
 theorem homed_moved (always : Always ctx s) (room : Room ctx Loose entry.id entry v o s) (idle : Idling s entry) {flows : List FlowId} {source : Option FlowSource} (homed : Homed v entry.id o (flows.map (Token.flow · o.scope source)) s t)
-    (parks : ∀ id : OccurrenceId, t.slots.parkedMap[id]? = s.slots.parkedMap[id]?) (onward : ∀ i, ∀ flow ∈ flows, Cls t (.token (v.tokenUnit i) (.flow flow o.scope source))) :
+    (parks : ∀ id : OccurrenceId, t.slots.parkedMap[id]? = s.slots.parkedMap[id]?) (onward : ∀ (i : Nat) flow, flows[i]? = some flow → Cls t (.token (v.tokenUnit i) (.flow flow o.scope source))) :
     Moved Loose Cls (· = .room entry.id entry) (· = o.id) v o.scope s t := by
   have found := entry_at always idle.1
   have rootless : entry.id ≠ State.root := (K5bLanes.idle_free always.rest.formed ⟨_, idle.1, rfl⟩).2.1
@@ -435,16 +435,16 @@ theorem homed_moved (always : Always ctx s) (room : Room ctx Loose entry.id entr
   obtain ⟨unseeded, untoken, unsignal, _⟩ := K5bLanes.idleUnit_other (ctx := ctx) room.unit
   have childless := always.childless (v := v) (by rw [Std.ExtTreeMap.contains_eq_isSome_getElem?, room.unrun]; rfl) unseeded
   obtain ⟨r, less, _, _, _, slots, _⟩ := homed.left.less
-  have back : ∀ (key : UnitKey) token, t.queuedTokens[key]? = some token → s.queuedTokens[key]? = some token ∨ ∃ flow ∈ flows, token = .flow flow o.scope source ∧ ∃ i, key = v.tokenUnit i := fun key token found => by
+  have back : ∀ (key : UnitKey) token, t.queuedTokens[key]? = some token → s.queuedTokens[key]? = some token ∨ ∃ flow i, flows[i]? = some flow ∧ token = .flow flow o.scope source ∧ key = v.tokenUnit i := fun key token found => by
     by_cases new : ∃ i, key = v.tokenUnit i
     · obtain ⟨i, rfl⟩ := new
       rw [homed.born i (childless.1 i), List.getElem?_map] at found
       obtain ⟨flow, taken, made⟩ := Option.map_eq_some_iff.mp found
-      exact .inr ⟨flow, List.mem_of_getElem? taken, made.symm, i, rfl⟩
+      exact .inr ⟨flow, i, taken, made.symm, rfl⟩
     · exact .inl ((homed.queue key fun i same => new ⟨i, same⟩).symm.trans found)
   have unowned : ∀ {id : OccurrenceId} {flow}, s.slots.parkedMap[id]? = some flow → id ≠ o.id := fun at_ same => by rw [same, room.unparked] at at_; cases at_
   refine { ran := homed.ran, status := homed.status, keeps := fun th there other => ?_, back := fun th there => ?_, away := fun entry' idle' _ => idle'.away always ⟨_, .record room.record room.begun rfl⟩, others := fun th there other => ⟨fun one => other (always.alone there here one room.unit), fun id rests mine => ?_⟩,
-           housed := fun th y entry' there _ inside _ same => ?_, tokens := fun k token found => (back k token found).imp (fun h => h) fun ⟨_, _, same, key⟩ => ⟨by rw [same]; rfl, key⟩, signals := fun k signal found => .inl (homed.signals ▸ found),
+           housed := fun th y entry' there _ inside _ same => ?_, tokens := fun k token found => (back k token found).imp (fun h => h) fun ⟨_, i, _, same, key⟩ => ⟨by rw [same]; rfl, i, key⟩, signals := fun k signal found => .inl (homed.signals ▸ found),
            held := fun id r found other => (homed.records id other).trans found, records := fun id r found => .inl (homed.recorded found).2, scopes := fun z r found => .inl (homed.stood found).2, items := fun k one found => .inl (by rw [← homed.items]; exact found),
            parked := fun id r found => .inl ((parks id).symm.trans found), waiting := fun id r found => .inl (less.held id r (slots ▸ found)), bodies := fun id run found => .inl ((less.bodies id run (slots ▸ found)).imp fun _ both => both.1), marks := fun z => (homed.marks z).elim .inl fun same => if at_ : z = entry.id then .inl (by subst at_; exact same.trans room.unmarked) else .inr ⟨same, fun r is_ => at_ (by cases is_; rfl)⟩,
            tidies := fun z tidy => .inl (tidy.fewer (fun id r found => .inl (homed.recorded found).2) (fun k one found => .inl (by rw [← homed.items]; exact found)) fun issue r found => less.retained issue r (slots ▸ found)) }
@@ -455,7 +455,7 @@ theorem homed_moved (always : Always ctx s) (room : Room ctx Loose entry.id entr
     | arrival id flow => exact (parks id).trans there
   · cases th with
     | token k token =>
-      rcases back k token there with was | ⟨flow, inside, rfl, i, rfl⟩
+      rcases back k token there with was | ⟨flow, i, inside, rfl, rfl⟩
       · exact .inl ⟨was, fun same => nomatch same⟩
       · exact .inr (onward i flow inside)
     | signal k signal => exact .inl ⟨(show s.queuedSignals[k]? = some signal from homed.signals ▸ there), fun same => nomatch same⟩

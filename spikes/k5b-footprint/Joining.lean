@@ -581,14 +581,14 @@ theorem Fired.stays (always : Always ctx s) (fired : Fired ctx goes e σ outgoin
   | arrival id flow => exact joined.parked_iff.mpr ⟨there, fun inside => other ⟨_, inside, rfl⟩⟩
 
 /-- What it queues departs. -/
-theorem Fired.departs (always : Always ctx s) (fired : Fired ctx goes e σ outgoing consumed others firing w s t)
+theorem Fired.departs (formed : WellFormed ctx.program t) (always : Always ctx s) (fired : Fired ctx goes e σ outgoing consumed others firing w s t)
     (arrivals : ∀ (id : OccurrenceId) flow, s.slots.parkedMap[id]? = some flow → Arrived_ (Meets ctx goes) s (.arrival id flow)) {i : Nat} {signal : Signal} (there : (signal, i) ∈ (batch others firing outgoing).zipIdx) {p : Parked} (among : p ∈ consumed) {flows : List FlowId}
     (made : signal = .complete p.occurrence (.flows flows) (.values []) .outward) (goes_ : goes e flows) : Departing ctx goes t (.signal (batchKey w (fun _ => none) i) signal) := by
   have joined := fired.joined
   obtain ⟨o, named, element, lone, unnamed⟩ := fired.lone always arrivals among
   have at_ := (fired.taken p among).1
   rw [named] at at_ made
-  refine ⟨fun s' at_ => (by obtain ⟨j, is_⟩ := batch_signal (w := w) (i := i); exact signalUnit_unoffered s' (at_.trans is_)), o, flows, made, element ▸ goes_, lone.same joined, ?_, fun key' signal' there' same' => ?_⟩
+  refine ⟨fun s' at_ => (by obtain ⟨j, is_⟩ := batch_signal (w := w) (i := i); exact signalUnit_unoffered s' (at_.trans is_)), o, flows, made, element ▸ goes_, formed.issued.occurrences o (mem_occurrenceList.mpr ⟨_, (lone.same joined).record⟩), lone.same joined, ?_, fun key' signal' there' same' => ?_⟩
   · cases found : t.slots.parkedMap[o.id]? with
     | none => rfl
     | some flow =>
@@ -599,7 +599,7 @@ theorem Fired.departs (always : Always ctx s) (fired : Fired ctx goes e σ outgo
     · exact absurd same' (unnamed key' signal' was)
     · rw [is_, inserted_one inside' there fired.nodup (same'.trans (by rw [made]; rfl))]
 
-theorem Fired.earlier (always : Always ctx s) (fired : Fired ctx goes e σ outgoing consumed others firing w s t)
+theorem Fired.earlier (formed : WellFormed ctx.program t) (always : Always ctx s) (fired : Fired ctx goes e σ outgoing consumed others firing w s t)
     (arrivals : ∀ (id : OccurrenceId) flow, s.slots.parkedMap[id]? = some flow → Arrived_ (Meets ctx goes) s (.arrival id flow)) (births : ∀ key signal, Departing ctx goes t (.signal key signal) → Cls t (.signal key signal)) (th : Thing) (there : There t th) : There s th ∧ ¬ Spent consumed th ∨ Cls t th := by
   have joined := fired.joined
   cases th with
@@ -610,7 +610,7 @@ theorem Fired.earlier (always : Always ctx s) (fired : Fired ctx goes e σ outgo
   | signal k signal =>
     rcases fired.signals there with was | ⟨i, rfl, inside, p, among, flows, made, goes_⟩
     · exact .inl ⟨was, fun ⟨_, _, same⟩ => nomatch same⟩
-    · exact .inr (births _ _ (fired.departs always arrivals inside among made goes_))
+    · exact .inr (births _ _ (fired.departs formed always arrivals inside among made goes_))
   | room y entry => exact .inl ⟨⟨joined.scopes ▸ there.1, there.2⟩, fun ⟨_, _, same⟩ => nomatch same⟩
   | arrival id flow =>
     obtain ⟨was, out⟩ := joined.parked_iff.mp there
@@ -638,12 +638,12 @@ theorem Fired.others_ (invariant : ctx.program.options.branchSchedule = .orderIn
       exact other ⟨p, inside, rfl⟩
 
 /-- **What a firing does to what waits.** -/
-theorem fired_moved (invariant : ctx.program.options.branchSchedule = .orderInvariant) (always : Always ctx s) (fired : Fired ctx goes e σ outgoing consumed others firing w s t)
+theorem fired_moved (formed : WellFormed ctx.program t) (invariant : ctx.program.options.branchSchedule = .orderInvariant) (always : Always ctx s) (fired : Fired ctx goes e σ outgoing consumed others firing w s t)
     (arrivals : ∀ (id : OccurrenceId) flow, s.slots.parkedMap[id]? = some flow → Arrived_ (Meets ctx goes) s (.arrival id flow)) (unoffered : ∀ (key : UnitKey) signal, s.queuedSignals[key]? = some signal → key ≠ w)
     (births : ∀ key signal, Departing ctx goes t (.signal key signal) → Cls t (.signal key signal)) : Moved Loose Cls (Spent consumed) (Mine consumed) w σ s t := by
   have joined := fired.joined
   obtain ⟨one, first⟩ := List.exists_mem_of_ne_nil _ fired.some_
-  refine { ran := joined.ran, status := joined.status, keeps := fun th there other => fired.stays always there other, back := fired.earlier always arrivals births, away := fun entry idle _ => idle.away always ⟨_, .parked (fired.taken one first).1 (fired.taken one first).2.1⟩
+  refine { ran := joined.ran, status := joined.status, keeps := fun th there other => fired.stays always there other, back := fired.earlier formed always arrivals births, away := fun entry idle _ => idle.away always ⟨_, .parked (fired.taken one first).1 (fired.taken one first).2.1⟩
            others := fired.others_ invariant always arrivals unoffered, housed := fun _ y entry _ _ _ _ same => (by obtain ⟨_, _, same⟩ := same; cases same)
            tokens := fun k token found => .inl (joined.tokens ▸ found), signals := fun k signal found => (fired.signals found).imp (fun h => h) fun ⟨i, same, _, p, among, flows, made, _⟩ => ?_, held := fun id r found _ => joined.records ▸ found, records := fun id r found => .inl (joined.records ▸ found)
            scopes := fun z r found => .inl (joined.scopes ▸ found), items := fun k item found => .inl (joined.items ▸ found), parked := fun id r found => .inl (joined.parked_iff.mp found).1, waiting := fun id r found => .inl (joined.heldMap ▸ found)
@@ -661,15 +661,15 @@ theorem fires_good (wired : Wired ctx) (asked : K5bDue.Asked ctx.program) (keeps
   have arrivals : ∀ (id : OccurrenceId) flow, s.slots.parkedMap[id]? = some flow → Arrived_ (Meets ctx goes) s (.arrival id flow) := fun id flow there => arrived _ _ _ (good.claims (.arrival id flow) there)
   obtain ⟨e, σ, outgoing, consumed, others, firing, fired⟩ := fire_told wired always arrivals ran
   obtain ⟨x, round, keyed⟩ := fired.offers
-  have moved := fired_moved (Loose := Loose) (Cls := Cls) invariant always fired arrivals (fun key signal there same => by
-    have := unoffered _ _ _ (good.claims (.signal key signal) there) { s with issuing := key } rfl
-    rw [offer_offers invariant keyed (show ({ s with issuing := key } : State).issuing = p.1 from same)] at this; cases this) (births _)
   have step : FireStep .free Registry.hooks ctx p.1 s p.2 := fireStep_join ran
   have whole : Whole ctx { p.2 with reporting := [] } := by
     refine ⟨K5bFired.Mixed.unreport wired (always.whole.mixed.step wired asked (fun _ _ _ _ found => ?_) (.fired step)),
       K5bGeneral.unreported_calls (K5bGeneral.calls_mixed ⟨always.whole.mixed.placed.1, always.whole.calls⟩ always.whole.mixed.between (.fired step)), always.whole.references, always.whole.apart, always.whole.bound.frame fired.joined.scopes fired.joined.variables⟩
     obtain ⟨q, i, same⟩ := always.tokenKeys _ _ found
     exact ((offer_other invariant s keyed).1 q i same).elim
+  have moved := fired_moved (Loose := Loose) (Cls := Cls) whole.mixed.placed.1 invariant always fired arrivals (fun key signal there same => by
+    have := unoffered _ _ _ (good.claims (.signal key signal) there) { s with issuing := key } rfl
+    rw [offer_offers invariant keyed (show ({ s with issuing := key } : State).issuing = p.1 from same)] at this; cases this) (births _)
   exact good.moved keeps whole ⟨whole.mixed.placed.1, fired.joined.compact, fired.joined.quiet, fired.joined.running⟩ moved
 
 end K5bAlways
