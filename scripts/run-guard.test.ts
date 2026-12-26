@@ -5,7 +5,7 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
 const guard = fileURLToPath(new URL("../.claude/hooks/run_guard.py", import.meta.url));
-const preload = fileURLToPath(new URL("../.claude/hooks/no-full-tests.cjs", import.meta.url));
+const preload = fileURLToPath(new URL("../.claude/hooks/no-full-tests.cts", import.meta.url));
 
 const refused = [
   "nice -n 10 timeout 900 node --test scripts/*.test.ts > x.log 2>&1",

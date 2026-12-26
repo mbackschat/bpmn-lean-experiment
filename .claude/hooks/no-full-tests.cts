@@ -8,12 +8,12 @@
 const { mkdirSync, readFileSync, rmSync, writeFileSync } = require("node:fs");
 
 const options = process.execArgv;
-const alive = (pid) => { try { process.kill(Number(pid), 0); return Number(pid) > 0; } catch { return false; } };
+const alive = (pid: string | undefined): boolean => { try { process.kill(Number(pid), 0); return Number(pid) > 0; } catch { return false; } };
 if (options.includes("--test") && !alive(process.env.BPMN_ALLOWED_TEST_RUN)) {
   const files = process.argv.slice(1).filter((word) => !word.startsWith("-"));
   const at = options.findIndex((word) => word.startsWith("--test-concurrency"));
   const concurrency = at < 0 ? NaN : Number(options[at].split("=")[1] ?? options[at + 1]);
-  const refuse = (why, status) => {
+  const refuse = (why: string, status: number): never => {
     process.stderr.write(`REFUSED on the owner's computer: ${why}. GitHub CI runs the suites.\n`);
     process.exit(status);
   };
