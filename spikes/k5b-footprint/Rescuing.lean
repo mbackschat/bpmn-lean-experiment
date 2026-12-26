@@ -726,6 +726,16 @@ theorem class_ : Whole_ at_ Loose Cls where
     exact ⟨w, o, room⟩
   fires := fun good ran => fires_good wired asked keeps good (fun _ _ _ arrived => arrived) (fun _ _ _ departs => .inl (.inr departs)) ran
 
+/-! ## From where the Signal is thrown -/
+
+open Kernel.Proofs.Concurrency.Metered Kernel.Proofs.Concurrency.Agreement in
+/-- **Two orders agree** from any state of the class: the boundary's firing, the host's cancellation and the boundary's completion exchange with the other branch's work.
+`begins` is what remains to be shown of the state the throw leaves: no kind of the class throws a Signal. -/
+theorem hostage_agrees {clocked start first : State} (begins : K5bAlways.Good at_ Cls (K5bTies.at_ (Metered.initial at_ start)).state) {trace : List Action} {settled : State × RunLog}
+    (run : MRuns Registry.hooks (K5bDue.due at_) (Metered.initial at_ start) trace (.ok settled)) (closed : closing program clocked (.ok settled) = .ok first) : Agrees Registry.hooks program at_ clocked start first (K5bDue.due at_) :=
+  agrees_class wired asked class_ rfl begins run closed
+
 end K5bHostage
 
 #print axioms K5bHostage.class_
+#print axioms K5bHostage.hostage_agrees
