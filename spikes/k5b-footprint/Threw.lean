@@ -180,7 +180,7 @@ def heard (v : UnitKey) (o : Occurrence) (receivers : List OpenItem) : Hold :=
   ⟨fun id => id = o.id ∨ ∃ item ∈ receivers, item.id.occurrence = id, fun _ => False, fun _ => False, (· = v)⟩
 
 /-- **The throw says the one sentence**, though it leaves work in scope occurrences it does not work in. -/
-theorem cast_says {o : Occurrence} {receivers : List OpenItem} {firing : SignalFiring} {payload : EventPayload} (cast : Cast_ v o receivers firing (K5bThrown.leaving payload o) s t) (at_ : o.id.scope = scope) (silent : ∀ k : UnitKey, s.queuedSignals[k]? = none)
+theorem cast_says {o : Occurrence} {receivers : List OpenItem} {firing : SignalFiring} {leave : Signal} (cast : Cast_ v o receivers firing leave s t) (leaves : K5bAlways.names leave = some o.id ∧ home leave = some o.id.scope) (silent : ∀ k : UnitKey, s.queuedSignals[k]? = none)
     (token : ∀ one, s.queuedTokens[v]? = some one → one.busyScope = scope) (marks : t.interrupted = s.interrupted) (journal : ∀ k : UnitKey, k ≠ v → t.transitions[k]? = s.transitions[k]?) :
     Step_ (heard v o receivers) v scope s t := ⟨fun f changed => by
   have reach : ∀ {id}, (heard v o receivers).occ id → (heard v o receivers).Reaches s scope id.scope := fun {id} holds => .inr (.inl ⟨id, holds, fun _ _ above => above⟩)
@@ -202,7 +202,7 @@ theorem cast_says {o : Occurrence} {receivers : List OpenItem} {firing : SignalF
           rcases List.mem_append.mp (List.mem_of_getElem? shot) with inside | last
           · obtain ⟨item, hears, rfl⟩ := List.mem_map.mp inside
             exact ⟨_, .inr ⟨item, hears, rfl⟩, rfl, rfl⟩
-          · rw [List.mem_singleton.mp last]; exact ⟨_, .inl rfl, rfl, rfl⟩
+          · rw [List.mem_singleton.mp last]; exact ⟨_, .inl rfl, leaves.1, leaves.2⟩
         obtain ⟨id, holds, named, lies⟩ := which
         exact ⟨fun id' same => .inl (Option.some.inj (named.symm.trans same) ▸ holds), fun _ no => (nomatch no), fun z same => Option.some.inj (lies.symm.trans same) ▸ reach holds, fun k' same => by cases same; exact .inl (below_signal v i)⟩
     · exact (changed ⟨fun old => (nomatch (silent k).symm.trans old), fun yes => (there yes).elim⟩).elim
