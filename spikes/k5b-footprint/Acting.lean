@@ -1,6 +1,6 @@
 module
 
-public import Shifting
+public import Stilled
 public import Swaps
 public import Moves
 public import Meeting
@@ -145,11 +145,11 @@ variable {ctx : Ctx} {s t : State} {v w : UnitKey} {Loose : ElementId → Prop} 
 neighbour may end scope occurrences, its region: nothing else that waits is there or rests on what it goes on with. -/
 inductive Acts (ctx : Ctx) (Loose : ElementId → Prop) (Cls : State → Thing → Prop) (v : UnitKey) (e : Enabled) (s : State) : Prop where
   | unit {own : K5bGeneral.Own} {effect : Effect} {F W : Foot} {run : State → Outcome} {Holds : State → Prop} {spent : Thing → Prop} {mine : OccurrenceId → Prop} (beside : Neighbour ctx v own effect F W run Holds s) (runs : ∀ u y, ranUnit Registry.hooks ctx e u = some y ↔ run u = .ok y)
-      (seat : sits (thing e) = some own.home) (stands : own.home ∈ scopeIds s) (takes : spent (thing e)) (leaves : ∀ e', Waits s e' → thing e' ≠ thing e → ¬ spent (thing e')) (acts : ∀ id, own.acts = some id → mine id)
+      (seat : sits (thing e) = some own.home) (stands : own.home ∈ scopeIds s) (takes : spent (thing e)) (leaves : ∀ e', Waits s e' → thing e' ≠ thing e → ¬ spent (thing e')) (acts : ∀ id, own.acts = some id ∨ Within own s id.scope → mine id)
       (clear : ∀ x, own.region s x → ∀ e', Waits s e' → thing e' ≠ thing e → (∀ z, sits (thing e') = some z → ¬ Above z x) ∧ ∀ entry, e' = .idle entry → ¬ Above entry.id x)
       (rests : (∀ id, own.acts = some id → on s (thing e) = some id) ∨ ∀ id, own.acts = some id → Onto s (thing e) id ∧ ∀ e', Waits s e' → thing e' ≠ thing e → ¬ Onto s (thing e') id) (unread : ∀ o writes, Apart' (closerEffect o writes) effect)
       (owed : ∀ id, mine id → Onto s (thing e) id ∨ (∃ (key : ItemKey) (item : OpenItem) (h : OccurrenceId), s.openItems[key]? = some item ∧ Onto s (thing e) h ∧ item.attachedTo = some h ∧ key.occurrence = id) ∨ ∃ y entry, spent (.room y entry) ∧ There s (.room y entry) ∧ Above id.scope y)
-      (rooms : ∀ y entry, spent (.room y entry) → There s (.room y entry) → (∀ o, entry.occurrence = some o → mine o) ∧ ∀ th, There s th → ¬ spent th → ∀ z, sits th = some z → z ∈ s.scopeMap → ¬ Above z y)
+      (rooms : ∀ y entry, spent (.room y entry) → There s (.room y entry) → (∀ o, entry.occurrence = some o → mine o) ∧ (∃ z r h, Onto s (thing e) h ∧ There s (.room z r) ∧ spent (.room z r) ∧ r.occurrence = some h ∧ Above y z) ∧ ∀ th, There s th → ¬ spent th → ∀ z, lies th = some z → z ∈ s.scopeMap → ¬ Above z y)
       (moved : ∀ t, ranUnit Registry.hooks ctx e s = some t → Moved Loose Cls spent mine v own.home s t)
   | writes {entry : ScopeOccurrence} {o : Occurrence} {header : Header} {payload : ScopePayload} {type_ : String} {writes : List (String × Value)} {flows : List FlowId} (is_ : e = .idle entry) (room : Room ctx Loose entry.id entry v o s)
       (model : Model ctx o header payload type_ writes flows) (moved : ∀ t, ranUnit Registry.hooks ctx e s = some t → Moved Loose Cls (· = thing e) (· = o.id) v o.scope s t)
@@ -159,7 +159,7 @@ theorem Acts.quiet {own : K5bGeneral.Own} {effect : Effect} {F W : Foot} {run : 
     (seat : sits (thing e) = some own.home) (stands : own.home ∈ scopeIds s) (bare : ∀ x, ¬ own.region s x) (rests : ∀ id, own.acts = some id → on s (thing e) = some id) (unread : ∀ o writes, Apart' (closerEffect o writes) effect)
     (moved : ∀ t, ranUnit Registry.hooks ctx e s = some t → Moved Loose Cls (· = thing e) (fun id => own.acts = some id) v own.home s t) : Acts ctx Loose Cls v e s :=
   have roomless : ∀ {y entry}, ¬ Thing.room y entry = thing e := fun same => by rw [← same] at seat; cases seat
-  .unit (spent := (· = thing e)) (mine := fun id => own.acts = some id) beside runs seat stands rfl (fun _ _ other => other) (fun _ same => same) (fun x inside => (bare x inside).elim) (.inl rests) unread (fun id same => .inl (.inl (rests id same))) (fun _ _ same => (roomless same).elim) moved
+  .unit (spent := (· = thing e)) (mine := fun id => own.acts = some id) beside runs seat stands rfl (fun _ _ other => other) (fun _ same => same.elim (fun same => same) fun ⟨x, inside, _⟩ => (bare x inside).elim) (fun x inside => (bare x inside).elim) (.inl rests) unread (fun id same => .inl (.inl (rests id same))) (fun _ _ same => (roomless same).elim) moved
 
 /-- What a class of kinds is: claims that last, and a unit known of each. -/
 structure Class (ctx : Ctx) (Loose : ElementId → Prop) (Cls : State → Thing → Prop) : Prop where
@@ -197,8 +197,8 @@ theorem ran_fresh (key : Keyed v e) (waits : Waits s e) (unrun : ∀ entry, e = 
   | signal _ signal batch => cases key; obtain ⟨_, step, _⟩ := K5bSignalled.act_steps waits.1 (K5bLanes.signal_run.mp ran); exact Laws.Step.fireStep_fresh step
   | idle entry => exact ⟨by rw [Std.ExtTreeMap.contains_eq_isSome_getElem?, unrun entry rfl]; rfl, (K5bLanes.idleUnit_other (ctx := ctx) key).1⟩
 
-/-- Nothing that waits is in an idle scope occurrence. -/
-theorem Idling.outside (always : Always ctx s) {entry : ScopeOccurrence} (idle : Idling s entry) {th : Thing} (there : There s th) {z : ScopeOccurrenceId} (at_ : sits th = some z) (stands : z ∈ s.scopeMap) : ¬ Above z entry.id := fun above => by
+/-- Nothing else that waits or stands is in an idle scope occurrence. -/
+theorem Idling.outside (always : Always ctx s) {entry : ScopeOccurrence} (idle : Idling s entry) {th : Thing} (there : There s th) (other : ¬ th = .room entry.id entry) {z : ScopeOccurrenceId} (at_ : lies th = some z) (stands : z ∈ s.scopeMap) : ¬ Above z entry.id := fun above => by
   have formed := always.rest.formed
   have inside := atOrBelow_suffix.mpr above
   simp only [atOrBelow, Bool.or_eq_true, beq_iff_eq] at inside
@@ -207,24 +207,50 @@ theorem Idling.outside (always : Always ctx s) {entry : ScopeOccurrence} (idle :
     cases th with
     | token k token => exact idle.away always ⟨_, .token there (Option.some.inj at_)⟩ rfl
     | signal k signal => exact idle.2 k signal there at_
-    | room => cases at_
+    | room y r => cases at_; obtain rfl := Option.some.inj (there.1.symm.trans (entry_at always idle.1)); exact other rfl
     | arrival id flow => exact idle.away always ⟨_, .parked there (Option.some.inj at_)⟩ rfl
   · obtain ⟨_, _, free⟩ := K5bLanes.idle_free formed ⟨entry, idle.1, rfl⟩
     exact K5bLanes.idle_leaf formed free (Option.some_get (Std.ExtTreeMap.mem_iff_isSome_getElem?.mp stands)).symm under
+
+/-- A completion's step, and where it is. -/
+theorem closer_stepped (good : Good ctx Cls s) {entry : ScopeOccurrence} (idle : Idling s entry) (waits : Waits s (.idle entry)) {o : Occurrence} (room : Room ctx Loose entry.id entry v o s) (items : ∀ key : ItemKey, t.openItems[key]? = s.openItems[key]?)
+    (moved : Moved Loose Cls (· = thing (.idle entry)) (· = o.id) v o.scope s t) : Stepped Loose Cls (· = thing (.idle entry)) (· = o.id) v o.scope s t where
+  toMoved := moved
+  seat := by
+    have scope : o.id.scope = o.scope := good.always.rest.formed.owned.occurrenceKeys _ (mem_occurrenceList.mpr ⟨_, room.record⟩)
+    exact ⟨_, waits.there good.always, rfl, .inr ⟨_, _, rfl, scope ▸ owned_parent good.always.rest.formed (entry_at good.always idle.1) room.owner⟩⟩
+  owed id same := ⟨_, waits.there good.always, rfl, .inl (.inl (same ▸ room.owner))⟩
+  rooms y one same _ := by
+    obtain ⟨rfl, rfl⟩ := Thing.room.inj same
+    exact ⟨fun x owns => Option.some.inj (owns.symm.trans room.owner), .inl idle⟩
+  kept key item found _ _ := (items key).trans found
+  outside th at_ other z sat stands y one same _ := by
+    obtain ⟨rfl, rfl⟩ := Thing.room.inj same
+    exact idle.outside good.always at_ other sat stands
 
 /-- **A unit leaves the class**, and every other one still waits. -/
 theorem Acts.leaves (wired : Wired ctx) (asked : K5bDue.Asked ctx.program) (keeps : Keeps ctx Loose Cls) (good : Good ctx Cls s) (waits : Waits s e) (acts : Acts ctx Loose Cls v e s) (ran : ranUnit Registry.hooks ctx e s = some t) :
     Good ctx Cls t ∧ ∃ (spent : Thing → Prop) (mine : OccurrenceId → Prop) (σ : ScopeOccurrenceId), (∀ e', Waits s e' → thing e' ≠ thing e → ¬ spent (thing e')) ∧ Moved Loose Cls spent mine v σ s t := by
   have there := waits.there good.always
   cases acts with
-  | unit beside runs seat _ takes leaves _ _ _ _ owed rooms moved =>
+  | unit beside runs seat _ takes leaves acts _ _ _ owed rooms moved =>
     have made := (runs s t).mp ran
     refine ⟨good.moved keeps (beside.whole t made) (beside.rested made) { moved t ran with
-      seat := ⟨_, there, takes, .inl seat⟩, owed := fun id same => ?_, rooms := fun y entry one two => (rooms y entry one two).1, outside := fun th at_ other z sat stands y entry one two => (rooms y entry one two).2 th at_ other z sat stands }, _, _, _, leaves, moved t ran⟩
+      seat := ⟨_, there, takes, .inl seat⟩, owed := fun id same => ?_, rooms := fun y entry one two => ?_, outside := fun th at_ other z sat stands y entry one two => (rooms y entry one two).2.2 th at_ other z sat stands
+      kept := fun key item found free unhung => ?_ }, _, _, _, leaves, moved t ran⟩
     rcases owed id same with here | hung | ⟨y, entry, one, two, inside⟩
     · exact ⟨_, there, takes, .inl here⟩
     · exact ⟨_, there, takes, .inr (.inl hung)⟩
     · exact ⟨_, two, one, .inr (.inr ⟨y, entry, rfl, inside⟩)⟩
+    · refine Eq.trans (beside.still made (c := .item key) fun written => ?_) found
+      have run := good.always.rest.running
+      simp only [runningOf, Prod.mk.injEq] at run
+      rcases beside.tells.item good.always.rest.formed (untabled_of good.always.rest.formed run.1 beside.tells.unrun beside.tells.unseeded) (beside.writes _ written) found with here | ⟨x, region, above⟩ | ⟨key', item', h, found', here, hangs, same⟩
+      · exact free (acts _ (.inl here))
+      · exact free (acts _ (.inr ⟨x, region, above⟩))
+      · exact unhung key' item' h found' hangs (acts _ (.inl here)) same
+    · obtain ⟨owner, ⟨z, r, h, onto, stands, taken, owns, above⟩, _⟩ := rooms y entry one two
+      exact ⟨owner, .inr ⟨thing e, z, r, h, there, takes, fun (y' : ScopeOccurrenceId) (entry' : ScopeOccurrence) (same : thing e = .room y' entry') => (by rw [same] at seat; cases seat), onto, stands, taken, owns, above⟩⟩
   | @writes entry o _ _ _ _ _ is_ room model moved =>
     subst is_
     have pends := room.pends good.always asked waits.1
@@ -236,11 +262,7 @@ theorem Acts.leaves (wired : Wired ctx) (asked : K5bDue.Asked ctx.program) (keep
     have left := closer_left wired model pends.closes made
     have whole := closer_whole wired asked good.always.whole pends bare left.bound made
     have scope : o.id.scope = o.scope := good.always.rest.formed.owned.occurrenceKeys _ (mem_occurrenceList.mpr ⟨_, room.record⟩)
-    refine ⟨good.moved keeps whole ⟨whole.mixed.placed.1, left.compact, left.quiet, left.running⟩ (spent := (· = thing (.idle entry))) { moved t ran with
-      seat := ⟨_, there, rfl, .inr ⟨_, _, rfl, scope ▸ owned_parent good.always.rest.formed (entry_at good.always waits.1) room.owner⟩⟩
-      owed := fun id same => ⟨_, there, rfl, .inl (.inl (same ▸ room.owner))⟩
-      rooms := fun y one same _ x owns => by cases same; exact Option.some.inj (owns.symm.trans room.owner)
-      outside := fun th at_ _ z sat stands y one same _ => by cases same; exact waits.outside good.always at_ sat stands }, (· = thing (.idle entry)), (· = o.id), o.scope, fun _ _ other => other, moved t ran⟩
+    exact ⟨good.moved keeps whole ⟨whole.mixed.placed.1, left.compact, left.quiet, left.running⟩ (closer_stepped good waits waits room (K5bLanes.closer_homes wired model pends.closes made).items (moved t ran)), (· = thing (.idle entry)), (· = o.id), o.scope, fun _ _ other => other, moved t ran⟩
 
 /-! ## Any two change places -/
 
@@ -332,7 +354,7 @@ theorem exchange (wired : Wired ctx) (asked : K5bDue.Asked ctx.program) (cls : C
     | @unit own' effect' F' W' run' Holds' spent' mine' b runs' seat' stands' takes' leaves' actsB clear' rests' unread' owed' rooms' moved' =>
       have differ : ∀ id, own.acts = some id → own'.acts ≠ some id := fun id one two => by
         rcases rests' with rests' | rests'
-        · exact apart.2 id (rests' id two) (acts id one)
+        · exact apart.2 id (rests' id two) (acts id (.inl one))
         · rcases rests with rests | rests
           · exact (rests' id two).2 _ waits others' (.inl (rests id one))
           · exact (rests' id two).2 _ waits others' (rests id one).1
@@ -345,7 +367,7 @@ theorem exchange (wired : Wired ctx) (asked : K5bDue.Asked ctx.program) (cls : C
     | @writes entry o _ _ _ _ _ is_ room model moved' =>
       subst is_
       have pends := room.pends always asked waits'.1
-      have sep := closer_sep always asked waits' room a.seat (Acts.seat (.unit a runs seat stands takes leaves acts clear rests unread owed rooms moved) always waits waits' other seat stands) (fun one => apart.2 _ room.owner (acts _ one)) fun x inside => (clear x inside _ waits' others).2 _ rfl
+      have sep := closer_sep always asked waits' room a.seat (Acts.seat (.unit a runs seat stands takes leaves acts clear rests unread owed rooms moved) always waits waits' other seat stands) (fun one => apart.2 _ room.owner (acts _ (.inl one))) fun x inside => (clear x inside _ waits' others).2 _ rfl
       obtain ⟨u, c, d⟩ := neighbour_closer_meet wired asked always.whole model pends (untokened always room.unit) a sep (K5bGeneral.Unrelated.symm unrelated) (unread _ _) ((runs _ _).mp ran) ((K5bLanes.idle_run key').mp ran')
       exact ⟨u, (K5bLanes.idle_run key').mpr c, (runs _ _).mpr d⟩
   | @writes entry o _ _ _ _ _ is_ room model moved =>

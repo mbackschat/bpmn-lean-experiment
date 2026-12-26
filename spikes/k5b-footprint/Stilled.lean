@@ -1,6 +1,6 @@
 module
 
-public import Acting
+public import Shifting
 public import Swaps
 public import Moves
 public import Meeting
@@ -330,6 +330,22 @@ theorem _root_.K5bGeneral.Tells.parked {id : OccurrenceId} (written : F.writes (
     | marked _ at_ => cases at_
     | closing _ _ at_ => cases at_
 
+theorem _root_.K5bGeneral.Tells.item {key : ItemKey} {item : OpenItem} (written : F.writes (.item key)) (stands : s.openItems[key]? = some item) : Hit q s key.occurrence := by
+  rcases told.spoils formed written (fun h => h) with extra | spoils
+  · cases extra with
+    | gone _ _ _ gone => cases gone
+    | departed _ _ _ _ departed => cases departed with | gone gone => cases gone
+  · cases spoils with
+    | own owns => cases owns with | item own => exact (K5bCarried.item_old formed untabled stands own).elim
+    | acted _ at_ => cases at_
+    | attached at_ => cases at_
+    | taken takes at_ => cases at_; exact Spends.hit told takes.stands takes.spends
+    | gone ended at_ => cases at_; exact Spends.hit told ended.stands ended.spends
+    | removed within at_ => cases at_ with
+      | item inside found => obtain ⟨x, region, above⟩ := within; exact .inr (.inl ⟨x, region, List.IsSuffix.trans above (atOrBelow_suffix.mp inside)⟩)
+    | marked _ at_ => cases at_
+    | closing _ _ at_ => cases at_
+
 theorem _root_.K5bGeneral.Tells.interrupted {z : ScopeOccurrenceId} (written : F.writes (.interrupted z)) (stands : z ∈ s.scopeMap) : Within q s z := by
   rcases told.spoils formed written (fun h => h) with extra | spoils
   · cases extra with
@@ -350,4 +366,4 @@ end
 end K5bAlways
 
 #print axioms K5bGeneral.Tells.record
-#print axioms K5bGeneral.Tells.interrupted
+#print axioms K5bGeneral.Tells.item

@@ -242,13 +242,22 @@ def Onto (s : State) (th : Thing) (id : OccurrenceId) : Prop := on s th = some i
 def Owed (s : State) (spent : Thing → Prop) (id : OccurrenceId) : Prop := ∃ th, There s th ∧ spent th ∧
   (Onto s th id ∨ (∃ (key : ItemKey) (item : OpenItem) (h : OccurrenceId), s.openItems[key]? = some item ∧ Onto s th h ∧ item.attachedTo = some h ∧ key.occurrence = id) ∨ ∃ y entry, th = .room y entry ∧ Above id.scope y)
 
+/-- Where a thing is, a scope occurrence where it stands. -/
+def lies : Thing → Option ScopeOccurrenceId
+  | .room y _ => some y
+  | th => sits th
+
 /-- **A step, and where it is.** What it takes says where it works, for what it accounts, and what is beside it: so a claim on what lies elsewhere is kept with no
 word on the kind of step. -/
 structure Stepped (Loose : ElementId → Prop) (Cls : State → Thing → Prop) (spent : Thing → Prop) (mine : OccurrenceId → Prop) (v : UnitKey) (σ : ScopeOccurrenceId) (s t : State) : Prop extends Moved Loose Cls spent mine v σ s t where
   seat : ∃ th, There s th ∧ spent th ∧ (sits th = some σ ∨ ∃ y entry, th = .room y entry ∧ y.parent? = some σ)
   owed : ∀ id, mine id → Owed s spent id
-  rooms : ∀ y entry, spent (.room y entry) → There s (.room y entry) → ∀ o, entry.occurrence = some o → mine o
-  outside : ∀ th, There s th → ¬ spent th → ∀ z, sits th = some z → z ∈ s.scopeMap → ∀ y entry, spent (.room y entry) → There s (.room y entry) → ¬ Above z y
+  kept : ∀ (key : ItemKey) item, s.openItems[key]? = some item → ¬ mine key.occurrence → (∀ (key' : ItemKey) item' h, s.openItems[key']? = some item' → item'.attachedTo = some h → mine h → key'.occurrence ≠ key.occurrence) → t.openItems[key]? = some item
+  /-- It takes a scope occurrence as an idle one's completion, or because what it goes on with owns that or one around it. -/
+  rooms : ∀ y entry, spent (.room y entry) → There s (.room y entry) → (∀ o, entry.occurrence = some o → mine o) ∧
+    (Idling s entry ∨ ∃ th z r h, There s th ∧ spent th ∧ (∀ y' entry', th ≠ .room y' entry') ∧ Onto s th h ∧ There s (.room z r) ∧ spent (.room z r) ∧ r.occurrence = some h ∧ Above y z)
+  /-- What it takes of the tree it takes whole. -/
+  outside : ∀ th, There s th → ¬ spent th → ∀ z, lies th = some z → z ∈ s.scopeMap → ∀ y entry, spent (.room y entry) → There s (.room y entry) → ¬ Above z y
 
 /-! ## A Sub-Process that will complete -/
 
