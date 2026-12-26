@@ -142,11 +142,14 @@ local instance waitsRemoving : K5bAccuracy.Waits := .all
 variable {ctx : Ctx} {s t : State} {v w : UnitKey} {Loose : ElementId → Prop} {Cls : State → Thing → Prop} {e : Enabled}
 variable {q : K5bGeneral.Own} {effect : Effect} {F W : Foot} {run : State → Outcome} {Holds : State → Prop}
 
+/-- What such a unit accounts for: what it goes on with, and of what stands all it may end. -/
+def Mine_ (q : K5bGeneral.Own) (s : State) (id : OccurrenceId) : Prop := q.acts = some id ∨ Hit q s id ∧ ∃ o, s.occurrenceMap[id]? = some o
+
 /-- What a step that opens nothing leaves was there, but what it queued. -/
 structure Shrinks (v : UnitKey) (q : K5bGeneral.Own) (s t : State) : Prop where
   drained : t.queuedSignals[v]? = none
   tokens : ∀ (key : UnitKey) token, t.queuedTokens[key]? = some token → s.queuedTokens[key]? = some token ∨ token.busyScope = q.home ∧ ∃ i, key = v.tokenUnit i
-  signals : ∀ (key : UnitKey) signal, t.queuedSignals[key]? = some signal → s.queuedSignals[key]? = some signal ∨ (∃ i, key = v.signalUnit i) ∧ (∀ id, names signal = some id → Hit q s id) ∧ home signal = some q.home
+  signals : ∀ (key : UnitKey) signal, t.queuedSignals[key]? = some signal → s.queuedSignals[key]? = some signal ∨ (∃ i, key = v.signalUnit i) ∧ (∀ id, names signal = some id → Mine_ q s id) ∧ home signal = some q.home
   records : ∀ (id : OccurrenceId) o, t.occurrenceMap[id]? = some o → s.occurrenceMap[id]? = some o
   scopes : ∀ (z : ScopeOccurrenceId) r, t.scopeMap[z]? = some r → s.scopeMap[z]? = some r
   items : ∀ (key : ItemKey) item, t.openItems[key]? = some item → s.openItems[key]? = some item
@@ -162,7 +165,7 @@ def Takes_ (q : K5bGeneral.Own) (s : State) (one th : Thing) : Prop := th = one 
 /-- **What is beside such a unit**: nothing that waits is in what it may end, or rests on what it may end. -/
 structure Spares_ (q : K5bGeneral.Own) (s : State) (one : Thing) : Prop where
   sits : ∀ th, There s th → th ≠ one → ∀ z, sits th = some z → ¬ Within q s z
-  rests : ∀ th, There s th → ¬ Takes_ q s one th → ∀ id, on s th = some id → ¬ Hit q s id
+  rests : ∀ th, There s th → ¬ Takes_ q s one th → ∀ id, on s th = some id → ¬ Mine_ q s id
   unmarked : ∀ z, Within q s z → s.interrupted[z]? = none
 
 theorem Neighbour.beside (b : Neighbour ctx v q effect F W run Holds s) (ran : run s = .ok t) {c : Cell} (unwritten : ¬ W.writes c) : c.Agree s t := b.still ran fun written => unwritten (b.writes _ written)
@@ -217,7 +220,7 @@ theorem Shrinks.back {signal : Signal} (shrinks : Shrinks v q s t)
 /-- **What a told unit that opens nothing does to what waits.** -/
 theorem spoiled_moved (always : Always ctx s) (b : Neighbour ctx v q effect F W run Holds s) (ran : run s = .ok t) {signal : Signal} (waits : s.queuedSignals[v]? = some signal) (seat : home signal = some q.home) (shrinks : Shrinks v q s t) (spares : Spares_ q s (.signal v signal))
     (bornT : ∀ i token, t.queuedTokens[v.tokenUnit i]? = some token → Cls t (.token (v.tokenUnit i) token)) (bornS : ∀ i one, t.queuedSignals[v.signalUnit i]? = some one → Cls t (.signal (v.signalUnit i) one))
-    (bornR : ∀ y entry, t.scopeMap[y]? = some entry → Within q s y → Cls t (.room y entry)) : Moved Loose Cls (Takes_ q s (.signal v signal)) (Hit q s) v q.home s t where
+    (bornR : ∀ y entry, t.scopeMap[y]? = some entry → Within q s y → Cls t (.room y entry)) : Moved Loose Cls (Takes_ q s (.signal v signal)) (Mine_ q s) v q.home s t where
   ran w other := Neighbour.beside b ran (c := .transition w) fun written => other (b.tells.transition always.rest.formed written)
   status := Neighbour.beside b ran (c := .status) (b.tells.status always.rest.formed)
   keeps := spoiled_keeps always b ran waits spares
@@ -230,7 +233,7 @@ theorem spoiled_moved (always : Always ctx s) (b : Neighbour ctx v q effect F W 
     · cases same; exact spares.sits th there (fun same => other (.inl same)) y at_ within
   tokens := shrinks.tokens
   signals key one found := (shrinks.signals key one found).imp (fun h => h) fun ⟨new, named, at_⟩ => ⟨new, fun id is_ => .inl (named id is_), fun y is_ => .inl (Option.some.inj (is_.symm.trans at_))⟩
-  held id o found other := Eq.trans (Neighbour.beside b ran (c := .record id) fun written => other (b.tells.record always.rest.formed (Neighbour.untabled always b) written found)) found
+  held id o found other := Eq.trans (Neighbour.beside b ran (c := .record id) fun written => other (.inr ⟨b.tells.record always.rest.formed (Neighbour.untabled always b) written found, o, found⟩)) found
   records id o found := .inl (shrinks.records id o found)
   scopes z r found := .inl (shrinks.scopes z r found)
   items key item found := .inl (shrinks.items key item found)
