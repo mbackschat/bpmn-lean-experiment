@@ -1,0 +1,34 @@
+{
+  "kind": "scenario",
+  "id": "throw-handler-order-signal-interrupting-event-subprocess",
+  "profile": "cibseven-2.2.0",
+  "bpmn": {
+    "id": "throw-handler-order-signal-interrupting-event-subprocess",
+    "relativePath": "scenarios/open-rows/throw-handler-order/signal-interrupting-event-subprocess.bpmn",
+    "sha256": "5c199cbb50ccf334a81588083ac0000184077a59de4a56a09ffd72785384c587",
+    "sourceOverlay": null
+  },
+  "stimuli": [
+    {
+      "kind": "start",
+      "commandId": "s01-start",
+      "instanceId": "Instance_1",
+      "variables": []
+    }
+  ],
+  "provenance": {
+    "normativeRefs": [
+      "BPMN 2.0.2 §13.3.1",
+      "BPMN 2.0.2 §10.5.1",
+      "BPMN 2.0.2 §10.5.6",
+      "BPMN 2.0.2 §13.5.4"
+    ],
+    "cibRevision": "834a9874760de8a0107f7c1b32806e37f17fb017",
+    "cibRefs": [
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/bpmn/behavior/ThrowSignalEventActivityBehavior.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/persistence/entity/EventSubscriptionManager.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/interceptor/CommandInvocationContext.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/pvm/runtime/operation/PvmAtomicOperationActivityStartCreateScope.java"
+    ]
+  }
+}
