@@ -90,11 +90,11 @@ Rows PF1 to PF7 were refuted on the lineage of steps 5 and 8. On 2026-12-26 the 
 | PF46 | A Conditional firing that a write makes true and the same unit drops is journalled in that unit's transition | was false: a kernel defect in Lean and TypeScript | Step 6; every flattened journal looked right | Fixed in `25fce91b0`, its law restored in `9ff45bbbb`. It is the only kernel defect the pilot found |
 | PF47 | All orders the kernel allows agree | not refuted | Step 14, TypeScript: 4,134 closures of 677 admitted programs, 464 with a real choice, 3 cut at the run limit | Evidence from sampled programs, not a proof |
 | PF48 | Admission refuses only programs whose orders disagree | false, by design | Two concurrent writers beside an interrupting Conditional boundary (`flow.concurrentWrite`) and loops beside writers are refused though their orders agree | Conservative refusals, no defect |
-| PF49 | The guarantee behind the compensation order check follows from the check as it stands | not proved; it needs an obligation that recurs with each feature | Step 13. A stricter check avoids it: under `orderInvariant`, `openRead` drops the exception `endsWith`, and it reads the relation of the law instead of `restBeside` | **Owner decision, open.** The stricter check would refuse none of the repository's 43 models under `bpmn-2.0.2`, 1 of 104 under each CIB profile (`scenarios/open-rows/compensation-order-and-multiplicity/depth-first-completion.bpmn`, still admitted there if the check is stricter only under `orderInvariant`), 11 of 744 generated nested and 53 of 2,907 generated flat models. The proof is guessed at 5/13.5/37.5 h with it and 5.8/15.5/43 h without; the change itself at 0.5/1.5/4 h. The forecast below assumes the stricter check |
+| PF49 | The guarantee behind the compensation order check follows from the check as it stands | not proved; it needs an obligation that recurs with each feature | Step 13. A stricter check avoids it: under `orderInvariant`, `openRead` drops the exception `endsWith`, and it reads the relation of the law instead of `restBeside` | **Deferred by the owner (2026-12-26) until part two starts:** it helps only that part's proof and would refuse models now. The stricter check would refuse none of the repository's 43 models under `bpmn-2.0.2`, 1 of 104 under each CIB profile (`scenarios/open-rows/compensation-order-and-multiplicity/depth-first-completion.bpmn`, still admitted there if the check is stricter only under `orderInvariant`), 11 of 744 generated nested and 53 of 2,907 generated flat models. The proof is guessed at 5/13.5/37.5 h with it and 5.8/15.5/43 h without; the change itself at 0.5/1.5/4 h. The forecast below assumes the stricter check |
 
 ## Forecast after step 17
 
-Agent hours, low/expected/high. Most rows are guesses scaled from a few measured units. The owner's ceiling is 169 hours, spent and remaining together from 2026-12-25 ([owner intents](../../OWNER-INTENTS-REGISTER.md)).
+Agent hours, low/expected/high. Most rows are guesses scaled from a few measured units. The owner's ceiling is 182 hours (raised from 169 on 2026-12-26 on this forecast), spent and remaining together from 2026-12-25 ([owner intents](../../OWNER-INTENTS-REGISTER.md)).
 
 | Part | Remaining | With the 20.4 hours spent |
 |---|---|---|
@@ -105,9 +105,9 @@ Agent hours, low/expected/high. Most rows are guesses scaled from a few measured
 | The stricter compensation check of PF49, in both languages | 0.5/1.5/4 | - |
 | Both parts | 68.2/162.1/409.0 | 88.6/182.5/429.4 |
 
-Both parts together exceed the ceiling on the expected figure. The limits of the forecast:
+Both parts together just reach the ceiling on the expected figure, before the two missing rows below. The limits of the forecast:
 
 - Three rows are likely too low, with no measured correction: the law for idle scope occurrences (0.8 h expected), the induction with the main theorem (8.8 h) and the landing of steps 11 to 17 (4.5 h).
 - Two rows are missing: passive compensation records in part one (PF28), and the theorem that ties `Laws.Work.Waits` to `openWork` ([K5a landing ledger](../../PLAN.md#k5a-landing-ledger)).
 - Up to 5.5 expected hours may be counted twice, since the measured price of a further unit kind now includes its footprint. Nothing is deducted until the obligations are mapped. The placement rows overlap with the price of PF8 in the same way.
-- The rows of part two assume the stricter compensation check of PF49.
+- The rows of part two assume the stricter compensation check of PF49. Without it both parts come to about 183 expected hours.

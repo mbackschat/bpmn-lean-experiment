@@ -4,7 +4,7 @@ K5b proves settle agreement (P6): every schedule of a closure's units that settl
 
 ## Status (2026-12-26)
 
-K5b is paused. The pilot the owner approved is finished with 20.4 of its 24 agent hours, and the owner is asked, not decided, to approve a bounded test of at most 9 agent hours, counted within the ceiling of 169 hours ([owner intents](../../OWNER-INTENTS-REGISTER.md)). No approval so far covers the test, neither the pilot's 24 hours nor the ceiling itself, so no proof work starts before the answer. The [findings ledger](PILOT-FINDINGS-LEDGER.md) holds every finding with its evidence and the forecast.
+The pilot the owner approved is finished with 20.4 of its 24 agent hours. On 2026-12-26 the owner approved a bounded test of at most 9 agent hours, counted within the ceiling, now 182 hours ([owner intents](../../OWNER-INTENTS-REGISTER.md)). It runs on `spike/k5b-test-1`, branched from `spike/pilot-17`, and asks the hub question first. No approval covers proof work beyond the test. The [findings ledger](PILOT-FINDINGS-LEDGER.md) holds every finding with its evidence and the forecast.
 
 | Question | State |
 |---|---|
@@ -13,12 +13,12 @@ K5b is paused. The pilot the owner approved is finished with 20.4 of its 24 agen
 | Refuted | Six obligations on the registered hooks and the nesting contract (PF1 to PF8), the ghost's step premise (PF9), the loose relation (PF13), "a join leaves no descendant live" (PF14), nine statements about states and units (PF15 to PF23) and both idle laws (PF27). Two theorems were empty and are repaired (PF31, PF32) |
 | Open: hub question | Whether `Fact`, the extension point of the newest contract, is a hub: today a new constructor reopens finished proofs (PF42) |
 | Part one's domain | Part one, settle agreement without executing compensation, must cover passive compensation records too: a program with a compensation handler and no throw keeps them (PF28) |
-| Price | A forecast, mostly guesses: part one 67/126/282 agent hours in all, both parts 89/183/429 (low/expected/high, the pilot's 20.4 included), so both parts exceed the ceiling on the expected figure |
-| Second owner decision, open | The stricter compensation order check (PF49) |
+| Price | A forecast, mostly guesses: part one 67/126/282 agent hours in all, both parts 89/183/429 (low/expected/high, the pilot's 20.4 included), so both parts just reach the ceiling on the expected figure, with two pieces of work not priced |
+| Deferred by the owner until part two starts | The stricter compensation order check (PF49) |
 
 The bounded test: one admitted Signal throw against an idle completion that writes, from a real opening through the induction over `Due` to `ClosuresAgree`, with real first moves and no assumed start, with a witness that keeps a retained compensation record, and with an extension test that adds the three missing observations (an instance's status, retained records, the value in a loop's record) and leaves the throw and loop proofs unchanged. It stops at a recurring hub or at the limit. If it fails, the choice is a closed proved subdomain with the rest tested, or postponing K5b, which is the owner's decision alone.
 
-To resume: read the findings ledger, then the branches below. The newest proof line is `spike/pilot-17`. No pilot branch has been pushed, so proof work on another machine first needs that branch from the maintainer's archive; the ledger and this record are enough to understand the state and to decide. Of the pilot, only the kernel fix `25fce91b0` with its law in `9ff45bbbb` is on the mainline of K5b.
+To resume: read the findings ledger, then the branches below. The newest proof line is `spike/pilot-17`. It is pushed; the other pilot branches lie only in the maintainer's archive. Of the pilot, only the kernel fix `25fce91b0` with its law in `9ff45bbbb` is on the mainline of K5b.
 
 ## Branches
 
@@ -51,8 +51,8 @@ The spike branches up to 2026-12-24 are calibrations; each one's report is `spik
 | `docs/k5b-x-reclass` | `0e38321506e3a1f1402ee6966f0be63cf63e73a5` | two invariant checks reclassified S to X | on origin |
 | `spike/k5b-relation` | `5b65e1052` | the corrected closure relation, `Pending` with `Before`, the parentless-root proofs | calibration, not for landing: its `resumed` default repeats M4's smell, so task #411 lands first |
 | `spike/k5b-port` | `b561403c0` | `fire_fire_commute`'s cone ported from the draft, the shift adapter in `spikes/k5b-relation/Exchange.lean`, frame presence at a framed Activity's behaviour | calibration, not for landing: it carries the draft's shape changes and fails guards 3, 6, 9 and 15 |
-| `spike/k5b-layers` | archive only, `b264f1837` | the composition layers ported onto the corrected relation under `Fit.rootless`, the Terminate exchange, the catch unit kind | calibration, not for landing: one unit kind built, guards 6, 9 and 15 fail |
-| `spike/k5b-rootless` | archive only, `7cb926ff6` | `Fit.rootless` weakened to `Fit.alone` (a queued group root is the only queued signal), a compensation root preempting a batch head, the `complete` signal's footprint case | calibration, not for landing |
+| `spike/k5b-layers` | `b264f1837` | the composition layers ported onto the corrected relation under `Fit.rootless`, the Terminate exchange, the catch unit kind | calibration, not for landing: one unit kind built, guards 6, 9 and 15 fail |
+| `spike/k5b-rootless` | `7cb926ff6` | `Fit.rootless` weakened to `Fit.alone` (a queued group root is the only queued signal), a compensation root preempting a batch head, the `complete` signal's footprint case | calibration, not for landing |
 | `spike/k5b-group` | `9cf4f1070` | gate 1: the multi-instance group square at `countInstance`, the compensation square's two-step gap | calibration, not for landing |
 | `spike/k5b-induction` | `c4882c3c6` | gate 2: the charged-prefix completion induction, the shifted square, U4 | calibration, not for landing |
 | `spike/k5b-induction3` | `8473d979b` | gate 2c: M16's `Establishing` per unit kind, a RootY slice, the wrapper premises | calibration, not for landing |
@@ -74,7 +74,7 @@ The spike branches up to 2026-12-24 are calibrations; each one's report is `spik
 | `spike/pilot-13` | archive only, `f4d6ca84067a033f533ef10c042fe8acecdd4cc4` | step 13: what the stricter compensation check avoids | pilot, not for landing |
 | `spike/pilot-15` | archive only, `d838d6bc23294d36da39c5a56dc637cb2826de7f` | step 15: an interrupting boundary Event as a unit kind, in a contract that is a hub | pilot, not for landing |
 | `spike/pilot-16` | archive only, `8bb64879938481fc6ae0e73b1898d7848ebd7944` | step 16: the newer contract over `Due`; its `thrown_square` is empty | pilot, not for landing |
-| `spike/pilot-17` | archive only, `72f9ff85953a57eaf6753b9e07c2a5d56f226571` | step 17: the repaired square with two concrete programs, a throw against an entry, a loop's finish | pilot, not for landing; the newest line |
+| `spike/pilot-17` | `72f9ff85953a57eaf6753b9e07c2a5d56f226571` | step 17: the repaired square with two concrete programs, a throw against an entry, a loop's finish | pilot, not for landing; the newest line |
 | `spike/k5b-final` | `6248bceee` | the K5b proof draft, about 334 commits behind | pushed for resume; port or restate per the repricing |
 
 ## External review findings
