@@ -220,6 +220,24 @@ theorem CastKnown.lasts (wired : Wired ctx) (known : CastKnown ctx v flow scope 
   rw [← picked]
   exact (broadcasting_seen wired (thrown := .signal record) (owner := .event header payload) ⟨0, rfl⟩ rfl reads (arrived_throwing known.unseeded at_) opens).symm
 
+/-- It changes no status. -/
+theorem CastKnown.status (wired : Wired ctx) (known : CastKnown ctx v flow scope source e header payload record type_ s) (ran : castRun ctx v flow scope source s = .ok t) : t.status = s.status := by
+  obtain ⟨_, _, kept⟩ := (known.runs wired).located s known.start (fun c _ => .refl c s) t () (lift_ok.mpr ran)
+  have := ((kept .status).2 fun written => by
+    cases written with
+    | own owned => cases owned
+    | solely _ _ named => obtain ⟨_, no⟩ := named; cases no
+    | acted _ acted => cases acted
+    | taken _ _ held => cases held
+    | removed _ _ _ _ clears => cases clears
+    | closing _ closed => cases closed
+    | counting _ counted => cases counted
+    | ended removes => cases removes.1
+    | unhosted _ no => cases no
+    | gone _ no => cases no
+    | marked _ _ _ no => cases no).1
+  simpa only [Cell.Agree] using this
+
 /-! ## Beside an arrival -/
 
 theorem regionless {q : Own} (idle : q.acts = none) (x : ScopeOccurrenceId) : ¬ q.region s x := fun ⟨_, acts, _⟩ => by rw [idle] at acts; cases acts
@@ -279,6 +297,13 @@ theorem cast_between : (∀ t, castRun ctx v flow scope source s = .ok t → Hol
   · obtain ⟨_, _, kept⟩ := (known.runs wired).located s known.start (fun c _ => .refl c s) t () (lift_ok.mpr ran)
     exact b.lasts (castOwn scope) t (idle_sep rfl beside.idle) (fun _ _ no => nomatch no) (known.adds wired ran) (known.whole wired asked whole ran) fun c read own => ((kept c).2 fun written => (cells.1 c written own).1 read).1
   · exact known.lasts wired (b.adds u made) (b.rested made) whole.bound fun c read own => b.still made fun written => cells.2 c (b.writes c written) own read
+
+/-- The arrival's token waits on. -/
+theorem waits_on (reads : V.reads (.token w)) (ran : castRun ctx v flow scope source s = .ok t) : t.queuedTokens[w]? = s.queuedTokens[w]? := by
+  have cells := cast_apart wired known b.tells beside.idle beside.rests beside.unrelated beside.apart
+  obtain ⟨_, _, kept⟩ := (known.runs wired).located s known.start (fun c _ => .refl c s) t () (lift_ok.mpr ran)
+  have := ((kept (.token w)).2 fun written => (cells.1 _ written nofun).1 reads).1
+  simpa only [Cell.Agree] using this
 
 /-- **The throw, then the arrival: they change places.** -/
 theorem cast_then (ran : castRun ctx v flow scope source s = .ok t) {y : State} (ran' : run t = .ok y) : ∃ u, run s = .ok u ∧ castRun ctx v flow scope source u = .ok y := by
