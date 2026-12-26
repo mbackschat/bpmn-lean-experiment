@@ -67,7 +67,10 @@ private theorem condition_holds {ctx : Ctx} {context : EvalContext} {candidate :
       split at ran
       · rename_i result evaluated
         simp only [evaluated]
-        cases result <;> simp_all
+        obtain ⟨held, read, ran⟩ := Laws.ok_bind ran
+        cases held with
+        | none => simp at ran
+        | some holds => cases ran; simp [Laws.State.asBool_some read]
       all_goals (rename_i evaluated; simp_all)
 
 private theorem firstTrue_spec {ctx : Ctx} {context : EvalContext} :

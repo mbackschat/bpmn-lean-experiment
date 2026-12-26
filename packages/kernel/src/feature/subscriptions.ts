@@ -126,6 +126,7 @@ import { jobPriority,
   EvaluationTag, admitValues, boundaryFire, deliveryTriggerChannel, evalContext,
   messageTriggerChannel, ctxInterruptInside, disarm, ownItems, rekindItem, withdrawHeld, withdrawHeldOf, withdrawHost, withdrawInside, withdrawOccurrence, type Catch, type Ctx,
   ClassifiedTag, TimerKind, armAt as armTimer, classify, ctxRequireFrame, dynamicCode, nameWithinBound,
+  MomentViewTag, TextViewTag, asMoment, asText,
 } from "../hooks.js";
 import {
   conditionOf, evaluateItem, evaluateItems, fireAll, predicateHolds, startEvent, withdrawal,
@@ -165,31 +166,24 @@ function resolveName(ctx: Ctx, context: EvalContext, name: ValueSource | null): 
     case ValueSourceTag.Expression: {
       const evaluation = ctx.evaluate(context, name.body);
       switch (evaluation.tag) {
-        case EvaluationTag.Value:
-          switch (evaluation.result.tag) {
-            case ValueTag.Null:
+        case EvaluationTag.Value: {
+          const text = asText(evaluation.result);
+          if (!text.ok) return text;
+          switch (text.value.tag) {
+            case TextViewTag.Null:
               // dynamic-only(extension CIB-INT-0024): the resolved name is the run's data.
               return failed(FailureTag.Unsupported, "message-name-empty");
-            case ValueTag.String:
+            case TextViewTag.Text:
               // dynamic-only(extension CIB-INT-0024): the resolved name is the run's data.
-              if (evaluation.result.value === "") return failed(FailureTag.Unsupported, "message-name-empty");
+              if (text.value.value === "") return failed(FailureTag.Unsupported, "message-name-empty");
               // dynamic-only(capacity CIB-LIM-0142): the resolved name is the run's data.
-              if (!nameWithinBound(evaluation.result.value)) return failed(FailureTag.Unsupported, "message-name-bound");
-              return committed(evaluation.result.value);
-            case ValueTag.Double:
-            case ValueTag.Date:
-              // dynamic-only(mechanism PLAN:A3): admission refuses every Double and Date source (`value.double`, `value.date`)
-              return failed(FailureTag.Unsupported, "value-kind");
-            case ValueTag.Bool:
-            case ValueTag.Int:
-            case ValueTag.Decimal:
-            case ValueTag.StringList:
-            case ValueTag.List:
-            case ValueTag.Map:
-            case ValueTag.Opaque:
+              if (!nameWithinBound(text.value.value)) return failed(FailureTag.Unsupported, "message-name-bound");
+              return committed(text.value.value);
+            case TextViewTag.Other:
               return failed(FailureTag.RolledBack, "message-name-type");
           }
-          return assertNever(evaluation.result);
+          return assertNever(text.value);
+        }
         case EvaluationTag.Failure:
           return failed(FailureTag.RolledBack, evaluation.code);
         case EvaluationTag.Unsupported:
@@ -226,31 +220,24 @@ function signalAddress(ctx: Ctx, context: EvalContext, trigger: SignalTrigger): 
         case ValueSourceTag.Expression: {
           const evaluation = ctx.evaluate(context, name.body);
           switch (evaluation.tag) {
-            case EvaluationTag.Value:
-              switch (evaluation.result.tag) {
-                case ValueTag.Null:
+            case EvaluationTag.Value: {
+              const text = asText(evaluation.result);
+              if (!text.ok) return text;
+              switch (text.value.tag) {
+                case TextViewTag.Null:
                   // dynamic-only(extension CIB-EXT-0041): the resolved name is the run's data.
                   return failed(FailureTag.Unsupported, "signal-name-empty");
-                case ValueTag.String:
+                case TextViewTag.Text:
                   // dynamic-only(extension CIB-EXT-0041): the resolved name is the run's data.
-                  if (evaluation.result.value === "") return failed(FailureTag.Unsupported, "signal-name-empty");
+                  if (text.value.value === "") return failed(FailureTag.Unsupported, "signal-name-empty");
                   // dynamic-only(capacity CIB-LIM-0142): the resolved name is the run's data.
-                  if (!nameWithinBound(evaluation.result.value)) return failed(FailureTag.Unsupported, "signal-name-bound");
-                  return committed({ tag: SignalAddressTag.Named, name: evaluation.result.value });
-                case ValueTag.Double:
-                case ValueTag.Date:
-                  // dynamic-only(mechanism PLAN:A3): admission refuses every Double and Date source (`value.double`, `value.date`)
-                  return failed(FailureTag.Unsupported, "value-kind");
-                case ValueTag.Bool:
-                case ValueTag.Int:
-                case ValueTag.Decimal:
-                case ValueTag.StringList:
-                case ValueTag.List:
-                case ValueTag.Map:
-                case ValueTag.Opaque:
+                  if (!nameWithinBound(text.value.value)) return failed(FailureTag.Unsupported, "signal-name-bound");
+                  return committed({ tag: SignalAddressTag.Named, name: text.value.value });
+                case TextViewTag.Other:
                   return failed(FailureTag.RolledBack, "signal-name-type");
               }
-              return assertNever(evaluation.result);
+              return assertNever(text.value);
+            }
             case EvaluationTag.Failure:
               return failed(FailureTag.RolledBack, evaluation.code);
             case EvaluationTag.Unsupported:
@@ -288,25 +275,18 @@ function timerText(ctx: Ctx, context: EvalContext, value: ValueSource): Result<r
     case ValueSourceTag.Expression: {
       const evaluation = ctx.evaluate(context, value.body);
       switch (evaluation.tag) {
-        case EvaluationTag.Value:
-          switch (evaluation.result.tag) {
-            case ValueTag.String:
-              return committed([evaluation.result.value, true]);
-            case ValueTag.Double:
-            case ValueTag.Date:
-              // dynamic-only(mechanism PLAN:A3): admission refuses every Double and Date source (`value.double`, `value.date`)
-              return failed(FailureTag.Unsupported, "value-kind");
-            case ValueTag.Null:
-            case ValueTag.Bool:
-            case ValueTag.Int:
-            case ValueTag.Decimal:
-            case ValueTag.StringList:
-            case ValueTag.List:
-            case ValueTag.Map:
-            case ValueTag.Opaque:
+        case EvaluationTag.Value: {
+          const moment = asMoment(evaluation.result);
+          if (!moment.ok) return moment;
+          switch (moment.value.tag) {
+            case MomentViewTag.Text:
+              return committed([moment.value.value, true]);
+            case MomentViewTag.Null:
+            case MomentViewTag.Other:
               return failed(FailureTag.RolledBack, "timer-value-type");
           }
-          return assertNever(evaluation.result);
+          return assertNever(moment.value);
+        }
         case EvaluationTag.Failure:
           return failed(FailureTag.RolledBack, evaluation.code);
         case EvaluationTag.Unsupported:

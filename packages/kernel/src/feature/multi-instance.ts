@@ -89,6 +89,7 @@ import {
 } from "../state.js";
 import {
   EvaluationTag, InstanceCompletion, collectionItems, ctxPositionLe, evalContext, hold, jobPriority, leaveScope, type Ctx,
+  NumberViewTag, asBool, asNumber,
 } from "../hooks.js";
 import { opening, sequential } from "./multi-instance/opening.js";
 
@@ -420,52 +421,39 @@ function parsedCount(rule: MultiInstanceCount, text: string): Result<number> {
  * integral Decimal, at Java's `int` width (CIB-EXT-0033, `MultiInstanceActivityBehavior:145-155`).
  */
 function countOf(rule: MultiInstanceCount, value: Value): Result<number> {
-  // Every value kind is named under each rule, so a new kind decides how it counts (KD7, `docs/REWRITE-2-PROPOSAL.md`).
+  const number = asNumber(value);
+  if (!number.ok) return number;
+  const view = number.value;
+  // Every form is named under each rule, so a new one decides how it counts (KD7, `docs/REWRITE-2-PROPOSAL.md`).
   switch (rule) {
     case MultiInstanceCount.Integer:
-      switch (value.tag) {
-        case ValueTag.Int:
-          return counted(rule, BigInt(value.value));
-        case ValueTag.Double:
-        case ValueTag.Date:
-          // dynamic-only(mechanism PLAN:A3): admission refuses every Double and Date source (`value.double`, `value.date`)
-          return failed(FailureTag.Unsupported, "value-kind");
-        case ValueTag.Null:
-        case ValueTag.Bool:
-        case ValueTag.Decimal:
-        case ValueTag.String:
-        case ValueTag.StringList:
-        case ValueTag.List:
-        case ValueTag.Map:
-        case ValueTag.Opaque:
+      switch (view.tag) {
+        case NumberViewTag.Integer:
+          return counted(rule, view.value);
+        case NumberViewTag.Fixed:
+        case NumberViewTag.Text:
+        case NumberViewTag.Null:
+        case NumberViewTag.Other:
           return notANumber;
       }
-      return assertNever(value);
+      return assertNever(view);
     case MultiInstanceCount.JavaInt:
-      switch (value.tag) {
-        case ValueTag.Int:
-          return counted(rule, BigInt(value.value));
-        case ValueTag.Decimal: {
-          const unit = 10n ** BigInt(value.scale);
+      switch (view.tag) {
+        case NumberViewTag.Integer:
+          return counted(rule, view.value);
+        case NumberViewTag.Fixed: {
+          const unit = 10n ** BigInt(view.scale);
           // dynamic-only(extension CIB-LIM-0010): CIB's `BigDecimal.intValue` truncates a fraction.
-          if (value.coefficient % unit !== 0n) return failed(FailureTag.Unsupported, "multiInstance.fractionalCount");
-          return counted(rule, value.coefficient / unit);
+          if (view.coefficient % unit !== 0n) return failed(FailureTag.Unsupported, "multiInstance.fractionalCount");
+          return counted(rule, view.coefficient / unit);
         }
-        case ValueTag.String:
-          return parsedCount(rule, value.value);
-        case ValueTag.Double:
-        case ValueTag.Date:
-          // dynamic-only(mechanism PLAN:A3): admission refuses every Double and Date source (`value.double`, `value.date`)
-          return failed(FailureTag.Unsupported, "value-kind");
-        case ValueTag.Null:
-        case ValueTag.Bool:
-        case ValueTag.StringList:
-        case ValueTag.List:
-        case ValueTag.Map:
-        case ValueTag.Opaque:
+        case NumberViewTag.Text:
+          return parsedCount(rule, view.value);
+        case NumberViewTag.Null:
+        case NumberViewTag.Other:
           return notANumber;
       }
-      return assertNever(value);
+      return assertNever(view);
   }
   return assertNever(rule);
 }
@@ -675,25 +663,9 @@ function stops(ctx: Ctx, loop: MultiInstance, run: MultiInstanceRun, index: numb
   const evaluation = ctx.evaluate(conditionContext(ctx, loop, run, index, scope, state), loop.completionCondition);
   switch (evaluation.tag) {
     case EvaluationTag.Value: {
-      const result = evaluation.result;
-      switch (result.tag) {
-        case ValueTag.Bool:
-          return committed(result.value);
-        case ValueTag.Double:
-        case ValueTag.Date:
-          // dynamic-only(mechanism PLAN:A3): admission refuses every Double and Date source (`value.double`, `value.date`)
-          return failed(FailureTag.Unsupported, "value-kind");
-        case ValueTag.Null:
-        case ValueTag.Int:
-        case ValueTag.Decimal:
-        case ValueTag.String:
-        case ValueTag.StringList:
-        case ValueTag.List:
-        case ValueTag.Map:
-        case ValueTag.Opaque:
-          return failed(FailureTag.RolledBack, "multiInstance.completionNotBoolean");
-      }
-      return assertNever(result);
+      const held = asBool(evaluation.result);
+      if (!held.ok) return held;
+      return held.value === null ? failed(FailureTag.RolledBack, "multiInstance.completionNotBoolean") : committed(held.value);
     }
     case EvaluationTag.Failure:
       return failed(FailureTag.RolledBack, evaluation.code);

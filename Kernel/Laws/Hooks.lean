@@ -4,6 +4,7 @@ public import Kernel.Hooks
 public import Kernel.Laws.State.Crossing
 public import Kernel.Laws.IL.Reads
 public import Kernel.Laws.State.Values
+public import Kernel.Laws.State.Views
 public import Kernel.Laws.State.Items
 public import Kernel.Laws.State.Summarized
 import Kernel.Laws.State.Tree

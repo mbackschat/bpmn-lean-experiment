@@ -75,17 +75,14 @@ def thrownAddress (ctx : Ctx) (context : EvalContext) (record : SignalThrow) : E
   | .addresses, _, some (.literal text) => .ok (.named text)
   | .addresses, _, some (.expression body) =>
     match ctx.evaluate context body with
-    | .value value =>
-      match value with
-      | .string text =>
+    | .value value => do
+      match ← value.asText with
+      | .text text =>
         -- dynamic-only(capacity CIB-LIM-0142): the evaluated name is the run's data.
         if nameWithinBound text then .ok (.named text) else .error (.unsupported "signal-name-bound")
       -- dynamic-only(interpretation CIB-EXT-0040): the evaluated name is the run's data.
-      | .null _ => .error (.unsupported "signal-name-null")
-      -- dynamic-only(mechanism PLAN:A3): admission refuses every Double and Date source (`value.double`, `value.date`)
-      | .double _ | .date _ => .error (.unsupported "value-kind")
-      | .bool _ | .int _ _ | .decimal _ _ | .stringList _ | .list _ | .map _
-      | .opaque _ => .error (.rolledBack "signal-name-type")
+      | .null => .error (.unsupported "signal-name-null")
+      | .other => .error (.rolledBack "signal-name-type")
     | .failure code => .error (.rolledBack code)
     | .unsupported code => .error (.unsupported code)
     | .request request => .error (.request request)

@@ -15,7 +15,6 @@ import {
   SignalNames,
   ThrowTag,
   ValueSourceTag,
-  ValueTag,
   VariableCopyTag,
   assertNever,
   copiedMappings,
@@ -83,6 +82,7 @@ import {
 import {
   EvaluationTag, clearInside, crossed, ctxEndsInstance, ctxEvaluateBusinessKey, nameWithinBound, ctxNameText, ctxPositionLe, ctxRecordedIssuer, ctxSpliceCopies, evalContext,
   type Ctx,
+  TextViewTag, asText,
 } from "../../hooks.js";
 
 /** How a throw Event leaves once it has done its work. */
@@ -174,29 +174,20 @@ function thrownAddress(ctx: Ctx, context: EvalContext, record: SignalThrow): Res
           const evaluation = ctx.evaluate(context, name.body);
           switch (evaluation.tag) {
             case EvaluationTag.Value: {
-              const result = evaluation.result;
-              switch (result.tag) {
-                case ValueTag.String:
+              const text = asText(evaluation.result);
+              if (!text.ok) return text;
+              switch (text.value.tag) {
+                case TextViewTag.Text:
                   // dynamic-only(capacity CIB-LIM-0142): the evaluated name is the run's data.
-                  if (!nameWithinBound(result.value)) return failed(FailureTag.Unsupported, "signal-name-bound");
-                  return committed({ tag: SignalAddressTag.Named, name: result.value });
-                case ValueTag.Null:
+                  if (!nameWithinBound(text.value.value)) return failed(FailureTag.Unsupported, "signal-name-bound");
+                  return committed({ tag: SignalAddressTag.Named, name: text.value.value });
+                case TextViewTag.Null:
                   // dynamic-only(interpretation CIB-EXT-0040): the evaluated name is the run's data.
                   return failed(FailureTag.Unsupported, "signal-name-null");
-                case ValueTag.Double:
-                case ValueTag.Date:
-                  // dynamic-only(mechanism PLAN:A3): admission refuses every Double and Date source (`value.double`, `value.date`)
-                  return failed(FailureTag.Unsupported, "value-kind");
-                case ValueTag.Bool:
-                case ValueTag.Int:
-                case ValueTag.Decimal:
-                case ValueTag.StringList:
-                case ValueTag.List:
-                case ValueTag.Map:
-                case ValueTag.Opaque:
+                case TextViewTag.Other:
                   return failed(FailureTag.RolledBack, "signal-name-type");
               }
-              return assertNever(result);
+              return assertNever(text.value);
             }
             case EvaluationTag.Failure:
               return failed(FailureTag.RolledBack, evaluation.code);

@@ -11,7 +11,6 @@ import {
   ConditionalRetrigger,
   OvertakenFiring,
   VariableEvent,
-  ValueTag,
   assertNever,
   compareStrings,
   elementEnvelope,
@@ -57,6 +56,7 @@ import { rekindItem } from "../../state/summarized.js";
 import {
   EvaluationTag, attachedItems, ctxPositionLe, disarm, evalContext, inSubtree, inside, itemKeysWithin, ownItems, subscriptionOf, withdrawHost,
   withdrawInside, withdrawOccurrence, type Ctx,
+  asBool,
 } from "../../hooks.js";
 
 /**
@@ -77,25 +77,9 @@ export function predicateHolds(ctx: Ctx, state: State, scope: ScopeOccurrenceId,
   const evaluation = ctx.evaluate(evalContext(state, ctx.program, scope), condition);
   switch (evaluation.tag) {
     case EvaluationTag.Value: {
-      const result = evaluation.result;
-      switch (result.tag) {
-        case ValueTag.Bool:
-          return committed(result.value);
-        case ValueTag.Double:
-        case ValueTag.Date:
-          // dynamic-only(mechanism PLAN:A3): admission refuses every Double and Date source (`value.double`, `value.date`)
-          return failed(FailureTag.Unsupported, "value-kind");
-        case ValueTag.Null:
-        case ValueTag.Int:
-        case ValueTag.Decimal:
-        case ValueTag.String:
-        case ValueTag.StringList:
-        case ValueTag.List:
-        case ValueTag.Map:
-        case ValueTag.Opaque:
-          return failed(FailureTag.RolledBack, "condition-not-boolean");
-      }
-      return assertNever(result);
+      const held = asBool(evaluation.result);
+      if (!held.ok) return held;
+      return held.value === null ? failed(FailureTag.RolledBack, "condition-not-boolean") : committed(held.value);
     }
     case EvaluationTag.Failure:
       return evaluation.code === "unknown-variable" || evaluation.code === "juel.propertyNotFound"

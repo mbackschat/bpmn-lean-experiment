@@ -34,7 +34,9 @@ import {
   type UserTaskDetail,
   type UserTaskUpdate,
 } from "../../state.js";
-import { EvaluationTag, admitValues, arrayBytes, entriesBytes, type Ctx } from "../../hooks.js";
+import {
+  EvaluationTag, MomentViewTag, NumberViewTag, TextViewTag, admitValues, arrayBytes, asMoment, asNumber, asText, collectionItems, entriesBytes, type Ctx,
+} from "../../hooks.js";
 import { submissionNames } from "./call.js";
 
 /** The names the scope occurrences from `scope` up to, but not including, the root of its process instance declare. */
@@ -102,25 +104,17 @@ function declaredField<T>(ctx: Ctx, context: EvalContext, field: (value: Value) 
  */
 function textField(code: string): (value: Value) => Result<string | null> {
   return (value) => {
-    switch (value.tag) {
-      case ValueTag.String:
-        return committed(value.value);
-      case ValueTag.Null:
+    const text = asText(value);
+    if (!text.ok) return text;
+    switch (text.value.tag) {
+      case TextViewTag.Text:
+        return committed(text.value.value);
+      case TextViewTag.Null:
         return committed(null);
-      case ValueTag.Double:
-      case ValueTag.Date:
-        // dynamic-only(mechanism PLAN:A3): admission refuses every Double and Date source (`value.double`, `value.date`)
-        return failed(FailureTag.Unsupported, "value-kind");
-      case ValueTag.Bool:
-      case ValueTag.Int:
-      case ValueTag.Decimal:
-      case ValueTag.StringList:
-      case ValueTag.List:
-      case ValueTag.Map:
-      case ValueTag.Opaque:
+      case TextViewTag.Other:
         return failed(FailureTag.RolledBack, code);
     }
-    return assertNever(value);
+    return assertNever(text.value);
   };
 }
 
@@ -131,27 +125,19 @@ function textField(code: string): (value: Value) => Result<string | null> {
  */
 function dateField(code: string): (value: Value) => Result<string | null> {
   return (value) => {
-    switch (value.tag) {
-      case ValueTag.String:
+    const moment = asMoment(value);
+    if (!moment.ok) return moment;
+    switch (moment.value.tag) {
+      case MomentViewTag.Text:
         // dynamic-only(extension CIB-LIM-0092): a duration from now or a zoned form, resolved against CIB's clock and zone, which a literal date
         // states statically (`work.user.dueDate`, `work.user.followUpDate`)
-        return utcInstant(value.value) ? committed(value.value) : failed(FailureTag.Unsupported, "task-date-text");
-      case ValueTag.Null:
+        return utcInstant(moment.value.value) ? committed(moment.value.value) : failed(FailureTag.Unsupported, "task-date-text");
+      case MomentViewTag.Null:
         return committed(null);
-      case ValueTag.Double:
-      case ValueTag.Date:
-        // dynamic-only(mechanism PLAN:A3): admission refuses every Double and Date source (`value.double`, `value.date`)
-        return failed(FailureTag.Unsupported, "value-kind");
-      case ValueTag.Bool:
-      case ValueTag.Int:
-      case ValueTag.Decimal:
-      case ValueTag.StringList:
-      case ValueTag.List:
-      case ValueTag.Map:
-      case ValueTag.Opaque:
+      case MomentViewTag.Other:
         return failed(FailureTag.RolledBack, code);
     }
-    return assertNever(value);
+    return assertNever(moment.value);
   };
 }
 
@@ -167,63 +153,50 @@ function withinPriority(n: bigint): Result<number | null> {
  * a Number throw, which rolls back the input that opened the task.
  */
 function priorityField(value: Value): Result<number | null> {
-  switch (value.tag) {
-    case ValueTag.String: {
+  const number = asNumber(value);
+  if (!number.ok) return number;
+  const view = number.value;
+  switch (view.tag) {
+    case NumberViewTag.Text: {
       // dynamic-only(extension CIB-LIM-0093): `Integer.parseInt` reads Unicode digits the kernel does not decide
-      if (!isAscii(value.value)) return failed(FailureTag.Unsupported, "task-priority-text");
-      const parsed = taskPriority(value.value);
+      if (!isAscii(view.value)) return failed(FailureTag.Unsupported, "task-priority-text");
+      const parsed = taskPriority(view.value);
       if (parsed !== null) return committed(Number(parsed));
       // dynamic-only(extension CIB-LIM-0093): a `+` sign Java reads and the kernel refuses, as for a literal (`work.user.priority`)
-      if (parseJavaInt(value.value) !== null) return failed(FailureTag.Unsupported, "task-priority-sign");
+      if (parseJavaInt(view.value) !== null) return failed(FailureTag.Unsupported, "task-priority-sign");
       return failed(FailureTag.RolledBack, "task-priority-text");
     }
-    case ValueTag.Int:
-      return withinPriority(BigInt(value.value));
-    case ValueTag.Decimal: {
-      const unit = 10n ** BigInt(value.scale);
+    case NumberViewTag.Integer:
+      return withinPriority(view.value);
+    case NumberViewTag.Fixed: {
+      const unit = 10n ** BigInt(view.scale);
       // dynamic-only(extension CIB-LIM-0093): CIB's `BigDecimal.intValue` truncates a fraction
-      if (value.coefficient % unit !== 0n) return failed(FailureTag.Unsupported, "task-priority-fraction");
-      return withinPriority(value.coefficient / unit);
+      if (view.coefficient % unit !== 0n) return failed(FailureTag.Unsupported, "task-priority-fraction");
+      return withinPriority(view.coefficient / unit);
     }
-    case ValueTag.Null:
+    case NumberViewTag.Null:
       // dynamic-only(extension CIB-LIM-0093): CIB keeps its own default priority, which the kernel does not publish
       return failed(FailureTag.Unsupported, "task-priority-default");
-    case ValueTag.Double:
-    case ValueTag.Date:
-      // dynamic-only(mechanism PLAN:A3): admission refuses every Double and Date source (`value.double`, `value.date`)
-      return failed(FailureTag.Unsupported, "value-kind");
-    case ValueTag.Bool:
-    case ValueTag.StringList:
-    case ValueTag.List:
-    case ValueTag.Map:
-    case ValueTag.Opaque:
+    case NumberViewTag.Other:
       return failed(FailureTag.RolledBack, "task-priority-type");
   }
-  return assertNever(value);
+  return assertNever(view);
 }
 
 /** One member of a candidate Collection, which CIB casts to a String as it adds it (`TaskEntity.java:797-813`). */
 function candidateMember(value: Value): Result<string> {
-  switch (value.tag) {
-    case ValueTag.String:
-      return committed(value.value);
-    case ValueTag.Null:
+  const text = asText(value);
+  if (!text.ok) return text;
+  switch (text.value.tag) {
+    case TextViewTag.Text:
+      return committed(text.value.value);
+    case TextViewTag.Null:
       // dynamic-only(interpretation CIB-LIM-0094): the cast passes `null`, which CIB adds as an identity link naming neither a user nor a group
       return failed(FailureTag.Unsupported, "task-candidate-null");
-    case ValueTag.Double:
-    case ValueTag.Date:
-      // dynamic-only(mechanism PLAN:A3): admission refuses every Double and Date source (`value.double`, `value.date`)
-      return failed(FailureTag.Unsupported, "value-kind");
-    case ValueTag.Bool:
-    case ValueTag.Int:
-    case ValueTag.Decimal:
-    case ValueTag.StringList:
-    case ValueTag.List:
-    case ValueTag.Map:
-    case ValueTag.Opaque:
+    case TextViewTag.Other:
       return failed(FailureTag.RolledBack, "task-candidate-type");
   }
-  return assertNever(value);
+  return assertNever(text.value);
 }
 
 /**
@@ -231,33 +204,26 @@ function candidateMember(value: Value): Result<string> {
  * taken member by member; `null` and any other value throw, which rolls back the input that opened the task.
  */
 function candidateField(value: Value): Result<readonly string[]> {
-  switch (value.tag) {
-    case ValueTag.String:
-      return committed(candidateSplit(value.value));
-    case ValueTag.StringList:
-      return committed(value.items);
-    case ValueTag.List: {
-      const names: string[] = [];
-      for (const item of value.items) {
-        const member = candidateMember(item);
-        if (!member.ok) return member;
-        names.push(member.value);
-      }
-      return committed(names);
+  const members = collectionItems(value);
+  if (members !== null) {
+    const names: string[] = [];
+    for (const item of members) {
+      const member = candidateMember(item);
+      if (!member.ok) return member;
+      names.push(member.value);
     }
-    case ValueTag.Double:
-    case ValueTag.Date:
-      // dynamic-only(mechanism PLAN:A3): admission refuses every Double and Date source (`value.double`, `value.date`)
-      return failed(FailureTag.Unsupported, "value-kind");
-    case ValueTag.Null:
-    case ValueTag.Bool:
-    case ValueTag.Int:
-    case ValueTag.Decimal:
-    case ValueTag.Map:
-    case ValueTag.Opaque:
+    return committed(names);
+  }
+  const text = asText(value);
+  if (!text.ok) return text;
+  switch (text.value.tag) {
+    case TextViewTag.Text:
+      return committed(candidateSplit(text.value.value));
+    case TextViewTag.Null:
+    case TextViewTag.Other:
       return failed(FailureTag.RolledBack, "task-candidate-type");
   }
-  return assertNever(value);
+  return assertNever(text.value);
 }
 
 /** Every candidate entry's identifiers, in entry order. */

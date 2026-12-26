@@ -212,6 +212,7 @@ public import Kernel.Laws.State.Tree
 public import Kernel.Laws.State.Triggers
 public import Kernel.Laws.State.Values
 public import Kernel.Laws.State.Variables
+public import Kernel.Laws.State.Views
 public import Kernel.Laws.State.Wait
 public import Kernel.Laws.State.Writes
 public import Kernel.Laws.Step
@@ -385,6 +386,7 @@ public import Kernel.State.Touched
 public import Kernel.State.Tree
 public import Kernel.State.Values
 public import Kernel.State.Variables
+public import Kernel.State.Views
 public import Kernel.State.Wait
 public import Kernel.Step
 public import Kernel.Step.Begin

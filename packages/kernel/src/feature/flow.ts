@@ -28,7 +28,6 @@ import { programJobPrioritySource,
   BranchSchedule,
   ConditionOrder,
   GatewayKindTag,
-  ValueTag,
   assertNever,
   elementEnvelope,
   elementBodyStanding,
@@ -91,7 +90,7 @@ import {
   outputValues,
   type FlowSource,
 } from "../state.js";
-import { EvaluationTag, TakeOrder, ctxPositionLe, ctxRerunsOutputs, evalContext, jobPriority, type Ctx } from "../hooks.js";
+import { EvaluationTag, TakeOrder, ctxPositionLe, ctxRerunsOutputs, evalContext, jobPriority, asBool, type Ctx } from "../hooks.js";
 import { park, unpark } from "../state/summarized.js";
 import { committedParked, freshParked, leastParked } from "../state/tree.js";
 import { linkCatches, positions, reaches } from "./flow/reach.js";
@@ -111,25 +110,9 @@ function condition(ctx: Ctx, context: EvalContext, candidate: FlowId): Result<bo
   const evaluation = ctx.evaluate(context, flow.condition);
   switch (evaluation.tag) {
     case EvaluationTag.Value: {
-      const result = evaluation.result;
-      switch (result.tag) {
-        case ValueTag.Bool:
-          return committed(result.value);
-        case ValueTag.Double:
-        case ValueTag.Date:
-          // dynamic-only(mechanism PLAN:A3): admission refuses every Double and Date source (`value.double`, `value.date`)
-          return failed(FailureTag.Unsupported, "value-kind");
-        case ValueTag.Null:
-        case ValueTag.Int:
-        case ValueTag.Decimal:
-        case ValueTag.String:
-        case ValueTag.StringList:
-        case ValueTag.List:
-        case ValueTag.Map:
-        case ValueTag.Opaque:
-          return failed(FailureTag.RolledBack, "condition-not-boolean");
-      }
-      return assertNever(result);
+      const held = asBool(evaluation.result);
+      if (!held.ok) return held;
+      return held.value === null ? failed(FailureTag.RolledBack, "condition-not-boolean") : committed(held.value);
     }
     case EvaluationTag.Failure:
       return failed(FailureTag.RolledBack, evaluation.code);

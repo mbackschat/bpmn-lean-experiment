@@ -5,6 +5,7 @@ public import Kernel.State.Crossing
 public import Kernel.State.Removal
 public import Kernel.State.Summarized
 public import Kernel.State.Values
+public import Kernel.State.Views
 
 /-! # Kernel hooks
 
@@ -498,14 +499,11 @@ def Ctx.evaluateBusinessKey (ctx : Ctx) (context : EvalContext) (castFailure : S
   | none => .ok none
   | some expression =>
     match ctx.evaluate context expression with
-    | .value value =>
-      match value with
-      | .string key => .ok (some key)
-      | .null _ => .ok none
-      -- dynamic-only(mechanism PLAN:A3): admission refuses every Double and Date source (`value.double`, `value.date`)
-      | .double _ | .date _ => .error (.unsupported "value-kind")
-      | .bool _ | .int _ _ | .decimal _ _ | .stringList _ | .list _ | .map _ | .opaque _ =>
-        .error (.rolledBack castFailure)
+    | .value value => do
+      match ← value.asText with
+      | .text key => .ok (some key)
+      | .null => .ok none
+      | .other => .error (.rolledBack castFailure)
     | .failure code => .error (.rolledBack code)
     | .unsupported code => .error (.unsupported code)
     | .request request => .error (.request request)

@@ -525,17 +525,14 @@ def definedError (ctx : Ctx) (context : EvalContext) (lenient : Bool) :
     match definition.errorRef, definition.expression with
     | some _, some expression =>
       match ctx.evaluate context expression with
-      | .value value =>
-        match value with
-        | .bool holds =>
+      | .value value => do
+        match ← value.asBool with
+        | some holds =>
           if !holds then definedError ctx context lenient rest
           else match definition.code with
             | some code => .ok (some code)
             | none => .error (.rolledBack "error-definition-without-code")
-        -- dynamic-only(mechanism PLAN:A3): admission refuses every Double and Date source (`value.double`, `value.date`)
-        | .double _ | .date _ => .error (.unsupported "value-kind")
-        | .null _ | .int _ _ | .decimal _ _ | .string _ | .stringList _ | .list _ | .map _ | .opaque _ =>
-          definedError ctx context lenient rest
+        | none => definedError ctx context lenient rest
       | .failure failure => if lenient then definedError ctx context lenient rest else .error (.rolledBack failure)
       | .unsupported unsupported => .error (.unsupported unsupported)
       | .request request => .error (.request request)

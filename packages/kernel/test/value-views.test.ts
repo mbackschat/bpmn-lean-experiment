@@ -1,0 +1,152 @@
+/**
+ * What each site that reads a value's kind answers for every kind (EXPRESSION-SEMANTICS-SPEC, "Results at a site";
+ * `Kernel/State/Views.lean`): the value the site takes, or its own failure. A Double and a Date, which admission refuses
+ * at every source (`value.double`, `value.date`), end each site `value-kind`; the runs step past that refusal. Each run
+ * is replayed against the Lean kernel through lean-paired.ts.
+ */
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import { decodeProgram, evaluate, step, stimulusFromJson, valuesOf } from "./lean-paired.ts";
+import type { State } from "@bpmn-lean/kernel";
+
+import {
+  activity, base, catchEvent, channel, choice, computed, conditionOn, end, externalWork, juel, literalValue, loop, message, qName, replace,
+  task, text, userWork, wired, withOptions,
+} from "./admission-refusal-support.ts";
+import type { Json } from "./admission-refusal-support.ts";
+
+const kinds = ["null", "boolean", "integer", "decimal", "double", "date", "string", "stringList", "list", "map", "opaque"] as const;
+type Kind = (typeof kinds)[number];
+
+/** One value of each kind, a String of `lexeme` in every kind that holds one. */
+const valueOf = (kind: Kind, lexeme: string): Json => {
+  const string: Json = { kind: "string", value: lexeme };
+  const values: Readonly<Record<Kind, Json>> = {
+    null: { kind: "null" }, boolean: { kind: "boolean", value: true }, integer: { kind: "integer", value: 2 },
+    decimal: { kind: "decimal", coefficient: "2", scale: 0 }, double: { kind: "double", bits: "4611686018427387904" },
+    date: { kind: "date", epochMs: "1798070400000" }, string, stringList: { kind: "stringList", value: [lexeme] },
+    list: { kind: "list", value: [string] }, map: { kind: "map", value: [{ name: "k", value: string }] },
+    opaque: { kind: "opaque", type: "file", digest: "sha256:00", size: 12 },
+  };
+  return values[kind];
+};
+
+/** Run `stimuli` over `program` and answer `read` of the last committed state, or the first failure. */
+function answer(program: Json, stimuli: readonly Json[], read: (state: State) => unknown): unknown {
+  const decoded = decodeProgram(wired(program));
+  assert.ok(decoded.ok, decoded.ok ? "" : decoded.refusal);
+  let state: State | null = null;
+  for (const [index, json] of stimuli.entries()) {
+    const stimulus = stimulusFromJson(json);
+    assert.ok(stimulus.ok, stimulus.ok ? "" : stimulus.refusal);
+    const outcome = step(decoded.value, state, stimulus.value[1]);
+    if (!outcome.ok) {
+      assert.equal(index, stimuli.length - 1, `an earlier input failed: ${JSON.stringify(outcome.failure)}`);
+      const { tag, code } = outcome.failure as unknown as { tag: string; code: string };
+      return `${tag} ${code}`;
+    }
+    state = outcome.value;
+  }
+  assert.ok(state !== null);
+  return read(state);
+}
+
+const begin: Json = { kind: "start", commandId: "start", instanceId: "I", variables: [] };
+const occurrence = (elementId: string): Json => ({ processInstanceId: "I", elementId, activation: 1 });
+
+const underCib = (program: Json, over: Json = {}): Json => withOptions(program, { evaluator: "juel", ...over });
+const addresses: Json = { signalNames: "addresses", messageNames: "addresses", signalPayload: "variables" };
+const signalThrow = (over: Json): Json => underCib(replace(base(), "E", end("E", {
+  signal: { payload: { signalRef: qName("Sig"), name: text("S"), payload: [], businessKey: null, asynchronous: false, ...over } },
+})), addresses);
+const catching = (trigger: Json): Json => underCib(task(catchEvent("T", trigger))(base()), addresses);
+const counting = (value: Json, multiInstanceCount: string): Json => underCib(task(activity("T", userWork(), {
+  multiInstance: loop({ count: { cardinality: { count: value } }, inputDataItem: null, outputDataItem: null }),
+}))(base()), { multiInstanceCount, multiInstanceInputFailure: "rollback" });
+
+const opened = (state: State): readonly string[] => valuesOf(state.openItems).map((item) => item.element);
+const detailOf = (state: State): Json => (valuesOf(state.openItems)[0]!.kind as unknown as { detail: Json }).detail;
+const field = (name: string) => (state: State): unknown => detailOf(state)[name];
+const committed = (): string => "committed";
+/** The one Signal the last command broadcast. */
+const thrown = (name: string) => (state: State): unknown => (state.intents[0] as unknown as Json)[name];
+
+type Reader = Readonly<{ site: string; lexeme?: string; run: (value: Json) => unknown; answers: Readonly<Record<Kind, unknown>> }>;
+
+const taskField = (name: string, options: Json = {}) => (value: Json): unknown =>
+  answer(underCib(task(activity("T", userWork({ [name]: computed(value) })))(base()), options), [begin], field(name));
+const candidate = (entry: (value: Json) => Json) => (value: Json): unknown =>
+  answer(underCib(task(activity("T", userWork({ candidateUsers: [computed(entry(value))] })))(base())), [begin], field("candidateUsers"));
+
+/** `refused` for every kind but those of `taken`; a Double and a Date are `value-kind`. */
+const answers = (refused: string, taken: Partial<Record<Kind, unknown>>): Record<Kind, unknown> => Object.fromEntries(kinds.map((kind) =>
+  [kind, kind in taken ? taken[kind] : kind === "double" || kind === "date" ? "unsupported value-kind" : refused])) as Record<Kind, unknown>;
+
+/** The worker's report on the external task `T`, whose one error definition reads the value and raises an Error none catches. */
+const reported = (value: Json): unknown => answer(
+  underCib(task(activity("T", externalWork([{ errorRef: "Err", code: "E-42", expression: value, codeVariable: null, messageVariable: null }])))(base()),
+    { technicalFailure: "incident" }),
+  [begin, { kind: "effectResult", commandId: "fail", occurrence: occurrence("T"),
+    outcome: { kind: "technicalFailure", worker: { retries: 2, variables: [], locals: [] } } }], opened);
+/** The first of two instances completes, whose loop stops at the value. */
+const stopped = (value: Json): unknown => answer(
+  underCib(task(activity("T", userWork(), { multiInstance: loop({
+    count: { cardinality: { count: literalValue({ kind: "integer", value: 2 }) } }, inputDataItem: null, completionCondition: value,
+  }) }))(base()), { multiInstanceInputFailure: "rollback", multiInstanceCount: "javaInt" }),
+  [begin, { kind: "command", commandId: "complete", occurrence: occurrence("T"), action: { kind: "completeUserTask", values: [{ name: "result", value: { kind: "null" } }] } }], opened);
+
+const notBoolean = (code: string, holds: unknown): Record<Kind, unknown> => answers(code, { boolean: holds });
+const instant = "2026-12-24T00:00:00Z";
+const readers: readonly Reader[] = [
+  { site: "a business key", run: (value) => answer(signalThrow({ businessKey: value }), [begin], thrown("businessKey")),
+    answers: answers("rolledBack signal-business-key-type", { string: "2", null: null }) },
+  { site: "a Sequence Flow's condition", run: (value) => answer(underCib(conditionOn(choice(["f2"])(base()), "f2", value)), [begin], committed),
+    answers: notBoolean("rolledBack condition-not-boolean", "committed") },
+  { site: "a Message catch's name", run: (value) => answer(catching(message(channel({ name: computed(value) }))), [begin], field("name")),
+    answers: answers("rolledBack message-name-type", { string: "2", null: "unsupported message-name-empty" }) },
+  { site: "a Signal catch's name", run: (value) => answer(catching({ signal: { payload: { signalRef: qName("Sig"), name: computed(value) } } }), [begin], field("address")),
+    answers: answers("rolledBack signal-name-type", { string: { tag: "named", name: "2" }, null: "unsupported signal-name-empty" }) },
+  { site: "a Timer's text", lexeme: "PT2S", run: (value) => answer(
+    catching({ timer: { payload: { schedule: { duration: { value: computed(value) } }, exclusive: null } } }), [begin], field("deadlineMs")),
+    answers: answers("rolledBack timer-value-type", { string: 2000 }) },
+  { site: "a Conditional Event's predicate", run: (value) => answer(
+    catching({ condition: { payload: { condition: value, variableName: null, variableEvents: [] } } }), [begin], committed),
+    answers: notBoolean("rolledBack condition-not-boolean", "committed") },
+  { site: "a loop count under the integer reading", run: (value) => answer(counting(value, "integer"), [begin], opened),
+    answers: answers("rolledBack multiInstance.notANumber", { integer: ["T", "T"] }) },
+  { site: "a loop count under the javaInt reading", run: (value) => answer(counting(value, "javaInt"), [begin], opened),
+    answers: answers("rolledBack multiInstance.notANumber", { integer: ["T", "T"], decimal: ["T", "T"], string: ["T", "T"] }) },
+  { site: "a loop's completion condition", run: stopped, answers: notBoolean("rolledBack multiInstance.completionNotBoolean", []) },
+  { site: "a JUEL read of a variable", run: ({ literal }) => {
+    const { value } = literal as { value: Json };
+    const read = evaluate(juel({ identifier: { name: "x" } }), [{ name: "x", value }]) as Json;
+    return "value" in read ? read.value : read;
+  }, answers: {
+    ...Object.fromEntries(kinds.map((kind) => [kind, valueOf(kind, "2")])) as Record<Kind, unknown>, stringList: valueOf("list", "2"),
+    double: { unsupported: "value-kind" }, date: { unsupported: "value-kind" }, opaque: { unsupported: "value-opaque" },
+  } },
+  { site: "an external task's error definition", run: reported, answers: answers("", Object.fromEntries(kinds.filter((kind) => kind !== "double" && kind !== "date")
+    .map((kind) => [kind, kind === "boolean" ? [] : ["T"]]))) },
+  { site: "a User Task's name", run: taskField("name"), answers: answers("rolledBack task-name-type", { string: "2", null: null }) },
+  { site: "a User Task's description", run: taskField("description", { taskDescription: "published" }),
+    answers: answers("rolledBack task-description-type", { string: "2", null: null }) },
+  { site: "a User Task's assignee", run: taskField("assignee"), answers: answers("rolledBack task-assignee-type", { string: "2", null: null }) },
+  { site: "a User Task's due date", lexeme: instant, run: taskField("dueDate"), answers: answers("rolledBack task-date-type", { string: instant, null: null }) },
+  { site: "a User Task's follow-up date", lexeme: instant, run: taskField("followUpDate"),
+    answers: answers("rolledBack task-date-type", { string: instant, null: null }) },
+  { site: "a User Task's priority", run: taskField("priority"),
+    answers: answers("rolledBack task-priority-type", { integer: 2, decimal: 2, string: 2, null: "unsupported task-priority-default" }) },
+  { site: "a candidate entry", run: candidate((value) => value), answers: answers("rolledBack task-candidate-type", { string: ["2"], stringList: ["2"], list: ["2"] }) },
+  { site: "a candidate Collection's member", run: candidate(({ literal }) => literalValue({ kind: "list", value: [(literal as { value: Json }).value] })),
+    answers: answers("rolledBack task-candidate-type", { string: ["2"], null: "unsupported task-candidate-null" }) },
+  { site: "a Signal throw's name", run: (value) => answer(signalThrow({ name: computed(value) }), [begin], thrown("address")),
+    answers: answers("rolledBack signal-name-type", { string: { tag: "named", name: "2" }, null: "unsupported signal-name-null" }) },
+];
+
+for (const { site, lexeme = "2", run, answers: expected } of readers) {
+  test(`${site} answers for every kind of value`, () => {
+    const found = Object.fromEntries(kinds.map((kind) => [kind, run(literalValue(valueOf(kind, lexeme)))]));
+    assert.deepEqual(JSON.parse(JSON.stringify(found)), expected);
+  });
+}

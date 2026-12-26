@@ -21,7 +21,6 @@ import {
   LocalValues,
   SubmissionRule,
   TechnicalFailure,
-  ValueTag,
   WorkTag,
   assertNever,
   elementActivity,
@@ -127,6 +126,7 @@ import {
   EvaluationTag, scopeRole, ScopeRole, admitValues, ctxDeliveryFrame, ctxEvaluateMappings, ctxFrameWrite, ctxLastPath, ctxRecordedIssuer, ctxRequireFrame, ctxRequireMappings, deliveryTriggerChannel, evalContext, hold,
   behind, cutCause, failedRun, inValueDomain, messageTriggerChannel, retryCycleOf, stateCrossJob, type Ctx,
   ctxActivityScope, ctxCompletionOutputs,
+  asBool,
 } from "../hooks.js";
 import { rekindItem } from "../state/summarized.js";
 import * as Call from "./work/call.js";
@@ -1006,19 +1006,12 @@ function definedError(ctx: Ctx, context: EvalContext, lenient: boolean, definiti
     if (errorRef === null || expression === null) continue;
     const evaluation = ctx.evaluate(context, expression);
     switch (evaluation.tag) {
-      case EvaluationTag.Value:
-        switch (evaluation.result.tag) {
-          case ValueTag.Bool:
-            if (!evaluation.result.value) continue;
-            return code === null ? failed(FailureTag.RolledBack, "error-definition-without-code") : committed(code);
-          case ValueTag.Double: case ValueTag.Date:
-            // dynamic-only(mechanism PLAN:A3): admission refuses every Double and Date source (`value.double`, `value.date`)
-            return failed(FailureTag.Unsupported, "value-kind");
-          case ValueTag.Null: case ValueTag.Int: case ValueTag.Decimal: case ValueTag.String: case ValueTag.StringList: case ValueTag.List: case ValueTag.Map:
-          case ValueTag.Opaque:
-            continue;
-        }
-        return assertNever(evaluation.result);
+      case EvaluationTag.Value: {
+        const holds = asBool(evaluation.result);
+        if (!holds.ok) return holds;
+        if (holds.value !== true) continue;
+        return code === null ? failed(FailureTag.RolledBack, "error-definition-without-code") : committed(code);
+      }
       case EvaluationTag.Failure:
         if (lenient) continue;
         return failed(FailureTag.RolledBack, evaluation.code);

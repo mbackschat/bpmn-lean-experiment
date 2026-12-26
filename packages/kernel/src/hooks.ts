@@ -68,6 +68,8 @@ import { retryCycle, retryDue, type RetryCycle } from "./il/timer.js";
 export { ClassifiedTag, TimerKind, armAt, classify, dynamicCode, periodMs, resolve, type Resolved } from "./il/timer.js";
 export { arrayBytes, canonicalDecimal, entriesBytes, inValueDomain, integerBound, stringBytes, valueBytes } from "./il/values.js";
 export { admitThen, admitValues } from "./state/values.js";
+export { MomentViewTag, NumberViewTag, TextViewTag, asBool, asMoment, asNumber, asText } from "./state/views.js";
+import { TextViewTag, asText } from "./state/views.js";
 import {
   DeliveryTriggerTag,
   FailureTag,
@@ -864,26 +866,17 @@ export function ctxEvaluateBusinessKey(
   const evaluation = ctx.evaluate(context, expression);
   switch (evaluation.tag) {
     case EvaluationTag.Value: {
-      const result = evaluation.result;
-      switch (result.tag) {
-        case ValueTag.String:
-          return committed(result.value);
-        case ValueTag.Null:
+      const text = asText(evaluation.result);
+      if (!text.ok) return text;
+      switch (text.value.tag) {
+        case TextViewTag.Text:
+          return committed(text.value.value);
+        case TextViewTag.Null:
           return committed(null);
-        case ValueTag.Double:
-        case ValueTag.Date:
-          // dynamic-only(mechanism PLAN:A3): admission refuses every Double and Date source (`value.double`, `value.date`)
-          return failed(FailureTag.Unsupported, "value-kind");
-        case ValueTag.Bool:
-        case ValueTag.Int:
-        case ValueTag.Decimal:
-        case ValueTag.StringList:
-        case ValueTag.List:
-        case ValueTag.Map:
-        case ValueTag.Opaque:
+        case TextViewTag.Other:
           return failed(FailureTag.RolledBack, castFailure);
       }
-      return assertNever(result);
+      return assertNever(text.value);
     }
     case EvaluationTag.Failure:
       return failed(FailureTag.RolledBack, evaluation.code);

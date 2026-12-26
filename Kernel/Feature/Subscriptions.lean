@@ -57,17 +57,14 @@ def resolveName (ctx : Ctx) (context : EvalContext) : Option ValueSource → Exc
   | some (.literal text) => .ok (some text)
   | some (.expression body) =>
     match ctx.evaluate context body with
-    | .value value =>
-      match value with
+    | .value value => do
+      match ← value.asText with
       -- dynamic-only(extension CIB-INT-0024): the resolved name is the run's data.
-      | .string "" | .null _ => .error (.unsupported "message-name-empty")
-      | .string text =>
+      | .text "" | .null => .error (.unsupported "message-name-empty")
+      | .text text =>
         -- dynamic-only(capacity CIB-LIM-0142): the resolved name is the run's data.
         if nameWithinBound text then .ok (some text) else .error (.unsupported "message-name-bound")
-      -- dynamic-only(mechanism PLAN:A3): admission refuses every Double and Date source (`value.double`, `value.date`)
-      | .double _ | .date _ => .error (.unsupported "value-kind")
-      | .bool _ | .int _ _ | .decimal _ _ | .stringList _ | .list _ | .map _
-      | .opaque _ => .error (.rolledBack "message-name-type")
+      | .other => .error (.rolledBack "message-name-type")
     | .failure code => .error (.rolledBack code)
     | .unsupported code => .error (.unsupported code)
     | .request request => .error (.request request)
@@ -82,17 +79,14 @@ def signalAddress (ctx : Ctx) (context : EvalContext) (trigger : SignalTrigger) 
   | .addresses, _, some (.literal text) => .ok (.named text)
   | .addresses, _, some (.expression body) =>
     match ctx.evaluate context body with
-    | .value value =>
-      match value with
+    | .value value => do
+      match ← value.asText with
       -- dynamic-only(extension CIB-EXT-0041): the resolved name is the run's data.
-      | .string "" | .null _ => .error (.unsupported "signal-name-empty")
-      | .string text =>
+      | .text "" | .null => .error (.unsupported "signal-name-empty")
+      | .text text =>
         -- dynamic-only(capacity CIB-LIM-0142): the resolved name is the run's data.
         if nameWithinBound text then .ok (.named text) else .error (.unsupported "signal-name-bound")
-      -- dynamic-only(mechanism PLAN:A3): admission refuses every Double and Date source (`value.double`, `value.date`)
-      | .double _ | .date _ => .error (.unsupported "value-kind")
-      | .bool _ | .int _ _ | .decimal _ _ | .stringList _ | .list _ | .map _
-      | .opaque _ => .error (.rolledBack "signal-name-type")
+      | .other => .error (.rolledBack "signal-name-type")
     | .failure code => .error (.rolledBack code)
     | .unsupported code => .error (.unsupported code)
     | .request request => .error (.request request)
@@ -107,13 +101,10 @@ def timerText (ctx : Ctx) (context : EvalContext) : ValueSource → Except Failu
   | .literal text => .ok (text, false)
   | .expression body =>
     match ctx.evaluate context body with
-    | .value value =>
-      match value with
-      | .string text => .ok (text, true)
-      -- dynamic-only(mechanism PLAN:A3): admission refuses every Double and Date source (`value.double`, `value.date`)
-      | .double _ | .date _ => .error (.unsupported "value-kind")
-      | .null _ | .bool _ | .int _ _ | .decimal _ _ | .stringList _ | .list _ | .map _ | .opaque _ =>
-        .error (.rolledBack "timer-value-type")
+    | .value value => do
+      match ← value.asMoment with
+      | .text text => .ok (text, true)
+      | .null | .other => .error (.rolledBack "timer-value-type")
     | .failure code => .error (.rolledBack code)
     | .unsupported code => .error (.unsupported code)
     | .request request => .error (.request request)

@@ -31,13 +31,10 @@ def homeScope (state : State) (item : OpenItem) : ScopeOccurrenceId :=
 included (`:51`), and any other failure roll the input back. -/
 def predicateHolds (ctx : Ctx) (state : State) (scope : ScopeOccurrenceId) (condition : Expression) : Except Failure Bool :=
   match ctx.evaluate (state.evalContext ctx.program scope) condition with
-  | .value result =>
-    match result with
-    | .bool value => .ok value
-    -- dynamic-only(mechanism PLAN:A3): admission refuses every Double and Date source (`value.double`, `value.date`)
-    | .double _ | .date _ => .error (.unsupported "value-kind")
-    | .null _ | .int _ _ | .decimal _ _ | .string _ | .stringList _ | .list _ | .map _ | .opaque _ =>
-      .error (.rolledBack "condition-not-boolean")
+  | .value result => do
+    match ← result.asBool with
+    | some value => .ok value
+    | none => .error (.rolledBack "condition-not-boolean")
   | .failure code =>
     if code == "unknown-variable" || code == "juel.propertyNotFound" then .ok false else .error (.rolledBack code)
   | .unsupported code => .error (.unsupported code)

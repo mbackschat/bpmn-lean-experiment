@@ -216,30 +216,22 @@ def countOf (rule : MultiInstanceCount) (value : Value) : Except Failure Nat :=
     else if count < 0 then .error (.semanticFailure .model "multiInstance.negativeCount")
     else .ok count.toNat
   let notANumber : Except Failure Nat := .error (.semanticFailure .model "multiInstance.notANumber")
-  -- Every value kind is named under each rule, so a new kind decides how it counts (KD7, `docs/REWRITE-2-PROPOSAL.md`).
-  match rule with
-  | .integer =>
-    match value with
-    | .int count _ => counted count
-    -- dynamic-only(mechanism PLAN:A3): admission refuses every Double and Date source (`value.double`, `value.date`)
-    | .double _ | .date _ => .error (.unsupported "value-kind")
-    | .null _ | .bool _ | .decimal _ _ | .string _ | .stringList _ | .list _ | .map _ | .opaque _ => notANumber
-  | .javaInt =>
-    match value with
-    | .int count _ => counted count
-    | .decimal coefficient scale =>
+  -- Every form is named under each rule, so a new one decides how it counts (KD7, `docs/REWRITE-2-PROPOSAL.md`).
+  do match rule, ← value.asNumber with
+    | .integer, .integer count => counted count
+    | .integer, .fixed _ _ | .integer, .text _ | .integer, .null | .integer, .other => notANumber
+    | .javaInt, .integer count => counted count
+    | .javaInt, .fixed coefficient scale =>
       -- dynamic-only(extension CIB-LIM-0010): CIB's `BigDecimal.intValue` truncates a fraction.
       if coefficient % 10 ^ scale != 0 then .error (.unsupported "multiInstance.fractionalCount")
       else counted (coefficient / 10 ^ scale)
-    | .string text =>
+    | .javaInt, .text text =>
       -- dynamic-only(extension CIB-LIM-0010): `Integer.parseInt` reads Unicode digits the kernel does not model.
       if !isAscii text then .error (.unsupported "juel.nonAsciiText")
       else match parseJavaInt? text with
         | some parsed => counted parsed
         | none => notANumber
-    | .null _ | .bool _ | .stringList _ | .list _ | .map _ | .opaque _ => notANumber
-    -- dynamic-only(mechanism PLAN:A3): admission refuses every Double and Date source (`value.double`, `value.date`)
-    | .double _ | .date _ => .error (.unsupported "value-kind")
+    | .javaInt, .null | .javaInt, .other => notANumber
 
 /-- One entry input, read before the domain predicate, under the profile's `MultiInstanceInputFailure`
 (CIB-INT-0019): `none` when an unavailable input holds the occurrence, as an unavailable InputSet does
@@ -391,13 +383,10 @@ def stops (ctx : Ctx) (loop : MultiInstance) (run : MultiInstanceRun) (index : N
     if run.results.any (!results.contains ·) then .error (.unsupported "multiInstance.sequentialResultLeftover")
     else
       match ctx.evaluate (conditionContext ctx loop run index scope state) condition with
-      | .value result =>
-        match result with
-        | .bool holds => .ok holds
-        -- dynamic-only(mechanism PLAN:A3): admission refuses every Double and Date source (`value.double`, `value.date`)
-        | .double _ | .date _ => .error (.unsupported "value-kind")
-        | .null _ | .int _ _ | .decimal _ _ | .string _ | .stringList _ | .list _ | .map _ | .opaque _ =>
-          .error (.rolledBack "multiInstance.completionNotBoolean")
+      | .value result => do
+        match ← result.asBool with
+        | some holds => .ok holds
+        | none => .error (.rolledBack "multiInstance.completionNotBoolean")
       | .failure code => .error (.rolledBack code)
       | .unsupported code => .error (.unsupported code)
       | .request request => .error (.request request)
