@@ -12,17 +12,19 @@ import { admit, decodeProgram, step, stimulusFromJson, valuesOf } from "./lean-p
 import type { Program, State } from "@bpmn-lean/kernel";
 
 import {
-  activity, base, callWork, catchEvent, copies, definitionRef, end, eventSubProcess, flow, gateway, hears, juel, literalValue, mapping,
-  scope, start, throwing, throws, userWork, wired, withEventEnvelope, withOptions,
+  activity, base, boundary, callWork, catchEvent, copies, definitionRef, end, eventSubProcess, flow, gateway, hears, juel, literalValue, mapping,
+  scope, start, throwing, throws, userWork, variable, wired, withEventEnvelope, withOptions,
 } from "./admission-refusal-support.ts";
 import type { Json } from "./admission-refusal-support.ts";
 
 const options = { signalPayload: "variables", evaluator: "juel", undeclaredWrite: "atInstanceRoot", branchSchedule: "declarationDepthFirst", abnormalScopeEnd: "completesNormally", interruptedScopeEnd: "completed" };
 type Part = Readonly<{ elements: Json[]; flows: Json[] }>;
 
-/** The Event Sub-Process `id` of `parent` on the Signal `Sig`, interrupting: `${id}S -> ${id}T -> ${id}E`. */
-const handler = (marked: boolean, parent: string | null = null, id = "H"): Part => ({
-  elements: [scope(id, eventSubProcess(hears("Sig"), true), {}, { asyncBefore: marked }, parent),
+/** An InputSet no write makes available, which holds its element's occurrence (R-24). */
+const unavailable: Json = { inputs: [mapping("local", variable("missing"), "dataAssociation")] };
+/** The Event Sub-Process `id` of `parent` on the Signal `Sig`, interrupting, `held` or free: `${id}S -> ${id}T -> ${id}E`. */
+const handler = (marked: boolean, parent: string | null = null, id = "H", held = false): Part => ({
+  elements: [scope(id, eventSubProcess(hears("Sig"), true), {}, { asyncBefore: marked, ...(held ? unavailable : {}) }, parent),
     withEventEnvelope(start(`${id}S`, hears("Sig"), [], id), {}), activity(`${id}T`, userWork(), {}, id), end(`${id}E`, "none", id)],
   flows: [flow(`${id}1`, `${id}S`, `${id}T`), flow(`${id}2`, `${id}T`, `${id}E`)],
 });
@@ -213,3 +215,35 @@ test("the called process's interruption clears its own scope though the caller's
   assert.deepEqual(waits(stood), ["KT:userTask"]);
   assert.deepEqual(ends(stood).slice(-4), ["complete: X completed", "interrupt: T cancelled", "begin: C cancelled", "begin: KS completed"]);
 });
+
+/**
+ * `H` of the called process waits held, so it drops its start's reservation (`Scopes.heldStart`). For the caller `z` the
+ * work of `K`, or of the boundary `B` on the Call, stands in the queue behind `H`'s begin and removes the called process:
+ * whatever the hold leaves queued finds its occurrence gone, which is an invariant failure. The hold leaves nothing, so
+ * the outer receiver ends the called process whichever fires first.
+ */
+const outerReceivers: readonly (readonly [name: string, waits: readonly string[], call: Json, part: (parent: string | null) => Part])[] = [
+  ["a marked handler", ["K:job"], {}, (parent) => handler(true, parent, "K")],
+  ["an unmarked handler", ["KT:userTask"], {}, (parent) => handler(false, parent, "K")],
+  ["a boundary on the Call", ["BT:userTask"], { boundaries: [boundary("B", hears("Sig"))] }, (parent) => ({
+    elements: [activity("BT", userWork(), {}, parent), end("BE", "none", parent)],
+    flows: [flow("b1", "B", "BT"), flow("b2", "BT", "BE")] })],
+];
+for (const [name, answer, call, outer] of outerReceivers) for (const instanceId of ["z", "I"]) {
+  test(`${name} of the caller ${instanceId} ends the called process whose own handler of the throw waits held`, () => {
+    const json = program([around("C", activity("C", callWork(), call)), thrower(null, "C"), handler(false, null, "H", true), outer(null)],
+      calledProcess("CS", "T", "X", "H"));
+    const inner: Json = { processInstanceId: `call:1:${instanceId}:1:C:1` };
+    assert.deepEqual(waits(run(json, { ...begin, instanceId }, complete("T", inner))), answer);
+  });
+
+  test(`${name} around the Call of ${instanceId} ends the called process held by a throw outside both`, () => {
+    const json = program([
+      { elements: [start("S"), gateway("P", "parallel"), scope("Q", "embedded"), activity("U", userWork()), end("X", throws("Sig")), end("E")],
+        flows: [flow("a1", "S", "P"), flow("a2", "P", "Q"), flow("a3", "Q", "E"), flow("a4", "P", "U"), flow("a5", "U", "X")] },
+      { elements: [start("QS", null, [], "Q"), activity("C", callWork(), call, "Q"), end("QE", "none", "Q")], flows: [flow("q1", "QS", "C"), flow("q2", "C", "QE")] },
+      { elements: [start("CS"), activity("T", userWork()), end("CE")], flows: [flow("t1", "CS", "T"), flow("t2", "T", "CE")] },
+      handler(false, null, "H", true), outer("Q")], calledProcess("CS", "T", "CE", "H"));
+    assert.deepEqual(waits(run(json, { ...begin, instanceId }, complete("U", { processInstanceId: instanceId }))), answer);
+  });
+}

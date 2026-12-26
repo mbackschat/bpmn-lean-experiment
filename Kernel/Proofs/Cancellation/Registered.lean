@@ -1204,7 +1204,7 @@ theorem registered_interruptingStart {ctx : Ctx} {header : Header} {payload : Sc
     ∃ cleared, Laws.Scopes.InterruptingStart (Feature.Subscriptions.startInterrupts start declared) occurrence.scope
       (occurrence.id :: entry.inner.toList) state cleared ∧
       (Feature.Subscriptions.startInterrupts start declared = false → cleared = state) ∧
-      Feature.Scopes.enter ctx header payload occurrence (.ok (Feature.Scopes.heldStart occurrence entry.inner cleared, none))
+      Feature.Scopes.enter ctx header payload occurrence (.ok (Feature.Scopes.heldStart ctx (Feature.Subscriptions.startInterrupts start declared) occurrence entry.inner cleared, none))
         cleared = .ok (after, result) := by
   rw [Laws.Registry.hooks_enterSubProcess] at ran
   refine Laws.Scopes.enterSubProcess_interrupts (read := start) formed (Laws.State.disarm_wellFormed formed) member (Laws.Scopes.eventStart_kind started) ?_ unstood ran
@@ -1218,7 +1218,7 @@ theorem registered_compensationStart {ctx : Ctx} {header : Header} {payload : Sc
     {declared : Bool} (reads : ctx.eventStart = Registry.hooks.eventStart)
     (kind : payload.kind = .eventSubProcess start declared) (compensates : start.trigger = .compensation)
     (ran : Registry.hooks.enterSubProcess ctx header payload occurrence entry state = .ok (after, result)) :
-    Feature.Scopes.enter ctx header payload occurrence (.ok (Feature.Scopes.heldStart occurrence entry.inner state, none))
+    Feature.Scopes.enter ctx header payload occurrence (.ok (Feature.Scopes.heldStart ctx false occurrence entry.inner state, none))
       state = .ok (after, result) := by
   rw [Laws.Registry.hooks_enterSubProcess] at ran
   refine Laws.Scopes.enterSubProcess_uninterrupted (read := start) kind ?_ ran

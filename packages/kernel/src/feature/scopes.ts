@@ -58,8 +58,8 @@ import {
   OutputsTag,
 } from "../state.js";
 import {
-  ctxEvaluateMappings, ctxInterruptInside, ctxInterruptionEndsInstance, ctxOutputReads, evalContext, hold, type Ctx,
-  type ScopeEntry,
+  clearInside, ctxEvaluateMappings, ctxInterruptInside, ctxInterruptionEndsInstance, ctxOutputReads, ctxPositionLe, evalContext, hold,
+  type Ctx, type ScopeEntry,
 } from "../hooks.js";
 
 /** `Ctx.eventStart`: the start subscription and interrupting flag of an Event Sub-Process. */
@@ -145,13 +145,18 @@ export function behaveSubProcess(
 
 /**
  * Lean's `heldStart`: an Event Sub-Process whose InputSet is unavailable at its trigger waits held on the state its
- * interruption made, which its release enters (R-24); the start Event's reservation is cancelled with the hold, never
- * carried across a commit, so the release begins a fresh one. An unbegun reservation's cancellation journals nothing
- * (`cancelOccurrence`).
+ * interruption made, which its release enters (R-24); the start Event's reservation goes with the hold, never carried
+ * across a commit, so the release begins a fresh one. An interrupting one (`interrupts`) drops it here, by clearing its
+ * scope occurrence once more of all but its own occurrence: queued, the cancellation would stand behind the work of a
+ * caller's handler of the same Signal, which removes the called process and the reservation with it. An unbegun
+ * reservation goes without a journal entry either way (`clearInside`, `cancelOccurrence`). Only a closed Timer hands a
+ * non-interrupting one a reservation (`feature/subscriptions.ts#afterFiring`), as its input's first work, so nothing
+ * stands ahead of the queued cancellation.
  */
-function heldStart(occurrence: Occurrence, inner: OccurrenceId | null, state: State): State {
-  const held = hold(state, occurrence);
-  return inner === null ? held : signal(held, { tag: SignalTag.Cancel, occurrence: inner });
+function heldStart(ctx: Ctx, interrupts: boolean, occurrence: Occurrence, inner: OccurrenceId | null, state: State): State {
+  if (inner === null) return hold(state, occurrence);
+  if (interrupts) return hold(clearInside(state, ctxPositionLe(ctx, state), occurrence.scope, [occurrence.id]), occurrence);
+  return signal(hold(state, occurrence), { tag: SignalTag.Cancel, occurrence: inner });
 }
 
 /**
@@ -180,9 +185,10 @@ export function enterSubProcess(
       if (read === null) return semanticFailure(SemanticCause.Invariant, "event-subprocess-without-start-reading");
       const keep = entry.inner === null ? [occurrence.id] : [occurrence.id, entry.inner];
       // An Event Sub-Process that stands its `asyncBefore` begins only in its job's run, behind the clearing its firing queued (R-06).
-      const cleared = read[1] && !programStandsParent(ctx.program, header.id)
+      const interrupts = read[1] && !programStandsParent(ctx.program, header.id);
+      const cleared = interrupts
         ? ctxInterruptInside(ctx, occurrence.scope, keep, entry.handled, state) : state;
-      return enter(ctx, header, payload, occurrence, () => committed([heldStart(occurrence, entry.inner, cleared), null]), cleared);
+      return enter(ctx, header, payload, occurrence, () => committed([heldStart(ctx, interrupts, occurrence, entry.inner, cleared), null]), cleared);
     }
   }
   return assertNever(kind);

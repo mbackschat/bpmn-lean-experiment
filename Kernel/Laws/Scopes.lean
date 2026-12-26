@@ -134,7 +134,7 @@ which is begun. -/
 structure ScopesOps (program : Program) (inv : State → Prop) : Prop where
   /-- Holding an occurrence that stands, whose InputSet is unavailable. -/
   hold : ∀ state held, inv state → held ∈ state.occurrences → inv (state.hold held)
-  /-- Queuing the cancellation of an occurrence: a held Event Sub-Process's start reservation (`heldStart`). -/
+  /-- Queuing the cancellation of an occurrence: a held non-interrupting Event Sub-Process's start reservation (`heldStart`). -/
   cancel : ∀ state id, inv state → inv (state.signal (.cancel id))
   /-- The occurrence that owns a standing scope occurrence is begun. -/
   owner : ∀ state scope occurrence, inv state → scope ∈ state.scopes → occurrence ∈ state.occurrences →
@@ -437,16 +437,19 @@ theorem enterSubProcess_keeps {inv : State → Prop} {ctx : Ctx} (ops : ScopesOp
       (Except.ok (state.hold occurrence, none) : Except Failure (State × Option ScopeOccurrenceId)) = .ok (after, result) →
       inv after ∧ result = none := fun _ _ same => by
     cases same; exact ⟨ops.hold _ _ holds member, rfl⟩
-  have heldStart : ∀ {base : State}, inv base → occurrence ∈ base.occurrences → ∀ (after : State)
+  have heldStart : ∀ {base : State} (interrupts : Bool), inv base → occurrence ∈ base.occurrences → ∀ (after : State)
       (result : Option ScopeOccurrenceId),
-      (Except.ok (Feature.Scopes.heldStart occurrence entry.inner base, none) :
+      (Except.ok (Feature.Scopes.heldStart ctx interrupts occurrence entry.inner base, none) :
         Except Failure (State × Option ScopeOccurrenceId)) = .ok (after, result) → inv after ∧ result = none :=
-    fun kept stands _ _ same => by
+    fun interrupts kept stands _ _ same => by
       cases same
       refine ⟨?_, rfl⟩
       unfold Feature.Scopes.heldStart
       split
-      · exact ops.cancel _ _ (ops.hold _ _ kept stands)
+      · split
+        · obtain ⟨cleared, stays, -⟩ := ops.clear ctx.positionLe _ occurrence none kept stands begun (by simp)
+          exact ops.hold _ _ cleared stays
+        · exact ops.cancel _ _ (ops.hold _ _ kept stands)
       · exact ops.hold _ _ kept stands
   unfold Feature.Scopes.enterSubProcess at ran
   split at ran
@@ -460,7 +463,7 @@ theorem enterSubProcess_keeps {inv : State → Prop} {ctx : Ctx} (ops : ScopesOp
         dsimp only at ran
         cases clears : (interrupting && !ctx.program.standsParent header.id)
         · rw [clears] at ran
-          exact enter_keeps ops holds member begun named claimable lies (heldStart holds member) ran
+          exact enter_keeps ops holds member begun named claimable lies (heldStart _ holds member) ran
         · rw [clears] at ran
           rw [Laws.Hooks.interruptInside_eq] at ran
           dsimp only at ran
@@ -471,7 +474,7 @@ theorem enterSubProcess_keeps {inv : State → Prop} {ctx : Ctx} (ops : ScopesOp
           obtain ⟨recorded, occurrences, claims⟩ := handling_keeps ops marked (ctx.interruptionEndsInstance occurrence.scope) entry.handled
           rw [unmoved] at occurrences
           refine enter_keeps ops recorded (occurrences ▸ stays) begun named (fun id inner => claims _ _ (marks _ _ (clearedReady id inner)))
-            (fun found inside reserved => ?_) (heldStart recorded (occurrences ▸ stays)) ran
+            (fun found inside reserved => ?_) (heldStart _ recorded (occurrences ▸ stays)) ran
           rw [occurrences] at inside
           obtain ⟨_, shape⟩ := Laws.State.clearInside_eq (le := ctx.positionLe) (state.withdrawHost occurrence.scope)
             occurrence.scope (occurrence.id :: entry.inner.toList)
@@ -675,7 +678,7 @@ theorem enterSubProcess_interrupts {ctx : Ctx} {header : Header} {payload : Scop
     (ran : Feature.Scopes.enterSubProcess ctx header payload occurrence entry state = .ok (after, result)) :
     ∃ cleared, InterruptingStart interrupting occurrence.scope (occurrence.id :: entry.inner.toList) state cleared ∧
       (interrupting = false → cleared = state) ∧
-      Feature.Scopes.enter ctx header payload occurrence (.ok (Feature.Scopes.heldStart occurrence entry.inner cleared, none))
+      Feature.Scopes.enter ctx header payload occurrence (.ok (Feature.Scopes.heldStart ctx interrupting occurrence entry.inner cleared, none))
         cleared = .ok (after, result) := by
   unfold Feature.Scopes.enterSubProcess at ran
   rw [kind] at ran
@@ -698,7 +701,7 @@ theorem enterSubProcess_uninterrupted {ctx : Ctx} {header : Header} {payload : S
     {declared : Bool} (kind : payload.kind = .eventSubProcess start declared)
     (started : ctx.eventStart payload = some (read, false))
     (ran : Feature.Scopes.enterSubProcess ctx header payload occurrence entry state = .ok (after, result)) :
-    Feature.Scopes.enter ctx header payload occurrence (.ok (Feature.Scopes.heldStart occurrence entry.inner state, none))
+    Feature.Scopes.enter ctx header payload occurrence (.ok (Feature.Scopes.heldStart ctx false occurrence entry.inner state, none))
       state = .ok (after, result) := by
   unfold Feature.Scopes.enterSubProcess at ran
   rw [kind] at ran

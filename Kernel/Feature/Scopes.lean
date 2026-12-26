@@ -67,11 +67,18 @@ def behaveSubProcess (ctx : Ctx) (header : Header) (payload : ScopePayload) (ent
     | begun => .ok (begun.foldl (fun state element => state.signal (.begin { element, scope })) state)
 
 /-- An Event Sub-Process whose InputSet is unavailable at its trigger waits held on the state its interruption made,
-which its release enters (R-24); the start Event's reservation is cancelled with the hold, never carried across a commit,
-so the release begins a fresh one. An unbegun reservation's cancellation journals nothing (`State.cancelOccurrence`). -/
-def heldStart (occurrence : Occurrence) (inner : Option OccurrenceId) (state : State) : State :=
+which its release enters (R-24); the start Event's reservation goes with the hold, never carried across a commit, so the
+release begins a fresh one. An interrupting one (`interrupts`) drops it here, by clearing its scope occurrence once more
+of all but its own occurrence: queued, the cancellation would stand behind the work of a caller's handler of the same
+Signal, which removes the called process and the reservation with it. An unbegun reservation goes without a journal entry
+either way (`State.clearInside`, `State.cancelOccurrence`). Only a closed Timer hands a non-interrupting one a
+reservation (`Feature.Subscriptions.afterFiring`), as its input's first work, so nothing stands ahead of the queued
+cancellation. -/
+def heldStart (ctx : Ctx) (interrupts : Bool) (occurrence : Occurrence) (inner : Option OccurrenceId) (state : State) : State :=
   match inner with
-  | some reserved => (state.hold occurrence).signal (.cancel reserved)
+  | some reserved =>
+    if interrupts then (state.clearInside ctx.positionLe occurrence.scope [occurrence.id]).hold occurrence
+    else (state.hold occurrence).signal (.cancel reserved)
   | none => state.hold occurrence
 
 /-- `Hooks.enterSubProcess`: a Scope's occurrence began. An interrupting Event Sub-Process first withdraws the boundaries of
@@ -97,11 +104,12 @@ def enterSubProcess (ctx : Ctx) (header : Header) (payload : ScopePayload) (occu
       | some (_, interrupting) =>
         -- An Event Sub-Process that stands its `asyncBefore` begins only in its job's run, which follows the
         -- clearing its firing queued (R-06, `Subscriptions.standFired`).
+        let interrupts := interrupting && !ctx.program.standsParent header.id
         let cleared :=
-          if interrupting && !ctx.program.standsParent header.id then
+          if interrupts then
             ctx.interruptInside occurrence.scope (occurrence.id :: entry.inner.toList) entry.handled state
           else state
-        enter ctx header payload occurrence (.ok (heldStart occurrence entry.inner cleared, none)) cleared
+        enter ctx header payload occurrence (.ok (heldStart ctx interrupts occurrence entry.inner cleared, none)) cleared
 
 /-- How an idle Scope's owner leaves: by its outgoing flows, but an instance of a loop whose work an interrupting Event
 Sub-Process ended as a terminated one, which its body counts and passes over (BPMN 2.0.2 §13.3.7). -/
