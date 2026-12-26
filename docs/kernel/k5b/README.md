@@ -4,7 +4,7 @@ K5b proves settle agreement (P6): every schedule of a closure's units that settl
 
 ## Status (2026-12-26)
 
-The pilot the owner approved is finished with 20.4 of its 24 agent hours. On 2026-12-26 the owner approved a bounded test of at most 9 agent hours, counted within the ceiling, now 182 hours ([owner intents](../../OWNER-INTENTS-REGISTER.md)). It stopped after 1.1 hours at a hub, as agreed: `Fact` is one no longer, but `Adds` is (PF50, PF51). The owner is asked whether the remaining 7.9 hours may first cure `Adds` and then go on. No K5b proof work starts before the answer. The [findings ledger](PILOT-FINDINGS-LEDGER.md) holds every finding with its evidence and the forecast.
+The pilot the owner approved is finished with 20.4 of its 24 agent hours. On 2026-12-26 the owner approved a bounded test of at most 9 agent hours, counted within the ceiling, now 182 hours ([owner intents](../../OWNER-INTENTS-REGISTER.md)). It stopped after 1.1 hours at a hub, as agreed: `Fact` is one no longer, but `Adds` is (PF50, PF51). The owner then allowed at most 2.5 of the remaining 7.9 hours to cure `Adds` and to check the whole contract for others like it. The test goes on only if the external reviewer finds no further hub; if one turns up, the root stops and recommends postponing K5b. The [findings ledger](PILOT-FINDINGS-LEDGER.md) holds every finding with its evidence and the forecast.
 
 | Question | State |
 |---|---|
