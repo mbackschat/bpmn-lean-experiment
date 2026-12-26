@@ -49,6 +49,19 @@ The fifteenth pilot's modules (an interrupting boundary added to that chain) cha
 | Placing | how much of `Moved` a footprint gives (`neighbour_places`); where a loop's start and end leave work |
 | Hostage, Rescuing | one admitted program whose boundary interrupts beside a second writer: its class (`class_`), and the agreement from the throw on (`hostage_agrees`), which still assumes that the state the throw leaves is in the class |
 
+The sixteenth pilot's modules (a heard Signal throw as one stretch over `Due`, and a contract without a clause per part of the state) change no earlier module. Order: Framing, Claiming, Casting, Casts, Forced, Drained, Hears, Told, Threw, Spans, Clusters, Spanned, Bystanders, Beside, Entered. `agrees_class` (Freely) does not extend past a pending broadcast: under `freely` a token is offered beside the queued signals, which the kernel never does, and one admitted rethrow program then has orders of unequal length (external review, 2026-12-26).
+
+| Module | What it holds |
+|---|---|
+| Framing, Claiming | the state as a set of facts with total place, name and key functions; what a waiting thing holds (`Hold`); one sentence per changed fact (`Says`); the one frame lemma (`untouched`); the claims of the fifteenth pilot as claims on held facts |
+| Casting, Casts | what a heard Signal throw does, its footprint, and its two exchanges with a neighbour |
+| Forced, Drained, Hears | the throw with everything it forces against another branch's arrival at a User Task, over `Due`, in both orders (`thrown_square`) |
+| Told, Entered | the one sentence, derived from a known footprint for any unit (`Told_.step`); what a unit leaves in the queue is asked apart (`Asks`) |
+| Threw | the same sentence for the throw, which leaves work elsewhere (`cast_says`) |
+| Spans, Spanned | two steps are one step (`Step_.then`); a claim beside the throw's holding lasts over the whole stretch (`claim_over`) |
+| Clusters | with no signal queued no fact is held by two waiting things (`exclusive_at_rest`), from existing laws |
+| Bystanders, Beside | the same for a Sub-Process beside the throw, and with everything asked of the state the throw finds (`claim_beside`) |
+
 ## Which hooks have their footprint proved (2026-12-24)
 
 Each has one theorem named `<hook>_held` or alike: what the hook reads and writes and that it fails alike (`Runs`), that an effect tells all of it (`Told`), and that Flow's account covers the effect (`Bridge.Sound`).
