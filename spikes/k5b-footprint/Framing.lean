@@ -11,6 +11,8 @@ public import Mingling
 public import Passers
 public import Homing
 public import Placing
+public import Strands
+import all Strands
 import all Homing
 import all Mingling
 import all Passers
@@ -143,6 +145,7 @@ namespace K5bFrame
 open Kernel Kernel.Step Kernel.Laws.Step Kernel.Proofs.Concurrency Kernel.Proofs.Concurrency.Equal Kernel.Proofs.Concurrency.Bridge
 open Kernel.Laws.State hiding ordered HangsOn Fired
 open K5bClosers K5bGeneral K5bAlways
+open K5bStrands (Below)
 
 local instance waitsFraming : K5bAccuracy.Waits := .all
 
@@ -212,11 +215,19 @@ def Hold.Guards (H : Hold) (f : Fact) : Prop :=
 def Hold.Reaches (H : Hold) (s : State) (σ z : ScopeOccurrenceId) : Prop :=
   (∀ y ∈ s.scopeMap, Above z y → Above σ y) ∨ (∃ id, H.occ id ∧ ∀ y ∈ s.scopeMap, Above z y → Above id.scope y) ∨ ∃ x, H.under x ∧ Above z x
 
-/-- What a step says of a fact it changes: it names only what the step holds or what is new, it lies where the step works, and it is under the step's own key unless it went with all
+theorem below_token (v : UnitKey) (i : Nat) : Below v (v.tokenUnit i) := ⟨rfl, List.suffix_cons _ _⟩
+theorem below_signal (v : UnitKey) (i : Nat) : Below v (v.signalUnit i) := ⟨rfl, List.suffix_cons _ _⟩
+theorem below_child {v k : UnitKey} (one : k = v ∨ ∃ i, k = v.tokenUnit i ∨ k = v.signalUnit i) : Below v k := by
+  rcases one with rfl | ⟨i, rfl | rfl⟩
+  · exact .refl _
+  · exact below_token v i
+  · exact below_signal v i
+
+/-- What a step says of a fact it changes: it names only what the step holds or what is new, it lies where the step works, and its key is the step's own or below it unless it went with all
 that lies in a scope occurrence the step holds. -/
 def Says (H : Hold) (v : UnitKey) (σ : ScopeOccurrenceId) (s : State) (f : Fact) : Prop :=
   (∀ id, f.Names id → H.occ id ∨ s.occurrenceMap[id]? = none ∧ H.Reaches s σ id.scope) ∧ (∀ z, f.self = some z → z ∉ s.scopeMap ∨ ∃ x, H.under x ∧ Above z x) ∧
-    (∀ z, f.place = some z → H.Reaches s σ z) ∧ ∀ k, f.key = some k → (k = v ∨ ∃ i, k = v.tokenUnit i ∨ k = v.signalUnit i) ∨ ∃ (g : Fact) (z x : ScopeOccurrenceId), g.In s ∧ g.key = some k ∧ g.place = some z ∧ H.under x ∧ Above z x
+    (∀ z, f.place = some z → H.Reaches s σ z) ∧ ∀ k, f.key = some k → Below v k ∨ ∃ (g : Fact) (z x : ScopeOccurrenceId), g.In s ∧ g.key = some k ∧ g.place = some z ∧ H.under x ∧ Above z x
 
 /-- **What a step says**: one sentence on every fact it changes. -/
 structure Step_ (H : Hold) (v : UnitKey) (σ : ScopeOccurrenceId) (s t : State) : Prop where
@@ -227,7 +238,7 @@ structure Separate (s : State) (C H : Hold) (v : UnitKey) (σ : ScopeOccurrenceI
   occ : ∀ id, C.occ id → ¬ H.occ id ∧ s.occurrenceMap[id]? ≠ none
   rooms : ∀ z, C.rooms z → z ∈ s.scopeMap ∧ ∀ x, H.under x → ¬ Above z x
   under : ∀ x, C.under x → x ∈ s.scopeMap ∧ ¬ Above σ x ∧ (∀ id, H.occ id → ¬ Above id.scope x) ∧ ∀ y, H.under y → ¬ Above x y ∧ ¬ Above y x
-  key : ∀ k, C.key k → k ≠ v ∧ ∀ i, k ≠ v.tokenUnit i ∧ k ≠ v.signalUnit i
+  key : ∀ k, C.key k → ¬ Below v k
   /-- What waits under the first one's key is not in what the second one may end. -/
   seat : ∀ k, C.key k → ∀ f : Fact, f.In s → f.key = some k → ∀ z x, f.place = some z → H.under x → ¬ Above z x
 
@@ -246,10 +257,8 @@ theorem untouched {C H : Hold} (step : Step_ H v σ s t) (apart : Separate s C H
   · exact (self_ z about).elim (fun new => new (apart.rooms z has).1) fun ⟨x, holds, above⟩ => (apart.rooms z has).2 x holds above
   · exact out has (place_ z at_) above
   · exact (names_ id named).elim (fun holds => (apart.under x has).2.2.1 id holds above) fun new => out has new.2 above
-  · rcases key_ k keyed with (same | ⟨i, same | same⟩) | ⟨g, z, x, there, keyed, at_, holds, above⟩
-    · exact (apart.key k has).1 same
-    · exact ((apart.key k has).2 i).1 same
-    · exact ((apart.key k has).2 i).2 same
+  · rcases key_ k keyed with below | ⟨g, z, x, there, keyed, at_, holds, above⟩
+    · exact apart.key k has below
     · exact apart.seat k has g there keyed z x at_ holds above
 
 /-- **What a claim owes, once**: it reads only what its holding guards. -/

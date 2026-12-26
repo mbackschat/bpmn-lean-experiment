@@ -451,7 +451,7 @@ theorem token {k : UnitKey} {one : Token} (changed : ¬ ((Fact.token k one).In s
   have written := a.wrote (c := .token k) fun same => changed (by simp only [Fact.In]; rw [show t.queuedTokens[k]? = s.queuedTokens[k]? from same])
   by_cases here : s.queuedTokens[k]? = some one
   · rcases token_goes a.tells written with key | ⟨token, x, found, region, above⟩
-    · refine ⟨fun _ no => no.elim, fun _ no => (nomatch no), fun z at_ => ?_, fun k' same => by cases same; exact .inl (key.imp id fun ⟨i, same⟩ => ⟨i, .inl same⟩)⟩
+    · refine ⟨fun _ no => no.elim, fun _ no => (nomatch no), fun z at_ => ?_, fun k' same => by cases same; exact .inl (below_child (key.imp id fun ⟨i, same⟩ => ⟨i, .inl same⟩))⟩
       cases at_
       rcases key with rfl | ⟨i, rfl⟩
       · exact .inl fun _ _ above => a.tells.seat one here ▸ above
@@ -462,7 +462,7 @@ theorem token {k : UnitKey} {one : Token} (changed : ¬ ((Fact.token k one).In s
     refine ⟨fun _ no => no.elim, fun _ no => (nomatch no), fun z at_ => by cases at_; exact reach_mine ((a.adds.tokens k one there).resolve_left here), fun k' same => ?_⟩
     cases same
     rcases token_goes a.tells written with key | ⟨token, x, found, region, above⟩
-    · exact .inl (key.imp id fun ⟨i, same⟩ => ⟨i, .inl same⟩)
+    · exact .inl (below_child (key.imp id fun ⟨i, same⟩ => ⟨i, .inl same⟩))
     · exact .inr ⟨.token k token, _, x, found, rfl, rfl, region, above⟩
 
 theorem signal {k : UnitKey} {one : Signal} (changed : ¬ ((Fact.signal k one).In s ↔ (Fact.signal k one).In t)) : Says (holding own s v) v own.home s (.signal k one) := by
@@ -471,14 +471,14 @@ theorem signal {k : UnitKey} {one : Signal} (changed : ¬ ((Fact.signal k one).I
   have keyed : ∀ k', (Fact.signal k one).key = some k' → (k' = v ∨ ∃ i, k' = v.tokenUnit i ∨ k' = v.signalUnit i) := fun k' same => by cases same; exact key.imp id fun ⟨i, same⟩ => ⟨i, .inr same⟩
   by_cases here : s.queuedSignals[k]? = some one
   · rcases key with rfl | ⟨i, rfl⟩
-    · exact ⟨fun id named => .inl ((a.asks.takes one here).1 id named), fun _ no => (nomatch no), (a.asks.takes one here).2, fun k' same => .inl (keyed k' same)⟩
+    · exact ⟨fun id named => .inl ((a.asks.takes one here).1 id named), fun _ no => (nomatch no), (a.asks.takes one here).2, fun k' same => .inl (below_child (keyed k' same))⟩
     · exact (a.dead (a.whole.mixed.rooted.signals _ (Std.ExtTreeMap.mem_iff_isSome_getElem?.mpr (by rw [here]; rfl))) _ rfl).elim
   · have there : t.queuedSignals[k]? = some one := Classical.byContradiction fun no => changed ⟨fun yes => (here yes).elim, fun yes => (no yes).elim⟩
-    exact ⟨((a.asks.leaves k one there).resolve_left here).1, fun _ no => (nomatch no), ((a.asks.leaves k one there).resolve_left here).2, fun k' same => .inl (keyed k' same)⟩
+    exact ⟨((a.asks.leaves k one there).resolve_left here).1, fun _ no => (nomatch no), ((a.asks.leaves k one there).resolve_left here).2, fun k' same => .inl (below_child (keyed k' same))⟩
 
 theorem ran {k : UnitKey} (changed : ¬ ((Fact.ran k).In s ↔ (Fact.ran k).In t)) : Says (holding own s v) v own.home s (.ran k) := by
   have written := a.wrote (c := .transition k) fun same => changed (by simp only [Fact.In]; rw [show t.transitions[k]? = s.transitions[k]? from same])
-  exact ⟨fun _ no => no.elim, fun _ no => (nomatch no), fun _ no => (nomatch no), fun k' same => by cases same; exact .inl (.inl (ran_goes a.tells written))⟩
+  exact ⟨fun _ no => no.elim, fun _ no => (nomatch no), fun _ no => (nomatch no), fun k' same => by cases same; exact .inl (below_child (.inl (ran_goes a.tells written)))⟩
 
 theorem record {id : OccurrenceId} {o : Occurrence} (changed : ¬ ((Fact.record id o).In s ↔ (Fact.record id o).In t)) : Says (holding own s v) v own.home s (.record id o) := by
   have written := a.wrote (c := .record id) fun same => changed (by simp only [Fact.In]; rw [show t.occurrenceMap[id]? = s.occurrenceMap[id]? from same])

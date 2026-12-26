@@ -173,69 +173,147 @@ local instance waitsSpans : K5bAccuracy.Waits := .all
 
 variable {s t u : State} {v w : UnitKey} {σ σ' z x : ScopeOccurrenceId} {C H H' : Hold}
 
-/-! ## A stretch of units keeps what is separate from its start -/
+/-! ## Two steps are one -/
+
+/-- **A holding is whole**: with an occurrence it has what hangs on that, the scope occurrences that owns, and all that lies in those. -/
+structure Hold.Entire (H : Hold) (s : State) : Prop where
+  hung : ∀ (key : ItemKey) (item : OpenItem) h, s.openItems[key]? = some item → item.attachedTo = some h → H.occ h → H.occ key.occurrence
+  owns : ∀ (x : ScopeOccurrenceId) (r : ScopeOccurrence) h, s.scopeMap[x]? = some r → r.occurrence = some h → H.occ h → H.under x
+  inner : ∀ x id, H.under x → Above id.scope x → H.occ id
+  around : ∀ x, H.under x → x ∈ s.scopeMap ∧ ∃ id, H.occ id ∧ x.parent? = some id.scope
+
+/-- An occurrence a stretch holds, or one made since it started. -/
+def Has_ (s : State) (H : Hold) (σ : ScopeOccurrenceId) (id : OccurrenceId) : Prop := H.occ id ∨ s.occurrenceMap[id]? = none ∧ H.Reaches s σ id.scope
 
 /-- **A unit of a stretch**, seen from where the stretch started: it holds what the stretch holds, or what was made since; it works where the stretch may; and its key is below the first. -/
 structure Of_ (s : State) (H : Hold) (v : UnitKey) (σ : ScopeOccurrenceId) (H' : Hold) (w : UnitKey) (σ' : ScopeOccurrenceId) : Prop where
-  occ : ∀ id, H'.occ id → H.occ id ∨ s.occurrenceMap[id]? = none ∧ H.Reaches s σ id.scope
-  under : ∀ x, H'.under x → ∃ y, H.under y ∧ Above x y
+  occ : ∀ id, H'.occ id → Has_ s H σ id
+  under : ∀ x, H'.under x → (∃ y, H.under y ∧ Above x y) ∨ x ∉ s.scopeMap ∧ H.Reaches s σ x
   works : H.Reaches s σ σ'
   key : Below v w
 
-theorem below_token (v : UnitKey) (i : Nat) : Below v (v.tokenUnit i) := ⟨rfl, List.suffix_cons _ _⟩
-theorem below_signal (v : UnitKey) (i : Nat) : Below v (v.signalUnit i) := ⟨rfl, List.suffix_cons _ _⟩
+section reach
+variable {a : ScopeOccurrenceId}
 
-/-- What a claim holds is under no key of the stretch. -/
-def Aside_ (C : Hold) (v : UnitKey) : Prop := ∀ k, C.key k → ¬ Below v k
+theorem has_reaches {id : OccurrenceId} (has : Has_ s H σ id) : H.Reaches s σ id.scope := has.elim (fun holds => .inr (.inl ⟨id, holds, fun _ _ above => above⟩)) (·.2)
 
-/-- What the first one reaches lies in nothing the claim holds whole. -/
-theorem Separate.out (apart : Separate s C H v σ) (has : C.under x) (reaches : H.Reaches s σ z) : ¬ Above z x := fun above => by
-  obtain ⟨stands, out, beside, sub⟩ := apart.under x has
-  rcases reaches with near | ⟨id, holds, near⟩ | ⟨y, holds, inside⟩
-  · exact out (near x stands above)
-  · exact beside id holds (near x stands above)
-  · exact (above_linear above inside).elim (sub y holds).1 (sub y holds).2
+/-- What is no nearer to anything that stood than a place the stretch reaches, it reaches. -/
+theorem Hold.Entire.reaches (entire : H.Entire s) (from_ : H.Reaches s σ a) (near : (¬ ∃ x, H.under x ∧ Above z x) → ∀ y ∈ s.scopeMap, Above z y → Above a y) : H.Reaches s σ z := by
+  by_cases inside : ∃ x, H.under x ∧ Above z x
+  · exact .inr (.inr inside)
+  have near := near inside
+  rcases from_ with one | ⟨id, holds, one⟩ | ⟨x, holds, above⟩
+  · exact .inl fun y in_ up => one y in_ (near y in_ up)
+  · exact .inr (.inl ⟨id, holds, fun y in_ up => one y in_ (near y in_ up)⟩)
+  · obtain ⟨_, id, has, parent⟩ := entire.around x holds
+    refine .inr (.inl ⟨id, has, fun y in_ up => ?_⟩)
+    rcases above_linear (near y in_ up) above with deeper | higher
+    · exact (inside ⟨x, holds, List.IsSuffix.trans deeper up⟩).elim
+    · rcases above_or_eq higher parent with outer | same
+      · exact outer
+      · exact (inside ⟨x, holds, same ▸ up⟩).elim
 
-/-- **Separate from the start of a stretch is separate from each of its units.** -/
-theorem Separate.along (apart : Separate s C H v σ) (aside : Aside_ C v) (kept : ∀ f, C.Guards f → (f.In s ↔ f.In t)) (one : Of_ s H v σ H' w σ') : Separate t C H' w σ' where
-  occ id has := by
-    obtain ⟨free, stands⟩ := apart.occ id has
-    refine ⟨fun holds => (one.occ id holds).elim free fun new => stands new.1, ?_⟩
-    obtain ⟨o, found⟩ := Option.ne_none_iff_exists'.mp stands
-    exact Option.ne_none_iff_exists'.mpr ⟨o, (kept (.record id o) (.inl ⟨id, has, rfl⟩)).mp found⟩
-  rooms z has := by
-    obtain ⟨stands, free⟩ := apart.rooms z has
-    obtain ⟨r, found⟩ := Option.isSome_iff_exists.mp (Std.ExtTreeMap.mem_iff_isSome_getElem?.mp stands)
-    refine ⟨Std.ExtTreeMap.mem_iff_isSome_getElem?.mpr (Option.isSome_iff_exists.mpr ⟨r, (kept (.room z r) (.inr (.inl ⟨z, has, rfl⟩))).mp found⟩), fun x holds above => ?_⟩
-    obtain ⟨y, holds, inside⟩ := one.under x holds
-    exact free y holds (List.IsSuffix.trans inside above)
-  under x has := by
-    obtain ⟨stands, out, beside, sub⟩ := apart.under x has
-    obtain ⟨r, found⟩ := Option.isSome_iff_exists.mp (Std.ExtTreeMap.mem_iff_isSome_getElem?.mp stands)
-    refine ⟨Std.ExtTreeMap.mem_iff_isSome_getElem?.mpr (Option.isSome_iff_exists.mpr ⟨r, (kept (.room x r) (.inr (.inr (.inl ⟨x, x, has, .inl rfl, List.suffix_rfl⟩)))).mp found⟩), apart.out has one.works, fun id holds => ?_, fun y holds => ?_⟩
-    · exact (one.occ id holds).elim (beside id) fun new => apart.out has new.2
-    · obtain ⟨y', holds, inside⟩ := one.under y holds
-      exact ⟨fun above => (sub y' holds).1 (List.IsSuffix.trans inside above), fun above => (above_linear above inside).elim (sub y' holds).1 (sub y' holds).2⟩
-  key k has := by
-    have off : ∀ {k'}, Below w k' → k ≠ k' := fun below same => aside k has (same ▸ Below.trans one.key below)
-    exact ⟨off (Below.refl _), fun i => ⟨off (below_token w i), off (below_signal w i)⟩⟩
-  seat k has f there keyed z x at_ holds above := by
-    obtain ⟨y, holds, inside⟩ := one.under x holds
-    exact apart.seat k has f ((kept f (.inr (.inr (.inr ⟨k, has, keyed⟩)))).mpr there) keyed z y at_ holds (List.IsSuffix.trans inside above)
+variable {program : Program} (formed : WellFormed program s) (entire : H.Entire s) (first : Step_ H v σ s t)
+include formed entire first
 
-/-- **A stretch**, unit by unit, each saying its one sentence. -/
-inductive Span (s : State) (H : Hold) (v : UnitKey) (σ : ScopeOccurrenceId) : State → State → Prop where
-  | done {t : State} : Span s H v σ t t
-  | step {t t' u : State} {H' : Hold} {w : UnitKey} {σ' : ScopeOccurrenceId} : Of_ s H v σ H' w σ' → Step_ H' w σ' t t' → Span s H v σ t' u → Span s H v σ t u
+/-- A scope occurrence that stood and lies in none the stretch holds stands still. -/
+theorem still_stands {y : ScopeOccurrenceId} (in_ : y ∈ s.scopeMap) (free : ¬ ∃ x, H.under x ∧ Above y x) : y ∈ t.scopeMap := by
+  obtain ⟨r, found⟩ := Option.isSome_iff_exists.mp (Std.ExtTreeMap.mem_iff_isSome_getElem?.mp in_)
+  refine Classical.byContradiction fun gone => ?_
+  exact ((first.changes (.room y r) fun same => gone (Std.ExtTreeMap.mem_iff_isSome_getElem?.mpr (Option.isSome_iff_exists.mpr ⟨r, same.mp found⟩))).2.1 y rfl).elim (fun new => new in_) free
 
-theorem Span.keeps (apart : Separate s C H v σ) (aside : Aside_ C v) (span : Span s H v σ t u) : (∀ f, C.Guards f → (f.In s ↔ f.In t)) → ∀ f, C.Guards f → (f.In s ↔ f.In u) := by
-  induction span with
-  | done => exact id
-  | step one step _ rest => exact fun kept => rest fun f guarded => (kept f guarded).trans (untouched step (apart.along aside kept one) guarded)
+theorem reaches_then (one : Of_ s H v σ H' w σ') (two : H'.Reaches t σ' z) : H.Reaches s σ z := by
+  have step : ∀ {a}, H.Reaches s σ a → (∀ y ∈ t.scopeMap, Above z y → Above a y) → H.Reaches s σ z := fun from_ near =>
+    entire.reaches from_ fun free y in_ up => near y (still_stands formed entire first in_ fun ⟨x, holds, above⟩ => free ⟨x, holds, List.IsSuffix.trans above up⟩) up
+  rcases two with near | ⟨id, holds, near⟩ | ⟨x, holds, inside⟩
+  · exact step one.works near
+  · exact step (has_reaches (one.occ id holds)) near
+  · rcases one.under x holds with ⟨y, has, above⟩ | ⟨new, near⟩
+    · exact .inr (.inr ⟨y, has, List.IsSuffix.trans above inside⟩)
+    · exact entire.reaches near fun _ y in_ up => (above_linear up inside).elim (fun higher => (new (around_stands formed in_ higher)).elim) id
 
-/-- **A claim lasts over a whole stretch beside what the stretch held at its start.** Nothing is asked of it in between. -/
-theorem lasts_over {Base : State → Prop} {P : State → Prop} (claim : Local_ Base C P) (one : Base s) (two : Base t) (span : Span s H v σ s t) (apart : Separate s C H v σ) (aside : Aside_ C v) (here : P s) : P t :=
-  claim s t one two (span.keeps apart aside fun _ _ => Iff.rfl) here
+/-- **Two steps, one after the other, are one step**: the second is said from where the first started. -/
+theorem Step_.then (one : Of_ s H v σ H' w σ') (second : Step_ H' w σ' t u) (seated : ∀ (f : Fact) k z, f.In s → f.key = some k → f.place = some z → z ∈ s.scopeMap) : Step_ H v σ s u := ⟨fun f changed => by
+  by_cases already : f.In s ↔ f.In t
+  · obtain ⟨names_, self_, place_, key_⟩ := second.changes f fun same => changed (already.trans same)
+    refine ⟨fun id named => ?_, fun z about => ?_, fun z at_ => reaches_then formed entire first one (place_ z at_), fun k keyed => ?_⟩
+    · rcases names_ id named with holds | ⟨new, near⟩
+      · exact one.occ id holds
+      · have near := reaches_then formed entire first one near
+        cases found : s.occurrenceMap[id]? with
+        | none => exact .inr ⟨rfl, near⟩
+        | some o => exact found ▸ (first.changes (.record id o) fun same => nomatch new.symm.trans (same.mp found)).1 id rfl
+    · rcases self_ z about with new | ⟨x, holds, inside⟩
+      · by_cases stood : z ∈ s.scopeMap
+        · obtain ⟨r, found⟩ := Option.isSome_iff_exists.mp (Std.ExtTreeMap.mem_iff_isSome_getElem?.mp stood)
+          exact (first.changes (.room z r) fun same => new (Std.ExtTreeMap.mem_iff_isSome_getElem?.mpr (Option.isSome_iff_exists.mpr ⟨r, same.mp found⟩))).2.1 z rfl
+        · exact .inl stood
+      · rcases one.under x holds with ⟨y, has, above⟩ | ⟨new, _⟩
+        · exact .inr ⟨y, has, List.IsSuffix.trans above inside⟩
+        · exact .inl fun stood => new (around_stands formed stood inside)
+    · rcases key_ k keyed with below | ⟨g, z, x, there, keyed', at_, holds, inside⟩
+      · exact .inl (one.key.trans below)
+      · by_cases old : g.In s
+        · rcases one.under x holds with ⟨y, has, above⟩ | ⟨new, _⟩
+          · exact .inr ⟨g, z, y, old, keyed', at_, has, List.IsSuffix.trans above inside⟩
+          · exact (new (around_stands formed (seated g k z old keyed' at_) inside)).elim
+        · exact (first.changes g fun same => old (same.mpr there)).2.2.2 k keyed'
+  · exact first.changes f already⟩
+
+end reach
+
+/-! ## A stretch of units whose footprints are known -/
+
+theorem id_ {p : Prop} (h : p) : p := h
+
+/-- **A unit of a stretch owes three things**: what it goes on with, where it works and its key. The rest follows of what was said before it. -/
+theorem of_known {ctx : Ctx} {own : Own} (formed : WellFormed ctx.program s) (formed' : WellFormed ctx.program t) (entire : H.Entire s) (first : Step_ H v σ s t)
+    (acts : ∀ h, own.acts = some h → Has_ s H σ h) (works : H.Reaches s σ own.home) (key : Below v w) : Of_ s H v σ (holding own t w) w own.home := by
+  have old : ∀ {h}, Has_ s H σ h → s.occurrenceMap[h]? ≠ none → H.occ h := fun has stands => has.resolve_right fun new => stands new.1
+  have under : ∀ {x r h}, t.scopeMap[x]? = some r → r.occurrence = some h → Has_ s H σ h → H.under x ∨ (∃ y, H.under y ∧ Above x y) ∨ x ∉ s.scopeMap ∧ H.Reaches s σ x := fun {x r h} found owns has => by
+    by_cases before : s.scopeMap[x]? = some r
+    · obtain ⟨o, inside, is_, _⟩ := formed.owned.scopeOwners r (by rw [scopes_eq]; exact mem_scopeList.mpr ⟨_, before⟩) h owns
+      obtain ⟨_, record⟩ := mem_occurrenceList.mp inside
+      have record : s.occurrenceMap[h]? = some o := by rw [← is_, formed.distinct.occurrencesKeyed _ _ record]; exact record
+      exact .inl (entire.owns x r h before owns (old has (by rw [record]; exact Option.some_ne_none _)))
+    · obtain ⟨_, self_, place_, _⟩ := first.changes (.room x r) fun same => before (same.mpr found)
+      exact .inr ((self_ x rfl).elim (fun new => .inr ⟨new, place_ x rfl⟩) .inl)
+  refine ⟨fun id goes => ?_, fun x region => ?_, works, key⟩
+  · rcases goes with same | ⟨h, k, item, same, found, hangs, rfl⟩ | ⟨x, region, inside⟩
+    · exact acts id same
+    · by_cases before : s.openItems[k]? = some item
+      · obtain ⟨o, inside, is_, _⟩ := formed.owned.attachments item (mem_itemList.mpr ⟨_, before⟩) h hangs
+        obtain ⟨_, record⟩ := mem_occurrenceList.mp inside
+        have record : s.occurrenceMap[h]? = some o := by rw [← is_, formed.distinct.occurrencesKeyed _ _ record]; exact record
+        exact .inl (entire.hung k item h before hangs (old (acts h same) (by rw [record]; exact Option.some_ne_none _)))
+      · exact (first.changes (.item k item) fun same => before (same.mpr found)).1 _ (.inl rfl)
+    · obtain ⟨_, h, r, same, found, owns⟩ := region_stands formed' region
+      have within : ∀ {y}, H.under y → Above x y → Has_ s H σ id := fun has above => .inl (entire.inner _ id has (List.IsSuffix.trans above inside))
+      rcases under found owns (acts h same) with has | ⟨y, has, above⟩ | ⟨new, near⟩
+      · exact within has List.suffix_rfl
+      · exact within has above
+      · have none_ : s.occurrenceMap[id]? = none := by
+          cases record : s.occurrenceMap[id]? with
+          | none => rfl
+          | some o =>
+            have member := mem_occurrenceList.mpr ⟨_, record⟩
+            have stands := formed.owned.occurrenceScopes o member
+            have named := formed.distinct.occurrencesKeyed _ _ record
+            rw [← formed.owned.occurrenceKeys o member, named] at stands
+            exact (new (around_stands formed (standing_in formed stands) inside)).elim
+        exact .inr ⟨none_, entire.reaches near fun _ y in_ up => (above_linear up inside).elim (fun higher => (new (around_stands formed in_ higher)).elim) id_⟩
+  · obtain ⟨_, h, r, same, found, owns⟩ := region_stands formed' region
+    exact (under found owns (acts h same)).elim (fun has => .inl ⟨x, has, List.suffix_rfl⟩) id_
+
+/-! ## The least whole holding of some occurrences -/
+
+/-- Some occurrences that hang on nothing, with all that goes with them and lies in what they own. -/
+def all_of (T : OccurrenceId → Prop) (v : UnitKey) (s : State) : Hold where
+  occ id := T id ∨ (∃ (h : OccurrenceId) (key : ItemKey) (item : OpenItem), T h ∧ s.openItems[key]? = some item ∧ item.attachedTo = some h ∧ key.occurrence = id) ∨
+    ∃ (x : ScopeOccurrenceId) (r : ScopeOccurrence) (h : OccurrenceId), T h ∧ s.scopeMap[x]? = some r ∧ r.occurrence = some h ∧ Above id.scope x
+  rooms _ := False
+  under x := ∃ (y : ScopeOccurrenceId) (r r' : ScopeOccurrence) (h h' : OccurrenceId), T h ∧ s.scopeMap[y]? = some r ∧ r.occurrence = some h ∧ Above x y ∧ s.scopeMap[x]? = some r' ∧ r'.occurrence = some h'
+  key k := k = v
 
 /-! ## One notion for all pairs: no fact is held twice -/
 
@@ -249,10 +327,10 @@ structure Hold.Stood (H : Hold) (s : State) : Prop where
   under : ∀ x, H.under x → x ∈ s.scopeMap
 
 /-- **Two that hold no fact in common are separate**: the premise of the frame lemma, for every pair at once. -/
-theorem separate_of (none_ : ∀ f : Fact, f.In s → C.Guards f → ¬ H.Guards f) (stood : C.Stood s) (stood' : H.Stood s) (aside : Aside_ C v)
+theorem separate_of (none_ : ∀ f : Fact, f.In s → C.Guards f → ¬ H.Guards f) (stood : C.Stood s) (stood' : H.Stood s) (aside : ∀ k, C.key k → ¬ Below v k)
     (seat : ∃ (f : Fact) (z : ScopeOccurrenceId), f.In s ∧ H.Guards f ∧ f.place = some z ∧ Above z σ) : Separate s C H v σ := by
   have room : ∀ {z}, z ∈ s.scopeMap → ∃ r, (Fact.room z r).In s := fun stands => Option.isSome_iff_exists.mp (Std.ExtTreeMap.mem_iff_isSome_getElem?.mp stands)
-  refine ⟨fun id has => ⟨fun holds => ?_, stood.occ id has⟩, fun z has => ⟨stood.rooms z has, fun x holds above => ?_⟩, fun x has => ⟨stood.under x has, fun above => ?_, fun id holds above => ?_, fun y holds => ⟨fun above => ?_, fun above => ?_⟩⟩, fun k has => ?_, fun k has f there keyed z x at_ holds above => ?_⟩
+  refine ⟨fun id has => ⟨fun holds => ?_, stood.occ id has⟩, fun z has => ⟨stood.rooms z has, fun x holds above => ?_⟩, fun x has => ⟨stood.under x has, fun above => ?_, fun id holds above => ?_, fun y holds => ⟨fun above => ?_, fun above => ?_⟩⟩, aside, fun k has f there keyed z x at_ holds above => ?_⟩
   · obtain ⟨o, found⟩ := Option.ne_none_iff_exists'.mp (stood.occ id has)
     exact none_ (.record id o) found (.inl ⟨id, has, rfl⟩) (.inl ⟨id, holds, rfl⟩)
   · obtain ⟨r, found⟩ := room (stood.rooms z has)
@@ -265,8 +343,6 @@ theorem separate_of (none_ : ∀ f : Fact, f.In s → C.Guards f → ¬ H.Guards
     exact none_ (.room x r) found (.inr (.inr (.inl ⟨x, x, has, .inl rfl, List.suffix_rfl⟩))) (.inr (.inr (.inl ⟨x, y, holds, .inl rfl, above⟩)))
   · obtain ⟨r, found⟩ := room (stood'.under y holds)
     exact none_ (.room y r) found (.inr (.inr (.inl ⟨y, x, has, .inl rfl, above⟩))) (.inr (.inr (.inl ⟨y, y, holds, .inl rfl, List.suffix_rfl⟩)))
-  · have off : ∀ {k'}, Below v k' → k ≠ k' := fun below same => aside k has (same ▸ below)
-    exact ⟨off (Below.refl _), fun i => ⟨off (below_token v i), off (below_signal v i)⟩⟩
   · exact none_ f there (.inr (.inr (.inr ⟨k, has, keyed⟩))) (.inr (.inr (.inl ⟨z, x, holds, .inl at_, above⟩)))
 
 /-- **It is kept by any step or stretch that hands on only what it took**, and by no word on any other holder: what is new holds, of what stood, only what one of those taken held, and no
@@ -291,6 +367,7 @@ theorem Exclusive.next {ι : Type} {stands stands' : ι → Prop} {hold hold' : 
 
 end K5bFrame
 
-#print axioms K5bFrame.lasts_over
+#print axioms K5bFrame.Step_.then
+#print axioms K5bFrame.of_known
 #print axioms K5bFrame.separate_of
 #print axioms K5bFrame.Exclusive.next

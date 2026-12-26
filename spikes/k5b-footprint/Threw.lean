@@ -193,7 +193,7 @@ theorem cast_says {o : Occurrence} {receivers : List OpenItem} {firing : SignalF
       rw [ite_eq_right (by simpa using fun same : v = k => other same.symm)]
     subst here
     have stood : s.queuedTokens[k]? = some one := Classical.byContradiction fun no => changed ⟨fun yes => (no yes).elim, fun yes => by simp [Fact.In, cast.tokens] at yes⟩
-    exact ⟨fun _ no => no.elim, fun _ no => (nomatch no), fun z at_ => by cases at_; exact .inl fun _ _ above => token one stood ▸ above, fun k' same => by cases same; exact .inl (.inl rfl)⟩
+    exact ⟨fun _ no => no.elim, fun _ no => (nomatch no), fun z at_ => by cases at_; exact .inl fun _ _ above => token one stood ▸ above, fun k' same => by cases same; exact .inl (below_child (.inl rfl))⟩
   | signal k one =>
     by_cases there : t.queuedSignals[k]? = some one
     · rcases cast.only k one there with old | ⟨i, rfl, shot⟩
@@ -204,11 +204,11 @@ theorem cast_says {o : Occurrence} {receivers : List OpenItem} {firing : SignalF
             exact ⟨_, .inr ⟨item, hears, rfl⟩, rfl, rfl⟩
           · rw [List.mem_singleton.mp last]; exact ⟨_, .inl rfl, rfl, rfl⟩
         obtain ⟨id, holds, named, lies⟩ := which
-        exact ⟨fun id' same => .inl (Option.some.inj (named.symm.trans same) ▸ holds), fun _ no => (nomatch no), fun z same => Option.some.inj (lies.symm.trans same) ▸ reach holds, fun k' same => by cases same; exact .inl (.inr ⟨i, .inr rfl⟩)⟩
+        exact ⟨fun id' same => .inl (Option.some.inj (named.symm.trans same) ▸ holds), fun _ no => (nomatch no), fun z same => Option.some.inj (lies.symm.trans same) ▸ reach holds, fun k' same => by cases same; exact .inl (below_signal v i)⟩
     · exact (changed ⟨fun old => (nomatch (silent k).symm.trans old), fun yes => (there yes).elim⟩).elim
   | ran k => exact ⟨fun _ no => no.elim, fun _ no => (nomatch no), fun _ no => (nomatch no), fun k' same => by
       cases same
-      exact .inl (.inl (Classical.byContradiction fun other => changed (by simp only [Fact.In]; rw [journal k other])))⟩
+      exact .inl (below_child (.inl (Classical.byContradiction fun other => changed (by simp only [Fact.In]; rw [journal k other]))))⟩
   | record id r =>
     have here : id = o.id := Classical.byContradiction fun other => by
       refine changed ?_
