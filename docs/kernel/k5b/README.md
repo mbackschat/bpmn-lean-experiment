@@ -1,14 +1,32 @@
 # K5b opening record
 
-K5b proves settle agreement (P6): every schedule of a closure's units that settles commits the same state, journal and intents as the kernel's own order. [PLAN](../../PLAN.md#exact-resume-point) owns the plan and its budget; this record holds the working state an agent on any machine needs to resume K5b between PLAN's checkpoints: the decisions taken, the measured results, the branches and the next steps. Session scratch files are not retained; everything a resume needs is here or on a pushed branch.
+K5b proves settle agreement (P6): every schedule of a closure's units that settles commits the same state, journal and intents as the kernel's own order. [PLAN](../../PLAN.md#exact-resume-point) owns the plan and its budget; this record holds the working state an agent on any machine needs to resume K5b between PLAN's checkpoints: the decisions taken, the measured results, the branches and the next steps. Session scratch files are not retained; everything a resume needs is here, in the linked records or on a pushed branch. A branch marked "archive only" lies in the maintainer's archive.
 
-## Status (2026-12-22)
+## Status (2026-12-26)
 
-The main proof campaign stays blocked until K5b is repriced by proof dependency for one owner-approved budget. A 245 h proposal (2026-12-21) was rejected by an independent review (2026-12-22), which priced a risk scenario of 310 h (150-485 h) and kept the budget open until the calibrations in the [checkpoint](#checkpoint-2026-12-22) were measured; the owner approved no figure before then. Each calibration's report is `spikes/k5b-<name>/REPORT.md` on its spike branch.
+K5b is paused. The pilot the owner approved is finished with 20.4 of its 24 agent hours, and the owner is asked, not decided, to approve a bounded test of at most 9 agent hours, counted within the ceiling of 169 hours ([owner intents](../../OWNER-INTENTS-REGISTER.md)). No approval so far covers the test, neither the pilot's 24 hours nor the ceiling itself, so no proof work starts before the answer. The [findings ledger](PILOT-FINDINGS-LEDGER.md) holds every finding with its evidence and the forecast.
+
+| Question | State |
+|---|---|
+| Proved on concrete programs, no open hypothesis | Agreement of all orders for three small programs (`splitter_agrees`, `tasker_agrees`, `joiner_agrees`), and exchange squares of a Signal throw for two others. No agreement theorem exists for a program with a throw (PF35 to PF39) |
+| Conditional, without a concrete instance | Most exchanges of heard writes, rows, raises and loop ends, a loop's finish, the exchange of two handler endings, and the main argument in its general form (PF33, PF34, PF40) |
+| Refuted | Six obligations on the registered hooks and the nesting contract (PF1 to PF8), the ghost's step premise (PF9), the loose relation (PF13), "a join leaves no descendant live" (PF14), nine statements about states and units (PF15 to PF23) and both idle laws (PF27). Two theorems were empty and are repaired (PF31, PF32) |
+| Open: hub question | Whether `Fact`, the extension point of the newest contract, is a hub: today a new constructor reopens finished proofs (PF42) |
+| Part one's domain | Part one, settle agreement without executing compensation, must cover passive compensation records too: a program with a compensation handler and no throw keeps them (PF28) |
+| Price | A forecast, mostly guesses: part one 67/126/282 agent hours in all, both parts 89/183/429 (low/expected/high, the pilot's 20.4 included), so both parts exceed the ceiling on the expected figure |
+| Second owner decision, open | The stricter compensation order check (PF49) |
+
+The bounded test: one admitted Signal throw against an idle completion that writes, from a real opening through the induction over `Due` to `ClosuresAgree`, with real first moves and no assumed start, with a witness that keeps a retained compensation record, and with an extension test that adds the three missing observations (an instance's status, retained records, the value in a loop's record) and leaves the throw and loop proofs unchanged. It stops at a recurring hub or at the limit. If it fails, the choice is a closed proved subdomain with the rest tested, or postponing K5b, which is the owner's decision alone.
+
+To resume: read the findings ledger, then the branches below. The newest proof line is `spike/pilot-17`. No pilot branch has been pushed, so proof work on another machine first needs that branch from the maintainer's archive; the ledger and this record are enough to understand the state and to decide. Of the pilot, only the kernel fix `25fce91b0` with its law in `9ff45bbbb` is on the mainline of K5b.
+
+## Branches
+
+The spike branches up to 2026-12-24 are calibrations; each one's report is `spikes/k5b-<name>/REPORT.md` on its branch. The pilot's Lean files lie in `spikes/k5b-footprint/`, those of steps 7 and 13 in `spikes/k5b-order/`. The branches of steps 7 and 13 start at `5766f4d28`, the others at the older `ecbcabc98`. Step 10 is the branch `calibrate/landing-2`, and step 14 has no commit.
 
 | Branch | Tip | Content | State |
 |---|---|---|---|
-| `tracks-c` | `659c05fce946f819e44124d8d77cfb69f8ca413f` | the base of this checkpoint, with the compensation handler admission fix, CIB-DEV-0019 and countermeasure C14 | green on all four hosted lanes |
+| `tracks-c` | `659c05fce946f819e44124d8d77cfb69f8ca413f` | the base of the [checkpoint of 2026-12-22](#checkpoint-2026-12-22), with the compensation handler admission fix, CIB-DEV-0019 and countermeasure C14 | green on all four hosted lanes |
 | `spike/k5b-compact` | `0188eb5c1` | `Compact` as `WellFormed` clauses and the `Numbered` fix | calibration, not for landing; root full build green |
 | `spike/k5b-q3` | `92a159902` | Q3: the arrival unit without `Unoffered` | calibration, not for landing |
 | `spike/k5b-edge` | `c468b1aac` | Q3 option A (`EdgeRecorded`) and a spike-only Data gate | calibration, not for landing |
@@ -40,6 +58,23 @@ The main proof campaign stays blocked until K5b is repriced by proof dependency 
 | `spike/k5b-induction3` | `8473d979b` | gate 2c: M16's `Establishing` per unit kind, a RootY slice, the wrapper premises | calibration, not for landing |
 | `spike/k5b-induction2` | `4b88957fe` | gate 2b: the two-issuer leave law, full-state ends, the unsampled shapes, the common-tail square | calibration, not for landing |
 | `spike/k5b-hubs` | `284c975c5` | the hub risks left before repricing: the multi-instance finish producers, `sole` at Step, `NestedKey`/`CalledOnce` preservation | calibration, not for landing |
+| `calibrate/landing-1` | archive only, `d7ac64dab074ad34b4331354671059e1df16d949` | agreement of both schedules reduced to the due order, landed form | calibration, not for landing |
+| `calibrate/landing-2` | archive only, `a8b8772a78e0564dd705835264151d729abdf973` | pilot step 10: 15 spike files landed as 7 modules, guard 15 unchanged | calibration, not for landing |
+| `spike/pilot-1` | archive only, `f7b68edc7abf2656fff3c9fd1de22c19ec217cfd` | step 1: proof modules stated over any hooks | pilot, not for landing |
+| `spike/pilot-2` | archive only, `d6ce17c2cbdff36b24126ec3b052351234dde538` | step 2: the main argument on one connected case, conditional | pilot, not for landing |
+| `spike/pilot-3` | archive only, `52c6080d2220d74be8368f8393448c0abdeb3984` | step 3: two writing completions exchange, lineage from the split, one concrete exchange | pilot, not for landing |
+| `spike/pilot-4` | archive only, `2b138681adb98071cb10ee280cae3fd4bbd46210` | step 4: the state index is no hub; two handler endings exchange | pilot, not for landing |
+| `spike/pilot-5` | archive only, `2d94dc494e8a5904eea771e42666c9ba7ef661fe` | step 5: `ReadinessHooks`, `RootsHooks`, `FinishHooks`, `ReadiedHooks` refuted; the cure of the first proved on a scratch kernel | pilot, not for landing |
+| `spike/pilot-6` | archive only, `af708803ed5afb115ac464eddacec5b284a12e31` | step 6: heard writes, raises, loop ends, conditional | pilot, not for landing |
+| `spike/pilot-7` | archive only, `bda2ef43750fc11cebfc8013db7c7a1c348e0ebb` | step 7: the compensation order's guarantee stated, its static half proved | pilot, not for landing |
+| `spike/pilot-8` | archive only, `50449769fef4fcba8f4972471a1a8122b2d87b99` | step 8: `ParkedHooks`, `HeldHooks`, the nesting contract and `Paired.Steps` refuted; `WaitingHooks` and `LevelsApart` proved; guarded hooks | pilot, not for landing |
+| `spike/pilot-9` | archive only, `aad58ff15061111e213cdd7dd000cce481185970` | step 9: `Housed`, the exchange of due handler endings | pilot, not for landing |
+| `spike/pilot-11` | archive only, `3b8a9c03b4aa1cbcaf98d0283d8bec6643610c86` | step 11: `splitter_agrees`, `tasker_agrees` | pilot, not for landing |
+| `spike/pilot-12` | archive only, `027bcd6568692738c8ed80d7d261e97c1f7ffaa4` | step 12: `joiner_agrees`, over the loose relation | pilot, not for landing |
+| `spike/pilot-13` | archive only, `f4d6ca84067a033f533ef10c042fe8acecdd4cc4` | step 13: what the stricter compensation check avoids | pilot, not for landing |
+| `spike/pilot-15` | archive only, `d838d6bc23294d36da39c5a56dc637cb2826de7f` | step 15: an interrupting boundary Event as a unit kind, in a contract that is a hub | pilot, not for landing |
+| `spike/pilot-16` | archive only, `8bb64879938481fc6ae0e73b1898d7848ebd7944` | step 16: the newer contract over `Due`; its `thrown_square` is empty | pilot, not for landing |
+| `spike/pilot-17` | archive only, `72f9ff85953a57eaf6753b9e07c2a5d56f226571` | step 17: the repaired square with two concrete programs, a throw against an entry, a loop's finish | pilot, not for landing; the newest line |
 | `spike/k5b-final` | `6248bceee` | the K5b proof draft, about 334 commits behind | pushed for resume; port or restate per the repricing |
 
 ## External review findings
@@ -99,7 +134,9 @@ These constrain K5b's statements beside the [register's constraints](../CONFORMA
 | [Cross-batch](CALIBRATION-CROSS-BATCH-EXPERIMENT.md) | Withdrawn as a price and a strategy (B8, B9): its probes found no counterexample and `apart'_batched` and `tail_apart` stand on `spike/k5b-cross-batch`, but its one-action diamond, its group-root fix and its prices (fuel 2-5 h, total 11.5-25.5 h) do not hold; see its correction note |
 | [Split clause](CALIBRATION-SPLIT-CLAUSE-EXPERIMENT.md) | The split design is not hub-free (Subscriptions' `scheduleDelivery` needs a premise); `complete-without-element` and `~published-instance-not-begun` reclassified X |
 
-## Next steps, in order
+## Next steps as of 2026-12-22
+
+Superseded by the [status of 2026-12-26](#status-2026-12-26); kept as history.
 
 1. Done: B5, B6 and B7 (`85b6bc90e`), B1 and B2 landed on `tracks-c` (`cf0589f31`). No corpus program changed admission (2,447 programs, each profile and `orderInvariant`); a runtime probe found every held occurrence and release candidate covered (0 violations in 2.78 million checks).
 2. Move `queue_wellFormed`'s `exits` default into the owning queueability contract (M4), with the relation spike's `resumed` default, before any relation work lands.
@@ -114,6 +151,8 @@ Gate 1 (`spike/k5b-group`, 2026-12-21, about 34 min) met in part: the multi-inst
 10. Restate, then the proof campaign.
 
 ## Checkpoint (2026-12-22)
+
+Its prices are superseded by the [pilot's forecast](PILOT-FINDINGS-LEDGER.md#forecast-after-step-17); its decisions stand unless the [findings ledger](PILOT-FINDINGS-LEDGER.md) refutes their premise.
 
 The independent review's findings F1-F9 were verified and accepted; why our process missed them is in the [review misses](REVIEW-MISSES-LEDGER.md). Its acceptance criterion for the revised plan stands: the choice-point accuracy premise is established on reachable admitted states, not assumed.
 

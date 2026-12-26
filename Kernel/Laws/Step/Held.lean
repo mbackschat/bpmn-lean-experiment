@@ -40,8 +40,9 @@ theorem begin_unheld {program : Program} {state : State} {request : BeginRequest
 §10.4.2, a Call's copied inputs included), `Hooks.enterSubProcess` (a Sub-Process's) and `Hooks.enterBody` (an
 unavailable count or collection), that the only held entry they create is their own occurrence's in its scope occurrence, and that they drop none. A
 release that holds again needs no obligation: `Step.releaseHeld` then returns the state it started from. Apart from
-`HookContract`, so the registered hooks' contract of `WellFormed` stands unchanged; the registered hooks discharge it
-with the feature bodies (K5b). -/
+`HookContract`, so the registered hooks' contract of `WellFormed` stands unchanged. The field `enterSubProcess` is
+false of the registered hooks: an interrupting Event Sub-Process clears the held entries of the scope occurrence it
+starts in, as it must (docs/kernel/k5b/PILOT-FINDINGS-LEDGER.md, PF6). -/
 structure HeldHooks (hooks : Hooks) (hookWrites : Laws.Step.PipelineWrites) : Prop where
   contract : HookContract hooks hookWrites HeldInv
   enterActivity : ∀ ctx header payload occurrence state after result, HeldInv ctx.program state →

@@ -13,7 +13,8 @@ the phases read from where the removal's occurrence comes from: a cancellation t
 (`cancel_parkedSound`), and a completion taken off one, or the fresh key of a reservation (`completion_unparked`).
 Under the pair, `Step.offerParked` of a parked arrival takes neither `parked-without-gateway` arm
 (`offerParked_parkedSound`). The lift to `Step.step` is `Kernel.Proofs.State.step_keeps` with these, in the lane that
-discharges `ParkedHooks` for the registered hooks, which already lies in every feature's rebuild cone (guard 15).
+composes the registered hooks, which already lies in every feature's rebuild cone (guard 15); `ParkedHooks` is false of
+those hooks as stated.
 Nothing executable imports this module; it reads no hook body.
 -/
 
@@ -293,8 +294,9 @@ def ParkedInv (program : Program) (s : State) : Prop := WellFormed program s ∧
 /-- **What the hooks must keep of `ParkedInv`**, one obligation per `Hooks` field, never per mechanism pair (KD7): the
 hook contract of the pair, and of the three hooks the completion pipeline runs between starting the completing
 occurrence and removing its record, that they park nothing, so that occurrence stays unparked until its record goes.
-Apart from `HookContract`, so the registered hooks' contract of `WellFormed` stands unchanged; the registered hooks
-discharge it with the feature bodies (K5b). The join's park (`Hooks.arriveGateway`) is where the substance lies: it
+Apart from `HookContract`, so the registered hooks' contract of `WellFormed` stands unchanged. It is
+false of the registered hooks: `HookContract.arriveLink` and `arriveStart` accept a parked join arrival, which the hooks
+complete (docs/kernel/k5b/PILOT-FINDINGS-LEDGER.md, PF5). The join's park (`Hooks.arriveGateway`) is where the substance lies: it
 parks only an arrival whose record stands (`Laws.State.park_parkedSound`'s premises) and queues completions only of
 arrivals it unparked. -/
 structure ParkedHooks (hooks : Hooks) (hookWrites : Laws.Step.PipelineWrites) : Prop where

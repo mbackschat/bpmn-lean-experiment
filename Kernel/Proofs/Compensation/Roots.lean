@@ -15,8 +15,8 @@ With the queued work's key and ordinal queued once (`ReadinessFits.apart`, Q2), 
 fresh (`readyRoot_fresh`), so of `group-key-collision` only the finish roots' half stays open.
 
 `RootedInv` is the pair beside `WellFormed`, carried across `Step`'s own phases (`phases_rooted`) and the completion
-pipeline (`pipelinePhases_rooted`), so across a closure from what the hooks must keep (`RootsHooks`), which the
-registered hooks discharge with the feature bodies (K5b); the walk itself lies beside the registered lift in
+pipeline (`pipelinePhases_rooted`), so across a closure from what the hooks must keep (`RootsHooks`), which is
+false of the registered hooks as stated; the walk itself lies beside the registered lift in
 `Kernel.Proofs.Compensation.Registered`, as `ReadiedInv`'s does. Nothing executable imports this module; it reads no
 hook body.
 -/
@@ -36,7 +36,7 @@ A run dropped while its work stays queued (`Compensation.dropWithin`) so leaves 
 
 `ReadiedInv` is the pair beside `WellFormed`, carried across `Step`'s own phases (`phases_readied`) and the
 completion pipeline (`pipelinePhases_readied`), so across a closure from what the hooks must keep (`ReadinessHooks`),
-which the registered hooks discharge with the feature bodies (K5b); the walk itself (`settle_readied`,
+which is false of the registered hooks as stated; the walk itself (`settle_readied`,
 `reaches_readied`) lies beside the registered lift in `Kernel.Proofs.Compensation.Registered`, which already reads
 `Laws.Step.Keeps`, whose importers guard 15 caps. Under it with the lane relation, the work a readiness unit takes off the queue finds its join readied and pending, or its run holding one
 context (`queued_fits`, `popped_fits`). Nothing executable imports this module; it reads no hook body.
@@ -422,8 +422,10 @@ theorem pipelinePhases_readied (pipeline : Laws.Step.PipelinePhases WellFormed) 
 
 /-! ## The closure -/
 
-/-- **What the hooks must keep of the queued readiness work**, the hook contract of `ReadiedInv` (KD7), which the
-registered hooks discharge with the feature bodies (K5b): the substance lies in the compensation hooks, where
+/-- **What the hooks must keep of the queued readiness work**, the hook contract of `ReadiedInv` (KD7). It is
+false of the registered hooks: `HookContract.arriveThrow` accepts a state in which the begin's earlier stages queued
+readiness work under the thrower's own key, which `Step` never does (docs/kernel/k5b/PILOT-FINDINGS-LEDGER.md, PF1). The
+substance lies in the compensation hooks, where
 `Compensation.advance` queues the work of the joins it readies (`marked`), `Compensation.holdEnd` queues the run's end,
 `Compensation.ready` takes one work off (its contract field reads the queue it was taken from, `Laws.State.Popped`),
 `Compensation.dropWithin` drops runs whose work stays, and a new run, of a queued trigger or a fresh context, takes no
@@ -809,8 +811,10 @@ theorem pipelinePhases_rooted (pipeline : Laws.Step.PipelinePhases WellFormed) :
 
 /-! ## The closure -/
 
-/-- **What the hooks must keep of the readiness roots**, the hook contract of `RootedInv` (KD7), which the registered
-hooks discharge with the feature bodies (K5b): the substance lies in the compensation hooks, where
+/-- **What the hooks must keep of the readiness roots**, the hook contract of `RootedInv` (KD7). It is false of the
+registered hooks: `ReadyRoots` keeps only the roots of runs with queued work apart, so `HookContract.handlerCompleted`
+may queue the end of one of two runs that share an anchor (docs/kernel/k5b/PILOT-FINDINGS-LEDGER.md, PF3). The
+substance lies in the compensation hooks, where
 `Compensation.advance` and `Compensation.holdEnd` queue work whose root no other run that stands reaches, a run that
 starts reaches no root of a run with queued work nor one the queue holds, and no hook changes the anchor of a run with
 queued work (`CompensationRun.anchor?` reads its resume and the occurrence it leaves). Apart from `HookContract`, so the
@@ -1105,8 +1109,10 @@ theorem pipelinePhases_finished (pipeline : Laws.Step.PipelinePhases WellFormed)
   recordEnd _ _ key terminal holds :=
     ⟨pipeline.recordEnd _ _ key terminal holds.1, by rw [Laws.State.recordEnd_eq]; exact holds.2.same⟩
 
-/-- **What the hooks must keep of the bodies a batch finishes**, the hook contract of `FinishedInv` (KD7), which the
-registered hooks discharge with the feature bodies (K5b): the Multi-Instance completion hooks queue a body's completion
+/-- **What the hooks must keep of the bodies a batch finishes**, the hook contract of `FinishedInv` (KD7). It is
+false of the registered hooks: `HookContract.arriveLink` accepts a body whose completion the batch already holds, which
+the hook completes again (docs/kernel/k5b/PILOT-FINDINGS-LEDGER.md, PF2). In the calls `Step` makes, the Multi-Instance
+completion hooks queue a body's completion
 only into a batch that finishes no body yet (one instance completes per micro-step, and admission's
 `multiInstance.concurrentInstances` refuses instances completing together under a completion condition), no other hook
 queues the completion of an occurrence a Multi-Instance record keys, and no hook keys a record for an occurrence whose

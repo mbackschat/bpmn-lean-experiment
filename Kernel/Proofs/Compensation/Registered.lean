@@ -778,9 +778,9 @@ theorem completed_held (before : WellFormed ctx.program s) {occurrence : Occurre
 `Compensation.advance` answers `compensation-run-missing` at two places. Its own lookup never does, at any of its four
 calls, which need nothing of the groups: the run was just started (`startRun_found`) or stored (`storeRun_found`), or
 holds the context let go of (`unhold_found`, `release_found`), from the `Tame` states `runs_form` carries. A group's end
-does not where `GroupsHeld` holds, which is `ReadinessFits`' Q4: the theorems below. `ReadinessFits` holds at every state
-a closure reaches once the hooks discharge `ReadinessHooks` (#196 L1b, K5b), so until then the group's end stays a check
-that rests on that obligation, and nothing else. -/
+does not where `GroupsHeld` holds, which is `ReadinessFits`' Q4: the theorems below. No theorem gives `ReadinessFits`
+at the states a closure reaches: `reaches_readied` takes `ReadinessHooks`, which is false of the registered hooks as
+stated (#196 L1b; docs/kernel/k5b/PILOT-FINDINGS-LEDGER.md, PF1), so the group's end stays a check. -/
 
 /-- The run whose end a queued readiness work names holds a context already left: Q1 (`Fits`). -/
 theorem queued_endLeft {s : State} (fits : ReadinessFits s) {scope : ScopeOccurrenceId} {trigger : OccurrenceName}
@@ -1957,7 +1957,8 @@ before, since a queued work of the run named a join already readied; `Compensati
 work of the run named while the context it leaves stood. Q3 holds of the work of a run that stands by the lane
 relation's `TriggersApart`, and a hook that `Moves` keeps the work of a run gone keyed apart (`keyed_moved`). The
 compensation hooks keep `FittedInv`, the relation with the lane relation beside it (`compensationKeeps_fitted`); the other
-features' hooks and `Step`'s phases keeping it is #196's K5b item, which needs what each hook queues stated by the signal's owner.
+features' hooks and `Step`'s phases keeping it is #196's K5b item, which needs a hook contract that says what queued readiness
+work a hook may meet, since today's is false of the registered hooks (`ReadinessHooks`).
 -/
 
 open Kernel

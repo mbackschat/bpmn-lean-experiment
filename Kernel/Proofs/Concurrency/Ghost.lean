@@ -211,7 +211,7 @@ def Birth.Survives (birth : Birth program Item) (y : Item) : Prop := ¬ birth.re
 surviving the step parts from the consumed item `parent` inside the part of its lineage a born item's `keep` cuts away.
 For a closing join's firing, whose continuation keeps only the lineage outside the block, it is the review's clause: the
 firing consumes exactly one activation's tokens, one per region, none foreign, and leaves no descendant of that
-activation live. A step that cuts nothing away meets it (`Birth.provenance_whole`). -/
+activation live. An admitted program refutes the last part (docs/kernel/k5b/PILOT-FINDINGS-LEDGER.md, PF14). A step that cuts nothing away meets it (`Birth.provenance_whole`). -/
 def Birth.Provenance (birth : Birth program Item) (live' : Item → Prop) (lineage : Item → List (Branch program) → Prop)
     (parent : Item) : Prop :=
   ∀ y lu z lz common rest rest' (a b : Branch program), live' y → ¬ birth.rerooted y → birth.born y →

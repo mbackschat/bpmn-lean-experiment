@@ -689,8 +689,9 @@ step around before it meets the origin or the join, which is what `Kernel.Admiss
 larger closed set would hold elements that no token of the region reaches, and through them one pair of anchors could lie
 in distinct regions of two blocks with different joins, of which admission compares one. Over least sets the join is
 unique (`Kernel.Laws.Admission.Flow.crossRegion_unique`). That a firing of the join consumes
-exactly one activation's tokens, one per region, none foreign, and leaves no descendant of that activation live is the
-runtime provenance obligation, K5b's lemma (`Proofs.Concurrency.Ghost.Birth.Provenance`), never a premise of P6, not proved here. -/
+exactly one activation's tokens, one per region, none foreign, is K5b's to prove, never a premise of P6, not proved here.
+The firing may leave a descendant of that activation live, a Sub-Process of a region that ends beside the join, so
+`Proofs.Concurrency.Ghost.Birth.Provenance`, which excludes that, is false of it (docs/kernel/k5b/PILOT-FINDINGS-LEDGER.md, PF14). -/
 
 /-- A token at `first` may reach the element `target` one step around at a time without entering `stops`. -/
 inductive Spread (program : Program) (stops : ElementId → Prop) (first : ElementId) : ElementId → Prop where

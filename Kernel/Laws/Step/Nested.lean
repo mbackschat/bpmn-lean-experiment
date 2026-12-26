@@ -7,8 +7,10 @@ public import Kernel.Laws.State.Nested
 
 `Laws.State.Nests` beside `WellFormed` (`NestedInv`) across a closure's phases (`closurePhases_nested`) and the
 completion pipeline's (`pipelinePhases_nested`, so `complete_keeps`), from the hook contract of the pair, the one
-obligation on the hooks: `HookContract hooks NestedInv`, which K5b discharges for the registered hooks with the writer
-laws of `Laws.State.Nested` (each scope occurrence a hook enters, flow token it emits, begin or occurrence it queues and
+obligation on the hooks: `HookContract hooks NestedInv`, which is false of the registered hooks as stated, since
+it allows a flow into another level that only admission refuses (docs/kernel/k5b/PILOT-FINDINGS-LEDGER.md, PF7); the
+writer laws of `Laws.State.Nested` state what it asks (each scope occurrence a hook enters, flow token it emits, begin or
+occurrence it queues and
 reservation it makes lies where its element's work may). Step's own phases put work only where a queue that kept the
 pair placed it: a begin lies where its flow token, its queued begin or the root's top level placed it
 (`origin_placed`), and a reservation where its queued occurrence did; every other phase removes or moves work only.

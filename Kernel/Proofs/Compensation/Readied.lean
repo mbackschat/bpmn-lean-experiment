@@ -17,7 +17,7 @@ statement of #196 (`readied_unkeyed`, from `ReadyCleared`).
 
 `ReadiedQueuedInv` is the pair beside `WellFormed`, carried across `Step`'s closure phases (`closurePhases_queued`) and
 the completion pipeline (`pipelinePhases_queued`), so across a closure from what the hooks must keep (`ReadiedHooks`),
-which the registered hooks discharge with the feature bodies (K5b); the walk lies beside the registered lift in
+which is false of the registered hooks as stated; the walk lies beside the registered lift in
 `Kernel.Proofs.Compensation.Registered`, as `ReadiedInv`'s does. Nothing executable imports this module; it reads no
 hook body.
 -/
@@ -393,8 +393,10 @@ theorem pipelinePhases_queued (pipeline : Laws.Step.PipelinePhases WellFormed) :
 
 /-! ## The closure and its end -/
 
-/-- **What the hooks must keep of the readied joins' readiness work**, the hook contract of `ReadiedQueuedInv` (KD7),
-which the registered hooks discharge with the feature bodies (K5b): `Compensation.advance` marks a join readied in the
+/-- **What the hooks must keep of the readied joins' readiness work**, the hook contract of `ReadiedQueuedInv` (KD7).
+It is false of the registered hooks: `ReadiedQueued` says nothing of a join not yet readied, whose work may already stand
+under a wrong unit when `HookContract.handlerCompleted` readies it (docs/kernel/k5b/PILOT-FINDINGS-LEDGER.md, PF4). In the
+calls `Step` makes, `Compensation.advance` marks a join readied in the
 same state that queues the join's readiness work in the running batch (`marked`); no hook marks a join readied without
 queuing its work, drops the queued work of a join it leaves readied, or moves the anchor of a run or the index of a join
 while the join stays readied (`CompensationRun.anchor?`, `CompensationRun.joins`). Apart from `HookContract`, so the
@@ -415,7 +417,8 @@ theorem ReadiedQueued.ran {s : State} (held : ReadiedQueued s) (quiet : allSigna
     · exact ran
 
 /-- **K5b's readiness obligation** (#196): at a closure's end no join a standing run holds readied has its readiness
-root run. The registered hooks discharge it with the feature bodies: the readiness unit of a join takes the join out of
+root run. It is neither proved nor refuted for the registered hooks; the argument is that
+the readiness unit of a join takes the join out of
 `readied` (`Compensation.ready`), and a join readied again once its root ran queues its work under that root, which
 `Step.microStep` refuses before the body runs as a unit key the closure already ran (K0.11), so no closure that settles
 ends with it. -/
