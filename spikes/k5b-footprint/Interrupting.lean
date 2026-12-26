@@ -521,6 +521,121 @@ theorem known (at_ : FiringAt ctx s v item fired o x r b flows type_) (always : 
 theorem heir (at_ : FiringAt ctx s v item fired o x r b flows type_) (always : Always ctx s) : K5bGeneral.Heir ctx item o.id (.cancel o.id x o) o b flows type_ s :=
   ⟨at_.walled.host.record, rfl, .inl ⟨x, rfl, at_.walled.owner (fun _ _ => Thing.noConfusion) always⟩, at_.walled.host.unheld, at_.held.record, at_.named, at_.passer, at_.leads⟩
 
+/-- What a firing leaves, as its heirs find it. -/
+structure Fired_ (ctx : Ctx) (s t : State) (v : UnitKey) (o b : Occurrence) (flows : List FlowId) : Prop where
+  later : ∀ th, There t th → (There s th ∧ ∀ signal, th ≠ .signal v signal) ∨ th = .signal (v.signalUnit 0) (.cancel o.id) ∨ th = .signal (v.signalUnit 1) (passes b flows)
+  first : There t (.signal (v.signalUnit 0) (.cancel o.id))
+  second : There t (.signal (v.signalUnit 1) (passes b flows))
+  items : ∀ (key : ItemKey) item, t.openItems[key]? = some item → s.openItems[key]? = some item ∧ key.occurrence ≠ o.id ∧ key.occurrence ≠ b.id ∧ item.attachedTo ≠ some o.id
+  begun : ∀ (id : OccurrenceId) (o : Occurrence), s.occurrenceMap[id]? = some o → o.begun = true → t.occurrenceMap[id]? = some o
+  records : ∀ (id : OccurrenceId) (o : Occurrence), t.occurrenceMap[id]? = some o → s.occurrenceMap[id]? = some o
+  scopes : t.scopeMap = s.scopeMap
+  marks : t.interrupted = s.interrupted
+  bodies : ∀ (id : OccurrenceId) run, t.slots.multiInstanceMap[id]? = some run → s.slots.multiInstanceMap[id]? = some run
+  cancels : ∃ x, (Kind.cancel o.id x o).Known ctx (v.signalUnit 0) t
+  passes : ∃ type_, (Kind.pass b flows type_).Known ctx (v.signalUnit 1) t
+
+theorem leaves (at_ : FiringAt ctx s v item fired o x r b flows type_) (always : Always ctx s) (wired : Wired ctx) (asked : K5bDue.Asked ctx.program) (unrun : s.transitions.contains v = false) (ran : act ctx v (.fire item.id fired) s = .ok t) : Fired_ ctx s t v o b flows := by
+  have known := at_.known always asked unrun
+  have shrinks := fire_shrinks wired known (at_.level always) (.inr ⟨.inr (.inr ⟨_, _, _, at_.opened, rfl, at_.firing.hangs, rfl⟩), b, at_.named ▸ at_.held.record⟩) ran
+  have left := (at_.heir always).bequest wired asked always.whole known ran
+  have born := (at_.heir always).born wired asked always.whole known ran
+  obtain ⟨⟨flows', signals, owner, boundary, found, leads⟩, marks, begun⟩ := fire_queued wired known ran
+  obtain rfl : flows' = flows := by
+    obtain ⟨_, _, found', leads'⟩ := at_.leads
+    cases found.symm.trans found'; exact leads.symm.trans leads'
+  obtain ⟨fewer, _, _, bodies, tokens⟩ := fire_leaves wired known.1 known.2.start ran
+  refine ⟨fun th there => ?_, left.first, left.second, fun key other found => ?_, begun, fewer.records, fewer.scopes, marks, shrinks.bodies, ⟨x, born.1⟩, ⟨type_, born.2⟩⟩
+  · cases th with
+    | token k token => exact .inl ⟨show s.queuedTokens[k]? = some token from tokens ▸ (show t.queuedTokens[k]? = some token from there), fun _ => Thing.noConfusion⟩
+    | signal k signal =>
+      rcases fired_queue (signals ▸ (show t.queuedSignals[k]? = some signal from there)) with ⟨other, was⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
+      · exact .inl ⟨was, fun _ same => other (Thing.signal.inj same).1⟩
+      · exact .inr (.inl rfl)
+      · exact .inr (.inr (by rw [← at_.named]))
+    | room y e => exact .inl ⟨⟨fewer.scopes ▸ (show t.scopeMap[y]? = some e from there.1), there.2⟩, fun _ => Thing.noConfusion⟩
+    | arrival k flow => exact .inl ⟨shrinks.parked k flow there, fun _ => Thing.noConfusion⟩
+  · have was := fewer.items _ _ found
+    exact ⟨was, (left.bare _ _ found).1, fun same => (left.bare _ _ found).2.2 (at_.held.waits key other was same), (left.bare _ _ found).2.1⟩
+
+theorem Fired_.back (left : Fired_ ctx s t v o b flows) {th : Thing} {h : OccurrenceId} (onto : Onto t th h) : Onto s th h :=
+  onto.imp (fun rests => by cases th <;> exact rests) fun ⟨k, i, f, one, same, found, hangs⟩ => ⟨k, i, f, one, same, (left.items _ _ found).1, hangs⟩
+
+theorem apart_ids (at_ : FiringAt ctx s v item fired o x r b flows type_) (always : Always ctx s) : o.id ≠ b.id := fun same =>
+  at_.held.unowning always x r at_.walled.fort.stands.1 (at_.walled.owned.trans (congrArg some same))
+
+theorem one_of {k k' : UnitKey} {a c : Signal} {h : OccurrenceId} (named : names a = some h) (none_ : ∀ i f, a ≠ .fire i f) {h' : OccurrenceId} (onto : Onto t (.signal k a) h') : h' = h := by
+  rcases onto with same | ⟨_, _, _, _, same, _⟩
+  · exact Option.some.inj ((show names a = some h' from same).symm.trans named)
+  · exact (none_ _ _ (Thing.signal.inj same).2).elim
+
+/-- The boundary goes on alone. -/
+theorem second (at_ : FiringAt ctx s v item fired o x r b flows type_) (always : Always ctx s) (left : Fired_ ctx s t v o b flows) : Passing_ ctx t (v.signalUnit 1) b flows type_ := by
+  obtain ⟨_, known⟩ := left.passes
+  refine ⟨at_.passer, known.start.record, left.second, rfl, fun th there onto => ?_, fun key other found same => (left.items _ _ found).2.2.1 same, fun key other found hangs => at_.held.hung key other (left.items _ _ found).1 hangs, known.unheld, known.start.unlooped⟩
+  rcases left.later th there with ⟨was, other⟩ | rfl | rfl
+  · exact (at_.held.sole th was (left.back onto)).elim (fun is_ => (other _ is_).elim) fun no => no.elim
+  · exact (at_.apart_ids always (one_of (k' := v) (c := .cancel o.id) rfl (fun _ _ => Signal.noConfusion) onto).symm).elim
+  · exact .inl rfl
+
+/-- And its host waits to be cancelled. -/
+theorem first (at_ : FiringAt ctx s v item fired o x r b flows type_) (always : Always ctx s) (left : Fired_ ctx s t v o b flows) : Walled ctx t x r o (.signal (v.signalUnit 0) (.cancel o.id)) fun _ => False := by
+  have formed := always.rest.formed
+  obtain ⟨_, known⟩ := left.cancels
+  have fort := at_.walled.fort
+  obtain ⟨p, q, record, scope, at_', begun⟩ := fort.busy
+  have outside : ¬ Above o.id.scope x := above_parent_no (owned_parent formed fort.stands.1 at_.walled.owned)
+  have level : b.id.scope = o.id.scope := at_.named ▸ at_.level always
+  have own : o.id.scope ≠ x := fun same => outside (same ▸ List.suffix_rfl)
+  refine ⟨⟨⟨left.scopes ▸ fort.stands.1, fort.stands.2⟩, ⟨p, q, left.begun _ _ record begun, scope, at_', begun⟩, fun th there z sat seen above => ?_, fun th there id o' onto found => ?_, fun z e found => fort.leaf z e (left.scopes ▸ found)⟩,
+    at_.walled.owned, at_.walled.interior, fun key other found => at_.walled.mute key other (left.items _ _ found).1, by rw [left.marks]; exact at_.walled.unmarked,
+    known.ending.cancelable.record, left.first, rfl, fun th there onto => ?_, fun key other found => (left.items _ _ found).2.1, fun key other found => (left.items _ _ found).2.2.2, known.unheld, ?_⟩
+  · rcases left.later th there with ⟨was, _⟩ | rfl | rfl
+    · exact fort.empty th was z sat (left.scopes ▸ seen) above
+    · cases sat; exact outside above
+    · cases sat; exact outside (level ▸ above)
+  · rcases left.later th there with ⟨was, _⟩ | rfl | rfl
+    · exact fort.inner th was id o' (left.back onto) (left.records _ _ found)
+    · rw [one_of (k' := v) (c := .cancel o.id) rfl (fun _ _ => Signal.noConfusion) onto]; exact own
+    · rw [one_of (k' := v) (c := .cancel o.id) (h := b.id) rfl (fun _ _ => Signal.noConfusion) onto, level]; exact own
+  · rcases left.later th there with ⟨was, other⟩ | rfl | rfl
+    · exact (at_.walled.host.sole th was (left.back onto)).elim (fun is_ => (other _ is_).elim) .inr
+    · exact .inl rfl
+    · exact (at_.apart_ids always (one_of (k' := v) (c := .cancel o.id) (h := b.id) rfl (fun _ _ => Signal.noConfusion) onto)).elim
+  · cases found : t.slots.multiInstanceMap[o.id]? with
+    | none => rfl
+    | some run => exact nomatch at_.walled.host.unlooped.symm.trans (left.bodies _ _ found)
+
+/-- **The firing.** -/
+theorem acts (at_ : FiringAt ctx s v item fired o x r b flows type_) (wired : Wired ctx) (asked : K5bDue.Asked ctx.program) (good : Good ctx Cls s) (unrun : s.transitions.contains v = false) (unseeded : v ≠ .ofRoot .seed)
+    (cancels : ∀ t, Walled ctx t x r o (.signal (v.signalUnit 0) (.cancel o.id)) (fun _ => False) → Cls t (.signal (v.signalUnit 0) (.cancel o.id)) ∧ Cls t (.room x r))
+    (onward : ∀ t, Passing_ ctx t (v.signalUnit 1) b flows type_ → Cls t (.signal (v.signalUnit 1) (passes b flows))) : Acts ctx Loose Cls v (.signal v (.fire item.id fired) (batchOf v)) s := by
+  have always := good.always
+  have known := at_.known always asked unrun
+  refine Ender.unit (k := .fire item fired o.id) wired asked good known rfl ⟨rfl, rfl, at_.walled.host, at_.rests, fun _ same => ⟨x, r, same, at_.walled.owned⟩, at_.walled.rooms (fun _ _ => Thing.noConfusion) always, fun h y e onto there owned => ?_,
+    fun key other found hangs th there named => ?_⟩ (fun o' writes outside => at_.walled.unread (fun _ _ => Thing.noConfusion) always fun x inside => outside x ⟨_, rfl, inside⟩) fun t ran => ?_
+  · rcases onto with same | ⟨_, _, _, one, same, found, hangs⟩
+    · exact (at_.held.unowning always y e there.1 (owned.trans (same.symm.trans (congrArg some at_.named.symm)))).elim
+    · cases same; cases found.symm.trans at_.opened; exact Option.some.inj (hangs.symm.trans at_.firing.hangs)
+  · have same := at_.walled.host.hung key other found hangs
+    exact (at_.held.sole th there (.inl (named.trans (by rw [same, at_.named])))).elim id fun no => no.elim
+  · have left := at_.leaves always wired asked unrun ran
+    obtain ⟨cancel, room⟩ := cancels t (at_.first always left)
+    refine ⟨fire_shrinks wired known (at_.level always) (.inr ⟨.inr (.inr ⟨_, _, _, at_.opened, rfl, at_.firing.hangs, rfl⟩), b, at_.named ▸ at_.held.record⟩) ran, fun i token found => ?_, fun i one found => ?_, fun y e found ⟨z, ⟨_, same, inside⟩, above⟩ => ?_⟩
+    · rcases left.later (.token _ token) found with ⟨was, _⟩ | same | same
+      · have := (show s.queuedTokens[v.tokenUnit i]? = some token from was); rw [tokenless always unseeded unrun i] at this; cases this
+      · cases same
+      · cases same
+    · rcases left.later (.signal _ one) found with ⟨was, _⟩ | same | same
+      · have := (show s.queuedSignals[v.signalUnit i]? = some one from was); rw [signalless always unseeded unrun i] at this; cases this
+      · rw [same]; exact cancel
+      · rw [same]; exact onward t (at_.second always left)
+    · cases same
+      obtain rfl := (at_.walled.region (fun _ _ => Thing.noConfusion) always).mp inside
+      rw [left.scopes] at found
+      obtain rfl := at_.walled.fort.leaf y e found above
+      cases found.symm.trans at_.walled.fort.stands.1; exact room
+
 end FiringAt
 
 end K5bAlways
@@ -534,3 +649,4 @@ end K5bAlways
 #print axioms K5bAlways.FiringAt.keeps
 #print axioms K5bAlways.FiringAt.known
 #print axioms K5bAlways.FiringAt.heir
+#print axioms K5bAlways.FiringAt.acts
