@@ -691,7 +691,7 @@
           ]
         },
         "priority": {
-          "description": "A Java int as a canonical decimal string, since a wire number is never negative (contracts README, Exact scalar and JSON boundary).",
+          "description": "A Java int as a canonical decimal string, since only an Integer value may be a negative wire number (contracts README, Exact scalar and JSON boundary).",
           "type": [
             "string",
             "null"

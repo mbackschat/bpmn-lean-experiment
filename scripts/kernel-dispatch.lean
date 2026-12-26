@@ -91,10 +91,12 @@ def guarded (type : Name) : Bool := owners.any (·.1 == type)
 
 /-- Types that no catch-all may cover, with no dispatch owner: `Value`, whose meaning each feature decides at its own
 site (owner decision 2026-11-17, recorded in `docs/REWRITE-2-PROPOSAL.md`): one owner would move per-feature
-semantics into the IL layer or hide each site's decision behind accessors; `MappingSource` and `VariableCopy`, read at
+semantics into the IL layer; the views of `Kernel.State.Views`, each the answer to one question several sites ask of a value
+(owner decision 2026-12-26), where a catch-all would hide a kind added later; `MappingSource` and `VariableCopy`, read at
 every site that evaluates, admits or footprints a mapping list, where a catch-all would silently pass over a structured
 parameter or an all-variables copy, the defect class the one ordered parameter list removed (A2, 2026-12-07). -/
-def unowned : List Name := [`Kernel.Value, `Kernel.MappingSource, `Kernel.VariableCopy]
+def unowned : List Name := [`Kernel.Value, `Kernel.TextView, `Kernel.NumberView, `Kernel.MomentView,
+  `Kernel.MappingSource, `Kernel.VariableCopy]
 
 /-- Whether `module` may match `type`: its defining module, a codec, a listed owner, or the `Laws.Admission.<F>` module
 of a listed `Admission.<F>` owner, which sees that body and matches exactly what it may (module table, KD4). -/

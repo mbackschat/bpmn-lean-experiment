@@ -161,7 +161,7 @@ async function readPublicationRequest(
     value = parseWireJson(bytes);
   } catch {
     throw invalidRequest(
-      "The Message Start publication request must be valid UTF-8 JSON whose numbers are canonical unsigned safe integers.",
+      "The Message Start publication request must be valid UTF-8 JSON whose numbers are canonical safe integers, negative only as an Integer value.",
     );
   }
   try {

@@ -198,7 +198,7 @@ function negate(value: JVal): Eval<JVal> {
       return parsed.ok ? ok(long(-parsed.value)) : stopped(parsed);
     }
     case JValTag.Int:
-      return ok(negateInt(value.value, value.carrier));
+      return negateInt(value.value, value.carrier);
     case JValTag.Bool:
     case JValTag.List:
     case JValTag.Map:
@@ -382,12 +382,15 @@ function some(answers: readonly (boolean | null)[]): boolean | null {
 }
 
 /** Unary `-` of an Integer, in its class's width: `(short) -value` for a Short (`NumberOperations.java:171-173`). */
-function negateInt(value: bigint, carrier: IntClass): JVal {
+function negateInt(value: bigint, carrier: IntClass): Eval<JVal> {
   switch (carrier) {
-    case IntClass.Integer: return { tag: JValTag.Int, value: BigInt.asIntN(32, -value), carrier };
-    case IntClass.Long: return long(-value);
-    case IntClass.Short: return { tag: JValTag.Int, value: BigInt.asIntN(16, -value), carrier };
-    case IntClass.Unknown: return { tag: JValTag.Int, value: BigInt.asIntN(64, -value), carrier };
+    case IntClass.Integer: return ok({ tag: JValTag.Int, value: BigInt.asIntN(32, -value), carrier });
+    case IntClass.Long: return ok(long(-value));
+    case IntClass.Short: return ok({ tag: JValTag.Int, value: BigInt.asIntN(16, -value), carrier });
+    case IntClass.Unknown:
+      // dynamic-only(capacity CIB-LIM-0010): the least Integer or Short negates to itself, the same number as a Long does not.
+      if (value === -2147483648n || value === -32768n) return unsupported("juel.integerCarrier");
+      return ok({ tag: JValTag.Int, value: BigInt.asIntN(64, -value), carrier });
   }
   return assertNever(carrier);
 }

@@ -65,6 +65,7 @@ const bindings = (entries: readonly (readonly [string, Value])[]): unknown[] => 
 
 const context: [string, Value][] = [
   ["a", int(7)], ["b", int(3)], ["s", str("7")], ["t", str("true")], ["word", str("abc")], ["blank", str("")],
+  ["leastInt", int(-2147483648)], ["leastShort", int(-32768)], ["leastInteger", classed(-2147483648, "integer")],
   ["nothing", nil], ["flag", bool(true)], ["price", decimal(15n, 1)], ["numbers", list(int(3), int(5))],
   ["texts", list(str("x"), str("y"))], ["order", map(["id", str("A-1")], ["lines", list(map(["sku", str("S")]))])],
   ["emoji", str("a\u{1F600}b")], ["big", int(9007199254740991)], ["debt", classed(-5, "integer")],
@@ -101,6 +102,9 @@ const rows: readonly Row[] = [
   { name: "a difference below zero is a negative Long", build: (t) => t.bin("sub", t.id("b"), t.id("a")), expect: { value: classed(-4, "long") } },
   { name: "a stored negative Integer keeps its class", build: (t) => t.id("debt"), expect: { value: classed(-5, "integer") } },
   { name: "a negative Integer renders with its sign", build: (t) => t.composite(t.text("n="), t.id("debt")), expect: { value: str("n=-5") } },
+  { name: "negating the least int needs its class", build: (t) => t.un("neg", t.id("leastInt")), expect: { unsupported: "juel.integerCarrier" } },
+  { name: "negating the least short needs its class", build: (t) => t.un("neg", t.id("leastShort")), expect: { unsupported: "juel.integerCarrier" } },
+  { name: "the least Integer negates to itself", build: (t) => t.un("neg", t.id("leastInteger")), expect: { value: classed(-2147483648, "integer") } },
   { name: "the least Integer is in the domain", build: (t) => t.un("neg", t.id("big")), expect: { value: int(-9007199254740991) } },
   { name: "an Integer below −(2^53-1) is outside the domain", build: (t) => t.bin("sub", t.un("neg", t.id("big")), t.int("1")), expect: { unsupported: "juel.resultOutsideDomain" } },
   { name: "an Integer beyond 2^53-1 is outside the domain", build: (t) => t.bin("add", t.id("big"), t.int("1")), expect: { unsupported: "juel.resultOutsideDomain" } },

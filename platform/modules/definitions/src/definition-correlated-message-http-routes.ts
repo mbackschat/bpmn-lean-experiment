@@ -149,7 +149,7 @@ async function readPublicationRequest(
     value = parseWireJson(bytes);
   } catch {
     throw invalidRequest(
-      "The correlated Message publication must be valid UTF-8 JSON whose numbers are canonical unsigned safe integers.",
+      "The correlated Message publication must be valid UTF-8 JSON whose numbers are canonical safe integers, negative only as an Integer value.",
     );
   }
   try {
