@@ -464,27 +464,6 @@ theorem cast_answers (silent : ∀ k : UnitKey, s.queuedSignals[k]? = none) (goe
       · exact ⟨_, List.mem_append_right _ (.head _), by rw [at_]; exact key, signal.trans same.symm⟩
 end
 
-/-- A token whose element is run through, as the unit beside a stretch: an End Event without a trigger, inside a Sub-Process or not. -/
-abbrev through_rival (ctx : Ctx) (w : UnitKey) (flow : FlowId) (scope : ScopeOccurrenceId) (source : Option FlowSource) (e : ElementId) : Rival where
-  key := w
-  own := ⟨scope, none, false⟩
-  effect _ := K5bLeaves.choosingEffect ⟨scope, e⟩ {}
-  foot s := K5bClosers.passFoot w scope s
-  wide s := K5bClosers.passWide w scope s
-  run := tokenUnit Registry.hooks ctx w (.flow flow scope source)
-  Known := K5bClosers.TokenAt ctx w flow scope source
-  Holds _ := K5bClosers.TokenAt ctx w flow scope source
-
-theorem through_waits (wired : Wired ctx) (asked : Asked ctx.program) {leave : Leave} {flows : List FlowId} (through : Through ctx e type_ leave flows) (target : ctx.program.target? flow = some e) (unmarked : (ctx.program.element? e).any (·.jobBefore) = false)
-    (quiet : ¬ K5bAccuracy.Terminates ctx e) (sends : ∀ u, K5bThroughs.Sends ctx leave (begunTask w flow e scope) u) (unseeded : w ≠ .ofRoot .seed) (unoffered : ∀ s' : State, s'.issuing = w → offerFiring ctx s' = false) : (through_rival ctx w flow scope source e).Waits_ ctx w flow scope source := by
-  have near := fun {s} (whole : Whole ctx s) (start : K5bClosers.TokenAt ctx w flow scope source s) => K5bClosers.token_neighbour wired asked whole through target unmarked quiet sends unseeded unoffered start
-  exact { lasting := ⟨near, fun whole known sep waits adds whole' same => ((near whole known).lasts _ _ sep waits adds whole' same).1⟩, key := rfl, run := rfl, queued := fun known => known.1.site.queued, rest := fun known => known.1.site.rest
-          quiet := fun known ran => (K5bClosers.token_passes_ wired through target unmarked unseeded unoffered known.1 known.2 sends ran).signals.trans (Std.ExtTreeMap.ext_getElem? fun k => by
-            rw [Std.ExtTreeMap.getElem?_erase]
-            split
-            · rename_i same; rw [← Std.LawfulEqCmp.eq_of_compare same]; exact known.2.symm
-            · rfl) }
-
 /-- **The square of a throw that waiting catch Events hear**, asked where the two tokens wait. -/
 theorem caught_square (wired : Wired ctx) (asked : Asked ctx.program) {c : K5bTies.Config} (over : c.over = false) (round : c.round = []) (running : c.state.status = .running) (silent : ∀ k : UnitKey, c.state.queuedSignals[k]? = none) (whole : Whole ctx c.state)
     (known : CastKnown ctx v flow scope source e header payload record type_ c.state) (finish : payload.placement = .finish) (goes : Goes ctx (thrower v flow e scope) type_ [])

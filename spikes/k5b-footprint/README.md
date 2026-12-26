@@ -55,7 +55,7 @@ The sixteenth pilot's modules (a heard Signal throw as one stretch over `Due`, a
 |---|---|
 | Framing, Claiming | the state as a set of facts with total place, name and key functions; what a waiting thing holds (`Hold`); one sentence per changed fact (`Says`); the one frame lemma (`untouched`); the claims of the fifteenth pilot as claims on held facts |
 | Casting, Casts | what a heard Signal throw does, its footprint, and its two exchanges with a neighbour |
-| Forced, Drained, Hears | the throw with everything it forces against another branch's arrival at a User Task, over `Due`, in both orders (`thrown_square`) |
+| Forced, Drained, Hears | the throw with everything it forces against another branch's arrival, over `Due`, in both orders (`thrown_square`); the arrival is any `Rival`, a unit that writes nothing and lasts beside the stretch: one that begins a User Task (`begins_waits`) or one whose element is run through, such as an End Event (`through_waits`) |
 | Told, Entered | the one sentence, derived from a known footprint for any unit (`Told_.step`); what a unit leaves in the queue is asked apart (`Asks`) |
 | Threw | the same sentence for the throw, which leaves work elsewhere (`cast_says`) |
 | Spans, Spanned | two steps are one step (`Step_.then`); a claim beside the throw's holding lasts over the whole stretch (`claim_over`) |
@@ -71,13 +71,13 @@ Step 16 first stated `thrown_square` and `claim_beside` with an `audience` that 
 | Computed, Copying, Checked, Normal, Forward, Unrolled | commands that evaluate closed terms in Lean's kernel and write the value down as a theorem: `computable!`, `evaluate!`, `forward!` (one state at a time), `unroll!` (the closure, one unit at a time); a scope occurrence's key hashes a name and cannot be evaluated |
 | Rally, RallyRun, RallyRan | the program, its start's five units, its commit, the opening of the command that completes `U`, and the first unit of each side of the square |
 | RallyMet | the reached state is `Committed` before the command, and `Whole` and `Rested` where its closure begins |
-| RallySquare, RallyClaim | `thrown_square` and `claim_beside` at that state with no hypothesis left; both first units run there (`square_runs`) |
+| RallySquare, RallyClaim | `thrown_square` against `Y` (`square`) and against the End Event `N` (`square_end`), and `claim_beside`, at that state with no hypothesis left; the first units run there (`square_runs`, `end_runs`) |
 | ThrownEntry | the throw against a token that enters a plain Sub-Process (`thrown_entry`): the entry queues the begin of the None Start, so both sides are stretches; each cell of the throw's stretch passes the entry and the begin together, and the begin is told as any unit is (`begin_neighbour`), with no clause for an existing kind |
 | EntryClaim | the begin's `Asks`, the entry and its begin as one step (`entry_step`), and claims beside them (`claim_entry`) |
 | RallyEntry | all three at the reached state of the Rally program, with both runs shown to exist (`entry_runs`) |
 | LoopStep | a loop's finish as one step of the contract (`finish_step`) and what may stand beside it (`finish_aside`). **Conditional, no instance**: a state with an entered Sub-Process does not evaluate in Lean's kernel, because its key hashes the element's name |
 | Catching | an intermediate catch Event that hears a Signal: its firing and its completion are one unit, because a micro-step runs the sole completion it queued (`absorb`) |
-| Answering | the throw against another branch's arrival when every receiver is a waiting catch Event, any number of them (`caught_square`); the arrival is any `Rival`, a unit that writes nothing and lasts beside the stretch: one that begins a User Task (`begins_waits`) or one whose element is run through, such as an End Event (`through_waits`); a broadcast that boundaries and catches both hear is not covered |
+| Answering | the throw against another branch's arrival when every receiver is a waiting catch Event, any number of them (`caught_square`); a broadcast that boundaries and catches both hear is not covered |
 | Rethrow, RethrowRun, RethrowRan, RethrowMet | the external review's rethrow program with a User Task `Y` and an End Event `N` added as other branches, its commit and the state its command opens |
 | RethrowSquare | `caught_square` at that state with no hypothesis left, against `Y` (`square`) and against `N` (`square_end`); all three first units run there (`square_runs`, `end_runs`) |
 

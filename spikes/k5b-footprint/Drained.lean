@@ -269,36 +269,29 @@ inductive Drawn (ctx : Ctx) (s : State) (jobs : List Job) : Job → Prop where
   | cancel {v id x o} : Drawn ctx s jobs (v, .cancel id x o)
   | bare {v id o} : Drawn ctx s jobs (v, .bare id o)
   | pass {v o flows type_} : Drawn ctx s jobs (v, .pass o flows type_)
-  | waits {b : Job} {flow scope source} : b.2.next = .token flow scope source → Drawn ctx s jobs b
 
-/-- **All the signals that wait**, and the token beside them. -/
-structure Drain (ctx : Ctx) (y : Job) (jobs : List Job) (l : Option Leaver) (s : State) : Prop where
+/-- **All the signals that wait**, apart from the unit beside them. -/
+structure Drain (ctx : Ctx) (y : Rival) (jobs : List Job) (l : Option Leaver) (s : State) : Prop where
   row : Row ctx s jobs
   drawn : ∀ job ∈ jobs, Drawn ctx s jobs job
-  beside : y ∈ jobs
-  token : ∃ flow scope source, y.2.next = .token flow scope source
+  idle : y.own.acts = none
+  beside : ∀ b ∈ jobs, Sep s b.2.own y.own ∧ Unrelated b.1 y.key
   signals : ∀ (k : UnitKey) sig, s.queuedSignals[k]? = some sig → (∃ kind, (k, kind) ∈ jobs ∧ kind.next = .signal sig) ∨ ∃ r, l = some r ∧ k = r.key ∧ sig = passes r.o r.flows
   leaver : ∀ r, l = some r → r.Stands ctx s ∧ ∀ b ∈ jobs, Sep s (leaveOwn r.o) b.2.own ∧ Unrelated r.key b.1
+  last : ∀ r, l = some r → Unrelated r.key y.key
 
-variable {y : Job} {jobs : List Job} {l : Option Leaver}
+variable {y : Rival} {jobs : List Job} {l : Option Leaver}
+
+/-- The throw's own completion lies apart from it too. -/
+theorem Drain.apart_last (drain : Drain ctx y jobs l s) {r : Leaver} (is : l = some r) : Sep s (leaveOwn r.o) y.own ∧ Unrelated r.key y.key := by
+  have stands := (drain.leaver r is).1
+  refine ⟨⟨fun _ _ no => (by rw [drain.idle] at no; cases no), fun x ⟨_, acts, inside⟩ => ?_, fun x inside => (regionless drain.idle x inside).elim⟩, drain.last r is⟩
+  cases acts; rw [stands.at_.1.unowning] at inside; simp at inside
 
 theorem Drain.known (drain : Drain ctx y jobs l s) (whole : Whole ctx s) {k : UnitKey} {kind : Kind} {sig : Signal} (inside : (k, kind) ∈ jobs) (work : kind.next = .signal sig) (queued : s.queuedSignals[k]? = some sig) : kind.Known ctx k s :=
   (drain.row.status _ inside).resolve_right fun ⟨a, there, child⟩ => by
     have none_ := (owed_absent whole.mixed (Row.parent drain.row there child) child).1
     rw [queued] at none_; cases none_
-
-/-- A signal's unit is not the token's. -/
-theorem Drain.other (drain : Drain ctx y jobs l s) (knownY : y.2.Known ctx y.1 s) {k : UnitKey} {kind : Kind} {sig : Signal} (inside : (k, kind) ∈ jobs) (work : kind.next = .signal sig) (known : kind.Known ctx k s) : k ≠ y.1 := fun same => by
-  obtain ⟨flow, scope, source, token⟩ := drain.token
-  have queued := knownY.site.queued
-  rw [token, ← same] at queued
-  have queued : s.queuedTokens[k]? = some (.flow flow scope source) := queued
-  cases drain.drawn _ inside with
-  | fire => exact nomatch known.2.untokened.symm.trans queued
-  | cancel => exact nomatch known.untokened.symm.trans queued
-  | bare => exact nomatch known.untokened.symm.trans queued
-  | pass => exact nomatch known.untokened.symm.trans queued
-  | waits token => rw [work] at token; cases token
 
 /-- The signals after one of the row's units: those before it but its own, and a firing's two. -/
 theorem Drain.left (wired : Wired ctx) (drain : Drain ctx y jobs l s) {k : UnitKey} {kind : Kind} {sig : Signal} (inside : (k, kind) ∈ jobs) (work : kind.next = .signal sig) (known : kind.Known ctx k s) (ran : kind.next.run ctx k s = .ok t)
@@ -325,14 +318,20 @@ theorem Drain.left (wired : Wired ctx) (drain : Drain ctx y jobs l s) {k : UnitK
   | cancel => rw [cancel_signals wired known ran] at found; exact .inl (erased found)
   | bare => rw [bare_signals wired known ran] at found; exact .inl (erased found)
   | pass => rw [(K5bSolo.pass_shape wired known.unseeded known.passer known.start ran).2.1] at found; exact .inl (erased found)
-  | waits token => rw [work] at token; cases token
+
+/-- The throw's own completion waits on beside one of the row's units. -/
+theorem Drain.last_beside (wired : Wired ctx) (asked : Asked ctx.program) (drain : Drain ctx y jobs l s) (whole : Whole ctx s) {k : UnitKey} {kind : Kind} (inside : (k, kind) ∈ jobs) (known : kind.Known ctx k s) (ran : kind.next.run ctx k s = .ok t)
+    {r : Leaver} (is : l = some r) : r.Stands ctx t ∧ ∀ b ∈ jobs, (∀ {x}, b.2.own.region t x → b.2.own.region s x) → Sep t (leaveOwn r.o) b.2.own ∧ Unrelated r.key b.1 := by
+  have near := known_neighbour wired asked whole known
+  obtain ⟨stands, apart⟩ := drain.leaver r is
+  have mine := apart _ inside
+  exact ⟨stands.beside wired asked whole near mine.1.symm (K5bGeneral.Unrelated.symm mine.2) known.site.rest ran, fun b there kept => ⟨sep_kept (apart b there).1 (region_kept whole near ran (fun id acts => by cases acts; exact ⟨_, stands.at_.1.record⟩) mine.1.symm) kept, (apart b there).2⟩⟩
 
 /-- One of the row's units runs, and the rest waits on. -/
-theorem Drain.next (wired : Wired ctx) (asked : Asked ctx.program) (drain : Drain ctx y jobs l s) (whole : Whole ctx s) (knownY : y.2.Known ctx y.1 s) {k : UnitKey} {kind : Kind} {sig : Signal} (inside : (k, kind) ∈ jobs) (work : kind.next = .signal sig)
+theorem Drain.next (wired : Wired ctx) (asked : Asked ctx.program) (drain : Drain ctx y jobs l s) (whole : Whole ctx s) {k : UnitKey} {kind : Kind} {sig : Signal} (inside : (k, kind) ∈ jobs) (work : kind.next = .signal sig)
     (known : kind.Known ctx k s) (ran : kind.next.run ctx k s = .ok t) : ∃ jobs', Drain ctx y jobs' l t ∧ ∀ b ∈ jobs', b ∈ jobs := by
   have near := known_neighbour wired asked whole known
   have signals := fun {key other} => drain.left wired inside work known ran (key := key) (other := other)
-  have differs := drain.other knownY inside work known
   obtain ⟨before, after, rfl⟩ := List.append_of_mem inside
   have front := drain.row.front whole.mixed (c := (k, kind)) known
   have old : ∀ {b : Job}, b ∈ before ++ after → b ∈ before ++ (k, kind) :: after := fun {b} there =>
@@ -341,8 +340,9 @@ theorem Drain.next (wired : Wired ctx) (asked : Asked ctx.program) (drain : Drai
     rcases List.mem_append.mp there with one | two
     · exact List.mem_append_left _ one
     · exact List.mem_append_right _ ((List.mem_cons.mp two).resolve_left other)
+  have kept : ∀ {b : Job}, b ∈ before ++ after → ∀ {x}, b.2.own.region t x → b.2.own.region s x := fun {b} there {_} => owns_no_more wired whole (near.rested ran).formed (c := (k, kind)) known ran (fun _ acts => drain.row.record (old there) acts) ((List.pairwise_cons.mp front.apart).1 b there)
   have rowT := (Waiting.next wired asked (c := (k, kind)) ⟨whole, front, ⟨fun _ no => (nomatch no), .nil⟩, fun _ _ _ no => (nomatch no)⟩ ran : Waiting ctx (before ++ after) [] t).left
-  refine ⟨before ++ after, ⟨rowT, fun b there => ?_, stays drain.beside fun same => differs (congrArg Prod.fst same).symm, drain.token, fun key other found => ?_, fun r is => ?_⟩, fun _ => old⟩
+  refine ⟨before ++ after, ⟨rowT, fun b there => ?_, drain.idle, fun b there => ⟨sep_kept (drain.beside b (old there)).1 ?_ fun inside => (regionless drain.idle _ inside).elim, (drain.beside b (old there)).2⟩, fun key other found => ?_, fun r is => ?_, drain.last⟩, fun _ => old⟩
   · cases drain.drawn b (old there) with
     | @fire v item fired host k' o bear flows type_ heir first second =>
       have child : Child ctx s (v, .fire item fired host) (v.signalUnit 0, k') := ⟨_, _, _, _, _, _, _, _, rfl, heir, .inl rfl⟩
@@ -355,28 +355,24 @@ theorem Drain.next (wired : Wired ctx) (asked : Asked ctx.program) (drain : Drai
     | cancel => exact .cancel
     | bare => exact .bare
     | pass => exact .pass
-    | waits token => exact .waits token
+  · exact kept there
   · rcases signals found with ⟨before', other'⟩ | ⟨i, kind', rfl, there, work'⟩
     · exact (drain.signals _ _ before').imp_left fun ⟨kind', there, work'⟩ => ⟨kind', stays there fun same => other' (congrArg Prod.fst same), work'⟩
     · exact .inl ⟨kind', stays there fun same => K5bStands.signalUnit_ne k i (congrArg Prod.fst same), work'⟩
-  · obtain ⟨stands, apart⟩ := drain.leaver r is
-    have mine := apart _ inside
-    refine ⟨stands.beside wired asked whole near mine.1.symm (K5bGeneral.Unrelated.symm mine.2) known.site.rest ran, fun b there => ⟨sep_kept (apart b (old there)).1 ?_ ?_, (apart b (old there)).2⟩⟩
-    · exact region_kept whole near ran (fun id acts => by cases acts; exact ⟨_, stands.at_.1.record⟩) mine.1.symm
-    · exact owns_no_more wired whole (near.rested ran).formed (c := (k, kind)) known ran (fun id acts => drain.row.record (old there) acts) ((List.pairwise_cons.mp front.apart).1 b there)
+  · have last := drain.last_beside wired asked whole inside known ran is
+    exact ⟨last.1, fun b there => last.2 b (old there) (kept there)⟩
 
 /-- The throw's own completion runs, and the rest waits on. -/
 theorem Drain.leaves (wired : Wired ctx) (asked : Asked ctx.program) (whole : Whole ctx s) {r : Leaver} (drain : Drain ctx y jobs (some r) s) (ran : act ctx r.key (passes r.o r.flows) s = .ok t) : Drain ctx y jobs none t := by
   obtain ⟨stands, apart⟩ := drain.leaver r rfl
   have near := stands.near wired asked whole
   have left := act_left wired stands.goes stands.unseeded stands.at_.1 (left_fresh stands.own stands.at_.1 stands.unoffered) ran
-  refine ⟨row_beside wired whole near drain.row apart ran, fun b there => ?_, drain.beside, drain.token, fun key other found => ?_, fun _ no => nomatch no⟩
+  refine ⟨row_beside wired whole near drain.row apart ran, fun b there => ?_, drain.idle, fun b there => ⟨sep_kept (drain.beside b there).1 (region_kept whole near ran (fun id acts => drain.row.record there acts) (apart b there).1) fun inside => (regionless drain.idle _ inside).elim, (drain.beside b there).2⟩, fun key other found => ?_, (fun _ no => nomatch no), fun _ no => nomatch no⟩
   · cases drain.drawn b there with
     | fire heir first second => exact .fire (heir_beside wired whole near (Row.parent drain.row there ⟨_, _, _, _, _, _, _, _, rfl, heir, .inl rfl⟩) heir (apart _ there).1 (apart _ there).2 ran) first second
     | cancel => exact .cancel
     | bare => exact .bare
     | pass => exact .pass
-    | waits token => exact .waits token
   · rw [left.signals, Std.ExtTreeMap.getElem?_erase] at found
     split at found
     · cases found
@@ -385,21 +381,21 @@ theorem Drain.leaves (wired : Wired ctx) (asked : Asked ctx.program) (whole : Wh
       cases same; rw [at_]; exact Std.ReflCmp.compare_self
 
 /-- **It is such an invariant**: no kind was asked what the throw does. -/
-theorem drains (wired : Wired ctx) (asked : Asked ctx.program) (y : Job) : Forces ctx (rival ctx y) fun s => ∃ jobs l, Drain ctx y jobs l s where
+theorem drains (wired : Wired ctx) (asked : Asked ctx.program) (y : Rival) : Forces ctx y fun s => ∃ jobs l, Drain ctx y jobs l s where
   aside := by
-    intro s key sig ⟨jobs, l, drain⟩ knownY whole head _
+    intro s key sig ⟨jobs, l, drain⟩ _ whole head _
     rcases drain.signals _ _ head.queued with ⟨kind, inside, work⟩ | ⟨r, rfl, rfl, rfl⟩
     · have known := drain.known whole inside work head.queued
-      have apart := drain.row.meets whole.mixed inside drain.beside known knownY (drain.other knownY inside work known)
+      have apart := drain.beside _ inside
       have near := known_neighbour wired asked whole known
       rw [work] at near
-      exact ⟨⟨_, _, _, _, _, near, apart.sep⟩, apart.unrelated⟩
-    · obtain ⟨stands, apart⟩ := drain.leaver r rfl
-      exact ⟨⟨_, _, _, _, _, stands.near wired asked whole, (apart y drain.beside).1⟩, (apart y drain.beside).2⟩
+      exact ⟨⟨_, _, _, _, _, near, apart.1⟩, apart.2⟩
+    · have apart := drain.apart_last rfl
+      exact ⟨⟨_, _, _, _, _, (drain.leaver r rfl).1.near wired asked whole, apart.1⟩, apart.2⟩
   next := by
-    intro s t key sig ⟨jobs, l, drain⟩ knownY whole head _ ran
+    intro s t key sig ⟨jobs, l, drain⟩ _ whole head _ ran
     rcases drain.signals _ _ head.queued with ⟨kind, inside, work⟩ | ⟨r, rfl, rfl, rfl⟩
-    · obtain ⟨jobs', next, _⟩ := drain.next wired asked whole knownY inside work (drain.known whole inside work head.queued) (by rw [work]; exact ran)
+    · obtain ⟨jobs', next, _⟩ := drain.next wired asked whole inside work (drain.known whole inside work head.queued) (by rw [work]; exact ran)
       exact ⟨jobs', l, next⟩
     · exact ⟨jobs, none, drain.leaves wired asked whole ran⟩
 

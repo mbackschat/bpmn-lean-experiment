@@ -253,7 +253,7 @@ theorem fire_asks (wired : Wired ctx) {item : OpenItem} {fired : Fired} {host : 
     · exact .inr (Option.some.inj found ▸ left_goes (id := host) rfl rfl (.inl rfl))
     · exact .inl (erased_old found)
 
-theorem job_asks (wired : Wired ctx) (whole : Whole ctx t) (drain : Drain ctx y jobs l t) {kind : Kind} {sig : Signal} (inside : (k, kind) ∈ jobs) (work : kind.next = .signal sig) (queued : t.queuedSignals[k]? = some sig) (ran : kind.next.run ctx k t = .ok u) :
+theorem job_asks (wired : Wired ctx) (whole : Whole ctx t) (drain : Drain ctx (rival ctx y) jobs l t) {kind : Kind} {sig : Signal} (inside : (k, kind) ∈ jobs) (work : kind.next = .signal sig) (queued : t.queuedSignals[k]? = some sig) (ran : kind.next.run ctx k t = .ok u) :
     Asks kind.own k t u := by
   have known := drain.known whole inside work queued
   have drawn := drain.drawn _ inside
@@ -262,7 +262,6 @@ theorem job_asks (wired : Wired ctx) (whole : Whole ctx t) (drain : Drain ctx y 
   | cancel => exact mute_asks (queued.trans (congrArg some (Work.signal.inj work).symm)) rfl rfl (.inl rfl) (cancel_signals wired known ran)
   | bare => exact mute_asks (queued.trans (congrArg some (Work.signal.inj work).symm)) rfl rfl (.inl rfl) (bare_signals wired known ran)
   | pass => exact mute_asks (queued.trans (congrArg some (Work.signal.inj work).symm)) rfl rfl (.inl rfl) (K5bSolo.pass_shape wired known.unseeded known.passer known.start ran).2.1
-  | waits token => rw [work] at token; cases token
 
 theorem leaver_asks (wired : Wired ctx) {r : Leaver} (stands : r.Stands ctx t) (ran : act ctx r.key (passes r.o r.flows) t = .ok u) : Asks (leaveOwn r.o) r.key t u := by
   have left := act_left wired stands.goes stands.unseeded stands.at_.1 (left_fresh stands.own stands.at_.1 stands.unoffered) ran
@@ -289,7 +288,7 @@ structure Fits (s : State) (H : Hold) (v : UnitKey) (σ : ScopeOccurrenceId) (q 
 
 /-- **At every state of the stretch: from its start it was one step.** -/
 structure Over (ctx : Ctx) (s : State) (H : Hold) (v : UnitKey) (σ : ScopeOccurrenceId) (y : Job) (t : State) : Prop where
-  drains : ∃ jobs l, Drain ctx y jobs l t ∧ (∀ b ∈ jobs, b = y ∨ Fits s H v σ b.2.own b.1) ∧ ∀ r, l = some r → Fits s H v σ (leaveOwn r.o) r.key
+  drains : ∃ jobs l, Drain ctx (rival ctx y) jobs l t ∧ (∀ b ∈ jobs, Fits s H v σ b.2.own b.1) ∧ ∀ r, l = some r → Fits s H v σ (leaveOwn r.o) r.key
   says : Step_ H v σ s t
 
 theorem Over.next (wired : Wired ctx) (asked : Asked ctx.program) (formed : WellFormed ctx.program s) (entire : H.Entire s) (seated : ∀ (f : Fact) k z, f.In s → f.key = some k → f.place = some z → z ∈ s.scopeMap)
@@ -298,8 +297,8 @@ theorem Over.next (wired : Wired ctx) (asked : Asked ctx.program) (formed : Well
   rcases drain.signals _ _ queued with ⟨kind, inside, work⟩ | ⟨r, rfl, rfl, rfl⟩
   · have known := drain.known whole inside work queued
     have ran : kind.next.run ctx k t = .ok u := by rw [work]; exact ran
-    obtain ⟨jobs', next, fewer⟩ := drain.next wired asked whole knownY inside work known ran
-    have fit := (fits _ inside).resolve_left fun same => drain.other knownY inside work known (congrArg Prod.fst same)
+    obtain ⟨jobs', next, fewer⟩ := drain.next wired asked whole inside work known ran
+    have fit := fits _ inside
     exact ⟨⟨jobs', l, next, fun b there => fits b (fewer b there), leaves⟩,
       Step_.then formed entire over.says (of_known formed whole.mixed.placed.1 entire over.says fit.acts fit.works fit.key) (near_step (known_neighbour wired asked whole known) known.seat whole rest ran (job_asks wired whole drain inside work queued ran)) seated⟩
   · have fit := leaves r rfl
@@ -337,7 +336,7 @@ theorem Over.run (wired : Wired ctx) (asked : Asked ctx.program) (formed : WellF
   | done => exact fun over whole known => ⟨over, whole, known⟩
   | next head clear ran _ rest =>
     intro over whole known
-    have drains := K5bCasting.drains wired asked y
+    have drains := K5bCasting.drains wired asked (rival ctx y)
     obtain ⟨jobs, l, drain, _⟩ := over.drains
     have beside := drains.aside ⟨jobs, l, drain⟩ known whole head clear
     obtain ⟨⟨_, _, _, _, _, near, sep⟩, unrelated⟩ := beside
@@ -371,9 +370,9 @@ theorem thrown_over (wired : Wired ctx) (asked : Asked ctx.program) (whole : Who
     obtain ⟨host, _, _, _, _, _, hear⟩ := audience.hears item inside
     exact ⟨hear.stands, host, hear.hangs⟩
   have says := cast_says (scope := scope) cast ⟨rfl, rfl⟩ silent token marks journal
-  obtain ⟨jobs, l, drain, units, last⟩ := cast_drains wired asked whole known cast ran silent goes audience idles knownY unrelated
+  obtain ⟨jobs, l, drain, units, last⟩ := cast_drains wired asked whole known cast ran silent goes audience idles.sits knownY unrelated
   refine ⟨⟨jobs, l, drain, fun b inside => ?_, fun r is => ?_⟩, ⟨fun f changed => heard_whole hosted (says.changes f changed), says.made⟩⟩
-  · refine (units b inside).imp_right fun ⟨below, item, hears, host, bear, hangs, named, seat, post⟩ => ?_
+  · obtain ⟨below, item, hears, host, bear, hangs, named, seat, post⟩ := units b inside
     have one : (all_of (struck v flow e scope receivers) v s).occ host := .inl (.inr ⟨item, hears, hangs⟩)
     have two : (all_of (struck v flow e scope receivers) v s).occ bear.id := .inr (.inl ⟨host, _, item, .inr ⟨item, hears, hangs⟩, (hosted item hears).1, hangs, named.symm⟩)
     generalize b.2.own = q at post

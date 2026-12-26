@@ -322,10 +322,10 @@ def program : Program where
   elements := [begins "S" "f0" none, .gateway (header "F" "parallelGateway") { kind := .parallel, incoming := [⟨"f0"⟩], outgoing := [⟨"f1"⟩, ⟨"f2"⟩, ⟨"f3"⟩] },
     hosting "H" "f1" "h1" (hears "BH" "h2"), hosting "K" "f2" "k1" (hears "BK" "k2"),
     task "DH" "h2" "h3" none, task "DK" "k2" "k3" none, ends "OH" "h1" none, ends "OK" "k1" none, ends "ODH" "h3" none, ends "ODK" "k3" none,
-    .activity (header "U" "userTask") { work := .user {}, envelope := { incoming := [⟨"f3"⟩], outgoing := [⟨"q1"⟩, ⟨"q2"⟩, ⟨"q3"⟩] } }, throws,
-    task "Y" "q2" "y1" none, ends "OY" "y1" none, room, begins "SZ" "z1" (some ⟨"Z"⟩), task "UZ" "z1" "z2" (some ⟨"Z"⟩), ends "EZ" "z2" (some ⟨"Z"⟩), ends "OZ" "z3" none]
+    .activity (header "U" "userTask") { work := .user {}, envelope := { incoming := [⟨"f3"⟩], outgoing := [⟨"q1"⟩, ⟨"q2"⟩, ⟨"q3"⟩, ⟨"q4"⟩] } }, throws,
+    task "Y" "q2" "y1" none, ends "OY" "y1" none, room, begins "SZ" "z1" (some ⟨"Z"⟩), task "UZ" "z1" "z2" (some ⟨"Z"⟩), ends "EZ" "z2" (some ⟨"Z"⟩), ends "OZ" "z3" none, ends "N" "q4" none]
   flows := [edge "f0" "S" "F", edge "f1" "F" "H", edge "f2" "F" "K", edge "f3" "F" "U", edge "h1" "H" "OH", edge "h2" "BH" "DH", edge "h3" "DH" "ODH",
-    edge "k1" "K" "OK", edge "k2" "BK" "DK", edge "k3" "DK" "ODK", edge "q1" "U" "X", edge "q2" "U" "Y", edge "q3" "U" "Z", edge "y1" "Y" "OY",
+    edge "k1" "K" "OK", edge "k2" "BK" "DK", edge "k3" "DK" "ODK", edge "q1" "U" "X", edge "q2" "U" "Y", edge "q3" "U" "Z", edge "q4" "U" "N", edge "y1" "Y" "OY",
     edge "z1" "SZ" "UZ", edge "z2" "UZ" "EZ", edge "z3" "Z" "OZ"]
 
 theorem admitted : AdmissionRegistry.admit program = none := by decide +kernel

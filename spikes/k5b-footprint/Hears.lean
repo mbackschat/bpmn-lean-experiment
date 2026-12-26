@@ -382,6 +382,16 @@ structure Idles (w : UnitKey) (flow : FlowId) (scope : ScopeOccurrenceId) (sourc
 
 theorem begins_idles {y : Job} (begins : Begins ctx w flow scope source y) : Idles w flow scope source y := ⟨begins_token begins, by obtain ⟨_, _, _, _, _, rfl, -⟩ := begins; rfl⟩
 
+/-- What a volley asks of the unit beside: a token waits for it, and it goes on with no occurrence. -/
+structure Rival.Sits (y : Rival) (w : UnitKey) (flow : FlowId) (scope : ScopeOccurrenceId) (source : Option FlowSource) : Prop where
+  key : y.key = w
+  own : y.own = ⟨scope, none, false⟩
+  queued : ∀ {s}, y.Known s → s.queuedTokens[w]? = some (.flow flow scope source)
+  unseeded : ∀ {s}, y.Known s → w ≠ .ofRoot .seed
+
+theorem Idles.sits {y : Job} (idles : Idles w flow scope source y) : (rival ctx y).Sits w flow scope source :=
+  ⟨idles.token.1, idles.own, fun known => by have := known.site.queued; rw [idles.token.1, idles.token.2] at this; exact this, fun known => idles.token.1 ▸ known.unseeded⟩
+
 /-- One shot that waits, with who it hits. -/
 structure Shot (ctx : Ctx) (v : UnitKey) (scope scope' : ScopeOccurrenceId) (receivers : List OpenItem) (firing : SignalFiring) (s t : State) (strike : Strike) : Prop where
   hear : Hearer ctx scope scope' strike.item firing strike.host strike.kind strike.o strike.bear strike.flows strike.type_ s
@@ -408,13 +418,11 @@ theorem Shot.within (formed : WellFormed ctx.program s) (formed' : WellFormed ct
 
 /-- It lies apart from the token beside. -/
 theorem Shot.token (formed : WellFormed ctx.program s) (whole : Whole ctx t) (scopes : t.scopeMap = s.scopeMap) (waits : ∀ i, t.transitions.contains (v.signalUnit i) = false ∧ t.queuedTokens[v.signalUnit i]? = none)
-    {y : Job} (idles : Idles w flow' scope' source' y) (knownY : y.2.Known ctx y.1 t) (unrelated : Unrelated v w) {b : Job} (inside : b ∈ strike.jobs) : Apart t b y := by
-  obtain ⟨nameY, workY⟩ := idles.token
-  have ownY : y.2.own = ⟨scope', none, false⟩ := idles.own
-  have queuedY : t.queuedTokens[w]? = some (.flow flow' scope' source') := by have := knownY.site.queued; rw [nameY, workY] at this; exact this
+    {y : Rival} (idles : y.Sits w flow' scope' source') (knownY : y.Known t) (unrelated : Unrelated v w) {b : Job} (inside : b ∈ strike.jobs) : Sep t b.2.own y.own ∧ Unrelated b.1 y.key := by
+  have ownY : y.own = ⟨scope', none, false⟩ := idles.own
   obtain ⟨i, key, _⟩ := shot.place
   obtain ⟨bred, post⟩ := shot.post inside
-  refine ⟨?_, by rw [nameY]; exact bred_token whole.mixed (waits i).1 (waits i).2 queuedY (nameY ▸ knownY.unseeded) unrelated (key ▸ bred)⟩
+  refine ⟨?_, by rw [idles.key]; exact bred_token whole.mixed (waits i).1 (waits i).2 (idles.queued knownY) (idles.unseeded knownY) unrelated (key ▸ bred)⟩
   rw [ownY]
   exact ⟨fun _ _ no => (nomatch no), fun z region => ⟨shot.hear.away z (shot.within formed whole.mixed.placed.1 scopes post region), fun _ ⟨_, no, _⟩ => (nomatch no)⟩, fun _ ⟨_, no, _⟩ => (nomatch no)⟩
 
@@ -489,46 +497,43 @@ structure Volley (ctx : Ctx) (v : UnitKey) (scope scope' : ScopeOccurrenceId) (r
   waits : ∀ i, t.transitions.contains (v.signalUnit i) = false ∧ t.queuedTokens[v.signalUnit i]? = none
 
 section volley
-variable {receivers : List OpenItem} {firing : SignalFiring} {strikes : List Strike} (volley : Volley ctx v scope scope' receivers firing s t strikes) {y : Job}
+variable {receivers : List OpenItem} {firing : SignalFiring} {strikes : List Strike} (volley : Volley ctx v scope scope' receivers firing s t strikes) {y : Rival}
 include volley
 
 omit volley in
-theorem volley_split {b : Job} (inside : b ∈ strikes.flatMap Strike.jobs ++ [y]) : (∃ strike ∈ strikes, b ∈ strike.jobs) ∨ b = y :=
-  (List.mem_append.mp inside).imp List.mem_flatMap.mp List.mem_singleton.mp
+theorem volley_split {b : Job} (inside : b ∈ strikes.flatMap Strike.jobs) : ∃ strike ∈ strikes, b ∈ strike.jobs := List.mem_flatMap.mp inside
 
 omit volley in
-theorem volley_bred {strike : Strike} (there : strike ∈ strikes) {b : Job} (inside : b ∈ strike.jobs) : b ∈ strikes.flatMap Strike.jobs ++ [y] :=
-  List.mem_append_left _ (List.mem_flatMap.mpr ⟨_, there, inside⟩)
+theorem volley_bred {strike : Strike} (there : strike ∈ strikes) {b : Job} (inside : b ∈ strike.jobs) : b ∈ strikes.flatMap Strike.jobs := List.mem_flatMap.mpr ⟨_, there, inside⟩
 
-theorem Volley.row (idles : Idles w flow' scope' source' y) (knownY : y.2.Known ctx y.1 t) (unrelated : Unrelated v w) : Row ctx t (strikes.flatMap Strike.jobs ++ [y]) := by
+theorem Volley.row : Row ctx t (strikes.flatMap Strike.jobs) := by
   have formedT := volley.whole.mixed.placed.1
   have pairs : strikes.Pairwise fun a b => a.key ≠ b.key ∧ ∀ h h', a.item.attachedTo = some h → b.item.attachedTo = some h' → K5bFired.Separate s h h' := by
     have := entries_pair (v := v) 0 volley.separate
     rw [← volley.keys, List.pairwise_map] at this
     exact this
-  refine ⟨fun b inside => ?_, List.pairwise_append.mpr ⟨List.pairwise_flatMap.mpr ⟨fun strike there => ((volley.all strike there).brood.row formedT).apart, ?_⟩, .cons (fun _ no => nomatch no) .nil, fun a inA b inB => ?_⟩⟩
-  · rcases volley_split inside with ⟨strike, there, at_⟩ | rfl
-    · exact (((volley.all strike there).brood.row formedT).status b at_).imp id fun ⟨a, one, child⟩ => ⟨a, volley_bred there one, child⟩
-    · exact .inl knownY
+  refine ⟨fun b inside => ?_, List.pairwise_flatMap.mpr ⟨fun strike there => ((volley.all strike there).brood.row formedT).apart, ?_⟩⟩
+  · obtain ⟨strike, there, at_⟩ := volley_split inside
+    exact (((volley.all strike there).brood.row formedT).status b at_).imp id fun ⟨a, one, child⟩ => ⟨a, volley_bred there one, child⟩
   · refine pairs.imp_of_mem fun {a b} inA inB ⟨other, separate⟩ x inX y inY => .inl ((volley.all a inA).across volley.whole (volley.all b inB) other (separate_same volley.formed formedT volley.scopes (separate _ _ (volley.all a inA).hear.hangs (volley.all b inB).hear.hangs)) inX inY)
-  · obtain ⟨strike, there, at_⟩ := List.mem_flatMap.mp inA
-    obtain rfl := List.mem_singleton.mp inB
-    exact .inl ((volley.all strike there).token volley.formed volley.whole volley.scopes volley.waits idles knownY unrelated at_)
 
-theorem Volley.drawn (idles : Idles w flow' scope' source' y) {b : Job} (inside : b ∈ strikes.flatMap Strike.jobs ++ [y]) : Drawn ctx t (strikes.flatMap Strike.jobs ++ [y]) b := by
-  rcases volley_split inside with ⟨strike, there, at_⟩ | rfl
-  · have brood := (volley.all strike there).brood
-    rcases Strike.mem_jobs at_ with rfl | rfl | rfl
-    · exact .fire brood.heir (volley_bred there (.tail _ (.head _))) (volley_bred there (.tail _ (.tail _ (.head _))))
-    · rcases brood.heir.cancels with ⟨_, same, _⟩ | ⟨same, _⟩ <;> rw [same]
-      · exact .cancel
-      · exact .bare
-    · exact .pass
-  · exact .waits (idles.token).2
+theorem Volley.beside (idles : y.Sits w flow' scope' source') (knownY : y.Known t) (unrelated : Unrelated v w) {b : Job} (inside : b ∈ strikes.flatMap Strike.jobs) : Sep t b.2.own y.own ∧ Unrelated b.1 y.key := by
+  obtain ⟨strike, there, at_⟩ := volley_split inside
+  exact (volley.all strike there).token volley.formed volley.whole volley.scopes volley.waits idles knownY unrelated at_
+
+theorem Volley.drawn {b : Job} (inside : b ∈ strikes.flatMap Strike.jobs) : Drawn ctx t (strikes.flatMap Strike.jobs) b := by
+  obtain ⟨strike, there, at_⟩ := volley_split inside
+  have brood := (volley.all strike there).brood
+  rcases Strike.mem_jobs at_ with rfl | rfl | rfl
+  · exact .fire brood.heir (volley_bred there (.tail _ (.head _))) (volley_bred there (.tail _ (.tail _ (.head _))))
+  · rcases brood.heir.cancels with ⟨_, same, _⟩ | ⟨same, _⟩ <;> rw [same]
+    · exact .cancel
+    · exact .bare
+  · exact .pass
 
 /-- What is queued under the throw's keys is a shot, or its own completion. -/
 theorem Volley.queued {leave : Signal} {i : Nat} {sig : Signal} (found : t.queuedSignals[v.signalUnit i]? = some sig) (at_ : (shots receivers firing leave)[i]? = some sig) :
-    (∃ kind, (v.signalUnit i, kind) ∈ strikes.flatMap Strike.jobs ++ [y] ∧ kind.next = .signal sig) ∨ i = receivers.length ∧ sig = leave := by
+    (∃ kind, (v.signalUnit i, kind) ∈ strikes.flatMap Strike.jobs ∧ kind.next = .signal sig) ∨ i = receivers.length ∧ sig = leave := by
   unfold shots at at_
   by_cases inside : i < receivers.length
   · obtain ⟨item, place⟩ : ∃ item, receivers[i]? = some item := ⟨_, List.getElem?_eq_getElem inside⟩
@@ -544,22 +549,16 @@ theorem Volley.queued {leave : Signal} {i : Nat} {sig : Signal} (found : t.queue
     exact .inr ⟨by omega, by simpa using last.symm⟩
 
 theorem Volley.leaver {o : Occurrence} (at_ : o.scope = scope) (fresh : s.occurrenceMap[o.id]? = none) (unowning : t.owners.getD o.id ∅ = ∅) {next : Signal} (queued : t.queuedSignals[v.signalUnit receivers.length]? = some next)
-    (idles : Idles w flow' scope' source' y) (knownY : y.2.Known ctx y.1 t) (unrelated : Unrelated v w) {b : Job} (inside : b ∈ strikes.flatMap Strike.jobs ++ [y]) : K5bGeneral.Sep t (leaveOwn o) b.2.own ∧ Unrelated (v.signalUnit receivers.length) b.1 := by
-  rcases volley_split inside with ⟨strike, there, in_⟩ | rfl
-  · exact (volley.all strike there).leaver volley.formed volley.whole volley.scopes at_ fresh unowning queued (volley.waits _).1 (Nat.le_refl _) in_
-  · obtain ⟨nameY, workY⟩ := idles.token
-    have ownY : b.2.own = ⟨scope', none, false⟩ := idles.own
-    have queuedY : t.queuedTokens[w]? = some (.flow flow' scope' source') := by have := knownY.site.queued; rw [nameY, workY] at this; exact this
-    refine ⟨?_, by rw [nameY]; exact bred_token volley.whole.mixed (volley.waits _).1 (volley.waits _).2 queuedY (nameY ▸ knownY.unseeded) unrelated (.inl rfl)⟩
-    rw [ownY]
-    exact ⟨fun _ _ no => (nomatch no), fun z ⟨_, acts, inside⟩ => by cases acts; rw [unowning] at inside; simp at inside, fun _ ⟨_, no, _⟩ => (nomatch no)⟩
+    {b : Job} (inside : b ∈ strikes.flatMap Strike.jobs) : K5bGeneral.Sep t (leaveOwn o) b.2.own ∧ Unrelated (v.signalUnit receivers.length) b.1 := by
+  obtain ⟨strike, there, in_⟩ := volley_split inside
+  exact (volley.all strike there).leaver volley.formed volley.whole volley.scopes at_ fresh unowning queued (volley.waits _).1 (Nat.le_refl _) in_
 end volley
 
 /-- **What the throw leaves is a stretch of known units.** -/
 theorem cast_drains (wired : Wired ctx) (asked : Asked ctx.program) (whole : Whole ctx s) (known : CastKnown ctx v flow scope source e header payload record type_ s)
     {receivers : List OpenItem} {firing : SignalFiring} (cast : Cast_ v (thrower v flow e scope) receivers firing (passes (thrower v flow e scope) []) s t) (ran : castRun ctx v flow scope source s = .ok t)
-    (silent : ∀ k : UnitKey, s.queuedSignals[k]? = none) (goes : Goes ctx (thrower v flow e scope) type_ []) (audience : Audience ctx scope scope' receivers firing s) {y : Job} (idles : Idles w flow' scope' source' y) (knownY : y.2.Known ctx y.1 t) (unrelated : Unrelated v w) : ∃ jobs l, Drain ctx y jobs l t ∧
-      (∀ b ∈ jobs, b = y ∨ K5bStrands.Below v b.1 ∧ ∃ item ∈ receivers, ∃ (host : OccurrenceId) (bear : Occurrence), item.attachedTo = some host ∧ bear.id = item.id.occurrence ∧ bear.id.scope = bear.scope ∧ Post host bear b.2.own) ∧
+    (silent : ∀ k : UnitKey, s.queuedSignals[k]? = none) (goes : Goes ctx (thrower v flow e scope) type_ []) (audience : Audience ctx scope scope' receivers firing s) {y : Rival} (idles : y.Sits w flow' scope' source') (knownY : y.Known t) (unrelated : Unrelated v w) : ∃ jobs l, Drain ctx y jobs l t ∧
+      (∀ b ∈ jobs, K5bStrands.Below v b.1 ∧ ∃ item ∈ receivers, ∃ (host : OccurrenceId) (bear : Occurrence), item.attachedTo = some host ∧ bear.id = item.id.occurrence ∧ bear.id.scope = bear.scope ∧ Post host bear b.2.own) ∧
       ∀ r, l = some r → r.o = thrower v flow e scope ∧ K5bStrands.Below v r.key := by
   have at_ := known.start.toArriveStart
   have fresh : s.occurrenceMap[(thrower v flow e scope).id]? = none := at_.absent known.unseeded
@@ -567,42 +566,66 @@ theorem cast_drains (wired : Wired ctx) (asked : Asked ctx.program) (whole : Who
   obtain ⟨strikes, keys, all⟩ := shots_stand wired asked whole known cast ran audience
   have volley : Volley ctx v scope scope' receivers firing s t strikes := ⟨keys, all, audience.separate, at_.site.rest.formed, known.whole wired asked whole ran, cast.scopes, child_waits asked whole known cast ran⟩
   have deep : ∀ (v : UnitKey) (i : Nat), K5bStrands.Below v (v.signalUnit i) := fun _ _ => ⟨rfl, List.suffix_cons _ _⟩
-  refine ⟨_, some (leaver v flow e scope type_ receivers.length), ⟨volley.row idles knownY unrelated, fun b inside => volley.drawn idles inside, List.mem_append_right _ (.head _), ⟨_, _, _, (idles.token).2⟩, fun k sig found => ?_, fun r is => ?_⟩, fun b inside => ?_, fun r is => ?_⟩
+  refine ⟨_, some (leaver v flow e scope type_ receivers.length), ⟨volley.row, fun b inside => volley.drawn inside, by rw [idles.own], fun b inside => volley.beside idles knownY unrelated inside, fun k sig found => ?_, fun r is => ?_, fun r is => ?_⟩, fun b inside => ?_, fun r is => ?_⟩
   · rcases cast.only k sig found with old | ⟨i, rfl, place⟩
     · rw [silent] at old; cases old
     · refine (volley.queued found place).imp_right fun ⟨last, same⟩ => ?_
       subst last; exact ⟨_, rfl, rfl, same⟩
   · cases is
-    exact ⟨stands, fun b inside => volley.leaver (o := thrower v flow e scope) rfl fresh stands.at_.1.unowning stands.at_.1.site.queued idles knownY unrelated inside⟩
-  · rcases volley_split inside with ⟨strike, there, in_⟩ | same
+    exact ⟨stands, fun b inside => volley.leaver (o := thrower v flow e scope) rfl fresh stands.at_.1.unowning stands.at_.1.site.queued inside⟩
+  · cases is
+    show Unrelated (v.signalUnit receivers.length) y.key
+    rw [idles.key]
+    exact bred_token volley.whole.mixed (volley.waits _).1 (volley.waits _).2 (idles.queued knownY) (idles.unseeded knownY) unrelated (.inl rfl)
+  · obtain ⟨strike, there, in_⟩ := volley_split inside
     · have shot := volley.all strike there
       obtain ⟨bred, post⟩ := shot.post in_
       obtain ⟨i, key, listed⟩ := shot.place
-      refine .inr ⟨?_, strike.item, List.mem_of_getElem? listed, strike.host, strike.bear, shot.hear.hangs, shot.brood.heir.named, volley.whole.mixed.placed.1.owned.occurrenceKeys _ (mem_occurrenceList.mpr ⟨_, shot.brood.heir.reserved⟩), post⟩
+      refine ⟨?_, strike.item, List.mem_of_getElem? listed, strike.host, strike.bear, shot.hear.hangs, shot.brood.heir.named, volley.whole.mixed.placed.1.owned.occurrenceKeys _ (mem_occurrenceList.mpr ⟨_, shot.brood.heir.reserved⟩), post⟩
       have top : K5bStrands.Below v strike.key := key ▸ deep v i
       rcases bred with same | ⟨j, same⟩
       · exact same ▸ top
       · exact same ▸ top.trans (deep _ j)
-    · exact .inl same
   · cases is; exact ⟨rfl, deep v _⟩
 
+/-- A token whose element is run through, as the unit beside a stretch: an End Event without a trigger, inside a Sub-Process or not. -/
+abbrev through_rival (ctx : Ctx) (w : UnitKey) (flow : FlowId) (scope : ScopeOccurrenceId) (source : Option FlowSource) (e : ElementId) : Rival where
+  key := w
+  own := ⟨scope, none, false⟩
+  effect _ := K5bLeaves.choosingEffect ⟨scope, e⟩ {}
+  foot s := K5bClosers.passFoot w scope s
+  wide s := K5bClosers.passWide w scope s
+  run := tokenUnit Registry.hooks ctx w (.flow flow scope source)
+  Known := K5bClosers.TokenAt ctx w flow scope source
+  Holds _ := K5bClosers.TokenAt ctx w flow scope source
+
+theorem through_waits (wired : Wired ctx) (asked : Asked ctx.program) {leave : Leave} {flows : List FlowId} (through : K5bThroughs.Through ctx e type_ leave flows) (target : ctx.program.target? flow = some e) (unmarked : (ctx.program.element? e).any (·.jobBefore) = false)
+    (quiet : ¬ K5bAccuracy.Terminates ctx e) (sends : ∀ u, K5bThroughs.Sends ctx leave (begunTask w flow e scope) u) (unseeded : w ≠ .ofRoot .seed) (unoffered : ∀ s' : State, s'.issuing = w → offerFiring ctx s' = false) : (through_rival ctx w flow scope source e).Waits_ ctx w flow scope source := by
+  have near := fun {s} (whole : Whole ctx s) (start : K5bClosers.TokenAt ctx w flow scope source s) => K5bClosers.token_neighbour wired asked whole through target unmarked quiet sends unseeded unoffered start
+  exact { lasting := ⟨near, fun whole known sep waits adds whole' same => ((near whole known).lasts _ _ sep waits adds whole' same).1⟩, key := rfl, run := rfl, queued := fun known => known.1.site.queued, rest := fun known => known.1.site.rest
+          quiet := fun known ran => (K5bClosers.token_passes_ wired through target unmarked unseeded unoffered known.1 known.2 sends ran).signals.trans (Std.ExtTreeMap.ext_getElem? fun k => by
+            rw [Std.ExtTreeMap.getElem?_erase]
+            split
+            · rename_i same; rw [← Std.LawfulEqCmp.eq_of_compare same]; exact known.2.symm
+            · rfl) }
+
 /-- **The square of a throw that interrupting boundaries hear**, asked where the two tokens wait. A throw End Event reaches its receivers while another
-token is about to begin a plain User Task: the throw, every firing, every cancellation of a host, every boundary's completion and the throw's own completion
+token waits: the throw, every firing, every cancellation of a host, every boundary's completion and the throw's own completion
 on one side, the one token on the other. -/
 theorem thrown_square (wired : Wired ctx) (asked : Asked ctx.program) {c : K5bTies.Config} (over : c.over = false) (round : c.round = []) (running : c.state.status = .running) (silent : ∀ k : UnitKey, c.state.queuedSignals[k]? = none) (whole : Whole ctx c.state)
     (known : CastKnown ctx v flow scope source e header payload record type_ c.state) (finish : payload.placement = .finish) (goes : Goes ctx (thrower v flow e scope) type_ [])
-    {y : Job} (begins : Begins ctx w flow' scope' source' y) (knownY : y.2.Known ctx y.1 c.state) (beside : Beside_ ctx v flow e scope type_ header payload record w y.2.own (y.2.effect ctx c.state) c.state)
+    {y : Rival} (waits : y.Waits_ ctx w flow' scope' source') (own : y.own = ⟨scope', none, false⟩) (knownY : y.Known c.state) (beside : Beside_ ctx v flow e scope type_ header payload record w y.own (y.effect c.state) c.state)
     (audience : ∀ receivers firing, Receives ctx header payload record (thrower v flow e scope) (arrived v flow e scope type_ c.state) receivers firing → Audience ctx scope scope' receivers firing c.state) :
     SquareAt (K5bTies.closure Registry.hooks ctx) Eq c (offers v flow scope source) (offers w flow' scope' source') ∧ SquareAt (K5bTies.closure Registry.hooks ctx) Eq c (offers w flow' scope' source') (offers v flow scope source) := by
-  let J : State → Prop := fun s => y.2.Known ctx y.1 s ∧ Whole ctx s → ∃ jobs l, Drain ctx y jobs l s
-  refine cast_square wired asked (y := rival ctx y) (J := J) ⟨over, round, running, silent, whole, known, begins_waits wired asked begins, knownY, beside, ?_, fun t ran both => ?_⟩
+  let J : State → Prop := fun s => y.Known s ∧ Whole ctx s → ∃ jobs l, Drain ctx y jobs l s
+  refine cast_square wired asked (y := y) (J := J) ⟨over, round, running, silent, whole, known, waits, knownY, beside, ?_, fun t ran both => ?_⟩
   · have drains := drains wired asked y
     exact ⟨fun inside knownY whole => drains.aside (inside ⟨knownY, whole⟩) knownY whole, fun inside knownY whole head clear ran _ => drains.next (inside ⟨knownY, whole⟩) knownY whole head clear ran⟩
   · obtain ⟨item, rest, firing, u, picked, threw, rfl⟩ := cast_leaves wired known.plain known.typed known.target known.unmarked known.unseeded known.start ran
     have leave : leaving payload (thrower v flow e scope) = passes (thrower v flow e scope) [] := by unfold leaving Kernel.Feature.Propagation.throwLeave; rw [finish]
     have cast := cast_of (flow := flow) (scope := scope) (e := e) threw
     rw [leave] at cast
-    obtain ⟨jobs, l, drain, _⟩ := cast_drains wired asked whole known cast ran silent goes (audience _ firing picked) (begins_idles begins) both.1 beside.unrelated
+    obtain ⟨jobs, l, drain, _⟩ := cast_drains wired asked whole known cast ran silent goes (audience _ firing picked) ⟨waits.key, own, waits.queued, fun _ => waits.key ▸ (waits.lasting.near whole knownY).tells.unseeded⟩ both.1 beside.unrelated
     exact ⟨jobs, l, drain⟩
 
 end K5bCasting

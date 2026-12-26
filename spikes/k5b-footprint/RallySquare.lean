@@ -822,7 +822,46 @@ def here : K5bTies.Config := ⟨[], false, first⟩
 /-- **The square, at a state the program reaches**, with nothing left to ask. -/
 theorem square : SquareAt (K5bTies.closure Registry.hooks at_) Eq here (offers keyX ⟨"q1"⟩ State.root left_) (offers keyY ⟨"q2"⟩ State.root left_) ∧
     SquareAt (K5bTies.closure Registry.hooks at_) Eq here (offers keyY ⟨"q2"⟩ State.root left_) (offers keyX ⟨"q1"⟩ State.root left_) :=
-  thrown_square wired asked (c := here) rfl rfl (by show first.status = .running; kernel_rfl) no_signals whole knownX rfl goes beginsY knownY beside audience
+  thrown_square wired asked (c := here) rfl rfl (by show first.status = .running; kernel_rfl) no_signals whole knownX rfl goes (begins_waits wired asked beginsY) rfl knownY beside audience
+
+/-! ## Beside an End Event -/
+
+def keyN : UnitKey := (UnitKey.ofRoot .input).tokenUnit 3
+
+theorem endsN (u : State) : K5bThroughs.Sends at_ (.flows []) (begunTask keyN ⟨"q4"⟩ ⟨"N"⟩ State.root) u :=
+  K5bThroughs.end_sends (by rw [named]; exact (show program.element? ⟨"N"⟩ = some (ends "N" "q4" none) by kernel_rfl)) rfl rfl rfl (by rw [named]; decide +kernel)
+
+theorem throughN : K5bThroughs.Through at_ ⟨"N"⟩ "endEvent" (.flows []) [] where
+  typed := by rw [named]; exact beq_iff_eq.mp (show (program.sourceType? ⟨"N"⟩ == some "endEvent") = true by decide +kernel)
+  declared := ⟨ends "N" "q4" none, by rw [named]; kernel_rfl, rfl, rfl, .inl rfl⟩
+  jobless := fun o _ => no_after o
+  ordered := ordered_
+  deaf := deaf
+  unreleased := unreleased
+
+theorem no_terminate (id : ElementId) : ¬ K5bAccuracy.Terminates at_ id := by
+  rintro ⟨header, payload, found, role⟩
+  rw [named] at found
+  obtain ⟨e, declared, event⟩ := Option.bind_eq_some_iff.mp found
+  have := every (fun e => match e.event? with | some (_, p) => (match p.role with | .throw .terminate => false | _ => true) | none => true) (by decide +kernel) declared
+  simp [event, role] at this
+
+theorem waitsN : (through_rival at_ keyN ⟨"q4"⟩ State.root left_ ⟨"N"⟩).Waits_ at_ keyN ⟨"q4"⟩ State.root left_ :=
+  through_waits wired asked throughN (by rw [named]; kernel_rfl) (by rw [named]; decide +kernel) (no_terminate _) endsN (by decide +kernel) K5bLanes.tokenUnit_unoffered
+
+theorem besideN : Beside_ at_ keyX ⟨"q1"⟩ ⟨"X"⟩ State.root "endEvent" headX loadX sig keyN ⟨State.root, none, false⟩ (K5bLeaves.choosingEffect ⟨State.root, ⟨"N"⟩⟩ {}) first where
+  idle := rfl
+  rests := fun _ no => no
+  unrelated := siblings _ (by decide)
+  apart := {
+    footprint := fun _ => ⟨fun both => both.1, fun both => both.1⟩
+    handling := ⟨fun _ _ contends => by rcases contends with ⟨_, no, _⟩ | ⟨_, no | no⟩ <;> exact no, fun _ no => no.elim⟩
+    withdraws := fun _ _ => ⟨fun all => (nomatch all.1.1), fun all => all.1⟩ }
+
+/-- **The square against an arrival at an End Event**, at the same state. -/
+theorem square_end : SquareAt (K5bTies.closure Registry.hooks at_) Eq here (offers keyX ⟨"q1"⟩ State.root left_) (offers keyN ⟨"q4"⟩ State.root left_) ∧
+    SquareAt (K5bTies.closure Registry.hooks at_) Eq here (offers keyN ⟨"q4"⟩ State.root left_) (offers keyX ⟨"q1"⟩ State.root left_) :=
+  thrown_square wired asked (c := here) rfl rfl (by show first.status = .running; kernel_rfl) no_signals whole knownX rfl goes waitsN rfl ⟨arrive _ _ (carried (by decide +kernel)) (by decide +kernel), no_signals _⟩ besideN audience
 
 /-- Neither half is empty: each unit is offered there and runs. -/
 theorem runs_first {index : Nat} {flow : String} {t : State} (ran : runs_ index flow = .ok t) : ((K5bTies.closure Registry.hooks at_).run (offers (tokenAt index) ⟨flow⟩ State.root left_) here).isSome = true := by
@@ -832,10 +871,15 @@ theorem runs_first {index : Nat} {flow : String} {t : State} (ran : runs_ index 
     exact ran
   simp [K5bTies.closure, K5bTies.ranUnit, offers, runEnabled, here, ran, bind, Except.bind, pure, Except.pure, Except.toOption]
 
+theorem end_runs : ((K5bTies.closure Registry.hooks at_).run (offers keyN ⟨"q4"⟩ State.root left_) here).isSome = true :=
+  runs_first (t := stateOf ends') (by rw [runs_.computed_eq, ends_.is, ends'.is]; kernel_rfl)
+
 theorem square_runs : ((K5bTies.closure Registry.hooks at_).run (offers keyX ⟨"q1"⟩ State.root left_) here).isSome = true ∧ ((K5bTies.closure Registry.hooks at_).run (offers keyY ⟨"q2"⟩ State.root left_) here).isSome = true :=
-  ⟨runs_first (t := throws'.v9) (by rw [runs_.computed_eq, throws_.is, throws'.is]; kernel_rfl), runs_first (t := enters'.v7) (by rw [runs_.computed_eq, enters_.is, enters'.is]; kernel_rfl)⟩
+  ⟨runs_first (t := stateOf throws') (by rw [runs_.computed_eq, throws_.is, throws'.is]; kernel_rfl), runs_first (t := stateOf enters') (by rw [runs_.computed_eq, enters_.is, enters'.is]; kernel_rfl)⟩
 
 end K5bRally
 
 #print axioms K5bRally.square
 #print axioms K5bRally.square_runs
+#print axioms K5bRally.square_end
+#print axioms K5bRally.end_runs

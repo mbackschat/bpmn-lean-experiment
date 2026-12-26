@@ -285,7 +285,7 @@ theorem idles_run (idles : Idles w flow scope source y) {c c' : Config} : (closu
 /-! ## The entry and its begin, beside a throw's stretch -/
 
 /-- **What is forced beside the entry is forced beside the begin**: the entry leaves the unit known, and apart from what it opened. -/
-theorem drain_after (wired : Wired ctx) (asked : Asked ctx.program) (whole : Whole ctx s) (entry : Entry ctx w flow scope source sub start y) (known : y.2.Known ctx y.1 s) {jobs : List Job} {l : Option Leaver} (drain : Drain ctx y jobs l s) {key : UnitKey} {sig : Signal}
+theorem drain_after (wired : Wired ctx) (asked : Asked ctx.program) (whole : Whole ctx s) (entry : Entry ctx w flow scope source sub start y) (known : y.2.Known ctx y.1 s) {jobs : List Job} {l : Option Leaver} (drain : Drain ctx (rival ctx y) jobs l s) {key : UnitKey} {sig : Signal}
     (queued : s.queuedSignals[key]? = some sig) (ran : y.2.next.run ctx y.1 s = .ok t) :
     ∃ own effect F W Holds, Neighbour ctx key own effect F W (act ctx key sig) Holds t ∧ Sep t own ⟨level w sub scope, none, false⟩ ∧ Unrelated key (opening w) := by
   have inside := entry.inside wired asked whole known ran
@@ -302,14 +302,14 @@ theorem drain_after (wired : Wired ctx) (asked : Asked ctx.program) (whole : Who
     bred_unrelated inside.whole.mixed queued' inside.at_.1.site.queued forced.tells.unrun inside.at_.1.site.unrun forced.tells.unseeded (child_unseeded 0) other (.inl rfl) (.inl rfl)
   rcases drain.signals _ _ queued with ⟨kind, there, work⟩ | ⟨r, rfl, rfl, rfl⟩
   · have stood := drain.known whole there work queued
-    have apart := drain.row.meets whole.mixed there drain.beside stood known (drain.other known there work stood)
-    have sep := apart.sep; rw [mine] at sep
-    have after := known_neighbour wired asked inside.whole (known_beside wired whole near stood sep.symm (K5bGeneral.Unrelated.symm apart.unrelated) ran)
+    have apart := drain.beside _ there
+    have sep := apart.1; rw [show (rival ctx y).own = _ from mine] at sep
+    have after := known_neighbour wired asked inside.whole (known_beside wired whole near stood sep.symm (K5bGeneral.Unrelated.symm apart.2) ran)
     rw [work] at after
     exact ⟨_, _, _, _, _, after, inner_apart whole near inside ran (fun id acts => stood.record id acts) sep.symm, away after⟩
-  · obtain ⟨stands, apart⟩ := drain.leaver r rfl
-    obtain ⟨sep, unrelated⟩ := apart y drain.beside
-    rw [mine] at sep
+  · have stands := (drain.leaver r rfl).1
+    obtain ⟨sep, unrelated⟩ := drain.apart_last rfl
+    rw [show (rival ctx y).own = _ from mine] at sep
     have after := (stands.beside wired asked whole near sep.symm (K5bGeneral.Unrelated.symm unrelated) known.site.rest ran).near wired asked inside.whole
     exact ⟨_, _, _, _, _, after, inner_apart whole near inside ran (fun id acts => by cases acts; exact ⟨_, stands.at_.1.record⟩) sep.symm, away after⟩
 
@@ -320,7 +320,7 @@ structure Between (ctx : Ctx) (y : Job) (c : Config) : Prop where
   running : c.state.status = .running
   whole : Whole ctx c.state
   known : y.2.Known ctx y.1 c.state
-  inside : ∃ jobs l, Drain ctx y jobs l c.state
+  inside : ∃ jobs l, Drain ctx (rival ctx y) jobs l c.state
 
 /-- The entry ran, and its begin. -/
 def Crossed (ctx : Ctx) (w : UnitKey) (flow : FlowId) (scope : ScopeOccurrenceId) (source : Option FlowSource) (sub start : ElementId) (c b : Config) : Prop :=
@@ -348,13 +348,13 @@ theorem Between.cell {c : Config} (between : Between ctx y c) (busy : Busy c) {a
   obtain ⟨e, rfl, due⟩ := K5bLanes.only_units round (loud_due queued).choose_spec offered
   obtain ⟨key, sig, rfl, head, clear⟩ := (due_signal queued).mp due
   obtain ⟨jobs, l, drain⟩ := between.inside
-  have ⟨⟨own, effect, F, W, Holds, near, sep⟩, unrelated⟩ := (drains wired asked y).aside ⟨_, _, drain⟩ between.known between.whole head clear
+  have ⟨⟨own, effect, F, W, Holds, near, sep⟩, unrelated⟩ := (drains wired asked (rival ctx y)).aside ⟨_, _, drain⟩ between.known between.whole head clear
   have rest := between.known.site.rest
   have token := known_neighbour wired asked between.whole between.known
   constructor
   · intro c' ran
     obtain ⟨t, made, rfl⟩ := signal_run.mp ran
-    refine ⟨⟨rfl, rfl, (neighbour_status rest near made).trans between.running, near.whole t made, known_beside wired between.whole near between.known sep unrelated made, (drains wired asked y).next ⟨_, _, drain⟩ between.known between.whole head clear made⟩, fun {u} crossed => ?_⟩
+    refine ⟨⟨rfl, rfl, (neighbour_status rest near made).trans between.running, near.whole t made, known_beside wired between.whole near between.known sep unrelated made, (drains wired asked (rival ctx y)).next ⟨_, _, drain⟩ between.known between.whole head clear made⟩, fun {u} crossed => ?_⟩
     obtain ⟨m, ranY, ranB⟩ := crossed
     obtain ⟨d, madeY, rfl⟩ := (idles_run entry.idles).mp ranY
     obtain ⟨z, madeB, rfl⟩ := signal_run.mp ranB
@@ -495,7 +495,7 @@ theorem cast_opens (finish : payload.placement = .finish) (goes : Goes ctx (thro
   have leave : K5bThrown.leaving payload (thrower v flow e scope) = K5bPasses.passes (thrower v flow e scope) [] := by unfold K5bThrown.leaving Kernel.Feature.Propagation.throwLeave; rw [finish]
   have left := cast_of (flow := flow) (scope := scope) (e := e) threw
   rw [leave] at left
-  obtain ⟨jobs, l, drain, _⟩ := cast_drains wired asked whole cast left made silent goes (audience _ firing picked) entry.idles stays unrelated
+  obtain ⟨jobs, l, drain, _⟩ := cast_drains wired asked whole cast left made silent goes (audience _ firing picked) entry.idles.sits stays unrelated
   exact ⟨jobs, l, drain⟩
 
 include wired asked running silent whole cast entry known unrelated in
