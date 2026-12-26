@@ -551,19 +551,33 @@ end volley
 /-- **What the throw leaves is a stretch of known units.** -/
 theorem cast_drains (wired : Wired ctx) (asked : Asked ctx.program) (whole : Whole ctx s) (known : CastKnown ctx v flow scope source e header payload record type_ s)
     {receivers : List OpenItem} {firing : SignalFiring} (cast : Cast_ v (thrower v flow e scope) receivers firing (passes (thrower v flow e scope) []) s t) (ran : castRun ctx v flow scope source s = .ok t)
-    (silent : ∀ k : UnitKey, s.queuedSignals[k]? = none) (goes : Goes ctx (thrower v flow e scope) type_ []) (audience : Audience ctx scope scope' receivers firing s) {y : Job} (begins : Begins ctx w flow' scope' source' y) (knownY : y.2.Known ctx y.1 t) (unrelated : Unrelated v w) : ∃ jobs l, Drain ctx y jobs l t := by
+    (silent : ∀ k : UnitKey, s.queuedSignals[k]? = none) (goes : Goes ctx (thrower v flow e scope) type_ []) (audience : Audience ctx scope scope' receivers firing s) {y : Job} (begins : Begins ctx w flow' scope' source' y) (knownY : y.2.Known ctx y.1 t) (unrelated : Unrelated v w) : ∃ jobs l, Drain ctx y jobs l t ∧
+      (∀ b ∈ jobs, b = y ∨ K5bStrands.Below v b.1 ∧ ∃ item ∈ receivers, ∃ (host : OccurrenceId) (bear : Occurrence), item.attachedTo = some host ∧ bear.id = item.id.occurrence ∧ bear.id.scope = bear.scope ∧ Post host bear b.2.own) ∧
+      ∀ r, l = some r → r.o = thrower v flow e scope ∧ K5bStrands.Below v r.key := by
   have at_ := known.start.toArriveStart
   have fresh : s.occurrenceMap[(thrower v flow e scope).id]? = none := at_.absent known.unseeded
   have stands := leaver_stands wired asked whole known cast ran goes
   obtain ⟨strikes, keys, all⟩ := shots_stand wired asked whole known cast ran audience
   have volley : Volley ctx v scope scope' receivers firing s t strikes := ⟨keys, all, audience.separate, at_.site.rest.formed, known.whole wired asked whole ran, cast.scopes, child_waits asked whole known cast ran⟩
-  refine ⟨_, some (leaver v flow e scope type_ receivers.length), volley.row begins knownY unrelated, fun b inside => volley.drawn begins inside, List.mem_append_right _ (.head _), ⟨_, _, _, (begins_token begins).2⟩, fun k sig found => ?_, fun r is => ?_⟩
+  have deep : ∀ (v : UnitKey) (i : Nat), K5bStrands.Below v (v.signalUnit i) := fun _ _ => ⟨rfl, List.suffix_cons _ _⟩
+  refine ⟨_, some (leaver v flow e scope type_ receivers.length), ⟨volley.row begins knownY unrelated, fun b inside => volley.drawn begins inside, List.mem_append_right _ (.head _), ⟨_, _, _, (begins_token begins).2⟩, fun k sig found => ?_, fun r is => ?_⟩, fun b inside => ?_, fun r is => ?_⟩
   · rcases cast.only k sig found with old | ⟨i, rfl, place⟩
     · rw [silent] at old; cases old
     · refine (volley.queued found place).imp_right fun ⟨last, same⟩ => ?_
       subst last; exact ⟨_, rfl, rfl, same⟩
   · cases is
     exact ⟨stands, fun b inside => volley.leaver (o := thrower v flow e scope) rfl fresh stands.at_.1.unowning stands.at_.1.site.queued begins knownY unrelated inside⟩
+  · rcases volley_split inside with ⟨strike, there, in_⟩ | same
+    · have shot := volley.all strike there
+      obtain ⟨bred, post⟩ := shot.post in_
+      obtain ⟨i, key, listed⟩ := shot.place
+      refine .inr ⟨?_, strike.item, List.mem_of_getElem? listed, strike.host, strike.bear, shot.hear.hangs, shot.brood.heir.named, volley.whole.mixed.placed.1.owned.occurrenceKeys _ (mem_occurrenceList.mpr ⟨_, shot.brood.heir.reserved⟩), post⟩
+      have top : K5bStrands.Below v strike.key := key ▸ deep v i
+      rcases bred with same | ⟨j, same⟩
+      · exact same ▸ top
+      · exact same ▸ top.trans (deep _ j)
+    · exact .inl same
+  · cases is; exact ⟨rfl, deep v _⟩
 
 /-- **The square of a throw that interrupting boundaries hear**, asked where the two tokens wait. A throw End Event reaches its receivers while another
 token is about to begin a plain User Task: the throw, every firing, every cancellation of a host, every boundary's completion and the throw's own completion
@@ -581,7 +595,8 @@ theorem thrown_square (wired : Wired ctx) (asked : Asked ctx.program) {c : K5bTi
     have leave : leaving payload (thrower v flow e scope) = passes (thrower v flow e scope) [] := by unfold leaving Kernel.Feature.Propagation.throwLeave; rw [finish]
     have cast := cast_of (flow := flow) (scope := scope) (e := e) threw
     rw [leave] at cast
-    exact cast_drains wired asked whole known cast ran silent goes (audience item rest firing intent picked) begins both.1 beside.unrelated
+    obtain ⟨jobs, l, drain, _⟩ := cast_drains wired asked whole known cast ran silent goes (audience item rest firing intent picked) begins both.1 beside.unrelated
+    exact ⟨jobs, l, drain⟩
 
 end K5bCasting
 

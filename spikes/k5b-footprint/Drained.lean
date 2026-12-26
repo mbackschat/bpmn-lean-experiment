@@ -329,7 +329,7 @@ theorem Drain.left (wired : Wired ctx) (drain : Drain ctx y jobs l s) {k : UnitK
 
 /-- One of the row's units runs, and the rest waits on. -/
 theorem Drain.next (wired : Wired ctx) (asked : Asked ctx.program) (drain : Drain ctx y jobs l s) (whole : Whole ctx s) (knownY : y.2.Known ctx y.1 s) {k : UnitKey} {kind : Kind} {sig : Signal} (inside : (k, kind) ∈ jobs) (work : kind.next = .signal sig)
-    (known : kind.Known ctx k s) (ran : kind.next.run ctx k s = .ok t) : ∃ jobs', Drain ctx y jobs' l t := by
+    (known : kind.Known ctx k s) (ran : kind.next.run ctx k s = .ok t) : ∃ jobs', Drain ctx y jobs' l t ∧ ∀ b ∈ jobs', b ∈ jobs := by
   have near := known_neighbour wired asked whole known
   have signals := fun {key other} => drain.left wired inside work known ran (key := key) (other := other)
   have differs := drain.other knownY inside work known
@@ -342,7 +342,7 @@ theorem Drain.next (wired : Wired ctx) (asked : Asked ctx.program) (drain : Drai
     · exact List.mem_append_left _ one
     · exact List.mem_append_right _ ((List.mem_cons.mp two).resolve_left other)
   have rowT := (Waiting.next wired asked (c := (k, kind)) ⟨whole, front, ⟨fun _ no => (nomatch no), .nil⟩, fun _ _ _ no => (nomatch no)⟩ ran : Waiting ctx (before ++ after) [] t).left
-  refine ⟨before ++ after, rowT, fun b there => ?_, stays drain.beside fun same => differs (congrArg Prod.fst same).symm, drain.token, fun key other found => ?_, fun r is => ?_⟩
+  refine ⟨before ++ after, ⟨rowT, fun b there => ?_, stays drain.beside fun same => differs (congrArg Prod.fst same).symm, drain.token, fun key other found => ?_, fun r is => ?_⟩, fun _ => old⟩
   · cases drain.drawn b (old there) with
     | @fire v item fired host k' o bear flows type_ heir first second =>
       have child : Child ctx s (v, .fire item fired host) (v.signalUnit 0, k') := ⟨_, _, _, _, _, _, _, _, rfl, heir, .inl rfl⟩
@@ -399,7 +399,7 @@ theorem drains (wired : Wired ctx) (asked : Asked ctx.program) (y : Job) : Force
   next := by
     intro s t key sig ⟨jobs, l, drain⟩ knownY whole head _ ran
     rcases drain.signals _ _ head.queued with ⟨kind, inside, work⟩ | ⟨r, rfl, rfl, rfl⟩
-    · obtain ⟨jobs', next⟩ := drain.next wired asked whole knownY inside work (drain.known whole inside work head.queued) (by rw [work]; exact ran)
+    · obtain ⟨jobs', next, _⟩ := drain.next wired asked whole knownY inside work (drain.known whole inside work head.queued) (by rw [work]; exact ran)
       exact ⟨jobs', l, next⟩
     · exact ⟨jobs, none, drain.leaves wired asked whole ran⟩
 
