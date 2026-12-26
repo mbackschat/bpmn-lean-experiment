@@ -115,7 +115,6 @@ import all Due
 import all Paths
 import all Closes
 import all Squares
-import all Acting
 
 /-!
 # Spike (K5b, fifteenth pilot): what a footprint says a unit leaves alone

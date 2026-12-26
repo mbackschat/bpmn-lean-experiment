@@ -164,7 +164,7 @@ def Takes_ (q : K5bGeneral.Own) (s : State) (one th : Thing) : Prop := th = one 
 
 /-- **What is beside such a unit**: nothing that waits is in what it may end, or rests on what it may end. -/
 structure Spares_ (q : K5bGeneral.Own) (s : State) (one : Thing) : Prop where
-  sits : ∀ th, There s th → th ≠ one → ∀ z, sits th = some z → ¬ Within q s z
+  sits : ∀ th, There s th → th ≠ one → ∀ z, sits th = some z → (z ∈ s.scopeMap ∨ ∀ key signal, th ≠ .signal key signal) → ¬ Within q s z
   rests : ∀ th, There s th → ¬ Takes_ q s one th → ∀ id, on s th = some id → ¬ Mine_ q s id
   unmarked : ∀ z, Within q s z → s.interrupted[z]? = none
 
@@ -189,14 +189,14 @@ theorem spoiled_keeps (always : Always ctx s) (b : Neighbour ctx v q effect F W 
     have := Neighbour.beside b ran (c := .token k) fun written => by
       obtain ⟨_, found, inside⟩ := told.token formed written no fun i same => by have at_ := there; subst same; exact nomatch (childless.1 i).symm.trans at_
       cases (show s.queuedTokens[k]? = some token from there).symm.trans found
-      exact spares.sits _ there apart _ rfl inside
+      exact spares.sits _ there apart _ rfl (.inr fun _ _ => Thing.noConfusion) inside
     exact Eq.trans this there
   | signal k one =>
     exact Eq.trans (Neighbour.beside b ran (c := .signal k) fun written => told.signal formed written no fun i same => by have at_ := there; subst same; exact nomatch (childless.2 i).symm.trans at_) there
   | room y entry =>
     exact ⟨Eq.trans (Neighbour.beside b ran (c := .scope y) fun written => other (.inr ⟨y, entry, rfl, told.scope formed untabled written (Std.ExtTreeMap.mem_iff_isSome_getElem?.mpr (by rw [there.1]; rfl))⟩)) there.1, there.2⟩
   | arrival id flow =>
-    exact Eq.trans (Neighbour.beside b ran (c := .parked id) fun written => spares.sits _ there apart _ rfl (told.parked formed untabled written fun own => unissued untabled own (formed.settled.parked ⟨id, flow⟩ (Laws.State.mem_parkedList.mpr there)).1)) there
+    exact Eq.trans (Neighbour.beside b ran (c := .parked id) fun written => spares.sits _ there apart _ rfl (.inr fun _ _ => Thing.noConfusion) (told.parked formed untabled written fun own => unissued untabled own (formed.settled.parked ⟨id, flow⟩ (Laws.State.mem_parkedList.mpr there)).1)) there
 
 theorem Shrinks.back {signal : Signal} (shrinks : Shrinks v q s t)
     (bornT : ∀ i token, t.queuedTokens[v.tokenUnit i]? = some token → Cls t (.token (v.tokenUnit i) token)) (bornS : ∀ i one, t.queuedSignals[v.signalUnit i]? = some one → Cls t (.signal (v.signalUnit i) one))
@@ -227,10 +227,10 @@ theorem spoiled_moved (always : Always ctx s) (b : Neighbour ctx v q effect F W 
   back := shrinks.back bornT bornS bornR
   away entry idle _ same := idle.2 v signal waits (same ▸ seat)
   others th there other := ⟨fun one => other (.inl (always.alone there (show There s (.signal v signal) from waits) one rfl)), spares.rests th there other⟩
-  housed th y entry there other at_ _ taken := by
+  housed th y entry there other at_ there' taken := by
     rcases taken with same | ⟨_, _, same, within⟩
     · cases same
-    · cases same; exact spares.sits th there (fun same => other (.inl same)) y at_ within
+    · cases same; exact spares.sits th there (fun same => other (.inl same)) y at_ (.inl (Std.ExtTreeMap.mem_iff_isSome_getElem?.mpr (by rw [there'.1]; rfl))) within
   tokens := shrinks.tokens
   signals key one found := (shrinks.signals key one found).imp (fun h => h) fun ⟨new, named, at_⟩ => ⟨new, fun id is_ => .inl (named id is_), fun y is_ => .inl (Option.some.inj (is_.symm.trans at_))⟩
   held id o found other := Eq.trans (Neighbour.beside b ran (c := .record id) fun written => other (.inr ⟨b.tells.record always.rest.formed (Neighbour.untabled always b) written found, o, found⟩)) found

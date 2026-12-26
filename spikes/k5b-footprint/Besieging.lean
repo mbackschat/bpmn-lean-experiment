@@ -148,7 +148,7 @@ variable {ctx : Ctx} {s t : State} {v : UnitKey} {Loose : ElementId → Prop} {C
 structure Fort (s : State) (x : ScopeOccurrenceId) (r : ScopeOccurrence) : Prop where
   stands : There s (.room x r)
   busy : ∃ (p : OccurrenceId) (o : Occurrence), s.occurrenceMap[p]? = some o ∧ p.scope = x ∧ o.scope = x ∧ o.begun = true
-  empty : ∀ th, There s th → sits th ≠ some x
+  empty : ∀ th, There s th → ∀ z, sits th = some z → (z ∈ s.scopeMap ∨ ∀ key signal, th ≠ .signal key signal) → ¬ Above z x
   inner : ∀ th, There s th → ∀ (id : OccurrenceId) (o : Occurrence), Onto s th id → s.occurrenceMap[id]? = some o → id.scope ≠ x
   leaf : ∀ (z : ScopeOccurrenceId) (e : ScopeOccurrence), s.scopeMap[z]? = some e → Above z x → z = x
 
@@ -160,6 +160,11 @@ theorem parent_ne {y p : ScopeOccurrenceId} (parent : y.parent? = some p) : y �
   obtain ⟨_, longer⟩ := ScopeOccurrenceId.parent?_eq_some.mp parent
   have := congrArg List.length longer
   rw [same] at this; simp at this
+
+theorem above_parent_no {y p : ScopeOccurrenceId} (parent : y.parent? = some p) (above : Above p y) : False := by
+  obtain ⟨_, longer⟩ := ScopeOccurrenceId.parent?_eq_some.mp parent
+  have := above.length_le
+  rw [longer] at this; simp at this; omega
 
 /-- The scope occurrence around one that stands, stands. -/
 theorem parent_there {program : Program} (formed : WellFormed program s) {z p : ScopeOccurrenceId} {e : ScopeOccurrence} (found : s.scopeMap[z]? = some e) (parent : e.parent = some p) : ∃ e', s.scopeMap[p]? = some e' := by
@@ -173,15 +178,14 @@ theorem parent_of {program : Program} (formed : WellFormed program s) {z p : Sco
 
 /-- A step elsewhere accounts for nothing in it, and works elsewhere. -/
 theorem Fort.apart (fort : Fort s x r) (always : Always ctx s) (always' : Always ctx t) (moved : Stepped Loose Cls spent mine v σ s t) (unspent : ¬ spent (.room x r)) :
-    σ ≠ x ∧ ∀ id o, s.occurrenceMap[id]? = some o → id.scope = x → ¬ mine id := by
+    ¬ Above σ x ∧ ∀ id o, s.occurrenceMap[id]? = some o → id.scope = x → ¬ mine id := by
   have formed := always.rest.formed
   have stood := Std.ExtTreeMap.mem_iff_isSome_getElem?.mpr (show (s.scopeMap[x]?).isSome = true by rw [fort.stands.1]; rfl)
-  refine ⟨fun same => ?_, fun id o record at_ taken => ?_⟩
-  · subst same
-    obtain ⟨th, there, _, sat | ⟨y, entry, rfl, parent⟩⟩ := moved.seat
-    · exact fort.empty _ there sat
-    · obtain rfl := fort.leaf _ _ there.1 (K5bCounts.above_of_parent parent)
-      exact parent_ne parent rfl
+  refine ⟨fun above => ?_, fun id o record at_ taken => ?_⟩
+  · obtain ⟨th, there, takes, sat | ⟨y, entry, rfl, parent⟩⟩ := moved.seat
+    · exact fort.empty _ there _ sat (moved.stands.imp (fun h => h) fun none_ key signal is_ => none_ key signal (is_ ▸ takes)) above
+    · obtain rfl := fort.leaf _ _ there.1 (above.trans (K5bCounts.above_of_parent parent))
+      exact above_parent_no parent above
   · obtain ⟨th, there, takes, onto | ⟨key, item, h, found, onto, hangs, same⟩ | ⟨y, entry, rfl, inside⟩⟩ := moved.owed id taken
     · exact fort.inner th there id o onto record at_
     · have named := formed.distinct.items _ _ found
@@ -195,14 +199,25 @@ theorem Fort.apart (fort : Fort s x r) (always : Always ctx s) (always' : Always
       exact at_
     · exact moved.outside (.room x r) fort.stands unspent x rfl stood y entry takes there (at_ ▸ inside)
 
-theorem new_below {program : Program} (formed : WellFormed program t) (moved : Moved Loose Cls spent mine v σ s t) (away : σ ≠ x) (leaf : ∀ (z : ScopeOccurrenceId) (e : ScopeOccurrence), s.scopeMap[z]? = some e → Above z x → z = x)
+theorem new_below {program : Program} (formed : WellFormed program t) (moved : Moved Loose Cls spent mine v σ s t) (away : ¬ Above σ x) (leaf : ∀ (z : ScopeOccurrenceId) (e : ScopeOccurrence), s.scopeMap[z]? = some e → Above z x → z = x)
     {z : ScopeOccurrenceId} {e : ScopeOccurrence} (found : t.scopeMap[z]? = some e) (parent : e.parent = some σ) (above : Above z x) : z = x := by
   obtain ⟨e', stands⟩ := parent_there formed found parent
   rcases above_or_eq above (parent_of formed found parent) with above | one
   · rcases moved.scopes σ e' stands with was | ⟨loop, _⟩
-    · exact (away (leaf σ e' was above)).elim
+    · exact (away above).elim
     · exact (parent_ne (parent_of formed stands loop) rfl).elim
   · exact one.symm
+
+theorem Fort.unsignalled {program : Program} (fort : Fort s x r) (formed : WellFormed program t) (moved : Moved Loose Cls spent mine v σ s t) (away : ¬ Above σ x) {k : UnitKey} {signal : Signal} (there : t.queuedSignals[k]? = some signal)
+    {z : ScopeOccurrenceId} (sat : home signal = some z) (seen : z ∈ t.scopeMap) (above : Above z x) : False := by
+  have stands : s.scopeMap[z]? ≠ none := by
+    obtain ⟨e, found⟩ := Option.isSome_iff_exists.mp (Std.ExtTreeMap.mem_iff_isSome_getElem?.mp seen)
+    rcases moved.scopes z e found with was | ⟨parent, _⟩
+    · rw [was]; exact nofun
+    · rw [new_below formed moved away fort.leaf found parent above, fort.stands.1]; exact nofun
+  rcases moved.signals k signal there with was | ⟨_, _, at_⟩
+  · exact fort.empty (.signal k signal) was z sat (.inl (Std.ExtTreeMap.mem_iff_isSome_getElem?.mpr (Option.isSome_iff_ne_none.mpr stands))) above
+  · exact (at_ _ sat).elim (fun same => away (same ▸ above)) stands
 
 /-- **It lasts beside any step that does not take it.** -/
 theorem Fort.keeps (fort : Fort s x r) (always : Always ctx s) (always' : Always ctx t) (moved : Stepped Loose Cls spent mine v σ s t) (unspent : ¬ spent (.room x r)) : Fort t x r := by
@@ -211,15 +226,16 @@ theorem Fort.keeps (fort : Fort s x r) (always : Always ctx s) (always' : Always
   have stood : ∃ entry, s.scopeMap[x]? = some entry := ⟨_, fort.stands.1⟩
   obtain ⟨p, o, record, scope, at_, begun⟩ := fort.busy
   have old : ∀ {id : OccurrenceId} {o}, t.occurrenceMap[id]? = some o → id.scope = x → s.occurrenceMap[id]? = some o := fun {id o} found at_ => (moved.records id o found).elim (fun was => was) fun same =>
-    (away (by rw [← same, ← always'.rest.formed.owned.occurrenceKeys _ (mem_occurrenceList.mpr ⟨_, found⟩), always'.rest.formed.distinct.occurrencesKeyed _ _ found]; exact at_)).elim
+    (away ((show σ = x by rw [← same, ← always'.rest.formed.owned.occurrenceKeys _ (mem_occurrenceList.mpr ⟨_, found⟩), always'.rest.formed.distinct.occurrencesKeyed _ _ found]; exact at_) ▸ List.suffix_rfl)).elim
   have never : ∀ {id : OccurrenceId} {o}, t.occurrenceMap[id]? = some o → id.scope = x → ¬ (mine id ∨ s.occurrenceMap[id]? = none) := fun found at_ gone =>
     gone.elim (free _ _ (old found at_) at_) fun none_ => nomatch none_.symm.trans (old found at_)
-  refine ⟨moved.keeps _ fort.stands unspent, ⟨p, o, moved.held _ _ record (free _ _ record scope), scope, at_, begun⟩, fun th there sat => ?_, fun th there id o onto found at_ => ?_, fun z e found above => ?_⟩
+  refine ⟨moved.keeps _ fort.stands unspent, ⟨p, o, moved.held _ _ record (free _ _ record scope), scope, at_, begun⟩, fun th there z sat seen above => ?_, fun th there id o onto found at_ => ?_, fun z e found above => ?_⟩
   · cases th with
-    | token k token => exact (moved.tokens k token there).elim (fun was => fort.empty (.token k token) was sat) fun ⟨at_, _⟩ => away (at_.symm.trans (Option.some.inj sat))
-    | signal k signal => exact (moved.signals k signal there).elim (fun was => fort.empty (.signal k signal) was sat) fun ⟨_, _, at_⟩ => (at_ _ sat).elim (fun same => away same.symm) fun none_ => nomatch none_.symm.trans fort.stands.1
+    | token k token => exact (moved.tokens k token there).elim (fun was => fort.empty (.token k token) was z sat (.inr fun _ _ => Thing.noConfusion) above) fun ⟨at_, _⟩ => away (at_.symm.trans (Option.some.inj sat) ▸ above)
+    | signal k signal =>
+      exact fort.unsignalled always'.rest.formed moved.toMoved away there sat (seen.resolve_right fun none_ => none_ k signal rfl) above
     | room => cases sat
-    | arrival k flow => exact (moved.parked k flow there).elim (fun was => fort.empty (.arrival k flow) was sat) fun ⟨at_, _⟩ => away (at_.symm.trans (Option.some.inj sat))
+    | arrival k flow => exact (moved.parked k flow there).elim (fun was => fort.empty (.arrival k flow) was z sat (.inr fun _ _ => Thing.noConfusion) above) fun ⟨at_, _⟩ => away (at_.symm.trans (Option.some.inj sat) ▸ above)
   · have no := never found at_
     have here := old found at_
     rcases onto with rests | ⟨k, item, fired, one, rfl, stands, hangs⟩

@@ -656,6 +656,7 @@ theorem fired_moved (formed : WellFormed ctx.program t) (invariant : ctx.program
 theorem Fired.stepped (fired : Fired ctx goes e σ outgoing consumed others firing w s t) (moved : Moved Loose Cls (Spent consumed) (Mine consumed) w σ s u) (items : u.openItems = s.openItems) : Stepped Loose Cls (Spent consumed) (Mine consumed) w σ s u where
   toMoved := moved
   seat := have ⟨one, first⟩ := List.exists_mem_of_ne_nil _ fired.some_; ⟨.arrival one.occurrence one.flow, (fired.taken one first).1, ⟨one, first, rfl⟩, .inl (congrArg some (fired.taken one first).2.1)⟩
+  stands := .inr fun _ _ ⟨_, _, same⟩ => nomatch same
   owed _ := fun ⟨p, among, same⟩ => ⟨.arrival p.occurrence p.flow, (fired.taken p among).1, ⟨p, among, rfl⟩, .inl (.inl (congrArg some same.symm))⟩
   rooms _ _ := fun ⟨_, _, same⟩ => nomatch same
   outside _ _ _ _ _ _ _ _ := fun ⟨_, _, same⟩ => nomatch same

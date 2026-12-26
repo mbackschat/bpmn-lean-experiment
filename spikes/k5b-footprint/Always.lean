@@ -251,6 +251,7 @@ def lies : Thing → Option ScopeOccurrenceId
 word on the kind of step. -/
 structure Stepped (Loose : ElementId → Prop) (Cls : State → Thing → Prop) (spent : Thing → Prop) (mine : OccurrenceId → Prop) (v : UnitKey) (σ : ScopeOccurrenceId) (s t : State) : Prop extends Moved Loose Cls spent mine v σ s t where
   seat : ∃ th, There s th ∧ spent th ∧ (sits th = some σ ∨ ∃ y entry, th = .room y entry ∧ y.parent? = some σ)
+  stands : σ ∈ s.scopeMap ∨ ∀ key signal, ¬ spent (.signal key signal)
   owed : ∀ id, mine id → Owed s spent id
   kept : ∀ (key : ItemKey) item, s.openItems[key]? = some item → ¬ mine key.occurrence → (∀ (key' : ItemKey) item' h, s.openItems[key']? = some item' → item'.attachedTo = some h → mine h → key'.occurrence ≠ key.occurrence) → t.openItems[key]? = some item
   /-- It takes a scope occurrence as an idle one's completion, or because what it goes on with owns that or one around it. -/

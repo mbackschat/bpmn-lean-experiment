@@ -248,6 +248,37 @@ theorem withdrawn_steady (u : State) (host : OccurrenceId) : (u.withdrawOccurren
   rw [withdrawOccurrence_def]
   exact ⟨(folds _ _).1.trans (by rw [disarm_def, closeOwnItems_def]), (folds _ _).2.trans (by rw [disarm_def, closeOwnItems_def])⟩
 
+theorem erased_begun {l : List OccurrenceId} {m : TreeMap OccurrenceId Occurrence compare} {id : OccurrenceId} (free : id ∉ l) : (l.foldl (·.erase ·) m)[id]? = m[id]? := by
+  induction l generalizing m with
+  | nil => rfl
+  | cons a rest ih =>
+    rw [List.foldl_cons, ih fun inside => free (.tail _ inside), Std.ExtTreeMap.getElem?_erase, ite_eq_right fun same => free (Std.LawfulEqCmp.eq_of_compare same ▸ .head _)]
+
+/-- A withdrawal keeps what has begun. -/
+theorem withdrawn_begun (u : State) (host : OccurrenceId) {id : OccurrenceId} {o : Occurrence} (found : u.occurrenceMap[id]? = some o) (begun : o.begun = true) : (u.withdrawOccurrence host).occurrenceMap[id]? = some o := by
+  have folds : ∀ (l : List ScopeOccurrence) (u : State), (l.foldl (fun u e => u.withdrawInside e.id) u).occurrenceMap = u.occurrenceMap := fun l => by
+    induction l with
+    | nil => exact fun _ => rfl
+    | cons e rest ih => exact fun u => (ih _).trans (by dsimp only; rw [withdrawInside_eq])
+  rw [withdrawOccurrence_def, folds, disarm_def]
+  dsimp only
+  rw [erased_begun]
+  · rw [closeOwnItems_def]; exact found
+  · intro inside
+    obtain ⟨item, _, same⟩ := List.mem_filterMap.mp inside
+    obtain ⟨r, kept, rfl⟩ := Option.map_eq_some_iff.mp same
+    obtain ⟨found', unbegun⟩ := Option.filter_eq_some_iff.mp kept
+    rw [closeOwnItems_def] at found'
+    cases found.symm.trans found'
+    rw [begun] at unbegun; cases unbegun
+
+theorem left_begun {item : OpenItem} {host : OccurrenceId} {boundary : Boundary} (u : State) {id : OccurrenceId} {o : Occurrence} (found : u.occurrenceMap[id]? = some o) (begun : o.begun = true) : (left item host boundary u).occurrenceMap[id]? = some o := by
+  have held : ∀ u : State, (u.withdrawHeldOf host).occurrenceMap = u.occurrenceMap := fun u =>
+    withdrawHeldOf_induction (fun t => t.occurrenceMap = u.occurrenceMap) (fun t scope same => by rw [withdrawHeld_eq]; exact same) u host rfl
+  simp only [left, signal_eq, interrupted]
+  rw [held]
+  exact withdrawn_begun (u.closeItem item.id) host found begun
+
 theorem left_steady {item : OpenItem} {host : OccurrenceId} {boundary : Boundary} (u : State) : (left item host boundary u).queuedSignals = u.queuedSignals ∧ (left item host boundary u).interrupted = u.interrupted := by
   obtain ⟨one, two⟩ := withdrawn_steady (u.closeItem item.id) host
   have held : ∀ u : State, (u.withdrawHeldOf host).queuedSignals = u.queuedSignals ∧ (u.withdrawHeldOf host).interrupted = u.interrupted := fun u =>
@@ -258,16 +289,17 @@ theorem left_steady {item : OpenItem} {host : OccurrenceId} {boundary : Boundary
 /-- What a firing leaves queued. -/
 theorem fire_queued (wired : Wired ctx) {item : OpenItem} {fired : Fired} {host : OccurrenceId} (known : (Kind.fire item fired host).Known ctx v s) (ran : act ctx v (.fire item.id fired) s = .ok t) :
     (∃ flows, t.queuedSignals = ((s.queuedSignals.erase v).insert (v.signalUnit 0) (.cancel host)).insert (v.signalUnit 1) (.complete item.id.occurrence (.flows flows) (.values []) .outward) ∧
-      ∃ owner boundary, ctx.program.boundary? item.element = some (owner, boundary) ∧ boundary.outgoing = flows) ∧ t.interrupted = s.interrupted := by
+      ∃ owner boundary, ctx.program.boundary? item.element = some (owner, boundary) ∧ boundary.outgoing = flows) ∧ t.interrupted = s.interrupted ∧ ∀ (id : OccurrenceId) (o : Occurrence), s.occurrenceMap[id]? = some o → o.begun = true → t.occurrenceMap[id]? = some o := by
   obtain ⟨firing, ready⟩ := known
   have start := ready.start
   obtain ⟨owner, boundary, found, interrupts⟩ := firing.found
   have works := fire_works (v := v) wired firing.queued firing.site firing.hangs found interrupts firing.evented (taken v s)
   obtain ⟨made, dispatched, batched, rfl⟩ := act_ended wired firing.unseeded works start.site start.body ran
   obtain rfl := fire_left wired firing.queued firing.site firing.hangs found interrupts firing.evented start.body dispatched
-  refine ⟨⟨boundary.outgoing, ?_, owner, boundary, found, rfl⟩, ?_⟩
+  refine ⟨⟨boundary.outgoing, ?_, owner, boundary, found, rfl⟩, ?_, fun id o found begun => ?_⟩
   · rw [K5bGeneral.ended_two (v := v) (next := .fire item.id fired) batched.signals, (left_steady _).1]; rfl
   · rw [ended_marks, (left_steady _).2]; rfl
+  · rw [ended_same.2.2.2.2.1]; exact left_begun (taken v s) found begun
 
 end K5bAlways
 
