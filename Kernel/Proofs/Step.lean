@@ -835,8 +835,11 @@ theorem step_nested (contract : Laws.Step.HookContract Registry.hooks Proofs.Ste
     (fun instanceId variables businessKey => ⟨initial_wellFormed program instanceId variables businessKey,
       Laws.State.initial_nests (program := program) instanceId variables businessKey⟩) held ran
 
-/-- The registered hooks' notice of no write changes nothing. -/
+/-- The registered hooks' write notice notes no cancellation and logs no write, and a notice of no write changes nothing. -/
 theorem registered_notices : Laws.Step.NoticesDrained Registry.hooks where
+  written ctx writes state _ ran :=
+    ⟨Cancellation.registered_keeps (·.cancelled = state.draft.cancelled) ctx writes state _ (by simp) ran,
+      Cancellation.registered_writes state.writes ctx writes state _ (by simp) ran⟩
   unwritten ctx state := by rw [Laws.Registry.hooks_written]; exact Laws.Subscriptions.offerWrites_nil ctx state
 
 /-- Flow's gateway hook gives a round its turns (`Laws.Flow.join_turn`, `Laws.Flow.fires_after`). -/

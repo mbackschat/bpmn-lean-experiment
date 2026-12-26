@@ -32,11 +32,26 @@ structure Drained (s : State) : Prop where
   signals : s.batchSignals = []
   tokens : s.batchTokens = []
 
-/-- What an offered firing's conclusion reads of the write notice (`Hooks.written`): a notice of no write changes
-nothing. What a notice notes in the draft or logs, the conclusion journals after it, so it never reaches the next
-micro-step. -/
+/-- What the write notice of a micro-step's conclusion (`Hooks.written`) must leave: it notes no cancellation and logs
+no write, since the conclusion has read both lists before the notice and empties them after it, so what it added would
+reach no hook (`conclude_heard`); and a notice of no write changes nothing. -/
 structure NoticesDrained (hooks : Hooks) : Prop where
+  written : ∀ ctx writes state after, hooks.written ctx writes state = .ok after →
+    after.draft.cancelled = state.draft.cancelled ∧ after.writes = state.writes
   unwritten : ∀ ctx state, hooks.written ctx [] state = .ok state
+
+/-- **A conclusion drops no cancellation and no write unheard**: the state it journals, which empties both lists, holds
+exactly the cancellations and the writes its notices were given. -/
+theorem conclude_heard {hooks : Hooks} (notices : NoticesDrained hooks) {ctx : Ctx} {unit : UnitKey} {cause : Cause}
+    {element : Option ElementId} {owner : ScopeOccurrenceId} {state after : State}
+    (ran : conclude hooks ctx unit cause element owner state = .ok after) :
+    ∃ folded offered grouped, Notified hooks ctx state folded ∧
+      hooks.written ctx (folded.writes.drop folded.draft.offered) folded = .ok offered ∧
+      (offered.draft.cancelled = folded.draft.cancelled ∧ offered.writes = folded.writes) ∧
+      after = { (queueReleases ctx folded.writes (journalDraft unit cause element owner offered)).queueBatch unit grouped with
+        issuing := .ofRoot .seed, issueNext := 0 } := by
+  obtain ⟨folded, _, grouped, ⟨notified, ⟨offered, wrote, rfl⟩, -, made⟩⟩ := conclude_ok ran
+  exact ⟨folded, offered, grouped, notified, wrote, notices.written _ _ _ _ wrote, made⟩
 
 /-- **Every micro-step leaves a drained state**: its conclusion journals the draft once it has told the hooks. -/
 theorem microStep_drained {hooks : Hooks} {ctx : Ctx} {unit : UnitKey} {cause : Cause}

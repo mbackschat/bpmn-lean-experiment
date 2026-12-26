@@ -1,6 +1,7 @@
 module
 
 public import Kernel.Proofs.Cancellation
+public import Kernel.Proofs.Cancellation.Draft
 public import Kernel.Proofs.Step.Contract
 public import Kernel.Proofs.State
 public import Kernel.Proofs.Frame.Both
@@ -1107,6 +1108,24 @@ theorem endsInv_sourced (ops : Proofs.Step.RegisteredOps WellFormed) (b : State)
       (endsKept_occursAlongside b x program) (ops.flow program)
 
 /-! ## The draft the registered hooks leave -/
+
+/-- The registered hooks keep whatever holds of the draft, but for the dropped firings and the opened items
+(`untraced`), when told of a cancellation, which no feature hears, or of variable writes, which Subscriptions offers to Conditional items by
+queueing the firings they decide and recording the others (`Laws.Subscriptions`). -/
+theorem registered_keeps (keeps : Draft → Prop) :
+    ∀ ctx writes state after, keeps (untraced state.draft) → Registry.hooks.written ctx writes state = .ok after →
+      keeps (untraced after.draft) :=
+  fun ctx _ _ _ kept ran => by
+    rw [Laws.Registry.hooks_written] at ran
+    exact Laws.Subscriptions.offerWrites_keeps (subscriptionsOps_draft ctx.program keeps) kept ran
+
+/-- The registered hooks log no write when told of variable writes. -/
+theorem registered_writes (log : List WriteEvent) :
+    ∀ ctx writes state after, state.writes = log → Registry.hooks.written ctx writes state = .ok after →
+      after.writes = log :=
+  fun ctx _ _ _ kept ran => by
+    rw [Laws.Registry.hooks_written] at ran
+    exact Laws.Subscriptions.offerWrites_keeps (subscriptionsOps_writes ctx.program log) kept ran
 
 /-- PD2: every committed micro-step of the registered hooks leaves the draft's Ready list empty, so the Ready list the
 next micro-step journals names only the occurrences it holds (`Laws.Hooks.hold_ready`). -/
