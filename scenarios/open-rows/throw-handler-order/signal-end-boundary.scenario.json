@@ -1,0 +1,33 @@
+{
+  "kind": "scenario",
+  "id": "throw-handler-order-signal-end-boundary",
+  "profile": "cibseven-2.2.0",
+  "bpmn": {
+    "id": "throw-handler-order-signal-end-boundary",
+    "relativePath": "scenarios/open-rows/throw-handler-order/signal-end-boundary.bpmn",
+    "sha256": "c1a10fe3d98abaa182e146ec66178a34ae897d1a2f3e98262cc11464e052dab4",
+    "sourceOverlay": null
+  },
+  "stimuli": [
+    {
+      "kind": "start",
+      "commandId": "s01-start",
+      "instanceId": "Instance_1",
+      "variables": []
+    }
+  ],
+  "provenance": {
+    "normativeRefs": [
+      "BPMN 2.0.2 §13.3.1",
+      "BPMN 2.0.2 §10.5.1",
+      "BPMN 2.0.2 §10.5.6"
+    ],
+    "cibRevision": "834a9874760de8a0107f7c1b32806e37f17fb017",
+    "cibRefs": [
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/bpmn/behavior/ThrowSignalEventActivityBehavior.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/persistence/entity/EventSubscriptionManager.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/interceptor/CommandInvocationContext.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/pvm/runtime/operation/PvmAtomicOperationActivityStartCreateScope.java"
+    ]
+  }
+}

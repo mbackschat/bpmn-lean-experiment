@@ -670,6 +670,10 @@
   "terminate-multi-instance-bodies": [
     "PC-TERMINATE-02"
   ],
+  "throw-handler-order": [
+    "PC-ESCALATION-01",
+    "PC-SIGNAL-01"
+  ],
   "timer-boundary-hosts": [
     "PC-TIMER-06"
   ],
