@@ -1,7 +1,7 @@
 """No full build and no full test suite on the owner's computer (owner, 2026-12-26); GitHub CI runs them.
 
 `hook` (PreToolUse) refuses a command that starts one before it runs, and starts the watchdog if none is alive.
-`environment` (SessionStart) loads `no-full-tests.cjs` into every Node process of the session, which refuses a test suite that a
+`environment` (SessionStart) loads `no-full-tests.cts` into every Node process of the session, which refuses a test suite that a
 script hides; the wrappers `lake.sh` and `pnpm.sh` refuse theirs themselves.
 `watch` is only the last safety net: every two seconds it looks at the session's processes, scripts and detached ones included, and
 stops a full Lean build or work above the CPU limit.
@@ -129,7 +129,7 @@ def watch(root, sid):
         for p in sorted(work):
             words = rows[p][2].split()
             name = os.path.basename(words[0]) if words else ""
-            why = lean_full(words) if name == "lake" else None  # no-full-tests.cjs checks test runs, from exact arguments
+            why = lean_full(words) if name == "lake" else None  # no-full-tests.cts checks test runs, from exact arguments
             if why: stop(p, why); hit = True
         if hit: continue
         total = sum(used.values()); over = over + 1 if total > CPU else 0
@@ -154,8 +154,8 @@ if __name__ == "__main__":
     if sys.argv[1] == "watch": watch(int(sys.argv[2]), sys.argv[3])
     elif sys.argv[1] == "check": print(json.dumps([refusal(command) for command in json.load(sys.stdin)]))
     elif sys.argv[1] == "environment":
-        preload = shlex.quote("--require=" + os.path.join(HERE, "no-full-tests.cjs"))
-        with open(os.environ["CLAUDE_ENV_FILE"], "a") as file: file.write(f'case "${{NODE_OPTIONS:-}}" in *no-full-tests.cjs*) ;; *) export NODE_OPTIONS="${{NODE_OPTIONS:-}} "{preload} ;; esac\n')
+        preload = shlex.quote("--require=" + os.path.join(HERE, "no-full-tests.cts"))
+        with open(os.environ["CLAUDE_ENV_FILE"], "a") as file: file.write(f'case "${{NODE_OPTIONS:-}}" in *no-full-tests.cts*) ;; *) export NODE_OPTIONS="${{NODE_OPTIONS:-}} "{preload} ;; esac\n')
     else:
         data = json.load(sys.stdin); given = data.get("tool_input") or {}
         command = given.get("command") if data.get("tool_name") in ("Bash", "Monitor") else None
