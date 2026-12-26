@@ -196,6 +196,27 @@ theorem cancel_shrinks (wired : Wired ctx) {id : OccurrenceId} {x : ScopeOccurre
     · exact .inl rfl
     · exact filtered_or.imp (fun h => h) fun same => same.trans (congrArg (·[z]?) unmarked)
 
+/-- It queues nothing, and the scope occurrence is gone. -/
+theorem cancel_queues (wired : Wired ctx) {id : OccurrenceId} {x : ScopeOccurrenceId} {o : Occurrence} (known : Kind.CancelKnown ctx v id x o s) (ran : act ctx v (.cancel id) s = .ok t) :
+    (∀ (key : UnitKey) token, t.queuedTokens[key]? = some token → s.queuedTokens[key]? = some token) ∧ t.queuedSignals = s.queuedSignals.erase v ∧ t.scopeMap[x]? = none := by
+  obtain ⟨unseeded, site, ending, _, _⟩ := known
+  obtain ⟨tokens, _, _⟩ := removal_shrinks wired unseeded ending site ran
+  have start : CancelStart ctx v id x o s s := ⟨site, ending.cancelable⟩
+  obtain ⟨left, dispatched, batched, rfl⟩ := act_ended wired unseeded (cancel_works ending.keyed (taken v s)) site start.body ran
+  have body := start.body.held
+  rw [dispatch_cancel body.record ending.keyed, cancel_eq body.record ending.keyed body.alike.formed body.owned, leave_erased] at dispatched
+  obtain ⟨e₀, listed, same₀⟩ := List.map_eq_singleton_iff.mp body.owned
+  have steady : ((taken v s).withdrawOccurrence id).queuedSignals = (taken v s).queuedSignals := by
+    rw [withdrawOccurrence_def, listed]
+    simp only [List.foldl_cons, List.foldl_nil, withdrawInside_eq, disarm_def, closeOwnItems_def]
+  obtain ⟨_, made⟩ := Kernel.Laws.State.clearInside_eq (le := ctx.positionLe) (((taken v s).withdrawOccurrence id).withoutRecord id) x []
+  rw [made] at dispatched
+  cases dispatched
+  refine ⟨tokens, (K5bTwins.ended_none batched.signals).trans (by dsimp only [noted, erased]; rw [withoutRecord_eq]; exact steady), ?_⟩
+  rw [ended_same.1]
+  dsimp only [noted, erased]
+  exact Std.ExtTreeMap.getElem?_erase_self
+
 /-- What a boundary's completion leaves, part by part. -/
 structure PassedOn (ctx : Ctx) (v : UnitKey) (o : Occurrence) (flows : List FlowId) (s t : State) : Prop where
   signals : t.queuedSignals = s.queuedSignals.erase v
@@ -306,3 +327,4 @@ end K5bAlways
 #print axioms K5bAlways.cancel_shrinks
 #print axioms K5bAlways.pass_shrinks
 #print axioms K5bAlways.fire_queued
+#print axioms K5bAlways.cancel_queues

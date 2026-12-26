@@ -354,8 +354,67 @@ theorem unit (wired : Wired ctx) (asked : K5bDue.Asked ctx.program) (good : Good
 
 end Ender
 
+/-! ## The three units -/
+
+/-- What a unit that takes a host away does is apart from a completion elsewhere: no condition is heard in what it takes. -/
+theorem host_unread {e : ElementId} {host : OccurrenceId} {element : ScopeOccurrenceId → ElementId}
+    (mute : ∀ x ∈ s.owners.getD host ∅, ∀ (key : ItemKey) item, s.openItems[key]? = some item → Above key.occurrence.scope x → ∀ name, ¬ conditionReads ctx item.element name) {o' : Occurrence} {writes : List (String × Value)}
+    (outside : ∀ x ∈ s.owners.getD host ∅, ¬ Above o'.scope x) : Kernel.Proofs.Concurrency.Bridge.Apart' (closerEffect o' writes) (K5bFired.hostEffect ctx e host element s) := by
+  refine ⟨fun cell => ⟨fun no => ?_, fun no => no.1⟩, ⟨fun _ no => no.elim, fun _ no => no.elim⟩, fun removed place => ⟨fun no => no.1.elim, fun ⟨removes, places, reached⟩ => ?_⟩⟩
+  · rcases no.2 with ⟨x, inside, key, item, found, above, reads⟩ | no
+    · exact mute x inside key item found above _ reads
+    · exact no
+  · obtain ⟨x, inside, rfl⟩ := removes
+    cases places; exact outside x inside reached.2.1
+
+theorem Walled.unread (walled : Walled ctx s x r o one hung) (rooms : ∀ y e, one ≠ .room y e) (always : Always ctx s) {e : ElementId} {element : ScopeOccurrenceId → ElementId} {o' : Occurrence} {writes : List (String × Value)}
+    (outside : ∀ x ∈ s.owners.getD o.id ∅, ¬ Above o'.scope x) : Kernel.Proofs.Concurrency.Bridge.Apart' (closerEffect o' writes) (K5bFired.hostEffect ctx e o.id element s) := by
+  have formed := always.rest.formed
+  refine host_unread (fun y inside key item found above => ?_) outside
+  obtain rfl := (walled.region rooms always).mp inside
+  obtain ⟨o'', record⟩ := waits_at formed (by rw [formed.distinct.items _ _ found]; exact found)
+  rw [formed.distinct.items _ _ found] at record
+  have stands : key.occurrence.scope ∈ scopeIds s := by
+    have := formed.owned.occurrenceKeys _ (mem_occurrenceList.mpr ⟨_, record⟩)
+    rw [formed.distinct.occurrencesKeyed _ _ record] at this; rw [this]; exact formed.owned.occurrenceScopes _ (mem_occurrenceList.mpr ⟨_, record⟩)
+  obtain ⟨e', there⟩ := Option.isSome_iff_exists.mp (Std.ExtTreeMap.mem_iff_isSome_getElem?.mp (scopeMap_of_ids formed.distinct stands))
+  exact walled.mute key item found (walled.fort.leaf _ _ there above)
+
+theorem Walled.rooms (walled : Walled ctx s x r o one hung) (rooms : ∀ y e, one ≠ .room y e) (always : Always ctx s) (y : ScopeOccurrenceId) (e : ScopeOccurrence) (there : There s (.room y e)) (owned : e.occurrence = some o.id) :
+    Fort s y e ∧ s.interrupted[y]? = none := by
+  obtain rfl := (walled.region rooms always).mp ((region_iff always.rest.formed).mpr ⟨e, there.1, owned⟩)
+  cases there.1.symm.trans walled.fort.stands.1; exact ⟨walled.fort, walled.unmarked⟩
+
+theorem tokenless (always : Always ctx s) (unseeded : v ≠ .ofRoot .seed) (unrun : s.transitions.contains v = false) (i : Nat) : s.queuedTokens[v.tokenUnit i]? = none := by
+  have none_ : ¬ K5bDue.Hung s (v.tokenUnit i) := fun hung => (hung v _ rfl).elim (fun ran => by rw [unrun] at ran; cases ran) unseeded
+  cases found : s.queuedTokens[v.tokenUnit i]? with
+  | none => rfl
+  | some _ => exact (none_ (always.whole.mixed.rooted.tokens _ (Std.ExtTreeMap.mem_iff_isSome_getElem?.mpr (by rw [found]; rfl)))).elim
+
+theorem signalless (always : Always ctx s) (unseeded : v ≠ .ofRoot .seed) (unrun : s.transitions.contains v = false) (i : Nat) : s.queuedSignals[v.signalUnit i]? = none := (childless always.whole.mixed unseeded unrun i).2.2
+
+/-- **The host's cancellation.** -/
+theorem Walled.cancel_acts (walled : Walled ctx s x r o (.signal v (.cancel o.id)) fun _ => False) (wired : Wired ctx) (asked : K5bDue.Asked ctx.program) (good : Good ctx Cls s) (unrun : s.transitions.contains v = false) (unseeded : v ≠ .ofRoot .seed) :
+    Acts ctx Loose Cls v (.signal v (.cancel o.id) (batchOf v)) s := by
+  have always := good.always
+  have known := walled.cancels always asked unrun unseeded
+  refine Ender.unit (k := .cancel o.id x o) wired asked good known rfl ⟨rfl, rfl, walled.host, .inl rfl, fun _ same => ⟨x, r, same, walled.owned⟩, walled.rooms (fun _ _ => Thing.noConfusion) always, fun h _ _ onto _ _ => ?_, fun key item found hangs => (walled.host.hung key item found hangs).elim⟩
+    (fun o' writes outside => walled.unread (fun _ _ => Thing.noConfusion) always fun x inside => outside x ⟨_, rfl, inside⟩) fun t ran => ?_
+  · rcases onto with same | ⟨_, _, _, _, same, _⟩
+    · exact (Option.some.inj same).symm
+    · cases same
+  · obtain ⟨tokens, signals, gone⟩ := cancel_queues wired known ran
+    refine ⟨cancel_shrinks wired known ran, fun i token found => ?_, fun i one found => ?_, fun y e found ⟨z, ⟨_, same, inside⟩, above⟩ => ?_⟩
+    · exact absurd (tokens _ _ found) (by rw [tokenless always unseeded unrun i]; nofun)
+    · have := (K5bLanes.erased_back (signals ▸ found)).2; rw [signalless always unseeded unrun i] at this; cases this
+    · cases same
+      obtain rfl := (walled.region (fun _ _ => Thing.noConfusion) always).mp inside
+      obtain rfl := walled.fort.leaf y e ((cancel_shrinks wired known ran).scopes y e found) above
+      rw [gone] at found; cases found
+
 end K5bAlways
 
 #print axioms K5bAlways.Walled.keeps
 #print axioms K5bAlways.Walled.cancels
 #print axioms K5bAlways.Ender.unit
+#print axioms K5bAlways.Walled.cancel_acts
