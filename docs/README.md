@@ -107,6 +107,7 @@ The sole documentation registry. Every maintained document under `docs/` is list
 |---|---|
 | [ARCHITECTURE.md](ARCHITECTURE.md) | Platform and engine contributors; repository layout, module ownership, dependency direction, deployment composition and the frontend recommendation preflight |
 | [BPM-PLATFORM-PROPOSAL.md](BPM-PLATFORM-PROPOSAL.md) | Platform contributors and owner; Product 2's contract, engine boundary, surfaces, stack and exclusions |
+| [CIB-SEVEN-MIGRATION-GUIDE.md](CIB-SEVEN-MIGRATION-GUIDE.md) | Whoever deploys a model that ran on CIB Seven; every difference in behaviour of an accepted model and what to check in it |
 | [BPM-PLATFORM-IMPLEMENTATION-MAP.md](BPM-PLATFORM-IMPLEMENTATION-MAP.md) | Product 2 contributors; modules, persistence, HTTP, UI, deployment, browser evidence and platform exclusions |
 | [BPM-PLATFORM-INFORMATION-ARCHITECTURE-SPEC.md](BPM-PLATFORM-INFORMATION-ARCHITECTURE-SPEC.md) | Platform contributors and owner; navigation, workspace boundaries, collection-to-detail flows and responsive composition |
 | [BPM-PLATFORM-UI-DESIGN-SPEC.md](BPM-PLATFORM-UI-DESIGN-SPEC.md) | Platform contributors and owner; visual language, component patterns and the source-grounded design preflight |
