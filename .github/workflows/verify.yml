@@ -545,6 +545,8 @@ jobs:
     permissions:
       contents: read
       actions: read
+    outputs:
+      built: ${{ steps.runtime.outputs.built }}
     steps:
       - name: Record the job's start
         run: echo "JOB_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
@@ -633,13 +635,17 @@ jobs:
       # One call over about 1,600 files then took 139 s of 180 s (run 43477500928) and breached it (run 43480579624,
       # 2026-11-13), so run-cibseven-tests.ts replays the evidence in batches of at most 500 files, a call each (#70).
       - name: Verify runtime
+        id: runtime
         env:
           CI: "true"
           BPMN_CIB_MAVEN_TIMEOUT_MS: "180000"
         run: ./scripts/verify.sh runtime
 
+      # Saved in its own step: `actions/cache` saves only after a green job, and a red test here must not hide what the
+      # Temporal and integration jobs find.
       - name: Stage runtime output for the integration lane
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: always() && steps.runtime.outputs.built == 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             packages/*/dist
@@ -871,7 +877,7 @@ jobs:
       - verify_runtime
     # Explicit results with `!cancelled()`: the replay job upstream is skipped unless requested, and a skipped
     # ancestor makes the implicit success() false.
-    if: needs.changes.outputs.product1 == 'true' && !cancelled() && needs.verify_runtime.result == 'success'
+    if: needs.changes.outputs.product1 == 'true' && !cancelled() && needs.verify_runtime.outputs.built == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -942,7 +948,7 @@ jobs:
       - verify_lean_checks
       - verify_runtime
     # As for verify_temporal: the skipped replay upstream would otherwise skip this job.
-    if: needs.changes.outputs.product1 == 'true' && !cancelled() && needs.verify_lean_checks.result == 'success' && needs.verify_runtime.result == 'success'
+    if: needs.changes.outputs.product1 == 'true' && !cancelled() && needs.verify_lean_checks.result == 'success' && needs.verify_runtime.outputs.built == 'true'
     runs-on: ubuntu-latest
     # Derived by the classify job from `scripts/pipeline-budget.ts` (scenario count × the per-scenario bound, plus
     # setup), so a pathological run ends as that budget failure; the bound itself is unchanged.

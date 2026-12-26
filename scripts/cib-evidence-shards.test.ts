@@ -249,7 +249,9 @@ test("every job downstream of the optional replay names its prerequisites' resul
     const condition = jobBlock(workflow, job).match(/^ {4}if: (.*)$/mu)?.[1] ?? "";
     assert.match(condition, /!cancelled\(\)/u, `${job} does not inherit a skipped ancestor through the implicit success()`);
     for (const need of needsOf(job).filter((need) => need !== "changes" && need !== "replace_cib_evidence")) {
-      assert.ok(condition.includes(`needs.${need}.result == 'success'`), `${job} requires ${need} to have succeeded`);
+      // The runtime job's build is what they need: its own red test must not hide what they find (owner, 2026-12-27).
+      const required = need === "verify_runtime" ? "outputs.built == 'true'" : "result == 'success'";
+      assert.ok(condition.includes(`needs.${need}.${required}`), `${job} requires ${need}'s ${required}`);
     }
   }
 });

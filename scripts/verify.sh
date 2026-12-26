@@ -1,6 +1,15 @@
-#!/bin/sh
+#!/usr/bin/env bash
 
 set -eu
+
+# A hosted run takes most of an hour, so it reports every independent failure and not only the first (owner,
+# 2026-12-27): once what the later commands need is there, a failing command is named and the stage goes on; the script
+# ends red. What later commands need, the builds above all, still ends the run at once.
+verify_failed=0
+collect_failures() {
+  set +e -E
+  trap 'verify_failed=1; echo "::error title=verify::failed: $BASH_COMMAND"' ERR
+}
 
 project_root=$(git rev-parse --show-toplevel)
 cd "$project_root"
@@ -12,6 +21,7 @@ activity_boundary_message_bpmn_path="scenarios/activity-boundary-message/process
 
 verify_common() {
   ./scripts/doctor.sh verify
+  collect_failures
   ./scripts/pnpm.sh run test:infrastructure
   ./scripts/validate-bpmn-xml.sh \
     "$representative_bpmn_path" \
@@ -23,7 +33,9 @@ verify_common() {
 }
 
 verify_lean_library() {
+  set -e
   ./scripts/lake.sh build Kernel kernelRun
+  collect_failures
   # Guards 1 and 2 of the kernel rewrite proposal read the built kernel's environment, after the self-test shows the
   # scan rejects a seeded direct use of each kind (guard 23).
   ./scripts/lake.sh run scripts/kernel-dispatch.lean --self-test
@@ -74,6 +86,7 @@ verify_lean_increments() {
 # Guard 15 bounds the mean of two calibrated clean builds, as hosted `verify_lean_bound` does over its two clean-build
 # jobs; one lane run alone bounds its own reading.
 verify_lean_measured() {
+  set -e
   KERNEL_BUILD_CLEAN_RECORD=$(mktemp)
   export KERNEL_BUILD_CLEAN_RECORD
   verify_lean_checks
@@ -87,11 +100,15 @@ verify_lean_measured() {
 
 # The one TypeScript build of the runtime and differential lanes; `all` builds once, in the runtime lane.
 build_verification_typescript() {
+  set -e
   ./scripts/pnpm.sh run build:verification-typescript
+  # The Temporal and integration jobs restore this build, whatever the runtime job's own tests answer.
+  if [ -n "${GITHUB_OUTPUT:-}" ]; then echo "built=true" >> "$GITHUB_OUTPUT"; fi
 }
 
 verify_runtime() {
   build_verification_typescript
+  collect_failures
   ./scripts/pnpm.sh run test:kernel
   ./scripts/pnpm.sh run test:temporal-host
   # Guard 15's TypeScript bounds need node_modules, which only this lane installs. Its timings are read on the reference
@@ -135,6 +152,7 @@ verify_temporal() {
 # The oracle runs as its own gate so the Lean lane guard sees it here, after the restored `.lake`; `test:pipeline` is
 # the same oracle behind a local build, and running both would run it twice.
 verify_pipeline() {
+  collect_failures
   ./scripts/pnpm.sh run test:kernel-behavior-oracle:built
   ./scripts/pnpm.sh run test:model-corpus:built
   git diff --check
@@ -163,3 +181,4 @@ case "${1:-all}" in
   pipeline) verify_pipeline ;;
   *) echo "usage: $0 [all|lean-library|lean-checks|lean-clean|lean-increments|runtime|differential|differential-invariance|schedule-oracle|temporal|pipeline]" >&2; exit 2 ;;
 esac
+exit "$verify_failed"

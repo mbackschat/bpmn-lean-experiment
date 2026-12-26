@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, readdirSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -154,6 +154,43 @@ async function assertLineOccursOnce(
     1,
   );
 }
+
+// A run that stopped at its first failure hid the rest until the next run, most of an hour later.
+test("a verification stage reports every independent failure, and stops only where a build fails", async () => {
+  const fixture = await mkdtemp(path.join(tmpdir(), "bpmn-verify-stage-"));
+  try {
+    await mkdir(path.join(fixture, "scripts"));
+    await mkdir(path.join(fixture, "scenarios"));
+    const fake = "#!/bin/sh\necho \"RAN $*\"\nfor name in $FAILING; do case \" $* \" in *\" $name \"*) exit 1 ;; esac; done\n";
+    for (const name of ["doctor.sh", "pnpm.sh", "lake.sh", "validate-bpmn-xml.sh", "test-cibseven-oracle.sh"]) await writeFile(path.join(fixture, "scripts", name), fake, { mode: 0o755 });
+    await writeFile(path.join(fixture, "node"), "#!/bin/sh\necho 1\n", { mode: 0o755 });
+    await writeFile(path.join(fixture, "git"), `#!/bin/sh\necho '${fixture}'\n`, { mode: 0o755 });
+    const run = (stage: string, failing: string): { readonly status: number | null; readonly stdout: string; readonly built: boolean } => {
+      const output = path.join(fixture, "github-output");
+      writeFileSync(output, "");
+      const result = spawnSync("bash", [verifyScriptPath, stage], {
+        cwd: fixture, encoding: "utf8", timeout: 10_000,
+        env: { ...process.env, PATH: `${fixture}:${process.env.PATH ?? ""}`, FAILING: failing, GITHUB_OUTPUT: output },
+      });
+      return { status: result.status, stdout: result.stdout, built: readFileSync(output, "utf8") === "built=true\n" };
+    };
+    const green = run("runtime", "");
+    assert.equal(green.status, 0, green.stdout);
+    const ran = (stdout: string): string[] => stdout.split("\n").filter((line) => line.startsWith("RAN "));
+    const red = run("runtime", "test:infrastructure test:kernel");
+    assert.equal(red.status, 1);
+    assert.equal(red.built, true, "the later jobs still get the build");
+    assert.deepEqual(ran(red.stdout), ran(green.stdout), "every other check ran");
+    for (const name of ["test:infrastructure", "test:kernel"]) assert.match(red.stdout, new RegExp(`::error [^\\n]*run ${name}$`, "mu"));
+    const unbuilt = run("runtime", "build:verification-typescript");
+    assert.equal(unbuilt.status, 1);
+    assert.equal(unbuilt.built, false);
+    assert.equal(ran(unbuilt.stdout).at(-1), "RAN run build:verification-typescript");
+    assert.deepEqual(ran(run("all", "Kernel").stdout).at(-1), "RAN build Kernel kernelRun", "no later stage runs without the library");
+  } finally {
+    await rm(fixture, { recursive: true, force: true });
+  }
+});
 
 test("default verification runs every hosted Temporal gate exactly once, on prepared output, and fails after all of them", async () => {
   const manifest = JSON.parse(
@@ -388,7 +425,7 @@ test("staged job handoffs restore an earlier attempt of the same run", async () 
 // after `verify-complete` succeeds keeps them for a partial rerun of a failed run.
 /** The staged handoff keys the workflow's jobs save, sorted. */
 function stagedHandoffs(workflow: string): string[] {
-  return [...new Set([...workflow.matchAll(/uses: actions\/cache@\S+[^\n]*\n(?: {8}[^\n]*\n)*? {10}key: (verify-[a-z-]+)-\$\{\{ runner\.os \}\}-\$\{\{ github\.run_id \}\}-\$\{\{ github\.run_attempt \}\}/gu)]
+  return [...new Set([...workflow.matchAll(/uses: actions\/cache(?:\/save)?@\S+[^\n]*\n(?: {8}[^\n]*\n)*? {10}key: (verify-[a-z-]+)-\$\{\{ runner\.os \}\}-\$\{\{ github\.run_id \}\}-\$\{\{ github\.run_attempt \}\}/gu)]
     .map((match) => match[1]!))].sort();
 }
 
