@@ -348,6 +348,11 @@ theorem scopesOps_alongside {program : Program} (side : FrameAlongside program r
       · exact strictly.2 ((ready o.id reserved).2.2 o inside rfl)
     ⟨⟨cleared.1, side.clearInside le s _ _ holds.1 (holds.1.owned.occurrenceScopes occurrence member) kept holds.2⟩,
       cleared.2⟩
+  clearFired ctx s _ _ same holds stands := by
+    subst same
+    exact Laws.Step.interruptInside_jobs holds.1 holds.2 stands (fun host => side.disarm s host holds.1 holds.2)
+      (fun t formed present kept held => side.clearInside ctx.positionLe t _ _ formed present kept held)
+      (fun _ _ held => side.frame _ _ .same held) fun _ _ held => side.frame _ _ .same held
   enter s element locals occurrence inner holds member begun named ready :=
     have entered := ops.enter s element locals occurrence inner holds.1 member begun named ready
     ⟨⟨entered.1, side.enterScope s _ _ _ _ holds.1 (holds.1.owned.occurrenceScopes _ member)

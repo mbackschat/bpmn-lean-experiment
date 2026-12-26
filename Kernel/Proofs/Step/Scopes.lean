@@ -1,8 +1,8 @@
 module
 
 public import Kernel.Laws.Scopes
+public import Kernel.Laws.Step.Interrupt
 public import Kernel.Proofs.Step.Queue
-import Kernel.Laws.State.Begin
 
 /-! # Proofs: Scopes' operations record of `WellFormed`
 
@@ -27,6 +27,7 @@ theorem scopesOps : Laws.Scopes.ScopesOps program (Laws.State.WellFormed program
   complete _ _ leave writes rule formed member begun _ := complete_wellFormed formed member begun leave writes rule
   disarm _ host formed := Laws.State.disarm_wellFormed formed host
   clear le _ _ _ formed member begun ready := Laws.State.clearInside_inner formed member begun ready
+  clearFired _ _ _ element same formed stands := by subst same; exact Laws.Step.interruptInside_wellFormed formed element stands
   enter _ element locals _ _ formed member begun _ claimable :=
     Laws.State.enterScope_inner formed element locals member begun claimable
   begin _ request formed stands inner flow _ nodup admitted _ :=

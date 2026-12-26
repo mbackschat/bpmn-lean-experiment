@@ -892,6 +892,9 @@ structure HookContract (hooks : Hooks) (hookWrites : PipelineWrites) (inv : Prog
   gives and no queued firing reaches (`Laws.State.QueueSound.fires`). -/
   trigger : ∀ ctx item fired state after, inv ctx.program state → item ∈ itemList state.openItems →
     (∀ at_, fired = .timer at_ → Laws.State.InputStart state) → hooks.trigger ctx item fired state = .ok after → inv ctx.program after
+  /-- A marked handler's queued clearing (`Step.interruptBehind`), given once by `Laws.Scopes.ScopesOps.clearFired`. -/
+  interrupt : ∀ (ctx : Ctx) state scope element, inv ctx.program state → ScopeStands state scope →
+    inv ctx.program (ctx.interruptInside scope ((state.standingJobs element scope).map (·.id.occurrence)) none state)
   /-- A raise finds what its origin names and a settled host, as the closure takes it off a queue that kept `inv`. -/
   raise : ∀ ctx event origin state after carried, inv ctx.program state → Laws.State.Raisable ctx.program state origin →
     (∀ host, origin.host = some host → Laws.State.Settled state host) →
@@ -1119,9 +1122,6 @@ structure BodyPhases (inv : Program → State → Prop) (pick : Pick := .free) :
   cancellation may name reads (`Laws.Step.cancel_parkedSound`). -/
   cancel : ∀ program le state id, inv program state → Laws.State.Popped (inv program) (.cancel id) state →
     inv program (state.cancelOccurrence le id)
-  /-- A queued interruption's clearing of a standing scope occurrence, but for the handler's jobs (`Step.interruptBehind`). -/
-  interrupt : ∀ (ctx : Ctx) (state : State) scope element, inv ctx.program state → ScopeStands state scope →
-    inv ctx.program (ctx.interruptInside scope ((state.standingJobs element scope).map (·.id.occurrence)) none state)
 
 /-- An origin under `settle` is one under any pick: `Step.settle`'s order takes queued work every pick may take. -/
 theorem BeginOrigin.ofSettle {pick : Pick} {inv : Program → State → Prop} {program : Program} {state : State}

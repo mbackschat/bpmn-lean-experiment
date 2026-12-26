@@ -1,7 +1,6 @@
 module
 
 public import Kernel.Laws.Step.Keeps
-public import Kernel.Laws.Step.Interrupt
 public import Kernel.Laws.State.Attached
 
 /-! # Laws of the step function: a parked arrival's record stands across the closure (DC23)
@@ -402,9 +401,6 @@ theorem bodyPhases_parked (phases : BodyPhases WellFormed) : BodyPhases ParkedIn
       (let ⟨leave, writes, rule, rest⟩ := popped; ⟨leave, writes, rule, rest.imp fun _ queued => queued.imp fun _ held => held.1⟩)
     ⟨⟨reserved.1, reserve_parkedSound holds.2 element scope⟩, reserved.2⟩
   cancel _ _ _ _ holds popped := cancel_parkedSound holds popped
-  interrupt _ _ _ _ holds stands := interruptInside_jobs holds.1 holds.2 stands
-    (disarm_parkedSound holds.2 holds.1.settled) (fun _ formed present _ sound => clearInside_parkedSound formed present _ sound)
-    (fun _ _ sound => sound.same rfl rfl fun _ inside => inside) fun _ _ sound => sound.same rfl rfl fun _ inside => inside
 
 /-- **The commit's renaming** (`Step.compact`): a parked arrival is renamed with its key, and the key of every record
 stands renamed (`compact_occurrenceKey_mem`), whatever two records the renaming sends to one key. -/

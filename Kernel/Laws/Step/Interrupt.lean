@@ -10,9 +10,11 @@ public import Kernel.Laws.State.RemovalKeeps
 jobs it stands there (R-06). The jobs are read from the state, so that the clearing may keep them follows from
 `Laws.State.WellFormed` alone, with no premise on what the queue holds: a job's occurrence lies in the cleared scope
 occurrence itself, and an item hanging on an occurrence shares its reservation with no other
-(`ReservationsClaimed.attached`), a job's among them. What an invariant beside `WellFormed` keeps of the clearing
-(`Laws.Step.BodyPhases.interrupt`) then follows from what it keeps of the State operations the clearing is made of
-(`interruptInside_jobs`). Nothing executable imports this module.
+(`ReservationsClaimed.attached`), a job's among them. What an invariant beside `WellFormed` keeps of the clearing then
+follows from what it keeps of the State operations the clearing is made of (`interruptInside_jobs`): Scopes' record says
+so once for them all (`Laws.Scopes.ScopesOps.clearFired`, `Proofs.Cancellation.scopesOps_alongside`), and the hooks'
+contract hands it to the closure (`Laws.Step.HookContract.interrupt`), so a new invariant fills nothing for it. Nothing
+executable imports this module.
 -/
 
 public section

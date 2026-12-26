@@ -190,8 +190,7 @@ theorem bodyPhases : Laws.Step.BodyPhases Laws.State.WellFormed :=
         Laws.State.begin_entry formed request role sourceType (mem stands) admitted.1 admitted.2.1
           admitted.2.2.1 admitted.2.2.2.2⟩
     reserve := fun _ _ element scope formed stands _ _ => Laws.State.reserve_wellFormed formed element scope (mem stands)
-    cancel := fun _ le _ id formed _ => Laws.State.cancel_wellFormed formed id
-    interrupt := fun _ _ _ element formed stands => Laws.Step.interruptInside_wellFormed formed element stands }
+    cancel := fun _ le _ id formed _ => Laws.State.cancel_wellFormed formed id }
 
 /-- The phases `Step` runs itself keep `Laws.State.WellFormed` (`Laws.Step.Phases`): the body's (`bodyPhases`),
 journalling the draft, moving the batches under the unit key, emptying the reach reports, then ordering the journal. -/

@@ -361,13 +361,6 @@ theorem bodyPhases_readied (phases : Laws.Step.BodyPhases WellFormed) : Laws.Ste
       (let ⟨leave, writes, rule, rest⟩ := popped; ⟨leave, writes, rule, rest.imp fun _ queued => queued.imp fun _ held => held.1⟩)
     ⟨⟨reserved.1, holds.2.reserve holds.1 element scope⟩, reserved.2⟩
   cancel _ le _ id holds _ := ⟨Laws.State.cancel_wellFormed holds.1 id, holds.2.cancelOccurrence le holds.1⟩
-  interrupt ctx s _ _ holds stands := Laws.Step.interruptInside_jobs holds.1 holds.2 stands
-    (fun host => by
-      have within := fun o (inside : o ∈ (s.disarm host).occurrences) => (Laws.State.disarm_occurrences s host).subset inside
-      rw [Laws.State.disarm_def] at within ⊢
-      exact holds.2.same (occurrences := within))
-    (fun _ formed present kept fits => fits.clearInside ctx.positionLe formed present _ kept)
-    (fun _ _ fits => fits.same) fun _ _ fits => fits.same
 
 /-- Ordering the journal leaves nothing queued, so the queued readiness work fits, and the groups' contexts held. -/
 theorem orderJournal_readied {program : Program} {schedule : BranchSchedule} {start state : State} {log : Step.RunLog}
@@ -776,10 +769,6 @@ theorem bodyPhases_rooted (phases : Laws.Step.BodyPhases WellFormed) : Laws.Step
       (let ⟨leave, writes, rule, rest⟩ := popped; ⟨leave, writes, rule, rest.imp fun _ queued => queued.imp fun _ held => held.1⟩)
     ⟨⟨reserved.1, holds.2.reserve element scope⟩, reserved.2⟩
   cancel _ le _ id holds _ := ⟨Laws.State.cancel_wellFormed holds.1 id, holds.2.cancelOccurrence le holds.1⟩
-  interrupt ctx _ _ _ holds stands := Laws.Step.interruptInside_jobs holds.1 holds.2 stands
-    (fun _ => by rw [Laws.State.disarm_def]; exact holds.2.same)
-    (fun _ formed present _ roots => roots.clearInside ctx.positionLe formed present _)
-    (fun _ _ roots => roots.same) fun _ _ roots => roots.same
 
 /-- `Step`'s phases keep the pair beside `WellFormed`: the body's by `bodyPhases_rooted`, moving the batches by
 `ReadyRoots.queueBatch`, and ordering the journal, which leaves nothing queued. -/
@@ -1081,10 +1070,6 @@ theorem bodyPhases_finished (phases : Laws.Step.BodyPhases WellFormed) : Laws.St
     have made := Laws.State.reserve_reserves s element scope
     ⟨⟨reserved.1, holds.2.shrink made.queues.signals fun _ _ found => by rwa [made.slots] at found⟩, reserved.2⟩
   cancel _ le _ id holds _ := ⟨Laws.State.cancel_wellFormed holds.1 id, holds.2.cancelOccurrence le holds.1⟩
-  interrupt ctx _ _ _ holds stands := Laws.Step.interruptInside_jobs holds.1 holds.2 stands
-    (fun _ => by rw [Laws.State.disarm_def]; exact holds.2.same)
-    (fun _ formed present _ roots => roots.clearInside ctx.positionLe formed present _)
-    (fun _ _ roots => roots.same) fun _ _ roots => roots.same
 
 /-- `Step`'s phases keep the pair: moving the batches and ordering the journal leave the batch empty. -/
 theorem phases_finished (phases : Laws.Step.Phases WellFormed) : Laws.Step.Phases FinishedInv :=

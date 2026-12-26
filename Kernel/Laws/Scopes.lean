@@ -157,6 +157,11 @@ structure ScopesOps (program : Program) (inv : State → Prop) : Prop where
       ∀ id ∈ inner.toList,
         Laws.State.Beginnable (state.clearInside le occurrence.scope (occurrence.id :: inner.toList)) occurrence.scope id ∧
         Laws.State.Unclaimed (state.clearInside le occurrence.scope (occurrence.id :: inner.toList)) id
+  /-- The clearing of the standing scope occurrence `scope` that the firing of its interrupting Event Sub-Process `element`,
+  marked `asyncBefore`, queued (R-06, `Step.interruptBehind`), keeping the jobs `element` stands there. -/
+  clearFired : ∀ (ctx : Ctx) state scope element, ctx.program = program → inv state →
+    (∃ entry ∈ state.scopes, entry.id = scope) →
+    inv (ctx.interruptInside scope ((state.standingJobs element scope).map (·.id.occurrence)) none state)
   /-- The journal facts of the locals a Scope is entered with. -/
   recordWrites : ∀ state facts, inv state → inv (state.recordWrites facts)
   /-- A Scope's occurrence entered below the scope occurrence its begun occurrence runs in, which owns it and runs its
@@ -221,6 +226,13 @@ theorem entered_anchored {inv : State → Prop} {program : Program} {state : Sta
   ⟨⟨anchor, .inr (.inl child), .inl (.inr (.inl ⟨entry, member, element, .inr ⟨named, uncalled⟩⟩))⟩,
     fun occurrence inside same => .inr ⟨entry, member, named, reserved occurrence inside same, uncalled⟩,
     fun _ some_ => by rw [incoming] at some_; cases some_⟩
+
+/-- The clearing that the firing of a marked interrupting Event Sub-Process queued keeps `inv`. -/
+theorem interruptInside_keeps {inv : State → Prop} {ctx : Ctx} (ops : ScopesOps ctx.program inv) {state : State}
+    {scope : ScopeOccurrenceId} {element : ElementId} (holds : inv state)
+    (stands : ∃ entry ∈ state.scopes, entry.id = scope) :
+    inv (ctx.interruptInside scope ((state.standingJobs element scope).map (·.id.occurrence)) none state) :=
+  ops.clearFired ctx state scope element rfl holds stands
 
 /-- Bare begins of a Scope's implicit start, children of the element a scope occurrence that stands and calls no
 instance was entered for, queued in it, keep `inv`. -/

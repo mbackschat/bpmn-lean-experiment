@@ -612,7 +612,7 @@ theorem signal_keeps (contract : HookContract hooks hookWrites inv) (phases : Bo
       ⟨queue, unit, holds, found, rfl⟩ ran
   | onCompensationReady stands ran =>
     exact contract.compensationReady _ _ _ _ _ _ popped stands ⟨queue, unit, holds, found, rfl⟩ ran
-  | onInterrupt stands => exact phases.interrupt _ _ _ _ popped stands
+  | onInterrupt stands => exact contract.interrupt _ _ _ _ popped stands
   | onRelease ran => exact releaseHeld_keeps contract phases facts popped ran
 
 theorem completeIdleScope_keeps (contract : HookContract hooks hookWrites inv) (facts : StateFacts) {ctx : Ctx}
