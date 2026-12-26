@@ -1,0 +1,61 @@
+{
+  "kind": "scenario",
+  "id": "event-subprocess-before-jobs-thrown-by-end-unmarked",
+  "profile": "cibseven-2.2.0",
+  "bpmn": {
+    "id": "event-subprocess-before-jobs-thrown-by-end-unmarked",
+    "relativePath": "scenarios/open-rows/event-subprocess-before-jobs/thrown-by-end-unmarked.bpmn",
+    "sha256": "803e0edb23094fe55cef1df92e1ecb456a488a19a77f0b30dcd1394331367caa",
+    "sourceOverlay": null
+  },
+  "stimuli": [
+    {
+      "kind": "start",
+      "commandId": "s01-start",
+      "instanceId": "Instance_1",
+      "variables": []
+    },
+    {
+      "kind": "command",
+      "commandId": "s02-complete-Register",
+      "occurrence": {
+        "processInstanceId": "Instance_1",
+        "elementId": "Register",
+        "activation": 1
+      },
+      "action": {
+        "kind": "completeUserTask",
+        "values": []
+      }
+    },
+    {
+      "kind": "command",
+      "commandId": "s03-complete-Revise",
+      "occurrence": {
+        "processInstanceId": "Instance_1",
+        "elementId": "Revise",
+        "activation": 1
+      },
+      "action": {
+        "kind": "completeUserTask",
+        "values": []
+      }
+    }
+  ],
+  "provenance": {
+    "normativeRefs": [
+      "BPMN 2.0.2 \u00a710.5.1",
+      "BPMN 2.0.2 \u00a710.5.5",
+      "BPMN 2.0.2 \u00a713.5.4"
+    ],
+    "cibRevision": "834a9874760de8a0107f7c1b32806e37f17fb017",
+    "cibRefs": [
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/bpmn/behavior/ThrowSignalEventActivityBehavior.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/event/EventHandlerImpl.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/pvm/runtime/PvmExecutionImpl.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/pvm/runtime/operation/PvmAtomicOperationInterruptScope.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/pvm/runtime/operation/PvmAtomicOperationActivityLeave.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/pvm/runtime/operation/PvmAtomicOperationActivityEnd.java"
+    ]
+  }
+}

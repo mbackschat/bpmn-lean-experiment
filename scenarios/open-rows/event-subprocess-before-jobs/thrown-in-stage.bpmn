@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions
+  xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"
+  xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+  id="Definitions_ThrownInStage"
+  targetNamespace="urn:bpmn-lean:scenarios:event-subprocess-before-jobs:thrown-in-stage">
+  <bpmn:signal id="Signal_OrderAmended" name="order-amended" />
+  <bpmn:process id="Process_ThrownInStage" name="An order amended from inside its intake" isExecutable="true">
+    <bpmn:startEvent id="Start_Received" />
+    <bpmn:subProcess id="Stage" name="Take the order in">
+      <bpmn:startEvent id="Start_Stage" />
+      <bpmn:userTask id="Register" name="Register the order" />
+      <bpmn:endEvent id="End_Amended">
+        <bpmn:signalEventDefinition id="SignalDefinition_End_Amended" signalRef="Signal_OrderAmended" />
+      </bpmn:endEvent>
+      <bpmn:sequenceFlow id="Flow_Stage_Register" sourceRef="Start_Stage" targetRef="Register" />
+      <bpmn:sequenceFlow id="Flow_Register_Amended" sourceRef="Register" targetRef="End_Amended" />
+    </bpmn:subProcess>
+    <bpmn:userTask id="Ship" name="Ship the order" />
+    <bpmn:endEvent id="End_Shipped" />
+    <bpmn:sequenceFlow id="Flow_Received_Stage" sourceRef="Start_Received" targetRef="Stage" />
+    <bpmn:sequenceFlow id="Flow_Stage_Ship" sourceRef="Stage" targetRef="Ship" />
+    <bpmn:sequenceFlow id="Flow_Ship_Shipped" sourceRef="Ship" targetRef="End_Shipped" />
+    <bpmn:subProcess id="Amend" name="Amend the order" triggeredByEvent="true" camunda:asyncBefore="true">
+      <bpmn:startEvent id="Start_Amended" isInterrupting="true">
+        <bpmn:signalEventDefinition id="SignalDefinition_Start_Amended" signalRef="Signal_OrderAmended" />
+      </bpmn:startEvent>
+      <bpmn:userTask id="Revise" name="Revise the order" />
+      <bpmn:endEvent id="End_Revised" />
+      <bpmn:sequenceFlow id="Flow_Amended_Revise" sourceRef="Start_Amended" targetRef="Revise" />
+      <bpmn:sequenceFlow id="Flow_Revise_Revised" sourceRef="Revise" targetRef="End_Revised" />
+    </bpmn:subProcess>
+  </bpmn:process>
+</bpmn:definitions>
